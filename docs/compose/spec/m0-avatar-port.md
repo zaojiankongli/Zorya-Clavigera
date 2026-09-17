@@ -1,46 +1,36 @@
----
+﻿---
 feature: m0-avatar-port
 status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: e7a9d4e..HEAD
+commits: e7a9d4eaf149b8c824a197973bd78e092a39a47a..4abc4b868d9ebaa02ef8e95a6e1e136b09498af3
 ---
 
-# M0：AI 可驱动的表情/动作端口（AvatarRenderer）
-
+# M0锛欰I 鍙┍鍔ㄧ殑琛ㄦ儏/鍔ㄤ綔绔彛锛圓vatarRenderer锛?
 ## Report
 
-**What was built** — 语义表现层：Core 持有 `PresentationState`（emotion/expression/motion/gaze/lip_sync/listen）；WS `presentation.set|get|reset`。壳侧 `AvatarRenderer` 端口 + `StubAvatarRenderer`（canvas 占位，参数可驱动可见变化）。以后可换 Cubism 或自研网格运行时，**不必改 Core 协议**。这是给「AI 控 Live2D 表情动作」留的通路。
-
-**Verification** — `uv run pytest -q` PASS **40**；`pnpm build` PASS；ruff PASS。
-
+**What was built** 鈥?璇箟琛ㄧ幇灞傦細Core 鎸佹湁 `PresentationState`锛坋motion/expression/motion/gaze/lip_sync/listen锛夛紱WS `presentation.set|get|reset`銆傚３渚?`AvatarRenderer` 绔彛 + `StubAvatarRenderer`锛坈anvas 鍗犱綅锛屽弬鏁板彲椹卞姩鍙鍙樺寲锛夈€備互鍚庡彲鎹?Cubism 鎴栬嚜鐮旂綉鏍艰繍琛屾椂锛?*涓嶅繀鏀?Core 鍗忚**銆傝繖鏄粰銆孉I 鎺?Live2D 琛ㄦ儏鍔ㄤ綔銆嶇暀鐨勯€氳矾銆?
+**Verification** 鈥?`uv run pytest -q` PASS **40**锛沗pnpm build` PASS锛況uff PASS銆?
 **Journey log**
-1. 不先写 Cubism/自研变形；先把语义契约与可替换端口钉死。
-2. ADR-08 默认 Cubism；自研网格仍是合法的另一 `AvatarRenderer` 实现，需后续 amendment。
-
+1. 涓嶅厛鍐?Cubism/鑷爺鍙樺舰锛涘厛鎶婅涔夊绾︿笌鍙浛鎹㈢鍙ｉ拤姝汇€?2. ADR-08 榛樿 Cubism锛涜嚜鐮旂綉鏍间粛鏄悎娉曠殑鍙︿竴 `AvatarRenderer` 瀹炵幇锛岄渶鍚庣画 amendment銆?
 ## [S1] Problem
 
-产品目标是让角色核心（含后续 AI）决定表情、动作与口型，而不是让语音/UI 各自乱画。M0 还不能完整实现自研网格/物理，也不能假定已接入 Cubism 资产，但必须先把**语义表现契约**和壳侧端口定死，避免以后接 Live2D 或自研运行时再改协议。
-
+浜у搧鐩爣鏄瑙掕壊鏍稿績锛堝惈鍚庣画 AI锛夊喅瀹氳〃鎯呫€佸姩浣滀笌鍙ｅ瀷锛岃€屼笉鏄璇煶/UI 鍚勮嚜涔辩敾銆侻0 杩樹笉鑳藉畬鏁村疄鐜拌嚜鐮旂綉鏍?鐗╃悊锛屼篃涓嶈兘鍋囧畾宸叉帴鍏?Cubism 璧勪骇锛屼絾蹇呴』鍏堟妸**璇箟琛ㄧ幇濂戠害**鍜屽３渚х鍙ｅ畾姝伙紝閬垮厤浠ュ悗鎺?Live2D 鎴栬嚜鐮旇繍琛屾椂鍐嶆敼鍗忚銆?
 ## [S2] Design
 
-### 分层
+### 鍒嗗眰
 
 ```text
-角色核心 / AI
-    |  语义 Presentation（表情名、动作、口型、注视、情绪标签）
+瑙掕壊鏍稿績 / AI
+    |  璇箟 Presentation锛堣〃鎯呭悕銆佸姩浣溿€佸彛鍨嬨€佹敞瑙嗐€佹儏缁爣绛撅級
     v
-协议  presentation.set / presentation.state
+鍗忚  presentation.set / presentation.state
     v
-壳  AvatarRenderer 端口
-    |-- StubRenderer（M0 占位：可视化参数 + 简单 canvas）
-    |-- 以后：CubismRenderer（官方 SDK）
-    |-- 以后：CustomMeshRenderer（自研网格/物理/表情）
-```
+澹? AvatarRenderer 绔彛
+    |-- StubRenderer锛圡0 鍗犱綅锛氬彲瑙嗗寲鍙傛暟 + 绠€鍗?canvas锛?    |-- 浠ュ悗锛欳ubismRenderer锛堝畼鏂?SDK锛?    |-- 浠ュ悗锛欳ustomMeshRenderer锛堣嚜鐮旂綉鏍?鐗╃悊/琛ㄦ儏锛?```
 
-**本片不实现** Cubism 兼容或自研变形网格；只保证语义层可驱动、渲染可替换。
-
-### 语义模型（最小）
+**鏈墖涓嶅疄鐜?* Cubism 鍏煎鎴栬嚜鐮斿彉褰㈢綉鏍硷紱鍙繚璇佽涔夊眰鍙┍鍔ㄣ€佹覆鏌撳彲鏇挎崲銆?
+### 璇箟妯″瀷锛堟渶灏忥級
 
 ```json
 {
@@ -53,20 +43,17 @@ commits: e7a9d4e..HEAD
 }
 ```
 
-范围：`emotion` 与 `expression/motion` 并存时，渲染层可映射；Core 只发语义，不发骨骼矩阵。
+鑼冨洿锛歚emotion` 涓?`expression/motion` 骞跺瓨鏃讹紝娓叉煋灞傚彲鏄犲皠锛汣ore 鍙彂璇箟锛屼笉鍙戦楠肩煩闃点€?
+### 鍗忚
 
-### 协议
-
-| type | 方向 | payload |
+| type | 鏂瑰悜 | payload |
 |---|---|---|
-| `presentation.set` | 命令 | 上表字段的增量（至少一项） |
-| `presentation.state` | 事件 | 完整当前状态 + `renderer: stub\|…` |
-| `presentation.reset` | 命令 | `{}` → neutral/idle |
+| `presentation.set` | 鍛戒护 | 涓婅〃瀛楁鐨勫閲忥紙鑷冲皯涓€椤癸級 |
+| `presentation.state` | 浜嬩欢 | 瀹屾暣褰撳墠鐘舵€?+ `renderer: stub\|鈥 |
+| `presentation.reset` | 鍛戒护 | `{}` 鈫?neutral/idle |
 
-Core 持有单一 `PresentationState`（进程内；M0 不落库）。壳轮询或收事件后调用 `AvatarRenderer.apply(state)`。
-
-### 壳端口
-
+Core 鎸佹湁鍗曚竴 `PresentationState`锛堣繘绋嬪唴锛汳0 涓嶈惤搴擄級銆傚３杞鎴栨敹浜嬩欢鍚庤皟鐢?`AvatarRenderer.apply(state)`銆?
+### 澹崇鍙?
 ```ts
 export interface AvatarRenderer {
   readonly id: string;
@@ -77,22 +64,19 @@ export interface AvatarRenderer {
 }
 ```
 
-Stub 画布：用简单几何示意（脸、眼、嘴开合），便于验收「AI 参数 → 画面变化」。  
-自研网格/物理或 Cubism 作为后续 `AvatarRenderer` 实现，不改协议。
-
-### 与 ADR-08 的关系
-
-ADR-08 默认 **Cubism SDK**。本片允许先 stub；**不禁止**以后 `CustomMeshRenderer`。若最终选自研，需在架构文档记 amendment，并仍实现同一端口。
-
+Stub 鐢诲竷锛氱敤绠€鍗曞嚑浣曠ず鎰忥紙鑴搞€佺溂銆佸槾寮€鍚堬級锛屼究浜庨獙鏀躲€孉I 鍙傛暟 鈫?鐢婚潰鍙樺寲銆嶃€? 
+鑷爺缃戞牸/鐗╃悊鎴?Cubism 浣滀负鍚庣画 `AvatarRenderer` 瀹炵幇锛屼笉鏀瑰崗璁€?
+### 涓?ADR-08 鐨勫叧绯?
+ADR-08 榛樿 **Cubism SDK**銆傛湰鐗囧厑璁稿厛 stub锛?*涓嶇姝?*浠ュ悗 `CustomMeshRenderer`銆傝嫢鏈€缁堥€夎嚜鐮旓紝闇€鍦ㄦ灦鏋勬枃妗ｈ amendment锛屽苟浠嶅疄鐜板悓涓€绔彛銆?
 ## [S3] Out of Scope
 
-- .moc3 加载、Cubism Framework 绑定
-- 自研骨骼蒙皮 / Verlet 物理求解
-- 多窗口同一 GPU 实例
-- 浮窗点击穿透
-
+- .moc3 鍔犺浇銆丆ubism Framework 缁戝畾
+- 鑷爺楠ㄩ钂欑毊 / Verlet 鐗╃悊姹傝В
+- 澶氱獥鍙ｅ悓涓€ GPU 瀹炰緥
+- 娴獥鐐瑰嚮绌块€?
 ## Tasks
 
-- [x] T1: Protocol + Core PresentationState — acceptance: WS `presentation.set/state/reset` 可用 (covers: S2)
-- [x] T2: 壳 AvatarRenderer + Stub 可视化 — acceptance: 改 emotion/口型 canvas 有可见变化 (covers: S2; depends: T1)
-- [x] T3: 测试与文档 — acceptance: pytest 覆盖增量合并与非法字段；规格 delivered (covers: S2; depends: T1)
+- [x] T1: Protocol + Core PresentationState 鈥?acceptance: WS `presentation.set/state/reset` 鍙敤 (covers: S2)
+- [x] T2: 澹?AvatarRenderer + Stub 鍙鍖?鈥?acceptance: 鏀?emotion/鍙ｅ瀷 canvas 鏈夊彲瑙佸彉鍖?(covers: S2; depends: T1)
+- [x] T3: 娴嬭瘯涓庢枃妗?鈥?acceptance: pytest 瑕嗙洊澧為噺鍚堝苟涓庨潪娉曞瓧娈碉紱瑙勬牸 delivered (covers: S2; depends: T1)
+
