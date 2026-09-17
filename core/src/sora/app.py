@@ -1,15 +1,13 @@
 from __future__ import annotations
 
-import asyncio
 import logging
-from dataclasses import dataclass
 from pathlib import Path
 
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora import __version__
-from sora.config import PROVIDER_STATUS, PROTOCOL_V, AppPaths, resolve_paths
+from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
 from sora.store import (
     apply_migrations,
@@ -20,16 +18,6 @@ from sora.store import (
 )
 
 logger = logging.getLogger("sora")
-
-
-@dataclass(slots=True)
-class CoreHandle:
-    paths: AppPaths
-    token: str
-    host: str
-    port: int
-    engine: AsyncEngine
-    server: uvicorn.Server
 
 
 async def open_store(
@@ -43,10 +31,6 @@ async def open_store(
     applied = await apply_migrations(engine)
     await write_app_meta(engine, core_version=__version__, protocol_v=PROTOCOL_V)
     return paths, engine, applied
-
-
-def build_app(ctx: CoreContext) -> object:
-    return create_ipc_app(ctx)
 
 
 async def run_forever(
@@ -92,12 +76,3 @@ async def run_forever(
         await server.serve()
     finally:
         await dispose_engine(engine)
-
-
-def stop(handle: CoreHandle) -> None:
-    handle.server.should_exit = True
-
-
-async def wait_closed(server: uvicorn.Server) -> None:
-    while not server.should_exit:
-        await asyncio.sleep(0.05)

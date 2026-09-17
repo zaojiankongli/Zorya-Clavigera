@@ -4,6 +4,6 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "generate": "python ../../core/scripts/generate_protocol.py"
+    "generate": "cd ../../core && uv run python scripts/generate_protocol.py"
   }
 }

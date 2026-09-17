@@ -81,8 +81,7 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
             )
         )
         existing = {
-            row[0]
-            for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            row[0] for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
         }
         if INITIAL_MIGRATION_ID not in existing:
             for stmt in _split_statements(INITIAL_SQL):
@@ -92,7 +91,8 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                 {"id": INITIAL_MIGRATION_ID, "ts": _utc_now()},
             )
             applied.append(INITIAL_MIGRATION_ID)
-        # WAL is persistent per DB but re-assert on open for clarity.
+    # journal_mode change is not safe inside an active transaction.
+    async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
     return applied
 

@@ -5,7 +5,6 @@ description = "Sora / 早空 local companion core"
 requires-python = ">=3.12"
 dependencies = [
   "pydantic>=2.13,<3",
-  "pydantic-settings>=2.15,<3",
   "fastapi>=0.141,<1",
   "uvicorn>=0.53,<1",
   "websockets>=16,<17",

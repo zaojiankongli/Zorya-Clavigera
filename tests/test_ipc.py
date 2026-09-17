@@ -1,13 +1,13 @@
 from __future__ import annotations
 
-import pytest
+from pathlib import Path
+
 import pytest_asyncio
 from starlette.testclient import TestClient
 
 from sora.config import PROVIDER_STATUS
 from sora.ipc import CoreContext, create_ipc_app
 from sora.store import apply_migrations, create_engine, dispose_engine, health_probe
-from pathlib import Path
 
 
 @pytest_asyncio.fixture
@@ -43,8 +43,6 @@ def test_ws_auth_then_hello(ctx: CoreContext) -> None:
             }
         )
         ack = ws.receive_json()
-        assert ack["type"] in {"hello.ack", "error"}
-        # auth command currently returns hello.ack
         assert ack["type"] == "hello.ack"
         ws.send_json(
             {
@@ -59,7 +57,8 @@ def test_ws_auth_then_hello(ctx: CoreContext) -> None:
         assert health["payload"]["providers"] == PROVIDER_STATUS
 
 
-def test_ws_query_token(ctx: CoreContext) -> None:
+def test_ws_url_token_rejected(ctx: CoreContext) -> None:
+    """ADR-06: token must not authenticate via URL query string."""
     client = TestClient(create_ipc_app(ctx))
     with client.websocket_connect("/ws?token=test-token-secret") as ws:
         ws.send_json(
@@ -70,8 +69,9 @@ def test_ws_query_token(ctx: CoreContext) -> None:
                 "payload": {},
             }
         )
-        health = ws.receive_json()
-        assert health["payload"]["db_ok"] is True
+        data = ws.receive_json()
+        assert data["type"] == "error"
+        assert data["payload"]["code"] == "unauthorized"
 
 
 def test_http_health(ctx: CoreContext) -> None:

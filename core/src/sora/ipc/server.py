@@ -1,24 +1,23 @@
 from __future__ import annotations
 
 import time
-from typing import Any, Callable, Awaitable
+from collections.abc import Awaitable, Callable
+from typing import Any
 
-from fastapi import FastAPI, Query, WebSocket, WebSocketDisconnect
+from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from sora import __version__
-from sora.config import PROVIDER_STATUS
+from sora.config import PROTOCOL_V, PROVIDER_STATUS
 from sora.ipc.auth import tokens_match
 from sora.protocol import (
     CommandType,
     Envelope,
-    EventType,
     make_error,
     make_health_state,
     make_hello_ack,
     parse_envelope,
 )
-from sora.store import health_probe
 
 
 class CoreContext:
@@ -43,7 +42,7 @@ class CoreContext:
 
 
 async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
-    if envelope.v != PROTOCOL_V_ACCEPT:
+    if envelope.v != PROTOCOL_V:
         return make_error("unsupported_protocol", f"unsupported protocol version {envelope.v}")
     if envelope.type == CommandType.HELLO:
         return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
@@ -61,9 +60,6 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
-PROTOCOL_V_ACCEPT = 1
-
-
 def create_ipc_app(ctx: CoreContext) -> FastAPI:
     app = FastAPI(title="sora-core", version=__version__, docs_url=None, redoc_url=None)
 
@@ -79,37 +75,34 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
         }
 
     @app.websocket("/ws")
-    async def websocket_endpoint(
-        ws: WebSocket,
-        token: str | None = Query(default=None),
-    ) -> None:
+    async def websocket_endpoint(ws: WebSocket) -> None:
+        # ADR-06: token must not travel in the URL. Auth is always the first
+        # WS message (`auth` command), after which business commands are allowed.
         await ws.accept()
-        authenticated = tokens_match(ctx.token, token)
-
-        if not authenticated:
-            # Allow first-message auth command as alternative to query token.
-            try:
-                raw = await ws.receive_json()
-            except Exception:
-                await ws.close(code=4401)
-                return
-            try:
-                envelope = parse_envelope(raw)
-            except ValidationError:
-                await ws.send_json(make_error("bad_request", "invalid envelope").model_dump(mode="json"))
-                await ws.close(code=4401)
-                return
-            provided = envelope.payload.get("token")
-            if envelope.type != CommandType.AUTH or not tokens_match(ctx.token, str(provided) if provided else None):
-                await ws.send_json(make_error("unauthorized", "invalid or missing token").model_dump(mode="json"))
-                await ws.close(code=4401)
-                return
-            authenticated = True
-            ack = await handle_command(ctx, envelope)
-            await ws.send_json(ack.model_dump(mode="json"))
-        else:
-            # Authenticated via query token: still answer optional hello if client sends later.
-            pass
+        try:
+            raw = await ws.receive_json()
+        except Exception:
+            await ws.close(code=4401)
+            return
+        try:
+            envelope = parse_envelope(raw)
+        except ValidationError:
+            await ws.send_json(
+                make_error("bad_request", "invalid envelope").model_dump(mode="json")
+            )
+            await ws.close(code=4401)
+            return
+        provided = envelope.payload.get("token")
+        if envelope.type != CommandType.AUTH or not tokens_match(
+            ctx.token, str(provided) if provided else None
+        ):
+            await ws.send_json(
+                make_error("unauthorized", "invalid or missing token").model_dump(mode="json")
+            )
+            await ws.close(code=4401)
+            return
+        ack = await handle_command(ctx, envelope)
+        await ws.send_json(ack.model_dump(mode="json"))
 
         try:
             while True:

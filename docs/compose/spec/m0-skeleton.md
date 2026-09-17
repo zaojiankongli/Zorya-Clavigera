@@ -82,7 +82,8 @@ CLI：`--data-dir`、`--cache-dir`、`--log-dir`、`--host`（默认 `127.0.0.1`
 规则：
 
 - 未知 `v` 主版本拒绝；本片只接受 `v=1`。
-- 未认证连接不得返回业务数据；鉴权通过启动令牌（查询参数或首条 `auth` 命令）。
+- 未认证连接不得返回业务数据；鉴权**仅**通过首条 `auth` 命令（payload.token）。
+- **令牌不进 URL**（对齐 ADR-06）：`/ws?token=` 不作为鉴权通道；壳通过 stdio 握手行 `SORA_CORE_READY` 获取 token。
 - `providers` 全部为 `disabled`：未配置 Chat/TTS/ASR/Embedding/Vision/Omni。
 - 日志不打印完整令牌。
 
@@ -122,5 +123,5 @@ CLI：`--data-dir`、`--cache-dir`、`--log-dir`、`--host`（默认 `127.0.0.1`
 - [x] T1: 建立 monorepo 骨架与 Python 包布局 — acceptance: `core/`、`packages/protocol/`、`shell/`、`tests/` 存在，`uv sync` 成功 (covers: S2)
 - [x] T2: 实现 protocol 模型与 fixtures — acceptance: hello/health 信封可序列化，fixtures 与 schema 一致，可生成 TS 类型 (covers: S2)
 - [x] T3: 实现 store 与初始迁移 — acceptance: 空目录首次启动创建 `state.db`，迁移可重复应用不报错，health 报告 `db_ok` (covers: S2; depends: T1)
-- [x] T4: 实现 IPC hello/health 与零 Provider — acceptance: 无 token 拒绝业务命令；有 token 可 `hello`/`health.get`；providers 均为 disabled (covers: S2; depends: T2, T3)
+- [x] T4: 实现 IPC hello/health 与零 Provider — acceptance: 无 token 拒绝业务命令；仅首条 `auth` 可鉴权（token 不进 URL）；有 token 可 `hello`/`health.get`；providers 均为 disabled (covers: S2; depends: T2, T3)
 - [x] T5: 测试与验证记录 — acceptance: `uv run pytest` 全部通过，记录命令与结果 (covers: S2; depends: T4)

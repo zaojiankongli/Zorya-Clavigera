@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from enum import StrEnum
-from typing import Annotated, Any, Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4
 
 from pydantic import BaseModel, Field
@@ -61,7 +61,7 @@ def make_health_get_command() -> Envelope:
     return Envelope(type=CommandType.HEALTH_GET, payload={})
 
 
-def make_hello_ack(*, core_version: str, data_dir: str, in_reply_to: UUID | None = None) -> Envelope:
+def make_hello_ack(*, core_version: str, data_dir: str) -> Envelope:
     payload = HelloAckPayload(
         core_version=core_version,
         protocol_v=PROTOCOL_V,
@@ -89,13 +89,12 @@ def make_health_state(
 
 
 def make_error(code: str, message: str) -> Envelope:
-    return Envelope(type=EventType.ERROR, payload=ErrorPayload(code=code, message=message).model_dump())
+    return Envelope(
+        type=EventType.ERROR, payload=ErrorPayload(code=code, message=message).model_dump()
+    )
 
 
 def parse_envelope(raw: dict[str, Any] | str | bytes) -> Envelope:
     if isinstance(raw, (str, bytes, bytearray)):
         return Envelope.model_validate_json(raw)
     return Envelope.model_validate(raw)
-
-
-EnvelopeT = Annotated[Envelope, Field(discriminator=None)]

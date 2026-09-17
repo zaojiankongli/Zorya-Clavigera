@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from platformdirs import user_cache_dir, user_data_dir, user_log_dir
+from platformdirs import user_data_dir
 
 APP_NAME = "Sora"
 PROTOCOL_V = 1
@@ -28,10 +28,14 @@ class AppPaths:
 
 
 def default_paths() -> AppPaths:
+    # Architecture mandates leaf dirs under one app root:
+    # %LOCALAPPDATA%\Sora\{data,cache,logs}
+    # platformdirs alone yields different leaf names on Windows.
+    root = Path(user_data_dir(APP_NAME, appauthor=False))
     return AppPaths(
-        data=Path(user_data_dir(APP_NAME, appauthor=False)),
-        cache=Path(user_cache_dir(APP_NAME, appauthor=False)),
-        logs=Path(user_log_dir(APP_NAME, appauthor=False)),
+        data=root / "data",
+        cache=root / "cache",
+        logs=root / "logs",
     )
 
 
