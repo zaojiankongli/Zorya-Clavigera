@@ -3,7 +3,7 @@ feature: m0-sqlite-vec
 status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: 8de9ab35ed83001665731b30cce995fd4e75f9f6..HEAD
+commits: 8de9ab35ed83001665731b30cce995fd4e75f9f6..26e74e26663edcd0f17a636b6ab8fa777e440107
 ---
 
 # M0：sqlite-vec 可选向量能力
