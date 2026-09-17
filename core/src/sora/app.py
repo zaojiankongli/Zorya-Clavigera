@@ -42,6 +42,8 @@ async def run_forever(
     port: int = 0,
     token: str | None = None,
 ) -> None:
+    import socket
+
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -53,6 +55,12 @@ async def run_forever(
     )
     auth_token = token or generate_token()
 
+    # Reserve a concrete port so the shell can read it from READY before accept loop.
+    if port == 0:
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
+            probe.bind((host, 0))
+            port = int(probe.getsockname()[1])
+
     async def _health() -> bool:
         return await health_probe(engine)
 
@@ -63,7 +71,7 @@ async def run_forever(
 
     print(
         f"SORA_CORE_READY version={__version__} protocol_v={PROTOCOL_V} "
-        f"token={auth_token} data_dir={paths.data} "
+        f"token={auth_token} host={host} port={port} data_dir={paths.data} "
         f"migrations={','.join(applied) or 'none'}",
         flush=True,
     )
