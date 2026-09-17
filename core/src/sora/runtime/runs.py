@@ -42,6 +42,9 @@ class RunController:
         stream_timeout_s: float = 60.0,
         max_retries: int = 1,
         cognition: Any | None = None,
+        entities: Any | None = None,
+        attention: Any | None = None,
+        metacog: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -49,6 +52,9 @@ class RunController:
         self._stream_timeout_s = stream_timeout_s
         self._max_retries = max_retries
         self._cognition = cognition
+        self._entities = entities
+        self._attention = attention
+        self._metacog = metacog
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -204,9 +210,22 @@ class RunController:
         if self._cognition is not None:
             try:
                 retrieved = await self._cognition.search_active(user_text, limit=5)
-                if retrieved:
+                action = "answer"
+                if self._metacog is not None:
+                    top = max((a.confidence for a in retrieved), default=0.0)
+                    assessment = await self._metacog.assess(
+                        query=user_text, hit_count=len(retrieved), top_confidence=top
+                    )
+                    action = assessment["decided_action"]
+                if retrieved and action == "answer":
                     facts = "; ".join(a.display() for a in retrieved)
                     system = system + f"\n已知用户断言（可能过期，以最新为准）：{facts}"
+                elif action == "abstain":
+                    system = system + (
+                        "\n若用户询问你没有可靠证据的事实，明确说不知道或请求确认，不要编造。"
+                    )
+                elif action == "clarify":
+                    system = system + ("\n若信息可能冲突或证据不足，先向用户确认再陈述。")
             except Exception:
                 pass
         hist_rows = await self._store.history(conversation_id, limit=40)
@@ -358,11 +377,32 @@ class RunController:
                 retrieved=[{"id": a.id, "display": a.display()} for a in retrieved],
                 recent=recent,
             )
+            meta = None
+            if self._metacog is not None:
+                top = max((a.confidence for a in retrieved), default=0.0)
+                meta = await self._metacog.assess(
+                    query=content, hit_count=len(retrieved), top_confidence=top
+                )
+            entity_labels: list[str] = []
+            if self._entities is not None:
+                for item in extract_user_assertions(content):
+                    if item["predicate"] == "name":
+                        ent = await self._entities.resolve_or_create(item["object"])
+                        entity_labels.append(ent["canonical_label"])
+            if self._attention is not None:
+                await self._attention.set_focus(
+                    conversation_id=conversation_id,
+                    current_entities=entity_labels,
+                    retrieved_memories=[a.display() for a in retrieved],
+                    open_questions=[meta["decided_action"]] if meta else [],
+                )
             await self._emit(
                 "memory.updated",
                 {
                     "conversation_id": conversation_id,
                     "retrieved": [a.display() for a in retrieved],
+                    "metacognition": meta,
+                    "entities": entity_labels,
                 },
             )
         except Exception:

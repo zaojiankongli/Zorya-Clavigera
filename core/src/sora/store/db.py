@@ -9,6 +9,7 @@ INITIAL_MIGRATION_ID = "0001_initial"
 ASSETS_MIGRATION_ID = "0002_assets"
 CONVERSATION_MIGRATION_ID = "0004_conversation"
 COGNITION_MIGRATION_ID = "0005_cognition"
+ENTITY_ATTENTION_MIGRATION_ID = "0006_entity_attention"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -172,6 +173,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": COGNITION_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(COGNITION_MIGRATION_ID)
+
+        if ENTITY_ATTENTION_MIGRATION_ID not in applied:
+            already3 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if ENTITY_ATTENTION_MIGRATION_ID not in already3:
+                await _apply_0006_entity_attention(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": ENTITY_ATTENTION_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(ENTITY_ATTENTION_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -362,6 +376,75 @@ async def _apply_0005_cognition(conn) -> None:  # type: ignore[no-untyped-def]
                 retrieved_json TEXT NOT NULL DEFAULT '[]',
                 recent_json TEXT NOT NULL DEFAULT '[]',
                 updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0006_entity_attention(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS entities (
+                entity_id TEXT PRIMARY KEY,
+                entity_type TEXT NOT NULL,
+                canonical_label TEXT NOT NULL,
+                lifecycle_status TEXT NOT NULL DEFAULT 'active',
+                merged_into TEXT,
+                created_at TEXT NOT NULL,
+                revision INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS entity_aliases (
+                alias TEXT PRIMARY KEY,
+                entity_id TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS observations (
+                observation_id TEXT PRIMARY KEY,
+                source_kind TEXT NOT NULL,
+                source_ref TEXT,
+                content TEXT NOT NULL,
+                reliability REAL NOT NULL,
+                captured_at TEXT NOT NULL,
+                valid_until TEXT
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS attention_focus (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                focus_json TEXT NOT NULL DEFAULT '{}',
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS confidence_claims (
+                claim_id TEXT PRIMARY KEY,
+                claim_type TEXT NOT NULL,
+                target_ref TEXT NOT NULL,
+                probability_band TEXT NOT NULL,
+                evidence_quality TEXT NOT NULL,
+                decided_action TEXT NOT NULL,
+                created_at TEXT NOT NULL
             )
             """
         )

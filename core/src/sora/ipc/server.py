@@ -45,6 +45,10 @@ class CoreContext:
         tools: Any | None = None,
         model_profile: str | None = None,
         cognition: Any | None = None,
+        entities: Any | None = None,
+        attention: Any | None = None,
+        metacog: Any | None = None,
+        perception: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -57,6 +61,10 @@ class CoreContext:
         self.tools = tools
         self.model_profile = model_profile or "offline-v1"
         self.cognition = cognition
+        self.entities = entities
+        self.attention = attention
+        self.metacog = metacog
+        self.perception = perception
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -281,9 +289,27 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "cognition not initialized")
         wm = await ctx.cognition.load_working_memory()
         facts = await ctx.cognition.user_model_facts()
-        return make_conversation_event(
-            "memory.state", {"working": wm, "user_facts": facts}
-        )
+        return make_conversation_event("memory.state", {"working": wm, "user_facts": facts})
+    if envelope.type == CommandType.ENTITY_RESOLVE:
+        if ctx.entities is None:
+            return make_error("unavailable", "entities not initialized")
+        label = str(envelope.payload.get("label", ""))
+        etype = str(envelope.payload.get("type", "person"))
+        try:
+            ent = await ctx.entities.resolve_or_create(label, entity_type=etype)
+        except ValueError as exc:
+            return make_error("entity_error", str(exc))
+        return make_conversation_event("cognition.state", {"entity": ent})
+    if envelope.type == CommandType.ATTENTION_GET:
+        if ctx.attention is None:
+            return make_error("unavailable", "attention not initialized")
+        focus = await ctx.attention.get_focus()
+        return make_conversation_event("cognition.state", {"attention": focus})
+    if envelope.type == CommandType.METACOG_CLAIMS:
+        if ctx.metacog is None:
+            return make_error("unavailable", "metacognition not initialized")
+        claims = await ctx.metacog.last_claims(limit=int(envelope.payload.get("limit", 10)))
+        return make_conversation_event("cognition.state", {"claims": claims})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

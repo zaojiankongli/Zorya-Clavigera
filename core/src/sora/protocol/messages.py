@@ -35,6 +35,9 @@ class CommandType(StrEnum):
     MEMORY_SEARCH = "memory.search"
     MEMORY_FORGET = "memory.forget"
     MEMORY_WORKING = "memory.working"
+    ENTITY_RESOLVE = "entity.resolve"
+    ATTENTION_GET = "attention.get"
+    METACOG_CLAIMS = "metacog.claims"
 
 
 class EventType(StrEnum):
@@ -52,6 +55,7 @@ class EventType(StrEnum):
     CORE_SNAPSHOT_STATE = "core.snapshot_state"
     MODEL_PROFILES_STATE = "model.profiles_state"
     MEMORY_STATE = "memory.state"
+    COGNITION_STATE = "cognition.state"
     ERROR = "error"
 
 

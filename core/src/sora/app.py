@@ -11,6 +11,7 @@ from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingService
 from sora.capability.tools import ToolRuntime
 from sora.cognition.store import CognitionStore
+from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.vault import Vault
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
@@ -92,6 +93,10 @@ async def run_forever(
     model_profile = active_profile_id()
     model = build_model(model_profile)
     cognition = CognitionStore(engine)
+    entities = EntityRegistry(engine)
+    attention = AttentionStore(engine)
+    metacog = Metacognition(engine)
+    perception = Perception()
 
     ctx = CoreContext(
         token=auth_token,
@@ -104,8 +109,20 @@ async def run_forever(
         tools=None,
         model_profile=model.profile_id,
         cognition=cognition,
+        entities=entities,
+        attention=attention,
+        metacog=metacog,
+        perception=perception,
     )
-    runs = RunController(conversations, model, emit=ctx.emit, cognition=cognition)
+    runs = RunController(
+        conversations,
+        model,
+        emit=ctx.emit,
+        cognition=cognition,
+        entities=entities,
+        attention=attention,
+        metacog=metacog,
+    )
     ctx.runs = runs
     ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
     app = create_ipc_app(ctx)

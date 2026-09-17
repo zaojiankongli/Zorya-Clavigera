@@ -1,4 +1,4 @@
-from __future__ import annotations
+﻿from __future__ import annotations
 
 from pathlib import Path
 
@@ -106,6 +106,7 @@ async def test_migrations_idempotent(app_paths) -> None:
             "0002_assets",
             "0004_conversation",
             "0005_cognition",
+            "0006_entity_attention",
         ]
         assert second == []
     finally:
@@ -198,3 +199,4 @@ async def test_sealed_vault_blocks_put(store: LocalObjectStore, vault: Vault) ->
     vault.lock()
     with pytest.raises(ObjectStoreError):
         await store.put_bytes(b"x", media_type="text/plain", owner_id="z")
+
