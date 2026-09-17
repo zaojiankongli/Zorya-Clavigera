@@ -3,7 +3,7 @@ feature: m1-float-window
 status: delivered
 updated: 2026-09-17
 branch: m1-float
-commits: b112a7d0bc9ff1d9bec64943e394f8fd57484ccc..HEAD
+commits: b112a7d0bc9ff1d9bec64943e394f8fd57484ccc..8d5fa6b0c5d9b1ef1b9298931102aa5e2b2aaf86
 ---
 
 # M1 收尾：浮窗 + 模型联调入口
