@@ -119,7 +119,8 @@ async def test_sensitive_object_not_plaintext_on_disk(store: LocalObjectStore, a
     )
     from sora.store.objects import object_path_for
 
-    path = object_path_for(app_paths.objects, ref.content_hash)
+    assert ref.object_key.startswith("sha256e:")
+    path = object_path_for(app_paths.objects, ref.object_key)
     raw = path.read_bytes()
     assert secret not in raw
     assert raw.startswith(b"SORAOBJ1")
@@ -133,9 +134,23 @@ async def test_public_object_plaintext(store: LocalObjectStore, app_paths) -> No
     )
     from sora.store.objects import object_path_for
 
-    path = object_path_for(app_paths.objects, ref.content_hash)
+    assert ref.object_key.startswith("sha256:")
+    path = object_path_for(app_paths.objects, ref.object_key)
     assert path.read_bytes() == data
     assert store.open_bytes(ref.object_key) == data
+
+
+async def test_same_bytes_public_then_sensitive_are_separate(store: LocalObjectStore) -> None:
+    data = b"same-bytes-two-modes"
+    pub = await store.put_bytes(
+        data, media_type="text/plain", sensitivity=Sensitivity.PUBLIC.value, owner_id="pub"
+    )
+    sec = await store.put_bytes(
+        data, media_type="text/plain", sensitivity=Sensitivity.SENSITIVE.value, owner_id="sec"
+    )
+    assert pub.object_key != sec.object_key
+    assert store.open_bytes(pub.object_key) == data
+    assert store.open_bytes(sec.object_key) == data
 
 
 async def test_delete_ref_then_gc(store: LocalObjectStore) -> None:
@@ -147,6 +162,24 @@ async def test_delete_ref_then_gc(store: LocalObjectStore) -> None:
     assert ref.object_key in collected
     with pytest.raises(ObjectStoreError):
         store.open_bytes(ref.object_key)
+
+
+async def test_gc_keeps_shared_object_when_sibling_active(store: LocalObjectStore) -> None:
+    data = b"shared-content-bytes"
+    a1 = await store.put_bytes(
+        data, media_type="application/octet-stream", owner_id="owner-a", purpose="a"
+    )
+    a2 = await store.put_bytes(
+        data, media_type="application/octet-stream", owner_id="owner-b", purpose="b"
+    )
+    assert a1.object_key == a2.object_key
+    await store.delete_reference(a1.asset_id, "test", "owner-a")
+    collected = await store.try_collect_garbage()
+    assert a1.object_key not in collected
+    assert store.open_bytes(a2.object_key) == data
+    await store.delete_reference(a2.asset_id, "test", "owner-b")
+    collected = await store.try_collect_garbage()
+    assert a2.object_key in collected
 
 
 async def test_sealed_vault_blocks_put(store: LocalObjectStore, vault: Vault) -> None:

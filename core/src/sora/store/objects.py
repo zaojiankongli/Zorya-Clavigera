@@ -14,6 +14,8 @@ from sora.config import AppPaths
 from sora.continuity.vault import Vault, VaultLockedError, decrypt_aead, encrypt_aead
 
 OBJECT_MAGIC = b"SORAOBJ1"
+PLAIN_PREFIX = "sha256:"
+ENC_PREFIX = "sha256e:"
 
 
 class ObjectOpState(StrEnum):
@@ -47,8 +49,14 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
-def object_path_for(objects_root: Path, content_hash: str) -> Path:
-    return objects_root / "sha256" / content_hash[:2] / content_hash
+def object_path_for(objects_root: Path, object_key: str) -> Path:
+    if object_key.startswith(ENC_PREFIX):
+        content_hash = object_key[len(ENC_PREFIX) :]
+        return objects_root / "enc" / "sha256" / content_hash[:2] / content_hash
+    if object_key.startswith(PLAIN_PREFIX):
+        content_hash = object_key[len(PLAIN_PREFIX) :]
+        return objects_root / "plain" / "sha256" / content_hash[:2] / content_hash
+    raise ObjectStoreError(f"unsupported object key {object_key}")
 
 
 class LocalObjectStore:
@@ -73,6 +81,8 @@ class LocalObjectStore:
         owner_id: str = "test-owner",
         purpose: str = "default",
     ) -> AssetRef:
+        if not media_type:
+            raise ObjectStoreError("media_type required")
         op_id = str(uuid.uuid4())
         self._paths.staging.mkdir(parents=True, exist_ok=True)
         self._paths.objects.mkdir(parents=True, exist_ok=True)
@@ -81,12 +91,15 @@ class LocalObjectStore:
         content_hash = hashlib.sha256(data).hexdigest()
         plain_size = len(data)
         encrypt = sensitivity != Sensitivity.PUBLIC.value
-        payload = (
-            encrypt_aead(self._object_dek(), data, aad=content_hash.encode()) if encrypt else data
-        )
-        disk_bytes = OBJECT_MAGIC + payload if encrypt else data
-        object_key = f"sha256:{content_hash}"
-        encryption_state = "aes_gcm" if encrypt else "none"
+        if encrypt:
+            payload = encrypt_aead(self._object_dek(), data, aad=content_hash.encode())
+            disk_bytes = OBJECT_MAGIC + payload
+            object_key = f"{ENC_PREFIX}{content_hash}"
+            encryption_state = "aes_gcm"
+        else:
+            disk_bytes = data
+            object_key = f"{PLAIN_PREFIX}{content_hash}"
+            encryption_state = "none"
 
         staging.write_bytes(disk_bytes)
         async with self._engine.begin() as conn:
@@ -101,12 +114,13 @@ class LocalObjectStore:
                 {"id": op_id, "key": object_key, "state": ObjectOpState.STAGED.value},
             )
 
-        dest = object_path_for(self._paths.objects, content_hash)
+        dest = object_path_for(self._paths.objects, object_key)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        if not dest.exists():
-            staging.replace(dest)
-        else:
+        # Reuse only when the same encryption class already committed this key.
+        if dest.exists():
             staging.unlink(missing_ok=True)
+        else:
+            staging.replace(dest)
 
         async with self._engine.begin() as conn:
             await conn.execute(
@@ -185,14 +199,14 @@ class LocalObjectStore:
         )
 
     def open_bytes(self, object_key: str) -> bytes:
-        if not object_key.startswith("sha256:"):
-            raise ObjectStoreError(f"unsupported object key {object_key}")
-        content_hash = object_key.split(":", 1)[1]
-        path = object_path_for(self._paths.objects, content_hash)
+        path = object_path_for(self._paths.objects, object_key)
         if not path.exists():
             raise ObjectStoreError(f"object missing: {object_key}")
         raw = path.read_bytes()
-        if raw.startswith(OBJECT_MAGIC):
+        if object_key.startswith(ENC_PREFIX):
+            if not raw.startswith(OBJECT_MAGIC):
+                raise ObjectStoreError(f"corrupt encrypted object: {object_key}")
+            content_hash = object_key[len(ENC_PREFIX) :]
             payload = raw[len(OBJECT_MAGIC) :]
             return decrypt_aead(self._object_dek(), payload, aad=content_hash.encode())
         return raw
@@ -237,16 +251,33 @@ class LocalObjectStore:
                     )
                 )
             ).all()
+
         for asset_id, object_key in rows:
-            content_hash = object_key.split(":", 1)[1]
-            path = object_path_for(self._paths.objects, content_hash)
-            if path.exists():
-                path.unlink()
             async with self._engine.begin() as conn:
+                # Keep bytes if another still-active asset shares the same object_key
+                # (content-addressed dedup: references are per-asset, object is shared).
+                sibling = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT COUNT(*) FROM assets
+                            WHERE object_key = :key
+                              AND asset_id != :asset_id
+                              AND status = 'active'
+                            """
+                        ),
+                        {"key": object_key, "asset_id": asset_id},
+                    )
+                ).scalar_one()
                 await conn.execute(
                     text("UPDATE assets SET status = 'collected' WHERE asset_id = :id"),
                     {"id": asset_id},
                 )
+            if int(sibling) > 0:
+                continue
+            path = object_path_for(self._paths.objects, object_key)
+            if path.exists():
+                path.unlink()
             removed.append(object_key)
         return removed
 
