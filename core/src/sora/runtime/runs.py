@@ -1,0 +1,305 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from typing import Any
+from uuid import uuid4
+
+from sora.application.conversation import (
+    ConversationStore,
+    MessageStatus,
+    RunStatus,
+    ToolOpState,
+)
+from sora.ports.model import ConversationModel, ModelChunk
+
+EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+
+@dataclass
+class ActiveRun:
+    run_id: str
+    conversation_id: str
+    task: asyncio.Task
+    cancelled: bool = False
+
+
+def assemble_system_prompt(*, nickname: str | None, offline: bool) -> str:
+    parts = [
+        "你是早空（Sora），一个本地数字伴侣。稳定、诚实，不假装拥有未配置的能力。",
+        "不要宣布与用户已有长期共同经历；记忆系统尚未上线。",
+    ]
+    if nickname:
+        parts.append(f"用户希望被称呼为：{nickname}。")
+    if offline:
+        parts.append("当前处于离线/零 Provider 模式，回复需明确说明未连接云模型。")
+    return "\n".join(parts)
+
+
+class RunController:
+    def __init__(
+        self,
+        store: ConversationStore,
+        model: ConversationModel,
+        emit: EmitFn,
+    ) -> None:
+        self._store = store
+        self._model = model
+        self._emit = emit
+        self._active: dict[str, ActiveRun] = {}
+        self._by_conversation: dict[str, str] = {}
+
+    def active_run_for(self, conversation_id: str) -> str | None:
+        return self._by_conversation.get(conversation_id)
+
+    async def cancel(self, run_id: str) -> bool:
+        run = await self._store.get_run(run_id)
+        if run is None:
+            return False
+        active = self._active.get(run_id)
+        if active:
+            active.cancelled = True
+            active.task.cancel()
+        if run.status in {
+            RunStatus.COMPLETE.value,
+            RunStatus.CANCELLED.value,
+            RunStatus.ERROR.value,
+        }:
+            return True
+        await self._store.set_run_status(run_id, RunStatus.CANCELLED.value, ended=True)
+        # Mark incomplete assistant message for this run as cancelled.
+        history = await self._store.history(run.conversation_id, limit=500)
+        for msg in history:
+            if msg.run_id == run_id and msg.status == MessageStatus.STREAMING.value:
+                await self._store.set_message_status(msg.id, MessageStatus.CANCELLED.value)
+                await self._emit(
+                    "conversation.run_state",
+                    {
+                        "run_id": run_id,
+                        "conversation_id": run.conversation_id,
+                        "status": RunStatus.CANCELLED.value,
+                        "message_id": msg.id,
+                    },
+                )
+        await self._emit(
+            "conversation.run_state",
+            {
+                "run_id": run_id,
+                "conversation_id": run.conversation_id,
+                "status": RunStatus.CANCELLED.value,
+            },
+        )
+        self._cleanup(run_id)
+        return True
+
+    def _cleanup(self, run_id: str) -> None:
+        active = self._active.pop(run_id, None)
+        if active:
+            cid = active.conversation_id
+            if self._by_conversation.get(cid) == run_id:
+                self._by_conversation.pop(cid, None)
+
+    async def send(
+        self,
+        *,
+        conversation_id: str | None,
+        text: str,
+        nickname: str | None = None,
+        offline: bool = True,
+    ) -> dict[str, Any]:
+        content = text.strip()
+        if not content:
+            raise ValueError("empty message")
+        if conversation_id is None:
+            conversation_id = await self._store.create_conversation()
+
+        # Single active run per conversation.
+        existing = self._by_conversation.get(conversation_id)
+        if existing:
+            await self.cancel(existing)
+
+        user_msg = await self._store.insert_message(
+            conversation_id=conversation_id,
+            role="user",
+            content=content,
+            status=MessageStatus.COMPLETE.value,
+        )
+        run_id = await self._store.create_run(
+            conversation_id=conversation_id,
+            provider_profile=self._model.profile_id,
+        )
+        assistant_msg = await self._store.insert_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content="",
+            status=MessageStatus.STREAMING.value,
+            run_id=run_id,
+        )
+        await self._store.set_run_status(run_id, RunStatus.STREAMING.value)
+        await self._emit(
+            "conversation.message",
+            {
+                "id": user_msg,
+                "conversation_id": conversation_id,
+                "role": "user",
+                "content": content,
+                "status": MessageStatus.COMPLETE.value,
+            },
+        )
+        await self._emit(
+            "conversation.run_state",
+            {
+                "run_id": run_id,
+                "conversation_id": conversation_id,
+                "status": RunStatus.STREAMING.value,
+                "message_id": assistant_msg,
+            },
+        )
+
+        task = asyncio.create_task(
+            self._run_stream(
+                run_id=run_id,
+                conversation_id=conversation_id,
+                assistant_msg=assistant_msg,
+                user_text=content,
+                nickname=nickname,
+                offline=offline,
+            )
+        )
+        self._active[run_id] = ActiveRun(run_id=run_id, conversation_id=conversation_id, task=task)
+        self._by_conversation[conversation_id] = run_id
+        return {
+            "conversation_id": conversation_id,
+            "run_id": run_id,
+            "user_message_id": user_msg,
+            "assistant_message_id": assistant_msg,
+        }
+
+    async def _run_stream(
+        self,
+        *,
+        run_id: str,
+        conversation_id: str,
+        assistant_msg: str,
+        user_text: str,
+        nickname: str | None,
+        offline: bool,
+    ) -> None:
+        system = assemble_system_prompt(nickname=nickname, offline=offline)
+        hist_rows = await self._store.history(conversation_id, limit=40)
+        history = [
+            {"role": m.role, "content": m.content}
+            for m in hist_rows
+            if m.id != assistant_msg and m.content
+        ]
+        seq = 0
+        assembled = ""
+        try:
+            async for chunk in self._model.stream(
+                system=system, history=history, user_text=user_text
+            ):
+                chunk = ModelChunk(text=chunk.text, done=chunk.done)
+                if chunk.text:
+                    assembled += chunk.text
+                    await self._store.append_message_content(assistant_msg, chunk.text)
+                    await self._emit(
+                        "conversation.delta",
+                        {
+                            "run_id": run_id,
+                            "conversation_id": conversation_id,
+                            "message_id": assistant_msg,
+                            "seq": seq,
+                            "text": chunk.text,
+                            "done": False,
+                        },
+                    )
+                    seq += 1
+                if chunk.done:
+                    break
+            await self._store.set_message_status(
+                assistant_msg, MessageStatus.COMPLETE.value, content=assembled
+            )
+            await self._store.set_run_status(run_id, RunStatus.COMPLETE.value, ended=True)
+            await self._emit(
+                "conversation.delta",
+                {
+                    "run_id": run_id,
+                    "conversation_id": conversation_id,
+                    "message_id": assistant_msg,
+                    "seq": seq,
+                    "text": "",
+                    "done": True,
+                },
+            )
+            await self._emit(
+                "conversation.message",
+                {
+                    "id": assistant_msg,
+                    "conversation_id": conversation_id,
+                    "role": "assistant",
+                    "content": assembled,
+                    "status": MessageStatus.COMPLETE.value,
+                },
+            )
+        except asyncio.CancelledError:
+            # Partial content stays; status cancelled — never claim complete.
+            await self._store.set_message_status(assistant_msg, MessageStatus.CANCELLED.value)
+            run = await self._store.get_run(run_id)
+            if run and run.status not in {RunStatus.CANCELLED.value, RunStatus.COMPLETE.value}:
+                await self._store.set_run_status(run_id, RunStatus.CANCELLED.value, ended=True)
+            await self._emit(
+                "conversation.run_state",
+                {
+                    "run_id": run_id,
+                    "conversation_id": conversation_id,
+                    "status": RunStatus.CANCELLED.value,
+                    "message_id": assistant_msg,
+                },
+            )
+        except Exception as exc:  # noqa: BLE001
+            await self._store.set_message_status(assistant_msg, MessageStatus.ERROR.value)
+            await self._store.set_run_status(
+                run_id, RunStatus.ERROR.value, error=str(exc), ended=True
+            )
+            await self._emit(
+                "conversation.run_state",
+                {
+                    "run_id": run_id,
+                    "conversation_id": conversation_id,
+                    "status": RunStatus.ERROR.value,
+                    "error": str(exc),
+                },
+            )
+        finally:
+            self._cleanup(run_id)
+
+    async def run_save_note(
+        self,
+        *,
+        notes_dir: Any,
+        text: str,
+        idempotency_key: str,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        op_id = str(uuid4())
+        args_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
+        state, is_new = await self._store.claim_tool_operation(
+            operation_id=op_id,
+            run_id=run_id,
+            name="save_note",
+            args_hash=args_hash,
+            idempotency_key=idempotency_key,
+        )
+        if not is_new:
+            return {"operation_id": op_id, "state": state, "duplicate": True}
+        path = notes_dir / f"{idempotency_key}.json"
+        notes_dir.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps({"text": text, "idempotency_key": idempotency_key}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        await self._store.finish_tool_operation(op_id, state=ToolOpState.SUCCEEDED.value)
+        return {"operation_id": op_id, "state": ToolOpState.SUCCEEDED.value, "duplicate": False}

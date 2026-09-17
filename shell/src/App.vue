@@ -47,6 +47,118 @@ const onboarding = ref<Onboarding | null>(null);
 const presentation = ref<PresentationState | null>(null);
 const wsState = ref<"idle" | "connecting" | "authed" | "error">("idle");
 const wsError = ref<string | null>(null);
+type ChatMsg = {
+  id: string;
+  role: string;
+  content: string;
+  status: string;
+};
+
+const chatText = ref("");
+const chatMessages = ref<ChatMsg[]>([]);
+const conversationId = ref<string | null>(null);
+const activeRunId = ref<string | null>(null);
+const chatError = ref<string | null>(null);
+
+function applyChatEvent(msg: { type: string; payload: Record<string, unknown> }) {
+  if (msg.type === "conversation.ack") {
+    conversationId.value = (msg.payload.conversation_id as string) ?? conversationId.value;
+    activeRunId.value = (msg.payload.run_id as string) ?? null;
+    const uid = msg.payload.user_message_id as string | undefined;
+    const aid = msg.payload.assistant_message_id as string | undefined;
+    // user message content already in local echo; ensure assistant placeholder
+    if (aid && !chatMessages.value.some((m) => m.id === aid)) {
+      chatMessages.value.push({
+        id: aid,
+        role: "assistant",
+        content: "",
+        status: "streaming",
+      });
+    }
+    if (uid) {
+      // mark last user message id if needed
+    }
+  } else if (msg.type === "conversation.delta") {
+    const mid = msg.payload.message_id as string;
+    const text = (msg.payload.text as string) || "";
+    const done = Boolean(msg.payload.done);
+    let m = chatMessages.value.find((x) => x.id === mid);
+    if (!m) {
+      m = { id: mid, role: "assistant", content: "", status: "streaming" };
+      chatMessages.value.push(m);
+    }
+    if (text) m.content += text;
+    if (done) m.status = "complete";
+  } else if (msg.type === "conversation.message") {
+    const mid = msg.payload.id as string;
+    const existing = chatMessages.value.find((x) => x.id === mid);
+    if (existing) {
+      existing.content = (msg.payload.content as string) || existing.content;
+      existing.status = (msg.payload.status as string) || existing.status;
+    } else {
+      chatMessages.value.push({
+        id: mid,
+        role: msg.payload.role as string,
+        content: (msg.payload.content as string) || "",
+        status: (msg.payload.status as string) || "complete",
+      });
+    }
+  } else if (msg.type === "conversation.run_state") {
+    const st = msg.payload.status as string;
+    if (st === "cancelled" || st === "complete" || st === "error") {
+      activeRunId.value = null;
+    }
+    const mid = msg.payload.message_id as string | undefined;
+    if (mid && st === "cancelled") {
+      const m = chatMessages.value.find((x) => x.id === mid);
+      if (m) m.status = "cancelled";
+    }
+  } else if (msg.type === "conversation.history_state") {
+    const list = (msg.payload.messages as ChatMsg[]) || [];
+    chatMessages.value = list;
+    conversationId.value = (msg.payload.conversation_id as string) ?? conversationId.value;
+  }
+}
+
+async function sendChat() {
+  const text = chatText.value.trim();
+  if (!text || wsState.value !== "authed") return;
+  chatError.value = null;
+  chatMessages.value.push({
+    id: `local-${Date.now()}`,
+    role: "user",
+    content: text,
+    status: "complete",
+  });
+  chatText.value = "";
+  try {
+    await send("conversation.send", {
+      conversation_id: conversationId.value,
+      text,
+    });
+  } catch (e) {
+    chatError.value = String(e);
+  }
+}
+
+async function cancelChat() {
+  if (!activeRunId.value) return;
+  try {
+    await send("conversation.cancel", { run_id: activeRunId.value });
+  } catch (e) {
+    chatError.value = String(e);
+  }
+}
+
+async function loadHistory() {
+  if (!conversationId.value) return;
+  try {
+    await send("conversation.history", { conversation_id: conversationId.value });
+  } catch {
+    /* ignore */
+  }
+}
+
 const demoEmotion = ref("happy");
 const demoLip = ref(0.4);
 const audioProbe = new AudioProbe();
@@ -96,6 +208,10 @@ function send(type: string, payload: Record<string, unknown> = {}) {
         if (
           msg.type === "onboarding.state" ||
           msg.type === "presentation.state" ||
+          msg.type === "conversation.ack" ||
+          msg.type === "conversation.history_state" ||
+          msg.type === "conversation.run_state" ||
+          msg.type === "tool.result" ||
           msg.type === "error" ||
           msg.type === "hello.ack"
         ) {
@@ -206,6 +322,8 @@ async function ensureWs() {
         onboarding.value = msg.payload as unknown as Onboarding;
       } else if (msg.type === "presentation.state") {
         presentation.value = msg.payload as unknown as PresentationState;
+      } else if (msg.type.startsWith("conversation.") || msg.type === "tool.result") {
+        applyChatEvent(msg as { type: string; payload: Record<string, unknown> });
       } else if (msg.type === "error") {
         wsError.value = msg.payload?.message ?? "error";
       }
@@ -381,6 +499,39 @@ onUnmounted(() => {
         <button type="button" :disabled="busy" @click="doAckAndFinish">完成引导</button>
       </template>
       <p class="error" v-if="wsError">{{ wsError }}</p>
+    </section>
+
+    <section class="card">
+      <h2>对话（离线核心）</h2>
+      <p class="muted">
+        会话 {{ conversationId ?? "（发送后创建）" }} · run {{ activeRunId ?? "无" }}
+      </p>
+      <div class="chat-log">
+        <div v-for="m in chatMessages" :key="m.id" class="chat-row" :class="m.role">
+          <span class="chat-role">{{ m.role }}</span>
+          <span class="chat-body">{{ m.content }}</span>
+          <span v-if="m.status !== 'complete'" class="chat-st">{{ m.status }}</span>
+        </div>
+      </div>
+      <div class="row">
+        <input
+          v-model="chatText"
+          type="text"
+          placeholder="说点什么…（离线模式不会联网）"
+          @keyup.enter="sendChat"
+        />
+        <button type="button" :disabled="wsState !== 'authed' || !chatText.trim()" @click="sendChat">
+          发送
+        </button>
+        <button type="button" class="ghost" :disabled="!activeRunId" @click="cancelChat">
+          取消
+        </button>
+        <button type="button" class="ghost" :disabled="!conversationId" @click="loadHistory">
+          历史
+        </button>
+      </div>
+      <p class="error" v-if="chatError">{{ chatError }}</p>
+      <p class="muted">状态存在 SQLite，重启后可恢复历史；取消后不会把半截回复标成完成。</p>
     </section>
 
     <section class="card">
@@ -638,5 +789,33 @@ code {
 .avatar-ctrl input[type="range"] {
   width: 100%;
   margin-top: 4px;
+}
+.chat-log {
+  max-height: 220px;
+  overflow: auto;
+  border: 1px solid #e6e1db;
+  border-radius: 8px;
+  padding: 8px;
+  margin-bottom: 8px;
+  background: #faf8f5;
+}
+.chat-row {
+  display: grid;
+  grid-template-columns: 64px 1fr auto;
+  gap: 8px;
+  font-size: 13px;
+  padding: 4px 0;
+  border-bottom: 1px solid #f0ebe4;
+}
+.chat-role {
+  color: #8a5a2b;
+  font-weight: 600;
+}
+.chat-st {
+  color: #a33;
+  font-size: 11px;
+}
+.chat-row input {
+  /* noop */
 }
 </style>

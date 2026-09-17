@@ -22,6 +22,10 @@ class CommandType(StrEnum):
     PRESENTATION_SET = "presentation.set"
     PRESENTATION_RESET = "presentation.reset"
     PRESENTATION_GET = "presentation.get"
+    CONVERSATION_SEND = "conversation.send"
+    CONVERSATION_CANCEL = "conversation.cancel"
+    CONVERSATION_HISTORY = "conversation.history"
+    TOOL_SAVE_NOTE = "tool.save_note"
 
 
 class EventType(StrEnum):
@@ -29,6 +33,12 @@ class EventType(StrEnum):
     HEALTH_STATE = "health.state"
     ONBOARDING_STATE = "onboarding.state"
     PRESENTATION_STATE = "presentation.state"
+    CONVERSATION_ACK = "conversation.ack"
+    CONVERSATION_DELTA = "conversation.delta"
+    CONVERSATION_MESSAGE = "conversation.message"
+    CONVERSATION_RUN_STATE = "conversation.run_state"
+    CONVERSATION_HISTORY_STATE = "conversation.history_state"
+    TOOL_RESULT = "tool.result"
     ERROR = "error"
 
 
@@ -114,6 +124,10 @@ def make_onboarding_state(payload: dict[str, Any]) -> Envelope:
 
 def make_presentation_state(payload: dict[str, Any]) -> Envelope:
     return Envelope(type=EventType.PRESENTATION_STATE, payload=payload)
+
+
+def make_conversation_event(type_: str, payload: dict[str, Any]) -> Envelope:
+    return Envelope(type=type_, payload=payload)
 
 
 def parse_envelope(raw: dict[str, Any] | str | bytes) -> Envelope:

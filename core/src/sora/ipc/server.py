@@ -3,12 +3,14 @@ from __future__ import annotations
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from sora import __version__
+from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingError, OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS
 from sora.ipc.auth import tokens_match
@@ -16,6 +18,7 @@ from sora.presence.presentation import PresentationState, default_presentation
 from sora.protocol import (
     CommandType,
     Envelope,
+    make_conversation_event,
     make_error,
     make_health_state,
     make_hello_ack,
@@ -23,6 +26,9 @@ from sora.protocol import (
     make_presentation_state,
     parse_envelope,
 )
+from sora.runtime.runs import RunController
+
+EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 
 
 class CoreContext:
@@ -35,6 +41,8 @@ class CoreContext:
         sqlite_vec: str | None = None,
         onboarding: OnboardingService | None = None,
         presentation: PresentationState | None = None,
+        conversations: ConversationStore | None = None,
+        runs: RunController | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -42,7 +50,17 @@ class CoreContext:
         self.sqlite_vec = sqlite_vec
         self.onboarding = onboarding
         self.presentation = presentation or default_presentation()
+        self.conversations = conversations
+        self.runs = runs
+        self._emit: EmitFn | None = None
         self.started_at = time.monotonic()
+
+    def set_emitter(self, emit: EmitFn | None) -> None:
+        self._emit = emit
+
+    async def emit(self, type_: str, payload: dict[str, Any]) -> None:
+        if self._emit is not None:
+            await self._emit(type_, payload)
 
     @property
     def uptime_ms(self) -> int:
@@ -108,6 +126,69 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         return make_presentation_state(ctx.presentation.to_payload())
     if envelope.type == CommandType.PRESENTATION_GET:
         return make_presentation_state(ctx.presentation.to_payload())
+    if envelope.type == CommandType.CONVERSATION_SEND:
+        if ctx.runs is None or ctx.conversations is None:
+            return make_error("unavailable", "conversation not initialized")
+        text = str(envelope.payload.get("text", ""))
+        cid = envelope.payload.get("conversation_id")
+        nickname = None
+        if ctx.onboarding is not None:
+            try:
+                snap = await ctx.onboarding.snapshot()
+                nickname = snap.nickname
+            except Exception:
+                nickname = None
+        try:
+            started = await ctx.runs.send(
+                conversation_id=str(cid) if cid else None,
+                text=text,
+                nickname=nickname,
+                offline=True,
+            )
+        except ValueError as exc:
+            return make_error("conversation_error", str(exc))
+        return make_conversation_event("conversation.ack", started)
+    if envelope.type == CommandType.CONVERSATION_CANCEL:
+        if ctx.runs is None:
+            return make_error("unavailable", "conversation not initialized")
+        run_id = str(envelope.payload.get("run_id", ""))
+        ok = await ctx.runs.cancel(run_id)
+        return make_conversation_event(
+            "conversation.run_state",
+            {"run_id": run_id, "status": "cancelled" if ok else "unknown"},
+        )
+    if envelope.type == CommandType.CONVERSATION_HISTORY:
+        if ctx.conversations is None:
+            return make_error("unavailable", "conversation not initialized")
+        cid = str(envelope.payload.get("conversation_id", ""))
+        limit = int(envelope.payload.get("limit", 100) or 100)
+        rows = await ctx.conversations.history(cid, limit=limit)
+        messages = [
+            {
+                "id": m.id,
+                "role": m.role,
+                "content": m.content,
+                "status": m.status,
+                "run_id": m.run_id,
+                "seq": m.seq,
+                "created_at": m.created_at,
+            }
+            for m in rows
+        ]
+        return make_conversation_event(
+            "conversation.history_state",
+            {"conversation_id": cid, "messages": messages},
+        )
+    if envelope.type == CommandType.TOOL_SAVE_NOTE:
+        if ctx.runs is None:
+            return make_error("unavailable", "conversation not initialized")
+        notes = Path(ctx.data_dir) / "notes"
+        text = str(envelope.payload.get("text", ""))
+        key = str(envelope.payload.get("idempotency_key", "")) or None
+        if not key:
+            return make_error("tool_error", "idempotency_key required")
+        result = await ctx.runs.run_save_note(notes_dir=notes, text=text, idempotency_key=key)
+        return make_conversation_event("tool.result", result)
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
@@ -161,6 +242,10 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
         ack = await handle_command(ctx, envelope)
         await ws.send_json(ack.model_dump(mode="json"))
 
+        async def _push(type_: str, payload: dict[str, Any]) -> None:
+            await ws.send_json(make_conversation_event(type_, payload).model_dump(mode="json"))
+
+        ctx.set_emitter(_push)
         try:
             while True:
                 raw = await ws.receive_json()
@@ -177,5 +262,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
                 await ws.send_json(reply.model_dump(mode="json"))
         except WebSocketDisconnect:
             return
+        finally:
+            ctx.set_emitter(None)
 
     return app
