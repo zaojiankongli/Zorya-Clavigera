@@ -101,7 +101,7 @@ async def test_migrations_idempotent(app_paths) -> None:
     try:
         first = await apply_migrations(eng)
         second = await apply_migrations(eng)
-        assert first == ["0001_initial", "0002_assets"]
+        assert first == ["0001_initial", "0002_assets", "0004_conversation"]
         assert second == []
     finally:
         await dispose_engine(eng)

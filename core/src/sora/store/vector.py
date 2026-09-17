@@ -75,12 +75,20 @@ def _try_load_on_connection(dbapi_connection) -> None:  # type: ignore[no-untype
             pass
 
 
+# Prevent stacking duplicate SQLAlchemy connect listeners on repeated ensure_vec calls.
+_VEC_LISTENERS: set[int] = set()
+
+
 async def ensure_vec(engine: AsyncEngine) -> tuple[bool, str | None]:
     """Register per-connection loader and probe. Returns (ok, version)."""
+    key = id(engine.sync_engine)
+    if key not in _VEC_LISTENERS:
 
-    @event.listens_for(engine.sync_engine, "connect")
-    def _on_connect(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
-        _try_load_on_connection(dbapi_connection)
+        @event.listens_for(engine.sync_engine, "connect")
+        def _on_connect(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
+            _try_load_on_connection(dbapi_connection)
+
+        _VEC_LISTENERS.add(key)
 
     # Drop pooled connections created before the listener was attached.
     await engine.dispose()

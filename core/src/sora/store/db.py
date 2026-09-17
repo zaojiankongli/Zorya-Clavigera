@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 
 INITIAL_MIGRATION_ID = "0001_initial"
 ASSETS_MIGRATION_ID = "0002_assets"
+CONVERSATION_MIGRATION_ID = "0004_conversation"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -116,7 +117,7 @@ async def create_engine(db_path: Path) -> AsyncEngine:
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:
     applied: list[str] = []
-    migrations: list[tuple[str, str]] = [
+    static: list[tuple[str, str]] = [
         (INITIAL_MIGRATION_ID, INITIAL_SQL),
         (ASSETS_MIGRATION_ID, ASSETS_SQL),
     ]
@@ -134,7 +135,7 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
         existing = {
             row[0] for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
         }
-        for migration_id, sql in migrations:
+        for migration_id, sql in static:
             if migration_id in existing:
                 continue
             for stmt in _split_statements(sql):
@@ -144,10 +145,91 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                 {"id": migration_id, "ts": _utc_now()},
             )
             applied.append(migration_id)
-    # journal_mode change is not safe inside an active transaction.
+
+        if CONVERSATION_MIGRATION_ID not in existing and CONVERSATION_MIGRATION_ID not in applied:
+            already = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if CONVERSATION_MIGRATION_ID not in already:
+                await _apply_0004_conversation(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": CONVERSATION_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(CONVERSATION_MIGRATION_ID)
+
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
     return applied
+
+
+async def _ensure_column(conn, table: str, col: str, decl: str) -> None:  # type: ignore[no-untyped-def]
+    rows = (await conn.execute(text(f"PRAGMA table_info({table})"))).all()
+    names = {r[1] for r in rows}
+    if col not in names:
+        await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {col} {decl}"))
+
+
+async def _apply_0004_conversation(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS conversations (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                state_revision INTEGER NOT NULL DEFAULT 0
+            )
+            """
+        )
+    )
+    await _ensure_column(conn, "messages", "run_id", "TEXT")
+    await _ensure_column(conn, "messages", "seq", "INTEGER NOT NULL DEFAULT 0")
+    await _ensure_column(conn, "messages", "status", "TEXT NOT NULL DEFAULT 'complete'")
+    await _ensure_column(conn, "runs", "error", "TEXT")
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS tool_operations (
+                operation_id TEXT PRIMARY KEY,
+                run_id TEXT,
+                name TEXT NOT NULL,
+                args_hash TEXT NOT NULL,
+                state TEXT NOT NULL,
+                idempotency_key TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                last_error TEXT
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_ops_idem
+            ON tool_operations (idempotency_key)
+            WHERE idempotency_key IS NOT NULL
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS interaction_evidence (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT NOT NULL,
+                run_id TEXT,
+                kind TEXT NOT NULL,
+                source TEXT NOT NULL,
+                content TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

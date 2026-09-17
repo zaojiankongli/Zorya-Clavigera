@@ -61,91 +61,17 @@ class RunRow:
 
 
 class ConversationStore:
+    """Conversation/run/tool persistence.
+
+    Schema is owned by `sora.store.db` migrations (0004_conversation).
+    """
+
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
     async def ensure_schema(self) -> None:
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE IF NOT EXISTS conversations (
-                        id TEXT PRIMARY KEY,
-                        title TEXT NOT NULL,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL,
-                        state_revision INTEGER NOT NULL DEFAULT 0
-                    )
-                    """
-                )
-            )
-            # messages/runs exist from 0001; add columns if missing (best-effort for M1).
-            await self._ensure_columns(
-                conn,
-                "messages",
-                {
-                    "conversation_id": "TEXT",
-                    "run_id": "TEXT",
-                    "seq": "INTEGER NOT NULL DEFAULT 0",
-                    "status": "TEXT NOT NULL DEFAULT 'complete'",
-                },
-            )
-            await self._ensure_columns(
-                conn,
-                "runs",
-                {
-                    "error": "TEXT",
-                },
-            )
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE IF NOT EXISTS tool_operations (
-                        operation_id TEXT PRIMARY KEY,
-                        run_id TEXT,
-                        name TEXT NOT NULL,
-                        args_hash TEXT NOT NULL,
-                        state TEXT NOT NULL,
-                        idempotency_key TEXT,
-                        created_at TEXT NOT NULL,
-                        updated_at TEXT NOT NULL,
-                        last_error TEXT
-                    )
-                    """
-                )
-            )
-            await conn.execute(
-                text(
-                    """
-                    CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_ops_idem
-                    ON tool_operations (idempotency_key)
-                    WHERE idempotency_key IS NOT NULL
-                    """
-                )
-            )
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE IF NOT EXISTS interaction_evidence (
-                        id TEXT PRIMARY KEY,
-                        conversation_id TEXT NOT NULL,
-                        run_id TEXT,
-                        kind TEXT NOT NULL,
-                        source TEXT NOT NULL,
-                        content TEXT NOT NULL,
-                        created_at TEXT NOT NULL
-                    )
-                    """
-                )
-            )
-
-    async def _ensure_columns(self, conn, table: str, cols: dict[str, str]) -> None:  # type: ignore[no-untyped-def]
-        existing = {
-            row[1] for row in (await conn.execute(text(f"PRAGMA table_info({table})"))).all()
-        }
-        for name, decl in cols.items():
-            if name not in existing:
-                await conn.execute(text(f"ALTER TABLE {table} ADD COLUMN {name} {decl}"))
+        """Compatibility no-op; call apply_migrations instead."""
+        return None
 
     async def create_conversation(self, *, title: str = "对话") -> str:
         cid = str(uuid.uuid4())
