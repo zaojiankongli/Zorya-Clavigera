@@ -77,6 +77,7 @@ class HealthStatePayload(BaseModel):
     providers: dict[str, str]
     uptime_ms: int
     sqlite_vec: str | None = None
+    model_profile: str | None = None
 
 
 class ErrorPayload(BaseModel):
@@ -109,6 +110,7 @@ def make_health_state(
     providers: dict[str, str],
     uptime_ms: int,
     sqlite_vec: str | None = None,
+    model_profile: str | None = None,
 ) -> Envelope:
     payload = HealthStatePayload(
         status="ok" if db_ok else "degraded",
@@ -117,6 +119,7 @@ def make_health_state(
         providers=providers,
         uptime_ms=uptime_ms,
         sqlite_vec=sqlite_vec,
+        model_profile=model_profile,
     )
     return Envelope(type=EventType.HEALTH_STATE, payload=payload.model_dump())
 

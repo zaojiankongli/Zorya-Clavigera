@@ -14,6 +14,7 @@ from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.vault import Vault
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
 from sora.ports.model import build_model
+from sora.ports.model_profiles import active_profile_id
 from sora.runtime.runs import RunController
 from sora.store import (
     apply_migrations,
@@ -84,7 +85,11 @@ async def run_forever(
 
     conversations = ConversationStore(engine)
     await conversations.ensure_schema()
-    model = build_model("offline")
+    recovered = await conversations.recover_incomplete_after_restart()
+    if any(recovered.values()):
+        logger.warning("restart recovery: %s", recovered)
+    model_profile = active_profile_id()
+    model = build_model(model_profile)
 
     ctx = CoreContext(
         token=auth_token,
@@ -95,6 +100,7 @@ async def run_forever(
         conversations=conversations,
         runs=None,
         tools=None,
+        model_profile=model.profile_id,
     )
     runs = RunController(conversations, model, emit=ctx.emit)
     ctx.runs = runs

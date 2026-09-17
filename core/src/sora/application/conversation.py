@@ -479,3 +479,58 @@ class ConversationStore:
             "conversations": convs,
             "messages": messages,
         }
+
+    async def recover_incomplete_after_restart(self) -> dict[str, int]:
+        """Known-boundary recovery after process restart (M1).
+
+        - streaming runs/messages → cancelled (do not fake complete)
+        - proposed/running tools → unknown (must re-approve / re-check)
+        Does not auto-resume provider generation.
+        """
+        now = _utc_now()
+        msg_n = run_n = tool_n = 0
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE messages SET status = :st
+                    WHERE status = :streaming
+                    """
+                ),
+                {"st": MessageStatus.CANCELLED.value, "streaming": MessageStatus.STREAMING.value},
+            )
+            msg_n = int(result.rowcount or 0)
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE runs SET status = :st, ended_at = :ts, error = :err
+                    WHERE status IN (:pending, :streaming)
+                    """
+                ),
+                {
+                    "st": RunStatus.CANCELLED.value,
+                    "ts": now,
+                    "err": "interrupted by restart",
+                    "pending": RunStatus.PENDING.value,
+                    "streaming": RunStatus.STREAMING.value,
+                },
+            )
+            run_n = int(result.rowcount or 0)
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE tool_operations
+                    SET state = :st, last_error = :err, updated_at = :ts
+                    WHERE state IN (:proposed, :running)
+                    """
+                ),
+                {
+                    "st": ToolOpState.UNKNOWN.value,
+                    "err": "process restarted before terminal state",
+                    "ts": now,
+                    "proposed": ToolOpState.PROPOSED.value,
+                    "running": ToolOpState.RUNNING.value,
+                },
+            )
+            tool_n = int(result.rowcount or 0)
+        return {"messages": msg_n, "runs": run_n, "tools": tool_n}

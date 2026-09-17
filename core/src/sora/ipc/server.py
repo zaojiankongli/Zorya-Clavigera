@@ -43,6 +43,7 @@ class CoreContext:
         conversations: ConversationStore | None = None,
         runs: RunController | None = None,
         tools: Any | None = None,
+        model_profile: str | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -53,6 +54,7 @@ class CoreContext:
         self.conversations = conversations
         self.runs = runs
         self.tools = tools
+        self.model_profile = model_profile or "offline-v1"
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -122,6 +124,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             providers=dict(PROVIDER_STATUS),
             uptime_ms=ctx.uptime_ms,
             sqlite_vec=ctx.sqlite_vec,
+            model_profile=ctx.model_profile,
         )
     if envelope.type == CommandType.AUTH:
         return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
@@ -260,6 +263,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
             "providers": PROVIDER_STATUS,
             "uptime_ms": ctx.uptime_ms,
             "sqlite_vec": ctx.sqlite_vec,
+            "model_profile": ctx.model_profile,
         }
 
     @app.get("/onboarding")
