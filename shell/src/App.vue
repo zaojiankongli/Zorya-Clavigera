@@ -3,6 +3,8 @@ import { invoke } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import AvatarStage from "./components/AvatarStage.vue";
 import type { PresentationState } from "./avatar/types";
+import { AudioProbe } from "./audio/probe";
+import type { AudioProbeState } from "./audio/probe";
 
 type CoreReady = {
   version: string;
@@ -47,6 +49,10 @@ const wsState = ref<"idle" | "connecting" | "authed" | "error">("idle");
 const wsError = ref<string | null>(null);
 const demoEmotion = ref("happy");
 const demoLip = ref(0.4);
+const audioProbe = new AudioProbe();
+const audio = ref<AudioProbeState>(audioProbe.snapshot());
+const linkLip = ref(true);
+let audioUnsub: (() => void) | null = null;
 
 const vaultMode = ref<"convenience" | "privacy">("convenience");
 const privacyPassword = ref("");
@@ -286,11 +292,32 @@ async function restart() {
 onMounted(() => {
   void refresh();
   timer = window.setInterval(() => void refresh(), 2500);
+  audioUnsub = audioProbe.subscribe((s) => {
+    audio.value = s;
+    if (linkLip.value && (s.phase === "playing" || s.phase === "recording")) {
+      if (socket && wsState.value === "authed") {
+        socket.send(
+          JSON.stringify({
+            v: 1,
+            revision: 0,
+            type: "presentation.set",
+            payload: {
+              lip_sync: { active: s.level > 0.05, level: s.level },
+              listen: { active: s.phase === "recording" },
+            },
+          }),
+        );
+      }
+    }
+  });
+  void audioProbe.listDevices();
 });
 
 onUnmounted(() => {
   if (timer) window.clearInterval(timer);
   socket?.close();
+  audioUnsub?.();
+  audioProbe.dispose();
 });
 </script>
 
@@ -395,6 +422,67 @@ onUnmounted(() => {
           <p class="muted">语义端口已就绪；Cubism / 自研网格可替换 Stub，不必改 Core 协议。</p>
         </div>
       </div>
+    </section>
+
+    <section class="card">
+      <h2>音频探针（本地，零 Provider）</h2>
+      <p class="muted">
+        状态：<strong>{{ audio.phase }}</strong>
+        <span v-if="audio.durationMs"> · {{ Math.round(audio.durationMs / 1000) }}s</span>
+        · 电平 {{ Math.round(audio.level * 100) }}%
+      </p>
+      <label>
+        输入设备
+        <select
+          :value="audio.selectedDeviceId ?? ''"
+          @change="audioProbe.selectDevice(($event.target as HTMLSelectElement).value)"
+        >
+          <option value="">系统默认</option>
+          <option
+            v-for="d in audio.devices.filter((x) => x.kind === 'audioinput')"
+            :key="d.deviceId"
+            :value="d.deviceId"
+          >
+            {{ d.label }}
+          </option>
+        </select>
+      </label>
+      <div class="row">
+        <button
+          type="button"
+          :disabled="audio.phase === 'recording' || audio.phase === 'requesting'"
+          @click="audioProbe.startRecording()"
+        >
+          录音
+        </button>
+        <button
+          type="button"
+          :disabled="audio.phase !== 'recording'"
+          @click="audioProbe.stopRecording()"
+        >
+          停止
+        </button>
+        <button
+          type="button"
+          class="ghost"
+          :disabled="audio.phase === 'idle'"
+          @click="audioProbe.cancelRecording(); audioProbe.stopPlayback()"
+        >
+          取消
+        </button>
+        <button type="button" :disabled="!audio.hasClip || audio.phase === 'playing'" @click="audioProbe.playClip()">
+          回放
+        </button>
+        <button type="button" class="ghost" :disabled="audio.phase !== 'playing'" @click="audioProbe.stopPlayback()">
+          停播
+        </button>
+      </div>
+      <label class="choice">
+        <input v-model="linkLip" type="checkbox" />
+        <span>回放/录音电平驱动口型（presentation lip_sync）</span>
+      </label>
+      <p class="error" v-if="audio.error">{{ audio.error }}</p>
+      <p class="muted">不上传、不调用 ASR/TTS；仅验证设备与取消链路。</p>
     </section>
 
     <section class="card">
