@@ -54,7 +54,9 @@ def main() -> int:
     schema = Envelope.model_json_schema()
     schema_path = OUT / "schemas" / "envelope.schema.json"
     schema_path.parent.mkdir(parents=True, exist_ok=True)
-    schema_path.write_text(json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+    schema_path.write_text(
+        json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
 
     ts = [
         "/* Generated from sora.protocol.Envelope. Do not edit by hand. */",
@@ -86,7 +88,9 @@ def main() -> int:
     samples = {
         "hello.command.json": make_hello_command(),
         "health.get.command.json": make_health_get_command(),
-        "hello.ack.json": make_hello_ack(core_version="0.1.0", data_dir="C:/Users/demo/AppData/Local/Sora/data"),
+        "hello.ack.json": make_hello_ack(
+            core_version="0.1.0", data_dir="C:/Users/demo/AppData/Local/Sora/data"
+        ),
         "health.state.json": make_health_state(
             core_version="0.1.0",
             db_ok=True,

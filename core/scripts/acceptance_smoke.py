@@ -7,7 +7,6 @@ import re
 import subprocess
 import sys
 import tempfile
-import time
 import urllib.request
 from pathlib import Path
 
@@ -20,7 +19,6 @@ if not PY.exists():
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="sora-accept-"))
     data = tmp / "data"
-    env = os.environ.copy()
     proc = subprocess.Popen(
         [str(PY), "-m", "sora", "--data-dir", str(data), "--host", "127.0.0.1", "--port", "0"],
         cwd=str(ROOT / "core"),
