@@ -20,6 +20,7 @@ SIM_MIGRATION_ID = "0013_simulation"
 INNER_MIGRATION_ID = "0014_inner_life"
 CULTURE_MIGRATION_ID = "0015_shared_culture"
 WORLD_MIGRATION_ID = "0016_world_learning"
+SKILL_MIGRATION_ID = "0017_skill_growth"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -326,6 +327,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": WORLD_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(WORLD_MIGRATION_ID)
+
+        if SKILL_MIGRATION_ID not in applied:
+            already14 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if SKILL_MIGRATION_ID not in already14:
+                await _apply_0017_skill(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": SKILL_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(SKILL_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -1102,6 +1116,47 @@ async def _apply_0016_world(conn) -> None:  # type: ignore[no-untyped-def]
                 position TEXT NOT NULL,
                 confidence REAL NOT NULL DEFAULT 0.4,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0017_skill(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS capabilities (
+                capability_id TEXT PRIMARY KEY,
+                name TEXT NOT NULL,
+                version TEXT NOT NULL DEFAULT '1',
+                status TEXT NOT NULL DEFAULT 'disabled',
+                risk TEXT NOT NULL DEFAULT 'low',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS skill_trials (
+                trial_id TEXT PRIMARY KEY,
+                capability_id TEXT NOT NULL,
+                outcome TEXT NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS competence_profiles (
+                capability_id TEXT PRIMARY KEY,
+                confidence REAL NOT NULL DEFAULT 0.0,
+                last_calibrated_at TEXT
             )
             """
         )

@@ -117,6 +117,7 @@ async def test_migrations_idempotent(app_paths) -> None:
             "0014_inner_life",
             "0015_shared_culture",
             "0016_world_learning",
+            "0017_skill_growth",
         ]
         assert second == []
     finally:
