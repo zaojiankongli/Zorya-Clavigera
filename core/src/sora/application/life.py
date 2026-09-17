@@ -137,8 +137,7 @@ class GoalLifeStore:
                 if int(left) == 0:
                     await conn.execute(
                         text(
-                            "UPDATE goals SET status = 'done', updated_at = :ts "
-                            "WHERE goal_id = :g"
+                            "UPDATE goals SET status = 'done', updated_at = :ts WHERE goal_id = :g"
                         ),
                         {"ts": _utc_now(), "g": goal_id},
                     )

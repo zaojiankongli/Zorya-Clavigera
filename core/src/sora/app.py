@@ -22,6 +22,7 @@ from sora.continuity.vault import Vault
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
+from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
     apply_migrations,
@@ -109,6 +110,10 @@ async def run_forever(
     relationship = SelfRelationshipStore(engine)
     goals = GoalLifeStore(engine)
     initiatives = InitiativeStore(engine)
+    temporal = TemporalRitualStore(engine)
+    missed = await temporal.reconcile_missed()
+    if missed:
+        logger.warning("ritual occurrences marked missed: %s", len(missed))
 
     ctx = CoreContext(
         token=auth_token,

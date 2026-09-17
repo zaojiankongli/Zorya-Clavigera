@@ -15,6 +15,7 @@ EMBEDDING_MIGRATION_ID = "0008_embedding_outbox"
 EMOTION_MIGRATION_ID = "0009_appraisal_emotion"
 SELF_REL_MIGRATION_ID = "0010_self_relationship"
 GOALS_MIGRATION_ID = "0011_goals_decision"
+TEMPORAL_MIGRATION_ID = "0012_temporal_ritual"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -256,6 +257,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": GOALS_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(GOALS_MIGRATION_ID)
+
+        if TEMPORAL_MIGRATION_ID not in applied:
+            already9 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if TEMPORAL_MIGRATION_ID not in already9:
+                await _apply_0012_temporal(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": TEMPORAL_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(TEMPORAL_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -826,6 +840,63 @@ async def _apply_0011_goals(conn) -> None:  # type: ignore[no-untyped-def]
                 state TEXT NOT NULL DEFAULT 'proposed',
                 expires_at TEXT,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0012_temporal(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS temporal_landmarks (
+                landmark_id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'user'
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS rituals (
+                ritual_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                schedule_hint TEXT NOT NULL DEFAULT 'daily',
+                status TEXT NOT NULL DEFAULT 'active',
+                last_fired_at TEXT,
+                requires_confirmation INTEGER NOT NULL DEFAULT 1,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS ritual_occurrences (
+                occurrence_id TEXT PRIMARY KEY,
+                ritual_id TEXT NOT NULL,
+                scheduled_for TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'pending',
+                note TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS experienced_intervals (
+                interval_id TEXT PRIMARY KEY,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                reason TEXT NOT NULL
             )
             """
         )
