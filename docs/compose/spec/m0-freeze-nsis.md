@@ -3,7 +3,7 @@ feature: m0-freeze-nsis
 status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: f99142b..HEAD
+commits: f99142b63e454fa5a5372d5669a5e3134e8dd0e6..ce2de3e912deb809eb90d03961490dc798183062
 ---
 
 # M0：PyInstaller 冻结探针 + NSIS 安装包骨架
