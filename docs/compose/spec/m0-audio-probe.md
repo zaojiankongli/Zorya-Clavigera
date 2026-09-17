@@ -3,7 +3,7 @@ feature: m0-audio-probe
 status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: 86ab728..HEAD
+commits: 86ab728c352c20538cf5d85d2cbb354c27b5990d..cea5b83a26ff80a5c0e57e6ee73d56c8abb64583
 ---
 
 # M0：音频设备最小探针
