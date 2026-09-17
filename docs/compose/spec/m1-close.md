@@ -3,7 +3,7 @@ feature: m1-close
 status: delivered
 updated: 2026-09-17
 branch: m1-close
-commits: a4f633e0f6087f02eb11d54b86971b7acfcec61e..HEAD
+commits: a4f633e0f6087f02eb11d54b86971b7acfcec61e..e37ce940be60425137dd5c1956be017ed39543e8
 ---
 
 # M1 收尾：重启恢复与验收清单
