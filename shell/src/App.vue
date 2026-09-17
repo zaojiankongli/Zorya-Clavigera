@@ -1,6 +1,8 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import AvatarStage from "./components/AvatarStage.vue";
+import type { PresentationState } from "./avatar/types";
 
 type CoreReady = {
   version: string;
@@ -40,8 +42,11 @@ type Onboarding = {
 const status = ref<CoreStatus | null>(null);
 const health = ref<Health | null>(null);
 const onboarding = ref<Onboarding | null>(null);
+const presentation = ref<PresentationState | null>(null);
 const wsState = ref<"idle" | "connecting" | "authed" | "error">("idle");
 const wsError = ref<string | null>(null);
+const demoEmotion = ref("happy");
+const demoLip = ref(0.4);
 
 const vaultMode = ref<"convenience" | "privacy">("convenience");
 const privacyPassword = ref("");
@@ -82,7 +87,12 @@ function send(type: string, payload: Record<string, unknown> = {}) {
     const onMsg = (ev: MessageEvent) => {
       try {
         const msg = JSON.parse(ev.data as string);
-        if (msg.type === "onboarding.state" || msg.type === "error" || msg.type === "hello.ack") {
+        if (
+          msg.type === "onboarding.state" ||
+          msg.type === "presentation.state" ||
+          msg.type === "error" ||
+          msg.type === "hello.ack"
+        ) {
           socket?.removeEventListener("message", onMsg);
           if (msg.type === "error") reject(new Error(msg.payload?.message ?? "error"));
           else resolve(msg);
@@ -104,6 +114,31 @@ async function refreshOnboarding() {
     }
   } catch {
     /* may not be authed yet */
+  }
+}
+
+async function refreshPresentation() {
+  try {
+    const msg = await send("presentation.get");
+    if (msg.type === "presentation.state") {
+      presentation.value = msg.payload as unknown as PresentationState;
+    }
+  } catch {
+    /* ignore */
+  }
+}
+
+async function applyDemoPresentation() {
+  try {
+    const msg = await send("presentation.set", {
+      emotion: demoEmotion.value,
+      expression: demoEmotion.value === "happy" ? "smile" : "neutral",
+      lip_sync: { active: demoLip.value > 0.05, level: demoLip.value },
+      listen: { active: demoEmotion.value === "listening" },
+    });
+    presentation.value = msg.payload as unknown as PresentationState;
+  } catch (e) {
+    wsError.value = String(e);
   }
 }
 
@@ -160,8 +195,11 @@ async function ensureWs() {
       if (msg.type === "hello.ack") {
         wsState.value = "authed";
         void refreshOnboarding();
+        void refreshPresentation();
       } else if (msg.type === "onboarding.state") {
         onboarding.value = msg.payload as unknown as Onboarding;
+      } else if (msg.type === "presentation.state") {
+        presentation.value = msg.payload as unknown as PresentationState;
       } else if (msg.type === "error") {
         wsError.value = msg.payload?.message ?? "error";
       }
@@ -319,6 +357,47 @@ onUnmounted(() => {
     </section>
 
     <section class="card">
+      <h2>表现（AI 可驱动）</h2>
+      <div class="avatar-row">
+        <AvatarStage :state="presentation" />
+        <div class="avatar-ctrl">
+          <p class="muted">
+            renderer：{{ presentation?.renderer ?? "stub" }} · emotion：{{
+              presentation?.emotion ?? "—"
+            }}
+          </p>
+          <label>
+            情绪
+            <select v-model="demoEmotion">
+              <option>neutral</option>
+              <option>happy</option>
+              <option>sad</option>
+              <option>surprised</option>
+              <option>thinking</option>
+              <option>listening</option>
+            </select>
+          </label>
+          <label>
+            口型 {{ Math.round(demoLip * 100) }}%
+            <input v-model.number="demoLip" type="range" min="0" max="1" step="0.05" />
+          </label>
+          <button type="button" :disabled="wsState !== 'authed'" @click="applyDemoPresentation">
+            应用 presentation.set
+          </button>
+          <button
+            type="button"
+            class="ghost"
+            :disabled="wsState !== 'authed'"
+            @click="send('presentation.reset').then((m) => (presentation = m.payload as any))"
+          >
+            重置
+          </button>
+          <p class="muted">语义端口已就绪；Cubism / 自研网格可替换 Stub，不必改 Core 协议。</p>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
       <h2>Core</h2>
       <p>状态：<strong>{{ status?.phase ?? "…" }}</strong></p>
       <p v-if="status?.ready">
@@ -451,5 +530,25 @@ code {
   background: #f0ebe4;
   padding: 1px 4px;
   border-radius: 4px;
+}
+.avatar-row {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+.avatar-ctrl {
+  flex: 1;
+  min-width: 200px;
+  font-size: 13px;
+}
+.avatar-ctrl label {
+  display: block;
+  margin: 8px 0;
+}
+.avatar-ctrl select,
+.avatar-ctrl input[type="range"] {
+  width: 100%;
+  margin-top: 4px;
 }
 </style>

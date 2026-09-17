@@ -57,6 +57,35 @@ def test_ws_auth_then_hello(ctx: CoreContext) -> None:
         assert health["payload"]["providers"] == PROVIDER_STATUS
 
 
+def test_ws_presentation_set(ctx: CoreContext) -> None:
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "auth",
+                "payload": {"token": "test-token-secret"},
+            }
+        )
+        assert ws.receive_json()["type"] == "hello.ack"
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "presentation.set",
+                "payload": {"emotion": "thinking", "gaze": {"x": 0.2, "y": -0.1}},
+            }
+        )
+        st = ws.receive_json()
+        assert st["type"] == "presentation.state"
+        assert st["payload"]["emotion"] == "thinking"
+        assert abs(st["payload"]["gaze"]["x"] - 0.2) < 1e-6
+        ws.send_json({"v": 1, "revision": 0, "type": "presentation.reset", "payload": {}})
+        st = ws.receive_json()
+        assert st["payload"]["emotion"] == "neutral"
+
+
 def test_ws_url_token_rejected(ctx: CoreContext) -> None:
     """ADR-06: token must not authenticate via URL query string."""
     client = TestClient(create_ipc_app(ctx))

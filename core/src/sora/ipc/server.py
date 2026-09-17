@@ -12,6 +12,7 @@ from sora import __version__
 from sora.application.onboarding import OnboardingError, OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS
 from sora.ipc.auth import tokens_match
+from sora.presence.presentation import PresentationState, default_presentation
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -19,6 +20,7 @@ from sora.protocol import (
     make_health_state,
     make_hello_ack,
     make_onboarding_state,
+    make_presentation_state,
     parse_envelope,
 )
 
@@ -32,12 +34,14 @@ class CoreContext:
         health_fn: Callable[[], Awaitable[bool]],
         sqlite_vec: str | None = None,
         onboarding: OnboardingService | None = None,
+        presentation: PresentationState | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
         self._health_fn = health_fn
         self.sqlite_vec = sqlite_vec
         self.onboarding = onboarding
+        self.presentation = presentation or default_presentation()
         self.started_at = time.monotonic()
 
     @property
@@ -93,6 +97,17 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
     if envelope.type.startswith("onboarding."):
         return await _onboarding_reply(ctx, envelope)
+    if envelope.type == CommandType.PRESENTATION_SET:
+        try:
+            ctx.presentation = ctx.presentation.apply_patch(dict(envelope.payload))
+        except ValueError as exc:
+            return make_error("presentation_error", str(exc))
+        return make_presentation_state(ctx.presentation.to_payload())
+    if envelope.type == CommandType.PRESENTATION_RESET:
+        ctx.presentation = default_presentation(renderer=ctx.presentation.renderer)
+        return make_presentation_state(ctx.presentation.to_payload())
+    if envelope.type == "presentation.get":
+        return make_presentation_state(ctx.presentation.to_payload())
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
