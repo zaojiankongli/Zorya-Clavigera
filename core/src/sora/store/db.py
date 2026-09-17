@@ -6,6 +6,7 @@ from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 INITIAL_MIGRATION_ID = "0001_initial"
+ASSETS_MIGRATION_ID = "0002_assets"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -48,6 +49,52 @@ CREATE TABLE IF NOT EXISTS runs (
 );
 """
 
+ASSETS_SQL = """
+CREATE TABLE IF NOT EXISTS assets (
+    asset_id TEXT PRIMARY KEY,
+    object_key TEXT NOT NULL,
+    storage_profile TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    content_hash TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    source_kind TEXT,
+    source_ref TEXT,
+    sensitivity TEXT NOT NULL,
+    encryption_state TEXT NOT NULL,
+    retention_policy TEXT,
+    status TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS asset_references (
+    asset_id TEXT NOT NULL,
+    owner_type TEXT NOT NULL,
+    owner_id TEXT NOT NULL,
+    purpose TEXT,
+    created_at TEXT NOT NULL,
+    deleted_at TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_asset_references_lookup
+    ON asset_references (asset_id, owner_type, owner_id);
+
+CREATE TABLE IF NOT EXISTS asset_variants (
+    source_asset_id TEXT NOT NULL,
+    variant_asset_id TEXT NOT NULL,
+    variant_type TEXT NOT NULL,
+    generator_version TEXT
+);
+
+CREATE TABLE IF NOT EXISTS object_operations (
+    operation_id TEXT PRIMARY KEY,
+    object_key TEXT,
+    operation_type TEXT NOT NULL,
+    state TEXT NOT NULL,
+    attempt INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT
+);
+"""
+
 
 def _sqlite_url(db_path: Path) -> str:
     return f"sqlite+aiosqlite:///{db_path.as_posix()}"
@@ -69,6 +116,10 @@ async def create_engine(db_path: Path) -> AsyncEngine:
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:
     applied: list[str] = []
+    migrations: list[tuple[str, str]] = [
+        (INITIAL_MIGRATION_ID, INITIAL_SQL),
+        (ASSETS_MIGRATION_ID, ASSETS_SQL),
+    ]
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -83,14 +134,16 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
         existing = {
             row[0] for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
         }
-        if INITIAL_MIGRATION_ID not in existing:
-            for stmt in _split_statements(INITIAL_SQL):
+        for migration_id, sql in migrations:
+            if migration_id in existing:
+                continue
+            for stmt in _split_statements(sql):
                 await conn.execute(text(stmt))
             await conn.execute(
                 text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                {"id": INITIAL_MIGRATION_ID, "ts": _utc_now()},
+                {"id": migration_id, "ts": _utc_now()},
             )
-            applied.append(INITIAL_MIGRATION_ID)
+            applied.append(migration_id)
     # journal_mode change is not safe inside an active transaction.
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))

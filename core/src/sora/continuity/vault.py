@@ -1,0 +1,296 @@
+from __future__ import annotations
+
+import ctypes
+import json
+import os
+import secrets
+from dataclasses import dataclass
+from enum import StrEnum
+from pathlib import Path
+from typing import Any
+
+from cryptography.exceptions import InvalidTag
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.hashes import SHA256
+from cryptography.hazmat.primitives.kdf.hkdf import HKDF
+from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+VAULT_SCHEMA_VERSION = 1
+VMK_BYTES = 32
+NONCE_BYTES = 12
+SCRYPT_N = 2**14
+SCRYPT_R = 8
+SCRYPT_P = 1
+OBJECT_DEK_INFO = b"sora-object-store-v1"
+
+
+class VaultState(StrEnum):
+    SEALED = "sealed"
+    UNLOCKING = "unlocking"
+    UNLOCKED = "unlocked"
+    LOCKING = "locking"
+
+
+class VaultError(Exception):
+    """Base vault error."""
+
+
+class VaultNotFoundError(VaultError):
+    pass
+
+
+class VaultAlreadyExistsError(VaultError):
+    pass
+
+
+class VaultLockedError(VaultError):
+    pass
+
+
+class VaultUnlockError(VaultError):
+    pass
+
+
+class UnsupportedPlatformError(VaultError):
+    pass
+
+
+# --- Windows DPAPI (current user) ---
+
+
+class _DATA_BLOB(ctypes.Structure):
+    _fields_ = [("cbData", ctypes.c_uint32), ("pbData", ctypes.POINTER(ctypes.c_byte))]
+
+
+def _dpapi_protect(data: bytes) -> bytes:
+    if os.name != "nt":
+        raise UnsupportedPlatformError("DPAPI convenience mode requires Windows")
+    crypt32 = ctypes.windll.crypt32
+    in_buf = ctypes.create_string_buffer(data)
+    in_blob = _DATA_BLOB(len(data), ctypes.cast(in_buf, ctypes.POINTER(ctypes.c_byte)))
+    out_blob = _DATA_BLOB()
+    if not crypt32.CryptProtectData(
+        ctypes.byref(in_blob),
+        "sora-vault-vmk",
+        None,
+        None,
+        None,
+        0,  # CRYPTPROTECT_UI_FORBIDDEN
+        ctypes.byref(out_blob),
+    ):
+        raise VaultError(f"CryptProtectData failed: {ctypes.GetLastError()}")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+
+
+def _dpapi_unprotect(data: bytes) -> bytes:
+    if os.name != "nt":
+        raise UnsupportedPlatformError("DPAPI convenience mode requires Windows")
+    crypt32 = ctypes.windll.crypt32
+    in_buf = ctypes.create_string_buffer(data)
+    in_blob = _DATA_BLOB(len(data), ctypes.cast(in_buf, ctypes.POINTER(ctypes.c_byte)))
+    out_blob = _DATA_BLOB()
+    if not crypt32.CryptUnprotectData(
+        ctypes.byref(in_blob),
+        None,
+        None,
+        None,
+        None,
+        0,
+        ctypes.byref(out_blob),
+    ):
+        raise VaultUnlockError("DPAPI unwrap failed (wrong user or corrupted blob)")
+    try:
+        return ctypes.string_at(out_blob.pbData, out_blob.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out_blob.pbData)
+
+
+def derive_kek(
+    password: str, *, salt: bytes, n: int = SCRYPT_N, r: int = SCRYPT_R, p: int = SCRYPT_P
+) -> bytes:
+    return Scrypt(salt=salt, length=32, n=n, r=r, p=p).derive(password.encode("utf-8"))
+
+
+def encrypt_aead(key: bytes, plaintext: bytes, *, aad: bytes = b"") -> bytes:
+    nonce = secrets.token_bytes(NONCE_BYTES)
+    ct = AESGCM(key).encrypt(nonce, plaintext, aad if aad else None)
+    return nonce + ct
+
+
+def decrypt_aead(key: bytes, blob: bytes, *, aad: bytes = b"") -> bytes:
+    if len(blob) < NONCE_BYTES + 16:
+        raise VaultUnlockError("ciphertext too short")
+    nonce, ct = blob[:NONCE_BYTES], blob[NONCE_BYTES:]
+    try:
+        return AESGCM(key).decrypt(nonce, ct, aad if aad else None)
+    except InvalidTag as exc:
+        raise VaultUnlockError("authentication failed") from exc
+
+
+@dataclass
+class VaultMeta:
+    schema_version: int
+    mode: str  # convenience | privacy
+    key_version: int
+    wrapped_vmk_dpapi: str | None
+    wrapped_vmk_password: str | None
+    kdf: dict[str, Any] | None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "schema_version": self.schema_version,
+            "mode": self.mode,
+            "key_version": self.key_version,
+            "wrapped_vmk_dpapi": self.wrapped_vmk_dpapi,
+            "wrapped_vmk_password": self.wrapped_vmk_password,
+            "kdf": self.kdf,
+        }
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> VaultMeta:
+        return cls(
+            schema_version=int(raw["schema_version"]),
+            mode=str(raw["mode"]),
+            key_version=int(raw["key_version"]),
+            wrapped_vmk_dpapi=raw.get("wrapped_vmk_dpapi"),
+            wrapped_vmk_password=raw.get("wrapped_vmk_password"),
+            kdf=raw.get("kdf"),
+        )
+
+
+class Vault:
+    def __init__(self, path: Path) -> None:
+        self._path = path
+        self._state = VaultState.SEALED
+        self._vmk: bytes | None = None
+        self._meta: VaultMeta | None = None
+
+    @property
+    def state(self) -> VaultState:
+        return self._state
+
+    @property
+    def path(self) -> Path:
+        return self._path
+
+    def exists(self) -> bool:
+        return self._path.exists()
+
+    def create_convenience(self) -> None:
+        self._require_absent()
+        vmk = secrets.token_bytes(VMK_BYTES)
+        wrapped = _dpapi_protect(vmk)
+        meta = VaultMeta(
+            schema_version=VAULT_SCHEMA_VERSION,
+            mode="convenience",
+            key_version=1,
+            wrapped_vmk_dpapi=wrapped.hex(),
+            wrapped_vmk_password=None,
+            kdf=None,
+        )
+        self._write_meta(meta)
+        self._meta = meta
+        self._vmk = vmk
+        self._state = VaultState.UNLOCKED
+
+    def create_privacy(self, password: str) -> None:
+        if not password:
+            raise VaultError("password required")
+        self._require_absent()
+        vmk = secrets.token_bytes(VMK_BYTES)
+        salt = secrets.token_bytes(16)
+        kek = derive_kek(password, salt=salt)
+        wrapped = encrypt_aead(kek, vmk, aad=b"vmk")
+        # Convenience wrap is optional; privacy mode does not auto-unlock.
+        meta = VaultMeta(
+            schema_version=VAULT_SCHEMA_VERSION,
+            mode="privacy",
+            key_version=1,
+            wrapped_vmk_dpapi=None,
+            wrapped_vmk_password=wrapped.hex(),
+            kdf={"alg": "scrypt", "salt": salt.hex(), "n": SCRYPT_N, "r": SCRYPT_R, "p": SCRYPT_P},
+        )
+        self._write_meta(meta)
+        self._meta = meta
+        self._vmk = vmk
+        self._state = VaultState.UNLOCKED
+
+    def unlock(self, password: str | None = None) -> None:
+        if self._state == VaultState.UNLOCKED:
+            return
+        meta = self._read_meta()
+        self._state = VaultState.UNLOCKING
+        try:
+            if meta.mode == "convenience":
+                if not meta.wrapped_vmk_dpapi:
+                    raise VaultUnlockError("missing DPAPI wrap")
+                self._vmk = _dpapi_unprotect(bytes.fromhex(meta.wrapped_vmk_dpapi))
+            elif meta.mode == "privacy":
+                if password is None:
+                    raise VaultUnlockError("password required")
+                if not meta.wrapped_vmk_password or not meta.kdf:
+                    raise VaultUnlockError("missing password wrap")
+                kek = derive_kek(
+                    password,
+                    salt=bytes.fromhex(meta.kdf["salt"]),
+                    n=int(meta.kdf["n"]),
+                    r=int(meta.kdf["r"]),
+                    p=int(meta.kdf["p"]),
+                )
+                self._vmk = decrypt_aead(kek, bytes.fromhex(meta.wrapped_vmk_password), aad=b"vmk")
+            else:
+                raise VaultUnlockError(f"unknown mode {meta.mode}")
+        except Exception:
+            self._vmk = None
+            self._state = VaultState.SEALED
+            raise
+        self._meta = meta
+        self._state = VaultState.UNLOCKED
+
+    def lock(self) -> None:
+        self._state = VaultState.LOCKING
+        self._vmk = None
+        self._state = VaultState.SEALED
+
+    @property
+    def vmk(self) -> bytes:
+        if self._state != VaultState.UNLOCKED or self._vmk is None:
+            raise VaultLockedError("vault is sealed")
+        return self._vmk
+
+    @property
+    def object_dek(self) -> bytes:
+        return HKDF(
+            algorithm=SHA256(),
+            length=32,
+            salt=None,
+            info=OBJECT_DEK_INFO,
+        ).derive(self.vmk)
+
+    @property
+    def mode(self) -> str | None:
+        return (
+            self._meta.mode if self._meta else (self._read_meta().mode if self.exists() else None)
+        )
+
+    def _require_absent(self) -> None:
+        if self.exists():
+            raise VaultAlreadyExistsError(f"vault already exists: {self._path}")
+
+    def _write_meta(self, meta: VaultMeta) -> None:
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = self._path.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(meta.to_dict(), indent=2) + "\n", encoding="utf-8")
+        tmp.replace(self._path)
+
+    def _read_meta(self) -> VaultMeta:
+        if not self.exists():
+            raise VaultNotFoundError(f"vault not found: {self._path}")
+        raw = json.loads(self._path.read_text(encoding="utf-8"))
+        meta = VaultMeta.from_dict(raw)
+        if meta.schema_version != VAULT_SCHEMA_VERSION:
+            raise VaultError(f"unsupported vault schema {meta.schema_version}")
+        return meta
