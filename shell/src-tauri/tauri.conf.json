@@ -16,6 +16,19 @@
         "title": "早空 Sora",
         "width": 960,
         "height": 680
+      },
+      {
+        "label": "float",
+        "url": "float.html",
+        "title": "早空",
+        "width": 280,
+        "height": 360,
+        "resizable": false,
+        "decorations": false,
+        "alwaysOnTop": true,
+        "transparent": true,
+        "skipTaskbar": true,
+        "visible": false
       }
     ],
     "security": {

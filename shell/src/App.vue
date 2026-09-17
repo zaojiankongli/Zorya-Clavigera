@@ -161,6 +161,7 @@ async function loadHistory() {
 
 const demoEmotion = ref("happy");
 const demoLip = ref(0.4);
+const modelProfiles = ref<Array<Record<string, unknown>>>([]);
 const audioProbe = new AudioProbe();
 const audio = ref<AudioProbeState>(audioProbe.snapshot());
 const linkLip = ref(true);
@@ -332,7 +333,7 @@ async function ensureWs() {
         conversationId.value =
           (msg.payload.conversation_id as string) ?? conversationId.value;
       } else if (msg.type === "model.profiles_state") {
-        /* profiles available via console/debug for M1 */
+        modelProfiles.value = (msg.payload.profiles as Array<Record<string, unknown>>) || [];
       } else if (msg.type === "error") {
         wsError.value = msg.payload?.message ?? "error";
       }
@@ -666,6 +667,12 @@ onUnmounted(() => {
       </p>
       <p class="error" v-if="status?.error">{{ status.error }}</p>
       <button type="button" @click="restart">重启 Core</button>
+      <button type="button" class="ghost" @click="invoke('toggle_float_window')">
+        浮窗
+      </button>
+      <button type="button" class="ghost" @click="send('model.profiles').catch(() => {})">
+        模型 Profile
+      </button>
     </section>
 
     <section class="card">
@@ -678,6 +685,20 @@ onUnmounted(() => {
         </ul>
       </template>
       <p v-else class="muted">暂无</p>
+    </section>
+
+    <section class="card" v-if="modelProfiles.length">
+      <h2>模型 Profile</h2>
+      <ul class="providers">
+        <li v-for="p in modelProfiles" :key="p.id as string">
+          {{ p.id }} · {{ p.available ? "可用" : "无 Key/不可用" }}
+          <span v-if="p.active">（当前）</span>
+          — {{ p.label }}
+        </li>
+      </ul>
+      <p class="muted">
+        有 Key 时设置环境变量 SORA_OPENAI_API_KEY / SORA_MODEL_PROFILE=openai-compatible-default
+      </p>
     </section>
 
     <section class="card">

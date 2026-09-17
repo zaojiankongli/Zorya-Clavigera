@@ -49,6 +49,28 @@ fn core_dir() -> std::path::PathBuf {
 }
 
 #[tauri::command]
+fn show_main_window(app: tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+#[tauri::command]
+fn toggle_float_window(app: tauri::AppHandle) -> Result<bool, String> {
+    if let Some(win) = app.get_webview_window("float") {
+        if win.is_visible().unwrap_or(false) {
+            let _ = win.hide();
+            return Ok(false);
+        }
+        let _ = win.show();
+        let _ = win.set_focus();
+        return Ok(true);
+    }
+    Err("float window missing".into())
+}
+
+#[tauri::command]
 fn core_status(state: tauri::State<'_, AppState>) -> CoreStatus {
     let mut sup = state.supervisor.lock().unwrap();
     let _ = sup.maybe_restart();
@@ -124,7 +146,9 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             core_status,
             core_restart,
-            core_health
+            core_health,
+            show_main_window,
+            toggle_float_window
         ])
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
@@ -135,8 +159,9 @@ pub fn run() {
         })
         .setup(|app| {
             let show = MenuItem::with_id(app, "show", "显示主窗", true, None::<&str>)?;
+            let float = MenuItem::with_id(app, "float", "显示浮窗", true, None::<&str>)?;
             let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
-            let menu = Menu::with_items(app, &[&show, &quit])?;
+            let menu = Menu::with_items(app, &[&show, &float, &quit])?;
             let _tray = TrayIconBuilder::with_id("sora-tray")
                 .icon(app.default_window_icon().cloned().expect("tray icon"))
                 .tooltip("早空 Sora")
@@ -147,6 +172,16 @@ pub fn run() {
                         if let Some(win) = app.get_webview_window("main") {
                             let _ = win.show();
                             let _ = win.set_focus();
+                        }
+                    }
+                    "float" => {
+                        if let Some(win) = app.get_webview_window("float") {
+                            if win.is_visible().unwrap_or(false) {
+                                let _ = win.hide();
+                            } else {
+                                let _ = win.show();
+                                let _ = win.set_focus();
+                            }
                         }
                     }
                     "quit" => {
