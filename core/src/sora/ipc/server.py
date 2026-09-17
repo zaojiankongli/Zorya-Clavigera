@@ -106,7 +106,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     if envelope.type == CommandType.PRESENTATION_RESET:
         ctx.presentation = default_presentation(renderer=ctx.presentation.renderer)
         return make_presentation_state(ctx.presentation.to_payload())
-    if envelope.type == "presentation.get":
+    if envelope.type == CommandType.PRESENTATION_GET:
         return make_presentation_state(ctx.presentation.to_payload())
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 

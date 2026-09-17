@@ -225,9 +225,7 @@ impl CoreSupervisor {
         let data = data_dir.to_string_lossy().to_string();
         let cache = cache_dir.to_string_lossy().to_string();
         let logs = logs_dir.to_string_lossy().to_string();
-        let common = vec![
-            "-m".into(),
-            "sora".into(),
+        let cli_flags: Vec<String> = vec![
             "--data-dir".into(),
             data,
             "--cache-dir".into(),
@@ -241,27 +239,38 @@ impl CoreSupervisor {
         ];
 
         if let Ok(cmd) = std::env::var("SORA_CORE_CMD") {
-            // Full command line override: first token is program, rest are args before -m sora
             let mut parts = cmd.split_whitespace().map(|s| s.to_string()).collect::<Vec<_>>();
             if parts.is_empty() {
                 return Err("SORA_CORE_CMD empty".into());
             }
             let program = parts.remove(0);
             let mut args = parts;
-            args.extend(common);
+            args.extend(cli_flags);
             return Ok((program, args));
+        }
+
+        // Prefer PyInstaller onedir (ADR-09) when present.
+        let frozen = self.core_dir.join("dist").join("sora-core").join(if cfg!(windows) {
+            "sora-core.exe"
+        } else {
+            "sora-core"
+        });
+        if frozen.is_file() {
+            return Ok((frozen.to_string_lossy().to_string(), cli_flags));
         }
 
         // Dev default: uv run --project <core_dir> python -m sora ...
         let uv = if cfg!(windows) { "uv.exe" } else { "uv" }.to_string();
         let core_dir = self.core_dir.to_string_lossy().to_string();
-        let mut args = vec![
+        let mut args: Vec<String> = vec![
             "run".into(),
             "--project".into(),
             core_dir,
             "python".into(),
+            "-m".into(),
+            "sora".into(),
         ];
-        args.extend(common);
+        args.extend(cli_flags);
         Ok((uv, args))
     }
 

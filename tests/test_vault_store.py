@@ -62,6 +62,13 @@ def test_vault_privacy_roundtrip(app_paths) -> None:
     vault.create_privacy("s3cret-pass")
     assert vault.state == VaultState.UNLOCKED
     dek = vault.object_dek
+    import json
+
+    meta = json.loads(app_paths.vault_path.read_text(encoding="utf-8"))
+    assert meta["mode"] == "privacy"
+    if meta.get("wrapped_vmk_dpapi"):
+        # Dual wrap present on Windows; password still required to unlock.
+        assert meta["wrapped_vmk_password"]
     vault.lock()
     assert vault.state == VaultState.SEALED
     with pytest.raises(VaultLockedError):

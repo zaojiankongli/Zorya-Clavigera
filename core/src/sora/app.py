@@ -45,8 +45,6 @@ async def run_forever(
     token: str | None = None,
     enable_sqlite_vec: bool = False,
 ) -> None:
-    import socket
-
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
@@ -58,12 +56,7 @@ async def run_forever(
     )
     auth_token = token or generate_token()
 
-    # Reserve a concrete port so the shell can read it from READY before accept loop.
-    if port == 0:
-        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-            probe.bind((host, 0))
-            port = int(probe.getsockname()[1])
-
+    # Bind port=0 and announce the real port only after uvicorn owns the socket.
     sqlite_vec_status: str | None = None
     from sora.store.vector import ensure_vec, is_enabled_from_env
 
@@ -95,13 +88,30 @@ async def run_forever(
     app = create_ipc_app(ctx)
     config = uvicorn.Config(app, host=host, port=port, log_level="info", ws="websockets")
     server = uvicorn.Server(config)
+    original_startup = server.startup
 
-    print(
-        f"SORA_CORE_READY version={__version__} protocol_v={PROTOCOL_V} "
-        f"token={auth_token} host={host} port={port} data_dir={paths.data} "
-        f"migrations={','.join(applied) or 'none'}",
-        flush=True,
-    )
+    async def _startup(sockets=None):  # type: ignore[no-untyped-def]
+        await original_startup(sockets=sockets)
+        bound_port = port
+        try:
+            if sockets:
+                bound_port = int(sockets[0].getsockname()[1])
+            elif getattr(server, "servers", None):
+                bound_port = int(server.servers[0].sockets[0].getsockname()[1])
+        except Exception:
+            bound_port = port
+        if bound_port == 0:
+            # Should not happen after bind; fail loudly for the shell.
+            logger.error("core bound port unknown")
+        print(
+            f"SORA_CORE_READY version={__version__} protocol_v={PROTOCOL_V} "
+            f"token={auth_token} host={host} port={bound_port} data_dir={paths.data} "
+            f"migrations={','.join(applied) or 'none'}",
+            flush=True,
+        )
+
+    server.startup = _startup  # type: ignore[method-assign]
+
     logger.info(
         "starting core providers=%s redacted_token=%s",
         PROVIDER_STATUS,

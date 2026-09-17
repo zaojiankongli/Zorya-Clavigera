@@ -21,6 +21,7 @@ class CommandType(StrEnum):
     ONBOARDING_COMPLETE = "onboarding.complete"
     PRESENTATION_SET = "presentation.set"
     PRESENTATION_RESET = "presentation.reset"
+    PRESENTATION_GET = "presentation.get"
 
 
 class EventType(StrEnum):
@@ -116,6 +117,6 @@ def make_presentation_state(payload: dict[str, Any]) -> Envelope:
 
 
 def parse_envelope(raw: dict[str, Any] | str | bytes) -> Envelope:
-    if isinstance(raw, (str, bytes, bytearray)):
+    if isinstance(raw, str | bytes | bytearray):
         return Envelope.model_validate_json(raw)
     return Envelope.model_validate(raw)

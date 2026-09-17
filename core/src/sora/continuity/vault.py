@@ -203,15 +203,28 @@ class Vault:
         vmk = secrets.token_bytes(VMK_BYTES)
         salt = secrets.token_bytes(16)
         kek = derive_kek(password, salt=salt)
-        wrapped = encrypt_aead(kek, vmk, aad=b"vmk")
-        # Convenience wrap is optional; privacy mode does not auto-unlock.
+        wrapped_pw = encrypt_aead(kek, vmk, aad=b"vmk")
+        # Architecture: privacy mode also keeps a DPAPI wrap when available
+        # (does not auto-unlock; password remains required).
+        wrapped_dpapi: str | None = None
+        if os.name == "nt":
+            try:
+                wrapped_dpapi = _dpapi_protect(vmk).hex()
+            except VaultError:
+                wrapped_dpapi = None
         meta = VaultMeta(
             schema_version=VAULT_SCHEMA_VERSION,
             mode="privacy",
             key_version=1,
-            wrapped_vmk_dpapi=None,
-            wrapped_vmk_password=wrapped.hex(),
-            kdf={"alg": "scrypt", "salt": salt.hex(), "n": SCRYPT_N, "r": SCRYPT_R, "p": SCRYPT_P},
+            wrapped_vmk_dpapi=wrapped_dpapi,
+            wrapped_vmk_password=wrapped_pw.hex(),
+            kdf={
+                "alg": "scrypt",
+                "salt": salt.hex(),
+                "n": SCRYPT_N,
+                "r": SCRYPT_R,
+                "p": SCRYPT_P,
+            },
         )
         self._write_meta(meta)
         self._meta = meta
