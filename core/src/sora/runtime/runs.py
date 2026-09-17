@@ -45,6 +45,7 @@ class RunController:
         entities: Any | None = None,
         attention: Any | None = None,
         metacog: Any | None = None,
+        activity: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -55,6 +56,7 @@ class RunController:
         self._entities = entities
         self._attention = attention
         self._metacog = metacog
+        self._activity = activity
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -176,6 +178,8 @@ class RunController:
             await self._ingest_user_memory(
                 conversation_id=conversation_id, run_id=run_id, content=content
             )
+        if self._activity is not None:
+            await self._maybe_shared_story(conversation_id=conversation_id, content=content)
 
         task = asyncio.create_task(
             self._run_stream(
@@ -207,6 +211,14 @@ class RunController:
         offline: bool,
     ) -> None:
         system = assemble_system_prompt(nickname=nickname, offline=offline)
+        if self._activity is not None:
+            try:
+                agreements = await self._activity.active_agreements()
+                if agreements:
+                    lines = "; ".join(a["text"] for a in agreements[:8])
+                    system += f"\n相处约定（应遵守）：{lines}"
+            except Exception:
+                pass
         if self._cognition is not None:
             try:
                 retrieved = await self._cognition.search_active(user_text, limit=5)
@@ -407,6 +419,33 @@ class RunController:
             )
         except Exception:
             # Cognition failure must not break conversation turn.
+            pass
+
+    async def _maybe_shared_story(self, *, conversation_id: str, content: str) -> None:
+        """Rule-triggered shared story project (C0)."""
+        act = self._activity
+        try:
+            if any(k in content for k in ("一起写", "共写", "写个故事", "共同故事", "合作写")):
+                projects = await act.list_projects(limit=5)
+                story = next((p for p in projects if p["status"] == "active"), None)
+                if story is None:
+                    story = await act.create_story(title="共同故事")
+                else:
+                    story = await act.get_project(story["project_id"])
+                if story:
+                    await act.append_contribution(
+                        project_id=story["project_id"], author="user", content=content
+                    )
+                    await self._emit(
+                        "project.updated",
+                        {
+                            "project_id": story["project_id"],
+                            "current_version": (await act.get_project(story["project_id"]))[
+                                "current_version"
+                            ],
+                        },
+                    )
+        except Exception:
             pass
 
     async def run_save_note(

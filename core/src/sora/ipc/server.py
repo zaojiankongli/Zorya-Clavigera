@@ -49,6 +49,7 @@ class CoreContext:
         attention: Any | None = None,
         metacog: Any | None = None,
         perception: Any | None = None,
+        activity: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -65,6 +66,7 @@ class CoreContext:
         self.attention = attention
         self.metacog = metacog
         self.perception = perception
+        self.activity = activity
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -310,6 +312,70 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "metacognition not initialized")
         claims = await ctx.metacog.last_claims(limit=int(envelope.payload.get("limit", 10)))
         return make_conversation_event("cognition.state", {"claims": claims})
+    if envelope.type == CommandType.PROJECT_CREATE:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        title = str(envelope.payload.get("title", "共同故事"))
+        proj = await ctx.activity.create_story(title=title)
+        return make_conversation_event("project.state", {"project": proj})
+    if envelope.type == CommandType.PROJECT_APPEND:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        author = str(envelope.payload.get("author", "user"))
+        body = str(envelope.payload.get("content", ""))
+        try:
+            proj = await ctx.activity.append_contribution(
+                project_id=pid, author=author, content=body
+            )
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
+        if proj is None:
+            return make_error("project_error", "project not found")
+        return make_conversation_event("project.state", {"project": proj})
+    if envelope.type == CommandType.PROJECT_GET:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        proj = await ctx.activity.get_project(pid)
+        if proj is None:
+            return make_error("project_error", "project not found")
+        return make_conversation_event("project.state", {"project": proj})
+    if envelope.type == CommandType.PROJECT_LIST:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        projects = await ctx.activity.list_projects()
+        return make_conversation_event("project.state", {"projects": projects})
+    if envelope.type == CommandType.PROJECT_STATUS:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        st = str(envelope.payload.get("status", "active"))
+        try:
+            proj = await ctx.activity.set_status(pid, st)
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
+        return make_conversation_event("project.state", {"project": proj})
+    if envelope.type == CommandType.AGREEMENT_LIST:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        ags = await ctx.activity.active_agreements()
+        return make_conversation_event("agreement.state", {"agreements": ags})
+    if envelope.type == CommandType.AGREEMENT_ADD:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        text_content = str(envelope.payload.get("text", "")).strip()
+        if not text_content:
+            return make_error("agreement_error", "text required")
+        ag = await ctx.activity.propose_agreement(text_content=text_content)
+        return make_conversation_event("agreement.state", {"agreement": ag})
+    if envelope.type == CommandType.AGREEMENT_SUPERSEDE:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        aid = str(envelope.payload.get("agreement_id", ""))
+        new_text = envelope.payload.get("text")
+        res = await ctx.activity.supersede_agreement(aid, str(new_text) if new_text else None)
+        return make_conversation_event("agreement.state", res)
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

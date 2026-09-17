@@ -7,6 +7,7 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora import __version__
+from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingService
 from sora.capability.tools import ToolRuntime
@@ -97,6 +98,7 @@ async def run_forever(
     attention = AttentionStore(engine)
     metacog = Metacognition(engine)
     perception = Perception()
+    activity = ActivityStore(engine)
 
     ctx = CoreContext(
         token=auth_token,
@@ -113,6 +115,7 @@ async def run_forever(
         attention=attention,
         metacog=metacog,
         perception=perception,
+        activity=activity,
     )
     runs = RunController(
         conversations,
@@ -122,6 +125,7 @@ async def run_forever(
         entities=entities,
         attention=attention,
         metacog=metacog,
+        activity=activity,
     )
     ctx.runs = runs
     ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)

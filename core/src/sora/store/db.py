@@ -10,6 +10,7 @@ ASSETS_MIGRATION_ID = "0002_assets"
 CONVERSATION_MIGRATION_ID = "0004_conversation"
 COGNITION_MIGRATION_ID = "0005_cognition"
 ENTITY_ATTENTION_MIGRATION_ID = "0006_entity_attention"
+ACTIVITY_MIGRATION_ID = "0007_activity_agreements"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -186,6 +187,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": ENTITY_ATTENTION_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(ENTITY_ATTENTION_MIGRATION_ID)
+
+        if ACTIVITY_MIGRATION_ID not in applied:
+            already4 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if ACTIVITY_MIGRATION_ID not in already4:
+                await _apply_0007_activity(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": ACTIVITY_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(ACTIVITY_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -445,6 +459,78 @@ async def _apply_0006_entity_attention(conn) -> None:  # type: ignore[no-untyped
                 evidence_quality TEXT NOT NULL,
                 decided_action TEXT NOT NULL,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0007_activity(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS shared_projects (
+                project_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'story',
+                status TEXT NOT NULL DEFAULT 'active',
+                current_version INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS project_artifacts (
+                artifact_id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                content TEXT NOT NULL,
+                author TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS project_contributions (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                author TEXT NOT NULL,
+                text TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS project_questions (
+                id TEXT PRIMARY KEY,
+                project_id TEXT NOT NULL,
+                question TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS relationship_agreements (
+                agreement_id TEXT PRIMARY KEY,
+                text TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                source TEXT NOT NULL DEFAULT 'user',
+                created_at TEXT NOT NULL,
+                superseded_by TEXT
             )
             """
         )

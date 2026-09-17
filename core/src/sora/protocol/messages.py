@@ -38,6 +38,14 @@ class CommandType(StrEnum):
     ENTITY_RESOLVE = "entity.resolve"
     ATTENTION_GET = "attention.get"
     METACOG_CLAIMS = "metacog.claims"
+    PROJECT_CREATE = "project.create"
+    PROJECT_APPEND = "project.append"
+    PROJECT_GET = "project.get"
+    PROJECT_LIST = "project.list"
+    PROJECT_STATUS = "project.status"
+    AGREEMENT_LIST = "agreement.list"
+    AGREEMENT_ADD = "agreement.add"
+    AGREEMENT_SUPERSEDE = "agreement.supersede"
 
 
 class EventType(StrEnum):
@@ -56,6 +64,8 @@ class EventType(StrEnum):
     MODEL_PROFILES_STATE = "model.profiles_state"
     MEMORY_STATE = "memory.state"
     COGNITION_STATE = "cognition.state"
+    PROJECT_STATE = "project.state"
+    AGREEMENT_STATE = "agreement.state"
     ERROR = "error"
 
 
