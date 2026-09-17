@@ -1,0 +1,101 @@
+from __future__ import annotations
+
+from enum import StrEnum
+from typing import Annotated, Any, Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, Field
+
+from sora.config import PROTOCOL_REVISION, PROTOCOL_V
+
+
+class CommandType(StrEnum):
+    HELLO = "hello"
+    HEALTH_GET = "health.get"
+    AUTH = "auth"
+
+
+class EventType(StrEnum):
+    HELLO_ACK = "hello.ack"
+    HEALTH_STATE = "health.state"
+    ERROR = "error"
+
+
+class Envelope(BaseModel):
+    v: Literal[1] = PROTOCOL_V
+    revision: int = PROTOCOL_REVISION
+    type: str
+    id: UUID = Field(default_factory=uuid4)
+    conversation_id: UUID | None = None
+    run_id: UUID | None = None
+    seq: int = 0
+    state_revision: int = 0
+    payload: dict[str, Any] = Field(default_factory=dict)
+
+
+class HelloAckPayload(BaseModel):
+    core_version: str
+    protocol_v: int
+    protocol_revision: int
+    data_dir: str
+
+
+class HealthStatePayload(BaseModel):
+    status: str
+    core_version: str
+    db_ok: bool
+    providers: dict[str, str]
+    uptime_ms: int
+
+
+class ErrorPayload(BaseModel):
+    code: str
+    message: str
+
+
+def make_hello_command() -> Envelope:
+    return Envelope(type=CommandType.HELLO, payload={})
+
+
+def make_health_get_command() -> Envelope:
+    return Envelope(type=CommandType.HEALTH_GET, payload={})
+
+
+def make_hello_ack(*, core_version: str, data_dir: str, in_reply_to: UUID | None = None) -> Envelope:
+    payload = HelloAckPayload(
+        core_version=core_version,
+        protocol_v=PROTOCOL_V,
+        protocol_revision=PROTOCOL_REVISION,
+        data_dir=data_dir,
+    )
+    return Envelope(type=EventType.HELLO_ACK, payload=payload.model_dump())
+
+
+def make_health_state(
+    *,
+    core_version: str,
+    db_ok: bool,
+    providers: dict[str, str],
+    uptime_ms: int,
+) -> Envelope:
+    payload = HealthStatePayload(
+        status="ok" if db_ok else "degraded",
+        core_version=core_version,
+        db_ok=db_ok,
+        providers=providers,
+        uptime_ms=uptime_ms,
+    )
+    return Envelope(type=EventType.HEALTH_STATE, payload=payload.model_dump())
+
+
+def make_error(code: str, message: str) -> Envelope:
+    return Envelope(type=EventType.ERROR, payload=ErrorPayload(code=code, message=message).model_dump())
+
+
+def parse_envelope(raw: dict[str, Any] | str | bytes) -> Envelope:
+    if isinstance(raw, (str, bytes, bytearray)):
+        return Envelope.model_validate_json(raw)
+    return Envelope.model_validate(raw)
+
+
+EnvelopeT = Annotated[Envelope, Field(discriminator=None)]

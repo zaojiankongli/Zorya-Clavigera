@@ -1,0 +1,9 @@
+{
+  "name": "@sora/protocol",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "generate": "python ../../core/scripts/generate_protocol.py"
+  }
+}

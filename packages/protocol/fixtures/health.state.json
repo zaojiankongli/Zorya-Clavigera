@@ -1,0 +1,24 @@
+{
+  "v": 1,
+  "revision": 0,
+  "type": "health.state",
+  "id": "00000000-0000-4000-8000-000000000001",
+  "conversation_id": null,
+  "run_id": null,
+  "seq": 0,
+  "state_revision": 0,
+  "payload": {
+    "status": "ok",
+    "core_version": "0.1.0",
+    "db_ok": true,
+    "providers": {
+      "chat": "disabled",
+      "asr": "disabled",
+      "tts": "disabled",
+      "embedding": "disabled",
+      "vision": "disabled",
+      "omni": "disabled"
+    },
+    "uptime_ms": 12
+  }
+}
