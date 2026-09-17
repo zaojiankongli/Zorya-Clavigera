@@ -211,6 +211,8 @@ function send(type: string, payload: Record<string, unknown> = {}) {
           msg.type === "conversation.ack" ||
           msg.type === "conversation.history_state" ||
           msg.type === "conversation.run_state" ||
+          msg.type === "core.snapshot_state" ||
+          msg.type === "model.profiles_state" ||
           msg.type === "tool.result" ||
           msg.type === "error" ||
           msg.type === "hello.ack"
@@ -324,6 +326,13 @@ async function ensureWs() {
         presentation.value = msg.payload as unknown as PresentationState;
       } else if (msg.type.startsWith("conversation.") || msg.type === "tool.result") {
         applyChatEvent(msg as { type: string; payload: Record<string, unknown> });
+      } else if (msg.type === "core.snapshot_state") {
+        const messages = (msg.payload.messages as ChatMsg[]) || [];
+        if (messages.length) chatMessages.value = messages;
+        conversationId.value =
+          (msg.payload.conversation_id as string) ?? conversationId.value;
+      } else if (msg.type === "model.profiles_state") {
+        /* profiles available via console/debug for M1 */
       } else if (msg.type === "error") {
         wsError.value = msg.payload?.message ?? "error";
       }
@@ -528,6 +537,14 @@ onUnmounted(() => {
         </button>
         <button type="button" class="ghost" :disabled="!conversationId" @click="loadHistory">
           历史
+        </button>
+        <button
+          type="button"
+          class="ghost"
+          :disabled="wsState !== 'authed'"
+          @click="send('core.snapshot', {}).catch(() => {})"
+        >
+          快照
         </button>
       </div>
       <p class="error" v-if="chatError">{{ chatError }}</p>

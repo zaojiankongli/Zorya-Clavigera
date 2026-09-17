@@ -26,6 +26,12 @@ class CommandType(StrEnum):
     CONVERSATION_CANCEL = "conversation.cancel"
     CONVERSATION_HISTORY = "conversation.history"
     TOOL_SAVE_NOTE = "tool.save_note"
+    TOOL_PROPOSE = "tool.propose"
+    TOOL_APPROVE = "tool.approve"
+    TOOL_REJECT = "tool.reject"
+    TOOL_MANIFEST = "tool.manifest"
+    CORE_SNAPSHOT = "core.snapshot"
+    MODEL_PROFILES = "model.profiles"
 
 
 class EventType(StrEnum):
@@ -39,6 +45,9 @@ class EventType(StrEnum):
     CONVERSATION_RUN_STATE = "conversation.run_state"
     CONVERSATION_HISTORY_STATE = "conversation.history_state"
     TOOL_RESULT = "tool.result"
+    TOOL_APPROVAL = "tool.approval_required"
+    CORE_SNAPSHOT_STATE = "core.snapshot_state"
+    MODEL_PROFILES_STATE = "model.profiles_state"
     ERROR = "error"
 
 

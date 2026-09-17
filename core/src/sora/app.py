@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sora import __version__
 from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingService
+from sora.capability.tools import ToolRuntime
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.vault import Vault
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
@@ -93,9 +94,11 @@ async def run_forever(
         onboarding=onboarding,
         conversations=conversations,
         runs=None,
+        tools=None,
     )
     runs = RunController(conversations, model, emit=ctx.emit)
     ctx.runs = runs
+    ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
     app = create_ipc_app(ctx)
     config = uvicorn.Config(app, host=host, port=port, log_level="info", ws="websockets")
     server = uvicorn.Server(config)

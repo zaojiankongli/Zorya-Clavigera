@@ -25,6 +25,9 @@ dev = [
 vector = [
   "sqlite-vec==0.1.9",
 ]
+ai = [
+  "pydantic-ai-slim[openai]>=2.43,<3",
+]
 
 [project.scripts]
 sora-core = "sora.__main__:main"

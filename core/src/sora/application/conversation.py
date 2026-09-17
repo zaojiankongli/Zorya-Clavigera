@@ -116,8 +116,26 @@ class ConversationStore:
             )
             await conn.execute(
                 text(
-                    "CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_ops_idem "
-                    "ON tool_operations (idempotency_key) WHERE idempotency_key IS NOT NULL"
+                    """
+                    CREATE UNIQUE INDEX IF NOT EXISTS idx_tool_ops_idem
+                    ON tool_operations (idempotency_key)
+                    WHERE idempotency_key IS NOT NULL
+                    """
+                )
+            )
+            await conn.execute(
+                text(
+                    """
+                    CREATE TABLE IF NOT EXISTS interaction_evidence (
+                        id TEXT PRIMARY KEY,
+                        conversation_id TEXT NOT NULL,
+                        run_id TEXT,
+                        kind TEXT NOT NULL,
+                        source TEXT NOT NULL,
+                        content TEXT NOT NULL,
+                        created_at TEXT NOT NULL
+                    )
+                    """
                 )
             )
 
@@ -405,3 +423,58 @@ class ConversationStore:
                 ),
                 {"s": state, "e": error, "ts": _utc_now(), "id": operation_id},
             )
+
+    async def insert_evidence(
+        self,
+        *,
+        conversation_id: str,
+        run_id: str | None,
+        kind: str,
+        source: str,
+        content: str,
+    ) -> str:
+        eid = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO interaction_evidence
+                        (id, conversation_id, run_id, kind, source, content, created_at)
+                    VALUES (:id, :cid, :rid, :kind, :src, :content, :ts)
+                    """
+                ),
+                {
+                    "id": eid,
+                    "cid": conversation_id,
+                    "rid": run_id,
+                    "kind": kind,
+                    "src": source,
+                    "content": content,
+                    "ts": _utc_now(),
+                },
+            )
+        return eid
+
+    async def snapshot(self, conversation_id: str | None = None) -> dict:
+        """Authoritative app snapshot for any window (M1 consistency)."""
+        convs = await self.list_conversations(limit=5)
+        cid = conversation_id or (convs[0]["id"] if convs else None)
+        messages: list[dict] = []
+        if cid:
+            for m in await self.history(cid, limit=50):
+                messages.append(
+                    {
+                        "id": m.id,
+                        "role": m.role,
+                        "content": m.content,
+                        "status": m.status,
+                        "run_id": m.run_id,
+                        "seq": m.seq,
+                        "created_at": m.created_at,
+                    }
+                )
+        return {
+            "conversation_id": cid,
+            "conversations": convs,
+            "messages": messages,
+        }

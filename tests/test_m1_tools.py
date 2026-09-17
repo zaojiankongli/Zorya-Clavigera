@@ -1,0 +1,134 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from sora.application.conversation import ConversationStore
+from sora.capability.tools import ToolRuntime, list_tool_manifest
+from sora.ports.model import OfflineModel, build_model
+from sora.ports.model_profiles import list_profiles
+from sora.runtime.runs import RunController, assemble_system_prompt
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+
+@pytest_asyncio.fixture
+async def store(tmp_path: Path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    cs = ConversationStore(engine)
+    await cs.ensure_schema()
+    yield cs
+    await dispose_engine(engine)
+
+
+@pytest.fixture
+def events():
+    out: list[tuple[str, dict]] = []
+
+    async def emit(type_: str, payload: dict) -> None:
+        out.append((type_, payload))
+
+    return out, emit
+
+
+async def test_tool_approval_and_reject(store, events, tmp_path: Path) -> None:
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=60)
+    prop = await tools.propose(
+        name="save_note", args={"text": "hi", "idempotency_key": "k1"}, idempotency_key="k1"
+    )
+    assert prop["requires_approval"] is True
+    assert prop["state"] == "proposed"
+    # reject does not write note
+    rej = await tools.reject(prop["operation_id"])
+    assert rej["state"] == "cancelled"
+    notes = list((tmp_path / "notes").glob("*.json")) if (tmp_path / "notes").exists() else []
+    assert notes == []
+    # duplicate idempotency after reject should not re-execute silently
+    dup = await tools.propose(
+        name="save_note", args={"text": "hi", "idempotency_key": "k1"}, idempotency_key="k1"
+    )
+    assert dup["duplicate"] is True
+
+
+async def test_tool_approve_executes_once(store, events, tmp_path: Path) -> None:
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path)
+    prop = await tools.propose(
+        name="save_note", args={"text": "note", "idempotency_key": "k2"}, idempotency_key="k2"
+    )
+    r1 = await tools.approve(prop["operation_id"])
+    assert r1["state"] == "succeeded"
+    r2 = await tools.approve(prop["operation_id"])
+    assert "error" in r2 or r2.get("state") in {"unknown", "failed"}
+    files = list((tmp_path / "notes").glob("*.json"))
+    assert len(files) == 1
+
+
+async def test_notify_auto_and_open_link_requires_approval(store, events, tmp_path: Path) -> None:
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path)
+    n = await tools.propose(name="notify", args={"title": "t", "body": "b"})
+    assert n["requires_approval"] is False
+    assert n["state"] == "succeeded"
+    link = await tools.propose(name="open_link", args={"url": "https://example.com"})
+    assert link["requires_approval"] is True
+    # bad scheme after approve
+    bad = await tools.propose(
+        name="open_link", args={"url": "file:///etc/passwd"}, idempotency_key="bad"
+    )
+    if bad.get("requires_approval"):
+        res = await tools.approve(bad["operation_id"])
+        assert res["state"] == "failed"
+
+
+async def test_evidence_and_snapshot(store, events) -> None:
+    import asyncio
+
+    out, emit = events
+    runs = RunController(store, OfflineModel(), emit=emit)
+    started = await runs.send(conversation_id=None, text="hello evidence")
+    active = runs._active.get(started["run_id"])
+    if active:
+        await active.task
+    else:
+        await asyncio.sleep(0.2)
+    snap = await store.snapshot(started["conversation_id"])
+    assert snap["conversation_id"] == started["conversation_id"]
+    assert any(m["role"] == "user" for m in snap["messages"])
+    # evidence rows exist via insert in send/complete path
+    from sqlalchemy import text
+
+    async with store._engine.connect() as conn:
+        n = (
+            await conn.execute(
+                text("SELECT COUNT(*) FROM interaction_evidence WHERE conversation_id = :c"),
+                {"c": started["conversation_id"]},
+            )
+        ).scalar_one()
+    assert int(n) >= 1
+
+
+def test_persona_prompt_slots() -> None:
+    p = assemble_system_prompt(nickname="阿策", offline=True)
+    assert "阿策" in p
+    assert "离线" in p
+    assert "Shared Episode" in p or "共同经历" in p
+
+
+def test_model_profiles_and_build() -> None:
+    profiles = list_profiles()
+    ids = {p["id"] for p in profiles}
+    assert "offline-v1" in ids
+    assert build_model("offline-v1").profile_id == "offline-v1"
+    # no key => openai profile not available
+    oa = next(p for p in profiles if p["id"] == "openai-compatible-default")
+    assert oa["requires_key"] is True
+
+
+def test_tool_manifest() -> None:
+    m = list_tool_manifest()
+    names = {t["name"] for t in m}
+    assert names >= {"notify", "open_link", "save_note"}

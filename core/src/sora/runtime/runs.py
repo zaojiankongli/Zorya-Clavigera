@@ -14,7 +14,8 @@ from sora.application.conversation import (
     RunStatus,
     ToolOpState,
 )
-from sora.ports.model import ConversationModel, ModelChunk
+from sora.persona.assembly import build_persona
+from sora.ports.model import ConversationModel
 
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 
@@ -28,15 +29,7 @@ class ActiveRun:
 
 
 def assemble_system_prompt(*, nickname: str | None, offline: bool) -> str:
-    parts = [
-        "你是早空（Sora），一个本地数字伴侣。稳定、诚实，不假装拥有未配置的能力。",
-        "不要宣布与用户已有长期共同经历；记忆系统尚未上线。",
-    ]
-    if nickname:
-        parts.append(f"用户希望被称呼为：{nickname}。")
-    if offline:
-        parts.append("当前处于离线/零 Provider 模式，回复需明确说明未连接云模型。")
-    return "\n".join(parts)
+    return build_persona(nickname=nickname, offline=offline).to_prompt()
 
 
 class RunController:
@@ -45,10 +38,15 @@ class RunController:
         store: ConversationStore,
         model: ConversationModel,
         emit: EmitFn,
+        *,
+        stream_timeout_s: float = 60.0,
+        max_retries: int = 1,
     ) -> None:
         self._store = store
         self._model = model
         self._emit = emit
+        self._stream_timeout_s = stream_timeout_s
+        self._max_retries = max_retries
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -158,6 +156,14 @@ class RunController:
                 "message_id": assistant_msg,
             },
         )
+        # Schema-compatible raw interaction evidence (not Shared Episode).
+        await self._store.insert_evidence(
+            conversation_id=conversation_id,
+            run_id=run_id,
+            kind="user_turn",
+            source="conversation.send",
+            content=content,
+        )
 
         task = asyncio.create_task(
             self._run_stream(
@@ -198,31 +204,64 @@ class RunController:
         seq = 0
         assembled = ""
         try:
-            async for chunk in self._model.stream(
-                system=system, history=history, user_text=user_text
-            ):
-                chunk = ModelChunk(text=chunk.text, done=chunk.done)
-                if chunk.text:
-                    assembled += chunk.text
-                    await self._store.append_message_content(assistant_msg, chunk.text)
-                    await self._emit(
-                        "conversation.delta",
-                        {
-                            "run_id": run_id,
-                            "conversation_id": conversation_id,
-                            "message_id": assistant_msg,
-                            "seq": seq,
-                            "text": chunk.text,
-                            "done": False,
-                        },
-                    )
-                    seq += 1
-                if chunk.done:
-                    break
+
+            async def _consume() -> None:
+                nonlocal assembled, seq
+                async for chunk in self._model.stream(
+                    system=system, history=history, user_text=user_text
+                ):
+                    if chunk.text:
+                        assembled += chunk.text
+                        await self._store.append_message_content(assistant_msg, chunk.text)
+                        await self._emit(
+                            "conversation.delta",
+                            {
+                                "run_id": run_id,
+                                "conversation_id": conversation_id,
+                                "message_id": assistant_msg,
+                                "seq": seq,
+                                "text": chunk.text,
+                                "done": False,
+                            },
+                        )
+                        seq += 1
+
+            try:
+                await asyncio.wait_for(_consume(), timeout=self._stream_timeout_s)
+            except TimeoutError:
+                await self._store.set_message_status(
+                    assistant_msg,
+                    MessageStatus.ERROR.value,
+                    content=assembled + "\n（流式超时）",
+                )
+                await self._store.set_run_status(
+                    run_id,
+                    RunStatus.ERROR.value,
+                    error="stream timeout",
+                    ended=True,
+                )
+                await self._emit(
+                    "conversation.run_state",
+                    {
+                        "run_id": run_id,
+                        "conversation_id": conversation_id,
+                        "status": RunStatus.ERROR.value,
+                        "error": "stream timeout",
+                    },
+                )
+                return
+
             await self._store.set_message_status(
                 assistant_msg, MessageStatus.COMPLETE.value, content=assembled
             )
             await self._store.set_run_status(run_id, RunStatus.COMPLETE.value, ended=True)
+            await self._store.insert_evidence(
+                conversation_id=conversation_id,
+                run_id=run_id,
+                kind="assistant_turn",
+                source=self._model.profile_id,
+                content=assembled,
+            )
             await self._emit(
                 "conversation.delta",
                 {

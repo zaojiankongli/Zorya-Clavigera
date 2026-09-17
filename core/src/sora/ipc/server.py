@@ -3,7 +3,6 @@ from __future__ import annotations
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
-from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -43,6 +42,7 @@ class CoreContext:
         presentation: PresentationState | None = None,
         conversations: ConversationStore | None = None,
         runs: RunController | None = None,
+        tools: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -52,6 +52,7 @@ class CoreContext:
         self.presentation = presentation or default_presentation()
         self.conversations = conversations
         self.runs = runs
+        self.tools = tools
         self._emit: EmitFn | None = None
         self.started_at = time.monotonic()
 
@@ -180,15 +181,58 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             {"conversation_id": cid, "messages": messages},
         )
     if envelope.type == CommandType.TOOL_SAVE_NOTE:
-        if ctx.runs is None:
-            return make_error("unavailable", "conversation not initialized")
-        notes = Path(ctx.data_dir) / "notes"
+        if ctx.tools is None:
+            return make_error("unavailable", "tools not initialized")
         text = str(envelope.payload.get("text", ""))
         key = str(envelope.payload.get("idempotency_key", "")) or None
-        if not key:
-            return make_error("tool_error", "idempotency_key required")
-        result = await ctx.runs.run_save_note(notes_dir=notes, text=text, idempotency_key=key)
+        result = await ctx.tools.propose(
+            name="save_note",
+            args={"text": text, "idempotency_key": key or ""},
+            idempotency_key=key,
+        )
         return make_conversation_event("tool.result", result)
+    if envelope.type == CommandType.TOOL_PROPOSE:
+        if ctx.tools is None:
+            return make_error("unavailable", "tools not initialized")
+        name = str(envelope.payload.get("name", ""))
+        args = dict(envelope.payload.get("args") or {})
+        key = envelope.payload.get("idempotency_key")
+        result = await ctx.tools.propose(
+            name=name, args=args, idempotency_key=str(key) if key else None
+        )
+        return make_conversation_event("tool.result", result)
+    if envelope.type == CommandType.TOOL_APPROVE:
+        if ctx.tools is None:
+            return make_error("unavailable", "tools not initialized")
+        oid = str(envelope.payload.get("operation_id", ""))
+        result = await ctx.tools.approve(oid)
+        return make_conversation_event("tool.result", result)
+    if envelope.type == CommandType.TOOL_REJECT:
+        if ctx.tools is None:
+            return make_error("unavailable", "tools not initialized")
+        oid = str(envelope.payload.get("operation_id", ""))
+        result = await ctx.tools.reject(oid)
+        return make_conversation_event("tool.result", result)
+    if envelope.type == CommandType.TOOL_MANIFEST:
+        from sora.capability.tools import list_tool_manifest
+
+        return make_conversation_event("tool.result", {"manifest": list_tool_manifest()})
+    if envelope.type == CommandType.CORE_SNAPSHOT:
+        if ctx.conversations is None:
+            return make_error("unavailable", "conversation not initialized")
+        cid = envelope.payload.get("conversation_id")
+        snap = await ctx.conversations.snapshot(str(cid) if cid else None)
+        snap["presentation"] = ctx.presentation.to_payload()
+        if ctx.onboarding is not None:
+            try:
+                snap["onboarding"] = asdict(await ctx.onboarding.snapshot())
+            except Exception:
+                snap["onboarding"] = None
+        return make_conversation_event("core.snapshot_state", snap)
+    if envelope.type == CommandType.MODEL_PROFILES:
+        from sora.ports.model_profiles import list_profiles
+
+        return make_conversation_event("model.profiles_state", {"profiles": list_profiles()})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

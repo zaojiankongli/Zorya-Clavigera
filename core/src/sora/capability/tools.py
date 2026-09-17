@@ -1,0 +1,231 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+from urllib.parse import urlparse
+from uuid import uuid4
+
+from sora.application.conversation import ConversationStore, ToolOpState
+
+EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+
+# Tools that require explicit user approval before side effects.
+RISKY_TOOLS = frozenset({"open_link", "save_note"})
+AUTO_TOOLS = frozenset({"notify"})
+
+
+@dataclass
+class PendingApproval:
+    operation_id: str
+    name: str
+    args: dict[str, Any]
+    idempotency_key: str
+    expires_at: float
+
+
+def _hash_args(args: dict[str, Any]) -> str:
+    raw = json.dumps(args, sort_keys=True, ensure_ascii=False)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()
+
+
+class ToolRuntime:
+    def __init__(
+        self,
+        store: ConversationStore,
+        emit: EmitFn,
+        *,
+        data_dir: Path,
+        approval_ttl_s: float = 300.0,
+        timeout_s: float = 10.0,
+    ) -> None:
+        self._store = store
+        self._emit = emit
+        self._data_dir = data_dir
+        self._approval_ttl_s = approval_ttl_s
+        self._timeout_s = timeout_s
+        self._pending: dict[str, PendingApproval] = {}
+
+    async def propose(
+        self,
+        *,
+        name: str,
+        args: dict[str, Any],
+        idempotency_key: str | None = None,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        key = idempotency_key or str(uuid4())
+        op_id = str(uuid4())
+        args_hash = _hash_args(args)
+        state, is_new = await self._store.claim_tool_operation(
+            operation_id=op_id,
+            run_id=run_id,
+            name=name,
+            args_hash=args_hash,
+            idempotency_key=key,
+        )
+        if not is_new:
+            return {
+                "operation_id": op_id,
+                "name": name,
+                "state": state,
+                "duplicate": True,
+                "requires_approval": name in RISKY_TOOLS,
+            }
+        if name in AUTO_TOOLS:
+            result = await self._execute(op_id, name, args)
+            return {
+                "operation_id": op_id,
+                "name": name,
+                "state": result["state"],
+                "duplicate": False,
+                "requires_approval": False,
+                "result": result,
+            }
+        if name not in RISKY_TOOLS:
+            await self._store.finish_tool_operation(
+                op_id, state=ToolOpState.FAILED.value, error=f"unknown tool {name}"
+            )
+            return {
+                "operation_id": op_id,
+                "name": name,
+                "state": ToolOpState.FAILED.value,
+                "duplicate": False,
+                "requires_approval": False,
+                "error": f"unknown tool {name}",
+            }
+        import time
+
+        self._pending[op_id] = PendingApproval(
+            operation_id=op_id,
+            name=name,
+            args=args,
+            idempotency_key=key,
+            expires_at=time.time() + self._approval_ttl_s,
+        )
+        await self._emit(
+            "tool.approval_required",
+            {
+                "operation_id": op_id,
+                "name": name,
+                "args": args,
+                "idempotency_key": key,
+                "expires_in_s": self._approval_ttl_s,
+            },
+        )
+        return {
+            "operation_id": op_id,
+            "name": name,
+            "state": ToolOpState.PROPOSED.value,
+            "duplicate": False,
+            "requires_approval": True,
+            "idempotency_key": key,
+        }
+
+    async def approve(self, operation_id: str) -> dict[str, Any]:
+        pend = self._pending.get(operation_id)
+        if pend is None:
+            return {"operation_id": operation_id, "state": "unknown", "error": "not pending"}
+        import time
+
+        if time.time() > pend.expires_at:
+            self._pending.pop(operation_id, None)
+            await self._store.finish_tool_operation(
+                operation_id, state=ToolOpState.FAILED.value, error="approval expired"
+            )
+            return {"operation_id": operation_id, "state": "failed", "error": "approval expired"}
+        self._pending.pop(operation_id, None)
+        return await self._execute(operation_id, pend.name, pend.args)
+
+    async def reject(self, operation_id: str) -> dict[str, Any]:
+        pend = self._pending.pop(operation_id, None)
+        if pend is None:
+            return {"operation_id": operation_id, "state": "unknown"}
+        await self._store.finish_tool_operation(
+            operation_id, state=ToolOpState.CANCELLED.value, error="user rejected"
+        )
+        await self._emit(
+            "tool.result",
+            {"operation_id": operation_id, "state": "cancelled", "rejected": True},
+        )
+        return {"operation_id": operation_id, "state": "cancelled", "rejected": True}
+
+    async def _execute(self, operation_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
+        try:
+            result = await asyncio.wait_for(self._run_tool(name, args), timeout=self._timeout_s)
+        except TimeoutError:
+            await self._store.finish_tool_operation(
+                operation_id, state=ToolOpState.FAILED.value, error="timeout"
+            )
+            out = {"state": "failed", "error": "timeout"}
+            await self._emit("tool.result", {"operation_id": operation_id, **out})
+            return out
+        except Exception as exc:  # noqa: BLE001
+            await self._store.finish_tool_operation(
+                operation_id, state=ToolOpState.FAILED.value, error=str(exc)
+            )
+            out = {"state": "failed", "error": str(exc)}
+            await self._emit("tool.result", {"operation_id": operation_id, **out})
+            return out
+        await self._store.finish_tool_operation(operation_id, state=ToolOpState.SUCCEEDED.value)
+        out = {"state": "succeeded", "result": result}
+        await self._emit("tool.result", {"operation_id": operation_id, **out})
+        return out
+
+    async def _run_tool(self, name: str, args: dict[str, Any]) -> Any:
+        if name == "notify":
+            title = str(args.get("title", "早空"))
+            body = str(args.get("body", ""))
+            # Shell may surface this; Core records a local notification log.
+            path = self._data_dir / "notifications.log"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with path.open("a", encoding="utf-8") as f:
+                f.write(json.dumps({"title": title, "body": body}, ensure_ascii=False) + "\n")
+            return {"logged": True}
+        if name == "open_link":
+            url = str(args.get("url", ""))
+            parsed = urlparse(url)
+            if parsed.scheme not in {"http", "https"}:
+                raise ValueError("only http(s) links allowed")
+            # Do not auto-navigate in headless CI; emit event for shell.
+            await self._emit("shell.open_url", {"url": url})
+            return {"queued": True, "url": url}
+        if name == "save_note":
+            text = str(args.get("text", ""))
+            key = str(args.get("idempotency_key", "")) or str(uuid4())
+            notes = self._data_dir / "notes"
+            notes.mkdir(parents=True, exist_ok=True)
+            p = notes / f"{key}.json"
+            p.write_text(
+                json.dumps({"text": text, "idempotency_key": key}, ensure_ascii=False),
+                encoding="utf-8",
+            )
+            return {"path": str(p)}
+        raise ValueError(f"unknown tool {name}")
+
+
+def list_tool_manifest() -> list[dict[str, Any]]:
+    return [
+        {
+            "name": "notify",
+            "risk": "low",
+            "requires_approval": False,
+            "description": "写入本地通知日志，壳可展示",
+        },
+        {
+            "name": "open_link",
+            "risk": "medium",
+            "requires_approval": True,
+            "description": "请求壳打开 http(s) 链接（需批准）",
+        },
+        {
+            "name": "save_note",
+            "risk": "low",
+            "requires_approval": True,
+            "description": "在应用数据目录写入笔记（幂等键）",
+        },
+    ]
