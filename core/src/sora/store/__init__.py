@@ -12,6 +12,7 @@ from sora.store.objects import (
     ObjectStoreError,
     Sensitivity,
 )
+from sora.store.vector import ensure_vec
 
 __all__ = [
     "AssetRef",
@@ -21,6 +22,7 @@ __all__ = [
     "apply_migrations",
     "create_engine",
     "dispose_engine",
+    "ensure_vec",
     "health_probe",
     "session_factory",
     "write_app_meta",

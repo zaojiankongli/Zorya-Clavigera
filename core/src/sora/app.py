@@ -41,6 +41,7 @@ async def run_forever(
     host: str = "127.0.0.1",
     port: int = 0,
     token: str | None = None,
+    enable_sqlite_vec: bool = False,
 ) -> None:
     import socket
 
@@ -61,10 +62,24 @@ async def run_forever(
             probe.bind((host, 0))
             port = int(probe.getsockname()[1])
 
+    sqlite_vec_status: str | None = None
+    from sora.store.vector import ensure_vec, is_enabled_from_env
+
+    if enable_sqlite_vec or is_enabled_from_env():
+        ok, version = await ensure_vec(engine)
+        sqlite_vec_status = f"enabled:{version}" if ok else "unavailable"
+    else:
+        sqlite_vec_status = "disabled"
+
     async def _health() -> bool:
         return await health_probe(engine)
 
-    ctx = CoreContext(token=auth_token, data_dir=str(paths.data), health_fn=_health)
+    ctx = CoreContext(
+        token=auth_token,
+        data_dir=str(paths.data),
+        health_fn=_health,
+        sqlite_vec=sqlite_vec_status,
+    )
     app = create_ipc_app(ctx)
     config = uvicorn.Config(app, host=host, port=port, log_level="info", ws="websockets")
     server = uvicorn.Server(config)

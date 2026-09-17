@@ -22,6 +22,9 @@ dev = [
   "pytest-asyncio>=1.0",
   "ruff>=0.12",
 ]
+vector = [
+  "sqlite-vec==0.1.9",
+]
 
 [project.scripts]
 sora-core = "sora.__main__:main"

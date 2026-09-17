@@ -27,10 +27,12 @@ class CoreContext:
         token: str,
         data_dir: str,
         health_fn: Callable[[], Awaitable[bool]],
+        sqlite_vec: str | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
         self._health_fn = health_fn
+        self.sqlite_vec = sqlite_vec
         self.started_at = time.monotonic()
 
     @property
@@ -53,6 +55,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             db_ok=db_ok,
             providers=dict(PROVIDER_STATUS),
             uptime_ms=ctx.uptime_ms,
+            sqlite_vec=ctx.sqlite_vec,
         )
     if envelope.type == CommandType.AUTH:
         # Auth is connection-level; an auth command after handshake is a no-op ack.

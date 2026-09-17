@@ -15,6 +15,11 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--host", default="127.0.0.1")
     parser.add_argument("--port", type=int, default=0)
     parser.add_argument("--token", default=None)
+    parser.add_argument(
+        "--enable-sqlite-vec",
+        action="store_true",
+        help="Load sqlite-vec extension when available",
+    )
     return parser
 
 
@@ -28,6 +33,7 @@ def main(argv: list[str] | None = None) -> int:
             host=args.host,
             port=args.port,
             token=args.token,
+            enable_sqlite_vec=args.enable_sqlite_vec,
         )
     )
     return 0
