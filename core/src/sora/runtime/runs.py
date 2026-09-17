@@ -47,6 +47,7 @@ class RunController:
         metacog: Any | None = None,
         activity: Any | None = None,
         indexing: Any | None = None,
+        emotion: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -59,6 +60,7 @@ class RunController:
         self._metacog = metacog
         self._activity = activity
         self._indexing = indexing
+        self._emotion = emotion
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -182,6 +184,15 @@ class RunController:
             )
         if self._activity is not None:
             await self._maybe_shared_story(conversation_id=conversation_id, content=content)
+        if self._emotion is not None:
+            try:
+                result = await self._emotion.record_user_affect_statement(
+                    content=content, event_ref=f"user_msg:{conversation_id}"
+                )
+                if result:
+                    await self._emit("emotion.updated", result)
+            except Exception:
+                pass
 
         task = asyncio.create_task(
             self._run_stream(

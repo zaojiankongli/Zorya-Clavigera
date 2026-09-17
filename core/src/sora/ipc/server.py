@@ -51,6 +51,7 @@ class CoreContext:
         perception: Any | None = None,
         activity: Any | None = None,
         indexing: Any | None = None,
+        emotion: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -69,6 +70,7 @@ class CoreContext:
         self.perception = perception
         self.activity = activity
         self.indexing = indexing
+        self.emotion = emotion
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -400,6 +402,26 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         sid = str(envelope.payload.get("space_id", "assertions-v1"))
         stats = await ctx.indexing.stats(sid)
         return make_conversation_event("index.state", {"stats": stats})
+    if envelope.type == CommandType.EMOTION_GET:
+        if ctx.emotion is None:
+            return make_error("unavailable", "emotion not initialized")
+        episodes = await ctx.emotion.recent_emotions()
+        mood = await ctx.emotion.current_mood()
+        from sora.cognition.emotion import presentation_from_mood
+
+        return make_conversation_event(
+            "emotion.state",
+            {
+                "episodes": episodes,
+                "mood": mood,
+                "suggested_presentation": presentation_from_mood(mood),
+            },
+        )
+    if envelope.type == CommandType.MOOD_GET:
+        if ctx.emotion is None:
+            return make_error("unavailable", "emotion not initialized")
+        mood = await ctx.emotion.current_mood()
+        return make_conversation_event("emotion.state", {"mood": mood})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

@@ -49,6 +49,8 @@ class CommandType(StrEnum):
     INDEX_DRAIN = "index.drain"
     INDEX_REBUILD = "index.rebuild"
     INDEX_STATS = "index.stats"
+    EMOTION_GET = "emotion.get"
+    MOOD_GET = "mood.get"
 
 
 class EventType(StrEnum):
@@ -70,6 +72,7 @@ class EventType(StrEnum):
     PROJECT_STATE = "project.state"
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
+    EMOTION_STATE = "emotion.state"
     ERROR = "error"
 
 

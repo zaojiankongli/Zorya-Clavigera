@@ -12,6 +12,7 @@ COGNITION_MIGRATION_ID = "0005_cognition"
 ENTITY_ATTENTION_MIGRATION_ID = "0006_entity_attention"
 ACTIVITY_MIGRATION_ID = "0007_activity_agreements"
 EMBEDDING_MIGRATION_ID = "0008_embedding_outbox"
+EMOTION_MIGRATION_ID = "0009_appraisal_emotion"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -214,6 +215,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": EMBEDDING_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(EMBEDDING_MIGRATION_ID)
+
+        if EMOTION_MIGRATION_ID not in applied:
+            already6 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if EMOTION_MIGRATION_ID not in already6:
+                await _apply_0009_emotion(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": EMOTION_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(EMOTION_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -616,6 +630,58 @@ async def _apply_0008_embedding(conn) -> None:  # type: ignore[no-untyped-def]
                 space_id TEXT PRIMARY KEY,
                 generation INTEGER NOT NULL,
                 confirmed_cursor TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0009_emotion(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS appraisals (
+                appraisal_id TEXT PRIMARY KEY,
+                event_ref TEXT NOT NULL,
+                perspective TEXT NOT NULL,
+                novelty REAL NOT NULL DEFAULT 0.5,
+                pleasantness REAL NOT NULL DEFAULT 0.0,
+                goal_congruence REAL NOT NULL DEFAULT 0.0,
+                agency TEXT NOT NULL DEFAULT 'unknown',
+                controllability REAL NOT NULL DEFAULT 0.5,
+                certainty REAL NOT NULL DEFAULT 0.5,
+                trust_implication REAL NOT NULL DEFAULT 0.0,
+                meaning TEXT NOT NULL DEFAULT '',
+                confidence REAL NOT NULL DEFAULT 0.5,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS emotion_episodes (
+                emotion_id TEXT PRIMARY KEY,
+                labels_json TEXT NOT NULL,
+                valence REAL NOT NULL,
+                arousal REAL NOT NULL,
+                dominance REAL NOT NULL DEFAULT 0.5,
+                trigger_appraisal_id TEXT,
+                started_at TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active'
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS mood_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                valence REAL NOT NULL DEFAULT 0.0,
+                arousal REAL NOT NULL DEFAULT 0.3,
                 updated_at TEXT NOT NULL
             )
             """
