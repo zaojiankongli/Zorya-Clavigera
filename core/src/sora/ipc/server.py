@@ -280,7 +280,10 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         if ctx.cognition is None:
             return make_error("unavailable", "cognition not initialized")
         wm = await ctx.cognition.load_working_memory()
-        return make_conversation_event("memory.state", {"working": wm})
+        facts = await ctx.cognition.user_model_facts()
+        return make_conversation_event(
+            "memory.state", {"working": wm, "user_facts": facts}
+        )
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

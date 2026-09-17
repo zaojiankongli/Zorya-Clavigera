@@ -96,3 +96,5 @@ async def test_conversation_ingest_memory(store: ConversationStore, cog: Cogniti
     asserts = await cog.list_active_assertions()
     assert any(a.predicate == "name" for a in asserts)
     assert any(t == "memory.updated" for t, _ in events)
+    facts = await cog.user_model_facts()
+    assert any(f["predicate"] == "name" for f in facts)

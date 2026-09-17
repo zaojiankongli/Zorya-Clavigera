@@ -380,6 +380,34 @@ class CognitionStore:
             "updated_at": row[3],
         }
 
+    async def user_model_facts(self) -> list[dict[str, Any]]:
+        """Read-only UserModel facts view (C0): active user-subject assertions only."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT id, subject, predicate, object, confidence, updated_at
+                        FROM assertions
+                        WHERE subject = 'user' AND status = :st
+                        ORDER BY updated_at DESC
+                        """
+                    ),
+                    {"st": AssertionStatus.ACTIVE.value},
+                )
+            ).all()
+        return [
+            {
+                "id": r[0],
+                "subject": r[1],
+                "predicate": r[2],
+                "object": r[3],
+                "confidence": float(r[4]),
+                "updated_at": r[5],
+            }
+            for r in rows
+        ]
+
 
 # --- rule-based extraction (user-stated only) ---
 
