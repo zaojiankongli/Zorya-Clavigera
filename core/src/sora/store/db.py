@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 INITIAL_MIGRATION_ID = "0001_initial"
 ASSETS_MIGRATION_ID = "0002_assets"
 CONVERSATION_MIGRATION_ID = "0004_conversation"
+COGNITION_MIGRATION_ID = "0005_cognition"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -159,6 +160,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                 )
                 applied.append(CONVERSATION_MIGRATION_ID)
 
+        if COGNITION_MIGRATION_ID not in applied:
+            already2 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if COGNITION_MIGRATION_ID not in already2:
+                await _apply_0005_cognition(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": COGNITION_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(COGNITION_MIGRATION_ID)
+
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
     return applied
@@ -226,6 +240,128 @@ async def _apply_0004_conversation(conn) -> None:  # type: ignore[no-untyped-def
                 source TEXT NOT NULL,
                 content TEXT NOT NULL,
                 created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0005_cognition(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS evidence_events (
+                id TEXT PRIMARY KEY,
+                conversation_id TEXT,
+                run_id TEXT,
+                kind TEXT NOT NULL,
+                source TEXT NOT NULL,
+                content TEXT NOT NULL,
+                occurred_at TEXT NOT NULL,
+                recorded_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS episodes (
+                id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                summary TEXT NOT NULL DEFAULT '',
+                conversation_id TEXT,
+                started_at TEXT NOT NULL,
+                ended_at TEXT,
+                status TEXT NOT NULL DEFAULT 'active'
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS episode_evidence (
+                episode_id TEXT NOT NULL,
+                evidence_id TEXT NOT NULL,
+                PRIMARY KEY (episode_id, evidence_id)
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS assertions (
+                id TEXT PRIMARY KEY,
+                subject TEXT NOT NULL,
+                predicate TEXT NOT NULL,
+                object TEXT NOT NULL,
+                confidence REAL NOT NULL DEFAULT 1.0,
+                status TEXT NOT NULL DEFAULT 'active',
+                source_evidence_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL,
+                superseded_by TEXT
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_assertions_active "
+            "ON assertions (subject, predicate, status)"
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS assertion_fts (
+                assertion_id TEXT PRIMARY KEY,
+                subject TEXT NOT NULL,
+                predicate TEXT NOT NULL,
+                object TEXT NOT NULL,
+                status TEXT NOT NULL,
+                tokenize TEXT NOT NULL
+            )
+            """
+        )
+    )
+    # FTS5 virtual table for Chinese-friendly search (content synced from assertions).
+    await conn.execute(
+        text(
+            """
+            CREATE VIRTUAL TABLE IF NOT EXISTS assertion_search USING fts5(
+                assertion_id UNINDEXED,
+                subject,
+                predicate,
+                object,
+                tokenize='unicode61'
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS memory_tombstones (
+                target_type TEXT NOT NULL,
+                target_id TEXT PRIMARY KEY,
+                reason TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS working_memory (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                conversation_id TEXT,
+                retrieved_json TEXT NOT NULL DEFAULT '[]',
+                recent_json TEXT NOT NULL DEFAULT '[]',
+                updated_at TEXT NOT NULL
             )
             """
         )

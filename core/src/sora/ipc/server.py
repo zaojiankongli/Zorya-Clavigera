@@ -44,6 +44,7 @@ class CoreContext:
         runs: RunController | None = None,
         tools: Any | None = None,
         model_profile: str | None = None,
+        cognition: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -55,6 +56,7 @@ class CoreContext:
         self.runs = runs
         self.tools = tools
         self.model_profile = model_profile or "offline-v1"
+        self.cognition = cognition
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -247,6 +249,38 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         from sora.ports.model_profiles import list_profiles
 
         return make_conversation_event("model.profiles_state", {"profiles": list_profiles()})
+    if envelope.type == CommandType.MEMORY_SEARCH:
+        if ctx.cognition is None:
+            return make_error("unavailable", "cognition not initialized")
+        q = str(envelope.payload.get("query", ""))
+        hits = await ctx.cognition.search_active(q, limit=int(envelope.payload.get("limit", 8)))
+        return make_conversation_event(
+            "memory.state",
+            {
+                "query": q,
+                "hits": [
+                    {
+                        "id": a.id,
+                        "subject": a.subject,
+                        "predicate": a.predicate,
+                        "object": a.object,
+                        "display": a.display(),
+                    }
+                    for a in hits
+                ],
+            },
+        )
+    if envelope.type == CommandType.MEMORY_FORGET:
+        if ctx.cognition is None:
+            return make_error("unavailable", "cognition not initialized")
+        aid = str(envelope.payload.get("assertion_id", ""))
+        ok = await ctx.cognition.forget_assertion(aid)
+        return make_conversation_event("memory.state", {"forgotten": ok, "assertion_id": aid})
+    if envelope.type == CommandType.MEMORY_WORKING:
+        if ctx.cognition is None:
+            return make_error("unavailable", "cognition not initialized")
+        wm = await ctx.cognition.load_working_memory()
+        return make_conversation_event("memory.state", {"working": wm})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

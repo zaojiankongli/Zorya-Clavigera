@@ -41,12 +41,14 @@ class RunController:
         *,
         stream_timeout_s: float = 60.0,
         max_retries: int = 1,
+        cognition: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
         self._emit = emit
         self._stream_timeout_s = stream_timeout_s
         self._max_retries = max_retries
+        self._cognition = cognition
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -164,6 +166,10 @@ class RunController:
             source="conversation.send",
             content=content,
         )
+        if self._cognition is not None:
+            await self._ingest_user_memory(
+                conversation_id=conversation_id, run_id=run_id, content=content
+            )
 
         task = asyncio.create_task(
             self._run_stream(
@@ -195,6 +201,14 @@ class RunController:
         offline: bool,
     ) -> None:
         system = assemble_system_prompt(nickname=nickname, offline=offline)
+        if self._cognition is not None:
+            try:
+                retrieved = await self._cognition.search_active(user_text, limit=5)
+                if retrieved:
+                    facts = "; ".join(a.display() for a in retrieved)
+                    system = system + f"\n已知用户断言（可能过期，以最新为准）：{facts}"
+            except Exception:
+                pass
         hist_rows = await self._store.history(conversation_id, limit=40)
         history = [
             {"role": m.role, "content": m.content}
@@ -314,6 +328,46 @@ class RunController:
             )
         finally:
             self._cleanup(run_id)
+
+    async def _ingest_user_memory(
+        self, *, conversation_id: str, run_id: str | None, content: str
+    ) -> None:
+        """Evidence + explicit user-stated assertions only (C0)."""
+        from sora.cognition.store import extract_user_assertions
+
+        cog = self._cognition
+        try:
+            evidence_id = await cog.append_evidence(
+                content=content,
+                source="conversation.send",
+                kind="user_turn",
+                conversation_id=conversation_id,
+                run_id=run_id,
+            )
+            for item in extract_user_assertions(content):
+                await cog.upsert_assertion(
+                    subject=item["subject"],
+                    predicate=item["predicate"],
+                    object=item["object"],
+                    source_evidence_id=evidence_id,
+                )
+            retrieved = await cog.search_active(content, limit=5)
+            recent = [{"role": "user", "content": content[-200:]}]
+            await cog.save_working_memory(
+                conversation_id=conversation_id,
+                retrieved=[{"id": a.id, "display": a.display()} for a in retrieved],
+                recent=recent,
+            )
+            await self._emit(
+                "memory.updated",
+                {
+                    "conversation_id": conversation_id,
+                    "retrieved": [a.display() for a in retrieved],
+                },
+            )
+        except Exception:
+            # Cognition failure must not break conversation turn.
+            pass
 
     async def run_save_note(
         self,

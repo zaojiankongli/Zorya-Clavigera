@@ -10,6 +10,7 @@ from sora import __version__
 from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingService
 from sora.capability.tools import ToolRuntime
+from sora.cognition.store import CognitionStore
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.vault import Vault
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
@@ -90,6 +91,7 @@ async def run_forever(
         logger.warning("restart recovery: %s", recovered)
     model_profile = active_profile_id()
     model = build_model(model_profile)
+    cognition = CognitionStore(engine)
 
     ctx = CoreContext(
         token=auth_token,
@@ -101,8 +103,9 @@ async def run_forever(
         runs=None,
         tools=None,
         model_profile=model.profile_id,
+        cognition=cognition,
     )
-    runs = RunController(conversations, model, emit=ctx.emit)
+    runs = RunController(conversations, model, emit=ctx.emit, cognition=cognition)
     ctx.runs = runs
     ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
     app = create_ipc_app(ctx)

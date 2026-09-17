@@ -34,7 +34,7 @@ async def test_migration_idempotent(tmp_path: Path) -> None:
     try:
         first = await apply_migrations(engine)
         second = await apply_migrations(engine)
-        assert first == ["0001_initial", "0002_assets", "0004_conversation"]
+        assert first == ["0001_initial", "0002_assets", "0004_conversation", "0005_cognition"]
         assert second == []
         assert await health_probe(engine)
     finally:

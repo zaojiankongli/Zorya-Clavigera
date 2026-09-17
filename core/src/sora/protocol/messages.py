@@ -32,6 +32,9 @@ class CommandType(StrEnum):
     TOOL_MANIFEST = "tool.manifest"
     CORE_SNAPSHOT = "core.snapshot"
     MODEL_PROFILES = "model.profiles"
+    MEMORY_SEARCH = "memory.search"
+    MEMORY_FORGET = "memory.forget"
+    MEMORY_WORKING = "memory.working"
 
 
 class EventType(StrEnum):
@@ -48,6 +51,7 @@ class EventType(StrEnum):
     TOOL_APPROVAL = "tool.approval_required"
     CORE_SNAPSHOT_STATE = "core.snapshot_state"
     MODEL_PROFILES_STATE = "model.profiles_state"
+    MEMORY_STATE = "memory.state"
     ERROR = "error"
 
 
