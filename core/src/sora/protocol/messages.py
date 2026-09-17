@@ -13,11 +13,18 @@ class CommandType(StrEnum):
     HELLO = "hello"
     HEALTH_GET = "health.get"
     AUTH = "auth"
+    ONBOARDING_STATUS = "onboarding.status"
+    ONBOARDING_SET_VAULT = "onboarding.set_vault"
+    ONBOARDING_SET_NICKNAME = "onboarding.set_nickname"
+    ONBOARDING_SKIP_NICKNAME = "onboarding.skip_nickname"
+    ONBOARDING_ACK_CAPABILITIES = "onboarding.ack_capabilities"
+    ONBOARDING_COMPLETE = "onboarding.complete"
 
 
 class EventType(StrEnum):
     HELLO_ACK = "hello.ack"
     HEALTH_STATE = "health.state"
+    ONBOARDING_STATE = "onboarding.state"
     ERROR = "error"
 
 
@@ -95,6 +102,10 @@ def make_error(code: str, message: str) -> Envelope:
     return Envelope(
         type=EventType.ERROR, payload=ErrorPayload(code=code, message=message).model_dump()
     )
+
+
+def make_onboarding_state(payload: dict[str, Any]) -> Envelope:
+    return Envelope(type=EventType.ONBOARDING_STATE, payload=payload)
 
 
 def parse_envelope(raw: dict[str, Any] | str | bytes) -> Envelope:

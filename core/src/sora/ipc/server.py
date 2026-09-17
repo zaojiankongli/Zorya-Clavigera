@@ -2,12 +2,14 @@ from __future__ import annotations
 
 import time
 from collections.abc import Awaitable, Callable
+from dataclasses import asdict
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
 from pydantic import ValidationError
 
 from sora import __version__
+from sora.application.onboarding import OnboardingError, OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS
 from sora.ipc.auth import tokens_match
 from sora.protocol import (
@@ -16,6 +18,7 @@ from sora.protocol import (
     make_error,
     make_health_state,
     make_hello_ack,
+    make_onboarding_state,
     parse_envelope,
 )
 
@@ -28,11 +31,13 @@ class CoreContext:
         data_dir: str,
         health_fn: Callable[[], Awaitable[bool]],
         sqlite_vec: str | None = None,
+        onboarding: OnboardingService | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
         self._health_fn = health_fn
         self.sqlite_vec = sqlite_vec
+        self.onboarding = onboarding
         self.started_at = time.monotonic()
 
     @property
@@ -41,6 +46,33 @@ class CoreContext:
 
     async def db_ok(self) -> bool:
         return await self._health_fn()
+
+
+async def _onboarding_reply(ctx: CoreContext, envelope: Envelope) -> Envelope:
+    if ctx.onboarding is None:
+        return make_error("unavailable", "onboarding not initialized")
+    try:
+        svc = ctx.onboarding
+        if envelope.type == CommandType.ONBOARDING_STATUS:
+            snap = await svc.snapshot()
+        elif envelope.type == CommandType.ONBOARDING_SET_VAULT:
+            snap = await svc.set_vault(
+                mode=str(envelope.payload.get("mode", "")),
+                password=envelope.payload.get("password"),
+            )
+        elif envelope.type == CommandType.ONBOARDING_SET_NICKNAME:
+            snap = await svc.set_nickname(nickname=str(envelope.payload.get("nickname", "")))
+        elif envelope.type == CommandType.ONBOARDING_SKIP_NICKNAME:
+            snap = await svc.skip_nickname()
+        elif envelope.type == CommandType.ONBOARDING_ACK_CAPABILITIES:
+            snap = await svc.ack_capabilities()
+        elif envelope.type == CommandType.ONBOARDING_COMPLETE:
+            snap = await svc.complete()
+        else:
+            return make_error("unknown_command", f"unknown command type {envelope.type}")
+    except OnboardingError as exc:
+        return make_error("onboarding_error", str(exc))
+    return make_onboarding_state(asdict(snap))
 
 
 async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
@@ -58,8 +90,9 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             sqlite_vec=ctx.sqlite_vec,
         )
     if envelope.type == CommandType.AUTH:
-        # Auth is connection-level; an auth command after handshake is a no-op ack.
         return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
+    if envelope.type.startswith("onboarding."):
+        return await _onboarding_reply(ctx, envelope)
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
@@ -75,12 +108,18 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
             "db_ok": db_ok,
             "providers": PROVIDER_STATUS,
             "uptime_ms": ctx.uptime_ms,
+            "sqlite_vec": ctx.sqlite_vec,
         }
+
+    @app.get("/onboarding")
+    async def http_onboarding() -> dict[str, Any]:
+        if ctx.onboarding is None:
+            return {"error": "unavailable"}
+        snap = await ctx.onboarding.snapshot()
+        return asdict(snap)
 
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
-        # ADR-06: token must not travel in the URL. Auth is always the first
-        # WS message (`auth` command), after which business commands are allowed.
         await ws.accept()
         try:
             raw = await ws.receive_json()

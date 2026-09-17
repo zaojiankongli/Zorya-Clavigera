@@ -10,6 +10,7 @@ from sora.protocol.messages import (
     make_health_state,
     make_hello_ack,
     make_hello_command,
+    make_onboarding_state,
     parse_envelope,
 )
 
@@ -25,5 +26,6 @@ __all__ = [
     "make_health_state",
     "make_hello_ack",
     "make_hello_command",
+    "make_onboarding_state",
     "parse_envelope",
 ]

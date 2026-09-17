@@ -7,7 +7,9 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora import __version__
+from sora.application.onboarding import OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
+from sora.continuity.vault import Vault
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
 from sora.store import (
     apply_migrations,
@@ -74,11 +76,21 @@ async def run_forever(
     async def _health() -> bool:
         return await health_probe(engine)
 
+    vault = Vault(paths.vault_path)
+    onboarding = OnboardingService(
+        engine=engine,
+        paths=paths,
+        vault=vault,
+        sqlite_vec=sqlite_vec_status,
+    )
+    await onboarding.ensure_schema()
+
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),
         health_fn=_health,
         sqlite_vec=sqlite_vec_status,
+        onboarding=onboarding,
     )
     app = create_ipc_app(ctx)
     config = uvicorn.Config(app, host=host, port=port, log_level="info", ws="websockets")

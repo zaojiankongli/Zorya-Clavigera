@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { invoke } from "@tauri-apps/api/core";
-import { onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref } from "vue";
 
 type CoreReady = {
   version: string;
@@ -24,15 +24,88 @@ type Health = {
   db_ok: boolean;
   providers: Record<string, string>;
   uptime_ms: number;
+  sqlite_vec?: string | null;
+};
+
+type Onboarding = {
+  state: string;
+  vault_mode: string | null;
+  vault_exists: boolean;
+  nickname: string | null;
+  providers: Record<string, string>;
+  sqlite_vec: string | null;
+  data_dir: string;
 };
 
 const status = ref<CoreStatus | null>(null);
 const health = ref<Health | null>(null);
+const onboarding = ref<Onboarding | null>(null);
 const wsState = ref<"idle" | "connecting" | "authed" | "error">("idle");
 const wsError = ref<string | null>(null);
 
+const vaultMode = ref<"convenience" | "privacy">("convenience");
+const privacyPassword = ref("");
+const nickname = ref("");
+const busy = ref(false);
+
+const needsWizard = computed(
+  () =>
+    onboarding.value &&
+    onboarding.value.state !== "completed" &&
+    status.value?.phase === "ready",
+);
+
+const wizardStep = computed(() => {
+  if (!onboarding.value) return "status";
+  switch (onboarding.value.state) {
+    case "install_ready":
+      return "vault";
+    case "vault_ready":
+      return "nickname";
+    case "capability_selected":
+      return "finish";
+    default:
+      return "status";
+  }
+});
+
 let timer: number | undefined;
 let socket: WebSocket | null = null;
+
+function send(type: string, payload: Record<string, unknown> = {}) {
+  return new Promise<Record<string, unknown>>((resolve, reject) => {
+    if (!socket || socket.readyState !== WebSocket.OPEN) {
+      reject(new Error("ws not open"));
+      return;
+    }
+    const id = `cmd-${Date.now()}`;
+    const onMsg = (ev: MessageEvent) => {
+      try {
+        const msg = JSON.parse(ev.data as string);
+        if (msg.type === "onboarding.state" || msg.type === "error" || msg.type === "hello.ack") {
+          socket?.removeEventListener("message", onMsg);
+          if (msg.type === "error") reject(new Error(msg.payload?.message ?? "error"));
+          else resolve(msg);
+        }
+      } catch {
+        /* ignore */
+      }
+    };
+    socket.addEventListener("message", onMsg);
+    socket.send(JSON.stringify({ v: 1, revision: 0, type, id, payload }));
+  });
+}
+
+async function refreshOnboarding() {
+  try {
+    const msg = await send("onboarding.status");
+    if (msg.type === "onboarding.state") {
+      onboarding.value = msg.payload as unknown as Onboarding;
+    }
+  } catch {
+    /* may not be authed yet */
+  }
+}
 
 async function refresh() {
   try {
@@ -44,7 +117,7 @@ async function refresh() {
         health.value = null;
         wsError.value = String(e);
       }
-      ensureWs();
+      await ensureWs();
     }
   } catch (e) {
     status.value = {
@@ -56,15 +129,20 @@ async function refresh() {
   }
 }
 
-function ensureWs() {
-  if (socket && (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)) {
+async function ensureWs() {
+  if (
+    socket &&
+    (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
+  ) {
+    if (socket.readyState === WebSocket.OPEN && wsState.value === "authed") {
+      await refreshOnboarding();
+    }
     return;
   }
   const ready = status.value?.ready;
   if (!ready) return;
   wsState.value = "connecting";
   wsError.value = null;
-  // ADR-06: token is NEVER in the URL. Auth is the first WS message.
   socket = new WebSocket(`ws://${ready.host}:${ready.port}/ws`);
   socket.onopen = () => {
     socket?.send(
@@ -81,8 +159,10 @@ function ensureWs() {
       const msg = JSON.parse(ev.data as string);
       if (msg.type === "hello.ack") {
         wsState.value = "authed";
+        void refreshOnboarding();
+      } else if (msg.type === "onboarding.state") {
+        onboarding.value = msg.payload as unknown as Onboarding;
       } else if (msg.type === "error") {
-        wsState.value = "error";
         wsError.value = msg.payload?.message ?? "error";
       }
     } catch {
@@ -98,10 +178,64 @@ function ensureWs() {
   };
 }
 
+async function doSetVault() {
+  busy.value = true;
+  wsError.value = null;
+  try {
+    const payload =
+      vaultMode.value === "privacy"
+        ? { mode: "privacy", password: privacyPassword.value }
+        : { mode: "convenience" };
+    const msg = await send("onboarding.set_vault", payload);
+    onboarding.value = msg.payload as unknown as Onboarding;
+  } catch (e) {
+    wsError.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function doNickname(skip: boolean) {
+  busy.value = true;
+  wsError.value = null;
+  try {
+    const msg = skip
+      ? await send("onboarding.skip_nickname")
+      : await send("onboarding.set_nickname", { nickname: nickname.value });
+    onboarding.value = msg.payload as unknown as Onboarding;
+    if (!skip) {
+      const ack = await send("onboarding.ack_capabilities");
+      onboarding.value = ack.payload as unknown as Onboarding;
+    }
+  } catch (e) {
+    wsError.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function doAckAndFinish() {
+  busy.value = true;
+  wsError.value = null;
+  try {
+    if (onboarding.value?.state === "vault_ready") {
+      const ack = await send("onboarding.ack_capabilities");
+      onboarding.value = ack.payload as unknown as Onboarding;
+    }
+    const done = await send("onboarding.complete");
+    onboarding.value = done.payload as unknown as Onboarding;
+  } catch (e) {
+    wsError.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
 async function restart() {
   try {
     status.value = await invoke<CoreStatus>("core_restart");
     health.value = null;
+    onboarding.value = null;
     if (socket) {
       socket.close();
       socket = null;
@@ -113,7 +247,7 @@ async function restart() {
 
 onMounted(() => {
   void refresh();
-  timer = window.setInterval(() => void refresh(), 2000);
+  timer = window.setInterval(() => void refresh(), 2500);
 });
 
 onUnmounted(() => {
@@ -126,8 +260,63 @@ onUnmounted(() => {
   <main class="page">
     <header>
       <h1>早空 Sora</h1>
-      <p class="sub">M0 壳进程监督 · 零 Provider</p>
+      <p class="sub">本地伴侣 · M0 引导</p>
     </header>
+
+    <section v-if="needsWizard" class="card wizard">
+      <template v-if="wizardStep === 'vault'">
+        <h2>1 · 隐私保险库</h2>
+        <p class="muted">
+          数据保存在本机：<code>{{ onboarding?.data_dir }}</code>
+        </p>
+        <label class="choice">
+          <input v-model="vaultMode" type="radio" value="convenience" />
+          <span>
+            <strong>便捷模式</strong>
+            <small>登录 Windows 后自动解锁；同一用户下的恶意进程仍有风险。</small>
+          </span>
+        </label>
+        <label class="choice">
+          <input v-model="vaultMode" type="radio" value="privacy" />
+          <span>
+            <strong>隐私锁定</strong>
+            <small>每次启动需要密码；忘记密码将无法恢复数据。</small>
+          </span>
+        </label>
+        <input
+          v-if="vaultMode === 'privacy'"
+          v-model="privacyPassword"
+          type="password"
+          placeholder="设置隐私密码"
+        />
+        <button type="button" :disabled="busy" @click="doSetVault">创建保险库</button>
+      </template>
+
+      <template v-else-if="wizardStep === 'nickname'">
+        <h2>2 · 称呼（可跳过）</h2>
+        <p class="muted">希望我怎么称呼你？也可以稍后再设置。</p>
+        <input v-model="nickname" type="text" maxlength="64" placeholder="例如：阿策" />
+        <div class="row">
+          <button type="button" :disabled="busy || !nickname.trim()" @click="doNickname(false)">
+            保存
+          </button>
+          <button type="button" class="ghost" :disabled="busy" @click="doNickname(true)">
+            跳过
+          </button>
+        </div>
+      </template>
+
+      <template v-else>
+        <h2>3 · 能力透明</h2>
+        <p class="muted">当前没有配置任何云服务，不会自动联网生成回复。</p>
+        <ul class="providers">
+          <li v-for="(v, k) in onboarding?.providers" :key="k">{{ k }}: {{ v }}</li>
+        </ul>
+        <p class="muted">向量索引：{{ onboarding?.sqlite_vec ?? "disabled" }}</p>
+        <button type="button" :disabled="busy" @click="doAckAndFinish">完成引导</button>
+      </template>
+      <p class="error" v-if="wsError">{{ wsError }}</p>
+    </section>
 
     <section class="card">
       <h2>Core</h2>
@@ -136,8 +325,11 @@ onUnmounted(() => {
         {{ status.ready.version }} · {{ status.ready.host }}:{{ status.ready.port }}
       </p>
       <p class="muted" v-if="status?.ready">{{ status.ready.data_dir }}</p>
+      <p class="muted" v-if="onboarding">
+        Onboarding：{{ onboarding.state }}
+        <span v-if="onboarding.nickname"> · {{ onboarding.nickname }}</span>
+      </p>
       <p class="error" v-if="status?.error">{{ status.error }}</p>
-      <p class="muted">重启次数：{{ status?.restarts ?? 0 }}</p>
       <button type="button" @click="restart">重启 Core</button>
     </section>
 
@@ -145,6 +337,7 @@ onUnmounted(() => {
       <h2>健康</h2>
       <template v-if="health">
         <p>{{ health.status }} · db_ok={{ health.db_ok }}</p>
+        <p class="muted">sqlite_vec：{{ health.sqlite_vec ?? "n/a" }}</p>
         <ul class="providers">
           <li v-for="(v, k) in health.providers" :key="k">{{ k }}: {{ v }}</li>
         </ul>
@@ -158,7 +351,6 @@ onUnmounted(() => {
         WS 鉴权：<strong>{{ wsState }}</strong>
         <span class="muted">（token 不进 URL，首条 auth）</span>
       </p>
-      <p class="error" v-if="wsError">{{ wsError }}</p>
     </section>
   </main>
 </template>
@@ -209,7 +401,7 @@ header h1 {
   font-size: 13px;
 }
 .providers {
-  margin: 0;
+  margin: 0 0 8px;
   padding-left: 18px;
   font-size: 13px;
 }
@@ -222,7 +414,42 @@ button {
   padding: 6px 12px;
   cursor: pointer;
 }
-button:hover {
-  background: #e5d6c4;
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+button.ghost {
+  background: transparent;
+}
+.choice {
+  display: flex;
+  gap: 10px;
+  align-items: flex-start;
+  margin: 10px 0;
+  font-size: 14px;
+}
+.choice small {
+  display: block;
+  color: #7a746e;
+}
+.wizard input[type="password"],
+.wizard input[type="text"] {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 8px;
+  padding: 8px 10px;
+  border: 1px solid #d5cfc7;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.row {
+  display: flex;
+  gap: 8px;
+}
+code {
+  font-size: 12px;
+  background: #f0ebe4;
+  padding: 1px 4px;
+  border-radius: 4px;
 }
 </style>
