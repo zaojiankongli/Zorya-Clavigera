@@ -9,6 +9,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sora import __version__
 from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
+from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.onboarding import OnboardingService
 from sora.capability.tools import ToolRuntime
 from sora.cognition.emotion import AppraisalEmotionStore
@@ -106,6 +107,8 @@ async def run_forever(
     await indexing.ensure_space()
     emotion = AppraisalEmotionStore(engine)
     relationship = SelfRelationshipStore(engine)
+    goals = GoalLifeStore(engine)
+    initiatives = InitiativeStore(engine)
 
     ctx = CoreContext(
         token=auth_token,
@@ -126,6 +129,8 @@ async def run_forever(
         indexing=indexing,
         emotion=emotion,
         relationship=relationship,
+        goals=goals,
+        initiatives=initiatives,
     )
     runs = RunController(
         conversations,

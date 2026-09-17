@@ -53,6 +53,12 @@ class CommandType(StrEnum):
     MOOD_GET = "mood.get"
     RELATIONSHIP_GET = "relationship.get"
     IDENTITY_GET = "identity.get"
+    GOAL_CREATE = "goal.create"
+    GOAL_LIST = "goal.list"
+    GOAL_ADVANCE = "goal.advance"
+    GOAL_STATUS = "goal.status"
+    INITIATIVE_LIST = "initiative.list"
+    INITIATIVE_DECIDE = "initiative.decide"
 
 
 class EventType(StrEnum):
@@ -76,6 +82,8 @@ class EventType(StrEnum):
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"
     RELATIONSHIP_STATE = "relationship.state"
+    GOAL_STATE = "goal.state"
+    INITIATIVE_STATE = "initiative.state"
     ERROR = "error"
 
 

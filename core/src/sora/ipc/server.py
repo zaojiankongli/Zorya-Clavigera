@@ -53,6 +53,8 @@ class CoreContext:
         indexing: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
+        goals: Any | None = None,
+        initiatives: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -73,6 +75,8 @@ class CoreContext:
         self.indexing = indexing
         self.emotion = emotion
         self.relationship = relationship
+        self.goals = goals
+        self.initiatives = initiatives
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -434,6 +438,51 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "relationship not initialized")
         ident = await ctx.relationship.identity()
         return make_conversation_event("relationship.state", {"identity": ident})
+    if envelope.type == CommandType.GOAL_CREATE:
+        if ctx.goals is None:
+            return make_error("unavailable", "goals not initialized")
+        title = str(envelope.payload.get("title", "未命名目标"))
+        kind = str(envelope.payload.get("kind", "project"))
+        steps = envelope.payload.get("steps") or []
+        goal = await ctx.goals.create_goal(title=title, kind=kind, steps=[str(s) for s in steps])
+        return make_conversation_event("goal.state", {"goal": goal})
+    if envelope.type == CommandType.GOAL_LIST:
+        if ctx.goals is None:
+            return make_error("unavailable", "goals not initialized")
+        st = envelope.payload.get("status")
+        goals = await ctx.goals.list_goals(status=str(st) if st is not None else "active")
+        return make_conversation_event("goal.state", {"goals": goals})
+    if envelope.type == CommandType.GOAL_ADVANCE:
+        if ctx.goals is None:
+            return make_error("unavailable", "goals not initialized")
+        gid = str(envelope.payload.get("goal_id", ""))
+        goal = await ctx.goals.advance_goal(gid)
+        if goal is None:
+            return make_error("goal_error", "not found")
+        return make_conversation_event("goal.state", {"goal": goal})
+    if envelope.type == CommandType.GOAL_STATUS:
+        if ctx.goals is None:
+            return make_error("unavailable", "goals not initialized")
+        gid = str(envelope.payload.get("goal_id", ""))
+        try:
+            goal = await ctx.goals.set_goal_status(
+                gid, str(envelope.payload.get("status", "active"))
+            )
+        except ValueError as exc:
+            return make_error("goal_error", str(exc))
+        return make_conversation_event("goal.state", {"goal": goal})
+    if envelope.type == CommandType.INITIATIVE_LIST:
+        if ctx.initiatives is None:
+            return make_error("unavailable", "initiatives not initialized")
+        items = await ctx.initiatives.list_proposed()
+        return make_conversation_event("initiative.state", {"candidates": items})
+    if envelope.type == CommandType.INITIATIVE_DECIDE:
+        if ctx.initiatives is None:
+            return make_error("unavailable", "initiatives not initialized")
+        cid = str(envelope.payload.get("candidate_id", ""))
+        accept = bool(envelope.payload.get("accept", False))
+        res = await ctx.initiatives.decide(cid, accept=accept)
+        return make_conversation_event("initiative.state", res)
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

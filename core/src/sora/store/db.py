@@ -14,6 +14,7 @@ ACTIVITY_MIGRATION_ID = "0007_activity_agreements"
 EMBEDDING_MIGRATION_ID = "0008_embedding_outbox"
 EMOTION_MIGRATION_ID = "0009_appraisal_emotion"
 SELF_REL_MIGRATION_ID = "0010_self_relationship"
+GOALS_MIGRATION_ID = "0011_goals_decision"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -242,6 +243,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": SELF_REL_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(SELF_REL_MIGRATION_ID)
+
+        if GOALS_MIGRATION_ID not in applied:
+            already8 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if GOALS_MIGRATION_ID not in already8:
+                await _apply_0011_goals(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": GOALS_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(GOALS_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -750,6 +764,67 @@ async def _apply_0010_self_rel(conn) -> None:  # type: ignore[no-untyped-def]
                 kind TEXT NOT NULL,
                 trust_delta REAL NOT NULL,
                 reason TEXT NOT NULL,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0011_goals(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS goals (
+                goal_id TEXT PRIMARY KEY,
+                title TEXT NOT NULL,
+                kind TEXT NOT NULL DEFAULT 'project',
+                status TEXT NOT NULL DEFAULT 'active',
+                priority REAL NOT NULL DEFAULT 0.5,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS goal_steps (
+                step_id TEXT PRIMARY KEY,
+                goal_id TEXT NOT NULL,
+                text TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'pending',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS life_activities (
+                activity_id TEXT PRIMARY KEY,
+                goal_id TEXT,
+                title TEXT NOT NULL,
+                energy_cost REAL NOT NULL DEFAULT 0.2,
+                status TEXT NOT NULL DEFAULT 'idle',
+                last_run_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS initiative_candidates (
+                candidate_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                reason TEXT NOT NULL,
+                payload TEXT NOT NULL DEFAULT '{}',
+                state TEXT NOT NULL DEFAULT 'proposed',
+                expires_at TEXT,
                 created_at TEXT NOT NULL
             )
             """

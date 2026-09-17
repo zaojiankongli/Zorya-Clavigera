@@ -44,6 +44,7 @@ async def test_migration_idempotent(tmp_path: Path) -> None:
             "0008_embedding_outbox",
             "0009_appraisal_emotion",
             "0010_self_relationship",
+            "0011_goals_decision",
         ]
         assert second == []
         assert await health_probe(engine)
