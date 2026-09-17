@@ -18,6 +18,7 @@ GOALS_MIGRATION_ID = "0011_goals_decision"
 TEMPORAL_MIGRATION_ID = "0012_temporal_ritual"
 SIM_MIGRATION_ID = "0013_simulation"
 INNER_MIGRATION_ID = "0014_inner_life"
+CULTURE_MIGRATION_ID = "0015_shared_culture"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -298,6 +299,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": INNER_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(INNER_MIGRATION_ID)
+
+        if CULTURE_MIGRATION_ID not in applied:
+            already12 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if CULTURE_MIGRATION_ID not in already12:
+                await _apply_0015_culture(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": CULTURE_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(CULTURE_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -985,6 +999,50 @@ async def _apply_0014_inner(conn) -> None:  # type: ignore[no-untyped-def]
                 thought_id TEXT NOT NULL,
                 decided TEXT NOT NULL,
                 reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0015_culture(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS culture_items (
+                item_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                text TEXT NOT NULL,
+                status TEXT NOT NULL DEFAULT 'active',
+                times_used INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS play_sessions (
+                session_id TEXT PRIMARY KEY,
+                game_kind TEXT NOT NULL,
+                state TEXT NOT NULL DEFAULT 'open',
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS play_branches (
+                branch_id TEXT PRIMARY KEY,
+                session_id TEXT NOT NULL,
+                branch_label TEXT NOT NULL,
+                content TEXT NOT NULL,
                 created_at TEXT NOT NULL
             )
             """
