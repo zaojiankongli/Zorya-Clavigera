@@ -17,6 +17,7 @@ SELF_REL_MIGRATION_ID = "0010_self_relationship"
 GOALS_MIGRATION_ID = "0011_goals_decision"
 TEMPORAL_MIGRATION_ID = "0012_temporal_ritual"
 SIM_MIGRATION_ID = "0013_simulation"
+INNER_MIGRATION_ID = "0014_inner_life"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -284,6 +285,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": SIM_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(SIM_MIGRATION_ID)
+
+        if INNER_MIGRATION_ID not in applied:
+            already11 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if INNER_MIGRATION_ID not in already11:
+                await _apply_0014_inner(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": INNER_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(INNER_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -941,6 +955,36 @@ async def _apply_0013_sim(conn) -> None:  # type: ignore[no-untyped-def]
                 label TEXT NOT NULL,
                 outcome_note TEXT NOT NULL,
                 risk TEXT NOT NULL DEFAULT 'medium',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0014_inner(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS inner_thoughts (
+                thought_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                content TEXT NOT NULL,
+                visibility TEXT NOT NULL DEFAULT 'private',
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS share_decisions (
+                decision_id TEXT PRIMARY KEY,
+                thought_id TEXT NOT NULL,
+                decided TEXT NOT NULL,
+                reason TEXT NOT NULL DEFAULT '',
                 created_at TEXT NOT NULL
             )
             """
