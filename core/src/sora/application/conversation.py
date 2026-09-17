@@ -372,6 +372,7 @@ class ConversationStore:
         name: str,
         args_hash: str,
         idempotency_key: str | None,
+        initial_state: str = ToolOpState.RUNNING.value,
     ) -> tuple[str, bool]:
         """Return (state, is_new). Existing idempotency_key returns prior state, is_new=False."""
         now = _utc_now()
@@ -402,12 +403,12 @@ class ConversationStore:
                     "rid": run_id,
                     "name": name,
                     "ah": args_hash,
-                    "st": ToolOpState.RUNNING.value,
+                    "st": initial_state,
                     "ik": idempotency_key,
                     "ts": now,
                 },
             )
-        return ToolOpState.RUNNING.value, True
+        return initial_state, True
 
     async def finish_tool_operation(
         self, operation_id: str, *, state: str, error: str | None = None

@@ -61,12 +61,15 @@ class ToolRuntime:
         key = idempotency_key or str(uuid4())
         op_id = str(uuid4())
         args_hash = _hash_args(args)
+        needs_approval = name in RISKY_TOOLS
+        initial = ToolOpState.PROPOSED.value if needs_approval else ToolOpState.RUNNING.value
         state, is_new = await self._store.claim_tool_operation(
             operation_id=op_id,
             run_id=run_id,
             name=name,
             args_hash=args_hash,
             idempotency_key=key,
+            initial_state=initial,
         )
         if not is_new:
             return {

@@ -323,6 +323,7 @@ class RunController:
         idempotency_key: str,
         run_id: str | None = None,
     ) -> dict[str, Any]:
+        """Legacy helper — prefer ToolRuntime.propose/approve for M1 tools."""
         op_id = str(uuid4())
         args_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
         state, is_new = await self._store.claim_tool_operation(
@@ -331,6 +332,7 @@ class RunController:
             name="save_note",
             args_hash=args_hash,
             idempotency_key=idempotency_key,
+            initial_state=ToolOpState.RUNNING.value,
         )
         if not is_new:
             return {"operation_id": op_id, "state": state, "duplicate": True}

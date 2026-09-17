@@ -53,15 +53,26 @@ class CoreContext:
         self.conversations = conversations
         self.runs = runs
         self.tools = tools
-        self._emit: EmitFn | None = None
+        self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
-    def set_emitter(self, emit: EmitFn | None) -> None:
-        self._emit = emit
+    def add_emitter(self, emit: EmitFn) -> None:
+        if emit not in self._emitters:
+            self._emitters.append(emit)
+
+    def remove_emitter(self, emit: EmitFn) -> None:
+        try:
+            self._emitters.remove(emit)
+        except ValueError:
+            pass
 
     async def emit(self, type_: str, payload: dict[str, Any]) -> None:
-        if self._emit is not None:
-            await self._emit(type_, payload)
+        # Broadcast to every authenticated window (M1 multi-view consistency).
+        for emit in list(self._emitters):
+            try:
+                await emit(type_, payload)
+            except Exception:
+                continue
 
     @property
     def uptime_ms(self) -> int:
@@ -289,7 +300,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
         async def _push(type_: str, payload: dict[str, Any]) -> None:
             await ws.send_json(make_conversation_event(type_, payload).model_dump(mode="json"))
 
-        ctx.set_emitter(_push)
+        ctx.add_emitter(_push)
         try:
             while True:
                 raw = await ws.receive_json()
@@ -307,6 +318,6 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
         except WebSocketDisconnect:
             return
         finally:
-            ctx.set_emitter(None)
+            ctx.remove_emitter(_push)
 
     return app

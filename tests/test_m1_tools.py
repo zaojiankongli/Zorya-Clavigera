@@ -128,6 +128,55 @@ def test_model_profiles_and_build() -> None:
     assert oa["requires_key"] is True
 
 
+async def test_tool_propose_records_proposed_state(store, events, tmp_path: Path) -> None:
+    """Approval-required tools must land in proposed, not running (M1 contract)."""
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path)
+    prop = await tools.propose(
+        name="open_link",
+        args={"url": "https://example.com"},
+        idempotency_key="prop-state",
+    )
+    assert prop["state"] == "proposed"
+    from sqlalchemy import text
+
+    async with store._engine.connect() as conn:
+        st = (
+            await conn.execute(
+                text("SELECT state FROM tool_operations WHERE idempotency_key = :k"),
+                {"k": "prop-state"},
+            )
+        ).scalar_one()
+    assert st == "proposed"
+    await tools.approve(prop["operation_id"])
+
+
+async def test_multi_emitter_broadcast() -> None:
+    """CoreContext.emit must fan out to all windows."""
+    from sora.ipc.server import CoreContext
+
+    a: list[tuple[str, dict]] = []
+    b: list[tuple[str, dict]] = []
+
+    async def ea(t: str, p: dict) -> None:
+        a.append((t, p))
+
+    async def eb(t: str, p: dict) -> None:
+        b.append((t, p))
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(token="t", data_dir="d", health_fn=health)
+    ctx.add_emitter(ea)
+    ctx.add_emitter(eb)
+    await ctx.emit("conversation.delta", {"x": 1})
+    assert len(a) == 1 and len(b) == 1
+    ctx.remove_emitter(ea)
+    await ctx.emit("conversation.delta", {"x": 2})
+    assert len(a) == 1 and len(b) == 2
+
+
 def test_tool_manifest() -> None:
     m = list_tool_manifest()
     names = {t["name"] for t in m}
