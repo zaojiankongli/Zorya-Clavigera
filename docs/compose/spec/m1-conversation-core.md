@@ -3,7 +3,7 @@ feature: m1-conversation-core
 status: delivered
 updated: 2026-09-17
 branch: m1-conversation
-commits: fe65574f2b98e60ce53aec06af092b1feb42c710..HEAD
+commits: fe65574f2b98e60ce53aec06af092b1feb42c710..137c90a41ccc52532e2f7e7009db48bdb561e893
 ---
 
 # M1 第一片：持续对话核心（消息 / run / 可取消）
