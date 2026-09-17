@@ -1,14 +1,29 @@
 ---
 feature: m0-skeleton
-status: in-progress
+status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: 
+commits: d68fd24c7697f6a552f190b4c992206992a226e2..c8abb1aa1ec3d1369323e7a868a1b4ac5e1f7c85
 ---
 
 # M0 第一片：骨架 + 协议 + Core Hello
 
 ## Report
+
+**What was built** — 在 `.worktrees/m0-skeleton` 建立可运行 monorepo：`core/`（uv + Python 3.12）、`packages/protocol/`（schema/fixtures/TS）、`shell/` 占位、`tests/`。Core 提供 loopback FastAPI/WS，协议 v1 信封，`hello`/`health.get`，零 Provider 健康上报，SQLite `state.db` 初始迁移（幂等），默认数据目录为 `%LOCALAPPDATA%\Sora\{data,cache,logs}`。鉴权仅允许首条 `auth` 消息，token 不进 URL（对齐 ADR-06）。
+
+**Verification** — 在 `core/` 下：
+- `uv sync --extra dev`：PASS
+- `uv run ruff check src ../tests`：PASS
+- `uv run pytest -q`：PASS（11 passed）
+- CLI 冒烟：`SORA_CORE_READY` 握手行 + `GET /health` 返回 `status=ok`、`db_ok=true`、全部 provider `disabled`；`state.db` 已创建
+
+**Journey log**
+1. 仓库无 commit 时无法建 worktree，先提交了设计文档基线 `d68fd24`。
+2. 初版允许 WS URL query token，与 ADR-06 冲突；复审后改为仅首条 `auth` 消息，并加回归测试。
+3. `platformdirs.user_data_dir` 在 Windows 不会自动得到 `...\Sora\data` 叶子目录，需在根下显式拼 `data|cache|logs`。
+4. `PRAGMA journal_mode=WAL` 不能放在迁移事务内，已移出。
+5. 测试需在 `core/` 目录用 `uv run pytest`（读取 `pytest.ini` 的 asyncio auto）。
 
 ## [S1] Problem
 
