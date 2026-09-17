@@ -3,7 +3,7 @@ feature: m1-complete
 status: delivered
 updated: 2026-09-17
 branch: m1-conversation
-commits: a4bdde5372f955f7875a522cf0440d83073ccd25..HEAD
+commits: a4bdde5372f955f7875a522cf0440d83073ccd25..7fc68d68a48305cade290e3d83a1686b805971e8
 ---
 
 # M1：持续对话核心（完成包）
