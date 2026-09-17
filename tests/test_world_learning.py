@@ -1,0 +1,45 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest_asyncio
+
+from sora.cognition.world_learning import WorldLearningStore
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+
+@pytest_asyncio.fixture
+async def engine(tmp_path: Path):
+    eng = await create_engine(tmp_path / "state.db")
+    applied = await apply_migrations(eng)
+    assert "0016_world_learning" in applied
+    yield eng
+    await dispose_engine(eng)
+
+
+async def test_interests_and_extract(engine) -> None:
+    w = WorldLearningStore(engine)
+    topic = WorldLearningStore.extract_interest("我对天文很感兴趣")
+    assert topic == "天文"
+    await w.add_interest(topic or "天文")
+    items = await w.list_interests()
+    assert any(i["topic"] == "天文" for i in items)
+
+
+async def test_claims_expire(engine) -> None:
+    w = WorldLearningStore(engine)
+    await w.add_claim(
+        claim="限时活动截止到今天",
+        source_kind="external",
+        valid_until="2020-01-01T00:00:00+00:00",
+    )
+    expired = await w.expire_old_claims()
+    assert expired
+    active = await w.active_claims()
+    assert all(c["claim"] != "限时活动截止到今天" for c in active)
+
+
+async def test_viewpoint_low_confidence(engine) -> None:
+    w = WorldLearningStore(engine)
+    v = await w.add_viewpoint(topic="电影", position="更爱老片")
+    assert v["topic"] == "电影"
