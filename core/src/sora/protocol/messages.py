@@ -46,6 +46,9 @@ class CommandType(StrEnum):
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"
     AGREEMENT_SUPERSEDE = "agreement.supersede"
+    INDEX_DRAIN = "index.drain"
+    INDEX_REBUILD = "index.rebuild"
+    INDEX_STATS = "index.stats"
 
 
 class EventType(StrEnum):
@@ -66,6 +69,7 @@ class EventType(StrEnum):
     COGNITION_STATE = "cognition.state"
     PROJECT_STATE = "project.state"
     AGREEMENT_STATE = "agreement.state"
+    INDEX_STATE = "index.state"
     ERROR = "error"
 
 

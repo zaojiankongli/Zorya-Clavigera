@@ -11,6 +11,7 @@ from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingService
 from sora.capability.tools import ToolRuntime
+from sora.cognition.indexing import EmbeddingIndexStore
 from sora.cognition.store import CognitionStore
 from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
@@ -99,6 +100,8 @@ async def run_forever(
     metacog = Metacognition(engine)
     perception = Perception()
     activity = ActivityStore(engine)
+    indexing = EmbeddingIndexStore(engine, cognition=cognition)
+    await indexing.ensure_space()
 
     ctx = CoreContext(
         token=auth_token,
@@ -116,6 +119,7 @@ async def run_forever(
         metacog=metacog,
         perception=perception,
         activity=activity,
+        indexing=indexing,
     )
     runs = RunController(
         conversations,
@@ -126,6 +130,7 @@ async def run_forever(
         attention=attention,
         metacog=metacog,
         activity=activity,
+        indexing=indexing,
     )
     ctx.runs = runs
     ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)

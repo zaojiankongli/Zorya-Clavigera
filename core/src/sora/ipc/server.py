@@ -50,6 +50,7 @@ class CoreContext:
         metacog: Any | None = None,
         perception: Any | None = None,
         activity: Any | None = None,
+        indexing: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -67,6 +68,7 @@ class CoreContext:
         self.metacog = metacog
         self.perception = perception
         self.activity = activity
+        self.indexing = indexing
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -376,6 +378,28 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         new_text = envelope.payload.get("text")
         res = await ctx.activity.supersede_agreement(aid, str(new_text) if new_text else None)
         return make_conversation_event("agreement.state", res)
+    if envelope.type == CommandType.INDEX_DRAIN:
+        if ctx.indexing is None:
+            return make_error("unavailable", "indexing not initialized")
+        sid = str(envelope.payload.get("space_id", "assertions-v1"))
+        res = await ctx.indexing.drain_outbox(space_id=sid)
+        stats = await ctx.indexing.stats(sid)
+        return make_conversation_event("index.state", {"drain": res, "stats": stats})
+    if envelope.type == CommandType.INDEX_REBUILD:
+        if ctx.indexing is None:
+            return make_error("unavailable", "indexing not initialized")
+        sid = str(envelope.payload.get("space_id", "assertions-v1"))
+        try:
+            res = await ctx.indexing.rebuild_index(space_id=sid)
+        except ValueError as exc:
+            return make_error("index_error", str(exc))
+        return make_conversation_event("index.state", {"rebuild": res})
+    if envelope.type == CommandType.INDEX_STATS:
+        if ctx.indexing is None:
+            return make_error("unavailable", "indexing not initialized")
+        sid = str(envelope.payload.get("space_id", "assertions-v1"))
+        stats = await ctx.indexing.stats(sid)
+        return make_conversation_event("index.state", {"stats": stats})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

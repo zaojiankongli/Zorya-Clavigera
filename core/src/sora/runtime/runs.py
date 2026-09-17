@@ -46,6 +46,7 @@ class RunController:
         attention: Any | None = None,
         metacog: Any | None = None,
         activity: Any | None = None,
+        indexing: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -57,6 +58,7 @@ class RunController:
         self._attention = attention
         self._metacog = metacog
         self._activity = activity
+        self._indexing = indexing
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -376,12 +378,17 @@ class RunController:
                 run_id=run_id,
             )
             for item in extract_user_assertions(content):
-                await cog.upsert_assertion(
+                a = await cog.upsert_assertion(
                     subject=item["subject"],
                     predicate=item["predicate"],
                     object=item["object"],
                     source_evidence_id=evidence_id,
                 )
+                if a is not None and self._indexing is not None:
+                    try:
+                        await self._indexing.enqueue_from_assertion(a.id)
+                    except Exception:
+                        pass
             retrieved = await cog.search_active(content, limit=5)
             recent = [{"role": "user", "content": content[-200:]}]
             await cog.save_working_memory(

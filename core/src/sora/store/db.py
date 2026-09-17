@@ -11,6 +11,7 @@ CONVERSATION_MIGRATION_ID = "0004_conversation"
 COGNITION_MIGRATION_ID = "0005_cognition"
 ENTITY_ATTENTION_MIGRATION_ID = "0006_entity_attention"
 ACTIVITY_MIGRATION_ID = "0007_activity_agreements"
+EMBEDDING_MIGRATION_ID = "0008_embedding_outbox"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -200,6 +201,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": ACTIVITY_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(ACTIVITY_MIGRATION_ID)
+
+        if EMBEDDING_MIGRATION_ID not in applied:
+            already5 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if EMBEDDING_MIGRATION_ID not in already5:
+                await _apply_0008_embedding(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": EMBEDDING_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(EMBEDDING_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -531,6 +545,78 @@ async def _apply_0007_activity(conn) -> None:  # type: ignore[no-untyped-def]
                 source TEXT NOT NULL DEFAULT 'user',
                 created_at TEXT NOT NULL,
                 superseded_by TEXT
+            )
+            """
+        )
+    )
+
+
+async def _apply_0008_embedding(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS embedding_spaces (
+                space_id TEXT PRIMARY KEY,
+                model_id TEXT NOT NULL,
+                dim INTEGER NOT NULL,
+                distance TEXT NOT NULL DEFAULT 'cosine',
+                generation INTEGER NOT NULL DEFAULT 1,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS embedding_cache (
+                cache_id TEXT PRIMARY KEY,
+                space_id TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                vector BLOB,
+                source_revision INTEGER NOT NULL DEFAULT 0,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            "CREATE UNIQUE INDEX IF NOT EXISTS idx_emb_cache_target "
+            "ON embedding_cache (space_id, generation, target_type, target_id)"
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS index_outbox (
+                outbox_id TEXT PRIMARY KEY,
+                space_id TEXT NOT NULL,
+                generation INTEGER NOT NULL,
+                op TEXT NOT NULL,
+                target_type TEXT NOT NULL,
+                target_id TEXT NOT NULL,
+                payload TEXT,
+                state TEXT NOT NULL DEFAULT 'pending',
+                attempts INTEGER NOT NULL DEFAULT 0,
+                last_error TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS index_progress (
+                space_id TEXT PRIMARY KEY,
+                generation INTEGER NOT NULL,
+                confirmed_cursor TEXT,
+                updated_at TEXT NOT NULL
             )
             """
         )

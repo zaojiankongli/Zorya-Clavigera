@@ -329,6 +329,16 @@ class CognitionStore:
                 ),
                 {"k": key, "r": reason, "ts": _utc_now()},
             )
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO memory_tombstones (target_type, target_id, reason, created_at)
+                    VALUES ('assertion', :k, :r, :ts)
+                    ON CONFLICT(target_id) DO UPDATE SET reason = excluded.reason
+                    """
+                ),
+                {"k": assertion_id, "r": reason, "ts": _utc_now()},
+            )
         return True
 
     async def save_working_memory(
