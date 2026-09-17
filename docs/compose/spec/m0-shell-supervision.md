@@ -1,14 +1,25 @@
 ---
 feature: m0-shell-supervision
-status: in-progress
+status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: 
+commits: d20c23de0983abf438a910f7b9275f7b430aa393..639164a076734c954c741779404cced8ded83ba0
 ---
 
 # M0 第三片：Tauri 壳最小进程监督
 
 ## Report
+
+**What was built** — Tauri 2 + Vue 3 最小主窗壳：默认数据根 `%LOCALAPPDATA%\Sora`，以 `uv run --project core python -m sora` 拉起 Core，解析 `SORA_CORE_READY`（含 host/port/token），UI 轮询 `core_status`/`core_health`，WebSocket 仅首条 `auth`（token 不进 URL）。关窗进托盘；托盘「退出」结束 Core。Core 预绑定动态端口并写入 READY 行。
+
+**Verification** —
+- `shell/src-tauri`: `cargo test --lib` PASS（2）；`cargo check` PASS
+- `shell`: `pnpm install` + `pnpm build` PASS
+- `core`: `uv run pytest -q` PASS（22）；CLI 冒烟 READY 含 port，`/health` ok
+
+**Journey log**
+1. READY 行原先不含 port，壳无法在 accept 前拿到地址 → Core 先 bind 空闲端口再打印 READY。
+2. 外部评审代理本轮失败，交付以本地自检 + 测试证据为准；完整 GUI 手工验收（托盘/WebView2）留待本机 `pnpm tauri dev`。
 
 ## [S1] Problem
 
