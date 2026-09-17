@@ -51,6 +51,8 @@ class CommandType(StrEnum):
     INDEX_STATS = "index.stats"
     EMOTION_GET = "emotion.get"
     MOOD_GET = "mood.get"
+    RELATIONSHIP_GET = "relationship.get"
+    IDENTITY_GET = "identity.get"
 
 
 class EventType(StrEnum):
@@ -73,6 +75,7 @@ class EventType(StrEnum):
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"
+    RELATIONSHIP_STATE = "relationship.state"
     ERROR = "error"
 
 

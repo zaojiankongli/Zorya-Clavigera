@@ -52,6 +52,7 @@ class CoreContext:
         activity: Any | None = None,
         indexing: Any | None = None,
         emotion: Any | None = None,
+        relationship: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -71,6 +72,7 @@ class CoreContext:
         self.activity = activity
         self.indexing = indexing
         self.emotion = emotion
+        self.relationship = relationship
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -422,6 +424,16 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "emotion not initialized")
         mood = await ctx.emotion.current_mood()
         return make_conversation_event("emotion.state", {"mood": mood})
+    if envelope.type == CommandType.RELATIONSHIP_GET:
+        if ctx.relationship is None:
+            return make_error("unavailable", "relationship not initialized")
+        rel = await ctx.relationship.relationship()
+        return make_conversation_event("relationship.state", {"relationship": rel})
+    if envelope.type == CommandType.IDENTITY_GET:
+        if ctx.relationship is None:
+            return make_error("unavailable", "relationship not initialized")
+        ident = await ctx.relationship.identity()
+        return make_conversation_event("relationship.state", {"identity": ident})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

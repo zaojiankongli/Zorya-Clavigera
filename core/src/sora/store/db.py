@@ -13,6 +13,7 @@ ENTITY_ATTENTION_MIGRATION_ID = "0006_entity_attention"
 ACTIVITY_MIGRATION_ID = "0007_activity_agreements"
 EMBEDDING_MIGRATION_ID = "0008_embedding_outbox"
 EMOTION_MIGRATION_ID = "0009_appraisal_emotion"
+SELF_REL_MIGRATION_ID = "0010_self_relationship"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -228,6 +229,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": EMOTION_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(EMOTION_MIGRATION_ID)
+
+        if SELF_REL_MIGRATION_ID not in applied:
+            already7 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if SELF_REL_MIGRATION_ID not in already7:
+                await _apply_0010_self_rel(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": SELF_REL_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(SELF_REL_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -683,6 +697,60 @@ async def _apply_0009_emotion(conn) -> None:  # type: ignore[no-untyped-def]
                 valence REAL NOT NULL DEFAULT 0.0,
                 arousal REAL NOT NULL DEFAULT 0.3,
                 updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0010_self_rel(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS self_identity (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                core_stance TEXT NOT NULL,
+                version INTEGER NOT NULL DEFAULT 1,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS self_narrative_events (
+                id TEXT PRIMARY KEY,
+                summary TEXT NOT NULL,
+                appraisal_id TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS relationship_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                trust REAL NOT NULL DEFAULT 0.5,
+                familiarity REAL NOT NULL DEFAULT 0.1,
+                boundary_json TEXT NOT NULL DEFAULT '{}',
+                last_repair_at TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS relationship_events (
+                id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                trust_delta REAL NOT NULL,
+                reason TEXT NOT NULL,
+                created_at TEXT NOT NULL
             )
             """
         )

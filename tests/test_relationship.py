@@ -1,0 +1,63 @@
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest_asyncio
+
+from sora.cognition.relationship import SelfRelationshipStore
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+
+@pytest_asyncio.fixture
+async def engine(tmp_path: Path):
+    eng = await create_engine(tmp_path / "state.db")
+    applied = await apply_migrations(eng)
+    assert "0010_self_relationship" in applied
+    yield eng
+    await dispose_engine(eng)
+
+
+@pytest_asyncio.fixture
+async def rel(engine):
+    s = SelfRelationshipStore(engine)
+    await s.ensure_row()
+    return s
+
+
+async def test_identity_and_default_trust(rel: SelfRelationshipStore) -> None:
+    ident = await rel.identity()
+    assert "早空" in ident["core_stance"]
+    state = await rel.relationship()
+    assert state["trust"] == 0.5
+
+
+async def test_thanks_and_complaint_change_trust(rel: SelfRelationshipStore) -> None:
+    r0 = (await rel.relationship())["trust"]
+    await rel.ingest_user_signal("谢谢你帮我")
+    r1 = (await rel.relationship())["trust"]
+    assert r1 > r0
+    await rel.ingest_user_signal("你让我很失望")
+    r2 = (await rel.relationship())["trust"]
+    assert r2 < r1
+
+
+async def test_boundary_recorded_without_punishment(rel: SelfRelationshipStore) -> None:
+    before = (await rel.relationship())["trust"]
+    await rel.ingest_user_signal("别叫我阿策")
+    st = await rel.relationship()
+    assert "别叫我阿策" in st["boundaries"].get("items", [])
+    assert abs(st["trust"] - before) < 1e-9
+
+
+async def test_repair_increases_trust_and_timestamp(rel: SelfRelationshipStore) -> None:
+    await rel.ingest_user_signal("你让我很失望")
+    low = (await rel.relationship())["trust"]
+    await rel.ingest_user_signal("对不起，我理解了")
+    st = await rel.relationship()
+    assert st["trust"] > low
+    assert st["last_repair_at"] is not None
+
+
+async def test_prompt_snippet_contains_band(rel: SelfRelationshipStore) -> None:
+    snip = await rel.prompt_snippet()
+    assert "信任带" in snip

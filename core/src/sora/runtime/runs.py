@@ -48,6 +48,7 @@ class RunController:
         activity: Any | None = None,
         indexing: Any | None = None,
         emotion: Any | None = None,
+        relationship: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -61,6 +62,7 @@ class RunController:
         self._activity = activity
         self._indexing = indexing
         self._emotion = emotion
+        self._relationship = relationship
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -193,6 +195,13 @@ class RunController:
                     await self._emit("emotion.updated", result)
             except Exception:
                 pass
+        if self._relationship is not None:
+            try:
+                rel = await self._relationship.ingest_user_signal(content)
+                if rel:
+                    await self._emit("relationship.updated", {"trust": rel["trust"]})
+            except Exception:
+                pass
 
         task = asyncio.create_task(
             self._run_stream(
@@ -224,6 +233,11 @@ class RunController:
         offline: bool,
     ) -> None:
         system = assemble_system_prompt(nickname=nickname, offline=offline)
+        if self._relationship is not None:
+            try:
+                system += "\n" + await self._relationship.prompt_snippet()
+            except Exception:
+                pass
         if self._activity is not None:
             try:
                 agreements = await self._activity.active_agreements()
