@@ -3,7 +3,7 @@ feature: m0-onboarding
 status: delivered
 updated: 2026-09-17
 branch: m0-skeleton
-commits: 4d3bb25..HEAD
+commits: 4d3bb257fe20936b606ab17255997cc4d7b34099..cceeae9404e24564769d0b552b02140362653a20
 ---
 
 # M0：Onboarding 最小入口
