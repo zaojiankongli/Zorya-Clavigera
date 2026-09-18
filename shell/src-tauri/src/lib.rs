@@ -39,6 +39,16 @@ fn core_dir() -> std::path::PathBuf {
     if let Ok(dir) = std::env::var("SORA_CORE_DIR") {
         return std::path::PathBuf::from(dir);
     }
+    // installed layout: sora-shell.exe and core/ share the install dir
+    // (%LOCALAPPDATA%\Sora\app\sora-shell.exe + app\core\dist\sora-core)
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            let candidate = dir.join("core");
+            if candidate.join("dist").join("sora-core").exists() {
+                return candidate;
+            }
+        }
+    }
     // dev: shell/src-tauri -> shell -> repo root -> core
     std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
         .join("..")

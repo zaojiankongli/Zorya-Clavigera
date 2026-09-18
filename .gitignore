@@ -20,3 +20,6 @@ Thumbs.db
 *.log
 .vscode/
 .idea/
+
+# NSIS probe installer output (build artifact, reproducible via installer/assemble_probe.ps1)
+installer/Sora-Setup-probe.exe
