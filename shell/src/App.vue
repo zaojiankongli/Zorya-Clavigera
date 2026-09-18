@@ -2,6 +2,7 @@
 import { invoke } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import AvatarStage from "./components/AvatarStage.vue";
+import SettingsPanel from "./components/SettingsPanel.vue";
 import type { PresentationState } from "./avatar/types";
 import { AudioProbe } from "./audio/probe";
 import type { AudioProbeState } from "./audio/probe";
@@ -196,28 +197,34 @@ const wizardStep = computed(() => {
 let timer: number | undefined;
 let socket: WebSocket | null = null;
 
-function send(type: string, payload: Record<string, unknown> = {}) {
-  return new Promise<Record<string, unknown>>((resolve, reject) => {
+type CoreReply = { type: string; payload: Record<string, unknown> };
+
+function send(
+  type: string,
+  payload: Record<string, unknown> = {},
+  expect?: string[],
+): Promise<CoreReply> {
+  return new Promise<CoreReply>((resolve, reject) => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       reject(new Error("ws not open"));
       return;
     }
     const id = `cmd-${Date.now()}`;
+    const accepted = expect ?? [
+      "onboarding.state",
+      "presentation.state",
+      "conversation.ack",
+      "conversation.history_state",
+      "conversation.run_state",
+      "core.snapshot_state",
+      "model.profiles_state",
+      "tool.result",
+      "hello.ack",
+    ];
     const onMsg = (ev: MessageEvent) => {
       try {
         const msg = JSON.parse(ev.data as string);
-        if (
-          msg.type === "onboarding.state" ||
-          msg.type === "presentation.state" ||
-          msg.type === "conversation.ack" ||
-          msg.type === "conversation.history_state" ||
-          msg.type === "conversation.run_state" ||
-          msg.type === "core.snapshot_state" ||
-          msg.type === "model.profiles_state" ||
-          msg.type === "tool.result" ||
-          msg.type === "error" ||
-          msg.type === "hello.ack"
-        ) {
+        if (accepted.includes(msg.type) || msg.type === "error") {
           socket?.removeEventListener("message", onMsg);
           if (msg.type === "error") reject(new Error(msg.payload?.message ?? "error"));
           else resolve(msg);
@@ -708,6 +715,8 @@ onUnmounted(() => {
         <span class="muted">（token 不进 URL，首条 auth）</span>
       </p>
     </section>
+
+    <SettingsPanel :send="send" :authed="wsState === 'authed'" />
   </main>
 </template>
 

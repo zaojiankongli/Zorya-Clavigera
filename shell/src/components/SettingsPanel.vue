@@ -1,0 +1,420 @@
+<script setup lang="ts">
+import { computed, ref } from "vue";
+
+export type SendFn = (
+  type: string,
+  payload?: Record<string, unknown>,
+  expect?: string[],
+) => Promise<{ type: string; payload: Record<string, unknown> }>;
+
+const props = defineProps<{
+  send: SendFn;
+  authed: boolean;
+}>();
+
+type DiagState = {
+  core_version: string;
+  db_ok: boolean;
+  providers: Record<string, string>;
+  model_profile: string | null;
+  voice_profile: string;
+  sqlite_vec: string | null;
+  data_dir: string;
+  uptime_ms: number;
+};
+
+type BackupItem = {
+  backup_id: string;
+  created_at: string;
+  core_version: string;
+  database_hash: string;
+  lineage?: Record<string, unknown> | null;
+};
+
+type LineageManifest = {
+  lineage_id: string;
+  instance_id: string;
+  device_id: string;
+  branch_id: string;
+  writer_epoch: number;
+  instance_state?: string;
+  character_id?: string;
+  history?: Array<Record<string, unknown>>;
+};
+
+type MemoryHit = {
+  id: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  display: string;
+};
+
+const error = ref<string | null>(null);
+const busy = ref(false);
+
+const diag = ref<DiagState | null>(null);
+const backups = ref<BackupItem[]>([]);
+const lastVerify = ref<Record<string, unknown> | null>(null);
+const restoreConfirm = ref(false);
+const restoreResult = ref<Record<string, unknown> | null>(null);
+const lineage = ref<LineageManifest | null>(null);
+const lineageDigest = ref<string | null>(null);
+const forkReason = ref("");
+const forkResult = ref<string | null>(null);
+const migrationNote = ref("");
+const migrationResult = ref<{
+  package_dir: string;
+  handoff_token: string;
+} | null>(null);
+const migrationCopied = ref(false);
+const memoryQuery = ref("");
+const memoryHits = ref<MemoryHit[]>([]);
+const memoryNotice = ref<string | null>(null);
+
+const canOperate = computed(() => props.authed && !busy.value);
+
+async function run(fn: () => Promise<void>) {
+  busy.value = true;
+  error.value = null;
+  try {
+    await fn();
+  } catch (e) {
+    error.value = String(e);
+  } finally {
+    busy.value = false;
+  }
+}
+
+const loadDiag = () =>
+  run(async () => {
+    const msg = await props.send("diag.get", {}, ["diag.state"]);
+    diag.value = msg.payload as unknown as DiagState;
+  });
+
+const loadBackups = () =>
+  run(async () => {
+    const msg = await props.send("backup.list", {}, ["backup.state"]);
+    backups.value = (msg.payload.backups as BackupItem[]) ?? [];
+  });
+
+const createBackup = () =>
+  run(async () => {
+    await props.send("backup.create", {}, ["backup.state"]);
+    await loadBackups();
+  });
+
+function verifyBackup(bid: string) {
+  return run(async () => {
+    const msg = await props.send("backup.verify", { backup_id: bid }, ["backup.state"]);
+    lastVerify.value = (msg.payload.verify as Record<string, unknown>) ?? null;
+  });
+}
+
+function restoreBackup(bid: string) {
+  return run(async () => {
+    const msg = await props.send(
+      "backup.restore",
+      { backup_id: bid, confirm_overwrite: restoreConfirm.value },
+      ["backup.state"],
+    );
+    restoreResult.value = (msg.payload.restore as Record<string, unknown>) ?? null;
+  });
+}
+
+const loadLineage = () =>
+  run(async () => {
+    const msg = await props.send("lineage.get", {}, ["lineage.state"]);
+    lineage.value = msg.payload.manifest as unknown as LineageManifest;
+    lineageDigest.value = (msg.payload.state_digest as string) ?? null;
+  });
+
+const doFork = () =>
+  run(async () => {
+    const msg = await props.send(
+      "lineage.fork",
+      { reason: forkReason.value },
+      ["lineage.state"],
+    );
+    lineage.value = msg.payload.manifest as unknown as LineageManifest;
+    lineageDigest.value = (msg.payload.state_digest as string) ?? null;
+    forkResult.value = `已分叉：新 branch ${lineage.value.branch_id.slice(0, 8)}，epoch ${lineage.value.writer_epoch}`;
+    forkReason.value = "";
+  });
+
+const prepareMigration = () =>
+  run(async () => {
+    const msg = await props.send(
+      "migration.prepare",
+      { note: migrationNote.value },
+      ["migration.state"],
+    );
+    const p = msg.payload as Record<string, unknown>;
+    if (p.prepared) {
+      migrationResult.value = {
+        package_dir: p.package_dir as string,
+        handoff_token: p.handoff_token as string,
+      };
+      migrationCopied.value = false;
+      migrationNote.value = "";
+      await loadLineage();
+    } else {
+      error.value = String(p.error ?? "migration prepare failed");
+    }
+  });
+
+async function copyToken() {
+  if (!migrationResult.value) return;
+  try {
+    await navigator.clipboard.writeText(migrationResult.value.handoff_token);
+    migrationCopied.value = true;
+  } catch {
+    error.value = "复制失败；请手动选中 token 复制";
+  }
+}
+
+const searchMemory = () =>
+  run(async () => {
+    memoryNotice.value = null;
+    const msg = await props.send(
+      "memory.search",
+      { query: memoryQuery.value, limit: 12 },
+      ["memory.state"],
+    );
+    memoryHits.value = (msg.payload.hits as MemoryHit[]) ?? [];
+  });
+
+function forgetMemory(hit: MemoryHit) {
+  return run(async () => {
+    const msg = await props.send(
+      "memory.forget",
+      { assertion_id: hit.id },
+      ["memory.state"],
+    );
+    if (msg.payload.forgotten) {
+      memoryHits.value = memoryHits.value.filter((h) => h.id !== hit.id);
+      memoryNotice.value = "已遗忘该记忆；后台索引不会把它写回。";
+    } else {
+      memoryNotice.value = "遗忘未生效（可能已不存在）。";
+    }
+  });
+}
+
+function short(id: string | undefined): string {
+  return (id ?? "").slice(0, 8);
+}
+
+function fmtTime(iso: string): string {
+  return iso.replace("T", " ").replace(/(\.\d+)?\+00:00$/, " UTC");
+}
+</script>
+
+<template>
+  <section class="card">
+    <h2>设置 · 诊断</h2>
+    <div class="row">
+      <button type="button" :disabled="!canOperate" @click="loadDiag">读取诊断</button>
+    </div>
+    <template v-if="diag">
+      <p>
+        core {{ diag.core_version }} · db_ok={{ diag.db_ok }} · model {{
+          diag.model_profile ?? "—"
+        }}
+        · voice {{ diag.voice_profile }}
+      </p>
+      <p class="muted">
+        {{ diag.data_dir }} · 运行 {{ Math.round(diag.uptime_ms / 1000) }}s · vec
+        {{ diag.sqlite_vec ?? "n/a" }}
+      </p>
+    </template>
+  </section>
+
+  <section class="card">
+    <h2>设置 · 备份与恢复</h2>
+    <p class="muted">
+      备份是 SQLite 一致性快照（含 lineage 身份），保险库文件不进备份包。
+      恢复在下一次 Core 启动时执行；若活动数据比备份新，必须显式确认。
+    </p>
+    <div class="row">
+      <button type="button" :disabled="!canOperate" @click="createBackup">创建备份</button>
+      <button type="button" class="ghost" :disabled="!canOperate" @click="loadBackups">
+        刷新列表
+      </button>
+    </div>
+    <ul class="backup-list">
+      <li v-for="b in backups" :key="b.backup_id">
+        <div>
+          <code>{{ b.backup_id }}</code> · {{ fmtTime(b.created_at) }} ·
+          <span class="muted">hash {{ b.database_hash.slice(0, 8) }}</span>
+        </div>
+        <div class="row">
+          <button type="button" class="ghost" :disabled="!canOperate" @click="verifyBackup(b.backup_id)">
+            校验
+          </button>
+          <button type="button" class="danger" :disabled="!canOperate" @click="restoreBackup(b.backup_id)">
+            恢复此备份
+          </button>
+        </div>
+      </li>
+      <li v-if="!backups.length" class="muted">暂无备份</li>
+    </ul>
+    <label class="choice">
+      <input v-model="restoreConfirm" type="checkbox" />
+      <span>
+        <strong>我确认可能覆盖较新的数据</strong>
+        <small>恢复前会自动归档回滚包；旧数据不会真正丢失。</small>
+      </span>
+    </label>
+    <p v-if="lastVerify" :class="lastVerify.ok ? 'muted' : 'error'">
+      校验：ok={{ lastVerify.ok }}
+      <span v-if="lastVerify.expected">期望 {{ String(lastVerify.expected).slice(0, 8) }}</span>
+    </p>
+    <p v-if="restoreResult" :class="restoreResult.staged ? 'muted' : 'error'">
+      恢复请求：
+      <template v-if="restoreResult.staged">
+        已排队，<strong>重启 Core 后生效</strong>（将自动归档回滚包）
+      </template>
+      <template v-else-if="restoreResult.requires_confirmation">
+        活动数据比备份新（{{ JSON.stringify(restoreResult.newer_content) }}），请勾选确认后重试
+      </template>
+      <template v-else>{{ restoreResult.error }}</template>
+    </p>
+  </section>
+
+  <section class="card">
+    <h2>设置 · 实例身份</h2>
+    <div class="row">
+      <button type="button" :disabled="!canOperate" @click="loadLineage">读取身份</button>
+    </div>
+    <template v-if="lineage">
+      <p class="muted mono">
+        lineage {{ short(lineage.lineage_id) }} · branch {{ short(lineage.branch_id) }} ·
+        epoch {{ lineage.writer_epoch }} · 状态 {{ lineage.instance_state ?? "active" }}
+      </p>
+      <p class="muted mono">state digest {{ short(lineageDigest ?? "") }}</p>
+      <label class="fork-row">
+        分叉原因
+        <input
+          v-model="forkReason"
+          type="text"
+          placeholder="例如：两台电脑各自生活"
+          maxlength="120"
+        />
+      </label>
+      <button type="button" class="danger" :disabled="!canOperate || !forkReason.trim()" @click="doFork">
+        明确分叉（新 branch）
+      </button>
+      <p class="muted" v-if="forkResult">{{ forkResult }}</p>
+      <p class="muted">
+        分叉后两个分支各自生活；再次接触同一备份时会检测到分叉并要求裁决。
+      </p>
+    </template>
+  </section>
+
+  <section class="card">
+    <h2>设置 · 迁移到新设备</h2>
+    <p class="muted">
+      生成迁移包（数据库 + 对象仓 + 身份清单）。包不加密，请自行安全传输；
+      handoff token 只显示这一次。
+    </p>
+    <label class="fork-row">
+      备注（可选）
+      <input v-model="migrationNote" type="text" placeholder="例如：搬到新电脑" maxlength="120" />
+    </label>
+    <button type="button" :disabled="!canOperate" @click="prepareMigration">
+      准备迁移包
+    </button>
+    <template v-if="migrationResult">
+      <p class="mono small">包目录：<code>{{ migrationResult.package_dir }}</code></p>
+      <p class="mono small">token：<code>{{ migrationResult.handoff_token }}</code></p>
+      <button type="button" class="ghost" @click="copyToken">
+        {{ migrationCopied ? "已复制" : "复制 token" }}
+      </button>
+      <p class="muted">
+        在新设备数据目录为空的前提下，用该包目录与 token 执行迁移接收（CLI/下版本设置页）；
+        本实例已进入 quiescing，可在确认后退役。
+      </p>
+    </template>
+  </section>
+
+  <section class="card">
+    <h2>设置 · 记忆查看与遗忘</h2>
+    <label class="fork-row">
+      搜索
+      <input
+        v-model="memoryQuery"
+        type="text"
+        placeholder="她记得的关于你的事实…"
+        @keyup.enter="searchMemory"
+      />
+    </label>
+    <button type="button" :disabled="!canOperate || !memoryQuery.trim()" @click="searchMemory">
+      搜索
+    </button>
+    <ul class="memory-list">
+      <li v-for="h in memoryHits" :key="h.id">
+        <span class="memory-text">{{ h.display }}</span>
+        <button type="button" class="danger" :disabled="!canOperate" @click="forgetMemory(h)">
+          遗忘
+        </button>
+      </li>
+      <li v-if="memoryQuery && !memoryHits.length" class="muted">没有匹配的记忆</li>
+    </ul>
+    <p class="muted" v-if="memoryNotice">{{ memoryNotice }}</p>
+    <p class="muted">遗忘立即生效并写入墓碑，迟到的索引任务不会写回。</p>
+  </section>
+
+  <p class="error" v-if="error">{{ error }}</p>
+</template>
+
+<style scoped>
+.backup-list,
+.memory-list {
+  margin: 8px 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: 13px;
+  max-height: 200px;
+  overflow: auto;
+}
+.backup-list li,
+.memory-list li {
+  padding: 6px 0;
+  border-bottom: 1px solid #f0ebe4;
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.memory-text {
+  flex: 1;
+}
+.mono {
+  font-family: Consolas, monospace;
+  font-size: 12px;
+  word-break: break-all;
+}
+.small {
+  font-size: 12px;
+}
+.fork-row {
+  display: block;
+  margin: 8px 0;
+  font-size: 13px;
+}
+.fork-row input {
+  width: 100%;
+  box-sizing: border-box;
+  margin-top: 4px;
+  padding: 7px 10px;
+  border: 1px solid #d5cfc7;
+  border-radius: 8px;
+  font-size: 13px;
+}
+button.danger {
+  border-color: #d3a3a3;
+  background: #f6e8e8;
+  color: #7c2d2d;
+}
+</style>
