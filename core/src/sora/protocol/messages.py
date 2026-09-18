@@ -76,6 +76,14 @@ class CommandType(StrEnum):
     RETENTION_APPLY = "retention.apply"
     VOICE_PROFILES = "voice.profiles"
     VOICE_SPEAK = "voice.speak"
+    CARE_PREF_LIST = "care.pref.list"
+    CARE_RESOURCE_LIST = "care.resource.list"
+    IDENTITY_SNAPSHOT = "identity.snapshot"
+    IDENTITY_DRIFT = "identity.drift"
+    BACKUP_CREATE = "backup.create"
+    BACKUP_LIST = "backup.list"
+    BACKUP_VERIFY = "backup.verify"
+    DIAG_GET = "diag.get"
 
 
 class EventType(StrEnum):
@@ -109,6 +117,10 @@ class EventType(StrEnum):
     TEMPORAL_STATE = "temporal.state"
     REFLECTION_STATE = "reflection.state"
     VOICE_STATE = "voice.state"
+    CARE_STATE = "care.state"
+    IDENTITY_STATE = "identity.state"
+    BACKUP_STATE = "backup.state"
+    DIAG_STATE = "diag.state"
     ERROR = "error"
 
 

@@ -14,6 +14,7 @@ from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.onboarding import OnboardingService
 from sora.capability.skills import SkillGrowthStore
 from sora.capability.tools import ToolRuntime
+from sora.cognition.care_identity import CareStore, IdentityEvolutionStore
 from sora.cognition.emotion import AppraisalEmotionStore
 from sora.cognition.indexing import EmbeddingIndexStore
 from sora.cognition.reflection import ReflectionStore, RetentionStore
@@ -39,6 +40,7 @@ from sora.store import (
     health_probe,
     write_app_meta,
 )
+from sora.store.backup import create_backup, list_backups, verify_backup
 
 logger = logging.getLogger("sora")
 
@@ -128,6 +130,8 @@ async def run_forever(
     retention = RetentionStore(engine)
     voice_profile = os.environ.get("SORA_VOICE_PROFILE", "disabled")
     synthesizer = build_synthesizer(voice_profile)
+    care = CareStore(engine)
+    identity = IdentityEvolutionStore(engine)
     await retention.apply_retention()
     missed = await temporal.reconcile_missed()
     if missed:
@@ -165,6 +169,14 @@ async def run_forever(
         synthesizer=synthesizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
+        care=care,
+        identity=identity,
+        backup_fns={
+            "create": lambda: create_backup(paths),
+            "list": lambda: list_backups(paths),
+            "verify": lambda bid: verify_backup(paths, bid),
+        },
+        paths=paths,
     )
     runs = RunController(
         conversations,
@@ -181,6 +193,9 @@ async def run_forever(
         culture=culture,
         world=world,
         inner=inner,
+        care=care,
+        identity=identity,
+        reflection=reflection,
     )
     ctx.runs = runs
     ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)

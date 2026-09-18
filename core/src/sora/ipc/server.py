@@ -66,6 +66,10 @@ class CoreContext:
         synthesizer: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
+        care: Any | None = None,
+        identity: Any | None = None,
+        backup_fns: dict[str, Any] | None = None,
+        paths: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -99,6 +103,10 @@ class CoreContext:
         self.synthesizer = synthesizer
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
+        self.care = care
+        self.identity = identity
+        self.backup_fns = backup_fns or {}
+        self.paths = paths
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -610,6 +618,67 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         uid = str(envelope.payload.get("utterance_id", "utt"))
         res = await speak_or_decline(ctx.synthesizer, text=text, utterance_id=uid)
         return make_conversation_event("voice.state", res)
+    if envelope.type == CommandType.CARE_PREF_LIST:
+        if ctx.care is None:
+            return make_error("unavailable", "care not initialized")
+        return make_conversation_event(
+            "care.state",
+            {
+                "preferences": await ctx.care.list_preferences(),
+                "boundary": ctx.care.non_dependency_prompt(),
+            },
+        )
+    if envelope.type == CommandType.CARE_RESOURCE_LIST:
+        if ctx.care is None:
+            return make_error("unavailable", "care not initialized")
+        region = envelope.payload.get("region")
+        return make_conversation_event(
+            "care.state",
+            {"resources": await ctx.care.list_resources(str(region) if region else None)},
+        )
+    if envelope.type == CommandType.IDENTITY_GET:
+        if ctx.identity is None:
+            return make_error("unavailable", "identity not initialized")
+        return make_conversation_event("identity.state", {"latest": await ctx.identity.latest()})
+    if envelope.type == CommandType.IDENTITY_DRIFT:
+        if ctx.identity is None:
+            return make_error("unavailable", "identity not initialized")
+        stance = str(envelope.payload.get("stance", ""))
+        if not stance:
+            return make_error("identity_error", "stance required")
+        res = await ctx.identity.detect_drift(stance)
+        return make_conversation_event("identity.state", res)
+    if envelope.type == CommandType.BACKUP_CREATE:
+        fn = ctx.backup_fns.get("create")
+        if fn is None:
+            return make_error("unavailable", "backup not initialized")
+        return make_conversation_event("backup.state", {"backup": fn()})
+    if envelope.type == CommandType.BACKUP_LIST:
+        fn = ctx.backup_fns.get("list")
+        if fn is None:
+            return make_error("unavailable", "backup not initialized")
+        return make_conversation_event("backup.state", {"backups": fn()})
+    if envelope.type == CommandType.BACKUP_VERIFY:
+        fn = ctx.backup_fns.get("verify")
+        if fn is None:
+            return make_error("unavailable", "backup not initialized")
+        bid = str(envelope.payload.get("backup_id", ""))
+        return make_conversation_event("backup.state", {"verify": fn(bid)})
+    if envelope.type == CommandType.DIAG_GET:
+        db_ok = await ctx.db_ok()
+        return make_conversation_event(
+            "diag.state",
+            {
+                "core_version": __version__,
+                "db_ok": db_ok,
+                "providers": PROVIDER_STATUS,
+                "model_profile": ctx.model_profile,
+                "voice_profile": ctx.voice_profile,
+                "sqlite_vec": ctx.sqlite_vec,
+                "data_dir": ctx.data_dir,
+                "uptime_ms": ctx.uptime_ms,
+            },
+        )
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
@@ -627,6 +696,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
             "uptime_ms": ctx.uptime_ms,
             "sqlite_vec": ctx.sqlite_vec,
             "model_profile": ctx.model_profile,
+            "voice_profile": ctx.voice_profile,
         }
 
     @app.get("/onboarding")

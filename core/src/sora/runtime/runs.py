@@ -52,6 +52,9 @@ class RunController:
         culture: Any | None = None,
         world: Any | None = None,
         inner: Any | None = None,
+        care: Any | None = None,
+        identity: Any | None = None,
+        reflection: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -69,6 +72,9 @@ class RunController:
         self._culture = culture
         self._world = world
         self._inner = inner
+        self._care = care
+        self._identity = identity
+        self._reflection = reflection
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -234,6 +240,14 @@ class RunController:
                     await self._inner.add_thought(content=draft, kind="draft")
             except Exception:
                 pass
+        if self._care is not None:
+            try:
+                topic = self._care.extract_sensitive(content)
+                if topic:
+                    await self._care.add_preference(topic=topic, preference=f"用户对{topic}敏感")
+                    await self._emit("care.updated", {"topic": topic})
+            except Exception:
+                pass
 
         task = asyncio.create_task(
             self._run_stream(
@@ -268,6 +282,22 @@ class RunController:
         if self._relationship is not None:
             try:
                 system += "\n" + await self._relationship.prompt_snippet()
+            except Exception:
+                pass
+        if self._care is not None:
+            try:
+                system += "\n" + self._care.non_dependency_prompt()
+                prefs = await self._care.list_preferences()
+                if prefs:
+                    tips = "；".join(p["preference"] for p in prefs[:5])
+                    system += f"\n用户关怀偏好：{tips}"
+            except Exception:
+                pass
+        if self._reflection is not None:
+            try:
+                refs = await self._reflection.list_active(limit=3)
+                if refs:
+                    system += "\n近期反思（非用户事实）：" + "；".join(r["text"] for r in refs[:3])
             except Exception:
                 pass
         if self._activity is not None:
