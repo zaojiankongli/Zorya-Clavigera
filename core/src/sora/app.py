@@ -24,6 +24,7 @@ from sora.cognition.store import CognitionStore
 from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
 from sora.cognition.world_learning import WorldLearningStore
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
+from sora.continuity.lineage import LineageRegistry
 from sora.continuity.vault import Vault
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
@@ -40,7 +41,14 @@ from sora.store import (
     health_probe,
     write_app_meta,
 )
-from sora.store.backup import create_backup, list_backups, verify_backup
+from sora.store.backup import (
+    apply_pending_restore,
+    create_backup,
+    list_backups,
+    open_backup_read_only,
+    stage_restore,
+    verify_backup,
+)
 
 logger = logging.getLogger("sora")
 
@@ -52,6 +60,10 @@ async def open_store(
     log_dir: str | Path | None = None,
 ) -> tuple[AppPaths, AsyncEngine, list[str]]:
     paths = resolve_paths(data_dir, cache_dir, log_dir).ensure()
+    # Replace Restore must complete before the engine opens (instance-continuity §4)
+    pending = apply_pending_restore(paths)
+    if pending is not None:
+        logger.warning("applied pending restore: %s", pending)
     engine = await create_engine(paths.db_path)
     applied = await apply_migrations(engine)
     await write_app_meta(engine, core_version=__version__, protocol_v=PROTOCOL_V)
@@ -132,6 +144,8 @@ async def run_forever(
     synthesizer = build_synthesizer(voice_profile)
     care = CareStore(engine)
     identity = IdentityEvolutionStore(engine)
+    lineage = LineageRegistry(engine)
+    await lineage.ensure()
     await retention.apply_retention()
     missed = await temporal.reconcile_missed()
     if missed:
@@ -171,10 +185,15 @@ async def run_forever(
         voice_profiles=list_voice_profiles(),
         care=care,
         identity=identity,
+        lineage=lineage,
         backup_fns={
             "create": lambda: create_backup(paths),
             "list": lambda: list_backups(paths),
             "verify": lambda bid: verify_backup(paths, bid),
+            "restore": lambda bid, confirm_overwrite=False: stage_restore(
+                paths, bid, confirm_overwrite=confirm_overwrite
+            ),
+            "inspect": lambda bid: open_backup_read_only(paths, bid),
         },
         paths=paths,
     )

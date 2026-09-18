@@ -10,11 +10,18 @@ from sora.cognition.care_identity import CareStore, IdentityEvolutionStore
 from sora.cognition.reflection import ReflectionStore
 from sora.cognition.store import CognitionStore
 from sora.config import resolve_paths
+from sora.continuity.lineage import LineageRegistry
 from sora.ipc import CoreContext, create_ipc_app
 from sora.ports.model import OfflineModel
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine, health_probe
-from sora.store.backup import create_backup, list_backups, verify_backup
+from sora.store.backup import (
+    create_backup,
+    list_backups,
+    open_backup_read_only,
+    stage_restore,
+    verify_backup,
+)
 
 
 @pytest_asyncio.fixture
@@ -27,6 +34,8 @@ async def setup(tmp_path: Path):
     reflection = ReflectionStore(engine)
     cognition = CognitionStore(engine)
     store = ConversationStore(engine)
+    lineage = LineageRegistry(engine)
+    await lineage.ensure()
 
     async def health() -> bool:
         return await health_probe(engine)
@@ -37,10 +46,15 @@ async def setup(tmp_path: Path):
         health_fn=health,
         care=care,
         identity=identity,
+        lineage=lineage,
         backup_fns={
             "create": lambda: create_backup(paths),
             "list": lambda: list_backups(paths),
             "verify": lambda bid: verify_backup(paths, bid),
+            "restore": lambda bid, confirm_overwrite=False: stage_restore(
+                paths, bid, confirm_overwrite=confirm_overwrite
+            ),
+            "inspect": lambda bid: open_backup_read_only(paths, bid),
         },
         paths=paths,
         voice_profile="disabled",
@@ -87,6 +101,69 @@ def test_diag_and_backup_ws(setup) -> None:
         care = ws.receive_json()
         assert care["type"] == "care.state"
         assert "不替代" in care["payload"]["boundary"]
+
+
+def test_lineage_restore_inspect_ws(setup) -> None:
+    ctx, _ = setup
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "revision": 0, "type": "auth", "payload": {"token": "wire-token"}})
+        assert ws.receive_json()["type"] == "hello.ack"
+        ws.send_json({"v": 1, "revision": 0, "type": "lineage.get", "payload": {}})
+        lg = ws.receive_json()
+        assert lg["type"] == "lineage.state"
+        man = lg["payload"]["manifest"]
+        for key in ("lineage_id", "instance_id", "device_id", "branch_id"):
+            assert man[key]
+        assert lg["payload"]["state_digest"]
+        ws.send_json({"v": 1, "revision": 0, "type": "backup.create", "payload": {}})
+        b = ws.receive_json()
+        bid = b["payload"]["backup"]["backup_id"]
+        ws.send_json(
+            {"v": 1, "revision": 0, "type": "backup.inspect", "payload": {"backup_id": bid}}
+        )
+        insp = ws.receive_json()
+        assert insp["payload"]["inspect"]["ok"] is True
+        assert insp["payload"]["inspect"]["read_only"] is True
+        assert insp["payload"]["inspect"]["lineage"]["lineage_id"] == man["lineage_id"]
+        ws.send_json({"v": 1, "revision": 0, "type": "fork.detect", "payload": {"backup_id": bid}})
+        fk = ws.receive_json()
+        assert fk["type"] == "lineage.state"
+        check = fk["payload"]["fork_check"]
+        assert check["relation"] == "identical"
+        assert check["fork"] is False
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "backup.restore",
+                "payload": {"backup_id": bid},
+            }
+        )
+        rs = ws.receive_json()
+        assert rs["payload"]["restore"]["staged"] is True
+        assert rs["payload"]["restore"]["restart_required"] is True
+
+
+def test_lineage_fork_ws(setup) -> None:
+    ctx, _ = setup
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "revision": 0, "type": "auth", "payload": {"token": "wire-token"}})
+        assert ws.receive_json()["type"] == "hello.ack"
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "lineage.fork",
+                "payload": {"reason": "两台电脑各自生活"},
+            }
+        )
+        fk = ws.receive_json()
+        assert fk["type"] == "lineage.state"
+        assert fk["payload"]["manifest"]["writer_epoch"] == 2
+        history = fk["payload"]["manifest"]["history"]
+        assert any(h["kind"] == "fork" and h["reason"] == "两台电脑各自生活" for h in history)
 
 
 async def test_care_sensitive_ingest(setup) -> None:

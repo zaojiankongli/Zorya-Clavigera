@@ -1,12 +1,25 @@
 from __future__ import annotations
 
+import json
+import sqlite3
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.config import resolve_paths
+from sora.continuity.lineage import LineageRegistry
 from sora.store import apply_migrations, create_engine, dispose_engine
-from sora.store.backup import create_backup, list_backups, verify_backup
+from sora.store.backup import (
+    apply_pending_restore,
+    create_backup,
+    list_backups,
+    open_backup_read_only,
+    restore_backup,
+    stage_restore,
+    verify_backup,
+)
 
 
 @pytest_asyncio.fixture
@@ -35,3 +48,163 @@ async def test_verify_detects_corruption(paths) -> None:
     Path(res["database_path"]).write_bytes(b"corrupted")
     v = verify_backup(paths, res["backup_id"])
     assert v["ok"] is False
+
+
+async def _insert_message(engine, mid: str, when: datetime) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO messages (id, role, content, created_at) "
+                "VALUES (:id, 'user', 'content', :ts)"
+            ),
+            {"id": mid, "ts": when.isoformat()},
+        )
+
+
+async def _insert_event(engine, eid: str, when: datetime) -> None:
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO events (id, kind, occurred_at, recorded_at, source, payload) "
+                "VALUES (:id, 'test', :ts, :ts, 'test', '{}')"
+            ),
+            {"id": eid, "ts": when.isoformat()},
+        )
+
+
+async def test_backup_manifest_carries_lineage(tmp_path: Path) -> None:
+    paths = resolve_paths(data_dir=tmp_path / "data_l").ensure()
+    engine = await create_engine(paths.db_path)
+    try:
+        await apply_migrations(engine)
+        reg = LineageRegistry(engine)
+        m = await reg.ensure()
+        res = create_backup(paths)
+        man = json.loads(Path(res["manifest_path"]).read_text(encoding="utf-8"))
+        assert man["lineage"]["lineage_id"] == m["lineage_id"]
+        assert man["lineage"]["branch_id"] == m["branch_id"]
+    finally:
+        await dispose_engine(engine)
+
+
+async def test_stage_requires_confirmation_when_live_newer(tmp_path: Path) -> None:
+    paths = resolve_paths(data_dir=tmp_path / "data_c").ensure()
+    engine = await create_engine(paths.db_path)
+    try:
+        await apply_migrations(engine)
+        await LineageRegistry(engine).ensure()
+        now = datetime.now(UTC)
+        await _insert_message(engine, "m1", now - timedelta(days=1))
+        res = create_backup(paths)
+        await _insert_message(engine, "m2", now + timedelta(minutes=5))
+        await _insert_event(engine, "e1", now + timedelta(minutes=6))
+        refused = stage_restore(paths, res["backup_id"])
+        assert refused["staged"] is False
+        assert refused["requires_confirmation"] is True
+        assert refused["newer_content"]["messages"] == 1
+        assert refused["newer_content"]["events"] == 1
+        staged = stage_restore(paths, res["backup_id"], confirm_overwrite=True)
+        assert staged["staged"] is True
+        assert staged["restart_required"] is True
+        assert (paths.backups / "pending-restore.json").exists()
+    finally:
+        await dispose_engine(engine)
+
+
+async def test_restore_replaces_state_and_archives_rollback(tmp_path: Path) -> None:
+    paths = resolve_paths(data_dir=tmp_path / "data_r").ensure()
+    engine = await create_engine(paths.db_path)
+    try:
+        await apply_migrations(engine)
+        await LineageRegistry(engine).ensure()
+        now = datetime.now(UTC)
+        await _insert_message(engine, "m1", now - timedelta(days=1))
+        res = create_backup(paths)
+        await _insert_message(engine, "m2", now + timedelta(minutes=5))
+        staged = stage_restore(paths, res["backup_id"], confirm_overwrite=True)
+        assert staged["staged"] is True
+    finally:
+        await dispose_engine(engine)
+
+    applied = apply_pending_restore(paths)
+    assert applied is not None
+    assert applied["result"]["restored"] is True
+    rollback_dir = Path(applied["result"]["rollback_dir"])
+    assert (rollback_dir / paths.db_path.name).exists()
+    # pending marker consumed
+    assert not (paths.backups / "pending-restore.json").exists()
+
+    conn = sqlite3.connect(str(paths.db_path))
+    try:
+        ids = {r[0] for r in conn.execute("SELECT id FROM messages").fetchall()}
+        assert ids == {"m1"}
+        epoch = conn.execute(
+            "SELECT value FROM app_meta WHERE key = 'lineage.writer_epoch'"
+        ).fetchone()[0]
+        assert int(epoch) == 2
+    finally:
+        conn.close()
+    rb = sqlite3.connect(str(rollback_dir / paths.db_path.name))
+    try:
+        ids = {r[0] for r in rb.execute("SELECT id FROM messages").fetchall()}
+        assert ids == {"m1", "m2"}
+    finally:
+        rb.close()
+
+    # engine reopens cleanly on the restored db
+    engine2 = await create_engine(paths.db_path)
+    try:
+        applied_migrations = await apply_migrations(engine2)
+        assert applied_migrations == []
+    finally:
+        await dispose_engine(engine2)
+
+
+async def test_restore_refuses_corrupt_backup(paths) -> None:
+    res = create_backup(paths)
+    Path(res["database_path"]).write_bytes(b"corrupted")
+    out = restore_backup(paths, res["backup_id"])
+    assert out["restored"] is False
+    assert "verification failed" in out["error"]
+    staged = stage_restore(paths, res["backup_id"])
+    assert staged["staged"] is False
+
+
+async def test_apply_pending_consumes_broken_request(paths) -> None:
+    (paths.backups / "pending-restore.json").write_text(
+        json.dumps({"backup_id": "nope"}), encoding="utf-8"
+    )
+    out = apply_pending_restore(paths)
+    assert out is not None
+    assert out["result"]["restored"] is False
+    assert not (paths.backups / "pending-restore.json").exists()
+
+
+async def test_inspect_is_read_only(paths) -> None:
+    res = create_backup(paths)
+    db = Path(res["database_path"])
+    before = db.read_bytes()
+    info = open_backup_read_only(paths, res["backup_id"])
+    assert info["ok"] is True
+    assert info["read_only"] is True
+    assert info["hash_ok"] is True
+    assert info["counts"]["messages"] == 0
+    assert info["counts"]["episodes"] == 0
+    assert db.read_bytes() == before
+    uri = f"file:{db.as_posix()}?mode=ro"
+    ro = sqlite3.connect(uri, uri=True)
+    try:
+        try:
+            ro.execute("INSERT INTO messages (id, role, content, created_at) "
+                       "VALUES ('x', 'user', 'c', 't')")
+            ro.commit()
+            raised = False
+        except sqlite3.OperationalError:
+            raised = True
+        assert raised is True
+    finally:
+        ro.close()
+
+
+async def test_inspect_missing_backup(paths) -> None:
+    assert open_backup_read_only(paths, "missing")["ok"] is False

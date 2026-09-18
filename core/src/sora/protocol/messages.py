@@ -83,6 +83,11 @@ class CommandType(StrEnum):
     BACKUP_CREATE = "backup.create"
     BACKUP_LIST = "backup.list"
     BACKUP_VERIFY = "backup.verify"
+    BACKUP_RESTORE = "backup.restore"
+    BACKUP_INSPECT = "backup.inspect"
+    LINEAGE_GET = "lineage.get"
+    LINEAGE_FORK = "lineage.fork"
+    FORK_DETECT = "fork.detect"
     DIAG_GET = "diag.get"
 
 
@@ -120,6 +125,7 @@ class EventType(StrEnum):
     CARE_STATE = "care.state"
     IDENTITY_STATE = "identity.state"
     BACKUP_STATE = "backup.state"
+    LINEAGE_STATE = "lineage.state"
     DIAG_STATE = "diag.state"
     ERROR = "error"
 

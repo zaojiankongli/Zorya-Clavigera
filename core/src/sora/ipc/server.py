@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import json
 import time
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
+from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, WebSocket, WebSocketDisconnect
@@ -12,6 +14,7 @@ from sora import __version__
 from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingError, OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS
+from sora.continuity.lineage import read_backup_state
 from sora.ipc.auth import tokens_match
 from sora.presence.presentation import PresentationState, default_presentation
 from sora.protocol import (
@@ -68,6 +71,7 @@ class CoreContext:
         voice_profiles: list[dict[str, Any]] | None = None,
         care: Any | None = None,
         identity: Any | None = None,
+        lineage: Any | None = None,
         backup_fns: dict[str, Any] | None = None,
         paths: Any | None = None,
     ) -> None:
@@ -105,6 +109,7 @@ class CoreContext:
         self.voice_profiles = voice_profiles or []
         self.care = care
         self.identity = identity
+        self.lineage = lineage
         self.backup_fns = backup_fns or {}
         self.paths = paths
         self._emitters: list[EmitFn] = []
@@ -703,6 +708,55 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "backup not initialized")
         bid = str(envelope.payload.get("backup_id", ""))
         return make_conversation_event("backup.state", {"verify": fn(bid)})
+    if envelope.type == CommandType.BACKUP_RESTORE:
+        fn = ctx.backup_fns.get("restore")
+        if fn is None:
+            return make_error("unavailable", "backup not initialized")
+        bid = str(envelope.payload.get("backup_id", ""))
+        confirm = bool(envelope.payload.get("confirm_overwrite", False))
+        res = fn(bid, confirm_overwrite=confirm)
+        return make_conversation_event("backup.state", {"restore": res})
+    if envelope.type == CommandType.BACKUP_INSPECT:
+        fn = ctx.backup_fns.get("inspect")
+        if fn is None:
+            return make_error("unavailable", "backup not initialized")
+        bid = str(envelope.payload.get("backup_id", ""))
+        return make_conversation_event("backup.state", {"inspect": fn(bid)})
+    if envelope.type == CommandType.LINEAGE_GET:
+        if ctx.lineage is None:
+            return make_error("unavailable", "lineage not initialized")
+        manifest = await ctx.lineage.ensure()
+        return make_conversation_event(
+            "lineage.state",
+            {"manifest": manifest, "state_digest": await ctx.lineage.state_digest()},
+        )
+    if envelope.type == CommandType.LINEAGE_FORK:
+        if ctx.lineage is None:
+            return make_error("unavailable", "lineage not initialized")
+        reason = str(envelope.payload.get("reason", ""))
+        if not reason:
+            return make_error("lineage_error", "reason required")
+        manifest = await ctx.lineage.fork(reason)
+        return make_conversation_event(
+            "lineage.state",
+            {"manifest": manifest, "state_digest": await ctx.lineage.state_digest()},
+        )
+    if envelope.type == CommandType.FORK_DETECT:
+        if ctx.lineage is None:
+            return make_error("unavailable", "lineage not initialized")
+        bid = str(envelope.payload.get("backup_id", ""))
+        man_path = Path(ctx.paths.backups) / f"state-{bid}.manifest.json" if ctx.paths else None
+        if man_path is None or not man_path.exists():
+            return make_error("lineage_error", "backup manifest missing")
+        manifest = json.loads(man_path.read_text(encoding="utf-8"))
+        db_path = Path(ctx.paths.backups) / str(manifest.get("database_file", ""))
+        if not db_path.exists():
+            return make_error("lineage_error", "backup database missing")
+        candidate = read_backup_state(db_path)
+        check = await ctx.lineage.detect(candidate)
+        return make_conversation_event(
+            "lineage.state", {"fork_check": check, "backup_id": bid}
+        )
     if envelope.type == CommandType.DIAG_GET:
         db_ok = await ctx.db_ok()
         return make_conversation_event(
