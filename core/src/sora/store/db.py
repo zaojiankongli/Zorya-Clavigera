@@ -21,6 +21,7 @@ INNER_MIGRATION_ID = "0014_inner_life"
 CULTURE_MIGRATION_ID = "0015_shared_culture"
 WORLD_MIGRATION_ID = "0016_world_learning"
 SKILL_MIGRATION_ID = "0017_skill_growth"
+REFLECT_MIGRATION_ID = "0018_reflection_retention"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -340,6 +341,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": SKILL_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(SKILL_MIGRATION_ID)
+
+        if REFLECT_MIGRATION_ID not in applied:
+            already15 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if REFLECT_MIGRATION_ID not in already15:
+                await _apply_0018_reflect(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": REFLECT_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(REFLECT_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -1157,6 +1171,50 @@ async def _apply_0017_skill(conn) -> None:  # type: ignore[no-untyped-def]
                 capability_id TEXT PRIMARY KEY,
                 confidence REAL NOT NULL DEFAULT 0.0,
                 last_calibrated_at TEXT
+            )
+            """
+        )
+    )
+
+
+async def _apply_0018_reflect(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS reflections (
+                reflection_id TEXT PRIMARY KEY,
+                kind TEXT NOT NULL,
+                text TEXT NOT NULL,
+                evidence_json TEXT NOT NULL DEFAULT '[]',
+                confidence REAL NOT NULL DEFAULT 0.5,
+                status TEXT NOT NULL DEFAULT 'active',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS retention_policies (
+                name TEXT PRIMARY KEY,
+                max_rows INTEGER NOT NULL,
+                keep_days INTEGER NOT NULL DEFAULT 365,
+                enabled INTEGER NOT NULL DEFAULT 1
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS retention_actions (
+                action_id TEXT PRIMARY KEY,
+                policy TEXT NOT NULL,
+                target_kind TEXT NOT NULL,
+                action TEXT NOT NULL,
+                count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
             )
             """
         )

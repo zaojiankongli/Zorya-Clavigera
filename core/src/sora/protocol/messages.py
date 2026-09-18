@@ -71,6 +71,9 @@ class CommandType(StrEnum):
     SIM_LIST = "sim.list"
     TEMPORAL_LANDMARK_LIST = "temporal.landmark.list"
     TEMPORAL_LANDMARK_ADD = "temporal.landmark.add"
+    REFLECTION_LIST = "reflection.list"
+    REFLECTION_INDUCT = "reflection.induct"
+    RETENTION_APPLY = "retention.apply"
 
 
 class EventType(StrEnum):
@@ -102,6 +105,7 @@ class EventType(StrEnum):
     SKILL_STATE = "skill.state"
     SIM_STATE = "sim.state"
     TEMPORAL_STATE = "temporal.state"
+    REFLECTION_STATE = "reflection.state"
     ERROR = "error"
 
 

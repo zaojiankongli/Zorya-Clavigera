@@ -61,6 +61,8 @@ class CoreContext:
         world: Any | None = None,
         skills: Any | None = None,
         simulation: Any | None = None,
+        reflection: Any | None = None,
+        retention: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -89,6 +91,8 @@ class CoreContext:
         self.world = world
         self.skills = skills
         self.simulation = simulation
+        self.reflection = reflection
+        self.retention = retention
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -567,6 +571,25 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             kind=str(envelope.payload.get("kind", "milestone")),
         )
         return make_conversation_event("temporal.state", {"landmark": lm})
+    if envelope.type == CommandType.REFLECTION_LIST:
+        if ctx.reflection is None:
+            return make_error("unavailable", "reflection not initialized")
+        return make_conversation_event(
+            "reflection.state", {"reflections": await ctx.reflection.list_active()}
+        )
+    if envelope.type == CommandType.REFLECTION_INDUCT:
+        if ctx.reflection is None:
+            return make_error("unavailable", "reflection not initialized")
+        created = await ctx.reflection.maybe_induct_from_assertions()
+        return make_conversation_event(
+            "reflection.state",
+            {"created": created, "reflections": await ctx.reflection.list_active()},
+        )
+    if envelope.type == CommandType.RETENTION_APPLY:
+        if ctx.retention is None:
+            return make_error("unavailable", "retention not initialized")
+        actions = await ctx.retention.apply_retention()
+        return make_conversation_event("reflection.state", {"retention": actions})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 

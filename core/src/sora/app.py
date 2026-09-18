@@ -15,6 +15,7 @@ from sora.capability.skills import SkillGrowthStore
 from sora.capability.tools import ToolRuntime
 from sora.cognition.emotion import AppraisalEmotionStore
 from sora.cognition.indexing import EmbeddingIndexStore
+from sora.cognition.reflection import ReflectionStore, RetentionStore
 from sora.cognition.relationship import SelfRelationshipStore
 from sora.cognition.simulation import SimulationStore
 from sora.cognition.store import CognitionStore
@@ -121,6 +122,9 @@ async def run_forever(
     world = WorldLearningStore(engine)
     skills = SkillGrowthStore(engine)
     simulation = SimulationStore(engine)
+    reflection = ReflectionStore(engine)
+    retention = RetentionStore(engine)
+    await retention.apply_retention()
     missed = await temporal.reconcile_missed()
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
@@ -152,6 +156,8 @@ async def run_forever(
         world=world,
         skills=skills,
         simulation=simulation,
+        reflection=reflection,
+        retention=retention,
     )
     runs = RunController(
         conversations,
