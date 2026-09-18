@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import logging
+import os
 from pathlib import Path
 
 import uvicorn
@@ -28,6 +29,7 @@ from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
+from sora.ports.voice import build_synthesizer, list_voice_profiles
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -124,6 +126,8 @@ async def run_forever(
     simulation = SimulationStore(engine)
     reflection = ReflectionStore(engine)
     retention = RetentionStore(engine)
+    voice_profile = os.environ.get("SORA_VOICE_PROFILE", "disabled")
+    synthesizer = build_synthesizer(voice_profile)
     await retention.apply_retention()
     missed = await temporal.reconcile_missed()
     if missed:
@@ -158,6 +162,9 @@ async def run_forever(
         simulation=simulation,
         reflection=reflection,
         retention=retention,
+        synthesizer=synthesizer,
+        voice_profile=voice_profile,
+        voice_profiles=list_voice_profiles(),
     )
     runs = RunController(
         conversations,

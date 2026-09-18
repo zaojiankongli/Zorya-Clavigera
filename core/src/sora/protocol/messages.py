@@ -74,6 +74,8 @@ class CommandType(StrEnum):
     REFLECTION_LIST = "reflection.list"
     REFLECTION_INDUCT = "reflection.induct"
     RETENTION_APPLY = "retention.apply"
+    VOICE_PROFILES = "voice.profiles"
+    VOICE_SPEAK = "voice.speak"
 
 
 class EventType(StrEnum):
@@ -106,6 +108,7 @@ class EventType(StrEnum):
     SIM_STATE = "sim.state"
     TEMPORAL_STATE = "temporal.state"
     REFLECTION_STATE = "reflection.state"
+    VOICE_STATE = "voice.state"
     ERROR = "error"
 
 

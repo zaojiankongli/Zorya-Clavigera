@@ -63,6 +63,9 @@ class CoreContext:
         simulation: Any | None = None,
         reflection: Any | None = None,
         retention: Any | None = None,
+        synthesizer: Any | None = None,
+        voice_profile: str = "disabled",
+        voice_profiles: list[dict[str, Any]] | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -93,6 +96,9 @@ class CoreContext:
         self.simulation = simulation
         self.reflection = reflection
         self.retention = retention
+        self.synthesizer = synthesizer
+        self.voice_profile = voice_profile
+        self.voice_profiles = voice_profiles or []
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -590,6 +596,20 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "retention not initialized")
         actions = await ctx.retention.apply_retention()
         return make_conversation_event("reflection.state", {"retention": actions})
+    if envelope.type == CommandType.VOICE_PROFILES:
+        return make_conversation_event(
+            "voice.state",
+            {"active_profile": ctx.voice_profile, "profiles": ctx.voice_profiles},
+        )
+    if envelope.type == CommandType.VOICE_SPEAK:
+        from sora.ports.voice import speak_or_decline
+
+        if ctx.synthesizer is None:
+            return make_error("unavailable", "voice not initialized")
+        text = str(envelope.payload.get("text", ""))
+        uid = str(envelope.payload.get("utterance_id", "utt"))
+        res = await speak_or_decline(ctx.synthesizer, text=text, utterance_id=uid)
+        return make_conversation_event("voice.state", res)
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
