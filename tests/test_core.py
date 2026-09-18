@@ -52,6 +52,7 @@ async def test_migration_idempotent(tmp_path: Path) -> None:
             "0016_world_learning",
             "0017_skill_growth",
             "0018_reflection_retention",
+            "0019_care_identity",
         ]
         assert second == []
         assert await health_probe(engine)

@@ -22,6 +22,7 @@ CULTURE_MIGRATION_ID = "0015_shared_culture"
 WORLD_MIGRATION_ID = "0016_world_learning"
 SKILL_MIGRATION_ID = "0017_skill_growth"
 REFLECT_MIGRATION_ID = "0018_reflection_retention"
+CARE_ID_MIGRATION_ID = "0019_care_identity"
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -354,6 +355,19 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
                     {"id": REFLECT_MIGRATION_ID, "ts": _utc_now()},
                 )
                 applied.append(REFLECT_MIGRATION_ID)
+
+        if CARE_ID_MIGRATION_ID not in applied:
+            already16 = {
+                row[0]
+                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
+            }
+            if CARE_ID_MIGRATION_ID not in already16:
+                await _apply_0019_care_id(conn)
+                await conn.execute(
+                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
+                    {"id": CARE_ID_MIGRATION_ID, "ts": _utc_now()},
+                )
+                applied.append(CARE_ID_MIGRATION_ID)
 
     async with engine.connect() as conn:
         await conn.execute(text("PRAGMA journal_mode=WAL"))
@@ -1214,6 +1228,63 @@ async def _apply_0018_reflect(conn) -> None:  # type: ignore[no-untyped-def]
                 target_kind TEXT NOT NULL,
                 action TEXT NOT NULL,
                 count INTEGER NOT NULL DEFAULT 0,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0019_care_id(conn) -> None:  # type: ignore[no-untyped-def]
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS care_preferences (
+                pref_id TEXT PRIMARY KEY,
+                topic TEXT NOT NULL,
+                preference TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT 'user',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS care_resources (
+                resource_id TEXT PRIMARY KEY,
+                region TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                name TEXT NOT NULL,
+                contact TEXT NOT NULL DEFAULT '',
+                note TEXT NOT NULL DEFAULT ''
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS identity_versions (
+                version_id TEXT PRIMARY KEY,
+                stance TEXT NOT NULL,
+                version INTEGER NOT NULL,
+                note TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS identity_drifts (
+                drift_id TEXT PRIMARY KEY,
+                from_version INTEGER NOT NULL,
+                to_version INTEGER NOT NULL,
+                signal TEXT NOT NULL,
+                severity REAL NOT NULL,
                 created_at TEXT NOT NULL
             )
             """
