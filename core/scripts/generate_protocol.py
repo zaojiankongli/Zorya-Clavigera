@@ -7,6 +7,7 @@ from pathlib import Path
 from pydantic import TypeAdapter
 
 from sora.protocol import Envelope
+from sora.protocol.messages import CommandType, EventType
 
 ROOT = Path(__file__).resolve().parents[2]
 OUT = ROOT / "packages" / "protocol"
@@ -58,6 +59,8 @@ def main() -> int:
         json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
     )
 
+    cmd_union = " | ".join(f"'{c.value}'" for c in CommandType)
+    evt_union = " | ".join(f"'{e.value}'" for e in EventType)
     ts = [
         "/* Generated from sora.protocol.Envelope. Do not edit by hand. */",
         "",
@@ -65,8 +68,8 @@ def main() -> int:
         "",
         "export const PROTOCOL_V = 1 as const;",
         "export const PROTOCOL_REVISION = 0 as const;",
-        "export type CommandType = 'hello' | 'health.get' | 'auth';",
-        "export type EventType = 'hello.ack' | 'health.state' | 'error';",
+        f"export type CommandType = {cmd_union};",
+        f"export type EventType = {evt_union};",
         "",
     ]
     ts_path = OUT / "src" / "envelope.ts"

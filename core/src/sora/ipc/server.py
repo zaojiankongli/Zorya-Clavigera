@@ -289,11 +289,50 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         cid = envelope.payload.get("conversation_id")
         snap = await ctx.conversations.snapshot(str(cid) if cid else None)
         snap["presentation"] = ctx.presentation.to_payload()
+        snap["meta"] = {
+            "core_version": __version__,
+            "model_profile": ctx.model_profile,
+            "voice_profile": ctx.voice_profile,
+            "providers": PROVIDER_STATUS,
+        }
         if ctx.onboarding is not None:
             try:
                 snap["onboarding"] = asdict(await ctx.onboarding.snapshot())
             except Exception:
                 snap["onboarding"] = None
+        if ctx.cognition is not None:
+            try:
+                snap["user_facts"] = await ctx.cognition.user_model_facts()
+                snap["working_memory"] = await ctx.cognition.load_working_memory()
+            except Exception:
+                snap["user_facts"] = None
+        if ctx.emotion is not None:
+            try:
+                snap["mood"] = await ctx.emotion.current_mood()
+                snap["emotions"] = await ctx.emotion.recent_emotions(limit=3)
+            except Exception:
+                snap["mood"] = None
+        if ctx.relationship is not None:
+            try:
+                snap["relationship"] = await ctx.relationship.relationship()
+                snap["identity"] = await ctx.relationship.identity()
+            except Exception:
+                snap["relationship"] = None
+        if ctx.goals is not None:
+            try:
+                snap["goals"] = await ctx.goals.list_goals(status="active")
+            except Exception:
+                snap["goals"] = None
+        if ctx.culture is not None:
+            try:
+                snap["memes"] = await ctx.culture.list_memes()
+            except Exception:
+                snap["memes"] = None
+        if ctx.reflection is not None:
+            try:
+                snap["reflections"] = await ctx.reflection.list_active(limit=3)
+            except Exception:
+                snap["reflections"] = None
         return make_conversation_event("core.snapshot_state", snap)
     if envelope.type == CommandType.MODEL_PROFILES:
         from sora.ports.model_profiles import list_profiles

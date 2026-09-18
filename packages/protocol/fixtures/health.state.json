@@ -19,6 +19,8 @@
       "vision": "disabled",
       "omni": "disabled"
     },
-    "uptime_ms": 12
+    "uptime_ms": 12,
+    "sqlite_vec": null,
+    "model_profile": null
   }
 }

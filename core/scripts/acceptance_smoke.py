@@ -2,7 +2,6 @@ from __future__ import annotations
 
 import asyncio
 import json
-import os
 import re
 import subprocess
 import sys
@@ -52,9 +51,7 @@ def main() -> int:
 
             async with websockets.connect(f"ws://{host}:{port}/ws") as ws:
                 await ws.send(
-                    json.dumps(
-                        {"v": 1, "revision": 0, "type": "auth", "payload": {"token": token}}
-                    )
+                    json.dumps({"v": 1, "revision": 0, "type": "auth", "payload": {"token": token}})
                 )
                 ack = json.loads(await ws.recv())
                 print("AUTH", ack.get("type"))
