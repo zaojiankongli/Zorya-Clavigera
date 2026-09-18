@@ -59,6 +59,18 @@ class CommandType(StrEnum):
     GOAL_STATUS = "goal.status"
     INITIATIVE_LIST = "initiative.list"
     INITIATIVE_DECIDE = "initiative.decide"
+    CULTURE_MEME_LIST = "culture.meme.list"
+    CULTURE_MEME_ADD = "culture.meme.add"
+    INNER_LIST = "inner.list"
+    INNER_SHARE = "inner.share"
+    INNER_HIDE = "inner.hide"
+    WORLD_INTEREST_LIST = "world.interest.list"
+    WORLD_CLAIM_LIST = "world.claim.list"
+    SKILL_LIST = "skill.list"
+    SIM_PLAN = "sim.plan"
+    SIM_LIST = "sim.list"
+    TEMPORAL_LANDMARK_LIST = "temporal.landmark.list"
+    TEMPORAL_LANDMARK_ADD = "temporal.landmark.add"
 
 
 class EventType(StrEnum):
@@ -84,6 +96,12 @@ class EventType(StrEnum):
     RELATIONSHIP_STATE = "relationship.state"
     GOAL_STATE = "goal.state"
     INITIATIVE_STATE = "initiative.state"
+    CULTURE_STATE = "culture.state"
+    INNER_STATE = "inner.state"
+    WORLD_STATE = "world.state"
+    SKILL_STATE = "skill.state"
+    SIM_STATE = "sim.state"
+    TEMPORAL_STATE = "temporal.state"
     ERROR = "error"
 
 

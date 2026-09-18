@@ -49,6 +49,9 @@ class RunController:
         indexing: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
+        culture: Any | None = None,
+        world: Any | None = None,
+        inner: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -63,6 +66,9 @@ class RunController:
         self._indexing = indexing
         self._emotion = emotion
         self._relationship = relationship
+        self._culture = culture
+        self._world = world
+        self._inner = inner
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -200,6 +206,32 @@ class RunController:
                 rel = await self._relationship.ingest_user_signal(content)
                 if rel:
                     await self._emit("relationship.updated", {"trust": rel["trust"]})
+            except Exception:
+                pass
+        if self._culture is not None:
+            try:
+                from sora.inner.culture import SharedCultureStore
+
+                cue = SharedCultureStore.meme_cue(content)
+                if cue:
+                    meme = await self._culture.remember_meme(text_content=cue)
+                    await self._emit("culture.updated", {"meme": meme})
+            except Exception:
+                pass
+        if self._world is not None:
+            try:
+                topic = self._world.extract_interest(content)
+                if topic:
+                    await self._world.add_interest(topic)
+                    await self._emit("world.updated", {"interest": topic})
+            except Exception:
+                pass
+        if self._inner is not None:
+            try:
+                # Companion-private thoughts stay out of user facts by default.
+                draft = self._inner.maybe_capture_private(content)
+                if draft:
+                    await self._inner.add_thought(content=draft, kind="draft")
             except Exception:
                 pass
 

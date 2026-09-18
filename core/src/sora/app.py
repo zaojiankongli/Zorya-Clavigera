@@ -11,14 +11,19 @@ from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
 from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.onboarding import OnboardingService
+from sora.capability.skills import SkillGrowthStore
 from sora.capability.tools import ToolRuntime
 from sora.cognition.emotion import AppraisalEmotionStore
 from sora.cognition.indexing import EmbeddingIndexStore
 from sora.cognition.relationship import SelfRelationshipStore
+from sora.cognition.simulation import SimulationStore
 from sora.cognition.store import CognitionStore
 from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
+from sora.cognition.world_learning import WorldLearningStore
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.vault import Vault
+from sora.inner.culture import SharedCultureStore
+from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
@@ -111,6 +116,11 @@ async def run_forever(
     goals = GoalLifeStore(engine)
     initiatives = InitiativeStore(engine)
     temporal = TemporalRitualStore(engine)
+    culture = SharedCultureStore(engine)
+    inner = InnerLifeStore(engine)
+    world = WorldLearningStore(engine)
+    skills = SkillGrowthStore(engine)
+    simulation = SimulationStore(engine)
     missed = await temporal.reconcile_missed()
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
@@ -136,6 +146,12 @@ async def run_forever(
         relationship=relationship,
         goals=goals,
         initiatives=initiatives,
+        temporal=temporal,
+        culture=culture,
+        inner=inner,
+        world=world,
+        skills=skills,
+        simulation=simulation,
     )
     runs = RunController(
         conversations,
@@ -149,6 +165,9 @@ async def run_forever(
         indexing=indexing,
         emotion=emotion,
         relationship=relationship,
+        culture=culture,
+        world=world,
+        inner=inner,
     )
     ctx.runs = runs
     ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)

@@ -55,6 +55,12 @@ class CoreContext:
         relationship: Any | None = None,
         goals: Any | None = None,
         initiatives: Any | None = None,
+        temporal: Any | None = None,
+        culture: Any | None = None,
+        inner: Any | None = None,
+        world: Any | None = None,
+        skills: Any | None = None,
+        simulation: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -77,6 +83,12 @@ class CoreContext:
         self.relationship = relationship
         self.goals = goals
         self.initiatives = initiatives
+        self.temporal = temporal
+        self.culture = culture
+        self.inner = inner
+        self.world = world
+        self.skills = skills
+        self.simulation = simulation
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -483,6 +495,78 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         accept = bool(envelope.payload.get("accept", False))
         res = await ctx.initiatives.decide(cid, accept=accept)
         return make_conversation_event("initiative.state", res)
+    if envelope.type == CommandType.CULTURE_MEME_LIST:
+        if ctx.culture is None:
+            return make_error("unavailable", "culture not initialized")
+        items = await ctx.culture.list_memes()
+        return make_conversation_event("culture.state", {"memes": items})
+    if envelope.type == CommandType.CULTURE_MEME_ADD:
+        if ctx.culture is None:
+            return make_error("unavailable", "culture not initialized")
+        meme = await ctx.culture.remember_meme(text_content=str(envelope.payload.get("text", "")))
+        return make_conversation_event("culture.state", {"meme": meme})
+    if envelope.type == CommandType.INNER_LIST:
+        if ctx.inner is None:
+            return make_error("unavailable", "inner not initialized")
+        items = await ctx.inner.list_private()
+        return make_conversation_event("inner.state", {"thoughts": items})
+    if envelope.type == CommandType.INNER_SHARE:
+        if ctx.inner is None:
+            return make_error("unavailable", "inner not initialized")
+        res = await ctx.inner.decide_share(str(envelope.payload.get("thought_id", "")), share=True)
+        return make_conversation_event("inner.state", res)
+    if envelope.type == CommandType.INNER_HIDE:
+        if ctx.inner is None:
+            return make_error("unavailable", "inner not initialized")
+        res = await ctx.inner.decide_share(str(envelope.payload.get("thought_id", "")), share=False)
+        return make_conversation_event("inner.state", res)
+    if envelope.type == CommandType.WORLD_INTEREST_LIST:
+        if ctx.world is None:
+            return make_error("unavailable", "world not initialized")
+        return make_conversation_event(
+            "world.state", {"interests": await ctx.world.list_interests()}
+        )
+    if envelope.type == CommandType.WORLD_CLAIM_LIST:
+        if ctx.world is None:
+            return make_error("unavailable", "world not initialized")
+        await ctx.world.expire_old_claims()
+        return make_conversation_event("world.state", {"claims": await ctx.world.active_claims()})
+    if envelope.type == CommandType.SKILL_LIST:
+        if ctx.skills is None:
+            return make_error("unavailable", "skills not initialized")
+        return make_conversation_event(
+            "skill.state", {"capabilities": await ctx.skills.list_capabilities()}
+        )
+    if envelope.type == CommandType.SIM_PLAN:
+        if ctx.simulation is None or ctx.goals is None:
+            return make_error("unavailable", "simulation not initialized")
+        gid = str(envelope.payload.get("goal_id", ""))
+        goal = await ctx.goals.get_goal(gid)
+        if goal is None:
+            return make_error("sim_error", "goal not found")
+        pending = [s["text"] for s in goal["steps"] if s["status"] == "pending"]
+        sim = await ctx.simulation.plan_goal(goal_title=goal["title"], pending_steps=pending)
+        return make_conversation_event("sim.state", {"simulation": sim})
+    if envelope.type == CommandType.SIM_LIST:
+        if ctx.simulation is None:
+            return make_error("unavailable", "simulation not initialized")
+        return make_conversation_event(
+            "sim.state", {"simulations": await ctx.simulation.list_simulations()}
+        )
+    if envelope.type == CommandType.TEMPORAL_LANDMARK_LIST:
+        if ctx.temporal is None:
+            return make_error("unavailable", "temporal not initialized")
+        return make_conversation_event(
+            "temporal.state", {"landmarks": await ctx.temporal.list_landmarks()}
+        )
+    if envelope.type == CommandType.TEMPORAL_LANDMARK_ADD:
+        if ctx.temporal is None:
+            return make_error("unavailable", "temporal not initialized")
+        lm = await ctx.temporal.record_landmark(
+            label=str(envelope.payload.get("label", "")),
+            kind=str(envelope.payload.get("kind", "milestone")),
+        )
+        return make_conversation_event("temporal.state", {"landmark": lm})
     return make_error("unknown_command", f"unknown command type {envelope.type}")
 
 
