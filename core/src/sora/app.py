@@ -25,6 +25,7 @@ from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, 
 from sora.cognition.world_learning import WorldLearningStore
 from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.lineage import LineageRegistry
+from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.continuity.vault import Vault
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
@@ -186,6 +187,10 @@ async def run_forever(
         care=care,
         identity=identity,
         lineage=lineage,
+        migration_fns={
+            "prepare": lambda note="": prepare_migration(paths, lineage, note=note),
+            "verify": lambda package_dir, token: verify_migration_package(package_dir, token),
+        },
         backup_fns={
             "create": lambda: create_backup(paths),
             "list": lambda: list_backups(paths),

@@ -11,6 +11,7 @@ from sora.cognition.reflection import ReflectionStore
 from sora.cognition.store import CognitionStore
 from sora.config import resolve_paths
 from sora.continuity.lineage import LineageRegistry
+from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.ipc import CoreContext, create_ipc_app
 from sora.ports.model import OfflineModel
 from sora.runtime.runs import RunController
@@ -47,6 +48,10 @@ async def setup(tmp_path: Path):
         care=care,
         identity=identity,
         lineage=lineage,
+        migration_fns={
+            "prepare": lambda note="": prepare_migration(paths, lineage, note=note),
+            "verify": lambda package_dir, token: verify_migration_package(package_dir, token),
+        },
         backup_fns={
             "create": lambda: create_backup(paths),
             "list": lambda: list_backups(paths),
@@ -174,3 +179,40 @@ async def test_care_sensitive_ingest(setup) -> None:
         await task.task
     prefs = await ctx.care.list_preferences()
     assert any("熬夜" in p["topic"] for p in prefs)
+
+def test_migration_prepare_verify_retire_ws(setup) -> None:
+    ctx, _ = setup
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "revision": 0, "type": "auth", "payload": {"token": "wire-token"}})
+        assert ws.receive_json()["type"] == "hello.ack"
+        ws.send_json(
+            {"v": 1, "revision": 0, "type": "migration.prepare", "payload": {"note": "换新电脑"}}
+        )
+        prep = ws.receive_json()
+        assert prep["type"] == "migration.state"
+        assert prep["payload"]["prepared"] is True
+        token = prep["payload"]["handoff_token"]
+        assert token
+        assert prep["payload"]["instance_state"] == "quiescing"
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "migration.verify",
+                "payload": {"package_dir": prep["payload"]["package_dir"], "token": token},
+            }
+        )
+        ver = ws.receive_json()
+        assert ver["payload"]["verify"]["ok"] is True
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "lineage.retire",
+                "payload": {"reason": "新设备已确认接收"},
+            }
+        )
+        ret = ws.receive_json()
+        assert ret["type"] == "lineage.state"
+        assert ret["payload"]["manifest"]["instance_state"] == "retired"

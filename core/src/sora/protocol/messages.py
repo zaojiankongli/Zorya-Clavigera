@@ -87,7 +87,10 @@ class CommandType(StrEnum):
     BACKUP_INSPECT = "backup.inspect"
     LINEAGE_GET = "lineage.get"
     LINEAGE_FORK = "lineage.fork"
+    LINEAGE_RETIRE = "lineage.retire"
     FORK_DETECT = "fork.detect"
+    MIGRATION_PREPARE = "migration.prepare"
+    MIGRATION_VERIFY = "migration.verify"
     DIAG_GET = "diag.get"
 
 
@@ -126,6 +129,7 @@ class EventType(StrEnum):
     IDENTITY_STATE = "identity.state"
     BACKUP_STATE = "backup.state"
     LINEAGE_STATE = "lineage.state"
+    MIGRATION_STATE = "migration.state"
     DIAG_STATE = "diag.state"
     ERROR = "error"
 

@@ -23,6 +23,17 @@ LINEAGE_TABLES_FOR_DIGEST = (
     "assertions",
 )
 
+# Spec §10 退役状态机
+INSTANCE_STATES = (
+    "active",
+    "quiescing",
+    "transferred",
+    "read_only",
+    "forked",
+    "retired",
+    "destroyed",
+)
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
@@ -120,6 +131,7 @@ class LineageRegistry:
             "device_id": str(uuid4()),
             "branch_id": str(uuid4()),
             "writer_epoch": "1",
+            "instance_state": "active",
             "created_at": _utc_now(),
             "updated_at": _utc_now(),
             "history": "[]",
@@ -215,6 +227,40 @@ class LineageRegistry:
             await conn.execute(
                 text("UPDATE app_meta SET value = :v WHERE key = :k"),
                 {"k": META_PREFIX + "writer_epoch", "v": str(int(manifest["writer_epoch"]) + 1)},
+            )
+            await conn.execute(
+                text("UPDATE app_meta SET value = :v WHERE key = :k"),
+                {"k": META_PREFIX + "updated_at", "v": _utc_now()},
+            )
+        await self._write_meta("history", json.dumps(history, ensure_ascii=False))
+        return await self.manifest() or {}
+
+    async def set_instance_state(self, state: str, *, reason: str = "") -> dict[str, Any]:
+        """Move the local instance through the §10 state machine (no fake enforcement).
+
+        Per spec §5, offline copies cannot be technically stopped; the state is a
+        declared contract that gates our own prepare/retire flows and travels in
+        manifests so the other side can see it.
+        """
+        if state not in INSTANCE_STATES:
+            raise ValueError(f"unknown instance state: {state}")
+        manifest = await self.manifest()
+        if manifest is None:
+            raise RuntimeError("lineage not initialized")
+        history = list(manifest.get("history", []))
+        history.append(
+            {
+                "kind": "instance_state",
+                "at": _utc_now(),
+                "from": manifest.get("instance_state", "active"),
+                "to": state,
+                "reason": reason,
+            }
+        )
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE app_meta SET value = :v WHERE key = :k"),
+                {"k": META_PREFIX + "instance_state", "v": state},
             )
             await conn.execute(
                 text("UPDATE app_meta SET value = :v WHERE key = :k"),

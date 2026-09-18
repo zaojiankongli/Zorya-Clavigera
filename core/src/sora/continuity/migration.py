@@ -1,0 +1,259 @@
+from __future__ import annotations
+
+import hashlib
+import json
+import secrets
+import shutil
+import sqlite3
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+from sora import __version__
+from sora.config import AppPaths
+from sora.continuity.lineage import (
+    INSTANCE_STATES,
+    LineageRegistry,
+    digest_db_file,
+)
+from sora.store.backup import ALL_MIGRATIONS
+
+PACKAGE_MANIFEST = "migration.manifest.json"
+PACKAGE_STATE_DB = "state.db"
+PACKAGE_OBJECTS = "objects"
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _sha256_file(path: Path) -> str:
+    h = hashlib.sha256()
+    with path.open("rb") as f:
+        for chunk in iter(lambda: f.read(1 << 20), b""):
+            h.update(chunk)
+    return h.hexdigest()
+
+
+def _hash_tree(root: Path) -> dict[str, str]:
+    out: dict[str, str] = {}
+    for p in sorted(root.rglob("*")):
+        if p.is_file():
+            out[p.relative_to(root).as_posix()] = _sha256_file(p)
+    return out
+
+
+def _open_live_query_only(paths: AppPaths) -> sqlite3.Connection:
+    """query_only instead of mode=ro: a read-only URI cannot open a live WAL db."""
+    conn = sqlite3.connect(str(paths.db_path))
+    conn.execute("PRAGMA query_only=ON")
+    return conn
+
+
+async def prepare_migration(
+    paths: AppPaths,
+    lineage: LineageRegistry,
+    *,
+    note: str = "",
+) -> dict[str, Any]:
+    """Old-device side of the Migrate flow (spec §4 steps 1-4, v1 local).
+
+    Builds a migration package (consistent state.db + objects + signed-off
+    manifest with root hash) and a one-time handoff token whose plaintext is
+    returned exactly once; only its hash is stored. The local instance moves
+    to ``quiescing``; it becomes ``transferred``/``retired`` when the user
+    retires it after the new device accepts.
+
+    The package is unencrypted in v1: transport encryption is the user's
+    responsibility (documented, not hidden).
+    """
+    manifest_live = await lineage.manifest()
+    if manifest_live is None:
+        return {"prepared": False, "error": "lineage not initialized"}
+    state = manifest_live.get("instance_state", "active")
+    if state != "active":
+        return {
+            "prepared": False,
+            "error": f"instance state is {state!r}; only 'active' instances can migrate",
+        }
+
+    package_dir = paths.backups / f"migration-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
+    package_dir.mkdir(parents=True, exist_ok=True)
+
+    # consistent copy of the live db via the backup API
+    src = sqlite3.connect(str(paths.db_path))
+    try:
+        out = sqlite3.connect(str(package_dir / PACKAGE_STATE_DB))
+        try:
+            src.backup(out)
+        finally:
+            out.close()
+    finally:
+        src.close()
+
+    objects_src = paths.objects
+    if objects_src.exists() and any(objects_src.iterdir()):
+        shutil.copytree(objects_src, package_dir / PACKAGE_OBJECTS, dirs_exist_ok=True)
+
+    token = secrets.token_urlsafe(32)
+    files = _hash_tree(package_dir)
+    manifest = {
+        "kind": "migration_package",
+        "created_at": _utc_now(),
+        "core_version": __version__,
+        "note": "package is unencrypted in v1; protect it in transit",
+        "encryption": "none",
+        "lineage": {
+            "character_id": manifest_live.get("character_id"),
+            "lineage_id": manifest_live.get("lineage_id"),
+            "instance_id": manifest_live.get("instance_id"),
+            "branch_id": manifest_live.get("branch_id"),
+            "writer_epoch": int(manifest_live.get("writer_epoch", 0)),
+            "instance_state": state,
+        },
+        "migrations_expected": ALL_MIGRATIONS,
+        "state_root_hash": digest_db_file(package_dir / PACKAGE_STATE_DB),
+        "files": files,
+        "token_hash": hashlib.sha256(token.encode("utf-8")).hexdigest(),
+    }
+    (package_dir / PACKAGE_MANIFEST).write_text(
+        json.dumps(manifest, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+    )
+
+    reason = "migration prepared" + (f": {note}" if note else "")
+    marked = await lineage.set_instance_state("quiescing", reason=reason)
+    return {
+        "prepared": True,
+        "package_dir": str(package_dir),
+        "manifest": manifest,
+        # plaintext token is shown once; never persisted
+        "handoff_token": token,
+        "instance_state": marked.get("instance_state"),
+    }
+
+
+def verify_migration_package(package_dir: Path, token: str) -> dict[str, Any]:
+    """New-device side, step 5: validate package before anything is installed.
+
+    Checks the one-time token, every file hash, and the state root hash.
+    Read-only; installs nothing.
+    """
+    man_path = package_dir / PACKAGE_MANIFEST
+    if not man_path.exists():
+        return {"ok": False, "errors": ["manifest missing"]}
+    try:
+        manifest = json.loads(man_path.read_text(encoding="utf-8"))
+    except json.JSONDecodeError as exc:
+        return {"ok": False, "errors": [f"manifest unreadable: {exc}"]}
+    if manifest.get("kind") != "migration_package":
+        return {"ok": False, "errors": ["not a migration package"]}
+    errors: list[str] = []
+    token_hash = hashlib.sha256(token.encode("utf-8")).hexdigest()
+    if token_hash != manifest.get("token_hash"):
+        errors.append("handoff token mismatch")
+    files = manifest.get("files", {})
+    for rel, expected in files.items():
+        p = package_dir / rel
+        if not p.exists():
+            errors.append(f"missing file: {rel}")
+            continue
+        if _sha256_file(p) != expected:
+            errors.append(f"hash mismatch: {rel}")
+    state_db = package_dir / PACKAGE_STATE_DB
+    if state_db.exists() and manifest.get("state_root_hash"):
+        actual_root = digest_db_file(state_db)
+        if actual_root != manifest.get("state_root_hash"):
+            errors.append("state root hash mismatch")
+    return {
+        "ok": not errors,
+        "errors": errors,
+        "lineage": manifest.get("lineage"),
+        "state_root_hash": manifest.get("state_root_hash"),
+        "created_at": manifest.get("created_at"),
+        "encryption": manifest.get("encryption"),
+    }
+
+
+def accept_migration(
+    paths: AppPaths,
+    package_dir: Path,
+    token: str,
+    *,
+    device_note: str = "",
+) -> dict[str, Any]:
+    """New-device side, steps 5-6: verify then install as the new active writer.
+
+    Boot-time/library operation for a FRESH data dir (the running core must not
+    be pointed at this dir yet). Refuses any target that already has a live db:
+    replacing an existing instance is Restore's job, not migration's.
+    """
+    if paths.db_path.exists():
+        return {
+            "accepted": False,
+            "error": (
+                "target data dir already has a database; "
+                "migration accepts into a fresh install only"
+            ),
+        }
+    check = verify_migration_package(package_dir, token)
+    if not check.get("ok"):
+        return {"accepted": False, "error": "package verification failed", "verify": check}
+
+    shutil.copy2(package_dir / PACKAGE_STATE_DB, paths.db_path)
+    objects_src = package_dir / PACKAGE_OBJECTS
+    if objects_src.exists():
+        shutil.copytree(objects_src, paths.objects, dirs_exist_ok=True)
+
+    # step 6: new device becomes the active writer (epoch rotation) and records
+    # the handoff receipt in the lineage history it inherited.
+    receipt = {
+        "kind": "handoff_receipt",
+        "at": _utc_now(),
+        "device_note": device_note,
+        "package_root_hash": check.get("state_root_hash"),
+    }
+    conn = sqlite3.connect(str(paths.db_path))
+    try:
+        row = conn.execute(
+            "SELECT value FROM app_meta WHERE key = 'lineage.writer_epoch'"
+        ).fetchone()
+        if row is None:
+            return {"accepted": False, "error": "packaged db has no lineage identity"}
+        epoch = int(row[0] or "0") + 1
+        conn.execute(
+            "UPDATE app_meta SET value = :v WHERE key = 'lineage.writer_epoch'",
+            {"v": str(epoch)},
+        )
+        conn.execute(
+            "UPDATE app_meta SET value = :v WHERE key = 'lineage.instance_state'",
+            {"v": "active"},
+        )
+        history_row = conn.execute(
+            "SELECT value FROM app_meta WHERE key = 'lineage.history'"
+        ).fetchone()
+        history: list[dict[str, Any]] = []
+        if history_row is not None:
+            try:
+                history = json.loads(history_row[0])
+            except json.JSONDecodeError:
+                history = []
+        history.append(receipt)
+        conn.execute(
+            "INSERT INTO app_meta (key, value) VALUES ('lineage.history', :v) "
+            "ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+            {"v": json.dumps(history, ensure_ascii=False)},
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    return {
+        "accepted": True,
+        "new_writer_epoch": epoch,
+        "lineage": check.get("lineage"),
+        "receipt": receipt,
+    }
+
+
+def migration_states() -> tuple[str, ...]:
+    return INSTANCE_STATES

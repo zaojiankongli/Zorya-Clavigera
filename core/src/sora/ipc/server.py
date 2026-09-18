@@ -72,6 +72,7 @@ class CoreContext:
         care: Any | None = None,
         identity: Any | None = None,
         lineage: Any | None = None,
+        migration_fns: dict[str, Any] | None = None,
         backup_fns: dict[str, Any] | None = None,
         paths: Any | None = None,
     ) -> None:
@@ -110,6 +111,7 @@ class CoreContext:
         self.care = care
         self.identity = identity
         self.lineage = lineage
+        self.migration_fns = migration_fns or {}
         self.backup_fns = backup_fns or {}
         self.paths = paths
         self._emitters: list[EmitFn] = []
@@ -756,6 +758,34 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         check = await ctx.lineage.detect(candidate)
         return make_conversation_event(
             "lineage.state", {"fork_check": check, "backup_id": bid}
+        )
+    if envelope.type == CommandType.LINEAGE_RETIRE:
+        if ctx.lineage is None:
+            return make_error("unavailable", "lineage not initialized")
+        reason = str(envelope.payload.get("reason", ""))
+        if not reason:
+            return make_error("lineage_error", "reason required")
+        manifest = await ctx.lineage.set_instance_state("retired", reason=reason)
+        return make_conversation_event(
+            "lineage.state",
+            {"manifest": manifest, "state_digest": await ctx.lineage.state_digest()},
+        )
+    if envelope.type == CommandType.MIGRATION_PREPARE:
+        fn = ctx.migration_fns.get("prepare")
+        if fn is None:
+            return make_error("unavailable", "migration not initialized")
+        note = str(envelope.payload.get("note", ""))
+        return make_conversation_event("migration.state", await fn(note))
+    if envelope.type == CommandType.MIGRATION_VERIFY:
+        fn = ctx.migration_fns.get("verify")
+        if fn is None:
+            return make_error("unavailable", "migration not initialized")
+        package_dir = str(envelope.payload.get("package_dir", ""))
+        token = str(envelope.payload.get("token", ""))
+        if not package_dir or not token:
+            return make_error("migration_error", "package_dir and token required")
+        return make_conversation_event(
+            "migration.state", {"verify": fn(Path(package_dir), token)}
         )
     if envelope.type == CommandType.DIAG_GET:
         db_ok = await ctx.db_ok()
