@@ -338,6 +338,8 @@ async function ensureWs() {
       const msg = JSON.parse(ev.data as string);
       if (msg.type === "hello.ack") {
         wsState.value = "authed";
+        // a fresh core knows nothing of approvals queued for a previous one
+        pendingApprovals.value = [];
         void refreshOnboarding();
         void refreshPresentation();
       } else if (msg.type === "onboarding.state") {

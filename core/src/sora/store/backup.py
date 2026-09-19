@@ -342,17 +342,21 @@ def open_backup_read_only(paths: AppPaths, backup_id: str) -> dict[str, Any]:
     v = verify_backup(paths, backup_id)
     conn = open_db_read_only(db_path)
     try:
-        counts = {
-            "messages": int(conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]),
-            "events": int(conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]),
-            "episodes": int(conn.execute("SELECT COUNT(*) FROM episodes").fetchone()[0]),
-            "assertions": int(conn.execute("SELECT COUNT(*) FROM assertions").fetchone()[0]),
-        }
-        lineage = _read_lineage(conn)
-        migrations = [
-            str(r[0])
-            for r in conn.execute("SELECT id FROM schema_migrations ORDER BY id").fetchall()
-        ]
+        try:
+            counts = {
+                "messages": int(conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]),
+                "events": int(conn.execute("SELECT COUNT(*) FROM events").fetchone()[0]),
+                "episodes": int(conn.execute("SELECT COUNT(*) FROM episodes").fetchone()[0]),
+                "assertions": int(conn.execute("SELECT COUNT(*) FROM assertions").fetchone()[0]),
+            }
+            lineage = _read_lineage(conn)
+            migrations = [
+                str(r[0])
+                for r in conn.execute("SELECT id FROM schema_migrations ORDER BY id").fetchall()
+            ]
+        except sqlite3.Error as exc:
+            # a backup from a divergent schema must surface as data, not kill the WS
+            return {"ok": False, "error": f"backup unreadable: {exc}"}
     finally:
         conn.close()
     return {

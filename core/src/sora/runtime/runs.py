@@ -344,6 +344,10 @@ class RunController:
             for m in hist_rows
             if m.id != assistant_msg and m.content
         ]
+        # drop the just-inserted user turn: user_text carries it, keeping both
+        # duplicates the message in the provider request (found in review 2026-09-19)
+        if history and history[-1]["role"] == "user":
+            history.pop()
         tool_defs: list[dict[str, Any]] | None = None
         if self._tools is not None and getattr(self._model, "supports_tools", False):
             from sora.capability.tools import openai_tool_defs

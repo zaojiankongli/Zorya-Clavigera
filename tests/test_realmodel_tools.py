@@ -87,6 +87,13 @@ async def test_auto_tool_loop_executes_and_continues(
     await task
 
     assert model.calls[0]["tools"] is not None
+    # the current user turn is carried by user_text only — never duplicated
+    # via history (review 2026-09-19 regression test)
+    user_turns = [
+        h for h in model.calls[0]["history"]
+        if h.get("role") == "user" and h.get("content") == "提醒我喝水"
+    ]
+    assert user_turns == []
     # continuation call carried the tool exchange
     assert any(h.get("role") == "tool" for h in model.calls[1]["history"])
     assert "该喝水了" in json.dumps(model.calls[1]["history"], ensure_ascii=False)
