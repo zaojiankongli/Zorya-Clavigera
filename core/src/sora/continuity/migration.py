@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from sora import __version__
-from sora.config import AppPaths
+from sora.config import AppPaths, resolve_paths
 from sora.continuity.lineage import (
     INSTANCE_STATES,
     LineageRegistry,
@@ -257,3 +257,31 @@ def accept_migration(
 
 def migration_states() -> tuple[str, ...]:
     return INSTANCE_STATES
+
+
+# --- frozen-exe CLI helpers (no-Python machines run these via sora-core.exe) ---
+
+
+def run_accept_cli(
+    data_dir: Path, package_dir: Path, token: str, *, note: str = ""
+) -> dict[str, Any]:
+    """`sora-core --migrate-accept`: receive a package on a fresh machine."""
+    paths = resolve_paths(data_dir=data_dir)
+    paths.ensure()
+    return accept_migration(paths, package_dir, token, device_note=note or "cli")
+
+
+async def run_prepare_cli(data_dir: Path, *, note: str = "") -> dict[str, Any]:
+    """`sora-core --migrate-prepare`: build a package from an existing install."""
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    paths = resolve_paths(data_dir=data_dir)
+    paths.ensure()
+    engine = await create_engine(paths.db_path)
+    try:
+        await apply_migrations(engine)
+        lineage = LineageRegistry(engine)
+        await lineage.ensure()
+        return await prepare_migration(paths, lineage, note=note)
+    finally:
+        await dispose_engine(engine)

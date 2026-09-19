@@ -21,13 +21,13 @@ updated: 2026-09-18
 
 | 项 | 缺什么 | 一旦具备的做法 |
 |---|---|---|
-| ~~真实云模型联调~~ | ~~OpenAI 兼容网关 Key~~ ✅ **已完成（2026-09-19，DashScope qwen-flash，见 m5-realmodel-integration.md）** | 流式/持久化/取消纪律/记忆闭环全部实测通过 |
+| ~~真实云模型联调~~ | ~~OpenAI 兼容网关 Key~~ ✅ **已完成（2026-09-19，DashScope qwen-flash，见 m5-realmodel-integration.md + m1-tools-persona-alignment.md）** | 流式/持久化/取消/记忆闭环/工具环全部实测通过 |
 | 真 MiMo TTS 出声 | MiMo Key | 设 `SORA_MIMO_API_KEY`，跑音色评测（短句/长句/数字/停顿） |
-| 真 Live2D 渲染验收 | 授权模型资产 | 资产入 staging → 渲染探针 → 表情/口型/窗口迁移 |
-| 干净机安装/卸载 | 一台无 Python 的 Windows | 按 m0-acceptance 清单逐项执行并记录 |
+| ~~Live2D 渲染验收~~ | 授权模型资产 | （资产未到；渲染端口已有 stub/探针） |
+| ~~干净机安装验收~~ | ~~第二台机器~~ ✅ **环境隔离模拟完成（2026-09-19，见 m5-clean-machine-simulation.md）**：无 Python PATH + 全新 LOCALAPPDATA + 中文/空格路径 + 安装位置端到端 + 卸载数据保留 | OS 级全新注册表/WebView2 缺失仍开放 |
+| ~~跨设备迁移~~ | ~~第二台设备~~ ✅ **迁移 CLI + 隔离环境演练完成（同上）**：A 准备→B（无 Python）接收→epoch 轮换→启动，消息随包 | 真实硬件差异/真实网络传输仍开放 |
 | 签名安装与更新通道 | 代码签名证书 | 先证书再 `tauri build` bundle，更新走快照备份+回滚演练 |
-| 30/90 天长期试用 | 墙钟时间 | 用 §3 的 soak runner 起步，真人日持随后 |
-| 跨设备真机迁移 | 第二台设备 | 本地已双目录模拟；真机步骤同 m5-migrate-retire 报告 |
+| 30/90 天长期试用 | 墙钟时间 | soak runner（300 消息级证据已有）+ 真人日持随后 |
 
 ## 3. 本地仍可执行的项（建议顺序）
 
