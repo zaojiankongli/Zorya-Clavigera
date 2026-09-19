@@ -218,17 +218,59 @@ def list_tool_manifest() -> list[dict[str, Any]]:
             "risk": "low",
             "requires_approval": False,
             "description": "写入本地通知日志，壳可展示",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "title": {"type": "string", "description": "通知标题"},
+                    "body": {"type": "string", "description": "通知正文"},
+                },
+                "required": ["title", "body"],
+            },
         },
         {
             "name": "open_link",
             "risk": "medium",
             "requires_approval": True,
             "description": "请求壳打开 http(s) 链接（需批准）",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "url": {"type": "string", "description": "要打开的 http(s) 链接"}
+                },
+                "required": ["url"],
+            },
         },
         {
             "name": "save_note",
             "risk": "low",
             "requires_approval": True,
             "description": "在应用数据目录写入笔记（幂等键）",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "text": {"type": "string", "description": "笔记内容"},
+                    "idempotency_key": {"type": "string", "description": "可选幂等键"},
+                },
+                "required": ["text"],
+            },
         },
+    ]
+
+
+def openai_tool_defs() -> list[dict[str, Any]]:
+    """Manifest in OpenAI function-calling `tools` format."""
+    return [
+        {
+            "type": "function",
+            "function": {
+                "name": t["name"],
+                "description": (
+                    f"{t['description']}（风险等级 {t['risk']}；"
+                    + ("需用户批准" if t["requires_approval"] else "自动执行")
+                    + "）"
+                ),
+                "parameters": t["parameters"],
+            },
+        }
+        for t in list_tool_manifest()
     ]

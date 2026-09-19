@@ -54,6 +54,8 @@ async def _read(ws: Any, sink: dict[str, Any]) -> None:
                     return
         elif mtype == "conversation.message" and payload.get("role") == "assistant":
             sink["assistant_text"] = payload.get("content", "")
+        elif mtype == "tool.result":
+            sink.setdefault("tool_results", []).append(payload)
         # success turns end with delta(done=True) followed by the assistant
         # conversation.message; exit only when both are in hand
         if mtype == "conversation.delta" and payload.get("done"):
@@ -239,7 +241,31 @@ async def main() -> int:
             t5_text = t5.get("assistant_text") or ""
             report["t5_text_head"] = t5_text[:40]
             report["t5_ok"] = "阿策" in t5_text
-        ok = all(report[k] for k in ("t1_ok", "t2_ok", "t3_cancelled", "t4_ok", "t5_ok"))
+
+            # T6: model-initiated tool loop (notify is auto-executed, result fed
+            # back to the model for the final answer)
+            t6 = await _turn(
+                ws,
+                "请调用工具 notify 给我发一条标题为「喝水」、正文为「该喝水了」的通知，"
+                "等工具执行完再告诉我它成功了吗。",
+                conv,
+                cancel_after_ack=False,
+            )
+            results = t6.get("tool_results") or []
+            report["t6_tool_results"] = [
+                {"state": r.get("state"), "logged": (r.get("result") or {}).get("logged")}
+                for r in results
+            ]
+            t6_text = t6.get("assistant_text") or ""
+            report["t6_text_head"] = t6_text[:60]
+            report["t6_ok"] = bool(results) and all(
+                r.get("state") == "succeeded" for r in results
+            )
+            report["t6_offline_claim"] = "离线" in t6_text
+        ok = all(
+            report[k]
+            for k in ("t1_ok", "t2_ok", "t3_cancelled", "t4_ok", "t5_ok", "t6_ok")
+        )
         print(json.dumps(report, ensure_ascii=False, indent=2))
         print("REALMODEL_SMOKE_OK" if ok else "REALMODEL_SMOKE_FAIL")
         return 0 if ok else 1

@@ -55,6 +55,8 @@ class RunController:
         care: Any | None = None,
         identity: Any | None = None,
         reflection: Any | None = None,
+        tools: Any | None = None,
+        max_tool_rounds: int = 3,
     ) -> None:
         self._store = store
         self._model = model
@@ -75,6 +77,8 @@ class RunController:
         self._care = care
         self._identity = identity
         self._reflection = reflection
+        self._tools = tools
+        self._max_tool_rounds = max_tool_rounds
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
 
@@ -134,13 +138,18 @@ class RunController:
         conversation_id: str | None,
         text: str,
         nickname: str | None = None,
-        offline: bool = True,
+        offline: bool | None = None,
     ) -> dict[str, Any]:
         content = text.strip()
         if not content:
             raise ValueError("empty message")
         if conversation_id is None:
             conversation_id = await self._store.create_conversation()
+
+        # offline persona is a property of the model actually in use, not a flag
+        # the caller can forget to update (real-model integration 2026-09)
+        if offline is None:
+            offline = self._model.profile_id == "offline-v1"
 
         # Single active run per conversation.
         existing = self._by_conversation.get(conversation_id)
@@ -335,15 +344,33 @@ class RunController:
             for m in hist_rows
             if m.id != assistant_msg and m.content
         ]
+        tool_defs: list[dict[str, Any]] | None = None
+        if self._tools is not None and getattr(self._model, "supports_tools", False):
+            from sora.capability.tools import openai_tool_defs
+
+            tool_defs = openai_tool_defs()
+            system += (
+                "\n你可以调用提供的工具：低风险工具会自动执行并把结果回传给你；"
+                "需批准的工具在你调用后会请求用户批准，在你确认前不要假设它已执行。"
+            )
         seq = 0
         assembled = ""
+        exchange: list[dict[str, Any]] = []
+        round_no = 0
         try:
 
-            async def _consume() -> None:
+            async def _consume(round_tool_calls: list[dict[str, Any]]) -> None:
                 nonlocal assembled, seq
-                async for chunk in self._model.stream(
-                    system=system, history=history, user_text=user_text
-                ):
+                stream = self._model.stream(
+                    system=system,
+                    history=history + exchange,
+                    user_text=user_text,
+                    tools=tool_defs,
+                )
+                async for chunk in stream:
+                    if chunk.tool_call is not None:
+                        round_tool_calls.append(chunk.tool_call)
+                        continue
                     if chunk.text:
                         assembled += chunk.text
                         await self._store.append_message_content(assistant_msg, chunk.text)
@@ -360,30 +387,131 @@ class RunController:
                         )
                         seq += 1
 
-            try:
-                await asyncio.wait_for(_consume(), timeout=self._stream_timeout_s)
-            except TimeoutError:
-                await self._store.set_message_status(
-                    assistant_msg,
-                    MessageStatus.ERROR.value,
-                    content=assembled + "\n（流式超时）",
-                )
-                await self._store.set_run_status(
-                    run_id,
-                    RunStatus.ERROR.value,
-                    error="stream timeout",
-                    ended=True,
-                )
-                await self._emit(
-                    "conversation.run_state",
+            while True:
+                round_tool_calls: list[dict[str, Any]] = []
+                try:
+                    await asyncio.wait_for(
+                        _consume(round_tool_calls), timeout=self._stream_timeout_s
+                    )
+                except TimeoutError:
+                    await self._store.set_message_status(
+                        assistant_msg,
+                        MessageStatus.ERROR.value,
+                        content=assembled + "\n（流式超时）",
+                    )
+                    await self._store.set_run_status(
+                        run_id,
+                        RunStatus.ERROR.value,
+                        error="stream timeout",
+                        ended=True,
+                    )
+                    await self._emit(
+                        "conversation.run_state",
+                        {
+                            "run_id": run_id,
+                            "conversation_id": conversation_id,
+                            "status": RunStatus.ERROR.value,
+                            "error": "stream timeout",
+                        },
+                    )
+                    return
+
+                if not round_tool_calls or self._tools is None:
+                    break  # plain completion → finalize
+
+                # bounded model-initiated tool loop (real-model integration)
+                round_no += 1
+                if round_no > self._max_tool_rounds:
+                    note = "\n（工具调用轮次已达上限，本轮停止继续调用工具。）"
+                    assembled += note
+                    await self._store.append_message_content(assistant_msg, note)
+                    await self._emit(
+                        "conversation.delta",
+                        {
+                            "run_id": run_id,
+                            "conversation_id": conversation_id,
+                            "message_id": assistant_msg,
+                            "seq": seq,
+                            "text": note,
+                            "done": False,
+                        },
+                    )
+                    seq += 1
+                    break
+
+                waiting_approval = False
+                executed: list[dict[str, Any]] = []
+                for tc in round_tool_calls:
+                    res = await self._tools.propose(
+                        name=str(tc.get("name", "")),
+                        args=tc.get("arguments") or {},
+                        run_id=run_id,
+                    )
+                    call_id = str(tc.get("id") or tc.get("name"))
+                    if res.get("requires_approval"):
+                        waiting_approval = True
+                    else:
+                        executed.append(
+                            {
+                                "call_id": call_id,
+                                "name": str(tc.get("name", "")),
+                                "args": tc.get("arguments") or {},
+                                "result": res.get("result"),
+                            }
+                        )
+
+                if waiting_approval:
+                    # honest stop: never assume approval or execution
+                    note = (
+                        "\n（我发起了需要你批准的工具操作，请通过批准流程确认；"
+                        "在你确认前我不会假设它已执行。）"
+                    )
+                    assembled += note
+                    await self._store.append_message_content(assistant_msg, note)
+                    await self._emit(
+                        "conversation.delta",
+                        {
+                            "run_id": run_id,
+                            "conversation_id": conversation_id,
+                            "message_id": assistant_msg,
+                            "seq": seq,
+                            "text": note,
+                            "done": False,
+                        },
+                    )
+                    seq += 1
+                    break
+
+                # feed executed results back and continue the same turn
+                exchange.append(
                     {
-                        "run_id": run_id,
-                        "conversation_id": conversation_id,
-                        "status": RunStatus.ERROR.value,
-                        "error": "stream timeout",
-                    },
+                        "role": "assistant",
+                        "content": None,
+                        "tool_calls": [
+                            {
+                                "id": e["call_id"],
+                                "type": "function",
+                                "function": {
+                                    "name": e["name"],
+                                    "arguments": json.dumps(e["args"], ensure_ascii=False),
+                                },
+                            }
+                            for e in executed
+                        ],
+                    }
                 )
-                return
+                for e in executed:
+                    exchange.append(
+                        {
+                            "role": "tool",
+                            "tool_call_id": e["call_id"],
+                            "content": json.dumps(
+                                {"state": "succeeded", "result": e["result"]},
+                                ensure_ascii=False,
+                            ),
+                        }
+                    )
+                user_text = ""
 
             await self._store.set_message_status(
                 assistant_msg, MessageStatus.COMPLETE.value, content=assembled

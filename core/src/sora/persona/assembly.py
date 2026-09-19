@@ -42,6 +42,11 @@ class PersonaSlots:
             parts.append(f"未决约定：{self.memory_slots['pending_commitments']}")
         if self.offline:
             parts.append("运行模式：离线/零 Provider。回复须诚实说明。")
+        else:
+            parts.append(
+                "运行模式：通过用户配置的模型网关生成回复；"
+                "你的身份、记忆与约定都来自本机，不因换模型而改变。"
+            )
         return "\n".join(parts)
 
 

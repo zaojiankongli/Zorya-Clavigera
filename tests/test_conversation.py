@@ -59,8 +59,9 @@ async def test_cancel_stops_and_marks_cancelled(store, events) -> None:
     # Slow offline-like model
     class SlowModel:
         profile_id = "slow"
+        supports_tools = False
 
-        async def stream(self, *, system, history, user_text):
+        async def stream(self, *, system, history, user_text, tools=None):
             from sora.ports.model import ModelChunk
 
             for i in range(100):

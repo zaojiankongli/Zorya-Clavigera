@@ -202,6 +202,7 @@ async def run_forever(
         },
         paths=paths,
     )
+    tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
     runs = RunController(
         conversations,
         model,
@@ -220,9 +221,10 @@ async def run_forever(
         care=care,
         identity=identity,
         reflection=reflection,
+        tools=tool_runtime,
     )
     ctx.runs = runs
-    ctx.tools = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
+    ctx.tools = tool_runtime
     app = create_ipc_app(ctx)
     config = uvicorn.Config(app, host=host, port=port, log_level="info", ws="websockets")
     server = uvicorn.Server(config)

@@ -20,15 +20,26 @@ class ConversationModel(Protocol):
     profile_id: str
 
     def stream(
-        self, *, system: str, history: list[dict[str, str]], user_text: str
+        self,
+        *,
+        system: str,
+        history: list[dict[str, Any]],
+        user_text: str,
+        tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[ModelChunk]: ...
 
 
 class OfflineModel:
     profile_id = "offline-v1"
+    supports_tools = False
 
     async def stream(
-        self, *, system: str, history: list[dict[str, str]], user_text: str
+        self,
+        *,
+        system: str,
+        history: list[dict[str, Any]],
+        user_text: str,
+        tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[ModelChunk]:
         reply = (
             f"（离线模式）我听到了：「{user_text}」。"
@@ -45,12 +56,18 @@ class OfflineModel:
 
 class PydanticAITestModel:
     profile_id = "pydantic-ai-test"
+    supports_tools = False
 
     def __init__(self) -> None:
         self._agent = None
 
     async def stream(
-        self, *, system: str, history: list[dict[str, str]], user_text: str
+        self,
+        *,
+        system: str,
+        history: list[dict[str, Any]],
+        user_text: str,
+        tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[ModelChunk]:
         try:
             from pydantic_ai import Agent
@@ -76,38 +93,74 @@ class OpenAICompatibleModel:
     """OpenAI-compatible chat completions via httpx. No SDK required.
 
     Degrades clearly when key missing or request fails; never infinite-retries.
+    Supports OpenAI function-calling: pass ``tools`` (OpenAI format), stream
+    yields ModelChunk(tool_call=...) once a call is fully assembled; ``history``
+    may carry prior assistant tool_calls / tool result messages verbatim.
     """
 
     profile_id = "openai-compatible-default"
+    supports_tools = True
 
-    def __init__(self, settings: dict[str, str], *, timeout_s: float = 30.0) -> None:
+    def __init__(
+        self,
+        settings: dict[str, str],
+        *,
+        timeout_s: float = 30.0,
+        transport: Any = None,  # optional httpx.AsyncBaseTransport, for tests
+    ) -> None:
         self._settings = settings
         self._timeout_s = timeout_s
+        self._transport = transport
 
     async def stream(
-        self, *, system: str, history: list[dict[str, str]], user_text: str
+        self,
+        *,
+        system: str,
+        history: list[dict[str, Any]],
+        user_text: str,
+        tools: list[dict[str, Any]] | None = None,
     ) -> AsyncIterator[ModelChunk]:
         import json
 
         import httpx
 
-        messages: list[dict[str, str]] = [{"role": "system", "content": system}]
+        messages: list[dict[str, Any]] = [{"role": "system", "content": system}]
         for h in history[-20:]:
-            if h.get("role") in {"user", "assistant"} and h.get("content"):
-                messages.append({"role": h["role"], "content": h["content"]})
-        messages.append({"role": "user", "content": user_text})
-        payload = {
+            role = h.get("role")
+            if role == "user" and h.get("content"):
+                messages.append({"role": "user", "content": h["content"]})
+            elif role == "assistant" and (h.get("content") or h.get("tool_calls")):
+                entry: dict[str, Any] = {"role": "assistant", "content": h.get("content") or None}
+                if h.get("tool_calls"):
+                    entry["tool_calls"] = h["tool_calls"]
+                messages.append(entry)
+            elif role == "tool" and h.get("tool_call_id"):
+                messages.append(
+                    {
+                        "role": "tool",
+                        "tool_call_id": h["tool_call_id"],
+                        "content": str(h.get("content", "")),
+                    }
+                )
+        if user_text:
+            messages.append({"role": "user", "content": user_text})
+        payload: dict[str, Any] = {
             "model": self._settings["model"],
             "messages": messages,
             "stream": True,
         }
+        if tools:
+            payload["tools"] = tools
         headers = {
             "Authorization": f"Bearer {self._settings['api_key']}",
             "Content-Type": "application/json",
         }
         url = self._settings["base_url"].rstrip("/") + "/chat/completions"
         try:
-            async with httpx.AsyncClient(timeout=self._timeout_s) as client:
+            client_kwargs: dict[str, Any] = {"timeout": self._timeout_s}
+            if self._transport is not None:
+                client_kwargs["transport"] = self._transport
+            async with httpx.AsyncClient(**client_kwargs) as client:
                 async with client.stream("POST", url, json=payload, headers=headers) as resp:
                     if resp.status_code >= 400:
                         body = (await resp.aread()).decode("utf-8", errors="replace")[:200]
@@ -116,6 +169,8 @@ class OpenAICompatibleModel:
                             done=True,
                         )
                         return
+                    # tool_calls arrive as indexed fragments across deltas
+                    pending: dict[int, dict[str, Any]] = {}
                     async for line in resp.aiter_lines():
                         if not line.startswith("data:"):
                             continue
@@ -130,6 +185,37 @@ class OpenAICompatibleModel:
                         piece = delta.get("content") or ""
                         if piece:
                             yield ModelChunk(text=piece, done=False)
+                        for frag in delta.get("tool_calls") or []:
+                            idx = int(frag.get("index", 0))
+                            slot = pending.setdefault(
+                                idx, {"id": None, "name": "", "arguments": ""}
+                            )
+                            if frag.get("id"):
+                                slot["id"] = frag["id"]
+                            fn = frag.get("function") or {}
+                            if fn.get("name"):
+                                slot["name"] += fn["name"]
+                            if fn.get("arguments"):
+                                slot["arguments"] += fn["arguments"]
+                    for idx in sorted(pending):
+                        slot = pending[idx]
+                        if not slot["name"]:
+                            continue
+                        try:
+                            args = json.loads(slot["arguments"]) if slot["arguments"] else {}
+                        except json.JSONDecodeError:
+                            args = {"_raw": slot["arguments"]}
+                        if not isinstance(args, dict):
+                            args = {"_raw": slot["arguments"]}
+                        yield ModelChunk(
+                            text="",
+                            done=False,
+                            tool_call={
+                                "id": slot["id"] or f"call_{idx}",
+                                "name": slot["name"],
+                                "arguments": args,
+                            },
+                        )
             yield ModelChunk(text="", done=True)
         except Exception as exc:  # noqa: BLE001
             yield ModelChunk(
