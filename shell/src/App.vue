@@ -3,6 +3,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref } from "vue";
 import AvatarStage from "./components/AvatarStage.vue";
 import SettingsPanel from "./components/SettingsPanel.vue";
+import type { ToolApprovalItem } from "./components/SettingsPanel.vue";
 import type { PresentationState } from "./avatar/types";
 import { AudioProbe } from "./audio/probe";
 import type { AudioProbeState } from "./audio/probe";
@@ -60,6 +61,9 @@ const chatMessages = ref<ChatMsg[]>([]);
 const conversationId = ref<string | null>(null);
 const activeRunId = ref<string | null>(null);
 const chatError = ref<string | null>(null);
+const pendingApprovals = ref<ToolApprovalItem[]>([]);
+const lastToolResult = ref<Record<string, unknown> | null>(null);
+const lastOpenUrl = ref<string | null>(null);
 
 function applyChatEvent(msg: { type: string; payload: Record<string, unknown> }) {
   if (msg.type === "conversation.ack") {
@@ -158,6 +162,14 @@ async function loadHistory() {
   } catch {
     /* ignore */
   }
+}
+
+async function approveTool(operationId: string) {
+  await send("tool.approve", { operation_id: operationId }, ["tool.result"]);
+}
+
+async function rejectTool(operationId: string) {
+  await send("tool.reject", { operation_id: operationId }, ["tool.result"]);
 }
 
 const demoEmotion = ref("happy");
@@ -332,7 +344,31 @@ async function ensureWs() {
         onboarding.value = msg.payload as unknown as Onboarding;
       } else if (msg.type === "presentation.state") {
         presentation.value = msg.payload as unknown as PresentationState;
-      } else if (msg.type.startsWith("conversation.") || msg.type === "tool.result") {
+      } else if (msg.type === "tool.approval_required") {
+        const p = (msg.payload ?? {}) as Record<string, unknown>;
+        const opId = p.operation_id as string | undefined;
+        if (opId && !pendingApprovals.value.some((a) => a.operation_id === opId)) {
+          pendingApprovals.value.push({
+            operation_id: opId,
+            name: (p.name as string) ?? "",
+            args: (p.args as Record<string, unknown>) ?? {},
+            expires_in_s: typeof p.expires_in_s === "number" ? p.expires_in_s : null,
+            received_at: Date.now(),
+          });
+        }
+      } else if (msg.type === "tool.result") {
+        const p = (msg.payload ?? {}) as Record<string, unknown>;
+        const opId = p.operation_id as string | undefined;
+        if (opId) {
+          pendingApprovals.value = pendingApprovals.value.filter(
+            (a) => a.operation_id !== opId,
+          );
+        }
+        lastToolResult.value = p;
+      } else if (msg.type === "shell.open_url") {
+        const p = (msg.payload ?? {}) as Record<string, unknown>;
+        lastOpenUrl.value = (p.url as string) ?? null;
+      } else if (msg.type.startsWith("conversation.")) {
         applyChatEvent(msg as { type: string; payload: Record<string, unknown> });
       } else if (msg.type === "core.snapshot_state") {
         const messages = (msg.payload.messages as ChatMsg[]) || [];
@@ -716,7 +752,15 @@ onUnmounted(() => {
       </p>
     </section>
 
-    <SettingsPanel :send="send" :authed="wsState === 'authed'" />
+    <SettingsPanel
+      :send="send"
+      :authed="wsState === 'authed'"
+      :pending-approvals="pendingApprovals"
+      :last-tool-result="lastToolResult"
+      :last-open-url="lastOpenUrl"
+      :approve="approveTool"
+      :reject="rejectTool"
+    />
   </main>
 </template>
 

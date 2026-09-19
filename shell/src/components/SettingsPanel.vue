@@ -7,9 +7,22 @@ export type SendFn = (
   expect?: string[],
 ) => Promise<{ type: string; payload: Record<string, unknown> }>;
 
+export type ToolApprovalItem = {
+  operation_id: string;
+  name: string;
+  args: Record<string, unknown>;
+  expires_in_s: number | null;
+  received_at: number;
+};
+
 const props = defineProps<{
   send: SendFn;
   authed: boolean;
+  pendingApprovals: ToolApprovalItem[];
+  lastToolResult: Record<string, unknown> | null;
+  lastOpenUrl: string | null;
+  approve: (operationId: string) => Promise<unknown>;
+  reject: (operationId: string) => Promise<unknown>;
 }>();
 
 type DiagState = {
@@ -71,6 +84,7 @@ const migrationCopied = ref(false);
 const memoryQuery = ref("");
 const memoryHits = ref<MemoryHit[]>([]);
 const memoryNotice = ref<string | null>(null);
+const toolError = ref<string | null>(null);
 
 const canOperate = computed(() => props.authed && !busy.value);
 
@@ -198,6 +212,37 @@ function forgetMemory(hit: MemoryHit) {
       memoryNotice.value = "遗忘未生效（可能已不存在）。";
     }
   });
+}
+
+async function doApprove(item: ToolApprovalItem): Promise<void> {
+  toolError.value = null;
+  try {
+    await props.approve(item.operation_id);
+  } catch (e) {
+    toolError.value = String(e);
+  }
+}
+
+async function doReject(item: ToolApprovalItem): Promise<void> {
+  toolError.value = null;
+  try {
+    await props.reject(item.operation_id);
+  } catch (e) {
+    toolError.value = String(e);
+  }
+}
+
+function remainingS(item: ToolApprovalItem): string {
+  if (item.expires_in_s == null) return "—";
+  const left = Math.round(item.expires_in_s - (Date.now() - item.received_at) / 1000);
+  return `${Math.max(0, left)}s`;
+}
+
+function toolSummary(r: Record<string, unknown>): string {
+  const raw = r.error != null ? r.error : r.result;
+  if (raw == null) return "—";
+  const s = typeof raw === "string" ? raw : JSON.stringify(raw);
+  return s.length > 120 ? `${s.slice(0, 120)}…` : s;
 }
 
 function short(id: string | undefined): string {
@@ -364,12 +409,48 @@ function fmtTime(iso: string): string {
     <p class="muted">遗忘立即生效并写入墓碑，迟到的索引任务不会写回。</p>
   </section>
 
+  <section class="card">
+    <h2>设置 · 工具批准</h2>
+    <p class="muted">
+      模型请求执行需要批准的工具（如 open_link / save_note）时，先在这里等待你的确认；拒绝后不会执行。
+    </p>
+    <ul class="tool-list">
+      <li v-for="item in pendingApprovals" :key="item.operation_id">
+        <div class="tool-info">
+          <div>
+            <strong>{{ item.name }}</strong>
+            <span class="muted mono"> · {{ short(item.operation_id) }}</span>
+          </div>
+          <div class="mono small">{{ JSON.stringify(item.args) }}</div>
+          <div class="muted small">剩余有效期约 {{ remainingS(item) }}</div>
+        </div>
+        <div class="row">
+          <button type="button" :disabled="!authed" @click="doApprove(item)">批准</button>
+          <button type="button" class="danger" :disabled="!authed" @click="doReject(item)">
+            拒绝
+          </button>
+        </div>
+      </li>
+      <li v-if="!pendingApprovals.length" class="muted">当前没有待批准的工具请求</li>
+    </ul>
+    <p v-if="lastToolResult" :class="lastToolResult.state === 'succeeded' ? 'muted' : 'error'">
+      最近工具结果：{{ lastToolResult.state ?? "unknown" }} · {{ toolSummary(lastToolResult) }}
+    </p>
+    <p v-else class="muted">还没有工具执行结果</p>
+    <p class="muted" v-if="lastOpenUrl">
+      最近请求打开的链接：
+      <a :href="lastOpenUrl" target="_blank" rel="noopener noreferrer">{{ lastOpenUrl }}</a>
+    </p>
+    <p class="error" v-if="toolError">{{ toolError }}</p>
+  </section>
+
   <p class="error" v-if="error">{{ error }}</p>
 </template>
 
 <style scoped>
 .backup-list,
-.memory-list {
+.memory-list,
+.tool-list {
   margin: 8px 0;
   padding-left: 0;
   list-style: none;
@@ -378,7 +459,8 @@ function fmtTime(iso: string): string {
   overflow: auto;
 }
 .backup-list li,
-.memory-list li {
+.memory-list li,
+.tool-list li {
   padding: 6px 0;
   border-bottom: 1px solid #f0ebe4;
   display: flex;
@@ -387,7 +469,8 @@ function fmtTime(iso: string): string {
   align-items: center;
   flex-wrap: wrap;
 }
-.memory-text {
+.memory-text,
+.tool-info {
   flex: 1;
 }
 .mono {
