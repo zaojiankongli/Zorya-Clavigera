@@ -1,0 +1,267 @@
+"""Real-model full-stack smoke: streaming + persistence + cancel discipline.
+
+Requires the user's provider env before running:
+  SORA_MODEL_PROFILE=openai-compatible-default
+  SORA_OPENAI_API_KEY=...
+  SORA_OPENAI_BASE_URL=...        (e.g. https://dashscope.aliyuncs.com/compatible-mode/v1)
+  SORA_OPENAI_MODEL=...           (e.g. qwen-flash)
+
+The key is read from the environment only; never written to disk by this script.
+Usage: uv run python scripts/realmodel_smoke.py
+"""
+
+from __future__ import annotations
+
+import asyncio
+import contextlib  # noqa: F401  (kept for parity with soak plumbing)
+import json
+import os
+import sys
+from pathlib import Path
+from tempfile import mkdtemp
+from typing import Any
+
+from sora.runtime.soak import _CoreProc  # reuse the spawn/READY plumbing
+
+
+async def _read(ws: Any, sink: dict[str, Any]) -> None:
+    """Consume events for one turn; records ack/deltas/terminal state in sink."""
+    while True:
+        raw = await asyncio.wait_for(ws.recv(), timeout=60)
+        msg = json.loads(raw)
+        mtype = msg.get("type")
+        payload = msg.get("payload", {})
+        if mtype == "error":
+            raise RuntimeError(f"core error: {payload.get('message')}")
+        if mtype == "conversation.ack":
+            sink["conversation_id"] = payload.get("conversation_id") or sink.get(
+                "conversation_id"
+            )
+            sink["run_id"] = payload.get("run_id")
+        elif mtype == "conversation.delta":
+            sink.setdefault("deltas", []).append(
+                {
+                    "run_id": payload.get("run_id"),
+                    "text": payload.get("text", ""),
+                    "done": payload.get("done"),
+                }
+            )
+        elif mtype == "conversation.run_state":
+            status = payload.get("status")
+            if status in ("complete", "error", "cancelled", "unknown"):
+                sink.setdefault("terminals", []).append(status)
+                if status in ("cancelled", "unknown", "error"):
+                    return
+        elif mtype == "conversation.message" and payload.get("role") == "assistant":
+            sink["assistant_text"] = payload.get("content", "")
+        # success turns end with delta(done=True) followed by the assistant
+        # conversation.message; exit only when both are in hand
+        if mtype == "conversation.delta" and payload.get("done"):
+            sink["done"] = True
+        if sink.get("done") and "assistant_text" in sink:
+            return
+
+
+async def _turn(
+    ws: Any,
+    text: str,
+    conversation_id: str | None,
+    *,
+    cancel_after_ack: bool,
+) -> dict[str, Any]:
+    sink: dict[str, Any] = {}
+    await ws.send(
+        json.dumps(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "conversation.send",
+                "payload": {"conversation_id": conversation_id, "text": text},
+            }
+        )
+    )
+    if cancel_after_ack:
+        # wait for ack only, then cancel
+        while "run_id" not in sink:
+            await _read_ack(ws, sink)
+        await ws.send(
+            json.dumps(
+                {
+                    "v": 1,
+                    "revision": 0,
+                    "type": "conversation.cancel",
+                    "payload": {"run_id": sink["run_id"]},
+                }
+            )
+        )
+    await _read(ws, sink)
+    if cancel_after_ack:
+        # cancel emits a terminal twice (cancel() + task's except branch);
+        # drain leftovers of this run so the next turn starts clean
+        while True:
+            try:
+                raw = await asyncio.wait_for(ws.recv(), timeout=0.5)
+            except TimeoutError:
+                break
+            msg = json.loads(raw)
+            mtype = msg.get("type")
+            payload = msg.get("payload", {})
+            if mtype == "conversation.run_state" and payload.get("status") in (
+                "cancelled",
+                "unknown",
+            ):
+                sink.setdefault("terminals", []).append(payload.get("status"))
+                continue
+            if mtype == "conversation.delta" and payload.get("done"):
+                sink.setdefault("deltas", []).append(
+                    {
+                        "run_id": payload.get("run_id"),
+                        "text": payload.get("text", ""),
+                        "done": True,
+                    }
+                )
+                continue
+            break
+    return sink
+
+
+async def _read_ack(ws: Any, sink: dict[str, Any]) -> None:
+    while True:
+        raw = await asyncio.wait_for(ws.recv(), timeout=60)
+        msg = json.loads(raw)
+        if msg.get("type") == "conversation.ack":
+            sink["conversation_id"] = msg["payload"].get("conversation_id")
+            sink["run_id"] = msg["payload"].get("run_id")
+            return
+
+
+async def main() -> int:
+    profile = os.environ.get("SORA_MODEL_PROFILE", "")
+    if profile != "openai-compatible-default" or not os.environ.get("SORA_OPENAI_API_KEY"):
+        print(
+            "FAIL set SORA_MODEL_PROFILE=openai-compatible-default and SORA_OPENAI_API_KEY",
+            file=sys.stderr,
+        )
+        return 1
+
+    import websockets
+
+    data_dir = os.environ.get("SORA_SMOKE_DATA_DIR") or None
+    if data_dir:
+        Path(data_dir).mkdir(parents=True, exist_ok=True)
+    core = _CoreProc(Path(data_dir or mkdtemp(prefix="sora-realmodel-")), sys.executable)
+    report: dict[str, object] = {"profile": profile, "model": os.environ.get("SORA_OPENAI_MODEL")}
+    try:
+        core.start()
+        async with websockets.connect(f"ws://127.0.0.1:{core.port}/ws") as ws:
+            await ws.send(
+                json.dumps(
+                    {"v": 1, "revision": 0, "type": "auth", "payload": {"token": core.token}}
+                )
+            )
+            ack = json.loads(await asyncio.wait_for(ws.recv(), timeout=60))
+            assert ack.get("type") == "hello.ack", ack
+
+            # T1: real streaming turn
+            t1 = await _turn(
+                ws,
+                "用两句话介绍你自己，并说明你这次是联网回答的。",
+                None,
+                cancel_after_ack=False,
+            )
+            deltas = t1.get("deltas", [])
+            text = t1.get("assistant_text", "")
+            report["t1_chunks"] = len([d for d in deltas if d["text"]])
+            report["t1_chars"] = len(text)
+            report["t1_offline_canned"] = "离线模式" in text
+            report["t1_gateway_error"] = ("模型网关错误" in text) or ("无法连接" in text)
+            report["t1_ok"] = (
+                report["t1_chunks"] >= 2
+                and len(text) > 0
+                and not report["t1_offline_canned"]
+                and not report["t1_gateway_error"]
+            )
+            report["t1_text_head"] = text[:60]
+
+            # T2: persistence via snapshot
+            await ws.send(
+                json.dumps({"v": 1, "revision": 0, "type": "core.snapshot", "payload": {}})
+            )
+            while True:
+                raw = await asyncio.wait_for(ws.recv(), timeout=60)
+                msg = json.loads(raw)
+                if msg.get("type") == "core.snapshot_state":
+                    break
+            report["t2_snapshot_messages"] = len(msg["payload"].get("messages") or [])
+            report["t2_ok"] = report["t2_snapshot_messages"] >= 2
+
+            # T3: cancel discipline — long answer cancelled after ack; retry a
+            # few times because a short generation may finish before the cancel
+            # lands (reported honestly if it never catches mid-stream)
+            t3: dict[str, Any] = {}
+            for attempt in range(3):
+                t3 = await _turn_long_cancelled(ws, t1.get("conversation_id"), attempt)
+                if any(s in ("cancelled", "unknown") for s in t3.get("terminals", [])):
+                    break
+            report["t3_attempts"] = attempt + 1
+            report["t3_terminals"] = t3.get("terminals", [])
+            report["t3_cancelled"] = any(
+                s in ("cancelled", "unknown") for s in t3.get("terminals", [])
+            )
+
+            # T4: after cancel, a fresh turn streams normally and only its own run's
+            # deltas appear (cancel must not leak stale output into later turns)
+            t4 = await _turn(
+                ws,
+                "回到正题：一句话说明取消后你不会继续上一段输出。",
+                t3.get("conversation_id"),
+                cancel_after_ack=False,
+            )
+            stale = [
+                d
+                for d in t4.get("deltas", [])
+                if t3.get("run_id") and d["run_id"] == t3.get("run_id")
+            ]
+            report["t4_stale_deltas"] = len(stale)
+            report["t4_delta_count"] = len(t4.get("deltas", []))
+            report["t4_has_text"] = bool(t4.get("assistant_text"))
+            report["t4_text_head"] = (t4.get("assistant_text") or "")[:60]
+            report["t4_run_id_seen"] = bool(t4.get("run_id"))
+            report["t4_ok"] = (
+                len(t4.get("deltas", [])) >= 1 and not stale and bool(t4.get("assistant_text"))
+            )
+
+            # T5: memory -> persona -> real model loop. A stated fact in one turn
+            # must surface in a later turn via the assertion slot of the persona.
+            conv = t4.get("conversation_id")
+            await _turn(ws, "我叫阿策，请记住这个名字。", conv, cancel_after_ack=False)
+            t5 = await _turn(ws, "只回答我的名字，三个字以内。", conv, cancel_after_ack=False)
+            t5_text = t5.get("assistant_text") or ""
+            report["t5_text_head"] = t5_text[:40]
+            report["t5_ok"] = "阿策" in t5_text
+        ok = all(report[k] for k in ("t1_ok", "t2_ok", "t3_cancelled", "t4_ok", "t5_ok"))
+        print(json.dumps(report, ensure_ascii=False, indent=2))
+        print("REALMODEL_SMOKE_OK" if ok else "REALMODEL_SMOKE_FAIL")
+        return 0 if ok else 1
+    finally:
+        core.stop()
+
+
+async def _turn_long_cancelled(
+    ws: Any, conversation_id: str | None, attempt: int
+) -> dict[str, Any]:
+    prompts = [
+        "请写一段三百字以上的短文，介绍你理想中的一次共同阅读。",
+        "再写一段四百字以上的短文，描述一个安静的雨夜我们一起整理旧照片。",
+        "请写五百字左右的散文，主题是「搬家那天她记得的所有小事」。",
+    ]
+    return await _turn(
+        ws,
+        prompts[min(attempt, len(prompts) - 1)],
+        conversation_id,
+        cancel_after_ack=True,
+    )
+
+
+if __name__ == "__main__":
+    sys.exit(asyncio.run(main()))

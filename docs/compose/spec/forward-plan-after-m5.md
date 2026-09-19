@@ -21,7 +21,7 @@ updated: 2026-09-18
 
 | 项 | 缺什么 | 一旦具备的做法 |
 |---|---|---|
-| 真实云模型联调 | OpenAI 兼容网关 Key | 设 `SORA_OPENAI_API_KEY` 跑 `eval_c0_chinese` + 流式对话 + 工具批准 |
+| ~~真实云模型联调~~ | ~~OpenAI 兼容网关 Key~~ ✅ **已完成（2026-09-19，DashScope qwen-flash，见 m5-realmodel-integration.md）** | 流式/持久化/取消纪律/记忆闭环全部实测通过 |
 | 真 MiMo TTS 出声 | MiMo Key | 设 `SORA_MIMO_API_KEY`，跑音色评测（短句/长句/数字/停顿） |
 | 真 Live2D 渲染验收 | 授权模型资产 | 资产入 staging → 渲染探针 → 表情/口型/窗口迁移 |
 | 干净机安装/卸载 | 一台无 Python 的 Windows | 按 m0-acceptance 清单逐项执行并记录 |
