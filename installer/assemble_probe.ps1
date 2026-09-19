@@ -40,7 +40,7 @@ if (-not $nsis) {
     exit 1
 }
 
-& $nsis /DINSTALL_ROOT="$payload" /DPRODUCT_VERSION="0.1.0" (Join-Path $PSScriptRoot "sora.nsi")
+& $nsis /DINSTALL_ROOT="$payload" /DPRODUCT_VERSION="0.1.1" (Join-Path $PSScriptRoot "sora.nsi")
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 Write-Host "Installer: $repo\installer\Sora-Setup-probe.exe"
 Get-Item (Join-Path $PSScriptRoot "Sora-Setup-probe.exe") | Select-Object FullName, Length
