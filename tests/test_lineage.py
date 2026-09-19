@@ -129,3 +129,19 @@ async def test_detect_against_backup_state(tmp_path: Path) -> None:
         assert digest_db_file(backup_db) == candidate["state_digest"]
     finally:
         await dispose_engine(engine)
+
+
+async def test_manifest_tolerates_corrupt_history(registry) -> None:
+    """A corrupt history JSON must not take lineage identity queries down."""
+    reg, engine = registry
+    await reg.ensure()
+    from sqlalchemy import text
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE app_meta SET value = '{not json' WHERE key = 'lineage.history'")
+        )
+    m = await reg.manifest()
+    assert m is not None
+    assert m["history"] == []
+    assert m["lineage_id"]

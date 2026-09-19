@@ -382,6 +382,27 @@ class ConversationStore:
             )
         return eid
 
+    async def recent_tool_evidence(self, limit: int = 4) -> list[dict[str, str]]:
+        """Most recent tool proposals/results for next-turn model awareness."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT kind, content, created_at FROM interaction_evidence
+                        WHERE kind IN ('tool_proposal', 'tool_result')
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": limit},
+                )
+            ).all()
+        return [
+            {"kind": str(k), "content": str(c), "created_at": str(ts)}
+            for k, c, ts in rows
+        ]
+
     async def snapshot(self, conversation_id: str | None = None) -> dict:
         """Authoritative app snapshot for any window (M1 consistency)."""
         convs = await self.list_conversations(limit=5)

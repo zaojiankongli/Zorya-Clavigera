@@ -309,6 +309,13 @@ class RunController:
                     system += "\n近期反思（非用户事实）：" + "；".join(r["text"] for r in refs[:3])
             except Exception:
                 pass
+        try:
+            tool_notes = await self._store.recent_tool_evidence(4)
+            if tool_notes:
+                lines = "\n".join(f"- {n['kind']}：{n['content']}" for n in tool_notes)
+                system += "\n近期工具记录（历史事实，供参考；不代表本次请求）：\n" + lines
+        except Exception:
+            pass
         if self._activity is not None:
             try:
                 agreements = await self._activity.active_agreements()

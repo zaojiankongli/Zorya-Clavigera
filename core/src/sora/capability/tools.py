@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
 from collections.abc import Awaitable, Callable
@@ -26,6 +27,7 @@ class PendingApproval:
     args: dict[str, Any]
     idempotency_key: str
     expires_at: float
+    run_id: str | None = None
 
 
 def _hash_args(args: dict[str, Any]) -> str:
@@ -80,7 +82,7 @@ class ToolRuntime:
                 "requires_approval": name in RISKY_TOOLS,
             }
         if name in AUTO_TOOLS:
-            result = await self._execute(op_id, name, args)
+            result = await self._execute(op_id, name, args, run_id=run_id)
             return {
                 "operation_id": op_id,
                 "name": name,
@@ -109,7 +111,10 @@ class ToolRuntime:
             args=args,
             idempotency_key=key,
             expires_at=time.time() + self._approval_ttl_s,
+            run_id=run_id,
         )
+        # cross-turn memory: the model must know it asked for approval
+        await self._record(run_id, "tool_proposal", {"name": name, "args": args})
         await self._emit(
             "tool.approval_required",
             {
@@ -142,7 +147,7 @@ class ToolRuntime:
             )
             return {"operation_id": operation_id, "state": "failed", "error": "approval expired"}
         self._pending.pop(operation_id, None)
-        return await self._execute(operation_id, pend.name, pend.args)
+        return await self._execute(operation_id, pend.name, pend.args, run_id=pend.run_id)
 
     async def reject(self, operation_id: str) -> dict[str, Any]:
         pend = self._pending.pop(operation_id, None)
@@ -151,13 +156,44 @@ class ToolRuntime:
         await self._store.finish_tool_operation(
             operation_id, state=ToolOpState.CANCELLED.value, error="user rejected"
         )
+        await self._record(pend.run_id, "tool_result",
+                           {"name": pend.name, "state": "cancelled", "rejected": True})
         await self._emit(
             "tool.result",
             {"operation_id": operation_id, "state": "cancelled", "rejected": True},
         )
         return {"operation_id": operation_id, "state": "cancelled", "rejected": True}
 
-    async def _execute(self, operation_id: str, name: str, args: dict[str, Any]) -> dict[str, Any]:
+    async def _record(self, run_id: str | None, kind: str, payload: dict[str, Any]) -> None:
+        """Persist tool history as interaction evidence (next-turn model awareness).
+
+        Evidence is conversation-scoped (NOT NULL column): without a resolvable
+        run there is nothing to attribute, so skip instead of writing orphans.
+        """
+        conv = None
+        if run_id:
+            with contextlib.suppress(Exception):
+                run = await self._store.get_run(run_id)
+                conv = run.conversation_id if run else None
+        if conv is None:
+            return
+        with contextlib.suppress(Exception):
+            await self._store.insert_evidence(
+                conversation_id=conv,
+                run_id=run_id,
+                kind=kind,
+                source="tool_runtime",
+                content=json.dumps(payload, ensure_ascii=False),
+            )
+
+    async def _execute(
+        self,
+        operation_id: str,
+        name: str,
+        args: dict[str, Any],
+        *,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
         try:
             result = await asyncio.wait_for(self._run_tool(name, args), timeout=self._timeout_s)
         except TimeoutError:
@@ -166,6 +202,8 @@ class ToolRuntime:
             )
             out = {"state": "failed", "error": "timeout"}
             await self._emit("tool.result", {"operation_id": operation_id, **out})
+            await self._record(run_id, "tool_result", {"name": name, "state": "failed",
+                                                       "error": "timeout"})
             return out
         except Exception as exc:  # noqa: BLE001
             await self._store.finish_tool_operation(
@@ -173,10 +211,17 @@ class ToolRuntime:
             )
             out = {"state": "failed", "error": str(exc)}
             await self._emit("tool.result", {"operation_id": operation_id, **out})
+            await self._record(run_id, "tool_result",
+                               {"name": name, "state": "failed", "error": str(exc)})
             return out
         await self._store.finish_tool_operation(operation_id, state=ToolOpState.SUCCEEDED.value)
         out = {"state": "succeeded", "result": result}
         await self._emit("tool.result", {"operation_id": operation_id, **out})
+        await self._record(
+            run_id,
+            "tool_result",
+            {"name": name, "args": args, "state": "succeeded", "result": result},
+        )
         return out
 
     async def _run_tool(self, name: str, args: dict[str, Any]) -> Any:

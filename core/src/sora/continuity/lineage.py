@@ -162,7 +162,11 @@ class LineageRegistry:
         raw = {str(k).removeprefix(META_PREFIX): str(v) for k, v in rows}
         manifest = dict(raw)
         manifest["writer_epoch"] = int(raw.get("writer_epoch", "0") or 0)
-        manifest["history"] = json.loads(raw.get("history", "[]"))
+        try:
+            manifest["history"] = json.loads(raw.get("history", "[]"))
+        except json.JSONDecodeError:
+            # a corrupt history must not take identity queries down with it
+            manifest["history"] = []
         return manifest
 
     async def state_digest(self) -> str:
@@ -182,18 +186,25 @@ class LineageRegistry:
         if manifest is None:
             raise RuntimeError("lineage not initialized")
         history = list(manifest.get("history", []))
+        new_branch = str(uuid4())
+        new_instance = str(uuid4())
+        # single transaction: identity rotation and the history entry commit
+        # together, so a crash cannot split them (review 2026-09-19)
         fork_entry = {
             "kind": "fork",
             "at": _utc_now(),
             "reason": reason,
             "from_branch_id": manifest["branch_id"],
             "from_instance_id": manifest["instance_id"],
+            "new_branch_id": new_branch,
         }
+        history.append(fork_entry)
         updates = {
-            "branch_id": str(uuid4()),
-            "instance_id": str(uuid4()),
+            "branch_id": new_branch,
+            "instance_id": new_instance,
             "writer_epoch": str(int(manifest["writer_epoch"]) + 1),
             "updated_at": _utc_now(),
+            "history": json.dumps(history, ensure_ascii=False),
         }
         async with self._engine.begin() as conn:
             for key, value in updates.items():
@@ -201,12 +212,6 @@ class LineageRegistry:
                     text("UPDATE app_meta SET value = :v WHERE key = :k"),
                     {"k": META_PREFIX + key, "v": value},
                 )
-        # fork history lives only in app_meta JSON (v1 has no dedicated table)
-        manifest_after = await self.manifest()
-        assert manifest_after is not None
-        fork_entry["new_branch_id"] = manifest_after["branch_id"]
-        history.append(fork_entry)
-        await self._write_meta("history", json.dumps(history, ensure_ascii=False))
         return await self.manifest() or {}
 
     async def mark_restored(self, backup_id: str) -> dict[str, Any]:

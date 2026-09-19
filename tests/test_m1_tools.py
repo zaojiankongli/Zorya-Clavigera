@@ -36,14 +36,20 @@ def events():
 async def test_tool_approval_and_reject(store, events, tmp_path: Path) -> None:
     out, emit = events
     tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=60)
+    cid = await store.create_conversation()
+    run = await store.create_run(conversation_id=cid, provider_profile="test")
     prop = await tools.propose(
-        name="save_note", args={"text": "hi", "idempotency_key": "k1"}, idempotency_key="k1"
+        name="save_note", args={"text": "hi", "idempotency_key": "k1"},
+        idempotency_key="k1", run_id=run,
     )
     assert prop["requires_approval"] is True
     assert prop["state"] == "proposed"
-    # reject does not write note
+    # reject does not write note, and the rejection is remembered
     rej = await tools.reject(prop["operation_id"])
     assert rej["state"] == "cancelled"
+    ev = await store.recent_tool_evidence()
+    assert any(e["kind"] == "tool_proposal" and "save_note" in e["content"] for e in ev)
+    assert any(e["kind"] == "tool_result" and "cancelled" in e["content"] for e in ev)
     notes = list((tmp_path / "notes").glob("*.json")) if (tmp_path / "notes").exists() else []
     assert notes == []
     # duplicate idempotency after reject should not re-execute silently

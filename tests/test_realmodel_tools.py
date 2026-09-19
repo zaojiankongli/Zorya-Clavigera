@@ -107,6 +107,42 @@ async def test_auto_tool_loop_executes_and_continues(
     assert out[-1][1]["status"] == "complete"
 
 
+async def test_tool_result_is_remembered_next_turn(store, events, tmp_path: Path) -> None:
+    """Executed tool results become evidence the next turn's system prompt sees."""
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path)
+    model = _StubModel(
+        [
+            [
+                ModelChunk(
+                    text="",
+                    tool_call={
+                        "id": "call_1",
+                        "name": "notify",
+                        "arguments": {"title": "提醒", "body": "该喝水了"},
+                    },
+                ),
+            ],
+            [ModelChunk(text="已设置提醒。", done=True)],
+            [ModelChunk(text="记录在案。", done=True)],
+        ]
+    )
+    runs = RunController(store, model, emit=emit, tools=tools)
+    started = await runs.send(conversation_id=None, text="提醒我喝水")
+    await runs._active[started["run_id"]].task
+
+    evidence = await store.recent_tool_evidence()
+    assert evidence and evidence[0]["kind"] == "tool_result"
+    assert "该喝水了" in evidence[0]["content"]
+
+    started2 = await runs.send(
+        conversation_id=started["conversation_id"], text="刚才提醒设置了吗"
+    )
+    await runs._active[started2["run_id"]].task
+    assert "近期工具记录" in model.calls[-1]["system"]
+    assert "该喝水了" in model.calls[-1]["system"]
+
+
 async def test_risky_tool_stops_turn_without_fake_success(
     store, events, tmp_path: Path
 ) -> None:
