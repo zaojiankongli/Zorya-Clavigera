@@ -34,14 +34,17 @@ updated: 2026-09-18
 1. **设置/记忆管理 UI 接线**（用户价值最大）✅ 已完成（见 m5-settings-ui.md）：
    设置面板接入诊断、备份/校验/恢复（确认门）、实例身份/分叉、迁移准备（token 一次性展示）、
    记忆搜索/遗忘。剩余：迁移接收（新设备端）UI 属新设备场景，CLI/后续版本承接。
-2. **NSIS 本机安装/卸载/升级演练**：运行 `installer/Sora-Setup-probe.exe` 做本机安装、
-   托盘退出、卸载数据保留检查（涉及真实写入用户机器，由用户执行；脚本已就绪）。
+2. **NSIS 本机安装/卸载/升级演练** ✅ 已完成（见 m5-parallel-completion.md）：
+   静默安装 → 布局核对 → 安装位置端到端拉起（壳→冻结 Core→建库）→ 卸载 →
+   数据保留断言，全部通过并还原现场。注意：本机演练 ≠ 干净机验收。
 3. **Soak 仿真 runner** ✅ 已完成（见 m5-soak-runner.md）：
    `core/scripts/soak_run.py`（驱动在 `sora/runtime/soak.py`）——真 Core 子进程 + WS 注入
    对话负载、DB/WAL 增长与进程内存采样、kill/重启持久化演练，JSON 报告；
-   测试覆盖微型 soak。长时 soak（小时级）随时可跑，不替代 30/90 天真人试用。
-4. **跨版本升级演练**：迁移链目前只前向（无 downgrade）；等下一个 schema 版本
-   出现时，用旧版冻结 exe 建库 → 新版打开 → 迁移 + 数据完好性比对。
+   测试覆盖微型 soak。300 消息长跑证据见 m5-parallel-completion.md；
+   长时 soak（小时级）随时可跑，不替代 30/90 天真人试用。
+4. **跨版本升级演练**：演练工具已就绪（`scripts/upgrade_drill.py`，见
+   m5-parallel-completion.md）；真实跨版本测试等下一个 schema 版本出现时执行
+   （旧版冻结 exe 建库 → 新版打开 → 迁移 + 完好性比对）。
 
 ## 4. 执行纪律
 
