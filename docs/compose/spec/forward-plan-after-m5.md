@@ -22,7 +22,7 @@ updated: 2026-09-18
 | 项 | 缺什么 | 一旦具备的做法 |
 |---|---|---|
 | ~~真实云模型联调~~ | ~~OpenAI 兼容网关 Key~~ ✅ **已完成（2026-09-19，DashScope qwen-flash，见 m5-realmodel-integration.md + m1-tools-persona-alignment.md）** | 流式/持久化/取消/记忆闭环/工具环全部实测通过 |
-| 真 MiMo TTS 出声 | MiMo Key | 设 `SORA_MIMO_API_KEY`，跑音色评测（短句/长句/数字/停顿） |
+| ~~真 MiMo TTS 出声~~ | ~~MiMo Key~~ ✅ **已完成（2026-09-19，见 m3-mimo-tts-live.md）**：冰糖音色五类中文用例全过，24000Hz PCM16 实证，WAV 试听存盘；无流式接口→分句队列层承接首音延迟 |
 | ~~Live2D 渲染验收~~ | 授权模型资产 | （资产未到；渲染端口已有 stub/探针） |
 | ~~干净机安装验收~~ | ~~第二台机器~~ ✅ **环境隔离模拟完成（2026-09-19，见 m5-clean-machine-simulation.md）**：无 Python PATH + 全新 LOCALAPPDATA + 中文/空格路径 + 安装位置端到端 + 卸载数据保留 | OS 级全新注册表/WebView2 缺失仍开放 |
 | ~~跨设备迁移~~ | ~~第二台设备~~ ✅ **迁移 CLI + 隔离环境演练完成（同上）**：A 准备→B（无 Python）接收→epoch 轮换→启动，消息随包 | 真实硬件差异/真实网络传输仍开放 |
