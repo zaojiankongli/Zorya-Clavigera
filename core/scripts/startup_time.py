@@ -4,10 +4,21 @@ open_store() in isolation is not what a user waits for. This launches the actual
 entry point the shell uses (python -m sora) and measures wall clock until the
 READY line, for a fresh data dir (first run, all migrations) and an existing one
 (every later run, maintenance only).
+
+It also measures the frozen PyInstaller build when it exists, because that is the
+entry point a shipped user actually launches. The handoff document carried
+"frozen startup has never been measured" for several rounds; a throwaway probe
+finally measured it and then, being throwaway, could not be re-run. Two entry
+points, one script, so the comparison survives.
+
+This is the one measurement in the pass that reports wall-clock milliseconds
+rather than statement counts. The question here is literally "how long until the
+process can serve", and there is no machine-independent stand-in for that. The
+number that matters is the ratio between the two entry points measured on the
+same machine, which is why both are reported together.
 """
 from __future__ import annotations
 
-import re
 import subprocess
 import sys
 import tempfile
@@ -20,10 +31,17 @@ if not PY.exists():
     PY = Path(sys.executable)
 
 
-def start_once(data_dir: Path) -> tuple[float, str]:
+FROZEN_EXE = ROOT.parent / "core" / "dist" / "sora-core" / "sora-core.exe"
+
+
+def start_once(data_dir: Path, frozen: bool = False) -> tuple[float, str]:
+    if frozen:
+        argv = [str(FROZEN_EXE)]
+    else:
+        argv = [str(PY), "-m", "sora"]
     started = time.perf_counter()
     proc = subprocess.Popen(
-        [str(PY), "-m", "sora", "--data-dir", str(data_dir), "--host", "127.0.0.1", "--port", "0"],
+        [*argv, "--data-dir", str(data_dir), "--host", "127.0.0.1", "--port", "0"],
         cwd=str(ROOT),
         stdout=subprocess.PIPE,
         stderr=subprocess.DEVNULL,
@@ -68,6 +86,39 @@ def main() -> None:
     print(f"   median {sorted(warm_runs)[len(warm_runs) // 2] * 1000:.0f} ms")
     print()
     print("note: includes interpreter start, framework imports, migrations and maintenance.")
+
+    # The frozen build is the entry point a shipped user launches. Reported as a
+    # same-machine comparison against the source entry point above; a bare
+    # millisecond figure on a machine whose wall clock drifts 3x means nothing.
+    if not FROZEN_EXE.exists():
+        print()
+        print(f"frozen build absent ({FROZEN_EXE}); run scripts/build_core_exe.ps1 to compare")
+        print("READY_REACHED_OK")
+        return
+    frozen_dir = tmp / "frozen"
+    frozen_cold = []
+    for i in range(3):
+        elapsed, line = start_once(frozen_dir / f"cold-{i}", frozen=True)
+        frozen_cold.append(elapsed)
+        assert "SORA_CORE_READY" in line, line
+    frozen_warm = []
+    for _ in range(4):
+        elapsed, line = start_once(frozen_dir, frozen=True)
+        frozen_warm.append(elapsed)
+        assert "SORA_CORE_READY" in line, line
+    frozen_warm = frozen_warm[1:]
+    print()
+    print(f"frozen exe cold start ({len(frozen_cold)} runs):")
+    for v in frozen_cold:
+        print(f"   {v * 1000:7.0f} ms")
+    print(f"   median {sorted(frozen_cold)[len(frozen_cold) // 2] * 1000:.0f} ms")
+    print(f"frozen exe warm start ({len(frozen_warm)} runs):")
+    for v in frozen_warm:
+        print(f"   {v * 1000:7.0f} ms")
+    print(f"   median {sorted(frozen_warm)[len(frozen_warm) // 2] * 1000:.0f} ms")
+    print()
+    print("note: PyInstaller onedir is not expected to be slower than the source")
+    print("      entry point; both are reported so the comparison is visible.")
     print("READY_REACHED_OK")
 
 

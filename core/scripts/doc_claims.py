@@ -29,7 +29,7 @@ DOC = ROOT / "docs" / "compose" / "spec" / "handoff-20260922-perf-polish.md"
 
 def main() -> int:
     sys.path.insert(0, str(ROOT / "core" / "src"))
-    from sora.store.db import MIGRATION_IDS, _HOTPATH_INDEXES
+    from sora.store.db import _HOTPATH_INDEXES, MIGRATION_IDS
 
     if not DOC.exists():
         print(f"handoff document missing: {DOC}")

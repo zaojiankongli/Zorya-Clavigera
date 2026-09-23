@@ -93,7 +93,8 @@ def main() -> int:
         if hung:
             hangs += 1
             print(f"run {i + 1}/{args.runs}: HUNG after {elapsed:.0f}s")
-            print(f"    last verbose line: {last.encode('ascii', 'backslashreplace').decode()[:160]}")
+            tail = last.encode("ascii", "backslashreplace").decode()[:160]
+            print(f"    last verbose line: {tail}")
             continue
         for name in failed:
             counts[name] += 1

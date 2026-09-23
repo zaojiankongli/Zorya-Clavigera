@@ -96,11 +96,17 @@ async def main() -> None:
         lineage = LineageRegistry(await create_engine(paths.db_path))
         await lineage.ensure()
 
-        async def reset_active() -> None:
+        # Bind the loop variables explicitly. This function is defined inside the
+        # "for rows, obj_mb in ..." loop and called later, so a closure that read
+        # lineage/paths directly would resolve them at call time, not definition
+        # time: ruff B023 flags exactly that. It is harmless today because every
+        # call happens within the same iteration, but the reset below is the one
+        # piece that must not silently act on the wrong instance.
+        async def reset_active(target: object = lineage) -> None:
             # prepare_migration moves the instance to 'quiescing' and then refuses
             # further calls. Reset it before each measured run, otherwise the
             # measurement silently becomes "how long does an early refusal take".
-            async with lineage._engine.begin() as conn:  # noqa: SLF001
+            async with target._engine.begin() as conn:  # type: ignore[attr-defined]  # noqa: SLF001
                 await conn.execute(
                     text(
                         "UPDATE app_meta SET value = 'active' "
@@ -108,19 +114,22 @@ async def main() -> None:
                     )
                 )
 
-        await reset_active()
+        await reset_active(lineage)
         warm = await prepare_migration(paths, lineage, note="warmup")
         assert warm.get("prepared") is True, f"warmup refused: {warm}"
-        await reset_active()
+        await reset_active(lineage)
         print(f"--- {rows} message rows, {obj_mb} MiB objects ---")
+        # Default arguments bind the loop variables at definition time (same reason
+        # as reset_active above); they are awaited before the next iteration, so this
+        # is belt-and-braces, but it is what makes the intent explicit.
         await measure(
             "prepare_migration (current)",
-            lambda: prepare_migration(paths, lineage, note="p"),
+            lambda paths=paths, lineage=lineage: prepare_migration(paths, lineage, note="p"),
         )
-        await reset_active()
+        await reset_active(lineage)
         await measure(
             "prepare_migration again (state reset)",
-            lambda: prepare_migration(paths, lineage, note="p2"),
+            lambda paths=paths, lineage=lineage: prepare_migration(paths, lineage, note="p2"),
         )
         await lineage._engine.dispose()  # noqa: SLF001
 

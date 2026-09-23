@@ -43,7 +43,7 @@ def _attribute() -> None:
 
 
 def install() -> None:
-    from sqlalchemy.ext.asyncio.engine import AsyncConnection, AsyncEngine
+    from sqlalchemy.ext.asyncio.engine import AsyncConnection
 
     for cls, name in (
         (AsyncConnection, "execute"),

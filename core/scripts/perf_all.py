@@ -39,6 +39,7 @@ if not PY.exists():
 
 # (script, description, affects exit code, skipped by --quick)
 STEPS: tuple[tuple[str, str, bool, bool], ...] = (
+    ("lint_scripts.py", "core/scripts passes the same ruff config as src", True, False),
     ("doc_claims.py", "handoff document matches the code", True, False),
     ("watchdog_check.py", "the test watchdog fires and names the hung test", True, False),
     ("protocol_drift.py", "checked-in protocol matches its source", True, False),

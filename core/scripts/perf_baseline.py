@@ -180,13 +180,19 @@ async def bench_retrieval(bench: Bench, tmp: Path) -> None:
         await _seed(cog, engine, 200)
         bench.count_statements(engine)
         await bench.measure(
-            "retrieval.attribute_question", lambda: cog.search_active("我叫什么名字", limit=5), repeat=20
+            "retrieval.attribute_question",
+            lambda: cog.search_active("我叫什么名字", limit=5),
+            repeat=20,
         )
         await bench.measure(
-            "retrieval.fts_literal", lambda: cog.search_active("item17", limit=5), repeat=20
+            "retrieval.fts_literal",
+            lambda: cog.search_active("item17", limit=5),
+            repeat=20,
         )
         await bench.measure(
-            "retrieval.abstain_unknown", lambda: cog.search_active("今天天气怎么样", limit=5), repeat=20
+            "retrieval.abstain_unknown",
+            lambda: cog.search_active("今天天气怎么样", limit=5),
+            repeat=20,
         )
     finally:
         await dispose_engine(engine)
@@ -270,7 +276,9 @@ async def bench_history(bench: Bench, tmp: Path) -> None:
                 content=f"message {i}",
             )
         await bench.measure(
-            "conversation.history_40", lambda: store.history(cid, limit=40, for_model=True), repeat=20
+            "conversation.history_40",
+            lambda: store.history(cid, limit=40, for_model=True),
+            repeat=20,
         )
         await bench.measure(
             "conversation.list_conversations", lambda: store.list_conversations(limit=20), repeat=20

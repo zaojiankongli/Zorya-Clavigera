@@ -1816,7 +1816,8 @@ e2e 自身的损坏）。结论写进 `perf_all.py` 的模块注释：**只留�
 壳半边是**源码级断言**——`shell/` 下没有测试运行器，这是现阶段唯一能把不变量钉住的办法。
 
 **（e）新增 `core/scripts/e2e_memory.py` 并接入 `perf_all.py`**（长场景，
-`--quick` 跳过），现在是 **16 个步骤**（全跑 269.5s 全绿）。脚本在 `node_modules` 缺失时明确跳过，
+`--quick` 跳过），当时是 **16 个步骤**（全跑 269.5s 全绿）；第四十一轮加入
+`lint_scripts.py` 后是 **17 个步骤**。脚本在 `node_modules` 缺失时明确跳过，
 失败时打印测试自己的 PASS 行与失败尾巴，并指向
 `output/playwright/memory/failure.txt`（含错误、浏览器 console 错误、整页文本）
 与 `failure.png`。
@@ -1862,6 +1863,73 @@ MEMORY_UI_E2E_OK
 | `eval_embedding_chinese.py` | 需要真密钥，**未跑**（不属于本片范围） |
 | 干净 Windows / 真实双机 / 长期试用 | **未跑**，属路线图 11.10 发布验收 |
 
+### 1.45 第四十轮：补量冻结包启动时间（交接文档里唯一明确写着「没量过」的性能项）
+
+1.43 记了冻结包能构建、能跑，但验证表里留了一句实话：
+**「真正没量过的是 PyInstaller 冻结包的启动时间」**。这一轮把它量了。
+
+**（a）第一版是临时探针，量错了。** 我先写了个一次性脚本，冷启动跑 4 次——
+但它 4 次都传**同一个数据目录**，所以只有第 1 次是真冷启动，后 3 次是热启动。
+得出的「冻结冷启动 1123 ms」是三次热启动拉低的中位数。
+
+**（b）改成可重跑的两入口对照。** 把冻结入口并进 `startup_time.py`：同一个脚本、
+同一台机器、同一套口径，源码入口（`python -m sora`）与冻结 exe
+（`core/dist/sora-core/sora-core.exe`）各跑冷启动 3 次（**每次一个新数据目录**）、
+热启动 4 次（丢弃第 1 次，因为它本身就是冷启动）：
+
+| 入口 | 冷启动中位 | 热启动中位 |
+|---|---:|---:|
+| 源码 `python -m sora` | **2108 ms** | **1702 ms** |
+| 冻结 `sora-core.exe` | **1748 ms** | **1151 ms** |
+
+**结论：冻结包不比源码运行慢**——冷启动快约 360 ms，热启动快约 550 ms。
+两个入口都比 1.15 那次的记录（1870 / 1413 ms）慢，说明**这台机器这次整体更慢**，
+这正是本片坚持「不报绝对毫秒、只报同机对照」的原因：绝对值会漂，比值不会。
+ADR-09 选 PyInstaller onedir 没有引入启动代价，这一项**不需要优化**。
+
+**（c）这一轮真正的产出是「测量脚本」而不是「数字」。** 临时探针量完就没了，
+下一个人还得重写一遍——这正是本片反复踩的坑（写了不跑、跑了不留）。
+现在 `startup_time.py` 在冻结包不存在时明确打印「frozen build absent」并跳过，
+不谎报失败；脚本已在 `perf_all.py` 的长场景里，`--quick` 跳过。
+
+**（d）口径说明**：这是本片唯一报墙钟毫秒的测量项。问的是「进程从启动到可服务要多久」，
+没有等价的机器无关指标，所以只做同机对照并保留每次原始值。
+
+### 1.46 第四十一轮：lint 范围从来没包含 `scripts/`——16 处违规，其中一处是真隐患
+
+补量冻结启动时间时我顺手对 `scripts/` 跑了一次 ruff，结果发现**文档里写的
+lint 命令一直只是 `ruff check src ../tests`**，25 个测量脚本从来没被检查过。
+
+**（a）16 处违规，分布：**
+
+| 类别 | 数量 | 例子 |
+|---|---:|---|
+| 未使用的 import（F401） | 6 | `e2e_memory.py` / `shell_build.py` 的 `sys`、`startup_time.py` 的 `re` |
+| 行过长（E501） | 5 | `perf_baseline.py` 三处 lambda 行 |
+| import 未排序（I001） | 1 | `doc_claims.py` |
+| **循环闭包（B023）** | **4** | `loop_lag.py` |
+
+**（b）B023 那 4 处不是风格问题。** `loop_lag.py` 在
+`for rows, obj_mb in ((0, 0), (20000, 64))` 循环里定义函数并读外层的
+`paths` / `lineage`。函数在循环体外被调用，所以按 Python 语义它读的是
+**调用时刻**的值。今天无害（每次调用都在同一轮迭代内），但它意味着：一旦有人把调用挪到
+循环之后，`reset_active()` 会**静默地去重置另一个实例的状态**——而这一步正是
+防止测量变成「早退拒绝有多快」的护栏。**测量脚本出错比产品代码出错更难发现**，
+因为它给出的数字看起来完全正常。
+
+已用默认参数绑定（`lambda paths=paths, lineage=lineage: ...`、
+`async def reset_active(target=lineage)`）把定义时刻的值钉住。
+
+**（c）把范围补成一道门禁，而不是改一行文档。** 新增 `scripts/lint_scripts.py`，
+对 `scripts` / `src` / `../tests` 三个范围跑同一个 ruff 配置，
+并接入 `perf_all.py` 作为**挡门禁**的一步（现在是 17 个步骤）。
+`AGENTS.md` 的命令行也改成 `ruff check src ../tests scripts`。
+
+**（d）为什么这一步算改造。** 这是本片第四次遇到同一类问题：
+**检查范围本身没有被检查**。前三次是 `pnpm build`（36 轮没跑）、e2e（从没跑过）、
+冻结包（只构建没跑过）。这次是 lint——它一直在跑、一直是绿的，
+**因为它的范围漏掉了 25 个文件**。「绿」不等于「覆盖」。
+
 ## 3. Verification
 
 日期：2026-09-22。环境：当前 Windows 开发机，`core/.venv` 的 Python 3.12.10，SQLite 3.49.1。
@@ -1870,7 +1938,7 @@ MEMORY_UI_E2E_OK
 | 检查 | 命令 | 结果 |
 |---|---|---|
 | Core 全量 | 仓库根目录 `uv run --project core pytest -c core/pyproject.toml -q` | **590 passed**，2 warnings（901.71s；此前多次 583 passed：197.17s / 236.89s / 294.84s / 298.43s / 301.68s）（打磨前 497 passed；新增 `test_perf_hotpaths.py` 12 项 + `test_retention_maintenance.py` 7 项 + `test_retrieval_scale.py` 3 项 + `test_stream_persistence.py` 3 项 + `test_embedding_batching.py` 4 项 + `test_active_run_protocol.py` 2 项）。本片内跑过多次通过；中间有一次 514 passed + `test_migration_cli.py::test_prepare_then_accept_cli` 失败，未复现，见 1.8(d) |
-| Core lint | 在 `core/` 下 `uv run ruff check src ../tests` | 通过 |
+| Core lint | 在 `core/` 下 `uv run ruff check src ../tests scripts` | 通过。**第四十一轮才发现原命令漏掉 `scripts/`**：25 个测量脚本从没被检查，累积 16 处违规（含 4 处 ruff B023 循环闭包）。现由 `scripts/lint_scripts.py` 在 `perf_all.py` 里挡门禁，见 1.46 |
 | 零 Provider 烟测 | 在 `core/` 下 `uv run python scripts/acceptance_smoke.py` | `ACCEPT_SMOKE_OK`，core 0.1.1，六类 Provider 全 disabled |
 | 查询计划 | `python scripts/explain_hotpaths.py` | `HOTPATH_PLAN_OK`，9 条热路径全部命中索引 |
 | 热路径 A/B | `python scripts/perf_hotpath_ab.py` | 迁移条数 25→3（warm）、186→164（cold）；`preprocess_chinese` 2.41x；事实资格判定 1.52x |
@@ -1904,14 +1972,15 @@ MEMORY_UI_E2E_OK
 | 全部测量脚本可靠 | `python scripts/tool_reliability.py --include-slow` | **11 个脚本 × 3–4 次运行全部 `{0: n}`**，零失败。`tests/test_tool_reliability.py`（9 项）静态锁住根因 + 动态验证退出码。见 1.36。第三十九轮把 `watchdog_check.py`、`protocol_drift.py` 也收进名单，13 个脚本 × 4 次运行仍全部 `{0: 4}` |
 | 测量脚本自身可靠 | 连跑 10 次 `perf_baseline.py` | 修前 **7/10 通过**（`TemporaryDirectory` 清理撞上被池化的 `turn.db`，`PermissionError` 让脚本在打印结果后以 1 退出）；加 `ignore_cleanup_errors=True` 后 **10/10**。见 1.35 |
 | 交接文档未过时 | `python scripts/doc_claims.py` | `DOC_CLAIMS_OK`：13 个索引、23 个迁移、**25 个脚本、13 个测试文件**全部对得上（第三十九轮加脚本与测试后重跑）。负对照：删索引名/引不存在的脚本/引不存在的测试，**三种都非零退出**。已接入 `perf_all.py`。见 1.34 |
-| 全部测量一次跑完 | `python scripts/perf_all.py` | **16 个步骤 269.5s 全绿 `PERF_ALL_OK`**（含壳构建、浏览器 e2e、冻结烟测）；`--quick` 6 个 17.1s。有判定条件的检查影响退出码，纯测量不挡门禁。见 1.24、1.44 |
+| 全部测量一次跑完 | `python scripts/perf_all.py` | 16 个步骤 269.5s 全绿 `PERF_ALL_OK`（含壳构建、浏览器 e2e、冻结烟测）；第四十一轮加入 `lint_scripts.py` 后为 **17 个步骤**。有判定条件的检查影响退出码，纯测量不挡门禁。见 1.24、1.44、1.46 |
 | 提示装配能否并发 | `python scripts/prompt_assembly.py` | 七个独立读**串行 14.00 ms / `gather` 30.71 ms**——并发慢 2.2–2.5 倍（同一 aiosqlite 连接串行化）。**保持串行**。见 1.23 |
 | 首个文本延迟 | `python scripts/first_token.py` | 本地前置 50–70 ms，首字总延迟由 Provider TTFT 主导（TTFT 1 s 时占 95%）。`prompt_nickname` 6.7 ms 已移入流式任务与 TTFT 重叠。见 1.22 |
 | 取消延迟与残留输出 | `python scripts/cancel_latency.py` | 取消延迟 p50 **18–25 ms**（本地，不含网络）；**取消返回后零事件、零写入**；残留 delta 0–21 个且都发生在返回前。见 1.21 |
 | 长会话稳定性 | `python scripts/session_stability.py` | 400 轮单进程：追踪堆 346 → 354 KiB（300 轮 +7.2 KiB）、任务 1–2、控制器映射 0–1 条。**无泄漏、无任务堆积**。见 1.20 |
 | 一轮本地开销 | `python scripts/turn_cost.py` | 本地合计 **56–65 ms**（提交+装配 23–39 ms、流式期间 33 ms），**不随 Provider 变慢而增长**。见 1.18 |
 | 本地流式开销 vs delta 数 | 临时探针，见 1.19 | 120 → 600 个 delta，本地开销 111–199 ms → 171–246 ms，**不随 delta 数线性增长**（合并生效） |
-| 真实启动时间 | `python scripts/startup_time.py` | 冷启动中位 **1870 ms**、热启动中位 **1413 ms**（含解释器与框架 import）。本片所有代码级优化在此总数里只占几十毫秒 |
+| 真实启动时间 | `python scripts/startup_time.py` | 源码入口（`python -m sora`）冷启动中位 **1870 ms**、热启动中位 **1413 ms**（含解释器与框架 import）。本片所有代码级优化在此总数里只占几十毫秒 |
+| 冻结包启动时间 | `python scripts/startup_time.py` | 同机两入口对照：源码冷 **2108 ms** / 热 **1702 ms**，冻结 exe 冷 **1748 ms** / 热 **1151 ms**。**冻结不比源码慢**，ADR-09 的 onedir 没有引入启动代价。这一项此前一直写着「没量过」，现已并入脚本（见 1.45） |
 | 备份列表边界 | `tests/test_backup_listing.py`（9 项） | 默认上限 50、最新在前、显式上限生效、非法值钳制、60 与 600 个备份下返回条数相同、损坏 manifest 不拖垮整个列表 |
 | IPC 命令规模 | 临时探针，见 1.16 | 枚举壳会发的 18 条命令逐条量；`lineage.get` 是唯一随消息数增长的（3.1x），加 `idx_messages_created_at` 后降到 1.0x |
 | 事实视图边界 | `tests/test_facts_view_bounds.py`（8 项） | 默认上限 200、显式上限生效、非法值钳制不抛错、500 与 5000 条事实下载荷行数相同 |
@@ -2024,7 +2093,8 @@ MEMORY_UI_E2E_OK
 本片额外留给下一片的性能项（都还没做，都还没量）：
 
 - `startup.open_store_cold` 现在是 167 条语句，其中 164 条是迁移。冷启动第一次装完之后的
-  每次启动只付 3 条，所以这里已经没有明显的浪费；真正没量过的是 PyInstaller 冻结包的启动时间。
+  每次启动只付 3 条，所以这里已经没有明显的浪费。**冻结包启动时间已在第四十轮补量**
+  （见下），结论是没有额外开销。
 - `turn.offline_full` 75.8 条语句，其中 `OfflineModel` 每个 chunk 一次
   `append_message_content`（一次独立事务）。真模型流式下 chunk 更多，这条值得单独量。
   本片**没有**动它，因为没有真模型流做对照，改了会变成拍脑袋。
@@ -2056,6 +2126,8 @@ MEMORY_UI_E2E_OK
 - **不要给 e2e 的桥接 mock 留「不支持的调用」。** 它默认对未知命令 `throw`，而壳会轮询
   `body_status`——漏实现它不会让测试失败，只会让整轮测试跑在一个顶着错误横幅的页面上。
   壳每加一条 `invoke` 命令，`shell/e2e/memory.e2e.mjs` 的 mock 就要跟着加。
+- **不要以为「lint 绿」等于「代码被检查了」。** 本片的 lint 一直是绿的，因为它的范围漏掉了
+  `scripts/` 下 25 个文件。改 lint 命令时要问「这个范围覆盖了所有该检查的目录吗」。
 - **不要因为某个检查「反正以后会跑」就先跳过它。** 本片补跑的每一项都当场发现了坏东西：
   `pnpm build` 藏了 4 个类型错误、e2e 藏了 3 处损坏加 1 个产品缺陷。`perf_all.py` 现在
   把壳构建、e2e、冻结烟测都收进去了，就是为了让「没跑」不再是默认状态。
@@ -2247,9 +2319,12 @@ MEMORY_UI_E2E_OK
 - `core/scripts/shell_build.py`（新增，跑 `pnpm build` 并报告编译错误）
 - `core/scripts/frozen_smoke.py`（新增，启动冻结 exe 并验证 /health 与 WS 握手）
 - `core/scripts/e2e_memory.py`（新增，在真实浏览器里驱动真实 Core 跑记忆 e2e）
+- `core/scripts/startup_time.py`（并入冻结 exe 入口，源码/冻结同机对照；此前冻结启动时间一直写着「没量过」）
 - `core/scripts/watchdog_check.py`（修 Windows 清理缺陷：残留探针进程占着 dump 文件时 `unlink` 会假失败）
 - `core/scripts/tool_reliability.py`（把 `watchdog_check.py`、`protocol_drift.py` 收进可靠性名单）
-- `core/scripts/perf_all.py`（加入 `e2e_memory.py`，现为 16 个步骤）
+- `core/scripts/perf_all.py`（加入 `e2e_memory.py` 与 `lint_scripts.py`，现为 17 个步骤）
+- `core/scripts/lint_scripts.py`（新增，把 ruff 范围补到 `scripts/`，堵住「检查范围本身没被检查」）
+- `core/scripts/loop_lag.py`（修 4 处 ruff B023 循环闭包：默认参数绑定 `paths` / `lineage`）
 - `shell/index.html`、`shell/float.html`（补上从未被加载的 `live2dcubismcore.min.js`；缺它时整个应用崩溃）
 - `shell/src/components/ChatPane.vue`（给输入框加稳定的 `composer-input` 类，供 e2e 选中）
 - `shell/e2e/memory.e2e.mjs`（修三处损坏的选择器/桥接 mock，并去掉重载后的计数竞态）

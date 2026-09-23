@@ -122,7 +122,8 @@ async def main() -> int:
     # Extrapolate the file growth to a realistic long-term use pattern so the
     # number is comparable to a product expectation, not just a microbenchmark.
     per_turn = (size_after - size_before) / turns
-    for label, daily in (("50 turns/day x 1 year", 50 * 365), ("200 turns/day x 1 year", 200 * 365)):
+    projections = (("50 turns/day x 1 year", 50 * 365), ("200 turns/day x 1 year", 200 * 365))
+    for label, daily in projections:
         print(f"projected {label}: {per_turn * daily / 1024 / 1024:.1f} MiB")
     print("DB_GROWTH_OK", flush=True)
     return 0

@@ -36,7 +36,7 @@ installer/ NSIS 骨架
 ```powershell
 cd core
 uv sync --extra dev --extra vector
-uv run ruff check src ../tests
+uv run ruff check src ../tests scripts
 uv run pytest -q
 uv run python scripts/acceptance_smoke.py
 uv run python scripts/eval_c0_chinese.py
@@ -88,6 +88,9 @@ pnpm tauri dev
   本片在这两处各踩过坑。要在被测代码内部直接打点、比较真实时间戳。
 - 审保留/清理相关改动时，**数据量要开到真实规模以上**（至少 50000 行）：
   小数据量掩盖过一个会在积压时抛错的实现。
+- **lint 范围包含 `scripts/`。** 文档里长期只写 `ruff check src ../tests`，于是 25 个测量脚本
+  一直没被检查，累积了 16 处违规（含 ruff B023：循环里定义、却从外层作用域读循环变量的函数）。
+  现在 `scripts/lint_scripts.py` 把它做成 `perf_all.py` 的一道门禁。
 - 改测量脚本后跑 `scripts/tool_reliability.py`；用 `TemporaryDirectory` 时必须带
   `ignore_cleanup_errors=True`，否则 Windows 上会假失败（已发生过一次，30% 概率）。
 - 改到热路径、保留策略或索引后，跑 `scripts/doc_claims.py` 确认交接文档没有过时
