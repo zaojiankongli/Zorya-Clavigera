@@ -7,6 +7,10 @@
   </head>
   <body>
     <div id="app"></div>
+    <!-- Live2D Cubism Core must be loaded before the app module: the vendored framework
+         evaluates Live2DCubismCore.* at module scope, so a later dynamic injection is
+         too late and the whole app fails to render. -->
+    <script src="/vendor/cubism/live2dcubismcore.min.js"></script>
     <script type="module" src="/src/float.ts"></script>
   </body>
 </html>

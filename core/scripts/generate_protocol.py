@@ -56,7 +56,7 @@ def main() -> int:
     schema_path = OUT / "schemas" / "envelope.schema.json"
     schema_path.parent.mkdir(parents=True, exist_ok=True)
     schema_path.write_text(
-        json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+        json.dumps(schema, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
     )
 
     cmd_union = " | ".join(f"'{c.value}'" for c in CommandType)
@@ -74,7 +74,7 @@ def main() -> int:
     ]
     ts_path = OUT / "src" / "envelope.ts"
     ts_path.parent.mkdir(parents=True, exist_ok=True)
-    ts_path.write_text("\n".join(ts), encoding="utf-8")
+    ts_path.write_text("\n".join(ts), encoding="utf-8", newline="\n")
 
     # Normalize fixtures
     fixtures_dir = OUT / "fixtures"
@@ -113,7 +113,7 @@ def main() -> int:
         data = env.model_dump(mode="json")
         data["id"] = fixed_id
         (fixtures_dir / name).write_text(
-            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8"
+            json.dumps(data, indent=2, ensure_ascii=False) + "\n", encoding="utf-8", newline="\n"
         )
 
     # Validate fixtures round-trip

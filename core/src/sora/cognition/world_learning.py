@@ -17,23 +17,27 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+async def add_interest_on(conn: Any, topic: str) -> dict[str, Any]:
+    iid = str(uuid.uuid4())
+    await conn.execute(
+        text(
+            """
+            INSERT INTO interests (interest_id, topic, status, created_at)
+            VALUES (:id, :t, 'active', :ts)
+            """
+        ),
+        {"id": iid, "t": topic.strip(), "ts": _utc_now()},
+    )
+    return {"interest_id": iid, "topic": topic.strip(), "status": "active"}
+
+
 class WorldLearningStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
     async def add_interest(self, topic: str) -> dict[str, Any]:
-        iid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO interests (interest_id, topic, status, created_at)
-                    VALUES (:id, :t, 'active', :ts)
-                    """
-                ),
-                {"id": iid, "t": topic.strip(), "ts": _utc_now()},
-            )
-        return {"interest_id": iid, "topic": topic.strip(), "status": "active"}
+            return await add_interest_on(conn, topic)
 
     async def list_interests(self) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:

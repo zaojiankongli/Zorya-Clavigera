@@ -60,9 +60,7 @@ class _StubModel:
             yield c
 
 
-async def test_auto_tool_loop_executes_and_continues(
-    store, events, tmp_path: Path
-) -> None:
+async def test_auto_tool_loop_executes_and_continues(store, events, tmp_path: Path) -> None:
     """Model calls notify (auto) → result fed back → model finishes (real loop)."""
     out, emit = events
     tools = ToolRuntime(store, emit, data_dir=tmp_path)
@@ -90,12 +88,18 @@ async def test_auto_tool_loop_executes_and_continues(
     # the current user turn is carried by user_text only — never duplicated
     # via history (review 2026-09-19 regression test)
     user_turns = [
-        h for h in model.calls[0]["history"]
+        h
+        for h in model.calls[0]["history"]
         if h.get("role") == "user" and h.get("content") == "提醒我喝水"
     ]
     assert user_turns == []
     # continuation call carried the tool exchange
     assert any(h.get("role") == "tool" for h in model.calls[1]["history"])
+    assert model.calls[1]["user_text"] == ""
+    assert [h["content"] for h in model.calls[1]["history"] if h["role"] == "user"] == [
+        "提醒我喝水"
+    ]
+    assert [h["role"] for h in model.calls[1]["history"]] == ["user", "assistant", "tool"]
     assert "该喝水了" in json.dumps(model.calls[1]["history"], ensure_ascii=False)
     # auto tool actually executed
     log = tmp_path / "notifications.log"
@@ -135,17 +139,13 @@ async def test_tool_result_is_remembered_next_turn(store, events, tmp_path: Path
     assert evidence and evidence[0]["kind"] == "tool_result"
     assert "该喝水了" in evidence[0]["content"]
 
-    started2 = await runs.send(
-        conversation_id=started["conversation_id"], text="刚才提醒设置了吗"
-    )
+    started2 = await runs.send(conversation_id=started["conversation_id"], text="刚才提醒设置了吗")
     await runs._active[started2["run_id"]].task
     assert "近期工具记录" in model.calls[-1]["system"]
     assert "该喝水了" in model.calls[-1]["system"]
 
 
-async def test_risky_tool_stops_turn_without_fake_success(
-    store, events, tmp_path: Path
-) -> None:
+async def test_risky_tool_stops_turn_without_fake_success(store, events, tmp_path: Path) -> None:
     """open_link needs approval: turn ends honestly, nothing executed."""
     out, emit = events
     tools = ToolRuntime(store, emit, data_dir=tmp_path)
@@ -209,19 +209,47 @@ async def test_openai_adapter_tool_call_parsing() -> None:
             [
                 json.dumps({"choices": [{"delta": {"content": "让我记一下"}}]}),
                 json.dumps(
-                    {"choices": [{"delta": {"tool_calls": [
-                        {"index": 0, "id": "callA", "function": {"name": "save_note"}}
-                    ]}}]}
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {
+                                            "index": 0,
+                                            "id": "callA",
+                                            "function": {"name": "save_note"},
+                                        }
+                                    ]
+                                }
+                            }
+                        ]
+                    }
                 ),
                 json.dumps(
-                    {"choices": [{"delta": {"tool_calls": [
-                        {"index": 0, "function": {"arguments": "{\"text\":"}}
-                    ]}}]}
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {"index": 0, "function": {"arguments": '{"text":'}}
+                                    ]
+                                }
+                            }
+                        ]
+                    }
                 ),
                 json.dumps(
-                    {"choices": [{"delta": {"tool_calls": [
-                        {"index": 0, "function": {"arguments": " \"hi\"}"}}
-                    ]}}]}
+                    {
+                        "choices": [
+                            {
+                                "delta": {
+                                    "tool_calls": [
+                                        {"index": 0, "function": {"arguments": ' "hi"}'}}
+                                    ]
+                                }
+                            }
+                        ]
+                    }
                 ),
             ]
         )
@@ -246,7 +274,7 @@ async def test_openai_adapter_tool_call_parsing() -> None:
                     }
                 ],
             },
-            {"role": "tool", "tool_call_id": "c0", "content": "{\"ok\": true}"},
+            {"role": "tool", "tool_call_id": "c0", "content": '{"ok": true}'},
         ],
         user_text="记笔记",
         tools=openai_tool_defs(),

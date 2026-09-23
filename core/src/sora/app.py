@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import logging
 import os
+from copy import deepcopy
 from pathlib import Path
 
 import uvicorn
@@ -15,8 +16,11 @@ from sora.application.onboarding import OnboardingService
 from sora.capability.skills import SkillGrowthStore
 from sora.capability.tools import ToolRuntime
 from sora.cognition.care_identity import CareStore, IdentityEvolutionStore
+from sora.cognition.commit import CognitiveCommitter
 from sora.cognition.emotion import AppraisalEmotionStore
+from sora.cognition.episode import EpisodeStore
 from sora.cognition.indexing import EmbeddingIndexStore
+from sora.cognition.prospective import ProspectiveStore
 from sora.cognition.reflection import ReflectionStore, RetentionStore
 from sora.cognition.relationship import SelfRelationshipStore
 from sora.cognition.simulation import SimulationStore
@@ -27,9 +31,11 @@ from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
 from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.continuity.vault import Vault
+from sora.gateway import GatewayConfig, LocalChannelGateway
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
+from sora.ports.embedding import build_embedding, embedding_settings_from_env
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
 from sora.ports.voice import build_synthesizer, list_voice_profiles
@@ -40,6 +46,7 @@ from sora.store import (
     create_engine,
     dispose_engine,
     health_probe,
+    maintain_database,
     write_app_meta,
 )
 from sora.store.backup import (
@@ -121,16 +128,25 @@ async def run_forever(
         logger.warning("restart recovery: %s", recovered)
     model_profile = active_profile_id()
     model = build_model(model_profile)
+    if embedding_settings_from_env() is not None:
+        PROVIDER_STATUS["embedding"] = "configured"
+    embedding = (
+        build_embedding()
+        if PROVIDER_STATUS.get("embedding", "disabled") not in {"", "disabled"}
+        else None
+    )
     cognition = CognitionStore(engine)
     entities = EntityRegistry(engine)
     attention = AttentionStore(engine)
     metacog = Metacognition(engine)
     perception = Perception()
     activity = ActivityStore(engine)
-    indexing = EmbeddingIndexStore(engine, cognition=cognition)
+    indexing = EmbeddingIndexStore(engine, cognition=cognition, embedding=embedding)
     await indexing.ensure_space()
     emotion = AppraisalEmotionStore(engine)
     relationship = SelfRelationshipStore(engine)
+    episodes = EpisodeStore(engine)
+    intentions = ProspectiveStore(engine)
     goals = GoalLifeStore(engine)
     initiatives = InitiativeStore(engine)
     temporal = TemporalRitualStore(engine)
@@ -148,6 +164,13 @@ async def run_forever(
     lineage = LineageRegistry(engine)
     await lineage.ensure()
     await retention.apply_retention()
+    # Fold the WAL back into the main database once per start and refresh the
+    # planner statistics the hot-path indexes depend on (retention spec §8).
+    # Maintenance, not correctness: a failure must not stop Core from starting.
+    try:
+        await maintain_database(engine)
+    except Exception:
+        logger.warning("database maintenance skipped", exc_info=True)
     missed = await temporal.reconcile_missed()
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
@@ -171,6 +194,7 @@ async def run_forever(
         indexing=indexing,
         emotion=emotion,
         relationship=relationship,
+        episodes=episodes,
         goals=goals,
         initiatives=initiatives,
         temporal=temporal,
@@ -203,6 +227,7 @@ async def run_forever(
         paths=paths,
     )
     tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
+    committer = CognitiveCommitter(engine)
     runs = RunController(
         conversations,
         model,
@@ -222,11 +247,23 @@ async def run_forever(
         identity=identity,
         reflection=reflection,
         tools=tool_runtime,
+        committer=committer,
+        episodes=episodes,
+        embedding=embedding,
+        intentions=intentions,
     )
     ctx.runs = runs
     ctx.tools = tool_runtime
+    ctx.committer = committer
+    gateway = LocalChannelGateway(ctx, engine, GatewayConfig.from_env(shell_token=auth_token))
+    ctx.gateway = gateway
     app = create_ipc_app(ctx)
-    config = uvicorn.Config(app, host=host, port=port, log_level="info", ws="websockets")
+    # The shell reserves stdout for READY and may close its reader after startup.
+    log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
+    log_config["handlers"]["access"]["stream"] = "ext://sys.stderr"
+    config = uvicorn.Config(
+        app, host=host, port=port, log_level="info", log_config=log_config, ws="websockets"
+    )
     server = uvicorn.Server(config)
     original_startup = server.startup
 
@@ -258,6 +295,8 @@ async def run_forever(
         redact_token(auth_token),
     )
     try:
+        await gateway.start()
         await server.serve()
     finally:
+        await gateway.close()
         await dispose_engine(engine)

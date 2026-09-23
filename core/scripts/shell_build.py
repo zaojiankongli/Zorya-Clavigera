@@ -1,0 +1,66 @@
+"""Build the shell (Vue + Tauri frontend) and report whether it still compiles.
+
+Run: uv run --project core --directory core python scripts/shell_build.py
+
+The shell build was deferred for 36 rounds of work on the Core, and when it was
+finally run it failed with four TypeScript errors: a Cubism API misuse, a Vue template
+expression that vue-tsc narrows to never, and a WebSocket readyState comparison. None
+of them would have been caught by any Core test, and none would have surfaced until
+someone tried to ship.
+
+This runs the same command the project documents ("pnpm build") and reports the
+compiler output on failure. It skips with a clear message when node_modules is absent,
+rather than reporting a false failure on a machine that has not installed them.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+SHELL = ROOT / "shell"
+TIMEOUT_S = 900
+
+
+def main() -> int:
+    if not (SHELL / "package.json").exists():
+        print("shell/package.json not found; nothing to build")
+        print("SHELL_BUILD_SKIPPED")
+        return 0
+    if not (SHELL / "node_modules").exists():
+        print("shell/node_modules is absent; run `pnpm install` in shell/ first")
+        print("SHELL_BUILD_SKIPPED")
+        return 0
+
+    proc = subprocess.run(
+        ["pnpm", "build"],
+        cwd=str(SHELL),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        shell=True,
+        timeout=TIMEOUT_S,
+    )
+    output = (proc.stdout or "") + (proc.stderr or "")
+    if proc.returncode == 0:
+        # Report what was produced, so a build that silently emits nothing is visible.
+        dist = SHELL / "dist"
+        bundles = sorted(p.name for p in dist.glob("assets/*.js")) if dist.exists() else []
+        print(f"shell built; {len(bundles)} js bundles in shell/dist/assets")
+        print("SHELL_BUILD_OK")
+        return 0
+
+    print(f"pnpm build failed with exit {proc.returncode}")
+    # Compiler output can contain characters this console cannot encode.
+    tail = output.strip().splitlines()[-25:]
+    for line in tail:
+        print("   " + line.encode("ascii", "backslashreplace").decode("ascii")[:160])
+    print("SHELL_BUILD_FAILED")
+    return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

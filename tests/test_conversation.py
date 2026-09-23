@@ -22,6 +22,24 @@ async def store(tmp_path: Path):
     await dispose_engine(engine)
 
 
+async def _await_run(store: ConversationStore, run_id: str, tries: int = 600) -> None:
+    """Poll until the run reaches a terminal status.
+
+    A bounded poll rather than a fixed sleep: the test then fails on a real timeout
+    with a clear message instead of racing the scheduler.
+    """
+    for _ in range(tries):
+        run = await store.get_run(run_id)
+        if run is not None and run.status in {
+            RunStatus.COMPLETE.value,
+            RunStatus.CANCELLED.value,
+            RunStatus.ERROR.value,
+        }:
+            return
+        await asyncio.sleep(0.005)
+    raise TimeoutError(f"run {run_id} did not reach a terminal status")
+
+
 @pytest.fixture
 def events():
     out: list[tuple[str, dict]] = []
@@ -36,12 +54,10 @@ async def test_send_streams_and_completes(store, events) -> None:
     out, emit = events
     runs = RunController(store, OfflineModel(), emit=emit)
     started = await runs.send(conversation_id=None, text="你好")
-    # wait for stream task
-    active = runs._active.get(started["run_id"])
-    if active:
-        await active.task
-    else:
-        await asyncio.sleep(0.2)
+    # The stream runs as a task; wait for the run to reach a terminal status rather
+    # than sleeping a fixed amount. The previous fallback slept 0.2 s and would
+    # silently proceed (and then fail confusingly) if the task were not yet tracked.
+    await _await_run(store, started["run_id"])
     hist = await store.history(started["conversation_id"])
     roles = [m.role for m in hist]
     assert roles == ["user", "assistant"]
@@ -56,8 +72,13 @@ async def test_send_streams_and_completes(store, events) -> None:
 async def test_cancel_stops_and_marks_cancelled(store, events) -> None:
     out, emit = events
 
-    # Slow offline-like model
-    class SlowModel:
+    # The model signals when it has produced enough deltas, so the test cancels at a
+    # known point instead of after a fixed sleep. The previous version used
+    # "await asyncio.sleep(0.12)" to race the stream: how far the stream got in
+    # 120 ms depends on machine load, which makes the test flaky by construction.
+    produced = asyncio.Event()
+
+    class SignallingModel:
         profile_id = "slow"
         supports_tools = False
 
@@ -66,14 +87,18 @@ async def test_cancel_stops_and_marks_cancelled(store, events) -> None:
 
             for i in range(100):
                 yield ModelChunk(text=f"t{i}", done=False)
-                await asyncio.sleep(0.05)
+                if i == 2:
+                    produced.set()
+                # Still yields slowly, so the run is genuinely mid-stream when the
+                # test cancels; the difference is that the test no longer guesses
+                # how long that takes.
+                await asyncio.sleep(0.01)
             yield ModelChunk(text="", done=True)
 
-    runs = RunController(store, SlowModel(), emit=emit)
+    runs = RunController(store, SignallingModel(), emit=emit)
     started = await runs.send(conversation_id=None, text="long")
-    await asyncio.sleep(0.12)
+    await asyncio.wait_for(produced.wait(), timeout=5.0)
     await runs.cancel(started["run_id"])
-    await asyncio.sleep(0.15)
     run = await store.get_run(started["run_id"])
     assert run and run.status == RunStatus.CANCELLED.value
     hist = await store.history(started["conversation_id"])

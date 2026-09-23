@@ -18,33 +18,32 @@ if not PY.exists():
 def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="sora-accept-"))
     data = tmp / "data"
+    stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
     proc = subprocess.Popen(
         [str(PY), "-m", "sora", "--data-dir", str(data), "--host", "127.0.0.1", "--port", "0"],
         cwd=str(ROOT / "core"),
         stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
+        stderr=stderr,
         text=True,
         encoding="utf-8",
     )
     try:
         assert proc.stdout is not None
         ready = proc.stdout.readline()
-        print("READY", ready.strip())
         m = re.search(r"token=(\S+).*host=(\S+).*port=(\d+)", ready)
         if not m:
             print("FAIL ready parse", file=sys.stderr)
             return 1
         token, host, port = m.group(1), m.group(2), int(m.group(3))
+        print(f"READY host={host} port={port} token=[redacted]")
+        # Match the shell dropping the handshake reader after READY.
+        proc.stdout.close()
         url = f"http://{host}:{port}/health"
-        with urllib.request.urlopen(url, timeout=5) as resp:
-            body = resp.read().decode()
+        for _ in range(3):
+            with urllib.request.urlopen(url, timeout=5) as resp:
+                body = resp.read().decode()
+            assert json.loads(body).get("db_ok"), "database health failed"
         print("HEALTH", body)
-        if '"db_ok":true' not in body.replace(" ", ""):
-            # allow spacing
-            health = json.loads(body)
-            if not health.get("db_ok"):
-                print("FAIL health", file=sys.stderr)
-                return 1
 
         async def ws_check() -> None:
             import websockets
@@ -75,14 +74,22 @@ def main() -> int:
                 assert err.get("payload", {}).get("code") == "unauthorized"
 
         asyncio.run(ws_check())
-        print("ACCEPT_SMOKE_OK")
-        return 0
     finally:
         proc.kill()
         try:
             proc.wait(timeout=3)
         except Exception:
             pass
+        stderr.seek(0)
+        runtime_logs = stderr.read()
+        stderr.close()
+
+    assert "--- Logging error ---" not in runtime_logs, "logging failed after READY"
+    assert runtime_logs.count('"GET /health HTTP/1.1" 200') >= 3, "missing stderr access logs"
+    assert token not in runtime_logs, "authentication token leaked into runtime logs"
+    print("STDIO_ISOLATION_OK")
+    print("ACCEPT_SMOKE_OK")
+    return 0
 
 
 if __name__ == "__main__":

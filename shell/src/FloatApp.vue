@@ -1,162 +1,50 @@
 <script setup lang="ts">
-import { invoke } from "@tauri-apps/api/core";
+import { ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
-import { onMounted, onUnmounted, ref } from "vue";
+import { Grip, MessageCircle, Maximize2, Pin, PinOff, MousePointer2, Minus } from "@lucide/vue";
 import AvatarStage from "./components/AvatarStage.vue";
-import type { PresentationState } from "./avatar/types";
+import ChatPane from "./components/ChatPane.vue";
+import { useCompanion } from "./composables/useCompanion";
+import { useBodySurface } from "./composables/useBodySurface";
 
-type CoreStatus = {
-  phase: string;
-  ready: { host: string; port: number; token: string } | null;
-};
-
-const status = ref<CoreStatus | null>(null);
-const presentation = ref<PresentationState | null>(null);
-const lastUser = ref("");
-const lastAssistant = ref("");
-const connected = ref(false);
-
-let socket: WebSocket | null = null;
-let timer: number | undefined;
-
-function send(type: string, payload: Record<string, unknown> = {}) {
-  socket?.send(JSON.stringify({ v: 1, revision: 0, type, payload }));
+const { presentation, messages, authed, sending, activeRunId, sendChat, cancel, history, error, needsWizard } = useCompanion();
+const { state, active, switchTo, clickThrough, pin, error: bodyError } = useBodySurface("float");
+const expanded = ref(false);
+async function drag(event: PointerEvent) {
+  if (event.button !== 0) return;
+  try { await getCurrentWindow().startDragging(); } catch { /* Browser preview has no native drag. */ }
 }
-
-async function ensureWs() {
-  const st = await invoke<CoreStatus>("core_status");
-  status.value = st;
-  if (st.phase !== "ready" || !st.ready) return;
-  if (
-    socket &&
-    (socket.readyState === WebSocket.OPEN || socket.readyState === WebSocket.CONNECTING)
-  ) {
-    return;
-  }
-  const ready = st.ready;
-  socket = new WebSocket(`ws://${ready.host}:${ready.port}/ws`);
-  socket.onopen = () => {
-    send("auth", { token: ready.token });
-  };
-  socket.onmessage = (ev) => {
-    try {
-      const msg = JSON.parse(ev.data as string);
-      if (msg.type === "hello.ack") {
-        connected.value = true;
-        send("presentation.get");
-        send("core.snapshot");
-      } else if (msg.type === "presentation.state") {
-        presentation.value = msg.payload as PresentationState;
-      } else if (msg.type === "core.snapshot_state") {
-        const messages = (msg.payload.messages as Array<{ role: string; content: string }>) || [];
-        const users = messages.filter((m) => m.role === "user");
-        const bots = messages.filter((m) => m.role === "assistant");
-        lastUser.value = users[users.length - 1]?.content ?? "";
-        lastAssistant.value = bots[bots.length - 1]?.content ?? "";
-      } else if (msg.type === "conversation.delta") {
-        if (!msg.payload.done) {
-          lastAssistant.value += msg.payload.text || "";
-        }
-      } else if (msg.type === "conversation.message") {
-        if (msg.payload.role === "user") lastUser.value = msg.payload.content;
-        if (msg.payload.role === "assistant") lastAssistant.value = msg.payload.content;
-      }
-    } catch {
-      /* ignore */
-    }
-  };
-  socket.onclose = () => {
-    connected.value = false;
-    socket = null;
-  };
-}
-
-async function openMain() {
-  await invoke("show_main_window");
-  await getCurrentWindow().hide();
-}
-
-onMounted(() => {
-  void ensureWs();
-  timer = window.setInterval(() => void ensureWs(), 3000);
-});
-
-onUnmounted(() => {
-  if (timer) window.clearInterval(timer);
-  socket?.close();
-});
 </script>
 
 <template>
-  <div class="float-root">
-    <div class="bar">
-      <span class="dot" :class="{ on: connected }" />
-      <button type="button" class="ghost" @click="openMain">主窗</button>
-      <button type="button" class="ghost" @click="getCurrentWindow().hide()">隐藏</button>
+  <main v-if="active" class="float-root">
+    <div class="float-toolbar" aria-label="桌面控制">
+      <button class="icon-button ghost drag-handle" title="移动早空" aria-label="移动早空" @pointerdown="drag"><Grip :size="17" /></button>
+      <span class="float-name"><span class="status-dot" :class="{ online: authed }" />早空</span>
+      <button class="icon-button ghost" :aria-pressed="expanded" title="聊一会儿" aria-label="聊一会儿" @click="expanded = !expanded"><MessageCircle :size="17" /></button>
+      <button class="icon-button ghost" :title="state.always_on_top ? '取消置顶' : '置顶'" :aria-label="state.always_on_top ? '取消置顶' : '置顶'" :aria-pressed="state.always_on_top" @click="pin(!state.always_on_top)"><component :is="state.always_on_top ? Pin : PinOff" :size="16" /></button>
+      <button class="icon-button ghost" title="鼠标穿透（托盘可恢复）" aria-label="鼠标穿透" @click="clickThrough(true)"><MousePointer2 :size="16" /></button>
+      <button class="icon-button ghost" title="打开主窗" aria-label="打开主窗" @click="switchTo('main')"><Maximize2 :size="16" /></button>
+      <button class="icon-button ghost" title="隐藏早空" aria-label="隐藏早空" @click="switchTo('hidden')"><Minus :size="17" /></button>
     </div>
-    <AvatarStage :state="presentation" />
-    <p class="line user" v-if="lastUser">{{ lastUser.slice(0, 48) }}</p>
-    <p class="line bot" v-if="lastAssistant">{{ lastAssistant.slice(0, 64) }}</p>
-  </div>
+    <div class="float-model"><AvatarStage :state="presentation" /></div>
+    <section v-if="expanded" class="float-conversation" aria-label="桌面对话"><ChatPane :messages="messages" :authed="authed && !needsWizard" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" compact /></section>
+    <button v-else-if="needsWizard" class="float-notice" @click="switchTo('main')">初次见面，去主窗吧</button>
+    <p v-else-if="messages.length" class="speech-line" @click="expanded = true">{{ messages[messages.length - 1].content }}</p>
+    <p v-if="error || bodyError" class="float-error" role="alert">{{ error || bodyError }}</p>
+  </main>
 </template>
 
 <style>
-html,
-body,
-#app {
-  margin: 0;
-  height: 100%;
-  background: transparent;
-  font-family: "Segoe UI", "PingFang SC", sans-serif;
-}
-.float-root {
-  margin: 8px;
-  padding: 10px;
-  border-radius: 16px;
-  background: rgba(255, 255, 255, 0.92);
-  border: 1px solid #e0d8cc;
-  box-sizing: border-box;
-  height: calc(100% - 16px);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 6px;
-}
-.bar {
-  width: 100%;
-  display: flex;
-  justify-content: flex-end;
-  align-items: center;
-  gap: 6px;
-}
-.dot {
-  width: 8px;
-  height: 8px;
-  border-radius: 50%;
-  background: #c9c;
-  margin-right: auto;
-}
-.dot.on {
-  background: #6a9;
-}
-button.ghost {
-  border: none;
-  background: #efe6da;
-  border-radius: 6px;
-  padding: 2px 8px;
-  font-size: 12px;
-  cursor: pointer;
-}
-.line {
-  margin: 0;
-  width: 100%;
-  font-size: 11px;
-  color: #4a4038;
-  line-height: 1.35;
-  max-height: 2.7em;
-  overflow: hidden;
-}
-.line.user {
-  color: #8a5a2b;
-}
+html, body, #app { margin: 0; width: 100%; height: 100%; background: transparent !important; overflow: hidden; }
+.float-root { position: relative; width: 100%; height: 100%; padding: 6px; }
+.float-toolbar { position: relative; z-index: 5; display: flex; align-items: center; width: 100%; min-height: 38px; background: #ffffffeb; border: 1px solid #e4ebe5; border-radius: 7px; box-shadow: 0 3px 16px #233b2610; padding: 0 2px; }
+.float-toolbar .icon-button { width: 30px; height: 32px; min-height: 32px; flex-shrink: 1; }
+.float-name { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 36px; font-size: 11px; white-space: nowrap; }
+.drag-handle { cursor: move; touch-action: none; }
+.float-model { position: absolute; inset: 45px 0 20px; }
+.float-conversation { position: absolute; z-index: 4; bottom: 10px; left: 10px; right: 10px; height: min(260px, 49%); background: #ffffffed; border: 1px solid #dfe7e1; border-radius: 8px; padding: 12px; box-shadow: 0 6px 25px #25342b18; backdrop-filter: blur(8px); }
+.speech-line { position: absolute; bottom: 12px; left: 18px; right: 18px; max-height: 65px; overflow: auto; margin: 0; padding: 10px 12px; font-size: 12px; line-height: 1.7; background: #fffffff0; border: 1px solid #e4ebe5; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; }
+.float-error { position: absolute; z-index: 6; top: 50px; left: 12px; right: 12px; padding: 10px; background: #fff2f4f5; border-radius: 6px; color: #aa5260; font-size: 12px; overflow-wrap: anywhere; }
+.float-notice { position: absolute; bottom: 18px; left: 20px; right: 20px; background: #fff; }
 </style>

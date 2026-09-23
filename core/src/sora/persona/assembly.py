@@ -19,7 +19,7 @@ class PersonaSlots:
             "不宣布 Shared Episode；共同经历需要后续记忆/共同注意契约。",
         ]
     )
-    current_state: str = "M1：对话核心可用；长期记忆与情绪模块尚未上线。"
+    current_state: str = "可使用本轮提供的记忆与状态；没有可靠依据时承认不确定。"
     memory_slots: dict[str, str] = field(
         default_factory=lambda: {
             "working": "",

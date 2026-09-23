@@ -20,6 +20,19 @@
       "title": "Id",
       "type": "string"
     },
+    "reply_to": {
+      "anyOf": [
+        {
+          "format": "uuid",
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Reply To"
+    },
     "conversation_id": {
       "anyOf": [
         {

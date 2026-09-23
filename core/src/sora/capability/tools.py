@@ -51,8 +51,37 @@ class ToolRuntime:
         self._approval_ttl_s = approval_ttl_s
         self._timeout_s = timeout_s
         self._pending: dict[str, PendingApproval] = {}
+        self._operation_lock = asyncio.Lock()
+
+    @contextlib.asynccontextmanager
+    async def memory_boundary(self):
+        """Finish in-flight tools, revoke proposals, then hold off new operations."""
+        async with self._operation_lock:
+            for oid in list(self._pending):
+                self._pending.pop(oid)
+                await self._store.finish_tool_operation(
+                    oid, state=ToolOpState.CANCELLED.value, error="memory context reset"
+                )
+                await self._emit(
+                    "tool.result",
+                    {"operation_id": oid, "state": "cancelled", "reason": "memory_context_reset"},
+                )
+            yield
 
     async def propose(
+        self,
+        *,
+        name: str,
+        args: dict[str, Any],
+        idempotency_key: str | None = None,
+        run_id: str | None = None,
+    ) -> dict[str, Any]:
+        async with self._operation_lock:
+            return await self._propose(
+                name=name, args=args, idempotency_key=idempotency_key, run_id=run_id
+            )
+
+    async def _propose(
         self,
         *,
         name: str,
@@ -135,6 +164,10 @@ class ToolRuntime:
         }
 
     async def approve(self, operation_id: str) -> dict[str, Any]:
+        async with self._operation_lock:
+            return await self._approve(operation_id)
+
+    async def _approve(self, operation_id: str) -> dict[str, Any]:
         pend = self._pending.get(operation_id)
         if pend is None:
             return {"operation_id": operation_id, "state": "unknown", "error": "not pending"}
@@ -150,14 +183,19 @@ class ToolRuntime:
         return await self._execute(operation_id, pend.name, pend.args, run_id=pend.run_id)
 
     async def reject(self, operation_id: str) -> dict[str, Any]:
+        async with self._operation_lock:
+            return await self._reject(operation_id)
+
+    async def _reject(self, operation_id: str) -> dict[str, Any]:
         pend = self._pending.pop(operation_id, None)
         if pend is None:
             return {"operation_id": operation_id, "state": "unknown"}
         await self._store.finish_tool_operation(
             operation_id, state=ToolOpState.CANCELLED.value, error="user rejected"
         )
-        await self._record(pend.run_id, "tool_result",
-                           {"name": pend.name, "state": "cancelled", "rejected": True})
+        await self._record(
+            pend.run_id, "tool_result", {"name": pend.name, "state": "cancelled", "rejected": True}
+        )
         await self._emit(
             "tool.result",
             {"operation_id": operation_id, "state": "cancelled", "rejected": True},
@@ -202,8 +240,9 @@ class ToolRuntime:
             )
             out = {"state": "failed", "error": "timeout"}
             await self._emit("tool.result", {"operation_id": operation_id, **out})
-            await self._record(run_id, "tool_result", {"name": name, "state": "failed",
-                                                       "error": "timeout"})
+            await self._record(
+                run_id, "tool_result", {"name": name, "state": "failed", "error": "timeout"}
+            )
             return out
         except Exception as exc:  # noqa: BLE001
             await self._store.finish_tool_operation(
@@ -211,8 +250,9 @@ class ToolRuntime:
             )
             out = {"state": "failed", "error": str(exc)}
             await self._emit("tool.result", {"operation_id": operation_id, **out})
-            await self._record(run_id, "tool_result",
-                               {"name": name, "state": "failed", "error": str(exc)})
+            await self._record(
+                run_id, "tool_result", {"name": name, "state": "failed", "error": str(exc)}
+            )
             return out
         await self._store.finish_tool_operation(operation_id, state=ToolOpState.SUCCEEDED.value)
         out = {"state": "succeeded", "result": result}
@@ -279,9 +319,7 @@ def list_tool_manifest() -> list[dict[str, Any]]:
             "description": "请求壳打开 http(s) 链接（需批准）",
             "parameters": {
                 "type": "object",
-                "properties": {
-                    "url": {"type": "string", "description": "要打开的 http(s) 链接"}
-                },
+                "properties": {"url": {"type": "string", "description": "要打开的 http(s) 链接"}},
                 "required": ["url"],
             },
         },

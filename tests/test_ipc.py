@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from uuid import uuid4
 
 import pytest_asyncio
 from starlette.testclient import TestClient
@@ -25,18 +26,22 @@ async def ctx(tmp_path: Path):
 def test_ws_requires_token(ctx: CoreContext) -> None:
     client = TestClient(create_ipc_app(ctx))
     with client.websocket_connect("/ws") as ws:
-        ws.send_json({"v": 1, "revision": 0, "type": "hello", "payload": {}})
+        request_id = str(uuid4())
+        ws.send_json({"v": 1, "id": request_id, "revision": 0, "type": "hello", "payload": {}})
         data = ws.receive_json()
         assert data["type"] == "error"
         assert data["payload"]["code"] == "unauthorized"
+        assert data["reply_to"] == request_id
 
 
 def test_ws_auth_then_hello(ctx: CoreContext) -> None:
     client = TestClient(create_ipc_app(ctx))
     with client.websocket_connect("/ws") as ws:
+        request_id = str(uuid4())
         ws.send_json(
             {
                 "v": 1,
+                "id": request_id,
                 "revision": 0,
                 "type": "auth",
                 "payload": {"token": "test-token-secret"},
@@ -44,6 +49,7 @@ def test_ws_auth_then_hello(ctx: CoreContext) -> None:
         )
         ack = ws.receive_json()
         assert ack["type"] == "hello.ack"
+        assert ack["reply_to"] == request_id
         ws.send_json(
             {
                 "v": 1,

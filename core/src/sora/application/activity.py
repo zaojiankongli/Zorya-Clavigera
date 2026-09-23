@@ -277,7 +277,7 @@ class ActivityStore:
                 )
         return {"agreement_id": agreement_id, "status": "superseded", "new_id": new_id}
 
-    async def active_agreements(self) -> list[dict[str, Any]]:
+    async def active_agreements(self, *, for_model: bool = False) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
@@ -286,9 +286,12 @@ class ActivityStore:
                         SELECT agreement_id, text, source, created_at
                         FROM relationship_agreements
                         WHERE status = 'active'
+                          AND (:for_model = 0 OR memory_revision =
+                              (SELECT revision FROM memory_context_state WHERE id = 1))
                         ORDER BY created_at ASC
                         """
-                    )
+                    ),
+                    {"for_model": int(for_model)},
                 )
             ).all()
         return [

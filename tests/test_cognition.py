@@ -2,10 +2,16 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
 import pytest_asyncio
 
 from sora.application.conversation import ConversationStore
-from sora.cognition.store import CognitionStore, extract_user_assertions, preprocess_chinese
+from sora.cognition.store import (
+    PREPROCESS_VERSION,
+    CognitionStore,
+    extract_user_assertions,
+    preprocess_chinese,
+)
 from sora.ports.model import OfflineModel
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -34,6 +40,9 @@ async def store(engine):
 def test_preprocess_chinese() -> None:
     out = preprocess_chinese("我喜欢猫")
     assert "喜" in out and " " in out
+    assert preprocess_chinese("我喜欢猫", version=PREPROCESS_VERSION) == out
+    with pytest.raises(ValueError, match="unknown chinese preprocess version"):
+        preprocess_chinese("我喜欢猫", version="unknown")
 
 
 def test_extract_user_assertions() -> None:

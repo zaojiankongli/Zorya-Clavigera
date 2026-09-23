@@ -41,6 +41,12 @@ uv run pytest -q
 uv run python scripts/acceptance_smoke.py
 uv run python scripts/eval_c0_chinese.py
 uv run python scripts/generate_protocol.py
+# 性能与规模：跑全部测量脚本（--quick 跳过长场景）
+uv run python scripts/perf_all.py
+# 壳必须能构建（改了 shell/ 就跑）
+uv run python scripts/shell_build.py
+# 浏览器 e2e：真实 Core + 真实 WS + 真实浏览器（改了 shell/ 或协议就跑）
+uv run python scripts/e2e_memory.py
 # 冻结：powershell -File scripts/build_core_exe.ps1
 
 cd ..\shell
@@ -67,6 +73,39 @@ pnpm tauri dev
 1. `SORA_CORE_CMD`
 2. `core/dist/sora-core/sora-core.exe`
 3. `uv run --project core python -m sora`
+
+## 性能与规模约定
+
+改到热路径、保留策略、索引或启动路径时：
+
+- **报告里引用 SQL 语句条数和查询计划，不要引用毫秒。** 条数与计划是代码的属性，
+  换机器不变；开发机墙钟在本次会话里漂过 3 倍以上。
+- 用 `scripts/perf_all.py` 跑全部测量；`scripts/explain_hotpaths.py` 用
+  `EXPLAIN QUERY PLAN` 证明索引被选中。
+- **不要给性能测试写绝对毫秒断言**（已有一次因此 flaky）。能断言计划就断言计划；
+  非要断言时间就用同进程内的比值，并先用负对照量出阈值。
+- **不要用「总量 − 名义值」推算阶段开销**，也不要用标志位判断「某事是否发生在 X 之后」：
+  本片在这两处各踩过坑。要在被测代码内部直接打点、比较真实时间戳。
+- 审保留/清理相关改动时，**数据量要开到真实规模以上**（至少 50000 行）：
+  小数据量掩盖过一个会在积压时抛错的实现。
+- 改测量脚本后跑 `scripts/tool_reliability.py`；用 `TemporaryDirectory` 时必须带
+  `ignore_cleanup_errors=True`，否则 Windows 上会假失败（已发生过一次，30% 概率）。
+- 改到热路径、保留策略或索引后，跑 `scripts/doc_claims.py` 确认交接文档没有过时
+  （它会核对索引名、脚本名、测试文件名是否仍然存在）。
+- 完整交接记录见 `docs/compose/spec/handoff-20260922-perf-polish.md`。
+
+改到 `shell/` 或协议时：
+
+- **壳的状态机不要等终态 `conversation.run_state`**：成功的回合根本不发它，成功以
+  `conversation.delta(done=true)` 收尾。判断「回合是否还在跑」看消息 `status === "streaming"`。
+  这条已由 `tests/test_active_run_protocol.py` 钉住（一次页面加载只能发一条消息就是这么来的）。
+- **e2e 的选择器用稳定钩子**（`.connection-state[data-state]`、`textarea.composer-input`、
+  `button.send-button`），不要用会变的用户文案：`getByLabel` 曾经静默匹配到零个元素，
+  失败表现成「点击超时」。
+- **桥接 mock 要覆盖壳会发的每条 `invoke` 命令**：`shell/e2e/memory.e2e.mjs` 对未知命令直接
+  `throw`，漏掉 `body_status` 时整轮测试跑在错误横幅下却不失败。
+- **写了就要跑。** 本片补跑 `pnpm build` 与 e2e，两者都当场是坏的（4 个类型错误 + 4 处 e2e
+  损坏 + 1 个产品缺陷）。`perf_all.py` 已把壳构建、e2e、冻结烟测都收进去。
 
 ## 完成定义
 

@@ -1,0 +1,99 @@
+"""Does the frozen Core actually start and serve, not merely build?
+
+The PyInstaller build was deferred for the whole pass. Round 37 showed what deferring a
+build check costs: the shell had been uncompilable for 36 rounds. Building is not the
+same as running, so this launches the frozen executable the way the shell does, waits
+for SORA_CORE_READY, and exercises /health and the authenticated WS handshake.
+
+It skips (with a clear message) when the exe is absent, so it does not report a false
+failure on a machine that has not frozen yet.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import re
+import subprocess
+import tempfile
+import urllib.request
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
+
+
+def main() -> int:
+    if not EXE.exists():
+        print(f"frozen exe not found: {EXE}")
+        print("run `powershell -File scripts/build_core_exe.ps1` in core/ first")
+        print("FROZEN_SMOKE_SKIPPED")
+        return 0
+
+    tmp = Path(tempfile.mkdtemp(prefix="sora-frozen-"))
+    data = tmp / "data"
+    stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
+    proc = subprocess.Popen(
+        [str(EXE), "--data-dir", str(data), "--host", "127.0.0.1", "--port", "0"],
+        cwd=str(EXE.parent),
+        stdout=subprocess.PIPE,
+        stderr=stderr,
+        text=True,
+        encoding="utf-8",
+    )
+    token = ""
+    try:
+        assert proc.stdout is not None
+        ready = proc.stdout.readline()
+        match = re.search(r"token=(\S+).*host=(\S+).*port=(\d+)", ready)
+        if not match:
+            print(f"FAIL could not parse READY line: {ready!r}")
+            print("FROZEN_SMOKE_FAILED")
+            return 1
+        token, host, port = match.group(1), match.group(2), int(match.group(3))
+        print(f"READY host={host} port={port} token=[redacted]")
+
+        body = ""
+        for _ in range(3):
+            with urllib.request.urlopen(f"http://{host}:{port}/health", timeout=10) as resp:
+                body = resp.read().decode()
+        health = json.loads(body)
+        assert health.get("db_ok") is True, health
+        print("HEALTH db_ok=" + str(health.get("db_ok")))
+        assert set(health["providers"].values()) == {"disabled"}, health["providers"]
+
+        async def ws_check() -> None:
+            import websockets
+
+            async with websockets.connect(f"ws://{host}:{port}/ws") as ws:
+                await ws.send(
+                    json.dumps(
+                        {"v": 1, "revision": 0, "type": "auth", "payload": {"token": token}}
+                    )
+                )
+                ack = json.loads(await ws.recv())
+                assert ack.get("type") == "hello.ack", ack
+                print("AUTH " + str(ack.get("type")))
+
+        asyncio.run(ws_check())
+    finally:
+        proc.kill()
+        try:
+            proc.wait(timeout=5)
+        except Exception:
+            pass
+        stderr.seek(0)
+        logs = stderr.read()
+        stderr.close()
+
+    if token and token in logs:
+        print("FAIL token leaked into the frozen process logs")
+        print("FROZEN_SMOKE_FAILED")
+        return 1
+    print("no token in runtime logs")
+    print("FROZEN_SMOKE_OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

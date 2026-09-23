@@ -116,16 +116,20 @@ class ConversationStore:
 
     async def touch_conversation(self, conversation_id: str) -> None:
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    UPDATE conversations
-                    SET updated_at = :ts, state_revision = state_revision + 1
-                    WHERE id = :id
-                    """
-                ),
-                {"id": conversation_id, "ts": _utc_now()},
-            )
+            await self._touch_conversation_on(conn, conversation_id, _utc_now())
+
+    @staticmethod
+    async def _touch_conversation_on(conn, conversation_id: str, now: str) -> None:
+        await conn.execute(
+            text(
+                """
+                UPDATE conversations
+                SET updated_at = :ts, state_revision = state_revision + 1
+                WHERE id = :id
+                """
+            ),
+            {"id": conversation_id, "ts": now},
+        )
 
     async def insert_message(
         self,
@@ -140,6 +144,9 @@ class ConversationStore:
     ) -> str:
         mid = message_id or str(uuid.uuid4())
         now = _utc_now()
+        # One transaction: the message row and the conversation timestamp belong
+        # to the same user-visible event. A second transaction could be observed
+        # as a message in a conversation that had not moved yet.
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -162,7 +169,7 @@ class ConversationStore:
                     "status": status,
                 },
             )
-        await self.touch_conversation(conversation_id)
+            await self._touch_conversation_on(conn, conversation_id, now)
         return mid
 
     async def append_message_content(self, message_id: str, delta: str) -> None:
@@ -187,7 +194,9 @@ class ConversationStore:
                     {"s": status, "c": content, "id": message_id},
                 )
 
-    async def history(self, conversation_id: str, limit: int = 100) -> list[MessageRow]:
+    async def history(
+        self, conversation_id: str, limit: int = 100, *, for_model: bool = False
+    ) -> list[MessageRow]:
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
@@ -196,11 +205,18 @@ class ConversationStore:
                         SELECT id, conversation_id, role, content, status, run_id, seq, created_at
                         FROM messages
                         WHERE conversation_id = :cid
-                        ORDER BY created_at ASC, seq ASC
+                          AND (:for_model = 0 OR
+                               (status = 'complete' AND memory_revision =
+                                   (SELECT revision FROM memory_context_state WHERE id = 1)))
+                        ORDER BY rowid DESC
                         LIMIT :lim
                         """
                     ),
-                    {"cid": conversation_id, "lim": limit},
+                    {
+                        "cid": conversation_id,
+                        "lim": max(1, min(limit, 1000)),
+                        "for_model": int(for_model),
+                    },
                 )
             ).all()
         return [
@@ -214,7 +230,7 @@ class ConversationStore:
                 seq=int(r[6] or 0),
                 created_at=r[7],
             )
-            for r in rows
+            for r in reversed(rows)
         ]
 
     async def create_run(self, *, conversation_id: str, provider_profile: str) -> str:
@@ -391,17 +407,16 @@ class ConversationStore:
                         """
                         SELECT kind, content, created_at FROM interaction_evidence
                         WHERE kind IN ('tool_proposal', 'tool_result')
-                        ORDER BY created_at DESC
+                          AND memory_revision =
+                              (SELECT revision FROM memory_context_state WHERE id = 1)
+                        ORDER BY rowid DESC
                         LIMIT :lim
                         """
                     ),
                     {"lim": limit},
                 )
             ).all()
-        return [
-            {"kind": str(k), "content": str(c), "created_at": str(ts)}
-            for k, c, ts in rows
-        ]
+        return [{"kind": str(k), "content": str(c), "created_at": str(ts)} for k, c, ts in rows]
 
     async def snapshot(self, conversation_id: str | None = None) -> dict:
         """Authoritative app snapshot for any window (M1 consistency)."""

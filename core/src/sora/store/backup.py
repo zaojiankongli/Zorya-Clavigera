@@ -4,6 +4,7 @@ import hashlib
 import json
 import shutil
 import sqlite3
+import threading
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -11,27 +12,9 @@ from typing import Any
 from sora import __version__
 from sora.config import AppPaths
 from sora.continuity.lineage import open_db_read_only
+from sora.store.db import MIGRATION_IDS
 
-ALL_MIGRATIONS = [
-    "0001_initial",
-    "0002_assets",
-    "0004_conversation",
-    "0005_cognition",
-    "0006_entity_attention",
-    "0007_activity_agreements",
-    "0008_embedding_outbox",
-    "0009_appraisal_emotion",
-    "0010_self_relationship",
-    "0011_goals_decision",
-    "0012_temporal_ritual",
-    "0013_simulation",
-    "0014_inner_life",
-    "0015_shared_culture",
-    "0016_world_learning",
-    "0017_skill_growth",
-    "0018_reflection_retention",
-    "0019_care_identity",
-]
+ALL_MIGRATIONS = list(MIGRATION_IDS)
 
 
 def _sha256(path: Path) -> str:
@@ -87,10 +70,91 @@ def _newer_content_than(paths: AppPaths, threshold: str) -> dict[str, Any] | Non
     return newer or None
 
 
+# Serialises name allocation for timestamped directories and backup ids.
+#
+# A plain "check whether the name exists, then create it" loop is a check-then-act
+# race. It was measurable: 32 concurrent create_backup calls (the IPC handler runs
+# them in a worker thread since round 22) produced only 9 files, because several
+# threads picked the same name and overwrote each other. The lock makes allocation
+# atomic within the process, which is the only writer of this directory.
+_NAME_ALLOCATION_LOCK = threading.Lock()
+
+
+def _unique_timestamped_dir(paths: AppPaths, prefix: str, now: datetime) -> Path:
+    """A ``<prefix>-<utc second>`` directory that does not already exist.
+
+    The name is the UTC second, so two operations in the same second used to share
+    a directory and the second silently overwrote the first. Measured twice:
+
+    * five rapid create_backup calls produced ONE file, and the earlier backup
+      stopped being addressable by its own id;
+    * two restores in the same second shared ONE rollback pack, so the user could
+      not roll back past the second restore.
+
+    A zero-padded suffix is appended without a separator: a plain "-1" would sort
+    BEFORE the base name in a reverse sort (the base is a prefix of it), which
+    would put the newest entry last in the newest-first listings.
+
+    The caller must create the returned directory while holding
+    ``_NAME_ALLOCATION_LOCK``, or use :func:`_reserve_timestamped_dir`, otherwise
+    two threads can still be handed the same name.
+    """
+    base = now.strftime("%Y%m%dT%H%M%SZ")
+    candidate = f"{prefix}-{base}"
+    suffix = 1
+    while (paths.backups / candidate).exists():
+        candidate = f"{prefix}-{base}{suffix:04d}"
+        suffix += 1
+    return paths.backups / candidate
+
+
+def _reserve_timestamped_dir(paths: AppPaths, prefix: str, now: datetime) -> Path:
+    """Allocate and create a unique directory atomically.
+
+    Holding the lock across the existence check and the mkdir is what removes the
+    race; the two steps cannot be separated.
+    """
+    paths.backups.mkdir(parents=True, exist_ok=True)
+    with _NAME_ALLOCATION_LOCK:
+        target = _unique_timestamped_dir(paths, prefix, now)
+        target.mkdir(parents=True, exist_ok=False)
+    return target
+
+
+def _reserve_backup_name(paths: AppPaths, now: datetime) -> str:
+    """Allocate a unique backup id and create its manifest placeholder atomically.
+
+    The placeholder is what makes the allocation atomic: another thread sees the
+    file and picks the next suffix. Without it, 32 concurrent backups produced only
+    9 files (measured) because several threads were handed the same id.
+
+    The placeholder is overwritten with the real manifest once the copy finishes.
+    """
+    base = now.strftime("%Y%m%dT%H%M%SZ")
+    paths.backups.mkdir(parents=True, exist_ok=True)
+    with _NAME_ALLOCATION_LOCK:
+        candidate = base
+        suffix = 1
+        while True:
+            db_path = paths.backups / f"state-{candidate}.db"
+            man_path = paths.backups / f"state-{candidate}.manifest.json"
+            if not db_path.exists() and not man_path.exists():
+                try:
+                    man_path.write_text("", encoding="utf-8")
+                except OSError:
+                    suffix += 1
+                    candidate = f"{base}{suffix:04d}"
+                    continue
+                return candidate
+            candidate = f"{base}{suffix:04d}"
+            suffix += 1
+
+
 def create_backup(paths: AppPaths) -> dict[str, Any]:
     """Consistent SQLite backup via backup API (not a raw file copy)."""
     paths.backups.mkdir(parents=True, exist_ok=True)
-    ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
+    now = datetime.now(UTC)
+    ts = _reserve_backup_name(paths, now)
     db_name = f"state-{ts}.db"
     dest = paths.backups / db_name
     src = sqlite3.connect(str(paths.db_path))
@@ -106,7 +170,7 @@ def create_backup(paths: AppPaths) -> dict[str, Any]:
     digest = _sha256(dest)
     manifest = {
         "backup_id": ts,
-        "created_at": datetime.now(UTC).isoformat(),
+        "created_at": now.isoformat(),
         "core_version": __version__,
         "database_file": db_name,
         "database_hash": digest,
@@ -125,11 +189,30 @@ def create_backup(paths: AppPaths) -> dict[str, Any]:
     }
 
 
-def list_backups(paths: AppPaths) -> list[dict[str, Any]]:
+# Backups are never pruned automatically, so the directory grows without bound.
+# list_backups read and parsed every manifest: measured 1.67 ms at 10 backups and
+# 79.30 ms at 1000, growing linearly, and the settings panel renders every entry.
+# The list is bounded to the newest entries, which is what a user picks from.
+DEFAULT_BACKUP_LIST_LIMIT = 50
+
+
+def list_backups(paths: AppPaths, limit: int = DEFAULT_BACKUP_LIST_LIMIT) -> list[dict[str, Any]]:
+    """Newest-first manifests, at most ``limit`` of them.
+
+    Manifests are named ``state-<UTC timestamp>.manifest.json``, so a reverse
+    lexicographic sort is newest-first and the newest ``limit`` files can be
+    taken without reading the rest. ``backup_id`` is parsed from the manifest
+    rather than inferred from the filename, so it stays authoritative.
+    """
     if not paths.backups.exists():
         return []
+    try:
+        bounded = max(1, min(500, int(limit)))
+    except (TypeError, ValueError, OverflowError):
+        bounded = DEFAULT_BACKUP_LIST_LIMIT
+    names = sorted(paths.backups.glob("*.manifest.json"), reverse=True)[:bounded]
     out = []
-    for man in sorted(paths.backups.glob("*.manifest.json")):
+    for man in names:
         try:
             data = json.loads(man.read_text(encoding="utf-8"))
         except json.JSONDecodeError:
@@ -229,9 +312,9 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
     # 2) archive the live db (incl. WAL/SHM) as a rollback pack
     rollback_dir: Path | None = None
     if paths.db_path.exists():
-        ts = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
-        rollback_dir = paths.backups / f"rollback-{ts}"
-        rollback_dir.mkdir(parents=True, exist_ok=True)
+        # A rollback pack is the user's only way back after a restore, so two
+        # restores in the same second must not share one.
+        rollback_dir = _reserve_timestamped_dir(paths, "rollback", datetime.now(UTC))
         for suffix in ("", "-wal", "-shm"):
             f = Path(str(paths.db_path) + suffix)
             if f.exists():

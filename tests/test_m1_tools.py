@@ -96,11 +96,15 @@ async def test_evidence_and_snapshot(store, events) -> None:
     out, emit = events
     runs = RunController(store, OfflineModel(), emit=emit)
     started = await runs.send(conversation_id=None, text="hello evidence")
-    active = runs._active.get(started["run_id"])
-    if active:
-        await active.task
+    # Poll the run status instead of sleeping a fixed 0.2 s in the fallback branch:
+    # the sleep raced the stream task and would fail confusingly under load.
+    for _ in range(600):
+        run = await store.get_run(started["run_id"])
+        if run is not None and run.status in {"complete", "cancelled", "error"}:
+            break
+        await asyncio.sleep(0.005)
     else:
-        await asyncio.sleep(0.2)
+        raise TimeoutError("run did not finish")
     snap = await store.snapshot(started["conversation_id"])
     assert snap["conversation_id"] == started["conversation_id"]
     assert any(m["role"] == "user" for m in snap["messages"])

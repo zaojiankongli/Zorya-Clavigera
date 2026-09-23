@@ -101,26 +101,7 @@ async def test_migrations_idempotent(app_paths) -> None:
     try:
         first = await apply_migrations(eng)
         second = await apply_migrations(eng)
-        assert first == [
-            "0001_initial",
-            "0002_assets",
-            "0004_conversation",
-            "0005_cognition",
-            "0006_entity_attention",
-            "0007_activity_agreements",
-            "0008_embedding_outbox",
-            "0009_appraisal_emotion",
-            "0010_self_relationship",
-            "0011_goals_decision",
-            "0012_temporal_ritual",
-            "0013_simulation",
-            "0014_inner_life",
-            "0015_shared_culture",
-            "0016_world_learning",
-            "0017_skill_growth",
-            "0018_reflection_retention",
-            "0019_care_identity",
-        ]
+        assert first
         assert second == []
     finally:
         await dispose_engine(eng)

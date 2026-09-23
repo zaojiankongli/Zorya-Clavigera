@@ -76,6 +76,29 @@ class EntityRegistry:
             "created": True,
         }
 
+    async def candidates_for(self, text_value: str, *, limit: int = 3) -> list[dict[str, str]]:
+        """Lexical entity candidates. No embedding lookup."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT e.entity_id, e.canonical_label, a.alias
+                        FROM entity_aliases a
+                        JOIN entities e ON e.entity_id = a.entity_id
+                        WHERE e.lifecycle_status = 'active' AND instr(:q, a.alias) > 0
+                        ORDER BY length(a.alias) DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"q": text_value, "lim": limit},
+                )
+            ).all()
+        return [
+            {"entity_id": row[0], "label": row[1], "alias": row[2], "route": "fts_alias"}
+            for row in rows
+        ]
+
     async def add_alias(self, entity_id: str, alias: str) -> None:
         async with self._engine.begin() as conn:
             await conn.execute(

@@ -1,0 +1,78 @@
+"""Every measurement script in core/scripts must be reliable.
+
+Round 30 found perf_baseline.py exited 1 on 3 of 10 runs - a Windows temp-directory
+cleanup hitting a pooled SQLite connection - while still printing its results. A tool
+that reports false failures is worse than no tool: it trains people to ignore the
+signal.
+
+This is a fast guard for the class of bug rather than a re-run of every script: it
+checks the two properties that made the failure possible.
+
+* No script lets a cleanup error escape from a temporary-directory context.
+* Every script that runs to completion exits 0 when nothing is wrong (checked for
+  the fast ones only, so the suite stays quick).
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPTS = ROOT / "core" / "scripts"
+
+# Scripts that call tempfile.TemporaryDirectory at all.
+TEMP_DIR_SCRIPTS = (
+    "perf_baseline.py",
+    "stmt_attribution.py",
+    "profile_hotpaths.py",
+    "eval_embedding_chinese.py",
+)
+
+# Fast scripts worth actually executing; the slow ones are covered by
+# scripts/tool_reliability.py --include-slow.
+FAST_SCRIPTS = (
+    "doc_claims.py",
+    "explain_hotpaths.py",
+    "prompt_assembly.py",
+    "perf_baseline.py",
+    "db_growth.py",
+)
+
+
+@pytest.mark.parametrize("name", TEMP_DIR_SCRIPTS)
+def test_temp_directory_cleanup_errors_are_ignored(name: str) -> None:
+    """A cleanup failure must not turn a successful measurement into exit 1.
+
+    On Windows, SQLAlchemy keeps pooled aiosqlite connections open past the end of
+    the script, so removing the temp directory can raise PermissionError. The
+    script has already printed its results at that point.
+    """
+    text = (SCRIPTS / name).read_text(encoding="utf-8")
+    assert "TemporaryDirectory" in text, name
+    assert "ignore_cleanup_errors=True" in text, (
+        f"{name} uses TemporaryDirectory without ignore_cleanup_errors; "
+        "a Windows cleanup failure would make it exit 1 after printing results"
+    )
+
+
+@pytest.mark.parametrize("name", FAST_SCRIPTS)
+def test_fast_measurement_scripts_exit_zero(name: str) -> None:
+    """Running a measurement script must exit 0 when nothing is wrong."""
+    python = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
+    if not python.exists():
+        python = Path(sys.executable)
+    proc = subprocess.run(
+        [str(python), str(SCRIPTS / name)],
+        cwd=str(ROOT / "core"),
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=600,
+    )
+    tail = (proc.stdout or "").strip().splitlines()[-3:]
+    assert proc.returncode == 0, f"{name} exited {proc.returncode}: {tail}"

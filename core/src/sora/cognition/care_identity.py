@@ -15,32 +15,39 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+async def add_preference_on(conn: Any, *, topic: str, preference: str) -> dict[str, Any]:
+    pid = str(uuid.uuid4())
+    await conn.execute(
+        text(
+            """
+            INSERT INTO care_preferences (pref_id, topic, preference, source, created_at)
+            VALUES (:id, :t, :p, 'user', :ts)
+            """
+        ),
+        {"id": pid, "t": topic, "p": preference, "ts": _utc_now()},
+    )
+    return {"pref_id": pid, "topic": topic, "preference": preference}
+
+
 class CareStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
     async def add_preference(self, *, topic: str, preference: str) -> dict[str, Any]:
-        pid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO care_preferences (pref_id, topic, preference, source, created_at)
-                    VALUES (:id, :t, :p, 'user', :ts)
-                    """
-                ),
-                {"id": pid, "t": topic, "p": preference, "ts": _utc_now()},
-            )
-        return {"pref_id": pid, "topic": topic, "preference": preference}
+            return await add_preference_on(conn, topic=topic, preference=preference)
 
-    async def list_preferences(self) -> list[dict[str, Any]]:
+    async def list_preferences(self, *, for_model: bool = False) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
                     text(
                         "SELECT pref_id, topic, preference FROM care_preferences "
+                        "WHERE (:for_model = 0 OR memory_revision = "
+                        "(SELECT revision FROM memory_context_state WHERE id = 1)) "
                         "ORDER BY created_at DESC LIMIT 50"
-                    )
+                    ),
+                    {"for_model": int(for_model)},
                 )
             ).all()
         return [{"pref_id": r[0], "topic": r[1], "preference": r[2]} for r in rows]

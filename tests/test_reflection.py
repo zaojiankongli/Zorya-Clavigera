@@ -43,6 +43,7 @@ async def test_induction_from_repeated_assertions(engine) -> None:
 async def test_retention_archives_overflow(engine) -> None:
     r = ReflectionStore(engine)
     ret = RetentionStore(engine)
+    cog = CognitionStore(engine)
     await ret.ensure_defaults()
     # lower policy
     from sqlalchemy import text
@@ -52,10 +53,12 @@ async def test_retention_archives_overflow(engine) -> None:
             text("UPDATE retention_policies SET max_rows = 2 WHERE name = 'reflections'")
         )
     for i in range(5):
+        # typed source refs must point at real evidence (11.2)
+        ev = await cog.append_evidence(content=f"e{i}", source="retention-test")
         await r.add_reflection(
             kind="insight",
             text_content=f"r{i}",
-            evidence=[f"e{i}a", f"e{i}b"],
+            evidence=[f"evidence:{ev}"],
         )
     actions = await ret.apply_retention()
     assert any(a["policy"] == "reflections" for a in actions)

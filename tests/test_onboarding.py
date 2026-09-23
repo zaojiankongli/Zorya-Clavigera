@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -133,3 +134,20 @@ async def test_ws_onboarding_flow(service) -> None:
         ws.send_json({"v": 1, "revision": 0, "type": "onboarding.complete", "payload": {}})
         st = ws.receive_json()
         assert st["payload"]["state"] == "completed"
+
+        # Same-type responses and command errors must resolve only their caller.
+        first, second, invalid = (str(uuid4()) for _ in range(3))
+        for request_id, command in (
+            (first, "onboarding.status"),
+            (second, "onboarding.status"),
+            (invalid, "not.a.command"),
+        ):
+            ws.send_json({"v": 1, "id": request_id, "type": command, "payload": {}})
+        for request_id, reply_type in (
+            (first, "onboarding.state"),
+            (second, "onboarding.state"),
+            (invalid, "error"),
+        ):
+            reply = ws.receive_json()
+            assert reply["reply_to"] == request_id
+            assert reply["type"] == reply_type

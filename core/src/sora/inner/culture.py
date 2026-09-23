@@ -15,24 +15,30 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+async def remember_meme_on(
+    conn: Any, *, text_content: str, kind: str = "meme"
+) -> dict[str, Any]:
+    iid = str(uuid.uuid4())
+    await conn.execute(
+        text(
+            """
+            INSERT INTO culture_items
+                (item_id, kind, text, status, times_used, created_at)
+            VALUES (:id, :k, :t, 'active', 0, :ts)
+            """
+        ),
+        {"id": iid, "k": kind, "t": text_content.strip(), "ts": _utc_now()},
+    )
+    return {"item_id": iid, "kind": kind, "text": text_content.strip(), "status": "active"}
+
+
 class SharedCultureStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
     async def remember_meme(self, *, text_content: str, kind: str = "meme") -> dict[str, Any]:
-        iid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO culture_items
-                        (item_id, kind, text, status, times_used, created_at)
-                    VALUES (:id, :k, :t, 'active', 0, :ts)
-                    """
-                ),
-                {"id": iid, "k": kind, "t": text_content.strip(), "ts": _utc_now()},
-            )
-        return {"item_id": iid, "kind": kind, "text": text_content.strip(), "status": "active"}
+            return await remember_meme_on(conn, text_content=text_content, kind=kind)
 
     async def list_memes(self, *, include_retired: bool = False) -> list[dict[str, Any]]:
         q = "SELECT item_id, kind, text, status, times_used, created_at FROM culture_items"

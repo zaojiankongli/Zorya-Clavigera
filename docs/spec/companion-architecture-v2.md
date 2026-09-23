@@ -386,6 +386,8 @@ FastAPI + Uvicorn 单进程、单 worker，绑定 `127.0.0.1` 动态端口。
 壳通过受控启动通道获取地址，传入每次启动令牌；没有认证前不发送快照、不接受业务命令。
 浏览器来源明确允许，令牌不放 URL/日志。正常运行不启用开发 reload。
 stdio 只用于启动握手或 worker 控制，日志单独输出，避免协议和日志混流。
+当前 Core 的 stdout 仅输出 READY，Uvicorn access/error 日志均走 stderr；
+握手后壳不再读取 stdout 时，健康检查不得因写日志产生管道错误。
 
 协议最少字段：
 
@@ -395,6 +397,7 @@ stdio 只用于启动握手或 worker 控制，日志单独输出，避免协议
   "revision": 0,
   "type": "conversation.delta",
   "id": "event-uuid",
+  "reply_to": null,
   "conversation_id": "conversation-uuid",
   "run_id": "application-run-uuid",
   "seq": 7,
@@ -402,6 +405,11 @@ stdio 只用于启动握手或 worker 控制，日志单独输出，避免协议
   "payload": {}
 }
 ```
+
+命令 `id` 必须为 UUID。直接应答（包括认证应答和业务错误）的 `reply_to`
+填写对应命令的 `id`；广播、delta 等非直接应答事件为空。壳以 `reply_to` 关联请求，
+不能只按事件类型匹配，以免并发同类型命令串答；请求结束、超时或断线时释放等待监听器。
+`reply_to` 是可选兼容字段，新壳与同包 Core 一起升级；当前不承诺新壳与缺少该字段的旧 Core 混用。
 
 持久事件有可恢复游标；文本 delta 的序号按 run 排序，不假装所有 token 都是永久领域事件。
 断连后先拿权威快照和已完成消息，再恢复支持的事件游标；

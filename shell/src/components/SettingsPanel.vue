@@ -16,6 +16,7 @@ export type ToolApprovalItem = {
 };
 
 const props = defineProps<{
+  mode?: "memory" | "settings";
   send: SendFn;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
@@ -61,6 +62,14 @@ type MemoryHit = {
   predicate: string;
   object: string;
   display: string;
+  confidence: number;
+  created_at: string;
+};
+
+type MemoryExplanation = {
+  sources: Array<{ id: string; content: string; occurred_at: string }>;
+  previous_versions: Array<{ id: string; predicate: string; object: string; created_at: string }>;
+  epistemic_kind: string;
 };
 
 const error = ref<string | null>(null);
@@ -84,6 +93,8 @@ const migrationCopied = ref(false);
 const memoryQuery = ref("");
 const memoryHits = ref<MemoryHit[]>([]);
 const memoryNotice = ref<string | null>(null);
+const memoryDetails = ref<Record<string, MemoryExplanation | null>>({});
+const forgetTarget = ref<string | null>(null);
 const toolError = ref<string | null>(null);
 
 const canOperate = computed(() => props.authed && !busy.value);
@@ -190,6 +201,8 @@ async function copyToken() {
 const searchMemory = () =>
   run(async () => {
     memoryNotice.value = null;
+    memoryDetails.value = {};
+    forgetTarget.value = null;
     const msg = await props.send(
       "memory.search",
       { query: memoryQuery.value, limit: 12 },
@@ -206,12 +219,28 @@ function forgetMemory(hit: MemoryHit) {
       ["memory.state"],
     );
     if (msg.payload.forgotten) {
-      memoryHits.value = memoryHits.value.filter((h) => h.id !== hit.id);
-      memoryNotice.value = "已遗忘该记忆；后台索引不会把它写回。";
+      memoryHits.value = [];
+      memoryDetails.value = {};
+      forgetTarget.value = null;
+      memoryNotice.value = "已忘记，当前回复已停止。以后你可以重新告诉她。";
     } else {
       memoryNotice.value = "遗忘未生效（可能已不存在）。";
     }
   });
+}
+
+function explainMemory(hit: MemoryHit) {
+  return run(async () => {
+    const msg = await props.send("memory.explain", { assertion_id: hit.id }, ["memory.state"]);
+    memoryDetails.value[hit.id] = (msg.payload.explanation as MemoryExplanation | null) ?? null;
+  });
+}
+
+function memoryLabel(hit: { predicate: string; object: string }): string {
+  const labels: Record<string, string> = {
+    name: "称呼", name_avoid: "避免的称呼", lives_in: "居住地", likes: "喜欢", dislikes: "不喜欢",
+  };
+  return `${labels[hit.predicate] ?? hit.predicate}：${hit.object}`;
 }
 
 async function doApprove(item: ToolApprovalItem): Promise<void> {
@@ -255,7 +284,7 @@ function fmtTime(iso: string): string {
 </script>
 
 <template>
-  <section class="card">
+  <section v-show="mode !== 'memory'" class="settings-section">
     <h2>设置 · 诊断</h2>
     <div class="row">
       <button type="button" :disabled="!canOperate" @click="loadDiag">读取诊断</button>
@@ -274,7 +303,7 @@ function fmtTime(iso: string): string {
     </template>
   </section>
 
-  <section class="card">
+  <section v-show="mode !== 'memory'" class="settings-section">
     <h2>设置 · 备份与恢复</h2>
     <p class="muted">
       备份是 SQLite 一致性快照（含 lineage 身份），保险库文件不进备份包。
@@ -326,7 +355,7 @@ function fmtTime(iso: string): string {
     </p>
   </section>
 
-  <section class="card">
+  <section v-show="mode !== 'memory'" class="settings-section">
     <h2>设置 · 实例身份</h2>
     <div class="row">
       <button type="button" :disabled="!canOperate" @click="loadLineage">读取身份</button>
@@ -356,7 +385,7 @@ function fmtTime(iso: string): string {
     </template>
   </section>
 
-  <section class="card">
+  <section v-show="mode !== 'memory'" class="settings-section">
     <h2>设置 · 迁移到新设备</h2>
     <p class="muted">
       生成迁移包（数据库 + 对象仓 + 身份清单）。包不加密，请自行安全传输；
@@ -382,7 +411,7 @@ function fmtTime(iso: string): string {
     </template>
   </section>
 
-  <section class="card">
+  <section v-show="mode !== 'settings'" class="settings-section">
     <h2>设置 · 记忆查看与遗忘</h2>
     <label class="fork-row">
       搜索
@@ -398,18 +427,39 @@ function fmtTime(iso: string): string {
     </button>
     <ul class="memory-list">
       <li v-for="h in memoryHits" :key="h.id">
-        <span class="memory-text">{{ h.display }}</span>
-        <button type="button" class="danger" :disabled="!canOperate" @click="forgetMemory(h)">
+        <span class="memory-text">{{ memoryLabel(h) }}</span>
+        <button type="button" :disabled="!canOperate" @click="explainMemory(h)">
+          查看依据
+        </button>
+        <button type="button" class="danger" :disabled="!canOperate" @click="forgetTarget = h.id">
           遗忘
         </button>
+        <div v-if="h.id in memoryDetails" class="memory-detail">
+          <template v-if="memoryDetails[h.id]">
+            <p class="small">记录于 {{ fmtTime(h.created_at) }}</p>
+            <blockquote v-for="source in memoryDetails[h.id]!.sources" :key="source.id">
+              <p>{{ source.content }}</p>
+              <time class="muted small">{{ fmtTime(source.occurred_at) }}</time>
+            </blockquote>
+            <p v-if="!memoryDetails[h.id]!.sources.length" class="muted">暂无可核对的原话</p>
+            <p v-for="previous in memoryDetails[h.id]!.previous_versions" :key="previous.id" class="small">
+              先前记录：{{ memoryLabel(previous) }} · {{ fmtTime(previous.created_at) }}
+            </p>
+          </template>
+          <p v-else class="muted">这条记忆已不可用</p>
+        </div>
+        <div v-if="forgetTarget === h.id" class="memory-detail">
+          <p>忘记这条记忆及同一段原话中的关联记忆？当前回复会停止，待批准操作会撤销。早空会从新的对话上下文继续，旧的关怀偏好和相处约定需重新确认。原始聊天记录保留。</p>
+          <button type="button" class="danger" :disabled="!canOperate" @click="forgetMemory(h)">确认遗忘</button>
+          <button type="button" :disabled="!canOperate" @click="forgetTarget = null">取消</button>
+        </div>
       </li>
       <li v-if="memoryQuery && !memoryHits.length" class="muted">没有匹配的记忆</li>
     </ul>
     <p class="muted" v-if="memoryNotice">{{ memoryNotice }}</p>
-    <p class="muted">遗忘立即生效并写入墓碑，迟到的索引任务不会写回。</p>
   </section>
 
-  <section class="card">
+  <section v-show="mode !== 'memory'" class="settings-section">
     <h2>设置 · 工具批准</h2>
     <p class="muted">
       模型请求执行需要批准的工具（如 open_link / save_note）时，先在这里等待你的确认；拒绝后不会执行。
@@ -462,7 +512,7 @@ function fmtTime(iso: string): string {
 .memory-list li,
 .tool-list li {
   padding: 6px 0;
-  border-bottom: 1px solid #f0ebe4;
+  border-bottom: 1px solid var(--line);
   display: flex;
   justify-content: space-between;
   gap: 8px;
@@ -472,6 +522,21 @@ function fmtTime(iso: string): string {
 .memory-text,
 .tool-info {
   flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.memory-detail {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.memory-list {
+  max-height: none;
+}
+.memory-detail blockquote {
+  margin: 8px 0;
+  padding-left: 12px;
+  border-left: 2px solid #8a9b96;
 }
 .mono {
   font-family: Consolas, monospace;
@@ -491,7 +556,7 @@ function fmtTime(iso: string): string {
   box-sizing: border-box;
   margin-top: 4px;
   padding: 7px 10px;
-  border: 1px solid #d5cfc7;
+  border: 1px solid var(--line);
   border-radius: 8px;
   font-size: 13px;
 }

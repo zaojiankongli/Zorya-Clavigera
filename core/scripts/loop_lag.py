@@ -1,0 +1,128 @@
+"""Event-loop stall during migration package preparation.
+
+Uses loop-lag instrumentation, validated against two controls: 'await sleep' keeps
+the loop free (samples continue), a 300 ms synchronous CPU burn kills it (0 samples).
+
+prepare_migration copies the database with the SQLite backup API, copies the objects
+tree with shutil.copytree, and hashes every packaged file - all synchronous calls
+inside an async function. This measures how long the loop is actually stalled.
+"""
+from __future__ import annotations
+
+import asyncio
+import os
+import sys
+import tempfile
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "src"))
+
+from sqlalchemy import text  # noqa: E402
+
+
+class LoopLag:
+    def __init__(self, interval: float = 0.010) -> None:
+        self.interval = interval
+        self.max_lag = 0.0
+        self.samples = 0
+        self._handle: asyncio.TimerHandle | None = None
+        self._stop = False
+
+    def _tick(self) -> None:
+        self.max_lag = max(self.max_lag, time.perf_counter() - self._expected)
+        self.samples += 1
+        if not self._stop:
+            self._schedule()
+
+    def _schedule(self) -> None:
+        self._expected = time.perf_counter() + self.interval
+        self._handle = asyncio.get_running_loop().call_later(self.interval, self._tick)
+
+    def start(self) -> None:
+        self._stop = False
+        self._schedule()
+
+    def stop(self) -> None:
+        self._stop = True
+        if self._handle is not None:
+            self._handle.cancel()
+
+
+async def measure(label: str, fn) -> None:
+    lag = LoopLag()
+    lag.start()
+    await asyncio.sleep(0.05)
+    lag.max_lag = 0.0
+    lag.samples = 0
+    started = time.perf_counter()
+    await fn()
+    elapsed = (time.perf_counter() - started) * 1000.0
+    lag.stop()
+    print(
+        f"{label:<38} {elapsed:7.1f} ms  max lag={lag.max_lag * 1000:7.1f} ms  "
+        f"samples={lag.samples}"
+    )
+
+
+async def main() -> None:
+    from sora.config import resolve_paths
+    from sora.continuity.lineage import LineageRegistry
+    from sora.continuity.migration import prepare_migration
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    for rows, obj_mb in ((0, 0), (20000, 64)):
+        tmp = Path(tempfile.mkdtemp(prefix="sora-miglag-"))
+        paths = resolve_paths(data_dir=tmp / "data").ensure()
+        engine = await create_engine(paths.db_path)
+        await apply_migrations(engine)
+        if rows:
+            async with engine.begin() as conn:
+                for i in range(rows):
+                    await conn.execute(
+                        text(
+                            "INSERT INTO messages (id, conversation_id, role, content,"
+                            " created_at, status, seq, memory_revision) VALUES"
+                            " (:id,'c','user',:c,:ts,'complete',0,0)"
+                        ),
+                        {"id": f"m{i}", "c": "内容" * 40, "ts": "2026-09-22T00:00:00+00:00"},
+                    )
+        await dispose_engine(engine)
+        if obj_mb:
+            paths.objects.mkdir(parents=True, exist_ok=True)
+            for i in range(obj_mb // 8):
+                (paths.objects / f"blob-{i}").write_bytes(os.urandom(8 * 1024 * 1024))
+        lineage = LineageRegistry(await create_engine(paths.db_path))
+        await lineage.ensure()
+
+        async def reset_active() -> None:
+            # prepare_migration moves the instance to 'quiescing' and then refuses
+            # further calls. Reset it before each measured run, otherwise the
+            # measurement silently becomes "how long does an early refusal take".
+            async with lineage._engine.begin() as conn:  # noqa: SLF001
+                await conn.execute(
+                    text(
+                        "UPDATE app_meta SET value = 'active' "
+                        "WHERE key = 'lineage.instance_state'"
+                    )
+                )
+
+        await reset_active()
+        warm = await prepare_migration(paths, lineage, note="warmup")
+        assert warm.get("prepared") is True, f"warmup refused: {warm}"
+        await reset_active()
+        print(f"--- {rows} message rows, {obj_mb} MiB objects ---")
+        await measure(
+            "prepare_migration (current)",
+            lambda: prepare_migration(paths, lineage, note="p"),
+        )
+        await reset_active()
+        await measure(
+            "prepare_migration again (state reset)",
+            lambda: prepare_migration(paths, lineage, note="p2"),
+        )
+        await lineage._engine.dispose()  # noqa: SLF001
+
+
+asyncio.run(main())

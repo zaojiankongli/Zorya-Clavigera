@@ -14,19 +14,28 @@
       {
         "label": "main",
         "title": "早空 Sora",
-        "width": 960,
-        "height": 680
+        "width": 1100,
+        "height": 760,
+        "minWidth": 740,
+        "minHeight": 580,
+        "resizable": true,
+        "visible": false
       },
       {
         "label": "float",
         "url": "float.html",
         "title": "早空",
-        "width": 280,
-        "height": 360,
-        "resizable": false,
+        "width": 380,
+        "height": 600,
+        "minWidth": 280,
+        "minHeight": 420,
+        "resizable": true,
         "decorations": false,
         "alwaysOnTop": true,
         "transparent": true,
+        "backgroundColor": "#00000000",
+        "shadow": false,
+        "focus": false,
         "skipTaskbar": true,
         "visible": false
       }

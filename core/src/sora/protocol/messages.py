@@ -34,6 +34,7 @@ class CommandType(StrEnum):
     MODEL_PROFILES = "model.profiles"
     MEMORY_SEARCH = "memory.search"
     MEMORY_FORGET = "memory.forget"
+    MEMORY_EXPLAIN = "memory.explain"
     MEMORY_WORKING = "memory.working"
     ENTITY_RESOLVE = "entity.resolve"
     ATTENTION_GET = "attention.get"
@@ -139,6 +140,7 @@ class Envelope(BaseModel):
     revision: int = PROTOCOL_REVISION
     type: str
     id: UUID = Field(default_factory=uuid4)
+    reply_to: UUID | None = None
     conversation_id: UUID | None = None
     run_id: UUID | None = None
     seq: int = 0

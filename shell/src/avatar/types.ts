@@ -20,14 +20,13 @@ export type PresentationState = {
   renderer?: string;
 };
 
-/**
- * Shell-side rendering port. M0 ships StubAvatarRenderer.
- * Future: CubismAvatarRenderer or CustomMeshAvatarRenderer — same contract.
- */
+/** Presentation-only port. Memory, emotion and relationship remain in Core. */
 export interface AvatarRenderer {
   readonly id: string;
   mount(canvas: HTMLCanvasElement): Promise<void>;
   apply(state: PresentationState): void;
   setLipLevel(level: number): void;
+  setFocus?(x: number, y: number): void;
+  touch?(): void;
   dispose(): void;
 }

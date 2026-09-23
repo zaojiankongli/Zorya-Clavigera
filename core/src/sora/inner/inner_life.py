@@ -15,6 +15,29 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+async def add_thought_on(
+    conn: Any, *, content: str, kind: str = "note", visibility: str = "private"
+) -> dict[str, Any]:
+    tid = str(uuid.uuid4())
+    await conn.execute(
+        text(
+            """
+            INSERT INTO inner_thoughts
+                (thought_id, kind, content, visibility, status, created_at)
+            VALUES (:id, :k, :c, :v, 'open', :ts)
+            """
+        ),
+        {"id": tid, "k": kind, "c": content.strip(), "v": visibility, "ts": _utc_now()},
+    )
+    return {
+        "thought_id": tid,
+        "kind": kind,
+        "content": content.strip(),
+        "visibility": visibility,
+        "status": "open",
+    }
+
+
 class InnerLifeStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -22,25 +45,10 @@ class InnerLifeStore:
     async def add_thought(
         self, *, content: str, kind: str = "note", visibility: str = "private"
     ) -> dict[str, Any]:
-        tid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO inner_thoughts
-                        (thought_id, kind, content, visibility, status, created_at)
-                    VALUES (:id, :k, :c, :v, 'open', :ts)
-                    """
-                ),
-                {"id": tid, "k": kind, "c": content.strip(), "v": visibility, "ts": _utc_now()},
+            return await add_thought_on(
+                conn, content=content, kind=kind, visibility=visibility
             )
-        return {
-            "thought_id": tid,
-            "kind": kind,
-            "content": content.strip(),
-            "visibility": visibility,
-            "status": "open",
-        }
 
     async def list_private(self, limit: int = 20) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:

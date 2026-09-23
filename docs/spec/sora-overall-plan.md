@@ -1,8 +1,9 @@
 ---
 feature: sora-overall-plan
-status: planned-v2
+status: in-progress
 authority: canonical-delivery-roadmap
-updated: 2026-09-17
+updated: 2026-09-22
+implementation-baseline: 1242d86
 ---
 
 # Sora / 早空：实施与分发计划 v2
@@ -18,11 +19,63 @@ updated: 2026-09-17
 2. [架构与技术选型](companion-architecture-v2.md)：默认栈、替代方案、包、扩展和进程。
 3. 本文：开发先后、工作分配、验收与发布。
 
-旧版路线图和规格已清理；本文件是当前唯一交付路线图。
+本文件是当前唯一交付路线图。历史实现对照截至 `1242d86`；其后的本轮工作区改动见
+[C1 记忆连续性交付记录](../compose/spec/c1-memory-continuity.md)与
+[C2 统一认知提交交付记录](../compose/spec/c2-cognitive-commit.md)与
+[11.3 共同历史交付记录](../compose/spec/c3-episode-shared-history.md)，已完成本片本地验证，
+尚未形成新提交。第 0 节保留提交基线，当前增量状态以第 11.1-11.4 节为准；11.4 未验收。
+当前任务直接进入[第 11 节剩余切片](#execution-queue)，不从 M0 重新启动。
+
+<a id="implementation-status"></a>
+
+## 0. 实现与证据基线
+
+已存在可运行的 Core/Tauri 应用与多项真实适配器，并非只有设计或探针。
+但 `milestone-m0-c5`、`milestone-m5-final` 等报告中的阶段名和 `delivered`
+不能代替产品验收。本文按当前源码可达的行为判断能力，再注明已有报告覆盖的范围。
+
+| 状态口径 | 能说明什么 | 不能据此推定什么 |
+|---|---|---|
+| 规则实现 | 已有确定性规则、持久化对象或状态转换 | 完整语义理解、长期连续性 |
+| 端口 / 探针 | 有接口、替身、局部设备或适配器检查 | 真实资产、服务或用户工作流已接通 |
+| 运行时接通 | 应用入口经 IPC/Core/壳调用并使用结果 | 跨模块一致性及全部异常路径已验收 |
+| 本地检查记录 | 指定版本/环境的测试、构建、冻结、安装或 soak 报告 | 干净 Windows、真实双机、长期试用 |
+| 真实 Provider 历史报告 | 指定日期/profile/样本的真实请求与结果 | 本次重新验证、完整质量评测或产品体验验收 |
+| 发布验收 | 发布目标环境和端到端门槛均有对应证据 | 可用其他层次的成功代替；当前仍未达到 |
+
+### 0.1 源码可达能力与缺口
+
+| 范围 | `1242d86` 已有实现 / 入口 | 仍需完成的产品行为 |
+|---|---|---|
+| M0/M1 应用与对话 | [Core 装配](../../core/src/sora/app.py)、[WS IPC](../../core/src/sora/ipc/server.py)、[RunController](../../core/src/sora/runtime/runs.py)：鉴权、持久化对话、取消/重启恢复、工具批准/执行及跨轮结果证据；Tauri 主窗/浮窗/托盘、设置入口 | 原生交互验收仍开放；基线中 `conversation.send` 显式传 `offline=True` 的偏差已在本轮修复，persona 跟随实际 profile |
+| C1 事实记忆 | [CognitionStore](../../core/src/sora/cognition/store.py)：Evidence、显式规则抽取、Assertion、FTS、删除墓碑；`memory.search/forget` 已接 IPC/UI | 基线中的多值覆盖、来源解释、遗忘上下文失效与中文查询问题已在 11.1 的限定范围修复；精细来源片段与全域派生失效仍待后续 |
+| C1 深度记忆与索引 | [数据库](../../core/src/sora/store/db.py)有 Episode 表；[indexing](../../core/src/sora/cognition/indexing.py)有空间/cache/outbox/generation 记账 | Episode 生命周期、证据链接、多视角评价尚未形成闭环；中文 FTS 是逐字处理；无实际 embedding 生成链；`rebuild_index` 计数并升 generation，尚非缓存回填、追平和原子切换 |
+| CognitiveRuntime | `RunController` 顺序调用多个 store，`core.snapshot` 聚合状态 | 尚无统一不可变 snapshot、proposal 依赖校验、revision/CAS 原子提交与完整解释链；独立事务与被忽略的异常可能产生部分状态 |
+| C2-C5 连续性 | 情绪、关系、目标、时间、主动性、内在生活、文化、观点、技能、反思、关怀和身份已有不同程度的规则/CRUD/IPC 接线；[共同活动](../../core/src/sora/application/activity.py)保存贡献、版本、未决问题与约定 | 共同项目双方贡献、下一步与共同注意；Episode 后续重评、可解释成长、隐私传播/删除、跨日活动与调度尚需纵向验收 |
+| Vault / 数据控制 | [Vault](../../core/src/sora/continuity/vault.py)已有 DPAPI convenience、密码 KEK privacy（Windows 下可附加 DPAPI 包装）；[对象仓](../../core/src/sora/store/objects.py)有敏感对象加密原语；备份/恢复/迁移/谱系代码和设置入口已存在 | 普通 SQLite 与备份库仍明文；清除 Vault 密钥引用未阻断 UI/WS/模型/音频访问；锁屏/睡眠联动、页级加密、加密对象跨设备密钥恢复、keyring 配置流程待完成 |
+| M3 语音与形象 | [voice](../../core/src/sora/ports/voice.py)有真实 MiMo 整段合成与 disabled/ASR/VoiceSession 端口；`voice.speak` 仅返回字节数等元数据；[音频探针](../../shell/src/audio/probe.ts)可本地录放；[AvatarStage](../../shell/src/components/AvatarStage.vue)实例化 stub | 音频数据传送、分句队列、唯一播放 owner、打断/迟到音频丢弃、ASR 同核对话尚待接通；Cubism adapter 与真实资产工作流尚待实现 |
+| M5 分发与恢复 | 冻结/NSIS、本机安装卸载、备份/恢复/迁移/分叉、设置、soak 与升级/签名脚本已有实现和局部报告 | 干净 OS/WebView2 缺失、真实双机加密恢复、真实 schema 升级/回滚、生产签名与实际更新渠道、长期试用仍是门槛 |
+
+### 0.2 历史验证证据
+
+下表均为既有报告，不是本次文档校准新跑的结果。报告中的旧限制也可能已被源码修复，
+例如 `1242d86` 已接入跨轮工具证据并将 fork 身份变更与历史写入改为同一事务。
+
+| 证据 | 报告范围与适用边界 |
+|---|---|
+| [M0-C5 初始报告](../compose/spec/milestone-m0-c5.md)、[2026-09-19 汇总](../compose/spec/milestone-m5-final.md) | 前者记录 122 tests，后者记录 166 tests、ruff/build、模型 6/6、TTS 5/5。说明相应版本的局部实现/检查，不能宣布 M0-C5 全验收或剩余工作全在用户侧 |
+| [C0 记忆](../compose/spec/c0-evidence-memory.md)、[中文用例](../compose/spec/c0-chinese-eval.md)、[索引 outbox](../compose/spec/c0-embedding-outbox.md) | CN-01..08 的 8/8 是规则与基础召回范围；不覆盖当前 C1 多值/遗忘并发，也不证明 Episode、语义召回或完整索引重建 |
+| [真实模型](../compose/spec/m5-realmodel-integration.md)、[工具与 persona](../compose/spec/m1-tools-persona-alignment.md)、[会话复审](../compose/spec/session-review-20260919.md) | 2026-09-19 DashScope qwen-flash 流式、持久化、取消、记忆和工具烟测，后续报告为 6/6；不能外推所有模型或持续陪伴质量，persona 模式仍须核对实际 IPC 参数 |
+| [MiMo TTS](../compose/spec/m3-mimo-tts-live.md) | 2026-09-19 冰糖五类中文样本、PCM16/24000Hz/mono、WAV 产物；整段响应，未验收主观自然度、壳播放/打断或分句队列，本次未复核服务价格 |
+| [设置 UI](../compose/spec/m5-settings-ui.md)、[并行补完](../compose/spec/m5-parallel-completion.md) | 构建/IPC、批准流和本机 NSIS 安装卸载/数据保留；设置报告未覆盖原生 Tauri 全交互；升级 helper 的同 schema 回放不能作为真实迁移证据 |
+| [安装与迁移隔离演练](../compose/spec/m5-clean-machine-simulation.md) | 隔离 PATH、全新 LOCALAPPDATA、中文/空格路径和目录间迁移；非干净 Windows、WebView2 缺失分支实测或真实双机恢复 |
+| [签名与更新演练](../compose/spec/m5-signing-update-channel.md)、[soak runner](../compose/spec/m5-soak-runner.md) | 自签名 Authenticode、篡改拒绝、0.1.0→0.1.1 手动原地安装、1500 消息约 14 分钟 soak；非生产签名、实际自动更新渠道、破坏性 schema 升级回滚或跨日/30/90 天试用 |
 
 ## 1. 选型结果
 
-| 层 | 当前基线 | 后续扩展 |
+以下是架构选定的目标栈，实现状态以第 0 节为准。
+
+| 层 | 契约基线 | 后续扩展 |
 |---|---|---|
 | 桌面 | Tauri 2 + Vue 3 + TypeScript + Vite | 同场景验证后可换 Electron；领域核心不重写 |
 | 核心 | Python 3.12 系列 + asyncio | 重模型/第三方工具用独立 worker |
@@ -35,6 +88,9 @@ updated: 2026-09-17
 | 分发 | PyInstaller onedir + Tauri NSIS | 可选能力/模型分包、签名更新 |
 
 包的固定版本、验证状态及改选条件见技术选型，不在本文复制第二份版本表。
+当前真实 OpenAI-compatible adapter 直接使用 httpx，Pydantic AI test adapter 可选；
+SQLite 通过 SQLAlchemy 使用，迁移由 `store/db.py` 中有序 SQL 执行，尚非完整 Alembic 迁移链。
+形象仍为 stub、语音仍为整段合成；目标栈不能写作已交付能力，也不因此自动改写架构契约。
 
 ## 2. 分布与工作边界
 
@@ -50,7 +106,10 @@ updated: 2026-09-17
 协议与领域类型先确定；前端能用 fake Core，核心能用 fake Model/VectorIndex。
 并行开发的目标是边界清楚，不是同时引入多个真实模型或并行修改同一份 schema。
 
-## 3. 依赖顺序
+## 3. 阶段职责与依赖
+
+本节及第 4-10 节保留原阶段的目标与验收标准；不是完成清单，也不是当前重新执行的顺序。
+已有规则/端口/运行时实现的覆盖见第 0 节，剩余纵向工作统一按第 11 节推进。
 
 ```text
 M0 兼容/打包探针 + 契约
@@ -167,7 +226,8 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 
 ## 6.5 C2-C4：后续认知模块
 
-按 [认知架构](cognitive-architecture-v1.md) 依赖顺序逐个形成独立详细规格：
+以下模块的详细规格已存在；依照 [认知架构](cognitive-architecture-v1.md)
+将已有规则与端口逐步接成可验证的产品行为，而非重新开始专题设计：
 
 1. Appraisal：事件意义、责任、可控性和多视角评价。
 2. Emotion/Mood：即时情绪、心境、调节、表达和对注意力的有限偏置。
@@ -194,7 +254,8 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 22. World Learning：外部知识、兴趣、观点、反方和来源过期。
 23. Identity Evolution：人格层级、版本差异、漂移检测和回退。
 
-每份规格必须包含数据模型、算法、状态机、接口、失败模式和纵向场景测试。
+实现时逐项对照规格中的数据模型、算法、状态机、接口、失败模式和纵向场景测试；
+有模块或表结构不代表该项完整验收。
 
 当前详细设计入口：
 
@@ -343,45 +404,226 @@ VRM/Three.js 走 AvatarRenderer；手机先设计明确的连接与同步模型�
 实现 `S3ObjectStore` 契约并用目标 MinIO/S3 服务联调。
 对象同步不替代 SQLite 事件同步，不能仅上传文件就声称完成多设备角色连续性。
 
-## 11. 工作量与协作方式
+<a id="execution-queue"></a>
 
-当前没有应用代码与完整联调基线，以下是用于安排优先级的**粗估**，不是交付日期。
-一个专注工作日不等于下班后的一个晚上；兼职日历按实际每周可投入时间换算。
+## 11. 当前执行顺序与剩余切片
 
-| 阶段 | 粗估专注工作日 | 主要不确定性 |
-|---|---:|---|
-| M0 | 10-17 | 模型资产、WebView2、原生打包、Vault、LocalObjectStore、Lineage |
-| M1 | 10-16 | 实际模型兼容、取消、对话编排、初次相识与工具恢复 |
-| C0-C1 | 22-36 | Entity、Evidence、Memory、UserModel、Metacognition |
-| C2 | 18-30 | Appraisal、Emotion、Self、Relationship 的纵向稳定性 |
-| C3 | 18-30 | Life、Time/Ritual、Simulation、Decision、Policy |
-| M3 | 14-24 | 语音、身体、共同注意、窗口与表现同步 |
-| C4 | 22-36 | Inner Life、Shared Culture、World Learning、Skill |
-| C5 | 24-40 | Reflection、Identity Evolution、Retention、Care |
-| M5/C7 | 18-32 | 30/90 天仿真、迁移分叉、加密恢复、升级和长期试用 |
-| 合计 | 138-231 | 不含 X1-X5、资产采购/制作与等待外部条件 |
+产品连续性是主线：先让用户告诉她、纠正和要求忘记的内容可靠地影响后续相处，
+再完善统一状态提交、经历与评价、共同生活、隐私和身体交互，最后通过发布验收。
+下列编号仅供本路线图内排程，不新增里程碑体系；M/C 编号继续表示原阶段职责。
+撤下从零开发的工作日估算，每片依据实际入口、失败场景和验证结果安排后续工作。
 
-M0 完成后用实际耗时重估，不沿用旧“5-6 周”或“8 周完整交付”的说法。
-验收失败时先修复当前阶段的契约，不用继续堆功能掩盖。
+### 11.1 C1 记忆可靠性与用户控制：本地切片已验证
 
-可并行：UI 用协议 fixture；模型 adapter 与存储 adapter；
-认知时间线评测素材与模块实现；安装流水线与认知功能开发；
-M3 的设备/渲染探针与 C0-C3 的领域设计。
-不并行抢写：主 schema、协议主版本、状态归属、同一 persona 规则。
-独立模块合并前跑契约测试，并由主线负责人检查运行时依赖与文档是否一致。
+**依赖与入口**：在 `1242d86` 的 Evidence/Assertion、对话、工具和记忆管理入口上推进；
+通过真实 `conversation.send`、`memory.search/explain/forget`、来源查看和壳内确认完成闭环。
+本片负责显式事实的可靠编码、字面检索、来源和遗忘边界。
 
-认知模块不能为了并行而各自维护一份用户状态。Memory、Appraisal、Emotion、
-Self、Relationship、Goals 和 Decision 必须通过 CognitiveRuntime 的 snapshot/proposal 协议集成。
+**交付进展（2026-09-19，未纳入上述提交基线）**：已加入
+`0020_memory_continuity` 迁移、多值偏好、保守编码、字面中文检索、来源查看和 UI 确认；
+遗忘在事务中关闭旧来源及已接入的派生路径，上下文绑定 revision，避免以墙钟时间作为失效边界；
+遗忘后保守抑制旧 care/agreement/boundary 模型附件，并取消待处理工具。
+历史同值版本、反思/Episode 引用与旧昵称一并处理；迁移 DDL 失败可回滚并重试。
+IPC 增加 UUID `reply_to` 关联，修复壳命令 ID 不合法、同类型请求串答和本地重复消息。
+最终通过 396 tests、ruff、前端 build、中文 8/8、零 Provider 烟测，以及真实 Core 的六步浏览器流程。
+后续鉴权应答关联以 13 项定向测试复验；原生开发启动发现的日志混流已修复，
+握手通道关闭烟测和 Tauri 开发构建/启动/健康检查通过，仍未代替原生 UI 全流程验收。
+详见[交付范围、Verification 与限制](../compose/spec/c1-memory-continuity.md)；本片验证不等于完整 C1 或里程碑验收。
 
-## 12. 质量门槛与下一个工作包
+**验收**：
 
-每个阶段保留可运行版本、关键场景、锁文件和简短验证记录。
-普通提交跑快速确定性测试；真实模型/音色评测单独触发并记成本。
-原生平台问题不能只靠浏览器截图验收，数据迁移不能只靠空库测试验收。
+- 同时记住两项偏好；纠正其中一项保留其他对象的偏好，遗忘时保留没有共享来源的偏好。当前来源粒度是整条消息，共享来源关联的事实会一起失效，并在确认前告知；已识别的引用、假设、疑问和含糊表达保守跳过，显式否定可保存为负向偏好。
+- 字面中文查询能找到对应事实；来源视图可解释证据、时间与当前状态，遗忘前能确认作用范围；无依据时不补造细节。
+- 遗忘事务对选定旧来源及本片已接入的事实/Episode/反思、索引和历史附件形成关闭范围；旧来源不能经这些路径再次进入模型上下文，新用户证据仍可重新学习。全域来源传播仍需 11.2-11.9 接入。
+- revision 变化使旧上下文和相关运行失效，时钟回拨不绕过边界；待批准工具取消，旧确认不能执行，取消后的旧结果不继续输出。
+- 已通过实际 IPC/运行时的取消、重启、时钟回拨和再次表达测试，以及浏览器壳界面的来源查看、确认、遗忘、刷新和重新学习。浏览器仅替换 Tauri 启动桥，不替代原生 UI 全流程验收。
 
-当前完成的是：技术研究、基础设施架构、认知模块详细设计、路线图与局部兼容性探针。
-尚未完成 M0，也没有把任何模型/框架探针当作应用成品。
+**当前限制**：这是保守的显式事实与模型上下文边界修复，仍不是类人的深度记忆；
+没有 Episode 生命周期、多视角 Appraisal 或通用向量融合。
+字面中文检索不等于语义改写召回；保守抑制旧附件不等于已有精细的逐项派生关系重算。
+整条消息的来源关闭可能连带多项事实；原始聊天与证据保留用于管理。
+世界知识、文化、实体等 owner 尚未全部接入来源传播；反思仍需补齐任意证据引用的存在性/类型校验。
+本片也不证明全域 CognitiveRuntime、物理擦除、Vault 加密或实际音频取消已完成。
 
-下一个开发工作包是 **M0**：协议与最小 Core/Tauri 骨架、实际模型/音频探针、
-完整资源布局和首个测试安装包。开始前先确认要复用的模型文件是否实际可获得，
-缺模型时使用许可明确的测试资产，不影响 Core 与协议工作。
+### 11.2 统一认知提交：本地切片已验证
+
+**依赖**：11.1 的证据/失效/revision 边界；实现 [CognitiveRuntime 契约](cognitive-runtime-v1.md)。
+**入口**：以一次用户回合及工具结果为首个纵向路径，从 Evidence 建立不可变 snapshot，
+由各 owner 生成 proposal，检查来源、revision、权限与 cancellation generation 后原子提交；
+`core.snapshot`、模型上下文与 Presentation 读取同一已提交状态。
+persona 的在线/离线说明已在 11.1 跟随实际 profile，本片保持同一状态协议下的模式一致性。
+首先补齐带类型的来源引用与存在性校验，明确各 owner 接受、失效与重算的责任；
+把用户回合及工具结果作为统一提交的首个纵向场景，避免同时改写全部认知模块。
+
+**交付进展（2026-09-19，未纳入上述提交基线）**：已加入
+`0021_cognitive_commit` 迁移（`cognitive_state` + `commit_traces`）；
+带类型来源引用 `sources.py`（`evidence`/`assertion`/`episode`/`reflection`，
+fail-closed 存在性与墓碑校验）；`CognitiveCommitter.commit_many` 单事务 CAS 原子提交，
+任一步失败整体回滚且不留 trace；`reflection.add_reflection` 改用带类型校验，
+归纳路径引用统一为 `assertion:` 前缀；emotion/relationship/care/culture/world/inner
+提供共享事务写入变体，CognitionStore 支持同一事务内写证据与断言。
+`RunController._send` 以一次用户回合为首个纵向：memory 先建证据，其余 owner
+在同一事务提交，只读派生（检索/工作记忆/实体/注意/索引）在提交后执行，失败不回滚；
+自动工具成功结果作为证据 + emotion appraisal 原子入账；系统提示标注认知快照 revision；
+`core.snapshot_state` 暴露 `cognitive.revision`。未接线 committer 时保留原独立写入回退。
+最终通过 458 tests、ruff、协议生成、中文 8/8 与零 Provider 烟测。
+
+**验收**：注入模块失败不留下半次状态变化（回滚测试覆盖 evidence/计数/trace 三处）；
+并发遗忘、权限收紧或新用户输入使旧 proposal 丢弃或重算（CAS 冲突抛错，旧 proposal 不落库）；
+重试不重复工具副作用（`tool_operations` 幂等 key 回归保留）；解释链能说明每项变化的
+证据、owner 和 revision（`commit_traces` + `committer.traces()`）。
+离线与已配置模型走同一状态协议，模式说明与能力一致；未配置任何 Provider 时零外连。
+详见[交付范围、Verification 与限制](../compose/spec/c2-cognitive-commit.md)。
+本片是首版纵向：cycle 生命周期、跨模块 proposal 依赖图/权限规则、用户可见解释链 UI
+与全域 owner 来源传播仍留待 11.3 起；不宣称完整 CognitiveRuntime 或里程碑验收。
+
+### 11.3 Episode 与多视角评价形成共同历史：本地切片已验证
+
+**依赖**：11.1-11.2；遵循 [Memory](memory-architecture-v1.md) 与
+[Appraisal](appraisal-emotion-v1.md) 的所有权。
+**入口**：一次共同故事创作或具体分歧，从原始 Evidence 建立可继续/关闭的 Episode、
+参与者和时间链接；Appraisal owner 保存对自我、用户、关系的不同评价及后续重评，
+Memory 保存引用和检索投影，情绪/关系经统一提交使用结果。
+
+**交付进展（2026-09-22，未纳入上述提交基线）**：工作区已有
+`0022_episode_shared_history`、[episode.py](../../core/src/sora/cognition/episode.py)
+和共同故事运行时接线。本次核对 7 项经历测试已在全量中通过，并把迁移名单收成
+`MIGRATION_IDS` 单一来源。跨日继续、多视角追加重评、重读不新增情绪、遗忘关闭经历
+与评价、故事不写成用户事实，均有定向测试。详见
+[交付范围、Verification 与限制](../compose/spec/c3-episode-shared-history.md)。
+这不是完整 Memory/Appraisal 验收：没有用户可见的修正历史，也没有真实跨日重启证据。
+
+**验收**：跨日重启仍能追溯原始事实、当时理解和后来修正；同一经历允许不同视角效价，
+新解释不覆盖旧评价历史；重读负面记忆不自动强化情绪，后续修复可一起召回。
+删除来源使相关摘要、评价和关系投影失效或重算，创作内容不变成用户现实经历。
+
+### 11.4 深度检索、未来意图与可重建索引：索引、trace 与意图已接通，语义检索未验收
+
+**依赖**：11.2-11.3 的一致状态、Episode/Link 与来源 revision。
+**入口**：从实际上下文装配调用版本化中文预处理、实体/时间/Episode 候选，
+按配置接入 embedding 与向量候选融合；把承诺保存为 Prospective Intention 并由到期/情境线索
+提出候选。完成缓存回填、outbox 追平、影子 generation 校验/切换及回退，不能只递增计数。
+
+**交付进展（2026-09-22，未纳入提交基线）**：`rebuild_index` 不再只递增 generation。
+它把仍有效的 assertion 缓存写入影子代，行数与过滤后的旧代一致才切换；
+墓碑、非 active 和待删除目标不进入新代。校验失败时删除影子并保持旧代为 active。
+定向测试见 `tests/test_embedding_outbox.py`。检索 trace 现写入 `filter_reason`：
+候选来源、路由、分数、是否入选和过滤原因可回读。`0023_prospective_intent`
+保存未来意图。2026-09-22 起，显式中文承诺由 `extract_user_intentions` 抽出，经 `RunController` 与记忆同一事务写入；记下承诺的那一轮不把自己提出来，后续用户话里出现线索才作为候选进入系统提示。到期在提出时关闭，完成后或遗忘来源后不再返回。
+固定中文用例按属性问句结构覆盖改写、指代、最早/现在、
+称呼矛盾更新后旧值退出当前检索，以及没有住址时返回空。别名表不是开放域改写，
+当前事实的修复证据可随「现在」查询返回。删除缓存后重建从有效 assertions 主库补齐；
+generation 与 space 不一致、已墓碑或已非 active 的迟到任务标为 dropped，不写回缓存。
+2026-09-22 用 SiliconFlow 的 `BAAI/bge-m3`（1024 维）与
+`BAAI/bge-reranker-v2-m3` 跑了 6 条样本，密钥未写入仓库。
+同日查询和事实改为 `encode_*_for_embedding`（`status-predicate-v3`）：
+短词串加互斥时效词，住址编码不带「时效现在」，颜色问句只编码「颜色」。
+	无约束最近邻另加余弦下限 0.78。六问 `VECTOR_RAW_GATE` 现为 pass（住址 0.5949、颜色 0.5543 被下限拒绝），
+这是标注集加固定下限，不是开放域语义检索。因此这不是 11.4 验收。未配置时仍是 `embedding=disabled`。
+时序、矛盾和拒绝臆造仍由 `facts_for_query` 约束：检索、向量融合和评测共用。余弦不能单独填空。
+同日接上查询向量来源后全量曾为 475 passed；把承诺接入回合后曾为 490 passed；
+接上共享策略后曾为 491 passed；`status-predicate-v3` 后仍为 491 passed。
+开启 embedding 时由 `ports/embedding.py` 对编码后的问句取查询向量，只在策略允许的 FTS 已选 id 内重排；空选择不请求。
+configured 时 `drain_outbox` 对空 payload 和重建留下的空行调用 `encode_fact_for_embedding`；disabled 不请求。
+环境配齐 embedding 时 Core 启动才把状态翻成 configured。已有非空旧向量不会自动重算。
+同日接上事实缓存回填后全量曾为 495 passed。
+	同日词法解析不到谓词时，运行时把原句对封闭谓词原型做余弦分类，再把规范问句交给 `interpreted_as`；时序词走 `_earliest_query`，现含「从前」等历史词，不靠余弦覆盖。问句里「什么/啥」后的类别字必须出现在原型文本里，否则拒答。likes/dislikes 用口语示例句；职业、宠物、季节是未记录原型。词法路径对改写句仍空。全量现为 497 passed。
+	同日脚本 `FTS_GATE pass`，`FUSED_GATE pass`，`VECTOR_RAW_GATE pass`，策略门 `VECTOR_GATE pass`，脚本退出 0。
+	`VECTOR_REWRITE_GATE pass`（爱吃/喝落到 likes，不爱吃落到 dislikes，宠物/季节拒答；不是新加问句正则）。
+	`VECTOR_OPEN_REWRITE_GATE fail`（7 句 1 失败：户口本仍分类为空；从前自称落到旧名，外号/听歌/上瘾因类别字不在原型文本里拒答）。
+	`VECTOR_LIBRARY_RAW_GATE pass`（颜色/年龄被下限拒绝）。
+	`VECTOR_RAW_GATE pass`、`VECTOR_GATE pass`、`VECTOR_REWRITE_GATE` 和更大库下限都不证明开放域语义检索。封闭原型加示例句仍不是开放域 NLU。不要为户口本加正则。
+	详见[未验收记录](../compose/spec/c4-retrieval-index.md)。不要把 11.4 标成验收，不进入 11.5。
+
+**验收**：固定中文多日用例覆盖改写、指代、时序、矛盾更新、修复证据与拒绝臆答；
+检索 trace 说明候选来源、过滤原因和进入上下文的内容；意图过期、已完成、已忘记时不会重复触发。
+关闭向量仍可运行 FTS；删除索引可从有效主库/缓存重建；重建中遗忘、迟到任务、空间不匹配
+均不能恢复失效内容。真实 embedding 的质量另记 profile/版本/样本，替身不算实服验证。
+
+### 11.5 共同项目、关系约定与跨日生活：待实施
+
+**依赖**：11.2-11.4；复用已有 Activity、Temporal、Goals、Decision 与 Relationship 规则。
+**入口**：从聊天和项目视图共同写完一段故事，保存双方贡献、版本、取舍、未决问题和 next_step；
+形成有共同注意证据的经历，暂停/重启后继续；关系约定影响后续倾听、建议、主动候选与沉默。
+
+**验收**：恢复的是原产物和下一步；助手贡献确实落盘，未执行活动不报完成；离线不编造经历，
+缺席/错过仪式不惩罚关系；用户回合抢占后台主动候选，忙碌、冷却和预算限制有效。
+脚本场景与跨日实际使用共同验证同一事件对记忆、情绪、关系和活动的影响一致。
+
+### 11.6 Vault 锁定、加密存储与恢复：待实施
+
+**依赖**：11.1-11.2 的全域失效与取消；页级加密/冻结候选探针可并行，
+必须在真实语音和发布验收前完成敏感数据门禁。
+**入口**：设置中的锁定/解锁/模式切换，以及锁屏、睡眠和空闲事件，统一阻断 UI、WS、
+后台任务、Provider 与音频；完成数据库页级认证加密、WAL/FTS、敏感对象/staging、
+加密备份、密码恢复与系统 keyring 凭据配置。
+
+**验收**：convenience 保持 DPAPI current-user，privacy 必须密码 KEK 解锁；
+错误密钥不创建空库覆盖旧库；锁定后旧任务/缓存/草稿不可继续泄露，解锁只重建已提交状态。
+在冻结包验证迁移、崩溃恢复、重包密钥，并在另一个 Windows 用户/设备恢复加密库与对象；
+单纯排除 `vault.json` 或复制普通 SQLite 不能算加密恢复完成。
+
+### 11.7 实际音频与同一角色对话：待实施
+
+**依赖**：11.2 的取消/owner 与 11.6 的锁定/keyring；沿用历史 MiMo 合成适配器。
+**入口**：用户配置并试听 -> 按键录音 -> ASR -> 同一 Core 对话 -> 分句合成队列 ->
+音频传送与壳内唯一 owner 播放；未配置时保持文字，disabled 状态如实反馈。
+
+**验收**：实际主窗/浮窗可听到最终回复且文本一致；打断、遗忘、锁定和断线清空播放，
+迟到音频不复播，重连不双播，设备拔插可恢复；记录首音与取消延迟。
+真实 ASR/TTS profile 与原生播放器分别验收；整段 MiMo 返回不能标作流式接口，
+已有 WAV 报告不能代替队列/播放检查；VAD/全双工/Omni 继续按独立扩展范围处理。
+
+### 11.8 实际形象、窗口迁移与安静共处：待实施
+
+**依赖**：11.2 的语义 Presentation；口型与 speaking 生命周期依赖 11.7。
+**入口**：在 AvatarRenderer 实现 Cubism adapter，加载许可明确的真实模型，
+绑定倾听/思考/说话、表情、动作与口型；主窗/浮窗共享 primary body lease 与共同注意状态。
+
+**验收**：打包后资源可加载，窗口切换不出现第二身体或第二音频 owner；
+拖动、缩放、命中、点击穿透和隐藏停渲染在 Windows 实测；缺资产有明确降级。
+用户分享对象、共写内容和安静共处有真实入口，共同注意证据决定是否形成共同经历。
+资产授权与 adapter 实现分别记录，不能把全部缺口归因于等待模型文件。
+
+### 11.9 有证据的成长与长期保留：待实施
+
+**依赖**：11.3-11.6 的经历、提交、生活与隐私边界。
+**入口**：从真实项目/工具结果产生 Reflection、观点修订、Skill trial、Care 跟进与身份演化建议，
+让下一次相关互动使用可解释策略；区分 private inner、creative 与 public knowledge，接入保留/容量管理。
+
+**验收**：策略和身份变化可查证据、比较版本并回退；能力失效后不再声称会做；
+private inner 不默认送外部 Provider；用户反馈可修订关怀，来源删除传播到反思/策略/主动意图。
+容量压力下保留承诺与必要来源，归档/压缩/清理后可恢复且不破坏追溯；多日场景验证成长与边界。
+
+### 11.10 发布验收：开放，最后收口
+
+**依赖**：上述切片完成适用范围的本地验收；构建/升级工具可提前维护。
+**入口**：用锁定版本的安装包，从干净 Windows 安装、配置、日常使用、备份、迁移到升级和卸载。
+
+**验收**：
+
+- 干净 Windows x64 普通用户环境，无 Python、中文/空格路径、WebView2 缺失在线/离线分支；主窗/托盘退出与用户数据保留策略实测。
+- 旧版真实数据经新的 schema 迁移，覆盖中断、失败回滚、旧二进制拒写新库；11.1 的 `0020` 可提供迁移案例，仍需旧/新冻结包证据，非同 schema 回放。
+- 真实双机的加密备份/迁移/恢复、谱系与退役；正式证书信任、实际更新渠道的签名验证、篡改拒绝、下载中断与失败恢复。
+- 至少一次跨日实际试用及睡眠/唤醒、资源与数据库增长检查；30/90 天仿真和真人长期使用分别记录时长、负载及限制。
+
+有证书/资产/环境需求的项注明外部条件，同时继续完成本地代码与验证。
+自签名流程、隔离安装和分钟级 soak 作为准备证据保留，均不能直接关闭发布门槛。
+
+## 12. 验证与状态回填
+
+每片以“用户入口 -> Core/IPC -> 持久化/失效 -> 用户可见结果”验收，
+新能力必须接入运行时。单测或类型/端口存在不算用户流程完成。
+普通修改运行最窄有意义的检查与仓库要求的 lint/test/build；行为改变补关键回归。
+按范围增加中文评测、协议生成一致性、冻结烟测和原生交互验证，结果写入 compose 报告的 Verification。
+
+报告须记录基线提交、命令/场景、环境、日期、通过范围和未测项；
+规则、端口、运行时、本地检查、真实 Provider 历史报告、发布验收使用第 0 节口径。
+真实模型/音色调用另记 profile、样本和成本；本轮 C1 的全量检查与浏览器流程已在
+[交付报告](../compose/spec/c1-memory-continuity.md)回填。本轮未重新调用真实 Provider，
+未重新验收安装包、生产签名、干净机器或长期试用。
+
+可并行开发独立 UI fixture、adapter、评测素材和打包探针；主 schema、协议版本、
+状态归属与 persona 规则由单一负责人协调。认知 owner 不各自维护影子用户状态，
+跨模块结果通过 CognitiveRuntime snapshot/proposal 协议集成。
+主线合并实现、完成验证并补报告后，再更新本文对应切片；历史 forward-plan 不维护第二份待办。

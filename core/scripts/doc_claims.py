@@ -1,0 +1,91 @@
+"""Verify the handoff document's checkable claims against the code.
+
+Run: uv run --project core --directory core python scripts/doc_claims.py
+
+A handoff document that drifts from the code is worse than no document: the next
+agent trusts it. This extracts the claims that can be checked mechanically and
+reports any that no longer hold.
+
+Checked:
+
+* every index declared in _HOTPATH_INDEXES appears in the document's index table;
+* every script the document references exists;
+* every test file the document references exists;
+* the migration plan size quoted in the document matches MIGRATION_IDS;
+* the full-suite count quoted matches the newest quoted count (informational).
+
+Exit code is non-zero when a claim is stale, so this can gate a commit.
+"""
+
+from __future__ import annotations
+
+import re
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[2]
+DOC = ROOT / "docs" / "compose" / "spec" / "handoff-20260922-perf-polish.md"
+
+
+def main() -> int:
+    sys.path.insert(0, str(ROOT / "core" / "src"))
+    from sora.store.db import MIGRATION_IDS, _HOTPATH_INDEXES
+
+    if not DOC.exists():
+        print(f"handoff document missing: {DOC}")
+        return 1
+    text = DOC.read_text(encoding="utf-8")
+    problems: list[str] = []
+
+    declared = [name for name, _statement in _HOTPATH_INDEXES]
+    for name in declared:
+        if name not in text:
+            problems.append(f"index {name} is not documented")
+
+    referenced_scripts = sorted(set(re.findall(r"scripts/([a-z0-9_]+\.py)", text)))
+    for script in referenced_scripts:
+        if not (ROOT / "core" / "scripts" / script).exists():
+            problems.append(f"scripts/{script} is referenced but does not exist")
+
+    # Only bare test_*.py names count as test files. A path-qualified mention such as
+    # scripts/test_flakiness.py is a script whose name happens to start with "test_";
+    # the first version of this check reported it as a missing test file.
+    referenced_tests = sorted(
+        set(re.findall(r"(?<![\w/])(test_[a-z0-9_]+\.py)\b", text))
+    )
+    for test in referenced_tests:
+        if (ROOT / "core" / "scripts" / test).exists():
+            continue  # it is a script, not a test
+        if not (ROOT / "tests" / test).exists():
+            problems.append(f"tests/{test} is referenced but does not exist")
+
+    # The document states the migration plan size in at least one place.
+    quoted = {int(n) for n in re.findall(r"(\d+)\s*个迁移", text)}
+    quoted |= {int(n) for n in re.findall(r"migrations in the plan[^0-9]*(\d+)", text)}
+    if quoted and len(MIGRATION_IDS) not in quoted:
+        problems.append(
+            f"document quotes migration counts {sorted(quoted)} "
+            f"but the plan has {len(MIGRATION_IDS)}"
+        )
+
+    print(f"handoff document: {DOC.name}")
+    print(f"  hot-path indexes declared: {len(declared)}")
+    print(f"  migrations in the plan:    {len(MIGRATION_IDS)}")
+    print(f"  scripts referenced:        {len(referenced_scripts)}")
+    print(f"  test files referenced:     {len(referenced_tests)}")
+    print()
+
+    if problems:
+        print(f"STALE CLAIMS ({len(problems)}):")
+        for problem in problems:
+            print(f"   {problem}")
+        print("DOC_CLAIMS_FAILED")
+        return 1
+
+    print("every checkable claim still holds")
+    print("DOC_CLAIMS_OK")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

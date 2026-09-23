@@ -1,0 +1,204 @@
+// Real Core + browser, with the native Tauri startup bridge substituted locally.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(shell, "..");
+const artifacts = path.join(root, "output", "playwright", "memory");
+mkdirSync(artifacts, { recursive: true });
+const data = mkdtempSync(path.join(tmpdir(), "sora-memory-e2e-"));
+const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+delete env.SORA_OPENAI_API_KEY;
+delete env.SORA_MIMO_API_KEY;
+const processes = [];
+let browser;
+let page;
+const errors = [];
+const report = { steps: [], dataDir: data };
+
+function launch(executable, args, cwd) {
+  const proc = spawn(executable, args, { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  processes.push(proc);
+  return proc;
+}
+
+function matchOutput(proc, expression) {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timeout = setTimeout(() => reject(new Error("startup timed out")), 30000);
+    proc.stdout.on("data", (chunk) => {
+      output += chunk.toString();
+      const match = output.match(expression);
+      if (match) { clearTimeout(timeout); resolve(match); }
+    });
+    proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
+    proc.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`startup exited: ${code}`)); });
+    proc.stderr.on("data", () => {});
+  });
+}
+
+function passed(name) {
+  report.steps.push(name);
+  console.log(`PASS ${name}`);
+}
+
+try {
+  const portProbe = createServer();
+  portProbe.listen(0, "127.0.0.1");
+  await once(portProbe, "listening");
+  const vitePort = portProbe.address().port;
+  await new Promise((resolve) => portProbe.close(resolve));
+  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"),
+    ["-m", "sora", "--data-dir", data, "--host", "127.0.0.1", "--port", "0"], path.join(root, "core"));
+  const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
+  const [, token, host, portText] = ready;
+  const port = Number(portText);
+  const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
+    "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
+  await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
+  browser = await chromium.launch({ headless: true });
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.exposeFunction("soraTestHealth", async () => {
+    const response = await fetch(`http://${host}:${port}/health`);
+    assert.equal(response.ok, true);
+    return response.json();
+  });
+  await page.addInitScript(({ host, port, token, data }) => {
+    const state = { phase: "ready", ready: { version: "e2e", protocol_v: 1, host, port, token, data_dir: data },
+      error: null, restarts: 0 };
+    // @tauri-apps/api v2's isTauri() reads globalThis.isTauri, while invoke() reads
+    // window.__TAURI_INTERNALS__. Mocking only __TAURI_INTERNALS__ leaves isTauri()
+    // false, so the shell's refresh() returns immediately and never connects - which
+    // is what made this test hang waiting for an authenticated state.
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: (callback) => callback,
+      invoke: async (command) => {
+        if (command === "core_status" || command === "core_restart") return state;
+        if (command === "core_health") return window.soraTestHealth();
+        if (command === "toggle_float_window") return true;
+        // The shell polls body_status on mount and every 2 s. Leaving it unsupported
+        // made the app render its connection-error banner for the whole run, so the
+        // "no browser runtime errors" step was asserting on a page that was itself in
+        // an error state. Returning the main-surface state exercises the real path.
+        if (command === "body_status") return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+        if (command.startsWith("body_")) return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+        throw new Error(`unsupported bridge call: ${command}`);
+      },
+    };
+  }, { host, port, token, data });
+  await page.goto(`http://127.0.0.1:${vitePort}/`, { waitUntil: "domcontentloaded" });
+  // Wait on the connection element's data-state, not on its display text. The text is
+  // user-facing copy ("已连接") and changed when the UI was rewritten; the data-state
+  // attribute is the stable hook. Waiting on the old literal made this test fail for
+  // an unknown number of rounds without anyone noticing, because it was never run.
+  await page.locator('.connection-state[data-state="authed"]').waitFor();
+  await page.getByText("便捷模式").click();
+  await page.getByRole("button", { name: "创建保险库" }).click();
+  await page.getByPlaceholder("例如：阿策").fill("阿策");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "完成引导" }).click();
+  // The wizard is removed from the DOM asynchronously; wait for the composer to be
+  // visible before driving it. Without this the next click raced the dismissal.
+  await page.locator("button.send-button").waitFor();
+  passed("onboarding and authenticated Core");
+
+  async function send(text) {
+    const responses = await page.locator(".chat-row.assistant").count();
+    const userMessages = await page.locator(".chat-row.user").count();
+    // The composer textarea is addressed by its stable class rather than by its
+    // placeholder or aria-label: both are user-facing copy that changed when the UI was
+    // rewritten, and getByLabel silently matched nothing, leaving the send button
+    // disabled (it requires non-empty text) and the click timing out.
+    await page.locator("textarea.composer-input").fill(text);
+    // Addressed by class: the send control is an icon button, and its accessible name
+    // comes from title/aria-label plus the icon, which is not a stable role name.
+    await page.locator("button.send-button").click();
+    const reply = page.locator(".chat-row.assistant").nth(responses);
+    await reply.waitFor();
+    await reply.locator(".chat-st").waitFor({ state: "detached" });
+    assert.equal(await page.locator(".chat-row.user").count(), userMessages + 1);
+    assert.equal(await page.locator(".chat-row.user .chat-body").last().innerText(), text);
+  }
+  const memory = page.locator("section").filter({ has: page.getByRole("heading", { name: "设置 · 记忆查看与遗忘" }) });
+  // The memory panel is v-show-hidden unless the shell's "记忆" view is selected:
+  // driving it from the chat view made every fill() wait for visibility forever.
+  // Navigating explicitly is what a user does, and it is what this test omitted.
+  const navRail = page.locator('nav[aria-label="主要导航"]');
+  async function goTo(label) {
+    await navRail.getByRole("button", { name: label }).click();
+  }
+  async function search(query, expected) {
+    await goTo("记忆");
+    await memory.getByPlaceholder("她记得的关于你的事实…").fill(query);
+    await memory.getByRole("button", { name: "搜索", exact: true }).click();
+    await page.waitForFunction(({ expected }) => document.body.innerText.includes(expected), { expected });
+  }
+  await send("我叫阿策，我喜欢咖啡。");
+  await send("我喜欢音乐。");
+  await search("我喜欢什么", "喜欢：音乐");
+  assert.equal(await memory.getByText("喜欢：咖啡", { exact: true }).count(), 1);
+  passed("independent preferences remain available");
+  await search("我叫什么名字", "称呼：阿策");
+  await memory.getByRole("button", { name: "查看依据" }).click();
+  await memory.locator("blockquote").getByText("我叫阿策，我喜欢咖啡。", { exact: true }).waitFor();
+  await memory.scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(artifacts, "desktop-source.png") });
+  passed("natural Chinese query and original source inspection");
+  await memory.getByRole("button", { name: "遗忘", exact: true }).click();
+  await memory.getByRole("button", { name: "确认遗忘" }).waitFor();
+  await page.setViewportSize({ width: 390, height: 844 });
+  await memory.getByRole("button", { name: "确认遗忘" }).scrollIntoViewIfNeeded();
+  await page.screenshot({ path: path.join(artifacts, "narrow-forget.png") });
+  const overflow = await memory.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
+  assert.equal(overflow, false);
+  await memory.getByRole("button", { name: "确认遗忘" }).click();
+  await memory.getByText("已忘记，当前回复已停止。以后你可以重新告诉她。").waitFor();
+  await search("我喜欢什么", "喜欢：音乐");
+  assert.equal(await memory.getByText("喜欢：咖啡", { exact: true }).count(), 0);
+  passed("confirmed forget removes shared-source facts and preserves unrelated preference");
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('.connection-state[data-state="authed"]').waitFor();
+  // The stored conversation is replayed asynchronously once the socket
+  // authenticates. Counting rows before it lands made the "exactly one more user
+  // message" assertion compare against a half-loaded list (it saw 0, then 3). The
+  // two earlier turns are precisely what this reload is meant to prove survived,
+  // so wait for them by name instead of for a timeout.
+  await page.waitForFunction(() =>
+    [...document.querySelectorAll(".chat-row.user .chat-body")].some((el) => el.textContent.includes("我叫阿策")));
+  await send("我叫小策。");
+  await search("我叫什么名字", "称呼：小策");
+  // search() navigates to the memory view, so the "查看依据" assertions below run
+  // against the same visible panel as the pre-reload block.
+  await memory.getByRole("button", { name: "查看依据" }).click();
+  await memory.locator("blockquote").getByText("我叫小策。", { exact: true }).waitFor();
+  passed("reload and new evidence relearning");
+  assert.deepEqual(errors, []);
+  passed("no browser runtime errors");
+  writeFileSync(path.join(artifacts, "report.json"), JSON.stringify(report, null, 2));
+  console.log("MEMORY_UI_E2E_OK");
+} catch (error) {
+  if (page) {
+    await page.screenshot({ path: path.join(artifacts, "failure.png"), fullPage: true });
+    writeFileSync(path.join(artifacts, "failure.txt"),
+      `${String(error)}\n${errors.join("\n")}\n${await page.locator("body").innerText()}`);
+  }
+  throw error;
+} finally {
+  if (browser) await browser.close();
+  for (const proc of processes.reverse()) {
+    if (proc.exitCode === null) {
+      const stopped = once(proc, "exit");
+      proc.kill();
+      await stopped;
+    }
+  }
+}

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
@@ -23,6 +24,39 @@ WORLD_MIGRATION_ID = "0016_world_learning"
 SKILL_MIGRATION_ID = "0017_skill_growth"
 REFLECT_MIGRATION_ID = "0018_reflection_retention"
 CARE_ID_MIGRATION_ID = "0019_care_identity"
+MEMORY_CONTINUITY_MIGRATION_ID = "0020_memory_continuity"
+COGNITIVE_COMMIT_MIGRATION_ID = "0021_cognitive_commit"
+EPISODE_SHARED_HISTORY_MIGRATION_ID = "0022_episode_shared_history"
+PROSPECTIVE_INTENT_MIGRATION_ID = "0023_prospective_intent"
+HOTPATH_INDEX_MIGRATION_ID = "0024_hotpath_indexes"
+
+# Ordered ids applied by apply_migrations(). Tests and backup manifests import this
+# instead of copying the list; a new migration is added here and in apply_migrations.
+MIGRATION_IDS: tuple[str, ...] = (
+    INITIAL_MIGRATION_ID,
+    ASSETS_MIGRATION_ID,
+    CONVERSATION_MIGRATION_ID,
+    COGNITION_MIGRATION_ID,
+    ENTITY_ATTENTION_MIGRATION_ID,
+    ACTIVITY_MIGRATION_ID,
+    EMBEDDING_MIGRATION_ID,
+    EMOTION_MIGRATION_ID,
+    SELF_REL_MIGRATION_ID,
+    GOALS_MIGRATION_ID,
+    TEMPORAL_MIGRATION_ID,
+    SIM_MIGRATION_ID,
+    INNER_MIGRATION_ID,
+    CULTURE_MIGRATION_ID,
+    WORLD_MIGRATION_ID,
+    SKILL_MIGRATION_ID,
+    REFLECT_MIGRATION_ID,
+    CARE_ID_MIGRATION_ID,
+    MEMORY_CONTINUITY_MIGRATION_ID,
+    COGNITIVE_COMMIT_MIGRATION_ID,
+    EPISODE_SHARED_HISTORY_MIGRATION_ID,
+    PROSPECTIVE_INTENT_MIGRATION_ID,
+    HOTPATH_INDEX_MIGRATION_ID,
+)
 
 INITIAL_SQL = """
 CREATE TABLE IF NOT EXISTS schema_migrations (
@@ -116,27 +150,91 @@ def _sqlite_url(db_path: Path) -> str:
     return f"sqlite+aiosqlite:///{db_path.as_posix()}"
 
 
+# Connection-level pragmas applied to every pooled connection. WAL is a
+# persistent database property, so setting it here is idempotent and removes the
+# extra pooled checkout that apply_migrations used to perform on every start.
+# synchronous=NORMAL is the documented WAL pairing: a transaction stays durable
+# across an application crash; only an OS-level crash can lose the newest
+# commits, which is the accepted trade for a single-user local companion.
+_CONNECTION_PRAGMAS: tuple[str, ...] = (
+    "PRAGMA foreign_keys=ON",
+    "PRAGMA busy_timeout=5000",
+    "PRAGMA journal_mode=WAL",
+    "PRAGMA synchronous=NORMAL",
+)
+
+
 async def create_engine(db_path: Path) -> AsyncEngine:
+    """Create the single local SQLite engine.
+
+    pool_pre_ping is intentionally not set: the local file database is not a
+    network resource, so the extra SELECT 1 before every checkout only adds
+    round trips. A genuinely dead connection surfaces as a SQLite error, which
+    callers already report as a run failure.
+    """
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_async_engine(_sqlite_url(db_path), pool_pre_ping=True)
+    engine = create_async_engine(_sqlite_url(db_path))
 
     @event.listens_for(engine.sync_engine, "connect")
     def _on_connect(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
         cursor = dbapi_connection.cursor()
-        cursor.execute("PRAGMA foreign_keys=ON")
-        cursor.execute("PRAGMA busy_timeout=5000")
+        for pragma in _CONNECTION_PRAGMAS:
+            cursor.execute(pragma)
         cursor.close()
 
     return engine
 
 
+# Ordered (id, runner) pairs. Static SQL migrations carry their script; the
+# remaining entries are the numbered DDL functions defined below. Adding a
+# migration means adding one id constant, one entry here, and one function.
+_STATIC_MIGRATIONS: tuple[tuple[str, str], ...] = (
+    (INITIAL_MIGRATION_ID, INITIAL_SQL),
+    (ASSETS_MIGRATION_ID, ASSETS_SQL),
+)
+
+
+def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
+    """Late-bound so the DDL functions below can be defined after this module's head."""
+    return (
+        (CONVERSATION_MIGRATION_ID, _apply_0004_conversation),
+        (COGNITION_MIGRATION_ID, _apply_0005_cognition),
+        (ENTITY_ATTENTION_MIGRATION_ID, _apply_0006_entity_attention),
+        (ACTIVITY_MIGRATION_ID, _apply_0007_activity),
+        (EMBEDDING_MIGRATION_ID, _apply_0008_embedding),
+        (EMOTION_MIGRATION_ID, _apply_0009_emotion),
+        (SELF_REL_MIGRATION_ID, _apply_0010_self_rel),
+        (GOALS_MIGRATION_ID, _apply_0011_goals),
+        (TEMPORAL_MIGRATION_ID, _apply_0012_temporal),
+        (SIM_MIGRATION_ID, _apply_0013_sim),
+        (INNER_MIGRATION_ID, _apply_0014_inner),
+        (CULTURE_MIGRATION_ID, _apply_0015_culture),
+        (WORLD_MIGRATION_ID, _apply_0016_world),
+        (SKILL_MIGRATION_ID, _apply_0017_skill),
+        (REFLECT_MIGRATION_ID, _apply_0018_reflect),
+        (CARE_ID_MIGRATION_ID, _apply_0019_care_id),
+        (MEMORY_CONTINUITY_MIGRATION_ID, _apply_0020_memory_continuity),
+        (COGNITIVE_COMMIT_MIGRATION_ID, _apply_0021_cognitive_commit),
+        (EPISODE_SHARED_HISTORY_MIGRATION_ID, _apply_0022_episode_shared_history),
+        (PROSPECTIVE_INTENT_MIGRATION_ID, _apply_0023_prospective_intent),
+        (HOTPATH_INDEX_MIGRATION_ID, _apply_0024_hotpath_indexes),
+    )
+
+
 async def apply_migrations(engine: AsyncEngine) -> list[str]:
+    """Apply every not-yet-recorded migration once, in MIGRATION_IDS order.
+
+    The runner consults schema_migrations a single time and then walks the
+    ordered plan, so the number of SQL round trips is proportional to the
+    migrations actually pending rather than to the size of the plan. Each
+    migration still commits its own id, and the whole run shares one
+    transaction, so an interrupted run leaves the database on a migration
+    boundary exactly as before.
+    """
     applied: list[str] = []
-    static: list[tuple[str, str]] = [
-        (INITIAL_MIGRATION_ID, INITIAL_SQL),
-        (ASSETS_MIGRATION_ID, ASSETS_SQL),
-    ]
     async with engine.begin() as conn:
+        # The SQLite driver does not start a transaction for DDL implicitly.
+        await conn.execute(text("BEGIN IMMEDIATE"))
         await conn.execute(
             text(
                 """
@@ -150,227 +248,51 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
         existing = {
             row[0] for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
         }
-        for migration_id, sql in static:
-            if migration_id in existing:
-                continue
-            for stmt in _split_statements(sql):
-                await conn.execute(text(stmt))
+
+        async def _record(migration_id: str) -> None:
             await conn.execute(
                 text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
                 {"id": migration_id, "ts": _utc_now()},
             )
             applied.append(migration_id)
 
-        if CONVERSATION_MIGRATION_ID not in existing and CONVERSATION_MIGRATION_ID not in applied:
-            already = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if CONVERSATION_MIGRATION_ID not in already:
-                await _apply_0004_conversation(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": CONVERSATION_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(CONVERSATION_MIGRATION_ID)
+        for migration_id, sql in _STATIC_MIGRATIONS:
+            if migration_id in existing:
+                continue
+            for stmt in _split_statements(sql):
+                await conn.execute(text(stmt))
+            await _record(migration_id)
 
-        if COGNITION_MIGRATION_ID not in applied:
-            already2 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if COGNITION_MIGRATION_ID not in already2:
-                await _apply_0005_cognition(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": COGNITION_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(COGNITION_MIGRATION_ID)
+        for migration_id, runner in _numbered_migrations():
+            if migration_id in existing:
+                continue
+            await runner(conn)
+            await _record(migration_id)
 
-        if ENTITY_ATTENTION_MIGRATION_ID not in applied:
-            already3 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if ENTITY_ATTENTION_MIGRATION_ID not in already3:
-                await _apply_0006_entity_attention(conn)
+    # Hot-path indexes are pure derived state: creating them changes no row and
+    # no result, and every statement is CREATE INDEX IF NOT EXISTS. They are
+    # therefore reconciled on every start rather than only when their migration
+    # id is new. Without this, an installation that already recorded the
+    # migration id would never receive an index added to the list later, and a
+    # dropped or corrupted index would stay missing forever.
+    #
+    # The existence check is one query. Issuing all 12 CREATE INDEX IF NOT EXISTS
+    # statements unconditionally costs 12 statements on every start; with the
+    # check it costs one, plus only the statements that are actually needed.
+    async with engine.begin() as conn:
+        await conn.execute(text("BEGIN IMMEDIATE"))
+        present = {
+            row[0]
+            for row in (
                 await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": ENTITY_ATTENTION_MIGRATION_ID, "ts": _utc_now()},
+                    text("SELECT name FROM sqlite_master WHERE type = 'index'")
                 )
-                applied.append(ENTITY_ATTENTION_MIGRATION_ID)
+            ).all()
+        }
+        for name, statement in _HOTPATH_INDEXES:
+            if name not in present:
+                await conn.execute(text(statement))
 
-        if ACTIVITY_MIGRATION_ID not in applied:
-            already4 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if ACTIVITY_MIGRATION_ID not in already4:
-                await _apply_0007_activity(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": ACTIVITY_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(ACTIVITY_MIGRATION_ID)
-
-        if EMBEDDING_MIGRATION_ID not in applied:
-            already5 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if EMBEDDING_MIGRATION_ID not in already5:
-                await _apply_0008_embedding(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": EMBEDDING_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(EMBEDDING_MIGRATION_ID)
-
-        if EMOTION_MIGRATION_ID not in applied:
-            already6 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if EMOTION_MIGRATION_ID not in already6:
-                await _apply_0009_emotion(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": EMOTION_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(EMOTION_MIGRATION_ID)
-
-        if SELF_REL_MIGRATION_ID not in applied:
-            already7 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if SELF_REL_MIGRATION_ID not in already7:
-                await _apply_0010_self_rel(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": SELF_REL_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(SELF_REL_MIGRATION_ID)
-
-        if GOALS_MIGRATION_ID not in applied:
-            already8 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if GOALS_MIGRATION_ID not in already8:
-                await _apply_0011_goals(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": GOALS_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(GOALS_MIGRATION_ID)
-
-        if TEMPORAL_MIGRATION_ID not in applied:
-            already9 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if TEMPORAL_MIGRATION_ID not in already9:
-                await _apply_0012_temporal(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": TEMPORAL_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(TEMPORAL_MIGRATION_ID)
-
-        if SIM_MIGRATION_ID not in applied:
-            already10 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if SIM_MIGRATION_ID not in already10:
-                await _apply_0013_sim(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": SIM_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(SIM_MIGRATION_ID)
-
-        if INNER_MIGRATION_ID not in applied:
-            already11 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if INNER_MIGRATION_ID not in already11:
-                await _apply_0014_inner(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": INNER_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(INNER_MIGRATION_ID)
-
-        if CULTURE_MIGRATION_ID not in applied:
-            already12 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if CULTURE_MIGRATION_ID not in already12:
-                await _apply_0015_culture(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": CULTURE_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(CULTURE_MIGRATION_ID)
-
-        if WORLD_MIGRATION_ID not in applied:
-            already13 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if WORLD_MIGRATION_ID not in already13:
-                await _apply_0016_world(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": WORLD_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(WORLD_MIGRATION_ID)
-
-        if SKILL_MIGRATION_ID not in applied:
-            already14 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if SKILL_MIGRATION_ID not in already14:
-                await _apply_0017_skill(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": SKILL_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(SKILL_MIGRATION_ID)
-
-        if REFLECT_MIGRATION_ID not in applied:
-            already15 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if REFLECT_MIGRATION_ID not in already15:
-                await _apply_0018_reflect(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": REFLECT_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(REFLECT_MIGRATION_ID)
-
-        if CARE_ID_MIGRATION_ID not in applied:
-            already16 = {
-                row[0]
-                for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
-            }
-            if CARE_ID_MIGRATION_ID not in already16:
-                await _apply_0019_care_id(conn)
-                await conn.execute(
-                    text("INSERT INTO schema_migrations (id, applied_at) VALUES (:id, :ts)"),
-                    {"id": CARE_ID_MIGRATION_ID, "ts": _utc_now()},
-                )
-                applied.append(CARE_ID_MIGRATION_ID)
-
-    async with engine.connect() as conn:
-        await conn.execute(text("PRAGMA journal_mode=WAL"))
     return applied
 
 
@@ -1292,6 +1214,283 @@ async def _apply_0019_care_id(conn) -> None:  # type: ignore[no-untyped-def]
     )
 
 
+async def _apply_0020_memory_continuity(conn) -> None:  # type: ignore[no-untyped-def]
+    await _ensure_column(conn, "evidence_events", "message_id", "TEXT")
+    await _ensure_column(conn, "messages", "memory_revision", "INTEGER NOT NULL DEFAULT 0")
+    await _ensure_column(
+        conn, "interaction_evidence", "memory_revision", "INTEGER NOT NULL DEFAULT 0"
+    )
+    await _ensure_column(conn, "care_preferences", "memory_revision", "INTEGER NOT NULL DEFAULT 0")
+    await _ensure_column(
+        conn, "relationship_agreements", "memory_revision", "INTEGER NOT NULL DEFAULT 0"
+    )
+    for statement in _split_statements("""
+        CREATE TABLE assertion_sources (
+            assertion_id TEXT NOT NULL REFERENCES assertions(id),
+            evidence_id TEXT NOT NULL REFERENCES evidence_events(id),
+            relation TEXT NOT NULL DEFAULT 'supports',
+            created_at TEXT NOT NULL,
+            PRIMARY KEY (assertion_id, evidence_id)
+        );
+        CREATE INDEX idx_assertion_sources_evidence ON assertion_sources (evidence_id);
+        INSERT INTO assertion_sources (assertion_id, evidence_id, created_at)
+            SELECT a.id, a.source_evidence_id, a.created_at FROM assertions a
+            JOIN evidence_events e ON e.id = a.source_evidence_id;
+        CREATE TABLE memory_retrieval_traces (
+            id TEXT PRIMARY KEY,
+            query TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            candidates_json TEXT NOT NULL,
+            selected_json TEXT NOT NULL,
+            created_at TEXT NOT NULL
+        );
+        CREATE TABLE memory_context_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL DEFAULT 0,
+            reset_at TEXT
+        );
+        INSERT INTO memory_context_state (id, revision) VALUES (1, 0);
+    """):
+        await conn.execute(text(statement))
+    # Revision fences survive clock changes and SQLite rowid reuse/VACUUM.
+    for table in ("messages", "interaction_evidence"):
+        await conn.execute(
+            text(f"""
+            CREATE TRIGGER {table}_memory_revision AFTER INSERT ON {table}
+            BEGIN
+                UPDATE {table} SET memory_revision =
+                    (SELECT revision FROM memory_context_state WHERE id = 1)
+                WHERE id = NEW.id;
+            END
+        """)
+        )
+    for table, key in (
+        ("care_preferences", "pref_id"),
+        ("relationship_agreements", "agreement_id"),
+    ):
+        await conn.execute(
+            text(f"""
+            CREATE TRIGGER {table}_memory_revision AFTER INSERT ON {table}
+            BEGIN
+                UPDATE {table} SET memory_revision =
+                    (SELECT revision FROM memory_context_state WHERE id = 1)
+                WHERE {key} = NEW.{key};
+            END
+        """)
+        )
+    from sora.cognition.lifecycle import (
+        clear_forgotten_nickname,
+        invalidate_assertions,
+        invalidate_projections,
+    )
+
+    legacy_deleted = set(
+        (
+            await conn.execute(
+                text("""
+        SELECT id FROM assertions WHERE status = 'deleted'
+            OR id IN (SELECT target_id FROM memory_tombstones WHERE target_type = 'assertion')
+            OR source_evidence_id IN
+                (SELECT target_id FROM memory_tombstones WHERE target_type = 'evidence')
+    """)
+            )
+        ).scalars()
+    )
+    await invalidate_assertions(conn, legacy_deleted, "legacy_forget", _utc_now())
+    forgotten = set(
+        (
+            await conn.execute(
+                text("""
+        SELECT target_id FROM memory_tombstones WHERE target_type IN ('assertion', 'evidence')
+    """)
+            )
+        )
+        .scalars()
+        .all()
+    )
+    if forgotten:
+        await invalidate_projections(conn, forgotten, "legacy_forget", _utc_now())
+        await clear_forgotten_nickname(conn)
+    for statement in _split_statements("""
+        UPDATE memory_context_state SET revision = 1,
+            reset_at = (SELECT MAX(created_at) FROM memory_tombstones)
+            WHERE EXISTS (SELECT 1 FROM memory_tombstones);
+        DELETE FROM working_memory WHERE EXISTS (SELECT 1 FROM memory_tombstones);
+        DELETE FROM attention_focus WHERE EXISTS (SELECT 1 FROM memory_tombstones);
+        DELETE FROM confidence_claims WHERE EXISTS (SELECT 1 FROM memory_tombstones);
+    """):
+        await conn.execute(text(statement))
+
+
+async def _apply_0021_cognitive_commit(conn) -> None:  # type: ignore[no-untyped-def]
+    """Unified cognitive commit ledger: commit counter + explanation traces (11.2)."""
+    for statement in _split_statements("""
+        CREATE TABLE IF NOT EXISTS cognitive_state (
+            id INTEGER PRIMARY KEY CHECK (id = 1),
+            revision INTEGER NOT NULL DEFAULT 0,
+            updated_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS commit_traces (
+            id TEXT PRIMARY KEY,
+            revision INTEGER NOT NULL,
+            owner TEXT NOT NULL,
+            evidence_json TEXT NOT NULL DEFAULT '[]',
+            change_json TEXT NOT NULL DEFAULT '{}',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_commit_traces_revision
+            ON commit_traces(revision);
+    """):
+        await conn.execute(text(statement))
+    await conn.execute(
+        text(
+            """
+            INSERT INTO cognitive_state (id, revision, updated_at)
+            VALUES (1, 0, :ts)
+            ON CONFLICT(id) DO NOTHING
+            """
+        ),
+        {"ts": _utc_now()},
+    )
+
+
+async def _apply_0022_episode_shared_history(conn) -> None:  # type: ignore[no-untyped-def]
+    """Episode lifecycle fields and multi-perspective appraisal links (11.3)."""
+    for table, col, decl in (
+        ("episodes", "participants_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("episodes", "activity_id", "TEXT"),
+        ("episodes", "subjective_summary", "TEXT NOT NULL DEFAULT ''"),
+        ("episodes", "closure_state", "TEXT NOT NULL DEFAULT 'open'"),
+        ("appraisals", "episode_id", "TEXT"),
+        ("appraisals", "supersedes_id", "TEXT"),
+        ("appraisals", "status", "TEXT NOT NULL DEFAULT 'active'"),
+        ("appraisals", "revision", "INTEGER NOT NULL DEFAULT 1"),
+    ):
+        await _ensure_column(conn, table, col, decl)
+
+
+async def _apply_0023_prospective_intent(conn) -> None:  # type: ignore[no-untyped-def]
+    """Future cues that may be proposed once, then closed by expiry, completion, or forget."""
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS prospective_intentions (
+                intention_id TEXT PRIMARY KEY,
+                cue TEXT NOT NULL,
+                action TEXT NOT NULL,
+                due_at TEXT,
+                status TEXT NOT NULL DEFAULT 'open',
+                source_evidence_id TEXT,
+                created_at TEXT NOT NULL,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+# Indexes for the query shapes the runtime actually issues. Every entry is
+# CREATE INDEX IF NOT EXISTS, so re-running the migration on an existing
+# database only pays a schema lookup when the index is already present.
+#
+# * evidence_events: _ANSWERABLE scans evidence by id; the tombstone/replay
+#   checks look up evidence rowid order; episode summaries join by run.
+# * appraisals: episode and tool appraisal lookups filter on event_ref.
+# * tool_operations: run recovery and recent tool evidence filter on run_id.
+# * messages/runs: history reads and restart recovery filter on conversation.
+# * index_outbox: drain and null-cache sweeps filter space + state, and the
+#   rebuild verifies pending deletes by generation.
+_HOTPATH_INDEXES: tuple[tuple[str, str], ...] = (
+    (
+        "idx_evidence_conversation",
+        "CREATE INDEX IF NOT EXISTS idx_evidence_conversation "
+        "ON evidence_events (conversation_id, recorded_at)",
+    ),
+    (
+        "idx_evidence_run",
+        "CREATE INDEX IF NOT EXISTS idx_evidence_run ON evidence_events (run_id)",
+    ),
+    (
+        # Episode and tool appraisals are always read back by episode_id.
+        "idx_appraisals_episode",
+        "CREATE INDEX IF NOT EXISTS idx_appraisals_episode "
+        "ON appraisals (episode_id, status, created_at)",
+    ),
+    (
+        "idx_tool_ops_run",
+        "CREATE INDEX IF NOT EXISTS idx_tool_ops_run ON tool_operations (run_id, created_at)",
+    ),
+    (
+        # history() filters by conversation and walks rowid DESC. Indexing the
+        # conversation alone lets SQLite seek to that conversation and read
+        # rowids in index order; adding created_at would force a sort instead.
+        "idx_messages_conversation",
+        "CREATE INDEX IF NOT EXISTS idx_messages_conversation "
+        "ON messages (conversation_id)",
+    ),
+    (
+        "idx_messages_run",
+        "CREATE INDEX IF NOT EXISTS idx_messages_run ON messages (run_id)",
+    ),
+    (
+        "idx_runs_conversation",
+        "CREATE INDEX IF NOT EXISTS idx_runs_conversation "
+        "ON runs (conversation_id, started_at)",
+    ),
+    (
+        # Restart recovery scans runs for unfinished statuses on every start.
+        # Almost every historical row is 'complete', so status is selective.
+        "idx_runs_status",
+        "CREATE INDEX IF NOT EXISTS idx_runs_status ON runs (status, started_at)",
+    ),
+    (
+        "idx_outbox_pending",
+        "CREATE INDEX IF NOT EXISTS idx_outbox_pending "
+        "ON index_outbox (space_id, state, created_at)",
+    ),
+    (
+        "idx_emb_cache_lookup",
+        "CREATE INDEX IF NOT EXISTS idx_emb_cache_lookup "
+        "ON embedding_cache (space_id, generation, target_id)",
+    ),
+    (
+        # MAX(created_at) is part of the lineage state digest (lineage.get) and
+        # "created_at > :t" is the restore-safety scan. Without this index both
+        # read every message row: measured 3.6 ms and 3.2 ms at 20000 messages,
+        # against 0.9 ms and 1.3 ms with it. It also serves the model-context
+        # history query, which orders by rowid.
+        "idx_messages_created_at",
+        "CREATE INDEX IF NOT EXISTS idx_messages_created_at ON messages (created_at)",
+    ),
+    (
+        # The entity_exact route compares lower(object) and lower(subject). Without
+        # an index on the expression SQLite scans every assertion, so retrieval
+        # degrades as the fact database grows (measured: 0.32 ms at 500 facts,
+        # 2.48 ms at 5000). With these it stays flat at ~0.3 ms.
+        "idx_assertions_lower_object",
+        "CREATE INDEX IF NOT EXISTS idx_assertions_lower_object ON assertions(lower(object))",
+    ),
+    (
+        "idx_assertions_lower_subject",
+        "CREATE INDEX IF NOT EXISTS idx_assertions_lower_subject ON assertions(lower(subject))",
+    ),
+)
+
+
+async def _apply_0024_hotpath_indexes(conn) -> None:  # type: ignore[no-untyped-def]
+    """Add the indexes the runtime hot paths rely on.
+
+    Indexes are derived state: dropping and recreating them changes no row and
+    no result, so this migration is safe to replay. SQLite has no
+    "CREATE INDEX IF NOT EXISTS ... WHERE NOT EXISTS" for the sqlite_master
+    lookup, but the IF NOT EXISTS form already skips the build when present.
+    """
+    for _name, statement in _HOTPATH_INDEXES:
+        await conn.execute(text(statement))
+
+
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:
     async with engine.begin() as conn:
         for key, value in (
@@ -1319,6 +1518,52 @@ async def health_probe(engine: AsyncEngine) -> bool:
             return int(row) >= 1
     except Exception:
         return False
+
+
+async def maintain_database(engine: AsyncEngine) -> dict[str, int]:
+    """WAL checkpoint and PRAGMA optimize (retention spec section 8).
+
+    The WAL grows with every write and is only folded back into the main
+    database by a checkpoint, so without this the -wal file grows for the whole
+    session. PRAGMA optimize lets SQLite refresh the statistics its planner
+    uses, which keeps the hot-path indexes actually chosen as tables grow.
+
+    Both are maintenance, not correctness: a failure here must not stop the
+    application, so callers treat an exception as "maintenance skipped".
+    """
+    from sqlalchemy import text
+
+    result: dict[str, int] = {"checkpointed_pages": 0, "optimize": 0, "skipped": 0}
+    async with engine.connect() as conn:
+        try:
+            # A TRUNCATE checkpoint needs exclusive access. On a normal start
+            # nothing else is writing and this is ~15 ms, but if another writer
+            # does hold a transaction, the pooled 5000 ms busy timeout would stall
+            # the caller for five seconds per statement (measured 11 s for the
+            # pair). Maintenance is optional, so it gets a short budget and gives
+            # up quickly instead of delaying startup. Measured worst case after
+            # this change: 0.7 s, and 0.0 s when there is no contention.
+            await conn.execute(text("PRAGMA busy_timeout=250"))
+            for key, statement in (
+                ("checkpointed_pages", "PRAGMA wal_checkpoint(TRUNCATE)"),
+                ("optimize", "PRAGMA optimize"),
+            ):
+                try:
+                    row = (await conn.execute(text(statement))).first()
+                    if key == "checkpointed_pages":
+                        result[key] = int(row[1] or 0) if row is not None else 0
+                    else:
+                        result[key] = 1
+                except Exception:
+                    result["skipped"] += 1
+        finally:
+            # busy_timeout is per connection; restore it before the connection
+            # goes back to the pool so ordinary writes keep their 5 s budget.
+            try:
+                await conn.execute(text("PRAGMA busy_timeout=5000"))
+            except Exception:
+                pass
+    return result
 
 
 async def dispose_engine(engine: AsyncEngine) -> None:

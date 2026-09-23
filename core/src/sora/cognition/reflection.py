@@ -8,6 +8,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.cognition.sources import validate_refs
 from sora.cognition.store import AssertionStatus
 
 
@@ -26,6 +27,13 @@ class ReflectionStore:
             raise ValueError("reflection requires evidence refs")
         rid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE memory_context_state SET revision = revision WHERE id=1")
+            )
+            # Typed existence + tombstone validation (11.2): reflections may only
+            # cite evidence, assertions, episodes or other reflections that exist
+            # and are not forgotten. The batch is all-or-nothing.
+            await validate_refs(conn, evidence)
             await conn.execute(
                 text(
                     """
@@ -90,7 +98,7 @@ class ReflectionStore:
                     {"st": AssertionStatus.ACTIVE.value},
                 )
             ).all()
-        # Note: supersede means count often 1; also scan historical superseded
+        # Include historical revisions, but never derive again from forgotten sources.
         async with self._engine.connect() as conn:
             hist = (
                 await conn.execute(
@@ -98,7 +106,9 @@ class ReflectionStore:
                         """
                         SELECT predicate, COUNT(*), GROUP_CONCAT(id)
                         FROM assertions
-                        WHERE subject = 'user'
+                        WHERE subject = 'user' AND status IN ('active', 'superseded')
+                          AND NOT EXISTS (SELECT 1 FROM memory_tombstones t
+                                          WHERE t.target_id = assertions.id)
                         GROUP BY predicate
                         HAVING COUNT(*) >= 2
                         """
@@ -106,20 +116,41 @@ class ReflectionStore:
                 )
             ).all()
         created = []
-        for pred, _n, ids in list(rows) + list(hist):
-            evidence = [x for x in str(ids or "").split(",") if x][:5]
-            if len(evidence) < 2:
+        for pred, _n, ids in hist or rows:
+            assertion_ids = [x for x in str(ids or "").split(",") if x][:5]
+            if len(assertion_ids) < 2:
                 continue
             text_content = f"用户多次提及与「{pred}」相关的事（归纳自断言，非新事实）"
             created.append(
                 await self.add_reflection(
                     kind="insight",
                     text_content=text_content,
-                    evidence=evidence,
+                    evidence=[f"assertion:{a}" for a in assertion_ids],
                     confidence=0.6,
                 )
             )
         return created
+
+
+# name -> (max_rows, keep_days). Trace tables follow the retention spec §6:
+# a recent window keeps full traces, and nothing here silently deletes user
+# memory. "evidence" is observe-only because raw evidence is append-only.
+# policy name -> (table, id column, mode). mode is "archive" (keep the row,
+# change status), "trim" (delete derived diagnostics), or "observe" (report
+# only, because the table is an append-only ledger of raw evidence).
+_POLICY_TARGETS: dict[str, tuple[str, str, str]] = {
+    "evidence": ("evidence_events", "id", "observe"),
+    "reflections": ("reflections", "reflection_id", "archive"),
+    "retrieval_trace": ("memory_retrieval_traces", "id", "trim"),
+    "commit_trace": ("commit_traces", "id", "trim"),
+}
+
+_DEFAULT_POLICIES: tuple[tuple[str, int, int], ...] = (
+    ("evidence", 5000, 365),
+    ("reflections", 200, 365),
+    ("retrieval_trace", 2000, 30),
+    ("commit_trace", 2000, 30),
+)
 
 
 class RetentionStore:
@@ -131,24 +162,17 @@ class RetentionStore:
         if self._ensured:
             return
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO retention_policies (name, max_rows, keep_days, enabled)
-                    VALUES ('evidence', 5000, 365, 1)
-                    ON CONFLICT(name) DO NOTHING
-                    """
+            for name, max_rows, keep_days in _DEFAULT_POLICIES:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO retention_policies (name, max_rows, keep_days, enabled)
+                        VALUES (:name, :max_rows, :keep_days, 1)
+                        ON CONFLICT(name) DO NOTHING
+                        """
+                    ),
+                    {"name": name, "max_rows": max_rows, "keep_days": keep_days},
                 )
-            )
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO retention_policies (name, max_rows, keep_days, enabled)
-                    VALUES ('reflections', 200, 365, 1)
-                    ON CONFLICT(name) DO NOTHING
-                    """
-                )
-            )
         self._ensured = True
 
     async def apply_retention(self) -> list[dict[str, Any]]:
@@ -164,16 +188,17 @@ class RetentionStore:
         for name, max_rows, _keep, enabled in pols:
             if not int(enabled):
                 continue
-            table = "evidence_events" if name == "evidence" else "reflections"
-            id_col = "id" if name == "evidence" else "reflection_id"
-            status_col = None if name == "evidence" else "status"
+            plan = _POLICY_TARGETS.get(name)
+            if plan is None:
+                continue
+            table, id_col, mode = plan
             async with self._engine.begin() as conn:
                 total = (await conn.execute(text(f"SELECT COUNT(*) FROM {table}"))).scalar_one()
                 overflow = int(total) - int(max_rows)
                 count = 0
                 if overflow > 0:
-                    # archive oldest reflections; evidence is append-only — log only
-                    if status_col:
+                    if mode == "archive":
+                        # Reflections keep their row; status carries the state.
                         rows = (
                             await conn.execute(
                                 text(
@@ -190,10 +215,30 @@ class RetentionStore:
                                 {"id": rid},
                             )
                             count += 1
+                    elif mode == "trim":
+                        # Diagnostic traces: bounded window, oldest first. This
+                        # deletes only derived diagnostics, never user memory or
+                        # the evidence a user asked to keep.
+                        #
+                        # The delete uses a LIMITed subquery rather than an
+                        # expanding IN list. A parameter list is capped by
+                        # SQLITE_MAX_VARIABLE_NUMBER (32766 here), so a backlog
+                        # larger than that would fail the whole retention run;
+                        # a subquery has no such ceiling and needs no round trip
+                        # to fetch the ids first.
+                        result = await conn.execute(
+                            text(
+                                f"DELETE FROM {table} WHERE rowid IN ("
+                                f"  SELECT rowid FROM {table} ORDER BY created_at ASC LIMIT :n"
+                                f")"
+                            ),
+                            {"n": overflow},
+                        )
+                        count = int(result.rowcount or 0)
                     else:
-                        count = overflow  # report only
+                        count = overflow  # observe only: raw evidence is append-only
                 aid = str(uuid.uuid4())
-                action = "archive" if status_col else "observe_only"
+                action = {"archive": "archive", "trim": "trim", "observe": "observe_only"}[mode]
                 await conn.execute(
                     text(
                         """

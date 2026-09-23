@@ -1,0 +1,754 @@
+from __future__ import annotations
+
+import asyncio
+import hashlib
+import json
+import os
+import socket
+import subprocess
+import sys
+from dataclasses import replace
+from types import SimpleNamespace
+from uuid import uuid4
+
+import httpx
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+from starlette.testclient import TestClient
+from websockets.asyncio.client import connect
+
+from sora.application.conversation import ConversationStore
+from sora.capability.tools import ToolRuntime
+from sora.cognition.store import CognitionStore
+from sora.gateway import GatewayConfig, LocalChannelGateway
+from sora.gateway.config import MAX_BODY_BYTES, Binding, IncomingMessage, disabled_status
+from sora.gateway.http import create_gateway_app
+from sora.gateway.store import route_key
+from sora.ipc import CoreContext, create_ipc_app
+from sora.ipc.server import handle_command
+from sora.ports.model import ModelChunk
+from sora.protocol import Envelope
+from sora.runtime.runs import RunController
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+TOKEN = "gateway-test-secret-32-characters-long"
+SHELL_TOKEN = "desktop-session-only"
+BINDINGS = (
+    Binding(channel="qq", account_id="bot-a", sender_id="owner"),
+    Binding(channel="qq", account_id="bot-b", sender_id="owner"),
+    Binding(channel="wechat", account_id="bot-a", sender_id="owner"),
+    Binding(channel="custom", account_id="bot-a", sender_id="owner"),
+    Binding(channel="qq", account_id="bot-a", sender_id="owner-other-id"),
+)
+HEADERS = {"Authorization": f"Bearer {TOKEN}", "X-Sora-Account-ID": "bot-a"}
+
+
+def envelope(**changes):
+    return {
+        "channel": "qq",
+        "sender_id": "owner",
+        "conversation_key": "direct",
+        "message_id": "message-1",
+        "text": "hello",
+        **changes,
+    }
+
+
+class EchoModel:
+    profile_id = "gateway-contract-test"
+    supports_tools = False
+
+    def __init__(self):
+        self.calls = []
+        self.ready = asyncio.Event()
+        self.release = asyncio.Event()
+        self.release.set()
+        self.failure = False
+        self.reply = None
+
+    async def stream(self, **kwargs):
+        self.calls.append(kwargs)
+        self.ready.set()
+        yield ModelChunk(text="partial:")
+        await self.release.wait()
+        if self.failure:
+            raise RuntimeError("provider credential PRIVATE_API_KEY SQL data path")
+        yield ModelChunk(text=self.reply or kwargs["user_text"], done=True)
+
+
+@pytest_asyncio.fixture
+async def setup(tmp_path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    cognition = CognitionStore(engine)
+    model = EchoModel()
+
+    async def health():
+        return True
+
+    ctx = CoreContext(
+        token=SHELL_TOKEN,
+        data_dir=str(tmp_path),
+        health_fn=health,
+        conversations=store,
+        cognition=cognition,
+    )
+    runs = RunController(store, model, ctx.emit, cognition=cognition)
+    ctx.runs = runs
+    config = GatewayConfig(
+        enabled=True,
+        token=TOKEN,
+        bindings=BINDINGS,
+        port=0,
+        timeout_s=5,
+        response_wait_s=2,
+    )
+    gateway = LocalChannelGateway(ctx, engine, config)
+    ctx.gateway = gateway
+    await gateway.start()
+    assert gateway.state == "listening"
+    transport = httpx.ASGITransport(app=create_gateway_app(gateway), client=("127.0.0.1", 34567))
+    async with httpx.AsyncClient(
+        transport=transport, base_url="http://127.0.0.1", headers=HEADERS
+    ) as client:
+        yield SimpleNamespace(
+            engine=engine,
+            store=store,
+            cognition=cognition,
+            model=model,
+            ctx=ctx,
+            runs=runs,
+            config=config,
+            gateway=gateway,
+            client=client,
+        )
+    await gateway.close()
+    for rid in list(runs._active):
+        await runs.cancel(rid)
+    await dispose_engine(engine)
+
+
+def env(**changes):
+    return {
+        "SORA_GATEWAY_ENABLED": "1",
+        "SORA_GATEWAY_TOKEN": TOKEN,
+        "SORA_GATEWAY_ALLOWLIST": json.dumps([b.model_dump() for b in BINDINGS]),
+        **changes,
+    }
+
+
+def test_configuration_is_opt_in_and_redacted():
+    assert GatewayConfig.from_env(shell_token=SHELL_TOKEN, environ={}) == GatewayConfig()
+    assert (
+        GatewayConfig.from_env(shell_token=SHELL_TOKEN, environ=env(SORA_GATEWAY_ENABLED="0"))
+        == GatewayConfig()
+    )
+    configured = GatewayConfig.from_env(shell_token=SHELL_TOKEN, environ=env())
+    assert configured.enabled and configured.error is None
+    assert configured.port == 18791 and configured.timeout_s == 60
+    assert TOKEN not in repr(configured)
+
+
+@pytest.mark.parametrize(
+    "change,code",
+    [
+        ({"SORA_GATEWAY_ENABLED": "true"}, "invalid_enabled"),
+        ({"SORA_GATEWAY_TOKEN": "short"}, "invalid_token"),
+        ({"SORA_GATEWAY_TOKEN": "x" * 32 + "\n"}, "invalid_token"),
+        ({"SORA_GATEWAY_ALLOWLIST": "[]"}, "invalid_allowlist"),
+        ({"SORA_GATEWAY_ALLOWLIST": "{}"}, "invalid_allowlist"),
+        ({"SORA_GATEWAY_ALLOWLIST": "[not-json]"}, "invalid_allowlist"),
+        (
+            {"SORA_GATEWAY_ALLOWLIST": '[{"channel":"qq","account_id":"*","sender_id":"a"}]'},
+            "invalid_allowlist",
+        ),
+        ({"SORA_GATEWAY_ALLOWLIST": '[{"channel":"qq","sender_id":"a"}]'}, "invalid_allowlist"),
+        ({"SORA_GATEWAY_TIMEOUT_S": "121"}, "invalid_limits"),
+        ({"SORA_GATEWAY_PORT": "-1"}, "invalid_limits"),
+    ],
+)
+def test_invalid_configuration_fails_closed(change, code):
+    config = GatewayConfig.from_env(shell_token=SHELL_TOKEN, environ=env(**change))
+    assert config.error == code and not config.token
+
+
+def test_shell_token_cannot_be_shared():
+    assert GatewayConfig.from_env(shell_token=TOKEN, environ=env()).error == "shared_shell_token"
+
+
+async def test_zero_config_opens_no_socket_or_schema(setup):
+    s = setup
+    async with s.engine.begin() as conn:
+        await conn.execute(text("DROP TABLE gateway_requests"))
+        await conn.execute(text("DROP TABLE gateway_routes"))
+    gateway = LocalChannelGateway(s.ctx, s.engine, GatewayConfig())
+    await gateway.start()
+    assert gateway.status() == disabled_status()
+    assert gateway._socket is None
+    async with s.engine.connect() as conn:
+        assert (
+            await conn.scalar(
+                text("SELECT count(*) FROM sqlite_master WHERE name LIKE 'gateway_%'")
+            )
+            == 0
+        )
+
+
+async def test_loopback_listener_and_no_admin_routes(setup):
+    s = setup
+    assert s.gateway._socket.getsockname()[0] == "127.0.0.1"
+    url = s.gateway.status()["endpoint"]
+    async with httpx.AsyncClient(trust_env=False, headers=HEADERS) as client:
+        reply = await client.post(url, json=envelope())
+        assert reply.status_code == 200
+        assert reply.json()["reply_text"] == "partial:hello"
+        for path in ("/ws", "/health", "/openapi.json", "/onboarding", "/gateway.status"):
+            assert (await client.get(url.replace("/v1/messages", path))).status_code == 404
+    assert (
+        await s.client.post("/v1/messages", json=envelope(type="memory.forget"))
+    ).status_code == 422
+
+
+async def test_port_conflict_reports_unavailable(setup):
+    s = setup
+    config = replace(s.config, port=s.gateway.port)
+    gateway = LocalChannelGateway(s.ctx, s.engine, config)
+    await gateway.start()
+    assert gateway.status()["state"] == "unavailable"
+    assert gateway.status()["error"] == "bind_failed"
+    assert gateway.status()["endpoint"] is None
+    await gateway.close()
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        {"Authorization": ""},
+        {"Authorization": f"Bearer {SHELL_TOKEN}"},
+        {"Authorization": "Bearer wrong"},
+    ],
+)
+async def test_authentication_precedes_payload_processing(setup, headers):
+    result = await setup.client.post("/v1/messages", content=b"bad-json", headers=headers)
+    assert result.status_code == 401
+    assert result.json()["error"]["code"] == "unauthorized"
+    assert setup.model.calls == []
+
+
+@pytest.mark.parametrize(
+    "payload,headers",
+    [
+        (envelope(sender_id="other-person"), {}),
+        (envelope(), {"X-Sora-Account-ID": "unknown-account"}),
+        (envelope(), {"X-Sora-Account-ID": ""}),
+        (envelope(), {"Origin": "http://localhost"}),
+        (envelope(), {"Host": "untrusted.example"}),
+    ],
+)
+async def test_unallowed_bindings_and_browser_requests_rejected(setup, payload, headers):
+    response = await setup.client.post("/v1/messages", json=payload, headers=headers)
+    assert response.status_code == 403
+    assert setup.model.calls == []
+
+
+async def test_remote_peer_cannot_spoof_loopback_with_forwarded_header(setup):
+    transport = httpx.ASGITransport(
+        app=create_gateway_app(setup.gateway), client=("192.0.2.10", 54321)
+    )
+    async with httpx.AsyncClient(transport=transport, base_url="http://127.0.0.1") as client:
+        response = await client.post(
+            "/v1/messages",
+            json=envelope(),
+            headers={**HEADERS, "X-Forwarded-For": "127.0.0.1"},
+        )
+    assert response.status_code == 403
+
+
+@pytest.mark.parametrize(
+    "changes",
+    [
+        {"text": ""},
+        {"text": " \n"},
+        {"text": "x" * 4097},
+        {"text": 1},
+        {"text": "\x00"},
+        {"sender_id": "x" * 129},
+        {"conversation_key": "\n"},
+        {"message_id": ""},
+        {"channel": "telegram"},
+        {"token": "secret"},
+    ],
+)
+async def test_envelope_limits_and_sanitized_validation(setup, changes):
+    response = await setup.client.post("/v1/messages", json=envelope(**changes))
+    assert response.status_code == 422
+    assert response.json() == {"status": "rejected", "error": {"code": "invalid_envelope"}}
+
+
+async def test_wire_limits_query_and_content_type(setup):
+    s = setup
+    assert (await s.client.post("/v1/messages?token=private", json=envelope())).status_code == 400
+    assert (await s.client.post("/v1/messages", content="{}")).status_code == 415
+    headers = {"Content-Type": "application/json"}
+    assert (
+        await s.client.post("/v1/messages", content="x" * (MAX_BODY_BYTES + 1), headers=headers)
+    ).status_code == 413
+
+    async def chunks():
+        yield b"x" * 20000
+        yield b"y" * 20000
+
+    assert (
+        await s.client.post("/v1/messages", content=chunks(), headers=headers)
+    ).status_code == 413
+    assert (
+        await s.client.post("/v1/messages", content=b'{"text":"\\ud800"}', headers=headers)
+    ).status_code == 422
+    assert (
+        await s.client.post("/v1/messages", content=b"not-json", headers=headers)
+    ).status_code == 400
+
+
+async def test_reply_scoped_to_request_and_core_memory_path(setup):
+    s = setup
+    desktop = await s.store.create_conversation()
+    await s.store.insert_message(
+        conversation_id=desktop, role="assistant", content="PRIVATE_DESKTOP_REPLY"
+    )
+    payload = envelope(text="\u6211\u559c\u6b22\u5496\u5561\u3002")
+    response = await s.client.post("/v1/messages", json=payload)
+    assert response.status_code == 200
+    assert response.json() == {
+        **{k: v for k, v in payload.items() if k != "text"},
+        "status": "completed",
+        "duplicate": False,
+        "reply_text": "partial:" + payload["text"],
+    }
+    row = await s.gateway.store.get(route_key(IncomingMessage(**payload), "bot-a"), "message-1")
+    assert row["conversation_id"] != desktop
+    hits = await s.cognition.search_active("\u5496\u5561")
+    assert hits
+    source = (await s.cognition.explain(hits[0].id))["sources"][0]
+    assert source["conversation_id"] == row["conversation_id"]
+    async with s.engine.connect() as conn:
+        assert (
+            await conn.scalar(
+                text("SELECT run_id FROM evidence_events WHERE id = :eid"), {"eid": source["id"]}
+            )
+            == row["run_id"]
+        )
+    assert "PRIVATE_DESKTOP_REPLY" not in json.dumps(s.model.calls)
+    assert "PRIVATE_DESKTOP_REPLY" not in response.text
+
+
+async def test_stable_mapping_and_independent_dedupe_scopes(setup):
+    s = setup
+    first = envelope()
+    await s.client.post("/v1/messages", json=first)
+    replay = await s.client.post("/v1/messages", json=first)
+    assert replay.json()["duplicate"] is True and len(s.model.calls) == 1
+    conflict = await s.client.post("/v1/messages", json=envelope(text="changed"))
+    assert conflict.status_code == 409
+    assert conflict.json()["error"]["code"] == "idempotency_conflict"
+    for payload, account in [
+        (envelope(channel="wechat"), "bot-a"),
+        (envelope(channel="custom"), "bot-a"),
+        (envelope(conversation_key="second-thread"), "bot-a"),
+        (envelope(sender_id="owner-other-id"), "bot-a"),
+        (envelope(), "bot-b"),
+    ]:
+        result = await s.client.post(
+            "/v1/messages", json=payload, headers={"X-Sora-Account-ID": account}
+        )
+        assert result.status_code == 200 and not result.json()["duplicate"]
+    assert len(s.model.calls) == 6
+    followup = await s.client.post(
+        "/v1/messages", json=envelope(message_id="message-2", text="next")
+    )
+    assert followup.status_code == 200
+    assert {m["content"] for m in s.model.calls[-1]["history"]} == {"hello", "partial:hello"}
+    async with s.engine.connect() as conn:
+        assert await conn.scalar(text("SELECT count(*) FROM gateway_routes")) == 6
+
+
+async def test_concurrent_duplicates_and_backpressure(setup):
+    s = setup
+    s.model.release.clear()
+    s.gateway.config = replace(s.config, response_wait_s=0.05, max_inflight=1)
+    first = asyncio.create_task(s.client.post("/v1/messages", json=envelope()))
+    await asyncio.wait_for(s.model.ready.wait(), 3)
+    duplicate = await s.client.post("/v1/messages", json=envelope())
+    assert duplicate.status_code == 202 and duplicate.json()["duplicate"] is True
+    assert duplicate.headers["retry-after"] == "1"
+    assert "reply_text" not in duplicate.json()
+    busy = await s.client.post("/v1/messages", json=envelope(message_id="next"))
+    assert busy.status_code == 409 and busy.json()["error"]["code"] == "conversation_busy"
+    full = await s.client.post("/v1/messages", json=envelope(conversation_key="other"))
+    assert full.status_code == 429 and full.json()["error"]["code"] == "gateway_busy"
+    assert (await first).status_code == 202
+    s.model.release.set()
+    s.gateway.config = s.config
+    complete = await s.client.post("/v1/messages", json=envelope())
+    assert complete.status_code == 200 and len(s.model.calls) == 1
+    # Busy requests were not claimed, and may be submitted unchanged later.
+    assert (
+        await s.client.post("/v1/messages", json=envelope(message_id="next"))
+    ).status_code == 200
+
+
+async def test_cancel_is_scoped_terminal_and_never_returns_partial(setup):
+    s = setup
+    s.model.release.clear()
+    pending = asyncio.create_task(s.client.post("/v1/messages", json=envelope()))
+    await asyncio.wait_for(s.model.ready.wait(), 3)
+    key = {k: v for k, v in envelope().items() if k != "text"}
+    other = await s.client.post("/v1/messages/cancel", json={**key, "conversation_key": "other"})
+    assert other.status_code == 404
+    cancelled = await s.client.post("/v1/messages/cancel", json=key)
+    assert cancelled.status_code == 409 and cancelled.json()["status"] == "cancelled"
+    assert "reply_text" not in cancelled.json()
+    assert (await pending).json()["status"] == "cancelled"
+    retry = await s.client.post("/v1/messages", json=envelope())
+    assert retry.json()["status"] == "cancelled" and len(s.model.calls) == 1
+    row = await s.gateway.store.get(route_key(IncomingMessage(**envelope()), "bot-a"), "message-1")
+    assert (await s.store.get_run(row["run_id"])).status == "cancelled"
+
+
+async def test_client_disconnect_does_not_cancel_owned_job(setup):
+    s = setup
+    s.model.release.clear()
+    request = asyncio.create_task(s.client.post("/v1/messages", json=envelope()))
+    await asyncio.wait_for(s.model.ready.wait(), 3)
+    request.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await request
+    assert s.gateway.status()["inflight"] == 1
+    s.model.release.set()
+    retried = await s.client.post("/v1/messages", json=envelope())
+    assert retried.status_code == 200 and retried.json()["duplicate"] is True
+    assert len(s.model.calls) == 1
+
+
+async def test_timeout_cancels_exact_run_and_does_not_retry(setup):
+    s = setup
+    s.gateway.config = replace(s.config, timeout_s=0.3)
+    s.model.release.clear()
+    response = await s.client.post("/v1/messages", json=envelope())
+    assert response.status_code == 504 and response.json()["status"] == "timed_out"
+    assert "reply_text" not in response.json()
+    row = await s.gateway.store.get(route_key(IncomingMessage(**envelope()), "bot-a"), "message-1")
+    assert (await s.store.get_run(row["run_id"])).status == "cancelled"
+    assert (await s.client.post("/v1/messages", json=envelope())).status_code == 504
+    assert len(s.model.calls) == 1
+
+
+async def test_dispatch_deadline_is_interrupted_without_guessing_latest_run(setup):
+    s = setup
+    s.gateway.config = replace(s.config, timeout_s=0.05)
+    await s.runs._memory_lock.acquire()
+    try:
+        response = await s.client.post("/v1/messages", json=envelope())
+        assert response.status_code == 409 and response.json()["status"] == "interrupted"
+        assert s.gateway.status()["inflight"] == 0
+        assert s.model.calls == []
+    finally:
+        s.runs._memory_lock.release()
+    assert (await s.client.post("/v1/messages", json=envelope())).json()["duplicate"] is True
+    assert s.model.calls == []
+
+
+async def test_failed_run_details_are_sanitized(setup):
+    s = setup
+    s.model.failure = True
+    response = await s.client.post("/v1/messages", json=envelope())
+    assert response.status_code == 502 and response.json()["status"] == "failed"
+    assert response.json()["error"] == {"code": "run_failed"}
+    assert "PRIVATE_API_KEY" not in response.text and "reply_text" not in response.json()
+
+
+async def test_existing_model_transport_diagnostics_are_not_forwarded(setup):
+    s = setup
+    s.model.profile_id = "openai-compatible-default"
+    s.model.reply = "\uff08\u6a21\u578b\u7f51\u5173\u9519\u8bef 401\uff09PRIVATE_API_KEY"
+    result = await s.client.post("/v1/messages", json=envelope())
+    assert result.status_code == 502 and "PRIVATE_API_KEY" not in result.text
+
+
+async def test_reply_length_bound_and_forget_invalidates_replay(setup):
+    s = setup
+    s.model.reply = "x" * 16385
+    large = await s.client.post("/v1/messages", json=envelope())
+    assert large.status_code == 502 and large.json()["error"]["code"] == "reply_too_large"
+    s.model.reply = None
+    message = envelope(message_id="memory", text="\u6211\u559c\u6b22\u5496\u5561\u3002")
+    assert (await s.client.post("/v1/messages", json=message)).status_code == 200
+    aid = (await s.cognition.search_active("\u5496\u5561"))[0].id
+    assert await s.runs.forget_memory(aid)
+    replay = await s.client.post("/v1/messages", json=message)
+    assert replay.status_code == 410 and replay.json()["error"]["code"] == "reply_unavailable"
+    assert "reply_text" not in replay.json() and len(s.model.calls) == 2
+
+
+async def test_restart_preserves_mapping_dedupe_and_interrupted_claims(setup):
+    s = setup
+    result = await s.client.post("/v1/messages", json=envelope())
+    key = IncomingMessage(**envelope())
+    route = route_key(key, "bot-a")
+    row = await s.gateway.store.get(route, key.message_id)
+    # A process may stop after Core commits completion but before gateway settlement.
+    await s.gateway.store.finish(route, key.message_id, "running")
+    await s.gateway.store.claim(
+        route, "interrupted", hashlib.sha256(b"hello").hexdigest(), row["conversation_id"]
+    )
+    await s.gateway.close()
+    await s.store.recover_incomplete_after_restart()
+    replacement = LocalChannelGateway(s.ctx, s.engine, s.config)
+    await replacement.start()
+    try:
+        transport = httpx.ASGITransport(
+            app=create_gateway_app(replacement), client=("127.0.0.1", 34567)
+        )
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1", headers=HEADERS
+        ) as client:
+            replay = await client.post("/v1/messages", json=envelope())
+            assert replay.status_code == 200
+            assert replay.json()["reply_text"] == result.json()["reply_text"]
+            assert replay.json()["duplicate"] is True and len(s.model.calls) == 1
+            interrupted = await client.post("/v1/messages", json=envelope(message_id="interrupted"))
+            assert interrupted.status_code == 409 and interrupted.json()["status"] == "interrupted"
+            followup = await client.post("/v1/messages", json=envelope(message_id="next"))
+            assert followup.status_code == 200
+            next_row = await replacement.store.get(route, "next")
+            assert next_row["conversation_id"] == row["conversation_id"]
+    finally:
+        await replacement.close()
+
+
+def test_desktop_gateway_status_is_authenticated_and_secret_free():
+    async def health():
+        return True
+
+    ctx = CoreContext(token=SHELL_TOKEN, data_dir="private-data", health_fn=health)
+    config = GatewayConfig.from_env(shell_token=SHELL_TOKEN, environ=env())
+    gateway = LocalChannelGateway(ctx, None, config)
+    ctx.gateway = gateway
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "type": "gateway.status", "payload": {}})
+        assert ws.receive_json()["payload"]["code"] == "unauthorized"
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "type": "auth", "payload": {"token": TOKEN}})
+        assert ws.receive_json()["payload"]["code"] == "unauthorized"
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "type": "auth", "payload": {"token": SHELL_TOKEN}})
+        assert ws.receive_json()["type"] == "hello.ack"
+        request_id = str(uuid4())
+        ws.send_json({"v": 1, "id": request_id, "type": "gateway.status", "payload": {}})
+        response = ws.receive_json()
+        assert response["reply_to"] == request_id
+        assert response["type"] == "gateway.state"
+        assert set(response["payload"]) == set(disabled_status())
+        assert response["payload"]["platforms"] == ["custom", "qq", "wechat"]
+        serialized = json.dumps(response)
+        for secret in (TOKEN, SHELL_TOKEN, "bot-a", "owner", "private-data"):
+            assert secret not in serialized
+
+
+async def test_shutdown_cancels_gateway_jobs_and_closes_socket(setup):
+    s = setup
+    s.model.release.clear()
+    pending = asyncio.create_task(s.client.post("/v1/messages", json=envelope()))
+    await asyncio.wait_for(s.model.ready.wait(), 3)
+    port = s.gateway.port
+    await s.gateway.close()
+    assert (await pending).json()["status"] == "interrupted"
+    assert s.gateway.status()["state"] == "stopped" and not s.gateway._jobs
+    with socket.socket() as sock:
+        assert sock.connect_ex(("127.0.0.1", port)) != 0
+
+
+async def test_desktop_implicit_snapshot_excludes_gateway_even_when_disabled(setup):
+    s = setup
+    await s.client.post("/v1/messages", json=envelope())
+    empty = await handle_command(s.ctx, Envelope(type="core.snapshot", payload={}))
+    assert empty.payload["conversation_id"] is None and empty.payload["messages"] == []
+    desktop = await s.store.create_conversation()
+    await s.store.insert_message(conversation_id=desktop, role="assistant", content="desktop")
+    # Fill the newest five slots with external conversations, exercising SQL filtering.
+    for index in range(6):
+        await s.client.post("/v1/messages", json=envelope(conversation_key=f"remote-{index}"))
+    for gateway in (s.gateway, LocalChannelGateway(s.ctx, s.engine, GatewayConfig())):
+        s.ctx.gateway = gateway
+        response = await handle_command(s.ctx, Envelope(type="core.snapshot", payload={}))
+        assert response.payload["conversation_id"] == desktop
+        assert [c["id"] for c in response.payload["conversations"]] == [desktop]
+        assert [m["content"] for m in response.payload["messages"]] == ["desktop"]
+    row = await s.gateway.store.get(route_key(IncomingMessage(**envelope()), "bot-a"), "message-1")
+    explicit = await handle_command(
+        s.ctx, Envelope(type="core.snapshot", payload={"conversation_id": row["conversation_id"]})
+    )
+    assert explicit.payload["conversation_id"] == row["conversation_id"]
+
+
+async def test_approval_and_url_events_are_desktop_only(setup, tmp_path):
+    s = setup
+    events = []
+
+    async def record(kind, payload):
+        events.append((kind, payload))
+
+    class ApprovalModel:
+        profile_id = "gateway-tools-test"
+        supports_tools = True
+
+        async def stream(self, **kwargs):
+            yield ModelChunk(
+                text="",
+                tool_call={
+                    "id": "call-1",
+                    "name": "open_link",
+                    "arguments": {"url": "https://example.invalid/gateway-contract"},
+                },
+            )
+
+    s.ctx.add_emitter(record)
+    tools = ToolRuntime(s.store, s.ctx.emit, data_dir=tmp_path)
+    s.ctx.tools = tools
+    s.ctx.runs = RunController(s.store, ApprovalModel(), s.ctx.emit, tools=tools)
+    response = await s.client.post("/v1/messages", json=envelope())
+    assert response.status_code == 200
+    assert set(response.json()) == {
+        "channel",
+        "sender_id",
+        "conversation_key",
+        "message_id",
+        "status",
+        "duplicate",
+        "reply_text",
+    }
+    assert "https://example.invalid" not in response.text
+    proposals = [p for kind, p in events if kind == "tool.approval_required"]
+    assert len(proposals) == 1
+    assert not any(kind == "shell.open_url" for kind, _ in events)
+    assert (await s.client.post("/tool.approve", json=proposals[0])).status_code == 404
+    await handle_command(
+        s.ctx, Envelope(type="tool.approve", payload={"operation_id": proposals[0]["operation_id"]})
+    )
+    assert any(kind == "shell.open_url" for kind, _ in events)
+    replay = await s.client.post("/v1/messages", json=envelope())
+    assert replay.json()["reply_text"] == response.json()["reply_text"]
+
+
+async def test_concurrent_channels_return_only_their_own_reply(setup):
+    s = setup
+    s.model.release.clear()
+    messages = [envelope(channel=channel, text=channel) for channel in ("qq", "wechat", "custom")]
+    requests = [
+        asyncio.create_task(s.client.post("/v1/messages", json=message)) for message in messages
+    ]
+    await asyncio.wait_for(s.model.ready.wait(), 3)
+    desktop = await s.store.create_conversation()
+    await s.store.insert_message(
+        conversation_id=desktop, role="assistant", content="NEWEST_DESKTOP_REPLY"
+    )
+    s.model.release.set()
+    responses = await asyncio.gather(*requests)
+    for message, response in zip(messages, responses, strict=True):
+        assert response.status_code == 200
+        assert response.json()["reply_text"] == "partial:" + message["text"]
+
+
+async def test_actual_core_startup_and_persistent_gateway_replay(tmp_path):
+    process_env = {key: value for key, value in os.environ.items() if not key.startswith("SORA_")}
+    process_env.update(
+        env(SORA_GATEWAY_PORT="0", SORA_MODEL_PROFILE="offline-v1", SORA_VOICE_PROFILE="disabled")
+    )
+    first_reply = None
+    for restart in range(2):
+        proc = await asyncio.create_subprocess_exec(
+            sys.executable,
+            "-m",
+            "sora",
+            "--data-dir",
+            str(tmp_path / "data"),
+            "--cache-dir",
+            str(tmp_path / "cache"),
+            "--log-dir",
+            str(tmp_path / "logs"),
+            "--token",
+            SHELL_TOKEN,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.PIPE,
+            env=process_env,
+            creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0,
+        )
+        stderr = asyncio.create_task(proc.stderr.read())
+        try:
+            ready = (await asyncio.wait_for(proc.stdout.readline(), 20)).decode("utf-8")
+            assert ready.startswith("SORA_CORE_READY")
+            fields = dict(item.split("=", 1) for item in ready.split()[1:] if "=" in item)
+            async with connect(f"ws://127.0.0.1:{fields['port']}/ws", proxy=None) as ws:
+                await ws.send(
+                    Envelope(type="auth", payload={"token": SHELL_TOKEN}).model_dump_json()
+                )
+                assert json.loads(await ws.recv())["type"] == "hello.ack"
+                await ws.send(Envelope(type="gateway.status", payload={}).model_dump_json())
+                state = json.loads(await ws.recv())["payload"]
+                assert state["state"] == "listening" and state["enabled"]
+                assert state["platforms"] == ["custom", "qq", "wechat"]
+            async with httpx.AsyncClient(trust_env=False, headers=HEADERS) as client:
+                response = await client.post(state["endpoint"], json=envelope())
+            assert response.status_code == 200
+            assert response.json()["duplicate"] is bool(restart)
+            assert "\u79bb\u7ebf\u6a21\u5f0f" in response.json()["reply_text"]
+            if restart:
+                assert response.json()["reply_text"] == first_reply
+            first_reply = response.json()["reply_text"]
+        finally:
+            if proc.returncode is None:
+                proc.terminate()
+            try:
+                await asyncio.wait_for(proc.wait(), 10)
+            except TimeoutError:
+                proc.kill()
+                await proc.wait()
+            assert TOKEN.encode() not in await stderr
+
+
+async def test_disconnect_after_claim_does_not_leave_retry_pending_forever(setup):
+    s = setup
+    key = IncomingMessage(**envelope())
+    route = route_key(key, "bot-a")
+    cid = await s.gateway.store.conversation(route, key.channel)
+    await s.gateway.store.claim(route, key.message_id, hashlib.sha256(b"hello").hexdigest(), cid)
+    response = await s.client.post("/v1/messages", json=envelope())
+    assert response.status_code == 409
+    assert response.json()["status"] == "interrupted" and response.json()["duplicate"]
+    assert s.model.calls == []
+
+
+async def test_shutdown_waits_for_admission_before_collecting_jobs(setup, monkeypatch):
+    s = setup
+    claiming = asyncio.Event()
+    release_claim = asyncio.Event()
+    claim = s.gateway.store.claim
+
+    async def blocked_claim(*args):
+        claiming.set()
+        await release_claim.wait()
+        await claim(*args)
+
+    monkeypatch.setattr(s.gateway.store, "claim", blocked_claim)
+    s.model.release.clear()
+    request = asyncio.create_task(s.client.post("/v1/messages", json=envelope()))
+    await asyncio.wait_for(claiming.wait(), 3)
+    closing = asyncio.create_task(s.gateway.close())
+    await asyncio.sleep(0)
+    release_claim.set()
+    await asyncio.wait_for(closing, 3)
+    response = await request
+    assert response.json()["status"] == "interrupted"
+    assert not s.gateway._jobs and s.gateway.state == "stopped"

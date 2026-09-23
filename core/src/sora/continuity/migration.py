@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import secrets
@@ -16,7 +17,7 @@ from sora.continuity.lineage import (
     LineageRegistry,
     digest_db_file,
 )
-from sora.store.backup import ALL_MIGRATIONS
+from sora.store.backup import ALL_MIGRATIONS, _reserve_timestamped_dir
 
 PACKAGE_MANIFEST = "migration.manifest.json"
 PACKAGE_STATE_DB = "state.db"
@@ -77,26 +78,34 @@ async def prepare_migration(
             "error": f"instance state is {state!r}; only 'active' instances can migrate",
         }
 
-    package_dir = paths.backups / f"migration-{datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')}"
-    package_dir.mkdir(parents=True, exist_ok=True)
+    # Two prepares in the same second must not share a package directory; the
+    # second would overwrite the first package's database and manifest.
+    package_dir = _reserve_timestamped_dir(paths, "migration", datetime.now(UTC))
 
-    # consistent copy of the live db via the backup API
-    src = sqlite3.connect(str(paths.db_path))
-    try:
-        out = sqlite3.connect(str(package_dir / PACKAGE_STATE_DB))
+    # Everything below is blocking I/O or hashing: the SQLite backup API, a tree
+    # copy and a SHA-256 pass over every packaged file. Run inline, that stalled the
+    # event loop for the whole duration - measured max loop lag 437 ms on a 64 MiB
+    # objects tree, during which no WS read, streamed delta or background task could
+    # run. It is moved to a worker thread so the loop stays responsive.
+    def _build_package() -> None:
+        src = sqlite3.connect(str(paths.db_path))
         try:
-            src.backup(out)
+            out = sqlite3.connect(str(package_dir / PACKAGE_STATE_DB))
+            try:
+                src.backup(out)
+            finally:
+                out.close()
         finally:
-            out.close()
-    finally:
-        src.close()
+            src.close()
 
-    objects_src = paths.objects
-    if objects_src.exists() and any(objects_src.iterdir()):
-        shutil.copytree(objects_src, package_dir / PACKAGE_OBJECTS, dirs_exist_ok=True)
+        objects_src = paths.objects
+        if objects_src.exists() and any(objects_src.iterdir()):
+            shutil.copytree(objects_src, package_dir / PACKAGE_OBJECTS, dirs_exist_ok=True)
+
+    await asyncio.to_thread(_build_package)
 
     token = secrets.token_urlsafe(32)
-    files = _hash_tree(package_dir)
+    files = await asyncio.to_thread(_hash_tree, package_dir)
     manifest = {
         "kind": "migration_package",
         "created_at": _utc_now(),

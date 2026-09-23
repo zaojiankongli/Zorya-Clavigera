@@ -3,6 +3,7 @@ from sora.store.db import (
     create_engine,
     dispose_engine,
     health_probe,
+    maintain_database,
     session_factory,
     write_app_meta,
 )
@@ -24,6 +25,7 @@ __all__ = [
     "dispose_engine",
     "ensure_vec",
     "health_probe",
+    "maintain_database",
     "session_factory",
     "write_app_meta",
 ]

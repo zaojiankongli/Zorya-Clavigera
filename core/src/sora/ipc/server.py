@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import json
 import time
 from collections.abc import Awaitable, Callable
@@ -15,6 +16,7 @@ from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingError, OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS
 from sora.continuity.lineage import read_backup_state
+from sora.gateway.config import disabled_status
 from sora.ipc.auth import tokens_match
 from sora.presence.presentation import PresentationState, default_presentation
 from sora.protocol import (
@@ -56,6 +58,7 @@ class CoreContext:
         indexing: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
+        episodes: Any | None = None,
         goals: Any | None = None,
         initiatives: Any | None = None,
         temporal: Any | None = None,
@@ -75,6 +78,8 @@ class CoreContext:
         migration_fns: dict[str, Any] | None = None,
         backup_fns: dict[str, Any] | None = None,
         paths: Any | None = None,
+        gateway: Any | None = None,
+        committer: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -95,6 +100,7 @@ class CoreContext:
         self.indexing = indexing
         self.emotion = emotion
         self.relationship = relationship
+        self.episodes = episodes
         self.goals = goals
         self.initiatives = initiatives
         self.temporal = temporal
@@ -114,6 +120,8 @@ class CoreContext:
         self.migration_fns = migration_fns or {}
         self.backup_fns = backup_fns or {}
         self.paths = paths
+        self.gateway = gateway
+        self.committer = committer
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
 
@@ -187,6 +195,9 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         )
     if envelope.type == CommandType.AUTH:
         return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
+    if envelope.type == "gateway.status":
+        state = ctx.gateway.status() if ctx.gateway is not None else disabled_status()
+        return make_conversation_event("gateway.state", state)
     if envelope.type.startswith("onboarding."):
         return await _onboarding_reply(ctx, envelope)
     if envelope.type == CommandType.PRESENTATION_SET:
@@ -217,7 +228,6 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                 conversation_id=str(cid) if cid else None,
                 text=text,
                 nickname=nickname,
-                offline=True,
             )
         except ValueError as exc:
             return make_error("conversation_error", str(exc))
@@ -294,7 +304,11 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         if ctx.conversations is None:
             return make_error("unavailable", "conversation not initialized")
         cid = envelope.payload.get("conversation_id")
-        snap = await ctx.conversations.snapshot(str(cid) if cid else None)
+        snap = (
+            await ctx.gateway.desktop_snapshot()
+            if not cid and ctx.gateway is not None
+            else await ctx.conversations.snapshot(str(cid) if cid else None)
+        )
         snap["presentation"] = ctx.presentation.to_payload()
         snap["meta"] = {
             "core_version": __version__,
@@ -302,6 +316,16 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             "voice_profile": ctx.voice_profile,
             "providers": PROVIDER_STATUS,
         }
+        if ctx.committer is not None:
+            try:
+                cognitive = await ctx.committer.snapshot()
+                snap["cognitive"] = {
+                    "revision": cognitive.revision,
+                    "memory_revision": cognitive.memory_revision,
+                    "updated_at": cognitive.current_time,
+                }
+            except Exception:
+                snap["cognitive"] = None
         if ctx.onboarding is not None:
             try:
                 snap["onboarding"] = asdict(await ctx.onboarding.snapshot())
@@ -361,6 +385,9 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                         "predicate": a.predicate,
                         "object": a.object,
                         "display": a.display(),
+                        "confidence": a.confidence,
+                        "source_evidence_id": a.source_evidence_id,
+                        "created_at": a.created_at,
                     }
                     for a in hits
                 ],
@@ -370,8 +397,17 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         if ctx.cognition is None:
             return make_error("unavailable", "cognition not initialized")
         aid = str(envelope.payload.get("assertion_id", ""))
-        ok = await ctx.cognition.forget_assertion(aid)
+        ok = (
+            await ctx.runs.forget_memory(aid)
+            if ctx.runs is not None
+            else await ctx.cognition.forget_assertion(aid)
+        )
         return make_conversation_event("memory.state", {"forgotten": ok, "assertion_id": aid})
+    if envelope.type == CommandType.MEMORY_EXPLAIN:
+        if ctx.cognition is None:
+            return make_error("unavailable", "cognition not initialized")
+        detail = await ctx.cognition.explain(str(envelope.payload.get("assertion_id", "")))
+        return make_conversation_event("memory.state", {"explanation": detail})
     if envelope.type == CommandType.MEMORY_WORKING:
         if ctx.cognition is None:
             return make_error("unavailable", "cognition not initialized")
@@ -694,36 +730,47 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("identity_error", "stance required")
         res = await ctx.identity.detect_drift(stance)
         return make_conversation_event("identity.state", res)
+    # The backup functions are synchronous: they run the SQLite backup API,
+    # SHA-256 whole files and copy trees. Calling them inline stalled the event loop
+    # for the whole operation (measured 0 sampler ticks during backup.create, i.e.
+    # a full stall of up to ~106 ms on an 8 MiB database, and more as it grows).
+    # They run in a worker thread so the WS keeps reading and streaming continues.
     if envelope.type == CommandType.BACKUP_CREATE:
         fn = ctx.backup_fns.get("create")
         if fn is None:
             return make_error("unavailable", "backup not initialized")
-        return make_conversation_event("backup.state", {"backup": fn()})
+        return make_conversation_event("backup.state", {"backup": await asyncio.to_thread(fn)})
     if envelope.type == CommandType.BACKUP_LIST:
         fn = ctx.backup_fns.get("list")
         if fn is None:
             return make_error("unavailable", "backup not initialized")
-        return make_conversation_event("backup.state", {"backups": fn()})
+        return make_conversation_event(
+            "backup.state", {"backups": await asyncio.to_thread(fn)}
+        )
     if envelope.type == CommandType.BACKUP_VERIFY:
         fn = ctx.backup_fns.get("verify")
         if fn is None:
             return make_error("unavailable", "backup not initialized")
         bid = str(envelope.payload.get("backup_id", ""))
-        return make_conversation_event("backup.state", {"verify": fn(bid)})
+        return make_conversation_event(
+            "backup.state", {"verify": await asyncio.to_thread(fn, bid)}
+        )
     if envelope.type == CommandType.BACKUP_RESTORE:
         fn = ctx.backup_fns.get("restore")
         if fn is None:
             return make_error("unavailable", "backup not initialized")
         bid = str(envelope.payload.get("backup_id", ""))
         confirm = bool(envelope.payload.get("confirm_overwrite", False))
-        res = fn(bid, confirm_overwrite=confirm)
+        res = await asyncio.to_thread(fn, bid, confirm_overwrite=confirm)
         return make_conversation_event("backup.state", {"restore": res})
     if envelope.type == CommandType.BACKUP_INSPECT:
         fn = ctx.backup_fns.get("inspect")
         if fn is None:
             return make_error("unavailable", "backup not initialized")
         bid = str(envelope.payload.get("backup_id", ""))
-        return make_conversation_event("backup.state", {"inspect": fn(bid)})
+        return make_conversation_event(
+            "backup.state", {"inspect": await asyncio.to_thread(fn, bid)}
+        )
     if envelope.type == CommandType.LINEAGE_GET:
         if ctx.lineage is None:
             return make_error("unavailable", "lineage not initialized")
@@ -756,9 +803,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("lineage_error", "backup database missing")
         candidate = read_backup_state(db_path)
         check = await ctx.lineage.detect(candidate)
-        return make_conversation_event(
-            "lineage.state", {"fork_check": check, "backup_id": bid}
-        )
+        return make_conversation_event("lineage.state", {"fork_check": check, "backup_id": bid})
     if envelope.type == CommandType.LINEAGE_RETIRE:
         if ctx.lineage is None:
             return make_error("unavailable", "lineage not initialized")
@@ -784,9 +829,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         token = str(envelope.payload.get("token", ""))
         if not package_dir or not token:
             return make_error("migration_error", "package_dir and token required")
-        return make_conversation_event(
-            "migration.state", {"verify": fn(Path(package_dir), token)}
-        )
+        return make_conversation_event("migration.state", {"verify": fn(Path(package_dir), token)})
     if envelope.type == CommandType.DIAG_GET:
         db_ok = await ctx.db_ok()
         return make_conversation_event(
@@ -849,12 +892,13 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
         if envelope.type != CommandType.AUTH or not tokens_match(
             ctx.token, str(provided) if provided else None
         ):
-            await ws.send_json(
-                make_error("unauthorized", "invalid or missing token").model_dump(mode="json")
-            )
+            error = make_error("unauthorized", "invalid or missing token")
+            error.reply_to = envelope.id
+            await ws.send_json(error.model_dump(mode="json"))
             await ws.close(code=4401)
             return
         ack = await handle_command(ctx, envelope)
+        ack.reply_to = envelope.id
         await ws.send_json(ack.model_dump(mode="json"))
 
         async def _push(type_: str, payload: dict[str, Any]) -> None:
@@ -874,6 +918,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
                     )
                     continue
                 reply = await handle_command(ctx, envelope)
+                reply.reply_to = envelope.id
                 await ws.send_json(reply.model_dump(mode="json"))
         except WebSocketDisconnect:
             return

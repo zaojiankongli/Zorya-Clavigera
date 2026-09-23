@@ -119,85 +119,15 @@ class SelfRelationshipStore:
         self, *, kind: str, delta: float, reason: str, repair: bool = False
     ) -> dict[str, Any]:
         await self.ensure_row()
-        now = _utc_now()
-        eid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
-            row = (
-                await conn.execute(
-                    text("SELECT trust, familiarity FROM relationship_state WHERE id = 1")
-                )
-            ).first()
-            trust = _clamp(float(row[0]) + delta)
-            fam = _clamp(float(row[1]) + 0.01)
-            if repair:
-                await conn.execute(
-                    text(
-                        """
-                        UPDATE relationship_state
-                        SET trust = :t, familiarity = :f, last_repair_at = :ts, updated_at = :ts
-                        WHERE id = 1
-                        """
-                    ),
-                    {"t": trust, "f": fam, "ts": now},
-                )
-            else:
-                await conn.execute(
-                    text(
-                        """
-                        UPDATE relationship_state
-                        SET trust = :t, familiarity = :f, updated_at = :ts
-                        WHERE id = 1
-                        """
-                    ),
-                    {"t": trust, "f": fam, "ts": now},
-                )
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO relationship_events
-                        (id, kind, trust_delta, reason, created_at)
-                    VALUES (:id, :kind, :d, :r, :ts)
-                    """
-                ),
-                {"id": eid, "kind": kind, "d": delta, "r": reason, "ts": now},
-            )
+            await _apply_trust_on(conn, kind=kind, delta=delta, reason=reason, repair=repair)
         return await self.relationship()
 
     async def ingest_user_signal(self, content: str) -> dict[str, Any] | None:
         """Explicit social signals only."""
-        t = content.strip()
-        if not t:
-            return None
-        if _BOUNDARY.search(t):
-            # record boundary key, do not punish trust for setting a boundary
-            key = t[:40]
-            await self.ensure_row()
-            async with self._engine.begin() as conn:
-                row = (
-                    await conn.execute(
-                        text("SELECT boundary_json FROM relationship_state WHERE id = 1")
-                    )
-                ).first()
-                b = json.loads(row[0] or "{}")
-                b.setdefault("items", []).append(key)
-                b["items"] = b["items"][-20:]
-                await conn.execute(
-                    text(
-                        "UPDATE relationship_state SET boundary_json = :j, updated_at = :ts "
-                        "WHERE id = 1"
-                    ),
-                    {"j": json.dumps(b, ensure_ascii=False), "ts": _utc_now()},
-                )
-            return await self._apply_trust(kind="boundary", delta=0.0, reason="user set boundary")
-        if _APOLOGY.search(t) or _ACCEPT_REPAIR.search(t):
-            return await self._apply_trust(
-                kind="repair", delta=0.04, reason="repair accepted", repair=True
-            )
-        if _THANKS.search(t):
-            return await self._apply_trust(kind="positive", delta=0.03, reason="user thanks")
-        if _COMPLAIN.search(t):
-            return await self._apply_trust(kind="negative", delta=-0.06, reason="user complaint")
-        return None
+        await self.ensure_row()
+        async with self._engine.begin() as conn:
+            return await ingest_user_signal_on(conn, content)
 
     def trust_band(self, trust: float) -> str:
         if trust >= 0.75:
@@ -211,7 +141,129 @@ class SelfRelationshipStore:
         ident = await self.identity()
         band = self.trust_band(rel["trust"])
         bounds = rel.get("boundaries", {}).get("items") or []
+        async with self._engine.connect() as conn:
+            revision = (
+                await conn.execute(text("SELECT revision FROM memory_context_state WHERE id=1"))
+            ).scalar_one()
+        epochs = rel.get("boundaries", {}).get("item_revisions") or [0] * len(bounds)
+        bounds = [bound for bound, epoch in zip(bounds, epochs, strict=True) if epoch == revision]
         parts = [ident["core_stance"], f"关系信任带：{band}（非商品分数）"]
         if bounds:
             parts.append("用户边界：" + "；".join(bounds[-5:]))
         return "\n".join(parts)
+
+
+async def _apply_trust_on(
+    conn: Any, *, kind: str, delta: float, reason: str, repair: bool = False
+) -> dict[str, Any]:
+    now = _utc_now()
+    eid = str(uuid.uuid4())
+    row = (
+        await conn.execute(text("SELECT trust, familiarity FROM relationship_state WHERE id = 1"))
+    ).first()
+    if row is None:
+        raise RuntimeError("relationship_state row missing; ensure_row before commit")
+    trust = _clamp(float(row[0]) + delta)
+    fam = _clamp(float(row[1]) + 0.01)
+    if repair:
+        await conn.execute(
+            text(
+                """
+                UPDATE relationship_state
+                SET trust = :t, familiarity = :f, last_repair_at = :ts, updated_at = :ts
+                WHERE id = 1
+                """
+            ),
+            {"t": trust, "f": fam, "ts": now},
+        )
+    else:
+        await conn.execute(
+            text(
+                """
+                UPDATE relationship_state
+                SET trust = :t, familiarity = :f, updated_at = :ts
+                WHERE id = 1
+                """
+            ),
+            {"t": trust, "f": fam, "ts": now},
+        )
+    await conn.execute(
+        text(
+            """
+            INSERT INTO relationship_events
+                (id, kind, trust_delta, reason, created_at)
+            VALUES (:id, :kind, :d, :r, :ts)
+            """
+        ),
+        {"id": eid, "kind": kind, "d": delta, "r": reason, "ts": now},
+    )
+    return {"trust": trust, "familiarity": fam, "kind": kind, "reason": reason}
+
+
+async def _ensure_rows_on(conn: Any) -> None:
+    """Idempotent singleton rows on the caller's transaction (11.2)."""
+    await conn.execute(
+        text(
+            """
+            INSERT INTO self_identity (id, core_stance, version, updated_at)
+            VALUES (1, :s, 1, :ts)
+            ON CONFLICT(id) DO NOTHING
+            """
+        ),
+        {"s": DEFAULT_STANCE, "ts": _utc_now()},
+    )
+    await conn.execute(
+        text(
+            """
+            INSERT INTO relationship_state
+                (id, trust, familiarity, boundary_json, last_repair_at, updated_at)
+            VALUES (1, 0.5, 0.1, '{}', NULL, :ts)
+            ON CONFLICT(id) DO NOTHING
+            """
+        ),
+        {"ts": _utc_now()},
+    )
+
+
+async def ingest_user_signal_on(conn: Any, content: str) -> dict[str, Any] | None:
+    """Explicit social signals only; shares the caller's transaction."""
+    t = content.strip()
+    if not t:
+        return None
+    await _ensure_rows_on(conn)
+    if _BOUNDARY.search(t):
+        # record boundary key, do not punish trust for setting a boundary
+        key = t[:40]
+        row = (
+            await conn.execute(
+                text("SELECT boundary_json FROM relationship_state WHERE id = 1")
+            )
+        ).first()
+        if row is None:
+            raise RuntimeError("relationship_state row missing; ensure_row before commit")
+        b = json.loads(row[0] or "{}")
+        revision = (
+            await conn.execute(text("SELECT revision FROM memory_context_state WHERE id=1"))
+        ).scalar_one()
+        epochs = b.setdefault("item_revisions", [0] * len(b.get("items", [])))
+        epochs.append(revision)
+        b["item_revisions"] = epochs[-20:]
+        b.setdefault("items", []).append(key)
+        b["items"] = b["items"][-20:]
+        await conn.execute(
+            text(
+                "UPDATE relationship_state SET boundary_json = :j, updated_at = :ts "
+                "WHERE id = 1"
+            ),
+            {"j": json.dumps(b, ensure_ascii=False), "ts": _utc_now()},
+        )
+        return await _apply_trust_on(conn, kind="boundary", delta=0.0, reason="user set boundary")
+    if _APOLOGY.search(t) or _ACCEPT_REPAIR.search(t):
+        return await _apply_trust_on(
+            conn, kind="repair", delta=0.04, reason="repair accepted", repair=True
+        )
+    if _THANKS.search(t):
+        return await _apply_trust_on(conn, kind="positive", delta=0.03, reason="user thanks")
+    if _COMPLAIN.search(t):
+        return await _apply_trust_on(conn, kind="negative", delta=-0.06, reason="user complaint")
+    return None
