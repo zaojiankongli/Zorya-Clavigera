@@ -10,7 +10,11 @@ import re
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
-from sora.cognition.predicates import MULTI_VALUED_PREDICATES, alternation
+from sora.cognition.predicates import (
+    MULTI_VALUED_PREDICATES,
+    VERB_PHRASE_PREDICATES,
+    alternation,
+)
 from sora.cognition.salience import (
     ImportanceSignal,
     extract_importance_signal,
@@ -49,6 +53,12 @@ _VALUE = r"[^\s，,。.!！?？；;：:\x00\"'`“”‘’「」『』（）()\
 # families still miss.
 _DEGREE = ("最", "很", "非常", "特别", "超", "太", "真的", "比较")
 _HABIT = ("平时", "平常", "一般", "通常", "最近", "现在", "下班后", "周末")
+# Only adverbs that make a sentence habitual. 现在/最近 are excluded on purpose:
+# 「我现在有点累」 is a state, and storing it as 作息 would be an invented pattern.
+_ROUTINE_ADVERBS = (
+    "平时", "平常", "每天", "每天早上", "每天晚上", "一般", "通常",
+    "周末", "工作日", "下班后", "晚上", "早上",
+)
 _SEASONS = (
     "春天", "夏天", "秋天", "冬天", "春季", "夏季", "秋季", "冬季",
     "春", "夏", "秋", "冬",
@@ -77,6 +87,8 @@ _VALUE_HEAD = re.compile(
 _ASPECT = r"(?:了|过|着)?"
 _DEGREE_ALT = alternation(_DEGREE) + "?"
 _HABIT_ALT = alternation(_HABIT) + "?"
+# A duration sits on either side of the skill (做了五年数据清洗 / 写 Python 五年了).
+_DURATION = r"[一两三四五六七八九十几\d]+(?:年|个月)"
 _RULES = (
     (
         "name_avoid",
@@ -137,6 +149,17 @@ _RULES = (
         re.compile(rf"我(?P<value>{_VALUE}{{1,24}}?)不耐(?:受)?"),
     ),
     (
+        "skill",
+        re.compile(rf"我(?P<value>{_VALUE}{{1,24}}?)(?:很|比较|还挺|蛮|挺)?在行(?:的)?"),
+    ),
+    (
+        "skill",
+        re.compile(
+            rf"我(?:做|写|学|玩|画|跑)(?:了|过)?{_DURATION}"
+            rf"\s*(?P<value>{_VALUE}{{1,24}})(?:\s*了)?"
+        ),
+    ),
+    (
         "works_as",
         re.compile(
             rf"我(?:以前|之前|现在|目前)?(?:是|在)?(?:一名|一位|一个|个)?(?:做|从事)"
@@ -181,6 +204,19 @@ _RULES = (
         "has_pet",
         re.compile(
             rf"我(?:家里|家中|家)(?:里)?(?:也)?有(?:了)?(?:只|一只)?(?P<value>{_VALUE}{{1,16}})"
+        ),
+    ),
+    (
+        "origin",
+        re.compile(rf"我(?:的)?老家(?:在|是|就是)?\s*(?P<value>{_VALUE}{{1,24}})"),
+    ),
+    # Habitual adverbs only. 现在/最近 are deliberately excluded: 「我现在有点累」 is a
+    # transient state, and storing it as a routine would be the expensive direction.
+    (
+        "routine",
+        re.compile(
+            rf"我(?:{alternation(_ROUTINE_ADVERBS)})(?:{alternation(_HABIT)})?"
+            rf"(?:一般|通常)?\s*(?P<value>{_VALUE}{{1,24}})"
         ),
     ),
     ("lives_in", re.compile(rf"我住(?:在)?\s*(?P<value>{_VALUE}{{1,24}})")),
@@ -280,7 +316,13 @@ def _match_rule(clause: str) -> RuleOutcome:
         value = candidate.group("value")
         if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
             return RuleOutcome(vetoed=True)
-        if _NOT_A_NOUN_PHRASE.search(value):
+        # The further-predication guard encodes "an object is a noun phrase". That is
+        # right for 喜欢/养 and wrong for 作息/技能, where the value is a verb phrase and
+        # 都/很 belong to it (我平时十二点以后都睡不着).
+        if (
+            predicate not in VERB_PHRASE_PREDICATES
+            and _NOT_A_NOUN_PHRASE.search(value)
+        ):
             # The span ran past the object into a new predication
             # (花种草都挺在行的, 狗叫豆豆). Storing it would keep a clause as
             # if it were a fact, so the clause abstains instead.

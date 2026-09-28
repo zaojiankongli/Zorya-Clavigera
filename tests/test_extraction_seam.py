@@ -45,9 +45,9 @@ VECTOR_SPACE: dict[str, Mapping[int, float]] = {
     "花粉": {2: 1.0},
     "做后端": {3: 1.0},
     "杭州": {4: 1.0},
-    "去爬山": {0: 1.0},
+    "偶像歌手是陈绮贞": {0: 1.0},
     "去唱歌": {0: 1.0, 1: 0.2},
-    "去跑步": {0: 1.0, 1: 1.0},
+    "有一台老胶片相机": {0: 1.0, 1: 1.0},
 }
 
 
@@ -125,11 +125,11 @@ async def test_pipeline_without_strategies_is_the_rule_table_verbatim() -> None:
 @pytest.mark.asyncio
 async def test_the_semantic_path_only_sees_clauses_the_rules_gave_up_on() -> None:
     strategy = _strategy()
-    facts = await ExtractionPipeline((strategy,)).extract("我喜欢咖啡。我周末一般去爬山。")
+    facts = await ExtractionPipeline((strategy,)).extract("我喜欢咖啡。我偶像歌手是陈绮贞。")
     asked = strategy._embedding.asked  # noqa: SLF001 - the point of the test
     assert "喜欢咖啡" not in asked, "a clause the rules claimed was still embedded"
     # Non-vacuity: the seeds were embedded and so was the one clause that needed them.
-    assert "爬山" in asked and "去爬山" in asked, asked
+    assert "爬山" in asked and "偶像歌手是陈绮贞" in asked, asked
     assert any(
         item["predicate"] == "likes" and item["extracted_by"] == "semantic" for item in facts
     ), facts
@@ -152,7 +152,7 @@ async def test_a_semantic_guess_never_fills_a_single_valued_slot() -> None:
 @pytest.mark.asyncio
 async def test_the_cosine_gate_is_what_stops_a_weak_match() -> None:
     # Same input, one gate lowered: 0.981 against likes and 0.196 against dislikes.
-    message = "我周末去唱歌。"
+    message = "我去唱歌。"
     assert [
         item["predicate"]
         for item in await ExtractionPipeline((_strategy(min_cosine=0.5),)).extract(message)
@@ -164,7 +164,7 @@ async def test_the_cosine_gate_is_what_stops_a_weak_match() -> None:
 async def test_an_equally_good_pair_of_predicates_abstains_even_with_the_margin_gate_off() -> None:
     # 去跑步 sits on the likes and dislikes axes at once. Margin gating alone would still
     # let the sort order pick a winner by predicate name, so ties are refused outright.
-    message = "我周末去跑步。"
+    message = "我有一台老胶片相机。"
     assert await ExtractionPipeline((_strategy(min_cosine=0.3),)).extract(message) == []
     assert await ExtractionPipeline(
         (_strategy(min_cosine=0.3, min_margin=0.0),)
@@ -190,9 +190,9 @@ async def test_an_unconfigured_embedding_never_scores_a_clause() -> None:
     strategy = SemanticClauseStrategy(
         NoVectors(), seeds={"likes": ("爬山",)}, min_cosine=0.5, min_margin=0.1
     )
-    facts = await ExtractionPipeline((strategy,)).extract("我周末一般去爬山。")
+    facts = await ExtractionPipeline((strategy,)).extract("我偶像歌手是陈绮贞。")
     assert facts == []
-    assert "去爬山" not in asked, "seeds failed to embed yet clauses were still scored"
+    assert "偶像歌手是陈绮贞" not in asked, "seeds failed to embed yet clauses were still scored"
 
 
 @pytest.mark.asyncio
@@ -280,14 +280,14 @@ async def test_a_clause_one_strategy_refused_stays_available_to_the_next() -> No
             return []
 
     consumed_by_first = Recorder()
-    await ExtractionPipeline((_strategy(), consumed_by_first)).extract("我周末一般去爬山。")
+    await ExtractionPipeline((_strategy(), consumed_by_first)).extract("我偶像歌手是陈绮贞。")
     assert not consumed_by_first.seen, "the second strategy re-saw a consumed clause"
 
     refused = Recorder()
     await ExtractionPipeline(
         (_strategy(min_cosine=0.99), refused)
-    ).extract("我周末去跑步。")
-    assert list(refused.seen) == ["我周末去跑步"], "an abstained clause was dropped from the seam"
+    ).extract("我有一台老胶片相机。")
+    assert list(refused.seen) == ["我有一台老胶片相机"], "an abstained clause was dropped"
 
 
 @pytest.mark.asyncio
@@ -326,7 +326,7 @@ async def test_guard_rejected_clauses_never_reach_the_semantic_path() -> None:
     denied = (
         "我没有养猫。",
         "我不吃香菜。",
-        "我做了五年数据清洗。",
+
         "我家猫很可爱。",
         "我女儿喜欢跳舞。",
         "我爱人做会计。",
@@ -480,9 +480,9 @@ async def test_the_seam_reverifies_an_object_a_strategy_handed_back() -> None:
                 for clause in clauses
             ]
 
-    facts = await ExtractionPipeline((Sloppy(),)).extract("我周末一般去跑步。")
+    facts = await ExtractionPipeline((Sloppy(),)).extract("我有一台老胶片相机。")
     assert facts == [], facts
 
     tight = _strategy()
-    stored = await ExtractionPipeline((tight,)).extract("我周末一般去爬山。")
-    assert [item["object"] for item in stored] == ["去爬山"], stored
+    stored = await ExtractionPipeline((tight,)).extract("我偶像歌手是陈绮贞。")
+    assert [item["object"] for item in stored] == ["偶像歌手是陈绮贞"], stored

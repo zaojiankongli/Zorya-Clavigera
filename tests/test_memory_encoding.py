@@ -364,3 +364,23 @@ def test_anaphoric_importance_crosses_a_sentence_boundary_in_one_message() -> No
     unmarked = [f for f in following if f["predicate"] == "lives_in"]
     assert marked[0]["importance_level"] == 1
     assert "importance_level" not in unmarked[0], unmarked
+
+
+def test_the_verb_phrase_value_shape_is_scoped_to_routines_only() -> None:
+    """A routine may carry 都; a skill object may not.
+
+    作息 records the 都 whole -- it belongs to the verb phrase. The same exemption applied
+    to 技能 let 「我养花种草都挺在行的」 store skill/养花种草都, which the generality gate
+    caught: there 都/挺 sit between two predications and the object is a noun phrase.
+    """
+    routine = extract_user_assertions("我平时十二点以后都睡不着。")
+    assert [(item["predicate"], item["object"]) for item in routine] == [
+        ("routine", "十二点以后都睡不着")
+    ]
+    assert extract_user_assertions("我养花种草都挺在行的。") == []
+    skills = extract_user_assertions("我做饭挺在行的。")
+    assert [(item["predicate"], item["object"]) for item in skills] == [("skill", "做饭")]
+    duration = extract_user_assertions("我做了五年数据清洗。")
+    assert [(item["predicate"], item["object"]) for item in duration] == [
+        ("skill", "数据清洗")
+    ]

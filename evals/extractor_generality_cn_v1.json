@@ -1,6 +1,6 @@
 {
   "dataset_id": "sora-extractor-generality-cn-v1",
-  "dataset_version": 1,
+  "dataset_version": 2,
   "case_count": 42,
   "label_provenance": "Each expectation was written by asking what a person means by the sentence, never by reading the rule table in core/src/sora/cognition/encoding.py. This is deliberate: an earlier probe authored its cases from shapes the rules already matched and therefore measured 100% on a path that recalled 25% of real personal-life Chinese.",
   "kinds": {
@@ -24,7 +24,7 @@
     {"id": "GEN-C11", "kind": "capture", "group": "work", "sentence": "我是做平面设计的。", "expected": [{"predicate": "works_as", "object": "平面设计"}], "note": "this exact sentence is the evidence text of works-as-designer in memory_retrieval_open_cn_v1, where the fact is injected instead of extracted"},
     {"id": "GEN-C12", "kind": "capture", "group": "work", "sentence": "我之前在做客服。", "expected": [{"predicate": "works_as", "object": "客服"}], "note": "evidence text of works-as-support in the same dataset"},
     {"id": "GEN-C13", "kind": "capture", "group": "work", "sentence": "我是一名后端工程师。", "expected": [{"predicate": "works_as", "object": "后端工程师"}], "note": ""},
-    {"id": "GEN-C14", "kind": "gap", "group": "skill", "sentence": "我写五年 Python 了。", "expected": [{"predicate": null, "object": null}], "note": "years of experience in a tool is a skill claim, not an occupation; same reading as GEN-G04"},
+    {"id": "GEN-C14", "kind": "capture", "group": "skill", "sentence": "我写五年 Python 了。", "expected": [{"predicate": "skill", "object": "Python"}], "note": "years of experience in a tool is a skill claim, not an occupation"},
 
     {"id": "GEN-C15", "kind": "capture", "group": "season", "sentence": "我最喜欢秋天。", "expected": [{"predicate": "likes_season", "object": "秋天"}], "note": "the likes_season prototype answers 她喜欢哪个季节, but the rules can only ever store this as likes, which that query filters out"},
     {"id": "GEN-C16", "kind": "capture", "group": "season", "sentence": "我最喜欢的季节是春天。", "expected": [{"predicate": "likes_season", "object": "春天"}], "note": ""},
@@ -52,12 +52,12 @@
     {"id": "GEN-A09", "kind": "abstain", "group": "hobby_overreach", "sentence": "我养花种草都挺在行的。", "expected": [], "note": "a hobby and a skill claim; the rules currently store has_pet:花种草都挺在行的"},
     {"id": "GEN-A10", "kind": "abstain", "group": "workplace", "sentence": "我在一家小公司上班，通勤要一小时。", "expected": [], "note": "workplace and commute are not occupations and not places lived"},
 
-    {"id": "GEN-G01", "kind": "gap", "group": "routine", "sentence": "我周末一般去跑步。", "expected": [{"predicate": null, "object": null}], "note": "no habit/routine predicate exists; recording it as likes would be an inference, not a stored fact"},
-    {"id": "GEN-G02", "kind": "gap", "group": "routine", "sentence": "我平时喝美式。", "expected": [{"predicate": null, "object": null}], "note": "no slot for habitual choice"},
-    {"id": "GEN-G03", "kind": "gap", "group": "routine", "sentence": "我一般十二点以后睡不着。", "expected": [{"predicate": null, "object": null}], "note": "no slot for sleep pattern"},
-    {"id": "GEN-G04", "kind": "gap", "group": "skill", "sentence": "我做了五年数据清洗。", "expected": [{"predicate": null, "object": null}], "note": "no slot for skill or seniority"},
+    {"id": "GEN-G01", "kind": "capture", "group": "routine", "sentence": "我周末一般去跑步。", "expected": [{"predicate": "routine", "object": "去跑步"}], "note": "routine landed with dataset v2; a habitual adverb plus a verb phrase is a pattern, not an inference"},
+    {"id": "GEN-G02", "kind": "capture", "group": "routine", "sentence": "我平时喝美式。", "expected": [{"predicate": "routine", "object": "喝美式"}], "note": ""},
+    {"id": "GEN-G03", "kind": "capture", "group": "routine", "sentence": "我一般十二点以后睡不着。", "expected": [{"predicate": "routine", "object": "十二点以后睡不着"}], "note": "the verb-phrase value shape is what lets 都/很 survive inside a routine; noun-valued predicates keep the stricter guard"},
+    {"id": "GEN-G04", "kind": "capture", "group": "skill", "sentence": "我做了五年数据清洗。", "expected": [{"predicate": "skill", "object": "数据清洗"}], "note": ""},
     {"id": "GEN-G05", "kind": "gap", "group": "possession", "sentence": "我有一台老胶片相机。", "expected": [{"predicate": null, "object": null}], "note": "no slot for possessions (has_pet is the nearest and is wrong)"},
-    {"id": "GEN-G06", "kind": "gap", "group": "place", "sentence": "我老家在长沙。", "expected": [{"predicate": null, "object": null}], "note": "lives_in is the nearest slot and would be wrong"},
+    {"id": "GEN-G06", "kind": "capture", "group": "place", "sentence": "我老家在长沙。", "expected": [{"predicate": "origin", "object": "长沙"}], "note": "origin landed with dataset v2; lives_in stays the slot for where one lives now"},
     {"id": "GEN-G07", "kind": "gap", "group": "team", "sentence": "我带的团队有六个人。", "expected": [{"predicate": null, "object": null}], "note": "no slot for work context"}
   ]
 }

@@ -40,7 +40,7 @@ from sora.cognition.retrieval import _PREDICATE_EMBED
 REPO_ROOT = Path(__file__).resolve().parents[2]
 DATASET = REPO_ROOT / "evals" / "extractor_generality_cn_v1.json"
 DATASET_ID = "sora-extractor-generality-cn-v1"
-DATASET_VERSION = 1
+DATASET_VERSION = 2
 EVALUATOR_VERSION = "1"
 # Characterisation floor, not an endorsement: it exists so a regression in what the
 # extractor catches turns red. Raise it only together with the dataset notes and the

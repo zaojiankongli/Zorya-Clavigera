@@ -139,6 +139,9 @@ _PREDICATE_EMBED = {
     "works_as": "职业",
     "has_pet": "宠物",
     "likes_season": "季节偏好",
+    "routine": "作息与习惯",
+    "origin": "老家或成长地",
+    "skill": "会的技能",
 }
 _UNRECORDED_EMBED = (
     (re.compile(r"年龄|几岁|多大|岁数"), "年龄"),
@@ -338,6 +341,27 @@ PREDICATE_PROTOTYPES = (
         "likes_season",
         exemplars=("爱什么季节",),
         focus_terms=("季节",),
+    ),
+    PredicatePrototype(
+        "routine",
+        "平时都做些什么",
+        "routine",
+        exemplars=("周末一般干嘛", "日常安排是什么"),
+        focus_terms=("作息", "习惯", "平时", "周末", "日常", "一般", "每天"),
+    ),
+    PredicatePrototype(
+        "origin",
+        "老家在哪里",
+        "origin",
+        exemplars=("哪里人", "成长的地方"),
+        focus_terms=("老家", "家乡", "籍贯", "哪里人", "小时候"),
+    ),
+    PredicatePrototype(
+        "skill",
+        "会做什么",
+        "skill",
+        exemplars=("擅长什么", "拿手的是什么"),
+        focus_terms=("技能", "擅长", "会", "拿手", "熟练", "在行"),
     ),
 )
 
