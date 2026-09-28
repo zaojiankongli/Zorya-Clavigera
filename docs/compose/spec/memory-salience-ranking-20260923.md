@@ -740,5 +740,98 @@ PRE_EXISTING 那 4 条是**贵的那个方向**（别人的表态被当成用户
 - 本轮**未**触网、未配置 Provider；干净机、签名、真实 Provider、全量
   `perf_all.py` 仍未做。
 
+## 双重否定守卫也从声明族生成：48 个「贵方向」错读清零（2026-09-28）
+
+这是同一条尺子的第三个实例（前两个是副词 `特别` 的槽位、以及 `_RETENTION_ADVERBS`）。
+`_DOUBLE_NEGATION` 原来把**否定词头**和**形容词**都写成行内字面量：头只有 5 个
+（`不是|并非|并不是|又不是|也不是`），形容词只有 3 个。而正片词表里 `_NEGATION_PREFIX`
+声明了 13 个、`_IMPORTANCE_ADJECTIVES` 是形容词的唯一来源。两份清单靠人记得同步——
+这就是它一定会漂移的原因。
+
+### 先量错多少，再改
+
+`double_negation.py` 把 13 个词头 × 3 个形容词的真双重否定形式全跑一遍：
+改前 **48 个读错**，改后 **0**。更要紧的是错的方向：
+
+```
+未必不重要   -> UNSPECIFIED/explicit_deemphasis   （错）
+算不上不重要 -> UNSPECIFIED/explicit_deemphasis   （错）
+没那么不要紧 -> UNSPECIFIED/explicit_deemphasis   （错）
+```
+
+用户说「未必不重要」是在**替这件事说话**，系统却按「用户主动降权」存下来，把他刚
+维护的事实降级。这不是漏答，是我们自己定的最贵那一类错。
+
+### 改法
+
+```python
+_NEGATION_HEADS = ("不是","并非","并不","又不是","算不上","谈不上",
+                   "不见得","未必","没那么","不太","不怎么","不再","不")
+_NEGATION_PREFIX = _alts(_NEGATION_HEADS)          # 唯一来源
+_DEEMPHASIS_VERB_PREFIX = _alts(_DEEMPHASIS_VERB_HEADS)
+_DOUBLE_NEGATION_FILLERS = ("完全","说","一点儿","一点","那么", *_INTENSITY.split("|"))
+_DOUBLE_NEGATION = re.compile(
+    rf"{_NEGATION_PREFIX}\s*{_alts(_DOUBLE_NEGATION_FILLERS)}?\s*不{_ADJECTIVE_ALTS}")
+```
+
+词头原先是 `不(?:太|怎么|再)?`，现在拆成 `不太`/`不怎么`/`不再`/`不` 四个条目，
+语义不变，但变成**可枚举**的——测试能从它派生，而不是再抄一份清单。
+副词槽复用 `_INTENSITY`：往强化词表里加一个词，双重否定守卫自动跟着放宽。
+这一侧放宽只会多弃答，是便宜方向。
+
+### 一次「测试写错了句子」，不是「代码写错了」
+
+我第一版控制测试拿 `未必很重要` 当「用户仍在肯定」的例子，跑红。查清楚才发现
+**代码是对的**：`未必很重要` = 不见得重要，本身就是降权。我改的是测试不是模块，
+并把那个错例写进测试注释，免得下一个人再拿它当正面例子。
+
+换成两条真正在测「会不会管太宽」的控制：`并不{形容词}` 必须仍读 DEEMPHASIS
+（单重否定不能被当成双重），`这并不难，但这很重要` 必须仍读 IMPORTANT
+（同一句里别处的否定词不能连坐后面的断言）。
+
+### 派生测试的天生盲区，本轮第二次踩到
+
+`test_every_negation_head_doubles_with_every_adjective` 从 `_NEGATION_HEADS`
+参数化。**删掉一个词头，它自己的用例也一起消失**，测试套照样全绿——跟前面前指词头
+`这事` 是同一个形状。所以补下限断言：
+
+```python
+assert {"未必", "不见得", "算不上", "没那么"} <= set(salience._NEGATION_HEADS)
+```
+
+这四个正是本轮证明旧守卫漏掉的词头。这条沉淀成本模块的固定做法：**凡是派生
+参数化的词表，都配一条「关键条目仍在表里」的下限断言**。
+
+一条要说清的**局限**：`_IMPORTANCE_ADJECTIVES` 目前恰好就是旧字面量里那三个形容词，
+所以形容词这一侧「派生」与「硬写但刚好一致」**在行为上无法区分**，变异也测不出来。
+形容词侧靠的是结构（只剩一个定义点）与派生测试将来会自动覆盖新词，
+不是靠本轮某条测试跑红。别把这件事说成「两侧都已用变异钉住」。
+
+### 反向验证（变异）
+
+把 `_DOUBLE_NEGATION` 还原成原来的手写清单（词表仍保持派生态），
+**30 条测试立刻变红**，全部由预期那条派生测试变红；跑完源文件字节相等。
+
+### Verification（2026-09-28，双重否定）
+
+- `double_negation.py` / `double-negation.txt`：错读 **48 → 0**。
+- 真实语料波及检查（`reviewer_blast.py`，对照 `salience.py.pristine`）：
+  字符串级 **0/311**、端到端抽取 **0/311**、逐子句 **0/344** 处差异。
+  修好 48 个合成形式的同时**没动真实语料任何一个读数**。
+- `tests/test_salience_cues.py`：**243 passed / 9 skipped / 3 xfailed**
+  （上一节 200 / 9 / 3）。
+- 全量 pytest：**1231 passed / 9 skipped / 3 xfailed**，exit 0（401.04s）。
+- `eval_all.py`：`EVAL_ALL_OK`，12 PASS / 0 failed / 4 Provider-SKIP，
+  **707 cases passed / 0 failed / 16 skipped**（上一节 663，+44）。
+- `stmt_attribution.py`：`STMT_ATTRIBUTION_OK`，头条 **76.7 条/轮不变**，四形态
+  51.0 / 51.0 / 56.0 / 37.0 不变——重要度这串正则改动**零新增 SQL**。
+- `doc_claims.py`：`DOC_CLAIMS_OK`。
+- **一处没对上，如实记着**：`--collect-only` 报 salience 文件收集 256 条，而
+  pass/skip/xfail 相加是 255；全量 passed 增量 +44 里 salience 文件只占 +43。
+  本轮没继续追（无失败、无报错，更像计数口径问题），但这是本次会话第三次出现
+  「+1 对不上」（前两次：`eval_all` 534→636 的 +1、round-5 的 182→212 点数差 1）。
+  **按「无未归因余数」的标准，这三处都记为开放账目，不写成已对齐。**
+- 未触网、未配置 Provider；干净机、签名、真实 Provider、全量 `perf_all.py` 仍未做。
+
 
 

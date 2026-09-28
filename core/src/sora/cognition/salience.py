@@ -67,15 +67,32 @@ _RETENTION_FRAME = r"(?:一定要|务必|千万|请|帮我|麻烦|得|要)(?:给
 # different frames ("是大事" but "重中之重"), so they are pinned by explicit
 # polarity tests rather than by the derived pairing test.
 _PRIORITY_NOUNS = ("大事", "重中之重")
-# Negation that directly modifies a cue. Clausal negation ("我不同意这是底线")
-# and reported speech ("他说这件事不重要") are not expressible as a prefix: they
-# need clause scope, which is a tracked gap rather than a vocabulary entry.
-# Already grouped: these are interpolated next to other terms, and a bare
-# alternation would bind the whole surrounding pattern into its last branch.
-_NEGATION_PREFIX = (
-    r"(?:不是|并非|并不|又不是|算不上|谈不上|不见得|未必|不(?:太|怎么|再)?|没那么)"
+# Negation that directly modifies a cue. Declared as a tuple, because the heads
+# used to be an inline alternation and the double-negation guard kept its own
+# narrower five-item copy of them - the same one-sided drift as the 特别 slot.
+# With one list, 未必不重要 and 算不上不重要 can no longer be missed while
+# 不是不重要 is caught, and a test can enumerate the heads instead of restating them.
+#
+# Clausal negation ("我不同意这是底线") and reported speech ("他说这件事不重要") are
+# not expressible as a prefix: they need clause scope, and get _CLAUSE_OPERATORS.
+_NEGATION_HEADS = (
+    "不是",
+    "并非",
+    "并不",
+    "又不是",
+    "算不上",
+    "谈不上",
+    "不见得",
+    "未必",
+    "没那么",
+    "不太",
+    "不怎么",
+    "不再",
+    # Bare 不 sorts last because _alts orders by length, and it has to: at the same
+    # position 不是 must win over 不 or the negation loses its copula.
+    "不",
 )
-_DEEMPHASIS_VERB_PREFIX = r"(?:不必|不用|不需要|无需|别)"
+_DEEMPHASIS_VERB_HEADS = ("不必", "不用", "不需要", "无需", "别")
 # Copula and determiner filler between a negation and the cue it negates
 # ("不是底线", "不算是大事", "不是我的底线", "并不是这条红线").
 _NEGATION_FILLER = r"\s*(?:[是算]){0,2}\s*(?:一条|个|我的|这个|那个|这条|那条)?"
@@ -103,6 +120,11 @@ _BOUNDARY_ALTS = _alts(_BOUNDARY_NOUNS)
 _RETENTION_BARE_ALTS = _alts(_RETENTION_BARE)
 _RETENTION_FRAMED_ALTS = _alts(_RETENTION_FRAMED)
 _PRIORITY_ALTS = _alts(_PRIORITY_NOUNS)
+# Grouped here rather than written inline: both are interpolated next to other
+# terms, and a bare alternation would bind the whole surrounding pattern into its
+# last branch.
+_NEGATION_PREFIX = _alts(_NEGATION_HEADS)
+_DEEMPHASIS_VERB_PREFIX = _alts(_DEEMPHASIS_VERB_HEADS)
 
 # An adverb may sit between a de-emphasis prefix and the retention word. One
 # slot, shared by the bare and the framed branch: the family restructure gave it
@@ -153,9 +175,26 @@ _DEEMPHASIS_CUE = re.compile(
 # "也不是完全不重要" is a double negation with an adverb in the middle. The
 # narrower form missed it and read the clause as de-emphasis, i.e. it inverted the
 # user's meaning - the expensive direction of error.
+#
+# Both groups are derived. The heads come from _NEGATION_PREFIX and the inner
+# adjective from the declared family, so widening either side can no longer leave
+# this guard behind; it used to hard-code five heads and three adjectives, which is
+# how 未必不重要 / 算不上不重要 / 没那么不要紧 were read as a stated retraction -
+# demoting a fact the user had just defended, the expensive direction.
+#
+# The filler group reuses _INTENSITY plus the degree words that are not in it.
+# Adding an adverb to _INTENSITY now widens this guard automatically, and widening
+# it can only abstain more, which is the cheap direction.
+_DOUBLE_NEGATION_FILLERS = (
+    "完全",
+    "说",
+    "一点儿",
+    "一点",
+    "那么",
+    *_INTENSITY.split("|"),
+)
 _DOUBLE_NEGATION = re.compile(
-    r"(?:不是|并非|并不是|又不是|也不是)\s*"
-    r"(?:完全|真的|那么|特别|很|说|一点儿|一点)?\s*不(?:重要|要紧|关键)"
+    rf"{_NEGATION_PREFIX}\s*{_alts(_DOUBLE_NEGATION_FILLERS)}?\s*不{_ADJECTIVE_ALTS}"
 )
 _ANAPHORIC_HEADS = (
     "这件事",

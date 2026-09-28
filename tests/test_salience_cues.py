@@ -278,6 +278,43 @@ def test_the_last_cue_in_the_text_wins(text: str, expected: object) -> None:
 
 
 @pytest.mark.parametrize("adjective", salience._IMPORTANCE_ADJECTIVES)
+@pytest.mark.parametrize("head", salience._NEGATION_HEADS)
+def test_every_negation_head_doubles_with_every_adjective(
+    head: str, adjective: str
+) -> None:
+    """A double negation states nothing, for any combination of the two families.
+
+    Derived from both source tuples because the guard used to carry its own
+    five-item copy of the heads and three adjectives inline. 未必不重要 /
+    算不上不重要 / 没那么不要紧 were then read as a stated retraction, which demotes a
+    fact the user had just defended - the expensive direction, not a miss.
+    """
+
+    assert reading(f"{head}不{adjective}") is None, (head, adjective)
+
+
+@pytest.mark.parametrize("adjective", salience._IMPORTANCE_ADJECTIVES)
+def test_a_single_negation_is_not_read_as_a_double_one(adjective: str) -> None:
+    """Positive control on the group above, in the other direction.
+
+    Without it, a guard that abstained on anything containing a negation head would
+    pass every double-negation assertion. Note what is *not* asserted here:
+    "未必很重要" is deliberately not a control, because it really is a single negation
+    that de-emphasises - "not necessarily important" - and reading it as a stated
+    retraction is correct, so a first draft of this test that used it as a positive
+    assertion was testing the wrong sentence, not the wrong code.
+    """
+
+    assert reading(f"并不{adjective}") == DEEMPHASIS, adjective
+
+
+def test_a_negation_head_elsewhere_does_not_suppress_a_later_assertion() -> None:
+    """The double-negation guard is a clause-level abstention, not a sentence ban."""
+
+    assert reading("这并不难，但这很重要") == IMPORTANT
+
+
+@pytest.mark.parametrize("adjective", salience._IMPORTANCE_ADJECTIVES)
 @pytest.mark.parametrize("adverb", salience._INTENSITY.split("|"))
 def test_one_intensity_adverb_covers_every_adjective(
     adverb: str, adjective: str
@@ -289,6 +326,19 @@ def test_one_intensity_adverb_covers_every_adjective(
     """
 
     assert reading(f"这事{adverb}{adjective}") == IMPORTANT
+
+
+def test_the_negation_heads_still_cover_the_heads_that_were_missed() -> None:
+    """A subset pin, because the derived test above cannot catch a deletion.
+
+    ``test_every_negation_head_doubles_with_every_adjective`` is parametrized off
+    ``_NEGATION_HEADS``, so dropping a head drops its test case too and the suite
+    stays green over the exact regression that caused this round. These four are the
+    heads the old guard did not know about.
+    """
+
+    assert {"未必", "不见得", "算不上", "没那么"} <= set(salience._NEGATION_HEADS)
+    assert "不" in salience._NEGATION_HEADS
 
 
 def test_the_polarity_pairs_cover_every_negatable_word() -> None:
