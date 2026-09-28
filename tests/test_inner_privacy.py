@@ -97,6 +97,45 @@ async def test_later_hide_reseals_against_stale_share(inner: InnerLifeStore) -> 
 
 
 @pytest.mark.asyncio
+async def test_same_tick_decisions_resolve_by_insertion_order(inner: InnerLifeStore) -> None:
+    """A share/hide pair written inside one clock tick still reads as hidden.
+
+    The query used to break created_at ties with ``decision_id``, a random UUID, so
+    which decision counted as "latest" was a coin flip. Two adjacent calls collide on
+    a Windows clock (1-15 ms granularity), which is why the re-seal test above failed
+    about one run in three rather than always. Forcing one timestamp turns the same
+    defect into a deterministic case.
+    """
+    from sqlalchemy import text as _text
+
+    async def _stamp_one_tick(thought_id: str) -> None:
+        async with inner._engine.begin() as conn:  # noqa: SLF001 - test-only probe
+            await conn.execute(
+                _text("UPDATE share_decisions SET created_at = :ts WHERE thought_id = :id"),
+                {"ts": "2026-09-28T00:00:00+00:00", "id": thought_id},
+            )
+
+    regretted = await inner.add_thought(content="同刻反悔", kind="note")
+    await inner.decide_share(regretted["thought_id"], share=True, reason="先同意")
+    await inner.decide_share(regretted["thought_id"], share=False, reason="后反悔")
+    await _stamp_one_tick(regretted["thought_id"])
+    async with inner._engine.begin() as conn:  # noqa: SLF001 - test-only probe
+        await conn.execute(
+            _text("UPDATE inner_thoughts SET visibility = 'shared' WHERE thought_id = :id"),
+            {"id": regretted["thought_id"]},
+        )
+    assert await inner.public_export(regretted["thought_id"]) is None
+
+    # Positive control: the same tick read in the other order must still export, so
+    # the rule is insertion order, not "hide always wins".
+    agreed = await inner.add_thought(content="同刻同意", kind="note")
+    await inner.decide_share(agreed["thought_id"], share=False, reason="先拒绝")
+    await inner.decide_share(agreed["thought_id"], share=True, reason="后同意")
+    await _stamp_one_tick(agreed["thought_id"])
+    assert await inner.public_export(agreed["thought_id"]) == "同刻同意"
+
+
+@pytest.mark.asyncio
 async def test_unknown_or_hidden_export_is_none_not_empty(inner: InnerLifeStore) -> None:
     # Missing thought: None, never an empty string that could be mistaken
     # for legitimately exported empty content.

@@ -128,7 +128,12 @@ class InnerLifeStore:
                     text(
                         "SELECT decided FROM share_decisions "
                         "WHERE thought_id = :id "
-                        "ORDER BY created_at DESC, decision_id DESC LIMIT 1"
+                        # The tiebreaker must be insertion order, not identity. On a
+                        # Windows clock two decisions can share a created_at tick, and
+                        # ordering a tie by the random decision_id picked which one read
+                        # as "latest" by chance -- a hide losing to the earlier share,
+                        # which exported private content roughly one run in three.
+                        "ORDER BY created_at DESC, rowid DESC LIMIT 1"
                     ),
                     {"id": thought_id},
                 )
