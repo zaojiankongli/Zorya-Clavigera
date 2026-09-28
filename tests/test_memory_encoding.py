@@ -40,6 +40,9 @@ def _assertions(*facts: tuple[str, str]) -> list[dict[str, str]]:
         ("我讨厌噪音", [("dislikes", "噪音")]),
         ("我不再喜欢咖啡", [("dislikes", "咖啡")]),
         ("我不再喜欢咖啡了。", [("dislikes", "咖啡")]),
+        ("我不喜欢咖啡了。", [("dislikes", "咖啡")]),
+        ("我喜欢咖啡了", [("likes", "咖啡")]),
+        ("我养猫了", [("has_pet", "猫")]),
         (
             "我不再喜欢咖啡了，但我喜欢茶，我不喜欢噪音。",
             [("dislikes", "咖啡"), ("likes", "茶"), ("dislikes", "噪音")],
@@ -210,6 +213,39 @@ def test_ambiguous_double_negation_does_not_change_importance() -> None:
     result = extract_user_assertions("我喜欢咖啡，这不是不重要。")
 
     assert result == _assertions(("likes", "咖啡"))
+
+
+def test_a_hedge_scopes_over_its_own_clause_and_every_clause_after_it() -> None:
+    """Punctuation must not decide whether a fact exists.
+
+    「我喜欢摄影，也许周末会下雨。」 stored nothing while the same words split by a
+    period stored likes/摄影, because the hedge was looked for in the whole sentence
+    before it was cut into clauses. Hedging reaches forward, not backward: an
+    assertive clause ahead of the hedge stays a fact.
+    """
+    assert extract_user_assertions("我喜欢摄影，也许周末会下雨。") == _assertions(("likes", "摄影"))
+    assert extract_user_assertions("我喜欢摄影，可能明天再去。") == _assertions(("likes", "摄影"))
+    hedged_second_clause = extract_user_assertions("我喜欢摄影，也许我不喜欢拍照。")
+
+    assert hedged_second_clause == _assertions(("likes", "摄影"))
+
+
+def test_a_hedge_at_the_head_still_covers_the_rest_of_the_sentence() -> None:
+    """The forward-only reading is the narrow one; a head hedge still owns the sentence."""
+    assert extract_user_assertions("也许我喜欢咖啡，我还喜欢茶") == []
+    assert extract_user_assertions("如果我喜欢咖啡，我会买相机") == []
+    assert extract_user_assertions("他说，我喜欢咖啡") == []
+
+
+def test_a_disavowal_after_a_comma_still_retracts_the_earlier_clause() -> None:
+    """Guard, not driver: scope is not always forward.
+
+    开玩笑/不是真的 disown what came *before* them, so narrowing uncertainty must not
+    narrow these too. Uses words the table already carries -- adding disavowal
+    vocabulary is the rule-chasing this change is supposed to move away from.
+    """
+    assert extract_user_assertions("我喜欢咖啡，只是开玩笑") == []
+    assert extract_user_assertions("我叫阿策，不是真的") == []
 
 
 @pytest.mark.parametrize(

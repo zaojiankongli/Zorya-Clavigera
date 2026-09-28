@@ -452,35 +452,7 @@ class CognitionStore:
                 # self-corrections still apply, since their confidences are equal.
                 return None
             for row in (() if late_conflict else prior):
-                await conn.execute(
-                    text(
-                        """
-                        UPDATE assertions
-                        SET status = :st, superseded_by = :new, updated_at = :ts
-                        WHERE id = :id
-                        """
-                    ),
-                    {
-                        "st": AssertionStatus.SUPERSEDED.value,
-                        "new": aid,
-                        "ts": now,
-                        "id": row["id"],
-                    },
-                )
-                await conn.execute(
-                    text("DELETE FROM assertion_search WHERE assertion_id = :id"),
-                    {"id": row["id"]},
-                )
-                await conn.execute(
-                    text("DELETE FROM embedding_cache WHERE target_id = :id"), {"id": row["id"]}
-                )
-                await conn.execute(
-                    text("""
-                    UPDATE index_outbox SET state = 'dropped', payload = NULL
-                    WHERE target_id = :id AND state = 'pending'
-                """),
-                    {"id": row["id"]},
-                )
+                await _retire_assertion(conn, str(row["id"]), replaced_by=aid, now=now)
             await conn.execute(
                 text(
                     """
@@ -708,6 +680,53 @@ class CognitionStore:
 
         return await forget_assertion(self._engine, assertion_id, reason)
 
+    async def retract_assertion(
+        self,
+        *,
+        subject: str,
+        predicate: str,
+        object: str,
+        source_evidence_id: str,
+        _conn: AsyncConnection | None = None,
+    ) -> Assertion | None:
+        """Withdraw the active fact the user just negated, keeping it answerable as history.
+
+        Superseded with no replacement row: the statement was true until they took it back,
+        so an earlier/以前 question still answers it, and a later restatement creates a new
+        active row (unlike ``forget_assertion``, which tombstones and blocks re-learning for
+        privacy deletion). The negating message is not written as a supporting source --
+        ``assertion_sources`` is read as support everywhere downstream -- it reaches the
+        record through the caller's commit trace, and the retired row keeps its own
+        original evidence.
+        """
+        now = _utc_now()
+        async with self._tx(_conn) as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text("""
+                        SELECT * FROM assertions
+                        WHERE subject = :s AND predicate = :p AND object = :o
+                          AND status = :active
+                        ORDER BY updated_at DESC, id ASC
+                        LIMIT 1
+                    """),
+                        {
+                            "s": subject,
+                            "p": predicate,
+                            "o": object,
+                            "active": AssertionStatus.ACTIVE.value,
+                        },
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if row is None:
+                return None
+            await _retire_assertion(conn, str(row["id"]), replaced_by=None, now=now)
+            return _assertion_from_row(row)
+
     async def explain(self, assertion_id: str) -> dict[str, Any] | None:
         async with self._engine.connect() as conn:
             row = (
@@ -875,6 +894,37 @@ class CognitionStore:
             }
             for r in rows
         ]
+
+
+async def _retire_assertion(
+    conn: AsyncConnection, assertion_id: str, *, replaced_by: str | None, now: str
+) -> None:
+    """Take one fact out of every channel that can still answer it.
+
+    The contradiction/revision path and the retraction path need the same four writes; a
+    second copy of them is how a retired fact keeps answering through a stale index.
+    """
+    await conn.execute(
+        text("""
+            UPDATE assertions
+            SET status = :st, superseded_by = :new, updated_at = :ts
+            WHERE id = :id
+        """),
+        {"st": AssertionStatus.SUPERSEDED.value, "new": replaced_by, "ts": now, "id": assertion_id},
+    )
+    await conn.execute(
+        text("DELETE FROM assertion_search WHERE assertion_id = :id"), {"id": assertion_id}
+    )
+    await conn.execute(
+        text("DELETE FROM embedding_cache WHERE target_id = :id"), {"id": assertion_id}
+    )
+    await conn.execute(
+        text("""
+            UPDATE index_outbox SET state = 'dropped', payload = NULL
+            WHERE target_id = :id AND state = 'pending'
+        """),
+        {"id": assertion_id},
+    )
 
 
 def _assertion_from_row(row: Any) -> Assertion:

@@ -35,13 +35,33 @@ _OPEN_FRAME = re.compile(
     r"(?:说|说道|说过|问|写道|声称|表示|转述|引用|假设|假如|举例|例如|比如)"
     r"\s*[:：]\s*(?!\s*\x00)"
 )
-_NON_ASSERTION = re.compile(
-    r"如果|假如|假设|假定|倘若|要是|即使|若是|也许|或许|可能|大概|好像|似乎|"
-    r"听说|据说|传闻|(?:他|她|他们|她们|有人|别人)说|"
-    r"(?:说|说道|说过|说了|问|写道|写着|声称|表示|提到|告诉我)\s*[，,:：]|"
-    r"举例|比如|例如|比方|这句话|例句|翻译|复述|转述|引用|转告|"
-    r"开玩笑|骗你|不是真的|并非事实"
+# Scope direction, not a second word list. A hedge or report colours what *follows* it,
+# so it may only disqualify its own clause and the clauses after it: 「我喜欢摄影，也许
+# 周末会下雨。」 states a hobby and then wonders about the weather, and reading the whole
+# sentence as uncertain made a comma decide whether a fact existed. 开玩笑/翻译/这句话
+# point the other way -- they disown or reframe what was already said -- so those still
+# suppress the entire sentence. Each family is declared once and interpolated by name;
+# :data:`_NON_ASSERTION` is their union, so the two scopes cannot drift apart.
+_HEDGES = (
+    "如果", "假如", "假设", "假定", "倘若", "要是", "即使", "若是", "也许", "或许",
+    "可能", "大概", "好像", "似乎", "听说", "据说", "传闻", "举例", "比如", "例如", "比方",
 )
+# Reporting is a shape rather than a word: the verb only disqualifies what follows when
+# a comma or colon hands over to it (他说， / 朋友说： / 写道，). The hand-over punctuation is
+# optional at end of clause because the clause splitter has already consumed it -- 朋友说，
+# 我叫阿策 reaches this pattern as the bare clause 朋友说, and a reporting verb that cannot
+# match its own clause would hand the reported sentence back as the user's fact.
+_REPORTING = (
+    r"(?:他|她|他们|她们|有人|别人)说",
+    r"(?:说|说道|说过|说了|问|写道|写着|声称|表示|提到|告诉我)\s*(?:[，,:：]|$)",
+)
+_DISAVOWALS = (
+    "这句话", "例句", "翻译", "复述", "转述", "引用", "转告",
+    "开玩笑", "骗你", "不是真的", "并非事实",
+)
+_HEDGE = re.compile(rf"{alternation(_HEDGES)}|(?:{'|'.join(_REPORTING)})")
+_DISAVOWAL = re.compile(alternation(_DISAVOWALS))
+_NON_ASSERTION = re.compile(rf"(?:{_HEDGE.pattern})|(?:{_DISAVOWAL.pattern})")
 _QUESTION = re.compile(
     r"[?？吗么呢吧]|是否|是不是|会不会|能不能|可不可以|对不对|好不好|"
     r"为什么|怎么|怎样|如何|什么|谁|哪|多少"
@@ -236,6 +256,27 @@ _REMIND_THEN_TIME = re.compile(
 )
 _NEXT_REMIND = re.compile(r"(?:请)?(?:记得)?(?P<when>下次|以后)提醒我(?P<action>.+)$")
 _TRAILING_PUNCT = re.compile(r"[。.!！?？，,、；;]+$")
+# A sentence-final 了 is the verb's change-of-state marker, never part of the object:
+# under 不喜欢 and 养 it turned 「我不喜欢咖啡了」 into dislikes/咖啡了, which then failed to
+# collide with the stored likes/咖啡 and left the retracted fact answerable. Only 了: 着
+# belongs inside an object (我喜欢坐着), and 过 is consumed by the frames that carry it.
+_TRAILING_CHANGE_OF_STATE = re.compile(r"了$")
+# Withdrawal frames: a negation of a predicate that can already be stored. Negation is
+# invisible to the rule table (「我没有养猫」 matches no frame), so nothing ever took the
+# stored has_pet/猫 back -- the user corrected themselves and the companion kept answering
+# the old fact. These frames name the predicate they retire instead of inventing a
+# negative one, so no new vocabulary reaches the store, the retrieval labels or the shell.
+# The 我 anchor stays required after _LEADING stripping, which only removes a leading
+# 以后/现在 when it opens the clause (「以后我不养猫了」 still keeps its 我).
+_WITHDRAWAL_FRAMES: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "has_pet",
+        re.compile(
+            rf"我(?:已经|早就|早|现在|目前|以后|今后|将来)?(?:就)?(?:没有|没|不再|不)(?:再)?"
+            rf"养(?:了|着|过)?\s*(?P<value>{_VALUE}{{1,16}}?)(?:了)?"
+        ),
+    ),
+)
 
 
 def _mask_quotes(message: str) -> str:
@@ -265,7 +306,9 @@ def _claimable_sentences(text: str) -> list[list[tuple[str, ImportanceSignal | N
     Shared by the rule table and by :func:`unclaimed_clauses` so a second strategy
     cannot grow its own idea of what counts as a claim: fictional framing, an open
     frame after a colon, reported/hypothetical/uncertain wording and questions are
-    suppressed here, once, for everyone. Leading tokens are already stripped; empty
+    suppressed here, once, for everyone. The uncertainty and reporting families suppress
+    from the clause that carries them to the end of the sentence; questions and
+    disavowals suppress the whole sentence. Leading tokens are already stripped; empty
     clauses are kept because the salience pass treats them as "the cue rode on the
     previous clause".
     """
@@ -275,11 +318,19 @@ def _claimable_sentences(text: str) -> list[list[tuple[str, ImportanceSignal | N
     sentences: list[list[tuple[str, ImportanceSignal | None]]] = []
     for match in _SENTENCES.finditer(masked):
         sentence = match.group().strip()
-        if _QUESTION.search(sentence) or _NON_ASSERTION.search(sentence):
+        if _QUESTION.search(sentence) or _DISAVOWAL.search(sentence):
             continue
         clauses: list[tuple[str, ImportanceSignal | None]] = []
+        hedged = False
         for raw_clause in _CLAUSES.split(sentence.rstrip("。.!！")):
             clause = _LEADING.sub("", raw_clause.strip())
+            if hedged or _HEDGE.search(clause):
+                # Blank the clause rather than drop it: the salience pass reads an empty
+                # clause as "the cue rode on the previous fact", and a hedged clause must
+                # not raise that earlier fact's importance either.
+                hedged = True
+                clauses.append(("", None))
+                continue
             clauses.append((clause, extract_importance_signal(raw_clause)))
         sentences.append(clauses)
     return sentences
@@ -333,6 +384,13 @@ def _match_rule(clause: str) -> RuleOutcome:
                 return RuleOutcome(vetoed=True)
         if predicate == "name" and _NOT_A_NAME.search(value):
             return RuleOutcome(vetoed=True)
+        # Stripped after every guard, so no guard ever judges a value a cleaner has
+        # already edited. 作息 is exempt: its value is a verb phrase and carries its own
+        # aspect tail (我平时十二点以后都睡不着).
+        if predicate not in VERB_PHRASE_PREDICATES:
+            value = _TRAILING_CHANGE_OF_STATE.sub("", value).strip()
+            if not value:
+                return RuleOutcome(vetoed=True)
         return RuleOutcome(claimed=True, predicate=predicate, value=value)
     return RuleOutcome()
 
@@ -498,6 +556,39 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
             # and no further: wrong importance is the expensive direction.
             sentence_keys.clear()
     return list(assertions.values())
+
+
+def extract_user_retractions(message: str) -> list[dict[str, str]]:
+    """Triples the user withdrew, naming the predicate each one retires.
+
+    Runs through :func:`_claimable_sentences`, so a question, a hedge, a report, a joke or
+    a quoted span withdraws nothing -- the withdrawal path inherits the fact path's guards
+    instead of re-deriving them, which is how the interest bypass used to fail. Abstains
+    when the object span fails the same noun-phrase and aspect guards the rule table uses.
+    """
+    withdrawn: dict[tuple[str, str], dict[str, str]] = {}
+    for sentence in _claimable_sentences(message):
+        for clause, _signal in sentence:
+            if not clause:
+                continue
+            for predicate, frame in _WITHDRAWAL_FRAMES:
+                matched = frame.fullmatch(clause)
+                if matched is None:
+                    continue
+                value = matched.group("value")
+                if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
+                    continue
+                if _NOT_A_NOUN_PHRASE.search(value):
+                    continue
+                value = _QUANTIFIER_HEAD.sub("", value).strip()
+                if not value:
+                    continue
+                withdrawn[(predicate, value)] = {
+                    "subject": "user",
+                    "predicate": predicate,
+                    "object": value,
+                }
+    return list(withdrawn.values())
 
 
 def _clean_span(value: str) -> str:

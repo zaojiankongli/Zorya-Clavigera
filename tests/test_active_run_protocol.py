@@ -16,13 +16,12 @@ These tests pin both halves of the contract:
 
 * the protocol half - a real successful turn emits no terminal run_state, and it does
   emit a terminal delta with done=true, on the message the ack announced;
-* the shell half - the source clears activeRunId from message status on both terminal
-  events, and a negative control proves the check is really reading the source.
+* the shell half - terminal events update message status before deriving activeRunId.
+  Real browser failure/recovery coverage lives in shell/e2e/model-failure.e2e.mjs.
 """
 
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
 import pytest_asyncio
@@ -99,16 +98,14 @@ async def test_shell_derives_active_run_from_message_status() -> None:
     message_branch = _branch(source, 'reply.type === "conversation.message"')
     assert "syncActiveRun();" in message_branch
 
-    # run_state is the only event that can report a failure with no message id
-    # (the stream-timeout path), so the branch may clear activeRunId - but it must
-    # be guarded on exactly that case and must resync from message status too.
+    # Legacy error events may omit message_id. Clearing only activeRunId is
+    # insufficient: syncActiveRun would immediately revive a streaming message.
+    # The browser fault suite exercises this fallback against a real Core/WS.
     run_state_branch = _branch(source, 'reply.type === "conversation.run_state"')
-    assert "syncActiveRun();" in run_state_branch
-    assert re.search(
-        r"if \(!p\.message_id && \(!p\.run_id \|\| p\.run_id === activeRunId\.value\)\)"
-        r" activeRunId\.value = null;",
-        run_state_branch,
-    ), "an unguarded clear would drop the stop button while a reply is still streaming"
+    assert "activeRunId.value =" not in run_state_branch
+    assert run_state_branch.index("message.status = state;") < run_state_branch.index(
+        "syncActiveRun();"
+    ), "terminal state must update its message before deriving activeRunId"
 
 
 def _branch(source: str, marker: str) -> str:

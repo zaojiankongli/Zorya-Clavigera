@@ -2,11 +2,14 @@ from __future__ import annotations
 
 import re
 import uuid
+from collections.abc import Mapping, Sequence
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+from sora.cognition.encoding import extract_user_assertions
 
 _INTEREST = re.compile(
     r"(?:我(?:对|很感兴趣于)\s*([^，。,。！？!?很我]{1,24}?)(?:很感兴趣|感兴趣|有兴趣))"
@@ -159,6 +162,27 @@ class WorldLearningStore:
         return {"viewpoint_id": vid, "topic": topic, "position": position}
 
     @staticmethod
-    def extract_interest(text_in: str) -> str | None:
-        m = _INTEREST.search(text_in)
-        return m.group(1).strip() if m else None
+    def extract_interest(
+        text_in: str, *, accepted_facts: Sequence[Mapping[str, Any]] | None = None
+    ) -> str | None:
+        """Select an explicit interest only from the shared fact decision.
+
+        The cue locates a topic; it does not decide whether the user asserted it.
+        Runtime callers supply facts actually accepted by memory, including its
+        conflict/evidence vetoes. An explicit empty sequence must stay a veto.
+        Standalone callers share the standard assertion parser rather than a
+        separate question/quote/uncertainty blacklist.
+        """
+        facts = extract_user_assertions(text_in) if accepted_facts is None else accepted_facts
+        # Preserve the final accepted preference for an object within this turn:
+        # a later dislike must not resurrect the earlier positive interest cue.
+        preferences = {
+            str(item["object"]): item["predicate"]
+            for item in facts
+            if item.get("subject") == "user" and item.get("predicate") in {"likes", "dislikes"}
+        }
+        for match in _INTEREST.finditer(text_in):
+            topic = match.group(1).strip()
+            if preferences.get(topic) == "likes":
+                return topic
+        return None

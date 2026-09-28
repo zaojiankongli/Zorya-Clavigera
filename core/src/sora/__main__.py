@@ -83,17 +83,22 @@ def main(argv: list[str] | None = None) -> int:
         return 1
     if args.migrate_prepare is not None or args.migrate_accept is not None:
         return asyncio.run(_run_migration(args))
-    asyncio.run(
-        run_forever(
-            data_dir=args.data_dir,
-            cache_dir=args.cache_dir,
-            log_dir=args.log_dir,
-            host=args.host,
-            port=args.port,
-            token=args.token,
-            enable_sqlite_vec=args.enable_sqlite_vec,
+    try:
+        asyncio.run(
+            run_forever(
+                data_dir=args.data_dir,
+                cache_dir=args.cache_dir,
+                log_dir=args.log_dir,
+                host=args.host,
+                port=args.port,
+                token=args.token,
+                enable_sqlite_vec=args.enable_sqlite_vec,
+            )
         )
-    )
+    except KeyboardInterrupt:
+        # asyncio.run has already unwound cleanup and closed its event loop.
+        # A normal serve-mode Ctrl+C must not become a frozen bootloader error.
+        pass
     return 0
 
 

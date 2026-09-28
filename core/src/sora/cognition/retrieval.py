@@ -599,13 +599,21 @@ class LegacyPatternInterpreter:
         if match:
             person, verb, target = match.groups()
             # A category question is not evidence that an arbitrary preference answers it.
-            if _INTERROGATIVE.search(target):
+            interrogative = _INTERROGATIVE.search(target) is not None
+            bare = _INTERROGATIVE.fullmatch(target) is not None
+            if interrogative:
                 target = ""
             return Interpretation(
                 interpreter=self.name,
                 subject="user" if person == "我" else "self",
                 predicate=_PREDICATES[verb],
                 anchor=target,
+                # An emptied slot asks for every fact of the predicate it rode on. Leaving
+                # the reading as "match this object" hands an empty anchor to the object
+                # gate, which no row can satisfy: 我不喜欢什么？ and 我讨厌什么？ resolved the
+                # predicate correctly and then could never answer. A qualified slot
+                # (什么运动) is not promoted -- it asks for a category and still refuses.
+                predicate_only=bare,
             )
         return None
 

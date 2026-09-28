@@ -26,7 +26,7 @@ from sora.cognition.emotion import (
     record_tool_outcome_on,
     record_user_affect_statement_on,
 )
-from sora.cognition.encoding import extract_user_intentions
+from sora.cognition.encoding import extract_user_intentions, extract_user_retractions
 from sora.cognition.episode import continue_episode_on, create_episode_on
 from sora.cognition.extractors import (
     RULE_CONFIDENCE,
@@ -1112,6 +1112,7 @@ class RunController:
                                 "run_id": run_id,
                                 "conversation_id": conversation_id,
                                 "status": RunStatus.ERROR.value,
+                                "message_id": assistant_msg,
                                 "error": "stream timeout",
                             },
                         )
@@ -1292,6 +1293,7 @@ class RunController:
                         "run_id": run_id,
                         "conversation_id": conversation_id,
                         "status": RunStatus.ERROR.value,
+                        "message_id": assistant_msg,
                         "error": str(exc),
                     },
                 )
@@ -1310,13 +1312,16 @@ class RunController:
         best-effort owner writes and returns an empty holder.
         """
         if self._committer is None:
-            turn_memory = await self._ingest_user_memory(
+            committed = await self._ingest_user_memory(
                 conversation_id=conversation_id,
                 run_id=run_id,
                 content=content,
                 message_id=message_id,
             )
-            await self._legacy_owner_writes(content, conversation_id)
+            turn_memory, accepted_facts = committed if committed is not None else (None, [])
+            await self._legacy_owner_writes(
+                content, conversation_id, accepted_facts=accepted_facts
+            )
             return {"turn_memory": turn_memory} if turn_memory is not None else {}
 
         holder: dict[str, Any] = {}
@@ -1332,7 +1337,21 @@ class RunController:
                 _conn=conn,
             )
             holder["evidence_id"] = eid
+            # Withdrawals first: a fact stated in the same breath as taking another back
+            # wins, which is the last-occurrence rule the assertion table already follows.
+            retracted: list[dict[str, Any]] = []
+            for item in extract_user_retractions(content):
+                retired = await self._cognition.retract_assertion(
+                    subject=item["subject"],
+                    predicate=item["predicate"],
+                    object=item["object"],
+                    source_evidence_id=eid,
+                    _conn=conn,
+                )
+                if retired is not None:
+                    retracted.append({"id": retired.id, "display": retired.display()})
             added: list[dict[str, Any]] = []
+            accepted_facts: list[dict[str, Any]] = []
             for item in await self._extractor.extract(content):
                 a = await self._cognition.upsert_assertion(
                     subject=item["subject"],
@@ -1345,8 +1364,12 @@ class RunController:
                 )
                 if a is not None:
                     added.append({"id": a.id, "display": a.display()})
+                    accepted_facts.append(
+                        {"subject": a.subject, "predicate": a.predicate, "object": a.object}
+                    )
+            holder["accepted_facts"] = accepted_facts
             holder["assertions"] = added
-            return {"evidence_id": eid, "assertions": added}
+            return {"evidence_id": eid, "assertions": added, "retracted": retracted}
 
         async def apply_emotion(conn: Any) -> dict[str, Any] | None:
             result = await record_user_affect_statement_on(
@@ -1377,7 +1400,9 @@ class RunController:
         async def apply_world(conn: Any) -> dict[str, Any] | None:
             from sora.cognition.world_learning import add_interest_on
 
-            topic = self._world.extract_interest(content)
+            topic = self._world.extract_interest(
+                content, accepted_facts=holder.get("accepted_facts", [])
+            )
             if not topic:
                 return None
             return await add_interest_on(conn, topic)
@@ -1539,7 +1564,13 @@ class RunController:
                 "memory.updated", {"conversation_id": conversation_id, "status": "unavailable"}
             )
 
-    async def _legacy_owner_writes(self, content: str, conversation_id: str) -> None:
+    async def _legacy_owner_writes(
+        self,
+        content: str,
+        conversation_id: str,
+        *,
+        accepted_facts: Sequence[Mapping[str, Any]] = (),
+    ) -> None:
         """Best-effort owner writes without a unified committer (fallback only)."""
         if self._emotion is not None:
             try:
@@ -1569,7 +1600,7 @@ class RunController:
                 pass
         if self._world is not None:
             try:
-                topic = self._world.extract_interest(content)
+                topic = self._world.extract_interest(content, accepted_facts=accepted_facts)
                 if topic:
                     await self._world.add_interest(topic)
                     await self._emit("world.updated", {"interest": topic})
@@ -1767,8 +1798,8 @@ class RunController:
 
     async def _ingest_user_memory(
         self, *, conversation_id: str, run_id: str | None, content: str, message_id: str
-    ) -> TurnMemoryRead | None:
-        """Evidence + explicit user-stated assertions only (C0)."""
+    ) -> tuple[TurnMemoryRead, list[dict[str, Any]]] | None:
+        """Commit explicit facts and return the decisions for dependent owners (C0)."""
         cog = self._cognition
         try:
             evidence_id = await cog.append_evidence(
@@ -1780,6 +1811,16 @@ class RunController:
                 message_id=message_id,
             )
             indexed: list[str] = []
+            accepted_facts: list[dict[str, Any]] = []
+            # Same withdrawal the unified path applies; a second write path with its own
+            # opinion is how a corrected fact keeps answering.
+            for item in extract_user_retractions(content):
+                await cog.retract_assertion(
+                    subject=item["subject"],
+                    predicate=item["predicate"],
+                    object=item["object"],
+                    source_evidence_id=evidence_id,
+                )
             for item in await self._extractor.extract(content):
                 a = await cog.upsert_assertion(
                     subject=item["subject"],
@@ -1791,6 +1832,9 @@ class RunController:
                 )
                 if a is not None:
                     indexed.append(a.id)
+                    accepted_facts.append(
+                        {"subject": a.subject, "predicate": a.predicate, "object": a.object}
+                    )
             await self._index_assertions(indexed)
             search_with_trace = getattr(cog, "search_active_with_trace", None)
             if callable(search_with_trace):
@@ -1832,10 +1876,9 @@ class RunController:
                     "entities": entity_labels,
                 },
             )
-            return TurnMemoryRead(
-                query=content,
-                retrieved=tuple(retrieved),
-                trace_id=trace_id,
+            return (
+                TurnMemoryRead(query=content, retrieved=tuple(retrieved), trace_id=trace_id),
+                accepted_facts,
             )
         except Exception:
             await self._emit(

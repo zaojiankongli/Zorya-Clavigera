@@ -4,7 +4,7 @@ import asyncio
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from sora.ports.model_profiles import active_profile_id, openai_settings
 
@@ -14,6 +14,27 @@ class ModelChunk:
     text: str
     done: bool = False
     tool_call: dict[str, Any] | None = None
+
+
+class ModelProviderError(RuntimeError):
+    """Safe provider failure for runtime error state, persistence and IPC.
+
+    Only an internal code and numeric HTTP status may cross this boundary;
+    never attach response bodies, request URLs, credentials or raw exceptions.
+    """
+
+    def __init__(
+        self,
+        code: Literal[
+            "http_error", "timeout", "transport_error", "protocol_error", "provider_error"
+        ],
+        *,
+        status_code: int | None = None,
+    ) -> None:
+        self.code = code
+        self.status_code = status_code
+        suffix = f" (HTTP {status_code})" if status_code is not None else ""
+        super().__init__(f"model_provider_{code}{suffix}")
 
 
 class ConversationModel(Protocol):
@@ -92,7 +113,7 @@ class PydanticAITestModel:
 class OpenAICompatibleModel:
     """OpenAI-compatible chat completions via httpx. No SDK required.
 
-    Degrades clearly when key missing or request fails; never infinite-retries.
+    Raises sanitized provider failures (never assistant text); no automatic retries.
     Supports OpenAI function-calling: pass ``tools`` (OpenAI format), stream
     yields ModelChunk(tool_call=...) once a call is fully assembled; ``history``
     may carry prior assistant tool_calls / tool result messages verbatim.
@@ -162,13 +183,9 @@ class OpenAICompatibleModel:
                 client_kwargs["transport"] = self._transport
             async with httpx.AsyncClient(**client_kwargs) as client:
                 async with client.stream("POST", url, json=payload, headers=headers) as resp:
-                    if resp.status_code >= 400:
-                        body = (await resp.aread()).decode("utf-8", errors="replace")[:200]
-                        yield ModelChunk(
-                            text=f"（模型网关错误 {resp.status_code}）{body}",
-                            done=True,
-                        )
-                        return
+                    if not resp.is_success:
+                        raise ModelProviderError("http_error", status_code=resp.status_code)
+                    finished = False
                     # tool_calls arrive as indexed fragments across deltas
                     pending: dict[int, dict[str, Any]] = {}
                     async for line in resp.aiter_lines():
@@ -176,13 +193,33 @@ class OpenAICompatibleModel:
                             continue
                         data = line[5:].strip()
                         if data == "[DONE]":
+                            finished = True
                             break
                         try:
                             obj = json.loads(data)
                         except json.JSONDecodeError:
+                            raise ModelProviderError("protocol_error") from None
+                        if not isinstance(obj, dict) or obj.get("error") is not None:
+                            raise ModelProviderError("protocol_error")
+                        choices = obj.get("choices")
+                        if choices == []:
+                            # Optional usage-only trailer after the final choice.
                             continue
-                        delta = obj.get("choices", [{}])[0].get("delta", {})
+                        if (
+                            not isinstance(choices, list)
+                            or not choices
+                            or not isinstance(choices[0], dict)
+                        ):
+                            raise ModelProviderError("protocol_error")
+                        choice = choices[0]
+                        if choice.get("finish_reason") is not None:
+                            finished = True
+                        delta = choice.get("delta") or {}
+                        if not isinstance(delta, dict):
+                            raise ModelProviderError("protocol_error")
                         piece = delta.get("content") or ""
+                        if not isinstance(piece, str):
+                            raise ModelProviderError("protocol_error")
                         if piece:
                             yield ModelChunk(text=piece, done=False)
                         for frag in delta.get("tool_calls") or []:
@@ -197,6 +234,10 @@ class OpenAICompatibleModel:
                                 slot["name"] += fn["name"]
                             if fn.get("arguments"):
                                 slot["arguments"] += fn["arguments"]
+                    if not finished:
+                        # A clean EOF without a terminal marker can still be a
+                        # truncated stream: retain partial text but never complete.
+                        raise ModelProviderError("protocol_error")
                     for idx in sorted(pending):
                         slot = pending[idx]
                         if not slot["name"]:
@@ -217,11 +258,14 @@ class OpenAICompatibleModel:
                             },
                         )
             yield ModelChunk(text="", done=True)
-        except Exception as exc:  # noqa: BLE001
-            yield ModelChunk(
-                text=f"（无法连接模型网关：{exc}。请检查网络与配置。）",
-                done=True,
-            )
+        except ModelProviderError:
+            raise
+        except httpx.TimeoutException:
+            raise ModelProviderError("timeout") from None
+        except httpx.HTTPError:
+            raise ModelProviderError("transport_error") from None
+        except Exception:  # noqa: BLE001 - external errors may contain credentials
+            raise ModelProviderError("provider_error") from None
 
 
 def build_model(profile: str | None = None) -> ConversationModel:

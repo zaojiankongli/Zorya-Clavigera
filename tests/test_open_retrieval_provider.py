@@ -6,6 +6,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+import pytest
+
 from sora.cognition.open_retrieval_provider import build_open_embedding_plan
 from sora.cognition.retrieval import PREDICATE_PROTOTYPES, query_needs_semantic_rewrite
 from sora.evaluation_data import load_open_memory_retrieval_dataset
@@ -98,8 +100,39 @@ def _run_script(*argv: str) -> subprocess.CompletedProcess[str]:
     )
 
 
-def test_open_embedding_plan_is_bounded_and_provider_free() -> None:
+@pytest.mark.parametrize("duplicate_exemplars", [False, True])
+def test_open_embedding_plan_is_bounded_and_provider_free(monkeypatch, duplicate_exemplars) -> None:
+    import socket
+    from dataclasses import replace
+
+    from sora.cognition import open_retrieval_provider as planning
+
+    def fail_network(*_args, **_kwargs):
+        pytest.fail("request planning attempted network access")
+
+    monkeypatch.setattr(socket.socket, "connect", fail_network)
+    monkeypatch.setattr(socket, "getaddrinfo", fail_network)
+    prototypes = PREDICATE_PROTOTYPES
+    if duplicate_exemplars:
+        prototypes = tuple(
+            replace(item, exemplars=(*item.exemplars, item.canonical_query, *item.exemplars))
+            for item in prototypes
+        )
+        monkeypatch.setattr(planning, "PREDICATE_PROTOTYPES", prototypes)
+    assert {"routine", "origin", "skill"} <= {item.predicate for item in prototypes}
+    # Raw declarations give an independent uniqueness oracle; repeated exemplars
+    # must not increase the billable input count or eat the one-request budget.
+    prototype_texts = [
+        text for item in prototypes for text in {item.canonical_query, *item.exemplars}
+    ]
+    assert len(prototype_texts) == len(set(prototype_texts))
     dataset = load_open_memory_retrieval_dataset(DATASET_PATH)
+    semantic_cases = [case for case in dataset.cases if query_needs_semantic_rewrite(case.query)]
+    assert {case.id for case in semantic_cases} == {
+        "OPEN-C01", "OPEN-C05", "OPEN-O01", "OPEN-O02",
+    }
+    inputs = [case.query for case in semantic_cases] + prototype_texts
+    assert len(inputs) == len(set(inputs))
     plan = build_open_embedding_plan(dataset)
 
     assert plan.dataset_id == "sora-memory-retrieval-open-cn-v1"
@@ -107,9 +140,10 @@ def test_open_embedding_plan_is_bounded_and_provider_free() -> None:
     # Offline interpretation now resolves 32 of the 36 paraphrases lexically, so only
     # 4 still ask a Provider to embed them. Prototype texts are dataset-independent.
     assert plan.semantic_query_count == 4
-    assert plan.prototype_text_count == 18
-    assert plan.embedding_inputs == 22
-    assert plan.embedding_batches == (22,)
+    assert plan.prototype_text_count == len(prototype_texts)
+    assert plan.embedding_inputs == len(inputs)
+    assert plan.embedding_batch_size == EMBED_BATCH_SIZE == 32
+    assert plan.embedding_batches == (len(inputs),)
     assert sum(plan.embedding_batches) == plan.embedding_inputs
     assert all(1 <= size <= EMBED_BATCH_SIZE for size in plan.embedding_batches)
     assert plan.request_upper_bound == len(plan.embedding_batches) == 1

@@ -1399,10 +1399,34 @@ def test_embedding_eval_uses_dataset_and_reports_grouped_quality_without_network
     assert "mock-provider.invalid" not in output
 
 
+@pytest.mark.parametrize("duplicate_exemplars", [False, True])
 def test_embedding_eval_dry_run_is_network_free_and_reports_request_plan(
-    monkeypatch, capsys
+    monkeypatch, capsys, duplicate_exemplars
 ) -> None:
+    from collections import Counter
+    from dataclasses import replace
+
     evaluator = _load_embedding_evaluator_module()
+    prototypes = evaluator.PREDICATE_PROTOTYPES
+    if duplicate_exemplars:
+        prototypes = tuple(
+            replace(item, exemplars=(*item.exemplars, item.canonical_query, *item.exemplars))
+            for item in prototypes
+        )
+        monkeypatch.setattr(evaluator, "PREDICATE_PROTOTYPES", prototypes)
+    # Read declarations, not embed_texts or the planner, for the uniqueness oracle.
+    expected_prototypes = Counter(
+        text for item in prototypes for text in {item.canonical_query, *item.exemplars}
+    )
+    observed_groups = {}
+    build_groups = evaluator._embedding_input_groups
+
+    def capture_groups(*args, **kwargs):
+        groups = build_groups(*args, **kwargs)
+        observed_groups.update(groups)
+        return groups
+
+    monkeypatch.setattr(evaluator, "_embedding_input_groups", capture_groups)
     monkeypatch.delenv("SORA_EMBEDDING_API_KEY", raising=False)
     monkeypatch.delenv("SORA_EMBEDDING_BASE_URL", raising=False)
     monkeypatch.delenv("SORA_EMBEDDING_MODEL", raising=False)
@@ -1419,10 +1443,39 @@ def test_embedding_eval_dry_run_is_network_free_and_reports_request_plan(
         line for line in output.splitlines() if line.startswith("EMBED_PLAN ")
     )
     plan = json.loads(plan_line.removeprefix("EMBED_PLAN "))
-    assert plan["embedding_inputs"] == 67
+    assert Counter(observed_groups["proto_texts"]) == expected_prototypes
+    dataset = load_embedding_retrieval_dataset(
+        REPO_ROOT / "evals" / "embedding_retrieval_cn_v1.json"
+    )
+    assert Counter(observed_groups["labels"]) == Counter({fact.object for fact in dataset.facts})
+    # Exercise the real batching consumer with an in-memory transport. This checks
+    # planning against observable request payloads, not a second copy of its arithmetic.
+    payloads = []
+
+    def capture_post(_url, _key, payload, *, stats, operation, item_count):
+        assert operation == "embedding"
+        assert item_count == len(payload["input"])
+        payloads.append(list(payload["input"]))
+        return {
+            "data": [
+                {"index": index, "embedding": [1.0, 0.0]}
+                for index in range(item_count)
+            ]
+        }
+
+    monkeypatch.setattr(evaluator, "_post", capture_post)
+    inputs = [text for group in observed_groups.values() for text in group]
+    vectors = evaluator._embed(
+        "https://provider.invalid/v1", "test-key", "test-model", inputs,
+        stats=evaluator.ProviderEvalStats(),
+    )
+    assert [text for payload in payloads for text in payload] == inputs
+    assert len(vectors) == plan["embedding_inputs"] == len(inputs)
     assert plan["embedding_batch_size"] == 32
-    assert plan["embedding_batches"] == [32, 32, 3]
-    assert plan["embedding_requests"] == 3
+    assert plan["embedding_batches"] == [len(payload) for payload in payloads]
+    assert plan["embedding_batches"][:2] == [32, 32]
+    assert 1 <= plan["embedding_batches"][-1] <= 32
+    assert plan["embedding_requests"] == len(payloads) == 3
     assert plan["request_upper_bound"] == 3
     assert plan["rerank_enabled"] is False
     assert plan["rerank_cases"] == 0

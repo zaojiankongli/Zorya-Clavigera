@@ -568,6 +568,75 @@ async def test_injected_ranking_signal_is_a_separate_relevance_tiebreaker(
     assert "test_prefer_tea" not in tea_trace["scores"]
 
 
+async def test_bare_open_question_lists_its_own_predicate(engine: AsyncEngine) -> None:
+    """An emptied object slot must not keep demanding an exact object match.
+
+    我不喜欢什么？ resolved the predicate, recognised 什么 as not an object, and blanked
+    it -- but the reading still said "match this object", and matching an empty anchor is
+    impossible, so the question could never be answered by any row. A bare 什么/哪些 asks
+    for every fact of the predicate it rides on.
+    """
+    cog = CognitionStore(engine)
+    await _remember(cog, "likes", "摄影")
+    noisy = await _remember(cog, "dislikes", "噪音")
+
+    assert [item.id for item in await cog.search_active("我不喜欢什么？", limit=3)] == [noisy.id]
+    assert [item.id for item in await cog.search_active("我讨厌什么？", limit=3)] == [noisy.id]
+
+
+async def test_category_question_does_not_become_a_blanket_predicate_listing(
+    engine: AsyncEngine,
+) -> None:
+    """Guard: only a bare 什么 promotes; 什么运动 still asks for that category."""
+    cog = CognitionStore(engine)
+    await _remember(cog, "likes", "摄影")
+
+    assert await cog.search_active("我喜欢什么运动？", limit=3) == []
+
+
+@pytest.mark.parametrize("word", ["什么", "哪些"])
+@pytest.mark.parametrize(
+    ("cue", "expected"),
+    [("喜欢", "摄影"), ("很喜欢", "摄影"), ("不喜欢", "噪音"), ("讨厌", "噪音")],
+)
+async def test_a_bare_open_question_lists_the_predicate_it_rides_on(
+    word: str, cue: str, expected: str
+) -> None:
+    """Class fence, not the reported instance.
+
+    Every preference cue that reaches the specific-fact frame resolves a predicate,
+    recognises the question word is not an object, and blanks it. If the reading still
+    demands an object match, no row can ever answer -- so the whole table of cues is
+    pinned here rather than 我不喜欢什么？ alone.
+    """
+    facts = [
+        Assertion(
+            id="like",
+            subject="user",
+            predicate="likes",
+            object="摄影",
+            confidence=1.0,
+            status="active",
+            source_evidence_id="e-1",
+            created_at="2026-09-22T00:00:00+00:00",
+            updated_at="2026-09-22T00:00:00+00:00",
+        ),
+        Assertion(
+            id="hate",
+            subject="user",
+            predicate="dislikes",
+            object="噪音",
+            confidence=1.0,
+            status="active",
+            source_evidence_id="e-2",
+            created_at="2026-09-22T00:00:00+00:00",
+            updated_at="2026-09-22T00:00:00+00:00",
+        ),
+    ]
+
+    assert [item.object for item in facts_for_query(f"我{cue}{word}？", facts)] == [expected]
+
+
 async def test_injected_ranking_signal_is_applied_after_relevance_and_confidence(
     engine: AsyncEngine,
 ) -> None:
