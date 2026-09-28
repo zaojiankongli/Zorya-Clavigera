@@ -4424,10 +4424,10 @@ TURN_SCENARIOS = (
 appraisals、3 条 `get_episode_conn`、2 条 `validate_refs`。
 
 > **本段最后一句「最大回合两条都付，所以是 66.3」已被后面的实测推翻，保留是为了
-> 留下错误的落点。** 见下一节：最大回合的 caller 表里根本没有 `upsert_assertion`
-> 与 `enqueue_from_assertions`，它的多事实写入走 `commit:commit_many`
-> （`runs.py:1438-1444` 那条 `OwnerChange(evidence=[])`），不带 source evidence id,
-> 因此完全绕开断言写路径的那三次读。66.3 由别的子系统构成。
+> 留下错误的落点。** 见 §6.87：最大回合根本没调用 `upsert_assertion`（0 次/轮），
+> `enqueue_from_assertions` 也是空 id 列表。但**原因不是「走了另一条写路径」**——
+> 我一度这样写，也是错的。真正的原因是那一回合的断言写入整笔被回滚了，
+> 见 §6.87 的 repro。
 
 顺带纠正一处文档读数：`explicit_importance − plain_preference` 在 steady state 是
 **+0.0**，`_record_assertion_importance` 只出现在第一轮的 caller 里。所以之前引用
@@ -4486,13 +4486,17 @@ steady state 逐位不变（当时 55.0 / 55.0 / 56.0 / 37.0；§6.85 之后两�
 | reminder | 37.0 | 37.0 | 同上 |
 | 最大回合（头条） | 66.3 | **66.3** | 见下 |
 
-**头条没动，而且这不是漏了优化。** r4/r5 两份 JSON 的 baseline caller 表里都**找不
-到** `upsert_assertion` 与 `enqueue_from_assertions` 这两个 owner，而
-`commit:commit_many` 恒为 40 条（4.0/轮）：最大回合的多事实写入走
-`runs.py:1438-1444` 那条 `OwnerChange(evidence=[])`，不带 source evidence id，
-`upsert_assertion` 里那段 `if source_evidence_id is not None` 整个被跳过。
-这同时**推翻了 §6.84 里我写的「最大回合两条都付」**——它付的是批量那条路，
-不是这条。已在原段落就地标注纠正，没有抹掉。
+**头条没动，而且我给出的解释是错的，正确解释见 §6.87。** r4/r5 两份 JSON 的
+baseline caller 表里都**找不到** `upsert_assertion` 与 `enqueue_from_assertions`
+这两个 owner，而 `commit:commit_many` 恒为 40 条（4.0/轮）。我当时写的机制是
+「多事实回合走 `runs.py:1438` 的 `OwnerChange(evidence=[])`，不带 source evidence
+id，所以整段证据邻域读被跳过」——**这条站不住**：`runs.py:1412-1419` 的 memory
+OwnerChange **同样**是 `evidence=[]`，而且那个字段是「待校验引用列表」，不是
+source evidence；`apply_memory` 自己在 1301 行造证据、1316 行传给
+`upsert_assertion`。用逐调用计数探针（无任何 monkeypatch）实测：最大回合
+`upsert_assertion` **0 次/轮**、`enqueue_from_assertions` 被调用但
+**ids 为空列表**（在开事务之前就 early-return），而单事实回合是 1 次 + ids=1。
+真正的原因不是「走了别的路径」，是**那一回合的断言根本没写进去**。
 
 顺带得出下一片的落点：**多事实回合与单事实回合走的是两条断言写路径**，成本结构
 不同。要降最大回合，得去看 `commit_many` 的 apply 侧，而不是 `upsert_assertion`。
@@ -4594,3 +4598,70 @@ uv run python scripts/doc_claims.py
 - 本轮**未**触网、未配置 Provider（`provider='disabled'`，4 项 Provider 评测为
   SKIP）。干净 Windows 机、代码签名、真实 Provider 复跑、全量 `perf_all.py`
   （10 个长场景）**仍未做**——是「没跑」，不是「通过」。
+
+## 6.87 追 66.3 追出来的不是性能问题：一个同伴 owner 失败会把用户事实一起回滚（2026-09-28）
+
+§6.85 为「头条为什么没动」给了一个解释（多事实走 `commit_many` 的批量路径、
+不带 evidence id）。写完之后回头核 `runs.py:1412-1419`：**memory 那个
+OwnerChange 也是 `evidence=[]`**，而 `evidence=` 这个字段是「提交后要校验的引用
+列表」，跟 `upsert_assertion(source_evidence_id=...)` 不是一回事；
+`apply_memory` 在 1301 行自己 `append_evidence`、1316 行把它传进去。
+所以我引的那行根本不支持我的结论。改测。
+
+### 实测（`maximal_clean.py` / `maximal-clean.txt`，无任何 monkeypatch）
+
+同一套 `build_controller` + `send_turn`，跑 2 轮后查表：
+
+| 输入 | evidence_events | assertions | 存下的事实 |
+|---|---|---|---|
+| `我喜欢咖啡。` | 2 | 1 | `likes:咖啡` |
+| `我喜欢咖啡。我也喜欢茶。` | 2 | 2 | 2 条 ✓ |
+| `MAXIMAL_TURN_PROMPT`（含 `我喜欢咖啡`） | 2 | **0** | **[]** |
+
+**两条事实的回合完全正常**，所以这不是「多事实走了别的路径」。是那一回合的
+断言写入**整笔没了**。
+
+再用 `poison.py` 测「`我喜欢咖啡。` + 其余每一句」的**两两组合**：7 组全部正常
+（forward 与 reverse 都 ≥1）。所以也没有单一毒句。
+
+最后 `loo.py` 做 leave-one-out（去掉第 i 句、其余拼回）：
+
+```
+full(bare, no suffix) -> 0
+full(with suffix)     -> 0
+drop[4] 以后就这么说，记住这个梗；  -> 1     <-- 只有摘掉这句才恢复
+其余 6 个 drop        -> 0
+```
+
+**`以后就这么说，记住这个梗` 在场时，同一回合里 `我喜欢咖啡` 一条都存不下。**
+它是 `inner.culture:remember_meme_on` / 关系约定那条路径。
+
+### 机制（待确认，但形状清楚）
+
+`runs.py:1412-1444` 把 memory 与其余所有 owner 放进**同一批 OwnerChange、共享
+同一笔事务**；`runs.py:1450` 的 `except Exception:` 把异常吞掉，只发一条
+`memory.updated {status: "unavailable"}`。于是任一同伴 owner 失败 →
+memory owner 的断言一起回滚。`evidence_events` 有 2 行而 `assertions` 为 0，
+正符合「证据在自己的事务里先提交了，大提交整笔失败」。
+
+这条**先记为待查**，因为失败的具体 owner 与异常本身还没被抓出来——
+`except Exception` 挡住了。下一步是在不改仓库码的前提下把异常取到
+（例如给 controller 的事件汇接上监听，读 `memory.updated` 的 status），
+再决定 memory owner 是否该独立提交，使同伴 owner 的失败不能连坐用户事实。
+
+### 为什么它比省 4 条语句重要
+
+1. 一句很普通的中文（同时表达偏好 + 立个约定）会**静默丢掉这一回合的全部记忆**，
+   用户侧只有一条状态事件。这是「记忆部分的准确率」，不是性能。
+2. **它把 66.3 这个头条数字的来源作废了一半**：那一回合根本没跑断言写路径，
+   所以 66.3 描述的是一笔**失败的回合**，不是一个「把所有子系统都点亮的健康回合」。
+   文档里到处引用 66.3，等这条修好之后必须重测——健康的最大回合会写断言，
+   66.3 会变。
+
+### 顺带一条流程教训
+
+`stmt_attribution` 用一条「故意点亮所有子系统」的 prompt 当头条，本身没问题；
+问题是**没人检查那条 prompt 是否真的把所有子系统都点亮了**。这次是 caller 表里
+少了两行才被发现。下一片给 `stmt_attribution` 加一条断言：头条回合结束后
+`assertions` 必须 > 0，且 `upsert_assertion` 出现在 caller 表里——**用度量脚本
+自己守住自己的前提**，否则它报出来的每个数都可能建立在一次静默失败上。
