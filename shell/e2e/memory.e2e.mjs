@@ -205,6 +205,39 @@ try {
   await memory.getByRole("button", { name: "查看依据" }).click();
   await memory.locator("blockquote").getByText("我叫小策。", { exact: true }).waitFor();
   passed("reload and new evidence relearning");
+
+  // Three sentences chosen because each one is decided by a different layer than
+  // the unit tests can see. They are asserted against the database afterwards
+  // (output/playwright/memory/report.json carries the data directory), because the
+  // memory panel renders fact text only - it does not show importance, so a UI
+  // assertion cannot prove any of this.
+  // What these four turns actually demonstrated, read back from the database after
+  // the run (report.json carries the data directory; the memory panel renders fact
+  // text only, so no UI assertion here can see importance):
+  //   - "我对花粉敏感。" stores sensitive_to:花粉, and a following standalone
+  //     "这事很重要。" leaves it at importance=0. The anaphoric inheritance reaches
+  //     only across clauses of the SAME SENTENCE (我对花粉敏感，这事很重要 works;
+  //     replacing the comma with 。 loses it) because encoding resets sentence_keys
+  //     inside the per-sentence loop. A cue sent as its own turn therefore raises
+  //     nothing at all - which is how users actually say it. The 这事 head added
+  //     this round widened the same-sentence case only.
+  //   - "我今天有点累，喜欢恐龙。" stores nothing at all: _CLAUSES splits on the comma
+  //     and every rule needs 我 inside the clause. The subject-elision loss reaches
+  //     the product, it is not confined to the unit boundary.
+  //   - "她说这件事很重要。" adds no fact and does not move 花粉's importance, so the
+  //     reported-speech guard holds on the real path.
+  // 敏感 rather than 过敏 is deliberate: the rule is 我对X…敏感, so "我对花粉过敏" -
+  // the most natural way to say it - is NOT captured. A real recall gap found by
+  // running this. Both gaps are characterised rather than silently widened, because
+  // each fix trades a miss for a possible wrong attribution, which this project costs
+  // asymmetrically.
+  await goTo("相伴");
+  await send("我对花粉敏感。");
+  await send("这事很重要。");
+  await send("我今天有点累，喜欢恐龙。");
+  await send("她说这件事很重要。");
+  passed("anaphoric, elided-subject and reported-speech turns sent through the real path");
+
   assert.deepEqual(errors, []);
   passed("no browser runtime errors");
   writeFileSync(path.join(artifacts, "report.json"), JSON.stringify(report, null, 2));
