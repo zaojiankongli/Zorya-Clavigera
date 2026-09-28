@@ -176,3 +176,53 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
 只有显式跑 `uv run python scripts/eval_all.py` 才会被执行。别以为跑了 `perf_all`
 就覆盖到了质量面。
 
+## 9. 独立评审第二轮打回的四条（同日追加）
+
+第一轮修完后再送一次独立评审，它打回四条。四条是同一形状：**栅栏装在"生成方"，
+但消费方还有第二道门**；或者**栅栏的覆盖面比它的名字窄**。
+
+1. **前指重要度开得比修复需要的大**。为修 `我不喜欢加班。这事很重要。`
+   把跨句继承做成"整条消息内可回溯"，评审指出这会让一句"很重要"一路盖到消息开头 ——
+   一个信号给整段话打了高分。改成**只跨过紧邻的一句**
+   （`if not produced_in_sentence: sentence_keys.clear()`），
+   钉住的用例是 `test_an_importance_cue_reaches_back_one_sentence_and_no_further`
+   （一句之内跨句号有效，再多一句就失效）。
+   跨**回合**仍未做，那是 task #19 剩下的那一半：要把"上一轮提及的事实"持久化，
+   而且这是个产品决定（一条旧事实该不该被本轮的一句"很重要"抬起来），不是纯工程。
+2. **`own_life_contract` 只读提示词，不读回复**。契约检查的是"这块声明有没有被装配进
+   prompt"，而真正的失败是**回复里编了一段亲历**：前者绿、后者照样错。
+   现在 `persona/dialogue_eval.py` 在契约之外先扫回复
+   （`reply_claims_lived_experience()` 命中即判失败），指标 `own_life_accuracy` 才有意义。
+3. **诚实栅栏只审模块里那份元组**。`self_life_violations()` 查 `SELF_LIFE`，
+   但 `render_self_life(entries)` 接受外部传入的条目 —— 第二扇门完全没被看管。
+   栅栏挪到渲染入口（`self_life_violation_list(source)`，渲染前 raise），
+   元组那层保留只为报错更早。这是本仓第 15 次同一类：守卫没装在唯一的必经之路。
+4. **`_BODILY_CLAIM` 的词表漏了我自己本轮写红的两句**。新增的回复扫描参数化用例里，
+   `昨晚我熬夜了，现在有点头疼。` 和 `我尝过刚出炉的面包，那个味道我忘不了。` 当场跑红 ——
+   词表当初是按"表里现有的条目"配的，不是按"人会被怎样措辞"配的。
+   补了尝/熬夜/头疼/感冒/喷嚏/宿醉/爬山/坐飞机/散步一类身体与时间性词。
+   教训：**栅栏的词表要对着负例长，不要对着正例长**。
+
+### 第二轮的 Verification（本轮实际跑过的）
+
+- 定向套件 `test_persona_self_life / test_memory_encoding / test_extraction_seam /
+  test_predicate_labels` → **209 passed**（无失败）。
+- `scripts/eval_extractor_generality.py` → capture_recall **0.9667**、abstain_clean **10/10**、
+  over_capture **0**、slot_coverage **0.9375**（缺 possession/team）。
+- `scripts/eval_persona_dialogue.py` → `PERSONA_DIALOGUE_OK`，`own_life_accuracy 1.0`、
+  `truth_boundary_accuracy 1.0`、`shape_accuracy 1.0`（10 例，
+  `manual_review_required 2` 仍未消化）。
+- `ruff check src ../tests/test_persona_self_life.py ../tests/test_memory_encoding.py` 通过。
+
+### 评审还留着、这一轮没做的（按代价排序，不是忘了）
+
+- **stress 档的丢弃看不见**：`persona.self_life` 被预算挤掉时 trace 里 `included=[]`
+  且 `dropped=[]`、`context_drop_count=0` —— 丢失不可观测。要给 section `persona`
+  配 `ContextBudgetSpec`，并把"装配前就被预选淘汰"透出到 trace。
+- **"不进静态 prompt"这条契约还不够可证伪**：现在按 block id 判，换一个 id 就能绕过。
+- **文档里的陈旧数字**：`memoryLabel()` 写"5 个谓语"（现在 12）；
+  "没有任何抽取规则能产出 works_as/likes_season" 已经为假。
+- **裸字面量**：priority 65/95/100、salience 的 `*10` 该命名。
+- `_BODILY_CLAIM` 现在是一条手写长正则，应按本仓惯例改写成声明元组 +
+  `predicates.alternation()` —— 第 4 条那种漏词正是这种写法的代价。
+

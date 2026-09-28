@@ -137,7 +137,7 @@ SELF_LIFE_KIND_LABELS: dict[str, str] = {
 _BODILY_CLAIM = re.compile(
     "吃过|喝过|闻到|嗅到|摸过|抱过|亲过|晒过|淋过|走过|跑过|游过|躺过|坐过|去过"
     "|出差|通勤|挤地铁|上班路|肚子|胃|喉咙|生病|发烧|喝酒|抽烟|淋雨|出汗|洗过澡"
-    "|喝|吃|睡觉|爬山|跑步|游泳|骑行|散步|逛街|旅行|摸|抱|闻|饿|渴|身体|肌肉|晒太阳"
+    "|喝|吃|尝|睡觉|睡过|熬夜|头疼|头痛|感冒|发烧|喷嚏|宿醉|喝醉|爬山|爬过|跑步|跑过|游泳|游过|骑行|骑过|散步|散过|逛街|旅行|坐飞机|挤地铁|挤过|上班路|摸|抱|闻|饿|渴|身体|肌肉|晒太阳|淋雨|出汗|洗过澡"
 )
 
 
@@ -171,17 +171,49 @@ SELF_LIFE: tuple[SelfLifeEntry, ...] = (
 )
 
 
-def self_life_violations() -> list[str]:
+# A companion that keeps memories also has a past it could claim to remember. That is a
+# distinct fabrication class from having a body: 「我记得上次聊到你想去海边」 announces a
+# shared episode that never happened, which the persona agreements forbid outright.
+_FABRICATED_HISTORY = re.compile(
+    "记得上次|上次聊到|上次说过|我们一起去过|我们一起去过|我跟你保证过|昨天我|今天我"
+)
+
+
+def reply_claims_lived_experience(text: str) -> str | None:
+    """The first phrase in a reply that claims an experience 早空 cannot have."""
+
+    for pattern in (_BODILY_CLAIM, _FABRICATED_HISTORY):
+        match = pattern.search(text)
+        if match:
+            return match.group(0)
+    return None
+
+
+def self_life_violation_list(
+    entries: tuple[SelfLifeEntry, ...] | None = None,
+) -> list[str]:
     """Declared entries claiming an experience 早空 cannot have."""
 
+    source = SELF_LIFE if entries is None else entries
     return [
-        f"{entry.kind}: {entry.text}" for entry in SELF_LIFE if _BODILY_CLAIM.search(entry.text)
+        f"{entry.kind}: {entry.text}" for entry in source if _BODILY_CLAIM.search(entry.text)
     ]
 
 
+def self_life_violations() -> list[str]:
+    """Violations in the shipped table (see self_life_violation_list)."""
+
+    return self_life_violation_list()
+
+
 def render_self_life(entries: tuple[SelfLifeEntry, ...] | None = None) -> str:
-    lines: list[str] = []
     source = SELF_LIFE if entries is None else entries
+    # The renderer is where the fence bites. Checking only the module tuple left a
+    # second door open: a caller could render an entry the guard would have rejected.
+    violations = self_life_violation_list(source)
+    if violations:
+        raise ValueError(f"self-life entries claim lived experience: {violations[0]}")
+    lines: list[str] = []
     for kind in SELF_LIFE_KINDS:
         texts = [entry.text for entry in source if entry.kind == kind]
         if texts:

@@ -443,6 +443,7 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
     sentence_keys: list[tuple[str, str]] = []
     pending_signal: ImportanceSignal | None = None
     for sentence in _claimable_sentences(message):
+        produced_in_sentence = False
         for clause, signal in sentence:
             matched = _match_rule(clause)
             matched_fact = matched.claimed
@@ -468,6 +469,7 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
                 assertions.pop(key, None)
                 assertions[key] = assertion
                 sentence_keys.append(key)
+                produced_in_sentence = True
                 pending_signal = None
             if signal is not None and not matched_fact:
                 if not clause and sentence_keys:
@@ -487,6 +489,14 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
                     pending_signal = None
             elif not matched_fact:
                 pending_signal = None
+        if not produced_in_sentence:
+            # Bound the reach to one sentence. Hoisting the tracking list to message
+            # scope fixed 「我对花粉敏感。这事很重要。」 but also let a cue reach back
+            # across unrelated chatter -- 「我是做平面设计的。今天挺忙的。下周有交付。
+            # 这事很重要。」 raised the job fact three sentences on. A sentence that
+            # asserts nothing closes the antecedent, so inheritance crosses one boundary
+            # and no further: wrong importance is the expensive direction.
+            sentence_keys.clear()
     return list(assertions.values())
 
 

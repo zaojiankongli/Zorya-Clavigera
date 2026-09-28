@@ -384,3 +384,22 @@ def test_the_verb_phrase_value_shape_is_scoped_to_routines_only() -> None:
     assert [(item["predicate"], item["object"]) for item in duration] == [
         ("skill", "数据清洗")
     ]
+
+
+def test_an_importance_cue_reaches_back_one_sentence_and_no_further() -> None:
+    """Bounding the antecedent: unrelated sentences in between break the link.
+
+    Lifting the tracking list to message scope fixed 「我对花粉敏感。这事很重要。」 but it
+    also let a cue reach back across any number of unrelated sentences, which turns an
+    abstain into a wrong positive -- the expensive direction, and one that also raises
+    the fact's retrieval priority.
+    """
+    distant = extract_user_assertions("我是做平面设计的。今天挺忙的。下周有个交付。这事很重要。")
+    assert [(item["predicate"], item["object"]) for item in distant] == [("works_as", "平面设计")]
+    assert "importance_level" not in distant[0], distant
+
+    two_back = extract_user_assertions("我喜欢咖啡。今天挺忙的。这事很重要。")
+    assert all("importance_level" not in item for item in two_back), two_back
+
+    adjacent = extract_user_assertions("我喜欢咖啡。这事很重要。")
+    assert adjacent[0]["importance_level"] == 1
