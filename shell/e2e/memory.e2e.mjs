@@ -32,9 +32,12 @@ function launch(executable, args, cwd) {
 function matchOutput(proc, expression) {
   return new Promise((resolve, reject) => {
     let output = "";
-    const timeout = setTimeout(() => reject(new Error("startup timed out")), 30000);
+    const timeout = setTimeout(() => reject(new Error(`startup timed out waiting for ${expression}`)), 30000);
     proc.stdout.on("data", (chunk) => {
-      output += chunk.toString();
+      // Vite 8 wraps the port digits in ANSI color codes
+      // (http://127.0.0.1:\x1b[1m5173\x1b[22m/), which made the URL regex
+      // unmatchable and every run "time out" before the browser even opened.
+      output += chunk.toString().replace(/\x1b\[[0-9;]*m/g, "");
       const match = output.match(expression);
       if (match) { clearTimeout(timeout); resolve(match); }
     });
@@ -85,6 +88,8 @@ try {
         if (command === "core_status" || command === "core_restart") return state;
         if (command === "core_health") return window.soraTestHealth();
         if (command === "toggle_float_window") return true;
+        if (command === "provider_config_get") return {};
+        if (command === "provider_config_set") return [];
         // The shell polls body_status on mount and every 2 s. Leaving it unsupported
         // made the app render its connection-error banner for the whole run, so the
         // "no browser runtime errors" step was asserting on a page that was itself in
@@ -147,6 +152,25 @@ try {
   await search("我喜欢什么", "喜欢：音乐");
   assert.equal(await memory.getByText("喜欢：咖啡", { exact: true }).count(), 1);
   passed("independent preferences remain available");
+  await goTo("项目");
+  const projects = page.getByTestId("project-panel");
+  await projects.getByLabel("项目名称").fill("E2E 共同项目");
+  await projects.getByLabel("共同目标").fill("完成一章");
+  await projects.getByRole("button", { name: "创建", exact: true }).click();
+  await projects.getByRole("heading", { name: "E2E 共同项目", exact: true }).waitFor();
+  await projects.getByLabel("下一步内容").fill("等待用户选择第二章视角");
+  await projects.getByLabel("等待谁").fill("user");
+  await projects.getByRole("button", { name: "保存", exact: true }).click();
+  await projects.getByText("等待用户选择第二章视角", { exact: true }).waitFor();
+  passed("shared project restores goal and next step through IPC");
+  // 11.5: proactive candidates surface through the Core-owned gate. This step
+  // exercises the live WS path (initiative.list/arbitrate/decide), not the
+  // Tauri bridge, so no mock entry is needed here.
+  await goTo("提议");
+  const initiatives = page.getByTestId("initiatives-panel");
+  await initiatives.getByText("现在没有待处理的主动提议。早空想开口时会经过闸门，不会打扰你。", { exact: true }).waitFor();
+  passed("initiatives panel reflects empty proposed view through the gate");
+  await goTo("相伴");
   await search("我叫什么名字", "称呼：阿策");
   await memory.getByRole("button", { name: "查看依据" }).click();
   await memory.locator("blockquote").getByText("我叫阿策，我喜欢咖啡。", { exact: true }).waitFor();

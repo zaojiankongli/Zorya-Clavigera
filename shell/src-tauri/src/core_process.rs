@@ -1,3 +1,4 @@
+use std::collections::BTreeMap;
 use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
@@ -6,6 +7,257 @@ use std::thread;
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
+
+/// The only env vars the shell will ever inject into the Core process. Users
+/// edit them in the app's settings page; they are persisted to a local JSON
+/// file under the data root and passed to the child at spawn time. Keys stay
+/// out of SQLite, IPC payloads and logs — same trust level as the user setting
+/// the variable themselves.
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 13] = [
+    "SORA_MODEL_PROFILE",
+    "SORA_OPENAI_BASE_URL",
+    "SORA_OPENAI_MODEL",
+    "SORA_OPENAI_API_KEY",
+    "SORA_VOICE_PROFILE",
+    "SORA_MIMO_API_KEY",
+    "SORA_MIMO_BASE_URL",
+    "SORA_MIMO_TTS_MODEL",
+    "SORA_MIMO_TTS_VOICE",
+    "SORA_EMBEDDING_BASE_URL",
+    "SORA_EMBEDDING_MODEL",
+    "SORA_EMBEDDING_API_KEY",
+    // Eval-script-only today (rerank model for the provider retrieval eval);
+    // allowlisted so a hand-edited config file survives settings-page saves.
+    "SORA_RERANK_MODEL",
+];
+
+pub fn provider_config_path(data_root: &Path) -> PathBuf {
+    data_root.join("config").join("provider-env.json")
+}
+
+/// Names that must never touch the config file as plaintext; the same
+/// KEY/TOKEN/SECRET/PASSWORD pattern drives report redaction on the Core side.
+pub fn is_provider_secret_name(name: &str) -> bool {
+    let upper = name.to_ascii_uppercase();
+    ["KEY", "TOKEN", "SECRET", "PASSWORD"]
+        .iter()
+        .any(|marker| upper.contains(marker))
+}
+
+/// Secret values are stored as `{"dpapi": "<base64 blob>"}` — raw
+/// CryptProtectData with current-user scope, interoperable with the vault's
+/// Python helpers (the description string is a label, not entropy).
+#[cfg(windows)]
+fn dpapi_protect(plain: &str) -> Result<String, String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptProtectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    fn wide(text: &str) -> Vec<u16> {
+        text.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    let data = plain.as_bytes();
+    let mut input = data.to_vec();
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: data.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let description = wide("sora-provider-env");
+    let ok = unsafe {
+        CryptProtectData(
+            &in_blob,
+            description.as_ptr(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 {
+        return Err("CryptProtectData failed".to_string());
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out_blob.pbData as _) };
+    use base64::Engine as _;
+    Ok(base64::engine::general_purpose::STANDARD.encode(bytes))
+}
+
+#[cfg(windows)]
+fn dpapi_unprotect(encoded: &str) -> Option<String> {
+    use windows_sys::Win32::Foundation::LocalFree;
+    use windows_sys::Win32::Security::Cryptography::{
+        CryptUnprotectData, CRYPTPROTECT_UI_FORBIDDEN, CRYPT_INTEGER_BLOB,
+    };
+
+    use base64::Engine as _;
+    let blob = base64::engine::general_purpose::STANDARD.decode(encoded).ok()?;
+    let mut input = blob;
+    let in_blob = CRYPT_INTEGER_BLOB {
+        cbData: input.len() as u32,
+        pbData: input.as_mut_ptr(),
+    };
+    let mut out_blob = CRYPT_INTEGER_BLOB {
+        cbData: 0,
+        pbData: std::ptr::null_mut(),
+    };
+    let ok = unsafe {
+        CryptUnprotectData(
+            &in_blob,
+            std::ptr::null_mut(),
+            std::ptr::null(),
+            std::ptr::null(),
+            std::ptr::null(),
+            CRYPTPROTECT_UI_FORBIDDEN,
+            &mut out_blob,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let bytes = unsafe { std::slice::from_raw_parts(out_blob.pbData, out_blob.cbData as usize) }.to_vec();
+    unsafe { LocalFree(out_blob.pbData as _) };
+    String::from_utf8(bytes).ok()
+}
+
+#[cfg(not(windows))]
+fn dpapi_unprotect(_encoded: &str) -> Option<String> {
+    None // encrypted on Windows; fail closed elsewhere
+}
+
+/// Keep only allowlisted keys; resolve values (plain strings pass through,
+/// `{"dpapi": ...}` blobs decrypt with current-user DPAPI and unreadable blobs
+/// are dropped). A hand-edited file cannot smuggle arbitrary env into Core.
+pub fn sanitize_provider_env(raw: &serde_json::Map<String, serde_json::Value>) -> BTreeMap<String, String> {
+    PROVIDER_ENV_ALLOWLIST
+        .iter()
+        .filter_map(|key| {
+            let resolved = match raw.get(*key) {
+                Some(serde_json::Value::String(text)) => {
+                    let trimmed = text.trim();
+                    (!trimmed.is_empty()).then(|| trimmed.to_string())
+                }
+                Some(serde_json::Value::Object(entry)) => {
+                    dpapi_unprotect(entry.get("dpapi")?.as_str()?)
+                }
+                _ => None,
+            }?;
+            Some(((*key).to_string(), resolved))
+        })
+        .collect()
+}
+
+pub fn read_provider_env(path: &Path) -> BTreeMap<String, String> {
+    let Ok(text) = std::fs::read_to_string(path) else {
+        return BTreeMap::new();
+    };
+    let Ok(parsed) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return BTreeMap::new();
+    };
+    match parsed.as_object() {
+        Some(map) => sanitize_provider_env(map),
+        None => BTreeMap::new(),
+    }
+}
+
+pub fn write_provider_env(path: &Path, values: &BTreeMap<String, String>) -> Result<(), String> {
+    // Secret names are DPAPI-encrypted before they touch the disk; a failed
+    // encryption fails the whole save rather than silently writing plaintext.
+    let mut raw = serde_json::Map::new();
+    for (key, value) in values {
+        if !PROVIDER_ENV_ALLOWLIST.contains(&key.as_str()) {
+            continue; // unchanged: non-allowlisted names are silently dropped
+        }
+        let trimmed = value.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        if is_provider_secret_name(key) {
+            let encrypted = dpapi_protect(trimmed)?;
+            raw.insert(key.clone(), serde_json::json!({ "dpapi": encrypted }));
+        } else {
+            raw.insert(key.clone(), serde_json::Value::String(trimmed.to_string()));
+        }
+    }
+    let sanitized = sanitize_provider_env(&raw);
+    if sanitized.len() != raw.len() {
+        return Err("provider config round-trip lost values; refusing to write".to_string());
+    }
+    // Write the ENCRYPTED form (`raw`); `sanitized` only proved that every
+    // value decrypts cleanly with the current user before we persist it.
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|e| format!("create config dir failed: {e}"))?;
+    }
+    let text = serde_json::to_string_pretty(&raw).map_err(|e| e.to_string())?;
+    std::fs::write(path, text).map_err(|e| format!("write provider config failed: {e}"))
+}
+
+/// Windows keeps the user's *current* env in the registry; a long-lived shell
+/// inherits a snapshot from its own launch, so variables set afterwards are
+/// invisible to `std::env` (reported as "第一次启动读不到环境变量"). Read the
+/// allowlisted keys straight from HKCU/HKLM so a freshly saved system variable
+/// reaches Core on the next spawn without restarting the whole shell.
+#[cfg(windows)]
+pub fn registry_provider_env() -> BTreeMap<String, String> {
+    use winreg::enums::{HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, RegType};
+    use winreg::RegKey;
+
+    let roots = [
+        RegKey::predef(HKEY_CURRENT_USER).open_subkey("Environment"),
+        RegKey::predef(HKEY_LOCAL_MACHINE)
+            .open_subkey("SYSTEM\\CurrentControlSet\\Control\\Session Manager\\Environment"),
+    ];
+    let mut out = BTreeMap::new();
+    for key in PROVIDER_ENV_ALLOWLIST {
+        for root in roots.iter().flatten() {
+            let value = root.get_raw_value(key).ok().and_then(|raw| match raw.vtype {
+                RegType::REG_SZ | RegType::REG_EXPAND_SZ => {
+                    String::from_utf8(raw.bytes).ok().map(|s| {
+                        s.trim_end_matches('\0').trim().to_string()
+                    })
+                }
+                _ => None,
+            });
+            // HKCU shadows HKLM; first non-empty hit wins.
+            if let Some(v) = value.filter(|v| !v.is_empty()) {
+                out.insert(key.to_string(), v);
+                break;
+            }
+        }
+    }
+    out
+}
+
+#[cfg(not(windows))]
+pub fn registry_provider_env() -> BTreeMap<String, String> {
+    BTreeMap::new()
+}
+
+/// Priority for injected vars: config file (UI) > env the shell itself
+/// inherited (explicit dev exports live there) > fresh registry values.
+/// Keys removed here fall through to the inherited process env automatically.
+pub fn merged_provider_env(
+    file: BTreeMap<String, String>,
+    registry: BTreeMap<String, String>,
+    process_has: impl Fn(&str) -> bool,
+) -> BTreeMap<String, String> {
+    let mut out = registry;
+    for key in PROVIDER_ENV_ALLOWLIST {
+        if process_has(key) {
+            out.remove(key);
+        }
+    }
+    for (key, value) in file {
+        out.insert(key, value);
+    }
+    out
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
@@ -158,6 +410,14 @@ impl CoreSupervisor {
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             cmd.creation_flags(CREATE_NO_WINDOW);
         }
+
+        // Provider config saved from the settings page rides in as ordinary
+        // env vars; re-read on every start so "save + restart" applies it.
+        // Registry values fill the gap for vars set after the shell launched.
+        let file_env = read_provider_env(&provider_config_path(&self.data_root));
+        cmd.envs(merged_provider_env(file_env, registry_provider_env(), |key| {
+            std::env::var_os(key).is_some()
+        }));
 
         let mut child = cmd.spawn().map_err(|e| format!("spawn core failed: {e}"))?;
         let stdout = child.stdout.take().ok_or("core stdout missing")?;
@@ -333,5 +593,116 @@ mod tests {
         assert!(parse_ready_line("INFO starting").is_none());
         assert!(parse_ready_line("SORA_CORE_READY version=0.1.0 protocol_v=1").is_none());
         assert!(parse_ready_line("SORA_CORE_READY version=0.1.0 protocol_v=1 token=x host=127.0.0.1 port=0 data_dir=/tmp").is_none());
+    }
+
+    #[test]
+    fn provider_env_sanitizer_keeps_only_allowlisted_nonempty_strings() {
+        let raw: serde_json::Map<String, serde_json::Value> = serde_json::from_value(
+            serde_json::json!({
+                "SORA_MODEL_PROFILE": "openai-compatible-default",
+                "SORA_MIMO_API_KEY": "  k  ",
+                "SORA_OPENAI_API_KEY": "",
+                "SORA_EMBEDDING_MODEL": 42,
+                "PATH": "C:\\Windows",
+                "SORA_EVIL": "x"
+            }),
+        )
+        .expect("json");
+        let clean = sanitize_provider_env(&raw);
+        assert_eq!(clean.get("SORA_MODEL_PROFILE").map(String::as_str), Some("openai-compatible-default"));
+        assert_eq!(clean.get("SORA_MIMO_API_KEY").map(String::as_str), Some("k"));
+        assert!(!clean.contains_key("SORA_OPENAI_API_KEY"));
+        assert!(!clean.contains_key("SORA_EMBEDDING_MODEL"));
+        assert!(!clean.contains_key("PATH"));
+        assert!(!clean.contains_key("SORA_EVIL"));
+    }
+
+    #[test]
+    fn provider_env_roundtrip_and_missing_file() {
+        let dir = std::env::temp_dir().join(format!("sora-provider-env-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config").join("provider-env.json");
+
+        assert!(read_provider_env(&path).is_empty());
+
+        let mut values = BTreeMap::new();
+        values.insert("SORA_OPENAI_API_KEY".to_string(), "sk-test".to_string());
+        values.insert("SORA_MODEL_PROFILE".to_string(), "openai-compatible-default".to_string());
+        values.insert("SORA_EVIL".to_string(), "nope".to_string());
+        write_provider_env(&path, &values).expect("write");
+
+        let loaded = read_provider_env(&path);
+        assert_eq!(loaded.len(), 2);
+        assert_eq!(loaded.get("SORA_OPENAI_API_KEY").map(String::as_str), Some("sk-test"));
+        assert!(!loaded.contains_key("SORA_EVIL"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn secret_names_match_the_redaction_pattern() {
+        assert!(is_provider_secret_name("SORA_OPENAI_API_KEY"));
+        assert!(is_provider_secret_name("SORA_MIMO_API_KEY"));
+        assert!(is_provider_secret_name("SORA_VAULT_TOKEN"));
+        assert!(!is_provider_secret_name("SORA_OPENAI_BASE_URL"));
+        assert!(!is_provider_secret_name("SORA_MODEL_PROFILE"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn secrets_are_encrypted_at_rest_and_roundtrip() {
+        let dir = std::env::temp_dir().join(format!("sora-provider-dpapi-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let path = dir.join("config").join("provider-env.json");
+
+        let mut values = BTreeMap::new();
+        values.insert("SORA_OPENAI_API_KEY".to_string(), "sk-round-trip".to_string());
+        values.insert("SORA_OPENAI_BASE_URL".to_string(), "https://gateway.invalid/v1".to_string());
+        write_provider_env(&path, &values).expect("write");
+
+        // The plaintext secret must not exist anywhere in the on-disk file.
+        let on_disk = std::fs::read_to_string(&path).expect("read file");
+        assert!(!on_disk.contains("sk-round-trip"));
+        assert!(on_disk.contains("dpapi"));
+        assert!(on_disk.contains("https://gateway.invalid/v1")); // non-secret stays readable
+
+        let loaded = read_provider_env(&path);
+        assert_eq!(loaded.get("SORA_OPENAI_API_KEY").map(String::as_str), Some("sk-round-trip"));
+        assert_eq!(loaded.get("SORA_OPENAI_BASE_URL").map(String::as_str), Some("https://gateway.invalid/v1"));
+
+        // A corrupted blob drops its value (fail closed) without losing others.
+        let tampered = on_disk.replace("sk-round-trip", ""); // no-op; corrupt the blob instead
+        let mut json_value: serde_json::Value = serde_json::from_str(&tampered).expect("json");
+        json_value["SORA_OPENAI_API_KEY"] = serde_json::json!({ "dpapi": "bm90LWEtYmxvYg==" });
+        std::fs::write(&path, serde_json::to_string(&json_value).unwrap()).expect("write tampered");
+        let loaded = read_provider_env(&path);
+        assert!(!loaded.contains_key("SORA_OPENAI_API_KEY"));
+        assert_eq!(loaded.get("SORA_OPENAI_BASE_URL").map(String::as_str), Some("https://gateway.invalid/v1"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn provider_env_merge_prefers_file_then_process_then_registry() {
+        let mut file = BTreeMap::new();
+        file.insert("SORA_VOICE_PROFILE".to_string(), "mimo-tts-template".to_string());
+        let mut registry = BTreeMap::new();
+        registry.insert("SORA_VOICE_PROFILE".to_string(), "disabled".to_string());
+        registry.insert("SORA_OPENAI_API_KEY".to_string(), "reg-key".to_string());
+        registry.insert("SORA_MIMO_API_KEY".to_string(), "mimo-key".to_string());
+
+        // The process inherited SORA_MIMO_API_KEY at shell launch: it must win
+        // over the (older) registry value, so the key is dropped from the
+        // injected map and the inherited value passes through untouched.
+        let merged = merged_provider_env(file.clone(), registry.clone(), |key| {
+            key == "SORA_MIMO_API_KEY"
+        });
+        assert_eq!(merged.get("SORA_VOICE_PROFILE").map(String::as_str), Some("mimo-tts-template"));
+        assert_eq!(merged.get("SORA_OPENAI_API_KEY").map(String::as_str), Some("reg-key"));
+        assert!(!merged.contains_key("SORA_MIMO_API_KEY"));
+
+        // Without process env, the file alone silences the registry entry.
+        let merged = merged_provider_env(file, registry, |_| false);
+        assert_eq!(merged.get("SORA_VOICE_PROFILE").map(String::as_str), Some("mimo-tts-template"));
     }
 }

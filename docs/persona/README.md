@@ -6,6 +6,12 @@
 > [技术选型 v2](../spec/companion-architecture-v2.md)为准；
 > 下文的固定话术比例、单一验收方式与关系扣分不直接作为引擎契约。
 
+> 2026-09-26：人格文本已收束为静态版本化 registry（`core/src/sora/persona/registry.py`，
+> profile `conversation-v1`，含 identity/style/current_state/agreements 四个有序 block）。
+> 运行时 `PersonaSlots.to_prompt()` 按 registry 的稳定 order 渲染；改人格 = 注册新版本
+> block + 对应测试，不做运行时后处理，不扫描用户目录。本目录的 `character.md` /
+> `system-prompt.md` 仍是内容标尺，引擎契约以 registry 为准。
+
 **这是 M0 之前的一步。** 目的不是交付功能，是先用最低成本回答一个问题：
 
 > 这东西摆在我桌面上，我会想明天再打开吗？

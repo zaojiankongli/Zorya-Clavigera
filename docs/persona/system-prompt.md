@@ -3,6 +3,15 @@
 > 人格的最终落地在这里。人格是内容，不是代码——所以模板独立成文，改 Prompt 不需要动引擎。
 > 目标长度：**≤ 1200 tokens**。超了就砍记忆段，不砍人格段。
 
+## 引擎实现（2026-09-26）
+
+当前引擎里实际生效的 system prompt 由静态 `PersonaProfileRegistry` 渲染：
+profile `conversation-v1`（version 1）含四个有序 block——`persona.identity`、
+`persona.style`、`persona.current_state`、`persona.agreements`；运行时槽位
+（称呼、记忆工作槽、离线/网关运行模式）作为后缀追加。硬约束（未配置能力明说、
+不把离线说成云模型、不宣布 Shared Episode）在 block 内，不经后处理。下文模板
+是内容标尺，与引擎实现的差异以 `core/src/sora/persona/registry.py` 为准。
+
 ## 组装顺序（顺序有意义）
 
 | # | 段 | 来源 | 是否可变 |

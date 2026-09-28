@@ -1,7 +1,7 @@
 ---
 feature: cognitive-evaluation
 status: detailed-design
-updated: 2026-09-16
+updated: 2026-09-24
 ---
 
 # 认知系统评测与纵向仿真 v1
@@ -157,7 +157,50 @@ abstention_quality
 active_view_deletion_residue
 backup_tombstone_lag
 negative_overretrieval
+importance_recall_at_k
+explicit_salience_precision
 ```
+
+`importance_recall_at_k` 与 `explicit_salience_precision` 先作为诊断；样本覆盖用户显式重要度、边界、降级、无 cue、跨时效和遗忘后，才讨论提升为门禁。2026-09-23 的 C1 离线 evaluator v10 将 query trace 拆为 FTS route、candidate pool、policy eligibility、baseline、逐个注册 RankingSignal 的前缀阶段、完整业务 rerank、final selection 与 abstain；报告各阶段 Recall、baseline-vs-reranked MRR、false answer / false abstain 与错误样例。importance 专属 gain 比较 baseline 与 `explicit_importance` 前缀阶段，不混入后续 rank signal。另有三个 >64 overflow fixture 覆盖 user-predicate、entity-exact、FTS；候选入池与 route rank 分 route 统计，selected 指标标明为整查询结果，不将重叠路由归因到单一路由。FTS 另验证 70 个 projection 的 BM25 相同并包含 tombstoned decoy。它们是结构性回归门禁，不构成开放域重要度评测。evaluator v10 另以数据集托管的 16 个 salience contract 覆盖高/边界/无 cue/deemphasis/double-negation/重复 cue/修订/contradiction isolation/遗忘；下一步扩展更广的冲突与跨时序 probes。
+
+2026-09-24，C1 JSON 由 `sora.evaluation_data.load_memory_retrieval_dataset()` 解析为版本化
+`MemoryRetrievalDataset`；在创建 fixture DB 前验证 schema/version、case/probe 唯一性、
+fact 引用、静态 evaluation-layer allow-list、数值边界，以及 salience scenario 的操作/
+check allow-list 和引用图。dataset v5 / evaluator v12 新增可解释的 `comparison_keys` /
+`comparison_basis`：只对同一宽泛 query 下、与目标进入同一 eligible candidate pool 的显式
+salience target-control pairs 评估顺序。当前 3 对从 baseline precedence 0/3 到 signal 与
+business 3/3；另新增一个多值 `sensitive_to` 边界 pair。当前 4 对从 baseline precedence
+0/4 到 signal 与 business 4/4；这是 pairwise 优先级诊断，不视为开放域精确率或门禁。增加 case/probe 不需
+编辑 evaluator fixture 逻辑；增加执行能力仍需显式注册和测试，数据文件不能承载任意可执行代码。
+重要度 Recall 使用数据集配置的 `importance_k`，输出 `importance_recall_at_k`，不再将 K
+硬编码在指标名中；同一数据集内所有 probe limit 必须与全局 K 对齐。
+
+2026-09-24，C1 dataset v9 / evaluator v17 把事件时间边界推进到数据驱动 quality case，
+并增加第四个显式重要度查询族 `has_pet`：
+fact 可选声明带时区的 `occurred_at`，fixture 记录顺序仍由 deterministic `recorded_at` 保留；
+case 可声明静态 `stage_order_expectations`，对 trace 中已登记候选的 route、baseline、signal、
+reranked 或 selected 名次作 fail-closed pairwise 检查。`has_pet` 是多值 Assertion，importance cue
+必须来自对应 Evidence，不因“宠物”类别自动升权。IMP-04 将低 confidence、显式重要的金鱼与高
+confidence、无 cue 的猫比较；RET-15 同时验证两项宠物记忆都保留。当前 15 个 C1 用例 strict
+accuracy 与 final selection recall 均为 1.0；4/4 importance targets 命中，pairwise 从 baseline
+0/6 到 signal/business 6/6。含 Jan 2 中间名字事实的时序边界仍使 ranker diagnostic Hit@1/MRR
+为 0.9/0.95，但 final temporal answer 正确；真实 Provider 未连接，路线图 11.4 仍未验收。
+
+2026-09-25，C1 dataset v10 / evaluator v18 新增 salience evidence-binding 断言。抽取 contract
+现在不仅验证句子级的 `importance` 标签，还能声明 Assertion 的 subject/predicate/object 和
+其实际 importance label；“我很重视工作，我喜欢咖啡”不能把工作 cue 赋给咖啡，
+“这很重要，我喜欢咖啡”也不因默认上一条规则而升级咖啡。4 个 binding cases 与既有
+7 个 extraction cases 一起通过；salience contract 总计 29/29，主质量 case 数仍保持 15。
+这仍是确定性边界回归，不代表开放域 salience precision。
+
+同日后续的 C1 dataset v11 / evaluator v19 增加第二组 `sensitive_to` pairwise fixture：
+“拥挤场合”与高置信、无 cue 的“寒冷”共享宽查询，显式重要度目标在 signal/business
+阶段胜出。当前 5 个 probes、7 个 eligible pairs 的结果为 baseline 0/7 →
+signal/business 7/7；仍是诊断样本，不代表开放域 salience precision。
+
+随后 evaluator v20 为 importance trace 增加通用 `cohort` 维度，按 fixture predicate
+自动汇总 likes、sensitive_to、dislikes、has_pet，新增关系类型不需要复制聚合器。
+旧报告缺失该可选字段时仍兼容解析。
 
 ### Affect
 
@@ -370,3 +413,15 @@ LLM-as-judge 只用于软体验指标：
 - 删除残留为零。
 - 模型切换不改变结构化事实。
 - 长期场景失败能定位到编码、检索、评价、关系或决策中的具体阶段。
+
+## 14. 当前真实运行时生命周期切片（2026-09-26）
+
+首个跨层切片落在 C1 记忆连续性：`c1-runtime-memory-lifecycle` 使用真实
+`RunController + SQLite`，以 offline fake model 结束回合，覆盖纠正、全域遗忘、
+迟到旧证据和上下文预算压力。它把 State（active/superseded/tombstone/
+memory revision）、Behavior（下一轮 prompt/检索/history）和 Context（required
+policy/critical boundary retention）放进同一条可重复事件链。
+
+这组 4-case evaluator 已接入 `EvaluationRegistry`、`QualityDiagnosticRegistry`
+和 offline trend；它验证的是本地结构和跨层失效，不替代真实模型回答质量、开放域
+语义检索、体验评审或路线图 11.4。

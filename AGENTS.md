@@ -36,13 +36,41 @@ installer/ NSIS 骨架
 ```powershell
 cd core
 uv sync --extra dev --extra vector
-uv run ruff check src ../tests scripts
+uv run ruff check src ../tests scripts ../scripts
 uv run pytest -q
 uv run python scripts/acceptance_smoke.py
-uv run python scripts/eval_c0_chinese.py
+uv run python scripts/eval_all.py  # 统一离线评测与 JSON 报告；Provider 默认跳过
+uv run python scripts/eval_all.py --component C1  # 只跑检索/记忆评测 profile
+uv run python scripts/eval_c0_chinese.py  # 单独调试 C0 用例
+uv run python scripts/compose_offline_report.py `
+  --quality-report dist/eval-report.json `
+  --performance-report dist/stmt-attribution.json `
+  --out dist/offline-profile.json
 uv run python scripts/generate_protocol.py
 # 性能与规模：跑全部测量脚本（--quick 跳过长场景）
 uv run python scripts/perf_all.py
+uv run python scripts/perf_all.py --quick --component ai-runtime
+uv run python scripts/perf_all.py --quick --json-out dist/perf-suite.json
+uv run python scripts/first_token.py --json-out dist/first-token.json
+uv run python scripts/turn_cost.py --json-out dist/turn-cost.json
+uv run python scripts/cancel_latency.py --json-out dist/cancel-latency.json
+uv run python scripts/perf_baseline.py --only turn --json-out dist/turn-baseline.json
+uv run python scripts/startup_time.py --json-out dist/startup.json
+uv run python scripts/db_growth.py --turns 50 --json-out dist/db-growth.json
+uv run python scripts/compose_offline_trend.py `
+  --profile dist/offline-profile.json `
+  --label current `
+  --json-out dist/offline-trend.json `
+  --html-out dist/offline-trend.html
+uv run python scripts/compose_offline_trend.py `
+  --profile dist/offline-profile-previous.json `
+  --profile dist/offline-profile.json `
+  --label previous --label current `
+  --json-out dist/offline-trend-comparison.json
+uv run python scripts/compose_offline_report.py `
+  --baseline-profile dist/offline-profile-previous.json `
+  --baseline-label historical-salience `
+  --fail-on-gate
 # 壳必须能构建（改了 shell/ 就跑）
 uv run python scripts/shell_build.py
 # 浏览器 e2e：真实 Core + 真实 WS + 真实浏览器（改了 shell/ 或协议就跑）
@@ -64,9 +92,22 @@ pnpm tauri dev
 | `SORA_DATA_ROOT` | 数据根（默认 LOCALAPPDATA\\Sora） |
 | `SORA_MODEL_PROFILE` | offline-v1 / pydantic-ai-test / openai-compatible-default |
 | `SORA_OPENAI_API_KEY` | OpenAI 兼容网关（无则回退 offline） |
+| `SORA_EMBEDDING_PROFILE` | Provider 评测 profile 标签（未设时从 base URL 主机名派生；不影响运行时配置） |
+| `SORA_EMBEDDING_API_KEY` / `SORA_EMBEDDING_BASE_URL` / `SORA_EMBEDDING_MODEL` | 显式 Provider 评测与可选 embedding 适配器配置 |
 | `SORA_VOICE_PROFILE` | disabled / mimo-tts-template |
 | `SORA_MIMO_API_KEY` | MiMo TTS（无则不连接） |
 | `SORA_SQLITE_VEC` | 1 启用 sqlite-vec |
+
+Provider 类变量（模型/网关/语音/Embedding）推荐在应用「设置 → 自定义 Provider
+配置」里填写：保存到本机 `<数据根>/config/provider-env.json`，壳在每次启动
+Core 时按白名单注入为进程环境变量（见 `core_process.rs` 的
+`PROVIDER_ENV_ALLOWLIST`）。密钥类名字（含 KEY/TOKEN/SECRET/PASSWORD）以
+**DPAPI 当前用户加密**落盘（`{"dpapi": "<b64>"}`，Python/Rust 共用格式，
+见 `sora.config.encode_provider_secret`），坏 blob 丢弃、写入 fail-closed。
+解析优先级为 环境变量 > 该配置文件（Python 侧
+`sora.config.provider_env_file_settings()` 对脚本/评测同样生效）> 注册表
+最新值（HKCU→HKLM，解决壳长驻后看不到新设系统变量的坑）。**密钥不要写进
+注册表**（每个新进程都能读到）；密钥不进数据库/IPC/日志。
 
 ## 壳启动 Core 顺序
 

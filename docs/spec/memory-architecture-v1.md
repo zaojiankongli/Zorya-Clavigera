@@ -1,7 +1,7 @@
 ---
 feature: memory-architecture
 status: detailed-design
-updated: 2026-09-16
+updated: 2026-09-23
 ---
 
 # 早空记忆系统 v1
@@ -222,7 +222,33 @@ revision
 
 同一命题的支持和反对证据放在 link 表，不能只保存最后一个字符串。
 
-### 5.5 `memory_intentions`
+### 5.5 `assertion_salience`（Memory 的显式重要度标注）
+
+```text
+salience_id
+assertion_id
+level                 0 unspecified/de-emphasized / 1 important / 2 critical boundary
+basis                 explicit_importance / explicit_boundary / explicit_deemphasis
+source_evidence_id
+status                active / superseded / invalidated
+created_at
+```
+
+这是独立于 assertion `confidence` 的证据链标注，不是事实置信度、情绪强度或 appraisal 的替代物。
+仅从用户明确要求记住、明确表示重要、或明确声明边界的同一证据中产生；普通的“很喜欢”不自动升重要度。
+重申事实但没有新的重要度 cue 时沿用当前有效标注；明确降级会追加 level 0 修订；遗忘来源时使活动 salience 修订失效。
+每条 Evidence 区分 `occurred_at`（声明所描述的领域时间）与 `recorded_at`（系统收到证据的时间）。冲突值按其最新支持证据的 `occurred_at` 判定当前值；迟到但更早的事件以 superseded 历史声明保存，不覆盖较新的当前事实。时间相同或旧数据缺少有效 `occurred_at` 时以提交/记录时间稳定决胜。process-local 单调 `created_at` 仍用于记录本机提交顺序，避免同一 wall-clock tick 让 UUID 决定提交先后；它不替代事件时间。
+
+每条 SQL route 在来源、状态与查询范围约束内有界预取；普通属性查询的 route 顺序会优先显式 salience，因此在 64 条/route 上限竞争时可以改变候选池成员。时间查询按有效 event time 预取并最终选择最早/最新声明，不让 salience 改变时间语义。Trace 必须保留各 route 名次与 event time 以观察 prefetch 效应。候选入池后仍须通过最终来源、删除、时序、精确对象与 query policy 检查；importance 不能绕过这些 hard gate，也不能自行造出 route 外候选。历史时间查询可以放宽 Assertion 状态到 active/superseded，但必须继续使用相同的 Evidence 存在性与 assertion/key/evidence tombstone 过滤，不能让“最早/以前”复活用户已忘记或删除的内容。业务 `RankingSignal` 在候选资格之后作为独立 tie-break；“候选池 recall”须注明它测的是当前 salience-aware prefetch，而不是无 salience-prefetch 反事实。
+
+初始实现使用整数级别和一个显式 `RankingSignal` 注入点；当前由不可变的
+`RankingSignalRegistry` 维护静态、allow-listed signal profile，支持构造新 profile 和按名称
+选择子集，但不扫描用户路径、加载任意 Python 插件或改变事实过滤。后续可添加不同来源的
+rank signal，但不把 cosine、confidence、salience 原始分数直接相加。没有信号代表未声明，
+不代表低置信度。有限候选池下如需评估新增 ranker 的影响，应分别测 route prefetch 和固定
+候选池上的后置排序。
+
+### 5.6 `memory_intentions`
 
 ```text
 id
@@ -241,7 +267,7 @@ completion_evidence_id
 
 触发只产生候选行为，还需通过主动性、权限和打扰判断。
 
-### 5.6 `learned_strategies`（Reflection/Learning 模块拥有）
+### 5.7 `learned_strategies`（Reflection/Learning 模块拥有）
 
 ```text
 id
@@ -260,7 +286,7 @@ status
 Memory 保存其来源链接并负责召回；策略 trial、adopted、revised 状态由
 Reflection/Learning 提交，Memory 不能根据检索次数自行强化策略。
 
-### 5.7 `memory_links`
+### 5.8 `memory_links`
 
 ```text
 from_id
@@ -280,7 +306,7 @@ part_of / similar_to / associated_with / explains / repaired_by
 derived_from / concerns_person / concerns_goal
 ```
 
-### 5.8 `memory_access_state`
+### 5.9 `memory_access_state`
 
 ```text
 memory_id
@@ -296,7 +322,7 @@ archive_state
 
 它决定“现在容易不容易想起来”，不决定“这件事是否真实”。
 
-### 5.9 `memory_retrieval_traces`
+### 5.10 `memory_retrieval_traces`
 
 记录查询意图、候选来源、各通道得分、最终选择以及哪些记忆进入了模型上下文。
 用于判断是没有记住、没有召回，还是召回后模型没有正确使用。
@@ -452,6 +478,11 @@ NOOP         没有新增信息
 如果用户说“你记错了，我一直都喝”，则旧 assertion 被 retracted，并记录纠正来源。
 
 ## 10. 提取
+
+当前 bounded C1 extractor 可识别明确陈述的 `has_pet`；它与 likes、dislikes、sensitive_to
+一样允许多个对象并存。提取与写入共用静态 `MULTI_VALUED_PREDICATES` 定义，避免两个模块对
+同一谓词采用不同 cardinality；新的多值谓词必须同时有提取、存储、query prototype 和评测覆盖。
+重要度仍只来自对应 Evidence 中的明确 cue，不因事实属于宠物或照护类别而推断。
 
 ### 10.1 先理解要找什么
 

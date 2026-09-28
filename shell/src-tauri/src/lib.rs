@@ -12,7 +12,7 @@ mod core_process;
 use core_process::{CoreStatus, CoreSupervisor};
 
 struct AppState {
-    supervisor: Mutex<CoreSupervisor>,
+    supervisor: Mutex<std::sync::Arc<Mutex<CoreSupervisor>>>,
     body: Mutex<BodySurfaceState>,
 }
 
@@ -367,14 +367,16 @@ async fn toggle_float_window(app: tauri::AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 fn core_status(state: tauri::State<'_, AppState>) -> CoreStatus {
-    let mut sup = state.supervisor.lock().unwrap();
+    let outer = state.supervisor.lock().unwrap();
+    let mut sup = outer.lock().unwrap();
     let _ = sup.maybe_restart();
     sup.status()
 }
 
 #[tauri::command]
 fn core_restart(state: tauri::State<'_, AppState>) -> Result<CoreStatus, String> {
-    let mut sup = state.supervisor.lock().unwrap();
+    let outer = state.supervisor.lock().unwrap();
+    let mut sup = outer.lock().unwrap();
     sup.stop();
     sup.start()?;
     Ok(sup.status())
@@ -382,7 +384,13 @@ fn core_restart(state: tauri::State<'_, AppState>) -> Result<CoreStatus, String>
 
 #[tauri::command]
 fn core_health(state: tauri::State<'_, AppState>) -> Result<HealthSummary, String> {
-    let status = state.supervisor.lock().unwrap().status();
+    let status = state
+        .supervisor
+        .lock()
+        .unwrap()
+        .lock()
+        .unwrap()
+        .status();
     let ready = status.ready.ok_or("core not ready")?;
     // Port is recorded on READY line after core binds; fall back to probing common default is avoided.
     if ready.port == 0 {
@@ -393,6 +401,25 @@ fn core_health(state: tauri::State<'_, AppState>) -> Result<HealthSummary, Strin
     let parsed: HealthSummary =
         serde_json::from_str(&body).map_err(|e| format!("bad health json: {e}"))?;
     Ok(parsed)
+}
+
+#[tauri::command]
+fn provider_config_get() -> Result<std::collections::BTreeMap<String, String>, String> {
+    Ok(core_process::read_provider_env(
+        &core_process::provider_config_path(&data_root()),
+    ))
+}
+
+#[tauri::command]
+fn provider_config_set(
+    config: std::collections::BTreeMap<String, String>,
+) -> Result<Vec<String>, String> {
+    let path = core_process::provider_config_path(&data_root());
+    core_process::write_provider_env(&path, &config)?;
+    // Re-read through the sanitizer: the caller sees exactly what hit the disk.
+    Ok(core_process::read_provider_env(&path)
+        .into_keys()
+        .collect())
 }
 
 fn ureq_get(url: &str) -> Result<String, String> {
@@ -427,6 +454,187 @@ fn ureq_get(url: &str) -> Result<String, String> {
     Ok(body)
 }
 
+// --- 11.6: lock the vault when Windows locks or the machine sleeps ---
+
+fn send_vault_lock(supervisor: &Mutex<CoreSupervisor>) {
+    // Best-effort: a Core that is restarting or a loopback that refuses the
+    // socket must never block or panic the shell. The vault re-locks on the
+    // next lock event or stays sealed until the user unlocks.
+    let ready = {
+        let mut sup = match supervisor.lock() {
+            Ok(sup) => sup,
+            Err(_) => return,
+        };
+        let _ = sup.maybe_restart();
+        match sup.status().ready {
+            Some(ready) if ready.port != 0 => ready,
+            _ => return,
+        }
+    };
+    send_ws_vault_lock(&ready.host, ready.port, &ready.token);
+}
+
+/// Minimal WS client for exactly one request: auth, then vault.lock.
+/// ADR-06: the token goes in the first auth message, never the URL.
+fn send_ws_vault_lock(host: &str, port: u16, token: &str) {
+    use std::io::{Read, Write};
+    use std::net::TcpStream;
+
+    let connect = |port: u16| -> Result<TcpStream, String> {
+        let mut stream = TcpStream::connect((host, port)).map_err(|e| e.to_string())?;
+        // Non-fatal keys for the masked frame are random; loopback only.
+        let key_bytes = [
+            0x73u8, 0x6f, 0x72, 0x61, 0x2d, 0x76, 0x61, 0x75, 0x6c, 0x74, 0x2d, 0x6c, 0x6f, 0x63,
+            0x6b, 0x31,
+        ];
+        let masked: Vec<u8> = key_bytes
+            .iter()
+            .zip([0x11u8, 0x22, 0x33, 0x44].iter().cycle())
+            .map(|(b, k)| b ^ k)
+            .collect();
+        let request = format!(
+            "GET /ws HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: \
+             Upgrade\r\nSec-WebSocket-Key: c29yYS12YXVsdC1sb2NrMQ==\r\nSec-WebSocket-Version: \
+             13\r\n\r\n"
+        );
+        stream
+            .write_all(request.as_bytes())
+            .map_err(|e| e.to_string())?;
+        let mut buf = [0u8; 1024];
+        let read = stream.read(&mut buf).map_err(|e| e.to_string())?;
+        let response = String::from_utf8_lossy(&buf[..read]);
+        if !response.contains("101") {
+            return Err(format!("handshake refused: {}", response.lines().next().unwrap_or("")));
+        }
+        // Frame 1: auth message (masked client frame, payload len 7-bit path).
+        let auth = format!(
+            "{{\"v\":1,\"revision\":0,\"type\":\"auth\",\"payload\":{{\"token\":\"{token}\"}}}}"
+        );
+        write_frame(&mut stream, 0x1, auth.as_bytes())?;
+        // Frame 2: vault.lock (one-way; the reply is not awaited because the
+        // machine may go to sleep mid-roundtrip).
+        let lock = r#"{"v":1,"revision":0,"type":"vault.lock","payload":{"reason":"lock_screen"}}"#;
+        write_frame(&mut stream, 0x1, lock.as_bytes())?;
+        let _ = masked;
+        Ok(stream)
+    };
+    let _ = connect(port);
+}
+
+fn write_frame(stream: &mut std::net::TcpStream, opcode: u8, payload: &[u8]) -> Result<(), String> {
+    use std::io::Write;
+    let mut frame = vec![0x80 | opcode];
+    let mask: [u8; 4] = [0x11, 0x22, 0x33, 0x44];
+    if payload.len() < 126 {
+        frame.push(0x80 | payload.len() as u8);
+    } else if payload.len() <= 0xffff {
+        frame.push(0x80 | 126);
+        frame.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+    } else {
+        return Err("payload too large for lock frame".into());
+    }
+    frame.extend_from_slice(&mask);
+    frame.extend(
+        payload
+            .iter()
+            .zip(mask.iter().cycle())
+            .map(|(b, k)| b ^ k),
+    );
+    stream
+        .write_all(&frame)
+        .map_err(|e| e.to_string())?;
+    Ok(())
+}
+
+/// Windows thread: a message-only window receives session-lock and
+/// sleep broadcasts; each event fires one best-effort `vault.lock` to Core.
+#[cfg(windows)]
+fn spawn_session_watch(supervisor: std::sync::Arc<Mutex<CoreSupervisor>>) {
+    use std::sync::atomic::{AtomicPtr, Ordering};
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CreateWindowExW, DefWindowProcW, DispatchMessageW, GetMessageW,
+        RegisterClassW, TranslateMessage, HWND_MESSAGE,
+        MSG, PBT_APMSUSPEND, WNDCLASSW, WM_POWERBROADCAST, WM_WTSSESSION_CHANGE, WTS_SESSION_LOCK,
+    };
+
+    static SUPERVISOR: AtomicPtr<()> = AtomicPtr::new(std::ptr::null_mut());
+
+    unsafe extern "system" fn vault_watch_wndproc(
+        hwnd: HWND,
+        msg: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if msg == WM_WTSSESSION_CHANGE && wparam == WTS_SESSION_LOCK as usize
+            || msg == WM_POWERBROADCAST && wparam == PBT_APMSUSPEND as usize
+        {
+            let ptr = SUPERVISOR.load(Ordering::Acquire);
+            if !ptr.is_null() {
+                let supervisor =
+                    unsafe { std::sync::Arc::from_raw(ptr as *const Mutex<CoreSupervisor>) };
+                send_vault_lock(&supervisor);
+                std::mem::forget(supervisor); // the static copy stays alive
+            }
+        }
+        unsafe { DefWindowProcW(hwnd, msg, wparam, lparam) }
+    }
+
+    std::thread::spawn(move || {
+        let class_name: Vec<u16> = "SoraVaultWatch ".encode_utf16().collect();
+        let class = WNDCLASSW {
+            style: 0,
+            lpfnWndProc: Some(vault_watch_wndproc),
+            cbClsExtra: 0,
+            cbWndExtra: 0,
+            hInstance: unsafe { GetModuleHandleW(std::ptr::null()) },
+            hIcon: std::ptr::null_mut(),
+            hCursor: std::ptr::null_mut(),
+            hbrBackground: std::ptr::null_mut(),
+            lpszMenuName: std::ptr::null(),
+            lpszClassName: class_name.as_ptr(),
+        };
+        let hwnd = unsafe {
+            if RegisterClassW(&class) == 0 {
+                return;
+            }
+            CreateWindowExW(
+                0,
+                class_name.as_ptr(),
+                std::ptr::null(),
+                0,
+                0,
+                0,
+                0,
+                0,
+                HWND_MESSAGE,
+                std::ptr::null_mut(),
+                class.hInstance,
+                std::ptr::null(),
+            )
+        };
+        if hwnd.is_null() {
+            return;
+        }
+        SUPERVISOR.store(
+            std::boxed::Box::into_raw(std::boxed::Box::new(supervisor)) as *mut (),
+            Ordering::Release,
+        );
+        let mut msg: MSG = unsafe { std::mem::zeroed() };
+        unsafe {
+            while GetMessageW(&mut msg, hwnd, 0, 0) > 0 {
+                TranslateMessage(&msg);
+                DispatchMessageW(&msg);
+            }
+        }
+    });
+}
+
+#[cfg(not(windows))]
+fn spawn_session_watch(_supervisor: std::sync::Arc<Mutex<CoreSupervisor>>) {}
+
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let root = data_root();
@@ -435,6 +643,8 @@ pub fn run() {
     if let Err(e) = supervisor.start() {
         eprintln!("[shell] failed to start core: {e}");
     }
+    let supervisor = std::sync::Arc::new(Mutex::new(supervisor));
+    spawn_session_watch(supervisor.clone());
 
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
@@ -446,6 +656,8 @@ pub fn run() {
             core_status,
             core_restart,
             core_health,
+            provider_config_get,
+            provider_config_set,
             body_status,
             body_switch,
             body_set_click_through,
@@ -487,7 +699,7 @@ pub fn run() {
                     "hide" => handle_body_action(app, BodyAction::Switch(BodySurface::Hidden)),
                     "quit" => {
                         if let Some(state) = app.try_state::<AppState>() {
-                            state.supervisor.lock().unwrap().stop();
+                            (state.supervisor.lock().unwrap().lock().unwrap()).stop();
                         }
                         app.exit(0);
                     }
@@ -514,7 +726,7 @@ pub fn run() {
         .run(|app_handle, event| {
             if let RunEvent::Exit = event {
                 if let Some(state) = app_handle.try_state::<AppState>() {
-                    state.supervisor.lock().unwrap().stop();
+                    (state.supervisor.lock().unwrap().lock().unwrap()).stop();
                 }
             }
         });

@@ -1,5 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { computed, onMounted, onUnmounted, ref } from "vue";
+import { computed, onMounted, onUnmounted, ref, watch } from "vue";
+import { appendUtterance, clearUtterances, stopSpeaking } from "../audio/speak";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
 
@@ -33,6 +34,57 @@ export function useCompanion() {
   const authed = computed(() => wsState.value === "authed");
   const needsWizard = computed(() => onboarding.value && onboarding.value.state !== "completed");
   const connectionLabel = computed(() => authed.value ? "已连接" : wsState.value === "connecting" ? "连接中" : "未连接");
+  // Voice: speak assistant replies once they finish streaming, only when Core
+  // reports TTS actually configured. The toggle is presentation-side only.
+  const voiceMuted = ref(localStorage.getItem("sora.voice.muted") === "1");
+  const ttsState = computed(() => health.value?.providers.tts ?? "");
+  const voiceReady = computed(() => ttsState.value === "configured");
+  function setVoiceMuted(muted: boolean) {
+    voiceMuted.value = muted;
+    localStorage.setItem("sora.voice.muted", muted ? "1" : "0");
+    if (muted) stopSpeaking();
+  }
+  const spoken = new Set<string>();
+  // Barge-in token: bumped whenever a new queue starts or playback stops;
+  // a stale queue checks it between segments and yields (11.7).
+  let queueToken: object = {};
+  function markHistorySpoken() {
+    for (const m of messages.value) if (m.role === "assistant") spoken.add(m.id);
+  }
+  // 11.6: vault lifecycle. Status comes from Core; locking is a Core decision
+  // (lock screen/sleep also lock it from the Rust side), never a local flag.
+  const vault = ref<{ exists: boolean; state: string; mode: string | null; locked: boolean; last_error: string | null } | null>(null);
+  async function refreshVault() {
+    try {
+      const reply = await send("vault.status", {}, ["vault.state"]);
+      vault.value = reply.payload as unknown as NonNullable<typeof vault.value>;
+    } catch { /* status is best-effort; the connection banner shows failures */ }
+  }
+  async function lockVault() {
+    try { await send("vault.lock", { reason: "manual" }, ["vault.state"]); } catch (e) { error.value = String(e); }
+    await refreshVault();
+  }
+  async function unlockVault(password: string) {
+    await send("vault.unlock", { password }, ["vault.state"]);
+    await refreshVault();
+  }
+  watch(
+    () => `${ttsState.value}|${voiceMuted.value}|${messages.value.map((m) => `${m.id}:${m.role}:${m.status}`).join("|")}`,
+    () => {
+      if (!voiceReady.value || voiceMuted.value || !authed.value) return;
+      const done = messages.value.find(
+        (m) => m.role === "assistant" && m.status === "complete" && !spoken.has(m.id),
+      );
+      if (!done) return;
+      spoken.add(done.id);
+      const text = done.content.trim();
+      // Error placeholders from the model adapter read like speech but are not her.
+      if (!text || text.startsWith("（模型网关错误") || text.startsWith("（无法连接模型网关")) return;
+      // Chained voice: one utterance queue per message, segments in order.
+      queueToken = {}; // a new queue supersedes any leftover one (barge-in)
+      void speakUtteranceQueue(text, done.id);
+    },
+  );
   let socket: WebSocket | null = null;
   let timer: number | undefined;
   let disposed = false;
@@ -89,6 +141,8 @@ export function useCompanion() {
     else if (reply.type === "core.snapshot_state" || reply.type === "conversation.history_state") {
       messages.value = (p.messages as ChatMessage[]) || [];
       conversationId.value = (p.conversation_id as string) || null;
+      // Replayed history was never "just said" in this session: never read it aloud.
+      markHistorySpoken();
       syncActiveRun();
       if (p.presentation) presentation.value = p.presentation as PresentationState;
     } else if (reply.type.startsWith("conversation.")) {
@@ -167,6 +221,7 @@ export function useCompanion() {
             void request("onboarding.status");
             void request("presentation.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
+            void refreshVault();
             void invoke<Health>("core_health").then((value) => { health.value = value; }).catch(() => {});
           } else apply(reply);
         } catch { error.value = "无法读取早空的回应"; }
@@ -183,22 +238,147 @@ export function useCompanion() {
   async function sendChat(text: string) {
     if (!text.trim() || !authed.value || sending.value) return false;
     sending.value = true; error.value = "";
+    stopSpeaking(); // a new turn means she stops talking over you
     try {
       await send("conversation.send", { conversation_id: conversationId.value, text: text.trim() });
       return true;
     } catch (e) { error.value = String(e); return false; }
     finally { sending.value = false; }
   }
-  const cancel = () => activeRunId.value ? request("conversation.cancel", { run_id: activeRunId.value }) : Promise.resolve(null);
+  const cancel = () => {
+    // Barge-in (11.7): stopping a run also stops her voice immediately —
+    // both the playing segment and everything still queued.
+    stopSpeaking();
+    return activeRunId.value ? request("conversation.cancel", { run_id: activeRunId.value }) : Promise.resolve(null);
+  };
   const history = () => request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
+
+  // --- 11.7: chained voice — push-to-talk and the utterance queue ---
+
+  const recording = ref(false);
+  const transcribing = ref(false);
+  let mediaStream: MediaStream | null = null;
+  let mediaRecorder: MediaRecorder | null = null;
+  let recordedChunks: BlobPart[] = [];
+  let recordedMime = "audio/webm";
+
+  async function startTalk(): Promise<boolean> {
+    if (recording.value || transcribing.value || !authed.value) return false;
+    try {
+      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(mediaStream);
+      mediaRecorder.ondataavailable = (event) => {
+        if (event.data.size > 0) recordedChunks.push(event.data);
+      };
+      mediaRecorder.start(200);
+      recordedMime = mediaRecorder.mimeType || "audio/webm";
+      recording.value = true;
+      return true;
+    } catch (e) {
+      error.value = String(e);
+      mediaStream?.getTracks().forEach((track) => track.stop());
+      mediaStream = null;
+      return false;
+    }
+  }
+
+  /** Stop recording, transcribe through Core, and send the same turn. */
+  async function stopTalkAndSend(): Promise<boolean> {
+    if (!recording.value || !mediaRecorder) return false;
+    const clip = await new Promise<Blob>((resolve) => {
+      mediaRecorder!.onstop = () => resolve(new Blob(recordedChunks, { type: recordedMime }));
+      mediaRecorder!.stop();
+    });
+    mediaStream?.getTracks().forEach((track) => track.stop());
+    mediaStream = null;
+    mediaRecorder = null;
+    recording.value = false;
+    if (clip.size === 0) return false;
+    transcribing.value = true;
+    error.value = "";
+    try {
+      const audio = new Uint8Array(await clip.arrayBuffer());
+      let binary = "";
+      for (let i = 0; i < audio.length; i++) binary += String.fromCharCode(audio[i]);
+      const reply = await send(
+        "voice.transcribe",
+        { audio_base64: btoa(binary), mime_type: recordedMime },
+        ["voice.state"],
+      );
+      const payload = reply.payload as Record<string, unknown>;
+      if (!payload.ok) {
+        error.value = String(payload.error ?? "语音识别失败");
+        return false;
+      }
+      const transcript = String(payload.transcript ?? "").trim();
+      if (!transcript) return false;
+      return await sendChat(transcript);
+    } catch (e) {
+      error.value = String(e);
+      return false;
+    } finally {
+      transcribing.value = false;
+    }
+  }
+
+  function cancelTalk(): void {
+    if (mediaRecorder && recording.value) {
+      try { mediaRecorder.stop(); } catch { /* already stopped */ }
+    }
+    mediaStream?.getTracks().forEach((track) => track.stop());
+    mediaStream = null;
+    mediaRecorder = null;
+    recording.value = false;
+    transcribing.value = false;
+  }
+
+  /**
+   * One utterance queue per assistant message: clear then play in order.
+   * Barge-in generation cancel (11.7): playback checks `queueToken` between
+   * segments, so stopSpeaking()/a newer queue makes leftover segments stop
+   * before they start; the segments themselves are already synthesized
+   * (MiMo has no streaming interface), so nothing network-side is aborted —
+   * this is the documented boundary, not an omission.
+   */
+  async function speakUtteranceQueue(
+    text: string,
+    utteranceId: string,
+  ): Promise<void> {
+    const myToken = queueToken;
+    try {
+      const reply = await send(
+        "voice.speak",
+        { text, utterance_id: utteranceId, queue: true },
+        ["voice.state"],
+      );
+      const payload = reply.payload as Record<string, unknown>;
+      const segments = (payload.segments as Array<Record<string, unknown>>) ?? [];
+      if (!segments.length) return;
+      // A newer queue supersedes this one (a fresh turn began mid-synthesis).
+      if (myToken !== queueToken) return;
+      clearUtterances();
+      for (const segment of segments) {
+        if (myToken !== queueToken) return;
+        if (typeof segment.audio_base64 !== "string") continue;
+        await appendUtterance(
+          segment.audio_base64,
+          typeof segment.sample_rate === "number" ? segment.sample_rate : 24000,
+        );
+      }
+    } catch { /* voice is best-effort; it must never break the chat flow */ }
+  }
+
   async function restart() {
     socket?.close(); socket = null; wsState.value = "idle";
     try { await invoke("core_restart"); await refresh(); } catch (e) { error.value = String(e); }
   }
   onMounted(() => { void refresh(); timer = window.setInterval(refresh, 2500); });
-  onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); });
+  onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
   return { status, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
+    voiceMuted, voiceReady, ttsState, setVoiceMuted, vault, refreshVault, lockVault, unlockVault,
+    recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

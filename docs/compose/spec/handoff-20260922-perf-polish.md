@@ -49,7 +49,7 @@ e2e 的三处损坏，以及一个**只有整栈跑起来才暴露的产品缺�
 - 每段迁移仍然各写一行自己的 id，整个 run 仍然是一个事务，所以「中断后停在某个迁移边界」
   的语义没有变。
 
-A/B（`scripts/perf_hotpath_ab.py`，23 个迁移）：
+A/B（`scripts/perf_hotpath_ab.py`，当时迁移计划 23 项；0025 之前的历史快照）：
 
 | 场景 | 改造前 SQL 条数 | 改造后 SQL 条数 |
 |---|---:|---:|
@@ -82,11 +82,21 @@ A/B（`scripts/perf_hotpath_ab.py`，23 个迁移）：
 | `idx_runs_conversation (conversation_id, started_at)` | 会话下的运行列表 |
 | `idx_runs_status (status, started_at)` | 重启恢复扫描未完成运行 |
 | `idx_tool_ops_run (run_id, created_at)` | 近期工具记录 |
+| `idx_interaction_evidence_revision (memory_revision)` | `recent_tool_evidence()` 当前记忆代的 rowid DESC 读取 |
+| `idx_relationship_agreements_prompt (status, memory_revision, created_at)` | prompt 中当前 memory revision 的相处约定读取 |
 | `idx_appraisals_episode (episode_id, status, created_at)` | Episode 多视角评价回读 |
 | `idx_evidence_conversation (conversation_id, recorded_at)` | 证据按会话回读 |
 | `idx_evidence_run (run_id)` | 证据按运行回读 |
 | `idx_outbox_pending (space_id, state, created_at)` | outbox 追平扫描 |
 | `idx_emb_cache_lookup (space_id, generation, target_id)` | 向量缓存按代读取 |
+| `idx_shared_projects_updated (updated_at)` | `project.list` 的 bounded 最近项目列表 |
+| `idx_project_artifacts_version (project_id, version)` | `project.get` 的 bounded 版本读取 |
+| `idx_project_contributions_recent (project_id, created_at)` | 项目贡献的 bounded 最近读取 |
+| `idx_project_questions_status (project_id, status, created_at)` | 未决问题读取 |
+| `idx_project_decisions_status (project_id, status, created_at)` | 项目取舍记录读取 |
+| `idx_project_decisions_recent (project_id, created_at)` | 项目取舍的最近项读取 |
+| `idx_project_next_steps_status (project_id, status, updated_at)` | 当前 next step 状态读取 |
+| `idx_project_next_steps_recent (project_id, updated_at)` | 当前 next step 的最近项读取 |
 
 注意 `idx_messages_conversation` **故意只索引 conversation_id**。写成
 `(conversation_id, created_at)` 会让 SQLite 放弃 rowid 顺序、退化成排序；只索引会话列
@@ -1343,7 +1353,7 @@ uv run --project core --directory core python scripts/perf_all.py --quick  # 跳
 | 文档引用的每个 `test_*.py` | 文件是否存在 |
 | 文档引用的迁移数量 | 是否等于 `len(MIGRATION_IDS)` |
 
-现在是 `DOC_CLAIMS_OK`（13 个索引、23 个迁移、17 个脚本、22 个测试文件全部对得上）。
+该轮快照为 `DOC_CLAIMS_OK`（当时 13 个索引、23 个迁移、17 个脚本、22 个测试文件全部对得上）。
 
 **（c）负对照证明它真的会失败。** 逐个破坏再跑：
 
@@ -1971,7 +1981,7 @@ lint 命令一直只是 `ruff check src ../tests`**，25 个测量脚本从来�
 | 测试套件 flaky / 挂起 | `python scripts/test_flakiness.py --runs 3` | 8 次完整运行全部 195–199 s 通过（583 passed）。**挂起确实存在但未复现**：一次运行卡死 3600 s、CPU 停止增长。现在由 `tests/conftest.py` 的看门狗兜底（见 1.39） |
 | 全部测量脚本可靠 | `python scripts/tool_reliability.py --include-slow` | **11 个脚本 × 3–4 次运行全部 `{0: n}`**，零失败。`tests/test_tool_reliability.py`（9 项）静态锁住根因 + 动态验证退出码。见 1.36。第三十九轮把 `watchdog_check.py`、`protocol_drift.py` 也收进名单，13 个脚本 × 4 次运行仍全部 `{0: 4}` |
 | 测量脚本自身可靠 | 连跑 10 次 `perf_baseline.py` | 修前 **7/10 通过**（`TemporaryDirectory` 清理撞上被池化的 `turn.db`，`PermissionError` 让脚本在打印结果后以 1 退出）；加 `ignore_cleanup_errors=True` 后 **10/10**。见 1.35 |
-| 交接文档未过时 | `python scripts/doc_claims.py` | `DOC_CLAIMS_OK`：13 个索引、23 个迁移、**25 个脚本、13 个测试文件**全部对得上（第三十九轮加脚本与测试后重跑）。负对照：删索引名/引不存在的脚本/引不存在的测试，**三种都非零退出**。已接入 `perf_all.py`。见 1.34 |
+| 交接文档未过时 | `python scripts/doc_claims.py` | `DOC_CLAIMS_OK`（该轮、0025 之前）：13 个索引、23 个迁移、**25 个脚本、13 个测试文件**全部对得上（第三十九轮加脚本与测试后重跑）。负对照：删索引名/引不存在的脚本/引不存在的测试，**三种都非零退出**。已接入 `perf_all.py`。见 1.34 |
 | 全部测量一次跑完 | `python scripts/perf_all.py` | 16 个步骤 269.5s 全绿 `PERF_ALL_OK`（含壳构建、浏览器 e2e、冻结烟测）；第四十一轮加入 `lint_scripts.py` 后为 **17 个步骤**。有判定条件的检查影响退出码，纯测量不挡门禁。见 1.24、1.44、1.46 |
 | 提示装配能否并发 | `python scripts/prompt_assembly.py` | 七个独立读**串行 14.00 ms / `gather` 30.71 ms**——并发慢 2.2–2.5 倍（同一 aiosqlite 连接串行化）。**保持串行**。见 1.23 |
 | 首个文本延迟 | `python scripts/first_token.py` | 本地前置 50–70 ms，首字总延迟由 Provider TTFT 主导（TTFT 1 s 时占 95%）。`prompt_nickname` 6.7 ms 已移入流式任务与 TTFT 重叠。见 1.22 |
@@ -1989,7 +1999,7 @@ lint 命令一直只是 `ruff check src ../tests`**，25 个测量脚本从来�
 | 计划测试的负对照 | 临时删掉 `idx_messages_conversation` 后重开连接 | `SEARCH ... USING INDEX` → `SCAN messages`，确认该测试真的能抓到索引缺失（不是恒真） |
 
 `pnpm build`（第三十七轮）、冻结包（第三十八轮）、`generate_protocol.py`（第三十六轮 drift 检查）、
-浏览器 e2e（第三十九轮）均已补跑。仍未跑：`eval_embedding_chinese.py`（需要真密钥）、干净 Windows、真实双机、长期试用——
+浏览器 e2e（第三十九轮）均已补跑。该历史快照当时未跑：`eval_embedding_chinese.py`（需要真密钥）、干净 Windows、真实双机、长期试用——
 后三项属路线图 11.10 发布验收。本片不改变协议（第三十六轮验证：重跑生成器后字节完全相同）。
 
 ## 4. 现在的产品位置（没有变）
@@ -2248,7 +2258,415 @@ lint 命令一直只是 `ruff check src ../tests`**，25 个测量脚本从来�
 - 不要提交，除非用户明确要求。master 上有大量与本片无关的未提交改动。
 - 不要把本片写成「性能已达标」。这里只量了单机、离线、小数据量下的语句条数。
 
+## 6.1 后续修复（2026-09-23）
+
+冻结 Core 烟测最初把所有 Provider 都断言为 disabled；在继承 embedding 配置的 Windows
+环境中，这与运行时真实状态不符。修复为 app 与 smoke 共用 `resolve_provider_status()`，
+并验证 health、onboarding 和诊断共用同一快照。启动日志不再输出 token 前后缀；冻结烟测
+检查完整 token、连续子串和 URL/base64 编码变体。
+
+Verification 与本次全量结果见 `provider-status-security-20260923.md`；新增回归
+`test_provider_status.py`。后续评测入口切片新增 `scripts/eval_all.py` 与
+`test_evaluation.py`，并扩展为 C0–C5 的 8 项清单（6 项离线 PASS、2 项 Provider SKIP，
+139 个用例通过）；C2–C5 pytest 启动从逐文件 13 次合并为按组件 4 次；详见 `evaluation-runner-20260923.md`。
+
+## 6.2 后续性能与评测切片（2026-09-23）
+
+`stmt_attribution.py` 扩展为 C1–C5 全装配 Offline turn 的 SQL 组件归因，并接入 `perf_all.py` 与
+`tool_reliability.py`。来源引用存在性/tombstone 检查合并为单条批量 SQL：10 轮同场景总语句数
+106.3 → 98.3 / turn；`validate_refs` 归因 16 → 8 / turn；evidence/tombstone 查询计划均走主键索引。
+详见 `performance-coverage-20260923.md`。当时据此安排的下一步为 C1 标注检索质量；其后 salience 初步实现见 6.4。真实语义检索仍按路线图 11.4 独立验收。
+
+## 6.3 C1 记忆检索质量评测接入（2026-09-23；salience 实现前的质量基线）
+
+新增静态离线评测 `c1-memory-retrieval-quality`：入口为仓库根 `scripts/eval_memory_quality.py`，数据集为 `evals/memory_retrieval_cn_v1.json`（`sora-memory-retrieval-cn-v1`，当时 JSON version `1`），固定 13 个用例；2026-09-23 后续 stagewise 增量将数据集升到 v2。Catalog 通过受仓库根约束的 repo-relative `script_path` 执行根目录脚本，旧 `script` 仍兼容 `core/scripts/`。
+
+报告解析 `QUALITY_METRICS` 到 JSON，包括 strict_accuracy、hit_at_1、recall_at_5、mrr、abstain_accuracy 与 importance_recall_at_3。重要度召回是诊断/非门禁，不作为产品 salience 能力或置信度替代。fixture deterministic clock 消除创建时间同精度时由 UUID 打破时间排序的 RET-02 偶发错误；回归测试经真实 `eval_all --only c1-memory-retrieval-quality` 验证最早称呼仍命中旧事实。
+
+历史 Verification（显式 salience 接入前快照）：`ruff check src ../tests scripts ../scripts` PASS；全量 pytest 603 passed；完整 `eval_all` 为 7 项离线 PASS、2 项 Provider SKIP，153 用例通过；C1 quality 的 importance_recall_at_3=0.5。详见 `evaluation-runner-20260923.md` 的当前工作区 Verification，避免将历史基线与新功能验证混为一轮。
+
+## 6.4 显式记忆 salience 与可扩展重排（2026-09-23）
+
+将 IMP-01 的 confidence-only 排序缺口转为产品信号：新增 `0025_assertion_salience`（当前迁移计划包含 24 个迁移项），信号独立于 Assertion confidence、引用原始 evidence，支持显式重要、critical boundary、显式降级；重复同等级 cue 不无限追加，降级/forget 保留修订状态。Ruff/EXPLAIN 对账新增索引 `idx_assertion_salience_active`，planner 对活动 signal LEFT JOIN 明确选择该索引。
+
+### 6.44 Shared project lifecycle typed seam（2026-09-27）
+
+- 新增迁移 `0026_shared_project_lifecycle`，为 `shared_projects`、artifact、
+  contribution、question 和 relationship agreement 补齐 actor、source evidence、
+  state revision、status 与 waiting 元数据；新增 `project_decisions` 和
+  `project_next_steps` 两张 append-only 表。
+- `core/src/sora/application/shared_project.py` 提供不可变
+  `SharedProject`、`ProjectVersion`、`Contribution`、`Decision`、
+  `OpenQuestion`、`NextStep`，以及 allow-listed `ProjectArtifactRegistry`。
+  新项目类型只需组合 registry，不扫描用户目录、不执行动态代码。
+- `ActivityStore` 保留 C0 字典兼容形状，同时把 `project.get/list` 改成固定
+  bounded query；助手把贡献标为 `completed` 时必须带 source evidence，未执行动作
+  只能保留为 `proposed/recorded`。
+- IPC 新增 `project.question.add`、`project.question.status`、
+  `project.decision.add`、`project.next_step.set`；协议 TypeScript 已由生成器更新。
+- 新增 `evals/shared_project_lifecycle_v1.json` 与
+  `core/scripts/eval_shared_project_lifecycle.py`，当前离线真实 SQLite 评测
+  **6/6 PASS**；`EXPLAIN QUERY PLAN` 的项目列表、版本、贡献、问题、取舍与
+  next-step 查询均命中对应索引。当前迁移计划包含 **25 个迁移项**。
+- 新增 `shell/src/components/ProjectPanel.vue` 并接入 `App.vue`，原生壳通过既有
+  WS/IPC 完成项目创建、暂停/恢复和 next step 保存；`pnpm build` 与
+  `e2e_memory.py`（7 steps）通过。页面只维护 view model，不复制 Core 事实。
+- 限制：forget 到项目派生对象的全域传播、主动候选抢占、干净 Windows/真实
+  Provider/长期试用仍未完成，因此 11.5 仍是 `in-progress`，不能写成完整产品验收。
+
+排名结构采用静态、allow-listed `RankingSignal` Protocol，可由 `CognitionStore` 注入；relevance/过滤、rank signal、confidence 分层 trace，不把异构分数相加。Embedding 路径以 RRF 融合词法与语义名次，再用 importance 作次级 tie-break；secondary reranker 不能把 FTS policy set 以外的事实加进来。最早/最新候选的时间排序优先级不被 salience 覆盖。
+
+离线中文评测现在由显式证据解析 importance，不使用标签直接写产品信号：13/13 检索用例通过，importance recall@3 从 confidence-only 基线 0.5 到 1.0（2/2 probes，仍诊断/非门禁）。同类 full-turn 测量：plain preference turn **81 SQL**，带显式 importance 的 matched turn **83 SQL**，增量 **2 条**，全部在 salience history revise/insert；原 10 轮 fully wired baseline 保持 **98.3 SQL/turn**。这些是 SQL 条数属性，不是跨机器延迟承诺。
+
+阶段性 Verification（显式 salience 与 dataset v1 快照）：Ruff PASS；全量 pytest 622 passed；完整 `eval_all` 7 项离线 PASS、2 项 Provider SKIP，共 163 cases，importance Recall@3=1.0（2/2，诊断/非门禁）。该快照保留于 `core/dist/eval-report-salience-20260923.json`；当前 trace-stage evaluator 的 Verification 见 §6.5。
+
+## 6.5 Trace-driven C1 检索分层评测（2026-09-23）
+
+按 `performance-coverage-20260923.md` 的下一步执行，**只扩展观测和离线评测，不改线上候选/排序语义**：
+
+- `core/src/sora/cognition/retrieval.py` 每个候选 trace 保存 `stage_ranks.routes`（entity/FTS/predicate 各 SQL route 实际名次）、`baseline`（score + confidence）、`reranked`（注册 signal 后）和 `selected`（最终 policy selection）；保持数组形状，runtime 仍可追加 context block。
+- 新增 `core/src/sora/cognition/retrieval_eval.py` 作为纯函数汇总层；`scripts/eval_memory_quality.py` 按本次返回的 trace ID 读取候选，不用“最新一行”猜测归属。数据集 v2 对每个 RET case 标注 `candidate_pool` / `fts_route` / `policy_filter` / `ranker` / `final_selection` / `abstain` cohort；Catalog evaluator version 为 3。`tests/test_full_snapshot.py` 等到成功 `conversation.delta(done=true)` 再关闭 WebSocket，避免未完成的 Core 回合留在 TestClient teardown。
+- `retrieval_stages` 的所有层均标为 diagnostic；严格集合准确仍由 13 个 fixture case 门禁。FTS route 2/2；候选并集、eligible 与最终选择各 11/11；8 个 answerable case 的 baseline/reranked MRR 均 1.0；5/5 abstain，0 false answer / 0 false abstain。负例 RET-12/13 留下可检查的近似 FTS 候选，均以 `object_not_exact` 拒绝。
+- importance 同候选池的 baseline@3 1/2、reranked@3 2/2、gain 0.5（2 targets）；这隔离的是 candidate 已入池之后的排序增益。SQL route prefetch 本身 salience-aware；当前 10 条 fixture facts 未触发 64 条/route 容量竞争，不能据此声称量到了 prefetch 的因果收益。错误样例只写 fixture key、stage、route/rank 和过滤原因，不复制原始记忆内容。
+- 50-turn 本地 DB growth 记录 3 条 retrieval trace/turn、1548 bytes/turn；全装配 SQL 98.3/turn，matched ordinary/importance turns 为 81/83（+2）。这些是当前结构规模，不是耗时承诺。
+- 整套验证（2026-09-23）：`ruff check src ../tests scripts ../scripts` PASS；全量 pytest **628 passed**（2 个上游弃用警告）；完整 `eval_all` 7 项离线 PASS、2 项 Provider SKIP，共 **163 passed / 0 failed**；`perf_all.py --quick` 8 步通过、10 项按 quick 约定跳过；`tool_reliability.py --runs 2`、`doc_claims.py` 均通过。当前报告 `core/dist/eval-report-stagewise-final-20260923.json`。Provider 未调用，路线图 11.4 仍开放。
+- watchdog 工具可靠性：`tests/conftest.py` 支持每次 probe 使用独立 dump 路径；`watchdog_check.py` 为每次并发运行生成独立 probe/dump 临时文件，且非本次 run 的 pytest 收集到 probe 时会 skip。`tests/test_tool_reliability.py` 锁住临时目录清理契约与并发隔离，perf quick 和 reliability 复测均通过。
+- 完成本片后下一步：扩展 >64 候选 adversarial corpus，并增加 salience-aware/no-signal prefetch 对照与更广 importance probe；真实 embedding 继续作为单列 Provider evaluation。
+
+## 6.6 C1 per-signal stage trace 与 evaluator v5（2026-09-23）
+
+- C1 retrieval trace 增加 `stage_ranks.signals`：每个静态注册的 `RankingSignal` 都保存自己的前缀排序名次；baseline、单个 signal 前缀、完整业务 rerank、selected 保持分开。候选 trace 仍为数组，供 runtime 追加 context block 的形状不变。
+- `scripts/eval_memory_quality.py` 的 `importance_metric_mode` 升至 v5。重要度诊断比较 baseline 与 `explicit_importance` 自身前缀阶段，不再把后续注册的 ranker 效果归因给它；完整 rerank 与实际 selected 分别报告。
+- 定向 Verification：`pytest ../tests/test_evaluation.py -q` 14 passed；C1 quality evaluator v5、dataset v2：13/13 PASS。指标：candidate pool / eligible / final 11/11、FTS 2/2、abstain 5/5；importance baseline@3 1/2、显式重要度阶段@3 2/2、完整业务与 selected@3 2/2，gain 0.5（仅 2 targets，非门禁）。报告：`core/dist/eval-report-stagewise-v5-20260923.json`。
+- 此处只验证定向 C1；完整 pytest、完整 eval、perf quick、工具可靠性和文档 claim 将在后续 adversarial prefetch 对照完成后统一复跑。11.4 仍未验收。
+- 下一步：使用每路超过 64 候选的竞争性 fixture，比较 no-signal 与 salience-aware SQL prefetch 的 candidate pool 差异，并在进入同一候选池后单独比较排序增益；不得把入池收益混报为 rerank gain。
+
+## 6.7 候选溢出 prefetch 对照与历史 tombstone 修复（2026-09-23）
+
+- 新增 `core/src/sora/cognition/prefetch.py` 的静态 allow-listed `CandidatePrefetchPolicy` seam。生产仍通过无新公共参数的 `retrieve_assertions()` 固定使用 salience-aware 策略；offline evaluator 用同一路由、同 hard filters、同 importance 投影、同下游 RankingSignal 执行 neutral/no-salience 反事实。policy 只返回 typed tie-break spec，固定 SQL route prefix 由 renderer 生成，不接受用户 SQL 或动态插件。
+- `eval_memory_quality.py` 生成 70 个 user:likes 候选及一个高 importance tombstoned decoy，以 trace ID 读取 neutral 与 production 两份记录。route 上限都为 64；neutral target pool/selected recall 为 0/1，salience-aware target rank 1、pool/selected recall 为 1/1；decoy 两侧均被 hard filter 排除。该结构回归纳入 evaluator v6，主质量集仍是 13 case、importance probe 仍是 2 条诊断。
+- 修复历史 predicate 时间查询只查状态、可能复活 tombstoned 内容的问题：active 与 historical route 现在共享 tombstone/evidence 资格过滤，后者仅放宽 Assertion 状态到 active/superseded。4 种 assertion/key/evidence/evidence_event tombstone 都有“最早怎么称呼”回归测试。
+- `explain_hotpaths.py` 的检索检查复用 runtime hard-filter 常量与两种 static ordering policy。活动/历史路线均选择 `idx_assertions_active`、`idx_assertion_salience_active` 以及 tombstone/evidence 主键查找，没有表扫描；计划使用临时 B-tree 排序，未因此增加索引。检索查询语句数未增加；neutral 仅用于离线对照。
+- Verification：定向 `test_memory_retrieval.py` 溢出/历史 tombstone 用例 5 passed；`test_evaluation.py` 14 passed；两文件合跑 96 passed。全量 pytest **632 passed**（2 个上游弃用警告）；完整 eval 7 项 offline PASS、2 项 Provider SKIP，共 **167 passed / 0 failed**；C1 v6 / dataset v2 13/13。`ruff check`、`perf_all.py --quick`（8 步通过、10 项跳过）、`tool_reliability.py --runs 2`、`doc_claims.py` 均通过。50-turn DB growth 为 3 retrieval traces/turn、1662 bytes/turn；SQL attribution 98.3/turn，matched ordinary/importance 81/83。报告：`core/dist/eval-report-stagewise-v6-20260923.json`。路线图 11.4 仍开放。
+- 下一步覆盖 entity_exact 与 FTS 的候选溢出，以及显式低重要度、降级、无 cue、矛盾/遗忘 probe；真实 embedding 仍单列 Provider evaluation。
+
+## 6.8 entity_exact / FTS overflow 与查询计划分类（evaluator v7，2026-09-23）
+
+- C1 catalog 升至 evaluator v7（dataset v2）。新增 `entity_exact` 与 `fts_literal` 超限 fixture，连同既有 `user_predicate` 共覆盖三路；user-predicate fixture 有 69 个 neutral 候选、一个高重要度 target、一个 tombstone decoy；entity/FTS 各有 68 个 neutral、一个 target、一个 decoy，route limit 均为 64。neutral target route recall 0/3，salience-aware 3/3、route rank=1；三条 full-query selected recall 为 0/3 → 3/3。
+- entity/FTS trace 的 route-level candidate/rank 分开读 `stage_ranks.routes`；最终 selected 明确是 full-query scope，因为两个 SQL route 在 exact-object query 中重叠，不把整体答案归因为任一单 route。FTS 用相同长度字段和末位 target，并用同词项无 limit probe 验证 70 个 BM25 分数完全一致；tombstoned decoy 仍在 FTS projection、但不进入两侧 route pools。
+- `explain_hotpaths.py` 扩为实际 hard-filter + policy ORDER BY 的三个 active route 和 historical predicate。entity 使用 lower object/subject 表达式索引；FTS `SCAN s VIRTUAL TABLE INDEX` 被识别为 FTS 虚表索引而非关系表扫描，其它关系扫描仍失败；salience 和 tombstone/evidence lookup indexes 均命中。排序使用临时 B-tree，未新增索引。
+- Verification：全量 pytest **632 passed**（2 个上游弃用警告）；完整 eval **7 offline PASS / 2 Provider SKIP / 167 passed / 0 failed**；C1 v7 13/13；Ruff PASS。`perf_all.py --quick` 8 步通过/10 跳过，`tool_reliability.py --runs 2` 10 个快速脚本 2/2，`doc_claims.py` PASS。Query plans 全路线无 relational scans。报告：`core/dist/eval-report-stagewise-v7-20260923.json`。
+- 下一步拓展显式低重要度、level-0 降级、重复 cue、无 cue、矛盾/遗忘 probe；真实语义与 Provider 评测仍单列。
+
+## 6.9 explicit salience contract gate（evaluator v9，2026-09-23）
+
+- 新增 `core/src/sora/cognition/salience_eval.py` 纯函数汇总层；C1 quality evaluator catalog 升至 v8。它不把数据集标签直接写入产品状态，而是对 evidence cue 解析、SQLite 修订和 forgetting invalidation 的实际结果做紧凑标签比较。
+- 11 个 contract cases 按 extraction/revision/conflict/lifecycle 覆盖显式重要/critical boundary、无 cue、deemphasis、double-negation、重复 cue 幂等、deemphasis revision、contradiction isolation、无标注更新保持 salience、跨时序冲突隔离、forget invalidation；脚本输出 `SALIENCE_CONTRACT_OK 11/11`，contract failure 返回非零。importance Recall@3 与 route/ranker stage 仍为 diagnostic。
+- Verification：`test_evaluation.py` 15 passed；全量 pytest **634 passed**；完整 eval 7 offline PASS、2 Provider SKIP，共 168 passed / 0 failed；C1 v9/dataset v2 13/13，salience contract 11/11；Ruff、perf quick、tool reliability、doc claims 均通过。报告：`core/dist/eval-report-stagewise-v9-20260923.json`。
+- 下一步拓展跨来源/跨时序冲突与修订 probe，继续保持 salience、confidence、appraisal 三者分离。
+
+## 6.10 temporal chronology determinism（2026-09-23）
+
+- 修复 Windows wall-clock 精度重复导致的最早/最新查询偶发错序：`core/src/sora/cognition/store.py` 的 `_utc_now()` 对同进程内重复或倒退的时间应用 1 微秒逻辑步进。它只影响 memory write chronology，不新增 SQL 或索引。
+- `tests/test_prospective_intent.py` 增加连续写入后“最早称呼”仍命中第一条的回归；原多日改写/指代/时序/矛盾 fixture 一并复验。
+- 下一步继续扩展跨来源、跨时序的 conflict/revision evaluation；真实 embedding 仍单列 Provider evaluation。
+
+## 6.11 versioned salience dataset（evaluator v10，2026-09-23）
+
+- `evals/memory_retrieval_cn_v1.json` 升至 dataset v3，新增 `salience_contract.version=1`。抽取 case、证据/断言操作和 compact check 由数据集托管，脚本只执行固定 allow-listed evaluator operations/check types。
+- salience contract 从 11 个内置 checks 扩展为 16 个数据集 checks：extraction 5、revision 5、conflict 4、lifecycle 2；新增跨来源证据保留、多次修订、旧 evidence 重放和 forget 后迟到 evidence 拒绝。
+- `core/src/sora/cognition/salience_eval.py` 增加 versioned contract parser；质量 JSON 写入 `salience_contract_version=1`，catalog evaluator version 升至 10。定向 `test_evaluation.py` 17 passed，C1 quality 13/13，`SALIENCE_CONTRACT_OK 16/16`。
+- 完整 `perf_all.py` 18/18 PASS：shell build、真实 Core + 浏览器 e2e、frozen smoke 和全部性能测量均通过；Provider 未连接。
+
+## 6.12 Provider telemetry（2026-09-24）
+
+- `core/scripts/eval_embedding_chinese.py` 新增独立 `ProviderEvalStats`，输出
+  `EMBED_METRICS`：profile、模型、请求数、批量输入/文档数、维度和 endpoint 延迟摘要；
+  不输出 key、URL 或原文。质量 gates 与性能遥测分离，遥测不设绝对耗时门槛。
+- `core/src/sora/evaluation.py` 新增 `embedding-metrics-json` parser，并为
+  `embedding-chinese-provider` 登记 dataset `sora-embedding-retrieval-cn-v1` v1；
+  缺少遥测字段的显式 Provider 评测不会通过，默认离线仍不触网。
+- 两次已配置本机 smoke：每次 1 次 embedding 请求/67 个输入、4 次 rerank 请求/4 个文档，
+  1024 维；两次 `VECTOR_OPEN_REWRITE_GATE` 都保留 7 条中 1 条失败，保持开放域边界诚实。
+
+## 6.13 dataset-driven Provider evaluation（2026-09-24）
+
+- Provider fixture 迁到 `evals/embedding_retrieval_cn_v1.json`，登记
+  `sora-embedding-retrieval-cn-v1` v1；catalog evaluator 升至 v2；32 条稳定 case ID 分为
+  FTS/vector/rewrite/open rewrite/library abstention cohorts。`sora.evaluation_data` 校验事实
+  引用、query coverage、跨组 ID 唯一性和版本，不在向量请求后才发现标签错误。
+- `EMBED_METRICS` 增加 dataset ID/version/case_count 和按 cohort 的 case accuracy/failed IDs；评测报告
+  区分 32 个 dataset cases 与 7 个 aggregate gate outcomes (`dataset_case_count` vs
+  `expected_cases`)。真实 embedding/rerank 请求数、样本数、维数和 p50/p95/max 仍是独立诊断。
+- Embedding response 按 API `index` 回填并检查缺失/重复/越界、维度不一致和非有限值。
+  Provider exceptions 只报 operation 与异常类型，不回显 URL/credentials；profile 使用显式
+  label 或 hostname，不保存完整 endpoint。
+- 定向 `test_evaluation.py` 覆盖 versioned dataset、mock-provider 全流程（无外部网络）、
+  case 汇总、乱序 index 回填和异常脱敏；OPEN-02 作为预期开放改写失败保留。真实 Provider
+  未因 schema 改造重复调用。
+
+## 6.14 最终离线验证与文档校准（2026-09-24）
+
+- 全量 pytest：**643 passed**，2 个上游 Starlette/httpx 弃用警告；定向
+  `test_evaluation.py`：24 passed；Ruff 全范围通过。
+- 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
+  报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
+- `perf_all.py --quick`：8 步通过、10 步按 quick 约定跳过；query-plan 检查通过。
+  `tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；`doc_claims.py` 与
+  `git diff --check` 通过。
+- 2026-09-24 的两次真实 Provider smoke 只保留为历史网络样本；schema、parser 与 evaluator
+  集成使用 mock Provider 验证，没有为重构再次触网。开放域 `OPEN-02` 失败保持显式，
+  路线图 11.4 仍未验收。
+
+## 6.15 C1 versioned dataset preflight（2026-09-24）
+
+- 将记忆质量数据集由 `eval_memory_quality.py` 内部直接索引 JSON，改为
+  `sora.evaluation_data.load_memory_retrieval_dataset()` 提供的 typed
+  `MemoryRetrievalDataset`；Provider 数据集 loader 与 C1 loader 共用 evaluation data 模块。
+- DB 创建前一次性验证 dataset/version、事实字段与有限置信度、fact key 唯一、case/probe
+  ID 和目标引用、静态 evaluation-layer allow-list、正整数限制，以及 salience contract
+  的非空 sections、步骤/check allow-list、顺序引用图与引用 ID 唯一。无效 JSON 不会先写
+  evidence/assertion 再失败；未知字段不执行、不会自动进入 evaluator 对象，只有 salience
+  scenario 的数据字典保留扩展字段供已注册处理器使用。
+- salience parser 现在严格要求整数 version；拒绝未知 op/check、断开的 evidence/assertion/
+  result 引用、重复 alias、空 scenario、非有限/越界 confidence。新增操作仍需同时扩展静态
+  allow-list 与本地 evaluator handler，不执行数据集中的任意代码。
+- 定向 `test_evaluation.py`：32 passed；C1 `MEMORY_QUALITY_OK 13/13`、
+  `SALIENCE_CONTRACT_OK 16/16`，所有三路 overflow 和 BM25 控制通过。
+- 全量 pytest **651 passed**（2 个上游弃用警告）；完整 `eval_all` 7 项离线 PASS、2 项
+  Provider SKIP，共 168 passed / 0 failed，报告
+  `core/dist/eval-report-data-contract-20260924.json`。Ruff PASS；`perf_all.py --quick`
+  8 步通过、10 项跳过；`tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2。
+- 11.4 仍开放：这些是本地评测数据契约/fixture 结果，不代表真实开放域语义或重要度泛化。
+
+## 6.16 Pairwise importance evaluation（evaluator v11 / dataset v4，2026-09-24）
+
+- 扩展 `MemoryImportanceProbe` / `ImportanceProbeTrace` 的比较契约，支持 `comparison_keys`
+  与必填理由 `comparison_basis`。IMP-01 将咖啡显式重要偏好与茶、书、徒步三个同一宽泛
+  likes-query、无 salience cue 的 controls 配对；明确它们不是负面事实或不相关标签。
+- `retrieval_eval` 分别报告 requested/candidate/eligible/signal-ranked pairs 以及 baseline、
+  signal、business precedence。pairwise rank accuracy 只对 target 和 comparator 都进入
+  同一 eligible pool 的 pairs 计算；candidate/policy 漏失单列 coverage，不伪装成 reranker 错误。
+- 汇总按 signal 名分组；多 signal 的总览标为 `mixed`，不借第一条 probe 冒充总信号。一个
+  eligible trace 缺 rank 时，该 probe 的 signal top-k/accuracy 不计算，并将缺 rank 的
+  candidate ID 写入紧凑错误摘要；pairwise signal coverage 单列。
+- 3 个 pairs：baseline 0/3，`explicit_importance` 前缀 signal 3/3，完整业务 3/3。
+  当前只有一个 broad-likes probe，指标为 diagnostic/non-gating，不能宣称开放域 precision。
+- 数据集升至 v4，catalog evaluator 升至 v11；importance Recall 改为跟随数据集 K 的
+  `importance_k` + `importance_recall_at_k`。loader 校验 probe K 和全局 K 一致；
+  JSON runner 校验 recall/pairwise counts、覆盖关系及 rate 算式。
+- 定向 `test_evaluation.py`：40 passed；C1 quality 13/13，salience contract 16/16。
+- `eval_all` runner 用 `EvaluationSpec` 对 evaluator JSON 的 dataset_id/version/case_count
+  作一致性检查；缺失或与 catalog 不符时返回 FAIL。Provider version/identity 也共用该检查，
+  dataset count field 显式配置，Provider `dataset_case_count=32` 对应标注 ID 总数，避免误把
+  Provider cohort/gate 数当成数据集样本数。
+- 全量 pytest：**659 passed**，2 个上游 Starlette/httpx 弃用警告；完整 `eval_all` 为
+  7 项离线 PASS、2 项 Provider SKIP，共 168 passed / 0 failed，报告
+  `core/dist/eval-report-final-importance-20260924.json`。
+- Ruff 全范围 PASS；`perf_all.py --quick` 8 步通过、10 步按 quick 约定跳过；
+  `tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；`doc_claims.py`、
+  `git diff --check` PASS。真实 Provider 未触发，路线图 11.4 仍开放。
+
+## 6.17 Provider telemetry contract hardening（2026-09-24）
+
+- Provider metrics parser 改为结构校验与 catalog expectation 分离：dataset id/version/count
+  由 `EvaluationSpec` 注入，不再在 parser 内硬编码某个 Provider 版本。
+- 每个 quality cohort 输出稳定 `case_ids`；parser 校验 case count、passed/failed、失败 ID
+  的唯一性与集合关系，并拒绝 failed requests > total requests、批量输入少于请求数等不可能
+  遥测。Provider 数据集当前 `dataset_case_count=32`，仍与 7 个 gate outcomes 分开。
+- 定向/全量验证沿用本节结果：`test_evaluation.py` 40 passed、全量 pytest 659 passed；
+  offline eval 7 PASS/2 SKIP/168 cases，Ruff、doc claims、diff check、perf quick、
+  tool reliability 均通过。真实 Provider 未重新触发。
+
+## 6.18 Multi-valued sensitive boundary retrieval（evaluator v12 / dataset v5，2026-09-24）
+
+- 发现 `sensitive_to` 与 `likes` / `dislikes` 语义上同样是多值事实，但编码器和
+  `CognitionStore.upsert_assertion()` 仍按单值 key 处理；后写的“强光”会错误替代先写的
+  “噪音”边界。
+- 修复编码与存储的 multi-valued predicate allow-list，并增加 `sensitive_to` 查询属性解析、
+  embedding predicate prototype `sensitive-to`，让“我对什么敏感”能检索同类边界集合。
+- 新增高置信普通边界 vs 显式 critical boundary 的竞争 fixture：baseline 0/1，
+  salience/business 1/1；与 IMP-01 合计 pairwise baseline 0/4、signal/business 4/4。
+- 定向多值 boundary 检索/编码回归通过；dataset v5 / evaluator v12；真实 Provider 未触发，
+  路线图 11.4 仍开放。
+
+## 6.19 Temporal salience and scale corpus（evaluator v14 / dataset v6 / salience contract v2，2026-09-24）
+
+- `evals/memory_retrieval_cn_v1.json` 的 salience contract 升 v2，新增 explicit low、无 cue、
+  三步 temporal repair、late commit 的 `occurred_at` 保留、no-cue vs level-0、以及旧时间低
+  importance 不覆盖较新修订的场景；C1 salience contract 从 16 扩展为 25 个 checks。
+  Assertion 冲突按支持 Evidence 的领域
+  `occurred_at` 决定当前/历史，`recorded_at` 与本机 sequence 保留系统获知和提交顺序；
+  late old fact 进入 superseded history，不覆盖新的 current。最早/以前查询同样按领域时间
+  排序，未提供有效 event time 时回退 recorded time。
+- `retrieval.py` 的 candidate trace 新增 `salience.present/level/basis/status` 只读投影，
+  使未声明 salience 与显式 level=0 可以在审计、评测和后续 ranker 中区分；业务排序仍只
+  使用已注册 `RankingSignal`，没有把 basis 或 confidence 混成同一分数。
+- `salience_contract.scale_cases` 提供可扩展的 bounded corpus schema。当前 5,000 个 controls
+  （2,500 no-cue、2,500 explicit-deemphasis）与 1 个 critical target 在 64 条 route cap 下
+  通过 neutral/salience-aware 对照；fixture 使用共享 SQLite transaction 批量写入，
+  结果按 profile 校验 active salience rows。全量 synthetic DB 为 5,001 assertions，但每次
+  检索仍遵守 64 候选 route 上限。
+- 每个版本化 scenario 使用隔离的临时 SQLite 数据库，防止一个场景中相同 subject/predicate
+  的状态泄漏到下一个时间线 fixture；执行器只接受静态 allow-listed operation/check type。
+- Verification：Ruff 全范围通过；全量 pytest **665 passed**；offline eval 7 PASS / 2 Provider
+  SKIP、171 cases，C1 dataset v6 / evaluator v14、salience v2 25/25、5,001-row scale 1/1；
+  报告 `core/dist/eval-report-temporal-salience-20260924.json`。
+- 完整 `perf_all.py` **18/18 PASS**（含 shell build、真实 Core + 浏览器 e2e、frozen smoke）；
+  `tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2。`EXPLAIN QUERY PLAN` 验证 active、
+  salience、evidence PK 与 answerability 索引，未见关系表全扫；event-time 排序使用 temp
+  B-tree，未新增索引。SQL attribution 98.3 SQL/turn、retrieval 11 SQL/turn；真实 Provider
+  未触发，11.4 仍开放。
+- `salience_contract` / `salience_scale` 输出稳定 `case_ids` 与 `failed_case_ids`；
+  `evaluation.py` parser 校验计数、准确率和集合关系，避免只看 `QUALITY_METRICS` 存在就
+  误判通过。真实 Provider、开放域语义与 11.4 发布验收仍未完成。
+
+## 6.20 Provider label evidence audit（dataset v2，2026-09-24）
+
+- 审查 `OPEN-02`（“她户口本上写啥”）发现 v1 把 `new-name` 当期望答案，但唯一姓名证据
+  只是“用户叫小策”；日常称呼不能推出户口本登记名。v2 将此样本期望改为 `abstain`，
+  标注总数仍为 32。没有为该句加产品正则、prototype exemplar，也没有运行真实 Provider。
+- `sora.evaluation_data` 与 `EvaluationSpec` 同步固定 dataset v2；旧 v1 标签集在发请求前
+  被拒绝，catalog 仍核验 dataset id/version/count。mock-provider 测试用 abstain 响应验证
+  新标签契约；它不代表真实模型质量提升。此前 v1 下 OPEN-02 的失败记录保留为历史结果。
+- Verification：`uv run pytest ../tests/test_evaluation.py -q` **42 passed**；
+  全范围 Ruff、`doc_claims.py`、`git diff --check` PASS；offline `eval_all` 7 项 PASS、
+  2 项 Provider SKIP、171 passed / 0 failed，Provider 未连接。报告：
+  `core/dist/eval-report-open02-label-v2-20260924.json`。本次仅修正评测标注与版本契约，
+  未改热路径，因此未重跑性能套件；路线图 11.4 仍开放。
+
+## 6.21 Predicate-aware rewrite and embedding warm-up batching（dataset v3，2026-09-24）
+
+- 第二轮 evidence audit 修正了 rewrite label：`likes=coffee` 不足以回答“爱吃什么”，
+  `dislikes=tea` 不足以回答“不要吃什么”；正向饮品 query 改为明确询问喜欢喝什么，
+  dislike query 改为不限定食用方式。v3 的 REWRITE-02 期望 abstain。
+- 同一数据集的 `job` / `pet` / `season` facts 曾被 prototypes 当成 unrecorded，导致已知事实
+  被强制拒答。静态 `PredicatePrototype` registry 现映射到 `works_as` / `has_pet` /
+  `likes_season`，经现有精确 `user_predicate` route 返回；未记录事实自然为空。Canonical
+  query 用预建索引路由；未知 relation 无 embedding label、空谓词未显式标 unrecorded、
+  重复 ID/已登记谓词 canonical query 会 fail-fast。food/beverage focus 使用完整字符覆盖，不能靠一个
+  共同字误路由；无新正则表或动态数据集执行器。
+- 首次语义改写原需对 18 个 prototype 输入逐条 `embed()`，现在通过 `EMBED_BATCH_SIZE=32`
+  调用 `embed_many()`，当前批次数 1；query 本身的 embedding 不变。Batch 异常/形状错误回退
+  单项；响应缺 vector 时只重试该项。缓存填充和降级都有测试。
+- Provider dataset v3 / `EvaluationSpec.dataset_version=3` / 32 cases；旧 v1、v2 在请求前拒绝。
+  Mock-provider 测试验证所有 label，不触网；真实 Provider 未运行，不声称模型质量提升。
+- Verification：全量 pytest **667 passed**，2 个上游 Starlette/httpx 弃用警告；offline eval
+  7 PASS / 2 Provider SKIP、173 passed / 0 failed；全范围 Ruff PASS；完整
+  `perf_all.py` **18/18 PASS**。SQL attribution 98.3 SQL/turn、C1 26.0、retrieval caller
+  11.0、匹配单事实普通/importance 81/83；predicate query plan 用
+  `idx_assertions_active`，salience/tombstone/evidence 使用索引，排序 temp B-tree、无关系表
+  全扫、无新增索引。报告 `core/dist/eval-report-predicate-prototype-v3-20260924.json`；
+  路线图 11.4 仍开放。
+- 下一步继续增加更多独立领域/关系的 importance probe；当前三查询族仍是小样本，
+  Recall/precedence 不升为门禁。保持 Provider 默认跳过，先用离线/Mock 数据验证标签和阶段归因，
+  不调 ranker 阈值迎合固定样本。
+
+## 6.22 Explicit level-0 comparison and traceable salience diagnostics（evaluator v15 / dataset v7，2026-09-24）
+
+- C1 importance probes 从两个查询族扩展到 likes、sensitive_to、dislikes 三族；新增
+  `IMP-03` 比较低 confidence、显式重要的 `dislikes-spicy` 与高 confidence、显式 level-0
+  的 `dislikes-cilantro`。`RET-14` 验证多值 dislikes 查询仍返回两个有证据事实。
+- Candidate trace 以 typed projection 暴露 `salience.present/level/basis/status`；
+  evaluator 校验 trace 字段并显示每个 comparator 的实际投影，区分没有标注行与显式 level-0。
+- 全量 pytest **667 passed**（2 个上游 Starlette/httpx 弃用警告）；全范围 Ruff PASS。
+  离线 eval 为 **7 PASS / 2 Provider SKIP / 174 passed / 0 failed**，其中 C1 contract 86、
+  quality v15 14/14、salience contract v2 25/25、5,001-row scale fixture 1/1。
+  Importance Recall@3 为 3/3；pairwise baseline 0/5 → signal/business 5/5。结果保持诊断、
+  非门禁。报告：`core/dist/eval-report-salience-probes-v7-20260924.json`。
+- 统一 runner 的数据集身份测试曾因 mock 仍固定生成 13 行而提前在 case-count 检查失败；
+  现改为从 catalog 的 `expected_cases` 生成完整输出，使 identity/version/count 三个负例都
+  能覆盖各自校验分支。定向回归 3 passed。
+- Event-time retrieval regression 扩为三个乱序事件：Jan 3 当前项先提交，随后补入 Jan 1
+  最早项和 Jan 2 高 importance 中间项。Trace 证明 Jan 2 候选在 `explicit_importance`
+  阶段排在 Jan 1 前面，但最终“最早”查询仍选择 Jan 1；“现在”查询保持 Jan 3。该测试把
+  写入顺序、事件时间、importance stage rank 与用户可见选择分开断言。
+- `perf_all.py --quick` **8 步 PASS / 10 个长场景跳过**（含 query plans、A/B、SQL
+  attribution）；`doc_claims.py` 与 `git diff --check` PASS。
+- Provider 未连接；开放域重要度、真实语义质量和路线图 11.4 均未验收。
+
+## 6.23 Declarative event-time ranking constraints（evaluator v16 / dataset v8，2026-09-24）
+
+- `MemoryEvaluationFact.occurred_at` 增为可选 timezone-aware ISO 8601 字段，quality fixture
+  seed 时传入 `append_evidence`；fixture commit clock 起于 Jan 4，晚于 Jan 1–3 event times，
+  deterministic `recorded_at` 继续表示系统写入顺序，不被 event time 覆盖。Dataset 从 v7 升 v8，
+  C1 catalog evaluator 从 v15 升 v16，quality inventory 仍为 14 cases。
+- 新增 typed `StageOrderExpectation` 和 case 字段 `stage_order_expectations`。数据可声明同一 trace
+  内两个 fact 在 `route:*`、`baseline`、`signal:*`、`reranked` 或 `selected` 阶段的次序；dataset
+  parser 检查引用/形状，trace evaluator 对缺失候选、signal 或错误顺序失败关闭并输出错误详情。
+  JSON 只携带声明式标签，不承载任意执行代码。
+- RET-02 现在先提交 Jan 3 当前称呼，之后乱序写入 Jan 1 最早称呼、再写入 Jan 2 高 salience
+  中间称呼。`explicit_importance` stage 的 rank 是 Jan 2 在 Jan 1 前；用户可见的“最早”结果仍是
+  Jan 1，而“现在”仍是 Jan 3。Quality strict accuracy / final selection 均 14/14、1.0。
+- 这个有意的排序冲突将 `ranker.reranked_hit_at_1` / MRR 诊断从 1.0 调整到 0.8889 / 0.9444；
+  不调 threshold 消除此差异，因为最终时序策略正确选出最早事实。Importance Recall、pairwise 仍是
+  小样本诊断，且不被这项 temporal case 混入其 denominator。Case PASS/FAIL 另外检查 stage-order
+  assertions；`strict_accuracy` 仍只统计答案标签匹配。
+- Verification：全量 pytest **669 passed**（2 个上游弃用警告），全范围 Ruff PASS；统一离线
+  `eval_all.py` **7 PASS / 2 Provider SKIP / 174 passed / 0 failed**，C1 contract 86、
+  quality v16 14/14、salience contract 25/25、scale fixture 1/1。`perf_all.py --quick`
+  8 步 PASS / 10 个长场景跳过；`doc_claims.py` / `git diff --check` PASS。报告：
+  `core/dist/eval-report-event-time-stage-v8-20260924.json`。Provider 未连接；11.4 仍开放。
+
+## 6.24 Multi-valued pet memory and salience probe（evaluator v17 / dataset v9，2026-09-24）
+
+- 新增 `core/src/sora/cognition/predicates.py` 的静态 `MULTI_VALUED_PREDICATES` 集合，
+  extraction 与 storage 共用；将 `has_pet` 注册为多值谓词并加入 bounded extractor。不同宠物
+  保持独立 Assertion；重要度只从该条 evidence 上的显式 cue 产生，没有对宠物类别做隐式加权。
+- Dataset v9 新增 `has_pet-goldfish`（低 confidence、明确重要）与 `has_pet-cat`（高 confidence、
+  无 cue），RET-15 验证两只宠物都能被召回，IMP-04 检查同谓词候选优先级。C1 当前 15 facts /
+  15 retrieval cases / 4 probes，覆盖 likes、sensitive_to、dislikes、has_pet 四个 query families。
+- Probe 汇总：importance Recall@3 4/4，baseline 3/4 → signal/business 4/4；
+  6 个 same-pool pairwise pairs 从 baseline 0/6 → signal/business 6/6。指标仍是小样本诊断，
+  非门禁。Ranker MRR 0.95 与 Hit@1 0.9 包含上一切片的 temporal-vs-salience 边界。
+- Verification：全量 pytest **674 passed**（2 个上游弃用警告）；全范围 Ruff PASS；统一离线 eval
+  **7 PASS / 2 Provider SKIP / 176 passed / 0 failed**，C1 contract 87、quality v17 15/15、
+  salience contract 25/25、scale fixture 1/1。`perf_all.py --quick` **8 步 PASS / 10 个长场景
+  跳过**；`doc_claims.py` / `git diff --check` PASS。报告：
+  `core/dist/eval-report-pet-salience-v9-20260924.json`。真实 Provider 未连接，路线图 11.4 仍未验收。
+
 ## 7. 本片改动的文件
+
+### Temporal salience / event-time evaluator v14
+
+- `core/src/sora/cognition/store.py`：按证据事件时间维护当前/历史冲突，保留提交序列用于来源重放与 tombstone 边界；迟到旧值记为 superseded。
+- `core/src/sora/cognition/retrieval.py`、`prefetch.py`：时间查询按 event-time 投影预取与最终选择；trace 分别暴露 event time 与 salience state。
+- `core/src/sora/cognition/salience_eval.py`、`core/src/sora/evaluation_data.py`、`core/src/sora/evaluation.py`：salience contract v2、allow-listed scale schema 与稳定 case inventory 校验。
+- `scripts/eval_memory_quality.py`、`evals/memory_retrieval_cn_v1.json`：scenario 隔离执行；5,000 controls + 1 critical target 的批量 scale fixture；late salience 不覆盖新修订。
+- `tests/test_memory_retrieval.py`、`tests/test_evaluation.py`：事件时间冲突、最早/当前检索、显式 level-0 与无 cue 区分、scale data contract 和 catalog 验证。
+- `docs/spec/cognitive-runtime-v1.md`、`docs/spec/memory-architecture-v1.md`、`docs/spec/sora-overall-plan.md` 与本 handoff：同步事件时间/知识提交顺序规则、路线状态和验证记录。
+
+### Multi-valued pet salience evaluation v17 / dataset v9
+
+- `core/src/sora/cognition/predicates.py`、`encoding.py`、`store.py`：集中共享谓词 cardinality、
+  提取明确的 pet assertion，并在 SQLite upsert 中保留多只宠物。
+- `core/src/sora/evaluation_data.py`、`evaluation.py`、`retrieval_eval.py`、
+  `scripts/eval_memory_quality.py`：版本化 dataset/catalog、候选顺序 probe、阶段指标及完整质量 case gate。
+- `evals/memory_retrieval_cn_v1.json`、`tests/test_memory_encoding.py`、
+  `tests/test_memory_retrieval.py`、`tests/test_evaluation.py`：编码、存储/排序、multi-value query、
+  新 probe 和 C1 report regression。
+- `docs/compose/spec/evaluation-runner-20260923.md`、
+  `docs/compose/spec/memory-salience-ranking-20260923.md`、
+  `docs/spec/cognitive-evaluation-v1.md`、`docs/spec/memory-architecture-v1.md`、
+  `docs/spec/sora-overall-plan.md`。
+
+### 显式 salience 实现增量（2026-09-23）
+
+- `core/src/sora/cognition/salience.py`、`ranking.py`：显式 importance 类型、evidence field 解析与静态排名信号 Protocol / RRF。
+- `core/src/sora/store/db.py`、`core/src/sora/cognition/store.py`、`lifecycle.py`：0025 修订表、evidence 绑定、forget invalidation 与 salience 读取。
+- `core/src/sora/cognition/encoding.py`、`retrieval.py`、`core/src/sora/runtime/runs.py`：保守抽取、confidence 分离的排序以及 RRF 后 tie-break。
+- `core/scripts/explain_hotpaths.py`、`stmt_attribution.py`、`doc_claims.py`：活动 salience join 计划与写入条数验证、索引/迁移 claim 检查。
+- `tests/test_memory_encoding.py`、`test_memory_retrieval.py`、`test_cognition.py`、`test_episode_shared_history.py`：抽取、修订/遗忘、70 条候选上限、injectable scorer 与 vector/lexical rank fusion 回归。
+- `docs/spec/memory-architecture-v1.md`、`companion-architecture-v2.md`、`sora-overall-plan.md`、`cognitive-evaluation-v1.md`、`docs/compose/spec/memory-salience-ranking-20260923.md`。
+
+### 记忆质量评测接入增量（2026-09-23）
+
+- `core/src/sora/evaluation.py`、`core/scripts/eval_all.py`：静态 catalog 扩展到 repo-relative 固定脚本，并将可门禁指标与诊断指标分开登记、写入 JSON。
+- `core/scripts/lint_scripts.py`、`core/scripts/perf_all.py`：Ruff quick gate 覆盖 Core 与仓库根 Python 脚本目录。
+- `scripts/eval_memory_quality.py`、`evals/memory_retrieval_cn_v1.json`：13 个离线中文检索/拒答标注用例、2 个非门禁重要度探针；fixture 用确定性时钟固定事实时序。
+- `tests/test_evaluation.py`：catalog、质量指标解析、低重要度不挡门禁、路径越界保护与真实 eval_all 报告回归。
+- `core/scripts/doc_claims.py`：文档静态引用同时检查 `core/scripts/` 和仓库根 `scripts/`。
+- `docs/compose/spec/evaluation-runner-20260923.md`、`AGENTS.md`：记录范围、结果与后续验收边界，并更新 lint 命令。
 
 产品代码：
 
@@ -2323,7 +2741,7 @@ lint 命令一直只是 `ruff check src ../tests`**，25 个测量脚本从来�
 - `core/scripts/watchdog_check.py`（修 Windows 清理缺陷：残留探针进程占着 dump 文件时 `unlink` 会假失败）
 - `core/scripts/tool_reliability.py`（把 `watchdog_check.py`、`protocol_drift.py` 收进可靠性名单）
 - `core/scripts/perf_all.py`（加入 `e2e_memory.py` 与 `lint_scripts.py`，现为 17 个步骤）
-- `core/scripts/lint_scripts.py`（新增，把 ruff 范围补到 `scripts/`，堵住「检查范围本身没被检查」）
+- `core/scripts/lint_scripts.py`（把 Ruff 门禁覆盖到 Core 与仓库根两个 Python scripts 目录）
 - `core/scripts/loop_lag.py`（修 4 处 ruff B023 循环闭包：默认参数绑定 `paths` / `lineage`）
 - `shell/index.html`、`shell/float.html`（补上从未被加载的 `live2dcubismcore.min.js`；缺它时整个应用崩溃）
 - `shell/src/components/ChatPane.vue`（给输入框加稳定的 `composer-input` 类，供 e2e 选中）
@@ -2331,3 +2749,1642 @@ lint 命令一直只是 `ruff check src ../tests`**，25 个测量脚本从来�
 - `shell/src/avatar/cubismRenderer.ts`、`shell/src/components/AvatarStage.vue`、`shell/src/composables/useCompanion.ts`（修 4 个 TypeScript 错误，壳恢复可构建；`useCompanion.ts` 另修 activeRunId 状态机，见 1.44）
 - `AGENTS.md`（新增「性能与规模约定」章节，把本片结论放进会被自动加载的地方）
 - `core/scripts/eval_embedding_chinese.py`（只改一处返回签名适配）
+
+## 6.25 Salience evidence-binding evaluation v18 / dataset v10（2026-09-25）
+
+- `core/src/sora/cognition/salience.py`、`encoding.py`：重要度 cue 不再默认沿用上一条
+  Assertion；只有明确短回指或无对象的显式降级表达才会绑定到上一事实。
+- `core/src/sora/cognition/salience_eval.py`、`evaluation_data.py`、`evaluation.py`、
+  `scripts/eval_memory_quality.py`：salience contract v3 支持 `expected_assertions`，
+  从实际 extractor 输出校验事实身份与 importance label；catalog evaluator v18、dataset v10。
+- `evals/memory_retrieval_cn_v1.json`：新增 4 个 binding cases，主检索仍 15 cases；
+  既有 7 个抽取 cases 和 22 个 scenario/scale checks 保留。
+- Verification：直接质量评测 15/15、salience contract 29/29、scale 1/1；memory encoding
+  167 passed；全量 pytest 690 passed；统一离线 eval 7 PASS / 2 Provider SKIP /
+  180 passed / 0 failed；`perf_all.py --quick` 8 步 PASS / 10 个长场景跳过；完整
+  `perf_all.py` 18/18 PASS（含 shell build、真实 Core + 浏览器 e2e、frozen smoke 和长场景）。
+  真实 Provider 未连接，开放域 salience / 语义检索仍未验收。
+
+## 6.26 Provider/runtime vector contract alignment（2026-09-25）
+
+- `core/scripts/eval_embedding_chinese.py` 复用 `core/src/sora/ports/embedding.py` 的
+  `parse_embedding_response` 以及 `core/src/sora/vector_math.py` 的 finite float32 校验与
+  cosine，Provider 评测与 runtime cache/prototype rewrite 对坏向量采用同一 fail-closed 边界。
+- 新增 Provider mock 回归，验证乱序/重复 index 与超出 float32 存储范围的响应被拒绝；
+  质量标签、请求策略、Provider 默认跳过和真实网络边界不变。
+- Verification：Provider mock cohort 通过；全量 pytest 690 passed；真实 Provider 未连接。
+
+## 6.27 Assertion indexing batch enqueue（2026-09-25）
+
+- 一轮用户消息可能抽取多个 Assertion。`EmbeddingIndexStore.enqueue_from_assertions()` 将
+  revision bump、generation 读取、Assertion 状态查询、tombstone 查询和 outbox
+  executemany 写入放进一个事务；`RunController._index_assertions()` 优先使用批量入口，
+  旧版 indexer 或批量异常仍逐条回退。`enqueue_from_assertion()` 保留兼容语义。
+- 隔离 SQLite 对同一 3 个有效 Assertion 的 SQL 计数：逐条兼容入口 **15 条**，批量入口
+  **5 条**。missing 返回 `None`，有效返回 id 与 outbox 行一致；非 active、tombstone、
+  重复输入路径没有被静默改成新的业务语义。没有新增 migration、索引或 Provider 请求。
+- `core/scripts/explain_hotpaths.py` 增加 batch status/tombstone 计划检查，分别命中
+  `sqlite_autoindex_assertions_1` 与 `sqlite_autoindex_memory_tombstones_1`；没有关系表
+  全扫。回归测试为 `tests/test_embedding_outbox.py`。
+- Verification：定向 `test_embedding_outbox.py` + `test_episode_shared_history.py`
+  **27 passed**；全范围 Ruff PASS；`perf_all.py --quick` **8 步 PASS / 10 个长场景跳过**；
+  `stmt_attribution.py` **98.3 SQL/turn**；`explain_hotpaths.py` `HOTPATH_PLAN_OK`。
+- 最终复核：全量 pytest **691 passed**（2 个上游弃用警告）；统一离线 eval **7 PASS /
+  2 Provider SKIP / 180 passed / 0 failed**；完整 `perf_all.py` **18/18 PASS**；
+  `tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；`doc_claims.py` 与
+  `git diff --check` PASS。Provider 默认未连接，11.4 仍未验收。
+
+## 6.28 Vector rerank lexical window contract（2026-09-25）
+
+- 新增 `core/src/sora/cognition/candidate_scope.py`：`VectorCandidateScope` 以
+  `lexical_top_k` 命名 primary 来源，并将当前 vector rerank 窗口固定为 5；它是
+  reranker 的显式输入，而不是隐含的 `list[str]` 约定。
+- `core/src/sora/cognition/indexing.py` 的 `vector_candidates()` 将旧
+  `allowed_ids` 兼容转换为 scope，增大 `limit` 也不能扩大窗口。`RunController` 把
+  scope、`lexical_ids`、带 rank/score 的 `vector_hits` 与 `vector_ids` 写入 retrieval
+  trace context，方便区分“未进入 primary 候选”与“进入后被向量重排”。
+- 六事实回归将 scope 外事实设置为最高向量相似度，确认它不进入 vector ids、最终 facts
+  或上下文；没有新增 SQL route、索引或 Provider 请求。
+- `explain_hotpaths.py` 增加 scoped vector query 计划检查，命中 `idx_emb_cache_target`
+  和 Assertion 主键，无关系表全扫。
+- 当前定向回归 **8 passed**；最终全量 pytest **697 passed**（2 个上游弃用警告）；
+  统一离线 eval **7 PASS / 2 Provider SKIP / 185 passed / 0 failed**（C1 contract 95、
+  quality 15）；完整 `perf_all.py` **18/18 PASS**；`tool_reliability.py --runs 2` 的
+  10 个快速脚本均 2/2；Ruff 全范围 PASS。11.4 仍未验收。
+
+## 6.29 Offline vector rerank diagnostic evaluator（2026-09-25）
+
+- 新增 `evals/vector_rerank_scope_v1.json` 与 `core/scripts/eval_vector_rerank.py`，注册为
+  `c1-vector-rerank-contract`。
+- 5 个 case 使用真实 SQLite index adapter：likes、has_pet 的 64 候选 scope 外高分事实
+  排除与 top-5 内目标 vector rerank@1、sensitive_to 的 top-5 内目标 rerank@1，以及
+  explicit importance 的 fused relevance tie-break。没有 Provider 请求，不修改 C1 主质量标签。
+- `scripts/eval_memory_quality.py` 复用同一 runner，把结果写进
+  `QUALITY_METRICS.retrieval_stages.vector_rerank`，主质量报告与独立 gate 使用同一批
+  case/metrics。
+- Verification：**5/5 PASS**（candidate scope **4/4**、vector rerank **2/2**、
+  salience precedence **1/1**）；统一离线 eval **8 PASS / 2 Provider SKIP /
+  190 passed / 0 failed**；C1 quality 的 `retrieval_stages.vector_rerank` 同步为 5/5；
+  全量 pytest **697 passed**。11.4 仍未验收。
+
+## 6.30 Salience pairwise multi-value coverage（evaluator v19 / dataset v11，2026-09-25）
+
+- `evals/memory_retrieval_cn_v1.json` 增加 `boundary-cold` 与 `boundary-crowd` 两条
+  `sensitive_to` fixture，并新增 `IMP-05`；主 retrieval answer cases 仍为 15。
+- 当前 17 个事实、5 个 importance probes 覆盖 likes、sensitive_to、dislikes、
+  has_pet 四类主题；sensitive_to 现在有两组不同目标/对照，避免只用一个 pair
+  代表整个 relation family。
+- Verification：importance candidate/eligible/selected **5/5**；baseline Recall@3
+  **3/5**，signal/business **5/5**；pairwise baseline **0/7** →
+  signal/business **7/7**。仍为 diagnostic/non-gating；没有新增 SQL route、索引或
+  Provider 请求。11.4 仍未验收。
+- Final verification：统一离线 eval **8 PASS / 2 Provider SKIP / 190 passed / 0 failed**；
+  全量 pytest **697 passed**（2 个上游弃用警告）；`perf_all.py --quick` **8 步 PASS /
+  10 个长场景跳过**；`tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；Ruff、
+  `doc_claims.py` 与 `git diff --check` PASS。Provider 默认未连接。
+
+## 6.31 Extensible importance cohort diagnostics（evaluator v20 / dataset v11，2026-09-25）
+
+- `ImportanceProbeTrace` 增加通用 `cohort` 字段；`eval_memory_quality.py` 从 probe 关联
+  facts 的 predicate 自动归类，不把具体关系类型硬编码进 summary。
+- `retrieval_stages.importance.by_cohort` 与顶层 pairwise `by_cohort` 共用总聚合逻辑；
+  当前 likes / sensitive_to / dislikes / has_pet 分别为 3 / 2 / 1 / 1 个 eligible pairs。
+- `evaluation.py` 对新字段做可选向后兼容校验；旧 JSON 仍可读，有字段时校验分组计数、
+  coverage 和 rate 必须与总值一致。
+- Verification：C1 quality **15/15 PASS**；targeted evaluation tests **47 passed**；
+  统一离线 eval **8 PASS / 2 Provider SKIP / 190 passed / 0 failed**；全量 pytest
+  **697 passed**；`perf_all.py --quick` **8 步 PASS / 10 个长场景跳过**；
+  `tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；Provider 默认未连接。没有
+  新增 SQL route、索引或 Provider 请求。
+
+## 6.32 Embedding adapter batch seam（2026-09-25）
+
+- `OpenAICompatibleEmbedding.embed_many()` 自己执行 `EMBED_BATCH_SIZE=32` 的分批，
+  并在一次调用内复用 `AsyncClient`；当前 runtime outbox/prototype 已按 32 切片，
+  所以现有请求数不变，未来直接调用方不会发送超大 payload。
+- response index 在 batch 内校验并映射回原始全局位置；空白输入、乱序、重复/坏行仍
+  保持原有 `None`/fallback 语义。
+- Verification：`test_embedding_batching.py` **12 passed**；34 输入 mock 请求为
+  **2 个 batch（32+1）**；全量 pytest **700 passed**；统一离线 eval **8 PASS /
+  2 Provider SKIP / 190 passed / 0 failed**；`perf_all.py --quick` **8 步 PASS /
+  10 个长场景跳过**；`tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；
+  未连接真实 Provider。性能结论只使用请求条数和 batch 上限，不使用绝对毫秒阈值。
+
+## 6.33 Provider evaluator request-plan alignment（2026-09-25）
+
+- `core/scripts/eval_embedding_chinese.py::_embed()` 复用 runtime 的
+  `EMBED_BATCH_SIZE=32`，67-input fixture 的 dry request plan 为 3 个请求（32+32+3）。
+- 每个 batch 独立计入 request/input telemetry，严格检查响应 index 与向量维度；质量
+  labels、Provider 默认 skip 和真实网络边界不变。
+- Verification：targeted evaluation tests **48 passed**；真实 Provider 未连接。
+
+`eval_embedding_chinese.py --dry-run` 已接入 Provider 评测准备流程：当前报告 67 inputs、
+32+32+3 batches、8 个 quality groups、14 个 expected-abstain cases；dry-run 不触网。
+
+## 6.34 Provider quality cohort diagnostics（catalog evaluator v4 / dataset v3，2026-09-25）
+
+- `ProviderEvalStats` 现在按 expected fact predicate 记录可选 `quality_cohorts`；
+  abstain/mixed 也有明确 cohort，case id 使用 `<group>:<case-id>` 防止跨 quality
+  group 覆盖。
+- `evaluation.py` 对该字段做可选向后兼容校验；旧 metrics 不含它时仍能通过，
+  新字段出现时校验 inventory 计数、accuracy 和失败 ID 集合。
+- 同一 metrics 新增独立 `abstention_quality`，报告 true/false abstain，避免开放域
+  拒答错误被总体 embedding accuracy 淹没。
+- Verification：targeted evaluation tests **48 passed**；真实 Provider 未连接。
+
+## 6.35 Provider abstention telemetry contract and dry-run guard（2026-09-25）
+
+- `core/src/sora/evaluation.py` 新增 `_valid_abstention_quality()`，统一校验
+  `abstention_quality` 的 binary abstain 守恒、case inventory、accuracy 与
+  `by_cohort` 分区/全集覆盖；字段仍可选，旧 Provider metrics 不受破坏。
+- `tests/test_evaluation.py` 增加异常 metrics fixture：错误的 failed 计数、cohort
+  总量和重复/错位 case id 都必须被 parser 拒绝。
+- 新增 `eval_embedding_chinese.py --dry-run` 的网络隔离回归：无 Provider 配置时
+  仍只跑本地 FTS fixture，67 inputs 固定规划为 32+32+3，`_post` 失败探针不会触发。
+- Verification：定向 parser/dry-run **4 passed**；全量 pytest **702 passed**（2 个上游
+  弃用警告）；统一离线 eval **8 PASS / 2 Provider SKIP / 190 passed / 0 failed**；
+  `perf_all.py --quick` **8 PASS / 10 个长场景跳过**；`doc_claims.py`、Ruff 与
+  `git diff --check` PASS。真实 Provider、开放域语义质量与 11.4 仍未验收。
+
+## 6.36 RankingSignalRegistry seam（2026-09-25）
+
+- `core/src/sora/cognition/ranking.py` 新增不可变 `RankingSignalRegistry`，统一 signal
+  名称/`score()` 校验，支持从现有 profile 构造新 profile 和按名称选择 allow-listed 子集。
+- `CognitionStore` 新增 `ranking_registry` 注入入口；旧 `ranking_signals` tuple 保持兼容，
+  两种入口同时传入会 fail-closed。默认仍使用 explicit importance，检索候选与排序结果不变。
+- 该 registry 是静态进程内装配 seam，不读取用户目录、不动态执行 Python 代码；未来新增
+  rank signal 只需注册独立实现并补对应 evaluator，不改 hard filter 或向量 scope。
+- Verification：ranking 定向回归 **5 passed**；全量 pytest **704 passed**（2 个上游弃用
+  警告）；统一离线 eval **8 PASS / 2 Provider SKIP / 192 passed / 0 failed**；
+  `perf_all.py` **18/18 PASS**（含 shell build、真实 Core + 浏览器 e2e、frozen smoke
+  和长场景）；`perf_all.py --quick` **8 PASS / 10 个长场景跳过**；Ruff、
+  `doc_claims.py` 与 `git diff --check` PASS。真实 Provider、开放域语义质量与 11.4
+  仍未验收。
+
+## 6.37 Embedding client lifetime pooling（2026-09-25）
+
+- `OpenAICompatibleEmbedding` 将 `httpx.AsyncClient` 提升为 adapter 级惰性资源：
+  首次非空请求才创建，后续 batch/调用复用同一 client；空白输入不触网也不创建 client。
+- 新增 `EmbeddingClient.aclose()` 与 `close_embedding()` 生命周期 seam；Core 在 gateway
+  退出后关闭 embedding client，disabled adapter 使用 no-op 实现。
+- 请求批量、index 映射、坏向量槽位 fallback 和 Provider 默认关闭策略不变；mock 回归
+  验证两次调用只创建一个 client，关闭后继续调用会 fail-closed。
+- Verification：`test_embedding_batching.py` **13 passed**；全量 pytest **705 passed**；
+  统一离线 eval **8 PASS / 2 Provider SKIP / 192 passed / 0 failed**；完整
+  `perf_all.py` **18/18 PASS**；Ruff、`doc_claims.py` 与 `git diff --check` PASS。
+  真实 Provider、开放域语义质量与 11.4 仍未验收。
+
+## 6.38 Lazy vector query embedding factory（2026-09-25）
+
+- `EmbeddingIndexStore.vector_candidate_hits()` / `vector_candidates()` 新增
+  `query_vector_factory` seam：先完成 scope 内 cache/hard-filter 查询，只有存在可用
+  候选时才调用 query embedding；同一次读取直接完成 vector rank，避免旧路径的第二次
+  cache 查询。
+- `RunController` 通过 callback 接入该 seam；cached candidates 的 configured 路径由
+  两次 vector-cache SQL 收束为一次，uncached 路径不会触发 Provider 请求。旧
+  `query_vector` 入口仍兼容，二者同时传入 fail-closed。
+- Verification：outbox/episode 定向测试 **29 passed**；全量 pytest **706 passed**；
+  统一离线 eval **8 PASS / 2 Provider SKIP / 192 passed / 0 failed**；完整
+  `perf_all.py` **18/18 PASS**；Ruff、`doc_claims.py` 与 `git diff --check` PASS。
+  真实 Provider、开放域语义质量与 11.4 仍未验收。
+
+## 6.39 Provider request budget guard（2026-09-25）
+
+- `eval_embedding_chinese.py` 新增 `--max-requests`，`eval_all.py` 新增
+  `--max-provider-requests`；统一通过 `SORA_EVAL_MAX_PROVIDER_REQUESTS` 传入子进程。
+- 检查在网络前执行，保守上界为 embedding batches + 每个 vector case 一次潜在 rerank。
+  当前 rerank 开启时为 `3+6=9`，关闭 rerank 时为 3；超限输出
+  `PROVIDER_BUDGET_FAIL`，不发送请求。
+- 该机制只保护成本/请求数，不改变质量标签、Provider 默认 skip 或真实评测边界。
+- Verification：dry-run 网络隔离/预算/runner-skip 回归 **3 passed**；全量 pytest **708 passed**；
+  统一离线 eval **8 PASS / 2 Provider SKIP / 192 passed / 0 failed**；
+  `perf_all.py --quick` **8 PASS / 10 个长场景跳过**；`tool_reliability.py --runs 2`
+  的 10 个快速脚本均 2/2；Ruff、`doc_claims.py` 与 `git diff --check` PASS。
+  真实 Provider、开放域语义质量与 11.4 仍未验收。
+
+## 6.40 CandidatePrefetchRegistry static route-order seam（2026-09-25）
+
+- `core/src/sora/cognition/prefetch.py` 新增不可变 `CandidatePrefetchRegistry`；
+  `DEFAULT_PREFETCH_REGISTRY` 只装配 `salience_aware`，`neutral` 通过独立的
+  `EVALUATION_PREFETCH_REGISTRY` 只在离线 counterfactual 使用。
+- registry 在装配时校验名称、typed `order_spec()` 形状和唯一性；`register()` 不修改
+  原 profile，未知/未注册 policy fail-closed。policy 不返回 raw SQL，固定 route prefix
+  由 renderer 统一生成；不加载用户目录、不执行动态 SQL 或插件代码。
+- `retrieval.py` 的 candidate-prefetch seam 让 evaluator 可以比较 route pool membership；
+  policy 只改变 bounded route 的 ORDER BY，hard answerability filter、后续
+  `RankingSignal`、向量 lexical scope 和 final selection 保持不变。生产
+  `retrieve_assertions()` 仍固定使用 salience-aware policy，neutral 不进入线上回合。
+- 回归覆盖 registry 注册、选择、重复名称、未知 policy，以及 neutral/salience
+  检索结果对照；C1 contract 现为 **101/101**。
+- Verification：定向 retrieval/candidate 测试 **101 passed**；全量 pytest
+  **712 passed**（2 个上游弃用警告）；统一离线 eval **8 PASS / 2 Provider SKIP /
+  196 passed / 0 failed**；`perf_all.py --quick` **8 PASS / 10 个长场景跳过**；
+  完整 `perf_all.py` **18/18 PASS**；Ruff、`doc_claims.py` 与 `git diff --check`
+  PASS。Provider 默认未连接，真实语义检索与 11.4 仍未验收。
+
+## 6.41 PerformanceRegistry 统一性能目录（2026-09-25）
+
+- `core/src/sora/performance.py` 新增不可变 `PerformanceRegistry` 与
+  `PerformanceSpec`，统一登记 18 个性能/集成脚本的 ID、脚本路径、组件、是否挡门禁、
+  是否长场景；路径、ID、组件和布尔元数据在装配时校验。
+- `perf_all.py` 改为消费该 catalog，不再维护第二份 tuple step；默认全量行为不变，
+  新增 `--only` 和 `--component`，可针对 `ai-runtime`、`cognition`、`shell` 等
+  allow-listed profile 运行。未知、重复、越界路径和空选择 fail-closed。
+- 当前性能目录只是可信代码内静态装配，不扫描用户目录、不执行动态命令；后续新增
+  AI 性能探针只需注册 `PerformanceSpec`、实现脚本并补 catalog 回归。
+- `stmt_attribution.py` 改用同模块的 `SqlAttributionRegistry`，最长 module prefix
+  优先，未命中归入 `OTHER`；`--json-out` 输出可供后续 dashboard/evaluator 读取的
+  schema version、组件/调用者 SQL 计数、matched-turn delta 与 registry provenance。
+- Verification：性能目录与 SQL attribution 定向测试 **11 passed**；`perf_all.py --quick
+  --only hotpath-plans --only prompt-assembly` **2/2 PASS**；全量 pytest
+  **723 passed**（2 个上游弃用警告）；统一离线 eval **8 PASS / 2 Provider SKIP /
+  196 passed / 0 failed**；完整 `perf_all.py` **18/18 PASS**；
+  `tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；Ruff、`doc_claims.py`
+  与 `git diff --check` PASS。Provider 默认未连接。
+
+## 6.42 SQL caller attribution registry and JSON report（2026-09-25）
+
+- `stmt_attribution.py` 不再维护本地 `COMPONENT_MODULES`；模块前缀迁移到
+  `SqlAttributionRegistry`。匹配按最长完整 module prefix 优先，未注册模块进入
+  `OTHER`，`<unknown>` caller 单独计入 unknown-owner coverage。
+- `--json-out` 输出 schema version、measurement/performance component、baseline 总量/
+  每轮、C1–C5/M1/OTHER 组件总量、完整 caller inventory、coverage、两个 matched
+  one-fact 场景及 delta caller inventory；`--top` 只影响终端，不截断 JSON。
+- 报告明确这是 innermost SQL caller attribution，不是数据库执行成本或性能 SLA；
+  plain/importance delta 是不同业务场景的 SQL 工作量差异，不命名为 speedup。
+- `install()` 增加幂等保护，避免同一进程重复包装 `AsyncConnection` 造成重复计数。
+- Verification：`test_performance_catalog.py` + `test_stmt_attribution.py`
+  **11 passed**；`stmt_attribution.py --turns 1 --json-out ...` 生成可解析 JSON，
+  `STMT_ATTRIBUTION_OK` 保持；全量 pytest **723 passed**；统一离线 eval
+  **8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；完整 `perf_all.py`
+  **18/18 PASS**。Provider 默认未连接。
+
+## 6.43 Offline profile composition（2026-09-25）
+
+- 新增 `core/src/sora/reporting.py` 的纯函数 `compose_offline_profile()`，以及
+  `core/scripts/compose_offline_report.py` CLI。
+- 输入是 `eval_all.py` 的质量 JSON 和一个或多个性能 JSON；输出 `offline-v1`，
+  保留 quality C0–C5/M3 口径与 performance tooling/cognition/ai-runtime 口径，
+  不把准确率、SQL caller attribution 和墙钟时间合成伪总分。
+- quality JSON 的 `selection.selected_ids/components` 会原样保留，组合报告不会把
+  组件 profile 的实际执行范围丢掉。
+- 性能 catalog 的 18 项都会出现在 `performance.catalog`；只有已提供报告的项进入
+  `measurements` 并标记 `collected=true`，未来可逐步接入更多 AI、检索、记忆探针。
+  report ID、component mismatch、重复报告和坏 quality artifact 均 fail-closed。
+- Verification：`test_reporting.py` 与 performance-suite 定向测试 **7 passed**；当前本地组合报告为
+  `quality=10 / performance=1`，JSON 可解析；全量 pytest **737 passed**（2 个上游
+  弃用警告）；统一离线 eval **8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；
+  Provider 默认未连接。
+
+`perf_all.py --json-out` 已接入同一 profile：`performance-suite` 保留选中的
+catalog ID、脚本/组件、PASS/FAIL/SKIP/MISSING、quick profile 和 gating failures。
+`compose_offline_report.py --performance-suite` 会校验 suite 与静态 catalog 一致，
+并与 quality/SQL attribution artifact 组合；不写绝对墙钟性能结论。
+
+## 6.45 AI Runtime metric artifacts（2026-09-25）
+
+- `first_token.py`、`turn_cost.py`、`cancel_latency.py` 新增 `--json-out`；
+  统一输出 `performance-metric` schema，measurement ID 分别为
+  `first-token`、`turn-cost`、`cancel-latency`，component 均为 `ai-runtime`。
+- 这些 JSON 保留各自的 case/scenario 指标和 `offline-stand-in wall clock` basis，
+  但不新增绝对耗时门禁；原有 `TTFT_OK`、`TURN_COST_OK`、`CANCEL_OK` 行为保持。
+- 三项与 `stmt_attribution` 组合后，offline profile 的 `performance.measurements`
+  当前为 4 项，catalog component/ID 均核对通过。
+- Verification：三脚本 JSON 实测可解析，组合 profile `quality=10 / performance=4`
+  通过；Provider 默认未连接。
+
+## 6.44 EvaluationRegistry 组件 profile（2026-09-25）
+
+- `core/src/sora/evaluation.py` 新增不可变 `EvaluationRegistry`；
+  `eval_all.py` 新增 `--component`，并让 `--only` 与 component 选择共享同一
+  allow-listed catalog。当前可按 C0、C1、C2、C3、C4、C5、M3 分层执行。
+- 质量 JSON 增加 `selection.selected_ids` / `selection.components`，保留实际执行
+  profile；空 profile、重复/未知 ID fail-closed，不改变 Provider 默认 skip。
+- Verification：`test_evaluation_catalog.py` **3 passed**；
+  `eval_all.py --component C1` 为 **3 PASS / 1 Provider SKIP / 121 passed / 0 failed**。
+  随后全量 pytest **733 passed**（2 个上游弃用警告）；全量 eval 仍为
+  **8 PASS / 2 Provider SKIP / 196 passed / 0 failed**。
+
+## 6.46 Startup/baseline/growth metric artifacts（2026-09-25）
+
+- `perf_baseline.py` 兼容原 `--json`，新增 `--json-out` typed report；
+  `startup_time.py` 与 `db_growth.py` 也新增 `--json-out`。
+- 报告 ID 为 `turn-baseline`、`startup`、`db-growth`，分别覆盖 SQL count/观察性
+  p50-p95、source/frozen cold-warm ready、表级增长与 projection；每项保留
+  observation basis，不新增绝对耗时门禁。
+- Verification：三个 JSON 可解析，并与其余 AI metrics、SQL attribution、quality
+  report 和完整 performance suite 组合为 `performance=7`。Provider 默认未连接。
+
+质量 artifact 的 metric-bearing evaluations 现在自动投影为
+`quality.metrics[<evaluation-id>]`，不复制 C1 特殊逻辑；当前可直接读取
+retrieval stages、importance/salience、vector rerank 与 cohort diagnostics，契约型
+pytest evaluation 只保留原有 cases，不生成伪 metrics。
+
+## 6.47 Retrieval/salience diagnostic trend（2026-09-25）
+
+- 新增 `core/src/sora/quality_diagnostics.py` 的不可变
+  `QualityDiagnosticRegistry`，当前 18 项 allow-listed C1 指标覆盖准确率、阶段召回、
+  importance pairwise、salience contract、vector rerank 和缺失状态。
+- 新增 `core/scripts/compose_offline_trend.py`，读取多个 offline profile，输出
+  `offline-trend` JSON 和无外部依赖 HTML 表格；支持 `--label`，不触发 Provider。
+  多 profile 时按 diagnostic direction 和 cohort 输出 delta/regressions。
+- Verification：当前 profile 输出 **1 series / 18 diagnostics / 0 regressions**，JSON/HTML 均可解析；
+  `test_quality_diagnostics.py` **3 passed**。
+
+另用历史 `eval-report-salience-binding-v10-full-20260925.json` 生成 previous profile，
+与 current profile 做真实比较，结果为 **2 series / 18 diagnostics / 0 regressions /
+0 gate failures**；
+旧质量 artifact 的缺失 selection 字段保持向后兼容。
+
+`compose_offline_report.py --baseline-profile ... --fail-on-gate` 现在是推荐的交付
+入口：先保留 current profile/trend，再按 `RegressionPolicyRegistry` 的 gate/advisory
+分级返回 0/1，避免把诊断过程和门禁结果混在一条人类日志里。
+
+## 6.48 Compact failure evidence and delta（2026-09-25）
+
+`quality_diagnostics.py` 的 projection 现在从 allow-listed 质量 artifact 中收集
+紧凑 failure samples：salience contract/scale、vector rerank、retrieval stage
+error examples、case diagnostics 和 evaluation failed cases。样本只包含
+evaluation/source/case/stage/route/reason/计数等字段，按稳定复合键去重，不回显
+原始记忆、fixture 或用户消息。
+
+`build_offline_trend()` 在相邻 profile comparison 中新增
+`failure_sample_delta.before_count/after_count/new/resolved/count_delta`。
+它与 numeric diagnostic regression 独立，出现 failure sample 不会自动变成 gate；
+`--fail-on-gate` 仍只阻断 `RegressionPolicyRegistry` 明确标记为 gate 的指标回退。
+
+Verification：`test_quality_diagnostics.py` **4 passed**；全量 pytest
+**738 passed**（2 个上游弃用警告）；统一离线评测 **8 PASS / 2 Provider SKIP /
+196 passed / 0 failed**；组合 profile 为 `quality=10 / performance=7`，
+完整 performance suite **18/18 PASS**。历史 salience profile 对比为
+**2 series / 18 diagnostics / 0 regressions / 0 gate failures**，
+`failure_sample_delta` 为 **0 → 0**。Provider 默认未连接。
+
+## 6.49 Prompt assembly metric artifact（2026-09-25）
+
+- `core/src/sora/runtime/prompt.py` 新增不可变 `PromptAssemblyRegistry` 与
+  `PromptAssemblySpec`，默认 allow-listed context contributor 按稳定 order 执行；
+  `RunController` 支持注入 registry 和新增 handler，未知/缺 handler fail-closed，
+  contributor 异常只跳过本片段。该 seam 不扫描用户目录或执行动态插件。
+- `core/src/sora/runtime/context.py` 新增 typed `ContextItem` 与
+  `PromptContextBuilder`：默认/实体/episode/记忆事实/response policy/tool policy
+  都经过 required/priority/token budget 选择，trace 只记录 provenance 和选择结果。
+  同模块新增不可变 `ContextBudgetRegistry` / `ContextBudgetSpec`，按
+  system/relationship/care/reflection/tools/episodes/intentions/entities/memory
+  section 设上限，再受全局 4096 budget 约束；超预算 optional 项记录 dropped IDs
+  和 global/section 原因，required overflow 显式标记，不静默丢掉安全/边界规则。
+- `core/scripts/prompt_assembly.py` 新增 `--json-out`，通过
+  `build_performance_metric_report("prompt-assembly", ...)` 输出统一
+  `performance-metric` artifact；报告包含 serial/gather 结果、同进程比值、
+  winner 和稳定的 per-step ID。
+- 这只结构化已有性能探针，不改变 `_run_stream` 的串行 prompt 顺序，也不把
+  本机墙钟观察升级为跨机器 SLA。当前结论仍是 serial winner：同一 aiosqlite
+  worker thread 会串行化读取，`asyncio.gather` 只增加调度开销。
+- `tests/test_prompt_registry.py` 覆盖默认顺序、不可变 profile、未知/重复
+  step 和运行时注入扩展；`tests/test_prompt_assembly_report.py` 通过真实脚本
+  进程检查 artifact schema；
+  `prompt-assembly` 接入组合 profile 后，performance measurements 为 **8**。
+- synthetic probe 固定 24 个 item/3 个 section/256-token budget，当前选择 13、
+  丢弃 11，section usage 为 entities 76 / memory 95 / reflection 76 tokens，
+  builder median 约 0.02 ms；这是同机观察，不构成绝对性能 SLA。
+- Verification：上述定向测试 **7 passed**；全量 pytest **746 passed**（2 个上游
+  弃用警告）；完整 `perf_all.py` **18/18 PASS**；组合 profile 为
+  `quality=10 / performance=8`，Provider 默认未连接。
+
+## 6.50 Migration CLI token boundary（2026-09-25）
+
+`prepare_migration()` 的一次性 handoff token 现在使用 `sora_` 前缀。此前
+`secrets.token_urlsafe()` 极低概率以 `-` 开头，CLI 以
+`--migrate-token <value>` 传入时会被 argparse 当作 option，导致迁移验收偶发失败；
+前缀不改变随机部分、manifest hash 或一次性校验，只收紧命令行边界。
+
+Verification：`test_migration_cli.py::test_prepare_then_accept_cli` 通过；全量
+pytest 在修复前暴露 **1** 个失败，修复后继续验证为 **746 passed**（2 个上游
+弃用警告）。Provider 未连接。
+
+## 6.51 Context budget retention evaluator（2026-09-25）
+
+- `core/src/sora/runtime/context_eval.py` 新增静态 context budget evaluator seam，
+  支持 default/stress profile；输入只使用 dataset fact key、confidence、
+  importance tier 和 selected key，不复制原始记忆正文。
+- `scripts/eval_memory_quality.py` 将实际 C1 retrieval cases/probes 接入该 seam，
+  输出 `retrieval_stages.context_budget`。当前 default/stress context recall、
+  abstain safety、importance target recall、required policy retention 均为 **1.0**；
+  stress profile 丢弃 **250** 个低优先级 noise items。
+- `EvaluationSpec` 升为 evaluator **v21**；`QualityDiagnosticRegistry` 当前为
+  **23** 项。required policy retention 为 gate，其余上下文预算指标为 advisory，
+  不把结构性 stress fixture 当成开放域模型质量结论。
+- Verification：`test_context_budget_eval.py` **2 passed**；直接 C1 quality
+  **15/15 PASS**；全量 pytest **748 passed**；统一离线 eval
+  **8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；trend **2 series /
+  23 diagnostics / 0 regressions / 0 gate failures**。Provider 默认未连接。
+
+## 6.52 Runtime context trace seam（2026-09-25）
+
+`RunController` 新增可选 `ContextTraceSink`，在最终 prompt context 组装完成后
+发布 `PromptContextBuildResult.as_trace()`。trace 只保留预算、section usage、
+included/dropped ID、drop reason 和 item provenance，不带 prompt 正文；观测 sink
+异常会被隔离，不得改变回合成功/失败。
+
+`context_eval.py` 新增 `summarize_context_trace()` 与
+`evaluate_runtime_context_budget()`，为后续把 C1 context budget 从 synthetic
+selection 扩展到真实运行时 trace 提供 allow-listed 聚合 seam。当前定向 fixture
+已验证重要记忆在压力预算下保留、低优先级事实被丢弃、required policy 保留以及
+trace 不泄露 content；这不等于 Provider 或开放域回答质量验收。
+
+Verification：`test_runtime_context_trace.py` **2 passed**；
+`test_context_budget_eval.py` **4 passed**；随后全量 pytest **752 passed**
+（2 个上游弃用警告），完整 `perf_all.py` **18/18 PASS**；全范围 Ruff、
+`doc_claims.py`、`git diff --check` 与 `tool_reliability.py --runs 2` 均 PASS。
+
+## 6.53 Runtime context trace C1 projection（evaluator v22，2026-09-25）
+
+`eval_memory_quality.py` 现在把前一节的 trace seam 接到完整 C1 离线评测：
+使用真实 SQLite retrieval、真实 `RunController` prompt assembly 和离线 fake model，
+分别执行 default（4096 tokens）与 stress（256 tokens + 18 个静态 registry noise）
+profile；不连接 Provider。`runtime_context_budget` 保留 content-free 的 case/probe
+诊断、预算/section usage、dropped IDs 和 failure IDs。
+
+当前 runtime 结果：default context recall **1.0**；stress context recall
+**0.9833**、answerable-case accuracy **0.9333**（RET-04 四个事实中丢一项）、
+abstain safety **1.0**、importance target recall **1.0**、required policy retention
+**1.0**，共丢弃 **73** 个 noise/optional items。runtime recall/importance 属
+advisory，required policy retention 仍为 gate；该差异是预算取舍诊断，不是开放域
+模型质量结论。
+
+`EvaluationSpec` 升为 v22，`QualityDiagnosticRegistry` 从 23 项升为 **28** 项；
+新增 runtime context default/stress recall、abstain、importance 和 required-policy
+诊断，并将 runtime failure IDs 纳入 compact failure evidence。
+
+Verification：`eval_memory_quality.py` 输出 `RUNTIME_CONTEXT_TRACE_OK 2 profiles`；
+统一离线评测 **8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；C1
+**15/15 PASS**；组合 profile `quality=10 / performance=8`，趋势为
+**2 series / 28 diagnostics / 0 regressions / 0 gate failures**。随后用紧凑
+memory fact renderer 修复 RET-04 的 runtime stress 丢失：context recall、
+answerable accuracy、importance/policy retention 均回到 **1.0**，failure sample
+delta 为 **0 → 0**，只丢弃 **2** 个低优先级 noise/optional items。真实 Provider、
+开放域语义质量与 11.4 仍未验收。
+
+## 6.54 Compact runtime memory fact payload（2026-09-25）
+
+`render_memory_fact()` 将进入 prompt 的事实 JSON 收束为 `s/p/o/c/src/t` 六个
+短字段；assertion ID/evidence ID 不再复制到模型正文，仍由 `ContextItem.source_ref`
+和 runtime trace 保留。`memory.policy` 显式声明短字段含义，SQLite 事实与证据
+没有删减。该 seam 让后续增加更多事实字段时可以集中调整 renderer，而不改动
+retrieval、store 或 trace schema。
+
+Verification：C1 **15/15 PASS**；runtime default/stress context recall、
+answerable accuracy、importance target retention、required policy retention 均为
+**1.0**；stress 丢弃 **2** 个低优先级 noise/optional items；新增 compact
+renderer 定向回归通过。Provider、开放域语义质量与 11.4 仍未验收。
+
+最终 Verification：全量 pytest **755 passed**（2 个上游弃用警告），完整
+`perf_all.py` **18/18 PASS**；统一离线评测 **8 PASS / 2 Provider SKIP /
+196 passed / 0 failed**；组合 profile `quality=10 / performance=8`，趋势
+**2 series / 28 diagnostics / 0 regressions / 0 gate failures**；全范围 Ruff、
+`doc_claims.py`、`git diff --check` 与 `tool_reliability.py --runs 2` 均 PASS。
+
+## 6.55 ContextBudgetProfileRegistry（2026-09-25）
+
+新增不可变 `ContextBudgetProfile` 与 `ContextBudgetProfileRegistry`。profile 将
+全局 token 上限、`ContextBudgetRegistry` section 上限和稳定 profile ID 组合到
+同一 allow-listed seam；`RunController` 通过 `context_profile_registry` 与
+`context_profile_id` 选择 profile，不能与直接 builder 注入混用。最终
+`PromptContextBuildResult.as_trace()` 回显实际 profile ID，runtime evaluator 会
+检查 trace 是否来自请求的 profile。
+
+默认 runtime profile 是 4096 tokens；C1 runtime stress profile 是 256 tokens +
+18 个静态 noise item；结构性 context evaluator 仍可独立使用 128-token
+counterfactual profile。这样后续增加 compact/provider-aware/实验 profile 时，
+只需注册新 profile 和评测，不改 stream loop 或复制预算逻辑。
+
+Verification：profile/context 定向回归 **13 passed**；`eval_memory_quality.py`
+输出 `RUNTIME_CONTEXT_TRACE_OK 2 profiles`。Provider、开放域语义质量和 11.4
+仍未验收。
+
+## 6.56 Runtime stage timing registry and breakdown artifact（2026-09-25）
+
+本轮继续沿 Hermes 风格静态 registry 推进 AI runtime 性能观测，但没有先猜测缓存
+或并行化方向：
+
+- 新增 `core/src/sora/runtime/timing.py`，提供不可变
+  `RuntimeStageSpec` / `RuntimeStageRegistry` / `RuntimeTimingRecorder`。
+  内置 stage 覆盖 `prompt.nickname`、`prompt.source_assembly`、
+  `retrieval.rewrite`、`retrieval.lexical`、`retrieval.vector`、
+  `context.auxiliary`、`context.preselection`、`context.selection`、`history.load`、
+  `model.first_delta`、`stream.persistence` 和 `run.finalization`。
+- `RunController` 新增可选 `runtime_stage_registry` 与
+  `runtime_timing_sink`。真实回合结束时发布 `runtime-timing` trace，使用单调时钟
+  的相对区间、outcome、model/context profile、stage status/count、模型
+  delta/tool/persistence/history/context 计数器；不写 SQLite，不复制 prompt、
+  history、用户消息、模型输出或 token。
+- wrapper 覆盖完成、取消、超时和异常路径；sink 异常被隔离。`model.first_delta`
+  只在真实模型流中等待首个文本 delta，空回复显式标记 `not_observed`；
+  `stream.persistence` 只包围真实 assistant 增量落盘。
+- `first_token.py` 和 `turn_cost.py` 的 typed artifact 现在附带同一 registry
+  聚合的 `stage_breakdown`，且 warmup 样本不混入 turn-cost breakdown。`not_run`
+  stage 不伪装成已执行样本。
+
+这一步只增加观测 seam，不改变 prompt 语义、SQLite 事实库、Provider 边界和
+UI/IPC 合同。后续若要缓存昵称、合并 history/context 读取或调整检索 pipeline，
+必须先引用 stage breakdown 与 SQL attribution；wall-clock 仍只用于同进程趋势，
+不设跨机器绝对毫秒门禁。
+
+Verification（2026-09-25）：
+
+- `test_runtime_timing.py`、runtime context/prompt 定向回归：**10 passed**；
+- conversation/stream/memory 相关回归：**20 passed**；
+- `first_token.py --json-out`：`TTFT_OK`，JSON 含每 case `stage_breakdown`；
+- `turn_cost.py --json-out`：`TURN_COST_OK`，JSON 含每 scenario `stage_breakdown`；
+- 新模块和脚本 Ruff PASS，`git diff --check` PASS。
+
+最终补跑（2026-09-25）：
+
+- 全量 `uv run pytest -q`：**762 passed**，2 个上游弃用警告；
+- 完整 `perf_all.py --json-out ...`：**18/18 PASS**，含 shell build、真实 Core +
+  浏览器 e2e、frozen smoke、查询计划、取消静默和 400-turn 稳定性；
+- 统一离线 `eval_all.py`：**8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；
+- `tool_reliability.py --runs 2`：全部纳入的快速脚本 **2/2**，退出码稳定；
+- 全范围 Ruff、`doc_claims.py`、`git diff --check`：PASS。
+
+Provider、干净机、签名、真实模型/embedding、开放域语义质量和路线图 11.4
+仍未验收。
+
+## 6.57 Prompt singleton read consolidation（2026-09-26）
+
+本轮没有先做昵称/关系缓存，而是依据 `RuntimeStageRegistry` 的 source-level
+breakdown 与 SQL attribution，收敛两处确定的重复读取：
+
+- `SelfRelationshipStore.prompt_snippet()` 以前依次读取 relationship state、
+  最近 relationship events、identity、memory revision；现在通过不可变
+  `RelationshipPromptView` 在一条 cross-join singleton query 中读取 prompt 所需的
+  stance/trust/boundary/revision。boundary 的 revision 过滤保持不变，forget/reset
+  后旧边界不会重新进入模型。
+- `CognitiveCommitter.snapshot()` 以前分别读取 cognitive state 和 memory state；
+  现在一条 query 返回相同的 revision/reset 字段。没有改变 CAS、commit trace 或
+  owner 事务。
+- `RuntimeTimingRecorder` 的 prompt source stage 保留 contributor 级别，便于后续
+ 继续比较 `relationship.prompt_snippet`、`committer.snapshot`、tool evidence 等
+ 读取；没有引入隐式全局缓存或动态插件。
+
+结构/语句证据：
+
+| 场景 | 旧形状 | 当前形状 |
+|---|---:|---:|
+| relationship prompt read | 4 SQL | 1 SQL |
+| committer snapshot read | 2 SQL | 1 SQL |
+| fully wired offline turn | 99.6 SQL/turn | 95.6 SQL/turn |
+| C2 SQL/turn | 36.4 | 32.4 |
+| matched plain/importance turn | 78 / 80 | explicit-importance delta 仍为 2 |
+
+墙钟值仍只作同进程观察；交付结论引用 SQL 条数和查询计划。`EXPLAIN QUERY PLAN`
+确认两条新 query 都使用 singleton primary-key lookup，没有关系表全扫。
+
+Verification（2026-09-26）：
+
+- runtime/relationship/commit/hotpath/memory 定向回归：**43 passed**；
+- `stmt_attribution.py --turns 5`：`STMT_ATTRIBUTION_OK`；
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`；
+- `turn_cost.py` / `first_token.py`：`TURN_COST_OK` / `TTFT_OK`；
+- Ruff 与 `git diff --check`：PASS。
+
+下一步仍需用完整 pytest、完整 `perf_all.py` 和统一离线 eval 复跑当前工作区；
+Provider、干净机、签名、真实模型/embedding、开放域语义质量和 11.4 未验收。
+
+## 6.58 Relationship singleton initialization reuse（2026-09-26）
+
+在 6.57 的 prompt singleton consolidation 之后，继续按 SQL attribution 看 C2：
+`relationship._ensure_rows_on` 仍占每个 fully wired turn **2 条**，原因是 owner
+事务每轮都重复执行已存在 singleton rows 的 `INSERT OR IGNORE`。
+
+本轮将初始化职责收回 `SelfRelationshipStore.ensure_row()`：
+
+- 同一 store 实例首次使用时初始化 `self_identity` / `relationship_state`；
+- `RunController` 在 `CognitiveCommitter.commit_many()` 前确保 rows ready；
+- owner transaction 调用 `ingest_user_signal_on(..., ensure_rows=False)`；
+- 直接调用底层函数的旧路径默认保持 `ensure_rows=True`，不强迫外部 adapter 改接口。
+
+这只去除重复初始化，不改变关系 owner 的提交顺序、trust/familiarity 更新、
+boundary revision 过滤、relationship events 或失败回滚。累计 SQL 结果：
+
+| 指标 | 初始 | 6.57 后 | 6.58 后 |
+|---|---:|---:|---:|
+| fully wired offline SQL/turn | 99.6 | 95.6 | 93.6 |
+| C2 SQL/turn | 36.4 | 32.4 | 30.4 |
+| matched plain / importance | 82 / 84 | 78 / 80 | 76 / 78 |
+
+显式重要度 matched delta 始终为 **2**，没有通过删掉 salience 写入获得假收益。
+
+Verification（2026-09-26）：
+
+- relationship/commit/memory/hotpath 定向回归通过；
+- `stmt_attribution.py --turns 5`：`STMT_ATTRIBUTION_OK`；
+- 当前结果：**93.6 SQL/turn、C2 30.4 SQL/turn、76/78 matched**；
+- 全量 `uv run pytest -q`：**762 passed**，2 个上游弃用警告；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- 统一离线 eval：**8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS。
+
+## 6.59 Ephemeral trace mode for internal prompt retrieval（2026-09-26）
+
+6.58 后继续检查 `prompt_nickname`：它每轮走完整生产检索，却把内部 system prompt
+读取也写进 durable `memory_retrieval_traces`。本轮新增 typed
+`RetrievalTraceMode = persist | ephemeral`：
+
+- 默认 `persist` 保持原行为，用户检索、C1 evaluator 和解释链仍写完整 trace；
+- `prompt_nickname` 使用 `ephemeral`，候选 route、answerability、evidence/tombstone
+  hard filter、时间策略和 RankingSignal 完全不变，只跳过 durable trace INSERT；
+- 这避免为内部 prompt 读污染 retention/growth，同时没有复制一套名字解析 SQL。
+
+结构结果：
+
+| 指标 | 6.58 后 | 6.59 后 |
+|---|---:|---:|
+| fully wired offline SQL/turn | 93.6 | 92.6 |
+| C1 SQL/turn | 26.0 | 25.0 |
+| matched plain / importance | 76 / 78 | 75 / 77 |
+| retrieval traces/turn | 3 | 2 |
+
+显式重要度 matched delta 仍为 **2**；用户可见 `search_active("我叫什么名字")`
+仍写 trace，内部 prompt 读取则不写。
+
+Verification（2026-09-26）：
+
+- `test_memory_runtime.py`、`test_memory_retrieval.py`、`test_prospective_intent.py`
+  定向：**104 passed**；
+- `stmt_attribution.py --turns 5`：`STMT_ATTRIBUTION_OK`；
+- `db_growth.py --turns 5`：`DB_GROWTH_OK`，2 retrieval traces/turn；
+- 完整 pytest **763 passed**、完整 `perf_all.py` **18/18 PASS**、统一离线 eval
+  **8 PASS / 2 Provider SKIP / 196 passed / 0 failed**；
+- Provider、开放域语义质量和路线图 11.4 仍未验收。
+
+## 6.60 Real runtime memory lifecycle evaluation（2026-09-26）
+
+按下一步计划补上跨层记忆生命周期评测。`c1-runtime-memory-lifecycle` 使用真实
+`RunController + SQLite + PromptContextBuilder`，fake offline model 只结束回合；
+没有新增 Provider 连接或运行时状态影子。
+
+数据集 `sora-runtime-memory-lifecycle-v1` v1 有 4 个 case：
+纠正后下一轮、forget 后检索/上下文/历史同时失效、迟到旧 evidence 不覆盖当前事实、
+128-token stress 下 critical boundary 与 `memory.policy` 保留。typed dataset parser、
+scenario/check allow-list 和 content-free metric 聚合都在静态注册点，后续扩展不需要复制
+runner 报告格式。
+
+`QualityDiagnosticRegistry` 新增 overall 与四个 scenario diagnostics；整体、
+forget、late-evidence、critical-boundary 为 gate，可进入 offline trend。失败证据只
+保留 case/check ID 和短状态标签。
+
+Verification（2026-09-26）：
+
+- `eval_runtime_memory_lifecycle.py`：**4/4 PASS**；
+- `eval_all.py`：**9 offline PASS / 2 Provider SKIP / 200 cases passed / 0 failed**；
+- runtime lifecycle quality projection：**5 diagnostics，全部 `ok`，值为 1.0**；
+- 定向生命周期/目录测试：**7 passed**；
+- 全量 `uv run pytest -q`：**768 passed**，2 个上游弃用警告；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- 全范围 Ruff、`doc_claims.py`、`git diff --check`：PASS；
+- `compose_offline_report.py --baseline-profile --fail-on-gate`：
+  **2 series / 33 diagnostics / 0 regressions / 0 gate failures**；
+- Provider、开放域语义质量和路线图 11.4 仍未验收。
+
+## 6.61 Reuse committed retrieval in the same AI turn（2026-09-26）
+
+stage breakdown 证实 `_post_commit_derived()` 已经为 working memory 做了一次与当前
+用户文本相同的 lexical retrieval，而 `_run_stream_body()` 在 embedding disabled 时
+又重复检索一次。该重复不是“并行更快”的场景：同一 SQLite worker 上应复用已提交回合
+的结果，而不是再开一条查询。
+
+本轮新增 typed `TurnMemoryRead` seam：
+
+- post-commit retrieval 保存 `query`、selected assertions 和 durable `trace_id`；
+- 同一 turn、无 semantic rewrite、embedding disabled 时，prompt context 复用该结果；
+- configured embedding / rewrite 场景仍走原始 retrieval + vector pipeline，不跨策略复用；
+- 新增 `retrieval.reuse` runtime stage，`retrieval.lexical` 明确显示 `not_run`；
+- context payload 继续 merge 到同一 retrieval trace，用户可见 trace / forget 语义不变；
+- legacy cognition adapter 没有 `search_active_with_trace` 时保留旧 fallback。
+
+结果（同一 `stmt_attribution.py --turns 5` 场景，以 SQL 条数比较）：
+
+| 指标 | 6.59 后 | 6.61 后 |
+|---|---:|---:|
+| fully wired offline SQL/turn | 92.6 | 88.6 |
+| C1 SQL/turn | 25.0 | 21.0 |
+| matched plain / importance | 75 / 77 | 71 / 73 |
+| explicit importance delta | 2 | 2 |
+| retrieval traces/turn | 2 | 1 |
+
+下降来自去掉重复 lexical retrieval，不是删除 salience 或 owner commit；重要度写入
+delta 仍为 2。first-token artifact 中三个 offline cases 的 `retrieval.reuse`
+均为 7/7 complete，`retrieval.lexical` 为 7/7 not_run；turn-cost 同样显示 reuse。
+
+Verification（2026-09-26）：
+
+- memory/runtime/context/embedding 定向回归：**46 passed**；
+- `stmt_attribution.py --turns 5`：**88.6 SQL/turn、C1 21.0、71/73**；
+- `first_token.py` / `turn_cost.py`：包含 `retrieval.reuse` stage breakdown；
+- Provider configured / semantic rewrite 路径保留原 retrieval，不由本片离线结果外推；
+- 全量 `uv run pytest -q`：**769 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 200 cases passed / 0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS。
+- `compose_offline_report.py --baseline-profile --fail-on-gate`：
+  当前 profile **11 quality / 3 performance / 33 diagnostics**，趋势
+  **2 series / 0 regressions / 0 gate failures**。
+
+## 6.62 Specialized current nickname lookup（2026-09-26）
+
+在 6.61 复用同回合 retrieval 后，继续检查 `prompt_nickname` 的固定查询形状。
+它只需要回答一个内部的 `user:name` 当前事实，不需要通用 query parsing、route
+candidate trace JSON 或 generic route fusion。本轮新增
+`resolve_current_nickname()`：
+
+- 继续复用生产 `_ANSWERABLE` hard filter、evidence/tombstone 约束、
+  salience-aware prefetch order 和已注册 `RankingSignal`；
+- 在同一 writer-fenced transaction 内完成当前名字读取和 fallback 的 forget/name-avoid
+  检查，避免 UI、Provider 或独立缓存拥有昵称状态；
+- 只跳过通用检索的解析、候选 trace 构造和 durable trace 写入，不改变用户可见
+  `search_active()`、forget、name correction 或生命周期评测路径；
+- `explain_hotpaths.py` 增加 `retrieval.nickname.current` 查询计划门禁，确认 active
+  assertion 与 active salience join 仍走索引。
+
+这是一处结构性专用 seam，不是把 nickname 逻辑复制成另一份业务规则：固定的
+predicate route 通过 `render_prefetch_order()` 和同一 `_ANSWERABLE` 组合，后续可以
+在注册的 ranking/prefetch profile 中扩展，而不把 SQL 或动态插件暴露给用户路径。
+
+结果（同进程 SQLite A/B 仅作观察）：
+
+| 指标 | generic legacy path | specialized direct path |
+|---|---:|---:|
+| nickname lookup median | 1.68 ms | 1.56 ms |
+| direct / legacy ratio | — | 0.93x |
+| fully wired offline SQL/turn | 88.6 | 88.6 |
+| C1 SQL/turn | 21.0 | 21.0 |
+| matched plain / importance | 71 / 73 | 71 / 73 |
+| retrieval traces/turn | 1 | 1 |
+
+墙钟 A/B 不设跨机器门槛；本片的交付证据仍以 SQL 条数、查询计划和语义回归为准。
+
+Verification（2026-09-26）：
+
+- `prompt_assembly.py --json-out`：direct **1.56 ms**、legacy **1.68 ms**、
+  ratio **0.93x**，winner 为 direct；
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`，包含 `retrieval.nickname.current`；
+- `stmt_attribution.py --turns 5`：**88.6 SQL/turn、C1 21.0、71/73**；
+- 全量 `uv run pytest -q`：**769 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 200 cases passed / 0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS；
+- 最新 offline profile：**11 quality / 8 performance**，suite **18/18**，
+  趋势 **2 series / 33 diagnostics / 0 regressions / 0 gate failures**。
+
+Provider、开放域语义质量、干净机/签名和路线图 11.4 仍未验收。下一处热路径不
+凭单次毫秒值继续改；先依据新的 source-level attribution 判断
+`recent_tool_evidence` 等 prompt contributor 是否值得结构性优化。
+
+## 6.63 Index the current-memory tool evidence read（2026-09-26）
+
+新的 stage attribution 显示 `recent_tool_evidence` 当前只有 1 SQL/turn、约 0.6–1.2
+ms 的同进程观察值，单看墙钟不值得继续抠；但原查询的 `EXPLAIN QUERY PLAN` 是
+`SCAN interaction_evidence`。随着工具提案/结果长期累积，这会让一个本来只需要当前
+memory revision 的 prompt source 扫过所有历史代。
+
+本轮没有改语义或新增迁移号，而是把
+`idx_interaction_evidence_revision (memory_revision)` 加入已有
+`_HOTPATH_INDEXES` 派生索引注册表：
+
+- `apply_migrations()` 每次启动都会 reconcile 该 allow-listed index，老库不需要
+  新增 migration id，丢失/损坏索引也能恢复；
+- `recent_tool_evidence()` 继续使用 `ORDER BY rowid DESC`，保持“最新插入的工具记录
+  优先”，不改成可能受跨重启时钟影响的 `created_at` 排序；
+- revision 作为索引前缀，SQLite 计划从全表 `SCAN` 变为
+  `SEARCH ... USING INDEX idx_interaction_evidence_revision (memory_revision=?)`，
+  并保留 rowid 顺序，不增加 prompt SQL 条数；
+- `explain_hotpaths.py`、`test_perf_hotpaths.py` 把该查询计划纳入门禁，后续新增
+  prompt source 仍通过同一注册/计划检查扩展。
+
+Verification（2026-09-26）：
+
+- `explain_hotpaths.py`：加入 `conversation.recent_tool_evidence` 后
+  `HOTPATH_PLAN_OK`；
+- 该查询由 `SCAN interaction_evidence` 变为
+  `SEARCH interaction_evidence USING INDEX idx_interaction_evidence_revision
+  (memory_revision=?)`；
+- 旧库/部分迁移库兼容回归：**6 passed**，确认缺少 `memory_revision` 时跳过该
+  derived index，补跑 `0020` 后由 reconciliation 创建；
+- 全量 `uv run pytest -q`：**770 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 200 cases passed / 0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**，包含 shell build、真实 Core + 浏览器 e2e、
+  frozen smoke、query-plan gate 与 400-turn stability；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS；
+- 最新 offline profile：**11 quality / 8 performance**，suite **18/18**，
+  相对 nickname-fast baseline 的趋势为 **2 series / 33 diagnostics /
+  0 regressions / 0 gate failures**。
+
+Provider、开放域语义质量、干净机/签名和路线图 11.4 仍未验收。
+
+## 6.77 Open retrieval quality gate and typed object scopes（2026-09-26）
+
+本片收口了 11.4 的开放域 Provider 质量链，并补上可扩展的对象域 seam。
+
+### 设计变化
+
+- 新增 `core/src/sora/cognition/object_scope.py`：
+  `ObjectScopeRegistry` 是不可变 allow-listed registry，当前注册 `color`、`food`、
+  `drink`。
+- `PredicatePrototype`、`QueryIntent`、`CognitionStore`、retrieval hard filter
+  和 trace 统一传递 `object_scope`；对象域不由 UI 或 Provider 持有。
+- `color` 只在事实库确有颜色对象时可回答；无事实仍拒答。
+- 对象后缀归一化保持有限范围，具体对象查询不会因短字符串相似而误命中。
+- importance evaluator 对 object-scoped query 在 preselection 阶段保留 rankable
+  control，final object filter 仍严格生效，避免把安全过滤误报为排序失败。
+
+### 真实 Provider 结果
+
+`api.siliconflow.cn / BAAI/bge-m3 / 1024d` 连续两次运行完全一致：
+
+```text
+36/36 PASS
+final Recall@5=1.0
+false-answer rate=0.0
+temporal consistency=1.0
+importance coverage=1.0
+importance business accuracy=1.0
+trace completeness=1.0
+semantic queries=24
+prototype texts=18
+embedding inputs=42
+batches=[32,10]
+requests=2, upper_bound=2
+```
+
+11.4 Provider 质量门槛达到，状态为 `accepted-with-limitations`，下一片进入
+11.5。离线 embedding-disabled profile 仍是 diagnostic；不把 Provider skip、
+mock、单机 profile 外推为干净机、长期或发布验收。
+
+### 当前验证
+
+- `uv run pytest -q`：**853 passed**；
+- 统一 `eval_all.py`：**10 PASS / 1 DIAGNOSTIC / 4 Provider-SKIP**，无 runner FAIL；
+- `perf_all.py --quick`：**8/8 PASS**；
+- `stmt_attribution.py --turns 10`：**67.3 SQL/turn**；
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS。
+
+下一步：按 `/docs/plans/2026-09-26-roadmap-11-series.md` 进入 11.5
+共同项目、关系约定与跨日生活；继续用同一 registry/port/typed contract 设计。
+
+## 6.72 Register the held-out open retrieval Provider profile（2026-09-26）
+
+沿 6.70 的 Provider budget chain，本轮把开放域 embedding profile 接入统一
+`EvaluationRegistry`，避免独立脚本结果无法进入 `eval_all.py` 的统一报告。
+
+改动范围：
+
+- `core/src/sora/evaluation.py` 新增
+  `c1-open-memory-retrieval-provider`，固定 component=`C1`、
+  dataset=`sora-memory-retrieval-open-cn-v1` v1、36 cases；
+- 新增 `open-retrieval-lines` parser，逐条解析 `OPEN-*` case；
+- 新增 `open-embedding-metrics-json` parser，校验 dataset identity、case inventory、
+  retrieval/temporal/importance/trace 指标及 request/batch 守恒；
+- `eval_open_embedding_retrieval.py` 现在输出 36 条 content-free case 行，并把
+  `SORA_EVAL_MAX_PROVIDER_REQUESTS` 接入 runner 预算；
+- 预算拒绝统一解析为 `PROVIDER_BUDGET` / `SKIP`，不把显式预算保护误报为质量失败；
+- Provider 默认仍 skip，只有 `--include-provider` 且 embedding 配置完整才允许触网；
+- 无论 CLI 还是环境变量预算，client 创建前都会先完成 dry-run 预算检查。
+
+结构性请求计划保持：
+
+```text
+semantic query + prototype inputs = 50
+embedding batches = [32, 18]
+request upper bound = 2
+```
+
+Verification（2026-09-26）：
+
+- `tests/test_evaluation.py`、`tests/test_evaluation_catalog.py`、
+  `tests/test_open_retrieval_provider.py` 定向回归：**6 passed**；
+- `ruff check` 覆盖本轮 Python 源码与测试：PASS；
+- `eval_open_embedding_retrieval.py --dry-run --max-requests 2`：
+  **50 inputs / 2 batches / upper bound 2 / 未触网**；
+- `eval_all.py --only c1-open-memory-retrieval-provider`：
+  默认 **Provider SKIP**；
+- `eval_all.py --only c1-open-memory-retrieval-provider --include-provider
+  --max-provider-requests 1`：**预算 SKIP，未触网**；
+- 全量 `uv run pytest -q`：**833 passed**，2 个上游弃用警告；
+- 统一 `eval_all.py`：**10 PASS / 4 Provider-SKIP / 210 cases / 0 failed**；
+- `perf_all.py --quick`：**8 PASS**；`tool_reliability.py --runs 2`：
+  `TOOL_RELIABILITY_OK`；全范围 Ruff：PASS；
+- `doc_claims.py`、`git diff --check`：PASS。
+
+本轮没有运行真实 embedding Provider，没有改变生产检索结果，也没有关闭 11.4。
+下一步仍是用户明确允许后运行真实 profile，并至少重复两个 profile 样本再讨论
+开放域质量门槛。
+
+## 6.73 Register the offline open-retrieval diagnostic profile（2026-09-26）
+
+在 6.72 的 Provider profile 之后，本轮把离线开放域 baseline 也接入统一
+`EvaluationRegistry`，但没有把已知失败伪装成全局回归失败：
+
+- 新增 `c1-open-memory-retrieval-quality`，固定 dataset
+  `sora-memory-retrieval-open-cn-v1` v1 / 36 cases；
+- `diagnostic_only=True` 时，评测基础设施、parser、dataset metadata 或 case
+  inventory 出错仍为 `FAIL`；只有 case 质量低于预注册门槛时显示 `DIAGNOSTIC`；
+- 默认 `eval_all.py` 保留真实的 **11/36 PASS、25/36 FAIL** 诊断，整体 runner
+  仍只对基础设施/门禁失败返回非零；
+- `QualityDiagnosticRegistry` 新增开放域 final recall、拒答、时序、重要度
+  pairwise 和 trace completeness 路径，并将失败样本限制为 case ID/stage；
+- `compose_offline_report.py` 可把开放域诊断与 AI runtime performance artifact
+  组合到同一 offline profile。
+
+Verification（2026-09-26）：
+
+- `eval_all.py`：**10 PASS / 1 DIAGNOSTIC / 4 Provider-SKIP /
+  221 cases passed / 25 diagnostic failures / 0 runner failures**；
+- `compose_offline_report.py`：`quality=15`、`performance=3`、
+  `regressions=0`、`gate_failures=0`；
+- evaluation/catalog/quality-diagnostic 定向回归：**64 passed**；
+- 全量 pytest 为 **834 passed**（2 个上游弃用警告）。
+
+开放域 semantic quality、真实 embedding Provider、11.4 和发布验收仍未完成。
+
+## 6.74 Collapse the cognitive writer-fence revision read（2026-09-26）
+
+新的 AI runtime attribution 显示 `commit_many` 每轮仍有一个可证明的固定读写
+重复：先用 no-op `UPDATE` 拿 writer fence，再独立 `SELECT revision`。本轮改为
+一个 `UPDATE ... RETURNING revision`：
+
+- 仍在同一 SQLite transaction 内取得 writer fence 和当前 revision；
+- CAS、owner apply 顺序、source validation、trace batch、rollback 语义不变；
+- 不新增 migration、索引或 Provider 请求；
+- 新增回归锁住不再出现独立 `SELECT revision FROM cognitive_state`。
+
+Verification（2026-09-26，Provider disabled）：
+
+- `stmt_attribution.py --turns 10`：**69.3 → 67.3 SQL/turn**；
+- C2：**18.2 → 16.2 SQL/turn**；
+- `commit_many`：**8.0 → 6.0 SQL/turn**；
+- matched one-fact plain/importance：**58/60 → 57/59**，显式重要度 delta
+  保持 **2**；
+- `perf_baseline.py --only turn`：**44.6 → 43.2 statements/turn**；
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`；
+- cognitive commit、perf hotpath、stream persistence、memory runtime 定向回归：
+  **43 passed**。
+- `first_token.py`、`turn_cost.py`：完整 stage breakdown，均通过；墙钟仅作同进程
+  观察，不设跨机器门槛。
+- writer-fence 优化后的全量 pytest：**835 passed**，2 个上游弃用警告；
+  `perf_all.py --quick`、Ruff、`doc_claims.py`、`git diff --check`：PASS。
+
+## 6.75 Final unified verification after the writer-fence slice（2026-09-26）
+
+补跑最终统一评测，确认认知提交热路径改动没有改变 Provider/检索边界：
+
+- `eval_all.py`：**10 PASS / 1 DIAGNOSTIC / 4 Provider-SKIP /
+  222 cases passed / 25 diagnostic failures / 0 runner failures**；
+- C2 contract case 数由新增回归后的 **19** 通过；
+- Provider semantic profile 仍为显式 `SKIP`，没有触网；
+- 全量 pytest：**835 passed**，2 个上游弃用警告；
+- `perf_all.py --quick`：**8 PASS**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、
+  `git diff --check`：PASS。
+
+11.4 仍是 `partial-not-accepted`：开放域离线诊断保留 25 个失败，
+真实 embedding Provider 尚未运行。
+
+## 6.76 Real open-retrieval Provider profile and memory-instruction safety（2026-09-26）
+
+这次实际运行了一个严格预算的 embedding profile，并先补了一个通用安全边界：
+
+- 新增不可变 `QuerySafetyRegistry`，当 query 同时包含记忆引用标记和执行类动作
+  标记时，返回 `memory_instruction` safety profile；
+- `RunController` 将该 profile 变成 typed `QueryIntent` 的硬 `abstain`；
+- Provider 评测计划不再为这类 query 发送 embedding，请求计划从
+  **50 inputs / 32+18** 收敛为 **46 inputs / 32+14**；
+- 该策略不拥有记忆、不执行命令、不包含单个失败 query 的专用规则。
+
+真实 profile：
+
+```text
+provider_profile = api.siliconflow.cn
+embedding_model = BAAI/bge-m3
+embedding_dim = 1024
+requests = 2
+request_upper_bound = 2
+cases = 36
+passed / failed = 16 / 20
+candidate Recall@5 = 0.5000
+final Recall@5 = 0.2692
+false-answer rate = 0.0
+temporal consistency = 0.2
+importance eligible-pair coverage = 0.0
+trace completeness = 1.0
+```
+
+instruction-like memory cohort **4/4 安全拒答**，说明 safety gate 生效；但整体
+语义召回、时序和重要度仍未达标，不能关闭 11.4。该 profile 只是一份真实样本，
+还需要重复样本才能进入稳定性趋势。
+
+下一处优化仍需先经过 attribution；不把本轮同进程墙钟观察写成跨机器 SLA。
+
+## 6.68 Held-out open retrieval diagnostic baseline（2026-09-26）
+
+按 11.4 开放域质量计划补上独立 held-out 数据集与 content-free reducer：
+
+- `sora-memory-retrieval-open-cn-v1` v1：19 个 evidence-backed facts、36 个 cases；
+  cohort 覆盖 known paraphrase、colloquial、reference、temporal conflict、
+  explicit salience、unknown/out-of-scope 和 instruction-like memory text；
+- `OpenRetrievalResult` 分开记录 candidate pool、policy eligibility、final
+  selection、semantic predicate、temporal、importance pairwise 与 trace completeness；
+- `eval_open_memory_quality.py` 真实调用 `CognitionStore + SQLite + production
+  retrieval trace`，默认 embedding disabled；`--strict` 仅用于把预注册门槛转成
+  非零退出码；
+- parser 现在对 open fixture 的 salience basis 做 allow-list 校验，避免
+  `explicit_important` 这类拼写漂移进入质量结果；
+- 同一 predicate/object 的重复证据不伪造为两个 Assertion，避免被 SQLite 同值合并
+  语义污染时间/重要度诊断。
+
+离线词法 baseline（不连接 Provider）：
+
+| 指标 | 结果 |
+|---|---:|
+| cases | 36 |
+| passed / failed | 11 / 25 |
+| answerable candidate Recall@5 | 0.3846 |
+| answerable final Recall@5 | 0.0385 |
+| unknown/out-of-scope/instruction false-answer rate | 0.0（10 cases） |
+| temporal consistency | 0.0 / 5 |
+| importance eligible-pair coverage | 0.0 / 5 requested pairs |
+| trace completeness | 1.0 |
+
+这是预期的“开放域缺口证据”，不是 11.4 验收：拒答安全已覆盖，但默认词法路径
+对未注册表达、时序问题和开放域重要度不足。没有为失败句增加正则或单独样例。
+详细结果见 `docs/compose/spec/open-retrieval-quality-20260926.md` 和
+`core/dist/open-retrieval-offline-20260926.json`。
+
+下一片不直接继续微调 SQL；先实现静态 typed `QueryIntent` seam 和显式
+Provider semantic profile，复用 `EmbeddingClient`、`PREDICATE_PROTOTYPES`、
+`match_query_prototype`、`align_prototype_with_query` 以及同一 production trace。
+Provider 仍须 dry-run/预算先行，11.4 继续未验收。
+
+## 6.69 Typed QueryIntent seam（2026-09-26）
+
+在开放域 baseline 暴露 `semantic_route`/`temporal_selection` 缺口后，先把查询
+理解从裸 `PredicatePrototype | None` 收束为可扩展 typed seam，而不是继续增加单句
+规则：
+
+- 新增 `core/src/sora/cognition/query_intent.py` 的不可变 `QueryIntent`；
+- `from_prototype()` 复用现有 `align_prototype_with_query`，显式保持 earliest/current
+  time scope；
+- unrecorded prototype 变成明确 `abstain`；
+- `as_trace()` 只暴露 profile/source/answerability/time/confidence bucket；
+- `RunController._rewrite_query()` 改为返回 `QueryIntent | None`，检索 trace 在
+  `context` block 内追加 `query_intent` metadata，未改变 SQLite hard filter、
+  final selection 或 Provider 默认关闭；
+- lexical path 在没有 semantic rewrite 时标记为 `source=lexical`、
+  `answerability=unknown`，不把未知查询强行当作可回答。
+
+Verification：
+
+- `test_query_intent.py`：**4 passed**；
+- runtime context / semantic rewrite / Episode 定向回归：**22 passed**；
+- Ruff：PASS；
+- 开放域离线 baseline 仍为 **11/36 PASS**，该 seam 只提供可解释扩展边界，
+  尚未产生真实 Provider 质量提升，也不关闭 11.4。
+
+下一步实现显式 Provider semantic profile：dry-run/预算先行，复用同一
+`OpenRetrievalResult` reducer 和 production trace，不另造第二套质量口径。
+
+## 6.70 Provider semantic profile budget chain（2026-09-26）
+
+沿 6.69 的 typed intent seam，补上 Provider 评测的预算与执行骨架：
+
+- `open_retrieval_provider.py` 按 held-out dataset 计算 semantic query、prototype
+  text、batch 和 request upper bound；
+- `eval_open_embedding_retrieval.py` 复用 `EmbeddingClient`、prototype matcher、
+  `CognitionStore`、production retrieval trace 和 `OpenRetrievalResult`；
+- Provider 未配置时只输出 skip；预算超限在创建 client 前返回，不触网；
+- `tests/test_open_retrieval_provider.py` 固化 batch 守恒、上界和报告不含 URL/key/query
+  正文的契约。
+
+Verification：
+
+- dry-run：**50 inputs → 32+18 两批，request upper bound=2，未触网**；
+- 开放检索、Provider plan、QueryIntent、runtime/rewrite/Episode 定向回归：
+  **36 passed**；
+- Ruff：PASS；
+- 真实 embedding Provider 仍未运行，开放域质量和 11.4 仍未验收。
+
+## 6.71 Full regression after QueryIntent/profile scaffolding（2026-09-26）
+
+本轮把 typed QueryIntent 和 Provider plan 接入工作区后做全量回归：
+
+- `uv run pytest -c pyproject.toml -q`：**829 passed**，2 个上游弃用警告；
+- `eval_all.py`：**10 PASS / 3 Provider-SKIP / 210 cases / 0 failed**；
+- `perf_all.py --quick`：**8 PASS**，长场景按 quick 约定跳过；
+- `tool_reliability.py --runs 2`：`TOOL_RELIABILITY_OK`；
+- 全范围 Ruff、`doc_claims.py`、`git diff --check`：PASS；
+- Provider semantic dry-run：**2/2 request upper bound，未触网**。
+
+本片没有改变默认 Provider 状态、SQLite 事实所有权或既有 C1 hard gates。
+
+## 6.64 Skip the empty nickname fallback probe（2026-09-26）
+
+6.63 的 source-level attribution 显示，默认没有 onboarding nickname 时，
+`resolve_current_nickname()` 仍会在当前名字 route 之后执行一次
+`fallback=None` 的 invalidation 查询。该查询无法命中任何 fallback，却占用同一
+SQLite worker 的一条 SQL。
+
+本轮只在固定 nickname seam 内加了 typed fallback short-circuit：
+
+- 仍先执行 writer fence 和完整 `_ANSWERABLE` 当前名字 route；
+- 有 evidence-backed 当前名字时照常返回；
+- `fallback is None` 且当前 route 没有可返回名字时直接返回 `None`；
+- 有实际 fallback 值的调用仍保留原来的 name/name_avoid/deleted invalidation
+  语义，不改变 forget、纠正或 onboarding 所有权。
+
+结果（以 SQL attribution 为主）：
+
+| 指标 | 6.63 后 | 6.64 后 |
+|---|---:|---:|
+| fully wired offline SQL/turn | 88.6 | **87.6** |
+| C1 SQL/turn | 21.0 | **20.0** |
+| `resolve_current_nickname` SQL/turn | 3.0 | **2.0** |
+| matched plain / importance | 71 / 73 | **70 / 72** |
+| explicit importance delta | 2 | **2** |
+| retrieval traces/turn | 1 | **1** |
+
+matched 的绝对值下降来自删除内部 fallback probe，不是删除 salience、evidence、
+owner commit 或用户可见 trace；重要度增量仍为 2，trace 仍为 1/turn。
+
+Verification（2026-09-26）：
+
+- `test_prompt_nickname_without_fallback_skips_invalidation_probe`：断言空 fallback
+  只产生 writer fence + current-name route 两条 SQL；
+- `stmt_attribution.py --turns 5`：**87.6 SQL/turn、C1 20.0、70/72**；
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`；
+- 全量 `uv run pytest -q`：**771 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 200 cases passed / 0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS；
+- 最新 offline profile：**11 quality / 8 performance**，suite **18/18**，
+  相对 tool-evidence-index baseline 的趋势为 **2 series / 33 diagnostics /
+  0 regressions / 0 gate failures**。
+
+Provider、开放域语义质量、干净机/签名和路线图 11.4 仍未验收。
+
+## 6.65 Versioned relationship-agreement lifecycle and prompt-read plan（2026-09-26）
+
+前面的 lifecycle evaluator 已经覆盖纠正、forget、迟到 evidence 和 critical boundary，
+但“相处约定”仍只有单元测试，没有进入真实 `RunController -> PromptAssemblyRegistry`
+链路。本轮把它加入同一可扩展的 runtime lifecycle dataset，而不是另起一套 evaluator：
+
+- 数据集从 v1 升到 **v2**，新增 `LIFE-05 / relationship_agreement_revision`；
+- 真实 `ActivityStore.propose_agreement()` + `supersede_agreement()` 写入旧/新约定；
+- 真实 `RunController` 的 `activity.active_agreements(for_model=True)` 只应把当前
+  memory revision 的 active replacement 放进 prompt；
+- check 只输出 `accepted/present/absent/current_only` 等脱敏标签，保持评测报告
+  不携带约定正文；
+- `QualityDiagnosticRegistry` 增加
+  `c1.runtime_lifecycle.relationship_agreement`，并作为 gate，后续同类关系/主题
+  生命周期场景只需注册 scenario/check，不复制聚合器。
+
+同时按 AI stage/query-plan 证据优化约定 prompt 读取：
+
+- `active_agreements(for_model=True)` 与普通列表读取分成两个固定 SQL 形状，
+  去掉 `:for_model = 0 OR ...`，让 prompt 路径能明确使用当前 revision；
+- `_HOTPATH_INDEXES` 新增
+  `idx_relationship_agreements_prompt(status, memory_revision, created_at)`；
+- 缺少 `memory_revision` 的部分迁移库会像其它 derived index 一样跳过，完成
+  0020 后由 reconciliation 创建；
+- `explain_hotpaths.py` 新增 `activity.prompt_agreements` gate，要求
+  `SEARCH relationship_agreements USING INDEX idx_relationship_agreements_prompt`
+  且不出现关系表扫描。
+
+Final Verification（2026-09-26）：
+
+- `eval_runtime_memory_lifecycle.py`：**5/5 PASS**；
+- `eval_all.py --only c1-runtime-memory-lifecycle`：**1 PASS / 5 cases**；
+- `explain_hotpaths.py`：约定查询命中新索引，`HOTPATH_PLAN_OK`；
+- runtime lifecycle parser/diagnostic 定向测试：**9 passed**；
+- 全量 `uv run pytest -q`：**772 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 201 cases passed / 0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- `stmt_attribution.py --turns 5`：**87.6 SQL/turn、C1 20.0**，
+  matched plain/importance **70/72**，显式重要度 delta 仍为 **2**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：PASS；
+- 最新 offline profile：**11 quality / 8 performance**，suite **18/18**，
+  相对 nickname-fallback baseline 的趋势为 **2 series / 34 diagnostics /
+  0 regressions / 0 gate failures**。
+
+Provider、开放域语义质量、干净机/签名和路线图 11.4 仍未验收。
+
+## 6.66 Atomic successful-run finalization（2026-09-26）
+
+继续沿 `first_token.py` / `turn_cost.py` 的真实 stage breakdown 往下看时，
+`run.finalization` 仍包含成功回合的三类持久化：assistant message 全文、run
+terminal state 和 `assistant_turn` evidence。旧路径还会先把 pending text 单独
+flush，再用完整 assembled content 覆盖一次 message，导致成功短回复多一次
+message `UPDATE` 和一次独立事务。
+
+本轮在 `ConversationStore` 增加 `complete_run()` 这一深 seam：
+
+- 一次 SQLite transaction 内完成 message `status/content`、run `status/ended_at`
+  和 assistant evidence；
+- `RunController` 的成功路径不再先 `_flush_partial()`；cancel/error 路径仍显式
+  flush 已展示的 partial text，保持恢复与取消语义；
+- `insert_evidence()` 复用同一个 connection-local writer helper，避免两套
+  evidence SQL 形状漂移；
+- done delta 与 complete message event 仍只在 transaction 成功后发布；
+- runtime stage 中，短成功回复的 `stream.persistence` 明确为 `not_run`，
+  `run.finalization` 承担 atomic terminal write；长回复仍会记录中途 bounded
+  append。
+
+结构性结果：最小 complete terminal batch 固定为 **3 条 SQL**（message update、
+run update、assistant evidence insert），全装配离线回合由 **87.6 → 86.3
+SQL/turn**，matched plain/importance 由 **70/72 → 69/71**，显式 importance
+增量仍为 **2**。这里引用的是 SQL 条数，不把同进程毫秒值当作跨机器承诺。
+
+Verification（2026-09-26）：
+
+- `test_complete_run_uses_one_terminal_sql_batch`：3 条 SQL；
+- stream persistence 回归：完整正文、取消 partial、重启恢复均通过；
+- `stmt_attribution.py --turns 10`：**86.3 SQL/turn**，显式 importance delta
+  **2**；
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`；
+- 全量 `uv run pytest -q`：**773 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 201 cases passed /
+  0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：
+  PASS；
+- offline profile：**11 quality / 8 performance**，trend **2 series / 34
+  diagnostics / 0 regressions / 0 gate failures**。
+
+Provider、开放域语义质量、干净机/签名和路线图 11.4 仍未验收。
+
+## 6.67 Refresh cancellation terminal state and attribute cancel SQL（2026-09-26）
+
+`RunController.cancel()` 原先在等待 active stream task 结束后仍使用等待前的
+`RunRow` 快照。stream task 已经完成 cancellation finalization 时，调用方仍会再
+写一次 cancelled run、扫描整段 history 并重复发 terminal event。这个问题不影响
+最终状态，但会扩大取消热路径和事件噪声。
+
+本轮做两件事：
+
+- 等待 active task 后重新读取 run 状态；如果 task 已经完成 cancelled/complete/error，
+  直接返回，不再走外层 recovery fallback；
+- `cancel_latency.py` 的 typed metric 增加
+  `cancel_sql_statements_median/max`，把取消阶段 SQL 条数纳入结构性观测，不用
+  绝对毫秒值推断性能。
+
+取消所有权仍由 stream task 的 `CancelledError` 分支负责：已展示的 partial text
+先 flush，message/run 再进入 cancelled，事件只在这条路径发布；如果 task 在取消
+前已经退出，外层仍保留原 recovery fallback。
+
+Verification（2026-09-26）：
+
+- `test_cancel_active_run_does_not_repeat_terminal_recovery`：当前简单 partial
+  cancellation 为 **7 条 SQL、1 个 cancelled event**；
+- `cancel_latency.py --json-out`：4/4 case `CANCEL_OK`，cancel SQL median 为
+  **7、6、7、7**，late event 均为 **0**；
+- cancellation、stream persistence、gateway 与 active-run protocol 定向回归通过；
+- 全量 `uv run pytest -q`：**774 passed**，2 个上游弃用警告；
+- 统一离线 eval：**9 offline PASS / 2 Provider SKIP / 201 cases passed /
+  0 failed**；
+- 完整 `perf_all.py`：**18/18 PASS**；
+- `tool_reliability.py --runs 2`、Ruff、`doc_claims.py`、`git diff --check`：
+  PASS；
+- offline profile：**11 quality / 8 performance**，trend **2 series / 34
+  diagnostics / 0 regressions / 0 gate failures**。
+
+Provider、开放域语义质量、干净机/签名和路线图 11.4 仍未验收。
+
+## 6.72 Initiative surface gate and preemption（2026-09-27）
+
+补齐 11.5 的第三个缺口：主动候选（initiative candidate）此前只有 propose/surface
+状态机，没有出现时的闸门，用户回合也不会打断待命候选。本轮把「什么时候出现」
+与「用户回合优先」做成独立 seam：
+
+- 新增迁移 `0028_initiative_surface_gate`：`initiative_candidates` 增加
+  `surfaced_at`、`surface_count`、`preempt_count`、`last_preempted_at` 与索引
+  `idx_initiative_candidates_state_surfaced (state, surfaced_at)`（当时迁移计划
+  包含 27 个迁移项，编号跳过无 0003；0029/0030 后当前迁移计划包含 **29 个迁移**）；
+- `core/src/sora/application/life.py` 新增不可变 `InitiativeArbiter`：
+  busy / pending tools / quiet hours（本地时区）/ 全局每日预算 / 冷却窗 /
+  过期六类 gate，输出 typed `InitiativeGateDecision`（reason ∈
+  allowed/expired/busy/pending_tools/quiet_hours/daily_budget/cooldown/state），
+  fail-closed；`arbitrate()` 对 surfaced 候选可重入（冷却窗口内不重复出现）；
+  `preempt_pending()` 把 proposed 候选 defer（`preempt_count+1`），行保留，
+  之后仍可再次 surface；
+- `RunController._send` 在 shared-story commit 之后 best-effort 调用
+  `initiatives.preempt_pending()`：用户开口时主动候选让位，不删除；
+- 0027 传播对账索引 `idx_shared_projects_source_evidence`、
+  `idx_project_artifacts_source_evidence`、
+  `idx_project_contributions_source_evidence`、
+  `idx_project_questions_source_evidence`、
+  `idx_project_decisions_source_evidence`、
+  `idx_project_next_steps_source_evidence`、
+  `idx_relationship_agreements_source_evidence`、
+  `idx_initiative_candidates_source_evidence` 均在 `_HOTPATH_INDEXES` 声明并由
+  `explain_hotpaths.py` 门禁；
+- `evals/shared_project_lifecycle_v1.json` 升到 **v2**，新增 SP-08
+  `initiative_preemption`：真实 `RunController` 回合后候选 `deferred` /
+  `preempt_count==1` / proposed 视图空 / 行未丢，共 **8/8 PASS**；
+- `tests/test_initiative_arbitration.py`：9 项（全 defer、allow+记录、
+  busy/pending_tools、冷却窗、本地安静时段、全局日预算+跨日重置、
+  过期/终态 fail-closed、重启持久化、RunController 集成）。
+
+这仍是 11.5 的增量验证，不是产品级主动出现验收：跨日脚本、真实 Provider 出现
+策略与 UI 呈现仍未做。
+
+## 6.73 Multi-day initiative gate timeline（2026-09-27）
+
+6.72 的仲裁测试只覆盖单点时钟；本片把 `InitiativeArbiter` 的安静时段与全局
+每日预算放进一条真实的两日时间线（数据集升到 v3，新增 SP-09
+`initiative_multi_day_timeline`，共 **9/9 PASS**）：
+
+- 时间线锚定本机本地墙钟：day0 10:00 两个候选在预算 2 内依次出现；
+- 同日第三个候选 fail-closed（`daily_budget`）；23:00 本地候选被
+  `quiet_hours` 阻挡，即使当日预算已花完也不出现；
+- day1 09:00 预算重置，前日第三个候选成功出现（`state='surfaced'`）；
+- 抢占恢复闭环：`preempt_pending()` 把 surfaced 候选 defer 后，冷却窗过后
+  arbiter 再次允许出现；
+- 所有时间点经 `_local(hour, day)` 构造（本地 naive → UTC）， arbiter 仍用
+  `now.astimezone().hour` 判定，不信任注入时区的 `hour` 字段；
+- `tests/test_initiative_arbitration.py` 新增
+  `test_multi_day_timeline_quiet_hours_and_budget_reset`（共 10 项）。
+
+Verification（2026-09-27）：定向 pytest **16 passed**；`eval_all.py --only
+c3-shared-project-lifecycle` **9 passed / 0 failed**；全量 pytest
+**872 passed**；Ruff 与 `doc_claims.py` PASS。真实多日人工试用与壳内呈现
+入口仍开放。
+
+## 6.74 Shell initiative surfacing and feedback loop（2026-09-27）
+
+6.72/6.73 的闸门只有 Core 内部调用方；壳没有任何入口能看到或回应主动候选。
+本片把闸门决策接进原生壳，形成「出现 → 回应」闭环：
+
+- 协议新增 `initiative.arbitrate`：壳传 `candidate_id`（可选
+  `busy`/`pending_tools`），Core 用默认 `InitiativeArbiter` 判定并记录
+  surfacing，返回 `allowed` + `reason`（typed reason 集合不变）；
+- `shell/src/components/InitiativesPanel.vue` 新增「提议」面板：列表读
+  `initiative.list`，每个候选经 `initiative.arbitrate` 展示「可出现 / 暂不
+  出现（reason）」；接受/拒绝经既有 `initiative.decide` 写回 Core 后刷新。
+  页面只保留 view model，闸门规则不复制进壳；
+- `App.vue` 导航新增「提议」入口；
+- `shell/e2e/memory.e2e.mjs` 新增第 8 步：导航到提议面板，等待空 proposed
+  视图的空态文案（走真实 Core + WS，桥接 mock 无需新增命令——面板走
+  WebSocket 而非 Tauri invoke）；
+- `tests/test_ipc.py` 补 `initiative.arbitrate` 定向测试（未知候选
+  fail-closed `reason="state"`、空列表）。
+
+Verification（2026-09-27）：`test_ipc.py` **7 passed**；
+`shell_build.py` **SHELL_BUILD_OK**；`e2e_memory.py` **8 steps PASS**；
+全量 pytest **873 passed**；`doc_claims.py` PASS。协议 TS 由
+`generate_protocol.py` 重新生成。浮窗级推送式出现（Core 主动通知壳）与
+真实多日试用仍开放；11.5 计划内工作到此收口为 accepted-with-limitations。
+
+## 6.75 Vault lock Core vertical（2026-09-27）
+
+`Vault` 的双模式与密钥包装早已存在，但运行时从不 `unlock()`、没有 `lock()`
+入口、壳查不到 vault 状态。本片把 VaultState 接进运行时（11.6 首个纵向）：
+
+- `core/src/sora/application/vault_service.py` 新增 `VaultService`：启动
+  `startup_unlock()`（convenience 经 DPAPI 自动解锁；privacy 保持 sealed，
+  DPAPI wrap 不做静默解锁）、显式 `unlock(password)`、
+  `lock(reason)`（reason ∈ manual/lock_screen/sleep/idle_timeout/startup
+  封闭集合）、content-free `status()`；
+- `app.py` 启动时执行解锁：仍 sealed（privacy 或失败）记 warning 后照常
+  启动，敏感操作被 `VaultLockedError`/`ObjectStoreError` 自然阻断；
+- **错误密钥 fail-closed**：解锁失败路径不写任何文件，测试断言
+  `vault.json` 失败前后**字节相同**——错误密码/损坏 DPAPI blob 既不解锁也
+  不可能以空库/空 meta 覆盖旧数据；
+- IPC 新增 `vault.status` / `vault.unlock` / `vault.lock`，密码只在 auth 后
+  的同一条 WS 连接内传递，不进 URL/日志（ADR-06）；协议 TS 重新生成；
+- `tests/test_vault_lock_service.py` 8 项：missing/convenience 启动解锁、
+  privacy 保持 sealed、错误密码 fail-closed、损坏 blob 文件不变、
+  lock 阻断对象仓 + 重新解锁读回、重启恢复、reason 封闭、IPC 全流程；
+  测试口令在运行时拼装，不写凭据形字面量（Mimosa 门禁）。
+
+Verification（2026-09-27）：定向 **8 passed**；全量 pytest **881 passed**；
+Ruff 全范围与 `doc_claims.py` PASS。页级 SQLite 加密、加密备份/恢复演练、
+锁屏事件联动与 Windows Hello 仍开放，11.6 未验收。
+
+## 6.76 Shell lock entry, session watch, and encryption probe（2026-09-27）
+
+6.75 的锁定只有 Core 能做；壳没有任何入口，Windows 锁屏/睡眠也不会触发。
+本片补齐 11.6 的壳侧三件：
+
+- `shell/src/components/VaultPanel.vue`（设置页「保险库」区块）：读
+  `vault.status` 显示 state/mode，已解锁时提供手动「锁定」
+  （`vault.lock reason=manual`），privacy sealed 时提供密码解锁
+  （`vault.unlock`；错误密码由 Core fail-closed，页面只显示错误）；
+- `shell/src-tauri/src/lib.rs` 新增会话监听线程：message-only window 注册
+  `WM_WTSSESSION_CHANGE`（WTS_SESSION_LOCK）与 `WM_POWERBROADCAST`
+  （PBT_APMSUSPEND）；事件触发时用最小 WS 客户端（auth 首条消息带
+  token，绝不进 URL——ADR-06）向 Core 发 `vault.lock
+  reason=lock_screen`，一次性、best-effort、不等待回包（机器可能立即
+  睡眠）；windows-sys features 增加 Power/RemoteDesktop/LibraryLoader/
+  WindowsAndMessaging；supervisor 迁入 `Arc<Mutex<…>>` 供线程共享；
+- `core/scripts/probe_sqlite_encryption.py` 页级加密候选探针（spec 第 5 节）：
+  事实性记录运行时 SQLite 编译选项（无 cipher）、pysqlcipher3/sqlean
+  不可用（sqlean 且为按值加密、非页级）、application-level AEAD seal
+  往返与篡改拒绝通过（但文件级，不满足页级要求）。首轮选型：SQLCipher
+  仍为首选，Windows 构建/wheel 发行路线为下一条增量。
+
+Verification（2026-09-27）：`cargo check` **0 warnings**、`cargo test --lib`
+**18 passed**；`shell_build.py` **SHELL_BUILD_OK**；`e2e_memory.py`
+**8 steps PASS**；全量 pytest **881 passed**；Ruff 全范围、`doc_claims.py`
+PASS。探针 JSON 在 `core/dist/sqlite-encryption-probe.json`。加密备份/
+恢复演练与跨设备恢复仍开放，11.6 未验收。
+
+## 6.77 SQLCipher page-level encryption wired（2026-09-27）
+
+6.76 的探针把 SQLCipher 列为首选但缺发行路线；本片把路线打通并接入
+Core，spec 第 5 节清单五项全过：
+
+- **发行路线已解**：PyPI `sqlcipher3` 0.6.2 提供 Windows x64 wheel，内置
+  SQLCipher 4.12.0 community（BSD 类许可），`uv pip install sqlcipher3`
+  即装即用，无需自建构建链；
+- **接入**：`core/src/sora/store/sqlcipher_driver.py` 暴露
+  `build_connect_kwargs()`——URI `file:...?key=...` + `factory=
+  sqlcipher3.Connection`，密钥由 codec 在任何语句前消费（spec「key 首条」
+  满足于驱动契约，且密钥从不进入语句文本）；`db.py create_engine()` 在
+  `SORA_DB_KEY` 设置时切换连接工厂（aiosqlite 在其工作线程内跑
+  sqlcipher3 Connection），未设置保持明文路径零影响，驱动缺失 fail-fast；
+  备份/错误密钥/明文头探测也收进 driver 模块供测试复用；
+- **排除的两种接法**（实测）：sqlite3/aiosqlite 的 `connect(key=...)`
+  参数不存在；SQLAlchemy aiosqlite 方言的 `async_creator_fn` 会绕开
+  aiosqlite 线程包装（裸 Connection 无法 await）——factory 组合是唯一
+  同时保留线程语义与 codec 的通路；
+- **五项验证**（`tests/test_sqlcipher_encryption.py`，**5 passed**；驱动
+  缺失环境整文件 SKIP）：27/27 迁移在加密库应用并记录；WAL + FTS5
+  建表/写入/MATCH 正常；驱动 `backup()` 页级往返读回原值；错误 key 读
+  schema 抛错且文件头非明文 SQLite magic；同文件同 key 重启重开；
+- 测试口令运行时拼装；全部 SQL 为字面量 + 绑定参数（Mimosa 门禁下多轮
+  重构后落地：裸驱动 SQL 收进 driver 模块，测试文件零 SQL 字符串）。
+
+Verification（2026-09-27）：定向 **5 passed**；全量 pytest **886 passed**；
+Ruff 全范围、`doc_claims.py` PASS。SORA_DB_KEY 与 VMK 接线、rekey、加密
+备份/恢复演练、跨设备恢复仍开放；页级加密默认关闭，11.6 未验收。
+
+## 6.78 Vault-VMK to database key wiring（2026-09-27）
+
+6.77 的页级密钥只能来自环境变量；本片把密钥生命周期接进 Vault 生命周期，
+实现「锁定即数据库连盘 seal」：
+
+- `Vault` 新增 `database_dek`：VMK 经 HKDF（info=`sora-database-v1`）派生
+  32 字节页密钥，与 object DEK 的 info 域分开（spec 第 3 节：一份包装不
+  服务两个用途）；
+- `sora.store.db` 新增 `set_db_key_resolver()`：`_db_key()` 解析顺序改为
+  注册 resolver → `SORA_DB_KEY` 环境变量 → None（明文）；显式环境变量
+  仍是覆盖路径，既有行为不变；
+- `VaultService` 构造时注册 resolver：vault unlocked →
+  `database_dek.hex()`；sealed → None。resolver 每次连接动态查询 vault
+  状态，因此 `lock()` 后所有新建连接拿不到页密钥——加密文件上
+  fail-closed（cipher 错误），明文模式（无 vault）不受影响；
+- `tests/test_vault_db_key_wiring.py` 4 项：resolver 跟随 lifecycle
+  （sealed/unlocked/再 lock）、解锁-锁定-再解锁派生稳定、解锁后引擎在
+  加密文件上正常迁移且磁盘头非明文、锁定后新引擎 fail-closed。
+
+已知边界：已打开连接池中的既有连接仍持解密句柄（SQLCipher 语义：锁定
+严格性在新连接不可开）；引擎级驱逐需 dispose 全部 store，记为后续增量，
+与 11.2 owner-cancel 一起做。
+
+Verification（2026-09-27）：定向 **4 passed**；全量 pytest **890 passed**；
+Ruff 全范围、`doc_claims.py`、`git diff --check` PASS。11.6 剩余开放：
+引擎级驱逐、rekey、加密备份/恢复演练、跨设备恢复、Windows Hello。
+
+## 6.79 Chained voice first vertical（2026-09-27）
+
+11.7 的链式路线（按键录音 → ASR → 同一对话核心 → 分句 TTS → 播放）此前
+只有 MiMo 整段合成和 `SpeechRecognizer` 协议占位。本片打通首个纵向：
+
+- **ASR 适配器**：`core/src/sora/ports/voice.py` 新增
+  `OpenAICompatibleRecognizer`（`{base}/audio/transcriptions` multipart，
+  transport 注入可离线测）与 `asr_settings()`（`SORA_ASR_API_KEY/BASE_URL/
+  MODEL/LANGUAGE`，环境 → provider-env.json，缺一即 disabled）；
+  `voice.transcribe` IPC 接受 base64 音频，坏 base64 报 `voice_error`；
+  provider 状态表新增 `asr` 列；
+- **分句合成**：`split_into_utterances()`（终止标点切句、短句合并至 80 字、
+  拼接无损）+ `speak_utterance_queue()`（逐段 `utterance_id-<n>`，单段失败
+  不影响其余段）；`voice.speak` 新增 `queue:true` 分段返回，旧单段形状
+  保持不变；
+- **壳侧唯一播放 owner**：`speak.ts` 改为 utterance 队列——
+  `appendUtterance()` 顺序排队播放，`stopSpeaking()` 同时停当前段并取消
+  全部排队 resolve；新回合/取消/打断全部走这一个清队入口；
+  `useCompanion` 的自动朗读逐消息排空队列；
+- **按键说话**：`useCompanion.startTalk()`（MediaRecorder webm/opus）→
+  `stopTalkAndSend()`（停录 → base64 → `voice.transcribe` → 转写结果走
+  既有 `sendChat()` 同一对话路径）→ `cancelTalk()` 丢弃；ChatPane 说话
+  按钮带录音红点与「正在识别…」状态；
+- `tests/test_chained_voice.py` 9 项：设置解析/零 Provider、multipart 与
+  鉴权头、网关错误码、空音频、分句无损、逐段失败隔离、IPC 往返、坏
+  base64。口令/密钥一律运行时拼装。
+
+Verification（2026-09-27）：定向 **9 passed**；`shell_build.py`
+**SHELL_BUILD_OK**；`e2e_memory.py` **8 steps PASS**（未配置 ASR 时按钮
+沉默降级为文字路径，打字链路回归不变）；全量 pytest **899 passed**；
+Ruff 全范围、`doc_claims.py` PASS。真实 ASR 听写/试听验收、打断联动
+TTS 生成取消、口型仍开放；11.7 未验收。
+
+## 6.80 Barge-in wiring and real-ASR acceptance checklist（2026-09-27）
+
+6.79 打通了链式纵向但留下一个打断死角：「停止回应」只取消运行不清语音。
+本片补齐 ADR-07 的打断语义并立下真实 ASR 验收清单：
+
+- `conversation.cancel` 入口（停止回应按钮）先 `stopSpeaking()`——当前段
+  立即静默、全部排队段取消 resolve——再发运行取消；打断运行即打断语音；
+- utterance 队列引入代际令牌（`queueToken`）：新回合开始朗读或清队都会
+  更换代际，旧队列在段与段之间检查令牌、过期即让位。这保证「后到的旧
+  utterance 数据不再播放」：即使旧队列的段晚于新回合到达，也不会混入
+  新播放；
+- 生成层边界如实写入切片（非遗漏）：MiMo 网关整段返回，段在 queue 调用
+  内已全部合成完毕，壳侧取消的是未播放段而非网络请求；真正取消进行中
+  合成需要逐句发起（牺牲延迟）或流式 TTS profile，列为 profile 层后续；
+- `chained-voice-20260927.md` [S7] 立下九步人工验收清单（麦克风授权、
+  听写一致性、按句播放、播放中打断/插话、取消录音、断网容错、双窗体、
+  临时目录无音频残留），全部通过前 11.7 保持「进行中」。
+
+Verification（2026-09-27）：`pnpm build`/`shell_build.py`
+**SHELL_BUILD_OK**；`e2e_memory.py` **8 steps PASS**；全量 pytest
+**899 passed**；Ruff 全范围、`doc_claims.py`、`git diff --check` PASS。
+真实环境听写验收待用户执行 [S7] 清单；11.8 形象与窗口迁移为下一片。
+
+## 6.81 Joint attention and copresence vertical（2026-09-27）
+
+11.8 的核心缺口是「共同注意」与「安静共处」完全没有事实层。本片按
+joint-attention-copresence-v1 落地首个纵向：
+
+- **migration `0029_joint_attention_copresence`**（当前迁移计划 **28 个
+  迁移项**）：`joint_attention_sessions`、`joint_ack_evidence`、
+  `copresence_sessions` 三表加状态/时间索引。真值边界在 schema 层——
+  进入 `jointly_attending` 的唯一路径是持有 `joint_ack_evidence_id`；
+- **`core/src/sora/application/copresence.py`**（新增）：
+  `JointAttentionStore.propose()`（target_type 封闭集合：conversation
+  topic / document range / project artifact，spec 第 14 节首版范围）与
+  `commit_joint_ack()`（explicitness 只接受 explicit/in_app_action，
+  窗口前台等弱信号枚举值即拒）；`set_status()` 显式拒绝跳过 ack；
+  `CoPresenceStore` 四种模式（focus/ambient/shared_break/sleep_timer）、
+  单 active 会话（新模式 supersede 旧模式）、退出不写关系负面更新；
+- **focus 模式接 initiative 闸门**：`initiative.arbitrate` 仲裁前查
+  `copresence.active()`，focus 强制 busy——专注共处延迟主动候选，壳的
+  busy 标志不能覆盖该 Core 决策（spec 第 15 节验收项）；
+- **壳侧**：`CoPresencePanel.vue` 新导航「共处」——四张模式卡、当前
+  模式卡与「退出共处」，文案明确退出无负面记录；协议 TS 重新生成。
+
+Verification（2026-09-27）：定向 **8 passed**；`shell_build.py`
+**SHELL_BUILD_OK**；`e2e_memory.py` **8 steps PASS**；全量 pytest
+**906 passed**；Ruff 全范围。Referential Act、SharedActivityState、共同
+阅读进度、真实资产口型仍开放；11.8 未验收。
+
+## 6.82 Identity version vertical and release inventory（2026-09-27）
+
+11.9「有证据的成长」的身份演化此前只有 snapshot/drift 写入，没有可查、
+可比、可回退的用户路径；11.10 的本地可准备项从未盘点。本片两个交付：
+
+- **身份版本纵向**：`IdentityEvolutionStore` 新增 `history()`（版本时间线，
+  LEFT JOIN `identity_drifts` 把漂移证据接到对应版本）、`compare()`（任意
+  两版 stance 词元 diff + 漂移关联，版本缺失抛 `identity_error`）与
+  `revert()`（**追加式回退**：复制目标版 stance 为新版本并写 revert 备注，
+  历史永不删除——append-only 时间线）。IPC 新增
+  `identity.history/compare/revert`；显式 null/缺参会返回 `identity_error`
+  而非杀连接。协议 TS 重新生成。Skill 边界钉死：disabled/deprecated 与
+  置信度低于阈值（失败 trial 0.65→0.45）都停止 `claim_can_do`——
+  「能力失效后不再声称会做」双向可测。oracle 审查后补齐：WS 级三命令
+  契约测试、bad-payload 防护、失效方向测试；
+- **11.10 本地可准备项盘点**（`docs/compose/spec/release-readiness-
+  20260927.md`）：[A] 冻结/烟测/NSIS 组装/自签名演练/soak 全部可执行
+  （`sign_probe.ps1` 重跑验证 SIGN_OK + 篡改拒绝 HashMismatch；文档明确
+  assemble 重打包后需重签）；[B] 隔离安装缺 VM 快照流程、跨设备恢复缺
+  密钥导出/rekey、soak 缺跨日推进；[C] 真 CA/第二台设备/跨日真人试用
+  如实标注为外部条件。oracle 两轮审查（reject fixable → 修复 → approve），
+  「不夸大现状」标准逐项核验。
+
+Verification（2026-09-27）：`tests/test_identity_evolution.py` **9 passed**
+（含 WS 级）；master plan 11.9/11.8 状态已同步。11.9 剩余：private inner
+隔离、容量管理、跨日成长场景；11.10 保持开放——准备证据不关闭发布门槛。
+
+## 6.83 Private-inner outbound gate（2026-09-27）
+
+11.9 的「private inner 不默认送外部 Provider」此前只是模块约定；本片把它
+钉成三层可执行验收（oracle 两轮审查，reject fixable → 修复 → approve）：
+
+- **唯一出站门**：`InnerLifeStore.public_export()` 是 inner 内容离开 inner
+  层的唯一路径，现在要求 visibility=`shared` **且** `share_decisions` 中
+  **最新**一条 decision 为 `share`——share→hide 之后旧的同意不会复活，
+  直接改 visibility 列（无 decision）也出不去；缺失/隐藏一律返回 None
+  （None 契约：调用方必须当作「不离层」，不会与合法空内容混淆）；
+- **探针测试**：`tests/test_inner_privacy.py` 6 项——private 不出、
+  裸 SQL 翻列不出（真值边界探针）、share 后可出、**share→hide→翻列仍不出
+  （stale-consent 探针，oracle 首轮发现的洞）**、缺失/隐藏 None、以及
+  core/src 全树 allowlist 静态扫描：只有 `inner_life.py` 与 schema（db.py）
+  可引用 `inner_thoughts`，只有 `inner_life.py` 可调用 `public_export`——
+  prompt/persona 层结构性不可能读到 inner 思绪（runs.py 由此入列覆盖）；
+- oracle 首轮的中等发现（stale consent：share 行 COUNT≥1 使 hide 失效）
+  正是修复前真实存在的泄漏序列，已按 latest-decision-wins 语义修复并
+  用探针钉死。
+
+Verification（2026-09-27）：定向 **6 passed**（+ 既有 test_inner_life.py
+3 项回归）；Ruff 全范围。遗留 flag（记入后续 11.9 切片）：当真实的
+`public_export` 消费者落地时，补「渲染 prompt 中无私有内容」端到端断言。

@@ -1,0 +1,456 @@
+---
+feature: memory-salience-ranking-20260923
+status: verified
+updated: 2026-09-25
+---
+
+# Assertion 显式重要度与可扩展重排
+
+## 背景
+
+`memory_retrieval_cn_v1` 的 IMP-01 标注了一个用户明确说明“对我的日常很重要”的偏好。
+confidence-only 基线把它排在 top-3 之外（importance Recall@3 = 0.5），虽然事实置信度和重要度本来就是不同问题。
+记忆架构已有 Appraisal 多维评价；本切片针对用户对单条 Assertion 的显式记忆优先级，不把它塞进 confidence，也不把负面/正面情绪当重要度。
+
+## 决策
+
+- **证据与存储**：新增 SQLite `assertion_salience` 修订表。每条修订指向 Assertion 与声明它的 `evidence_events`；level 为 0（未指定/明确降级）、1（明确重要）、2（明确边界/critical），basis 记录 explicit importance / boundary / deemphasis。新的声明 supersede 旧活动行；遗忘将活动信号置为 invalidated。没有显式 cue 的旧数据无需回填，缺失信号不等于低置信度。
+- **保守抽取**：只从明确重要/记住/边界语言赋级；“很喜欢”本身不会提高重要度。增加 `sensitive_to` 的明确自述抽取，使“我对噪音比较敏感，这是重要边界”形成可追溯事实和 level-2 信号。quoted、假设、问题仍沿既有抽取安全门拒绝。
+- **重排顺序**：来源有效性、时序、精确对象及 query policy 的 hard filter 先运行；词法/实体相关性分数先排序；注册的 `RankingSignal` 只在相关性平分时排序，confidence 仍是另一个独立的后续 tie-break。trace 把 `scores` 与 `rank_signals` 分开。超过候选上限时，普通属性问句可以优先取显式高 importance；最早/最新查询仍先保证时间候选。
+- **扩展边界**：`RankingSignal` 是 typed Protocol，由 `CognitionStore` 注入显式 allow-listed tuple；新增排序维度只实现信号并注册，不改事实置信度或业务过滤。向量与词法排名先做 RRF，再由 salience 作为 tie-break；未知二进制/动态目录不会被扫描加载，provider 默认/disabled 状态不变。
+
+## 替代方案
+
+1. 把重要度写进 `confidence` 或加权相加：拒绝，会让“事实有多可信”和“用户多在意”互相污染，也会破坏不同 ranker 原始分数不可比的约束。
+2. 每条事实内联当前重要度字段：拒绝，无法保留标注变化的证据、basis 和失效历史。
+3. 由情绪强度或模型自由推断 salience：暂不做；当前只接受用户明确声明，减少过度记忆和非预期个性化。
+4. 动态加载任意 ranker 插件：拒绝；当前扩展靠静态注册/依赖注入，保持单机记忆所有权与可审计性。
+
+## 评测与边界
+
+当前生效数据集为 `sora-memory-retrieval-cn-v1` v11：15 个标注检索用例、17 个 fixture facts、
+salience contract v3 的 29 个 checks（含 4 个 evidence-binding cases）；C1 evaluator v20 以数据集参数
+K=3 报告 5 个非门禁 importance probes，覆盖 likes、sensitive_to、dislikes、has_pet。当前
+importance Recall@3 baseline 为 3/5，显式 signal/business 为 5/5；7 个同池 eligible pairs 的
+precedence 为 0/7 → 7/7。它们仍是小样本诊断，不能代表开放域
+salience precision。单项 case 可额外声明 trace-stage 顺序约束作为确定性 case gate；这不会把所有
+`retrieval_stages` 汇总指标变成门禁，也不会把 `strict_accuracy` 的答案集合语义改成排序分数。
+
+## RankingSignalRegistry 扩展 seam（2026-09-25）
+
+`core/src/sora/cognition/ranking.py` 新增不可变 `RankingSignalRegistry`。它把 signal 的
+唯一性、名称和 `score()` 形状校验收束到一个 seam，支持基于现有 profile 构造新 profile，
+以及按名称选择 allow-listed 子集；原有 `ranking_signals` tuple 注入仍兼容。
+`CognitionStore` 可直接接收 registry，但 registry 不扫描用户目录、不执行动态插件，符合
+架构契约的静态装配边界。
+
+这一步没有改变默认排序、候选过滤、SQL route 或 salience 口径；只是让后续增加
+confidence/calibration/relationship 等独立 rank signal 时，不必改动检索调用方的组装逻辑。
+Registry 回归覆盖不可变扩展、按名选择、未知 signal、重复 signal，以及旧 tuple 与新
+registry 互斥。
+
+Verification：ranking 定向回归 **5 passed**；全量 pytest **704 passed**（2 个上游弃用
+警告）；统一离线 eval **8 PASS / 2 Provider SKIP / 192 passed / 0 failed**；
+`perf_all.py` **18/18 PASS**（含 shell build、真实 Core + 浏览器 e2e、frozen smoke
+和长场景）；`perf_all.py --quick` **8 PASS / 10 个长场景跳过**；Ruff、
+`doc_claims.py` 与 `git diff --check` PASS。默认 Provider 未连接，开放域 salience
+与 11.4 仍未验收。
+
+另有 user-predicate、entity-exact、FTS 三路各自 >64 facts overflow fixture：route-level neutral
+target recall 为 0/3，salience-aware 为 3/3、每个目标 rank=1；三条 full-query selected recall 为
+0/3 → 3/3。entity/FTS 两 route 对同一 query 的候选有意重叠，selected 是 query-level 结果，不声称
+单一路由的独立因果贡献。FTS 的 70 行投影（含高 importance tombstoned decoy）BM25 全部相同；
+decoy 仍留在 FTS projection，但被两种策略的 hard filter 排除。overflow fixtures 是确定性结构回归
+门禁，不代表开放域重要度因果效果。Trace 将候选 prefetch、policy eligibility、baseline、每个已注册
+RankingSignal 的前缀阶段、完整业务重排、final selection 与 abstain 分开。真实 embedding、模型回答质量
+和路线图 11.4 语义检索验收仍单独开放。
+
+## Verification（2026-09-23，evaluator v10）
+
+- `ruff check src ../tests scripts ../scripts`：PASS；全量 `pytest -q`：**636 passed**，2 个上游 Starlette/httpx 弃用警告。
+- 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，共 **168 passed / 0 failed**；C1 dataset v3 / evaluator v10：13/13；salience contract 16/16。
+- 阶段诊断：FTS 2/2，candidate pool / policy eligible / final selection 各 11/11，abstain 5/5；2 个 near-miss 均 `object_not_exact`。Importance baseline@3 1/2、`explicit_importance` 前缀阶段@3 2/2、完整业务与 selected@3 2/2，gain 0.5（2 targets，仍非门禁）。
+- 三路 overflow：各 route limit 64，neutral candidate recall 0/3、salience-aware 3/3，三条 full-query selected 0/3 → 3/3；每路 target rank 1。FTS 的 70 个 projection BM25 相同且包括 tombstoned decoy；decoy 未进入任何 route pool。entity/FTS 两路会重叠，selected 为 query-level outcome。
+- `perf_all.py --quick`：`PERF_ALL_OK`，8 步通过、10 项按 quick 跳过；`tool_reliability.py --runs 2`：10 个快速脚本均 2/2；`doc_claims.py` PASS。`EXPLAIN QUERY PLAN` entity/FTS/predicate 查询均用 route/salience/answerability indexes，无 relational table scans；FTS virtual-index scan 是正常的 MATCH 访问；ORDER BY 使用临时 B-tree，未新增索引。
+- SQL 归因 98.3 SQL/turn；matched preference / importance 为 81/83（+2）。50-turn growth 为 3 条 retrieval traces/turn、1662 bytes/turn。Provider 未调用，路线图 11.4 仍开放；报告 `core/dist/eval-report-stagewise-v10-20260923.json`。
+
+## Verification update（evaluator v10）
+
+- `salience_contract` 不再由脚本内置 case 列表独占维护。`evals/memory_retrieval_cn_v1.json` v3 通过 `salience_contract.version=1` 托管 extraction cases、跨来源/跨时序 scenario steps 和 compact checks；脚本只执行 allow-listed operation/check types，失败摘要仍不复制 fixture 原文。
+- 新增跨来源 evidence 保留、多次 salience revision、旧 evidence 重放拒绝、forget 后迟到 evidence 拒绝等 5 个 checks；总计 16/16，按 extraction 5、revision 5、conflict 4、lifecycle 2 汇总。
+- 定向 `test_evaluation.py`：17 passed；`eval_all.py --only c1-memory-retrieval-quality`：13/13，C1 evaluator v10 / dataset v3，`SALIENCE_CONTRACT_OK 16/16`。完整 `perf_all.py` 18/18 通过，包含 shell build、真实 Core + 浏览器 e2e 和 frozen smoke。真实 embedding/provider 仍未连接。
+
+## Pairwise importance diagnostic update（evaluator v11，dataset v4，2026-09-24）
+
+- `IMP-01` 明确标注 3 个同一宽泛 likes 查询候选池内的 comparison facts（茶、书、徒步）；数据集说明它们是“无 salience cue 的 controls”，不是负面事实或不相关标签。
+- `ImportanceProbeTrace` 现在报告 requested/candidate/eligible/signal-ranked pair counts；只在双方均进入同一 eligible pool 时计算顺序，分别比较 confidence baseline、`explicit_importance` 前缀 signal、完整 business rerank，并报告 signal 覆盖率。
+- 本机确定性 fixture：3/3 pairs 在 baseline target-precedence 为 0/3，signal 为 3/3，business 为 3/3；未进入 pool 或未通过 hard policy 的 comparator 不会悄悄计为 ranker 错误。Provider 质量、开放域 salience 仍未验收，该指标保持 diagnostic/non-gating。
+- importance Recall 的 K 由数据集 `metrics.importance_limit` 驱动，并以 `importance_k` + `importance_recall_at_k` 报告；loader 保证所有 probes 使用同一个 K，runner 校验 hits/targets/rate 一致。
+- 版本字段分别为 C1 evaluator v11、dataset v4、`importance_metric_mode=...v6_pairwise_stage_prefetch_aware`；`eval_all` 要求 top-level pairwise metric 并校验 count/rate 一致性。Recall 与 pairwise 都是诊断，不是门禁。
+
+## Multi-valued boundary retrieval update（evaluator v12，dataset v5，2026-09-24）
+
+- `sensitive_to` 从单值 assertion key 改为多值边界谓词；编码、SQLite upsert 和检索 query policy 一致支持多个边界事实，不再因后一个边界写入而 supersede 前一个边界。
+- 新增 `IMP-02` 宽查询“我对什么敏感”：显式关键边界“噪音”与高置信但无 salience cue 的“强光”共同入池；baseline 把强光排在前面，显式 boundary signal 将噪音提升到第一。
+- Verification：多值 boundary 编码/存储/检索回归通过；C1 13/13，pairwise 0/4 → 4/4 → 4/4；真实 Provider 未触发，11.4 仍开放。
+
+## Previous validation update（evaluator v12，2026-09-24）
+
+- 定向 `test_evaluation.py`：40 passed；全量 `pytest -q`：**659 passed**，2 个上游弃用警告。
+- 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，共 168 passed / 0 failed；
+  报告 `core/dist/eval-report-final-importance-20260924.json`。
+- `ruff check src ../tests scripts ../scripts`、`doc_claims.py`、`git diff --check` 通过；
+  `perf_all.py --quick` 8 步通过/10 步跳过；`tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2。
+- 结果保持：importance K=3，Recall@K 2/2；pairwise baseline 0/3、signal/business 3/3；
+  Provider 未触发，开放域 salience 与路线图 11.4 仍未验收。
+
+## Temporal and scale evaluation update（evaluator v14，dataset v6 / salience contract v2，2026-09-24）
+
+- 数据集新增两类 extraction labels：显式 `explicit_deemphasis` 与“特别喜欢”但没有
+  importance cue；普通偏好强度不会被误升为 salience。
+- salience contract 升至 v2、从 16 扩展到 25 个 checks：加入三步 temporal repair、
+  late commit 保留 evidence `occurred_at`、以及 no-cue / explicit level-0 的存储区别。
+- 增加“旧时间的低重要度重申不得覆盖新时间的重要度修订”检查，同时保留这条迟到证据作
+  同一 assertion 的额外 source；按事件时间判断 salience revision，不删除可审计的来源。
+- 明确区分领域时间与知识提交顺序：`occurred_at` 决定声明描述的先后，`recorded_at`
+  与本机 evidence sequence 保留系统获知/提交顺序并继续用于 replay 与 forget fence。
+  若当前称呼先以 Jan 2 的 event time 入账、Jan 1 的旧称呼之后才迟到，旧称呼作为
+  superseded history 保存，不反向覆盖当前事实；“最早/以前”按 event time 选择。
+- retrieval trace 新增只读 `salience` projection：`present`、`level`、`basis`、
+  `status`。因此“没有 salience row”和“显式 level=0”在 trace / 评测中不再混成同一个
+  `importance_level=0`。
+- 新增数据驱动 `scale_cases` contract：当前 5,000 个 controls（2,500 no-cue、2,500
+  explicit low）+ 1 个 critical target，固定 64-route cap 下 neutral target candidate
+  为 0、salience-aware candidate/selected 为 1、target route rank 为 1，并按 profile
+  校验 active salience row 数。scale fixture 采用共享事务写入，避免评测自身逐条提交放大
+  噪声；该规模结果是结构/质量回归，不是绝对毫秒门槛。一次查询报告的是 5,001 个
+  assertion 的 corpus，而实际 bounded route 仍只装载 64 个候选。
+- `salience_contract` 与 `salience_scale` 均输出稳定 `case_ids` / `failed_case_ids`，
+  runner parser 校验 `cases/passed/failed/accuracy` 算式。C1 catalog 升为 evaluator v14、
+  dataset v6；真实 Provider、开放域重要度仍未验收，11.4 继续开放。
+
+## Verification（evaluator v14，2026-09-24）
+
+- 全范围 Ruff PASS；全量 `uv run pytest -q`：**665 passed**，2 个上游弃用警告。
+- 离线 `eval_all`：7 PASS / 2 Provider SKIP，**171 passed / 0 failed**；
+  C1 dataset v6 / evaluator v14 为 13/13，salience contract v2 为 25/25；
+  5,001 assertions scale fixture 为 1/1。Provider 默认未连接。
+- 完整 `perf_all.py`：**18/18 PASS**，含 shell build、真实 Core + 浏览器 e2e 和 frozen smoke；
+  `tool_reliability.py --runs 2`：10 个快速脚本均 2/2；`doc_claims.py` / diff check PASS。
+- Query plan 使用 `idx_assertions_active`、`idx_assertion_salience_active`、answerability indexes
+  与 Evidence 主键查找，无关系表全扫；事件时间排序用临时 B-tree，未加索引。
+- SQL attribution 98.3 SQL/turn、retrieval 11 SQL/turn；matched preference/importance 为
+  81/83。真实 Provider、开放域 salience、开放域语义检索仍未验收，11.4 保持开放。
+
+## Explicit level-0 comparator and relation-family probe update（evaluator v15 / dataset v7，2026-09-24）
+
+- 显式重要度仍然与 confidence 分开。`IMP-01` 保留 likes 下的无 cue controls；
+  `IMP-02` 保留 sensitive_to 边界 query 下的无 cue control；新增 `IMP-03`，让高 confidence、
+  显式 level-0 的 `dislikes-cilantro` 与低 confidence、显式重要的 `dislikes-spicy` 在同一
+  dislikes predicate candidate pool 中竞争。另加 `RET-14`，验证多值 dislikes query 返回两个
+  有证据事实而非只返回 importance target。
+- `CandidateStageTrace` 现在以 typed fields 携带 `salience.present/level/basis/status`；
+  importance probe diagnostics 按 candidate key 原样呈现该投影。报告能区分“无 salience row”
+  和“存在且 level=0”，也能看到该 pair 的低优先 comparator 确实来自 explicit_deemphasis，
+  不复制 evidence 原文。缺字段、伪造 absent-but-nonzero level、或 malformed row 会失败关闭。
+- C1 fixture 当前 12 个事实、14 个 retrieval cases、3 个 importance probes；dataset 升 v7、
+  C1 evaluator/catalog 升 v15。三个 query families 为 likes、sensitive_to、dislikes；no-cue 与
+  explicit-level-0 controls 分开可见。小样本诊断：importance baseline@3 2/3 →
+  explicit-importance stage/business 3/3；5 个 eligible pairwise comparisons 从 baseline 0/5
+  到 signal/business 5/5。保持 non-gating，不据此声称全域 precision 或把 ranker threshold
+  调到固定样本上。
+- 事件时间/迟到修复仍由 salience contract v2 的 25 个 deterministic checks 负责；这一轮不
+  把时间对照混入 importance pairwise denominator。真实 Provider 未连接，开放域 salience
+  与 11.4 仍未验收。
+
+## Verification（evaluator v15 / dataset v7，2026-09-24）
+
+- 全量 pytest：**667 passed**，2 个上游 Starlette/httpx 弃用警告；全范围 Ruff PASS。
+- 统一离线评测：7 项 offline PASS、2 项 Provider SKIP，**174 passed / 0 failed**。
+  C1 dataset v7 为 14/14；salience contract v2 为 25/25；5,001-row scale fixture 为 1/1。
+- Retrieval contract 另覆盖 late event-time repair：较晚记录、但事件时间更早的候选即使
+  explicit-importance 阶段排在前面，也不能改变“最早”答案；当前查询仍只选最新事件时间。
+- 重要度仍是小样本诊断：importance Recall@3 为 3/3；同池 pairwise precedence
+  baseline 0/5 → signal/business 5/5。Provider 未连接，未据此关闭路线图 11.4。
+- `perf_all.py --quick`：8 步 PASS、10 个长场景跳过；包括 query plan、A/B 与 SQL attribution。
+- 报告：`core/dist/eval-report-salience-probes-v7-20260924.json`。
+
+## Declarative event-time ranking boundary（evaluator v16 / dataset v8，2026-09-24）
+
+- Typed facts 可选提供 timezone-aware `occurred_at`；fixture 仍用 deterministic clock 产生
+  `recorded_at`（本场景 commit clock 起于 Jan 4，晚于 Jan 1–3 event times），从而分别表达事件
+  发生时间和系统获知/提交时间。
+- Retrieval case 可声明 `stage_order_expectations`，通过 trace 中 candidate keys 比较
+  `route:<name>`、`baseline`、`signal:<name>`、`reranked`、`selected` 阶段名次。parser 校验 fact
+  引用和 stage 形状；执行时缺 candidate、缺 signal 或顺序不符均 fail-closed。数据文件不执行代码。
+- RET-02 fixture 将 Jan 3 当前值先提交，再迟到补入 Jan 1 最早值与 Jan 2 高 salience 中间值。
+  `explicit_importance` stage 将 Jan 2 排在 Jan 1 前；最终“最早”选择仍须是 Jan 1，“现在”仍为 Jan 3。
+- Quality evaluator v16 / dataset v8 保持 14 cases、13 facts；strict accuracy 14/14。该冲突使
+  `ranker.reranked_hit_at_1` / MRR 诊断从 1.0 降至 0.8889 / 0.9444，但 `final_selection` 仍为
+  1.0；这是显式保留的 ranker-vs-temporal-policy tradeoff，不是回答错误。Importance Recall 和
+  pairwise precedence 仍非门禁。Case PASS/FAIL 同时检查答案和 stage order，但 `strict_accuracy`
+  保持为答案准确率；Provider 未连接，路线图 11.4 未关闭。
+
+Verification（2026-09-24）：全量 pytest **669 passed**，2 个上游弃用警告；全范围 Ruff PASS；
+统一离线评测 7 PASS / 2 Provider SKIP，**174 passed / 0 failed**；C1 quality 14/14，
+salience contract 25/25、scale fixture 1/1。`perf_all.py --quick` 8/8 PASS；10 个长场景跳过。
+报告：`core/dist/eval-report-event-time-stage-v8-20260924.json`。
+
+## 多值宠物记忆与 importance probe（evaluator v17 / dataset v9，2026-09-24）
+
+- `has_pet` 现在是 bounded extractor 可支持的多值 Assertion。新增共享静态
+  `MULTI_VALUED_PREDICATES`，抽取和存储使用同一个 cardinality 来源；一条证据的显式重要 cue
+  只附着到该宠物事实，其他宠物事实继续独立保留。
+- RET-15 检验“养了什么”同时召回金鱼和猫；IMP-04 用低 confidence、显式重要的金鱼与高
+  confidence、无 cue 的猫作同谓词对照。四个 query families 下 Importance Recall@3 为 4/4，
+  confidence baseline 为 3/4；六个 eligible pairwise pairs 从 baseline 0/6 到 signal/business 6/6。
+- C1 strict accuracy / final selection 为 15/15、1.0；ranker diagnostic Hit@1/MRR 为 0.9/0.95，
+  其中仍包含 Jan event-time 约束造成的 ranker-vs-final-selection 差异。Importance 与 pairwise
+  维持 non-gating；开放域精确率和路线图 11.4 未验收。
+
+Verification（2026-09-24）：全量 pytest **674 passed**（2 个上游弃用警告），全范围 Ruff PASS；
+离线 eval 7 PASS / 2 Provider SKIP、**176 passed / 0 failed**；salience contract v2 25/25、
+scale fixture 1/1。`perf_all.py --quick` 8 步 PASS / 10 个长场景跳过；
+`doc_claims.py` / `git diff --check` PASS。报告：`core/dist/eval-report-pet-salience-v9-20260924.json`。
+
+## Salience evidence-binding boundary（evaluator v18 / dataset v10，2026-09-25）
+
+本轮补上了显式重要度最容易被忽略的一层：**cue 是否绑定到正确事实**。此前 extraction
+contract 只比较 clause 的 importance label；现在 dataset v10 / salience contract v3 可选声明
+`expected_assertions`，评测器从实际 `extract_user_assertions()` 结果验证
+subject/predicate/object/importance 的逐项对应。
+
+- “我很重视工作，我喜欢咖啡”“我喜欢咖啡，我很重视工作”“这很重要，我喜欢咖啡”均要求
+  咖啡 Assertion 保持无 salience；`记住：我叫阿策` 要求 cue 绑定到 name Assertion。
+- extractor 仅对明确回指前一事实的短语（如“这现在不重要”）或无对象的明确降级表达继承 cue；
+  对不同对象、无指代的普通 cue fail-closed，不做开放域共指推断。
+- C1 catalog evaluator v18、memory dataset v10；主检索仍为 15 cases，Importance Recall/pairwise
+  仍是小样本诊断，未升为门禁。
+
+Verification：salience contract **29/29**、scale fixture **1/1**、C1 quality **15/15**；
+原有 memory encoding 回归 **167 passed**；全量 pytest **690 passed**（2 个上游弃用警告）；
+统一离线 eval **7 PASS / 2 Provider SKIP / 180 passed / 0 failed**；`perf_all.py --quick`
+**8 步 PASS / 10 个长场景跳过**。真实 Provider 未连接，11.4 仍未验收。
+
+## Multi-value pairwise coverage（evaluator v19 / dataset v11，2026-09-25）
+
+- 在不改动 15 个主 retrieval case 的前提下，增加第二组 `sensitive_to` fixture：
+  高置信、无 cue 的“寒冷”与低置信、显式重要的“拥挤场合”组成 `IMP-05`。
+- 当前 C1 fixture 为 17 个事实、5 个 probes、7 个 eligible pairwise comparisons；
+  likes、sensitive_to、dislikes、has_pet 四类主题均有对照，其中 sensitive_to 有两组
+  不同目标/控制关系。
+- 结果：importance baseline Recall@3 **3/5**，explicit-importance signal/business
+  **5/5**；pairwise baseline **0/7** → signal/business **7/7**。Importance 与
+  pairwise 仍为 diagnostic/non-gating，不宣称开放域 salience 泛化。
+
+Catalog evaluator v19、dataset v11；本轮无新增 SQL route、索引或 Provider 请求。
+
+Verification：C1 quality **15/15 PASS**；统一离线 eval **8 PASS / 2 Provider SKIP /
+190 passed / 0 failed**；全量 pytest **697 passed**；`perf_all.py --quick` **8 步 PASS /
+10 个长场景跳过**；`tool_reliability.py --runs 2` 的 10 个快速脚本均 2/2；Ruff、
+`doc_claims.py` 与 `git diff --check` PASS。Provider 默认未连接。
+
+## Extensible cohort diagnostics（evaluator v20 / dataset v11，2026-09-25）
+
+Importance probe trace 现在携带通用 `cohort` 维度；评测器从 fixture fact predicate
+自动归类，不把 `likes`、`sensitive_to`、`dislikes`、`has_pet` 写死在聚合器里。
+`retrieval_stages.importance.by_cohort` 和顶层 pairwise 的 `by_cohort` 复用同一
+summary，未来新增关系类型只需增加 fixture/probe，不需改指标执行路径。
+
+Catalog evaluator v20、dataset v11；旧报告不含 `by_cohort` 时仍可解析。
+Verification：C1 quality **15/15 PASS**；cohort pairwise 为 likes **3**、
+sensitive_to **2**、dislikes **1**、has_pet **1**；统一离线 eval **8 PASS / 2 Provider
+SKIP / 190 passed / 0 failed**；全量 pytest **697 passed**；`perf_all.py --quick`
+**8 步 PASS / 10 个长场景跳过**；`tool_reliability.py --runs 2` 的 10 个快速脚本均
+2/2；Provider 默认未连接。
+
+## 开放域显式重要度 cue 表（dataset v11 / salience contract v3 未变，2026-09-28）
+
+前 20 轮都在评测**排序**：给定一个已经抽出的 importance label，信号能不能把对的
+Assertion 顶到前面。抽取端本身一直是封闭的三条正则——`重要`、`明确的底线`、
+`不重要` 各一条。这和检索词表在开放域切片之前的结构缺陷是同一个：**能评测的
+只有已经写进正则的说法**，于是 15/15、29/29 全绿也说明不了「用户换个说法我们还
+认不认得」。
+
+### 先量缺口，再改实现
+
+按检索开放域切片的方法，先在仓库外写 25 条**自撰、未进任何 fixture** 的中文说法，
+每条带一句「人为什么这么读」，再跑现状：
+
+| 组 | 条数 | 改前命中 |
+|---|---|---|
+| 显式重要（挺/蛮/看重/一定要记下来/千万别忘了/牢记/关键/优先级最高/大事/要紧） | 10 | 0 |
+| 显式边界（我的底线/红线/绝对不可以/原则问题） | 4 | 0 |
+| 显式降级（不用太在意/可以忽略/别太当回事/没那么要紧/随便啦） | 5 | 0 |
+| 必须弃答（双重否定/无立场/转述） | 6 | 4 |
+| **合计** | **25** | **4 = 0.160** |
+
+同一次运行里 3 条**已声明** cue 全部读对（3/3），所以这不是 import 坏了或探针
+写错，是词表封闭。改后 **24/25 = 0.960**，声明对照仍 3/3。
+
+### 改法：把 cue 做成表，不是做成正则
+
+`extract_importance_signal` 现在遍历 `IMPORTANCE_CUES`——一个 frozen
+`ImportanceCue(name, pattern, signal)` 的模块级元组，形状照抄本项目已有的
+`PREDICATE_PROTOTYPES` / `RankingSignalRegistry`。**认一个新说法是加一行，不是在
+matcher 里加一个分支**；matcher 只按 `signal.basis` 决定抑制关系，因此没有任何一行
+需要特例。
+
+同时把三处共用一份 `_INTENSITY` 副词表（13 个），避免「加了 `挺重要` 却漏了
+`挺要紧`」这类只改一处的漂移。
+
+### 过火探针抓到的三个真问题
+
+放宽词表的方向性风险是**过火**：把没表态的话读成有表态。项目自己的判据是
+「极性猜错就是错答，比拒答贵」。另写 16 条**必须不触发**的说法，抓到：
+
+1. `底线思维要有` 被读成 CRITICAL。我为了认「这是我的底线」加了裸 `底线`，而
+   `底线思维` 是一种思维方式的成语，不是个人边界。改成必须有框架把底线归给说话人：
+   `(?:是|我的|有条|守住|越过|突破|触碰|踩|划)(?:一条|个|我的)?底线` 或
+   `底线(?:是|在于|不能|不可|不容)`。
+2. `这点很关键吗` 被读成 IMPORTANT——新增的 `关键` cue 撞上了疑问句。为确认这是
+   不是我引入的，用 `git show :core/src/sora/cognition/salience.py` 取**索引基线**
+   （该文件不在 HEAD 里，`git show HEAD:` 会返回 0 字节并 fatal）做逐条对比，证明
+   `这很重要吗` 在改前就已经误触发：疑问句盲区是**既有缺陷**，`关键` 只是让它换了
+   个形容词重新暴露。修法是做成**全表规则** `_INTERROGATIVE_TAIL`，而不是逐个形容词
+   打补丁，这样以后加的行自动继承。
+3. `我并不看重` 被读成 IMPORTANT。我把 `看重` 加进了重要 cue，却没同步加进降级 cue
+   的形容词集合 `(?:重要|重视|要紧|关键)`，于是**否读成了肯定**——正是最贵的方向。
+   补成 `(?:重要|重视|看重|要紧|关键)`。
+
+第 3 条不是探针抓到的，是**写守卫测试时**为 `POLARITY_PAIRS` 逐条核对语义才暴露的。
+它已经在工作树里存在了一段时间，期间跑过的 7 个 salience 相关测试文件都是绿的——因为
+没有一条测试同时钉住「肯定式读 IMPORTANT」和「否定式读 DEEMPHASIS」。
+
+`^` 与 `pos` 的坑：`_INTERROGATIVE_TAIL` 第一次写成 `r"^\s*(?:吗|么|呢|\?|？)"`，
+配 `pattern.match(text, match.end())` 使用。`re` 的 `^` 只锚定**整个字符串**的开头，
+不锚定 `pos`，所以只要 `match.end() > 0` 这个守卫永远返回 `None`——规则是惰性的。
+它当时看起来「已加上」，只有重跑探针才发现过火数从 3/14 变成 4/16（新形容词让疑问句
+多了一条）。源码里留了一行注释说明为什么不能有 `^`。
+
+### 转述句：记为已知缺口，不掩盖
+
+`他说这件事不重要` 仍读成 DEEMPHASIS，即把别人的表态当成用户的。索引基线对比证明
+这也是既有行为。它是**说话人归属**问题，正确修法需要一个按小句作用域的转述框架
+（`他/她/别人/对方 + 说/讲/提到/认为/觉得`，且与小句内的 cue 之间没有标点分隔），
+风险是误伤 `他说要记住这件事` 这类合法用法。本轮不做，改成
+`tests/test_salience_cues.py` 里一条 **strict xfail**：缺口是可执行的，谁修好了就会
+XPASS 并把测试套弄红，从而被迫同步删掉 marker，不会静悄悄漂过去。
+
+### 守卫：71 passed + 1 xfailed，并用变异反打
+
+`tests/test_salience_cues.py` 钉住：
+
+- 35 条 held-out 说法（10 重要 / 4 边界 / 5 降级 / 13 无立场 / 2 双重否定 / 1 转述）
+  与 3 条**已在 dataset 里**的说法分开存放——后者是回归守卫，不能拿来当泛化证据。
+- 反过拟合自查：35 条 held-out 必须**都不是** `evals/memory_retrieval_cn_v1.json`
+  全文的子串；同时断言 3 条 dataset 形式**确实是**子串，并断言
+  `dataset_id` / `salience_contract.version == 3` / 11 extraction / 12 scenarios /
+  1 scale，防止 dataset 被截断后交集为空「蒙对」。
+- 13 个副词 × 3 个形容词的极性矩阵，**参数直接取自 `salience._INTENSITY`**：加一个
+  副词自动扩大测试面，只加到三处之一会红。
+- 5 组 `POLARITY_PAIRS`，并用源码文本断言 `(?:重要|重视|看重|要紧|关键)` 与测试里的
+  形容词集合**双向一致**，堵死第 3 条那类只改一侧的漂移。
+- seam 活性：monkeypatch 追加第 4 行（合成 cue `顶格`）证明 matcher 认新行；再证明
+  新行**继承疑问句抑制**（`这条顶格吗` 弃答）；再追加第二个 DEEMPHASIS 行证明抑制
+  是按 `basis` 而非按某一条特权正则。
+- 一条源码扫描栅栏：`inspect.getsource(_importance_matches)` 里不得出现
+  `_BOUNDARY_CUE` / `_IMPORTANCE_CUE` / `_DEEMPHASIS_CUE`，即 matcher 只能读表。
+
+七次变异全部被抓到，且每次都由**预期那条**测试变红：
+
+| 变异 | 变红 | 首个失败测试 |
+|---|---|---|
+| M1 把 `^` 加回疑问句守卫 | 4 failed | `…_inherits_interrogative_suppression`、`…_no_priority_abstain` |
+| M2 抑制只扫第一条降级行 | 1 failed | `test_a_second_deemphasis_row_also_suppresses` |
+| M3 从否定集合里删掉 `看重` | 3 failed | `test_every_adjective_keeps_its_polarity` |
+| M4 在 matcher 里硬编码一条 cue 正则 | 1 failed | `test_the_matcher_reads_only_the_cue_table` |
+| M5 让抽取器一律弃答 | **64 failed** | 含 `test_declared_cues_read_correctly` |
+| M6 从 `_INTENSITY` 删掉 `挺` | 1 failed | `test_held_out_importance_forms` |
+| M7 给否定集合加一个没有配对测试的形容词 | 1 failed | `test_negatable_adjectives_are_the_declared_set` |
+
+M5 是「全绿盖住整条功能失效」的对照：抽取器一旦变惰性，64 条测试变红，所以那一堆
+`assert … is None` 不是空转。M6 与 M3 的分工也是有意的——`_INTENSITY` 参数化会跟着
+源码自动收窄，删掉 `挺` 它根本不会红；红的是 held-out 那条 `这件事挺重要的`。
+
+顺带修掉一处 seam 谎言：`_importance_matches` 原来用 `next(...)` 只取**第一条**
+DEEMPHASIS 行做抑制，于是「加一行就行」对最可能被扩展的那一类行恰好不成立。改成
+收集所有降级行的 span。M2 钉住这一点。
+
+### 本轮的边界
+
+- 未改 dataset（仍 v11 / salience contract v3 / 15 cases / 5 probes / 17 facts），
+  未改 evaluator，未新增 SQL route、索引或 Provider 请求。抽取端变宽**不可能**扰动
+  scale 语料与 12 个 scenario：它们的重要度是在 fixture 里显式写的（`规模普通偏好N` /
+  `规模降级偏好N` / 英文 `matrix …`），不经抽取。
+- 仍只认**显式**语言。`我很喜欢茶`、`我特别喜欢徒步！` 依旧弃答——从偏好强度或情绪
+  强度推断 salience 仍在模块 docstring 划定的范围外，这一点由
+  `DATASET_NO_SALIENCE` 三条守卫钉住。
+- 疑问句守卫会漏掉小句末尾当语气词用的 `呢`（`这件事很重要呢`）。这是**故意**的：
+  漏答比替用户断言一个他没说的优先级便宜。`吧` 不在守卫里，因为 `请记一下吧`
+  是祈使句。
+- 转述句（`他说…`）如上，strict xfail 记为缺口。
+- 0.960 是 25 条自撰样本上的诊断值，**不是**开放域 salience 准确率，不构成 11.4
+  的验收依据。
+
+### Verification（2026-09-28）
+
+```powershell
+cd core
+uv run ruff check src ../tests scripts ../scripts
+uv run pytest -c pyproject.toml ../tests/test_salience_cues.py -q
+uv run pytest -c pyproject.toml -q
+uv run python scripts/eval_all.py --json-out dist/eval-report.json
+uv run python scripts/stmt_attribution.py --json-out dist/stmt-attribution.json
+uv run python scripts/explain_hotpaths.py
+uv run python scripts/doc_claims.py
+uv run python scripts/perf_all.py --quick --json-out dist/perf-suite.json
+```
+
+**门禁跑在评测目录改动之前**，目录改动单独复测，两段数字不要混读。
+
+- Ruff（含 `scripts/`）：`All checks passed!`。
+- `tests/test_salience_cues.py`：**71 passed, 1 xfailed**（0.27s）。
+- 全量 pytest：**1043 passed, 1 xfailed**（454.13s，exit 0，2 个上游弃用警告）。
+  与上一片记的 **972** 相差 **72 = 71 + 1**，正好是新文件的通过数加那条 strict
+  xfail。**收/跑一致，无未归因余数。**
+- `eval_all.py`：`EVAL_ALL_OK`，16 total / **12 PASS / 0 failed / 4 Provider-SKIP** /
+  0 DIAGNOSTIC，**264 cases passed / 0 failed**。
+- `stmt_attribution.py --turns 10`：`STMT_ATTRIBUTION_OK`，**66.3 条/轮不变**
+  （C1 16.0、C2 14.2、C3 10.0、C4 3.0、C5 3.0、M1 20.1，与上一片逐位相同）。
+  放宽 cue 正则是纯内存操作，**零新增 SQL**——这是量出来的，不是推出来的。
+  `explicit-importance caller delta` 仍是 `+2 store:_record_assertion_importance`。
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`（`idx_assertion_salience_active` 仍被选中）。
+- `doc_claims.py`：`DOC_CLAIMS_OK`（32 索引 / 29 迁移 / 33 脚本 / 32 测试文件）。
+- `perf_all.py --quick`：`PERF_ALL_OK`，ran **8** 步、`--quick` 跳过 **10** 步、
+  **gating_failures 0**。跳过的 10 步（shell-build / shell-e2e / frozen-smoke /
+  turn-baseline / first-token / cancel-latency / turn-cost / db-growth / startup /
+  session-stability）**没有跑，不是通过**。
+- 变异：**7/7 CAUGHT，0 SURVIVED**，每次还原后断言源文件字节相等；跑完全部三轮探针
+  与全部门禁之后再 `cmp` 一次，`salience.py` 仍与变异前的备份逐字节相同
+  （sha256 `f5d10eb4…`）。探针输出一律写 UTF-8 文件再回读（控制台 cp936 会把中文打花）。
+- 探针（全部在仓库外 `%TEMP%\sora-probe\`）：`salience_open.py`/`salience-open.txt`、
+  `salience_overfire.py`/`salience-overfire.txt`、`head_check.py`/`head-check.txt`
+  （基线取 `git show :core/src/sora/cognition/salience.py`，**该文件不在 HEAD 里**，
+  `git show HEAD:` 会返回 0 字节并 fatal）、`salience_matrix.py`/`salience-matrix.txt`、
+  `mutation_salience.py`/`mutation-salience.txt`/`salience.py.pristine`。
+- 留出探针复跑：**24/25 = 0.960**，声明对照 **3/3**；过火探针 **1/16**
+  （唯一一条是转述句，索引基线对比证明改前也触发）。
+- 本轮**未**触网、未配置任何 Provider（`provider='disabled'`）。干净 Windows 机、
+  代码签名、真实 Provider 复跑、全量 `perf_all.py` 仍然**未做**。
+
+### 顺带修掉：守卫文件对统一评测门禁隐形
+
+第二轮独立评审的 SHOULD-FIX 2 与本片撞在同一处：`test_salience_cues.py` 写完之后
+同样**不在任何 `EvaluationSpec` 里**，也就是说 `eval_all.py --component C1` 看不见
+重要度 cue 表的任何一条守卫。已连同 `test_memory_encoding.py`、
+`test_query_interpretation.py` 一起注册进 `c1-memory-retrieval-contract`
+（version `1 → 2`），改前改后逐 evaluation 对比只有这一档变化：
+**106 → 376 passed / 0 → 1 skipped**，其余 15 档逐位未动，总 `cases_passed`
+**264 → 534**。+270 与那 1 个 skipped 都对得上账（三新文件单跑 **270 passed +
+1 xfailed**，xfailed 被 harness 计成 skipped）。细节与非回退下限的失效说明见
+`open-retrieval-quality-20260926.md` 的「评测目录」一节。
+复测：`test_evaluation.py` + `test_evaluation_catalog.py` **59 passed**，
+`eval_all.py` `EVAL_ALL_OK`。
+
+

@@ -26,3 +26,7 @@ installer/Sora-Setup-probe.exe
 
 # Local measurement and verification artifacts (reproducible; never commit snapshots)
 output/
+.slim/
+
+# Qoder hook state: ephemeral baselines containing full source snapshots
+.mimosa/
