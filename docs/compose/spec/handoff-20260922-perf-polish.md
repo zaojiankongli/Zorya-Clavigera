@@ -4388,3 +4388,65 @@ Verification（2026-09-27）：`tests/test_identity_evolution.py` **9 passed**
 Verification（2026-09-27）：定向 **6 passed**（+ 既有 test_inner_life.py
 3 项回归）；Ruff 全范围。遗留 flag（记入后续 11.9 切片）：当真实的
 `public_export` 消费者落地时，补「渲染 prompt 中无私有内容」端到端断言。
+
+## 6.84 每轮 SQL 成本按回合形态分解（2026-09-28）
+
+`stmt_attribution.py` 那 **66.3 条/轮**一直当头条数字在用，但它来自一条**故意同时
+点亮所有子系统**的 prompt（偏好 + 情绪 + 兴趣 + 共同写作 + 提醒 + 约定 + inner +
+敏感）。把它读成「日常回合的代价」是把上界当成了典型值。
+
+本轮把形态做成声明表，每个形态在**自己的冷库**上单独量，第一轮因此是真冷启动：
+
+```python
+TURN_SCENARIOS = (
+    TurnScenario(id="plain_preference", prompt="我喜欢咖啡。", ...),
+    TurnScenario(id="explicit_importance", prompt="我喜欢茶，这对我的日常很重要。", ...),
+    TurnScenario(id="co_writing", prompt="我们一起写故事。", ...),
+    TurnScenario(id="reminder", prompt="提醒我明天复习。", ...),
+)
+```
+
+实测（条/轮，steady state = 第二轮起的均值）：
+
+| 形态 | turn 1 | steady | delta |
+|---|---|---|---|
+| plain_preference | 59.0 | **55.0** | +4.0 |
+| explicit_importance | 61.0 | **55.0** | +6.0 |
+| co_writing | 59.0 | **56.0** | +3.0 |
+| reminder | 39.0 | **37.0** | +2.0 |
+| 最大回合（头条） | — | **66.3** | — |
+
+**我自己的假设只对了 Mild 的一半。** 原以为 66.3 是被 kitchen-sink prompt 抬高
+的，量下来日常回合确实只要 55，但**原因不是「少碰了几个子系统」**：caller 级差值
+（不是相减推出来的）显示 `co_writing − plain_preference` 总差只有 **+1.0**，因为
+共同写作是**换了路径而不是加了路径**——断言侧少 6 条 `upsert_assertion`、5 条
+`enqueue_from_assertions`、5 条 emotion，episode 侧多 6 条 `runs:apply`、3 条
+appraisals、3 条 `get_episode_conn`、2 条 `validate_refs`。最大回合是**两条都付**，
+这才是它到 66.3 的原因。
+
+顺带纠正一处文档读数：`explicit_importance − plain_preference` 在 steady state 是
+**+0.0**，`_record_assertion_importance` 只出现在第一轮的 caller 里。所以之前引用
+的「+2 salience 每条/轮」是**首次写入**成本，不是每轮成本；再拿它当稳态开销引用
+就是把冷启动税当成了经常性开支。这正是 AGENTS.md 禁止的「用总量 − 名义值推算阶段
+开销」的另一种犯法形式——差值必须从 caller 表里读，不能从两个总数相减。
+
+**日常回合最大的单项杠杆因此换了人**：断言写入 + 向量索引入队
+`upsert_assertion` 6.0 + `enqueue_from_assertions` 5.0 = **11 条 = 55 条/轮的 20%**，
+大于共同写作，也大于此前一直点名的 `validate_refs`（3.0）。后续优化顺序按这个改。
+
+另记一条**取舍而非缺陷**：`project_artifacts.content` 每个版本都存整份快照
+（`runs.py:1884` 与 `activity.py:415` 两处写入都是 prior + new），看起来是 quadratic
+累积，但 `activity.py:145-159` 的读取路径就是按 `version DESC LIMIT` 直接取全文，
+改成 delta 会打断读路径并需要重建。本轮判定为设计取舍，记录不动它——先前有人
+把它当 bug 报过，这条是为了避免下一轮重复踩。
+
+Verification（2026-09-28）：`stmt_attribution.py` `STMT_ATTRIBUTION_OK`；
+`build_scenario_report` 纯函数、无 DB，`tests/test_stmt_attribution.py`
+**9 passed** 覆盖冷启动/稳态拆分、单轮拒绝编造稳态、空测量拒绝、以及
+**稳态取平均而不是取整**（`int(count)` 会把半条向下抹平）。新守卫做了变异测试
+**5/5 CAUGHT / 0 SURVIVED**，跑完源文件字节相等。本轮未触网、未配置 Provider。
+
+重要度侧改完之后**复跑一遍确认数字没漂**：`stmt-attribution-r4.json` 里四个形态的
+steady state 逐位不变（55.0 / 55.0 / 56.0 / 37.0），头条仍 66.3；
+`eval_all.py` `EVAL_ALL_OK` **636 cases passed / 0 failed / 4 Provider-SKIP**。
+本节所有数字取自这两份 JSON，不是从旧记录抄的。

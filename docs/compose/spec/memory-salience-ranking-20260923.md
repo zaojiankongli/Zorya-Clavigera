@@ -453,4 +453,189 @@ uv run python scripts/perf_all.py --quick --json-out dist/perf-suite.json
 复测：`test_evaluation.py` + `test_evaluation_catalog.py` **59 passed**，
 `eval_all.py` `EVAL_ALL_OK`。
 
+## 声明族：把「两侧手工对齐」这件事删掉（2026-09-28，round-3 评审收口）
+
+上一节末尾那条 xfail，以及第三轮独立评审的 4 项 SHOULD-FIX，**根因是同一个**：
+肯定侧的 cue 正则与否定侧的 cue 正则是两份手写文本，靠一句注释维系同步——源码里
+真的写着「看重 must stay in step with the importance cue」。这类注释不是机制，是
+愿望：把 `看重` 加到肯定侧而忘了否定侧，`我并不看重` 就被读成 IMPORTANT，即把用户
+的意思反过来，正是本项目认定最贵的那个错误方向。
+
+所以这一轮不是逐条补洞，而是把「两侧各自硬写」这个类别本身删掉：每个族只声明一次，
+肯定与否定两侧都从同一个 tuple 生成。
+
+```python
+_IMPORTANCE_ADJECTIVES = ("重要", "要紧", "关键")   # 需要强化词
+_REGARD_VERBS = ("重视", "看重")                    # 需要第一人称主语
+_BOUNDARY_NOUNS = ("底线", "红线", "禁区", "雷区", "原则问题", "原则性问题")
+_RETENTION_BARE = ("记住", "牢记", "谨记", "别忘", "不要忘", "请勿忘记")
+_RETENTION_FRAMED = ("记下来", "记好", "记一记", "记一下")
+_RETENTION_ADVERBS = ("特别", "太", "那么")
+_NEGATION_PREFIX = r"(?:不是|并非|并不|又不是|算不上|谈不上|不见得|未必|不(?:太|怎么|再)?|没那么)"
+_ANAPHORIC_HEADS = ("这件事", "这事", "这个", "这件", "这点", "这些", "这", "它")
+```
+
+### `_alts()` 的 `(?:)` 不是可选装饰
+
+`|` 在正则里结合最松。helper 若返回裸 `a|b`，拼在 `不` 之后得到的是
+`不a` **OR** `b`——于是语言里每一个裸「要紧」「关键」都变成一条**降级线索**，而
+降级 span 又会抑制肯定侧，症状反过来是「重要度大量丢失」。改完当场 **32 条测试变红**，
+就是这么来的。`_alts()` 现在固定返回带分组、且按长度降序的交替式，「长交替式排在
+被它包含的短式之前」因此是 builder 的性质，而不是改表的人的义务。
+
+配套栅栏 `test_no_bare_family_word_reads_as_a_deemphasis`：直接拿族里每个词去
+`_DEEMPHASIS_CUE.search(word)`，而不是检查 builder 的名字——名字检查放过回归，
+行为检查不放过。
+
+### 抑制规则改成按 basis，不再豁免边界行
+
+原写法是「只抑制 EXPLICIT_IMPORTANCE」。边界行同样是肯定式声明，被豁免之后
+`这不是底线` 永远读不出来：没有任何降级 span 能抑制它。改成
+`basis is not EXPLICIT_DEEMPHASIS`，两侧共用同一条包含关系判断。
+
+### 小句作用域算子：关掉挂了很久的 strict xfail
+
+剩下的 5 条残留是同一个形状——`不同意` / `就算` / `大家都觉得` / `他说` 这类
+**算子从其自身 span 之外管辖整个小句**。它和转述句是同一个根，因此用同一张声明表
+解决，而不是在 matcher 里加分支：
+
+```python
+_CLAUSE_OPERATOR = re.compile(
+    r"不同意|不认为|不觉得|不承认|"
+    r"就算|即使|哪怕|纵然|即便|"
+    r"(?:他|她|它|他们|她们|大家|别人|有人|人们)(?:都|也)?(?:说|讲|觉得|认为|承认)"
+)
+```
+
+两个设计点值得记：
+
+- **必须要求第三人称主语**。`(?:说|讲|觉得|认为|承认)` 单独作为算子会把
+  `我认为这很重要` `我觉得这是我的底线` 一起吞掉——那是用户本人的表态，必须继续
+  触发。变异 M12 专门钉这一条。
+- **算子只在自己那一句里有效**。`_governed_by_clause_operator` 要求算子结束位置
+  不晚于 cue 起点，且两者之间**没有** `_CLAUSE_DELIMITER`。`就算明天下雨，这事很重要`
+  里算子管的是「下雨」，不是「重要」。这条边界由
+  `test_a_clause_operator_does_not_reach_past_the_delimiter` 守住；没有它，上一组
+  弃答辩可以靠「看见算子就全丢」通过。
+
+抑制对**所有 basis** 生效，降级式也不例外：`他说这件事不重要` 是别人的降级，记成
+用户本人的就会把他没降的事实降级。该形式原本是 strict xfail，现在 marker 已删除。
+
+探针 `clause_guard.py` / `clause-guard.txt`：**12/12** 小句作用域形式弃答、
+**17/17** 对照保持（含 `这事很重要，你重不重视` 仍读 IMPORTANT、
+`有人说这事不重要，但我觉得很重要` 仍读 IMPORTANT、`我不同意你的看法，这是我的底线`
+仍读 CRITICAL）。
+
+### `_ANAPHORIC_HEADS` 补 `这事`：这不是「读得保守一点」，是静默失效
+
+指认前指的那条正则原先把词头写死成 `这(?:件事|个|件|点|些)?|它`，**不接受裸
+`这事`**。看调用方才知道代价：`encoding.py:194-195` 在「有信号、但没匹配到事实、
+且不算前指」时走 `pending_signal = None`——信号被**直接丢弃**。所以
+`这事很重要` 排在已说过的事实后面时，那份重要度消失，而更长的
+`这件事很重要` 正常生效。少一个词头不是保守，是无声的排名损失。
+
+改成声明表 `_ANAPHORIC_HEADS` 走 `_alts()`，并把测试参数化到这张表上。同时补一条
+**子集下限** `test_the_anaphoric_heads_still_cover_the_short_forms`——派生参数化
+抓不住「删条目」，因为删掉条目会连带删掉它的用例；`{"这件事","这事","它"} <= 表`
+才抓得住，同时不挡新头。
+
+### 全量测试抓到的回归：`特别` 槽位只给了一半
+
+本轮唯一一次「定向绿、全量红」：加完声明族后 `test_salience_cues.py` 全绿，
+**全量 pytest 抓到 `这不用特别记住` 读成 IMPORTANT**——族重构时把降级式里那个可选
+副词槽 `(?:特别)?` 只留在了 framed 分支，bare 分支的 `不用{w}记住` 接不住中间的
+`特别`。基线本来有 `不用(?:特别)?记住`，所以这是回归不是缺口。
+
+修法同样是对症不如对类：把副词表 `_RETENTION_ADVERBS` 声明一次，bare 与 framed
+两个分支共用。守卫也按两类补：派生式
+`test_an_adverb_between_the_negation_and_the_retention_word_keeps_the_polarity`
+（10 词 × 3 副词，9 条 self-negating 明确 skip 而不是硬断言中文语法）与固定清单式
+`test_the_retention_adverb_slot_is_a_floor_not_only_a_derivation`。
+
+**教训是量法层面的**：一个模块自己的套件全绿，只证明它想到过的那些形式。族重构
+动的是两侧共用的**槽位**，而被动的形式住在别人的测试文件里。
+
+### 守卫：172 passed + 9 skipped + 1 xfailed，变异 15/15
+
+`tests/test_salience_cues.py` 现有 182 个用例，本轮新增的几类各自钉住一件事：
+
+| 栅栏 | 钉住的东西 |
+|---|---|
+| `FAMILY_POLARITY` 派生双向 | 往族里加一个词，必须两侧同时可读 |
+| `test_no_bare_family_word_reads_as_a_deemphasis` | `_alts` 的 `(?:)` 分组 |
+| `test_a_bare_stance_word_on_its_own_asserts_nothing` | 裸形容词/动词/边界名词不表态 |
+| `test_a_bare_retention_word_is_an_instruction` | 上一行的**正向对照**（裸 `记住` 确实该触发） |
+| `test_a_bare_priority_idiom_states_a_priority` | `重中之重` 是刻意不对称，不是漏网 |
+| `test_an_empty_cue_table_asserts_nothing` | matcher 自己不许带词表（行为式，不是名字式） |
+| `test_the_ranked_cue_is_chosen_by_span_start_not_span_end` | 末条取胜按**起点**排序 |
+| `test_reported_speech_does_not_set_the_users_salience` | 11 条小句作用域形式，每条自带正向对照 |
+
+变异 **15/15 CAUGHT / 0 SURVIVED**，且每次都由**预期那条**测试变红（驱动
+`mutation_salience_r4.py`，报告 `mutation-salience-round4.txt`，跑完断言源文件
+字节相等）。M01–M14 一次过；**M15 第一次存活**——把 `_RETENTION_ADVERBS` 从三个词
+缩成一个，派生参数化跟着缩掉自己的用例，测试套照样全绿。补了上面那条固定清单下限
+栅栏之后复跑，M15 才变红。这是本轮第二个「守卫是装饰」的实例（第一个是名字式栅栏）。
+
+已知缺口如实留着：`我记住了` 是**完成态陈述**而非祈使，仍读 IMPORTANT，改成
+strict xfail 挂着；`_BOUNDARY_FRAME` 的限定词槽（`一条|个|我的`）比
+`_NEGATION_FILLER` 的窄，所以 `这是这条底线` 漏而 `这不是这条底线` 过——漏是便宜方向。
+`_DOUBLE_NEGATION` 里 `(?:重要|要紧|关键)` 与否定头仍是硬写，没跟着族走，是同一
+bug 类里剩下的实例，记为后续。
+
+### 本轮的边界（round-3/4）
+
+- 未改 dataset、未改 evaluator、未新增 SQL route 或索引；抽取端变化是纯内存正则。
+- **本轮独立评审没有跑**：round-4 的评审子 agent 在开始前因额度上限终止
+  （`Agent failed: You've reached your credit usage limit`）。上面所有数字都是
+  自测（探针 + 变异 + 全量），**不是**第二方复核。这是缺口，不是已完成项。
+- 极性仍只认**显式**语言；从偏好强度或情绪强度推断 salience 仍在范围外。
+
+### Verification（2026-09-28，round-3/4）
+
+```powershell
+cd core
+uv run ruff check src ../tests scripts ../scripts
+uv run pytest -c pyproject.toml -q
+uv run pytest -c pyproject.toml ../tests/test_salience_cues.py ../tests/test_memory_encoding.py -q
+uv run python scripts/doc_claims.py
+uv run python scripts/eval_all.py --json-out dist/eval-report.json
+uv run python scripts/stmt_attribution.py --json-out dist/stmt-attribution.json
+```
+
+- Ruff（含 `scripts/`）：`All checks passed!`。
+- `tests/test_salience_cues.py`：**172 passed, 9 skipped, 1 xfailed**（182 收集）。
+- 全量 pytest：**1152 passed, 9 skipped, 1 xfailed**，exit 0（410.28s）。
+  与本轮改动前那一次 **1 failed, 1129 passed, 1 xfailed**（1131 项）相差 **+31 =
+  182 − 151**，正好是 salience 文件新增用例数；**收/跑一致，无未归因余数**。
+  那一次红的是 `这不用特别记住`，即上面那节回归。
+- `doc_claims.py`：`DOC_CLAIMS_OK`（32 索引 / 29 迁移 / 33 脚本 / 32 测试文件）。
+  注意它只核对**文件名**存在，不核对测试函数名：上一节变异表里点名的
+  `test_negatable_adjectives_are_the_declared_set` 本轮已被
+  `test_the_polarity_pairs_cover_every_negatable_word` 取代（前者断言一段隐式拼接
+  的字面量出现在源码里，而该字面量已随族重构删掉；对运行期值做源码子串断言本来
+  就站不住）。历史表保留原样，此处说明落点。
+- `eval_all.py --json-out dist/eval-report-r4.json`：`EVAL_ALL_OK`，16 total /
+  **12 PASS / 0 failed / 4 Provider-SKIP** / 0 DIAGNOSTIC，**636 cases passed /
+  0 failed / 14 cases skipped**。抽取端这一串正则改动**没有扰动任何一条评测用例**。
+  与上一段记的 **534** 相差 **+102**：`test_salience_cues.py`（`c1-memory-retrieval-contract`
+  已注册）由 71 passed 增至 172 passed，即 **+101**；`cases_skipped` 由
+  1 条 xfail 增至 10 条（9 条 self-negating skip + 1 xfail）加 4 条 Provider
+  skip = 14，对得上。**剩 +1 条本轮未能归因**，按 AGENTS.md「无未归因余数」的标准
+  记为**开放账目**而不是抹平——下一轮要么定位到这 1 条，要么把 534 这个参照值本身
+  重新量一遍。三个注册文件里只有 salience 本轮被动过（`grep` 核对
+  `evaluation.py:163-165`），所以这 1 条不来自测试文件清单变化。
+- `stmt_attribution.py --json-out dist/stmt-attribution-r4.json`：
+  `STMT_ATTRIBUTION_OK`，头条仍是 **66.3 条/轮**；四个形态的 steady state 逐位不变
+  （plain_preference **55.0** / explicit_importance **55.0** / co_writing **56.0** /
+  reminder **37.0**，cold-start delta 分别 +4 / +6 / +3 / +2）。
+  `_record_assertion_importance` 只出现在 explicit_importance 的**第一轮** caller
+  表里、稳态 caller 表里没有它，所以「+2」是首次写入成本这个纠正**复测成立**；
+  两形态 steady state 相减确实是 **+0.0**。重要度侧本轮**零新增 SQL**（纯内存正则）。
+- 探针（全部仓库外 `%TEMP%\sora-probe\`，输出写 UTF-8 再回读）：
+  `clause_guard.py`/`clause-guard.txt`（29 ok + 1 noted，failures=0）、
+  `derived_forms.py`/`derived-forms.txt`（130 ok + 3 skip，failures=0）、
+  `mutation_salience_r4.py`/`mutation-salience-round4.txt`（15/15）。
+- 本轮**未**触网、未配置任何 Provider；干净 Windows 机、代码签名、真实 Provider
+  复跑、全量 `perf_all.py`（10 个长场景）**仍未做**——是「没跑」，不是「通过」。
+
 
