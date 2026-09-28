@@ -223,55 +223,82 @@ class CognitionStore:
             evidence_event_jd: float | None = None
             evidence_sequence = None
             if source_evidence_id is not None:
+                # One read, three questions. The evidence row, whether its key is
+                # tombstoned, and whether a non-active assertion already carries this
+                # same (evidence, subject, predicate, object) all describe the same
+                # incoming fact, and were three round trips. The outcomes stay
+                # distinct and stay in order: no evidence row raises, a tombstone
+                # returns None, a replay returns None.
+                #
+                # The replay probe selects 1 rather than a.status because the check
+                # is "a such row exists"; the old `if replay:` on a status value was
+                # accidentally reading the column as part of the test.
                 evidence = (
                     await conn.execute(
                         text(
-                            "SELECT occurred_at, recorded_at, rowid, "
-                            "COALESCE(julianday(occurred_at), julianday(recorded_at)) "
-                            "FROM evidence_events WHERE id = :id"
+                            """
+                            SELECT
+                                ev.occurred_at,
+                                ev.recorded_at,
+                                ev.rowid,
+                                COALESCE(
+                                    julianday(ev.occurred_at),
+                                    julianday(ev.recorded_at)
+                                ) AS event_jd,
+                                (
+                                    SELECT 1 FROM memory_tombstones mt
+                                    WHERE (mt.target_type = 'evidence'
+                                           AND mt.target_id = :ev)
+                                       OR (mt.target_type = 'assertion_key'
+                                           AND mt.target_id = :key
+                                           AND mt.created_at >= ev.recorded_at)
+                                    LIMIT 1
+                                ) AS blocked,
+                                (
+                                    SELECT 1
+                                    FROM assertions a
+                                    JOIN assertion_sources s ON s.assertion_id = a.id
+                                    WHERE s.evidence_id = :ev AND a.subject = :s
+                                      AND a.predicate = :p AND a.object = :o
+                                      AND a.status != 'active'
+                                    LIMIT 1
+                                ) AS replayed
+                            FROM evidence_events ev
+                            WHERE ev.id = :ev
+                            """
                         ),
-                        {"id": source_evidence_id},
+                        {
+                            "ev": source_evidence_id,
+                            "key": f"{subject}:{predicate}",
+                            "s": subject,
+                            "p": predicate,
+                            "o": object,
+                        },
                     )
                 ).first()
                 if evidence is None:
                     raise ValueError("unknown source evidence")
-                evidence_time = evidence[1]
-                evidence_sequence = evidence[2]
+                (
+                    evidence_occurred_at_raw,
+                    evidence_time,
+                    evidence_sequence,
+                    evidence_event_jd_raw,
+                    blocked,
+                    replayed,
+                ) = evidence
                 evidence_event_jd = (
-                    float(evidence[3]) if evidence[3] is not None else None
+                    float(evidence_event_jd_raw)
+                    if evidence_event_jd_raw is not None
+                    else None
                 )
                 evidence_occurred_at = (
-                    evidence[0] if evidence_event_jd is not None else evidence[1]
+                    evidence_occurred_at_raw
+                    if evidence_event_jd is not None
+                    else evidence_time
                 )
-                blocked = (
-                    await conn.execute(
-                        text("""
-                        SELECT 1 FROM memory_tombstones
-                        WHERE (target_type = 'evidence' AND target_id = :ev)
-                           OR (target_type = 'assertion_key' AND target_id = :key
-                               AND created_at >= :recorded)
-                    """),
-                        {
-                            "ev": source_evidence_id,
-                            "key": f"{subject}:{predicate}",
-                            "recorded": evidence_time,
-                        },
-                    )
-                ).first()
                 if blocked:
                     return None
-                replay = (
-                    await conn.execute(
-                        text("""
-                    SELECT a.status FROM assertions a
-                    JOIN assertion_sources s ON s.assertion_id = a.id
-                    WHERE s.evidence_id = :ev AND a.subject = :s
-                      AND a.predicate = :p AND a.object = :o AND a.status != 'active'
-                """),
-                        {"ev": source_evidence_id, "s": subject, "p": predicate, "o": object},
-                    )
-                ).first()
-                if replay:
+                if replayed:
                     return None
             else:
                 # Unsourced caller proposals are never treated as explicit user facts.

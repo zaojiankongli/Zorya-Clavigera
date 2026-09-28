@@ -109,7 +109,10 @@ async def test_batch_enqueue_preserves_ids_and_collapses_sql_reads(
     assert len(set(queued[:3])) == 3
     assert queued[3] is None
     assert sum("INSERT INTO INDEX_OUTBOX" in statement for statement in statements) == 1
-    assert len(statements) == 5
+    # Writer fence, one merged read (generation + status + tombstone for all ids),
+    # one batched insert. It was 5 while generation, status and tombstones were
+    # three separate round trips over the same ids.
+    assert len(statements) == 3
 
     async with engine.connect() as conn:
         pending = await conn.execute(

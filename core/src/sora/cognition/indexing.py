@@ -750,34 +750,41 @@ class EmbeddingIndexStore:
         results: list[str | None] = []
         async with self._engine.begin() as conn:
             await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
-            space = (
-                await conn.execute(
-                    text("SELECT generation FROM embedding_spaces WHERE space_id = :id"),
-                    {"id": "assertions-v1"},
-                )
-            ).first()
-            generation = int(space[0]) if space else 1
-            status_rows = (
+            # Generation, status and tombstone state all describe the same incoming
+            # assertion ids and used to be three round trips. A missing
+            # embedding_spaces row still falls back to generation 1, which is what
+            # the separate read did when it returned no row at all.
+            rows = (
                 await conn.execute(
                     text(
-                        "SELECT id, status FROM assertions "
-                        "WHERE id IN :ids"
+                        """
+                        SELECT
+                            a.id,
+                            a.status,
+                            (
+                                SELECT s.generation FROM embedding_spaces s
+                                WHERE s.space_id = :sid
+                            ) AS generation,
+                            (
+                                SELECT 1 FROM memory_tombstones mt
+                                WHERE mt.target_id = a.id
+                                  AND mt.target_type IN ('assertion', :qualified)
+                                LIMIT 1
+                            ) AS tombstoned
+                        FROM assertions a
+                        WHERE a.id IN :ids
+                        """
                     ).bindparams(bindparam("ids", expanding=True)),
-                    {"ids": unique_ids},
+                    {
+                        "ids": unique_ids,
+                        "sid": "assertions-v1",
+                        "qualified": "assertion:assertions-v1",
+                    },
                 )
             ).all()
-            statuses = {str(row[0]): str(row[1]) for row in status_rows}
-            tombstone_rows = (
-                await conn.execute(
-                    text(
-                        "SELECT target_id FROM memory_tombstones "
-                        "WHERE target_id IN :ids "
-                        "AND target_type IN ('assertion', :qualified)"
-                    ).bindparams(bindparam("ids", expanding=True)),
-                    {"ids": unique_ids, "qualified": "assertion:assertions-v1"},
-                )
-            ).all()
-            tombstoned = {str(row[0]) for row in tombstone_rows}
+            statuses = {str(row[0]): str(row[1]) for row in rows}
+            tombstoned = {str(row[0]) for row in rows if row[3]}
+            generation = int(rows[0][2]) if rows and rows[0][2] is not None else 1
 
             inserts: list[dict[str, object]] = []
             now = _utc_now()

@@ -4421,8 +4421,13 @@ TURN_SCENARIOS = (
 （不是相减推出来的）显示 `co_writing − plain_preference` 总差只有 **+1.0**，因为
 共同写作是**换了路径而不是加了路径**——断言侧少 6 条 `upsert_assertion`、5 条
 `enqueue_from_assertions`、5 条 emotion，episode 侧多 6 条 `runs:apply`、3 条
-appraisals、3 条 `get_episode_conn`、2 条 `validate_refs`。最大回合是**两条都付**，
-这才是它到 66.3 的原因。
+appraisals、3 条 `get_episode_conn`、2 条 `validate_refs`。
+
+> **本段最后一句「最大回合两条都付，所以是 66.3」已被后面的实测推翻，保留是为了
+> 留下错误的落点。** 见下一节：最大回合的 caller 表里根本没有 `upsert_assertion`
+> 与 `enqueue_from_assertions`，它的多事实写入走 `commit:commit_many`
+> （`runs.py:1438-1444` 那条 `OwnerChange(evidence=[])`），不带 source evidence id,
+> 因此完全绕开断言写路径的那三次读。66.3 由别的子系统构成。
 
 顺带纠正一处文档读数：`explicit_importance − plain_preference` 在 steady state 是
 **+0.0**，`_record_assertion_importance` 只出现在第一轮的 caller 里。所以之前引用
@@ -4447,6 +4452,145 @@ Verification（2026-09-28）：`stmt_attribution.py` `STMT_ATTRIBUTION_OK`；
 **5/5 CAUGHT / 0 SURVIVED**，跑完源文件字节相等。本轮未触网、未配置 Provider。
 
 重要度侧改完之后**复跑一遍确认数字没漂**：`stmt-attribution-r4.json` 里四个形态的
-steady state 逐位不变（55.0 / 55.0 / 56.0 / 37.0），头条仍 66.3；
+steady state 逐位不变（当时 55.0 / 55.0 / 56.0 / 37.0；§6.85 之后两个单事实形态
+降到 51.0，另两个不动），头条仍 66.3；
 `eval_all.py` `EVAL_ALL_OK` **636 cases passed / 0 failed / 4 Provider-SKIP**。
 本节所有数字取自这两份 JSON，不是从旧记录抄的。
+
+## 6.85 断言写路径的读扇出合并：单事实日常回合 55 → 51（2026-09-28）
+
+§6.84 把日常回合最大的杠杆指到 `upsert_assertion` 6.0 + `enqueue_from_assertions`
+5.0 = 11 条/轮之后，本片就去量那 11 条由什么构成。用 `before_cursor_execute`
+逐条打点（探针 `owner_cost.py` / `owner-cost.txt`，全部在仓库外）：
+
+| 调用 | 语句 | 内容 |
+|---|---|---|
+| `append_evidence` | 1 | 一条 INSERT |
+| `upsert_assertion` 首次（新事实） | 8 | 写者栅栏 + 3 次证据邻域读 + prior 读 + 3 条 INSERT |
+| `upsert_assertion` 再断言（**新证据 id**） | 6 | 栅栏 + 3 次证据邻域读 + prior 读 + 1 条 `INSERT OR IGNORE` |
+| `enqueue_from_assertions`（1 个 id） | 5 | 栅栏 + generation 读 + status 读 + tombstone 读 + 1 条批量 INSERT |
+
+那 3 次「证据邻域读」查的是同一行证据周围的三件事——证据在不在、这把 key 有没有
+立墓碑、同一 (evidence, subject, predicate, object) 是否已有一条非 active 断言。
+三个问题三种结局（raise / return None / return None），但都是对同一行的读，
+可以并成一条带标量子查询的 SELECT。`enqueue` 侧同理：generation、status、tombstone
+三读都是围绕同一批 id。
+
+合并后实测（`stmt-attribution-r5.json`，caller 表逐位对比 r4）：
+
+| 形态 | steady 前 | steady 后 | 说明 |
+|---|---|---|---|
+| plain_preference | 55.0 | **51.0** | upsert 6.0→4.0，enqueue 5.0→3.0，−4 正好对上 |
+| explicit_importance | 55.0 | **51.0** | 同上 |
+| co_writing | 56.0 | 56.0 | caller 表里**没有**这两个 owner，不动是对的 |
+| reminder | 37.0 | 37.0 | 同上 |
+| 最大回合（头条） | 66.3 | **66.3** | 见下 |
+
+**头条没动，而且这不是漏了优化。** r4/r5 两份 JSON 的 baseline caller 表里都**找不
+到** `upsert_assertion` 与 `enqueue_from_assertions` 这两个 owner，而
+`commit:commit_many` 恒为 40 条（4.0/轮）：最大回合的多事实写入走
+`runs.py:1438-1444` 那条 `OwnerChange(evidence=[])`，不带 source evidence id，
+`upsert_assertion` 里那段 `if source_evidence_id is not None` 整个被跳过。
+这同时**推翻了 §6.84 里我写的「最大回合两条都付」**——它付的是批量那条路，
+不是这条。已在原段落就地标注纠正，没有抹掉。
+
+顺带得出下一片的落点：**多事实回合与单事实回合走的是两条断言写路径**，成本结构
+不同。要降最大回合，得去看 `commit_many` 的 apply 侧，而不是 `upsert_assertion`。
+
+三条 fail-closed 契约在合并后必须仍然是三种结局、且不需要第二次往返，由
+`test_merged_evidence_read_keeps_the_three_fail_closed_outcomes` 钉住（未知证据
+raise、墓碑 return None、各自 ≤2 条：栅栏 + 那条合并读）。两条合并后的 SQL 形状
+进入 `test_hotpath_statements_do_not_full_scan` 的参数表，用
+`EXPLAIN QUERY PLAN` 证明标量子查询仍走索引而不是扫 `memory_tombstones` 或
+`assertion_sources`。
+
+一处**被测量纠正的自测**：我先把再断言的场景写成「用同一个 evidence id 重放」，
+当场绿——但真实对话每轮都追加**新**证据行，同 id 重放是运行期根本不产生的值。
+换成新 id 后测出 6 条，与 `stmt_attribution` 的 6.0/轮对上。夹具必须发生产者真的
+会发的值，否则守卫是在给自己发绿灯。另一处是选择器骗人：`-k "budget or ..."` 把
+那条 upsert 测试整个 deselect 掉了，我却把「2 passed」读成了它通过。
+
+Verification（2026-09-28）：Ruff 全范围（含 `scripts/`）通过；
+`test_perf_hotpaths.py` + `test_cognition.py` + `test_memory_encoding.py` +
+`test_embedding_batching.py` + `test_embedding_outbox.py` + `test_memory_runtime.py`
++ `test_memory_retrieval.py` **334 passed**（含 2 条新增的查询计划用例）。
+既有测试 `test_batch_enqueue_preserves_ids_and_collapses_sql_reads` 原本钉
+`len(statements) == 5`，合并后为 3——这是它要保护的收益本身，故**显式改数并写明
+理由**，不是为了让测试变绿而放宽。本轮未触网、未配置 Provider。
+
+## 6.86 第五轮评审判 DO NOT SHIP 之后的收口与全部门禁复跑（2026-09-28）
+
+重要度侧的纠正记在 `memory-salience-ranking-20260923.md` 的
+「第五轮独立评审」一节：小句作用域守卫弄坏 12 条基线本来读对的说法，已按四种释放
+规则修好，另有 2 条专有名词转述句改为 strict xfail 挂着。本节只记性能与门禁部分，
+因为其中一条是**性能问题**而且量级不小。
+
+### 守卫自己的复杂度：一次假修，一次真修
+
+评审量到 `extract_importance_signal` 在 144k 字符用户文本上要 10 秒。
+
+1. 第一次改法是把 `_CLAUSE_OPERATOR.finditer` 从每条 cue 提到外层。**只降常数，
+   没降复杂度**：`就算`×30000 仍要 36 秒。
+2. 真因是每个算子都要 `_SCOPE_BREAK.search` 往后找下一个分隔符；**文本里剩下没有
+   分隔符时它一路扫到结尾**，于是仍然 O(n)。改成：一次收集全部分隔符位置与全部
+   `也` 位置，算子用 `bisect_left` 取第一个不早于自身的 break，区间排序后合并。
+
+实测对比（探针 `perf-after.txt` = 第一次改法，`perf-after2.txt` = 最终）：
+
+| 输入 | 第一次改法 | 最终 |
+|---|---|---|
+| 143 988 字符 | 30 728 ms | **187.3 ms** |
+| `就算`×30000（60 000 字符） | 35 966 ms | **84.2 ms** |
+| 35 997 → 143 988 字符 | — | 39.7 → 187.3 ms（4 倍长 ≈ 4 倍时） |
+
+**测试里不断言毫秒**（AGENTS.md 明确禁止，本片正是那条规则的适用场景）。改成断言
+结构：`_clause_scope_intervals("就算" * 2000)` 必须**只有 1 个区间**。
+
+这里有一条必须写下来的自我批评：**那条结构栅栏钉住的是「合并」，钉不住
+「线性化」**——变异 N09（把区间排序反过来）能抓到合并被破坏，但若有人把
+`bisect` 改回「每个算子向后 search 一次」，区间结果完全一样，这条测试照绿。
+真正的护栏只有仓库外那两个 perf 探针。下一片若要把它变成可执行栅栏，办法是断言
+「无分隔符长文本」下 break 位置的收集次数（例如把收集步骤抽成可注入的函数并计数），
+而不是回到毫秒断言。
+
+### 门禁复跑（本轮终值）
+
+```powershell
+cd core
+uv run ruff check src ../tests scripts ../scripts
+uv run pytest -q -c pyproject.toml ../tests
+uv run python scripts/eval_all.py --json-out dist/eval-report-r6.json
+uv run python scripts/stmt_attribution.py --json-out dist/stmt-attribution-r6.json
+uv run python scripts/explain_hotpaths.py
+uv run python scripts/doc_claims.py
+```
+
+- Ruff（含 `scripts/`）：`All checks passed!`
+- 全量 pytest：**1184 passed / 9 skipped / 3 xfailed**，exit 0（477.29s）。
+  上一轮 1152 / 9 / 1 = 1162 项，本轮 1196 项，**+34**。本轮新增测试面：
+  salience 侧 29 条（16 释放规则 + 2 专有名词 xfail + 10 关系名词转述 + 1 区间合并），
+  perf 侧 5 条（3 条语句预算 + 2 条合并后 SQL 的查询计划参数）。**29 + 5 = 34，
+  与全量差值对得上**。
+  但 `test_salience_cues.py` 单文件收集数从 182 增至 212 是 **+30**，与我逐条点数
+  的 29 相差 **1**——**这 1 项本轮未能归因**（试过用 `git show HEAD:` 取基线文件
+  重数，因该文件在导入期参数化当前模块属性而无法单独收集）。按 AGENTS.md
+  「无未归因余数」的标准记为**开放账目**，不写成已对齐。
+  同类还有 §「round-3/4」Verification 里记的 `eval_all` 由 534→636 的 **+1**。
+  两处 +1 是否同源，下一轮一并查。
+- `eval_all.py`：`EVAL_ALL_OK`，16 total / **12 PASS / 0 failed / 4 Provider-SKIP** /
+  0 DIAGNOSTIC，**663 cases passed / 0 failed / 16 skipped**。重要度守卫的收窄与
+  释放、以及断言写路径的读合并，**没有扰动任何一条评测用例**。
+- `stmt_attribution.py`：`STMT_ATTRIBUTION_OK`。头条 **66.3 条/轮不变**（原因见
+  §6.85：最大回合不走 `upsert_assertion`）；四个形态
+  `55.0/51.0`、`57.0/51.0`、`59.0/56.0`、`39.0/37.0`，与 §6.85 逐位相同——
+  即重要度侧的再改动**没有把 SQL 成本带回来**。
+- `explain_hotpaths.py`：`HOTPATH_PLAN_OK`。
+- `doc_claims.py`：`DOC_CLAIMS_OK`。注意它只核对**文件名**，不核对测试函数名，
+  也不核对文档里引用的数字——它绿不代表本节文字没过期。
+- 变异（`mutation_salience_r6.py` / `mutation-salience-round6.txt`）：
+  **10/10 CAUGHT**，且各自由预期那条测试变红，跑完源文件字节相等。
+  N06 第一次报 ANCHOR-MISS 是我锚文本的缩进写错（16 空格 vs 实际 12），
+  **不是测试存活**；改正后复跑抓到。
+- 本轮**未**触网、未配置 Provider（`provider='disabled'`，4 项 Provider 评测为
+  SKIP）。干净 Windows 机、代码签名、真实 Provider 复跑、全量 `perf_all.py`
+  （10 个长场景）**仍未做**——是「没跑」，不是「通过」。

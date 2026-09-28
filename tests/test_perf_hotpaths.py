@@ -26,7 +26,8 @@ import pytest_asyncio
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from sora.cognition.store import preprocess_chinese
+from sora.cognition.indexing import EmbeddingIndexStore
+from sora.cognition.store import CognitionStore, preprocess_chinese
 from sora.store import apply_migrations, create_engine, dispose_engine
 from sora.store.db import MIGRATION_IDS
 
@@ -191,6 +192,27 @@ async def test_hotpath_indexes_are_reconciled_on_every_start(tmp_path: Path) -> 
         # created_at > :t. Both must use the index, not read every message.
         "SELECT MAX(created_at) FROM messages",
         "SELECT COUNT(*) FROM messages WHERE created_at > '2026-01-01T00:00:00+00:00'",
+        # The two reads merged on 2026-09-28 to collapse the assertion write path's
+        # fan-out. They are now on every ordinary turn, so a plan regression here
+        # costs the turn three queries, not one: each correlated subquery has to be
+        # answered from an index, not by rescanning tombstones or assertion_sources.
+        "SELECT ev.occurred_at, ev.recorded_at, ev.rowid, "
+        "COALESCE(julianday(ev.occurred_at), julianday(ev.recorded_at)) AS event_jd, "
+        "(SELECT 1 FROM memory_tombstones mt WHERE "
+        "(mt.target_type = 'evidence' AND mt.target_id = 'x') OR "
+        "(mt.target_type = 'assertion_key' AND mt.target_id = 'user:likes' "
+        "AND mt.created_at >= ev.recorded_at) LIMIT 1) AS blocked, "
+        "(SELECT 1 FROM assertions a JOIN assertion_sources s "
+        "ON s.assertion_id = a.id WHERE s.evidence_id = 'x' "
+        "AND a.subject = 'user' AND a.predicate = 'likes' "
+        "AND a.object = '茶' AND a.status != 'active' LIMIT 1) AS replayed "
+        "FROM evidence_events ev WHERE ev.id = 'x'",
+        "SELECT a.id, a.status, "
+        "(SELECT s.generation FROM embedding_spaces s "
+        "WHERE s.space_id = 'assertions-v1') AS generation, "
+        "(SELECT 1 FROM memory_tombstones mt WHERE mt.target_id = a.id "
+        "AND mt.target_type IN ('assertion', 'assertion:assertions-v1') "
+        "LIMIT 1) AS tombstoned FROM assertions a WHERE a.id = 'x'",
     ],
 )
 async def test_hotpath_statements_do_not_full_scan(engine: AsyncEngine, statement: str) -> None:
@@ -438,3 +460,136 @@ async def test_prompt_snapshot_reads_are_single_statement_each(engine: AsyncEngi
 
     assert old_snapshot_count == 2
     assert snapshot_count == 1
+
+
+async def _budget_setup(tmp_path: Path, name: str) -> tuple[AsyncEngine, _Counter]:
+    eng = await create_engine(tmp_path / name)
+    await apply_migrations(eng)
+    counter = _Counter()
+    counter.attach(eng)
+    return eng, counter
+
+
+async def test_upsert_assertion_repeat_path_stops_at_four_statements(
+    tmp_path: Path,
+) -> None:
+    """Re-asserting a known fact must not read the evidence neighbourhood thrice.
+
+    ``stmt_attribution.py`` measured ``sora.cognition.store:upsert_assertion`` at
+    6.0 statements per ordinary turn — the largest single caller on a 55-statement
+    turn, and it was 6 even when the turn wrote nothing new: writer fence, then
+    three separate reads of the same evidence row's neighbourhood (the evidence
+    itself, the tombstone check, the non-active replay check), then the
+    prior-assertion read, then an early return.
+
+    The three neighbourhood reads become one statement, leaving the fence, the
+    merged read, the prior-assertion read and the new source link: 4. Bounded with
+    headroom, and asserted on the *repeat* call specifically so the win is on the
+    path an ordinary conversation actually takes.
+    """
+    eng, counter = await _budget_setup(tmp_path, "assertion-budget.db")
+    try:
+        cog = CognitionStore(eng)
+        first_evidence = await cog.append_evidence(content="我喜欢咖啡", source="test")
+        first = await cog.upsert_assertion(
+            subject="user",
+            predicate="likes",
+            object="咖啡",
+            source_evidence_id=first_evidence,
+        )
+        assert first is not None
+
+        # A new evidence id, not the original one. Every conversation turn appends
+        # its own evidence row, so re-stating a known fact arrives as
+        # (same subject/predicate/object, fresh evidence) and takes the branch that
+        # links the new source and may backfill source_evidence_id. Measuring the
+        # same-evidence repeat would report a path the runtime never executes.
+        second_evidence = await cog.append_evidence(content="我还是喜欢咖啡", source="test")
+        counter.count = 0
+        again = await cog.upsert_assertion(
+            subject="user",
+            predicate="likes",
+            object="咖啡",
+            source_evidence_id=second_evidence,
+        )
+        repeat_count = counter.count
+        assert again is not None and again.id == first.id
+        assert repeat_count <= 4, f"repeat upsert issued {repeat_count} statements"
+    finally:
+        await dispose_engine(eng)
+
+
+async def test_merged_evidence_read_keeps_the_three_fail_closed_outcomes(
+    tmp_path: Path,
+) -> None:
+    """Merging reads must not collapse three different outcomes into one.
+
+    Unknown evidence raises, tombstoned evidence returns None, and a non-active
+    replay for the same (evidence, subject, predicate, object) returns None — three
+    callers, three different contracts. They are now decided from one row, so this
+    pins both that the distinctions survive and that none of them needs a second
+    round trip to be recognised. Without the second clause a merge that quietly
+    dropped a check would look like a pure win here.
+    """
+    eng, counter = await _budget_setup(tmp_path, "assertion-failclosed.db")
+    try:
+        cog = CognitionStore(eng)
+        evidence = await cog.append_evidence(content="我喜欢咖啡", source="test")
+        assertion = await cog.upsert_assertion(
+            subject="user", predicate="likes", object="咖啡", source_evidence_id=evidence
+        )
+        assert assertion is not None
+
+        counter.count = 0
+        with pytest.raises(ValueError, match="unknown source evidence"):
+            await cog.upsert_assertion(
+                subject="user", predicate="likes", object="茶", source_evidence_id="absent"
+            )
+        unknown_count = counter.count
+
+        assert await cog.forget_assertion(assertion.id) is True
+        counter.count = 0
+        blocked = await cog.upsert_assertion(
+            subject="user", predicate="likes", object="咖啡", source_evidence_id=evidence
+        )
+        blocked_count = counter.count
+
+        assert blocked is None
+        # Both rejections are decided inside the merged read, so each costs the
+        # writer fence plus that one read. A merge that recognised a rejection only
+        # after a second query would show up here as 3.
+        assert unknown_count <= 2, f"unknown evidence cost {unknown_count} statements"
+        assert blocked_count <= 2, f"tombstone rejection cost {blocked_count} statements"
+    finally:
+        await dispose_engine(eng)
+
+
+async def test_enqueue_from_assertions_stops_at_three_statements(
+    tmp_path: Path,
+) -> None:
+    """One batched enqueue must not read space, status and tombstone separately.
+
+    Measured at 5.0 statements per ordinary turn: writer fence, the
+    ``embedding_spaces`` generation read, the assertion status read, the tombstone
+    read, then the outbox insert. Three of those are reads whose rows all describe
+    the same assertion and can come back together.
+    """
+    eng, counter = await _budget_setup(tmp_path, "enqueue-budget.db")
+    try:
+        cog = CognitionStore(eng)
+        index = EmbeddingIndexStore(eng, cog)
+        evidence = await cog.append_evidence(content="我喜欢咖啡", source="test")
+        assertion = await cog.upsert_assertion(
+            subject="user", predicate="likes", object="咖啡", source_evidence_id=evidence
+        )
+        assert assertion is not None
+
+        counter.count = 0
+        results = await index.enqueue_from_assertions([assertion.id])
+        enqueue_count = counter.count
+
+        assert results == [results[0]] and results[0] is not None
+        assert enqueue_count <= 3, f"enqueue issued {enqueue_count} statements"
+    finally:
+        await dispose_engine(eng)
+
