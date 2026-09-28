@@ -237,8 +237,13 @@ function explainMemory(hit: MemoryHit) {
 }
 
 function memoryLabel(hit: { predicate: string; object: string }): string {
+  // One entry per predicate the Core declares. tests/test_predicate_labels.py
+  // imports the Core's own vocabulary and fails if an entry is missing here, so a
+  // new fact type cannot be reachable in storage and invisible (or shown as raw
+  // English) in this panel.
   const labels: Record<string, string> = {
     name: "称呼", name_avoid: "避免的称呼", lives_in: "居住地", likes: "喜欢", dislikes: "不喜欢",
+    sensitive_to: "敏感", has_pet: "宠物", works_as: "职业", likes_season: "喜欢的季节",
   };
   return `${labels[hit.predicate] ?? hit.predicate}：${hit.object}`;
 }

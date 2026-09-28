@@ -206,37 +206,45 @@ try {
   await memory.locator("blockquote").getByText("我叫小策。", { exact: true }).waitFor();
   passed("reload and new evidence relearning");
 
-  // Three sentences chosen because each one is decided by a different layer than
-  // the unit tests can see. They are asserted against the database afterwards
-  // (output/playwright/memory/report.json carries the data directory), because the
-  // memory panel renders fact text only - it does not show importance, so a UI
-  // assertion cannot prove any of this.
-  // What these four turns actually demonstrated, read back from the database after
-  // the run (report.json carries the data directory; the memory panel renders fact
-  // text only, so no UI assertion here can see importance):
-  //   - "我对花粉敏感。" stores sensitive_to:花粉, and a following standalone
-  //     "这事很重要。" leaves it at importance=0. The anaphoric inheritance reaches
-  //     only across clauses of the SAME SENTENCE (我对花粉敏感，这事很重要 works;
-  //     replacing the comma with 。 loses it) because encoding resets sentence_keys
-  //     inside the per-sentence loop. A cue sent as its own turn therefore raises
-  //     nothing at all - which is how users actually say it. The 这事 head added
-  //     this round widened the same-sentence case only.
-  //   - "我今天有点累，喜欢恐龙。" stores nothing at all: _CLAUSES splits on the comma
-  //     and every rule needs 我 inside the clause. The subject-elision loss reaches
-  //     the product, it is not confined to the unit boundary.
-  //   - "她说这件事很重要。" adds no fact and does not move 花粉's importance, so the
-  //     reported-speech guard holds on the real path.
-  // 敏感 rather than 过敏 is deliberate: the rule is 我对X…敏感, so "我对花粉过敏" -
-  // the most natural way to say it - is NOT captured. A real recall gap found by
-  // running this. Both gaps are characterised rather than silently widened, because
-  // each fix trades a miss for a possible wrong attribution, which this project costs
-  // asymmetrically.
+  // Persona turns: the fact types a companion must be able to hold to read like
+  // someone with a life. Asserted against the rendered panel rather than the database,
+  // because that is where the last gap turned up. The extractor learned 职业 and
+  // 喜欢的季节 and storage accepted them, but the panel's label map still had only the
+  // five predicates written when it was built, so the user would have read
+  // "works_as：平面设计". tests/test_predicate_labels.py now pins that cross-language
+  // consistency; this step is the end-to-end proof of the same thing.
+  //
+  // What the database still shows after these turns, read back the same way as before
+  // (the panel renders fact text only, so importance is not visible here):
+  //   - "我对花粉过敏。" now stores sensitive_to:花粉. It did not before this round:
+  //     the rule only accepted 敏感, so the most natural phrasing was a recall gap that
+  //     only running the real browser surfaced.
+  //   - "这事很重要。" as its own turn still raises nothing on the previous fact:
+  //     anaphoric inheritance reaches only across clauses of the SAME SENTENCE, because
+  //     encoding resets sentence_keys inside the per-sentence loop (task #19).
+  //   - "她说这件事很重要。" adds no fact, so the reported-speech guard holds here too.
   await goTo("相伴");
-  await send("我对花粉敏感。");
+  await send("我是做平面设计的。");
+  await send("我最喜欢秋天。");
+  await send("我对花粉过敏。");
+  await send("我超爱拿铁。");
+  await send("我家里养了一只三花。");
   await send("这事很重要。");
-  await send("我今天有点累，喜欢恐龙。");
   await send("她说这件事很重要。");
-  passed("anaphoric, elided-subject and reported-speech turns sent through the real path");
+  await search("平面设计", "职业：平面设计");
+  await search("秋天", "喜欢的季节：秋天");
+  await search("花粉", "敏感：花粉");
+  await search("拿铁", "喜欢：拿铁");
+  await search("三花", "宠物：三花");
+  // The defect directly: a raw predicate code rendered with the label separator means
+  // the panel met a predicate it has no Chinese name for.
+  assert.equal(await memory.getByText(/(works_as|likes_season|sensitive_to|has_pet)：/).count(), 0);
+  await page.screenshot({ path: path.join(artifacts, "memory-persona.png") });
+  passed("persona facts (job, season, allergy, taste, pet) reach the panel in Chinese");
+
+  await goTo("相伴");
+  await send("我今天有点累，喜欢恐龙。");
+  passed("elided-subject turn sent through the real path");
 
   assert.deepEqual(errors, []);
   passed("no browser runtime errors");
