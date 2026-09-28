@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -29,12 +30,19 @@ COGNITIVE_COMMIT_MIGRATION_ID = "0021_cognitive_commit"
 EPISODE_SHARED_HISTORY_MIGRATION_ID = "0022_episode_shared_history"
 PROSPECTIVE_INTENT_MIGRATION_ID = "0023_prospective_intent"
 HOTPATH_INDEX_MIGRATION_ID = "0024_hotpath_indexes"
+ASSERTION_SALIENCE_MIGRATION_ID = "0025_assertion_salience"
+SHARED_PROJECT_LIFECYCLE_MIGRATION_ID = "0026_shared_project_lifecycle"
+PROJECT_SOURCE_PROPAGATION_MIGRATION_ID = "0027_project_source_propagation"
+INITIATIVE_SURFACE_GATE_MIGRATION_ID = "0028_initiative_surface_gate"
+JOINT_ATTENTION_MIGRATION_ID = "0029_joint_attention_copresence"
+SHARED_ACTIVITY_MIGRATION_ID = "0030_shared_activity"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
 MIGRATION_IDS: tuple[str, ...] = (
     INITIAL_MIGRATION_ID,
     ASSETS_MIGRATION_ID,
+    SHARED_ACTIVITY_MIGRATION_ID,
     CONVERSATION_MIGRATION_ID,
     COGNITION_MIGRATION_ID,
     ENTITY_ATTENTION_MIGRATION_ID,
@@ -56,6 +64,11 @@ MIGRATION_IDS: tuple[str, ...] = (
     EPISODE_SHARED_HISTORY_MIGRATION_ID,
     PROSPECTIVE_INTENT_MIGRATION_ID,
     HOTPATH_INDEX_MIGRATION_ID,
+    ASSERTION_SALIENCE_MIGRATION_ID,
+    SHARED_PROJECT_LIFECYCLE_MIGRATION_ID,
+    PROJECT_SOURCE_PROPAGATION_MIGRATION_ID,
+    INITIATIVE_SURFACE_GATE_MIGRATION_ID,
+    JOINT_ATTENTION_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -135,14 +148,47 @@ CREATE TABLE IF NOT EXISTS asset_variants (
     generator_version TEXT
 );
 
-CREATE TABLE IF NOT EXISTS object_operations (
-    operation_id TEXT PRIMARY KEY,
-    object_key TEXT,
-    operation_type TEXT NOT NULL,
-    state TEXT NOT NULL,
-    attempt INTEGER NOT NULL DEFAULT 0,
-    last_error TEXT
+        CREATE TABLE IF NOT EXISTS object_operations (
+            operation_id TEXT PRIMARY KEY,
+            object_key TEXT,
+            operation_type TEXT NOT NULL,
+            state TEXT NOT NULL,
+            attempt INTEGER NOT NULL DEFAULT 0,
+            last_error TEXT
+        );
+"""
+
+SHARED_ACTIVITY_SQL = """
+CREATE TABLE IF NOT EXISTS shared_activities (
+    activity_id TEXT PRIMARY KEY,
+    joint_attention_id TEXT NOT NULL,
+    participant_roles_json TEXT NOT NULL DEFAULT '{}',
+    user_step TEXT,
+    companion_step TEXT,
+    shared_progress INTEGER NOT NULL DEFAULT 0,
+    turn_policy TEXT NOT NULL DEFAULT 'alternating',
+    waiting_on TEXT,
+    artifact_revision TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'active',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
 );
+
+CREATE INDEX IF NOT EXISTS idx_shared_activities_status
+    ON shared_activities (status, updated_at);
+
+CREATE TABLE IF NOT EXISTS shared_activity_contributions (
+    contribution_id TEXT PRIMARY KEY,
+    activity_id TEXT NOT NULL,
+    actor TEXT NOT NULL,
+    step TEXT NOT NULL,
+    artifact_revision TEXT NOT NULL DEFAULT '',
+    confirmed_by_other INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_shared_activity_contributions
+    ON shared_activity_contributions (activity_id, created_at);
 """
 
 
@@ -164,6 +210,33 @@ _CONNECTION_PRAGMAS: tuple[str, ...] = (
 )
 
 
+_DB_KEY_RESOLVER: list[Callable[[], str | None]] = []
+
+
+def set_db_key_resolver(resolver: Callable[[], str | None] | None) -> None:
+    """Register the runtime database-key resolver (11.6 VaultService wiring).
+
+    Called by the VaultService at startup: the resolver derives the SQLCipher
+    page key from the vault VMK once the vault is unlocked and returns None
+    while sealed (or in plaintext mode). Passing None unregisters — used by
+    tests. Environment SORA_DB_KEY still works as the explicit-override path.
+    """
+    _DB_KEY_RESOLVER.clear()
+    if resolver is not None:
+        _DB_KEY_RESOLVER.append(resolver)
+
+
+def _db_key() -> str | None:
+    """Resolved page key, else the env override, else None (plaintext)."""
+    import os
+
+    for resolver in _DB_KEY_RESOLVER:
+        key = resolver()
+        if key:
+            return key
+    return os.environ.get("SORA_DB_KEY") or None
+
+
 async def create_engine(db_path: Path) -> AsyncEngine:
     """Create the single local SQLite engine.
 
@@ -171,9 +244,37 @@ async def create_engine(db_path: Path) -> AsyncEngine:
     network resource, so the extra SELECT 1 before every checkout only adds
     round trips. A genuinely dead connection surfaces as a SQLite error, which
     callers already report as a run failure.
+
+    When SORA_DB_KEY is set, every pooled connection is a SQLCipher connection
+    (page-level authenticated encryption, 11.6); the driver consumes the key
+    argument before any statement runs. Unset keeps the historical plaintext
+    path so existing installs are untouched.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    engine = create_async_engine(_sqlite_url(db_path))
+    key = _db_key()
+    if key is not None:
+        import aiosqlite
+
+        from sora.store.sqlcipher_driver import build_connect_kwargs, driver_available
+
+        if not driver_available():
+            raise RuntimeError(
+                "SORA_DB_KEY is set but the sqlcipher3 driver is not installed"
+            )
+        kwargs = build_connect_kwargs(db_path, key)
+
+        def _aiosqlite_encrypted_creator(*_a: object, **_k: object) -> object:
+            # The dialect forwards its default kwargs; we discard them and open
+            # through aiosqlite ourselves with the sqlcipher3 factory + URI key
+            # (key consumed by the codec before any statement runs).
+            return aiosqlite.connect(**kwargs)
+
+        engine = create_async_engine(
+            _sqlite_url(db_path),
+            connect_args={"async_creator_fn": _aiosqlite_encrypted_creator},
+        )
+    else:
+        engine = create_async_engine(_sqlite_url(db_path))
 
     @event.listens_for(engine.sync_engine, "connect")
     def _on_connect(dbapi_connection, _record) -> None:  # type: ignore[no-untyped-def]
@@ -191,6 +292,7 @@ async def create_engine(db_path: Path) -> AsyncEngine:
 _STATIC_MIGRATIONS: tuple[tuple[str, str], ...] = (
     (INITIAL_MIGRATION_ID, INITIAL_SQL),
     (ASSETS_MIGRATION_ID, ASSETS_SQL),
+    (SHARED_ACTIVITY_MIGRATION_ID, SHARED_ACTIVITY_SQL),
 )
 
 
@@ -218,6 +320,11 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (EPISODE_SHARED_HISTORY_MIGRATION_ID, _apply_0022_episode_shared_history),
         (PROSPECTIVE_INTENT_MIGRATION_ID, _apply_0023_prospective_intent),
         (HOTPATH_INDEX_MIGRATION_ID, _apply_0024_hotpath_indexes),
+        (ASSERTION_SALIENCE_MIGRATION_ID, _apply_0025_assertion_salience),
+        (SHARED_PROJECT_LIFECYCLE_MIGRATION_ID, _apply_0026_shared_project_lifecycle),
+        (PROJECT_SOURCE_PROPAGATION_MIGRATION_ID, _apply_0027_project_source_propagation),
+        (INITIATIVE_SURFACE_GATE_MIGRATION_ID, _apply_0028_initiative_surface_gate),
+        (JOINT_ATTENTION_MIGRATION_ID, _apply_0029_joint_attention_copresence),
     )
 
 
@@ -276,8 +383,8 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
     # migration id would never receive an index added to the list later, and a
     # dropped or corrupted index would stay missing forever.
     #
-    # The existence check is one query. Issuing all 12 CREATE INDEX IF NOT EXISTS
-    # statements unconditionally costs 12 statements on every start; with the
+    # The existence check is one query. Issuing all 23 CREATE INDEX IF NOT EXISTS
+    # statements unconditionally costs 23 statements on every start; with the
     # check it costs one, plus only the statements that are actually needed.
     async with engine.begin() as conn:
         await conn.execute(text("BEGIN IMMEDIATE"))
@@ -290,7 +397,7 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
             ).all()
         }
         for name, statement in _HOTPATH_INDEXES:
-            if name not in present:
+            if name not in present and await _hotpath_index_is_available(conn, name):
                 await conn.execute(text(statement))
 
     return applied
@@ -1423,6 +1530,21 @@ _HOTPATH_INDEXES: tuple[tuple[str, str], ...] = (
         "CREATE INDEX IF NOT EXISTS idx_tool_ops_run ON tool_operations (run_id, created_at)",
     ),
     (
+        # recent_tool_evidence keeps rowid DESC semantics so the newest records
+        # win without a temp sort. The revision key narrows the scan to the
+        # current memory fence instead of walking forgotten generations.
+        "idx_interaction_evidence_revision",
+        "CREATE INDEX IF NOT EXISTS idx_interaction_evidence_revision "
+        "ON interaction_evidence (memory_revision)",
+    ),
+    (
+        # Prompt reads only active agreements from the current memory fence and
+        # preserve their declaration order.
+        "idx_relationship_agreements_prompt",
+        "CREATE INDEX IF NOT EXISTS idx_relationship_agreements_prompt "
+        "ON relationship_agreements (status, memory_revision, created_at)",
+    ),
+    (
         # history() filters by conversation and walks rowid DESC. Indexing the
         # conversation alone lets SQLite seek to that conversation and read
         # rowids in index order; adding created_at would force a sort instead.
@@ -1476,7 +1598,143 @@ _HOTPATH_INDEXES: tuple[tuple[str, str], ...] = (
         "idx_assertions_lower_subject",
         "CREATE INDEX IF NOT EXISTS idx_assertions_lower_subject ON assertions(lower(subject))",
     ),
+    (
+        "idx_shared_projects_updated",
+        "CREATE INDEX IF NOT EXISTS idx_shared_projects_updated "
+        "ON shared_projects (updated_at)",
+    ),
+    (
+        "idx_project_artifacts_version",
+        "CREATE INDEX IF NOT EXISTS idx_project_artifacts_version "
+        "ON project_artifacts (project_id, version)",
+    ),
+    (
+        "idx_project_contributions_recent",
+        "CREATE INDEX IF NOT EXISTS idx_project_contributions_recent "
+        "ON project_contributions (project_id, created_at)",
+    ),
+    (
+        "idx_project_questions_status",
+        "CREATE INDEX IF NOT EXISTS idx_project_questions_status "
+        "ON project_questions (project_id, status, created_at)",
+    ),
+    (
+        "idx_project_decisions_status",
+        "CREATE INDEX IF NOT EXISTS idx_project_decisions_status "
+        "ON project_decisions (project_id, status, created_at)",
+    ),
+    (
+        "idx_project_decisions_recent",
+        "CREATE INDEX IF NOT EXISTS idx_project_decisions_recent "
+        "ON project_decisions (project_id, created_at)",
+    ),
+    (
+        "idx_project_next_steps_status",
+        "CREATE INDEX IF NOT EXISTS idx_project_next_steps_status "
+        "ON project_next_steps (project_id, status, updated_at)",
+    ),
+    (
+        "idx_project_next_steps_recent",
+        "CREATE INDEX IF NOT EXISTS idx_project_next_steps_recent "
+        "ON project_next_steps (project_id, updated_at)",
+    ),
+    (
+        "idx_shared_projects_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_shared_projects_source_evidence "
+        "ON shared_projects (source_evidence_id)",
+    ),
+    (
+        "idx_project_artifacts_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_project_artifacts_source_evidence "
+        "ON project_artifacts (source_evidence_id)",
+    ),
+    (
+        "idx_project_contributions_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_project_contributions_source_evidence "
+        "ON project_contributions (source_evidence_id)",
+    ),
+    (
+        "idx_project_questions_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_project_questions_source_evidence "
+        "ON project_questions (source_evidence_id)",
+    ),
+    (
+        "idx_project_decisions_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_project_decisions_source_evidence "
+        "ON project_decisions (source_evidence_id)",
+    ),
+    (
+        "idx_project_next_steps_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_project_next_steps_source_evidence "
+        "ON project_next_steps (source_evidence_id)",
+    ),
+    (
+        "idx_relationship_agreements_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_relationship_agreements_source_evidence "
+        "ON relationship_agreements (source_evidence_id)",
+    ),
+    (
+        "idx_initiative_candidates_source_evidence",
+        "CREATE INDEX IF NOT EXISTS idx_initiative_candidates_source_evidence "
+        "ON initiative_candidates (source_evidence_id)",
+    ),
 )
+
+# A derived index can be listed before the migration that adds one of its columns
+# when an older/partial schema is being upgraded. The migration runner must skip
+# that index until the prerequisite column exists, then the post-migration
+# reconciliation creates it on the same or next start.
+_HOTPATH_INDEX_REQUIREMENTS: dict[str, tuple[str, str]] = {
+    "idx_interaction_evidence_revision": ("interaction_evidence", "memory_revision"),
+    "idx_relationship_agreements_prompt": ("relationship_agreements", "memory_revision"),
+    "idx_shared_projects_updated": ("shared_projects", "updated_at"),
+    "idx_project_artifacts_version": ("project_artifacts", "project_id"),
+    "idx_project_contributions_recent": ("project_contributions", "project_id"),
+    "idx_project_questions_status": ("project_questions", "project_id"),
+    "idx_project_decisions_status": ("project_decisions", "project_id"),
+    "idx_project_decisions_recent": ("project_decisions", "project_id"),
+    "idx_project_next_steps_status": ("project_next_steps", "project_id"),
+    "idx_project_next_steps_recent": ("project_next_steps", "project_id"),
+    "idx_shared_projects_source_evidence": ("shared_projects", "source_evidence_id"),
+    "idx_project_artifacts_source_evidence": (
+        "project_artifacts",
+        "source_evidence_id",
+    ),
+    "idx_project_contributions_source_evidence": (
+        "project_contributions",
+        "source_evidence_id",
+    ),
+    "idx_project_questions_source_evidence": (
+        "project_questions",
+        "source_evidence_id",
+    ),
+    "idx_project_decisions_source_evidence": (
+        "project_decisions",
+        "source_evidence_id",
+    ),
+    "idx_project_next_steps_source_evidence": (
+        "project_next_steps",
+        "source_evidence_id",
+    ),
+    "idx_relationship_agreements_source_evidence": (
+        "relationship_agreements",
+        "source_evidence_id",
+    ),
+    "idx_initiative_candidates_source_evidence": (
+        "initiative_candidates",
+        "source_evidence_id",
+    ),
+}
+
+
+async def _hotpath_index_is_available(conn, name: str) -> bool:  # type: ignore[no-untyped-def]
+    requirement = _HOTPATH_INDEX_REQUIREMENTS.get(name)
+    if requirement is None:
+        return True
+    table, column = requirement
+    return column in {
+        row[1] for row in (await conn.execute(text(f"PRAGMA table_info({table})"))).all()
+    }
 
 
 async def _apply_0024_hotpath_indexes(conn) -> None:  # type: ignore[no-untyped-def]
@@ -1488,6 +1746,199 @@ async def _apply_0024_hotpath_indexes(conn) -> None:  # type: ignore[no-untyped-
     lookup, but the IF NOT EXISTS form already skips the build when present.
     """
     for _name, statement in _HOTPATH_INDEXES:
+        if await _hotpath_index_is_available(conn, _name):
+            await conn.execute(text(statement))
+
+
+_ASSERTION_SALIENCE_INDEXES: tuple[tuple[str, str], ...] = (
+    (
+        "idx_assertion_salience_active",
+        "CREATE UNIQUE INDEX IF NOT EXISTS idx_assertion_salience_active "
+        "ON assertion_salience(assertion_id) WHERE status = 'active'",
+    ),
+)
+
+
+async def _apply_0025_assertion_salience(conn) -> None:  # type: ignore[no-untyped-def]
+    """Evidence-linked, revisioned explicit importance signals for assertions."""
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS assertion_salience (
+                salience_id TEXT PRIMARY KEY,
+                assertion_id TEXT NOT NULL REFERENCES assertions(id),
+                level INTEGER NOT NULL CHECK(level BETWEEN 0 AND 2),
+                basis TEXT NOT NULL CHECK(basis IN (
+                    'explicit_importance', 'explicit_boundary', 'explicit_deemphasis'
+                )),
+                source_evidence_id TEXT NOT NULL REFERENCES evidence_events(id),
+                status TEXT NOT NULL DEFAULT 'active' CHECK(status IN (
+                    'active', 'superseded', 'invalidated'
+                )),
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    for _name, statement in _ASSERTION_SALIENCE_INDEXES:
+        await conn.execute(text(statement))
+
+
+async def _apply_0026_shared_project_lifecycle(conn) -> None:  # type: ignore[no-untyped-def]
+    """Typed shared-project lifecycle metadata and bounded-history tables (11.5)."""
+
+    for table, column, declaration in (
+        ("shared_projects", "shared_goal", "TEXT NOT NULL DEFAULT ''"),
+        ("shared_projects", "participant_roles_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ("shared_projects", "waiting_on", "TEXT"),
+        ("shared_projects", "source_evidence_id", "TEXT"),
+        ("shared_projects", "state_revision", "INTEGER NOT NULL DEFAULT 0"),
+        ("project_artifacts", "kind", "TEXT NOT NULL DEFAULT 'story'"),
+        ("project_artifacts", "status", "TEXT NOT NULL DEFAULT 'recorded'"),
+        ("project_artifacts", "source_evidence_id", "TEXT"),
+        ("project_artifacts", "state_revision", "INTEGER NOT NULL DEFAULT 0"),
+        ("project_contributions", "kind", "TEXT NOT NULL DEFAULT 'story'"),
+        ("project_contributions", "status", "TEXT NOT NULL DEFAULT 'recorded'"),
+        ("project_contributions", "source_evidence_id", "TEXT"),
+        ("project_contributions", "state_revision", "INTEGER NOT NULL DEFAULT 0"),
+        ("project_questions", "actor", "TEXT NOT NULL DEFAULT 'user'"),
+        ("project_questions", "source_evidence_id", "TEXT"),
+        ("project_questions", "state_revision", "INTEGER NOT NULL DEFAULT 0"),
+        ("project_questions", "resolved_at", "TEXT"),
+        ("relationship_agreements", "actor", "TEXT NOT NULL DEFAULT 'user'"),
+        ("relationship_agreements", "source_evidence_id", "TEXT"),
+        ("relationship_agreements", "superseded_at", "TEXT"),
+        ("initiative_candidates", "source_evidence_id", "TEXT"),
+    ):
+        await _ensure_column(conn, table, column, declaration)
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS project_decisions (
+            decision_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            question TEXT NOT NULL,
+            selected_option TEXT NOT NULL,
+            rationale TEXT NOT NULL DEFAULT '',
+            actor TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'proposed',
+            source_evidence_id TEXT,
+            state_revision INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS project_next_steps (
+            next_step_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            text TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'proposed',
+            waiting_on TEXT,
+            source_evidence_id TEXT,
+            state_revision INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            completed_at TEXT
+        );
+        """
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0027_project_source_propagation(conn) -> None:  # type: ignore[no-untyped-def]
+    """Add source lineage to initiative candidates (11.5 forget boundary)."""
+
+    await _ensure_column(
+        conn,
+        "initiative_candidates",
+        "source_evidence_id",
+        "TEXT",
+    )
+
+
+async def _apply_0028_initiative_surface_gate(conn) -> None:  # type: ignore[no-untyped-def]
+    """Surface-gate columns for proactive initiative candidates (11.5).
+
+    The arbiter needs to know when a candidate was last surfaced (cooldown),
+    how many times it surfaced today (daily budget) and how often a user turn
+    preempted it (defer, not lose). Cooldown/budget/quiet-hours rules live in
+    the typed arbiter, not in SQL.
+    """
+
+    for table, column, declaration in (
+        ("initiative_candidates", "surfaced_at", "TEXT"),
+        ("initiative_candidates", "surface_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("initiative_candidates", "preempt_count", "INTEGER NOT NULL DEFAULT 0"),
+        ("initiative_candidates", "last_preempted_at", "TEXT"),
+    ):
+        await _ensure_column(conn, table, column, declaration)
+
+    await conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_initiative_candidates_state_surfaced "
+            "ON initiative_candidates (state, surfaced_at)"
+        )
+    )
+
+
+async def _apply_0029_joint_attention_copresence(conn) -> None:  # type: ignore[no-untyped-def]
+    """Joint-attention sessions and copresence modes (11.8).
+
+    The truth boundary is schema-level: ``joint_ack_evidence_id`` is the only
+    path into ``jointly_attending``, so weak context signals can never claim a
+    shared experience (joint-attention-copresence-v1 section 2).
+    """
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS joint_attention_sessions (
+            session_id TEXT PRIMARY KEY,
+            target_ref TEXT NOT NULL,
+            target_type TEXT NOT NULL,
+            initiator TEXT NOT NULL DEFAULT 'companion',
+            purpose TEXT NOT NULL DEFAULT '',
+            user_ack_state TEXT NOT NULL DEFAULT 'awaiting_ack',
+            joint_ack_evidence_id TEXT,
+            shared_context TEXT NOT NULL DEFAULT '{}',
+            started_at TEXT NOT NULL,
+            last_joint_signal TEXT,
+            status TEXT NOT NULL DEFAULT 'awaiting_ack'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_joint_attention_status
+            ON joint_attention_sessions (status, started_at);
+
+        CREATE TABLE IF NOT EXISTS joint_ack_evidence (
+            evidence_id TEXT PRIMARY KEY,
+            session_id TEXT NOT NULL,
+            user_action TEXT NOT NULL,
+            target_ref TEXT NOT NULL,
+            target_revision TEXT NOT NULL DEFAULT '',
+            explicitness TEXT NOT NULL DEFAULT 'explicit',
+            valid_from TEXT NOT NULL,
+            valid_until TEXT,
+            source_event_id TEXT,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_joint_ack_session
+            ON joint_ack_evidence (session_id, created_at);
+
+        CREATE TABLE IF NOT EXISTS copresence_sessions (
+            session_id TEXT PRIMARY KEY,
+            mode TEXT NOT NULL,
+            declared_activity TEXT NOT NULL DEFAULT '',
+            interaction_level TEXT NOT NULL DEFAULT 'ambient',
+            started_at TEXT NOT NULL,
+            ended_at TEXT,
+            end_reason TEXT,
+            status TEXT NOT NULL DEFAULT 'active'
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_copresence_status
+            ON copresence_sessions (status, started_at);
+        """
+    ):
         await conn.execute(text(statement))
 
 

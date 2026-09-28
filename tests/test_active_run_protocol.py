@@ -22,7 +22,6 @@ These tests pin both halves of the contract:
 
 from __future__ import annotations
 
-import asyncio
 import re
 from pathlib import Path
 
@@ -37,12 +36,6 @@ SHELL_COMPANION = (
     Path(__file__).resolve().parents[1] / "shell" / "src" / "composables" / "useCompanion.ts"
 )
 
-TERMINAL = {
-    RunStatus.COMPLETE.value,
-    RunStatus.CANCELLED.value,
-    RunStatus.ERROR.value,
-}
-
 
 @pytest_asyncio.fixture
 async def store(tmp_path: Path):
@@ -54,15 +47,6 @@ async def store(tmp_path: Path):
     await dispose_engine(engine)
 
 
-async def _await_run(store: ConversationStore, run_id: str, tries: int = 600) -> None:
-    for _ in range(tries):
-        run = await store.get_run(run_id)
-        if run is not None and run.status in TERMINAL:
-            return
-        await asyncio.sleep(0.005)
-    raise TimeoutError(f"run {run_id} did not reach a terminal status")
-
-
 async def test_successful_turn_has_no_terminal_run_state(store) -> None:
     """The exact fact the shell got wrong, measured on a real turn."""
     out: list[tuple[str, dict]] = []
@@ -72,7 +56,9 @@ async def test_successful_turn_has_no_terminal_run_state(store) -> None:
 
     runs = RunController(store, OfflineModel(), emit=emit)
     started = await runs.send(conversation_id=None, text="你好")
-    await _await_run(store, started["run_id"])
+    # COMPLETE is persisted just before the terminal delta is emitted. Await the
+    # run task so this protocol assertion cannot race that final event.
+    await runs._active[started["run_id"]].task
 
     # run_state IS emitted, but only as a non-terminal "streaming" marker at the
     # start of the run: that is what tells the shell to show 停止回应. A *terminal*

@@ -104,7 +104,10 @@ async def prepare_migration(
 
     await asyncio.to_thread(_build_package)
 
-    token = secrets.token_urlsafe(32)
+    # Keep the one-time token safe to pass as a separate argparse value:
+    # token_urlsafe may begin with "-" and argparse would treat that as an
+    # option instead of the value for --migrate-token.
+    token = "sora_" + secrets.token_urlsafe(32)
     files = await asyncio.to_thread(_hash_tree, package_dir)
     manifest = {
         "kind": "migration_package",

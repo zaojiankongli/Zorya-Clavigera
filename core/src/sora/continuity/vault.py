@@ -22,6 +22,7 @@ SCRYPT_N = 2**14
 SCRYPT_R = 8
 SCRYPT_P = 1
 OBJECT_DEK_INFO = b"sora-object-store-v1"
+DATABASE_DEK_INFO = b"sora-database-v1"
 
 
 class VaultState(StrEnum):
@@ -118,6 +119,20 @@ def encrypt_aead(key: bytes, plaintext: bytes, *, aad: bytes = b"") -> bytes:
     nonce = secrets.token_bytes(NONCE_BYTES)
     ct = AESGCM(key).encrypt(nonce, plaintext, aad if aad else None)
     return nonce + ct
+
+
+def dpapi_protect_current_user(data: bytes) -> bytes:
+    """DPAPI current-user seam shared beyond the vault (provider config file).
+
+    Same raw CryptProtectData call the vault uses in convenience mode; the
+    description string is a label, not entropy, so blobs interoperate with the
+    shell's Rust implementation regardless of caller.
+    """
+    return _dpapi_protect(data)
+
+
+def dpapi_unprotect_current_user(data: bytes) -> bytes:
+    return _dpapi_unprotect(data)
 
 
 def decrypt_aead(key: bytes, blob: bytes, *, aad: bytes = b"") -> bytes:
@@ -268,6 +283,49 @@ class Vault:
         self._vmk = None
         self._state = VaultState.SEALED
 
+    def rekey_password(self, *, new_password: str) -> VaultMeta:
+        """Re-wrap the SAME VMK under a new password (spec section 9: mode
+        switches and rotation re-wrap, they do not re-encrypt objects).
+
+        The vault must be unlocked (the VMK in memory is the source). Writes
+        a new meta with bumped key_version; the previous wraps are replaced
+        atomically via the tmp-file rename in _write_meta. Fail-closed: any
+        error before the rename leaves the old meta untouched.
+        """
+        if self._state != VaultState.UNLOCKED:
+            raise VaultLockedError("unlock the vault before rekeying")
+        if self._vmk is None:
+            raise VaultLockedError("no VMK loaded")
+        if not new_password:
+            raise VaultError("new password required")
+        meta = self._read_meta()
+        salt = secrets.token_bytes(16)
+        kek = derive_kek(new_password, salt=salt)
+        wrapped_pw = encrypt_aead(kek, self._vmk, aad=b"vmk")
+        wrapped_dpapi: str | None = meta.wrapped_vmk_dpapi
+        if os.name == "nt":
+            try:
+                wrapped_dpapi = _dpapi_protect(self._vmk).hex()
+            except VaultError:
+                wrapped_dpapi = None
+        new_meta = VaultMeta(
+            schema_version=VAULT_SCHEMA_VERSION,
+            mode="privacy",
+            key_version=meta.key_version + 1,
+            wrapped_vmk_dpapi=wrapped_dpapi,
+            wrapped_vmk_password=wrapped_pw.hex(),
+            kdf={
+                "alg": "scrypt",
+                "salt": salt.hex(),
+                "n": SCRYPT_N,
+                "r": SCRYPT_R,
+                "p": SCRYPT_P,
+            },
+        )
+        self._write_meta(new_meta)
+        self._meta = new_meta
+        return new_meta
+
     @property
     def vmk(self) -> bytes:
         if self._state != VaultState.UNLOCKED or self._vmk is None:
@@ -281,6 +339,17 @@ class Vault:
             length=32,
             salt=None,
             info=OBJECT_DEK_INFO,
+        ).derive(self.vmk)
+
+    @property
+    def database_dek(self) -> bytes:
+        """HKDF-derived database DEK (11.6): the SQLCipher page key. Distinct
+        info domain from the object DEK so one wrap never serves both."""
+        return HKDF(
+            algorithm=SHA256(),
+            length=32,
+            salt=None,
+            info=DATABASE_DEK_INFO,
         ).derive(self.vmk)
 
     @property

@@ -4,6 +4,8 @@ import os
 from dataclasses import dataclass
 from typing import Any
 
+from sora.config import provider_env_file_settings
+
 
 @dataclass(frozen=True, slots=True)
 class ModelProfile:
@@ -40,18 +42,33 @@ PROFILES: dict[str, ModelProfile] = {
 
 
 def active_profile_id() -> str:
-    return os.environ.get("SORA_MODEL_PROFILE", "offline-v1")
+    # Env stays primary; the local provider config file is the shared fallback
+    # so the shell, Core and offline scripts resolve the same profile.
+    return (
+        os.environ.get("SORA_MODEL_PROFILE", "")
+        or provider_env_file_settings().get("SORA_MODEL_PROFILE", "")
+        or "offline-v1"
+    )
 
 
 def openai_settings() -> dict[str, str] | None:
     """Return provider settings only if user explicitly configured them."""
-    key = os.environ.get("SORA_OPENAI_API_KEY") or os.environ.get("OPENAI_API_KEY")
+    file_settings = provider_env_file_settings()
+
+    def pick(name: str) -> str:
+        return os.environ.get(name, "") or file_settings.get(name, "")
+
+    key = (
+        os.environ.get("SORA_OPENAI_API_KEY")
+        or os.environ.get("OPENAI_API_KEY")
+        or file_settings.get("SORA_OPENAI_API_KEY", "")
+    )
     if not key:
         return None
     return {
         "api_key": key,
-        "base_url": os.environ.get("SORA_OPENAI_BASE_URL", "https://api.openai.com/v1"),
-        "model": os.environ.get("SORA_OPENAI_MODEL", "gpt-4o-mini"),
+        "base_url": pick("SORA_OPENAI_BASE_URL") or "https://api.openai.com/v1",
+        "model": pick("SORA_OPENAI_MODEL") or "gpt-4o-mini",
     }
 
 

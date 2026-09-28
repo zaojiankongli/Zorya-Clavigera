@@ -5,6 +5,7 @@ from pathlib import Path
 import pytest_asyncio
 from sqlalchemy import text
 
+from sora.cognition.candidate_scope import VectorCandidateScope
 from sora.cognition.indexing import EmbeddingIndexStore, pack_f32
 from sora.cognition.retrieval import encode_fact_for_embedding
 from sora.cognition.store import CognitionStore
@@ -70,6 +71,162 @@ async def test_outbox_drain_and_rebuild(engine, cog: CognitionStore) -> None:
             )
         ).scalar_one()
     assert int(copied) == 1
+
+
+async def test_batch_enqueue_preserves_ids_and_collapses_sql_reads(
+    engine, cog: CognitionStore
+) -> None:
+    idx = EmbeddingIndexStore(engine, cognition=cog)
+    await idx.ensure_space()
+    assertion_ids: list[str] = []
+    for object_value in ("茶", "咖啡", "徒步"):
+        evidence = await cog.append_evidence(
+            content=f"我喜欢{object_value}", source="test"
+        )
+        assertion = await cog.upsert_assertion(
+            subject="user",
+            predicate="likes",
+            object=object_value,
+            source_evidence_id=evidence,
+        )
+        assert assertion is not None
+        assertion_ids.append(assertion.id)
+
+    statements: list[str] = []
+
+    def count_statement(_conn, _cursor, statement, _parameters, _context, _executemany):
+        statements.append(" ".join(statement.split()).upper())
+
+    from sqlalchemy import event
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count_statement)
+    try:
+        queued = await idx.enqueue_from_assertions([*assertion_ids, "missing"])
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count_statement)
+
+    assert all(queued[:3])
+    assert len(set(queued[:3])) == 3
+    assert queued[3] is None
+    assert sum("INSERT INTO INDEX_OUTBOX" in statement for statement in statements) == 1
+    assert len(statements) == 5
+
+    async with engine.connect() as conn:
+        pending = await conn.execute(
+            text(
+                "SELECT COUNT(*) FROM index_outbox "
+                "WHERE state = 'pending' AND target_type = 'assertion'"
+            )
+        )
+        assert pending.scalar_one() == 3
+        outbox_ids = (
+            await conn.execute(
+                text(
+                    "SELECT outbox_id FROM index_outbox "
+                    "WHERE state = 'pending' AND target_type = 'assertion'"
+                )
+            )
+        ).scalars().all()
+    assert set(outbox_ids) == set(queued[:3])
+
+
+async def test_vector_candidates_cannot_widen_the_lexical_window(
+    engine, cog: CognitionStore
+) -> None:
+    idx = EmbeddingIndexStore(engine, cognition=cog)
+    await idx.ensure_space()
+    assertion_ids: list[str] = []
+    for index in range(6):
+        evidence = await cog.append_evidence(content=f"我喜欢偏好{index}", source="test")
+        assertion = await cog.upsert_assertion(
+            subject="user",
+            predicate="likes",
+            object=f"偏好{index}",
+            source_evidence_id=evidence,
+        )
+        assert assertion is not None
+        assertion_ids.append(assertion.id)
+        await idx.enqueue_upsert(
+            space_id="assertions-v1",
+            target_type="assertion",
+            target_id=assertion.id,
+            vector=[1.0, 0.0] if index == 5 else [0.0, 1.0],
+        )
+    await idx.drain_outbox()
+
+    from sora.config import PROVIDER_STATUS
+
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        ranked = await idx.vector_candidates(
+            "我喜欢什么",
+            allowed_ids=assertion_ids,
+            limit=50,
+            query_vector=[1.0, 0.0],
+        )
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+
+    assert len(ranked) == 5
+    assert assertion_ids[5] not in ranked
+    assert set(ranked) == set(assertion_ids[:5])
+
+
+async def test_vector_query_factory_is_lazy_until_cached_candidates_exist(
+    engine, cog: CognitionStore
+) -> None:
+    idx = EmbeddingIndexStore(engine, cognition=cog)
+    await idx.ensure_space()
+    cached_evidence = await cog.append_evidence(content="我喜欢茶", source="test")
+    cached = await cog.upsert_assertion(
+        subject="user",
+        predicate="likes",
+        object="茶",
+        source_evidence_id=cached_evidence,
+    )
+    uncached_evidence = await cog.append_evidence(content="我喜欢咖啡", source="test")
+    uncached = await cog.upsert_assertion(
+        subject="user",
+        predicate="likes",
+        object="咖啡",
+        source_evidence_id=uncached_evidence,
+    )
+    assert cached is not None and uncached is not None
+    await idx.enqueue_upsert(
+        space_id="assertions-v1",
+        target_type="assertion",
+        target_id=cached.id,
+        vector=[1.0, 0.0],
+    )
+    await idx.drain_outbox()
+
+    calls = 0
+
+    async def query_vector_factory() -> list[float]:
+        nonlocal calls
+        calls += 1
+        return [1.0, 0.0]
+
+    from sora.config import PROVIDER_STATUS
+
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        ranked = await idx.vector_candidate_hits(
+            "我喜欢什么",
+            candidate_scope=VectorCandidateScope.lexical_top_k([cached.id]),
+            query_vector_factory=query_vector_factory,
+        )
+        no_cache = await idx.vector_candidate_hits(
+            "我喜欢什么",
+            candidate_scope=VectorCandidateScope.lexical_top_k([uncached.id]),
+            query_vector_factory=query_vector_factory,
+        )
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+
+    assert [item.id for item in ranked] == [cached.id]
+    assert no_cache == ()
+    assert calls == 1
 
 
 async def test_delete_and_tombstone_drops_late_upsert(engine, cog: CognitionStore) -> None:

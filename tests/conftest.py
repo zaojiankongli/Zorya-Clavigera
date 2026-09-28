@@ -34,7 +34,8 @@ pytest_plugins = ("pytest_asyncio",)
 # of nothing".
 DEFAULT_WATCHDOG_S = 120.0
 
-WATCHDOG_FILE = Path(__file__).resolve().parents[1] / "output" / "test-watchdog.txt"
+DEFAULT_WATCHDOG_FILE = Path(__file__).resolve().parents[1] / "output" / "test-watchdog.txt"
+WATCHDOG_FILE = Path(os.environ.get("SORA_TEST_WATCHDOG_PATH", DEFAULT_WATCHDOG_FILE)).resolve()
 
 
 def _watchdog_seconds() -> float:
@@ -89,3 +90,18 @@ def pytest_runtest_protocol(item, nextitem):  # noqa: ANN001, ANN201
     finally:
         if armed:
             faulthandler.cancel_dump_traceback_later()
+
+
+@pytest.fixture(autouse=True)
+def _isolate_provider_env_file(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Keep every test away from the developer machine's provider config file.
+
+    `provider_env_file_settings()` reads `<data root>/config/provider-env.json`,
+    which on a configured machine holds REAL credentials — without this fixture
+    "no provider configured" tests fail and provider evaluations could fire
+    real network requests from the suite. SORA_DATA_ROOT is only consumed by
+    that path resolution, so pointing it at a per-test directory is inert for
+    everything else; tests that need a config file set it themselves and
+    thereby override this fixture.
+    """
+    monkeypatch.setenv("SORA_DATA_ROOT", str(tmp_path / "sora-data-root"))

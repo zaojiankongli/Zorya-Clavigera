@@ -31,6 +31,7 @@ def test_prepare_then_accept_cli(tmp_path: Path, capsys) -> None:
     assert out["prepared"] is True
     package_dir = Path(out["package_dir"])
     token = out["handoff_token"]
+    assert token.startswith("sora_")
     a_meta = _db_lineage(device_a / "state.db")
     assert a_meta["instance_state"] == "quiescing"
 

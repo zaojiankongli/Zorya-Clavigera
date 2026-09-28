@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import base64
 from pathlib import Path
 
 import pytest_asyncio
@@ -30,6 +31,24 @@ async def test_speak_disabled_does_not_fake_audio() -> None:
     res = await speak_or_decline(syn, text="你好", utterance_id="u1")
     assert res["ok"] is False
     assert "disabled" in res["error"] or "tts_disabled" in res["error"]
+
+
+async def test_speak_success_returns_audio_for_shell_playback() -> None:
+    class EchoSynthesizer:
+        profile_id = "echo"
+
+        async def synthesize(self, *, text: str) -> bytes:
+            return text.encode()
+
+    expected = "早上好".encode()
+    res = await speak_or_decline(
+        EchoSynthesizer(), text="早上好", utterance_id="u3"
+    )
+    assert res["ok"] is True
+    assert base64.b64decode(res["audio_base64"]) == expected
+    assert res["bytes"] == len(expected)
+    assert res["encoding"] == "pcm_s16le"
+    assert res["sample_rate"] == 24000
 
 
 def test_build_synthesizer_fallback(monkeypatch) -> None:

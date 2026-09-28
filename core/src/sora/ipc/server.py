@@ -43,6 +43,7 @@ class CoreContext:
         data_dir: str,
         health_fn: Callable[[], Awaitable[bool]],
         sqlite_vec: str | None = None,
+        providers: dict[str, str] | None = None,
         onboarding: OnboardingService | None = None,
         presentation: PresentationState | None = None,
         conversations: ConversationStore | None = None,
@@ -61,6 +62,9 @@ class CoreContext:
         episodes: Any | None = None,
         goals: Any | None = None,
         initiatives: Any | None = None,
+        vault_service: Any | None = None,
+        joint_attention: Any | None = None,
+        copresence: Any | None = None,
         temporal: Any | None = None,
         culture: Any | None = None,
         inner: Any | None = None,
@@ -70,6 +74,7 @@ class CoreContext:
         reflection: Any | None = None,
         retention: Any | None = None,
         synthesizer: Any | None = None,
+        recognizer: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         care: Any | None = None,
@@ -85,6 +90,7 @@ class CoreContext:
         self.data_dir = data_dir
         self._health_fn = health_fn
         self.sqlite_vec = sqlite_vec
+        self.providers = dict(providers if providers is not None else PROVIDER_STATUS)
         self.onboarding = onboarding
         self.presentation = presentation or default_presentation()
         self.conversations = conversations
@@ -103,6 +109,9 @@ class CoreContext:
         self.episodes = episodes
         self.goals = goals
         self.initiatives = initiatives
+        self.vault_service = vault_service
+        self.joint_attention = joint_attention
+        self.copresence = copresence
         self.temporal = temporal
         self.culture = culture
         self.inner = inner
@@ -112,6 +121,7 @@ class CoreContext:
         self.reflection = reflection
         self.retention = retention
         self.synthesizer = synthesizer
+        self.recognizer = recognizer
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         self.care = care
@@ -188,7 +198,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         return make_health_state(
             core_version=__version__,
             db_ok=db_ok,
-            providers=dict(PROVIDER_STATUS),
+            providers=dict(ctx.providers),
             uptime_ms=ctx.uptime_ms,
             sqlite_vec=ctx.sqlite_vec,
             model_profile=ctx.model_profile,
@@ -314,7 +324,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             "core_version": __version__,
             "model_profile": ctx.model_profile,
             "voice_profile": ctx.voice_profile,
-            "providers": PROVIDER_STATUS,
+            "providers": dict(ctx.providers),
         }
         if ctx.committer is not None:
             try:
@@ -438,7 +448,20 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
         title = str(envelope.payload.get("title", "共同故事"))
-        proj = await ctx.activity.create_story(title=title)
+        try:
+            proj = await ctx.activity.create_story(
+                title=title,
+                shared_goal=str(envelope.payload.get("shared_goal", "")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+                actor=str(envelope.payload.get("actor", "user")),
+                kind=str(envelope.payload.get("kind", "story")),
+            )
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
         return make_conversation_event("project.state", {"project": proj})
     if envelope.type == CommandType.PROJECT_APPEND:
         if ctx.activity is None:
@@ -448,7 +471,16 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         body = str(envelope.payload.get("content", ""))
         try:
             proj = await ctx.activity.append_contribution(
-                project_id=pid, author=author, content=body
+                project_id=pid,
+                author=author,
+                content=body,
+                kind=str(envelope.payload.get("kind", "story")),
+                status=str(envelope.payload.get("status", "recorded")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
             )
         except ValueError as exc:
             return make_error("project_error", str(exc))
@@ -474,10 +506,123 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         pid = str(envelope.payload.get("project_id", ""))
         st = str(envelope.payload.get("status", "active"))
         try:
-            proj = await ctx.activity.set_status(pid, st)
+            proj = await ctx.activity.set_status(
+                pid,
+                st,
+                actor=str(envelope.payload.get("actor", "user")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
         except ValueError as exc:
             return make_error("project_error", str(exc))
+        if proj is None:
+            return make_error("project_error", "project not found")
         return make_conversation_event("project.state", {"project": proj})
+    if envelope.type == CommandType.PROJECT_QUESTION_ADD:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        question = str(envelope.payload.get("question", ""))
+        try:
+            question_id = await ctx.activity.add_question(
+                pid,
+                question,
+                actor=str(envelope.payload.get("actor", "user")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+            proj = await ctx.activity.get_project(pid)
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
+        if proj is None:
+            return make_error("project_error", "project not found")
+        return make_conversation_event(
+            "project.state", {"project": proj, "question_id": question_id}
+        )
+    if envelope.type == CommandType.PROJECT_QUESTION_STATUS:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        question_id = str(envelope.payload.get("question_id", ""))
+        try:
+            changed = await ctx.activity.update_question_status(
+                pid,
+                question_id,
+                str(envelope.payload.get("status", "answered")),
+                actor=str(envelope.payload.get("actor", "user")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+            proj = await ctx.activity.get_project(pid)
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
+        if not changed or proj is None:
+            return make_error("project_error", "question not found")
+        return make_conversation_event("project.state", {"project": proj})
+    if envelope.type == CommandType.PROJECT_DECISION_ADD:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        try:
+            decision = await ctx.activity.add_decision(
+                pid,
+                question=str(envelope.payload.get("question", "")),
+                selected_option=str(envelope.payload.get("selected_option", "")),
+                rationale=str(envelope.payload.get("rationale", "")),
+                actor=str(envelope.payload.get("actor", "user")),
+                status=str(envelope.payload.get("status", "accepted")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+            proj = await ctx.activity.get_project(pid)
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
+        if proj is None:
+            return make_error("project_error", "project not found")
+        return make_conversation_event(
+            "project.state", {"project": proj, "decision": decision}
+        )
+    if envelope.type == CommandType.PROJECT_NEXT_STEP_SET:
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        pid = str(envelope.payload.get("project_id", ""))
+        try:
+            next_step = await ctx.activity.set_next_step(
+                pid,
+                text_content=str(envelope.payload.get("text", "")),
+                actor=str(envelope.payload.get("actor", "user")),
+                status=str(envelope.payload.get("status", "proposed")),
+                waiting_on=(
+                    str(envelope.payload["waiting_on"])
+                    if envelope.payload.get("waiting_on")
+                    else None
+                ),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+            proj = await ctx.activity.get_project(pid)
+        except ValueError as exc:
+            return make_error("project_error", str(exc))
+        if proj is None:
+            return make_error("project_error", "project not found")
+        return make_conversation_event(
+            "project.state", {"project": proj, "next_step": next_step}
+        )
     if envelope.type == CommandType.AGREEMENT_LIST:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
@@ -489,14 +634,38 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         text_content = str(envelope.payload.get("text", "")).strip()
         if not text_content:
             return make_error("agreement_error", "text required")
-        ag = await ctx.activity.propose_agreement(text_content=text_content)
+        try:
+            ag = await ctx.activity.propose_agreement(
+                text_content=text_content,
+                source=str(envelope.payload.get("source", "user")),
+                actor=str(envelope.payload.get("actor", "user")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+        except ValueError as exc:
+            return make_error("agreement_error", str(exc))
         return make_conversation_event("agreement.state", {"agreement": ag})
     if envelope.type == CommandType.AGREEMENT_SUPERSEDE:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
         aid = str(envelope.payload.get("agreement_id", ""))
         new_text = envelope.payload.get("text")
-        res = await ctx.activity.supersede_agreement(aid, str(new_text) if new_text else None)
+        try:
+            res = await ctx.activity.supersede_agreement(
+                aid,
+                str(new_text) if new_text else None,
+                actor=str(envelope.payload.get("actor", "user")),
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+        except ValueError as exc:
+            return make_error("agreement_error", str(exc))
         return make_conversation_event("agreement.state", res)
     if envelope.type == CommandType.INDEX_DRAIN:
         if ctx.indexing is None:
@@ -588,6 +757,34 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "initiatives not initialized")
         items = await ctx.initiatives.list_proposed()
         return make_conversation_event("initiative.state", {"candidates": items})
+    if envelope.type == CommandType.INITIATIVE_ARBITRATE:
+        if ctx.initiatives is None:
+            return make_error("unavailable", "initiatives not initialized")
+        cid = str(envelope.payload.get("candidate_id", ""))
+        if not cid:
+            return make_error("initiative_error", "candidate_id required")
+        from sora.application.life import InitiativeArbiter
+
+        # 11.8: focus copresence delays proactive candidates — the shell's
+        # busy flag cannot override the explicit quiet-coexistence mode.
+        focus_busy = False
+        if ctx.copresence is not None:
+            active = await ctx.copresence.active()
+            focus_busy = active is not None and active.get("mode") == "focus"
+        decision = await ctx.initiatives.arbitrate(
+            cid,
+            arbiter=InitiativeArbiter(),
+            busy=bool(envelope.payload.get("busy", False)) or focus_busy,
+            pending_tools=int(envelope.payload.get("pending_tools", 0)),
+        )
+        return make_conversation_event(
+            "initiative.state",
+            {
+                "candidate_id": decision.candidate_id,
+                "allowed": decision.allowed,
+                "reason": decision.reason,
+            },
+        )
     if envelope.type == CommandType.INITIATIVE_DECIDE:
         if ctx.initiatives is None:
             return make_error("unavailable", "initiatives not initialized")
@@ -595,6 +792,83 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         accept = bool(envelope.payload.get("accept", False))
         res = await ctx.initiatives.decide(cid, accept=accept)
         return make_conversation_event("initiative.state", res)
+    if envelope.type in {
+        CommandType.VAULT_STATUS,
+        CommandType.VAULT_UNLOCK,
+        CommandType.VAULT_LOCK,
+    }:
+        if ctx.vault_service is None:
+            return make_error("unavailable", "vault service not initialized")
+        from sora.application.vault_service import VaultServiceError
+
+        try:
+            if envelope.type == CommandType.VAULT_STATUS:
+                status = ctx.vault_service.status()
+            elif envelope.type == CommandType.VAULT_UNLOCK:
+                password = envelope.payload.get("password")
+                status = await ctx.vault_service.unlock(
+                    password=str(password) if password is not None else None
+                )
+            else:
+                status = await ctx.vault_service.lock(
+                    reason=str(envelope.payload.get("reason", "manual"))
+                )
+        except VaultServiceError as exc:
+            return make_error("vault_error", str(exc))
+        return make_conversation_event("vault.state", status.to_payload())
+    if envelope.type in {
+        CommandType.JOINT_ATTENTION_PROPOSE,
+        CommandType.JOINT_ATTENTION_ACK,
+        CommandType.JOINT_ATTENTION_STATUS,
+        CommandType.COPRESENCE_START,
+        CommandType.COPRESENCE_END,
+        CommandType.COPRESENCE_STATUS,
+    }:
+        if ctx.joint_attention is None or ctx.copresence is None:
+            return make_error("unavailable", "copresence not initialized")
+        from sora.application.copresence import JointAttentionError
+
+        try:
+            if envelope.type == CommandType.JOINT_ATTENTION_PROPOSE:
+                state = await ctx.joint_attention.propose(
+                    target_ref=str(envelope.payload.get("target_ref", "")),
+                    target_type=str(envelope.payload.get("target_type", "")),
+                    purpose=str(envelope.payload.get("purpose", "")),
+                    initiator=str(envelope.payload.get("initiator", "user")),
+                    shared_context=envelope.payload.get("shared_context"),
+                )
+                return make_conversation_event("joint.state", {"session": state})
+            if envelope.type == CommandType.JOINT_ATTENTION_ACK:
+                state = await ctx.joint_attention.commit_joint_ack(
+                    session_id=str(envelope.payload.get("session_id", "")),
+                    user_action=str(envelope.payload.get("user_action", "")),
+                    target_revision=str(envelope.payload.get("target_revision", "")),
+                    explicitness=str(envelope.payload.get("explicitness", "explicit")),
+                    source_event_id=envelope.payload.get("source_event_id"),
+                )
+                return make_conversation_event("joint.state", {"session": state})
+            if envelope.type == CommandType.JOINT_ATTENTION_STATUS:
+                sid = envelope.payload.get("session_id")
+                if sid:
+                    state = await ctx.joint_attention.get(str(sid))
+                else:
+                    state = {"sessions": await ctx.joint_attention.active_sessions()}
+                return make_conversation_event("joint.state", {"session": state})
+            if envelope.type == CommandType.COPRESENCE_START:
+                state = await ctx.copresence.start(
+                    mode=str(envelope.payload.get("mode", "")),
+                    declared_activity=str(envelope.payload.get("declared_activity", "")),
+                )
+                return make_conversation_event("copresence.state", {"session": state})
+            if envelope.type == CommandType.COPRESENCE_END:
+                state = await ctx.copresence.end(
+                    reason=str(envelope.payload.get("reason", "user_exit"))
+                )
+                return make_conversation_event("copresence.state", state)
+            state = await ctx.copresence.active()
+            return make_conversation_event("copresence.state", {"session": state})
+        except JointAttentionError as exc:
+            return make_error("copresence_error", str(exc))
     if envelope.type == CommandType.CULTURE_MEME_LIST:
         if ctx.culture is None:
             return make_error("unavailable", "culture not initialized")
@@ -692,13 +966,33 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             {"active_profile": ctx.voice_profile, "profiles": ctx.voice_profiles},
         )
     if envelope.type == CommandType.VOICE_SPEAK:
-        from sora.ports.voice import speak_or_decline
+        from sora.ports.voice import speak_or_decline, speak_utterance_queue
 
         if ctx.synthesizer is None:
             return make_error("unavailable", "voice not initialized")
         text = str(envelope.payload.get("text", ""))
         uid = str(envelope.payload.get("utterance_id", "utt"))
-        res = await speak_or_decline(ctx.synthesizer, text=text, utterance_id=uid)
+        if envelope.payload.get("queue"):
+            segments = await speak_utterance_queue(
+                ctx.synthesizer, text_content=text, utterance_id=uid
+            )
+            res = {"utterance_id": uid, "queued": True, "segments": segments}
+        else:
+            res = await speak_or_decline(ctx.synthesizer, text=text, utterance_id=uid)
+        return make_conversation_event("voice.state", res)
+    if envelope.type == CommandType.VOICE_TRANSCRIBE:
+        from sora.ports.voice import transcribe_or_decline
+
+        if ctx.recognizer is None:
+            return make_error("unavailable", "voice not initialized")
+        import base64 as _b64
+
+        try:
+            audio = _b64.b64decode(str(envelope.payload.get("audio_base64", "")))
+        except Exception:  # noqa: BLE001 - malformed base64 from client
+            return make_error("voice_error", "invalid audio encoding")
+        mime = str(envelope.payload.get("mime_type", "audio/webm"))
+        res = await transcribe_or_decline(ctx.recognizer, audio=audio, mime_type=mime)
         return make_conversation_event("voice.state", res)
     if envelope.type == CommandType.CARE_PREF_LIST:
         if ctx.care is None:
@@ -730,6 +1024,31 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("identity_error", "stance required")
         res = await ctx.identity.detect_drift(stance)
         return make_conversation_event("identity.state", res)
+    if envelope.type in {
+        CommandType.IDENTITY_HISTORY,
+        CommandType.IDENTITY_COMPARE,
+        CommandType.IDENTITY_REVERT,
+    }:
+        if ctx.identity is None:
+            return make_error("unavailable", "identity not initialized")
+        try:
+            if envelope.type == CommandType.IDENTITY_HISTORY:
+                raw_limit = envelope.payload.get("limit", 20)
+                res = await ctx.identity.history(limit=int(raw_limit or 20))
+                return make_conversation_event("identity.state", {"history": res})
+            if envelope.type == CommandType.IDENTITY_COMPARE:
+                res = await ctx.identity.compare(
+                    from_version=int(envelope.payload.get("from_version") or 0),
+                    to_version=int(envelope.payload.get("to_version") or 0),
+                )
+                return make_conversation_event("identity.state", {"comparison": res})
+            res = await ctx.identity.revert(
+                target_version=int(envelope.payload.get("target_version") or 0),
+                note=str(envelope.payload.get("note", "")),
+            )
+            return make_conversation_event("identity.state", {"reverted": res})
+        except (ValueError, TypeError) as exc:
+            return make_error("identity_error", str(exc))
     # The backup functions are synchronous: they run the SQLite backup API,
     # SHA-256 whole files and copy trees. Calling them inline stalled the event loop
     # for the whole operation (measured 0 sampler ticks during backup.create, i.e.
@@ -837,7 +1156,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             {
                 "core_version": __version__,
                 "db_ok": db_ok,
-                "providers": PROVIDER_STATUS,
+                "providers": dict(ctx.providers),
                 "model_profile": ctx.model_profile,
                 "voice_profile": ctx.voice_profile,
                 "sqlite_vec": ctx.sqlite_vec,
@@ -858,7 +1177,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
             "status": "ok" if db_ok else "degraded",
             "core_version": __version__,
             "db_ok": db_ok,
-            "providers": PROVIDER_STATUS,
+            "providers": dict(ctx.providers),
             "uptime_ms": ctx.uptime_ms,
             "sqlite_vec": ctx.sqlite_vec,
             "model_profile": ctx.model_profile,

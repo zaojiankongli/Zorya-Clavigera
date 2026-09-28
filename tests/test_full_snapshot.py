@@ -74,13 +74,24 @@ def test_core_snapshot_includes_domain(setup) -> None:
                 "payload": {"text": "记住这个梗：猫猫点头，我今天很开心"},
             }
         )
-        # drain events (ack and/or streamed messages may interleave)
-        for _ in range(30):
+        # Drain both the requested snapshot and the run's successful terminal delta.
+        # The snapshot can arrive while the offline turn is still applying memories;
+        # closing TestClient's AnyIO portal at that point can strand the Core task.
+        snapshot_seen = False
+        turn_finished = False
+        for _ in range(60):
             msg = ws.receive_json()
             if msg["type"] == "core.snapshot_state":
                 payload = msg["payload"]
                 assert "presentation" in payload
                 assert payload["meta"]["voice_profile"] == "disabled"
+                snapshot_seen = True
+            elif msg["type"] == "conversation.delta" and msg["payload"].get("done") is True:
+                turn_finished = True
+            if snapshot_seen and turn_finished:
                 return
-            ws.send_json({"v": 1, "revision": 0, "type": "core.snapshot", "payload": {}})
-        raise AssertionError("no snapshot_state")
+            if not snapshot_seen:
+                ws.send_json({"v": 1, "revision": 0, "type": "core.snapshot", "payload": {}})
+        if not snapshot_seen:
+            raise AssertionError("no snapshot_state")
+        raise AssertionError("turn did not finish with conversation.delta(done=true)")

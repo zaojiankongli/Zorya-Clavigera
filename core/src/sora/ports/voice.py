@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import base64
 import os
 from dataclasses import dataclass
 from typing import Any, Protocol
+
+from sora.config import provider_env_file_settings
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,15 +36,24 @@ PROFILES: list[VoiceProfile] = [
 
 
 def mimo_settings() -> dict[str, str] | None:
-    key = os.environ.get("SORA_MIMO_API_KEY") or os.environ.get("MIMO_API_KEY")
+    file_settings = provider_env_file_settings()
+
+    def pick(name: str) -> str:
+        return os.environ.get(name, "") or file_settings.get(name, "")
+
+    key = (
+        os.environ.get("SORA_MIMO_API_KEY")
+        or os.environ.get("MIMO_API_KEY")
+        or file_settings.get("SORA_MIMO_API_KEY", "")
+    )
     if not key:
         return None
     return {
         "api_key": key,
-        "base_url": os.environ.get("SORA_MIMO_BASE_URL", "https://api.xiaomimimo.com/v1"),
-        "model": os.environ.get("SORA_MIMO_TTS_MODEL", "mimo-v2.5-tts"),
-        "voice": os.environ.get("SORA_MIMO_TTS_VOICE", "冰糖"),
-        "format": os.environ.get("SORA_MIMO_TTS_FORMAT", "pcm"),
+        "base_url": pick("SORA_MIMO_BASE_URL") or "https://api.xiaomimimo.com/v1",
+        "model": pick("SORA_MIMO_TTS_MODEL") or "mimo-v2.5-tts",
+        "voice": pick("SORA_MIMO_TTS_VOICE") or "冰糖",
+        "format": pick("SORA_MIMO_TTS_FORMAT") or "pcm",
     }
 
 
@@ -89,6 +101,10 @@ class MiMoTTSTemplate:
 
     profile_id = "mimo-tts-template"
 
+    # m3-mimo-tts-live: PCM16 mono, 24000 Hz — verified by WAV header probe.
+    audio_encoding = "pcm_s16le"
+    audio_sample_rate = 24000
+
     def __init__(
         self,
         settings: dict[str, str],
@@ -101,8 +117,6 @@ class MiMoTTSTemplate:
         self._transport = transport
 
     async def synthesize(self, *, text: str) -> bytes:
-        import base64
-
         import httpx
 
         if not text.strip():
@@ -148,6 +162,161 @@ def build_synthesizer(profile_id: str = "disabled") -> SpeechSynthesizer:
     return DisabledSynthesizer()
 
 
+# --- ASR (11.7): SpeechRecognizer implementations ---
+
+
+def asr_settings() -> dict[str, str] | None:
+    """OpenAI-compatible transcription endpoint settings; None = disabled.
+
+    Same settings sources as the other providers: process env first, then the
+    shell-injected provider-env.json. No key, no adapter, no connection.
+    """
+    file_settings = provider_env_file_settings()
+
+    def pick(name: str) -> str:
+        return os.environ.get(name, "") or file_settings.get(name, "")
+
+    key = pick("SORA_ASR_API_KEY")
+    base = pick("SORA_ASR_BASE_URL")
+    model = pick("SORA_ASR_MODEL")
+    if not key or not base or not model:
+        return None
+    return {
+        "api_key": key,
+        "base_url": base,
+        "model": model,
+        "language": pick("SORA_ASR_LANGUAGE") or "zh",
+    }
+
+
+class OpenAICompatibleRecognizer:
+    """Whisper-style /audio/transcriptions adapter (multipart upload).
+
+    The user's push-to-talk clip (webm/opus from MediaRecorder) is posted to
+    {base_url}/audio/transcriptions; the transcript text comes back as JSON.
+    Transport is injectable for offline tests, mirroring the TTS adapter.
+    """
+
+    profile_id = "openai-asr-template"
+
+    def __init__(
+        self,
+        settings: dict[str, str],
+        *,
+        timeout_s: float = 30.0,
+        transport: Any = None,
+    ) -> None:
+        self._settings = settings
+        self._timeout_s = timeout_s
+        self._transport = transport
+
+    async def transcribe(self, *, audio: bytes, mime_type: str = "audio/webm") -> str:
+        import httpx
+
+        if not audio:
+            raise ValueError("asr_empty_audio")
+        url = self._settings["base_url"].rstrip("/") + "/audio/transcriptions"
+        headers = {"Authorization": f"Bearer {self._settings['api_key']}"}
+        files = {"file": ("clip.webm", audio, mime_type)}
+        data = {
+            "model": self._settings["model"],
+            "language": self._settings.get("language", "zh"),
+            "response_format": "json",
+        }
+        client_kwargs: dict[str, Any] = {"timeout": self._timeout_s}
+        if self._transport is not None:
+            client_kwargs["transport"] = self._transport
+        try:
+            async with httpx.AsyncClient(**client_kwargs) as client:
+                resp = await client.post(url, files=files, data=data, headers=headers)
+            if resp.status_code >= 400:
+                detail = str(resp.text[:200])
+                raise RuntimeError(f"asr_gateway_error {resp.status_code}: {detail}")
+            obj = resp.json()
+            text_value = obj.get("text")
+            if not isinstance(text_value, str):
+                raise RuntimeError("asr_gateway_error: no transcript in response")
+            return text_value.strip()
+        except RuntimeError:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            raise RuntimeError(f"asr_connect_error: {exc}. 请检查网络与配置。") from exc
+
+
+def build_recognizer(
+    *, transport: Any = None
+) -> SpeechRecognizer:
+    settings = asr_settings()
+    if settings is None:
+        return DisabledRecognizer()
+    return OpenAICompatibleRecognizer(settings, transport=transport)
+
+
+async def transcribe_or_decline(
+    recognizer: SpeechRecognizer, *, audio: bytes, mime_type: str = "audio/webm"
+) -> dict[str, Any]:
+    """Never fake a transcript when provider is disabled."""
+    try:
+        transcript = await recognizer.transcribe(audio=audio, mime_type=mime_type)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "error": str(exc),
+            "profile_id": recognizer.profile_id,
+        }
+    return {
+        "ok": True,
+        "transcript": transcript,
+        "profile_id": recognizer.profile_id,
+    }
+
+
+# --- Utterance queue (11.7): sentence-split synthesis for chained voice ---
+
+
+def split_into_utterances(text_content: str, *, max_len: int = 80) -> list[str]:
+    """Split assistant text into synthesizable utterances.
+
+    Chinese/Western terminal punctuation ends an utterance; commas keep the
+    clause attached so short sentences merge up to ``max_len`` characters
+    (matching the architecture doc's sentence-chunk pipeline stage). Returns
+    at least the stripped original when nothing splits.
+    """
+    import re
+
+    stripped = text_content.strip()
+    if not stripped:
+        return []
+    pieces = [
+        p.strip() for p in re.split(r"(?<=[。！？!?；;\n])\s*", stripped) if p.strip()
+    ]
+    utterances: list[str] = []
+    for piece in pieces:
+        if utterances and len(utterances[-1]) + len(piece) <= max_len:
+            utterances[-1] = utterances[-1] + piece
+        else:
+            utterances.append(piece)
+    return utterances or [stripped]
+
+
+async def speak_utterance_queue(
+    synthesizer: SpeechSynthesizer, *, text_content: str, utterance_id: str
+) -> list[dict[str, Any]]:
+    """Synthesize each sentence chunk; failures carry per-utterance errors.
+
+    The shell plays the returned segments in order under one ``utterance_id``,
+    so barge-in clears a single queue instead of chasing stray audio.
+    """
+    results: list[dict[str, Any]] = []
+    for index, chunk in enumerate(split_into_utterances(text_content)):
+        results.append(
+            await speak_or_decline(
+                synthesizer, text=chunk, utterance_id=f"{utterance_id}-{index}"
+            )
+        )
+    return results
+
+
 def list_voice_profiles() -> list[dict[str, Any]]:
     has_mimo_key = mimo_settings() is not None
     out = []
@@ -178,9 +347,15 @@ async def speak_or_decline(
             "error": str(exc),
             "profile_id": synthesizer.profile_id,
         }
+    # The shell needs the audio itself to play it; byte count alone made the
+    # synthesis result unverifiable from the client side.
+    audio = base64.b64encode(pcm).decode("ascii")
     return {
         "utterance_id": utterance_id,
         "ok": True,
         "bytes": len(pcm),
+        "audio_base64": audio,
+        "encoding": getattr(synthesizer, "audio_encoding", "pcm_s16le"),
+        "sample_rate": getattr(synthesizer, "audio_sample_rate", 24000),
         "profile_id": synthesizer.profile_id,
     }

@@ -46,10 +46,15 @@ class CountingStore(ConversationStore):
     def __init__(self, engine: AsyncEngine) -> None:
         super().__init__(engine)
         self.appends = 0
+        self.completions = 0
 
     async def append_message_content(self, message_id: str, delta: str) -> None:
         self.appends += 1
         await super().append_message_content(message_id, delta)
+
+    async def complete_run(self, **kwargs):  # noqa: ANN003
+        self.completions += 1
+        return await super().complete_run(**kwargs)
 
 
 @pytest_asyncio.fixture
@@ -91,6 +96,7 @@ async def test_completed_stream_stores_the_whole_reply_exactly_once(
     assert message.content == "".join(deltas)
     # Batching actually happened: far fewer writes than deltas.
     assert store.appends < len(deltas), f"{store.appends} appends for {len(deltas)} deltas"
+    assert store.completions == 1
 
 
 async def test_cancelled_stream_keeps_the_partial_reply(engine: AsyncEngine) -> None:
