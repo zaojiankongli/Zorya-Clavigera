@@ -8,6 +8,7 @@ from emotional intensity or preference strength.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Mapping
 from dataclasses import dataclass
 from enum import IntEnum, StrEnum
@@ -191,19 +192,138 @@ _INTERROGATIVE_TAIL = re.compile(r"\s*(?:吗|么|呢|\?|？)")
 # the question and is skipped; a cue elsewhere in the same sentence is not, so
 # "这事很重要，你重不重视" keeps its assertion.
 _ALTERNATIVE_QUESTION = re.compile(r"(.)不\1")
-# Operators that govern a whole clause instead of the word they precede: after
-# one of these, a cue is somebody else's stance, a concession, or a dispute - not
-# the user's own stated priority. Declared here rather than left to a caller's
-# pre-filter, because scripts call ``extract_importance_signal`` directly on
-# arbitrary fixture text and would silently get a wrong label.
-# Third-person subject required before 说/觉得/认为: "我认为这很重要" is the user's
-# own stance and must keep firing.
-_CLAUSE_OPERATOR = re.compile(
-    r"不同意|不认为|不觉得|不承认|"
-    r"就算|即使|哪怕|纵然|即便|"
-    r"(?:他|她|它|他们|她们|大家|别人|有人|人们)(?:都|也)?(?:说|讲|觉得|认为|承认)"
+
+
+@dataclass(frozen=True, slots=True)
+class ClauseOperator:
+    """One clause-scope operator family and how far its reach extends.
+
+    After an operator of this kind a cue is somebody else's stance, a concession or
+    a dispute, so it is not the user's own stated priority. These are not words that
+    modify a cue; they govern the clause around it, which no cue pattern can express.
+    They are declared as rows rather than left to a caller's pre-filter because
+    scripts call ``extract_importance_signal`` directly on arbitrary fixture text and
+    would silently get a wrong label.
+
+    ``ends_at_ye`` is the one thing that differs between the families. 就算/即使/哪怕
+    set up a correlative pair whose second half carries 也, and the material
+    assertion sits *after* that 也: "我就算熬夜也要记住这件事" is the user insisting.
+    Dispute verbs and reporters have no such pair, so 也 must not end their reach -
+    "他不承认这也是底线" is still somebody else's stance.
+    """
+
+    name: str
+    pattern: re.Pattern[str]
+    ends_at_ye: bool
+
+
+# 它 is deliberately absent from the reporter subjects: 它说明 reads as "it
+# indicates", not as 它 + 说, and 它 is also an anaphoric head in _ANAPHORIC_HEADS,
+# so listing it here made "它说明这件事真的很重要" abstain.
+# Relation and title nouns are enumerable; a friend's name is not, so
+# "张三说这个很重要" stays a known gap that needs a speaker-frame rule rather than a
+# longer list. Third-person subject is still required before 说/觉得/认为, so
+# "我认为这很重要" keeps firing.
+_CLAUSE_OPERATORS: tuple[ClauseOperator, ...] = (
+    ClauseOperator(
+        name="concessive",
+        pattern=re.compile(r"就算|即使|哪怕|纵然|即便"),
+        ends_at_ye=True,
+    ),
+    ClauseOperator(
+        name="dispute",
+        pattern=re.compile(r"不同意|不认为|不觉得|不承认"),
+        ends_at_ye=False,
+    ),
+    ClauseOperator(
+        name="reporter",
+        pattern=re.compile(
+            r"(?:他|她|他们|她们|大家|别人|有人|人们|妈|妈妈|爸|爸爸|老师|老板|领导|同事|"
+            r"朋友|专家|医生|老公|老婆|哥哥|姐姐|弟弟|妹妹|儿子|女儿)"
+            r"(?:都|也)?(?:说|讲|觉得|认为|承认)"
+        ),
+        ends_at_ye=False,
+    ),
+    ClauseOperator(
+        name="reportive",
+        pattern=re.compile(r"据说|听说|人家说|据了解"),
+        ends_at_ye=False,
+    ),
 )
-_CLAUSE_DELIMITER = re.compile(r"[，。；！？,;.!?\n]")
+_CLAUSE_OPERATOR = re.compile(
+    "|".join(f"(?P<{op.name}>{op.pattern.pattern})" for op in _CLAUSE_OPERATORS)
+)
+_CLAUSE_OPERATOR_BY_NAME = {op.name: op for op in _CLAUSE_OPERATORS}
+# Everything that ends an operator's reach: clause punctuation and adversative
+# conjunctions. Longest first so 但是 is consumed as one break, not as 但 + noise.
+# 、 ： … and the dash end a clause the way a comma does; whitespace is deliberately
+# not one - "他说 这件事很重要" is still reported speech, and treating a space as a
+# boundary would resurrect it.
+_SCOPE_BREAK = re.compile(r"但是|可是|不过|然而|但|可|[，。；！？,;.!?\n、：:…—–]")
+
+
+_CORRELATIVE_YE = re.compile(r"也")
+
+
+def _clause_scope_intervals(text: str) -> tuple[tuple[int, int], ...]:
+    """Half-open positions where a cue start would be governed by an operator.
+
+    Built once per text, then consulted by bisection. Two separate traps here, both
+    measured: looping over every operator for every cue match is
+    O(cues x operators), and searching forward for the next scope break *per
+    operator* is O(n) whenever an operator has no break left in the text - so
+    "就算" repeated 30k times took 36 s on user-controlled input. All break positions
+    are therefore collected in one pass and looked up by bisect.
+
+    A cue that *abuts* the operator is outside every interval (the range starts one
+    past the operator end): "这个就算我的底线" is 就 + 算是, not the concession 就算, so
+    the boundary has to stay readable.
+    """
+
+    breaks = sorted({match.start() for match in _SCOPE_BREAK.finditer(text)})
+    breaks.append(len(text))
+    ye_positions = [match.start() for match in _CORRELATIVE_YE.finditer(text)]
+    spans: list[tuple[int, int]] = []
+    for match in _CLAUSE_OPERATOR.finditer(text):
+        operator = _CLAUSE_OPERATOR_BY_NAME[str(match.lastgroup)]
+        index = bisect_left(breaks, match.end())
+        next_break = breaks[index]
+        ye_index = bisect_left(ye_positions, match.end())
+        if operator.ends_at_ye and ye_index < len(ye_positions):
+            # 就算…也 is one construction, and it splits the clause into the
+            # conceded part and the assertion. A cue *before* the 也 is the
+            # concession - "即使很要紧也不能松口" grants 要紧 only to refuse it - so
+            # the operator governs up to and including that 也, with no abutting
+            # exemption. A cue after it is the user's own claim.
+            start = match.end()
+            break_at = min(next_break, ye_positions[ye_index])
+        else:
+            # No correlative to split on, so a cue abutting the operator is part of
+            # the operator's own frame: "这个就算我的底线" is 就 + 算是, not 就算.
+            start = match.end() + 1
+            break_at = next_break
+        spans.append((start, break_at + 1))
+    merged: list[tuple[int, int]] = []
+    for start, end in sorted(spans):
+        if start >= end:
+            continue
+        if merged and start <= merged[-1][1]:
+            if end > merged[-1][1]:
+                merged[-1] = (merged[-1][0], end)
+        else:
+            merged.append((start, end))
+    return tuple(merged)
+
+
+def _governed_by_clause_operator(
+    intervals: tuple[tuple[int, int], ...], starts: tuple[int, ...], position: int
+) -> bool:
+    """Whether ``position`` falls inside a governing interval."""
+
+    index = bisect_right(starts, position) - 1
+    return index >= 0 and position < intervals[index][1]
+
+
 
 
 @dataclass(frozen=True, slots=True)
@@ -252,30 +372,14 @@ IMPORTANCE_CUES: tuple[ImportanceCue, ...] = (
 )
 
 
-def _governed_by_clause_operator(text: str, start: int) -> bool:
-    """Whether a clause-scope operator governs the cue starting at ``start``.
-
-    The operator must end at or before the cue, with no clause delimiter between
-    them. The delimiter is what stops a concession from swallowing the next
-    sentence: in "就算明天下雨，这事很重要" the operator governs 下雨, not 重要.
-    ``search(text, pos, endpos)`` bounds the scan to the gap; the delimiter class
-    carries no anchor, so the pos/endpos form is safe here (unlike a ``^``
-    pattern, which would bind to the start of the whole string instead of pos).
-    """
-
-    return any(
-        operator.end() <= start
-        and not _CLAUSE_DELIMITER.search(text, operator.end(), start)
-        for operator in _CLAUSE_OPERATOR.finditer(text)
-    )
-
-
 def _importance_matches(text: str) -> list[tuple[int, int, ImportanceSignal]]:
     if _DOUBLE_NEGATION.search(text):
         return []
     question_spans = tuple(
         span.span() for span in _ALTERNATIVE_QUESTION.finditer(text)
     )
+    scope_intervals = _clause_scope_intervals(text)
+    scope_starts = tuple(start for start, _ in scope_intervals)
     # Every de-emphasis row contributes spans, not just the first one: a cue
     # table that only honoured one row per basis would make "add a row" a lie
     # for exactly the rows a future extension is most likely to add.
@@ -295,7 +399,9 @@ def _importance_matches(text: str) -> list[tuple[int, int, ImportanceSignal]]:
             # Applied to every basis, not just the affirmative ones: a reported
             # "他说这件事不重要" is somebody else's de-emphasis, and recording it as
             # the user's own would demote a fact they never demoted.
-            if _governed_by_clause_operator(text, match.start()):
+            if _governed_by_clause_operator(
+                scope_intervals, scope_starts, match.start()
+            ):
                 continue
             # Not "is EXPLICIT_IMPORTANCE": a boundary row is a positive claim
             # too, and exempting it made "这不是底线" unreadable as a retraction -

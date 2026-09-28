@@ -638,4 +638,107 @@ uv run python scripts/stmt_attribution.py --json-out dist/stmt-attribution.json
 - 本轮**未**触网、未配置任何 Provider；干净 Windows 机、代码签名、真实 Provider
   复跑、全量 `perf_all.py`（10 个长场景）**仍未做**——是「没跑」，不是「通过」。
 
+## 第五轮独立评审：把上一步的守卫判为 DO NOT SHIP，并逐条纠正（2026-09-28）
+
+上一节写了「本轮独立评审没跑」。这一轮跑了，结论是 **DO NOT SHIP**，而且站得住：
+小句作用域守卫**弄坏了 12 条基线本来读对的说法**。
+
+### 先不采信评审的标签
+
+评审自带的探针把 `now == before == want` 的行也标成 REGRESSION，标签不可直接用。
+所以先用 `verify_round5.py` 把 26 条形式同时跑「当前」与 `salience.py.pristine`
+两份模块，按 `REGRESSION / PRE_EXISTING / STILL_WRONG / OK` 重新分类
+（`verify-round5.txt`）。结果：**REGRESSION=12**（都是本轮引入、且基线本来正确）、
+**PRE_EXISTING=4**（转述句漏抑制，改前也错）、OK=10。方向上 12 条全是「漏」不是
+「反」，但漏是本项目自己造成的排名损失，必须修。
+
+顺带一条夹具教训：`spec_from_file_location` 对 `.pristine` 后缀返回 `None`，
+必须先复制成 `.py` 才能加载——不然「对照基线」这一步会静默变成崩溃或空对照。
+
+### 四种释放规则，都是一行表能表达的
+
+`ClauseOperator` 从一条正则改成**声明表**，每行带 `ends_at_ye`：
+
+```python
+_CLAUSE_OPERATORS = (
+    ClauseOperator("concessive", ..., ends_at_ye=True),   # 就算 即使 哪怕 纵然 即便
+    ClauseOperator("dispute",   ..., ends_at_ye=False),   # 不同意 不认为 不觉得 不承认
+    ClauseOperator("reporter",  ..., ends_at_ye=False),   # 他/她/妈/老师/同事/专家 + 说/讲/觉得/认为/承认
+    ClauseOperator("reportive", ..., ends_at_ye=False),   # 据说 听说 人家说 据了解
+)
+```
+
+1. **让步关联词把小句劈成两半。** `就算…也` 是一个构式，**也之前的 cue 是被让步
+   的内容**，也之后才是用户本人的断言。所以
+   `即使很要紧也不能松口` 必须仍弃答（用户承认要紧，只为拒绝它），而
+   `我就算熬夜也要记住这件事` 必须读 IMPORTANT。上一版把整条小句都算进管辖范围，
+   四条这种形式全被吞掉。**只有关联词存在时**才劈；没有 也 时不劈。
+2. **转折连词终结管辖**：`我不同意这个方案但这很重要` 里 但 之后的分句是用户自己的
+   判断。`、` ：` …` —` 同样加入分隔符（原来只有 `，。；！？` 和 ASCII 标点）。
+   **空格刻意不是分隔符**：`他说 这件事很重要` 仍然是转述，把空格当边界会把它复活。
+3. **`它` 从转述主语里删掉**：`它说明` 是「it indicates」，不是 它 + 说；而 `它`
+   本来还是 `_ANAPHORIC_HEADS` 的一员。删掉主语里的 `它` 同时修好两条，
+   `他说明天这件事很重要` 仍被抑制（`(?!明)` 那种写法会把这条放回去，试过，不行）。
+4. **紧贴不算管辖**：`这个就算我的底线` 是 就 + 算是，不是让步。cue 起点正好落在
+   算子终点时，算子是在 cue 自己的框架里，没有管辖另一个小句。
+
+PRE_EXISTING 那 4 条是**贵的那个方向**（别人的表态被当成用户的），一并补：主语表
+加了关系/称谓名词（我妈/爸爸/老师/老板/领导/同事/朋友/专家/医生/哥哥/姐姐/儿子/
+女儿…）与无人称转述标记（据说/听说/人家说/据了解）。**专有名词无法枚举**，
+`张三说这个很重要` 仍然误报，改为 strict xfail 挂着，真实修法是「按小句找说话人
+框架」，不是继续堆名词。
+
+### 守卫自己的成本：两次都是平方，第二次才找对
+
+评审量到 `extract_importance_signal` 在 144k 字符上要 **10 秒**，输入是用户文本。
+第一次修法是「把 `finditer` 提到外面」——常数变小，**复杂度没变**：仍然是每条 cue
+扫一遍所有算子。改成一个文本一次算好管辖区间、区间合并、二分查找之后，
+`就算`×30000 仍要 **36 秒**：因为每个算子都要 `_SCOPE_BREAK.search` 往后找分隔符，
+**找不到就扫到文本结尾**，还是 O(n)。
+最终形态：一次收集全部分隔符位置与全部 `也` 的位置，算子用 `bisect_left` 取第一个
+不早于自身的 break，区间排序合并。
+
+实测（同一探针 `perf-after2.txt`，只报数不做毫秒断言）：
+
+| 输入 | 修复前 | 修复后 |
+|---|---|---|
+| 4 498 字符 | — | 7.8 ms |
+| 35 997 字符 | — | 39.7 ms |
+| 143 988 字符 | 30 728 ms | **187.3 ms** |
+| `就算`×30000（60 000 字符） | 35 966 ms | **84.2 ms** |
+
+35 997→143 988 是 4 倍长、4 倍时间，线性。**测试里不断言毫秒**（AGENTS.md 禁的
+正是这条），改成断言结构：`_clause_scope_intervals("就算" * 2000)` 必须只有
+**1 个区间**——平方代价的来源就是「每个算子一个区间、每个区间一次向后扫描」。
+区间的起点是 3 不是 2，因为没有 也 时紧贴豁免会削掉一格。
+
+### 为什么我自己的套件没盖住这 12 条
+
+`test_reported_speech_does_not_set_the_users_salience` 那 11 条全是
+`assert reading(text) is None`。守卫写宽了，这些照样绿；**能盖住「管太宽」的只有
+反向断言**，而反向断言当时只有 4 条 delimiter 例子和 2 条第一人称例子。这不是运气
+问题，是套件的形状问题：只测抑制侧的弃答，等于只测自己想到过的方向。
+本轮补的是从对侧写的 `REVIEW_ROUND5_RECOVERED`（16 条，每条同时断言
+`他说这件事不重要` 仍弃答作为正向对照）与
+`test_clause_scope_intervals_merge_rather_than_scan_per_operator`。
+
+### Verification（2026-09-28，round-5）
+
+- 独立复分类：**26/26 OK**（`verify-round5.txt`；改前是
+  `OK=10 PRE_EXISTING=4 REGRESSION=12`）。
+- `tests/test_salience_cues.py`：**200 passed / 9 skipped / 3 xfailed**
+  （上一节是 172 / 9 / 1；新增的 3 条 xfail 是 2 条专有名词转述 + `我记住了`）。
+- 消费侧 `test_memory_encoding.py` + `test_query_interpretation.py` +
+  `test_cognition.py` 与 salience 合并跑：**378 passed / 9 skipped / 1 xfailed**
+  （这是改动中途的数字，终值见下条全量）。
+- 全量 pytest、`eval_all.py`、`stmt_attribution.py`、`explain_hotpaths.py`、
+  `doc_claims.py` 与 Ruff 的结果以本轮门禁那次运行为准，见
+  `handoff-20260922-perf-polish.md` §6.85/§6.86。
+- 探针（仓库外 `%TEMP%\sora-probe\`）：`verify_round5.py` /
+  `verify-round5.txt`、`sora_salience_pristine.py`（基线副本）、
+  `perf-after.txt` / `perf-after2.txt`（第一、二次修复的实测对比）。
+- 本轮**未**触网、未配置 Provider；干净机、签名、真实 Provider、全量
+  `perf_all.py` 仍未做。
+
+
 

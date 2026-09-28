@@ -722,3 +722,99 @@ def test_held_out_forms_are_absent_from_the_dataset() -> None:
     # is not just a convenient way to dodge the check.
     for text, _ in DATASET_NO_SALIENCE:
         assert text.rstrip("！。？") in raw, text
+
+    # The round-5 groups are held-out under the same claim, so they are checked the
+    # same way. Leaving them out would quietly shrink the anti-overfit fence to the
+    # groups written before it existed.
+    for text, *_ in REVIEW_ROUND5_RECOVERED:
+        assert text not in raw, text
+    for text in REVIEW_ROUND5_REPORTED_SPEECH_GAPS:
+        assert text not in raw, text
+
+
+# Round-5 independent review: the clause-operator guard, as first written, killed
+# readings the baseline had. Every row below was measured against
+# ``salience.py.pristine`` and fired correctly before the guard existed. They are
+# misses rather than inversions, but they are losses this repo caused, so each is
+# pinned. The last column names the rule that releases the cue.
+REVIEW_ROUND5_RECOVERED = (
+    ("我就算熬夜也要记住这件事", IMPORTANT, "cue follows the correlative 也"),
+    ("这件事我就算死了也要牢记", IMPORTANT, "cue follows the correlative 也"),
+    ("即使没人支持 我也觉得这很要紧", IMPORTANT, "cue follows the correlative 也"),
+    ("哪怕只有一次 这件事也要记住", IMPORTANT, "cue follows the correlative 也"),
+    ("即使很要紧也不能松口", None, "cue is the conceded half, before 也"),
+    ("就算这事很重要我也不管", None, "cue is the conceded half, before 也"),
+    ("它说明这件事真的很重要", IMPORTANT, "它说明 is not 它 + 说"),
+    ("它说明这就是我的底线", CRITICAL, "它说明 is not 它 + 说"),
+    ("它很重要", IMPORTANT, "它 is an anaphoric head, not a reporter subject"),
+    ("我不同意这个方案但这很重要", IMPORTANT, "adversative 但 ends the reach"),
+    ("我不认为有问题但这很重要", IMPORTANT, "adversative 但 ends the reach"),
+    ("这个就算我的底线", CRITICAL, "就算 abutting the cue is 就 + 算是"),
+    ("就算你不同意、这件事也很要紧", IMPORTANT, "、 is a clause delimiter"),
+    ("就算没人懂——这件事也很关键", IMPORTANT, "the dash is a clause delimiter"),
+    ("就算你不接受：这是我的底线", CRITICAL, "： is a clause delimiter"),
+    ("他说 这件事很重要", None, "a space is deliberately NOT a delimiter"),
+)
+
+# Reported speech whose subject is a proper name. These fired before the guard too,
+# so it is a pre-existing gap in the *expensive* direction: somebody else's priority
+# stored as the user's. A closed noun list cannot cover names, hence strict xfail.
+REVIEW_ROUND5_REPORTED_SPEECH_GAPS = ("张三说这个很重要", "赵五觉得这事很关键")
+
+
+@pytest.mark.parametrize(("text", "expected", "why"), REVIEW_ROUND5_RECOVERED)
+def test_the_clause_guard_releases_cues_it_should(
+    text: str, expected: object, why: str
+) -> None:
+    """Positive control first: a guard that simply stopped suppressing anything
+    would pass every row in this group."""
+
+    assert reading("他说这件事不重要") is None
+    assert reading(text) == expected, why
+
+
+@pytest.mark.parametrize("text", REVIEW_ROUND5_REPORTED_SPEECH_GAPS)
+@pytest.mark.xfail(
+    strict=True,
+    reason=(
+        "proper-name reporter subjects are not expressible as a closed list. The "
+        "real fix is a clause-scoped speaker frame - someone other than the user "
+        "before 说/觉得/认为 - not more nouns. Removing this marker is part of that "
+        "change."
+    ),
+)
+def test_a_named_third_party_does_not_set_the_users_salience(text: str) -> None:
+    assert reading(text) is None
+
+
+@pytest.mark.parametrize(
+    "subject",
+    ["我妈", "爸爸", "老师", "领导", "同事", "朋友", "专家", "据说", "听说", "人家说"],
+)
+def test_reported_and_impersonal_speech_is_not_the_users_priority(
+    subject: str,
+) -> None:
+    """Relation and title nouns are enumerable, so they are covered explicitly."""
+
+    assert reading("这件事很重要") == IMPORTANT
+    assert reading(f"{subject}说这件事很重要") is None, subject
+
+
+def test_clause_scope_intervals_merge_rather_than_scan_per_operator() -> None:
+    """Structural fence on the guard's cost, with no millisecond assertion.
+
+    The first two shapes were quadratic: looping every operator per cue, then
+    searching forward for the next scope break per operator - O(n) whenever no break
+    remains in the text. 30k repetitions of 就算 took 36 s on user-controlled input.
+    Collecting all break positions once and merging intervals makes the pass linear,
+    so a text with no scope break at all collapses to one interval instead of one per
+    operator. Asserting the shape, not the time, because AGENTS.md forbids absolute
+    millisecond assertions in performance tests.
+    """
+
+    intervals = salience._clause_scope_intervals("就算" * 2000)
+    assert len(intervals) == 1, intervals
+    start, end = intervals[0]
+    # 3, not 2: with no correlative 也 anywhere in the text, each operator's own
+    # frame exemption drops the abutting position, and the merge keeps the earliest.
+    assert start == 3 and end == 4001, (start, end)
