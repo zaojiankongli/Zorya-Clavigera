@@ -222,6 +222,105 @@ def _mask_quotes(message: str) -> str:
     return "".join(masked)
 
 
+def _claimable_sentences(text: str) -> list[list[tuple[str, ImportanceSignal | None]]]:
+    """The clauses every extraction strategy may consider, grouped per sentence.
+
+    Shared by the rule table and by :func:`unclaimed_clauses` so a second strategy
+    cannot grow its own idea of what counts as a claim: fictional framing, an open
+    frame after a colon, reported/hypothetical/uncertain wording and questions are
+    suppressed here, once, for everyone. Leading tokens are already stripped; empty
+    clauses are kept because the salience pass treats them as "the cue rode on the
+    previous clause".
+    """
+    masked = _mask_quotes(text.strip())
+    if not masked or _FICTION.search(masked) or _OPEN_FRAME.search(masked):
+        return []
+    sentences: list[list[tuple[str, ImportanceSignal | None]]] = []
+    for match in _SENTENCES.finditer(masked):
+        sentence = match.group().strip()
+        if _QUESTION.search(sentence) or _NON_ASSERTION.search(sentence):
+            continue
+        clauses: list[tuple[str, ImportanceSignal | None]] = []
+        for raw_clause in _CLAUSES.split(sentence.rstrip("。.!！")):
+            clause = _LEADING.sub("", raw_clause.strip())
+            clauses.append((clause, extract_importance_signal(raw_clause)))
+        sentences.append(clauses)
+    return sentences
+
+
+def _match_rule(clause: str) -> tuple[str, str] | None:
+    """The one rule a clause claims, or None when the table abstains.
+
+    Guards reject the whole clause rather than falling through to the next predicate:
+    a value that starts with an aspect marker or carries a second predication is not
+    salvageable by trying a different frame.
+    """
+    for predicate, pattern in _RULES:
+        candidate = pattern.fullmatch(clause)
+        if candidate is None:
+            continue
+        value = candidate.group("value")
+        if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
+            return None
+        if _NOT_A_NOUN_PHRASE.search(value):
+            # The span ran past the object into a new predication
+            # (花种草都挺在行的, 狗叫豆豆). Storing it would keep a clause as
+            # if it were a fact, so the clause abstains instead.
+            return None
+        if predicate in MULTI_VALUED_PREDICATES:
+            value = _QUANTIFIER_HEAD.sub("", value).strip()
+            if not value:
+                return None
+        if predicate == "name" and _NOT_A_NAME.search(value):
+            return None
+        return predicate, value
+    return None
+
+
+def unclaimed_clauses(message: str) -> list[str]:
+    """Clauses that are claimable but that the rule table abstained on.
+
+    This is the seam a semantic strategy reads. It exists so that strategy inherits
+    the suppression guards above instead of re-deriving them -- a second copy of
+    "is this something the user asserted" is a second place to get reported speech
+    or a question wrong.
+    """
+    return [
+        clause
+        for sentence in _claimable_sentences(message)
+        for clause, _signal in sentence
+        if clause and _match_rule(clause) is None
+    ]
+
+
+_FRAME_HEAD = re.compile(
+    rf"^(?:我(?:自己|们)?|我们)(?:{alternation(_HABIT)})?(?:{alternation(_DEGREE)})?"
+    rf"|(?:{alternation(_HABIT)})|(?:{alternation(_DEGREE)})"
+)
+
+
+def residual_span(clause: str) -> str | None:
+    """Strip subject and framing so a semantic strategy can compare like with like.
+
+    ``我周末一般去跑步`` yields ``去跑步``. Returns None when the residue is too short
+    or still carries a second predication, which is the same rejection the rule table
+    applies -- an embedding may pick a predicate, it must not license a clause as an
+    object.
+    """
+    text = clause.strip()
+    while True:
+        stripped = _FRAME_HEAD.sub("", text, count=1).strip(" ，,、的")
+        if stripped == text:
+            break
+        text = stripped
+    text = _QUANTIFIER_HEAD.sub("", text).strip()
+    if len(text) < 2 or len(text) > 24:
+        return None
+    if _NOT_A_NOUN_PHRASE.search(text) or _VALUE_HEAD.search(text):
+        return None
+    return text
+
+
 def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
     """Extract supported self-statements, retaining distinct preference objects.
 
@@ -234,40 +333,15 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
     predicates deduplicate exact triples without replacing other objects.
     Results follow last-occurrence order.
     """
-    text = _mask_quotes(message.strip())
-    if not text or _FICTION.search(text) or _OPEN_FRAME.search(text):
-        return []
-
     assertions: dict[tuple[str, str], dict[str, str | int]] = {}
-    for match in _SENTENCES.finditer(text):
-        sentence = match.group().strip()
-        if _QUESTION.search(sentence) or _NON_ASSERTION.search(sentence):
-            continue
-        sentence = sentence.rstrip("。.!！")
+    for sentence in _claimable_sentences(message):
         sentence_keys: list[tuple[str, str]] = []
         pending_signal: ImportanceSignal | None = None
-        for raw_clause in _CLAUSES.split(sentence):
-            signal = extract_importance_signal(raw_clause)
-            clause = _LEADING.sub("", raw_clause.strip())
-            matched_fact = False
-            for predicate, pattern in _RULES:
-                candidate = pattern.fullmatch(clause)
-                if candidate is None:
-                    continue
-                value = candidate.group("value")
-                if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
-                    break
-                if _NOT_A_NOUN_PHRASE.search(value):
-                    # The span ran past the object into a new predication
-                    # (花种草都挺在行的, 狗叫豆豆). Storing it would keep a clause as
-                    # if it were a fact, so the clause abstains instead.
-                    break
-                if predicate in MULTI_VALUED_PREDICATES:
-                    value = _QUANTIFIER_HEAD.sub("", value).strip()
-                    if not value:
-                        break
-                if predicate == "name" and _NOT_A_NAME.search(value):
-                    break
+        for clause, signal in sentence:
+            matched = _match_rule(clause)
+            matched_fact = matched is not None
+            if matched is not None:
+                predicate, value = matched
                 key = (
                     predicate,
                     value if predicate in MULTI_VALUED_PREDICATES else "",
@@ -289,8 +363,6 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
                 assertions[key] = assertion
                 sentence_keys.append(key)
                 pending_signal = None
-                matched_fact = True
-                break
             if signal is not None and not matched_fact:
                 if not clause and sentence_keys:
                     prior = assertions.get(sentence_keys[-1])

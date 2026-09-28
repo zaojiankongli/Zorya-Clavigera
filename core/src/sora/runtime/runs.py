@@ -4,7 +4,7 @@ import asyncio
 import hashlib
 import json
 import time
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -26,8 +26,13 @@ from sora.cognition.emotion import (
     record_tool_outcome_on,
     record_user_affect_statement_on,
 )
-from sora.cognition.encoding import extract_user_assertions, extract_user_intentions
+from sora.cognition.encoding import extract_user_intentions
 from sora.cognition.episode import continue_episode_on, create_episode_on
+from sora.cognition.extractors import (
+    RULE_CONFIDENCE,
+    ExtractionPipeline,
+    semantic_strategy_from_env,
+)
 from sora.cognition.query_intent import QueryIntent
 from sora.cognition.query_safety import classify_query_safety
 from sora.cognition.relationship import ingest_user_signal_on
@@ -125,6 +130,7 @@ class RunController:
         embedding: Any | None = None,
         intentions: Any | None = None,
         initiatives: Any | None = None,
+        extractors: Sequence[Any] | None = None,
         max_tool_rounds: int = 3,
         prompt_registry: PromptAssemblyRegistry | None = None,
         prompt_handlers: Mapping[str, PromptStepHandler] | None = None,
@@ -139,6 +145,16 @@ class RunController:
         self._store = store
         self._model = model
         self._emit = emit
+        # Facts reach memory through this pipeline, not through the rule table directly.
+        # With nothing injected it is rules-only, which is the zero-Provider default; a
+        # semantic strategy has to be built explicitly (see semantic_strategy_from_env)
+        # and stays off until its similarity gates are measured.
+        default_strategy = semantic_strategy_from_env(embedding)
+        self._extractor = ExtractionPipeline(
+            tuple(extractors)
+            if extractors is not None
+            else tuple(item for item in (default_strategy,) if item is not None)
+        )
         self._stream_timeout_s = stream_timeout_s
         self._max_retries = max_retries
         self._cognition = cognition
@@ -1309,12 +1325,13 @@ class RunController:
             )
             holder["evidence_id"] = eid
             added: list[dict[str, Any]] = []
-            for item in extract_user_assertions(content):
+            for item in await self._extractor.extract(content):
                 a = await self._cognition.upsert_assertion(
                     subject=item["subject"],
                     predicate=item["predicate"],
                     object=item["object"],
                     source_evidence_id=eid,
+                    confidence=float(item.get("confidence", RULE_CONFIDENCE)),
                     importance=importance_signal_from_fields(item),
                     _conn=conn,
                 )
@@ -1596,7 +1613,7 @@ class RunController:
                 )
             entity_labels: list[str] = []
             if self._entities is not None:
-                for item in extract_user_assertions(content):
+                for item in await self._extractor.extract(content):
                     if item["predicate"] == "name":
                         ent = await self._entities.resolve_or_create(item["object"])
                         entity_labels.append(ent["canonical_label"])
@@ -1744,8 +1761,6 @@ class RunController:
         self, *, conversation_id: str, run_id: str | None, content: str, message_id: str
     ) -> TurnMemoryRead | None:
         """Evidence + explicit user-stated assertions only (C0)."""
-        from sora.cognition.store import extract_user_assertions
-
         cog = self._cognition
         try:
             evidence_id = await cog.append_evidence(
@@ -1757,12 +1772,13 @@ class RunController:
                 message_id=message_id,
             )
             indexed: list[str] = []
-            for item in extract_user_assertions(content):
+            for item in await self._extractor.extract(content):
                 a = await cog.upsert_assertion(
                     subject=item["subject"],
                     predicate=item["predicate"],
                     object=item["object"],
                     source_evidence_id=evidence_id,
+                    confidence=float(item.get("confidence", RULE_CONFIDENCE)),
                     importance=importance_signal_from_fields(item),
                 )
                 if a is not None:
@@ -1788,7 +1804,7 @@ class RunController:
                 )
             entity_labels: list[str] = []
             if self._entities is not None:
-                for item in extract_user_assertions(content):
+                for item in await self._extractor.extract(content):
                     if item["predicate"] == "name":
                         ent = await self._entities.resolve_or_create(item["object"])
                         entity_labels.append(ent["canonical_label"])

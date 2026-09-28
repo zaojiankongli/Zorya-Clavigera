@@ -125,18 +125,90 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
 
 变异读数：把 `works_as`、`likes_season` 从标签表删掉 → **3 条用例红**；补回 → 4 条全绿。
 
-## 8. 仍未做（不说成已做）
+## 8. 语义那一层：先量，再决定接不接（task #21）
 
-- 24 条 capture 之外的世界：开集谓语（`我周末一般去跑步`、`我吃虾会起疹子` 之外的变体）
-  仍靠框架枚举，每个新说法都要人手加一条。这条路的尽头不是普适。
-- 5 类事实无处安放：作息、老家、所有物、技能年限、团队 —— `slot_coverage 75%`。
-  加槽位是设计变更（谓语词表 + 查询原型 + 保留策略三处一起动），不是本片范围。
-- **语义层尚未实现**（下一片的题目，已开 task #21）：抽取器目前没有 seam
-  （`runtime/runs.py` 三处直连 `extract_user_assertions`）。设计方向是规则路（常开、
-  离线、高精度）+ 可选语义候选路（复用已有 `EmbeddingClient`/`DisabledEmbedding`
-  降级与 `PREDICATE_PROTOTYPES` 那套原型余弦 + margin，只给规则弃权的子句补候选，
-  置信度低于规则命中，且必须继续过 `_NON_ASSERTION`/`_QUESTION`/`_FURTHER_PREDICATION`
-  三道闸）。零 Provider 是硬约束：没配密钥时语义路不存在，不是降级成猜。
-  若要走 BERT 类本地模型或硅基流动，需要先定「离线可下载/可回退」的边界，再谈取模型。
-- 真实机（Playwright）回归只覆盖了上一轮那批句子；本片新增的谓语还没在真实浏览器里
-  跑过一轮，属于下一片必做的验收。干净机、签名、真 Provider 全量仍未做。
+题面给的假设是「怎么改都无法普适就引入语义相似 / BERT 类模型」。上一轮放宽框架已经把
+可抽取召回推到 96%，剩下的确实是结构性的，所以这一片去量**语义相似能不能补上那一块**，
+结论是：**本地哈希字符 n-gram 补不上，而且它顺手暴露了我第三次自证陷阱。**
+
+### 8.1 做法
+
+`ports/embedding.py` 里加过一个 `LocalNgramEmbedding`（blake2b 把 2/3 字组哈希到定长
+向量，零网络、零密钥、跨进程稳定），满足同一个 `EmbeddingClient` 协议；再把整份
+42 条数据集喂进去，量每个「规则弃权的子句」与各谓语种子向量的余弦、以及第一第二名的
+差（仓外探针 `semantic_sweep.py`，原始读数 17 行）。
+
+### 8.2 读数（同一份数据集，本地 n-gram）
+
+| 弃权子句 | 残串 | 最好谓语 | cosine | 与第二名差 |
+|---|---|---|---|---|
+| 我周末一般去跑步 | 去跑步 | likes | **1.000** | 0.423 |
+| 我平时喝美式 | 喝美式 | **has_pet** | 0.577 | 0.577 |
+| 我做了五年数据清洗 | 做了五年数据清洗 | has_pet | 0.333 | 0.333 |
+| 我带的团队有六个人 | 带的团队有六个人 | dislikes | 0.277 | 0.277 |
+| 我一般十二点以后睡不着 | 十二点以后睡不着 | sensitive_to | 0.258 | 0.109 |
+| 我老家在长沙 | 老家在长沙 | sensitive_to | 0.378 | 0.040 |
+| 我女儿喜欢跳舞 | 女儿喜欢跳舞 | likes | 0.192 | 0.000 |
+| 我在一家小公司上班 | 在一家小公司上班 | likes | 0.149 | 0.149 |
+| 我爱人做会计 | 爱人做会计 | works_as | 0.000 | 0.000 |
+
+三条判读：
+
+1. **那个 1.000 是假的** —— 我的种子表里有 `去跑步`，而数据集那句剥掉主语和习惯副词后的
+   残串也正是 `去跑步`。我把考题抄进了答案。这是本会话第三次「夹具自证」，形态是新的：
+   **种子表与评测集共享字面串**。已经做成一条常驻用例
+   `test_no_seed_copies_a_span_the_eval_dataset_feeds_it`（它会算出评测集实际喂给语义路的
+   每个残串，断言与种子表不相交，并且断言这个集合非空，防止整条测试空转）。
+2. **阈值挑不出来**：`喝美式 → has_pet` 是「高分 + 高 margin 的错谓语」，margin 闸门对这种
+   无效；而 `爱人/女儿` 这类**第三方陈述**的分数（0.000–0.192）和真正有用的分数区间重叠。
+   任何一条 `min_cosine` 都同时决定「漏掉有用」与「放进有害」，两边不可分。
+3. 因此 `SEMANTIC_MIN_COSINE / SEMANTIC_MIN_MARGIN` 保持 **None**（未校准），
+   `semantic_strategy_from_env` 在被 env 打开时仍然返回 None。`LocalNgramEmbedding` 已删，
+   不留一个「看起来能用、实测不能分」的实现给后人误接。
+   要启用必须先对真模型（例如 BERT 类或硅基流动的 embedding）重做一遍 8.2 的量，
+   并且**评测集与种子必须分成两份**（本片没做数据切分，这是接下来校准的前置工作）。
+
+### 8.3 落地的 seam（这部分是可用的，与阈值无关）
+
+- `cognition/extractors.py`：`ClauseStrategy` 协议 + `ExtractionPipeline`。规则表永远第一，
+  置信度 `RULE_CONFIDENCE=1.0`；后续策略**只看规则弃权的子句**，这些子句由
+  `encoding.unclaimed_clauses()` 给出——它复用同一趟切分与同一批抑制守卫（引文、角色扮演、
+  转述、假设、疑问），所以语义路**不可能重新打开一道已被关上的闸门**。
+  为此 `encoding.py` 把主循环拆成 `_claimable_sentences()` / `_match_rule()`（单一真源，
+  两处共用），拆分后**全量套件结果不变**。
+- 三条硬护栏，都由用例钉住：只允许产品已声明的谓语；**单值谓语（name/lives_in）永远不许
+  语义填充**；种子表出现未声明谓语直接 `ValueError`。并列同分**弃权**（不靠排序取名）。
+- 运行时已经走这条缝：`RunController` 构造 `ExtractionPipeline`，三处写路径
+  （`_commit_user_turn` / `_ingest_user_memory` / 实体派生）不再直连规则函数，
+  并把 `confidence` 传给 `upsert_assertion`。默认仍是**纯规则**，零 Provider 不变。
+- 未配置/未校准时的行为是「一次都不给子句打分」：种子向量整批拿不到就把子句挡在外面。
+  这条也是测出来的——第一版实现里种子全 None 时字典仍非空（每个值是空列表），
+  子句照样被送去编码；用例 `test_an_unconfigured_embedding_never_scores_a_clause` 把它抓住了。
+
+## 9. 仍未做（不说成已做）
+
+- **开集谓语的长尾**仍靠框架枚举：`我平时喝美式`、`我周末一般去跑步` 这类没有任何谓语提示
+  的句子，规则一条也接不住，每个新说法都要人手加一帧。这条路的尽头不是普适。
+- **5 类事实无处安放**：作息、老家、所有物、技能年限、团队 —— `slot_coverage 75%`。
+  加槽位是设计变更（谓语词表 + 查询原型 + 面板标签 + 保留策略四处一起动），不是本片范围；
+  面板标签那条已经做成跨语言栅栏，加槽位时不会再漏第 7 节那种渲染缺口。
+- **语义路已实现但未启用**，缺两件事，缺一件都不该打开：
+  ① 评测集与种子必须切成两份 —— 本片的种子被我抄进过考题（8.2 的 1.000），
+  在同一份数据上量出来的任何阈值都是自证；
+  ② 必须对真模型重做 8.2 的量并填 `SEMANTIC_MIN_COSINE` / `SEMANTIC_MIN_MARGIN`。
+  校准需要用户提供 embedding 配置（`SORA_EMBEDDING_*`，密钥我不碰），
+  所以这一步现在做不了，不是忘了做。
+- **跨句跨轮的前指重要度仍未修**（task #19）：`我对花粉敏感。这事很重要。` 依旧不提升，
+  因为 `sentence_keys` 每句重置；真实浏览器已经复现过这一点。
+- 干净机、代码签名、真 Provider 全量评测仍未做。
+
+## 10. 本片的 Verification
+
+- 语义 seam 落地后：`test_extraction_seam / test_predicate_labels / test_memory_encoding`
+  → 183 passed；`eval_all --only c0-extractor-generality` → `41 passed, 0 failed / EVAL_ALL_OK`；
+  真实浏览器 `scripts/e2e_memory.py`（写入路径已经走 `ExtractionPipeline`）→ 10 步全绿
+  `SHELL_E2E_OK`；`ruff check src scripts ../tests` 全过；
+  全量 `uv run pytest -q` → **1248 passed, 9 skipped, 3 xfailed, 0 failed**（上一片是 1236，
+  多出的 12 条就是 `test_extraction_seam.py`），所以 `encoding` 主循环的拆分是行为等价的。
+- 这条用例是**先红后绿**的：`test_an_unconfigured_embedding_never_scores_a_clause` 第一次跑就
+  失败（种子向量全拿不到时 `propose` 仍去给子句打分），修完才通过；不是写来凑数的绿。
