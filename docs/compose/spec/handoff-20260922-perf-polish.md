@@ -4733,3 +4733,45 @@ clauses match, so embedded self-statements are not mined for facts」，而且�
 不要在集成里猜**——我这两轮集成猜测产出的两个机制都是错的，而纯函数探针 30 秒
 就能给出正确答案。度量脚本现在自己守住前提（`_require_assertion_writes`），
 下一次再退化就报错而不是出一个好看的数。
+
+## 6.88 get_episode_conn 的每轮 3 条：量完决定不改（2026-09-28）
+
+11.4 的待办清单里挂着「砍掉 `get_episode_conn` 每轮 3 条 SELECT」。先量，再决定。
+探针 `episode_cost.py` / `episode-cost.txt`（`before_cursor_execute` 逐条打点，仓库外）：
+
+| 操作 | 语句数 | 构成 |
+|---|---|---|
+| `create_episode`（1 条证据） | 6 | INSERT + 1 次 link + **结尾重读 3** |
+| `create_episode`（3 条证据） | 8 | 同上，但 link 是**每条一次 INSERT** |
+| `continue_episode` | 6 | `validate_refs` + 状态读 + link + **重读 3** |
+| `close_episode` | 5 | 状态读 + UPDATE + **重读 3** |
+| `get_episode`（完整读） | 3 | episodes + evidence + appraisals —— 合法，调用方真用 |
+| `list_open` | 1 | — |
+
+三个写函数结尾都调一次 `get_episode_conn` 做「回读全量」，返回 13 个键、含
+`evidence` 与 `appraisals`。这与 §6.85 里 `episode:get_episode_conn` 恒为
+**3.0 条/轮**逐位对得上 —— 也就是每轮被调用**一次**，3 条是**一次调用里的三张表**，
+不是「同一行被读四次」。先前任务描述写的「four reads of one episodes row」
+是错的形状，已改掉。
+
+### 为什么决定不改
+
+可回收的是每轮 2–3 条（56 条里占 **3.5–5%**），而三条路的代价分别是：
+
+1. **聚合成一条**（保住返回形状）：SQLite 的 `json_group_array` **不保证元素顺序**，
+   而这两张表原本分别按 `e.recorded_at`、`created_at` 排序返回。为了 2 条语句
+   引入顺序不确定性，不划算。
+2. **让写函数返回窄字典**（省 3 条，不动 SQL 形状）：这是**公开返回形状变更**。
+   现有约束已经实测过 —— 运行路径只读 `episode_id`（`runs.py:1944-1973`），
+   而 `test_episode_shared_history.py` 断言 `close_episode(...)["status"] == "closed"`
+   与 `continue_episode(...) is not None`。可行，但收益仍是 2–3 条/轮。
+3. **`_link_evidence` 批量化**（每条一次 INSERT → 一条多行 INSERT）：零形状风险，
+   但 **1 条证据时收益为 0**，只有 ≥2 条才省。日常回合普遍是 1 条。
+
+结论：**测出来的收益太小，而风险是我自己引入的，所以不做。** 判据与 §6.87 的
+主语省略一致 —— 那条也是量出真实语料 0 次之后停手。两处都不是「想到但没做」，
+是**测了之后证明不该做**，且探针留在仓库外可复算。
+
+要重新考虑的触发条件：某条真实路径开始**每轮 ≥2 条 episode 证据**（那时第 3 条路
+变成正解），或者 `episodes` 相关查询进入首轮延迟关键路径（那时第 2 条路值得付
+一次形状变更）。
