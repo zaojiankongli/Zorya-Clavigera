@@ -393,9 +393,14 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
     Results follow last-occurrence order.
     """
     assertions: dict[tuple[str, str], dict[str, str | int]] = {}
+    # Hoisted to message scope. Per-sentence reset made 「我对花粉敏感。这事很重要。」 a
+    # no-op while 「我对花粉敏感，这事很重要。」 worked -- and the two-period form is how
+    # people actually type it (found by driving the real browser, not by a unit test).
+    # Inheriting is still gated by importance_signal_refers_to_previous_fact(), so a plain
+    # new fact sentence never picks up an earlier cue.
+    sentence_keys: list[tuple[str, str]] = []
+    pending_signal: ImportanceSignal | None = None
     for sentence in _claimable_sentences(message):
-        sentence_keys: list[tuple[str, str]] = []
-        pending_signal: ImportanceSignal | None = None
         for clause, signal in sentence:
             matched = _match_rule(clause)
             matched_fact = matched.claimed

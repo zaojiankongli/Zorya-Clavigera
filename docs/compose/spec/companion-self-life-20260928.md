@@ -164,5 +164,15 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
   （女儿/爱人/同事/妈妈的偏好、否定句、被否决的跨度）**0 条产出**，
   而该交出去的候选仍然交出。
 - `pnpm build` 通过（改了 `shell/`）。
-- 全量 `uv run pytest -q`：**读数待补**（不跑不写结论）。
+- 全量 `uv run pytest -q` → **1267 passed, 9 skipped, 3 xfailed, 0 failed**（`PYTEST_EXIT=0`，
+  该退出码由 pytest 本身写出，不是 `| tail` 管道的）。上一轮同一位置报的是
+  `2 failed, 1262 passed` —— 那两条正是本片改到的注册表清单与 provider 预算期望值。
+
+## 8. 一条给下一个 agent 的操作提示
+
+`scripts/perf_all.py` 的清单里确实有壳构建、真实浏览器 e2e、冻结烟测
+（`sora/performance.py:372/380/388`），但 **`perf_all` 不调用 `eval_all`**：
+质量门禁（本片新增的 `c0-extractor-generality`、`m1-persona-dialogue-contract` 等）
+只有显式跑 `uv run python scripts/eval_all.py` 才会被执行。别以为跑了 `perf_all`
+就覆盖到了质量面。
 

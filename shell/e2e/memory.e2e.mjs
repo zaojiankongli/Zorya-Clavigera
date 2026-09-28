@@ -225,9 +225,13 @@ try {
   //   - "我对花粉过敏。" now stores sensitive_to:花粉. It did not before this round:
   //     the rule only accepted 敏感, so the most natural phrasing was a recall gap that
   //     only running the real browser surfaced.
-  //   - "这事很重要。" as its own turn still raises nothing on the previous fact:
-  //     anaphoric inheritance reaches only across clauses of the SAME SENTENCE, because
-  //     encoding resets sentence_keys inside the per-sentence loop (task #19).
+  //   - "这事很重要。" sent as its own TURN still raises nothing on a fact from an earlier
+  //     turn. Inheritance now reaches back across sentences of the SAME message
+  //     (我对花粉敏感。这事很重要。 works -- the per-sentence reset was removed after this
+  //     run first proved the two-period form stored importance=None), but once the turn is
+  //     over there is no message to look back at, which needs a stored "last mentioned
+  //     fact" and is still open as task #19. The panel renders fact text only, so
+  //     importance is not observable from here either way.
   //   - "她说这件事很重要。" adds no fact, so the reported-speech guard holds here too.
   await goTo("相伴");
   await send("我是做平面设计的。");

@@ -198,8 +198,15 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
   ② 必须对真模型重做 8.2 的量并填 `SEMANTIC_MIN_COSINE` / `SEMANTIC_MIN_MARGIN`。
   校准需要用户提供 embedding 配置（`SORA_EMBEDDING_*`，密钥我不碰），
   所以这一步现在做不了，不是忘了做。
-- **跨句跨轮的前指重要度仍未修**（task #19）：`我对花粉敏感。这事很重要。` 依旧不提升，
-  因为 `sentence_keys` 每句重置；真实浏览器已经复现过这一点。
+- **跨轮前指重要度仍未修**（task #19 只剩这一半）。同一句之内的跨句继承已修：
+  实机先证明 `我对花粉敏感，这事很重要。` 存成 `imp=1`，把逗号换成句号就变 `imp=None`，
+  原因不在词表而在 `extract_user_assertions` 把 `sentence_keys`/`pending_signal` 声明在
+  逐句循环内部 —— 而"两句写法"才是人真正会敲的形式。把两个变量提到消息作用域即可，
+  继承仍由 `importance_signal_refers_to_previous_fact()` 把关，所以新的普通事实句不会被
+  上一条提示词染上重要度（用例显式钉住 `我住在杭州` 不许带 importance 字段）。
+  变异读数：还原成逐句重置 → `test_anaphoric_importance_crosses_a_sentence_boundary_in_one_message`
+  红在 `KeyError: 'importance_level'`；改回来 → 绿。
+  剩下的回合之间那一半需要存一份"最后提到的事实"，是产品决策不是正则改动。
 - 干净机、代码签名、真 Provider 全量评测仍未做。
 
 ## 10. 本片的 Verification

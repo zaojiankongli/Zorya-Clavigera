@@ -341,3 +341,26 @@ def test_explicit_intentions(message: str, cue: str, action: str, due: str | Non
 )
 def test_non_explicit_intentions_are_ignored(message: str) -> None:
     assert extract_user_intentions(message, now=_NOW) == []
+
+
+def test_anaphoric_importance_crosses_a_sentence_boundary_in_one_message() -> None:
+    """「我对花粉敏感。这事很重要。」 must raise the fact, not just the comma form.
+
+    The real browser run found that the two-period form stored importance=None while
+    「我对花粉敏感，这事很重要。」 worked: the tracking list was reset per sentence. Two
+    sentences is how people actually write it. Inheriting still requires an anaphoric
+    cue, so the third sentence -- a plain new fact -- stays unmarked.
+    """
+    facts = extract_user_assertions("我对花粉敏感。这事很重要。")
+    assert [(f["predicate"], f["object"]) for f in facts] == [("sensitive_to", "花粉")]
+    assert facts[0]["importance_level"] == 1
+    assert facts[0]["importance_basis"] == "explicit_importance"
+
+    comma = extract_user_assertions("我对花粉敏感，这事很重要。")
+    assert comma == facts
+
+    following = extract_user_assertions("我对花粉敏感。这事很重要。我住在杭州。")
+    marked = [f for f in following if f["predicate"] == "sensitive_to"]
+    unmarked = [f for f in following if f["predicate"] == "lives_in"]
+    assert marked[0]["importance_level"] == 1
+    assert "importance_level" not in unmarked[0], unmarked
