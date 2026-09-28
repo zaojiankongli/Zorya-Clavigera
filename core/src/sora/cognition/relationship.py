@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import re
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
@@ -16,6 +17,16 @@ _APOLOGY = re.compile(r"(?:对不起|抱歉|我错了)")
 _ACCEPT_REPAIR = re.compile(r"(?:没关系|好的谢谢|理解)")
 
 DEFAULT_STANCE = "我是早空：重视连续性、诚实与边界；不假装记得未发生的事，不为了讨好改写核心立场。"
+
+
+@dataclass(frozen=True, slots=True)
+class RelationshipPromptView:
+    """Consistent, minimal relationship view used by prompt assembly."""
+
+    core_stance: str
+    trust: float
+    boundaries: dict[str, Any]
+    memory_revision: int
 
 
 def _utc_now() -> str:
@@ -137,20 +148,49 @@ class SelfRelationshipStore:
         return "low"
 
     async def prompt_snippet(self) -> str:
-        rel = await self.relationship()
-        ident = await self.identity()
-        band = self.trust_band(rel["trust"])
-        bounds = rel.get("boundaries", {}).get("items") or []
-        async with self._engine.connect() as conn:
-            revision = (
-                await conn.execute(text("SELECT revision FROM memory_context_state WHERE id=1"))
-            ).scalar_one()
-        epochs = rel.get("boundaries", {}).get("item_revisions") or [0] * len(bounds)
-        bounds = [bound for bound, epoch in zip(bounds, epochs, strict=True) if epoch == revision]
-        parts = [ident["core_stance"], f"关系信任带：{band}（非商品分数）"]
+        view = await self.prompt_view()
+        band = self.trust_band(view.trust)
+        bounds = view.boundaries.get("items") or []
+        epochs = view.boundaries.get("item_revisions") or [0] * len(bounds)
+        bounds = [
+            bound
+            for bound, epoch in zip(bounds, epochs, strict=True)
+            if epoch == view.memory_revision
+        ]
+        parts = [view.core_stance, f"关系信任带：{band}（非商品分数）"]
         if bounds:
             parts.append("用户边界：" + "；".join(bounds[-5:]))
         return "\n".join(parts)
+
+    async def prompt_view(self) -> RelationshipPromptView:
+        """Read the prompt-owned relationship state in one consistent query."""
+
+        await self.ensure_row()
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT si.core_stance,
+                               rs.trust,
+                               rs.boundary_json,
+                               mcs.revision
+                        FROM self_identity AS si
+                        CROSS JOIN relationship_state AS rs
+                        CROSS JOIN memory_context_state AS mcs
+                        WHERE si.id = 1 AND rs.id = 1 AND mcs.id = 1
+                        """
+                    )
+                )
+            ).first()
+        if row is None:
+            raise RuntimeError("relationship prompt view rows are missing")
+        return RelationshipPromptView(
+            core_stance=str(row[0]),
+            trust=float(row[1]),
+            boundaries=json.loads(row[2] or "{}"),
+            memory_revision=int(row[3]),
+        )
 
 
 async def _apply_trust_on(
@@ -225,12 +265,18 @@ async def _ensure_rows_on(conn: Any) -> None:
     )
 
 
-async def ingest_user_signal_on(conn: Any, content: str) -> dict[str, Any] | None:
+async def ingest_user_signal_on(
+    conn: Any,
+    content: str,
+    *,
+    ensure_rows: bool = True,
+) -> dict[str, Any] | None:
     """Explicit social signals only; shares the caller's transaction."""
     t = content.strip()
     if not t:
         return None
-    await _ensure_rows_on(conn)
+    if ensure_rows:
+        await _ensure_rows_on(conn)
     if _BOUNDARY.search(t):
         # record boundary key, do not punish trust for setting a boundary
         key = t[:40]

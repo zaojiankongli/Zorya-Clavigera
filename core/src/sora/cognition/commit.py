@@ -70,18 +70,24 @@ class CognitiveCommitter:
 
     async def snapshot(self, *, views: dict[str, Any] | None = None) -> CognitiveSnapshot:
         async with self._engine.connect() as conn:
-            cog = (
-                await conn.execute(text("SELECT revision FROM cognitive_state WHERE id = 1"))
-            ).first()
-            mem = (
+            row = (
                 await conn.execute(
-                    text("SELECT revision, reset_at FROM memory_context_state WHERE id = 1")
+                    text(
+                        """
+                        SELECT cognitive.revision,
+                               memory.revision,
+                               memory.reset_at
+                        FROM cognitive_state AS cognitive
+                        CROSS JOIN memory_context_state AS memory
+                        WHERE cognitive.id = 1 AND memory.id = 1
+                        """
+                    )
                 )
             ).first()
         return CognitiveSnapshot(
-            revision=int(cog[0]) if cog else 0,
-            memory_revision=int(mem[0]) if mem else 0,
-            reset_at=mem[1] if mem else None,
+            revision=int(row[0]) if row else 0,
+            memory_revision=int(row[1]) if row else 0,
+            reset_at=row[2] if row else None,
             current_time=_utc_now(),
             views=dict(views or {}),
         )
@@ -123,12 +129,28 @@ class CognitiveCommitter:
             raise ValueError("commit_many requires at least one change")
         async with self._engine.begin() as conn:
             # SQLite's single writer lock makes the read/compare/apply sequence
-            # indivisible from another cognitive commit.
-            await conn.execute(text("UPDATE cognitive_state SET revision = revision WHERE id = 1"))
+            # indivisible from another cognitive commit. The same statement
+            # takes that lock and claims the next revision, so the counter is
+            # bumped exactly once per batch. A stale ``expected_revision``
+            # therefore raises *after* the bump; the enclosing transaction rolls
+            # it back, and the compare still runs before any owner callback so
+            # nothing that a rollback cannot undo has happened yet.
+            now = _utc_now()
             row = (
-                await conn.execute(text("SELECT revision FROM cognitive_state WHERE id = 1"))
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE cognitive_state
+                        SET revision = revision + 1, updated_at = :ts
+                        WHERE id = 1
+                        RETURNING revision
+                        """
+                    ),
+                    {"ts": now},
+                )
             ).first()
-            revision = int(row[0]) if row else 0
+            new_revision = int(row[0])
+            revision = new_revision - 1
             if expected_revision is not None and revision != expected_revision:
                 raise CommitConflictError(
                     f"cognitive revision changed: expected {expected_revision}, got {revision}"
@@ -138,45 +160,49 @@ class CognitiveCommitter:
             # validate_after callable twice per change - once to validate and
             # once to trace - which doubled the existence and tombstone lookups
             # and could in principle validate one set of refs while tracing
-            # another.
+            # another. Resolution stays in apply order: validate_after may read
+            # state an earlier change's apply just created (cycle evidence).
+            # Re-validation of an identical ref set is skipped - this
+            # transaction holds SQLite's single writer lock, so refs proven to
+            # exist earlier in the batch cannot have changed since (typical
+            # turn: every owner cites the same cycle evidence).
             validated_refs: list[list[str]] = []
+            seen_validated: set[tuple[str, ...]] = set()
             for ch in changes:
                 refs = ch.validate_after if ch.validate_after is not None else ch.evidence
                 if callable(refs):
                     refs = refs()
                 refs = list(refs or [])
-                if refs:
+                ref_key = tuple(refs)
+                if refs and ref_key not in seen_validated:
                     await validate_refs(conn, refs)
+                    seen_validated.add(ref_key)
                 validated_refs.append(refs)
                 result = await ch.apply(conn)
                 if result:
                     ch.change = {**ch.change, **result}
-            new_revision = revision + 1
-            now = _utc_now()
+            # One executemany statement for the whole trace batch.
+            trace_params = [
+                {
+                    "id": str(uuid.uuid4()),
+                    "revision": new_revision,
+                    "owner": ch.owner,
+                    "evidence": json.dumps(refs or ch.evidence, ensure_ascii=False),
+                    "change": json.dumps(ch.change, ensure_ascii=False),
+                    "ts": now,
+                }
+                for ch, refs in zip(changes, validated_refs, strict=True)
+            ]
             await conn.execute(
                 text(
-                    "UPDATE cognitive_state SET revision = :revision, updated_at = :ts WHERE id = 1"
+                    """
+                    INSERT INTO commit_traces
+                        (id, revision, owner, evidence_json, change_json, created_at)
+                    VALUES (:id, :revision, :owner, :evidence, :change, :ts)
+                    """
                 ),
-                {"revision": new_revision, "ts": now},
+                trace_params,
             )
-            for ch, refs in zip(changes, validated_refs, strict=True):
-                await conn.execute(
-                    text(
-                        """
-                        INSERT INTO commit_traces
-                            (id, revision, owner, evidence_json, change_json, created_at)
-                        VALUES (:id, :revision, :owner, :evidence, :change, :ts)
-                        """
-                    ),
-                    {
-                        "id": str(uuid.uuid4()),
-                        "revision": new_revision,
-                        "owner": ch.owner,
-                        "evidence": json.dumps(refs or ch.evidence, ensure_ascii=False),
-                        "change": json.dumps(ch.change, ensure_ascii=False),
-                        "ts": now,
-                    },
-                )
         return new_revision
 
     async def traces(self, *, limit: int = 20) -> list[dict[str, Any]]:

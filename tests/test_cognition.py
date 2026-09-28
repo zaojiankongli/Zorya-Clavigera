@@ -107,3 +107,29 @@ async def test_conversation_ingest_memory(store: ConversationStore, cog: Cogniti
     assert any(t == "memory.updated" for t, _ in events)
     facts = await cog.user_model_facts()
     assert any(f["predicate"] == "name" for f in facts)
+
+
+async def test_explicit_importance_is_ingested_and_ranks_memory(
+    store: ConversationStore, cog: CognitionStore
+) -> None:
+    tea_evidence = await cog.append_evidence(content="我喜欢茶。", source="test")
+    tea = await cog.upsert_assertion(
+        subject="user", predicate="likes", object="茶", source_evidence_id=tea_evidence
+    )
+    assert tea is not None
+
+    events: list[tuple[str, dict]] = []
+
+    async def emit(topic: str, payload: dict) -> None:
+        events.append((topic, payload))
+
+    runs = RunController(store, OfflineModel(), emit=emit, cognition=cog)
+    started = await runs.send(conversation_id=None, text="我很喜欢咖啡，这对我的日常很重要。")
+    active = runs._active.get(started["run_id"])
+    if active:
+        await active.task
+
+    selected = await cog.search_active("我喜欢什么", limit=1)
+    assert len(selected) == 1
+    assert selected[0].object == "咖啡"
+    assert selected[0].importance_level == 1

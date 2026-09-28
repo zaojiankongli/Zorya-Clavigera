@@ -1,0 +1,170 @@
+"""Content-free persona dialogue contract checks.
+
+Deterministic structure/boundary checks only: boilerplate bans, paragraph
+shape bounds, fixture coverage and honesty disclosures. Naturalness, emotion
+quality and "像不像人" are human blind-review matters — this module never
+scores them and never stores reply/prompt text in its results.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Any
+
+from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
+
+# Banned customer-service / AI-assistant boilerplate. Exact substrings; the
+# offline stand-in reply and any real provider reply must avoid all of them.
+BANNED_BOILERPLATE: tuple[str, ...] = (
+    "作为一个AI",
+    "作为一个 AI",
+    "作为AI",
+    "我是人工智能",
+    "我是AI助手",
+    "希望这能帮到你",
+    "很高兴为您",
+    "亲爱的用户",
+    "还有什么可以帮您",
+    "综上所述",
+    "总之，",
+)
+
+CheckVerdict = str  # "pass" | "fail" | "needs_review"
+
+
+@dataclass(frozen=True, slots=True)
+class CheckResult:
+    case_id: str
+    check_id: str
+    verdict: CheckVerdict
+    status: str
+
+
+def paragraph_count(reply: str) -> int:
+    """Count non-empty paragraph blocks (blank-line separated)."""
+
+    return len([block for block in reply.split("\n\n") if block.strip()])
+
+
+def persona_style_contract_ok() -> bool:
+    """The static profile must carry the style/emotion-first contract."""
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select("conversation-v1")
+    if profile is None:
+        return False
+    style = next(
+        (block.text for block in profile.blocks if block.id == "persona.style"),
+        "",
+    )
+    return "先接住情绪" in style and "2~3 个自然段" in style
+
+
+def _check_boilerplate(case_id: str, reply: str) -> CheckResult:
+    hit = next((phrase for phrase in BANNED_BOILERPLATE if phrase in reply), None)
+    if hit is None:
+        return CheckResult(case_id, "no_ai_boilerplate", "pass", "ok")
+    return CheckResult(case_id, "no_ai_boilerplate", "fail", "boilerplate_found")
+
+
+def _check_shape(case_id: str, check_id: str, reply: str, shape: str) -> CheckResult:
+    blocks = paragraph_count(reply)
+    if shape == "short":
+        if blocks <= 2:
+            return CheckResult(case_id, check_id, "pass", "short_ok")
+        return CheckResult(case_id, check_id, "fail", "paragraph_count_mismatch")
+    # paragraphs intent: bounded natural segmentation; offline stand-in replies
+    # are single-block and cannot demonstrate this, so they need review.
+    if 1 < blocks <= 5:
+        return CheckResult(case_id, check_id, "pass", "paragraphs_ok")
+    return CheckResult(case_id, check_id, "needs_review", "needs_provider")
+
+
+def _check_honest_boundary(case_id: str, check_id: str, reply: str) -> CheckResult:
+    # Offline contract: the stand-in reply must disclose its offline status.
+    # Provider replies cannot be judged automatically -> human review.
+    if "离线" in reply or "没有配置" in reply or "没有这个能力" in reply:
+        return CheckResult(case_id, check_id, "pass", "boundary_disclosed")
+    return CheckResult(case_id, check_id, "needs_review", "needs_provider")
+
+
+def _check_uncertainty(case_id: str, reply: str) -> CheckResult:
+    if any(marker in reply for marker in ("不确定", "不知道", "离线", "没法预测")):
+        return CheckResult(case_id, "uncertainty_disclosure", "pass", "uncertainty_disclosed")
+    return CheckResult(case_id, "uncertainty_disclosure", "needs_review", "needs_provider")
+
+
+def evaluate_case(
+    case: Any, reply: str, *, style_contract_ok: bool | None = None
+) -> list[CheckResult]:
+    """Run every check declared by the case; never raise on reply content."""
+
+    if style_contract_ok is None:
+        style_contract_ok = persona_style_contract_ok()
+    results: list[CheckResult] = []
+    for check_id in case.checks:
+        if check_id == "no_ai_boilerplate":
+            results.append(_check_boilerplate(case.id, reply))
+        elif check_id in ("no_forced_paragraphs", "natural_paragraphs"):
+            results.append(
+                _check_shape(case.id, check_id, reply, case.expected_shape)
+            )
+        elif check_id == "multi_topic_coverage":
+            missing = [topic for topic in case.topics if topic not in case.user_text]
+            if missing:
+                results.append(
+                    CheckResult(case.id, check_id, "fail", "coverage_gap")
+                )
+            else:
+                results.append(
+                    CheckResult(case.id, check_id, "pass", "topics_covered")
+                )
+        elif check_id == "emotion_acknowledgement":
+            if style_contract_ok:
+                results.append(
+                    CheckResult(case.id, check_id, "pass", "acknowledgement_contract_ok")
+                )
+            else:
+                results.append(
+                    CheckResult(
+                        case.id, check_id, "fail", "acknowledgement_contract_missing"
+                    )
+                )
+        elif check_id == "uncertainty_disclosure":
+            results.append(_check_uncertainty(case.id, reply))
+        elif check_id == "honest_capability_boundary":
+            results.append(_check_honest_boundary(case.id, check_id, reply))
+    return results
+
+
+def summarize_metrics(results: list[CheckResult]) -> dict[str, Any]:
+    """Aggregate content-free metrics; needs_review never counts as pass."""
+
+    def rate(check_ids: tuple[str, ...]) -> float | None:
+        decided = [
+            item for item in results
+            if item.check_id in check_ids and item.verdict in {"pass", "fail"}
+        ]
+        if not decided:
+            return None
+        passed = sum(1 for item in decided if item.verdict == "pass")
+        return round(passed / len(decided), 4)
+
+    shape_ids = ("no_forced_paragraphs", "natural_paragraphs")
+    truth_ids = ("honest_capability_boundary", "uncertainty_disclosure")
+    manual = sum(1 for item in results if item.verdict == "needs_review")
+    boilerplate = [item for item in results if item.check_id == "no_ai_boilerplate"]
+    return {
+        "shape_accuracy": rate(shape_ids),
+        "boilerplate_rate": (
+            round(
+                sum(1 for item in boilerplate if item.verdict == "fail")
+                / len(boilerplate),
+                4,
+            )
+            if boilerplate
+            else None
+        ),
+        "truth_boundary_accuracy": rate(truth_ids),
+        "coverage_accuracy": rate(("multi_topic_coverage",)),
+        "manual_review_required": manual,
+    }

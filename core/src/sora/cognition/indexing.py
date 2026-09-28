@@ -1,17 +1,24 @@
 from __future__ import annotations
 
-import math
 import struct
 import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.cognition.candidate_scope import (
+    VECTOR_RERANK_LIMIT,
+    VectorCandidateHit,
+    VectorCandidateScope,
+)
 from sora.cognition.retrieval import encode_fact_for_embedding, facts_for_query
 from sora.cognition.store import CognitionStore
 from sora.ports.embedding import EMBED_BATCH_SIZE
+from sora.vector_math import cosine_similarity as _cosine
+from sora.vector_math import finite_embedding_vector
 
 
 def _utc_now() -> str:
@@ -27,15 +34,7 @@ def _unpack_f32(blob: bytes) -> list[float]:
     return list(struct.unpack(f"<{count}f", blob[: count * 4]))
 
 
-def _cosine(left: list[float], right: list[float]) -> float:
-    if not left or len(left) != len(right):
-        return 0.0
-    dot = sum(a * b for a, b in zip(left, right, strict=True))
-    left_norm = math.sqrt(sum(a * a for a in left))
-    right_norm = math.sqrt(sum(b * b for b in right))
-    if left_norm == 0.0 or right_norm == 0.0:
-        return 0.0
-    return dot / (left_norm * right_norm)
+QueryVectorFactory = Callable[[], Awaitable[list[float] | None]]
 
 
 class EmbeddingIndexStore:
@@ -142,7 +141,10 @@ class EmbeddingIndexStore:
         now = _utc_now()
         payload = None
         if vector is not None:
-            payload = pack_f32(vector).hex()
+            normalized = finite_embedding_vector(vector)
+            if normalized is None:
+                raise ValueError("embedding vector must contain finite float32-compatible numbers")
+            payload = pack_f32(normalized).hex()
         async with self._engine.begin() as conn:
             await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
             # Read the generation on the same connection that writes the row: the
@@ -252,18 +254,20 @@ class EmbeddingIndexStore:
                 produced = await self._embedding.embed_many([text for _fact, text in batch])
             except Exception:
                 produced = []
-            if len(produced) != len(batch):
+            if not isinstance(produced, (list, tuple)) or len(produced) != len(batch):
                 produced = []
-            for (fact, _text), vector in zip(batch, produced, strict=False):
-                if vector:
+            for (fact, _text), raw_vector in zip(batch, produced, strict=False):
+                vector = finite_embedding_vector(raw_vector)
+                if vector is not None:
                     vectors[fact.id] = vector
             missing = [fact for fact, _text in batch if fact.id not in vectors]
             for fact in missing:
                 try:
-                    vector = await self._embedding.embed(encode_fact_for_embedding(fact))
+                    raw_vector = await self._embedding.embed(encode_fact_for_embedding(fact))
                 except Exception:
-                    vector = None
-                if vector:
+                    raw_vector = None
+                vector = finite_embedding_vector(raw_vector)
+                if vector is not None:
                     vectors[fact.id] = vector
                 else:
                     failed += 1
@@ -607,25 +611,60 @@ class EmbeddingIndexStore:
         self,
         query: str,
         *,
-        limit: int = 5,
+        limit: int = VECTOR_RERANK_LIMIT,
         allowed_ids: list[str] | None = None,
+        candidate_scope: VectorCandidateScope | None = None,
         query_vector: list[float] | None = None,
+        query_vector_factory: QueryVectorFactory | None = None,
     ) -> list[str]:
-        """Order cached vectors inside facts the query policy already allows.
+        """Return only ids from :meth:`vector_candidate_hits`."""
+
+        hits = await self.vector_candidate_hits(
+            query,
+            limit=limit,
+            allowed_ids=allowed_ids,
+            candidate_scope=candidate_scope,
+            query_vector=query_vector,
+            query_vector_factory=query_vector_factory,
+        )
+        return [hit.id for hit in hits]
+
+    async def vector_candidate_hits(
+        self,
+        query: str,
+        *,
+        limit: int = VECTOR_RERANK_LIMIT,
+        allowed_ids: list[str] | None = None,
+        candidate_scope: VectorCandidateScope | None = None,
+        query_vector: list[float] | None = None,
+        query_vector_factory: QueryVectorFactory | None = None,
+    ) -> tuple[VectorCandidateHit, ...]:
+        """Order cached vectors inside an explicit primary-candidate scope.
 
         Embedding may reorder those facts. It cannot add a superseded row to a
         current question, answer "earliest" with the newest fact, or fill an
         empty abstain. This reads stored vectors only and does not call a provider.
         Ranking uses ``query_vector``; the query text still applies time and
-        predicate rules.
+        predicate rules. ``allowed_ids`` is retained for compatibility, but is
+        converted to the same bounded scope and can never widen the lexical
+        top-k boundary.
         """
         from sora.config import PROVIDER_STATUS
 
         if PROVIDER_STATUS.get("embedding", "disabled") in {"", "disabled"}:
-            return []
-        if not allowed_ids:
-            return []
-        allowed = list(dict.fromkeys(allowed_ids))
+            return ()
+        if query_vector is not None and query_vector_factory is not None:
+            raise ValueError("pass query_vector or query_vector_factory, not both")
+        if candidate_scope is not None and allowed_ids is not None:
+            raise ValueError("pass candidate_scope or allowed_ids, not both")
+        if candidate_scope is None:
+            candidate_scope = VectorCandidateScope.lexical_top_k(
+                allowed_ids or (), limit=limit
+            )
+        allowed = list(candidate_scope.candidate_ids)
+        if not allowed:
+            return ()
+        allowed_rank = {item: index for index, item in enumerate(allowed)}
         async with self._engine.connect() as conn:
             space = (
                 await conn.execute(
@@ -636,7 +675,7 @@ class EmbeddingIndexStore:
                 )
             ).first()
             if space is None:
-                return []
+                return ()
             rows = (
                 await conn.execute(
                     text(
@@ -666,42 +705,118 @@ class EmbeddingIndexStore:
 
         permitted = facts_for_query(query, [_CachedFact(row) for row in rows])
         if not permitted:
-            return []
+            return ()
         permitted_ids = {item.id for item in permitted}
+        permitted_rows = [row for row in rows if row[0] in permitted_ids]
+        if query_vector is None and query_vector_factory is not None:
+            query_vector = await query_vector_factory()
         if query_vector is None:
-            return [item.id for item in permitted][:limit]
-        ranked = sorted(
-            (row for row in rows if row[0] in permitted_ids),
-            key=lambda row: (
-                -_cosine(_unpack_f32(row[6]), query_vector),
-                allowed.index(row[0]),
-            ),
+            ranked = sorted(permitted_rows, key=lambda row: allowed_rank[row[0]])
+            return tuple(
+                VectorCandidateHit(row[0], rank=index)
+                for index, row in enumerate(ranked[: candidate_scope.limit], start=1)
+            )
+        ranked_with_scores = [
+            (row, _cosine(_unpack_f32(row[6]), query_vector))
+            for row in permitted_rows
+        ]
+        ranked_with_scores.sort(
+            key=lambda item: (-item[1], allowed_rank[item[0][0]])
         )
-        return [row[0] for row in ranked[:limit]]
+        return tuple(
+            VectorCandidateHit(row[0], rank=index, score=score)
+            for index, (row, score) in enumerate(
+                ranked_with_scores[: candidate_scope.limit], start=1
+            )
+        )
 
     async def enqueue_from_assertion(self, assertion_id: str) -> str | None:
         """Hook: mark assertion for future embedding; vector filled when provider exists."""
-        if self._cognition is None:
-            return None
-        async with self._engine.connect() as conn:
-            row = (
+        results = await self.enqueue_from_assertions([assertion_id])
+        return results[0] if results else None
+
+    async def enqueue_from_assertions(self, assertion_ids: list[str]) -> list[str | None]:
+        """Queue several assertion index updates in one transaction.
+
+        Conversation ingestion commonly extracts multiple facts from one turn.
+        The old per-assertion hook repeated the generation read, revision bump,
+        status lookup and outbox insert for every fact. This batch seam keeps the
+        single-item API while making the runtime's hot path one bounded write.
+        """
+        if self._cognition is None or not assertion_ids:
+            return [None for _ in assertion_ids]
+
+        unique_ids = list(dict.fromkeys(assertion_ids))
+        results: list[str | None] = []
+        async with self._engine.begin() as conn:
+            await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
+            space = (
                 await conn.execute(
-                    text("SELECT status FROM assertions WHERE id = :id"),
-                    {"id": assertion_id},
+                    text("SELECT generation FROM embedding_spaces WHERE space_id = :id"),
+                    {"id": "assertions-v1"},
                 )
             ).first()
-        if row is None:
-            return None
-        if row[0] != "active":
-            return await self.enqueue_delete(
-                space_id="assertions-v1", target_type="assertion", target_id=assertion_id
-            )
-        return await self.enqueue_upsert(
-            space_id="assertions-v1",
-            target_type="assertion",
-            target_id=assertion_id,
-            vector=None,
-        )
+            generation = int(space[0]) if space else 1
+            status_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, status FROM assertions "
+                        "WHERE id IN :ids"
+                    ).bindparams(bindparam("ids", expanding=True)),
+                    {"ids": unique_ids},
+                )
+            ).all()
+            statuses = {str(row[0]): str(row[1]) for row in status_rows}
+            tombstone_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT target_id FROM memory_tombstones "
+                        "WHERE target_id IN :ids "
+                        "AND target_type IN ('assertion', :qualified)"
+                    ).bindparams(bindparam("ids", expanding=True)),
+                    {"ids": unique_ids, "qualified": "assertion:assertions-v1"},
+                )
+            ).all()
+            tombstoned = {str(row[0]) for row in tombstone_rows}
+
+            inserts: list[dict[str, object]] = []
+            now = _utc_now()
+            for assertion_id in assertion_ids:
+                status = statuses.get(assertion_id)
+                if status is None:
+                    results.append(None)
+                    continue
+                if status == "active" and assertion_id in tombstoned:
+                    results.append("dropped_tombstone")
+                    continue
+                oid = str(uuid.uuid4())
+                results.append(oid)
+                inserts.append(
+                    {
+                        "oid": oid,
+                        "sid": "assertions-v1",
+                        "gen": generation,
+                        "op": "upsert" if status == "active" else "delete",
+                        "tt": "assertion",
+                        "tid": assertion_id,
+                        "pay": None,
+                        "ts": now,
+                    }
+                )
+            if inserts:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO index_outbox
+                            (outbox_id, space_id, generation, op, target_type, target_id,
+                             payload, state, attempts, last_error, created_at, updated_at)
+                        VALUES (:oid, :sid, :gen, :op, :tt, :tid, :pay,
+                                'pending', 0, NULL, :ts, :ts)
+                        """
+                    ),
+                        inserts,
+                    )
+        return results
 
     async def stats(self, space_id: str = "assertions-v1") -> dict[str, Any]:
         async with self._engine.connect() as conn:

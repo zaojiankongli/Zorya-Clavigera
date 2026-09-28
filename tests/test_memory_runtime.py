@@ -5,7 +5,7 @@ import json
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import text
+from sqlalchemy import event, text
 
 from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
@@ -187,13 +187,13 @@ async def test_name_correction_and_forget_override_saved_nickname(setup):
     _, _, cog, _, model, runs, _, _ = setup
     first = await runs.send(conversation_id=None, text="你好", nickname="阿策")
     await finish(runs, first)
-    assert "用户称呼：阿策" in model.calls[-1]["system"]
+    assert "对方的称呼：「阿策」" in model.calls[-1]["system"]
     corrected = await runs.send(
         conversation_id=first["conversation_id"], text="以后叫我小策。", nickname="阿策"
     )
     await finish(runs, corrected)
-    assert "用户称呼：小策" in model.calls[-1]["system"]
-    assert "用户称呼：阿策" not in model.calls[-1]["system"]
+    assert "对方的称呼：「小策」" in model.calls[-1]["system"]
+    assert "对方的称呼：「阿策」" not in model.calls[-1]["system"]
     aid = (await cog.search_active("我叫什么名字"))[0].id
     assert await runs.forget_memory(aid)
     # A nickname fetched before the forget lock cannot reinstate the old name.
@@ -201,8 +201,99 @@ async def test_name_correction_and_forget_override_saved_nickname(setup):
         conversation_id=first["conversation_id"], text="你好", nickname="阿策"
     )
     await finish(runs, next_turn)
-    assert "用户称呼：" not in model.calls[-1]["system"]
+    assert "对方的称呼：" not in model.calls[-1]["system"]
     assert "小策" not in json.dumps(model.calls[-1], ensure_ascii=False)
+
+
+async def test_prompt_nickname_uses_ephemeral_retrieval_trace(setup):
+    engine, _, cog, _, _, _, _, _ = setup
+    evidence = await cog.append_evidence(content="我叫小策", source="test")
+    await cog.upsert_assertion(
+        subject="user",
+        predicate="name",
+        object="小策",
+        source_evidence_id=evidence,
+    )
+    async with engine.connect() as conn:
+        before = (
+            await conn.execute(
+                text("SELECT COUNT(*) FROM memory_retrieval_traces")
+            )
+        ).scalar_one()
+
+    assert await cog.prompt_nickname("阿策") == "小策"
+
+    async with engine.connect() as conn:
+        after = (
+            await conn.execute(
+                text("SELECT COUNT(*) FROM memory_retrieval_traces")
+            )
+        ).scalar_one()
+    assert after == before
+
+    # User-visible retrieval keeps the durable trace contract.
+    assert [item.object for item in await cog.search_active("我叫什么名字")] == ["小策"]
+    async with engine.connect() as conn:
+        persisted = (
+            await conn.execute(
+                text("SELECT COUNT(*) FROM memory_retrieval_traces")
+            )
+        ).scalar_one()
+    assert persisted == before + 1
+
+
+async def test_prompt_nickname_without_fallback_skips_invalidation_probe(setup):
+    engine, _, cog, _, _, _, _, _ = setup
+    statements = 0
+
+    def count_statement(*_args, **_kwargs):
+        nonlocal statements
+        statements += 1
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count_statement)
+    try:
+        assert await cog.prompt_nickname(None) is None
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count_statement)
+
+    # One writer fence plus the fixed current-name route; no fallback value
+    # exists that could require the invalidation probe.
+    assert statements == 2
+
+
+async def test_committed_retrieval_is_reused_by_prompt_context(setup):
+    engine, _, _, _, _, runs, _, _ = setup
+    timing: list[dict] = []
+    runs._runtime_timing_sink = timing.append
+
+    started = await runs.send(conversation_id=None, text="我喜欢咖啡。")
+    await finish(runs, started)
+
+    async with engine.connect() as conn:
+        trace_count = (
+            await conn.execute(
+                text("SELECT COUNT(*) FROM memory_retrieval_traces")
+            )
+        ).scalar_one()
+        candidates_json = (
+            await conn.execute(
+                text(
+                    "SELECT candidates_json FROM memory_retrieval_traces "
+                    "ORDER BY rowid DESC LIMIT 1"
+                )
+            )
+        ).scalar_one()
+
+    # The post-commit derivation and the prompt use one persisted retrieval
+    # trace; nickname remains ephemeral and does not add a row.
+    assert trace_count == 1
+    assert any(
+        isinstance(item, dict) and "context" in item
+        for item in json.loads(candidates_json)
+    )
+    stages = {stage["id"]: stage for stage in timing[-1]["stages"]}
+    assert stages["retrieval.reuse"]["status"] == "complete"
+    assert stages["retrieval.lexical"]["status"] == "not_run"
 
 
 @pytest.mark.parametrize("predicate", ["name", "name_avoid"])
@@ -221,4 +312,4 @@ async def test_forgotten_unsourced_name_blocks_stale_fallback_until_new_evidence
         conversation_id=next_turn["conversation_id"], text="我叫阿策。", nickname="阿策"
     )
     await finish(runs, fresh)
-    assert "用户称呼：阿策" in model.calls[-1]["system"]
+    assert "对方的称呼：「阿策」" in model.calls[-1]["system"]

@@ -18,13 +18,45 @@ import unicodedata
 import uuid
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
-from typing import TYPE_CHECKING, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.cognition.interpretation import (
+    EllipticalObjectInterpreter,
+    ExplicitObject,
+    FocusCategoryInterpreter,
+    Interpretation,
+    InterpreterRegistry,
+    PredicateLexicon,
+    PredicateLexiconInterpreter,
+    PredicatePrototypeSpec,
+    SafetyGateInterpreter,
+    strip_function_words,
+)
+from sora.cognition.object_scope import matches_object_scope
+from sora.cognition.prefetch import (
+    DEFAULT_PREFETCH_REGISTRY,
+    EVALUATION_PREFETCH_REGISTRY,
+    SALIENCE_AWARE_PREFETCH_POLICY,
+    CandidatePrefetchPolicy,
+    CandidatePrefetchRegistry,
+    CandidateRoute,
+    render_prefetch_order,
+)
+from sora.cognition.query_safety import classify_query_safety
+from sora.cognition.ranking import (
+    DEFAULT_RANKING_SIGNALS,
+    RankingSignal,
+    validate_ranking_signals,
+)
+from sora.vector_math import cosine_similarity
+
 if TYPE_CHECKING:
     from sora.cognition.store import Assertion
+
+RetrievalTraceMode = Literal["persist", "ephemeral"]
 
 
 class QueryFact(Protocol):
@@ -65,7 +97,11 @@ _ATTRIBUTE_QUESTIONS = (
     (re.compile(r"怎么称呼|的名字|姓名"), "name"),
     (re.compile(r"不喜欢的东西|讨厌的东西"), "dislikes"),
     (re.compile(r"喜欢的东西|的爱好|有什么爱好|的口味|的偏好|的兴趣"), "likes"),
+    (re.compile(r"对(?:什么|哪些)(?:东西)?敏感|敏感的(?:东西|事物)"), "sensitive_to"),
     (re.compile(r"住在哪|住哪|落脚在哪|落脚|的住址"), "lives_in"),
+)
+_SCOPED_ATTRIBUTE_QUESTIONS = (
+    (re.compile(r"喜欢什么颜色"), "likes", "color"),
 )
 _SPLIT_QUESTION = re.compile(r"[，,]|还是|或者")
 _REFERENCE = re.compile(r"这个人|那位|他|她")
@@ -73,31 +109,68 @@ _TIME_ORDER = re.compile(
     r"最早|以前|之前|从前|当初|当年|过去|原先|曾经|后来|现在|最新"
 )
 _EARLIEST_TOKENS = ("最早", "以前", "之前", "从前", "当初", "当年", "过去", "原先", "曾经")
-_FOCUS_AFTER = re.compile(r"(?:什么|啥|哪个|哪样)([\u4e00-\u9fff]+)")
-_FOCUS_BEFORE = re.compile(r"([\u4e00-\u9fff]{1,6})(?:什么|啥)$")
+_FOCUS_AFTER = re.compile(r"(?:什么|啥|哪些|哪个|哪样)([\u4e00-\u9fff]+)")
+_FOCUS_BEFORE = re.compile(r"([\u4e00-\u9fff]{1,12})(?:什么|啥)$")
+_COLLOQUIAL_FOCUS = re.compile(
+    r"(?P<prefix>怕|爱喝|吃)(?P<object>[\u4e00-\u9fff]{1,12})(?:不|吗)$"
+)
+_EXPLICIT_OBJECT = re.compile(
+    r"对(?P<object>[^，。！？?吗呢呀啊]{1,24}?)(?:的(?:态度|看法|反应)|敏感)"
+)
+# "对X是什么态度" names the object and the attitude word in the opposite order
+# from _EXPLICIT_OBJECT. Both are grammar, not phrase lists; keeping them apart
+# preserves the object instead of answering with every attitude fact on record.
+_EXPLICIT_OBJECT_ALT = re.compile(
+    r"对(?P<object>[^，。！？?吗呢呀啊]{1,24}?)是什么(?:态度|看法|反应)"
+)
+_OBJECT_SUFFIXES = ("的地方", "环境", "地方", "事物", "东西")
 _GENERIC_SUBJECTS = {"user", "self", "world", "relation"}
+_FOCUS_CONTEXT_WORDS = re.compile(
+    r"这个人|那位|平常|平时|通常|她|他|我|你|比较|很|最爱|方面|来着|会让"
+)
+_FOCUS_CONTENT = re.compile(r"[\u4e00-\u9fff]")
 _PREDICATE_EMBED = {
     "name": "称呼或名字",
     "likes": "喜欢的东西",
     "dislikes": "不喜欢的东西",
     "lives_in": "住址或落脚地",
+    "sensitive_to": "敏感的事物或关系边界",
     "name_avoid": "不要称呼的名字",
+    "works_as": "职业",
+    "has_pet": "宠物",
+    "likes_season": "季节偏好",
 }
 _UNRECORDED_EMBED = (
-    (re.compile(r"颜色"), "颜色"),
     (re.compile(r"年龄|几岁|多大|岁数"), "年龄"),
 )
+_SCOPED_QUERY_EMBED = ((re.compile(r"喜欢什么颜色"), "颜色"),)
 EMBED_TEXT_VERSION = "status-predicate-v3"
 VECTOR_ABSTAIN_MIN_COSINE = 0.78
 PROTOTYPE_REWRITE_MIN_COSINE = 0.5
 PROTOTYPE_REWRITE_MARGIN = 0.04
 _COLUMNS = """
     a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
-    a.source_evidence_id, a.created_at, a.updated_at
+    a.source_evidence_id, a.created_at, a.updated_at,
+    COALESCE(sal.level, 0) AS importance_level,
+    COALESCE(source_event.occurred_at, source_event.recorded_at, a.created_at) AS event_time,
+    COALESCE(
+        julianday(source_event.occurred_at),
+        julianday(source_event.recorded_at),
+        julianday(a.created_at)
+    ) AS event_time_order,
+    CASE WHEN sal.assertion_id IS NULL THEN 0 ELSE 1 END AS salience_present,
+    sal.basis AS salience_basis,
+    sal.status AS salience_status
 """
-_HISTORICAL = "a.status IN ('active', 'superseded')"
-_ANSWERABLE = """
-    a.status = 'active'
+_EVENT_JOIN = """
+    LEFT JOIN evidence_events source_event
+      ON source_event.id = a.source_evidence_id
+"""
+_SALIENCE_JOIN = """
+    LEFT JOIN assertion_salience sal
+      ON sal.assertion_id = a.id AND sal.status = 'active'
+"""
+_ANSWERABILITY_FILTERS = """
     AND NOT EXISTS (
         SELECT 1 FROM memory_tombstones t
         WHERE (t.target_type = 'assertion' AND t.target_id = a.id)
@@ -125,6 +198,14 @@ _ANSWERABLE = """
         SELECT 1 FROM evidence_events e WHERE e.id = a.source_evidence_id
     ))
 """
+_ANSWERABLE = f"""
+    a.status = 'active'
+    {_ANSWERABILITY_FILTERS}
+"""
+_HISTORICAL = f"""
+    a.status IN ('active', 'superseded')
+    {_ANSWERABILITY_FILTERS}
+"""
 _SCOPE = """
     AND (:subject IS NULL OR (a.subject = :subject AND a.predicate = :predicate))
 """
@@ -132,11 +213,34 @@ _SCOPE = """
 
 @dataclass(frozen=True, slots=True)
 class PredicatePrototype:
+    """Static query-to-predicate contract; unsupported fields must abstain."""
+
     id: str
     canonical_query: str
     predicate: str | None
     unrecorded: bool = False
     exemplars: tuple[str, ...] = ()
+    focus_terms: tuple[str, ...] = ()
+    object_scope: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.id.strip() or not self.canonical_query.strip():
+            raise ValueError("predicate prototype id and canonical query must be non-empty")
+        if self.unrecorded and self.predicate is not None:
+            raise ValueError("unrecorded prototype cannot map a predicate")
+        if not self.unrecorded and self.predicate is None:
+            raise ValueError("recorded prototype must map a predicate or be explicitly unrecorded")
+        if self.predicate is not None and self.predicate not in _PREDICATE_EMBED:
+            raise ValueError(f"prototype predicate has no embedding label: {self.predicate}")
+        if any(not exemplar.strip() for exemplar in self.exemplars):
+            raise ValueError("predicate prototype exemplars must be non-empty")
+        if any(not term.strip() for term in self.focus_terms):
+            raise ValueError("predicate prototype focus terms must be non-empty")
+        if self.object_scope is not None:
+            if self.unrecorded or self.predicate is None:
+                raise ValueError("object-scoped prototype must map a recorded predicate")
+            if not self.object_scope.strip():
+                raise ValueError("object scope must be non-empty")
 
     @property
     def embed_texts(self) -> tuple[str, ...]:
@@ -147,38 +251,93 @@ class PredicatePrototype:
         return tuple(texts)
 
 
+@dataclass(frozen=True, slots=True)
+class PrototypeMatch:
+    """A bounded prototype decision with content-free confidence evidence."""
+
+    prototype: PredicatePrototype
+    score: float
+    margin: float | None
+    candidate_count: int
+
+
+@dataclass(frozen=True, slots=True)
+class PrototypeCandidate:
+    """One focus-compatible prototype ranked by embedding similarity."""
+
+    prototype: PredicatePrototype
+    score: float
+
+
 PREDICATE_PROTOTYPES = (
-    PredicatePrototype("name-now", "现在怎么称呼", "name"),
-    PredicatePrototype("name-earliest", "最早怎么称呼", "name"),
+    PredicatePrototype(
+        "name-now",
+        "现在怎么称呼",
+        "name",
+        focus_terms=("称呼", "名字", "自称", "怎么叫", "叫"),
+    ),
+    PredicatePrototype(
+        "name-earliest",
+        "最早怎么称呼",
+        "name",
+        focus_terms=("称呼", "名字", "自称", "怎么叫", "叫"),
+    ),
     PredicatePrototype(
         "likes-now",
         "喜欢的东西是什么",
         "likes",
-        exemplars=("平常爱吃什么", "喜欢吃什么", "平常喝什么"),
+        exemplars=("平常喝什么",),
+        focus_terms=("喜欢", "喜爱", "爱吃", "爱喝", "饮品", "偏爱", "口味", "吃", "喝"),
     ),
     PredicatePrototype(
         "dislikes-now",
         "不喜欢的东西是什么",
         "dislikes",
-        exemplars=("不爱吃什么", "讨厌吃什么"),
+        exemplars=("讨厌什么",),
+        # 不喜爱 outranks the 喜爱 inside it on coverage, so the negated form reads
+        # as dislikes instead of being captured by the positive term.
+        focus_terms=("不喜欢", "不喜爱", "讨厌", "不爱吃", "辣", "拥挤", "态度"),
     ),
-    PredicatePrototype("lives-in", "落脚在哪", "lives_in"),
-    PredicatePrototype("color", "喜欢什么颜色", None, True),
-    PredicatePrototype("age", "今年几岁", None, True),
-    PredicatePrototype("job", "做什么工作", None, True),
+    PredicatePrototype(
+        "lives-in",
+        "落脚在哪",
+        "lives_in",
+        focus_terms=("住址", "落脚", "居住"),
+    ),
+    PredicatePrototype(
+        "sensitive-to",
+        "对什么敏感",
+        "sensitive_to",
+        exemplars=("敏感的东西是什么", "我的舒适边界"),
+        focus_terms=("敏感", "不舒服", "注意", "舒适", "环境", "重要", "怕"),
+    ),
+    PredicatePrototype(
+        "color",
+        "喜欢什么颜色",
+        "likes",
+        focus_terms=("颜色",),
+        object_scope="color",
+    ),
+    PredicatePrototype("age", "今年几岁", None, True, focus_terms=("年龄", "几岁")),
+    PredicatePrototype(
+        "job",
+        "做什么工作",
+        "works_as",
+        focus_terms=("工作", "职业", "从事", "干嘛"),
+    ),
     PredicatePrototype(
         "pet",
         "养了什么",
-        None,
-        True,
+        "has_pet",
         exemplars=("家里养什么", "养了什么宠物"),
+        focus_terms=("宠物", "动物", "养"),
     ),
     PredicatePrototype(
         "season",
         "喜欢什么季节",
-        None,
-        True,
+        "likes_season",
         exemplars=("爱什么季节",),
+        focus_terms=("季节",),
     ),
 )
 
@@ -189,6 +348,7 @@ class _Query:
     subject: str | None = None
     predicate: str | None = None
     predicate_only: bool = False
+    object_scope: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -213,9 +373,14 @@ def _time_scope(query: str) -> _TimeScope:
 class _Candidate:
     assertion: Assertion
     routes: set[str] = field(default_factory=set)
+    route_ranks: dict[str, int] = field(default_factory=dict)
     fts_rank: float | None = None
     scores: dict[str, float] = field(default_factory=dict)
     eligible: bool = False
+    rank_signals: dict[str, float] = field(default_factory=dict)
+    salience_present: bool = False
+    salience_basis: str | None = None
+    salience_status: str | None = None
 
     @property
     def score(self) -> float:
@@ -228,26 +393,231 @@ def _normalize(value: str) -> str:
     return _CJK_SPACES.sub("", value)
 
 
-def _parse_query(query: str) -> _Query:
-    anchor = _normalize(query)
+def _build_predicate_prototype_index() -> dict[str, PredicatePrototype]:
+    index: dict[str, PredicatePrototype] = {}
+    prototype_ids: set[str] = set()
+    for prototype in PREDICATE_PROTOTYPES:
+        if prototype.id in prototype_ids:
+            raise ValueError(f"duplicate predicate prototype id: {prototype.id}")
+        prototype_ids.add(prototype.id)
+        if prototype.predicate is None or prototype.unrecorded:
+            continue
+        key = _normalize(prototype.canonical_query)
+        if key in index:
+            raise ValueError(f"duplicate predicate prototype query: {prototype.canonical_query}")
+        index[key] = prototype
+    return index
+
+
+_PREDICATE_PROTOTYPE_BY_QUERY = _build_predicate_prototype_index()
+
+
+def _canonical_predicate_prototype(query: str) -> PredicatePrototype | None:
+    return _PREDICATE_PROTOTYPE_BY_QUERY.get(_normalize(query))
+
+
+def _prepare_query_text(query: str) -> str:
+    """Normalize and drop courtesy prefixes, keeping sentence-final particles.
+
+    Particles survive because the colloquial and elliptical grammars read them;
+    the anchor used for FTS terms strips them separately.
+    """
+
+    prepared = _normalize(query)
     for _ in range(2):
-        anchor = _PREFIX.sub("", anchor, count=1)
-    anchor = _SUFFIX.sub("", anchor)
-    for pattern, predicate in _USER_CUES:
-        if pattern.fullmatch(anchor):
-            return _Query("", "user", predicate, predicate_only=True)
-    if _SPLIT_QUESTION.search(anchor) is None:
-        for pattern, predicate in _ATTRIBUTE_QUESTIONS:
-            if pattern.search(anchor):
-                return _Query("", "user", predicate, predicate_only=True)
-    match = _SPECIFIC_FACT.fullmatch(anchor)
-    if match:
-        person, verb, target = match.groups()
-        # A category question is not evidence that an arbitrary preference answers it.
-        if _INTERROGATIVE.search(target):
-            target = ""
-        return _Query(target, "user" if person == "我" else "self", _PREDICATES[verb])
-    return _Query(anchor)
+        prepared = _PREFIX.sub("", prepared, count=1)
+    return prepared
+
+
+def _explicit_object_frame(query: str) -> ExplicitObject | None:
+    """Extract a bounded ``对…敏感/态度`` object plus its predicate-bearing frame.
+
+    This is a grammar-level constraint, not a list of user phrases. The frame
+    keeps only the words that can name a predicate, so a concrete object such as
+    noise or a crowded environment narrows the answer instead of being erased.
+    """
+
+    for pattern in (_EXPLICIT_OBJECT, _EXPLICIT_OBJECT_ALT):
+        match = pattern.search(query)
+        if match is None:
+            continue
+        raw = match.group("object")
+        value = _normalize(raw)
+        if not value or any(token in value for token in ("什么", "哪些", "某些")):
+            continue
+        return ExplicitObject(text=value, frame=match.group(0).replace(raw, "", 1))
+    return None
+
+
+def _interpretation_focus(query: str) -> str:
+    """Focus for interpretation, which must not read an interrogative as an object.
+
+    ``_query_category_focus`` reports ``@explicit:`` for any ``对…敏感/态度`` span,
+    including ``对什么比较敏感`` where the object slot *is* the interrogative.
+    Interpretation rejects that object, so it re-reads the plain interrogative
+    focus instead of treating the question as uninterpretable. The embedding
+    path keeps using ``_query_category_focus`` unchanged.
+
+    A focus built only from closed-class words names no category either, and a
+    non-empty focus is what makes ``PredicateLexiconInterpreter`` refuse the
+    question outright: ``这位叫什么来着`` yields ``来着`` and ``爱喝点什么`` yields
+    ``点``, so both were unreadable even though the declared terms explain them.
+    Reporting no focus hands the whole sentence to the lexicon instead. This
+    widens which questions get read, never how loosely a reading is accepted —
+    the residual and unique-coverage rules still decide.
+    """
+
+    focus = _query_category_focus(query)
+    if focus.startswith("@explicit:") and _explicit_object_frame(query) is None:
+        stripped = query.strip()
+        after = _FOCUS_AFTER.search(stripped)
+        before = _FOCUS_BEFORE.search(stripped)
+        if after:
+            focus = after.group(1)
+        elif before:
+            focus = before.group(1)
+        else:
+            focus = ""
+    if focus and not focus.startswith("@"):
+        if not _FOCUS_CONTENT.search(strip_function_words(focus)):
+            return ""
+    return focus
+
+
+@dataclass(frozen=True, slots=True)
+class _RetrievalLexicon:
+    """Declared predicate vocabulary exposed to the interpreter registry."""
+
+    def prototypes(self) -> tuple[PredicatePrototypeSpec, ...]:
+        return PREDICATE_PROTOTYPES
+
+    def category_focus(self, query: str) -> str:
+        return _interpretation_focus(query)
+
+    def explicit_object(self, query: str) -> ExplicitObject | None:
+        return _explicit_object_frame(query)
+
+
+RETRIEVAL_LEXICON: PredicateLexicon = _RetrievalLexicon()
+
+
+class LegacyPatternInterpreter:
+    """The pre-registry cue patterns, unchanged and still consulted first.
+
+    Returning ``None`` on the literal-anchor fallback is what lets the newer
+    interpreters see the question at all; every branch that resolves something
+    keeps its previous reading exactly.
+    """
+
+    name = "legacy_pattern"
+
+    def interpret(
+        self, query: str, *, lexicon: PredicateLexicon
+    ) -> Interpretation | None:
+        anchor = _SUFFIX.sub("", query)
+        for pattern, predicate in _USER_CUES:
+            if pattern.fullmatch(anchor):
+                return Interpretation(
+                    interpreter=self.name,
+                    subject="user",
+                    predicate=predicate,
+                    predicate_only=True,
+                    anchor="",
+                )
+        if _SPLIT_QUESTION.search(anchor) is None:
+            for pattern, predicate, object_scope in _SCOPED_ATTRIBUTE_QUESTIONS:
+                if pattern.search(anchor):
+                    return Interpretation(
+                        interpreter=self.name,
+                        subject="user",
+                        predicate=predicate,
+                        predicate_only=True,
+                        object_scope=object_scope,
+                        anchor="",
+                    )
+            for pattern, predicate in _ATTRIBUTE_QUESTIONS:
+                if pattern.search(anchor):
+                    return Interpretation(
+                        interpreter=self.name,
+                        subject="user",
+                        predicate=predicate,
+                        predicate_only=True,
+                        anchor="",
+                    )
+        prototype = _canonical_predicate_prototype(anchor)
+        if prototype is not None:
+            return Interpretation(
+                interpreter=self.name,
+                subject="user",
+                predicate=prototype.predicate,
+                predicate_only=True,
+                object_scope=prototype.object_scope,
+                anchor="",
+            )
+        colloquial = _COLLOQUIAL_FOCUS.fullmatch(anchor)
+        if colloquial:
+            prefix = colloquial.group("prefix")
+            if prefix == "爱喝":
+                return Interpretation(
+                    interpreter=self.name,
+                    subject="user",
+                    predicate="likes",
+                    anchor=colloquial.group("object"),
+                )
+            if prefix == "怕":
+                return Interpretation(
+                    interpreter=self.name,
+                    subject="user",
+                    predicate="sensitive_to",
+                    anchor=colloquial.group("object"),
+                )
+        match = _SPECIFIC_FACT.fullmatch(anchor)
+        if match:
+            person, verb, target = match.groups()
+            # A category question is not evidence that an arbitrary preference answers it.
+            if _INTERROGATIVE.search(target):
+                target = ""
+            return Interpretation(
+                interpreter=self.name,
+                subject="user" if person == "我" else "self",
+                predicate=_PREDICATES[verb],
+                anchor=target,
+            )
+        return None
+
+
+DEFAULT_INTERPRETER_REGISTRY = InterpreterRegistry.from_interpreters(
+    (
+        SafetyGateInterpreter(),
+        LegacyPatternInterpreter(),
+        FocusCategoryInterpreter(),
+        PredicateLexiconInterpreter(),
+        EllipticalObjectInterpreter(),
+    )
+)
+
+
+def _parse_query(
+    query: str,
+    *,
+    interpreters: InterpreterRegistry = DEFAULT_INTERPRETER_REGISTRY,
+) -> _Query:
+    """First registered reading wins; no reading keeps the literal anchor."""
+
+    prepared = _prepare_query_text(query)
+    anchor = _SUFFIX.sub("", prepared)
+    reading = interpreters.interpret(prepared, lexicon=RETRIEVAL_LEXICON)
+    if reading is None:
+        return _Query(anchor)
+    if reading.abstain:
+        return _Query("")
+    return _Query(
+        anchor if reading.anchor is None else _normalize(reading.anchor),
+        reading.subject,
+        reading.predicate,
+        predicate_only=reading.predicate_only,
+        object_scope=reading.object_scope,
+    )
 
 
 def _contains_phrase(value: str, phrase: str) -> bool:
@@ -262,9 +632,72 @@ def _contains_phrase(value: str, phrase: str) -> bool:
     return re.search(left + re.escape(phrase) + right, value) is not None
 
 
+def _object_matches_query(value: str, phrase: str) -> bool:
+    """Match a query phrase only when the stored object contains it.
+
+    The direction is deliberate: a stored ``咖啡`` may answer a broader
+    lexical query such as ``咖啡文化`` only when that phrase is actually
+    present in the stored value, but a stored shorter value must not satisfy a
+    more specific query such as ``拿铁咖啡`` or ``咖啡豆``.
+    """
+
+    value_forms = _object_forms(value)
+    phrase_forms = _object_forms(phrase)
+    return any(
+        _contains_phrase(value_form, phrase_form)
+        for value_form in value_forms
+        for phrase_form in phrase_forms
+    )
+
+
+def _object_match_score(value: str, phrase: str) -> float:
+    """Give exact object equality precedence over a longer lexical value."""
+
+    normalized_value = _normalize(value)
+    normalized_phrase = _normalize(phrase)
+    if not normalized_phrase:
+        return 0.0
+    if normalized_value == normalized_phrase:
+        return 100.0
+    if any(
+        value_form == phrase_form
+        for value_form in _object_forms(value)
+        for phrase_form in _object_forms(phrase)
+    ):
+        return 90.0
+    if _object_matches_query(value, phrase):
+        return 80.0
+    return 0.0
+
+
+def _object_forms(value: str) -> tuple[str, ...]:
+    """Return bounded lexical forms for generic Chinese object suffixes."""
+
+    normalized = _normalize(value)
+    if not normalized:
+        return ()
+    forms = [normalized]
+    for suffix in _OBJECT_SUFFIXES:
+        if normalized.endswith(suffix) and len(normalized) > len(suffix):
+            forms.append(normalized[: -len(suffix)])
+    return tuple(dict.fromkeys(forms))
+
+
+def _object_equals_query(value: str, phrase: str) -> bool:
+    """Match an explicit fact query by equality, allowing only registered suffixes."""
+
+    return any(
+        value_form == phrase_form
+        for value_form in _object_forms(value)
+        for phrase_form in _object_forms(phrase)
+    )
+
+
 def _attribute_query(query: str) -> bool:
     anchor = _normalize(query)
-    return any(pattern.search(anchor) for pattern, _predicate in _ATTRIBUTE_QUESTIONS)
+    return _canonical_predicate_prototype(anchor) is not None or any(
+        pattern.search(anchor) for pattern, _predicate in _ATTRIBUTE_QUESTIONS
+    )
 
 
 def _trace_purpose(query: str, parsed: _Query, selected: list[Assertion]) -> str:
@@ -289,6 +722,8 @@ def _filter_reason(candidate: _Candidate, query: _Query) -> str:
         assertion.subject != query.subject or assertion.predicate != query.predicate
     ):
         return "subject_or_predicate_mismatch"
+    if query.object_scope is not None and assertion.predicate == query.predicate:
+        return "object_scope_mismatch"
     if query.subject is not None and not query.predicate_only:
         return "object_not_exact"
     return "no_literal_match"
@@ -308,20 +743,100 @@ def _query_category_focus(query: str) -> str:
     prototype texts, not because those sentences are listed.
     """
     stripped = query.strip()
+    explicit = _EXPLICIT_OBJECT.search(stripped)
+    if explicit:
+        suffix = "态度" if "态度" in stripped else ""
+        return "@explicit:" + explicit.group("object") + ":" + suffix
     after = _FOCUS_AFTER.search(stripped)
     if after:
         return after.group(1)
     before = _FOCUS_BEFORE.search(stripped)
     if before:
         return before.group(1)
+    colloquial = _COLLOQUIAL_FOCUS.search(stripped)
+    if colloquial:
+        return (
+            "@colloquial:"
+            + colloquial.group("prefix")
+            + ":"
+            + colloquial.group("object")
+        )
     return ""
 
 
 def _prototype_covers_focus(proto: PredicatePrototype, focus: str) -> bool:
     if not focus:
         return True
-    blob = "".join(proto.embed_texts)
-    return any("\u4e00" <= char <= "\u9fff" and char in blob for char in focus)
+    generic_object_query = focus.startswith(("@explicit:", "@colloquial:"))
+    meaningful_focus = focus.split(":", 1)[1] if generic_object_query else focus
+    if generic_object_query:
+        parts = meaningful_focus.split(":")
+        if focus.startswith("@explicit:"):
+            object_text, suffix = parts[0], parts[1] if len(parts) > 1 else ""
+            meaningful_focus = object_text + suffix
+        else:
+            prefix, object_text = parts[0], parts[1] if len(parts) > 1 else ""
+            meaningful_focus = object_text
+            if object_text:
+                object_matches = {
+                    item.id
+                    for item in PREDICATE_PROTOTYPES
+                    if any(term in object_text for term in item.focus_terms)
+                }
+                if object_matches:
+                    return proto.id in object_matches
+            if prefix == "怕":
+                return proto.predicate == "sensitive_to"
+            if prefix == "爱喝":
+                return proto.predicate == "likes"
+            if prefix == "吃":
+                return proto.predicate in {"likes", "dislikes"}
+        if focus.startswith("@explicit:") and "态度" in meaningful_focus:
+            return proto.predicate == "dislikes"
+        if proto.predicate in {"likes", "dislikes", "sensitive_to"}:
+            return True
+    meaningful_focus = _FOCUS_CONTEXT_WORDS.sub("", meaningful_focus)
+    normalized_focus = _normalize(meaningful_focus)
+    if any(term in normalized_focus for term in proto.focus_terms):
+        return True
+    blob = "".join((*proto.embed_texts, *proto.focus_terms))
+    required_chars = [
+        char for char in meaningful_focus if "\u4e00" <= char <= "\u9fff"
+    ]
+    # One shared filler character ("平常", for example) must not make an
+    # unsupported category look covered by an otherwise similar prototype.
+    return all(char in blob for char in required_chars)
+
+
+def _explicit_query_object(query: str) -> str | None:
+    """Extract a bounded object phrase from common ``对…敏感/态度`` grammar.
+
+    This is a grammar-level constraint used only after a semantic predicate
+    rewrite. It prevents a generic prototype from erasing a concrete object
+    such as noise or a crowded environment; it is not a list of user phrases.
+    """
+
+    match = _EXPLICIT_OBJECT.search(query)
+    if match is None:
+        return None
+    value = _normalize(match.group("object"))
+    if not value or any(token in value for token in ("什么", "哪些", "某些")):
+        return None
+    return value
+
+
+def query_object_hint(query: str) -> str | None:
+    """Return a bounded object phrase from supported colloquial grammar."""
+
+    explicit = _explicit_query_object(query)
+    if explicit:
+        return explicit
+    colloquial = _COLLOQUIAL_FOCUS.search(query.strip())
+    if colloquial:
+        value = _normalize(colloquial.group("object"))
+        if value and not any(token in value for token in ("什么", "哪些", "某些")):
+            return value
+    return None
 
 
 def _fact_matches_parsed(parsed: _Query, time_scope: _TimeScope, fact: QueryFact) -> bool:
@@ -340,10 +855,17 @@ def _fact_matches_parsed(parsed: _Query, time_scope: _TimeScope, fact: QueryFact
     predicate = fact.predicate
     obj = _normalize(fact.object)
     subj = _normalize(subject)
+    if parsed.object_scope is not None and not matches_object_scope(
+        parsed.object_scope, fact.object
+    ):
+        return False
     scoped = parsed.subject is None or (
         subject == parsed.subject and predicate == parsed.predicate
     )
-    object_exact = bool(parsed.anchor) and obj == parsed.anchor
+    object_exact = bool(parsed.anchor) and _object_matches_query(obj, parsed.anchor)
+    explicit_object_match = bool(parsed.anchor) and _object_equals_query(
+        obj, parsed.anchor
+    )
     subject_exact = (
         bool(parsed.anchor) and subj == parsed.anchor and subject not in _GENERIC_SUBJECTS
     )
@@ -353,7 +875,7 @@ def _fact_matches_parsed(parsed: _Query, time_scope: _TimeScope, fact: QueryFact
     if parsed.predicate_only:
         return scoped
     if parsed.subject is not None:
-        return scoped and object_exact
+        return scoped and explicit_object_match
     return object_exact or subject_exact or lexical
 
 
@@ -363,14 +885,33 @@ def facts_for_query[T: QueryFact](query: str, facts: list[T]) -> list[T]:
     Cosine similarity is not consulted. Superseded facts answer only earliest /
     previous questions. A color or address question cannot be filled by a nearby
     like or name. Empty means refuse to invent.
+
+    The safety gate is repeated here rather than inherited. Callers reach this
+    function both from inside the already-gated prefetch policy and directly
+    (``indexing.vector_candidates``), and the refusal it used to show on the
+    direct path was emergent: an abstained reading yields an empty anchor, and
+    ``_contains_phrase`` rejects an empty phrase. A security property that only
+    holds because two unrelated helpers agree is one refactor away from not
+    holding, so it is stated where it is enforced.
     """
     if not query.strip() or len(query) > _MAX_QUERY_CHARS:
+        return []
+    if classify_query_safety(query) is not None:
         return []
     parsed = _parse_query(query)
     time_scope = _time_scope(query)
     matched = [fact for fact in facts if _fact_matches_parsed(parsed, time_scope, fact)]
     if time_scope.ordered and matched:
-        matched = sorted(matched, key=lambda item: (item.created_at, item.id))
+        matched = sorted(
+            matched,
+            key=lambda item: (
+                getattr(item, "event_time_order", None)
+                if getattr(item, "event_time_order", None) is not None
+                else item.created_at,
+                item.created_at,
+                item.id,
+            ),
+        )
         return list(matched[:1] if time_scope.earliest else matched[-1:])
     return matched
 
@@ -408,6 +949,9 @@ def encode_fact_for_embedding(fact: QueryFact) -> str:
 def encode_query_for_embedding(query: str) -> str:
     """Turn a user question into embedding text with disjoint time and attribute tokens."""
     stripped = query.strip()
+    for pattern, label in _SCOPED_QUERY_EMBED:
+        if pattern.search(stripped):
+            return "query: " + label + "。"
     parsed = _parse_query(stripped)
     bits: list[str] = []
     if parsed.predicate:
@@ -428,7 +972,7 @@ def encode_query_for_embedding(query: str) -> str:
             elif parsed.predicate == "dislikes":
                 bits.append("当前不喜欢")
     else:
-        for pattern, label in _UNRECORDED_EMBED:
+        for pattern, label in (*_SCOPED_QUERY_EMBED, *_UNRECORDED_EMBED):
             if pattern.search(stripped):
                 bits.append(label)
                 break
@@ -439,17 +983,6 @@ def encode_query_for_embedding(query: str) -> str:
             else:
                 bits.extend(["时效现在", "当前"])
     return "query: " + "。".join(bits) + "。"
-
-
-def _embed_cosine(left: list[float], right: list[float]) -> float:
-    if not left or len(left) != len(right):
-        return 0.0
-    dot = sum(a * b for a, b in zip(left, right, strict=True))
-    left_norm = math.sqrt(sum(a * a for a in left))
-    right_norm = math.sqrt(sum(b * b for b in right))
-    if left_norm == 0.0 or right_norm == 0.0:
-        return 0.0
-    return dot / (left_norm * right_norm)
 
 
 def nearest_or_abstain(
@@ -466,7 +999,7 @@ def nearest_or_abstain(
     if not vectors:
         return "abstain", 0.0
     ranked = sorted(
-        ((_embed_cosine(query_vector, vector), label) for label, vector in vectors.items()),
+        ((cosine_similarity(query_vector, vector), label) for label, vector in vectors.items()),
         reverse=True,
     )
     score, label = ranked[0]
@@ -482,6 +1015,8 @@ def query_needs_semantic_rewrite(query: str) -> bool:
     so an empty selection does not call a provider.
     """
     if not query.strip() or len(query) > _MAX_QUERY_CHARS:
+        return False
+    if classify_query_safety(query) is not None:
         return False
     if _parse_query(query).predicate is not None:
         return False
@@ -501,7 +1036,7 @@ def _prototype_cosine(query_vector: list[float], encoded: object) -> float:
     vectors = _as_prototype_vectors(encoded)
     if not vectors:
         return 0.0
-    return max(_embed_cosine(query_vector, vector) for vector in vectors)
+    return max(cosine_similarity(query_vector, vector) for vector in vectors)
 
 
 def match_query_prototype(
@@ -512,16 +1047,28 @@ def match_query_prototype(
     min_cosine: float = PROTOTYPE_REWRITE_MIN_COSINE,
     margin: float = PROTOTYPE_REWRITE_MARGIN,
 ) -> PredicatePrototype | None:
-    """Nearest bounded prototype. Tied or weak scores do not rewrite.
+    """Nearest bounded prototype. Tied or weak scores do not rewrite."""
 
-    Each prototype may have several exemplar vectors; the best cosine wins.
-    A 什么-category in the query must share a character with that prototype's
-    texts, so 听什么歌 cannot become a like. This classifies a paraphrase into
-    the closed predicate set. It is not open-domain NLU and does not add a
-    regex per phrase.
-    """
+    match = match_query_prototype_diagnostic(
+        query_vector,
+        prototype_vectors,
+        query=query,
+        min_cosine=min_cosine,
+        margin=margin,
+    )
+    return match.prototype if match is not None else None
+
+
+def rank_query_prototypes(
+    query_vector: list[float],
+    prototype_vectors: dict[str, list[float] | list[list[float]]],
+    *,
+    query: str = "",
+) -> tuple[PrototypeCandidate, ...]:
+    """Rank focus-compatible prototypes without applying acceptance gates."""
+
     if not query_vector or not prototype_vectors:
-        return None
+        return ()
     focus = _query_category_focus(query)
     ranked = sorted(
         (
@@ -530,19 +1077,46 @@ def match_query_prototype(
         ),
         reverse=True,
     )
-    covered: list[tuple[float, str]] = []
+    candidates: list[PrototypeCandidate] = []
     for score, proto_id in ranked:
         proto = next((item for item in PREDICATE_PROTOTYPES if item.id == proto_id), None)
         if proto is not None and _prototype_covers_focus(proto, focus):
-            covered.append((score, proto_id))
+            candidates.append(PrototypeCandidate(prototype=proto, score=score))
+    return tuple(candidates)
+
+
+def match_query_prototype_diagnostic(
+    query_vector: list[float],
+    prototype_vectors: dict[str, list[float] | list[list[float]]],
+    *,
+    query: str = "",
+    min_cosine: float = PROTOTYPE_REWRITE_MIN_COSINE,
+    margin: float = PROTOTYPE_REWRITE_MARGIN,
+) -> PrototypeMatch | None:
+    """Return the accepted prototype plus content-free score diagnostics.
+
+    Each prototype may have several exemplar vectors; the best cosine wins.
+    A 什么-category in the query must share a character with that prototype's
+    texts, so 听什么歌 cannot become a like. This classifies a paraphrase into
+    the closed predicate set. It is not open-domain NLU and does not add a
+    regex per phrase.
+    """
+    covered = rank_query_prototypes(query_vector, prototype_vectors, query=query)
     if not covered:
         return None
-    score, proto_id = covered[0]
-    if score < min_cosine:
+    best = covered[0]
+    score = best.score
+    grammar_confident = _query_category_focus(query).startswith("@") and len(covered) == 1
+    if score < min_cosine and not grammar_confident:
         return None
-    if len(covered) > 1 and score - covered[1][0] < margin:
+    if len(covered) > 1 and score - covered[1].score < margin:
         return None
-    return next((item for item in PREDICATE_PROTOTYPES if item.id == proto_id), None)
+    return PrototypeMatch(
+        prototype=best.prototype,
+        score=score,
+        margin=score - covered[1].score if len(covered) > 1 else None,
+        candidate_count=len(covered),
+    )
 
 
 def align_prototype_with_query(
@@ -559,6 +1133,21 @@ def align_prototype_with_query(
     if proto.id == target:
         return proto
     return next(item for item in PREDICATE_PROTOTYPES if item.id == target)
+
+
+def _recency_key(candidate: _Candidate) -> tuple[int, float]:
+    """Most recent source event first; a row with no event time sorts last.
+
+    Score and confidence tie constantly once a predicate-only reading makes
+    every fact with that predicate eligible. The remaining tie-break used to be
+    the assertion UUID, so tied candidates were selected in a run-dependent
+    order: the same question could surface different memories on different runs
+    and the offline quality gate flapped. Event time is already read by the
+    candidate query, so this adds no SQL.
+    """
+
+    order = candidate.assertion.event_time_order
+    return (0 if order is not None else 1, -(order or 0.0))
 
 
 def _rank(
@@ -579,13 +1168,19 @@ def _rank(
     scoped = query.subject is None or (
         assertion.subject == query.subject and assertion.predicate == query.predicate
     )
-    object_exact = bool(query.anchor) and obj == query.anchor
+    object_match_score = (
+        _object_match_score(obj, query.anchor) if query.anchor else 0.0
+    )
     subject_exact = (
         bool(query.anchor) and subject == query.anchor and subject not in _GENERIC_SUBJECTS
     )
     candidate.eligible = _fact_matches_parsed(query, time_scope, assertion)
     candidate.scores = {
-        "entity_exact": 100.0 if object_exact else 70.0 if subject_exact else 0.0,
+        "entity_exact": (
+            object_match_score
+            if object_match_score
+            else 70.0 if subject_exact else 0.0
+        ),
         "lexical": round(20.0 * len(terms & field_terms) / max(1, len(terms)), 6),
         "user_predicate": 100.0 if query.predicate_only and scoped else 0.0,
     }
@@ -597,23 +1192,202 @@ async def retrieve_assertions(
     limit: int = 8,
     *,
     interpreted_as: str | None = None,
+    object_hint: str | None = None,
+    object_scope: str | None = None,
+    ranking_signals: tuple[RankingSignal, ...] | None = None,
+    trace_mode: RetrievalTraceMode = "persist",
 ) -> tuple[list[Assertion], str | None]:
-    """Retrieve answer candidates and persist their routes, scores and final IDs.
+    """Retrieve policy-eligible answers through bounded lexical routes.
 
-    Null evidence references are allowed by the assertion schema; missing or
-    tombstoned referenced evidence is excluded. Ties use confidence, then ID.
-    Exact entities here mean literal subject/object values, not entity inference.
-    Legacy key tombstones block old evidence, but permit newer accepted support.
-    ``interpreted_as`` is a canonical attribute question chosen by prototype
-    rewrite. Time, contradiction, and abstain still run on that canonical text.
-
-    Returns the selected assertions and the id of the trace row just written, so
-    a caller can annotate that exact row without re-reading the newest one.
+    Production retrieval always uses the statically registered salience-aware
+    SQL prefetch. Hard answerability and query-policy filters remain independent
+    of the later RankingSignal ordering. The returned trace id identifies the
+    exact trace row written by this call.
     """
+    return await _retrieve_assertions_with_prefetch_policy(
+        engine,
+        query,
+        limit,
+        interpreted_as=interpreted_as,
+        object_hint=object_hint,
+        object_scope=object_scope,
+        ranking_signals=ranking_signals,
+        trace_mode=trace_mode,
+        prefetch_policy=SALIENCE_AWARE_PREFETCH_POLICY,
+        prefetch_registry=DEFAULT_PREFETCH_REGISTRY,
+    )
+
+
+async def resolve_current_nickname(
+    engine: AsyncEngine,
+    fallback: str | None,
+    *,
+    ranking_signals: tuple[RankingSignal, ...] | None = None,
+) -> str | None:
+    """Resolve the current user nickname without building an ephemeral trace.
+
+    ``prompt_nickname`` is an internal fixed ``name`` predicate read.  It still
+    uses the production answerability filter, salience-aware prefetch order and
+    registered ranking signals, but does not need route diagnostics, JSON trace
+    materialization or generic query parsing.  The fallback check remains in
+    the same writer-fenced transaction so forget/reset cannot race the read.
+    """
+
+    from sora.cognition.store import Assertion
+
+    signals = (
+        DEFAULT_RANKING_SIGNALS
+        if ranking_signals is None
+        else validate_ranking_signals(ranking_signals)
+    )
+    order = render_prefetch_order(
+        SALIENCE_AWARE_PREFETCH_POLICY,
+        "user_predicate",
+        time_ordered=False,
+        earliest=False,
+    )
+
+    async with engine.begin() as conn:
+        await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
+        rows = (
+            (
+                await conn.execute(
+                    text(
+                        f"""
+                        SELECT {_COLUMNS} FROM assertions a
+                        {_EVENT_JOIN}
+                        {_SALIENCE_JOIN}
+                        WHERE {_ANSWERABLE}
+                          AND a.subject = 'user'
+                          AND a.predicate = 'name'
+                        ORDER BY {order}
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": _ROUTE_LIMIT},
+                )
+            )
+            .mappings()
+            .all()
+        )
+
+        names: list[Assertion] = []
+        for row in rows:
+            values = dict(row)
+            values.pop("salience_present", None)
+            values.pop("salience_basis", None)
+            values.pop("salience_status", None)
+            values["confidence"] = float(values["confidence"])
+            names.append(Assertion(**values))
+
+        if names:
+            ranked = sorted(
+                names,
+                key=lambda assertion: (
+                    *(
+                        -float(signal.score(assertion))
+                        for signal in signals
+                    ),
+                    -assertion.confidence,
+                    assertion.id,
+                ),
+            )
+            if ranked[0].source_evidence_id:
+                return ranked[0].object
+
+        # There is no onboarding fallback to invalidate when the caller passed
+        # None. Avoid a second assertion probe; a sourced active name already
+        # returned above, and an empty/unsourced result resolves to None.
+        if fallback is None:
+            return None
+
+        changed = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT 1 FROM assertions WHERE subject = 'user'
+                    AND (
+                        (source_evidence_id IS NOT NULL
+                         AND (predicate = 'name' OR (predicate = 'name_avoid' AND object = :name)))
+                        OR (status = 'deleted' AND predicate IN ('name', 'name_avoid')
+                            AND object = :name)
+                    )
+                    LIMIT 1
+                    """
+                ),
+                {"name": fallback},
+            )
+        ).first()
+    return None if changed else fallback
+
+
+async def _retrieve_assertions_with_prefetch_policy(
+    engine: AsyncEngine,
+    query: str,
+    limit: int = 8,
+    *,
+    interpreted_as: str | None = None,
+    object_hint: str | None = None,
+    object_scope: str | None = None,
+    ranking_signals: tuple[RankingSignal, ...] | None = None,
+    trace_mode: RetrievalTraceMode = "persist",
+    prefetch_policy: CandidatePrefetchPolicy,
+    prefetch_registry: CandidatePrefetchRegistry | None = None,
+) -> tuple[list[Assertion], str | None]:
+    """Run a registered candidate-prefetch policy for offline comparison.
+
+    Production callers use :func:`retrieve_assertions`; this narrower seam is
+    used by deterministic evaluation to compare route-pool membership while
+    keeping policy filters and in-pool ranking identical.
+    """
+    if trace_mode not in {"persist", "ephemeral"}:
+        raise ValueError(f"unknown retrieval trace mode: {trace_mode}")
+    registry = (
+        EVALUATION_PREFETCH_REGISTRY
+        if prefetch_registry is None
+        else prefetch_registry
+    )
+    registered_policy = registry.select(prefetch_policy.name)
+    if registered_policy is not prefetch_policy:
+        raise ValueError("candidate prefetch policy is not registered")
+    prefetch_policy = registered_policy
+
+    # Hard answerability checks remain in SQL before route limits; the selected
+    # policy controls only ORDER BY and leaves later RankingSignal sorting intact.
     from sora.cognition.store import PREPROCESS_VERSION, Assertion, preprocess_chinese
 
+    signals = (
+        DEFAULT_RANKING_SIGNALS
+        if ranking_signals is None
+        else validate_ranking_signals(ranking_signals)
+    )
     if not query.strip():
         return [], None
+    safety_profile = classify_query_safety(query)
+    if safety_profile is not None:
+        if trace_mode == "ephemeral":
+            return [], None
+        trace_id = str(uuid.uuid4())
+        async with engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO memory_retrieval_traces
+                        (id, query, purpose, candidates_json, selected_json, created_at)
+                    VALUES (:id, :query, 'abstain', :candidates, '[]', :created_at)
+                    """
+                ),
+                {
+                    "id": trace_id,
+                    "query": query[:_MAX_QUERY_CHARS],
+                    "candidates": json.dumps(
+                        [{"safety_profile": safety_profile}],
+                        ensure_ascii=False,
+                    ),
+                    "created_at": datetime.now(UTC).isoformat(),
+                },
+            )
+        return [], trace_id
     try:
         bounded_limit = max(1, min(50, int(limit)))
     except (TypeError, ValueError, OverflowError):
@@ -630,12 +1404,50 @@ async def retrieve_assertions(
             parsed = _Query("")
         else:
             parsed = _parse_query(policy_text)
+            if object_hint and parsed.subject is not None and parsed.predicate is not None:
+                parsed = _Query(
+                    anchor=_normalize(object_hint),
+                    subject=parsed.subject,
+                    predicate=parsed.predicate,
+                    predicate_only=False,
+                    object_scope=object_scope or parsed.object_scope,
+                )
+            object_hint = (
+                _explicit_query_object(query)
+                if interpreted_as and parsed.predicate_only
+                else None
+            )
+            if object_hint is not None:
+                parsed = _Query(
+                    anchor=object_hint,
+                    subject=parsed.subject,
+                    predicate=parsed.predicate,
+                    predicate_only=False,
+                    object_scope=object_scope or parsed.object_scope,
+                )
+            elif object_scope is not None:
+                parsed = _Query(
+                    anchor=parsed.anchor,
+                    subject=parsed.subject,
+                    predicate=parsed.predicate,
+                    predicate_only=parsed.predicate_only,
+                    object_scope=object_scope,
+                )
     terms = list(
         dict.fromkeys(
             _WORDS.findall(preprocess_chinese(parsed.anchor, version=PREPROCESS_VERSION))
         )
     )[:_MAX_TERMS]
     time_scope = _time_scope(policy_text)
+
+    def order_for_route(route: CandidateRoute) -> str:
+        return render_prefetch_order(
+            prefetch_policy,
+            route,
+            time_ordered=time_scope.ordered,
+            earliest=time_scope.earliest,
+        )
+
     candidates: dict[str, _Candidate] = {}
 
     async with engine.begin() as conn:
@@ -648,10 +1460,11 @@ async def retrieve_assertions(
                     "entity_exact",
                     f"""
                     SELECT {_COLUMNS} FROM assertions a
+                    {_EVENT_JOIN}
+                    {_SALIENCE_JOIN}
                     WHERE {_ANSWERABLE} {_SCOPE}
                       AND (lower(a.object) = :anchor OR lower(a.subject) = :anchor)
-                    ORDER BY CASE WHEN lower(a.object) = :anchor THEN 0 ELSE 1 END,
-                             a.confidence DESC, a.id ASC
+                    ORDER BY {order_for_route("entity_exact")}
                     LIMIT :lim
                     """,
                     {
@@ -671,8 +1484,10 @@ async def retrieve_assertions(
                     f"""
                     SELECT {_COLUMNS}, bm25(assertion_search) AS fts_rank
                     FROM assertion_search s JOIN assertions a ON a.id = s.assertion_id
+                    {_EVENT_JOIN}
+                    {_SALIENCE_JOIN}
                     WHERE assertion_search MATCH :q AND {_ANSWERABLE} {_SCOPE}
-                    ORDER BY fts_rank ASC, a.id ASC
+                    ORDER BY {order_for_route("fts_literal")}
                     LIMIT :lim
                     """,
                     {
@@ -683,15 +1498,19 @@ async def retrieve_assertions(
                     },
                 )
             )
-        if parsed.predicate_only:
+        if parsed.predicate_only or (
+            parsed.subject is not None and parsed.predicate is not None
+        ):
             status_filter = _HISTORICAL if _TIME_ORDER.search(policy_text) else _ANSWERABLE
             routes.append(
                 (
                     "user_predicate",
                     f"""
                     SELECT {_COLUMNS} FROM assertions a
+                    {_EVENT_JOIN}
+                    {_SALIENCE_JOIN}
                     WHERE {status_filter} AND a.subject = 'user' AND a.predicate = :predicate
-                    ORDER BY a.updated_at ASC, a.id ASC
+                    ORDER BY {order_for_route("user_predicate")}
                     LIMIT :lim
                     """,
                     {"predicate": parsed.predicate, "lim": _ROUTE_LIMIT},
@@ -699,14 +1518,27 @@ async def retrieve_assertions(
             )
         for route, statement, params in routes:
             rows = (await conn.execute(text(statement), params)).mappings().all()
-            for row in rows:
+            for route_rank, row in enumerate(rows, start=1):
                 values = dict(row)
                 fts_rank = values.pop("fts_rank", None)
                 candidate = candidates.get(row["id"])
                 if candidate is None:
                     values["confidence"] = float(values["confidence"])
-                    candidate = candidates[row["id"]] = _Candidate(Assertion(**values))
+                    salience_present = bool(values.pop("salience_present", 0))
+                    salience_basis = values.pop("salience_basis", None)
+                    salience_status = values.pop("salience_status", None)
+                    candidate = candidates[row["id"]] = _Candidate(
+                        Assertion(**values),
+                        salience_present=salience_present,
+                        salience_basis=(
+                            str(salience_basis) if salience_basis is not None else None
+                        ),
+                        salience_status=(
+                            str(salience_status) if salience_status is not None else None
+                        ),
+                    )
                 candidate.routes.add(route)
+                candidate.route_ranks[route] = route_rank
                 if fts_rank is not None:
                     candidate.fts_rank = float(fts_rank)
 
@@ -728,20 +1560,80 @@ async def retrieve_assertions(
                 )
             )
             _rank(candidate, parsed, query_terms, field_terms, time_scope)
-        ranked = sorted(
+            candidate.rank_signals = {
+                signal.name: float(signal.score(assertion)) for signal in signals
+            }
+            if any(not math.isfinite(value) for value in candidate.rank_signals.values()):
+                raise ValueError("ranking signals must return finite scores")
+        base_ranked = sorted(
             candidates.values(),
-            key=lambda c: (-c.score, -c.assertion.confidence, c.assertion.id),
+            key=lambda candidate: (
+                -candidate.score,
+                -candidate.assertion.confidence,
+                *_recency_key(candidate),
+                candidate.assertion.id,
+            ),
         )
+        base_ranks = {
+            candidate.assertion.id: rank for rank, candidate in enumerate(base_ranked, 1)
+        }
+        ranked = base_ranked
+        signal_stage_ranks: dict[str, dict[str, int]] = {}
+        prefix_signals: list[RankingSignal] = []
+        for signal in signals:
+            prefix_signals.append(signal)
+            ranked = sorted(
+                candidates.values(),
+                key=lambda candidate: (
+                    -candidate.score,
+                    *(-candidate.rank_signals[item.name] for item in prefix_signals),
+                    -candidate.assertion.confidence,
+                    *_recency_key(candidate),
+                    candidate.assertion.id,
+                ),
+            )
+            signal_stage_ranks[signal.name] = {
+                candidate.assertion.id: rank for rank, candidate in enumerate(ranked, 1)
+            }
         eligible = [c.assertion for c in ranked if c.eligible]
-        selected = facts_for_query(policy_text, eligible)[:bounded_limit]
+        if object_hint:
+            selected = [
+                candidate
+                for candidate in eligible
+                if _fact_matches_parsed(parsed, time_scope, candidate)
+            ][:bounded_limit]
+        else:
+            selected = facts_for_query(policy_text, eligible)[:bounded_limit]
+        reranked_ranks = {
+            candidate.assertion.id: rank for rank, candidate in enumerate(ranked, 1)
+        }
+        selected_ranks = {assertion.id: rank for rank, assertion in enumerate(selected, 1)}
         purpose = _trace_purpose(policy_text, parsed, selected)
         trace = [
             {
                 "id": c.assertion.id,
                 "source_evidence_id": c.assertion.source_evidence_id,
                 "routes": sorted(c.routes),
+                "stage_ranks": {
+                    "routes": dict(c.route_ranks),
+                    "baseline": base_ranks[c.assertion.id],
+                    "signals": {
+                        name: ranks[c.assertion.id]
+                        for name, ranks in signal_stage_ranks.items()
+                    },
+                    "reranked": reranked_ranks[c.assertion.id],
+                    "selected": selected_ranks.get(c.assertion.id),
+                },
                 "fts_rank": c.fts_rank,
                 "scores": c.scores,
+                "rank_signals": c.rank_signals,
+                "event_time": c.assertion.event_time,
+                "salience": {
+                    "present": c.salience_present,
+                    "level": c.assertion.importance_level,
+                    "basis": c.salience_basis,
+                    "status": c.salience_status,
+                },
                 "score": c.score,
                 "eligible": c.eligible,
                 "filter_reason": None if c.eligible else _filter_reason(c, parsed),
@@ -749,24 +1641,26 @@ async def retrieve_assertions(
             }
             for c in ranked
         ]
-        trace_id = str(uuid.uuid4())
-        await conn.execute(
-            text(
-                """
-                INSERT INTO memory_retrieval_traces
-                    (id, query, purpose, candidates_json, selected_json, created_at)
-                VALUES (:id, :query, :purpose, :candidates, :selected, :created_at)
-                """
-            ),
-            {
-                "id": trace_id,
-                "purpose": purpose,
-                "query": query[:_MAX_QUERY_CHARS],
-                "candidates": json.dumps(trace, ensure_ascii=False),
-                "selected": json.dumps([a.id for a in selected]),
-                "created_at": datetime.now(UTC).isoformat(),
-            },
-        )
+        trace_id: str | None = None
+        if trace_mode == "persist":
+            trace_id = str(uuid.uuid4())
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO memory_retrieval_traces
+                        (id, query, purpose, candidates_json, selected_json, created_at)
+                    VALUES (:id, :query, :purpose, :candidates, :selected, :created_at)
+                    """
+                ),
+                {
+                    "id": trace_id,
+                    "purpose": purpose,
+                    "query": query[:_MAX_QUERY_CHARS],
+                    "candidates": json.dumps(trace, ensure_ascii=False),
+                    "selected": json.dumps([a.id for a in selected]),
+                    "created_at": datetime.now(UTC).isoformat(),
+                },
+            )
     # The runtime merges its context-candidate block into the trace this call
     # just wrote. Returning the id keeps that merge targeted instead of making
     # the caller re-discover "the newest trace" with an extra read-modify-write.

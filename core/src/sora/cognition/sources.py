@@ -12,7 +12,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection
 
 # kind -> (table, primary-key column)
@@ -21,6 +21,13 @@ _KIND_TABLES: dict[str, tuple[str, str]] = {
     "assertion": ("assertions", "id"),
     "episode": ("episodes", "id"),
     "reflection": ("reflections", "reflection_id"),
+    "shared_project": ("shared_projects", "project_id"),
+    "project_artifact": ("project_artifacts", "artifact_id"),
+    "project_contribution": ("project_contributions", "id"),
+    "project_question": ("project_questions", "id"),
+    "project_decision": ("project_decisions", "decision_id"),
+    "project_next_step": ("project_next_steps", "next_step_id"),
+    "initiative": ("initiative_candidates", "candidate_id"),
 }
 
 
@@ -54,38 +61,36 @@ async def validate_refs(conn: AsyncConnection, refs: list[str]) -> list[SourceRe
     Returns the parsed refs when every one exists and is not tombstoned;
     raises :class:`SourceValidationError` otherwise. The batch is atomic from
     the caller's perspective: either every reference is usable or none are.
+    Existence and tombstone checks share one SQL statement for the full batch.
     """
     parsed = parse_refs(refs)
     if not parsed:
         return parsed
     table_expr = " UNION ALL ".join(
-        f"SELECT :k{i} AS kind, :id{i} AS target FROM {table} WHERE {pk} = :id{i}"
-        for i, (kind, (table, pk)) in enumerate(
-            (p.kind, _KIND_TABLES[p.kind]) for p in parsed
-        )
+        f"SELECT :k{i} AS kind, :id{i} AS target, "
+        f"EXISTS(SELECT 1 FROM {table} WHERE {pk} = :id{i}) AS found, "
+        f"EXISTS(SELECT 1 FROM memory_tombstones WHERE target_id = :id{i}) "
+        "AS tombstoned"
+        for i, p in enumerate(parsed)
+        for table, pk in (_KIND_TABLES[p.kind],)
     )
     params: dict[str, Any] = {}
     for i, p in enumerate(parsed):
         params[f"k{i}"] = p.kind
         params[f"id{i}"] = p.target_id
     rows = (
-        await conn.execute(text(f"SELECT kind, target FROM ({table_expr})"), params)
-    ).mappings()
-    found = {(row["kind"], row["target"]) for row in rows}
-    missing = [(p.kind, p.target_id) for p in parsed if (p.kind, p.target_id) not in found]
+        await conn.execute(text(table_expr), params)
+    ).mappings().all()
+    missing = [
+        (row["kind"], row["target"])
+        for row in rows
+        if not row["found"]
+    ]
     if missing:
         raise SourceValidationError(
             "missing source refs: " + ", ".join(f"{k}:{t}" for k, t in missing)
         )
-    tombstoned = (
-        await conn.execute(
-            text(
-                "SELECT target_id FROM memory_tombstones WHERE target_id IN :ids"
-            ).bindparams(bindparam("ids", expanding=True)),
-            {"ids": [p.target_id for p in parsed]},
-        )
-    ).scalars()
-    blocked = set(tombstoned)
+    blocked = {str(row["target"]) for row in rows if row["tombstoned"]}
     if blocked:
         raise SourceValidationError(
             "tombstoned source refs: " + ", ".join(sorted(blocked))

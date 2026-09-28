@@ -19,7 +19,6 @@ def _assertions(*facts: tuple[str, str]) -> list[dict[str, str]]:
     ("message", "facts"),
     [
         ("你好，我叫阿策，我喜欢猫。", [("name", "阿策"), ("likes", "猫")]),
-        ("记住：我叫阿策", [("name", "阿策")]),
         ("我的名字是小策", [("name", "小策")]),
         ("我的姓名叫阿策", [("name", "阿策")]),
         ("我的昵称是小策", [("name", "小策")]),
@@ -31,6 +30,12 @@ def _assertions(*facts: tuple[str, str]) -> list[dict[str, str]]:
         ("我很喜欢咖啡", [("likes", "咖啡")]),
         ("我也非常喜欢茶", [("likes", "茶")]),
         ("我爱音乐", [("likes", "音乐")]),
+        ("我养了金鱼", [("has_pet", "金鱼")]),
+        ("我家里养猫", [("has_pet", "猫")]),
+        (
+            "我养了金鱼，我也养猫。",
+            [("has_pet", "金鱼"), ("has_pet", "猫")],
+        ),
         ("我不喜欢咖啡", [("dislikes", "咖啡")]),
         ("我讨厌噪音", [("dislikes", "噪音")]),
         ("我不再喜欢咖啡", [("dislikes", "咖啡")]),
@@ -92,6 +97,119 @@ def _assertions(*facts: tuple[str, str]) -> list[dict[str, str]]:
 )
 def test_explicit_assertions(message: str, facts: list[tuple[str, str]]) -> None:
     assert extract_user_assertions(message) == _assertions(*facts)
+
+
+def test_direct_remember_instruction_marks_the_extracted_fact_important() -> None:
+    assert extract_user_assertions("记住：我叫阿策") == [
+        {
+            "subject": "user",
+            "predicate": "name",
+            "object": "阿策",
+            "importance_level": 1,
+            "importance_basis": "explicit_importance",
+        }
+    ]
+
+
+def test_explicit_importance_is_distinct_from_preference_intensity() -> None:
+    marked = extract_user_assertions("我很喜欢咖啡，这对我的日常很重要。")
+    unmarked = extract_user_assertions("我很喜欢咖啡。")
+
+    assert marked == [
+        {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance_level": 1,
+            "importance_basis": "explicit_importance",
+        }
+    ]
+    assert unmarked == _assertions(("likes", "咖啡"))
+
+
+def test_explicit_importance_can_be_attached_to_a_pet_fact() -> None:
+    assert extract_user_assertions("我养了金鱼，这对我很重要。") == [
+        {
+            "subject": "user",
+            "predicate": "has_pet",
+            "object": "金鱼",
+            "importance_level": 1,
+            "importance_basis": "explicit_importance",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "我很重视工作，我喜欢咖啡。",
+        "我喜欢咖啡，我很重视工作。",
+        "这很重要，我喜欢咖啡。",
+    ],
+)
+def test_unbound_importance_cue_does_not_leak_between_clauses(message: str) -> None:
+    assert extract_user_assertions(message) == _assertions(("likes", "咖啡"))
+
+
+def test_explicit_boundary_is_critical_salience_not_confidence() -> None:
+    result = extract_user_assertions("请记住我对噪音比较敏感，这是重要边界。")
+
+    assert result == [
+        {
+            "subject": "user",
+            "predicate": "sensitive_to",
+            "object": "噪音",
+            "importance_level": 2,
+            "importance_basis": "explicit_boundary",
+        }
+    ]
+
+
+def test_sensitive_to_keeps_multiple_boundaries_as_distinct_facts() -> None:
+    result = extract_user_assertions("我对噪音比较敏感，我对强光也敏感。")
+
+    assert [(item["predicate"], item["object"]) for item in result] == [
+        ("sensitive_to", "噪音"),
+        ("sensitive_to", "强光"),
+    ]
+
+
+def test_explicit_deemphasis_can_lower_a_previously_important_fact() -> None:
+    result = extract_user_assertions("我喜欢咖啡，这现在不重要。")
+
+    assert result == [
+        {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance_level": 0,
+            "importance_basis": "explicit_deemphasis",
+        }
+    ]
+
+
+@pytest.mark.parametrize(
+    "deemphasis",
+    ["这不是很重要", "这不用特别记住", "我并不特别重视", "我不再重视"],
+)
+def test_negated_importance_is_explicit_deemphasis_not_importance(deemphasis: str) -> None:
+    result = extract_user_assertions(f"我喜欢咖啡，{deemphasis}。")
+
+    assert result == [
+        {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance_level": 0,
+            "importance_basis": "explicit_deemphasis",
+        }
+    ]
+
+
+def test_ambiguous_double_negation_does_not_change_importance() -> None:
+    result = extract_user_assertions("我喜欢咖啡，这不是不重要。")
+
+    assert result == _assertions(("likes", "咖啡"))
 
 
 @pytest.mark.parametrize(

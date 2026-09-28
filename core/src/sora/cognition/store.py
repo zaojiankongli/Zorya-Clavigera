@@ -5,7 +5,7 @@ import json
 import math
 import uuid
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from enum import StrEnum
 from typing import Any
 
@@ -13,6 +13,15 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from sora.cognition.encoding import extract_user_assertions  # noqa: F401
+from sora.cognition.predicates import MULTI_VALUED_PREDICATES
+from sora.cognition.ranking import (
+    DEFAULT_RANKING_REGISTRY,
+    RankingSignal,
+    RankingSignalRegistry,
+    fuse_ranked_assertions,
+    validate_ranking_signals,
+)
+from sora.cognition.salience import ImportanceBasis, ImportanceLevel, ImportanceSignal
 
 
 class AssertionStatus(StrEnum):
@@ -21,8 +30,25 @@ class AssertionStatus(StrEnum):
     DELETED = "deleted"
 
 
+_LAST_UTC_NOW: datetime | None = None
+
+
 def _utc_now() -> str:
-    return datetime.now(UTC).isoformat()
+    """Return a process-local monotonic ISO timestamp for memory chronology.
+
+    Windows clock resolution can return the same wall-clock value for several
+    consecutive writes. Memory time queries use ``created_at`` as their first
+    ordering key, so equal timestamps would let UUID ordering replace insertion
+    order. A one-microsecond logical step preserves wall-clock meaning while
+    making same-process evidence chronology deterministic.
+    """
+
+    global _LAST_UTC_NOW
+    current = datetime.now(UTC)
+    if _LAST_UTC_NOW is not None and current <= _LAST_UTC_NOW:
+        current = _LAST_UTC_NOW + timedelta(microseconds=1)
+    _LAST_UTC_NOW = current
+    return current.isoformat()
 
 
 PREPROCESS_VERSION = "cjk-space-v1"
@@ -60,14 +86,31 @@ class Assertion:
     source_evidence_id: str | None
     created_at: str
     updated_at: str
+    importance_level: int = 0
+    event_time: str | None = None
+    event_time_order: float | None = None
 
     def display(self) -> str:
         return f"{self.subject}:{self.predicate}={self.object}"
 
 
 class CognitionStore:
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        ranking_signals: tuple[RankingSignal, ...] | None = None,
+        ranking_registry: RankingSignalRegistry | None = None,
+    ) -> None:
         self._engine = engine
+        if ranking_signals is not None and ranking_registry is not None:
+            raise ValueError("provide ranking_signals or ranking_registry, not both")
+        if ranking_registry is not None:
+            self._ranking_signals = ranking_registry.signals
+        elif ranking_signals is None:
+            self._ranking_signals = DEFAULT_RANKING_REGISTRY.signals
+        else:
+            self._ranking_signals = validate_ranking_signals(ranking_signals)
 
     @contextlib.asynccontextmanager
     async def _tx(self, conn: AsyncConnection | None):
@@ -149,6 +192,7 @@ class CognitionStore:
         object: str,
         source_evidence_id: str | None,
         confidence: float = 1.0,
+        importance: ImportanceSignal | None = None,
         _conn: AsyncConnection | None = None,
     ) -> Assertion | None:
         """Commit sourced assertions, preserving independent preferences and revisions."""
@@ -156,6 +200,16 @@ class CognitionStore:
             raise ValueError("confidence must be between 0 and 1")
         if not all(part.strip() for part in (subject, predicate, object)):
             raise ValueError("assertion fields must not be empty")
+        if importance is not None:
+            if source_evidence_id is None:
+                raise ValueError("explicit importance requires source evidence")
+            try:
+                importance = ImportanceSignal(
+                    level=ImportanceLevel(int(importance.level)),
+                    basis=ImportanceBasis(str(importance.basis)),
+                )
+            except (AttributeError, TypeError, ValueError) as exc:
+                raise ValueError("invalid explicit importance signal") from exc
         now = _utc_now()
         aid = str(uuid.uuid4())
         async with self._tx(_conn) as conn:
@@ -165,18 +219,30 @@ class CognitionStore:
                 text("UPDATE memory_context_state SET revision = revision WHERE id=1")
             )
             evidence_time = now
+            evidence_occurred_at = now
+            evidence_event_jd: float | None = None
             evidence_sequence = None
             if source_evidence_id is not None:
                 evidence = (
                     await conn.execute(
-                        text("SELECT recorded_at, rowid FROM evidence_events WHERE id = :id"),
+                        text(
+                            "SELECT occurred_at, recorded_at, rowid, "
+                            "COALESCE(julianday(occurred_at), julianday(recorded_at)) "
+                            "FROM evidence_events WHERE id = :id"
+                        ),
                         {"id": source_evidence_id},
                     )
                 ).first()
                 if evidence is None:
                     raise ValueError("unknown source evidence")
-                evidence_time = evidence[0]
-                evidence_sequence = evidence[1]
+                evidence_time = evidence[1]
+                evidence_sequence = evidence[2]
+                evidence_event_jd = (
+                    float(evidence[3]) if evidence[3] is not None else None
+                )
+                evidence_occurred_at = (
+                    evidence[0] if evidence_event_jd is not None else evidence[1]
+                )
                 blocked = (
                     await conn.execute(
                         text("""
@@ -210,7 +276,7 @@ class CognitionStore:
             else:
                 # Unsourced caller proposals are never treated as explicit user facts.
                 confidence = min(confidence, 0.35)
-            multi = predicate in {"likes", "dislikes", "name_avoid"}
+            multi = predicate in MULTI_VALUED_PREDICATES
             opposite = {
                 "likes": "dislikes",
                 "dislikes": "likes",
@@ -221,11 +287,40 @@ class CognitionStore:
                 (
                     await conn.execute(
                         text("""
-                        SELECT a.* FROM assertions a
+                        SELECT a.*, COALESCE(sal.level, 0) AS importance_level,
+                               sal.basis AS importance_basis,
+                               sal.source_evidence_id AS importance_source_evidence_id,
+                               (
+                                   SELECT COALESCE(
+                                       julianday(se.occurred_at),
+                                       julianday(se.recorded_at)
+                                   )
+                                   FROM evidence_events se
+                                   WHERE se.id = sal.source_evidence_id
+                               ) AS importance_event_jd,
+                               COALESCE(
+                                   (
+                                       SELECT MAX(
+                                            COALESCE(
+                                                julianday(source_event.occurred_at),
+                                                julianday(source_event.recorded_at)
+                                            )
+                                       )
+                                       FROM assertion_sources source_link
+                                       JOIN evidence_events source_event
+                                         ON source_event.id = source_link.evidence_id
+                                       WHERE source_link.assertion_id = a.id
+                                         AND source_link.relation = 'supports'
+                                   ),
+                                   julianday(a.created_at)
+                               ) AS assertion_event_jd
+                        FROM assertions a
+                        LEFT JOIN assertion_salience sal
+                          ON sal.assertion_id = a.id AND sal.status = 'active'
                         WHERE a.subject = :s AND a.status = 'active'
                           AND ((a.predicate = :p AND (:multi = 0 OR a.object = :o))
                                OR (a.predicate = :opposite AND a.object = :o))
-                        ORDER BY a.updated_at DESC
+                        ORDER BY assertion_event_jd DESC, a.updated_at DESC, a.id ASC
                     """),
                         {
                             "s": subject,
@@ -268,13 +363,33 @@ class CognitionStore:
                                 "confidence": confidence,
                                 "updated_at": now,
                             }
+                    if importance is not None:
+                        same_signal = (
+                            int(row["importance_level"]) == int(importance.level)
+                            and row["importance_basis"] == str(importance.basis)
+                        )
+                        importance_is_not_late = (
+                            evidence_event_jd is None
+                            or row["importance_event_jd"] is None
+                            or evidence_event_jd >= float(row["importance_event_jd"])
+                        )
+                        if not same_signal and importance_is_not_late:
+                            await _record_assertion_importance(
+                                conn,
+                                assertion_id=str(row["id"]),
+                                source_evidence_id=source_evidence_id,
+                                importance=importance,
+                                created_at=now,
+                            )
+                            row = {**row, "importance_level": int(importance.level)}
                     return _assertion_from_row(row)
                 latest_source = (
                     await conn.execute(
                         text("""
-                    SELECT MAX(e.rowid) FROM assertion_sources s
+                    SELECT MAX(e.rowid)
+                    FROM assertion_sources s
                     JOIN evidence_events e ON e.id = s.evidence_id
-                    WHERE s.assertion_id = :id
+                    WHERE s.assertion_id = :id AND s.relation = 'supports'
                 """),
                         {"id": row["id"]},
                     )
@@ -283,7 +398,14 @@ class CognitionStore:
                     evidence_sequence is None or latest_source > evidence_sequence
                 ):
                     return None
-            for row in prior:
+            latest_prior = prior[0] if prior else None
+            late_conflict = bool(
+                latest_prior is not None
+                and evidence_event_jd is not None
+                and latest_prior["assertion_event_jd"] is not None
+                and evidence_event_jd < float(latest_prior["assertion_event_jd"])
+            )
+            for row in (() if late_conflict else prior):
                 await conn.execute(
                     text(
                         """
@@ -320,7 +442,7 @@ class CognitionStore:
                         (id, subject, predicate, object, confidence, status,
                          source_evidence_id, created_at, updated_at, superseded_by)
                     VALUES
-                        (:id, :s, :p, :o, :c, :st, :ev, :ts, :ts, NULL)
+                        (:id, :s, :p, :o, :c, :st, :ev, :ts, :ts, :superseded_by)
                     """
                 ),
                 {
@@ -329,9 +451,14 @@ class CognitionStore:
                     "p": predicate,
                     "o": object,
                     "c": confidence,
-                    "st": AssertionStatus.ACTIVE.value,
+                    "st": (
+                        AssertionStatus.SUPERSEDED.value
+                        if late_conflict
+                        else AssertionStatus.ACTIVE.value
+                    ),
                     "ev": source_evidence_id,
                     "ts": now,
+                    "superseded_by": str(latest_prior["id"]) if late_conflict else None,
                 },
             )
             if source_evidence_id:
@@ -341,6 +468,14 @@ class CognitionStore:
                     VALUES (:a, :e, :ts)
                 """),
                     {"a": aid, "e": source_evidence_id, "ts": now},
+                )
+            if importance is not None:
+                await _record_assertion_importance(
+                    conn,
+                    assertion_id=aid,
+                    source_evidence_id=str(source_evidence_id),
+                    importance=importance,
+                    created_at=now,
                 )
             await conn.execute(
                 text(
@@ -363,14 +498,27 @@ class CognitionStore:
             predicate=predicate,
             object=object,
             confidence=confidence,
-            status=AssertionStatus.ACTIVE.value,
+            status=(
+                AssertionStatus.SUPERSEDED.value
+                if late_conflict
+                else AssertionStatus.ACTIVE.value
+            ),
             source_evidence_id=source_evidence_id,
             created_at=now,
             updated_at=now,
+            importance_level=int(importance.level) if importance is not None else 0,
+            event_time=evidence_occurred_at if source_evidence_id else now,
+            event_time_order=evidence_event_jd,
         )
 
     async def search_active(
-        self, query: str, limit: int = 8, *, interpreted_as: str | None = None
+        self,
+        query: str,
+        limit: int = 8,
+        *,
+        interpreted_as: str | None = None,
+        object_hint: str | None = None,
+        object_scope: str | None = None,
     ) -> list[Assertion]:
         """Selected facts for a query.
 
@@ -379,18 +527,44 @@ class CognitionStore:
         free of an unused second return value.
         """
         selected, _trace_id = await self.search_active_with_trace(
-            query, limit, interpreted_as=interpreted_as
+            query,
+            limit,
+            interpreted_as=interpreted_as,
+            object_hint=object_hint,
+            object_scope=object_scope,
         )
         return selected
 
     async def search_active_with_trace(
-        self, query: str, limit: int = 8, *, interpreted_as: str | None = None
+        self,
+        query: str,
+        limit: int = 8,
+        *,
+        interpreted_as: str | None = None,
+        object_hint: str | None = None,
+        object_scope: str | None = None,
     ) -> tuple[list[Assertion], str | None]:
         """Selected facts plus the id of the retrieval trace row just written."""
         from sora.cognition.retrieval import retrieve_assertions
 
         return await retrieve_assertions(
-            self._engine, query, limit, interpreted_as=interpreted_as
+            self._engine,
+            query,
+            limit,
+            interpreted_as=interpreted_as,
+            object_hint=object_hint,
+            object_scope=object_scope,
+            ranking_signals=self._ranking_signals,
+        )
+
+    def fuse_ranked_candidates(
+        self, primary: list[Assertion], secondary: list[Assertion]
+    ) -> list[Assertion]:
+        """Fuse a policy-approved list with a secondary ranker, e.g. local vectors."""
+        return fuse_ranked_assertions(
+            primary,
+            secondary,
+            ranking_signals=self._ranking_signals,
         )
 
     async def get_assertions(self, ids: list[str]) -> list[Assertion]:
@@ -402,9 +576,13 @@ class CognitionStore:
                     await conn.execute(
                         text(
                             """
-                            SELECT id, subject, predicate, object, confidence, status,
-                                   source_evidence_id, created_at, updated_at
-                            FROM assertions WHERE id IN :ids
+                            SELECT a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
+                                   a.source_evidence_id, a.created_at, a.updated_at,
+                                   COALESCE(sal.level, 0) AS importance_level
+                            FROM assertions a
+                            LEFT JOIN assertion_salience sal
+                              ON sal.assertion_id = a.id AND sal.status = 'active'
+                            WHERE a.id IN :ids
                             """
                         ).bindparams(bindparam("ids", expanding=True)),
                         {"ids": list(dict.fromkeys(ids))},
@@ -424,6 +602,7 @@ class CognitionStore:
                 source_evidence_id=row["source_evidence_id"],
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
+                importance_level=int(row["importance_level"]),
             )
             for row in rows
         }
@@ -431,26 +610,16 @@ class CognitionStore:
 
     async def prompt_nickname(self, fallback: str | None) -> str | None:
         """Explicit name corrections outrank onboarding, including stale callers."""
-        names = await self.search_active("我叫什么名字", limit=1)
-        if names and names[0].source_evidence_id:
-            return names[0].object
-        async with self._engine.connect() as conn:
-            changed = (
-                await conn.execute(
-                    text("""
-                    SELECT 1 FROM assertions WHERE subject = 'user'
-                    AND (
-                        (source_evidence_id IS NOT NULL
-                         AND (predicate = 'name' OR (predicate = 'name_avoid' AND object = :name)))
-                        OR (status = 'deleted' AND predicate IN ('name', 'name_avoid')
-                            AND object = :name)
-                    )
-                    LIMIT 1
-                """),
-                    {"name": fallback},
-                )
-            ).first()
-        return None if changed else fallback
+        from sora.cognition.retrieval import resolve_current_nickname
+
+        # This is an internal prompt read, not a user-visible memory query. It
+        # uses the same answerability/prefetch/ranking contracts as production
+        # retrieval, but skips generic query parsing and trace construction.
+        return await resolve_current_nickname(
+            self._engine,
+            fallback,
+            ranking_signals=self._ranking_signals,
+        )
 
     async def list_active_assertions(self, limit: int = 20) -> list[Assertion]:
         async with self._engine.connect() as conn:
@@ -458,10 +627,13 @@ class CognitionStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, subject, predicate, object, confidence, status,
-                               source_evidence_id, created_at, updated_at
-                        FROM assertions
-                        WHERE status = :st
+                        SELECT a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
+                               a.source_evidence_id, a.created_at, a.updated_at,
+                               COALESCE(sal.level, 0) AS importance_level
+                        FROM assertions a
+                        LEFT JOIN assertion_salience sal
+                          ON sal.assertion_id = a.id AND sal.status = 'active'
+                        WHERE a.status = :st
                         ORDER BY updated_at DESC
                         LIMIT :lim
                         """
@@ -480,6 +652,7 @@ class CognitionStore:
                 source_evidence_id=r[6],
                 created_at=r[7],
                 updated_at=r[8],
+                importance_level=int(r[9]),
             )
             for r in rows
         ]
@@ -502,6 +675,20 @@ class CognitionStore:
             )
             if row is None or row["status"] == AssertionStatus.DELETED:
                 return None
+            importance = (
+                (
+                    await conn.execute(
+                        text("""
+                SELECT level, basis, source_evidence_id, created_at
+                FROM assertion_salience
+                WHERE assertion_id = :id AND status = 'active'
+            """),
+                        {"id": assertion_id},
+                    )
+                )
+                .mappings()
+                .first()
+            )
             sources = (
                 (
                     await conn.execute(
@@ -536,6 +723,16 @@ class CognitionStore:
             )
         return {
             "assertion": dict(row),
+            "importance": (
+                {
+                    "level": int(importance["level"]),
+                    "basis": importance["basis"],
+                    "source_evidence_id": importance["source_evidence_id"],
+                    "created_at": importance["created_at"],
+                }
+                if importance is not None
+                else None
+            ),
             "sources": [dict(s) for s in sources],
             "previous_versions": [dict(r) for r in revisions],
             "epistemic_kind": "user_statement" if sources else "unsourced",
@@ -607,9 +804,12 @@ class CognitionStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, subject, predicate, object, confidence, updated_at
-                        FROM assertions
-                        WHERE subject = 'user' AND status = :st
+                        SELECT a.id, a.subject, a.predicate, a.object, a.confidence,
+                               a.updated_at, COALESCE(sal.level, 0) AS importance_level
+                        FROM assertions a
+                        LEFT JOIN assertion_salience sal
+                          ON sal.assertion_id = a.id AND sal.status = 'active'
+                        WHERE a.subject = 'user' AND a.status = :st
                         ORDER BY updated_at DESC
                         LIMIT :lim
                         """
@@ -625,10 +825,50 @@ class CognitionStore:
                 "object": r[3],
                 "confidence": float(r[4]),
                 "updated_at": r[5],
+                "importance_level": int(r[6]),
             }
             for r in rows
         ]
 
 
 def _assertion_from_row(row: Any) -> Assertion:
-    return Assertion(**{name: row[name] for name in Assertion.__dataclass_fields__})
+    values = {
+        name: row[name]
+        for name in Assertion.__dataclass_fields__
+        if name in row
+    }
+    values.setdefault("importance_level", 0)
+    return Assertion(**values)
+
+
+async def _record_assertion_importance(
+    conn: AsyncConnection,
+    *,
+    assertion_id: str,
+    source_evidence_id: str,
+    importance: ImportanceSignal,
+    created_at: str,
+) -> None:
+    await conn.execute(
+        text("""
+            UPDATE assertion_salience
+            SET status = 'superseded'
+            WHERE assertion_id = :assertion_id AND status = 'active'
+        """),
+        {"assertion_id": assertion_id},
+    )
+    await conn.execute(
+        text("""
+            INSERT INTO assertion_salience
+                (salience_id, assertion_id, level, basis, source_evidence_id, status, created_at)
+            VALUES (:id, :assertion_id, :level, :basis, :evidence_id, 'active', :created_at)
+        """),
+        {
+            "id": str(uuid.uuid4()),
+            "assertion_id": assertion_id,
+            "level": int(importance.level),
+            "basis": str(importance.basis),
+            "evidence_id": source_evidence_id,
+            "created_at": created_at,
+        },
+    )

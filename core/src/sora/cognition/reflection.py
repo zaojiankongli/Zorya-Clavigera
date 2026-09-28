@@ -258,3 +258,46 @@ class RetentionStore:
                 )
             actions.append({"policy": name, "action": action, "count": count})
         return actions
+
+    async def restore_archived(self, *, reflection_id: str) -> dict[str, Any] | None:
+        """Restore an archived reflection to active (11.9: 归档后可恢复).
+
+        Capacity archival keeps the row (status='archived'); this flips it
+        back without touching created_at, so the audit trail and evidence
+        references survive the round trip. Unknown or non-archived ids
+        return None — restoring is only meaningful from the archived state.
+        """
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT status FROM reflections WHERE reflection_id = :id"),
+                    {"id": reflection_id},
+                )
+            ).first()
+            if row is None or row[0] != "archived":
+                return None
+            await conn.execute(
+                text(
+                    "UPDATE reflections SET status = 'active' "
+                    "WHERE reflection_id = :id"
+                ),
+                {"id": reflection_id},
+            )
+        return {"reflection_id": reflection_id, "status": "active"}
+
+    async def archived(self, *, limit: int = 50) -> list[dict[str, Any]]:
+        """List archived reflections so a restore target can be found."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT reflection_id, kind, text, created_at FROM reflections "
+                        "WHERE status = 'archived' ORDER BY created_at DESC LIMIT :lim"
+                    ),
+                    {"lim": limit},
+                )
+            ).all()
+        return [
+            {"reflection_id": r[0], "kind": r[1], "text": r[2], "created_at": r[3]}
+            for r in rows
+        ]

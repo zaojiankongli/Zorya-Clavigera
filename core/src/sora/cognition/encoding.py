@@ -9,6 +9,13 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
+from sora.cognition.predicates import MULTI_VALUED_PREDICATES
+from sora.cognition.salience import (
+    ImportanceSignal,
+    extract_importance_signal,
+    importance_signal_refers_to_previous_fact,
+)
+
 _QUOTE_PAIRS = {'"': '"', "'": "'", "`": "`", "“": "”", "‘": "’", "「": "」", "『": "』"}
 _MASK = "\x00"
 _BLOCKQUOTE = re.compile(r"(?m)^[ \t]*>[^\n]*(?:\n(?![ \t]*\r?$)[^\n]+)*")
@@ -56,12 +63,23 @@ _RULES = (
         re.compile(rf"我(?:也|还)?(?:不喜欢|讨厌)\s*(?P<value>{_VALUE}{{1,24}})"),
     ),
     (
+        "sensitive_to",
+        re.compile(
+            rf"我对\s*(?P<value>{_VALUE}{{1,24}}?)(?:也)?(?:比较|很|非常|特别)?敏感"
+        ),
+    ),
+    (
         "likes",
         re.compile(rf"我(?:(?:也|还)?(?:很|非常|特别)?喜欢|爱)\s*(?P<value>{_VALUE}{{1,24}})"),
     ),
+    (
+        "has_pet",
+        re.compile(
+            rf"我(?:家里|家中)?(?:也)?养(?:了|着)?\s*(?P<value>{_VALUE}{{1,16}})"
+        ),
+    ),
     ("lives_in", re.compile(rf"我住(?:在)?\s*(?P<value>{_VALUE}{{1,24}})")),
 )
-_MULTI_VALUED = {"likes", "dislikes", "name_avoid"}
 _DEPENDENT_VALUE = re.compile(r"^(?:的|得|地|了$|在$|作$)|我(?:叫|喜欢|不喜欢|不再喜欢|讨厌|住)")
 _NOT_A_NAME = re.compile(r"^(?:你|他|她|它|了|醒|来|去)")
 _INTENTION_LEADING = re.compile(r"^(?:(?:你好|您好|记住|请记住|请记一下)\s*[：:,，]?\s*)*")
@@ -99,7 +117,7 @@ def _mask_quotes(message: str) -> str:
     return "".join(masked)
 
 
-def extract_user_assertions(message: str) -> list[dict[str, str]]:
+def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
     """Extract supported self-statements, retaining distinct preference objects.
 
     Quoted spans (including unclosed quotes) and Markdown quote blocks up to a
@@ -115,14 +133,18 @@ def extract_user_assertions(message: str) -> list[dict[str, str]]:
     if not text or _FICTION.search(text) or _OPEN_FRAME.search(text):
         return []
 
-    assertions: dict[tuple[str, str], dict[str, str]] = {}
+    assertions: dict[tuple[str, str], dict[str, str | int]] = {}
     for match in _SENTENCES.finditer(text):
         sentence = match.group().strip()
         if _QUESTION.search(sentence) or _NON_ASSERTION.search(sentence):
             continue
         sentence = sentence.rstrip("。.!！")
-        for clause in _CLAUSES.split(sentence):
-            clause = _LEADING.sub("", clause.strip())
+        sentence_keys: list[tuple[str, str]] = []
+        pending_signal: ImportanceSignal | None = None
+        for raw_clause in _CLAUSES.split(sentence):
+            signal = extract_importance_signal(raw_clause)
+            clause = _LEADING.sub("", raw_clause.strip())
+            matched_fact = False
             for predicate, pattern in _RULES:
                 candidate = pattern.fullmatch(clause)
                 if candidate is None:
@@ -132,14 +154,47 @@ def extract_user_assertions(message: str) -> list[dict[str, str]]:
                     break
                 if predicate == "name" and _NOT_A_NAME.search(value):
                     break
-                key = (predicate, value if predicate in _MULTI_VALUED else "")
+                key = (
+                    predicate,
+                    value if predicate in MULTI_VALUED_PREDICATES else "",
+                )
                 if predicate == "name_avoid":
                     previous_name = assertions.get(("name", ""))
                     if previous_name is not None and previous_name["object"] == value:
                         del assertions[("name", "")]
+                assertion: dict[str, str | int] = {
+                    "subject": "user",
+                    "predicate": predicate,
+                    "object": value,
+                }
+                fact_signal = signal or pending_signal
+                if fact_signal is not None:
+                    assertion["importance_level"] = int(fact_signal.level)
+                    assertion["importance_basis"] = fact_signal.basis.value
                 assertions.pop(key, None)
-                assertions[key] = {"subject": "user", "predicate": predicate, "object": value}
+                assertions[key] = assertion
+                sentence_keys.append(key)
+                pending_signal = None
+                matched_fact = True
                 break
+            if signal is not None and not matched_fact:
+                if not clause and sentence_keys:
+                    prior = assertions.get(sentence_keys[-1])
+                    if prior is not None:
+                        prior["importance_level"] = int(signal.level)
+                        prior["importance_basis"] = signal.basis.value
+                elif not clause:
+                    pending_signal = signal
+                elif sentence_keys and importance_signal_refers_to_previous_fact(clause):
+                    prior = assertions.get(sentence_keys[-1])
+                    if prior is not None:
+                        prior["importance_level"] = int(signal.level)
+                        prior["importance_basis"] = signal.basis.value
+                    pending_signal = None
+                else:
+                    pending_signal = None
+            elif not matched_fact:
+                pending_signal = None
     return list(assertions.values())
 
 

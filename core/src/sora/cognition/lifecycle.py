@@ -7,11 +7,286 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 
+async def _project_source_lineage_available(conn: AsyncConnection) -> bool:
+    columns = {
+        row[1]
+        for row in (
+            await conn.execute(text("PRAGMA table_info(shared_projects)"))
+        ).all()
+    }
+    return "source_evidence_id" in columns
+
+
+async def _invalidate_shared_project_projections(
+    conn: AsyncConnection,
+    invalid_refs: set[str],
+    reason: str,
+    now: str,
+) -> set[str]:
+    """Invalidate project/initiative descendants of forgotten evidence.
+
+    This is deliberately a static owner table, not a generic ORM cascade:
+    every derived table is explicit, auditable, and fail-closed. The column
+    existence guard keeps the 0020 legacy migration compatible with databases
+    that predate the 0026 project lineage fields.
+    """
+
+    if not invalid_refs or not await _project_source_lineage_available(conn):
+        return set()
+    refs = sorted(ref for ref in invalid_refs if ref)
+    if not refs:
+        return set()
+    ids_param = bindparam("refs", expanding=True)
+    project_rows = (
+        await conn.execute(
+            text(
+                """
+                SELECT project_id FROM shared_projects
+                WHERE source_evidence_id IN :refs
+                UNION
+                SELECT project_id FROM project_artifacts
+                WHERE source_evidence_id IN :refs
+                UNION
+                SELECT project_id FROM project_contributions
+                WHERE source_evidence_id IN :refs
+                UNION
+                SELECT project_id FROM project_questions
+                WHERE source_evidence_id IN :refs
+                UNION
+                SELECT project_id FROM project_decisions
+                WHERE source_evidence_id IN :refs
+                UNION
+                SELECT project_id FROM project_next_steps
+                WHERE source_evidence_id IN :refs
+                """
+            ).bindparams(ids_param),
+            {"refs": refs},
+        )
+    ).scalars().all()
+    project_ids = sorted({str(project_id) for project_id in project_rows if project_id})
+
+    agreement_ids = [
+        str(agreement_id)
+        for agreement_id in (
+            await conn.execute(
+                text(
+                    """
+                    SELECT agreement_id FROM relationship_agreements
+                    WHERE source_evidence_id IN :refs
+                    """
+                ).bindparams(bindparam("refs", expanding=True)),
+                {"refs": refs},
+            )
+        ).scalars().all()
+        if agreement_id
+    ]
+    initiative_ids = [
+        str(candidate_id)
+        for candidate_id in (
+            await conn.execute(
+                text(
+                    """
+                    SELECT candidate_id FROM initiative_candidates
+                    WHERE source_evidence_id IN :refs AND state = 'proposed'
+                    """
+                ).bindparams(bindparam("refs", expanding=True)),
+                {"refs": refs},
+            )
+        ).scalars().all()
+        if candidate_id
+    ]
+
+    derived_ids: set[str] = set(project_ids) | set(agreement_ids) | set(initiative_ids)
+    child_target_ids: dict[str, list[str]] = {}
+    episode_ids: list[str] = []
+    if project_ids:
+        project_param = bindparam("project_ids", expanding=True)
+        child_tables = (
+            ("project_artifacts", "artifact_id", "project_artifact"),
+            ("project_contributions", "id", "project_contribution"),
+            ("project_questions", "id", "project_question"),
+            ("project_decisions", "decision_id", "project_decision"),
+            ("project_next_steps", "next_step_id", "project_next_step"),
+        )
+        for table, key, target_type in child_tables:
+            rows = (
+                await conn.execute(
+                    text(
+                        f"SELECT {key} FROM {table} "
+                        "WHERE project_id IN :project_ids"
+                    ).bindparams(project_param),
+                    {"project_ids": project_ids},
+                )
+            ).scalars().all()
+            typed_ids = [str(row) for row in rows if row]
+            child_target_ids[target_type] = typed_ids
+            derived_ids.update(typed_ids)
+
+        episode_ids = [
+            str(episode_id)
+            for episode_id in (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT id FROM episodes
+                        WHERE activity_id IN :project_ids
+                        """
+                    ).bindparams(project_param),
+                    {"project_ids": project_ids},
+                )
+            ).scalars().all()
+            if episode_id
+        ]
+        derived_ids.update(episode_ids)
+        if episode_ids:
+            await conn.execute(
+                text(
+                    """
+                    UPDATE episodes
+                    SET status = 'invalidated', summary = '',
+                        subjective_summary = '', closure_state = 'invalidated'
+                    WHERE id IN :episode_ids
+                    """
+                ).bindparams(bindparam("episode_ids", expanding=True)),
+                {"episode_ids": episode_ids},
+            )
+            await conn.execute(
+                text(
+                    """
+                    UPDATE appraisals SET status = 'invalidated'
+                    WHERE episode_id IN :episode_ids AND status = 'active'
+                    """
+                ).bindparams(bindparam("episode_ids", expanding=True)),
+                {"episode_ids": episode_ids},
+            )
+
+        await conn.execute(
+            text(
+                """
+                UPDATE shared_projects
+                SET status = 'invalidated', title = '', shared_goal = '',
+                    participant_roles_json = '{}', waiting_on = NULL,
+                    state_revision = state_revision + 1, updated_at = :ts
+                WHERE project_id IN :project_ids
+                """
+            ).bindparams(project_param),
+            {"project_ids": project_ids, "ts": now},
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE project_artifacts
+                SET status = 'invalidated', content = ''
+                WHERE project_id IN :project_ids
+                """
+            ).bindparams(project_param),
+            {"project_ids": project_ids},
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE project_contributions
+                SET status = 'invalidated', text = ''
+                WHERE project_id IN :project_ids
+                """
+            ).bindparams(project_param),
+            {"project_ids": project_ids},
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE project_questions
+                SET status = 'invalidated', question = '', resolved_at = :ts
+                WHERE project_id IN :project_ids
+                """
+            ).bindparams(project_param),
+            {"project_ids": project_ids, "ts": now},
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE project_decisions
+                SET status = 'invalidated', question = '',
+                    selected_option = '', rationale = ''
+                WHERE project_id IN :project_ids
+                """
+            ).bindparams(project_param),
+            {"project_ids": project_ids},
+        )
+        await conn.execute(
+            text(
+                """
+                UPDATE project_next_steps
+                SET status = 'invalidated', text = '', waiting_on = NULL,
+                    updated_at = :ts
+                WHERE project_id IN :project_ids
+                """
+            ).bindparams(project_param),
+            {"project_ids": project_ids, "ts": now},
+        )
+
+    if agreement_ids:
+        await conn.execute(
+            text(
+                """
+                UPDATE relationship_agreements
+                SET status = 'invalidated', text = '', superseded_at = :ts
+                WHERE agreement_id IN :agreement_ids
+                """
+            ).bindparams(bindparam("agreement_ids", expanding=True)),
+            {"agreement_ids": agreement_ids, "ts": now},
+        )
+    if initiative_ids:
+        await conn.execute(
+            text(
+                """
+                UPDATE initiative_candidates
+                SET state = 'cancelled', payload = '{}'
+                WHERE candidate_id IN :initiative_ids
+                """
+            ).bindparams(bindparam("initiative_ids", expanding=True)),
+            {"initiative_ids": initiative_ids},
+        )
+
+    target_types = (
+        ("shared_project", project_ids),
+        ("episode", episode_ids),
+        ("relationship_agreement", agreement_ids),
+        ("initiative", initiative_ids),
+        ("project_artifact", child_target_ids.get("project_artifact", [])),
+        ("project_contribution", child_target_ids.get("project_contribution", [])),
+        ("project_question", child_target_ids.get("project_question", [])),
+        ("project_decision", child_target_ids.get("project_decision", [])),
+        ("project_next_step", child_target_ids.get("project_next_step", [])),
+    )
+    for target_type, target_ids in target_types:
+        for target_id in target_ids:
+            await conn.execute(
+                text(
+                    """
+                    INSERT OR IGNORE INTO memory_tombstones
+                        (target_type, target_id, reason, created_at)
+                    VALUES (:target_type, :target_id, :reason, :ts)
+                    """
+                ),
+                {
+                    "target_type": target_type,
+                    "target_id": target_id,
+                    "reason": reason,
+                    "ts": now,
+                },
+            )
+    return derived_ids
+
+
 async def invalidate_projections(
     conn: AsyncConnection, invalid_refs: set[str], reason: str, now: str
 ) -> None:
     """Invalidate episode/reflection descendants, including multi-hop references."""
     invalid_refs = set(invalid_refs)
+    invalid_refs.update(
+        await _invalidate_shared_project_projections(conn, invalid_refs, reason, now)
+    )
     episodes = (
         await conn.execute(
             text("""
@@ -175,6 +450,20 @@ async def invalidate_assertions(
                 if derived_id not in affected:
                     affected.add(derived_id)
                     frontier.append(derived_id)
+
+    salience_table = (
+        await conn.execute(
+            text("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'assertion_salience'")
+        )
+    ).first()
+    if salience_table and affected:
+        await conn.execute(
+            text("""
+                UPDATE assertion_salience SET status = 'invalidated'
+                WHERE assertion_id IN :ids AND status = 'active'
+            """).bindparams(bindparam("ids", expanding=True)),
+            {"ids": sorted(affected)},
+        )
 
     for kind, ids in (("assertion", affected), ("evidence", sources)):
         for target_id in ids:

@@ -106,6 +106,31 @@ async def test_multiday_chinese_eval_rewrite_reference_time_conflict(engine) -> 
     assert all(item.object != "茶" or item.predicate != "likes" for item in tea)
 
 
+async def test_memory_clock_keeps_earliest_order_when_wall_clock_ticks_repeat(
+    engine,
+) -> None:
+    cog = CognitionStore(engine)
+    first_evidence = await cog.append_evidence(content="first name", source="clock-test")
+    first = await cog.upsert_assertion(
+        subject="user",
+        predicate="name",
+        object="最早称呼",
+        source_evidence_id=first_evidence,
+    )
+    second_evidence = await cog.append_evidence(content="second name", source="clock-test")
+    second = await cog.upsert_assertion(
+        subject="user",
+        predicate="name",
+        object="较新称呼",
+        source_evidence_id=second_evidence,
+    )
+    assert first is not None and second is not None
+
+    selected, _trace_id = await retrieve_assertions(engine, "最早怎么称呼")
+
+    assert [item.id for item in selected] == [first.id]
+
+
 async def test_intention_stops_after_expiry_completion_or_forget(engine) -> None:
     cog = CognitionStore(engine)
     store = ProspectiveStore(engine)

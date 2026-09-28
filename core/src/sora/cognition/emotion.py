@@ -162,6 +162,19 @@ class AppraisalEmotionStore:
                 trust_implication=trust_implication,
             )
 
+    async def add_episode_appraisals(
+        self,
+        *,
+        episode_id: str,
+        entries: list[dict[str, Any]],
+    ) -> list[dict[str, Any]]:
+        async with self._engine.begin() as conn:
+            return await add_episode_appraisals_on(
+                conn,
+                episode_id=episode_id,
+                entries=entries,
+            )
+
     async def list_episode_appraisals(
         self, *, episode_id: str, include_invalidated: bool = False
     ) -> list[dict[str, Any]]:
@@ -383,6 +396,136 @@ async def record_tool_outcome_on(
     return {"appraisal_id": appraisal_id, "emotion": emotion}
 
 
+async def add_episode_appraisals_on(
+    conn: Any,
+    *,
+    episode_id: str,
+    entries: list[dict[str, Any]],
+) -> list[dict[str, Any]]:
+    """Append-only batched multi-perspective appraisal for one episode (11.3).
+
+    Static seam for per-turn appraisers: a caller registers a list of
+    perspective entries and the whole batch shares one episode-existence check,
+    one grouped MAX(revision) read and one multi-row INSERT — the three
+    standard per-turn perspectives drop from 9 statements to 3. A re-appraisal
+    keeps the superseded row intact and writes a new row with the next
+    revision, so later reinterpretation never overwrites earlier judgement.
+    Plain entries sharing a perspective still get distinct sequential
+    revisions. The episode must exist in the current transaction (created just
+    before in a unified commit).
+    """
+    if not entries:
+        raise ValueError("add_episode_appraisals_on requires at least one entry")
+    row = (
+        await conn.execute(
+            text("SELECT status FROM episodes WHERE id = :id"), {"id": episode_id}
+        )
+    ).first()
+    if row is None:
+        raise ValueError(f"unknown episode: {episode_id}")
+    if row[0] != "active":
+        raise ValueError(f"episode not active: {row[0]}")
+    for entry in entries:
+        if entry.get("perspective") not in {
+            "companion",
+            "inferred_user",
+            "relationship",
+        }:
+            raise ValueError(f"invalid perspective: {entry.get('perspective')}")
+
+    # One grouped read covers every plain entry; supersede targets keep their
+    # own targeted SELECT because their base revision is that specific row's.
+    # Perspective is a validated three-value allowlist, so the IN clause is a
+    # fixed three-placeholder literal — no SQL is ever assembled from values.
+    plain = [e for e in entries if e.get("supersedes_id") is None]
+    bases: dict[str, int] = {}
+    if plain:
+        perspectives = sorted({str(e["perspective"]) for e in plain})
+        slots = (perspectives + [perspectives[0]] * 3)[:3]
+        rows = (
+            await conn.execute(
+                text(
+                    """
+                    SELECT perspective, COALESCE(MAX(revision), 0) AS base
+                    FROM appraisals
+                    WHERE episode_id = :id
+                      AND perspective IN (:p0, :p1, :p2)
+                      AND status = 'active'
+                    GROUP BY perspective
+                    """
+                ),
+                {"id": episode_id, "p0": slots[0], "p1": slots[1], "p2": slots[2]},
+            )
+        ).all()
+        bases = {str(r[0]): int(r[1]) for r in rows}
+    used: dict[str, int] = {}
+    now = _utc_now()
+    out: list[dict[str, Any]] = []
+    insert_params: list[dict[str, Any]] = []
+    for entry in entries:
+        perspective = str(entry["perspective"])
+        supersedes_id = entry.get("supersedes_id")
+        if supersedes_id is not None:
+            prior = (
+                await conn.execute(
+                    text(
+                        "SELECT revision FROM appraisals WHERE appraisal_id = :id "
+                        "AND status = 'active'"
+                    ),
+                    {"id": supersedes_id},
+                )
+            ).first()
+            if prior is None:
+                raise ValueError(f"supersedes target not active: {supersedes_id}")
+            base = int(prior[0])
+        else:
+            base = bases.get(perspective, 0)
+            used[perspective] = used.get(perspective, 0) + 1
+            base += used[perspective] - 1
+        aid = str(uuid.uuid4())
+        insert_params.append(
+            {
+                "id": aid,
+                "ev": f"episode:{episode_id}",
+                "pers": perspective,
+                "ple": _clamp(float(entry.get("pleasantness", 0.0))),
+                "trust": _clamp(float(entry.get("trust_implication", 0.0)), -1.0, 1.0),
+                "meaning": str(entry.get("meaning", "")),
+                "conf": max(0.0, min(1.0, float(entry.get("confidence", 0.5)))),
+                "ts": now,
+                "eid": episode_id,
+                "super": supersedes_id,
+                "rev": base + 1,
+            }
+        )
+        out.append(
+            {
+                "appraisal_id": aid,
+                "episode_id": episode_id,
+                "perspective": perspective,
+                "pleasantness": _clamp(float(entry.get("pleasantness", 0.0))),
+                "revision": base + 1,
+                "supersedes_id": supersedes_id,
+                "status": "active",
+            }
+        )
+    # One executemany call: one statement for the whole batch, each dict binds
+    # one row of the single-VALUES INSERT. Statement text is a full literal —
+    # every varying value travels as a bound parameter.
+    await conn.execute(
+        text(
+            "INSERT INTO appraisals "
+            "(appraisal_id, event_ref, perspective, pleasantness, agency, "
+            "controllability, certainty, trust_implication, meaning, confidence, "
+            "created_at, episode_id, supersedes_id, status, revision) VALUES "
+            "(:id, :ev, :pers, :ple, 'mixed', 0.5, 0.8, :trust, :meaning, :conf, "
+            ":ts, :eid, :super, 'active', :rev)"
+        ),
+        insert_params,
+    )
+    return out
+
+
 async def add_episode_appraisal_on(
     conn: Any,
     *,
@@ -394,84 +537,23 @@ async def add_episode_appraisal_on(
     supersedes_id: str | None = None,
     trust_implication: float = 0.0,
 ) -> dict[str, Any]:
-    """Append-only multi-perspective appraisal for an episode (11.3).
+    """Single-perspective form; the batched seam covers the per-turn path."""
 
-    A re-appraisal keeps the superseded row intact and writes a new row with the
-    next revision, so later reinterpretation never overwrites earlier judgement.
-    The episode must exist in the current transaction (created just before in a
-    unified commit).
-    """
-    row = (
-        await conn.execute(
-            text("SELECT status FROM episodes WHERE id = :id"), {"id": episode_id}
-        )
-    ).first()
-    if row is None:
-        raise ValueError(f"unknown episode: {episode_id}")
-    if row[0] != "active":
-        raise ValueError(f"episode not active: {row[0]}")
-    if perspective not in {"companion", "inferred_user", "relationship"}:
-        raise ValueError(f"invalid perspective: {perspective}")
-    if supersedes_id is not None:
-        prior = (
-            await conn.execute(
-                text(
-                    "SELECT revision FROM appraisals WHERE appraisal_id = :id AND status = 'active'"
-                ),
-                {"id": supersedes_id},
-            )
-        ).first()
-        if prior is None:
-            raise ValueError(f"supersedes target not active: {supersedes_id}")
-        base = int(prior[0])
-    else:
-        latest = (
-            await conn.execute(
-                text(
-                    """
-                    SELECT COALESCE(MAX(revision), 0) FROM appraisals
-                    WHERE episode_id = :id AND perspective = :p AND status = 'active'
-                    """
-                ),
-                {"id": episode_id, "p": perspective},
-            )
-        ).scalar_one()
-        base = int(latest)
-    aid = str(uuid.uuid4())
-    await conn.execute(
-        text(
-            """
-            INSERT INTO appraisals
-                (appraisal_id, event_ref, perspective, pleasantness, agency,
-                 controllability, certainty, trust_implication, meaning, confidence,
-                 created_at, episode_id, supersedes_id, status, revision)
-            VALUES (:id, :ev, :pers, :ple, 'mixed', 0.5, 0.8, :trust, :meaning, :conf,
-                    :ts, :eid, :super, 'active', :rev)
-            """
-        ),
-        {
-            "id": aid,
-            "ev": f"episode:{episode_id}",
-            "pers": perspective,
-            "ple": _clamp(pleasantness),
-            "trust": _clamp(trust_implication, -1.0, 1.0),
-            "meaning": meaning,
-            "conf": max(0.0, min(1.0, confidence)),
-            "ts": _utc_now(),
-            "eid": episode_id,
-            "super": supersedes_id,
-            "rev": base + 1,
-        },
+    results = await add_episode_appraisals_on(
+        conn,
+        episode_id=episode_id,
+        entries=[
+            {
+                "perspective": perspective,
+                "pleasantness": pleasantness,
+                "meaning": meaning,
+                "confidence": confidence,
+                "supersedes_id": supersedes_id,
+                "trust_implication": trust_implication,
+            }
+        ],
     )
-    return {
-        "appraisal_id": aid,
-        "episode_id": episode_id,
-        "perspective": perspective,
-        "pleasantness": _clamp(pleasantness),
-        "revision": base + 1,
-        "supersedes_id": supersedes_id,
-        "status": "active",
-    }
+    return results[0]
 
 
 def presentation_from_mood(mood: dict[str, float] | None) -> str | None:

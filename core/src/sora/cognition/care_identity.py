@@ -194,3 +194,101 @@ class IdentityEvolutionStore:
             "from_version": prev["version"],
             "to_version": snap["version"],
         }
+
+    async def history(self, *, limit: int = 20) -> list[dict[str, Any]]:
+        """Versioned identity timeline (11.9): newest first, drift-linked."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT v.version_id, v.stance, v.version, v.note, v.created_at,
+                               d.drift_id, d.severity
+                        FROM identity_versions v
+                        LEFT JOIN identity_drifts d
+                            ON d.to_version = v.version
+                        ORDER BY v.version DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": limit},
+                )
+            ).all()
+        return [
+            {
+                "version_id": r[0],
+                "stance": r[1],
+                "version": int(r[2]),
+                "note": r[3],
+                "created_at": r[4],
+                "drift_id": r[5],
+                "drift_severity": float(r[6]) if r[6] is not None else None,
+            }
+            for r in rows
+        ]
+
+    async def compare(self, from_version: int, to_version: int) -> dict[str, Any]:
+        """Version comparison (11.9): stance token diff + drift linkage."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT version, stance, note, created_at FROM identity_versions "
+                        "WHERE version IN (:a, :b) ORDER BY version"
+                    ),
+                    {"a": min(from_version, to_version), "b": max(from_version, to_version)},
+                )
+            ).all()
+        if len(rows) != 2:
+            raise ValueError("identity version not found")
+        older, newer = rows
+        a, b = _tokens(str(older[1])), _tokens(str(newer[1]))
+        added = sorted(b - a)
+        removed = sorted(a - b)
+        overlap = len(a & b) / max(1, len(a | b)) if a and b else 0.0
+        drift = None
+        async with self._engine.connect() as conn:
+            drift = (
+                await conn.execute(
+                    text(
+                        "SELECT drift_id, severity FROM identity_drifts "
+                        "WHERE from_version = :a AND to_version = :b"
+                    ),
+                    {"a": int(older[0]), "b": int(newer[0])},
+                )
+            ).first()
+        return {
+            "from_version": int(older[0]),
+            "to_version": int(newer[0]),
+            "added_tokens": added,
+            "removed_tokens": removed,
+            "token_overlap": round(overlap, 4),
+            "drift_recorded": drift is not None,
+            "drift_severity": float(drift[1]) if drift else None,
+        }
+
+    async def revert(self, target_version: int, *, note: str = "") -> dict[str, Any]:
+        """Roll identity forward to a copy of an earlier version (11.9).
+
+        Revert never deletes history: it appends a new version whose stance is
+        the target's stance and whose note records the rollback, so the
+        timeline stays append-only and auditable.
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT stance FROM identity_versions WHERE version = :v"),
+                    {"v": target_version},
+                )
+            ).first()
+        if row is None:
+            raise ValueError("identity version not found")
+        snap = await self.snapshot_identity(
+            str(row[0]), note=note or f"revert to v{target_version}"
+        )
+        return {
+            "version_id": snap["version_id"],
+            "version": snap["version"],
+            "stance": snap["stance"],
+            "reverted_from": snap["version"] - 1,
+        }
