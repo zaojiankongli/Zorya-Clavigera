@@ -1,18 +1,19 @@
-:root { font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif; color: #293b34; background: #fafcfa; font-synthesis: none; --ink: #293b34; --muted: #79857e; --accent: #42735d; --line: #e3e9e5; --rose: #ac778a; letter-spacing: 0; }
+:root { font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif; font-synthesis: none; color: var(--ink); background: var(--page); --font-display: "Palatino Linotype", "STKaiti", "KaiTi", "Microsoft YaHei", serif; --ink: #293b34; --muted: #65796d; --accent: #42735d; --accent-strong: #355f4c; --accent-soft: #e9f0eb; --line: #dfe8e2; --rose: #ac778a; --surface: #fdfefd; --surface-soft: #f1f6f2; --page: #f4f7f4; --secondary: #ae9870; letter-spacing: 0; }
+:root[data-theme="anna"] { --ink: #233d62; --muted: #64758c; --accent: #476faa; --accent-strong: #355786; --accent-soft: #eaf0fa; --line: #dce4f0; --rose: #b07a96; --surface: #ffffff; --surface-soft: #f2f5fc; --page: #f6f8fc; --secondary: #c9a4bd; }
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: 0; }
-button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; padding: 9px 14px; min-height: 36px; border: 1px solid var(--line); border-radius: 6px; background: #f4f7f5; cursor: pointer; font-size: 13px; flex-shrink: 0; }
-button:hover { background: #eaf0ec; }
+button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; padding: 9px 14px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); cursor: pointer; font-size: 13px; flex-shrink: 0; }
+button:hover { background: var(--accent-soft); }
 button:disabled { opacity: 0.42; cursor: not-allowed; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 button.primary { background: var(--accent); border-color: var(--accent); color: white; }
-button.primary:hover { background: #355f4c; }
+button.primary:hover { background: var(--accent-strong); }
 button.ghost { border-color: transparent; background: transparent; }
-button.ghost:hover { background: #edf2ee; }
+button.ghost:hover { background: var(--accent-soft); }
 .icon-button { width: 36px; height: 36px; padding: 0; }
-input:not([type="radio"]):not([type="checkbox"]):not([type="range"]), select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: white; border-radius: 6px; font-size: 13px; }
-input:focus, select:focus { outline: 2px solid #42735d33; border-color: #87a595; }
+input:not([type="radio"]):not([type="checkbox"]):not([type="range"]), select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; font-size: 13px; }
+input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
 textarea { background: transparent; }
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -24,7 +25,7 @@ textarea { background: transparent; }
 .status-label { color: var(--muted); font-size: 12px; }
 .status-label.online { color: var(--accent); }
 .status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #a5aba8; flex: none; }
-.status-dot.online { background: #669777; }
+.status-dot.online { background: var(--accent); }
 .settings-section { padding: 24px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
 .settings-section h2 { font-size: 15px; margin: 0 0 15px; }
 .settings-section h3 { font-size: 14px; }
@@ -32,6 +33,11 @@ textarea { background: transparent; }
 .choice small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
 code { font-family: Consolas, monospace; font-size: 12px; }
 a { color: var(--accent); }
-::selection { background: #cfe2d6; }
+::selection { background: var(--accent-soft); }
 ::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-thumb { background: #d7dfd9; border-radius: 3px; }
+::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+
+button { transition: background-color 140ms ease, border-color 140ms ease; }
+button:not(:disabled):hover { border-color: var(--accent); }
+textarea::placeholder, input::placeholder { color: var(--muted); opacity: .85; }
+@media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }

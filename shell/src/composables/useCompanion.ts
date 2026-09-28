@@ -175,11 +175,17 @@ export function useCompanion() {
       } else if (reply.type === "conversation.run_state") {
         const state = String(p.status);
         if (["complete", "cancelled", "error"].includes(state)) {
-          const message = messages.value.find((m) => m.id === p.message_id);
-          if (message) message.status = state;
-          // run_state carries no message_id on the timeout path, so fall back to
-          // the run id; syncActiveRun() then decides from message status.
-          if (!p.message_id && (!p.run_id || p.run_id === activeRunId.value)) activeRunId.value = null;
+          // Terminal events must change the message, not just activeRunId:
+          // syncActiveRun() derives the latter from streaming messages. Older
+          // timeout/error events omit message_id, so reconcile by run_id too.
+          // Never let a delayed terminal for another run stop the current one.
+          const runId = typeof p.run_id === "string" ? p.run_id : undefined;
+          for (const message of messages.value) {
+            if (message.role !== "assistant" || message.status !== "streaming") continue;
+            if (message.id === p.message_id || (runId && message.run_id === runId)) {
+              message.status = state;
+            }
+          }
           syncActiveRun();
         }
       }

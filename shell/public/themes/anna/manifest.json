@@ -1,0 +1,50 @@
+[
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/iridescent-bow.svg",
+    "sha256": "c3fb6f8811b6f2d4190c7fcd5d977116ebc8d3049653b3776be0cb5dc882d8c9",
+    "bytes": 5668,
+    "file": "iridescent-bow.svg"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/iridescent-ribbon.svg",
+    "sha256": "511acb20cca52118db8df0a9f011b8a71d8a7ae80d2b7d291c36ac9f9b582100",
+    "bytes": 4226,
+    "file": "iridescent-ribbon.svg"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/sakura-branch.svg",
+    "sha256": "cd9bd4b201d456e66ba6bc92e26af5477ef57735e29a688bcbd8b1139c656118",
+    "bytes": 6340,
+    "file": "sakura-branch.svg"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/sakura-parasol.svg",
+    "sha256": "7d0a05b55d07ada1aa9643c852dc14a1d404ba540192d98a53b5556800a3c783",
+    "bytes": 10972,
+    "file": "sakura-parasol.svg"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/clover-corner.svg",
+    "sha256": "a2b24f26d248d87959230f0388b792d3f25cd2b76a4cb30e53d55ca9fbba0eb1",
+    "bytes": 6006,
+    "file": "clover-corner.svg"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/clover-sprig.svg",
+    "sha256": "d408d605722123e9cffa228ad11839285d657dd703bc344717d2cbef63b85456",
+    "bytes": 3087,
+    "file": "clover-sprig.svg"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/iridescent-character.png",
+    "sha256": "ccd65b7d3d052416d590ff930525e7760eab5edfd8ef3afaa5613f8a2398e136",
+    "bytes": 869076,
+    "file": "iridescent-character.png"
+  },
+  {
+    "source": "WeKnora-0.8.0/frontend/src/assets/theme/anna/materials/sakura-character.png",
+    "sha256": "542d3809b1aefbe947de83b36ab8aa5bbb30f03cbf2425a4f2070c5540a95065",
+    "bytes": 404978,
+    "file": "sakura-character.png"
+  }
+]

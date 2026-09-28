@@ -1,6 +1,7 @@
 <script setup lang="ts">
-import { nextTick, ref, watch } from "vue";
+import { nextTick, ref, useId, watch } from "vue";
 import { ArrowUp, Mic, RotateCcw, Square } from "@lucide/vue";
+import { useAppearance } from "../composables/useAppearance";
 import type { ChatMessage } from "../composables/useCompanion";
 const props = defineProps<{
   messages: ChatMessage[]; authed: boolean; sending: boolean; activeRunId: string | null;
@@ -9,7 +10,17 @@ const props = defineProps<{
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
 }>();
+const { theme } = useAppearance();
 const text = ref("");
+const input = ref<HTMLTextAreaElement | null>(null);
+const composerHintId = useId();
+const starters = ["聊聊今天发生的小事", "帮我梳理一下思路", "一起安排接下来的计划"];
+async function chooseStarter(starter: string) {
+  // Even whitespace can be an intentional draft; never replace existing input.
+  if (!text.value.length) text.value = starter;
+  await nextTick();
+  input.value?.focus();
+}
 const log = ref<HTMLElement | null>(null);
 const follow = ref(true);
 async function submit() {
@@ -28,7 +39,7 @@ watch(() => props.messages.map((m) => `${m.id}:${m.content}:${m.status}`).join("
   await nextTick();
   if (follow.value && log.value) log.value.scrollTop = log.value.scrollHeight;
 }, { immediate: true });
-// Push-to-talk: click to start, click again to stop+transcribe+send.
+// Click to start recording; click again to stop, transcribe, and send.
 const talkBusy = ref(false);
 async function toggleTalk() {
   if (talkBusy.value) return;
@@ -44,7 +55,20 @@ async function toggleTalk() {
 <template>
   <div class="chat-pane" :class="{ compact }">
     <div class="chat-log" ref="log" role="log" aria-label="与早空的对话" aria-live="polite" @scroll="onScroll">
-      <div v-if="!messages.length" class="chat-empty"><span class="tiny-label">早空</span><p>今天过得怎么样？</p></div>
+      <div v-if="!messages.length" class="chat-empty">
+        <template v-if="!compact">
+          <img v-if="theme === 'anna'" class="empty-badge" src="/themes/anna/sakura-parasol.svg" alt="" width="64" height="64" />
+          <span v-else class="empty-monogram" aria-hidden="true">早</span>
+          <span class="tiny-label">SORA · 早空</span>
+          <h2>和早空，从一句话开始</h2>
+          <p>分享一件小事，或慢慢整理你的想法。</p>
+          <div class="chat-starters" role="group" aria-label="建议开场，点击填入输入框，不会发送">
+            <button v-for="starter in starters" :key="starter" type="button" class="starter-button" @click="chooseStarter(starter)">{{ starter }}</button>
+          </div>
+          <span class="starter-hint">点选仅填入输入框，已有草稿会保留</span>
+        </template>
+        <p v-else class="compact-greeting">想和早空说些什么？</p>
+      </div>
       <article v-for="message in messages" :key="message.id" class="chat-row" :class="message.role">
         <span class="chat-role">{{ message.role === 'user' ? '你' : '早空' }}</span>
         <div class="chat-body">{{ message.content || (message.status === 'streaming' ? '…' : '') }}</div>
@@ -52,7 +76,7 @@ async function toggleTalk() {
       </article>
     </div>
     <form class="composer" @submit.prevent="submit">
-      <textarea v-model="text" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
+      <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
       <div class="composer-actions">
         <button class="icon-button ghost" type="button" title="刷新对话" aria-label="刷新对话" :disabled="!authed" @click="history"><RotateCcw :size="17" /></button>
         <button
@@ -61,7 +85,8 @@ async function toggleTalk() {
           class="icon-button talk-button"
           :class="{ recording }"
           data-testid="talk-button"
-          :title="recording ? '说完，点击发送' : '按住说话'"
+          :title="recording ? '结束录音，点击发送' : '点击开始录音'"
+          :aria-pressed="Boolean(recording)"
           :aria-label="recording ? '结束录音并发送' : '开始录音'"
           :disabled="!authed || sending || transcribing"
           @click="toggleTalk"
@@ -71,38 +96,73 @@ async function toggleTalk() {
         <button v-if="activeRunId" class="icon-button stop" type="button" title="停止回应" aria-label="停止回应" @click="cancel"><Square :size="16" /></button>
         <button v-else type="submit" class="icon-button primary send-button" title="发送" aria-label="发送" :disabled="!authed || sending || !text.trim()"><ArrowUp :size="20" /></button>
       </div>
+      <p :id="composerHintId" class="composer-hint"><img v-if="theme === 'anna' && !compact" class="composer-signature" src="/themes/anna/iridescent-bow.svg" alt="" width="16" height="16" /><kbd>Enter</kbd> 发送<span aria-hidden="true"> · </span><kbd>Shift + Enter</kbd> 换行</p>
     </form>
   </div>
 </template>
 <style scoped>
-.chat-pane { display: flex; flex-direction: column; min-height: 0; height: 100%; }
-.chat-log { flex: 1; overflow: auto; padding: 24px 4px 20px; overscroll-behavior: contain; }
-.chat-empty { padding: 42px 12px; color: var(--ink); }
-.chat-empty p { font-size: 21px; margin: 13px 0; }
-.tiny-label { color: var(--accent); font-size: 12px; }
-.chat-row { margin: 0 0 24px; max-width: 92%; width: fit-content; min-width: 64px; }
-.chat-role { display: block; margin-bottom: 8px; color: var(--muted); font-size: 11px; }
-.chat-body { font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: 100%; color: var(--ink); }
+.chat-log { flex: 1; min-height: 0; overflow: auto; padding: 24px 8px 8px; overscroll-behavior: contain; scrollbar-gutter: stable; }
+.chat-empty { display: flex; flex-direction: column; align-items: center; padding: 32px 12px 24px; text-align: center; }
+.empty-badge, .empty-monogram { flex: none; width: 64px; height: 64px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface-soft); color: var(--accent); }
+.empty-badge { object-fit: contain; padding: 8px; }
+.empty-monogram { display: grid; place-items: center; font-size: 24px; }
+.tiny-label { color: var(--accent); font-size: 10px; font-weight: 600; letter-spacing: .16em; }
+.chat-empty h2 { margin: 12px 0 8px; font-size: clamp(18px, 2.5vw, 23px); font-weight: 600; line-height: 1.5; }
+.chat-empty p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
+.chat-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; max-width: 100%; }
+.starter-button { max-width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; transition: border-color .15s ease, background-color .15s ease; }
+.starter-button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.starter-hint { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
+.chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; }
+.chat-role { display: block; margin: 0 4px 7px; color: var(--muted); font-size: 11px; }
+.chat-body { padding: 12px 16px; border: 1px solid var(--line); border-radius: 4px 16px 16px; background: var(--surface); font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user { margin-left: auto; }
 .user .chat-role { text-align: right; }
-.user .chat-body { background: #edf3ef; padding: 10px 15px; border-radius: 8px 2px 8px 8px; }
-.chat-st { display: block; color: var(--muted); font-size: 11px; margin-top: 6px; }
-.composer { flex: none; border: 1px solid var(--line); border-radius: 8px; background: #fff; padding: 12px; }
-.composer:focus-within { border-color: #87a595; box-shadow: 0 0 0 2px #4f786414; }
-textarea { display: block; width: 100%; resize: none; box-sizing: border-box; border: 0; outline: 0; padding: 0; min-height: 48px; max-height: 150px; line-height: 1.6; }
+.user .chat-body { border-color: transparent; border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
+.chat-st { display: block; color: var(--muted); font-size: 11px; margin: 6px 4px 0; }
+.composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.composer-input { display: block; width: 100%; resize: none; box-sizing: border-box; border: 0; outline: 0; padding: 2px 0; min-height: 56px; max-height: 150px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.7; }
+.composer-input::placeholder { color: var(--muted); opacity: 1; }
 .composer-actions { display: flex; align-items: center; padding-top: 8px; gap: 8px; }
+.composer-actions .icon-button { flex: none; border-radius: 10px; }
+.composer-actions .icon-button:not(.primary) { background: var(--surface-soft); border-color: transparent; color: var(--accent); }
+.composer-actions .icon-button:not(.primary):hover:not(:disabled) { background: var(--accent-soft); }
+.composer-actions .send-button { background: var(--accent); border-color: var(--accent); color: var(--surface); }
+.composer-actions .send-button:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.starter-button:focus-visible, .composer-actions .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .send-button, .stop { margin-left: auto; }
-.composer-status { color: var(--muted); font-size: 11px; }
+.composer-status { min-width: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
+.composer-hint { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; text-align: right; }
+.composer-hint kbd { font: inherit; }
+.composer-signature { display: inline-block; width: 16px; height: 16px; object-fit: contain; vertical-align: middle; margin-right: 6px; }
+.composer-actions .talk-button.recording { color: var(--accent-strong); background: var(--accent-soft); }
 .talk-button { position: relative; }
-.talk-button.recording { color: var(--rose, #a2535f); }
-.talk-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: var(--rose, #a2535f); animation: talk-pulse 1.1s ease-in-out infinite; }
+.talk-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: talk-pulse 1.1s ease-in-out infinite; }
 @keyframes talk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
+.compact { gap: 6px; }
 .compact .chat-log { padding: 10px 2px; }
-.compact .chat-row { margin-bottom: 12px; }
+.compact .chat-row { margin-bottom: 12px; max-width: 94%; }
 .compact .chat-role { display: none; }
-.compact .chat-body { font-size: 12px; line-height: 1.6; }
-.compact .composer { padding: 8px; }
-.compact textarea { font-size: 12px; min-height: 36px; }
+.compact .chat-body { padding: 8px 10px; font-size: 12px; line-height: 1.6; border-radius: 10px; }
+.compact .composer { padding: 8px; border-radius: 12px; }
+.compact .composer-input { font-size: 12px; min-height: 36px; }
+.compact .composer-actions { gap: 6px; padding-top: 4px; }
 .compact .chat-empty { padding: 8px; }
-.compact .chat-empty p { font-size: 14px; }
+.compact .compact-greeting { font-size: 12px; }
+.compact .composer-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+@media (max-width: 700px) {
+  .chat-empty { padding: 12px 4px 16px; }
+  .empty-badge, .empty-monogram { display: none; }
+  .chat-empty h2 { font-size: 18px; margin-top: 8px; }
+  .chat-empty p { font-size: 12px; }
+  .chat-starters { margin-top: 14px; gap: 6px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; width: 100%; padding-bottom: 4px; }
+  .starter-hint { display: none; }
+  .starter-button { font-size: 11px; padding: 6px 10px; flex-shrink: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .starter-button, .composer { transition: none; }
+  .talk-dot { animation: none; }
+}
 </style>

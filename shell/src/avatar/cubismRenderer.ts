@@ -142,6 +142,9 @@ export class CubismAvatarRenderer implements AvatarRenderer {
       motions.forEach((buffer, i) => {
         const motion = model.loadMotion(buffer, buffer.byteLength, names[i]);
         if (!motion) throw new Error("模型动作无法解析");
+        // Cubism leaves these lists null until explicitly configured. Blink and
+        // lip sync are applied by CompanionModel.update, not motion effect curves.
+        motion.setEffectIds([], []);
         model.motions.set(names[i], motion);
       });
       model.update(0);

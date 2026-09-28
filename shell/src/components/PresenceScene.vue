@@ -1,0 +1,77 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { ArrowUpRight, Coffee, BookHeart, Palette, Volume2, VolumeX } from "@lucide/vue";
+import AvatarStage from "./AvatarStage.vue";
+import { useAppearance } from "../composables/useAppearance";
+import type { PresentationState } from "../avatar/types";
+const props = defineProps<{ active: boolean; state: PresentationState | null; authed: boolean; responding: boolean; voiceReady: boolean; voiceMuted: boolean }>();
+const emit = defineEmits<{ navigate: [view: string]; appearance: []; toggleVoice: [] }>();
+const { theme, scene, portrait } = useAppearance();
+const illustrated = computed(() => theme.value === 'anna' && portrait.value === 'illustration');
+const statusLabel = computed(() => props.responding ? '正在回应你' : props.authed ? '在你身边' : '等待连接');
+</script>
+
+<template>
+  <section class="presence-area" :class="[theme, scene]" aria-label="早空">
+    <div class="presence-heading"><span class="eyebrow">{{ theme === 'anna' ? 'SORA · 八奈见主题' : 'SORA / 早空' }}</span><h1>把日常，<br />慢慢说给我听。</h1><p>聊聊天，或安静地待一会儿。</p></div>
+    <div class="scene-window" :class="{ illustrated }">
+      <template v-if="theme === 'anna'"><img class="scene-branch" :src="scene === 'iridescent' ? '/themes/anna/clover-sprig.svg' : '/themes/anna/sakura-branch.svg'" alt="" /><img class="scene-ribbon" :src="scene === 'iridescent' ? '/themes/anna/iridescent-ribbon.svg' : '/themes/anna/sakura-parasol.svg'" alt="" /></template>
+      <div class="scene-wash" />
+      <div class="presence-status"><span class="status-dot" :class="{ online: authed }" />{{ statusLabel }}</div>
+      <button class="scene-edit icon-button" title="更换主题与场景" aria-label="更换主题与场景" @click="emit('appearance')"><Palette :size="17" /></button>
+      <img v-if="illustrated" class="anna-figure" :src="scene === 'iridescent' ? '/themes/anna/iridescent-character.png' : '/themes/anna/sakura-character.png'" alt="八奈见杏菜主题插画" />
+      <div v-else class="character-space"><AvatarStage v-if="active" :state="state" /></div>
+      <span class="scene-caption">{{ illustrated ? '八奈见 · 主题插画' : 'Live2D · 动态形象' }}</span>
+      <span v-if="theme === 'anna'" class="scene-location">{{ scene === 'iridescent' ? '虹彩日常' : '樱花小憩' }}</span>
+    </div>
+    <div class="presence-actions"><button @click="emit('navigate', 'copresence')"><Coffee :size="18" /><span>一起待一会儿<small>专注、休息，或安静共处</small></span><ArrowUpRight :size="15" /></button><button @click="emit('navigate', 'memory')"><BookHeart :size="18" /><span>翻翻我们的记忆<small>查看、回溯和管理记忆</small></span><ArrowUpRight :size="15" /></button></div>
+    <div class="presence-footer"><span>不必每一刻，都找话题。</span><button v-if="voiceReady" class="voice-toggle" :aria-label="voiceMuted ? '开启语音' : '静音'" :aria-pressed="!voiceMuted" @click="emit('toggleVoice')"><component :is="voiceMuted ? VolumeX : Volume2" :size="14" />{{ voiceMuted ? '已静音' : '语音已就绪' }}</button><span v-else class="voice-disabled"><VolumeX :size="14" />语音未启用</span></div>
+  </section>
+</template>
+
+<style scoped>
+.presence-area { min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: 28px 28px 16px; }
+.presence-heading { flex: none; margin-bottom: 19px; }
+.eyebrow { letter-spacing: 2px; color: var(--accent-strong); }
+h1 { font-family: var(--font-display); font-weight: 500; font-size: clamp(27px, 2.5vw, 37px); line-height: 1.5; letter-spacing: 2px; margin: 12px 0 9px; }
+.presence-heading p { font-size: 12px; color: var(--muted); margin: 0; }
+.scene-window { position: relative; isolation: isolate; flex: 1; min-height: 210px; overflow: hidden; border-radius: 90px 90px 18px 18px; border: 1px solid var(--line); background: var(--accent-soft); }
+.anna .scene-window { background: radial-gradient(ellipse at 22% 22%, #f7e8f6, transparent 64%), linear-gradient(150deg, #edf1ff, #e6f2f2); }
+.anna.sakura .scene-window { background: linear-gradient(145deg, #fbedf2, #f1f4fc 75%); }
+.scene-branch { position: absolute; top: 18%; right: -20px; width: 43%; opacity: .7; z-index: -1; }
+.scene-ribbon { position: absolute; bottom: 20%; left: -10%; width: 120%; opacity: .6; z-index: -1; }
+.sakura .scene-ribbon { width: 60%; left: -16%; bottom: 10%; }
+.scene-wash { position: absolute; z-index: -1; inset: 0; background: linear-gradient(180deg, #ffffff35, transparent 70%, #dee4f440); }
+.presence-status { position: absolute; z-index: 2; top: 24px; left: 23px; display: flex; align-items: center; gap: 7px; font-size: 11px; padding: 8px 11px; background: #ffffffeb; color: #375266; border: 1px solid #ffffff80; border-radius: 30px; }
+.scene-edit { position: absolute; right: 22px; top: 22px; z-index: 2; background: #ffffffeb; color: #375266; border-radius: 50%; border: 0; }
+.anna-figure { position: absolute; height: 91%; max-width: 86%; object-fit: contain; bottom: 0; left: 50%; transform: translateX(-50%); filter: drop-shadow(0 8px 12px #254c7040); }
+.character-space { width: 100%; height: 100%; position: absolute; inset: 0; }
+.scene-caption, .scene-location { position: absolute; bottom: 13px; font-size: 10px; color: #425575; background: #ffffffd9; padding: 4px 7px; border-radius: 5px; }
+.scene-caption { left: 16px; }
+.scene-location { right: 16px; }
+.presence-actions { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 16px; flex: none; }
+.presence-actions button { justify-content: flex-start; gap: 12px; padding: 12px 14px; background: var(--surface); border-radius: 12px; text-align: left; }
+.presence-actions button > svg:first-child { color: var(--accent); }
+.presence-actions button > svg:last-child { margin-left: auto; color: var(--muted); }
+.presence-actions span { font-size: 12px; }
+.presence-actions small { display: block; font-size: 10px; font-weight: 400; color: var(--muted); margin-top: 5px; }
+.presence-footer { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-top: 14px; color: var(--muted); font-size: 10px; }
+.voice-toggle, .voice-disabled { display: inline-flex; gap: 5px; align-items: center; }
+.voice-toggle { font-size: 10px; border: 0; background: transparent; padding: 0; min-height: 24px; }
+@media (max-height: 760px) and (min-width: 701px) { .presence-heading h1 { font-size: 26px; line-height: 1.35; margin-top: 8px; } .presence-area { padding-top: 18px; } .presence-actions small, .presence-heading p { display: none; } .presence-actions { gap: 6px; margin-top: 10px; } .presence-actions button { padding: 9px 12px; } .presence-heading { margin-bottom: 12px; } }
+@media (max-width: 1080px) { .presence-area { padding-left: 20px; padding-right: 20px; } .presence-footer > span:first-child { display: none; } }
+@media (max-width: 700px) {
+  .presence-area { display: grid; grid-template-columns: 1fr 100px; gap: 10px; padding: 14px 18px; }
+  .presence-heading { align-self: center; margin: 0; }
+  .presence-heading h1 { font-size: 24px; margin: 10px 0; letter-spacing: 1px; }
+  .presence-heading p { font-size: 10px; }
+  .eyebrow { font-size: 9px; letter-spacing: 1px; }
+  .scene-window { height: 128px; min-height: 0; border-radius: 50px 50px 12px 12px; }
+  .scene-caption { left: 8px; bottom: 8px; font-size: 8px; }
+  .scene-location, .scene-edit, .presence-status { display: none; }
+  .presence-actions { grid-column: 1 / -1; grid-template-columns: 1fr 1fr; margin: 0; gap: 8px; }
+  .presence-actions button { gap: 7px; padding: 10px; }
+  .presence-actions span { font-size: 11px; }
+  .presence-actions small, .presence-actions button > svg:last-child, .presence-footer { display: none; }
+}
+</style>
