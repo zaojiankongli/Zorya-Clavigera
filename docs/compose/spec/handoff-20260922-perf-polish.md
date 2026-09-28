@@ -4416,6 +4416,11 @@ TURN_SCENARIOS = (
 | reminder | 39.0 | **37.0** | +2.0 |
 | 最大回合（头条） | — | **66.3** | — |
 
+> **这个 66.3 后来被证明出自一笔退化回合**：`MAXIMAL_TURN_PROMPT` 当时一个事实
+> 都没抽出来，断言写路径从未执行。修正后头条是 **76.7**，见 §6.87。本节其余以
+> 66.3 为基线的比较（包括「最大回合比日常贵 29%」）都按那个错误值算的，
+> 可比之后的正确值是 51 vs **76.7**。表格保留原样，是为了留下当时确实测到过的东西。
+
 **我自己的假设只对了 Mild 的一半。** 原以为 66.3 是被 kitchen-sink prompt 抬高
 的，量下来日常回合确实只要 55，但**原因不是「少碰了几个子系统」**：caller 级差值
 （不是相减推出来的）显示 `co_writing − plain_preference` 总差只有 **+1.0**，因为
@@ -4599,7 +4604,7 @@ uv run python scripts/doc_claims.py
   SKIP）。干净 Windows 机、代码签名、真实 Provider 复跑、全量 `perf_all.py`
   （10 个长场景）**仍未做**——是「没跑」，不是「通过」。
 
-## 6.87 追 66.3 追出来的不是性能问题：一个同伴 owner 失败会把用户事实一起回滚（2026-09-28）
+## 6.87 追 66.3 追出来的头条修正：那条 prompt 一个事实都没抽出来（76.7，2026-09-28）
 
 §6.85 为「头条为什么没动」给了一个解释（多事实走 `commit_many` 的批量路径、
 不带 evidence id）。写完之后回头核 `runs.py:1412-1419`：**memory 那个
@@ -4636,32 +4641,90 @@ drop[4] 以后就这么说，记住这个梗；  -> 1     <-- 只有摘掉这句
 **`以后就这么说，记住这个梗` 在场时，同一回合里 `我喜欢咖啡` 一条都存不下。**
 它是 `inner.culture:remember_meme_on` / 关系约定那条路径。
 
-### 机制（待确认，但形状清楚）
+### 机制（我在这里错过一次，标题保留是为了标出落点）
 
-`runs.py:1412-1444` 把 memory 与其余所有 owner 放进**同一批 OwnerChange、共享
-同一笔事务**；`runs.py:1450` 的 `except Exception:` 把异常吞掉，只发一条
-`memory.updated {status: "unavailable"}`。于是任一同伴 owner 失败 →
-memory owner 的断言一起回滚。`evidence_events` 有 2 行而 `assertions` 为 0，
-正符合「证据在自己的事务里先提交了，大提交整笔失败」。
+原本写的是：`runs.py:1412-1444` 把 memory 与其余所有 owner 放进同一批
+OwnerChange、共享同一笔事务，`runs.py:1450` 的 `except Exception` 把异常吞掉，
+于是任一同伴 owner 失败会把用户事实一起回滚；`evidence` 有行而 `assertions` 为 0
+「正符合这个形状」。
 
-这条**先记为待查**，因为失败的具体 owner 与异常本身还没被抓出来——
-`except Exception` 挡住了。下一步是在不改仓库码的前提下把异常取到
-（例如给 controller 的事件汇接上监听，读 `memory.updated` 的 status），
-再决定 memory owner 是否该独立提交，使同伴 owner 的失败不能连坐用户事实。
+**插桩直接否证了它。** `swallowed.py` / `swallowed-traceback.txt`：把
+`CognitiveCommitter.commit_many` 包一层，捕获异常、记下 traceback、再原样抛出，
+仓库码一行不动——
 
-### 为什么它比省 4 条语句重要
+```
+fact only   : assertions=1  swallowed=0
+meme only   : assertions=0  swallowed=0
+fact + meme : assertions=1  swallowed=0
+maximal     : assertions=0  swallowed=0
+```
 
-1. 一句很普通的中文（同时表达偏好 + 立个约定）会**静默丢掉这一回合的全部记忆**，
-   用户侧只有一条状态事件。这是「记忆部分的准确率」，不是性能。
-2. **它把 66.3 这个头条数字的来源作废了一半**：那一回合根本没跑断言写路径，
-   所以 66.3 描述的是一笔**失败的回合**，不是一个「把所有子系统都点亮的健康回合」。
-   文档里到处引用 66.3，等这条修好之后必须重测——健康的最大回合会写断言，
-   66.3 会变。
+`commit_many` 一次都没抛。根本没有回滚。`evidence` 有行而 `assertions` 为 0
+也只是「这一回合什么都没抽出来」的另一面，不是回滚的证据。
+
+### 机制（实测）：头条回合一条断言都没抽出来
+
+`extract_user_assertions` 是纯函数，一步就能测（`extract.py` / `extract-out.json`）：
+
+```
+我喜欢咖啡。                          -> 1  [('likes','咖啡')]
+我喜欢咖啡。我也喜欢茶。               -> 2
+我今天有点焦虑，喜欢咖啡。              -> 0     <-- 就是这里
+我喜欢咖啡。以后就这么说，记住这个梗。   -> 1     <-- 毒句不是梗
+MAXIMAL_TURN_PROMPT                   -> 0
+```
+
+`encoding.py:23` 的 `_CLAUSES` 在**逗号**处切句（`[，,；;：:\n]`，连接词只在后面
+跟 `我` 时才切），而谓词规则要求子句内含 `我` 且用 `fullmatch`。
+`我今天有点焦虑，喜欢咖啡` 被切成 `我今天有点焦虑` 与 `喜欢咖啡`，后者没有主语，
+匹配不到任何规则 → 整回合抽出 0 条断言 → **从未进入断言写路径**。
+
+前面那次 leave-one-out 的结论也错了：摘掉「以后就这么说，记住这个梗」之所以变成 1，
+是因为剩下的文本里 `我对噪音比较敏感` 抽出 `sensitive_to:噪音`，跟咖啡、跟梗都
+没关系。**一个纯函数一步能定位的假设，我在整条流水线上绕了两圈，先后给出
+「事务连坐回滚」和「梗子句是毒句」两个错机制。**
+
+这是不是抽取器的 bug：**不是，本片刻意不动它。** docstring 明写「Only complete
+clauses match, so embedded self-statements are not mined for facts」，而且无主语的
+逗号子句确实可能属于别人（`他说他累，喜欢咖啡`）。按本项目「猜错极性比漏答贵」的
+取舍，它站在便宜的一侧。要不要收紧是产品判断，另开 task #18。
+
+### 真正的后果：头条此前一直少算 10.4 条/轮
+
+改法两步，都在度量脚本这一侧：
+
+1. `MAXIMAL_TURN_PROMPT` 的每个事实改写成完整自述子句
+   （`我今天有点焦虑。我喜欢咖啡。… 以后就这么说，你要记住这个梗。…`）；
+2. `stmt_attribution` 自己守住自己的前提：新增 `_require_assertion_writes()`，
+   头条回合若没有 `upsert_assertion` / `enqueue_from_assertions` 被计费就
+   **拒绝发布头条**并抛错。配
+   `test_the_measurer_refuses_a_headline_that_wrote_no_assertions`——它同时喂一份
+   正常计数和一份被抹掉断言 owner 的计数，保证这条栅栏不是只见过好数据的空摆设。
+
+重测（`stmt-attribution-r7.json`）：
+
+| | 改前 | 改后 |
+|---|---|---|
+| 头条 statements/turn | 66.3 | **76.7** |
+| `upsert_assertion` | caller 表里没有 | **8.4/轮** |
+| `enqueue_from_assertions` | caller 表里没有 | **3.0/轮** |
+| plain_preference steady | 51.0 | 51.0（不动） |
+| explicit_importance steady | 51.0 | 51.0（不动） |
+| co_writing / reminder steady | 56.0 / 37.0 | 56.0 / 37.0（不动） |
+
+**+10.4 条/轮正是那条从未跑过的断言写路径。** 于是：
+
+- 文档里各处引用的 **66.3 描述的不是「把所有子系统都点亮的健康回合」，而是一笔
+  没写任何事实的退化回合**；
+- 「日常 51 vs 最大 66.3」这个对比此前**不可比**。可比之后是 **51 vs 76.7**：
+  最大回合比日常回合贵 **50%**，不是我之前写的 29%；
+- §6.84 / §6.85 里以 66.3 为基线的表述要按新值重读，那两处已就地标注。
 
 ### 顺带一条流程教训
 
 `stmt_attribution` 用一条「故意点亮所有子系统」的 prompt 当头条，本身没问题；
-问题是**没人检查那条 prompt 是否真的把所有子系统都点亮了**。这次是 caller 表里
-少了两行才被发现。下一片给 `stmt_attribution` 加一条断言：头条回合结束后
-`assertions` 必须 > 0，且 `upsert_assertion` 出现在 caller 表里——**用度量脚本
-自己守住自己的前提**，否则它报出来的每个数都可能建立在一次静默失败上。
+问题是**没人验证那条 prompt 真的点亮了**。这次是 caller 表里少了两行才被发现。
+教训不是「多跑几轮集成测试」，而是相反：**能在边界上用一次直接调用验证的假设，
+不要在集成里猜**——我这两轮集成猜测产出的两个机制都是错的，而纯函数探针 30 秒
+就能给出正确答案。度量脚本现在自己守住前提（`_require_assertion_writes`），
+下一次再退化就报错而不是出一个好看的数。

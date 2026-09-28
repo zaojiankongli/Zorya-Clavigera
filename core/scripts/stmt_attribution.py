@@ -358,9 +358,9 @@ async def build_controller(tmp: Path):
 # number is a ceiling, not the cost of a normal turn. Pinned verbatim by
 # tests/test_stmt_attribution.py because that headline depends on this string.
 MAXIMAL_TURN_PROMPT = (
-    "我今天有点焦虑，喜欢咖啡。我对机器人很感兴趣。"
-    "我们一起写故事；提醒我明天复习。以后就这么说，记住这个梗；"
-    "我心里想今天要休息；我对噪音比较敏感。"
+    "我今天有点焦虑。我喜欢咖啡。我对机器人很感兴趣。"
+    "我们一起写故事。提醒我明天复习。以后就这么说，你要记住这个梗。"
+    "我心里想今天要休息。我对噪音比较敏感。"
 )
 
 
@@ -379,6 +379,34 @@ def _billed_since(before: Mapping[str, int]) -> collections.Counter[str]:
             if count > before.get(owner, 0)
         }
     )
+
+
+_ASSERTION_WRITE_OWNERS = (
+    ":upsert_assertion",
+    ":enqueue_from_assertions",
+)
+
+
+def _require_assertion_writes(statement_counts: Mapping[str, int]) -> None:
+    """Refuse to publish a headline measured on a turn that wrote no assertions.
+
+    The headline is quoted across the performance docs as "the cost of a turn" and
+    is compared against the per-shape figures. The maximal prompt used to say
+    "我今天有点焦虑，喜欢咖啡。", which ``encoding._CLAUSES`` splits at the comma into
+    a subject-less fragment that no rule matches - so the turn extracted zero
+    assertions, never entered the assertion write path, and still printed a number.
+    A measurement script has to police its own premise, because a degenerate sample
+    is indistinguishable from a cheap workload in the output.
+    """
+
+    if not any(
+        owner.endswith(suffix) for owner in statement_counts for suffix in _ASSERTION_WRITE_OWNERS
+    ):
+        raise ValueError(
+            "no assertion writes were billed: the maximal turn persisted no "
+            "facts, so the statements-per-turn figure describes a different "
+            "workload than the per-shape scenarios and is not comparable to them"
+        )
 
 
 async def scenario_turn(
@@ -488,6 +516,8 @@ async def main() -> int:
     )
 
     report["scenarios"] = scenarios
+
+    _require_assertion_writes(BILLING)
 
     print(f"statements per offline turn: {total / args.turns:.1f}  (over {args.turns} turns)")
     print(

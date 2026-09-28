@@ -175,6 +175,68 @@ def test_the_measurer_reads_the_declared_table_and_no_prompt_literal() -> None:
     assert "MAXIMAL_TURN_PROMPT" not in sources["measure_scenarios"]
 
 
+def test_maximal_turn_prompt_actually_reaches_the_assertion_path() -> None:
+    """The headline turn must light up the subsystems the headline is taken to cost.
+
+    ``MAXIMAL_TURN_PROMPT`` said "我今天有点焦虑，喜欢咖啡。" ``encoding._CLAUSES``
+    splits on the comma and the ``likes`` rule needs 我 inside the clause, so the
+    fragment "喜欢咖啡" matched nothing and the whole maximal turn extracted zero
+    assertions. Every statement count billed to the assertion write path was
+    therefore absent from the headline - which still printed a number, so nothing
+    looked wrong. The docstring's "only complete clauses match" rule is deliberate
+    and is the safe side of this project's asymmetry, so the prompt is what gets
+    fixed here, not the extractor.
+    """
+    from sora.cognition.store import extract_user_assertions
+
+    module = _load_script()
+    items = extract_user_assertions(module.MAXIMAL_TURN_PROMPT)
+    facts = {(str(i["predicate"]), str(i["object"])) for i in items}
+    assert facts, "MAXIMAL_TURN_PROMPT extracts no assertions: the headline " \
+        "would be measured on a turn that never runs the assertion write path"
+    assert ("likes", "咖啡") in facts, facts
+
+
+def test_scenarios_claiming_a_matched_fact_really_match_one() -> None:
+    """A scenario's ``fires`` text is a claim, so the fact-bearing ones are checked.
+
+    Only rows that promise "one matched fact" are asserted: co_writing and reminder
+    legitimately extract no assertion, and asserting they do would be wrong.
+    """
+    from sora.cognition.store import extract_user_assertions
+
+    module = _load_script()
+    claiming = [
+        scenario
+        for scenario in module.TURN_SCENARIOS
+        if "one matched fact" in scenario.fires
+    ]
+    assert claiming, "no scenario claims a matched fact, so this test is vacuous"
+    for scenario in claiming:
+        assert extract_user_assertions(scenario.prompt), scenario.id
+
+
+def test_the_measurer_refuses_a_headline_that_wrote_no_assertions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The script must police its own premise instead of publishing a number.
+
+    ``stmt_attribution`` reports statement counts that other documents quote as the
+    cost of a turn. If the turn wrote no assertions, the counts describe a different
+    workload and the headline is not comparable to the per-scenario figures. The
+    check is asserted here against a doctored counter so it is exercised in both
+    directions - a guard that only ever sees good data proves nothing.
+    """
+    module = _load_script()
+
+    module._require_assertion_writes(
+        {"sora.cognition.store:upsert_assertion": 6, "sora.runtime.runs:apply": 40}
+    )
+
+    with pytest.raises(ValueError, match="no assertion writes"):
+        module._require_assertion_writes({"sora.runtime.runs:apply": 40})
+
+
 def test_maximal_turn_prompt_is_pinned_because_the_headline_depends_on_it() -> None:
     """The quoted statements-per-turn figure is only comparable against this input.
 
@@ -185,7 +247,7 @@ def test_maximal_turn_prompt_is_pinned_because_the_headline_depends_on_it() -> N
 
     module = _load_script()
     assert module.MAXIMAL_TURN_PROMPT == (
-        "我今天有点焦虑，喜欢咖啡。我对机器人很感兴趣。"
-        "我们一起写故事；提醒我明天复习。以后就这么说，记住这个梗；"
-        "我心里想今天要休息；我对噪音比较敏感。"
+        "我今天有点焦虑。我喜欢咖啡。我对机器人很感兴趣。"
+        "我们一起写故事。提醒我明天复习。以后就这么说，你要记住这个梗。"
+        "我心里想今天要休息。我对噪音比较敏感。"
     )
