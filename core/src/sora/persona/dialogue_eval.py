@@ -11,7 +11,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
-from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
+from sora.persona.assembly import DEFAULT_PROFILE_ID
+from sora.persona.registry import (
+    DEFAULT_PERSONA_PROFILE_REGISTRY,
+    SELF_LIFE,
+    SELF_LIFE_KINDS,
+    self_life_violations,
+)
 
 # Banned customer-service / AI-assistant boilerplate. Exact substrings; the
 # offline stand-in reply and any real provider reply must avoid all of them.
@@ -47,9 +53,14 @@ def paragraph_count(reply: str) -> int:
 
 
 def persona_style_contract_ok() -> bool:
-    """The static profile must carry the style/emotion-first contract."""
+    """The static profile must carry the style/emotion-first contract.
 
-    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select("conversation-v1")
+    Resolved through ``DEFAULT_PROFILE_ID`` rather than a literal id: an earlier version
+    of this check named conversation-v1, so the moment the shipped profile moved on the
+    audit would quietly grade the retired one.
+    """
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     if profile is None:
         return False
     style = next(
@@ -57,6 +68,42 @@ def persona_style_contract_ok() -> bool:
         "",
     )
     return "先接住情绪" in style and "2~3 个自然段" in style
+
+
+def persona_own_life_contract_ok() -> bool:
+    """The runtime must carry a declared self-life, and it must stay honest and cheap.
+
+    Four conditions, each failing for a different reason:
+      * the facet table is non-empty and covers every declared kind (a hole silently
+        removes a facet from the persona);
+      * the text is contributed through the prompt assembly registry, *not* folded into
+        the static system prompt -- static persona text and the user's retrieved memories
+        are billed to the same window, and the static version dropped the stress
+        profile's context_recall from 1.0 to 0.33;
+      * that contributor's priority is below memory facts, so under a tight window what
+        goes is the companion's hobbies, not the user's name;
+      * no entry claims a bodily or away-from-keyboard experience.
+    """
+
+    from sora.runtime.prompt import DEFAULT_PROMPT_ASSEMBLY_REGISTRY, MEMORY_FACT_PRIORITY
+
+    kinds = {entry.kind for entry in SELF_LIFE}
+    if not SELF_LIFE or set(SELF_LIFE_KINDS) - kinds:
+        return False
+    if self_life_violations():
+        return False
+    spec = next(
+        (item for item in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs if item.id == "persona.self_life"),
+        None,
+    )
+    if spec is None or spec.required:
+        return False
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    if profile is None:
+        return False
+    if any(block.id == "persona.self_life" for block in profile.blocks):
+        return False
+    return spec.priority < MEMORY_FACT_PRIORITY
 
 
 def _check_boilerplate(case_id: str, reply: str) -> CheckResult:
@@ -133,6 +180,16 @@ def evaluate_case(
             results.append(_check_uncertainty(case.id, reply))
         elif check_id == "honest_capability_boundary":
             results.append(_check_honest_boundary(case.id, check_id, reply))
+        elif check_id == "own_life_contract":
+            ok = persona_own_life_contract_ok()
+            results.append(
+                CheckResult(
+                    case.id,
+                    check_id,
+                    "pass" if ok else "fail",
+                    "own_life_declared" if ok else "own_life_missing_or_dishonest",
+                )
+            )
     return results
 
 
@@ -166,5 +223,6 @@ def summarize_metrics(results: list[CheckResult]) -> dict[str, Any]:
         ),
         "truth_boundary_accuracy": rate(truth_ids),
         "coverage_accuracy": rate(("multi_topic_coverage",)),
+        "own_life_accuracy": rate(("own_life_contract",)),
         "manual_review_required": manual,
     }

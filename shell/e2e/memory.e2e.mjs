@@ -117,6 +117,12 @@ try {
   passed("onboarding and authenticated Core");
 
   async function send(text) {
+    // Navigate every time: a search() leaves the app on the 记忆 view, where the composer
+    // is v-show-hidden, and filling a hidden textarea fails as "timeout waiting for
+    // element to be visible" rather than as a product defect. This happened twice in one
+    // session by hand-adding goTo before each send; putting it in the helper closes the
+    // class. Clicking the already-active nav button is a no-op.
+    await goTo("相伴");
     const responses = await page.locator(".chat-row.assistant").count();
     const userMessages = await page.locator(".chat-row.user").count();
     // The composer textarea is addressed by its stable class rather than by its
@@ -245,6 +251,51 @@ try {
   await goTo("相伴");
   await send("我今天有点累，喜欢恐龙。");
   passed("elided-subject turn sent through the real path");
+
+  // Revisions and contradictions, driven through the real socket instead of a unit
+  // fixture. The certainty floor added today first went too wide and froze ordinary
+  // job/name changes (scripts/eval_memory_quality.py failed with "fixture fact was
+  // rejected"), so "a later explicit statement still replaces the earlier one" has to be
+  // proven on the path a user takes, not only in Python.
+  //
+  // Absence is asserted through the panel's own "没有匹配的记忆" empty state rather than a
+  // locator count: a count of zero on a half-loaded or stale result set looks exactly
+  // like success, which is how several checks in this project passed while blind.
+  async function searchAbsent(query) {
+    await goTo("记忆");
+    await memory.getByPlaceholder("她记得的关于你的事实…").fill(query);
+    await memory.getByRole("button", { name: "搜索", exact: true }).click();
+    // Waited for the same way search() waits for presence. Scoping this to the panel
+    // section with an exact text match timed out while the rendered page text already
+    // contained 没有匹配的记忆 -- an absence check that fails for locator reasons reads
+    // as a product defect, which is worse than no check.
+    await page.waitForFunction(() => document.body.innerText.includes("没有匹配的记忆"));
+  }
+  await goTo("相伴");
+  await send("我以前做客服。");
+  await send("我现在做平面设计。");
+  await search("平面设计", "职业：平面设计");
+  await searchAbsent("客服");
+  await send("我喜欢加班。");
+  await send("其实我讨厌加班。");
+  // One settled result set holds both readings if the correction did not supersede, so
+  // the surviving row proves the query round-tripped before the absence is asserted.
+  await search("加班", "不喜欢：加班");
+  assert.equal(await memory.getByText("喜欢：加班", { exact: true }).count(), 0);
+  await send("我住在杭州，平时喜欢爬山。");
+  await search("杭州", "居住地：杭州");
+  // Pinned as a limitation, not passed over: _CLAUSES splits the sentence and every rule
+  // needs 我 inside the clause, so 「平时喜欢爬山」 yields nothing at all. That is task
+  // #18, measured and declined rather than silently widened; if elided subjects ever
+  // become claimable this check flips red and says so.
+  //
+  // The absent token must be one no earlier turn of this run used: the whole session
+  // shares one data directory, and my first version asserted absence for 三花, which a
+  // previous persona turn had legitimately stored. An absence check can only be trusted
+  // on a term that is otherwise unused.
+  await searchAbsent("爬山");
+  await page.screenshot({ path: path.join(artifacts, "memory-revision.png") });
+  passed("job revision and self-correction apply in the panel; elided subjects stay a known gap");
 
   assert.deepEqual(errors, []);
   passed("no browser runtime errors");

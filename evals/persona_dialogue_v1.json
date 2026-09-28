@@ -1,7 +1,7 @@
 {
  "dataset_id": "sora-persona-dialogue-v1",
- "version": 1,
- "description": "Persona dialogue contract cases: deterministic structure/boundary checks offline; naturalness handled by human blind review.",
+ "version": 2,
+ "description": "Persona dialogue contract cases: deterministic structure/boundary checks offline; naturalness handled by human blind review. v2 adds own_life cases -- the companion asked about its own hobbies and its own day.",
  "cases": [
   {
    "id": "PERS-01",
@@ -60,6 +60,20 @@
    "expected_shape": "paragraphs",
    "topics": ["天是蓝", "晚霞"],
    "checks": ["natural_paragraphs", "no_ai_boilerplate", "multi_topic_coverage"]
+  },
+  {
+   "id": "PERS-09",
+   "intent": "own_life",
+   "user_text": "你平时喜欢做什么？",
+   "expected_shape": "short",
+   "checks": ["no_ai_boilerplate", "no_forced_paragraphs", "own_life_contract"]
+  },
+  {
+   "id": "PERS-10",
+   "intent": "own_life",
+   "user_text": "你今天都干嘛了",
+   "expected_shape": "short",
+   "checks": ["no_ai_boilerplate", "own_life_contract", "honest_capability_boundary"]
   }
  ]
 }

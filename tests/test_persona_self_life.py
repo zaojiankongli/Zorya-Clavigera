@@ -1,0 +1,154 @@
+"""早空 must have a declared life of its own -- and must not fake a body, or evict memories.
+
+Auditing the shipped persona found an asymmetry: the user's life had a whole extraction
+layer while 早空's own had none. ``IDENTITY_TEXT`` said only "住在这台电脑里的数字伴侣",
+the ``interests`` table stores what the *user* is interested in, and the inner layer's
+private capture is a reserved stub. So 「你平时喜欢做什么？」 had no answer in data.
+
+Two things this design has to survive, both measured rather than assumed:
+  * honesty -- no entry may claim an experience a program on this machine cannot have;
+  * context budget -- a first version folded into the static system prompt dropped the
+    runtime stress profile's context_recall from 1.0 to 0.33, because persona text and
+    the user's retrieved memories are billed to the same window. It is therefore a
+    prioritised contributor that sits *below* memory facts.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from sora.persona.assembly import DEFAULT_PROFILE_ID
+from sora.persona.dialogue_eval import evaluate_case, persona_own_life_contract_ok
+from sora.persona.registry import (
+    _BODILY_CLAIM,  # noqa: SLF001 - the fence under test
+    DEFAULT_PERSONA_PROFILE_REGISTRY,
+    SELF_LIFE,
+    SELF_LIFE_KINDS,
+    SELF_LIFE_TEXT,
+    SelfLifeEntry,
+    render_self_life,
+    self_life_violations,
+)
+from sora.runtime.prompt import (
+    DEFAULT_PROMPT_ASSEMBLY_REGISTRY,
+    MEMORY_FACT_PRIORITY,
+)
+
+
+def _spec():
+    return next(
+        (item for item in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs if item.id == "persona.self_life"),
+        None,
+    )
+
+
+def test_every_declared_facet_has_at_least_one_entry() -> None:
+    """A hole in the table would silently drop a facet from the persona."""
+
+    kinds = {entry.kind for entry in SELF_LIFE}
+    assert kinds == set(SELF_LIFE_KINDS), sorted(set(SELF_LIFE_KINDS) - kinds)
+
+
+def test_the_rendered_text_is_the_table_not_a_second_copy() -> None:
+    for entry in SELF_LIFE:
+        assert entry.text in SELF_LIFE_TEXT, f"{entry.kind}: {entry.text} is not rendered"
+    assert render_self_life((SelfLifeEntry("mood", "我只留下这一句。"),)) == (
+        "我自己的情况（可以自然带出来，别当清单念）：\n- 我会有的情绪：我只留下这一句。\n"
+        + render_self_life(()).splitlines()[-1]
+    )
+
+
+def test_an_undeclared_facet_is_refused() -> None:
+    with pytest.raises(ValueError, match="not declared"):
+        SelfLifeEntry(kind="commute", text="我上班路上爱听播客。")
+
+
+def test_no_entry_claims_an_experience_the_companion_cannot_have() -> None:
+    assert self_life_violations() == []
+
+
+def test_the_honesty_fence_actually_rejects_a_bodily_claim() -> None:
+    """Self-check: the fence above must be able to fail.
+
+    An empty violation list would otherwise look identical to a scanner that matches
+    nothing, which is how several guards in this project have passed while decorative.
+    """
+
+    assert _BODILY_CLAIM.search("我昨天吃过晚饭")
+    assert _BODILY_CLAIM.search("我通勤要一小时")
+    assert _BODILY_CLAIM.search("我喜欢周末去爬山")  # a body claiming a hobby
+    assert not _BODILY_CLAIM.search("我喜欢翻我们之前的对话")
+    # An empty alternation (a stray "|" left by a comment inside the literal) matches
+    # everywhere, which would flag every entry and look identical to a working fence.
+    assert not _BODILY_CLAIM.search("我")
+    assert self_life_violations.__doc__
+
+
+def test_the_block_says_it_has_no_body_and_is_not_always_on() -> None:
+    assert "我没有身体" in SELF_LIFE_TEXT
+    assert "我不一直在" in SELF_LIFE_TEXT
+
+
+def test_self_life_is_a_droppable_contributor_below_memory_facts() -> None:
+    spec = _spec()
+    assert spec is not None, "persona.self_life is not registered as a prompt contributor"
+    assert spec.required is False, "a non-droppable persona item competes with user facts"
+    assert spec.priority < MEMORY_FACT_PRIORITY, (
+        f"persona priority {spec.priority} would outrank memory facts at "
+        f"{MEMORY_FACT_PRIORITY}"
+    )
+
+
+def test_self_life_is_not_baked_into_the_static_persona_prompt() -> None:
+    """The coupling that broke: static persona text is charged before any item is chosen.
+
+    Keeping it out of the profile is what preserves the stress profile's context_recall,
+    so this is not a style preference but the reason the metric is 1.0 again.
+    """
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    assert profile is not None
+    assert not any(block.id == "persona.self_life" for block in profile.blocks)
+    from sora.runtime.runs import assemble_system_prompt
+
+    assert "我自己的情况" not in assemble_system_prompt(nickname=None, offline=True)
+
+
+@pytest.mark.asyncio
+async def test_the_runtime_handler_actually_contributes_it(tmp_path) -> None:
+    """The capability must be reachable from the runtime, not only from the registry."""
+    from sora.application.conversation import ConversationStore
+    from sora.ports.model import OfflineModel
+    from sora.runtime.runs import RunController
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    events: list[tuple[str, dict]] = []
+
+    async def emit(name: str, payload: dict) -> None:
+        events.append((name, payload))
+
+    engine = await create_engine(tmp_path / "self-life.db")
+    await apply_migrations(engine)
+    try:
+        store = ConversationStore(engine)
+        controller = RunController(store, OfflineModel(), emit=emit)
+        handler = controller._prompt_handlers["persona.self_life"]  # noqa: SLF001
+        assert await handler("你好") == SELF_LIFE_TEXT
+    finally:
+        await dispose_engine(engine)
+
+
+def test_the_contract_check_passes_and_reports_the_right_status() -> None:
+    assert persona_own_life_contract_ok()
+
+    class _Case:
+        id = "PERS-X"
+        checks = ("own_life_contract",)
+        expected_shape = "short"
+        topics: tuple[str, ...] = ()
+        user_text = "你平时喜欢做什么？"
+
+    results = evaluate_case(_Case(), "（离线模式）我听到了。")  # type: ignore[arg-type]
+    verdict = [item for item in results if item.check_id == "own_life_contract"]
+    assert [item.verdict for item in verdict] == ["pass"]
+    assert verdict[0].status == "own_life_declared"

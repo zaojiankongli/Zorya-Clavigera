@@ -7,6 +7,7 @@ open-domain semantic analysis, resolve pronouns, or expand preference lists.
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
 from sora.cognition.predicates import MULTI_VALUED_PREDICATES, alternation
@@ -248,7 +249,24 @@ def _claimable_sentences(text: str) -> list[list[tuple[str, ImportanceSignal | N
     return sentences
 
 
-def _match_rule(clause: str) -> tuple[str, str] | None:
+@dataclass(frozen=True, slots=True)
+class RuleOutcome:
+    """What the rule table decided about one clause.
+
+    ``vetoed`` is not the same as ``claimed=False``. A veto means a frame did match and a
+    guard then rejected the span it captured, so the clause is shaped like a fact but is
+    not one. The distinction exists for :func:`unclaimed_clauses`: without it, handing
+    guard-rejected clauses to a second strategy would convert a precision guard into a
+    recall opportunity.
+    """
+
+    claimed: bool = False
+    vetoed: bool = False
+    predicate: str = ""
+    value: str = ""
+
+
+def _match_rule(clause: str) -> RuleOutcome:
     """The one rule a clause claims, or None when the table abstains.
 
     Guards reject the whole clause rather than falling through to the next predicate:
@@ -261,51 +279,87 @@ def _match_rule(clause: str) -> tuple[str, str] | None:
             continue
         value = candidate.group("value")
         if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
-            return None
+            return RuleOutcome(vetoed=True)
         if _NOT_A_NOUN_PHRASE.search(value):
             # The span ran past the object into a new predication
             # (花种草都挺在行的, 狗叫豆豆). Storing it would keep a clause as
             # if it were a fact, so the clause abstains instead.
-            return None
+            return RuleOutcome(vetoed=True)
         if predicate in MULTI_VALUED_PREDICATES:
             value = _QUANTIFIER_HEAD.sub("", value).strip()
             if not value:
-                return None
+                return RuleOutcome(vetoed=True)
         if predicate == "name" and _NOT_A_NAME.search(value):
-            return None
-        return predicate, value
-    return None
+            return RuleOutcome(vetoed=True)
+        return RuleOutcome(claimed=True, predicate=predicate, value=value)
+    return RuleOutcome()
 
 
 def unclaimed_clauses(message: str) -> list[str]:
-    """Clauses that are claimable but that the rule table abstained on.
+    """Clauses no frame matched at all -- not the ones a frame matched and rejected.
 
     This is the seam a semantic strategy reads. It exists so that strategy inherits
     the suppression guards above instead of re-deriving them -- a second copy of
     "is this something the user asserted" is a second place to get reported speech
     or a question wrong.
+
+    Vetoed clauses are excluded deliberately. A veto means the sentence is *shaped*
+    like a fact but the guards refused it (「我做了五年数据清洗」), so it is not material
+    for a fuzzier second opinion either. And a clause whose residue is not a name-like
+    object is dropped here rather than handed over, because 「我没有养猫」 matches no frame
+    at all -- negation is invisible to the table -- yet its only possible object,
+    没有养猫, states the absence of a fact. Screening it here means the semantic path
+    never even receives the clause.
     """
-    return [
-        clause
+    outcomes = [
+        (clause, _match_rule(clause))
         for sentence in _claimable_sentences(message)
         for clause, _signal in sentence
-        if clause and _match_rule(clause) is None
+        if clause
+    ]
+    return [
+        clause
+        for clause, outcome in outcomes
+        if not outcome.claimed and not outcome.vetoed and residual_span(clause) is not None
     ]
 
 
+# Every alternative is anchored. An earlier version wrote the habit and degree branches
+# without ^, and because re.sub replaces the first match anywhere, the stripper removed
+# degree adverbs from the MIDDLE of a residue -- deleting precisely the marker the
+# predicate-free-object guard downstream looks for. 我家猫很可爱 came back as 家猫可爱 and
+# passed. A cleaner that erases the evidence a guard checks is worse than no guard.
 _FRAME_HEAD = re.compile(
-    rf"^(?:我(?:自己|们)?|我们)(?:{alternation(_HABIT)})?(?:{alternation(_DEGREE)})?"
-    rf"|(?:{alternation(_HABIT)})|(?:{alternation(_DEGREE)})"
+    rf"^(?:我(?:自己|们)?(?:{alternation(_HABIT)})?(?:{alternation(_DEGREE)})?"
+    rf"|(?:{alternation(_HABIT)})|(?:{alternation(_DEGREE)}))"
+)
+# What a residue may not look like. Mask characters are quote placeholders, so a residue
+# made of them means the "object" is a quoted span the masking pass hid. A negation head
+# (没有养猫, 不吃香菜) states the absence of a fact, which is not a fact of that predicate.
+_NOT_A_RESIDUE = re.compile(r"[\x00]|^(?:没|没有|不|别|未|无|非|很|都|也|太)")
+_TRAILING_ASPECT = re.compile(r"(?:了|过|着)$")
+_NAMED_THING = re.compile(r"[\u4e00-\u9fffA-Za-z0-9]")
+# A residue that opens with another person is not a fact about the user, whatever verb
+# follows it. 我 only marks the clause as first-person; 「我女儿喜欢跳舞」 is about the
+# daughter. This is the same error class the reported-speech guards already refuse, and
+# it is the expensive direction: the companion would store someone else's preference as
+# the user's own.
+_THIRD_PARTY_HEAD = re.compile(
+    "^(?:他|她|它|人家|"
+    "(?:女儿|儿子|闺女|孩子|宝宝|婴儿|妈妈|爸爸|妈|爸|父亲|母亲|父母|爸妈|家人|家属|"
+    "哥哥|姐姐|弟弟|妹妹|老婆|老公|妻子|丈夫|爱人|女朋友|男朋友|"
+    "同事|朋友|队友|室友|客户|学生|老师|老板|领导|医生|律师))"
 )
 
 
 def residual_span(clause: str) -> str | None:
     """Strip subject and framing so a semantic strategy can compare like with like.
 
-    ``我周末一般去跑步`` yields ``去跑步``. Returns None when the residue is too short
-    or still carries a second predication, which is the same rejection the rule table
-    applies -- an embedding may pick a predicate, it must not license a clause as an
-    object.
+    ``我周末一般去跑步`` yields ``去跑步``. Returns None when nothing name-like survives:
+    a residue that still carries a negation head, an aspect tail, the quote mask, a
+    further predication, or no real characters at all is rejected for the same reason
+    the rule table rejects it -- an embedding may pick a predicate, it must not license
+    a clause as an object.
     """
     text = clause.strip()
     while True:
@@ -314,9 +368,14 @@ def residual_span(clause: str) -> str | None:
             break
         text = stripped
     text = _QUANTIFIER_HEAD.sub("", text).strip()
+    text = _TRAILING_ASPECT.sub("", text)
     if len(text) < 2 or len(text) > 24:
         return None
-    if _NOT_A_NOUN_PHRASE.search(text) or _VALUE_HEAD.search(text):
+    if _NOT_A_RESIDUE.search(text) or _NOT_A_NOUN_PHRASE.search(text):
+        return None
+    if _THIRD_PARTY_HEAD.search(text):
+        return None
+    if not _NAMED_THING.search(text):
         return None
     return text
 
@@ -339,9 +398,9 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
         pending_signal: ImportanceSignal | None = None
         for clause, signal in sentence:
             matched = _match_rule(clause)
-            matched_fact = matched is not None
-            if matched is not None:
-                predicate, value = matched
+            matched_fact = matched.claimed
+            if matched.claimed:
+                predicate, value = matched.predicate, matched.value
                 key = (
                     predicate,
                     value if predicate in MULTI_VALUED_PREDICATES else "",

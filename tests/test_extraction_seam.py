@@ -27,6 +27,7 @@ from sora.cognition.encoding import (
 from sora.cognition.extractors import (
     RULE_CONFIDENCE,
     ExtractionPipeline,
+    ExtractionProposal,
     SemanticClauseStrategy,
     semantic_strategy_from_env,
 )
@@ -287,3 +288,201 @@ async def test_a_clause_one_strategy_refused_stays_available_to_the_next() -> No
         (_strategy(min_cosine=0.99), refused)
     ).extract("我周末去跑步。")
     assert list(refused.seen) == ["我周末去跑步"], "an abstained clause was dropped from the seam"
+
+
+@pytest.mark.asyncio
+async def test_guard_rejected_clauses_never_reach_the_semantic_path() -> None:
+    """A clause the guards vetoed is not material for a second, fuzzier opinion.
+
+    「我没有养猫」 matches no frame at all (negation sits between 我 and 养), so "the rules
+    abstained" is true of it in a way that would be dangerous if it were handed over: the
+    only object available is 没有养猫, which states the absence of the fact. Same class:
+    a family member's preference, and a clause whose value opens with a duration.
+
+    Checked twice -- once that the seam hands over nothing, and once that even a strategy
+    proposing whatever it is given (at confidence 0.99) can produce nothing from these.
+    """
+
+    class Recorder:
+        name = "recorder"
+        requires_provider = True
+
+        def __init__(self) -> None:
+            self.seen: Sequence[str] = ()
+
+        async def propose(self, clauses: Sequence[str]) -> list[object]:
+            self.seen = clauses
+            return []
+
+    class Greedy:
+        name = "greedy"
+        requires_provider = True
+
+        async def propose(self, clauses: Sequence[str]) -> list[ExtractionProposal]:
+            return [
+                ExtractionProposal("likes", clause, self.name, 0.99, clause) for clause in clauses
+            ]
+
+    denied = (
+        "我没有养猫。",
+        "我不吃香菜。",
+        "我做了五年数据清洗。",
+        "我家猫很可爱。",
+        "我女儿喜欢跳舞。",
+        "我爱人做会计。",
+        "我同事喜欢爬山。",
+        "我妈妈爱看电视剧。",
+    )
+    for message in denied:
+        recorder = Recorder()
+        facts = await ExtractionPipeline((recorder,)).extract(message)
+        assert not recorder.seen, f"{message} reached the semantic path as {recorder.seen}"
+        assert facts == [], f"{message} produced {facts}"
+        greedy = await ExtractionPipeline((Greedy(),)).extract(message)
+        assert greedy == [], f"{message} stored via a greedy strategy: {greedy}"
+
+
+def test_residual_span_refuses_negation_quotes_and_empty_shells() -> None:
+    from sora.cognition.encoding import residual_span
+
+    assert residual_span("我没有养猫") is None
+    assert residual_span("我不吃香菜") is None
+    assert residual_span("去跑步了") == "去跑步"
+    assert residual_span("周末一般去跑步") == "去跑步"
+    # A quoted span is masked out before extraction; the mask must never become an object.
+    assert residual_span("\x00\x00\x00\x00\x00") is None
+    assert residual_span("，、。") is None
+
+
+def test_every_seeded_predicate_can_actually_be_stored_by_the_pipeline() -> None:
+    """Seeds for single-valued slots are decoration: the pipeline drops them.
+
+    works_as and likes_season were seeded and could never produce anything, which made
+    six seed groups look like four working ones.
+    """
+    from sora.cognition.extractors import _SEMANTIC_SEEDS  # noqa: SLF001 - audited here
+    from sora.cognition.predicates import MULTI_VALUED_PREDICATES
+
+    dead = sorted(set(_SEMANTIC_SEEDS) - set(MULTI_VALUED_PREDICATES))
+    assert not dead, f"seeded but never storable: {dead}"
+
+
+@pytest.mark.asyncio
+async def test_a_fuzzier_later_proposal_cannot_retire_an_explicit_statement(tmp_path) -> None:
+    """Storage, not just the pipeline, has to hold the line on certainty.
+
+    The user states 喜欢加班 (explicit, confidence 1.0). A derived candidate then claims
+    dislikes/加班 at 0.7 in the same turn. Recency alone used to decide the supersede, so
+    the explicit fact ended up superseded by the guess.
+    """
+    from sora.cognition.store import CognitionStore
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "certainty.db")
+    await apply_migrations(engine)
+    try:
+        store = CognitionStore(engine)
+        first = await store.append_evidence(content="我喜欢加班", source="test")
+        second = await store.append_evidence(content="周末加班", source="test")
+        explicit = await store.upsert_assertion(
+            subject="user",
+            predicate="likes",
+            object="加班",
+            source_evidence_id=first,
+            confidence=1.0,
+        )
+        assert explicit is not None
+        guess = await store.upsert_assertion(
+            subject="user",
+            predicate="dislikes",
+            object="加班",
+            source_evidence_id=second,
+            confidence=0.7,
+        )
+        active = [a for a in await store.list_active_assertions() if a.object == "加班"]
+        assert [a.predicate for a in active] == ["likes"], [
+            (a.predicate, a.confidence, a.status) for a in active
+        ]
+        assert guess is None or guess.status != "active" or not active[0].id != guess.id
+    finally:
+        await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_an_explicit_self_correction_still_overrides_at_equal_confidence(
+    tmp_path,
+) -> None:
+    """The certainty floor must not freeze the record: users change their minds."""
+    from sora.cognition.store import CognitionStore
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "revision.db")
+    await apply_migrations(engine)
+    try:
+        store = CognitionStore(engine)
+        first = await store.append_evidence(content="我喜欢咖啡", source="test")
+        second = await store.append_evidence(content="我不喜欢咖啡了", source="test")
+        assert await store.upsert_assertion(
+            subject="user", predicate="likes", object="咖啡", source_evidence_id=first
+        )
+        assert await store.upsert_assertion(
+            subject="user", predicate="dislikes", object="咖啡", source_evidence_id=second
+        )
+        active = [a for a in await store.list_active_assertions() if a.object == "咖啡"]
+        assert [a.predicate for a in active] == ["dislikes"], active
+    finally:
+        await dispose_engine(engine)
+
+
+def test_the_frame_stripper_only_acts_at_the_left_edge() -> None:
+    """A cleaner must not delete the very marker the object guard looks for.
+
+    Unanchored alternatives in `_FRAME_HEAD` let re.sub remove a degree adverb from
+    anywhere in the residue, so 「我家猫很可爱」 was rewritten into 家猫可爱 and then passed
+    the not-a-noun-phrase check. Stripping a leading frame to get 去跑步 is the point;
+    silently editing the middle is not.
+    """
+    from sora.cognition.encoding import residual_span
+
+    assert residual_span("我家猫很可爱") is None
+    assert residual_span("我周末一般去跑步") == "去跑步"
+    assert residual_span("周末一般去跑步") == "去跑步"
+    assert residual_span("我爱人做会计") is None
+
+
+def test_a_residue_opening_with_another_person_is_not_a_user_fact() -> None:
+    """「我女儿喜欢跳舞」 is about the daughter.
+
+    我 marks the clause first-person, which is not the same as the *subject* being the
+    user. This is the same expensive direction as reported speech: the companion stores
+    somebody else's preference as the user's own.
+    """
+    from sora.cognition.encoding import _THIRD_PARTY_HEAD, residual_span  # noqa: SLF001
+
+    for clause in ("我女儿喜欢跳舞", "我爱人做会计", "我同事喜欢爬山", "我妈妈爱看电视剧"):
+        assert residual_span(clause) is None, clause
+    # Negative control: no empty alternation, which would reject everything instead.
+    assert not _THIRD_PARTY_HEAD.search("爬山")
+    assert not _THIRD_PARTY_HEAD.search("三花")
+
+
+@pytest.mark.asyncio
+async def test_the_seam_reverifies_an_object_a_strategy_handed_back() -> None:
+    """A strategy cannot store a whole clause as an object, however confident it claims."""
+
+    class Sloppy:
+        name = "sloppy"
+        requires_provider = True
+
+        async def propose(self, clauses: Sequence[str]) -> list[ExtractionProposal]:
+            return [
+                ExtractionProposal("likes", clause, self.name, 0.99, clause)
+                for clause in clauses
+            ]
+
+    facts = await ExtractionPipeline((Sloppy(),)).extract("我周末一般去跑步。")
+    assert facts == [], facts
+
+    tight = _strategy()
+    stored = await ExtractionPipeline((tight,)).extract("我周末一般去爬山。")
+    assert [item["object"] for item in stored] == ["去爬山"], stored

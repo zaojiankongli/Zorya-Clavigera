@@ -45,8 +45,8 @@ def test_parse_accepts_the_checked_in_dataset() -> None:
     path = Path(__file__).resolve().parents[1] / "evals" / "persona_dialogue_v1.json"
     dataset = parse_persona_dialogue_dataset(json.loads(path.read_text(encoding="utf-8")))
     assert dataset.dataset_id == "sora-persona-dialogue-v1"
-    assert dataset.version == 1
-    assert dataset.case_count == 8
+    assert dataset.version == 2
+    assert dataset.case_count == 10
     intents = {case.intent for case in dataset.cases}
     assert {
         "short_greeting",

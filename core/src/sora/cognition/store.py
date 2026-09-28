@@ -432,6 +432,25 @@ class CognitionStore:
                 and latest_prior["assertion_event_jd"] is not None
                 and evidence_event_jd < float(latest_prior["assertion_event_jd"])
             )
+            # `prior` is the slot's conflict set: the same predicate (plus, for a
+            # multi-valued predicate, the same object) or the opposite predicate on the
+            # same object. Only the opposite-predicate rows are a *contradiction*; a
+            # same-predicate row is a revision, and revisions must keep working whatever
+            # the confidences say -- someone who changes their name is not outranked by
+            # their old one. Certainty therefore blocks a fuzzier contradiction only.
+            contradicted = [
+                row
+                for row in prior
+                if str(row["predicate"]) != predicate
+                and float(row["confidence"] or 0.0) > confidence
+            ]
+            if contradicted:
+                # A later, fuzzier proposal must not retire an earlier explicit statement:
+                # likes/加班 stated by the user (confidence 1.0) used to be superseded by a
+                # derived dislikes/加班 (0.7) merely because it arrived second. Refusing it
+                # also stops both readings from staying active at once. Explicit
+                # self-corrections still apply, since their confidences are equal.
+                return None
             for row in (() if late_conflict else prior):
                 await conn.execute(
                     text(

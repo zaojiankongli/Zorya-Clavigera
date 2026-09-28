@@ -90,8 +90,25 @@ class PromptAssemblyRegistry:
         return tuple(by_id[step_id] for step_id in requested)
 
 
+# Base priority of a retrieved user memory fact. Named because the ordering is a
+# guarantee, not a detail: the companion's own persona content must sit below it so that
+# a tight context window drops the companion's hobbies before it drops the user's name.
+MEMORY_FACT_PRIORITY = 70
+
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
+        PromptAssemblySpec(
+            # 早空's own life, as a contributor rather than static persona text: it must
+            # sit *below* memory facts in priority so that a tight context window drops my
+            # hobbies before the user's name. Measured: folded into the system prompt it
+            # pushed the stress profile's context_recall from 1.0 to 0.33.
+            "persona.self_life",
+            15,
+            kind="persona_self_life",
+            section="persona",
+            priority=40,
+            instruction_class="subjective_interpretation",
+        ),
         PromptAssemblySpec(
             "committer.snapshot",
             10,

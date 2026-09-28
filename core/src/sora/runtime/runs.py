@@ -57,6 +57,7 @@ from sora.runtime.context import (
 )
 from sora.runtime.prompt import (
     DEFAULT_PROMPT_ASSEMBLY_REGISTRY,
+    MEMORY_FACT_PRIORITY,
     PromptAssemblyRegistry,
     PromptStepHandler,
 )
@@ -229,6 +230,7 @@ class RunController:
             )
         self._runtime_timing_sink = runtime_timing_sink
         default_handlers: dict[str, PromptStepHandler] = {
+            "persona.self_life": self._prompt_self_life,
             "committer.snapshot": self._prompt_committer_snapshot,
             "relationship.prompt_snippet": self._prompt_relationship,
             "care.prompt_context": self._prompt_care,
@@ -529,6 +531,12 @@ class RunController:
                 )
             )
         return items
+
+    async def _prompt_self_life(self, _user_text: str) -> str | None:
+        """早空's own declared life, contributed under a priority memory facts outrank."""
+        from sora.persona.registry import SELF_LIFE_TEXT
+
+        return SELF_LIFE_TEXT
 
     async def _prompt_committer_snapshot(self, _user_text: str) -> str | None:
         if self._committer is None:
@@ -832,7 +840,7 @@ class RunController:
                                         source_ref=f"entity:{entity['entity_id']}",
                                         section="entities",
                                         instruction_class="memory_fact",
-                                        priority=70,
+                                        priority=MEMORY_FACT_PRIORITY,
                                     )
                                 )
                     if self._episodes is not None:
@@ -889,7 +897,7 @@ class RunController:
                                 perspective="user",
                                 section="memory",
                                 instruction_class="memory_fact",
-                                priority=70
+                                priority=MEMORY_FACT_PRIORITY
                                 + int(getattr(assertion, "importance_level", 0) or 0) * 10,
                             )
                         )

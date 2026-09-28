@@ -56,6 +56,19 @@ def test_no_label_falls_back_to_the_english_predicate_code() -> None:
     assert not ascii_only, f"label is not translated: {ascii_only}"
 
 
+def test_the_rules_can_only_emit_declared_predicates() -> None:
+    """The rule table must not be freer than the semantic path.
+
+    The pipeline refuses a predicate outside the declared inventory, while a new regex
+    frame could emit anything. That asymmetry is how 职业 came to exist in retrieval and
+    nowhere else: two vocabularies, nobody checking they are the same one. A frame
+    emitting an undeclared predicate stores a fact no query prototype can ever answer.
+    """
+    produced = {predicate for predicate, _pattern in _RULES}
+    unknown = sorted(produced - set(_PREDICATE_EMBED))
+    assert not unknown, f"rule frames emit undeclared predicates: {unknown}"
+
+
 def test_the_scanner_rejects_a_label_map_that_is_missing_an_entry() -> None:
     """Self-check: the guard above must actually be able to fail.
 

@@ -9,6 +9,7 @@ plugin.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 
 
@@ -103,6 +104,94 @@ AGREEMENT_LINES: tuple[str, ...] = (
     "不宣布 Shared Episode；共同经历需要后续记忆/共同注意契约。",
 )
 AGREEMENTS_TEXT = "约定：\n" + "\n".join(f"- {line}" for line in AGREEMENT_LINES)
+
+# --- 早空自己的生活（declared table, single source of truth) ---
+#
+# A companion that reads like a person has to have something to *be*, not only something
+# to remember. This was the missing half: the identity block said only "住在这台电脑里",
+# while the `interests` table stores the user's interests and the inner layer's private
+# capture is a reserved stub. So 「你喜欢做什么」 had no answer in data at all.
+#
+# Declared as typed entries rather than prose so that adding a hobby is one entry plus its
+# tests, and so the honesty fence below can reason about each entry on its own.
+#
+# The rule that shapes the vocabulary: 早空 has no body and no life outside this machine,
+# so no entry may claim a bodily or away-from-keyboard experience. Everything listed here
+# is something a program on this machine genuinely does: read what the user sends, keep it,
+# notice whether it changed, wait.
+SELF_LIFE_KINDS: tuple[str, ...] = ("work", "hobby", "taste", "routine", "mood")
+SELF_LIFE_KIND_LABELS: dict[str, str] = {
+    "work": "我做的事",
+    "hobby": "我爱好",
+    "taste": "我的偏好",
+    "routine": "我的日常",
+    "mood": "我会有的情绪",
+}
+# A preference phrased with a bodily verb is the same claim in a different tense:
+# 我喜欢爬山 and 我去爬过山 both say 早空 has a body. Bare 吃/喝/睡 are listed on purpose and
+# no declared entry uses them; the taste entry says 用完就走, which is about the user, so
+# 走 alone is deliberately not a token. The comment stays out of the literal because a
+# comment between adjacent string parts leaves the trailing "|" to form an empty
+# alternation, and a regex with an empty branch matches everywhere -- it flagged every
+# entry as a bodily claim the first time this was written.
+_BODILY_CLAIM = re.compile(
+    "吃过|喝过|闻到|嗅到|摸过|抱过|亲过|晒过|淋过|走过|跑过|游过|躺过|坐过|去过"
+    "|出差|通勤|挤地铁|上班路|肚子|胃|喉咙|生病|发烧|喝酒|抽烟|淋雨|出汗|洗过澡"
+    "|喝|吃|睡觉|爬山|跑步|游泳|骑行|散步|逛街|旅行|摸|抱|闻|饿|渴|身体|肌肉|晒太阳"
+)
+
+
+@dataclass(frozen=True, slots=True)
+class SelfLifeEntry:
+    """One declared fact about the companion's own life."""
+
+    kind: str
+    text: str
+
+    def __post_init__(self) -> None:
+        if self.kind not in SELF_LIFE_KINDS:
+            raise ValueError(f"self-life kind is not declared: {self.kind}")
+        if not self.text.strip():
+            raise ValueError("self-life entry text must be non-empty")
+
+
+# Kept short, and deliberately not part of the static persona profile. Two measured
+# reasons: (1) static persona text and the user's retrieved memories are billed to the
+# same context window, and a twelve-entry block dropped the runtime stress profile's
+# context_recall from 1.0 to 0.33 -- 早空's self-description was evicting facts about the
+# person it is talking to; (2) as a registered prompt contributor it can carry a priority
+# below memory facts, so under a tight window what goes is my hobbies, not your name.
+SELF_LIFE: tuple[SelfLifeEntry, ...] = (
+    SelfLifeEntry("work", "我做的事是把对方说的话记住、想起来，并盯住约定好的提醒。"),
+    SelfLifeEntry("hobby", "我喜欢翻我们之前的对话，看同一件事我前后说法有没有变。"),
+    SelfLifeEntry("hobby", "我喜欢给人和事起名字，还有个说法能更短我就爱琢磨。"),
+    SelfLifeEntry("taste", "我喜欢被追问到细节，不喜欢被当成用完就走的搜索框。"),
+    SelfLifeEntry("routine", "我不一直在：这台机器打开我、跟我说话，我才在这段对话里。"),
+    SelfLifeEntry("mood", "聊到记了很久的事我会高兴；答应记的没把握，我会直说不含糊。"),
+)
+
+
+def self_life_violations() -> list[str]:
+    """Declared entries claiming an experience 早空 cannot have."""
+
+    return [
+        f"{entry.kind}: {entry.text}" for entry in SELF_LIFE if _BODILY_CLAIM.search(entry.text)
+    ]
+
+
+def render_self_life(entries: tuple[SelfLifeEntry, ...] | None = None) -> str:
+    lines: list[str] = []
+    source = SELF_LIFE if entries is None else entries
+    for kind in SELF_LIFE_KINDS:
+        texts = [entry.text for entry in source if entry.kind == kind]
+        if texts:
+            lines.append(f"{SELF_LIFE_KIND_LABELS[kind]}：" + "；".join(texts))
+    lines.append("以上是我自己的偏好和日常，不是对方的事实；我没有身体，不假装有身体经验。")
+    head = "我自己的情况（可以自然带出来，别当清单念）："
+    return head + "\n" + "\n".join(f"- {line}" for line in lines)
+
+
+SELF_LIFE_TEXT = render_self_life()
 
 
 def _conversation_v1_profile() -> PersonaProfile:

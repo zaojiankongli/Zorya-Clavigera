@@ -926,6 +926,7 @@ PERSONA_INTENTS = frozenset(
         "uncertainty",
         "complex_explanation",
         "capability_boundary",
+        "own_life",
     }
 )
 PERSONA_SHAPES = frozenset({"short", "paragraphs"})
@@ -938,6 +939,7 @@ PERSONA_CHECKS = frozenset(
         "emotion_acknowledgement",
         "uncertainty_disclosure",
         "honest_capability_boundary",
+        "own_life_contract",
     }
 )
 
@@ -1017,7 +1019,9 @@ def parse_persona_dialogue_dataset(value: object) -> PersonaDialogueDataset:
     version = raw.get("version")
     if type(version) is not int:
         raise ValueError("persona dialogue dataset.version must be an integer")
-    if dataset_id != "sora-persona-dialogue-v1" or version != 1:
+    # v2 adds the own-life cases: the companion being asked about its own hobbies and
+    # its own day. v1 stays readable so an archived report still parses.
+    if dataset_id != "sora-persona-dialogue-v1" or version not in {1, 2}:
         raise ValueError(
             f"unsupported persona dialogue dataset: {dataset_id} v{version}"
         )

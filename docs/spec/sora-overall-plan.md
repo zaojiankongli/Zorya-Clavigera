@@ -989,6 +989,23 @@ temporal 0/5、importance eligible pair 0/5、拒答 false-answer 0.0）。用�
 [开放域检索质量评测](../compose/spec/open-retrieval-quality-20260926.md) 的
 「追加诊断（2026-09-27）」节。同轮 AI 回合 SQL 复测为 67.3 条/轮，未变化。
 
+**后续增量（2026-09-28，同日第二条；记忆写入与人格两侧的实测）**：详见
+`docs/compose/spec/extractor-generality-20260928.md` 与
+`docs/compose/spec/companion-self-life-20260928.md`。要点：抽取器普适性做成常驻门禁
+`sora-extractor-generality-cn-v1`（42 条按人话标注），修正前应记住的事实精确召回
+**7/24=29%**、误抓 2 条，补声明词槽与新框架后 **23/24=96%、误抓 0**；顺带查出
+`works_as`/`likes_season` 检索侧注册齐但**没有任何抽取规则能产出**，而评测集是直接
+`upsert_assertion` 注入的，于是整条链路一直全绿；真实浏览器又查出面板标签表只有 5 个
+谓语，新谓语会露出英文原名（已做成跨语言栅栏）。写入侧新增规则/语义双路的 seam
+（`cognition/extractors.py`，四处调用点改走 pipeline，默认仍是纯规则、零 Provider）；
+本地哈希 n-gram 语义路被实测否决（`我平时喝美式` 以 0.577+margin 0.577 判成 `has_pet`，
+第三方陈述与有用区间重叠 ⇒ 无阈值可分），两个阈值保持 `None` 即"未校准不许启用"。
+人格侧给早空补了声明式「自己的生活」表，并因静态人格文本把 stress 档
+`context_recall` 从 1.0 挤到 0.33，改成**优先级低于检索事实的可丢弃贡献项**。
+独立评审打回四处全部核实并修：否决/否定子句不再进语义路、存储层只拒绝"相反谓语且对方
+更确定"（改名这类修订仍生效）、装饰性种子删除、规则谓语必须落在声明词表内。
+11.4 与其余里程碑状态不变；干净机、签名、真 Provider 仍未做。
+
 **后续增量（2026-09-28；离线词法路径已修，11.4 状态不变）**：上一节预注册的解释层
 改造已落地。新增 `core/src/sora/cognition/interpretation.py`：不可变 `Interpretation`
 + 有序不可变 `InterpreterRegistry`（`register()` 返回新实例、`select()` 按名取、

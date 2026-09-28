@@ -28,12 +28,13 @@ name a predicate the product actually declares.
 from __future__ import annotations
 
 import argparse
+import asyncio
 import json
 import sys
 from pathlib import Path
 from typing import Any
 
-from sora.cognition.encoding import extract_user_assertions
+from sora.cognition.extractors import ExtractionPipeline, semantic_strategy_from_env
 from sora.cognition.retrieval import _PREDICATE_EMBED
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
@@ -81,16 +82,30 @@ def _validate(case: dict[str, Any], seen_ids: set[str]) -> None:
     seen_ids.add(case_id)
 
 
-def _produced(sentence: str) -> list[tuple[str, str]]:
+def _pipeline() -> ExtractionPipeline:
+    """The same seam the runtime uses, so the gate scores what actually writes memory.
+
+    Scoring ``extract_user_assertions`` directly would keep reporting a clean abstain set
+    after a second strategy is calibrated and wired, while the companion stores facts the
+    user never claimed. Unconfigured stays rules-only: no client is built, no call made.
+    """
+    from sora.ports.embedding import build_embedding, embedding_settings_from_env
+
+    embedding = build_embedding() if embedding_settings_from_env() is not None else None
+    strategy = semantic_strategy_from_env(embedding)
+    return ExtractionPipeline(tuple(item for item in (strategy,) if item is not None))
+
+
+async def _produced(pipeline: ExtractionPipeline, sentence: str) -> list[tuple[str, str]]:
     return [
         (str(item["predicate"]), str(item["object"]))
-        for item in extract_user_assertions(sentence)
+        for item in await pipeline.extract(sentence)
     ]
 
 
-def _judge(case: dict[str, Any]) -> dict[str, Any]:
+async def _judge(pipeline: ExtractionPipeline, case: dict[str, Any]) -> dict[str, Any]:
     kind = str(case["kind"])
-    got = _produced(str(case["sentence"]))
+    got = await _produced(pipeline, str(case["sentence"]))
     wanted = case["expected"]
     if kind == "abstain":
         passed = not got
@@ -137,7 +152,7 @@ def _judge(case: dict[str, Any]) -> dict[str, Any]:
     }
 
 
-def main() -> int:
+async def run() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--json-out", type=Path, default=None)
     parser.add_argument("--report-out", type=Path, default=None)
@@ -145,6 +160,7 @@ def main() -> int:
     args = parser.parse_args()
     # The console cannot encode these sentences; the report file is the readable one.
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+    pipeline = _pipeline()
 
     raw = json.loads(DATASET.read_text(encoding="utf-8"))
     if raw.get("dataset_id") != DATASET_ID or raw.get("dataset_version") != DATASET_VERSION:
@@ -159,7 +175,7 @@ def main() -> int:
     if declared is not None and declared != len(cases):
         raise DatasetError(f"case_count declares {declared}, dataset holds {len(cases)}")
 
-    results = [(case, _judge(case)) for case in cases]
+    results = [(case, await _judge(pipeline, case)) for case in cases]
     capture = [(c, r) for c, r in results if c["kind"] == "capture"]
     abstain = [(c, r) for c, r in results if c["kind"] == "abstain"]
     gaps = [(c, r) for c, r in results if c["kind"] == "gap"]
@@ -199,7 +215,8 @@ def main() -> int:
         mark = "PASS" if verdict["passed"] else ("FAIL" if gating else "KNOWN")
         line = f"{mark} {case['id']} [{case['kind']}/{case['group']}] {case['sentence']}"
         if mark != "PASS" and verdict["detail"]:
-            line += f"\n       {verdict['detail']}   produced={_produced(str(case['sentence']))}"
+            produced = await _produced(pipeline, str(case["sentence"]))
+            line += f"\n       {verdict['detail']}   produced={produced}"
         report.append(line)
         print(line.encode("ascii", "backslashreplace").decode("ascii"))
 
@@ -208,7 +225,9 @@ def main() -> int:
         "dataset_version": DATASET_VERSION,
         "dataset_case_count": len(cases),
         "evaluator_version": EVALUATOR_VERSION,
-        "extractor": "rules",
+        "extractor": "rules" if not pipeline.strategies else "+".join(
+            ("rules", *pipeline.strategies)
+        ),
         "capture_cases": len(capture),
         "capture_recall": round(capture_recall, 4),
         "capture_recall_predicate_only": round(predicate_recall, 4),
@@ -248,4 +267,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(asyncio.run(run()))

@@ -25,6 +25,13 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 DOC = ROOT / "docs" / "compose" / "spec" / "handoff-20260922-perf-polish.md"
+# The slice specs that cite scripts and test files. They are checked here because an
+# ungated document drifts: a spec that names a file nobody renamed away is trust the next
+# agent spends. Index and migration claims stay scoped to the handoff document.
+SLICE_DOCS = (
+    ROOT / "docs" / "compose" / "spec" / "extractor-generality-20260928.md",
+    ROOT / "docs" / "compose" / "spec" / "companion-self-life-20260928.md",
+)
 
 
 def main() -> int:
@@ -35,6 +42,13 @@ def main() -> int:
         print(f"handoff document missing: {DOC}")
         return 1
     text = DOC.read_text(encoding="utf-8")
+    texts = [text]
+    for path in SLICE_DOCS:
+        if not path.exists():
+            print(f"slice document missing: {path}")
+            return 1
+        texts.append(path.read_text(encoding="utf-8"))
+    prose = "\n".join(texts)
     problems: list[str] = []
 
     declared = [name for name, _statement in (*_HOTPATH_INDEXES, *_ASSERTION_SALIENCE_INDEXES)]
@@ -42,7 +56,7 @@ def main() -> int:
         if name not in text:
             problems.append(f"index {name} is not documented")
 
-    referenced_scripts = sorted(set(re.findall(r"scripts/([a-z0-9_]+\.py)", text)))
+    referenced_scripts = sorted(set(re.findall(r"scripts/([a-z0-9_]+\.py)", prose)))
     script_roots = (ROOT / "core" / "scripts", ROOT / "scripts")
     for script in referenced_scripts:
         if not any((root / script).is_file() for root in script_roots):
@@ -52,7 +66,7 @@ def main() -> int:
     # scripts/test_flakiness.py is a script whose name happens to start with "test_";
     # the first version of this check reported it as a missing test file.
     referenced_tests = sorted(
-        set(re.findall(r"(?<![\w/])(test_[a-z0-9_]+\.py)\b", text))
+        set(re.findall(r"(?<![\w/])(test_[a-z0-9_]+\.py)\b", prose))
     )
     for test in referenced_tests:
         if (ROOT / "core" / "scripts" / test).exists():

@@ -27,9 +27,14 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from sora.cognition.encoding import extract_user_assertions, residual_span, unclaimed_clauses
+from sora.cognition.encoding import (
+    extract_user_assertions,
+    residual_span,
+    unclaimed_clauses,
+)
 from sora.cognition.predicates import MULTI_VALUED_PREDICATES
 from sora.cognition.retrieval import _PREDICATE_EMBED  # noqa: SLF001 - the declared inventory
+from sora.cognition.salience import extract_importance_signal
 from sora.ports.embedding import EmbeddingClient
 from sora.vector_math import cosine_similarity
 
@@ -65,13 +70,13 @@ _SEMANTIC_SEEDS: dict[str, tuple[str, ...]] = {
         "弹吉他", "做饭", "逛博物馆", "骑行", "游泳", "看小说", "听音乐",
     ),
     "dislikes": ("加班", "挤地铁", "排队", "香菜", "太吵", "开长会", "熬夜", "二手烟"),
-    "works_as": (
-        "做后端", "写代码", "做设计", "做客服", "当老师", "看数据", "运维",
-        "做产品", "画图纸", "跑客户",
-    ),
+    # works_as and likes_season are deliberately absent: they are single-valued slots,
+    # and the pipeline refuses to fill a single-valued slot from a fuzzy span. Seeding
+    # them would be decoration -- the group can never produce anything.
+    # test_every_seeded_predicate_can_actually_be_stored_by_the_pipeline keeps the seed
+    # table and the cardinality table from drifting apart again.
     "sensitive_to": ("花粉", "猫毛", "尘螨", "海鲜", "酒精", "乳糖", "紫外线", "青霉素"),
     "has_pet": ("养猫", "养狗", "一只三花", "仓鼠", "兔子", "鹦鹉", "乌龟"),
-    "likes_season": ("春天", "夏天", "秋天", "冬天"),
 }
 
 
@@ -192,21 +197,47 @@ class SemanticClauseStrategy:
 
 
 class ExtractionPipeline:
-    """Rule facts first, then each registered strategy over the clauses left over."""
+    """Rule facts first, then each registered strategy over the clauses left over.
 
-    def __init__(self, strategies: Sequence[ClauseStrategy] = ()) -> None:
+    One turn passes through this seam four times (memory commit, the fallback ingest,
+    entity derivation, shared-story capture), and every one of them asked for the same
+    facts. The result is a pure function of the message text and the registered
+    strategies, so the repeat runs are cached. That matters more once a strategy needs an
+    embedding: four extractions per turn would be four identical provider calls.
+    """
+
+    def __init__(self, strategies: Sequence[ClauseStrategy] = (), *, cache_size: int = 32) -> None:
         self._strategies = tuple(strategies)
+        self._cache_size = cache_size
+        self._cache: dict[str, list[dict[str, Any]]] = {}
 
     @property
     def strategies(self) -> tuple[str, ...]:
         return tuple(strategy.name for strategy in self._strategies)
 
+    def _remember(self, message: str, facts: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        if len(message) > 4000:
+            return facts
+        if len(self._cache) >= self._cache_size:
+            self._cache.pop(next(iter(self._cache)))
+        self._cache[message] = facts
+        return [dict(item) for item in facts]
+
     async def extract(self, message: str) -> list[dict[str, Any]]:
+        cached = self._cache.get(message)
+        if cached is not None:
+            return [dict(item) for item in cached]
         facts: list[dict[str, Any]] = [
             {**item, "confidence": RULE_CONFIDENCE, "extracted_by": "rules"}
             for item in extract_user_assertions(message)
         ]
         seen = {(str(item["predicate"]), str(item["object"])) for item in facts}
+        # The objects the rule table claimed, so a proposal about the same thing under a
+        # different predicate can be recognised as a contradiction rather than appended.
+        # Storage compares timestamps, not confidence, so a low-confidence second opinion
+        # that lands after a rule fact would otherwise supersede it: 「我喜欢加班，周末加班」
+        # used to leave dislikes/加班 active and likes/加班 superseded.
+        rule_objects = {str(item["object"]) for item in facts}
         remaining = unclaimed_clauses(message)
         for strategy in self._strategies:
             if not remaining:
@@ -216,25 +247,37 @@ class ExtractionPipeline:
             for proposal in proposals:
                 if proposal.predicate not in _PREDICATE_EMBED:
                     continue
+                # The object is re-verified here rather than trusted. A strategy that
+                # hands back the whole clause (「我周末一般去跑步」) or a negation would
+                # otherwise store a sentence as a fact, and the guard that stops it belongs
+                # to the seam, not to each strategy's good manners.
+                if residual_span(proposal.object) != proposal.object:
+                    continue
                 if proposal.predicate not in MULTI_VALUED_PREDICATES:
                     # A single-valued slot (name, lives_in) is a claim the rule table
                     # deliberately declined; a fuzzy span must not fill it in.
                     continue
                 key = (proposal.predicate, proposal.object)
-                if key in seen:
+                if key in seen or proposal.object in rule_objects:
                     continue
                 seen.add(key)
-                facts.append(
-                    {
-                        "subject": "user",
-                        "predicate": proposal.predicate,
-                        "object": proposal.object,
-                        "confidence": proposal.confidence,
-                        "extracted_by": proposal.strategy,
-                    }
-                )
+                entry: dict[str, Any] = {
+                    "subject": "user",
+                    "predicate": proposal.predicate,
+                    "object": proposal.object,
+                    "confidence": proposal.confidence,
+                    "extracted_by": proposal.strategy,
+                }
+                # Salience must not be a rule-path-only property: 重视度 is part of what
+                # the memory layer is for, and a cue sitting inside this very clause is
+                # evidence whether or not a frame recognised the fact around it.
+                signal = extract_importance_signal(proposal.clause)
+                if signal is not None:
+                    entry["importance_level"] = int(signal.level)
+                    entry["importance_basis"] = signal.basis.value
+                facts.append(entry)
             remaining = [clause for clause in remaining if clause not in consumed]
-        return facts
+        return self._remember(message, facts)
 
 
 def semantic_strategy_from_env(

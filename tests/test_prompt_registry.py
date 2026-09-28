@@ -20,6 +20,7 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
     assert [spec.id for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs] == [
         "committer.snapshot",
+        "persona.self_life",
         "relationship.prompt_snippet",
         "care.prompt_context",
         "reflection.list_active",
