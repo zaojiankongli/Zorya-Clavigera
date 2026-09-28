@@ -425,6 +425,39 @@ EVALUATIONS: tuple[EvaluationSpec, ...] = (
         component="C5",
     ),
     EvaluationSpec(
+        id="c0-extractor-generality",
+        title="C0 extractor generality over personal-life Chinese",
+        script="eval_extractor_generality.py",
+        output_parser="generality-lines",
+        metrics_parser="extractor-generality-metrics-json",
+        required_metrics=(
+            "dataset_id",
+            "dataset_version",
+            "dataset_case_count",
+            "extractor",
+            "capture_cases",
+            "capture_recall",
+            "capture_recall_predicate_only",
+            "abstain_cases",
+            "abstain_clean",
+            "over_capture",
+            "gap_cases",
+            "slot_coverage",
+            "missing_slots",
+            "gating_cases",
+            "known_limitation_open",
+            "evaluator_version",
+        ),
+        version="1",
+        component="C0",
+        expected_cases=41,
+        dataset_id="sora-extractor-generality-cn-v1",
+        dataset_version=1,
+        dataset_case_count=42,
+        dataset_case_field="dataset_case_count",
+        diagnostic_metrics=("extractor_generality",),
+    ),
+    EvaluationSpec(
         id="embedding-chinese-provider",
         title="Chinese embedding and fused retrieval evaluation",
         script="eval_embedding_chinese.py",
@@ -1971,8 +2004,45 @@ def _parse_embedding_metrics_json(
     return metrics
 
 
+def _parse_generality_lines(output: str) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for line in output.splitlines():
+        match = re.match(
+            r"^(PASS|FAIL)\s+(GEN-[ACG]\d{2})\s+\[([a-z]+)/([a-z_]+)\]\s*(.*)$", line.strip()
+        )
+        if match:
+            mark, case_id, kind, group, detail = match.groups()
+            cases.append(
+                {
+                    "id": case_id,
+                    "status": mark,
+                    "name": f"{kind}/{group}",
+                    "detail": detail.strip() if mark == "FAIL" else None,
+                }
+            )
+    return cases
+
+
+def _parse_generality_metrics_json(output: str) -> dict[str, Any] | None:
+    metrics: dict[str, Any] | None = None
+    for line in output.splitlines():
+        if not line.startswith("EXTRACTOR_GENERALITY_METRICS "):
+            continue
+        try:
+            value = json.loads(line.split(" ", 1)[1])
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        if any(key not in value for key in ("capture_cases", "abstain_cases", "gap_cases")):
+            return None
+        metrics = value
+    return metrics
+
+
 _OUTPUT_PARSERS: dict[str, Callable[[str], list[dict[str, Any]]]] = {
     "c0-lines": _parse_c0_lines,
+    "generality-lines": _parse_generality_lines,
     "embedding-gates": _parse_embedding_gates,
     "memory-quality-lines": _parse_memory_quality_lines,
     "open-retrieval-lines": _parse_open_retrieval_lines,
@@ -1985,6 +2055,7 @@ _OUTPUT_PARSERS: dict[str, Callable[[str], list[dict[str, Any]]]] = {
 
 _METRICS_PARSERS: dict[str, Callable[[str], dict[str, Any] | None]] = {
     "embedding-metrics-json": _parse_embedding_metrics_json,
+    "extractor-generality-metrics-json": _parse_generality_metrics_json,
     "open-embedding-metrics-json": _parse_open_embedding_metrics_json,
     "open-retrieval-metrics-json": _parse_open_retrieval_metrics_json,
     "persona-dialogue-metrics-json": _parse_persona_dialogue_metrics_json,

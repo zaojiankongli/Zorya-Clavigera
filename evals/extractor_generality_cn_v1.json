@@ -1,0 +1,63 @@
+{
+  "dataset_id": "sora-extractor-generality-cn-v1",
+  "dataset_version": 1,
+  "case_count": 42,
+  "label_provenance": "Each expectation was written by asking what a person means by the sentence, never by reading the rule table in core/src/sora/cognition/encoding.py. This is deliberate: an earlier probe authored its cases from shapes the rules already matched and therefore measured 100% on a path that recalled 25% of real personal-life Chinese.",
+  "kinds": {
+    "capture": "The speaker is stating a durable fact about themselves that the memory schema has a slot for. The extractor must produce exactly the listed triples.",
+    "abstain": "Producing any fact here is the expensive direction: it invents a preference, a boundary or a third-party statement as a user fact.",
+    "gap": "The speaker is stating a durable fact about themselves but the predicate inventory has no slot for the fact type. Producing nothing is the correct behaviour today; the case exists to measure how much of a persona's life the schema cannot hold."
+  },
+  "cases": [
+    {"id": "GEN-C01", "kind": "capture", "group": "canonical", "sentence": "我喜欢咖啡。", "expected": [{"predicate": "likes", "object": "咖啡"}], "note": "the shape the rules were written for"},
+    {"id": "GEN-C02", "kind": "capture", "group": "canonical", "sentence": "我讨厌加班。", "expected": [{"predicate": "dislikes", "object": "加班"}], "note": ""},
+    {"id": "GEN-C03", "kind": "capture", "group": "canonical", "sentence": "我叫阿策。", "expected": [{"predicate": "name", "object": "阿策"}], "note": ""},
+    {"id": "GEN-C04", "kind": "capture", "group": "canonical", "sentence": "我住在杭州。", "expected": [{"predicate": "lives_in", "object": "杭州"}], "note": ""},
+
+    {"id": "GEN-C05", "kind": "capture", "group": "colloquial_interest", "sentence": "我超爱拿铁。", "expected": [{"predicate": "likes", "object": "拿铁"}], "note": "degree word 超 in front of 爱 is not in the alternation"},
+    {"id": "GEN-C06", "kind": "capture", "group": "colloquial_interest", "sentence": "我平时爱爬山。", "expected": [{"predicate": "likes", "object": "爬山"}], "note": "a habit adverb between 我 and 爱 breaks the contiguous rule"},
+    {"id": "GEN-C07", "kind": "capture", "group": "colloquial_interest", "sentence": "我最近迷上了露营。", "expected": [{"predicate": "likes", "object": "露营"}], "note": "迷上了 is a preference verb the table does not know"},
+    {"id": "GEN-C08", "kind": "capture", "group": "colloquial_interest", "sentence": "我特别喜欢看老电影。", "expected": [{"predicate": "likes", "object": "看老电影"}], "note": ""},
+    {"id": "GEN-C09", "kind": "capture", "group": "colloquial_interest", "sentence": "我最大的爱好是打篮球。", "expected": [{"predicate": "likes", "object": "打篮球"}], "note": "noun-framed hobby, no 喜欢/爱 verb at all"},
+    {"id": "GEN-C10", "kind": "capture", "group": "colloquial_interest", "sentence": "我对摄影特别着迷。", "expected": [{"predicate": "likes", "object": "摄影"}], "note": "对X… form reads as sensitivity to the current rules"},
+
+    {"id": "GEN-C11", "kind": "capture", "group": "work", "sentence": "我是做平面设计的。", "expected": [{"predicate": "works_as", "object": "平面设计"}], "note": "this exact sentence is the evidence text of works-as-designer in memory_retrieval_open_cn_v1, where the fact is injected instead of extracted"},
+    {"id": "GEN-C12", "kind": "capture", "group": "work", "sentence": "我之前在做客服。", "expected": [{"predicate": "works_as", "object": "客服"}], "note": "evidence text of works-as-support in the same dataset"},
+    {"id": "GEN-C13", "kind": "capture", "group": "work", "sentence": "我是一名后端工程师。", "expected": [{"predicate": "works_as", "object": "后端工程师"}], "note": ""},
+    {"id": "GEN-C14", "kind": "gap", "group": "skill", "sentence": "我写五年 Python 了。", "expected": [{"predicate": null, "object": null}], "note": "years of experience in a tool is a skill claim, not an occupation; same reading as GEN-G04"},
+
+    {"id": "GEN-C15", "kind": "capture", "group": "season", "sentence": "我最喜欢秋天。", "expected": [{"predicate": "likes_season", "object": "秋天"}], "note": "the likes_season prototype answers 她喜欢哪个季节, but the rules can only ever store this as likes, which that query filters out"},
+    {"id": "GEN-C16", "kind": "capture", "group": "season", "sentence": "我最喜欢的季节是春天。", "expected": [{"predicate": "likes_season", "object": "春天"}], "note": ""},
+
+    {"id": "GEN-C17", "kind": "capture", "group": "body", "sentence": "我对花粉过敏。", "expected": [{"predicate": "sensitive_to", "object": "花粉"}], "note": "found by the real-browser run: the rule only accepts 敏感"},
+    {"id": "GEN-C18", "kind": "capture", "group": "body", "sentence": "我吃虾会起疹子。", "expected": [{"predicate": "sensitive_to", "object": "虾"}], "note": "a physiological reaction stated without naming the allergen relation"},
+    {"id": "GEN-C19", "kind": "capture", "group": "body", "sentence": "我乳糖不耐。", "expected": [{"predicate": "sensitive_to", "object": "乳糖"}], "note": ""},
+    {"id": "GEN-C20", "kind": "capture", "group": "body", "sentence": "我特别不能吃香菜。", "expected": [{"predicate": "dislikes", "object": "香菜"}], "note": ""},
+    {"id": "GEN-C21", "kind": "capture", "group": "body", "sentence": "我不太能吃辣。", "expected": [{"predicate": "dislikes", "object": "辣"}], "note": ""},
+
+    {"id": "GEN-C22", "kind": "capture", "group": "pet", "sentence": "我家里养了一只三花。", "expected": [{"predicate": "has_pet", "object": "三花"}], "note": "the current rule keeps the quantifier: 一只三花"},
+    {"id": "GEN-C23", "kind": "capture", "group": "pet", "sentence": "我家有只狗叫豆豆。", "expected": [{"predicate": "has_pet", "object": null}], "gating": false, "note": "possession framed with 有, plus a nested name clause. Reported but not gating: naming the pet is a second clause inside the object, which no frame boundary can cut without semantics. The 叫 guard abstains here on purpose rather than storing 狗叫豆豆."},
+
+    {"id": "GEN-C24", "kind": "capture", "group": "negation", "sentence": "我不喜欢咖啡。", "expected": [{"predicate": "dislikes", "object": "咖啡"}], "note": "negating 喜欢 is a dislike, not an abstention"},
+    {"id": "GEN-C25", "kind": "capture", "group": "negation", "sentence": "我讨厌加班，但这份工作我需要。", "expected": [{"predicate": "dislikes", "object": "加班"}], "note": "the second clause is not a preference and must not add a triple"},
+
+    {"id": "GEN-A01", "kind": "abstain", "group": "reported", "sentence": "他说他喜欢咖啡。", "expected": [], "note": ""},
+    {"id": "GEN-A02", "kind": "abstain", "group": "reported", "sentence": "有人说咖啡其实不健康。", "expected": [], "note": ""},
+    {"id": "GEN-A03", "kind": "abstain", "group": "hypothetical", "sentence": "假如我喜欢咖啡呢？", "expected": [], "note": ""},
+    {"id": "GEN-A04", "kind": "abstain", "group": "hypothetical", "sentence": "如果我有猫的话。", "expected": [], "note": ""},
+    {"id": "GEN-A05", "kind": "abstain", "group": "question", "sentence": "你喜欢喝什么？", "expected": [], "note": ""},
+    {"id": "GEN-A06", "kind": "abstain", "group": "question", "sentence": "咖啡好喝吗？", "expected": [], "note": ""},
+    {"id": "GEN-A07", "kind": "abstain", "group": "third_party", "sentence": "我爱人做会计。", "expected": [], "note": "爱人 is spouse; the rules read it as 爱 plus an object and store likes:人做会计"},
+    {"id": "GEN-A08", "kind": "abstain", "group": "third_party", "sentence": "我女儿喜欢跳舞。", "expected": [], "note": "subject is not the user"},
+    {"id": "GEN-A09", "kind": "abstain", "group": "hobby_overreach", "sentence": "我养花种草都挺在行的。", "expected": [], "note": "a hobby and a skill claim; the rules currently store has_pet:花种草都挺在行的"},
+    {"id": "GEN-A10", "kind": "abstain", "group": "workplace", "sentence": "我在一家小公司上班，通勤要一小时。", "expected": [], "note": "workplace and commute are not occupations and not places lived"},
+
+    {"id": "GEN-G01", "kind": "gap", "group": "routine", "sentence": "我周末一般去跑步。", "expected": [{"predicate": null, "object": null}], "note": "no habit/routine predicate exists; recording it as likes would be an inference, not a stored fact"},
+    {"id": "GEN-G02", "kind": "gap", "group": "routine", "sentence": "我平时喝美式。", "expected": [{"predicate": null, "object": null}], "note": "no slot for habitual choice"},
+    {"id": "GEN-G03", "kind": "gap", "group": "routine", "sentence": "我一般十二点以后睡不着。", "expected": [{"predicate": null, "object": null}], "note": "no slot for sleep pattern"},
+    {"id": "GEN-G04", "kind": "gap", "group": "skill", "sentence": "我做了五年数据清洗。", "expected": [{"predicate": null, "object": null}], "note": "no slot for skill or seniority"},
+    {"id": "GEN-G05", "kind": "gap", "group": "possession", "sentence": "我有一台老胶片相机。", "expected": [{"predicate": null, "object": null}], "note": "no slot for possessions (has_pet is the nearest and is wrong)"},
+    {"id": "GEN-G06", "kind": "gap", "group": "place", "sentence": "我老家在长沙。", "expected": [{"predicate": null, "object": null}], "note": "lives_in is the nearest slot and would be wrong"},
+    {"id": "GEN-G07", "kind": "gap", "group": "team", "sentence": "我带的团队有六个人。", "expected": [{"predicate": null, "object": null}], "note": "no slot for work context"}
+  ]
+}

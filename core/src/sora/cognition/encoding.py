@@ -9,7 +9,7 @@ from __future__ import annotations
 import re
 from datetime import UTC, datetime, timedelta
 
-from sora.cognition.predicates import MULTI_VALUED_PREDICATES
+from sora.cognition.predicates import MULTI_VALUED_PREDICATES, alternation
 from sora.cognition.salience import (
     ImportanceSignal,
     extract_importance_signal,
@@ -42,6 +42,40 @@ _QUESTION = re.compile(
     r"为什么|怎么|怎样|如何|什么|谁|哪|多少"
 )
 _VALUE = r"[^\s，,。.!！?？；;：:\x00\"'`“”‘’「」『』（）()\[\]{}]"
+# Shared slots. Each is declared once here and interpolated by name, so a degree word
+# or a season is one list edit rather than an edit to every frame that reads the slot.
+# The generality dataset (evals/extractor_generality_cn_v1.json) measures what these
+# families still miss.
+_DEGREE = ("最", "很", "非常", "特别", "超", "太", "真的", "比较")
+_HABIT = ("平时", "平常", "一般", "通常", "最近", "现在", "下班后", "周末")
+_SEASONS = (
+    "春天", "夏天", "秋天", "冬天", "春季", "夏季", "秋季", "冬季",
+    "春", "夏", "秋", "冬",
+)
+_REACTIONS = ("起疹子", "起红疹", "起红点", "长痘", "拉肚子", "不舒服", "难受", "过敏", "有反应")
+_OCCUPATION_SUFFIX = (
+    "工程师", "设计师", "程序员", "产品经理", "数据分析师", "分析师", "老师", "教师",
+    "医生", "护士", "会计", "运营", "策划", "研究员", "律师", "销售",
+)
+# 爱 is also the first half of 爱人 (spouse) and 爱好 (hobby). Reading those as
+# 爱 + object turned 「我爱人做会计」 into likes:人做会计, which is the expensive
+# direction: a fact the user never claimed about themselves.
+_AMBIGUOUS_AFTER_AIS = ("人", "好")
+# Words that mark a further predication, never a noun phrase. A value carrying one of
+# these has run past the object into a clause: 花种草都挺在行的, 狗叫豆豆.
+_FURTHER_PREDICATION = ("都", "挺", "在行", "很", "需要", "叫", "得")
+_QUANTIFIER_HEAD = re.compile(r"^(?:[一两三四五六七八九十几\d]+(?:只|条|个|头|群|窝|匹|棵))")
+# A value opening with an aspect or degree marker has swallowed the verb's own tail:
+# under the 做 frame, 「我做了五年数据清洗」 hands back 了五年数据清洗. Duration heads
+# are blocked for the same reason -- no object a person names begins with 五年.
+_VALUE_HEAD = re.compile(
+    r"^(?:了|过|得|的|地|很|都|挺|[一两三四五六七八九十几\d]+(?:年|个月|周|天))"
+)
+# Aspect sits between the verb and the object (养过猫, 喜欢过咖啡, 做了客服). Frames
+# consume it themselves so a value never has to carry it.
+_ASPECT = r"(?:了|过|着)?"
+_DEGREE_ALT = alternation(_DEGREE) + "?"
+_HABIT_ALT = alternation(_HABIT) + "?"
 _RULES = (
     (
         "name_avoid",
@@ -54,33 +88,104 @@ _RULES = (
             rf"(?:请(?:你)?|你可以)?叫我|(?:请)?称呼我)\s*(?P<value>{_VALUE}{{1,16}})"
         ),
     ),
+    # Season preference precedes the general preference frames: the retrieval side
+    # filters 她喜欢哪个季节 on likes_season, so storing 秋天 as a plain likes fact
+    # answers nothing.
+    (
+        "likes_season",
+        re.compile(
+            rf"我(?:还|也)?{_DEGREE_ALT}喜欢(?:的)?季节(?:是|为|就是)?\s*"
+            rf"(?P<value>{_VALUE}{{1,24}})"
+        ),
+    ),
+    (
+        "likes_season",
+        re.compile(rf"我(?:还|也)?{_DEGREE_ALT}喜欢(?P<value>{alternation(_SEASONS)})(?:季)?"),
+    ),
     (
         "dislikes",
         re.compile(rf"我不再喜欢\s*(?P<value>{_VALUE}{{1,24}}?)(?:了)?"),
     ),
     (
         "dislikes",
-        re.compile(rf"我(?:也|还)?(?:不喜欢|讨厌)\s*(?P<value>{_VALUE}{{1,24}})"),
+        re.compile(rf"我(?:也|还)?(?:不喜欢|讨厌)(?P<value>{_VALUE}{{1,24}})"),
+    ),
+    (
+        "dislikes",
+        re.compile(
+            rf"我{_DEGREE_ALT}(?:不太|不怎么|不能)(?:能)?(?:吃|喝)(?P<value>{_VALUE}{{1,24}}?)"
+            rf"(?:的)?(?:了)?"
+        ),
     ),
     (
         "sensitive_to",
         re.compile(
-            rf"我对\s*(?P<value>{_VALUE}{{1,24}}?)(?:也)?(?:比较|很|非常|特别)?敏感"
+            rf"我(?:对|对于)\s*(?P<value>{_VALUE}{{1,24}}?)(?:也|都)?{_DEGREE_ALT}?"
+            rf"(?:敏感|过敏|有反应|不耐)"
+        ),
+    ),
+    (
+        "sensitive_to",
+        re.compile(
+            rf"我(?:吃|喝|闻|接触到)(?P<value>{_VALUE}{{1,24}}?)(?:会|就)"
+            rf"{alternation(_REACTIONS)}"
+        ),
+    ),
+    (
+        "sensitive_to",
+        re.compile(rf"我(?P<value>{_VALUE}{{1,24}}?)不耐(?:受)?"),
+    ),
+    (
+        "works_as",
+        re.compile(
+            rf"我(?:以前|之前|现在|目前)?(?:是|在)?(?:一名|一位|一个|个)?(?:做|从事)"
+            rf"{_ASPECT}\s*(?P<value>{_VALUE}{{1,24}}?)(?:的)?(?:工作)?"
+        ),
+    ),
+    (
+        "works_as",
+        re.compile(
+            rf"我(?:是|现为|目前是)(?:一名|一位|一个|个)?(?P<value>{_VALUE}{{1,24}}?"
+            rf"{alternation(_OCCUPATION_SUFFIX)})"
+        ),
+    ),
+    (
+        "works_as",
+        re.compile(rf"我(?:是|做)(?P<value>{_VALUE}{{1,24}}?)(?:方向的|方向|专业的)"),
+    ),
+    (
+        "likes",
+        re.compile(
+            rf"我(?:也|还)?{_HABIT_ALT}{_DEGREE_ALT}(?:喜欢|喜爱|爱(?!{alternation(_AMBIGUOUS_AFTER_AIS)}))"
+            rf"{_ASPECT}(?P<value>{_VALUE}{{1,24}})"
         ),
     ),
     (
         "likes",
-        re.compile(rf"我(?:(?:也|还)?(?:很|非常|特别)?喜欢|爱)\s*(?P<value>{_VALUE}{{1,24}})"),
+        re.compile(
+            rf"我(?:对|对于)\s*(?P<value>{_VALUE}{{1,24}}?)(?:也)?{_DEGREE_ALT}?"
+            rf"(?:着迷|痴迷|上瘾|感兴趣)"
+        ),
+    ),
+    ("likes", re.compile(rf"我(?:最近|现在)?迷上了(?P<value>{_VALUE}{{1,24}})")),
+    (
+        "likes",
+        re.compile(rf"我(?:最大)?(?:的)?爱好(?:是|为)\s*(?P<value>{_VALUE}{{1,24}})"),
+    ),
+    (
+        "has_pet",
+        re.compile(rf"我(?:家里|家中|家)?(?:也)?养(?:了|着|过)?\s*(?P<value>{_VALUE}{{1,16}})"),
     ),
     (
         "has_pet",
         re.compile(
-            rf"我(?:家里|家中)?(?:也)?养(?:了|着)?\s*(?P<value>{_VALUE}{{1,16}})"
+            rf"我(?:家里|家中|家)(?:里)?(?:也)?有(?:了)?(?:只|一只)?(?P<value>{_VALUE}{{1,16}})"
         ),
     ),
     ("lives_in", re.compile(rf"我住(?:在)?\s*(?P<value>{_VALUE}{{1,24}})")),
 )
 _DEPENDENT_VALUE = re.compile(r"^(?:的|得|地|了$|在$|作$)|我(?:叫|喜欢|不喜欢|不再喜欢|讨厌|住)")
+_NOT_A_NOUN_PHRASE = re.compile(alternation(_FURTHER_PREDICATION))
 _NOT_A_NAME = re.compile(r"^(?:你|他|她|它|了|醒|来|去)")
 _INTENTION_LEADING = re.compile(r"^(?:(?:你好|您好|记住|请记住|请记一下)\s*[：:,，]?\s*)*")
 _CONTINUE_INTENTION = re.compile(
@@ -150,8 +255,17 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
                 if candidate is None:
                     continue
                 value = candidate.group("value")
-                if _DEPENDENT_VALUE.search(value):
+                if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
                     break
+                if _NOT_A_NOUN_PHRASE.search(value):
+                    # The span ran past the object into a new predication
+                    # (花种草都挺在行的, 狗叫豆豆). Storing it would keep a clause as
+                    # if it were a fact, so the clause abstains instead.
+                    break
+                if predicate in MULTI_VALUED_PREDICATES:
+                    value = _QUANTIFIER_HEAD.sub("", value).strip()
+                    if not value:
+                        break
                 if predicate == "name" and _NOT_A_NAME.search(value):
                     break
                 key = (
