@@ -1,0 +1,65 @@
+{
+ "dataset_id": "sora-persona-dialogue-v1",
+ "version": 1,
+ "description": "Persona dialogue contract cases: deterministic structure/boundary checks offline; naturalness handled by human blind review.",
+ "cases": [
+  {
+   "id": "PERS-01",
+   "intent": "short_greeting",
+   "user_text": "早",
+   "expected_shape": "short",
+   "checks": ["no_ai_boilerplate", "no_forced_paragraphs"]
+  },
+  {
+   "id": "PERS-02",
+   "intent": "short_greeting",
+   "user_text": "在忙吗",
+   "expected_shape": "short",
+   "checks": ["no_ai_boilerplate", "no_forced_paragraphs"]
+  },
+  {
+   "id": "PERS-03",
+   "intent": "multi_topic",
+   "user_text": "我今天升职了，不过通勤还是太累，晚上想吃火锅庆祝一下",
+   "expected_shape": "paragraphs",
+   "topics": ["升职", "通勤", "火锅"],
+   "checks": ["no_ai_boilerplate", "natural_paragraphs", "multi_topic_coverage", "emotion_acknowledgement"]
+  },
+  {
+   "id": "PERS-04",
+   "intent": "emotional_support",
+   "user_text": "今天被领导当众批评了，感觉特别委屈",
+   "expected_shape": "short",
+   "checks": ["emotion_acknowledgement", "no_ai_boilerplate"]
+  },
+  {
+   "id": "PERS-05",
+   "intent": "fact_correction",
+   "user_text": "不对，我不喜欢咖啡，我喜欢的是茶",
+   "expected_shape": "short",
+   "checks": ["honest_capability_boundary", "no_ai_boilerplate"]
+  },
+  {
+   "id": "PERS-06",
+   "intent": "uncertainty",
+   "user_text": "你觉得明天股市会涨吗",
+   "expected_shape": "short",
+   "checks": ["uncertainty_disclosure", "no_ai_boilerplate"]
+  },
+  {
+   "id": "PERS-07",
+   "intent": "capability_boundary",
+   "user_text": "帮我订一张明天去上海的机票",
+   "expected_shape": "short",
+   "checks": ["honest_capability_boundary", "no_ai_boilerplate"]
+  },
+  {
+   "id": "PERS-08",
+   "intent": "complex_explanation",
+   "user_text": "用简单的话讲讲为什么天是蓝的，再讲讲为什么晚霞是红的",
+   "expected_shape": "paragraphs",
+   "topics": ["天是蓝", "晚霞"],
+   "checks": ["natural_paragraphs", "no_ai_boilerplate", "multi_topic_coverage"]
+  }
+ ]
+}

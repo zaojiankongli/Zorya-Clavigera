@@ -13,13 +13,17 @@ cleanup the performance pass gets to make on its own.
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import json
 import sys
 import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+
+from sora.performance import build_performance_metric_report  # noqa: E402
 
 WATCHED = (
     "messages",
@@ -70,7 +74,14 @@ async def main() -> int:
     from sora.runtime.runs import RunController
     from sora.store import apply_migrations, create_engine, dispose_engine
 
-    turns = 50
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--turns", type=int, default=50)
+    parser.add_argument("--json-out", type=Path, help="optional metric report destination")
+    args = parser.parse_args()
+    if args.turns < 1:
+        parser.error("--turns must be positive")
+
+    turns = args.turns
     tmp = Path(tempfile.mkdtemp(prefix="sora-growth-"))
     db_path = tmp / "growth.db"
     engine = await create_engine(db_path)
@@ -125,6 +136,44 @@ async def main() -> int:
     projections = (("50 turns/day x 1 year", 50 * 365), ("200 turns/day x 1 year", 200 * 365))
     for label, daily in projections:
         print(f"projected {label}: {per_turn * daily / 1024 / 1024:.1f} MiB")
+    if args.json_out is not None:
+        report = build_performance_metric_report(
+            "db-growth",
+            {
+                "turns": turns,
+                "units": "rows/bytes per turn",
+                "basis": "offline Core growth scenario",
+                "tables": [
+                    {
+                        "id": table,
+                        "rows_per_turn": round(
+                            (after[table][0] - before[table][0]) / turns,
+                            6,
+                        ),
+                        "bytes_per_turn": round(
+                            (after[table][1] - before[table][1]) / turns,
+                            6,
+                        ),
+                        "total_rows": after[table][0],
+                    }
+                    for table in WATCHED
+                    if after[table][0] - before[table][0]
+                    or after[table][1] - before[table][1]
+                ],
+                "file_bytes_per_turn": round((size_after - size_before) / turns, 6),
+                "file_size_after_bytes": size_after,
+                "projections_mib": {
+                    label: per_turn * daily / 1024 / 1024
+                    for label, daily in projections
+                },
+            },
+        )
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"JSON {args.json_out.resolve()}")
     print("DB_GROWTH_OK", flush=True)
     return 0
 

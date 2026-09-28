@@ -13,7 +13,9 @@ statement counts printed by perf_baseline.py are the machine-independent figures
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import json
 import statistics
 import sys
 import tempfile
@@ -23,10 +25,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from sora.performance import build_performance_metric_report  # noqa: E402
+from sora.runtime.timing import summarize_runtime_timing  # noqa: E402
+
 SCENARIOS = (
-    ("instant model (pure local work)", 6, 0.0),
-    ("provider-like (10 ms x 30 deltas)", 30, 0.010),
-    ("slow provider (60 ms x 20 deltas)", 20, 0.060),
+    ("instant", "instant model (pure local work)", 6, 0.0),
+    ("provider-like-10ms", "provider-like (10 ms x 30 deltas)", 30, 0.010),
+    ("slow-provider-60ms", "slow provider (60 ms x 20 deltas)", 20, 0.060),
 )
 
 
@@ -53,7 +58,7 @@ class TimedModel:
         self.provider_s += time.perf_counter() - started
 
 
-async def measure(label: str, deltas: int, latency: float) -> None:
+async def measure(label: str, deltas: int, latency: float) -> dict[str, object]:
     from sora.application.conversation import ConversationStore
     from sora.cognition.commit import CognitiveCommitter
     from sora.cognition.emotion import AppraisalEmotionStore
@@ -67,6 +72,7 @@ async def measure(label: str, deltas: int, latency: float) -> None:
     await apply_migrations(engine)
     store = ConversationStore(engine)
     model = TimedModel(deltas, latency)
+    all_timing_traces: list[dict[str, object]] = []
     controller = RunController(
         store,
         model,
@@ -75,6 +81,7 @@ async def measure(label: str, deltas: int, latency: float) -> None:
         emotion=AppraisalEmotionStore(engine),
         relationship=SelfRelationshipStore(engine),
         committer=CognitiveCommitter(engine),
+        runtime_timing_sink=all_timing_traces.append,
     )
     cid = await store.create_conversation()
     send_ms, stream_ms, provider_ms = [], [], []
@@ -84,11 +91,15 @@ async def measure(label: str, deltas: int, latency: float) -> None:
         result = await controller.send(conversation_id=cid, text=f"你好 {i}")
         t1 = time.perf_counter()
         run_id = result["run_id"]
-        while True:
-            run = await store.get_run(run_id)
-            if run is not None and run.status in {"complete", "cancelled", "error"}:
-                break
-            await asyncio.sleep(0.001)
+        active = controller._active.get(run_id)
+        if active is not None:
+            await active.task
+        else:
+            while True:
+                run = await store.get_run(run_id)
+                if run is not None and run.status in {"complete", "cancelled", "error"}:
+                    break
+                await asyncio.sleep(0.001)
         t2 = time.perf_counter()
         send_ms.append((t1 - t0) * 1000.0)
         stream_ms.append((t2 - t1) * 1000.0)
@@ -96,17 +107,49 @@ async def measure(label: str, deltas: int, latency: float) -> None:
     send_ms, stream_ms, provider_ms = send_ms[3:], stream_ms[3:], provider_ms[3:]
     local = statistics.median(stream_ms) - statistics.median(provider_ms)
     print(label)
-    print(f"   commit + context assembly (ours): {statistics.median(send_ms):7.1f} ms")
-    print(f"   inside the model (measured):      {statistics.median(provider_ms):7.1f} ms")
+    send_median = statistics.median(send_ms)
+    provider_median = statistics.median(provider_ms)
+    total_local = send_median + local
+    print(f"   commit + context assembly (ours): {send_median:7.1f} ms")
+    print(f"   inside the model (measured):      {provider_median:7.1f} ms")
     print(f"   our work during streaming:        {local:7.1f} ms")
-    print(f"   total local work:                 {statistics.median(send_ms) + local:7.1f} ms")
+    print(f"   total local work:                 {total_local:7.1f} ms")
     await dispose_engine(engine)
+    return {
+        "commit_context_ms": send_median,
+        "model_ms": provider_median,
+        "streaming_local_ms": local,
+        "total_local_ms": total_local,
+        "samples": len(send_ms),
+        "stage_breakdown": summarize_runtime_timing(all_timing_traces[3:]),
+    }
 
 
 async def main() -> int:
-    for label, deltas, latency in SCENARIOS:
-        await measure(label, deltas, latency)
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--json-out", type=Path, help="optional metric report destination")
+    args = parser.parse_args()
+
+    metrics: list[dict[str, object]] = []
+    for case_id, label, deltas, latency in SCENARIOS:
+        values = await measure(label, deltas, latency)
+        metrics.append({"id": case_id, "label": label, **values})
     print()
+    if args.json_out is not None:
+        report = build_performance_metric_report(
+            "turn-cost",
+            {
+                "units": "milliseconds",
+                "basis": "same-process offline stand-in wall clock",
+                "scenarios": metrics,
+            },
+        )
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"JSON {args.json_out.resolve()}")
     print("TURN_COST_OK")
     return 0
 

@@ -1,0 +1,53 @@
+{
+  "dataset_id": "sora-vector-rerank-scope-cn-v1",
+  "version": 1,
+  "description": "Deterministic structural checks for bounded vector reranking and salience precedence.",
+  "cases": [
+    {
+      "id": "VR-01",
+      "name": "64-candidate scope excludes a high-score outside fact",
+      "kind": "scope_exclusion",
+      "candidate_count": 64,
+      "target_index": 63,
+      "expected": "excluded"
+    },
+    {
+      "id": "VR-02",
+      "name": "vector reranking recovers a target inside lexical top-five",
+      "kind": "within_window_rerank",
+      "candidate_count": 64,
+      "target_index": 4,
+      "expected": "rank_1"
+    },
+    {
+      "id": "VR-03",
+      "name": "explicit importance breaks a fused relevance tie",
+      "kind": "salience_tiebreak",
+      "candidate_count": 2,
+      "target_index": 0,
+      "expected": "important_first"
+    },
+    {
+      "id": "VR-04",
+      "name": "pet facts keep the same bounded scope",
+      "kind": "scope_exclusion",
+      "predicate": "has_pet",
+      "query": "养了什么",
+      "object_prefix": "宠物",
+      "candidate_count": 64,
+      "target_index": 63,
+      "expected": "excluded"
+    },
+    {
+      "id": "VR-05",
+      "name": "boundary facts rerank inside the primary window",
+      "kind": "within_window_rerank",
+      "predicate": "sensitive_to",
+      "query": "我对什么敏感",
+      "object_prefix": "边界",
+      "candidate_count": 64,
+      "target_index": 4,
+      "expected": "rank_1"
+    }
+  ]
+}

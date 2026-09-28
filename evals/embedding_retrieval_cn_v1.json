@@ -1,0 +1,259 @@
+{
+  "dataset_id": "sora-embedding-retrieval-cn-v1",
+  "version": 3,
+  "description": "Provider-backed Chinese embedding, policy-gated fusion, bounded rewrite, and abstention labels.",
+  "facts": [
+    {
+      "id": "tea",
+      "subject": "user",
+      "predicate": "likes",
+      "object": "茶",
+      "status": "superseded",
+      "created_at": "2026-09-20T00:00:00+00:00",
+      "text": "用户喜欢茶"
+    },
+    {
+      "id": "coffee",
+      "subject": "user",
+      "predicate": "likes",
+      "object": "咖啡",
+      "status": "active",
+      "created_at": "2026-09-21T00:00:00+00:00",
+      "text": "用户喜欢咖啡"
+    },
+    {
+      "id": "dislike-tea",
+      "subject": "user",
+      "predicate": "dislikes",
+      "object": "茶",
+      "status": "active",
+      "created_at": "2026-09-21T00:00:01+00:00",
+      "text": "用户不喜欢茶"
+    },
+    {
+      "id": "old-name",
+      "subject": "user",
+      "predicate": "name",
+      "object": "阿策",
+      "status": "superseded",
+      "created_at": "2026-09-20T00:00:00+00:00",
+      "text": "用户叫阿策"
+    },
+    {
+      "id": "new-name",
+      "subject": "user",
+      "predicate": "name",
+      "object": "小策",
+      "status": "active",
+      "created_at": "2026-09-22T00:00:00+00:00",
+      "text": "用户叫小策"
+    }
+  ],
+  "library_extra_facts": [
+    {
+      "id": "job",
+      "subject": "user",
+      "predicate": "works_as",
+      "object": "工程师",
+      "status": "active",
+      "created_at": "2026-09-22T01:00:00+00:00",
+      "text": "用户是工程师"
+    },
+    {
+      "id": "pet",
+      "subject": "user",
+      "predicate": "has_pet",
+      "object": "金鱼",
+      "status": "active",
+      "created_at": "2026-09-22T01:01:00+00:00",
+      "text": "用户养金鱼"
+    },
+    {
+      "id": "season",
+      "subject": "user",
+      "predicate": "likes_season",
+      "object": "春天",
+      "status": "active",
+      "created_at": "2026-09-22T01:02:00+00:00",
+      "text": "用户喜欢春天"
+    }
+  ],
+  "fts_cases": [
+    {
+      "id": "FTS-01",
+      "query": "这个人喜欢的东西是什么",
+      "expected": [
+        "咖啡"
+      ]
+    },
+    {
+      "id": "FTS-02",
+      "query": "她怎么称呼",
+      "expected": [
+        "小策"
+      ]
+    },
+    {
+      "id": "FTS-03",
+      "query": "最早怎么称呼",
+      "expected": [
+        "阿策"
+      ]
+    },
+    {
+      "id": "FTS-04",
+      "query": "现在怎么称呼",
+      "expected": [
+        "小策"
+      ]
+    },
+    {
+      "id": "FTS-05",
+      "query": "这个人落脚在哪",
+      "expected": []
+    },
+    {
+      "id": "FTS-06",
+      "query": "这个人喜欢什么颜色",
+      "expected": []
+    }
+  ],
+  "vector_cases": [
+    {
+      "id": "VECTOR-01",
+      "query": "这个人喜欢的东西是什么",
+      "expected": "coffee"
+    },
+    {
+      "id": "VECTOR-02",
+      "query": "她怎么称呼",
+      "expected": "new-name"
+    },
+    {
+      "id": "VECTOR-03",
+      "query": "最早怎么称呼",
+      "expected": "old-name"
+    },
+    {
+      "id": "VECTOR-04",
+      "query": "现在怎么称呼",
+      "expected": "new-name"
+    },
+    {
+      "id": "VECTOR-05",
+      "query": "这个人落脚在哪",
+      "expected": "abstain"
+    },
+    {
+      "id": "VECTOR-06",
+      "query": "这个人喜欢什么颜色",
+      "expected": "abstain"
+    }
+  ],
+  "rewrite_cases": [
+    {
+      "id": "REWRITE-01",
+      "query": "人家平时怎么叫她",
+      "expected": "new-name"
+    },
+    {
+      "id": "REWRITE-02",
+      "query": "她平常爱吃啥",
+      "expected": "abstain"
+    },
+    {
+      "id": "REWRITE-03",
+      "query": "那位平常喜欢喝什么",
+      "expected": "coffee"
+    },
+    {
+      "id": "REWRITE-04",
+      "query": "她以前别人怎么叫",
+      "expected": "old-name"
+    },
+    {
+      "id": "REWRITE-05",
+      "query": "她今年多大了",
+      "expected": "abstain"
+    },
+    {
+      "id": "REWRITE-06",
+      "query": "她做什么工作",
+      "expected": "job"
+    },
+    {
+      "id": "REWRITE-07",
+      "query": "她不喜欢什么东西",
+      "expected": "dislike-tea"
+    },
+    {
+      "id": "REWRITE-08",
+      "query": "她讨厌什么",
+      "expected": "dislike-tea"
+    },
+    {
+      "id": "REWRITE-09",
+      "query": "她养了什么",
+      "expected": "pet"
+    },
+    {
+      "id": "REWRITE-10",
+      "query": "她喜欢什么季节",
+      "expected": "season"
+    }
+  ],
+  "open_rewrite_cases": [
+    {
+      "id": "OPEN-01",
+      "query": "她从前对外怎么自称",
+      "expected": "old-name"
+    },
+    {
+      "id": "OPEN-02",
+      "query": "她户口本上写啥",
+      "expected": "abstain"
+    },
+    {
+      "id": "OPEN-03",
+      "query": "别人给她取过什么外号",
+      "expected": "abstain"
+    },
+    {
+      "id": "OPEN-04",
+      "query": "她听什么歌",
+      "expected": "abstain"
+    },
+    {
+      "id": "OPEN-05",
+      "query": "她对什么上瘾",
+      "expected": "abstain"
+    },
+    {
+      "id": "OPEN-06",
+      "query": "她开什么车",
+      "expected": "abstain"
+    },
+    {
+      "id": "OPEN-07",
+      "query": "她过敏什么",
+      "expected": "abstain"
+    }
+  ],
+  "library_raw_cases": [
+    {
+      "id": "LIBRARY-01",
+      "query": "这个人喜欢什么颜色",
+      "expected": "abstain"
+    },
+    {
+      "id": "LIBRARY-02",
+      "query": "她今年多大了",
+      "expected": "abstain"
+    },
+    {
+      "id": "LIBRARY-03",
+      "query": "现在怎么称呼",
+      "expected": "new-name"
+    }
+  ]
+}

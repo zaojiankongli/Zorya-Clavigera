@@ -19,6 +19,8 @@ same machine, which is why both are reported together.
 """
 from __future__ import annotations
 
+import argparse
+import json
 import subprocess
 import sys
 import tempfile
@@ -32,6 +34,8 @@ if not PY.exists():
 
 
 FROZEN_EXE = ROOT.parent / "core" / "dist" / "sora-core" / "sora-core.exe"
+
+from sora.performance import build_performance_metric_report  # noqa: E402
 
 
 def start_once(data_dir: Path, frozen: bool = False) -> tuple[float, str]:
@@ -59,6 +63,10 @@ def start_once(data_dir: Path, frozen: bool = False) -> tuple[float, str]:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--json-out", type=Path, help="optional metric report destination")
+    args = parser.parse_args()
+
     tmp = Path(tempfile.mkdtemp(prefix="sora-ready-"))
     data = tmp / "data"
 
@@ -86,6 +94,17 @@ def main() -> None:
     print(f"   median {sorted(warm_runs)[len(warm_runs) // 2] * 1000:.0f} ms")
     print()
     print("note: includes interpreter start, framework imports, migrations and maintenance.")
+    metric: dict[str, object] = {
+        "source": {
+            "cold_ms": [round(value * 1000.0, 3) for value in cold_runs],
+            "cold_median_ms": round(sorted(cold_runs)[len(cold_runs) // 2] * 1000.0, 3),
+            "warm_ms": [round(value * 1000.0, 3) for value in warm_runs],
+            "warm_median_ms": round(sorted(warm_runs)[len(warm_runs) // 2] * 1000.0, 3),
+        },
+        "frozen_available": FROZEN_EXE.exists(),
+        "units": "milliseconds",
+        "basis": "same-process launch-to-SORA_CORE_READY wall clock",
+    }
 
     # The frozen build is the entry point a shipped user launches. Reported as a
     # same-machine comparison against the source entry point above; a bare
@@ -93,6 +112,8 @@ def main() -> None:
     if not FROZEN_EXE.exists():
         print()
         print(f"frozen build absent ({FROZEN_EXE}); run scripts/build_core_exe.ps1 to compare")
+        if args.json_out is not None:
+            _write_report(args.json_out, metric)
         print("READY_REACHED_OK")
         return
     frozen_dir = tmp / "frozen"
@@ -119,7 +140,28 @@ def main() -> None:
     print()
     print("note: PyInstaller onedir is not expected to be slower than the source")
     print("      entry point; both are reported so the comparison is visible.")
+    metric["frozen"] = {
+        "cold_ms": [round(value * 1000.0, 3) for value in frozen_cold],
+        "cold_median_ms": round(
+            sorted(frozen_cold)[len(frozen_cold) // 2] * 1000.0,
+            3,
+        ),
+        "warm_ms": [round(value * 1000.0, 3) for value in frozen_warm],
+        "warm_median_ms": round(
+            sorted(frozen_warm)[len(frozen_warm) // 2] * 1000.0,
+            3,
+        ),
+    }
+    if args.json_out is not None:
+        _write_report(args.json_out, metric)
     print("READY_REACHED_OK")
+
+
+def _write_report(path: Path, metrics: dict[str, object]) -> None:
+    report = build_performance_metric_report("startup", metrics)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
+    print(f"JSON {path.resolve()}")
 
 
 if __name__ == "__main__":

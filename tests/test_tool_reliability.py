@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import pytest
@@ -30,11 +31,13 @@ TEMP_DIR_SCRIPTS = (
     "stmt_attribution.py",
     "profile_hotpaths.py",
     "eval_embedding_chinese.py",
+    "watchdog_check.py",
 )
 
 # Fast scripts worth actually executing; the slow ones are covered by
 # scripts/tool_reliability.py --include-slow.
 FAST_SCRIPTS = (
+    "watchdog_check.py",
     "doc_claims.py",
     "explain_hotpaths.py",
     "prompt_assembly.py",
@@ -57,6 +60,33 @@ def test_temp_directory_cleanup_errors_are_ignored(name: str) -> None:
         f"{name} uses TemporaryDirectory without ignore_cleanup_errors; "
         "a Windows cleanup failure would make it exit 1 after printing results"
     )
+
+
+def test_watchdog_checks_are_isolated_when_run_concurrently() -> None:
+    python = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
+    if not python.exists():
+        python = Path(sys.executable)
+    command = [str(python), str(SCRIPTS / "watchdog_check.py")]
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [
+            pool.submit(
+                subprocess.run,
+                command,
+                cwd=ROOT / "core",
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=45,
+            )
+            for _ in range(2)
+        ]
+    results = [future.result() for future in futures]
+
+    for result in results:
+        assert result.returncode == 0, result.stdout + "\n" + result.stderr
+        assert "WATCHDOG_OK" in result.stdout
 
 
 @pytest.mark.parametrize("name", FAST_SCRIPTS)

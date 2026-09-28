@@ -9,7 +9,7 @@ reports any that no longer hold.
 Checked:
 
 * every index declared in _HOTPATH_INDEXES appears in the document's index table;
-* every script the document references exists;
+* every script the document references exists under the repository script roots;
 * every test file the document references exists;
 * the migration plan size quoted in the document matches MIGRATION_IDS;
 * the full-suite count quoted matches the newest quoted count (informational).
@@ -29,7 +29,7 @@ DOC = ROOT / "docs" / "compose" / "spec" / "handoff-20260922-perf-polish.md"
 
 def main() -> int:
     sys.path.insert(0, str(ROOT / "core" / "src"))
-    from sora.store.db import _HOTPATH_INDEXES, MIGRATION_IDS
+    from sora.store.db import _ASSERTION_SALIENCE_INDEXES, _HOTPATH_INDEXES, MIGRATION_IDS
 
     if not DOC.exists():
         print(f"handoff document missing: {DOC}")
@@ -37,14 +37,15 @@ def main() -> int:
     text = DOC.read_text(encoding="utf-8")
     problems: list[str] = []
 
-    declared = [name for name, _statement in _HOTPATH_INDEXES]
+    declared = [name for name, _statement in (*_HOTPATH_INDEXES, *_ASSERTION_SALIENCE_INDEXES)]
     for name in declared:
         if name not in text:
             problems.append(f"index {name} is not documented")
 
     referenced_scripts = sorted(set(re.findall(r"scripts/([a-z0-9_]+\.py)", text)))
+    script_roots = (ROOT / "core" / "scripts", ROOT / "scripts")
     for script in referenced_scripts:
-        if not (ROOT / "core" / "scripts" / script).exists():
+        if not any((root / script).is_file() for root in script_roots):
             problems.append(f"scripts/{script} is referenced but does not exist")
 
     # Only bare test_*.py names count as test files. A path-qualified mention such as

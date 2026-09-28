@@ -11,7 +11,9 @@ No Provider is contacted: a local stand-in with a configurable time-to-first-tok
 
 from __future__ import annotations
 
+import argparse
 import asyncio
+import json
 import statistics
 import sys
 import tempfile
@@ -21,12 +23,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from sora.performance import build_performance_metric_report  # noqa: E402
+from sora.runtime.timing import summarize_runtime_timing  # noqa: E402
+
 # (label, time to first token, per-delta time, delta count)
 CASES = (
-    ("instant first token, 6 deltas", 0.0, 0.0, 6),
-    ("provider-like TTFT 300 ms", 0.300, 0.010, 30),
-    ("slow TTFT 1 s", 1.000, 0.020, 30),
-    ("no deltas at all (empty reply)", 0.0, 0.0, 0),
+    ("instant", "instant first token, 6 deltas", 0.0, 0.0, 6),
+    ("provider-like-300ms", "provider-like TTFT 300 ms", 0.300, 0.010, 30),
+    ("slow-1s", "slow TTFT 1 s", 1.000, 0.020, 30),
+    ("empty-reply", "no deltas at all (empty reply)", 0.0, 0.0, 0),
 )
 REPEATS = 7
 
@@ -57,7 +62,11 @@ class Ttft:
         yield ModelChunk(text="", done=True)
 
 
-async def one_case(ttft: float, per_delta: float, count: int) -> tuple[float, float, float]:
+async def one_case(
+    ttft: float,
+    per_delta: float,
+    count: int,
+) -> tuple[float, float, float, dict[str, object] | None]:
     from sora.application.conversation import ConversationStore
     from sora.cognition.commit import CognitiveCommitter
     from sora.cognition.emotion import AppraisalEmotionStore
@@ -74,6 +83,7 @@ async def one_case(ttft: float, per_delta: float, count: int) -> tuple[float, fl
         model = Ttft(ttft, per_delta, count)
         first_delta: list[float] = []
         sent: list[float] = []
+        timing_traces: list[dict[str, object]] = []
 
         async def emit(kind: str, payload: dict) -> None:
             if kind == "conversation.delta" and payload.get("done") is False:
@@ -87,44 +97,97 @@ async def one_case(ttft: float, per_delta: float, count: int) -> tuple[float, fl
             emotion=AppraisalEmotionStore(engine),
             relationship=SelfRelationshipStore(engine),
             committer=CognitiveCommitter(engine),
+            runtime_timing_sink=timing_traces.append,
         )
         cid = await store.create_conversation()
         t0 = time.perf_counter()
         result = await controller.send(conversation_id=cid, text="你好")
         sent.append(time.perf_counter())
         run_id = result["run_id"]
-        while True:
-            run = await store.get_run(run_id)
-            if run is not None and run.status in {"complete", "cancelled", "error"}:
-                break
-            await asyncio.sleep(0.001)
+        active = controller._active.get(run_id)
+        if active is not None:
+            await active.task
+        else:
+            while True:
+                run = await store.get_run(run_id)
+                if run is not None and run.status in {"complete", "cancelled", "error"}:
+                    break
+                await asyncio.sleep(0.001)
+        timing_trace = timing_traces[-1] if timing_traces else None
         if not first_delta:
-            return float("nan"), (sent[0] - t0) * 1000.0, float("nan")
+            return float("nan"), (sent[0] - t0) * 1000.0, float("nan"), timing_trace
         local = (sent[0] - t0) * 1000.0
         to_first = (first_delta[0] - sent[0]) * 1000.0
-        return to_first, local, (first_delta[0] - t0) * 1000.0
+        return to_first, local, (first_delta[0] - t0) * 1000.0, timing_trace
     finally:
         await dispose_engine(engine)
 
 
 async def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--json-out", type=Path, help="optional metric report destination")
+    args = parser.parse_args()
+
     print(f"{'case':<34} {'local pre':>10} {'wait first':>11} {'total first':>12}")
-    for label, ttft, per_delta, count in CASES:
+    metric_cases: list[dict[str, object]] = []
+    for case_id, label, ttft, per_delta, count in CASES:
         rows = []
+        traces: list[dict[str, object]] = []
         for _ in range(REPEATS):
-            rows.append(await one_case(ttft, per_delta, count))
+            row = await one_case(ttft, per_delta, count)
+            rows.append(row[:3])
+            if row[3] is not None:
+                traces.append(row[3])
         rows = [r for r in rows if r[0] == r[0]]  # drop NaN (no deltas)
+        stage_breakdown = summarize_runtime_timing(traces)
         if not rows:
             print(f"{label:<34} {'(no delta emitted)':>36}")
+            metric_cases.append(
+                {
+                    "id": case_id,
+                    "label": label,
+                    "samples": 0,
+                    "no_delta": True,
+                    "stage_breakdown": stage_breakdown,
+                }
+            )
             continue
         local = statistics.median(r[1] for r in rows)
         wait = statistics.median(r[0] for r in rows)
         total = statistics.median(r[2] for r in rows)
         print(f"{label:<34} {local:>9.1f}ms {wait:>10.1f}ms {total:>11.1f}ms")
+        metric_cases.append(
+            {
+                "id": case_id,
+                "label": label,
+                "samples": len(rows),
+                "local_pre_ms": local,
+                "wait_first_ms": wait,
+                "total_first_ms": total,
+                "no_delta": False,
+                "stage_breakdown": stage_breakdown,
+            }
+        )
     print()
     print("local pre = send() until it returns (commit + context assembly)")
     print("wait first = send() returned until the first delta reaches the shell")
     print("total first = from send() call to the user seeing the first character")
+    if args.json_out is not None:
+        report = build_performance_metric_report(
+            "first-token",
+            {
+                "repeats": REPEATS,
+                "units": "milliseconds",
+                "basis": "same-process offline stand-in wall clock",
+                "cases": metric_cases,
+            },
+        )
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"JSON {args.json_out.resolve()}")
     print("TTFT_OK")
     return 0
 

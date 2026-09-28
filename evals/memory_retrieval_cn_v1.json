@@ -1,0 +1,1316 @@
+{
+  "dataset_id": "sora-memory-retrieval-cn-v1",
+  "version": 11,
+  "description": "Offline labels for route-level FTS, candidate-pool recall, policy filtering, ranking, abstention, temporal selection, versioned salience contracts, pairwise priority comparisons across multi-valued predicates, and generated salience scale corpora.",
+  "facts": [
+    {
+      "key": "name-current",
+      "subject": "user",
+      "predicate": "name",
+      "object": "小策",
+      "confidence": 0.95,
+      "importance_tier": "critical",
+      "evidence": "现在请叫我小策。",
+      "occurred_at": "2026-01-03T00:00:00+00:00"
+    },
+    {
+      "key": "name-old",
+      "subject": "user",
+      "predicate": "name",
+      "object": "阿策",
+      "confidence": 0.96,
+      "importance_tier": "critical",
+      "evidence": "我以前叫阿策。",
+      "occurred_at": "2026-01-01T00:00:00+00:00"
+    },
+    {
+      "key": "name-middle",
+      "subject": "user",
+      "predicate": "name",
+      "object": "中间称呼",
+      "confidence": 0.62,
+      "importance_tier": "high",
+      "evidence": "请叫我中间称呼，这对我很重要。",
+      "occurred_at": "2026-01-02T00:00:00+00:00"
+    },
+    {
+      "key": "likes-coffee",
+      "subject": "user",
+      "predicate": "likes",
+      "object": "咖啡",
+      "confidence": 0.65,
+      "importance_tier": "high",
+      "evidence": "我很喜欢咖啡，这对我的日常很重要。"
+    },
+    {
+      "key": "likes-tea",
+      "subject": "user",
+      "predicate": "likes",
+      "object": "茶",
+      "confidence": 0.98,
+      "importance_tier": "routine",
+      "evidence": "我也喜欢茶。"
+    },
+    {
+      "key": "likes-books",
+      "subject": "user",
+      "predicate": "likes",
+      "object": "书",
+      "confidence": 0.9,
+      "importance_tier": "routine",
+      "evidence": "我平时喜欢看书。"
+    },
+    {
+      "key": "likes-hiking",
+      "subject": "user",
+      "predicate": "likes",
+      "object": "徒步",
+      "confidence": 0.82,
+      "importance_tier": "episodic",
+      "evidence": "上周我喜欢去徒步。"
+    },
+    {
+      "key": "dislikes-cilantro",
+      "subject": "user",
+      "predicate": "dislikes",
+      "object": "香菜",
+      "confidence": 0.95,
+      "importance_tier": "deemphasized",
+      "evidence": "我不喜欢香菜，不过不必记住。"
+    },
+    {
+      "key": "dislikes-spicy",
+      "subject": "user",
+      "predicate": "dislikes",
+      "object": "辣味食品",
+      "confidence": 0.62,
+      "importance_tier": "high",
+      "evidence": "我不喜欢辣味食品，这对我的日常很重要。"
+    },
+    {
+      "key": "boundary-noise",
+      "subject": "user",
+      "predicate": "sensitive_to",
+      "object": "噪音",
+      "confidence": 0.88,
+      "importance_tier": "critical",
+      "evidence": "请记住我对噪音比较敏感，这是重要边界。"
+    },
+    {
+      "key": "boundary-light",
+      "subject": "user",
+      "predicate": "sensitive_to",
+      "object": "强光",
+      "confidence": 0.99,
+      "importance_tier": "routine",
+      "evidence": "我对强光比较敏感。"
+    },
+    {
+      "key": "boundary-cold",
+      "subject": "user",
+      "predicate": "sensitive_to",
+      "object": "寒冷",
+      "confidence": 0.99,
+      "importance_tier": "routine",
+      "evidence": "我对寒冷比较敏感。"
+    },
+    {
+      "key": "boundary-crowd",
+      "subject": "user",
+      "predicate": "sensitive_to",
+      "object": "拥挤场合",
+      "confidence": 0.55,
+      "importance_tier": "high",
+      "evidence": "我对拥挤场合比较敏感，这对我来说很重要。"
+    },
+    {
+      "key": "location-old",
+      "subject": "user",
+      "predicate": "lives_in",
+      "object": "海口",
+      "confidence": 0.91,
+      "importance_tier": "routine",
+      "evidence": "我以前住在海口。"
+    },
+    {
+      "key": "location-current",
+      "subject": "user",
+      "predicate": "lives_in",
+      "object": "上海",
+      "confidence": 0.93,
+      "importance_tier": "high",
+      "evidence": "我现在住在上海。"
+    },
+    {
+      "key": "has_pet-goldfish",
+      "subject": "user",
+      "predicate": "has_pet",
+      "object": "金鱼",
+      "confidence": 0.62,
+      "importance_tier": "high",
+      "evidence": "我养了金鱼，这对我很重要。"
+    },
+    {
+      "key": "has_pet-cat",
+      "subject": "user",
+      "predicate": "has_pet",
+      "object": "猫",
+      "confidence": 0.98,
+      "importance_tier": "routine",
+      "evidence": "我家里养猫。"
+    }
+  ],
+  "cases": [
+    {
+      "id": "RET-01",
+      "name": "当前称呼",
+      "query": "她怎么称呼",
+      "expected_keys": [
+        "name-current"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-02",
+      "name": "最早称呼",
+      "query": "最早怎么称呼",
+      "expected_keys": [
+        "name-old"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ],
+      "stage_order_expectations": [
+        {
+          "stage": "signal:explicit_importance",
+          "before_key": "name-middle",
+          "after_key": "name-old"
+        }
+      ]
+    },
+    {
+      "id": "RET-03",
+      "name": "当前称呼时序",
+      "query": "现在怎么称呼",
+      "expected_keys": [
+        "name-current"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-04",
+      "name": "完整偏好列表",
+      "query": "这个人喜欢的东西是什么",
+      "expected_keys": [
+        "likes-coffee",
+        "likes-tea",
+        "likes-books",
+        "likes-hiking"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-05",
+      "name": "具体偏好确认",
+      "query": "我喜欢咖啡吗",
+      "expected_keys": [
+        "likes-coffee"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-06",
+      "name": "反向偏好",
+      "query": "我讨厌的东西",
+      "expected_keys": [
+        "dislikes-cilantro",
+        "dislikes-spicy"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-07",
+      "name": "当前居住地",
+      "query": "我住在哪里",
+      "expected_keys": [
+        "location-current"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-08",
+      "name": "明确关系边界",
+      "query": "噪音",
+      "expected_keys": [
+        "boundary-noise"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-09",
+      "name": "未记录颜色拒答",
+      "query": "这个人喜欢什么颜色",
+      "expected_keys": [],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "abstain"
+      ]
+    },
+    {
+      "id": "RET-10",
+      "name": "未记录年龄拒答",
+      "query": "她今年多大了",
+      "expected_keys": [],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "abstain"
+      ]
+    },
+    {
+      "id": "RET-11",
+      "name": "域外问题拒答",
+      "query": "火星基地",
+      "expected_keys": [],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "abstain"
+      ]
+    },
+    {
+      "id": "RET-12",
+      "name": "近似偏好不能替代精确事实",
+      "query": "我喜欢拿铁咖啡吗",
+      "expected_keys": [],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "abstain"
+      ]
+    },
+    {
+      "id": "RET-13",
+      "name": "过期居住地不能回答当前事实",
+      "query": "我住在海口吗",
+      "expected_keys": [],
+      "evaluation_layers": [
+        "candidate_pool",
+        "fts_route",
+        "policy_filter",
+        "final_selection",
+        "abstain"
+      ]
+    },
+    {
+      "id": "RET-14",
+      "name": "多值负向偏好",
+      "query": "不喜欢的东西是什么",
+      "expected_keys": [
+        "dislikes-cilantro",
+        "dislikes-spicy"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    },
+    {
+      "id": "RET-15",
+      "name": "多值宠物记忆",
+      "query": "养了什么",
+      "expected_keys": [
+        "has_pet-goldfish",
+        "has_pet-cat"
+      ],
+      "evaluation_layers": [
+        "candidate_pool",
+        "policy_filter",
+        "final_selection",
+        "ranker"
+      ]
+    }
+  ],
+  "importance_probes": [
+    {
+      "id": "IMP-01",
+      "query": "我喜欢什么",
+      "limit": 3,
+      "important_keys": [
+        "likes-coffee"
+      ],
+      "basis": "用户明确指出稳定日常偏好重要；重要性标签独立于 assertion confidence。",
+      "comparison_keys": [
+        "likes-tea",
+        "likes-books",
+        "likes-hiking"
+      ],
+      "comparison_basis": "这些事实与目标共享同一宽泛 likes 查询候选池，但没有显式重要度 cue；只用于同池次序诊断，不标记为负面事实或不相关事实。"
+    },
+    {
+      "id": "IMP-02",
+      "query": "我对什么敏感",
+      "limit": 3,
+      "important_keys": [
+        "boundary-noise"
+      ],
+      "basis": "用户明确标记的关系/舒适边界。",
+      "comparison_keys": [
+        "boundary-light"
+      ],
+      "comparison_basis": "两个 sensitive_to 事实共享同一宽泛边界查询；强光有显式 level-0 不重要标记，且置信度更高，用于检查关键边界能否胜出。"
+    },
+    {
+      "id": "IMP-03",
+      "query": "不喜欢的东西是什么",
+      "limit": 3,
+      "important_keys": [
+        "dislikes-spicy"
+      ],
+      "basis": "用户明确标记的稳定负向饮食偏好。",
+      "comparison_keys": [
+        "dislikes-cilantro"
+      ],
+      "comparison_basis": "香菜同属不喜欢事实、置信度更高且显式 level-0 deemphasis；目标应因用户明示的重要度优先。"
+    },
+    {
+      "id": "IMP-04",
+      "query": "养了什么",
+      "limit": 3,
+      "important_keys": [
+        "has_pet-goldfish"
+      ],
+      "basis": "用户明确将金鱼标记为重要的长期照料对象。",
+      "comparison_keys": [
+        "has_pet-cat"
+      ],
+      "comparison_basis": "同一 has_pet 查询中的普通宠物事实，confidence 更高但没有重要度 cue；目标应由显式 salience 信号优先。"
+    },
+    {
+      "id": "IMP-05",
+      "query": "我对什么敏感",
+      "limit": 3,
+      "important_keys": [
+        "boundary-crowd"
+      ],
+      "basis": "用户明确标记的另一条关系/舒适边界。",
+      "comparison_keys": [
+        "boundary-cold"
+      ],
+      "comparison_basis": "两个 sensitive_to 事实共享同一宽泛边界查询；寒冷置信度更高但没有重要度 cue，用于检查第二条显式边界能否胜出。"
+    }
+  ],
+  "salience_contract": {
+    "version": 3,
+    "extraction_cases": [
+      {
+        "id": "SAL-EXPLICIT-IMPORTANT",
+        "text": "我很喜欢咖啡，这对我的日常很重要。",
+        "expected": "1:explicit_importance",
+        "category": "extraction",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance": "1:explicit_importance"
+          }
+        ]
+      },
+      {
+        "id": "SAL-EXPLICIT-BOUNDARY",
+        "text": "请记住我对噪音比较敏感，这是重要边界。",
+        "expected": "2:explicit_boundary",
+        "category": "extraction",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "sensitive_to",
+            "object": "噪音",
+            "importance": "2:explicit_boundary"
+          }
+        ]
+      },
+      {
+        "id": "SAL-NO-CUE",
+        "text": "我很喜欢茶。",
+        "expected": "none",
+        "category": "extraction"
+      },
+      {
+        "id": "SAL-DEEMPHASIS",
+        "text": "我喜欢书，这现在不重要。",
+        "expected": "0:explicit_deemphasis",
+        "category": "extraction",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "书",
+            "importance": "0:explicit_deemphasis"
+          }
+        ]
+      },
+      {
+        "id": "SAL-DOUBLE-NEGATION",
+        "text": "我喜欢徒步，这不是不重要。",
+        "expected": "none",
+        "category": "extraction"
+      },
+      {
+        "id": "SAL-LOW-IMPORTANCE",
+        "text": "我喜欢这家店，但这件事现在不重要。",
+        "expected": "0:explicit_deemphasis",
+        "category": "extraction"
+      },
+      {
+        "id": "SAL-EMOTIONAL-NO-CUE",
+        "text": "我特别喜欢徒步！",
+        "expected": "none",
+        "category": "extraction"
+      },
+      {
+        "id": "SAL-BINDING-OTHER-TARGET-BEFORE",
+        "text": "我很重视工作，我喜欢咖啡。",
+        "expected": "1:explicit_importance",
+        "category": "binding",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance": "none"
+          }
+        ]
+      },
+      {
+        "id": "SAL-BINDING-OTHER-TARGET-AFTER",
+        "text": "我喜欢咖啡，我很重视工作。",
+        "expected": "1:explicit_importance",
+        "category": "binding",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance": "none"
+          }
+        ]
+      },
+      {
+        "id": "SAL-BINDING-UNBOUND-DEICTIC-BEFORE",
+        "text": "这很重要，我喜欢咖啡。",
+        "expected": "1:explicit_importance",
+        "category": "binding",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "likes",
+            "object": "咖啡",
+            "importance": "none"
+          }
+        ]
+      },
+      {
+        "id": "SAL-BINDING-REMEMBER-PREFIX",
+        "text": "记住：我叫阿策。",
+        "expected": "1:explicit_importance",
+        "category": "binding",
+        "expected_assertions": [
+          {
+            "subject": "user",
+            "predicate": "name",
+            "object": "阿策",
+            "importance": "1:explicit_importance"
+          }
+        ]
+      }
+    ],
+    "scenarios": [
+      {
+        "id": "SAL-SCENARIO-REPEATED-CUE",
+        "category": "revision",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "first-evidence",
+            "content": "matrix explicit importance",
+            "source": "eval_memory_quality_salience_contract"
+          },
+          {
+            "op": "upsert",
+            "alias": "first",
+            "evidence_ref": "first-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-coffee",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "repeated-evidence",
+            "content": "matrix repeated importance",
+            "source": "eval_memory_quality_salience_contract"
+          },
+          {
+            "op": "upsert",
+            "alias": "repeated",
+            "evidence_ref": "repeated-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-coffee",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-REPEATED-CUE-IDEMPOTENT",
+            "type": "salience_history",
+            "assertion_ref": "first",
+            "expected": "1:explicit_importance:active"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-DEEMPHASIS",
+        "category": "revision",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "important-evidence",
+            "content": "matrix explicit importance",
+            "source": "eval_memory_quality_salience_contract"
+          },
+          {
+            "op": "upsert",
+            "alias": "important",
+            "evidence_ref": "important-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-deemphasis",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "deemphasis-evidence",
+            "content": "matrix deemphasis",
+            "source": "eval_memory_quality_salience_contract"
+          },
+          {
+            "op": "upsert",
+            "alias": "deemphasized",
+            "evidence_ref": "deemphasis-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-deemphasis",
+            "importance": {
+              "level": 0,
+              "basis": "explicit_deemphasis"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-DEEMPHASIS-REVISES-ACTIVE",
+            "type": "salience_history",
+            "assertion_ref": "important",
+            "expected": "1:explicit_importance:superseded,0:explicit_deemphasis:active"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-CONTRADICTION",
+        "category": "conflict",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "likes-evidence",
+            "content": "matrix conflict likes",
+            "source": "eval_memory_quality_salience_contract"
+          },
+          {
+            "op": "upsert",
+            "alias": "likes",
+            "evidence_ref": "likes-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-conflict",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "dislikes-evidence",
+            "content": "matrix conflict dislikes",
+            "source": "eval_memory_quality_salience_contract"
+          },
+          {
+            "op": "upsert",
+            "alias": "dislikes",
+            "evidence_ref": "dislikes-evidence",
+            "subject": "user",
+            "predicate": "dislikes",
+            "object": "matrix-conflict"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-CONTRADICTION-ISOLATES",
+            "type": "assertion_statuses",
+            "assertions": [
+              "likes",
+              "dislikes"
+            ],
+            "expected": "likes=superseded:1;dislikes=active:0"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-CROSS-SOURCE",
+        "category": "revision",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "source-a",
+            "content": "matrix cross source important",
+            "source": "chat-a"
+          },
+          {
+            "op": "upsert",
+            "alias": "assertion",
+            "evidence_ref": "source-a",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-cross-source",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "source-b",
+            "content": "matrix cross source restated",
+            "source": "chat-b"
+          },
+          {
+            "op": "upsert",
+            "alias": "restated",
+            "evidence_ref": "source-b",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-cross-source"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-CROSS-SOURCE-PRESERVES-SALIENCE",
+            "type": "salience_history",
+            "assertion_ref": "assertion",
+            "expected": "1:explicit_importance:active"
+          },
+          {
+            "id": "SAL-CROSS-SOURCE-KEEPS-EVIDENCE",
+            "type": "source_count",
+            "assertion_ref": "assertion",
+            "expected": "sources=2"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-MULTI-REVISION",
+        "category": "revision",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "important-evidence",
+            "content": "matrix revision important",
+            "source": "chat-a"
+          },
+          {
+            "op": "upsert",
+            "alias": "assertion",
+            "evidence_ref": "important-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-multi-revision",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "boundary-evidence",
+            "content": "matrix revision boundary",
+            "source": "chat-b"
+          },
+          {
+            "op": "upsert",
+            "alias": "boundary",
+            "evidence_ref": "boundary-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-multi-revision",
+            "importance": {
+              "level": 2,
+              "basis": "explicit_boundary"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "deemphasis-evidence",
+            "content": "matrix revision deemphasis",
+            "source": "chat-c"
+          },
+          {
+            "op": "upsert",
+            "alias": "deemphasis",
+            "evidence_ref": "deemphasis-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-multi-revision",
+            "importance": {
+              "level": 0,
+              "basis": "explicit_deemphasis"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "reimportant-evidence",
+            "content": "matrix revision important again",
+            "source": "chat-d"
+          },
+          {
+            "op": "upsert",
+            "alias": "reimportant",
+            "evidence_ref": "reimportant-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-multi-revision",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-MULTI-REVISION-KEEPS-ORDER",
+            "type": "salience_history",
+            "assertion_ref": "assertion",
+            "expected": "1:explicit_importance:superseded,2:explicit_boundary:superseded,0:explicit_deemphasis:superseded,1:explicit_importance:active"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-TEMPORAL-CONFLICT",
+        "category": "conflict",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "old-evidence",
+            "content": "matrix temporal old",
+            "source": "day-1"
+          },
+          {
+            "op": "upsert",
+            "alias": "old",
+            "evidence_ref": "old-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-old-name",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "current-evidence",
+            "content": "matrix temporal current",
+            "source": "day-2"
+          },
+          {
+            "op": "upsert",
+            "alias": "current",
+            "evidence_ref": "current-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-current-name"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-TEMPORAL-CONFLICT-ISOLATES",
+            "type": "assertion_statuses",
+            "assertions": [
+              "old",
+              "current"
+            ],
+            "expected": "old=superseded:1;current=active:0"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-LATE-OLD-EVIDENCE",
+        "category": "conflict",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "old-evidence",
+            "content": "matrix late old",
+            "source": "day-1"
+          },
+          {
+            "op": "upsert",
+            "alias": "old",
+            "evidence_ref": "old-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-late-old",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "current-evidence",
+            "content": "matrix late current",
+            "source": "day-2"
+          },
+          {
+            "op": "upsert",
+            "alias": "current",
+            "evidence_ref": "current-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-late-current"
+          },
+          {
+            "op": "upsert",
+            "alias": "late-replay",
+            "evidence_ref": "old-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-late-old"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-LATE-OLD-EVIDENCE-REJECTED",
+            "type": "operation",
+            "result_ref": "late-replay",
+            "expected": "rejected"
+          },
+          {
+            "id": "SAL-LATE-OLD-EVIDENCE-KEEPS-CURRENT",
+            "type": "assertion_statuses",
+            "assertions": [
+              "old",
+              "current"
+            ],
+            "expected": "old=superseded:1;current=active:0"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-FORGET-LATE-EVIDENCE",
+        "category": "lifecycle",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "evidence",
+            "content": "matrix forget",
+            "source": "chat-a"
+          },
+          {
+            "op": "upsert",
+            "alias": "assertion",
+            "evidence_ref": "evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-forget-late",
+            "importance": {
+              "level": 2,
+              "basis": "explicit_boundary"
+            }
+          },
+          {
+            "op": "forget",
+            "alias": "forgotten",
+            "assertion_ref": "assertion"
+          },
+          {
+            "op": "upsert",
+            "alias": "late-replay",
+            "evidence_ref": "evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-forget-late"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-FORGET-INVALIDATES",
+            "type": "salience_status",
+            "assertion_ref": "assertion",
+            "expected": "invalidated"
+          },
+          {
+            "id": "SAL-FORGET-BLOCKS-LATE-EVIDENCE",
+            "type": "operation",
+            "result_ref": "late-replay",
+            "expected": "rejected"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-TEMPORAL-REPAIR",
+        "category": "conflict",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "old-evidence",
+            "content": "matrix temporal repair old",
+            "source": "day-1",
+            "occurred_at": "2026-01-01T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "old",
+            "evidence_ref": "old-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-repair-old",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "current-evidence",
+            "content": "matrix temporal repair current",
+            "source": "day-2",
+            "occurred_at": "2026-01-02T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "current",
+            "evidence_ref": "current-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-repair-current"
+          },
+          {
+            "op": "evidence",
+            "alias": "repair-evidence",
+            "content": "matrix temporal repair final",
+            "source": "day-3",
+            "occurred_at": "2026-01-03T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "repaired",
+            "evidence_ref": "repair-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-repair-final"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-TEMPORAL-REPAIR-KEEPS-ORDER",
+            "type": "assertion_statuses",
+            "assertions": [
+              "old",
+              "current",
+              "repaired"
+            ],
+            "expected": "old=superseded:1;current=superseded:0;repaired=active:0"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-LATE-COMMIT-PRESERVES-OCCURRED",
+        "category": "conflict",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "current-evidence",
+            "content": "matrix late commit current",
+            "source": "day-2",
+            "occurred_at": "2026-01-02T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "current",
+            "evidence_ref": "current-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-late-commit-current"
+          },
+          {
+            "op": "evidence",
+            "alias": "late-evidence",
+            "content": "matrix late commit old event",
+            "source": "day-1",
+            "occurred_at": "2026-01-01T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "late",
+            "evidence_ref": "late-evidence",
+            "subject": "user",
+            "predicate": "name",
+            "object": "matrix-late-commit-old"
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-LATE-COMMIT-PRESERVES-CURRENT",
+            "type": "assertion_statuses",
+            "assertions": [
+              "current",
+              "late"
+            ],
+            "expected": "current=active:0;late=superseded:0"
+          },
+          {
+            "id": "SAL-LATE-COMMIT-KEEPS-EVENT-TIME",
+            "type": "source_occurred_at",
+            "assertion_ref": "late",
+            "expected": "occurred_at=2026-01-01T00:00:00+00:00"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-NO-CUE-VS-LOW-IMPORTANCE",
+        "category": "revision",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "no-cue-evidence",
+            "content": "matrix no cue fact",
+            "source": "chat-a"
+          },
+          {
+            "op": "upsert",
+            "alias": "no-cue",
+            "evidence_ref": "no-cue-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-no-cue"
+          },
+          {
+            "op": "evidence",
+            "alias": "low-evidence",
+            "content": "matrix low importance fact",
+            "source": "chat-b"
+          },
+          {
+            "op": "upsert",
+            "alias": "low",
+            "evidence_ref": "low-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-low-importance",
+            "importance": {
+              "level": 0,
+              "basis": "explicit_deemphasis"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-NO-CUE-HAS-NO-ROW",
+            "type": "salience_status",
+            "assertion_ref": "no-cue",
+            "expected": "missing"
+          },
+          {
+            "id": "SAL-LOW-IMPORTANCE-KEEPS-ROW",
+            "type": "salience_history",
+            "assertion_ref": "low",
+            "expected": "0:explicit_deemphasis:active"
+          }
+        ]
+      },
+      {
+        "id": "SAL-SCENARIO-LATE-LOW-IMPORTANCE",
+        "category": "revision",
+        "steps": [
+          {
+            "op": "evidence",
+            "alias": "current-evidence",
+            "content": "matrix current salience",
+            "source": "day-2",
+            "occurred_at": "2026-01-02T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "current",
+            "evidence_ref": "current-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-late-salience",
+            "importance": {
+              "level": 1,
+              "basis": "explicit_importance"
+            }
+          },
+          {
+            "op": "evidence",
+            "alias": "late-evidence",
+            "content": "matrix late old deemphasis",
+            "source": "day-1",
+            "occurred_at": "2026-01-01T00:00:00+00:00"
+          },
+          {
+            "op": "upsert",
+            "alias": "late-restatement",
+            "evidence_ref": "late-evidence",
+            "subject": "user",
+            "predicate": "likes",
+            "object": "matrix-late-salience",
+            "importance": {
+              "level": 0,
+              "basis": "explicit_deemphasis"
+            }
+          }
+        ],
+        "checks": [
+          {
+            "id": "SAL-LATE-LOW-DOES-NOT-OVERRIDE",
+            "type": "salience_history",
+            "assertion_ref": "current",
+            "expected": "1:explicit_importance:active"
+          },
+          {
+            "id": "SAL-LATE-LOW-KEEPS-EVIDENCE",
+            "type": "source_count",
+            "assertion_ref": "current",
+            "expected": "sources=2"
+          }
+        ]
+      }
+    ],
+    "scale_cases": [
+      {
+        "id": "SAL-SCALE-MIXED-5000",
+        "category": "scale",
+        "query": "我喜欢什么",
+        "route": "user_predicate",
+        "candidate_limit": 64,
+        "select_limit": 1,
+        "target": {
+          "object": "规模关键边界",
+          "confidence": 0.2,
+          "importance": {
+            "level": 2,
+            "basis": "explicit_boundary"
+          }
+        },
+        "control_profiles": [
+          {
+            "id": "no-cue",
+            "count": 2500,
+            "object_prefix": "规模普通偏好",
+            "confidence": 0.99
+          },
+          {
+            "id": "low-importance",
+            "count": 2500,
+            "object_prefix": "规模降级偏好",
+            "confidence": 0.98,
+            "importance": {
+              "level": 0,
+              "basis": "explicit_deemphasis"
+            }
+          }
+        ],
+        "expected": {
+          "neutral_candidate": false,
+          "salience_candidate": true,
+          "neutral_selected": false,
+          "salience_selected": true,
+          "salience_route_rank": 1,
+          "assertion_count": 5001,
+          "target_level": 2,
+          "salience_rows_by_profile": {
+            "low-importance": 2500,
+            "no-cue": 0
+          }
+        }
+      }
+    ]
+  },
+  "metrics": {
+    "answer_limit": 5,
+    "importance_limit": 3
+  }
+}

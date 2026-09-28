@@ -31,6 +31,7 @@ SCRIPTS: tuple[tuple[str, bool], ...] = (
     ("explain_hotpaths.py", False),
     ("prompt_assembly.py", False),
     ("perf_hotpath_ab.py", False),
+    ("stmt_attribution.py", False),
     ("perf_baseline.py", False),
     ("db_growth.py", False),
     ("turn_cost.py", False),

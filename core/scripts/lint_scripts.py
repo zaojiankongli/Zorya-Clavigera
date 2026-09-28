@@ -1,9 +1,9 @@
-"""Lint core/scripts with the same ruff config as src and tests.
+"""Lint repository scripts with the same ruff config as src and tests.
 
 Run: uv run --project core --directory core python scripts/lint_scripts.py
 
-The documented lint command is `ruff check src ../tests`. It never covered scripts/, so
-the 25 measurement scripts the pass produced were unchecked - and 16 violations had
+The documented lint command omitted script directories, so the core measurement scripts and
+repository-level evaluation scripts were unchecked - and 16 violations had
 accumulated, including ruff B023: a function defined inside a loop that reads loop
 variables from the enclosing scope. That one is not cosmetic. loop_lag.py's
 reset_active() is called after the loop body has moved on, so a closure that resolved
@@ -20,7 +20,7 @@ import subprocess
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SCOPES = ("scripts", "src", "../tests")
+SCOPES = ("scripts", "../scripts", "src", "../tests")
 
 
 def main() -> int:

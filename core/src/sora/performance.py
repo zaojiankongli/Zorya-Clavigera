@@ -1,0 +1,510 @@
+"""Static catalog for repeatable performance and integration measurements.
+
+The catalog is an in-process assembly seam. It does not discover scripts from
+user-writable paths or execute arbitrary commands. ``perf_all.py`` owns process
+execution; this module owns the validated metadata and selection profiles.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Literal
+
+SQL_ATTRIBUTION_OTHER = "OTHER"
+
+
+@dataclass(frozen=True, slots=True)
+class PerformanceSpec:
+    """One runnable performance check or measurement."""
+
+    id: str
+    script: str
+    description: str
+    component: str
+    gates: bool
+    long_running: bool
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("performance spec ids must be non-empty")
+        normalized_script = self.script.replace("\\", "/")
+        is_drive_absolute = (
+            len(normalized_script) >= 3
+            and normalized_script[1] == ":"
+            and normalized_script[2] == "/"
+        )
+        if (
+            not self.script.strip()
+            or normalized_script.startswith("/")
+            or is_drive_absolute
+        ):
+            raise ValueError("performance spec scripts must be relative paths")
+        if ".." in normalized_script.split("/"):
+            raise ValueError("performance spec scripts cannot escape the scripts directory")
+        if not self.description.strip():
+            raise ValueError("performance spec descriptions must be non-empty")
+        if not self.component.strip():
+            raise ValueError("performance spec components must be non-empty")
+        if not isinstance(self.gates, bool) or not isinstance(self.long_running, bool):
+            raise ValueError("performance spec flags must be booleans")
+
+
+def validate_performance_specs(
+    specs: Iterable[PerformanceSpec],
+) -> tuple[PerformanceSpec, ...]:
+    normalized = tuple(specs)
+    ids = [spec.id for spec in normalized]
+    if len(ids) != len(set(ids)):
+        raise ValueError("performance spec ids must be unique")
+    return normalized
+
+
+@dataclass(frozen=True, slots=True)
+class PerformanceRegistry:
+    """Immutable, named performance profile registry."""
+
+    specs: tuple[PerformanceSpec, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(self, "specs", validate_performance_specs(self.specs))
+
+    @classmethod
+    def from_specs(cls, specs: Iterable[PerformanceSpec]) -> PerformanceRegistry:
+        return cls(tuple(specs))
+
+    def register(self, spec: PerformanceSpec) -> PerformanceRegistry:
+        """Return a new profile without mutating the assembled registry."""
+
+        return type(self)(self.specs + (spec,))
+
+    def select(
+        self,
+        ids: Sequence[str] | None = None,
+        *,
+        component: str | None = None,
+    ) -> tuple[PerformanceSpec, ...]:
+        """Select an allow-listed profile while preserving catalog order."""
+
+        requested = None if ids is None else tuple(ids)
+        if requested is not None and len(requested) != len(set(requested)):
+            raise ValueError("performance spec ids must be unique")
+        by_id = {spec.id: spec for spec in self.specs}
+        if requested is None:
+            selected = self.specs
+        else:
+            unknown = [spec_id for spec_id in requested if spec_id not in by_id]
+            if unknown:
+                raise ValueError(f"unknown performance spec: {unknown[0]}")
+            selected = tuple(by_id[spec_id] for spec_id in requested)
+        if component is None:
+            return selected
+        if not component.strip():
+            raise ValueError("performance component must be non-empty")
+        return tuple(spec for spec in selected if spec.component == component)
+
+    @property
+    def components(self) -> tuple[str, ...]:
+        return tuple(dict.fromkeys(spec.component for spec in self.specs))
+
+
+PerformanceRunStatus = Literal["PASS", "FAIL", "SKIP", "MISSING"]
+
+
+@dataclass(frozen=True, slots=True)
+class PerformanceRunResult:
+    """One catalog item result emitted by ``perf_all.py``."""
+
+    id: str
+    status: PerformanceRunStatus
+    return_code: int | None = None
+    skip_reason: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("performance result ids must be non-empty")
+        if self.status not in {"PASS", "FAIL", "SKIP", "MISSING"}:
+            raise ValueError(f"unknown performance result status: {self.status}")
+        if self.status == "PASS" and self.return_code != 0:
+            raise ValueError("passing performance results must have return code 0")
+        if self.status == "FAIL" and (
+            not isinstance(self.return_code, int) or self.return_code == 0
+        ):
+            raise ValueError("failed performance results must have a non-zero return code")
+        if self.status in {"SKIP", "MISSING"} and self.return_code is not None:
+            raise ValueError("skipped/missing performance results have no return code")
+        if self.status == "SKIP" and not self.skip_reason:
+            raise ValueError("skipped performance results require a reason")
+        if self.status != "SKIP" and self.skip_reason is not None:
+            raise ValueError("only skipped performance results may have a reason")
+
+
+def build_performance_run_report(
+    specs: Sequence[PerformanceSpec],
+    results: Iterable[PerformanceRunResult],
+    *,
+    quick: bool,
+) -> dict[str, object]:
+    """Build a machine-readable suite report from catalog results."""
+
+    selected = tuple(specs)
+    normalized_results = tuple(results)
+    by_id = {spec.id: spec for spec in selected}
+    result_ids = [result.id for result in normalized_results]
+    if len(result_ids) != len(set(result_ids)):
+        raise ValueError("performance result ids must be unique")
+    unknown = [result_id for result_id in result_ids if result_id not in by_id]
+    if unknown:
+        raise ValueError(f"performance result is not in selected catalog: {unknown[0]}")
+    if set(result_ids) != set(by_id):
+        raise ValueError("performance results must cover the selected catalog")
+
+    result_by_id = {result.id: result for result in normalized_results}
+    result_rows = [
+        {
+            "id": spec.id,
+            "script": spec.script,
+            "description": spec.description,
+            "component": spec.component,
+            "gates": spec.gates,
+            "long_running": spec.long_running,
+            "status": result_by_id[spec.id].status,
+            "return_code": result_by_id[spec.id].return_code,
+            "skip_reason": result_by_id[spec.id].skip_reason,
+        }
+        for spec in selected
+    ]
+    gating_failures = [
+        row["id"]
+        for row in result_rows
+        if row["status"] == "MISSING"
+        or (row["status"] == "FAIL" and row["gates"])
+    ]
+    return {
+        "schema_version": 1,
+        "report_type": "performance-suite",
+        "profile": {
+            "quick": quick,
+            "selected_ids": [spec.id for spec in selected],
+        },
+        "summary": {
+            "selected": len(selected),
+            "passed": sum(row["status"] == "PASS" for row in result_rows),
+            "failed": sum(row["status"] == "FAIL" for row in result_rows),
+            "skipped": sum(row["status"] == "SKIP" for row in result_rows),
+            "missing": sum(row["status"] == "MISSING" for row in result_rows),
+            "gating_failures": len(gating_failures),
+        },
+        "gating_failures": gating_failures,
+        "results": result_rows,
+    }
+
+
+@dataclass(frozen=True, slots=True)
+class SqlAttributionComponentSpec:
+    """One allow-listed module family used by the SQL attribution probe."""
+
+    id: str
+    module_prefixes: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("SQL attribution component ids must be non-empty")
+        if not self.module_prefixes or any(not prefix.strip() for prefix in self.module_prefixes):
+            raise ValueError("SQL attribution component prefixes must be non-empty")
+
+
+def validate_sql_attribution_components(
+    components: Iterable[SqlAttributionComponentSpec],
+) -> tuple[SqlAttributionComponentSpec, ...]:
+    normalized = tuple(components)
+    ids = [component.id for component in normalized]
+    if len(ids) != len(set(ids)):
+        raise ValueError("SQL attribution component ids must be unique")
+    prefixes = [
+        prefix
+        for component in normalized
+        for prefix in component.module_prefixes
+    ]
+    if len(prefixes) != len(set(prefixes)):
+        raise ValueError("SQL attribution module prefixes must be unique")
+    return normalized
+
+
+@dataclass(frozen=True, slots=True)
+class SqlAttributionRegistry:
+    """Immutable module-to-component profile for count-based SQL attribution."""
+
+    components: tuple[SqlAttributionComponentSpec, ...]
+
+    def __post_init__(self) -> None:
+        object.__setattr__(
+            self,
+            "components",
+            validate_sql_attribution_components(self.components),
+        )
+
+    @classmethod
+    def from_components(
+        cls,
+        components: Iterable[SqlAttributionComponentSpec],
+    ) -> SqlAttributionRegistry:
+        return cls(tuple(components))
+
+    def register(self, component: SqlAttributionComponentSpec) -> SqlAttributionRegistry:
+        """Return a new profile without mutating the existing mapping."""
+
+        return type(self)(self.components + (component,))
+
+    def component_for(self, module: str) -> str:
+        """Resolve the most specific registered prefix, or return ``OTHER``."""
+
+        matches = [
+            (len(prefix), component.id)
+            for component in self.components
+            for prefix in component.module_prefixes
+            if module == prefix or module.startswith(prefix + ".")
+        ]
+        if not matches:
+            return SQL_ATTRIBUTION_OTHER
+        max_length = max(length for length, _component in matches)
+        best = {
+            component
+            for length, component in matches
+            if length == max_length
+        }
+        if len(best) != 1:
+            raise ValueError("ambiguous SQL attribution module prefixes")
+        return next(iter(best))
+
+
+DEFAULT_SQL_ATTRIBUTION_REGISTRY = SqlAttributionRegistry.from_components(
+    (
+        SqlAttributionComponentSpec(
+            "M1",
+            (
+                "sora.application.conversation",
+                "sora.runtime.runs",
+                "sora.capability.tools",
+            ),
+        ),
+        SqlAttributionComponentSpec(
+            "C1",
+            (
+                "sora.cognition.store",
+                "sora.cognition.retrieval",
+                "sora.cognition.indexing",
+                "sora.cognition.world",
+                "sora.cognition.sources",
+            ),
+        ),
+        SqlAttributionComponentSpec(
+            "C2",
+            (
+                "sora.cognition.commit",
+                "sora.cognition.emotion",
+                "sora.cognition.relationship",
+            ),
+        ),
+        SqlAttributionComponentSpec(
+            "C3",
+            (
+                "sora.application.activity",
+                "sora.cognition.episode",
+                "sora.cognition.prospective",
+            ),
+        ),
+        SqlAttributionComponentSpec(
+            "C4",
+            (
+                "sora.inner.inner_life",
+                "sora.inner.culture",
+                "sora.cognition.world_learning",
+            ),
+        ),
+        SqlAttributionComponentSpec(
+            "C5",
+            (
+                "sora.cognition.care_identity",
+                "sora.cognition.reflection",
+            ),
+        ),
+    )
+)
+
+
+DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
+    (
+        PerformanceSpec(
+            "lint-scripts",
+            "lint_scripts.py",
+            "repository scripts pass the same ruff config as src",
+            "tooling",
+            True,
+            False,
+        ),
+        PerformanceSpec(
+            "doc-claims",
+            "doc_claims.py",
+            "handoff document matches the code",
+            "tooling",
+            True,
+            False,
+        ),
+        PerformanceSpec(
+            "watchdog",
+            "watchdog_check.py",
+            "the test watchdog fires and names the hung test",
+            "tooling",
+            True,
+            False,
+        ),
+        PerformanceSpec(
+            "protocol-drift",
+            "protocol_drift.py",
+            "checked-in protocol matches its source",
+            "protocol",
+            True,
+            False,
+        ),
+        PerformanceSpec(
+            "shell-build",
+            "shell_build.py",
+            "the shell still compiles",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "shell-e2e",
+            "e2e_memory.py",
+            "the shell drives a real Core end to end",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "frozen-smoke",
+            "frozen_smoke.py",
+            "the frozen Core starts and serves",
+            "distribution",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "hotpath-plans",
+            "explain_hotpaths.py",
+            "query plans use the hot-path indexes",
+            "cognition",
+            True,
+            False,
+        ),
+        PerformanceSpec(
+            "hotpath-ab",
+            "perf_hotpath_ab.py",
+            "before/after A/B for the polish points",
+            "cognition",
+            False,
+            False,
+        ),
+        PerformanceSpec(
+            "sql-attribution",
+            "stmt_attribution.py",
+            "offline SQL statements per component and caller",
+            "cognition",
+            False,
+            False,
+        ),
+        PerformanceSpec(
+            "prompt-assembly",
+            "prompt_assembly.py",
+            "prompt assembly stays serial",
+            "ai-runtime",
+            False,
+            False,
+        ),
+        PerformanceSpec(
+            "turn-baseline",
+            "perf_baseline.py",
+            "per-turn statement counts",
+            "ai-runtime",
+            False,
+            True,
+        ),
+        PerformanceSpec(
+            "first-token",
+            "first_token.py",
+            "first-token latency breakdown",
+            "ai-runtime",
+            False,
+            True,
+        ),
+        PerformanceSpec(
+            "cancel-latency",
+            "cancel_latency.py",
+            "cancel latency and post-cancel silence",
+            "ai-runtime",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "turn-cost",
+            "turn_cost.py",
+            "local work vs provider wait",
+            "ai-runtime",
+            False,
+            True,
+        ),
+        PerformanceSpec(
+            "db-growth",
+            "db_growth.py",
+            "rows and bytes added per turn",
+            "storage",
+            False,
+            True,
+        ),
+        PerformanceSpec(
+            "startup",
+            "startup_time.py",
+            "process launch to SORA_CORE_READY",
+            "ai-runtime",
+            False,
+            True,
+        ),
+        PerformanceSpec(
+            "session-stability",
+            "session_stability.py",
+            "400-turn memory and state stability",
+            "ai-runtime",
+            True,
+            True,
+        ),
+    )
+)
+
+PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
+
+
+def build_performance_metric_report(
+    measurement_id: str,
+    metrics: Mapping[str, object],
+    *,
+    provider: str = "disabled",
+    basis: str = "offline-stand-in",
+) -> dict[str, object]:
+    """Build a typed metric artifact for one registered performance probe."""
+
+    spec = DEFAULT_PERFORMANCE_REGISTRY.select((measurement_id,))[0]
+    if not provider.strip() or not basis.strip():
+        raise ValueError("performance metric provider and basis must be non-empty")
+    return {
+        "schema_version": 1,
+        "report_type": "performance-metric",
+        "measurement": {
+            "id": spec.id,
+            "performance_component": spec.component,
+            "provider": provider,
+            "basis": basis,
+        },
+        "metrics": dict(metrics),
+    }

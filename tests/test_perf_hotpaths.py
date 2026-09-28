@@ -173,6 +173,17 @@ async def test_hotpath_indexes_are_reconciled_on_every_start(tmp_path: Path) -> 
         "SELECT id FROM messages WHERE conversation_id = 'x' ORDER BY rowid DESC LIMIT 40",
         "SELECT id FROM runs WHERE status IN ('pending', 'streaming')",
         "SELECT operation_id FROM tool_operations WHERE run_id = 'x' ORDER BY created_at",
+        "SELECT kind, content, created_at FROM interaction_evidence "
+        "WHERE kind IN ('tool_proposal', 'tool_result') "
+        "AND memory_revision = "
+        "(SELECT revision FROM memory_context_state WHERE id = 1) "
+        "ORDER BY rowid DESC LIMIT 4",
+        "SELECT agreement_id, text, source, created_at "
+        "FROM relationship_agreements "
+        "WHERE status = 'active' "
+        "AND memory_revision = "
+        "(SELECT revision FROM memory_context_state WHERE id = 1) "
+        "ORDER BY created_at ASC",
         "SELECT appraisal_id FROM appraisals WHERE episode_id = 'x' AND status = 'active'",
         "SELECT outbox_id FROM index_outbox WHERE space_id = 'x' AND state = 'pending'",
         "SELECT id FROM messages WHERE run_id = 'x'",
@@ -273,3 +284,157 @@ async def test_offline_turn_statement_budget(tmp_path: Path) -> None:
         assert counter.count < 200, f"turn issued {counter.count} statements"
     finally:
         await dispose_engine(eng)
+
+
+async def test_complete_run_uses_one_terminal_sql_batch(engine: AsyncEngine) -> None:
+    """Successful terminal persistence keeps message/run/evidence together."""
+
+    from sora.application.conversation import ConversationStore, MessageStatus
+
+    store = ConversationStore(engine)
+    conversation_id = await store.create_conversation()
+    run_id = await store.create_run(
+        conversation_id=conversation_id,
+        provider_profile="offline-v1",
+    )
+    message_id = await store.insert_message(
+        conversation_id=conversation_id,
+        role="assistant",
+        content="",
+        status=MessageStatus.STREAMING.value,
+        run_id=run_id,
+    )
+
+    counter = _Counter()
+    counter.attach(engine)
+    evidence_id = await store.complete_run(
+        run_id=run_id,
+        message_id=message_id,
+        conversation_id=conversation_id,
+        content="完整回复",
+        source="offline-v1",
+    )
+
+    # One UPDATE for the assistant message, one for the run, and one INSERT
+    # for assistant evidence, all inside ConversationStore.complete_run's
+    # single transaction.
+    assert counter.count == 3
+    assert evidence_id
+
+
+async def test_cancel_active_run_does_not_repeat_terminal_recovery(engine: AsyncEngine) -> None:
+    """The active task owns cancellation persistence; the caller must not redo it."""
+
+    from sora.application.conversation import ConversationStore
+    from sora.ports.model import ModelChunk
+    from sora.runtime.runs import RunController
+
+    produced = asyncio.Event()
+    events: list[tuple[str, dict]] = []
+
+    class BlockingModel:
+        profile_id = "offline-v1"
+        supports_tools = False
+
+        async def stream(self, **_kwargs):  # noqa: ANN003
+            produced.set()
+            yield ModelChunk(text="partial", done=False)
+            await asyncio.sleep(3600)
+
+    store = ConversationStore(engine)
+
+    async def emit(kind: str, payload: dict) -> None:
+        events.append((kind, payload))
+
+    controller = RunController(store, BlockingModel(), emit=emit)
+    conversation_id = await store.create_conversation()
+    started = await controller.send(conversation_id=conversation_id, text="cancel me")
+    await produced.wait()
+
+    counter = _Counter()
+    counter.attach(engine)
+    await controller.cancel(started["run_id"])
+
+    # Initial run read + partial flush + message update + task-owned run update,
+    # task outcome read + caller refresh read. The old stale snapshot path added
+    # a second run update and a full history scan.
+    assert counter.count == 7
+    cancelled_events = [
+        payload
+        for kind, payload in events
+        if kind == "conversation.run_state"
+        and payload.get("status") == "cancelled"
+    ]
+    assert len(cancelled_events) == 1
+
+
+async def test_prompt_snapshot_reads_are_single_statement_each(engine: AsyncEngine) -> None:
+    """Prompt reads consolidate stable state without losing boundary semantics."""
+
+    from sora.cognition.commit import CognitiveCommitter
+    from sora.cognition.relationship import SelfRelationshipStore
+
+    relationship = SelfRelationshipStore(engine)
+    await relationship.ensure_row()
+    await relationship.ingest_user_signal("别叫我小策")
+    counter = _Counter()
+    counter.attach(engine)
+
+    # Previous prompt path: relationship() reads state + 10 events, identity()
+    # reads stance, then the prompt reads memory revision separately.
+    old_relationship_path_start = counter.count
+    rel = await relationship.relationship()
+    ident = await relationship.identity()
+    async with engine.connect() as conn:
+        revision = (
+            await conn.execute(text("SELECT revision FROM memory_context_state WHERE id=1"))
+        ).scalar_one()
+    old_relationship_path_count = counter.count - old_relationship_path_start
+    visible_boundaries = [
+        boundary
+        for boundary, boundary_revision in zip(
+            rel["boundaries"]["items"],
+            rel["boundaries"]["item_revisions"],
+            strict=True,
+        )
+        if boundary_revision == revision
+    ]
+    expected_snippet = (
+        f"{ident['core_stance']}\n"
+        f"关系信任带：{relationship.trust_band(rel['trust'])}（非商品分数）"
+    )
+    if visible_boundaries:
+        expected_snippet += "\n用户边界：" + "；".join(visible_boundaries[-5:])
+
+    relationship_path_start = counter.count
+    new_snippet = await relationship.prompt_snippet()
+    relationship_path_count = counter.count - relationship_path_start
+
+    assert old_relationship_path_count == 4
+    assert relationship_path_count == 1
+    assert new_snippet == expected_snippet
+    assert "别叫我小策" in new_snippet
+
+    # A memory reset advances revision. The boundary stays stored but is no
+    # longer eligible for the prompt, exactly as before the query consolidation.
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE memory_context_state SET revision = revision + 1 WHERE id = 1")
+        )
+    assert "别叫我小策" not in await relationship.prompt_snippet()
+
+    # Previous CognitiveCommitter.snapshot used two independent SELECTs.
+    old_snapshot_start = counter.count
+    async with engine.connect() as conn:
+        await conn.execute(text("SELECT revision FROM cognitive_state WHERE id=1"))
+        await conn.execute(
+            text("SELECT revision, reset_at FROM memory_context_state WHERE id=1")
+        )
+    old_snapshot_count = counter.count - old_snapshot_start
+
+    snapshot_start = counter.count
+    await CognitiveCommitter(engine).snapshot()
+    snapshot_count = counter.count - snapshot_start
+
+    assert old_snapshot_count == 2
+    assert snapshot_count == 1

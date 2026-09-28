@@ -36,6 +36,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
+from sora.performance import build_performance_metric_report  # noqa: E402
+
 
 def _pct(values: list[float], q: float) -> float:
     if not values:
@@ -355,7 +357,13 @@ async def bench_open_store(bench: Bench, tmp: Path) -> None:
 
 async def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("--json", type=str, default="")
+    parser.add_argument(
+        "--json",
+        "--json-out",
+        dest="json_out",
+        type=Path,
+        help="optional machine-readable metric report destination",
+    )
     parser.add_argument("--only", type=str, default="")
     args = parser.parse_args()
 
@@ -386,10 +394,23 @@ async def main() -> int:
             await fn(bench, tmp)
 
     print("PERF_BASELINE_OK", flush=True)
-    if args.json:
-        Path(args.json).write_text(
-            json.dumps({"rows": bench.rows}, ensure_ascii=False, indent=2), encoding="utf-8"
+    if args.json_out is not None:
+        report = build_performance_metric_report(
+            "turn-baseline",
+            {
+                "rows": bench.rows,
+                "units": "statements/milliseconds",
+                "basis": "same-process offline benchmark",
+            },
         )
+        # Keep the legacy top-level rows field for local consumers of --json.
+        report["rows"] = bench.rows
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+        print(f"JSON {args.json_out.resolve()}", flush=True)
     return 0
 
 

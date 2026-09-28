@@ -27,56 +27,75 @@ pre-commit sanity check.
 from __future__ import annotations
 
 import argparse
+import json
 import subprocess
 import sys
 import time
 from pathlib import Path
+
+from sora.performance import (
+    DEFAULT_PERFORMANCE_REGISTRY,
+    PerformanceRunResult,
+    build_performance_run_report,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
     PY = Path(sys.executable)
 
-# (script, description, affects exit code, skipped by --quick)
-STEPS: tuple[tuple[str, str, bool, bool], ...] = (
-    ("lint_scripts.py", "core/scripts passes the same ruff config as src", True, False),
-    ("doc_claims.py", "handoff document matches the code", True, False),
-    ("watchdog_check.py", "the test watchdog fires and names the hung test", True, False),
-    ("protocol_drift.py", "checked-in protocol matches its source", True, False),
-    ("shell_build.py", "the shell still compiles", True, True),
-    ("e2e_memory.py", "the shell drives a real Core end to end", True, True),
-    ("frozen_smoke.py", "the frozen Core starts and serves", True, True),
-    ("explain_hotpaths.py", "query plans use the hot-path indexes", True, False),
-    ("perf_hotpath_ab.py", "before/after A/B for the polish points", False, False),
-    ("prompt_assembly.py", "prompt assembly stays serial", False, False),
-    ("perf_baseline.py", "per-turn statement counts", False, True),
-    ("first_token.py", "first-token latency breakdown", False, True),
-    ("cancel_latency.py", "cancel latency and post-cancel silence", True, True),
-    ("turn_cost.py", "local work vs provider wait", False, True),
-    ("db_growth.py", "rows and bytes added per turn", False, True),
-    ("startup_time.py", "process launch to SORA_CORE_READY", False, True),
-    ("session_stability.py", "400-turn memory and state stability", True, True),
-)
+PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
 
 
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true", help="skip the long scenarios")
+    parser.add_argument(
+        "--only",
+        action="append",
+        choices=[spec.id for spec in PERFORMANCE_SPECS],
+        help="run only this registered measurement (may be repeated)",
+    )
+    parser.add_argument(
+        "--component",
+        choices=DEFAULT_PERFORMANCE_REGISTRY.components,
+        help="run only measurements in this registered component",
+    )
+    parser.add_argument(
+        "--json-out",
+        type=Path,
+        help="optional machine-readable performance suite report destination",
+    )
     args = parser.parse_args()
+
+    try:
+        selected_specs = DEFAULT_PERFORMANCE_REGISTRY.select(
+            tuple(args.only) if args.only else None,
+            component=args.component,
+        )
+    except ValueError as exc:
+        parser.error(str(exc))
+    if not selected_specs:
+        parser.error("the selected performance profile contains no measurements")
 
     failures: list[str] = []
     skipped: list[str] = []
+    run_results: list[PerformanceRunResult] = []
     started_all = time.perf_counter()
 
-    for script, description, gates, long_running in STEPS:
-        path = ROOT / "scripts" / script
+    for spec in selected_specs:
+        path = ROOT / "scripts" / spec.script
         if not path.exists():
-            failures.append(f"{script} (missing)")
-            print(f"[MISSING] {script}", flush=True)
+            failures.append(f"{spec.id} (missing)")
+            run_results.append(PerformanceRunResult(spec.id, "MISSING"))
+            print(f"[MISSING] {spec.script}", flush=True)
             continue
-        if args.quick and long_running:
-            skipped.append(script)
-            print(f"[ SKIP ] {script:<24} {description}", flush=True)
+        if args.quick and spec.long_running:
+            skipped.append(spec.id)
+            run_results.append(
+                PerformanceRunResult(spec.id, "SKIP", skip_reason="quick profile")
+            )
+            print(f"[ SKIP ] {spec.script:<24} {spec.description}", flush=True)
             continue
 
         started = time.perf_counter()
@@ -90,22 +109,41 @@ def main() -> int:
         )
         elapsed = time.perf_counter() - started
         ok = proc.returncode == 0
+        run_results.append(
+            PerformanceRunResult(
+                spec.id,
+                "PASS" if ok else "FAIL",
+                return_code=proc.returncode,
+            )
+        )
         status = "  ok  " if ok else " FAIL "
-        print(f"[{status}] {script:<24} {description}  ({elapsed:.1f}s)", flush=True)
+        print(f"[{status}] {spec.script:<24} {spec.description}  ({elapsed:.1f}s)", flush=True)
         if not ok:
             # A failing measurement is reported; only asserting checks gate.
             print(f"         exit={proc.returncode}")
             tail = (proc.stdout or "").strip().splitlines()[-6:]
             for line in tail:
                 print(f"         | {line}")
-            if gates:
-                failures.append(script)
+            if spec.gates:
+                failures.append(spec.id)
             else:
                 print("         (measurement, does not gate)")
 
     total = time.perf_counter() - started_all
+    report = build_performance_run_report(
+        selected_specs,
+        run_results,
+        quick=args.quick,
+    )
+    if args.json_out is not None:
+        args.json_out.parent.mkdir(parents=True, exist_ok=True)
+        args.json_out.write_text(
+            json.dumps(report, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
+        print(f"JSON {args.json_out.resolve()}", flush=True)
     print()
-    print(f"ran {len(STEPS) - len(skipped)} step(s) in {total:.1f}s")
+    print(f"ran {len(selected_specs) - len(skipped)} step(s) in {total:.1f}s")
     if skipped:
         print(f"skipped by --quick: {', '.join(skipped)}")
     if failures:

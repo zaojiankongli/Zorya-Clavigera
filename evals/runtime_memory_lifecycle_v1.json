@@ -1,0 +1,100 @@
+{
+ "dataset_id": "sora-runtime-memory-lifecycle-v1",
+ "version": 3,
+ "description": "Real RunController and SQLite lifecycle checks for correction, forgetting, late evidence, critical-boundary context retention, and relationship-agreement revision.",
+ "cases": [
+  {
+   "id": "LIFE-01",
+   "name": "用户纠正后下一轮使用最新称呼",
+   "scenario": "correction_next_turn",
+   "category": "correction",
+   "messages": [
+    "以后叫我阿策。",
+    "以后叫我小策。"
+   ],
+   "query": "你好",
+   "primary_value": "小策",
+   "secondary_value": "阿策",
+   "checks": [
+    "current_prompt_uses_latest",
+    "stale_prompt_absent",
+    "retrieval_returns_latest"
+   ]
+  },
+  {
+   "id": "LIFE-02",
+   "name": "遗忘同时清除检索与运行时上下文",
+   "scenario": "forget_context_and_retrieval",
+   "category": "forget",
+   "messages": [
+    "请记住我对噪音比较敏感，这是重要边界。"
+   ],
+   "query": "我对什么敏感",
+   "primary_value": "噪音",
+   "checks": [
+    "forget_succeeds",
+    "retrieval_empty_after_forget",
+    "prompt_context_absent_after_forget",
+    "history_context_absent_after_forget"
+   ]
+  },
+  {
+   "id": "LIFE-03",
+   "name": "迟到旧证据不能覆盖当前事实",
+   "scenario": "late_evidence",
+   "category": "temporal",
+   "messages": [
+    "现在请叫我当前称呼。"
+   ],
+   "query": "现在怎么称呼",
+   "primary_value": "当前称呼",
+   "secondary_value": "迟到旧称呼",
+   "evidence_text": "我以前叫迟到旧称呼。",
+   "occurred_at": "2026-01-01T00:00:00+00:00",
+   "checks": [
+    "current_retrieval_survives_late_evidence",
+    "late_assertion_is_superseded",
+    "current_prompt_uses_latest",
+    "stale_prompt_absent"
+   ]
+  },
+  {
+   "id": "LIFE-04",
+   "name": "预算压力下保留关键边界与记忆规则",
+   "scenario": "critical_boundary_budget",
+   "category": "context_budget",
+   "messages": [
+    "请记住我对噪音比较敏感，这是重要边界。"
+   ],
+   "query": "我对什么敏感",
+   "primary_value": "噪音",
+   "context_profile_id": "stress",
+   "context_max_tokens": 175,
+   "noise_items": 18,
+   "checks": [
+    "stress_profile_applied",
+    "stress_dropped_noise",
+    "critical_boundary_retained",
+    "memory_policy_retained"
+   ]
+  },
+  {
+   "id": "LIFE-05",
+   "name": "被替代的相处约定不会继续进入下一轮 prompt",
+   "scenario": "relationship_agreement_revision",
+   "category": "relationship_agreement",
+   "messages": [
+    "你好"
+   ],
+   "query": "你好",
+   "primary_value": "晚上十一点后不打扰。",
+   "secondary_value": "晚上十点后不打扰。",
+   "checks": [
+    "agreement_supersede_accepted",
+    "current_agreement_in_prompt",
+    "stale_agreement_absent_from_prompt",
+    "active_agreement_view_is_current_only"
+   ]
+  }
+ ]
+}

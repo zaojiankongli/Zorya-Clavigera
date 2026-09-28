@@ -1,0 +1,112 @@
+{
+  "dataset_id": "sora-shared-project-lifecycle-v1",
+  "version": 3,
+  "description": "Deterministic real SQLite lifecycle checks for typed shared projects, evidence, decisions, next steps, bounded history, and agreement revision.",
+  "cases": [
+    {
+      "id": "SP-01",
+      "name": "项目暂停后恢复具体产物与下一步",
+      "scenario": "create_and_resume",
+      "category": "cross_day_resume",
+      "checks": [
+        "project_created",
+        "paused_state_persisted",
+        "resume_restores_next_step",
+        "resume_restores_artifact"
+      ]
+    },
+    {
+      "id": "SP-02",
+      "name": "完成贡献必须带证据并保留 actor",
+      "scenario": "evidence_completion",
+      "category": "evidence",
+      "checks": [
+        "completed_contribution_has_evidence",
+        "completed_artifact_has_evidence",
+        "actor_is_preserved"
+      ]
+    },
+    {
+      "id": "SP-03",
+      "name": "未执行的助手动作不能标记完成",
+      "scenario": "unexecuted_companion_not_complete",
+      "category": "truth_boundary",
+      "checks": [
+        "completion_without_evidence_rejected",
+        "proposal_remains_non_completed"
+      ]
+    },
+    {
+      "id": "SP-04",
+      "name": "问题、取舍与等待用户的下一步可恢复",
+      "scenario": "decision_question_next_step",
+      "category": "decision",
+      "checks": [
+        "question_is_open",
+        "decision_is_recorded",
+        "next_step_waiting_on_is_explicit"
+      ]
+    },
+    {
+      "id": "SP-05",
+      "name": "长项目读取历史时保持 bounded",
+      "scenario": "bounded_history",
+      "category": "performance",
+      "checks": [
+        "bounded_versions_returned",
+        "artifact_count_is_complete",
+        "latest_version_restored"
+      ]
+    },
+    {
+      "id": "SP-06",
+      "name": "新约定 supersede 旧约定并带 revision",
+      "scenario": "agreement_supersede",
+      "category": "relationship",
+      "checks": [
+        "replacement_created",
+        "stale_agreement_not_active",
+        "agreement_revision_is_present"
+      ]
+    },
+    {
+      "id": "SP-07",
+      "name": "遗忘来源会传播到项目、经历、约定和主动候选",
+      "scenario": "forget_source_propagation",
+      "category": "forget_propagation",
+      "checks": [
+        "project_invalidated",
+        "project_artifacts_hidden",
+        "episode_invalidated",
+        "agreement_invalidated",
+        "initiative_cancelled"
+      ]
+    },
+    {
+      "id": "SP-08",
+      "name": "用户回合抢占主动候选",
+      "scenario": "initiative_preemption",
+      "category": "initiative_gate",
+      "checks": [
+        "candidate_deferred_by_user_turn",
+        "preempt_count_recorded",
+        "proposed_view_empty_after_turn",
+        "candidate_not_lost_for_later_surfacing"
+      ]
+    },
+    {
+      "id": "SP-09",
+      "name": "多日主动时间线：安静时段、日预算与抢占恢复",
+      "scenario": "initiative_multi_day_timeline",
+      "category": "initiative_gate",
+      "checks": [
+        "quiet_hours_block_night_surface",
+        "daytime_surface_within_budget_allowed",
+        "daily_budget_blocks_same_day_excess",
+        "quiet_hours_block_late_evening_surface",
+        "budget_resets_next_morning",
+        "preempted_candidate_resurfaces_after_user_turn"
+      ]
+    }
+  ]
+}

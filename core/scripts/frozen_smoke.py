@@ -12,12 +12,16 @@ failure on a machine that has not frozen yet.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import re
 import subprocess
 import tempfile
 import urllib.request
 from pathlib import Path
+from urllib.parse import quote
+
+from sora.ports.status import resolve_provider_status
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
@@ -60,7 +64,11 @@ def main() -> int:
         health = json.loads(body)
         assert health.get("db_ok") is True, health
         print("HEALTH db_ok=" + str(health.get("db_ok")))
-        assert set(health["providers"].values()) == {"disabled"}, health["providers"]
+        expected_providers = resolve_provider_status()
+        assert health["providers"] == expected_providers, {
+            "expected": expected_providers,
+            "actual": health["providers"],
+        }
 
         async def ws_check() -> None:
             import websockets
@@ -86,8 +94,15 @@ def main() -> int:
         logs = stderr.read()
         stderr.close()
 
-    if token and token in logs:
-        print("FAIL token leaked into the frozen process logs")
+    encoded = base64.urlsafe_b64encode(token.encode("utf-8")).decode("ascii") if token else ""
+    token_fragments = {token, quote(token, safe=""), encoded}
+    token_fragments.update(
+        token[start:end]
+        for start in range(len(token))
+        for end in range(start + 8, len(token) + 1)
+    )
+    if any(fragment and fragment in logs for fragment in token_fragments):
+        print("FAIL token-derived content leaked into the frozen process logs")
         print("FROZEN_SMOKE_FAILED")
         return 1
     print("no token in runtime logs")
