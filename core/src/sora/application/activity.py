@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -7,133 +8,391 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.application.shared_project import (
+    DEFAULT_PROJECT_ARTIFACT_REGISTRY,
+    Contribution,
+    Decision,
+    NextStep,
+    OpenQuestion,
+    ProjectArtifactRegistry,
+    ProjectVersion,
+    SharedProject,
+    normalize_actor,
+    validate_contribution,
+    validate_decision_status,
+    validate_next_step_status,
+    validate_project_status,
+    validate_question_status,
+)
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+def _bounded_limit(value: int, *, default: int = 20, maximum: int = 50) -> int:
+    if isinstance(value, bool) or not isinstance(value, int):
+        return default
+    return max(1, min(value, maximum))
+
+
 class ActivityStore:
-    """Shared projects (co-written story) and relationship agreements."""
+    """Shared projects and relationship agreements.
 
-    def __init__(self, engine: AsyncEngine) -> None:
+    The public methods keep the C0 dictionary shape for old Shell clients, but
+    construct typed domain objects internally. History reads are deliberately
+    bounded so a project can grow for months without making ``project.get``
+    load every historical artifact into the UI process.
+    """
+
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        artifact_registry: ProjectArtifactRegistry = DEFAULT_PROJECT_ARTIFACT_REGISTRY,
+    ) -> None:
         self._engine = engine
+        self._artifact_registry = artifact_registry
 
-    async def create_story(self, *, title: str = "未命名故事") -> dict[str, Any]:
+    async def create_story(
+        self,
+        *,
+        title: str = "未命名故事",
+        shared_goal: str = "",
+        source_evidence_id: str | None = None,
+        actor: str = "user",
+        kind: str = "story",
+        participant_roles: dict[str, str] | None = None,
+    ) -> dict[str, Any]:
         pid = str(uuid.uuid4())
         now = _utc_now()
+        normalize_actor(actor)
+        self._artifact_registry.get(kind)
+        roles = participant_roles or {"user": "共同参与者", "companion": "共同参与者"}
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
                     """
                     INSERT INTO shared_projects
-                        (project_id, title, kind, status, current_version, created_at, updated_at)
-                    VALUES (:id, :title, 'story', 'active', 0, :ts, :ts)
+                        (project_id, title, kind, status, current_version,
+                         shared_goal, participant_roles_json, waiting_on,
+                         source_evidence_id, state_revision, created_at, updated_at)
+                    VALUES (:id, :title, :kind, 'active', 0, :goal, :roles,
+                            NULL, :evidence, 1, :ts, :ts)
                     """
                 ),
-                {"id": pid, "title": title.strip() or "未命名故事", "ts": now},
+                {
+                    "id": pid,
+                    "title": title.strip() or "未命名故事",
+                    "kind": kind,
+                    "goal": shared_goal.strip(),
+                    "roles": json.dumps(roles, ensure_ascii=False),
+                    "evidence": source_evidence_id,
+                    "ts": now,
+                },
             )
-        return await self.get_project(pid)  # type: ignore[return-value]
+        project = await self.get_project(pid)
+        if project is None:
+            raise RuntimeError("project disappeared after creation")
+        return project
 
-    async def get_project(self, project_id: str) -> dict[str, Any] | None:
+    async def get_project(
+        self,
+        project_id: str,
+        *,
+        artifact_limit: int = 20,
+        contribution_limit: int = 20,
+        decision_limit: int = 20,
+        question_limit: int = 20,
+    ) -> dict[str, Any] | None:
+        """Return a bounded, restart-safe project view."""
+
+        limits = {
+            "artifacts": _bounded_limit(artifact_limit),
+            "contributions": _bounded_limit(contribution_limit),
+            "decisions": _bounded_limit(decision_limit),
+            "questions": _bounded_limit(question_limit),
+        }
         async with self._engine.connect() as conn:
             row = (
                 await conn.execute(
                     text(
                         """
                         SELECT project_id, title, kind, status, current_version,
-                               created_at, updated_at
-                        FROM shared_projects WHERE project_id = :id
+                               shared_goal, participant_roles_json, waiting_on,
+                               source_evidence_id, state_revision, created_at, updated_at
+                        FROM shared_projects
+                        WHERE project_id = :id
                         """
                     ),
                     {"id": project_id},
                 )
-            ).first()
+            ).mappings().first()
             if row is None:
                 return None
-            arts = (
+
+            artifact_count = int(
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT COUNT(*) FROM project_artifacts "
+                            "WHERE project_id = :id AND status != 'invalidated'"
+                        ),
+                        {"id": project_id},
+                    )
+                ).scalar_one()
+            )
+            artifacts = (
                 await conn.execute(
                     text(
                         """
-                        SELECT artifact_id, version, content, author, created_at
+                        SELECT artifact_id, project_id, version, content, author, kind,
+                               status, source_evidence_id, state_revision, created_at
                         FROM project_artifacts
-                        WHERE project_id = :id
-                        ORDER BY version ASC
+                        WHERE project_id = :id AND status != 'invalidated'
+                        ORDER BY version DESC
+                        LIMIT :lim
                         """
                     ),
-                    {"id": project_id},
+                    {"id": project_id, "lim": limits["artifacts"]},
                 )
-            ).all()
-            qs = (
+            ).mappings().all()
+            contributions = (
                 await conn.execute(
                     text(
                         """
-                        SELECT id, question, status FROM project_questions
+                        SELECT id, project_id, author, text, kind, status,
+                               source_evidence_id, state_revision, created_at
+                        FROM project_contributions
+                        WHERE project_id = :id AND status != 'invalidated'
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"id": project_id, "lim": limits["contributions"]},
+                )
+            ).mappings().all()
+            decisions = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT decision_id, project_id, actor, question, selected_option,
+                               rationale, status, source_evidence_id, state_revision,
+                               created_at
+                        FROM project_decisions
+                        WHERE project_id = :id AND status != 'invalidated'
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"id": project_id, "lim": limits["decisions"]},
+                )
+            ).mappings().all()
+            questions = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT id, project_id, question, actor, status,
+                               source_evidence_id, state_revision, created_at
+                        FROM project_questions
                         WHERE project_id = :id AND status = 'open'
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"id": project_id, "lim": limits["questions"]},
+                )
+            ).mappings().all()
+            next_step_row = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT next_step_id, project_id, text, actor, status, waiting_on,
+                               source_evidence_id, state_revision, created_at, updated_at
+                        FROM project_next_steps
+                        WHERE project_id = :id
+                          AND status IN ('proposed', 'ready', 'waiting')
+                        ORDER BY updated_at DESC
+                        LIMIT 1
                         """
                     ),
                     {"id": project_id},
                 )
-            ).all()
-        return {
-            "project_id": row[0],
-            "title": row[1],
-            "kind": row[2],
-            "status": row[3],
-            "current_version": int(row[4]),
-            "created_at": row[5],
-            "updated_at": row[6],
-            "artifacts": [
-                {
-                    "artifact_id": a[0],
-                    "version": int(a[1]),
-                    "content": a[2],
-                    "author": a[3],
-                    "created_at": a[4],
-                }
-                for a in arts
-            ],
-            "open_questions": [{"id": q[0], "question": q[1]} for q in qs],
-        }
+            ).mappings().first()
+
+        version_objects = tuple(
+            ProjectVersion(
+                artifact_id=str(item["artifact_id"]),
+                project_id=str(item["project_id"]),
+                version=int(item["version"]),
+                content=str(item["content"]),
+                actor=normalize_actor(str(item["author"])),
+                kind=str(item["kind"]),
+                status=str(item["status"]),  # type: ignore[arg-type]
+                source_evidence_id=item["source_evidence_id"],
+                revision=int(item["state_revision"]),
+                created_at=str(item["created_at"]),
+            )
+            for item in reversed(artifacts)
+        )
+        contribution_objects = tuple(
+            Contribution(
+                contribution_id=str(item["id"]),
+                project_id=str(item["project_id"]),
+                actor=normalize_actor(str(item["author"])),
+                text=str(item["text"]),
+                kind=str(item["kind"]),
+                status=str(item["status"]),  # type: ignore[arg-type]
+                source_evidence_id=item["source_evidence_id"],
+                revision=int(item["state_revision"]),
+                created_at=str(item["created_at"]),
+            )
+            for item in contributions
+        )
+        decision_objects = tuple(
+            Decision(
+                decision_id=str(item["decision_id"]),
+                project_id=str(item["project_id"]),
+                actor=normalize_actor(str(item["actor"])),
+                question=str(item["question"]),
+                selected_option=str(item["selected_option"]),
+                rationale=str(item["rationale"]),
+                status=str(item["status"]),  # type: ignore[arg-type]
+                source_evidence_id=item["source_evidence_id"],
+                revision=int(item["state_revision"]),
+                created_at=str(item["created_at"]),
+            )
+            for item in decisions
+        )
+        question_objects = tuple(
+            OpenQuestion(
+                question_id=str(item["id"]),
+                project_id=str(item["project_id"]),
+                question=str(item["question"]),
+                actor=normalize_actor(str(item["actor"])),
+                status=str(item["status"]),  # type: ignore[arg-type]
+                source_evidence_id=item["source_evidence_id"],
+                revision=int(item["state_revision"]),
+                created_at=str(item["created_at"]),
+            )
+            for item in questions
+        )
+        next_step = (
+            NextStep(
+                next_step_id=str(next_step_row["next_step_id"]),
+                project_id=str(next_step_row["project_id"]),
+                text=str(next_step_row["text"]),
+                actor=normalize_actor(str(next_step_row["actor"])),
+                status=str(next_step_row["status"]),  # type: ignore[arg-type]
+                waiting_on=next_step_row["waiting_on"],
+                source_evidence_id=next_step_row["source_evidence_id"],
+                revision=int(next_step_row["state_revision"]),
+                created_at=str(next_step_row["created_at"]),
+                updated_at=str(next_step_row["updated_at"]),
+            )
+            if next_step_row is not None
+            else None
+        )
+        try:
+            roles = json.loads(str(row["participant_roles_json"] or "{}"))
+        except json.JSONDecodeError:
+            roles = {}
+        project = SharedProject(
+            project_id=str(row["project_id"]),
+            title=str(row["title"]),
+            kind=str(row["kind"]),
+            status=validate_project_status(str(row["status"])),
+            current_version=int(row["current_version"]),
+            shared_goal=str(row["shared_goal"] or ""),
+            participant_roles=roles if isinstance(roles, dict) else {},
+            waiting_on=row["waiting_on"],
+            source_evidence_id=row["source_evidence_id"],
+            revision=int(row["state_revision"]),
+            created_at=str(row["created_at"]),
+            updated_at=str(row["updated_at"]),
+            versions=version_objects,
+            contributions=contribution_objects,
+            decisions=decision_objects,
+            open_questions=question_objects,
+            next_step=next_step,
+            artifact_count=artifact_count,
+            has_more_artifacts=artifact_count > len(version_objects),
+        )
+        return project.to_dict()
 
     async def list_projects(self, limit: int = 20) -> list[dict[str, Any]]:
+        bounded = _bounded_limit(limit)
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
                     text(
                         """
-                        SELECT project_id, title, status, current_version, updated_at
-                        FROM shared_projects
-                        ORDER BY updated_at DESC
+                        SELECT p.project_id, p.title, p.kind, p.status, p.current_version,
+                               p.shared_goal, p.waiting_on, p.state_revision,
+                               p.updated_at,
+                               (
+                                   SELECT ns.text
+                                   FROM project_next_steps AS ns
+                                   WHERE ns.project_id = p.project_id
+                                     AND ns.status IN ('proposed', 'ready', 'waiting')
+                                   ORDER BY ns.updated_at DESC
+                                   LIMIT 1
+                               ) AS next_step
+                        FROM shared_projects AS p
+                        WHERE p.status != 'invalidated'
+                        ORDER BY p.updated_at DESC
                         LIMIT :lim
                         """
                     ),
-                    {"lim": limit},
+                    {"lim": bounded},
                 )
-            ).all()
+            ).mappings().all()
         return [
             {
-                "project_id": r[0],
-                "title": r[1],
-                "status": r[2],
-                "current_version": int(r[3]),
-                "updated_at": r[4],
+                "project_id": str(row["project_id"]),
+                "title": str(row["title"]),
+                "kind": str(row["kind"]),
+                "status": str(row["status"]),
+                "current_version": int(row["current_version"]),
+                "shared_goal": str(row["shared_goal"] or ""),
+                "waiting_on": row["waiting_on"],
+                "next_step": row["next_step"],
+                "revision": int(row["state_revision"]),
+                "updated_at": row["updated_at"],
             }
-            for r in rows
+            for row in rows
         ]
 
     async def append_contribution(
-        self, *, project_id: str, author: str, content: str
+        self,
+        *,
+        project_id: str,
+        author: str,
+        content: str,
+        kind: str = "story",
+        status: str = "recorded",
+        source_evidence_id: str | None = None,
     ) -> dict[str, Any] | None:
         content = content.strip()
         if not content:
             return None
+        normalized_actor, normalized_status, artifact_kind = validate_contribution(
+            actor=author,
+            status=status,
+            source_evidence_id=source_evidence_id,
+            kind=kind,
+            registry=self._artifact_registry,
+        )
         now = _utc_now()
         async with self._engine.begin() as conn:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT status, current_version, title FROM shared_projects "
-                        "WHERE project_id = :id"
+                        """
+                        SELECT status, current_version, state_revision
+                        FROM shared_projects
+                        WHERE project_id = :id
+                        """
                     ),
                     {"id": project_id},
                 )
@@ -143,7 +402,7 @@ class ActivityStore:
             if row[0] != "active":
                 raise ValueError(f"project not active: {row[0]}")
             version = int(row[1]) + 1
-            # concatenate prior artifact if any for readable story body
+            revision = int(row[2]) + 1
             prior = (
                 await conn.execute(
                     text(
@@ -153,35 +412,49 @@ class ActivityStore:
                     {"id": project_id},
                 )
             ).first()
-            body = (prior[0] + "\n\n" if prior else "") + content
-            aid = str(uuid.uuid4())
+            body = (str(prior[0]) + "\n\n" if prior else "") + content
             await conn.execute(
                 text(
                     """
                     INSERT INTO project_artifacts
-                        (artifact_id, project_id, version, content, author, created_at)
-                    VALUES (:aid, :pid, :ver, :body, :author, :ts)
+                        (artifact_id, project_id, version, content, author, kind, status,
+                         source_evidence_id, state_revision, created_at)
+                    VALUES (:aid, :pid, :ver, :body, :author, :kind, :status,
+                            :evidence, :revision, :ts)
                     """
                 ),
                 {
-                    "aid": aid,
+                    "aid": str(uuid.uuid4()),
                     "pid": project_id,
                     "ver": version,
                     "body": body,
-                    "author": author,
+                    "author": normalized_actor,
+                    "kind": artifact_kind.id,
+                    "status": normalized_status,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
                     "ts": now,
                 },
             )
             await conn.execute(
                 text(
-                    "INSERT INTO project_contributions (id, project_id, author, text, created_at) "
-                    "VALUES (:id, :pid, :author, :text, :ts)"
+                    """
+                    INSERT INTO project_contributions
+                        (id, project_id, author, text, kind, status,
+                         source_evidence_id, state_revision, created_at)
+                    VALUES (:id, :pid, :author, :text, :kind, :status,
+                            :evidence, :revision, :ts)
+                    """
                 ),
                 {
                     "id": str(uuid.uuid4()),
                     "pid": project_id,
-                    "author": author,
+                    "author": normalized_actor,
                     "text": content,
+                    "kind": artifact_kind.id,
+                    "status": normalized_status,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
                     "ts": now,
                 },
             )
@@ -189,84 +462,413 @@ class ActivityStore:
                 text(
                     """
                     UPDATE shared_projects
-                    SET current_version = :ver, updated_at = :ts
+                    SET current_version = :ver, state_revision = :revision, updated_at = :ts
                     WHERE project_id = :id
                     """
                 ),
-                {"ver": version, "ts": now, "id": project_id},
+                {"ver": version, "revision": revision, "ts": now, "id": project_id},
             )
         return await self.get_project(project_id)
 
-    async def set_status(self, project_id: str, status: str) -> dict[str, Any] | None:
-        if status not in {"active", "paused", "done"}:
+    async def set_status(
+        self,
+        project_id: str,
+        status: str,
+        *,
+        actor: str = "user",
+        source_evidence_id: str | None = None,
+    ) -> dict[str, Any] | None:
+        normalized_status = validate_project_status(status)
+        if normalized_status == "invalidated":
             raise ValueError("invalid status")
+        normalize_actor(actor)
         async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE shared_projects
+                    SET status = :status,
+                        source_evidence_id = COALESCE(:evidence, source_evidence_id),
+                        state_revision = state_revision + 1, updated_at = :ts
+                    WHERE project_id = :id
+                    """
+                ),
+                {
+                    "status": normalized_status,
+                    "evidence": source_evidence_id,
+                    "ts": _utc_now(),
+                    "id": project_id,
+                },
+            )
+            if result.rowcount == 0:
+                return None
+        return await self.get_project(project_id)
+
+    async def add_question(
+        self,
+        project_id: str,
+        question: str,
+        *,
+        actor: str = "user",
+        source_evidence_id: str | None = None,
+    ) -> str:
+        question = question.strip()
+        if not question:
+            raise ValueError("question required")
+        normalized_actor = normalize_actor(actor)
+        qid = str(uuid.uuid4())
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT state_revision, status FROM shared_projects "
+                        "WHERE project_id = :id"
+                    ),
+                    {"id": project_id},
+                )
+            ).first()
+            if row is None:
+                raise ValueError("project not found")
+            if row[1] != "active":
+                raise ValueError(f"project not active: {row[1]}")
+            revision = int(row[0]) + 1
             await conn.execute(
                 text(
-                    "UPDATE shared_projects SET status = :s, updated_at = :ts "
+                    """
+                    INSERT INTO project_questions
+                        (id, project_id, question, status, actor, source_evidence_id,
+                         state_revision, created_at)
+                    VALUES (:id, :pid, :question, 'open', :actor, :evidence, :revision, :ts)
+                    """
+                ),
+                {
+                    "id": qid,
+                    "pid": project_id,
+                    "question": question,
+                    "actor": normalized_actor,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
+                    "ts": now,
+                },
+            )
+            await conn.execute(
+                text(
+                    "UPDATE shared_projects SET state_revision = :revision, updated_at = :ts "
                     "WHERE project_id = :id"
                 ),
-                {"s": status, "ts": _utc_now(), "id": project_id},
-            )
-        return await self.get_project(project_id)
-
-    async def add_question(self, project_id: str, question: str) -> str:
-        qid = str(uuid.uuid4())
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO project_questions (id, project_id, question, status, created_at)
-                    VALUES (:id, :pid, :q, 'open', :ts)
-                    """
-                ),
-                {"id": qid, "pid": project_id, "q": question, "ts": _utc_now()},
+                {"revision": revision, "ts": now, "id": project_id},
             )
         return qid
 
-    async def propose_agreement(self, *, text_content: str, source: str = "user") -> dict[str, Any]:
-        aid = str(uuid.uuid4())
+    async def add_decision(
+        self,
+        project_id: str,
+        *,
+        question: str,
+        selected_option: str,
+        rationale: str = "",
+        actor: str = "user",
+        status: str = "accepted",
+        source_evidence_id: str | None = None,
+    ) -> dict[str, Any]:
+        question = question.strip()
+        selected_option = selected_option.strip()
+        if not question or not selected_option:
+            raise ValueError("decision question and selected option are required")
+        normalized_actor = normalize_actor(actor)
+        normalized_status = validate_decision_status(status)
+        decision_id = str(uuid.uuid4())
         now = _utc_now()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT state_revision, status FROM shared_projects "
+                        "WHERE project_id = :id"
+                    ),
+                    {"id": project_id},
+                )
+            ).first()
+            if row is None:
+                raise ValueError("project not found")
+            if row[1] != "active":
+                raise ValueError(f"project not active: {row[1]}")
+            revision = int(row[0]) + 1
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO project_decisions
+                        (decision_id, project_id, question, selected_option, rationale,
+                         actor, status, source_evidence_id, state_revision, created_at)
+                    VALUES (:decision_id, :project_id, :question, :selected_option, :rationale,
+                            :actor, :status, :evidence, :revision, :ts)
+                    """
+                ),
+                {
+                    "decision_id": decision_id,
+                    "project_id": project_id,
+                    "question": question,
+                    "selected_option": selected_option,
+                    "rationale": rationale.strip(),
+                    "actor": normalized_actor,
+                    "status": normalized_status,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
+                    "ts": now,
+                },
+            )
+            await conn.execute(
+                text(
+                    "UPDATE shared_projects SET state_revision = :revision, updated_at = :ts "
+                    "WHERE project_id = :id"
+                ),
+                {"revision": revision, "ts": now, "id": project_id},
+            )
+        return {
+            "decision_id": decision_id,
+            "project_id": project_id,
+            "question": question,
+            "selected_option": selected_option,
+            "rationale": rationale.strip(),
+            "actor": normalized_actor,
+            "status": normalized_status,
+            "source_evidence_id": source_evidence_id,
+            "revision": revision,
+            "created_at": now,
+        }
+
+    async def set_next_step(
+        self,
+        project_id: str,
+        *,
+        text_content: str,
+        actor: str = "user",
+        status: str = "proposed",
+        waiting_on: str | None = None,
+        source_evidence_id: str | None = None,
+    ) -> dict[str, Any]:
+        text_content = text_content.strip()
+        if not text_content:
+            raise ValueError("next step required")
+        normalized_actor = normalize_actor(actor)
+        normalized_status = validate_next_step_status(status)
+        next_step_id = str(uuid.uuid4())
+        now = _utc_now()
+        normalized_waiting_on = waiting_on.strip() if waiting_on else None
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT state_revision FROM shared_projects WHERE project_id = :id"),
+                    {"id": project_id},
+                )
+            ).first()
+            if row is None:
+                raise ValueError("project not found")
+            revision = int(row[0]) + 1
+            await conn.execute(
+                text(
+                    """
+                    UPDATE project_next_steps
+                    SET status = 'cancelled', updated_at = :ts
+                    WHERE project_id = :project_id
+                      AND status IN ('proposed', 'ready', 'waiting')
+                    """
+                ),
+                {"project_id": project_id, "ts": now},
+            )
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO project_next_steps
+                        (next_step_id, project_id, text, actor, status, waiting_on,
+                         source_evidence_id, state_revision, created_at, updated_at)
+                    VALUES (:step_id, :project_id, :text, :actor, :status, :waiting_on,
+                            :evidence, :revision, :ts, :ts)
+                    """
+                ),
+                {
+                    "step_id": next_step_id,
+                    "project_id": project_id,
+                    "text": text_content,
+                    "actor": normalized_actor,
+                    "status": normalized_status,
+                    "waiting_on": normalized_waiting_on,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
+                    "ts": now,
+                },
+            )
+            await conn.execute(
+                text(
+                    """
+                    UPDATE shared_projects
+                    SET waiting_on = :waiting_on, state_revision = :revision, updated_at = :ts
+                    WHERE project_id = :project_id
+                    """
+                ),
+                {
+                    "waiting_on": normalized_waiting_on,
+                    "revision": revision,
+                    "ts": now,
+                    "project_id": project_id,
+                },
+            )
+        return {
+            "next_step_id": next_step_id,
+            "project_id": project_id,
+            "text": text_content,
+            "actor": normalized_actor,
+            "status": normalized_status,
+            "waiting_on": normalized_waiting_on,
+            "source_evidence_id": source_evidence_id,
+            "revision": revision,
+            "created_at": now,
+            "updated_at": now,
+        }
+
+    async def update_question_status(
+        self,
+        project_id: str,
+        question_id: str,
+        status: str,
+        *,
+        actor: str = "user",
+        source_evidence_id: str | None = None,
+    ) -> bool:
+        normalized_status = validate_question_status(status)
+        normalize_actor(actor)
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT state_revision, status FROM shared_projects "
+                        "WHERE project_id = :id"
+                    ),
+                    {"id": project_id},
+                )
+            ).first()
+            if row is None:
+                return False
+            if row[1] != "active":
+                return False
+            revision = int(row[0]) + 1
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE project_questions
+                    SET status = :status,
+                        source_evidence_id = COALESCE(:evidence, source_evidence_id),
+                        state_revision = :revision,
+                        resolved_at = :resolved_at
+                    WHERE id = :question_id AND project_id = :project_id
+                    """
+                ),
+                {
+                    "status": normalized_status,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
+                    "resolved_at": now if normalized_status != "open" else None,
+                    "question_id": question_id,
+                    "project_id": project_id,
+                },
+            )
+            if result.rowcount == 0:
+                return False
+            await conn.execute(
+                text(
+                    "UPDATE shared_projects SET state_revision = :revision, updated_at = :ts "
+                    "WHERE project_id = :id"
+                ),
+                {"revision": revision, "ts": now, "id": project_id},
+            )
+        return True
+
+    async def propose_agreement(
+        self,
+        *,
+        text_content: str,
+        source: str = "user",
+        actor: str = "user",
+        source_evidence_id: str | None = None,
+    ) -> dict[str, Any]:
+        text_content = text_content.strip()
+        if not text_content:
+            raise ValueError("agreement text required")
+        agreement_id = str(uuid.uuid4())
+        now = _utc_now()
+        normalized_actor = normalize_actor(actor)
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
                     """
                     INSERT INTO relationship_agreements
-                        (agreement_id, text, status, source, created_at, superseded_by)
-                    VALUES (:id, :t, 'active', :src, :ts, NULL)
+                        (agreement_id, text, status, source, created_at, superseded_by,
+                         actor, source_evidence_id)
+                    VALUES (:id, :text, 'active', :source, :ts, NULL, :actor, :evidence)
                     """
                 ),
-                {"id": aid, "t": text_content.strip(), "src": source, "ts": now},
+                {
+                    "id": agreement_id,
+                    "text": text_content,
+                    "source": source,
+                    "ts": now,
+                    "actor": normalized_actor,
+                    "evidence": source_evidence_id,
+                },
             )
-        return {"agreement_id": aid, "text": text_content.strip(), "status": "active"}
+        return {
+            "agreement_id": agreement_id,
+            "text": text_content,
+            "status": "active",
+            "source": source,
+            "actor": normalized_actor,
+            "source_evidence_id": source_evidence_id,
+        }
 
     async def supersede_agreement(
-        self, agreement_id: str, new_text: str | None = None
+        self,
+        agreement_id: str,
+        new_text: str | None = None,
+        *,
+        actor: str = "user",
+        source_evidence_id: str | None = None,
     ) -> dict[str, Any]:
         now = _utc_now()
+        normalized_actor = normalize_actor(actor)
         new_id = None
         async with self._engine.begin() as conn:
-            await conn.execute(
+            changed = await conn.execute(
                 text(
                     """
                     UPDATE relationship_agreements
-                    SET status = 'superseded', superseded_by = :new, created_at = created_at
+                    SET status = 'superseded', superseded_by = :new, superseded_at = :ts
                     WHERE agreement_id = :id AND status = 'active'
                     """
                 ),
-                {"id": agreement_id, "new": None},
+                {"id": agreement_id, "new": None, "ts": now},
             )
-            if new_text:
+            if changed.rowcount == 0:
+                raise ValueError("active agreement not found")
+            if new_text and new_text.strip():
                 new_id = str(uuid.uuid4())
                 await conn.execute(
                     text(
                         """
                         INSERT INTO relationship_agreements
-                            (agreement_id, text, status, source, created_at, superseded_by)
-                        VALUES (:id, :t, 'active', 'user', :ts, NULL)
+                            (agreement_id, text, status, source, created_at, superseded_by,
+                             actor, source_evidence_id)
+                        VALUES (:id, :text, 'active', 'user', :ts, NULL, :actor, :evidence)
                         """
                     ),
-                    {"id": new_id, "t": new_text.strip(), "ts": now},
+                    {
+                        "id": new_id,
+                        "text": new_text.strip(),
+                        "ts": now,
+                        "actor": normalized_actor,
+                        "evidence": source_evidence_id,
+                    },
                 )
                 await conn.execute(
                     text(
@@ -275,31 +877,48 @@ class ActivityStore:
                     ),
                     {"new": new_id, "id": agreement_id},
                 )
-        return {"agreement_id": agreement_id, "status": "superseded", "new_id": new_id}
+        return {
+            "agreement_id": agreement_id,
+            "status": "superseded",
+            "new_id": new_id,
+            "actor": normalized_actor,
+            "source_evidence_id": source_evidence_id,
+        }
 
     async def active_agreements(self, *, for_model: bool = False) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
-            rows = (
-                await conn.execute(
-                    text(
-                        """
-                        SELECT agreement_id, text, source, created_at
-                        FROM relationship_agreements
-                        WHERE status = 'active'
-                          AND (:for_model = 0 OR memory_revision =
-                              (SELECT revision FROM memory_context_state WHERE id = 1))
-                        ORDER BY created_at ASC
-                        """
-                    ),
-                    {"for_model": int(for_model)},
+            if for_model:
+                statement = text(
+                    """
+                    SELECT agreement_id, text, source, actor, source_evidence_id,
+                           created_at, memory_revision
+                    FROM relationship_agreements
+                    WHERE status = 'active'
+                      AND memory_revision =
+                          (SELECT revision FROM memory_context_state WHERE id = 1)
+                    ORDER BY created_at ASC
+                    """
                 )
-            ).all()
+            else:
+                statement = text(
+                    """
+                    SELECT agreement_id, text, source, actor, source_evidence_id,
+                           created_at, memory_revision
+                    FROM relationship_agreements
+                    WHERE status = 'active'
+                    ORDER BY created_at ASC
+                    """
+                )
+            rows = (await conn.execute(statement)).mappings().all()
         return [
             {
-                "agreement_id": r[0],
-                "text": r[1],
-                "source": r[2],
-                "created_at": r[3],
+                "agreement_id": row["agreement_id"],
+                "text": row["text"],
+                "source": row["source"],
+                "actor": row["actor"],
+                "source_evidence_id": row["source_evidence_id"],
+                "created_at": row["created_at"],
+                "revision": int(row["memory_revision"]),
             }
-            for r in rows
+            for row in rows
         ]

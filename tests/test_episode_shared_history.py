@@ -22,8 +22,10 @@ from sora.cognition.retrieval import (
     encode_fact_for_embedding,
     encode_query_for_embedding,
 )
+from sora.cognition.salience import ImportanceBasis, ImportanceLevel, ImportanceSignal
 from sora.cognition.store import CognitionStore
 from sora.cognition.world import EntityRegistry
+from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.ports.model import ModelChunk
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -40,14 +42,28 @@ class ScriptedEmbedding:
 
 
 class MappedEmbedding:
-    def __init__(self, mapping: dict[str, list[float]], default: list[float]) -> None:
+    def __init__(
+        self,
+        mapping: dict[str, list[float]],
+        default: list[float],
+        *,
+        fail_batches: bool = False,
+    ) -> None:
         self.mapping = mapping
         self.default = default
+        self.fail_batches = fail_batches
         self.calls: list[str] = []
+        self.batches: list[tuple[str, ...]] = []
 
     async def embed(self, text_value: str) -> list[float]:
         self.calls.append(text_value)
         return self.mapping.get(text_value, self.default)
+
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
+        self.batches.append(tuple(texts))
+        if self.fail_batches:
+            raise RuntimeError("simulated batch failure")
+        return [self.mapping.get(text, self.default) for text in texts]
 
 
 class CapturingModel:
@@ -130,6 +146,10 @@ async def test_context_assembly_adds_entity_time_and_episode_without_vectors(env
     assert entity["entity_id"] in context["entities"]
     assert created["episode_id"] in context["episodes"]
     assert context["vector"] == "disabled"
+    prompt_context = context["prompt_context"]
+    assert prompt_context["budget_status"] == "within_budget"
+    assert "memory.policy" in prompt_context["included_ids"]
+    assert all("content" not in item for item in prompt_context["items"])
     assert any(item.get("candidate_kind") == "time" for item in payload if isinstance(item, dict))
 
 
@@ -195,6 +215,96 @@ async def test_configured_embedding_reorders_only_fts_selection(env) -> None:
     assert old.id not in context["vector_ids"]
 
 
+async def test_vector_rank_fuses_before_explicit_salience(env) -> None:
+    engine, _store, cog, _committer, runs, _events, *_rest = env
+    from sora.config import PROVIDER_STATUS
+
+    index = EmbeddingIndexStore(engine, cognition=cog)
+    await index.ensure_space()
+    vectors = {
+        "咖啡": [0.0, 1.0],
+        "茶": [1.0, 0.0],
+        "书": [0.99, 0.1],
+        "音乐": [0.9, 0.1],
+        "徒步": [0.8, 0.2],
+        "游泳": [1.0, 0.0],
+    }
+    assertions = {}
+    values = (
+        ("咖啡", 0.2),
+        ("茶", 0.99),
+        ("书", 0.8),
+        ("音乐", 0.7),
+        ("徒步", 0.6),
+        ("游泳", 0.5),
+    )
+    for value, confidence in values:
+        evidence = await cog.append_evidence(content=f"我喜欢{value}。", source="test")
+        importance = (
+            ImportanceSignal(
+                level=ImportanceLevel.IMPORTANT,
+                basis=ImportanceBasis.EXPLICIT_IMPORTANCE,
+            )
+            if value == "咖啡"
+            else None
+        )
+        assertion = await cog.upsert_assertion(
+            subject="user",
+            predicate="likes",
+            object=value,
+            source_evidence_id=evidence,
+            confidence=confidence,
+            importance=importance,
+        )
+        assert assertion is not None
+        assertions[value] = assertion
+        await index.enqueue_upsert(
+            space_id="assertions-v1",
+            target_type="assertion",
+            target_id=assertion.id,
+            vector=vectors[value],
+        )
+    await index.drain_outbox()
+    runs._indexing = index
+    embedder = ScriptedEmbedding([1.0, 0.0])
+    runs._embedding = embedder
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        await _send(env, "我喜欢什么")
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+
+    async with engine.connect() as conn:
+        trace_json = (
+            await conn.execute(
+                text("""
+                    SELECT candidates_json FROM memory_retrieval_traces
+                    WHERE query = '我喜欢什么' ORDER BY rowid DESC LIMIT 1
+                """)
+            )
+        ).scalar_one()
+    context = json.loads(trace_json)[-1]["context"]
+    # The vector rank is strong enough to change the primary ordering; importance
+    # remains a tie-break after fused relevance, not a semantic score override.
+    assert context["facts"][0] == assertions["茶"].id
+    assert assertions["咖啡"].id in context["facts"]
+    assert context["vector_hits"][0]["id"] == assertions["茶"].id
+    assert context["vector_hits"][0]["rank"] == 1
+    assert context["vector_hits"][0]["score"] == pytest.approx(1.0)
+    assert [
+        item["rank"] for item in context["vector_hits"]
+    ] == list(range(1, len(context["vector_hits"]) + 1))
+    scope = context["vector_scope"]
+    assert scope["source"] == "lexical_top_k"
+    assert scope["limit"] == 5
+    assert scope["input_count"] == 5
+    assert scope["candidate_ids"] == context["lexical_ids"]
+    assert len(scope["candidate_ids"]) == 5
+    assert assertions["游泳"].id not in scope["candidate_ids"]
+    assert assertions["游泳"].id not in context["vector_ids"]
+    assert assertions["游泳"].id not in context["facts"]
+
+
 async def test_configured_runtime_fills_encoded_fact_cache(env) -> None:
     engine, store, cog, committer, runs, events, emotion, activity, episodes = env
     from sora.config import PROVIDER_STATUS
@@ -226,7 +336,16 @@ async def test_configured_runtime_fills_encoded_fact_cache(env) -> None:
     assert blob == pack_f32([0.4, 0.5])
 
 
-async def test_configured_runtime_rewrites_paraphrase_via_prototypes(env) -> None:
+async def test_configured_runtime_rewrites_only_what_offline_cannot_read(env) -> None:
+    """A configured embedding Provider is the fallback, not the first reader.
+
+    ``interpreted_as`` records the canonical question a Provider rewrite produced.
+    The interpreter registry now reads most of these paraphrases offline, so for
+    them there is no rewrite and the field is honestly ``None`` — while the
+    selected facts stay the same. Only 人家平时怎么叫她 and 她以前别人怎么叫 still
+    defeat the offline registry, and those must keep going through the prototype
+    cosine path.
+    """
     engine, store, cog, committer, runs, events, emotion, activity, episodes = env
     from sora.config import PROVIDER_STATUS
 
@@ -249,10 +368,10 @@ async def test_configured_runtime_rewrites_paraphrase_via_prototypes(env) -> Non
         subject="user", predicate="name", object="小策", source_evidence_id=day3
     )
     extra = await cog.append_evidence(content="职业是工程师，家里有金鱼", source="day-4")
-    await cog.upsert_assertion(
+    job = await cog.upsert_assertion(
         subject="user", predicate="works_as", object="工程师", source_evidence_id=extra
     )
-    await cog.upsert_assertion(
+    pet = await cog.upsert_assertion(
         subject="user", predicate="has_pet", object="金鱼", source_evidence_id=extra
     )
     assert old is not None and coffee is not None and current is not None
@@ -263,6 +382,7 @@ async def test_configured_runtime_rewrites_paraphrase_via_prototypes(env) -> Non
         "她以前别人怎么叫": [1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "最早怎么称呼": [-1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "她平常爱吃啥": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
+        "那位平常喜欢喝什么": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "喜欢的东西是什么": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "平常爱吃什么": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
         "喜欢吃什么": [0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0],
@@ -271,7 +391,7 @@ async def test_configured_runtime_rewrites_paraphrase_via_prototypes(env) -> Non
         "今年几岁": [0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 0.0],
         "她做什么工作": [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
         "做什么工作": [0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0],
-        "她不爱吃啥": [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
+        "她讨厌什么": [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         "不喜欢的东西是什么": [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         "不爱吃什么": [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
         "讨厌吃什么": [0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0],
@@ -297,9 +417,11 @@ async def test_configured_runtime_rewrites_paraphrase_via_prototypes(env) -> Non
         await _send(env, "人家平时怎么叫她")
         await _send(env, "她以前别人怎么叫")
         await _send(env, "她平常爱吃啥")
+        await _send(env, "那位平常喜欢喝什么")
+        await _send(env, "她不爱吃啥")
         await _send(env, "她今年多大了")
         await _send(env, "她做什么工作")
-        await _send(env, "她不爱吃啥")
+        await _send(env, "她讨厌什么")
         await _send(env, "她养了什么")
         await _send(env, "她喜欢什么季节")
     finally:
@@ -321,27 +443,91 @@ async def test_configured_runtime_rewrites_paraphrase_via_prototypes(env) -> Non
     name_ctx = await _context("人家平时怎么叫她")
     earliest_ctx = await _context("她以前别人怎么叫")
     likes_ctx = await _context("她平常爱吃啥")
+    drink_ctx = await _context("那位平常喜欢喝什么")
+    dislike_food_ctx = await _context("她不爱吃啥")
     age_ctx = await _context("她今年多大了")
     job_ctx = await _context("她做什么工作")
-    dislike_ctx = await _context("她不爱吃啥")
+    dislike_ctx = await _context("她讨厌什么")
     pet_ctx = await _context("她养了什么")
     season_ctx = await _context("她喜欢什么季节")
+    # Still Provider-rewritten: 人家平时怎么叫她 (residual 人家 blocks the registry)
+    # and 她以前别人怎么叫 (historical phrasing the lexical cues do not declare).
     assert name_ctx["facts"] == [current.id]
     assert name_ctx["interpreted_as"] == "现在怎么称呼"
     assert earliest_ctx["facts"] == [old.id]
     assert earliest_ctx["interpreted_as"] == "最早怎么称呼"
+    # Read offline as user/likes, so no rewrite is recorded and no query embedding
+    # is spent — the fact selected is unchanged.
     assert likes_ctx["facts"] == [coffee.id]
-    assert likes_ctx["interpreted_as"] == "喜欢的东西是什么"
+    assert likes_ctx["interpreted_as"] is None
+    assert drink_ctx["facts"] == [coffee.id]
+    assert drink_ctx["interpreted_as"] is None
+    # Also read offline now: 不爱吃 covers three characters of the focus against
+    # 爱吃+吃's two, so dislikes wins outright instead of tying and being refused.
+    assert dislike_food_ctx["facts"] == [tea_dislike.id]
+    assert dislike_food_ctx["interpreted_as"] is None
     assert age_ctx["facts"] == []
     assert age_ctx["interpreted_as"] is None
-    assert job_ctx["facts"] == []
-    assert job_ctx["interpreted_as"] == "做什么工作"
+    assert job is not None and pet is not None
+    assert job_ctx["facts"] == [job.id]
+    assert job_ctx["interpreted_as"] is None
     assert dislike_ctx["facts"] == [tea_dislike.id]
-    assert dislike_ctx["interpreted_as"] == "不喜欢的东西是什么"
-    assert pet_ctx["facts"] == []
-    assert pet_ctx["interpreted_as"] == "养了什么"
+    assert dislike_ctx["interpreted_as"] is None
+    assert pet_ctx["facts"] == [pet.id]
+    assert pet_ctx["interpreted_as"] is None
     assert season_ctx["facts"] == []
-    assert season_ctx["interpreted_as"] == "喜欢什么季节"
+    assert season_ctx["interpreted_as"] is None
+    prototype_texts = tuple(
+        exemplar for proto in PREDICATE_PROTOTYPES for exemplar in proto.embed_texts
+    )
+    assert tuple(text for batch in embedder.batches for text in batch) == prototype_texts
+    expected_batch_calls = (len(prototype_texts) + EMBED_BATCH_SIZE - 1) // EMBED_BATCH_SIZE
+    assert len(embedder.batches) == expected_batch_calls
+    assert all(len(batch) <= EMBED_BATCH_SIZE for batch in embedder.batches)
+    assert not set(prototype_texts).intersection(embedder.calls)
+
+
+async def test_prototype_embedding_batch_failure_falls_back_to_single_inputs(env) -> None:
+    *_, runs, _events, _emotion, _activity, _episodes = env
+    default = [0.1, 0.2, 0.3]
+    embedder = MappedEmbedding({}, default, fail_batches=True)
+    runs._embedding = embedder
+    runs._prototype_vectors = None
+    prototype_texts = tuple(
+        exemplar for proto in PREDICATE_PROTOTYPES for exemplar in proto.embed_texts
+    )
+
+    vectors = await runs._prototype_vectors_for()
+
+    assert tuple(text for batch in embedder.batches for text in batch) == prototype_texts
+    assert embedder.calls == list(prototype_texts)
+    assert set(vectors) == {proto.id for proto in PREDICATE_PROTOTYPES}
+
+
+async def test_prototype_embedding_batch_retries_only_non_finite_vector(env) -> None:
+    *_, runs, _events, _emotion, _activity, _episodes = env
+    default = [0.1, 0.2, 0.3]
+
+    class OneInvalidEmbedding(MappedEmbedding):
+        async def embed_many(self, texts: list[str]) -> list[list[float]]:
+            self.batches.append(tuple(texts))
+            return [
+                [float("nan"), 0.0, 0.0] if index == 0 else self.default
+                for index, _text in enumerate(texts)
+            ]
+
+    embedder = OneInvalidEmbedding({}, default)
+    runs._embedding = embedder
+    runs._prototype_vectors = None
+    prototype_texts = tuple(
+        exemplar for proto in PREDICATE_PROTOTYPES for exemplar in proto.embed_texts
+    )
+
+    vectors = await runs._prototype_vectors_for()
+
+    assert len(embedder.batches) == 1
+    assert embedder.calls == [prototype_texts[0]]
+    assert set(vectors) == {proto.id for proto in PREDICATE_PROTOTYPES}
 
 
 class PromptCapturingModel:
@@ -479,6 +665,57 @@ async def test_reappraisal_is_append_only_and_never_overwrites(env) -> None:  # 
         await emotion.add_episode_appraisal(
             episode_id=ep["episode_id"], perspective="bogus", pleasantness=0.0
         )
+
+
+async def test_batched_appraisals_keep_sequential_revisions(env) -> None:  # type: ignore[no-untyped-def]
+    engine, store, cog, committer, runs, events, emotion, activity, episodes = env
+    ev = await cog.append_evidence(content="批量评价的事件", source="test", kind="user_turn")
+    ep = await episodes.create_episode(
+        title="批量事件", evidence_refs=[f"evidence:{ev}"], participants=["user", "companion"]
+    )
+    eid = ep["episode_id"]
+
+    # Duplicate perspectives inside one batch still get distinct revisions.
+    results = await emotion.add_episode_appraisals(
+        episode_id=eid,
+        entries=[
+            {"perspective": "companion", "pleasantness": 0.5, "meaning": "第一次"},
+            {"perspective": "companion", "pleasantness": 0.2, "meaning": "同批同视角"},
+            {"perspective": "relationship", "pleasantness": 0.4, "meaning": "关系视角"},
+        ],
+    )
+    assert [r["revision"] for r in results] == [1, 2, 1]
+    rows = await emotion.list_episode_appraisals(episode_id=eid)
+    assert len(rows) == 3
+
+    # A batched re-appraisal supersedes a specific row and takes its revision + 1.
+    target = results[1]["appraisal_id"]
+    reappraised = await emotion.add_episode_appraisals(
+        episode_id=eid,
+        entries=[
+            {
+                "perspective": "companion",
+                "pleasantness": 0.9,
+                "meaning": "后来理解了",
+                "supersedes_id": target,
+            }
+        ],
+    )
+    assert reappraised[0]["revision"] == 3
+    assert reappraised[0]["supersedes_id"] == target
+
+    # Unknown episode fails closed; nothing is written.
+    with pytest.raises(ValueError):
+        await emotion.add_episode_appraisals(
+            episode_id="episode:missing",
+            entries=[{"perspective": "companion", "pleasantness": 0.0}],
+        )
+    with pytest.raises(ValueError):
+        await emotion.add_episode_appraisals(
+            episode_id=eid,
+            entries=[{"perspective": "bogus", "pleasantness": 0.0}],
+        )
+    assert len(await emotion.list_episode_appraisals(episode_id=eid)) == 4
 
 
 async def test_forget_invalidates_episode_and_its_appraisals(env) -> None:  # type: ignore[no-untyped-def]

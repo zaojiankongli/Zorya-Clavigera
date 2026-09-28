@@ -11,8 +11,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 from sora import __version__
 from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
+from sora.application.copresence import CoPresenceStore, JointAttentionStore
 from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.onboarding import OnboardingService
+from sora.application.vault_service import VaultService
 from sora.capability.skills import SkillGrowthStore
 from sora.capability.tools import ToolRuntime
 from sora.cognition.care_identity import CareStore, IdentityEvolutionStore
@@ -27,18 +29,19 @@ from sora.cognition.simulation import SimulationStore
 from sora.cognition.store import CognitionStore
 from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
 from sora.cognition.world_learning import WorldLearningStore
-from sora.config import PROTOCOL_V, PROVIDER_STATUS, AppPaths, resolve_paths
+from sora.config import PROTOCOL_V, AppPaths, resolve_paths
 from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.continuity.vault import Vault
 from sora.gateway import GatewayConfig, LocalChannelGateway
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
-from sora.ipc import CoreContext, create_ipc_app, generate_token, redact_token
-from sora.ports.embedding import build_embedding, embedding_settings_from_env
+from sora.ipc import CoreContext, create_ipc_app, generate_token
+from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
-from sora.ports.voice import build_synthesizer, list_voice_profiles
+from sora.ports.status import resolve_provider_status
+from sora.ports.voice import build_recognizer, build_synthesizer, list_voice_profiles
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -112,12 +115,25 @@ async def run_forever(
     async def _health() -> bool:
         return await health_probe(engine)
 
+    provider_status = resolve_provider_status()
     vault = Vault(paths.vault_path)
+    # 11.6: auto-unlock at startup (convenience via DPAPI; privacy stays
+    # sealed until the user supplies the password). A failed unlock is
+    # recorded and the vault left byte-identical — never an empty-db overwrite.
+    vault_service = VaultService(vault)
+    vault_status = await vault_service.startup_unlock()
+    if vault_status.exists and vault_status.state != "unlocked":
+        logger.warning(
+            "vault sealed at startup (mode=%s, error=%s)",
+            vault_status.mode,
+            vault_status.last_error,
+        )
     onboarding = OnboardingService(
         engine=engine,
         paths=paths,
         vault=vault,
         sqlite_vec=sqlite_vec_status,
+        providers=provider_status,
     )
     await onboarding.ensure_schema()
 
@@ -128,13 +144,7 @@ async def run_forever(
         logger.warning("restart recovery: %s", recovered)
     model_profile = active_profile_id()
     model = build_model(model_profile)
-    if embedding_settings_from_env() is not None:
-        PROVIDER_STATUS["embedding"] = "configured"
-    embedding = (
-        build_embedding()
-        if PROVIDER_STATUS.get("embedding", "disabled") not in {"", "disabled"}
-        else None
-    )
+    embedding = build_embedding() if provider_status["embedding"] == "configured" else None
     cognition = CognitionStore(engine)
     entities = EntityRegistry(engine)
     attention = AttentionStore(engine)
@@ -149,6 +159,8 @@ async def run_forever(
     intentions = ProspectiveStore(engine)
     goals = GoalLifeStore(engine)
     initiatives = InitiativeStore(engine)
+    joint_attention = JointAttentionStore(engine)
+    copresence = CoPresenceStore(engine)
     temporal = TemporalRitualStore(engine)
     culture = SharedCultureStore(engine)
     inner = InnerLifeStore(engine)
@@ -159,6 +171,7 @@ async def run_forever(
     retention = RetentionStore(engine)
     voice_profile = os.environ.get("SORA_VOICE_PROFILE", "disabled")
     synthesizer = build_synthesizer(voice_profile)
+    recognizer = build_recognizer()
     care = CareStore(engine)
     identity = IdentityEvolutionStore(engine)
     lineage = LineageRegistry(engine)
@@ -185,6 +198,7 @@ async def run_forever(
         runs=None,
         tools=None,
         model_profile=model.profile_id,
+        providers=provider_status,
         cognition=cognition,
         entities=entities,
         attention=attention,
@@ -197,6 +211,9 @@ async def run_forever(
         episodes=episodes,
         goals=goals,
         initiatives=initiatives,
+        vault_service=vault_service,
+        joint_attention=joint_attention,
+        copresence=copresence,
         temporal=temporal,
         culture=culture,
         inner=inner,
@@ -206,6 +223,7 @@ async def run_forever(
         reflection=reflection,
         retention=retention,
         synthesizer=synthesizer,
+        recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
         care=care,
@@ -251,6 +269,7 @@ async def run_forever(
         episodes=episodes,
         embedding=embedding,
         intentions=intentions,
+        initiatives=initiatives,
     )
     ctx.runs = runs
     ctx.tools = tool_runtime
@@ -289,14 +308,11 @@ async def run_forever(
 
     server.startup = _startup  # type: ignore[method-assign]
 
-    logger.info(
-        "starting core providers=%s redacted_token=%s",
-        PROVIDER_STATUS,
-        redact_token(auth_token),
-    )
+    logger.info("starting core providers=%s", provider_status)
     try:
         await gateway.start()
         await server.serve()
     finally:
         await gateway.close()
+        await close_embedding(embedding)
         await dispose_engine(engine)

@@ -1,0 +1,164 @@
+"""Static prompt-context assembly registry.
+
+The registry owns ordering and selection metadata only.  Runtime adapters bind
+the selected IDs to concrete prompt readers, so adding a new context source
+does not require duplicating ordering logic in the stream loop.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from dataclasses import dataclass
+
+from sora.runtime.context import INSTRUCTION_CLASSES, ContextItem, InstructionClass
+
+PromptContextValue = str | ContextItem | None
+PromptStepHandler = Callable[[str], Awaitable[PromptContextValue]]
+
+
+@dataclass(frozen=True, slots=True)
+class PromptAssemblySpec:
+    """One allow-listed prompt context contributor."""
+
+    id: str
+    order: int
+    kind: str = "prompt_context"
+    section: str = "default"
+    priority: int = 0
+    required: bool = False
+    instruction_class: InstructionClass = "memory_fact"
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("prompt assembly step ids must be non-empty")
+        if isinstance(self.order, bool) or not isinstance(self.order, int) or self.order < 0:
+            raise ValueError("prompt assembly step orders must be non-negative integers")
+        if not self.kind.strip():
+            raise ValueError("prompt assembly step kinds must be non-empty")
+        if not self.section.strip():
+            raise ValueError("prompt assembly step sections must be non-empty")
+        if isinstance(self.priority, bool) or not isinstance(self.priority, int):
+            raise ValueError("prompt assembly step priorities must be integers")
+        if not isinstance(self.required, bool):
+            raise ValueError("prompt assembly step required must be boolean")
+        if self.instruction_class not in INSTRUCTION_CLASSES:
+            raise ValueError(
+                f"unknown prompt assembly instruction class: {self.instruction_class}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class PromptAssemblyRegistry:
+    """Immutable, ordered prompt assembly profile."""
+
+    specs: tuple[PromptAssemblySpec, ...]
+
+    def __post_init__(self) -> None:
+        normalized = tuple(self.specs)
+        ids = [spec.id for spec in normalized]
+        if len(ids) != len(set(ids)):
+            raise ValueError("prompt assembly step ids must be unique")
+        orders = [spec.order for spec in normalized]
+        if len(orders) != len(set(orders)):
+            raise ValueError("prompt assembly step orders must be unique")
+        object.__setattr__(self, "specs", tuple(sorted(normalized, key=lambda item: item.order)))
+
+    @classmethod
+    def from_specs(cls, specs: Iterable[PromptAssemblySpec]) -> PromptAssemblyRegistry:
+        return cls(tuple(specs))
+
+    def register(self, spec: PromptAssemblySpec) -> PromptAssemblyRegistry:
+        """Return a new profile without mutating the assembled registry."""
+
+        return type(self)(self.specs + (spec,))
+
+    def select(
+        self,
+        ids: Sequence[str] | None = None,
+    ) -> tuple[PromptAssemblySpec, ...]:
+        """Select an allow-listed profile, preserving requested order."""
+
+        requested = None if ids is None else tuple(ids)
+        if requested is not None and len(requested) != len(set(requested)):
+            raise ValueError("prompt assembly step ids must be unique")
+        by_id = {spec.id: spec for spec in self.specs}
+        if requested is None:
+            return self.specs
+        unknown = [step_id for step_id in requested if step_id not in by_id]
+        if unknown:
+            raise ValueError(f"unknown prompt assembly step: {unknown[0]}")
+        return tuple(by_id[step_id] for step_id in requested)
+
+
+DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
+    (
+        PromptAssemblySpec(
+            "committer.snapshot",
+            10,
+            kind="cognitive_snapshot",
+            section="system",
+            priority=100,
+            required=True,
+            instruction_class="system_rule",
+        ),
+        PromptAssemblySpec(
+            "relationship.prompt_snippet",
+            20,
+            kind="relationship_context",
+            section="relationship",
+            priority=85,
+            required=True,
+            instruction_class="system_rule",
+        ),
+        PromptAssemblySpec(
+            "care.prompt_context",
+            30,
+            kind="care_context",
+            section="care",
+            priority=80,
+            required=True,
+            instruction_class="system_rule",
+        ),
+        PromptAssemblySpec(
+            "reflection.list_active",
+            40,
+            kind="reflection",
+            section="reflection",
+            priority=45,
+            instruction_class="subjective_interpretation",
+        ),
+        PromptAssemblySpec(
+            "recent_tool_evidence",
+            50,
+            kind="tool_evidence",
+            section="tools",
+            priority=60,
+            instruction_class="historical_quote",
+        ),
+        PromptAssemblySpec(
+            "activity.active_agreements",
+            60,
+            kind="activity_agreement",
+            section="relationship",
+            priority=90,
+            required=True,
+            instruction_class="system_rule",
+        ),
+        PromptAssemblySpec(
+            "episodes.list_open",
+            70,
+            kind="shared_episode",
+            section="episodes",
+            priority=55,
+            instruction_class="subjective_interpretation",
+        ),
+        PromptAssemblySpec(
+            "intentions.propose",
+            80,
+            kind="prospective_intention",
+            section="intentions",
+            priority=50,
+            instruction_class="subjective_interpretation",
+        ),
+    )
+)

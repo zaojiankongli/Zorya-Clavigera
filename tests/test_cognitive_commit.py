@@ -5,7 +5,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from sqlalchemy import bindparam, text
+from sqlalchemy import bindparam, event, text
 
 from sora.application.conversation import ConversationStore
 from sora.capability.tools import ToolRuntime
@@ -14,7 +14,7 @@ from sora.cognition.commit import CognitiveCommitter, CommitConflictError, Owner
 from sora.cognition.emotion import AppraisalEmotionStore
 from sora.cognition.reflection import ReflectionStore
 from sora.cognition.relationship import SelfRelationshipStore
-from sora.cognition.sources import SourceValidationError
+from sora.cognition.sources import SourceValidationError, validate_refs
 from sora.cognition.store import CognitionStore
 from sora.ports.model import ModelChunk
 from sora.runtime.runs import RunController
@@ -165,6 +165,160 @@ async def test_typed_ref_validation_missing_and_tombstoned(env) -> None:  # type
         await reflection.add_reflection(
             kind="insight", text_content="x", evidence=["bogus:123"]
         )
+
+
+async def test_batch_source_validation_uses_one_sql_statement(env) -> None:  # type: ignore[no-untyped-def]
+    engine, _store, cog, _committer, _runs, _events, _emotion, _relationship, _reflection = env
+    evidence_ids = [
+        await cog.append_evidence(content=f"evidence {index}", source="test")
+        for index in range(2)
+    ]
+    statements: list[str] = []
+
+    def count_statement(_conn, _cursor, statement, _parameters, _context, _many) -> None:
+        statements.append(statement)
+
+    event.listen(engine.sync_engine, "before_cursor_execute", count_statement)
+    try:
+        async with engine.connect() as conn:
+            validated = await validate_refs(
+                conn, [f"evidence:{evidence_id}" for evidence_id in evidence_ids]
+            )
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", count_statement)
+
+    assert len(validated) == 2
+    assert len(statements) == 1
+
+
+async def test_commit_many_reads_revision_from_writer_fence_returning(env) -> None:  # type: ignore[no-untyped-def]
+    engine, _store, cog, committer, _runs, _events, _emotion, _relationship, _reflection = env
+    statements: list[str] = []
+
+    def capture_statement(
+        _conn, _cursor, statement, _parameters, _context, _many
+    ) -> None:
+        statements.append(" ".join(statement.split()).upper())
+
+    event.listen(engine.sync_engine, "before_cursor_execute", capture_statement)
+    try:
+        await _commit_one(committer, cog)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", capture_statement)
+
+    assert any(
+        statement.startswith("UPDATE COGNITIVE_STATE")
+        and "RETURNING REVISION" in statement
+        for statement in statements
+    )
+    assert not any(
+        statement.startswith("SELECT REVISION FROM COGNITIVE_STATE")
+        for statement in statements
+    )
+
+
+async def test_commit_many_writes_cognitive_state_exactly_once(env) -> None:  # type: ignore[no-untyped-def]
+    """The writer fence must bump and return the revision in one statement.
+
+    ``commit_many`` used to issue ``UPDATE ... SET revision = revision ...
+    RETURNING revision`` purely to take SQLite's writer lock and read the
+    counter, then a second ``UPDATE`` to store ``revision + 1``. Both touch the
+    same row inside the same transaction, so the second buys nothing.
+
+    The write count is the caller-visible property, but it is not sufficient on
+    its own: a fence that ``SELECT``s the counter and then writes a
+    Python-computed ``SET revision = :new`` is also one ``UPDATE``. The
+    ``REVISION = REVISION + 1`` assertion is what pins the increment to SQL, and
+    ``UPDATED_AT`` is what keeps the column from silently freezing now that the
+    second statement no longer carries it. Statements are whitespace-normalized
+    before comparison, so these break on a token change rather than on a
+    reindent.
+    """
+    engine, _store, cog, committer, _runs, _events, _emotion, _relationship, _reflection = env
+    statements: list[str] = []
+
+    def capture_statement(
+        _conn, _cursor, statement, _parameters, _context, _many
+    ) -> None:
+        statements.append(" ".join(statement.split()).upper())
+
+    event.listen(engine.sync_engine, "before_cursor_execute", capture_statement)
+    try:
+        new_revision = await _commit_one(committer, cog)
+    finally:
+        event.remove(engine.sync_engine, "before_cursor_execute", capture_statement)
+
+    # Positive control: the listener really is attached to this engine, so an
+    # empty `writes` below means a single fence rather than a broken probe.
+    assert statements, "the capture listener saw no statements at all"
+    writes = [s for s in statements if s.startswith("UPDATE COGNITIVE_STATE")]
+    assert len(writes) == 1, writes
+    assert "REVISION = REVISION + 1" in writes[0], writes[0]
+    assert "RETURNING REVISION" in writes[0], writes[0]
+    # The second UPDATE used to carry the timestamp; with one statement the fence
+    # has to. Nothing in Core reads cognitive_state.updated_at, so this is the
+    # only thing keeping the column from silently freezing at its seed value.
+    assert "UPDATED_AT" in writes[0], writes[0]
+    assert new_revision == 1
+    assert await _revision(committer) == new_revision
+
+
+async def test_stale_revision_never_runs_the_owner_callback(env) -> None:  # type: ignore[no-untyped-def]
+    """A single-statement fence increments before the CAS check can refuse it.
+
+    Correctness then rests on the enclosing transaction rolling the bump back,
+    which is necessary but not sufficient: an ``apply`` callback that touches
+    anything outside the database cannot be undone by a rollback. Pin the
+    ordering itself so the fence cannot be merged at the cost of running owner
+    writes on a proposal that was already stale.
+    """
+    _engine, _store, cog, committer, _runs, _events, _emotion, _relationship, _reflection = env
+    stale = await _revision(committer)
+    assert await _commit_one(committer, cog) == stale + 1
+
+    ran: list[str] = []
+
+    async def apply(_conn: Any) -> dict[str, Any]:
+        ran.append("apply")
+        return {}
+
+    with pytest.raises(CommitConflictError):
+        await committer.commit(
+            owner="memory",
+            evidence=[],
+            apply=apply,
+            change={},
+            expected_revision=stale,
+        )
+    assert ran == []
+    assert await _revision(committer) == stale + 1
+
+
+async def test_conflict_message_names_the_revision_the_proposal_was_built_on(
+    env,  # type: ignore[no-untyped-def]
+) -> None:
+    """``got`` is the revision the caller lost the race to, not the next one.
+
+    With the fence incrementing in place, the value read back is already the
+    new revision; reporting it verbatim would tell the caller the database was
+    one commit ahead of what it actually was.
+    """
+    _engine, _store, cog, committer, _runs, _events, _emotion, _relationship, _reflection = env
+    stale = await _revision(committer)
+    assert await _commit_one(committer, cog) == stale + 1
+
+    async def apply(_conn: Any) -> dict[str, Any]:
+        return {}
+
+    with pytest.raises(CommitConflictError) as excinfo:
+        await committer.commit(
+            owner="memory",
+            evidence=[],
+            apply=apply,
+            change={},
+            expected_revision=stale,
+        )
+    assert f"expected {stale}, got {stale + 1}" in str(excinfo.value)
 
 
 async def test_committer_refuses_untyped_refs_in_batch(env) -> None:  # type: ignore[no-untyped-def]

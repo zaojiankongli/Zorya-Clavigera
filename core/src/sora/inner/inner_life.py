@@ -105,7 +105,15 @@ class InnerLifeStore:
         return {"thought_id": thought_id, "decided": decided}
 
     async def public_export(self, thought_id: str) -> str | None:
-        """Only shared thoughts may leave the inner layer."""
+        """The ONLY path for inner content to leave the inner layer (11.9).
+
+        Cross-layer export requires BOTH: the thought's visibility is
+        ``shared`` AND the LATEST recorded decision in ``share_decisions``
+        is ``share`` — the latest decision is what counts, so a later hide
+        re-seals even if an earlier share row exists (share → hide → regret
+        must not resurrect old consent). Anything else returns None;
+        callers must treat None as "does not leave", never as empty content.
+        """
         async with self._engine.connect() as conn:
             row = (
                 await conn.execute(
@@ -113,7 +121,19 @@ class InnerLifeStore:
                     {"id": thought_id},
                 )
             ).first()
-        if row is None or row[1] != "shared":
+            if row is None or row[1] != "shared":
+                return None
+            decision = (
+                await conn.execute(
+                    text(
+                        "SELECT decided FROM share_decisions "
+                        "WHERE thought_id = :id "
+                        "ORDER BY created_at DESC, decision_id DESC LIMIT 1"
+                    ),
+                    {"id": thought_id},
+                )
+            ).first()
+        if decision is None or decision[0] != "share":
             return None
         return str(row[0])
 

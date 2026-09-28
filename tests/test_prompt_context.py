@@ -1,0 +1,158 @@
+from __future__ import annotations
+
+import pytest
+
+from sora.runtime.context import (
+    ContextBudgetProfile,
+    ContextBudgetProfileRegistry,
+    ContextBudgetRegistry,
+    ContextBudgetSpec,
+    ContextItem,
+    PromptContextBuilder,
+    render_memory_fact,
+)
+
+
+def _item(
+    item_id: str,
+    content: str,
+    *,
+    priority: int,
+    required: bool = False,
+) -> ContextItem:
+    return ContextItem(
+        item_id=item_id,
+        kind="test",
+        content=content,
+        source_ref=f"test:{item_id}",
+        instruction_class="memory_fact",
+        priority=priority,
+        required=required,
+    )
+
+
+def test_prompt_context_builder_keeps_required_items_and_drops_low_priority_items() -> None:
+    required = _item("required", "R" * 40, priority=100, required=True)
+    high = _item("high", "H" * 40, priority=80)
+    low = _item("low", "L" * 40, priority=1)
+
+    result = PromptContextBuilder(max_tokens=19).build(
+        "base",
+        (low, required, high),
+    )
+
+    assert result.included_ids == ("required",)
+    assert result.dropped_ids == ("high", "low")
+    assert result.rendered == "base\n" + required.content
+    assert result.estimated_tokens > 0
+    assert result.overflow_tokens == 0
+    assert result.budget_status == "within_budget"
+    assert result.as_trace()["dropped_ids"] == ["high", "low"]
+    assert "content" not in result.as_trace()["items"][0]
+
+
+def test_prompt_context_builder_restores_source_order_after_priority_selection() -> None:
+    first = _item("first", "a", priority=1)
+    second = _item("second", "b", priority=100)
+    result = PromptContextBuilder(max_tokens=100).build("base", (first, second))
+
+    assert result.included_ids == ("first", "second")
+    assert result.rendered == "base\na\nb"
+
+
+def test_context_item_rejects_invalid_confidence_and_duplicate_ids() -> None:
+    with pytest.raises(ValueError, match="confidence"):
+        ContextItem(
+            item_id="bad",
+            kind="test",
+            content="x",
+            instruction_class="memory_fact",
+            confidence=2.0,
+            priority=1,
+        )
+
+    first = _item("same", "a", priority=1)
+    second = _item("same", "b", priority=1)
+    with pytest.raises(ValueError, match="unique"):
+        PromptContextBuilder(max_tokens=100).build("base", (first, second))
+
+
+def test_memory_fact_renderer_keeps_provenance_out_of_compact_model_payload() -> None:
+    rendered = render_memory_fact(
+        subject="user",
+        predicate="likes",
+        object_value="咖啡",
+        confidence=0.95,
+        source_evidence_id="evidence-1",
+        recorded_at="2026-01-01T00:00:00+00:00",
+    )
+
+    assert rendered == (
+        '{"s":"user","p":"likes","o":"咖啡","c":0.95,'
+        '"src":"user","t":"2026-01-01T00:00:00+00:00"}'
+    )
+    assert "evidence-1" not in rendered
+    assert len(rendered) < 100
+
+
+def test_context_budget_profile_registry_is_immutable_and_named() -> None:
+    default = ContextBudgetProfile("default", 4096)
+    stress = ContextBudgetProfile("stress", 128)
+    registry = ContextBudgetProfileRegistry.from_profiles((default, stress))
+
+    assert [profile.id for profile in registry.select()] == ["default", "stress"]
+    assert registry.get("stress").build().profile_id == "stress"
+    extension = registry.register(ContextBudgetProfile("compact", 256))
+    assert [profile.id for profile in registry.profiles] == ["default", "stress"]
+    assert extension.get("compact").max_tokens == 256
+
+    with pytest.raises(ValueError, match="unknown context budget profile"):
+        registry.get("missing")
+    with pytest.raises(ValueError, match="profile ids must be unique"):
+        ContextBudgetProfileRegistry.from_profiles((default, default))
+
+
+def test_prompt_context_builder_enforces_section_budget_and_reports_reason() -> None:
+    registry = ContextBudgetRegistry.from_specs(
+        (
+            ContextBudgetSpec("memory", 5),
+            ContextBudgetSpec("reflection", 10),
+        )
+    )
+    first = ContextItem(
+        item_id="memory-high",
+        kind="memory",
+        content="first",
+        section="memory",
+        priority=10,
+        token_cost=5,
+    )
+    second = ContextItem(
+        item_id="memory-low",
+        kind="memory",
+        content="second",
+        section="memory",
+        priority=1,
+        token_cost=5,
+    )
+    reflection = ContextItem(
+        item_id="reflection",
+        kind="reflection",
+        content="third",
+        section="reflection",
+        priority=1,
+        token_cost=5,
+    )
+
+    result = PromptContextBuilder(
+        max_tokens=100,
+        budget_registry=registry,
+    ).build("base", (second, reflection, first))
+
+    assert result.included_ids == ("reflection", "memory-high")
+    assert result.dropped_ids == ("memory-low",)
+    assert result.drop_reasons == (("memory-low", "section_budget"),)
+    assert result.section_usage == (("memory", 5), ("reflection", 5))
+    assert result.as_trace()["dropped"] == [
+        {"id": "memory-low", "reason": "section_budget"}
+    ]

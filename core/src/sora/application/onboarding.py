@@ -53,11 +53,13 @@ class OnboardingService:
         paths: AppPaths,
         vault: Vault,
         sqlite_vec: str | None = None,
+        providers: dict[str, str] | None = None,
     ) -> None:
         self._engine = engine
         self._paths = paths
         self._vault = vault
         self._sqlite_vec = sqlite_vec
+        self._providers = dict(providers if providers is not None else PROVIDER_STATUS)
 
     async def ensure_schema(self) -> None:
         async with self._engine.begin() as conn:
@@ -143,7 +145,7 @@ class OnboardingService:
             vault_mode=vault_mode if vault_mode else (self._vault.mode if vault_exists else None),
             vault_exists=vault_exists,
             nickname=nickname,
-            providers=dict(PROVIDER_STATUS),
+            providers=dict(self._providers),
             sqlite_vec=self._sqlite_vec,
             data_dir=str(self._paths.data),
         )

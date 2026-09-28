@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -11,6 +12,77 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeGateDecision:
+    """Typed verdict for surfacing one proactive candidate (11.5).
+
+    Reason vocabulary is a closed set; `allowed` is true only for "allowed".
+    """
+
+    candidate_id: str
+    allowed: bool
+    reason: str  # allowed|expired|busy|pending_tools|quiet_hours|daily_budget|cooldown|state
+
+
+@dataclass(frozen=True, slots=True)
+class InitiativeArbiter:
+    """Static, typed surfacing rules for proactive candidates.
+
+    Pure decision logic: every input is explicit, so tests and the runtime can
+    inject clocks and states without sleeping. Quiet hours use the LOCAL wall
+    clock of the machine the companion lives on, evaluated against the `now`
+    the caller passes.
+    """
+
+    cooldown_minutes: int = 30
+    daily_budget: int = 3
+    quiet_start_hour: int = 23
+    quiet_end_hour: int = 7
+
+    def decide(
+        self,
+        *,
+        candidate_id: str,
+        now: datetime,
+        surfaced_at: str | None,
+        surface_count: int,
+        surfaced_today: int,
+        busy: bool,
+        pending_tools: int,
+        expired: bool,
+    ) -> InitiativeGateDecision:
+        if expired:
+            return InitiativeGateDecision(candidate_id, False, "expired")
+        if busy:
+            return InitiativeGateDecision(candidate_id, False, "busy")
+        if pending_tools > 0:
+            return InitiativeGateDecision(candidate_id, False, "pending_tools")
+        # Quiet hours are a LOCAL wall-clock concept: the companion lives on
+        # this machine, so evaluate the caller's (possibly UTC) timestamp in
+        # the machine's timezone instead of trusting the passed hour.
+        local_hour = now.astimezone().hour
+        if self.quiet_start_hour > self.quiet_end_hour:
+            in_quiet = (
+                local_hour >= self.quiet_start_hour
+                or local_hour < self.quiet_end_hour
+            )
+        else:
+            in_quiet = self.quiet_start_hour <= local_hour < self.quiet_end_hour
+        if in_quiet:
+            return InitiativeGateDecision(candidate_id, False, "quiet_hours")
+        if surfaced_today >= self.daily_budget:
+            return InitiativeGateDecision(candidate_id, False, "daily_budget")
+        if surfaced_at is not None:
+            try:
+                last = datetime.fromisoformat(surfaced_at)
+                if now - last < timedelta(minutes=self.cooldown_minutes):
+                    return InitiativeGateDecision(candidate_id, False, "cooldown")
+            except ValueError:
+                return InitiativeGateDecision(candidate_id, False, "cooldown")
+        _ = surface_count  # kept for future per-candidate caps; budget is global
+        return InitiativeGateDecision(candidate_id, True, "allowed")
 
 
 class GoalLifeStore:
@@ -164,18 +236,27 @@ class InitiativeStore:
         self._engine = engine
 
     async def propose(
-        self, *, kind: str, reason: str, payload: dict[str, Any] | None = None
+        self,
+        *,
+        kind: str,
+        reason: str,
+        payload: dict[str, Any] | None = None,
+        source_evidence_id: str | None = None,
+        now: datetime | None = None,
+        expires_in: timedelta = timedelta(minutes=30),
     ) -> dict[str, Any]:
         cid = str(uuid.uuid4())
-        now = _utc_now()
-        expires = (datetime.now(UTC) + timedelta(minutes=30)).isoformat()
+        moment = now or datetime.now(UTC)
+        created = moment.isoformat()
+        expires = (moment + expires_in).isoformat()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
                     """
                     INSERT INTO initiative_candidates
-                        (candidate_id, kind, reason, payload, state, expires_at, created_at)
-                    VALUES (:id, :k, :r, :p, 'proposed', :exp, :ts)
+                        (candidate_id, kind, reason, payload, state, expires_at,
+                         source_evidence_id, created_at)
+                    VALUES (:id, :k, :r, :p, 'proposed', :exp, :source, :ts)
                     """
                 ),
                 {
@@ -184,7 +265,8 @@ class InitiativeStore:
                     "r": reason,
                     "p": json.dumps(payload or {}, ensure_ascii=False),
                     "exp": expires,
-                    "ts": now,
+                    "source": source_evidence_id,
+                    "ts": created,
                 },
             )
         return {
@@ -193,6 +275,8 @@ class InitiativeStore:
             "reason": reason,
             "state": "proposed",
             "expires_at": expires,
+            "created_at": created,
+            "source_evidence_id": source_evidence_id,
         }
 
     async def decide(self, candidate_id: str, *, accept: bool) -> dict[str, Any]:
@@ -210,7 +294,8 @@ class InitiativeStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT candidate_id, kind, reason, payload, state, expires_at
+                        SELECT candidate_id, kind, reason, payload, state, expires_at,
+                               source_evidence_id
                         FROM initiative_candidates
                         WHERE state = 'proposed'
                         ORDER BY created_at DESC
@@ -228,9 +313,110 @@ class InitiativeStore:
                 "payload": json.loads(r[3] or "{}"),
                 "state": r[4],
                 "expires_at": r[5],
+                "source_evidence_id": r[6],
             }
             for r in rows
         ]
+
+    async def preempt_pending(self, *, reason: str = "user_turn") -> int:
+        """Defer every proposed candidate when the user takes the floor (11.5).
+
+        Preemption defers rather than deletes: preempt_count and
+        last_preempted_at keep the audit trail, and the candidate can be
+        surfaced later through the arbiter when the floor is free again.
+        Returns the number of deferred candidates.
+        """
+
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE initiative_candidates
+                    SET state = 'deferred',
+                        preempt_count = preempt_count + 1,
+                        last_preempted_at = :ts
+                    WHERE state = 'proposed'
+                    """
+                ),
+                {"ts": now},
+            )
+            return int(result.rowcount or 0)
+
+    async def arbitrate(
+        self,
+        candidate_id: str,
+        *,
+        arbiter: InitiativeArbiter,
+        now: datetime | None = None,
+        busy: bool = False,
+        pending_tools: int = 0,
+    ) -> InitiativeGateDecision:
+        """Apply the typed arbiter to one candidate and record surfacing.
+
+        `allowed` also records the surfacing (surfaced_at/count and the global
+        daily budget), so repeated calls observe their own budget. Candidates
+        in terminal states (accepted/rejected/deferred beyond retry) are
+        fail-closed with reason "state".
+        """
+
+        moment = now or datetime.now(UTC)
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT state, expires_at, surfaced_at, surface_count
+                        FROM initiative_candidates
+                        WHERE candidate_id = :id
+                        """
+                    ),
+                    {"id": candidate_id},
+                )
+            ).first()
+            if row is None or row[0] not in {"proposed", "deferred", "surfaced"}:
+                return InitiativeGateDecision(candidate_id, False, "state")
+            state, expires_at, surfaced_at, surface_count = row
+            expired = bool(expires_at) and expires_at < moment.isoformat()
+            surfaced_today = int(
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT COUNT(*) FROM initiative_candidates
+                            WHERE surfaced_at IS NOT NULL
+                              AND substr(surfaced_at, 1, 10) = :day
+                            """
+                        ),
+                        {"day": moment.date().isoformat()},
+                    )
+                ).scalar_one()
+            )
+            decision = arbiter.decide(
+                candidate_id=candidate_id,
+                now=moment,
+                surfaced_at=surfaced_at,
+                surface_count=int(surface_count or 0),
+                surfaced_today=surfaced_today,
+                busy=busy,
+                pending_tools=pending_tools,
+                expired=expired,
+            )
+            if decision.allowed:
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE initiative_candidates
+                        SET surfaced_at = :ts,
+                            surface_count = surface_count + 1,
+                            state = 'surfaced'
+                        WHERE candidate_id = :id
+                        """
+                    ),
+                    {"ts": moment.isoformat(), "id": candidate_id},
+                )
+            _ = state
+            return decision
 
 
 async def decide_initiative(

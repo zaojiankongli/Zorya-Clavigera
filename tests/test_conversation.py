@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.application.conversation import ConversationStore, MessageStatus, RunStatus
 from sora.ports.model import OfflineModel, build_model
@@ -67,6 +68,19 @@ async def test_send_streams_and_completes(store, events) -> None:
     assert any(t == "conversation.delta" for t, _ in out)
     run = await store.get_run(started["run_id"])
     assert run and run.status == RunStatus.COMPLETE.value
+    async with store._engine.connect() as conn:
+        evidence = (
+            await conn.execute(
+                text(
+                    "SELECT kind, source, content FROM interaction_evidence "
+                    "WHERE run_id = :run_id AND kind = 'assistant_turn'"
+                ),
+                {"run_id": started["run_id"]},
+            )
+        ).one()
+    assert evidence[0] == "assistant_turn"
+    assert evidence[1] == "offline-v1"
+    assert evidence[2] == assistant.content
 
 
 async def test_cancel_stops_and_marks_cancelled(store, events) -> None:

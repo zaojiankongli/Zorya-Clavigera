@@ -194,6 +194,97 @@ class ConversationStore:
                     {"s": status, "c": content, "id": message_id},
                 )
 
+    @staticmethod
+    async def _insert_evidence_on(
+        conn,
+        *,
+        evidence_id: str,
+        conversation_id: str,
+        run_id: str | None,
+        kind: str,
+        source: str,
+        content: str,
+        created_at: str,
+    ) -> None:
+        await conn.execute(
+            text(
+                """
+                INSERT INTO interaction_evidence
+                    (id, conversation_id, run_id, kind, source, content, created_at)
+                VALUES (:id, :cid, :rid, :kind, :src, :content, :ts)
+                """
+            ),
+            {
+                "id": evidence_id,
+                "cid": conversation_id,
+                "rid": run_id,
+                "kind": kind,
+                "src": source,
+                "content": content,
+                "ts": created_at,
+            },
+        )
+
+    async def complete_run(
+        self,
+        *,
+        run_id: str,
+        message_id: str,
+        conversation_id: str,
+        content: str,
+        source: str,
+    ) -> str:
+        """Atomically persist a completed assistant message, run and evidence.
+
+        A successful stream already has all text in memory.  Writing the final
+        message body, terminal run state and assistant evidence in one
+        transaction avoids a separate partial flush and keeps the durable
+        terminal state consistent with the evidence that describes it.
+        """
+
+        evidence_id = str(uuid.uuid4())
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    UPDATE messages
+                    SET status = :status, content = :content
+                    WHERE id = :id
+                    """
+                ),
+                {
+                    "status": MessageStatus.COMPLETE.value,
+                    "content": content,
+                    "id": message_id,
+                },
+            )
+            await conn.execute(
+                text(
+                    """
+                    UPDATE runs
+                    SET status = :status, error = NULL, ended_at = :ts
+                    WHERE id = :id
+                    """
+                ),
+                {
+                    "status": RunStatus.COMPLETE.value,
+                    "ts": now,
+                    "id": run_id,
+                },
+            )
+            await self._insert_evidence_on(
+                conn,
+                evidence_id=evidence_id,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                kind="assistant_turn",
+                source=source,
+                content=content,
+                created_at=now,
+            )
+        return evidence_id
+
     async def history(
         self, conversation_id: str, limit: int = 100, *, for_model: bool = False
     ) -> list[MessageRow]:
@@ -377,24 +468,17 @@ class ConversationStore:
         content: str,
     ) -> str:
         eid = str(uuid.uuid4())
+        now = _utc_now()
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO interaction_evidence
-                        (id, conversation_id, run_id, kind, source, content, created_at)
-                    VALUES (:id, :cid, :rid, :kind, :src, :content, :ts)
-                    """
-                ),
-                {
-                    "id": eid,
-                    "cid": conversation_id,
-                    "rid": run_id,
-                    "kind": kind,
-                    "src": source,
-                    "content": content,
-                    "ts": _utc_now(),
-                },
+            await self._insert_evidence_on(
+                conn,
+                evidence_id=eid,
+                conversation_id=conversation_id,
+                run_id=run_id,
+                kind=kind,
+                source=source,
+                content=content,
+                created_at=now,
             )
         return eid
 

@@ -1,0 +1,430 @@
+"""Structured prompt context items and bounded context selection."""
+
+from __future__ import annotations
+
+import json
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Literal
+
+InstructionClass = Literal[
+    "system_rule",
+    "current_user_instruction",
+    "historical_quote",
+    "memory_fact",
+    "subjective_interpretation",
+    "external_content",
+]
+ContextDropReason = Literal["global_budget", "section_budget"]
+
+INSTRUCTION_CLASSES = frozenset(
+    {
+        "system_rule",
+        "current_user_instruction",
+        "historical_quote",
+        "memory_fact",
+        "subjective_interpretation",
+        "external_content",
+    }
+)
+
+
+def estimate_token_cost(content: str) -> int:
+    """Use a deterministic, tokenizer-free estimate for local budgeting."""
+
+    return max(1, (len(content) + 3) // 4)
+
+
+def render_memory_fact(
+    *,
+    subject: str,
+    predicate: str,
+    object_value: str,
+    confidence: float,
+    source_evidence_id: str | None,
+    recorded_at: str,
+) -> str:
+    """Render a compact, data-only memory fact for model context.
+
+    IDs and evidence references remain in provenance/trace metadata. The model
+    only needs the fact payload, confidence, epistemic kind and recorded time;
+    keeping those fields short prevents optional historical noise from evicting
+    relevant facts under a bounded context profile.
+    """
+
+    return json.dumps(
+        {
+            "s": subject,
+            "p": predicate,
+            "o": object_value,
+            "c": confidence,
+            "src": "user" if source_evidence_id else "unsourced",
+            "t": recorded_at,
+        },
+        ensure_ascii=False,
+        separators=(",", ":"),
+    )
+
+
+@dataclass(frozen=True, slots=True)
+class ContextBudgetSpec:
+    """Allow-listed budget for one prompt context section."""
+
+    section: str
+    max_tokens: int
+
+    def __post_init__(self) -> None:
+        if not self.section.strip():
+            raise ValueError("context budget sections must be non-empty")
+        if (
+            isinstance(self.max_tokens, bool)
+            or not isinstance(self.max_tokens, int)
+            or self.max_tokens <= 0
+        ):
+            raise ValueError("context section budgets must be positive integers")
+
+
+@dataclass(frozen=True, slots=True)
+class ContextBudgetRegistry:
+    """Immutable, named per-section context budget profile."""
+
+    specs: tuple[ContextBudgetSpec, ...]
+
+    def __post_init__(self) -> None:
+        normalized = tuple(self.specs)
+        sections = [spec.section for spec in normalized]
+        if len(sections) != len(set(sections)):
+            raise ValueError("context budget sections must be unique")
+        object.__setattr__(self, "specs", normalized)
+
+    @classmethod
+    def from_specs(cls, specs: Iterable[ContextBudgetSpec]) -> ContextBudgetRegistry:
+        return cls(tuple(specs))
+
+    def register(self, spec: ContextBudgetSpec) -> ContextBudgetRegistry:
+        return type(self)(self.specs + (spec,))
+
+    def max_for(self, section: str) -> int | None:
+        for spec in self.specs:
+            if spec.section == section:
+                return spec.max_tokens
+        return None
+
+
+DEFAULT_CONTEXT_BUDGET_REGISTRY = ContextBudgetRegistry.from_specs(
+    (
+        ContextBudgetSpec("default", 2048),
+        ContextBudgetSpec("system", 1024),
+        ContextBudgetSpec("relationship", 768),
+        ContextBudgetSpec("care", 768),
+        ContextBudgetSpec("reflection", 768),
+        ContextBudgetSpec("tools", 768),
+        ContextBudgetSpec("episodes", 768),
+        ContextBudgetSpec("intentions", 768),
+        ContextBudgetSpec("entities", 512),
+        ContextBudgetSpec("memory", 2048),
+    )
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ContextBudgetProfile:
+    """Named, immutable context-builder profile."""
+
+    id: str
+    max_tokens: int
+    budget_registry: ContextBudgetRegistry = DEFAULT_CONTEXT_BUDGET_REGISTRY
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("context budget profile ids must be non-empty")
+        if (
+            isinstance(self.max_tokens, bool)
+            or not isinstance(self.max_tokens, int)
+            or self.max_tokens <= 0
+        ):
+            raise ValueError("context budget profile max_tokens must be positive")
+        if not isinstance(self.budget_registry, ContextBudgetRegistry):
+            raise ValueError("context budget profile registry must be a ContextBudgetRegistry")
+
+    def build(self) -> PromptContextBuilder:
+        """Create a builder bound to this allow-listed profile."""
+
+        return PromptContextBuilder(
+            max_tokens=self.max_tokens,
+            budget_registry=self.budget_registry,
+            profile_id=self.id,
+        )
+
+
+@dataclass(frozen=True, slots=True)
+class ContextBudgetProfileRegistry:
+    """Immutable registry of named context-budget profiles."""
+
+    profiles: tuple[ContextBudgetProfile, ...]
+
+    def __post_init__(self) -> None:
+        normalized = tuple(self.profiles)
+        ids = [profile.id for profile in normalized]
+        if len(ids) != len(set(ids)):
+            raise ValueError("context budget profile ids must be unique")
+        object.__setattr__(self, "profiles", normalized)
+
+    @classmethod
+    def from_profiles(
+        cls,
+        profiles: Iterable[ContextBudgetProfile],
+    ) -> ContextBudgetProfileRegistry:
+        return cls(tuple(profiles))
+
+    def register(self, profile: ContextBudgetProfile) -> ContextBudgetProfileRegistry:
+        return type(self)(self.profiles + (profile,))
+
+    def select(
+        self,
+        ids: Sequence[str] | None = None,
+    ) -> tuple[ContextBudgetProfile, ...]:
+        requested = None if ids is None else tuple(ids)
+        if requested is not None and len(requested) != len(set(requested)):
+            raise ValueError("context budget profile ids must be unique")
+        if requested is None:
+            return self.profiles
+        by_id = {profile.id: profile for profile in self.profiles}
+        unknown = [profile_id for profile_id in requested if profile_id not in by_id]
+        if unknown:
+            raise ValueError(f"unknown context budget profile: {unknown[0]}")
+        return tuple(by_id[profile_id] for profile_id in requested)
+
+    def get(self, profile_id: str) -> ContextBudgetProfile:
+        return self.select((profile_id,))[0]
+
+
+DEFAULT_CONTEXT_BUDGET_PROFILE_REGISTRY = ContextBudgetProfileRegistry.from_profiles(
+    (
+        ContextBudgetProfile("default", 4096),
+        ContextBudgetProfile("stress", 128),
+    )
+)
+
+
+DEFAULT_RUNTIME_CONTEXT_BUDGET_PROFILE_REGISTRY = (
+    ContextBudgetProfileRegistry.from_profiles(
+        (
+            ContextBudgetProfile("default", 4096),
+            ContextBudgetProfile("stress", 256),
+        )
+    )
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ContextItem:
+    """One typed, provenance-carrying item that may enter a model context."""
+
+    item_id: str
+    kind: str
+    content: str
+    source_ref: str | None = None
+    confidence: float | None = None
+    valid_time: str | None = None
+    perspective: str | None = None
+    section: str = "default"
+    instruction_class: InstructionClass = "memory_fact"
+    priority: int = 0
+    required: bool = False
+    token_cost: int | None = None
+
+    def __post_init__(self) -> None:
+        if not self.item_id.strip():
+            raise ValueError("context item ids must be non-empty")
+        if not self.kind.strip():
+            raise ValueError("context item kinds must be non-empty")
+        if not self.section.strip():
+            raise ValueError("context item sections must be non-empty")
+        if not self.content.strip():
+            raise ValueError("context item content must be non-empty")
+        if self.instruction_class not in INSTRUCTION_CLASSES:
+            raise ValueError(f"unknown context instruction class: {self.instruction_class}")
+        if isinstance(self.priority, bool) or not isinstance(self.priority, int):
+            raise ValueError("context item priority must be an integer")
+        if self.confidence is not None:
+            if isinstance(self.confidence, bool) or not isinstance(self.confidence, (int, float)):
+                raise ValueError("context item confidence must be numeric")
+            if not 0.0 <= float(self.confidence) <= 1.0:
+                raise ValueError("context item confidence must be between 0 and 1")
+        if not isinstance(self.required, bool):
+            raise ValueError("context item required must be boolean")
+        if self.token_cost is None:
+            object.__setattr__(self, "token_cost", estimate_token_cost(self.content))
+        elif (
+            isinstance(self.token_cost, bool)
+            or not isinstance(self.token_cost, int)
+            or self.token_cost <= 0
+        ):
+            raise ValueError("context item token_cost must be a positive integer")
+
+    def as_trace(self) -> dict[str, Any]:
+        """Return provenance metadata without copying prompt content."""
+
+        return {
+            "id": self.item_id,
+            "kind": self.kind,
+            "source_ref": self.source_ref,
+            "confidence": self.confidence,
+            "valid_time": self.valid_time,
+            "perspective": self.perspective,
+            "section": self.section,
+            "instruction_class": self.instruction_class,
+            "priority": self.priority,
+            "required": self.required,
+            "token_cost": self.token_cost,
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PromptContextBuildResult:
+    """Bounded prompt context plus compact selection diagnostics."""
+
+    base: str
+    items: tuple[ContextItem, ...]
+    dropped: tuple[ContextItem, ...]
+    max_tokens: int
+    estimated_tokens: int
+    drop_reasons: tuple[tuple[str, ContextDropReason], ...] = ()
+    section_usage: tuple[tuple[str, int], ...] = ()
+    section_overflow: tuple[tuple[str, int], ...] = ()
+    profile_id: str | None = None
+
+    @property
+    def included_ids(self) -> tuple[str, ...]:
+        return tuple(item.item_id for item in self.items)
+
+    @property
+    def dropped_ids(self) -> tuple[str, ...]:
+        return tuple(item.item_id for item in self.dropped)
+
+    @property
+    def overflow_tokens(self) -> int:
+        return max(0, self.estimated_tokens - self.max_tokens)
+
+    @property
+    def budget_status(self) -> str:
+        return (
+            "required_overflow"
+            if self.overflow_tokens or self.section_overflow
+            else "within_budget"
+        )
+
+    @property
+    def rendered(self) -> str:
+        if not self.items:
+            return self.base
+        return self.base + "\n" + "\n".join(item.content for item in self.items)
+
+    def as_trace(self) -> dict[str, Any]:
+        return {
+            "profile_id": self.profile_id,
+            "budget_tokens": self.max_tokens,
+            "estimated_tokens": self.estimated_tokens,
+            "overflow_tokens": self.overflow_tokens,
+            "budget_status": self.budget_status,
+            "included_ids": list(self.included_ids),
+            "dropped_ids": list(self.dropped_ids),
+            "dropped": [
+                {"id": item_id, "reason": reason}
+                for item_id, reason in self.drop_reasons
+            ],
+            "section_usage": dict(self.section_usage),
+            "section_overflow": dict(self.section_overflow),
+            "items": [item.as_trace() for item in self.items],
+        }
+
+
+@dataclass(frozen=True, slots=True)
+class PromptContextBuilder:
+    """Select context items by requiredness, priority and a bounded token budget."""
+
+    max_tokens: int = 4096
+    budget_registry: ContextBudgetRegistry = DEFAULT_CONTEXT_BUDGET_REGISTRY
+    profile_id: str | None = None
+
+    def __post_init__(self) -> None:
+        if (
+            isinstance(self.max_tokens, bool)
+            or not isinstance(self.max_tokens, int)
+            or self.max_tokens <= 0
+        ):
+            raise ValueError("context budget must be a positive integer")
+        if not isinstance(self.budget_registry, ContextBudgetRegistry):
+            raise ValueError("context budget registry must be a ContextBudgetRegistry")
+        if self.profile_id is not None and not self.profile_id.strip():
+            raise ValueError("context builder profile_id must be non-empty when provided")
+
+    def build(
+        self,
+        base: str,
+        items: Iterable[ContextItem],
+    ) -> PromptContextBuildResult:
+        if not isinstance(base, str):
+            raise ValueError("context base must be text")
+        normalized = tuple(items)
+        item_ids = [item.item_id for item in normalized]
+        if len(item_ids) != len(set(item_ids)):
+            raise ValueError("context item ids must be unique")
+
+        base_cost = estimate_token_cost(base) if base else 0
+        required = [item for item in normalized if item.required]
+        optional = [
+            (index, item)
+            for index, item in enumerate(normalized)
+            if not item.required
+        ]
+        remaining = self.max_tokens - base_cost - sum(item.token_cost or 0 for item in required)
+        section_usage: dict[str, int] = {}
+        for item in required:
+            section_usage[item.section] = section_usage.get(item.section, 0) + (
+                item.token_cost or 0
+            )
+        selected_optional: set[str] = set()
+        dropped: list[ContextItem] = []
+        drop_reasons: list[tuple[str, ContextDropReason]] = []
+        for _index, item in sorted(
+            optional,
+            key=lambda entry: (-entry[1].priority, entry[0]),
+        ):
+            cost = item.token_cost or 0
+            section_limit = self.budget_registry.max_for(item.section)
+            section_used = section_usage.get(item.section, 0)
+            if cost > remaining:
+                dropped.append(item)
+                drop_reasons.append((item.item_id, "global_budget"))
+            elif section_limit is not None and section_used + cost > section_limit:
+                dropped.append(item)
+                drop_reasons.append((item.item_id, "section_budget"))
+            else:
+                selected_optional.add(item.item_id)
+                remaining -= cost
+                section_usage[item.section] = section_used + cost
+
+        included = tuple(
+            item
+            for item in normalized
+            if item.required or item.item_id in selected_optional
+        )
+        estimated = base_cost + sum(item.token_cost or 0 for item in included)
+        section_overflow = tuple(
+            (section, used - limit)
+            for section, used in section_usage.items()
+            if (limit := self.budget_registry.max_for(section)) is not None and used > limit
+        )
+        return PromptContextBuildResult(
+            base=base,
+            items=included,
+            dropped=tuple(dropped),
+            max_tokens=self.max_tokens,
+            estimated_tokens=estimated,
+            drop_reasons=tuple(drop_reasons),
+            section_usage=tuple(sorted(section_usage.items())),
+            section_overflow=section_overflow,
+            profile_id=self.profile_id,
+        )

@@ -1,0 +1,114 @@
+from __future__ import annotations
+
+import asyncio
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from sora.application.conversation import ConversationStore
+from sora.ports.model import ModelChunk
+from sora.runtime.prompt import (
+    DEFAULT_PROMPT_ASSEMBLY_REGISTRY,
+    PromptAssemblyRegistry,
+    PromptAssemblySpec,
+)
+from sora.runtime.runs import RunController
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+
+def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
+    assert [spec.id for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs] == [
+        "committer.snapshot",
+        "relationship.prompt_snippet",
+        "care.prompt_context",
+        "reflection.list_active",
+        "recent_tool_evidence",
+        "activity.active_agreements",
+        "episodes.list_open",
+        "intentions.propose",
+    ]
+    extra = PromptAssemblySpec("custom.context", 90)
+    extended = DEFAULT_PROMPT_ASSEMBLY_REGISTRY.register(extra)
+    assert all(spec.id != extra.id for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs)
+    assert extended.specs[-1] is extra
+    assert [spec.id for spec in extended.select(("custom.context",))] == [
+        "custom.context"
+    ]
+    with pytest.raises(ValueError, match="unknown prompt assembly step"):
+        extended.select(("missing",))
+    with pytest.raises(ValueError, match="step ids must be unique"):
+        extended.select(("custom.context", "custom.context"))
+
+
+def test_prompt_assembly_registry_rejects_duplicate_order() -> None:
+    with pytest.raises(ValueError, match="orders must be unique"):
+        PromptAssemblyRegistry.from_specs(
+            (
+                PromptAssemblySpec("one", 1),
+                PromptAssemblySpec("two", 1),
+            )
+        )
+
+
+class _CapturingModel:
+    profile_id = "configured-test-model"
+    supports_tools = False
+
+    def __init__(self) -> None:
+        self.systems: list[str] = []
+
+    async def stream(self, **kwargs):  # type: ignore[no-untyped-def]
+        self.systems.append(str(kwargs["system"]))
+        yield ModelChunk(text="收到。", done=True)
+
+
+@pytest_asyncio.fixture
+async def prompt_runtime(tmp_path: Path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    model = _CapturingModel()
+    events: list[tuple[str, dict]] = []
+
+    async def emit(kind: str, payload: dict) -> None:
+        events.append((kind, payload))
+
+    async def custom_handler(_user_text: str) -> str:
+        return "扩展上下文已接入。"
+
+    async def broken_handler(_user_text: str) -> str:
+        raise RuntimeError("optional context failed")
+
+    registry = PromptAssemblyRegistry.from_specs(
+        (
+            PromptAssemblySpec("custom.context", 90),
+            PromptAssemblySpec("broken.context", 100),
+        )
+    )
+    runs = RunController(
+        store,
+        model,
+        emit,
+        prompt_registry=registry,
+        prompt_handlers={
+            "custom.context": custom_handler,
+            "broken.context": broken_handler,
+        },
+    )
+    try:
+        yield runs, model
+    finally:
+        for run_id in list(runs._active):
+            await runs.cancel(run_id)
+        await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_run_controller_uses_injected_prompt_extension(prompt_runtime) -> None:
+    runs, model = prompt_runtime
+    started = await runs.send(conversation_id=None, text="你好")
+    active = runs._active.get(started["run_id"])
+    if active is not None:
+        await asyncio.wait_for(active.task, timeout=5)
+    assert model.systems and "扩展上下文已接入。" in model.systems[-1]
