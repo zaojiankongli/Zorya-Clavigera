@@ -620,10 +620,11 @@ uv run python scripts/stmt_attribution.py --json-out dist/stmt-attribution.json
   与上一段记的 **534** 相差 **+102**：`test_salience_cues.py`（`c1-memory-retrieval-contract`
   已注册）由 71 passed 增至 172 passed，即 **+101**；`cases_skipped` 由
   1 条 xfail 增至 10 条（9 条 self-negating skip + 1 xfail）加 4 条 Provider
-  skip = 14，对得上。**剩 +1 条本轮未能归因**，按 AGENTS.md「无未归因余数」的标准
-  记为**开放账目**而不是抹平——下一轮要么定位到这 1 条，要么把 534 这个参照值本身
-  重新量一遍。三个注册文件里只有 salience 本轮被动过（`grep` 核对
-  `evaluation.py:163-165`），所以这 1 条不来自测试文件清单变化。
+  skip = 14，对得上。当时据此写下「**剩 +1 条本轮未能归因**，记为开放账目」——
+  **那个 +1 后来被证明是我的读数错误，不是缺口**：我拿一次运行后的汇总行去比
+  改文件前手点的用例数（同一类错误在「双重否定」一节里复现并被否证，见该节
+  Verification 末条）。因此这里的 534 参照值与 +102/+101 之差**不再当作待查项**，
+  但也**没有重测过**，不写成已对齐。
 - `stmt_attribution.py --json-out dist/stmt-attribution-r4.json`：
   `STMT_ATTRIBUTION_OK`，头条仍是 **66.3 条/轮**；四个形态的 steady state 逐位不变
   （plain_preference **55.0** / explicit_importance **55.0** / co_writing **56.0** /
@@ -826,11 +827,17 @@ assert {"未必", "不见得", "算不上", "没那么"} <= set(salience._NEGATI
 - `stmt_attribution.py`：`STMT_ATTRIBUTION_OK`，头条 **76.7 条/轮不变**，四形态
   51.0 / 51.0 / 56.0 / 37.0 不变——重要度这串正则改动**零新增 SQL**。
 - `doc_claims.py`：`DOC_CLAIMS_OK`。
-- **一处没对上，如实记着**：`--collect-only` 报 salience 文件收集 256 条，而
-  pass/skip/xfail 相加是 255；全量 passed 增量 +44 里 salience 文件只占 +43。
-  本轮没继续追（无失败、无报错，更像计数口径问题），但这是本次会话第三次出现
-  「+1 对不上」（前两次：`eval_all` 534→636 的 +1、round-5 的 182→212 点数差 1）。
-  **按「无未归因余数」的标准，这三处都记为开放账目，不写成已对齐。**
+- **上一条「一处没对上」是假的，是我自己造的**：写它的时候我拿 `--collect-only`
+  的 256（已经包含后来补的下限断言）去比一次**更早**运行的 243 passed + 9 + 3。
+  同一次运行、同一个文件状态下重取，两个数**完全相等**：
+  收集 **256** = 通过 **244** + 跳过 9 + 已知缺口 3。
+  真正的教训不是「pytest 计数有缺口」，而是：**手工点数不是对账**，而且
+  **跨文件状态比的两个数根本没有可比性**。本轮前面两处「+1 未归因」（下面
+  `eval_all` 534→636 那处、以及 round-5 的 182→212 那处）极可能是同一个错误——
+  我确实是在改完文件之后再回头比之前记下的汇总行。
+  两处都**没有重测**，所以既不写成「确有缺口」，也不写成「已对齐」。
+  要结清就用同一份产物相减：`eval_all` 留了 JSON，直接对两次报告里
+  逐 evaluation 的 `cases_passed` 相减，别再手数参数化用例。
 - 未触网、未配置 Provider；干净机、签名、真实 Provider、全量 `perf_all.py` 仍未做。
 
 
