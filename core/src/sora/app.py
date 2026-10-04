@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 import os
 from copy import deepcopy
+from datetime import datetime
 from pathlib import Path
 
 import uvicorn
@@ -10,9 +11,20 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora import __version__
 from sora.application.activity import ActivityStore
+from sora.application.activity_autonomy import run_autonomous_step
+from sora.application.activity_budget import ActivityBudgetStore
+from sora.application.activity_execution import ActivityStepService, StepCoordinator
+from sora.application.activity_model_step import (
+    READING_KIND,
+    STORY_KIND,
+    ControlledCallPolicy,
+    ModelStepExecutor,
+)
+from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_should_run
 from sora.application.conversation import ConversationStore
 from sora.application.copresence import CoPresenceStore, JointAttentionStore
 from sora.application.life import GoalLifeStore, InitiativeStore
+from sora.application.life_loop import LifeLoop, run_life_producers
 from sora.application.onboarding import OnboardingService
 from sora.application.vault_service import VaultService
 from sora.capability.skills import SkillGrowthStore
@@ -29,7 +41,14 @@ from sora.cognition.simulation import SimulationStore
 from sora.cognition.store import CognitionStore
 from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
 from sora.cognition.world_learning import WorldLearningStore
-from sora.config import PROTOCOL_V, AppPaths, resolve_paths
+from sora.config import (
+    PROTOCOL_V,
+    AppPaths,
+    autonomy_budget_limits,
+    autonomy_enabled,
+    autonomy_policy_from_env,
+    resolve_paths,
+)
 from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.continuity.vault import Vault
@@ -37,6 +56,7 @@ from sora.gateway import GatewayConfig, LocalChannelGateway
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, create_ipc_app, generate_token
+from sora.ports.clock import SystemClock
 from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
@@ -62,6 +82,10 @@ from sora.store.backup import (
 )
 
 logger = logging.getLogger("sora")
+
+# B4 R2: the per-request ceilings a background step runs under. Module-level so
+# the numbers are one auditable place rather than scattered through assembly.
+CONTROLLED_STEP_POLICY = ControlledCallPolicy()
 
 
 async def open_store(
@@ -156,12 +180,59 @@ async def run_forever(
     emotion = AppraisalEmotionStore(engine)
     relationship = SelfRelationshipStore(engine)
     episodes = EpisodeStore(engine)
-    intentions = ProspectiveStore(engine)
-    goals = GoalLifeStore(engine)
-    initiatives = InitiativeStore(engine)
+    # One clock for every life path (B1): tests may inject a FakeClock, the
+    # default assembly stays on the wall clock.
+    clock = SystemClock()
+    # B4 R2: budget is constructed unconditionally, but the *model* step
+    # executors are registered only when a chat Provider is actually configured.
+    # That is the whole zero-Provider rule in one condition: with no provider,
+    # `steps` has no executor that can reach a network, so no budget question
+    # ever arises. The local curation executor from R1 stays either way.
+    budget = ActivityBudgetStore(engine, clock=clock)
+    # B4.3: one coordinator owns the order between "dispatch" and "withdraw
+    # permission". Both the step runtime and the conversation runtime hold the
+    # same instance, so a user turn and a step commit are serialized by one
+    # epoch rather than by two independent flags that can disagree.
+    step_coordinator = StepCoordinator()
+    autonomy_config = AutonomyConfigStore(engine, clock=clock)
+    env_policy = autonomy_policy_from_env()
+    env_budget = autonomy_budget_limits()
+    # R12: runtime decisions from previous sessions fold over the env base, so
+    # a restart keeps the user's last word instead of re-deriving everything
+    # from environment variables. An empty ledger leaves the env defaults
+    # exactly as they were.
+    effective_autonomy = await autonomy_config.effective(env_policy, env_budget)
+    autonomy_budget = effective_autonomy.budget
+    steps = ActivityStepService(
+        engine,
+        activity=activity,
+        clock=clock,
+        budget=budget,
+        budget_limits=autonomy_budget,
+        coordinator=step_coordinator,
+    )
+    if provider_status["chat"] == "configured":
+        for kind in (STORY_KIND, READING_KIND):
+            steps.register_executor(
+                ModelStepExecutor(kind=kind, model=model, policy=CONTROLLED_STEP_POLICY)
+            )
+    # B4 R3: reconcile anything a previous process left in flight, before the
+    # heartbeat or a client can observe it. This only classifies -- it never
+    # resumes, because resuming means re-issuing a request whose billing outcome
+    # nobody knows.
+    recovered_steps = await steps.recover_interrupted()
+    if recovered_steps["released"] or recovered_steps["interrupted"]:
+        logger.info(
+            "step recovery: %s released, %s interrupted",
+            recovered_steps["released"],
+            recovered_steps["interrupted"],
+        )
+    intentions = ProspectiveStore(engine, clock=clock)
+    goals = GoalLifeStore(engine, clock=clock)
+    initiatives = InitiativeStore(engine, clock=clock)
     joint_attention = JointAttentionStore(engine)
     copresence = CoPresenceStore(engine)
-    temporal = TemporalRitualStore(engine)
+    temporal = TemporalRitualStore(engine, clock=clock)
     culture = SharedCultureStore(engine)
     inner = InnerLifeStore(engine)
     world = WorldLearningStore(engine)
@@ -205,6 +276,15 @@ async def run_forever(
         metacog=metacog,
         perception=perception,
         activity=activity,
+        steps=steps,
+        step_coordinator=step_coordinator,
+        # The configuration actually in force, so `autonomy.status` reports the
+        # running policy rather than re-reading the environment at request time.
+        # R12: this is the folded effective config (env base + ledger), the one
+        # object the heartbeat, the step service and the diagnostic all read.
+        autonomy_policy=effective_autonomy.policy,
+        autonomy_budget=autonomy_budget,
+        autonomy_config=autonomy_config,
         indexing=indexing,
         emotion=emotion,
         relationship=relationship,
@@ -244,12 +324,17 @@ async def run_forever(
         },
         paths=paths,
     )
+    # A step started by the heartbeat has no client waiting on the reply, so its
+    # terminal states are broadcast or the shell never learns she did something.
+    # Wired after construction because the context *is* the broadcaster.
+    steps.set_emitter(ctx.emit)
     tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
     committer = CognitiveCommitter(engine)
     runs = RunController(
         conversations,
         model,
         emit=ctx.emit,
+        clock=clock,
         cognition=cognition,
         entities=entities,
         attention=attention,
@@ -270,10 +355,76 @@ async def run_forever(
         embedding=embedding,
         intentions=intentions,
         initiatives=initiatives,
+        step_coordinator=step_coordinator,
     )
     ctx.runs = runs
     ctx.tools = tool_runtime
     ctx.committer = committer
+    # B2 life heartbeat: a single asyncio task ticking the life paths. The loop
+    # object is always built so the runtime write entrance (R12) can start it on
+    # demand; whether the task actually runs is decided below, from the operator
+    # env flag or the user's last ledger decision. Scheduling and spending stay
+    # separate gates: a running heartbeat only proposes candidates, and every
+    # tick re-reads the live policy before she may spend anything.
+    async def _life_tick(now: datetime) -> None:
+        await run_life_producers(
+            now=now,
+            initiatives=initiatives,
+            intentions=intentions,
+            activity=activity,
+        )
+        # Producers first, then at most one step, so a step can act on a
+        # candidate the producers just created in the same tick.
+        report = await run_autonomous_step(
+            now=now,
+            initiatives=initiatives,
+            activity=activity,
+            steps=steps,
+            # Read at tick time, not captured: `autonomy.configure` replaces
+            # ctx.autonomy_policy, and a tick that kept using the object it was
+            # built with would answer a disable command by ignoring it.
+            policy=ctx.autonomy_policy,
+            busy=runs.has_active_run(),
+            # Awaited here: a bare coroutine passed the `> 0` comparison and
+            # crashed the step path after the producers had already run.
+            pending_tools=await conversations.count_proposed_tools(),
+            vault_open=vault_service.status().state in {"unlocked", "missing"},
+            consent_granted=(
+                await activity.companion_consent_state()
+            )["consented"],
+        )
+        if report.executed:
+            logger.info(
+                "autonomous step executed",
+                step=report.step_id,
+                candidate=report.candidate_id,
+            )
+        # Remembered so `autonomy.status` can answer "why is she not doing
+        # anything" with a fact rather than an absence. Best-effort: losing
+        # the observation must never fail the tick.
+        try:
+            ctx.autonomy_last_reason = report.reason
+        except Exception:  # noqa: BLE001 - never fail a tick over bookkeeping
+            pass
+
+    life_loop = LifeLoop(
+        clock=clock,
+        interval_s=60.0,
+        on_tick=_life_tick,
+        busy=runs.has_active_run,
+        # The gate may hand back a coroutine; LifeLoop resolves awaitables, so
+        # the async COUNT is read fresh each tick. Passed bare, the coroutine
+        # was simply truthy: every tick deferred with "pending_tools" and the
+        # heartbeat never ran at all in the real assembly.
+        tools_pending=conversations.count_proposed_tools,
+        vault_open=lambda: vault_service.status().state in {"unlocked", "missing"},
+    )
+    # The write entrance needs both probes: start for the on-demand enable,
+    # running so `autonomy.status` can tell "on but not ticking" apart from
+    # "on and ticking". The actual start happens in the startup try-block, so
+    # a failed gateway build never leaves a ticking heartbeat behind.
+    ctx.autonomy_start_heartbeat = life_loop.start
+    ctx.autonomy_heartbeat_running = life_loop.running
     gateway = LocalChannelGateway(ctx, engine, GatewayConfig.from_env(shell_token=auth_token))
     ctx.gateway = gateway
     app = create_ipc_app(ctx)
@@ -310,9 +461,16 @@ async def run_forever(
 
     logger.info("starting core providers=%s", provider_status)
     try:
+        # Started here rather than at construction so a failed gateway build
+        # never leaves a ticking heartbeat behind.
+        if heartbeat_should_run(autonomy_enabled(), ctx.autonomy_policy):
+            life_loop.start()
         await gateway.start()
         await server.serve()
     finally:
+        # Shutdown order (A5): the heartbeat stops before anything it could
+        # observe disappear -- gateway, embedding, then engine.
+        await life_loop.stop()
         await gateway.close()
         await close_embedding(embedding)
         await dispose_engine(engine)

@@ -58,7 +58,7 @@ class InnerLifeStore:
                         """
                         SELECT thought_id, kind, content, visibility, status, created_at
                         FROM inner_thoughts
-                        WHERE visibility = 'private'
+                        WHERE visibility = 'private' AND status = 'open'
                         ORDER BY created_at DESC LIMIT :lim
                         """
                     ),
@@ -117,7 +117,10 @@ class InnerLifeStore:
         async with self._engine.connect() as conn:
             row = (
                 await conn.execute(
-                    text("SELECT content, visibility FROM inner_thoughts WHERE thought_id = :id"),
+                    text(
+                        "SELECT content, visibility FROM inner_thoughts "
+                        "WHERE thought_id = :id AND status = 'open'"
+                    ),
                     {"id": thought_id},
                 )
             ).first()

@@ -1,7 +1,7 @@
 {
   "dataset_id": "sora-shared-project-lifecycle-v1",
-  "version": 3,
-  "description": "Deterministic real SQLite lifecycle checks for typed shared projects, evidence, decisions, next steps, bounded history, and agreement revision.",
+  "version": 5,
+  "description": "Deterministic real SQLite lifecycle checks for typed shared projects, evidence, decisions, next steps, bounded history, and agreement revision. v4 adds companion-owner consent gate, revoke-stops-writes, and restart resume. v5 adds the life-loop due-intention producer (B3).",
   "cases": [
     {
       "id": "SP-01",
@@ -106,6 +106,51 @@
         "quiet_hours_block_late_evening_surface",
         "budget_resets_next_morning",
         "preempted_candidate_resurfaces_after_user_turn"
+      ]
+    },
+    {
+      "id": "SP-10",
+      "name": "同意门：默认关闭、授予后可建她独有的项目、owner 落库且列表可分",
+      "scenario": "companion_consent_gate",
+      "category": "companion_owner",
+      "checks": [
+        "consent_default_closed",
+        "grant_enables_creation",
+        "owner_recorded",
+        "listing_separates_owners"
+      ]
+    },
+    {
+      "id": "SP-11",
+      "name": "撤销即停笔：companion 写被拒、用户写不受影响、项目仍可读",
+      "scenario": "companion_revoke_stops_writes",
+      "category": "companion_owner",
+      "checks": [
+        "revoke_blocks_companion_write",
+        "user_write_unaffected",
+        "project_still_readable"
+      ]
+    },
+    {
+      "id": "SP-12",
+      "name": "跨重启恢复：她的产物带证据、下一步与 owner 都还在",
+      "scenario": "companion_restart_resume",
+      "category": "companion_owner",
+      "checks": [
+        "companion_artifact_has_evidence",
+        "next_step_restored_after_restart",
+        "owner_restored_after_restart"
+      ]
+    },
+    {
+      "id": "SP-13",
+      "name": "到期约定生产者：带来源入候选、重跑不重复、遗忘即撤销",
+      "scenario": "due_intention_producer",
+      "category": "companion_owner",
+      "checks": [
+        "candidate_proposed_with_source",
+        "no_duplicate_on_rerun",
+        "forget_cancels_candidate_and_intention"
       ]
     }
   ]

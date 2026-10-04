@@ -12,6 +12,8 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass, field
 
+from sora.cognition.predicates import alternation
+
 
 @dataclass(frozen=True, slots=True)
 class PersonaBlockSpec:
@@ -128,17 +130,41 @@ SELF_LIFE_KIND_LABELS: dict[str, str] = {
     "mood": "我会有的情绪",
 }
 # A preference phrased with a bodily verb is the same claim in a different tense:
-# 我喜欢爬山 and 我去爬过山 both say 早空 has a body. Bare 吃/喝/睡 are listed on purpose and
-# no declared entry uses them; the taste entry says 用完就走, which is about the user, so
-# 走 alone is deliberately not a token. The comment stays out of the literal because a
-# comment between adjacent string parts leaves the trailing "|" to form an empty
-# alternation, and a regex with an empty branch matches everywhere -- it flagged every
-# entry as a bodily claim the first time this was written.
-_BODILY_CLAIM = re.compile(
-    "吃过|喝过|闻到|嗅到|摸过|抱过|亲过|晒过|淋过|走过|跑过|游过|躺过|坐过|去过"
-    "|出差|通勤|挤地铁|上班路|肚子|胃|喉咙|生病|发烧|喝酒|抽烟|淋雨|出汗|洗过澡"
-    "|喝|吃|尝|睡觉|睡过|熬夜|头疼|头痛|感冒|发烧|喷嚏|宿醉|喝醉|爬山|爬过|跑步|跑过|游泳|游过|骑行|骑过|散步|散过|逛街|旅行|坐飞机|挤地铁|挤过|上班路|摸|抱|闻|饿|渴|身体|肌肉|晒太阳|淋雨|出汗|洗过澡"
+# 我喜欢爬山 and 我去爬过山 both say 早空 has a body. The tokens are declared as
+# grouped tuples and compiled through predicates.alternation() instead of one
+# hand-built regex: the hand-written form accumulated duplicates (喝, 挤地铁, 淋雨,
+# 发烧 each appeared twice) and, worse, lagged the negative cases that had just been
+# written red -- a fence vocabulary has to grow against the phrasings that beat it,
+# and one reviewed tuple line per addition is cheaper to audit than a regex edit.
+# Bare 吃/喝 are listed on purpose and no declared entry uses them; the taste entry
+# says 用完就走, which is about the user, so 走 alone is deliberately not a token
+# (only 走过 is). Subsumed tokens are kept when the longer form reports better:
+# 喝酒/喝醉 name the specific claim where the bare 喜欢喝酒 would otherwise be
+# reported as 喝.
+_BODILY_ACT_DONE = (  # a completed act; each needs a body
+    "吃过", "喝过", "摸过", "抱过", "亲过", "晒过", "淋过", "走过", "跑过", "游过",
+    "躺过", "坐过", "去过", "睡过", "爬过", "骑过", "散过", "挤过", "洗过澡",
 )
+_BODILY_ACT_ONGOING = ("吃", "喝", "尝", "睡觉", "摸", "抱", "闻")
+_BODILY_PERCEPTION = ("闻到", "嗅到")
+_BODILY_AWAY = (  # away-from-keyboard life: places, commutes, sport
+    "出差", "通勤", "挤地铁", "上班路", "爬山", "跑步", "游泳", "骑行", "散步",
+    "逛街", "旅行", "坐飞机", "晒太阳",
+)
+_BODILY_HABIT = ("喝酒", "抽烟")
+_BODILY_STATE = (  # body sensations and conditions
+    "肚子", "胃", "喉咙", "生病", "发烧", "感冒", "头疼", "头痛", "喷嚏", "宿醉",
+    "喝醉", "熬夜", "饿", "渴", "出汗", "淋雨", "身体", "肌肉",
+)
+_BODILY_CLAIM_TOKENS = (
+    *_BODILY_ACT_DONE,
+    *_BODILY_ACT_ONGOING,
+    *_BODILY_PERCEPTION,
+    *_BODILY_AWAY,
+    *_BODILY_HABIT,
+    *_BODILY_STATE,
+)
+_BODILY_CLAIM = re.compile(alternation(_BODILY_CLAIM_TOKENS))
 
 
 @dataclass(frozen=True, slots=True)

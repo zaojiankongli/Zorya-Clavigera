@@ -10,10 +10,80 @@ from sora.ports.model_profiles import active_profile_id, openai_settings
 
 
 @dataclass(frozen=True, slots=True)
+class ModelUsage:
+    """Token/request accounting for one completed model call.
+
+    ``tokens_are_exact`` is the load-bearing field. A provider that does not
+    return usage still produced output, so the caller must record the estimate
+    *as an estimate* and keep the budget occupied (design §7): writing 0 for an
+    unmeasured call would silently refund a charge that may have happened.
+    """
+
+    request_count: int = 1
+    input_tokens: int | None = None
+    output_tokens: int | None = None
+    tokens_are_exact: bool = False
+
+    def encumbers(self) -> int:
+        """Units to hold for this call when nothing better is known.
+
+        With unknown token counts the only honest number is a floor of the
+        reservation, which the caller already sized; report 0 here and let the
+        budget store keep the existing reservation instead of refunding it.
+        """
+
+        if self.tokens_are_exact:
+            return int(self.input_tokens or 0) + int(self.output_tokens or 0)
+        return 0
+
+
+@dataclass(frozen=True, slots=True)
+class ModelRequestLimits:
+    """Per-request ceilings for a *controlled* call (design §8).
+
+    Optional everywhere so existing chat keeps working unchanged. A caller that
+    needs a guarantee (an autonomous or otherwise unattended step) must pass
+    these AND check that the adapter declares support — an adapter that silently
+    ignores them is worse than one that refuses, because the caller's budget
+    accounting would then be fiction.
+    """
+
+    max_output_tokens: int | None = None
+    deadline_s: float | None = None
+    # Zero implicit re-dispatch. A retry is a new attempt with a fresh
+    # reservation, never a hidden second request on one budget.
+    max_transport_attempts: int = 1
+
+
+@dataclass(frozen=True, slots=True)
+class ModelAdapterCapabilities:
+    """What an adapter actually enforces, declared by the adapter itself.
+
+    Kept as data rather than a `hasattr` probe so a claim can be tested and so
+    adding a field cannot be silently ignored by an older implementation.
+    """
+
+    supports_request_limits: bool = False
+    reports_usage: bool = False
+
+    def missing_for(self, *, needs_usage: bool) -> str | None:
+        """Return why this adapter may not run a controlled call, or None."""
+
+        if not self.supports_request_limits:
+            return "adapter does not enforce request limits"
+        if needs_usage and not self.reports_usage:
+            return "adapter does not report usage"
+        return None
+
+
+@dataclass(frozen=True, slots=True)
 class ModelChunk:
     text: str
     done: bool = False
     tool_call: dict[str, Any] | None = None
+    # Present on the terminal chunk when the provider reported usage. Absent
+    # means "not reported", which is NOT the same as zero.
+    usage: ModelUsage | None = None
 
 
 class ModelProviderError(RuntimeError):
@@ -47,12 +117,16 @@ class ConversationModel(Protocol):
         history: list[dict[str, Any]],
         user_text: str,
         tools: list[dict[str, Any]] | None = None,
+        limits: ModelRequestLimits | None = None,
     ) -> AsyncIterator[ModelChunk]: ...
 
 
 class OfflineModel:
     profile_id = "offline-v1"
     supports_tools = False
+    # Offline produces canned text and reaches no network, so it honours no
+    # ceiling and reports no usage. It must never satisfy a controlled call.
+    capabilities = ModelAdapterCapabilities()
 
     async def stream(
         self,
@@ -61,6 +135,7 @@ class OfflineModel:
         history: list[dict[str, Any]],
         user_text: str,
         tools: list[dict[str, Any]] | None = None,
+        limits: ModelRequestLimits | None = None,
     ) -> AsyncIterator[ModelChunk]:
         reply = (
             f"（离线模式）我听到了：「{user_text}」。"
@@ -78,6 +153,9 @@ class OfflineModel:
 class PydanticAITestModel:
     profile_id = "pydantic-ai-test"
     supports_tools = False
+    # A test double: it enforces no ceiling and returns no usage, so it is
+    # refused on any paid/unattended path by the capability check.
+    capabilities = ModelAdapterCapabilities()
 
     def __init__(self) -> None:
         self._agent = None
@@ -89,6 +167,7 @@ class PydanticAITestModel:
         history: list[dict[str, Any]],
         user_text: str,
         tools: list[dict[str, Any]] | None = None,
+        limits: ModelRequestLimits | None = None,
     ) -> AsyncIterator[ModelChunk]:
         try:
             from pydantic_ai import Agent
@@ -121,6 +200,13 @@ class OpenAICompatibleModel:
 
     profile_id = "openai-compatible-default"
     supports_tools = True
+    # Declared, and enforced below: the output ceiling is mapped onto the
+    # wire parameter and usage is requested from the stream. This is the only
+    # adapter allowed on the controlled path, and only because these two are
+    # real rather than aspirational.
+    capabilities = ModelAdapterCapabilities(
+        supports_request_limits=True, reports_usage=True
+    )
 
     def __init__(
         self,
@@ -140,6 +226,7 @@ class OpenAICompatibleModel:
         history: list[dict[str, Any]],
         user_text: str,
         tools: list[dict[str, Any]] | None = None,
+        limits: ModelRequestLimits | None = None,
     ) -> AsyncIterator[ModelChunk]:
         import json
 
@@ -172,13 +259,27 @@ class OpenAICompatibleModel:
         }
         if tools:
             payload["tools"] = tools
+        # Controlled calls get the ceiling on the wire and usage in the stream.
+        # Without this the ceiling would exist only in our bookkeeping, which is
+        # exactly the "the budget is fiction" failure the design forbids.
+        wants_usage = limits is not None
+        if limits is not None and limits.max_output_tokens is not None:
+            payload["max_tokens"] = int(limits.max_output_tokens)
+        if wants_usage:
+            payload["stream_options"] = {"include_usage": True}
         headers = {
             "Authorization": f"Bearer {self._settings['api_key']}",
             "Content-Type": "application/json",
         }
         url = self._settings["base_url"].rstrip("/") + "/chat/completions"
+        # A per-call deadline overrides the client default; the client timeout
+        # stays as the outer bound for the whole exchange.
+        timeout = self._timeout_s
+        if limits is not None and limits.deadline_s is not None:
+            timeout = max(0.1, float(limits.deadline_s))
+        usage: ModelUsage | None = None
         try:
-            client_kwargs: dict[str, Any] = {"timeout": self._timeout_s}
+            client_kwargs: dict[str, Any] = {"timeout": timeout}
             if self._transport is not None:
                 client_kwargs["transport"] = self._transport
             async with httpx.AsyncClient(**client_kwargs) as client:
@@ -201,6 +302,11 @@ class OpenAICompatibleModel:
                             raise ModelProviderError("protocol_error") from None
                         if not isinstance(obj, dict) or obj.get("error") is not None:
                             raise ModelProviderError("protocol_error")
+                        # A usage-only trailer carries no choices; record it
+                        # instead of rejecting it as a malformed chunk.
+                        if obj.get("usage") is not None and obj.get("choices") in (None, []):
+                            usage = _usage_from_payload(obj.get("usage"))
+                            continue
                         choices = obj.get("choices")
                         if choices == []:
                             # Optional usage-only trailer after the final choice.
@@ -257,7 +363,10 @@ class OpenAICompatibleModel:
                                 "arguments": args,
                             },
                         )
-            yield ModelChunk(text="", done=True)
+            # The terminal chunk carries usage when the provider sent it. An
+            # absent usage here is reported as absent, never as zero, so the
+            # caller keeps its reservation instead of refunding a real charge.
+            yield ModelChunk(text="", done=True, usage=usage)
         except ModelProviderError:
             raise
         except httpx.TimeoutException:
@@ -266,6 +375,30 @@ class OpenAICompatibleModel:
             raise ModelProviderError("transport_error") from None
         except Exception:  # noqa: BLE001 - external errors may contain credentials
             raise ModelProviderError("provider_error") from None
+
+
+def _usage_from_payload(raw: Any) -> ModelUsage | None:
+    """Read an OpenAI-shaped usage object, or None when it is unusable.
+
+    A partially reported usage block is still worth returning: a provider that
+    counted only output tokens has told us something true, and the caller keeps
+    the rest of its reservation for the missing dimension.
+    """
+
+    if not isinstance(raw, dict):
+        return None
+    prompt = raw.get("prompt_tokens")
+    completion = raw.get("completion_tokens")
+    if not isinstance(prompt, int) and not isinstance(completion, int):
+        return None
+    return ModelUsage(
+        request_count=1,
+        input_tokens=prompt if isinstance(prompt, int) else None,
+        output_tokens=completion if isinstance(completion, int) else None,
+        # A missing side means the number is not fully known, so the pair must
+        # not be reported as exact.
+        tokens_are_exact=isinstance(prompt, int) and isinstance(completion, int),
+    )
 
 
 def build_model(profile: str | None = None) -> ConversationModel:

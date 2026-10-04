@@ -1,0 +1,253 @@
+"""The companion's life heartbeat (B2).
+
+A single asyncio task ticks the life paths inside Core. The loop owns
+SCHEDULING only: what a tick actually does is decided by the injected callback
+(B3 wires candidate producers, B4 the first autonomous step). The hard
+boundaries come from the design review and are structural, not conventional:
+
+- **Off by default.** ``app.py`` creates the loop only when
+  ``sora.config.autonomy_enabled()`` is true; otherwise no task exists at all.
+- **One merged tick per wake.** A long clock gap (sleep, suspend, machine
+  pause) yields ONE callback invocation whose outcome reports how many
+  interval boundaries were folded into it -- never per-interval catch-up
+  replays, and no "I've been busy all along" backfill.
+- **Gates before every tick.** A user turn in flight, pending tool approvals,
+  or a sealed vault defer the tick (defer, not lose: the merge window keeps
+  growing while gated, so nothing is executed and nothing is invented).
+- **Prompt shutdown order.** ``stop()`` cancels the task and waits for it;
+  ``app.py`` calls it before closing the gateway and the engine.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+from typing import Any
+
+from sora.ports.clock import Clock, SystemClock
+
+logger = logging.getLogger(__name__)
+
+TickCallback = Callable[[datetime], Awaitable[None]]
+# Gates may be plain predicates or async database reads: the real assembly's
+# "are tools pending?" is a COUNT query, and a gate that silently returned a
+# coroutine read as always-true -- every tick deferred, forever, and no sync
+# test could see it because fakes return plain bools.
+Gate = Callable[[], "bool | Awaitable[bool]"]
+
+MIN_INTERVAL_S = 0.01
+
+
+@dataclass(frozen=True, slots=True)
+class LifeTickOutcome:
+    """Content-free record of one heartbeat.
+
+    ``reason`` is a closed set: ran | busy | pending_tools | vault | stopping.
+    ``merged_intervals`` counts how many interval boundaries this single tick
+    covers (0 for the first tick, >=1 after any gap) -- the number B3/B4 use
+    to do one merged reconcile instead of per-interval compensations.
+    """
+
+    ran: bool
+    reason: str
+    merged_intervals: int = 0
+
+
+class LifeLoop:
+    """The one heartbeat task. Create via :meth:`start`, stop via :meth:`stop`."""
+
+    def __init__(
+        self,
+        *,
+        clock: Clock | None = None,
+        interval_s: float = 60.0,
+        on_tick: TickCallback | None = None,
+        busy: Gate | None = None,
+        tools_pending: Gate | None = None,
+        vault_open: Gate | None = None,
+    ) -> None:
+        self._clock = clock or SystemClock()
+        self._interval_s = max(MIN_INTERVAL_S, float(interval_s))
+        self._on_tick = on_tick
+        self._busy = busy or (lambda: False)
+        self._tools_pending = tools_pending or (lambda: False)
+        self._vault_open = vault_open or (lambda: True)
+        self._task: asyncio.Task[None] | None = None
+        self._last_tick_at: datetime | None = None
+
+    def start(self) -> asyncio.Task[None] | None:
+        """Start the single heartbeat task; returns None if already running."""
+        if self._task is not None and not self._task.done():
+            return None
+        self._task = asyncio.get_running_loop().create_task(self._run())
+        return self._task
+
+    async def stop(self) -> None:
+        """Cancel the heartbeat and wait until it is done. Idempotent."""
+        task = self._task
+        if task is None:
+            return
+        task.cancel()
+        try:
+            await task
+        except asyncio.CancelledError:
+            pass
+        self._task = None
+
+    def running(self) -> bool:
+        return self._task is not None and not self._task.done()
+
+    async def _run(self) -> None:
+        while True:
+            await asyncio.sleep(self._interval_s)
+            try:
+                await self.tick_once()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                # The heartbeat must survive a failing tick; the failure is
+                # logged content-free and the next interval tries again.
+                logger.exception("life loop tick failed")
+
+    async def _resolve_gate(self, gate: Gate) -> bool:
+        value = gate()
+        if isinstance(value, Awaitable):
+            return bool(await value)
+        return bool(value)
+
+    async def tick_once(self) -> LifeTickOutcome:
+        """Run at most one gated, merged tick. Testable without sleeping."""
+        if await self._resolve_gate(self._busy):
+            return LifeTickOutcome(ran=False, reason="busy")
+        if await self._resolve_gate(self._tools_pending):
+            return LifeTickOutcome(ran=False, reason="pending_tools")
+        if not await self._resolve_gate(self._vault_open):
+            return LifeTickOutcome(ran=False, reason="vault")
+
+        now = self._clock.now()
+        merged = 0
+        if self._last_tick_at is not None:
+            elapsed_s = (now - self._last_tick_at).total_seconds()
+            merged = max(0, int(elapsed_s // self._interval_s) - 1)
+        self._last_tick_at = now
+        if self._on_tick is not None:
+            await self._on_tick(now)
+        return LifeTickOutcome(ran=True, reason="ran", merged_intervals=merged)
+
+
+# --- B3: proactive candidate producers (pure local reads, zero Provider) ---
+
+INTENTION_DUE_KIND = "intention_due"
+NEXT_STEP_STALLED_KIND = "project_next_step_stalled"
+DEFAULT_DUE_GRACE = timedelta(days=1)
+DEFAULT_NEXT_STEP_IDLE = timedelta(days=3)
+
+
+@dataclass(frozen=True, slots=True)
+class ProducerReport:
+    """Content-free tally of one producer pass."""
+
+    proposed: int = 0
+    skipped_existing: int = 0
+    skipped_no_source: int = 0
+    kinds: tuple[str, ...] = ()
+
+
+async def run_life_producers(
+    *,
+    now: datetime,
+    initiatives: Any,
+    intentions: Any | None = None,
+    activity: Any | None = None,
+    due_grace: timedelta = DEFAULT_DUE_GRACE,
+    next_step_idle: timedelta = DEFAULT_NEXT_STEP_IDLE,
+) -> ProducerReport:
+    """Turn due commitments and stalled next steps into gated candidates.
+
+    Every candidate carries the ``source_evidence_id`` of the store row it
+    came from, so A1's propagation retires it when that source is forgotten;
+    ``candidate_payloads`` keeps one source from re-proposing every tick.
+    Producers are pure database reads plus ``InitiativeStore.propose`` -- no
+    model port exists on this path, so a Provider cannot be billed from here.
+    Ritual candidates (design review ③) are intentionally absent: the ritual
+    tables carry no source column, and a candidate without lineage would sit
+    outside A1's boundary. Wiring them needs either a migration or an explicit
+    stateless declaration -- a design decision, not a TODO hidden in code.
+    """
+    now_iso = now.isoformat()
+    proposed = skipped_existing = skipped_no_source = 0
+    kinds: list[str] = []
+
+    if intentions is not None:
+        seen = {
+            payload.get("intention_id")
+            for payload in await initiatives.candidate_payloads(INTENTION_DUE_KIND)
+        }
+        for item in await intentions.due_intentions(now=now_iso, grace=due_grace):
+            intention_id = str(item["intention_id"])
+            source = item.get("source_evidence_id")
+            if intention_id in seen:
+                skipped_existing += 1
+                continue
+            if not source:
+                # A commitment recorded without evidence has no lineage to
+                # carry; it stays a direct user matter, not an autonomous one.
+                skipped_no_source += 1
+                continue
+            await initiatives.propose(
+                kind=INTENTION_DUE_KIND,
+                reason=f"到期的约定：{str(item['cue'])[:40]}",
+                payload={
+                    "intention_id": intention_id,
+                    "cue": str(item["cue"]),
+                    "action": str(item["action"]),
+                    "due_at": str(item["due_at"]),
+                },
+                source_evidence_id=str(source),
+                now=now,
+                expires_in=due_grace,
+            )
+            proposed += 1
+            if INTENTION_DUE_KIND not in kinds:
+                kinds.append(INTENTION_DUE_KIND)
+
+    if activity is not None:
+        seen = {
+            payload.get("next_step_id")
+            for payload in await initiatives.candidate_payloads(NEXT_STEP_STALLED_KIND)
+        }
+        for item in await activity.stalled_next_steps(now=now_iso, idle_for=next_step_idle):
+            step_id = str(item["next_step_id"])
+            source = item.get("source_evidence_id")
+            if step_id in seen:
+                skipped_existing += 1
+                continue
+            if not source:
+                skipped_no_source += 1
+                continue
+            idle_days = max(1, int(next_step_idle.total_seconds() // 86400))
+            await initiatives.propose(
+                kind=NEXT_STEP_STALLED_KIND,
+                reason=f"项目「{str(item['title'])[:30]}」的下一步已等待约 {idle_days} 天",
+                payload={
+                    "project_id": str(item["project_id"]),
+                    "next_step_id": step_id,
+                    "text": str(item["text"]),
+                },
+                source_evidence_id=str(source),
+                now=now,
+                expires_in=next_step_idle,
+            )
+            proposed += 1
+            if NEXT_STEP_STALLED_KIND not in kinds:
+                kinds.append(NEXT_STEP_STALLED_KIND)
+
+    return ProducerReport(
+        proposed=proposed,
+        skipped_existing=skipped_existing,
+        skipped_no_source=skipped_no_source,
+        kinds=tuple(kinds),
+    )

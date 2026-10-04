@@ -393,12 +393,12 @@ EVALUATIONS: tuple[EvaluationSpec, ...] = (
             "checks",
             "case_diagnostics",
         ),
-        version="3",
+        version="5",
         component="C3",
-        expected_cases=9,
+        expected_cases=13,
         dataset_id="sora-shared-project-lifecycle-v1",
-        dataset_version=3,
-        dataset_case_count=9,
+        dataset_version=5,
+        dataset_case_count=13,
         dataset_case_field="dataset_case_count",
         diagnostic_metrics=("shared_project_lifecycle",),
     ),
@@ -450,10 +450,10 @@ EVALUATIONS: tuple[EvaluationSpec, ...] = (
         ),
         version="1",
         component="C0",
-        expected_cases=41,
+        expected_cases=45,
         dataset_id="sora-extractor-generality-cn-v1",
-        dataset_version=2,
-        dataset_case_count=42,
+        dataset_version=3,
+        dataset_case_count=46,
         dataset_case_field="dataset_case_count",
         diagnostic_metrics=("extractor_generality",),
     ),
@@ -571,11 +571,29 @@ def _configuration_missing(spec: EvaluationSpec, env: dict[str, str]) -> list[st
     return missing
 
 
+#: Shortest value that may be substring-replaced out of an evaluation report.
+#:
+#: Redaction here is a literal substring replace, so a value of length 1 cannot be
+#: removed without removing every occurrence of that character from the whole
+#: report. That is not a theoretical concern: an environment flag named
+#: ``*_API_KEY_HELPER_DISABLED=1`` matches the secret-name pattern below, and
+#: redacting its value turned every ``RET-01`` into ``RET-0[REDACTED]`` -- which
+#: then failed the case parser and made 7 of 15 passing cases invisible.
+#:
+#: The trade-off is explicit: a credential shorter than this is no longer masked
+#: in the report. A value that short is not a usable credential, and the report
+#: is a local artifact written next to the process that already holds the value.
+#: Raise this floor rather than lower it if a real short secret ever appears.
+_MIN_REDACT_LEN = 8
+
+
 def _redact(text: str, env: dict[str, str]) -> str:
     secrets = {
         value
         for name, value in env.items()
-        if value and re.search(r"(KEY|TOKEN|SECRET|PASSWORD)", name, re.IGNORECASE)
+        if value
+        and len(value) >= _MIN_REDACT_LEN
+        and re.search(r"(KEY|TOKEN|SECRET|PASSWORD)", name, re.IGNORECASE)
     }
     variants: set[str] = set()
     for secret in secrets:

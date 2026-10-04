@@ -9,8 +9,11 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.ports.clock import Clock, SystemClock
+
 
 def _utc_now() -> str:
+    """Fallback stamp for module-level helpers; store instances read the clock."""
     return datetime.now(UTC).isoformat()
 
 
@@ -86,14 +89,18 @@ class InitiativeArbiter:
 
 
 class GoalLifeStore:
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
         self._engine = engine
+        self._clock = clock or SystemClock()
+
+    def _now_iso(self) -> str:
+        return self._clock.now().isoformat()
 
     async def create_goal(
         self, *, title: str, kind: str = "project", steps: list[str] | None = None
     ) -> dict[str, Any]:
         gid = str(uuid.uuid4())
-        now = _utc_now()
+        now = self._now_iso()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -190,7 +197,7 @@ class GoalLifeStore:
                         "UPDATE goals SET status = 'done', updated_at = :ts "
                         "WHERE goal_id = :g AND status = 'active'"
                     ),
-                    {"g": goal_id, "ts": _utc_now()},
+                    {"g": goal_id, "ts": self._now_iso()},
                 )
             else:
                 await conn.execute(
@@ -211,12 +218,12 @@ class GoalLifeStore:
                         text(
                             "UPDATE goals SET status = 'done', updated_at = :ts WHERE goal_id = :g"
                         ),
-                        {"ts": _utc_now(), "g": goal_id},
+                        {"ts": self._now_iso(), "g": goal_id},
                     )
                 else:
                     await conn.execute(
                         text("UPDATE goals SET updated_at = :ts WHERE goal_id = :g"),
-                        {"ts": _utc_now(), "g": goal_id},
+                        {"ts": self._now_iso(), "g": goal_id},
                     )
         return await self.get_goal(goal_id)
 
@@ -226,14 +233,46 @@ class GoalLifeStore:
         async with self._engine.begin() as conn:
             await conn.execute(
                 text("UPDATE goals SET status = :s, updated_at = :ts WHERE goal_id = :g"),
-                {"s": status, "ts": _utc_now(), "g": goal_id},
+                {"s": status, "ts": self._now_iso(), "g": goal_id},
             )
         return await self.get_goal(goal_id)
 
 
 class InitiativeStore:
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
         self._engine = engine
+        self._clock = clock or SystemClock()
+
+    def _now_iso(self) -> str:
+        return self._clock.now().isoformat()
+
+    async def candidate_payloads(self, kind: str) -> list[dict[str, Any]]:
+        """Payloads of this kind's candidates that are not cancelled (dedupe face).
+
+        Producers read this instead of re-deriving "did I already propose one":
+        any live candidate -- proposed, surfaced, accepted or rejected -- keeps
+        its source from being re-proposed every tick. Cancelled rows are the
+        A1 forget boundary; their sources are gone, so re-proposal is correct.
+        """
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT payload FROM initiative_candidates "
+                        "WHERE kind = :kind AND state != 'cancelled'"
+                    ),
+                    {"kind": kind},
+                )
+            ).scalars().all()
+        payloads: list[dict[str, Any]] = []
+        for raw in rows:
+            try:
+                parsed = json.loads(raw) if raw else {}
+            except (TypeError, ValueError):
+                continue
+            if isinstance(parsed, dict):
+                payloads.append(parsed)
+        return payloads
 
     async def propose(
         self,
@@ -246,7 +285,7 @@ class InitiativeStore:
         expires_in: timedelta = timedelta(minutes=30),
     ) -> dict[str, Any]:
         cid = str(uuid.uuid4())
-        moment = now or datetime.now(UTC)
+        moment = now or self._clock.now()
         created = moment.isoformat()
         expires = (moment + expires_in).isoformat()
         async with self._engine.begin() as conn:
@@ -295,7 +334,7 @@ class InitiativeStore:
                     text(
                         """
                         SELECT candidate_id, kind, reason, payload, state, expires_at,
-                               source_evidence_id
+                               source_evidence_id, created_at
                         FROM initiative_candidates
                         WHERE state = 'proposed'
                         ORDER BY created_at DESC
@@ -314,6 +353,10 @@ class InitiativeStore:
                 "state": r[4],
                 "expires_at": r[5],
                 "source_evidence_id": r[6],
+                # Returned because callers order by it: the autonomy layer must
+                # be able to prefer the longest-waiting candidate, and without
+                # this field every sort key was empty and the order was random.
+                "created_at": r[7],
             }
             for r in rows
         ]
@@ -327,7 +370,7 @@ class InitiativeStore:
         Returns the number of deferred candidates.
         """
 
-        now = _utc_now()
+        now = self._now_iso()
         async with self._engine.begin() as conn:
             result = await conn.execute(
                 text(
@@ -360,7 +403,7 @@ class InitiativeStore:
         fail-closed with reason "state".
         """
 
-        moment = now or datetime.now(UTC)
+        moment = now or self._clock.now()
         async with self._engine.begin() as conn:
             row = (
                 await conn.execute(

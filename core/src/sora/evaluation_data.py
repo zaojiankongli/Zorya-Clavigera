@@ -864,7 +864,7 @@ def parse_shared_project_lifecycle_dataset(
     version = raw.get("version")
     if dataset_id != "sora-shared-project-lifecycle-v1" or type(version) is not int:
         raise ValueError("unsupported shared project lifecycle dataset")
-    if version != 3:
+    if version != 5:
         raise ValueError(f"unsupported shared project lifecycle dataset version: {version}")
     raw_cases = raw.get("cases")
     if not isinstance(raw_cases, list) or not raw_cases:

@@ -15,6 +15,7 @@ from dataclasses import dataclass
 from typing import Any, Literal
 
 ProjectActor = Literal["user", "companion", "system"]
+ProjectOwner = Literal["shared", "companion"]
 ProjectStatus = Literal["active", "paused", "done", "invalidated"]
 ContributionStatus = Literal[
     "recorded",
@@ -32,6 +33,7 @@ NextStepStatus = Literal[
 ]
 
 PROJECT_ACTORS = frozenset({"user", "companion", "system"})
+PROJECT_OWNERS = frozenset({"shared", "companion"})
 PROJECT_STATUSES = frozenset({"active", "paused", "done", "invalidated"})
 CONTRIBUTION_STATUSES = frozenset(
     {
@@ -57,6 +59,21 @@ def normalize_actor(value: str) -> ProjectActor:
         normalized = "companion"
     if normalized not in PROJECT_ACTORS:
         raise ValueError(f"invalid project actor: {value}")
+    return normalized  # type: ignore[return-value]
+
+
+def normalize_owner(value: str) -> ProjectOwner:
+    """``shared`` is today's 共同项目 and needs no consent; ``companion`` is hers.
+
+    The distinction is the design review's owner/参与者 semantics: a companion-owned
+    project is not a SharedProject masquerading as an independent life -- it is the
+    same storage with an explicit owner column and a consent gate in front of every
+    companion write.
+    """
+
+    normalized = value.strip().casefold()
+    if normalized not in PROJECT_OWNERS:
+        raise ValueError(f"invalid project owner: {value}")
     return normalized  # type: ignore[return-value]
 
 
@@ -274,6 +291,7 @@ class SharedProject:
     revision: int
     created_at: str
     updated_at: str
+    owner: str = "shared"
     versions: tuple[ProjectVersion, ...] = ()
     contributions: tuple[Contribution, ...] = ()
     decisions: tuple[Decision, ...] = ()
@@ -292,6 +310,7 @@ class SharedProject:
             "current_version": self.current_version,
             "shared_goal": self.shared_goal,
             "participant_roles": dict(self.participant_roles),
+            "owner": self.owner,
             "waiting_on": self.waiting_on,
             "source_evidence_id": self.source_evidence_id,
             "revision": self.revision,

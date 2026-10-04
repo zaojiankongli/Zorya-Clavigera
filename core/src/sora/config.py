@@ -5,12 +5,26 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from platformdirs import user_data_dir
+
+if TYPE_CHECKING:
+    # These types live in the application layer; importing them for real here
+    # would make config depend on the code it configures.
+    from sora.application.activity_autonomy import AutonomyPolicy
+    from sora.application.activity_budget import BudgetLimits
 
 APP_NAME = "Sora"
 PROTOCOL_V = 1
 PROTOCOL_REVISION = 0
+
+# B4 R2 autonomy budget defaults, per scope per local day. Small on purpose:
+# a background step that turns out to be buggy should cost a few requests, not
+# a month's worth. See autonomy_budget_limits() for the env overrides.
+DEFAULT_AUTONOMY_REQUESTS_PER_DAY = 20
+DEFAULT_AUTONOMY_INPUT_TOKENS_PER_DAY = 40_000
+DEFAULT_AUTONOMY_OUTPUT_TOKENS_PER_DAY = 8_000
 
 
 @dataclass(frozen=True, slots=True)
@@ -64,6 +78,18 @@ def default_paths() -> AppPaths:
     # Architecture: %LOCALAPPDATA%\Sora\{data,objects,resources,cache,staging,backups,logs}
     root = Path(user_data_dir(APP_NAME, appauthor=False))
     return _paths_for_root(root)
+
+
+def autonomy_enabled() -> bool:
+    """B2: the life heartbeat never starts unless explicitly enabled.
+
+    Read fresh on every startup so enabling is a restart-level decision, not a
+    mid-session surprise. Deliberately strict: anything other than the truthy
+    spellings is off.
+    """
+    return os.environ.get("SORA_AUTONOMY_ENABLED", "").strip().casefold() in {
+        "1", "true", "yes", "on",
+    }
 
 
 def provider_env_file() -> Path:
@@ -167,6 +193,73 @@ def resolve_paths(
         resources=base.resources,
         staging=base.staging,
         backups=base.backups,
+    )
+
+
+def autonomy_policy_from_env() -> AutonomyPolicy:  # type: ignore[name-defined] # noqa: F821
+    """B4 R4: the terms under which she may act on her own.
+
+    The ``SORA_AUTONOMY_ENABLED`` switch already gates whether the heartbeat
+    exists at all; this policy is the second, finer gate inside it. It exists
+    separately because "the heartbeat may run" and "she may spend budget
+    unprompted" are different promises, and collapsing them would mean turning
+    on reminders also turns on paid background work.
+
+    Hours are read from the environment so a user can widen the window without
+    a rebuild, and an unparseable value falls back to the default rather than
+    becoming "always allowed".
+    """
+
+    from sora.application.activity_autonomy import AutonomyPolicy
+
+    def _hour(name: str, default: int) -> int:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            return default
+        return value if 0 <= value <= 23 else default
+
+    return AutonomyPolicy(
+        enabled=autonomy_enabled(),
+        allowed_start_hour=_hour("SORA_AUTONOMY_START_HOUR", 9),
+        allowed_end_hour=_hour("SORA_AUTONOMY_END_HOUR", 22),
+    )
+
+
+def autonomy_budget_limits() -> BudgetLimits:
+    """B4 R2: per-day ceilings for one budget scope, env-overridable.
+
+    Defaults are intentionally small. The first paid slice should be cheap to
+    be wrong about, and a generous default would mean a bug spends real money
+    before anyone noticed the bug. ``SORA_BUDGET_REQUESTS`` /
+    ``_INPUT_TOKENS`` / ``_OUTPUT_TOKENS`` raise or lower one dimension each; an
+    unparseable or negative value falls back to the default rather than silently
+    becoming "unlimited".
+
+    Token counts are estimated, not billed: there is no price table, so these
+    cap *volume*, and the ledger marks unmeasured usage as unknown rather than
+    zero (design §7).
+    """
+
+    from sora.application.activity_budget import BudgetLimits
+
+    def _cap(name: str, default: int) -> int:
+        raw = os.environ.get(name, "").strip()
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            return default
+        return value if value >= 0 else default
+
+    return BudgetLimits(
+        request_count=_cap("SORA_BUDGET_REQUESTS", DEFAULT_AUTONOMY_REQUESTS_PER_DAY),
+        input_tokens=_cap("SORA_BUDGET_INPUT_TOKENS", DEFAULT_AUTONOMY_INPUT_TOKENS_PER_DAY),
+        output_tokens=_cap("SORA_BUDGET_OUTPUT_TOKENS", DEFAULT_AUTONOMY_OUTPUT_TOKENS_PER_DAY),
     )
 
 

@@ -18,6 +18,10 @@ SHARED_PROJECT_LIFECYCLE_SCENARIOS = frozenset(
         "forget_source_propagation",
         "initiative_preemption",
         "initiative_multi_day_timeline",
+        "companion_consent_gate",
+        "companion_revoke_stops_writes",
+        "companion_restart_resume",
+        "due_intention_producer",
     }
 )
 
@@ -89,6 +93,35 @@ SHARED_PROJECT_LIFECYCLE_CHECKS: dict[str, frozenset[str]] = {
             "quiet_hours_block_late_evening_surface",
             "budget_resets_next_morning",
             "preempted_candidate_resurfaces_after_user_turn",
+        }
+    ),
+    "companion_consent_gate": frozenset(
+        {
+            "consent_default_closed",
+            "grant_enables_creation",
+            "owner_recorded",
+            "listing_separates_owners",
+        }
+    ),
+    "companion_revoke_stops_writes": frozenset(
+        {
+            "revoke_blocks_companion_write",
+            "user_write_unaffected",
+            "project_still_readable",
+        }
+    ),
+    "companion_restart_resume": frozenset(
+        {
+            "companion_artifact_has_evidence",
+            "next_step_restored_after_restart",
+            "owner_restored_after_restart",
+        }
+    ),
+    "due_intention_producer": frozenset(
+        {
+            "candidate_proposed_with_source",
+            "no_duplicate_on_rerun",
+            "forget_cancels_candidate_and_intention",
         }
     ),
 }

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -18,6 +18,7 @@ from sora.application.shared_project import (
     ProjectVersion,
     SharedProject,
     normalize_actor,
+    normalize_owner,
     validate_contribution,
     validate_decision_status,
     validate_next_step_status,
@@ -63,22 +64,36 @@ class ActivityStore:
         actor: str = "user",
         kind: str = "story",
         participant_roles: dict[str, str] | None = None,
+        owner: str = "shared",
     ) -> dict[str, Any]:
         pid = str(uuid.uuid4())
         now = _utc_now()
         normalize_actor(actor)
+        project_owner = normalize_owner(owner)
         self._artifact_registry.get(kind)
-        roles = participant_roles or {"user": "共同参与者", "companion": "共同参与者"}
+        if participant_roles:
+            roles = dict(participant_roles)
+        elif project_owner == "companion":
+            roles = {"companion": "所有者", "user": "见证人"}
+        else:
+            roles = {"user": "共同参与者", "companion": "共同参与者"}
         async with self._engine.begin() as conn:
+            # The consent gate lives inside the same transaction as the INSERT, so a
+            # project owned by her cannot come into existence on a stale outside read.
+            if project_owner == "companion" and not await self._consented(conn):
+                raise ValueError(
+                    "companion-owned project requires explicit user consent "
+                    "(project.companion.consent)"
+                )
             await conn.execute(
                 text(
                     """
                     INSERT INTO shared_projects
                         (project_id, title, kind, status, current_version,
                          shared_goal, participant_roles_json, waiting_on,
-                         source_evidence_id, state_revision, created_at, updated_at)
+                         source_evidence_id, state_revision, owner, created_at, updated_at)
                     VALUES (:id, :title, :kind, 'active', 0, :goal, :roles,
-                            NULL, :evidence, 1, :ts, :ts)
+                            NULL, :evidence, 1, :owner, :ts, :ts)
                     """
                 ),
                 {
@@ -88,6 +103,7 @@ class ActivityStore:
                     "goal": shared_goal.strip(),
                     "roles": json.dumps(roles, ensure_ascii=False),
                     "evidence": source_evidence_id,
+                    "owner": project_owner,
                     "ts": now,
                 },
             )
@@ -95,6 +111,98 @@ class ActivityStore:
         if project is None:
             raise RuntimeError("project disappeared after creation")
         return project
+
+    @staticmethod
+    async def _consented(conn) -> bool:  # type: ignore[no-untyped-def]
+        """Latest consent decision wins, resolved by insertion order (rowid).
+
+        A timestamp-plus-UUID tie-break let same-tick share/hide decisions race in
+        another store (the 9-28 privacy flake); the ledger is append-only, so the
+        highest rowid is simply the latest decision.
+        """
+
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT action FROM companion_project_consents "
+                    "ORDER BY rowid DESC LIMIT 1"
+                )
+            )
+        ).first()
+        return row is not None and row[0] == "grant"
+
+    async def record_companion_consent(
+        self,
+        action: str,
+        *,
+        source_evidence_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Append a grant/revoke decision to the consent ledger.
+
+        Revoking does not delete anything: existing companion-owned projects stay
+        readable evidence of what actually happened, and she just can no longer
+        advance them (see the write gates).  Evidence is optional but expected to
+        come from the message that carried the user's decision.
+        """
+
+        normalized = str(action).strip().casefold()
+        if normalized not in {"grant", "revoke"}:
+            raise ValueError(f"invalid companion consent action: {action}")
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO companion_project_consents
+                        (consent_id, action, source_evidence_id, created_at)
+                    VALUES (:id, :action, :evidence, :ts)
+                    """
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "action": normalized,
+                    "evidence": source_evidence_id,
+                    "ts": now,
+                },
+            )
+        return await self.companion_consent_state()
+
+    async def companion_consent_state(self) -> dict[str, Any]:
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT action, created_at FROM companion_project_consents "
+                        "ORDER BY rowid DESC LIMIT 1"
+                    )
+                )
+            ).first()
+        if row is None:
+            return {"consented": False, "last_action": None, "updated_at": None}
+        return {
+            "consented": row[0] == "grant",
+            "last_action": str(row[0]),
+            "updated_at": str(row[1]),
+        }
+
+    async def _require_companion_consent(
+        self,
+        conn,  # type: ignore[no-untyped-def]
+        owner: str,
+        actor: str,
+    ) -> None:
+        """Every companion write on a companion-owned project crosses the gate.
+
+        The owner column rides along on SELECTs the write paths already perform, so
+        user-owned projects pay nothing; the ledger read happens only for her own
+        writes on her own projects.  Revoked consent fails closed, and a user actor
+        is never gated: the principal can always manage their own store.
+        """
+
+        if owner != "companion" or actor != "companion":
+            return
+        if not await self._consented(conn):
+            raise ValueError("companion write requires active user consent")
 
     async def get_project(
         self,
@@ -120,7 +228,8 @@ class ActivityStore:
                         """
                         SELECT project_id, title, kind, status, current_version,
                                shared_goal, participant_roles_json, waiting_on,
-                               source_evidence_id, state_revision, created_at, updated_at
+                               source_evidence_id, state_revision, owner,
+                               created_at, updated_at
                         FROM shared_projects
                         WHERE project_id = :id
                         """
@@ -305,6 +414,7 @@ class ActivityStore:
             current_version=int(row["current_version"]),
             shared_goal=str(row["shared_goal"] or ""),
             participant_roles=roles if isinstance(roles, dict) else {},
+            owner=str(row["owner"] or "shared"),
             waiting_on=row["waiting_on"],
             source_evidence_id=row["source_evidence_id"],
             revision=int(row["state_revision"]),
@@ -320,8 +430,48 @@ class ActivityStore:
         )
         return project.to_dict()
 
-    async def list_projects(self, limit: int = 20) -> list[dict[str, Any]]:
+    async def stalled_next_steps(
+        self, *, now: str, idle_for: timedelta
+    ) -> list[dict[str, Any]]:
+        """Active projects whose next step has been waiting longer than idle_for.
+
+        The life-loop producer (B3) turns these into proactive candidates. Only
+        steps with their own ``source_evidence_id`` are returned: a candidate
+        must carry lineage so that forgetting the source also retires the
+        candidate (A1), and a user-entered step without evidence has no lineage
+        to carry -- the user manages those directly.
+        """
+        cutoff = (datetime.fromisoformat(now) - idle_for).isoformat()
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT ns.next_step_id, ns.project_id, p.title, ns.text,
+                               ns.source_evidence_id, ns.updated_at
+                        FROM project_next_steps AS ns
+                        JOIN shared_projects AS p ON p.project_id = ns.project_id
+                        WHERE p.status = 'active'
+                          AND ns.status IN ('proposed', 'ready', 'waiting')
+                          AND ns.updated_at <= :cutoff
+                          AND ns.source_evidence_id IS NOT NULL
+                        ORDER BY ns.updated_at
+                        LIMIT 50
+                        """
+                    ),
+                    {"cutoff": cutoff},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def list_projects(
+        self,
+        limit: int = 20,
+        *,
+        owner: str | None = None,
+    ) -> list[dict[str, Any]]:
         bounded = _bounded_limit(limit)
+        owner_filter = normalize_owner(owner) if owner else None
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
@@ -329,7 +479,7 @@ class ActivityStore:
                         """
                         SELECT p.project_id, p.title, p.kind, p.status, p.current_version,
                                p.shared_goal, p.waiting_on, p.state_revision,
-                               p.updated_at,
+                               p.owner, p.updated_at,
                                (
                                    SELECT ns.text
                                    FROM project_next_steps AS ns
@@ -340,11 +490,12 @@ class ActivityStore:
                                ) AS next_step
                         FROM shared_projects AS p
                         WHERE p.status != 'invalidated'
+                          AND (:owner IS NULL OR p.owner = :owner)
                         ORDER BY p.updated_at DESC
                         LIMIT :lim
                         """
                     ),
-                    {"lim": bounded},
+                    {"lim": bounded, "owner": owner_filter},
                 )
             ).mappings().all()
         return [
@@ -358,6 +509,7 @@ class ActivityStore:
                 "waiting_on": row["waiting_on"],
                 "next_step": row["next_step"],
                 "revision": int(row["state_revision"]),
+                "owner": str(row["owner"] or "shared"),
                 "updated_at": row["updated_at"],
             }
             for row in rows
@@ -389,7 +541,7 @@ class ActivityStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT status, current_version, state_revision
+                        SELECT status, current_version, state_revision, owner
                         FROM shared_projects
                         WHERE project_id = :id
                         """
@@ -401,6 +553,7 @@ class ActivityStore:
                 return None
             if row[0] != "active":
                 raise ValueError(f"project not active: {row[0]}")
+            await self._require_companion_consent(conn, str(row[3]), normalized_actor)
             version = int(row[1]) + 1
             revision = int(row[2]) + 1
             prior = (
@@ -481,8 +634,17 @@ class ActivityStore:
         normalized_status = validate_project_status(status)
         if normalized_status == "invalidated":
             raise ValueError("invalid status")
-        normalize_actor(actor)
+        normalized_actor = normalize_actor(actor)
         async with self._engine.begin() as conn:
+            owner_row = (
+                await conn.execute(
+                    text("SELECT owner FROM shared_projects WHERE project_id = :id"),
+                    {"id": project_id},
+                )
+            ).first()
+            if owner_row is None:
+                return None
+            await self._require_companion_consent(conn, str(owner_row[0]), normalized_actor)
             result = await conn.execute(
                 text(
                     """
@@ -522,7 +684,7 @@ class ActivityStore:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT state_revision, status FROM shared_projects "
+                        "SELECT state_revision, status, owner FROM shared_projects "
                         "WHERE project_id = :id"
                     ),
                     {"id": project_id},
@@ -532,6 +694,7 @@ class ActivityStore:
                 raise ValueError("project not found")
             if row[1] != "active":
                 raise ValueError(f"project not active: {row[1]}")
+            await self._require_companion_consent(conn, str(row[2]), normalized_actor)
             revision = int(row[0]) + 1
             await conn.execute(
                 text(
@@ -584,7 +747,7 @@ class ActivityStore:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT state_revision, status FROM shared_projects "
+                        "SELECT state_revision, status, owner FROM shared_projects "
                         "WHERE project_id = :id"
                     ),
                     {"id": project_id},
@@ -594,6 +757,7 @@ class ActivityStore:
                 raise ValueError("project not found")
             if row[1] != "active":
                 raise ValueError(f"project not active: {row[1]}")
+            await self._require_companion_consent(conn, str(row[2]), normalized_actor)
             revision = int(row[0]) + 1
             await conn.execute(
                 text(
@@ -659,12 +823,16 @@ class ActivityStore:
         async with self._engine.begin() as conn:
             row = (
                 await conn.execute(
-                    text("SELECT state_revision FROM shared_projects WHERE project_id = :id"),
+                    text(
+                        "SELECT state_revision, owner FROM shared_projects "
+                        "WHERE project_id = :id"
+                    ),
                     {"id": project_id},
                 )
             ).first()
             if row is None:
                 raise ValueError("project not found")
+            await self._require_companion_consent(conn, str(row[1]), normalized_actor)
             revision = int(row[0]) + 1
             await conn.execute(
                 text(
@@ -737,13 +905,13 @@ class ActivityStore:
         source_evidence_id: str | None = None,
     ) -> bool:
         normalized_status = validate_question_status(status)
-        normalize_actor(actor)
+        normalized_actor = normalize_actor(actor)
         now = _utc_now()
         async with self._engine.begin() as conn:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT state_revision, status FROM shared_projects "
+                        "SELECT state_revision, status, owner FROM shared_projects "
                         "WHERE project_id = :id"
                     ),
                     {"id": project_id},
@@ -753,6 +921,7 @@ class ActivityStore:
                 return False
             if row[1] != "active":
                 return False
+            await self._require_companion_consent(conn, str(row[2]), normalized_actor)
             revision = int(row[0]) + 1
             result = await conn.execute(
                 text(

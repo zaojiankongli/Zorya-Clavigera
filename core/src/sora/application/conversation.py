@@ -114,6 +114,16 @@ class ConversationStore:
             for r in rows
         ]
 
+    async def count_proposed_tools(self) -> int:
+        """Tools awaiting approval (life-loop gate: never act while one waits)."""
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM tool_operations WHERE state = 'proposed'")
+                )
+            ).scalar_one()
+        return int(row)
+
     async def touch_conversation(self, conversation_id: str) -> None:
         async with self._engine.begin() as conn:
             await self._touch_conversation_on(conn, conversation_id, _utc_now())

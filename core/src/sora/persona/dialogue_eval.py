@@ -80,7 +80,8 @@ def persona_own_life_contract_ok() -> bool:
       * the text is contributed through the prompt assembly registry, *not* folded into
         the static system prompt -- static persona text and the user's retrieved memories
         are billed to the same window, and the static version dropped the stress
-        profile's context_recall from 1.0 to 0.33;
+        profile's context_recall from 1.0 to 0.33; checked by *content*: any block that
+        ships a declared self-life sentence is the regression, whatever its block id;
       * that contributor's priority is below memory facts, so under a tight window what
         goes is the companion's hobbies, not the user's name;
       * no entry claims a bodily or away-from-keyboard experience.
@@ -102,7 +103,11 @@ def persona_own_life_contract_ok() -> bool:
     profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     if profile is None:
         return False
-    if any(block.id == "persona.self_life" for block in profile.blocks):
+    # Falsifiable by content, not by block id: an earlier version compared
+    # block.id == "persona.self_life", so renaming the block was enough to fold the
+    # whole self-life table into the static prompt and keep this check green.
+    static_text = "\n".join(block.text for block in profile.blocks)
+    if any(entry.text in static_text for entry in SELF_LIFE):
         return False
     return spec.priority < MEMORY_FACT_PRIORITY
 

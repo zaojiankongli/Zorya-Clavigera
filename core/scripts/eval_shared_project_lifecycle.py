@@ -642,6 +642,259 @@ async def _evaluate_case(case: Any, db_path: Path) -> dict[str, Any]:
                 ],
             }
 
+        if case.scenario == "companion_consent_gate":
+            from sora.application.shared_project import normalize_owner
+
+            denied = False
+            try:
+                await activity.create_story(
+                    title="未经同意的项目", owner="companion"
+                )
+            except ValueError:
+                denied = True
+            consented = await activity.record_companion_consent(
+                "grant", source_evidence_id="evidence:consent"
+            )
+            project = await activity.create_story(
+                title="她的起名练习",
+                shared_goal="每天一个候选名，附一句取舍理由",
+                owner="companion",
+                source_evidence_id="evidence:create",
+            )
+            joint = await activity.create_story(title="共同的周末计划")
+            listed_all = await activity.list_projects()
+            listed_shared = await activity.list_projects(owner="shared")
+            listed_companion = await activity.list_projects(owner="companion")
+            separated = (
+                [item["project_id"] for item in listed_companion]
+                == [project["project_id"]]
+                and [item["project_id"] for item in listed_shared]
+                == [joint["project_id"]]
+                and len(listed_all) == 2
+            )
+            normalize_owner(project["owner"])
+            return {
+                "id": case.id,
+                "scenario": case.scenario,
+                "checks": [
+                    _check(
+                        "consent_default_closed",
+                        denied and consented["last_action"] == "grant",
+                        "creation denied before grant, allowed after",
+                        "gated"
+                        if denied and consented["consented"]
+                        else "ungated",
+                    ),
+                    _check(
+                        "grant_enables_creation",
+                        project["status"] == "active",
+                        "companion-owned project created after consent",
+                        "created" if project["status"] == "active" else "missing",
+                    ),
+                    _check(
+                        "owner_recorded",
+                        project["owner"] == "companion",
+                        "owner column says companion",
+                        "companion" if project["owner"] == "companion" else "other",
+                    ),
+                    _check(
+                        "listing_separates_owners",
+                        separated,
+                        "owner filter splits the listing",
+                        "separated" if separated else "mixed",
+                    ),
+                ],
+            }
+
+        if case.scenario == "companion_revoke_stops_writes":
+            await activity.record_companion_consent("grant")
+            project = await activity.create_story(
+                title="撤销前已存在的作品", owner="companion"
+            )
+            project_id = project["project_id"]
+            await activity.record_companion_consent(
+                "revoke", source_evidence_id="evidence:revoke"
+            )
+            blocked = False
+            try:
+                await activity.append_contribution(
+                    project_id=project_id,
+                    author="companion",
+                    content="撤销后还想继续写",
+                )
+            except ValueError:
+                blocked = True
+            still_user = await activity.append_contribution(
+                project_id=project_id,
+                author="user",
+                content="用户仍然可以留言",
+            )
+            readable = await activity.get_project(project_id)
+            return {
+                "id": case.id,
+                "scenario": case.scenario,
+                "checks": [
+                    _check(
+                        "revoke_blocks_companion_write",
+                        blocked,
+                        "companion write rejected after revoke",
+                        "blocked" if blocked else "allowed",
+                    ),
+                    _check(
+                        "user_write_unaffected",
+                        bool(still_user) and still_user["current_version"] == 1,
+                        "user contribution recorded",
+                        "recorded" if still_user else "missing",
+                    ),
+                    _check(
+                        "project_still_readable",
+                        readable is not None and readable["status"] == "active",
+                        "project remains a readable record",
+                        "readable" if readable else "gone",
+                    ),
+                ],
+            }
+
+        if case.scenario == "companion_restart_resume":
+            await activity.record_companion_consent("grant")
+            project = await activity.create_story(
+                title="跨重启的短故事", owner="companion"
+            )
+            project_id = project["project_id"]
+            finished = await activity.append_contribution(
+                project_id=project_id,
+                author="companion",
+                content="第一章：她给故事起了名字",
+                status="completed",
+                source_evidence_id="evidence:tool-result",
+            )
+            await activity.set_next_step(
+                project_id,
+                text_content="写第二章开头",
+                status="ready",
+                source_evidence_id="evidence:next",
+            )
+            await dispose_engine(engine)
+            engine = await create_engine(db_path)
+            await apply_migrations(engine)
+            restored = await ActivityStore(engine).get_project(project_id)
+            return {
+                "id": case.id,
+                "scenario": case.scenario,
+                "checks": [
+                    _check(
+                        "companion_artifact_has_evidence",
+                        bool(finished)
+                        and finished["artifacts"][0]["source_evidence_id"]
+                        == "evidence:tool-result"
+                        and finished["artifacts"][0]["actor"] == "companion",
+                        "completed artifact keeps its evidence and actor",
+                        "kept" if finished and finished["artifacts"] else "lost",
+                    ),
+                    _check(
+                        "next_step_restored_after_restart",
+                        bool(restored)
+                        and restored["next_step"] is not None
+                        and restored["next_step"]["status"] == "ready",
+                        "next step survives the restart",
+                        "restored"
+                        if restored and restored["next_step"]
+                        else "missing",
+                    ),
+                    _check(
+                        "owner_restored_after_restart",
+                        restored is not None and restored["owner"] == "companion",
+                        "owner survives the restart",
+                        "companion"
+                        if restored and restored["owner"] == "companion"
+                        else "other",
+                    ),
+                ],
+            }
+
+        if case.scenario == "due_intention_producer":
+            from datetime import UTC, datetime, timedelta
+
+            from sora.application.life import InitiativeStore
+            from sora.application.life_loop import run_life_producers
+            from sora.cognition.lifecycle import forget_assertion
+            from sora.cognition.prospective import ProspectiveStore
+            from sora.cognition.store import CognitionStore
+
+            initiatives = InitiativeStore(engine)
+            activity_intentions = ProspectiveStore(engine)
+            cognition = CognitionStore(engine)
+            evidence_id = await cognition.append_evidence(
+                content="用户说周五要交报告", source="shared_project_lifecycle_eval"
+            )
+            assertion = await cognition.upsert_assertion(
+                subject="user",
+                predicate="likes",
+                object="交报告",
+                source_evidence_id=evidence_id,
+            )
+            if assertion is None:
+                raise RuntimeError("evaluation assertion was not created")
+            due_at = (datetime.now(UTC) + timedelta(minutes=30)).isoformat()
+            saved = await activity_intentions.remember(
+                cue="周五",
+                action="提醒我交报告",
+                due_at=due_at,
+                source_evidence_id=evidence_id,
+            )
+            now = datetime.now(UTC) + timedelta(hours=1)
+            report = await run_life_producers(
+                now=now,
+                initiatives=initiatives,
+                intentions=activity_intentions,
+                activity=activity,
+            )
+            proposed_list = await initiatives.list_proposed()
+            mine = [
+                item
+                for item in proposed_list
+                if item.get("payload", {}).get("intention_id") == saved["intention_id"]
+            ]
+            rerun = await run_life_producers(
+                now=now,
+                initiatives=initiatives,
+                intentions=activity_intentions,
+                activity=activity,
+            )
+            after_rerun = await initiatives.list_proposed()
+            assert await forget_assertion(engine, assertion.id, "evaluation_forget")
+            after_forget = await initiatives.list_proposed()
+            intention_row = await activity_intentions.get(saved["intention_id"])
+            return {
+                "id": case.id,
+                "scenario": case.scenario,
+                "checks": [
+                    _check(
+                        "candidate_proposed_with_source",
+                        len(mine) == 1
+                        and mine[0].get("source_evidence_id") == evidence_id
+                        and report.proposed == 1,
+                        "one due commitment becomes one sourced candidate",
+                        "proposed" if len(mine) == 1 else "missing",
+                    ),
+                    _check(
+                        "no_duplicate_on_rerun",
+                        rerun.proposed == 0
+                        and len(after_rerun) == len(proposed_list)
+                        and rerun.skipped_existing >= 1,
+                        "second pass defers to the existing candidate",
+                        "deduped" if rerun.proposed == 0 else "duplicated",
+                    ),
+                    _check(
+                        "forget_cancels_candidate_and_intention",
+                        not after_forget
+                        and intention_row["status"] == "forgotten",
+                        "forgetting the source retires both candidate and intention",
+                        "retired" if not after_forget else "alive",
+                    ),
+                ],
+            }
+
         raise ValueError(f"unsupported shared project scenario: {case.scenario}")
     finally:
         # The bounded-history case may have reopened the engine; disposing an

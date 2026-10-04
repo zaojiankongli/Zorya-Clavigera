@@ -1,7 +1,7 @@
 {
   "dataset_id": "sora-extractor-generality-cn-v1",
-  "dataset_version": 2,
-  "case_count": 42,
+  "dataset_version": 3,
+  "case_count": 46,
   "label_provenance": "Each expectation was written by asking what a person means by the sentence, never by reading the rule table in core/src/sora/cognition/encoding.py. This is deliberate: an earlier probe authored its cases from shapes the rules already matched and therefore measured 100% on a path that recalled 25% of real personal-life Chinese.",
   "kinds": {
     "capture": "The speaker is stating a durable fact about themselves that the memory schema has a slot for. The extractor must produce exactly the listed triples.",
@@ -40,6 +40,7 @@
 
     {"id": "GEN-C24", "kind": "capture", "group": "negation", "sentence": "我不喜欢咖啡。", "expected": [{"predicate": "dislikes", "object": "咖啡"}], "note": "negating 喜欢 is a dislike, not an abstention"},
     {"id": "GEN-C25", "kind": "capture", "group": "negation", "sentence": "我讨厌加班，但这份工作我需要。", "expected": [{"predicate": "dislikes", "object": "加班"}], "note": "the second clause is not a preference and must not add a triple"},
+    {"id": "GEN-C26", "kind": "capture", "group": "cleft", "sentence": "我喜欢的歌手是陈绮贞。", "expected": [{"predicate": "likes", "object": "陈绮贞"}], "note": "cleft: the general preference frame captured 的歌手是陈绮贞, the value guard vetoed the leading 的, and a veto is neither stored nor offered to the semantic path, so the fact vanished. The cleft frame landed with dataset v3 and consumes 的 + 歌手 + 是 itself."},
 
     {"id": "GEN-A01", "kind": "abstain", "group": "reported", "sentence": "他说他喜欢咖啡。", "expected": [], "note": ""},
     {"id": "GEN-A02", "kind": "abstain", "group": "reported", "sentence": "有人说咖啡其实不健康。", "expected": [], "note": ""},
@@ -51,13 +52,16 @@
     {"id": "GEN-A08", "kind": "abstain", "group": "third_party", "sentence": "我女儿喜欢跳舞。", "expected": [], "note": "subject is not the user"},
     {"id": "GEN-A09", "kind": "abstain", "group": "hobby_overreach", "sentence": "我养花种草都挺在行的。", "expected": [], "note": "a hobby and a skill claim; the rules currently store has_pet:花种草都挺在行的"},
     {"id": "GEN-A10", "kind": "abstain", "group": "workplace", "sentence": "我在一家小公司上班，通勤要一小时。", "expected": [], "note": "workplace and commute are not occupations and not places lived"},
+    {"id": "GEN-A11", "kind": "abstain", "group": "possession", "sentence": "我有一个问题。", "expected": [], "note": "有 + 个 is a state or a task, not an owned object. The possession frame requires a concrete classifier (台/辆/本…) and 个 is deliberately not one, or every 我有一个想法 would become an item the user owns."},
+    {"id": "GEN-A12", "kind": "abstain", "group": "possession", "sentence": "我有一件事想说。", "expected": [], "note": "same exclusion: 件 as classifier would store an intention (想说) as an owned object"},
+    {"id": "GEN-A13", "kind": "abstain", "group": "possession", "sentence": "我有一个想法。", "expected": [], "note": "an idea is had, not owned; same 个 exclusion as GEN-A11"},
 
     {"id": "GEN-G01", "kind": "capture", "group": "routine", "sentence": "我周末一般去跑步。", "expected": [{"predicate": "routine", "object": "去跑步"}], "note": "routine landed with dataset v2; a habitual adverb plus a verb phrase is a pattern, not an inference"},
     {"id": "GEN-G02", "kind": "capture", "group": "routine", "sentence": "我平时喝美式。", "expected": [{"predicate": "routine", "object": "喝美式"}], "note": ""},
     {"id": "GEN-G03", "kind": "capture", "group": "routine", "sentence": "我一般十二点以后睡不着。", "expected": [{"predicate": "routine", "object": "十二点以后睡不着"}], "note": "the verb-phrase value shape is what lets 都/很 survive inside a routine; noun-valued predicates keep the stricter guard"},
     {"id": "GEN-G04", "kind": "capture", "group": "skill", "sentence": "我做了五年数据清洗。", "expected": [{"predicate": "skill", "object": "数据清洗"}], "note": ""},
-    {"id": "GEN-G05", "kind": "gap", "group": "possession", "sentence": "我有一台老胶片相机。", "expected": [{"predicate": null, "object": null}], "note": "no slot for possessions (has_pet is the nearest and is wrong)"},
+    {"id": "GEN-G05", "kind": "capture", "group": "possession", "sentence": "我有一台老胶片相机。", "expected": [{"predicate": "possession", "object": "老胶片相机"}], "note": "possession landed with dataset v3: a concrete classifier (台) plus a named thing is ownership, and the frame consumes the classifier so the object is the thing itself"},
     {"id": "GEN-G06", "kind": "capture", "group": "place", "sentence": "我老家在长沙。", "expected": [{"predicate": "origin", "object": "长沙"}], "note": "origin landed with dataset v2; lives_in stays the slot for where one lives now"},
-    {"id": "GEN-G07", "kind": "gap", "group": "team", "sentence": "我带的团队有六个人。", "expected": [{"predicate": null, "object": null}], "note": "no slot for work context"}
+    {"id": "GEN-G07", "kind": "capture", "group": "team", "sentence": "我带的团队有六个人。", "expected": [{"predicate": "team", "object": "六个人"}], "note": "team landed with dataset v3; the frame keeps the count phrase because team size is the fact, and 我带的团队很拼 still abstains (the value would open with 很)"}
   ]
 }
