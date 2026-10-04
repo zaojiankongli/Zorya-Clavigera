@@ -71,8 +71,9 @@ def test_no_source_file_passes_unknown_kwargs_to_a_logger_call() -> None:
         found = find_invalid_logger_kwargs(path.read_text(encoding="utf-8"))
         for line, detail in found:
             offenders.append(f"{path.relative_to(SRC_ROOT.parent)}:{line} {detail}")
-    assert not offenders, "logger calls that will raise TypeError on the failure path:\n" + "\n".join(
-        offenders
+    assert not offenders, (
+        "logger calls that will raise TypeError on the failure path:\n"
+        + "\n".join(offenders)
     )
 
 
