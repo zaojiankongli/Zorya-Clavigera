@@ -38,6 +38,16 @@ from sora.application.activity_execution import (
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 RUNTIME_ID = "runtime-under-test"
 
 
@@ -176,7 +186,7 @@ async def test_a_project_that_moved_on_refuses_the_step(steps) -> None:
 
 
 @pytest.mark.asyncio
-async def test_a_consent_revoked_before_dispatch_blocks_a_companion_step(steps) -> None:
+async def test_a_consent_revoked_before_dispatch_blocks_a_companion_step(steps, engine) -> None:
     """B2's consent gate still governs her own work, now on the step path."""
 
     activity, service = steps
@@ -192,7 +202,7 @@ async def test_a_consent_revoked_before_dispatch_blocks_a_companion_step(steps) 
         actor="companion",
         idempotency_key="companion-01",
         expected_project_revision=int(project["revision"]),
-        input_refs=[{"source_id": "evidence-1", "revision": 1}],
+        input_refs=[{"source_id": await citable_source(engine), "revision": 1}],
     )
     with pytest.raises(StepError) as excinfo:
         await service.execute(command)
@@ -203,7 +213,7 @@ async def test_a_consent_revoked_before_dispatch_blocks_a_companion_step(steps) 
 
 
 @pytest.mark.asyncio
-async def test_consent_revoked_and_regranted_does_not_revive_the_stamp(steps) -> None:
+async def test_consent_revoked_and_regranted_does_not_revive_the_stamp(steps, engine) -> None:
     """RT-07/INV-03: a new grant is a new authority, not a resurrection.
 
     The revoke and re-grant happen *inside* the run, after the stamp was
@@ -231,7 +241,7 @@ async def test_consent_revoked_and_regranted_does_not_revive_the_stamp(steps) ->
         actor="companion",
         idempotency_key="companion-race",
         expected_project_revision=int(project["revision"]),
-        input_refs=[{"source_id": "evidence-1", "revision": 1}],
+        input_refs=[{"source_id": await citable_source(engine), "revision": 1}],
     )
     snapshot = await service.execute(command)
 

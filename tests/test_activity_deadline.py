@@ -41,6 +41,16 @@ from sora.ports.clock import FakeClock
 from sora.ports.model import ModelAdapterCapabilities, ModelChunk, ModelUsage
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 NOW = datetime(2026, 10, 4, 13, 0, tzinfo=UTC)
 RUNTIME_ID = "runtime-deadline"
 
@@ -154,7 +164,6 @@ def _command(project: dict, key: str) -> StepCommand:
         trigger="manual",
         idempotency_key=key,
         expected_project_revision=int(project["revision"]),
-        input_refs=({"source_id": "evidence-1", "revision": 1},),
     )
 
 

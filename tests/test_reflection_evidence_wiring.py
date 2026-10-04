@@ -33,10 +33,10 @@ from sora.application.activity_execution import (
     LocalCurationExecutor,
     StepCommand,
     StepCoordinator,
+    StepError,
 )
 from sora.cognition.lifecycle import forget_assertion, invalidate_projections
 from sora.cognition.reflection import ReflectionStore, RetentionStore
-from sora.cognition.sources import _KIND_TABLES
 from sora.cognition.step_outcome import make_step_success_observer
 from sora.cognition.store import CognitionStore
 from sora.ipc import CoreContext, create_ipc_app
@@ -146,14 +146,14 @@ async def test_step_success_creates_exactly_one_provisional_candidate(engine, cl
     assert len(await reflection.list_active(include_provisional=True)) == 1
 
 
-async def test_candidate_cites_the_artifact_even_when_the_declared_source_is_bogus(
+async def test_a_bogus_source_is_refused_before_any_candidate_exists(
     engine, clock
 ) -> None:
-    """观察只踩在"必定存在的产物"上：步边界只检查 source_id 非空、不检查它是不是行。
+    """审计 F-4 的回归：假来源不再能成就一步，因此也不再有"引用不存在来源"的观察。
 
-    `life-project.e2e.mjs` 正是用了一个不存在于 `evidence_events` 的来源字符串跑通了一步，
-    所以把来源列当证据来引用会让评审面静默空掉（发现 F-4）。产物行是 INV-05 保证写进去的，
-    它才是这条观察的落点。
+    这条曾经断言"观察只引用产物、不采信来源列"——那是在门还没装的时候。现在门在步边界
+    就把不存在的来源拒掉（`tests/test_step_source_gate.py`），走到观察者这一步的
+    一定是有真实依据的完成。
     """
 
     reflection = ReflectionStore(engine)
@@ -161,22 +161,17 @@ async def test_candidate_cites_the_artifact_even_when_the_declared_source_is_bog
     await activity.record_companion_consent("grant")
     project = await activity.create_story(title="她的片段集", owner="companion")
     service.register_executor(StubExecutor())
-    snapshot = await service.execute(
-        _command(
-            project,
-            "bogus-source",
-            actor="companion",
-            input_refs=({"source_id": "evidence:not-a-real-row"},),
+    with pytest.raises(StepError) as raised:
+        await service.execute(
+            _command(
+                project,
+                "bogus-source",
+                actor="companion",
+                input_refs=({"source_id": "evidence:not-a-real-row"},),
+            )
         )
-    )
-    assert snapshot.phase == "succeeded", snapshot.reason_code
-
-    refs = (await reflection.list_provisional())[0]["evidence"]
-    assert refs == [f"project_artifact:{snapshot.completed_artifact_id}"]
-    # 引用种类不能跑在注册表前面：每个 kind 都要是 validate_refs 认得的表。
-    assert all(ref.split(":", 1)[0] in _KIND_TABLES for ref in refs)
-    # 关掉来源列，仍然只有这一条候选（没有第二条来自重试）。
-    assert len(await reflection.list_provisional()) == 1
+    assert raised.value.code == "source_invalidated"
+    assert await reflection.list_provisional() == []
 
 
 async def test_replayed_success_does_not_add_a_second_candidate(engine, clock) -> None:

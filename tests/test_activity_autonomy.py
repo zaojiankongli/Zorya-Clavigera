@@ -38,6 +38,7 @@ from sora.application.activity_budget import ActivityBudgetStore, BudgetLimits
 from sora.application.activity_execution import ActivityStepService
 from sora.application.life import InitiativeArbiter, InitiativeStore
 from sora.application.life_loop import NEXT_STEP_STALLED_KIND, run_life_producers
+from sora.cognition.store import CognitionStore
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
@@ -81,10 +82,17 @@ def _policy(**kwargs) -> AutonomyPolicy:
 
 
 async def _seed_stalled_candidate(
-    activity, initiatives, clock, *, project_id: str, source: str = "evidence-1"
+    activity, initiatives, clock, *, project_id: str, source: str | None = None
 ):
     """One stalled next step with evidence -> one executable candidate."""
 
+    if source is None:
+        # The step boundary verifies its cited source exists (audit F-4), so a
+        # seeded candidate has to point at a real evidence row rather than at a
+        # string that merely looks like one.
+        source = await CognitionStore(activity._engine).append_evidence(  # noqa: SLF001 - test setup
+            content="她想把第二章的结尾改得更收一点", source="test"
+        )
     await activity.set_next_step(
         project_id,
         text_content="把第二章的结尾改写得更收一点",
@@ -463,8 +471,11 @@ async def test_a_finished_step_is_offered_to_c4_not_shown(engine, clock) -> None
     activity, initiatives, steps = _kit(engine, clock)
     await activity.record_companion_consent("grant")
     project = await activity.create_story(title="她的小说", owner="companion")
+    cited = await CognitionStore(engine).append_evidence(
+        content="她说过想把结尾收一收", source="test"
+    )
     await _seed_stalled_candidate(
-        activity, initiatives, clock, project_id=str(project["project_id"])
+        activity, initiatives, clock, project_id=str(project["project_id"]), source=cited
     )
 
     report = await run_autonomous_step(
@@ -481,7 +492,8 @@ async def test_a_finished_step_is_offered_to_c4_not_shown(engine, clock) -> None
     assert share["payload"]["step_id"] == report.step_id
     assert share["payload"]["artifact_id"]
     assert share["payload"]["project_id"] == str(project["project_id"])
-    assert share["source_evidence_id"] == "evidence-1", "分享也要有来源"
+    # 来源一路传下来：候选上挂的就是这一步引用的那条证据。
+    assert share["source_evidence_id"] == cited, "分享也要有来源"
     # Proposed, not surfaced: only C4 can move it to the user's attention.
     assert share["state"] == "proposed"
     assert share["payload"].get("surfaced_at") is None
@@ -535,7 +547,13 @@ async def test_the_oldest_waiting_candidate_is_not_starved(engine, clock) -> Non
     await activity.record_companion_consent("grant")
     from sqlalchemy import text
 
-    async def _make(title: str, text_content: str, evidence: str, age_days: int) -> None:
+    async def _make(title: str, text_content: str, age_days: int) -> str:
+        # A fresh evidence row per candidate: the step boundary checks that the
+        # cited source exists (audit F-4), and the assertion below needs to tell
+        # the two candidates' sources apart.
+        evidence = await CognitionStore(engine).append_evidence(
+            content=text_content, source="test"
+        )
         project = await activity.create_story(title=title, owner="companion")
         await activity.set_next_step(
             str(project["project_id"]),
@@ -548,20 +566,21 @@ async def test_the_oldest_waiting_candidate_is_not_starved(engine, clock) -> Non
             await conn.execute(
                 text(
                     "UPDATE project_next_steps SET updated_at = :old "
-                    "WHERE source_evidence_id = :ev"
+                    "WHERE project_id = :pid"
                 ),
                 {
                     "old": (clock.now() - timedelta(days=age_days)).isoformat(),
-                    "ev": evidence,
+                    "pid": str(project["project_id"]),
                 },
             )
+        return evidence
 
     # 甲 has waited 9 days and is proposed in the FIRST pass; 乙 has waited 4
     # days and only becomes visible in the second pass.
-    await _make("甲篇小说", "甲：先改结尾", "evidence-1", 9)
+    oldest_source = await _make("甲篇小说", "甲：先改结尾", 9)
     await run_life_producers(now=clock.now(), initiatives=initiatives, activity=activity)
     clock.advance(days=1)
-    await _make("乙篇小说", "乙：再补一段", "evidence-2", 4)
+    await _make("乙篇小说", "乙：再补一段", 4)
     await run_life_producers(now=clock.now(), initiatives=initiatives, activity=activity)
     assert len(await initiatives.list_proposed()) == 2
 
@@ -577,7 +596,7 @@ async def test_the_oldest_waiting_candidate_is_not_starved(engine, clock) -> Non
                 {"sid": report.step_id},
             )
         ).scalar_one()
-    assert "evidence-1" in str(row), "等待更久的候选不应被新来的挤掉"
+    assert oldest_source in str(row), "等待更久的候选不应被新来的挤掉"
 
 
 # --- no implicit retry -------------------------------------------------------

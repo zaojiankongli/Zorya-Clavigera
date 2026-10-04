@@ -41,6 +41,16 @@ from sora.ipc import CoreContext, create_ipc_app
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 TOKEN = "share-token"
 # 06:00 UTC is 14:00 on this machine (UTC+8). The clock is deliberately chosen
 # to be daytime *locally*: the arbiter's quiet hours (23:00-07:00) are evaluated
@@ -76,7 +86,7 @@ async def _seed_one_stalled_step(activity, initiatives, clock) -> dict:
         text_content="把第二章的结尾改写得更收一点",
         actor="user",
         status="proposed",
-        source_evidence_id="evidence-1",
+        source_evidence_id=await citable_source(activity._engine),  # noqa: SLF001 - test setup
     )
     async with activity._engine.begin() as conn:  # noqa: SLF001 - test setup
         from sqlalchemy import text

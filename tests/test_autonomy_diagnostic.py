@@ -45,6 +45,16 @@ from sora.ipc import CoreContext, create_ipc_app
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 TOKEN = "diag-token"
 # 06:00 UTC is 14:00 at UTC+8, inside the default allowed window. The allowed
 # hours are local wall clock, so a UTC-shaped test timestamp can silently land

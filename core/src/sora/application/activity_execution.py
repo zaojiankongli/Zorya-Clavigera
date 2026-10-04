@@ -49,6 +49,7 @@ from sora.application.shared_project import (
     normalize_actor,
     validate_contribution,
 )
+from sora.cognition.sources import SourceValidationError, validate_refs
 from sora.ports.clock import Clock, SystemClock
 
 logger = logging.getLogger(__name__)
@@ -835,6 +836,44 @@ class ActivityStepService:
 
     # --- accept ------------------------------------------------------------
 
+    def _declared_sources(self, command: StepCommand) -> list[str]:
+        """The step's cited sources as typed refs, for the existence checks.
+
+        Every input ref is an evidence id: that is what `validate_contribution`
+        treats it as when it decides whether a companion completion may land, and
+        what `_commit_success` writes into the artifact's source column.
+        """
+
+        return [
+            f"evidence:{str(ref['source_id']).strip()}"
+            for ref in command.input_refs
+            if str(ref.get("source_id", "")).strip()
+        ]
+
+    async def _require_live_sources(self, command: StepCommand, conn: Any = None) -> None:
+        """Refuse a step whose declared source does not exist or was forgotten.
+
+        Raises :class:`StepError` with ``source_invalidated`` -- the same code the
+        normalization gate already uses for "no source at all", so the shell has
+        one condition to handle rather than two that mean the same thing.
+        """
+
+        refs = self._declared_sources(command)
+        if not refs:
+            return
+        if conn is not None:
+            await self._check_refs(conn, refs)
+            return
+        async with self._engine.connect() as own:
+            await self._check_refs(own, refs)
+
+    @staticmethod
+    async def _check_refs(conn: Any, refs: list[str]) -> None:
+        try:
+            await validate_refs(conn, refs)
+        except SourceValidationError as exc:
+            raise StepError("source_invalidated", str(exc)) from exc
+
     async def execute(self, command: StepCommand) -> StepSnapshot:
         """Run one step to a terminal state and return its snapshot.
 
@@ -885,6 +924,15 @@ class ActivityStepService:
                     )
                 return await self.get(command.project_id, step_id, conn=conn)
             authority = await self._capture_authority(conn, command)
+            # Then the cited source must exist and must not be forgotten.
+            # `normalize` only checked that the field is non-empty, so without
+            # this a step could be dispatched -- and paid for -- on a string that
+            # names no evidence at all, and the artifact it wrote would become
+            # the "evidence" a later reflection cites: two layers of claim
+            # resting on nothing (audit F-4). It sits after `_capture_authority`
+            # so a revoked consent is still reported as consent, and inside this
+            # transaction so a refusal leaves no step or attempt behind.
+            await self._require_live_sources(command, conn)
             await conn.execute(
                 text(
                     """
@@ -1348,6 +1396,16 @@ class ActivityStepService:
                 return await self._fail_in_conn(
                     conn, attempt_id, step_id, "invalid_request", "project not active"
                 )
+            # The cited source could have been forgotten while the work ran. The
+            # authority rule that makes a revoke decide the outcome (INV-02/03)
+            # has to cover evidence too, or a finished step would stand on a
+            # source the person removed -- and the artifact it just wrote is what
+            # a later reflection cites. Recorded as a failed attempt rather than
+            # raised: the attempt exists and must end saying why.
+            try:
+                await self._require_live_sources(command, conn)
+            except StepError as exc:
+                return await self._fail_in_conn(conn, attempt_id, step_id, exc.code, str(exc))
             version = int(project[1]) + 1
             revision = int(project[2]) + 1
             prior = (

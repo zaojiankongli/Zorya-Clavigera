@@ -57,6 +57,16 @@ from sora.ports.model import (
 )
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 RUNTIME_ID = "runtime-r2"
 NOW = datetime(2026, 10, 3, 10, 0, tzinfo=UTC)
 
@@ -389,7 +399,7 @@ async def test_a_paid_step_reserves_settles_and_commits(engine, clock) -> None:
             trigger="manual",
             idempotency_key="paid-01",
             expected_project_revision=int(project["revision"]),
-            input_refs=({"source_id": "evidence-1", "revision": 1},),
+            input_refs=({"source_id": await citable_source(engine), "revision": 1},),
         )
     )
     assert snapshot.phase == "succeeded"
@@ -419,7 +429,7 @@ async def test_an_exhausted_budget_stops_the_step_before_any_request(engine, clo
             trigger="manual",
             idempotency_key="paid-02",
             expected_project_revision=int(project["revision"]),
-            input_refs=({"source_id": "evidence-1", "revision": 1},),
+            input_refs=({"source_id": await citable_source(engine), "revision": 1},),
         )
     )
     assert snapshot.phase == "failed"
@@ -447,7 +457,7 @@ async def test_an_adapter_that_declares_no_limits_is_refused(engine, clock) -> N
             trigger="manual",
             idempotency_key="paid-03",
             expected_project_revision=int(project["revision"]),
-            input_refs=({"source_id": "evidence-1", "revision": 1},),
+            input_refs=({"source_id": await citable_source(engine), "revision": 1},),
         )
     )
     assert snapshot.phase == "failed"
@@ -474,7 +484,7 @@ async def test_a_failed_paid_request_keeps_its_budget_as_unknown(engine, clock) 
             trigger="manual",
             idempotency_key="paid-04",
             expected_project_revision=int(project["revision"]),
-            input_refs=({"source_id": "evidence-1", "revision": 1},),
+            input_refs=({"source_id": await citable_source(engine), "revision": 1},),
         )
     )
     assert snapshot.phase == "failed"
@@ -527,7 +537,7 @@ async def test_a_model_step_sees_only_its_own_project(engine, clock) -> None:
             trigger="manual",
             idempotency_key="paid-06",
             expected_project_revision=int(refreshed["revision"]),
-            input_refs=({"source_id": "evidence-1", "revision": 1},),
+            input_refs=({"source_id": await citable_source(engine), "revision": 1},),
         )
     )
     sent = model.calls[0]["user_text"]

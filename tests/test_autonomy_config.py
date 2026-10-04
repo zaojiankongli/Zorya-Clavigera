@@ -49,6 +49,16 @@ from sora.ports.clock import FakeClock
 from sora.protocol.messages import Envelope
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 TOKEN = "autonomy-config-token"
 NOW = datetime(2026, 10, 4, 15, 0, tzinfo=UTC)
 BASE_POLICY = AutonomyPolicy(enabled=False, allowed_start_hour=9, allowed_end_hour=22)
@@ -438,7 +448,7 @@ async def test_disable_preempts_in_flight_step_and_keeps_cost(engine, clock) -> 
         trigger="autonomous",
         idempotency_key="in-flight-1",
         expected_project_revision=int(project["revision"]),
-        input_refs=({"source_id": "evidence-1", "revision": 1},),
+        input_refs=({"source_id": await citable_source(engine), "revision": 1},),
     )
     run_task = asyncio.create_task(service.execute(command))
     await asyncio.wait_for(executor.entered.wait(), timeout=2)
@@ -551,7 +561,7 @@ async def test_latest_step_read_serves_the_activity_card(engine, clock) -> None:
                     "trigger": "manual",
                     "idempotency_key": key,
                     "expected_project_revision": project["revision"],
-                    "input_refs": [{"source_id": "evidence-latest"}],
+                    "input_refs": [{"source_id": await citable_source(engine)}],
                 },
             )
             assert reply["type"] == "project.step.state", reply

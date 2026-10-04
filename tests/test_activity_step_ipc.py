@@ -31,6 +31,16 @@ from sora.ipc import CoreContext, create_ipc_app
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 TOKEN = "step-ipc-token"
 NOW = datetime(2026, 10, 4, 17, 0, tzinfo=UTC)
 
@@ -128,7 +138,7 @@ async def test_execute_get_and_cancel_are_all_reachable(engine, clock) -> None:
                 "expected_project_revision": project["revision"],
                 # A companion step needs runtime proof; the guard that enforces
                 # it is the same one the service uses, not an IPC-specific one.
-                "input_refs": [{"source_id": "evidence-1", "revision": 1}],
+                "input_refs": [{"source_id": await citable_source(engine), "revision": 1}],
             },
         )
         assert created["type"] == "project.step.state", created["payload"]

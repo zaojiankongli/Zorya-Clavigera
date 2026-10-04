@@ -38,6 +38,16 @@ from sora.application.activity_execution import (
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+async def citable_source(engine) -> str:
+    """一条真实存在的证据行。步边界现在会核它（审计 F-4）。"""
+
+    from sora.cognition.store import CognitionStore
+
+    return await CognitionStore(engine).append_evidence(
+        content="测试用的可引用来源", source="test"
+    )
+
 RUNTIME_ID = "runtime-r3"
 NOW = datetime(2026, 10, 3, 12, 0, tzinfo=UTC)
 
@@ -293,7 +303,7 @@ async def test_a_retry_keeps_the_original_input_baseline(engine, clock) -> None:
         trigger="manual",
         idempotency_key="frozen-inputs",
         expected_project_revision=int(project["revision"]),
-        input_refs=({"source_id": "evidence-1", "revision": 1},),
+        input_refs=({"source_id": (source := await citable_source(engine)), "revision": 1},),
     )
     step_id = await _accept_only(engine, clock, service, command)
     assert step_id is not None
@@ -317,7 +327,7 @@ async def test_a_retry_keeps_the_original_input_baseline(engine, clock) -> None:
                 {"sid": step_id},
             )
         ).scalar_one()
-    assert "evidence-1" in str(refs), "重试不得悄悄改写输入来源"
+    assert source in str(refs), "重试不得悄悄改写输入来源"
 
 
 async def _accept_only(engine, clock, service, command: StepCommand) -> str | None:
