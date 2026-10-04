@@ -31,12 +31,17 @@
 
 ## 1.2 执行前必须先解决的两件事（由上面读数得出，不是假设）
 
-1. **冻结包比代码落后一整批**：`sora-core.exe` 的最后修改早于 B4 R1–R12、D2、C3-b
-   全部增量（迁移 0032–0035 都在它之后）。用它做 N 项是在验旧 Core，且与 §1 第一条的
-   "冻结包启动（V6 前置）"冲突。要么先 `powershell -File core/scripts/build_core_exe.ps1`
-   重冻，要么本轮明确只走 `pnpm tauri dev`，并在结果表写清走的是哪一条。
-2. **`bundle.active = false`**：§1 "二选一"里的打包那条当前不可达——`pnpm tauri build`
+1. ~~**冻结包比代码落后一整批**~~ **已解决（同日 22:02 UTC 重冻）**：
+   `powershell -NoProfile -File core/scripts/build_core_exe.ps1` 重跑后
+   `core/dist/sora-core/sora-core.exe` mtime `2026-10-04T14:02:40Z`、12,387,165 字节，
+   迁移 0032–0036 全在里面；`scripts/frozen_smoke.py` → `FROZEN_SMOKE_OK`
+   （含 "no token in runtime logs"）。原生实测可以走"冻结包启动"这一条了。
+   下一次改完 Core 仍要重冻，否则这条障碍会原样复现。
+2. **`bundle.active = false`**：§1 "二选一"里的**打包**那条仍不可达——`pnpm tauri build`
    不产出安装包。打开它属 F2（签名/安装包）范围，别在原生实测里顺手改。
+   冻结的 **Core 可执行文件**已经可用，与 Tauri 安装包是两回事，别混为一谈。
+3. （本轮新增，已解决）**零 Provider 前提的成立方式**：`--data-dir` 过去不搬 Provider 配置，
+   "隔离启动"是假的。见 `data-root-isolation-20261004.md` 与 §1.3 的纠正读数。
 
 ## 1.3 零 Provider 前提（§1 第三条）：上一轮读数被推翻，纠正如下
 
