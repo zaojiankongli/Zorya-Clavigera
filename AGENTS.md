@@ -89,7 +89,7 @@ pnpm tauri dev
 |---|---|
 | `SORA_CORE_CMD` | 覆盖 Core 启动命令 |
 | `SORA_CORE_DIR` | Core 项目目录 |
-| `SORA_DATA_ROOT` | 数据根（默认 LOCALAPPDATA\\Sora） |
+| `SORA_DATA_ROOT` | 数据根（默认 LOCALAPPDATA\\Sora）；与 Core 的 `--data-dir` **等价**，两者都同时决定数据库与 Provider 配置（含 DPAPI 密钥文件）落在哪个根 |
 | `SORA_MODEL_PROFILE` | offline-v1 / pydantic-ai-test / openai-compatible-default |
 | `SORA_OPENAI_API_KEY` | OpenAI 兼容网关（无则回退 offline） |
 | `SORA_EMBEDDING_PROFILE` | Provider 评测 profile 标签（未设时从 base URL 主机名派生；不影响运行时配置） |

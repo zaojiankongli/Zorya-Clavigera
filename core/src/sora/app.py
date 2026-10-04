@@ -96,6 +96,17 @@ async def open_store(
     log_dir: str | Path | None = None,
 ) -> tuple[AppPaths, AsyncEngine, list[str]]:
     paths = resolve_paths(data_dir, cache_dir, log_dir).ensure()
+    if data_dir:
+        # An explicit --data-dir must also move the *config* channel, not just the
+        # database. Provider settings (including the DPAPI-protected secret file)
+        # are resolved from SORA_DATA_ROOT by code deep in ports/* that never sees
+        # these paths, so without this the run reads the machine-level
+        # `%LOCALAPPDATA%\Sora\config\provider-env.json` while believing it is
+        # sandboxed: `--data-dir` and `SORA_DATA_ROOT` were not equivalent, and a
+        # "zero Provider" isolated launch on a configured machine still reported
+        # chat/embedding as configured (found while booting the frozen build).
+        os.environ["SORA_DATA_ROOT"] = str(paths.root)
+
     # Replace Restore must complete before the engine opens (instance-continuity §4)
     pending = apply_pending_restore(paths)
     if pending is not None:

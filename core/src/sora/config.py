@@ -183,7 +183,16 @@ def resolve_paths(
             staging=base.staging,
             backups=base.backups,
         )
-    base = default_paths()
+    override = os.environ.get("SORA_DATA_ROOT", "").strip()
+    if override:
+        # Same precedence `provider_env_file()` already uses: SORA_DATA_ROOT names
+        # the *root*, and data/cache/logs are its siblings. Without this the env
+        # override moved only the provider-config lookup while the database stayed
+        # in the machine-level root -- so "SORA_DATA_ROOT=<隔离目录> python -m sora"
+        # wrote into the real user data and still believed it was sandboxed.
+        base = _paths_for_root(Path(override).expanduser().resolve())
+    else:
+        base = default_paths()
     return AppPaths(
         root=base.root,
         data=base.data,

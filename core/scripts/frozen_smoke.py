@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import json
+import os
 import re
 import subprocess
 import tempfile
@@ -64,7 +65,23 @@ def main() -> int:
         health = json.loads(body)
         assert health.get("db_ok") is True, health
         print("HEALTH db_ok=" + str(health.get("db_ok")))
-        expected_providers = resolve_provider_status()
+        # The child boots against an isolated data root, so the expectation has to be
+        # computed under that same root. `--data-dir tmp/data` publishes
+        # SORA_DATA_ROOT=tmp inside the child, and the provider-config channel
+        # (provider-env file and its DPAPI-protected secrets) follows that root.
+        # Comparing against the *parent's* machine-level status was only ever equal
+        # because the isolation was broken: the gate had encoded the defect as the
+        # expected value, and it started failing the moment the child stopped
+        # reading the user's real config.
+        previous_root = os.environ.get("SORA_DATA_ROOT")
+        os.environ["SORA_DATA_ROOT"] = str(tmp.resolve())
+        try:
+            expected_providers = resolve_provider_status()
+        finally:
+            if previous_root is None:
+                os.environ.pop("SORA_DATA_ROOT", None)
+            else:
+                os.environ["SORA_DATA_ROOT"] = previous_root
         assert health["providers"] == expected_providers, {
             "expected": expected_providers,
             "actual": health["providers"],

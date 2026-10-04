@@ -38,18 +38,35 @@
 2. **`bundle.active = false`**：§1 "二选一"里的打包那条当前不可达——`pnpm tauri build`
    不产出安装包。打开它属 F2（签名/安装包）范围，别在原生实测里顺手改。
 
-## 1.3 零 Provider 前提（§1 第三条）：本轮取到的读数与其边界
+## 1.3 零 Provider 前提（§1 第三条）：上一轮读数被推翻，纠正如下
 
-在隔离数据目录下启动一次 Core 并跑验收烟测：
-`SORA_DATA_ROOT=<临时目录> uv run python scripts/acceptance_smoke.py` → `ACCEPT_SMOKE_OK`，
-同一进程 `/health` 实读：
-`providers = {chat,asr,tts,vision,omni,embedding: "disabled"}`、`sqlite_vec=disabled`、
-`model_profile=offline-v1`、`core_version=0.1.1`、`db_ok=true`。
+**上一轮（2026-10-04 晚）写的「隔离数据目录下 Core 六类 Provider 全 disabled」不成立。**
+当时用 `SORA_DATA_ROOT=<临时目录>` 启动，而 `config.resolve_paths()` 的回退分支从不读那个
+变量——数据库仍落在机器级 `%LOCALAPPDATA%\Sora`，只有 Provider 配置查找回了临时目录。
+所以那次读数证明不了隔离，也证明不了"零 Provider 前提"。成因、两个方向的错法与修法见
+`data-root-isolation-20261004.md`（已修：变量搬数据根，旗标同时搬数据与配置）。
 
-**这条读数证明不了本清单要证明的东西**：它跑的是无头的 `python -m sora`，
-不是 Tauri 壳起的双窗；六类 Provider 关着不等于原生窗口不越界、不抢焦点、不双出声。
-它只满足 §1 第三条里"零 Provider 前提下先跑一遍"的这一半，
-原生那一半仍在 N1–N9 里未执行。
+重冻并修复后的正确前提检查口径：
+
+```powershell
+# 一条旗标同时隔离数据库与 Provider 配置（含 DPAPI 密钥文件）
+core\dist\sora-core\sora-core.exe --data-dir <空目录> --host 127.0.0.1 --port 0
+```
+
+重冻并修复后的正确前提检查口径（两条都实测过，同一个冻结二进制，2026-10-04 22:03）：
+
+```powershell
+# 入口一：旗标即数据叶，兄弟目录在其父根下
+core\dist\sora-core\sora-core.exe --data-dir <空目录> --host 127.0.0.1 --port 0
+# 入口二：变量即数据根，数据库落在 <空目录>\data\state.db
+set SORA_DATA_ROOT=<空目录> && core\dist\sora-core\sora-core.exe --host 127.0.0.1 --port 0
+```
+
+两者都给出 `chat/asr/tts/embedding/vision/omni = disabled`、`model_profile=offline-v1`，
+且数据库确实落在指定目录内。**修复前那次"chat/embedding=configured"不是档位语义问题，
+而是配置通道没搬走**（读的是机器级 `<真实数据根>/config/provider-env.json`）。
+这条读数仍只覆盖无头 Core：它证明不了原生窗口不越界、不抢焦点、不双出声，
+N1–N9 与 A1–A5 仍是未执行。
 
 ## 2. D4 窗口与身体
 
