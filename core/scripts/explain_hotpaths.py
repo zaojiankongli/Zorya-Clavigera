@@ -154,6 +154,18 @@ CHECKS: tuple[tuple[str, str], ...] = (
         "WHERE project_id = 'x' AND status IN ('proposed', 'ready', 'waiting') "
         "ORDER BY updated_at DESC LIMIT 1",
     ),
+    # Retention runs on every policy pass over a table that keeps its dead rows on
+    # purpose, so the candidate query is measured against the live set only
+    # (migration 0036's partial index). Without it the query sorts every live row
+    # in a temp B-tree. The `COUNT(*) WHERE status='active'` shape is deliberately
+    # NOT checked here: on this script's empty database the planner picks a scan
+    # regardless of the index, so the assertion would be noise. It is asserted at a
+    # real backlog in tests/test_perf_hotpaths.py's archival test instead.
+    (
+        "retention.reflection_archive_candidates",
+        "SELECT reflection_id FROM reflections WHERE status = 'active' "
+        "ORDER BY created_at ASC LIMIT 10",
+    ),
 )
 
 
@@ -326,6 +338,10 @@ async def main() -> int:
             if label == "activity.prompt_agreements" and not scans:
                 if "IDX_RELATIONSHIP_AGREEMENTS_PROMPT" not in normalized_plan:
                     print("         missing current-memory agreement lookup", flush=True)
+                    failures += 1
+            if label.startswith("retention.reflection") and not scans:
+                if "IDX_REFLECTIONS_ACTIVE_CREATED" not in normalized_plan:
+                    print("         missing the partial live-reflection index", flush=True)
                     failures += 1
             if label == "indexing.vector_candidates.scoped" and not scans:
                 if not all(

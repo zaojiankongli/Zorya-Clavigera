@@ -1536,6 +1536,12 @@ INV-05 保证存在的产物行；`ReflectionStore.record_candidate_once()` 用
 "驳回"；步边界仍不校验来源 id 是否真为一行证据（F-4，牵动 20+ 夹具，另开一片）；
 prompt 只注入正文不带引用；D4/F1/F2 照旧。
 
+**同批补的保留策略账（2026-10-04 C3-b 第二批）**：按仓规把保留改动开到 50k 行量语句条数与
+查询计划，量到归档分支逐行 UPDATE 一次跑 **33,147 条 SQL**、`COUNT WHERE status='active'`
+全表扫描、候选查询带 temp B-tree。加迁移 `0036_reflection_archive_index`（只索引活行的部分
+索引）并改为「先取目标 id、再按 500 行分块写」→ 77 条，落点不变式（活行正好停在上限、
+被遗忘的行状态不动）由 `tests/test_perf_hotpaths.py` 新用例钉住。详见该切片 [S6]。
+
 
 **验收**：策略和身份变化可查证据、比较版本并回退；能力失效后不再声称会做；
 private inner 不默认送外部 Provider；用户反馈可修订关怀，来源删除传播到反思/策略/主动意图。

@@ -41,6 +41,7 @@ ACTIVITY_STEP_RUNTIME_MIGRATION_ID = "0032_activity_step_runtime"
 STEP_CATCHUP_INDEX_MIGRATION_ID = "0033_step_catchup_index"
 AUTONOMY_CONFIG_MIGRATION_ID = "0034_autonomy_config_ledger"
 REFLECTION_PROVISIONAL_MIGRATION_ID = "0035_reflection_provisional"
+REFLECTION_ARCHIVE_INDEX_MIGRATION_ID = "0036_reflection_archive_index"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -79,6 +80,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     STEP_CATCHUP_INDEX_MIGRATION_ID,
     AUTONOMY_CONFIG_MIGRATION_ID,
     REFLECTION_PROVISIONAL_MIGRATION_ID,
+    REFLECTION_ARCHIVE_INDEX_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -340,6 +342,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (STEP_CATCHUP_INDEX_MIGRATION_ID, _apply_0033_step_catchup_index),
         (AUTONOMY_CONFIG_MIGRATION_ID, _apply_0034_autonomy_config_ledger),
         (REFLECTION_PROVISIONAL_MIGRATION_ID, _apply_0035_reflection_provisional),
+        (REFLECTION_ARCHIVE_INDEX_MIGRATION_ID, _apply_0036_reflection_archive_index),
     )
 
 
@@ -2172,6 +2175,28 @@ async def _apply_0035_reflection_provisional(conn) -> None:  # type: ignore[no-u
     """
 
     await _ensure_column(conn, "reflections", "provisional", "INTEGER NOT NULL DEFAULT 0")
+
+
+async def _apply_0036_reflection_archive_index(conn) -> None:  # type: ignore[no-untyped-def]
+    """Partial index for the retention policy's live-row lookups (11.9).
+
+    Measured at a real backlog (50k reflection rows, 2/3 of them still active):
+    the archive policy reads `COUNT(*) WHERE status='active'` and then
+    `... WHERE status='active' ORDER BY created_at ASC LIMIT n`. Without an index
+    the first is a full table scan and the second adds a temp B-tree sort of the
+    whole live set -- both run on every retention pass, forever, because
+    archiving keeps dead rows on purpose.
+
+    Partial rather than composite: capacity archiving only ever looks at live
+    rows, so `invalidated`/`archived` history does not belong in the index at all.
+    """
+
+    await conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_reflections_active_created "
+            "ON reflections (created_at) WHERE status = 'active'"
+        )
+    )
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

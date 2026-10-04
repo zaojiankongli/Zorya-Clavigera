@@ -5,7 +5,7 @@ import uuid
 from datetime import UTC, datetime
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from sora.cognition.sources import validate_refs
@@ -288,6 +288,12 @@ _POLICY_TARGETS: dict[str, tuple[str, str, str]] = {
     "commit_trace": ("commit_traces", "id", "trim"),
 }
 
+# Rows per archived write. Well under SQLITE_MAX_VARIABLE_NUMBER (32766 here) so a
+# large backlog cannot overflow the expanding IN list, and large enough that
+# capacity archival costs dozens of statements instead of one per row.
+_ARCHIVE_CHUNK = 500
+
+
 _DEFAULT_POLICIES: tuple[tuple[str, int, int], ...] = (
     ("evidence", 5000, 365),
     ("reflections", 200, 365),
@@ -350,6 +356,18 @@ class RetentionStore:
                 if overflow > 0:
                     if mode == "archive":
                         # Reflections keep their row; status carries the state.
+                        #
+                        # The target ids are read first, then written in chunks.
+                        # Two reasons, both measured at a real backlog (50k rows,
+                        # 33,333 live, policy ceiling 100):
+                        # - the previous loop issued one UPDATE per archived row:
+                        #   33k+ statements in one transaction, growing with the
+                        #   table forever. Chunked writes do it in 77.
+                        # - fixing the id set before writing keeps the archived
+                        #   count independent of the write order: the live set ends
+                        #   at exactly the ceiling (100), and `invalidated` rows are
+                        #   untouched (16,667) because `scope` filtered both the
+                        #   count and the candidates.
                         rows = (
                             await conn.execute(
                                 text(
@@ -359,14 +377,17 @@ class RetentionStore:
                                 {"n": overflow},
                             )
                         ).all()
-                        for (rid,) in rows:
-                            await conn.execute(
+                        ids = [row[0] for row in rows]
+                        for start in range(0, len(ids), _ARCHIVE_CHUNK):
+                            chunk = ids[start : start + _ARCHIVE_CHUNK]
+                            result = await conn.execute(
                                 text(
-                                    f"UPDATE {table} SET status = 'archived' WHERE {id_col} = :id"
-                                ),
-                                {"id": rid},
+                                    f"UPDATE {table} SET status = 'archived' "
+                                    f"WHERE {id_col} IN :ids"
+                                ).bindparams(bindparam("ids", expanding=True)),
+                                {"ids": chunk},
                             )
-                            count += 1
+                            count += int(result.rowcount or 0)
                     elif mode == "trim":
                         # Diagnostic traces: bounded window, oldest first. This
                         # deletes only derived diagnostics, never user memory or

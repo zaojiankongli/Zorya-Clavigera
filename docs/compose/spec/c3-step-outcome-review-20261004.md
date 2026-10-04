@@ -105,3 +105,52 @@ invalidated」由用例钉住（`lifecycle` 的扫描选择条件是 `status != 
 5. 「反思必须带 evidence」这条约束的**写入侧**已有类型化校验，但候选的正文仍是一句人话；
    表现层与存储层词表的对齐（本仓的老问题）留待 UI 化 C3.3 时一并处理。
 6. 不把本片说成「C3 完成」：归纳路径判定、驳回出口、真模型下的 usefulness 都还开放。
+
+## [S6] 补：保留策略在真实积压规模下的成本与门（同日第二批）
+
+触发是仓规自己：改到保留策略要跑性能与计划证据、数据量开到 ≥50k。上一批提交时这条没跑，
+本批补上——结果在 50k 行（33,333 活 / 16,667 已遗忘，上限 100）下量到两处真实问题。
+
+| 读数（语句条数与查询计划，不引用毫秒） | 改前 | 改后 |
+| --- | --- | --- |
+| `apply_retention()` 一次跑掉的 SQL 条数 | **33,147**（归档分支逐行 UPDATE） | **77** |
+| `COUNT(*) WHERE status='active'` | `SCAN reflections` | `SCAN reflections USING COVERING INDEX idx_reflections_active_created` |
+| 归档候选查询 | `SCAN reflections` + `USE TEMP B-TREE FOR ORDER BY` | `... USING INDEX idx_reflections_active_created`（无 temp b-tree） |
+| 落点不变式 | — | 活行正好 100；16,667 条 invalidated 状态未动 |
+
+改动：迁移 `0036_reflection_archive_index`（部分索引，只索引 `status='active'`，
+因为容量归档永远只看活行，死行进索引只是让索引跟着积压长）；归档分支改成
+「先取目标 id 集合，再按 500 行一块写」，成本从 O(溢出行数) 降到 O(溢出行数/500)。
+
+两个必须写下来的教训：
+
+1. **我差点把自己的探针错误当成产品缺陷。** 第一版把归档改成集合式
+   `UPDATE ... WHERE id IN (SELECT ... WHERE status='active' LIMIT n)`，看到"还剩 200 条活行、
+   归档数比溢出少 100"，就写成是同语句内读写同表的求值漂移。真相是探针里
+   `UPDATE retention_policies SET max_rows=100` 在策略行还不存在时**匹配 0 行**，
+   生效的是默认 200。新用例先把门读回来 `assert max_rows == 100`，再断言落点。
+2. **解释性检查要挑能得到真读数的地方。** `explain_hotpaths.py` 用的是空库，
+   `COUNT(*) WHERE status='active'` 在空库上无论有没有索引都会选扫描，所以那条断言放在
+   它这里是噪声——已从热路径脚本移除，改在 33k 真实积压的用例里断言计划；
+   候选查询那条留在脚本里（空库上就能证明索引被选中）。
+
+工具链漂移（与本切片无关但影响门禁可信度，如实记）：本机 `uv run ruff` 落到了 PATH 上的
+ruff **0.12.4**（`AppData\Local\Programs\Python\Python311\Scripts\ruff`），而 venv 里根本没有
+ruff 可执行文件、`uv.lock` 钉的是 **0.16.8**。0.12.4 仍会跑已在 0.16 移除的 UP038，于是
+在 40 个我没碰过的历史文件上报错——那不是回归，是版本错配。本批以
+`uvx ruff@0.16.8 check src ../tests scripts ../scripts` 作为门禁读数（**All checks passed**），
+并修掉我自己上一批提交里的 1 处 E501（`tests/test_logging_api.py:74`）。
+环境需要一次 `uv sync --extra dev --extra vector` 才能把 `uv run ruff` 恢复到锁定版本；
+当时本机有并发会话在跑，未擅自同步。
+
+### S6 Verification
+
+| 检查 | 结果 |
+| --- | --- |
+| `tests/test_perf_hotpaths.py::test_capacity_archival_costs_statements_per_chunk_not_per_row`（新增：≤200 条语句预算 + 落点 + 计划断言） | 与 reflection/rekey/logging 合跑 **48 passed** |
+| `scripts/explain_hotpaths.py` | `HOTPATH_PLAN_OK`（新增 `retention.reflection_archive_candidates` 一条） |
+| `scripts/doc_claims.py`（迁移计数 35） | `DOC_CLAIMS_OK` |
+| `uvx ruff@0.16.8 check src ../tests scripts ../scripts` | All checks passed |
+| 全量 `uv run pytest -q`（跑期间只改文档，不动源码） | **1699 passed, 9 skipped, 3 xfailed** in 468.38s，PYTEST_EXIT=0 |
+| 变异反打：把分块步长改坏 → `count` 断言立刻红（16,491,750 ≠ 33,233）；已复原并核对无残留标记 | 见本行左侧 |
+

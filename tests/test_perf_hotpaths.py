@@ -642,3 +642,93 @@ async def test_enqueue_from_assertions_stops_at_three_statements(
         assert enqueue_count <= 3, f"enqueue issued {enqueue_count} statements"
     finally:
         await dispose_engine(eng)
+
+
+async def test_capacity_archival_costs_statements_per_chunk_not_per_row(tmp_path: Path) -> None:
+    """保留策略在真实积压规模下的语句条数与落点（11.9）。
+
+    50k 行、其中 33,333 行活、上限 100：旧实现逐行 UPDATE，语句条数随溢出线性增长
+    （同形状实测三万多条）。分块写必须停在几十条内，并且：活行正好停在上限、
+    被遗忘的行一条都不许被改状态。
+
+    仓规要求这类改动开到真实规模以上——小数据量掩盖过会在积压时出错的实现。
+    这里引用语句条数与落点，不引用毫秒。
+    """
+    from sora.cognition.reflection import RetentionStore
+
+    db = tmp_path / "retention-scale.db"
+    eng = await create_engine(db)
+    live, dead, ceiling = 33_333, 16_667, 100
+    try:
+        applied = await apply_migrations(eng)
+        assert "0036_reflection_archive_index" in applied
+        store = RetentionStore(eng)
+        await store.ensure_defaults()
+        async with eng.begin() as conn:
+            await conn.execute(
+                text("UPDATE retention_policies SET max_rows = :n WHERE name = 'reflections'"),
+                {"n": ceiling},
+            )
+            # 门必须真的生效：策略行不存在时这句 UPDATE 匹配 0 行，读到的会是默认 200，
+            # 那会让下面所有断言变成假的（本轮探针里就踩过一次）。
+            row = (
+                await conn.execute(
+                    text("SELECT max_rows FROM retention_policies WHERE name = 'reflections'")
+                )
+            ).one()
+            assert int(row[0]) == ceiling
+            rows = [
+                {"id": f"r{i:06d}", "ca": f"2026-01-{(i % 28) + 1:02d}T00:00:01+00:00"}
+                for i in range(live + dead)
+            ]
+            await conn.execute(
+                text(
+                    "INSERT INTO reflections (reflection_id, kind, text, evidence_json, "
+                    "confidence, status, provisional, created_at) "
+                    "VALUES (:id, 'insight', 't', '[]', 0.5, 'active', 0, :ca)"
+                ),
+                rows,
+            )
+            await conn.execute(
+                text("UPDATE reflections SET status = 'invalidated' WHERE rowid > :first"),
+                {"first": live},
+            )
+
+        counter = _Counter()
+        counter.attach(eng)
+        actions = await store.apply_retention()
+
+        archived = next(a for a in actions if a["policy"] == "reflections")
+        assert archived["count"] == live - ceiling, archived
+        async with eng.connect() as conn:
+            remaining = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM reflections WHERE status = 'active'")
+                )
+            ).scalar_one()
+            untouched = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM reflections WHERE status = 'invalidated'")
+                )
+            ).scalar_one()
+            # 计划而不是毫秒：真实积压下这条 COUNT 必须走部分索引，
+            # 否则它是整表扫描（空库上拿不到的证据，所以在这里而不是热路径脚本里断言）。
+            count_plan = " ".join(
+                str(row[3])
+                for row in (
+                    await conn.execute(
+                        text(
+                            "EXPLAIN QUERY PLAN "
+                            "SELECT COUNT(*) FROM reflections WHERE status = 'active'"
+                        )
+                    )
+                ).all()
+            )
+        # 活行正好停在上限；被遗忘的行状态没被挪动（归档只碰活行）。
+        assert remaining == ceiling
+        assert untouched == dead
+        assert "IDX_REFLECTIONS_ACTIVE_CREATED" in count_plan.upper(), count_plan
+        # 三万多行的溢出：逐行实现要三万多条语句；分块 + 一次候选读要停在几十条。
+        assert counter.count <= 200, f"archival issued {counter.count} statements"
+    finally:
+        await dispose_engine(eng)

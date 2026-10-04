@@ -4833,5 +4833,6 @@ update_question_status` 对「companion actor × companion-owned」四类组合�
 B4 R6 追加 `0033_step_catchup_index`（断线补发查询的部分索引），
 B4 R12 追加 `0034_autonomy_config_ledger`（自治开关/预算的运行时决策账本），
 C3-a 追加 `0035_reflection_provisional`（反思的待确认标记列），
-当前迁移计划共 34 个迁移，34 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
+C3-b 追加 `0036_reflection_archive_index`（保留策略只看活行的部分索引），
+当前迁移计划共 35 个迁移，35 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
 本轮输出，不取自「旧总数 + 新增个数」——本仓的数字纪律就是从这一类偏差来的。）
