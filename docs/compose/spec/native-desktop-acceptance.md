@@ -16,6 +16,41 @@
 - 零 Provider 前提下先跑一遍：`SORA_DATA_ROOT=<隔离目录>` 启动，
   确认六类 Provider disabled、无外联（J01）。
 
+## 1.1 本轮取到的前提读数（2026-10-04，可复现）
+
+取法：`powershell -NoProfile -ExecutionPolicy Bypass -File scripts/d4_env_probe.ps1`
+（脚本只读 CIM/注册表与两个仓内文件，不写任何东西）。
+
+- Windows 11 家庭版 中文，`10.0.26200 build 26200`；WebView2 `154.0.4258.53`。
+- 显示：Intel Iris Xe `2560x1440`（驱动 32.0.101.7088），另有一块
+  `GameViewer Virtual Display Adapter`（无当前分辨率，驱动 15.6.5.199）；
+  系统缩放 150%（AppliedDPI=144）。**N6 的多屏/DPI 项在本机可测**，
+  但先确认那块虚拟适配器算不算"可移除的第二屏"，否则观察会失真。
+- `shell/src-tauri/tauri.conf.json` version `0.1.0`，`bundle.active = false`。
+- 冻结包 `core/dist/sora-core/sora-core.exe` 存在，12,270,089 字节，mtime **2026-09-28 16:11**。
+
+## 1.2 执行前必须先解决的两件事（由上面读数得出，不是假设）
+
+1. **冻结包比代码落后一整批**：`sora-core.exe` 的最后修改早于 B4 R1–R12、D2、C3-b
+   全部增量（迁移 0032–0035 都在它之后）。用它做 N 项是在验旧 Core，且与 §1 第一条的
+   "冻结包启动（V6 前置）"冲突。要么先 `powershell -File core/scripts/build_core_exe.ps1`
+   重冻，要么本轮明确只走 `pnpm tauri dev`，并在结果表写清走的是哪一条。
+2. **`bundle.active = false`**：§1 "二选一"里的打包那条当前不可达——`pnpm tauri build`
+   不产出安装包。打开它属 F2（签名/安装包）范围，别在原生实测里顺手改。
+
+## 1.3 零 Provider 前提（§1 第三条）：本轮取到的读数与其边界
+
+在隔离数据目录下启动一次 Core 并跑验收烟测：
+`SORA_DATA_ROOT=<临时目录> uv run python scripts/acceptance_smoke.py` → `ACCEPT_SMOKE_OK`，
+同一进程 `/health` 实读：
+`providers = {chat,asr,tts,vision,omni,embedding: "disabled"}`、`sqlite_vec=disabled`、
+`model_profile=offline-v1`、`core_version=0.1.1`、`db_ok=true`。
+
+**这条读数证明不了本清单要证明的东西**：它跑的是无头的 `python -m sora`，
+不是 Tauri 壳起的双窗；六类 Provider 关着不等于原生窗口不越界、不抢焦点、不双出声。
+它只满足 §1 第三条里"零 Provider 前提下先跑一遍"的这一半，
+原生那一半仍在 N1–N9 里未执行。
+
 ## 2. D4 窗口与身体
 
 | # | 操作（D4.x） | 必须观察到的结果 | 证据 |
@@ -44,8 +79,9 @@
 
 | 项 | 结果（PASS/FAIL/未执行） | 日期 | 环境（机器/Windows/构建方式） | 证据位置 | 备注 |
 | --- | --- | --- | --- | --- | --- |
-| N1–N9 |  |  |  |  |  |
-| A1–A5 |  |  |  |  |  |
+| N1–N9 | **未执行** | 2026-10-04（登记前提读数，未跑任一项） | 见 §1.1；构建方式未选：冻结包已过期（见 §1.2） | 无 | 九项全都需要真实鼠标/窗口/电源事件与人的观察，agent 无法代跑；各项需要的手动动作见 §2 与 §3 |
+| A1–A5 | **未执行** | 2026-10-04 | 同上 | 无 | 需先配置 ASR/TTS Provider；未配置则按第 3 节标"无设备/未配置 = 未验收"，不得写通过 |
+
 
 ## 5. 边界
 
