@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -115,6 +116,7 @@ async def main() -> int:
     after = await table_stats(engine)
     size_after = db_path.stat().st_size
     await dispose_engine(engine)
+    shutil.rmtree(tmp, ignore_errors=True)
 
     print(f"turns: {turns}")
     print(f"{'table':<26}{'rows/turn':>11}{'bytes/turn':>12}{'total rows':>12}")

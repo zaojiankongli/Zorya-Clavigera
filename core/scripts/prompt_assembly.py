@@ -20,6 +20,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import statistics
 import sys
 import tempfile
@@ -241,6 +242,7 @@ async def main() -> int:
         return 0
     finally:
         await dispose_engine(engine)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 if __name__ == "__main__":

@@ -12,6 +12,7 @@ table scan.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
 import tempfile
 from pathlib import Path
@@ -351,6 +352,7 @@ async def main() -> int:
                     print("         missing scoped cache/assertion lookup", flush=True)
                     failures += 1
     await dispose_engine(engine)
+    shutil.rmtree(tmp, ignore_errors=True)
     if failures:
         print(f"HOTPATH_PLAN_FAIL {failures} statement(s) fall back to a table scan")
         return 1
