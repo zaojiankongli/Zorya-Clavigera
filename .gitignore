@@ -33,3 +33,7 @@ output/
 
 # Local agent episodic memory (session notes; not a project deliverable)
 .workbuddy/
+
+# pytest tmp_path root when CPython's tempfile cannot create a file in %TEMP%
+# and falls back to the CWD (see handoff-worktree-cleanup.md)
+pytest-of-*/

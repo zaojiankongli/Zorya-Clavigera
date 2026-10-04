@@ -155,6 +155,11 @@ Core 时按白名单注入为进程环境变量（见 `core_process.rs` 的
   `uv sync --extra dev --extra vector`，或用 `uvx ruff@<锁定版本> check ...` 取读数。
 - 改测量脚本后跑 `scripts/tool_reliability.py`；用 `TemporaryDirectory` 时必须带
   `ignore_cleanup_errors=True`，否则 Windows 上会假失败（已发生过一次，30% 概率）。
+- **临时根由门禁入口自己钉**：`tests/conftest.py` 与 `scripts/perf_all.py` 在发现
+  `tempfile.gettempdir()` 落回仓库时，把 `TEMP`/`TMP`/`tempfile.tempdir` 指到仓库外
+  由本进程创建的目录。仓库里出现 `pytest-of-*/` 或 `sora-*/`、或批量写报
+  `unable to open database file`（SQLITE_CANTOPEN）而纯 sqlite3 复现不出，都是这道栅栏
+  被绕过的信号；细节见 `docs/compose/spec/handoff-worktree-cleanup.md`。
 - 改到热路径、保留策略或索引后，跑 `scripts/doc_claims.py` 确认交接文档没有过时
   （它会核对索引名、脚本名、测试文件名是否仍然存在）。
 - 完整交接记录见 `docs/compose/spec/handoff-20260922-perf-polish.md`。

@@ -23,11 +23,58 @@ from __future__ import annotations
 
 import faulthandler
 import os
+import tempfile
 from pathlib import Path
 
 import pytest
 
 pytest_plugins = ("pytest_asyncio",)
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+SCRATCH_DIR_NAME = "sora-test-scratch"
+
+
+def _scratch_root_is_worktree() -> bool:
+    current = Path(tempfile.gettempdir()).resolve()
+    return current == REPO_ROOT or REPO_ROOT in current.parents
+
+
+def _pin_scratch_root() -> Path | None:
+    """Move the scratch root out of the worktree when the platform temp dir is unusable.
+
+    CPython chooses a temp dir by creating a file in each candidate. When every
+    candidate refuses that - on this machine a sandboxed child may create
+    directories inside %TEMP% but not files there - it falls back to os.curdir, so
+    tmp_path and every TemporaryDirectory land inside the repository (817 MB of
+    pytest-of-<user>/ once accumulated there), and SQLite's bulk-write spill file
+    fails with SQLITE_CANTOPEN. A directory created by this process under the
+    original temp root does accept file creation, so both go there.
+
+    SORA_TEST_SCRATCH_GUARD=off skips the redirect, which is how the negative
+    control shows the guard is not decoration.
+    """
+    if os.environ.get("SORA_TEST_SCRATCH_GUARD", "").strip().lower() == "off":
+        return None
+    if not _scratch_root_is_worktree():
+        return None
+    base = Path(
+        os.environ.get("SORA_TEST_TMP")
+        or os.environ.get("TEMP")
+        or os.environ.get("TMP")
+        or str(Path.home())
+    )
+    root = base / SCRATCH_DIR_NAME
+    root.mkdir(parents=True, exist_ok=True)
+    probe = root / "probe"
+    probe.write_bytes(b"")
+    probe.unlink()
+    os.environ["TEMP"] = os.environ["TMP"] = str(root)
+    tempfile.tempdir = str(root)
+    return root
+
+
+PINNED_SCRATCH_ROOT = _pin_scratch_root()
+
 
 # Per-test budget. The whole suite runs in about 200 s and the slowest individual test
 # is well under 30 s, so 120 s is far above any legitimate test and far below "an hour
