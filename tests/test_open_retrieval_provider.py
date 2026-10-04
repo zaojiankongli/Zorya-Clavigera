@@ -48,7 +48,10 @@ def _write_over_budget_dataset(tmp_path: Path) -> Path:
     prototype_text_count = sum(
         len(prototype.embed_texts) for prototype in PREDICATE_PROTOTYPES
     )
-    queries = _rewrite_needing_queries(EMBED_BATCH_SIZE + 1 - prototype_text_count)
+    # Past one batch by exactly one input when the prototypes alone do not already
+    # cross the batch edge; at least one case, because the parser refuses empty ones.
+    needed_queries = max(1, EMBED_BATCH_SIZE + 1 - prototype_text_count)
+    queries = _rewrite_needing_queries(needed_queries)
     payload = {
         "dataset_id": "sora-memory-retrieval-open-cn-v1",
         "version": 1,
@@ -82,11 +85,11 @@ def _write_over_budget_dataset(tmp_path: Path) -> Path:
     return path
 
 
-def _run_script(*argv: str) -> subprocess.CompletedProcess[str]:
+def _run_script(*argv: str, max_requests: int = 1) -> subprocess.CompletedProcess[str]:
     core_root = REPO_ROOT / "core"
     script = core_root / "scripts" / "eval_open_embedding_retrieval.py"
     environment = os.environ.copy()
-    environment["SORA_EVAL_MAX_PROVIDER_REQUESTS"] = "1"
+    environment["SORA_EVAL_MAX_PROVIDER_REQUESTS"] = str(max_requests)
     return subprocess.run(
         [sys.executable, str(script), *argv],
         cwd=core_root,
@@ -138,15 +141,17 @@ def test_open_embedding_plan_is_bounded_and_provider_free(monkeypatch, duplicate
     assert plan.dataset_id == "sora-memory-retrieval-open-cn-v1"
     assert plan.dataset_case_count == 36
     # Offline interpretation now resolves 32 of the 36 paraphrases lexically, so only
-    # 4 still ask a Provider to embed them. Prototype texts are dataset-independent.
+    # 4 still ask a Provider to embed them. Prototype texts are dataset-independent;
+    # since possession/team joined the declared vocabulary the prototype texts alone
+    # outgrow one batch, so the plan is a faithful multi-batch partition.
     assert plan.semantic_query_count == 4
     assert plan.prototype_text_count == len(prototype_texts)
     assert plan.embedding_inputs == len(inputs)
     assert plan.embedding_batch_size == EMBED_BATCH_SIZE == 32
-    assert plan.embedding_batches == (len(inputs),)
+    assert len(plan.embedding_batches) == -(-len(inputs) // EMBED_BATCH_SIZE)
     assert sum(plan.embedding_batches) == plan.embedding_inputs
     assert all(1 <= size <= EMBED_BATCH_SIZE for size in plan.embedding_batches)
-    assert plan.request_upper_bound == len(plan.embedding_batches) == 1
+    assert plan.request_upper_bound == len(plan.embedding_batches)
     # Planning must be serializable without carrying a key, endpoint, or query text.
     serialized = json.dumps(plan.as_dict(), ensure_ascii=False)
     assert "api_key" not in serialized
@@ -154,10 +159,15 @@ def test_open_embedding_plan_is_bounded_and_provider_free(monkeypatch, duplicate
     assert "她" not in serialized
 
 
-def test_open_embedding_script_runs_inside_a_budget_of_one() -> None:
-    """The checked-in dataset fits the smallest expressible budget, so it may dry-run."""
+def test_open_embedding_script_runs_inside_an_expressible_budget() -> None:
+    """The checked-in dataset dry-runs inside an expressible budget.
 
-    result = _run_script("--dry-run")
+    Since possession/team joined the prototype vocabulary the plan needs two
+    embedding batches, so the smallest budget that fits is 2 — one batch per
+    request upper bound.
+    """
+
+    result = _run_script("--dry-run", max_requests=2)
 
     assert result.returncode == 0
     assert "OPEN_EMBED_PROVIDER_DRY_RUN" in result.stdout
@@ -165,7 +175,7 @@ def test_open_embedding_script_runs_inside_a_budget_of_one() -> None:
     plan_line = next(
         line for line in result.stdout.splitlines() if line.startswith("OPEN_EMBED_PLAN ")
     )
-    assert json.loads(plan_line.removeprefix("OPEN_EMBED_PLAN "))["request_upper_bound"] == 1
+    assert json.loads(plan_line.removeprefix("OPEN_EMBED_PLAN "))["request_upper_bound"] == 2
 
 
 def test_open_embedding_script_honors_runner_budget_before_network(tmp_path: Path) -> None:

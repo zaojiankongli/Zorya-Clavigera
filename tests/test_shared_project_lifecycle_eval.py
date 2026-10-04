@@ -20,8 +20,8 @@ def test_shared_project_dataset_is_versioned_and_allowlisted() -> None:
         REPO_ROOT / "evals" / "shared_project_lifecycle_v1.json"
     )
     assert dataset.dataset_id == "sora-shared-project-lifecycle-v1"
-    assert dataset.version == 3
-    assert dataset.case_count == 9
+    assert dataset.version == 5
+    assert dataset.case_count == 13
     assert [case.id for case in dataset.cases] == [
         "SP-01",
         "SP-02",
@@ -32,6 +32,10 @@ def test_shared_project_dataset_is_versioned_and_allowlisted() -> None:
         "SP-07",
         "SP-08",
         "SP-09",
+        "SP-10",
+        "SP-11",
+        "SP-12",
+        "SP-13",
     ]
 
 

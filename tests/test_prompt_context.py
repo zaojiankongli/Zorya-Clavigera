@@ -3,6 +3,7 @@ from __future__ import annotations
 import pytest
 
 from sora.runtime.context import (
+    DEFAULT_CONTEXT_BUDGET_REGISTRY,
     ContextBudgetProfile,
     ContextBudgetProfileRegistry,
     ContextBudgetRegistry,
@@ -10,6 +11,7 @@ from sora.runtime.context import (
     ContextItem,
     PromptContextBuilder,
     render_memory_fact,
+    with_preselection_drops,
 )
 
 
@@ -156,3 +158,52 @@ def test_prompt_context_builder_enforces_section_budget_and_reports_reason() -> 
     assert result.as_trace()["dropped"] == [
         {"id": "memory-low", "reason": "section_budget"}
     ]
+
+
+def test_the_default_budget_registry_caps_the_persona_section() -> None:
+    """The self-life contributor's section has its own ceiling.
+
+    Without a per-section budget a grown self-life table is dropped, if at all, by
+    the global window -- evicting user memories through a side door instead of by an
+    attributable reason.
+    """
+
+    persona_budget = DEFAULT_CONTEXT_BUDGET_REGISTRY.max_for("persona")
+    assert persona_budget is not None
+    assert persona_budget < DEFAULT_CONTEXT_BUDGET_REGISTRY.max_for("memory")  # type: ignore[operator]
+
+
+def test_preselection_drops_are_folded_into_the_final_trace() -> None:
+    """An item dropped before retrieval never reaches the final build.
+
+    The final trace used to report such an item as never having existed -- both
+    ``included_ids`` and ``dropped_ids`` empty -- so a whole section could vanish
+    silently under a tight budget.
+    """
+
+    builder = PromptContextBuilder(max_tokens=30)
+    fat = _item("persona.self_life", "我" * 200, priority=40)
+    preselection = builder.build("base", (fat,))
+    assert preselection.dropped_ids == ("persona.self_life",)
+
+    final = builder.build("base", ())
+    merged = with_preselection_drops(final, preselection)
+
+    assert merged.included_ids == ()
+    assert merged.dropped_ids == ("persona.self_life",)
+    assert merged.drop_reasons == (("persona.self_life", "preselection"),)
+    assert merged.as_trace()["dropped"] == [
+        {"id": "persona.self_life", "reason": "preselection"}
+    ]
+    # Observability only: selection results and the rendered prompt are untouched.
+    assert merged.rendered == final.rendered
+    assert merged.items == final.items
+
+
+def test_preselection_drops_are_a_noop_when_nothing_was_dropped() -> None:
+    builder = PromptContextBuilder(max_tokens=100)
+    item = _item("a", "a", priority=1)
+    preselection = builder.build("base", (item,))
+    final = builder.build("base", (item,))
+
+    assert with_preselection_drops(final, preselection) is final

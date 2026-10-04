@@ -128,6 +128,45 @@ async def test_hotpath_indexes_are_present(engine: AsyncEngine) -> None:
     assert missing == [], f"missing hot-path indexes: {missing}"
 
 
+# Index identifiers cannot be bound parameters, so "simulate an older install"
+# drops each hot-path index through its own full literal statement. A new entry
+# in _HOTPATH_INDEXES must be added here too; the set assertion below makes a
+# forgotten one fail loudly instead of silently never being dropped.
+_DROP_HOTPATH_INDEX_SQL = (
+    "DROP INDEX IF EXISTS idx_evidence_conversation",
+    "DROP INDEX IF EXISTS idx_evidence_run",
+    "DROP INDEX IF EXISTS idx_appraisals_episode",
+    "DROP INDEX IF EXISTS idx_tool_ops_run",
+    "DROP INDEX IF EXISTS idx_interaction_evidence_revision",
+    "DROP INDEX IF EXISTS idx_relationship_agreements_prompt",
+    "DROP INDEX IF EXISTS idx_messages_conversation",
+    "DROP INDEX IF EXISTS idx_messages_run",
+    "DROP INDEX IF EXISTS idx_runs_conversation",
+    "DROP INDEX IF EXISTS idx_runs_status",
+    "DROP INDEX IF EXISTS idx_outbox_pending",
+    "DROP INDEX IF EXISTS idx_emb_cache_lookup",
+    "DROP INDEX IF EXISTS idx_messages_created_at",
+    "DROP INDEX IF EXISTS idx_assertions_lower_object",
+    "DROP INDEX IF EXISTS idx_assertions_lower_subject",
+    "DROP INDEX IF EXISTS idx_shared_projects_updated",
+    "DROP INDEX IF EXISTS idx_project_artifacts_version",
+    "DROP INDEX IF EXISTS idx_project_contributions_recent",
+    "DROP INDEX IF EXISTS idx_project_questions_status",
+    "DROP INDEX IF EXISTS idx_project_decisions_status",
+    "DROP INDEX IF EXISTS idx_project_decisions_recent",
+    "DROP INDEX IF EXISTS idx_project_next_steps_status",
+    "DROP INDEX IF EXISTS idx_project_next_steps_recent",
+    "DROP INDEX IF EXISTS idx_shared_projects_source_evidence",
+    "DROP INDEX IF EXISTS idx_project_artifacts_source_evidence",
+    "DROP INDEX IF EXISTS idx_project_contributions_source_evidence",
+    "DROP INDEX IF EXISTS idx_project_questions_source_evidence",
+    "DROP INDEX IF EXISTS idx_project_decisions_source_evidence",
+    "DROP INDEX IF EXISTS idx_project_next_steps_source_evidence",
+    "DROP INDEX IF EXISTS idx_relationship_agreements_source_evidence",
+    "DROP INDEX IF EXISTS idx_initiative_candidates_source_evidence",
+)
+
+
 async def test_hotpath_indexes_are_reconciled_on_every_start(tmp_path: Path) -> None:
     """An index added to the list later must reach an already-migrated database.
 
@@ -139,14 +178,19 @@ async def test_hotpath_indexes_are_reconciled_on_every_start(tmp_path: Path) -> 
     """
     from sora.store.db import _HOTPATH_INDEXES
 
+    assert {
+        statement.removeprefix("DROP INDEX IF EXISTS ")
+        for statement in _DROP_HOTPATH_INDEX_SQL
+    } == {name for name, _statement in _HOTPATH_INDEXES}
+
     db = tmp_path / "upgrade.db"
     eng = await create_engine(db)
     try:
         await apply_migrations(eng)
         # Simulate an older install whose indexes were lost.
         async with eng.begin() as conn:
-            for name, _statement in _HOTPATH_INDEXES:
-                await conn.execute(text(f"DROP INDEX IF EXISTS {name}"))
+            for statement in _DROP_HOTPATH_INDEX_SQL:
+                await conn.execute(text(statement))
     finally:
         await dispose_engine(eng)
 
@@ -171,32 +215,40 @@ async def test_hotpath_indexes_are_reconciled_on_every_start(tmp_path: Path) -> 
 @pytest.mark.parametrize(
     "statement",
     [
-        "SELECT id FROM messages WHERE conversation_id = 'x' ORDER BY rowid DESC LIMIT 40",
-        "SELECT id FROM runs WHERE status IN ('pending', 'streaming')",
-        "SELECT operation_id FROM tool_operations WHERE run_id = 'x' ORDER BY created_at",
-        "SELECT kind, content, created_at FROM interaction_evidence "
+        # Each entry is the EXPLAIN-wrapped literal of one runtime query shape:
+        # EXPLAIN cannot take bound parameters, so the prefix is folded into the
+        # statement text itself.
+        "EXPLAIN QUERY PLAN SELECT id FROM messages WHERE conversation_id = 'x' "
+        "ORDER BY rowid DESC LIMIT 40",
+        "EXPLAIN QUERY PLAN SELECT id FROM runs WHERE status IN ('pending', 'streaming')",
+        "EXPLAIN QUERY PLAN SELECT operation_id FROM tool_operations WHERE run_id = 'x' "
+        "ORDER BY created_at",
+        "EXPLAIN QUERY PLAN SELECT kind, content, created_at FROM interaction_evidence "
         "WHERE kind IN ('tool_proposal', 'tool_result') "
         "AND memory_revision = "
         "(SELECT revision FROM memory_context_state WHERE id = 1) "
         "ORDER BY rowid DESC LIMIT 4",
-        "SELECT agreement_id, text, source, created_at "
+        "EXPLAIN QUERY PLAN SELECT agreement_id, text, source, created_at "
         "FROM relationship_agreements "
         "WHERE status = 'active' "
         "AND memory_revision = "
         "(SELECT revision FROM memory_context_state WHERE id = 1) "
         "ORDER BY created_at ASC",
-        "SELECT appraisal_id FROM appraisals WHERE episode_id = 'x' AND status = 'active'",
-        "SELECT outbox_id FROM index_outbox WHERE space_id = 'x' AND state = 'pending'",
-        "SELECT id FROM messages WHERE run_id = 'x'",
+        "EXPLAIN QUERY PLAN SELECT appraisal_id FROM appraisals "
+        "WHERE episode_id = 'x' AND status = 'active'",
+        "EXPLAIN QUERY PLAN SELECT outbox_id FROM index_outbox WHERE space_id = 'x' "
+        "AND state = 'pending'",
+        "EXPLAIN QUERY PLAN SELECT id FROM messages WHERE run_id = 'x'",
         # lineage.get digests MAX(created_at); the restore check scans
         # created_at > :t. Both must use the index, not read every message.
-        "SELECT MAX(created_at) FROM messages",
-        "SELECT COUNT(*) FROM messages WHERE created_at > '2026-01-01T00:00:00+00:00'",
+        "EXPLAIN QUERY PLAN SELECT MAX(created_at) FROM messages",
+        "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM messages "
+        "WHERE created_at > '2026-01-01T00:00:00+00:00'",
         # The two reads merged on 2026-09-28 to collapse the assertion write path's
         # fan-out. They are now on every ordinary turn, so a plan regression here
         # costs the turn three queries, not one: each correlated subquery has to be
         # answered from an index, not by rescanning tombstones or assertion_sources.
-        "SELECT ev.occurred_at, ev.recorded_at, ev.rowid, "
+        "EXPLAIN QUERY PLAN SELECT ev.occurred_at, ev.recorded_at, ev.rowid, "
         "COALESCE(julianday(ev.occurred_at), julianday(ev.recorded_at)) AS event_jd, "
         "(SELECT 1 FROM memory_tombstones mt WHERE "
         "(mt.target_type = 'evidence' AND mt.target_id = 'x') OR "
@@ -207,7 +259,7 @@ async def test_hotpath_indexes_are_reconciled_on_every_start(tmp_path: Path) -> 
         "AND a.subject = 'user' AND a.predicate = 'likes' "
         "AND a.object = '茶' AND a.status != 'active' LIMIT 1) AS replayed "
         "FROM evidence_events ev WHERE ev.id = 'x'",
-        "SELECT a.id, a.status, "
+        "EXPLAIN QUERY PLAN SELECT a.id, a.status, "
         "(SELECT s.generation FROM embedding_spaces s "
         "WHERE s.space_id = 'assertions-v1') AS generation, "
         "(SELECT 1 FROM memory_tombstones mt WHERE mt.target_id = a.id "
@@ -223,9 +275,7 @@ async def test_hotpath_statements_do_not_full_scan(engine: AsyncEngine, statemen
     than milliseconds.
     """
     async with engine.connect() as conn:
-        plan = (
-            await conn.execute(text("EXPLAIN QUERY PLAN " + statement))
-        ).all()
+        plan = (await conn.execute(text(statement))).all()
     text_plan = " | ".join(str(row[-1]) for row in plan).upper()
     # "SEARCH ... USING INDEX" is the pass; a bare "SCAN <table>" is the failure.
     assert "SCAN " not in text_plan, text_plan
@@ -592,4 +642,3 @@ async def test_enqueue_from_assertions_stops_at_three_statements(
         assert enqueue_count <= 3, f"enqueue issued {enqueue_count} statements"
     finally:
         await dispose_engine(eng)
-

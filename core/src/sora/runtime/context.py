@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Literal
 
 InstructionClass = Literal[
@@ -15,7 +15,10 @@ InstructionClass = Literal[
     "subjective_interpretation",
     "external_content",
 ]
-ContextDropReason = Literal["global_budget", "section_budget"]
+# "preselection" marks an item eliminated by the pre-retrieval build pass. It never
+# reaches the final selection, so without a dedicated reason the final trace would
+# report it as never having existed.
+ContextDropReason = Literal["global_budget", "section_budget", "preselection"]
 
 INSTRUCTION_CLASSES = frozenset(
     {
@@ -115,6 +118,11 @@ DEFAULT_CONTEXT_BUDGET_REGISTRY = ContextBudgetRegistry.from_specs(
     (
         ContextBudgetSpec("default", 2048),
         ContextBudgetSpec("system", 1024),
+        # The companion's own life is one contributor in this section. Capped so a
+        # grown self-life table is dropped by its own section budget (a visible,
+        # attributable reason) instead of evicting user memories through the global
+        # window -- the measured failure that moved it out of the static prompt.
+        ContextBudgetSpec("persona", 256),
         ContextBudgetSpec("relationship", 768),
         ContextBudgetSpec("care", 768),
         ContextBudgetSpec("reflection", 768),
@@ -338,6 +346,32 @@ class PromptContextBuildResult:
             "section_overflow": dict(self.section_overflow),
             "items": [item.as_trace() for item in self.items],
         }
+
+
+def with_preselection_drops(
+    result: PromptContextBuildResult,
+    preselection: PromptContextBuildResult,
+) -> PromptContextBuildResult:
+    """Fold pre-selection eliminations into the final build result's trace.
+
+    The runtime selects context twice: once before retrieval (preselection) and
+    once after. An item dropped in the first pass never reaches the second, so
+    without this fold the published trace reports it as never having existed --
+    ``included_ids`` and ``dropped_ids`` both empty, drop count 0 -- and a whole
+    section can vanish silently under a tight budget. Selection semantics are
+    unchanged: only the observability metadata is widened.
+    """
+
+    if not preselection.dropped:
+        return result
+    return replace(
+        result,
+        dropped=preselection.dropped + result.dropped,
+        drop_reasons=tuple(
+            (item_id, "preselection") for item_id in preselection.dropped_ids
+        )
+        + result.drop_reasons,
+    )
 
 
 @dataclass(frozen=True, slots=True)

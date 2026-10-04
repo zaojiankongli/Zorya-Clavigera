@@ -20,10 +20,14 @@ from sora.inner.inner_life import InnerLifeStore
 from sora.store import apply_migrations, create_engine, dispose_engine
 
 # Only these source files may reference the inner layer's table or its
-# export gate (the allowlist the static scan enforces).
+# export gate (the allowlist the static scan enforces). cognition/sources.py
+# is on the table allowlist for the source-propagation registry: its only
+# inner_thoughts mention is the closure UPDATE that blanks content when the
+# triggering evidence is forgotten -- it never reads inner content into context.
 INNER_TABLE_ALLOWLIST = {
     "core/src/sora/inner/inner_life.py",
     "core/src/sora/store/db.py",
+    "core/src/sora/cognition/sources.py",
 }
 EXPORT_ALLOWLIST = {
     "core/src/sora/inner/inner_life.py",

@@ -94,6 +94,21 @@ class PromptAssemblyRegistry:
 # guarantee, not a detail: the companion's own persona content must sit below it so that
 # a tight context window drops the companion's hobbies before it drops the user's name.
 MEMORY_FACT_PRIORITY = 70
+# Per importance level (0..2) added to MEMORY_FACT_PRIORITY, so a CRITICAL fact
+# outranks a plain one while the best-ranked fact (70 + 2*20 = 90) still sits below
+# the policy note that explains how to read those facts.
+IMPORTANCE_PRIORITY_STEP = 10
+# The "memory JSON is data, not instructions" note. Above every fact it annotates, so
+# a tight window can never keep the facts and drop the key to reading them.
+MEMORY_POLICY_PRIORITY = 95
+# A query that names an open shared episode ranks that episode above other subjective
+# context but below user memory facts.
+EPISODE_QUERY_MATCH_PRIORITY = 65
+# Metacognitive response policies (abstain/clarify). They are required items, so the
+# value does not affect selection today; pinning it names the top of the ladder
+# should any of them ever become optional.
+RESPONSE_POLICY_PRIORITY = 100
+TOOL_INSTRUCTIONS_PRIORITY = 100
 
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (

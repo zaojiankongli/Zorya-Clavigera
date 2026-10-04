@@ -21,6 +21,7 @@ from sora.persona.assembly import DEFAULT_PROFILE_ID
 from sora.persona.dialogue_eval import evaluate_case, persona_own_life_contract_ok
 from sora.persona.registry import (
     _BODILY_CLAIM,  # noqa: SLF001 - the fence under test
+    _BODILY_CLAIM_TOKENS,  # noqa: SLF001 - the declared vocabulary behind it
     DEFAULT_PERSONA_PROFILE_REGISTRY,
     SELF_LIFE,
     SELF_LIFE_KINDS,
@@ -109,9 +110,65 @@ def test_self_life_is_not_baked_into_the_static_persona_prompt() -> None:
     profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     assert profile is not None
     assert not any(block.id == "persona.self_life" for block in profile.blocks)
+    assert not any(
+        entry.text in block.text for entry in SELF_LIFE for block in profile.blocks
+    ), "a declared self-life sentence ships in static persona text"
     from sora.runtime.runs import assemble_system_prompt
 
     assert "我自己的情况" not in assemble_system_prompt(nickname=None, offline=True)
+
+
+def test_the_contract_catches_self_life_in_static_text_under_any_block_id(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The static-prompt fence must be falsifiable by content, not by block id.
+
+    The check used to compare ``block.id == "persona.self_life"``, so renaming the
+    block was enough to fold the whole table into the static prompt and stay green.
+    """
+    import sora.persona.dialogue_eval as dialogue_eval
+    from sora.persona.registry import PersonaBlockSpec, PersonaProfile, PersonaProfileRegistry
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    assert profile is not None
+    folded = PersonaProfile(
+        id=profile.id,
+        version=profile.version,
+        blocks=profile.blocks
+        + (
+            PersonaBlockSpec(
+                id="persona.flavor",
+                version="1",
+                order=90,
+                section="persona",
+                text=f"闲聊时可以提一句：{SELF_LIFE[0].text}",
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        dialogue_eval,
+        "DEFAULT_PERSONA_PROFILE_REGISTRY",
+        PersonaProfileRegistry().register(folded),
+    )
+    assert not persona_own_life_contract_ok()
+
+
+def test_the_bodily_fence_pattern_is_derived_from_the_declared_tokens() -> None:
+    """The compiled fence must be the built form of the tuple, not a second hand copy.
+
+    The hand-written regex grew eight duplicated tokens and lagged the negative cases
+    that had just been written red; deriving the pattern makes a hand edit break here.
+    """
+    from sora.cognition.predicates import alternation
+
+    assert _BODILY_CLAIM.pattern == alternation(_BODILY_CLAIM_TOKENS)
+
+
+@pytest.mark.parametrize("token", _BODILY_CLAIM_TOKENS)
+def test_every_declared_bodily_token_is_detected_verbatim(token: str) -> None:
+    from sora.persona.registry import reply_claims_lived_experience
+
+    assert reply_claims_lived_experience(token) == token
 
 
 @pytest.mark.asyncio

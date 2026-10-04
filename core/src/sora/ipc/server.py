@@ -2,9 +2,12 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import time
+import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -32,7 +35,9 @@ from sora.protocol import (
 )
 from sora.runtime.runs import RunController
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+EmitFn = Callable[[str, dict[str, Any], int], Awaitable[None]]
+
+logger = logging.getLogger(__name__)
 
 
 class CoreContext:
@@ -56,6 +61,14 @@ class CoreContext:
         metacog: Any | None = None,
         perception: Any | None = None,
         activity: Any | None = None,
+        # B4: the step runtime and the preemption coordinator. Optional so a
+        # minimal context (tools, tests) still constructs; the handlers check
+        # for None rather than assuming presence.
+        steps: Any | None = None,
+        step_coordinator: Any | None = None,
+        autonomy_policy: Any | None = None,
+        autonomy_budget: Any | None = None,
+        autonomy_config: Any | None = None,
         indexing: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
@@ -103,6 +116,11 @@ class CoreContext:
         self.metacog = metacog
         self.perception = perception
         self.activity = activity
+        # B4: the step runtime and the preemption coordinator. Both optional so
+        # a minimal context (tools, tests) still constructs; the handlers check
+        # for None rather than assuming presence.
+        self.steps = steps
+        self.step_coordinator = step_coordinator
         self.indexing = indexing
         self.emotion = emotion
         self.relationship = relationship
@@ -132,8 +150,41 @@ class CoreContext:
         self.paths = paths
         self.gateway = gateway
         self.committer = committer
+        # The last autonomy tick's refusal reason, so `autonomy.status` can
+        # answer "why is she not doing anything" with a fact. None means "has
+        # not ticked yet", which is different from "declined".
+        self.autonomy_last_reason: str | None = None
+        # The autonomy configuration **actually in force**, captured at startup.
+        #
+        # The diagnostic must report what is running, not a fresh read of the
+        # environment: the heartbeat holds the policy object it was built with,
+        # so re-reading env per request would report a policy that is not in
+        # effect whenever the environment changed after start. A diagnostic that
+        # answers a different question than the one asked is worse than none.
+        self.autonomy_policy = autonomy_policy
+        self.autonomy_budget = autonomy_budget
+        # The ledger behind `autonomy.configure` (R12): decisions are events, so
+        # "why did she start acting on her own" has a row to point at.
+        self.autonomy_config = autonomy_config
+        # Set by the app factory once the heartbeat machinery exists: the write
+        # entrance must be able to start the tick loop on demand, or enabling
+        # autonomy at runtime would only flip a flag nothing ever reads.
+        self.autonomy_start_heartbeat: Callable[[], Any] | None = None
+        # Live probe for `autonomy.status`: policy.enabled with no heartbeat
+        # means the switch is on but nothing ticks. None when the factory never
+        # wired one, which the payload reports as unknown rather than false.
+        self.autonomy_heartbeat_running: Callable[[], bool] | None = None
         self._emitters: list[EmitFn] = []
         self.started_at = time.monotonic()
+        # One monotonic counter for every broadcast this process makes. It is
+        # deliberately *not* per connection: two windows that saw the same event
+        # must be able to compare notes, which only works if the number is a
+        # property of the event rather than of who received it.
+        self._event_seq = 0
+        # Identifies this process. A client whose last seq is higher than
+        # anything this process has emitted knows the counter restarted, and
+        # must re-query rather than ask for events that no longer exist.
+        self.boot_id = uuid.uuid4().hex
 
     def add_emitter(self, emit: EmitFn) -> None:
         if emit not in self._emitters:
@@ -145,11 +196,26 @@ class CoreContext:
         except ValueError:
             pass
 
+    @property
+    def event_seq(self) -> int:
+        """How many broadcasts this process has made. 0 before the first."""
+
+        return self._event_seq
+
     async def emit(self, type_: str, payload: dict[str, Any]) -> None:
         # Broadcast to every authenticated window (M1 multi-view consistency).
+        # The seq is stamped here, in the one funnel all 40-odd broadcast sites
+        # pass through, rather than at each call site -- a per-site counter is a
+        # counter somebody will forget to increment.
+        #
+        # Incremented even with no listeners attached: the number describes what
+        # the process emitted, not who was listening, and a client that
+        # reconnects needs it to mean the same thing every time.
+        self._event_seq += 1
+        seq = self._event_seq
         for emit in list(self._emitters):
             try:
-                await emit(type_, payload)
+                await emit(type_, payload, seq)
             except Exception:
                 continue
 
@@ -159,6 +225,68 @@ class CoreContext:
 
     async def db_ok(self) -> bool:
         return await self._health_fn()
+
+
+async def _autonomy_status_payload(ctx: CoreContext) -> dict[str, Any]:
+    """One shared payload for autonomy.status and the configure receipt.
+
+    Both answers must describe the *same* state: a configure reply that echoed
+    something other than what status would say next would let the shell show a
+    switch that disagrees with the gates actually in force.
+    """
+
+    from sora.application.activity_autonomy import diagnose, work_is_pending
+
+    status = diagnose(
+        now=datetime.now(UTC),
+        policy=ctx.autonomy_policy,
+        steps=ctx.steps,
+        # Without this the payload would report every configuration gate
+        # green and say nothing about there being no work, which is the one
+        # answer that most needs saying.
+        work_pending=await work_is_pending(ctx.initiatives),
+        vault_open=(
+            True
+            if ctx.vault_service is None
+            else ctx.vault_service.status().state in {"unlocked", "missing"}
+        ),
+        busy=bool(ctx.runs.has_active_run()) if ctx.runs is not None else False,
+        pending_tools=(
+            int(await ctx.conversations.count_proposed_tools())
+            if getattr(ctx, "conversations", None) is not None
+            else 0
+        ),
+        last_reason=ctx.autonomy_last_reason,
+    )
+    # Whether the tick loop actually exists. The policy being enabled without a
+    # heartbeat means the switch is on but nothing ticks -- with on-demand
+    # start that is a start failure worth surfacing, not a state to hide.
+    heartbeat_running = (
+        bool(ctx.autonomy_heartbeat_running())
+        if ctx.autonomy_heartbeat_running is not None
+        else None
+    )
+    status["heartbeat_running"] = heartbeat_running
+    # The latest recorded decision, so both the status view and the configure
+    # receipt can show the evidence behind the current switch position. A store
+    # that cannot answer reports None rather than pretending no decision exists.
+    if ctx.autonomy_config is not None:
+        try:
+            last = await ctx.autonomy_config.last_event()
+        except Exception:  # noqa: BLE001 - a status view must not raise
+            last = None
+        status["last_event"] = last.to_dict() if last is not None else None
+    budget = ctx.autonomy_budget
+    status["budget"] = (
+        {
+            "request_count": budget.request_count,
+            "input_tokens": budget.input_tokens,
+            "output_tokens": budget.output_tokens,
+        }
+        if budget is not None
+        else None
+    )
+    return status
 
 
 async def _onboarding_reply(ctx: CoreContext, envelope: Envelope) -> Envelope:
@@ -192,7 +320,12 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     if envelope.v != PROTOCOL_V:
         return make_error("unsupported_protocol", f"unsupported protocol version {envelope.v}")
     if envelope.type == CommandType.HELLO:
-        return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
+        return make_hello_ack(
+            core_version=__version__,
+            data_dir=ctx.data_dir,
+            boot_id=ctx.boot_id,
+            event_seq=ctx.event_seq,
+        )
     if envelope.type == CommandType.HEALTH_GET:
         db_ok = await ctx.db_ok()
         return make_health_state(
@@ -204,7 +337,15 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             model_profile=ctx.model_profile,
         )
     if envelope.type == CommandType.AUTH:
-        return make_hello_ack(core_version=__version__, data_dir=ctx.data_dir)
+        # The websocket handshake doubles as the hello: this is where a window
+        # learns which process it is talking to and how far that process has got,
+        # which is what makes a later gap answerable.
+        return make_hello_ack(
+            core_version=__version__,
+            data_dir=ctx.data_dir,
+            boot_id=ctx.boot_id,
+            event_seq=ctx.event_seq,
+        )
     if envelope.type == "gateway.status":
         state = ctx.gateway.status() if ctx.gateway is not None else disabled_status()
         return make_conversation_event("gateway.state", state)
@@ -444,10 +585,44 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "metacognition not initialized")
         claims = await ctx.metacog.last_claims(limit=int(envelope.payload.get("limit", 10)))
         return make_conversation_event("cognition.state", {"claims": claims})
+    if envelope.type == CommandType.PROJECT_COMPANION_CONSENT:
+        # C4: the user opens and closes the pen. Recorded in the ledger rather
+        # than as a flag, so a revoke is an event with evidence rather than an
+        # absence -- and a regrant is a new grant, not a resumption.
+        if ctx.activity is None:
+            return make_error("unavailable", "activity not initialized")
+        action = str(envelope.payload.get("action", "")).strip()
+        if not action:
+            # Read-only query (D2.1): the panel needs the current state before
+            # it can render the switch it will later press. Reading is not
+            # deciding, so it must not append a ledger row.
+            state = await ctx.activity.companion_consent_state()
+            return make_conversation_event("project.consent", state)
+        try:
+            await ctx.activity.record_companion_consent(
+                action,
+                source_evidence_id=(
+                    str(envelope.payload["source_evidence_id"])
+                    if envelope.payload.get("source_evidence_id")
+                    else None
+                ),
+            )
+        except ValueError as exc:
+            return make_error("invalid_request", str(exc))
+        state = await ctx.activity.companion_consent_state()
+        return make_conversation_event("project.consent", state)
     if envelope.type == CommandType.PROJECT_CREATE:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
         title = str(envelope.payload.get("title", "共同故事"))
+        # The consent gate is checked here, in the shell-facing path, as well as
+        # inside the store. A client can always skip a client-side check, so the
+        # rule has to live where it cannot be skipped -- and the error has to
+        # name consent so the shell can offer the grant instead of guessing.
+        if str(envelope.payload.get("owner", "shared")).strip().casefold() == "companion":
+            state = await ctx.activity.companion_consent_state()
+            if not state.get("consented"):
+                return make_error("consent_required", "companion consent required")
         try:
             proj = await ctx.activity.create_story(
                 title=title,
@@ -459,6 +634,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                 ),
                 actor=str(envelope.payload.get("actor", "user")),
                 kind=str(envelope.payload.get("kind", "story")),
+                owner=str(envelope.payload.get("owner", "shared")),
             )
         except ValueError as exc:
             return make_error("project_error", str(exc))
@@ -498,8 +674,99 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     if envelope.type == CommandType.PROJECT_LIST:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
-        projects = await ctx.activity.list_projects()
+        # Owner filter passthrough (D2.1): "共同项目" and "她的作品" are the two
+        # lists a user actually wants; the store has had the filter since 0031
+        # but the shell-facing path never exposed it. An unknown value is a
+        # refusal, not a guess at what the client meant.
+        owner_raw = envelope.payload.get("owner")
+        owner = str(owner_raw) if isinstance(owner_raw, str) and owner_raw.strip() else None
+        try:
+            projects = await ctx.activity.list_projects(owner=owner)
+        except ValueError as exc:
+            return make_error("invalid_request", str(exc))
         return make_conversation_event("project.state", {"projects": projects})
+    # B4 step runtime. One block for all five commands so the "is it equipped"
+    # answer is identical everywhere: a shell must be able to tell "not
+    # available" from "Core is broken".
+    if envelope.type in {
+        CommandType.PROJECT_STEP_EXECUTE,
+        CommandType.PROJECT_STEP_GET,
+        CommandType.PROJECT_STEP_CANCEL,
+        CommandType.PROJECT_STEP_RETRY,
+        CommandType.PROJECT_STEP_LIST,
+    }:
+        if ctx.steps is None:
+            return make_error("unavailable", "step runtime not initialized")
+        from sora.application.activity_execution import StepError
+
+        try:
+            if envelope.type == CommandType.PROJECT_STEP_EXECUTE:
+                # normalize() is the validating entry point: it trims, checks the
+                # activity kind, caps the key length and refuses a companion step
+                # with no source evidence. Building a StepCommand here instead
+                # would let a payload past all of that.
+                normalized = ctx.steps.normalize(
+                    project_id=str(envelope.payload.get("project_id", "")),
+                    activity_kind=str(envelope.payload.get("activity_kind", "")),
+                    actor=str(envelope.payload.get("actor", "user")),
+                    trigger=str(envelope.payload.get("trigger", "manual")),
+                    idempotency_key=str(envelope.payload.get("idempotency_key", "")),
+                    expected_project_revision=envelope.payload.get("expected_project_revision"),
+                    input_refs=envelope.payload.get("input_refs") or [],
+                    proposal_id=(
+                        str(envelope.payload["proposal_id"])
+                        if envelope.payload.get("proposal_id")
+                        else None
+                    ),
+                )
+                snapshot = await ctx.steps.execute(normalized)
+            elif envelope.type == CommandType.PROJECT_STEP_GET:
+                snapshot = await ctx.steps.get(
+                    str(envelope.payload.get("project_id", "")),
+                    str(envelope.payload.get("step_id", "")),
+                )
+            elif envelope.type == CommandType.PROJECT_STEP_CANCEL:
+                snapshot = await ctx.steps.cancel(
+                    str(envelope.payload.get("project_id", "")),
+                    str(envelope.payload.get("step_id", "")),
+                )
+            elif envelope.type == CommandType.PROJECT_STEP_RETRY:
+                snapshot = await ctx.steps.retry(
+                    str(envelope.payload.get("project_id", "")),
+                    str(envelope.payload.get("step_id", "")),
+                    expected_attempt_id=str(envelope.payload.get("expected_attempt_id", "")),
+                    retry_key=str(envelope.payload.get("retry_key", "")),
+                )
+            else:
+                # The reconnect path: a window that missed broadcasts asks the
+                # database what finished, rather than an event log that could
+                # disagree with it. The watermark is a pair; a client that sends
+                # only the timestamp still works, it just cannot break ties.
+                mark = envelope.payload.get("watermark")
+                since = envelope.payload.get("since")
+                since_row = None
+                if isinstance(mark, dict):
+                    since = mark.get("ended_at")
+                    since_row = mark.get("row_id")
+                listed = await ctx.steps.list_recent(
+                    since=str(since) if since else None,
+                    since_row_id=int(since_row) if since_row is not None else None,
+                    project_id=str(envelope.payload.get("project_id") or "") or None,
+                    limit=int(envelope.payload.get("limit", 50)),
+                    latest=(
+                        int(envelope.payload["latest"])
+                        if envelope.payload.get("latest") is not None
+                        else None
+                    ),
+                )
+                return make_conversation_event("project.step.list", listed)
+        except StepError as exc:
+            # The code rides in the message because ErrorPayload is
+            # code+message only; a refusal is not an exception to the shell.
+            return make_error("step_error", f"{exc.code}: {exc}")
+        except (TypeError, ValueError) as exc:
+            return make_error("invalid_request", str(exc))
+        return make_conversation_event("project.step.state", {"step": snapshot.to_dict()})
     if envelope.type == CommandType.PROJECT_STATUS:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
@@ -752,6 +1019,107 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         except ValueError as exc:
             return make_error("goal_error", str(exc))
         return make_conversation_event("goal.state", {"goal": goal})
+    if envelope.type == CommandType.AUTONOMY_CONFIGURE:
+        # R12: the write entrance for the switch and the budget. Read-only
+        # before this, the only way to change either was an environment
+        # variable and a restart, which left "stop her now" with no
+        # user-reachable answer. Every decision lands in the ledger as an
+        # event, mirroring the consent gate, and a disable preempts the step
+        # in flight through the same coordinator a user turn uses.
+        if ctx.steps is None or ctx.autonomy_config is None:
+            return make_error("unavailable", "autonomy runtime not initialized")
+        if ctx.autonomy_policy is None or ctx.autonomy_budget is None:
+            # Same refusal as the read side: a context that never captured a
+            # policy has no running autonomy to reconfigure, and guessing one
+            # from the environment here would configure nothing that runs.
+            return make_error(
+                "unavailable", "autonomy policy not captured; run through the app factory"
+            )
+        from sora.application.autonomy_config import (
+            normalize_budget_dimension,
+            normalize_hours,
+        )
+
+        enabled = envelope.payload.get("enabled")
+        if not isinstance(enabled, bool):
+            return make_error("invalid_request", "enabled must be a boolean")
+        try:
+            start, end = normalize_hours(
+                envelope.payload.get("allowed_start_hour"),
+                envelope.payload.get("allowed_end_hour"),
+                current_start=int(ctx.autonomy_policy.allowed_start_hour),
+                current_end=int(ctx.autonomy_policy.allowed_end_hour),
+            )
+            budget_changes: dict[str, int] = {}
+            for dimension in ("request_count", "input_tokens", "output_tokens"):
+                if envelope.payload.get(dimension) is not None:
+                    budget_changes[dimension] = normalize_budget_dimension(
+                        envelope.payload[dimension], dimension
+                    )
+        except ValueError as exc:
+            return make_error("invalid_request", str(exc))
+        event = await ctx.autonomy_config.record(
+            enabled=enabled,
+            allowed_start_hour=start,
+            allowed_end_hour=end,
+            request_count=budget_changes.get("request_count"),
+            input_tokens=budget_changes.get("input_tokens"),
+            output_tokens=budget_changes.get("output_tokens"),
+            source_evidence_id=(
+                str(envelope.payload["source_evidence_id"])
+                if envelope.payload.get("source_evidence_id")
+                else None
+            ),
+        )
+        # Fold the full ledger over the values currently in force. The fold is
+        # idempotent for these semantics -- the last event always owns the
+        # switch and the hours, and absent budget dimensions inherit -- so
+        # reading the ledger once here and adopting its snapshot keeps the
+        # context, the step service and the diagnostic on one object instead
+        # of three copies that can disagree.
+        effective = await ctx.autonomy_config.effective(ctx.autonomy_policy, ctx.autonomy_budget)
+        was_enabled = bool(ctx.autonomy_policy.enabled)
+        now_enabled = bool(effective.policy.enabled)
+        ctx.autonomy_policy = effective.policy
+        ctx.autonomy_budget = effective.budget
+        # Budget semantics: "no new reservations beyond the new cap". Existing
+        # holds keep their encumbrance; the next reserve is measured against
+        # the new ceiling. Nothing already spent is refunded.
+        ctx.steps.update_budget_limits(effective.budget)
+        if was_enabled and not now_enabled and ctx.step_coordinator is not None:
+            # Constraint ①: turning her off mid-step preempts through the
+            # existing path. The attempt ends interrupted, the reservation
+            # stays unknown (the call may already be billed), the project
+            # stays active -- being switched off is not being cancelled.
+            await ctx.step_coordinator.invalidate(reason="autonomy_disabled")
+        if not was_enabled and now_enabled and ctx.autonomy_start_heartbeat is not None:
+            # Without this, enabling at runtime would only flip a flag nothing
+            # ever reads: the heartbeat did not exist because startup did not
+            # create it. Starting it is best-effort -- the ledger already has
+            # the decision, so a failed start is visible in `autonomy.status`
+            # as heartbeat_running=false rather than silently undoing the user.
+            try:
+                ctx.autonomy_start_heartbeat()
+            except Exception:  # noqa: BLE001 - scheduling must not fail the reply
+                logger.warning("autonomy.configure could not start the heartbeat")
+        status = await _autonomy_status_payload(ctx)
+        status["last_event"] = event.to_dict()
+        return make_conversation_event("autonomy.state", status)
+    if envelope.type == CommandType.AUTONOMY_STATUS:
+        # Read-only. The switch and the budget are environment variables read
+        # once at startup, so without this the only way to answer "why is she
+        # never acting on her own" is to read the source.
+        if ctx.steps is None:
+            return make_error("unavailable", "step runtime not initialized")
+        if ctx.autonomy_policy is None:
+            # A context that never captured a policy has no running autonomy to
+            # describe. Reporting a re-read of the environment here would be a
+            # guess dressed as an observation.
+            return make_error(
+                "unavailable", "autonomy policy not captured; run through the app factory"
+            )
+        status = await _autonomy_status_payload(ctx)
+        return make_conversation_event("autonomy.state", status)
     if envelope.type == CommandType.INITIATIVE_LIST:
         if ctx.initiatives is None:
             return make_error("unavailable", "initiatives not initialized")
@@ -801,6 +1169,24 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "vault service not initialized")
         from sora.application.vault_service import VaultServiceError
 
+        # Design §6.2 fixes the order: invalidate, then cancel, then unload the
+        # key. The previous code did the opposite -- it locked first and closed
+        # the gate afterwards -- which left a window where the VMK was already
+        # gone but a stamp with a matching generation was still honoured, so a
+        # step dispatched in that window was authorised against a key that no
+        # longer existed and failed as a confusing provider error.
+        #
+        # Invalidating first is also fail-closed: if lock() then raises, the gate
+        # stays shut and the next unlock is a deliberate act rather than a
+        # side effect of a failed call.
+        if envelope.type == CommandType.VAULT_LOCK and ctx.step_coordinator is not None:
+            # `close=True` rather than a plain bump: a generation can happen to
+            # match, but the keys are going away, so no further dispatch may be
+            # accepted at all. A bump would only refuse *results*.
+            try:
+                await ctx.step_coordinator.invalidate(reason="vault_lock", close=True)
+            except Exception:  # noqa: BLE001 - locking must not fail on this
+                pass
         try:
             if envelope.type == CommandType.VAULT_STATUS:
                 status = ctx.vault_service.status()
@@ -1220,8 +1606,12 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
         ack.reply_to = envelope.id
         await ws.send_json(ack.model_dump(mode="json"))
 
-        async def _push(type_: str, payload: dict[str, Any]) -> None:
-            await ws.send_json(make_conversation_event(type_, payload).model_dump(mode="json"))
+        async def _push(type_: str, payload: dict[str, Any], seq: int) -> None:
+            # The seq belongs on the envelope, which is the wire format, rather
+            # than duplicated inside the payload where the two could disagree.
+            event = make_conversation_event(type_, payload)
+            event.seq = seq
+            await ws.send_json(event.model_dump(mode="json"))
 
         ctx.add_emitter(_push)
         try:

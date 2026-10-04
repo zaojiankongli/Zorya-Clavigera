@@ -54,10 +54,16 @@ from sora.runtime.context import (
     PromptContextBuilder,
     PromptContextBuildResult,
     render_memory_fact,
+    with_preselection_drops,
 )
 from sora.runtime.prompt import (
     DEFAULT_PROMPT_ASSEMBLY_REGISTRY,
+    EPISODE_QUERY_MATCH_PRIORITY,
+    IMPORTANCE_PRIORITY_STEP,
     MEMORY_FACT_PRIORITY,
+    MEMORY_POLICY_PRIORITY,
+    RESPONSE_POLICY_PRIORITY,
+    TOOL_INSTRUCTIONS_PRIORITY,
     PromptAssemblyRegistry,
     PromptStepHandler,
 )
@@ -142,10 +148,16 @@ class RunController:
         context_trace_sink: ContextTraceSink | None = None,
         runtime_stage_registry: RuntimeStageRegistry | None = None,
         runtime_timing_sink: RuntimeTimingSink | None = None,
+        clock: Any | None = None,
+        step_coordinator: Any | None = None,
     ) -> None:
         self._store = store
         self._model = model
         self._emit = emit
+        # Life paths read injected time (B1); default is the wall clock.
+        from sora.ports.clock import SystemClock
+
+        self._clock = clock or SystemClock()
         # Facts reach memory through this pipeline, not through the rule table directly.
         # With nothing injected it is rules-only, which is the zero-Provider default; a
         # semantic strategy has to be built explicitly (see semantic_strategy_from_env)
@@ -178,6 +190,10 @@ class RunController:
         self._embedding = embedding
         self._intentions = intentions
         self._initiatives = initiatives
+        # B4.3: the user taking the floor withdraws permission for background
+        # work to keep going. Typed as Any to keep runtime free of an import
+        # edge into the application layer; the real assembly always passes one.
+        self._step_coordinator = step_coordinator
         self._max_tool_rounds = max_tool_rounds
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
@@ -250,6 +266,10 @@ class RunController:
         ]
         if missing:
             raise ValueError(f"prompt assembly step has no handler: {missing[0]}")
+
+    def has_active_run(self) -> bool:
+        """True while any conversation turn is in flight (life-loop busy gate)."""
+        return bool(self._active)
 
     def active_run_for(self, conversation_id: str) -> str | None:
         return self._by_conversation.get(conversation_id)
@@ -447,6 +467,16 @@ class RunController:
                         await self._initiatives.preempt_pending()
                     except Exception:
                         pass
+                if self._step_coordinator is not None:
+                    # B4.3: the same event withdraws permission for work already
+                    # in flight. Bumping the epoch does not cancel the network
+                    # call -- it makes the commit refuse the result, which is
+                    # the part that actually has to hold. Also best-effort: a
+                    # user's turn is never failed by this.
+                    try:
+                        await self._step_coordinator.invalidate(reason="user_turn")
+                    except Exception:
+                        pass
         except asyncio.CancelledError:
             self._publish_timing_trace(timing, "cancelled")
             raise
@@ -603,7 +633,7 @@ class RunController:
         if self._intentions is None or extract_user_intentions(user_text):
             return None
         proposed = await self._intentions.propose(
-            cue=user_text, now=datetime.now(UTC).isoformat()
+            cue=user_text, now=self._clock.now().isoformat()
         )
         if not proposed:
             return None
@@ -703,8 +733,8 @@ class RunController:
                 user_text, timing=timing
             )
         with timing.measure("context.preselection"):
-            prompt_context = self._context_builder.build(system, prompt_items)
-        context_items = list(prompt_context.items)
+            preselected = self._context_builder.build(system, prompt_items)
+        context_items = list(preselected.items)
         context_candidates: dict[str, Any] | None = None
         trace_id: str | None = None
         if self._cognition is not None:
@@ -858,7 +888,7 @@ class RunController:
                             source_ref="episodes:query_matches",
                             section="episodes",
                             instruction_class="subjective_interpretation",
-                            priority=65,
+                            priority=EPISODE_QUERY_MATCH_PRIORITY,
                         )
                     )
                 if retrieved and action == "answer":
@@ -874,7 +904,7 @@ class RunController:
                             source_ref="memory:policy",
                             section="memory",
                             instruction_class="system_rule",
-                            priority=95,
+                            priority=MEMORY_POLICY_PRIORITY,
                             required=True,
                         )
                     )
@@ -898,7 +928,8 @@ class RunController:
                                 section="memory",
                                 instruction_class="memory_fact",
                                 priority=MEMORY_FACT_PRIORITY
-                                + int(getattr(assertion, "importance_level", 0) or 0) * 10,
+                                + int(getattr(assertion, "importance_level", 0) or 0)
+                                * IMPORTANCE_PRIORITY_STEP,
                             )
                         )
                 elif action == "abstain":
@@ -913,7 +944,7 @@ class RunController:
                             source_ref="metacognition:abstain",
                             section="system",
                             instruction_class="system_rule",
-                            priority=100,
+                            priority=RESPONSE_POLICY_PRIORITY,
                             required=True,
                         )
                     )
@@ -926,7 +957,7 @@ class RunController:
                             source_ref="metacognition:clarify",
                             section="system",
                             instruction_class="system_rule",
-                            priority=100,
+                            priority=RESPONSE_POLICY_PRIORITY,
                             required=True,
                         )
                     )
@@ -945,15 +976,18 @@ class RunController:
                         "你可以调用提供的工具：低风险工具会自动执行并把结果回传给你；"
                         "需批准的工具在你调用后会请求用户批准，在你确认前不要假设它已执行。"
                     ),
-                    source_ref="tools:policy",
-                    section="tools",
-                    instruction_class="system_rule",
-                    priority=100,
-                    required=True,
+                        source_ref="tools:policy",
+                        section="tools",
+                        instruction_class="system_rule",
+                        priority=TOOL_INSTRUCTIONS_PRIORITY,
+                        required=True,
                 )
             )
         with timing.measure("context.selection"):
-            prompt_context = self._context_builder.build(prompt_context.base, context_items)
+            prompt_context = self._context_builder.build(preselected.base, context_items)
+        # An item eliminated before retrieval never reaches this second build; folding
+        # the preselection drops in is what makes a vanished section observable.
+        prompt_context = with_preselection_drops(prompt_context, preselected)
         system = prompt_context.rendered
         timing.set_context_profile(prompt_context.profile_id)
         timing.increment("context_item_count", len(prompt_context.items))

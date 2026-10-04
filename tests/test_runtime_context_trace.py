@@ -10,7 +10,7 @@ from sora.application.conversation import ConversationStore
 from sora.cognition.store import Assertion
 from sora.ports.model import ModelChunk
 from sora.runtime.context import ContextBudgetProfile, ContextBudgetProfileRegistry
-from sora.runtime.prompt import PromptAssemblyRegistry
+from sora.runtime.prompt import PromptAssemblyRegistry, PromptAssemblySpec
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
 
@@ -134,3 +134,60 @@ async def test_context_trace_sink_failure_does_not_fail_the_turn(runtime_context
         await asyncio.wait_for(active.task, timeout=5)
 
     assert model.systems
+
+
+@pytest.mark.asyncio
+async def test_a_preselection_drop_is_visible_in_the_published_trace(tmp_path: Path) -> None:
+    """An item eliminated before retrieval never reaches the final build.
+
+    The budget pass runs twice: once before retrieval, once after. An item dropped in
+    the first pass used to vanish from the published trace entirely -- included_ids
+    and dropped_ids both empty -- so a whole section could disappear silently under a
+    tight budget.
+    """
+
+    engine = await create_engine(tmp_path / "preselection.db")
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    traces: list[dict[str, object]] = []
+    # The registry only carries the spec; "persona.self_life" resolves to the
+    # runtime's built-in handler, whose text plus the static base exceeds this
+    # profile's budget, so the item is eliminated at preselection.
+    runs = RunController(
+        store,
+        _CapturingModel(),
+        lambda _kind, _payload: asyncio.sleep(0),
+        prompt_registry=PromptAssemblyRegistry.from_specs(
+            (
+                PromptAssemblySpec(
+                    "persona.self_life",
+                    15,
+                    kind="persona_self_life",
+                    section="persona",
+                    priority=40,
+                    instruction_class="subjective_interpretation",
+                ),
+            )
+        ),
+        context_profile_registry=ContextBudgetProfileRegistry.from_profiles(
+            (ContextBudgetProfile("preselection-test", 60),)
+        ),
+        context_profile_id="preselection-test",
+        context_trace_sink=traces.append,
+    )
+    try:
+        started = await runs.send(conversation_id=None, text="你好")
+        active = runs._active.get(started["run_id"])
+        if active is not None:
+            await asyncio.wait_for(active.task, timeout=5)
+
+        assert traces
+        trace = traces[-1]
+        assert "persona.self_life" not in trace["included_ids"]
+        assert "persona.self_life" in trace["dropped_ids"]
+        reasons = {entry["id"]: entry["reason"] for entry in trace["dropped"]}
+        assert reasons["persona.self_life"] == "preselection"
+    finally:
+        for run_id in list(runs._active):
+            await runs.cancel(run_id)
+        await dispose_engine(engine)

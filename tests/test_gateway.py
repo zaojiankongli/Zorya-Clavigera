@@ -597,7 +597,9 @@ async def test_approval_and_url_events_are_desktop_only(setup, tmp_path):
     s = setup
     events = []
 
-    async def record(kind, payload):
+    async def record(kind, payload, seq=0):
+        # `seq` is accepted and ignored: emitters now receive the broadcast
+        # sequence, and this test is about the events themselves.
         events.append((kind, payload))
 
     class ApprovalModel:

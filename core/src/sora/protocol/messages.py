@@ -48,6 +48,13 @@ class CommandType(StrEnum):
     PROJECT_QUESTION_STATUS = "project.question.status"
     PROJECT_DECISION_ADD = "project.decision.add"
     PROJECT_NEXT_STEP_SET = "project.next_step.set"
+    PROJECT_COMPANION_CONSENT = "project.companion.consent"
+    PROJECT_STEP_EXECUTE = "project.step.execute"
+    PROJECT_STEP_GET = "project.step.get"
+    PROJECT_STEP_CANCEL = "project.step.cancel"
+    PROJECT_STEP_RETRY = "project.step.retry"
+    PROJECT_STEP_LIST = "project.step.list"
+    LIFE_STATUS = "life.status"
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"
     AGREEMENT_SUPERSEDE = "agreement.supersede"
@@ -65,6 +72,8 @@ class CommandType(StrEnum):
     INITIATIVE_LIST = "initiative.list"
     INITIATIVE_DECIDE = "initiative.decide"
     INITIATIVE_ARBITRATE = "initiative.arbitrate"
+    AUTONOMY_STATUS = "autonomy.status"
+    AUTONOMY_CONFIGURE = "autonomy.configure"
     VAULT_STATUS = "vault.status"
     VAULT_UNLOCK = "vault.unlock"
     VAULT_LOCK = "vault.lock"
@@ -130,6 +139,7 @@ class EventType(StrEnum):
     MEMORY_STATE = "memory.state"
     COGNITION_STATE = "cognition.state"
     PROJECT_STATE = "project.state"
+    LIFE_STATE = "life.state"
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"
@@ -174,6 +184,13 @@ class HelloAckPayload(BaseModel):
     protocol_v: int
     protocol_revision: int
     data_dir: str
+    # Which Core process this is, and how many broadcasts it has already made.
+    # Together they turn "my last seq was 40" into an answerable question: if the
+    # boot_id still matches, the gap is catchable; if it does not, the counter
+    # was reset and the client must re-query rather than ask for events that no
+    # longer exist (design §9, multi-window M1).
+    boot_id: str = ""
+    event_seq: int = 0
 
 
 class HealthStatePayload(BaseModel):
@@ -199,12 +216,16 @@ def make_health_get_command() -> Envelope:
     return Envelope(type=CommandType.HEALTH_GET, payload={})
 
 
-def make_hello_ack(*, core_version: str, data_dir: str) -> Envelope:
+def make_hello_ack(
+    *, core_version: str, data_dir: str, boot_id: str = "", event_seq: int = 0
+) -> Envelope:
     payload = HelloAckPayload(
         core_version=core_version,
         protocol_v=PROTOCOL_V,
         protocol_revision=PROTOCOL_REVISION,
         data_dir=data_dir,
+        boot_id=boot_id,
+        event_seq=event_seq,
     )
     return Envelope(type=EventType.HELLO_ACK, payload=payload.model_dump())
 

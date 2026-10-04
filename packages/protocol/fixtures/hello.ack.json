@@ -12,6 +12,8 @@
     "core_version": "0.1.0",
     "protocol_v": 1,
     "protocol_revision": 0,
-    "data_dir": "C:/Users/demo/AppData/Local/Sora/data"
+    "data_dir": "C:/Users/demo/AppData/Local/Sora/data",
+    "boot_id": "",
+    "event_seq": 0
   }
 }

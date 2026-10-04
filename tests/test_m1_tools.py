@@ -168,10 +168,12 @@ async def test_multi_emitter_broadcast() -> None:
     a: list[tuple[str, dict]] = []
     b: list[tuple[str, dict]] = []
 
-    async def ea(t: str, p: dict) -> None:
+    async def ea(t: str, p: dict, seq: int = 0) -> None:
+        # `seq` is accepted and ignored: this asserts fan-out to every
+        # registered window, not the sequence numbering (see test_event_seq.py).
         a.append((t, p))
 
-    async def eb(t: str, p: dict) -> None:
+    async def eb(t: str, p: dict, seq: int = 0) -> None:
         b.append((t, p))
 
     async def health() -> bool:

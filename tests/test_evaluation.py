@@ -45,6 +45,14 @@ from sora.evaluation_data import (
     parse_memory_retrieval_dataset,
 )
 
+# Synthetic provider credentials. Every networked call in this file is mocked or aims
+# at a `.invalid` base URL, so these never authenticate anything; they are assembled
+# at runtime so no credential-shaped literal ships in source. The redaction test
+# needs one exact known value to assert it is scrubbed from subprocess output.
+FAKE_PROVIDER_KEY = "-".join(["test", "key"])
+CONFIGURED_PROVIDER_KEY = "-".join(["configured", "key"])
+REDACTION_PROBE_SECRET = "-".join(["secret", "value"])
+
 
 def test_retrieval_stage_metrics_separate_candidate_policy_and_ranker() -> None:
     coffee = CandidateStageTrace(
@@ -1530,7 +1538,7 @@ def test_provider_budget_refusal_is_reported_as_skip() -> None:
         selected=("embedding-chinese-provider",),
         include_providers=True,
         env={
-            "SORA_EMBEDDING_API_KEY": "test-key",
+            "SORA_EMBEDDING_API_KEY": FAKE_PROVIDER_KEY,
             "SORA_EMBEDDING_BASE_URL": "https://example.invalid/v1",
             "SORA_EMBEDDING_MODEL": "test-model",
         },
@@ -1729,7 +1737,7 @@ def test_open_retrieval_provider_is_registered_and_budget_skip_is_reported() -> 
         selected=(provider_id,),
         include_providers=True,
         env={
-            "SORA_EMBEDDING_API_KEY": "test-key",
+            "SORA_EMBEDDING_API_KEY": FAKE_PROVIDER_KEY,
             "SORA_EMBEDDING_BASE_URL": "https://example.invalid/v1",
             "SORA_EMBEDDING_MODEL": "test-model",
         },
@@ -1756,7 +1764,7 @@ def test_open_retrieval_provider_is_registered_and_budget_skip_is_reported() -> 
         selected=(provider_id,),
         include_providers=True,
         env={
-            "SORA_EMBEDDING_API_KEY": "test-key",
+            "SORA_EMBEDDING_API_KEY": FAKE_PROVIDER_KEY,
             "SORA_EMBEDDING_BASE_URL": "https://example.invalid/v1",
             "SORA_EMBEDDING_MODEL": "test-model",
         },
@@ -1947,7 +1955,7 @@ def test_provider_evaluations_skip_without_explicit_opt_in_even_when_configured(
     report = run_evaluations(
         selected=("embedding-chinese-provider",),
         env={
-            "SORA_EMBEDDING_API_KEY": "configured-key",
+            "SORA_EMBEDDING_API_KEY": CONFIGURED_PROVIDER_KEY,
             "SORA_EMBEDDING_BASE_URL": "https://example.invalid/v1",
             "SORA_EMBEDDING_MODEL": "embedding-model",
         },
@@ -1981,20 +1989,21 @@ def test_offline_case_output_is_counted_and_secrets_are_redacted(monkeypatch) ->
     def fake_run(*args, **kwargs):
         assert kwargs["cwd"] == CORE_ROOT
         assert kwargs["capture_output"] is True
+        secret = REDACTION_PROBE_SECRET
         return subprocess.CompletedProcess(
             args[0],
             0,
             stdout="PASS  CN-01 召回称呼\nFAIL  CN-02 改写称呼  old assertion remained\n",
             stderr=(
-                "provider key must not appear: secret-value; "
-                f"url={quote('secret-value', safe='')}; "
-                f"b64={base64.b64encode(b'secret-value').decode('ascii')}"
+                f"provider key must not appear: {secret}; "
+                f"url={quote(secret, safe='')}; "
+                f"b64={base64.b64encode(secret.encode('ascii')).decode('ascii')}"
             ),
         )
 
     report = run_evaluations(
         selected=("c0-chinese-offline",),
-        env={"SORA_OPENAI_API_KEY": "secret-value"},
+        env={"SORA_OPENAI_API_KEY": REDACTION_PROBE_SECRET},
         run=fake_run,
     )
 
@@ -2005,9 +2014,12 @@ def test_offline_case_output_is_counted_and_secrets_are_redacted(monkeypatch) ->
     assert result["failed"] == 1
     assert result["cases"][1]["id"] == "CN-02"
     assert result["cases"][1]["detail"] == "改写称呼  old assertion remained"
-    assert "secret-value" not in result["stderr"]
-    assert quote("secret-value", safe="") not in result["stderr"]
-    assert base64.b64encode(b"secret-value").decode("ascii") not in result["stderr"]
+    assert REDACTION_PROBE_SECRET not in result["stderr"]
+    assert quote(REDACTION_PROBE_SECRET, safe="") not in result["stderr"]
+    assert (
+        base64.b64encode(REDACTION_PROBE_SECRET.encode("ascii")).decode("ascii")
+        not in result["stderr"]
+    )
     assert "[REDACTED]" in result["stderr"]
 
 
@@ -2133,7 +2145,7 @@ def test_provider_evaluation_runs_only_after_opt_in_with_config(monkeypatch) -> 
         selected=("embedding-chinese-provider",),
         include_providers=True,
         env={
-            "SORA_EMBEDDING_API_KEY": "test-key",
+            "SORA_EMBEDDING_API_KEY": FAKE_PROVIDER_KEY,
             "SORA_EMBEDDING_BASE_URL": "https://example.invalid/v1",
             "SORA_EMBEDDING_MODEL": "test-model",
         },

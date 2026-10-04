@@ -56,6 +56,10 @@ DEFAULT_CONTEXT_BUDGET_EVAL_PROFILES = (
     ),
 )
 
+# A stored confidence in [0, 1] becomes a 0-10 contribution to the fact's priority.
+# Named so the scale reads as a design choice rather than a magic 10 next to a 70.
+CONFIDENCE_DECILE_SCALE = 10
+
 
 def _importance_level(value: Any) -> int:
     if isinstance(value, int) and not isinstance(value, bool):
@@ -71,7 +75,11 @@ def _importance_level(value: Any) -> int:
 
 def _fact_priority(fact: Mapping[str, Any]) -> int:
     confidence = fact.get("confidence")
-    confidence_score = int(float(confidence) * 10) if isinstance(confidence, (int, float)) else 0
+    confidence_score = (
+        int(float(confidence) * CONFIDENCE_DECILE_SCALE)
+        if isinstance(confidence, (int, float))
+        else 0
+    )
     return 70 + _importance_level(fact.get("importance_tier")) * 20 + confidence_score
 
 
