@@ -140,8 +140,13 @@ ruff 可执行文件、`uv.lock` 钉的是 **0.16.8**。0.12.4 仍会跑已在 0
 在 40 个我没碰过的历史文件上报错——那不是回归，是版本错配。本批以
 `uvx ruff@0.16.8 check src ../tests scripts ../scripts` 作为门禁读数（**All checks passed**），
 并修掉我自己上一批提交里的 1 处 E501（`tests/test_logging_api.py:74`）。
-环境需要一次 `uv sync --extra dev --extra vector` 才能把 `uv run ruff` 恢复到锁定版本；
-当时本机有并发会话在跑，未擅自同步。
+**根因与修法（同日晚些时候查明，纠正本节先前写法）**：venv 里其实装着 ruff 包，
+只是缺 `Scripts/ruff.exe`，`uv run` 找不到便回落 PATH。补 shim 就够
+（`uv pip install --reinstall "ruff==0.16.8"`），修完 `uv run ruff --version` = 0.16.8 且
+`uv run ruff check src ../tests scripts ../scripts` All checks passed。
+先前写的「需要一次 `uv sync` 才能恢复锁版」是错的：sync 反而会剪掉不在锁里的按需安装
+（pyinstaller、sqlcipher3、setuptools、pywin32-ctypes），实测已按原版本装回，
+并把这两条写进 AGENTS 的「环境注意」。
 
 ### S6 Verification
 

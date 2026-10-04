@@ -83,6 +83,18 @@ pnpm build
 pnpm tauri dev
 ```
 
+## 环境注意（sync 与 lint 版本）
+
+- `uv sync --extra dev --extra vector` 会**剪掉不在 `uv.lock` 里的按需安装**：
+  `pyinstaller`、`sqlcipher3`、`setuptools`、`pywin32-ctypes` 都会被移除。
+  `build_core_exe.ps1` 会自己重装 pyinstaller，但 `sqlcipher3` 不会自己回来——
+  同步后若需要它，按原版本装回：`uv pip install sqlcipher3==0.6.2`（先 `uv pip list` 核对）。
+- venv 里可能**装着 ruff 包却没有 `Scripts/ruff.exe`**，此时 `uv run ruff` 落到 PATH 上
+  别的 Python 的旧 ruff（本机是 0.12.4，仍跑已在 0.16 移除的 UP038，于是在上百个未触碰的
+  历史文件上报错）。修法是补上 shim 而不是改代码：`uv pip install --reinstall "ruff==<锁版>"`。
+- 报 lint 回归之前先 `uv run ruff --version` 与 `uv.lock` 对一次；
+  两者不一致时，任何"违规"读数都不算证据。
+
 ## 可选环境变量
 
 | 变量 | 作用 |

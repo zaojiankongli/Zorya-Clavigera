@@ -56,6 +56,8 @@
 | `scripts/frozen_smoke.py` | `FROZEN_SMOKE_OK`（含 "no token in runtime logs"，ADR-06）；经聚合门 `perf_all.py --only frozen-smoke` 同样 `PERF_ALL_OK`（2.9s） |
 | 变异反打 A：`resolve_paths` 不再读变量 → 恰好变量那条用例红 | 已复原 |
 | 变异反打 B：`open_store` 不再发布变量 → 恰好两条旗标用例红 | 已复原 |
+| 聚合门 `uv run python scripts/perf_all.py`（全 18 步，非 --quick） | **18/18 ok，0 FAIL**，`PERF_ALL_OK`，269.9s——含 `protocol_drift.py`（新命令枚举与已提交 TS 一致）、`shell_build.py`、`e2e_memory.py`、`frozen_smoke.py`（本批改过它的期望值）、`explain_hotpaths.py`（本批新增归档那条）、`stmt_attribution.py`、`db_growth.py` |
+| 工具链修复 | venv 里没有 `Scripts/ruff.exe` 才是 `uv run ruff` 落到 PATH 旧版的根因；`uv pip install --reinstall ruff==0.16.8` 补回 shim 后 `uv run ruff --version = 0.12.4→0.16.8`，`uv run ruff check src ../tests scripts ../scripts` = All checks passed。另记：`uv sync --extra dev --extra vector` 会剪掉不在锁里的按需安装（pyinstaller / sqlcipher3 / setuptools / pywin32-ctypes），本批已按原版本装回并写进 AGENTS 的环境注意 |
 
 ### 顺带纠正的一道门禁：`frozen_smoke.py` 把缺陷当成了期望值
 
