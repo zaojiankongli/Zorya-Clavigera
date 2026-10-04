@@ -30,3 +30,6 @@ output/
 
 # Qoder hook state: ephemeral baselines containing full source snapshots
 .mimosa/
+
+# Local agent episodic memory (session notes; not a project deliverable)
+.workbuddy/
