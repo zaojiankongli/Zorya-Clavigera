@@ -244,7 +244,7 @@ function memoryLabel(hit: { predicate: string; object: string }): string {
   const labels: Record<string, string> = {
     name: "称呼", name_avoid: "避免的称呼", lives_in: "居住地", likes: "喜欢", dislikes: "不喜欢",
     sensitive_to: "敏感", has_pet: "宠物", works_as: "职业", likes_season: "喜欢的季节",
-    routine: "作息", origin: "老家", skill: "技能",
+    routine: "作息", origin: "老家", skill: "技能", possession: "所有物", team: "团队",
   };
   return `${labels[hit.predicate] ?? hit.predicate}：${hit.object}`;
 }

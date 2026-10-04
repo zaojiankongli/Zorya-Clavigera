@@ -1,0 +1,256 @@
+<script setup lang="ts">
+import { onMounted, ref, watch } from "vue";
+import { Bot, RefreshCw } from "@lucide/vue";
+import type { SendFn } from "./SettingsPanel.vue";
+
+// B4 R12 / D2.4: the shell's view of "may she act on her own". Every value here
+// is a Core answer (`autonomy.status` / `autonomy.configure`); the page keeps
+// no shadow copy of the switch, because a local flag that outlives its reply
+// is exactly the "looks enabled, does nothing" lie the diagnostic face exists
+// to prevent. The three authorizations stay distinct on purpose: 同意维护
+// (ProjectPanel's consent gate) ≠ 自动推进 (this switch) ≠ 联网预算 (the caps
+// below) — turning one on must never quietly turn on the others.
+const props = defineProps<{ send: SendFn; authed: boolean }>();
+
+type AutonomyStatus = {
+  enabled: boolean;
+  policy: {
+    allowed_start_hour: number;
+    allowed_end_hour: number;
+    max_steps_per_tick: number;
+    only_companion_projects: boolean;
+  };
+  available_kinds: string[];
+  gates: Array<{ gate: string; passing: boolean | null; unknown?: boolean }>;
+  blocked_by: string | null;
+  blocked_by_all: string[];
+  actionable: string[];
+  last_reason: string | null;
+  heartbeat_running: boolean | null;
+  budget: {
+    request_count: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+  } | null;
+  last_event: {
+    event_id: string;
+    enabled: boolean;
+    allowed_start_hour: number;
+    allowed_end_hour: number;
+    request_count: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    created_at: string;
+  } | null;
+};
+
+const status = ref<AutonomyStatus | null>(null);
+const busy = ref(false);
+const error = ref("");
+// Editable copies: only committed back on 保存, never half-typed.
+const hoursStart = ref<number | null>(null);
+const hoursEnd = ref<number | null>(null);
+const budgetRequests = ref<string>("");
+const budgetInput = ref<string>("");
+const budgetOutput = ref<string>("");
+
+const gateLabel = (gate: string) =>
+  ({
+    disabled: "总开关已关",
+    outside_allowed_hours: "不在允许时段",
+    vault_sealed: "保险库已锁定",
+    busy: "正在和你说话",
+    pending_tools: "有等待批准的工具",
+    consent_required: "未同意维护项目",
+    no_work_pending: "没有待推进的事",
+    no_executor: "没有可用的执行器",
+  })[gate] ?? gate;
+
+const reasonLabel = (reason: string | null) => {
+  if (!reason) return "—";
+  if (reason === "executed") return "刚刚推进了一步";
+  if (reason === "no_candidate") return "队列为空";
+  return gateLabel(reason);
+};
+
+function fillEditors(row: AutonomyStatus) {
+  hoursStart.value = row.policy.allowed_start_hour;
+  hoursEnd.value = row.policy.allowed_end_hour;
+  budgetRequests.value = row.budget?.request_count?.toString() ?? "";
+  budgetInput.value = row.budget?.input_tokens?.toString() ?? "";
+  budgetOutput.value = row.budget?.output_tokens?.toString() ?? "";
+}
+
+async function refresh() {
+  if (!props.authed || busy.value) return;
+  busy.value = true;
+  error.value = "";
+  try {
+    const reply = await props.send("autonomy.status", {}, ["autonomy.state"]);
+    status.value = reply.payload as unknown as AutonomyStatus;
+    fillEditors(status.value);
+  } catch (cause) {
+    error.value = String(cause);
+  } finally {
+    busy.value = false;
+  }
+}
+
+async function configure(payload: Record<string, unknown>) {
+  busy.value = true;
+  error.value = "";
+  try {
+    // The reply IS the next status (same builder in Core), so one round trip
+    // both applies the change and re-renders the truth.
+    const reply = await props.send("autonomy.configure", payload, ["autonomy.state"]);
+    status.value = reply.payload as unknown as AutonomyStatus;
+    fillEditors(status.value);
+  } catch (cause) {
+    error.value = String(cause);
+    // A refused configure must not leave the editors claiming the change took.
+    if (status.value) fillEditors(status.value);
+  } finally {
+    busy.value = false;
+  }
+}
+
+const toggle = () => status.value && void configure({ enabled: !status.value.enabled });
+
+function saveHours() {
+  if (hoursStart.value == null || hoursEnd.value == null) return;
+  void configure({ enabled: status.value?.enabled ?? false, allowed_start_hour: hoursStart.value, allowed_end_hour: hoursEnd.value });
+}
+
+function saveBudget() {
+  if (!status.value) return;
+  const payload: Record<string, unknown> = { enabled: status.value.enabled };
+  for (const [field, raw] of [
+    ["request_count", budgetRequests.value],
+    ["input_tokens", budgetInput.value],
+    ["output_tokens", budgetOutput.value],
+  ] as const) {
+    const trimmed = raw.trim();
+    if (trimmed === "") continue; // empty = this decision says nothing about it
+    const value = Number(trimmed);
+    if (!Number.isInteger(value) || value < 0) {
+      error.value = "预算必须是不少于 0 的整数（留空表示不改动）";
+      return;
+    }
+    payload[field] = value;
+  }
+  void configure(payload);
+}
+
+watch(
+  () => props.authed,
+  (authed) => {
+    if (authed) void refresh();
+  },
+);
+onMounted(() => void refresh());
+</script>
+
+<template>
+  <section class="autonomy-panel" data-testid="autonomy-panel">
+    <div class="section-heading">
+      <h2><Bot :size="16" />她的自主推进</h2>
+      <button class="icon-button ghost" title="刷新自主状态" aria-label="刷新自主状态" :disabled="!authed || busy" @click="refresh">
+        <RefreshCw :size="15" />
+      </button>
+    </div>
+    <p class="autonomy-intro">
+      三件事相互独立：<strong>同意维护项目</strong>（项目页里逐项授权）让她可以有作品；
+      <strong>自动推进</strong>（这里的开关）决定她能否不打扰你时自己向前走一步；
+      <strong>预算</strong>限制她每天最多花多少。关掉推进不会收回已有作品，也不会停止提醒。
+    </p>
+
+    <p v-if="error" class="autonomy-error" role="alert">{{ error }}</p>
+
+    <template v-if="status">
+      <div class="autonomy-switch-row">
+        <div class="autonomy-switch-text">
+          <span class="autonomy-switch-title">允许她在允许时段内自主推进一步</span>
+          <span class="autonomy-switch-sub" data-testid="autonomy-heartbeat">
+            心跳{{ status.heartbeat_running === null ? "状态未知" : status.heartbeat_running ? "运行中" : "未运行" }}
+            <template v-if="!status.heartbeat_running && status.enabled">（开了开关但心跳未运行，她不会动）</template>
+          </span>
+        </div>
+        <button
+          class="autonomy-toggle"
+          data-testid="autonomy-toggle"
+          :data-state="status.enabled ? 'on' : 'off'"
+          :disabled="busy"
+          @click="toggle"
+        >{{ status.enabled ? "已开启 · 点击关闭" : "已关闭 · 点击开启" }}</button>
+      </div>
+
+      <div class="autonomy-blocked" data-testid="autonomy-blocked">
+        <span>当前状态</span>
+        <span :data-state="status.enabled ? 'on' : 'off'">
+          {{ status.enabled ? `她在允许时段会推进；最近一次心跳：${reasonLabel(status.last_reason)}` : "已关闭：她不会自己花预算或动你的项目" }}
+        </span>
+      </div>
+      <p v-if="status.blocked_by" class="autonomy-hint">
+        首要待解：{{ gateLabel(status.blocked_by) }}<template v-if="status.blocked_by_all.length > 1">（共 {{ status.blocked_by_all.length }} 项待解）</template>
+      </p>
+
+      <div class="autonomy-form">
+        <label class="autonomy-field">
+          允许时段
+          <span class="autonomy-field-inputs">
+            <input v-model.number="hoursStart" type="number" min="0" max="23" aria-label="允许开始小时" @keyup.enter="saveHours" />
+            <span>至</span>
+            <input v-model.number="hoursEnd" type="number" min="0" max="23" aria-label="允许结束小时" @keyup.enter="saveHours" />
+            <span>点（本机时间，不含结束点）</span>
+          </span>
+        </label>
+        <button type="button" data-testid="autonomy-save-hours" :disabled="busy" @click="saveHours">保存时段</button>
+      </div>
+
+      <div class="autonomy-form">
+        <div class="autonomy-field">
+          <span>每日预算</span>
+          <span class="autonomy-budget-grid">
+            <label>调用次数<input v-model="budgetRequests" inputmode="numeric" aria-label="每日调用上限" /></label>
+            <label>输入 token<input v-model="budgetInput" inputmode="numeric" aria-label="每日输入上限" /></label>
+            <label>输出 token<input v-model="budgetOutput" inputmode="numeric" aria-label="每日输出上限" /></label>
+          </span>
+          <span class="autonomy-hint">留空表示不改这项；改成 0 = 今天不再新增调用。已发生的消耗不会被退还。</span>
+        </div>
+        <button type="button" data-testid="autonomy-save-budget" :disabled="busy" @click="saveBudget">保存预算</button>
+      </div>
+
+      <p v-if="status.last_event" class="muted" data-testid="autonomy-last-event">
+        最近一次决定：{{ status.last_event.enabled ? "开启" : "关闭" }} · {{ status.last_event.allowed_start_hour }}–{{ status.last_event.allowed_end_hour }} 点
+      </p>
+    </template>
+    <p v-else class="muted">正在读取自主状态…</p>
+  </section>
+</template>
+
+<style scoped>
+.autonomy-panel { border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; background: #fff; display: grid; gap: 6px; margin-top: 18px; }
+.section-heading { display: flex; justify-content: space-between; align-items: center; }
+.section-heading h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 550; }
+.autonomy-intro { margin: 4px 0 8px; color: var(--muted); font-size: 12px; line-height: 1.8; }
+.autonomy-intro strong { color: inherit; }
+.autonomy-switch-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid #edf1ee; }
+.autonomy-switch-text { display: grid; gap: 3px; }
+.autonomy-switch-title { font-size: 13px; }
+.autonomy-switch-sub { color: var(--muted); font-size: 11px; }
+.autonomy-toggle { border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; white-space: nowrap; }
+.autonomy-toggle[data-state="on"] { border-color: #d8b0b6; background: #f7eced; color: #7d4550; }
+.autonomy-blocked { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid #edf1ee; }
+.autonomy-blocked > :last-child { text-align: right; }
+.autonomy-hint { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
+.autonomy-form { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 0 4px; border-top: 1px solid #edf1ee; font-size: 12px; }
+.autonomy-field { display: grid; gap: 5px; min-width: 0; }
+.autonomy-field-inputs { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.autonomy-field input { width: 76px; border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; background: white; color: inherit; font: inherit; font-size: 12px; }
+.autonomy-budget-grid { display: grid; grid-template-columns: repeat(3, minmax(90px, auto)); gap: 8px; }
+.autonomy-budget-grid label { display: grid; gap: 3px; color: var(--muted); }
+.autonomy-budget-grid input { width: 100%; }
+.autonomy-form button { align-self: center; border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; white-space: nowrap; }
+.autonomy-error { color: #a2535f; font-size: 12px; margin: 0; }
+.muted { color: var(--muted); font-size: 12px; }
+</style>

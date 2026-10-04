@@ -1,0 +1,233 @@
+// D2-a vertical: the first life loop a user can actually see and control.
+// Real Core + real browser, the same substitution as memory.e2e.mjs, but this
+// file walks the companion-project chain end to end:
+//
+//   同意维护 → 她的项目出现在「她的作品」→ 她做一步 → 版本 +1 且历史可见
+//   → 撤回同意 → 按钮失效 → 设置页的自主开关能开关并启动心跳
+//
+// The project and its evidenced next step are created over a raw protocol
+// socket from inside the page, which is exactly how they arrive in real use
+// (her turn produces the evidence); the user-facing half — consent, filter,
+// step button, revoke — is driven through the real UI.
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtempSync, mkdirSync, appendFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(shell, "..");
+const artifacts = path.join(root, "output", "playwright", "life-project");
+mkdirSync(artifacts, { recursive: true });
+const data = mkdtempSync(path.join(tmpdir(), "sora-life-e2e-"));
+const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+delete env.SORA_OPENAI_API_KEY;
+delete env.SORA_MIMO_API_KEY;
+const processes = [];
+let browser;
+let page;
+const errors = [];
+const report = { steps: [], dataDir: data };
+
+function launch(executable, args, cwd) {
+  const proc = spawn(executable, args, { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  processes.push(proc);
+  return proc;
+}
+
+function teeStderr(proc, name) {
+  const file = path.join(artifacts, `${name}.stderr.log`);
+  proc.stderr.on("data", (chunk) => appendFileSync(file, chunk));
+}
+
+function matchOutput(proc, expression) {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timeout = setTimeout(() => reject(new Error(`startup timed out waiting for ${expression}`)), 30000);
+    proc.stdout.on("data", (chunk) => {
+      output += chunk.toString().replace(/\x1b\[[0-9;]*m/g, "");
+      const match = output.match(expression);
+      if (match) { clearTimeout(timeout); resolve(match); }
+    });
+    proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
+    proc.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`startup exited: ${code}`)); });
+    proc.stderr.on("data", () => {});
+  });
+}
+
+function passed(name) {
+  report.steps.push(name);
+  console.log(`PASS ${name}`);
+}
+
+try {
+  const portProbe = createServer();
+  portProbe.listen(0, "127.0.0.1");
+  await once(portProbe, "listening");
+  const vitePort = portProbe.address().port;
+  await new Promise((resolve) => portProbe.close(resolve));
+  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"),
+    ["-m", "sora", "--data-dir", data, "--host", "127.0.0.1", "--port", "0"], path.join(root, "core"));
+  teeStderr(core, "core");
+  const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
+  const [, token, host, portText] = ready;
+  const port = Number(portText);
+  const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
+    "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
+  await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
+  browser = await chromium.launch({ headless: true });
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.exposeFunction("soraTestHealth", async () => {
+    const response = await fetch(`http://${host}:${port}/health`);
+    assert.equal(response.ok, true);
+    return response.json();
+  });
+  await page.addInitScript(({ host, port, token, data }) => {
+    const state = { phase: "ready", ready: { version: "e2e", protocol_v: 1, host, port, token, data_dir: data },
+      error: null, restarts: 0 };
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: (callback) => callback,
+      invoke: async (command) => {
+        if (command === "core_status" || command === "core_restart") return state;
+        if (command === "core_health") return window.soraTestHealth();
+        if (command === "toggle_float_window") return true;
+        if (command === "provider_config_get") return {};
+        if (command === "provider_config_set") return [];
+        if (command === "body_status") return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+        if (command.startsWith("body_")) return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+        throw new Error(`unsupported bridge call: ${command}`);
+      },
+    };
+    // One protocol socket per call, speaking the same auth-first loopback
+    // contract as the shell. Used for the companion-side setup (her project,
+    // its evidenced next step) that in production arrives from her own turn.
+    window.soraTestRpc = (type, payload) => new Promise((resolve, reject) => {
+      const socket = new WebSocket(`ws://${host}:${port}/ws`);
+      const id = crypto.randomUUID();
+      const fail = (error) => { try { socket.close(); } catch { /* already closed */ } reject(error); };
+      const timer = setTimeout(() => fail(new Error(`rpc ${type} timed out`)), 15000);
+      socket.onopen = () => socket.send(JSON.stringify({ v: 1, revision: 0, type: "auth", payload: { token } }));
+      socket.onmessage = (event) => {
+        const reply = JSON.parse(event.data);
+        if (reply.type === "hello.ack") {
+          socket.send(JSON.stringify({ v: 1, revision: 0, id, type, payload }));
+          return;
+        }
+        if (reply.reply_to !== id) return;
+        clearTimeout(timer);
+        socket.close();
+        if (reply.type === "error") reject(new Error(`${reply.payload.code}: ${reply.payload.message}`));
+        else resolve(reply.payload);
+      };
+      socket.onerror = () => fail(new Error(`rpc ${type} socket error`));
+    });
+  }, { host, port, token, data });
+  await page.goto(`http://127.0.0.1:${vitePort}/`, { waitUntil: "domcontentloaded" });
+  await page.locator('.connection-state[data-state="authed"]').waitFor();
+  await page.getByText("便捷模式").click();
+  await page.getByRole("button", { name: "创建保险库" }).click();
+  await page.getByPlaceholder("例如：阿策").fill("阿策");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "完成引导" }).click();
+  await page.locator("button.send-button").waitFor();
+  passed("onboarding and authenticated Core");
+
+  const navRail = page.locator('nav[aria-label="主要导航"]');
+  async function goTo(label) {
+    await navRail.getByRole("button", { name: label }).click();
+  }
+
+  // --- consent: the user opens the pen through the UI, and Core confirms ---
+  await goTo("项目");
+  const projects = page.getByTestId("project-panel");
+  await projects.getByTestId("consent-grant").click();
+  await projects.getByTestId("consent-revoke").waitFor();
+  passed("consent granted through the panel with a Core receipt");
+
+  // --- her project arrives the way it does in real use ---
+  await page.evaluate(async () => {
+    const created = await window.soraTestRpc("project.create", {
+      title: "她的桌边短篇", owner: "companion", shared_goal: "每周一篇小片段",
+    });
+    await window.soraTestRpc("project.next_step.set", {
+      project_id: created.project.project_id,
+      text: "整理已有素材，写出第一段开头",
+      status: "ready",
+      // The evidence the step will cite: in production this is the interaction
+      // that produced the next step (her turn, the user's request).
+      source_evidence_id: "evidence:e2e-opening-request",
+    });
+  });
+  await projects.getByRole("button", { name: "她的作品", exact: true }).click();
+  await projects.getByRole("heading", { name: "她的桌边短篇", exact: true }).waitFor();
+  passed("her project appears under the companion filter with Core data");
+
+  // --- one manual step: the user presses the button, she does the work ---
+  const stepCard = projects.getByTestId("companion-step-card");
+  // Offline Core has exactly one executor: the kind selector must not offer
+  // story/reading it cannot run (the honest ceiling, not a disabled lie).
+  const kindOptions = stepCard.getByTestId("step-kind").locator("option");
+  assert.equal(await kindOptions.count(), 1, "offline: only local curation is offered");
+  await stepCard.getByTestId("step-run").click();
+  await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
+  // A new project starts at version zero; one finished step makes version one.
+  await projects.getByText("v1", { exact: true }).first().waitFor();
+  await projects.getByTestId("step-history").getByText("已完成", { exact: true }).first().waitFor();
+  passed("manual step produced a version, artifact and history entry");
+
+  // The 近况 card reads the same fact from the authoritative latest query and
+  // from the live broadcast (the manual step publishes one terminal event) —
+  // two windows stay consistent because both paths carry the same step id.
+  await goTo("相伴");
+  const recent = page.getByTestId("recent-card");
+  await recent.getByTestId("recent-summary").getByText("最近一步已完成", { exact: false }).waitFor();
+  await recent.getByText("她的桌边短篇", { exact: true }).waitFor();
+  await recent.getByTestId("recent-summary").click();
+  await recent.getByText("她的下一步", { exact: false }).waitFor();
+  await goTo("相伴"); // leave the card expanded state behind for later steps
+  passed("recent-activity card reflects the finished step and next step");
+
+  // --- revoke: new work stops, existing work stays ---
+  await goTo("项目");
+  await projects.getByTestId("consent-revoke").click();
+  await projects.getByTestId("consent-grant").waitFor();
+  assert.equal(await stepCard.getByTestId("step-run").isDisabled(), true, "step button must be disabled after revoke");
+  passed("revoke disables further companion steps while artifacts remain");
+
+  // --- autonomy switch: the runtime write entrance from the settings page ---
+  await goTo("设置");
+  await page.getByRole("button", { name: "她的自主推进", exact: true }).click();
+  const autonomy = page.getByTestId("autonomy-panel");
+  await autonomy.getByTestId("autonomy-toggle").waitFor();
+  assert.equal(await autonomy.getByTestId("autonomy-toggle").getAttribute("data-state"), "off");
+  await autonomy.getByTestId("autonomy-toggle").click();
+  await page.waitForFunction(() => {
+    const toggle = document.querySelector('[data-testid="autonomy-toggle"]');
+    return toggle && toggle.getAttribute("data-state") === "on";
+  });
+  // R12: enabling at runtime must actually start the heartbeat, or the switch
+  // is a flag nothing reads. The receipt echoes the live running state.
+  await page.waitForFunction(() => {
+    const sub = document.querySelector('[data-testid="autonomy-heartbeat"]');
+    return sub && sub.textContent.includes("运行中");
+  });
+  passed("autonomy switch turns on and the heartbeat actually starts");
+
+  await page.screenshot({ path: path.join(artifacts, "life-project.png") });
+  assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
+  console.log(`LIFE_PROJECT_E2E_OK ${report.steps.length} step(s)`);
+} catch (error) {
+  console.error("LIFE_PROJECT_E2E_FAIL", error);
+  report.error = String(error);
+  try { await page.screenshot({ path: path.join(artifacts, "failure.png"), fullPage: true }); } catch { /* page may be gone */ }
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  for (const proc of processes) proc.kill();
+}

@@ -14,7 +14,18 @@ type CoreStatus = {
 };
 type Health = { status: string; db_ok: boolean; providers: Record<string, string>; core_version: string };
 export type ChatMessage = { id: string; role: string; content: string; status: string; run_id?: string };
-type Reply = { type: string; payload: Record<string, unknown>; reply_to?: string };
+type Reply = { type: string; payload: Record<string, unknown>; reply_to?: string; seq?: number };
+export type StepEvent = {
+  step_id: string;
+  project_id: string;
+  activity_kind: string;
+  trigger: string;
+  phase: string;
+  reason_code: string | null;
+  completed_artifact_id: string | null;
+  ended_at: string | null;
+  created_at: string;
+};
 
 export function useCompanion() {
   const status = ref<CoreStatus | null>(null);
@@ -31,6 +42,40 @@ export function useCompanion() {
   const lastToolResult = ref<Record<string, unknown> | null>(null);
   const lastOpenUrl = ref<string | null>(null);
   const profiles = ref<Array<Record<string, unknown>>>([]);
+  // D2-b: her recent finished steps, newest first — the 近况 card's data. The
+  // broadcast updates it live; a (re)connect re-reads the authoritative rows,
+  // which is how a window that missed events heals (R6's rule: the query, not
+  // an event log, is the recovery path).
+  const recentSteps = ref<StepEvent[]>([]);
+  let lastBootId = "";
+  let lastSeq = 0;
+
+  function absorbStep(step: StepEvent | null | undefined) {
+    if (!step?.step_id) return;
+    const rest = recentSteps.value.filter((item) => item.step_id !== step.step_id);
+    recentSteps.value = [step, ...rest].slice(0, 8);
+  }
+
+  async function refreshRecentSteps() {
+    try {
+      const reply = await send("project.step.list", { latest: 8 }, ["project.step.list"]);
+      recentSteps.value = ((reply.payload.steps as StepEvent[]) ?? []).slice(0, 8);
+    } catch { /* display-only; the projects view remains the full record */ }
+  }
+
+  function reconcileSteps(ack: { boot_id?: string; event_seq?: number }) {
+    const boot = String(ack.boot_id ?? "");
+    const seq = Number(ack.event_seq ?? 0);
+    const sameBoot = boot !== "" && boot === lastBootId;
+    const missed = sameBoot && seq > lastSeq;
+    lastBootId = boot;
+    lastSeq = Math.max(lastSeq, seq);
+    // A different boot means the counter restarted: everything not re-queried
+    // is unanswerable, so the display refresh is unconditional. A gap on the
+    // same boot means specific broadcasts were missed — healed the same way,
+    // by re-reading rows instead of replaying a log we do not keep.
+    if (!sameBoot || missed || lastSeq === 0) void refreshRecentSteps();
+  }
   const authed = computed(() => wsState.value === "authed");
   const needsWizard = computed(() => onboarding.value && onboarding.value.state !== "completed");
   const connectionLabel = computed(() => authed.value ? "已连接" : wsState.value === "connecting" ? "连接中" : "未连接");
@@ -136,6 +181,10 @@ export function useCompanion() {
 
   function apply(reply: Reply) {
     const p = reply.payload;
+    // seq is a property of the *event*, not of who received it (R7): track the
+    // max seen so a reconnect can tell "you missed broadcasts" from "all quiet".
+    // Command replies never advance the counter, so they carry no seq to learn.
+    if (typeof reply.seq === "number" && reply.seq > lastSeq) lastSeq = reply.seq;
     if (reply.type === "onboarding.state") onboarding.value = p as unknown as Onboarding;
     else if (reply.type === "presentation.state") presentation.value = p as unknown as PresentationState;
     else if (reply.type === "core.snapshot_state" || reply.type === "conversation.history_state") {
@@ -200,7 +249,12 @@ export function useCompanion() {
       lastToolResult.value = p;
     } else if (reply.type === "shell.open_url") lastOpenUrl.value = (p.url as string) || null;
     else if (reply.type === "model.profiles_state") profiles.value = (p.profiles as Array<Record<string, unknown>>) || [];
-    else if (reply.type === "error" && !reply.reply_to) error.value = String(p.message ?? "请求失败");
+    else if (reply.type === "project.step.state") {
+      // Terminal step broadcast (heartbeat or another window's manual step).
+      // Merging the live event and the query answer is safe: same shape, and
+      // absorbStep dedupes by step id.
+      absorbStep((p.step as StepEvent) ?? null);
+    } else if (reply.type === "error" && !reply.reply_to) error.value = String(p.message ?? "请求失败");
   }
 
   async function refresh() {
@@ -228,6 +282,9 @@ export function useCompanion() {
             void request("presentation.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
+            // The ack carries boot_id + event_seq (R7): the reconnect contract's
+            // detection half. The query half is refreshRecentSteps.
+            reconcileSteps(reply.payload as { boot_id?: string; event_seq?: number });
             void invoke<Health>("core_health").then((value) => { health.value = value; }).catch(() => {});
           } else apply(reply);
         } catch { error.value = "无法读取早空的回应"; }
@@ -385,6 +442,7 @@ export function useCompanion() {
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
     voiceMuted, voiceReady, ttsState, setVoiceMuted, vault, refreshVault, lockVault, unlockVault,
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
+    recentSteps, refreshRecentSteps,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

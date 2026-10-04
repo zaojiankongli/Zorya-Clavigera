@@ -9,10 +9,12 @@ import {
   Play,
   Plus,
   RefreshCw,
+  ShieldCheck,
+  Sparkles,
 } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 
-const props = defineProps<{ send: SendFn; authed: boolean }>();
+const props = defineProps<{ send: SendFn; authed: boolean; chatConfigured: boolean }>();
 
 type ProjectSummary = {
   project_id: string;
@@ -24,6 +26,7 @@ type ProjectSummary = {
   waiting_on: string | null;
   next_step: string | null;
   revision: number;
+  owner: string;
   updated_at: string;
 };
 
@@ -38,7 +41,24 @@ type Artifact = {
 
 type Question = { id: string; question: string; status: string };
 type Decision = { decision_id: string; question: string; selected_option: string; actor: string };
-type NextStep = { text: string; status: string; waiting_on: string | null; actor: string };
+type NextStep = {
+  next_step_id: string;
+  text: string;
+  status: string;
+  waiting_on: string | null;
+  actor: string;
+  source_evidence_id: string | null;
+};
+type StepRecord = {
+  step_id: string;
+  activity_kind: string;
+  trigger: string;
+  phase: string;
+  reason_code: string | null;
+  completed_artifact_id: string | null;
+  ended_at: string | null;
+  created_at: string;
+};
 type ProjectDetail = ProjectSummary & {
   artifacts: Artifact[];
   open_questions: Question[];
@@ -56,17 +76,52 @@ const nextStepText = ref("");
 const waitingOn = ref("");
 const busy = ref(false);
 const error = ref("");
+// D2.1: "共同项目" and "她的作品" are different lists to a user, so the filter
+// rides on the request instead of being a local re-sort of one blended list.
+const ownerFilter = ref<"all" | "shared" | "companion">("all");
+// The consent ledger decides whether SHE may write at all (维护项目), which is
+// a different authorization from autonomous advancement (settings page).
+const consent = ref<{ consented: boolean; last_action: string | null; updated_at: string | null } | null>(null);
+const consentBusy = ref(false);
+const stepBusy = ref(false);
+const stepNotice = ref("");
+const stepHistory = ref<StepRecord[]>([]);
 
 const selectedId = computed(() => selected.value?.project_id ?? "");
 const statusLabel = (status: string) =>
   status === "paused" ? "已暂停" : status === "done" ? "已完成" : "进行中";
+const ownerLabel = (owner: string) => (owner === "companion" ? "她的作品" : "共同项目");
+const phaseLabel = (phase: string) =>
+  ({
+    queued: "排队中",
+    dispatched: "执行中",
+    running: "执行中",
+    succeeded: "已完成",
+    failed: "失败了",
+    cancelled: "已取消",
+    interrupted: "被打断",
+  })[phase] ?? phase;
+// A step needs a source to cite: a companion completion without evidence is
+// refused by Core, so the button is only honest when the next step carries one.
+const canRunStep = computed(
+  () =>
+    !!selected.value &&
+    selected.value.owner === "companion" &&
+    !!consent.value?.consented &&
+    selected.value.status === "active" &&
+    !!selected.value.next_step?.source_evidence_id,
+);
 
 async function refresh() {
   if (!props.authed || busy.value) return;
   busy.value = true;
   error.value = "";
   try {
-    const reply = await props.send("project.list", {}, ["project.state"]);
+    const reply = await props.send(
+      "project.list",
+      ownerFilter.value === "all" ? {} : { owner: ownerFilter.value },
+      ["project.state"],
+    );
     projects.value = (reply.payload.projects as ProjectSummary[] | undefined) ?? [];
     const keep = projects.value.find((item) => item.project_id === selectedId.value);
     const first = keep ?? projects.value[0];
@@ -79,6 +134,35 @@ async function refresh() {
   }
 }
 
+async function refreshConsent() {
+  if (!props.authed) return;
+  try {
+    // Read-only: no action field, so Core answers the current state without
+    // appending a ledger row.
+    const reply = await props.send("project.companion.consent", {}, ["project.consent"]);
+    consent.value = reply.payload as unknown as NonNullable<typeof consent.value>;
+  } catch (cause) {
+    error.value = String(cause);
+  }
+}
+
+async function setConsent(grant: boolean) {
+  consentBusy.value = true;
+  error.value = "";
+  try {
+    const reply = await props.send(
+      "project.companion.consent",
+      { action: grant ? "grant" : "revoke" },
+      ["project.consent"],
+    );
+    consent.value = reply.payload as unknown as NonNullable<typeof consent.value>;
+  } catch (cause) {
+    error.value = String(cause);
+  } finally {
+    consentBusy.value = false;
+  }
+}
+
 async function loadProject(projectId: string) {
   const reply = await props.send(
     "project.get",
@@ -88,6 +172,77 @@ async function loadProject(projectId: string) {
   selected.value = reply.payload.project as ProjectDetail;
   nextStepText.value = selected.value.next_step?.text ?? "";
   waitingOn.value = selected.value.next_step?.waiting_on ?? "";
+  await loadStepHistory(projectId);
+}
+
+async function loadStepHistory(projectId: string) {
+  try {
+    // The authoritative query (not an event replay): what finished, oldest first.
+    const reply = await props.send(
+      "project.step.list",
+      { project_id: projectId, limit: 10 },
+      ["project.step.list"],
+    );
+    stepHistory.value = (reply.payload.steps as StepRecord[] | undefined) ?? [];
+  } catch {
+    // History is additive: a failure to list it must not hide the project.
+    stepHistory.value = [];
+  }
+}
+
+/** D2.5: the user presses the button; SHE still does the work (actor=-
+ * companion) and Core cites the next step's own evidence. The reply is the
+ * terminal snapshot — execute() awaits it — so no polling is needed here. */
+// The step kind mirrors what Core actually has executors for: only the local
+// curation kind exists without a Provider, so offering story/reading offline
+// would be a button that can only fail. Core re-checks anyway (normalize
+// refuses unknown kinds) — the UI gate is for honesty, not authority.
+const kindOptions = computed(() => {
+  const options = [{ id: "memory_curation", label: "整理现有内容" }];
+  if (props.chatConfigured) {
+    options.push({ id: "story", label: "写一段故事" }, { id: "reading", label: "读一段材料" });
+  }
+  return options;
+});
+const stepKind = ref("memory_curation");
+const stepKindHint = computed(() => {
+  if (stepKind.value === "story") return "她会基于项目已有内容写一段新的片段（需要已配置模型，消耗自主预算）。";
+  if (stepKind.value === "reading") return "她会读一段允许的材料并记下理解（需要已配置模型，消耗自主预算）。";
+  return "她会在本机整理当前进展并保存为新的一个版本；不联网、不消耗预算。";
+});
+
+async function runStep() {
+  if (!selected.value || !canRunStep.value) return;
+  stepBusy.value = true;
+  stepNotice.value = "";
+  try {
+    const reply = await props.send(
+      "project.step.execute",
+      {
+        project_id: selected.value.project_id,
+        activity_kind: stepKind.value,
+        actor: "companion",
+        trigger: "manual",
+        idempotency_key: crypto.randomUUID(),
+        expected_project_revision: selected.value.revision,
+        input_refs: [{ source_id: selected.value.next_step?.source_evidence_id }],
+      },
+      ["project.step.state"],
+    );
+    const record = (reply.payload.step as StepRecord) ?? null;
+    stepNotice.value = record
+      ? record.phase === "succeeded"
+        ? "她刚完成了一步，产物已经保存。"
+        : `这一步没有完成：${phaseLabel(record.phase)}${record.reason_code ? `（${record.reason_code}）` : ""}`
+      : "";
+    await loadProject(selected.value.project_id);
+  } catch (cause) {
+    // A refused step (consent revoked mid-click, revision moved) is a message,
+    // not a silent retry: the user decides what happens next.
+    stepNotice.value = String(cause);
+  } finally {
+    stepBusy.value = false;
+  }
 }
 
 async function createProject() {
@@ -160,16 +315,23 @@ async function saveNextStep() {
 }
 
 watch(() => props.authed, (authed) => {
-  if (authed) void refresh();
+  if (authed) {
+    void refresh();
+    void refreshConsent();
+  }
 });
-onMounted(() => void refresh());
+watch(ownerFilter, () => void refresh());
+onMounted(() => {
+  void refresh();
+  void refreshConsent();
+});
 </script>
 
 <template>
   <section class="project-panel" data-testid="project-panel">
     <header class="project-header">
       <div>
-        <span class="eyebrow">SHARED PROJECTS</span>
+        <span class="eyebrow">PROJECTS</span>
         <h1>一起做完的事</h1>
         <p>项目、版本、取舍和下一步都从 Core 恢复，不由页面单独保存。</p>
       </div>
@@ -177,6 +339,40 @@ onMounted(() => void refresh());
         <RefreshCw :size="17" />
       </button>
     </header>
+
+    <div class="consent-row" data-testid="project-consent">
+      <ShieldCheck :size="16" />
+      <div class="consent-text">
+        <span>允许她维护自己的作品</span>
+        <span class="muted">同意后她可以创建和推进自己的项目；撤回会立即停止她的新写入，已有作品仍可查看。</span>
+      </div>
+      <button
+        v-if="!consent?.consented"
+        data-testid="consent-grant"
+        :disabled="consentBusy || !authed"
+        @click="setConsent(true)"
+      >同意</button>
+      <button
+        v-else
+        class="consent-revoke"
+        data-testid="consent-revoke"
+        :disabled="consentBusy || !authed"
+        @click="setConsent(false)"
+      >撤回同意</button>
+    </div>
+
+    <div class="owner-filter" role="group" aria-label="按归属筛选" data-testid="project-owner-filter">
+      <button
+        v-for="choice in [
+          { id: 'all', label: '全部' },
+          { id: 'shared', label: '共同项目' },
+          { id: 'companion', label: '她的作品' },
+        ]"
+        :key="choice.id"
+        :aria-pressed="ownerFilter === choice.id"
+        @click="ownerFilter = choice.id as 'all' | 'shared' | 'companion'"
+      >{{ choice.label }}</button>
+    </div>
 
     <form class="project-create" @submit.prevent="createProject">
       <div class="create-title"><FolderKanban :size="17" /><strong>新建共同项目</strong></div>
@@ -188,7 +384,7 @@ onMounted(() => void refresh());
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <div v-if="!projects.length" class="project-empty">
       <FolderKanban :size="28" />
-      <p>还没有共同项目。先创建一个，下一次回来会从这里继续。</p>
+      <p>{{ ownerFilter === "companion" ? "她还没有自己的作品。先在上方同意，然后由她开始第一步。" : "还没有共同项目。先创建一个，下一次回来会从这里继续。" }}</p>
     </div>
 
     <div v-else class="project-layout">
@@ -202,6 +398,7 @@ onMounted(() => void refresh());
         >
           <span class="project-list-title">{{ project.title }}</span>
           <span class="project-list-meta">
+            <span class="owner-badge" :data-owner="project.owner">{{ ownerLabel(project.owner) }}</span>
             <span>{{ statusLabel(project.status) }}</span>
             <span>v{{ project.current_version }}</span>
           </span>
@@ -212,7 +409,7 @@ onMounted(() => void refresh());
       <article v-if="selected" class="project-detail">
         <header class="detail-heading">
           <div>
-            <span class="project-kind">{{ selected.kind }}</span>
+            <span class="project-kind"><span class="owner-badge" :data-owner="selected.owner">{{ ownerLabel(selected.owner) }}</span></span>
             <h2>{{ selected.title }}</h2>
             <p v-if="selected.shared_goal">{{ selected.shared_goal }}</p>
           </div>
@@ -223,15 +420,9 @@ onMounted(() => void refresh());
           </div>
         </header>
 
-        <section class="next-step-card">
-          <div class="section-heading"><h3>下一步</h3><span v-if="selected.waiting_on">等待：{{ selected.waiting_on }}</span></div>
-          <div class="next-step-form">
-            <input v-model="nextStepText" aria-label="下一步内容" placeholder="写下可执行的下一步" />
-            <input v-model="waitingOn" aria-label="等待谁" placeholder="等待谁（可选）" />
-            <button type="button" :disabled="busy || !nextStepText.trim()" @click="saveNextStep">保存</button>
-          </div>
-        </section>
-
+        <!-- D2.3: the work itself comes first; versions, then next step, then
+             the control surfaces. A visitor reads what she made before they
+             meet any form. -->
         <section class="project-section">
           <div class="section-heading"><h3>最近版本</h3><span>{{ selected.artifact_count }} 个版本<span v-if="selected.has_more_artifacts"> · 仅显示最近窗口</span></span></div>
           <div v-if="selected.artifacts.length" class="artifact-list">
@@ -241,6 +432,50 @@ onMounted(() => void refresh());
             </div>
           </div>
           <p v-else class="muted">还没有产物。</p>
+        </section>
+
+        <section v-if="selected.owner === 'companion'" class="step-card" data-testid="companion-step-card">
+          <div class="section-heading"><h3><Sparkles :size="15" />让她做一步</h3></div>
+          <div class="step-kind-row">
+            <label class="step-kind">
+              这一步做什么
+              <select v-model="stepKind" data-testid="step-kind" aria-label="这一步做什么">
+                <option v-for="option in kindOptions" :key="option.id" :value="option.id">{{ option.label }}</option>
+              </select>
+            </label>
+            <span v-if="!chatConfigured" class="muted">未配置模型：现在只能做本机整理，不联网。</span>
+          </div>
+          <p class="muted" data-testid="step-kind-hint">
+            {{ canRunStep ? stepKindHint
+              : !consent?.consented
+                ? "先在上方同意她维护自己的作品，并给项目写一个下一步。"
+                : "给项目写一个可执行的下一步（带来源），按钮才会生效。"
+            }}
+          </p>
+          <button
+            class="step-run"
+            data-testid="step-run"
+            :disabled="stepBusy || !canRunStep"
+            @click="runStep"
+          ><Sparkles :size="14" />{{ stepBusy ? "她正在做…" : "做一步" }}</button>
+          <p v-if="stepNotice" class="step-notice" role="status" data-testid="step-notice">{{ stepNotice }}</p>
+          <ul v-if="stepHistory.length" class="step-history" data-testid="step-history">
+            <li v-for="record in stepHistory" :key="record.step_id" :data-phase="record.phase">
+              <span>{{ phaseLabel(record.phase) }}</span>
+              <span>{{ record.activity_kind }}</span>
+              <span>{{ record.trigger === "autonomous" ? "自主" : "手动" }}</span>
+              <span class="muted">{{ record.ended_at?.replace("T", " ").slice(0, 16) }}</span>
+            </li>
+          </ul>
+        </section>
+
+        <section class="next-step-card">
+          <div class="section-heading"><h3>下一步</h3><span v-if="selected.waiting_on">等待：{{ selected.waiting_on }}</span></div>
+          <div class="next-step-form">
+            <input v-model="nextStepText" aria-label="下一步内容" placeholder="写下可执行的下一步" />
+            <input v-model="waitingOn" aria-label="等待谁" placeholder="等待谁（可选）" />
+            <button type="button" :disabled="busy || !nextStepText.trim()" @click="saveNextStep">保存</button>
+          </div>
         </section>
 
         <section class="project-grid">
@@ -262,6 +497,28 @@ onMounted(() => void refresh());
 
 <style scoped>
 .project-panel { display: grid; gap: 20px; }
+.consent-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfb; color: var(--accent); }
+.consent-text { flex: 1; min-width: 0; display: grid; gap: 2px; color: inherit; font-size: 13px; }
+.consent-row button { border: 1px solid #a6c3b2; border-radius: 7px; padding: 7px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; white-space: nowrap; }
+.consent-row button.consent-revoke { border-color: #d8b0b6; background: #f7eced; color: #7d4550; }
+.owner-filter { display: flex; gap: 6px; }
+.owner-filter button { border: 1px solid var(--line); border-radius: 18px; padding: 6px 13px; background: transparent; color: var(--muted); font-size: 12px; }
+.owner-filter button[aria-pressed="true"] { border-color: #a6c3b2; background: #eaf3ed; color: #38634e; }
+.owner-badge { border: 1px solid #cfdcd2; border-radius: 10px; padding: 1px 7px; font-size: 10px; color: #38634e; background: #f1f7f2; }
+.owner-badge[data-owner="companion"] { border-color: #cbb8d8; background: #f6f1fa; color: #6b4a86; }
+.step-card { margin: 16px 0 0; padding: 13px; border-radius: 8px; background: #f6f1fa; display: grid; gap: 9px; }
+.step-kind-row { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.step-kind { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: var(--muted); }
+.step-kind select { border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; background: white; color: inherit; font: inherit; font-size: 12px; }
+.step-card .section-heading h3 { color: #6b4a86; }
+.step-run { justify-self: start; display: inline-flex; align-items: center; gap: 6px; border: 1px solid #b9a3cc; border-radius: 7px; padding: 8px 14px; background: #efe7f6; color: #54376e; font-size: 12px; }
+.step-run:disabled { opacity: .55; }
+.step-notice { margin: 0; font-size: 12px; color: #54376e; }
+.step-history { list-style: none; margin: 0; padding: 0; display: grid; gap: 4px; font-size: 11px; }
+.step-history li { display: flex; gap: 10px; align-items: center; padding: 6px 8px; border-radius: 6px; background: #fff; border: 1px solid #e6def0; }
+.step-history li[data-phase="succeeded"] > span:first-child { color: #4c8063; }
+.step-history li[data-phase="failed"] > span:first-child,
+.step-history li[data-phase="interrupted"] > span:first-child { color: #a2535f; }
 .project-header { display: flex; justify-content: space-between; gap: 20px; align-items: flex-start; }
 .project-header h1 { font-size: 25px; font-weight: 500; margin: 9px 0 7px; }
 .project-header p { color: var(--muted); font-size: 12px; margin: 0; line-height: 1.7; }

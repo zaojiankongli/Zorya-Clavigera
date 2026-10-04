@@ -14,6 +14,8 @@ import ProjectPanel from "./components/ProjectPanel.vue";
 import InitiativesPanel from "./components/InitiativesPanel.vue";
 import CoPresencePanel from "./components/CoPresencePanel.vue";
 import VaultPanel from "./components/VaultPanel.vue";
+import AutonomyPanel from "./components/AutonomyPanel.vue";
+import RecentActivityCard from "./components/RecentActivityCard.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
@@ -21,12 +23,13 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
   voiceMuted, voiceReady, ttsState, setVoiceMuted,
   recording, transcribing, startTalk, stopTalkAndSend,
+  recentSteps,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
 const view = ref("chat");
 const focusChat = ref(false);
 const settingsTab = ref("appearance");
-const settingSections = [{ id: "appearance", label: "外观与主题" }, { id: "models", label: "模型与声音" }, { id: "privacy", label: "隐私与保险库" }, { id: "system", label: "数据与工具" }];
+const settingSections = [{ id: "appearance", label: "外观与主题" }, { id: "models", label: "模型与声音" }, { id: "privacy", label: "隐私与保险库" }, { id: "autonomy", label: "她的自主推进" }, { id: "system", label: "数据与工具" }];
 function openAppearance() { navigate("settings"); settingsTab.value = "appearance"; }
 const title = computed(() => ({ chat: "和早空在一起", projects: "共同项目", copresence: "安静共处", initiatives: "主动提议", memory: "我们记得的事", channels: "相连的地方", settings: "偏好与设置" })[view.value]);
 const providerLabel = computed(() => profiles.value.find(p => p.active)?.label || (health.value?.providers.chat?.includes("disabled") ? "离线" : "未配置"));
@@ -48,6 +51,7 @@ function navigate(id: string) {
         <PresenceScene v-show="!focusChat" :active="active && view === 'chat' && !focusChat" :state="presentation" :authed="authed" :responding="!!activeRunId" :voice-ready="voiceReady" :voice-muted="voiceMuted" @navigate="navigate" @appearance="openAppearance" @toggle-voice="setVoiceMuted(!voiceMuted)" />
         <section class="conversation-area" aria-label="对话">
           <div class="conversation-heading"><div><h2>聊聊吧</h2><span>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
+          <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend" />
           <div class="conversation-footer"><span>{{ onboarding?.nickname ? `${onboarding.nickname}与早空` : '你与早空' }}</span><span>{{ health?.providers.chat?.includes('disabled') ? '离线模式' : '本机保存' }}</span></div>
         </section>
@@ -55,7 +59,7 @@ function navigate(id: string) {
       <div v-show="view !== 'chat'" class="detail-scroll">
         <div class="detail-content">
           <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" />
-          <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" />
+          <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" />
           <CoPresencePanel v-if="view === 'copresence'" :send="send" :authed="authed" />
           <InitiativesPanel v-if="view === 'initiatives'" :send="send" :authed="authed" />
           <template v-if="view === 'memory'"><span class="eyebrow">OUR MEMORIES</span><h1 class="detail-title">我们记得的事</h1></template>
@@ -74,6 +78,8 @@ function navigate(id: string) {
             <AudioSettings v-if="active && settingsTab === 'models'" />
             <VaultPanel v-if="authed && settingsTab === 'privacy'" :send="send" :authed="authed" />
             <p v-if="!authed && settingsTab === 'privacy'" class="muted">连接本机 Core 后可管理保险库。</p>
+            <AutonomyPanel v-if="authed && settingsTab === 'autonomy'" :send="send" :authed="authed" />
+            <p v-if="!authed && settingsTab === 'autonomy'" class="muted">连接本机 Core 后可管理她的自主推进。</p>
           </template>
           <SettingsPanel v-show="view === 'memory' || (view === 'settings' && settingsTab === 'system')" :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" />
           <section v-if="view === 'settings' && settingsTab === 'system'" class="settings-section"><div class="section-heading"><h2>本机连接</h2><button :disabled="!status" @click="restart"><RotateCw :size="15" />重新启动</button></div><p class="muted">{{ status?.ready?.version || '尚未启动' }} · {{ connectionLabel }}</p><p class="muted">{{ status?.ready?.data_dir }}</p><p v-if="status?.error" class="error">{{ status.error }}</p></section>

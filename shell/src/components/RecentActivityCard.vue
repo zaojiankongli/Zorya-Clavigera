@@ -1,0 +1,99 @@
+<script setup lang="ts">
+import { computed, onMounted, ref, watch } from "vue";
+import { ChevronDown, ChevronUp, Sparkles } from "@lucide/vue";
+import type { StepEvent } from "../composables/useCompanion";
+import type { SendFn } from "./SettingsPanel.vue";
+
+// D2.2: one light card for "what has she actually been doing". Not a feed of
+// everything Core knows — the projects view keeps the full record; this card
+// answers "最近有没有真实进展" in one glance and stays quiet otherwise (§14.5:
+// 安静/无新产物 is a normal state, not a loading spinner).
+const props = defineProps<{ send: SendFn; authed: boolean; steps: StepEvent[] }>();
+
+type CompanionProject = {
+  project_id: string;
+  title: string;
+  next_step: string | null;
+  status: string;
+  updated_at: string;
+};
+
+const expanded = ref(false);
+const companionProject = ref<CompanionProject | null>(null);
+
+const latestDone = computed(() => props.steps.find((step) => step.phase === "succeeded") ?? null);
+const latestAny = computed(() => props.steps[0] ?? null);
+
+const summary = computed(() => {
+  if (latestDone.value) {
+    const at = latestDone.value.ended_at?.replace("T", " ").slice(5, 16) ?? "";
+    return `最近一步已完成 · ${at}`;
+  }
+  if (latestAny.value) return `最近一步：${stepState(latestAny.value.phase)}`;
+  if (companionProject.value) return "还没有完成过一步";
+  return "还没有开始";
+});
+
+const stepState = (phase: string) =>
+  ({ succeeded: "已完成", failed: "失败了", cancelled: "已取消", interrupted: "被打断" })[phase] ?? "进行中";
+
+async function loadProject() {
+  if (!props.authed) return;
+  try {
+    // The single most recently updated companion project is enough for one
+    // line of "what's next"; the projects view holds the whole list.
+    const reply = await props.send(
+      "project.list",
+      { owner: "companion" },
+      ["project.state"],
+    );
+    const rows = (reply.payload.projects as CompanionProject[] | undefined) ?? [];
+    companionProject.value = rows[0] ?? null;
+  } catch { /* the card is display-only; never noisy about its own failures */ }
+}
+
+watch(
+  () => props.authed,
+  (authed) => {
+    if (authed) void loadProject();
+  },
+);
+watch(() => props.steps.length, () => void loadProject());
+onMounted(() => void loadProject());
+</script>
+
+<template>
+  <section class="recent-card" data-testid="recent-card">
+    <button
+      class="recent-toggle"
+      data-testid="recent-summary"
+      :aria-expanded="expanded"
+      @click="expanded = !expanded"
+    >
+      <Sparkles :size="14" />
+      <span class="recent-summary-text">{{ summary }}</span>
+      <span v-if="companionProject" class="recent-project">{{ companionProject.title }}</span>
+      <component :is="expanded ? ChevronUp : ChevronDown" :size="14" />
+    </button>
+    <div v-if="expanded" class="recent-detail">
+      <template v-if="latestAny">
+        <p>最近一步：{{ stepState(latestAny.phase) }}<template v-if="latestAny.reason_code">（{{ latestAny.reason_code }}）</template></p>
+        <p v-if="companionProject?.next_step">她的下一步：{{ companionProject.next_step }}</p>
+        <p v-else-if="companionProject">还没有写下下一步。</p>
+      </template>
+      <p v-else class="muted">
+        {{ companionProject ? "项目已就位，等她或你按下第一步。" : "同意并创建她的项目后，实际进展会出现在这里——不编造离线期间的活动。" }}
+      </p>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.recent-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; flex: none; }
+.recent-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.recent-summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recent-project { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.recent-detail { padding: 2px 13px 10px; display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
+.recent-detail p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+</style>
