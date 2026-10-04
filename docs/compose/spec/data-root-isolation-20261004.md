@@ -53,7 +53,7 @@
 | 冻结包实读（修复后，重冻于 22:02 UTC） | 两条入口都 `六类全 disabled`、`model_profile=offline-v1`；数据库分别落在 `<旗标>/state.db` 与 `<变量>/data/state.db` —— 旗标与变量从此等价，各按自己的目录约定 |
 | 全量 `uv run pytest -q`（终态树：含 frozen_smoke 期望值改动之后；跑期间不碰源码） | **1702 passed, 9 skipped, 3 xfailed** in 685.87s，PYTEST_EXIT=0 |
 | ruff（锁版 0.16.8） | All checks passed |
-| `scripts/frozen_smoke.py` | `FROZEN_SMOKE_OK`（含 "no token in runtime logs"，ADR-06） |
+| `scripts/frozen_smoke.py` | `FROZEN_SMOKE_OK`（含 "no token in runtime logs"，ADR-06）；经聚合门 `perf_all.py --only frozen-smoke` 同样 `PERF_ALL_OK`（2.9s） |
 | 变异反打 A：`resolve_paths` 不再读变量 → 恰好变量那条用例红 | 已复原 |
 | 变异反打 B：`open_store` 不再发布变量 → 恰好两条旗标用例红 | 已复原 |
 
