@@ -31,7 +31,7 @@
 
 `works_as`（职业）与 `likes_season`（季节偏好）**在检索侧早就注册齐了**：
 `_PREDICATE_EMBED`、`PREDICATE_PROTOTYPES`、`test_query_interpretation.py` 的
-「做什么工作的」「她喜欢哪个季节」全都在。但没有任何抽取规则能产出这两个谓语。
+「做什么工作的」「她喜欢哪个季节」全都在。但没有任何抽取规则能产出这两个谓语。（发现时的读数；同日已修——两个谓语各有规则框架可产出，见第 5 节与第 12 节。）
 `evals/memory_retrieval_open_cn_v1.json` 里 `我是做平面设计的。` 这条证据是
 **直接 `upsert_assertion` 注入的**，绕开了写入路径 —— 于是这条链路一直全绿，而真实对话
 里用户说同样的话，早空答不上来。「评测集注入事实」正是这类缺口最省事的藏身处。
@@ -112,7 +112,8 @@ memory 写入路径上承认过这条，`share_decisions` 那条读路径却没�
 
 这一步的价值不在「抽取到了」，而在**界面根本没有这些谓语的名字**：
 `shell/src/components/SettingsPanel.vue` 的 `memoryLabel()` 只写了 5 个谓语（name、
-name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名。也就是说上 §5 让
+name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名。（这也是发现时的读数；同日补齐后 `memoryLabel` 覆盖全部 12 个声明谓语，并由
+`test_predicate_labels.py` 钉住，见第 12 节。）也就是说上 §5 让
 `works_as`、`likes_season`、`sensitive_to`、`has_pet` 可抽取之后，用户看到的会是
 「sensitive_to：花粉」。**抽取与存储都动了，表现层的词表没动** —— 单元测试与 Python
 侧评测都不可能看见，只有真实浏览器能看见。
@@ -245,3 +246,22 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
 
 仍缺：所有物与团队两类槽位；以及一条新发现的漏召回 —— `我喜欢的歌手是陈绮贞`
 既没被规则收，也没作为候选交给语义路（小句里有 `我`、有 `喜欢`，但结构是"cleft + 是"）。
+
+## 勘误（2026-09-28 晚核）
+
+本片与第 12 节结尾写「仍缺：所有物与团队两类槽位；cleft 漏召回」已过时。同日
+后端会话已把三件一起做完——**目前以未提交改动形态留在工作区**（本会话早期
+误记为 cd25e4e 已提交，经 git diff 对照更正）：
+
+- possession（所有物）/team（团队）槽位：四处一起动的模板照旧（`_PREDICATE_EMBED`、
+  `PREDICATE_PROTOTYPES`、`MULTI_VALUED_PREDICATES`、壳的 `memoryLabel`），数据集
+  GEN-G05/G07 由 gap 改判 capture；
+- cleft 帧（`encoding.py` 的 cleft 名词槽，排在通用 likes 之前，由帧自己消费
+  `的` 与名词头），`tests/test_extraction_seam.py::test_a_cleft_sentence_is_claimed_rather_than_vetoed`
+  钉住 claimed 而非 vetoed；
+- 数据集升 v3（46 例，含 3 条 possession abstain 负例）。
+
+复核实测（本会话重跑）：`uv run python scripts/eval_extractor_generality.py` →
+capture_recall 0.9697、abstain_clean 13/13、over_capture 0、slot_coverage **1.0**、
+known_limitation_open 1（GEN-C23 仍报告）。第 9 节其余开放项口径不变：
+语义路启用（阈值校准需用户提供 embedding 配置）与 task #19 跨回合那一半（产品决策）。

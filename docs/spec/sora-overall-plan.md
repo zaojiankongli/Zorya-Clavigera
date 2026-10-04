@@ -2,7 +2,7 @@
 feature: sora-overall-plan
 status: in-progress
 authority: canonical-delivery-roadmap
-updated: 2026-09-26
+updated: 2026-09-29
 implementation-baseline: 1242d86
 ---
 
@@ -73,6 +73,58 @@ implementation-baseline: 1242d86
 | [安装与迁移隔离演练](../compose/spec/m5-clean-machine-simulation.md) | 隔离 PATH、全新 LOCALAPPDATA、中文/空格路径和目录间迁移；非干净 Windows、WebView2 缺失分支实测或真实双机恢复 |
 | [签名与更新演练](../compose/spec/m5-signing-update-channel.md)、[soak runner](../compose/spec/m5-soak-runner.md) | 自签名 Authenticode、篡改拒绝、0.1.0→0.1.1 手动原地安装、1500 消息约 14 分钟 soak；非生产签名、实际自动更新渠道、破坏性 schema 升级回滚或跨日/30/90 天试用 |
 
+<a id="goal-driven-delivery"></a>
+
+## 0.3 目标驱动交付导航（2026-09-29）
+
+**总体目标**：把早空打磨成一个有持续自我、真实活动与作品、可延续共同经历的桌面伴侣。
+不是让她口头声称“有生活”，而是让她的选择有状态依据、工作有可查看产物、记忆可纠正、
+相处有边界，重启后仍然成立；用户能轻松使用、暂停、撤回授权并带走自己的数据。
+
+本节是原有 §11 的目标导航，不建立第二套里程碑。详细功能包见
+[目标—功能—实现执行计划](../compose/spec/living-companion-execution-plan-20260929.md)。
+该文档的包 ID 仅用于分工，阶段优先级与完成状态仍以本路线图 §11–12 为准。
+核心难点进一步见[详细设计索引](../compose/spec/living-companion-execution-plan-20260929.md#detailed-designs)：
+生活与兴趣、单步执行与恢复、自然对话三个设计已细化到字段/状态/时序/测试，均未实现，不改变阶段门禁。
+本轮只制定计划，不把任务列出等同于实现或验收。
+
+| 用户要获得的结果 | 功能主枝与执行包 | 本路线图归属 | 判定结果的方式 |
+| --- | --- | --- | --- |
+| 听懂、记准、能纠正，不靠越来越多的关键词补丁 | A1 命题边界；A2 对象/作用域；A3 纠正与遗忘；A4 检索及语义实验 | §11.1–11.4 | 保留集、反例、重启与污染传播均有证据 |
+| 她有稳定自我，也有实际在推进的事情 | B1 自我事实分层；B2 独有项目授权；B3 可恢复产物；B4 有预算自主一步 | §11.5，受 §11.6/§11.9 约束 | 一件小作品从计划到交付，可暂停、重启、撤销 |
+| 共同经历会影响以后，但不越界、不强迫陪伴 | C1 共同历史；C2 约定与未来意图；C3 有证据反思；C4 主动性与安静共处 | §11.3/§11.5/§11.9 | 跨日情境可复盘；沉默与免打扰也是合格行为 |
+| 功能很多但用起来轻，皮肤漂亮却不遮挡任务 | D1 信息架构；D2 生活与作品界面；D3 八奈见正式 SVG 皮肤；D4 原生双窗 | §11.5/§11.8 | 找得到、看得懂、能操作，两窗状态一致 |
+| 故障、锁定、迁移时仍安全可控 | E1 Provider 可靠性；E2 数据恢复与隐私；E3 实际音频 | §11.6–11.7 | 故障不伪成功、零 Provider 零请求、恢复可验证 |
+| 真正装得上、跑得稳，而不只在开发机看起来能用 | F1 真模型；F2 干净机；F3 连续使用与发布证据 | §11.10，验证覆盖各枝 | 原生、真模型、干净机和长期使用分别出证据 |
+
+**二次审查补充（2026-09-29）**：工程包完成不自动等于伴侣体验通过。
+执行时必须同时落实[详细计划§14的必要契约](../compose/spec/living-companion-execution-plan-20260929.md#review-contracts)：
+稳定兴趣与选择、创作/阅读/经历整理、自然对话和安静生活、拒绝范围、原子任务提交与授权代际、
+独立调用预算、旧备份恢复边界，以及工程/体验双门禁。首个故事闭环只证明能做事，不能代表全部生活感。
+真模型最小探针与已有原生双窗基线可以提前取得反馈；整包依赖不应阻塞这些最小真实子切片，
+但最终收口仍按§11–12逐层验收。不得以全部弃权/全部不执行来获得“安全全绿”。
+### 开工与收敛顺序
+
+1. **P0 状态校准**：记录 HEAD 与未提交改动；已有 `owner=companion`、同意账本、
+   正式八奈见素材等先核验再补齐，不从零重做。历史测试数字不直接继承为当前验收。
+2. **可信基础先行**：A1–A3 完成核心事实、对象与撤回的统一语义约束；A4 的实验必须证明
+   需要语义候选能力才扩充 Provider。E1 的无网/失败/取消契约属于并行前置保障。
+3. **先做一个生活闭环**：在 B1–B3、C2 和 E2 的边界上，串起“授权 → 一个小项目 →
+   一步产物 → 用户可见 → 暂停/重启/撤销”。D1–D2 提供可操作界面，
+   B4 最后开放有预算自主推进，默认关闭，不先扩展十种兴趣或后台代理。
+4. **共同经历与桌面表现收敛**：C1/C3/C4 与 D3/D4 围绕同一事实状态工作；
+   八奈见皮肤不产生第二套人格或记忆。§11.7 实际语音以 E3 独立验收，disabled 不假装出声。
+5. **分别补齐真实验收**：F1 真模型、D4 原生交互、F2 干净机、F3 连续使用。
+   哪一项未完成就保留该项未验收，不用浏览器 mock 或旧报告替代。
+
+这里允许 UI、证据工具等无依赖工作并行，但不改变 §11 的依赖门禁；
+涉及共享 schema、IPC、运行时、迁移时由一个集成负责人串行合入。
+具体可并行写集、依赖图、每包输入/输出/反例/验收和模型接手模板见详细执行计划。
+
+**当前事实边界**：§0 的 `implementation-baseline` 是历史基线，不是本计划编写时整个
+工作区的“已验收版本”。项目 owner/consent 切片已存在，UI 与自主循环仍应独立核验；
+真模型请求曾超时、原生只观察到进程/窗口、隔离数据目录不等于干净机。
+详细文档列出证据出处与待核验项，后续每包必须回填 §11 对应状态和 §12 验证记录。
 ## 1. 选型结果
 
 以下是架构选定的目标栈，实现状态以第 0 节为准。
@@ -996,7 +1048,7 @@ temporal 0/5、importance eligible pair 0/5、拒答 false-answer 0.0）。用�
 **7/24=29%**、误抓 2 条，补声明词槽与新框架后 **23/24=96%、误抓 0**；顺带查出
 `works_as`/`likes_season` 检索侧注册齐但**没有任何抽取规则能产出**，而评测集是直接
 `upsert_assertion` 注入的，于是整条链路一直全绿；真实浏览器又查出面板标签表只有 5 个
-谓语，新谓语会露出英文原名（已做成跨语言栅栏）。写入侧新增规则/语义双路的 seam
+谓语，新谓语会露出英文原名（已做成跨语言栅栏）。**（两处都是发现时的读数，同日已修、不是现状：`works_as`/`likes_season` 现有规则框架可产出，面板标签覆盖全部 12 个声明谓语，由 `test_predicate_labels.py` 跨语言钉住。）**写入侧新增规则/语义双路的 seam
 （`cognition/extractors.py`，四处调用点改走 pipeline，默认仍是纯规则、零 Provider）；
 本地哈希 n-gram 语义路被实测否决（`我平时喝美式` 以 0.577+margin 0.577 判成 `has_pet`，
 第三方陈述与有用区间重叠 ⇒ 无阈值可分），两个阈值保持 `None` 即"未校准不许启用"。
@@ -1271,6 +1323,62 @@ quiet hours（本地时区）/ 全局每日预算 / 冷却窗 / 过期六类 fai
 这不等于 11.5 完整验收：主动候选已有原生壳出现入口（「提议」面板，
 `initiative.arbitrate` + `initiative.decide` 反馈闭环，e2e 8 步），但
 浮窗/桌面级推送式出现与真实多日人工试用仍开放。
+
+**当前增量（2026-10-03/04；B4 系列 R1–R12，未纳入提交基线）**：自主一步的
+完整 Core 链路已本地验证——迁移 `0032_activity_step_runtime`
+（step/attempt/budget 三表，持久幂等键 + 单在途尝试 partial unique index）、
+`0033_step_catchup_index`（断线补发）、`0034_autonomy_config_ledger`
+（自治开关/预算运行时决策账本）；`ActivityStepService`（execute/get/cancel/
+retry/recover_interrupted，授权戳在派发前与提交前各验一次）、原子三维预算账本
+（unknown 不退款）、受限模型执行器（仅在 chat Provider configured 时注册）、
+`LifeLoop` 心跳内 B3 生产器 + 至多一步自治（默认关、允许时段、仅 companion
+项目）、前台抢占协调器（用户回合/锁库/关自治同一条失效路径）、
+`project.step.*` 与 `autonomy.status/configure` IPC + 协议重生成、
+Envelope.seq 广播计数 + boot_id 重连语义、C4 分享链验证
+（自治完成 → 候选 → 仲裁，创建候选 ≠ 呈现）。过程修复的真缺陷包括
+`_redact()` 脱敏污染（三条假失败门转真通过）、受控调用墙钟 deadline、
+锁库三步次序颠倒、`list_proposed` 缺 `created_at` 导致的随机排序、
+`CoreContext.steps` 未赋值（IPC 命令不可达）与
+**自主步骤预算 scope 硬编码 manual（R12 修复）**。验证：切片文档
+`activity-*-20261003.md`、`activity-*-20261004.md`、`autonomy-*-20261004.md`、
+`vault-order-and-autonomy-status-20261004.md`、`event-seq-and-share-chain-20261004.md`、
+`eval-redaction-fix-20261004.md`、`autonomy-config-20261004.md`。
+B4 剩余：壳侧呈现（开关/预算/分享的 UI）属 D2；被抢占/超时结果无 checkpoint；
+真模型预算路径归 F1。
+
+**当前增量（2026-10-04 第二批；D2-a 壳侧纵向）**：她的作品与自主推进首次
+用户可达——`ProjectPanel` 归属筛选/徽章（`project.list` 透传 owner）、同意
+开关（`project.companion.consent` 新增只读查询，读取不写账本）、手动一步
+（`project.step.execute`，companion 完成仍需下一步自带来源证据，UI 不绕过）、
+执行历史（`project.step.list` 权威查询）；设置页新增「她的自主推进」
+`AutonomyPanel`（消费 `autonomy.status/configure`，三授权独立文案，
+回执即状态）。新增计划点名的 `shell/e2e/life-project.e2e.mjs`（6 步：
+同意→她的作品→手动一步 v1→撤权→自治开关且心跳启动）。
+**e2e 抓到生产级真 bug：`count_proposed_tools` 是 async，却在心跳门/tick/
+status 载荷三处被当同步用——协程恒真值使生产环境心跳自 B2 起从未真正
+tick 过（测试全用同步假值所以全绿）**。修法：`LifeLoop` Gate 契约升级为
+`bool | Awaitable[bool]`，app.py/status 显式 await，源码形状钉 + 真实
+ConversationStore 回归。详见 `life-project-ui-20261004.md`。D2 剩余：
+近况卡片、`project.step.state` 推送消费、watermark 续传、原生两窗一致性。
+
+**当前增量（2026-10-04 第三批；D2-b）**：近况卡与广播消费闭合——Core
+`list_recent(latest=N)` 新增展示读（最新 N 条、newest-first、无游标；补发
+游标契约不动并在测试中复验）；壳 `useCompanion` 追踪信封 seq/boot_id
+（hello.ack 检测缺口/重启 → 重读权威行愈合）并实时消费
+`project.step.state` 终态广播（按 step_id 去重并入近况序列）；聊天视图新增
+`RecentActivityCard` 近况轻卡（默认一行摘要、可展开下一步；无产物如实显示
+「还没有开始」）；项目详情信息层级重排为作品内容优先（D2.3）。
+`life-project.e2e.mjs` 升至 7 步（近况卡摘要/项目名/展开断言）。
+详见 `recent-activity-20261004.md`。D2 剩余：原生两窗一致性（D4）、
+watermark 逐事件续传（暂无调用方）。
+
+**当前增量（2026-10-04 第四批；D2 收尾 + D4 准备）**：手动一步的种类选择器
+接入 Provider 状态（未配置模型只提供本机整理并明说不联网不耗预算；配置后
+story/reading 出现并注明消耗自主预算；e2e 离线断言恰好一项）；
+`docs/compose/spec/native-desktop-acceptance.md`（§10-V3 点名的 D4/E3
+原生操作与证据清单：N1–N9 + A1–A5，清单非结论，执行留证后回填 D4）。
+至此 D2 的 Core/壳/评测面全部闭合；剩余为原生实测（D4）与外部条件项
+（F1/F2），以及 C3 的首个纵向。
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 

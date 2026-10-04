@@ -225,4 +225,73 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
 - **裸字面量**：priority 65/95/100、salience 的 `*10` 该命名。
 - `_BODILY_CLAIM` 现在是一条手写长正则，应按本仓惯例改写成声明元组 +
   `predicates.alternation()` —— 第 4 条那种漏词正是这种写法的代价。
+## 10. 第三轮：评审留着的五条，同日清账
 
+第 9 节末尾「评审还留着、这一轮没做的」按代价排序的五条，当日全部清掉：
+
+1. **stress 档的丢弃看得见了。** 根因不是 budget 本身而是两遍选择：检索前的
+   `context.preselection` 与检索后的 `context.selection` 各跑一次 `build()`，
+   第一遍被淘汰的项到不了第二遍的输入里，于是最终 trace 把它记成从未存在——
+   `included=[]`、`dropped=[]`、context_drop_count=0，正是评审引用的读数。
+   修法是 `runtime/context.py` 新增 `with_preselection_drops()`：把第一遍的淘汰项
+   以新的 `ContextDropReason` 字面量 `"preselection"` 并入最终结果的
+   `dropped`/`drop_reasons`，选择语义不动，只有可观测性变宽；
+   context_drop_count 因此把两遍的丢弃都计入。同时给
+   `DEFAULT_CONTEXT_BUDGET_REGISTRY` 补 `persona` 段预算（256）：自述表再长，
+   也是被自己段的 `section_budget` 淘汰（可归因），而不是从全局窗口挤用户记忆。
+   钉子三层：`test_prompt_context.py` 单元（折叠语义 + 空淘汰恒等）；
+   `test_runtime_context_trace.py` 端到端（真实回合里 `persona.self_life` 出现在
+   发布 trace、原因 `preselection`、不在 `included_ids`）。
+2. **「不进静态 prompt」的契约可证伪了。** `persona_own_life_contract_ok()` 原来
+   比较 `block.id == "persona.self_life"`——换一个 id 就能把整张表抄进静态人格文本
+   还保持绿灯。现在按内容判：静态人格块里出现任何一条声明自述句子即违约；
+   `test_persona_self_life.py` 加了「换 id 折叠仍被抓」的 monkeypatch 负例，
+   并在既有「不进静态 prompt」用例里补了内容级断言。
+3. **文档陈旧数字就地更正。** 路线图 09-28 条目与 `extractor-generality-20260928.md`
+   第 3、7 节的两处「查出」均标注为发现时的读数并指向现状（works_as/likes_season
+   规则框架见该文第 5、12 节；memoryLabel 现覆盖 12 个声明谓语）。
+4. **裸字面量命名。** `runtime/prompt.py` 新增 `IMPORTANCE_PRIORITY_STEP`、
+   `MEMORY_POLICY_PRIORITY`、`EPISODE_QUERY_MATCH_PRIORITY`、
+   `RESPONSE_POLICY_PRIORITY`、`TOOL_INSTRUCTIONS_PRIORITY`，`runs.py` 五处匿名
+   65/95/100 与重要度 `* 10` 全部换名，数值不变。命名的副产品是把阶梯写成了一条
+   可引用的不变式：最高事实 70+2×20=90，仍低于 memory.policy 的 95。
+5. **`_BODILY_CLAIM` 改声明元组。** 手写长正则里 喝/挤地铁/淋雨/发烧/上班路/洗过澡/
+   游过/跑过 各出现两次，且正是第 9 节第 4 条教训的成因。改为六个按语义分组的元组
+   （完成体动作/进行中动作/感知结果/离开键盘的生活/摄入习惯/身体状态，共 61 个
+   token，逐 token 平移）经 `cognition/predicates.alternation()` 编译。
+   两条新钉子：编译模式必须等于元组的构造结果（谁再手改正则谁红）；61 个 token
+   逐个参数化断言被原样检出（alternation 最长优先，子含词报告更具体的那个）。
+
+### Verification
+
+| 检查 | 结果 |
+| --- | --- |
+| `uv run ruff check src ../tests scripts ../scripts` | 通过 |
+| 定向第一批（self_life / prompt_context / runtime_context_trace） | **89 passed** |
+| 定向第二批（context_budget_eval / persona_dialogue_eval / persona_provider_budget / persona_registry / prompt_assembly_report / prompt_registry / memory_runtime / runtime_timing / runtime_memory_lifecycle_eval） | **55 passed** |
+| 全量 `uv run pytest -q` | **1460 passed / 9 skipped / 3 xfailed**，2 条上游弃用警告（starlette/anyio） |
+| `uv run python scripts/doc_claims.py` | `DOC_CLAIMS_OK` |
+| `uv run python scripts/perf_all.py --quick` | `PERF_ALL_OK`（8 项实跑；壳/冻结/长场景按 quick profile 跳过） |
+
+仍未做（维持第 9 节口径，不因本片改变）：task #19 跨回合那一半仍是产品决定；
+A2/C2 同义对象召回仍开放；语义策略两个阈值仍为 `None`（未校准不启用）。
+
+## 勘误（2026-09-28 晚核）
+
+第 9 节「评审还留着、这一轮没做的」五项中四项已经做完——**目前以未提交改动
+形态留在工作区**（runtime/context.py、runtime/prompt.py、persona/registry.py
+相对 HEAD 的 diff 里；本会话早期误记为 3bbbea1 已提交，经 git diff 对照更正）：
+
+- stress 档丢弃可见性：`runtime/context.py` 已配 `ContextBudgetSpec("persona", 256)`，
+  且 `with_preselection_drops` 把「装配前就被预选淘汰」折进 trace（drop_reason 标
+  `preselection`），不再出现 included/dropped 双空、drop count 0；
+- 契约可证伪：`test_the_contract_catches_self_life_in_static_text_under_any_block_id`
+  不再按单个 block id 判；
+- 裸字面量：prompt 优先级已命名（`MEMORY_POLICY_PRIORITY`/`EPISODE_QUERY_MATCH_PRIORITY`/
+  `RESPONSE_POLICY_PRIORITY`/`TOOL_INSTRUCTIONS_PRIORITY`/`IMPORTANCE_PRIORITY_STEP`）；
+- `_BODILY_CLAIM` 已改声明元组 `_BODILY_CLAIM_TOKENS` + `alternation()` 派生，
+  `test_the_bodily_fence_pattern_is_derived_from_the_declared_tokens` 钉住。
+
+仍开口径不变：跨回合重要度（task #19 另一半）是产品决定；语义阈值未校准不启用。
+第 9 节记的「文档陈旧数字（memoryLabel 写 5 个谓语）」指向本文姊妹片
+`extractor-generality-20260928.md` 第 7 节，属历史快照，由该片勘误统一说明。

@@ -4775,3 +4775,63 @@ clauses match, so embedded self-statements are not mined for facts」，而且�
 要重新考虑的触发条件：某条真实路径开始**每轮 ≥2 条 episode 证据**（那时第 3 条路
 变成正解），或者 `episodes` 相关查询进入首轮延迟关键路径（那时第 2 条路值得付
 一次形状变更）。
+
+
+## 6.89 评审留账五条清账：预选淘汰可见、契约可证伪、声明式身体栅栏（2026-09-28）
+
+`companion-self-life-20260928.md` 第 9 节末尾按代价排序留着五条，本节全部清掉。
+
+1. **stress 档的丢弃看得见了。** 预算选择跑两遍（检索前 `context.preselection`、
+   检索后 `context.selection`），第一遍被淘汰的贡献项到不了第二遍，最终 trace 把它
+   记成「从未存在」——`included_ids` 与 `dropped_ids` 全空、`context_drop_count=0`。
+   现在 `runtime/context.py` 的 `with_preselection_drops()` 把第一遍的淘汰并入最终
+   结果，原因记为新的 `ContextDropReason` 字面量 `"preselection"`；`dropped`、
+   `drop_reasons`、`context_drop_count` 三处都可见，选择语义不变。
+   同时给 `DEFAULT_CONTEXT_BUDGET_REGISTRY` 补了 `persona` 段预算（256）——
+   自述表再长也是被自己段的 section_budget 淘汰（可归因），不再从全局窗口挤用户记忆。
+2. **「不进静态 prompt」的契约改为按内容判。** `persona_own_life_contract_ok()`
+   原来比较 `block.id == "persona.self_life"`，改个块 id 就能把整张自述表抄进静态
+   prompt 还保持绿灯；现在扫描静态人格块文本，出现任何一条声明自述句子即违约。
+   `test_persona_self_life.py` 加了「换 id 折叠仍被抓」的负例。
+3. **陈旧数字更正。** 路线图 09-28 条目与 `extractor-generality-20260928.md` 第 3、7 节
+   里「没有任何抽取规则能产出 works_as/likes_season」「memoryLabel 只有 5 个谓语」
+   就地标注为发现时的读数并指向现状（规则框架在第 5/12 节落地；标签现覆盖 12 个
+   声明谓语）。
+4. **裸字面量命名。** `runtime/prompt.py` 在 `MEMORY_FACT_PRIORITY` 旁新增
+   `IMPORTANCE_PRIORITY_STEP`（重要度每级 +10，最高 70+2×20=90，仍在 95 的
+   memory.policy 之下）、`MEMORY_POLICY_PRIORITY`、`EPISODE_QUERY_MATCH_PRIORITY`、
+   `RESPONSE_POLICY_PRIORITY`、`TOOL_INSTRUCTIONS_PRIORITY`；`runs.py` 五处匿名
+   65/95/100 与 `* 10` 全部换名，数值不变。
+5. **`_BODILY_CLAIM` 改声明元组。** 手写长正则含 8 处重复 token（喝、挤地铁、淋雨、
+   发烧等各两次），改为按语义分组的 6 个元组（完成体动作/进行动作/感知/离开键盘的
+   生活/摄入习惯/身体状态）经 `cognition/predicates.alternation()` 编译，词表逐 token
+   平移、匹配语义不变。`test_persona_self_life.py` 钉两条：编译模式必须等于元组的
+   构造结果（手改正则即红）；61 个 token 逐个必须被原样检出。
+
+Verification（本片实际跑过）：`ruff check src ../tests scripts ../scripts` 通过；
+定向 `test_persona_self_life / test_prompt_context / test_runtime_context_trace` 89 passed，
+第二批 `test_context_budget_eval / test_persona_dialogue_eval / test_persona_provider_budget /
+test_persona_registry / test_prompt_assembly_report / test_prompt_registry / test_memory_runtime /
+test_runtime_timing / test_runtime_memory_lifecycle_eval` 55 passed；
+`test_runtime_context_trace.py` 新增端到端：真实回合中预选淘汰的贡献项出现在发布 trace
+且原因为 `preselection`；全量 pytest 与 `doc_claims` 由本日最后一节统一记录。
+
+## 2026-09-28 晚：companion-owned project 的 owner 与同意账本（migration 0031）
+
+`0031_companion_project_owner`：`shared_projects.owner`（默认 `shared`，既有共同项目
+行为不变）+ `companion_project_consents` 追加式同意账本（latest-decision-wins，按
+rowid 结并列，不靠时间戳加随机 tie-break）。`shared_project.py` 加 `ProjectOwner`
+与 `normalize_owner`；`ActivityStore.create_story(owner=)` 在同一事务里过同意门；
+`append_contribution/set_status/add_question/add_decision/set_next_step/
+update_question_status` 对「companion actor × companion-owned」四类组合读 owner 后
+过闸，撤销即停笔、记录保留、用户写不受影响；`get_project/list_projects` 带出 owner，
+列表新增 owner 过滤。IPC `project.companion.consent`（双端协议枚举同步）与
+`project.list` 的 owner 参数。评测数据集 `sora-shared-project-lifecycle-v1` v3→v4
+（SP-10/11/12：同意门、撤销停笔、跨重启恢复），注册表同步。
+
+（迁移计数：0031 之后由 B4 R1 追加 `0032_activity_step_runtime`，
+B4 R6 追加 `0033_step_catchup_index`（断线补发查询的部分索引），
+B4 R12 追加 `0034_autonomy_config_ledger`（自治开关/预算的运行时决策账本），
+C3-a 追加 `0035_reflection_provisional`（反思的待确认标记列），
+当前迁移计划共 34 个迁移，34 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
+本轮输出，不取自「旧总数 + 新增个数」——本仓的数字纪律就是从这一类偏差来的。）
