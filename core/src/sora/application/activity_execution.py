@@ -412,6 +412,10 @@ class ActivityStepService:
         # waiting: a step started by the heartbeat finishes on its own schedule,
         # and without this the shell simply never learns she did something.
         self._emit = emit
+        # Unset by default: `_announce` reaches this on every terminal state, and a
+        # service built without a listener (tests, the local-only assembly) must
+        # report "nobody asked to be told" rather than raise AttributeError.
+        self._success_observer = None
         self._executors: dict[str, ActivityStepExecutor] = {
             LOCAL_CURATION_KIND: executor or LocalCurationExecutor()
         }
@@ -665,6 +669,19 @@ class ActivityStepService:
         except Exception:  # noqa: BLE001 - a broken listener must not fail the step
             return
 
+    async def _announce(self, snapshot: StepSnapshot) -> None:
+        """Report one decided terminal state through *every* outlet.
+
+        The broadcast and the reflection candidate are two consumers of the same
+        fact. Routing all terminal paths through here is what keeps the pairing
+        from rotting: three call sites each used to call ``publish`` on their own,
+        so a new outlet would have been wired in one place and silently missing in
+        the other two.
+        """
+
+        await self.publish(snapshot)
+        await self._observe_success(snapshot)
+
     # --- normalization -----------------------------------------------------
 
     def normalize(
@@ -914,7 +931,7 @@ class ActivityStepService:
                 },
             )
         snapshot = await self._run_attempt(attempt_id)
-        await self.publish(snapshot)
+        await self._announce(snapshot)
         return snapshot
 
     async def _owner_of(self, conn, project_id: str) -> str:  # type: ignore[no-untyped-def]
@@ -1597,7 +1614,7 @@ class ActivityStepService:
             snapshot = await self._get_on(conn, project_id, step_id)
         # Outside the transaction: a listener must never be able to hold the
         # SQLite writer open.
-        await self.publish(snapshot)
+        await self._announce(snapshot)
         return snapshot
 
     async def retry(
@@ -1737,7 +1754,7 @@ class ActivityStepService:
                 },
             )
         snapshot = await self._run_attempt(attempt_id)
-        await self.publish(snapshot)
+        await self._announce(snapshot)
         return snapshot
 
     # --- recovery ----------------------------------------------------------

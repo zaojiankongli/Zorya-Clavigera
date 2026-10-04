@@ -27,6 +27,15 @@ export type StepEvent = {
   created_at: string;
 };
 
+export type ReflectionCandidate = {
+  reflection_id: string;
+  kind: string;
+  text: string;
+  evidence: string[];
+  confidence: number;
+  created_at: string;
+};
+
 export function useCompanion() {
   const status = ref<CoreStatus | null>(null);
   const health = ref<Health | null>(null);
@@ -54,6 +63,27 @@ export function useCompanion() {
     if (!step?.step_id) return;
     const rest = recentSteps.value.filter((item) => item.step_id !== step.step_id);
     recentSteps.value = [step, ...rest].slice(0, 8);
+    // A succeeded step is what a reflection candidate is made from (C3.2), so the
+    // review surface re-reads here — from the same authoritative query, not from
+    // the broadcast body, which carries no reflections.
+    if (step.phase === "succeeded") void refreshReflectionCandidates();
+  }
+
+  // C3-b: observations she produced from real work, waiting for someone to agree
+  // they are hers. They are never in the authoritative list until promoted.
+  const reflectionCandidates = ref<ReflectionCandidate[]>([]);
+
+  async function refreshReflectionCandidates() {
+    try {
+      const reply = await send("reflection.candidates", {}, ["reflection.candidates"]);
+      reflectionCandidates.value =
+        (reply.payload.candidates as ReflectionCandidate[]) ?? [];
+    } catch { /* 评审面读不到不影响聊天；事实仍在 Core */ }
+  }
+
+  async function promoteReflection(reflectionId: string) {
+    await send("reflection.promote", { reflection_id: reflectionId }, ["reflection.promote"]);
+    await refreshReflectionCandidates();
   }
 
   async function refreshRecentSteps() {
@@ -74,7 +104,10 @@ export function useCompanion() {
     // is unanswerable, so the display refresh is unconditional. A gap on the
     // same boot means specific broadcasts were missed — healed the same way,
     // by re-reading rows instead of replaying a log we do not keep.
-    if (!sameBoot || missed || lastSeq === 0) void refreshRecentSteps();
+    if (!sameBoot || missed || lastSeq === 0) {
+      void refreshRecentSteps();
+      void refreshReflectionCandidates();
+    }
   }
   const authed = computed(() => wsState.value === "authed");
   const needsWizard = computed(() => onboarding.value && onboarding.value.state !== "completed");
@@ -443,6 +476,7 @@ export function useCompanion() {
     voiceMuted, voiceReady, ttsState, setVoiceMuted, vault, refreshVault, lockVault, unlockVault,
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
+    reflectionCandidates, refreshReflectionCandidates, promoteReflection,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

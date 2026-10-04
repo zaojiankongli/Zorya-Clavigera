@@ -381,7 +381,7 @@ async def run_autonomous_step(
     except Exception:
         # An autonomy failure is never worth crashing the heartbeat, and it is
         # never worth retrying here (B4.5/§12 R4: no implicit retry).
-        logger.warning("autonomous step failed", candidate=chosen["candidate_id"])
+        logger.warning("autonomous step failed", extra={"candidate_id": chosen["candidate_id"]})
         return AutonomyReport(
             reason="budget_exhausted", candidate_id=chosen["candidate_id"], denied=tuple(denied)
         )
@@ -391,7 +391,10 @@ async def run_autonomous_step(
     try:
         await initiatives.decide(chosen["candidate_id"], accept=True)
     except Exception:  # noqa: BLE001 - bookkeeping must not fail the tick
-        logger.warning("autonomy could not consume proposal", candidate=chosen["candidate_id"])
+        logger.warning(
+            "autonomy could not consume proposal",
+            extra={"candidate_id": chosen["candidate_id"]},
+        )
 
     if snapshot.phase == "succeeded":
         await _propose_share(

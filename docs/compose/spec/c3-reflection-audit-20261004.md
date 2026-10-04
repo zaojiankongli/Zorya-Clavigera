@@ -118,6 +118,20 @@ status='archived'`（`reflection.py:279-284`）**改写状态**。而 O8 `restor
 今天靠 O9 把行置成 `invalidated`（promote 只接受 active）侥幸安全，
 但这份安全依赖另一个模块的写序，没有被钉住——接通评审面时应与 O8 一样改成 fail-closed 重校验。
 
+### F-4 步边界只检查「来源 id 非空」，不检查它是不是一条真实证据
+
+实现时才发现，写在这里以免被当成既有事实：`normalize()` 只要求 `input_refs[].source_id`
+非空（`application/activity_execution.py:723-725`），`_commit_success` 把它原样写进
+`project_artifacts.source_evidence_id`（同文件 `:1260` 附近）。于是"companion 完成必须自带
+来源证据"这道门，对一个任意字符串也放行——`shell/e2e/life-project.e2e.mjs:164` 正是用
+`"evidence:e2e-opening-request"` 这个不存在的 id 跑通了一步。
+
+后果对本片的意义：反思写入要求引用**存在且未遗忘**的行（`sources.py:302-342`），所以
+观察者若采信那列，遇到假 id 就整条拒绝，评审面静默为空——这正是 e2e 抓到的现象。
+本片的做法是观察者只引用必定存在的产物行（INV-05 保证与修订同事务写入），把这道门的
+存在性校验留作 B4 授权链的独立修复：它一改就会牵动 20+ 个用假来源跑步骤的既有测试与
+两处 e2e，不该塞进 C3 顺手做。
+
 ## [S4] 本切片要做的最小纵向（审计之后才允许动手的部分）
 
 依赖顺序，一条也不能跳：
@@ -146,12 +160,18 @@ status='archived'`（`reflection.py:279-284`）**改写状态**。而 O8 `restor
 - prompt 注入证据引用：改了模型可见面的形状，需要真模型反馈才能判好坏，归 F1。
 - D4 原生实测、F1/F2 外部条件项：不在本切片。
 
-## [S5] Verification（实现后回填，现在为空）
+## [S5] Verification（本文保持「不含实现」）
+
+→ §4 已由 **`c3-step-outcome-review-20261004.md`** 执行并回填结果。那片另外撞出一处
+本审计漏掉的授权缺口（该片的发现 F-4：步边界不校验来源 id 是否真的是一行证据——
+`life-project.e2e.mjs` 用 `"evidence:e2e-opening-request"` 这种假 id 跑通了一步），
+并补了一条整类栅栏 `tests/test_logging_api.py`（三处 `logger.*(candidate=…)` 会把
+TypeError 留在失败路径上）。命令名最终定为 `reflection.candidates` / `reflection.promote`。
 
 | 检查 | 结果 |
 | --- | --- |
-| O6/O8/O5 复活口的反证测试 | 待执行 |
-| 观察者 announce 点 + 重放幂等 + failed 零产出 | 待执行 |
-| `reflection.provisional.list` / `reflection.promote` IPC 用例 | 待执行 |
-| `pnpm build`、`life-project.e2e.mjs`、`e2e_memory.py` | 待执行 |
-| ruff / `doc_claims.py` / 全量 pytest | 待执行 |
+| O6/O8/O5 复活口的反证测试 | 见实现切片 [S3] |
+| 观察者 announce 点 + 重放幂等 + failed 零产出 | 见实现切片 [S3] |
+| `reflection.candidates` / `reflection.promote` IPC 用例 | 见实现切片 [S3] |
+| `shell_build.py`、`life-project.e2e.mjs`、`e2e_memory.py` | 见实现切片 [S3] |
+| ruff / `doc_claims.py` / 全量 pytest | 见实现切片 [S3] |

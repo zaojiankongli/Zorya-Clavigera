@@ -193,6 +193,19 @@ try {
   await goTo("相伴"); // leave the card expanded state behind for later steps
   passed("recent-activity card reflects the finished step and next step");
 
+  // --- the finished step arrives as a *candidate*, not as her personality ---
+  // Same fact, two surfaces: the review queue can see it, the authoritative
+  // prompt read cannot until a person confirms it (C3.3).
+  const review = page.getByTestId("reflection-review");
+  await review.getByTestId("reflection-summary").getByText("待确认", { exact: false }).waitFor();
+  await review.getByTestId("reflection-summary").click();
+  await review.getByTestId("promote-reflection").first().waitFor();
+  await review.getByTestId("promote-reflection").first().click();
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="reflection-review"]'),
+  );
+  passed("a finished step shows up for review and leaves the queue once confirmed");
+
   // --- revoke: new work stops, existing work stays ---
   await goTo("项目");
   await projects.getByTestId("consent-revoke").click();

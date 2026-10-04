@@ -497,6 +497,11 @@ IPC 增加 UUID `reply_to` 关联，修复壳命令 ID 不合法、同类型请�
 字面中文检索不等于语义改写召回；保守抑制旧附件不等于已有精细的逐项派生关系重算。
 整条消息的来源关闭可能连带多项事实；原始聊天与证据保留用于管理。
 世界知识、文化、实体等 owner 尚未全部接入来源传播；反思仍需补齐任意证据引用的存在性/类型校验。
+**（这句的两个半句都是当时的缺口，现已部分收口：`cognition/sources.py:validate_refs` 按 kind
+查表并核墓碑，整批全有或全无，`reflection.add_reflection` 走它；来源传播注册表见同文件
+`SOURCE_PROPAGATION_RULES`，`world`/`culture`/`inner` 的无来源列投影已改走 `commit_traces`
+关闭，`care`/`entity` 仍列在 `KNOWN_UNCOVERED_PROPAGATION` 上等独立切片；完整性由
+`tests/test_forget_propagation.py` 的反证测试钉住——删掉任一条规则声明必须报出该 kind。）
 本片也不证明全域 CognitiveRuntime、物理擦除、Vault 加密或实际音频取消已完成。
 
 ### 11.2 统一认知提交：本地切片已验证
@@ -1508,6 +1513,29 @@ spec 第 9 节）：`Vault.rekey_password()` 重包同一 VMK（key_version+1、
 `docs/compose/spec/release-readiness-20260927.md`（[A] 可执行 / [B] 有差距 /
 [C] 需外部条件）。跨日成长场景与 SharedActivity 的 Referential Act 高亮、
 共同阅读进度仍开放。
+
+**当前增量（2026-10-04；C3-b，未纳入提交基线）**：一步的成功第一次成为**可审的**观察。
+先写审计切片 `c3-reflection-audit-20261004.md`（按出口逐个查，给 file:line），
+再按它动手做 `c3-step-outcome-review-20261004.md`：`ActivityStepService` 的三个终态出口
+收敛成单一 `_announce = publish + observe`（结构上防"新出口漏接第二个消费者"），
+`cognition/step_outcome.py` 把 `succeeded` 写成 `provisional` 反思候选，只引用
+INV-05 保证存在的产物行；`ReflectionStore.record_candidate_once()` 用
+`uuid5(kind:dedupe_key)` 作主键 + `ON CONFLICT(reflection_id) DO NOTHING`，重放不再产
+第二条；容量归档的 `archive` 模式改为只统计与只挑选 `status='active'` 的行，
+堵住「被遗忘的反思被改写成可恢复」这条路；协议与 IPC 新增 `reflection.candidates` /
+`reflection.promote`（应答类型必须是命令名，壳按 `expect` 比对），壳加
+`ReflectionReview.vue` 一处入口（空则不渲染，确认失败如实说）。
+撞出并修掉的两个真缺陷：`ActivityStepService.__init__` 从未初始化 `_success_observer`
+（把 observe 变成必经出口后，全量跑出 56 个失败才现形），以及三处
+`logger.*(candidate=…)` 把结构化字段当关键字参数传给 stdlib——只在失败路径上抛
+`TypeError`，lint 与成功测试都看不见；已补整类栅栏 `tests/test_logging_api.py`
+（AST 扫 `core/src`，带正例对照证明扫描器不空转）。验证：新增
+`tests/test_reflection_evidence_wiring.py` 13 项、`test_logging_api.py` 2 项，
+三次变异反打各自转红后复原；`life-project.e2e.mjs` 升至 8 步并含真实浏览器里的
+"出现候选→点确认→队列清空"；`shell_build.py` 与 ruff 绿。开放：候选只有"确认"没有
+"驳回"；步边界仍不校验来源 id 是否真为一行证据（F-4，牵动 20+ 夹具，另开一片）；
+prompt 只注入正文不带引用；D4/F1/F2 照旧。
+
 
 **验收**：策略和身份变化可查证据、比较版本并回退；能力失效后不再声称会做；
 private inner 不默认送外部 Provider；用户反馈可修订关怀，来源删除传播到反思/策略/主动意图。

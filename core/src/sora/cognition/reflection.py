@@ -6,10 +6,15 @@ from datetime import UTC, datetime
 from typing import Any
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from sora.cognition.sources import validate_refs
 from sora.cognition.store import AssertionStatus
+
+# Namespace for deterministic candidate ids: the same dedupe key always maps to
+# the same reflection_id, so "one observation per fact" is a primary-key fact
+# rather than a scan of what has already been written.
+_CANDIDATE_NAMESPACE = uuid.UUID("6f1c7ce0-9b0f-4e73-9b0d-8c2b5f6a11c3")
 
 
 def _utc_now() -> str:
@@ -19,6 +24,54 @@ def _utc_now() -> str:
 class ReflectionStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
+
+    async def _insert(
+        self,
+        conn: AsyncConnection,
+        *,
+        reflection_id: str,
+        kind: str,
+        text_content: str,
+        evidence: list[str],
+        confidence: float,
+        provisional: bool,
+        skip_duplicate_id: bool = False,
+    ) -> bool:
+        """Write one reflection row after the shared gates: context revision lock,
+        then typed existence + tombstone validation (11.2). The batch is
+        all-or-nothing, so a reflection can never cite something forgotten or
+        something that never existed.
+
+        Returns whether a row was written. Only a duplicate ``reflection_id`` is
+        skippable, and only when the caller asked for it -- a derived candidate id
+        is how a replay stays a single observation.
+        """
+
+        await conn.execute(
+            text("UPDATE memory_context_state SET revision = revision WHERE id=1")
+        )
+        await validate_refs(conn, evidence)
+        on_conflict = " ON CONFLICT(reflection_id) DO NOTHING" if skip_duplicate_id else ""
+        result = await conn.execute(
+            text(
+                f"""
+                INSERT INTO reflections
+                    (reflection_id, kind, text, evidence_json, confidence, status,
+                     provisional, created_at)
+                VALUES (:id, :k, :t, :e, :c, 'active', :provisional, :ts){on_conflict}
+                """
+            ),
+            {
+                "id": reflection_id,
+                "k": kind,
+                "t": text_content.strip(),
+                "e": json.dumps(evidence, ensure_ascii=False),
+                "c": confidence,
+                "provisional": 1 if provisional else 0,
+                "ts": _utc_now(),
+            },
+        )
+        return int(result.rowcount or 0) > 0
 
     async def add_reflection(
         self,
@@ -33,31 +86,14 @@ class ReflectionStore:
             raise ValueError("reflection requires evidence refs")
         rid = str(uuid.uuid4())
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text("UPDATE memory_context_state SET revision = revision WHERE id=1")
-            )
-            # Typed existence + tombstone validation (11.2): reflections may only
-            # cite evidence, assertions, episodes or other reflections that exist
-            # and are not forgotten. The batch is all-or-nothing.
-            await validate_refs(conn, evidence)
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO reflections
-                        (reflection_id, kind, text, evidence_json, confidence, status,
-                         provisional, created_at)
-                    VALUES (:id, :k, :t, :e, :c, 'active', :provisional, :ts)
-                    """
-                ),
-                {
-                    "id": rid,
-                    "k": kind,
-                    "t": text_content.strip(),
-                    "e": json.dumps(evidence, ensure_ascii=False),
-                    "c": confidence,
-                    "provisional": 1 if provisional else 0,
-                    "ts": _utc_now(),
-                },
+            await self._insert(
+                conn,
+                reflection_id=rid,
+                kind=kind,
+                text_content=text_content,
+                evidence=evidence,
+                confidence=confidence,
+                provisional=provisional,
             )
         return {
             "reflection_id": rid,
@@ -65,6 +101,40 @@ class ReflectionStore:
             "text": text_content.strip(),
             "evidence": evidence,
             "provisional": bool(provisional),
+        }
+
+    async def record_candidate_once(
+        self, *, kind: str, text_content: str, evidence: list[str], dedupe_key: str
+    ) -> dict[str, Any] | None:
+        """Record an unreviewed candidate, at most once per ``dedupe_key``.
+
+        A step that succeeds and is then replayed (lost response, retry) reports
+        the same success again, and each report would otherwise become a separate
+        observation of one fact. ``None`` means "already observed" -- not an error.
+        """
+
+        if not evidence:
+            raise ValueError("reflection requires evidence refs")
+        rid = str(uuid.uuid5(_CANDIDATE_NAMESPACE, f"{kind}:{dedupe_key}"))
+        async with self._engine.begin() as conn:
+            written = await self._insert(
+                conn,
+                reflection_id=rid,
+                kind=kind,
+                text_content=text_content,
+                evidence=evidence,
+                confidence=0.55,
+                provisional=True,
+                skip_duplicate_id=True,
+            )
+        if not written:
+            return None
+        return {
+            "reflection_id": rid,
+            "kind": kind,
+            "text": text_content.strip(),
+            "evidence": evidence,
+            "provisional": True,
         }
 
     async def list_active(
@@ -127,7 +197,12 @@ class ReflectionStore:
         """A person looks at a candidate and confirms it as an authoritative
         reflection. Only a provisional row can be promoted -- promoting
         something already authoritative is a no-op reported as such, not a
-        second event. Unknown ids return None."""
+        second event. Unknown ids return None.
+
+        A candidate whose evidence was forgotten is already `invalidated`, so it
+        is not `active` and this returns None rather than confirming something
+        built on a removed source. Pinned by tests/test_reflection_evidence_wiring.py.
+        """
 
         async with self._engine.begin() as conn:
             row = (
@@ -261,7 +336,15 @@ class RetentionStore:
                 continue
             table, id_col, mode = plan
             async with self._engine.begin() as conn:
-                total = (await conn.execute(text(f"SELECT COUNT(*) FROM {table}"))).scalar_one()
+                # Capacity pressure is about the *live* surface. Counting closed
+                # rows too would report overflow against rows nobody can read, and
+                # the candidate query below would rewrite `invalidated` as
+                # `archived` -- a ticket back to active, since restore only asks
+                # for status='archived' (audit O6).
+                scope = " WHERE status = 'active'" if mode == "archive" else ""
+                total = (
+                    await conn.execute(text(f"SELECT COUNT(*) FROM {table}{scope}"))
+                ).scalar_one()
                 overflow = int(total) - int(max_rows)
                 count = 0
                 if overflow > 0:
@@ -270,7 +353,8 @@ class RetentionStore:
                         rows = (
                             await conn.execute(
                                 text(
-                                    f"SELECT {id_col} FROM {table} ORDER BY created_at ASC LIMIT :n"
+                                    f"SELECT {id_col} FROM {table}{scope} "
+                                    "ORDER BY created_at ASC LIMIT :n"
                                 ),
                                 {"n": overflow},
                             )
@@ -334,6 +418,14 @@ class RetentionStore:
         back without touching created_at, so the audit trail and evidence
         references survive the round trip. Unknown or non-archived ids
         return None — restoring is only meaningful from the archived state.
+
+        There is deliberately no re-check of the evidence here. A forgotten
+        source moves a row to `invalidated` whatever its status, including
+        `archived` (lifecycle's scan selects on `status != 'invalidated'`), and
+        archival only ever moves `active` rows in -- so `archived` already means
+        "not forgotten". That invariant is pinned by
+        tests/test_reflection_evidence_wiring.py; a guard here would only paper
+        over it if the invariant ever broke.
         """
         async with self._engine.begin() as conn:
             row = (

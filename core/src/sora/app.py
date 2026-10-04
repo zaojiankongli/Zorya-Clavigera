@@ -38,6 +38,7 @@ from sora.cognition.prospective import ProspectiveStore
 from sora.cognition.reflection import ReflectionStore, RetentionStore
 from sora.cognition.relationship import SelfRelationshipStore
 from sora.cognition.simulation import SimulationStore
+from sora.cognition.step_outcome import make_step_success_observer
 from sora.cognition.store import CognitionStore
 from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
 from sora.cognition.world_learning import WorldLearningStore
@@ -328,6 +329,10 @@ async def run_forever(
     # terminal states are broadcast or the shell never learns she did something.
     # Wired after construction because the context *is* the broadcaster.
     steps.set_emitter(ctx.emit)
+    # C3.2: the same terminal state also becomes a *candidate* reflection. It is
+    # provisional on purpose -- one finished step is a fact, not a trait, and it
+    # stays out of the prompt until a person confirms it (see cognition.step_outcome).
+    steps.set_success_observer(make_step_success_observer(engine, reflection))
     tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
     committer = CognitiveCommitter(engine)
     runs = RunController(
@@ -396,8 +401,7 @@ async def run_forever(
         if report.executed:
             logger.info(
                 "autonomous step executed",
-                step=report.step_id,
-                candidate=report.candidate_id,
+                extra={"step_id": report.step_id, "candidate_id": report.candidate_id},
             )
         # Remembered so `autonomy.status` can answer "why is she not doing
         # anything" with a fact rather than an absence. Best-effort: losing

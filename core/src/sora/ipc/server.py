@@ -1341,6 +1341,31 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             "reflection.state",
             {"created": created, "reflections": await ctx.reflection.list_active()},
         )
+    if envelope.type == CommandType.REFLECTION_CANDIDATES:
+        if ctx.reflection is None:
+            return make_error("unavailable", "reflection not initialized")
+        # The review surface: observations that exist but nobody has agreed are
+        # hers. They are never in `reflection.list`'s default answer.
+        # Reply type is the command name, like every other command read: the shell
+        # matches `expect` against it, and an event name here reads as a mismatch.
+        return make_conversation_event(
+            "reflection.candidates",
+            {"candidates": await ctx.reflection.list_provisional()},
+        )
+    if envelope.type == CommandType.REFLECTION_PROMOTE:
+        if ctx.reflection is None:
+            return make_error("unavailable", "reflection not initialized")
+        res = await ctx.reflection.promote(
+            reflection_id=str(envelope.payload.get("reflection_id", ""))
+        )
+        if res is None:
+            return make_error(
+                "reflection_error", "no provisional reflection with that id"
+            )
+        return make_conversation_event(
+            "reflection.promote",
+            {"promoted": res, "reflections": await ctx.reflection.list_active()},
+        )
     if envelope.type == CommandType.RETENTION_APPLY:
         if ctx.retention is None:
             return make_error("unavailable", "retention not initialized")

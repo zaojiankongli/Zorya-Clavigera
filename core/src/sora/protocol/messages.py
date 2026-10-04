@@ -97,6 +97,8 @@ class CommandType(StrEnum):
     TEMPORAL_LANDMARK_ADD = "temporal.landmark.add"
     REFLECTION_LIST = "reflection.list"
     REFLECTION_INDUCT = "reflection.induct"
+    REFLECTION_CANDIDATES = "reflection.candidates"
+    REFLECTION_PROMOTE = "reflection.promote"
     RETENTION_APPLY = "retention.apply"
     VOICE_PROFILES = "voice.profiles"
     VOICE_SPEAK = "voice.speak"
