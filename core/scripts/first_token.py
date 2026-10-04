@@ -14,6 +14,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import statistics
 import sys
 import tempfile
@@ -121,6 +122,7 @@ async def one_case(
         return to_first, local, (first_delta[0] - t0) * 1000.0, timing_trace
     finally:
         await dispose_engine(engine)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 async def main() -> int:

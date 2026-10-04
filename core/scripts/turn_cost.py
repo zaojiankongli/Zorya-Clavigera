@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import statistics
 import sys
 import tempfile
@@ -115,6 +116,7 @@ async def measure(label: str, deltas: int, latency: float) -> dict[str, object]:
     print(f"   our work during streaming:        {local:7.1f} ms")
     print(f"   total local work:                 {total_local:7.1f} ms")
     await dispose_engine(engine)
+    shutil.rmtree(tmp, ignore_errors=True)
     return {
         "commit_context_ms": send_median,
         "model_ms": provider_median,

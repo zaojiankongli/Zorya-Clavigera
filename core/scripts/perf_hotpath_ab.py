@@ -25,6 +25,7 @@ distinct objects, so it is not in the product.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import sys
 import tempfile
 import time
@@ -140,6 +141,8 @@ async def bench_migrations() -> None:
             await fn(engine)
         print(f"warmx5 {label:<6} stmts={counter.count:>4}", flush=True)
         await dispose_engine(engine)
+
+    shutil.rmtree(tmp, ignore_errors=True)
 
 
 def before_preprocess(s: str) -> str:

@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+import shutil
 import sys
 import tempfile
 import time
@@ -132,6 +133,11 @@ async def main() -> None:
             lambda paths=paths, lineage=lineage: prepare_migration(paths, lineage, note="p2"),
         )
         await lineage._engine.dispose()  # noqa: SLF001
+        await dispose_engine(engine)
+        # `tmp` is created inside this loop, so it must be reclaimed here: a
+        # cleanup after the loop would only ever see the last iteration's path
+        # and silently leak one temp database per earlier iteration.
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 asyncio.run(main())

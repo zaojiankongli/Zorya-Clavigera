@@ -16,6 +16,7 @@ import base64
 import json
 import os
 import re
+import shutil
 import subprocess
 import tempfile
 import urllib.request
@@ -110,6 +111,7 @@ def main() -> int:
         stderr.seek(0)
         logs = stderr.read()
         stderr.close()
+        shutil.rmtree(tmp, ignore_errors=True)
 
     encoded = base64.urlsafe_b64encode(token.encode("utf-8")).decode("ascii") if token else ""
     token_fragments = {token, quote(token, safe=""), encoded}

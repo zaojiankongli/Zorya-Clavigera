@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import asyncio
 import gc
+import shutil
 import sys
 import tempfile
 import tracemalloc
@@ -122,6 +123,7 @@ async def main() -> int:
         and (last - first) < 4096
     )
     await dispose_engine(engine)
+    shutil.rmtree(tmp, ignore_errors=True)
     print("SESSION_STABILITY_OK" if ok else "SESSION_STABILITY_GROWTH_DETECTED")
     return 0 if ok else 1
 

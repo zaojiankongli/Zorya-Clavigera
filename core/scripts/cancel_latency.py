@@ -21,6 +21,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import shutil
 import statistics
 import sys
 import tempfile
@@ -136,6 +137,7 @@ async def one_case(per_delta: float, wait: float) -> tuple[float, int, int, str,
     finally:
         event.remove(engine.sync_engine, "before_cursor_execute", count_sql)
         await dispose_engine(engine)
+        shutil.rmtree(tmp, ignore_errors=True)
 
 
 async def main() -> int:

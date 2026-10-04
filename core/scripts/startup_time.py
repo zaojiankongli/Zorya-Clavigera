@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -154,6 +155,7 @@ def main() -> None:
     }
     if args.json_out is not None:
         _write_report(args.json_out, metric)
+    shutil.rmtree(tmp, ignore_errors=True)
     print("READY_REACHED_OK")
 
 
