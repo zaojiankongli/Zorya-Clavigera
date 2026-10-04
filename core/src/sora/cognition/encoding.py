@@ -96,6 +96,21 @@ _AMBIGUOUS_AFTER_AIS = ("人", "好")
 # these has run past the object into a clause: 花种草都挺在行的, 狗叫豆豆.
 _FURTHER_PREDICATION = ("都", "挺", "在行", "很", "需要", "叫", "得")
 _QUANTIFIER_HEAD = re.compile(r"^(?:[一两三四五六七八九十几\d]+(?:只|条|个|头|群|窝|匹|棵))")
+# Concrete classifiers only, and the frame consumes them itself. 个/件 are how a
+# thought or a task reads (我有一个问题 / 我有一件事想说), so a possession frame built
+# on them would store an intention as an owned object; 只/条/头/棵 belong to has_pet.
+_POSSESSION_CLASSIFIERS = ("台", "辆", "部", "架", "本", "套", "副", "枚", "张", "双", "块")
+# The noun a cleft names between 的 and 是 (我喜欢的歌手是陈绮贞). A negation marker is
+# excluded on purpose: if 不 could be the head, 「我喜欢的不是咖啡」 would be consumed as a
+# positive likes/咖啡 instead of falling through to the veto guard.
+_CLEFT_HEAD = r"[^\s，,。.!！?？；;：:\x00\"'`“”‘’「」『』（）()\[\]{}不没别是]"
+# 数词+量词 opening a possession. Kept separate from _QUANTIFIER_HEAD on purpose: that
+# one strips a prefix off an already-captured value for every multi-valued predicate, so
+# teaching it 台/辆 would also strip 「一辆」 inside unrelated objects. The possession
+# frame consumes this itself instead.
+_POSSESSION_HEAD = re.compile(
+    r"[一两三四五六七八九十几\d]+(?:" + "|".join(_POSSESSION_CLASSIFIERS) + r")"
+)
 # A value opening with an aspect or degree marker has swallowed the verb's own tail:
 # under the 做 frame, 「我做了五年数据清洗」 hands back 了五年数据清洗. Duration heads
 # are blocked for the same reason -- no object a person names begins with 五年.
@@ -197,6 +212,20 @@ _RULES = (
         "works_as",
         re.compile(rf"我(?:是|做)(?P<value>{_VALUE}{{1,24}}?)(?:方向的|方向|专业的)"),
     ),
+    # Cleft structure (我喜欢的歌手是陈绮贞) sits ahead of the general preference frame
+    # because that frame's greedy value starts at 的, gets vetoed by the leading-aspect
+    # guard, and a veto is neither stored nor handed to the semantic path -- the clause
+    # disappeared entirely. This frame eats the 的 + optional head noun + 是 itself so the
+    # value is only the thing named. The head may not be 不/没/别/是, so 「我喜欢的不是
+    # 咖啡」 still falls through to the general frame and is vetoed rather than stored.
+    (
+        "likes",
+        re.compile(
+            rf"我(?:也|还)?{_HABIT_ALT}{_DEGREE_ALT}"
+            rf"(?:喜欢|喜爱|爱(?!{alternation(_AMBIGUOUS_AFTER_AIS)})){_ASPECT}的"
+            rf"(?:{_CLEFT_HEAD}{{0,12}}?)是\s*(?P<value>{_VALUE}{{1,24}})"
+        ),
+    ),
     (
         "likes",
         re.compile(
@@ -229,6 +258,35 @@ _RULES = (
     (
         "origin",
         re.compile(rf"我(?:的)?老家(?:在|是|就是)?\s*(?P<value>{_VALUE}{{1,24}})"),
+    ),
+    # Ownership needs a concrete classifier, which the frame eats before the value. 个/件
+    # are deliberately absent: 我有一个问题/一件事想说/一个想法 are thoughts and tasks
+    # someone merely has, and the abstain cases for them are what pin that exclusion.
+    # 只/条/头/棵 stay in has_pet where they already live. The classifier is consumed
+    # rather than left for the multi-valued stripper, because _QUANTIFIER_HEAD is shared
+    # by every multi-valued predicate and widening it would edit their objects too.
+    (
+        "possession",
+        re.compile(
+            rf"我(?:也|还)?有(?:了)?\s*(?P<classifier>{_POSSESSION_HEAD.pattern})"
+            rf"(?P<value>{_VALUE}{{1,20}})"
+        ),
+    ),
+    # Team size or make-up. 我带的团队很拼 is a state, not a roster: the value there starts
+    # with 很 and _VALUE_HEAD vetoes the whole clause rather than adding an exemption.
+    (
+        "team",
+        re.compile(
+            rf"我(?:管理|负责|带领|带)(?:的|了|着)?团队(?:有|是|一共|大概|差不多)?\s*"
+            rf"(?P<value>{_VALUE}{{1,20}})"
+        ),
+    ),
+    (
+        "team",
+        re.compile(
+            rf"我(?:管理|带领)(?:的|了|着)?(?:一个|一支|一支小|一个小的)?团队\s*"
+            rf"(?:有|是|一共)?\s*(?P<value>{_VALUE}{{1,20}})"
+        ),
     ),
     # Habitual adverbs only. 现在/最近 are deliberately excluded: 「我现在有点累」 is a
     # transient state, and storing it as a routine would be the expensive direction.

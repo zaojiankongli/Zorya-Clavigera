@@ -5,7 +5,10 @@ from __future__ import annotations
 import re
 
 MULTI_VALUED_PREDICATES = frozenset(
-    {"likes", "dislikes", "name_avoid", "sensitive_to", "has_pet", "routine", "skill"}
+    {
+        "likes", "dislikes", "name_avoid", "sensitive_to", "has_pet",
+        "routine", "skill", "possession",
+    }
 )
 
 # Predicates whose value is a verb phrase, not a noun phrase. The precision guard that

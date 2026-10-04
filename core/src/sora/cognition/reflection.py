@@ -21,7 +21,13 @@ class ReflectionStore:
         self._engine = engine
 
     async def add_reflection(
-        self, *, kind: str, text_content: str, evidence: list[str], confidence: float = 0.55
+        self,
+        *,
+        kind: str,
+        text_content: str,
+        evidence: list[str],
+        confidence: float = 0.55,
+        provisional: bool = False,
     ) -> dict[str, Any]:
         if not evidence:
             raise ValueError("reflection requires evidence refs")
@@ -38,8 +44,9 @@ class ReflectionStore:
                 text(
                     """
                     INSERT INTO reflections
-                        (reflection_id, kind, text, evidence_json, confidence, status, created_at)
-                    VALUES (:id, :k, :t, :e, :c, 'active', :ts)
+                        (reflection_id, kind, text, evidence_json, confidence, status,
+                         provisional, created_at)
+                    VALUES (:id, :k, :t, :e, :c, 'active', :provisional, :ts)
                     """
                 ),
                 {
@@ -48,6 +55,7 @@ class ReflectionStore:
                     "t": text_content.strip(),
                     "e": json.dumps(evidence, ensure_ascii=False),
                     "c": confidence,
+                    "provisional": 1 if provisional else 0,
                     "ts": _utc_now(),
                 },
             )
@@ -56,15 +64,48 @@ class ReflectionStore:
             "kind": kind,
             "text": text_content.strip(),
             "evidence": evidence,
+            "provisional": bool(provisional),
         }
 
-    async def list_active(self, limit: int = 10) -> list[dict[str, Any]]:
+    async def list_active(
+        self, limit: int = 10, *, include_provisional: bool = False
+    ) -> list[dict[str, Any]]:
+        # The authoritative read the prompt consumes. Provisional candidates are
+        # deliberately excluded by default: "she finished a step" is a fact, and
+        # feeding it to the model unmarked is how a fact becomes a personality
+        # claim nobody made (C3.3).
+        clause = "" if include_provisional else "AND provisional = 0"
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT reflection_id, kind, text, evidence_json, confidence "
-                        "FROM reflections WHERE status = 'active' "
+                        "SELECT reflection_id, kind, text, evidence_json, confidence, provisional "
+                        "FROM reflections WHERE status = 'active' " + clause +
+                        " ORDER BY created_at DESC LIMIT :lim"
+                    ),
+                    {"lim": limit},
+                )
+            ).all()
+        return [
+            {
+                "reflection_id": r[0],
+                "kind": r[1],
+                "text": r[2],
+                "evidence": json.loads(r[3] or "[]"),
+                "confidence": float(r[4]),
+                "provisional": bool(r[5]),
+            }
+            for r in rows
+        ]
+
+    async def list_provisional(self, limit: int = 20) -> list[dict[str, Any]]:
+        """Candidates awaiting a person's judgement (review surface)."""
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT reflection_id, kind, text, evidence_json, confidence, created_at "
+                        "FROM reflections WHERE status = 'active' AND provisional = 1 "
                         "ORDER BY created_at DESC LIMIT :lim"
                     ),
                     {"lim": limit},
@@ -77,9 +118,36 @@ class ReflectionStore:
                 "text": r[2],
                 "evidence": json.loads(r[3] or "[]"),
                 "confidence": float(r[4]),
+                "created_at": r[5],
             }
             for r in rows
         ]
+
+    async def promote(self, *, reflection_id: str) -> dict[str, Any] | None:
+        """A person looks at a candidate and confirms it as an authoritative
+        reflection. Only a provisional row can be promoted -- promoting
+        something already authoritative is a no-op reported as such, not a
+        second event. Unknown ids return None."""
+
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT provisional FROM reflections "
+                        "WHERE reflection_id = :id AND status = 'active'"
+                    ),
+                    {"id": reflection_id},
+                )
+            ).first()
+            if row is None or not int(row[0]):
+                return None
+            await conn.execute(
+                text(
+                    "UPDATE reflections SET provisional = 0 WHERE reflection_id = :id"
+                ),
+                {"id": reflection_id},
+            )
+        return {"reflection_id": reflection_id, "provisional": False}
 
     async def maybe_induct_from_assertions(self) -> list[dict[str, Any]]:
         """Evidence-backed insight when user repeats the same predicate."""

@@ -35,7 +35,12 @@ SHARED_PROJECT_LIFECYCLE_MIGRATION_ID = "0026_shared_project_lifecycle"
 PROJECT_SOURCE_PROPAGATION_MIGRATION_ID = "0027_project_source_propagation"
 INITIATIVE_SURFACE_GATE_MIGRATION_ID = "0028_initiative_surface_gate"
 JOINT_ATTENTION_MIGRATION_ID = "0029_joint_attention_copresence"
+COMPANION_PROJECT_MIGRATION_ID = "0031_companion_project_owner"
 SHARED_ACTIVITY_MIGRATION_ID = "0030_shared_activity"
+ACTIVITY_STEP_RUNTIME_MIGRATION_ID = "0032_activity_step_runtime"
+STEP_CATCHUP_INDEX_MIGRATION_ID = "0033_step_catchup_index"
+AUTONOMY_CONFIG_MIGRATION_ID = "0034_autonomy_config_ledger"
+REFLECTION_PROVISIONAL_MIGRATION_ID = "0035_reflection_provisional"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -69,6 +74,11 @@ MIGRATION_IDS: tuple[str, ...] = (
     PROJECT_SOURCE_PROPAGATION_MIGRATION_ID,
     INITIATIVE_SURFACE_GATE_MIGRATION_ID,
     JOINT_ATTENTION_MIGRATION_ID,
+    COMPANION_PROJECT_MIGRATION_ID,
+    ACTIVITY_STEP_RUNTIME_MIGRATION_ID,
+    STEP_CATCHUP_INDEX_MIGRATION_ID,
+    AUTONOMY_CONFIG_MIGRATION_ID,
+    REFLECTION_PROVISIONAL_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -325,6 +335,11 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (PROJECT_SOURCE_PROPAGATION_MIGRATION_ID, _apply_0027_project_source_propagation),
         (INITIATIVE_SURFACE_GATE_MIGRATION_ID, _apply_0028_initiative_surface_gate),
         (JOINT_ATTENTION_MIGRATION_ID, _apply_0029_joint_attention_copresence),
+        (COMPANION_PROJECT_MIGRATION_ID, _apply_0031_companion_project_owner),
+        (ACTIVITY_STEP_RUNTIME_MIGRATION_ID, _apply_0032_activity_step_runtime),
+        (STEP_CATCHUP_INDEX_MIGRATION_ID, _apply_0033_step_catchup_index),
+        (AUTONOMY_CONFIG_MIGRATION_ID, _apply_0034_autonomy_config_ledger),
+        (REFLECTION_PROVISIONAL_MIGRATION_ID, _apply_0035_reflection_provisional),
     )
 
 
@@ -1940,6 +1955,223 @@ async def _apply_0029_joint_attention_copresence(conn) -> None:  # type: ignore[
         """
     ):
         await conn.execute(text(statement))
+
+
+async def _apply_0031_companion_project_owner(conn) -> None:  # type: ignore[no-untyped-def]
+    """Owner semantics and explicit consent for companion-owned projects (11.5).
+
+    Existing rows are ``shared`` (共同项目) and keep today's behaviour; nothing about
+    a user-owned project changes.  ``companion`` rows are the companion's own work,
+    which only exist after the user granted consent and stop advancing the moment
+    that consent is revoked.  The consent ledger is append-only and resolved by
+    insertion order (rowid), not by timestamp plus a random tie-break: same-tick
+    grant/revoke pairs must resolve deterministically.
+    """
+
+    await _ensure_column(conn, "shared_projects", "owner", "TEXT NOT NULL DEFAULT 'shared'")
+
+    # A single statement, so it goes through as one literal (multi-statement DDL
+    # is what needs _split_statements; see migration 0026).
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_project_consents (
+                consent_id TEXT PRIMARY KEY,
+                action TEXT NOT NULL CHECK (action IN ('grant', 'revoke')),
+                source_evidence_id TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0032_activity_step_runtime(conn) -> None:  # type: ignore[no-untyped-def]
+    """Step / attempt / budget rows for one recoverable unit of her own work (11.5 R1).
+
+    A *step* is one logical unit of work with a fixed input baseline; an *attempt*
+    is one try at it. They are separate rows on purpose: a retry after an
+    interruption must be a new attempt, while a step that already succeeded can
+    never produce a second version (design INV-01). The step therefore carries the
+    durable success pointer and the attempt carries the phase.
+
+    Two invariants are pushed into SQLite rather than into application code:
+
+    - ``UNIQUE(step_id, attempt_no)`` plus the conditional unique index over
+      non-terminal phases means two workers cannot both believe they own the live
+      attempt, even if the in-process guard is bypassed (design RT-04).
+    - ``completed_artifact_id`` is written in the same transaction as the artifact
+      and the project revision, so "succeeded" can never exist without a real
+      artifact to point at (design INV-05).
+
+    ``request_digest``/``idempotency_key`` are local comparison values only: the
+    same key with the same digest replays the original step, a different digest is
+    a conflict. No secret or raw user text is stored in either (design §4.1).
+    """
+
+    for statement in (
+        """
+        CREATE TABLE IF NOT EXISTS activity_steps (
+            step_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            owner TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            activity_kind TEXT NOT NULL,
+            trigger TEXT NOT NULL,
+            idempotency_key TEXT NOT NULL,
+            request_digest TEXT NOT NULL,
+            expected_project_revision INTEGER NOT NULL,
+            input_refs_json TEXT NOT NULL DEFAULT '[]',
+            proposal_id TEXT,
+            completed_artifact_id TEXT,
+            cancelled_at TEXT,
+            created_at TEXT NOT NULL
+        )
+        """,
+        # One step per (project, actor, key). The actor is part of the scope so a
+        # user-triggered step and a companion-triggered step cannot collide on a
+        # key the other side happened to generate.
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_activity_steps_idempotency
+        ON activity_steps (project_id, actor, idempotency_key)
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_activity_steps_project "
+        "ON activity_steps (project_id, created_at)",
+        """
+        CREATE TABLE IF NOT EXISTS activity_attempts (
+            attempt_id TEXT PRIMARY KEY,
+            step_id TEXT NOT NULL,
+            attempt_no INTEGER NOT NULL,
+            phase TEXT NOT NULL CHECK (phase IN (
+                'queued', 'reserved', 'dispatched', 'running',
+                'succeeded', 'failed', 'cancelled', 'interrupted'
+            )),
+            reason_code TEXT,
+            authority_stamp TEXT,
+            runtime_instance_id TEXT NOT NULL,
+            expected_project_revision INTEGER NOT NULL,
+            result_ref TEXT,
+            state_seq INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            started_at TEXT,
+            ended_at TEXT
+        )
+        """,
+        "CREATE UNIQUE INDEX IF NOT EXISTS ux_activity_attempts_no "
+        "ON activity_attempts (step_id, attempt_no)",
+        # At most one live attempt per step. A terminal row leaves the index, so
+        # the next attempt can be created without dropping a constraint.
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_activity_attempts_live
+        ON activity_attempts (step_id)
+        WHERE phase IN ('queued', 'reserved', 'dispatched', 'running')
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_activity_attempts_phase "
+        "ON activity_attempts (phase, created_at)",
+        """
+        CREATE TABLE IF NOT EXISTS activity_budget_entries (
+            reservation_id TEXT PRIMARY KEY,
+            attempt_id TEXT NOT NULL,
+            dimension TEXT NOT NULL,
+            scope TEXT NOT NULL,
+            period_id TEXT NOT NULL,
+            reserved_units INTEGER NOT NULL DEFAULT 0,
+            charged_units INTEGER NOT NULL DEFAULT 0,
+            accounting_state TEXT NOT NULL CHECK (accounting_state IN (
+                'reserved', 'settled', 'unknown', 'released'
+            )),
+            created_at TEXT NOT NULL,
+            settled_at TEXT
+        )
+        """,
+        # One row per attempt/dimension/scope/period, so re-reserving the same
+        # budget cannot silently double-count.
+        """
+        CREATE UNIQUE INDEX IF NOT EXISTS ux_activity_budget_entry
+        ON activity_budget_entries (attempt_id, dimension, scope, period_id)
+        """,
+        "CREATE INDEX IF NOT EXISTS ix_activity_budget_usage "
+        "ON activity_budget_entries (scope, period_id, accounting_state)",
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0033_step_catchup_index(conn) -> None:  # type: ignore[no-untyped-def]
+    """Index for the step catch-up query (11.5 B4, multi-window consistency).
+
+    A client that reconnects after missing a `project.step.state` broadcast asks
+    "what changed since I last looked?". Answering that from
+    ``activity_attempts.ended_at`` is a sort over every attempt ever made, which
+    is fine at test scale and wrong at 50k rows.
+
+    Deliberately an index and not an event log: SQLite is the single source of
+    truth, so a second copy of step history would be a thing that can disagree
+    with the first. The query re-reads the authoritative rows instead.
+    """
+
+    for statement in (
+        # Terminal moments, newest first. Partial: only settled attempts can ever
+        # be reported as a finished step, so queued/running rows stay out of the
+        # index entirely rather than being filtered after the fact.
+        "CREATE INDEX IF NOT EXISTS ix_activity_attempts_ended "
+        "ON activity_attempts (ended_at) WHERE ended_at IS NOT NULL",
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0034_autonomy_config_ledger(conn) -> None:  # type: ignore[no-untyped-def]
+    """Append-only ledger of autonomy switch and budget decisions (11.5 B4 R12).
+
+    The switch used to live only in ``SORA_AUTONOMY_ENABLED`` and could only
+    change with a restart, which left "stop her now" and "she may start" with no
+    user-reachable answer. The ledger mirrors the consent gate
+    (``companion_project_consents``): each row is an event with its evidence, so
+    "why did she start acting on her own" points at a row, not at an
+    environment variable nobody can see.
+
+    Fold semantics, resolved by rowid (same-tick writes must resolve
+    deterministically, not by clock): ``enabled`` and the allowed hours are the
+    complete resulting policy of that event and always overwrite; a ``None``
+    budget dimension means "not part of this decision" and inherits the value
+    in force, so a budget the client did not mention can never silently become
+    unbounded.
+    """
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS autonomy_config_events (
+                event_id TEXT PRIMARY KEY,
+                enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),
+                allowed_start_hour INTEGER NOT NULL CHECK (
+                    allowed_start_hour BETWEEN 0 AND 23
+                ),
+                allowed_end_hour INTEGER NOT NULL CHECK (
+                    allowed_end_hour BETWEEN 0 AND 23
+                ),
+                request_count INTEGER,
+                input_tokens INTEGER,
+                output_tokens INTEGER,
+                source_evidence_id TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0035_reflection_provisional(conn) -> None:  # type: ignore[no-untyped-def]
+    """Provisional marker for reflections (C3-a: 待确认观点 vs 权威成长).
+
+    A reflection written from real work (a finished step) is a *candidate*:
+    the fact that something happened is evidence, but reading it as growth
+    needs a person to look at it. ``provisional=1`` rows exist, stay visible
+    for review, and are excluded from the authoritative read the prompt
+    consumes until promoted -- without the marker, "she finished a step"
+    would silently become "she is growing" in the model's eyes.
+    """
+
+    await _ensure_column(conn, "reflections", "provisional", "INTEGER NOT NULL DEFAULT 0")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

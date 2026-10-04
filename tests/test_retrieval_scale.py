@@ -31,6 +31,16 @@ ENTITY_EXACT = (
     "ORDER BY CASE WHEN lower(a.object) = 'item17' THEN 0 ELSE 1 END, "
     "a.confidence DESC, a.id ASC LIMIT 64"
 )
+# EXPLAIN cannot take bound parameters, so the plan text is one standalone literal.
+# The equality check below keeps this copy from drifting away from ENTITY_EXACT.
+ENTITY_EXACT_PLAN = """\
+EXPLAIN QUERY PLAN SELECT a.id FROM assertions a WHERE a.status = 'active'
+AND (lower(a.object) = 'item17' OR lower(a.subject) = 'item17')
+ORDER BY CASE WHEN lower(a.object) = 'item17' THEN 0 ELSE 1 END,
+a.confidence DESC, a.id ASC LIMIT 64"""
+assert " ".join(ENTITY_EXACT_PLAN.split()) == (
+    "EXPLAIN QUERY PLAN " + " ".join(ENTITY_EXACT.split())
+)
 
 
 @pytest_asyncio.fixture

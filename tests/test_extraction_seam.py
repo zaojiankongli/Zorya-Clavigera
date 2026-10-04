@@ -47,7 +47,7 @@ VECTOR_SPACE: dict[str, Mapping[int, float]] = {
     "杭州": {4: 1.0},
     "偶像歌手是陈绮贞": {0: 1.0},
     "去唱歌": {0: 1.0, 1: 0.2},
-    "有一台老胶片相机": {0: 1.0, 1: 1.0},
+    "去跑步": {0: 1.0, 1: 1.0},
 }
 
 
@@ -164,7 +164,9 @@ async def test_the_cosine_gate_is_what_stops_a_weak_match() -> None:
 async def test_an_equally_good_pair_of_predicates_abstains_even_with_the_margin_gate_off() -> None:
     # 去跑步 sits on the likes and dislikes axes at once. Margin gating alone would still
     # let the sort order pick a winner by predicate name, so ties are refused outright.
-    message = "我有一台老胶片相机。"
+    # 我去跑步 must stay rule-abstained for this to test the gate: a habitual adverb
+    # (我周末去跑步) would now be claimed by the routine frame before semantics runs.
+    message = "我去跑步。"
     assert await ExtractionPipeline((_strategy(min_cosine=0.3),)).extract(message) == []
     assert await ExtractionPipeline(
         (_strategy(min_cosine=0.3, min_margin=0.0),)
@@ -286,8 +288,8 @@ async def test_a_clause_one_strategy_refused_stays_available_to_the_next() -> No
     refused = Recorder()
     await ExtractionPipeline(
         (_strategy(min_cosine=0.99), refused)
-    ).extract("我有一台老胶片相机。")
-    assert list(refused.seen) == ["我有一台老胶片相机"], "an abstained clause was dropped"
+    ).extract("我去跑步。")
+    assert list(refused.seen) == ["我去跑步"], "an abstained clause was dropped"
 
 
 @pytest.mark.asyncio
@@ -466,6 +468,22 @@ def test_a_residue_opening_with_another_person_is_not_a_user_fact() -> None:
     assert not _THIRD_PARTY_HEAD.search("三花")
 
 
+def test_a_cleft_sentence_is_claimed_rather_than_vetoed() -> None:
+    """「我喜欢的歌手是陈绮贞」 used to be neither stored nor offered to semantics.
+
+    The general preference frame captured 的歌手是陈绮贞, the leading-的 guard vetoed it,
+    and a veto is excluded from ``unclaimed_clauses`` on purpose -- so the clause fell out
+    of both paths. The cleft frame claims it (``claimed``, not ``vetoed``), which is what
+    the general frame must not be allowed to do. The no-是 control keeps the frame honest.
+    """
+    from sora.cognition.encoding import _match_rule  # noqa: SLF001 - the seam's own table
+
+    outcome = _match_rule("我喜欢的歌手是陈绮贞")
+    assert outcome.claimed and not outcome.vetoed, outcome
+    assert outcome.predicate == "likes" and outcome.value == "陈绮贞"
+    assert unclaimed_clauses("我喜欢的歌手是陈绮贞。") == []
+
+
 @pytest.mark.asyncio
 async def test_the_seam_reverifies_an_object_a_strategy_handed_back() -> None:
     """A strategy cannot store a whole clause as an object, however confident it claims."""
@@ -480,7 +498,7 @@ async def test_the_seam_reverifies_an_object_a_strategy_handed_back() -> None:
                 for clause in clauses
             ]
 
-    facts = await ExtractionPipeline((Sloppy(),)).extract("我有一台老胶片相机。")
+    facts = await ExtractionPipeline((Sloppy(),)).extract("我去跑步。")
     assert facts == [], facts
 
     tight = _strategy()

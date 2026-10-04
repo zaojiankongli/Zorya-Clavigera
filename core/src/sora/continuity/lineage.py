@@ -23,6 +23,18 @@ LINEAGE_TABLES_FOR_DIGEST = (
     "assertions",
 )
 
+# Identifiers cannot be bound parameters, so each digest count is a full literal
+# statement instead of a table name formatted into a template. The table set above
+# stays the declaration; indexing this dict raises KeyError for an undeclared table
+# rather than silently interpolating one.
+_DIGEST_COUNT_SQL = {
+    "messages": "SELECT COUNT(*) FROM messages",
+    "events": "SELECT COUNT(*) FROM events",
+    "evidence_events": "SELECT COUNT(*) FROM evidence_events",
+    "episodes": "SELECT COUNT(*) FROM episodes",
+    "assertions": "SELECT COUNT(*) FROM assertions",
+}
+
 # Spec §10 退役状态机
 INSTANCE_STATES = (
     "active",
@@ -57,9 +69,10 @@ def digest_db_file(path: Path) -> str:
     """State digest for an offline db file (same formula as state_digest)."""
     conn = open_db_read_only(path)
     try:
-        counts: dict[str, int] = {}
-        for table in LINEAGE_TABLES_FOR_DIGEST:
-            counts[table] = int(conn.execute(f"SELECT COUNT(*) FROM {table}").fetchone()[0])
+        counts = {
+            table: int(conn.execute(statement).fetchone()[0])
+            for table, statement in _DIGEST_COUNT_SQL.items()
+        }
         last = conn.execute("SELECT MAX(created_at) FROM messages").fetchone()[0]
     finally:
         conn.close()

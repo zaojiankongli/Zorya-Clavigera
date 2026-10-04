@@ -525,8 +525,11 @@ async def test_prototype_embedding_batch_retries_only_non_finite_vector(env) -> 
 
     vectors = await runs._prototype_vectors_for()
 
-    assert len(embedder.batches) == 1
-    assert embedder.calls == [prototype_texts[0]]
+    # The declared vocabulary outgrew one 32-text batch (possession/team joined the
+    # prototypes), so the texts span several batches. The invariant under test is
+    # unchanged: only each batch's non-finite head is retried, never the whole batch.
+    assert len(embedder.batches) == (len(prototype_texts) + 31) // 32
+    assert embedder.calls == [batch[0] for batch in embedder.batches]
     assert set(vectors) == {proto.id for proto in PREDICATE_PROTOTYPES}
 
 

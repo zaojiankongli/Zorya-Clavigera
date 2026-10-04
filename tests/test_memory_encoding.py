@@ -422,6 +422,61 @@ def test_the_verb_phrase_value_shape_is_scoped_to_routines_only() -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("message", "facts"),
+    [
+        # possession: the frame requires a concrete classifier and eats it, so the object
+        # is the thing itself rather than 一台老胶片相机.
+        ("我有一台老胶片相机。", [("possession", "老胶片相机")]),
+        ("我有一辆自行车。", [("possession", "自行车")]),
+        ("我有两本书。", [("possession", "书")]),
+        # team: the count phrase is the fact, so it survives as the object.
+        ("我带的团队有六个人。", [("team", "六个人")]),
+        ("我管理的团队有八个人。", [("team", "八个人")]),
+        # cleft: the frame consumes 的 + optional head noun + 是 so the value is the thing
+        # named, not 的歌手是陈绮贞 (which the leading-的 guard used to veto).
+        ("我喜欢的歌手是陈绮贞。", [("likes", "陈绮贞")]),
+        ("我喜欢的是陈绮贞。", [("likes", "陈绮贞")]),
+    ],
+)
+def test_new_life_slots_extract_the_named_object(
+    message: str, facts: list[tuple[str, str]]
+) -> None:
+    assert extract_user_assertions(message) == _assertions(*facts)
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        # 个/件 are thoughts and tasks, not owned objects: the possession frame must not
+        # accept them or every 我有一个想法 becomes an item in the user's possession.
+        "我有一个问题。",
+        "我有一件事想说。",
+        "我有一个想法。",
+        # A state about the team, not a roster: the value opens with 很 and _VALUE_HEAD
+        # vetoes it, deliberately, rather than exempting the clause.
+        "我带的团队很拼。",
+        # A cleft with a negated value stays an abstention (the head may not be 不).
+        "我喜欢的不是咖啡。",
+    ],
+)
+def test_new_life_slots_abstain_on_non_possessions(message: str) -> None:
+    assert extract_user_assertions(message) == []
+
+
+def test_the_cleft_frame_does_not_steal_the_season_reading() -> None:
+    """「我喜欢的季节是秋天」 must stay likes_season, which the season frame owns.
+
+    The season frame sits ahead of the cleft frame, so the cleft frame only ever sees
+    structures the season frame declined. This pins the ordering invariant: moving the
+    cleft frame earlier would silently store 秋天 as a plain preference.
+    """
+    season = extract_user_assertions("我喜欢的季节是秋天。")
+    assert [(item["predicate"], item["object"]) for item in season] == [
+        ("likes_season", "秋天")
+    ]
+
+
 def test_an_importance_cue_reaches_back_one_sentence_and_no_further() -> None:
     """Bounding the antecedent: unrelated sentences in between break the link.
 

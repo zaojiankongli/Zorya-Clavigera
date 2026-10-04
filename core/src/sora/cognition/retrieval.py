@@ -142,6 +142,8 @@ _PREDICATE_EMBED = {
     "routine": "作息与习惯",
     "origin": "老家或成长地",
     "skill": "会的技能",
+    "possession": "拥有的物品",
+    "team": "所在的团队或带的人",
 }
 _UNRECORDED_EMBED = (
     (re.compile(r"年龄|几岁|多大|岁数"), "年龄"),
@@ -362,6 +364,20 @@ PREDICATE_PROTOTYPES = (
         "skill",
         exemplars=("擅长什么", "拿手的是什么"),
         focus_terms=("技能", "擅长", "会", "拿手", "熟练", "在行"),
+    ),
+    PredicatePrototype(
+        "possession",
+        "有什么物品",
+        "possession",
+        exemplars=("都有什么东西", "添置了什么"),
+        focus_terms=("物品", "东西", "设备", "器材", "家当", "添置", "拥有"),
+    ),
+    PredicatePrototype(
+        "team",
+        "团队情况怎么样",
+        "team",
+        exemplars=("带多少人", "团队多大"),
+        focus_terms=("团队", "带队", "带人", "管理", "规模", "人手"),
     ),
 )
 

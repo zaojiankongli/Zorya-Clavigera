@@ -501,6 +501,95 @@ async def invalidate_assertions(
     return affected | sources
 
 
+async def _invalidate_trace_derived_rows(
+    conn: AsyncConnection,
+    forgotten_ids: set[str],
+    reason: str,
+    now: str,
+) -> set[str]:
+    """Close derived rows whose only lineage is the commit trace.
+
+    Interests, culture memes and private thoughts are created inside the same
+    ``commit_many`` transaction as their trigger evidence but carry no source
+    column of their own; the trace's ``evidence_json`` / ``change_json`` pair
+    is their lineage record. Rules come from the static registry in
+    ``sources.py``. An owner with trace rows but no rule, stateless
+    declaration, or uncovered entry raises instead of silently surviving the
+    forget -- that is the fail-closed half of the registry contract, and the
+    owner-inventory test makes it nigh-unreachable before merge anyway.
+    """
+
+    from sora.cognition.sources import (
+        KNOWN_UNCOVERED_PROPAGATION,
+        SOURCE_PROPAGATION_RULES,
+        STATELESS_PROPAGATION_OWNERS,
+    )
+
+    refs = [f"evidence:{evidence_id}" for evidence_id in sorted(forgotten_ids) if evidence_id]
+    if not refs:
+        return set()
+    rules = {rule.owner: rule for rule in SOURCE_PROPAGATION_RULES if rule.owner}
+    matched = (
+        await conn.execute(
+            text(
+                "SELECT ct.owner AS owner, ct.change_json AS change_json "
+                "FROM commit_traces AS ct, json_each(ct.evidence_json) AS je "
+                "WHERE je.value IN :refs"
+            ).bindparams(bindparam("refs", expanding=True)),
+            {"refs": refs},
+        )
+    ).all()
+    ids_by_owner: dict[str, list[str]] = {}
+    for owner, change_json in matched:
+        owner = str(owner)
+        if owner in STATELESS_PROPAGATION_OWNERS or owner in KNOWN_UNCOVERED_PROPAGATION:
+            continue
+        rule = rules.get(owner)
+        if rule is None:
+            raise ValueError(
+                f"source propagation registry has no rule for commit owner {owner!r}; "
+                "declare a rule (or a stateless/uncovered entry) in sources.py first"
+            )
+        if rule.action != "trace_change_ids":
+            # The owner's rows close through their own declared path (source
+            # column, reference scan, direct closure) -- not via change ids.
+            continue
+        try:
+            change = json.loads(change_json)
+        except (TypeError, ValueError):
+            continue
+        target = change.get(rule.change_id_key) if isinstance(change, dict) else None
+        if isinstance(target, str) and target:
+            ids_by_owner.setdefault(owner, []).append(target)
+
+    closed: set[str] = set()
+    for owner, ids in ids_by_owner.items():
+        rule = rules[owner]
+        unique_ids = sorted(set(ids))
+        await conn.execute(
+            text(rule.close_sql).bindparams(bindparam("ids", expanding=True)),
+            {"ids": unique_ids, "ts": now},
+        )
+        for target_id in unique_ids:
+            await conn.execute(
+                text(
+                    """
+                    INSERT OR IGNORE INTO memory_tombstones
+                        (target_type, target_id, reason, created_at)
+                    VALUES (:target_type, :target_id, :reason, :ts)
+                    """
+                ),
+                {
+                    "target_type": rule.target_type,
+                    "target_id": target_id,
+                    "reason": reason,
+                    "ts": now,
+                },
+            )
+        closed.update(unique_ids)
+    return closed
+
+
 async def forget_assertion(engine: AsyncEngine, assertion_id: str, reason: str) -> bool:
     """Invalidate old evidence and its projections in one SQLite transaction.
 
@@ -522,6 +611,7 @@ async def forget_assertion(engine: AsyncEngine, assertion_id: str, reason: str) 
             return True
         forgotten = await invalidate_assertions(conn, {assertion_id}, reason, now)
         await invalidate_projections(conn, forgotten, reason, now)
+        await _invalidate_trace_derived_rows(conn, forgotten, reason, now)
         evidence_ids = [item for item in forgotten if item]
         if evidence_ids:
             await conn.execute(

@@ -7,20 +7,26 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.ports.clock import Clock, SystemClock
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
 class TemporalRitualStore:
-    def __init__(self, engine: AsyncEngine) -> None:
+    def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
         self._engine = engine
+        self._clock = clock or SystemClock()
+
+    def _now_iso(self) -> str:
+        return self._clock.now().isoformat()
 
     async def record_landmark(
         self, *, label: str, kind: str = "milestone", source: str = "user"
     ) -> dict[str, Any]:
         lid = str(uuid.uuid4())
-        ts = _utc_now()
+        ts = self._now_iso()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -57,7 +63,7 @@ class TemporalRitualStore:
 
     async def create_ritual(self, *, title: str, schedule_hint: str = "daily") -> dict[str, Any]:
         rid = str(uuid.uuid4())
-        now = _utc_now()
+        now = self._now_iso()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -79,7 +85,7 @@ class TemporalRitualStore:
 
     async def schedule_occurrence(self, ritual_id: str, scheduled_for: str | None = None) -> str:
         oid = str(uuid.uuid4())
-        when = scheduled_for or _utc_now()
+        when = scheduled_for or self._now_iso()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -89,7 +95,7 @@ class TemporalRitualStore:
                     VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
                     """
                 ),
-                {"oid": oid, "rid": ritual_id, "sf": when, "ts": _utc_now()},
+                {"oid": oid, "rid": ritual_id, "sf": when, "ts": self._now_iso()},
             )
         return oid
 
@@ -111,13 +117,13 @@ class TemporalRitualStore:
             if row:
                 await conn.execute(
                     text("UPDATE rituals SET last_fired_at = :ts WHERE ritual_id = :r"),
-                    {"ts": _utc_now(), "r": row[0]},
+                    {"ts": self._now_iso(), "r": row[0]},
                 )
         return {"occurrence_id": occurrence_id, "state": "completed"}
 
     async def reconcile_missed(self, *, grace_minutes: int = 0) -> list[dict[str, Any]]:
         """Startup: pending past occurrences → missed. No relationship penalty."""
-        now = datetime.now(UTC)
+        now = self._clock.now()
         missed: list[dict[str, Any]] = []
         async with self._engine.begin() as conn:
             rows = (
@@ -166,6 +172,6 @@ class TemporalRitualStore:
                     VALUES (:id, :s, :e, :r)
                     """
                 ),
-                {"id": iid, "s": started_at, "e": ended_at or _utc_now(), "r": reason},
+                {"id": iid, "s": started_at, "e": ended_at or self._now_iso(), "r": reason},
             )
         return iid
