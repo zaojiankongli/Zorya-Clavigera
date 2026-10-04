@@ -159,6 +159,54 @@ class CognitionStore:
             )
         return eid
 
+    async def recent_citable_evidence(
+        self, *, conversation_id: str, limit: int = 8
+    ) -> list[dict[str, Any]]:
+        """Sources a person or she may still cite, newest first (11.5 B4).
+
+        Two deliberate exclusions:
+
+        - **Tombstoned evidence is not offered.** The raw ledger keeps forgotten
+          rows for management, but a row the user erased must not be pickable as
+          the ground for new work -- that would let a forget be undone by the next
+          citation of the same id.
+        - **Scoped to one conversation.** `idx_evidence_conversation` covers
+          (conversation_id, recorded_at), so this is an index range read; asking
+          for "the most recent evidence anywhere" would be a scan and a sort over
+          the whole ledger for a picker whose context is the conversation on screen.
+
+        The snippet is short on purpose: enough to tell two sources apart, not a
+        way to page through the ledger's contents over the IPC surface.
+        """
+        capped = max(1, min(int(limit), 50))
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT e.id, e.kind, e.source, substr(e.content, 1, 40),
+                               e.occurred_at
+                        FROM evidence_events e
+                        WHERE e.conversation_id = :cid
+                          AND NOT EXISTS (SELECT 1 FROM memory_tombstones t
+                                          WHERE t.target_id = e.id)
+                        ORDER BY e.recorded_at DESC, e.rowid DESC LIMIT :lim
+                        """
+                    ),
+                    {"cid": conversation_id, "lim": capped},
+                )
+            ).all()
+        return [
+            {
+                "evidence_id": r[0],
+                "kind": r[1],
+                "source": r[2],
+                "snippet": str(r[3] or ""),
+                "occurred_at": r[4],
+            }
+            for r in rows
+        ]
+
     async def is_tombstoned(self, target_type: str, target_id: str) -> bool:
         async with self._engine.connect() as conn:
             row = (

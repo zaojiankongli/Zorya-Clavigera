@@ -14,7 +14,12 @@ import {
 } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 
-const props = defineProps<{ send: SendFn; authed: boolean; chatConfigured: boolean }>();
+const props = defineProps<{
+  send: SendFn;
+  authed: boolean;
+  chatConfigured: boolean;
+  conversationId: string;
+}>();
 
 type ProjectSummary = {
   project_id: string;
@@ -74,6 +79,18 @@ const title = ref("");
 const goal = ref("");
 const nextStepText = ref("");
 const waitingOn = ref("");
+// Her step must cite a source that exists. `evidence.recent` is the only place
+// in the protocol that hands out citable ids, and it drops forgotten evidence --
+// so the picker is both the affordance and the honest ceiling: no source, no step.
+type CitableEvidence = {
+  evidence_id: string;
+  kind: string;
+  source: string;
+  snippet: string;
+  occurred_at: string;
+};
+const nextStepSource = ref("");
+const citableSources = ref<CitableEvidence[]>([]);
 const busy = ref(false);
 const error = ref("");
 // D2.1: "共同项目" and "她的作品" are different lists to a user, so the filter
@@ -172,6 +189,8 @@ async function loadProject(projectId: string) {
   selected.value = reply.payload.project as ProjectDetail;
   nextStepText.value = selected.value.next_step?.text ?? "";
   waitingOn.value = selected.value.next_step?.waiting_on ?? "";
+  nextStepSource.value = selected.value.next_step?.source_evidence_id ?? "";
+  void loadCitableSources();
   await loadStepHistory(projectId);
 }
 
@@ -291,6 +310,25 @@ async function setStatus(status: "active" | "paused") {
   }
 }
 
+async function loadCitableSources() {
+  if (!props.authed || !props.conversationId) {
+    citableSources.value = [];
+    return;
+  }
+  try {
+    const reply = await props.send(
+      "evidence.recent",
+      { conversation_id: props.conversationId, limit: 8 },
+      ["evidence.recent"],
+    );
+    citableSources.value = (reply.payload.items as CitableEvidence[]) ?? [];
+  } catch {
+    // The picker being empty is the honest state, not an error banner: with no
+    // citable source the step button stays disabled for its own reason.
+    citableSources.value = [];
+  }
+}
+
 async function saveNextStep() {
   if (!selected.value || !nextStepText.value.trim()) return;
   busy.value = true;
@@ -302,6 +340,7 @@ async function saveNextStep() {
         text: nextStepText.value.trim(),
         status: waitingOn.value.trim() ? "waiting" : "ready",
         waiting_on: waitingOn.value.trim() || undefined,
+        source_evidence_id: nextStepSource.value || undefined,
       },
       ["project.state"],
     );
@@ -474,6 +513,15 @@ onMounted(() => {
           <div class="next-step-form">
             <input v-model="nextStepText" aria-label="下一步内容" placeholder="写下可执行的下一步" />
             <input v-model="waitingOn" aria-label="等待谁" placeholder="等待谁（可选）" />
+            <select v-model="nextStepSource" aria-label="下一步来源" data-testid="next-step-source">
+              <option value="">不指定来源（这一步不能交给她做）</option>
+              <option v-for="item in citableSources" :key="item.evidence_id" :value="item.evidence_id">
+                {{ item.snippet || item.kind }} · {{ item.occurred_at.slice(5, 16) }}
+              </option>
+            </select>
+            <p v-if="conversationId && !citableSources.length" class="muted">
+              这段对话里还没有可引用的来源；没有来源她就只能空着手。
+            </p>
             <button type="button" :disabled="busy || !nextStepText.trim()" @click="saveNextStep">保存</button>
           </div>
         </section>

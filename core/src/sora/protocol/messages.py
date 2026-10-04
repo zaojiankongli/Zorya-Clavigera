@@ -54,6 +54,7 @@ class CommandType(StrEnum):
     PROJECT_STEP_CANCEL = "project.step.cancel"
     PROJECT_STEP_RETRY = "project.step.retry"
     PROJECT_STEP_LIST = "project.step.list"
+    EVIDENCE_RECENT = "evidence.recent"
     LIFE_STATUS = "life.status"
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"

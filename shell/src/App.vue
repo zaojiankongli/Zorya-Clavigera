@@ -25,6 +25,7 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   voiceMuted, voiceReady, ttsState, setVoiceMuted,
   recording, transcribing, startTalk, stopTalkAndSend,
   recentSteps,
+  conversationId,
   reflectionCandidates, promoteReflection,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
@@ -62,7 +63,7 @@ function navigate(id: string) {
       <div v-show="view !== 'chat'" class="detail-scroll">
         <div class="detail-content">
           <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" />
-          <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" />
+          <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" :conversation-id="conversationId ?? ''" />
           <CoPresencePanel v-if="view === 'copresence'" :send="send" :authed="authed" />
           <InitiativesPanel v-if="view === 'initiatives'" :send="send" :authed="authed" />
           <template v-if="view === 'memory'"><span class="eyebrow">OUR MEMORIES</span><h1 class="detail-title">我们记得的事</h1></template>

@@ -767,6 +767,25 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         except (TypeError, ValueError) as exc:
             return make_error("invalid_request", str(exc))
         return make_conversation_event("project.step.state", {"step": snapshot.to_dict()})
+    if envelope.type == CommandType.EVIDENCE_RECENT:
+        if ctx.cognition is None:
+            return make_error("unavailable", "cognition not initialized")
+        cid = str(envelope.payload.get("conversation_id", "")).strip()
+        if not cid:
+            # Not "everything recent, anywhere": a picker's scope is the
+            # conversation on screen, and the unscoped shape sorts the whole
+            # ledger. Requiring it keeps this an index range read.
+            return make_error("invalid_request", "conversation_id required")
+        try:
+            limit = int(envelope.payload.get("limit", 8))
+        except (TypeError, ValueError):
+            return make_error("invalid_request", "limit must be a number")
+        # Citable only: evidence the user forgot stays in the raw ledger for
+        # management but must not be pickable as the ground for new work.
+        items = await ctx.cognition.recent_citable_evidence(
+            conversation_id=cid, limit=limit
+        )
+        return make_conversation_event("evidence.recent", {"items": items})
     if envelope.type == CommandType.PROJECT_STATUS:
         if ctx.activity is None:
             return make_error("unavailable", "activity not initialized")
