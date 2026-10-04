@@ -132,6 +132,15 @@ Core 时按白名单注入为进程环境变量（见 `core_process.rs` 的
 - **lint 范围包含 `scripts/`。** 文档里长期只写 `ruff check src ../tests`，于是 25 个测量脚本
   一直没被检查，累积了 16 处违规（含 ruff B023：循环里定义、却从外层作用域读循环变量的函数）。
   现在 `scripts/lint_scripts.py` 把它做成 `perf_all.py` 的一道门禁。
+- **改测量脚本要先证明门真的生效。** 探针里 `UPDATE retention_policies SET max_rows = 100`
+  在策略行还不存在时匹配 0 行，生效的是默认值，于是「归档少了 100 行」被误读成产品缺陷。
+  改数据之前把目标读回来断言一次（`SELECT` 期望值），否则整份读数都是假的。
+- **解释计划（`EXPLAIN QUERY PLAN`）要在能得到真读数的地方断言。** 空库上
+  `COUNT(*) WHERE status='active'` 无论有没有索引都选扫描——把这条放进
+  `scripts/explain_hotpaths.py` 就永远是噪声，应在有积压的用例里断言。
+- **lint 的门禁版本以 `uv.lock` 为准。** 本机 `uv run ruff` 可能落到 PATH 上的旧 ruff
+  （曾因此在上百个未触碰的历史文件上报错）；`venv` 里没有 ruff 可执行文件时先
+  `uv sync --extra dev --extra vector`，或用 `uvx ruff@<锁定版本> check ...` 取读数。
 - 改测量脚本后跑 `scripts/tool_reliability.py`；用 `TemporaryDirectory` 时必须带
   `ignore_cleanup_errors=True`，否则 Windows 上会假失败（已发生过一次，30% 概率）。
 - 改到热路径、保留策略或索引后，跑 `scripts/doc_claims.py` 确认交接文档没有过时
