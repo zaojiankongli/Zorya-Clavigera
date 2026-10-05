@@ -112,6 +112,43 @@ def persona_own_life_contract_ok() -> bool:
     return spec.priority < MEMORY_FACT_PRIORITY
 
 
+def life_recent_contract_ok() -> bool:
+    """The life.recent contribution (B6) exists and stays honest and cheap.
+
+    Three conditions:
+      * the contributor is registered, optional, and carries the historical-quote
+        class -- it is a record of what happened, not an interpretation;
+      * its priority is below memory facts AND below the declared self-life (40):
+        under a tight window the just-finished work goes first, the declared
+        hobbies second, the user's facts last;
+      * it is not folded into the static persona text -- it must come from the
+        runtime's artifact reads, or it would keep talking about finished work
+        that no longer exists in the store.
+    """
+
+    from sora.runtime.prompt import (
+        DEFAULT_PROMPT_ASSEMBLY_REGISTRY,
+        LIFE_RECENT_PRIORITY,
+        MEMORY_FACT_PRIORITY,
+    )
+
+    spec = next(
+        (item for item in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs if item.id == "life.recent"),
+        None,
+    )
+    if spec is None or spec.required:
+        return False
+    if spec.instruction_class != "historical_quote":
+        return False
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    if profile is None:
+        return False
+    static_text = "\n".join(block.text for block in profile.blocks)
+    if "她最近真实完成的事" in static_text:
+        return False
+    return LIFE_RECENT_PRIORITY < 40 and spec.priority < MEMORY_FACT_PRIORITY
+
+
 def _check_boilerplate(case_id: str, reply: str) -> CheckResult:
     hit = next((phrase for phrase in BANNED_BOILERPLATE if phrase in reply), None)
     if hit is None:

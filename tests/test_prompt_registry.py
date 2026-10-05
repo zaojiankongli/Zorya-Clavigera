@@ -28,8 +28,9 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "activity.active_agreements",
         "episodes.list_open",
         "intentions.propose",
+        "life.recent",
     ]
-    extra = PromptAssemblySpec("custom.context", 90)
+    extra = PromptAssemblySpec("custom.context", 100)
     extended = DEFAULT_PROMPT_ASSEMBLY_REGISTRY.register(extra)
     assert all(spec.id != extra.id for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs)
     assert extended.specs[-1] is extra

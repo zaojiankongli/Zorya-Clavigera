@@ -109,6 +109,10 @@ EPISODE_QUERY_MATCH_PRIORITY = 65
 # should any of them ever become optional.
 RESPONSE_POLICY_PRIORITY = 100
 TOOL_INSTRUCTIONS_PRIORITY = 100
+# Her real recent completions (B6): below the *declared* self-life (40) so a
+# tight window drops the just-finished work first, the declared hobbies second,
+# and the user's facts last of all.
+LIFE_RECENT_PRIORITY = 38
 
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
@@ -191,6 +195,17 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="intentions",
             priority=50,
             instruction_class="subjective_interpretation",
+        ),
+        PromptAssemblySpec(
+            # Her real recent completions (B6): artifact records she may cite.
+            # Empty whenever no companion artifact exists -- an honest empty is
+            # the contract; a fabricated activity line is what C3 exists to stop.
+            "life.recent",
+            90,
+            kind="life_recent",
+            section="persona",
+            priority=LIFE_RECENT_PRIORITY,
+            instruction_class="historical_quote",
         ),
     )
 )

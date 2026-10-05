@@ -255,6 +255,7 @@ class RunController:
             "activity.active_agreements": self._prompt_activity_agreements,
             "episodes.list_open": self._prompt_open_episodes,
             "intentions.propose": self._prompt_intentions,
+            "life.recent": self._prompt_life_recent,
         }
         custom_handlers = dict(prompt_handlers or {})
         overlap = sorted(set(default_handlers) & set(custom_handlers))
@@ -567,6 +568,28 @@ class RunController:
         from sora.persona.registry import SELF_LIFE_TEXT
 
         return SELF_LIFE_TEXT
+
+    async def _prompt_life_recent(self, _user_text: str) -> str | None:
+        """Her real recent completions (B6), only when artifacts exist.
+
+        Every line cites the project title and the artifact version, so a reply
+        can reference something the user can open -- and the framing forbids
+        reading the record as lifestyle claims. No artifact, no contribution:
+        an honest empty beats an invented activity.
+        """
+        if self._activity is None:
+            return None
+        rows = await self._activity.recent_completions(limit=2)
+        if not rows:
+            return None
+        lines = [
+            f"- 「{row['title']}」第 {row['version']} 版已留下产物：{row['snippet']}"
+            for row in rows
+        ]
+        return (
+            "她最近真实完成的事（产物记录，可追溯；不是生活细节，不得外推）：\n"
+            + "\n".join(lines)
+        )
 
     async def _prompt_committer_snapshot(self, _user_text: str) -> str | None:
         if self._committer is None:

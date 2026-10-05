@@ -50,9 +50,11 @@ class _CaptureModel:
 
     def __init__(self) -> None:
         self.replies: list[str] = []
+        self.systems: list[str] = []
 
     async def stream(self, **kwargs):  # type: ignore[no-untyped-def]
         user_text = str(kwargs.get("user_text", ""))
+        self.systems.append(str(kwargs.get("system") or ""))
         reply = (
             f"（离线模式）我听到了：「{user_text}」。"
             "当前没有配置对话模型，我不会联网。"
@@ -67,7 +69,9 @@ class _CaptureModel:
 async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
     import tempfile
 
+    from sora.application.activity import ActivityStore
     from sora.application.conversation import ConversationStore
+    from sora.cognition.store import CognitionStore
 
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as temporary:
         engine = await create_engine(Path(temporary) / "persona-dialogue.db")
@@ -99,6 +103,59 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
                     model.replies[before] if len(model.replies) > before else ""
                 )
                 check_results.extend(evaluate_case(case, reply))
+
+            # --- B6 对照：无产物时贡献缺席，种下真实产物后贡献可达 -----------
+            # The dataset pass runs with no activity store wired and no
+            # artifacts: the life.recent marker must appear in NO system
+            # prompt -- an honest empty, not an invented activity line.
+            marker = "她最近真实完成的事"
+            empty_ok = all(marker not in system for system in model.systems)
+            check_results.append(
+                CheckResult(
+                    "life_recent.empty",
+                    "life_recent_absent_without_artifacts",
+                    "pass" if empty_ok else "fail",
+                    "no marker in any system prompt" if empty_ok else "marker leaked",
+                )
+            )
+
+            activity = ActivityStore(engine)
+            cognition = CognitionStore(engine)
+            evidence = await cognition.append_evidence(
+                content="用户说先整理素材写出开头", source="b6-eval"
+            )
+            project = await activity.create_story(title="她的桌边短篇", owner="shared")
+            artifact = await activity.append_contribution(
+                project_id=str(project["project_id"]),
+                author="companion",
+                content="把散落的三段笔记整理成了一页可读的开头。",
+                source_evidence_id=evidence,
+            )
+            assert artifact is not None, "seed artifact must land"
+            assert "current_version" in artifact, (
+                "append_contribution returns the project row, not the artifact row"
+            )
+            controller_seeded = RunController(store, model, emit, activity=activity)
+            started = await controller_seeded.send(
+                conversation_id=None, text="你最近在忙什么呀？"
+            )
+            active = controller_seeded._active.get(started["run_id"])
+            if active is not None:
+                await asyncio.wait_for(active.task, timeout=10)
+            seeded_system = model.systems[-1] if model.systems else ""
+            present = (
+                marker in seeded_system
+                and f"第 {artifact['current_version']} 版" in seeded_system
+                and "她的桌边短篇" in seeded_system
+            )
+            check_results.append(
+                CheckResult(
+                    "life_recent.seeded",
+                    "life_recent_present_with_artifact",
+                    "pass" if present else "fail",
+                    "marker with title and version" if present else "marker/title/version missing",
+                )
+            )
         finally:
             for run_id in list(controller._active):
                 await controller.cancel(run_id)

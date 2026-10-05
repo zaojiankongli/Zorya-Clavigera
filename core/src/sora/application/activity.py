@@ -464,6 +464,37 @@ class ActivityStore:
             ).mappings().all()
         return [dict(row) for row in rows]
 
+    async def recent_completions(self, *, limit: int = 2) -> list[dict[str, Any]]:
+        """Her newest finished artifacts, for the life.recent prompt (B6).
+
+        Companion-authored artifact rows in *active* projects, newest first,
+        with the project title and a short content snippet. This is the record
+        the prompt contribution is built from: if the query returns nothing,
+        she has nothing real to talk about and the contribution is empty --
+        inventing an activity line here would be exactly the claim C3 exists
+        to stop.
+        """
+        bounded = _bounded_limit(limit)
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT pa.version, substr(pa.content, 1, 80) AS snippet,
+                               pa.created_at, sp.title
+                        FROM project_artifacts AS pa
+                        JOIN shared_projects AS sp ON sp.project_id = pa.project_id
+                        WHERE pa.author = 'companion'
+                          AND sp.status = 'active'
+                        ORDER BY pa.created_at DESC, pa.rowid DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": bounded},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
     async def list_projects(
         self,
         limit: int = 20,
