@@ -5028,6 +5028,42 @@ passed；全量 pytest（core/ 下无参）**1734 passed, 9 skipped, 3 xfailed**
 `test_step_source_gate.py` 的通过形状改写后落盘。测试逻辑没有为过钩子让步，
 只是把 SQL 写成了它本来就该有的样子。
 
+## 6.95 提议推送式浮出（B5 收尾），顺手修掉两处既有壳回归（2026-10-05）
+
+开放项表回填后，工程可执行项剩执行计划 B5 的收尾：心跳提议只进库不出声，
+壳不开「主动提议」页就永远不知道她有话要说。本片把推送链接通，并按 A/B 对照
+修掉两处**既有**壳回归、判死一个化石脚本。
+
+- **推送链**：`run_life_producers` 的报告携带本趟新提议的候选 dict（与
+  `initiative.list` 同形，带来源）；`app.py` 的 tick 经 `ctx.emit` 广播
+  **`initiative.surface`**（新事件类型，不复用 `initiative.state`——那是三条
+  命令的应答类型，壳按类型路由，复用会让面板自己触发的应答与心跳推送无法区分）。
+  闸门调用点不变：壳逐条 `initiative.arbitrate`，allowed 才浮出，扣下的留在
+  proposed（defer 不删除）。
+- **壳共享状态**：候选/判定/决定从 `InitiativesPanel` 上移进 `useCompanion`
+  （`initiativeCandidates/Verdicts/decideInitiative/refreshInitiatives`），
+  面板与浮窗气泡读同一份；`initiative.surface` 只仲裁新到的候选（整表重判
+  会把冷却读成"暂不出现"）；重连愈合走 `refreshInitiatives()`（与近况卡同一
+  条重读权威行路径）。浮窗气泡取最新一条 allowed 候选，点击开主窗，用户开口
+  （展开/回复在跑）时结构性让出——不是 z-index 遮罩。
+- **两处既有回归（A/B 实证归属）**：①appearance e2e 的 390px 断言红——只带
+  e2e 修复、源码还原 master 依然红，说明与本片无关；`_diag-mobile.mjs` 探针
+  量出真凶是 composer 的 Enter/Shift 提示行（触屏上无意义、占 ~26px）+ 近况卡
+  38px，聊天日志只剩 91.5px 装不下 160.6px 的空态；修法：≤700px 隐藏提示行
+  （`.compact` 同款）+ 收空态留白，量后复跑绿。②`v-show` 挂在多根组件
+  SettingsPanel 上（Vue 运行时警告且指令不生效），包一层 div 修掉。
+- **ui.e2e.mjs 判死**：它断言的 `早空 Sora` heading 在现行壳里不存在
+  （品牌区早改成 span），属于多轮 UI 重构前就断掉的化石；数据根行照其它 e2e
+  同修，但「退休还是重写」留作单独决定。另外它的运行前提是自起
+  `pnpm dev :1420`，与本会话占端口的探针冲突过一次，已按 PID 清理。
+
+Verification：`tests/test_initiative_producers.py` 8 passed（+1）、
+`tests/test_life_loop.py` 14 passed（+4）；`PROTOCOL_DRIFT_OK`；`SHELL_BUILD_OK`；
+`LIFE_PROJECT_E2E_OK 9 step(s)`；`SHELL_E2E_OK` 11 步；`APPEARANCE_UI_E2E_OK`
+9 项（含修好的 390px 断言）；`MODEL_FAILURE_UI_E2E_OK`；ruff 全范围绿；
+全量 pytest **1739 passed, 9 skipped, 3 xfailed**，EXIT=0。切片
+`b5-initiative-surface-push-20261005.md`。
+
 
 
 
