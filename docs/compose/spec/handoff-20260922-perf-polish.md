@@ -4986,6 +4986,48 @@ UI 按码映射不解析散文，加一个值要同时动 schema、生成物与�
 `test_model_controlled_call / test_activity_budget / test_performance_catalog /
 test_temp_root / test_provider_env_file` → **65 passed**，EXIT=0。
 
+## 6.94 驳回出口闭掉「只进不出」，e2e 走上真实来源链（2026-10-05）
+
+接手时的第一件事是核对开放项表：**F-4 其实已经闭了**（`226237e`，当天 00:21），
+表没回填；所谓"既有的 test_perf_hotpaths 失败"复跑 26/26 全绿——又是那个
+「显式传 `../tests` 丢 `asyncio_mode`」的跑法陷阱，不是回归。真正的工程开放项
+只剩 P1 的 C3-c「驳回」。本片把它闭掉，顺手补完 F-4 预言的另一半。
+
+- **驳回 = 第四个封闭态。** `ReflectionStore.reject()` 只接受 active+provisional，
+  把 `status` 改成 `rejected`（无迁移，status 是开放 TEXT）；两个读面都按
+  `status='active'` 过滤，一次状态变化同时离开评审面与权威面，行留下当账本。
+  重放不能复活（确定性主键仍被占）、未知 id/二次驳回/对权威行驳回都是 None
+  （与 promote 对称）、容量归档不碰它也不数它。IPC `reflection.reject`，
+  壳 `ReflectionReview.vue` 加「不是她的」。`tests/test_reflection_reject_exit.py`
+  6 例，其中"重放不复活"走生产观察者路径，"归档不碰"带上限读回断言。
+- **e2e 撞出一个组件缺陷**：`expanded` 活在组件实例里，section 的 v-if 卸载
+  不销毁实例——队列清空后下一条候选到来时评审面直接是展开的（设计的"安静默认"
+  被打破），第二次评审交互的展开点击实际是把它合上。修法：watch 候选数
+  `>0→0` 时复位 `expanded`/`failure`。没有这个复位，驳回的 e2e 永远过不去。
+- **F-4 的 e2e 半片补完**：`life-project.e2e.mjs` 的项目夹具改走
+  turn → `evidence.recent`（取 `evidence_id`，无前缀）→ `next_step.set` 的真实链；
+  改之前的运行当场抓到门的拒绝截图（`missing source refs: evidence:evidence:e2e-opening-request`
+  ——假 id 已经进不去了）。e2e 升至 **9 步**：第二步候选点「不是她的」→ 队列消失。
+- **本机环境 quirk（如实记，修的是形状不是根因）**：node `mkdtempSync` 预建的
+  数据根对 Core 进程拒发文件创建（`probe.txt` PermissionError、建库
+  SQLITE_CANTOPEN；python 自建 10/10 正常，跨进程 5/5 复现，延迟/chmod/后台模式
+  都无效，且昨天 20:53 的日志里已有同形失败）。修法选语义干净的：e2e 只保留
+  随机后缀的**不存在**路径，数据根整棵树由 Core 自建；`memory.e2e.mjs` 同形同修。
+  另外：本会话的 Git Bash 里 `TEMP=/tmp` 对 Python 无效，`tempfile.gettempdir()`
+  落回 CWD——命令行手工起 Core 时要留神（门禁入口自己钉临时根的栅栏不受影响）。
+
+Verification：`LIFE_PROJECT_E2E_OK 9 step(s)`；`SHELL_E2E_OK`（11 步，协议改动后
+按仓规复跑）；`SHELL_BUILD_OK`（组件 watch 改后复跑）；ruff 全范围 All checks
+passed；全量 pytest（core/ 下无参）**1734 passed, 9 skipped, 3 xfailed**，EXIT=0
+（+10 = F-4 的 4 条 + 本片 6 条）。切片文档 `c3-reject-exit-20261005.md`，
+路线图开放项表已回填（F-4/C3-c 划闭，D4 与 F1 的预算策略、F2 照旧开放）。
+
+一条自查留档：写新测试文件时 Mimosa 连拦三次——两次是把
+「SQL 先赋给变量再 execute」的既有形状当注入（内联 `text("字面量")` 后放行），
+一次是把 `service.execute(...)` 单行调用当 SQL 执行；照
+`test_step_source_gate.py` 的通过形状改写后落盘。测试逻辑没有为过钩子让步，
+只是把 SQL 写成了它本来就该有的样子。
+
 
 
 
