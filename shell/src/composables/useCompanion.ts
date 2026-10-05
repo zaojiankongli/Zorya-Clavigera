@@ -36,6 +36,31 @@ export type ReflectionCandidate = {
   created_at: string;
 };
 
+export type InitiativeCandidate = {
+  candidate_id: string;
+  kind: string;
+  reason: string;
+  state: string;
+  expires_at: string;
+};
+
+// The gate's word per candidate, decided by Core (initiative.arbitrate):
+// cooldown / quiet hours / daily budget live there, never here.
+export type InitiativeVerdict = { allowed: boolean; reason: string };
+
+export const initiativeKindLabel = (kind: string) =>
+  ({
+    ask: "想问你",
+    act: "想推进",
+    wait: "在等待",
+    silence: "安静陪伴",
+    care: "关心提醒",
+    follow_up: "跟进项目",
+    project_follow_up: "跟进项目",
+    intention_due: "到期约定",
+    project_next_step_stalled: "跟进项目",
+  })[kind] ?? kind;
+
 export function useCompanion() {
   const status = ref<CoreStatus | null>(null);
   const health = ref<Health | null>(null);
@@ -94,6 +119,80 @@ export function useCompanion() {
     await refreshReflectionCandidates();
   }
 
+  // B5: proactive candidates, one state shared by the initiatives panel and
+  // the float bubble. The gate verdict is Core-owned (initiative.arbitrate);
+  // this surface only mirrors it — acceptance/rejection stays a Core decision.
+  const initiativeCandidates = ref<InitiativeCandidate[]>([]);
+  const initiativeVerdicts = ref<Record<string, InitiativeVerdict>>({});
+  const initiativeBusy = ref(false);
+  const initiativeError = ref("");
+  let initiativeRefreshing = false;
+
+  const allowedInitiatives = computed(() =>
+    initiativeCandidates.value.filter((c) => initiativeVerdicts.value[c.candidate_id]?.allowed),
+  );
+
+  async function arbitrateInitiatives(list: InitiativeCandidate[]) {
+    const next = { ...initiativeVerdicts.value };
+    for (const candidate of list) {
+      try {
+        const reply = await send(
+          "initiative.arbitrate",
+          { candidate_id: candidate.candidate_id },
+          ["initiative.state"],
+        );
+        next[candidate.candidate_id] = {
+          allowed: Boolean(reply.payload.allowed),
+          reason: String(reply.payload.reason ?? "state"),
+        };
+      } catch {
+        next[candidate.candidate_id] = { allowed: false, reason: "state" };
+      }
+    }
+    initiativeVerdicts.value = next;
+  }
+
+  async function refreshInitiatives() {
+    if (!authed.value || initiativeRefreshing) return;
+    initiativeRefreshing = true;
+    initiativeBusy.value = true;
+    initiativeError.value = "";
+    try {
+      const reply = await send("initiative.list", {}, ["initiative.state"]);
+      initiativeCandidates.value =
+        (reply.payload.candidates as InitiativeCandidate[] | undefined) ?? [];
+      await arbitrateInitiatives(initiativeCandidates.value);
+    } catch (cause) {
+      // The decision surface says its failures out loud: a stale list is not
+      // an honest answer when the user is about to accept or dismiss.
+      initiativeError.value = String(cause);
+    } finally {
+      initiativeRefreshing = false;
+      initiativeBusy.value = false;
+    }
+  }
+
+  async function decideInitiative(candidateId: string, accept: boolean) {
+    initiativeBusy.value = true;
+    initiativeError.value = "";
+    try {
+      await send("initiative.decide", { candidate_id: candidateId, accept }, ["initiative.state"]);
+      initiativeCandidates.value = initiativeCandidates.value.filter(
+        (c) => c.candidate_id !== candidateId,
+      );
+      const next = { ...initiativeVerdicts.value };
+      delete next[candidateId];
+      initiativeVerdicts.value = next;
+    } catch (cause) {
+      initiativeError.value = String(cause);
+      // The decide failed in Core: re-read so the panel never shows a state
+      // the store disagrees with.
+      void refreshInitiatives();
+    } finally {
+      initiativeBusy.value = false;
+    }
+  }
+
   async function refreshRecentSteps() {
     try {
       const reply = await send("project.step.list", { latest: 8 }, ["project.step.list"]);
@@ -115,6 +214,7 @@ export function useCompanion() {
     if (!sameBoot || missed || lastSeq === 0) {
       void refreshRecentSteps();
       void refreshReflectionCandidates();
+      void refreshInitiatives();
     }
   }
   const authed = computed(() => wsState.value === "authed");
@@ -295,6 +395,17 @@ export function useCompanion() {
       // Merging the live event and the query answer is safe: same shape, and
       // absorbStep dedupes by step id.
       absorbStep((p.step as StepEvent) ?? null);
+    } else if (reply.type === "initiative.surface") {
+      // Heartbeat push (B5): a candidate exists that nobody has seen yet.
+      // Arbitrate only the newcomers — re-judging the ones already on screen
+      // would read their cooldown back as "held". This type is never a
+      // command reply, so no reply_to check is needed.
+      const incoming = (p.candidates as InitiativeCandidate[] | undefined) ?? [];
+      const fresh = incoming.filter((c) => !initiativeVerdicts.value[c.candidate_id]);
+      if (fresh.length) {
+        initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, 20);
+        void arbitrateInitiatives(fresh);
+      }
     } else if (reply.type === "error" && !reply.reply_to) error.value = String(p.message ?? "请求失败");
   }
 
@@ -485,6 +596,8 @@ export function useCompanion() {
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
+    initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
+    refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

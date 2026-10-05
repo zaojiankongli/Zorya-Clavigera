@@ -150,6 +150,7 @@ class EventType(StrEnum):
     RELATIONSHIP_STATE = "relationship.state"
     GOAL_STATE = "goal.state"
     INITIATIVE_STATE = "initiative.state"
+    INITIATIVE_SURFACE = "initiative.surface"
     VAULT_STATE = "vault.state"
     JOINT_ATTENTION_STATE = "joint.state"
     COPRESENCE_STATE = "copresence.state"

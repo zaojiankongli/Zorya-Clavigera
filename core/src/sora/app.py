@@ -24,7 +24,7 @@ from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_shou
 from sora.application.conversation import ConversationStore
 from sora.application.copresence import CoPresenceStore, JointAttentionStore
 from sora.application.life import GoalLifeStore, InitiativeStore
-from sora.application.life_loop import LifeLoop, run_life_producers
+from sora.application.life_loop import LifeLoop, run_life_producers, surface_new_candidates
 from sora.application.onboarding import OnboardingService
 from sora.application.vault_service import VaultService
 from sora.capability.skills import SkillGrowthStore
@@ -383,12 +383,16 @@ async def run_forever(
     # separate gates: a running heartbeat only proposes candidates, and every
     # tick re-reads the live policy before she may spend anything.
     async def _life_tick(now: datetime) -> None:
-        await run_life_producers(
+        produced = await run_life_producers(
             now=now,
             initiatives=initiatives,
             intentions=intentions,
             activity=activity,
         )
+        # Push what is new so a candidate is not a secret until somebody opens
+        # the initiatives page (B5). The gate still arbitrates on the shell
+        # side; this only announces that candidates exist.
+        await surface_new_candidates(ctx.emit, produced)
         # Producers first, then at most one step, so a step can act on a
         # candidate the producers just created in the same tick.
         report = await run_autonomous_step(

@@ -37,6 +37,12 @@ const summary = computed(() => {
 const stepState = (phase: string) =>
   ({ succeeded: "已完成", failed: "失败了", cancelled: "已取消", interrupted: "被打断" })[phase] ?? "进行中";
 
+// D2.6's category projection: only a committed contribution may read 已发生 —
+// INV-05 puts the artifact in the same transaction as the revision, so a
+// succeeded step is exactly that. The next step is 计划; planned is never
+// shown as done. 声明/假设 have no row on this card, so no placeholder chip.
+const category = (step: StepEvent | null) => (step?.phase === "succeeded" ? "已发生" : null);
+
 async function loadProject() {
   if (!props.authed) return;
   try {
@@ -72,13 +78,14 @@ onMounted(() => void loadProject());
     >
       <Sparkles :size="14" />
       <span class="recent-summary-text">{{ summary }}</span>
+      <span v-if="category(latestDone)" class="recent-cat">{{ category(latestDone) }}</span>
       <span v-if="companionProject" class="recent-project">{{ companionProject.title }}</span>
       <component :is="expanded ? ChevronUp : ChevronDown" :size="14" />
     </button>
     <div v-if="expanded" class="recent-detail">
       <template v-if="latestAny">
-        <p>最近一步：{{ stepState(latestAny.phase) }}<template v-if="latestAny.reason_code">（{{ latestAny.reason_code }}）</template></p>
-        <p v-if="companionProject?.next_step">她的下一步：{{ companionProject.next_step }}</p>
+        <p>最近一步<span v-if="category(latestDone)" class="recent-cat">{{ category(latestDone) }}</span>：{{ stepState(latestAny.phase) }}<template v-if="latestAny.reason_code">（{{ latestAny.reason_code }}）</template></p>
+        <p v-if="companionProject?.next_step">她的下一步<span class="recent-cat">计划</span>：{{ companionProject.next_step }}</p>
         <p v-else-if="companionProject">还没有写下下一步。</p>
       </template>
       <p v-else class="muted">
@@ -93,6 +100,7 @@ onMounted(() => void loadProject());
 .recent-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; background: transparent; color: inherit; font-size: 12px; text-align: left; }
 .recent-summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-project { color: var(--muted); font-size: 11px; white-space: nowrap; }
+.recent-cat { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
 .recent-detail { padding: 2px 13px 10px; display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
 .recent-detail p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }

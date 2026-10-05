@@ -5,7 +5,8 @@
 // Usage: node e2e/ui.e2e.mjs
 // Requires: core/.venv (python), pnpm dev (vite :1420), playwright chromium.
 import { spawn } from "node:child_process";
-import { mkdtempSync, rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
@@ -72,7 +73,10 @@ async function waitForHttp(url, timeoutMs) {
 async function main() {
   const artifacts = path.join(REPO, "dist", "ui-e2e");
   mkdirSync(artifacts, { recursive: true });
-  const dataDir = mkdtempSync(path.join(tmpdir(), "sora-ui-e2e-"));
+  // Reserved but NOT created: Core bootstraps its own data root (a node-pre-
+  // created directory denies file creation to the Core process on this
+  // machine, see life-project.e2e.mjs).
+  const dataDir = path.join(tmpdir(), `sora-ui-e2e-${randomUUID().slice(0, 8)}`);
 
   console.log("spawning core...");
   const core = await spawnCore(dataDir);

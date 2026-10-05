@@ -148,12 +148,18 @@ DEFAULT_NEXT_STEP_IDLE = timedelta(days=3)
 
 @dataclass(frozen=True, slots=True)
 class ProducerReport:
-    """Content-free tally of one producer pass."""
+    """Content-free tally of one producer pass.
+
+    ``candidates`` carries the dicts ``propose()`` returned (same shape as an
+    ``initiative.list`` row) so the heartbeat can push exactly what is new
+    without a second read racing the write it just made.
+    """
 
     proposed: int = 0
     skipped_existing: int = 0
     skipped_no_source: int = 0
     kinds: tuple[str, ...] = ()
+    candidates: tuple[dict[str, Any], ...] = ()
 
 
 async def run_life_producers(
@@ -178,7 +184,8 @@ async def run_life_producers(
     stateless declaration -- a design decision, not a TODO hidden in code.
     """
     now_iso = now.isoformat()
-    proposed = skipped_existing = skipped_no_source = 0
+    proposed: list[dict[str, Any]] = []
+    skipped_existing = skipped_no_source = 0
     kinds: list[str] = []
 
     if intentions is not None:
@@ -197,7 +204,7 @@ async def run_life_producers(
                 # carry; it stays a direct user matter, not an autonomous one.
                 skipped_no_source += 1
                 continue
-            await initiatives.propose(
+            candidate = await initiatives.propose(
                 kind=INTENTION_DUE_KIND,
                 reason=f"到期的约定：{str(item['cue'])[:40]}",
                 payload={
@@ -210,7 +217,7 @@ async def run_life_producers(
                 now=now,
                 expires_in=due_grace,
             )
-            proposed += 1
+            proposed.append(candidate)
             if INTENTION_DUE_KIND not in kinds:
                 kinds.append(INTENTION_DUE_KIND)
 
@@ -229,7 +236,7 @@ async def run_life_producers(
                 skipped_no_source += 1
                 continue
             idle_days = max(1, int(next_step_idle.total_seconds() // 86400))
-            await initiatives.propose(
+            candidate = await initiatives.propose(
                 kind=NEXT_STEP_STALLED_KIND,
                 reason=f"项目「{str(item['title'])[:30]}」的下一步已等待约 {idle_days} 天",
                 payload={
@@ -241,13 +248,38 @@ async def run_life_producers(
                 now=now,
                 expires_in=next_step_idle,
             )
-            proposed += 1
+            proposed.append(candidate)
             if NEXT_STEP_STALLED_KIND not in kinds:
                 kinds.append(NEXT_STEP_STALLED_KIND)
 
     return ProducerReport(
-        proposed=proposed,
+        proposed=len(proposed),
         skipped_existing=skipped_existing,
         skipped_no_source=skipped_no_source,
         kinds=tuple(kinds),
+        candidates=tuple(proposed),
     )
+
+
+async def surface_new_candidates(emit: Any | None, report: ProducerReport) -> None:
+    """Push the tick's new candidates to every window (B5: 推送式浮出).
+
+    Without this, a heartbeat-proposed candidate exists only in the database:
+    the shell learns of it by opening the initiatives page and polling — a
+    pull surface can answer "is there anything?" but never "she just thought
+    of something". The payload is the same shape as an ``initiative.list``
+    row, so consumers keep one parser. Gating (quiet hours, budget, cooldown)
+    stays where it always was: the shell arbitrates each candidate and only
+    surfacing verdicts become visible.
+
+    Never raises: a failed broadcast must not fail the tick that produced the
+    candidates (``ctx.emit`` already swallows per-listener errors; this guard
+    covers the emit being absent or the call itself being refused).
+    """
+
+    if emit is None or not report.candidates:
+        return
+    try:
+        await emit("initiative.surface", {"candidates": list(report.candidates)})
+    except Exception:  # noqa: BLE001 - bookkeeping must never fail the tick
+        logger.warning("initiative.surface broadcast failed", exc_info=True)

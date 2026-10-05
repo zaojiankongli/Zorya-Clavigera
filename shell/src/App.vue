@@ -65,7 +65,7 @@ function navigate(id: string) {
           <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" />
           <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" :conversation-id="conversationId ?? ''" />
           <CoPresencePanel v-if="view === 'copresence'" :send="send" :authed="authed" />
-          <InitiativesPanel v-if="view === 'initiatives'" :send="send" :authed="authed" />
+          <InitiativesPanel v-if="view === 'initiatives'" :authed="authed" />
           <template v-if="view === 'memory'"><span class="eyebrow">OUR MEMORIES</span><h1 class="detail-title">我们记得的事</h1></template>
           <template v-if="view === 'settings'">
             <span class="eyebrow">PREFERENCES</span><h1 class="detail-title">让相处更自在</h1><p class="detail-intro">外观、连接与数据，各自有个安放的地方。</p>
@@ -85,7 +85,12 @@ function navigate(id: string) {
             <AutonomyPanel v-if="authed && settingsTab === 'autonomy'" :send="send" :authed="authed" />
             <p v-if="!authed && settingsTab === 'autonomy'" class="muted">连接本机 Core 后可管理她的自主推进。</p>
           </template>
-          <SettingsPanel v-show="view === 'memory' || (view === 'settings' && settingsTab === 'system')" :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" />
+          <!-- v-show needs an element root: on the multi-root SettingsPanel it
+               warns at runtime and does not apply (ui.e2e treats that warning
+               as a page error), so the directive lives on this wrapper. -->
+          <div v-show="view === 'memory' || (view === 'settings' && settingsTab === 'system')">
+            <SettingsPanel :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" />
+          </div>
           <section v-if="view === 'settings' && settingsTab === 'system'" class="settings-section"><div class="section-heading"><h2>本机连接</h2><button :disabled="!status" @click="restart"><RotateCw :size="15" />重新启动</button></div><p class="muted">{{ status?.ready?.version || '尚未启动' }} · {{ connectionLabel }}</p><p class="muted">{{ status?.ready?.data_dir }}</p><p v-if="status?.error" class="error">{{ status.error }}</p></section>
         </div>
       </div>

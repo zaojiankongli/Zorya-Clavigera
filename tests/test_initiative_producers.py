@@ -215,3 +215,33 @@ async def test_forgetting_the_source_retires_both_candidate_and_intention(env) -
             )
         ).first()
     assert row is not None and row[0] == "forgotten"
+
+
+@pytest.mark.asyncio
+async def test_the_report_carries_what_it_proposed_for_the_push(env) -> None:
+    """B5 推送的原料：报告携带本趟新提议的候选 dict（与 propose 返回同形）。
+
+    心跳据此广播 `initiative.surface`，不必为拿"新到了什么"而二次读库与刚写的
+    写入赛跑。零候选时 `candidates` 为空元组——没有可说的就不广播。
+    """
+
+    engine, initiatives, intentions, activity, cognition = env
+    empty = await run_life_producers(now=NOW, initiatives=initiatives, intentions=intentions)
+    assert empty.candidates == ()
+
+    evidence = await _anchor(engine, cognition, content="用户说周五要交报告")
+    await intentions.remember(
+        cue="周五",
+        action="提醒我交报告",
+        due_at=(NOW - timedelta(minutes=30)).isoformat(),
+        source_evidence_id=evidence,
+    )
+    report = await run_life_producers(now=NOW, initiatives=initiatives, intentions=intentions)
+
+    assert len(report.candidates) == report.proposed >= 1
+    for candidate in report.candidates:
+        assert candidate["candidate_id"]
+        assert candidate["state"] == "proposed"
+        assert candidate["source_evidence_id"], "推送的候选必须带来源，A1 才接得住"
+    assert any(c["kind"] == INTENTION_DUE_KIND for c in report.candidates)
+

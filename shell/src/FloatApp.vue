@@ -1,19 +1,28 @@
 <script setup lang="ts">
-import { ref } from "vue";
+import { computed, ref } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Grip, MessageCircle, Maximize2, Pin, PinOff, MousePointer2, Minus } from "@lucide/vue";
 import AvatarStage from "./components/AvatarStage.vue";
 import ChatPane from "./components/ChatPane.vue";
-import { useCompanion } from "./composables/useCompanion";
+import { useCompanion, initiativeKindLabel } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
-const { presentation, messages, authed, sending, activeRunId, sendChat, cancel, history, error, needsWizard } = useCompanion();
+const { presentation, messages, authed, sending, activeRunId, sendChat, cancel, history, error, needsWizard,
+  allowedInitiatives } = useCompanion();
 const { state, active, switchTo, clickThrough, pin, error: bodyError } = useBodySurface("float");
 const expanded = ref(false);
 async function drag(event: PointerEvent) {
   if (event.button !== 0) return;
   try { await getCurrentWindow().startDragging(); } catch { /* Browser preview has no native drag. */ }
 }
+// B5: the push surface for her proactive candidates. Newest allowed candidate
+// only; the decision happens in the main window's initiatives panel, so the
+// bubble's one action is "open the main window". It yields while the user is
+// talking (expanded pane, a reply streaming) — the design's 让出 is structural:
+// while activeRunId is set the bubble is not in the DOM at all.
+const bubble = computed(() => allowedInitiatives.value[0] ?? null);
+const bubbleVisible = computed(() =>
+  authed.value && !!bubble.value && !needsWizard.value && !expanded.value && !sending.value && !activeRunId.value);
 </script>
 
 <template>
@@ -28,6 +37,16 @@ async function drag(event: PointerEvent) {
       <button class="icon-button ghost" title="隐藏早空" aria-label="隐藏早空" @click="switchTo('hidden')"><Minus :size="17" /></button>
     </div>
     <div class="float-model"><AvatarStage :state="presentation" /></div>
+    <button
+      v-if="bubbleVisible && bubble"
+      class="initiative-bubble"
+      data-testid="initiative-bubble"
+      :title="bubble.reason"
+      @click="switchTo('main')"
+    >
+      <span class="bubble-kind">{{ initiativeKindLabel(bubble.kind) }}</span>
+      <span class="bubble-reason">{{ bubble.reason }}</span>
+    </button>
     <section v-if="expanded" class="float-conversation" aria-label="桌面对话"><ChatPane :messages="messages" :authed="authed && !needsWizard" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" compact /></section>
     <button v-else-if="needsWizard" class="float-notice" @click="switchTo('main')">初次见面，去主窗吧</button>
     <p v-else-if="messages.length" class="speech-line" @click="expanded = true">{{ messages[messages.length - 1].content }}</p>
@@ -44,6 +63,9 @@ html, body, #app { margin: 0; width: 100%; height: 100%; background: transparent
 .drag-handle { cursor: move; touch-action: none; }
 .float-model { position: absolute; inset: 45px 0 20px; }
 .float-conversation { position: absolute; z-index: 4; bottom: 10px; left: 10px; right: 10px; height: min(260px, 49%); background: #ffffffed; border: 1px solid #dfe7e1; border-radius: 8px; padding: 12px; box-shadow: 0 6px 25px #25342b18; backdrop-filter: blur(8px); }
+.initiative-bubble { position: absolute; z-index: 4; bottom: 92px; left: 12px; right: 12px; display: grid; gap: 2px; justify-items: start; text-align: left; background: #fffffff2; border: 1px solid #cfe0d4; border-radius: 9px; padding: 9px 12px; box-shadow: 0 5px 18px #233b2614; cursor: pointer; }
+.bubble-kind { color: #38634e; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.bubble-reason { font-size: 12px; line-height: 1.6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
 .speech-line { position: absolute; bottom: 12px; left: 18px; right: 18px; max-height: 65px; overflow: auto; margin: 0; padding: 10px 12px; font-size: 12px; line-height: 1.7; background: #fffffff0; border: 1px solid #e4ebe5; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; }
 .float-error { position: absolute; z-index: 6; top: 50px; left: 12px; right: 12px; padding: 10px; background: #fff2f4f5; border-radius: 6px; color: #aa5260; font-size: 12px; overflow-wrap: anywhere; }
 .float-notice { position: absolute; bottom: 18px; left: 20px; right: 20px; background: #fff; }

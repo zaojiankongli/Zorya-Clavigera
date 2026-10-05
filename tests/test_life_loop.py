@@ -217,3 +217,75 @@ def test_app_stops_the_heartbeat_before_closing_gateway_and_engine() -> None:
     assert "count_proposed_tools()" not in source.replace(
         "pending_tools=await conversations.count_proposed_tools()", ""
     )
+
+
+# --- B5: the heartbeat pushes what its producers proposed ---------------------
+
+
+def test_app_wires_the_surface_broadcast_through_ctx_emit() -> None:
+    """Assembly pin: the tick must announce new candidates via the funnel.
+
+    Same shape as the shutdown-order pin above — the wiring lives in app.py's
+    assembly, so the assertion reads the source. A revert to producers that
+    only write rows (candidates nobody ever hears about) fails here.
+    """
+
+    source = (REPO_ROOT / "core" / "src" / "sora" / "app.py").read_text(encoding="utf-8")
+    assert "surface_new_candidates(ctx.emit, produced)" in source
+    import_line = source.split("from sora.application.life_loop import")[1].splitlines()[0]
+    assert "surface_new_candidates" in import_line
+
+
+@pytest.mark.asyncio
+async def test_surface_broadcast_carries_the_new_candidates() -> None:
+    from sora.application.life_loop import ProducerReport, surface_new_candidates
+
+    sent: list[tuple[str, dict]] = []
+
+    async def emit(type_: str, payload: dict) -> None:
+        sent.append((type_, payload))
+
+    candidate = {
+        "candidate_id": "c-1",
+        "kind": "intention_due",
+        "reason": "到期的约定：交报告",
+        "state": "proposed",
+        "expires_at": "2026-09-29T11:00:00+00:00",
+        "created_at": "2026-09-29T10:00:00+00:00",
+        "source_evidence_id": "evidence-1",
+    }
+    await surface_new_candidates(emit, ProducerReport(proposed=1, candidates=(candidate,)))
+
+    assert len(sent) == 1
+    type_, payload = sent[0]
+    assert type_ == "initiative.surface"
+    assert payload == {"candidates": [candidate]}
+
+
+@pytest.mark.asyncio
+async def test_surface_broadcast_is_silent_when_there_is_nothing_to_say() -> None:
+    from sora.application.life_loop import ProducerReport, surface_new_candidates
+
+    sent: list[tuple[str, dict]] = []
+
+    async def emit(type_: str, payload: dict) -> None:
+        sent.append((type_, payload))
+
+    await surface_new_candidates(emit, ProducerReport())  # nothing proposed
+    await surface_new_candidates(
+        None, ProducerReport(proposed=1, candidates=({"candidate_id": "c"},))
+    )
+    assert sent == []
+
+
+@pytest.mark.asyncio
+async def test_a_failing_broadcast_never_fails_the_tick() -> None:
+    from sora.application.life_loop import ProducerReport, surface_new_candidates
+
+    async def broken_emit(type_: str, payload: dict) -> None:
+        raise RuntimeError("socket gone")
+
+    await surface_new_candidates(
+        broken_emit,
+        ProducerReport(proposed=1, candidates=({"candidate_id": "c-1"},)),
+    )

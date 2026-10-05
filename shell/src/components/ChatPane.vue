@@ -153,13 +153,17 @@ async function toggleTalk() {
 .compact .compact-greeting { font-size: 12px; }
 .compact .composer-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 700px) {
-  .chat-empty { padding: 12px 4px 16px; }
+  .chat-empty { padding: 8px 4px 12px; }
   .empty-badge, .empty-monogram { display: none; }
   .chat-empty h2 { font-size: 18px; margin-top: 8px; }
   .chat-empty p { font-size: 12px; }
-  .chat-starters { margin-top: 14px; gap: 6px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; width: 100%; padding-bottom: 4px; }
+  .chat-starters { margin-top: 10px; gap: 6px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; width: 100%; padding-bottom: 4px; }
   .starter-hint { display: none; }
   .starter-button { font-size: 11px; padding: 6px 10px; flex-shrink: 0; }
+  /* The keyboard-shortcut hint costs a full composer row (~26px) on a screen
+     where the chat log is the thing being squeezed — the 近况 card (D2.2)
+     already took ~50px above it. Keyboard hints are meaningless on touch. */
+  .composer-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 }
 @media (prefers-reduced-motion: reduce) {
   .starter-button, .composer { transition: none; }
