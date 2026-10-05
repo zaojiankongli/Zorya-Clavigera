@@ -156,11 +156,17 @@ Core 时按白名单注入为进程环境变量（见 `core_process.rs` 的
   `uv sync --extra dev --extra vector`，或用 `uvx ruff@<锁定版本> check ...` 取读数。
 - 改测量脚本后跑 `scripts/tool_reliability.py`；用 `TemporaryDirectory` 时必须带
   `ignore_cleanup_errors=True`，否则 Windows 上会假失败（已发生过一次，30% 概率）。
-- **临时根由门禁入口自己钉**：`tests/conftest.py` 与 `scripts/perf_all.py` 在发现
-  `tempfile.gettempdir()` 落回仓库时，把 `TEMP`/`TMP`/`tempfile.tempdir` 指到仓库外
-  由本进程创建的目录。仓库里出现 `pytest-of-*/` 或 `sora-*/`、或批量写报
+- **临时根由每个可直跑的建库脚本自己钉**：栅栏实现是 `sora.scratch.pin_scratch_root()`，
+  发现 `tempfile.gettempdir()` 落回仓库时把 `TEMP`/`TMP`/`tempfile.tempdir` 指到仓库外
+  由本进程创建的目录（`tests/conftest.py` 对测试进程做同一件事）。`perf_all.py`、
+  `eval_all.py`、`acceptance_smoke.py` 在派生子进程前钉，其余 25 份建库脚本在入口钉——
+  以前只写"门禁入口自己钉"，于是 `eval_all.py` 与 20 多份单跑脚本全是裸的，
+  `eval_all.py` 因此把 C0 的真库泄进过 `core/`。新增此类脚本时由
+  `tests/test_temp_root.py` 的谓词门拦你（扫 `core/scripts/` 与 `scripts/` 两个根：
+  顶层入口或模块级执行 + 建不带 `dir=` 的临时根 + 没调栅栏 = 红）。
+  仓库里出现 `pytest-of-*/` 或 `sora-*/`、或批量写报
   `unable to open database file`（SQLITE_CANTOPEN）而纯 sqlite3 复现不出，都是这道栅栏
-  被绕过的信号；细节见 `docs/compose/spec/handoff-worktree-cleanup.md`。
+  被绕过的信号；细节见 `docs/compose/spec/handoff-worktree-cleanup.md` 与交接 §6.97–§6.99。
 - 改到热路径、保留策略或索引后，跑 `scripts/doc_claims.py` 确认交接文档没有过时
   （它会核对索引名、脚本名、测试文件名是否仍然存在）。
 - 完整交接记录见 `docs/compose/spec/handoff-20260922-perf-polish.md`。

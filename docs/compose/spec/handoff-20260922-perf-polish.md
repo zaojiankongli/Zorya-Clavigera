@@ -5266,3 +5266,33 @@ Verification：`test_temp_root.py` 6 passed；变异——删掉 `loop_lag.py` �
 （每份脚本反复真跑、退出码一致）；`ruff check src ../tests scripts ../scripts` → All checks passed；
 `git status` 除本轮 25 份预期改动外无残留临时根；
 全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0——§6.98 那批 21 条"进程内加载时兄弟导入炸掉"的复发为零。
+
+## 6.100 谓词的"根目录"也是同一个坑：仓库根 scripts/ 里还有第 25 份（2026-10-05）
+
+§6.99 把入口口径修对之后，门是绿的，但扫描集合只有 `core/scripts/`——而 AGENTS.md 的
+布局里仓库根本有一个顶层 `scripts/`，里面 `eval_memory_quality.py` 同样
+`TemporaryDirectory` 建真库、同样被 `sora/evaluation.py` 注册成 `script_path`
+由 `eval_all.py` 派生，单跑也确实在用（`companion-self-life-20260928.md` 记过它直跑通）。
+**"哪些目录算脚本"和"什么算入口"是同一类定义错误**：门绿只证明在那个定义下没有成员。
+
+- 扫描集合改成两个根（`SCRIPT_ROOTS = (core/scripts, scripts)`），非空判定升到
+  `pinned >= 25` 并把 `eval_memory_quality.py` 点名在册。变异：删掉它那一句，门当场报
+  `offenders == ['eval_memory_quality.py']`。
+- 这份脚本另带一处**潜伏错误**：`sys.path.insert(0, str(ROOT / "src"))` 里的
+  `ROOT = parents[1]` 是仓库根，而 `<仓库根>/src` **不存在**（包在 `core/src`）。
+  它今天能跑只是因为 venv 里装了可编辑的 `sora`，一旦用非 venv 解释器直跑就会
+  ImportError 且指路指到空目录。改成 `ROOT / "core" / "src"`（与 `acceptance_smoke.py`
+  同形），栅栏导入排在其后并带 `# noqa: E402`，让这个自述的兜底真的成立。
+- **AGENTS.md 的约定行同步改掉**：原文写"临时根由**门禁入口**自己钉"并举例
+  `conftest.py` 与 `perf_all.py` 两处，这句在本轮之后是**错的**（正因为它是这么写的，
+  `eval_all.py` 与 20 多份单跑脚本才全是裸的）。现在写成"由每个可直跑的建库脚本自己钉"，
+  点明实现是 `sora.scratch.pin_scratch_root()`、三个编排器在派生前钉、其余 25 份在入口钉、
+  新增由 `tests/test_temp_root.py` 的两个根谓词拦。这是本轮唯一一处项目约定文档的改动，
+  走的是"文档已落后于代码"的适配，不是新立规则。
+
+Verification：`test_temp_root.py` 6 passed（含两条防空判与变异点名）；
+`eval_memory_quality.py` 单跑 EXIT=0 且出真读数
+（`SALIENCE_CONTRACT_OK 29/29`、`SALIENCE_SCALE_OK 1/1`、`RUNTIME_CONTEXT_TRACE_OK 2 profiles`）；
+`ruff check src ../tests scripts ../scripts` 与 `compileall` 全绿；
+`eval_all.py` → `EVAL_ALL_OK`（13/0/4，`cases_passed 790`，含这份根级评测被派生的那一条）；
+`doc_claims.py` → `DOC_CLAIMS_OK`；全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0。

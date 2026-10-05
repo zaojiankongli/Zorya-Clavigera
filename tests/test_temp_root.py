@@ -59,6 +59,10 @@ def test_sqlite_can_create_files_in_its_temp_directory() -> None:
 
 GATE_ENTRIES = ("perf_all.py", "eval_all.py", "acceptance_smoke.py")
 SCRIPTS = REPO_ROOT / "core" / "scripts"
+# Two script roots exist (AGENTS.md layout lists a top-level scripts/ as well), and
+# scripts/eval_memory_quality.py was registered as an evaluation entry while its pin
+# was missing -- a fence that scans one directory silently exempts the other.
+SCRIPT_ROOTS = (SCRIPTS, REPO_ROOT / "scripts")
 
 
 def _is_entry(tree, source: str) -> bool:
@@ -83,7 +87,8 @@ def _scratch_scan() -> tuple[list[str], list[str]]:
 
     offenders: list[str] = []
     pinned: list[str] = []
-    for script in sorted(SCRIPTS.glob("*.py")):
+    for root in SCRIPT_ROOTS:
+      for script in sorted(root.glob("*.py")):
         source = script.read_text(encoding="utf-8")
         try:
             tree = ast.parse(source)
@@ -122,8 +127,14 @@ def test_no_directly_runnable_script_builds_scratch_unpinned() -> None:
     assert not offenders, f"entries create scratch inside the worktree: {offenders}"
     # Non-vacuity: the scan must be holding a real population, and the instances that
     # actually leaked are on it.
-    assert len(pinned) >= 24, f"the scan only found {len(pinned)}: {pinned}"
-    for name in ("eval_c0_chinese.py", "startup_time.py", "loop_lag.py", "frozen_smoke.py"):
+    assert len(pinned) >= 25, f"the scan only found {len(pinned)}: {pinned}"
+    for name in (
+        "eval_c0_chinese.py",
+        "startup_time.py",
+        "loop_lag.py",
+        "frozen_smoke.py",
+        "eval_memory_quality.py",
+    ):
         assert name in pinned, f"{name} is outside the population the fence covers"
 
 
