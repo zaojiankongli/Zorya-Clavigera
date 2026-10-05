@@ -47,9 +47,17 @@
 
 ## 未做 / 遗留
 
-- **`rescue/worktree-cleanup-20261005` 尚未处置。** 它保存着上面那份 36 KB 计划
-  文档与三份分歧文档，**需要人来决定**：并入主线、还是确认无用后删除该分支。
-  在决定之前不要删它。
+- **`rescue/worktree-cleanup-20261005` 已处置（2026-10-05 收尾轮，已删分支）。** 五个文件
+  全部并入 master，`git diff rescue -- <这五条路径>` 为空（逐字节相同）之后才删分支，
+  所以删除是无损的：
+  - `docs/plans/2026-09-29-overall-plan-and-slices.md` 保留在原路径。它自己写明
+    「定位：执行排序文档，**不是新的路线图**」，编号沿用路线图 §11.1–11.10，
+    与同目录 `2026-09-26-*` 两份同级、排在权威层级最末，不会被误读成第二份路线图。
+  - `docs/_quarantine/codex-docs-reconcile/` 四件（README、forward-plan-after-m5、
+    `sora-overall-plan.md`、`sora-overall-plan.diff`）按原样进 quarantine。README 自称
+    基线 `1242d86`、更新 2026-09-19，比 master 现有的 `docs/README.md` 与路线图旧，
+    且当时判定为双向分歧，所以只作对账凭据，不参与权威层级、不被任何索引引用。
+
 - **`RetentionStore.apply_retention()` 在 50k 积压下失败**（当时判为既有缺陷）：
   `sqlite3.OperationalError: unable to open database file`
   （SQLITE_CANTOPEN），失败语句是
