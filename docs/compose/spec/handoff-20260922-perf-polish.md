@@ -5145,7 +5145,7 @@ Python 无效，`tempfile.gettempdir()` 落回当前目录。§6.93/`226237e` �
 个直跑入口（`eval_all.py`、`acceptance_smoke.py`）从来不在栅栏里——同一类缺陷的第三个
 实例（前两个：`b0b9130`、`7d292ec`），每轮补的都是实例而不是类。
 
-- **收成一处**：`core/scripts/_scratch_root.py` 承担 `pin_scratch_root(repo_root)`，
+- **收成一处**：新增一份共用助手承担 `pin_scratch_root(repo_root)`（当时落在脚本目录，现居 `core/src/sora/scratch.py`，见 §6.98），
   语义与原来的 `_pin_scratch_root` 逐行相同（含"探测目录能建文件"这一步，不能只改环境
   变量）；`perf_all.py` 改为导入调用并删掉本地副本，`eval_all.py`、`acceptance_smoke.py`
   接上同一份。perf_all 里腾出来的 `os` / `tempfile` 两个导入随本地副本一起删。
@@ -5168,3 +5168,63 @@ EXIT=0（= §6.96 的 1751 + 本片 2 条栅栏）。
 本轮收口后的仓库状态：`git worktree list` 1 条（只有主工作树）、`git branch -a`
 只有 `master`、`git stash list` 空、`.git/worktrees` 不存在、`git status` 干净；
 远端未配置（`git remote -v` 为空），故本轮不推任何东西。
+
+
+## 6.98 临时根这一类有 22 份，不是一串入口清单；栅栏最终落在包里（2026-10-05）
+
+§6.97 补了三个"门禁入口"，听起来把类封住了；扫真源码才发现不是。
+`core/scripts` 里**既是顶层入口、又用不带 `dir=` 的 `mkdtemp`/`TemporaryDirectory`
+建临时根**的脚本有 22 份。它们没出过事，只是因为平时都经 `perf_all.py` 派生、继承了
+那个已钉好的根；而 AGENTS.md 明列的单跑命令（`eval_c0_chinese.py`、`first_token.py`、
+`turn_cost.py`、`cancel_latency.py`、`perf_baseline.py`、`startup_time.py`、
+`db_growth.py`）每一句都是下一次泄漏的候选。§6.97 写的门用**我记住的三份**做清单，
+正是"清单由记忆生成而非谓词生成"的形状——新增一份脚本永远不会被它拦到。
+
+本轮把类扫清、把栅栏改成谓词，但**没有把 22 份全钉上**，两次尝试都在这里停下，
+理由写清楚，免得下一轮重踩：
+
+- **栅栏的位置不能在 `core/scripts`。** 第一版把助手写成脚本目录里的一份私有的 `_`-前缀模块，
+  22 份顶层兄弟导入 ——当场炸 21 条测试
+  （`test_evaluation.py` 9 条、`test_stmt_attribution.py` 12 条）。根因不是循环导入而是
+  **同一个脚本有两种被使用的方式**：直跑时脚本目录自动在 `sys.path[0]`，而被测试用
+  importlib 在进程内加载时不在，于是兄弟模块导入变成 `ModuleNotFoundError`。
+  助手现在住进包：`core/src/sora/scratch.py`（`from sora.scratch import pin_scratch_root`），
+  两种模式都成立；脚本目录里那份私有助手已删，并有一条门钉住"不再出现第二份实现"。
+- **批量插桩的位置要按 AST 的语句结尾算。** 第二次按"第一个 `^(from|import) sora` 行之后"
+  插入，正好插进 `from sora.x import (
+ ...)` 的括号里，制造出 101 个 lint 错与语法错；
+  第三次改按 `end_lineno` 定位仍然坏，于是整批回退到已验证绿的提交点重做。
+  结论留给下一轮：**一份一份改**，每份改完立刻 `ruff` + 该脚本单跑，不要指望一次批量。
+- **本轮落下的**：`perf_all.py`、`eval_all.py`、`acceptance_smoke.py` 三个编排入口
+  改用包内助手（三者实测跑通，见下）。
+
+**门（`tests/test_temp_root.py`，6 passed）**
+
+- `_scratch_scan()` 用 AST 把 `core/scripts` 分成"已钉/未钉"两堆，谓词是
+  顶层入口 + 无 `dir=` 的临时根调用；两堆都不许凭记忆维护。
+- `test_the_unpinned_scratch_makers_are_exactly_the_recorded_debt`：未钉那堆必须
+  **恰好等于** `UNPINNED_DEBT` 这份登记。方向是单向的——多出第 23 份没钉的脚本会红，
+  钉好了却还留在清单里也会红；`len(offenders) >= 20` 与"已钉那堆里有
+  `acceptance_smoke.py`"两条防空判，避免扫描器看不见任何东西时反而"全绿"。
+- `test_the_orchestrating_gates_pin_before_they_spawn`：编排者自己不建根、谓词天然看不见，
+  所以单列一条门核它们在 spawn 前钉过；同一条还断言脚本目录里那份私有助手**不存在**，
+  防止栅栏又长回脚本目录。
+- `test_the_pin_redirects_only_when_the_temp_root_resolves_into_the_worktree`：测行为本身
+  ——临时根健康时返回 `None` 不动它，落回仓库时真的改向 `TEMP`/`TMP`/`TMPDIR` 与
+  `tempfile.tempdir`。这条也踩到自己一次：断言原先用 `tempfile.gettempdir()` 读回，
+  而那个函数正是被 monkeypatch 的对象，测的是夹具不是栅栏；改读 `tempfile.tempdir`
+  才落在被测行为上，并把三个环境变量也用 monkeypatch 设好，免得测试进程被永久改向。
+
+**下一轮接手这件事的配方**（本轮没有做完，不是遗漏而是范围决定）：一份一份地
+`from sora.scratch import pin_scratch_root` + 在该脚本建根的**函数体第一句**调用，
+每改完一份跑 `ruff check` + 该脚本单跑 + 它的测试文件，最后从 `UNPINNED_DEBT` 里删名字。
+`watchdog_check.py` **不在群体里且有理由**：它显式传 `dir=output_dir`，那个目录是设计
+的一部分（超时现场要留在仓外可见处），不是落回 CWD 的意外——豁免要写理由，
+否则豁免表本身就成了下一个漏点。
+
+Verification（全部本轮实测）：`perf_all.py --only loop-lag` 打印
+`scratch root redirected out of the worktree: ...\Temp\sora-perf-scratch` 后 `PERF_ALL_OK`
+（这条打印同时证明本会话的 `gettempdir()` 确实落回仓库，栅栏不是装饰）；
+`eval_all.py --component C3` → `EVAL_ALL_OK`；`acceptance_smoke.py` → `ACCEPT_SMOKE_OK`
+与 `STDIO_ISOLATION_OK`；`test_temp_root + test_evaluation + test_stmt_attribution`
+→ 75 passed；`ruff check src ../tests scripts ../scripts` → All checks passed。

@@ -10,9 +10,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+sys.path.insert(0, str(ROOT / "core" / "src"))
 
-from _scratch_root import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root  # noqa: E402
 
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():

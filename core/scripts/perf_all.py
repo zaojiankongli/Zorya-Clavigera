@@ -40,9 +40,7 @@ from sora.performance import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from _scratch_root import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root  # noqa: E402
 
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():

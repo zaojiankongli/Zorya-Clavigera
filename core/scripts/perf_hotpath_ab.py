@@ -31,8 +31,6 @@ import tempfile
 import time
 from pathlib import Path
 
-from _scratch_root import pin_scratch_root
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -109,7 +107,6 @@ async def before_variant(engine) -> list[str]:
 
 
 async def bench_migrations() -> None:
-    pin_scratch_root()
     from sora.store import apply_migrations, create_engine, dispose_engine
     from sora.store.db import MIGRATION_IDS
 

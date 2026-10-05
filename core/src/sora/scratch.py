@@ -1,4 +1,9 @@
-"""Shared scratch-root pin for the gate-entry scripts.
+"""Scratch-root pin for the measurement and evaluation entries.
+
+Lives in the package rather than in core/scripts because these entries are used
+two ways: run directly, and imported in-process by tests. A sibling module inside
+the scripts directory resolves in the first mode and raises ModuleNotFoundError
+in the second -- which is how 21 tests broke on the first cut of this fence.
 
 CPython chooses a temp dir by creating a file in each candidate. When every
 candidate refuses -- a sandboxed child process on this machine may create
@@ -24,7 +29,7 @@ from pathlib import Path
 def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
     """Redirect the scratch root out of the worktree. None when nothing changed."""
 
-    repo_root = repo_root or Path(__file__).resolve().parents[2]
+    repo_root = repo_root or Path(__file__).resolve().parents[3]
     current = Path(tempfile.gettempdir()).resolve()
     if current != repo_root and repo_root not in current.parents:
         return None

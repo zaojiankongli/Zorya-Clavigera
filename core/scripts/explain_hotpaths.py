@@ -17,8 +17,6 @@ import sys
 import tempfile
 from pathlib import Path
 
-from _scratch_root import pin_scratch_root
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -258,7 +256,6 @@ def retrieval_checks() -> tuple[tuple[str, str], ...]:
 
 
 async def main() -> int:
-    pin_scratch_root()
     from sqlalchemy import text
 
     from sora.store import apply_migrations, create_engine, dispose_engine

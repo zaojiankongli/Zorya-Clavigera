@@ -10,14 +10,11 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-
-from _scratch_root import pin_scratch_root  # noqa: E402
-
 from sora.evaluation import (  # noqa: E402
     EVALUATION_REGISTRY,
     run_evaluations,
 )
+from sora.scratch import pin_scratch_root  # noqa: E402
 
 
 def _console_safe(value: str) -> str:

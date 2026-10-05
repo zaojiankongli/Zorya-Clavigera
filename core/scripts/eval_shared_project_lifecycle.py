@@ -14,8 +14,6 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from _scratch_root import pin_scratch_root
-
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -905,7 +903,6 @@ async def _evaluate_case(case: Any, db_path: Path) -> dict[str, Any]:
 
 
 async def _run() -> int:
-    pin_scratch_root()
     from sora.application.shared_project_eval import summarize_shared_project_lifecycle
     from sora.evaluation_data import load_shared_project_lifecycle_dataset
 
