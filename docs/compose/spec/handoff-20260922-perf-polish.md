@@ -4949,5 +4949,43 @@ UI 按码映射不解析散文，加一个值要同时动 schema、生成物与�
 `model.calls == []`、`held["request_count"] == 0`）。registry 的计数钉子 18→19，
 并把 storage 组件的成员与 `gates is True` 一起钉住（`tests/test_performance_catalog.py`）。
 
+## 6.93 悬空对象与工作树壳目录的清点（2026-10-05，写给下一轮免重复劳动）
+
+工作树与分支在上一节之后已经收敛到 `1 个工作树 / 1 个分支(master) / 无 stash / 无 .git/worktrees`，
+但 `git fsck` 还挂着 **7 个悬空提交**。逐个查证它们是否含有 master 没有的东西，
+方法是三重而不是只看 diff 行数：
+
+1. `git diff <快照> master -- <该快照改过的文件>` 里**减号行**（＝master 缺的内容）；
+2. 快照里是否存在 master 中不存在的顶层 `def`/`class`（结构性遗漏）；
+3. 快照的树里是否存在 master 里完全没有的文件（整文件遗漏）。
+
+结论：**七个全部与 master 内容冗余**，没有需要合并的改动。
+
+| 悬空提交 | 来历 | master 缺的行 | 判定 |
+|---|---|---|---|
+| `47157593` | 上一轮 `rescue/worktree-cleanup-20261005` 的分支头 | **0**（0 文件差异） | 五份文档已逐字节并入 master，删分支无损 |
+| `890f187b` | 在 `b0b9130` 上 stash 的 loop_lag 探针 | 5 | 正是 §6.92 里被替换掉的旧 `measure() -> None` / `await fn()` 签名 |
+| `bd68352d` | 在 `cdd1189` 上的外观 WIP（37 文件） | 7387 | 全是已被后续文案改写的旧 persona 正文；无独有文件、无独有定义 |
+| `eaa70172` | `zcode-verify-baseline` 快照 | 53 | 同上，旧 identity/style 槽位文案 |
+| `17869003` | `b4r1-verify` 快照（`ipc/server.py`、`store/db.py` 等） | 80 | 无 master 缺的定义，属验证时的工作树状态 |
+| `d38ae1ce` | `r2-verify` 快照（`app.py`、`config.py`、`ports/model.py`） | 31 | 同上 |
+| `5c66aebd` | 今日 `wip-probe` 快照 | 1 | 同上 |
+
+处置决定（自己下的）：**不跑 `git gc --prune=now`**。这些对象是无害的，
+留着就是两周内的免费恢复窗；把它们清掉换来的是零收益与不可逆风险。
+下一轮不必重做这份审计——要清理时按上面三重回环判定即可。
+
+两个"看着像工作树"的本地壳目录也查过并保留：
+
+- `.worktrees/` 里只剩一个内容为 `*` 的自忽略 `.gitignore`（工具建的占位，不是工作树）；
+- `.claude/worktrees/` 是空的，属别家 CLI 的自持目录。
+两者都在 git 视野之外（`git status` 干净），删它们对主线零收益、对别人的流程可能有害，故留。
+
+复证（本轮在当前 HEAD 上重跑的快门）：`ruff` → `All checks passed!` EXIT=0；
+`doc_claims.py` → `DOC_CLAIMS_OK`；
+`test_model_controlled_call / test_activity_budget / test_performance_catalog /
+test_temp_root / test_provider_env_file` → **65 passed**，EXIT=0。
+
+
 
 
