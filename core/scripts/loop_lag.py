@@ -16,6 +16,7 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -51,20 +52,25 @@ class LoopLag:
             self._handle.cancel()
 
 
-async def measure(label: str, fn) -> None:
+async def measure(label: str, fn) -> Any:
     lag = LoopLag()
     lag.start()
     await asyncio.sleep(0.05)
     lag.max_lag = 0.0
     lag.samples = 0
     started = time.perf_counter()
-    await fn()
+    result = await fn()
     elapsed = (time.perf_counter() - started) * 1000.0
     lag.stop()
     print(
         f"{label:<38} {elapsed:7.1f} ms  max lag={lag.max_lag * 1000:7.1f} ms  "
         f"samples={lag.samples}"
     )
+    # Gate the measurement's own premise, not milliseconds: a sampler that never
+    # got scheduled would print max lag=0.0 as if the loop stayed responsive, and
+    # that is the one reading this script exists to produce.
+    assert lag.samples > 0, f"{label}: sampler recorded no samples"
+    return result
 
 
 async def main() -> None:
@@ -123,15 +129,20 @@ async def main() -> None:
         # Default arguments bind the loop variables at definition time (same reason
         # as reset_active above); they are awaited before the next iteration, so this
         # is belt-and-braces, but it is what makes the intent explicit.
-        await measure(
+        first = await measure(
             "prepare_migration (current)",
             lambda paths=paths, lineage=lineage: prepare_migration(paths, lineage, note="p"),
         )
         await reset_active(lineage)
-        await measure(
+        second = await measure(
             "prepare_migration again (state reset)",
             lambda paths=paths, lineage=lineage: prepare_migration(paths, lineage, note="p2"),
         )
+        # The reset above is the whole point of the second row: if the instance is
+        # still quiescing, prepare_migration returns an early refusal and the number
+        # printed is "how fast does a refusal go", not a migration cost.
+        assert first.get("prepared") is True, f"first run refused: {first}"
+        assert second.get("prepared") is True, f"second run refused after reset: {second}"
         await lineage._engine.dispose()  # noqa: SLF001
         await dispose_engine(engine)
         # `tmp` is created inside this loop, so it must be reclaimed here: a

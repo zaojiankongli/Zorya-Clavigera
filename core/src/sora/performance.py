@@ -464,6 +464,19 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
         ),
         PerformanceSpec(
+            # The scenario that exposed the bulk-write temp-directory class: 20k
+            # rows plus 64 MiB of objects. It was only ever lint-checked, so nothing
+            # ran it for dozens of rounds. Gate is True on the script's own premises
+            # (samples taken, both migration calls actually prepared) -- never on
+            # milliseconds, which are noise on a shared desktop.
+            "loop-lag",
+            "loop_lag.py",
+            "event-loop lag and liveness while a bulk migration runs",
+            "storage",
+            True,
+            True,
+        ),
+        PerformanceSpec(
             "startup",
             "startup_time.py",
             "process launch to SORA_CORE_READY",
