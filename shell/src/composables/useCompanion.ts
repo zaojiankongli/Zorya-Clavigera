@@ -86,6 +86,14 @@ export function useCompanion() {
     await refreshReflectionCandidates();
   }
 
+  // C3-c: the other judgement a person can make — "this is not hers". The
+  // candidate leaves the queue and never reaches the prompt; Core keeps the
+  // row as the ledger of what was declined.
+  async function rejectReflection(reflectionId: string) {
+    await send("reflection.reject", { reflection_id: reflectionId }, ["reflection.reject"]);
+    await refreshReflectionCandidates();
+  }
+
   async function refreshRecentSteps() {
     try {
       const reply = await send("project.step.list", { latest: 8 }, ["project.step.list"]);
@@ -476,7 +484,7 @@ export function useCompanion() {
     voiceMuted, voiceReady, ttsState, setVoiceMuted, vault, refreshVault, lockVault, unlockVault,
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
-    reflectionCandidates, refreshReflectionCandidates, promoteReflection,
+    reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

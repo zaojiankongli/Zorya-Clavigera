@@ -2,7 +2,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -13,7 +14,10 @@ const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(shell, "..");
 const artifacts = path.join(root, "output", "playwright", "memory");
 mkdirSync(artifacts, { recursive: true });
-const data = mkdtempSync(path.join(tmpdir(), "sora-memory-e2e-"));
+// Reserved but NOT created: Core bootstraps its own data root (same reason as
+// life-project.e2e.mjs — a node-pre-created directory denies file creation to
+// the Core process on this machine).
+const data = path.join(tmpdir(), `sora-memory-e2e-${randomUUID().slice(0, 8)}`);
 const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;

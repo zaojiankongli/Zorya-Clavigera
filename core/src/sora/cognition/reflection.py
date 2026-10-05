@@ -224,6 +224,45 @@ class ReflectionStore:
             )
         return {"reflection_id": reflection_id, "provisional": False}
 
+    async def reject(self, *, reflection_id: str) -> dict[str, Any] | None:
+        """A person looks at a candidate and declines it (C3-c 驳回出口).
+
+        The row is not deleted and not flipped to authoritative: `status` moves
+        to ``rejected``, a fourth closed state beside ``archived`` and
+        ``invalidated``. Every read the model or the review surface consumes
+        filters on ``status = 'active'``, so a rejected observation leaves both
+        at once, and the row itself stays as the ledger of what was declined.
+
+        Rejection cannot be undone by a replay: ``record_candidate_once`` keys
+        the deterministic candidate id on the artifact, and the ``rejected`` row
+        still occupies that primary key, so a later recovery pass that re-reports
+        the same success inserts nothing. Only an active provisional row can be
+        rejected -- an authoritative one needs the identity revert path (11.9),
+        an unknown id reports "nothing happened", and a second reject is the
+        same no-op, mirroring :meth:`promote`.
+        """
+
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT provisional FROM reflections "
+                        "WHERE reflection_id = :id AND status = 'active'"
+                    ),
+                    {"id": reflection_id},
+                )
+            ).first()
+            if row is None or not int(row[0]):
+                return None
+            await conn.execute(
+                text(
+                    "UPDATE reflections SET status = 'rejected' "
+                    "WHERE reflection_id = :id"
+                ),
+                {"id": reflection_id},
+            )
+        return {"reflection_id": reflection_id, "status": "rejected"}
+
     async def maybe_induct_from_assertions(self) -> list[dict[str, Any]]:
         """Evidence-backed insight when user repeats the same predicate."""
         async with self._engine.connect() as conn:

@@ -1385,6 +1385,23 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             "reflection.promote",
             {"promoted": res, "reflections": await ctx.reflection.list_active()},
         )
+    if envelope.type == CommandType.REFLECTION_REJECT:
+        if ctx.reflection is None:
+            return make_error("unavailable", "reflection not initialized")
+        # The other half of the review surface (C3-c): a person declines the
+        # observation, and it leaves the queue without ever reaching the prompt.
+        # Reply type is the command name, same contract as promote.
+        res = await ctx.reflection.reject(
+            reflection_id=str(envelope.payload.get("reflection_id", ""))
+        )
+        if res is None:
+            return make_error(
+                "reflection_error", "no provisional reflection with that id"
+            )
+        return make_conversation_event(
+            "reflection.reject",
+            {"rejected": res, "reflections": await ctx.reflection.list_active()},
+        )
     if envelope.type == CommandType.RETENTION_APPLY:
         if ctx.retention is None:
             return make_error("unavailable", "retention not initialized")

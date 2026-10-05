@@ -12,7 +12,8 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtempSync, mkdirSync, appendFileSync } from "node:fs";
+import { mkdirSync, appendFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,7 +24,12 @@ const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(shell, "..");
 const artifacts = path.join(root, "output", "playwright", "life-project");
 mkdirSync(artifacts, { recursive: true });
-const data = mkdtempSync(path.join(tmpdir(), "sora-life-e2e-"));
+// The data root is reserved here but NOT created: Core bootstraps its own
+// data root, and on this machine a directory pre-created by node denies file
+// creation to the Core process (SQLITE_CANTOPEN on state.db) — letting the
+// python side create the whole tree sidesteps that, with the same uniqueness
+// guarantee from the random suffix.
+const data = path.join(tmpdir(), `sora-life-e2e-${randomUUID().slice(0, 8)}`);
 const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;
@@ -151,7 +157,28 @@ try {
   passed("consent granted through the panel with a Core receipt");
 
   // --- her project arrives the way it does in real use ---
-  await page.evaluate(async () => {
+  // The step's source must be a REAL evidence row (the step boundary validates
+  // existence since F-4): a user turn leaves evidence, evidence.recent returns
+  // the citable id, and the next step cites it. The old fixture's invented
+  // "evidence:e2e-opening-request" is refused with source_invalidated now.
+  const evidenceId = await page.evaluate(async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ack = await window.soraTestRpc("conversation.send", {
+      text: "我在整理桌边的素材，想先写出开头那段。",
+    });
+    // The turn runs async; the evidence lands while it processes. Poll the
+    // same picker surface the shell uses until the turn's evidence shows up.
+    for (let i = 0; i < 40; i++) {
+      const recent = await window.soraTestRpc("evidence.recent", {
+        conversation_id: ack.conversation_id, limit: 5,
+      });
+      const item = (recent.items ?? []).find((e) => e.kind === "user_turn");
+      if (item) return item.evidence_id;
+      await sleep(500);
+    }
+    throw new Error("no citable user_turn evidence after the turn");
+  });
+  await page.evaluate(async ({ evidenceId }) => {
     const created = await window.soraTestRpc("project.create", {
       title: "她的桌边短篇", owner: "companion", shared_goal: "每周一篇小片段",
     });
@@ -159,11 +186,11 @@ try {
       project_id: created.project.project_id,
       text: "整理已有素材，写出第一段开头",
       status: "ready",
-      // The evidence the step will cite: in production this is the interaction
-      // that produced the next step (her turn, the user's request).
-      source_evidence_id: "evidence:e2e-opening-request",
+      // In production this is the interaction that produced the next step
+      // (her turn, the user's request) — here it literally is one.
+      source_evidence_id: evidenceId,
     });
-  });
+  }, { evidenceId });
   await projects.getByRole("button", { name: "她的作品", exact: true }).click();
   await projects.getByRole("heading", { name: "她的桌边短篇", exact: true }).waitFor();
   passed("her project appears under the companion filter with Core data");
@@ -205,6 +232,22 @@ try {
     () => !document.querySelector('[data-testid="reflection-review"]'),
   );
   passed("a finished step shows up for review and leaves the queue once confirmed");
+
+  // --- the other judgement: 驳回 (C3-c). A second finished step arrives as a
+  // candidate again; this time the person declines it, and it must leave the
+  // queue the same way without ever reaching the authoritative surface.
+  await goTo("项目");
+  await stepCard.getByTestId("step-run").click();
+  await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
+  await goTo("相伴");
+  await review.getByTestId("reflection-summary").getByText("待确认", { exact: false }).waitFor();
+  await review.getByTestId("reflection-summary").click();
+  await review.getByTestId("reject-reflection").first().waitFor();
+  await review.getByTestId("reject-reflection").first().click();
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="reflection-review"]'),
+  );
+  passed("a declined observation leaves the review queue via 驳回");
 
   // --- revoke: new work stops, existing work stays ---
   await goTo("项目");

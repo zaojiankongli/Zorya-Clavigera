@@ -100,6 +100,7 @@ class CommandType(StrEnum):
     REFLECTION_INDUCT = "reflection.induct"
     REFLECTION_CANDIDATES = "reflection.candidates"
     REFLECTION_PROMOTE = "reflection.promote"
+    REFLECTION_REJECT = "reflection.reject"
     RETENTION_APPLY = "retention.apply"
     VOICE_PROFILES = "voice.profiles"
     VOICE_SPEAK = "voice.speak"
