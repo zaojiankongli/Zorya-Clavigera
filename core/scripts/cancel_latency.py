@@ -28,6 +28,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -64,6 +66,7 @@ class Steady:
 
 
 async def one_case(per_delta: float, wait: float) -> tuple[float, int, int, str, str, int]:
+    pin_scratch_root()
     from sqlalchemy import event
 
     from sora.application.conversation import ConversationStore

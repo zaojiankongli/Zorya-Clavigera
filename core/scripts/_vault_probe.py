@@ -13,11 +13,14 @@ import tempfile
 import time
 from pathlib import Path
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
 
 async def main() -> None:
+    pin_scratch_root()
     from sora.continuity.vault import SCRYPT_N, Vault
 
     tmp = Path(tempfile.mkdtemp(prefix="sora-vault-"))

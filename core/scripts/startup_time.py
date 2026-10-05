@@ -28,6 +28,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
@@ -64,6 +66,7 @@ def start_once(data_dir: Path, frozen: bool = False) -> tuple[float, str]:
 
 
 def main() -> None:
+    pin_scratch_root()
     parser = argparse.ArgumentParser()
     parser.add_argument("--json-out", type=Path, help="optional metric report destination")
     args = parser.parse_args()

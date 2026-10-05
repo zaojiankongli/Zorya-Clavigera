@@ -8,11 +8,14 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
 
 
 def main() -> int:
+    pin_scratch_root()
     if not EXE.exists():
         print(f"FAIL missing {EXE}", file=sys.stderr)
         return 1

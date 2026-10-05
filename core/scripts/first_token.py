@@ -21,6 +21,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -68,6 +70,7 @@ async def one_case(
     per_delta: float,
     count: int,
 ) -> tuple[float, float, float, dict[str, object] | None]:
+    pin_scratch_root()
     from sora.application.conversation import ConversationStore
     from sora.cognition.commit import CognitiveCommitter
     from sora.cognition.emotion import AppraisalEmotionStore

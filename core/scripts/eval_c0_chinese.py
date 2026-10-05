@@ -13,10 +13,12 @@ from sora.cognition.store import CognitionStore, extract_user_assertions
 from sora.cognition.world import Metacognition
 from sora.ports.model import OfflineModel
 from sora.runtime.runs import RunController
+from sora.scratch import pin_scratch_root
 from sora.store import apply_migrations, create_engine, dispose_engine
 
 
 async def run_all() -> int:
+    pin_scratch_root()
     tmp = Path(tempfile.mkdtemp(prefix="sora-c0-eval-"))
     engine = await create_engine(tmp / "state.db")
     await apply_migrations(engine)

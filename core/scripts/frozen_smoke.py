@@ -24,12 +24,14 @@ from pathlib import Path
 from urllib.parse import quote
 
 from sora.ports.status import resolve_provider_status
+from sora.scratch import pin_scratch_root
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
 
 
 def main() -> int:
+    pin_scratch_root()
     if not EXE.exists():
         print(f"frozen exe not found: {EXE}")
         print("run `powershell -File scripts/build_core_exe.ps1` in core/ first")

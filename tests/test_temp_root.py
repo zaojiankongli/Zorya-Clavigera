@@ -9,6 +9,7 @@ watch these three fail (that is how the guard in conftest was shown to bite).
 
 from __future__ import annotations
 
+import ast
 import os
 import tempfile
 from pathlib import Path
@@ -60,21 +61,36 @@ GATE_ENTRIES = ("perf_all.py", "eval_all.py", "acceptance_smoke.py")
 SCRIPTS = REPO_ROOT / "core" / "scripts"
 
 
+def _is_entry(tree, source: str) -> bool:
+    """A script someone can run: guarded by ``__name__`` or doing work at module level.
+
+    ``loop_lag.py`` ends in a bare ``asyncio.run(main())`` and is spawned as a
+    subprocess by perf_all.py. A predicate that only recognised the guard form would
+    have let it stay unpinned forever, and would have looked like a passing gate.
+    """
+
+    if '__name__ == "__main__"' in source:
+        return True
+    return any(
+        isinstance(stmt, ast.Expr) and isinstance(stmt.value, ast.Call)
+        for stmt in tree.body
+        if stmt.col_offset == 0
+    )
+
+
 def _scratch_scan() -> tuple[list[str], list[str]]:
     """Split core/scripts into pinned / unpinned by what each file actually does."""
-
-    import ast
 
     offenders: list[str] = []
     pinned: list[str] = []
     for script in sorted(SCRIPTS.glob("*.py")):
         source = script.read_text(encoding="utf-8")
-        if '__name__ == "__main__"' not in source:
-            continue
         try:
             tree = ast.parse(source)
         except SyntaxError:
             raise AssertionError(f"{script.name} does not parse") from None
+        if not _is_entry(tree, source):
+            continue
         ambient = [
             node
             for node in ast.walk(tree)
@@ -92,58 +108,23 @@ def _scratch_scan() -> tuple[list[str], list[str]]:
     return offenders, pinned
 
 
-# Scripts that still build scratch on the ambient temp root. Each is a leak the moment
-# CPython falls back to the current directory (AGENTS.md lists first_token.py,
-# turn_cost.py, cancel_latency.py, perf_baseline.py, startup_time.py, db_growth.py and
-# eval_c0_chinese.py as directly runnable), so the list is debt, not a design.
-# Pinning one means deleting its name here in the same commit.
-UNPINNED_DEBT = frozenset(
-    {
-        "cancel_latency.py",
-        "db_growth.py",
-        "eval_c0_chinese.py",
-        "eval_embedding_chinese.py",
-        "eval_open_embedding_retrieval.py",
-        "eval_open_memory_quality.py",
-        "eval_persona_dialogue.py",
-        "eval_runtime_memory_lifecycle.py",
-        "eval_shared_project_lifecycle.py",
-        "explain_hotpaths.py",
-        "first_token.py",
-        "freeze_smoke.py",
-        "frozen_smoke.py",
-        "perf_baseline.py",
-        "perf_hotpath_ab.py",
-        "probe_sqlite_encryption.py",
-        "profile_hotpaths.py",
-        "prompt_assembly.py",
-        "session_stability.py",
-        "startup_time.py",
-        "stmt_attribution.py",
-        "turn_cost.py",
-    }
-)
-
-
-def test_the_unpinned_scratch_makers_are_exactly_the_recorded_debt() -> None:
-    """Nothing new leaks quietly, and every closed instance has to be accounted for.
+def test_no_directly_runnable_script_builds_scratch_unpinned() -> None:
+    """Nothing in core/scripts may create temp data on the ambient root without pinning.
 
     The population comes from the files, not from a list of entries someone remembered:
-    ``eval_all.py`` used to be the only unpinned gate anyone had noticed, while 22
-    scripts build scratch the same way -- they had simply never been run outside
-    ``perf_all.py``, which pins the root before spawning them. A 23rd entry turns this
-    red, and pinning one turns it red until the debt list shrinks, so the register can
-    only move in one direction.
+    ``eval_all.py`` was the only unpinned gate anyone had noticed, while 24 scripts build
+    scratch the same way -- they had simply never been run outside ``perf_all.py``, which
+    pins the root before spawning them. ``watchdog_check.py`` is legitimately absent: it
+    passes an explicit ``dir``, so the predicate never sees it as ambient.
     """
 
     offenders, pinned = _scratch_scan()
-    assert set(offenders) == set(UNPINNED_DEBT), (
-        f"newly unpinned: {sorted(set(offenders) - set(UNPINNED_DEBT))}; "
-        f"pinned but still listed: {sorted(set(UNPINNED_DEBT) - set(offenders))}"
-    )
-    # Non-vacuity: the scan must see a real population on both sides.
-    assert len(offenders) >= 20, f"the scan found only {len(offenders)} offenders"
-    assert "acceptance_smoke.py" in pinned, f"pinned side is empty-ish: {pinned}"
+    assert not offenders, f"entries create scratch inside the worktree: {offenders}"
+    # Non-vacuity: the scan must be holding a real population, and the instances that
+    # actually leaked are on it.
+    assert len(pinned) >= 24, f"the scan only found {len(pinned)}: {pinned}"
+    for name in ("eval_c0_chinese.py", "startup_time.py", "loop_lag.py", "frozen_smoke.py"):
+        assert name in pinned, f"{name} is outside the population the fence covers"
 
 
 def test_the_orchestrating_gates_pin_before_they_spawn() -> None:

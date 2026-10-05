@@ -5222,6 +5222,8 @@ EXIT=0（= §6.96 的 1751 + 本片 2 条栅栏）。
 的一部分（超时现场要留在仓外可见处），不是落回 CWD 的意外——豁免要写理由，
 否则豁免表本身就成了下一个漏点。
 
+（订正：本节登记的欠账已在 §6.99 全部钉上，谓词口径也一并放宽。）
+
 Verification（全部本轮实测）：`perf_all.py --only loop-lag` 打印
 `scratch root redirected out of the worktree: ...\Temp\sora-perf-scratch` 后 `PERF_ALL_OK`
 （这条打印同时证明本会话的 `gettempdir()` 确实落回仓库，栅栏不是装饰）；
@@ -5231,3 +5233,36 @@ Verification（全部本轮实测）：`perf_all.py --only loop-lag` 打印
 全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0（= §6.97 的 1753 + 行为测试一条，另两条由旧形状改写而来）。
 
 本轮收口状态：`1 个工作树 / 1 个分支(master) / 无 stash / 无 .git/worktrees`，`git status` 干净，`.git` 7.7 MB；未配置远端，故本轮无推送。
+
+## 6.99 §6.98 那份欠账清零，顺带发现"入口"这个谓词自己就是漏点（2026-10-05）
+
+§6.98 把 22 份未钉的脚本登记成单向欠账门，并留下"一份一份改"的配方。本轮按那份配方
+做完，另外补上两份它没覆盖到的：**`loop_lag.py` 与 `_vault_probe.py`**。
+
+- **谓词的"入口"定义是这一轮最要紧的修正。** 上一版认"有 `__name__ == \"__main__\"` 守卫"
+  才算入口，而 `loop_lag.py` 结尾是一句裸的 `asyncio.run(main())`——它确实被 `perf_all.py`
+  当子进程直跑、也确实 `mkdtemp` 建临时库，却不在这条谓词的射程里。这就是"门绿着而整类
+  没被覆盖"的形状。入口口径改为**守卫或模块级执行**（`_is_entry`），两条都算；
+  `_vault_probe.py` 同一形状，一并钉上。
+- **落点两条规则**（§6.98 记的两坑在这里兑现）：导入进包（`from sora.scratch import ...`），
+  放在文件前导导入块**结尾**——之所以能放在 `sys.path.insert(ROOT/"src")` 之前，是因为
+  `sora` 是 venv 里的可编辑安装，`uv run python -c "import sora.scratch"` 从任意 cwd 都成立，
+  两种使用模式都吃得下；调用进**函数体第一条真语句**，且若首句是文档字符串就排在它之后
+  （`stmt_attribution.py` 当场验证了这条：调用落在 `"""..."""` 之后而不是之前）。
+  语句边界一律用 `end_lineno` / `body[0].lineno` 算，不再按"第一个 from sora 行"猜，
+  因此不会再落进 `from sora.x import (` 的括号里。
+- **门改成"未钉为零"**（`tests/test_temp_root.py`）：`test_no_directly_runnable_script_builds_scratch_unpinned`
+  断言 `offenders == []`，`len(pinned) >= 24` 与四个点名（`eval_c0_chinese`、`startup_time`、
+  `loop_lag`、`frozen_smoke`）继续防空判；`watchdog_check.py` 依然不在群体里，理由同前
+  （显式 `dir=`）。§6.98 里"本轮没做完"的那段加了一行订正指向本节，免得下一轮按旧账重做。
+- **一处读数要如实收窄**：`_vault_probe.py` 与 `loop_lag.py` 是我这轮才看见的两份，
+  所以"这一类"从 22 涨到 24——**"整类已封"这句话只有在谓词口径也对之后才成立**，
+  上一节说 22 份时谓词本身就漏了 2 份。
+
+Verification：`test_temp_root.py` 6 passed；变异——删掉 `loop_lag.py` 那一句，门当场
+报 `offenders == ['loop_lag.py']`（还原后复绿）；`eval_all.py` → `EVAL_ALL_OK`
+（13/0/4，`cases_passed 790`）；`eval_c0_chinese.py` 单跑 8/8；`loop_lag.py` 单跑出真实读数
+（`prepare_migration 214.4 ms`）；`tool_reliability.py` → `TOOL_RELIABILITY_OK`
+（每份脚本反复真跑、退出码一致）；`ruff check src ../tests scripts ../scripts` → All checks passed；
+`git status` 除本轮 25 份预期改动外无残留临时根；
+全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0——§6.98 那批 21 条"进程内加载时兄弟导入炸掉"的复发为零。

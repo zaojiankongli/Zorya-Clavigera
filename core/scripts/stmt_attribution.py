@@ -17,6 +17,8 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -446,6 +448,7 @@ async def measure_scenarios(turns: int) -> list[dict[str, object]]:
     scenario's first turn look cheap.
     """
 
+    pin_scratch_root()
     from sora.store import dispose_engine
 
     reports: list[dict[str, object]] = []

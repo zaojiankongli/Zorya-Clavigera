@@ -18,6 +18,8 @@ import time
 from pathlib import Path
 from typing import Any
 
+from sora.scratch import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -74,6 +76,7 @@ async def measure(label: str, fn) -> Any:
 
 
 async def main() -> None:
+    pin_scratch_root()
     from sora.config import resolve_paths
     from sora.continuity.lineage import LineageRegistry
     from sora.continuity.migration import prepare_migration
