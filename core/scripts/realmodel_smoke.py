@@ -22,6 +22,7 @@ import json
 import os
 import shutil
 import sys
+import time
 from pathlib import Path
 from tempfile import mkdtemp
 from typing import Any
@@ -140,6 +141,22 @@ async def _read_ack(ws: Any, sink: dict[str, Any]) -> None:
             sink["conversation_id"] = msg["payload"].get("conversation_id")
             sink["run_id"] = msg["payload"].get("run_id")
             return
+
+
+def _remove_data_dir(path: Path) -> None:
+    """Best-effort cleanup that refuses to hide a real leftover.
+
+    Windows can still hold the just-closed Core's db handle, so one rmtree is not
+    enough; but swallowing every failure would leave a 2.4 MB state.db directory
+    in the repository with the run printing only OK. Retry, then say so out loud.
+    """
+
+    for attempt in range(5):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.2 * (attempt + 1))
+    print(f"REALMODEL_SMOKE_LEFTOVER_DIR {path}", file=sys.stderr)
 
 
 async def main() -> int:
@@ -291,9 +308,7 @@ async def main() -> int:
     finally:
         core.stop()
         if owns_dir:
-            # Windows: a just-killed Core can still hold the db file, and rmtree
-            # raising there would be a false failure of the smoke, not of the product.
-            shutil.rmtree(smoke_dir, ignore_errors=True)
+            _remove_data_dir(smoke_dir)
 
 
 async def _turn_long_cancelled(
