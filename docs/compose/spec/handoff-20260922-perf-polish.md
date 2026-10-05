@@ -4914,4 +4914,40 @@ REALMODEL_SMOKE_OK
 临时目录，18 项测量全过却以 `PermissionError` 非零退出——机器的临时根规则（见
 `handoff-worktree-cleanup.md`）对我自己的参数同样成立，报告落 `core/dist/` 就好。
 
+## 6.92 上限失真的两种收口：可测的拒绝 + 把 loop_lag 放进门禁（2026-10-05）
+
+**受控调用的上限不再只靠声明。** `OpenAICompatibleModel` 在收尾时比一次
+`usage.output_tokens` 与请求的 `max_output_tokens`：超了就记在实例的 `ceiling_breach` 上
+（不抛错——那一轮的答复是真实交付的），后续某一轮回到上限内时清掉。
+`ModelStepExecutor.refusal_reason()` 读它，于是**下一条步骤在接受阶段就被拒绝，
+写预留之前**，消息里带可操作的出路（`SORA_OPENAI_DISABLE_THINKING=1`）。
+复用的既有原因是 `provider_unconfigured`——本模块文档第 2 条写的正是
+「适配器跑不了受控调用 → 以 `provider_unconfigured` 类拒绝，而不是花出去再说」，
+所以没有新增 UI 可见原因码，也就没动协议词表（`STEP_REASONS` 是闭合集，
+UI 按码映射不解析散文，加一个值要同时动 schema、生成物与壳）。
+
+顺手改掉一处被实测证伪的注释：`_exceeds()` 原先写「真正的上限是发给 provider 的
+`max_tokens`」。思考链在任何正文 token 之前生成，字符级本地栅栏既看不见它也拦不住账单，
+所以那条只管失控流，账单越界由 `ceiling_breach` 负责。
+
+**`scripts/loop_lag.py` 第一次有门在跑。** 交接文档记着「它只被 `lint_scripts.py` 检查、
+不在 `perf_all.py` 的 registry 里，所以没有门在跑它」。现在登记为 storage 组件的
+`loop-lag`（`long_running=True`，`--quick` 跳过）。让它可以 `gates=True` 的不是毫秒
+（本仓不许绝对毫秒断言），而是这条测量自己的前提：
+`lag.samples > 0`（采样器一次都没被调度时，`max lag=0.0` 就是假的"循环仍 responsive"），
+以及两次 `prepare_migration` 都必须 `prepared is True`——中间那次状态复位若失效，
+测到的其实是"一次早期拒绝有多快"，正是脚本注释警告过的形状。
+
+| 变异 | 期望 | 实测 |
+|---|---|---|
+| 去掉第二次测量前的 `reset_active` | 门变红 | `[ FAIL ] loop_lag.py`、`GATING FAILURES: loop-lag`、`PERF_ALL_FAILED`，EXIT=1 |
+| 恢复该行 | 门回绿 | `--only loop-lag` ok（9.7s），EXIT=0 |
+
+新增用例：`tests/test_model_controlled_call.py` 三条（越界被记下、回到上限内自动清掉、
+不带 `limits` 的普通聊天不记）；`tests/test_activity_budget.py` 一条（带 breach 记录的
+适配器在**没有任何预留落库**之前拒绝：`phase=failed`、`reason_code=provider_unconfigured`、
+`model.calls == []`、`held["request_count"] == 0`）。registry 的计数钉子 18→19，
+并把 storage 组件的成员与 `gates is True` 一起钉住（`tests/test_performance_catalog.py`）。
+
+
 
