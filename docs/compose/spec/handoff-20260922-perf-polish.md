@@ -4836,3 +4836,51 @@ C3-a 追加 `0035_reflection_provisional`（反思的待确认标记列），
 C3-b 追加 `0036_reflection_archive_index`（保留策略只看活行的部分索引），
 当前迁移计划共 35 个迁移，35 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
 本轮输出，不取自「旧总数 + 新增个数」——本仓的数字纪律就是从这一类偏差来的。）
+
+## 6.90 思考型网关让「输出上限」变成假的：受控调用加显式开关（2026-10-05）
+
+把本机 Provider 配到硅基流动 `Qwen/Qwen3.5-27B` 之后，第一次真模型回合拿到的形状是
+「我给了 32 的上限，它扣了 191」。同一请求形状在真网关上量到三种结果：
+
+| 请求形状 | completion_tokens | 其中 reasoning | 可见回复 |
+|---|---|---|---|
+| 只带 `max_tokens=8` | 204 | 202 | 「收到」两个字 |
+| 再加顶层 `enable_thinking:false` | 1 | 0 | 「收到」 |
+| 改用 `chat_template_kwargs:{enable_thinking:false}` | 171 | 169 | 「收到」 |
+
+第三种**被接受但无效**，是最坏的一种：请求成功、参数没起作用、预算照旧被思维链吃掉。
+所以适配不能靠「看起来合理的参数名」，只能按实测挑。
+
+落点与决定：
+
+- `activity_execution.py` 按请求自己的 `max_output_tokens` 预留预算（§11.5 R2 的形状），
+  上限不封顶就使预留变成假的。`activity_budget.settle()` 是按真实读数逐维计费的
+  （多花照记、不退额度），所以**账本没被骗，被骗的是预留假设**。
+- 受控调用带一个显式开关 `SORA_OPENAI_DISABLE_THINKING`（默认关）。默认关的理由是：
+  未知参数会让别的网关整次调用失败；只在带 `limits` 的受控路径发送，普通聊天照旧带思考链，
+  因为思考是产品行为的一部分，不该由这条门禁顺手改掉。
+- `ModelUsage.reasoning_tokens` 新增，取 `completion_tokens_details.reasoning_tokens`，
+  语义是 `output_tokens` 的**子集**而非第四个维度，预算维度仍是
+  request_count / input_tokens / output_tokens 三个（`encumbers()` 保持 input+output）。
+- `PROVIDER_ENV_ALLOWLIST` 13→14（`cargo check` 通过，1m35s）。不进白名单的键会在设置页
+  保存时被抹掉——`SORA_RERANK_MODEL` 的注释里已经记过这个坑。
+
+Verification（本片实际跑过）：`tests/test_model_controlled_call.py` 新增 6 条——默认不发该参数、
+开关生效后 `max_tokens`+`enable_thinking:false` 一起上线、普通聊天不受开关影响、真值解析
+（`1/true/ON/" 1 "` 为真，`0/""/false` 为假）、手改的本机 provider 文件同样能解析出开关、
+`reasoning_tokens` 是子集且 `true` 不算计数。三条变异反打（去掉分支 / 去掉解析 / 把 bool 当计数）
+各自让对应用例变红，源文件还原后逐字节相同。全量 `uv run pytest`（`core/` 下无参跑）
+**1724 passed, 9 skipped, 3 xfailed**，EXIT=0；`ruff check src ../tests scripts ../scripts` 通过。
+真网关端到端复测：`controlled_call_disables_thinking()` 从本机配置文件读出 True，
+带 32 上限的受控调用实扣 **12** output、reasoning **0**、`tokens_are_exact` True。
+
+同轮的 `scripts/realmodel_smoke.py` 适配：provider 设置改为「环境变量优先，其次读本机
+配置文件」，并把解析结果回灌进本进程环境，让 `--data-dir` 指到临时目录的 Core 仍能继承密钥
+（此前它只认环境变量，按设置页/手改配置的用户跑不动）；临时数据目录改为跑完
+`shutil.rmtree(..., ignore_errors=True)` 回收——Windows 上刚停下的 Core 可能还握着库文件。
+
+一条流程自纠，按纪律写下来：这一轮我先把 pytest 从**仓库根**跑了一次，`core/pytest.ini`
+因此没被读到，`asyncio_mode=auto` 失效，345 个 async 用例报成
+「async def functions are not natively supported」。那是跑法错了，不是产品回归；
+正确姿势只有两种——在 `core/` 下无参跑，或显式带 `-c pytest.ini`。
+

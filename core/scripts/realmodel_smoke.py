@@ -1,12 +1,16 @@
 """Real-model full-stack smoke: streaming + persistence + cancel discipline.
 
-Requires the user's provider env before running:
+Provider settings resolve from the environment first, then from the local
+provider config file the settings page writes (same fallback the rest of the
+project uses), so this runs with either:
   SORA_MODEL_PROFILE=openai-compatible-default
   SORA_OPENAI_API_KEY=...
   SORA_OPENAI_BASE_URL=...        (e.g. https://dashscope.aliyuncs.com/compatible-mode/v1)
   SORA_OPENAI_MODEL=...           (e.g. qwen-flash)
 
-The key is read from the environment only; never written to disk by this script.
+The key is never written to disk or printed by this script; it is re-exported into
+this process's environment so the spawned Core inherits it the way it inherits the
+shell's allowlist injection.
 Usage: uv run python scripts/realmodel_smoke.py
 """
 
@@ -16,6 +20,7 @@ import asyncio
 import contextlib  # noqa: F401  (kept for parity with soak plumbing)
 import json
 import os
+import shutil
 import sys
 from pathlib import Path
 from tempfile import mkdtemp
@@ -138,21 +143,35 @@ async def _read_ack(ws: Any, sink: dict[str, Any]) -> None:
 
 
 async def main() -> int:
-    profile = os.environ.get("SORA_MODEL_PROFILE", "")
-    if profile != "openai-compatible-default" or not os.environ.get("SORA_OPENAI_API_KEY"):
+    from sora.ports.model_profiles import active_profile_id, openai_settings
+
+    profile = active_profile_id()
+    settings = openai_settings()
+    if profile != "openai-compatible-default" or settings is None:
         print(
-            "FAIL set SORA_MODEL_PROFILE=openai-compatible-default and SORA_OPENAI_API_KEY",
+            "FAIL set SORA_MODEL_PROFILE=openai-compatible-default and an OpenAI-compatible "
+            "key (environment SORA_OPENAI_API_KEY or the local provider config file)",
             file=sys.stderr,
         )
         return 1
 
+    # Core inherits this process's environment and reads the provider file relative to
+    # its own --data-dir, so a temp data root would silently drop the user's config.
+    # Re-exporting the resolved values here is what makes the file fallback reach Core.
+    os.environ["SORA_MODEL_PROFILE"] = profile
+    os.environ["SORA_OPENAI_API_KEY"] = settings["api_key"]
+    os.environ["SORA_OPENAI_BASE_URL"] = settings["base_url"]
+    os.environ["SORA_OPENAI_MODEL"] = settings["model"]
+
     import websockets
 
     data_dir = os.environ.get("SORA_SMOKE_DATA_DIR") or None
-    if data_dir:
+    owns_dir = data_dir is None
+    if not owns_dir:
         Path(data_dir).mkdir(parents=True, exist_ok=True)
-    core = _CoreProc(Path(data_dir or mkdtemp(prefix="sora-realmodel-")), sys.executable)
-    report: dict[str, object] = {"profile": profile, "model": os.environ.get("SORA_OPENAI_MODEL")}
+    smoke_dir = Path(data_dir) if data_dir else Path(mkdtemp(prefix="sora-realmodel-"))
+    core = _CoreProc(smoke_dir, sys.executable)
+    report: dict[str, object] = {"profile": profile, "model": settings["model"]}
     try:
         core.start()
         async with websockets.connect(f"ws://127.0.0.1:{core.port}/ws") as ws:
@@ -271,6 +290,10 @@ async def main() -> int:
         return 0 if ok else 1
     finally:
         core.stop()
+        if owns_dir:
+            # Windows: a just-killed Core can still hold the db file, and rmtree
+            # raising there would be a false failure of the smoke, not of the product.
+            shutil.rmtree(smoke_dir, ignore_errors=True)
 
 
 async def _turn_long_cancelled(
