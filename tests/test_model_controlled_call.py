@@ -340,6 +340,81 @@ def test_the_opt_in_also_reads_the_hand_edited_config_file(
     assert controlled_call_disables_thinking() is True
 
 
+@pytest.mark.asyncio
+async def test_a_bill_above_the_ceiling_is_recorded_not_swallowed() -> None:
+    """The measured thinking-gateway shape: asked for 32, billed 204 (202 reasoning).
+
+    Nothing errors -- the answer arrives and stops at "stop" -- so silence here is
+    how a bounded step quietly becomes an unbounded bill.
+    """
+
+    transport, _ = recorder(
+        content("收到"),
+        sse(
+            {
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 25,
+                    "completion_tokens": 204,
+                    "completion_tokens_details": {"reasoning_tokens": 202},
+                },
+            }
+        ),
+        done(),
+    )
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    assert model.ceiling_breach is None
+    _text, usage = await _collect(model, limits=ModelRequestLimits(max_output_tokens=32))
+    assert usage is not None and usage.output_tokens == 204
+    assert model.ceiling_breach is not None
+    assert "204" in model.ceiling_breach and "32" in model.ceiling_breach
+    # The refusal a caller will see must say what to do about it.
+    assert "SORA_OPENAI_DISABLE_THINKING" in model.ceiling_breach
+
+
+@pytest.mark.asyncio
+async def test_a_ceiling_that_holds_clears_the_recorded_breach() -> None:
+    """One bad bill cannot permanently poison a gateway that is fixed by config."""
+
+    def billed(tokens: int) -> list[bytes]:
+        return [
+            content("收到"),
+            sse({"choices": [], "usage": {"prompt_tokens": 15, "completion_tokens": tokens}}),
+            done(),
+        ]
+
+    bodies = [billed(204), billed(12)]
+    index = {"n": 0}
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = bodies[min(index["n"], len(bodies) - 1)]
+        index["n"] += 1
+        return httpx.Response(
+            200, stream=Stream(list(body)), headers={"content-type": "text/event-stream"}
+        )
+
+    model = OpenAICompatibleModel(SETTINGS, transport=httpx.MockTransport(handler))
+    await _collect(model, limits=ModelRequestLimits(max_output_tokens=32))
+    assert model.ceiling_breach is not None
+    await _collect(model, limits=ModelRequestLimits(max_output_tokens=32))
+    assert model.ceiling_breach is None
+
+
+@pytest.mark.asyncio
+async def test_an_uncontrolled_call_records_no_breach() -> None:
+    """A chat call promised no ceiling, so nothing can breach one."""
+
+    transport, seen = recorder(
+        content("你好"),
+        sse({"choices": [], "usage": {"prompt_tokens": 9, "completion_tokens": 900}}),
+        done(),
+    )
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    await _collect(model)
+    assert "max_tokens" not in seen[0]
+    assert model.ceiling_breach is None
+
+
 def test_reasoning_tokens_are_a_subset_of_output_not_an_extra_dimension() -> None:
     """The shape SiliconFlow returned: completion 235 of which reasoning 233."""
 

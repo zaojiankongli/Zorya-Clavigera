@@ -415,6 +415,41 @@ async def test_a_paid_step_reserves_settles_and_commits(engine, clock) -> None:
 
 
 @pytest.mark.asyncio
+async def test_a_measured_ceiling_breach_refuses_the_next_step_before_reserving(
+    engine, clock
+) -> None:
+    """Evidence about this gateway outranks a declared capability.
+
+    The refusal must happen before any reservation and before the wire, because
+    the whole point of the ceiling is that the step is bounded work; re-dispatching
+    against a promise already shown false would just spend again.
+    """
+
+    activity = ActivityStore(engine)
+    project = await activity.create_story(title="片段集", owner="shared")
+    model = ScriptedModel()
+    model.ceiling_breach = "billed 204 output tokens against a requested ceiling of 32"
+    service = _service(engine, clock, model=model)
+
+    snapshot = await service.execute(
+        StepCommand(
+            project_id=str(project["project_id"]),
+            activity_kind="story",
+            actor="user",
+            trigger="manual",
+            idempotency_key="paid-breach-01",
+            expected_project_revision=int(project["revision"]),
+            input_refs=({"source_id": await citable_source(engine), "revision": 1},),
+        )
+    )
+    assert snapshot.phase == "failed"
+    assert snapshot.reason_code == "provider_unconfigured"
+    assert model.calls == [], "拒绝要发生在任何请求之前"
+    held = await ActivityBudgetStore(engine, clock=clock).snapshot(scope="manual")
+    assert held["held"]["request_count"] == 0, "拒绝不得留下占用"
+
+
+@pytest.mark.asyncio
 async def test_an_exhausted_budget_stops_the_step_before_any_request(engine, clock) -> None:
     activity = ActivityStore(engine)
     project = await activity.create_story(title="片段集", owner="shared")

@@ -227,6 +227,9 @@ class OpenAICompatibleModel:
         self._settings = settings
         self._timeout_s = timeout_s
         self._transport = transport
+        # Set by the last controlled call whose billed output exceeded the ceiling
+        # we asked for. Read before dispatch by the step executor.
+        self.ceiling_breach: str | None = None
 
     async def stream(
         self,
@@ -382,6 +385,21 @@ class OpenAICompatibleModel:
             # The terminal chunk carries usage when the provider sent it. An
             # absent usage here is reported as absent, never as zero, so the
             # caller keeps its reservation instead of refunding a real charge.
+            ceiling = limits.max_output_tokens if limits is not None else None
+            if ceiling is not None and usage is not None and usage.output_tokens is not None:
+                billed = int(usage.output_tokens)
+                if billed > int(ceiling):
+                    # Measured on a thinking gateway: ceiling 32 billed 204, because
+                    # the chain of thought is neither returned as text nor bounded by
+                    # max_tokens. Nothing errored, so this is recorded rather than
+                    # raised -- the next step refuses before it holds budget.
+                    self.ceiling_breach = (
+                        f"billed {billed} output tokens against a requested ceiling of "
+                        f"{ceiling}; a thinking gateway honours the ceiling only with "
+                        f"SORA_OPENAI_DISABLE_THINKING=1"
+                    )
+                else:
+                    self.ceiling_breach = None
             yield ModelChunk(text="", done=True, usage=usage)
         except ModelProviderError:
             raise

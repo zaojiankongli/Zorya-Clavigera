@@ -98,9 +98,17 @@ class ModelStepExecutor:
         holding budget.
         """
 
-        return self._capabilities.missing_for(
+        reason = self._capabilities.missing_for(
             needs_usage=self._policy.require_usage_reporting
         )
+        if reason is not None:
+            return reason
+        # A declared capability is a promise about this adapter class; a measured
+        # ceiling breach is evidence about *this gateway*. Refusing on the evidence
+        # is the same provider_unconfigured-class refusal the module docstring
+        # describes -- spending again against a promise already shown false is not.
+        breach = getattr(self._model, "ceiling_breach", None)
+        return str(breach) if breach else None
 
     async def run(self, *, command: StepCommand, project: dict[str, Any]) -> str:
         reason = self.refusal_reason()
@@ -191,7 +199,10 @@ def _exceeds(parts: list[str], max_output_tokens: int) -> bool:
     """Cheap local ceiling while streaming.
 
     A character count is not a token count, so this only guards against a
-    runaway stream; the real ceiling is the ``max_tokens`` sent to the provider.
+    runaway stream. It cannot guard the bill: a thinking gateway generates its
+    chain of thought before any text arrives, and does not bound it with
+    ``max_tokens`` (measured: ceiling 32 billed 204). That overrun is invisible
+    here and is caught by ``OpenAICompatibleModel.ceiling_breach`` on usage.
     """
 
     # ~2 characters per token for mixed Chinese/English is conservative enough
