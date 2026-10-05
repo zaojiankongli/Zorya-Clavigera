@@ -4884,3 +4884,34 @@ Verification（本片实际跑过）：`tests/test_model_controlled_call.py` 新
 「async def functions are not natively supported」。那是跑法错了，不是产品回归；
 正确姿势只有两种——在 `core/` 下无参跑，或显式带 `-c pytest.ini`。
 
+## 6.91 真模型成功回合：`scripts/realmodel_smoke.py` 第一次跑通（2026-10-05）
+
+「真模型零成功回合」这条开放项在本轮闭掉了。跑法没有任何环境变量注入——profile、密钥、
+网关、模型名全部由脚本自己从本机 provider 配置文件解析（上一条提交做的适配）：
+
+```text
+profile=openai-compatible-default  model=Qwen/Qwen3.5-27B
+t1_chunks=63  t1_chars=103  t1_offline_canned=false
+t2_ok=true  t3_cancelled=true  t4_ok=true  t5_ok=true
+t6_ok=true  t6_offline_claim=false
+REALMODEL_SMOKE_OK
+```
+
+也就是：流式确实出字（63 个 delta，且不是离线罐头话）、持久化与重启读回通过、
+取消在 ack 后生效、工具调用全部 succeeded 且没有冒充离线。
+
+同一条冒烟暴露了本片的第二个缺陷并当场修掉：`shutil.rmtree(ignore_errors=True)` 让
+临时数据目录（`sora-realmodel-<随机名>/`，`state.db` + `-shm` + `-wal`，2.4 MB）
+留在仓库根，而脚本照样打印 OK——静默泄漏比红更难查。改成重试 5 次、仍在就报
+`REALMODEL_SMOKE_LEFTOVER_DIR`；重跑一次，仓库根没有任何 `sora-realmodel-*`／`pytest-of-*`。
+
+本轮聚合门禁读数（都在改动之后重跑）：`perf_all.py` **18/18 ok，`PERF_ALL_OK`，EXIT=0**
+（含壳构建、浏览器 e2e、冻结包烟测、`lint_scripts`、`doc_claims`），
+`tool_reliability.py` **`TOOL_RELIABILITY_OK`，EXIT=0**，
+全量 pytest **1724 passed, 9 skipped, 3 xfailed，EXIT=0**，`ruff` 全绿，
+`cargo check`（Rust 白名单 13→14）EXIT=0。
+另记一条自己踩的：我把 `perf_all --json-out` 指到一个由主进程创建、子进程写不进的
+临时目录，18 项测量全过却以 `PermissionError` 非零退出——机器的临时根规则（见
+`handoff-worktree-cleanup.md`）对我自己的参数同样成立，报告落 `core/dist/` 就好。
+
+
