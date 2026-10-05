@@ -14,6 +14,11 @@ rather than trusting that it "passes limits through":
   fabricated zero, because zero is how a real charge gets refunded.
 - An ordinary chat call sends no new parameters at all, so existing behaviour
   is byte-identical.
+- The thinking-chain switch is opt-in and belongs to the controlled path only:
+  a thinking provider bills its chain of thought inside ``completion_tokens``
+  and does not bound it with ``max_tokens``, so a booked ceiling is fiction
+  until the switch is sent — and inventing that parameter for every gateway
+  would break gateways that reject unknown fields.
 - Credentials never appear in anything the adapter raises (the pre-existing
   sanitised-error contract, re-pinned on the new code path).
 
@@ -246,3 +251,122 @@ def test_offline_and_test_models_declare_no_controlled_capability() -> None:
         caps: ModelAdapterCapabilities = model.capabilities
         assert caps.missing_for(needs_usage=True) is not None
         assert caps.missing_for(needs_usage=False) is not None
+
+
+DISABLE_KEY = "SORA_OPENAI_" + "DISABLE_THINKING"
+
+
+def _opted_in(monkeypatch: pytest.MonkeyPatch, value: str = "1") -> None:
+    monkeypatch.setenv(DISABLE_KEY, value)
+
+
+@pytest.mark.asyncio
+async def test_the_thinking_switch_is_absent_unless_the_user_opts_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Default must not add a field: a gateway that rejects unknown parameters
+    would fail every controlled call because of one we decided to invent."""
+
+    monkeypatch.delenv(DISABLE_KEY, raising=False)
+    transport, seen = recorder(content("片段"), done())
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    await _collect(model, limits=ModelRequestLimits(max_output_tokens=32))
+    assert "enable_thinking" not in seen[0]
+
+
+@pytest.mark.asyncio
+async def test_an_opted_in_ceiling_call_turns_the_chain_of_thought_off(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Measured: ceiling 32 billed 204 (202 reasoning) without this, 1 with it."""
+
+    _opted_in(monkeypatch)
+    transport, seen = recorder(content("片段"), done())
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    await _collect(model, limits=ModelRequestLimits(max_output_tokens=32))
+    assert seen[0]["max_tokens"] == 32
+    assert seen[0]["enable_thinking"] is False
+
+
+@pytest.mark.asyncio
+async def test_opting_in_leaves_an_ordinary_chat_call_untouched(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Only the controlled path promised a ceiling, so only it may alter the model."""
+
+    _opted_in(monkeypatch)
+    transport, seen = recorder(content("你好"), done())
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    await _collect(model)
+    assert "enable_thinking" not in seen[0]
+    assert "max_tokens" not in seen[0]
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        ("1", True),
+        ("true", True),
+        ("ON", True),
+        (" 1 ", True),
+        ("0", False),
+        ("", False),
+        ("false", False),
+    ],
+)
+def test_the_opt_in_parses_only_truthy_values(
+    monkeypatch: pytest.MonkeyPatch, value: str, expected: bool
+) -> None:
+    from sora.ports.model_profiles import controlled_call_disables_thinking
+
+    monkeypatch.setenv(DISABLE_KEY, value)
+    assert controlled_call_disables_thinking() is expected
+
+
+def test_the_opt_in_also_reads_the_hand_edited_config_file(
+    tmp_path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The shell injects env, but a hand-edited provider file must resolve the same."""
+
+    from sora.ports.model_profiles import controlled_call_disables_thinking
+
+    monkeypatch.delenv(DISABLE_KEY, raising=False)
+    monkeypatch.setenv("SORA_DATA_ROOT", str(tmp_path))
+    config = tmp_path / "config"
+    config.mkdir()
+    (config / "provider-env.json").write_text(
+        json.dumps({DISABLE_KEY: "1"}), encoding="utf-8"
+    )
+    assert controlled_call_disables_thinking() is True
+
+
+def test_reasoning_tokens_are_a_subset_of_output_not_an_extra_dimension() -> None:
+    """The shape SiliconFlow returned: completion 235 of which reasoning 233."""
+
+    from sora.ports.model import _usage_from_payload
+
+    usage = _usage_from_payload(
+        {
+            "prompt_tokens": 15,
+            "completion_tokens": 235,
+            "completion_tokens_details": {"reasoning_tokens": 233},
+        }
+    )
+    assert usage is not None
+    assert usage.output_tokens == 235
+    assert usage.reasoning_tokens == 233
+    # Adding the subset would double-book the same tokens against the budget.
+    assert usage.encumbers() == 250
+
+    plain = _usage_from_payload({"prompt_tokens": 1, "completion_tokens": 2})
+    assert plain is not None and plain.reasoning_tokens is None
+
+    liar = _usage_from_payload(
+        {
+            "prompt_tokens": 1,
+            "completion_tokens": 2,
+            "completion_tokens_details": {"reasoning_tokens": True},
+        }
+    )
+    assert liar is not None and liar.reasoning_tokens is None, "bool 不是计数"
+

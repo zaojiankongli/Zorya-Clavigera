@@ -13,11 +13,15 @@ use serde::{Deserialize, Serialize};
 /// file under the data root and passed to the child at spawn time. Keys stay
 /// out of SQLite, IPC payloads and logs — same trust level as the user setting
 /// the variable themselves.
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 13] = [
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 14] = [
     "SORA_MODEL_PROFILE",
     "SORA_OPENAI_BASE_URL",
     "SORA_OPENAI_MODEL",
     "SORA_OPENAI_API_KEY",
+    // Thinking providers bill their chain of thought inside completion_tokens and
+    // do not bound it with max_tokens; this opt-in switches it off for controlled
+    // calls. Allowlisted so a hand-edited config file survives settings-page saves.
+    "SORA_OPENAI_DISABLE_THINKING",
     "SORA_VOICE_PROFILE",
     "SORA_MIMO_API_KEY",
     "SORA_MIMO_BASE_URL",

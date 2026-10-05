@@ -72,6 +72,29 @@ def openai_settings() -> dict[str, str] | None:
     }
 
 
+_TRUE_VALUES = frozenset({"1", "true", "yes", "on"})
+
+
+def controlled_call_disables_thinking() -> bool:
+    """Whether the user asked controlled calls to switch the thinking chain off.
+
+    Measured on SiliconFlow ``Qwen/Qwen3.5-27B``: with a ceiling of 32 the gateway
+    still billed 204 ``completion_tokens``, because the reasoning chain (202 of
+    them) is not bounded by ``max_tokens``. Top-level ``enable_thinking: false``
+    does bound it (204 -> 1), while the plausible-looking
+    ``chat_template_kwargs: {"enable_thinking": false}`` is accepted and ignored
+    (171 billed). Default is off: a gateway that rejects unknown body fields must
+    not break because this adapter decided to send one.
+    """
+
+    file_settings = provider_env_file_settings()
+    raw = (
+        os.environ.get("SORA_OPENAI_DISABLE_THINKING", "")
+        or file_settings.get("SORA_OPENAI_DISABLE_THINKING", "")
+    )
+    return raw.strip().lower() in _TRUE_VALUES
+
+
 def list_profiles() -> list[dict[str, Any]]:
     active = active_profile_id()
     out = []

@@ -6,7 +6,11 @@ from collections.abc import AsyncIterator
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from sora.ports.model_profiles import active_profile_id, openai_settings
+from sora.ports.model_profiles import (
+    active_profile_id,
+    controlled_call_disables_thinking,
+    openai_settings,
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,6 +27,11 @@ class ModelUsage:
     input_tokens: int | None = None
     output_tokens: int | None = None
     tokens_are_exact: bool = False
+    # A *subset* of output_tokens, reported by thinking providers (measured on
+    # SiliconFlow Qwen3.5-27B: completion 204 of which reasoning 202). It is not
+    # additive, so budget dimensions stay request_count/input/output. Its only
+    # job is to make an over-ceilied call explainable instead of mysterious.
+    reasoning_tokens: int | None = None
 
     def encumbers(self) -> int:
         """Units to hold for this call when nothing better is known.
@@ -265,6 +274,13 @@ class OpenAICompatibleModel:
         wants_usage = limits is not None
         if limits is not None and limits.max_output_tokens is not None:
             payload["max_tokens"] = int(limits.max_output_tokens)
+            # A thinking provider bills its chain of thought inside
+            # completion_tokens and does NOT bound it with max_tokens (measured:
+            # ceiling 32, billed 204, of which 202 were reasoning). Only the
+            # user's explicit opt-in adds the switch, because a gateway that
+            # rejects unknown body fields would fail the whole call over it.
+            if controlled_call_disables_thinking():
+                payload["enable_thinking"] = False
         if wants_usage:
             payload["stream_options"] = {"include_usage": True}
         headers = {
@@ -391,6 +407,12 @@ def _usage_from_payload(raw: Any) -> ModelUsage | None:
     completion = raw.get("completion_tokens")
     if not isinstance(prompt, int) and not isinstance(completion, int):
         return None
+    details = raw.get("completion_tokens_details")
+    reasoning = details.get("reasoning_tokens") if isinstance(details, dict) else None
+    # bool is an int subclass, so a provider reporting ``true`` is not a count.
+    counted_reasoning = (
+        reasoning if isinstance(reasoning, int) and not isinstance(reasoning, bool) else None
+    )
     return ModelUsage(
         request_count=1,
         input_tokens=prompt if isinstance(prompt, int) else None,
@@ -398,6 +420,7 @@ def _usage_from_payload(raw: Any) -> ModelUsage | None:
         # A missing side means the number is not fully known, so the pair must
         # not be reported as exact.
         tokens_are_exact=isinstance(prompt, int) and isinstance(completion, int),
+        reasoning_tokens=counted_reasoning,
     )
 
 
