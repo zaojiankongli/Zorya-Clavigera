@@ -28,10 +28,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -42,43 +40,15 @@ from sora.performance import (
 )
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _scratch_root import pin_scratch_root  # noqa: E402
+
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
     PY = Path(sys.executable)
 
 PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
-
-
-def _pin_scratch_root() -> Path | None:
-    """Give the measurements a scratch directory that accepts file creation.
-
-    CPython chooses a temp dir by creating a file in each candidate. When every
-    candidate refuses - a sandboxed child process on this machine may create
-    directories inside %TEMP% but not files there - it falls back to os.curdir, so
-    every measurement's temporary database lands in the repository, and SQLite's
-    own spill file for a bulk write fails with SQLITE_CANTOPEN. A directory created
-    here under the original temp root does accept file creation, and the spawned
-    scripts inherit the redirect. Returns None when nothing had to change.
-    """
-    repo = ROOT.parent
-    current = Path(tempfile.gettempdir()).resolve()
-    if current != repo and repo not in current.parents:
-        return None
-    base = Path(
-        os.environ.get("TEMP")
-        or os.environ.get("TMP")
-        or str(Path(tempfile.gettempdir()).anchor)
-    )
-    root = base / "sora-perf-scratch"
-    root.mkdir(parents=True, exist_ok=True)
-    probe = root / "probe"
-    probe.write_bytes(b"")
-    probe.unlink()
-    os.environ["TEMP"] = str(root)
-    os.environ["TMP"] = str(root)
-    os.environ["TMPDIR"] = str(root)
-    tempfile.tempdir = str(root)
-    return root
 
 
 def main() -> int:
@@ -112,7 +82,7 @@ def main() -> int:
     if not selected_specs:
         parser.error("the selected performance profile contains no measurements")
 
-    pinned_scratch = _pin_scratch_root()
+    pinned_scratch = pin_scratch_root(ROOT.parent)
     if pinned_scratch is not None:
         print(f"scratch root redirected out of the worktree: {pinned_scratch}", flush=True)
 

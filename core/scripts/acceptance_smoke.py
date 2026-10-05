@@ -10,12 +10,17 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _scratch_root import pin_scratch_root  # noqa: E402
+
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
     PY = Path(sys.executable)
 
 
 def main() -> int:
+    pin_scratch_root(ROOT)
     tmp = Path(tempfile.mkdtemp(prefix="sora-accept-"))
     data = tmp / "data"
     stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")

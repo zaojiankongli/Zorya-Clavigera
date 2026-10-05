@@ -10,6 +10,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from _scratch_root import pin_scratch_root  # noqa: E402
 
 from sora.evaluation import (  # noqa: E402
     EVALUATION_REGISTRY,
@@ -30,6 +33,10 @@ def _brief_failure(value: str) -> str:
 
 
 def main() -> int:
+    pinned_scratch = pin_scratch_root(ROOT.parent)
+    if pinned_scratch is not None:
+        print(f"scratch root redirected out of the worktree: {pinned_scratch}", flush=True)
+
     parser = argparse.ArgumentParser(description="Run Sora evaluations")
     parser.add_argument(
         "--only",

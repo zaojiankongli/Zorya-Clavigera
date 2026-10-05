@@ -5067,3 +5067,65 @@ Verification：`tests/test_initiative_producers.py` 8 passed（+1）、
 
 
 
+
+## 6.96 B6 收尾（实现已在、验证与两处误读没跟上），并按要求清掉悬空对象（2026-10-05）
+
+接手状态：`1 个工作树 / 1 个分支(master) / 无 stash`，工作树里有 5 个未提交文件
+与一份未跟踪的 B6 切片文档——实现（`life.recent` 贡献 + `recent_completions`
++ handler + 契约检查 + 评测对照）都写完了，但 [S3] 计划的单测文件不存在、[S5] 空着。
+本片做的是把这份半成品推到"可交付"，而不是重写它。
+
+- **两处只有运行期才炸的 API 误读**（都出在未提交的 B6 改动里）：
+  `ActivityStore.append_contribution()` 返回的是**项目行**（键 `current_version`），
+  未提交的评测脚本按 `artifact["version"]` 取值 → `eval_persona_dialogue.py` 一跑到
+  那段就是 `KeyError`，当场是坏的；同形状的误读也在我新写的单例里出现过一次，
+  两处都改成 `current_version`，并在脚本里把"返回的是项目行"写成明面断言。
+- **一处注册表适配**：`tests/test_prompt_registry.py` 的顺序钉没有 `life.recent`
+  （补进去之后又暴露同文件把自定义步骤写在 `order=90`，与新 spec 撞
+  `orders must be unique`——`register()` 也走 `__post_init__` 的唯一性校验）。
+  生产侧 order 保持 90，测试侧的 `custom.context` 改 100。
+- **新增 `tests/test_life_recent_contribution.py` 12 例**：数据面（companion 署名过滤、
+  项目转 `done` 后不再计数、最新一版在前、摘要 ≤80 字、空库为空）、运行时面
+  （`_prompt_handlers["life.recent"]` 可达；无产物 → `None`；有产物 → 带标题与版本号
+  且带「不得外推」；未注入 activity store → `None`）、注册钉（38 < self_life 40 <
+  memory 70、not required、section persona、historical_quote）、契约检查的两条负对照。
+- **变异反打**：把 handler 的空贡献换成兜底活动文案 →
+  `test_the_handler_says_nothing_when_she_has_no_artifacts` FAILED；把
+  `pa.author = 'companion'` 放宽成 `IN ('companion','user')` →
+  `test_only_companion_authored_artifacts_are_hers` FAILED；两次还原后都 12 passed。
+  顺手记一条自证型守卫的形状：评测里的 `life_recent.empty` 在第一组变异下**依然 PASS**
+  （它只覆盖未注入 activity store 的数据集路径），所以"没有产物就没有话"的承重栅栏是
+  那条单测而不是它——切片文档 [S5] 已按这个口径写，没把评测项当栅栏宣传。
+  另：第一次变异写文件时用了 `open(p,'w')`（Windows 默认 GBK），整份 runs.py 被重编码成
+  坏字节，三条测试报的是语法错而不是断言失败——读数无效，改用显式 `encoding='utf-8'`
+  重打才拿到真信号；还原走的是改动前的 `/tmp` 字节副本，不是 git。
+
+**Git 清理（本轮按用户要求做，覆盖 §6.93 的"不 gc"决定）**：`git fsck` 的悬空提交从
+7 个涨到 **11 个**（新增 `d723ebf`/`6dbf129` 今日 B5 stash 快照、`3ca5436`/`cfd2fc8`
+9-18 的 m5 快照）。按 §6.93 的三重判定重跑这四个：无 master 缺的顶层定义、无 master
+没有的文件、"master 缺的行"分别是 3/4/1583/122——前两个正是已被取代的旧形状
+（`SettingsPanel` 的 `v-show` 后来包进了 div、`refreshInitiatives` 已上移到
+`useCompanion`、`surface_new_candidates` 那条测试改用 `candidate` 变量），后两个的
+"缺行"是整文件重写带来的 import 头与旧正文（m5 的 rollback pack 早已在 master：
+`docs/compose/spec/m5-restore-lineage-fork.md` 在、`store/backup.py` 有实现）。
+**十一个全部与 master 内容冗余，没有需要合并的改动。**
+
+处置：既然清理是明确要求的，就把不可逆换成可逆——先把 11 个提交逐个 `git show -p`
+导出到仓库外 `~/sora-git-rescue-20261005/`（含 `dangling-index.txt`，共 3.0 MB），
+再 `git gc --prune=now`；之后 `git fsck --dangling` 无悬空提交、`master` 完好。
+仍保留不动的：`docs/_quarantine/codex-docs-reconcile/`（有意的分叉副本，内容与
+`docs/spec/` 下的现行版**不同**，是来路记录不是重复文件）、`.worktrees/`（只剩一个
+自忽略 `.gitignore`）与 `.claude/worktrees/`（空）——两者都在 git 视野之外。
+另有三处是我自己这一轮留下的运行残迹（被 SIGKILL 的基线跑遗留）：
+`core/tmpetx0pjdb`、`core/tmpt4hzt3fr` 两个 0 字节泄漏文件、
+`tests/test_zzz_watchdog_probe_ddcab112….py`（看门狗探针，属主进程已死，别的跑只会 skip）
+加 938 个陈旧的 `tests/__pycache__/test_zzz_watchdog_probe_*.pyc`，已清。
+
+Verification：全量 pytest（core/ 下无参）**1751 passed, 9 skipped, 3 xfailed**，EXIT=0
+（= §6.95 的 1739 + 本片 12）；`ruff check src ../tests scripts ../scripts` →
+All checks passed；`scripts/eval_persona_dialogue.py` → `PASS life_recent.empty`、
+`PASS life_recent.seeded`、`own_life_accuracy 1.0`、`PERSONA_DIALOGUE_OK`；
+`scripts/eval_all.py` → `EVAL_ALL_OK`（13 profiles passed / 0 failed / 4 provider skipped，
+`cases_passed 790`）；`scripts/protocol_drift.py` → `PROTOCOL_DRIFT_OK`；
+`scripts/doc_claims.py` → `DOC_CLAIMS_OK`。壳与协议未动，故 `pnpm build`/e2e 不在本片门内。
+切片文档 `b6-life-recent-contribution-20261005.md`（[S5] 已回填）。
