@@ -5112,7 +5112,13 @@ Verification：`tests/test_initiative_producers.py` 8 passed（+1）、
 
 处置：既然清理是明确要求的，就把不可逆换成可逆——先把 11 个提交逐个 `git show -p`
 导出到仓库外 `~/sora-git-rescue-20261005/`（含 `dangling-index.txt`，共 3.0 MB），
-再 `git gc --prune=now`；之后 `git fsck --dangling` 无悬空提交、`master` 完好。
+再 `git gc --prune=now`。实况按读数写清：`.git` 35 MB → **7.5 MB**（`size-pack 5.74 MiB`），
+`master` 完好（`331fc86`），`git fsck --dangling`（默认口径，reflog 计为可达根）报
+**0 个悬空提交**；换成 `--no-reflogs` 口径仍剩 **2 个**——`3ca5436`/`cfd2fc8`，它们是
+9-18 那次 `commit (amend)` 的前后两形态，被 `master@{79}`/`@{80}` 两条 reflog 拿着。
+这两个**不清**：清它们要 `reflog expire --all`，换来的是把整条本地撤销窗一起丢掉，
+而内容已经判定与 master 冗余、仓外又有副本，收益为零。其余 9 个（含今日 B5 的两份
+stash 快照）已随 gc 消失。
 仍保留不动的：`docs/_quarantine/codex-docs-reconcile/`（有意的分叉副本，内容与
 `docs/spec/` 下的现行版**不同**，是来路记录不是重复文件）、`.worktrees/`（只剩一个
 自忽略 `.gitignore`）与 `.claude/worktrees/`（空）——两者都在 git 视野之外。
@@ -5129,3 +5135,36 @@ All checks passed；`scripts/eval_persona_dialogue.py` → `PASS life_recent.emp
 `cases_passed 790`）；`scripts/protocol_drift.py` → `PROTOCOL_DRIFT_OK`；
 `scripts/doc_claims.py` → `DOC_CLAIMS_OK`。壳与协议未动，故 `pnpm build`/e2e 不在本片门内。
 切片文档 `b6-life-recent-contribution-20261005.md`（[S5] 已回填）。
+
+## 6.97 临时根栅栏收成一个共用实现（§6.96 的门禁清单里没有 eval_all，所以它一直是裸的）
+
+`eval_all.py` 跑完，`core/` 里多出一个 960 KB 的 `sora-c0-eval-mc2njvqv/`——里面是真的
+`state.db`。成因是 §6.94 就记过的那条本机形状：这个 Git Bash 会话里 `TEMP=/tmp` 对
+Python 无效，`tempfile.gettempdir()` 落回当前目录。§6.93/`226237e` 那轮立的栅栏是
+「门禁入口自己钉住临时根」，但实现只写在 `perf_all.py` 内部，于是 AGENTS.md 认的另两
+个直跑入口（`eval_all.py`、`acceptance_smoke.py`）从来不在栅栏里——同一类缺陷的第三个
+实例（前两个：`b0b9130`、`7d292ec`），每轮补的都是实例而不是类。
+
+- **收成一处**：`core/scripts/_scratch_root.py` 承担 `pin_scratch_root(repo_root)`，
+  语义与原来的 `_pin_scratch_root` 逐行相同（含"探测目录能建文件"这一步，不能只改环境
+  变量）；`perf_all.py` 改为导入调用并删掉本地副本，`eval_all.py`、`acceptance_smoke.py`
+  接上同一份。perf_all 里腾出来的 `os` / `tempfile` 两个导入随本地副本一起删。
+- **栅栏本身**（`tests/test_temp_root.py` +2）：直跑入口清单按 AGENTS.md **显式点名**
+  三份，而不是从"哪些文件已经调了"反推——后者会让新增入口永远不在射程内；另一条测行为
+  本身：临时根健康时返回 `None` 不动它，落回仓库时确实改了 `TEMP`/`TMP`/`TMPDIR` 与
+  `tempfile.tempdir`。写这条时踩到自己一个坑：断言先用 `tempfile.gettempdir()` 读回，
+  而那个函数正是被 monkeypatch 的对象，于是测的是夹具自己而不是栅栏，改成读
+  `tempfile.tempdir` 才是被测行为的落点。
+- **端到端证据**：改前 `eval_all.py` 留下 `core/sora-c0-eval-mc2njvqv`；改后同一条命令
+  跑完 `core/` 无任何 `sora-*` / `tmp*` 残留（泄漏文件已删）。
+
+Verification：`eval_all.py` → `EVAL_ALL_OK`，13 profiles passed / 0 failed /
+4 provider skipped，`cases_passed 790`；`perf_all.py --only loop-lag` → `PERF_ALL_OK`
+（15.2s，重构后的入口仍然工作）；`tool_reliability.py` → `TOOL_RELIABILITY_OK`；
+`test_temp_root.py` 5 passed；`ruff check src ../tests scripts ../scripts` →
+All checks passed；全量 pytest（core/ 下无参）**1753 passed, 9 skipped, 3 xfailed**，
+EXIT=0（= §6.96 的 1751 + 本片 2 条栅栏）。
+
+本轮收口后的仓库状态：`git worktree list` 1 条（只有主工作树）、`git branch -a`
+只有 `master`、`git stash list` 空、`.git/worktrees` 不存在、`git status` 干净；
+远端未配置（`git remote -v` 为空），故本轮不推任何东西。
