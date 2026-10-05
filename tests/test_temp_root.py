@@ -72,19 +72,63 @@ def _load_pin_helper():
     return module
 
 
-def test_documented_gate_entries_pin_their_scratch_root() -> None:
-    """Every entry a person runs directly must pin its own scratch root (AGENTS.md).
+def test_every_directly_runnable_scratch_maker_pins_its_temp_root() -> None:
+    """Predicate over real source: an entry that relies on the ambient temp root pins it.
 
-    The pin used to exist only inside perf_all.py, so `eval_all.py` -- which spawns the
-    C0 evaluation that builds a real SQLite database -- dropped a 960 KB scratch
-    directory into core/ the moment CPython fell back to the current directory. The
-    entries listed in AGENTS.md as directly runnable are named here, not inferred from
-    which files happen to call the helper, so adding such an entry without a pin breaks.
+    The pin used to live only inside perf_all.py, so `eval_all.py` -- which spawns the C0
+    evaluation that builds a real SQLite database -- dropped a 960 KB scratch directory
+    into core/ the moment CPython fell back to the current directory. Naming the entries
+    from memory would leave the next one unpinned forever (there are 22 scripts in this
+    class, not three), so the population is derived from what the files actually do:
+    top-level entry, creates a temp root without an explicit ``dir=``, calls no pin.
+    """
+
+    import ast
+
+    offenders: list[str] = []
+    pinned: list[str] = []
+    for script in sorted(SCRIPTS.glob("*.py")):
+        source = script.read_text(encoding="utf-8")
+        if '__name__ == "__main__"' not in source:
+            continue
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:
+            raise AssertionError(f"{script.name} does not parse") from None
+        ambient = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in {"mkdtemp", "TemporaryDirectory"}
+            and not any(kw.arg == "dir" for kw in node.keywords)
+        ]
+        if not ambient:
+            continue
+        if "pin_scratch_root(" in source:
+            pinned.append(script.name)
+        else:
+            offenders.append(script.name)
+
+    assert not offenders, f"entries create scratch inside the worktree: {offenders}"
+    # Non-vacuity: the scan must be holding a real population. These two were the
+    # instances that leaked before the class was closed.
+    assert len(pinned) >= 20, f"the scan found only {len(pinned)} scripts: {pinned}"
+    for name in ("eval_c0_chinese.py", "startup_time.py", "frozen_smoke.py"):
+        assert name in pinned, f"{name} is outside the population the fence covers"
+
+
+def test_the_orchestrating_gates_pin_before_they_spawn() -> None:
+    """The three entries that spawn other scripts pin the root for the whole tree.
+
+    They create no scratch of their own, so the predicate above cannot see them --
+    which is exactly why they are named here: a child inherits the redirect only if
+    the orchestrator set it first.
     """
 
     for name in GATE_ENTRIES:
         source = (SCRIPTS / name).read_text(encoding="utf-8")
-        assert "pin_scratch_root(" in source, f"{name} creates scratch data unpinned"
+        assert "pin_scratch_root(" in source, f"{name} spawns children unpinned"
     helper = (SCRIPTS / "_scratch_root.py").read_text(encoding="utf-8")
     assert helper.count("def pin_scratch_root(") == 1, (
         "the redirect must have one implementation, not one per entry"

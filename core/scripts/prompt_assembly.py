@@ -27,6 +27,8 @@ import tempfile
 import time
 from pathlib import Path
 
+from _scratch_root import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -118,6 +120,7 @@ def measure_context_builder() -> dict[str, object]:
 
 
 async def main() -> int:
+    pin_scratch_root()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--json-out",

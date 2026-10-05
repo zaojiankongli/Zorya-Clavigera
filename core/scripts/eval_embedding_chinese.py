@@ -38,6 +38,8 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from _scratch_root import pin_scratch_root
+
 from sora.cognition.retrieval import (
     PREDICATE_PROTOTYPES,
     align_prototype_with_query,
@@ -399,6 +401,7 @@ def _dry_run_plan(
 async def _fts_cases(
     cases: tuple[EmbeddingEvalCase, ...],
 ) -> list[tuple[EmbeddingEvalCase, list[str]]]:
+    pin_scratch_root()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as directory:
         engine = await create_engine(Path(directory) / "state.db")
         await apply_migrations(engine)

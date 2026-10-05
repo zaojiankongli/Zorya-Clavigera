@@ -33,6 +33,8 @@ import time
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
+from _scratch_root import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -356,6 +358,7 @@ async def bench_open_store(bench: Bench, tmp: Path) -> None:
 
 
 async def main() -> int:
+    pin_scratch_root()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--json",

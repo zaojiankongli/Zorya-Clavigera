@@ -22,6 +22,8 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
+from _scratch_root import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
 if str(ROOT / "src") not in sys.path:
@@ -76,6 +78,7 @@ def _score_bucket(value: float | None) -> str:
 async def _run_provider(
     dataset_path: Path,
 ) -> tuple[dict[str, object], tuple[OpenRetrievalResult, ...]] | None:
+    pin_scratch_root()
     settings = embedding_settings_from_env()
     if settings is None:
         return None

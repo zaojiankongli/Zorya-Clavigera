@@ -6,6 +6,8 @@ import asyncio
 import tempfile
 from pathlib import Path
 
+from _scratch_root import pin_scratch_root
+
 from sora.application.activity import ActivityStore
 from sora.application.conversation import ConversationStore
 from sora.cognition.indexing import EmbeddingIndexStore
@@ -17,6 +19,7 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 
 
 async def run_all() -> int:
+    pin_scratch_root()
     tmp = Path(tempfile.mkdtemp(prefix="sora-c0-eval-"))
     engine = await create_engine(tmp / "state.db")
     await apply_migrations(engine)

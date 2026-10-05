@@ -19,6 +19,8 @@ import sys
 import tempfile
 from pathlib import Path
 
+from _scratch_root import pin_scratch_root
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
@@ -106,6 +108,7 @@ def report(profile: cProfile.Profile, label: str, top: int) -> None:
 
 
 async def main() -> int:
+    pin_scratch_root()
     parser = argparse.ArgumentParser()
     parser.add_argument("--top", type=int, default=18)
     args = parser.parse_args()

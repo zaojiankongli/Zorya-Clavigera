@@ -21,9 +21,10 @@ import tempfile
 from pathlib import Path
 
 
-def pin_scratch_root(repo_root: Path) -> Path | None:
+def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
     """Redirect the scratch root out of the worktree. None when nothing changed."""
 
+    repo_root = repo_root or Path(__file__).resolve().parents[2]
     current = Path(tempfile.gettempdir()).resolve()
     if current != repo_root and repo_root not in current.parents:
         return None
