@@ -5227,4 +5227,7 @@ Verification（全部本轮实测）：`perf_all.py --only loop-lag` 打印
 （这条打印同时证明本会话的 `gettempdir()` 确实落回仓库，栅栏不是装饰）；
 `eval_all.py --component C3` → `EVAL_ALL_OK`；`acceptance_smoke.py` → `ACCEPT_SMOKE_OK`
 与 `STDIO_ISOLATION_OK`；`test_temp_root + test_evaluation + test_stmt_attribution`
-→ 75 passed；`ruff check src ../tests scripts ../scripts` → All checks passed。
+→ 75 passed；`ruff check src ../tests scripts ../scripts` → All checks passed；`doc_claims.py` → `DOC_CLAIMS_OK`；
+全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0（= §6.97 的 1753 + 行为测试一条，另两条由旧形状改写而来）。
+
+本轮收口状态：`1 个工作树 / 1 个分支(master) / 无 stash / 无 .git/worktrees`，`git status` 干净，`.git` 7.7 MB；未配置远端，故本轮无推送。
