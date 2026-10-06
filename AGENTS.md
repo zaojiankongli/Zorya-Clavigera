@@ -134,6 +134,10 @@ Core 时按白名单注入为进程环境变量（见 `core_process.rs` 的
 
 改到热路径、保留策略、索引或启动路径时：
 
+- **门自己不能有"永不返回"这个失败方式**：`perf_all.py` 执行每个成员都带硬期限
+  （`PerformanceSpec.timeout_s`，默认 1800s，非正值直接被 `__post_init__` 拒）。
+  以前 `subprocess.run()` 不带 `timeout`，一个组件卡住整套门就永远停着，
+  而"还在跑"和"已经过了"从外面看是同一个样子。新增成员时期限跟着注册一起写。
 - **报告里引用 SQL 语句条数和查询计划，不要引用毫秒。** 条数与计划是代码的属性，
   换机器不变；开发机墙钟在本次会话里漂过 3 倍以上。
 - 用 `scripts/perf_all.py` 跑全部测量；`scripts/explain_hotpaths.py` 用

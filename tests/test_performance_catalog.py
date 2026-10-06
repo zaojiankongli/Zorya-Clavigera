@@ -193,3 +193,66 @@ def test_ai_runtime_metric_report_is_registered_and_composable() -> None:
     }
     cognition_report = build_performance_metric_report("hotpath-ab", {})
     assert cognition_report["measurement"]["performance_component"] == "cognition"
+
+
+def test_every_registered_member_carries_a_hard_deadline() -> None:
+    """No gate may be able to run forever.
+
+    ``perf_all.py`` used to call ``subprocess.run`` with no ``timeout``, so a single
+    hanging check left the whole suite running -- and "still running" reads the same as
+    "passed" to anything watching the gate. The deadline is catalog metadata (this
+    module owns validated metadata; perf_all owns execution), so it is pinned here.
+    """
+
+    for spec in DEFAULT_PERFORMANCE_REGISTRY.specs:
+        assert spec.timeout_s > 0, f"{spec.id} has no deadline"
+        # 1800s is the ceiling: long enough for the slowest member today (session
+        # stability, ~35s) with orders of margin, short enough that a wedged browser
+        # cannot hold the gate for an hour.
+        assert spec.timeout_s <= 1800, f"{spec.id} allows {spec.timeout_s}s"
+
+    with pytest.raises(ValueError, match="positive"):
+        PerformanceSpec(
+            id="x",
+            script="x.py",
+            description="x",
+            component="x",
+            gates=False,
+            long_running=False,
+            timeout_s=0,
+        )
+
+
+def test_a_hanging_component_is_cut_off_and_reported_red(tmp_path) -> None:
+    """The enforcement itself: a deadline expiry becomes a failure, not a hang."""
+
+    import importlib.util
+    import sys
+    import time
+    from pathlib import Path
+
+    script = tmp_path / "hanger.py"
+    script.write_text("import time\n\ntime.sleep(30)\n", encoding="utf-8")
+
+    perf_all_path = Path(__file__).resolve().parents[1] / "core" / "scripts" / "perf_all.py"
+    module_name = "_sora_perf_all_deadline_test"
+    spec_def = importlib.util.spec_from_file_location(module_name, perf_all_path)
+    assert spec_def is not None and spec_def.loader is not None
+    module = importlib.util.module_from_spec(spec_def)
+    sys.modules[module_name] = module
+    spec_def.loader.exec_module(module)
+
+    started = time.perf_counter()
+    result = module.run_script(script, Path(sys.executable), tmp_path, 2)
+    elapsed = time.perf_counter() - started
+
+    assert result.timed_out is True, "a 30s sleeper must not finish inside a 2s deadline"
+    assert result.returncode != 0, "a cut-off run cannot look like a pass"
+    assert elapsed < 15, f"the deadline was not enforced, took {elapsed:.1f}s"
+    assert isinstance(result.stdout, str) and isinstance(result.stderr, str)
+
+    quick = module.run_script(
+        tmp_path / "quick.py", Path(sys.executable), tmp_path, 30
+    )
+    assert quick.timed_out is False, "a missing script must not be reported as a timeout"
+    assert quick.returncode != 0

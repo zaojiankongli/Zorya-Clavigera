@@ -5416,3 +5416,33 @@ Verification：`perf_all.py --only <三条各自>` → 三次 `PERF_ALL_OK`（7.
 
 结论：这一类到此封口。判据本身留在 `tests/test_performance_catalog.py` 的成员清单钉里
 （shell 组件六条），下一轮再加门时改那条断言即可，不需要重做这份普查。
+
+## 6.104 门自己不能有"永不返回"这个失败方式：每个成员带硬期限（2026-10-06）
+
+§6.102/§6.103 把五条浏览器旅程接进 `perf_all` 之后，回头看执行器本身：
+`perf_all.py` 调 `subprocess.run()` **不带 `timeout`**。也就是说任何一个组件卡住，
+整套门就永远停在那儿——而"还在跑"和"已经过了"从外面看是同一个样子。
+上一轮我修 `ui.e2e.mjs` 抓到的正是这条的夹具版（失败不关浏览器 → 要靠外部超时打死，
+退出码 124）；门这一侧一直缺同样的兜底。我接进去的那五条只是**自己**带了 600/900s，
+门本身仍然没有。
+
+- **期限是目录元数据，执行归 `perf_all`**（`performance.py` 文件头就是这么分层的，
+  所以没有把 subprocess 搬进包里）：`PerformanceSpec.timeout_s` 默认
+  `DEFAULT_SPEC_TIMEOUT_S = 1800`，`__post_init__` 拒绝非正值。
+- `perf_all.py` 抽出 `run_script(script, python, cwd, timeout_s) -> ScriptRun`：
+  `TimeoutExpired` 转成 `timed_out=True` 且 `returncode=-1`，循环里
+  `ok = returncode == 0 and not timed_out`，失败时打
+  `exit=timeout after Ns (deadline from the spec)` 并照旧只在 `gates=True` 时计入
+  `GATING FAILURES`。**卡住现在是一次红，不再是一次永不结束。**
+- 两条门测试（`tests/test_performance_catalog.py`，14 passed）：
+  ① 每个注册成员都要有正期限且 ≤1800s（今天最慢的是 400 回合稳定性 34s，留了数量级余量，
+  同时一个卡死的浏览器不能把门占住一小时）；非正 `timeout_s` 必须被拒。
+  ② 直接测强制行为：按路径加载 `perf_all`（照 `test_evaluation.py` 已有的
+  `spec_from_file_location` 形状，不再依赖脚本目录在 `sys.path` 上），
+  跑一个 `time.sleep(30)` 的子脚本、期限 2s → `timed_out is True`、`returncode != 0`、
+  墙钟 <15s；再跑一个不存在的脚本 → **不能**被报成超时（区分"没跑起来"与"跑过头"）。
+  写完先自查过一条装饰断言（`assert isinstance(subprocess, object)`，什么都不证明），已删。
+
+Verification：`test_performance_catalog.py` 14 passed；`perf_all.py --quick` →
+`PERF_ALL_OK`（期限生效后 8 项照旧全过，没有一个撞到期限）；
+`ruff check src ../tests scripts ../scripts` 绿；全量 pytest 见本节末；`doc_claims` 见下。

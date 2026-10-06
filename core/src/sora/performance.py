@@ -13,6 +13,11 @@ from typing import Literal
 
 SQL_ATTRIBUTION_OTHER = "OTHER"
 
+# Every catalog member must carry a hard deadline. perf_all.py used to run children with
+# no timeout at all, so one hanging check turned "the gate failed" into "the gate is
+# still running" - indistinguishable from success from the outside.
+DEFAULT_SPEC_TIMEOUT_S = 1800
+
 
 @dataclass(frozen=True, slots=True)
 class PerformanceSpec:
@@ -24,8 +29,11 @@ class PerformanceSpec:
     component: str
     gates: bool
     long_running: bool
+    timeout_s: int = DEFAULT_SPEC_TIMEOUT_S
 
     def __post_init__(self) -> None:
+        if self.timeout_s <= 0:
+            raise ValueError("performance spec timeouts must be positive seconds")
         if not self.id.strip():
             raise ValueError("performance spec ids must be non-empty")
         normalized_script = self.script.replace("\\", "/")

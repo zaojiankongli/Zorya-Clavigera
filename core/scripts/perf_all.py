@@ -31,6 +31,7 @@ import json
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from sora.performance import (
@@ -47,6 +48,42 @@ if not PY.exists():
     PY = Path(sys.executable)
 
 PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
+
+
+@dataclass(frozen=True, slots=True)
+class ScriptRun:
+    """Outcome of one catalog script, including whether the deadline cut it off."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool
+
+
+def run_script(script: Path, python: Path, cwd: Path, timeout_s: int) -> ScriptRun:
+    """Run one catalog script under a hard deadline.
+
+    This call used to have no ``timeout``: a single hanging check stopped the whole
+    suite forever, and "still running" is not distinguishable from "passed" by anything
+    watching the gate. A timeout is reported as a failure with the output captured up to
+    that point, so the run ends red instead of never ending.
+    """
+
+    try:
+        proc = subprocess.run(
+            [str(python), str(script)],
+            cwd=str(cwd),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout_s,
+        )
+    except subprocess.TimeoutExpired as exc:
+        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
+        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
+        return ScriptRun(-1, stdout, stderr, True)
+    return ScriptRun(proc.returncode, proc.stdout or "", proc.stderr or "", False)
 
 
 def main() -> int:
@@ -105,29 +142,25 @@ def main() -> int:
             continue
 
         started = time.perf_counter()
-        proc = subprocess.run(
-            [str(PY), str(path)],
-            cwd=str(ROOT),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-        )
+        result = run_script(path, PY, ROOT, spec.timeout_s)
         elapsed = time.perf_counter() - started
-        ok = proc.returncode == 0
+        ok = result.returncode == 0 and not result.timed_out
         run_results.append(
             PerformanceRunResult(
                 spec.id,
                 "PASS" if ok else "FAIL",
-                return_code=proc.returncode,
+                return_code=result.returncode,
             )
         )
         status = "  ok  " if ok else " FAIL "
         print(f"[{status}] {spec.script:<24} {spec.description}  ({elapsed:.1f}s)", flush=True)
         if not ok:
             # A failing measurement is reported; only asserting checks gate.
-            print(f"         exit={proc.returncode}")
-            tail = (proc.stdout or "").strip().splitlines()[-6:]
+            if result.timed_out:
+                print(f"         exit=timeout after {spec.timeout_s}s (deadline from the spec)")
+            else:
+                print(f"         exit={result.returncode}")
+            tail = (result.stdout or "").strip().splitlines()[-6:]
             for line in tail:
                 print(f"         | {line}")
             if spec.gates:
