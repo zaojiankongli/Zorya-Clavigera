@@ -5350,3 +5350,42 @@ Verification：`node e2e/ui.e2e.mjs` 九步全过 `UI_E2E_OK`（含最严的"无
 `GATING FAILURES: shell-ui-e2e`、`PERF_ALL_FAILED`，还原后复绿；
 `test_performance_catalog.py` 12 passed；`ruff check src ../tests scripts ../scripts` 绿；
 全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0。壳只改了 e2e 目录下的脚本，未动 `src/`，故 `pnpm build` 不在本片门内。
+
+## 6.102 "没人跑的门"这一类还有三条：appearance / life-project / model-failure 也接进 perf_all（2026-10-06）
+
+§6.101 修活 `ui.e2e.mjs` 之后按同一把尺子回头看：仓库里四条浏览器旅程，只有
+`memory.e2e.mjs` 有 python 包装并注册成门，另外三条（appearance、life-project、
+model-failure）都靠人**记得**去跑——交接文档里那些 `APPEARANCE_UI_E2E_OK`、
+`LIFE_PROJECT_E2E_OK 9 step(s)` 读数，全是当时手工跑出来的。一条不在门上的检查
+与没有这条检查等价，而 `ui.e2e.mjs` 已经演示过它的失败方式：不是变红，是**安静地烂掉**。
+
+- 三份包装 `core/scripts/e2e_{appearance,life_project,model_failure}.py`，与
+  `e2e_memory.py`/`e2e_ui.py` 同形状：缺 `shell/node_modules` 就 `*_E2E_SKIPPED` 返回 0
+  （不在装了依赖的机器上假失败），要求退出码 0 **且**输出里出现该脚本自己的
+  `*_OK` 标记才算过——只看退出码会把"跑了但什么都没断言"当成通过。
+- 注册为 `shell-appearance-e2e` / `shell-life-project-e2e` / `shell-model-failure-e2e`
+  （component `shell`，`gates=True`，`long_running=True`）；
+  `tests/test_performance_catalog.py` 的计数钉 20→23，并把 shell 组件成员整列钉住
+  （六条：build + 五条 e2e）。成员清单从注册表生成，不靠谁记得——这正是 §6.101 那条门
+  自己的形状。
+- 顺手去掉一处会让新门**假失败**的隐患：`ui.e2e.mjs` 原来硬编码 `:1420` 起 vite，
+  而它三个兄弟都是 `createServer().listen(0)` 探空闲端口。任何别的 vite（开发者自己的
+  `pnpm dev`、或上一次跑漏下的）都会让它以 `--strictPort` 失败，报的还不是壳的问题。
+  改成同一套探测后九步仍全过。
+- 接线前逐条确认它们今天真的过：`appearance`、`model-failure` 退出 0 且打标记，
+  `life-project` 打 `LIFE_PROJECT_E2E_OK 9 step(s)`；包装直跑能看到 9 步的 PASS 明细
+  （近况卡反映完成步、评审队列确认与"驳回"离开队列、撤销后不再起步而产物仍在、
+  自主开关打开后心跳真的启动），不是空转。
+
+Verification：`perf_all.py --only <三条各自>` → 三次 `PERF_ALL_OK`（7.7–8.4s）；
+**变异**：把 `appearance.e2e.mjs` 的"创建保险库"改成一个不存在的按钮名 →
+`appearance e2e failed with exit 1`、`GATING FAILURES: shell-appearance-e2e`、
+`PERF_ALL_FAILED`，还原后 `[ ok ]` 复绿；`test_performance_catalog.py` 12 passed；
+`ruff check src ../tests scripts ../scripts` 绿；完整 `perf_all.py`（不带 `--quick`）
+20 项全 ok 且 `PERF_ALL_OK`（接线前基线，含壳构建、两条当时在门上的 e2e、冻结烟测、
+400 回合稳定性）；`doc_claims.py` → `DOC_CLAIMS_OK`；全量 pytest（core/ 下无参）
+**1754 passed, 9 skipped, 3 xfailed**，EXIT=0。
+
+留给下一轮的一条实话：这三条门现在**在** `perf_all` 里，但 `perf_all` 本身仍是
+"改了东西才跑"的收口门，不是每次提交自动跑（路线图 P2「完整 perf_all 常态化」还开着）。
+门从"没人跑"升到"有人跑时会跑到"，还没有到"自动跑"。

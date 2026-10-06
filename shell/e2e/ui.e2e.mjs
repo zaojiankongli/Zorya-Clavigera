@@ -6,6 +6,8 @@
 // Requires: core/.venv (python), pnpm dev (vite :1420), playwright chromium.
 import { spawn } from "node:child_process";
 import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { createServer } from "node:net";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -18,7 +20,17 @@ const REPO = path.resolve(SHELL, "..");
 const require = createRequire(import.meta.url);
 const { chromium } = require("playwright");
 
-const VITE_PORT = 1420;
+async function pickFreePort() {
+  // The other browser journeys probe a free port; this one hardcoded :1420, so any
+  // other vite (a developer's `pnpm dev`, or a leftover from an earlier run) made the
+  // gate fail with strictPort for reasons unrelated to the shell.
+  const probe = createServer();
+  probe.listen(0, "127.0.0.1");
+  await once(probe, "listening");
+  const { port } = probe.address();
+  await new Promise((resolve) => probe.close(resolve));
+  return port;
+}
 
 function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
@@ -88,8 +100,9 @@ async function main() {
     if (!ok) throw new Error(`E2E step failed: ${name} ${detail}`);
   };
 
-  console.log("starting vite dev...");
-  const vite = spawn("pnpm", ["dev", "--port", String(VITE_PORT), "--strictPort"], {
+  const vitePort = await pickFreePort();
+  console.log(`starting vite dev on :${vitePort}...`);
+  const vite = spawn("pnpm", ["dev", "--port", String(vitePort), "--strictPort"], {
     cwd: SHELL,
     shell: true,
     stdio: "pipe",
@@ -97,7 +110,7 @@ async function main() {
   vite.stderr.setEncoding("utf8");
   let browser = null;
   try {
-    await waitForHttp(`http://localhost:${VITE_PORT}/`, 60000);
+    await waitForHttp(`http://localhost:${vitePort}/`, 60000);
 
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
@@ -155,7 +168,7 @@ async function main() {
       { port: core.port, token: core.token, dataDir },
     );
 
-    await page.goto(`http://localhost:${VITE_PORT}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await page.goto(`http://localhost:${vitePort}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.screenshot({ path: path.join(artifacts, "01-loaded.png"), fullPage: true });
 
     // 1. shell renders and the bridge mock feeds a ready core.

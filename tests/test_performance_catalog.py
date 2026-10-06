@@ -16,16 +16,19 @@ from sora.performance import (
 
 
 def test_default_performance_registry_is_complete_and_selectable() -> None:
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 20
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 23
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
-    # rendered, and nothing noticed because nothing ran it. Both browser journeys are
-    # members now, so the component list is pinned rather than remembered.
+    # rendered, and nothing noticed because nothing ran it. Every browser journey is a
+    # member now, so the component list is pinned rather than remembered.
     assert [spec.id for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="shell")] == [
         "shell-build",
         "shell-e2e",
         "shell-ui-e2e",
+        "shell-appearance-e2e",
+        "shell-life-project-e2e",
+        "shell-model-failure-e2e",
     ]
     # loop_lag.py used to be lint-only: nothing ran it, so the bulk-write failures
     # it hits stayed invisible for dozens of rounds.

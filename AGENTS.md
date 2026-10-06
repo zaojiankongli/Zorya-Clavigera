@@ -74,9 +74,9 @@ uv run python scripts/compose_offline_report.py `
 # 壳必须能构建（改了 shell/ 就跑）
 uv run python scripts/shell_build.py
 # 浏览器 e2e：真实 Core + 真实 WS + 真实浏览器（改了 shell/ 或协议就跑）
+# 五条旅程都在 perf_all 的门里（e2e_memory / e2e_ui / e2e_appearance /
+# e2e_life_project / e2e_model_failure）；单跑某一条：uv run python scripts/e2e_ui.py
 uv run python scripts/e2e_memory.py
-# 设置页那段（诊断 / 备份校验 / 血统身份 / 记忆搜索）只有这条覆盖
-uv run python scripts/e2e_ui.py
 # 冻结：powershell -File scripts/build_core_exe.ps1
 
 cd ..\shell
