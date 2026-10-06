@@ -95,10 +95,11 @@ async function main() {
     stdio: "pipe",
   });
   vite.stderr.setEncoding("utf8");
+  let browser = null;
   try {
     await waitForHttp(`http://localhost:${VITE_PORT}/`, 60000);
 
-    const browser = await chromium.launch({ headless: true });
+    browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const pageErrors = [];
     page.on("pageerror", (e) => pageErrors.push(String(e)));
@@ -106,6 +107,12 @@ async function main() {
       if (m.type() === "error" || m.type() === "warning") pageErrors.push(`console.${m.type()}: ${m.text()}`);
     });
     page.on("requestfailed", (r) => pageErrors.push(`requestfailed: ${r.url()} ${r.failure()?.errorText}`));
+    // Health goes through an exposed function, not a page fetch: the page's origin is
+    // the vite dev server, so a direct fetch to Core's port is a cross-origin call.
+    await page.exposeFunction("soraTestHealth", async () => {
+      const response = await fetch(`http://127.0.0.1:${core.port}/health`);
+      return await response.json();
+    });
     await page.addInitScript(
       ({ port, token, dataDir }) => {
         const status = {
@@ -121,15 +128,26 @@ async function main() {
           error: null,
           restarts: 0,
         };
+        // isTauri() in @tauri-apps/api v2 reads globalThis.isTauri, while invoke() reads
+        // window.__TAURI_INTERNALS__. Mocking only the internals leaves isTauri() false,
+        // so the shell's refresh() returns without ever connecting -- which is exactly
+        // why this journey stalled on the authenticated state (see memory.e2e.mjs).
+        window.isTauri = true;
         window.__TAURI_INTERNALS__ = {
           transformCallback: (cb) => cb,
           invoke: async (cmd) => {
             if (cmd === "core_status" || cmd === "core_restart") return status;
-            if (cmd === "core_health") {
-              const r = await fetch(`http://127.0.0.1:${port}/health`);
-              return await r.json();
-            }
+            if (cmd === "core_health") return window.soraTestHealth();
             if (cmd === "toggle_float_window") return true;
+            if (cmd === "provider_config_get") return {};
+            if (cmd === "provider_config_set") return [];
+            // The shell polls body_status on mount and every 2 s. Leaving it unsupported
+            // throws here, and the app then renders its connection-error banner for the
+            // whole run -- so every later step asserts against an error page instead of
+            // the feature it names (the failure mode recorded in AGENTS.md).
+            if (cmd === "body_status" || cmd.startsWith("body_")) {
+              return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+            }
             throw new Error(`e2e mock: unhandled command ${cmd}`);
           },
         };
@@ -140,45 +158,71 @@ async function main() {
     await page.goto(`http://localhost:${VITE_PORT}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.screenshot({ path: path.join(artifacts, "01-loaded.png"), fullPage: true });
 
-    // 1. shell renders and the bridge mock feeds a ready core
+    // 1. shell renders and the bridge mock feeds a ready core.
+    // The brand mark is the stable hook: the current shell has no "早空 Sora" heading
+    // (the brand area is an `a.brand-mark` in AppNavigation.vue), and asserting a
+    // heading that no longer exists made this first step -- and so the whole journey --
+    // fail on every run. AGENTS.md: selectors use stable hooks, not user-facing copy.
     try {
-      await page.getByRole("heading", { name: "早空 Sora" }).waitFor({ timeout: 30000 });
+      await page.locator("a.brand-mark").waitFor({ timeout: 30000 });
       step("shell renders", true);
     } catch (e) {
       const snippet = (await page.content()).slice(0, 1200);
       throw new Error(`shell render failed; pageErrors=${JSON.stringify(pageErrors)}; content=${snippet}`);
     }
 
-    // 2. WS authed (协议连接 shows authed)
-    await page.getByText("authed").first().waitFor({ timeout: 20000 });
+    // 2. WS authed -- wait on the element's data-state, not its display text.
+    // Same reason memory.e2e.mjs gives: the label is user-facing copy ("已连接") and
+    // moved when the UI was rewritten, while data-state is the contract.
+    await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
     step("websocket authed", true);
 
-    // 3. onboarding wizard: vault -> nickname -> capabilities
-    await page.getByText("隐私保险库").first().waitFor({ timeout: 20000 });
+    // 3. onboarding wizard: vault -> nickname -> capabilities.
+    // "隐私保险库" and "称呼（可跳过）" are no longer in the shell at all, so these two
+    // waits gated on copy that has been rewritten; the wizard's own controls
+    // (便捷模式 / 创建保险库 / 例如：阿策) are what memory.e2e.mjs drives today.
+    await page.getByText("便捷模式").first().waitFor({ timeout: 20000 });
     await page.getByText("便捷模式").click();
     await page.getByRole("button", { name: "创建保险库" }).click();
-    await page.getByText("称呼（可跳过）").first().waitFor({ timeout: 20000 });
+    await page.getByPlaceholder("例如：阿策").waitFor({ timeout: 20000 });
     await page.getByPlaceholder("例如：阿策").fill("阿策");
     await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByText("能力透明").first().waitFor({ timeout: 20000 });
+    // The third wizard screen used to be a "能力透明" list; it is now a facts table
+    // (`dl.setup-facts`: 对话服务 / 数据位置 / 渠道), and the post-wizard landing is the
+    // composer rather than the old "对话（离线核心）" label. Both are structural hooks,
+    // which is what AGENTS.md asks e2e selectors to be.
+    await page.locator("dl.setup-facts").waitFor({ timeout: 20000 });
     await page.screenshot({ path: path.join(artifacts, "02-wizard-capabilities.png") });
     await page.getByRole("button", { name: "完成引导" }).click();
-    await page.getByText("对话（离线核心）").waitFor({ timeout: 20000 });
+    await page.locator("textarea.composer-input").waitFor({ timeout: 20000 });
     step("onboarding wizard completes", true);
 
-    // 4. chat: send -> streamed canned offline reply -> complete
-    await page.getByPlaceholder("说点什么…（离线模式不会联网）").fill("你好");
-    await page.getByRole("button", { name: "发送" }).click();
-    await page.waitForFunction(
-      () =>
-        document.body.innerText.includes("（离线模式）我听到了") &&
-        !document.body.innerText.includes("streaming"),
-      { timeout: 20000 },
-    );
+    // 4. chat: send -> streamed canned offline reply -> complete.
+    // Driven through the same structural hooks memory.e2e.mjs uses: the composer and the
+    // send control (an icon button whose accessible name is not stable), and the reply's
+    // streaming marker going detached rather than a "streaming" substring in the body,
+    // which is copy rather than state.
+    await page.locator("textarea.composer-input").fill("你好");
+    await page.locator("button.send-button").click();
+    const firstReply = page.locator(".chat-row.assistant").first();
+    await firstReply.waitFor({ timeout: 20000 });
+    await firstReply.locator(".chat-st").waitFor({ state: "detached", timeout: 20000 });
+    const replyText = await firstReply.innerText();
+    if (!replyText.includes("（离线模式）我听到了")) {
+      throw new Error(`offline reply did not carry the canned text: ${replyText}`);
+    }
     await page.screenshot({ path: path.join(artifacts, "03-chat.png"), fullPage: true });
     step("chat round-trip (offline model)", true);
 
-    // 5. settings: diag
+    // 5. settings: diag.
+    // The settings panel is not in the DOM until its view is selected -- the shell swaps
+    // views rather than stacking them -- so clicking its controls from the chat view
+    // waits on an invisible element forever (the trap memory.e2e.mjs documents for the
+    // memory panel).
+    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
+    // Settings opens on the 外观与主题 tab; the diag / backup / lineage controls live under
+    // 数据与工具, so the panel has to be switched before any of them is actionable.
+    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "数据与工具" }).click();
     await page.getByRole("button", { name: "读取诊断" }).click();
     await page.waitForFunction(
       () => document.body.innerText.includes("core 0.1.1") || document.body.innerText.includes("core e2e"),
@@ -186,31 +230,48 @@ async function main() {
     );
     step("settings: diag", true);
 
-    // 6. settings: backup create + verify
+    // 6. settings: backup create + verify.
+    // Row presence is asserted structurally (`.backup-list li code`), not by matching the
+    // literal "backup_id" or an id prefix: the panel renders the id's value, so the old
+    // regex only ever matched one id format. And the verify line is rendered by Vue, so
+    // the boolean reads "true" -- the old "ok=True" was Python casing and could never
+    // appear in a browser.
     await page.getByRole("button", { name: "创建备份" }).click();
-    await page.waitForFunction(
-      () => document.body.innerText.includes("创建备份") && /backup_id|state-/.test(document.body.innerText),
-      { timeout: 20000 },
-    );
-    const verifyBtns = page.getByRole("button", { name: "校验" });
-    await verifyBtns.first().waitFor({ timeout: 20000 });
-    await verifyBtns.first().click();
-    await page.waitForFunction(() => document.body.innerText.includes("校验：ok=True"), { timeout: 15000 });
+    const backupRow = page.locator(".backup-list li");
+    await backupRow.first().waitFor({ timeout: 20000 });
+    if (!(await backupRow.first().locator("code").innerText())) {
+      throw new Error("the backup row rendered without an id");
+    }
+    await page.locator(".backup-list li").first().getByRole("button", { name: "校验" }).click();
+    await page.getByText("校验：ok=true").waitFor({ timeout: 15000 });
     step("settings: backup create + verify", true);
     await page.screenshot({ path: path.join(artifacts, "04-settings-backup.png"), fullPage: true });
 
-    // 7. settings: lineage identity
+    // 7. settings: lineage identity.
+    // The panel renders "lineage <id> · branch <id> · epoch <n> · 状态 <state>"; the old
+    // wait looked for the literal "instance_state", which is a TypeScript field name and
+    // never appears in the DOM, so this step could not pass on any build.
     await page.getByRole("button", { name: "读取身份" }).click();
-    await page.waitForFunction(() => document.body.innerText.includes("instance_state"), { timeout: 15000 });
+    await page.locator("p.mono").filter({ hasText: "lineage" }).first().waitFor({ timeout: 15000 });
     step("settings: lineage identity", true);
 
-    // 8. settings: memory search responds
+    // 8. settings: memory search responds.
+    // The old wait accepted any body text containing "遗忘", which the panel renders
+    // regardless of the search -- an assertion that cannot fail. A row inside
+    // .memory-list only exists once a response has arrived, so wait for that and then
+    // check which kind of row it is.
+    // The memory search lives in the 记忆 view (SettingsPanel in memory mode), not in the
+    // settings tabs -- from the settings view the input is in the DOM but v-show-hidden,
+    // so a fill() there waits for visibility forever. Same trap memory.e2e.mjs notes.
+    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "记忆" }).click();
     await page.getByPlaceholder("她记得的关于你的事实…").fill("早空");
     await page.getByRole("button", { name: "搜索", exact: true }).click();
-    await page.waitForFunction(
-      () => document.body.innerText.includes("没有匹配的记忆") || document.body.innerText.includes("遗忘"),
-      { timeout: 15000 },
-    );
+    const hitRow = page.locator(".memory-list li").first();
+    await hitRow.waitFor({ timeout: 15000 });
+    const rowText = await hitRow.innerText();
+    if (!rowText.includes("没有匹配的记忆") && !rowText.includes("查看依据")) {
+      throw new Error(`memory search returned an unexpected row: ${rowText}`);
+    }
     step("settings: memory search responds", true);
     await page.screenshot({ path: path.join(artifacts, "05-settings-full.png"), fullPage: true });
 
@@ -225,7 +286,29 @@ async function main() {
     console.log("UI_E2E_OK");
     return 0;
   } finally {
-    vite.kill();
+    // Close the browser here rather than only on the success path: a failed step threw
+    // past browser.close(), so the process stayed attached to chromium and the run hung
+    // until an external timeout killed it (exit 124 with no failure code of its own).
+    if (browser) {
+      try {
+        await browser.close();
+      } catch {
+        /* ignore */
+      }
+    }
+    // spawn(..., {shell:true}) makes vite.pid the cmd wrapper, so vite.kill() left the
+    // real dev server holding :1420 -- and the next run fails on --strictPort. Kill the
+    // whole tree instead (this is the port conflict recorded in the handoff).
+    try {
+      if (process.platform === "win32" && vite.pid) {
+        const killer = spawn("taskkill", ["/F", "/T", "/PID", String(vite.pid)], { shell: true });
+        await new Promise((resolve) => killer.once("exit", resolve));
+      } else {
+        vite.kill();
+      }
+    } catch {
+      /* ignore */
+    }
     try {
       core.proc.kill();
     } catch {

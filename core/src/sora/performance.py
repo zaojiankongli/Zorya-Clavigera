@@ -384,6 +384,14 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
         ),
         PerformanceSpec(
+            "shell-ui-e2e",
+            "e2e_ui.py",
+            "the settings journey: diag, backup verify, lineage, memory search",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
             "frozen-smoke",
             "frozen_smoke.py",
             "the frozen Core starts and serves",

@@ -5296,3 +5296,57 @@ Verification：`test_temp_root.py` 6 passed（含两条防空判与变异点名�
 `ruff check src ../tests scripts ../scripts` 与 `compileall` 全绿；
 `eval_all.py` → `EVAL_ALL_OK`（13/0/4，`cases_passed 790`，含这份根级评测被派生的那一条）；
 `doc_claims.py` → `DOC_CLAIMS_OK`；全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0。
+
+## 6.101 判死的 ui.e2e 跑通了：九处死选择器、两处夹具缺陷，并接进 perf_all（2026-10-06）
+
+§6.95 把 `shell/e2e/ui.e2e.mjs` 判死（"断言的 `早空 Sora` heading 在现行壳里不存在……
+退休还是重写留作单独决定"）。本轮按"自行抉择、不要停"的授权把它**修活并接进门**，
+理由是它覆盖的是活的 e2e 没有的一段：诊断读取、备份创建+校验、血统身份、记忆搜索往返。
+一条没人跑的门会一直绿着骗人，这条则连"红"都从未报过——它死在第一步，而第一步不在任何门上。
+
+**九处选择器/文案已失效**（每一处都是先看真源码或真截图再改，不猜）：
+
+| 死掉的断言 | 现行事实 | 改法 |
+| --- | --- | --- |
+| `getByRole("heading", {name:"早空 Sora"})` | 品牌位是 `a.brand-mark`，无 heading | 稳定钩子 `a.brand-mark` |
+| `getByText("authed")` | 连接态是 `.connection-state[data-state=…]` | 按 `data-state="authed"` 等 |
+| `getByText("隐私保险库")`、`getByText("称呼（可跳过）")` | 两个文案在 `src/` 里已不存在 | 等向导自己的控件与 placeholder |
+| `getByText("能力透明")` | 第三步改成 `dl.setup-facts`（对话服务/数据位置/渠道） | 结构钩子 `dl.setup-facts` |
+| `getByText("对话（离线核心）")` | 落地是 composer | `textarea.composer-input` |
+| `getByPlaceholder("说点什么…（离线模式不会联网）")`、`getByRole("button",{name:"发送"})` | placeholder 改成"想和早空说些什么？"，发送是图标按钮 | `textarea.composer-input` / `button.send-button` |
+| `body.innerText.includes("streaming")` 取反 | 流式结束的真实信号是 `.chat-st` detach | 等 detach |
+| `/backup_id\|state-/` 正则 | 面板渲染的是 id 的**值**，不是字段名 | `.backup-list li code` 结构断言 |
+| `"校验：ok=True"` | Vue 渲染布尔是小写 `true` | `校验：ok=true` |
+| `includes("instance_state")` | 那是 TS 字段名，DOM 里是"lineage … · 状态 …" | `p.mono` 含 "lineage" |
+
+**两处夹具自身缺陷**（比选择器更要命，因为它们会把失败变成"看不见"）：
+
+- **失败不收尾**：`browser.close()` 只在成功路径，任何一步抛错后 node 仍挂在 chromium 上，
+  整轮跑要等外部超时才死（我第一次跑就是 `timeout 300` 把它打死、退出码 124）。
+  现在 `browser` 提到 try 外、在 `finally` 里关。
+- **杀不掉 dev server**：`spawn("pnpm", …, {shell:true})` 让 `vite.pid` 是 cmd 包装，
+  `vite.kill()` 之后真 vite 还在 `:1420` 上 LISTENING（我核到过 PID 34976），
+  下一次 `--strictPort` 直接失败——这正是 §6.95 记的那次端口冲突的成因。改成 win32 下
+  `taskkill /F /T /PID`，跑完只剩 TIME_WAIT，无 LISTENING。
+
+**两处"必须导航过去"而不是"在 DOM 里就行"**：设置页的 `读取诊断/创建备份/读取身份`
+在 `settingsTab === 'system'`（"数据与工具"）下，默认停在"外观与主题"；
+记忆搜索在**记忆视图**里（`mode === 'memory'`），从设置视图去 fill 会永远等可见性。
+两条都是 `v-show`/`v-if` 的既有形状，活的 `memory.e2e.mjs` 早就为后者写过注释。
+
+**一条自证型断言被顺手改掉**：第 8 步原来接受 `body` 里出现"遗忘"就算通过，而"遗忘"
+是面板常驻文案——那条 OR 永远不会失败。现在等 `.memory-list li` 真的出现（只有响应回来
+才有行），再判它是命中行还是"没有匹配的记忆"。
+
+**接进门**：新增 `core/scripts/e2e_ui.py`（与 `e2e_memory.py` 同形状：无 node_modules 就
+`SHELL_UI_E2E_SKIPPED` 而不是假失败），注册为 `PerformanceSpec("shell-ui-e2e", …, "shell",
+gates=True, long_running=True)`；`tests/test_performance_catalog.py` 的计数钉 19→20，
+并把 shell 组件的成员列成 `["shell-build","shell-e2e","shell-ui-e2e"]`——成员清单由注册表
+生成，不靠谁记得。
+
+Verification：`node e2e/ui.e2e.mjs` 九步全过 `UI_E2E_OK`（含最严的"无页面错误"）；
+`perf_all.py --only shell-ui-e2e` → `PERF_ALL_OK`（10.1s）；**变异**：把 `a.brand-mark`
+改成不存在的类名 → `[ FAIL ] e2e_ui.py`、`SHELL_UI_E2E_FAILED`、
+`GATING FAILURES: shell-ui-e2e`、`PERF_ALL_FAILED`，还原后复绿；
+`test_performance_catalog.py` 12 passed；`ruff check src ../tests scripts ../scripts` 绿；
+全量 pytest（core/ 下无参）**1754 passed, 9 skipped, 3 xfailed**，EXIT=0。壳只改了 e2e 目录下的脚本，未动 `src/`，故 `pnpm build` 不在本片门内。
