@@ -5393,3 +5393,26 @@ Verification：`perf_all.py --only <三条各自>` → 三次 `PERF_ALL_OK`（7.
 接线之后再跑一次完整 `perf_all.py`（不带 `--quick`）作为总证据：**23 项全 ok、
 `PERF_ALL_OK`**——五条浏览器旅程与壳构建、冻结烟测同批通过，改成探空闲端口之后
 彼此没有再撞（上一轮那次 20 项的完整跑是接线前的基线，读数在本节上面）。
+
+## 6.103 "没人跑的检查"这一类普查到边：还剩下的都不该上 perf_all（2026-10-06）
+
+§6.102 之后按同一把尺子把 `core/scripts` 整个普查了一遍，判据是"这个检查有没有被门跑到"，
+分三档（脚本从两个注册表 + 被注册脚本的派生关系里生成，不靠记忆）：
+
+- **注册在门上**：27 份（`sora.performance` 的 `script` 与 `sora.evaluation` 的
+  `script_path` 两条来源都算——注意后者带 `core/scripts/` 前缀，只按裸文件名匹配会误判成
+  "没人跑"，这次就差点把 `eval_shared_project_lifecycle.py` 等六份报成孤儿）。
+- **被注册脚本派生**：4 份（`eval_persona_dialogue.py`、`generate_protocol.py`、
+  `perf_all.py` 自身、`test_flakiness.py`）。
+- **只剩文档提到**：18 份，逐条看过，**没有一条属于 §6.101 那种"本该在门上却安静烂掉"**：
+  `eval_all.py` 自己就是评测的伞形门；`acceptance_smoke.py`、`tool_reliability.py`、
+  `realmodel_smoke.py`、`soak_run.py`、`upgrade_drill.py` 是 AGENTS.md 明列的**手动**入口，
+  其中 `tool_reliability.py` 会把一批测量脚本各反复真跑几遍——放进 `perf_all` 会让
+  门自己套门、时长与端口占用都翻倍，是刻意排除的；`soak_run.py` 是 180 分钟量级、
+  `realmodel_smoke.py` 要真花钱、`upgrade_drill.py` 要动本机安装，都不适合当默认门；
+  其余 `_vault_probe.py`、`probe_sqlite_encryption.py`、`profile_hotpaths.py`、
+  `compose_offline_*`、`compose_persona_review.py`、`freeze_smoke.py`（已由
+  `frozen-smoke` 组件覆盖）是诊断件与报告合成件，不是断言门。
+
+结论：这一类到此封口。判据本身留在 `tests/test_performance_catalog.py` 的成员清单钉里
+（shell 组件六条），下一轮再加门时改那条断言即可，不需要重做这份普查。
