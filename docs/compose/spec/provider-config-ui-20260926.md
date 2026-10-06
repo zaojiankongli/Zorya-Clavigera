@@ -91,7 +91,11 @@ commits: working tree (uncommitted at time of writing)
 - 真机 GUI 全流程（填 Key → 保存 → 语音出声）待用户实测；自动化只覆盖到
   cargo 单测 + 构建 + e2e（e2e 不进设置页）。
 - Omni/ASR 档位仍无 UI（本来也未实现）。
-- 配置文件 DPAPI 加密、导入/导出留待后续。
+- 配置文件的**导入/导出**仍开放。（订正：同一条里原本还写着"DPAPI 加密留待后续"，
+  这句已经过期——密钥类名字现在以 DPAPI 当前用户加密落盘，实现是
+  `sora.config.encode_provider_secret`（坏 blob 丢弃、写入 fail-closed），
+  由 `tests/test_provider_env_file.py::test_secret_values_are_dpapi_encrypted_at_rest`
+  钉住"密文里读不出明文"。）
 
 ## Verification
 
