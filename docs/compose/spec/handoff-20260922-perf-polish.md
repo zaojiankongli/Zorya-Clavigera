@@ -5522,6 +5522,8 @@ Verification：`lint_scripts` → `LINT_SCRIPTS_OK`；`protocol_drift` → `PROT
 （core/ 下无参）**1761 passed, 9 skipped, 3 xfailed**，EXIT=0（本片只迁移调用点，
 不加用例，计数不变）。
 `freeze_smoke.py` 本轮只改了杀进程一处、未单独跑（它要 NSIS 探针环境，仍是手动入口）。
+**（此句已被 §6.108 订正：它不需要 NSIS，只要 `core/dist/sora-core/sora-core.exe`，
+而那个在；已实跑通过。）**
 
 ## 6.107 Rust 那一层也没有门，而且 `cargo test` 绿不等于有东西被检（2026-10-06）
 
@@ -5581,3 +5583,9 @@ Verification：完整 `perf_all.py` **24 项全 ok、`PERF_ALL_OK`**（六条新
 `shell built; 3 js bundles`、ui e2e `passed 9 step(s)`）；`ruff check` 全范围绿；
 `compileall` 干净；全量 pytest（core/ 下无参）**1764 passed, 9 skipped, 3 xfailed**，
 EXIT=0（本片只加判据、不加用例，计数不变）。
+
+补上 §6.106 欠的那一条：`freeze_smoke.py` 实跑 `FREEZE_SMOKE_OK`——它的前置只是
+`core/dist/sora-core/sora-core.exe`（在），**不需要 NSIS**，我上一轮把它和
+`installer/assemble_probe.ps1` 的探针混了，所以"未单独跑"的理由是错的、缺口也是真的。
+跑完 `tasklist` 里 `sora-core.exe` 计数 0（`kill_tree` 生效），临时根落在
+`sora-perf-scratch/sora-freeze-smoke-*` 且仓内无残留。
