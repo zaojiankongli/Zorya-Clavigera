@@ -48,6 +48,12 @@ def main() -> int:
 
     if result.returncode == 0 and "LIFE_PROJECT_E2E_OK" in output:
         steps = [line for line in output.splitlines() if line.startswith("PASS")]
+        if not steps:
+            # The marker alone is not evidence: a journey that prints its OK line
+            # without reporting a single step checked nothing.
+            print("LIFE_PROJECT_E2E_OK appeared with no PASS lines -- refusing to count that")
+            print("LIFE_PROJECT_E2E_FAILED")
+            return 1
         print(f"life-project e2e passed {len(steps)} step(s)")
         print("LIFE_PROJECT_E2E_OK")
         return 0

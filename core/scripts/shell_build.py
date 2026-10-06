@@ -54,6 +54,13 @@ def main() -> int:
         dist = SHELL / "dist"
         bundles = sorted(p.name for p in dist.glob("assets/*.js")) if dist.exists() else []
         print(f"shell built; {len(bundles)} js bundles in shell/dist/assets")
+        if not bundles:
+            # A build that exits 0 and emits nothing is the "green but nothing was
+            # checked" shape: the comment above claimed to make it visible, but the
+            # count was only printed. Now it fails.
+            print("pnpm build succeeded but produced no js bundle to load")
+            print("SHELL_BUILD_FAILED")
+            return 1
         print("SHELL_BUILD_OK")
         return 0
 

@@ -46,6 +46,12 @@ def main() -> int:
 
     if result.returncode == 0 and "MODEL_FAILURE_UI_E2E_OK" in output:
         steps = [line for line in output.splitlines() if line.startswith("PASS")]
+        if not steps:
+            # The marker alone is not evidence: a journey that prints its OK line
+            # without reporting a single step checked nothing.
+            print("MODEL_FAILURE_UI_E2E_OK appeared with no PASS lines -- refusing to count that")
+            print("MODEL_FAILURE_E2E_FAILED")
+            return 1
         print(f"model-failure e2e passed {len(steps)} step(s)")
         print("MODEL_FAILURE_UI_E2E_OK")
         return 0

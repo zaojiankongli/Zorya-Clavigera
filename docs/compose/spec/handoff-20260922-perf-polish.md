@@ -5552,3 +5552,32 @@ Verification：`shell_cargo_test.py` 直跑 `CARGO_TEST_OK`（18 passed）；
 **24 项全 ok、`PERF_ALL_OK`**；`test_shell_cargo_gate + test_performance_catalog`
 17 passed；`ruff check` 全范围绿；全量 pytest（core/ 下无参）
 **1764 passed, 9 skipped, 3 xfailed**，EXIT=0（= §6.106 的 1761 + 本片 3 条解析测试）。
+
+## 6.108 六条门自己也是"绿但什么都没检"的形状：产物数与步数现在必须是正的（2026-10-07）
+
+§6.107 给 Rust 门加了"0 个测试不算过"。用同一条判据回头看**我自己写/刚迁移的那六条门**，
+两处同样是空判据：
+
+- `shell_build.py` 的注释写着"报告产出了什么，好让静默产出为空的构建可见"——但它只
+  `print(len(bundles))`，**0 个 bundle 照样 `SHELL_BUILD_OK` 返回 0**。注释承诺的事没做，
+  这类"注释与判据不一致"比没注释更坏：读的人会以为已经被守住了。
+- 五份 e2e 包装都数了 `PASS` 行，却只把数量打出来，判据只有
+  `returncode == 0 and "<MARKER>_OK" in output`。一条旅程若因为选择器全变 `step(..., false)`
+  之外的路径而**一步没报**却仍打 OK 标记，门就是空的。现在要求 `steps` 非空。
+
+修法都是"要求被检出的数量是正的"，不是再加一层日志。两处都做了**命中分支的**变异：
+
+| 变异 | 结果 |
+| --- | --- |
+| 把 `dist.glob("assets/*.js")` 改成不存在的模式（→ bundles 为空） | `shell built; 0 js bundles`、`no js bundle to load`、`SHELL_BUILD_FAILED`；还原后 3 bundles、`SHELL_BUILD_OK` |
+| 把 `ui.e2e.mjs` 的 `step()` 打印前缀从 `PASS` 改成别的（→ 打 OK 但零条 PASS） | `SHELL_UI_E2E_OK appeared with no PASS lines -- refusing to count that`、`SHELL_UI_E2E_FAILED`；还原后 `passed 9 step(s)`、`SHELL_UI_E2E_OK` |
+
+一条方法论要记下来：**第一次尝试的 shell_build 变异是无效的**——我把 `shell/dist/assets`
+移走想造出"产物为空"，但 `pnpm build` 在同一次运行里把它重新生成了，那条分支根本没被走到，
+而我差点把"仍然 OK"读成"判据没生效/判据多余"。变异要打在**判据的输入**上（这里就是那个
+glob），不是打在被被测对象会自己重建的状态上。
+
+Verification：完整 `perf_all.py` **24 项全 ok、`PERF_ALL_OK`**（六条新判据在真跑下不误伤：
+`shell built; 3 js bundles`、ui e2e `passed 9 step(s)`）；`ruff check` 全范围绿；
+`compileall` 干净；全量 pytest（core/ 下无参）**1764 passed, 9 skipped, 3 xfailed**，
+EXIT=0（本片只加判据、不加用例，计数不变）。
