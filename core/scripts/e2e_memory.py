@@ -23,8 +23,9 @@ false failure on a machine that has not run `pnpm install`.
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
+
+from sora.subproc import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -42,36 +43,24 @@ def main() -> int:
         print("SHELL_E2E_SKIPPED")
         return 0
 
-    try:
-        proc = subprocess.run(
-            ["node", "e2e/memory.e2e.mjs"],
-            cwd=str(SHELL),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            shell=True,
-            timeout=TIMEOUT_S,
-        )
-    except subprocess.TimeoutExpired:
-        # A hang here is itself the finding: the harness has no internal deadline on the
-        # whole run, only per-locator timeouts.
-        print(f"e2e did not finish within {TIMEOUT_S}s")
+    result = run_bounded(["node", "e2e/memory.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
+    if result.timed_out:
+        print(f"memory e2e hit its {TIMEOUT_S}s deadline; the whole process tree was stopped")
         print("SHELL_E2E_FAILED")
         return 1
 
-    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    output = (result.stdout + result.stderr).strip()
     # The console cannot encode every character these logs contain.
     for line in output.splitlines():
         print("   " + line.encode("ascii", "backslashreplace").decode("ascii")[:200])
 
-    if proc.returncode == 0 and "MEMORY_UI_E2E_OK" in output:
+    if result.returncode == 0 and "MEMORY_UI_E2E_OK" in output:
         steps = [line for line in output.splitlines() if line.startswith("PASS ")]
         print(f"shell e2e passed {len(steps)} step(s)")
         print("SHELL_E2E_OK")
         return 0
 
-    print(f"e2e failed with exit {proc.returncode}")
+    print(f"e2e failed with exit {result.returncode}")
     artifacts = ROOT / "output" / "playwright" / "memory"
     if (artifacts / "failure.txt").exists():
         print(f"   see {artifacts / 'failure.txt'} and failure.png")

@@ -5449,3 +5449,41 @@ Verification：`test_performance_catalog.py` 14 passed；`perf_all.py --quick` �
 `ruff check src ../tests scripts ../scripts` 绿；`doc_claims.py` → `DOC_CLAIMS_OK`；
 全量 pytest（core/ 下无参）**1756 passed, 9 skipped, 3 xfailed**，EXIT=0
 （= §6.102 的 1754 + 本片两条期限门测试）。
+
+## 6.105 期限还不够：`timeout=` 只杀它启动的那一个，孙进程照样活着（2026-10-06）
+
+§6.104 给每个成员加了硬期限之后，回头核"期限到了到底停住了什么"。答案分两层，
+两层都是实测的，不是推理的。
+
+**第一层：只杀直接子进程会留下孤儿。** 探针形状是"父 python 起一个 120s 的孙进程，
+然后只杀父"。第一次跑这个探针数到 0 个 `ping.exe`，我差点据此宣布"Windows 会连子一起收"——
+那是**探针坏了**（按映像名数，而它本来就没匹配上）；换成按 PID 查并先做正向对照
+（"探针必须能看见一个已知活着的进程"）之后，结论反过来：**孙进程活着**。
+所以 `subprocess.run(timeout=)` 对门是不够的：包装起 `node`，`node` 起 `vite` 和 chromium，
+期限到了只收掉包装，dev server 还占着端口、浏览器还占着机器——下一次跑就因与被测对象
+无关的原因失败。这正是 §6.101 在夹具内部修过的同一件事，只是发生在门这一侧。
+
+**第二层：改用文件收输出，因为管道自己就能把"有界收尾"拖成无限。** 我第一版把
+`subprocess.run` 换成 `Popen` + 杀树，并在杀树之后 `communicate(timeout=20)` 收尾。
+把杀树降级成"只杀一个 PID"来验证门会不会红——门确实红了，但**用了 120.36s**，
+正好是那个孙进程的寿命：管道读端被后代继承，`communicate` 就能一直等，
+我写的 20s 收尾是假的。现在 `run_bounded` 把 stdout/stderr 落到临时文件再读，
+`wait()` 没有任何可被拖住的读端，期限是唯一决定它何时返回的东西。
+这条也解释了一个此前的隐形差异：旧写法在超时后会把输出丢成空串（"失败了但没有任何信息"）。
+
+**落点**：`core/src/sora/subproc.py`（`BoundedRun` / `kill_tree` / `run_bounded`）——
+win32 用 `taskkill /F /T`，POSIX 用 `start_new_session` + `killpg`。
+五份 e2e 包装与 `perf_all.run_script` 全部改走这一份实现，
+`shell=True` 一并去掉（命令是仓库里的固定列表，走 shell 只会让直接子进程变成 shell）。
+`perf_all` 的 `ScriptRun` 删掉，避免两份"跑一个子进程"的形状各说一套。
+
+**测试**（`tests/test_subproc_bounds.py`，5 条）：探针能看见活进程（正向对照）；
+只杀父确实留孤儿（前提，若某 OS 连子一起收则显式 skip 并说明它让下一条少证明一点）；
+期限到了之后**那个 run 什么都没留下**；部分输出在超时后仍在（旧写法会丢）；
+快脚本原样返回。变异：把杀树退回只杀一个 PID → `test_the_deadline_leaves_nothing_running_from_that_run`
+变红（现在 120s 内也一定红，因为收尾不再读管道）。
+
+Verification：`test_subproc_bounds + test_performance_catalog` 19 passed；
+完整 `perf_all.py` **23 项全 ok、`PERF_ALL_OK`**（五份浏览器门都经新执行器真跑）；
+`ruff check src ../tests scripts ../scripts` 绿；全量 pytest（core/ 下无参）
+**1761 passed, 9 skipped, 3 xfailed**，EXIT=0（= §6.104 的 1756 + 本片 5 条执行器测试）。

@@ -1,0 +1,120 @@
+"""Bounded subprocess execution: a deadline that actually stops the work.
+
+``subprocess.run(..., timeout=N)`` kills the process it started and nothing else. On
+Windows a killed parent leaves its children running -- measured, not assumed: a python
+parent that spawns a 40-second ``ping`` was killed, and the ping stayed alive afterwards
+(positive control first, because a probe that cannot see the process reports "no orphan"
+and looks like a pass).
+
+That matters for the browser journeys: the wrapper starts ``node``, ``node`` starts
+``vite`` and chromium, and a timeout that only reaps the wrapper leaves a dev server
+holding a port and a browser holding the machine. The next run then fails for reasons
+unrelated to the shell -- the same class of failure as the hardcoded port and the
+unclosed browser recorded in the handoff.
+
+So every gate entry runs its child through :func:`run_bounded`, which kills the whole
+tree when the deadline expires.
+"""
+
+from __future__ import annotations
+
+import os
+import signal
+import subprocess
+import sys
+import tempfile
+from collections.abc import Sequence
+from dataclasses import dataclass
+from pathlib import Path
+
+IS_WINDOWS = sys.platform == "win32"
+
+# How long to wait for output after the tree has been killed. Bounded on purpose: a
+# descendant that inherits the pipe must not be able to hold the gate open.
+_DRAIN_TIMEOUT_S = 20
+
+
+@dataclass(frozen=True, slots=True)
+class BoundedRun:
+    """Result of one bounded run; ``timed_out`` separates it from a plain failure."""
+
+    returncode: int
+    stdout: str
+    stderr: str
+    timed_out: bool
+
+
+def kill_tree(pid: int) -> None:
+    """Stop ``pid`` and everything it spawned, as far as the OS lets us."""
+
+    try:
+        if IS_WINDOWS:
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(pid)],
+                capture_output=True,
+                check=False,
+            )
+        else:
+            os.killpg(os.getpgid(pid), signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        # The process may already be gone; a failed kill must not mask the timeout.
+        pass
+
+
+def run_bounded(
+    argv: Sequence[str],
+    *,
+    cwd: Path | str,
+    timeout_s: int,
+) -> BoundedRun:
+    """Run ``argv`` to completion or cut the whole tree off at ``timeout_s``.
+
+    Output goes to temporary files rather than pipes. That is not a style choice: with
+    ``stdout=PIPE`` the read end is inherited by any descendant, so ``communicate()``
+    can be held open for as long as that descendant lives even after the deadline and
+    after the kill -- measured at 120s for a 120s grandchild while the code claimed a
+    20s drain bound. ``wait()`` on a file-redirected child has no read end to block on,
+    so the deadline is the only thing that decides when this returns.
+
+    No ``shell=True`` either: the command is a fixed list from the repository, and going
+    through a shell would make the direct child the shell rather than the program we
+    actually need to stop.
+    """
+
+    popen_kwargs: dict[str, object] = {}
+    if not IS_WINDOWS:
+        # Own process group, so kill_tree takes the children with it.
+        popen_kwargs["start_new_session"] = True
+
+    with tempfile.TemporaryDirectory(
+        prefix="sora-run-", ignore_cleanup_errors=True
+    ) as raw:
+        out_path = Path(raw) / "stdout.txt"
+        err_path = Path(raw) / "stderr.txt"
+        with open(out_path, "w+b") as out_file, open(err_path, "w+b") as err_file:
+            proc = subprocess.Popen(
+                list(argv),
+                cwd=str(cwd),
+                stdout=out_file,
+                stderr=err_file,
+                **popen_kwargs,
+            )
+            timed_out = False
+            try:
+                proc.wait(timeout=timeout_s)
+            except subprocess.TimeoutExpired:
+                timed_out = True
+                kill_tree(proc.pid)
+                try:
+                    proc.wait(timeout=_DRAIN_TIMEOUT_S)
+                except subprocess.TimeoutExpired:  # pragma: no cover - OS refused the kill
+                    proc.kill()
+                    proc.wait()
+            out_file.flush()
+            err_file.flush()
+            stdout = out_path.read_bytes().decode("utf-8", errors="replace")
+            stderr = err_path.read_bytes().decode("utf-8", errors="replace")
+            returncode = proc.returncode
+        if timed_out:
+            return BoundedRun(-1, stdout, stderr, True)
+        return BoundedRun(returncode if returncode is not None else -1, stdout, stderr, False)

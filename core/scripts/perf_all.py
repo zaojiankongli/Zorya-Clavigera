@@ -28,10 +28,8 @@ from __future__ import annotations
 
 import argparse
 import json
-import subprocess
 import sys
 import time
-from dataclasses import dataclass
 from pathlib import Path
 
 from sora.performance import (
@@ -39,6 +37,7 @@ from sora.performance import (
     PerformanceRunResult,
     build_performance_run_report,
 )
+from sora.subproc import BoundedRun, run_bounded
 
 ROOT = Path(__file__).resolve().parents[1]
 from sora.scratch import pin_scratch_root  # noqa: E402
@@ -50,40 +49,16 @@ if not PY.exists():
 PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
 
 
-@dataclass(frozen=True, slots=True)
-class ScriptRun:
-    """Outcome of one catalog script, including whether the deadline cut it off."""
-
-    returncode: int
-    stdout: str
-    stderr: str
-    timed_out: bool
-
-
-def run_script(script: Path, python: Path, cwd: Path, timeout_s: int) -> ScriptRun:
+def run_script(script: Path, python: Path, cwd: Path, timeout_s: int) -> BoundedRun:
     """Run one catalog script under a hard deadline.
 
     This call used to have no ``timeout``: a single hanging check stopped the whole
     suite forever, and "still running" is not distinguishable from "passed" by anything
-    watching the gate. A timeout is reported as a failure with the output captured up to
-    that point, so the run ends red instead of never ending.
+    watching the gate. The tree kill lives in ``sora.subproc`` with every other gate
+    entry, so there is one implementation of "stop the work, not just the wrapper".
     """
 
-    try:
-        proc = subprocess.run(
-            [str(python), str(script)],
-            cwd=str(cwd),
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout_s,
-        )
-    except subprocess.TimeoutExpired as exc:
-        stdout = exc.stdout if isinstance(exc.stdout, str) else ""
-        stderr = exc.stderr if isinstance(exc.stderr, str) else ""
-        return ScriptRun(-1, stdout, stderr, True)
-    return ScriptRun(proc.returncode, proc.stdout or "", proc.stderr or "", False)
+    return run_bounded([str(python), str(script)], cwd=cwd, timeout_s=timeout_s)
 
 
 def main() -> int:
