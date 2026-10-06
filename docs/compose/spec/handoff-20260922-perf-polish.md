@@ -5444,7 +5444,8 @@ Verification：`perf_all.py --only <三条各自>` → 三次 `PERF_ALL_OK`（7.
   写完先自查过一条装饰断言（`assert isinstance(subprocess, object)`，什么都不证明），已删。
 
 Verification：`test_performance_catalog.py` 14 passed；`perf_all.py --quick` →
-`PERF_ALL_OK`（期限生效后 8 项照旧全过，没有一个撞到期限）；
+`PERF_ALL_OK`（期限生效后 8 项照旧全过，没有一个撞到期限）；**执行器本身改了，
+所以完整门重跑一次：23 项全 ok、`PERF_ALL_OK`、退出码 0**；
 `ruff check src ../tests scripts ../scripts` 绿；`doc_claims.py` → `DOC_CLAIMS_OK`；
 全量 pytest（core/ 下无参）**1756 passed, 9 skipped, 3 xfailed**，EXIT=0
 （= §6.102 的 1754 + 本片两条期限门测试）。
