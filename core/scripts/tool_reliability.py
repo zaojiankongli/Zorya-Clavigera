@@ -13,10 +13,11 @@ Run: uv run --project core --directory core python scripts/tool_reliability.py
 from __future__ import annotations
 
 import argparse
-import subprocess
 import sys
 from collections import Counter
 from pathlib import Path
+
+from sora.subproc import run_bounded
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -42,6 +43,9 @@ SCRIPTS: tuple[tuple[str, bool], ...] = (
 )
 
 
+PER_RUN_TIMEOUT_S = 900
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--runs", type=int, default=5)
@@ -56,17 +60,20 @@ def main() -> int:
             continue
         codes: Counter[int] = Counter()
         for _ in range(args.runs):
-            proc = subprocess.run(
+            # Each measured run gets a deadline: this script exists to catch flaky
+            # exits, and without one a single hanging member turned "unstable" into
+            # "the reliability check itself never finishes".
+            result = run_bounded(
                 [str(PY), str(ROOT / "scripts" / script)],
-                cwd=str(ROOT),
-                capture_output=True,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
+                cwd=ROOT,
+                timeout_s=PER_RUN_TIMEOUT_S,
             )
-            codes[proc.returncode] += 1
-            if proc.returncode != 0 and len(failures) < 3:
-                tail = (proc.stderr or "").strip().splitlines()[-4:]
+            code = -1 if result.timed_out else result.returncode
+            codes[code] += 1
+            if result.timed_out and len(failures) < 3:
+                failures.append(f"{script}: hit its {PER_RUN_TIMEOUT_S}s deadline")
+            elif code != 0 and len(failures) < 3:
+                tail = (result.stderr or "").strip().splitlines()[-4:]
                 failures.append(f"{script}: " + " / ".join(tail))
         ok = codes.get(0, 0)
         bad = args.runs - ok

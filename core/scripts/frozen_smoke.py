@@ -25,6 +25,7 @@ from urllib.parse import quote
 
 from sora.ports.status import resolve_provider_status
 from sora.scratch import pin_scratch_root
+from sora.subproc import kill_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
@@ -105,7 +106,7 @@ def main() -> int:
 
         asyncio.run(ws_check())
     finally:
-        proc.kill()
+        kill_tree(proc.pid)
         try:
             proc.wait(timeout=5)
         except Exception:

@@ -9,6 +9,7 @@ import urllib.request
 from pathlib import Path
 
 from sora.scratch import pin_scratch_root
+from sora.subproc import kill_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
@@ -48,7 +49,7 @@ def main() -> int:
         print("FREEZE_SMOKE_OK")
         return 0
     finally:
-        proc.kill()
+        kill_tree(proc.pid)
         try:
             proc.wait(timeout=3)
         except Exception:

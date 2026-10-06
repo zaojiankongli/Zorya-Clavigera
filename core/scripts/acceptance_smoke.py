@@ -9,6 +9,8 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
+from sora.subproc import kill_tree
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "src"))
 
@@ -80,7 +82,7 @@ def main() -> int:
 
         asyncio.run(ws_check())
     finally:
-        proc.kill()
+        kill_tree(proc.pid)
         try:
             proc.wait(timeout=3)
         except Exception:

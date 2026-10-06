@@ -29,6 +29,7 @@ import time
 from pathlib import Path
 
 from sora.scratch import pin_scratch_root
+from sora.subproc import kill_tree
 
 ROOT = Path(__file__).resolve().parents[1]
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
@@ -60,7 +61,7 @@ def start_once(data_dir: Path, frozen: bool = False) -> tuple[float, str]:
         line = proc.stdout.readline()
         elapsed = time.perf_counter() - started
     finally:
-        proc.kill()
+        kill_tree(proc.pid)
         proc.wait(timeout=5)
     return elapsed, line.strip()
 

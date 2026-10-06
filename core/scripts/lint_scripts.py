@@ -16,31 +16,34 @@ a checked claim rather than a convention someone has to remember.
 
 from __future__ import annotations
 
-import subprocess
+import sys
 from pathlib import Path
+
+from sora.subproc import run_bounded
 
 ROOT = Path(__file__).resolve().parents[1]
 SCOPES = ("scripts", "../scripts", "src", "../tests")
 
 
 def main() -> int:
-    proc = subprocess.run(
-        ["ruff", "check", *SCOPES, "--output-format", "concise"],
-        cwd=str(ROOT),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        shell=True,
+    # `sys.executable -m ruff`, not a bare "ruff": the gate used to take whatever
+    # ruff sits on PATH, and AGENTS.md records that drifting to an old one (0.12.4)
+    # produced a wall of violations in files nobody had touched. A lint gate that can
+    # run a different version than the lock is not reporting on this repository.
+    # run_bounded also gives it a deadline -- it had none at all.
+    result = run_bounded(
+        [sys.executable, "-m", "ruff", "check", *SCOPES, "--output-format", "concise"],
+        cwd=ROOT,
+        timeout_s=600,
     )
-    output = ((proc.stdout or "") + (proc.stderr or "")).strip()
+    output = (result.stdout + result.stderr).strip()
     for line in output.splitlines():
         print("   " + line.encode("ascii", "backslashreplace").decode("ascii")[:180])
-    if proc.returncode == 0:
+    if result.returncode == 0:
         print(f"ruff clean across {' '.join(SCOPES)}")
         print("LINT_SCRIPTS_OK")
         return 0
-    print(f"ruff failed with exit {proc.returncode}")
+    print(f"ruff failed with exit {result.returncode}")
     print("LINT_SCRIPTS_FAILED")
     return 1
 

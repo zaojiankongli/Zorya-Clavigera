@@ -18,9 +18,10 @@ cannot report on it.
 from __future__ import annotations
 
 import hashlib
-import subprocess
 import sys
 from pathlib import Path
+
+from sora.subproc import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
@@ -46,20 +47,22 @@ def main() -> int:
         p.name: digest(p) for p in sorted((PACKAGE / "fixtures").glob("*.json"))
     }
 
-    proc = subprocess.run(
-        [str(PY), str(GENERATOR)],
-        cwd=str(ROOT / "core"),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
+    # Bounded: this ran the generator with no deadline at all, so a generator that
+    # stalled would leave the whole gate waiting rather than reporting red.
+    result = run_bounded(
+        [str(PY), str(GENERATOR)], cwd=ROOT / "core", timeout_s=600
     )
-    if proc.returncode != 0:
+    if result.timed_out:
+        print("protocol generation hit its 600s deadline; the tree was stopped")
+        print((result.stdout + result.stderr)[-400:])
+        print("PROTOCOL_DRIFT_FAILED")
+        return 1
+    if result.returncode != 0:
         # The generator's stderr can contain characters this console cannot encode
         # (paths under a non-ASCII user name, for instance), which would kill the
         # checker while reporting a failure - the worst possible time to crash.
         print("generator failed:")
-        detail = (proc.stderr or proc.stdout or "")[-2000:]
+        detail = (result.stderr or result.stdout or "")[-2000:]
         print(detail.encode("ascii", "backslashreplace").decode("ascii"))
         print("PROTOCOL_DRIFT_FAILED")
         return 1

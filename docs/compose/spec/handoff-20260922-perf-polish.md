@@ -5487,3 +5487,38 @@ Verification：`test_subproc_bounds + test_performance_catalog` 19 passed；
 完整 `perf_all.py` **23 项全 ok、`PERF_ALL_OK`**（五份浏览器门都经新执行器真跑）；
 `ruff check src ../tests scripts ../scripts` 绿；全量 pytest（core/ 下无参）
 **1761 passed, 9 skipped, 3 xfailed**，EXIT=0（= §6.104 的 1756 + 本片 5 条执行器测试）。
+
+## 6.106 同一类在九个成员里还留着：`shell=True`、无期限、以及"杀包装不杀服务"（2026-10-06）
+
+§6.105 只迁移了五份 e2e 包装和 `perf_all` 自己。按同一条判据扫全部会起子进程的脚本
+（AST 找 `subprocess.run/Popen` 的调用点，看有没有 `timeout`、有没有走 `run_bounded`），
+**这一类还有 9 份 10 个调用点没封**，而且失败方式各不相同：
+
+| 脚本 | 原来的形状 | 后果 |
+| --- | --- | --- |
+| `lint_scripts.py` | `subprocess.run(["ruff", …], shell=True)`，**完全没有期限** | ruff 卡住则整套门停在这里；且拿的是 PATH 上的 ruff |
+| `protocol_drift.py` | 无期限 | 生成器卡住即门卡住 |
+| `tool_reliability.py` | 无期限，且每份脚本反复跑 | 一次挂起把"抓不稳定"变成"自己也永不返回" |
+| `shell_build.py` | 有期限，但 `shell=True` | 超时只杀 cmd 包装，pnpm 的 node 还在跑 |
+| `frozen_smoke.py`、`acceptance_smoke.py`、`freeze_smoke.py`、`startup_time.py`、`watchdog_check.py` | 起 Core/pytest 后 `proc.kill()` | 直接子进程收了，它派生的东西留在机器上 |
+
+- **两类修法要分清**：跑完就退的子进程走 `run_bounded`（期限 + 杀树 + 输出落文件）；
+  "起服务—探测—再杀"的走 `kill_tree(proc.pid)`，探测本身的等待原来就有界，不动它的语义。
+- **`pnpm` 是 `.cmd`，不能不经 shell 直接 exec**——这才是旧代码写 `shell=True` 的真实原因。
+  改成 `shutil.which("pnpm")` 解析出全路径再交给 `run_bounded`，既保住"能起"，
+  又让期限杀的是真身而不是包装。
+- **`lint_scripts` 顺手锁掉一个漂移面**：它原来执行裸 `ruff`，即 PATH 上碰巧排在前面的那一个。
+  本机今天两者都是 0.16.8（所以这不是正在发生的错误），但 AGENTS.md 记着它曾经落到 0.12.4、
+  在上百个未触碰的历史文件上报错——一条 lint 门的正确性不该寄托在调用者的 PATH 上。
+  现在跑的是 `sys.executable -m ruff`，即 perf_all 用的那个 venv 自己。
+- `tool_reliability` 的每次跑加 `PER_RUN_TIMEOUT_S = 900`，超时单独记成
+  `"<script>: hit its 900s deadline"`，与"退出码不一致"分开报。
+
+Verification：`lint_scripts` → `LINT_SCRIPTS_OK`；`protocol_drift` → `PROTOCOL_DRIFT_OK`；
+`shell_build` → `SHELL_BUILD_OK`（3 个 bundle）；`tool_reliability` → `TOOL_RELIABILITY_OK`；
+`watchdog_check` → `WATCHDOG_OK`；`frozen_smoke` → `FROZEN_SMOKE_OK`；
+`startup_time` → `READY_REACHED_OK`；`acceptance_smoke` → `ACCEPT_SMOKE_OK` + `STDIO_ISOLATION_OK`；
+完整 `perf_all.py` **23 项全 ok、`PERF_ALL_OK`**；`ruff check` 全范围绿；全量 pytest
+（core/ 下无参）**1761 passed, 9 skipped, 3 xfailed**，EXIT=0（本片只迁移调用点，
+不加用例，计数不变）。
+`freeze_smoke.py` 本轮只改了杀进程一处、未单独跑（它要 NSIS 探针环境，仍是手动入口）。

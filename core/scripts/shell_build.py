@@ -15,8 +15,10 @@ rather than reporting a false failure on a machine that has not installed them.
 
 from __future__ import annotations
 
-import subprocess
+import shutil
 from pathlib import Path
+
+from sora.subproc import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -33,18 +35,21 @@ def main() -> int:
         print("SHELL_BUILD_SKIPPED")
         return 0
 
-    proc = subprocess.run(
-        ["pnpm", "build"],
-        cwd=str(SHELL),
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        shell=True,
-        timeout=TIMEOUT_S,
-    )
-    output = (proc.stdout or "") + (proc.stderr or "")
-    if proc.returncode == 0:
+    # `pnpm` on Windows is a .cmd, which cannot be exec'd directly -- that is what the
+    # old shell=True was for. Resolve it instead of wrapping it: with a shell the direct
+    # child is cmd.exe, so a deadline killed the wrapper and left pnpm's node running.
+    pnpm = shutil.which("pnpm")
+    if pnpm is None:
+        print("pnpm not found on PATH; install it in shell/ first")
+        print("SHELL_BUILD_SKIPPED")
+        return 0
+    result = run_bounded([pnpm, "build"], cwd=SHELL, timeout_s=TIMEOUT_S)
+    if result.timed_out:
+        print(f"pnpm build hit its {TIMEOUT_S}s deadline; the tree was stopped")
+        print("SHELL_BUILD_FAILED")
+        return 1
+    output = (result.stdout + result.stderr).strip()
+    if result.returncode == 0:
         # Report what was produced, so a build that silently emits nothing is visible.
         dist = SHELL / "dist"
         bundles = sorted(p.name for p in dist.glob("assets/*.js")) if dist.exists() else []
@@ -52,7 +57,7 @@ def main() -> int:
         print("SHELL_BUILD_OK")
         return 0
 
-    print(f"pnpm build failed with exit {proc.returncode}")
+    print(f"pnpm build failed with exit {result.returncode}")
     # Compiler output can contain characters this console cannot encode.
     tail = output.strip().splitlines()[-25:]
     for line in tail:

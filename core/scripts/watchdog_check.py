@@ -16,6 +16,8 @@ import time
 from pathlib import Path
 from uuid import uuid4
 
+from sora.subproc import kill_tree
+
 ROOT = Path(__file__).resolve().parents[2]
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
@@ -89,11 +91,11 @@ def main() -> int:
                     break
                 time.sleep(0.2)
             if proc.poll() is None:
-                proc.kill()
+                kill_tree(proc.pid)
             proc.wait(timeout=30)
         finally:
             if proc is not None and proc.poll() is None:
-                proc.kill()
+                kill_tree(proc.pid)
                 proc.wait(timeout=30)
             hanger.unlink(missing_ok=True)
 
