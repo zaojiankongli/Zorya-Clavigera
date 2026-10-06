@@ -5445,4 +5445,6 @@ Verification：`perf_all.py --only <三条各自>` → 三次 `PERF_ALL_OK`（7.
 
 Verification：`test_performance_catalog.py` 14 passed；`perf_all.py --quick` →
 `PERF_ALL_OK`（期限生效后 8 项照旧全过，没有一个撞到期限）；
-`ruff check src ../tests scripts ../scripts` 绿；全量 pytest 见本节末；`doc_claims` 见下。
+`ruff check src ../tests scripts ../scripts` 绿；`doc_claims.py` → `DOC_CLAIMS_OK`；
+全量 pytest（core/ 下无参）**1756 passed, 9 skipped, 3 xfailed**，EXIT=0
+（= §6.102 的 1754 + 本片两条期限门测试）。
