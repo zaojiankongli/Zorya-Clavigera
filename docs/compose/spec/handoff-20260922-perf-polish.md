@@ -5522,3 +5522,33 @@ Verification：`lint_scripts` → `LINT_SCRIPTS_OK`；`protocol_drift` → `PROT
 （core/ 下无参）**1761 passed, 9 skipped, 3 xfailed**，EXIT=0（本片只迁移调用点，
 不加用例，计数不变）。
 `freeze_smoke.py` 本轮只改了杀进程一处、未单独跑（它要 NSIS 探针环境，仍是手动入口）。
+
+## 6.107 Rust 那一层也没有门，而且 `cargo test` 绿不等于有东西被检（2026-10-06）
+
+§6.103 普查"没人跑的检查"时把 `core/scripts` 扫到了边，但**漏看了另一层**：
+`shell/src-tauri` 的 `cargo test`。那条判据当时是"注册表 + 派生关系"，而注册表里
+只有 python 脚本——Rust 侧管着的正是 Provider 白名单注入、DPAPI 密钥落盘、Core 进程监督
+这三件不能靠 Python 侧测试证明的事。`provider-config-ui-20260926.md` 里那句
+"cargo test：18 passed" 是 9 月手工跑的，此后没有任何东西再跑过它。
+
+- 新增 `core/scripts/shell_cargo_test.py` 并注册为 `shell-cargo-test`
+  （component `shell`，`gates=True`，`long_running=True`）；缺 crate 或缺 cargo 时
+  `CARGO_TEST_SKIPPED` 返回 0，不在没装工具链的机器上假失败。执行走 `run_bounded`
+  （§6.105 那份），所以它同样有期限、杀树、输出落文件。
+- **`cargo test` 的退出码不能当判据**：一个 target 里 0 个测试，它照样 `ok` 退 0。
+  这条不是假想——第一次跑就看见两个 `0 passed; 0 failed; ... ok` 排在真正的
+  `lib.rs 18 tests` 前面。所以门自己解析每个 target 的汇总，要求
+  `failed == 0` **且** `passed >= 1`，并把空 target 数量如实打出来
+  （`cargo test: 18 passed, 2 empty target(s)`）。
+- 解析函数 `parse_cargo_summary` 单独测（`tests/test_shell_cargo_gate.py` 3 条）：
+  真形状 (18,0,2)、有失败 (17,1,0)、编译错误根本没有汇总 (0,0,0)。
+  端到端那条"一个都没数到就拒绝通过"的分支也真跑过变异：让计数返回 (0,0,0) →
+  `cargo test ran but no test was counted -- refusing to call that a pass`、
+  `CARGO_TEST_FAILED`；还原后 `CARGO_TEST_OK` 18 passed。
+- 目录计数钉 23→24，shell 组件成员从 6 条变 7 条（build + cargo + 五条浏览器旅程）。
+
+Verification：`shell_cargo_test.py` 直跑 `CARGO_TEST_OK`（18 passed）；
+`perf_all.py --only shell-cargo-test` → `PERF_ALL_OK`；完整 `perf_all.py`
+**24 项全 ok、`PERF_ALL_OK`**；`test_shell_cargo_gate + test_performance_catalog`
+17 passed；`ruff check` 全范围绿；全量 pytest（core/ 下无参）
+**1764 passed, 9 skipped, 3 xfailed**，EXIT=0（= §6.106 的 1761 + 本片 3 条解析测试）。

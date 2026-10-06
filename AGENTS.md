@@ -83,6 +83,9 @@ cd ..\shell
 pnpm install
 pnpm build
 pnpm tauri dev
+# Rust 侧（Provider 白名单、DPAPI 落盘、Core 进程监督）的门：
+# cd shell/src-tauri && cargo test —— 已由 perf_all 的 shell-cargo-test 组件跑，
+# 但该组件自己数通过数：cargo test 在一个 target 里 0 个测试时照样退 0。
 ```
 
 ## 环境注意（sync 与 lint 版本）

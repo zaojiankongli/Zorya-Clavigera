@@ -400,6 +400,14 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
         ),
         PerformanceSpec(
+            "shell-cargo-test",
+            "shell_cargo_test.py",
+            "the Rust shell: env allowlist, DPAPI secrets, Core supervision",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
             "shell-appearance-e2e",
             "e2e_appearance.py",
             "the appearance and theme journey, including the 390px layout claim",
