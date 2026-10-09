@@ -2,7 +2,7 @@
 feature: sora-overall-plan
 status: in-progress
 authority: canonical-delivery-roadmap
-updated: 2026-09-29
+updated: 2026-10-09
 implementation-baseline: 1242d86
 ---
 
@@ -130,7 +130,16 @@ implementation-baseline: 1242d86
 | ~~P1~~ | ~~C3-c 待确认观察的"驳回"出口~~ **已闭（2026-10-05）** | 工程 | `reflection.reject` + `status='rejected'` 第四封闭态（不复活/不进权威面/不占归档上限），壳加「不是她的」；评审面自此只进的两头都有出。见 `c3-reject-exit-20261005.md` |
 | P1 | 离线档位是否应约束 embedding | 先产品判定 | 实测过的是"通道错配"而非档位语义（`data-root-isolation-20261004.md` S4），别把两件事混成一条 |
 | P2 | F1 真模型预算路径 / F2 干净机与签名 | 需授权与外部条件 | 用户已配置的网关在本机真实存在；花钱与装净机都要点头（F1 的真模型成功回合与受控调用上限已按 handoff §6.90–6.92 收口，剩预算策略本身） |
-| P2 | 完整 `perf_all.py` 常态化 | 工程 | 读数已刷新：2026-10-06 完整跑 **23/23 ok**（handoff §6.102），且每个成员现在带硬期限（§6.104）。仍开放的部分只剩「自动触发」——仓库没有远端也没有 CI，目前只能靠 AGENTS.md 的约定在改动后手动收口 |
+| P2 | 完整 `perf_all.py` 常态化 | 工程 | 读数已刷新：2026-10-06 完整跑 **23/23 ok**（handoff §6.102），且每个成员现在带硬期限（§6.104）。2026-10-06/07 后注册成员为 **24**（§6.107 shell-cargo-test 接入、§6.108 六条门产物计数），完整复跑读数以下次收口为准。仍开放的部分只剩「自动触发」——仓库没有远端也没有 CI，目前只能靠 AGENTS.md 的约定在改动后手动收口 |
+
+**2026-10-09 审查刷新**：`KNOWN_UNCOVERED_PROPAGATION` 已清零（care/entity 来源传播
+闭掉，handoff §6.109–6.110）；全量基线 **1771 passed / 9 skipped / 3 xfailed**，
+ruff 0.16.8 全范围绿。散落在 §11.4–11.9 增量正文里的工程债已汇总为快照表
+（E1–E12），需真人/外部条件项单列（H1–H6）；本波执行决策为
+S-A step checkpoint（E1）/ S-B validate_refs 合并（E2）/ S-C object scope
+层级化（E3），三份实现设计文档由子 agent 并行起草、集成负责人评审后动代码。
+全部见[计划审查与工程 backlog 汇总](../compose/spec/plan-review-20261009.md)；
+本表优先级判定不变。
 
 **当前事实边界**：§0 的 `implementation-baseline` 是历史基线，不是本计划编写时整个
 工作区的“已验收版本”。项目 owner/consent 切片已存在，UI 与自主循环仍应独立核验；
