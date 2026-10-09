@@ -51,6 +51,22 @@ _ACTIVITY_PROMPTS = {
 }
 
 
+class ModelStepTimeout(ModelProviderError):
+    """Wall-clock deadline carrying whatever partial text was already generated.
+
+    The port's error class stays content-free by contract (ports/model.py:
+    never attach response bodies). This application-layer subclass is what lets
+    the step service keep an honest checkpoint of a paid-for, cut-off
+    generation without widening the port boundary: ``code`` stays "timeout" so
+    every upstream mapping is untouched, and ``partial_output`` is read by the
+    step service alone (design: step-checkpoint-design-20261009).
+    """
+
+    def __init__(self, *, partial_output: str = "") -> None:
+        super().__init__("timeout")
+        self.partial_output = partial_output
+
+
 @dataclass(frozen=True, slots=True)
 class ControlledCallPolicy:
     """Per-execution ceilings and the evidence a step must be able to cite."""
@@ -162,7 +178,7 @@ class ModelStepExecutor:
             # because that is the port's vocabulary; the step service translates
             # it into the step reason ``deadline_exceeded``.
             self.last_usage = usage
-            raise ModelProviderError("timeout") from exc
+            raise ModelStepTimeout(partial_output="".join(parts)) from exc
         self.last_usage = usage
         return "".join(parts).strip()
 

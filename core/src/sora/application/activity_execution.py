@@ -70,6 +70,13 @@ LOCAL_CURATION_KIND = "memory_curation"
 DEFAULT_STEP_INPUT_TOKENS = 2000
 DEFAULT_STEP_OUTPUT_TOKENS = 800
 
+# Checkpoints of interrupted work (B4 收尾, design: step-checkpoint-design-20261009).
+# Written only on refusal/deadline paths, bounded per attempt, and never an
+# artifact, a fact, or an automatic input to a retry. The cap keeps one paid-for
+# draft from becoming an unbounded blob in the step ledger.
+STEP_CHECKPOINT_MAX_CHARS = 8000
+CHECKPOINT_KINDS = frozenset({"rejected_draft", "partial_output"})
+
 # Reasons are a closed set so the UI can map them without parsing prose.
 STEP_REASONS = frozenset(
     {
@@ -172,6 +179,38 @@ class AuthorityStamp:
 
 
 @dataclass(frozen=True, slots=True)
+class StepCheckpoint:
+    """Partial output kept from an attempt that will not become a fact.
+
+    Attached data on a terminal attempt, never a state: no new phase, no
+    revival path, and no automatic consumption by a retry (design:
+    step-checkpoint-design-20261009 [S2]). The read face redacts the content
+    when the step's declared sources are no longer live.
+    """
+
+    kind: str
+    content: str
+    truncated: bool
+    at: str
+
+
+def _make_checkpoint(kind: str, content: Any, *, now: str) -> StepCheckpoint | None:
+    """Bound partial text into a checkpoint; fail closed to None when there is none."""
+
+    if kind not in CHECKPOINT_KINDS or not isinstance(content, str):
+        return None
+    stripped = content.strip()
+    if not stripped:
+        return None
+    return StepCheckpoint(
+        kind=kind,
+        content=stripped[:STEP_CHECKPOINT_MAX_CHARS],
+        truncated=len(stripped) > STEP_CHECKPOINT_MAX_CHARS,
+        at=now,
+    )
+
+
+@dataclass(frozen=True, slots=True)
 class StepSnapshot:
     """Everything a caller may learn about one step.
 
@@ -192,6 +231,10 @@ class StepSnapshot:
     created_at: str
     ended_at: str | None
     cancelled: bool
+    # Attempt-scoped partial output when the work was interrupted; None when
+    # nothing was produced. Shape: {"kind", "content", "truncated", "at"} or
+    # {"kind", "redacted": "source_invalidated"} when its sources were forgotten.
+    checkpoint: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -208,6 +251,7 @@ class StepSnapshot:
             "created_at": self.created_at,
             "ended_at": self.ended_at,
             "cancelled": self.cancelled,
+            "checkpoint": self.checkpoint,
         }
 
 
@@ -1174,7 +1218,15 @@ class ActivityStepService:
                 reason = code
             else:
                 reason = "provider_failed"
-            return await self._fail(attempt_id, step_id, reason, "executor raised")
+            # A deadline-cut generation may carry the text it already produced
+            # (ModelStepTimeout.partial_output); an error without it fails with
+            # no checkpoint rather than inventing one.
+            checkpoint = _make_checkpoint(
+                "partial_output", getattr(exc, "partial_output", None), now=self._now_iso()
+            )
+            return await self._fail(
+                attempt_id, step_id, reason, "executor raised", checkpoint=checkpoint
+            )
         if not draft or not draft.strip():
             # An empty answer is still a request that was sent and paid for.
             if self._budget is not None:
@@ -1301,6 +1353,12 @@ class ActivityStepService:
         which the attempt says succeeded but no artifact exists (INV-05).
         """
 
+        # By this point the draft exists, so every refusal below keeps it as an
+        # attempt-scoped checkpoint instead of evaporating it (B4 收尾). The
+        # checkpoint shares the fate of the attempt row: written only inside the
+        # same terminal transaction, never resurrected as an artifact.
+        rejected_checkpoint = _make_checkpoint("rejected_draft", content, now=self._now_iso())
+
         # A companion completion needs runtime proof; the step's own source ref
         # is that proof here, so this reuses the existing guard rather than
         # inventing a second one.
@@ -1314,7 +1372,13 @@ class ActivityStepService:
                 registry=self._registry,
             )
         except ValueError as exc:
-            return await self._fail(attempt_id, step_id, "invalid_request", str(exc))
+            return await self._fail(
+                attempt_id,
+                step_id,
+                "invalid_request",
+                str(exc),
+                checkpoint=rejected_checkpoint,
+            )
 
         now = self._now_iso()
         async with self._engine.begin() as conn:
@@ -1337,7 +1401,12 @@ class ActivityStepService:
                 return await self.get(str(project_id), step_id, conn=conn)
             if cancelled_at is not None:
                 return await self._fail_in_conn(
-                    conn, attempt_id, step_id, "cancelled", "cancelled before commit"
+                    conn,
+                    attempt_id,
+                    step_id,
+                    "cancelled",
+                    "cancelled before commit",
+                    checkpoint=rejected_checkpoint,
                 )
             attempt = (
                 await conn.execute(
@@ -1352,7 +1421,12 @@ class ActivityStepService:
                 return await self.get(str(project_id), step_id, conn=conn)
             if str(attempt[1]) != self._runtime_instance_id:
                 return await self._fail_in_conn(
-                    conn, attempt_id, step_id, "interrupted", "runtime instance changed"
+                    conn,
+                    attempt_id,
+                    step_id,
+                    "interrupted",
+                    "runtime instance changed",
+                    checkpoint=rejected_checkpoint,
                 )
             # Consent is re-read on its own first, so a revoke that happened
             # while this step ran is reported as a consent change rather than as
@@ -1362,7 +1436,12 @@ class ActivityStepService:
                 # Consent was revoked and regranted: the new grant is a new
                 # authority and must not resurrect this in-flight result.
                 return await self._fail_in_conn(
-                    conn, attempt_id, step_id, "consent_required", "consent changed during step"
+                    conn,
+                    attempt_id,
+                    step_id,
+                    "consent_required",
+                    "consent changed during step",
+                    checkpoint=rejected_checkpoint,
                 )
             # Preemption epoch: the user spoke, the vault sealed, or consent was
             # withdrawn while this step was running. The work may already be
@@ -1376,12 +1455,15 @@ class ActivityStepService:
                     "foreground_preempted",
                     "preempted: "
                     f"{self._coordinator.last_reason if self._coordinator else 'unknown'}",
+                    checkpoint=rejected_checkpoint,
                 )
             # Then the project baseline: active, and still where we left it.
             try:
                 await self._capture_authority(conn, command)
             except StepError as exc:
-                return await self._fail_in_conn(conn, attempt_id, step_id, exc.code, str(exc))
+                return await self._fail_in_conn(
+                    conn, attempt_id, step_id, exc.code, str(exc), checkpoint=rejected_checkpoint
+                )
 
             project = (
                 await conn.execute(
@@ -1394,7 +1476,12 @@ class ActivityStepService:
             ).first()
             if project is None or str(project[0]) != "active":
                 return await self._fail_in_conn(
-                    conn, attempt_id, step_id, "invalid_request", "project not active"
+                    conn,
+                    attempt_id,
+                    step_id,
+                    "invalid_request",
+                    "project not active",
+                    checkpoint=rejected_checkpoint,
                 )
             # The cited source could have been forgotten while the work ran. The
             # authority rule that makes a revoke decide the outcome (INV-02/03)
@@ -1405,7 +1492,9 @@ class ActivityStepService:
             try:
                 await self._require_live_sources(command, conn)
             except StepError as exc:
-                return await self._fail_in_conn(conn, attempt_id, step_id, exc.code, str(exc))
+                return await self._fail_in_conn(
+                    conn, attempt_id, step_id, exc.code, str(exc), checkpoint=rejected_checkpoint
+                )
             version = int(project[1]) + 1
             revision = int(project[2]) + 1
             prior = (
@@ -1511,10 +1600,20 @@ class ActivityStepService:
             )
             return await self.get(str(project_id), step_id, conn=conn)
 
-    async def _fail(self, attempt_id: str, step_id: str, code: str, message: str) -> StepSnapshot:
+    async def _fail(
+        self,
+        attempt_id: str,
+        step_id: str,
+        code: str,
+        message: str,
+        *,
+        checkpoint: StepCheckpoint | None = None,
+    ) -> StepSnapshot:
         async with self._engine.begin() as conn:
             await conn.execute(text("BEGIN IMMEDIATE"))
-            return await self._fail_in_conn(conn, attempt_id, step_id, code, message)
+            return await self._fail_in_conn(
+                conn, attempt_id, step_id, code, message, checkpoint=checkpoint
+            )
 
     async def _fail_in_conn(
         self,
@@ -1523,6 +1622,8 @@ class ActivityStepService:
         step_id: str,
         code: str,
         message: str,
+        *,
+        checkpoint: StepCheckpoint | None = None,
     ) -> StepSnapshot:
         """Record a terminal non-success. No artifact, no revision, no experience.
 
@@ -1551,6 +1652,28 @@ class ActivityStepService:
                 to_phase=phase,
                 reason_code=reason,
                 ended_at=self._now_iso(),
+            )
+        if checkpoint is not None:
+            # Same transaction as the terminal transition: the partial output
+            # and the verdict that produced it appear together or not at all.
+            await conn.execute(
+                text(
+                    """
+                    UPDATE activity_attempts
+                    SET checkpoint_kind = :kind,
+                        checkpoint_content = :content,
+                        checkpoint_truncated = :truncated,
+                        checkpoint_at = :at
+                    WHERE attempt_id = :aid
+                    """
+                ),
+                {
+                    "kind": checkpoint.kind,
+                    "content": checkpoint.content,
+                    "truncated": 1 if checkpoint.truncated else 0,
+                    "at": checkpoint.at,
+                    "aid": attempt_id,
+                },
             )
         project_id = (
             await conn.execute(
@@ -1591,7 +1714,10 @@ class ActivityStepService:
                     """
                     SELECT s.step_id, s.project_id, s.activity_kind, s.trigger,
                            s.completed_artifact_id, s.cancelled_at, s.created_at,
+                           s.input_refs_json,
                            a.attempt_id, a.attempt_no, a.phase, a.reason_code, a.ended_at,
+                           a.checkpoint_kind, a.checkpoint_content,
+                           a.checkpoint_truncated, a.checkpoint_at,
                            (SELECT state_revision FROM shared_projects
                              WHERE project_id = s.project_id) AS project_revision
                     FROM activity_steps s
@@ -1609,6 +1735,7 @@ class ActivityStepService:
         ).mappings().first()
         if row is None:
             raise StepError("invalid_request", "step not found")
+        checkpoint = await self._checkpoint_view(conn, row)
         return StepSnapshot(
             step_id=str(row["step_id"]),
             project_id=str(row["project_id"]),
@@ -1625,7 +1752,41 @@ class ActivityStepService:
             created_at=str(row["created_at"]),
             ended_at=row["ended_at"],
             cancelled=row["cancelled_at"] is not None,
+            checkpoint=checkpoint,
         )
+
+    async def _checkpoint_view(self, conn, row) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
+        """The read face of a checkpoint: redacted when its sources are gone.
+
+        Her visible output may not stand on sources the person removed -- the
+        F-4 principle extended to partial results. Redaction hides the content
+        but keeps the kind, so a UI can honestly say "there was something; it
+        is no longer showable". The liveness check runs only when a checkpoint
+        exists, i.e. on the failure path alone.
+        """
+
+        kind = row["checkpoint_kind"]
+        if kind is None:
+            return None
+        try:
+            refs = [
+                f"evidence:{str(ref['source_id']).strip()}"
+                for ref in json.loads(row["input_refs_json"] or "[]")
+                if str(ref.get("source_id", "")).strip()
+            ]
+        except (json.JSONDecodeError, AttributeError, TypeError):
+            refs = []
+        if refs:
+            try:
+                await self._check_refs(conn, refs)
+            except StepError:
+                return {"kind": str(kind), "redacted": "source_invalidated"}
+        return {
+            "kind": str(kind),
+            "content": row["checkpoint_content"],
+            "truncated": bool(row["checkpoint_truncated"]),
+            "at": row["checkpoint_at"],
+        }
 
     async def cancel(self, project_id: str, step_id: str) -> StepSnapshot:
         """Cancel a step. Idempotent, and never touches a committed success.

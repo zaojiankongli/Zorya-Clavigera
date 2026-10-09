@@ -528,5 +528,7 @@ async def test_the_snapshot_never_leaks_the_authority_stamp(steps) -> None:
         "created_at",
         "ended_at",
         "cancelled",
+        # B4 收尾: attempt-scoped partial output; additive, never an authority.
+        "checkpoint",
     }
     assert not any("consent" in key or "runtime" in key for key in payload)

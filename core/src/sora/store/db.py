@@ -44,6 +44,7 @@ REFLECTION_PROVISIONAL_MIGRATION_ID = "0035_reflection_provisional"
 REFLECTION_ARCHIVE_INDEX_MIGRATION_ID = "0036_reflection_archive_index"
 CARE_PREFERENCE_STATUS_MIGRATION_ID = "0037_care_preference_status"
 ENTITY_ALIAS_SOURCE_MIGRATION_ID = "0038_entity_alias_source"
+STEP_CHECKPOINT_MIGRATION_ID = "0039_step_checkpoint"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -85,6 +86,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     REFLECTION_ARCHIVE_INDEX_MIGRATION_ID,
     CARE_PREFERENCE_STATUS_MIGRATION_ID,
     ENTITY_ALIAS_SOURCE_MIGRATION_ID,
+    STEP_CHECKPOINT_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -349,6 +351,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (REFLECTION_ARCHIVE_INDEX_MIGRATION_ID, _apply_0036_reflection_archive_index),
         (CARE_PREFERENCE_STATUS_MIGRATION_ID, _apply_0037_care_preference_status),
         (ENTITY_ALIAS_SOURCE_MIGRATION_ID, _apply_0038_entity_alias_source),
+        (STEP_CHECKPOINT_MIGRATION_ID, _apply_0039_step_checkpoint),
     )
 
 
@@ -2234,6 +2237,28 @@ async def _apply_0038_entity_alias_source(conn) -> None:  # type: ignore[no-unty
     """
 
     await _ensure_column(conn, "entity_aliases", "source_evidence_id", "TEXT")
+
+
+async def _apply_0039_step_checkpoint(conn) -> None:  # type: ignore[no-untyped-def]
+    """Checkpoint columns on activity_attempts (B4 收尾: interrupted work stays visible).
+
+    A step attempt whose commit was refused (preemption, consent change, a
+    forgotten source) or whose generation was cut off by the wall-clock deadline
+    used to discard its text entirely: the user saw "interrupted" and nothing
+    else, even though the call may already have been paid for. These columns
+    keep that partial output as attempt-scoped derived data -- not an artifact,
+    not a fact, never auto-resumed. The read face redacts the content when the
+    step's declared sources are no longer live (same principle as F-4), and the
+    content is length-bounded at write time. Design:
+    docs/compose/spec/step-checkpoint-design-20261009.md.
+    """
+
+    await _ensure_column(conn, "activity_attempts", "checkpoint_kind", "TEXT")
+    await _ensure_column(conn, "activity_attempts", "checkpoint_content", "TEXT")
+    await _ensure_column(
+        conn, "activity_attempts", "checkpoint_truncated", "INTEGER NOT NULL DEFAULT 0"
+    )
+    await _ensure_column(conn, "activity_attempts", "checkpoint_at", "TEXT")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:
