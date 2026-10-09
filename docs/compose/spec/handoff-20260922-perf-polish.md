@@ -4835,7 +4835,8 @@ B4 R12 追加 `0034_autonomy_config_ledger`（自治开关/预算的运行时决
 C3-a 追加 `0035_reflection_provisional`（反思的待确认标记列），
 C3-b 追加 `0036_reflection_archive_index`（保留策略只看活行的部分索引），
 care 来源传播追加 `0037_care_preference_status`（偏好的生命周期状态列），
-当前迁移计划共 36 个迁移，36 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
+entity 来源传播追加 `0038_entity_alias_source`（别名行的派生证据列），
+当前迁移计划共 37 个迁移，37 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
 本轮输出，不取自「旧总数 + 新增个数」——本仓的数字纪律就是从这一类偏差来的。）
 
 ## 6.90 思考型网关让「输出上限」变成假的：受控调用加显式开关（2026-10-05）
@@ -5619,3 +5620,39 @@ Verification：`test_care_source_propagation + test_forget_propagation` **15 pas
 ruff 全范围、全量 pytest、`doc_claims.py` 读数见切片文档
 `care-source-propagation-20261007.md` [S5]（S4 如实记：回退写入与迁移前存量行
 无账可查，关不掉；`entity` 需独立设计）。
+
+## 6.110 entity 来源传播：注册表清零，最后一个未接面闭掉（2026-10-09）
+
+care 闭掉当天接着闭 `entity`——`KNOWN_UNCOVERED_PROPAGATION` 上最后一项。
+「我叫阿策」经回合抽取派生 `entities`+`entity_aliases`，`runs.py` 每回合把
+命中别名的实体注入模型上下文；但派生不记来源，用户遗忘名字证据后实体照活、
+照进 prompt。
+
+- **不能照抄 care 的 trace 闭包**（care 切片 S4 预告的独立设计在此落实）：
+  实体在认知提交**之后**的只读派生段产生（`_post_commit_derived` 明确注释
+  projection 不回滚 owner 状态），不属于任何 owner 的 commit——trace 无账。
+  实体又是多对多聚合（多次提及共用一行）。闭包键因此选「派生事件」本身：
+  迁移 `0038_entity_alias_source` 给 `entity_aliases` 补可空
+  `source_evidence_id`，**别名行 = 一次派生 = 一条账**。
+- **闭包粒度是别名不是实体**：遗忘证据删掉它派生的别名；实体只在**所有**
+  别名都被删掉时置 `forgotten`、label 清空（`candidates_for` 本就过滤
+  active，读面零改动）。孤儿判定 SQL 的语义坑：DELETE 前执行，所以「无任何
+  存活别名」必须写成「有将被删的别名 AND 没有不在删除集里的别名」——
+  初稿写成「无任何别名」恒假，测试一跑就抓出来了。
+- **写面三处带账**：`resolve_or_create`/`add_alias` 加可选来源参数（后者是
+  多别名测试夹具撞出来的真实缺口）；`runs.py` 两处派生传
+  `holder["evidence_id"]`（legacy 路径传局部变量）。IPC `ENTITY_RESOLVE`
+  **有意不传**：用户显式解析不是证据派生，无账即不被遗忘连坐（S4 记账）。
+- **注册表清零**：`KNOWN_UNCOVERED_PROPAGATION = {}` 成为被测试断言的
+  正向不变量——想往清单塞条目得先跟 `test_an_unknown_commit_owner...` 的
+  空断言说明理由。规则挂 evidence kind 的 `source_column` 家族
+  （先例 prospective_intentions），`_KIND_TABLES` 不动，按 kind 的完备性
+  测试自然绿。
+
+Verification：新增 `tests/test_entity_source_propagation.py` 4 条
+（集成/多别名负对照/无账负对照/注册表钉）全过；定向回归 38 passed；
+全量 pytest **1771 passed, 9 skipped, 3 xfailed**（基线 1767+4）；
+`eval_all.py` EVAL_ALL_OK（790 cases）；ruff 全范围、`doc_claims.py`
+DOC_CLAIMS_OK（迁移计数 36→37 按脚本输出订正）。S4 如实记：存量别名行
+（0038 前）与 IPC 建的实体关不掉；`observations` 表无生产读面也未接传播
+（Perception.record 仍是无账写入）；一个别名只记首个来源。

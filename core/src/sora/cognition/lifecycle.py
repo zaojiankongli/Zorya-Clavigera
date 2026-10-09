@@ -373,6 +373,92 @@ async def clear_forgotten_nickname(conn: AsyncConnection) -> None:
         )
 
 
+async def _close_derived_entities(
+    conn: AsyncConnection, evidence_ids: list[str], reason: str, now: str
+) -> None:
+    """Close name-derived entities when their derivation evidence is forgotten.
+
+    Entities are derived after the cognitive commit (not inside it), so their
+    lineage is the alias row's ``source_evidence_id`` (0038) rather than a
+    commit trace. Forgetting an evidence deletes exactly the aliases it
+    derived; an entity survives while any alias that is not being deleted
+    keeps it alive, and only an orphan is closed (status ``forgotten``, label
+    blanked) so「阿策」can no longer reach the prompt via ``candidates_for``.
+    Aliases with a NULL source (pre-0038 rows, IPC ENTITY_RESOLVE) never close
+    here -- no account to close on; the slice doc records that boundary.
+    """
+
+    if not evidence_ids:
+        return
+    doomed = bindparam("ids", expanding=True)
+    # An orphan is an entity all of whose aliases are being deleted: it has at
+    # least one doomed alias and none that would survive the DELETE below.
+    orphaned = (
+        (
+            await conn.execute(
+                text(
+                    """
+                    SELECT e.entity_id FROM entities e
+                    WHERE e.lifecycle_status = 'active'
+                      AND EXISTS (
+                          SELECT 1 FROM entity_aliases gone
+                          WHERE gone.entity_id = e.entity_id
+                            AND gone.source_evidence_id IN :ids
+                      )
+                      AND NOT EXISTS (
+                          SELECT 1 FROM entity_aliases stay
+                          WHERE stay.entity_id = e.entity_id
+                            AND (stay.source_evidence_id IS NULL
+                                 OR stay.source_evidence_id NOT IN :ids)
+                      )
+                    """
+                ).bindparams(doomed),
+                {"ids": evidence_ids},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    deleted_aliases = (
+        (
+            await conn.execute(
+                text(
+                    "SELECT alias FROM entity_aliases WHERE source_evidence_id IN :ids"
+                ).bindparams(bindparam("ids", expanding=True)),
+                {"ids": evidence_ids},
+            )
+        )
+        .scalars()
+        .all()
+    )
+    await conn.execute(
+        text("DELETE FROM entity_aliases WHERE source_evidence_id IN :ids").bindparams(
+            bindparam("ids", expanding=True)
+        ),
+        {"ids": evidence_ids},
+    )
+    for entity_id in orphaned:
+        await conn.execute(
+            text(
+                "UPDATE entities SET lifecycle_status = 'forgotten', canonical_label = '' "
+                "WHERE entity_id = :id AND lifecycle_status = 'active'"
+            ),
+            {"id": entity_id},
+        )
+    for target_type, target_ids in (("entity", orphaned), ("entity_alias", deleted_aliases)):
+        for target_id in target_ids:
+            await conn.execute(
+                text(
+                    """
+                    INSERT OR IGNORE INTO memory_tombstones
+                        (target_type, target_id, reason, created_at)
+                    VALUES (:ttype, :id, :reason, :ts)
+                """
+                ),
+                {"ttype": target_type, "id": target_id, "reason": reason, "ts": now},
+            )
+
+
 async def invalidate_assertions(
     conn: AsyncConnection, assertion_ids: set[str], reason: str, now: str
 ) -> set[str]:
@@ -624,6 +710,7 @@ async def forget_assertion(engine: AsyncEngine, assertion_id: str, reason: str) 
                 ).bindparams(bindparam("ids", expanding=True)),
                 {"ts": now, "ids": evidence_ids},
             )
+            await _close_derived_entities(conn, evidence_ids, reason, now)
         await clear_forgotten_nickname(conn)
 
         # Until every prompt attachment has fine-grained provenance, a new context

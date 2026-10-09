@@ -231,6 +231,14 @@ SOURCE_PROPAGATION_RULES: tuple[SourcePropagationRule, ...] = (
         target_table="initiative_candidates",
         note="proposed 候选按来源取消；已关闭（cancelled）的历史行保留审计。",
     ),
+    SourcePropagationRule(
+        source_kind="evidence",
+        action="source_column",
+        target_table="entity_aliases",
+        note="回合后派生的名字实体走 alias 行的 source_evidence_id（0038）关闭："
+        "遗忘证据删掉它派生的别名，孤儿实体置 forgotten 并清空 label；"
+        "无账别名（存量行、IPC ENTITY_RESOLVE）不闭（切片文档 S4 记账）。",
+    ),
 )
 
 # Owners whose commit-trace rows are deliberately skipped by the trace-driven
@@ -249,9 +257,9 @@ STATELESS_PROPAGATION_OWNERS: dict[str, str] = {
 
 # Owners known NOT to propagate today. Entries here are the auditable
 # "未接入" list the roadmap requires before anyone may claim 全域删除完成.
-KNOWN_UNCOVERED_PROPAGATION: dict[str, str] = {
-    "entity": "实体与观察派生未接入来源传播（11.1 自述遗留），需独立切片。",
-}
+# Empty since entity closed (2026-10-09): every commit owner now has a rule,
+# a stateless declaration, or a source-column closure path.
+KNOWN_UNCOVERED_PROPAGATION: dict[str, str] = {}
 
 _TRACE_RULES: tuple[SourcePropagationRule, ...] = tuple(
     rule for rule in SOURCE_PROPAGATION_RULES if rule.action == "trace_change_ids"

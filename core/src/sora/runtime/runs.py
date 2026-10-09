@@ -1711,7 +1711,9 @@ class RunController:
             if self._entities is not None:
                 for item in await self._extractor.extract(content):
                     if item["predicate"] == "name":
-                        ent = await self._entities.resolve_or_create(item["object"])
+                        ent = await self._entities.resolve_or_create(
+                            item["object"], source_evidence_id=holder.get("evidence_id")
+                        )
                         entity_labels.append(ent["canonical_label"])
             if self._attention is not None:
                 await self._attention.set_focus(
@@ -1915,7 +1917,9 @@ class RunController:
             if self._entities is not None:
                 for item in await self._extractor.extract(content):
                     if item["predicate"] == "name":
-                        ent = await self._entities.resolve_or_create(item["object"])
+                        ent = await self._entities.resolve_or_create(
+                            item["object"], source_evidence_id=evidence_id
+                        )
                         entity_labels.append(ent["canonical_label"])
             if self._attention is not None:
                 await self._attention.set_focus(

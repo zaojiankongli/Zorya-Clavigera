@@ -31,7 +31,6 @@ from sora.cognition.sources import (
     KNOWN_UNCOVERED_PROPAGATION,
     SOURCE_PROPAGATION_RULES,
     STATELESS_PROPAGATION_OWNERS,
-    covered_propagation_owners,
     missing_propagation_kinds,
     trace_propagation_rules,
     uncovered_propagation_owners,
@@ -85,13 +84,15 @@ def test_an_unknown_commit_owner_is_reported_not_silently_kept() -> None:
     """Counter-probe: a future owner absent from the map must be reported."""
 
     assert uncovered_propagation_owners({"memory", "brand_new_owner"}) == ["brand_new_owner"]
-    # The known-uncovered list is an auditable gap, not a silent pass: dropping
-    # entity's entry must surface entity again. (care left this list when its
-    # trace-closure rule landed — dropping a covered owner's rule is what the
-    # registry-row probe below catches.)
-    reduced_uncovered = {k: v for k, v in KNOWN_UNCOVERED_PROPAGATION.items() if k != "entity"}
-    covered = covered_propagation_owners() | set(reduced_uncovered)
-    assert "entity" not in covered
+    # The known-uncovered list is an auditable gap, not a silent pass. It is
+    # empty since entity closed (2026-10-09): keeping the emptiness asserted
+    # here means a future "just add it to the list" shortcut has to argue with
+    # this test instead of passing silently. Coverage itself is what
+    # test_every_commit_owner_is_accounted_for checks.
+    assert KNOWN_UNCOVERED_PROPAGATION == {}, (
+        "the uncovered list should be empty; new gaps need a rule, a stateless "
+        "declaration, or an explicit entry replacing this assertion with a reason"
+    )
 
 
 def test_registry_rules_are_declared_not_generated() -> None:

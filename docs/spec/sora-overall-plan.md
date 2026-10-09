@@ -511,7 +511,10 @@ IPC 增加 UUID `reply_to` 关联，修复壳命令 ID 不合法、同类型请�
 **（这句的两个半句都是当时的缺口，现已部分收口：`cognition/sources.py:validate_refs` 按 kind
 查表并核墓碑，整批全有或全无，`reflection.add_reflection` 走它；来源传播注册表见同文件
 `SOURCE_PROPAGATION_RULES`，`world`/`culture`/`inner` 的无来源列投影已改走 `commit_traces`
-关闭，`care`/`entity` 仍列在 `KNOWN_UNCOVERED_PROPAGATION` 上等独立切片；完整性由
+关闭，`care` 已于 2026-10-09 同机制闭掉（`care-source-propagation-20261007.md`），
+`entity` 亦于 2026-10-09 闭掉——别名行补 `source_evidence_id`（0038）走
+source_column 关闭，孤儿实体置 forgotten（`entity-source-propagation-20261009.md`），
+`KNOWN_UNCOVERED_PROPAGATION` 现为空；完整性由
 `tests/test_forget_propagation.py` 的反证测试钉住——删掉任一条规则声明必须报出该 kind。）
 本片也不证明全域 CognitiveRuntime、物理擦除、Vault 加密或实际音频取消已完成。
 

@@ -43,6 +43,7 @@ AUTONOMY_CONFIG_MIGRATION_ID = "0034_autonomy_config_ledger"
 REFLECTION_PROVISIONAL_MIGRATION_ID = "0035_reflection_provisional"
 REFLECTION_ARCHIVE_INDEX_MIGRATION_ID = "0036_reflection_archive_index"
 CARE_PREFERENCE_STATUS_MIGRATION_ID = "0037_care_preference_status"
+ENTITY_ALIAS_SOURCE_MIGRATION_ID = "0038_entity_alias_source"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -83,6 +84,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     REFLECTION_PROVISIONAL_MIGRATION_ID,
     REFLECTION_ARCHIVE_INDEX_MIGRATION_ID,
     CARE_PREFERENCE_STATUS_MIGRATION_ID,
+    ENTITY_ALIAS_SOURCE_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -346,6 +348,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (REFLECTION_PROVISIONAL_MIGRATION_ID, _apply_0035_reflection_provisional),
         (REFLECTION_ARCHIVE_INDEX_MIGRATION_ID, _apply_0036_reflection_archive_index),
         (CARE_PREFERENCE_STATUS_MIGRATION_ID, _apply_0037_care_preference_status),
+        (ENTITY_ALIAS_SOURCE_MIGRATION_ID, _apply_0038_entity_alias_source),
     )
 
 
@@ -2216,6 +2219,21 @@ async def _apply_0037_care_preference_status(conn) -> None:  # type: ignore[no-u
     """
 
     await _ensure_column(conn, "care_preferences", "status", "TEXT NOT NULL DEFAULT 'active'")
+
+
+async def _apply_0038_entity_alias_source(conn) -> None:  # type: ignore[no-untyped-def]
+    """Source-evidence column for entity_aliases (A1: entity 来源传播).
+
+    Entities are derived per turn from name predicates after the cognitive
+    commit (``_post_commit_derived``), so unlike care there is no commit trace
+    to close on. The alias row is exactly one derivation event, so its lineage
+    is a nullable ``source_evidence_id``: forgetting that evidence deletes the
+    alias and closes the entity only when no other alias keeps it alive.
+    Pre-existing rows and IPC ``ENTITY_RESOLVE`` writes stay NULL (no account
+    to close on -- the slice doc records that boundary).
+    """
+
+    await _ensure_column(conn, "entity_aliases", "source_evidence_id", "TEXT")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

@@ -27,7 +27,9 @@ class EntityRegistry:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
-    async def resolve_or_create(self, label: str, *, entity_type: str = "person") -> dict[str, Any]:
+    async def resolve_or_create(
+        self, label: str, *, entity_type: str = "person", source_evidence_id: str | None = None
+    ) -> dict[str, Any]:
         lab = label.strip()
         if not lab:
             raise ValueError("empty label")
@@ -65,9 +67,15 @@ class EntityRegistry:
                 ),
                 {"id": eid, "type": entity_type, "label": lab, "ts": now},
             )
+            # The alias row is one derivation event; its evidence is what the
+            # forget closure deletes on (0038). NULL keeps the write legal for
+            # IPC/existing callers -- such aliases never close via propagation.
             await conn.execute(
-                text("INSERT INTO entity_aliases (alias, entity_id) VALUES (:a, :id)"),
-                {"a": lab, "id": eid},
+                text(
+                    "INSERT INTO entity_aliases (alias, entity_id, source_evidence_id) "
+                    "VALUES (:a, :id, :ev)"
+                ),
+                {"a": lab, "id": eid, "ev": source_evidence_id},
             )
         return {
             "entity_id": eid,
@@ -99,11 +107,16 @@ class EntityRegistry:
             for row in rows
         ]
 
-    async def add_alias(self, entity_id: str, alias: str) -> None:
+    async def add_alias(
+        self, entity_id: str, alias: str, *, source_evidence_id: str | None = None
+    ) -> None:
         async with self._engine.begin() as conn:
             await conn.execute(
-                text("INSERT OR IGNORE INTO entity_aliases (alias, entity_id) VALUES (:a, :id)"),
-                {"a": alias.strip(), "id": entity_id},
+                text(
+                    "INSERT OR IGNORE INTO entity_aliases "
+                    "(alias, entity_id, source_evidence_id) VALUES (:a, :id, :ev)"
+                ),
+                {"a": alias.strip(), "id": entity_id, "ev": source_evidence_id},
             )
 
     async def merge(self, from_id: str, to_id: str) -> bool:
