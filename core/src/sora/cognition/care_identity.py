@@ -43,7 +43,8 @@ class CareStore:
                 await conn.execute(
                     text(
                         "SELECT pref_id, topic, preference FROM care_preferences "
-                        "WHERE (:for_model = 0 OR memory_revision = "
+                        "WHERE status = 'active' "
+                        "AND (:for_model = 0 OR memory_revision = "
                         "(SELECT revision FROM memory_context_state WHERE id = 1)) "
                         "ORDER BY created_at DESC LIMIT 50"
                     ),

@@ -4834,7 +4834,8 @@ B4 R6 追加 `0033_step_catchup_index`（断线补发查询的部分索引），
 B4 R12 追加 `0034_autonomy_config_ledger`（自治开关/预算的运行时决策账本），
 C3-a 追加 `0035_reflection_provisional`（反思的待确认标记列），
 C3-b 追加 `0036_reflection_archive_index`（保留策略只看活行的部分索引），
-当前迁移计划共 35 个迁移，35 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
+care 来源传播追加 `0037_care_preference_status`（偏好的生命周期状态列），
+当前迁移计划共 36 个迁移，36 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
 本轮输出，不取自「旧总数 + 新增个数」——本仓的数字纪律就是从这一类偏差来的。）
 
 ## 6.90 思考型网关让「输出上限」变成假的：受控调用加显式开关（2026-10-05）
@@ -5589,3 +5590,32 @@ EXIT=0（本片只加判据、不加用例，计数不变）。
 `installer/assemble_probe.ps1` 的探针混了，所以"未单独跑"的理由是错的、缺口也是真的。
 跑完 `tasklist` 里 `sora-core.exe` 计数 0（`kill_tree` 生效），临时根落在
 `sora-perf-scratch/sora-freeze-smoke-*` 且仓内无残留。
+
+## 6.109 care 来源传播：「我对 X 敏感」随来源遗忘一起死（2026-10-07）
+
+路线图表内工程项清完之后，代码里注册在案的「不足」还剩两处：
+`KNOWN_UNCOVERED_PROPAGATION` 上的 `care` 与 `entity`。本片闭掉 **care**——
+用户说「我对香菜比较敏感」经认知提交写成 `care_preferences`，但该表没有
+status 列、`source` 列存的是类别不是证据引用，于是**遗忘来源后偏好继续活着
+进 prompt**。这是注册表上最后一个实际影响模型上下文的未接面。
+
+- **机制零新发明**：care 的写入已在认知提交事务里，`apply_care` 返回的
+  `pref_id` 与周期证据**本来就在** `commit_traces` 里——缺的只有三件：
+  迁移 `0037_care_preference_status`（`_ensure_column` 补 `status`，默认
+  active）、注册表规则（镜像 inner：`trace_change_ids` + `change_id_key=pref_id`，
+  关闭时状态置 forgotten、偏好文本与敏感词一并清空、tombstone 落
+  `care_preference`）、读面 `list_preferences` 加 `AND status='active'`。
+  `KNOWN_UNCOVERED` 摘除 care——摘除后若规则缺失，lifecycle 的 fail-closed
+  raise 当场炸出来。
+- **反证测试的例子换人了**：`test_an_unknown_commit_owner_is_reported_not_silently_kept`
+  原来写死"摘除 care 应重现"——那条探针等的就是今天；care 被覆盖后示例换成
+  仍是缺口的 `entity`。
+- **新增 `tests/test_care_source_propagation.py` 3 条**：集成（生产形状提交 →
+  forget → 两种读面皆空、行三处清空、tombstone 落账）+ **负对照**（回退写入
+  无 trace 账、遗忘后照旧存活——钉住边界而不是美化）+ 注册表钉。
+  迁移计数钉全部派生自 `MIGRATION_IDS`，无需手改。
+
+Verification：`test_care_source_propagation + test_forget_propagation` **15 passed**；
+ruff 全范围、全量 pytest、`doc_claims.py` 读数见切片文档
+`care-source-propagation-20261007.md` [S5]（S4 如实记：回退写入与迁移前存量行
+无账可查，关不掉；`entity` 需独立设计）。

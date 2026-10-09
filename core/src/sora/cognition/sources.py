@@ -129,6 +129,20 @@ SOURCE_PROPAGATION_RULES: tuple[SourcePropagationRule, ...] = (
         content_column="content",
         note="私密思绪的来源被遗忘后内容一并清空；export 路径同时按 status 拒绝。",
     ),
+    SourcePropagationRule(
+        source_kind="evidence",
+        action="trace_change_ids",
+        owner="care",
+        target_table="care_preferences",
+        change_id_key="pref_id",
+        target_type="care_preference",
+        close_sql="UPDATE care_preferences SET status = 'forgotten', preference = '', "
+        "topic = '' WHERE pref_id IN :ids",
+        content_column="preference",
+        note="「我对 X 敏感」这类偏好的来源被遗忘后状态关闭、文本与敏感词一并清空；"
+        "读面按 status 过滤。提交器未接线的回退写入与迁移前存量行无 trace 账，"
+        "关不掉（切片文档 S4 记账）。",
+    ),
     # --- evidence closures already implemented via source_evidence_id ---
     SourcePropagationRule(
         source_kind="evidence",
@@ -236,7 +250,6 @@ STATELESS_PROPAGATION_OWNERS: dict[str, str] = {
 # Owners known NOT to propagate today. Entries here are the auditable
 # "未接入" list the roadmap requires before anyone may claim 全域删除完成.
 KNOWN_UNCOVERED_PROPAGATION: dict[str, str] = {
-    "care": "care_preferences 无 status/来源列，关闭需先做迁移补列（本轮范围外）。",
     "entity": "实体与观察派生未接入来源传播（11.1 自述遗留），需独立切片。",
 }
 

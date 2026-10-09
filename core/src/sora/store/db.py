@@ -42,6 +42,7 @@ STEP_CATCHUP_INDEX_MIGRATION_ID = "0033_step_catchup_index"
 AUTONOMY_CONFIG_MIGRATION_ID = "0034_autonomy_config_ledger"
 REFLECTION_PROVISIONAL_MIGRATION_ID = "0035_reflection_provisional"
 REFLECTION_ARCHIVE_INDEX_MIGRATION_ID = "0036_reflection_archive_index"
+CARE_PREFERENCE_STATUS_MIGRATION_ID = "0037_care_preference_status"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -81,6 +82,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     AUTONOMY_CONFIG_MIGRATION_ID,
     REFLECTION_PROVISIONAL_MIGRATION_ID,
     REFLECTION_ARCHIVE_INDEX_MIGRATION_ID,
+    CARE_PREFERENCE_STATUS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -343,6 +345,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (AUTONOMY_CONFIG_MIGRATION_ID, _apply_0034_autonomy_config_ledger),
         (REFLECTION_PROVISIONAL_MIGRATION_ID, _apply_0035_reflection_provisional),
         (REFLECTION_ARCHIVE_INDEX_MIGRATION_ID, _apply_0036_reflection_archive_index),
+        (CARE_PREFERENCE_STATUS_MIGRATION_ID, _apply_0037_care_preference_status),
     )
 
 
@@ -2197,6 +2200,22 @@ async def _apply_0036_reflection_archive_index(conn) -> None:  # type: ignore[no
             "ON reflections (created_at) WHERE status = 'active'"
         )
     )
+
+
+async def _apply_0037_care_preference_status(conn) -> None:  # type: ignore[no-untyped-def]
+    """Status column for care_preferences (A1: care 来源传播).
+
+    The care owner writes through the cognitive commit, so ``commit_traces``
+    already records each inserted ``pref_id`` against the turn's evidence --
+    the same lineage the world/culture/inner closures run on. What the table
+    never had is a lifecycle state: a forgotten source could not close the
+    preference, and「我对 X 敏感」kept reaching the prompt after the user
+    erased the evidence it came from. Rows default to ``active``; the closure
+    (trace_change_ids, sources.py) moves them to ``forgotten`` and blanks the
+    text, and the read face filters on the status.
+    """
+
+    await _ensure_column(conn, "care_preferences", "status", "TEXT NOT NULL DEFAULT 'active'")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

@@ -86,10 +86,12 @@ def test_an_unknown_commit_owner_is_reported_not_silently_kept() -> None:
 
     assert uncovered_propagation_owners({"memory", "brand_new_owner"}) == ["brand_new_owner"]
     # The known-uncovered list is an auditable gap, not a silent pass: dropping
-    # care's entry must surface care again.
-    reduced_uncovered = {k: v for k, v in KNOWN_UNCOVERED_PROPAGATION.items() if k != "care"}
+    # entity's entry must surface entity again. (care left this list when its
+    # trace-closure rule landed — dropping a covered owner's rule is what the
+    # registry-row probe below catches.)
+    reduced_uncovered = {k: v for k, v in KNOWN_UNCOVERED_PROPAGATION.items() if k != "entity"}
     covered = covered_propagation_owners() | set(reduced_uncovered)
-    assert "care" not in covered
+    assert "entity" not in covered
 
 
 def test_registry_rules_are_declared_not_generated() -> None:
