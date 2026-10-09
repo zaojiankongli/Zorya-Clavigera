@@ -14,7 +14,9 @@ what makes "every derived table is explicit" checkable instead of tribal.
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+import contextlib
+from collections.abc import AsyncIterator, Iterable
+from contextvars import ContextVar
 from dataclasses import dataclass
 from typing import Any
 
@@ -320,6 +322,40 @@ def parse_refs(refs: list[str]) -> list[SourceRef]:
     return [SourceRef.parse(ref) for ref in refs]
 
 
+# Transaction-scoped member cache (E2, design: validate-refs-merge-design-20261009).
+# One cognitive commit validates the same cycle evidence more than once: the
+# batch validates each owner's refs, and ``apply`` callbacks (episode
+# create/continue) re-validate the very refs the enclosing batch just proved
+# live, inside the same write transaction. Under SQLite's single-writer lock a
+# tombstone cannot appear mid-transaction, so a member (kind, target_id) proven
+# live once inside the transaction cannot become invalid before it ends. The
+# cache is member-level, so partial overlaps dedupe too, and it is
+# per-transaction by construction: the scope never outlives the ``engine.begin()``
+# block that opened it, so a forget interleaving *between* transactions is
+# always re-checked by the next one. Failed validations add no members.
+_VALIDATED_REF_MEMBERS: ContextVar[set[tuple[str, str]] | None] = ContextVar(
+    "sora_validated_ref_members", default=None
+)
+
+
+@contextlib.asynccontextmanager
+async def validation_scope() -> AsyncIterator[None]:
+    """Open a member cache valid for exactly one write transaction.
+
+    Enter together with ``engine.begin()`` (async, so the two combine in one
+    ``async with``). Exiting always drops the cache -- there is no
+    cross-transaction staleness by construction. Using this around read-only
+    work or across several transactions is a bug by contract: the safety
+    argument is the writer lock held for the scope's whole lifetime.
+    """
+
+    token = _VALIDATED_REF_MEMBERS.set(set())
+    try:
+        yield
+    finally:
+        _VALIDATED_REF_MEMBERS.reset(token)
+
+
 async def validate_refs(conn: AsyncConnection, refs: list[str]) -> list[SourceRef]:
     """Fail-closed existence + tombstone validation for a batch of references.
 
@@ -327,20 +363,32 @@ async def validate_refs(conn: AsyncConnection, refs: list[str]) -> list[SourceRe
     raises :class:`SourceValidationError` otherwise. The batch is atomic from
     the caller's perspective: either every reference is usable or none are.
     Existence and tombstone checks share one SQL statement for the full batch.
+
+    Inside a :func:`validation_scope`, members already proven live in this
+    transaction are filtered out first and an all-known batch costs zero SQL;
+    only successes extend the cache. Outside a scope the behaviour is
+    byte-identical to before the cache existed.
     """
     parsed = parse_refs(refs)
     if not parsed:
         return parsed
+    members = _VALIDATED_REF_MEMBERS.get()
+    if members is None:
+        unknown = parsed
+    else:
+        unknown = [p for p in parsed if (p.kind, p.target_id) not in members]
+        if not unknown:
+            return parsed
     table_expr = " UNION ALL ".join(
         f"SELECT :k{i} AS kind, :id{i} AS target, "
         f"EXISTS(SELECT 1 FROM {table} WHERE {pk} = :id{i}) AS found, "
         f"EXISTS(SELECT 1 FROM memory_tombstones WHERE target_id = :id{i}) "
         "AS tombstoned"
-        for i, p in enumerate(parsed)
+        for i, p in enumerate(unknown)
         for table, pk in (_KIND_TABLES[p.kind],)
     )
     params: dict[str, Any] = {}
-    for i, p in enumerate(parsed):
+    for i, p in enumerate(unknown):
         params[f"k{i}"] = p.kind
         params[f"id{i}"] = p.target_id
     rows = (
@@ -360,4 +408,6 @@ async def validate_refs(conn: AsyncConnection, refs: list[str]) -> list[SourceRe
         raise SourceValidationError(
             "tombstoned source refs: " + ", ".join(sorted(blocked))
         )
+    if members is not None:
+        members.update((p.kind, p.target_id) for p in unknown)
     return parsed

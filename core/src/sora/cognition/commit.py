@@ -12,7 +12,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
-from sora.cognition.sources import validate_refs
+from sora.cognition.sources import validate_refs, validation_scope
 
 
 def _utc_now() -> str:
@@ -127,7 +127,11 @@ class CognitiveCommitter:
         """
         if not changes:
             raise ValueError("commit_many requires at least one change")
-        async with self._engine.begin() as conn:
+        # One member cache for the whole batch transaction: owner refs and the
+        # refs re-validated inside ``apply`` callbacks (episode create/continue)
+        # dedupe at member level, and the cache dies with this transaction
+        # (design: validate-refs-merge-design-20261009).
+        async with self._engine.begin() as conn, validation_scope():
             # SQLite's single writer lock makes the read/compare/apply sequence
             # indivisible from another cognitive commit. The same statement
             # takes that lock and claims the next revision, so the counter is
@@ -162,21 +166,18 @@ class CognitiveCommitter:
             # and could in principle validate one set of refs while tracing
             # another. Resolution stays in apply order: validate_after may read
             # state an earlier change's apply just created (cycle evidence).
-            # Re-validation of an identical ref set is skipped - this
-            # transaction holds SQLite's single writer lock, so refs proven to
-            # exist earlier in the batch cannot have changed since (typical
-            # turn: every owner cites the same cycle evidence).
+            # Duplicate validation is deduped at member level inside
+            # validate_refs under this batch's validation_scope -- which also
+            # covers apply callbacks re-validating the batch's own refs and
+            # partial overlaps the old set-level skip could not see.
             validated_refs: list[list[str]] = []
-            seen_validated: set[tuple[str, ...]] = set()
             for ch in changes:
                 refs = ch.validate_after if ch.validate_after is not None else ch.evidence
                 if callable(refs):
                     refs = refs()
                 refs = list(refs or [])
-                ref_key = tuple(refs)
-                if refs and ref_key not in seen_validated:
+                if refs:
                     await validate_refs(conn, refs)
-                    seen_validated.add(ref_key)
                 validated_refs.append(refs)
                 result = await ch.apply(conn)
                 if result:
