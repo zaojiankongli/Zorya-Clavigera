@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { appendUtterance, clearUtterances, stopSpeaking } from "../audio/speak";
+import { stripInjectedFences } from "../security/fence";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
 
@@ -352,14 +353,18 @@ export function useCompanion() {
         const id = p.message_id as string;
         let message = messages.value.find((m) => m.id === id);
         if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined }; messages.value.push(message); }
-        message.content += (p.text as string) || "";
+        // H3: the rendered face is defended independently of Core — a fence-
+        // shaped marker in a delta never accumulates into visible content.
+        message.content += stripInjectedFences((p.text as string) || "");
         // The terminal delta carries no text but does carry done=true: it is the
         // success-path end of the run, so the message stops streaming here.
         if (p.done) message.status = "complete";
         syncActiveRun();
       } else if (reply.type === "conversation.message") {
         const message = messages.value.find((m) => m.id === p.id);
-        if (message) Object.assign(message, { content: p.content ?? message.content, status: p.status ?? message.status });
+        const incoming = p.content == null ? undefined : stripInjectedFences(String(p.content));
+        if (message) Object.assign(message, { content: incoming ?? message.content, status: p.status ?? message.status });
+        else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming });
         else messages.value.push(p as unknown as ChatMessage);
         syncActiveRun();
       } else if (reply.type === "conversation.run_state") {

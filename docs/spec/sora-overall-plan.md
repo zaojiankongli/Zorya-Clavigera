@@ -1645,6 +1645,19 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 
 ### 11.9 有证据的成长与长期保留：进行中（身份版本化纵向已验证）
 
+**当前增量（2026-10-10 晚；H3 记忆围栏输出侧清洗，Hermes 借鉴第一片）**：
+注入标签成为系统保留字——`sora.cognition.fence.sanitize_injected_fences`
+（成对块/残缺标签/System note 同形 → 可见占位）接入用户消息入口、
+assistant 流持久化、history/snapshot 读侧防御四处；壳 `security/fence.ts`
+在 delta/message 两分支独立防御（Core 回归时 UI 仍是干净面）。动机：
+E6 把用户原话 `q` 注进 prompt 后，输出侧此前无人防守——用户引用注入
+格式或模型模仿格式都不再能以原形进入证据库/历史/渲染面。单元 7 +
+集成 1 + memory e2e 13 步（含全链伪造围栏与壳独立驱动两步）；变异
+M1/M2/M3 全红证。全量 pytest 1887/10/3、eval_all OK。详见
+`memory-fence-output-sanitize-20261010.md`（调研背景：
+`hermes-borrowing-survey-20261010.md` §H3）。
+
+
 **状态快照（2026-10-10，波次二后）**：身份版本化/private inner 出站门/
 归档恢复已闭；E6 证据引用注入已闭（q 引文 + 预算感知截断，LIFE-04
 回归当场抓回）；E10 跨日成长脚本化场景已闭。仍开放：F1 真模型预算

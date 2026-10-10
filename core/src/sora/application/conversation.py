@@ -8,6 +8,8 @@ from enum import StrEnum
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.cognition.fence import sanitize_injected_fences
+
 
 class MessageStatus(StrEnum):
     STREAMING = "streaming"
@@ -325,7 +327,11 @@ class ConversationStore:
                 id=r[0],
                 conversation_id=r[1],
                 role=r[2],
-                content=r[3],
+                # H3 read-side defense, same as snapshot(): legacy rows with
+                # fence-shaped markers are cleaned on the way out. Applies
+                # to both display and for_model reads — the model history
+                # must not re-learn the marker shape from old rows either.
+                content=sanitize_injected_fences(r[3]),
                 status=r[4],
                 run_id=r[5],
                 seq=int(r[6] or 0),
@@ -514,6 +520,10 @@ class ConversationStore:
 
     async def snapshot(self, conversation_id: str | None = None) -> dict:
         """Authoritative app snapshot for any window (M1 consistency)."""
+        # H3 read-side defense: rows written before the fence sanitize
+        # existed (or by any path that bypassed it) are cleaned on the way
+        # out, so legacy fence-shaped markers never reach a client even
+        # though history stays append-only.
         convs = await self.list_conversations(limit=5)
         cid = conversation_id or (convs[0]["id"] if convs else None)
         messages: list[dict] = []
@@ -523,7 +533,7 @@ class ConversationStore:
                     {
                         "id": m.id,
                         "role": m.role,
-                        "content": m.content,
+                        "content": sanitize_injected_fences(m.content),
                         "status": m.status,
                         "run_id": m.run_id,
                         "seq": m.seq,

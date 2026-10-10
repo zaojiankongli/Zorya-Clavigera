@@ -33,6 +33,7 @@ from sora.cognition.extractors import (
     ExtractionPipeline,
     semantic_strategy_from_env,
 )
+from sora.cognition.fence import sanitize_injected_fences
 from sora.cognition.object_scope import granularity_gap
 from sora.cognition.query_intent import QueryIntent
 from sora.cognition.query_safety import classify_query_safety
@@ -370,6 +371,12 @@ class RunController:
         content = text.strip()
         if not content:
             raise ValueError("empty message")
+        # H3: injection fences are system reserved words. The user's own
+        # message must not carry them into the evidence store (where E6's
+        # q-quote would round-trip them back into prompts) or the persisted
+        # transcript. Sanitized ONCE here: every downstream write (message
+        # row, evidence, extraction) receives the same cleaned string.
+        content = sanitize_injected_fences(content)
         if conversation_id is None:
             conversation_id = await self._store.create_conversation()
 
@@ -1230,6 +1237,11 @@ class RunController:
         first_delta_seen = False
 
         async def _persist_content(delta: str) -> None:
+            # H3: model output is an untrusted channel too — a fence-shaped
+            # block in a reply must not persist as if the system injected it.
+            # The no-marker path returns the same object (one substring
+            # check), so stream persistence keeps its per-delta cost.
+            delta = sanitize_injected_fences(delta)
             with timing.measure("stream.persistence"):
                 await self._store.append_message_content(assistant_msg, delta)
             timing.increment("persistence_write_count")
