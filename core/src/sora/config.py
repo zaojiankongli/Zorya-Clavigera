@@ -278,6 +278,7 @@ PROVIDER_STATUS: dict[str, str] = {
     "asr": "disabled",
     "tts": "disabled",
     "embedding": "disabled",
+    "decision": "disabled",
     "vision": "disabled",
     "omni": "disabled",
 }

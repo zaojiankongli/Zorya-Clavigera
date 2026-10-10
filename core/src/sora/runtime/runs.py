@@ -34,8 +34,8 @@ from sora.cognition.extractors import (
     semantic_strategy_from_env,
 )
 from sora.cognition.fence import sanitize_injected_fences
-from sora.cognition.object_scope import granularity_gap
-from sora.cognition.query_intent import QueryIntent
+from sora.cognition.object_scope import granularity_gap, infer_object_scope
+from sora.cognition.query_intent import QueryIntent, time_scope_of
 from sora.cognition.query_safety import classify_query_safety
 from sora.cognition.relationship import ingest_user_signal_on
 from sora.cognition.retrieval import (
@@ -43,6 +43,7 @@ from sora.cognition.retrieval import (
     encode_query_for_embedding,
     match_query_prototype,
     query_needs_semantic_rewrite,
+    query_object_hint,
 )
 from sora.cognition.salience import importance_signal_from_fields
 from sora.persona.assembly import build_persona
@@ -79,6 +80,13 @@ from sora.runtime.timing import (
     register_prompt_source_stages,
 )
 from sora.vector_math import finite_embedding_vector
+
+# Minimum calibrated probability a decision-model predicate match needs before
+# it may drive retrieval (system-one-classifier-20261011 §3.2). Below this the
+# rewrite stays None and retrieval proceeds on the raw query -- a weak guess
+# from System One must not narrow the candidate set.
+_DECISION_REWRITE_MIN_PROB = 0.6
+
 
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 ContextTraceSink = Callable[[dict[str, Any]], None]
@@ -139,6 +147,7 @@ class RunController:
         embedding: Any | None = None,
         intentions: Any | None = None,
         initiatives: Any | None = None,
+        decision: Any | None = None,
         extractors: Sequence[Any] | None = None,
         max_tool_rounds: int = 3,
         prompt_registry: PromptAssemblyRegistry | None = None,
@@ -192,6 +201,12 @@ class RunController:
         self._embedding = embedding
         self._intentions = intentions
         self._initiatives = initiatives
+        # System One decision model (ports/decision.py): None means the
+        # zero-provider DisabledDecision -- every rule fallback stays intact
+        # and byte-identical with the pre-port behavior.
+        from sora.ports.decision import DisabledDecision
+
+        self._decision = decision if decision is not None else DisabledDecision()
         # B4.3: the user taking the floor withdraws permission for background
         # work to keep going. Typed as Any to keep runtime free of an import
         # edge into the application layer; the real assembly always passes one.
@@ -2065,26 +2080,92 @@ class RunController:
         safety_profile = classify_query_safety(user_text)
         if safety_profile is not None:
             return QueryIntent.safety_abstain(safety_profile)
-        if (
-            vector_mode in {"", "disabled"}
-            or self._embedding is None
-            or not query_needs_semantic_rewrite(user_text)
-        ):
+        if not query_needs_semantic_rewrite(user_text):
             return None
+        if vector_mode not in {"", "disabled"} and self._embedding is not None:
+            try:
+                query_vector = finite_embedding_vector(
+                    await self._embedding.embed(user_text.strip())
+                )
+            except Exception:
+                query_vector = None
+            if query_vector is not None:
+                proto = match_query_prototype(
+                    query_vector, await self._prototype_vectors_for(), query=user_text
+                )
+                if proto is not None:
+                    return QueryIntent.from_prototype(user_text, proto)
+        # System One fallback (system-one-classifier-20261011 §3.2.1): rules
+        # and prototype matching found no predicate, so determinism is already
+        # lost -- the decision model may recover the intent from the long tail.
+        # A missing/failed decider returns None and behavior is byte-identical
+        # with the pre-port code path.
+        return await self._decision_rewrite(user_text)
+
+    async def _decision_rewrite(self, user_text: str) -> QueryIntent | None:
+        """Ask the decision model which registered predicate this query names.
+
+        Rules-first discipline is structural here: this method only runs after
+        lexical parse AND prototype matching both declined the query, so a
+        configured decider costs nothing on the turns rules already read.
+        """
+        from sora.ports.decision import DecisionQuestion
+
+        options: list[str] = []
+        for prototype in PREDICATE_PROTOTYPES:
+            if prototype.predicate is not None and prototype.predicate not in options:
+                options.append(prototype.predicate)
+        if not options:
+            return None
+        question: DecisionQuestion = {
+            "kind": "choice",
+            "question": "用户这句话在问哪一类记忆事实？（都不是选 none）",
+            "options": [*options, "none"],
+            "description": (
+                "谓语含义：likes=喜欢的东西；dislikes=不喜欢/讨厌的东西；"
+                "name=称呼；lives_in=居住地；sensitive_to=敏感/不适/边界；"
+                "works_as=职业；has_pet=养的宠物；likes_season=喜欢的季节；"
+                "routine=日常作息；origin=老家；skill=擅长的技能；"
+                "possession=拥有的物品；team=团队情况；none=不属于任何一类"
+            ),
+        }
         try:
-            query_vector = finite_embedding_vector(
-                await self._embedding.embed(user_text.strip())
-            )
+            answer = await self._decision.decide(user_text, [question])
         except Exception:
             return None
-        if query_vector is None:
+        if not answer or len(answer[0]) != len(question["options"]):
             return None
-        proto = match_query_prototype(
-            query_vector, await self._prototype_vectors_for(), query=user_text
+        probs = answer[0]
+        best = max(range(len(probs)), key=probs.__getitem__)
+        if probs[best] < _DECISION_REWRITE_MIN_PROB:
+            return None
+        predicate = question["options"][best]
+        if predicate == "none":
+            return None
+        # The canonical query is the prototype's stable text, never the raw
+        # query -- retrieval_query()'s contract ("never reintroduces the raw
+        # query or arbitrary provider text") holds for provider intents too.
+        prototype = next(
+            (
+                item
+                for item in PREDICATE_PROTOTYPES
+                if item.predicate == predicate and not item.unrecorded
+            ),
+            None,
         )
-        if proto is None:
+        if prototype is None:
             return None
-        return QueryIntent.from_prototype(user_text, proto)
+        return QueryIntent(
+            profile_id=f"decision:{predicate}",
+            canonical_query=prototype.canonical_query,
+            predicate=predicate,
+            time_scope=time_scope_of(user_text),
+            answerability="candidate",
+            confidence=probs[best],
+            source="provider",
+            object_hint=query_object_hint(user_text),
+            object_scope=infer_object_scope(user_text, predicate),
+        )
 
     async def _index_assertions(self, assertion_ids: list[str]) -> None:
         if self._indexing is None:

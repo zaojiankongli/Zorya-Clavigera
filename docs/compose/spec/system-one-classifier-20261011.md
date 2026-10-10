@@ -1,7 +1,8 @@
 # 分类模型层（System One）调研与端口设计（2026-10-11）
 
-状态：调研完成；端口设计定稿；**实现待触发**（零 Provider 默认下，端口
-先立形状，接线等用户配置——与 embedding 端口同 posture）
+状态：调研完成；**端口与 C2 接线已实现（2026-10-11 本批）**——
+`ports/decision.py` + `_rewrite_query` 兜底 + app 装配 + PROVIDER_STATUS
+`decision` 位 + Rust 白名单 18 项；C3/C4 接线按实测需要触发
 触发来源：用户方向指示（2026-10-11）——「分类或意图识别可以优化，支持
 引入像 JEFF 这种 System One 模型；Cloudflare 也发布了三款」。
 
@@ -162,3 +163,31 @@ class ClefDecision: ...       # Workers AI REST：state+questions→probs
   的候选证据接线也已在（`step_outcome.make_step_success_observer`，
   产物 lineage → 一次性候选），闭环缺的只剩「reflection 结论回写
   提示词面」一段，属 C3 域，不因本片重排。
+
+## 6. 实现记录（2026-10-11 本批，[S2]–[S4]）
+
+按用户裁定「逐项出计划组装进来，有必要才做」执行的最小集：
+
+- **做了**：`ports/decision.py`（DecisionModel Protocol / DisabledDecision /
+  ClefDecision / build_decision；settings 解析 env>provider-env，密钥只进
+  Authorization 头）；C2 接线（`_rewrite_query` 结构重排：安全门 → 词法
+  gate → embedding 原型 → **decision 兜底**；provider intent 用原型
+  canonical 文本，不携带原始问句——`retrieval_query()` 的契约对 provider
+  源同样成立）；`_DECISION_REWRITE_MIN_PROB=0.6`（弱猜测不缩窄候选集）；
+  `QueryIntentSource="provider"` 首次有了生产产生者；app.py 装配；
+  PROVIDER_STATUS 加 `decision` 位；Rust PROVIDER_ENV_ALLOWLIST 14→18。
+- **没做（记录触发条件）**：C3 元认知三择接线（等 C2 实测证明分类质量
+  值得）；C4 provider_assisted basis（等 salience 长尾实测缺口）；Clef
+  真实 API 冒烟（等用户配 token；适配器形状按公开文档实现，响应解析
+  宽容多形态、解不出返回 None 不猜）。
+- 一个实现自由度：`_rewrite_query` 原逻辑 embedding 缺位时直接 return
+  None（vector gate 短路一切）；重排后 decision 兜底在 embedding 缺位时
+  **也可达**——这是有意的（System One 不依赖 embedding，纯文本分类），
+  测试 `test_provider_intent_produced_with_prototype_canonical` 在
+  vector_mode="disabled" 下驱动即证明此路径。
+- Verification：`tests/test_decision_model.py` 14 用例（Disabled 恒 None/
+  缺 token 不启用/请求形状+token 不进 URL/响应两形态+解不出不猜/HTTP
+  失败回落/规则命中零调用/缺位与现状逐字节一致=rewrite None/低概率拒绝/
+  provider intent 产生且 canonical 为原型文本/none 选项阻断/time_scope
+  公开复用）；test_provider_status 钉住值更新；定向 55 passed；全量
+  **1910/10/3** exit 0；ruff 全绿；`cargo check` 过（白名单 18 项）。

@@ -34,6 +34,17 @@ def _time_scope(query: str) -> QueryIntentTimeScope:
     return "any"
 
 
+def time_scope_of(query: str) -> QueryIntentTimeScope:
+    """Public read of the temporal-scope tokens for intent builders.
+
+    The decision-model intent path (ports/decision wiring in runs.py) builds a
+    provider-sourced QueryIntent and must read time scope exactly the way the
+    lexical and prototype constructors do -- one vocabulary, not two.
+    """
+
+    return _time_scope(query)
+
+
 def _confidence_bucket(confidence: float | None) -> str:
     if confidence is None:
         return "none"

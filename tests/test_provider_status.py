@@ -36,6 +36,7 @@ def test_provider_status_matches_configured_profiles_without_connecting(monkeypa
         "asr": "disabled",
         "tts": "configured",
         "embedding": "configured",
+        "decision": "disabled",
         "vision": "disabled",
         "omni": "disabled",
     }

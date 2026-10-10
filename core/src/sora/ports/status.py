@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 
 from sora.config import PROVIDER_STATUS
+from sora.ports.decision import decision_settings_from_env
 from sora.ports.embedding import embedding_settings_from_env
 from sora.ports.model_profiles import active_profile_id, openai_settings
 from sora.ports.voice import asr_settings, mimo_settings
@@ -26,4 +27,6 @@ def resolve_provider_status() -> dict[str, str]:
         status["asr"] = "configured"
     if embedding_settings_from_env() is not None:
         status["embedding"] = "configured"
+    if decision_settings_from_env() is not None:
+        status["decision"] = "configured"
     return status

@@ -58,6 +58,7 @@ from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, create_ipc_app, generate_token
 from sora.ports.clock import SystemClock
+from sora.ports.decision import build_decision
 from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
@@ -181,6 +182,8 @@ async def run_forever(
     model_profile = active_profile_id()
     model = build_model(model_profile)
     embedding = build_embedding() if provider_status["embedding"] == "configured" else None
+    # System One decision model (zero-provider default: rules carry everything).
+    decision = build_decision()
     cognition = CognitionStore(engine)
     entities = EntityRegistry(engine)
     attention = AttentionStore(engine)
@@ -373,6 +376,7 @@ async def run_forever(
         embedding=embedding,
         intentions=intentions,
         initiatives=initiatives,
+        decision=decision,
         step_coordinator=step_coordinator,
     )
     ctx.runs = runs

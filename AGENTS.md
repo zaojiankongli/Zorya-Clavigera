@@ -111,6 +111,8 @@ pnpm tauri dev
 | `SORA_MODEL_PROFILE` | offline-v1 / pydantic-ai-test / openai-compatible-default |
 | `SORA_OPENAI_API_KEY` | OpenAI 兼容网关（无则回退 offline） |
 | `SORA_OPENAI_DISABLE_THINKING` | 受控调用附带 `enable_thinking:false`（默认关）。思考型网关把思维链算进 `completion_tokens` 且不受 `max_tokens` 约束，于是记在预算里的输出上限是假的；仅受控路径发送，普通聊天不带 |
+| `SORA_DECISION_PROFILE` | System One 分类模型（disabled 默认；clef 启用） |
+| `SORA_CLEF_ACCOUNT_ID` / `SORA_CLEF_API_TOKEN` / `SORA_CLEF_MODEL` | Cloudflare Clef 决策模型（token 不进日志；默认 clef-flash） |
 | `SORA_EMBEDDING_PROFILE` | Provider 评测 profile 标签（未设时从 base URL 主机名派生；不影响运行时配置） |
 | `SORA_EMBEDDING_API_KEY` / `SORA_EMBEDDING_BASE_URL` / `SORA_EMBEDDING_MODEL` | 显式 Provider 评测与可选 embedding 适配器配置 |
 | `SORA_VOICE_PROFILE` | disabled / mimo-tts-template |

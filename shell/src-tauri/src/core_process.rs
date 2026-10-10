@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// file under the data root and passed to the child at spawn time. Keys stay
 /// out of SQLite, IPC payloads and logs — same trust level as the user setting
 /// the variable themselves.
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 14] = [
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 18] = [
     "SORA_MODEL_PROFILE",
     "SORA_OPENAI_BASE_URL",
     "SORA_OPENAI_MODEL",
@@ -33,6 +33,12 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 14] = [
     // Eval-script-only today (rerank model for the provider retrieval eval);
     // allowlisted so a hand-edited config file survives settings-page saves.
     "SORA_RERANK_MODEL",
+    // System One decision model (spec: system-one-classifier-20261011).
+    // Strictly optional; unset/disabled keeps the zero-provider default.
+    "SORA_DECISION_PROFILE",
+    "SORA_CLEF_ACCOUNT_ID",
+    "SORA_CLEF_MODEL",
+    "SORA_CLEF_API_TOKEN",
 ];
 
 pub fn provider_config_path(data_root: &Path) -> PathBuf {
