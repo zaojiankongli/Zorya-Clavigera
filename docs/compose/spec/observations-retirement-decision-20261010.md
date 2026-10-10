@@ -81,7 +81,11 @@ perception 装配移除。理由：
   该次抓红本身是计数纪律在工作的证据）；当前计数 39 在 §6.111
   声明，历史段落 23/24/25/27/29/38 按 append-only 不回改。
 - 门（实际执行）：定向 35 passed（entity_attention + perf_hotpaths
-  迁移数对账 + sqlcipher 迁移记录数）；全量 pytest / ruff / eval_all
-  读数见下方批注（波次二收尾轮）。
+  迁移数对账 + sqlcipher 迁移记录数）；全量 pytest **1853 passed /
+  9 skipped / 3 xfailed**（与 E10 后持平——退役删的测试改成了 pin，
+  数量不增减）；ruff 全绿；eval_all `EVAL_ALL_OK`（827 cases）。
+  过程如实记录：app.py 的批量字符串替换第一次把 import 行弄出尾逗号
+  语法错误（3 个收集错误当场暴露、当场修为单行净 diff）；world.py
+  删类后两个 import 由 ruff --fix 清掉。
 - 复活前置条件（[S4].1）重申：来源列 + _KIND_TABLES 注册 +
   CognitiveCommitter 带账 + 读面产品语义先行。
