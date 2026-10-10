@@ -4836,7 +4836,9 @@ C3-a 追加 `0035_reflection_provisional`（反思的待确认标记列），
 C3-b 追加 `0036_reflection_archive_index`（保留策略只看活行的部分索引），
 care 来源传播追加 `0037_care_preference_status`（偏好的生命周期状态列），
 entity 来源传播追加 `0038_entity_alias_source`（别名行的派生证据列），
-当前迁移计划共 37 个迁移，37 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
+step checkpoint 追加 `0039_step_checkpoint`（`activity_attempts` 的检查点四列，
+被拒草稿与截断半截生成的同事务落库），
+当前迁移计划共 38 个迁移，38 migrations in the plan。这个数字取自 `scripts/doc_claims.py`
 本轮输出，不取自「旧总数 + 新增个数」——本仓的数字纪律就是从这一类偏差来的。）
 
 ## 6.90 思考型网关让「输出上限」变成假的：受控调用加显式开关（2026-10-05）
