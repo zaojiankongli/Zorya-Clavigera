@@ -22,7 +22,7 @@ from sora.application.activity_model_step import (
 )
 from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_should_run
 from sora.application.conversation import ConversationStore
-from sora.application.copresence import CoPresenceStore, JointAttentionStore
+from sora.application.copresence import CoPresenceStore, JointAttentionStore, SharedActivityStore
 from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.life_loop import LifeLoop, run_life_producers, surface_new_candidates
 from sora.application.onboarding import OnboardingService
@@ -243,6 +243,7 @@ async def run_forever(
     goals = GoalLifeStore(engine, clock=clock)
     initiatives = InitiativeStore(engine, clock=clock)
     joint_attention = JointAttentionStore(engine)
+    shared_activity = SharedActivityStore(engine)
     copresence = CoPresenceStore(engine)
     temporal = TemporalRitualStore(engine, clock=clock)
     culture = SharedCultureStore(engine)
@@ -305,6 +306,7 @@ async def run_forever(
         initiatives=initiatives,
         vault_service=vault_service,
         joint_attention=joint_attention,
+        shared_activity=shared_activity,
         copresence=copresence,
         temporal=temporal,
         culture=culture,

@@ -432,6 +432,14 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
         ),
         PerformanceSpec(
+            "shell-copresence-shared-e2e",
+            "e2e_copresence_shared.py",
+            "joint attention highlight and shared activity progress (E9)",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
             "frozen-smoke",
             "frozen_smoke.py",
             "the frozen Core starts and serves",

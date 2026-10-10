@@ -120,7 +120,7 @@ async def test_status_transitions_fail_closed(stores) -> None:
     )
     with pytest.raises(SharedActivityError, match="unknown shared-activity state"):
         await activity.set_status(row["activity_id"], "weird")
-    with pytest.raises(SharedActivityError, match="start.. creates active"):
+    with pytest.raises(SharedActivityError, match="cannot resume an activity that is active"):
         await activity.set_status(row["activity_id"], "active")
     with pytest.raises(SharedActivityError, match="unknown actor"):
         await activity.contribute(

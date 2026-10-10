@@ -72,8 +72,156 @@ async function exitMode() {
   }
 }
 
-watch(() => props.authed, (authed) => { if (authed) void refresh(); });
-onMounted(() => void refresh());
+// --- E9: joint attention highlight + shared activity progress ---
+// The store had six tests and zero callers; this surface is what "capability
+// reaches IPC/runtime" means for shared activities. Companion-side steps stay
+// manual-wait offline ("waiting on her") — a fabricated reading position
+// would violate the honesty rule, so progress is contribution steps only.
+type JointSession = {
+  session_id: string;
+  status: string;
+  target_ref: string;
+  target_type: string;
+  purpose: string;
+};
+type SharedActivity = {
+  activity_id: string;
+  joint_attention_id: string;
+  user_step: string;
+  companion_step: string;
+  shared_progress: number;
+  turn_policy: string;
+  waiting_on: string | null;
+  status: string;
+};
+const joint = ref<JointSession | null>(null);
+const shared = ref<SharedActivity | null>( null);
+const sharedList = ref<SharedActivity[]>([]);
+const sharedBusy = ref(false);
+const sharedError = ref("");
+const stepDraft = ref("");
+const attentionDraft = ref("");
+
+async function refreshJoint() {
+  try {
+    const reply = await props.send("joint.status", {}, ["joint.state"]);
+    const state = reply.payload.session as { sessions?: JointSession[] } | undefined;
+    const sessions = state?.sessions ?? [];
+    joint.value = sessions.find((s) => s.status === "jointly_attending") ?? null;
+  } catch { /* best-effort display read */ }
+}
+
+async function proposeJoint() {
+  const ref = attentionDraft.value.trim();
+  if (!ref) return;
+  sharedBusy.value = true;
+  sharedError.value = "";
+  try {
+    const reply = await props.send(
+      "joint.propose",
+      { target_ref: ref, target_type: "document_range", purpose: "一起看这个", initiator: "user" },
+      ["joint.state"],
+    );
+    const sessionId = (reply.payload.session as { session_id: string }).session_id;
+    await props.send(
+      "joint.ack",
+      { session_id: sessionId, user_action: "看这个" },
+      ["joint.state"],
+    );
+    attentionDraft.value = "";
+    await refreshJoint();
+    await refreshShared();
+  } catch (cause) {
+    sharedError.value = String(cause);
+  } finally {
+    sharedBusy.value = false;
+  }
+}
+
+async function refreshShared() {
+  try {
+    const reply = await props.send("shared.activity.status", {}, ["shared.activity.state"]);
+    sharedList.value = (reply.payload.activities ?? []) as SharedActivity[];
+    shared.value = sharedList.value.find((a) => a.status === "active") ?? sharedList.value[0] ?? null;
+  } catch { /* best-effort display read */ }
+}
+
+async function startShared() {
+  if (!joint.value) return;
+  sharedBusy.value = true;
+  sharedError.value = "";
+  try {
+    const reply = await props.send(
+      "shared.activity.start",
+      { joint_attention_id: joint.value.session_id, turn_policy: "alternating" },
+      ["shared.activity.state"],
+    );
+    shared.value = reply.payload.activity as SharedActivity;
+  } catch (cause) {
+    sharedError.value = String(cause);
+  } finally {
+    sharedBusy.value = false;
+  }
+}
+
+async function contributeStep() {
+  const step = stepDraft.value.trim().slice(0, 200);
+  if (!shared.value || !step) return;
+  sharedBusy.value = true;
+  sharedError.value = "";
+  try {
+    const reply = await props.send(
+      "shared.activity.contribute",
+      { activity_id: shared.value.activity_id, actor: "user", step },
+      ["shared.activity.state"],
+    );
+    shared.value = reply.payload.activity as SharedActivity;
+    stepDraft.value = "";
+  } catch (cause) {
+    sharedError.value = String(cause);
+  } finally {
+    sharedBusy.value = false;
+  }
+}
+
+async function pauseShared() {
+  if (!shared.value) return;
+  sharedBusy.value = true;
+  sharedError.value = "";
+  try {
+    const reply = await props.send(
+      "shared.activity.pause",
+      { activity_id: shared.value.activity_id, waiting_on: "她的部分" },
+      ["shared.activity.state"],
+    );
+    shared.value = reply.payload.activity as SharedActivity;
+  } catch (cause) {
+    sharedError.value = String(cause);
+  } finally {
+    sharedBusy.value = false;
+  }
+}
+
+async function resumeShared() {
+  if (!shared.value) return;
+  sharedBusy.value = true;
+  sharedError.value = "";
+  try {
+    const reply = await props.send(
+      "shared.activity.resume",
+      { activity_id: shared.value.activity_id },
+      ["shared.activity.state"],
+    );
+    shared.value = reply.payload.activity as SharedActivity;
+  } catch (cause) {
+    sharedError.value = String(cause);
+  } finally {
+    sharedBusy.value = false;
+  }
+}
+
+watch(() => props.authed, (authed) => { if (authed) { void refresh(); void refreshJoint(); void refreshShared(); } });
+onMounted(() => { void refresh(); void refreshJoint(); void refreshShared(); });
 </script>
 
 <template>
@@ -90,6 +238,48 @@ onMounted(() => void refresh());
     </header>
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
+    <p v-if="sharedError" class="error" role="alert">{{ sharedError }}</p>
+
+    <!-- E9: joint-attention highlight — the referential surface. Rendered
+         only while a jointly_attending session exists; no session, no bar. -->
+    <div v-if="joint" class="joint-highlight" data-testid="joint-highlight">
+      你们都在看：<strong>{{ joint.target_ref }}</strong>
+      <span v-if="joint.purpose">（{{ joint.purpose }}）</span>
+    </div>
+
+    <!-- E9: shared activity progress. Companion-side steps wait for a model
+         offline; progress is real contribution steps, not reading positions. -->
+    <div class="shared-activity" data-testid="shared-activity">
+      <h2>一起做的事</h2>
+      <template v-if="shared">
+        <div class="shared-progress" :data-shared-status="shared.status">
+          <span data-shared-step-user>{{ shared.user_step || "你还没有出力" }}</span>
+          <span data-shared-step-companion>{{ shared.companion_step || (shared.status === "paused" ? "等待她（暂停中）" : "等待她（需要模型）") }}</span>
+          <span data-shared-count>共同进度 {{ shared.shared_progress }}</span>
+          <span v-if="shared.waiting_on" data-shared-waiting>等：{{ shared.waiting_on }}</span>
+        </div>
+        <div class="shared-actions">
+          <input v-model="stepDraft" class="shared-input" data-testid="shared-step-input"
+            placeholder="你这一步做了什么（≤200 字）" maxlength="200"
+            :disabled="sharedBusy || shared.status !== 'active'" @keydown.enter.prevent="contributeStep" />
+          <button class="exit-button" data-testid="shared-contribute" :disabled="sharedBusy || !stepDraft.trim() || shared.status !== 'active'" @click="contributeStep">记一步</button>
+          <button v-if="shared.status === 'active'" class="exit-button" data-testid="shared-pause" :disabled="sharedBusy" @click="pauseShared">暂停</button>
+          <button v-else-if="shared.status === 'paused'" class="exit-button" data-testid="shared-resume" :disabled="sharedBusy" @click="resumeShared">继续</button>
+        </div>
+      </template>
+      <template v-else-if="joint">
+        <p class="shared-hint">已在一起注意，可以开始一件轮流推进的小事。</p>
+        <button class="exit-button" data-testid="shared-start" :disabled="sharedBusy" @click="startShared">开始共同事项</button>
+      </template>
+      <template v-else>
+        <p class="shared-hint">先指一个你们都在看的东西，共同事项从共同注意开始。</p>
+        <div class="shared-actions">
+          <input v-model="attentionDraft" class="shared-input" data-testid="joint-ref-input"
+            placeholder="在看什么？（如：文档第 3 段、某个项目产物）" maxlength="120" :disabled="sharedBusy" @keydown.enter.prevent="proposeJoint" />
+          <button class="exit-button" data-testid="joint-propose" :disabled="sharedBusy || !attentionDraft.trim()" @click="proposeJoint">就这个，一起看</button>
+        </div>
+      </template>
+    </div>
 
     <div v-if="active" class="mode-active" data-testid="copresence-active">
       <component :is="active.mode === 'focus' ? Eye : active.mode === 'sleep_timer' ? Moon : Coffee" :size="20" />
@@ -130,4 +320,13 @@ onMounted(() => void refresh());
 .mode-active-text p { margin: 0; color: var(--muted); font-size: 11px; }
 .exit-button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #d8b0b6; border-radius: 7px; padding: 7px 12px; background: #f7eced; color: #7d4550; font-size: 12px; flex: none; }
 .error { color: #a2535f; font-size: 12px; margin: 0; }
+.joint-highlight { display: flex; align-items: baseline; gap: 6px; border: 1px solid #cfe0d4; border-left: 4px solid #6fa382; border-radius: 8px; padding: 10px 14px; background: #f2f8f4; font-size: 12.5px; color: #3c5a49; }
+.shared-activity { display: grid; gap: 10px; border: 1px solid var(--line); border-radius: 10px; padding: 16px; background: #fff; }
+.shared-activity h2 { font-size: 14px; font-weight: 550; margin: 0; }
+.shared-progress { display: grid; gap: 4px; font-size: 12.5px; }
+.shared-progress [data-shared-count] { color: var(--muted); font-size: 11.5px; }
+.shared-progress [data-shared-waiting] { color: #9a7b4f; font-size: 11.5px; }
+.shared-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.shared-input { flex: 1; min-width: 200px; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; font-size: 12.5px; }
+.shared-hint { color: var(--muted); font-size: 12px; margin: 0; }
 </style>

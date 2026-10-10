@@ -456,9 +456,30 @@ class SharedActivityStore:
     ) -> dict[str, Any]:
         if status not in SHARED_ACTIVITY_STATES:
             raise SharedActivityError(f"unknown shared-activity state {status}")
-        if status == "active":
-            raise SharedActivityError("start() creates active activities")
         async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT status FROM shared_activities WHERE activity_id = :id"
+                    ),
+                    {"id": activity_id},
+                )
+            ).first()
+            if row is None:
+                raise SharedActivityError("activity not found")
+            current = str(row[0])
+            if status == "active":
+                # Only a pause is resumable: fresh activities come from
+                # start(), and completed/abandoned are terminal (E9 wired
+                # this store to IPC, whose resume command lands here).
+                if current != "paused":
+                    raise SharedActivityError(
+                        f"cannot resume an activity that is {current}"
+                    )
+            elif status != "paused" and current != "active":
+                raise SharedActivityError(
+                    f"cannot move a {current} activity to {status}"
+                )
             await conn.execute(
                 text(
                     "UPDATE shared_activities SET status = :s, waiting_on = :w, "
@@ -504,6 +525,29 @@ class SharedActivityStore:
             "created_at": row[10],
             "updated_at": row[11],
         }
+
+    async def list_active(self, *, limit: int = 10) -> list[dict[str, Any]]:
+        """Newest-first active/paused activities, for the panel's resume list.
+
+        Terminal states (completed/abandoned) are history, not a surface to
+        re-enter; a paused activity stays listed because resume is exactly
+        the handoff point a pause was keeping (E9 IPC status command).
+        """
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT activity_id FROM shared_activities
+                        WHERE status IN ('active', 'paused')
+                        ORDER BY updated_at DESC LIMIT :lim
+                        """
+                    ),
+                    {"lim": max(1, min(int(limit), 50))},
+                )
+            ).all()
+        return [await self.get(str(row[0])) for row in rows]
 
     async def contributions(self, activity_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:

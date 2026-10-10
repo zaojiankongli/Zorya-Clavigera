@@ -1613,8 +1613,21 @@ evidence，弱情境信号显式拒绝，target_type 封闭集合）与 `CoPrese
 会话、暂停保留 `waiting_on` 且暂停期间拒绝贡献（spec 第 5 节 +
 `tests/test_shared_activity.py` 6 项 + IPC 共处流程 WS 测试）；
 `initiative.arbitrate` 在 focus 共处时强制延迟主动候选（Core 决策，壳不能
-覆盖）。Referential Act 高亮、共同阅读进度、真实资产口型与干净机多窗实测
-仍开放。
+覆盖）。真实资产口型与干净机多窗实测仍开放。
+
+**当前增量（2026-10-10；E9 共同注意高亮与共同活动进度，波次二批 3）**：
+SharedActivityStore 首次接到 IPC 与壳面——协议 +5 命令
+（`shared.activity.*`，generate_protocol + drift 门绿）、`CoreContext`
+新槽与 app 装配、store 扩展 resume（paused→active，终态仍 fail-closed）
+与 `list_active`；壳 `CoPresencePanel` 增共同注意高亮条（`jointly_attending`
+才渲染，无会话不渲染有负 pin）与「一起做的事」区（发起/记一步/暂停
+waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**：共同阅读
+进度 = 贡献步进，离线档她的一侧如实显示「等待她（需要模型）」，不虚构
+阅读位置（真模型阅读位置归 F1）；「Referential Act 高亮」收窄为共同注意
+对象高亮（指涉链解析是研究课题，未立项）。Core WS 测试 3 项 + 新 e2e
+`copresence-shared.e2e.mjs` 8 步（已入 perf_all 为第 25 个成员）。
+全量 pytest 1852/9/3、eval_all 827、perf_all 完整档 25 步全绿。
+详见 `referential-highlight-shared-reading-20261010.md`。
 
 **验收**：打包后资源可加载，窗口切换不出现第二身体或第二音频 owner；
 拖动、缩放、命中、点击穿透和隐藏停渲染在 Windows 实测；缺资产有明确降级。

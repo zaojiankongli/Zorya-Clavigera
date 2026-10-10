@@ -77,6 +77,7 @@ class CoreContext:
         initiatives: Any | None = None,
         vault_service: Any | None = None,
         joint_attention: Any | None = None,
+        shared_activity: Any | None = None,
         copresence: Any | None = None,
         temporal: Any | None = None,
         culture: Any | None = None,
@@ -129,6 +130,7 @@ class CoreContext:
         self.initiatives = initiatives
         self.vault_service = vault_service
         self.joint_attention = joint_attention
+        self.shared_activity = shared_activity
         self.copresence = copresence
         self.temporal = temporal
         self.culture = culture
@@ -1274,6 +1276,62 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_conversation_event("copresence.state", {"session": state})
         except JointAttentionError as exc:
             return make_error("copresence_error", str(exc))
+    if envelope.type in {
+        CommandType.SHARED_ACTIVITY_START,
+        CommandType.SHARED_ACTIVITY_CONTRIBUTE,
+        CommandType.SHARED_ACTIVITY_STATUS,
+        CommandType.SHARED_ACTIVITY_PAUSE,
+        CommandType.SHARED_ACTIVITY_RESUME,
+    }:
+        if ctx.shared_activity is None:
+            return make_error("unavailable", "shared activity not initialized")
+        from sora.application.copresence import SharedActivityError
+
+        try:
+            if envelope.type == CommandType.SHARED_ACTIVITY_START:
+                state = await ctx.shared_activity.start(
+                    joint_attention_id=str(envelope.payload.get("joint_attention_id", "")),
+                    participant_roles={
+                        "user": str(envelope.payload.get("user_role", "user")),
+                        "companion": str(
+                            envelope.payload.get("companion_role", "companion")
+                        ),
+                    },
+                    turn_policy=str(envelope.payload.get("turn_policy", "alternating")),
+                    artifact_revision=str(envelope.payload.get("artifact_revision", "")),
+                )
+                return make_conversation_event("shared.activity.state", {"activity": state})
+            if envelope.type == CommandType.SHARED_ACTIVITY_CONTRIBUTE:
+                state = await ctx.shared_activity.contribute(
+                    activity_id=str(envelope.payload.get("activity_id", "")),
+                    actor=str(envelope.payload.get("actor", "user")),
+                    step=str(envelope.payload.get("step", "")),
+                    artifact_revision=str(envelope.payload.get("artifact_revision", "")),
+                    confirmed_by_other=bool(envelope.payload.get("confirmed_by_other", False)),
+                )
+                return make_conversation_event("shared.activity.state", {"activity": state})
+            if envelope.type == CommandType.SHARED_ACTIVITY_PAUSE:
+                state = await ctx.shared_activity.set_status(
+                    str(envelope.payload.get("activity_id", "")),
+                    "paused",
+                    waiting_on=str(envelope.payload.get("waiting_on") or "") or None,
+                )
+                return make_conversation_event("shared.activity.state", {"activity": state})
+            if envelope.type == CommandType.SHARED_ACTIVITY_RESUME:
+                state = await ctx.shared_activity.set_status(
+                    str(envelope.payload.get("activity_id", "")), "active"
+                )
+                return make_conversation_event("shared.activity.state", {"activity": state})
+            activity_id = str(envelope.payload.get("activity_id", ""))
+            if activity_id:
+                state = await ctx.shared_activity.get(activity_id)
+                return make_conversation_event("shared.activity.state", {"activity": state})
+            contributions = await ctx.shared_activity.list_active()
+            return make_conversation_event(
+                "shared.activity.state", {"activities": contributions}
+            )
+        except SharedActivityError as exc:
+            return make_error("shared_activity_error", str(exc))
     if envelope.type == CommandType.CULTURE_MEME_LIST:
         if ctx.culture is None:
             return make_error("unavailable", "culture not initialized")

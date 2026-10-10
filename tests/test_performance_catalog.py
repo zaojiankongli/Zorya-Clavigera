@@ -16,7 +16,7 @@ from sora.performance import (
 
 
 def test_default_performance_registry_is_complete_and_selectable() -> None:
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 24
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 25
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -30,6 +30,7 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "shell-appearance-e2e",
         "shell-life-project-e2e",
         "shell-model-failure-e2e",
+        "shell-copresence-shared-e2e",
     ]
     # loop_lag.py used to be lint-only: nothing ran it, so the bulk-write failures
     # it hits stayed invisible for dozens of rounds.
