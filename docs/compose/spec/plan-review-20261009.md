@@ -112,6 +112,21 @@ H 类项目保持等待用户/外部条件，不以任何 mock 冒充。
 | 判定前置 | E11（observations 接读面或退役） | 先产品判定（与 H4 同类不混谈）：接读面必须先补来源传播，退役则显式删表迁移——两个方向都是工程可执行，但方向选择不是 |
 | 基建 | E12（perf_all 自动触发）+ E13（路线图结构整理） | 无远端无 CI 的现实下做本地半自动（git hook / 计划任务约定），不假装 CI；E13 下沉式整理单独专项，跑 doc_claims + 全文引用扫描防链接腐烂 |
 
+**波次二收口（2026-10-10）**：E5–E13 全部闭项，九个提交
+（`4156152` → `8f41143`）。要点：E5 修正登记项实为族覆盖缺口（regard
+动词族补进守卫）；E7/E11 两个降级/退役判定（watermark 无消费者、
+observations 无账死表），判定理由各入决策文档；E6 当场抓回 LIFE-04
+预算回归并改预算感知截断；E8/E9 补壳面（口型生命周期、共同活动
+IPC+UI）；E10 场景驱动器 + 防化石烟测；E12 本地 pre-push 门（不假装
+CI）；E13 轻量快照整理。集成长尾如实记录：① pytest rootdir 陷阱在
+定向回归复现一次（`-c pyproject.toml` 修）；② E11 批量替换曾弄坏
+import 尾逗号（3 收集错误当场修）；③ E12 裸 bash 在 pytest subprocess
+解析到 WSL 启动器（测试钉 Git Bash 路径）。全量 pytest 最终轮
+**1879 passed / 10 skipped / 3 xfailed**（波次一基线 1809 + 70，含 E12
+hook 测试与 1 个 Git-Bash 路径 skip），eval_all 827 cases 0 failed，
+perf_all 完整档 25 步 OK、quick 档收尾复跑 OK。H 类（D4/F1/F2/H5）一项未动，不以 mock
+冒充。
+
 每片沿用波次一流程：实现文档（[S1]–[S4] + 预注册数字/变异）→ 评审 →
 最窄有意义门合入 → 波次末统一集成门（全量 pytest + eval_all + ruff +
 doc_claims + perf_all + protocol 漂移）→ [S5] 回填。数字纪律：文档只写
