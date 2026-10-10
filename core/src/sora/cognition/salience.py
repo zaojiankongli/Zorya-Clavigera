@@ -185,16 +185,32 @@ _DEEMPHASIS_CUE = re.compile(
 # The filler group reuses _INTENSITY plus the degree words that are not in it.
 # Adding an adverb to _INTENSITY now widens this guard automatically, and widening
 # it can only abstain more, which is the cheap direction.
+#
+# The inner cue word is derived from BOTH negatable families. The guard used to
+# cover only the adjectives, so 并不是不重视 / 也未必不看重 read as a stated
+# retraction while 并不是不重要 abstained - a user defending a fact got it
+# demoted, the same expensive direction one family over (E5, design:
+# double-negation-regard-guard-20261010.md). Single negations cannot trip it:
+# the pattern requires two independent negation words (a declared head, then a
+# literal 不), so 并不重视 stays a de-emphasis. 不得不重视 flips from
+# de-emphasis to abstention with this change - "have to value" is not a
+# demotion, and no test or dataset pinned the old reading.
 _DOUBLE_NEGATION_FILLERS = (
     "完全",
     "说",
     "一点儿",
     "一点",
     "那么",
+    # 得 is the modal frame between the two negations of 不得不X ("have to X").
+    # Without it the guard cannot see 不得不重视, and the inner 不重视 span
+    # reads the sentence as a demotion -- the inverted direction. Widening the
+    # fillers can only abstain more, which is the cheap direction.
+    "得",
     *_INTENSITY.split("|"),
 )
 _DOUBLE_NEGATION = re.compile(
-    rf"{_NEGATION_PREFIX}\s*{_alts(_DOUBLE_NEGATION_FILLERS)}?\s*不{_ADJECTIVE_ALTS}"
+    rf"{_NEGATION_PREFIX}\s*{_alts(_DOUBLE_NEGATION_FILLERS)}?\s*"
+    rf"不{_alts(_IMPORTANCE_ADJECTIVES + _REGARD_VERBS)}"
 )
 _ANAPHORIC_HEADS = (
     "这件事",

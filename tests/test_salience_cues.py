@@ -105,6 +105,8 @@ HELD_OUT_NO_STANCE = (
 HELD_OUT_DOUBLE_NEGATION = (
     ("并非不重要", "double negation states nothing"),
     ("也不是完全不重要", "double negation with an adverb in the middle"),
+    ("并不是不重视这件事", "regard-verb double negation: the user defends the fact"),
+    ("也不是完全不看重", "regard-verb double negation with a filler"),
 )
 
 # In the dataset already, so not evidence about overfitting - kept as guards
@@ -308,6 +310,35 @@ def test_a_single_negation_is_not_read_as_a_double_one(adjective: str) -> None:
     assert reading(f"并不{adjective}") == DEEMPHASIS, adjective
 
 
+@pytest.mark.parametrize("verb", salience._REGARD_VERBS)
+@pytest.mark.parametrize("head", salience._NEGATION_HEADS)
+def test_every_negation_head_doubles_with_every_regard_verb(
+    head: str, verb: str
+) -> None:
+    """The guard covers both negatable families, or one side drifts again.
+
+    Derived from both source tuples like the adjective version: the guard used
+    to end in the adjectives only, so 并不是不重视 read as a stated retraction
+    while 并不是不重要 abstained -- a user defending a fact got it demoted,
+    the expensive direction, one family over (E5).
+    """
+
+    assert reading(f"{head}不{verb}") is None, (head, verb)
+
+
+@pytest.mark.parametrize("verb", salience._REGARD_VERBS)
+def test_a_single_negation_of_a_regard_verb_is_not_read_as_a_double_one(
+    verb: str,
+) -> None:
+    """Positive control on the regard-verb group, in the other direction.
+
+    Without it, a guard that abstained on any negation head plus a family word
+    would pass every double-negation assertion while deleting real retractions.
+    """
+
+    assert reading(f"并不{verb}") == DEEMPHASIS, verb
+
+
 def test_a_negation_head_elsewhere_does_not_suppress_a_later_assertion() -> None:
     """The double-negation guard is a clause-level abstention, not a sentence ban."""
 
@@ -339,6 +370,27 @@ def test_the_negation_heads_still_cover_the_heads_that_were_missed() -> None:
 
     assert {"未必", "不见得", "算不上", "没那么"} <= set(salience._NEGATION_HEADS)
     assert "不" in salience._NEGATION_HEADS
+
+
+def test_the_double_negation_guard_covers_both_negatable_families() -> None:
+    """Fixed floor pins, because the derived tests shrink with their families.
+
+    Dropping a verb from ``_REGARD_VERBS`` would drop its derived guard cases
+    too and the suite would stay green over exactly that regression (the M15
+    lesson). These pins are hand-listed on purpose. 不得不重视 also records the
+    附带 direction fix: "have to value" is not a demotion, so it abstains now;
+    nothing pinned the old (inverted) reading.
+    """
+
+    assert {"重视", "看重"} <= set(salience._REGARD_VERBS)
+    for text in (
+        "并不是不重视这件事",
+        "也未必不看重",
+        "算不上不重视",
+        "也不是完全不看重",
+        "不得不重视",
+    ):
+        assert reading(text) is None, text
 
 
 def test_the_polarity_pairs_cover_every_negatable_word() -> None:
@@ -764,7 +816,7 @@ def test_held_out_forms_are_absent_from_the_dataset() -> None:
     assert overlap == ["这很重要"], overlap
     held_out += [text for text in anaphoric if text not in raw]
 
-    assert len(set(held_out)) == len(held_out) == 67
+    assert len(set(held_out)) == len(held_out) == 69
     leaked = sorted(form for form in held_out if form in raw)
     assert not leaked, leaked
 
