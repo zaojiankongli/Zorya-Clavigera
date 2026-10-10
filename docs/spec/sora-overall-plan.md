@@ -1402,14 +1402,13 @@ embedding 向量面、资格门与 dataset（36 条）零改动；
 缺席/错过仪式不惩罚关系；用户回合抢占后台主动候选，忙碌、冷却和预算限制有效。
 脚本场景与跨日实际使用共同验证同一事件对记忆、情绪、关系和活动的影响一致。
 
-**状态快照（2026-10-10）**：D2 的 Core/壳/评测面已闭合；B4 剩余 E1
-（step checkpoint）已由 S-A 收口（`93e0f47`，见本节末尾 2026-10-10 增量）。
-仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项。E7 watermark
-接线已于 2026-10-10 **判定降级**（无消费者，Core 契约按需保留，防复活
-pin 在 `tests/test_activity_step_catchup.py`；决策记录见
-`docs/compose/spec/watermark-downgrade-decision-20261010.md`）。
-本节正文为 append-only 历史记录，顺读以本快照与节末最新
-增量为准。
+**状态快照（2026-10-10，波次二后刷新）**：D2 的 Core/壳/评测面已闭合；
+B4 剩余 E1 已由 S-A 收口（`93e0f47`）；E7 watermark **判定降级**（无消费者，
+Core 契约按需保留，防复活 pin 在 `tests/test_activity_step_catchup.py`，
+决策记录 `watermark-downgrade-decision-20261010.md`）；E10 跨日成长
+脚本化场景已闭（`scripts/scenario_cross_day.py` 14 步 + pytest 烟测）。
+仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项。
+本节正文为 append-only 历史记录，顺读以本快照与节末最新增量为准。
 
 **当前增量（2026-09-27）**：已完成 Migration `0026_shared_project_lifecycle`、
 不可变 typed `SharedProject`/`ProjectVersion`/`Contribution`/`Decision`/
@@ -1550,6 +1549,11 @@ community）经 `core/src/sora/store/sqlcipher_driver.py` 接入——URI key
 
 ### 11.7 实际音频与同一角色对话：进行中（首个链式纵向已验证）
 
+**状态快照（2026-10-10，波次二后）**：链式语音/打断/按键说话已闭；
+E8 口型与 speaking 生命周期已闭（播放层包络驱动 + 渲染器 max 合并，
+零 Core 改动，appearance e2e 11 步）。仍开放：真实 ASR 听写/试听九步
+人工清单（H5）、真机目视确认、真 viseme（未立项）。
+
 **依赖**：11.2 的取消/owner 与 11.6 的锁定/keyring；沿用历史 MiMo 合成适配器。
 **入口**：用户配置并试听 -> 按键录音 -> ASR -> 同一 Core 对话 -> 分句合成队列 ->
 音频传送与壳内唯一 owner 播放；未配置时保持文字，disabled 状态如实反馈。
@@ -1595,6 +1599,11 @@ Core 语义 `lip_sync` 与播放层电平互不压掉（静默认只发生在两
 
 ### 11.8 实际形象、窗口迁移与安静共处：进行中（共同注意/共处事实层纵向已验证）
 
+**状态快照（2026-10-10，波次二后）**：共同注意/共处/SharedActivity 事实层
+已闭；E9 已闭（shared.activity 五命令接通 IPC 与壳面、共同注意高亮条与
+贡献步进进度，e2e 八步；范围判定见切片 [S1]）。仍开放：真实资产口型、
+干净机多窗实测（H1/H3）、指涉链解析（未立项）、真模型阅读位置（F1）。
+
 **依赖**：11.2 的语义 Presentation；口型与 speaking 生命周期依赖 11.7。
 **入口**：在 AvatarRenderer 实现 Cubism adapter，加载许可明确的真实模型，
 绑定倾听/思考/说话、表情、动作与口型；主窗/浮窗共享 primary body lease 与共同注意状态。
@@ -1635,6 +1644,12 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 资产授权与 adapter 实现分别记录，不能把全部缺口归因于等待模型文件。
 
 ### 11.9 有证据的成长与长期保留：进行中（身份版本化纵向已验证）
+
+**状态快照（2026-10-10，波次二后）**：身份版本化/private inner 出站门/
+归档恢复已闭；E6 证据引用注入已闭（q 引文 + 预算感知截断，LIFE-04
+回归当场抓回）；E10 跨日成长脚本化场景已闭。仍开放：F1 真模型预算
+路径（q 的真实引用效果验证归它）、真实跨日使用（H1）、30/90 天仿真
+（11.10）。
 
 **依赖**：11.3-11.6 的经历、提交、生活与隐私边界。
 **入口**：从真实项目/工具结果产生 Reflection、观点修订、Skill trial、Care 跟进与身份演化建议，
