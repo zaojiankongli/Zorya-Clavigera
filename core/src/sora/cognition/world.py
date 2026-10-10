@@ -8,16 +8,6 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-RELIABILITY = {
-    "explicit": 0.95,
-    "system": 0.9,
-    "tool": 0.7,
-    "sensor": 0.5,
-    "external": 0.6,
-    "inference": 0.35,
-    "internal": 0.85,
-}
-
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
@@ -169,37 +159,6 @@ class AttentionStore:
         data = json.loads(row[0] or "{}")
         data["updated_at"] = row[1]
         return data
-
-
-class Perception:
-    @staticmethod
-    def reliability(source_kind: str) -> float:
-        return RELIABILITY.get(source_kind, 0.3)
-
-    async def record(
-        self, engine: AsyncEngine, *, source_kind: str, content: str, source_ref: str | None = None
-    ) -> str:
-        oid = str(uuid.uuid4())
-        async with engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO observations
-                        (observation_id, source_kind, source_ref, content, reliability,
-                         captured_at, valid_until)
-                    VALUES (:id, :kind, :ref, :content, :rel, :ts, NULL)
-                    """
-                ),
-                {
-                    "id": oid,
-                    "kind": source_kind,
-                    "ref": source_ref,
-                    "content": content,
-                    "rel": self.reliability(source_kind),
-                    "ts": _utc_now(),
-                },
-            )
-        return oid
 
 
 class Metacognition:

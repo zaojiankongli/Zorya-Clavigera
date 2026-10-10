@@ -59,7 +59,6 @@ class CoreContext:
         entities: Any | None = None,
         attention: Any | None = None,
         metacog: Any | None = None,
-        perception: Any | None = None,
         activity: Any | None = None,
         # B4: the step runtime and the preemption coordinator. Optional so a
         # minimal context (tools, tests) still constructs; the handlers check
@@ -115,7 +114,6 @@ class CoreContext:
         self.entities = entities
         self.attention = attention
         self.metacog = metacog
-        self.perception = perception
         self.activity = activity
         # B4: the step runtime and the preemption coordinator. Both optional so
         # a minimal context (tools, tests) still constructs; the handlers check

@@ -5658,3 +5658,13 @@ Verification：新增 `tests/test_entity_source_propagation.py` 4 条
 DOC_CLAIMS_OK（迁移计数 36→37 按脚本输出订正）。S4 如实记：存量别名行
 （0038 前）与 IPC 建的实体关不掉；`observations` 表无生产读面也未接传播
 （Perception.record 仍是无账写入）；一个别名只记首个来源。
+
+## 6.111 迁移计数 38→39：0040_observations_retire（2026-10-10，E11）
+
+当前迁移计划包含 **39 个迁移项**（本节即当前计数的声明处；上文各历史
+段落中的 23/24/25/27/29/38 是当时快照，按仓规 append-only 不回改）。
+
+observations 表退役（判定见 `observations-retirement-decision-20261010.md`）：
+迁移 0040 DROP TABLE，`Perception` 类与其装配删除。迁移计数纪律：0039 之后
+现为 **39 项**（新迁移须同步 MIGRATION_IDS + 本节补行；多语句 DDL 用
+`_split_statements` 的既有约定不变）。

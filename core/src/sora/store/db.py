@@ -45,6 +45,7 @@ REFLECTION_ARCHIVE_INDEX_MIGRATION_ID = "0036_reflection_archive_index"
 CARE_PREFERENCE_STATUS_MIGRATION_ID = "0037_care_preference_status"
 ENTITY_ALIAS_SOURCE_MIGRATION_ID = "0038_entity_alias_source"
 STEP_CHECKPOINT_MIGRATION_ID = "0039_step_checkpoint"
+OBSERVATIONS_RETIRE_MIGRATION_ID = "0040_observations_retire"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -87,6 +88,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     CARE_PREFERENCE_STATUS_MIGRATION_ID,
     ENTITY_ALIAS_SOURCE_MIGRATION_ID,
     STEP_CHECKPOINT_MIGRATION_ID,
+    OBSERVATIONS_RETIRE_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -352,7 +354,23 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (CARE_PREFERENCE_STATUS_MIGRATION_ID, _apply_0037_care_preference_status),
         (ENTITY_ALIAS_SOURCE_MIGRATION_ID, _apply_0038_entity_alias_source),
         (STEP_CHECKPOINT_MIGRATION_ID, _apply_0039_step_checkpoint),
+        (OBSERVATIONS_RETIRE_MIGRATION_ID, _apply_0040_observations_retire),
     )
+
+
+async def _apply_0040_observations_retire(conn) -> None:  # type: ignore[no-untyped-def]
+    """Retire the never-read observations table (E11, 2026-10-10).
+
+    0006 created it as the write side of a perception capability that never
+    got a product surface: zero production writes, zero reads, and therefore
+    no source ledger — the exact unaccounted-write shape the entity slice
+    flagged in its [S4]. Dropping it is the only way the propagation
+    exemption disappears instead of being re-explained forever. A future
+    perception slice must recreate the table WITH a source column and a
+    _KIND_TABLES registration first (decision doc [S4].1).
+    """
+
+    await conn.execute(text("DROP TABLE IF EXISTS observations"))
 
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:

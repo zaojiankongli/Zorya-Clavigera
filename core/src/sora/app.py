@@ -40,7 +40,7 @@ from sora.cognition.relationship import SelfRelationshipStore
 from sora.cognition.simulation import SimulationStore
 from sora.cognition.step_outcome import make_step_success_observer
 from sora.cognition.store import CognitionStore
-from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition, Perception
+from sora.cognition.world import AttentionStore, EntityRegistry, Metacognition
 from sora.cognition.world_learning import WorldLearningStore
 from sora.config import (
     PROTOCOL_V,
@@ -185,7 +185,6 @@ async def run_forever(
     entities = EntityRegistry(engine)
     attention = AttentionStore(engine)
     metacog = Metacognition(engine)
-    perception = Perception()
     activity = ActivityStore(engine)
     indexing = EmbeddingIndexStore(engine, cognition=cognition, embedding=embedding)
     await indexing.ensure_space()
@@ -287,7 +286,6 @@ async def run_forever(
         entities=entities,
         attention=attention,
         metacog=metacog,
-        perception=perception,
         activity=activity,
         steps=steps,
         step_coordinator=step_coordinator,
