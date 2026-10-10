@@ -55,6 +55,7 @@ def render_memory_fact(
     recorded_at: str,
     granularity_gap: str | None = None,
     evidence_quote: str | None = None,
+    baseline: bool = False,
 ) -> str:
     """Render a compact, data-only memory fact for model context.
 
@@ -75,6 +76,12 @@ def render_memory_fact(
     full text. The field ships only when a quote exists, so unsourced facts
     keep their old shape and the required policy line never pays for it
     (the LIFE-04 rule: explanation travels with the field).
+
+    ``baseline`` marks a frozen-baseline fact (explicit CRITICAL assertion,
+    design: memory-frozen-baseline-20261010): present every turn regardless of
+    query relevance, long-lived rather than topic-bound. One boolean byte keeps
+    the payload flat -- the frame line names the layer, the ``b`` flag lets the
+    model tell an always-held boundary from a just-recalled fact.
     """
 
     payload: dict[str, object] = {
@@ -85,6 +92,8 @@ def render_memory_fact(
         "src": "user" if source_evidence_id else "unsourced",
         "t": recorded_at,
     }
+    if baseline:
+        payload["b"] = 1
     if evidence_quote:
         quote = evidence_quote.strip()
         if len(quote) > _EVIDENCE_QUOTE_MAX_CHARS:
@@ -159,6 +168,12 @@ DEFAULT_CONTEXT_BUDGET_REGISTRY = ContextBudgetRegistry.from_specs(
         ContextBudgetSpec("intentions", 768),
         ContextBudgetSpec("entities", 512),
         ContextBudgetSpec("memory", 2048),
+        # The frozen-baseline layer (design: memory-frozen-baseline-20261010):
+        # its own budget, deliberately NOT shared with memory -- an always-
+        # present boundary must not evict per-turn retrieval facts inside the
+        # memory section, and a busy retrieval turn must not squeeze the
+        # boundary out either.
+        ContextBudgetSpec("baseline", 256),
     )
 )
 

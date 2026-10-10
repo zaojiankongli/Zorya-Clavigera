@@ -688,6 +688,55 @@ class CognitionStore:
             ranking_signals=self._ranking_signals,
         )
 
+    async def critical_baseline_assertions(self, limit: int = 8) -> list[Assertion]:
+        """Active assertions whose *active* salience row is CRITICAL (level=2).
+
+        The frozen baseline (design: memory-frozen-baseline-20261010): explicit
+        boundaries and user-declared importance must sit in every prompt turn
+        regardless of query relevance -- retrieval routing decides what is
+        *relevant*, this read decides what is *always present*. Re-read per
+        turn, so forget/supersede/tombstone take effect on the next turn with
+        assertion-level granularity and no invalidation events to enumerate.
+        """
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT a.id, a.subject, a.predicate, a.object, a.confidence,
+                               a.status, a.source_evidence_id, a.created_at, a.updated_at,
+                               sal.level AS importance_level, sal.basis AS salience_basis
+                        FROM assertions a
+                        JOIN assertion_salience sal
+                          ON sal.assertion_id = a.id AND sal.status = 'active'
+                        WHERE a.status = :st AND sal.level = :critical
+                        ORDER BY a.updated_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {
+                        "st": AssertionStatus.ACTIVE.value,
+                        "critical": int(ImportanceLevel.CRITICAL),
+                        "lim": limit,
+                    },
+                )
+            ).all()
+        return [
+            Assertion(
+                id=r[0],
+                subject=r[1],
+                predicate=r[2],
+                object=r[3],
+                confidence=float(r[4]),
+                status=r[5],
+                source_evidence_id=r[6],
+                created_at=r[7],
+                updated_at=r[8],
+                importance_level=int(r[9]),
+            )
+            for r in rows
+        ]
+
     async def list_active_assertions(self, limit: int = 20) -> list[Assertion]:
         async with self._engine.connect() as conn:
             rows = (

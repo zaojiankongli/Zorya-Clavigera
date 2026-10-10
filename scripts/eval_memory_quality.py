@@ -420,7 +420,13 @@ async def _run() -> int:
                 ),
                 "stress": await collect_runtime_context_traces(
                     profile_id="stress",
-                    max_tokens=256,
+                    # 256 was the pre-baseline stress budget. The frozen
+                    # baseline layer (memory-frozen-baseline-20261010) adds a
+                    # constant ~40 tokens (frame + CRITICAL fact) that ships
+                    # every turn; the stress budget absorbs it explicitly so
+                    # the retrieval-quality expectations below keep measuring
+                    # retrieval, not the baseline's overhead.
+                    max_tokens=296,
                     noise_items=18,
                 ),
             },
@@ -439,6 +445,12 @@ async def _run() -> int:
                 for probe in dataset.importance_probes
             ),
             fact_ids=key_to_id,
+            # Frozen-baseline facts (memory-frozen-baseline-20261010): their
+            # assertions are presence-guaranteed, so the abstain no-assertion
+            # check exempts them instead of failing every abstain case.
+            baseline_fact_keys=tuple(
+                fact.key for fact in facts if fact.importance_tier == "critical"
+            ),
             required_policy_by_case={
                 case.id: ("memory.policy",)
                 for case in cases

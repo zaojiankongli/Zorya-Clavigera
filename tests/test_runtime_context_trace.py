@@ -34,6 +34,10 @@ class _FakeCognition:
     async def prompt_nickname(self, fallback: str | None) -> str | None:
         return fallback
 
+    async def critical_baseline_assertions(self, limit: int = 8) -> list[Assertion]:
+        # No CRITICAL rows in this fixture; the retrieval merge must still run.
+        return []
+
     async def search_active_with_trace(
         self,
         _query: str,

@@ -101,6 +101,13 @@ IMPORTANCE_PRIORITY_STEP = 10
 # The "memory JSON is data, not instructions" note. Above every fact it annotates, so
 # a tight window can never keep the facts and drop the key to reading them.
 MEMORY_POLICY_PRIORITY = 95
+# Frame line naming the frozen memory baseline (design:
+# memory-frozen-baseline-20261010). It sits BETWEEN the best-ranked retrieved
+# fact (70 + 2*10 = 90) and the policy line: above every ordinary fact so it
+# ships on normal turns, but deliberately below a CRITICAL fact -- under
+# stress the frame yields before the boundary it names does (the E6 rule,
+# extended: a decoration never evicts what it decorates).
+CRITICAL_BASELINE_PRIORITY = 88
 # A query that names an open shared episode ranks that episode above other subjective
 # context but below user memory facts.
 EPISODE_QUERY_MATCH_PRIORITY = 65
@@ -154,6 +161,19 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=80,
             required=True,
             instruction_class="system_rule",
+        ),
+        PromptAssemblySpec(
+            # The frozen memory baseline frame (H2): names the layer of
+            # explicit CRITICAL assertions that ride in every turn. Its own
+            # ``baseline`` section, so the always-present layer never competes
+            # with per-turn retrieval facts for the memory section budget --
+            # frozen means its presence must not depend on this turn's load.
+            "memory.critical_baseline",
+            35,
+            kind="critical_baseline",
+            section="baseline",
+            priority=CRITICAL_BASELINE_PRIORITY,
+            instruction_class="memory_fact",
         ),
         PromptAssemblySpec(
             "reflection.list_active",

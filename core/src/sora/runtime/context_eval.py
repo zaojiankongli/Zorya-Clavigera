@@ -106,8 +106,17 @@ def summarize_context_trace(
     expected_ids: Sequence[str] = (),
     important_ids: Sequence[str] = (),
     required_ids: Sequence[str] = (),
+    baseline_ids: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Project a runtime context trace into compact, content-free metrics."""
+    """Project a runtime context trace into compact, content-free metrics.
+
+    ``baseline_ids`` are frozen-baseline assertion ids (explicit CRITICAL
+    boundaries, design: memory-frozen-baseline-20261010): presence-guaranteed
+    every turn, never retrieved. An abstain case with no expected facts may
+    still carry them without failing the no-assertion check -- the invariant
+    is that *retrieval* must not leak into an abstaining turn, not that
+    long-held boundaries vanish from the prompt.
+    """
 
     included = {
         str(item_id)
@@ -122,6 +131,7 @@ def summarize_context_trace(
     expected = {str(item_id) for item_id in expected_ids}
     important = {str(item_id) for item_id in important_ids}
     required = {str(item_id) for item_id in required_ids}
+    baseline = {str(item_id) for item_id in baseline_ids}
     relevant = len(included & expected)
     target_hits = len(included & important)
     required_retained = required <= included
@@ -129,7 +139,7 @@ def summarize_context_trace(
     target_recall = target_hits / len(important) if important else 1.0
     assertion_ids = {item_id for item_id in included if item_id.startswith("assertion:")}
     passed = context_recall == 1.0 and target_recall == 1.0 and (
-        bool(expected) or bool(important) or not assertion_ids
+        bool(expected) or bool(important) or not (assertion_ids - baseline)
     )
     item_costs = {
         str(item["id"]): int(item["token_cost"])
@@ -166,12 +176,23 @@ def evaluate_runtime_context_budget(
     importance_probes: Sequence[Mapping[str, Any]],
     fact_ids: Mapping[str, str],
     required_policy_by_case: Mapping[str, Sequence[str]] | None = None,
+    baseline_fact_keys: Sequence[str] = (),
 ) -> dict[str, Any]:
-    """Evaluate content-free traces emitted by the real runtime assembly path."""
+    """Evaluate content-free traces emitted by the real runtime assembly path.
+
+    ``baseline_fact_keys`` names the dataset facts whose assertions form the
+    frozen baseline; their assertion ids are exempted from the abstain
+    no-assertion check (see :func:`summarize_context_trace`).
+    """
 
     normalized_cases = tuple(cases)
     normalized_probes = tuple(importance_probes)
     policy_by_case = required_policy_by_case or {}
+    baseline_ids = tuple(
+        f"assertion:{fact_ids[key]}"
+        for key in baseline_fact_keys
+        if key in fact_ids
+    )
     profile_results: dict[str, dict[str, Any]] = {}
     for profile_id, traces in traces_by_profile.items():
         case_results: list[dict[str, Any]] = []
@@ -187,6 +208,7 @@ def evaluate_runtime_context_budget(
                 trace or {},
                 expected_ids=expected_ids,
                 required_ids=policy_by_case.get(case_id, ()),
+                baseline_ids=baseline_ids,
             )
             if trace is None:
                 summary["passed"] = False

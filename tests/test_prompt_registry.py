@@ -23,6 +23,7 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "persona.self_life",
         "relationship.prompt_snippet",
         "care.prompt_context",
+        "memory.critical_baseline",
         "reflection.list_active",
         "recent_tool_evidence",
         "activity.active_agreements",

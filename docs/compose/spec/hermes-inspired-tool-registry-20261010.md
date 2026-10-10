@@ -102,12 +102,39 @@ TTL+宽限+异常+共享探针 memo（FakeClock 推进）；toolset 环与菱形
 ## 6. 后续切片队列（按目的排序）
 
 1. **SP 稳定前缀不变量**（Hermes 16）：✅ 已完成（见 §6.1）。
-2. **capability×tool 可见性**（Hermes 11 + Sora skill-growth）：SkillGrowthStore
-   的 enabled/competence 接进 `visible_names()`，让「能力成长」真实决定模型看得见
-   什么工具；claim_can_do 与工具暴露一致。
+2. **capability×tool 可见性**（Hermes 11 + Sora skill-growth）：✅ 已完成
+   （见 §6.2）。
 3. **external_content 流式清洗**（Hermes 10）：任何外部内容源接入时，流式输出侧
    加状态机 scrubber（正则会被 chunk 边界拆开）。
 4. **工具执行升级**（Hermes 06）：出现每回合多工具需求时再引入分段调度。
+
+### 6.2 capability×tool 可见性（已完成，2026-10-10）
+
+落点与 §6 预告不同但更准确：门不在 `visible_names()`（那是注册表层的同步
+探针世界），而在 **ToolRuntime**（它持有 SkillGrowthStore）。`ToolSpec` 增加
+`capability: str | None` 字段；`ToolRuntime._capability_hidden_names()` 逐工具查
+`SkillGrowthStore.capability_enabled(name)`，`visible_manifest()` /
+`visible_openai_tool_defs()` 从 manifest/defs 里剔除被门控的名字；
+`RunController`（runs.py:1142）优先调 `visible_openai_tool_defs()`，即**模型
+每轮收到的 tool schema 就是门控后的**。app.py:349 装配时传 `skills=skills`。
+
+fail-closed 三路（对齐 spec capability-skill-growth-v1「能力来自注册表，
+不由 LLM 自报」）：未注册的能力藏工具；注册但未 enabled 藏工具；能力状态
+读不出（异常）也藏。版本化重注册（同名多行）取「任一行 enabled」语义。
+
+**存在 ≠ 可见**（Hermes 注册窄腰的哲学延伸，用测试钉住）：被门控藏起来的
+工具只是不进模型 schema；IPC 直接 propose（用户发起）仍按注册解析放行——
+藏是「模型不能自主伸手拿」，不是「能力被删除」。IPC `tool.manifest`
+（server.py:453）因此**有意**用未门控的 `list_tool_manifest()`：manifest 是
+存在面（壳展示用），模型 schema 才是可见面；两层分离与 Hermes
+existence/visibility 分层一致。
+
+Verification：`tests/test_capability_gating.py` 6 用例（未注册藏/禁用→启用
+解除/状态不可读 fail-closed/无 skills store 时门惯性地保持旧形态/
+RunController 端到端只发可见工具/存在≠可见）。定向
+`uv run pytest -q -c pyproject.toml ../tests/test_capability_gating.py
+../tests/test_tool_registry.py ../tests/test_prompt_stability.py`
+→ 24 passed。
 
 ### 6.1 SP 稳定前缀不变量（已完成，2026-10-10）
 
