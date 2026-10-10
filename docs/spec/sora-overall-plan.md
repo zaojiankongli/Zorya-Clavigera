@@ -1404,8 +1404,11 @@ embedding 向量面、资格门与 dataset（36 条）零改动；
 
 **状态快照（2026-10-10）**：D2 的 Core/壳/评测面已闭合；B4 剩余 E1
 （step checkpoint）已由 S-A 收口（`93e0f47`，见本节末尾 2026-10-10 增量）。
-仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项、E7 watermark 接线
-（暂无调用方）。本节正文为 append-only 历史记录，顺读以本快照与节末最新
+仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项。E7 watermark
+接线已于 2026-10-10 **判定降级**（无消费者，Core 契约按需保留，防复活
+pin 在 `tests/test_activity_step_catchup.py`；决策记录见
+`docs/compose/spec/watermark-downgrade-decision-20261010.md`）。
+本节正文为 append-only 历史记录，顺读以本快照与节末最新
 增量为准。
 
 **当前增量（2026-09-27）**：已完成 Migration `0026_shared_project_lifecycle`、

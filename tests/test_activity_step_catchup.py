@@ -360,3 +360,29 @@ async def test_the_catchup_index_matches_the_query_it_serves(engine) -> None:
     # Partial: queued/running attempts never enter the index at all, which is
     # what keeps a busy step table from bloating it.
     assert "WHERE" in ddl and "ended_at IS NOT NULL" in ddl
+
+
+def test_the_shell_has_no_cursor_recovery_wired_e7_downgrade() -> None:
+    """E7 (2026-10-10): the watermark catch-up is downgraded, not wired.
+
+    The contract above stays in Core with these tests; the shell's reconnect
+    recovery is the ``latest`` re-read (R6's rule: the query, not an event
+    log, is the recovery path). Wiring a cursor consumer is a product
+    decision that must overturn
+    docs/compose/spec/watermark-downgrade-decision-20261010.md in a new
+    slice -- this pin exists so the wiring cannot happen silently.
+    """
+
+    shell_src = Path(__file__).resolve().parents[1] / "shell" / "src"
+    offenders = [
+        str(path.relative_to(shell_src))
+        for path in sorted(shell_src.rglob("*"))
+        if path.suffix in {".ts", ".vue"} and "watermark" in path.read_text(encoding="utf-8")
+    ]
+    assert not offenders, offenders
+
+    companion = (shell_src / "composables" / "useCompanion.ts").read_text(encoding="utf-8")
+    start = companion.index("async function refreshRecentSteps")
+    recovery = companion[start : companion.index("function reconcileSteps", start)]
+    assert '"project.step.list", { latest: 8 }' in recovery
+    assert "since" not in recovery and "watermark" not in recovery
