@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import json
+
 import pytest
 
 from sora.runtime.context import (
@@ -95,6 +97,66 @@ def test_memory_fact_renderer_keeps_provenance_out_of_compact_model_payload() ->
     )
     assert "evidence-1" not in rendered
     assert len(rendered) < 100
+
+
+def test_memory_fact_renderer_ships_the_evidence_quote_with_the_field() -> None:
+    """E6: a sourced fact carries its source's own wording as the q anchor."""
+
+    rendered = render_memory_fact(
+        subject="user",
+        predicate="likes",
+        object_value="爬山",
+        confidence=0.9,
+        source_evidence_id="ev-1",
+        recorded_at="2026-01-01T00:00:00+00:00",
+        evidence_quote="我周末喜欢去爬山，最好是大清早出发",
+    )
+    payload = json.loads(rendered)
+    assert payload["q"] == "我周末喜欢去爬山，最好是大清早出发"
+
+
+def test_memory_fact_renderer_keeps_the_old_shape_without_a_quote() -> None:
+    """The q key travels with the quote only: unsourced facts keep their shape."""
+
+    rendered = render_memory_fact(
+        subject="user",
+        predicate="likes",
+        object_value="咖啡",
+        confidence=0.95,
+        source_evidence_id=None,
+        recorded_at="2026-01-01T00:00:00+00:00",
+        evidence_quote=None,
+    )
+    assert "q" not in json.loads(rendered)
+    # A blank quote is the same as no quote, never an empty field.
+    blank = render_memory_fact(
+        subject="user",
+        predicate="likes",
+        object_value="咖啡",
+        confidence=0.95,
+        source_evidence_id="ev-2",
+        recorded_at="2026-01-01T00:00:00+00:00",
+        evidence_quote="   ",
+    )
+    assert "q" not in json.loads(blank)
+
+
+def test_memory_fact_quote_is_capped_at_sixty_chars_with_an_ellipsis() -> None:
+    """The quote is an anchor, not the full text (explain serves full text)."""
+
+    long_text = "我" * 80
+    rendered = render_memory_fact(
+        subject="user",
+        predicate="likes",
+        object_value="长篇",
+        confidence=0.9,
+        source_evidence_id="ev-3",
+        recorded_at="2026-01-01T00:00:00+00:00",
+        evidence_quote=long_text,
+    )
+    quote = json.loads(rendered)["q"]
+    assert len(quote) == 61  # 60 chars + the ellipsis
+    assert quote.endswith("…")
 
 
 def test_context_budget_profile_registry_is_immutable_and_named() -> None:

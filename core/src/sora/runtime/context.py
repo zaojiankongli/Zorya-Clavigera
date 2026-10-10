@@ -22,6 +22,11 @@ InstructionClass = Literal[
 # report it as never having existed.
 ContextDropReason = Literal["global_budget", "section_budget", "preselection"]
 
+# Evidence quotes are anchors ("when did I say that"), not full text: 60 CJK
+# chars is enough to locate the wording while a fact's rendered cost stays
+# bounded under section budgets.
+_EVIDENCE_QUOTE_MAX_CHARS = 60
+
 INSTRUCTION_CLASSES = frozenset(
     {
         "system_rule",
@@ -49,6 +54,7 @@ def render_memory_fact(
     source_evidence_id: str | None,
     recorded_at: str,
     granularity_gap: str | None = None,
+    evidence_quote: str | None = None,
 ) -> str:
     """Render a compact, data-only memory fact for model context.
 
@@ -62,6 +68,13 @@ def render_memory_fact(
     The fact is still rendered -- a true coarse fact is never hidden -- but the
     ``g`` qualifier tells the model to say honestly which level was recorded
     instead of presenting the coarse value as an answer at the asked level.
+
+    ``evidence_quote`` is the source row's own wording, capped at 60 chars
+    (design: evidence-citation-injection-20261010). It is an anchor for
+    "when did I say that", not the full text -- the explain surface serves
+    full text. The field ships only when a quote exists, so unsourced facts
+    keep their old shape and the required policy line never pays for it
+    (the LIFE-04 rule: explanation travels with the field).
     """
 
     payload: dict[str, object] = {
@@ -72,6 +85,12 @@ def render_memory_fact(
         "src": "user" if source_evidence_id else "unsourced",
         "t": recorded_at,
     }
+    if evidence_quote:
+        quote = evidence_quote.strip()
+        if len(quote) > _EVIDENCE_QUOTE_MAX_CHARS:
+            quote = quote[:_EVIDENCE_QUOTE_MAX_CHARS] + "…"
+        if quote:
+            payload["q"] = quote
     if granularity_gap is not None:
         label = granularity_label(granularity_gap) or granularity_gap
         payload["g"] = f"记录粒度粗于所问：未记录到『{label}』级，如实说明，不要假装精确"

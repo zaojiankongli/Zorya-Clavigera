@@ -1662,6 +1662,19 @@ prompt 只注入正文不带引用；D4/F1/F2 照旧。
 `c3-reject-exit-20261005.md` 一并收掉——评审面确认/驳回两出齐全，e2e 升至 9 步且
 步来源改走真实证据链。prompt 引用注入仍开放，归 F1。）**
 
+**当前增量（2026-10-10；E6 引用注入，波次二批 2）**：记忆事实第一次带
+**可引用的来源原话**进模型上下文——`render_memory_fact` 新增 `q` 字段
+（来源行原话引文，60 字硬顶 + 预算感知截断），装配处两遍构建：先无引文
+定入选集（required policy 预占席位），再按剩余预算为入选事实装引文，
+**引文永远不能挤掉自己的事实**（不变式有测试）。第一版固定 60 上限当场
+被 LIFE-04 抓出预算回归（stress 175 下关键边界事实被挤出）， stash 对照
+证明 HEAD 绿后改预算感知方案；probe 不预占 policy 时 persona 虚占 headroom
+的第二个实测缺陷一并修掉（M4 变异钉住）。policy 的 q 说明随字段走（无 q
+出场不解释 q，LIFE-04 纪律）。端到端实测：用户原话作为锚点出现在下一轮
+system prompt。全量 pytest 1849/9/3、eval_all 827 cases 0 failed、
+ruff/doc_claims/perf_all --quick 绿。真实模型是否善用 q 引用归 F1（本片
+不声称）。详见 `evidence-citation-injection-20261010.md`。
+
 **同批补的保留策略账（2026-10-04 C3-b 第二批）**：按仓规把保留改动开到 50k 行量语句条数与
 查询计划，量到归档分支逐行 UPDATE 一次跑 **33,147 条 SQL**、`COUNT WHERE status='active'`
 全表扫描、候选查询带 temp B-tree。加迁移 `0036_reflection_archive_index`（只索引活行的部分

@@ -4,6 +4,7 @@ import contextlib
 import json
 import math
 import uuid
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
@@ -774,6 +775,54 @@ class CognitionStore:
                 return None
             await _retire_assertion(conn, str(row["id"]), replaced_by=None, now=now)
             return _assertion_from_row(row)
+
+    async def evidence_quotes_for(
+        self, assertions: Sequence[Assertion]
+    ) -> dict[str, str]:
+        """Source-row wording per assertion id, for prompt citation anchors.
+
+        One query for the whole selected page (design:
+        evidence-citation-injection-20261010): the ids are the assertions'
+        ``source_evidence_id`` values, deduplicated. Tombstoned evidence rows
+        are filtered the same way ``explain`` filters its sources, so a
+        forgotten source contributes no quote -- an active assertion whose
+        source row is gone (e.g. partial legacy data) simply maps to nothing.
+        Assertions without a source id map to nothing too; the renderer then
+        omits ``q`` and the fact keeps its unsourced shape.
+        """
+
+        wanted: dict[str, str] = {}
+        for assertion in assertions:
+            if assertion.source_evidence_id:
+                wanted[assertion.source_evidence_id] = assertion.id
+        if not wanted:
+            return {}
+        async with self._engine.connect() as conn:
+            rows = (
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT e.id, e.content
+                            FROM evidence_events e
+                            WHERE e.id IN :ids
+                              AND NOT EXISTS (
+                                  SELECT 1 FROM memory_tombstones t
+                                  WHERE t.target_type = 'evidence' AND t.target_id = e.id
+                              )
+                            """
+                        ).bindparams(bindparam("ids", expanding=True)),
+                        {"ids": list(wanted)},
+                    )
+                )
+                .all()
+            )
+        quotes: dict[str, str] = {}
+        for evidence_id, content in rows:
+            text_value = str(content or "").strip()
+            if text_value:
+                quotes[wanted[str(evidence_id)]] = text_value
+        return quotes
 
     async def explain(self, assertion_id: str) -> dict[str, Any] | None:
         async with self._engine.connect() as conn:

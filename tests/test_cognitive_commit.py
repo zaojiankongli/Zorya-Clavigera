@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -397,6 +398,189 @@ async def test_explain_chain_revision_is_strictly_increasing(env) -> None:  # ty
     assert revisions == sorted(revisions, reverse=True)
     # every trace names its owner, evidence and change
     assert all(t["owner"] and isinstance(t["change"], dict) for t in traces)
+
+
+async def test_retrieved_facts_carry_their_evidence_quote_into_the_prompt(env) -> None:
+    """E6: the model sees the source's own wording, not just the abstracted s/p/o.
+
+    Drives two real turns through the real RunController: the first commits a
+    sourced fact, the second retrieves it (answer action) and assembles the
+    prompt. The captured model call must contain a rendered fact whose q is a
+    prefix of the recorded evidence content, and the required memory policy
+    line must mention q only because a quote actually shipped.
+    """
+
+    engine, store, cog, committer, runs, events, emotion, relationship, reflection = env
+    started = await runs.send(conversation_id=None, text="我叫阿策，我喜欢猫")
+    await runs._active[started["run_id"]].task
+    assert await cog.search_active("猫")
+
+    model: CapturingModel = runs._model  # type: ignore[assignment]
+    model.calls.clear()
+    # "我喜欢猫吗" is the phrasing the metacog/FTS path is known to answer
+    # (tests/test_entity_attention.py uses it with hit_count=2); an abstract
+    # "我喜欢什么" reads as open-domain and retrieves nothing.
+    asked = await runs.send(conversation_id=None, text="我喜欢猫吗")
+    await runs._active[asked["run_id"]].task
+
+    assert model.calls, "第二轮应已调用模型"
+    prompt = str(model.calls[-1].get("system") or model.calls[-1].get("prompt") or "")
+    facts = [line for line in prompt.splitlines() if line.startswith('{"s"')]
+    assert facts, "装配出的 prompt 应含记忆事实行"
+    quoted = [line for line in facts if '"q":' in line]
+    assert quoted, "有来源的事实行应带 q 引文"
+    payload = json.loads(quoted[0])
+    # The anchor is the user's own wording, not the abstraction.
+    assert "猫" in payload["q"]
+    # The policy explanation shipped because a quote shipped (LIFE-04).
+    assert "字段 q" in prompt
+
+
+async def test_the_memory_policy_line_mentions_q_only_when_a_quote_shipped(env) -> None:
+    """LIFE-04 discipline for the new field: the explanation travels with the field.
+
+    The turn deliberately retrieves an UNSOURCED fact (no source_evidence_id,
+    rendered without q): if the policy line still mentions q, the required
+    item is paying for a field that no rendered fact carries. An abstract
+    "open-domain" phrasing would retrieve nothing and the assertion would be
+    vacuous -- this phrasing is verified to hit.
+    """
+
+    engine, store, cog, committer, runs, events, emotion, relationship, reflection = env
+    await cog.upsert_assertion(
+        subject="user", predicate="likes", object="蜥蜴", source_evidence_id=None
+    )
+    assert await cog.search_active("蜥蜴")
+
+    model: CapturingModel = runs._model  # type: ignore[assignment]
+    asked = await runs.send(conversation_id=None, text="我喜欢蜥蜴吗")
+    await runs._active[asked["run_id"]].task
+
+    assert model.calls
+    prompt = str(model.calls[-1].get("system") or model.calls[-1].get("prompt") or "")
+    facts = [line for line in prompt.splitlines() if line.startswith('{"s"')]
+    assert facts, "事实行应在场（否则本断言空转）"
+    assert all('"q":' not in line for line in facts), "无来源事实不得带 q"
+    assert "字段 q" not in prompt, "无 q 出场时 policy 不得解释 q"
+
+
+async def test_evidence_quotes_skip_tombstoned_sources(env) -> None:  # type: ignore[no-untyped-def]
+    """A forgotten source contributes no quote; the fact itself is already gone."""
+
+    engine, store, cog, committer, runs, events, emotion, relationship, reflection = env
+    started = await runs.send(conversation_id=None, text="我很喜欢咖啡，谢谢你")
+    await runs._active[started["run_id"]].task
+    found = await cog.search_active("咖啡")
+    assert found
+    quote_map = await cog.evidence_quotes_for(found)
+    assert quote_map and "咖啡" in next(iter(quote_map.values()))
+
+    # Forget the assertion; its source evidence row is tombstoned by propagation.
+    assert await cog.forget_assertion(found[0].id)
+    quotes_after = await cog.evidence_quotes_for(found)
+    # The assertion is gone from selection, and its evidence yields no anchor.
+    assert found[0].id not in quotes_after
+
+
+async def test_evidence_quotes_for_handles_unsourced_and_empty_input(env) -> None:  # type: ignore[no-untyped-def]
+    engine, store, cog, committer, runs, events, emotion, relationship, reflection = env
+    assert await cog.evidence_quotes_for([]) == {}
+    from sora.cognition.store import Assertion
+
+    unsourced = Assertion(
+        id="never-seen",
+        subject="user",
+        predicate="likes",
+        object="x",
+        confidence=0.5,
+        status="active",
+        source_evidence_id=None,
+        created_at="2026-01-01T00:00:00+00:00",
+        updated_at="2026-01-01T00:00:00+00:00",
+    )
+    assert await cog.evidence_quotes_for([unsourced]) == {}
+
+
+async def test_a_fact_is_never_evicted_by_its_own_quote_under_stress(env) -> None:
+    """E6 §S2.6 invariant: the quote decorates, it never evicts.
+
+    Reproduces the LIFE-04 shape at unit level: a tight profile where the
+    fact alone fits but fact + full quote would not. The fact must stay
+    selected (possibly with a shortened quote, possibly with none), because a
+    fact the user recorded losing to its own decoration is the exact budget
+    regression AGENTS.md's "every byte of a required item competes" rule
+    warns about.
+    """
+
+    from sora.runtime.context import (
+        ContextBudgetProfile,
+        ContextBudgetProfileRegistry,
+    )
+
+    engine, store, cog, committer, runs, events, emotion, relationship, reflection = env
+    started = await runs.send(conversation_id=None, text="请记住我对噪音比较敏感，这是重要边界。")
+    await runs._active[started["run_id"]].task
+    found = await cog.search_active("噪音")
+    assert found, "边界事实应已入库"
+
+    # 175 reproduces the LIFE-04 shape exactly (dataset value): the fact
+    # alone fits with a few tokens spare, fact + full quote does not. Measured
+    # on this code, not derived: base 118 + policy 29 + fact 25 = 172/175.
+    tight = 175
+
+    from sora.runtime.runs import RunController as _RC  # local alias for clarity
+
+    traces: list[dict[str, Any]] = []
+
+    async def emit_tight(kind: str, payload: dict[str, Any]) -> None:
+        pass
+
+    tight_runs = _RC(
+        store,
+        runs._model,
+        emit_tight,
+        cognition=cog,
+        context_profile_registry=ContextBudgetProfileRegistry.from_profiles(
+            (ContextBudgetProfile("stress", tight),)
+        ),
+        context_profile_id="stress",
+        context_trace_sink=traces.append,
+    )
+    asked = await tight_runs.send(conversation_id=None, text="我对什么敏感")
+    await tight_runs._active[asked["run_id"]].task
+
+    assert traces, "应产出 context trace"
+    included = set(traces[-1]["included_ids"])
+    assert f"assertion:{found[0].id}" in included, (
+        "stress 档下事实必须入选：引文可以让位（缩短或省略），事实不能"
+    )
+
+    # 210: room for the fact AND a quote -- an optional persona line that the
+    # final build drops must not eat the quote headroom inside the probe (the
+    # pre-seat-policy fix). The quote must ship here, not just survive.
+    traces.clear()
+    roomy_runs = _RC(
+        store,
+        runs._model,
+        emit_tight,
+        cognition=cog,
+        context_profile_registry=ContextBudgetProfileRegistry.from_profiles(
+            (ContextBudgetProfile("stress", 210),)
+        ),
+        context_profile_id="stress",
+        context_trace_sink=traces.append,
+    )
+    roomy = await roomy_runs.send(conversation_id=None, text="我对什么敏感")
+    await roomy_runs._active[roomy["run_id"]].task
+    assert f"assertion:{found[0].id}" in set(traces[-1]["included_ids"])
+    fact_lines = [
+        line
+        for line in str(runs._model.calls[-1].get("system") or "").splitlines()
+        if line.startswith('{"s"')
+    ]
+    assert any('"q":' in line for line in fact_lines), (
+        "210 档有引文空间：probe 未预置 policy 时 persona 虚占 headroom，q 被吞"
+    )
 
 
 async def _commit_one(
