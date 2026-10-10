@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, watch } from "vue";
 import { RotateCw } from "@lucide/vue";
 import { CubismAvatarRenderer } from "../avatar/cubismRenderer";
 import type { PresentationState } from "../avatar/types";
+import { onLipLevel, onSpeakingChange } from "../audio/speak";
 
 const props = defineProps<{ state: PresentationState | null }>();
 const canvas = ref<HTMLCanvasElement | null>(null);
@@ -11,6 +12,12 @@ const error = ref("");
 const generation = ref(0);
 let renderer: CubismAvatarRenderer | null = null;
 let unmounted = false;
+// E8: the playback layer owns the lip facts (the audio lives here, not in
+// Core). The renderer merges them with Core's semantic lip_sync via max(),
+// so a semantic "she is speaking" patch is never overridden by playback
+// silence and playback never waits for a semantic patch.
+let detachLip: (() => void) | null = null;
+let detachSpeaking: (() => void) | null = null;
 
 async function mount() {
   if (!canvas.value) return;
@@ -23,6 +30,12 @@ async function mount() {
     await instance.mount(canvas.value);
     if (unmounted || renderer !== instance) return;
     if (props.state) instance.apply(props.state);
+    detachLip?.();
+    detachLip = onLipLevel((level) => { if (renderer) renderer.setLipLevel(level); });
+    detachSpeaking?.();
+    detachSpeaking = onSpeakingChange((speaking) => {
+      if (renderer && !speaking) renderer.setLipLevel(0);
+    });
   } catch (e) {
     if (!unmounted && renderer === instance) error.value = String(e);
   } finally { if (!unmounted && renderer === instance) loading.value = false; }
@@ -42,7 +55,7 @@ function touch() { renderer?.touch(); }
 watch(() => props.state, (state) => { if (state) renderer?.apply(state); }, { deep: true });
 watch(generation, mount, { flush: "post" });
 onMounted(mount);
-onUnmounted(() => { unmounted = true; renderer?.dispose(); });
+onUnmounted(() => { unmounted = true; detachLip?.(); detachSpeaking?.(); renderer?.dispose(); });
 </script>
 
 <template>

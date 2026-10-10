@@ -208,6 +208,91 @@ try {
   await page.locator('.avatar-stage[data-ready="true"]').waitFor({ timeout: 60000 });
   await page.screenshot({ path: path.join(artifacts, 'live2d-compatibility.png') });
   passed('existing Live2D renderer mounts and remounts behind themed decorations');
+
+  // E8 lip-sync & speaking lifecycle (design: lip-sync-speaking-lifecycle-
+  // 20261010). The speak module is importable from the dev server, so drive
+  // it directly: a real sine-wave PCM segment through appendUtterance (real
+  // AudioContext + AnalyserNode in the page), then the lifecycle assertions.
+  // Pixel-level mouth assertions are deliberately absent (GPU variance; the
+  // old ui e2e fossil lesson) — the observable contract is the module's own
+  // speaking state and the envelope math.
+  const lip = await page.evaluate(async () => {
+    const m = await import('/src/audio/speak.ts');
+    // Envelope sanity: silence stays closed, a loud sine opens, decay closes.
+    const silent = new Uint8Array(256).fill(128);
+    const loud = new Uint8Array(256);
+    for (let i = 0; i < loud.length; i++) loud[i] = 128 + Math.round(Math.sin(i / 3) * 100);
+    let level = 0;
+    for (let i = 0; i < 8; i++) level = m.computeLipLevel(loud, level);
+    const opened = level;
+    for (let i = 0; i < 40; i++) level = m.computeLipLevel(silent, level);
+    return {
+      silence: m.computeLipLevel(silent, 0),
+      opened,
+      decayed: level,
+      speakingBefore: m.isSpeaking(),
+    };
+  });
+  assert.ok(lip.silence === 0, `silence must be closed, got ${lip.silence}`);
+  assert.ok(lip.opened > 0.4, `a loud sine must open the mouth, got ${lip.opened}`);
+  assert.ok(lip.decayed < 0.01, `sustained silence must close it, got ${lip.decayed}`);
+  assert.equal(lip.speakingBefore, false, 'nothing has played: not speaking');
+  passed('lip envelope math: silence closed, sine opens, decay closes');
+
+  // Lifecycle with real audio: one short sine segment, real playback. The
+  // headless browser allows AudioContext here (no user-gesture policy in
+  // this context), so speaking must rise and fall with the queue.
+  const spoke = await page.evaluate(async () => {
+    const m = await import('/src/audio/speak.ts');
+    // 0.4 s of 440 Hz at 24 kHz, 16-bit mono, base64.
+    const samples = Math.floor(0.4 * 24000);
+    const pcm = new Uint8Array(samples * 2);
+    const view = new DataView(pcm.buffer);
+    for (let i = 0; i < samples; i++) {
+      view.setInt16(i * 2, Math.round(Math.sin((i / 24000) * 2 * Math.PI * 440) * 12000), true);
+    }
+    let binary = '';
+    for (let i = 0; i < pcm.length; i++) binary += String.fromCharCode(pcm[i]);
+    const states = [];
+    const stop = m.onSpeakingChange((s) => states.push(s));
+    const started = m.appendUtterance(btoa(binary), 24000);
+    // Give playback a moment to start before asserting the rise.
+    await new Promise((r) => setTimeout(r, 150));
+    const during = m.isSpeaking();
+    // appendUtterance resolves when play() begins, not when playback ends;
+    // wait for the actual fall (segment is 0.4 s).
+    const deadline = Date.now() + 5000;
+    while (m.isSpeaking() && Date.now() < deadline) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+    const after = m.isSpeaking();
+    stop();
+    return { during, after, states };
+  });
+  assert.equal(spoke.during, true, 'a playing segment means speaking');
+  assert.equal(spoke.after, false, 'queue drained means not speaking');
+  assert.ok(spoke.states.includes(true), `rise event missing: ${JSON.stringify(spoke.states)}`);
+  assert.ok(spoke.states.includes(false), `fall event missing: ${JSON.stringify(spoke.states)}`);
+  passed('speaking lifecycle: rises with playback, falls when the queue drains');
+
+  // E8 merge rule pin (weak, text-level): the renderer must merge the
+  // semantic lip level with the playback level via max, so neither source
+  // can silence the other. A pixel-level assertion needs the real model and
+  // is GPU-unstable (the ui e2e fossil lesson), so the served source is
+  // pinned instead — see design [S2].4 for why this weaker gate was chosen.
+  const mergePins = await page.evaluate(async () => {
+    const [cubismSrc, stubSrc] = await Promise.all([
+      fetch('/src/avatar/cubismRenderer.ts').then((r) => r.text()),
+      fetch('/src/avatar/stubRenderer.ts').then((r) => r.text()),
+    ]);
+    return { cubismSrc, stubSrc };
+  });
+  assert.ok(mergePins.cubismSrc.includes('Math.max(semanticActive, this.lip)'),
+    'cubism update() must keep the max merge of semantic and playback lip');
+  assert.ok(mergePins.stubSrc.includes('Math.max(this.lipLevel, semantic)'),
+    'stub draw() must keep the max merge of playback and semantic lip');
+  passed('lip merge rule pinned: playback and semantic levels combine with max');
+
   assert.deepEqual(errors, []);
   passed('reduced motion and no browser runtime errors');
   writeFileSync(path.join(artifacts, 'report.json'), JSON.stringify(report, null, 2));

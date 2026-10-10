@@ -66,8 +66,13 @@ class CompanionModel extends CubismUserModel {
     this.parameter("ParamEyeROpen", blink);
     if (this.state?.expression === "smile") this.parameter("ParamMouthForm", 0.7, 0.7);
     this._physics?.evaluate(this._model, dt);
-    // Motions may include mouth curves. Silence stays silent unless Core supplies audio state.
-    this.parameter("ParamMouthOpenY", this.state?.lip_sync.active ? this.lip : 0);
+    // Motions may include mouth curves. The mouth opens only while speech is
+    // happening: the playback layer (E8) drives this.lip from the audio
+    // envelope, Core's semantic lip_sync contributes its own level, and max
+    // merges them — silence stays silent only when both sources are silent.
+    const semanticActive = this.state?.lip_sync.active
+      ? Math.max(0, Math.min(1, this.state.lip_sync.level)) : 0;
+    this.parameter("ParamMouthOpenY", Math.max(semanticActive, this.lip));
     this._model.update();
   }
 
@@ -231,7 +236,11 @@ export class CubismAvatarRenderer implements AvatarRenderer {
     this.state = state;
     if (!this.model) return;
     this.model.state = state;
-    this.model.lip = Math.max(0, Math.min(1, state.lip_sync.level));
+    // E8: semantic lip level is remembered, not written onto the model — the
+    // playback layer writes this.model.lip directly, and update() merges the
+    // two with max so neither source can silence the other (a semantic "she
+    // is speaking" patch survives playback silence; playback moves the mouth
+    // without waiting for a patch).
     this.setFocus(state.gaze.x, state.gaze.y);
     if (state.motion === "wave" && oldMotion !== "wave") this.model.play("login");
     if (state.motion === "nod" && oldMotion !== "nod") this.model.play("touch_head");

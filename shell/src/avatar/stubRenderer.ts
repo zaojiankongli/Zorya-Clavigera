@@ -124,8 +124,12 @@ export class StubAvatarRenderer implements AvatarRenderer {
     ctx.lineTo(eyeDX + 12, eyeY - 18 + browLift + browFrown);
     ctx.stroke();
 
-    // mouth
-    const lip = s.lip_sync.active ? Math.max(this.lipLevel, s.lip_sync.level) : 0;
+    // mouth — E8 merge rule: playback level (this.lipLevel, driven by the
+    // audio envelope) and Core's semantic lip_sync merge with max, gated by
+    // the semantic source's own active flag. Silence stays silent only when
+    // both sources are silent.
+    const semantic = s.lip_sync.active ? s.lip_sync.level : 0;
+    const lip = Math.max(this.lipLevel, semantic);
     const smile = s.expression === "smile" || s.emotion === "happy" ? 1 : 0;
     const frown = s.expression === "frown" || s.emotion === "sad" ? 1 : 0;
     ctx.strokeStyle = "#6b3a2e";

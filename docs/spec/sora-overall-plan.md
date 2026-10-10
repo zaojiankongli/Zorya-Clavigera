@@ -1571,8 +1571,22 @@ stopTalkAndSend/cancelTalk`），转写结果走既有 `sendChat()` 同一对话
 数据不再播放」；生成层边界如实记录（MiMo 整段返回，取消的是未播放段，
 非网络请求）。真实 ASR 听写/试听按切片 [S7] 九步人工清单执行后方可验收；
 离线 contract 测试 9 项见 `docs/compose/spec/chained-voice-20260927.md`；
-`shell_build.py` 与 `e2e_memory.py`（8 步）通过。口型与 speaking 生命周期
-（依赖 11.8）仍开放。
+`shell_build.py` 与 `e2e_memory.py`（8 步）通过。
+
+**当前增量（2026-10-10；E8 口型与 speaking 生命周期，波次二批 3）**：
+音频播放第一次驱动口型——`speak.ts` 以 AudioContext + AnalyserNode 取
+RMS 包络（`computeLipLevel` 纯函数：attack 快 release 慢），并成为
+「她在说话」的单一可信源（`onSpeakingChange/isSpeaking`：至少一段已
+开始且队列未清；合成中/streaming 不算，段间 gap 算）。`AvatarStage`
+订阅两源灌进渲染器；两个渲染器的 `update/draw` 改 **max 合并**——
+Core 语义 `lip_sync` 与播放层电平互不压掉（静默认只发生在两源皆静时）。
+零 Core 改动（协议、PresentationState 未动——播放事实的 owner 在壳，
+符合「Core 只发语义 Presentation」）。e2e：appearance 升至 11 步
+（包络数学 + 真实 PCM 播放的生命周期 + max 合并源 pin）；变异反打
+如实记录一次未红（删单条 fall 路径被 rAF 兜底路径救——双路径冗余是
+设计属性，双删后红）。五旅程 e2e、cargo test 18、shell_build 全绿。
+真 viseme、真机目视确认、自动播放策略真实拦截路径未做（H 类边界）。
+详见 `lip-sync-speaking-lifecycle-20261010.md`。
 
 **验收**：实际主窗/浮窗可听到最终回复且文本一致；打断、遗忘、锁定和断线清空播放，
 迟到音频不复播，重连不双播，设备拔插可恢复；记录首音与取消延迟。
