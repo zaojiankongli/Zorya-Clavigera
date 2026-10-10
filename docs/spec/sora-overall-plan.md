@@ -1661,8 +1661,11 @@ spec 第 9 节）：`Vault.rekey_password()` 重包同一 VMK（key_version+1、
 已落地**（11.9）：`RetentionStore.restore_archived()/archived()` 把容量归档的
 反思恢复为 active 且审计线不断（同文件 2 项）。11.10 本地可准备项盘点见
 `docs/compose/spec/release-readiness-20260927.md`（[A] 可执行 / [B] 有差距 /
-[C] 需外部条件）。跨日成长场景与 SharedActivity 的 Referential Act 高亮、
-共同阅读进度仍开放。
+[C] 需外部条件）。SharedActivity 的 Referential Act 高亮、
+共同阅读进度已由 E9 闭（2026-10-10，见 11.8 节增量）；跨日成长场景已由
+E10 闭（2026-10-10）：`scripts/scenario_cross_day.py` 14 步四域时间线
+（建立→跨日演化→遗忘/保留）+ pytest 烟测防化石，真人多日归 H1、
+30/90 天仿真归 11.10。详见 `cross-day-growth-scenario-20261010.md`。
 
 **当前增量（2026-10-04；C3-b，未纳入提交基线）**：一步的成功第一次成为**可审的**观察。
 先写审计切片 `c3-reflection-audit-20261004.md`（按出口逐个查，给 file:line），
