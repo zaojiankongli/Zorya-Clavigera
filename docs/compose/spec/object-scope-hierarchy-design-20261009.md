@@ -1,6 +1,6 @@
 # S-C 设计：object scope 层级化——粒度错配与同谓词打平两类问题（2026-10-09）
 
-- 状态：设计-未实现（待集成负责人评审；评审通过后按 [S3] 执行并回填 [S5]）
+- 状态：已实现（[S5] 已回填，2026-10-10；commit `f5d9808`）
 - 服务目标：11.4 质量债收口；离线诚实回答能力（不编造、不误拒、不假装粒度）
 - 路线图归属：§11.4「仍未做」——「object scope 层级化（同时修『她住哪个小区』与
   『她喜欢颜色』两类粗粒度/打平问题）」；附带评估 E4「反过拟合自查升级为按
@@ -161,3 +161,66 @@ shell build 免跑（理由记录）。dataset 不新增 case（粒度问法明�
    阈值本身的泛化误差如实记录，不当准确率指标。
 5. 36/36 与 false_answer_rate 0.0 是既有 dataset 上的门；粒度类新语义的
    开放域质量仍未验收（与 11.4 总口径一致），真人多日试用不在本片。
+
+## [S5] Verification（实际执行结果）
+
+2026-10-10 实测（机器：本开发机；数字为当轮命令输出）。实现 commit `f5d9808`。
+
+**与设计正文的偏差/修正（全部记录，不静默）：**
+
+1. **引用更正——「上下文格式化」的真实位置**：[S2] 引的 retrieval.py:985/:1009
+   实为 `encode_fact_for_embedding` / `encode_query_for_embedding`（**向量面**）。
+   按本片自己的「向量面零改动」承诺，诚实限定不落在 embedding 文本，而落在
+   真实的模型上下文格式化面：`runtime/context.py::render_memory_fact` 新增可选
+   `g` 字段 +（`runtime/runs.py` 调用点按 `granularity_gap(predicate,
+   user_text, object)` 逐事实计算）。两个 embedding 编码器字节未动。
+2. **探针例替换**：第一类示例「她家那个社区叫什么」在现行解释链不可达谓词
+   读数（focus 抽取后残余「家」是内容词，判拒）；强行读通需要为特定问法加
+   正则，被 [S2]「不要为户口本加正则」明令禁止——**规则优先于示例**，探针
+   换为「她一般住在哪个社区」（走已声明的 `住在哪` 模式 + 社区 marker）。
+3. **保守类描述与实况不符，负对照重钉**：「她喜欢什么（多读数打平）」实为
+   单读数 (likes, None) 解析，并非打平；「她喜欢什么颜色的饮料」实际由
+   legacy_pattern 的 `喜欢什么颜色` 子串命中解析为 (likes, color)，并非 S4.3
+   说的拒读。破平不扩大的负对照因此重钉为三层：合成 tie 无 marker 命中仍拒
+   （单元级，含跨谓词/多 scope/错误 predicate_ids/带残余四个变体）、无标记
+   类目问句不附 scope（集成级 3 条探针）、`_match_predicates` 裸 tie 在无
+   问句文本时仍拒（既有顺序无关测试继续钉住）。现状行为如实 pin，不美化。
+4. **新增必要机制——声明域补齐**：`_parse_query` 对 `predicate_only=True` 且
+   `object_scope=None` 的读数补 `infer_object_scope(query, predicate)`（与
+   `QueryIntent.from_prototype` 在语义原型路径上的既有行为同构；`infer` 在多
+   scope 同现时弃权）。没有它，探针表第四行「她在吃的方面喜欢什么」到不了
+   预注册的 (likes, "food")——food 域只有 scope 声明没有 prototype，词法 tie
+   不存在。exact-object 读数（`predicate_only=False`）**不动**：「爱喝咖啡不」
+   的对象门是等值匹配，附 scope 会把等值语义换成域过滤（实测确认未变）。
+5. **GranularityLevel 增加 `label` 字段**（可读中文限定语用），比 [S2] sketch
+   的 id/markers 多一个字段；声明表仍封闭、词法、零 SQL。
+6. **E4 当场抓出第二处历史近邻**（设计只预言了「她对什么比较敏感」）：
+   「她喜欢哪个季节」与 OPEN-P05「她最喜欢哪个季节」ratio 0.93。两条都已
+   替换（→「她对哪些东西敏感」「她中意哪个季节」），三元组扫描覆盖
+   ALL_HELD_OUT + UNANSWERABLE + CLASSIFIED 全量，带一字之差正例对照
+   （0.875 ≥ 0.85 阈值校准）与同三元组真泛化负例对照；检测器自检独立成测
+   （M4 变异靶）。本片自己的探针在新测试文件里跑同一套扫描。
+7. **LIFE-04 预算回归（真缺陷，集成门抓到并修正）**：`memory.policy`
+   （required=True）无条件加长 g 字段说明后，stress 预算档下关键边界断言被
+   挤出 memory section（`critical_boundary_retained` 红，5/5→4/5）。修复：
+   **g 字段说明随字段走**——仅当本轮渲染事实确有 granularity_gap 时才追加
+   该句，无 gap 回合的 policy 文本与旧版字节一致。lifecycle 恢复 5/5。
+   教训：required 上下文项的每个字节都参与预算竞争。
+
+**实测门（全部当轮输出）：**
+
+- open cn v1 **36/36** 离线、`eval_all.py` **EVAL_ALL_OK**（13 组件过、
+  791 cases 0 failed、4 provider-skip——离线零 Provider 边界未动）；
+  C1 contract **582**、quality 15、lifecycle 5/5。
+- 全量 pytest **1808 passed / 9 skipped / 3 xfailed**（含新
+  `tests/test_object_scope_hierarchy.py` 17 条与升级后的
+  `test_query_interpretation.py`）。
+- **零 SQL 承诺实证**：`dist/stmt-attribution-sc.json` 与 S-B 的 sb.json
+  **逐字节一致**（809/80.9、validate_refs 2.0/轮不变）。
+- ruff 0.16.8 全范围绿；HOTPATH_PLAN_OK；DOC_CLAIMS_OK；`perf_all.py --quick`
+  PERF_ALL_OK。dataset 未新增 case（36 条原样）；栅栏钉住小区级 marker
+  （小区/片区/社区）永不进 dataset 文本。壳零改动 → shell build 免跑。
+- 变异反打：M1（摘掉 city 级声明→3 条粒度探针红）、M2（带 scope 无条件
+  优先→3 条保守对照红）、M3（标注不进出格式化→KeyError 'g' 红）、
+  M4（三元组自查退回整句比对→检测器自检红）全部 CAUGHT；`git grep MUTATION`
+  无残留。

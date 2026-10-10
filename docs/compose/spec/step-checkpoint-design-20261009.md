@@ -1,6 +1,6 @@
 # S-A 设计：步骤 checkpoint——被抢占/超时/拒绝提交的部分结果不再蒸发（2026-10-09）
 
-- 状态：设计-未实现（待集成负责人评审；评审通过后按 [S3] 执行并回填 [S5]）
+- 状态：已实现（[S5] 已回填，2026-10-10；commit `93e0f47`）
 - 服务目标：B4 收尾——「她有预算自主一步」的中断结果对用户诚实可见、可追溯
 - 路线图归属：§11.5 B4 剩余（「被抢占/超时结果无 checkpoint」，2026-10-04 增量原文）
 - 前置：迁移 0032–0034（step/attempt/budget 三表、单在途 partial unique index、
@@ -160,3 +160,37 @@ checkpoint → T4 红；M5 timeout 分支不附 partial → T6 红。
 5. checkpoint 不是续跑点：不承诺「从断点继续」，只承诺「断点前的东西看得见」。
 6. 本片不验收 D4 原生呈现与 F1 真模型路径；e2e（life-project）不改步骤语义，
    预期零改动，若广播 payload 断言受影响则同片修。
+
+## [S5] Verification（实际执行结果）
+
+2026-10-10 实测（机器：本开发机；数字为当轮命令输出）。实现 commit `93e0f47`。
+
+- **迁移**：`0039_step_checkpoint` 经 `_ensure_column` 给 `activity_attempts` 加
+  `checkpoint_kind/checkpoint_content/checkpoint_truncated/checkpoint_at` 四列；
+  `MIGRATION_IDS` 现含 38 项（handoff 迁移计数段 37→38 在 S-A 落地时**漏改**，
+  集成轮被 `doc_claims.py` 抓到——「document quotes 37 but the plan has 38」——
+  已按该文档的数字纪律补上，commit `3257a50`。这正是 doc_claims 门要抓的漂移）。
+- **契约偏差（记录）**：设计原想让 timeout 异常直接携带 `partial_output`；
+  `ports/model.py:98` 的 `ModelProviderError` 契约禁止端口异常携带内容，
+  改用应用层子类 `ModelStepTimeout(ModelProviderError)`（`activity_model_step.py`，
+  `__init__(*, partial_output: str = "")`，`super().__init__("timeout")`）。
+  `_run_attempt` 用 `getattr(exc, "partial_output", None)` 通用读取：任何异常
+  类型都可以携带半截输出，端口面零改动（T5 的假 executor 就是按这个语义钉的）。
+- **测试**：`tests/test_activity_step_checkpoint.py` 13 条全绿，覆盖 T1–T11 与
+  「成功路径无 checkpoint」负对照；`test_activity_step_runtime.py` 的快照钉住
+  键集合加入 `"checkpoint"`。读面遮蔽按 T3 钉住：声明来源失效后 `get` 返回
+  `{"kind", "redacted": "source_invalidated"}`，无 content。
+- **集成期修正**：预算 entries 是 per-attempt 三条（request_count/input/output
+  各一行，`accounting_state=UNKNOWN`），T7 初稿断言「一条 UNKNOWN」失败——
+  改为按 `attempt_id` 查询断言旧 attempt 全部 entries 为 `{UNKNOWN}`、
+  新 attempt 不双扣。断言形状错误，产品语义无缺陷。
+- **变异反打**：M1–M5 逐个红→复原，全部 CAUGHT；`git grep MUTATION` 无残留。
+- **e2e**：[S4].6 的预期成立——广播 payload 断言零改动。
+- **门（集成轮复测）**：全量 pytest **1808 passed / 9 skipped / 3 xfailed**；
+  `eval_all.py` EVAL_ALL_OK（13 组件 791 cases 0 failed，4 provider-skip）；
+  ruff 0.16.8 全范围绿；`doc_claims.py` DOC_CLAIMS_OK；`explain_hotpaths.py`
+  HOTPATH_PLAN_OK；`perf_all.py --quick` PERF_ALL_OK（8 步，shell 类按 --quick
+  跳过；本片壳零改动 → shell build 免跑，理由如 [S3]）。
+- **SQL 读数**：checkpoint 只写失败路径，成功回合语句数不变；S-A 后实测基线
+  **819 total / 81.9 per-turn**（`dist/stmt-attribution-sa.json`），成为 S-B
+  重锚定的「以实测为准」基线（见 validate-refs-merge [S5]）。

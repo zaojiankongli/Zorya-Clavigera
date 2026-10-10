@@ -141,6 +141,35 @@ S-A step checkpoint（E1）/ S-B validate_refs 合并（E2）/ S-C object scope
 全部见[计划审查与工程 backlog 汇总](../compose/spec/plan-review-20261009.md)；
 本表优先级判定不变。
 
+**波次一收口（2026-10-10；E1/E2/E3 已闭，11.4 状态不变）**：三片按
+S-A→S-B→S-C 串行合入，各自 [S5] 已回填实现记录与全部偏差。
+**S-A step checkpoint（`93e0f47`）**：迁移 `0039_step_checkpoint`，被拒提交
+草稿与超时截断半截生成同事务落 `activity_attempts` 四列，读面对失效来源
+遮蔽（`redacted: source_invalidated`）；13 条 CP 测试 + 快照键钉住；端口
+契约不动（应用层 `ModelStepTimeout` 子类携带 `partial_output`）。
+**S-B validate_refs 事务内合并（`f9c1c0c`）**：`validation_scope()` 成员级
+缓存随 `commit_many` 事务生灭，`validate_refs` **3.0→2.0 条/轮**（30→20，
+唯一变化 caller），基线 **819→809（81.9→80.9）**，co_writing 首轮 60→59、
+稳态 57→56，其余场景逐位不变；调用方零改动；墓碑写面栅栏 + 变异 M1–M4；
+集成期抓到并修复「async with 逗号位放同步 CM 的 TypeError 被 fail-soft
+吞掉」的真缺陷（教训已记 [S5]）。**S-C object scope 层级化（`f5d9808`，
+顺带闭 E4）**：`lives_in` 粒度声明表（小区/片区/社区 < 城市/市，纯词法封闭），
+粒度错配「带标注返回，不误拒、不假装精确」——`render_memory_fact` 的 g 字段
+诚实限定，说明文字随字段出现（LIFE-04 预算回归当场抓到并修复）；`_unique`
+显式域标记保守破平（「她喜欢颜色」离线读 (likes,color)，无标记/跨谓词/多
+scope/带残余一律维持拒读）；E4 自查升级为三元组分组 + difflib≥0.85 近重复
+判红，当场抓出两处历史近邻（含设计未预言的「她喜欢哪个季节」0.93）并替换。
+embedding 向量面与 dataset（36 条）零改动；`stmt-attribution-sc.json` 与
+S-B 读数逐字节一致（零 SQL 承诺实证）。**集成门**：open cn v1 **36/36**、
+`eval_all.py` EVAL_ALL_OK（**791 cases / 0 failed**，C1 contract 582、
+lifecycle 5/5）、全量 pytest **1808 passed / 9 skipped / 3 xfailed**、
+ruff 0.16.8 全范围绿、DOC_CLAIMS_OK（handoff 迁移计数 37→38 由门抓出、
+`3257a50` 补齐）、HOTPATH_PLAN_OK、`perf_all.py --quick` PERF_ALL_OK；
+壳零改动 → shell build 免跑。执行方式偏离预案如实记录：实现级子 agent
+连续早退，改为集成负责人串行实现（见 plan-review §3 收口注）。仍开放
+（不据此关闭 11.4）：真实 Provider 复跑、粒度类新语义的开放域质量、
+H1–H6 真人/外部条件项；第二波候选 E6（引用注入）、E8（口型生命周期）。
+
 **当前事实边界**：§0 的 `implementation-baseline` 是历史基线，不是本计划编写时整个
 工作区的“已验收版本”。项目 owner/consent 切片已存在，UI 与自主循环仍应独立核验；
 真模型请求曾超时、原生只观察到进程/窗口、隔离数据目录不等于干净机。

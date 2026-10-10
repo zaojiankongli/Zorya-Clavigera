@@ -1,6 +1,6 @@
 # S-B 设计：validate_refs 事务内成员级合并——3.0 条/轮的最大单点收口（2026-10-09）
 
-- 状态：设计-未实现（待集成负责人评审；评审通过后按 [S3] 执行并回填 [S5]）
+- 状态：已实现（[S5] 已回填，2026-10-10；commit `f9c1c0c`）
 - 服务目标：AI 回合 SQL 成本收口（性能债，不改任何语义）
 - 路线图归属：§11.4「仍未做」多轮重申——「`validate_refs` 跨 owner 合并
   （3.0 条/轮，现为最大单点）」，且明记「刻意排在解释层切片之后」（已收口，轮到本片）
@@ -149,3 +149,43 @@ M4 删掉 T7 栅栏扫描的正例对照 → 栅栏自证失效可被 M4 检出�
    栅栏会红——这是特性不是限制，但意味着加 owner 时多一道门。
 4. contextvar 依赖「一个事务内不并发跑多个批」——commit_many 是顺序 await，
    现状成立；若未来引入事务内并发 apply（gather），scope 语义需要重审（记录）。
+
+## [S5] Verification（实际执行结果）
+
+2026-10-10 实测（机器：本开发机；数字为当轮命令输出）。实现 commit `f9c1c0c`。
+
+- **预注册数字修订（按 [S4].2 的「以实测为准」规则）**：本文引用的 66.3 条/轮
+  是历史 handoff 的旧基线。实现前实测（S-A 之后，`dist/stmt-attribution-sa.json`）
+  为 **819 total / 81.9 per-turn**、`validate_refs` 桶 30 total / 3.0 per-turn，
+  目标重锚定为 819→809。
+- **实测（`dist/stmt-attribution-sb.json`，--turns 10，与 sa.json 程序化逐桶 diff）**：
+  基线 **809 / 80.9**；`validate_refs` **30→20（3.0→2.0 条/轮）**，是**唯一**
+  变化的 caller（组件面只有 C1 316→306）；场景面只有 co_writing 变化：首轮
+  **60→59**、稳态 **57→56**（稳态 validate_refs 3.0→2.0）；plain_preference
+  56/52、explicit_importance 58/52、reminder 40/38 与 matched_one_fact 全部
+  逐位不变。STMT_ATTRIBUTION_OK、HOTPATH_PLAN_OK。
+- **实现（与设计一致）**：`sources.py` 增 `validation_scope()`（ContextVar 成员
+  集合，成员级过滤、失败不写缓存、scope 退出必弃）；`commit_many` 整批一个
+  scope，删除 set 级 `seen_validated`；episode/reflection/activity/runs 调用方
+  **零改动**（commit 时 `git status` 只含 sources/commit/新测试三个文件）。
+- **集成期真缺陷（抓到并修正，记录教训）**：`validation_scope` 初稿是同步
+  `@contextlib.contextmanager`，却放在 `async with engine.begin() as conn,
+  validation_scope():` 的逗号位——`async with` 要求每个位置都是异步 CM，
+  `TypeError` 被 `runs.py` 的 fail-soft `except Exception` 吞掉，表象是
+  「project 建了、episode 没了」的 21 个测试失败而不是崩溃。用临时 re-raise
+  定位（两处 debug 编辑均已还原，`git diff runs.py` 为空后才提交），改成
+  `@contextlib.asynccontextmanager` 修复。**教训：fail-soft catch-all 会把
+  构造期 TypeError 伪装成数据形状错误，定位要先把吞点打通。**
+- **测试**：新 `tests/test_validate_refs_scope.py` 8 条（VR-01 重复 0 SQL、
+  VR-02 成员级部分重叠、VR-03 失败批不缓存、VR-03b 墓碑成员永不入缓存、
+  VR-04 无 scope 行为逐条同旧版、VR-05 缓存随 scope 死、VR-06 commit_many
+  两 owner + 回调重验共 1 条 SQL、T7 墓碑写面栅栏带正/负例对照）；
+  四文件定向套件 **49 passed**（含 cognitive commit / forget propagation /
+  episode shared history 回归）。
+- **变异反打**：M1（scope 退出不清空，模块级常驻集合→VR-05 红）、M2（判定前
+  入缓存→VR-03/VR-03b 红）、M3（SQL 只查存在不查墓碑→VR-03b DID NOT RAISE 红）、
+  M4（栅栏扫描正则空转→正例对照红）全部 CAUGHT；`git grep MUTATION` 无残留。
+- **门（集成轮复测）**：全量 pytest **1808 passed / 9 skipped / 3 xfailed**；
+  `eval_all.py` EVAL_ALL_OK（791 cases 0 failed）；ruff 0.16.8 全范围绿；
+  `perf_all.py --quick` PERF_ALL_OK。S-C 落地后 `dist/stmt-attribution-sc.json`
+  与本片 sb.json **逐字节一致**（两片合计的零新增 SQL 承诺实证）。
