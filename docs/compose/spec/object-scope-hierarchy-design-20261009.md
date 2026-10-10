@@ -212,7 +212,7 @@ shell build 免跑（理由记录）。dataset 不新增 case（粒度问法明�
 - open cn v1 **36/36** 离线、`eval_all.py` **EVAL_ALL_OK**（13 组件过、
   791 cases 0 failed、4 provider-skip——离线零 Provider 边界未动）；
   C1 contract **582**、quality 15、lifecycle 5/5。
-- 全量 pytest **1808 passed / 9 skipped / 3 xfailed**（含新
+- 全量 pytest **1809 passed / 9 skipped / 3 xfailed**（终测；含新
   `tests/test_object_scope_hierarchy.py` 17 条与升级后的
   `test_query_interpretation.py`）。
 - **零 SQL 承诺实证**：`dist/stmt-attribution-sc.json` 与 S-B 的 sb.json

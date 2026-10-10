@@ -185,7 +185,8 @@ M4 删掉 T7 栅栏扫描的正例对照 → 栅栏自证失效可被 M4 检出�
 - **变异反打**：M1（scope 退出不清空，模块级常驻集合→VR-05 红）、M2（判定前
   入缓存→VR-03/VR-03b 红）、M3（SQL 只查存在不查墓碑→VR-03b DID NOT RAISE 红）、
   M4（栅栏扫描正则空转→正例对照红）全部 CAUGHT；`git grep MUTATION` 无残留。
-- **门（集成轮复测）**：全量 pytest **1808 passed / 9 skipped / 3 xfailed**；
+- **门（集成轮复测）**：全量 pytest **1809 passed / 9 skipped / 3 xfailed**
+  （终测）；
   `eval_all.py` EVAL_ALL_OK（791 cases 0 failed）；ruff 0.16.8 全范围绿；
   `perf_all.py --quick` PERF_ALL_OK。S-C 落地后 `dist/stmt-attribution-sc.json`
   与本片 sb.json **逐字节一致**（两片合计的零新增 SQL 承诺实证）。

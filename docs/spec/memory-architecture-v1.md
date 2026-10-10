@@ -239,7 +239,7 @@ created_at
 重申事实但没有新的重要度 cue 时沿用当前有效标注；明确降级会追加 level 0 修订；遗忘来源时使活动 salience 修订失效。
 每条 Evidence 区分 `occurred_at`（声明所描述的领域时间）与 `recorded_at`（系统收到证据的时间）。冲突值按其最新支持证据的 `occurred_at` 判定当前值；迟到但更早的事件以 superseded 历史声明保存，不覆盖较新的当前事实。时间相同或旧数据缺少有效 `occurred_at` 时以提交/记录时间稳定决胜。process-local 单调 `created_at` 仍用于记录本机提交顺序，避免同一 wall-clock tick 让 UUID 决定提交先后；它不替代事件时间。
 
-每条 SQL route 在来源、状态与查询范围约束内有界预取；普通属性查询的 route 顺序会优先显式 salience，因此在 64 条/route 上限竞争时可以改变候选池成员。时间查询按有效 event time 预取并最终选择最早/最新声明，不让 salience 改变时间语义。Trace 必须保留各 route 名次与 event time 以观察 prefetch 效应。候选入池后仍须通过最终来源、删除、时序、精确对象与 query policy 检查；importance 不能绕过这些 hard gate，也不能自行造出 route 外候选。历史时间查询可以放宽 Assertion 状态到 active/superseded，但必须继续使用相同的 Evidence 存在性与 assertion/key/evidence tombstone 过滤，不能让“最早/以前”复活用户已忘记或删除的内容。业务 `RankingSignal` 在候选资格之后作为独立 tie-break；“候选池 recall”须注明它测的是当前 salience-aware prefetch，而不是无 salience-prefetch 反事实。
+每条 SQL route 在来源、状态与查询范围约束内有界预取；普通属性查询的 route 顺序会优先显式 salience，因此在 64 条/route 上限竞争时可以改变候选池成员。时间查询按有效 event time 预取并最终选择最早/最新声明，不让 salience 改变时间语义。Trace 必须保留各 route 名次与 event time 以观察 prefetch 效应。候选入池后仍须通过最终来源、删除、时序、精确对象与 query policy 检查；importance 不能绕过这些 hard gate，也不能自行造出 route 外候选。查询粒度（如「哪个小区」之于 lives_in）**不是**资格门条件：粗粒度真事实照常入池，粒度错配在表现层诚实标注（产品规格 §3.1、架构 §10 的 2026-10-10 契约），不得以「所问级别过细」拒答，也不得假装细级别；级别只由封闭声明表识别，不做地名推断。历史时间查询可以放宽 Assertion 状态到 active/superseded，但必须继续使用相同的 Evidence 存在性与 assertion/key/evidence tombstone 过滤，不能让“最早/以前”复活用户已忘记或删除的内容。业务 `RankingSignal` 在候选资格之后作为独立 tie-break；“候选池 recall”须注明它测的是当前 salience-aware prefetch，而不是无 salience-prefetch 反事实。
 
 初始实现使用整数级别和一个显式 `RankingSignal` 注入点；当前由不可变的
 `RankingSignalRegistry` 维护静态、allow-listed signal profile，支持构造新 profile 和按名称

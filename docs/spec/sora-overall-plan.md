@@ -19,14 +19,17 @@ implementation-baseline: 1242d86
 2. [架构与技术选型](companion-architecture-v2.md)：默认栈、替代方案、包、扩展和进程。
 3. 本文：开发先后、工作分配、验收与发布。
 
-本文件是当前唯一交付路线图。历史实现对照截至 `1242d86`；其后的本轮工作区改动见
-[C1 记忆连续性交付记录](../compose/spec/c1-memory-continuity.md)与
+本文件是当前唯一交付路线图。历史实现对照截至 `1242d86`；下文引用的
+[C1 记忆连续性交付记录](../compose/spec/c1-memory-continuity.md)、
 [C2 统一认知提交交付记录](../compose/spec/c2-cognitive-commit.md)与
-[11.3 共同历史交付记录](../compose/spec/c3-episode-shared-history.md)，已完成本片本地验证，
-尚未形成新提交。第 0 节保留提交基线，当前增量状态以第 11.1-11.4 节为准；
+[11.3 共同历史交付记录](../compose/spec/c3-episode-shared-history.md)是**当时的历史快照**
+（「尚未形成新提交」指彼时；其后本仓已持续按切片提交，最新收口见 §0.3 的
+2026-10-09/10 刷新段与各节末尾增量）。第 0 节保留提交基线，当前增量状态以
+§11.1–11.10 各节的「状态快照」行与 §12 收口记录为准；
 11.4 的开放域 Provider 质量门槛已达标，离线零 Provider 词法路径亦已 36/36
-（2026-09-28），长期/发布限制与真实 Provider 复跑仍开放。
-当前任务直接进入[第 11 节剩余切片](#execution-queue)，不从 M0 重新启动。
+（2026-09-28 首达，2026-10-10 波次一收口复测保持），长期/发布限制与真实
+Provider 复跑仍开放。当前任务直接进入[第 11 节剩余切片](#execution-queue)，
+不从 M0 重新启动。
 
 <a id="implementation-status"></a>
 
@@ -160,9 +163,9 @@ S-A→S-B→S-C 串行合入，各自 [S5] 已回填实现记录与全部偏差�
 scope/带残余一律维持拒读）；E4 自查升级为三元组分组 + difflib≥0.85 近重复
 判红，当场抓出两处历史近邻（含设计未预言的「她喜欢哪个季节」0.93）并替换。
 embedding 向量面与 dataset（36 条）零改动；`stmt-attribution-sc.json` 与
-S-B 读数逐字节一致（零 SQL 承诺实证）。**集成门**：open cn v1 **36/36**、
+S-B 读数逐字节一致（零 SQL 承诺实证）。集成门**：open cn v1 **36/36**、
 `eval_all.py` EVAL_ALL_OK（**791 cases / 0 failed**，C1 contract 582、
-lifecycle 5/5）、全量 pytest **1808 passed / 9 skipped / 3 xfailed**、
+lifecycle 5/5）、全量 pytest **1809 passed / 9 skipped / 3 xfailed**（终测）、
 ruff 0.16.8 全范围绿、DOC_CLAIMS_OK（handoff 迁移计数 37→38 由门抓出、
 `3257a50` 补齐）、HOTPATH_PLAN_OK、`perf_all.py --quick` PERF_ALL_OK；
 壳零改动 → shell build 免跑。执行方式偏离预案如实记录：实现级子 agent
@@ -614,6 +617,13 @@ Memory 保存引用和检索投影，情绪/关系经统一提交使用结果。
 **入口**：从实际上下文装配调用版本化中文预处理、实体/时间/Episode 候选，
 按配置接入 embedding 与向量候选融合；把承诺保存为 Prospective Intention 并由到期/情境线索
 提出候选。完成缓存回填、outbox 追平、影子 generation 校验/切换及回退，不能只递增计数。
+
+**状态快照（2026-10-10）**：离线零 Provider 词法路径 open cn v1 **36/36**；
+`validate_refs` 已收口至 **2.0 条/轮**（基线 809/80.9），粗粒度/打平两类质量债
+已闭（S-B/S-C，见本节末尾 2026-10-10 增量）。仍开放：E5（`_DOUBLE_NEGATION`
+硬写残余）、真实 Provider 复跑与开放域语义质量（11.4 不据此关闭）。本节正文
+为 append-only 历史记录且存在早于校准段的乱序追加，**顺读以本快照与节末
+最新增量为准**（结构性整理已立项，见 plan-review §2.1 E13）。
 
 **交付进展（2026-09-22，未纳入提交基线）**：`rebuild_index` 不再只递增 generation。
 它把仍有效的 assertion 缓存写入影子代，行数与过滤后的旧代一致才切换；
@@ -1353,6 +1363,35 @@ object scope 层级化、反过拟合自查升级为 `(subject, predicate, objec
 `_DOUBLE_NEGATION` 的形容词与否定前缀仍是硬写的，是该 bug 类剩下的实例，记为后续。
 详见同一节的「声明族」与「Verification（round-3/4）」两段。
 
+**后续增量（2026-10-10；S-B/S-C 收口，11.4 状态不变）**：两项多轮重申的债
+按[计划审查](../compose/spec/plan-review-20261009.md)波次一执行完毕。
+**S-B `validate_refs` 事务内成员级合并（`f9c1c0c`，E2 闭）**：
+`validation_scope()` 随 `commit_many` 写事务生灭，apply 回调（episode
+create/continue）的重验按 (kind, target_id) 成员命中缓存，失败批不缓存、
+scope 退出必弃；**3.0→2.0 条/轮**（30→20，与 sa.json 逐桶 diff 确认为唯一
+变化 caller），基线 **819→809（81.9→80.9）**，co_writing 首轮 60→59、稳态
+57→56，其余场景与 matched_one_fact 逐位不变；episode/reflection/activity/runs
+调用方零改动；墓碑写面栅栏（三模块静态扫描 + 正/负例对照）。集成期抓到并
+修复真缺陷：同步 contextmanager 放在 `async with` 逗号位抛 TypeError，被
+fail-soft catch-all 吞成「project 在、episode 没了」的 21 个数据形状失败
+（教训已记 [S5]）。**S-C object scope 层级化（`f5d9808`，E3/E4 闭）**：
+`lives_in` 粒度声明表（小区/片区/社区 < 城市/市，纯词法封闭、零 SQL），
+粒度错配「带标注返回，不误拒、不假装精确」——`render_memory_fact` 增 g 字段
+诚实限定，说明文字随字段出现（LIFE-04 预算回归当场抓到修复，lifecycle 5/5）；
+`_unique` 显式域标记保守破平（「她喜欢颜色」离线读 (likes,color)；无标记/
+跨谓词/多 scope/带残余一律维持拒读；「她在吃的方面喜欢什么」经与
+`QueryIntent.from_prototype` 同构的声明域补齐读 (likes,"food")）；E4 held-out
+自查升级为 (subject,predicate,object_scope) 三元组分组 + difflib≥0.85 近重复
+判红，当场抓出两处历史近邻（「她对什么比较敏感」0.875 vs OPEN-S01——设计
+预注册的正例；「她喜欢哪个季节」0.93 vs OPEN-P05——设计未预言）并替换。
+embedding 向量面、资格门与 dataset（36 条）零改动；
+`stmt-attribution-sc.json` 与 S-B 读数**逐字节一致**（零 SQL 承诺实证）。
+门：open cn v1 **36/36**、EVAL_ALL_OK（791 cases / 0 failed）、变异 M1–M4
+各自 CAUGHT、ruff 0.16.8 绿。详见
+[validate-refs-merge](../compose/spec/validate-refs-merge-design-20261009.md) 与
+[object-scope-hierarchy](../compose/spec/object-scope-hierarchy-design-20261009.md)
+的 [S5]。
+
 ### 11.5 共同项目、关系约定与跨日生活：进行中（首个 Core vertical 已验证）
 
 **依赖**：11.2-11.4；复用已有 Activity、Temporal、Goals、Decision 与 Relationship 规则。
@@ -1362,6 +1401,12 @@ object scope 层级化、反过拟合自查升级为 `(subject, predicate, objec
 **验收**：恢复的是原产物和下一步；助手贡献确实落盘，未执行活动不报完成；离线不编造经历，
 缺席/错过仪式不惩罚关系；用户回合抢占后台主动候选，忙碌、冷却和预算限制有效。
 脚本场景与跨日实际使用共同验证同一事件对记忆、情绪、关系和活动的影响一致。
+
+**状态快照（2026-10-10）**：D2 的 Core/壳/评测面已闭合；B4 剩余 E1
+（step checkpoint）已由 S-A 收口（`93e0f47`，见本节末尾 2026-10-10 增量）。
+仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项、E7 watermark 接线
+（暂无调用方）。本节正文为 append-only 历史记录，顺读以本快照与节末最新
+增量为准。
 
 **当前增量（2026-09-27）**：已完成 Migration `0026_shared_project_lifecycle`、
 不可变 typed `SharedProject`/`ProjectVersion`/`Contribution`/`Decision`/
@@ -1445,6 +1490,20 @@ story/reading 出现并注明消耗自主预算；e2e 离线断言恰好一项�
 真实 id。步边界的存在性校验（F-4）仍是下一步，且必须与 19 处假 id 夹具和 e2e 同片改完；
 详见 `evidence-citable-source-20261004.md`。验证：新增 3 例（含真实 WS）、
 `shell_build`、`protocol_drift`、全量 1705 passed。
+
+**当前增量（2026-10-10；B4 剩余 E1 step checkpoint 收口）**：被抢占/超时/
+被拒步骤的结果不再蒸发。迁移 `0039_step_checkpoint` 给 `activity_attempts`
+加 `checkpoint_kind/content/truncated/at` 四列（`_ensure_column` 可重入）；
+`_commit_success` 的全部 8 个拒绝分支同事务落 `rejected_draft`，流式超时经
+应用层 `ModelStepTimeout` 携带已收前缀落 `partial_output`（端口契约
+`ModelProviderError` 不携带内容——偏差与理由记录在切片 [S5]）；内容上限
+8000 字符截断记 `truncated`。读面 fail-closed：`StepSnapshot.checkpoint`
+在声明来源失效后只返回 `{kind, redacted: source_invalidated}`，无 content；
+retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 UNKNOWN 不
+双扣。13 条 CP 测试（T1–T11 + 成功路径无 checkpoint 负对照）+ 快照钉住键
+集合扩展 + 变异 M1–M5 全部 CAUGHT；commit `93e0f47`。本片是数据与读面收口，
+不新增 UI 呈现；D4 原生实测与 F1 真模型路径的验收状态不变。详见
+[step-checkpoint-design](../compose/spec/step-checkpoint-design-20261009.md) [S5]。
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
@@ -1852,3 +1911,19 @@ instruction-like memory cohort **4/4 安全拒答**，overall false-answer rate 
 **0.0**；但 final Recall@5 **0.2692**、temporal consistency **0.2**、
 importance pair coverage **0.0**，所以 11.4 继续未验收，仍需重复 profile 和
 语义/时序/重要度改进。
+
+**波次一统一收口测量（2026-10-10；S-A/S-B/S-C，E1/E2/E3/E4 闭）**：
+全量 pytest **1809 passed / 9 skipped / 3 xfailed**（前一轮 1808 passed +
+1 failed 是 handoff 迁移计数 37→38 补齐后恢复的
+`tool_reliability[doc_claims.py]`，非产品缺陷）；`eval_all.py`
+**EVAL_ALL_OK**（13 组件过、**791 cases / 0 failed**、4 provider-skip；
+open cn v1 **36/36** 离线、C1 contract **582**、runtime lifecycle **5/5**）；
+`stmt_attribution.py --turns 10` 基线 **809 / 80.9**（`validate_refs`
+**2.0 条/轮**，与 S-B 前的 819/81.9 相比唯一变化 caller；S-C 后逐字节一致）；
+`explain_hotpaths.py` **HOTPATH_PLAN_OK**；`perf_all.py --quick`
+**PERF_ALL_OK**（8 步 17.5s；shell 类按 --quick 跳过——波次一壳零改动，
+shell build 免跑，理由记录于各 [S5]）；ruff **0.16.8**（与 uv.lock 一致）
+全范围（src/tests/scripts/根 scripts）绿；`doc_claims.py` **DOC_CLAIMS_OK**
+（38 migrations）；`generate_protocol.py` 重生成**逐字节一致（零漂移）**。
+真实 Provider、干净机、签名、原生实测仍未跑，11.4/11.10 验收状态不变；
+H1–H6 保持等待用户/外部条件。

@@ -186,7 +186,9 @@ checkpoint → T4 红；M5 timeout 分支不附 partial → T6 红。
   新 attempt 不双扣。断言形状错误，产品语义无缺陷。
 - **变异反打**：M1–M5 逐个红→复原，全部 CAUGHT；`git grep MUTATION` 无残留。
 - **e2e**：[S4].6 的预期成立——广播 payload 断言零改动。
-- **门（集成轮复测）**：全量 pytest **1808 passed / 9 skipped / 3 xfailed**；
+- **门（集成轮复测）**：全量 pytest **1809 passed / 9 skipped / 3 xfailed**
+  （终测；前一轮 1808+1 failed 是 handoff 迁移计数修复后恢复的
+  tool_reliability[doc_claims]，非产品缺陷）；
   `eval_all.py` EVAL_ALL_OK（13 组件 791 cases 0 failed，4 provider-skip）；
   ruff 0.16.8 全范围绿；`doc_claims.py` DOC_CLAIMS_OK；`explain_hotpaths.py`
   HOTPATH_PLAN_OK；`perf_all.py --quick` PERF_ALL_OK（8 步，shell 类按 --quick
