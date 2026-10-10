@@ -15,8 +15,11 @@ something.
 
 from __future__ import annotations
 
+import difflib
 import json
 import random
+from collections import defaultdict
+from collections.abc import Iterable
 from dataclasses import replace
 from pathlib import Path
 
@@ -61,8 +64,12 @@ HELD_OUT_FORMS: dict[str, tuple[tuple[str, str], ...]] = {
         ("她平日喜爱吃什么", "likes"),
         ("她不喜爱什么", "dislikes"),
         ("她的职业是什么", "works_as"),
-        ("她喜欢哪个季节", "likes_season"),
-        ("她对什么比较敏感", "sensitive_to"),
+        # Was 「她喜欢哪个季节」 until the E4 scan proved it one character away
+        # from OPEN-P05 「她最喜欢哪个季节」; 中意 is a genuinely unregistered verb.
+        ("她中意哪个季节", "likes_season"),
+        # Was 「她对什么比较敏感」 until the E4 near-duplicate scan proved it one
+        # character away from OPEN-S01 -- a dataset neighbor is not held out.
+        ("她对哪些东西敏感", "sensitive_to"),
     ),
     # No subject and no copula at all.
     "elliptical": (
@@ -186,6 +193,38 @@ def _resolved(hits, residual: str) -> str | None:
     return None if match is None else match.predicate
 
 
+# E4 (design: object-scope-hierarchy-design-20261009): "absent from the dataset"
+# is only meaningful up to near-duplicates. Two questions that read the same
+# (subject, predicate, object_scope) triple and differ by a character test the
+# same generalization the dataset case already tests, so the held-out claim
+# would be false. The threshold is calibrated by the positive control below --
+# the historical miss 「她对什么比较敏感」 vs OPEN-S01 「我对什么比较敏感」 must
+# be caught -- and the negative control keeps same-triple generalization tests
+# (which open-retrieval-quality pre-registers) legal.
+_NEAR_DUP_RATIO = 0.85
+
+
+def _reading_triple(form: str) -> tuple[str | None, str | None, str | None]:
+    parsed = _parse_query(form)
+    return (parsed.subject, parsed.predicate, parsed.object_scope)
+
+
+def _scan_near_duplicates(
+    held_out: Iterable[str], dataset_queries: Iterable[str]
+) -> list[tuple[str, str]]:
+    """Flag held-out forms that nearly duplicate a same-triple dataset case."""
+
+    by_triple: dict[tuple, list[str]] = defaultdict(list)
+    for case_query in dataset_queries:
+        by_triple[_reading_triple(case_query)].append(case_query)
+    return [
+        (form, case_query)
+        for form in held_out
+        for case_query in by_triple.get(_reading_triple(form), ())
+        if difflib.SequenceMatcher(None, form, case_query).ratio() >= _NEAR_DUP_RATIO
+    ]
+
+
 def test_held_out_forms_are_absent_from_the_dataset() -> None:
     """The anti-overfit claim needs these questions to actually be new."""
 
@@ -201,6 +240,36 @@ def test_held_out_forms_are_absent_from_the_dataset() -> None:
     assert not {form for form, _ in ALL_HELD_OUT}.intersection(dataset_queries)
     assert not set(UNANSWERABLE_HELD_OUT).intersection(dataset_queries)
     assert not set(CLASSIFIED_QUERIES).intersection(dataset_queries)
+    # The exact-string rule above is kept (the stricter old rule is not
+    # relaxed); the near-duplicate scan closes the one-character hole in it.
+    offenders = _scan_near_duplicates(
+        [form for form, _ in ALL_HELD_OUT]
+        + list(UNANSWERABLE_HELD_OUT)
+        + list(CLASSIFIED_QUERIES),
+        dataset_queries,
+    )
+    assert offenders == []
+
+
+def test_the_near_duplicate_scan_catches_one_character_edits() -> None:
+    """Detector self-check: without it the scan could rot into a no-op."""
+
+    dataset = ["我对什么比较敏感"]  # OPEN-S01's query, verbatim
+    # Positive control -- the exact historical miss: one character apart, same
+    # reading triple. The scan must flag it, and the ratio must clear the
+    # declared threshold (this is what calibrates 0.85).
+    ratio = difflib.SequenceMatcher(None, "她对什么比较敏感", "我对什么比较敏感").ratio()
+    assert ratio >= _NEAR_DUP_RATIO
+    assert _scan_near_duplicates(["她对什么比较敏感"], dataset) == [
+        ("她对什么比较敏感", "我对什么比较敏感")
+    ]
+    # Negative control -- same triple, genuinely different wording: refusing
+    # this pair would ban every same-reading generalization test, which the
+    # open-retrieval-quality pre-registration requires.
+    assert _scan_near_duplicates(["她对哪些东西敏感"], dataset) == []
+    # A near-duplicate string that reads a DIFFERENT triple is not this scan's
+    # business (the reading, not the surface, defines the generalization).
+    assert _scan_near_duplicates(["我对什么比较敏感吗"], []) == []
 
 
 @pytest.mark.parametrize("group", sorted(HELD_OUT_FORMS))
@@ -322,27 +391,42 @@ def test_prototype_declaration_order_cannot_change_the_reading() -> None:
             assert _reading(*_match_predicates(form, lexicon)) == baseline[form], form
 
 
-def test_equal_coverage_across_object_scopes_refuses() -> None:
+def test_equal_coverage_across_object_scopes_breaks_only_on_an_explicit_marker() -> None:
     """A color question must not be answered by an unrelated ``likes`` fact.
 
     ``facts_for_query`` promises a color question cannot be filled by a nearby
-    like. A question naming both 喜欢 and 颜色 with no separable interrogative
-    leaves the scope undecidable, so the lexicon refuses instead of inheriting
-    whichever prototype happened to be declared first. ``她喜欢什么颜色`` still
-    resolves: the legacy pattern interpreter reads its explicit object before
-    the lexicon is asked, which is why the refusal does not cost the dataset.
+    like. 喜欢 and 颜色 cover two characters each, so a question naming both is
+    a genuine coverage tie. The tie breaks only on the declared-domain rule
+    (design: object-scope-hierarchy-design-20261009): exactly one scoped
+    reading whose *declared query markers* explicitly hit the question wins,
+    because the user named the domain themselves. Without an explicit marker
+    the old refusal stands verbatim -- the reading is never inherited from
+    whichever prototype happened to be declared first. ``她喜欢什么颜色`` keeps
+    resolving through the legacy pattern interpreter, exactly as before.
     """
     facts = [_fact("coffee", "likes", "咖啡"), _fact("red", "likes", "红色")]
     for form in SCOPE_TIE_FORMS[:3]:
+        # Lexicon level with no question text: the raw coverage tie still has
+        # nothing to break it (this is what the order-independence test pins).
         assert _reading(*_match_predicates(form, RETRIEVAL_LEXICON)) is None, form
-        assert facts_for_query(form, facts) == [], form
+        # The question names 颜色 explicitly -> the scoped reading answers,
+        # and only the color fact may answer it.
+        assert _parse_query(form).object_scope == "color", form
+        assert [f.id for f in facts_for_query(form, list(facts))] == ["red"], form
     # Positive control: the same two prototypes still resolve an unambiguous
-    # preference question (which then legitimately selects every ``likes`` fact),
-    # and the interrogative color form is still scoped to the color fact alone.
+    # preference question at the lexicon level...
     assert _reading(*_match_predicates("她平常爱喝什么", RETRIEVAL_LEXICON)) == (
         "likes",
         None,
     )
+    # ...and a marker-free category question stays unscoped: the tie-break
+    # invents no domain, so every like legitimately answers it.
+    assert _parse_query("她平常喜欢什么").object_scope is None
+    assert {f.id for f in facts_for_query("她平常喜欢什么", list(facts))} == {
+        "coffee",
+        "red",
+    }
+    # The interrogative color form is still scoped to the color fact alone.
     assert [f.id for f in facts_for_query("她喜欢什么颜色", facts)] == ["red"]
 
 

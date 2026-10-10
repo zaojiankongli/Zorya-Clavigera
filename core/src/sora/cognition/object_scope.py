@@ -151,3 +151,94 @@ def infer_object_scope(
     """Infer a unique object domain through the static registry."""
 
     return registry.infer(query, predicate)
+
+
+@dataclass(frozen=True, slots=True)
+class GranularityLevel:
+    """One declared granularity level of a predicate's object text.
+
+    Lexical and bounded by design (object-scope-hierarchy-design-20261009): a
+    level is recognized solely by its declared markers -- never by gazetteer
+    inference -- and ``label`` is the human-readable Chinese word used in the
+    honest qualifier when a recorded fact is coarser than the question asked.
+    """
+
+    id: str
+    label: str
+    markers: tuple[str, ...]
+
+    def __post_init__(self) -> None:
+        if not self.id.strip():
+            raise ValueError("granularity level id must be non-empty")
+        if not self.label.strip():
+            raise ValueError("granularity level label must be non-empty")
+        if not self.markers or any(not marker.strip() for marker in self.markers):
+            raise ValueError("granularity level markers must be non-empty")
+
+
+# Fine → coarse per predicate family. Recognizing a new family or level is a
+# one-line declaration here and nowhere else (same shape as the IMPORTANCE_CUES
+# family). Predicates without a declaration have no granularity semantics and
+# behave exactly as before this table existed.
+GRANULARITY_LEVELS: dict[str, tuple[GranularityLevel, ...]] = {
+    "lives_in": (
+        GranularityLevel(id="neighborhood", label="小区", markers=("小区", "片区", "社区")),
+        GranularityLevel(id="city", label="城市", markers=("城市", "市")),
+    ),
+}
+
+
+def granularity_levels(predicate: str | None) -> tuple[GranularityLevel, ...]:
+    """Declared fine → coarse levels for one predicate, empty when undeclared."""
+
+    if predicate is None:
+        return ()
+    return GRANULARITY_LEVELS.get(predicate, ())
+
+
+def query_granularity(predicate: str | None, query: str) -> str | None:
+    """The finest declared level the question text asks for.
+
+    Zero SQL, zero Provider: one lookup against the closed declaration table.
+    """
+
+    normalized = "".join(query.casefold().split())
+    for level in granularity_levels(predicate):
+        if any(marker in normalized for marker in level.markers):
+            return level.id
+    return None
+
+
+def granularity_gap(
+    predicate: str | None, query: str, object_value: str
+) -> str | None:
+    """The asked level id when the recorded object does not declare that level.
+
+    Facts carry no granularity column, so an object's true level is unknown; a
+    missing marker conservatively reads as "coarser than or undeclared at the
+    asked level" and the fact is returned *with* this annotation instead of
+    being refused -- a true fact is never hidden, and the annotation is what
+    lets the model say honestly which level was actually recorded (design S2:
+    带标注返回, not abstain).
+    """
+
+    level_id = query_granularity(predicate, query)
+    if level_id is None:
+        return None
+    level = next(
+        item for item in granularity_levels(predicate) if item.id == level_id
+    )
+    normalized = "".join(object_value.casefold().split())
+    if any(marker in normalized for marker in level.markers):
+        return None
+    return level_id
+
+
+def granularity_label(level_id: str) -> str | None:
+    """Human-readable label of one declared granularity level."""
+
+    for levels in GRANULARITY_LEVELS.values():
+        for level in levels:
+            if level.id == level_id:
+                return level.label
+    return None

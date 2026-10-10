@@ -7,6 +7,8 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Literal
 
+from sora.cognition.object_scope import granularity_label
+
 InstructionClass = Literal[
     "system_rule",
     "current_user_instruction",
@@ -46,6 +48,7 @@ def render_memory_fact(
     confidence: float,
     source_evidence_id: str | None,
     recorded_at: str,
+    granularity_gap: str | None = None,
 ) -> str:
     """Render a compact, data-only memory fact for model context.
 
@@ -53,20 +56,26 @@ def render_memory_fact(
     only needs the fact payload, confidence, epistemic kind and recorded time;
     keeping those fields short prevents optional historical noise from evicting
     relevant facts under a bounded context profile.
+
+    ``granularity_gap`` carries the asked-for level id when the recorded object
+    does not declare that level (design: object-scope-hierarchy-design-20261009).
+    The fact is still rendered -- a true coarse fact is never hidden -- but the
+    ``g`` qualifier tells the model to say honestly which level was recorded
+    instead of presenting the coarse value as an answer at the asked level.
     """
 
-    return json.dumps(
-        {
-            "s": subject,
-            "p": predicate,
-            "o": object_value,
-            "c": confidence,
-            "src": "user" if source_evidence_id else "unsourced",
-            "t": recorded_at,
-        },
-        ensure_ascii=False,
-        separators=(",", ":"),
-    )
+    payload: dict[str, object] = {
+        "s": subject,
+        "p": predicate,
+        "o": object_value,
+        "c": confidence,
+        "src": "user" if source_evidence_id else "unsourced",
+        "t": recorded_at,
+    }
+    if granularity_gap is not None:
+        label = granularity_label(granularity_gap) or granularity_gap
+        payload["g"] = f"记录粒度粗于所问：未记录到『{label}』级，如实说明，不要假装精确"
+    return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 
 @dataclass(frozen=True, slots=True)

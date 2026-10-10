@@ -24,6 +24,7 @@ from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from typing import Protocol, runtime_checkable
 
+from sora.cognition.object_scope import DEFAULT_OBJECT_SCOPE_REGISTRY, ObjectScopeRegistry
 from sora.cognition.query_safety import QuerySafetyRegistry, classify_query_safety
 
 # Closed general-Chinese function list: pronouns, particles, copulas, modals,
@@ -399,7 +400,11 @@ def _match_predicates(
 
 
 def _unique(
-    hits: dict[tuple[str, str | None], _TermMatch], residual: str
+    hits: dict[tuple[str, str | None], _TermMatch],
+    residual: str,
+    query: str = "",
+    *,
+    registry: ObjectScopeRegistry = DEFAULT_OBJECT_SCOPE_REGISTRY,
 ) -> _TermMatch | None:
     """One predicate wins only when it explains the whole focus.
 
@@ -407,15 +412,32 @@ def _unique(
     declares, so the reading is dropped rather than approximated. Several
     predicates with equal coverage is also dropped: an ambiguous question keeps
     today's conservative behaviour instead of picking one at random.
+
+    One narrow exception breaks the tie instead of refusing it (design:
+    object-scope-hierarchy-design-20261009 S2): the tied readings share one
+    predicate, exactly one of them carries an object scope, and that scope's
+    *declared* query markers explicitly hit the question text. The user named
+    the domain, so the scoped reading is the one they asked for. Every other
+    tie -- cross-predicate, several scopes, no explicit marker -- stays
+    refused, verbatim. The winner is still a (predicate, object_scope)
+    reading; nothing is ever keyed by prototype id (M14).
     """
 
     if residual or not hits:
         return None
     best = max(hits.values(), key=lambda item: item.covered)
     tied = [item for item in hits.values() if item.covered == best.covered]
-    if len(tied) != 1:
-        return None
-    return best
+    if len(tied) == 1:
+        return best
+    scoped = [item for item in tied if item.object_scope is not None]
+    if len(scoped) == 1 and len({item.predicate for item in tied}) == 1:
+        rule = next(
+            (scope for scope in registry.scopes if scope.id == scoped[0].object_scope),
+            None,
+        )
+        if rule is not None and rule.applies_to_query(query, scoped[0].predicate):
+            return scoped[0]
+    return None
 
 
 class FocusCategoryInterpreter:
@@ -435,7 +457,7 @@ class FocusCategoryInterpreter:
         explicit = lexicon.explicit_object(query)
         if explicit is not None:
             hits, residual = _match_predicates(explicit.frame, lexicon)
-            match = _unique(hits, residual)
+            match = _unique(hits, residual, query)
             if match is None:
                 return None
             return Interpretation(
@@ -450,7 +472,7 @@ class FocusCategoryInterpreter:
         if not focus or focus.startswith("@"):
             return None
         hits, residual = _match_predicates(focus, lexicon)
-        match = _unique(hits, residual)
+        match = _unique(hits, residual, query)
         if match is None:
             return None
         return Interpretation(
@@ -478,7 +500,7 @@ class PredicateLexiconInterpreter:
         if lexicon.category_focus(query):
             return None
         hits, residual = _match_predicates(query, lexicon)
-        match = _unique(hits, residual)
+        match = _unique(hits, residual, query)
         if match is None:
             return None
         return Interpretation(

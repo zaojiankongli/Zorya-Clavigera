@@ -35,7 +35,11 @@ from sora.cognition.interpretation import (
     SafetyGateInterpreter,
     strip_function_words,
 )
-from sora.cognition.object_scope import matches_object_scope
+from sora.cognition.object_scope import (
+    infer_object_scope,
+    matches_object_scope,
+    query_granularity,
+)
 from sora.cognition.prefetch import (
     DEFAULT_PREFETCH_REGISTRY,
     EVALUATION_PREFETCH_REGISTRY,
@@ -389,6 +393,11 @@ class _Query:
     predicate: str | None = None
     predicate_only: bool = False
     object_scope: str | None = None
+    # Finest declared granularity level the question asks for (design:
+    # object-scope-hierarchy-design-20261009). Query-side annotation only:
+    # it never enters the eligibility gate, never touches the vector face,
+    # and costs zero SQL.
+    granularity: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -659,12 +668,22 @@ def _parse_query(
         return _Query(anchor)
     if reading.abstain:
         return _Query("")
+    object_scope = reading.object_scope
+    if object_scope is None and reading.predicate_only and reading.predicate is not None:
+        # A category question that explicitly names a declared domain (「她在吃的
+        # 方面喜欢什么」) narrows to that domain's scope -- the same fill
+        # ``QueryIntent.from_prototype`` already performs on the semantic path.
+        # ``infer`` abstains on any ambiguity, and exact-object readings
+        # (predicate_only=False) are deliberately untouched: their object gate
+        # is equality, not domain.
+        object_scope = infer_object_scope(prepared, reading.predicate)
     return _Query(
         anchor if reading.anchor is None else _normalize(reading.anchor),
         reading.subject,
         reading.predicate,
         predicate_only=reading.predicate_only,
-        object_scope=reading.object_scope,
+        object_scope=object_scope,
+        granularity=query_granularity(reading.predicate, prepared),
     )
 
 
