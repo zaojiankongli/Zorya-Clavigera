@@ -197,6 +197,24 @@ Core 时按白名单注入为进程环境变量（见 `core_process.rs` 的
 - **写了就要跑。** 本片补跑 `pnpm build` 与 e2e，两者都当场是坏的（4 个类型错误 + 4 处 e2e
   损坏 + 1 个产品缺陷）。`perf_all.py` 已把壳构建、e2e、冻结烟测都收进去。
 
+## 测试与调试纪律
+
+- **fail-soft catch-all 会把构造期错误伪装成数据形状错误**：运行时有多层
+  `except Exception` → 发 unavailable 事件（用户回合不被认知失败拖垮）。集成测试出现
+  「父对象在、子对象没了」这类形状时，先在吞点临时 re-raise 拿真实 traceback
+  （提交前还原，`git diff` 证明零残留）。实例：同步 `@contextmanager` 放进
+  `async with a, b:` 的逗号位抛 TypeError（该位置要求每个 CM 都是异步的），
+  表象却是 21 个「episode 没建出来」。
+- **held-out 题集必须过近重复自查**：任何声称「数据集之外」的问法，按
+  `(subject, predicate, object_scope)` 三元组与 dataset case 分组、组内
+  `difflib.SequenceMatcher.ratio() ≥ 0.85` 判红
+  （`tests/test_query_interpretation.py::_scan_near_duplicates`，带正/负例对照）。
+  整句精确交集是必要不充分条件——这道门抓出过两处一字之差的历史近邻
+  （0.875 与 0.93）。新增 held-out（含新测试文件里的探针）先过这道门。
+- **required 上下文项的每个字节都参与预算竞争**：`memory.policy`（required=True）
+  加一句无条件说明，就在 stress 预算档下挤掉过关键边界断言（LIFE-04 红）。
+  新字段的解释文字要「随字段走」：仅当渲染结果真有该字段时才出现。
+
 ## 完成定义
 
 - 测试/lint 绿，并在切片 `docs/compose/spec/*.md` 写 Verification

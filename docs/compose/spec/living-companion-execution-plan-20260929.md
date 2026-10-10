@@ -1,8 +1,8 @@
 ---
 feature: living-companion-execution-plan
-status: planned-not-implemented
+status: plan-of-record（交付状态一律以路线图 §11 为准，本文不逐包回填）
 revision: 3
-updated: 2026-09-29
+updated: 2026-10-10
 parent-roadmap: docs/spec/sora-overall-plan.md
 observed-head: cdd1189
 workspace-state: dirty-existing-work-preserved
@@ -13,6 +13,12 @@ workspace-state: dirty-existing-work-preserved
 > 本文是[唯一交付路线图](../../spec/sora-overall-plan.md#goal-driven-delivery)的任务分解，
 > 不是另一套路线图。产品规格 > 架构契约 > 总体路线图 > 本文。
 > 本轮只制定计划；下列功能包是待核验、补齐或验收的工作，不代表本轮已经实现。
+>
+> **交付状态（2026-10-10 注）**：本文定稿后，多数包已按路线图 §11 分片落地
+> （A1–A4/B/C 枝的 Core 面、B4 步骤运行时、D2 等已闭合；工程债波次一
+> E1–E4 于 2026-10-10 收口）。D4 原生实测、F1/F2 真模型与干净机、§14 体验
+> 验收仍开放。**完成状态一律以路线图各节「状态快照」行与末尾增量为准**，
+> 本文正文保持定稿原样、不逐包回填，避免两处状态打架。
 
 **接手阅读顺序**：§1目标 → P0当前状态 → 本次选定执行包 → §14必要契约 → [§15详细设计入口](#detailed-designs) → §11依赖/写集 → §10验证 → §12交接。不要一次实现23个包；revision 2补行为契约，revision 3将三个核心难点细化到可实施边界。
 
