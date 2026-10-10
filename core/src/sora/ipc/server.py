@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
 import time
@@ -90,6 +91,7 @@ class CoreContext:
         recognizer: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
+        realtime_factory: Any | None = None,
         care: Any | None = None,
         identity: Any | None = None,
         lineage: Any | None = None,
@@ -142,6 +144,11 @@ class CoreContext:
         self.recognizer = recognizer
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
+        # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is
+        # None unless configured -- start then reports unavailable honestly.
+        self._realtime_factory = realtime_factory
+        self._realtime: Any | None = None
+        self._realtime_pump: asyncio.Task[None] | None = None
         self.care = care
         self.identity = identity
         self.lineage = lineage
@@ -1497,6 +1504,97 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         mime = str(envelope.payload.get("mime_type", "audio/webm"))
         res = await transcribe_or_decline(ctx.recognizer, audio=audio, mime_type=mime)
         return make_conversation_event("voice.state", res)
+    if envelope.type == CommandType.VOICE_OMNI_START:
+        if ctx._realtime_factory is None:
+            return make_error("unavailable", "omni realtime not configured")
+        if ctx._realtime is not None:
+            return make_error("voice_error", "omni realtime session already active")
+
+        async def _broadcast(kind: str, payload: dict) -> None:
+            await ctx.emit("voice.state", payload)
+
+        # Bound method creation: keep a reference so the pump can be cancelled.
+        session = ctx._realtime_factory()
+        if session is None:
+            return make_error("unavailable", "omni realtime not configured")
+        try:
+            await session.start()
+        except Exception as exc:  # noqa: BLE001 - sanitized boundary
+            logger.warning("omni realtime start failed: %s", type(exc).__name__)
+            return make_error("voice_error", "omni realtime start failed")
+        ctx._realtime = session
+
+        async def _pump() -> None:
+            # VoiceEvent -> voice.state broadcasts. A confirmed input
+            # transcript rides the NORMAL conversation path (conversation.send
+            # semantics): the realtime session never writes the store itself
+            # (voice-architecture §2.2) -- Core consumes it like keyboard
+            # input, so memory extraction and tool policies apply unchanged.
+
+            async for event in session.events():
+                if event.kind == "input_transcript" and ctx.runs is not None:
+                    text = event.data.strip()
+                    if text:
+                        with contextlib.suppress(Exception):
+                            await ctx.runs.send(conversation_id=None, text=text)
+                elif event.kind == "audio":
+                    await _broadcast(
+                        "voice.state",
+                        {
+                            "omni": True,
+                            "audio_base64": event.data,
+                            "encoding": "pcm_s16le",
+                            "sample_rate": 24000,
+                        },
+                    )
+                elif event.kind in ("assistant_transcript", "input_speech_started",
+                                    "input_speech_stopped"):
+                    await _broadcast(
+                        "voice.state", {"omni": True, "event": event.kind,
+                                        "text": event.data}
+                    )
+                elif event.kind == "usage":
+                    await _broadcast("voice.state", {"omni": True, "usage": event.payload})
+                elif event.kind == "error":
+                    await _broadcast("voice.state", {"omni": True, "error": event.payload})
+                elif event.kind == "session_ended":
+                    break
+            ctx._realtime = None
+            ctx._realtime_pump = None
+            await _broadcast("voice.state", {"omni": True, "event": "session_ended"})
+
+        ctx._realtime_pump = asyncio.create_task(_pump(), name="omni-realtime-pump")
+        return make_conversation_event("voice.state", {"omni": True, "started": True})
+    if envelope.type == CommandType.VOICE_OMNI_AUDIO:
+        if ctx._realtime is None:
+            return make_error("unavailable", "omni realtime session not active")
+        import base64 as _b64o
+
+        try:
+            audio = _b64o.b64decode(str(envelope.payload.get("audio_base64", "")))
+        except Exception:  # noqa: BLE001
+            return make_error("voice_error", "invalid audio encoding")
+        try:
+            await ctx._realtime.send_audio(audio)
+        except Exception:  # noqa: BLE001
+            return make_error("voice_error", "omni realtime send failed")
+        return make_conversation_event("voice.state", {"omni": True, "sent": True})
+    if envelope.type == CommandType.VOICE_OMNI_INTERRUPT:
+        if ctx._realtime is not None:
+            await ctx._realtime.interrupt()
+        return make_conversation_event("voice.state", {"omni": True, "interrupted": True})
+    if envelope.type == CommandType.VOICE_OMNI_CLOSE:
+        session = ctx._realtime
+        pump = ctx._realtime_pump
+        ctx._realtime = None
+        ctx._realtime_pump = None
+        if session is not None:
+            await session.close()
+        if pump is not None:
+            pump.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await pump
+        return make_conversation_event("voice.state", {"omni": True, "closed": True})
     if envelope.type == CommandType.CARE_PREF_LIST:
         if ctx.care is None:
             return make_error("unavailable", "care not initialized")

@@ -62,6 +62,7 @@ from sora.ports.decision import build_decision
 from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
+from sora.ports.omni_realtime import build_realtime_session
 from sora.ports.status import resolve_provider_status
 from sora.ports.voice import build_recognizer, build_synthesizer, list_voice_profiles
 from sora.presence.temporal import TemporalRitualStore
@@ -82,6 +83,12 @@ from sora.store.backup import (
     stage_restore,
     verify_backup,
 )
+
+
+def _realtime_factory():
+    # None unless SORA_OMNI_REALTIME_* is fully configured (zero provider).
+    return build_realtime_session()
+
 
 logger = logging.getLogger("sora")
 
@@ -321,6 +328,7 @@ async def run_forever(
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
+        realtime_factory=_realtime_factory,
         care=care,
         identity=identity,
         lineage=lineage,

@@ -1,6 +1,6 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { appendUtterance, clearUtterances, stopSpeaking } from "../audio/speak";
+import { appendUtterance, clearUtterances, playEncodedAudio, stopSpeaking } from "../audio/speak";
 import { stripInjectedFences } from "../security/fence";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
@@ -358,7 +358,19 @@ export function useCompanion() {
         message.content += stripInjectedFences((p.text as string) || "");
         // The terminal delta carries no text but does carry done=true: it is the
         // success-path end of the run, so the message stops streaming here.
-        if (p.done) message.status = "complete";
+        if (p.done) {
+          message.status = "complete";
+          // Omni turn (stage 1): speech already exists — play it directly and
+          // mark the message spoken so the chained-TTS watcher never fires
+          // (voice-architecture §2.2: one speech authority per turn).
+          const audio = p.audio_base64 as string | undefined;
+          if (typeof audio === "string" && audio) {
+            spoken.add(message.id);
+            // The bytes are already a complete WAV file (the request asked for
+            // wav) — play them as-is, no second container header.
+            void playEncodedAudio(audio, "audio/wav").catch(() => { /* audio is best-effort */ });
+          }
+        }
         syncActiveRun();
       } else if (reply.type === "conversation.message") {
         const message = messages.value.find((m) => m.id === p.id);

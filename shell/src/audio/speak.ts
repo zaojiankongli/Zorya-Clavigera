@@ -141,6 +141,18 @@ export async function playPcmAudio(base64: string, sampleRate: number): Promise<
 }
 
 /**
+ * Omni turns (stage 1) already deliver a fully-encoded audio file (WAV per
+ * the request format) — wrapping it in a second WAV header would corrupt it.
+ * Play the encoded bytes as-is through the same element/lifecycle path so
+ * barge-in and the speaking envelope keep working.
+ */
+export async function playEncodedAudio(base64: string, mimeType = "audio/wav"): Promise<void> {
+  stopSpeaking();
+  await appendEncodedUtterance(base64, mimeType);
+  return new Promise((resolve) => pending.push(resolve));
+}
+
+/**
  * Queue one segment without cutting the currently playing one (11.7). The
  * returned promise resolves when this segment finishes; the last segment's
  * promise doubles as the queue-drain signal. stopSpeaking() both stops
@@ -151,6 +163,45 @@ export async function playPcmAudio(base64: string, sampleRate: number): Promise<
  * (autoplay policy), playback degrades to silent-but-audible via the element
  * alone — voice is best-effort and must never break the chat flow.
  */
+export async function appendEncodedUtterance(
+  base64: string,
+  mimeType: string,
+): Promise<void> {
+  // Identical lifecycle to appendUtterance; only the container differs —
+  // these bytes are already a complete audio file, no WAV header to add.
+  const binary = atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+  const audio = new Audio(url);
+  current = audio;
+  const cleanup = () => {
+    URL.revokeObjectURL(url);
+    if (current === audio) current = null;
+    const index = pending.indexOf(done);
+    if (index >= 0) pending.splice(index, 1);
+    if (!pending.length && !current) {
+      stopEnvelopeLoop();
+      setSpeaking(false);
+    }
+  };
+  const done = () => {
+    cleanup();
+  };
+  audio.onended = done;
+  audio.onerror = done;
+  pending.push(done);
+  try {
+    await attachAnalyser(audio);
+    await audio.play();
+    setSpeaking(true);
+    runEnvelopeLoop();
+  } catch (e) {
+    cleanup();
+    throw e;
+  }
+}
+
 export async function appendUtterance(base64: string, sampleRate: number): Promise<void> {
   const binary = atob(base64);
   const pcm = new Uint8Array(binary.length);

@@ -1359,6 +1359,10 @@ class RunController:
                 await self._store.append_message_content(assistant_msg, delta)
             timing.increment("persistence_write_count")
 
+        # Omni models (stage 1) deliver the whole utterance audio on the
+        # terminal chunk; None on every text-model turn.
+        turn_audio_b64: str | None = None
+
         async def _flush_partial() -> None:
             nonlocal pending_text, last_flush
             if not pending_text:
@@ -1370,7 +1374,8 @@ class RunController:
         try:
 
             async def _consume(round_tool_calls: list[dict[str, Any]]) -> None:
-                nonlocal assembled, first_delta_handle, first_delta_seen, seq, pending_text
+                nonlocal assembled, first_delta_handle, first_delta_seen
+                nonlocal seq, pending_text, turn_audio_b64
                 if first_delta_handle is None:
                     first_delta_handle = timing.start("model.first_delta")
                 stream = self._model.stream(
@@ -1381,6 +1386,11 @@ class RunController:
                 )
                 try:
                     async for chunk in stream:
+                        if getattr(chunk, "audio_base64", None):
+                            # Omni terminal chunk: speech exists; remember it
+                            # for the done delta (chained TTS will be skipped
+                            # shell-side -- one speech authority per turn).
+                            turn_audio_b64 = chunk.audio_base64
                         if chunk.tool_call is not None:
                             await _flush_partial()
                             round_tool_calls.append(chunk.tool_call)
@@ -1571,17 +1581,25 @@ class RunController:
                     content=assembled,
                     source=self._model.profile_id,
                 )
-                await self._emit(
-                    "conversation.delta",
-                    {
-                        "run_id": run_id,
-                        "conversation_id": conversation_id,
-                        "message_id": assistant_msg,
-                        "seq": seq,
-                        "text": "",
-                        "done": True,
-                    },
-                )
+                terminal_delta: dict[str, Any] = {
+                    "run_id": run_id,
+                    "conversation_id": conversation_id,
+                    "message_id": assistant_msg,
+                    "seq": seq,
+                    "text": "",
+                    "done": True,
+                }
+                if turn_audio_b64 is not None:
+                    # Optional fields only on omni turns: text-model payloads
+                    # stay byte-identical.
+                    terminal_delta["audio_base64"] = turn_audio_b64
+                    terminal_delta["audio_encoding"] = getattr(
+                        self._model, "audio_encoding", "wav"
+                    )
+                    terminal_delta["audio_sample_rate"] = getattr(
+                        self._model, "audio_sample_rate", 24000
+                    )
+                await self._emit("conversation.delta", terminal_delta)
                 await self._emit(
                     "conversation.message",
                     {

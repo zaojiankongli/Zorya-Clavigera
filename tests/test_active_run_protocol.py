@@ -93,7 +93,7 @@ async def test_shell_derives_active_run_from_message_status() -> None:
     # the done=true delta is the only terminal signal a successful turn sends.
     delta_branch = _branch(source, 'reply.type === "conversation.delta"')
     assert "syncActiveRun();" in delta_branch
-    assert 'if (p.done) message.status = "complete";' in delta_branch
+    assert 'if (p.done)' in delta_branch and 'message.status = "complete"' in delta_branch
 
     message_branch = _branch(source, 'reply.type === "conversation.message"')
     assert "syncActiveRun();" in message_branch

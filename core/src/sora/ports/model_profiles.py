@@ -38,6 +38,13 @@ PROFILES: dict[str, ModelProfile] = {
         requires_key=True,
         capabilities={"stream": True, "tools": True, "structured": False},
     ),
+    "omni-compatible": ModelProfile(
+        id="omni-compatible",
+        kind="omni_compatible",
+        label="Omni 语音模型（chat audio，需用户配置 Key）",
+        requires_key=True,
+        capabilities={"stream": True, "tools": False, "structured": False},
+    ),
 }
 
 
@@ -98,8 +105,14 @@ def controlled_call_disables_thinking() -> bool:
 def list_profiles() -> list[dict[str, Any]]:
     active = active_profile_id()
     out = []
+    from sora.ports.omni import omni_settings_from_env
+
+    omni_available = omni_settings_from_env() is not None
     for p in PROFILES.values():
-        available = not p.requires_key or openai_settings() is not None
+        if p.id == "omni-compatible":
+            available = not p.requires_key or omni_available
+        else:
+            available = not p.requires_key or openai_settings() is not None
         out.append(
             {
                 "id": p.id,

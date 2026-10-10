@@ -93,6 +93,11 @@ class ModelChunk:
     # Present on the terminal chunk when the provider reported usage. Absent
     # means "not reported", which is NOT the same as zero.
     usage: ModelUsage | None = None
+    # Omni voice models (ports/omni.py) return speech alongside the text
+    # transcript; the terminal chunk carries the whole utterance audio
+    # (base64). Absent on every text-model chunk -- the field existing is
+    # what tells the runtime "speech already exists, skip chained TTS".
+    audio_base64: str | None = None
 
 
 class ModelProviderError(RuntimeError):
@@ -451,6 +456,13 @@ def build_model(profile: str | None = None) -> ConversationModel:
         if settings is None:
             return OfflineModel()
         return OpenAICompatibleModel(settings)  # type: ignore[return-value]
+    if pid == "omni-compatible":
+        from sora.ports.omni import OmniChatModel, omni_settings_from_env
+
+        settings = omni_settings_from_env()
+        if settings is None:
+            return OfflineModel()  # zero-provider: unconfigured omni never connects
+        return OmniChatModel(settings)  # type: ignore[return-value]
     return OfflineModel()
 
 

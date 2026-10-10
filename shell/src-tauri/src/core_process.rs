@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// file under the data root and passed to the child at spawn time. Keys stay
 /// out of SQLite, IPC payloads and logs — same trust level as the user setting
 /// the variable themselves.
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 18] = [
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 22] = [
     "SORA_MODEL_PROFILE",
     "SORA_OPENAI_BASE_URL",
     "SORA_OPENAI_MODEL",
@@ -39,6 +39,12 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 18] = [
     "SORA_CLEF_ACCOUNT_ID",
     "SORA_CLEF_MODEL",
     "SORA_CLEF_API_TOKEN",
+    // Omni voice model, stage 1 chat-audio (spec: omni-voice-plan-20261011).
+    // Unconfigured -> profile unavailable, no connection ever attempted.
+    "SORA_OMNI_BASE_URL",
+    "SORA_OMNI_MODEL",
+    "SORA_OMNI_API_KEY",
+    "SORA_OMNI_VOICE",
 ];
 
 pub fn provider_config_path(data_root: &Path) -> PathBuf {

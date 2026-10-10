@@ -29,4 +29,8 @@ def resolve_provider_status() -> dict[str, str]:
         status["embedding"] = "configured"
     if decision_settings_from_env() is not None:
         status["decision"] = "configured"
+    from sora.ports.omni import omni_settings_from_env
+
+    if omni_settings_from_env() is not None:
+        status["omni"] = "configured"
     return status

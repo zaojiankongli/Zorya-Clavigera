@@ -116,6 +116,8 @@ pnpm tauri dev
 | `SORA_EMBEDDING_PROFILE` | Provider 评测 profile 标签（未设时从 base URL 主机名派生；不影响运行时配置） |
 | `SORA_EMBEDDING_API_KEY` / `SORA_EMBEDDING_BASE_URL` / `SORA_EMBEDDING_MODEL` | 显式 Provider 评测与可选 embedding 适配器配置 |
 | `SORA_VOICE_PROFILE` | disabled / mimo-tts-template |
+| `SORA_MODEL_PROFILE=omni-compatible` + `SORA_OMNI_BASE_URL/MODEL/API_KEY/VOICE` | Omni 语音模型（chat audio 阶段一；OpenAI/DashScope 同构） |
+| `SORA_OMNI_REALTIME_BASE_URL/MODEL/API_KEY/VOICE` | Omni Realtime WS 会话（阶段二；voice.omni.* IPC） |
 | `SORA_MIMO_API_KEY` | MiMo TTS（无则不连接） |
 | `SORA_SQLITE_VEC` | 1 启用 sqlite-vec |
 
