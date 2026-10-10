@@ -151,3 +151,23 @@ def test_a_fast_script_is_returned_untouched(tmp_path: Path) -> None:
     assert result.timed_out is False
     assert result.returncode == 0
     assert "done" in result.stdout
+
+
+def test_cjk_output_survives_the_round_trip(tmp_path: Path) -> None:
+    """The parent decodes UTF-8; the child must be forced to emit UTF-8.
+
+    A Windows Python child writing to a redirected file defaults to the locale
+    code page (cp936 here), so gate assertions on Chinese readings turned into
+    replacement garbage -- the cross-day scenario failed on needles it had
+    actually printed. run_bounded pins PYTHONIOENCODING/PYTHONUTF8 for this.
+    """
+
+    script = tmp_path / "cjk.py"
+    script.write_text("print('修正成为当前事实')\n", encoding="utf-8")
+
+    result = run_bounded([sys.executable, str(script)], cwd=tmp_path, timeout_s=30)
+
+    assert result.timed_out is False
+    assert result.returncode == 0
+    assert "修正成为当前事实" in result.stdout, repr(result.stdout)
+    assert "\ufffd" not in result.stdout, repr(result.stdout)

@@ -1129,9 +1129,16 @@ class RunController:
                 pass
         tool_defs: list[dict[str, Any]] | None = None
         if self._tools is not None and getattr(self._model, "supports_tools", False):
-            from sora.capability.tools import openai_tool_defs
+            # Capability-gated visibility lives on the runtime (it owns the
+            # SkillGrowthStore binding); fall back to the plain registry defs
+            # for runtimes without the async gate (older test doubles).
+            visible_defs = getattr(self._tools, "visible_openai_tool_defs", None)
+            if visible_defs is not None:
+                tool_defs = await visible_defs()
+            else:
+                from sora.capability.tools import openai_tool_defs
 
-            tool_defs = openai_tool_defs()
+                tool_defs = openai_tool_defs()
             context_items.append(
                 ContextItem(
                     item_id="tools.instructions",

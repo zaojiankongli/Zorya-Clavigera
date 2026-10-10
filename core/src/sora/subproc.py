@@ -79,12 +79,22 @@ def run_bounded(
     No ``shell=True`` either: the command is a fixed list from the repository, and going
     through a shell would make the direct child the shell rather than the program we
     actually need to stop.
+
+    Python children are forced to UTF-8 stdio (``PYTHONIOENCODING``/``PYTHONUTF8``).
+    Without it a Windows child writing to the redirected file uses the locale code
+    page (cp936 on this machine) while the parent decodes UTF-8, and every CJK
+    needle in gate assertions arrives as replacement garbage -- measured, not
+    assumed: the cross-day scenario printed SCENARIO_CROSS_DAY_OK but its Chinese
+    readings were mojibake, failing test_scenario_scripts.py on a machine whose
+    code page differed from the one the test was written on. Non-Python children
+    (node, cargo) ignore these variables.
     """
 
     popen_kwargs: dict[str, object] = {}
     if not IS_WINDOWS:
         # Own process group, so kill_tree takes the children with it.
         popen_kwargs["start_new_session"] = True
+    child_env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
 
     with tempfile.TemporaryDirectory(
         prefix="sora-run-", ignore_cleanup_errors=True
@@ -97,6 +107,7 @@ def run_bounded(
                 cwd=str(cwd),
                 stdout=out_file,
                 stderr=err_file,
+                env=child_env,
                 **popen_kwargs,
             )
             timed_out = False

@@ -344,7 +344,9 @@ async def run_forever(
     # provisional on purpose -- one finished step is a fact, not a trait, and it
     # stays out of the prompt until a person confirms it (see cognition.step_outcome).
     steps.set_success_observer(make_step_success_observer(engine, reflection))
-    tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data)
+    # skills gates capability-bound tool visibility (capability-skill-growth-v1:
+    # Tool Runtime owns real availability; the model never self-reports it).
+    tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data, skills=skills)
     committer = CognitiveCommitter(engine)
     runs = RunController(
         conversations,

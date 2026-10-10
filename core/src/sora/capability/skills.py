@@ -138,6 +138,32 @@ class SkillGrowthStore:
         conf = await self.competence(capability_id)
         return conf is not None and conf >= CLAIM_THRESHOLD
 
+    async def capability_enabled(self, name: str) -> bool:
+        """Is the capability registered under ``name`` currently enabled?
+
+        Fail-closed by design (spec capability-skill-growth-v1 §3: capabilities
+        come from the registry, never from the model's self-report): an
+        unregistered or non-enabled name is ``False``. This is the visibility
+        gate for tools bound to a capability -- distinct from
+        :meth:`claim_can_do`, which additionally demands verified competence
+        before she may *claim* the ability in words.
+
+        Versioned rows share a name (re-registration inserts a new row), so
+        the semantics are "any registered row for this name is enabled" --
+        deterministic regardless of row order or version count.
+        """
+        async with self._engine.connect() as conn:
+            count = (
+                await conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM capabilities "
+                        "WHERE name = :n AND status = 'enabled'"
+                    ),
+                    {"n": name},
+                )
+            ).scalar_one()
+        return int(count) > 0
+
     async def list_capabilities(self) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (

@@ -1,9 +1,36 @@
+"""Tool registry and approval/execution runtime.
+
+Design adopted from Hermes-Agent ``tools/registry.py`` (analysis:
+docs/compose/spec/hermes-inspired-tool-registry-20261010.md):
+
+- Declaration-as-registration: every tool is a :class:`ToolSpec` registered
+  through :meth:`ToolRegistry.register`; manifest, OpenAI defs and dispatch
+  all derive from that single source of truth.
+- Cross-toolset shadowing is rejected by default; replacing an existing tool
+  requires an explicit ``override=True`` opt-in (two keys: caller declares,
+  registry accepts).
+- ``check_fn`` availability probes go through a TTL cache with a transient
+  failure grace window, so a flapping probe cannot silently strip a tool
+  mid-session, and a real outage is still honored after the grace expires.
+- args/runtime boundary: handlers receive ``(args, **runtime)`` where
+  ``args`` is model-provided JSON and ``runtime`` (``data_dir``, ``emit``,
+  ...) is injected by :class:`ToolRuntime`. Runtime values never appear in
+  the schema, so the model cannot forge them.
+
+Deliberately NOT adopted: AST-based import discovery and a mutable
+process-global singleton. Sora assembles explicitly (frozen onedir exe,
+deterministic startup), so ``build_default_registry()`` is the bootstrap.
+"""
+
 from __future__ import annotations
 
 import asyncio
 import contextlib
 import hashlib
 import json
+import logging
+import threading
+import time as time_mod
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -13,11 +40,399 @@ from uuid import uuid4
 
 from sora.application.conversation import ConversationStore, ToolOpState
 
-EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+logger = logging.getLogger(__name__)
 
-# Tools that require explicit user approval before side effects.
-RISKY_TOOLS = frozenset({"open_link", "save_note"})
-AUTO_TOOLS = frozenset({"notify"})
+EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
+ToolHandler = Callable[..., Awaitable[Any]]
+CheckFn = Callable[[], bool]
+
+# Availability probe caching (Hermes tools/registry.py:216-224). Two tables,
+# because the lifetimes differ: the verdict cache pins a result for the TTL,
+# while the last-good timestamp only decides whether a fresh failure inside
+# the grace window is treated as a flake (and deliberately NOT cached, so the
+# next call re-probes instead of pinning an optimistic verdict).
+_CHECK_FN_TTL_S = 30.0
+_CHECK_FN_FAILURE_GRACE_S = 60.0
+
+
+@dataclass(frozen=True, slots=True)
+class ToolSpec:
+    """Full metadata for one registered tool (Hermes ``ToolEntry``)."""
+
+    name: str
+    toolset: str
+    description: str
+    parameters: dict[str, Any]
+    handler: ToolHandler
+    risk: str = "low"
+    requires_approval: bool = False
+    check_fn: CheckFn | None = None
+    # Optional binding to a SkillGrowthStore capability *name*. When set, the
+    # tool is only visible to the model while that capability is enabled
+    # (spec capability-skill-growth-v1: Tool Runtime owns real availability;
+    # fail-closed -- an unregistered capability hides the tool). Sync
+    # ``check_fn`` stays the right place for process-level probes; async
+    # capability state is consulted by ToolRuntime, which owns the store.
+    capability: str | None = None
+
+    def __post_init__(self) -> None:
+        if not self.name.strip():
+            raise ValueError("tool name must be non-empty")
+        if not self.toolset.strip():
+            raise ValueError("tool toolset must be non-empty")
+        if self.risk not in {"low", "medium", "high"}:
+            raise ValueError(f"invalid tool risk: {self.risk}")
+
+    def manifest_entry(self) -> dict[str, Any]:
+        entry = {
+            "name": self.name,
+            "toolset": self.toolset,
+            "risk": self.risk,
+            "requires_approval": self.requires_approval,
+            "description": self.description,
+            "parameters": self.parameters,
+        }
+        if self.capability is not None:
+            entry["capability"] = self.capability
+        return entry
+
+
+class _AvailabilityCache:
+    """TTL cache + transient-failure grace for ``check_fn`` probes.
+
+    Exceptions are treated exactly like ``False`` (probe authors need no
+    defensive try/except), and every honored failure logs a warning: a tool
+    disappearing silently is the hardest failure to diagnose.
+    """
+
+    def __init__(self, clock: Callable[[], float] = time_mod.monotonic) -> None:
+        self._clock = clock
+        self._lock = threading.Lock()
+        self._cache: dict[CheckFn, tuple[float, bool]] = {}
+        self._last_good: dict[CheckFn, float] = {}
+
+    def available(self, fn: CheckFn) -> bool:
+        now = self._clock()
+        with self._lock:
+            cached = self._cache.get(fn)
+            if cached is not None and now - cached[0] < _CHECK_FN_TTL_S:
+                return cached[1]
+        try:
+            value = bool(fn())
+        except Exception:  # noqa: BLE001 - probe failures are unavailability
+            logger.warning("tool availability probe raised; treating as unavailable")
+            value = False
+        with self._lock:
+            if value:
+                self._last_good[fn] = now
+                self._cache[fn] = (now, True)
+                return True
+            last_good = self._last_good.get(fn)
+            if last_good is not None and now - last_good < _CHECK_FN_FAILURE_GRACE_S:
+                # Recent success -> flake. Serve last-good True and do NOT
+                # cache it, so the next call re-probes.
+                logger.warning(
+                    "tool availability probe failed within %.0fs of last success; "
+                    "treating as transient and keeping tool available",
+                    _CHECK_FN_FAILURE_GRACE_S,
+                )
+                return True
+            logger.warning("tool availability probe failed; tool hidden this turn")
+            self._cache[fn] = (now, False)
+            return False
+
+    def invalidate(self) -> None:
+        with self._lock:
+            self._cache.clear()
+            self._last_good.clear()
+
+
+@dataclass(frozen=True, slots=True)
+class ToolsetSpec:
+    """Pure-data visibility grouping (Hermes ``toolsets.py``)."""
+
+    name: str
+    description: str
+    tools: tuple[str, ...] = ()
+    includes: tuple[str, ...] = ()
+
+
+class ToolRegistry:
+    """Name -> ToolSpec dictionary with conflict policy and visibility.
+
+    Existence (register), visibility (toolsets + check_fn) and execution
+    (dispatch) are three separate concerns; each is owned by exactly one
+    method here.
+    """
+
+    def __init__(self, *, clock: Callable[[], float] = time_mod.monotonic) -> None:
+        self._lock = threading.Lock()
+        self._tools: dict[str, ToolSpec] = {}
+        self._toolsets: dict[str, ToolsetSpec] = {}
+        self._availability = _AvailabilityCache(clock=clock)
+        self._generation = 0
+
+    @property
+    def generation(self) -> int:
+        """Bumped on every mutation so callers can memoize derived views."""
+        return self._generation
+
+    def register_toolset(self, spec: ToolsetSpec) -> None:
+        with self._lock:
+            self._toolsets[spec.name] = spec
+            self._generation += 1
+
+    def register(self, spec: ToolSpec, *, override: bool = False) -> bool:
+        """Register a tool. Returns False when a cross-toolset shadow was rejected.
+
+        Same name + same toolset replaces silently (refresh path). Same name +
+        different toolset is rejected unless ``override=True`` -- a startup-time
+        naming mistake must not crash the process, but it must not win either.
+        """
+        with self._lock:
+            existing = self._tools.get(spec.name)
+            if existing is not None and existing.toolset != spec.toolset:
+                if not override:
+                    logger.error(
+                        "tool registration REJECTED: %r (toolset %r) would shadow "
+                        "existing tool from toolset %r",
+                        spec.name,
+                        spec.toolset,
+                        existing.toolset,
+                    )
+                    return False
+                logger.info(
+                    "tool %r: toolset %r overriding %r (override=True opt-in)",
+                    spec.name,
+                    spec.toolset,
+                    existing.toolset,
+                )
+            self._tools[spec.name] = spec
+            self._generation += 1
+            return True
+
+    def deregister(self, name: str) -> bool:
+        with self._lock:
+            removed = self._tools.pop(name, None) is not None
+            if removed:
+                self._generation += 1
+            return removed
+
+    def get(self, name: str) -> ToolSpec | None:
+        with self._lock:
+            return self._tools.get(name)
+
+    def names(self) -> tuple[str, ...]:
+        with self._lock:
+            return tuple(sorted(self._tools))
+
+    def resolve_toolset(self, name: str) -> tuple[str, ...]:
+        """Expand ``includes`` recursively; cycles degrade to [] instead of raising.
+
+        The visited set is shared across sibling includes so diamond
+        dependencies resolve once (Hermes toolsets.py:752-798).
+        """
+        return tuple(sorted(self._resolve_toolset(name, set())))
+
+    def _resolve_toolset(self, name: str, visited: set[str]) -> set[str]:
+        if name in visited:
+            return set()
+        visited.add(name)
+        with self._lock:
+            spec = self._toolsets.get(name)
+        if spec is None:
+            logger.error("unknown toolset %r resolved to empty", name)
+            return set()
+        tools = set(spec.tools)
+        for included in spec.includes:
+            tools |= self._resolve_toolset(included, visited)
+        return tools
+
+    def visible_names(self, *, toolsets: tuple[str, ...] | None = None) -> tuple[str, ...]:
+        """Registered names that pass toolset membership and availability probes."""
+        with self._lock:
+            entries = list(self._tools.values())
+        allowed: set[str] | None = None
+        if toolsets is not None:
+            allowed = set()
+            for ts in toolsets:
+                allowed.update(self.resolve_toolset(ts))
+        out: list[str] = []
+        # One probe per distinct check_fn per call, mirroring Hermes
+        # get_definitions()'s check_results memo.
+        probe_results: dict[CheckFn, bool] = {}
+        for entry in sorted(entries, key=lambda spec: spec.name):
+            if allowed is not None and entry.name not in allowed:
+                continue
+            if entry.check_fn is not None:
+                if entry.check_fn not in probe_results:
+                    probe_results[entry.check_fn] = self._availability.available(
+                        entry.check_fn
+                    )
+                if not probe_results[entry.check_fn]:
+                    continue
+            out.append(entry.name)
+        return tuple(out)
+
+    def manifest(self, *, toolsets: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+        return [
+            self._tools[name].manifest_entry() for name in self.visible_names(toolsets=toolsets)
+        ]
+
+    def openai_tool_defs(self, *, toolsets: tuple[str, ...] | None = None) -> list[dict[str, Any]]:
+        """Manifest in OpenAI function-calling ``tools`` format."""
+        return [
+            {
+                "type": "function",
+                "function": {
+                    # Registered name wins over any "name" inside parameters;
+                    # schema and identity can never diverge (Hermes
+                    # registry.py:687-722).
+                    "name": t["name"],
+                    "description": (
+                        f"{t['description']}（风险等级 {t['risk']}；"
+                        + ("需用户批准" if t["requires_approval"] else "自动执行")
+                        + "）"
+                    ),
+                    "parameters": t["parameters"],
+                },
+            }
+            for t in self.manifest(toolsets=toolsets)
+        ]
+
+    def invalidate_availability(self) -> None:
+        self._availability.invalidate()
+
+    async def dispatch(self, name: str, args: dict[str, Any], **runtime: Any) -> Any:
+        """Execute a handler by name.
+
+        ``args`` is model-provided; ``runtime`` is caller-injected and never
+        part of the schema. Unknown tools raise ``ValueError`` so the existing
+        failure recording path keeps its message shape.
+        """
+        spec = self.get(name)
+        if spec is None:
+            raise ValueError(f"unknown tool {name}")
+        return await spec.handler(args, **runtime)
+
+
+# ---------------------------------------------------------------------------
+# Built-in tools: each handler is a module-level coroutine taking
+# (args, **runtime). Runtime keys: data_dir (Path), emit (EmitFn).
+# ---------------------------------------------------------------------------
+
+
+async def _notify_tool(args: dict[str, Any], **runtime: Any) -> Any:
+    title = str(args.get("title", "早空"))
+    body = str(args.get("body", ""))
+    # Shell may surface this; Core records a local notification log.
+    data_dir: Path = runtime["data_dir"]
+    path = data_dir / "notifications.log"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"title": title, "body": body}, ensure_ascii=False) + "\n")
+    return {"logged": True}
+
+
+async def _open_link_tool(args: dict[str, Any], **runtime: Any) -> Any:
+    url = str(args.get("url", ""))
+    parsed = urlparse(url)
+    if parsed.scheme not in {"http", "https"}:
+        raise ValueError("only http(s) links allowed")
+    # Do not auto-navigate in headless CI; emit event for shell.
+    emit: EmitFn = runtime["emit"]
+    await emit("shell.open_url", {"url": url})
+    return {"queued": True, "url": url}
+
+
+async def _save_note_tool(args: dict[str, Any], **runtime: Any) -> Any:
+    text = str(args.get("text", ""))
+    key = str(args.get("idempotency_key", "")) or str(uuid4())
+    data_dir: Path = runtime["data_dir"]
+    notes = data_dir / "notes"
+    notes.mkdir(parents=True, exist_ok=True)
+    p = notes / f"{key}.json"
+    p.write_text(
+        json.dumps({"text": text, "idempotency_key": key}, ensure_ascii=False),
+        encoding="utf-8",
+    )
+    return {"path": str(p)}
+
+
+_BUILTIN_SPECS: tuple[ToolSpec, ...] = (
+    ToolSpec(
+        name="notify",
+        toolset="core",
+        risk="low",
+        requires_approval=False,
+        description="写入本地通知日志，壳可展示",
+        parameters={
+            "type": "object",
+            "properties": {
+                "title": {"type": "string", "description": "通知标题"},
+                "body": {"type": "string", "description": "通知正文"},
+            },
+            "required": ["title", "body"],
+        },
+        handler=_notify_tool,
+    ),
+    ToolSpec(
+        name="open_link",
+        toolset="core",
+        risk="medium",
+        requires_approval=True,
+        description="请求壳打开 http(s) 链接（需批准）",
+        parameters={
+            "type": "object",
+            "properties": {"url": {"type": "string", "description": "要打开的 http(s) 链接"}},
+            "required": ["url"],
+        },
+        handler=_open_link_tool,
+    ),
+    ToolSpec(
+        name="save_note",
+        toolset="core",
+        risk="low",
+        requires_approval=True,
+        description="在应用数据目录写入笔记（幂等键）",
+        parameters={
+            "type": "object",
+            "properties": {
+                "text": {"type": "string", "description": "笔记内容"},
+                "idempotency_key": {"type": "string", "description": "可选幂等键"},
+            },
+            "required": ["text"],
+        },
+        handler=_save_note_tool,
+    ),
+)
+
+_BUILTIN_TOOLSETS: tuple[ToolsetSpec, ...] = (
+    ToolsetSpec(
+        name="core",
+        description="桌面陪伴核心工具：通知、开链接、笔记",
+        tools=("notify", "open_link", "save_note"),
+    ),
+)
+
+
+def build_default_registry() -> ToolRegistry:
+    """Explicit bootstrap (no import-time discovery): assemble the built-ins."""
+    registry = ToolRegistry()
+    for toolset in _BUILTIN_TOOLSETS:
+        registry.register_toolset(toolset)
+    for spec in _BUILTIN_SPECS:
+        registry.register(spec)
+    return registry
+
+
+DEFAULT_TOOL_REGISTRY = build_default_registry()
+
+# Backwards-compatible views derived from the registry (single source of truth).
+RISKY_TOOLS = frozenset(
+    spec.name for spec in _BUILTIN_SPECS if spec.requires_approval
+)
+AUTO_TOOLS = frozenset(spec.name for spec in _BUILTIN_SPECS if not spec.requires_approval)
 
 
 @dataclass
@@ -44,14 +459,61 @@ class ToolRuntime:
         data_dir: Path,
         approval_ttl_s: float = 300.0,
         timeout_s: float = 10.0,
+        registry: ToolRegistry | None = None,
+        skills: Any | None = None,
     ) -> None:
         self._store = store
         self._emit = emit
         self._data_dir = data_dir
         self._approval_ttl_s = approval_ttl_s
         self._timeout_s = timeout_s
+        self._registry = registry or DEFAULT_TOOL_REGISTRY
+        # SkillGrowthStore (typed Any to avoid an import cycle); when present,
+        # tools declaring ``capability=`` are hidden from the model unless the
+        # capability row is enabled. This is what makes "能力成长" real: the
+        # model cannot see (and therefore cannot claim) a gated tool before
+        # its capability is registered and enabled.
+        self._skills = skills
         self._pending: dict[str, PendingApproval] = {}
         self._operation_lock = asyncio.Lock()
+
+    @property
+    def registry(self) -> ToolRegistry:
+        return self._registry
+
+    async def _capability_hidden_names(self) -> set[str]:
+        """Names of tools whose declared capability is missing or not enabled."""
+        if self._skills is None:
+            return set()
+        hidden: set[str] = set()
+        for name in self._registry.names():
+            spec = self._registry.get(name)
+            if spec is None or spec.capability is None:
+                continue
+            try:
+                enabled = await self._skills.capability_enabled(spec.capability)
+            except Exception:  # noqa: BLE001
+                # Fail-closed: an unreadable capability state hides the tool
+                # rather than exposing an unverified ability.
+                logger.warning(
+                    "capability state unreadable for tool %r; hiding it this turn", name
+                )
+                enabled = False
+            if not enabled:
+                hidden.add(name)
+        return hidden
+
+    async def visible_manifest(self) -> list[dict[str, Any]]:
+        """Registry manifest minus capability-gated tools that are not enabled."""
+        hidden = await self._capability_hidden_names()
+        return [t for t in self._registry.manifest() if t["name"] not in hidden]
+
+    async def visible_openai_tool_defs(self) -> list[dict[str, Any]]:
+        """OpenAI-format defs the model is allowed to see this turn."""
+        hidden = await self._capability_hidden_names()
+        return [
+            d for d in self._registry.openai_tool_defs() if d["function"]["name"] not in hidden
+        ]
 
     @contextlib.asynccontextmanager
     async def memory_boundary(self):
@@ -67,6 +529,10 @@ class ToolRuntime:
                     {"operation_id": oid, "state": "cancelled", "reason": "memory_context_reset"},
                 )
             yield
+
+    def _requires_approval(self, name: str) -> bool:
+        spec = self._registry.get(name)
+        return spec is not None and spec.requires_approval
 
     async def propose(
         self,
@@ -92,7 +558,7 @@ class ToolRuntime:
         key = idempotency_key or str(uuid4())
         op_id = str(uuid4())
         args_hash = _hash_args(args)
-        needs_approval = name in RISKY_TOOLS
+        needs_approval = self._requires_approval(name)
         initial = ToolOpState.PROPOSED.value if needs_approval else ToolOpState.RUNNING.value
         state, is_new = await self._store.claim_tool_operation(
             operation_id=op_id,
@@ -108,19 +574,9 @@ class ToolRuntime:
                 "name": name,
                 "state": state,
                 "duplicate": True,
-                "requires_approval": name in RISKY_TOOLS,
+                "requires_approval": needs_approval,
             }
-        if name in AUTO_TOOLS:
-            result = await self._execute(op_id, name, args, run_id=run_id)
-            return {
-                "operation_id": op_id,
-                "name": name,
-                "state": result["state"],
-                "duplicate": False,
-                "requires_approval": False,
-                "result": result,
-            }
-        if name not in RISKY_TOOLS:
+        if self._registry.get(name) is None:
             await self._store.finish_tool_operation(
                 op_id, state=ToolOpState.FAILED.value, error=f"unknown tool {name}"
             )
@@ -132,14 +588,22 @@ class ToolRuntime:
                 "requires_approval": False,
                 "error": f"unknown tool {name}",
             }
-        import time
-
+        if not needs_approval:
+            result = await self._execute(op_id, name, args, run_id=run_id)
+            return {
+                "operation_id": op_id,
+                "name": name,
+                "state": result["state"],
+                "duplicate": False,
+                "requires_approval": False,
+                "result": result,
+            }
         self._pending[op_id] = PendingApproval(
             operation_id=op_id,
             name=name,
             args=args,
             idempotency_key=key,
-            expires_at=time.time() + self._approval_ttl_s,
+            expires_at=time_mod.time() + self._approval_ttl_s,
             run_id=run_id,
         )
         # cross-turn memory: the model must know it asked for approval
@@ -171,9 +635,7 @@ class ToolRuntime:
         pend = self._pending.get(operation_id)
         if pend is None:
             return {"operation_id": operation_id, "state": "unknown", "error": "not pending"}
-        import time
-
-        if time.time() > pend.expires_at:
+        if time_mod.time() > pend.expires_at:
             self._pending.pop(operation_id, None)
             await self._store.finish_tool_operation(
                 operation_id, state=ToolOpState.FAILED.value, error="approval expired"
@@ -265,95 +727,17 @@ class ToolRuntime:
         return out
 
     async def _run_tool(self, name: str, args: dict[str, Any]) -> Any:
-        if name == "notify":
-            title = str(args.get("title", "早空"))
-            body = str(args.get("body", ""))
-            # Shell may surface this; Core records a local notification log.
-            path = self._data_dir / "notifications.log"
-            path.parent.mkdir(parents=True, exist_ok=True)
-            with path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps({"title": title, "body": body}, ensure_ascii=False) + "\n")
-            return {"logged": True}
-        if name == "open_link":
-            url = str(args.get("url", ""))
-            parsed = urlparse(url)
-            if parsed.scheme not in {"http", "https"}:
-                raise ValueError("only http(s) links allowed")
-            # Do not auto-navigate in headless CI; emit event for shell.
-            await self._emit("shell.open_url", {"url": url})
-            return {"queued": True, "url": url}
-        if name == "save_note":
-            text = str(args.get("text", ""))
-            key = str(args.get("idempotency_key", "")) or str(uuid4())
-            notes = self._data_dir / "notes"
-            notes.mkdir(parents=True, exist_ok=True)
-            p = notes / f"{key}.json"
-            p.write_text(
-                json.dumps({"text": text, "idempotency_key": key}, ensure_ascii=False),
-                encoding="utf-8",
-            )
-            return {"path": str(p)}
-        raise ValueError(f"unknown tool {name}")
+        # args (model-provided) stay separate from runtime (injected) kwargs;
+        # the boundary is structural, not validated.
+        return await self._registry.dispatch(
+            name, args, data_dir=self._data_dir, emit=self._emit
+        )
 
 
-def list_tool_manifest() -> list[dict[str, Any]]:
-    return [
-        {
-            "name": "notify",
-            "risk": "low",
-            "requires_approval": False,
-            "description": "写入本地通知日志，壳可展示",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "title": {"type": "string", "description": "通知标题"},
-                    "body": {"type": "string", "description": "通知正文"},
-                },
-                "required": ["title", "body"],
-            },
-        },
-        {
-            "name": "open_link",
-            "risk": "medium",
-            "requires_approval": True,
-            "description": "请求壳打开 http(s) 链接（需批准）",
-            "parameters": {
-                "type": "object",
-                "properties": {"url": {"type": "string", "description": "要打开的 http(s) 链接"}},
-                "required": ["url"],
-            },
-        },
-        {
-            "name": "save_note",
-            "risk": "low",
-            "requires_approval": True,
-            "description": "在应用数据目录写入笔记（幂等键）",
-            "parameters": {
-                "type": "object",
-                "properties": {
-                    "text": {"type": "string", "description": "笔记内容"},
-                    "idempotency_key": {"type": "string", "description": "可选幂等键"},
-                },
-                "required": ["text"],
-            },
-        },
-    ]
+def list_tool_manifest(registry: ToolRegistry | None = None) -> list[dict[str, Any]]:
+    return (registry or DEFAULT_TOOL_REGISTRY).manifest()
 
 
-def openai_tool_defs() -> list[dict[str, Any]]:
+def openai_tool_defs(registry: ToolRegistry | None = None) -> list[dict[str, Any]]:
     """Manifest in OpenAI function-calling `tools` format."""
-    return [
-        {
-            "type": "function",
-            "function": {
-                "name": t["name"],
-                "description": (
-                    f"{t['description']}（风险等级 {t['risk']}；"
-                    + ("需用户批准" if t["requires_approval"] else "自动执行")
-                    + "）"
-                ),
-                "parameters": t["parameters"],
-            },
-        }
-        for t in list_tool_manifest()
-    ]
+    return (registry or DEFAULT_TOOL_REGISTRY).openai_tool_defs()

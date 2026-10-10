@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# E12 (2026-10-10): local semi-automatic perf gate, opt-in, not CI.
+#
+# Runs the QUICK perf suite (~20s: no long scenarios, no e2e family, no
+# frozen smoke) before a push. Full-suite timing stays a human decision
+# (wave closeout / release) — that honesty boundary is documented in
+# docs/compose/spec/perf-trigger-local-20261010.md.
+#
+# Skip explicitly: SORA_SKIP_PERF=1 git push ...  (the skip is announced,
+# never silent). Install with: uv run python scripts/install_hooks.py
+set -uo pipefail
+
+if [[ "${SORA_SKIP_PERF:-0}" == "1" ]]; then
+  echo "[pre-push] SORA_SKIP_PERF=1 — perf quick gate SKIPPED (announced, not silent)"
+  exit 0
+fi
+
+ROOT="$(git rev-parse --show-toplevel)"
+PY="$ROOT/core/.venv/Scripts/python.exe"
+if [[ ! -f "$PY" ]]; then
+  PY="$(command -v python || true)"
+fi
+if [[ -z "${PY:-}" ]]; then
+  echo "[pre-push] no python found — refusing to guess; fix the venv or set SORA_SKIP_PERF=1"
+  exit 1
+fi
+
+mkdir -p "$ROOT/core/dist"
+LOG="$ROOT/core/dist/pre-push-last.log"
+echo "[pre-push] running perf_all --quick (log: core/dist/pre-push-last.log)"
+if ( cd "$ROOT/core" && "$PY" scripts/perf_all.py --quick ) >>"$LOG" 2>&1; then
+  echo "[pre-push] quick perf gate OK"
+  exit 0
+fi
+echo "[pre-push] quick perf gate FAILED — push blocked. Tail of the log:"
+tail -n 20 "$LOG"
+echo "[pre-push] to push anyway: SORA_SKIP_PERF=1 git push ... (announced skip)"
+exit 1

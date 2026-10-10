@@ -36,6 +36,7 @@ installer/ NSIS 骨架
 ```powershell
 cd core
 uv sync --extra dev --extra vector
+uv run python scripts/install_hooks.py  # 可选：装本地 pre-push perf 快门（SORA_SKIP_PERF=1 显式跳过）
 uv run ruff check src ../tests scripts ../scripts
 uv run pytest -q
 uv run python scripts/acceptance_smoke.py
