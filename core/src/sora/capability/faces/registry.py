@@ -43,6 +43,17 @@ CONTEXT_PROJECTIONS = frozenset(
 )
 LEDGER_MODALITIES = frozenset({"text", "voice", "call", "image"})
 
+# Runtime slots (model-face-routing §1/§4.1). The speaker slot is the only
+# true replacement group -- one ConversationModel behind every turn, chosen
+# by SORA_MODEL_PROFILE; every other slot is independent and combines freely.
+SLOTS: dict[str, tuple[str, ...]] = {
+    "speaker": ("chat-openai", "omni-chat", "chat-offline"),
+    "voice_out": ("tts-mimo",),
+    "call": ("omni-realtime",),
+    "perceive": ("asr-openai",),
+    "decide": ("decision-clef",),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class FaceSpec:
@@ -62,6 +73,19 @@ class FaceSpec:
     context_projection: str
     ledger_modality: str
     settings_keys: tuple[str, ...] = ()
+    # Keys that configure the face but whose absence never blocks it: the
+    # builder applies defaults. Used by the TTS/realtime/omni optional knobs
+    # (voice, model, format) so "configured" keeps meaning "required keys set".
+    optional_settings_keys: tuple[str, ...] = ()
+    # Slot membership (model-face-routing §4.1): which runtime slot this face
+    # competes for, and its candidate order inside that slot. Faces without a
+    # slot stay catalog-visible but are never routed by resolve_face.
+    slot: str | None = None
+    # Required value of the slot's profile switch, if the slot has one. A face
+    # whose profile key holds a different value is "configured but not
+    # selected" -- available() must say no or the diagnostics lie (D1).
+    profile_key: str | None = None
+    profile_values: tuple[str, ...] = ()
     check_fn: CheckFn | None = None
 
     def __post_init__(self) -> None:
@@ -75,6 +99,10 @@ class FaceSpec:
             raise ValueError(f"unknown ledger modality: {self.ledger_modality}")
         if not self.modalities_out:
             raise ValueError("face must declare at least one output modality")
+        if (self.profile_key is None) != (not self.profile_values):
+            raise ValueError(
+                "profile_key and profile_values must be declared together"
+            )
 
     def manifest_entry(self) -> dict[str, Any]:
         return {
@@ -85,6 +113,7 @@ class FaceSpec:
             "capabilities": dict(self.capabilities),
             "context_projection": self.context_projection,
             "ledger_modality": self.ledger_modality,
+            "slot": self.slot,
         }
 
 
@@ -142,14 +171,18 @@ class FaceRegistry:
             return tuple(sorted(self._faces))
 
     def available(self, spec: FaceSpec) -> bool:
-        """Existence + configuration + environment + reachability.
+        """Existence + configuration + profile switch + reachability.
 
         Never raises. An unconfigured face is NOT available (a chat gateway
-        without a key is not "healthy, just keyless"); a configured face
-        without a probe is available (offline/default faces never needed the
-        network); a probed face additionally passes its TTL-cached check.
+        without a key is not "healthy, just keyless"); a configured face whose
+        profile switch points elsewhere is NOT available either -- "available"
+        means "would route right now", or the diagnostics lie about a fully
+        configured machine (model-face-routing D1). A configured face without
+        a probe is available; a probed face additionally passes its TTL cache.
         """
         if not _settings_present(spec.settings_keys):
+            return False
+        if not _profile_selects(spec):
             return False
         if spec.check_fn is None:
             return True
@@ -177,17 +210,78 @@ class FaceRegistry:
 
     def diagnostics(self) -> list[dict[str, Any]]:
         rows = []
+        selected = {
+            spec.face_id for spec in (self.selected_face(sid) for sid in self.slot_ids())
+            if spec is not None
+        }
         for fid in self.ids():
             spec = self._faces[fid]
+            configured = _settings_present(spec.settings_keys)
+            profile_active = _profile_selects(spec)
             rows.append(
                 {
                     "face_id": fid,
                     "family": spec.family,
-                    "available": self.available(spec),
-                    "configured": _settings_present(spec.settings_keys),
+                    "slot": spec.slot,
+                    "available": configured and profile_active,
+                    "selected": fid in selected,
+                    "configured": configured,
+                    # Why a configured face is not routable right now; the
+                    # settings surface turns this into an actionable hint.
+                    "inactive_reason": (
+                        None
+                        if (configured and profile_active)
+                        else (
+                            "unconfigured"
+                            if not configured
+                            else "profile_not_active"
+                        )
+                    ),
                 }
             )
         return rows
+
+    # --- slot routing (model-face-routing §4.1) ---
+
+    def slot_ids(self) -> tuple[str, ...]:
+        """Slots that have at least one registered face, in SLOTS order."""
+        present = {spec.slot for spec in self._faces.values() if spec.slot}
+        return tuple(s for s in SLOTS if s in present)
+
+    def slot_faces(self, slot: str) -> tuple[FaceSpec, ...]:
+        """A slot's faces in candidate order (SLOTS declaration = priority).
+
+        Declaration order, not sorted ids: the offline fallback must sit LAST
+        in the speaker slot regardless of how face ids sort alphabetically.
+        """
+        order = SLOTS.get(slot, ())
+        declared = tuple(
+            spec
+            for spec in (self._faces.get(fid) for fid in order)
+            if spec is not None
+        )
+        # Faces registered outside SLOTS keep id order after the declared ones
+        # (tests and third-party slots); builtin faces are all declared.
+        declared_ids = {spec.face_id for spec in declared}
+        extras = tuple(
+            spec
+            for spec in (self._faces.get(fid) for fid in self.ids())
+            if spec is not None and spec.slot == slot and spec.face_id not in declared_ids
+        )
+        return declared + extras
+
+    def selected_face(self, slot: str) -> FaceSpec | None:
+        """The face that WOULD route for this slot right now, or None.
+
+        This is the single selection fact (model-face-routing §4.1): assembly
+        asks this once and freezes the answer into CoreContext, so
+        autonomy.status and capabilities.list quote one truth instead of each
+        re-reading the environment.
+        """
+        for spec in self.slot_faces(slot):
+            if self.available(spec):
+                return spec
+        return None
 
     def invalidate_availability(self) -> None:
         self._availability.invalidate()
@@ -199,21 +293,47 @@ def _settings_present(keys: tuple[str, ...]) -> bool:
     Provider-env file values count (they are injected as env by the shell),
     so this reads the merged view the adapters themselves use.
     """
-    import os
-
-    from sora.config import provider_env_file_settings
-
-    file_settings = provider_env_file_settings()
-
-    def present(name: str) -> bool:
-        return bool(os.environ.get(name) or file_settings.get(name))
-
     required = [k for k in keys if not k.endswith("_PROFILE")]
     if not required:
         return True
     # A face is "configured" when every non-profile key has a value; the
     # profile switch itself decides whether it is ACTIVE.
-    return all(present(k) for k in required)
+    return all(_setting_nonempty(k) for k in required)
+
+
+def _setting_nonempty(name: str) -> bool:
+    import os
+
+    from sora.config import provider_env_file_settings
+
+    return bool(
+        os.environ.get(name) or provider_env_file_settings().get(name)
+    )
+
+
+def _setting_value(name: str) -> str:
+    import os
+
+    from sora.config import provider_env_file_settings
+
+    return (
+        os.environ.get(name, "")
+        or provider_env_file_settings().get(name, "")
+    ).strip()
+
+
+def _profile_selects(spec: FaceSpec) -> bool:
+    """Whether the slot's profile switch currently points at this face.
+
+    Faces without a profile requirement are always selected by settings; a
+    face with ``profile_values`` is selected only when its profile key holds
+    one of them. The default value of an absent switch must match the
+    runtime builders' default (offline-v1 / disabled), or the catalog and the
+    real adapter disagree about what is active.
+    """
+    if spec.profile_key is None:
+        return True
+    return _setting_value(spec.profile_key) in spec.profile_values
 
 
 # --- family builders: family name -> adapter constructor ---
@@ -238,7 +358,12 @@ def register_family(name: str, builder: Callable[[dict[str, str]], Any]) -> None
 
 
 def settings_for(spec: FaceSpec) -> dict[str, str] | None:
-    """Resolve a face's settings (env > provider-env); None = unconfigured."""
+    """Resolve a face's settings (env > provider-env); None = unconfigured.
+
+    Optional keys ride along when set; their absence never blocks the face
+    (the builder applies its own default), which keeps "configured" meaning
+    "every required key has a value".
+    """
     import os
 
     from sora.config import provider_env_file_settings
@@ -249,7 +374,7 @@ def settings_for(spec: FaceSpec) -> dict[str, str] | None:
         return os.environ.get(name, "") or file_settings.get(name, "")
 
     out: dict[str, str] = {}
-    for key in spec.settings_keys:
+    for key in (*spec.settings_keys, *spec.optional_settings_keys):
         value = pick(key)
         if value:
             out[key] = value
@@ -257,6 +382,19 @@ def settings_for(spec: FaceSpec) -> dict[str, str] | None:
     if required and not all(pick(k) for k in required):
         return None
     return out
+
+
+def resolve_face(slot: str) -> Any | None:
+    """Build the adapter for a slot's first available face; None = zero face.
+
+    The single selection entry point (model-face-routing §4.1): profile
+    switches, required-key presence and probe health decide the candidate
+    order once, here -- callers never re-derive routing from raw env.
+    """
+    spec = faces.selected_face(slot)
+    if spec is None:
+        return None
+    return build_face(spec.face_id)
 
 
 def build_face(face_id: str) -> Any | None:
@@ -280,6 +418,20 @@ def build_face(face_id: str) -> Any | None:
     except Exception:  # noqa: BLE001 - a broken face degrades, never crashes
         logger.warning("face %r construction failed", face_id, exc_info=True)
         return None
+
+
+def selected_face_ids() -> dict[str, str]:
+    """slot -> face_id snapshot of what would route right now.
+
+    Assembly freezes this into CoreContext so the diagnostic surface quotes
+    the frozen selection instead of re-reading the environment after startup
+    (a settings change mid-process must not retroactively rewrite history).
+    """
+    return {
+        slot: spec.face_id
+        for slot in faces.slot_ids()
+        if (spec := faces.selected_face(slot)) is not None
+    }
 
 
 # The process-level registry faces/*.py modules register into at import.

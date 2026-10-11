@@ -81,6 +81,12 @@ def _build_clef(settings: dict[str, str]) -> Any:
     )
 
 
+def _build_openai_asr(settings: dict[str, str]) -> Any:
+    from sora.ports.voice import OpenAICompatibleRecognizer
+
+    return OpenAICompatibleRecognizer(settings)
+
+
 def _build_offline(_settings: dict[str, str]) -> Any:
     from sora.ports.model import OfflineModel
 
@@ -102,6 +108,7 @@ def assemble_catalog(
     register_family("realtime", _build_realtime)
     register_family("mimo_tts", _build_mimo_tts)
     register_family("clef", _build_clef)
+    register_family("openai_asr", _build_openai_asr)
     register_family("offline", _build_offline)
 
     from sora.capability.faces.registry import faces as face_registry

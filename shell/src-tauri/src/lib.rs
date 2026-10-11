@@ -415,7 +415,14 @@ fn provider_config_set(
     config: std::collections::BTreeMap<String, String>,
 ) -> Result<Vec<String>, String> {
     let path = core_process::provider_config_path(&data_root());
-    core_process::write_provider_env(&path, &config)?;
+    // Read-modify-write (model-face-routing D2): the settings form only knows a
+    // subset of the keys, and a wholesale replacement silently dropped every
+    // hand-edited or allowlisted-but-not-shown entry on each save.
+    let merged = core_process::merge_provider_config(
+        &core_process::read_provider_env(&path),
+        &config,
+    );
+    core_process::write_provider_env(&path, &merged)?;
     // Re-read through the sanitizer: the caller sees exactly what hit the disk.
     Ok(core_process::read_provider_env(&path)
         .into_keys()

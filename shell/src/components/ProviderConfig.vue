@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref } from "vue";
+import { computed, onMounted, ref } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Save } from "@lucide/vue";
 
@@ -7,6 +7,10 @@ import { Save } from "@lucide/vue";
 // JSON file under the data root and injected as env vars into Core at spawn —
 // the same trust level as the user exporting the variables themselves. Keys
 // never enter SQLite or IPC payloads.
+//
+// Save is MERGE semantics (model-face-routing D2): the payload below
+// overwrites same-name keys and never deletes anything, so hand-edited keys
+// (realtime/ASR/budget) survive a settings-page save untouched.
 const props = defineProps<{ restart: () => Promise<void> | void }>();
 
 const loading = ref(true);
@@ -16,13 +20,26 @@ const notice = ref("");
 const error = ref("");
 const showKeys = ref(false);
 
+// --- 发言权槽（speaker）：profile 一挑一，互斥替换 ---
 const modelProfile = ref("offline-v1");
 const openaiBaseUrl = ref("");
 const openaiModel = ref("");
 const openaiKey = ref("");
+const omniBaseUrl = ref("");
+const omniModel = ref("");
+const omniKey = ref("");
+const omniVoice = ref("");
+
+// --- 语音出口槽（voice_out）：链式 TTS ---
 const voiceProfile = ref("disabled");
 const mimoKey = ref("");
 const mimoVoice = ref("");
+
+// --- 通话槽（call）：Omni Realtime（本页只展示状态，键由文件/env 管理） ---
+
+// --- 感知槽（perceive）：ASR（同上） ---
+
+// --- 记忆向量（embedding，独立） ---
 const embeddingBaseUrl = ref("");
 const embeddingModel = ref("");
 const embeddingApiKey = ref("");
@@ -32,6 +49,10 @@ function fill(config: Record<string, string>) {
   openaiBaseUrl.value = config.SORA_OPENAI_BASE_URL || "";
   openaiModel.value = config.SORA_OPENAI_MODEL || "";
   openaiKey.value = config.SORA_OPENAI_API_KEY || "";
+  omniBaseUrl.value = config.SORA_OMNI_BASE_URL || "";
+  omniModel.value = config.SORA_OMNI_MODEL || "";
+  omniKey.value = config.SORA_OMNI_API_KEY || "";
+  omniVoice.value = config.SORA_OMNI_VOICE || "";
   voiceProfile.value = config.SORA_VOICE_PROFILE || "disabled";
   mimoKey.value = config.SORA_MIMO_API_KEY || "";
   mimoVoice.value = config.SORA_MIMO_TTS_VOICE || "";
@@ -51,6 +72,26 @@ async function load() {
   }
 }
 
+// Speaker-slot hint: the switch decides which keyed face actually routes;
+// the other side's keys sit idle this boot — say so instead of leaving the
+// user to discover it from silence (model-face-routing §2.5).
+const speakerHint = computed(() => {
+  if (modelProfile.value === "openai-compatible-default") {
+    return omniKey.value ? "Omni 语音对话已配置但当前档位不使用（发言权属于文本网关）。" : "";
+  }
+  if (modelProfile.value === "omni-compatible") {
+    return "本档位由 Omni 语音模型接管回复：回复自带语音；文本网关配置闲置，链式朗读不会触发。";
+  }
+  return "";
+});
+
+const ttsHint = computed(() => {
+  if (voiceProfile.value !== "mimo-tts-template") return "";
+  return modelProfile.value === "omni-compatible"
+    ? "当前对话档位回复自带语音，链式朗读只在手动播放时用到。"
+    : "";
+});
+
 async function save() {
   if (saving.value) return;
   saving.value = true; error.value = ""; notice.value = "";
@@ -64,6 +105,10 @@ async function save() {
     set("SORA_OPENAI_BASE_URL", openaiBaseUrl.value);
     set("SORA_OPENAI_MODEL", openaiModel.value);
     set("SORA_OPENAI_API_KEY", openaiKey.value);
+    set("SORA_OMNI_BASE_URL", omniBaseUrl.value);
+    set("SORA_OMNI_MODEL", omniModel.value);
+    set("SORA_OMNI_API_KEY", omniKey.value);
+    set("SORA_OMNI_VOICE", omniVoice.value);
     set("SORA_VOICE_PROFILE", voiceProfile.value);
     set("SORA_MIMO_API_KEY", mimoKey.value);
     set("SORA_MIMO_TTS_VOICE", mimoVoice.value);
@@ -92,18 +137,20 @@ onMounted(load);
     <p class="muted">
       配置只保存在本机（数据目录下 <code>config/provider-env.json</code>），保存后重启 Core
       时作为环境变量注入。密钥以 Windows DPAPI（当前用户）加密存储，不进数据库、不进日志、
-      不再放注册表。网关和语音配好即用，无需手动设系统环境变量。
+      不再放注册表。保存只更新本页字段，不会删除文件里的其他键（如通话/转写/预算）。
     </p>
     <template v-if="unavailable">
       <p class="muted">请在桌面应用内配置（浏览器预览不加载本机配置）。</p>
     </template>
     <template v-else-if="!loading">
       <div class="provider-block">
-        <h4>对话模型</h4>
+        <h4>对话模型（发言权 · 三选一）</h4>
+        <p class="muted slot-note">同一时间只有一个模型回复；换档位即换模型，其他两个自动闲置。</p>
         <label class="field"><span>档位</span>
           <select v-model="modelProfile" aria-label="对话模型档位">
             <option value="offline-v1">离线（不联网，零 Provider）</option>
-            <option value="openai-compatible-default">OpenAI 兼容网关</option>
+            <option value="openai-compatible-default">文本 · OpenAI 兼容网关</option>
+            <option value="omni-compatible">语音 · Omni 语音对话（回复自带语音）</option>
           </select>
         </label>
         <template v-if="modelProfile === 'openai-compatible-default'">
@@ -111,12 +158,19 @@ onMounted(load);
           <label class="field"><span>模型名</span><input v-model="openaiModel" type="text" placeholder="gpt-4o-mini / 网关上的模型名" autocomplete="off" /></label>
           <label class="field"><span>API Key</span><input v-model="openaiKey" :type="showKeys ? 'text' : 'password'" placeholder="网关密钥" autocomplete="off" /></label>
         </template>
+        <template v-else-if="modelProfile === 'omni-compatible'">
+          <label class="field"><span>网关地址</span><input v-model="omniBaseUrl" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off" /></label>
+          <label class="field"><span>模型名</span><input v-model="omniModel" type="text" placeholder="qwen-omni-turbo / 网关上的模型名" autocomplete="off" /></label>
+          <label class="field"><span>API Key</span><input v-model="omniKey" :type="showKeys ? 'text' : 'password'" placeholder="网关密钥" autocomplete="off" /></label>
+          <label class="field"><span>音色（可选）</span><input v-model="omniVoice" type="text" placeholder="默认：alloy" autocomplete="off" /></label>
+        </template>
+        <p v-if="speakerHint" class="muted hint">{{ speakerHint }}</p>
       </div>
       <div class="provider-block">
-        <h4>语音 / TTS</h4>
+        <h4>链式朗读（TTS · 可与文本档位叠加）</h4>
         <label class="field"><span>档位</span>
           <select v-model="voiceProfile" aria-label="语音档位">
-            <option value="disabled">关闭语音</option>
+            <option value="disabled">关闭朗读</option>
             <option value="mimo-tts-template">MiMo TTS（回复后自动朗读）</option>
           </select>
         </label>
@@ -124,6 +178,15 @@ onMounted(load);
           <label class="field"><span>MiMo API Key</span><input v-model="mimoKey" :type="showKeys ? 'text' : 'password'" placeholder="MiMo 平台密钥" autocomplete="off" /></label>
           <label class="field"><span>音色（可选）</span><input v-model="mimoVoice" type="text" placeholder="默认：冰糖" autocomplete="off" /></label>
         </template>
+        <p v-if="ttsHint" class="muted hint">{{ ttsHint }}</p>
+      </div>
+      <div class="provider-block">
+        <h4>实时通话 / 语音转写（进阶）</h4>
+        <p class="muted">
+          Omni Realtime 通话（WS 全双工）与按键说话转写（ASR）不在本页编辑：
+          在 <code>config/provider-env.json</code> 配 <code>SORA_OMNI_REALTIME_*</code> /
+          <code>SORA_ASR_*</code>（密钥建议经 DPAPI 加密），保存本页设置不会动它们。
+        </p>
       </div>
       <div class="provider-block">
         <h4>记忆向量检索（可选）</h4>
@@ -150,4 +213,6 @@ onMounted(load);
 .show-keys input { width: auto; }
 .save-button { display: inline-flex; align-items: center; gap: 6px; }
 .error { color: #9b515e; font-size: 12px; }
+.slot-note { margin: 0 0 6px; font-size: 12px; }
+.hint { margin: 6px 0 0; font-size: 12px; }
 </style>

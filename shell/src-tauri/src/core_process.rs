@@ -13,7 +13,7 @@ use serde::{Deserialize, Serialize};
 /// file under the data root and passed to the child at spawn time. Keys stay
 /// out of SQLite, IPC payloads and logs — same trust level as the user setting
 /// the variable themselves.
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 22] = [
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 36] = [
     "SORA_MODEL_PROFILE",
     "SORA_OPENAI_BASE_URL",
     "SORA_OPENAI_MODEL",
@@ -27,6 +27,7 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 22] = [
     "SORA_MIMO_BASE_URL",
     "SORA_MIMO_TTS_MODEL",
     "SORA_MIMO_TTS_VOICE",
+    "SORA_MIMO_TTS_FORMAT",
     "SORA_EMBEDDING_BASE_URL",
     "SORA_EMBEDDING_MODEL",
     "SORA_EMBEDDING_API_KEY",
@@ -45,6 +46,26 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 22] = [
     "SORA_OMNI_MODEL",
     "SORA_OMNI_API_KEY",
     "SORA_OMNI_VOICE",
+    "SORA_OMNI_FORMAT",
+    // Omni realtime session (stage 2). Without these in the allowlist a
+    // hand-edited config worked only when Core was launched directly — the
+    // shell silently dropped the keys at spawn, which is the worst failure
+    // shape: same file, different behavior per launch path (D3).
+    "SORA_OMNI_REALTIME_BASE_URL",
+    "SORA_OMNI_REALTIME_MODEL",
+    "SORA_OMNI_REALTIME_API_KEY",
+    "SORA_OMNI_REALTIME_VOICE",
+    "SORA_OMNI_REALTIME_INSTRUCTIONS",
+    // Push-to-talk ASR (OpenAI-compatible /audio/transcriptions).
+    "SORA_ASR_BASE_URL",
+    "SORA_ASR_MODEL",
+    "SORA_ASR_API_KEY",
+    "SORA_ASR_LANGUAGE",
+    // Chat-scope budget ceilings (F1); the Python resolver reads env >
+    // this file, so the file arm only exists if the shell re-injects it.
+    "SORA_CHAT_BUDGET_REQUESTS",
+    "SORA_CHAT_BUDGET_INPUT_TOKENS",
+    "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
 ];
 
 pub fn provider_config_path(data_root: &Path) -> PathBuf {
@@ -212,6 +233,26 @@ pub fn write_provider_env(path: &Path, values: &BTreeMap<String, String>) -> Res
     }
     let text = serde_json::to_string_pretty(&raw).map_err(|e| e.to_string())?;
     std::fs::write(path, text).map_err(|e| format!("write provider config failed: {e}"))
+}
+
+/// Merge a settings-form payload into the on-disk config (model-face-routing
+/// D2). The form only knows a subset of the keys; a wholesale replacement
+/// silently dropped every hand-edited or allowlisted-but-not-shown entry on
+/// each save. Semantics: payload keys overwrite, empty string deletes the
+/// key, unmentioned keys survive untouched.
+pub fn merge_provider_config(
+    existing: &BTreeMap<String, String>,
+    payload: &BTreeMap<String, String>,
+) -> BTreeMap<String, String> {
+    let mut merged = existing.clone();
+    for (key, value) in payload {
+        if value.trim().is_empty() {
+            merged.remove(key);
+        } else {
+            merged.insert(key.clone(), value.clone());
+        }
+    }
+    merged
 }
 
 /// Windows keeps the user's *current* env in the registry; a long-lived shell
@@ -662,6 +703,56 @@ mod tests {
         assert!(is_provider_secret_name("SORA_VAULT_TOKEN"));
         assert!(!is_provider_secret_name("SORA_OPENAI_BASE_URL"));
         assert!(!is_provider_secret_name("SORA_MODEL_PROFILE"));
+    }
+
+    // model-face-routing D2/D3: save is merge semantics and the allowlist
+    // covers every provider the Python side can read from this file.
+    #[test]
+    fn merge_provider_config_keeps_unmentioned_and_deletes_on_empty() {
+        let existing = BTreeMap::from([
+            ("SORA_MODEL_PROFILE".to_string(), "openai-compatible-default".to_string()),
+            ("SORA_OPENAI_API_KEY".to_string(), "sk-keep".to_string()),
+            ("SORA_OMNI_REALTIME_API_KEY".to_string(), "sk-call".to_string()),
+            ("SORA_ASR_MODEL".to_string(), "whisper-1".to_string()),
+            ("SORA_CHAT_BUDGET_REQUESTS".to_string(), "150".to_string()),
+        ]);
+        let payload = BTreeMap::from([
+            // overwrite same-name
+            ("SORA_MODEL_PROFILE".to_string(), "omni-compatible".to_string()),
+            // empty string = explicit delete
+            ("SORA_OPENAI_API_KEY".to_string(), "  ".to_string()),
+        ]);
+        let merged = merge_provider_config(&existing, &payload);
+        assert_eq!(merged.get("SORA_MODEL_PROFILE").map(String::as_str), Some("omni-compatible"));
+        assert!(!merged.contains_key("SORA_OPENAI_API_KEY"));
+        // unmentioned keys survive (the whole point of D2)
+        assert_eq!(merged.get("SORA_OMNI_REALTIME_API_KEY").map(String::as_str), Some("sk-call"));
+        assert_eq!(merged.get("SORA_ASR_MODEL").map(String::as_str), Some("whisper-1"));
+        assert_eq!(merged.get("SORA_CHAT_BUDGET_REQUESTS").map(String::as_str), Some("150"));
+    }
+
+    #[test]
+    fn allowlist_covers_realtime_asr_and_budget_keys() {
+        for key in [
+            "SORA_OMNI_REALTIME_API_KEY",
+            "SORA_OMNI_REALTIME_BASE_URL",
+            "SORA_OMNI_REALTIME_MODEL",
+            "SORA_OMNI_REALTIME_VOICE",
+            "SORA_ASR_API_KEY",
+            "SORA_ASR_BASE_URL",
+            "SORA_ASR_MODEL",
+            "SORA_ASR_LANGUAGE",
+            "SORA_CHAT_BUDGET_REQUESTS",
+            "SORA_CHAT_BUDGET_INPUT_TOKENS",
+            "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
+            "SORA_OMNI_FORMAT",
+            "SORA_MIMO_TTS_FORMAT",
+        ] {
+            assert!(
+                PROVIDER_ENV_ALLOWLIST.contains(&key),
+                "allowlist missing {key}"
+            );
+        }
     }
 
     #[cfg(windows)]

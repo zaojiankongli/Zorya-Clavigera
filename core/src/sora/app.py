@@ -325,8 +325,13 @@ async def run_forever(
         logger.warning("ritual occurrences marked missed: %s", len(missed))
 
     from sora.capability.assembly import assemble_catalog
+    from sora.capability.faces.registry import selected_face_ids
 
     _capability_catalog = assemble_catalog()
+    # The selection snapshot is frozen AFTER assembly discovered every face:
+    # one fact about what routes this process, quoted by autonomy.status and
+    # capabilities.list instead of each surface re-reading the environment.
+    selected_faces = selected_face_ids()
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),
@@ -377,6 +382,7 @@ async def run_forever(
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
         realtime_factory=_realtime_factory,
+        selected_faces=selected_faces,
         care=care,
         identity=identity,
         lineage=lineage,

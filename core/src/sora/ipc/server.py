@@ -9,6 +9,7 @@ import uuid
 from collections.abc import Awaitable, Callable
 from dataclasses import asdict
 from datetime import UTC, datetime
+from itertools import count
 from pathlib import Path
 from typing import Any
 
@@ -39,6 +40,10 @@ from sora.runtime.runs import RunController
 EmitFn = Callable[[str, dict[str, Any], int], Awaitable[None]]
 
 logger = logging.getLogger(__name__)
+
+# Distinct ledger attempt ids per realtime call session (the pump has no
+# session id of its own); one counter per process is enough.
+_realtime_call_counter = count(1)
 
 
 class CoreContext:
@@ -97,6 +102,9 @@ class CoreContext:
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
         capability_catalog: Any | None = None,
+        # model-face-routing §4.1: the slot -> face_id selection frozen at
+        # assembly. Diagnostic surfaces quote this instead of re-reading env.
+        selected_faces: dict[str, str] | None = None,
         care: Any | None = None,
         identity: Any | None = None,
         lineage: Any | None = None,
@@ -157,6 +165,7 @@ class CoreContext:
         # Top-level capability catalog (two-level registration, plan §7):
         # read-only diagnostic surface; None keeps the command unavailable.
         self.capability_catalog = capability_catalog
+        self.selected_faces = selected_faces or {}
         self.care = care
         self.identity = identity
         self.lineage = lineage
@@ -326,6 +335,9 @@ async def _autonomy_status_payload(ctx: CoreContext) -> dict[str, Any]:
             ),
             "today": today,
         }
+    # model-face-routing §4.1: the frozen slot -> face selection, so a
+    # diagnostic never has to re-derive routing from raw environment.
+    status["selected_faces"] = dict(ctx.selected_faces)
     return status
 
 
@@ -445,6 +457,18 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     if envelope.type == CommandType.PRESENTATION_GET:
         return make_presentation_state(ctx.presentation.to_payload())
     if envelope.type == CommandType.CONVERSATION_SEND:
+        # Speech-authority gate (model-face-routing §4.4): a live realtime
+        # session OWNS the floor -- a typed turn here would dispatch a second
+        # model turn whose audio plays over the call. Refuse loudly; the user
+        # intent (typing during a call) is better served by ending the call
+        # first than by silently racing it. Checked before the initialization
+        # guards: a stale sessions marker must answer this question even when
+        # other subsystems are half-initialized in a minimal context.
+        if ctx._realtime is not None:
+            return make_error(
+                "voice_error",
+                "语音通话进行中，暂不能发送文字消息；请先结束通话（voice.omni.stop）。",
+            )
         if ctx.runs is None or ctx.conversations is None:
             return make_error("unavailable", "conversation not initialized")
         text = str(envelope.payload.get("text", ""))
@@ -1593,13 +1617,30 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "capability catalog not assembled")
         return make_conversation_event(
             "cognition.state",
-            {"capabilities": ctx.capability_catalog.overview()},
+            {
+                "capabilities": ctx.capability_catalog.overview(),
+                "selected_faces": dict(ctx.selected_faces),
+            },
         )
     if envelope.type == CommandType.VOICE_OMNI_START:
         if ctx._realtime_factory is None:
             return make_error("unavailable", "omni realtime not configured")
         if ctx._realtime is not None:
             return make_error("voice_error", "omni realtime session already active")
+        # Speech-authority gate the other way (model-face-routing §4.4):
+        # starting a call while a chat turn is streaming would play TTS/omni
+        # audio and call audio over each other. Refuse with a pointer to the
+        # cancel command rather than silently queuing behind the turn.
+        # getattr guard: minimal contexts (tests, partial assembly) may hold a
+        # runs controller without the tracking surface; refusing to start on a
+        # missing method would turn a wiring detail into a user-facing error.
+        runs_has_active = getattr(ctx.runs, "has_active_run", None)
+        if callable(runs_has_active) and runs_has_active():
+            return make_error(
+                "voice_error",
+                "当前有回复正在生成，暂不能开始语音通话；请先结束该回合"
+                "（conversation.cancel）再试。",
+            )
 
         async def _broadcast(kind: str, payload: dict) -> None:
             await ctx.emit("voice.state", payload)
@@ -1624,6 +1665,51 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             logger.warning("omni realtime start failed: %s", type(exc).__name__)
             return make_error("voice_error", "omni realtime start failed")
         ctx._realtime = session
+
+        async def _account_realtime_usage(payload: dict) -> None:
+            # Realtime usage enters the SAME chat-scope ledger as text turns
+            # (model-face-routing §4.5): one settled row per response.done,
+            # the attempt id names this pump instance so replays stay
+            # distinct. Best-effort by contract -- accounting must never break
+            # the call it is measuring; a refusal here (exhausted) still
+            # records the spend and lets the in-flight audio finish, per
+            # "never silently choke audio" (the gate belongs at start, not
+            # mid-response).
+            if ctx.chat_budget is None or ctx.chat_budget_limits is None:
+                return
+            try:
+                from sora.ports.model import ModelUsage, _usage_from_payload
+
+                # Realtime reports OpenAI Realtime field names
+                # (input_tokens/output_tokens); the shared parser speaks the
+                # chat-completions pair (prompt_tokens/completion_tokens).
+                # Normalize first so both wire families parse.
+                normalized = dict(payload)
+                if "input_tokens" in normalized and "prompt_tokens" not in normalized:
+                    normalized["prompt_tokens"] = normalized["input_tokens"]
+                if "output_tokens" in normalized and "completion_tokens" not in normalized:
+                    normalized["completion_tokens"] = normalized["output_tokens"]
+                usage: ModelUsage | None = _usage_from_payload(normalized)
+                if usage is None:
+                    return
+                attempt = f"call:{call_seq}:{usage_seq[0]}"
+                usage_seq[0] += 1
+                await ctx.chat_budget.reserve(
+                    attempt_id=attempt,
+                    scope="chat",
+                    limits=ctx.chat_budget_limits(),
+                    units={
+                        "request_count": 1,
+                        "input_tokens": usage.input_tokens or 0,
+                        "output_tokens": usage.output_tokens or 0,
+                    },
+                )
+                await ctx.chat_budget.settle(attempt_id=attempt, usage=usage)
+            except Exception:  # noqa: BLE001 - ledger failure must not kill audio
+                logger.warning("realtime usage accounting failed", exc_info=True)
+
+        call_seq = next(_realtime_call_counter)
+        usage_seq = [0]
 
         async def _pump() -> None:
             # VoiceEvent -> voice.state broadcasts. Persistence is exchange-
@@ -1696,6 +1782,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                         {"omni": True, "event": event.kind},
                     )
                 elif event.kind == "usage":
+                    await _account_realtime_usage(event.payload)
                     await _broadcast("voice.state", {"omni": True, "usage": event.payload})
                 elif event.kind == "error":
                     await _broadcast("voice.state", {"omni": True, "error": event.payload})

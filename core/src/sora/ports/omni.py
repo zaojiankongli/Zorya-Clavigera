@@ -33,6 +33,8 @@ from sora.config import provider_env_file_settings
 from sora.ports.model import (
     ModelChunk,
     ModelProviderError,
+    ModelUsage,
+    _usage_from_payload,
 )
 
 logger = logging.getLogger(__name__)
@@ -69,6 +71,12 @@ class OmniChatModel:
 
     profile_id = "omni-compatible"
     supports_tools = False
+    # The chat budget asks for stream usage only when the adapter can request
+    # it; declaring it lets the per-request ledger settle omni turns at real
+    # numbers instead of holding the reservation forever (D6). The request is
+    # opt-in (want_usage), so gateways that reject stream_options stay safe
+    # on ordinary turns.
+    supports_usage_request = True
     # wav out per the common shape; DashScope documents 24kHz mono 16-bit and
     # OpenAI realtime-era audio is the same rate family. The shell wraps PCM
     # in a WAV header itself, so the declared pair drives playback only.
@@ -108,6 +116,7 @@ class OmniChatModel:
         user_text: str,
         tools: list[dict[str, Any]] | None = None,
         limits: Any = None,
+        want_usage: bool = False,
     ) -> AsyncIterator[ModelChunk]:
         del tools, limits  # stage 1: no tools, no request limits declared
         payload = {
@@ -122,6 +131,10 @@ class OmniChatModel:
                 system=system, history=history, user_text=user_text
             ),
         }
+        if want_usage:
+            # Same opt-in shape as the text adapter: a gateway that rejects
+            # unknown fields must not break over an unrequested stream_options.
+            payload["stream_options"] = {"include_usage": True}
         headers = {
             "Authorization": f"Bearer {self._settings['api_key']}",
             "Content-Type": "application/json",
@@ -132,6 +145,7 @@ class OmniChatModel:
             client_kwargs["transport"] = self._transport
         audio_parts: list[str] = []
         transcript_parts: list[str] = []
+        usage: ModelUsage | None = None
         try:
             async with httpx.AsyncClient(**client_kwargs) as client:
                 async with client.stream(
@@ -146,7 +160,9 @@ class OmniChatModel:
                         chunk = self._parse_sse_line(line)
                         if chunk is None:
                             continue
-                        audio, transcript = chunk
+                        maybe_usage, audio, transcript = chunk
+                        if maybe_usage is not None:
+                            usage = maybe_usage
                         if audio:
                             audio_parts.append(audio)
                         if transcript:
@@ -167,11 +183,12 @@ class OmniChatModel:
             text="".join(transcript_parts),
             done=True,
             audio_base64=audio_b64 or None,
+            usage=usage,
         )
 
     @staticmethod
-    def _parse_sse_line(line: str) -> tuple[str, str] | None:
-        """One SSE line -> (audio_base64_fragment, transcript_fragment)."""
+    def _parse_sse_line(line: str) -> tuple[ModelUsage | None, str, str] | None:
+        """One SSE line -> (usage, audio_base64_fragment, transcript_fragment)."""
         stripped = line.strip()
         if not stripped.startswith("data:"):
             return None
@@ -184,6 +201,10 @@ class OmniChatModel:
             return None
         if not isinstance(obj, dict):
             return None
+        # Usage-only trailer (include_usage): carries no choices; record it
+        # instead of rejecting the line as malformed.
+        if obj.get("usage") is not None and not obj.get("choices"):
+            return _usage_from_payload(obj.get("usage")), "", ""
         choices = obj.get("choices") or []
         if not choices or not isinstance(choices[0], dict):
             return None
@@ -206,7 +227,7 @@ class OmniChatModel:
             content = delta.get("content")
             if isinstance(content, str):
                 transcript_fragment = content
-        return audio_fragment, transcript_fragment
+        return None, audio_fragment, transcript_fragment
 
 
 def decode_audio(audio_b64: str) -> bytes:
