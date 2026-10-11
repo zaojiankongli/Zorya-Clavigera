@@ -47,6 +47,7 @@ ENTITY_ALIAS_SOURCE_MIGRATION_ID = "0038_entity_alias_source"
 STEP_CHECKPOINT_MIGRATION_ID = "0039_step_checkpoint"
 OBSERVATIONS_RETIRE_MIGRATION_ID = "0040_observations_retire"
 UTTERANCE_LEDGER_MIGRATION_ID = "0041_utterance_ledger"
+COMPANION_LIFE_MIGRATION_ID = "0042_companion_life"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -91,6 +92,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     STEP_CHECKPOINT_MIGRATION_ID,
     OBSERVATIONS_RETIRE_MIGRATION_ID,
     UTTERANCE_LEDGER_MIGRATION_ID,
+    COMPANION_LIFE_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -358,6 +360,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (STEP_CHECKPOINT_MIGRATION_ID, _apply_0039_step_checkpoint),
         (OBSERVATIONS_RETIRE_MIGRATION_ID, _apply_0040_observations_retire),
         (UTTERANCE_LEDGER_MIGRATION_ID, _apply_0041_utterance_ledger),
+        (COMPANION_LIFE_MIGRATION_ID, _apply_0042_companion_life),
     )
 
 
@@ -389,6 +392,56 @@ async def _apply_0041_utterance_ledger(conn) -> None:  # type: ignore[no-untyped
     await _ensure_column(conn, "messages", "modality", "TEXT NOT NULL DEFAULT 'text'")
     await _ensure_column(conn, "messages", "media_assets", "TEXT")
     await _ensure_column(conn, "messages", "produced_by", "TEXT")
+
+
+async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-def]
+    """Her own life: schedule/availability + evolving interests.
+
+    companion-life-slice §1. The store's ensure_schema() creates the same
+    tables idempotently for in-process tests; the migration exists so a
+    pre-existing database gains them at startup and backup manifests see a
+    stable, ordered id (see MIGRATION_IDS contract).
+    """
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_life_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                workday_start TEXT NOT NULL DEFAULT '09:00',
+                workday_end TEXT NOT NULL DEFAULT '18:00',
+                override_kind TEXT,
+                override_note TEXT,
+                override_until TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_interests (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                note TEXT,
+                strength INTEGER NOT NULL DEFAULT 0,
+                last_touched_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            INSERT INTO companion_life_state (id, workday_start, workday_end, updated_at)
+            VALUES (1, '09:00', '18:00', strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+            ON CONFLICT(id) DO NOTHING
+            """
+        )
+    )
 
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:

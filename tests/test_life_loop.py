@@ -232,8 +232,12 @@ def test_app_wires_the_surface_broadcast_through_ctx_emit() -> None:
 
     source = (REPO_ROOT / "core" / "src" / "sora" / "app.py").read_text(encoding="utf-8")
     assert "surface_new_candidates(ctx.emit, produced)" in source
-    import_line = source.split("from sora.application.life_loop import")[1].splitlines()[0]
-    assert "surface_new_candidates" in import_line
+    # The import became a parenthesised block (run_care_offer_producer joined
+    # it, companion-life-slice §3); the pin is membership, not one line.
+    import_block = source.split("from sora.application.life_loop import (")[1]
+    import_block = import_block.split(")")[0]
+    assert "surface_new_candidates" in import_block
+    assert "run_care_offer_producer" in import_block
 
 
 @pytest.mark.asyncio

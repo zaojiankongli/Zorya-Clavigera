@@ -59,5 +59,7 @@ async def test_repair_increases_trust_and_timestamp(rel: SelfRelationshipStore) 
 
 
 async def test_prompt_snippet_contains_band(rel: SelfRelationshipStore) -> None:
+    # The named stage replaced the raw trust band (companion-life-slice §2):
+    # the snippet still states where the relationship is, by name.
     snip = await rel.prompt_snippet()
-    assert "信任带" in snip
+    assert "关系阶段" in snip

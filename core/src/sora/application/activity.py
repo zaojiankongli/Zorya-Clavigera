@@ -431,7 +431,11 @@ class ActivityStore:
         return project.to_dict()
 
     async def stalled_next_steps(
-        self, *, now: str, idle_for: timedelta
+        self,
+        *,
+        now: str,
+        idle_for: timedelta,
+        owner: str | None = None,
     ) -> list[dict[str, Any]]:
         """Active projects whose next step has been waiting longer than idle_for.
 
@@ -440,28 +444,56 @@ class ActivityStore:
         must carry lineage so that forgetting the source also retires the
         candidate (A1), and a user-entered step without evidence has no lineage
         to carry -- the user manages those directly.
+
+        ``owner`` filters by project owner (companion-life-slice §3): the
+        autonomy executor consumes companion-owned stalls, the care-offer
+        producer consumes user/shared ones; None returns both, unchanged
+        for existing callers.
         """
         cutoff = (datetime.fromisoformat(now) - idle_for).isoformat()
-        async with self._engine.connect() as conn:
-            rows = (
-                await conn.execute(
-                    text(
-                        """
-                        SELECT ns.next_step_id, ns.project_id, p.title, ns.text,
-                               ns.source_evidence_id, ns.updated_at
-                        FROM project_next_steps AS ns
-                        JOIN shared_projects AS p ON p.project_id = ns.project_id
-                        WHERE p.status = 'active'
-                          AND ns.status IN ('proposed', 'ready', 'waiting')
-                          AND ns.updated_at <= :cutoff
-                          AND ns.source_evidence_id IS NOT NULL
-                        ORDER BY ns.updated_at
-                        LIMIT 50
-                        """
-                    ),
-                    {"cutoff": cutoff},
-                )
-            ).mappings().all()
+        if owner is None:
+            async with self._engine.connect() as conn:
+                rows = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT ns.next_step_id, ns.project_id, p.title, ns.text,
+                                   ns.source_evidence_id, ns.updated_at, p.owner
+                            FROM project_next_steps AS ns
+                            JOIN shared_projects AS p ON p.project_id = ns.project_id
+                            WHERE p.status = 'active'
+                              AND ns.status IN ('proposed', 'ready', 'waiting')
+                              AND ns.updated_at <= :cutoff
+                              AND ns.source_evidence_id IS NOT NULL
+                            ORDER BY ns.updated_at
+                            LIMIT 50
+                            """
+                        ),
+                        {"cutoff": cutoff},
+                    )
+                ).mappings().all()
+        else:
+            async with self._engine.connect() as conn:
+                rows = (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT ns.next_step_id, ns.project_id, p.title, ns.text,
+                                   ns.source_evidence_id, ns.updated_at, p.owner
+                            FROM project_next_steps AS ns
+                            JOIN shared_projects AS p ON p.project_id = ns.project_id
+                            WHERE p.status = 'active'
+                              AND ns.status IN ('proposed', 'ready', 'waiting')
+                              AND ns.updated_at <= :cutoff
+                              AND ns.source_evidence_id IS NOT NULL
+                              AND p.owner = :owner
+                            ORDER BY ns.updated_at
+                            LIMIT 50
+                            """
+                        ),
+                        {"cutoff": cutoff, "owner": owner},
+                    )
+                ).mappings().all()
         return [dict(row) for row in rows]
 
     async def recent_completions(self, *, limit: int = 2) -> list[dict[str, Any]]:

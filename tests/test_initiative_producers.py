@@ -133,7 +133,14 @@ async def test_a_commitment_without_evidence_is_not_an_autonomous_candidate(env)
 async def test_a_stalled_next_step_becomes_one_sourced_candidate(env) -> None:
     engine, initiatives, intentions, activity, cognition = env
     evidence = await _anchor(engine, cognition, content="项目约定了下一步")
-    project = await activity.create_story(title="长篇翻译", source_evidence_id=evidence)
+    # companion-owned: this kind feeds the autonomy executor, which only
+    # advances companion projects (companion-life-slice §3); user/shared
+    # stalls get the care_offer channel instead. Companion projects require
+    # the consent ledger's grant first.
+    await activity.record_companion_consent("grant", source_evidence_id=evidence)
+    project = await activity.create_story(
+        title="长篇翻译", source_evidence_id=evidence, owner="companion"
+    )
     old_stamp = (NOW - timedelta(days=5)).isoformat()
     await activity.set_next_step(
         project["project_id"],

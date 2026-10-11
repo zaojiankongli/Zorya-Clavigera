@@ -46,6 +46,11 @@ logger = logging.getLogger(__name__)
 _realtime_call_counter = count(1)
 
 
+def _now_local() -> datetime:
+    """Local calendar clock for life-phase derivation (local day matters)."""
+    return datetime.now().astimezone()
+
+
 class CoreContext:
     def __init__(
         self,
@@ -98,6 +103,7 @@ class CoreContext:
         retention: Any | None = None,
         synthesizer: Any | None = None,
         recognizer: Any | None = None,
+        companion_life: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
@@ -155,6 +161,8 @@ class CoreContext:
         self.retention = retention
         self.synthesizer = synthesizer
         self.recognizer = recognizer
+        # companion-life-slice §1: her own schedule/availability + interests.
+        self.companion_life = companion_life
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is
@@ -1106,6 +1114,71 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "relationship not initialized")
         rel = await ctx.relationship.relationship()
         return make_conversation_event("relationship.state", {"relationship": rel})
+    if envelope.type == CommandType.LIFE_STATUS:
+        # The derived phase is a pure function of the local clock plus the
+        # stored override -- never raises, always answers something.
+        if ctx.companion_life is None:
+            return make_error("unavailable", "companion life not initialized")
+        status = await ctx.companion_life.status(_now_local())
+        return make_conversation_event("life.state", {"life": status})
+    if envelope.type == CommandType.LIFE_OVERRIDE_SET:
+        if ctx.companion_life is None:
+            return make_error("unavailable", "companion life not initialized")
+        kind = str(envelope.payload.get("kind", "")).strip()
+        note = envelope.payload.get("note")
+        days_raw = envelope.payload.get("days")
+        from datetime import timedelta as _td
+
+        try:
+            until = (
+                _now_local() + _td(days=float(days_raw))
+                if days_raw not in (None, "")
+                else None
+            )
+            status = await ctx.companion_life.set_override(
+                kind=kind,
+                note=str(note) if note else None,
+                until=until,
+            )
+        except ValueError as exc:
+            return make_error("life_error", str(exc))
+        return make_conversation_event("life.state", {"life": status})
+    if envelope.type == CommandType.LIFE_OVERRIDE_CLEAR:
+        if ctx.companion_life is None:
+            return make_error("unavailable", "companion life not initialized")
+        status = await ctx.companion_life.clear_override()
+        return make_conversation_event("life.state", {"life": status})
+    if envelope.type == CommandType.LIFE_WORKDAY_SET:
+        if ctx.companion_life is None:
+            return make_error("unavailable", "companion life not initialized")
+        try:
+            status = await ctx.companion_life.set_workday(
+                start=str(envelope.payload.get("start", "")),
+                end=str(envelope.payload.get("end", "")),
+            )
+        except ValueError as exc:
+            return make_error("life_error", str(exc))
+        return make_conversation_event("life.state", {"life": status})
+    if envelope.type == CommandType.LIFE_INTEREST_ADD:
+        if ctx.companion_life is None:
+            return make_error("unavailable", "companion life not initialized")
+        try:
+            created = await ctx.companion_life.add_interest(
+                label=str(envelope.payload.get("label", "")),
+                kind=str(envelope.payload.get("kind", "hobby")),
+                note=envelope.payload.get("note"),
+            )
+        except ValueError as exc:
+            return make_error("life_error", str(exc))
+        status = await ctx.companion_life.status(_now_local())
+        return make_conversation_event("life.state", {"life": status, "added": created})
+    if envelope.type == CommandType.LIFE_INTEREST_TOUCH:
+        if ctx.companion_life is None:
+            return make_error("unavailable", "companion life not initialized")
+        touched = await ctx.companion_life.touch_interest(
+            label=str(envelope.payload.get("label", ""))
+        )
+        return make_conversation_event("life.state", {"touched": touched})
     if envelope.type == CommandType.IDENTITY_GET:
         if ctx.relationship is None:
             return make_error("unavailable", "relationship not initialized")

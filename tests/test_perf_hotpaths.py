@@ -471,9 +471,14 @@ async def test_prompt_snapshot_reads_are_single_statement_each(engine: AsyncEngi
         )
         if boundary_revision == revision
     ]
+    # companion-life-slice §2: the snippet names the derived stage instead
+    # of the raw trust band; same inputs, one line, same statement count.
+    from sora.cognition.relationship import relationship_stage
+
     expected_snippet = (
         f"{ident['core_stance']}\n"
-        f"关系信任带：{relationship.trust_band(rel['trust'])}（非商品分数）"
+        f"关系阶段：{relationship_stage(rel['trust'], rel['familiarity'])}"
+        "——自然相处，聊项目和日常都可以。"
     )
     if visible_boundaries:
         expected_snippet += "\n用户边界：" + "；".join(visible_boundaries[-5:])

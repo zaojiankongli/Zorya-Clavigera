@@ -56,6 +56,7 @@ export const initiativeKindLabel = (kind: string) =>
     wait: "在等待",
     silence: "安静陪伴",
     care: "关心提醒",
+    care_offer: "主动分忧", // companion-life-slice §3: CLOSE-stage offer to take over a stalled user/shared step
     follow_up: "跟进项目",
     project_follow_up: "跟进项目",
     intention_due: "到期约定",

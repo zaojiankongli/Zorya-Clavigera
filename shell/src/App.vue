@@ -16,6 +16,7 @@ import CoPresencePanel from "./components/CoPresencePanel.vue";
 import VaultPanel from "./components/VaultPanel.vue";
 import AutonomyPanel from "./components/AutonomyPanel.vue";
 import RecentActivityCard from "./components/RecentActivityCard.vue";
+import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
@@ -55,6 +56,7 @@ function navigate(id: string) {
         <section class="conversation-area" aria-label="对话">
           <div class="conversation-heading"><div><h2>聊聊吧</h2><span>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
+          <CompanionLifeCard v-if="authed" :send="send" :authed="authed" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend" />
           <div class="conversation-footer"><span>{{ onboarding?.nickname ? `${onboarding.nickname}与早空` : '你与早空' }}</span><span>{{ health?.providers.chat?.includes('disabled') ? '离线模式' : '本机保存' }}</span></div>

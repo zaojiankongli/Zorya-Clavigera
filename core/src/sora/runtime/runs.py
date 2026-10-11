@@ -145,6 +145,7 @@ class RunController:
         care: Any | None = None,
         identity: Any | None = None,
         reflection: Any | None = None,
+        companion_life: Any | None = None,
         tools: Any | None = None,
         committer: CognitiveCommitter | None = None,
         episodes: Any | None = None,
@@ -202,6 +203,7 @@ class RunController:
         self._care = care
         self._identity = identity
         self._reflection = reflection
+        self._companion_life = companion_life
         self._tools = tools
         self._committer = committer
         self._episodes = episodes
@@ -832,7 +834,25 @@ class RunController:
         """早空's own declared life, contributed under a priority memory facts outrank."""
         from sora.persona.registry import SELF_LIFE_TEXT
 
-        return SELF_LIFE_TEXT
+        # companion-life-slice §1.4: one extra line of REAL availability
+        # (workday phase or active override) so "你最近在干嘛" answers from
+        # data. One line, availability vocabulary only -- the store never
+        # claims bodily experience, and this stays inside the self-life
+        # budget (a second block evicted user memories once, 11.4).
+        line = None
+        if self._companion_life is not None:
+            try:
+                from datetime import datetime as _dt
+
+                phase = await self._companion_life.derive_life_state(
+                    _dt.now().astimezone()
+                )
+                line = f"当前生活状态：{phase.summary}。"
+            except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+                line = None
+        if line is None:
+            return SELF_LIFE_TEXT
+        return f"{SELF_LIFE_TEXT}\n{line}"
 
     async def _prompt_life_recent(self, _user_text: str) -> str | None:
         """Her real recent completions (B6), only when artifacts exist.

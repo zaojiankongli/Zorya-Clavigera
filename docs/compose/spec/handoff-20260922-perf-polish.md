@@ -5676,6 +5676,13 @@ observations 表退役（判定见 `observations-retirement-decision-20261010.md
 对象仓资产，字节不进库）、`produced_by`（assistant 发言由哪个模型面产
 生；用户行记 human-input 或留空）。设计：utterance-ledger-plan §3。
 
-当前迁移计划包含 **40 个迁移项**（本节即当前计数的声明处）。迁移计数
+当前迁移计划包含 **41 个迁移项**（本节即当前计数的声明处）。迁移计数
 纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行；多语句 DDL 用
 `_split_statements()`（0041 走 `_ensure_column`，单语句逐列）。
+
+## 6.113 迁移计数 40→41：0042_companion_life（2026-10-12）
+
+-0042（companion-life-slice §1）：`companion_life_state`（作息窗口 +
+覆盖状态单行）与 `companion_interests`（可演化兴趣）。store 的
+`ensure_schema()` 幂等建同两张表，迁移只为存量库与备份 manifest 的
+稳定序号。单语句逐条 execute（不用 _split_statements）。

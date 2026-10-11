@@ -226,7 +226,13 @@ async def run_life_producers(
             payload.get("next_step_id")
             for payload in await initiatives.candidate_payloads(NEXT_STEP_STALLED_KIND)
         }
-        for item in await activity.stalled_next_steps(now=now_iso, idle_for=next_step_idle):
+        # Companion-owned stalls only: this kind feeds the autonomy executor,
+        # which refuses non-companion projects anyway (only_companion_projects)
+        # -- proposing candidates that can only die at the gate is noise.
+        # User/shared stalls get the care-offer channel instead (§3).
+        for item in await activity.stalled_next_steps(
+            now=now_iso, idle_for=next_step_idle, owner="companion"
+        ):
             step_id = str(item["next_step_id"])
             source = item.get("source_evidence_id")
             if step_id in seen:
@@ -256,6 +262,84 @@ async def run_life_producers(
         proposed=len(proposed),
         skipped_existing=skipped_existing,
         skipped_no_source=skipped_no_source,
+        kinds=tuple(kinds),
+        candidates=tuple(proposed),
+    )
+
+
+# --- companion-life-slice §3: care offers unlock at the CLOSE stage ---
+
+CARE_OFFER_KIND = "care_offer"
+# Stage names that unlock proactive help (relationship.py's CLOSE/RAPPORT).
+CARE_OFFER_STAGES: frozenset[str] = frozenset({"挚友", "默契"})
+
+
+async def run_care_offer_producer(
+    *,
+    now: datetime,
+    initiatives: Any,
+    activity: Any,
+    relationship: Any,
+    idle_for: timedelta = DEFAULT_NEXT_STEP_IDLE,
+) -> ProducerReport:
+    """At the close stage, stalled USER/SHARED next steps earn an offer.
+
+    The autonomy executor still refuses to advance a non-companion project
+    (``only_companion_projects``); this producer is the sanctioned channel
+    the design asks for: she ASKS ("要不要我帮你推进？"), the user answers
+    through initiative.decide, and only consent moves the step. No stage, no
+    offer -- a fresh acquaintance does not grab the user's workload.
+
+    Pure database reads plus propose(), same zero-Provider discipline as the
+    other producers; the offer candidate carries the step's source lineage so
+    forgetting the evidence retires the offer too.
+    """
+
+    try:
+        rel = await relationship.relationship()
+        stage = str(rel.get("stage") or "")
+    except Exception:  # noqa: BLE001 - a broken read means no offers today
+        logger.warning("care offer: relationship read failed", exc_info=True)
+        return ProducerReport()
+    if stage not in CARE_OFFER_STAGES:
+        return ProducerReport()
+
+    proposed: list[dict[str, Any]] = []
+    kinds: list[str] = []
+    seen = {
+        payload.get("next_step_id")
+        for payload in await initiatives.candidate_payloads(CARE_OFFER_KIND)
+    }
+    now_iso = now.isoformat()
+    for item in await activity.stalled_next_steps(now=now_iso, idle_for=idle_for):
+        step_id = str(item["next_step_id"])
+        source = item.get("source_evidence_id")
+        # Her own projects are her business (the autonomy executor already
+        # advances them); an offer is only for the user's/shared workload.
+        if str(item.get("owner") or "") == "companion":
+            continue
+        if not source or step_id in seen:
+            continue
+        title = str(item["title"])[:30]
+        idle_days = max(1, int(idle_for.total_seconds() // 86400))
+        candidate = await initiatives.propose(
+            kind=CARE_OFFER_KIND,
+            reason=f"「{title}」停了约 {idle_days} 天，要不要我帮你推进这一步？",
+            payload={
+                "project_id": str(item["project_id"]),
+                "next_step_id": step_id,
+                "text": str(item["text"]),
+            },
+            source_evidence_id=str(source),
+            now=now,
+            expires_in=timedelta(days=1),
+        )
+        proposed.append(candidate)
+        kinds.append(CARE_OFFER_KIND)
+    return ProducerReport(
+        proposed=len(proposed),
+        skipped_existing=0,
+        skipped_no_source=0,
         kinds=tuple(kinds),
         candidates=tuple(proposed),
     )

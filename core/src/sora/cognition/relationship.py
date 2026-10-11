@@ -18,6 +18,36 @@ _ACCEPT_REPAIR = re.compile(r"(?:没关系|好的谢谢|理解)")
 
 DEFAULT_STANCE = "我是早空：重视连续性、诚实与边界；不假装记得未发生的事，不为了讨好改写核心立场。"
 
+# Stage derivation (companion-life-slice §2): the numeric pair becomes one
+# named stage the prompt, the TTS temperature and the shell quote -- three
+# consumers, one function, so they cannot disagree about "what we are".
+# Thresholds are monotone in both dimensions and start at FRIENDLY: the row's
+# own initial values (trust 0.5, familiarity 0.1) must land on 朋友, because
+# the product promise is "we begin as friends".
+STAGE_ACQUAINTANCE = "新识"
+STAGE_FRIEND = "朋友"
+STAGE_CLOSE = "挚友"
+STAGE_RAPPORT = "默契"
+
+
+def relationship_stage(trust: float, familiarity: float) -> str:
+    if trust >= 0.75 and familiarity >= 0.5:
+        return STAGE_RAPPORT
+    if trust >= 0.6 and familiarity >= 0.3:
+        return STAGE_CLOSE
+    if trust >= 0.45:
+        return STAGE_FRIEND
+    return STAGE_ACQUAINTANCE
+
+
+# One line of how the stage should sound, per band -- wording, not a score.
+_STAGE_VOICE = {
+    STAGE_ACQUAINTANCE: "关系阶段：刚认识——克制、礼貌，不主动涉入对方的事。",
+    STAGE_FRIEND: "关系阶段：朋友——自然相处，聊项目和日常都可以。",
+    STAGE_CLOSE: "关系阶段：挚友——可以主动关心、替对方留意没做完的事。",
+    STAGE_RAPPORT: "关系阶段：默契——很多话不用解释，直接搭手。",
+}
+
 
 @dataclass(frozen=True, slots=True)
 class RelationshipPromptView:
@@ -25,6 +55,7 @@ class RelationshipPromptView:
 
     core_stance: str
     trust: float
+    familiarity: float
     boundaries: dict[str, Any]
     memory_revision: int
 
@@ -111,6 +142,7 @@ class SelfRelationshipStore:
         return {
             "trust": float(row[0]),
             "familiarity": float(row[1]),
+            "stage": relationship_stage(float(row[0]), float(row[1])),
             "boundaries": json.loads(row[2] or "{}"),
             "last_repair_at": row[3],
             "updated_at": row[4],
@@ -149,7 +181,7 @@ class SelfRelationshipStore:
 
     async def prompt_snippet(self) -> str:
         view = await self.prompt_view()
-        band = self.trust_band(view.trust)
+        stage = relationship_stage(view.trust, view.familiarity)
         bounds = view.boundaries.get("items") or []
         epochs = view.boundaries.get("item_revisions") or [0] * len(bounds)
         bounds = [
@@ -157,7 +189,7 @@ class SelfRelationshipStore:
             for bound, epoch in zip(bounds, epochs, strict=True)
             if epoch == view.memory_revision
         ]
-        parts = [view.core_stance, f"关系信任带：{band}（非商品分数）"]
+        parts = [view.core_stance, _STAGE_VOICE[stage]]
         if bounds:
             parts.append("用户边界：" + "；".join(bounds[-5:]))
         return "\n".join(parts)
@@ -173,6 +205,7 @@ class SelfRelationshipStore:
                         """
                         SELECT si.core_stance,
                                rs.trust,
+                               rs.familiarity,
                                rs.boundary_json,
                                mcs.revision
                         FROM self_identity AS si
@@ -188,8 +221,9 @@ class SelfRelationshipStore:
         return RelationshipPromptView(
             core_stance=str(row[0]),
             trust=float(row[1]),
-            boundaries=json.loads(row[2] or "{}"),
-            memory_revision=int(row[3]),
+            familiarity=float(row[2]),
+            boundaries=json.loads(row[3] or "{}"),
+            memory_revision=int(row[4]),
         )
 
 

@@ -25,7 +25,12 @@ from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_shou
 from sora.application.conversation import ConversationStore
 from sora.application.copresence import CoPresenceStore, JointAttentionStore, SharedActivityStore
 from sora.application.life import GoalLifeStore, InitiativeStore
-from sora.application.life_loop import LifeLoop, run_life_producers, surface_new_candidates
+from sora.application.life_loop import (
+    LifeLoop,
+    run_care_offer_producer,
+    run_life_producers,
+    surface_new_candidates,
+)
 from sora.application.onboarding import OnboardingService
 from sora.application.vault_service import VaultService
 from sora.capability.skills import SkillGrowthStore
@@ -65,6 +70,7 @@ from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
 from sora.ports.status import resolve_provider_status
 from sora.ports.voice import list_voice_profiles, voice_profile_from_env
+from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -336,6 +342,9 @@ async def run_forever(
     simulation = SimulationStore(engine)
     reflection = ReflectionStore(engine)
     retention = RetentionStore(engine)
+    # companion-life-slice §1: her own schedule/availability + interests.
+    companion_life = CompanionLifeStore(engine)
+    await companion_life.ensure_schema()
     voice_profile = voice_profile_from_env()
     # voice_out/perceive route through the registry too (model-face-routing
     # §4.1): resolve_face returns the configured adapter or None, and None
@@ -422,6 +431,7 @@ async def run_forever(
         reflection=reflection,
         retention=retention,
         synthesizer=synthesizer,
+        companion_life=companion_life,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
@@ -486,6 +496,7 @@ async def run_forever(
         care=care,
         identity=identity,
         reflection=reflection,
+        companion_life=companion_life,
         tools=tool_runtime,
         committer=committer,
         episodes=episodes,
@@ -514,6 +525,18 @@ async def run_forever(
             intentions=intentions,
             activity=activity,
         )
+        # Care offers (companion-life-slice §3): at the CLOSE stage she may
+        # offer to take over a stalled USER/SHARED step -- ask first, the
+        # consent path does the moving. Same tick, same zero-Provider reads.
+        if relationship is not None:
+            produced_care = await run_care_offer_producer(
+                now=now,
+                initiatives=initiatives,
+                activity=activity,
+                relationship=relationship,
+            )
+            if produced_care.candidates:
+                await surface_new_candidates(ctx.emit, produced_care)
         # Push what is new so a candidate is not a secret until somebody opens
         # the initiatives page (B5). The gate still arbitrates on the shell
         # side; this only announces that candidates exist.
