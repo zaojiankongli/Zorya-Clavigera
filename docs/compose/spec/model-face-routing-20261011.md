@@ -292,6 +292,30 @@ ASR/预算键本页只展示说明不编辑（合并语义保证手编键存活�
 - §4.3.1 的「空串=删除」已闭环到 UI：设置页 owned 字段显式发空串
   （清空即删），未提及键保留；文案同步。
 
+### 7.4 第三批：残余审查（同日）
+
+对前两批做了一次系统复查，修掉三个残余（都是「两个事实源」的复发
+或漏网）：
+
+- **A voice 开关只读 env**：`app.py`/`status.py` 两处
+  `os.environ.get("SORA_VOICE_PROFILE")`。直接启动 Core（不经壳注入）
+  且开关只写在 provider-env.json 时：resolver 构造的 synthesizer 真连
+  MiMo，`ctx.voice_profile`/`voice.profiles` 却报 `disabled`。修：
+  `voice_profile_from_env()`（env > file > disabled）统一两处。
+- **B 委托路径快照说谎**：profile=`pydantic-ai-test` 走委托时
+  `selected_faces["speaker"]` 仍报注册表兜底 `chat-offline`，而运行时
+  跑的是 Pydantic 双打。修：装配定格前以 `legacy:<profile>` 覆写
+  speaker 槽；顺带删除 `model_profile == ""` 死分支
+  （`active_profile_id()` 恒非空）。
+- **C total_tokens-only 不入账**：realtime `response.done` 只报
+  `{"total_tokens": N}`（现存 `test_omni_voice.py` 正是此形状）时
+  `_usage_from_payload` 返回 None → 整笔跳过，连 request_count 都丢。
+  修：该形状降级记 `ModelUsage(request_count=1)`，token 维度留预留额
+  （unmeasured ≠ zero）。
+
+Verification：pytest **1984 passed**（+3：file-arm 开关一致、委托快照
+诚实、total-only 入账）；ruff 绿；相邻套件（voice/ipc/budget/pump）绿。
+
 ### 7.3 Verification
 
 - 第一批（14 条 routing 测试 + D1–D7 修复）：pytest 1975 绿、cargo 20

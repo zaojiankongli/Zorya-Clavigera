@@ -35,6 +35,22 @@ PROFILES: list[VoiceProfile] = [
 ]
 
 
+def voice_profile_from_env() -> str:
+    """Active voice profile id (env > provider-env file > disabled).
+
+    The same precedence every adapter resolver uses. Reading os.environ
+    alone here meant a directly-launched Core (no shell injection) with
+    SORA_VOICE_PROFILE only in the config file connected MiMo for synthesis
+    while reporting profile="disabled" -- the routing snapshot and the real
+    adapter disagreed about the one switch that gates them.
+    """
+    return (
+        os.environ.get("SORA_VOICE_PROFILE", "")
+        or provider_env_file_settings().get("SORA_VOICE_PROFILE", "")
+        or "disabled"
+    )
+
+
 def mimo_settings() -> dict[str, str] | None:
     file_settings = provider_env_file_settings()
 

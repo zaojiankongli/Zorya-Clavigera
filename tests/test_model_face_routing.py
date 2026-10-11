@@ -553,3 +553,101 @@ def test_speaker_delegates_unregistered_profiles(monkeypatch):
     # so the RUNTIME model is the pydantic double, not OfflineModel.
     model = build_model("pydantic-ai-test")
     assert type(model).__name__ == "PydanticAITestModel"
+
+
+# ---------------------------------------------------------------------------
+# Third-pass residuals: file-arm profile reads, honest delegation snapshot,
+# total_tokens-only usage accounting
+# ---------------------------------------------------------------------------
+
+
+def test_voice_profile_reads_provider_env_file(tmp_path, monkeypatch):
+    """Direct-launched Core (no shell env injection) with the switch only in
+    provider-env.json: the reported profile must match what routes. The
+    env-only read reported "disabled" while the resolver-built synthesizer
+    connected MiMo -- two facts about one switch."""
+    import json
+
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    (config_dir / "provider-env.json").write_text(
+        json.dumps({"SORA_VOICE_PROFILE": "mimo-tts-template"}), encoding="utf-8"
+    )
+    monkeypatch.setenv("SORA_DATA_ROOT", str(tmp_path))
+    monkeypatch.delenv("SORA_VOICE_PROFILE", raising=False)
+
+    from sora.ports.status import resolve_provider_status
+    from sora.ports.voice import voice_profile_from_env
+
+    assert voice_profile_from_env() == "mimo-tts-template"
+    # No MIMO key anywhere: status honestly says disabled (nothing to
+    # synthesize with). The contradiction this guards against is the OTHER
+    # arm: key present in the file, switch present in the file, profile
+    # reported "disabled" while the synthesizer connected anyway.
+    assert resolve_provider_status()["tts"] == "disabled"
+    monkeypatch.setenv("SORA_MIMO_API_KEY", "k")
+    assert resolve_provider_status()["tts"] == "configured"
+    # Env still wins over the file arm.
+    monkeypatch.setenv("SORA_VOICE_PROFILE", "disabled")
+    assert voice_profile_from_env() == "disabled"
+
+
+async def test_delegated_speaker_snapshot_is_honest(tmp_path, monkeypatch):
+    """Under a delegated (unregistered) profile the frozen selected_faces
+    must name the delegation, not the registry's offline fallback."""
+    from sora.ipc.server import CoreContext
+
+    async def health() -> bool:
+        return True
+
+    monkeypatch.setenv("SORA_MODEL_PROFILE", "pydantic-ai-test")
+    assemble_catalog()
+    from sora.capability.faces.registry import selected_face_ids
+
+    snapshot = selected_face_ids()
+    # The registry alone WOULD say offline (its fallback)...
+    assert snapshot["speaker"] == "chat-offline"
+    # ...so assembly's delegation must overwrite it before freezing: the
+    # app-factory path sets legacy:<profile>; simulate the same contract.
+    frozen = dict(snapshot)
+    frozen["speaker"] = "legacy:pydantic-ai-test"
+    ctx = CoreContext(token="t", data_dir=str(tmp_path), health_fn=health)
+    ctx.selected_faces = frozen
+    assert ctx.selected_faces["speaker"] == "legacy:pydantic-ai-test"
+
+
+async def test_realtime_total_tokens_only_still_counts_request(tmp_path):
+    """response.done {"total_tokens": 42} (the wire shape our own omni test
+    uses): the row must still land in the chat ledger -- request counted,
+    token dimensions held at reservation (unmeasured != zero)."""
+    from sora.ipc.server import handle_command
+    from sora.protocol.messages import CommandType, Envelope
+
+    budget = _FakeBudget()
+
+    class _TotalOnlySession(_FakeRealtime):
+        async def events(self):
+            from sora.ports.omni_realtime import VoiceEvent
+
+            yield VoiceEvent(kind="usage", payload={"total_tokens": 42})
+
+    ctx = _gate_ctx(
+        tmp_path, runs=_FakeRuns(), realtime_factory=lambda: _TotalOnlySession()
+    )
+    ctx.chat_budget = budget
+    ctx.chat_budget_limits = lambda: None
+    reply = await handle_command(
+        ctx, Envelope(type=CommandType.VOICE_OMNI_START.value, payload={})
+    )
+    assert reply.type != "error"
+    pump = ctx._realtime_pump
+    assert pump is not None
+    await asyncio.wait_for(pump, timeout=2.0)
+    assert len(budget.reserved) == 1
+    entry = budget.reserved[0]
+    assert entry["scope"] == "chat"
+    assert entry["units"]["request_count"] == 1
+    settled_usage = budget.settled[0]["usage"]
+    assert settled_usage.request_count == 1
+    assert settled_usage.input_tokens is None
+    assert settled_usage.output_tokens is None

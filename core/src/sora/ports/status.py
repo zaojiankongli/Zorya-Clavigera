@@ -2,13 +2,11 @@
 
 from __future__ import annotations
 
-import os
-
 from sora.config import PROVIDER_STATUS
 from sora.ports.decision import decision_settings_from_env
 from sora.ports.embedding import embedding_settings_from_env
 from sora.ports.model_profiles import active_profile_id, openai_settings
-from sora.ports.voice import asr_settings, mimo_settings
+from sora.ports.voice import asr_settings, mimo_settings, voice_profile_from_env
 
 
 def resolve_provider_status() -> dict[str, str]:
@@ -16,7 +14,7 @@ def resolve_provider_status() -> dict[str, str]:
     status = dict(PROVIDER_STATUS)
     if active_profile_id() == "openai-compatible-default" and openai_settings() is not None:
         status["chat"] = "configured"
-    voice_profile = os.environ.get("SORA_VOICE_PROFILE", "disabled")
+    voice_profile = voice_profile_from_env()
     if voice_profile == "mimo-tts-template" and mimo_settings() is not None:
         status["tts"] = "configured"
     elif mimo_settings() is not None:

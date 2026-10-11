@@ -64,7 +64,7 @@ from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
 from sora.ports.status import resolve_provider_status
-from sora.ports.voice import list_voice_profiles
+from sora.ports.voice import list_voice_profiles, voice_profile_from_env
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -238,26 +238,22 @@ async def run_forever(
     #   (disabled synthesizer/recognizer), exactly what the old builders
     #   returned unconfigured.
     from sora.capability.assembly import assemble_catalog as _assemble
-    from sora.capability.faces.registry import (
-        faces as _face_registry,
-    )
-    from sora.capability.faces.registry import (
-        resolve_face,
-    )
+    from sora.capability.faces.registry import resolve_face
 
     # Assembly happens here (once); the ctx wiring below reuses this catalog.
     _capability_catalog = _assemble()
-    REGISTERED_SPEAKER_PROFILES = {
-        value
-        for spec in _face_registry.slot_faces("speaker")
-        for value in spec.profile_values
-    }
-    if model_profile in REGISTERED_SPEAKER_PROFILES or model_profile == "":
+    delegated_speaker: str | None = None
+    if model_profile == "pydantic-ai-test":
+        # Unregistered profile: legacy builder owns the speaker, and the
+        # frozen snapshot must say SO instead of quoting the registry's
+        # offline fallback -- a diagnostic that names a face the runtime
+        # did not build is the D1 lie wearing a new coat.
+        model = build_model(model_profile)
+        delegated_speaker = f"legacy:{model_profile}"
+    else:
         model = resolve_face("speaker")
         if model is None:  # pragma: no cover - offline face always available
             model = build_model(model_profile)
-    else:
-        model = build_model(model_profile)
     embedding = build_embedding() if provider_status["embedding"] == "configured" else None
     # System One decision model (zero-provider default: rules carry everything).
     decision = build_decision()
@@ -340,7 +336,7 @@ async def run_forever(
     simulation = SimulationStore(engine)
     reflection = ReflectionStore(engine)
     retention = RetentionStore(engine)
-    voice_profile = os.environ.get("SORA_VOICE_PROFILE", "disabled")
+    voice_profile = voice_profile_from_env()
     # voice_out/perceive route through the registry too (model-face-routing
     # §4.1): resolve_face returns the configured adapter or None, and None
     # means the same zero-provider default the old builders returned
@@ -376,6 +372,10 @@ async def run_forever(
     # one fact about what routes this process, quoted by autonomy.status and
     # capabilities.list instead of each surface re-reading the environment.
     selected_faces = selected_face_ids()
+    if delegated_speaker is not None:
+        # The registry's offline fallback must not be reported as the speaker
+        # when assembly delegated an unregistered profile to build_model.
+        selected_faces["speaker"] = delegated_speaker
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),

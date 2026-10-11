@@ -1690,6 +1690,16 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                 if "output_tokens" in normalized and "completion_tokens" not in normalized:
                     normalized["completion_tokens"] = normalized["output_tokens"]
                 usage: ModelUsage | None = _usage_from_payload(normalized)
+                if usage is None and isinstance(
+                    normalized.get("total_tokens"), int
+                ):
+                    # Realtime shape {"total_tokens": N} only (the shape our
+                    # own omni test uses): neither token side is known, but
+                    # the response itself is a fact -- record the request and
+                    # leave token dimensions at their reservation (unmeasured
+                    # is not zero). Skipping the row would lose even the
+                    # request count.
+                    usage = ModelUsage(request_count=1)
                 if usage is None:
                     return
                 attempt = f"call:{call_seq}:{usage_seq[0]}"
