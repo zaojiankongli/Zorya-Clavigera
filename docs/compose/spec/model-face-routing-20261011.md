@@ -274,27 +274,35 @@ ASR/预算键本页只展示说明不编辑（合并语义保证手编键存活�
 
 ### 7.2 与设计的偏差
 
-- §4.1 原计划把 `build_model/build_synthesizer/build_recognizer/
-  _realtime_factory` 全部改造成 `resolve_face` 薄壳——**未做**。理由：
-  四个 builder 各自的 profile 默认/回落语义（如 `openai_settings` 读
-  `OPENAI_API_KEY` 旧名、omni 缺键回落 OfflineModel）与注册表判定
-  已在测试下逐字对齐（同输入同输出），强行走 `resolve_face` 要么复制
-  这些特殊语义、要么改运行时行为，超出本片「先让事实源说真话」的边界。
-  `resolve_face` 已可用且被测试覆盖，运行时接线留给下一切片。
-- §4.3.1 的「空串=删除」语义落在合并函数层；设置页当前不主动发空串
-  （未提及即保留），删除能力留给后续 UI。
+- ~~§4.1 运行时接线未做~~ **第二批（同日）已补**：四个装配点全部走
+  `resolve_face`，且比原计划更进一步——`FaceSpec.settings_resolver`
+  （dotted path 指向 adapter 模块自己的 `*_settings_from_env`）成为
+  「configured 判定」与「构造入参」的共同事实源。消灭了三类静态键表
+  必然漏掉的漂移：legacy 环境名（`OPENAI_API_KEY`/`MIMO_API_KEY` 使
+  runtime 构造而 catalog 报 unconfigured——D1 的第二张脸）、默认值
+  （base_url/voice/format）、以及**形状错配**（第一批的 `_build_openai_asr`
+  把 `SORA_*` 环境名直传给要 `base_url/api_key` 的 recognizer——
+  `resolve_face("perceive")` 一旦被调用会在首次转写时 KeyError；
+  resolver 形状 payload 从构造上关死这类错配）。speaker 槽对未注册
+  profile（`pydantic-ai-test`）委托回 `build_model`，不静默落 offline；
+  `_realtime_factory` 每次调用重新 resolve（会话独占 websocket，不能
+  复用冻结适配器）。decision face 去掉 `profile_values=("clef",)` 闸
+  （runtime 接受任意非 disabled 值，如文档的 `clef-flash`，双闸只会
+  打架），resolver 自带开关判定。
+- §4.3.1 的「空串=删除」已闭环到 UI：设置页 owned 字段显式发空串
+  （清空即删），未提及键保留；文案同步。
 
 ### 7.3 Verification
 
-- `uv run pytest -q`：**1975 passed, 10 skipped, 3 xfailed**（含新增
-  `tests/test_model_face_routing.py` 14 条：D1 反例转正、槽位序、
-  offline 兜底、TTS needs_profile、闸门双向、realtime 入账、omni
-  usage trailer、capabilities.selected_faces）。
-- `uv run ruff check src ../tests scripts ../scripts`：绿。
-- `cargo test`（shell/src-tauri）：**20 passed**（含合并语义 +
-  allowlist 覆盖两条新测试）。
-- `scripts/shell_build.py`：SHELL_BUILD_OK（pnpm build + tsc）。
-- `scripts/e2e_ui.py`：9 步绿；`scripts/doc_claims.py`：
-  every checkable claim still holds；`scripts/acceptance_smoke.py`：绿。
+- 第一批（14 条 routing 测试 + D1–D7 修复）：pytest 1975 绿、cargo 20
+  绿、shell build / e2e_ui / doc_claims / acceptance_smoke 绿。
+- 第二批（resolver 事实源 + 运行时接线 + UI 删除语义）：
+  `uv run pytest -q`：**1981 passed, 10 skipped, 3 xfailed**（新增 6 条
+  parity/形状测试：legacy OPENAI_API_KEY 与 runtime 同判定、legacy
+  MIMO 键、resolver payload 逐面 adapter 形状、ASR transcribe-ready
+  （形状错配的正向断言）、decision 任意非 disabled 档位、未注册 profile
+  委托不落 offline）；`ruff` 绿；`shell_build` + `e2e_ui`（9 步）+
+  `doc_claims` + `acceptance_smoke` 绿。cargo 无改动（Rust 侧第一批
+  已定，20 条仍绿）。
 - 未做：真实网关下的通话/聊天并发手动冒烟（本机无 Realtime 端点，
   属 S7 真端点冒烟范围）。

@@ -86,6 +86,14 @@ class FaceSpec:
     # selected" -- available() must say no or the diagnostics lie (D1).
     profile_key: str | None = None
     profile_values: tuple[str, ...] = ()
+    # Dotted path to the adapter module's settings resolver (e.g.
+    # "sora.ports.model.openai_settings"). The resolver -- not settings_keys --
+    # is the construction source of truth: it encodes required-vs-optional,
+    # legacy env fallbacks (OPENAI_API_KEY, MIMO_API_KEY) and defaults, which
+    # a static key list can only approximate. Availability uses the same
+    # resolver, so "the catalog says configured" and "the builder would
+    # construct" can never drift apart again.
+    settings_resolver: str | None = None
     check_fn: CheckFn | None = None
 
     def __post_init__(self) -> None:
@@ -180,7 +188,7 @@ class FaceRegistry:
         configured machine (model-face-routing D1). A configured face without
         a probe is available; a probed face additionally passes its TTL cache.
         """
-        if not _settings_present(spec.settings_keys):
+        if not _configured(spec):
             return False
         if not _profile_selects(spec):
             return False
@@ -216,7 +224,7 @@ class FaceRegistry:
         }
         for fid in self.ids():
             spec = self._faces[fid]
-            configured = _settings_present(spec.settings_keys)
+            configured = _configured(spec)
             profile_active = _profile_selects(spec)
             rows.append(
                 {
@@ -301,6 +309,47 @@ def _settings_present(keys: tuple[str, ...]) -> bool:
     return all(_setting_nonempty(k) for k in required)
 
 
+def _load_resolver(dotted: str) -> Callable[[], dict[str, str] | None]:
+    """Import a settings resolver by dotted path, cached by importlib.
+
+    The resolver lives in the adapter module (which pulls no network stack at
+    import -- these are the plain ``*_settings_from_env`` functions), so the
+    spec stays pure data while availability and construction share ONE
+    source of truth.
+    """
+    from importlib import import_module
+
+    module_name, _, attr = dotted.rpartition(".")
+    module = import_module(module_name)
+    fn = getattr(module, attr)
+    if not callable(fn):  # pragma: no cover - declarative wiring mistake
+        raise ValueError(f"settings resolver is not callable: {dotted}")
+    return fn
+
+
+def _configured(spec: FaceSpec) -> bool:
+    """Whether the face's own settings resolver would hand over settings.
+
+    With ``settings_resolver`` declared, the adapter module's function is
+    authoritative -- it encodes legacy env fallbacks (OPENAI_API_KEY,
+    MIMO_API_KEY) and required-vs-optional that a static key list can only
+    approximate, so the catalog's "configured" is exactly "buildable".
+    Falls back to the static key check for specs without a resolver.
+    """
+    if spec.settings_resolver is None:
+        return _settings_present(spec.settings_keys)
+    try:
+        return _load_resolver(spec.settings_resolver)() is not None
+    except Exception:  # noqa: BLE001 - a broken resolver means unavailable
+        logger.warning(
+            "face %r settings resolver %r failed; treating as unconfigured",
+            spec.face_id,
+            spec.settings_resolver,
+            exc_info=True,
+        )
+        return False
+
+
 def _setting_nonempty(name: str) -> bool:
     import os
 
@@ -358,12 +407,28 @@ def register_family(name: str, builder: Callable[[dict[str, str]], Any]) -> None
 
 
 def settings_for(spec: FaceSpec) -> dict[str, str] | None:
-    """Resolve a face's settings (env > provider-env); None = unconfigured.
+    """Resolve a face's settings; None = unconfigured.
 
-    Optional keys ride along when set; their absence never blocks the face
-    (the builder applies its own default), which keeps "configured" meaning
-    "every required key has a value".
+    With ``settings_resolver`` declared, the adapter module's function is
+    authoritative and its ADAPTER-SHAPED payload (api_key/base_url/...) is
+    returned as-is -- the family builder consumes exactly what the real
+    runtime builder consumes, so there is no key-name translation to drift
+    (the ASR face passing SORA_* names to a recognizer expecting base_url
+    was exactly that drift). Static key fallback: env > provider-env, value
+    presence only; optional keys ride along, required keys gate.
     """
+    if spec.settings_resolver is not None:
+        try:
+            return _load_resolver(spec.settings_resolver)()
+        except Exception:  # noqa: BLE001 - broken resolver = unconfigured
+            logger.warning(
+                "face %r settings resolver %r failed in settings_for",
+                spec.face_id,
+                spec.settings_resolver,
+                exc_info=True,
+            )
+            return None
+
     import os
 
     from sora.config import provider_env_file_settings

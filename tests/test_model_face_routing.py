@@ -168,8 +168,11 @@ def test_optional_keys_ride_but_never_block(monkeypatch):
     monkeypatch.setenv("SORA_OMNI_REALTIME_VOICE", "Chelsie")
     from sora.capability.faces.registry import settings_for
 
+    # settings_for returns the ADAPTER-SHAPED resolver payload (the same
+    # dict build_realtime_session consumed), not env names.
     resolved = settings_for(registry.get("omni-realtime"))
-    assert resolved["SORA_OMNI_REALTIME_VOICE"] == "Chelsie"
+    assert resolved["voice"] == "Chelsie"
+    assert resolved["api_key"] == "k"
     # Available does not depend on optional keys.
     assert registry.available(registry.get("omni-realtime")) is True
 
@@ -448,3 +451,105 @@ async def test_capabilities_list_carries_selected_faces(tmp_path, monkeypatch):
         ctx, Envelope(type=CommandType.CAPABILITIES_LIST.value, payload={})
     )
     assert reply.payload["selected_faces"]["speaker"] == "omni-chat"
+
+
+# ---------------------------------------------------------------------------
+# §4.1 wiring: assembly routes through the registry, one fact with the
+# legacy builders (parity on the states where both paths must agree)
+# ---------------------------------------------------------------------------
+
+
+def test_legacy_openai_key_makes_catalog_agree_with_runtime(monkeypatch):
+    """The old D1 lie had a second face: OPENAI_API_KEY (legacy name) made
+    build_model construct a gateway while the static-key catalog said
+    unconfigured. With the resolver as the source of truth both say
+    configured -- parity, not coincidence, is the assertion."""
+    registry = _reload_builtin_faces()
+    monkeypatch.setenv("SORA_MODEL_PROFILE", "openai-compatible-default")
+    monkeypatch.delenv("SORA_OPENAI_API_KEY", raising=False)
+    monkeypatch.setenv("OPENAI_API_KEY", "sk-legacy")
+
+    from sora.ports.model import build_model
+
+    runtime_model = build_model("openai-compatible-default")
+    assert type(runtime_model).__name__ == "OpenAICompatibleModel"
+    spec = registry.get("chat-openai")
+    assert registry.available(spec) is True
+    assert registry.selected_face("speaker").face_id == "chat-openai"
+
+
+def test_legacy_mimo_key_configures_tts_face(monkeypatch):
+    registry = _reload_builtin_faces()
+    monkeypatch.setenv("SORA_VOICE_PROFILE", "mimo-tts-template")
+    monkeypatch.delenv("SORA_MIMO_API_KEY", raising=False)
+    monkeypatch.setenv("MIMO_API_KEY", "legacy")
+    assert registry.available(registry.get("tts-mimo")) is True
+
+
+def test_resolver_payload_is_adapter_shaped_for_every_face(monkeypatch):
+    """settings_for returns the same dict shape the legacy builders built
+    from -- required+defaults applied. This is the parity that let assembly
+    switch to resolve_face without touching adapter behavior."""
+    from sora.capability.faces.registry import settings_for
+
+    registry = _reload_builtin_faces()
+    monkeypatch.setenv("SORA_MODEL_PROFILE", "openai-compatible-default")
+    monkeypatch.setenv("SORA_OPENAI_API_KEY", "k")
+    resolved = settings_for(registry.get("chat-openai"))
+    assert resolved == {
+        "api_key": "k",
+        "base_url": "https://api.openai.com/v1",
+        "model": "gpt-4o-mini",
+    }
+    monkeypatch.setenv("SORA_MIMO_API_KEY", "k")
+    monkeypatch.setenv("SORA_VOICE_PROFILE", "mimo-tts-template")
+    mimo = settings_for(registry.get("tts-mimo"))
+    assert mimo["api_key"] == "k"
+    assert mimo["voice"] == "冰糖"  # resolver default applied
+    monkeypatch.setenv("SORA_ASR_API_KEY", "k")
+    monkeypatch.setenv("SORA_ASR_BASE_URL", "https://asr")
+    monkeypatch.setenv("SORA_ASR_MODEL", "whisper-1")
+    asr = settings_for(registry.get("asr-openai"))
+    assert set(asr) == {"api_key", "base_url", "model", "language"}
+    assert asr["language"] == "zh"
+
+
+def test_resolve_face_asr_is_transcribe_ready(monkeypatch):
+    """The shape-mismatch bug this wiring closes: the ASR face's adapter must
+    carry base_url/api_key (what transcribe() reads), not SORA_* env names
+    (which would KeyError at the first transcription)."""
+    assemble_catalog()
+    monkeypatch.setenv("SORA_ASR_API_KEY", "k")
+    monkeypatch.setenv("SORA_ASR_BASE_URL", "https://asr")
+    monkeypatch.setenv("SORA_ASR_MODEL", "whisper-1")
+    recognizer = resolve_face("perceive")
+    assert recognizer is not None
+    assert recognizer._settings["base_url"] == "https://asr"  # noqa: SLF001
+    assert recognizer._settings["api_key"] == "k"  # noqa: SLF001
+
+
+def test_decision_face_accepts_any_enabled_profile_value(monkeypatch):
+    """decision_settings_from_env enables on any profile other than
+    ""/"disabled" (documented: clef-flash, ...); the face must not be
+    narrower than the runtime gate (profile_values=("clef",) was)."""
+    registry = _reload_builtin_faces()
+    monkeypatch.setenv("SORA_DECISION_PROFILE", "clef-flash")
+    monkeypatch.setenv("SORA_CLEF_ACCOUNT_ID", "acct")
+    monkeypatch.setenv("SORA_CLEF_API_TOKEN", "tok")
+    assert registry.available(registry.get("decision-clef")) is True
+
+
+def test_speaker_delegates_unregistered_profiles(monkeypatch):
+    """pydantic-ai-test is not a registered face; the registry must not
+    silently reroute it to offline -- assembly's delegation guard keeps the
+    legacy builder for unregistered profile ids."""
+    from sora.ports.model import build_model
+
+    registry = _reload_builtin_faces()
+    monkeypatch.setenv("SORA_MODEL_PROFILE", "pydantic-ai-test")
+    # Registry: no speaker face matches, offline is the fallback...
+    assert registry.selected_face("speaker").face_id == "chat-offline"
+    # ...but assembly delegates unregistered profiles to the legacy builder,
+    # so the RUNTIME model is the pydantic double, not OfflineModel.
+    model = build_model("pydantic-ai-test")
+    assert type(model).__name__ == "PydanticAITestModel"

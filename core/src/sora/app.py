@@ -63,9 +63,8 @@ from sora.ports.decision import build_decision
 from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
-from sora.ports.omni_realtime import build_realtime_session
 from sora.ports.status import resolve_provider_status
-from sora.ports.voice import build_recognizer, build_synthesizer, list_voice_profiles
+from sora.ports.voice import list_voice_profiles
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -122,7 +121,13 @@ _capability_catalog = None
 
 def _realtime_factory():
     # None unless SORA_OMNI_REALTIME_* is fully configured (zero provider).
-    return build_realtime_session()
+    # resolve_face consults the registry on EVERY call (no frozen adapter):
+    # a realtime session owns a websocket, so each call must construct a
+    # fresh one; selection re-derives from the same resolver the catalog
+    # reports, keeping the diagnostic and the factory one fact.
+    from sora.capability.faces.registry import resolve_face
+
+    return resolve_face("call")
 
 
 logger = logging.getLogger("sora")
@@ -222,7 +227,37 @@ async def run_forever(
     if any(recovered.values()):
         logger.warning("restart recovery: %s", recovered)
     model_profile = active_profile_id()
-    model = build_model(model_profile)
+    # Assembly routes through the face registry (model-face-routing §4.1):
+    # selection, configuration and construction share the resolvers the
+    # catalog also reports, so "what the diagnostics say routes" and "what
+    # runs" are one fact. Delegation guards:
+    # - speaker: profiles NOT registered as faces (pydantic-ai-test) keep
+    #   their legacy build_model path -- an unregistered profile must not
+    #   silently fall to offline through the registry.
+    # - voice_out/perceive: a zero face means the zero-provider default
+    #   (disabled synthesizer/recognizer), exactly what the old builders
+    #   returned unconfigured.
+    from sora.capability.assembly import assemble_catalog as _assemble
+    from sora.capability.faces.registry import (
+        faces as _face_registry,
+    )
+    from sora.capability.faces.registry import (
+        resolve_face,
+    )
+
+    # Assembly happens here (once); the ctx wiring below reuses this catalog.
+    _capability_catalog = _assemble()
+    REGISTERED_SPEAKER_PROFILES = {
+        value
+        for spec in _face_registry.slot_faces("speaker")
+        for value in spec.profile_values
+    }
+    if model_profile in REGISTERED_SPEAKER_PROFILES or model_profile == "":
+        model = resolve_face("speaker")
+        if model is None:  # pragma: no cover - offline face always available
+            model = build_model(model_profile)
+    else:
+        model = build_model(model_profile)
     embedding = build_embedding() if provider_status["embedding"] == "configured" else None
     # System One decision model (zero-provider default: rules carry everything).
     decision = build_decision()
@@ -306,8 +341,18 @@ async def run_forever(
     reflection = ReflectionStore(engine)
     retention = RetentionStore(engine)
     voice_profile = os.environ.get("SORA_VOICE_PROFILE", "disabled")
-    synthesizer = build_synthesizer(voice_profile)
-    recognizer = build_recognizer()
+    # voice_out/perceive route through the registry too (model-face-routing
+    # §4.1): resolve_face returns the configured adapter or None, and None
+    # means the same zero-provider default the old builders returned
+    # (disabled synthesizer/recognizer) -- no behavioral change, one fact.
+    from sora.ports.voice import DisabledRecognizer, DisabledSynthesizer
+
+    synthesizer = resolve_face("voice_out")
+    if synthesizer is None:
+        synthesizer = DisabledSynthesizer()
+    recognizer = resolve_face("perceive")
+    if recognizer is None:
+        recognizer = DisabledRecognizer()
     care = CareStore(engine)
     identity = IdentityEvolutionStore(engine)
     lineage = LineageRegistry(engine)
@@ -324,11 +369,10 @@ async def run_forever(
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
 
-    from sora.capability.assembly import assemble_catalog
     from sora.capability.faces.registry import selected_face_ids
 
-    _capability_catalog = assemble_catalog()
-    # The selection snapshot is frozen AFTER assembly discovered every face:
+    # Catalog was assembled earlier (speaker routing); reuse it. The
+    # selection snapshot is frozen AFTER assembly discovered every face:
     # one fact about what routes this process, quoted by autonomy.status and
     # capabilities.list instead of each surface re-reading the environment.
     selected_faces = selected_face_ids()

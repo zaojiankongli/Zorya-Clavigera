@@ -26,64 +26,50 @@ from sora.capability.tools import ToolRegistry
 def _build_openai_chat(settings: dict[str, str]) -> Any:
     from sora.ports.model import OpenAICompatibleModel
 
-    resolved = {
-        "api_key": settings.get("SORA_OPENAI_API_KEY", ""),
-        "base_url": settings.get("SORA_OPENAI_BASE_URL", ""),
-        "model": settings.get("SORA_OPENAI_MODEL", ""),
-    }
-    if not resolved["api_key"] or not resolved["base_url"]:
-        # Legacy default endpoint when only a key is present.
-        resolved["base_url"] = resolved["base_url"] or "https://api.openai.com/v1"
-    return OpenAICompatibleModel(resolved)
+    # settings arrives from openai_settings(): adapter-shaped already
+    # (api_key/base_url/model, defaults applied, legacy key honored).
+    return OpenAICompatibleModel(settings)
 
 
 def _build_omni_chat(settings: dict[str, str]) -> Any:
     from sora.ports.omni import OmniChatModel
 
-    return OmniChatModel(
-        {
-            "api_key": settings["SORA_OMNI_API_KEY"],
-            "base_url": settings["SORA_OMNI_BASE_URL"],
-            "model": settings["SORA_OMNI_MODEL"],
-            "voice": settings.get("SORA_OMNI_VOICE", "alloy"),
-            "format": settings.get("SORA_OMNI_FORMAT", "wav"),
-        }
-    )
+    # settings arrives from omni_settings_from_env(): adapter-shaped.
+    return OmniChatModel(settings)
 
 
-def _build_realtime(_settings: dict[str, str]) -> Any:
-    from sora.ports.omni_realtime import build_realtime_session
+def _build_realtime(settings: dict[str, str]) -> Any:
+    from sora.ports.omni_realtime import OmniRealtimeSession
 
-    return build_realtime_session()
+    # settings arrives from realtime_settings_from_env(): adapter-shaped.
+    return OmniRealtimeSession(settings)
 
 
 def _build_mimo_tts(settings: dict[str, str]) -> Any:
     from sora.ports.voice import MiMoTTSTemplate
 
-    return MiMoTTSTemplate(
-        {
-            "api_key": settings["SORA_MIMO_API_KEY"],
-            "base_url": settings.get("SORA_MIMO_BASE_URL", ""),
-            "model": settings.get("SORA_MIMO_TTS_MODEL", "mimo-v2.5-tts"),
-            "voice": settings.get("SORA_MIMO_TTS_VOICE", "冰糖"),
-            "format": settings.get("SORA_MIMO_TTS_FORMAT", "pcm"),
-        }
-    )
+    # settings arrives from mimo_settings(): adapter-shaped (defaults in).
+    return MiMoTTSTemplate(settings)
 
 
 def _build_clef(settings: dict[str, str]) -> Any:
     from sora.ports.decision import ClefDecision
 
+    # settings arrives from decision_settings_from_env(): adapter-shaped.
     return ClefDecision(
-        account_id=settings["SORA_CLEF_ACCOUNT_ID"],
-        api_token=settings["SORA_CLEF_API_TOKEN"],
-        model=settings.get("SORA_CLEF_MODEL", "clef-flash"),
+        account_id=settings["account_id"],
+        api_token=settings["api_token"],
+        model=settings.get("model", "clef-flash"),
     )
 
 
 def _build_openai_asr(settings: dict[str, str]) -> Any:
     from sora.ports.voice import OpenAICompatibleRecognizer
 
+    # settings arrives from asr_settings(): adapter-shaped. (The first cut
+    # passed SORA_* env names straight through -- the recognizer would have
+    # KeyErrored on "base_url" at the first transcription; resolver-shaped
+    # payloads close that class of mismatch by construction.)
     return OpenAICompatibleRecognizer(settings)
 
 

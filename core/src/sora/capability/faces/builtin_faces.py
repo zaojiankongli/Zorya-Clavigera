@@ -17,12 +17,17 @@ Faces without probes are available whenever configured -- offline faces
 
 Slot semantics (model-face-routing §2): ``speaker`` is the only replacement
 group (one ConversationModel per turn, chosen by SORA_MODEL_PROFILE); the
-other slots are independent and combine freely. ``profile_values`` for the
-speaker faces mirror ``build_model``'s switch exactly, and the empty-string
-arm encodes "switch unset" -- which routes to chat-offline, matching the
-runtime default. Voice/TTS faces gate on their own profile switch the same
-way so a fully keyed machine with TTS switched off reports
-profile_not_active instead of "available".
+other slots are independent and combine freely.
+
+``settings_resolver`` names the adapter module's own settings function by
+dotted path. It -- not the static key lists -- is the source of truth for
+"configured" AND for construction input: it encodes required-vs-optional,
+legacy env fallbacks (OPENAI_API_KEY, MIMO_API_KEY) and defaults, and its
+adapter-shaped payload is what the family builder consumes. ``settings_keys``
+stays as the human-readable hint of what to configure. Profile switches
+stay separate (``profile_key``): a resolver answers "keys suffice", the
+switch answers "the slot points here" -- except where the runtime resolver
+itself embeds the switch (decision), which then owns the whole question.
 """
 
 from __future__ import annotations
@@ -48,6 +53,7 @@ faces.register(
             "SORA_OPENAI_MODEL",
         ),
         optional_settings_keys=("SORA_OPENAI_DISABLE_THINKING",),
+        settings_resolver="sora.ports.model_profiles.openai_settings",
     )
 )
 
@@ -70,6 +76,7 @@ faces.register(
             "SORA_OMNI_MODEL",
         ),
         optional_settings_keys=("SORA_OMNI_VOICE", "SORA_OMNI_FORMAT"),
+        settings_resolver="sora.ports.omni.omni_settings_from_env",
     )
 )
 
@@ -92,6 +99,7 @@ faces.register(
             "SORA_OMNI_REALTIME_VOICE",
             "SORA_OMNI_REALTIME_INSTRUCTIONS",
         ),
+        settings_resolver="sora.ports.omni_realtime.realtime_settings_from_env",
     )
 )
 
@@ -117,6 +125,7 @@ faces.register(
             "SORA_MIMO_TTS_VOICE",
             "SORA_MIMO_TTS_FORMAT",
         ),
+        settings_resolver="sora.ports.voice.mimo_settings",
     )
 )
 
@@ -130,15 +139,18 @@ faces.register(
         context_projection="none",
         ledger_modality="text",
         slot="decide",
-        profile_key="SORA_DECISION_PROFILE",
-        # decision_settings_from_env treats unset ("") and "disabled" the
-        # same; mirror that pair so the catalog matches the runtime gate.
-        profile_values=("clef",),
+        # No profile_key here: decision_settings_from_env embeds the switch
+        # (any value other than ""/"disabled" enables it), so the resolver
+        # owns the whole enable question -- a second gate here could only
+        # disagree with it (it did: profile_values=("clef",) would have
+        # rejected the documented "clef-flash" value).
         settings_keys=(
+            "SORA_DECISION_PROFILE",
             "SORA_CLEF_ACCOUNT_ID",
             "SORA_CLEF_API_TOKEN",
         ),
         optional_settings_keys=("SORA_CLEF_MODEL",),
+        settings_resolver="sora.ports.decision.decision_settings_from_env",
     )
 )
 
@@ -158,6 +170,7 @@ faces.register(
             "SORA_ASR_MODEL",
         ),
         optional_settings_keys=("SORA_ASR_LANGUAGE",),
+        settings_resolver="sora.ports.voice.asr_settings",
     )
 )
 

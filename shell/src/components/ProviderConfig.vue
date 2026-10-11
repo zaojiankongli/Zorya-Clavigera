@@ -96,10 +96,16 @@ async function save() {
   if (saving.value) return;
   saving.value = true; error.value = ""; notice.value = "";
   try {
+    // Owned fields send an EXPLICIT empty string to delete (the merge layer
+    // treats "" as remove): without this, clearing a field and saving would
+    // silently resurrect the old value on the next load -- merge semantics
+    // must not turn "visible field, empty input" into "keep forever".
+    // Switches (profiles) always send their real value; empty never applies.
     const payload: Record<string, string> = {};
     const set = (key: string, value: string) => {
       const trimmed = value.trim();
       if (trimmed) payload[key] = trimmed;
+      else payload[key] = "";
     };
     set("SORA_MODEL_PROFILE", modelProfile.value);
     set("SORA_OPENAI_BASE_URL", openaiBaseUrl.value);
@@ -137,7 +143,8 @@ onMounted(load);
     <p class="muted">
       配置只保存在本机（数据目录下 <code>config/provider-env.json</code>），保存后重启 Core
       时作为环境变量注入。密钥以 Windows DPAPI（当前用户）加密存储，不进数据库、不进日志、
-      不再放注册表。保存只更新本页字段，不会删除文件里的其他键（如通话/转写/预算）。
+      不再放注册表。本页字段清空后保存即删除该键；不在本页编辑的键（如通话/转写/预算）
+      不会被改动。
     </p>
     <template v-if="unavailable">
       <p class="muted">请在桌面应用内配置（浏览器预览不加载本机配置）。</p>
