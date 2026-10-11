@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -49,6 +50,11 @@ class MessageRow:
     run_id: str | None
     seq: int
     created_at: str
+    # Utterance ledger (migration 0041). Defaults mirror the DB defaults so
+    # rows built by hand (tests, legacy paths) stay valid.
+    modality: str = "text"
+    media_assets: list[dict] | None = None
+    produced_by: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,9 +159,24 @@ class ConversationStore:
         run_id: str | None = None,
         seq: int = 0,
         message_id: str | None = None,
+        modality: str = "text",
+        media_assets: list[dict] | None = None,
+        produced_by: str | None = None,
     ) -> str:
+        """Insert one message row (utterance ledger, migration 0041).
+
+        ``modality`` is how the utterance reached the human (text/voice/call/
+        image); ``media_assets`` references object-store assets (bytes never
+        live here); ``produced_by`` names the model face that produced an
+        assistant utterance ("human-input" equivalents stay None for user
+        rows unless a voice path marks them). Defaults keep every existing
+        caller byte-identical: pre-0041 messages were text messages.
+        """
         mid = message_id or str(uuid.uuid4())
         now = _utc_now()
+        assets_json = (
+            json.dumps(media_assets, ensure_ascii=False) if media_assets else None
+        )
         # One transaction: the message row and the conversation timestamp belong
         # to the same user-visible event. A second transaction could be observed
         # as a message in a conversation that had not moved yet.
@@ -165,9 +186,10 @@ class ConversationStore:
                     """
                     INSERT INTO messages
                         (id, conversation_id, role, content, created_at, state_revision,
-                         run_id, seq, status)
+                         run_id, seq, status, modality, media_assets, produced_by)
                     VALUES
-                        (:id, :cid, :role, :content, :ts, 0, :run_id, :seq, :status)
+                        (:id, :cid, :role, :content, :ts, 0, :run_id, :seq, :status,
+                         :modality, :assets, :produced_by)
                     """
                 ),
                 {
@@ -179,6 +201,9 @@ class ConversationStore:
                     "run_id": run_id,
                     "seq": seq,
                     "status": status,
+                    "modality": modality,
+                    "assets": assets_json,
+                    "produced_by": produced_by,
                 },
             )
             await self._touch_conversation_on(conn, conversation_id, now)
@@ -245,6 +270,9 @@ class ConversationStore:
         conversation_id: str,
         content: str,
         source: str,
+        modality: str = "text",
+        media_assets: list[dict] | None = None,
+        produced_by: str | None = None,
     ) -> str:
         """Atomically persist a completed assistant message, run and evidence.
 
@@ -256,12 +284,17 @@ class ConversationStore:
 
         evidence_id = str(uuid.uuid4())
         now = _utc_now()
+        assets_json = (
+            json.dumps(media_assets, ensure_ascii=False) if media_assets else None
+        )
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
                     """
                     UPDATE messages
-                    SET status = :status, content = :content
+                    SET status = :status, content = :content,
+                        modality = :modality, media_assets = :assets,
+                        produced_by = :produced_by
                     WHERE id = :id
                     """
                 ),
@@ -269,6 +302,9 @@ class ConversationStore:
                     "status": MessageStatus.COMPLETE.value,
                     "content": content,
                     "id": message_id,
+                    "modality": modality,
+                    "assets": assets_json,
+                    "produced_by": produced_by,
                 },
             )
             await conn.execute(
@@ -305,7 +341,8 @@ class ConversationStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, conversation_id, role, content, status, run_id, seq, created_at
+                        SELECT id, conversation_id, role, content, status, run_id, seq, created_at,
+                               modality, media_assets, produced_by
                         FROM messages
                         WHERE conversation_id = :cid
                           AND (:for_model = 0 OR
@@ -336,6 +373,11 @@ class ConversationStore:
                 run_id=r[5],
                 seq=int(r[6] or 0),
                 created_at=r[7],
+                modality=r[8] or "text",
+                media_assets=(
+                    json.loads(r[9]) if isinstance(r[9], str) and r[9] else None
+                ),
+                produced_by=r[10],
             )
             for r in reversed(rows)
         ]

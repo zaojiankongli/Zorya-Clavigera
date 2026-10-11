@@ -92,6 +92,7 @@ class CoreContext:
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
+        capability_catalog: Any | None = None,
         care: Any | None = None,
         identity: Any | None = None,
         lineage: Any | None = None,
@@ -149,6 +150,9 @@ class CoreContext:
         self._realtime_factory = realtime_factory
         self._realtime: Any | None = None
         self._realtime_pump: asyncio.Task[None] | None = None
+        # Top-level capability catalog (two-level registration, plan §7):
+        # read-only diagnostic surface; None keeps the command unavailable.
+        self.capability_catalog = capability_catalog
         self.care = care
         self.identity = identity
         self.lineage = lineage
@@ -321,6 +325,48 @@ async def _onboarding_reply(ctx: CoreContext, envelope: Envelope) -> Envelope:
     except OnboardingError as exc:
         return make_error("onboarding_error", str(exc))
     return make_onboarding_state(asdict(snap))
+
+
+async def _tts_style_line(ctx) -> str | None:
+    """Mood + relationship temperature, one compact line; None = no opinion.
+
+    Reads are best-effort: any failure yields None and synthesis proceeds
+    exactly as before -- style is an enrichment, never a dependency.
+    """
+    mood = None
+    relationship = None
+    try:
+        if ctx.emotion is not None:
+            mood = await ctx.emotion.current_mood()
+    except Exception:  # noqa: BLE001
+        mood = None
+    try:
+        if ctx.relationship is not None:
+            relationship = await ctx.relationship.relationship()
+    except Exception:  # noqa: BLE001
+        relationship = None
+    parts: list[str] = []
+    if isinstance(mood, dict):
+        valence = float(mood.get("valence", 0.0))
+        arousal = float(mood.get("arousal", 0.0))
+        tone = "平静"
+        if valence > 0.2:
+            tone = "偏愉快"
+        elif valence < -0.2:
+            tone = "偏低落"
+        if arousal > 0.4:
+            tone += "、有活力"
+        elif arousal < -0.4:
+            tone += "、放松"
+        parts.append(f"此刻情绪：{tone}")
+    if isinstance(relationship, dict):
+        temperature = relationship.get("temperature")
+        if isinstance(temperature, (int, float)):
+            warmth = "亲近" if float(temperature) >= 0.5 else "自然"
+            parts.append(f"关系：{warmth}")
+    if not parts:
+        return None
+    return "语音风格参考（不改动台词本身）：" + "；".join(parts)
 
 
 async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
@@ -1482,13 +1528,22 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "voice not initialized")
         text = str(envelope.payload.get("text", ""))
         uid = str(envelope.payload.get("utterance_id", "utt"))
+        # Context projection "style_line" (context-unification §2.3): one
+        # compact line of how this should sound, from the same emotion and
+        # relationship state the chat turns read. Unavailable states yield
+        # no style line and the payload stays byte-identical with before.
+        style = await _tts_style_line(ctx)
         if envelope.payload.get("queue"):
             segments = await speak_utterance_queue(
-                ctx.synthesizer, text_content=text, utterance_id=uid
+                ctx.synthesizer, text_content=text, utterance_id=uid,
+                style_instruction=style,
             )
             res = {"utterance_id": uid, "queued": True, "segments": segments}
         else:
-            res = await speak_or_decline(ctx.synthesizer, text=text, utterance_id=uid)
+            res = await speak_or_decline(
+                ctx.synthesizer, text=text, utterance_id=uid,
+                style_instruction=style,
+            )
         return make_conversation_event("voice.state", res)
     if envelope.type == CommandType.VOICE_TRANSCRIBE:
         from sora.ports.voice import transcribe_or_decline
@@ -1504,6 +1559,13 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         mime = str(envelope.payload.get("mime_type", "audio/webm"))
         res = await transcribe_or_decline(ctx.recognizer, audio=audio, mime_type=mime)
         return make_conversation_event("voice.state", res)
+    if envelope.type == CommandType.CAPABILITIES_LIST:
+        if ctx.capability_catalog is None:
+            return make_error("unavailable", "capability catalog not assembled")
+        return make_conversation_event(
+            "cognition.state",
+            {"capabilities": ctx.capability_catalog.overview()},
+        )
     if envelope.type == CommandType.VOICE_OMNI_START:
         if ctx._realtime_factory is None:
             return make_error("unavailable", "omni realtime not configured")
@@ -1517,8 +1579,18 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         session = ctx._realtime_factory()
         if session is None:
             return make_error("unavailable", "omni realtime not configured")
+        # Context snapshot (context-unification §2.1): the session's
+        # instructions come from the SAME prompt assembly a text turn uses,
+        # plus the cognitive revision for invalidation.
+        snapshot = {"instructions": None, "context_revision": 0}
+        if ctx.runs is not None:
+            with contextlib.suppress(Exception):
+                snapshot = await ctx.runs.realtime_context_snapshot()
         try:
-            await session.start()
+            await session.start(
+                snapshot.get("instructions"),
+                context_revision=int(snapshot.get("context_revision") or 0),
+            )
         except Exception as exc:  # noqa: BLE001 - sanitized boundary
             logger.warning("omni realtime start failed: %s", type(exc).__name__)
             return make_error("voice_error", "omni realtime start failed")
@@ -1560,11 +1632,35 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                     if session._assistant_done and pending_input and ctx.runs is not None:
                         user_text = pending_input.pop(0)
                         with contextlib.suppress(Exception):
-                            await ctx.runs.commit_external_exchange(
+                            result = await ctx.runs.commit_external_exchange(
                                 conversation_id=None,
                                 user_text=user_text,
                                 assistant_text=session._assistant_transcript,
                             )
+                            # Context invalidation (context-unification §2.2):
+                            # the cognitive commit bumped the revision; the
+                            # live session was started at an older snapshot,
+                            # so notify it with a compact delta via its
+                            # update_context channel. Failure degrades to a
+                            # stale-but-working session, never an error.
+                            committed_rev = 0
+                            if isinstance(result, dict):
+                                committed_rev = int(
+                                    (result.get("committed") or {}).get("revision")
+                                    or 0
+                                )
+                            if (
+                                committed_rev
+                                and getattr(session, "_snapshot_revision", 0)
+                                and committed_rev > session._snapshot_revision
+                            ):
+                                session._snapshot_revision = committed_rev
+                                with contextlib.suppress(Exception):
+                                    await session.update_context(
+                                        "（系统提示：刚才的对话已记入长期记忆，"
+                                        "认知状态已更新到 revision "
+                                        f"{committed_rev}；如相关请自然使用。）"
+                                    )
                 elif event.kind in ("input_speech_started", "input_speech_stopped"):
                     await _broadcast(
                         "voice.state",

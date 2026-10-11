@@ -1,8 +1,10 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import hashlib
 import json
+import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
@@ -87,6 +89,8 @@ from sora.vector_math import finite_embedding_vector
 # from System One must not narrow the candidate set.
 _DECISION_REWRITE_MIN_PROB = 0.6
 
+logger = logging.getLogger(__name__)
+
 
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 ContextTraceSink = Callable[[dict[str, Any]], None]
@@ -148,6 +152,7 @@ class RunController:
         intentions: Any | None = None,
         initiatives: Any | None = None,
         decision: Any | None = None,
+        utterance_assets: Any | None = None,
         extractors: Sequence[Any] | None = None,
         max_tool_rounds: int = 3,
         prompt_registry: PromptAssemblyRegistry | None = None,
@@ -207,6 +212,11 @@ class RunController:
         from sora.ports.decision import DisabledDecision
 
         self._decision = decision if decision is not None else DisabledDecision()
+        # Utterance-asset sink (utterance-ledger plan §3): stores speech
+        # bytes and returns an AssetRef, or None when storage is unavailable
+        # (e.g. vault sealed). None never fails the turn -- the transcript is
+        # the record of record; audio is a replayable annex.
+        self._utterance_assets = utterance_assets
         # B4.3: the user taking the floor withdraws permission for background
         # work to keep going. Typed as Any to keep runtime free of an import
         # edge into the application layer; the real assembly always passes one.
@@ -358,6 +368,57 @@ class RunController:
                 conversation_id=conversation_id, text=text, nickname=nickname, offline=offline
             )
 
+    async def _store_utterance_asset(self, audio_b64: str) -> dict[str, Any] | None:
+        """Persist utterance audio to the object store; None = degrade.
+
+        Fail-soft by design: a sealed vault or a missing sink means the
+        message ships text-only. The transcript is the record of record.
+        """
+        if self._utterance_assets is None:
+            return None
+        try:
+            import base64 as _b64
+
+            ref = await self._utterance_assets.store(
+                _b64.b64decode(audio_b64),
+                media_type="audio/wav",
+            )
+        except Exception:  # noqa: BLE001 - annex storage never fails a turn
+            logger.warning("utterance asset storage failed", exc_info=True)
+            return None
+        if ref is None:
+            return None
+        return {
+            "asset_id": ref["asset_id"],
+            "object_key": ref["object_key"],
+            "media_type": ref["media_type"],
+            "role": "utterance",
+        }
+
+    async def realtime_context_snapshot(self) -> dict[str, Any]:
+        """One context projection for a realtime voice session (stage 2).
+
+        Same source as a text turn -- persona assembly, every registered
+        prompt contributor, budget selection -- so the session's "her" and
+        the chat "her" are byte-identical by construction. The snapshot also
+        carries the cognitive revision so the invalidation hook can detect
+        drift while the session lives.
+        """
+        base = assemble_system_prompt(nickname=None, offline=self._offline())
+        items = await self._collect_prompt_context_items("")
+        built = self._context_builder.build(base, items)
+        revision = 0
+        if self._committer is not None:
+            with contextlib.suppress(Exception):
+                revision = await self._committer.current_revision()
+        return {
+            "instructions": built.rendered,
+            "context_revision": revision,
+        }
+
+    def _offline(self) -> bool:
+        return self._model.profile_id == "offline-v1"
+
     async def commit_external_exchange(
         self,
         *,
@@ -387,12 +448,16 @@ class RunController:
                 role="user",
                 content=user_content,
                 status=MessageStatus.COMPLETE.value,
+                modality="call",
+                produced_by="human-input",
             )
             assistant_msg = await self._store.insert_message(
                 conversation_id=conversation_id,
                 role="assistant",
                 content=assistant_content,
                 status=MessageStatus.COMPLETE.value,
+                modality="call",
+                produced_by="omni-realtime",
             )
             committed = await self._commit_user_turn(
                 conversation_id=conversation_id,
@@ -1634,12 +1699,26 @@ class RunController:
             # Cancellation/error paths still flush their visible partial text
             # explicitly below.
             with timing.measure("run.finalization"):
+                # Utterance ledger (plan §3): omni turns carry speech bytes --
+                # store them as an asset and reference it from the message
+                # row. Storage unavailable (vault sealed / no sink) degrades
+                # to a text-only record; the transcript is never lost.
+                ledger_modality = "text"
+                ledger_assets: list[dict[str, Any]] | None = None
+                if turn_audio_b64 is not None:
+                    ledger_modality = "voice"
+                    asset_ref = await self._store_utterance_asset(turn_audio_b64)
+                    if asset_ref is not None:
+                        ledger_assets = [asset_ref]
                 await self._store.complete_run(
                     run_id=run_id,
                     message_id=assistant_msg,
                     conversation_id=conversation_id,
                     content=assembled,
                     source=self._model.profile_id,
+                    modality=ledger_modality,
+                    media_assets=ledger_assets,
+                    produced_by=self._model.profile_id,
                 )
                 terminal_delta: dict[str, Any] = {
                     "run_id": run_id,
@@ -1659,6 +1738,8 @@ class RunController:
                     terminal_delta["audio_sample_rate"] = getattr(
                         self._model, "audio_sample_rate", 24000
                     )
+                    if ledger_assets:
+                        terminal_delta["asset_id"] = ledger_assets[0]["asset_id"]
                 await self._emit("conversation.delta", terminal_delta)
                 await self._emit(
                     "conversation.message",

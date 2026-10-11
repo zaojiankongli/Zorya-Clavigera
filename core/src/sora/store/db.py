@@ -46,6 +46,7 @@ CARE_PREFERENCE_STATUS_MIGRATION_ID = "0037_care_preference_status"
 ENTITY_ALIAS_SOURCE_MIGRATION_ID = "0038_entity_alias_source"
 STEP_CHECKPOINT_MIGRATION_ID = "0039_step_checkpoint"
 OBSERVATIONS_RETIRE_MIGRATION_ID = "0040_observations_retire"
+UTTERANCE_LEDGER_MIGRATION_ID = "0041_utterance_ledger"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -89,6 +90,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     ENTITY_ALIAS_SOURCE_MIGRATION_ID,
     STEP_CHECKPOINT_MIGRATION_ID,
     OBSERVATIONS_RETIRE_MIGRATION_ID,
+    UTTERANCE_LEDGER_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -355,6 +357,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (ENTITY_ALIAS_SOURCE_MIGRATION_ID, _apply_0038_entity_alias_source),
         (STEP_CHECKPOINT_MIGRATION_ID, _apply_0039_step_checkpoint),
         (OBSERVATIONS_RETIRE_MIGRATION_ID, _apply_0040_observations_retire),
+        (UTTERANCE_LEDGER_MIGRATION_ID, _apply_0041_utterance_ledger),
     )
 
 
@@ -371,6 +374,21 @@ async def _apply_0040_observations_retire(conn) -> None:  # type: ignore[no-unty
     """
 
     await conn.execute(text("DROP TABLE IF EXISTS observations"))
+
+
+async def _apply_0041_utterance_ledger(conn) -> None:  # type: ignore[no-untyped-def]
+    """Utterance ledger: every way she speaks becomes a record (plan §3).
+
+    The message row stays the single source of truth for "she said"; the new
+    columns carry modality (text/voice/call/image), media asset references
+    (bytes live in the object store, the ledger keeps only refs) and which
+    model face produced the utterance. Existing rows default to text --
+    every pre-migration message was a text message, so no backfill lies.
+    """
+
+    await _ensure_column(conn, "messages", "modality", "TEXT NOT NULL DEFAULT 'text'")
+    await _ensure_column(conn, "messages", "media_assets", "TEXT")
+    await _ensure_column(conn, "messages", "produced_by", "TEXT")
 
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:

@@ -117,15 +117,30 @@ class MiMoTTSTemplate:
         self._transport = transport
 
     async def synthesize(self, *, text: str) -> bytes:
+        return await self._synthesize_payload(text, None)
+
+    async def synthesize_styled(
+        self, *, text: str, style_instruction: str
+    ) -> bytes:
+        """Style rides the spec §4 user-message slot; the text itself is
+        never rewritten (optimize_text=False discipline)."""
+        return await self._synthesize_payload(text, style_instruction)
+
+    async def _synthesize_payload(self, text: str, style: str | None) -> bytes:
         import httpx
 
         if not text.strip():
             raise ValueError("tts_empty_text")
+        messages: list[dict[str, Any]] = [
+            {"role": "assistant", "content": text}
+        ]
+        if style and style.strip():
+            messages.insert(0, {"role": "user", "content": style.strip()})
         payload = {
             "model": self._settings["model"],
             "modalities": ["text", "audio"],
             "audio": {"voice": self._settings["voice"], "format": self._settings["format"]},
-            "messages": [{"role": "assistant", "content": text}],
+            "messages": messages,
         }
         headers = {
             "Authorization": f"Bearer {self._settings['api_key']}",
@@ -300,21 +315,42 @@ def split_into_utterances(text_content: str, *, max_len: int = 80) -> list[str]:
 
 
 async def speak_utterance_queue(
-    synthesizer: SpeechSynthesizer, *, text_content: str, utterance_id: str
+    synthesizer: SpeechSynthesizer,
+    *,
+    text_content: str,
+    utterance_id: str,
+    style_instruction: str | None = None,
 ) -> list[dict[str, Any]]:
     """Synthesize each sentence chunk; failures carry per-utterance errors.
 
     The shell plays the returned segments in order under one ``utterance_id``,
     so barge-in clears a single queue instead of chasing stray audio.
+    ``style_instruction`` is the spec §4 voice-style channel (context
+    projection "style_line", context-unification §2.3): one compact line of
+    how this line should sound, never the text itself (optimize_text=False).
+    Adapters that ignore it are unchanged -- it rides only where the family
+    declares a style input.
     """
     results: list[dict[str, Any]] = []
     for index, chunk in enumerate(split_into_utterances(text_content)):
         results.append(
             await speak_or_decline(
-                synthesizer, text=chunk, utterance_id=f"{utterance_id}-{index}"
+                synthesizer,
+                text=chunk,
+                utterance_id=f"{utterance_id}-{index}",
+                style_instruction=style_instruction,
             )
         )
     return results
+
+
+async def synynthesize_styled_guard(synthesize, text: str, style: str) -> bytes:
+    """Call the optional styled-synthesis hook; fall back to plain on error."""
+    try:
+        return await synthesize(text=text, style_instruction=style)
+    except TypeError:
+        # Adapter signature predates the style channel: plain synthesis.
+        return await synthesize(text=text)  # pragma: no cover - defensive
 
 
 def list_voice_profiles() -> list[dict[str, Any]]:
@@ -335,11 +371,20 @@ def list_voice_profiles() -> list[dict[str, Any]]:
 
 
 async def speak_or_decline(
-    synthesizer: SpeechSynthesizer, *, text: str, utterance_id: str
+    synthesizer: SpeechSynthesizer,
+    *,
+    text: str,
+    utterance_id: str,
+    style_instruction: str | None = None,
 ) -> dict[str, Any]:
     """Never fake playback when provider is disabled."""
     try:
-        pcm = await synthesizer.synthesize(text=text)
+        style = style_instruction if style_instruction and style_instruction.strip() else None
+        synthesize = getattr(synthesizer, "synthesize_styled", None)
+        if style is not None and callable(synthesize):
+            pcm = await synynthesize_styled_guard(synthesize, text, style)
+        else:
+            pcm = await synthesizer.synthesize(text=text)
     except Exception as exc:
         return {
             "utterance_id": utterance_id,

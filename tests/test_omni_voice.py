@@ -173,8 +173,14 @@ class _OmniDouble:
     audio_encoding = "wav"
     audio_sample_rate = 24000
 
+    def __init__(self) -> None:
+        self.calls: list[dict] = []
+
     async def stream(self, *, system, history, user_text, tools=None, limits=None):
-        yield ModelChunk(text="早呀。", done=False)
+        self.calls.append({"system": system})
+        # Terminal-chunk shape matches the real adapter: the first chunk
+        # carries no text, the terminal one carries the whole transcript.
+        yield ModelChunk(text="", done=False)
         yield ModelChunk(text="早呀。", done=True, audio_base64="QUJD")
 
 
@@ -464,3 +470,172 @@ async def test_realtime_done_event_marks_exchange_boundary() -> None:
         pass
     assert session._assistant_done is True
     assert session._assistant_transcript == "还不错。"
+
+
+# ---------------------------------------------------------------------------
+# Context unification (§2.1): realtime snapshot shares the chat turn source
+# ---------------------------------------------------------------------------
+
+
+class _SinkDouble:
+    def __init__(self) -> None:
+        self.stored: list[tuple[bytes, str]] = []
+
+    async def store(self, data: bytes, *, media_type: str):
+        self.stored.append((data, media_type))
+        return {
+            "asset_id": "asset-1",
+            "object_key": "plain/sha256/ab/abc",
+            "media_type": media_type,
+        }
+
+
+async def test_realtime_snapshot_matches_text_turn_base(engine: AsyncEngine) -> None:
+    """Same fixture: snapshot instructions carry the same persona base a
+    text turn's system prompt starts with (the same her, by construction)."""
+    store = ConversationStore(engine)
+    await store.ensure_schema()
+    model = _OmniDouble()
+    runs = RunController(store, model, _noop_emit_events()[0])
+    snapshot = await runs.realtime_context_snapshot()
+    started = await runs.send(conversation_id=None, text="早")
+    await runs._active[started["run_id"]].task
+    system = model.calls[-1]["system"] if model.calls else None
+    assert system, "text turn produced no system prompt"
+    # The persona base is a stable prefix of both (H1 discipline).
+    assert snapshot["instructions"].startswith(system[:64])
+    assert "context_revision" in snapshot
+
+
+def _noop_emit_events():
+    events: list[tuple] = []
+
+    async def emit(_kind: str, _payload: dict) -> None:
+        return None
+
+    return emit, events
+
+
+async def test_omni_turn_persists_audio_asset(engine: AsyncEngine) -> None:
+    """Ledger record: omni audio lands in the sink and the message row
+    references it (modality=voice)."""
+    store = ConversationStore(engine)
+    await store.ensure_schema()
+    sink = _SinkDouble()
+    model = _OmniDouble()
+    runs = RunController(store, model, _noop_emit_events()[0], utterance_assets=sink)
+    started = await runs.send(conversation_id=None, text="早")
+    await runs._active[started["run_id"]].task
+    assert sink.stored and sink.stored[0][1] == "audio/wav"
+    rows = await store.history(started["conversation_id"], limit=5)
+    assistant = next(m for m in rows if m.role == "assistant")
+    assert assistant.modality == "voice"
+    assert assistant.produced_by == "omni-compatible"
+
+
+async def test_omni_turn_without_sink_keeps_text_record(engine: AsyncEngine) -> None:
+    """Fail-soft: no sink (vault sealed world) degrades to text-only rows."""
+    store = ConversationStore(engine)
+    await store.ensure_schema()
+    runs = RunController(store, _OmniDouble(), _noop_emit_events()[0])
+    started = await runs.send(conversation_id=None, text="早")
+    await runs._active[started["run_id"]].task
+    rows = await store.history(started["conversation_id"], limit=5)
+    assistant = next(m for m in rows if m.role == "assistant")
+    assert assistant.modality == "voice"
+    assert assistant.content == "早呀。"
+
+
+async def test_external_exchange_marks_call_modality(engine: AsyncEngine) -> None:
+    store = ConversationStore(engine)
+    await store.ensure_schema()
+    runs = RunController(store, _CountingModel(), _noop_emit_events()[0])
+    result = await runs.commit_external_exchange(
+        conversation_id=None, user_text="在吗", assistant_text="在的。"
+    )
+    rows = await store.history(result["conversation_id"], limit=5)
+    user = next(m for m in rows if m.role == "user")
+    assistant = next(m for m in rows if m.role == "assistant")
+    assert user.modality == "call" and user.produced_by == "human-input"
+    assert assistant.modality == "call" and assistant.produced_by == "omni-realtime"
+
+
+# ---------------------------------------------------------------------------
+# TTS style projection (context-unification §2.3)
+# ---------------------------------------------------------------------------
+
+
+async def test_tts_style_line_composes_from_mood_and_relationship() -> None:
+    from sora.ipc.server import _tts_style_line
+
+    class _Emotion:
+        async def current_mood(self):
+            return {"valence": 0.6, "arousal": 0.5, "updated_at": "now"}
+
+    class _Rel:
+        async def relationship(self):
+            return {"temperature": 0.8}
+
+    class _Ctx:
+        emotion = _Emotion()
+        relationship = _Rel()
+
+    line = await _tts_style_line(_Ctx())
+    assert line is not None
+    assert "偏愉快" in line and "亲近" in line
+    assert "不改动台词" in line
+
+
+async def test_tts_style_line_none_without_states() -> None:
+    from sora.ipc.server import _tts_style_line
+
+    class _Broken:
+        async def current_mood(self):
+            raise RuntimeError("db gone")
+
+        async def relationship(self):
+            raise RuntimeError("db gone")
+
+    class _Ctx:
+        emotion = _Broken()
+        relationship = _Broken()
+
+    assert await _tts_style_line(_Ctx()) is None
+
+
+async def test_mimo_styled_synthesis_rides_user_slot() -> None:
+    import httpx
+
+    from sora.ports.voice import MiMoTTSTemplate
+
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        audio_b64 = __import__("base64").b64encode(b"RIFFpcm").decode()
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {"message": {"audio": {"data": audio_b64}}}
+                ]
+            },
+        )
+
+    tts = MiMoTTSTemplate(
+        {
+            "api_key": "k",
+            "base_url": "https://mimo.example/v1",
+            "model": "m",
+            "voice": "冰糖",
+            "format": "pcm",
+        },
+        transport=httpx.MockTransport(handler),
+    )
+    await tts.synthesize_styled(
+        text="早上好。", style_instruction="语音风格参考（不改动台词本身）：此刻情绪：偏愉快"
+    )
+    body = json.loads(requests[0].content.decode("utf-8"))
+    roles = [m["role"] for m in body["messages"]]
+    assert roles == ["user", "assistant"], "style must ride the user slot, text untouched"
+    assert body["messages"][-1]["content"] == "早上好。"

@@ -5,6 +5,7 @@ import os
 from copy import deepcopy
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -83,6 +84,40 @@ from sora.store.backup import (
     stage_restore,
     verify_backup,
 )
+
+
+class _UtteranceAssetSink:
+    """Narrow sink for utterance bytes (RunController consumes this shape)."""
+
+    def __init__(self, paths: Any, engine: Any, vault: Any) -> None:
+        self._paths = paths
+        self._engine = engine
+        self._vault = vault
+        self._store = None
+
+    async def store(self, data: bytes, *, media_type: str) -> dict | None:
+        from sora.store.objects import LocalObjectStore, ObjectStoreError
+
+        if self._store is None:
+            self._store = LocalObjectStore(self._paths, self._engine, self._vault)
+        try:
+            ref = await self._store.put_bytes(
+                data,
+                media_type=media_type,
+                owner_type="message",
+                owner_id="utterance",
+                purpose="utterance",
+            )
+        except ObjectStoreError:
+            return None
+        return {
+            "asset_id": ref.asset_id,
+            "object_key": ref.object_key,
+            "media_type": ref.media_type,
+        }
+
+
+_capability_catalog = None
 
 
 def _realtime_factory():
@@ -281,6 +316,9 @@ async def run_forever(
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
 
+    from sora.capability.assembly import assemble_catalog
+
+    _capability_catalog = assemble_catalog()
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),
@@ -358,6 +396,16 @@ async def run_forever(
     # skills gates capability-bound tool visibility (capability-skill-growth-v1:
     # Tool Runtime owns real availability; the model never self-reports it).
     tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data, skills=skills)
+    # Utterance-asset sink wrapping the object store (utterance-ledger §3):
+    # sealed vault or store failure returns None -- the turn degrades to a
+    # text-only ledger record, never fails.
+    utterance_sink = _UtteranceAssetSink(paths, engine, vault)
+    # Two-level capability registration (utterance-ledger plan §7-§8):
+    # mount the tool domain now that its registry exists; face discovery
+    # already happened before ctx construction.
+    from sora.capability.assembly import mount_tool_domain
+
+    mount_tool_domain(_capability_catalog, tool_runtime.registry)
     committer = CognitiveCommitter(engine)
     runs = RunController(
         conversations,
@@ -385,6 +433,7 @@ async def run_forever(
         intentions=intentions,
         initiatives=initiatives,
         decision=decision,
+        utterance_assets=utterance_sink,
         step_coordinator=step_coordinator,
     )
     ctx.runs = runs

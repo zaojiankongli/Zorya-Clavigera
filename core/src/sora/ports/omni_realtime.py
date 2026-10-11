@@ -112,6 +112,7 @@ class OmniRealtimeSession:
         self._events: asyncio.Queue[VoiceEvent] = asyncio.Queue()
         self._reader_task: asyncio.Task[None] | None = None
         self._closed = False
+        self._snapshot_revision = 0
         self._assistant_transcript = ""
         # Public commit signals for the IPC pump: _assistant_transcript holds
         # the last completed utterance and _assistant_done flips True on its
@@ -123,8 +124,23 @@ class OmniRealtimeSession:
     def profile_id(self) -> str:
         return "omni-realtime"
 
-    async def start(self) -> None:
-        """Connect and configure the session (voice, pcm16, transcription)."""
+    async def start(
+        self,
+        instructions: str | None = None,
+        *,
+        context_revision: int = 0,
+    ) -> None:
+        """Connect and configure the session.
+
+        ``instructions`` is the companion context snapshot from
+        RunController.realtime_context_snapshot() -- persona, memory,
+        relationship, the same source a text turn uses. The env-var
+        SORA_OMNI_REALTIME_INSTRUCTIONS (if set) is APPENDED, not replacing:
+        an operator override must not silently detach the session from the
+        companion context (context-unification-20261011 §2.1).
+        ``context_revision`` is remembered for the invalidation hook.
+        """
+        self._snapshot_revision = context_revision
         if self._ws is not None:
             raise RuntimeError("omni_realtime_already_started")
         url = f"{self._settings['base_url']}/realtime?model={self._settings['model']}"
@@ -151,8 +167,12 @@ class OmniRealtimeSession:
                 },
             },
         }
-        if self._settings.get("instructions"):
-            session_config["session"]["instructions"] = self._settings["instructions"]
+        env_extra = self._settings.get("instructions") or ""
+        merged = (instructions or "").strip()
+        if env_extra.strip():
+            merged = (merged + "\n" + env_extra.strip()).strip()
+        if merged:
+            session_config["session"]["instructions"] = merged
         await self._ws.send(json.dumps(session_config))
         self._reader_task = asyncio.create_task(
             self._read_loop(), name="omni-realtime-reader"

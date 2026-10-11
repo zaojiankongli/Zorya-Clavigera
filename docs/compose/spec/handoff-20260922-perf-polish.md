@@ -5668,3 +5668,14 @@ observations 表退役（判定见 `observations-retirement-decision-20261010.md
 迁移 0040 DROP TABLE，`Perception` 类与其装配删除。迁移计数纪律：0039 之后
 现为 **39 项**（新迁移须同步 MIGRATION_IDS + 本节补行；多语句 DDL 用
 `_split_statements` 的既有约定不变）。
+
+## 6.112 迁移计数 39→40：0041_utterance_ledger（2026-10-11）
+
+发言账本迁移：messages 加 `modality`（text/voice/call/image，默认 text
+——存量行全部是文本消息，默认不撒谎）、`media_assets`（JSON 数组引用
+对象仓资产，字节不进库）、`produced_by`（assistant 发言由哪个模型面产
+生；用户行记 human-input 或留空）。设计：utterance-ledger-plan §3。
+
+当前迁移计划包含 **40 个迁移项**（本节即当前计数的声明处）。迁移计数
+纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行；多语句 DDL 用
+`_split_statements()`（0041 走 `_ensure_column`，单语句逐列）。

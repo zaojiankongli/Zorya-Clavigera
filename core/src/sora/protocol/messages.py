@@ -114,6 +114,7 @@ class CommandType(StrEnum):
     VOICE_OMNI_AUDIO = "voice.omni.send_audio"
     VOICE_OMNI_INTERRUPT = "voice.omni.interrupt"
     VOICE_OMNI_CLOSE = "voice.omni.close"
+    CAPABILITIES_LIST = "capabilities.list"
     CARE_PREF_LIST = "care.pref.list"
     CARE_RESOURCE_LIST = "care.resource.list"
     IDENTITY_SNAPSHOT = "identity.snapshot"
