@@ -1525,18 +1525,20 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         ctx._realtime = session
 
         async def _pump() -> None:
-            # VoiceEvent -> voice.state broadcasts. A confirmed input
-            # transcript rides the NORMAL conversation path (conversation.send
-            # semantics): the realtime session never writes the store itself
-            # (voice-architecture §2.2) -- Core consumes it like keyboard
-            # input, so memory extraction and tool policies apply unchanged.
+            # VoiceEvent -> voice.state broadcasts. Persistence is exchange-
+            # pair based: the realtime model IS the speech authority
+            # (voice-architecture §2.2), so Core must not start a second
+            # model turn via conversation.send. When an assistant transcript
+            # completes, the confirmed input+assistant pair is committed via
+            # commit_external_exchange -- same message rows, same cognitive
+            # ingest, same fences as a keyboard turn, but no model stream.
+            pending_input: list[str] = []
 
             async for event in session.events():
-                if event.kind == "input_transcript" and ctx.runs is not None:
+                if event.kind == "input_transcript":
                     text = event.data.strip()
                     if text:
-                        with contextlib.suppress(Exception):
-                            await ctx.runs.send(conversation_id=None, text=text)
+                        pending_input.append(text)
                 elif event.kind == "audio":
                     await _broadcast(
                         "voice.state",
@@ -1547,11 +1549,26 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
                             "sample_rate": 24000,
                         },
                     )
-                elif event.kind in ("assistant_transcript", "input_speech_started",
-                                    "input_speech_stopped"):
+                elif event.kind == "assistant_transcript":
                     await _broadcast(
-                        "voice.state", {"omni": True, "event": event.kind,
-                                        "text": event.data}
+                        "voice.state",
+                        {"omni": True, "event": "assistant_transcript",
+                         "text": event.data},
+                    )
+                    # The terminal done event closes the exchange pair; commit
+                    # only when an input transcript was confirmed before it.
+                    if session._assistant_done and pending_input and ctx.runs is not None:
+                        user_text = pending_input.pop(0)
+                        with contextlib.suppress(Exception):
+                            await ctx.runs.commit_external_exchange(
+                                conversation_id=None,
+                                user_text=user_text,
+                                assistant_text=session._assistant_transcript,
+                            )
+                elif event.kind in ("input_speech_started", "input_speech_stopped"):
+                    await _broadcast(
+                        "voice.state",
+                        {"omni": True, "event": event.kind},
                     )
                 elif event.kind == "usage":
                     await _broadcast("voice.state", {"omni": True, "usage": event.payload})

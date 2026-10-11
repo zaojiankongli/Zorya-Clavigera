@@ -113,6 +113,11 @@ class OmniRealtimeSession:
         self._reader_task: asyncio.Task[None] | None = None
         self._closed = False
         self._assistant_transcript = ""
+        # Public commit signals for the IPC pump: _assistant_transcript holds
+        # the last completed utterance and _assistant_done flips True on its
+        # done event (reset when the next response begins). The pump pairs the
+        # completed assistant utterance with the confirmed input before it.
+        self._assistant_done = False
 
     @property
     def profile_id(self) -> str:
@@ -176,6 +181,11 @@ class OmniRealtimeSession:
         if not isinstance(obj, dict):
             return None
         etype = str(obj.get("type", ""))
+        if etype == "response.created":
+            # A new response begins: the previous utterance is complete.
+            self._assistant_done = False
+            self._assistant_transcript = ""
+            return None
         if etype == "input_audio_buffer.speech_started":
             return VoiceEvent(kind="input_speech_started")
         if etype == "input_audio_buffer.speech_stopped":
@@ -198,12 +208,12 @@ class OmniRealtimeSession:
             "response.audio_transcript.done",
             "response.output_audio_transcript.done",
         ):
-            # Final transcript: emit as a completed assistant fragment so the
-            # consumer can assemble the whole utterance without tracking
-            # internal concatenation state.
+            # Final transcript: the completed utterance text. _assistant_done
+            # marks the exchange boundary the IPC pump commits on.
             final = obj.get("transcript")
-            if isinstance(final, str) and final and final != self._assistant_transcript:
+            if isinstance(final, str) and final:
                 self._assistant_transcript = final
+                self._assistant_done = True
                 return VoiceEvent(kind="assistant_transcript", data=final)
             return None
         if etype in _AUDIO_DELTA_EVENTS:

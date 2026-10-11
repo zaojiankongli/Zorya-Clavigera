@@ -358,6 +358,66 @@ class RunController:
                 conversation_id=conversation_id, text=text, nickname=nickname, offline=offline
             )
 
+    async def commit_external_exchange(
+        self,
+        *,
+        conversation_id: str | None,
+        user_text: str,
+        assistant_text: str,
+    ) -> dict[str, Any]:
+        """Persist a completed external voice exchange without a model turn.
+
+        The realtime session (stage 2) is the speech authority: the model
+        already spoke there. Core afterwards commits the CONFIRMED transcripts
+        through the exact same paths as a keyboard turn -- message rows, the
+        unified cognitive ingest, broadcast -- so memory extraction, fence
+        sanitation and retention policies apply unchanged. No model stream is
+        started: a second reply would violate the one-speech-authority rule
+        (voice-architecture §2.2).
+        """
+        user_content = sanitize_injected_fences(user_text.strip())
+        assistant_content = sanitize_injected_fences(assistant_text.strip())
+        if not user_content or not assistant_content:
+            raise ValueError("empty message")
+        async with self._memory_lock:
+            if conversation_id is None:
+                conversation_id = await self._store.create_conversation()
+            user_msg = await self._store.insert_message(
+                conversation_id=conversation_id,
+                role="user",
+                content=user_content,
+                status=MessageStatus.COMPLETE.value,
+            )
+            assistant_msg = await self._store.insert_message(
+                conversation_id=conversation_id,
+                role="assistant",
+                content=assistant_content,
+                status=MessageStatus.COMPLETE.value,
+            )
+            committed = await self._commit_user_turn(
+                conversation_id=conversation_id,
+                run_id=None,
+                content=user_content,
+                message_id=user_msg,
+            )
+            await self._emit(
+                "conversation.message",
+                {
+                    "id": assistant_msg,
+                    "conversation_id": conversation_id,
+                    "role": "assistant",
+                    "content": assistant_content,
+                    "status": MessageStatus.COMPLETE.value,
+                    "source": "omni_realtime",
+                },
+            )
+            return {
+                "conversation_id": conversation_id,
+                "user_message_id": user_msg,
+                "assistant_message_id": assistant_msg,
+                "committed": committed,
+            }
+
     async def forget_memory(self, assertion_id: str) -> bool:
         if self._cognition is None:
             return False

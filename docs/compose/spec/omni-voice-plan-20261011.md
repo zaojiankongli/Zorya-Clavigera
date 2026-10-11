@@ -247,6 +247,16 @@ P1（chat 形态）与 P2（Realtime WS）同批完成，§7 的文件清单全�
   WS session.update 形状/事件翻译全类/interrupt=cancel/function-call
   不出面/settings 门控）。全量 **1922/10/3** exit 0；ruff 全绿；
   `cargo check` 过（白名单 22 项）；`pnpm build` 过；协议再生成无漂移。
+- **复审抓到并修掉的双发言权缺陷（2026-10-11 第二批）**：首版泵在
+  input_transcript 时调 `ctx.runs.send`——但 session.update 的
+  `create_response:true` 让实时模型自己应答，一句话会得到两份回复，
+  违反 §2.2 互斥发言权。修法：`RunController.commit_external_exchange`
+  （新）——会话内确认的输入+助手转写**配对提交**：两条消息行 + 同一
+  统一认知抽取（_commit_user_turn）+ H3 围栏清洗 + conversation.message
+  广播，但**绝不启动模型流**；session 暴露 `_assistant_done`/
+  `_assistant_transcript` 交换边界（response.created 复位、transcript
+  done 置位）。新增测试 4 条（落库+抽取+零模型调用/空输入拒绝/围栏
+  清洗/done 边界），全量 **1931/10/3**。
 - **未做实测（如实）**：真实 DashScope/OpenAI/GLM 端点冒烟——等用户配
   key；[S7] 人工清单模式（同 11.7 ASR）。fixture 调试中发现并修正过
   一处 fixture JSON 括号缺陷（适配器无恙），过程如实记录。
