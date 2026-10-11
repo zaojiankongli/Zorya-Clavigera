@@ -153,6 +153,8 @@ class RunController:
         initiatives: Any | None = None,
         decision: Any | None = None,
         utterance_assets: Any | None = None,
+        budget: Any | None = None,
+        chat_budget_limits: Any | None = None,
         extractors: Sequence[Any] | None = None,
         max_tool_rounds: int = 3,
         prompt_registry: PromptAssemblyRegistry | None = None,
@@ -217,6 +219,12 @@ class RunController:
         # (e.g. vault sealed). None never fails the turn -- the transcript is
         # the record of record; audio is a replayable annex.
         self._utterance_assets = utterance_assets
+        # Chat-scope budget (F1 guard): the same ledger the autonomy steps
+        # use, charged for *user-driven* model turns. None (offline model or
+        # unconfigured provider) leaves chat exactly as it was -- unbudgeted
+        # and unrecorded, because a zero-cost turn has nothing to account.
+        self._budget = budget
+        self._budget_limits = chat_budget_limits
         # B4.3: the user taking the floor withdraws permission for background
         # work to keep going. Typed as Any to keep runtime free of an import
         # edge into the application layer; the real assembly always passes one.
@@ -500,6 +508,102 @@ class RunController:
                 )
             return ok
 
+    # ---- chat-scope budget (F1 guard) -------------------------------------
+
+    # Rough token estimate for reservation sizing. Real usage settles the
+    # reservation down after the request; the estimate only has to be a
+    # defensible *upper-ish* bound so a reservation does not under-hold.
+    _BUDGET_CHARS_PER_TOKEN = 2  # Chinese-heavy text: ~1.5-2 chars per token
+    _BUDGET_INPUT_ALLOWANCE_TOKENS = 8_000  # persona + context + history
+    _BUDGET_OUTPUT_RESERVE_TOKENS = 512
+
+    def _budget_enabled(self) -> bool:
+        return self._budget is not None and self._budget_limits is not None
+
+    async def _reserve_chat_request(
+        self, *, turn_key: str, round_no: int, content: str
+    ) -> str | None:
+        """Reserve the chat budget for ONE model request, or raise to refuse.
+
+        Per-request reservation (not per-turn): a cap of ``request_count=1``
+        still allows exactly one real request -- with a whole-turn reserve
+        sized for every possible tool round, a low cap would refuse the first
+        request of a fresh day, which is a guard that only guards by breaking
+        normal use. The refusal raises ValueError before any dispatch; the
+        ledger itself never moves on a refusal. Returns the attempt id, or
+        None when this controller has no budget (offline/unconfigured).
+        """
+
+        if not self._budget_enabled():
+            return None
+        limits = self._budget_limits()
+        attempt_id = f"chat:{turn_key}:{round_no}"
+        reservation = await self._budget.reserve(
+            attempt_id=attempt_id,
+            scope="chat",
+            limits=limits,
+            units={
+                "request_count": 1,
+                "input_tokens": (
+                    len(content) // self._BUDGET_CHARS_PER_TOKEN
+                    + self._BUDGET_INPUT_ALLOWANCE_TOKENS
+                ),
+                "output_tokens": self._BUDGET_OUTPUT_RESERVE_TOKENS,
+            },
+        )
+        if not reservation.ok:
+            dim = "、".join(reservation.exhausted) if reservation.exhausted else "未知维度"
+            raise ValueError(
+                f"今日聊天预算已用尽（{dim}）。"
+                "可调整 SORA_CHAT_BUDGET_REQUESTS / _INPUT_TOKENS / _OUTPUT_TOKENS，"
+                "或等明日额度恢复。"
+            )
+        return attempt_id
+
+    async def _settle_chat_request(self, attempt_id: str | None, usage: Any) -> None:
+        """Settle one request's reservation against its terminal usage.
+
+        Dimensions the gateway stayed silent about keep the reservation
+        (ledger semantics: unmeasured is not zero). Best-effort by contract:
+        budget bookkeeping must never turn a delivered reply into an error.
+        """
+
+        if attempt_id is None or self._budget is None:
+            return
+        from sora.ports.model import ModelUsage
+
+        exact = usage is not None
+        settle_usage = ModelUsage(
+            request_count=1,
+            input_tokens=int(getattr(usage, "input_tokens", 0)) if exact else None,
+            output_tokens=int(getattr(usage, "output_tokens", 0)) if exact else None,
+            tokens_are_exact=exact,
+        )
+        try:
+            await self._budget.settle(attempt_id=attempt_id, usage=settle_usage)
+        except Exception:  # noqa: BLE001 - ledger failure must not fail a delivered turn
+            pass
+
+    async def _mark_chat_request_unknown(self, attempt_id: str | None) -> None:
+        """Hold the reservation when a dispatched call's outcome is unknown."""
+
+        if attempt_id is None or self._budget is None:
+            return
+        try:
+            await self._budget.mark_unknown(attempt_id=attempt_id)
+        except Exception:  # noqa: BLE001
+            pass
+
+    async def _release_chat_request(self, attempt_id: str | None) -> None:
+        """Give the reservation back when nothing was dispatched."""
+
+        if attempt_id is None or self._budget is None:
+            return
+        try:
+            await self._budget.release(attempt_id=attempt_id)
+        except Exception:  # noqa: BLE001
+            pass
+
     async def _send(
         self,
         *,
@@ -536,6 +640,14 @@ class RunController:
         timing = RuntimeTimingRecorder(
             registry=self._runtime_stage_registry,
             model_profile=self._model.profile_id,
+        )
+        # Chat budget gate before any row exists: an exhausted budget refuses
+        # without persisting a user message or creating a run. Raises
+        # ValueError -> IPC conversation_error. The per-turn key lets later
+        # tool rounds reserve their own attempts under the same turn.
+        turn_key = str(uuid4())
+        budget_attempt = await self._reserve_chat_request(
+            turn_key=turn_key, round_no=0, content=content
         )
         try:
             with timing.measure("run.preparation"):
@@ -628,9 +740,13 @@ class RunController:
                         pass
         except asyncio.CancelledError:
             self._publish_timing_trace(timing, "cancelled")
+            await self._release_chat_request(budget_attempt)
             raise
         except Exception:
             self._publish_timing_trace(timing, "error")
+            # Preparation failed before the stream task existed: no model
+            # request was dispatched, so the reservation genuinely returns.
+            await self._release_chat_request(budget_attempt)
             raise
 
         # prompt_nickname runs a retrieval, so awaiting it here would sit between
@@ -648,6 +764,7 @@ class RunController:
                 offline=offline,
                 turn_memory=cognitive_holder.get("turn_memory"),
                 timing=timing,
+                turn_key=turn_key,
             )
         )
         self._active[run_id] = ActiveRun(run_id=run_id, conversation_id=conversation_id, task=task)
@@ -940,6 +1057,7 @@ class RunController:
         offline: bool,
         turn_memory: TurnMemoryRead | None = None,
         timing: RuntimeTimingRecorder | None = None,
+        turn_key: str | None = None,
     ) -> None:
         if timing is None:
             timing = RuntimeTimingRecorder(
@@ -959,6 +1077,7 @@ class RunController:
                 offline=offline,
                 turn_memory=turn_memory,
                 timing=timing,
+                turn_key=turn_key,
             )
         except asyncio.CancelledError:
             outcome = "cancelled"
@@ -995,6 +1114,7 @@ class RunController:
         offline: bool,
         turn_memory: TurnMemoryRead | None,
         timing: RuntimeTimingRecorder,
+        turn_key: str | None = None,
     ) -> None:
         # Resolved first so the persona prompt carries it. This used to run in
         # _send before the task was created, which delayed the first token; here it
@@ -1498,19 +1618,35 @@ class RunController:
 
         try:
 
-            async def _consume(round_tool_calls: list[dict[str, Any]]) -> None:
+            async def _consume(
+                round_tool_calls: list[dict[str, Any]], *, round_attempt: str | None
+            ) -> None:
                 nonlocal assembled, first_delta_handle, first_delta_seen
                 nonlocal seq, pending_text, turn_audio_b64
                 if first_delta_handle is None:
                     first_delta_handle = timing.start("model.first_delta")
+                # Ask for stream usage only when a budget is in force and the
+                # adapter knows how to request it; older doubles and the
+                # offline model keep their exact call shape.
+                stream_kwargs: dict[str, Any] = {}
+                if self._budget is not None and getattr(
+                    self._model, "supports_usage_request", False
+                ):
+                    stream_kwargs["want_usage"] = True
                 stream = self._model.stream(
                     system=system,
                     history=history + exchange,
                     user_text=user_text,
                     tools=tool_defs,
+                    **stream_kwargs,
                 )
+                round_usage: Any | None = None
                 try:
                     async for chunk in stream:
+                        if getattr(chunk, "usage", None) is not None:
+                            # Terminal chunk carries the gateway's accounting
+                            # for THIS round (request/input/output tokens).
+                            round_usage = chunk.usage
                         if getattr(chunk, "audio_base64", None):
                             # Omni terminal chunk: speech exists; remember it
                             # for the done delta (chained TTS will be skipped
@@ -1549,16 +1685,37 @@ class RunController:
                 except BaseException:
                     if first_delta_handle is not None and not first_delta_seen:
                         first_delta_handle.stop(status="error")
+                    # Dispatched but did not complete cleanly (cancel, stream
+                    # error): the request may still be billed. Hold as unknown.
+                    await self._mark_chat_request_unknown(round_attempt)
                     raise
+                finally:
+                    # Clean end of stream (done chunk): settle this request's
+                    # dimensions to the gateway's numbers. No usage chunk on a
+                    # clean end keeps the reservation (unmeasured != zero).
+                    await self._settle_chat_request(round_attempt, round_usage)
 
             while True:
                 round_tool_calls: list[dict[str, Any]] = []
+                # Per-request reservation. Round 0 re-reserves the attempt the
+                # send gate already created (same id: delete+insert inside one
+                # reserve transaction); a refusal here ends the turn honestly
+                # instead of dispatching an unbudgeted request.
+                round_attempt = await self._reserve_chat_request(
+                    turn_key=turn_key or str(uuid4()),
+                    round_no=round_no,
+                    content=user_text or assembled[-200:],
+                )
                 try:
                     await asyncio.wait_for(
-                        _consume(round_tool_calls), timeout=self._stream_timeout_s
+                        _consume(round_tool_calls, round_attempt=round_attempt),
+                        timeout=self._stream_timeout_s,
                     )
                 except TimeoutError:
                     with timing.measure("run.finalization"):
+                        # The timed-out request was dispatched: its tokens may
+                        # well be billed. Hold as unknown, never refund.
+                        await self._mark_chat_request_unknown(round_attempt)
                         await _flush_partial()
                         await self._store.set_message_status(
                             assistant_msg,
@@ -1710,6 +1867,9 @@ class RunController:
                     asset_ref = await self._store_utterance_asset(turn_audio_b64)
                     if asset_ref is not None:
                         ledger_assets = [asset_ref]
+                # Each round settled its own ledger row as its stream ended
+                # (inside _consume), so by the time the run is marked complete
+                # the ledger already holds real usage, never the raw estimate.
                 await self._store.complete_run(
                     run_id=run_id,
                     message_id=assistant_msg,
@@ -1754,6 +1914,8 @@ class RunController:
         except asyncio.CancelledError:
             # Partial content stays; status cancelled — never claim complete.
             # Flush first so cancellation does not lose the tail the user saw.
+            # Budget: the in-flight round was already marked unknown inside
+            # _consume's BaseException handler; no other attempt is open here.
             with timing.measure("run.finalization"):
                 await _flush_partial()
                 await self._store.set_message_status(assistant_msg, MessageStatus.CANCELLED.value)
@@ -1771,6 +1933,10 @@ class RunController:
                 )
         except Exception as exc:  # noqa: BLE001
             with timing.measure("run.finalization"):
+                # Budget: a failure inside the model stream was marked unknown
+                # by _consume; a failure before any dispatch (context build,
+                # memory) found no open attempt to account. Nothing to do here
+                # but let the round-level handlers keep the guarantees.
                 await _flush_partial()
                 await self._store.set_message_status(assistant_msg, MessageStatus.ERROR.value)
                 await self._store.set_run_status(

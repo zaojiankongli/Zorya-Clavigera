@@ -69,6 +69,10 @@ class CoreContext:
         autonomy_policy: Any | None = None,
         autonomy_budget: Any | None = None,
         autonomy_config: Any | None = None,
+        # F1 chat guard: the chat-scope ledger + its limit resolver. None on
+        # the offline profile (no gateway, nothing to report but the fact).
+        chat_budget: Any | None = None,
+        chat_budget_limits: Any | None = None,
         indexing: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
@@ -177,6 +181,8 @@ class CoreContext:
         # The ledger behind `autonomy.configure` (R12): decisions are events, so
         # "why did she start acting on her own" has a row to point at.
         self.autonomy_config = autonomy_config
+        self.chat_budget = chat_budget
+        self.chat_budget_limits = chat_budget_limits
         # Set by the app factory once the heartbeat machinery exists: the write
         # entrance must be able to start the tick loop on demand, or enabling
         # autonomy at runtime would only flip a flag nothing ever reads.
@@ -297,6 +303,29 @@ async def _autonomy_status_payload(ctx: CoreContext) -> dict[str, Any]:
         if budget is not None
         else None
     )
+    # F1 chat guard visibility: the limits in force plus what today's chat
+    # turns have actually spent, straight from the ledger. None means the
+    # offline profile -- no gateway, so no budget exists to describe.
+    status["chat_budget"] = None
+    if ctx.chat_budget is not None:
+        limits = ctx.chat_budget_limits() if ctx.chat_budget_limits is not None else None
+        try:
+            snap = await ctx.chat_budget.snapshot(scope="chat")
+            today = snap.get("held", {})
+        except Exception:  # noqa: BLE001 - a status view must not raise
+            today = None
+        status["chat_budget"] = {
+            "limits": (
+                {
+                    "request_count": limits.request_count,
+                    "input_tokens": limits.input_tokens,
+                    "output_tokens": limits.output_tokens,
+                }
+                if limits is not None
+                else None
+            ),
+            "today": today,
+        }
     return status
 
 

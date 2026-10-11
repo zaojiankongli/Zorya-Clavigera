@@ -236,6 +236,11 @@ class OpenAICompatibleModel:
         # we asked for. Read before dispatch by the step executor.
         self.ceiling_breach: str | None = None
 
+    # Runtime probe: the chat budget asks for stream usage only when the
+    # adapter can request it, so doubles and the offline model keep their
+    # exact call shape.
+    supports_usage_request = True
+
     async def stream(
         self,
         *,
@@ -244,6 +249,7 @@ class OpenAICompatibleModel:
         user_text: str,
         tools: list[dict[str, Any]] | None = None,
         limits: ModelRequestLimits | None = None,
+        want_usage: bool = False,
     ) -> AsyncIterator[ModelChunk]:
         import json
 
@@ -279,7 +285,11 @@ class OpenAICompatibleModel:
         # Controlled calls get the ceiling on the wire and usage in the stream.
         # Without this the ceiling would exist only in our bookkeeping, which is
         # exactly the "the budget is fiction" failure the design forbids.
-        wants_usage = limits is not None
+        # Plain chat asks for usage too when the caller explicitly wants it
+        # (F1 chat guard settles per-request ledger rows); without that ask the
+        # request stays minimal -- a gateway that rejects unknown fields must
+        # not break over an unrequested stream_options.
+        wants_usage = limits is not None or bool(want_usage)
         if limits is not None and limits.max_output_tokens is not None:
             payload["max_tokens"] = int(limits.max_output_tokens)
             # A thinking provider bills its chain of thought inside
@@ -335,6 +345,12 @@ class OpenAICompatibleModel:
                         if choices == []:
                             # Optional usage-only trailer after the final choice.
                             continue
+                        # Some gateways (measured on Zhipu bigmodel) attach the
+                        # usage object to the FINAL choice event instead of a
+                        # separate trailer. Read it wherever it arrives; the
+                        # terminal chunk carries whichever usage was seen last.
+                        if obj.get("usage") is not None:
+                            usage = _usage_from_payload(obj.get("usage"))
                         if (
                             not isinstance(choices, list)
                             or not choices

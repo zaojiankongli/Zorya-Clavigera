@@ -245,6 +245,14 @@ async def run_forever(
     # `steps` has no executor that can reach a network, so no budget question
     # ever arises. The local curation executor from R1 stays either way.
     budget = ActivityBudgetStore(engine, clock=clock)
+    # F1 chat guard: the same ledger also accounts *user-driven* model turns,
+    # but only when the chat model can actually reach a gateway — the offline
+    # profile is local and free, and budgeting it would be noise on every
+    # turn. Limits resolve env > provider config file > defaults at startup.
+    from sora.config import chat_budget_limits as _chat_limits_resolver
+
+    chat_budget = budget if model_profile != "offline-v1" else None
+    chat_budget_limits = _chat_limits_resolver if chat_budget is not None else None
     # B4.3: one coordinator owns the order between "dispatch" and "withdraw
     # permission". Both the step runtime and the conversation runtime hold the
     # same instance, so a user turn and a step commit are serialized by one
@@ -344,6 +352,8 @@ async def run_forever(
         autonomy_policy=effective_autonomy.policy,
         autonomy_budget=autonomy_budget,
         autonomy_config=autonomy_config,
+        chat_budget=chat_budget,
+        chat_budget_limits=chat_budget_limits,
         indexing=indexing,
         emotion=emotion,
         relationship=relationship,
@@ -434,6 +444,8 @@ async def run_forever(
         initiatives=initiatives,
         decision=decision,
         utterance_assets=utterance_sink,
+        budget=chat_budget,
+        chat_budget_limits=chat_budget_limits,
         step_coordinator=step_coordinator,
     )
     ctx.runs = runs

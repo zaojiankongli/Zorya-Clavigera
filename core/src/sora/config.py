@@ -272,6 +272,53 @@ def autonomy_budget_limits() -> BudgetLimits:
     )
 
 
+# Chat scope ceilings (F1 guard). Sized against a free-tier flash model so a
+# runaway loop (a turn per second at ~10k tokens) hits the cap in minutes,
+# while a human day of conversation never notices it. 0 disables one dimension's
+# *limit* (the ledger still records the spend).
+DEFAULT_CHAT_BUDGET_REQUESTS_PER_DAY = 200
+DEFAULT_CHAT_BUDGET_INPUT_TOKENS_PER_DAY = 2_000_000
+DEFAULT_CHAT_BUDGET_OUTPUT_TOKENS_PER_DAY = 200_000
+
+
+def chat_budget_limits() -> BudgetLimits:
+    """Per-day ceilings for the chat scope — the user-driven model path.
+
+    Unlike the autonomy budget this one also reads the local provider config
+    file, with the same precedence ``openai_settings()`` uses (environment
+    first, file fallback): the chat budget only exists when a real gateway is
+    configured, and the gateway's settings live in that file. An unparseable
+    or negative value falls back to the default rather than silently becoming
+    "unlimited"; ``0`` is an explicit off for that dimension's limit.
+    """
+
+    from sora.application.activity_budget import BudgetLimits
+
+    file_settings = provider_env_file_settings()
+
+    def _cap(env_name: str, default: int) -> int:
+        raw = (os.environ.get(env_name, "") or file_settings.get(env_name, "")).strip()
+        if not raw:
+            return default
+        try:
+            value = int(raw)
+        except ValueError:
+            return default
+        return value if value >= 0 else default
+
+    return BudgetLimits(
+        request_count=_cap(
+            "SORA_CHAT_BUDGET_REQUESTS", DEFAULT_CHAT_BUDGET_REQUESTS_PER_DAY
+        ),
+        input_tokens=_cap(
+            "SORA_CHAT_BUDGET_INPUT_TOKENS", DEFAULT_CHAT_BUDGET_INPUT_TOKENS_PER_DAY
+        ),
+        output_tokens=_cap(
+            "SORA_CHAT_BUDGET_OUTPUT_TOKENS", DEFAULT_CHAT_BUDGET_OUTPUT_TOKENS_PER_DAY
+        ),
+    )
+
+
 # Zero-provider baseline for M0: nothing is configured or connected.
 PROVIDER_STATUS: dict[str, str] = {
     "chat": "disabled",
