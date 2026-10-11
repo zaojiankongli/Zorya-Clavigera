@@ -1,12 +1,12 @@
 ---
 feature: m5-realmodel-integration
 status: delivered
-updated: 2026-09-19
+updated: 2026-10-11
 branch: master
 commits: 1d6a3c8..HEAD
 ---
 
-# M1/M5：真实云模型联调（DashScope qwen-flash）
+# M1/M5：真实云模型联调（DashScope qwen-flash；2026-10-11 增补智谱 glm-4-flash）
 
 ## Report
 
@@ -83,3 +83,46 @@ M1 验收的「实际模型 profile 流式联调」从未在真实云模型上�
 - [x] T2: DashScope 实测 REALMODEL_SMOKE_OK
 - [x] T3: 三项待办问题记录
 - [x] T4: 切片报告（脱敏）
+
+## 增量（2026-10-11）：智谱 GLM-4-flash 网关切换与六项复测
+
+**背景**：F1 真模型路径推进，用户指定网关切到智谱
+`glm-4-flash`（OpenAI 兼容端点 `https://open.bigmodel.cn/api/paas/v4`）。
+
+**配置落位**（密钥不进源码/日志/仓库，符合 Mimosa 凭据约束）：
+
+- 写入 `<数据根>/config/provider-env.json`：
+  `SORA_MODEL_PROFILE=openai-compatible-default`、
+  `SORA_OPENAI_BASE_URL=https://open.bigmodel.cn/api/paas/v4`、
+  `SORA_OPENAI_MODEL=glm-4-flash`、Key 以 DPAPI 当前用户加密
+  （`sora.config.encode_provider_secret`，`{"dpapi": "<b64>"}`）；
+  旧 SiliconFlow 配置备份为 `provider-env.json.bak-siliconflow-20261011`。
+- `SORA_OPENAI_DISABLE_THINKING` 移除：glm-4-flash 无思维链，
+  默认不发未知 body 字段（对会拒绝未知字段的网关最稳）。
+- embedding/rerank 配置（SiliconFlow bge-m3）未动——通道独立。
+
+**复测（两次连跑，均 REALMODEL_SMOKE_OK；烟测现为六项，T6 工具循环为
+2026-10 后续增量补齐，原切片「五项」计数随之过时）**：
+
+```
+profile=openai-compatible-default model=glm-4-flash
+t1_chunks=29 t1_chars=49 t1_offline_canned=false t1_gateway_error=false
+t2_snapshot_messages=2
+t3_attempts=1 t3_terminals=[cancelled×3]
+t4_stale_deltas=0 t4_delta_count=128 t4_has_text=true
+t5_text_head="阿策~"
+t6_tool_results=[{state=succeeded, logged=true}] t6_text_head="通知发送成功啦！…"
+```
+
+**Verification** — 全量 pytest **1954 passed / 10 skipped / 3 xfailed**；
+ruff 全范围绿；两次烟测可重复。F1 后续项（prompt 缓存策略、预算护栏、
+长对话成本压测）仍未立项，本增量只闭「GLM 网关可达 + 六项全栈绿」。
+
+**原切片待办核对（2026-10-11）**：
+
+1. ~~profile 元数据与实现不符（tools 未实现）~~——已闭：适配器现发
+   `payload["tools"]` 并流式拼装 tool_calls（`ports/model.py`），T6 实测通过。
+2. persona 文案「你离线运行」与真模型不符——**仍开放**（T1 回复自称"联网"，
+   persona 装配需把 offline 标志与实际 profile 对齐；F1 立项时一并处理）。
+3. 取消路径 3 个 cancelled 终态冗余——协议层面仍如此（客户端已幂等处理），
+   维持既有判定。
