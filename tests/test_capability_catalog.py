@@ -248,3 +248,46 @@ def test_assemble_catalog_mounts_builtin_faces() -> None:
     # chat-offline has no settings keys: configured and available by design.
     offline = next(d for d in faces_row["detail"] if d["face_id"] == "chat-offline")
     assert offline["available"] is True
+
+# ---------------------------------------------------------------------------
+# IPC surface: capabilities.list (read-only diagnostic view)
+# ---------------------------------------------------------------------------
+
+
+async def test_capabilities_list_requires_assembled_catalog(tmp_path):
+    from sora.ipc.server import CoreContext, handle_command
+    from sora.protocol.messages import CommandType, Envelope
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(token="t", data_dir=str(tmp_path), health_fn=health)
+    reply = await handle_command(
+        ctx, Envelope(type=CommandType.CAPABILITIES_LIST.value, payload={})
+    )
+    assert reply.type == "error"
+    assert reply.payload["code"] == "unavailable"
+
+
+async def test_capabilities_list_returns_catalog_overview(tmp_path):
+    from sora.ipc.server import CoreContext, handle_command
+    from sora.protocol.messages import CommandType, Envelope
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(token="t", data_dir=str(tmp_path), health_fn=health)
+    ctx.capability_catalog = assemble_catalog()
+    reply = await handle_command(
+        ctx, Envelope(type=CommandType.CAPABILITIES_LIST.value, payload={})
+    )
+    assert reply.type == "cognition.state"
+    categories = {row["name"] for row in reply.payload["capabilities"]}
+    assert "model_faces" in categories
+    face_ids = {
+        d["face_id"]
+        for row in reply.payload["capabilities"]
+        if row["name"] == "model_faces"
+        for d in row["detail"]
+    }
+    assert "omni-realtime" in face_ids

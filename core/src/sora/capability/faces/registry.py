@@ -227,8 +227,12 @@ def register_family(name: str, builder: Callable[[dict[str, str]], Any]) -> None
     Builders live here (not in FaceSpec) so spec modules stay importable
     without pulling network stacks -- the AST discovery pass only imports
     modules that register faces, and those modules register pure data.
+    Idempotent for the same builder: reassembly (tests, app restarts in one
+    process) must not explode; a DIFFERENT builder under the same family name
+    is a wiring mistake and stays loud.
     """
-    if name in FAMILY_BUILDERS:
+    existing = FAMILY_BUILDERS.get(name)
+    if existing is not None and existing is not builder:
         raise ValueError(f"family already registered: {name}")
     FAMILY_BUILDERS[name] = builder
 

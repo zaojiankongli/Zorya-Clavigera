@@ -371,3 +371,25 @@ fake 的状态设置必须与真实事件处理器一致。
 
 Verification：全量 **1952/10/3**（+3 泵测试）；ruff 全绿；变异后
 `git status` 仅剩测试改动（源码零残留证明）。
+
+## 11. 第二轮跟进（2026-10-11 第三批，用户指令「根据有问题的地方制定计划」）
+
+问题模式（§10 变异批暴露的）：double 语义不一致 → 假阳性。本轮计划
+=沿该模式扫新面 double + 对每个可杀死点补变异。
+
+- double 语义核对：泵 fake 的 events() 终止（session_ended 后停）与
+  真实一致；critical/capability 测试无新增 double 风险。
+- **M5 基线合并去掉**：`test_baseline_merged_into_fact_pipeline` 红
+  （H2 核心正确性有防）。
+- **M6 文本路径音频字段泄漏**（守卫去掉恒发 audio 字段）：
+  `test_text_turn_done_delta_is_unchanged` 红（逐字节不变式有防）。
+- **capabilities.list 补测抓到真产品缺陷**：IPC 行为零覆盖，补两条
+  （None→unavailable / assembled→目录视图）；首跑即抓到**测试间污染
+  形态的产品 bug**——`assemble_catalog()` 二次调用时
+  `register_family` 抛 ValueError（同 builder 重装配不允许，但目录
+  本设计为可重建）。修法：register_family 幂等（同 builder 刷新、
+  不同 builder 同名仍响亮拒绝）。**M7 守卫去掉变异**：
+  requires_assembled_catalog 红。
+
+Verification：13+3+23+14 定向绿；全量 **1954/10/3**；ruff 绿；全部
+变异恢复后源码改动只剩本批两文件（幂等修复 + 新测试）。
