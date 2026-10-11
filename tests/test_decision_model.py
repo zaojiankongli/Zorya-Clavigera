@@ -218,9 +218,21 @@ async def test_disabled_decision_is_byte_identical_with_no_intent(
 
 
 async def test_low_probability_declines_rewrite(engine: AsyncEngine) -> None:
-    decision = _CountingDecision([[0.3, 0.7]])
+    """A weak GUESS must not drive retrieval: if the best non-none option is
+    below the threshold, the rewrite stays None even though some option won.
+    (Regression shape: an earlier version scripted none as the winner, which
+    never reached the threshold check and let a threshold mutation survive.)"""
+    decision = _CountingDecision(None)
+
+    async def scripted(state: str, questions: list[DecisionQuestion]) -> Any:
+        options = questions[0]["options"]
+        probs = [0.01] * len(options)
+        probs[options.index("likes")] = 0.3  # wins, but below 0.6
+        return [probs]
+
+    decision.decide = scripted  # type: ignore[method-assign]
     runs = await _make_runs(engine, decision)
-    assert await runs._rewrite_query("随便说说吧", "disabled") is None
+    assert await runs._rewrite_query("平日里都好哪口", "disabled") is None
 
 
 async def test_provider_intent_produced_with_prototype_canonical(

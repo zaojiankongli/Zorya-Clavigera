@@ -343,3 +343,31 @@ U4 context-unification 收尾（失效钩子 + TTS 风格投影）。
   组合与无状态 None/MiMo styled 走 user 槽不动台词）。全量
   **1948/10/3 → 修 doc_claims 计数后 1949 passed**；ruff 全绿；
   协议再生成；handoff §6.112（迁移计数 40）。
+
+## 10. 全面测试记录（2026-10-11 第二批，用户指令「测试不能片面」）
+
+门禁全套（非 pytest 面）：
+- acceptance_smoke ACCEPT_SMOKE_OK；eval_all **828 cases 0 failed**
+  (EVAL_ALL_OK)；perf_all --quick 8 步 18.1s PERF_ALL_OK；shell_build
+  3 bundles OK；e2e 五旅程全过（memory 13 步 / ui 9 / appearance 11 /
+  life_project 9 / model_failure 7）。
+
+变异测试（四个关键点，杀死=红、恢复=绿、源码零残留）：
+- **M1 System One 阈值 0.6→0.0：初跑存活**——暴露测试真缺陷：
+  `test_low_probability_declines_rewrite` 原脚本 [0.3,0.7] 的赢家是
+  none 选项，走 none 分支根本没到阈值检查。重写测试（likes 0.3 赢但
+  低于阈值）后变异被杀死。教训：**负路径测试的数据要走目标分支**。
+- M2 落仓静默跳过（store 恒 None）：`test_omni_turn_persists_audio_asset`
+  红。资产持久化有防。
+- M3 失效通知静默丢弃（update_context 不调）：**先补测试再变异**——
+  泵逻辑内联在 IPC handler 无测试入口，新增 `test_omni_ipc_pump.py`
+  三条（快照传入 start/交换对提交+失效触发/无输入转写不提交不通知）
+  驱动真实 handle_command；变异后失效测试红。
+- M4 TTS 风格行吞掉（恒 None）：`test_tts_style_line_composes...` 红。
+
+过程修复（如实）：泵 fake 初版没镜像 done 事件的完整语义（done 同时
+填 `_assistant_done` 与 `_assistant_transcript`），伪装成产品缺陷——
+fake 的状态设置必须与真实事件处理器一致。
+
+Verification：全量 **1952/10/3**（+3 泵测试）；ruff 全绿；变异后
+`git status` 仅剩测试改动（源码零残留证明）。
