@@ -184,7 +184,7 @@ async def test_risky_tool_stops_turn_without_fake_success(store, events, tmp_pat
 def test_openai_tool_defs_format() -> None:
     defs = openai_tool_defs()
     names = {d["function"]["name"] for d in defs}
-    assert names == {"notify", "open_link", "save_note"}
+    assert names == {"notify", "open_link", "save_note", "skill_view", "skill_write"}
     for d in defs:
         assert d["type"] == "function"
         assert d["function"]["parameters"]["type"] == "object"

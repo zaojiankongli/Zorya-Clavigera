@@ -276,5 +276,20 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             instruction_class="historical_quote",
                     stability="volatile",
         ),
+        PromptAssemblySpec(
+            # H5 skills index (skill-system §1.2): names and one-line
+            # descriptions only -- bodies ride the skill_view tool on demand,
+            # never the prompt. Absent when the library is empty (no noise
+            # line for "you have no skills"). One notch below needs.signal:
+            # a tight window drops her learned routines before her current
+            # inner tendencies, and the user's facts last of all.
+            "skills.index",
+            95,
+            kind="skills_index",
+            section="persona",
+            priority=36,
+            instruction_class="subjective_interpretation",
+                    stability="volatile",
+        ),
     )
 )

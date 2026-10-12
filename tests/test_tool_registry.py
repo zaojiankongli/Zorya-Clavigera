@@ -184,7 +184,15 @@ def test_visibility_filtered_by_toolset_membership() -> None:
     )
     assert reg.visible_names(toolsets=("core",)) == ("notify", "open_link", "save_note")
     assert reg.visible_names(toolsets=("life",)) == ("save_note",)
-    assert reg.visible_names() == ("notify", "open_link", "save_note")
+    # Full visibility now includes the H5 skills toolset (skill_view +
+    # skill_write): the manifest grew on purpose (skill-system §1.2).
+    assert reg.visible_names() == (
+        "notify",
+        "open_link",
+        "save_note",
+        "skill_view",
+        "skill_write",
+    )
 
 
 async def test_dispatch_separates_model_args_from_runtime() -> None:
@@ -217,7 +225,7 @@ async def test_dispatch_unknown_tool_raises_value_error() -> None:
 def test_default_registry_matches_legacy_manifest_shape() -> None:
     manifest = list_tool_manifest()
     names = {t["name"] for t in manifest}
-    assert names == {"notify", "open_link", "save_note"}
+    assert names == {"notify", "open_link", "save_note", "skill_view", "skill_write"}
     for entry in manifest:
         assert set(entry) >= {
             "name",
@@ -230,7 +238,7 @@ def test_default_registry_matches_legacy_manifest_shape() -> None:
     defs = openai_tool_defs()
     assert all(d["type"] == "function" for d in defs)
     risky = {t["name"] for t in manifest if t["requires_approval"]}
-    assert risky == {"open_link", "save_note"}
+    assert risky == {"open_link", "save_note", "skill_write"}
     # Singleton identity: module-level helpers read DEFAULT_TOOL_REGISTRY.
     assert list_tool_manifest(DEFAULT_TOOL_REGISTRY) == manifest
 

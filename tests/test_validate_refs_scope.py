@@ -44,7 +44,9 @@ from sora.cognition.sources import (
 from sora.cognition.store import CognitionStore
 from sora.store import apply_migrations, create_engine, dispose_engine
 
-pytestmark = pytest.mark.asyncio
+# No module-level asyncio mark: VR-07 is a sync source-scanner test, and a
+# global pytestmark would flag it "marked but not async" every run. Each
+# async test below carries its own @pytest.mark.asyncio instead.
 
 
 @pytest_asyncio.fixture
@@ -79,6 +81,7 @@ async def _evidence(engine, content: str = "她说过的一句话") -> str:  # t
 # --- VR-01 known members cost zero SQL ----------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_repeat_validation_in_one_scope_costs_no_sql(engine) -> None:  # type: ignore[no-untyped-def]
     evidence = await _evidence(engine)
     refs = [f"evidence:{evidence}"]
@@ -97,6 +100,7 @@ async def test_repeat_validation_in_one_scope_costs_no_sql(engine) -> None:  # t
 # --- VR-02 member-level, not set-level -----------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_dedupe_is_member_level_not_set_level(engine) -> None:  # type: ignore[no-untyped-def]
     e1 = await _evidence(engine, "第一句")
     e2 = await _evidence(engine, "第二句")
@@ -117,6 +121,7 @@ async def test_dedupe_is_member_level_not_set_level(engine) -> None:  # type: ig
 # --- VR-03 failures cache nothing ----------------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_a_failed_batch_caches_no_member(engine) -> None:  # type: ignore[no-untyped-def]
     good = await _evidence(engine)
     counts = _count_validation_sql(engine)
@@ -132,6 +137,7 @@ async def test_a_failed_batch_caches_no_member(engine) -> None:  # type: ignore[
     assert len(counts) == 2, "失败不写缓存"
 
 
+@pytest.mark.asyncio
 async def test_a_tombstoned_member_is_never_cached_as_live(engine) -> None:  # type: ignore[no-untyped-def]
     """VR-03b: existence alone is not liveness -- the tombstone check is the point."""
 
@@ -159,6 +165,7 @@ async def test_a_tombstoned_member_is_never_cached_as_live(engine) -> None:  # t
 # --- VR-04 no scope, no caching --------------------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_without_a_scope_every_call_queries(engine) -> None:  # type: ignore[no-untyped-def]
     evidence = await _evidence(engine)
     refs = [f"evidence:{evidence}"]
@@ -176,6 +183,7 @@ async def test_without_a_scope_every_call_queries(engine) -> None:  # type: igno
 # --- VR-05 the cache dies with the scope ------------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_the_cache_dies_with_the_scope(engine) -> None:  # type: ignore[no-untyped-def]
     evidence = await _evidence(engine)
     refs = [f"evidence:{evidence}"]
@@ -195,6 +203,7 @@ async def test_the_cache_dies_with_the_scope(engine) -> None:  # type: ignore[no
 # --- VR-06 the grounded commit shape ----------------------------------------------
 
 
+@pytest.mark.asyncio
 async def test_commit_many_pays_one_validation_for_shared_evidence(engine) -> None:  # type: ignore[no-untyped-def]
     """The turn shape: owners + an episode-style callback all cite one evidence."""
 

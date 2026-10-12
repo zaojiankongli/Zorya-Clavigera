@@ -182,3 +182,19 @@ async def needs_signal(needs: Any, _user_text: str) -> str | None:
     return "她近期的内在倾向（背景参考，不是用户的事实，不要直接复述）：\n" + "\n".join(
         f"- {line}" for line in lines[:3]
     )
+
+
+async def skills_index(skill_store: Any, _user_text: str) -> str | None:
+    """H5: her learned skills as an index -- never the bodies.
+
+    skill-system §1.2 progressive disclosure: the prompt carries id + name +
+    one-line description per skill (bounded by render_index_lines); bodies
+    are the skill_view tool's job. An empty library contributes nothing --
+    "you have no skills" is noise, not context.
+    """
+    if skill_store is None:
+        return None
+    from sora.capability.skill_files import render_index_lines
+
+    entries = await skill_store.index()
+    return render_index_lines(entries)

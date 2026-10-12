@@ -34,6 +34,7 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "episodes.list_open",
         "intentions.propose",
         "life.recent",
+        "skills.index",
     ]
     extra = PromptAssemblySpec("custom.context", 100)
     extended = DEFAULT_PROMPT_ASSEMBLY_REGISTRY.register(extra)

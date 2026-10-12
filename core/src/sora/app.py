@@ -353,6 +353,12 @@ async def run_forever(
     inner = InnerLifeStore(engine)
     world = WorldLearningStore(engine)
     skills = SkillGrowthStore(engine)
+    # H5 skill files: her operational knowledge lives under the data root,
+    # one SKILL.md per skill (data, not code). Deleting a directory
+    # deactivates the skill -- the file is the single fact source.
+    from sora.capability.skill_files import SkillFileStore
+
+    skill_store = SkillFileStore(paths.data / "skills")
     simulation = SimulationStore(engine)
     reflection = ReflectionStore(engine)
     retention = RetentionStore(engine)
@@ -484,7 +490,9 @@ async def run_forever(
     steps.set_success_observer(make_step_success_observer(engine, reflection))
     # skills gates capability-bound tool visibility (capability-skill-growth-v1:
     # Tool Runtime owns real availability; the model never self-reports it).
-    tool_runtime = ToolRuntime(conversations, ctx.emit, data_dir=paths.data, skills=skills)
+    tool_runtime = ToolRuntime(
+        conversations, ctx.emit, data_dir=paths.data, skills=skills, skill_store=skill_store
+    )
     # Utterance-asset sink wrapping the object store (utterance-ledger §3):
     # sealed vault or store failure returns None -- the turn degrades to a
     # text-only ledger record, never fails.
@@ -518,6 +526,7 @@ async def run_forever(
         companion_life=companion_life,
         needs=needs,
         tools=tool_runtime,
+        skill_store=skill_store,
         committer=committer,
         episodes=episodes,
         embedding=embedding,

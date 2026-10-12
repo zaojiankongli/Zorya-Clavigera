@@ -359,6 +359,20 @@ async def _save_note_tool(args: dict[str, Any], **runtime: Any) -> Any:
     return {"path": str(p)}
 
 
+def _skill_view_tool(args: dict[str, Any], **runtime: Any) -> Any:
+    # H5 skills: bodies on demand. The store is injected by ToolRuntime
+    # (skill-system §1.2); without one the tool fails softly.
+    from sora.capability.skill_files import _skill_view_tool as _view
+
+    return _view(args, **runtime)
+
+
+def _skill_write_tool(args: dict[str, Any], **runtime: Any) -> Any:
+    from sora.capability.skill_files import _skill_write_tool as _write
+
+    return _write(args, **runtime)
+
+
 _BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="notify",
@@ -405,6 +419,42 @@ _BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         },
         handler=_save_note_tool,
     ),
+    ToolSpec(
+        name="skill_view",
+        toolset="skills",
+        risk="low",
+        requires_approval=False,
+        description="读取一个技能的具体做法（正文）；只读，不产生副作用",
+        parameters={
+            "type": "object",
+            "properties": {
+                "skill_id": {"type": "string", "description": "技能 id（索引行首的标识）"}
+            },
+            "required": ["skill_id"],
+        },
+        handler=_skill_view_tool,
+    ),
+    ToolSpec(
+        name="skill_write",
+        toolset="skills",
+        risk="medium",
+        requires_approval=True,
+        description="学习/保存一个技能到本地（写盘，需用户批准）",
+        parameters={
+            "type": "object",
+            "properties": {
+                "skill_id": {
+                    "type": "string",
+                    "description": "技能 id，小写字母/数字/-/_，1-64 位",
+                },
+                "name": {"type": "string", "description": "技能名称"},
+                "description": {"type": "string", "description": "一行描述（进索引）"},
+                "content": {"type": "string", "description": "技能正文：具体做法"},
+            },
+            "required": ["skill_id", "content"],
+        },
+        handler=_skill_write_tool,
+    ),
 )
 
 _BUILTIN_TOOLSETS: tuple[ToolsetSpec, ...] = (
@@ -412,6 +462,14 @@ _BUILTIN_TOOLSETS: tuple[ToolsetSpec, ...] = (
         name="core",
         description="桌面陪伴核心工具：通知、开链接、笔记",
         tools=("notify", "open_link", "save_note"),
+    ),
+    # H5 skills: her operational knowledge (SKILL.md files under the data
+    # root). Progressive disclosure -- the prompt carries only the index;
+    # bodies are read through skill_view on demand (skill-system §1.2).
+    ToolsetSpec(
+        name="skills",
+        description="技能读取与学习：查看/保存她的日常流程",
+        tools=("skill_view", "skill_write"),
     ),
 )
 
@@ -461,6 +519,7 @@ class ToolRuntime:
         timeout_s: float = 10.0,
         registry: ToolRegistry | None = None,
         skills: Any | None = None,
+        skill_store: Any | None = None,
     ) -> None:
         self._store = store
         self._emit = emit
@@ -474,6 +533,10 @@ class ToolRuntime:
         # model cannot see (and therefore cannot claim) a gated tool before
         # its capability is registered and enabled.
         self._skills = skills
+        # SkillFileStore (H5): file-backed operational knowledge. Injected as
+        # runtime context for skill_view/skill_write -- the model never holds
+        # the store itself, only validated ids.
+        self._skill_store = skill_store
         self._pending: dict[str, PendingApproval] = {}
         self._operation_lock = asyncio.Lock()
 
@@ -729,9 +792,16 @@ class ToolRuntime:
     async def _run_tool(self, name: str, args: dict[str, Any]) -> Any:
         # args (model-provided) stay separate from runtime (injected) kwargs;
         # the boundary is structural, not validated.
-        return await self._registry.dispatch(
-            name, args, data_dir=self._data_dir, emit=self._emit
-        )
+        runtime: dict[str, Any] = {
+            "data_dir": self._data_dir,
+            "emit": self._emit,
+        }
+        if self._skill_store is not None:
+            # Skill tools read the store through the runtime namespace, not
+            # model args -- the model cannot point a skill read at an
+            # arbitrary path, only at an id the store validates.
+            runtime["skill_store"] = self._skill_store
+        return await self._registry.dispatch(name, args, **runtime)
 
 
 def list_tool_manifest(registry: ToolRegistry | None = None) -> list[dict[str, Any]]:
