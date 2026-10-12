@@ -16,6 +16,7 @@ commits: 0f7218cd3c82cc1bb0668a03bce02bf71ef9ba17..HEAD
 - 「对X敏感」→ care preference
 - `diag.get` 汇总诊断；health 增加 voice_profile
 - WS：care.* / identity.snapshot / identity.drift / backup.* / diag.get
+  （更正 2026-10-12：`identity.snapshot` 当时只声明未实现，见 architecture-evolution v2.1 §9）
 
 **Verification** — ruff PASS；pytest **126** PASS。
 

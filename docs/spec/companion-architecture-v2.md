@@ -281,26 +281,29 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 `state.db`：消息、事件、记忆、身份偏好、关系约定、共同活动、任务与审计。
 本地向量放 `indexes/<space_id>/vectors.db`，删除该目录只影响召回速度/质量，不丢失角色。
 
-建议的表组：
+表组（v2.2 起与实际 schema 绑定：第三列由 `tests/test_adr_tables.py` 对照一次全新迁移出的库
+核对——列出的表必须存在、库里每张表都必须出现在第三列、"未建"行的原建议表名必须不存在）：
 
-| 表组 | 核心字段/目的 |
-|---|---|
-| `messages`, `events` | 原始 Evidence，事件时间/写入时间、来源、证据范围、可靠性 |
-| `companion_state`, `state_changes` | 当前状态版本、有来源的增量 |
-| `memory_*` | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace |
-| `commitments`, `relationship_agreements` | 约定内容、触发情境、是否完成、协商历史 |
-| `activities`, `shared_projects`, `artifacts` | 目标、进度、双方贡献、产物、未决问题 |
-| `body_state`, `joint_sessions`, `copresence_sessions` | 唯一身体状态、共同注意与共处会话 |
-| `temporal_landmarks`, `rituals`, `experienced_intervals` | 叙事时间、仪式与真实运行经历 |
-| `capabilities`, `skills`, `competence_profiles` | 可用能力、技能版本与验证证据 |
-| `lineage`, `instances`, `branches`, `writer_state` | 身份谱系、设备实例、分叉与写入权 |
-| `inner_life`, `culture_items`, `play_sessions` | 私密内在活动、共同文化和游戏 |
-| `interests`, `world_claim_reviews`, `viewpoints` | 外部学习、兴趣队列、观点及反方 |
-| `runs`, `tool_operations`, `approvals` | 应用 run ID、SDK run ID、操作键、批准范围、结果状态 |
-| `schedule_definitions`, `job_occurrences` | 业务日程与唯一触发记录，不依赖序列化 Python 函数作事实 |
-| `embedding_spaces`, `embedding_cache` | 模型修订、维度、距离度量、预处理版本、标准 float32 BLOB |
-| `index_outbox`, `index_progress`, `deletion_tombstones` | 派生索引同步、迁移与删除收敛 |
-| `assets`, `asset_references`, `object_operations` | 本地对象元数据、所有者引用和跨文件/DB恢复状态 |
+| 原建议表组 | 目的 | 实际 |
+|---|---|---|
+| messages, events | 原始 Evidence，事件时间/写入时间、来源、证据范围、可靠性 | `conversations`, `messages`, `events`, `evidence_events`, `interaction_evidence` |
+| companion_state, state_changes | 当前状态版本、有来源的增量 | 按域拆开：`cognitive_state`（全局修订号）+ `commit_traces`、`mood_state`、`emotion_episodes`、`relationship_state`/`relationship_events`、`self_identity`/`self_narrative_events`、`identity_versions`/`identity_drifts` |
+| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces` |
+| commitments, relationship_agreements | 约定内容、触发情境、是否完成、协商历史 | `relationship_agreements`；承诺并入 `prospective_intentions` |
+| activities, shared_projects, artifacts | 目标、进度、双方贡献、产物、未决问题 | `shared_projects`, `project_artifacts`, `project_contributions`, `project_questions`, `project_decisions`, `project_next_steps`, `companion_project_consents`, `activity_steps`, `activity_attempts`, `activity_budget_entries`, `shared_activities`, `shared_activity_contributions`, `goals`, `goal_steps`, `initiative_candidates`, `autonomy_config_events` |
+| body_state, joint_sessions, copresence_sessions | 唯一身体状态、共同注意与共处会话 | `companion_life_state`（作息/可用性）, `life_activities`, `companion_needs`, `joint_attention_sessions`, `joint_ack_evidence`, `copresence_sessions` |
+| temporal_landmarks, rituals, experienced_intervals | 叙事时间、仪式与真实运行经历 | `temporal_landmarks`, `rituals`, `ritual_occurrences`, `experienced_intervals` |
+| capabilities, skills, competence_profiles | 可用能力、技能版本与验证证据 | `capabilities`, `competence_profiles`, `skill_trials`；技能正文是文件（`<数据根>/skills/`），不入库 |
+| lineage, instances, branches, writer_state | 身份谱系、设备实例、分叉与写入权 | 未建：谱系/实例/分支/写入纪元是 `app_meta` 中 `lineage.` 前缀的键（`LineageRegistry`），随备份一起走 |
+| inner_life, culture_items, play_sessions | 私密内在活动、共同文化和游戏 | `inner_thoughts`, `share_decisions`, `culture_items`, `play_sessions`, `play_branches`, `simulations`, `simulation_branches` |
+| interests, world_claim_reviews, viewpoints | 外部学习、兴趣队列、观点及反方 | `interests`, `world_claims`, `viewpoints`, `companion_interests`（她自己的兴趣） |
+| runs, tool_operations, approvals | 应用 run ID、操作键、批准范围、结果状态 | `runs`, `tool_operations`（批准 = `state='proposed'`，无单独表） |
+| schedule_definitions, job_occurrences | 业务日程与唯一触发记录 | 未建：调度是 asyncio 循环 + ProducerRegistry（§0），没有持久化作业表 |
+| embedding_spaces, embedding_cache | 模型修订、维度、距离度量、预处理版本、标准 float32 BLOB | `embedding_spaces`, `embedding_cache` |
+| index_outbox, index_progress, deletion_tombstones | 派生索引同步、迁移与删除收敛 | `index_outbox`, `index_progress`, `memory_tombstones`（§5.2 的墓碑；索引入队与重建都查它） |
+| assets, asset_references, object_operations | 本地对象元数据、所有者引用和跨文件/DB恢复状态 | `assets`, `asset_references`, `asset_variants`, `object_operations` |
+| （ADR 未预见） | 关怀与保留策略 | `care_preferences`, `care_resources`, `retention_policies`, `retention_actions` |
+| （基础设施） | 迁移账本与键值元数据 | `schema_migrations`, `app_meta` |
 
 SQLite 启用 `foreign_keys`、合理 `busy_timeout`，通过测试选择 WAL/checkpoint 策略；
 单写入协调者不等于只允许一个读取连接。备份使用 SQLite backup API 或受控一致性快照，

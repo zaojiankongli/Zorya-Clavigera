@@ -216,3 +216,27 @@ def test_migration_prepare_verify_retire_ws(setup) -> None:
         ret = ws.receive_json()
         assert ret["type"] == "lineage.state"
         assert ret["payload"]["manifest"]["instance_state"] == "retired"
+
+
+def test_identity_snapshot_is_read_only_ws(setup) -> None:
+    """identity.snapshot reads the current version; only identity.drift writes one."""
+    ctx, _ = setup
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json({"v": 1, "revision": 0, "type": "auth", "payload": {"token": "wire-token"}})
+        assert ws.receive_json()["type"] == "hello.ack"
+        snap = {"v": 1, "revision": 0, "type": "identity.snapshot", "payload": {}}
+        ws.send_json(snap)
+        empty = ws.receive_json()
+        assert empty["type"] == "identity.state"
+        assert empty["payload"]["snapshot"] is None
+        ws.send_json(
+            {"v": 1, "revision": 0, "type": "identity.drift", "payload": {"stance": "稳重 倾听"}}
+        )
+        assert ws.receive_json()["payload"]["version"] == 1
+        ws.send_json(snap)
+        ws.send_json(snap)
+        first, second = ws.receive_json(), ws.receive_json()
+        assert first["payload"]["snapshot"]["stance"] == "稳重 倾听"
+        assert first["payload"]["snapshot"]["version"] == 1
+        assert second["payload"]["snapshot"]["version"] == 1  # reading never appends

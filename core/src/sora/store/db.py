@@ -398,13 +398,19 @@ async def _apply_0041_utterance_ledger(conn) -> None:  # type: ignore[no-untyped
 
 
 async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-def]
-    """Her own life: schedule/availability + evolving interests.
+    """Her own life: schedule/availability + evolving interests (companion-life-slice §1)."""
+    await ensure_companion_life_tables(conn)
 
-    companion-life-slice §1. The DDL is declared once as module constants
-    in presence/companion_life.py and mirrored into the table registry;
-    the literals are inlined here as plain constant strings (no runtime
-    input reaches them -- the registry only ever holds code-declared DDL).
+
+async def ensure_companion_life_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """Idempotent companion_life DDL + seed row; the one place it is declared.
+
+    Run by migration 0042 AND by CompanionLifeStore.ensure_schema, like
+    ensure_needs_tables. (0042 was first written as two inlined copies plus a
+    registry nobody read; the seed timestamp had already drifted between them.)
     """
+    from datetime import datetime
+
     await conn.execute(
         text(
             """
@@ -439,10 +445,11 @@ async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-d
         text(
             """
             INSERT INTO companion_life_state (id, workday_start, workday_end, updated_at)
-            VALUES (1, '09:00', '18:00', strftime('%Y-%m-%dT%H:%M:%S', 'now'))
+            VALUES (1, '09:00', '18:00', :ts)
             ON CONFLICT(id) DO NOTHING
             """
-        )
+        ),
+        {"ts": datetime.now().isoformat()},
     )
 
 
@@ -495,32 +502,6 @@ async def ensure_needs_tables(conn) -> None:  # type: ignore[no-untyped-def]
 async def _apply_0043_needs(conn) -> None:  # type: ignore[no-untyped-def]
     """Needs signals (goals-life §2): eight seeded rows at neutral 0.5."""
     await ensure_needs_tables(conn)
-
-
-_TABLE_REGISTRY: dict[str, tuple[tuple[str, str], ...]] = {}
-
-
-def register_tables(
-    migration_id: str, statements: tuple[tuple[str, str], ...]
-) -> None:
-    """Declare a feature's DDL once, idempotent for both tracks (§A5).
-
-    A store's ``ensure_schema()`` (in-process/test) and its numbered
-    migration (pre-existing databases) run the SAME literal statements --
-    previously each new table duplicated the DDL in two places, and the two
-    copies drifted. ``statements`` pairs ``(label, sql)`` so a failure names
-    the table; registration is per migration id and loud on collision.
-    Callers still execute via their own engine/conn handles -- this is a
-    registry of SQL text, not a second runner.
-    """
-    existing = _TABLE_REGISTRY.get(migration_id)
-    if existing is not None and existing != statements:
-        raise ValueError(f"table registry already declared: {migration_id}")
-    _TABLE_REGISTRY[migration_id] = statements
-
-
-def table_statements(migration_id: str) -> tuple[tuple[str, str], ...]:
-    return _TABLE_REGISTRY.get(migration_id, ())
 
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:

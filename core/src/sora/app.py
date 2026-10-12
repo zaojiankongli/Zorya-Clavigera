@@ -438,7 +438,6 @@ async def run_forever(
         indexing=indexing,
         emotion=emotion,
         relationship=relationship,
-        episodes=episodes,
         goals=goals,
         initiatives=initiatives,
         intentions=intentions,

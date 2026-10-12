@@ -1,6 +1,6 @@
 # 架构演进提案 v2.1：生活轴扩展准备（2026-10-12）
 
-状态：**已采纳并落地（2026-10-12，R1-R5 首批；R1 于同日收尾批全部完成，见 §8）**。用户拍板：五片全
+状态：**已采纳并落地（2026-10-12，R1-R5 首批；R1 于同日收尾批全部完成，见 §8；§7.2 开放议题与 R5 更正见 §9）**。用户拍板：五片全
 部采纳，R1 渐进迁移（机制 + life/capability 两域先行，其余域随功能片
 顺手迁）；下一功能大片选 Needs 信号层。实施记录见 §6。
 
@@ -166,7 +166,7 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
 | R2 | `application/producers.py`（ProducerRegistry：requires/optional/enabled_when/schedule）；心跳遍历注册表，单生产者异常不断 tick；B3 两生产者迁入为首批 | care 的阶段闸留在 handler 内——enabled_when 是同步闸，relationship 读数是异步的；将来同步闸（env 开关）用 enabled_when |
 | R3 | 心跳尾部快照泵：phase/summary/stage/兴趣 digest 变更检测，稳定状态零广播；`life.snapshot_changed` 事件；壳 `lifeSnapshot` ref + 卡片 watch（推送优先、拉取兜底） | |
 | R4 | `runtime/contributors.py`（11 个 prompt 贡献者函数，显式 store 参数）；RunController 绑定 map；runs.py 约 −170 行 | `_append_baseline_facts` 留守（回合路径内联，非 handler）；测试从「构造完整控制器」变「直调函数」 |
-| R5 | `store/db.py` 增 `register_tables/table_statements`；companion_life 0042 双轨收敛为首个消费者（DDL 一处声明） | 存量 store 不回迁（收益不抵 churn）；新表起用 |
+| R5 | ~~`store/db.py` 增 `register_tables/table_statements`；companion_life 0042 双轨收敛为首个消费者（DDL 一处声明）~~ **更正（§9）：登记表从未被读取，0042 实际是三份 DDL 且已漂移；改为共享 `ensure_*_tables(conn)` 可调用对象，登记表删除** | 存量 store 不回迁（收益不抵 churn）；新表起用 |
 
 偏差与决定：
 
@@ -193,7 +193,7 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
 四条 pin 测试全是「读 app.py/枚举源码断言接线形态」——这类测试廉价且
 防回退，今后每个架构片标配：**机制测试 + 装配 pin 各至少一条**。
 
-### 7.2 研究记录：仍开放的结构性议题（不急，记录在案）
+### 7.2 研究记录：仍开放的结构性议题（不急，记录在案；2026-10-12 已逐条处理，见 §9）
 
 - **S6 CoreContext 膨胀**：ctx 已 40+ 属性，每片都在加（本批又加了
   intentions/companion_life/selected_faces）。它现在是「依赖包 + 半事件
@@ -224,3 +224,19 @@ ADR 同步修订为 v2.2（`companion-architecture-v2.md` §0）：把 Alembic /
 keyring / pydantic-settings / jieba / Pinia / Naive UI / Vitest 等从"采用"改为如实记录，
 §4.1 换成真实包结构与分层，§4.2 写明没有进程内写队列。
 `tests/test_adr_packages.py` 把 §3.1 表与 `pyproject.toml` 绑定，防止再次漂移。
+
+## 9. 收尾批二：§7.2 开放议题逐条处理（2026-10-12，同日晚三）
+
+| 项 | 结论与落地 | 证据 |
+|---|---|---|
+| `identity.snapshot` 缺口 | 自 9a4d0eb 引入起就没有处理器（接线文档写着已交付）。实现为**只读**：返回当前身份版本。写入身份版本只走 `identity.drift`——`detect_drift` 在写入版本的同时记录漂移，若 snapshot 也能写，客户端就能绕过漂移审计改立场 | `test_wire_care_backup::test_identity_snapshot_is_read_only_ws`（先读空、drift 写入、连读两次版本不变）；`test_ipc_dispatch` 的 `KNOWN_UNHANDLED` 清空；负对照：去掉注册两条测试都失败 |
+| S7 事件面无清单 | 已在此前由 `tests/test_protocol_surface.py` 落地（emit 字面量 ⊆ EventType + TS 生成一致），§7.2 的"留给下一片"是过期描述 | — |
+| S6 CoreContext 膨胀 | 量化后**不按域分组**：61 个属性里 41 个只有一个域在用，分组是机械搬运，不解决真正的风险。真正的风险是：无类型检查器 + 处理器签名 `ctx: Any`，`ctx.relatonship` 这种拼写只在运行到那一行时才炸；以及构造后随手往 ctx 上挂状态，使它变成共享状态总线。新增 `tests/test_core_context_contract.py`：所有 `ctx.X` / `self.ctx.X` / `getattr(ctx, "X")` / `requires=(...)` 访问都必须是声明过的属性；构造后写入只许 `LATE_BOUND`（6 个，因循环装配）与 `SESSION_STATE`（6 个，处理器拥有的会话状态），各带理由；声明了无人读的属性算死字段 | 首跑即找出死字段 `episodes`（传入从未读取），已删；负对照：注入 `ctx.relatonship` 读取与 `ctx.scratch_flag` 写入，两条断言都拦下 |
+| R5 建表单源（更正） | 复查发现 R5 与 F1 同病：`register_tables` 登记表**从未被读取**，0042 的 DDL 实际有三份（登记一份、`ensure_schema` 内联一份、迁移内联一份），种子行时间戳已经漂移（迁移用 SQLite UTC 秒、进程内用本地 isoformat）。0043 的 `ensure_needs_tables(conn)` 才是可行的模式。0042 改为同一模式（`store/db.py::ensure_companion_life_tables`，种子统一为本地 isoformat，与该模块其余写入一致）；登记表删除 | `tests/test_ddl_single_source.py`：全源码每张表只能有一条 `CREATE TABLE`（`schema_migrations` 自举例外）。全库扫描时唯一的重复正是 R5 声称收敛的那两张表。负对照：补一条重复 DDL 即失败 |
+| ADR 表组漂移 | 实测：ADR §5 建议的 40 余张表里 18 张不存在，95 张实际表里 70 张不在任何表组。§5 的删除墓碑承诺核实成立（`memory_tombstones`，索引入队/重建 5 处检查），只是名字不同。表组表加"实际"列，逐行映射；调度表、谱系表标"未建"并写去向 | `tests/test_adr_tables.py`：全新迁移出的库与"实际"列双向核对 + "未建"行的原表名不得出现。三个负对照（删一张表的映射、列一张不存在的表、把已建行标未建）全部拦下 |
+
+### 9.1 本批的方法论补充
+
+R5 和 F1 是同一类缺陷：**机制建好了，但没有任何东西依赖它**。登记表、注册表这类"声明式基础设施"，
+只有在某个东西读取它、并且读取结果能让测试失败时才真正存在。今后新增此类机制，验收里必须有一条
+"去掉它会失败"的负对照，不能只看机制自身的单元测试。

@@ -66,7 +66,6 @@ class CoreContext:
         indexing: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
-        episodes: Any | None = None,
         goals: Any | None = None,
         initiatives: Any | None = None,
         intentions: Any | None = None,
@@ -126,7 +125,6 @@ class CoreContext:
         self.indexing = indexing
         self.emotion = emotion
         self.relationship = relationship
-        self.episodes = episodes
         self.goals = goals
         self.initiatives = initiatives
         self.intentions = intentions

@@ -32,6 +32,14 @@
   `handle_command` 里写 if 分支（`tests/test_ipc_dispatch.py` 会拦）。
 - **ADR 与依赖**：增删 Python 运行依赖时同步改 `companion-architecture-v2.md` §3.1
   （`tests/test_adr_packages.py` 会拦）。
+- **ADR 与表**：新增/改名表时同步改 `companion-architecture-v2.md` §5（ADR-04）表组的
+  "实际"列（`tests/test_adr_tables.py` 对照全新迁移出的库双向核对）。
+- **建表单源**：每张表在源码里只能有一条 `CREATE TABLE`；迁移和 `ensure_schema` 共用一个
+  `ensure_*_tables(conn)`（见 `store/db.py` 的 needs / companion_life），
+  `tests/test_ddl_single_source.py` 会拦。
+- **CoreContext**：`ctx.X` 必须是 CoreContext 声明过的属性；构造后再赋值只限
+  `LATE_BOUND`/`SESSION_STATE` 两张名单（各带理由），声明了没人读的属性要删
+  （`tests/test_core_context_contract.py`）。
 
 ## 布局
 

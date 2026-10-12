@@ -12,9 +12,9 @@ import inspect
 from sora.ipc import server
 from sora.protocol import CommandType
 
-# Declared in the protocol but never served (pre-dates the R1 move: the
-# if-chain had no branch for it either). Remove once a handler exists.
-KNOWN_UNHANDLED = {"identity.snapshot"}
+# Commands declared in the protocol but deliberately not served. Keep empty:
+# identity.snapshot sat unserved from 9a4d0eb until this gate existed.
+KNOWN_UNHANDLED: set[str] = set()
 
 
 def test_every_command_type_has_a_handler() -> None:

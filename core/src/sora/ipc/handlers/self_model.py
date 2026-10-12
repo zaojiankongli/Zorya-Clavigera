@@ -56,6 +56,18 @@ async def identity_get(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("relationship.state", {"identity": ident})
 
 
+async def identity_snapshot(ctx: Any, envelope: Envelope) -> Envelope:
+    """Current identity version, read-only.
+
+    Writing a version goes through identity.drift (detect_drift appends the
+    version *and* audits the change); a raw write here would let a client
+    change stance without the drift record.
+    """
+    if ctx.identity is None:
+        return make_error("unavailable", "identity not initialized")
+    return make_conversation_event("identity.state", {"snapshot": await ctx.identity.latest()})
+
+
 async def identity_drift(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.identity is None:
         return make_error("unavailable", "identity not initialized")
@@ -94,6 +106,7 @@ HANDLERS = {
     CommandType.MOOD_GET: mood_get,
     CommandType.RELATIONSHIP_GET: relationship_get,
     CommandType.IDENTITY_GET: identity_get,
+    CommandType.IDENTITY_SNAPSHOT: identity_snapshot,
     CommandType.IDENTITY_DRIFT: identity_drift,
     CommandType.IDENTITY_HISTORY: identity_history,
     CommandType.IDENTITY_COMPARE: identity_history,
