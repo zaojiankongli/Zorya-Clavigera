@@ -1,6 +1,8 @@
 # Hermes 借鉴设计：从 hermes-agent 0.20.0 提炼的优化清单（2026-10-12）
 
-状态：**采纳中（第二波）**。来源：`C:\Users\饶策\Desktop\Hermes-Agent专题`
+状态：**第二波主线全部落地（2026-10-12）**——H1+H2+H9（12afd0d）、
+H3（55aa9ba）、H5（c4387bd）；H4 已实现（stream-scrubber-20261012.md，
+随切片提交）。中优先级项按 §2 时机排期。来源：`C:\Users\饶策\Desktop\Hermes-Agent专题`
 24 篇精讲的对照分析。
 
 ## ⚠️ 立项修正（第二波开工时发现）
@@ -18,11 +20,13 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
   排最前会把「base+稳定项」的共同前缀打断。第二波加 `stability` tier
   （stable|context|volatile，默认 volatile 逼显式声明），registry 排序
   键改 `(stability, order)`，五个 revision-bound/persona 形块前移。
+  **已落（12afd0d）**，含会话内基线稳定测试（test_prompt_stability.py）。
 - **H2：不需要**——Sora 无 Hermes 的「注入贴历史」形状（围栏是入站
   清洗非出站注入，入库即纯净），api_content 双列无收益；冻结纪律已被
   既有 revision 绑定（critical baseline / memory_revision）覆盖。
-- **H9：机制已落**（`build(window_tokens)` min 钳制 + None 直通）；
-  模型面窗口元数据是开放项（FaceSpec 无窗口字段，不虚构数值）。
+- **H9：机制已落**（12afd0d：`build(window_tokens)` min 钳制 + None
+  直通）；模型面窗口元数据是开放项（FaceSpec 无窗口字段，runs.py 以
+  保守常量占位并注释待换，不虚构数值）。
 
 ## 0. 一句话结论
 
@@ -35,6 +39,10 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 ## 1. 高优先级（三条主线，各自成片）
 
 ### H1 Prompt 缓存四不变量 + 贡献者按稳定性分层
+
+状态：**已落（12afd0d）**。下述设计中的「messages 加 api_content 列
+（0044）」被顶部立项修正否决（H2 条：Sora 入库即纯净，双列无收益），
+其余按设计落地。
 
 - **Hermes**：SP 分 stable/context/volatile 三层，按「变化概率递增」
   排序后做会话级缓存；缓存命中要求四个前缀不变量——SP 字节稳定、
@@ -56,6 +64,10 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 
 ### H2 记忆注入用冻结快照 + 显式失效点
 
+状态：**纪律已落（12afd0d）**——会话内基线字节稳定（除非 revision 变）
+由 test_prompt_stability.py 钉住；快照机制本身按立项修正不需要
+（revision 绑定已覆盖，api_content 双列无收益）。
+
 - **Hermes**：内置记忆在会话开始生成 SP 快照，会话中 memory 写入只改
   live 状态与磁盘，绝不原地改已缓存 SP；只有压缩/恢复等边界事件显式
   重建。
@@ -67,6 +79,12 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 - **验收**：一次会话内多轮，baseline 块字节稳定（除非 revision 变）。
 
 ### H3 五阶段上下文压缩：便宜阶段先行 + 头尾保护 + 反抖
+
+状态：**已落（55aa9ba，context-compaction-20261012.md）**——落地时
+收窄为**零 LLM 三阶段**（头保护/尾保护/中段截断+单条压缩）；LLM 摘要
+阶段以「压缩摘要与记忆系统形成事实双源」为由明确不做，重估条件写进
+切片 §1.1。剪旧工具结果阶段无对应物（Sora 工具结果走 evidence 贡献者
+预算，不进 messages）。
 
 - **Hermes**：剪旧工具结果（零 LLM）→ 头保护（首几轮，情感连续性
   来源）→ 尾保护（最近 ~20K）→ 中段 LLM 摘要 → 增量更新旧摘要；
@@ -85,6 +103,11 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 
 ### H5 技能系统：渐进式披露 + 单一学习入口
 
+状态：**已落（c4387bd，skill-system-20261012.md）**——SkillFileStore
+（`<数据根>/skills/<id>/SKILL.md`，文件即事实源）+ `skills.index` 贡献者
+（索引 ≤8 行吃 section 预算）+ `skill_view` 自动执行 + `skill_write` 走
+工具批准门；正文写盘前过 `sanitize_injected_fences`（与 H4 同一道 fence）。
+
 - **Hermes**：SP 只放技能索引（名称/描述），正文经显式读取按需注入；
   `/learn` 让模型当作者采集素材落盘，受目录白名单约束。
 - **Sora 现状：技能系统未做**（capability/skills.py 有壳）。
@@ -102,7 +125,7 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 
 | # | 借鉴点 | Sora 落点 | 时机 |
 |---|---|---|---|
-| H4 | 流式清洗状态机 + 输出回扫（防模型复述注入围栏污染 UI/历史） | runs.py 流式路径加 StreamingScrubber；持久化前回扫（现有 sanitize_injected_fences 是静态版，补流式分片态） | 下一语音/UI 片 |
+| H4 | 流式清洗状态机 + 输出回扫（防模型复述注入围栏污染 UI/历史） | runs.py 流式路径加 StreamingScrubber；持久化前回扫（现有 sanitize_injected_fences 是静态版，补流式分片态） | **已落（2026-10-12，stream-scrubber-20261012.md）**：StreamingScrubber 跨 delta 滞留 + 四条出口（正常/超时/取消/异常）统一 drain；探针当场抓出 H3 终态缺口——`complete_run` 用未清洗 `assembled` 覆盖已清洗内容，围栏整块入库存库/广播 |
 | H6 | 预算触顶=正常终止：降级交付（体面收尾）+ 无人值守场景计失败信号接熔断 | runs.py 触顶分支（现在直接拒/静默）；生产者注册表加连续失败计数 | 下一预算片 |
 | H7 | 读侧可观测：报表出 SQLite、估算口径全链路一致、关联 ID、崩溃哨兵 | 事实表加 turn 关联列；启动读上次心跳哨兵区分「正常退出 vs 被杀」 | M5 前 |
 | H8 | 证据粒度禁止向上聚合（跑 3 个用例≠测试全绿）+ 账本有界（TTL/条数上限） | 认知提交断言层加范围校验；assertions 表加上限 | 下一记忆片 |
@@ -121,11 +144,21 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 - 平台计费体系/定价信任链——Sora 无订阅。
 - Context Files 工作区概念——Sora 无工作区。
 
-## 4. 建议切片顺序
+（覆盖核对，2026-10-12）专题 17（配置加载/Profile 隔离）与 21（意图
+识别/输入路由）在两波清单中无借题行——Sora 已有自有等价或更强形态，
+无需借题：17 = provider-env.json + DPAPI 密钥落盘 + SORA_MODEL_PROFILE
++ 数据根隔离（data-root-isolation-20260104.md）；21 = System One 分类器
+（system-one-classifier-20261011.md）。至此 24 篇专题全部有显式处置
+（采纳已落/排期/已等价/不搬带理由）。
 
-1. **H1+H2+H9 合一片**（prompt 稳定前缀）：贡献者 stability 分层 +
-   api_content 列 + 聚合钳制 + 冻结快照纪律——最大杠杆，一次做完
-   互相咬合。
-2. **H3**（上下文压缩）：依赖 H1 的 context item 形状。
-3. **H5**（技能系统）：独立，可与 H3 并行。
-4. H4/H6/H8/H10 随对应子系统片带入；H7/H12 在 M5 准备期做。
+## 4. 建议切片顺序（执行结果）
+
+1. **H1+H2+H9 合一片**——**已落（12afd0d）**：贡献者 stability 分层 +
+   聚合钳制 + 会话内冻结纪律与测试。
+2. **H3**（上下文压缩）——**已落（55aa9ba）**：零 LLM 三阶段视图层
+   有界化（LLM 摘要阶段明确不做，见 §1 H3 状态行）。
+3. **H5**（技能系统）——**已落（c4387bd）**：渐进式披露 + 学习入口
+   走批准门。
+4. H4 **已落（2026-10-12）**：strip 状态机跨 delta + 终态/异常出口统一，
+   顺带闭掉 H3 在终态路径上的真实缺口（见 stream-scrubber-20261012.md
+   §1.4）。H6/H8/H10 随对应子系统片带入；H7/H12 在 M5 准备期做。
