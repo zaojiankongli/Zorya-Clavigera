@@ -1,11 +1,9 @@
-"""Runtime: run controller, cancellation, scheduler hooks."""
+"""Runtime: run controller, cancellation, scheduler hooks.
 
-from sora.runtime.lifecycle_eval import (
-    RUNTIME_MEMORY_LIFECYCLE_CHECKS,
-    RUNTIME_MEMORY_LIFECYCLE_METRIC_MODE,
-    RUNTIME_MEMORY_LIFECYCLE_SCENARIOS,
-    summarize_runtime_memory_lifecycle,
-)
+Evaluation modules (``*_eval``) are imported directly by scripts/tests and
+must never be re-exported here: this package is on the production import path.
+"""
+
 from sora.runtime.timing import (
     DEFAULT_RUNTIME_STAGE_REGISTRY,
     RuntimeStageRegistry,
@@ -26,8 +24,4 @@ __all__ = [
     "prompt_source_stage_id",
     "register_prompt_source_stages",
     "summarize_runtime_timing",
-    "RUNTIME_MEMORY_LIFECYCLE_CHECKS",
-    "RUNTIME_MEMORY_LIFECYCLE_METRIC_MODE",
-    "RUNTIME_MEMORY_LIFECYCLE_SCENARIOS",
-    "summarize_runtime_memory_lifecycle",
 ]
