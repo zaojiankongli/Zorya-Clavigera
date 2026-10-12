@@ -541,6 +541,9 @@ class RunController:
     _BUDGET_CHARS_PER_TOKEN = 2  # Chinese-heavy text: ~1.5-2 chars per token
     _BUDGET_INPUT_ALLOWANCE_TOKENS = 8_000  # persona + context + history
     _BUDGET_OUTPUT_RESERVE_TOKENS = 512
+    # H3 wire bound for the model-facing history view (context-compaction
+    # §1.5): conservative constant until FaceSpec carries window metadata.
+    _HISTORY_VIEW_MAX_TOKENS = 2_000
 
     def _budget_enabled(self) -> bool:
         return self._budget is not None and self._budget_limits is not None
@@ -1464,12 +1467,24 @@ class RunController:
                 )
         with timing.measure("history.load"):
             hist_rows = await self._store.history(conversation_id, limit=40, for_model=True)
-        history = [
-            {"role": m.role, "content": m.content}
-            for m in hist_rows
-            if m.id not in {assistant_msg, user_message_id} and m.content
-        ]
+        # H3: bound the model-facing view (SQLite rows stay untouched). The
+        # budget allowance above is an accounting estimate, not a wire bound;
+        # this is the wire bound.
+        from sora.runtime.history_view import build_history_view
+
+        history_view = build_history_view(
+            [
+                m
+                for m in hist_rows
+                if m.id not in {assistant_msg, user_message_id} and m.content
+            ],
+            max_history_tokens=self._HISTORY_VIEW_MAX_TOKENS,
+        )
+        history = list(history_view.messages)
         timing.increment("history_message_count", len(history))
+        timing.increment("history_view_original_count", history_view.original_count)
+        timing.increment("history_view_truncated_messages", history_view.truncated_messages)
+        timing.increment("history_view_dropped_messages", history_view.dropped_messages)
         seq = 0
         assembled = ""
         exchange: list[dict[str, Any]] = []
