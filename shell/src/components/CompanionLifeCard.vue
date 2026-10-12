@@ -8,7 +8,7 @@ import type { SendFn } from "./SettingsPanel.vue";
 // override) and what stage we are (朋友/挚友/..., named, never a score).
 // Display-only: the override editor stays out until the interaction design
 // settles; today the card answers "她现在在干嘛、我们是什么关系".
-const props = defineProps<{ send: SendFn; authed: boolean }>();
+const props = defineProps<{ send: SendFn; authed: boolean; snapshot?: { life?: LifeStatus; stage?: string | null } | null }>();
 
 type LifeStatus = {
   phase: string;
@@ -21,6 +21,18 @@ type Relationship = { stage?: string };
 
 const life = ref<LifeStatus | null>(null);
 const stage = ref<string | null>(null);
+
+// §A3: the pushed snapshot wins when present (Core's change-detected fact);
+// the pull stays as bootstrap and as the fallback when no heartbeat runs.
+watch(
+  () => props.snapshot,
+  (snap) => {
+    if (!snap) return;
+    if (snap.life) life.value = snap.life;
+    if (snap.stage !== undefined) stage.value = snap.stage ?? null;
+  },
+  { deep: true },
+);
 
 const phaseLabel = (phase: string) =>
   ({

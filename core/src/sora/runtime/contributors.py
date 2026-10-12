@@ -1,0 +1,166 @@
+"""Prompt contributor functions (architecture-evolution §A4).
+
+Moved verbatim from RunController's private ``_prompt_*`` methods: same
+guards, same strings, same return contracts. Each function takes its stores
+as explicit parameters -- a contributor's dependencies are read off its
+signature, not discovered by constructing a whole RunController in tests.
+
+The controller binds them into its handler map at construction; the prompt
+registry (which spec runs, at what priority) is untouched by this move.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+
+async def self_life(companion_life: Any, _user_text: str) -> str | None:
+    """早空's own declared life, contributed under a priority memory facts outrank."""
+    from sora.persona.registry import SELF_LIFE_TEXT
+
+    # companion-life-slice §1.4: one extra line of REAL availability
+    # (workday phase or active override) so "你最近在干嘛" answers from
+    # data. One line, availability vocabulary only -- the store never
+    # claims bodily experience, and this stays inside the self-life
+    # budget (a second block evicted user memories once, 11.4).
+    line = None
+    if companion_life is not None:
+        try:
+            from datetime import datetime as _dt
+
+            phase = await companion_life.derive_life_state(_dt.now().astimezone())
+            line = f"当前生活状态：{phase.summary}。"
+        except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+            line = None
+    if line is None:
+        return SELF_LIFE_TEXT
+    return f"{SELF_LIFE_TEXT}\n{line}"
+
+
+async def life_recent(activity: Any, _user_text: str) -> str | None:
+    """Her real recent completions (B6), only when artifacts exist.
+
+    Every line cites the project title and the artifact version, so a reply
+    can reference something the user can open -- and the framing forbids
+    reading the record as lifestyle claims. No artifact, no contribution:
+    an honest empty beats an invented activity.
+    """
+    if activity is None:
+        return None
+    rows = await activity.recent_completions(limit=2)
+    if not rows:
+        return None
+    lines = [
+        f"- 「{row['title']}」第 {row['version']} 版已留下产物：{row['snippet']}"
+        for row in rows
+    ]
+    return (
+        "她最近真实完成的事（产物记录，可追溯；不是生活细节，不得外推）：\n"
+        + "\n".join(lines)
+    )
+
+
+async def committer_snapshot(committer: Any, _user_text: str) -> str | None:
+    if committer is None:
+        return None
+    snap = await committer.snapshot()
+    return (
+        f"当前认知快照 revision={snap.revision}："
+        "下方记忆、关系、情绪与关怀附件均来自同一已提交状态，"
+        "不包含未提交或已遗忘的内容。"
+    )
+
+
+async def relationship_snippet(relationship: Any, _user_text: str) -> str | None:
+    if relationship is None:
+        return None
+    return await relationship.prompt_snippet()
+
+
+async def care_context(care: Any, _user_text: str) -> str | None:
+    if care is None:
+        return None
+    parts = [care.non_dependency_prompt()]
+    prefs = await care.list_preferences(for_model=True)
+    if prefs:
+        tips = "；".join(p["preference"] for p in prefs[:5])
+        parts.append(f"用户关怀偏好：{tips}")
+    return "\n".join(part for part in parts if part)
+
+
+async def reflection_list(reflection: Any, _user_text: str) -> str | None:
+    if reflection is None:
+        return None
+    refs = await reflection.list_active(limit=3)
+    if not refs:
+        return None
+    return "近期反思（非用户事实）：" + "；".join(r["text"] for r in refs[:3])
+
+
+async def critical_baseline(cognition: Any, _user_text: str) -> str | None:
+    """Frame line for the frozen memory baseline (explicit CRITICAL facts).
+
+    Retrieval routing decides what is *relevant*; the baseline decides what
+    is *always present* -- an explicit boundary like 「别提工作」 must not
+    vanish exactly when the topic turns elsewhere (design:
+    memory-frozen-baseline-20261010). The frame is deliberately short: it
+    names the layer, while the CRITICAL assertions themselves are merged
+    into the retrieval fact pipeline (same ``assertion:{id}`` identity,
+    single point of presence, same E6 quote mechanics). The frame sits at
+    the top of the memory priority ladder but is still optional -- under
+    stress it drops before any fact does, never the other way round.
+    """
+    if cognition is None:
+        return None
+    rows = await cognition.critical_baseline_assertions(limit=8)
+    if not rows:
+        return None
+    return (
+        "长期记忆基线（显式声明的边界与重点，每轮在场）："
+        "下列 b=1 事实长期生效，不限于本轮话题。"
+    )
+
+
+async def tool_evidence(store: Any, _user_text: str) -> str | None:
+    tool_notes = await store.recent_tool_evidence(4)
+    if not tool_notes:
+        return None
+    lines = "\n".join(f"- {n['kind']}：{n['content']}" for n in tool_notes)
+    return "近期工具记录（历史事实，供参考；不代表本次请求）：\n" + lines
+
+
+async def activity_agreements(activity: Any, _user_text: str) -> str | None:
+    if activity is None:
+        return None
+    agreements = await activity.active_agreements(for_model=True)
+    if not agreements:
+        return None
+    lines = "; ".join(a["text"] for a in agreements[:8])
+    return f"相处约定（应遵守）：{lines}"
+
+
+async def open_episodes(episodes: Any, _user_text: str) -> str | None:
+    if episodes is None:
+        return None
+    open_eps = await episodes.list_open(limit=2)
+    if not open_eps:
+        return None
+    parts = []
+    for episode in open_eps:
+        summary = episode.get("subjective_summary") or ""
+        parts.append(f"{episode['title']}（{summary[:60]}）")
+    return "当前共同经历（已提交摘要，可继续）：" + "；".join(parts)
+
+
+async def intentions(
+    store: Any, clock: Any, user_text: str
+) -> str | None:
+    from sora.cognition.encoding import extract_user_intentions
+
+    if store is None or extract_user_intentions(user_text):
+        return None
+    proposed = await store.propose(cue=user_text, now=clock.now().isoformat())
+    if not proposed:
+        return None
+    lines = "；".join(item["action"] for item in proposed[:3])
+    return f"未完成的约定（只作候选，不要当成已经做完）：{lines}"

@@ -397,42 +397,15 @@ async def _apply_0041_utterance_ledger(conn) -> None:  # type: ignore[no-untyped
 async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-def]
     """Her own life: schedule/availability + evolving interests.
 
-    companion-life-slice §1. The store's ensure_schema() creates the same
-    tables idempotently for in-process tests; the migration exists so a
-    pre-existing database gains them at startup and backup manifests see a
-    stable, ordered id (see MIGRATION_IDS contract).
+    companion-life-slice §1. The DDL lives in ONE place -- the table
+    registry (§A5) that companion_life.ensure_schema() also runs -- so the
+    migration track and the in-process track cannot drift.
     """
+    # Import for registration side effect, then read the shared literals.
+    from sora.presence import companion_life as _cl  # noqa: F401
 
-    await conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS companion_life_state (
-                id INTEGER PRIMARY KEY CHECK (id = 1),
-                workday_start TEXT NOT NULL DEFAULT '09:00',
-                workday_end TEXT NOT NULL DEFAULT '18:00',
-                override_kind TEXT,
-                override_note TEXT,
-                override_until TEXT,
-                updated_at TEXT NOT NULL
-            )
-            """
-        )
-    )
-    await conn.execute(
-        text(
-            """
-            CREATE TABLE IF NOT EXISTS companion_interests (
-                id TEXT PRIMARY KEY,
-                label TEXT NOT NULL,
-                kind TEXT NOT NULL,
-                note TEXT,
-                strength INTEGER NOT NULL DEFAULT 0,
-                last_touched_at TEXT,
-                created_at TEXT NOT NULL
-            )
-            """
-        )
-    )
+    for _label, sql in table_statements(COMPANION_LIFE_MIGRATION_ID):
+        await conn.execute(text(sql))
     await conn.execute(
         text(
             """
@@ -442,6 +415,32 @@ async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-d
             """
         )
     )
+
+
+_TABLE_REGISTRY: dict[str, tuple[tuple[str, str], ...]] = {}
+
+
+def register_tables(
+    migration_id: str, statements: tuple[tuple[str, str], ...]
+) -> None:
+    """Declare a feature's DDL once, idempotent for both tracks (§A5).
+
+    A store's ``ensure_schema()`` (in-process/test) and its numbered
+    migration (pre-existing databases) run the SAME literal statements --
+    previously each new table duplicated the DDL in two places, and the two
+    copies drifted. ``statements`` pairs ``(label, sql)`` so a failure names
+    the table; registration is per migration id and loud on collision.
+    Callers still execute via their own engine/conn handles -- this is a
+    registry of SQL text, not a second runner.
+    """
+    existing = _TABLE_REGISTRY.get(migration_id)
+    if existing is not None and existing != statements:
+        raise ValueError(f"table registry already declared: {migration_id}")
+    _TABLE_REGISTRY[migration_id] = statements
+
+
+def table_statements(migration_id: str) -> tuple[tuple[str, str], ...]:
+    return _TABLE_REGISTRY.get(migration_id, ())
 
 
 async def apply_migrations(engine: AsyncEngine) -> list[str]:

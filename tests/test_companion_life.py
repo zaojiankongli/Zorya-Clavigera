@@ -325,7 +325,7 @@ async def test_life_ipc_roundtrip(tmp_path):
 
 async def test_self_life_prompt_gains_one_availability_line():
     from sora.persona.registry import SELF_LIFE_TEXT
-    from sora.runtime.runs import RunController
+    from sora.runtime import contributors
 
     class _FakeLife:
         async def derive_life_state(self, now):
@@ -339,11 +339,9 @@ async def test_self_life_prompt_gains_one_availability_line():
                 override_until=None,
             )
 
-    # The controller method only needs its private hooks; build a bare
-    # instance via __new__ to avoid the full constructor.
-    controller = RunController.__new__(RunController)
-    controller._companion_life = _FakeLife()
-    contributed = await controller._prompt_self_life("")
+    # Contributor functions take their stores explicitly (§A4) -- no
+    # controller construction needed for the unit under test.
+    contributed = await contributors.self_life(_FakeLife(), "")
     assert contributed.startswith(SELF_LIFE_TEXT)
     assert "当前生活状态" in contributed
     # Exactly one availability line was appended -- the self-life block's
@@ -355,5 +353,5 @@ async def test_self_life_prompt_gains_one_availability_line():
     # fence matches by design -- fences judge replies, not prompts).
     assert reply_claims_lived_experience(added) is None
 
-    controller._companion_life = None
-    assert await controller._prompt_self_life("") == SELF_LIFE_TEXT
+    # No life store: the static block ships unchanged.
+    assert await contributors.self_life(None, "") == SELF_LIFE_TEXT

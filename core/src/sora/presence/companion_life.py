@@ -31,6 +31,8 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.store.db import register_tables as _register_tables
+
 OVERRIDE_KINDS: tuple[str, ...] = (
     "vacation",
     "sick_leave",
@@ -90,6 +92,44 @@ def _local_now() -> datetime:
     return datetime.now().astimezone()
 
 
+# §A5 single-source DDL: ensure_schema (in-process) and migration 0042
+# (pre-existing databases) execute the same registered literals, so the
+# two tracks cannot drift.
+_register_tables(
+    "0042_companion_life",
+    (
+        (
+            "companion_life_state",
+            """
+            CREATE TABLE IF NOT EXISTS companion_life_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                workday_start TEXT NOT NULL DEFAULT '09:00',
+                workday_end TEXT NOT NULL DEFAULT '18:00',
+                override_kind TEXT,
+                override_note TEXT,
+                override_until TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """,
+        ),
+        (
+            "companion_interests",
+            """
+            CREATE TABLE IF NOT EXISTS companion_interests (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                note TEXT,
+                strength INTEGER NOT NULL DEFAULT 0,
+                last_touched_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """,
+        ),
+    ),
+)
+
+
 class CompanionLifeStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -98,37 +138,11 @@ class CompanionLifeStore:
     async def ensure_schema(self) -> None:
         if self._ensured:
             return
+        from sora.store.db import table_statements
+
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE IF NOT EXISTS companion_life_state (
-                        id INTEGER PRIMARY KEY CHECK (id = 1),
-                        workday_start TEXT NOT NULL DEFAULT '09:00',
-                        workday_end TEXT NOT NULL DEFAULT '18:00',
-                        override_kind TEXT,
-                        override_note TEXT,
-                        override_until TEXT,
-                        updated_at TEXT NOT NULL
-                    )
-                    """
-                )
-            )
-            await conn.execute(
-                text(
-                    """
-                    CREATE TABLE IF NOT EXISTS companion_interests (
-                        id TEXT PRIMARY KEY,
-                        label TEXT NOT NULL,
-                        kind TEXT NOT NULL,
-                        note TEXT,
-                        strength INTEGER NOT NULL DEFAULT 0,
-                        last_touched_at TEXT,
-                        created_at TEXT NOT NULL
-                    )
-                    """
-                )
-            )
+            for _label, sql in table_statements("0042_companion_life"):
+                await conn.execute(text(sql))
             await conn.execute(
                 text(
                     """

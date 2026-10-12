@@ -130,6 +130,21 @@ export function useCompanion() {
   const initiativeError = ref("");
   let initiativeRefreshing = false;
 
+  // §A3 life snapshot pump: Core pushes the life-state cluster when it
+  // CHANGES (phase flip, stage move, interests digest); a stable state emits
+  // nothing, so null here means "not seen yet" and the card falls back to
+  // its own pull. The shell stays a dumb renderer of Core's one fact.
+  const lifeSnapshot = ref<{
+    life?: {
+      phase: string;
+      summary: string;
+      override: string | null;
+      workday: { start: string; end: string };
+      interests: { id: string; label: string; kind: string; strength: number }[];
+    };
+    stage?: string | null;
+  } | null>(null);
+
   const allowedInitiatives = computed(() =>
     initiativeCandidates.value.filter((c) => initiativeVerdicts.value[c.candidate_id]?.allowed),
   );
@@ -424,6 +439,9 @@ export function useCompanion() {
         initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, 20);
         void arbitrateInitiatives(fresh);
       }
+    } else if (reply.type === "life.snapshot_changed") {
+      // §A3: pushed only on change; never a command reply.
+      lifeSnapshot.value = p as typeof lifeSnapshot.value;
     } else if (reply.type === "error" && !reply.reply_to) error.value = String(p.message ?? "请求失败");
   }
 
@@ -615,6 +633,7 @@ export function useCompanion() {
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
+    lifeSnapshot,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),

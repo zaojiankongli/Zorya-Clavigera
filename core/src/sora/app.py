@@ -512,6 +512,37 @@ async def run_forever(
     ctx.runs = runs
     ctx.tools = tool_runtime
     ctx.committer = committer
+    # Producer registry (architecture-evolution §A1): the two B3-era
+    # producers migrate as the first entries; M4's remaining packages
+    # (needs/agenda/ritual/energy) register alongside without touching the
+    # heartbeat again. The care producer's stage gate stays INSIDE the
+    # handler (it reads the relationship store asynchronously);
+    # enabled_when is for synchronous gates only.
+    async def _run_life(now: datetime) -> Any:
+        return await run_life_producers(
+            now=now,
+            initiatives=initiatives,
+            intentions=intentions,
+            activity=activity,
+        )
+
+    async def _run_care(now: datetime) -> Any:
+        return await run_care_offer_producer(
+            now=now,
+            initiatives=initiatives,
+            activity=activity,
+            relationship=relationship,
+        )
+
+    from sora.application.producers import ProducerRegistry, ProducerSpec
+
+    _producer_registry = ProducerRegistry()
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(producer_id="b3_due_and_stalled", handler=_run_life)
+    )
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(producer_id="care_offer", handler=_run_care)
+    )
     # B2 life heartbeat: a single asyncio task ticking the life paths. The loop
     # object is always built so the runtime write entrance (R12) can start it on
     # demand; whether the task actually runs is decided below, from the operator
@@ -519,28 +550,24 @@ async def run_forever(
     # separate gates: a running heartbeat only proposes candidates, and every
     # tick re-reads the live policy before she may spend anything.
     async def _life_tick(now: datetime) -> None:
-        produced = await run_life_producers(
-            now=now,
-            initiatives=initiatives,
-            intentions=intentions,
-            activity=activity,
-        )
-        # Care offers (companion-life-slice §3): at the CLOSE stage she may
-        # offer to take over a stalled USER/SHARED step -- ask first, the
-        # consent path does the moving. Same tick, same zero-Provider reads.
-        if relationship is not None:
-            produced_care = await run_care_offer_producer(
-                now=now,
-                initiatives=initiatives,
-                activity=activity,
-                relationship=relationship,
-            )
-            if produced_care.candidates:
-                await surface_new_candidates(ctx.emit, produced_care)
-        # Push what is new so a candidate is not a secret until somebody opens
-        # the initiatives page (B5). The gate still arbitrates on the shell
-        # side; this only announces that candidates exist.
-        await surface_new_candidates(ctx.emit, produced)
+        # Producers resolve through the registry (architecture-evolution §A1):
+        # the heartbeat lists no producers by name -- gates and dependencies
+        # live in the specs, and a tick asks the registry what runs NOW.
+        for spec, deps in _producer_registry.resolve(ctx):
+            try:
+                report = await spec.handler(now=now, **deps)
+            except Exception:  # noqa: BLE001 - one producer never fails the tick
+                logger.warning(
+                    "producer %r raised; continuing tick",
+                    spec.producer_id,
+                    exc_info=True,
+                )
+                continue
+            # Push what is new so a candidate is not a secret until somebody
+            # opens the initiatives page (B5). The gate still arbitrates on
+            # the shell side; this only announces that candidates exist.
+            if getattr(report, "candidates", None):
+                await surface_new_candidates(ctx.emit, report)
         # Producers first, then at most one step, so a step can act on a
         # candidate the producers just created in the same tick.
         report = await run_autonomous_step(
@@ -573,6 +600,37 @@ async def run_forever(
             ctx.autonomy_last_reason = report.reason
         except Exception:  # noqa: BLE001 - never fail a tick over bookkeeping
             pass
+        # Life snapshot pump (architecture-evolution §A3): the shell's life
+        # card should follow her state without polling. One change-detection
+        # read per tick over the life-state cluster (phase, stage, interests
+        # digest); the digest is compared, not the payload -- a stable state
+        # emits nothing, per the quiet-discipline (安静是正常态).
+        try:
+            snapshot: dict[str, Any] = {"life": None, "stage": None}
+            if ctx.companion_life is not None:
+                snapshot["life"] = await ctx.companion_life.status(now)
+            if ctx.relationship is not None:
+                rel = await ctx.relationship.relationship()
+                snapshot["stage"] = rel.get("stage")
+            life = snapshot.get("life") or {}
+            digest = "/".join(
+                (
+                    str(life.get("phase")),
+                    str(life.get("summary")),
+                    str(snapshot.get("stage")),
+                    ",".join(
+                        str(i.get("label"))
+                        for i in (life.get("interests") or [])[:4]
+                    ),
+                )
+            )
+            if life and digest != _life_snapshot_pump.get("digest"):
+                _life_snapshot_pump["digest"] = digest
+                await ctx.emit("life.snapshot_changed", snapshot)
+        except Exception:  # noqa: BLE001 - the pump never fails the tick
+            logger.debug("life snapshot pump skipped", exc_info=True)
+
+    _life_snapshot_pump: dict[str, Any] = {}
 
     life_loop = LifeLoop(
         clock=clock,

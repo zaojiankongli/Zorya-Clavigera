@@ -1,0 +1,110 @@
+"""Life-domain commands (companion-life-slice §1.3).
+
+Moved verbatim from server.py's if-chain (architecture-evolution §A2,
+migration discipline: move only). Guards, error codes and payloads are
+byte-identical to the original branches.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sora.protocol import (
+    CommandType,
+    Envelope,
+    make_conversation_event,
+    make_error,
+)
+
+
+async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
+    # The derived phase is a pure function of the local clock plus the
+    # stored override -- never raises, always answers something.
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    from sora.ipc.server import _now_local
+
+    status = await ctx.companion_life.status(_now_local())
+    return make_conversation_event("life.state", {"life": status})
+
+
+async def life_override_set(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    kind = str(envelope.payload.get("kind", "")).strip()
+    note = envelope.payload.get("note")
+    days_raw = envelope.payload.get("days")
+    from datetime import timedelta as _td
+
+    from sora.ipc.server import _now_local
+
+    try:
+        until = (
+            _now_local() + _td(days=float(days_raw))
+            if days_raw not in (None, "")
+            else None
+        )
+        status = await ctx.companion_life.set_override(
+            kind=kind,
+            note=str(note) if note else None,
+            until=until,
+        )
+    except ValueError as exc:
+        return make_error("life_error", str(exc))
+    return make_conversation_event("life.state", {"life": status})
+
+
+async def life_override_clear(ctx: Any, _envelope: Envelope) -> Envelope:
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    status = await ctx.companion_life.clear_override()
+    return make_conversation_event("life.state", {"life": status})
+
+
+async def life_workday_set(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    try:
+        status = await ctx.companion_life.set_workday(
+            start=str(envelope.payload.get("start", "")),
+            end=str(envelope.payload.get("end", "")),
+        )
+    except ValueError as exc:
+        return make_error("life_error", str(exc))
+    return make_conversation_event("life.state", {"life": status})
+
+
+async def life_interest_add(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    try:
+        created = await ctx.companion_life.add_interest(
+            label=str(envelope.payload.get("label", "")),
+            kind=str(envelope.payload.get("kind", "hobby")),
+            note=envelope.payload.get("note"),
+        )
+    except ValueError as exc:
+        return make_error("life_error", str(exc))
+    from sora.ipc.server import _now_local
+
+    status = await ctx.companion_life.status(_now_local())
+    return make_conversation_event("life.state", {"life": status, "added": created})
+
+
+async def life_interest_touch(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    touched = await ctx.companion_life.touch_interest(
+        label=str(envelope.payload.get("label", ""))
+    )
+    return make_conversation_event("life.state", {"touched": touched})
+
+
+HANDLERS = {
+    CommandType.LIFE_STATUS: life_status,
+    CommandType.LIFE_OVERRIDE_SET: life_override_set,
+    CommandType.LIFE_OVERRIDE_CLEAR: life_override_clear,
+    CommandType.LIFE_WORKDAY_SET: life_workday_set,
+    CommandType.LIFE_INTEREST_ADD: life_interest_add,
+    CommandType.LIFE_INTEREST_TOUCH: life_interest_touch,
+}

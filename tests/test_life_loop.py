@@ -231,13 +231,12 @@ def test_app_wires_the_surface_broadcast_through_ctx_emit() -> None:
     """
 
     source = (REPO_ROOT / "core" / "src" / "sora" / "app.py").read_text(encoding="utf-8")
-    assert "surface_new_candidates(ctx.emit, produced)" in source
-    # The import became a parenthesised block (run_care_offer_producer joined
-    # it, companion-life-slice §3); the pin is membership, not one line.
-    import_block = source.split("from sora.application.life_loop import (")[1]
-    import_block = import_block.split(")")[0]
-    assert "surface_new_candidates" in import_block
-    assert "run_care_offer_producer" in import_block
+    # The heartbeat resolves producers through the registry (§A1) and
+    # surfaces every report with candidates; the pinned invariant is the
+    # broadcast call inside the tick loop, not a named variable.
+    tick = source.split("async def _life_tick")[1].split("async def ")[0]
+    assert "surface_new_candidates(ctx.emit, report)" in tick
+    assert "_producer_registry.resolve(ctx)" in tick
 
 
 @pytest.mark.asyncio

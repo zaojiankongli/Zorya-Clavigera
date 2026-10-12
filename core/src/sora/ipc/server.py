@@ -418,9 +418,36 @@ async def _tts_style_line(ctx) -> str | None:
     return "语音风格参考（不改动台词本身）：" + "；".join(parts)
 
 
+def _merged_command_handlers() -> dict[str, Any]:
+    """Registered domain handler tables (architecture-evolution §A2).
+
+    Domions migrate incrementally out of the legacy if-chain below; a
+    handler here takes precedence. The merge is flat and collision-loud:
+    two domains claiming one command is a wiring mistake, not a shadow.
+    """
+    from sora.ipc.handlers.capability import HANDLERS as _capability
+    from sora.ipc.handlers.life import HANDLERS as _life
+
+    merged: dict[str, Any] = {}
+    for table in (_life, _capability):
+        for command, handler in table.items():
+            key = str(command)
+            existing = merged.get(key)
+            if existing is not None and existing is not handler:
+                raise RuntimeError(f"command claimed by two domains: {key}")
+            merged[key] = handler
+    return merged
+
+
+_REGISTERED_HANDLERS = _merged_command_handlers()
+
+
 async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     if envelope.v != PROTOCOL_V:
         return make_error("unsupported_protocol", f"unsupported protocol version {envelope.v}")
+    registered = _REGISTERED_HANDLERS.get(str(envelope.type))
+    if registered is not None:
+        return await registered(ctx, envelope)
     if envelope.type == CommandType.HELLO:
         return make_hello_ack(
             core_version=__version__,
@@ -1114,71 +1141,7 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
             return make_error("unavailable", "relationship not initialized")
         rel = await ctx.relationship.relationship()
         return make_conversation_event("relationship.state", {"relationship": rel})
-    if envelope.type == CommandType.LIFE_STATUS:
-        # The derived phase is a pure function of the local clock plus the
-        # stored override -- never raises, always answers something.
-        if ctx.companion_life is None:
-            return make_error("unavailable", "companion life not initialized")
-        status = await ctx.companion_life.status(_now_local())
-        return make_conversation_event("life.state", {"life": status})
-    if envelope.type == CommandType.LIFE_OVERRIDE_SET:
-        if ctx.companion_life is None:
-            return make_error("unavailable", "companion life not initialized")
-        kind = str(envelope.payload.get("kind", "")).strip()
-        note = envelope.payload.get("note")
-        days_raw = envelope.payload.get("days")
-        from datetime import timedelta as _td
-
-        try:
-            until = (
-                _now_local() + _td(days=float(days_raw))
-                if days_raw not in (None, "")
-                else None
-            )
-            status = await ctx.companion_life.set_override(
-                kind=kind,
-                note=str(note) if note else None,
-                until=until,
-            )
-        except ValueError as exc:
-            return make_error("life_error", str(exc))
-        return make_conversation_event("life.state", {"life": status})
-    if envelope.type == CommandType.LIFE_OVERRIDE_CLEAR:
-        if ctx.companion_life is None:
-            return make_error("unavailable", "companion life not initialized")
-        status = await ctx.companion_life.clear_override()
-        return make_conversation_event("life.state", {"life": status})
-    if envelope.type == CommandType.LIFE_WORKDAY_SET:
-        if ctx.companion_life is None:
-            return make_error("unavailable", "companion life not initialized")
-        try:
-            status = await ctx.companion_life.set_workday(
-                start=str(envelope.payload.get("start", "")),
-                end=str(envelope.payload.get("end", "")),
-            )
-        except ValueError as exc:
-            return make_error("life_error", str(exc))
-        return make_conversation_event("life.state", {"life": status})
-    if envelope.type == CommandType.LIFE_INTEREST_ADD:
-        if ctx.companion_life is None:
-            return make_error("unavailable", "companion life not initialized")
-        try:
-            created = await ctx.companion_life.add_interest(
-                label=str(envelope.payload.get("label", "")),
-                kind=str(envelope.payload.get("kind", "hobby")),
-                note=envelope.payload.get("note"),
-            )
-        except ValueError as exc:
-            return make_error("life_error", str(exc))
-        status = await ctx.companion_life.status(_now_local())
-        return make_conversation_event("life.state", {"life": status, "added": created})
-    if envelope.type == CommandType.LIFE_INTEREST_TOUCH:
-        if ctx.companion_life is None:
-            return make_error("unavailable", "companion life not initialized")
-        touched = await ctx.companion_life.touch_interest(
-            label=str(envelope.payload.get("label", ""))
-        )
-        return make_conversation_event("life.state", {"touched": touched})
+    # life.* and capabilities.list are served from ipc/handlers/ (§A2).
     if envelope.type == CommandType.IDENTITY_GET:
         if ctx.relationship is None:
             return make_error("unavailable", "relationship not initialized")
@@ -1685,16 +1648,6 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         mime = str(envelope.payload.get("mime_type", "audio/webm"))
         res = await transcribe_or_decline(ctx.recognizer, audio=audio, mime_type=mime)
         return make_conversation_event("voice.state", res)
-    if envelope.type == CommandType.CAPABILITIES_LIST:
-        if ctx.capability_catalog is None:
-            return make_error("unavailable", "capability catalog not assembled")
-        return make_conversation_event(
-            "cognition.state",
-            {
-                "capabilities": ctx.capability_catalog.overview(),
-                "selected_faces": dict(ctx.selected_faces),
-            },
-        )
     if envelope.type == CommandType.VOICE_OMNI_START:
         if ctx._realtime_factory is None:
             return make_error("unavailable", "omni realtime not configured")

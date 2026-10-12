@@ -28,6 +28,7 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   recentSteps,
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
+  lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
 const view = ref("chat");
@@ -56,7 +57,7 @@ function navigate(id: string) {
         <section class="conversation-area" aria-label="对话">
           <div class="conversation-heading"><div><h2>聊聊吧</h2><span>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
-          <CompanionLifeCard v-if="authed" :send="send" :authed="authed" />
+          <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend" />
           <div class="conversation-footer"><span>{{ onboarding?.nickname ? `${onboarding.nickname}与早空` : '你与早空' }}</span><span>{{ health?.providers.chat?.includes('disabled') ? '离线模式' : '本机保存' }}</span></div>

@@ -282,18 +282,38 @@ class RunController:
                 f"{missing_runtime_stages[0]}"
             )
         self._runtime_timing_sink = runtime_timing_sink
+        # Contributor functions live in runtime/contributors.py (§A4);
+        # binding here closes each one over the stores this controller was
+        # assembled with. Dependencies are explicit parameters on the
+        # functions -- the map below is the only wiring.
+        from sora.runtime import contributors as _c
+
         default_handlers: dict[str, PromptStepHandler] = {
-            "persona.self_life": self._prompt_self_life,
-            "committer.snapshot": self._prompt_committer_snapshot,
-            "relationship.prompt_snippet": self._prompt_relationship,
-            "care.prompt_context": self._prompt_care,
-            "memory.critical_baseline": self._prompt_critical_baseline,
-            "reflection.list_active": self._prompt_reflection,
-            "recent_tool_evidence": self._prompt_tool_evidence,
-            "activity.active_agreements": self._prompt_activity_agreements,
-            "episodes.list_open": self._prompt_open_episodes,
-            "intentions.propose": self._prompt_intentions,
-            "life.recent": self._prompt_life_recent,
+            "persona.self_life": lambda text: _c.self_life(
+                self._companion_life, text
+            ),
+            "committer.snapshot": lambda text: _c.committer_snapshot(
+                self._committer, text
+            ),
+            "relationship.prompt_snippet": lambda text: _c.relationship_snippet(
+                self._relationship, text
+            ),
+            "care.prompt_context": lambda text: _c.care_context(self._care, text),
+            "memory.critical_baseline": lambda text: _c.critical_baseline(
+                self._cognition, text
+            ),
+            "reflection.list_active": lambda text: _c.reflection_list(
+                self._reflection, text
+            ),
+            "recent_tool_evidence": lambda text: _c.tool_evidence(self._store, text),
+            "activity.active_agreements": lambda text: _c.activity_agreements(
+                self._activity, text
+            ),
+            "episodes.list_open": lambda text: _c.open_episodes(self._episodes, text),
+            "intentions.propose": lambda text: _c.intentions(
+                self._intentions, self._clock, text
+            ),
+            "life.recent": lambda text: _c.life_recent(self._activity, text),
         }
         custom_handlers = dict(prompt_handlers or {})
         overlap = sorted(set(default_handlers) & set(custom_handlers))
@@ -830,108 +850,6 @@ class RunController:
             )
         return items
 
-    async def _prompt_self_life(self, _user_text: str) -> str | None:
-        """早空's own declared life, contributed under a priority memory facts outrank."""
-        from sora.persona.registry import SELF_LIFE_TEXT
-
-        # companion-life-slice §1.4: one extra line of REAL availability
-        # (workday phase or active override) so "你最近在干嘛" answers from
-        # data. One line, availability vocabulary only -- the store never
-        # claims bodily experience, and this stays inside the self-life
-        # budget (a second block evicted user memories once, 11.4).
-        line = None
-        if self._companion_life is not None:
-            try:
-                from datetime import datetime as _dt
-
-                phase = await self._companion_life.derive_life_state(
-                    _dt.now().astimezone()
-                )
-                line = f"当前生活状态：{phase.summary}。"
-            except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
-                line = None
-        if line is None:
-            return SELF_LIFE_TEXT
-        return f"{SELF_LIFE_TEXT}\n{line}"
-
-    async def _prompt_life_recent(self, _user_text: str) -> str | None:
-        """Her real recent completions (B6), only when artifacts exist.
-
-        Every line cites the project title and the artifact version, so a reply
-        can reference something the user can open -- and the framing forbids
-        reading the record as lifestyle claims. No artifact, no contribution:
-        an honest empty beats an invented activity.
-        """
-        if self._activity is None:
-            return None
-        rows = await self._activity.recent_completions(limit=2)
-        if not rows:
-            return None
-        lines = [
-            f"- 「{row['title']}」第 {row['version']} 版已留下产物：{row['snippet']}"
-            for row in rows
-        ]
-        return (
-            "她最近真实完成的事（产物记录，可追溯；不是生活细节，不得外推）：\n"
-            + "\n".join(lines)
-        )
-
-    async def _prompt_committer_snapshot(self, _user_text: str) -> str | None:
-        if self._committer is None:
-            return None
-        snap = await self._committer.snapshot()
-        return (
-            f"当前认知快照 revision={snap.revision}："
-            "下方记忆、关系、情绪与关怀附件均来自同一已提交状态，"
-            "不包含未提交或已遗忘的内容。"
-        )
-
-    async def _prompt_relationship(self, _user_text: str) -> str | None:
-        if self._relationship is None:
-            return None
-        return await self._relationship.prompt_snippet()
-
-    async def _prompt_care(self, _user_text: str) -> str | None:
-        if self._care is None:
-            return None
-        parts = [self._care.non_dependency_prompt()]
-        prefs = await self._care.list_preferences(for_model=True)
-        if prefs:
-            tips = "；".join(p["preference"] for p in prefs[:5])
-            parts.append(f"用户关怀偏好：{tips}")
-        return "\n".join(part for part in parts if part)
-
-    async def _prompt_reflection(self, _user_text: str) -> str | None:
-        if self._reflection is None:
-            return None
-        refs = await self._reflection.list_active(limit=3)
-        if not refs:
-            return None
-        return "近期反思（非用户事实）：" + "；".join(r["text"] for r in refs[:3])
-
-    async def _prompt_critical_baseline(self, _user_text: str) -> str | None:
-        """Frame line for the frozen memory baseline (explicit CRITICAL facts).
-
-        Retrieval routing decides what is *relevant*; the baseline decides what
-        is *always present* -- an explicit boundary like 「别提工作」 must not
-        vanish exactly when the topic turns elsewhere (design:
-        memory-frozen-baseline-20261010). The frame is deliberately short: it
-        names the layer, while the CRITICAL assertions themselves are merged
-        into the retrieval fact pipeline (same ``assertion:{id}`` identity,
-        single point of presence, same E6 quote mechanics). The frame sits at
-        the top of the memory priority ladder but is still optional -- under
-        stress it drops before any fact does, never the other way round.
-        """
-        if self._cognition is None:
-            return None
-        rows = await self._cognition.critical_baseline_assertions(limit=8)
-        if not rows:
-            return None
-        return (
-            "长期记忆基线（显式声明的边界与重点，每轮在场）："
-            "下列 b=1 事实长期生效，不限于本轮话题。"
-        )
-
     async def _append_baseline_facts(self, context_items: list[ContextItem]) -> None:
         """Baseline facts for non-answer turns (abstain/clarify): no quotes.
 
@@ -968,45 +886,6 @@ class RunController:
                     * IMPORTANCE_PRIORITY_STEP,
                 )
             )
-
-    async def _prompt_tool_evidence(self, _user_text: str) -> str | None:
-        tool_notes = await self._store.recent_tool_evidence(4)
-        if not tool_notes:
-            return None
-        lines = "\n".join(f"- {n['kind']}：{n['content']}" for n in tool_notes)
-        return "近期工具记录（历史事实，供参考；不代表本次请求）：\n" + lines
-
-    async def _prompt_activity_agreements(self, _user_text: str) -> str | None:
-        if self._activity is None:
-            return None
-        agreements = await self._activity.active_agreements(for_model=True)
-        if not agreements:
-            return None
-        lines = "; ".join(a["text"] for a in agreements[:8])
-        return f"相处约定（应遵守）：{lines}"
-
-    async def _prompt_open_episodes(self, _user_text: str) -> str | None:
-        if self._episodes is None:
-            return None
-        open_eps = await self._episodes.list_open(limit=2)
-        if not open_eps:
-            return None
-        parts = []
-        for episode in open_eps:
-            summary = episode.get("subjective_summary") or ""
-            parts.append(f"{episode['title']}（{summary[:60]}）")
-        return "当前共同经历（已提交摘要，可继续）：" + "；".join(parts)
-
-    async def _prompt_intentions(self, user_text: str) -> str | None:
-        if self._intentions is None or extract_user_intentions(user_text):
-            return None
-        proposed = await self._intentions.propose(
-            cue=user_text, now=self._clock.now().isoformat()
-        )
-        if not proposed:
-            return None
-        lines = "；".join(item["action"] for item in proposed[:3])
-        return f"未完成的约定（只作候选，不要当成已经做完）：{lines}"
 
     async def _quote_for(self, assertion: Any, probe: Any) -> str | None:
         """The citation anchor for one selected fact, capped by leftover budget.
