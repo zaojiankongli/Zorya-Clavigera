@@ -124,17 +124,26 @@ def test_run_stream_does_not_acquire_the_memory_lock() -> None:
     interleaving is timing-dependent and cannot be forced reliably.
     """
     lines = RUNS_SOURCE.read_text(encoding="utf-8").splitlines()
-    start = next(
-        i for i, line in enumerate(lines)
-        if line.strip().startswith("async def _run_stream")
-    )
-    body: list[str] = []
-    for line in lines[start + 1 :]:
-        if re.match(r"    (async )?def ", line):
-            break
-        body.append(line)
-    offenders = [line.strip() for line in body if "_memory_lock" in line]
-    assert offenders == [], f"_run_stream now touches _memory_lock: {offenders}"
+    # The run task's own body plus the turn stages it calls (extracted from
+    # _run_stream_body; a lock taken there deadlocks the same way).
+    for method in (
+        "_run_stream",
+        "_run_stream_body",
+        "_build_memory_context",
+        "_tool_context",
+        "_record_context_trace",
+    ):
+        start = next(
+            i for i, line in enumerate(lines)
+            if line.strip().startswith(f"async def {method}(")
+        )
+        body: list[str] = []
+        for line in lines[start + 1 :]:
+            if re.match(r"    (async )?def ", line):
+                break
+            body.append(line)
+        offenders = [line.strip() for line in body if "_memory_lock" in line]
+        assert offenders == [], f"{method} now touches _memory_lock: {offenders}"
 
 
 def test_cancel_does_not_acquire_the_memory_lock() -> None:
