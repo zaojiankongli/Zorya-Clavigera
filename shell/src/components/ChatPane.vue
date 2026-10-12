@@ -160,6 +160,16 @@ async function toggleTalk() {
   .chat-starters { margin-top: 10px; gap: 6px; flex-wrap: nowrap; justify-content: flex-start; overflow-x: auto; width: 100%; padding-bottom: 4px; }
   .starter-hint { display: none; }
   .starter-button { font-size: 11px; padding: 6px 10px; flex-shrink: 0; }
+  /* The log must not be squeezed below the empty state's own height at this
+     width. The four cards above it (conversation heading, 近况, 她的生活, the
+     footer) take ~200px of a 484px card, and the composer another 124 -- so a
+     bare `flex: 1` left the log ~108px while the starter block needs ~150px,
+     putting the chips below the fold behind the composer (unreachable: the log
+     is not scrolled and the chips are past its scrollHeight at rest). The floor
+     shrinks the composer's share instead, and the composer has room to give
+     (56px min-height input, grows on demand). 176px = the empty state's
+     measured height + its padding. */
+  .chat-log { min-height: 176px; }
   /* The keyboard-shortcut hint costs a full composer row (~26px) on a screen
      where the chat log is the thing being squeezed — the 近况 card (D2.2)
      already took ~50px above it. Keyboard hints are meaningless on touch. */
