@@ -22,9 +22,9 @@ async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
     # stored override -- never raises, always answers something.
     if ctx.companion_life is None:
         return make_error("unavailable", "companion life not initialized")
-    from sora.ipc.server import _now_local
+    from sora.ipc.handlers import now_local
 
-    status = await ctx.companion_life.status(_now_local())
+    status = await ctx.companion_life.status(now_local())
     return make_conversation_event("life.state", {"life": status})
 
 
@@ -36,11 +36,11 @@ async def life_override_set(ctx: Any, envelope: Envelope) -> Envelope:
     days_raw = envelope.payload.get("days")
     from datetime import timedelta as _td
 
-    from sora.ipc.server import _now_local
+    from sora.ipc.handlers import now_local
 
     try:
         until = (
-            _now_local() + _td(days=float(days_raw))
+            now_local() + _td(days=float(days_raw))
             if days_raw not in (None, "")
             else None
         )
@@ -85,9 +85,9 @@ async def life_interest_add(ctx: Any, envelope: Envelope) -> Envelope:
         )
     except ValueError as exc:
         return make_error("life_error", str(exc))
-    from sora.ipc.server import _now_local
+    from sora.ipc.handlers import now_local
 
-    status = await ctx.companion_life.status(_now_local())
+    status = await ctx.companion_life.status(now_local())
     return make_conversation_event("life.state", {"life": status, "added": created})
 
 

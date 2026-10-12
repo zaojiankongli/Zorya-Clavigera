@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
 from copy import deepcopy
@@ -123,6 +124,18 @@ class _UtteranceAssetSink:
 
 
 _capability_catalog = None
+
+
+async def _pump_forever(tick, *, interval_s: float) -> None:
+    """Run a light presence loop forever; one failed tick never stops it."""
+    while True:
+        await asyncio.sleep(interval_s)
+        try:
+            await tick()
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - the loop outlives any tick
+            logger.debug("presence pump tick failed", exc_info=True)
 
 
 def _realtime_factory():
@@ -418,6 +431,7 @@ async def run_forever(
         episodes=episodes,
         goals=goals,
         initiatives=initiatives,
+        intentions=intentions,
         vault_service=vault_service,
         joint_attention=joint_attention,
         shared_activity=shared_activity,
@@ -515,10 +529,13 @@ async def run_forever(
     # Producer registry (architecture-evolution §A1): the two B3-era
     # producers migrate as the first entries; M4's remaining packages
     # (needs/agenda/ritual/energy) register alongside without touching the
-    # heartbeat again. The care producer's stage gate stays INSIDE the
+    # heartbeat again. Declarative deps: ``requires`` names ctx attributes,
+    # resolved and presence-checked by the registry each tick -- an absent
+    # store skips the producer loudly in the log instead of Nones sliding
+    # through closures. The care producer's stage gate stays INSIDE the
     # handler (it reads the relationship store asynchronously);
     # enabled_when is for synchronous gates only.
-    async def _run_life(now: datetime) -> Any:
+    async def _run_life(now, initiatives, intentions, activity):  # type: ignore[no-untyped-def]
         return await run_life_producers(
             now=now,
             initiatives=initiatives,
@@ -526,7 +543,7 @@ async def run_forever(
             activity=activity,
         )
 
-    async def _run_care(now: datetime) -> Any:
+    async def _run_care(now, initiatives, activity, relationship):  # type: ignore[no-untyped-def]
         return await run_care_offer_producer(
             now=now,
             initiatives=initiatives,
@@ -538,10 +555,18 @@ async def run_forever(
 
     _producer_registry = ProducerRegistry()
     _producer_registry = _producer_registry.register(
-        ProducerSpec(producer_id="b3_due_and_stalled", handler=_run_life)
+        ProducerSpec(
+            producer_id="b3_due_and_stalled",
+            handler=_run_life,
+            requires=("initiatives", "intentions", "activity"),
+        )
     )
     _producer_registry = _producer_registry.register(
-        ProducerSpec(producer_id="care_offer", handler=_run_care)
+        ProducerSpec(
+            producer_id="care_offer",
+            handler=_run_care,
+            requires=("initiatives", "activity", "relationship"),
+        )
     )
     # B2 life heartbeat: a single asyncio task ticking the life paths. The loop
     # object is always built so the runtime write entrance (R12) can start it on
@@ -600,15 +625,20 @@ async def run_forever(
             ctx.autonomy_last_reason = report.reason
         except Exception:  # noqa: BLE001 - never fail a tick over bookkeeping
             pass
-        # Life snapshot pump (architecture-evolution §A3): the shell's life
-        # card should follow her state without polling. One change-detection
-        # read per tick over the life-state cluster (phase, stage, interests
-        # digest); the digest is compared, not the payload -- a stable state
-        # emits nothing, per the quiet-discipline (安静是正常态).
+
+    async def _life_snapshot_tick() -> None:
+        # Life snapshot pump (architecture-evolution §A3), on its OWN loop:
+        # presence updates (she's off work, the stage moved) are not autonomy
+        # spending and must not sit behind AutonomyPolicy.enabled -- the
+        # heartbeat is off by default, and the shell's life card would never
+        # hear anything. Same change-detection discipline: a stable state
+        # emits nothing (安静是正常态).
         try:
+            from sora.ipc.server import _now_local
+
             snapshot: dict[str, Any] = {"life": None, "stage": None}
             if ctx.companion_life is not None:
-                snapshot["life"] = await ctx.companion_life.status(now)
+                snapshot["life"] = await ctx.companion_life.status(_now_local())
             if ctx.relationship is not None:
                 rel = await ctx.relationship.relationship()
                 snapshot["stage"] = rel.get("stage")
@@ -627,7 +657,7 @@ async def run_forever(
             if life and digest != _life_snapshot_pump.get("digest"):
                 _life_snapshot_pump["digest"] = digest
                 await ctx.emit("life.snapshot_changed", snapshot)
-        except Exception:  # noqa: BLE001 - the pump never fails the tick
+        except Exception:  # noqa: BLE001 - the pump never fails anything
             logger.debug("life snapshot pump skipped", exc_info=True)
 
     _life_snapshot_pump: dict[str, Any] = {}
@@ -685,17 +715,27 @@ async def run_forever(
     server.startup = _startup  # type: ignore[method-assign]
 
     logger.info("starting core providers=%s", provider_status)
+    _life_snapshot_task: asyncio.Task[None] | None = None
     try:
         # Started here rather than at construction so a failed gateway build
         # never leaves a ticking heartbeat behind.
         if heartbeat_should_run(autonomy_enabled(), ctx.autonomy_policy):
             life_loop.start()
+        # The snapshot pump is presence, not autonomy: always on, so the
+        # life card follows her state even with the heartbeat disabled.
+        _life_snapshot_task = asyncio.create_task(
+            _pump_forever(_life_snapshot_tick, interval_s=90.0),
+            name="life-snapshot-pump",
+        )
         await gateway.start()
         await server.serve()
     finally:
         # Shutdown order (A5): the heartbeat stops before anything it could
-        # observe disappear -- gateway, embedding, then engine.
+        # observe disappear -- gateway, embedding, then engine. The pump
+        # stops with it.
         await life_loop.stop()
+        if _life_snapshot_task is not None:
+            _life_snapshot_task.cancel()
         await gateway.close()
         await close_embedding(embedding)
         await dispose_engine(engine)

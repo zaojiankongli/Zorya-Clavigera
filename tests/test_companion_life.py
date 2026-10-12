@@ -13,6 +13,7 @@ proposes on stalled USER/SHARED steps only.
 from __future__ import annotations
 
 from datetime import datetime
+from pathlib import Path
 
 import pytest
 
@@ -355,3 +356,97 @@ async def test_self_life_prompt_gains_one_availability_line():
 
     # No life store: the static block ships unchanged.
     assert await contributors.self_life(None, "") == SELF_LIFE_TEXT
+
+
+# ---------------------------------------------------------------------------
+# Reflection pass (v2.1 §7): the four defects the first cut shipped with
+# ---------------------------------------------------------------------------
+
+
+def test_snapshot_event_is_declared_in_the_protocol():
+    """life.snapshot_changed was emitted but never declared -- the shell
+    received an event outside the EventType contract. The enum IS the
+    contract; an undeclared emission is a wire-surface drift."""
+    from sora.protocol.messages import EventType
+
+    assert EventType("life.snapshot_changed") is not None
+
+
+def test_snapshot_pump_lives_outside_the_autonomy_heartbeat():
+    """The pump sat inside _life_tick, and the heartbeat is OFF by default
+    (AutonomyPolicy.enabled=False): presence pushes would never fire for a
+    default install. The pin: the pump function is named and defined
+    OUTSIDE the tick body, and startup creates its own task unconditionally
+    while the heartbeat stays gated."""
+    source = (Path(__file__).resolve().parents[1] / "core" / "src" / "sora" / "app.py").read_text(
+        encoding="utf-8"
+    )
+    tick_body = source.split("async def _life_tick")[1].split("async def _life_snapshot_tick")[0]
+    assert "snapshot_changed" not in tick_body
+    assert "async def _life_snapshot_tick" in source
+    startup = source.split("logger.info(\"starting core providers=")[1]
+    assert "life-snapshot-pump" in startup
+    # and the heartbeat gate is still conditional (autonomy stays opt-in)
+    assert "if heartbeat_should_run(" in startup
+
+
+def test_producer_requires_resolve_from_ctx():
+    """The first cut registered producers with closures -- requires= was
+    dead code. Declarative deps must actually flow: the handler receives
+    exactly the ctx attributes named, and a missing required store skips
+    the producer."""
+    from datetime import datetime as _dt
+
+    from sora.application.producers import ProducerRegistry, ProducerSpec
+
+    calls: list[dict] = []
+
+    async def handler(now, alpha, beta):  # type: ignore[no-untyped-def]
+        calls.append({"now": now, "alpha": alpha, "beta": beta})
+        return None
+
+    class _Ctx:
+        alpha = "A"
+        beta = "B"
+
+    registry = ProducerRegistry().register(
+        ProducerSpec(
+            producer_id="probe", handler=handler, requires=("alpha", "beta")
+        )
+    )
+    resolved = registry.resolve(_Ctx())
+    assert len(resolved) == 1
+    _spec, deps = resolved[0]
+    assert deps == {"alpha": "A", "beta": "B"}
+
+    import asyncio
+
+    asyncio.run(handler(_dt(2026, 10, 12), **deps))
+    assert calls[0] == {"now": _dt(2026, 10, 12), "alpha": "A", "beta": "B"}
+
+    class _MissingBeta:
+        alpha = "A"
+
+    assert registry.resolve(_MissingBeta()) == []  # missing store skips, no raise
+
+
+def test_app_registers_producers_with_declared_requires():
+    """The real assembly uses requires (not closures) -- otherwise the
+    registry's dependency checking never runs in production."""
+    source = (Path(__file__).resolve().parents[1] / "core" / "src" / "sora" / "app.py").read_text(
+        encoding="utf-8"
+    )
+    assert 'requires=("initiatives", "intentions", "activity")' in source
+    assert 'requires=("initiatives", "activity", "relationship")' in source
+
+
+def test_life_handlers_do_not_import_back_into_server():
+    """Domain handler modules must not import from server.py -- the
+    dependency arrow is server -> handlers, or the table dispatch gains a
+    cycle that only shows up under a specific import order."""
+    handlers_dir = (
+        Path(__file__).resolve().parents[1] / "core" / "src" / "sora" / "ipc" / "handlers"
+    )
+    for module in handlers_dir.glob("*.py"):
+        text = module.read_text(encoding="utf-8")
+        assert "from sora.ipc.server import" not in text, module.name

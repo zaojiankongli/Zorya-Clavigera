@@ -48,7 +48,9 @@ _realtime_call_counter = count(1)
 
 def _now_local() -> datetime:
     """Local calendar clock for life-phase derivation (local day matters)."""
-    return datetime.now().astimezone()
+    from sora.ipc.handlers import now_local
+
+    return now_local()
 
 
 class CoreContext:
@@ -89,6 +91,7 @@ class CoreContext:
         episodes: Any | None = None,
         goals: Any | None = None,
         initiatives: Any | None = None,
+        intentions: Any | None = None,
         vault_service: Any | None = None,
         joint_attention: Any | None = None,
         shared_activity: Any | None = None,
@@ -147,6 +150,7 @@ class CoreContext:
         self.episodes = episodes
         self.goals = goals
         self.initiatives = initiatives
+        self.intentions = intentions
         self.vault_service = vault_service
         self.joint_attention = joint_attention
         self.shared_activity = shared_activity

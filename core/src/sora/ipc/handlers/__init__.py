@@ -14,7 +14,17 @@ existing IPC tests staying green.
 
 from __future__ import annotations
 
+from datetime import datetime
 from typing import Any
 
 Handler = Any  # async (CoreContext, Envelope) -> Envelope; typed loosely
 # because CoreContext lives in server.py (import would be circular here).
+
+
+def now_local() -> datetime:
+    """Local calendar clock for life-phase derivation (local day matters).
+
+    Lives here (not server.py) so domain handlers do not import BACK into
+    the server module -- the dependency arrow stays server -> handlers.
+    """
+    return datetime.now().astimezone()

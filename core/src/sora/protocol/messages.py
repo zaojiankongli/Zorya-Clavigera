@@ -159,6 +159,7 @@ class EventType(StrEnum):
     COGNITION_STATE = "cognition.state"
     PROJECT_STATE = "project.state"
     LIFE_STATE = "life.state"
+    LIFE_SNAPSHOT_CHANGED = "life.snapshot_changed"
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"

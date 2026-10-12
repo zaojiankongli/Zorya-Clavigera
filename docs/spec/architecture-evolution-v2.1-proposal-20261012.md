@@ -174,3 +174,37 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
   server.py 仍 ~2100 行；缝已修（新增能力不再加分支），存量随片消化。
 - R2 的 `enabled_when` 异步闸限制记入 docstring，防后来者把 async 塞进
   同步签名（首版实现里写坏过一次，删了）。
+
+## 7. 反思与第二批修正（2026-10-12，同日晚）
+
+首批落地后带着怀疑重读了一遍，四个实锤（全部已修 + 钉测试）：
+
+| # | 缺陷 | 为什么第一轮没抓住 | 修法 |
+|---|---|---|---|
+| F1 | **R2 requires 空转**：生产者用闭包注册，声明式依赖机制建成即死代码 | 测试测了 registry 单元行为，没测「真实装配是否用声明式」 | 两生产者改 `requires=("initiatives",...)` 声明式注册；`ctx` 补 `intentions` 属性；源码 pin 测试防回退 |
+| F2 | **协议漂移**：`life.snapshot_changed` Core 在发，EventType 枚举没有它 | pytest 只测 Core 侧；协议 TS 只查 CommandType 不查事件面（见 S7） | 枚举补 `LIFE_SNAPSHOT_CHANGED`；测试直接断言枚举可解析该事件 |
+| F3 | **快照泵被 autonomy 绑架**：泵住在 `_life_tick` 里，而心跳默认关（`AutonomyPolicy.enabled=False`）——默认安装下生活卡永远收不到推送 | e2e 走拉取路径（挂载时 load），推送路径无测试 | 泵拆独立 asyncio 任务（90s，`_pump_forever`），无条件启动、随 finally 取消；源码 pin：tick 体内无 snapshot 字样 + startup 有独立任务 + 心跳仍条件启动 |
+| F4 | **handlers 反向 import**：`handlers/life.py` import `server._now_local` 私有函数——表分发引入反向边，特定 import 序下成环 | 纯搬运纪律盯了逻辑没盯依赖方向 | `now_local()` 落 `handlers/__init__`，server 反向委托；测试扫全部 handler 模块断言无 `from sora.ipc.server import` |
+
+### 7.1 反思的方法论沉淀
+
+四条里三条的共同根因：**只测了单元没测装配**。registry 单测绿 ≠ 装配真
+用它；Core 发事件 ≠ 协议声明它；泵代码存在 ≠ 默认路径会跑到它。新增的
+四条 pin 测试全是「读 app.py/枚举源码断言接线形态」——这类测试廉价且
+防回退，今后每个架构片标配：**机制测试 + 装配 pin 各至少一条**。
+
+### 7.2 研究记录：仍开放的结构性议题（不急，记录在案）
+
+- **S6 CoreContext 膨胀**：ctx 已 40+ 属性，每片都在加（本批又加了
+  intentions/companion_life/selected_faces）。它现在是「依赖包 + 半事件
+  总线」双角色。方向的选项：a) 接受（显式优于魔法，成本是构造签名长）；
+  b) 按域分组（ctx.life / ctx.voice...）。倾向 a + R1 渐进迁移自然收缩
+  server.py 后再评估——现在拆是审美驱动，不是痛驱动。
+- **S7 事件面无清单**：F2 的根因之一。CommandType 有枚举+TS 生成，
+  **emit 的事件没有等价门**。轻修：generate_protocol.py 的 TS 生成已含
+  EventType（F2 修后 TS 会更新）；再进一步可在 protocol 包加「Core 实际
+  emit 集合 ⊆ EventType 枚举」的静态扫描。留给下一片（Needs）顺手做。
+- **ADR 表组漂移**：ADR §5 建议表组（`needs`/`body_state`/`schedule_
+  definitions` 等）与实际迁移 41 项的差异没人核对。方向：R5 的
+  register_tables 有了单一 DDL 登记处，可以派生「实际表清单 vs ADR 表组」
+  对照报告，ADR 修订时用。不阻塞任何片。
