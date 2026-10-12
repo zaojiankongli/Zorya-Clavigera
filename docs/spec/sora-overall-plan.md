@@ -1410,6 +1410,31 @@ Core 契约按需保留，防复活 pin 在 `tests/test_activity_step_catchup.py
 仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项。
 本节正文为 append-only 历史记录，顺读以本快照与节末最新增量为准。
 
+**当前增量（2026-10-12；生活轴三片 + 架构演进 v2.1 收尾）**：她自己的
+生活从「6 条写死 prompt」长成有状态、可问、可演化的一层——
+**她自己的生活片**（`companion-life-slice-20261012.md`）：`CompanionLifeStore`
+（迁移 0042）作息/覆盖/兴趣三态，`life.*` 六命令复活死枚举
+`life.status`，`relationship_stage` 四档派生（初始「朋友」），
+`care_offer` 生产者挚友解锁主动分忧，壳 `CompanionLifeCard`。
+**Needs 信号片**（`needs-signal-slice-20261012.md`）：八信号
+（`companion_needs`，迁移 0043）只由真实事件推动、衰减回中性，
+`needs.get` 只下发 band 不下发浮点，prompt 只报显著信号（安静纪律），
+care_offer 加 order≥0.6 双闸；顺手把 S7 事件面静态扫描立起来
+（首跑抓出 18 个在发未声明事件）。**care 反馈**（同日晚，补 needs §2
+最后一条钩子）：care_offer 被接受/拒绝经 `initiative_decide` 反哺信号
+（接受动 connection+order，拒绝只动 autonomy），装配 pin + 负对照。
+**聊天预算壳面**（`chat-budget-guard-20261011.md` §4）：设置页「今日聊天」
+行消费 `autonomy.status` 的 `chat_budget`，离线档位不假装备预算、
+未设维度不造分母。
+架构侧（`architecture-evolution-v2.1-proposal-20261012.md` §6–§9）：
+R1 命令表分发收尾（server.py 2124→394 行）、分层 import 门禁、
+CoreContext 契约（首跑抓出死字段 `episodes`）、ADR 表组与实际 schema
+双向绑定、建表单源（`ensure_*_tables` 取代从未被读取的登记表）、
+`identity.snapshot` 只读实现（自 9a4d0eb 起声明未实现的缺口）。
+累计全量 pytest **2075 passed / 10 skipped / 3 xfailed**，ruff 0.16.8 全
+范围绿。仍未做：真模型下「生活状态/倾向词影响语气」的对话级验收、
+真实跨日使用（H1）、30/90 天仿真（11.10）。
+
 **当前增量（2026-09-27）**：已完成 Migration `0026_shared_project_lifecycle`、
 不可变 typed `SharedProject`/`ProjectVersion`/`Contribution`/`Decision`/
 `OpenQuestion`/`NextStep` 与 `ProjectArtifactRegistry`；项目读路径使用 bounded
