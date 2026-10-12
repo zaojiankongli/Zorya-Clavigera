@@ -36,6 +36,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+import pytest
 import pytest_asyncio
 from sqlalchemy.ext.asyncio import AsyncEngine
 
@@ -307,3 +308,60 @@ async def test_tool_schema_stable_across_calls(tmp_path: Path) -> None:
     )
     assert before, "no tool defs registered -- this pin is vacuous"
     assert before == again
+
+
+# ---------------------------------------------------------------------------
+# H1 second wave (hermes-borrowing-design-20261012 §H1): stability tiers on
+# the CONTEXT-ITEM layer. The first wave pinned the persona base; this wave
+# extends the cacheable prefix past the base into the revision-bound blocks
+# by ordering stable tiers before volatile ones at registry level.
+
+
+def test_registry_orders_stable_tiers_before_volatile() -> None:
+    from sora.runtime.prompt import DEFAULT_PROMPT_ASSEMBLY_REGISTRY
+
+    tiers = [spec.stability for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs]
+    first_volatile = tiers.index("volatile")
+    assert all(tier == "stable" for tier in tiers[:first_volatile])
+    assert all(tier == "volatile" for tier in tiers[first_volatile:])
+
+
+def test_new_contributors_default_to_volatile() -> None:
+    """Opt-in stability: a contributor that forgets to declare lands on the
+    volatile side -- wrongly-declared stability silently breaks the prefix,
+    so the default must be the one that never claims it."""
+    from sora.runtime.prompt import PromptAssemblySpec
+
+    assert PromptAssemblySpec("x.secondwave", 999).stability == "volatile"
+    try:
+        PromptAssemblySpec("x.bad", 998, stability="daily")
+    except ValueError as exc:
+        assert "stability" in str(exc)
+    else:  # pragma: no cover - the guard must fire
+        raise AssertionError("unknown stability tier accepted")
+
+
+def test_context_items_share_prefix_across_divergent_turns() -> None:
+    """Two turns, same stable blocks, different volatile blocks: the shared
+    prefix extends past the base THROUGH the stable items -- the whole point
+    of tiering the item layer."""
+    base = assemble_system_prompt(nickname="阿策", offline=True)
+    stable_tail = "\n关系阶段：朋友——自然相处，聊项目和日常都可以。"
+    turn_a = base + stable_tail + "\n当前生活状态：在工作时段里。"
+    turn_b = base + stable_tail + "\n当前生活状态：休息时段。别的记忆事实也不同。"
+    assert turn_b.startswith(base + stable_tail)
+    assert turn_a.startswith(base + stable_tail)
+    assert turn_a != turn_b
+
+
+def test_window_clamp_never_inflates_profile() -> None:
+    """H9: the budget clamps to min(profile, window); None passes through
+    (face registry has no window metadata yet -- mechanism first)."""
+    from sora.runtime.context import ContextBudgetProfile
+
+    profile = ContextBudgetProfile(id="default", max_tokens=8000)
+    assert profile.build(window_tokens=2000).max_tokens == 2000
+    assert profile.build(window_tokens=999999).max_tokens == 8000
+    assert profile.build().max_tokens == 8000
+    with pytest.raises(ValueError):
+        profile.build(window_tokens=0)

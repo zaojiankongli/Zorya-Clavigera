@@ -18,16 +18,19 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 
 
 def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
+    # Stability ordering (hermes-borrowing H1, second wave): the five
+    # stable/revision-bound blocks render first, then volatile blocks in
+    # declared order -- the stable prefix is what provider caching matches.
     assert [spec.id for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs] == [
         "committer.snapshot",
-        "persona.self_life",
-        "needs.signal",
         "relationship.prompt_snippet",
         "care.prompt_context",
         "memory.critical_baseline",
+        "activity.active_agreements",
+        "persona.self_life",
+        "needs.signal",
         "reflection.list_active",
         "recent_tool_evidence",
-        "activity.active_agreements",
         "episodes.list_open",
         "intentions.propose",
         "life.recent",

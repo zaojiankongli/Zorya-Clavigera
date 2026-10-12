@@ -15,6 +15,15 @@ from sora.runtime.context import INSTRUCTION_CLASSES, ContextItem, InstructionCl
 PromptContextValue = str | ContextItem | None
 PromptStepHandler = Callable[[str], Awaitable[PromptContextValue]]
 
+# Stability tiers (hermes-borrowing H1): how likely a contributor's bytes
+# change between turns. STABLE contributors render into the prefix a
+# provider can cache (persona-shaped, revision-bound blocks); VOLATILE
+# ones change every turn (retrieval facts, live life state). Ordering by
+# (stability, order) keeps the stable prefix byte-identical across turns,
+# which is what provider-side prompt caching needs to actually hit.
+STABILITY_TIERS: tuple[str, ...] = ("stable", "context", "volatile")
+_STABILITY_RANK = {tier: rank for rank, tier in enumerate(STABILITY_TIERS)}
+
 
 @dataclass(frozen=True, slots=True)
 class PromptAssemblySpec:
@@ -27,6 +36,10 @@ class PromptAssemblySpec:
     priority: int = 0
     required: bool = False
     instruction_class: InstructionClass = "memory_fact"
+    # Default VOLATILE forces every new contributor to declare its tier
+    # consciously -- a wrongly-declared stable block silently breaks the
+    # cache prefix, so the safe default is the one that never claims it.
+    stability: str = "volatile"
 
     def __post_init__(self) -> None:
         if not self.id.strip():
@@ -38,13 +51,15 @@ class PromptAssemblySpec:
         if not self.section.strip():
             raise ValueError("prompt assembly step sections must be non-empty")
         if isinstance(self.priority, bool) or not isinstance(self.priority, int):
-            raise ValueError("prompt assembly step priorities must be integers")
+            raise ValueError("prompt assembly priorities must be integers")
         if not isinstance(self.required, bool):
-            raise ValueError("prompt assembly step required must be boolean")
+            raise ValueError("prompt assembly required must be boolean")
         if self.instruction_class not in INSTRUCTION_CLASSES:
             raise ValueError(
                 f"unknown prompt assembly instruction class: {self.instruction_class}"
             )
+        if self.stability not in _STABILITY_RANK:
+            raise ValueError(f"unknown prompt assembly stability: {self.stability}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,7 +76,18 @@ class PromptAssemblyRegistry:
         orders = [spec.order for spec in normalized]
         if len(orders) != len(set(orders)):
             raise ValueError("prompt assembly step orders must be unique")
-        object.__setattr__(self, "specs", tuple(sorted(normalized, key=lambda item: item.order)))
+        # Stability FIRST, then declared order: stable tiers render into the
+        # cacheable prefix regardless of when they were registered (H1).
+        object.__setattr__(
+            self,
+            "specs",
+            tuple(
+                sorted(
+                    normalized,
+                    key=lambda item: (_STABILITY_RANK[item.stability], item.order),
+                )
+            ),
+        )
 
     @classmethod
     def from_specs(cls, specs: Iterable[PromptAssemblySpec]) -> PromptAssemblyRegistry:
@@ -134,6 +160,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=40,
             instruction_class="subjective_interpretation",
+                    stability="volatile",
         ),
         PromptAssemblySpec(
             # Significant inner tendencies only; neutral signals contribute
@@ -145,6 +172,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=38,
             instruction_class="subjective_interpretation",
+                    stability="volatile",
         ),
         PromptAssemblySpec(
             "committer.snapshot",
@@ -154,6 +182,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=100,
             required=True,
             instruction_class="system_rule",
+                    stability="stable",
         ),
         PromptAssemblySpec(
             "relationship.prompt_snippet",
@@ -163,6 +192,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=85,
             required=True,
             instruction_class="system_rule",
+                    stability="stable",
         ),
         PromptAssemblySpec(
             "care.prompt_context",
@@ -172,6 +202,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=80,
             required=True,
             instruction_class="system_rule",
+                    stability="stable",
         ),
         PromptAssemblySpec(
             # The frozen memory baseline frame (H2): names the layer of
@@ -185,6 +216,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="baseline",
             priority=CRITICAL_BASELINE_PRIORITY,
             instruction_class="memory_fact",
+                    stability="stable",
         ),
         PromptAssemblySpec(
             "reflection.list_active",
@@ -193,6 +225,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="reflection",
             priority=45,
             instruction_class="subjective_interpretation",
+                    stability="volatile",
         ),
         PromptAssemblySpec(
             "recent_tool_evidence",
@@ -201,6 +234,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="tools",
             priority=60,
             instruction_class="historical_quote",
+                    stability="volatile",
         ),
         PromptAssemblySpec(
             "activity.active_agreements",
@@ -210,6 +244,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=90,
             required=True,
             instruction_class="system_rule",
+                    stability="stable",
         ),
         PromptAssemblySpec(
             "episodes.list_open",
@@ -218,6 +253,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="episodes",
             priority=55,
             instruction_class="subjective_interpretation",
+                    stability="volatile",
         ),
         PromptAssemblySpec(
             "intentions.propose",
@@ -226,6 +262,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="intentions",
             priority=50,
             instruction_class="subjective_interpretation",
+                    stability="volatile",
         ),
         PromptAssemblySpec(
             # Her real recent completions (B6): artifact records she may cite.
@@ -237,6 +274,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=LIFE_RECENT_PRIORITY,
             instruction_class="historical_quote",
+                    stability="volatile",
         ),
     )
 )

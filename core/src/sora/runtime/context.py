@@ -198,11 +198,27 @@ class ContextBudgetProfile:
         if not isinstance(self.budget_registry, ContextBudgetRegistry):
             raise ValueError("context budget profile registry must be a ContextBudgetRegistry")
 
-    def build(self) -> PromptContextBuilder:
-        """Create a builder bound to this allow-listed profile."""
+    def build(self, *, window_tokens: int | None = None) -> PromptContextBuilder:
+        """Create a builder bound to this allow-listed profile.
 
+        ``window_tokens`` clamps the budget to the ACTIVE model face's
+        window (hermes-borrowing H9): every profile's well-meaning default
+        can otherwise conspire to exceed a small-window model. None passes
+        the profile through unchanged -- the face registry does not yet
+        carry window metadata, so the mechanism ships first and the data
+        follows (declared open, not faked).
+        """
+        effective = self.max_tokens
+        if window_tokens is not None:
+            if (
+                isinstance(window_tokens, bool)
+                or not isinstance(window_tokens, int)
+                or window_tokens <= 0
+            ):
+                raise ValueError("window_tokens must be a positive integer")
+            effective = min(self.max_tokens, window_tokens)
         return PromptContextBuilder(
-            max_tokens=self.max_tokens,
+            max_tokens=effective,
             budget_registry=self.budget_registry,
             profile_id=self.id,
         )
