@@ -274,6 +274,24 @@ class InitiativeStore:
                 payloads.append(parsed)
         return payloads
 
+    async def kind_of(self, candidate_id: str) -> str | None:
+        """The candidate's kind, or None when it never existed.
+
+        Read by the feedback paths (needs-signal-slice §2): a decision on a
+        care offer moves her signals, and knowing which decision just happened
+        is the only way to tell a care outcome from any other candidate. The
+        state is NOT selected: the caller has already written it, so a filter
+        here would silently turn a decided-but-wrong row into "no feedback".
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT kind FROM initiative_candidates WHERE candidate_id = :id"),
+                    {"id": candidate_id},
+                )
+            ).first()
+        return str(row[0]) if row is not None else None
+
     async def propose(
         self,
         *,

@@ -251,6 +251,42 @@ async def autonomy_status(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("autonomy.state", status)
 
 
+async def _care_offer_feedback(
+    ctx: Any, *, kind: str | None, candidate_id: str, accept: bool
+) -> None:
+    """A decided care offer moves her signals (needs-signal-slice §2).
+
+    The needs slice's registered follow-up: care accept fed connection and
+    order, a refusal trimmed autonomy — "she offered and was turned down".
+    Without it the signals only ever see step outcomes, so the one event
+    that most directly concerns her own initiative went unrecorded.
+
+    Best-effort by the same rule as the step hook in app.py: the decision is
+    already persisted and the reply is already shaped, so a failed signal
+    write must not turn a recorded decision into an IPC error. The `kind`
+    argument lets the caller skip the read entirely when it already knows
+    the candidate is not a care offer; the IPC path passes None and reads it.
+    """
+    if getattr(ctx, "needs", None) is None:
+        return
+    try:
+        from sora.application.life_loop import CARE_OFFER_KIND
+
+        if kind is None:
+            kind = await ctx.initiatives.kind_of(candidate_id)
+        if kind != CARE_OFFER_KIND:
+            return
+        await ctx.needs.apply_event(
+            deltas=(
+                {"connection": 0.06, "order": 0.06} if accept else {"autonomy": -0.02}
+            ),
+            source="care_offer_" + ("accepted" if accept else "rejected"),
+            now_iso=datetime.now(UTC).isoformat(),
+        )
+    except Exception:  # noqa: BLE001 - never fail the decision over bookkeeping
+        logger.debug("care offer needs feedback skipped", exc_info=True)
+
+
 async def initiative_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.initiatives is None:
         return make_error("unavailable", "initiatives not initialized")
@@ -294,6 +330,7 @@ async def initiative_decide(ctx: Any, envelope: Envelope) -> Envelope:
     cid = str(envelope.payload.get("candidate_id", ""))
     accept = bool(envelope.payload.get("accept", False))
     res = await ctx.initiatives.decide(cid, accept=accept)
+    await _care_offer_feedback(ctx, kind=None, candidate_id=cid, accept=accept)
     return make_conversation_event("initiative.state", res)
 
 

@@ -115,8 +115,11 @@ F2 类漂移（发了没声明）从此有门。
   ——原设计「单日轮数」需要不存在的 count_messages，改为 seq 代理，
   spec §2 表相应更新）；步骤成功/失败钩在心跳 report（reason
   =="executed" / =="budget_exhausted"+candidate_id）；兴趣 touch 钩在
-  handler（curiosity +0.03）。care_offer 接受/拒绝的信号反馈**未做**
-  （initiative.decide 通路在壳侧聚合，钩点要进仲裁器，留下一片）。
+  handler（curiosity +0.03）。~~care_offer 接受/拒绝的信号反馈**未做**
+  （initiative.decide 通路在壳侧聚合，钩点要进仲裁器，留下一片）。~~
+  **已补（2026-10-12 收尾批三）**：钩点落在 IPC handler
+  `initiative_decide` 内（不是仲裁器——decide 是唯一写终态的持久点，
+  仲裁只负责「能不能浮出」），见下文「收尾批三：care 反馈」。
 - **§3 衰减**：挂快照泵（每 90s 一次向 0.5 回归，步进不越过中性点；
   rest 的工作日额外漂移**未做**——先让基线衰减跑起来看真实速率）。
 - **§3 双闸**：`run_care_offer_producer(needs=)`，order ≥ 0.6；未接线
@@ -146,5 +149,43 @@ F2 类漂移（发了没声明）从此有门。
   sqlcipher3==0.6.2` 装回——AGENTS.md 记载的 sync 剪裁坑，本轮实踩）；
   ruff / 协议 TS（重生成）/ shell build / e2e_ui / acceptance_smoke /
   doc_claims 全绿。
-- 已知未做（§7.1 已列）：care 接受/拒绝信号反馈、rest 工作日漂移、
-  真实模型下「倾向词影响语气」的对话级验收（offline 冒烟通过）。
+- 已知未做（§7.1 已列）：~~care 接受/拒绝信号反馈~~ **已补（见
+  §7.3）**、rest 工作日漂移、真实模型下「倾向词影响语气」的对话级
+  验收（offline 冒烟通过）。
+
+### 7.3 收尾批三：care 反馈（2026-10-12，补 §2 的最后一条钩子）
+
+§2 表里注册的「care_offer 被接受/被拒绝」当时判为「钩点要进仲裁器」
+而留下一片。复查发现判断错在位置：**arbitrate 只决定「能不能浮出」，
+`decide` 才是唯一写终态的持久点**（`InitiativeStore.decide` 的 UPDATE），
+壳侧聚合只影响展示。钩子因此落在 `ipc/handlers/autonomy.py` 的
+`initiative_decide` 内，一个真实事件的落点。
+
+实现约束（三条，都是纪律不是偏好）：
+
+1. **只读 kind，不读 state**：`InitiativeStore` 新增 `kind_of(candidate_id)`。
+   kind 在 decide 前后不变，而 state 已经被本方法写过——按 state 过滤会把
+   「决定成功但状态不符预期」静默降级成「没有反馈」。
+2. **方向不对称**：接受动 `connection +0.06 / order +0.06`，拒绝只动
+   `autonomy −0.02`。拒绝不是冷落用户（不动 connection），是她自己的提议
+   被否；把两种方向压成「发生了一次决定」会丢掉信号存在的全部意义。
+3. **best-effort**：决定已落库、应答已成形，信号写失败不得把已记录的决定
+   变成 IPC 错误（与 app.py 的 step 钩同一规则）。
+
+非 care 候选（ask/act/wait/silence）一律静默：ask 被拒不是关于她主动性
+的陈述，act 的接受已由 step 钩记账，两者不能再算一次。
+
+**测试**（`tests/test_needs_signals.py`，新增 4 条，共 12 条）：
+
+- `test_care_offer_decision_feeds_needs`：双方向 + ledger 的 source 记账。
+- `test_care_offer_feedback_ignores_other_kinds`：`kind_of` 返回 `ask` 时
+  八个信号一个都不动。
+- `test_care_offer_feedback_without_needs_is_inert`：needs 未接线时 inert。
+- `test_initiative_decide_feeds_care_needs`：**装配 pin**——真实
+  `InitiativeStore` + 真实 `handle_command(INITIATIVE_DECIDE)`，
+  断言 handler 真的调了辅助函数。负对照：删掉那一行调用，本条转红
+  （这是 R5/F1「机制建好没人读」失败模式的标准护栏）。
+
+**门**：定向 `test_needs_signals.py` 12 passed；相关回归
+`test_goals_decision / test_initiative_arbitration / test_companion_life /
+test_life_loop` 49 passed；ruff 全范围绿；协议零漂移；`doc_claims` OK。
