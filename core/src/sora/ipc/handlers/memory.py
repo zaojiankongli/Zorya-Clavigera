@@ -1,0 +1,212 @@
+"""Memory, retrieval index, entities, attention and agreements.
+
+Moved verbatim from server.py's if-chain (architecture-evolution §A2, R1).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sora.protocol import (
+    CommandType,
+    Envelope,
+    make_conversation_event,
+    make_error,
+)
+
+logger = logging.getLogger(__name__)
+
+
+async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    q = str(envelope.payload.get("query", ""))
+    hits = await ctx.cognition.search_active(q, limit=int(envelope.payload.get("limit", 8)))
+    return make_conversation_event(
+        "memory.state",
+        {
+            "query": q,
+            "hits": [
+                {
+                    "id": a.id,
+                    "subject": a.subject,
+                    "predicate": a.predicate,
+                    "object": a.object,
+                    "display": a.display(),
+                    "confidence": a.confidence,
+                    "source_evidence_id": a.source_evidence_id,
+                    "created_at": a.created_at,
+                }
+                for a in hits
+            ],
+        },
+    )
+
+
+async def memory_forget(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    aid = str(envelope.payload.get("assertion_id", ""))
+    ok = (
+        await ctx.runs.forget_memory(aid)
+        if ctx.runs is not None
+        else await ctx.cognition.forget_assertion(aid)
+    )
+    return make_conversation_event("memory.state", {"forgotten": ok, "assertion_id": aid})
+
+
+async def memory_explain(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    detail = await ctx.cognition.explain(str(envelope.payload.get("assertion_id", "")))
+    return make_conversation_event("memory.state", {"explanation": detail})
+
+
+async def memory_working(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    wm = await ctx.cognition.load_working_memory()
+    facts = await ctx.cognition.user_model_facts()
+    return make_conversation_event("memory.state", {"working": wm, "user_facts": facts})
+
+
+async def entity_resolve(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.entities is None:
+        return make_error("unavailable", "entities not initialized")
+    label = str(envelope.payload.get("label", ""))
+    etype = str(envelope.payload.get("type", "person"))
+    try:
+        ent = await ctx.entities.resolve_or_create(label, entity_type=etype)
+    except ValueError as exc:
+        return make_error("entity_error", str(exc))
+    return make_conversation_event("cognition.state", {"entity": ent})
+
+
+async def attention_get(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.attention is None:
+        return make_error("unavailable", "attention not initialized")
+    focus = await ctx.attention.get_focus()
+    return make_conversation_event("cognition.state", {"attention": focus})
+
+
+async def metacog_claims(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.metacog is None:
+        return make_error("unavailable", "metacognition not initialized")
+    claims = await ctx.metacog.last_claims(limit=int(envelope.payload.get("limit", 10)))
+    return make_conversation_event("cognition.state", {"claims": claims})
+
+
+async def evidence_recent(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    cid = str(envelope.payload.get("conversation_id", "")).strip()
+    if not cid:
+        # Not "everything recent, anywhere": a picker's scope is the
+        # conversation on screen, and the unscoped shape sorts the whole
+        # ledger. Requiring it keeps this an index range read.
+        return make_error("invalid_request", "conversation_id required")
+    try:
+        limit = int(envelope.payload.get("limit", 8))
+    except (TypeError, ValueError):
+        return make_error("invalid_request", "limit must be a number")
+    # Citable only: evidence the user forgot stays in the raw ledger for
+    # management but must not be pickable as the ground for new work.
+    items = await ctx.cognition.recent_citable_evidence(conversation_id=cid, limit=limit)
+    return make_conversation_event("evidence.recent", {"items": items})
+
+
+async def agreement_list(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.activity is None:
+        return make_error("unavailable", "activity not initialized")
+    ags = await ctx.activity.active_agreements()
+    return make_conversation_event("agreement.state", {"agreements": ags})
+
+
+async def agreement_add(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.activity is None:
+        return make_error("unavailable", "activity not initialized")
+    text_content = str(envelope.payload.get("text", "")).strip()
+    if not text_content:
+        return make_error("agreement_error", "text required")
+    try:
+        ag = await ctx.activity.propose_agreement(
+            text_content=text_content,
+            source=str(envelope.payload.get("source", "user")),
+            actor=str(envelope.payload.get("actor", "user")),
+            source_evidence_id=(
+                str(envelope.payload["source_evidence_id"])
+                if envelope.payload.get("source_evidence_id")
+                else None
+            ),
+        )
+    except ValueError as exc:
+        return make_error("agreement_error", str(exc))
+    return make_conversation_event("agreement.state", {"agreement": ag})
+
+
+async def agreement_supersede(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.activity is None:
+        return make_error("unavailable", "activity not initialized")
+    aid = str(envelope.payload.get("agreement_id", ""))
+    new_text = envelope.payload.get("text")
+    try:
+        res = await ctx.activity.supersede_agreement(
+            aid,
+            str(new_text) if new_text else None,
+            actor=str(envelope.payload.get("actor", "user")),
+            source_evidence_id=(
+                str(envelope.payload["source_evidence_id"])
+                if envelope.payload.get("source_evidence_id")
+                else None
+            ),
+        )
+    except ValueError as exc:
+        return make_error("agreement_error", str(exc))
+    return make_conversation_event("agreement.state", res)
+
+
+async def index_drain(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.indexing is None:
+        return make_error("unavailable", "indexing not initialized")
+    sid = str(envelope.payload.get("space_id", "assertions-v1"))
+    res = await ctx.indexing.drain_outbox(space_id=sid)
+    stats = await ctx.indexing.stats(sid)
+    return make_conversation_event("index.state", {"drain": res, "stats": stats})
+
+
+async def index_rebuild(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.indexing is None:
+        return make_error("unavailable", "indexing not initialized")
+    sid = str(envelope.payload.get("space_id", "assertions-v1"))
+    try:
+        res = await ctx.indexing.rebuild_index(space_id=sid)
+    except ValueError as exc:
+        return make_error("index_error", str(exc))
+    return make_conversation_event("index.state", {"rebuild": res})
+
+
+async def index_stats(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.indexing is None:
+        return make_error("unavailable", "indexing not initialized")
+    sid = str(envelope.payload.get("space_id", "assertions-v1"))
+    stats = await ctx.indexing.stats(sid)
+    return make_conversation_event("index.state", {"stats": stats})
+
+
+HANDLERS = {
+    CommandType.MEMORY_SEARCH: memory_search,
+    CommandType.MEMORY_FORGET: memory_forget,
+    CommandType.MEMORY_EXPLAIN: memory_explain,
+    CommandType.MEMORY_WORKING: memory_working,
+    CommandType.ENTITY_RESOLVE: entity_resolve,
+    CommandType.ATTENTION_GET: attention_get,
+    CommandType.METACOG_CLAIMS: metacog_claims,
+    CommandType.EVIDENCE_RECENT: evidence_recent,
+    CommandType.AGREEMENT_LIST: agreement_list,
+    CommandType.AGREEMENT_ADD: agreement_add,
+    CommandType.AGREEMENT_SUPERSEDE: agreement_supersede,
+    CommandType.INDEX_DRAIN: index_drain,
+    CommandType.INDEX_REBUILD: index_rebuild,
+    CommandType.INDEX_STATS: index_stats,
+}

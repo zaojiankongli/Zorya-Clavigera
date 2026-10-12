@@ -566,7 +566,7 @@ async def test_external_exchange_marks_call_modality(engine: AsyncEngine) -> Non
 
 
 async def test_tts_style_line_composes_from_mood_and_relationship() -> None:
-    from sora.ipc.server import _tts_style_line
+    from sora.ipc.handlers.voice import _tts_style_line
 
     class _Emotion:
         async def current_mood(self):
@@ -587,7 +587,7 @@ async def test_tts_style_line_composes_from_mood_and_relationship() -> None:
 
 
 async def test_tts_style_line_none_without_states() -> None:
-    from sora.ipc.server import _tts_style_line
+    from sora.ipc.handlers.voice import _tts_style_line
 
     class _Broken:
         async def current_mood(self):

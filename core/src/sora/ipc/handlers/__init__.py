@@ -1,15 +1,15 @@
 """Per-domain command handler tables (architecture-evolution v2.1 §A2).
 
 Each module in this package exports ``HANDLERS: dict[CommandType, Handler]``
-for one domain; ``sora.ipc.server.handle_command`` resolves commands through
-the merged table first and falls back to the legacy if-chain while domains
-migrate. Handlers are plain ``async def (ctx, envelope) -> Envelope`` -- the
-CoreContext is the dependency bundle, unchanged.
+for one domain; ``sora.ipc.server.handle_command`` resolves every command
+through the merged table (the legacy if-chain is gone). Handlers are plain
+``async def (ctx, envelope) -> Envelope`` -- the CoreContext is the
+dependency bundle, unchanged. A new command is a new entry in its domain's
+table; a new domain is a new module listed in ``_merged_command_handlers``.
 
-Migration discipline: MOVE ONLY. A domain's branches are copied verbatim
-from the if-chain (same guards, same error codes, same payloads); the wire
-surface is pinned by the protocol regeneration having no diff and by the
-existing IPC tests staying green.
+The R1 migration was MOVE ONLY: every branch body is AST-identical to the
+if-chain it came from (same guards, error codes, payloads). The one dropped
+branch was an unreachable duplicate ``identity.get``.
 """
 
 from __future__ import annotations

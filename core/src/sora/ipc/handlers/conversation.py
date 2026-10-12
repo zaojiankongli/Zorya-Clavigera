@@ -1,0 +1,147 @@
+"""Conversation turns and tool operations.
+
+Moved verbatim from server.py's if-chain (architecture-evolution §A2, R1).
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from sora.protocol import (
+    CommandType,
+    Envelope,
+    make_conversation_event,
+    make_error,
+)
+
+logger = logging.getLogger(__name__)
+
+
+async def conversation_send(ctx: Any, envelope: Envelope) -> Envelope:
+    # Speech-authority gate (model-face-routing §4.4): a live realtime
+    # session OWNS the floor -- a typed turn here would dispatch a second
+    # model turn whose audio plays over the call. Refuse loudly; the user
+    # intent (typing during a call) is better served by ending the call
+    # first than by silently racing it. Checked before the initialization
+    # guards: a stale sessions marker must answer this question even when
+    # other subsystems are half-initialized in a minimal context.
+    if ctx._realtime is not None:
+        return make_error(
+            "voice_error",
+            "语音通话进行中，暂不能发送文字消息；请先结束通话（voice.omni.stop）。",
+        )
+    if ctx.runs is None or ctx.conversations is None:
+        return make_error("unavailable", "conversation not initialized")
+    text = str(envelope.payload.get("text", ""))
+    cid = envelope.payload.get("conversation_id")
+    nickname = None
+    if ctx.onboarding is not None:
+        try:
+            snap = await ctx.onboarding.snapshot()
+            nickname = snap.nickname
+        except Exception:
+            nickname = None
+    try:
+        started = await ctx.runs.send(
+            conversation_id=str(cid) if cid else None,
+            text=text,
+            nickname=nickname,
+        )
+    except ValueError as exc:
+        return make_error("conversation_error", str(exc))
+    return make_conversation_event("conversation.ack", started)
+
+
+async def conversation_cancel(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.runs is None:
+        return make_error("unavailable", "conversation not initialized")
+    run_id = str(envelope.payload.get("run_id", ""))
+    ok = await ctx.runs.cancel(run_id)
+    return make_conversation_event(
+        "conversation.run_state",
+        {"run_id": run_id, "status": "cancelled" if ok else "unknown"},
+    )
+
+
+async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.conversations is None:
+        return make_error("unavailable", "conversation not initialized")
+    cid = str(envelope.payload.get("conversation_id", ""))
+    limit = int(envelope.payload.get("limit", 100) or 100)
+    rows = await ctx.conversations.history(cid, limit=limit)
+    messages = [
+        {
+            "id": m.id,
+            "role": m.role,
+            "content": m.content,
+            "status": m.status,
+            "run_id": m.run_id,
+            "seq": m.seq,
+            "created_at": m.created_at,
+        }
+        for m in rows
+    ]
+    return make_conversation_event(
+        "conversation.history_state",
+        {"conversation_id": cid, "messages": messages},
+    )
+
+
+async def tool_save_note(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.tools is None:
+        return make_error("unavailable", "tools not initialized")
+    text = str(envelope.payload.get("text", ""))
+    key = str(envelope.payload.get("idempotency_key", "")) or None
+    result = await ctx.tools.propose(
+        name="save_note",
+        args={"text": text, "idempotency_key": key or ""},
+        idempotency_key=key,
+    )
+    return make_conversation_event("tool.result", result)
+
+
+async def tool_propose(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.tools is None:
+        return make_error("unavailable", "tools not initialized")
+    name = str(envelope.payload.get("name", ""))
+    args = dict(envelope.payload.get("args") or {})
+    key = envelope.payload.get("idempotency_key")
+    result = await ctx.tools.propose(
+        name=name, args=args, idempotency_key=str(key) if key else None
+    )
+    return make_conversation_event("tool.result", result)
+
+
+async def tool_approve(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.tools is None:
+        return make_error("unavailable", "tools not initialized")
+    oid = str(envelope.payload.get("operation_id", ""))
+    result = await ctx.tools.approve(oid)
+    return make_conversation_event("tool.result", result)
+
+
+async def tool_reject(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.tools is None:
+        return make_error("unavailable", "tools not initialized")
+    oid = str(envelope.payload.get("operation_id", ""))
+    result = await ctx.tools.reject(oid)
+    return make_conversation_event("tool.result", result)
+
+
+async def tool_manifest(ctx: Any, envelope: Envelope) -> Envelope:
+    from sora.capability.tools import list_tool_manifest
+
+    return make_conversation_event("tool.result", {"manifest": list_tool_manifest()})
+
+
+HANDLERS = {
+    CommandType.CONVERSATION_SEND: conversation_send,
+    CommandType.CONVERSATION_CANCEL: conversation_cancel,
+    CommandType.CONVERSATION_HISTORY: conversation_history,
+    CommandType.TOOL_SAVE_NOTE: tool_save_note,
+    CommandType.TOOL_PROPOSE: tool_propose,
+    CommandType.TOOL_APPROVE: tool_approve,
+    CommandType.TOOL_REJECT: tool_reject,
+    CommandType.TOOL_MANIFEST: tool_manifest,
+}

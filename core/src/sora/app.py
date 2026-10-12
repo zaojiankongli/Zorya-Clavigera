@@ -669,7 +669,7 @@ async def run_forever(
         # hear anything. Same change-detection discipline: a stable state
         # emits nothing (安静是正常态).
         try:
-            from sora.ipc.server import _now_local
+            from sora.ipc.handlers import now_local as _now_local
 
             snapshot: dict[str, Any] = {"life": None, "stage": None}
             if ctx.companion_life is not None:
