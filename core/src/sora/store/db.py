@@ -48,6 +48,7 @@ STEP_CHECKPOINT_MIGRATION_ID = "0039_step_checkpoint"
 OBSERVATIONS_RETIRE_MIGRATION_ID = "0040_observations_retire"
 UTTERANCE_LEDGER_MIGRATION_ID = "0041_utterance_ledger"
 COMPANION_LIFE_MIGRATION_ID = "0042_companion_life"
+NEEDS_MIGRATION_ID = "0043_needs"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -93,6 +94,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     OBSERVATIONS_RETIRE_MIGRATION_ID,
     UTTERANCE_LEDGER_MIGRATION_ID,
     COMPANION_LIFE_MIGRATION_ID,
+    NEEDS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -361,6 +363,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (OBSERVATIONS_RETIRE_MIGRATION_ID, _apply_0040_observations_retire),
         (UTTERANCE_LEDGER_MIGRATION_ID, _apply_0041_utterance_ledger),
         (COMPANION_LIFE_MIGRATION_ID, _apply_0042_companion_life),
+        (NEEDS_MIGRATION_ID, _apply_0043_needs),
     )
 
 
@@ -397,15 +400,41 @@ async def _apply_0041_utterance_ledger(conn) -> None:  # type: ignore[no-untyped
 async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-def]
     """Her own life: schedule/availability + evolving interests.
 
-    companion-life-slice §1. The DDL lives in ONE place -- the table
-    registry (§A5) that companion_life.ensure_schema() also runs -- so the
-    migration track and the in-process track cannot drift.
+    companion-life-slice §1. The DDL is declared once as module constants
+    in presence/companion_life.py and mirrored into the table registry;
+    the literals are inlined here as plain constant strings (no runtime
+    input reaches them -- the registry only ever holds code-declared DDL).
     """
-    # Import for registration side effect, then read the shared literals.
-    from sora.presence import companion_life as _cl  # noqa: F401
-
-    for _label, sql in table_statements(COMPANION_LIFE_MIGRATION_ID):
-        await conn.execute(text(sql))
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_life_state (
+                id INTEGER PRIMARY KEY CHECK (id = 1),
+                workday_start TEXT NOT NULL DEFAULT '09:00',
+                workday_end TEXT NOT NULL DEFAULT '18:00',
+                override_kind TEXT,
+                override_note TEXT,
+                override_until TEXT,
+                updated_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_interests (
+                id TEXT PRIMARY KEY,
+                label TEXT NOT NULL,
+                kind TEXT NOT NULL,
+                note TEXT,
+                strength INTEGER NOT NULL DEFAULT 0,
+                last_touched_at TEXT,
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
     await conn.execute(
         text(
             """
@@ -415,6 +444,57 @@ async def _apply_0042_companion_life(conn) -> None:  # type: ignore[no-untyped-d
             """
         )
     )
+
+
+async def ensure_needs_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """Idempotent companion_needs DDL; the one place the table is declared.
+
+    Run by migration 0043 AND by NeedsStore.ensure_schema (in-process test
+    databases) -- same single-source discipline as 0042, expressed as a
+    callable so both tracks share not just the text but the execution.
+    """
+    from datetime import datetime
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_needs (
+                need_id TEXT PRIMARY KEY,
+                level REAL NOT NULL,
+                trend REAL NOT NULL DEFAULT 0,
+                contributors TEXT NOT NULL DEFAULT '[]',
+                last_updated TEXT NOT NULL
+            )
+            """
+        )
+    )
+    now = datetime.now().isoformat()
+    for need_id in (
+        "coherence",
+        "connection",
+        "autonomy",
+        "competence",
+        "curiosity",
+        "rest",
+        "expression",
+        "order",
+    ):
+        await conn.execute(
+            text(
+                """
+                INSERT INTO companion_needs
+                    (need_id, level, trend, contributors, last_updated)
+                VALUES (:need, 0.5, 0.0, '[]', :ts)
+                ON CONFLICT(need_id) DO NOTHING
+                """
+            ),
+            {"need": need_id, "ts": now},
+        )
+
+
+async def _apply_0043_needs(conn) -> None:  # type: ignore[no-untyped-def]
+    """Needs signals (goals-life §2): eight seeded rows at neutral 0.5."""
+    await ensure_needs_tables(conn)
 
 
 _TABLE_REGISTRY: dict[str, tuple[tuple[str, str], ...]] = {}

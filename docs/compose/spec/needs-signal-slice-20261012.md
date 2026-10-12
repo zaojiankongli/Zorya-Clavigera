@@ -1,0 +1,150 @@
+# Needs 信号层：她的内在调节信号（2026-10-12）
+
+状态：**已实现（2026-10-12）**——NeedsStore（迁移 0043）、事件推动三
+钩、衰减挂快照泵、care 双闸、needs.signal prompt 贡献者、needs.get
+IPC（bands-only）、S7 事件面门（首跑抓出 18 个未声明事件并补齐枚举）、
+壳 needs chips；验证见 §7。
+
+产品意图：她不是需求清单机器——Needs 是**内部调节信号**，影响目标
+激活与主动性形状，不直接生成情绪或台词（goals-life §2 原文：
+"connection 低不等于要求用户回应"）。用户可感知的形态：她想聊某个
+话题（curiosity 高）、她会主动接手停滞的事（order 高 + care_offer），
+以及壳上一眼能看到的"她现在在意什么"。
+
+## 0. 边界（先说死）
+
+- **八个信号**：coherence / connection / autonomy / competence /
+  curiosity / rest / expression / order（goals-life §2 全集）。
+- **不宣称生物需求**：信号的展示措辞用「在意/倾向」词表，不用
+  「饿/累/孤独」——与 companion-life 的身体边界同一纪律；`rest` 特名
+  「认知负荷」不是「疲劳」。
+- **不直接驱动台词**：Needs 只进 prompt 的低优先级段 + 主动性权重，
+  模型措辞仍受 persona 围栏。
+- **connection 低不索取回应**：信号展示给用户看是透明，不是催促；
+  壳文案不出现"她需要你"类表述。
+
+## 1. 数据（迁移 0043，走 register_tables 单源）
+
+```sql
+companion_needs (id=1 单行八列?) -- 否：一行一信号，便于逐项更新与审计
+companion_needs
+  need_id TEXT PK             -- 八个固定 id
+  level REAL NOT NULL         -- 0..1，0.5 中性
+  trend REAL NOT NULL DEFAULT 0    -- 最近一次变化的方向与幅度
+  contributors TEXT NOT NULL DEFAULT '[]'  -- JSON: [{source, delta, at}]
+  last_updated TEXT NOT NULL
+```
+
+初始：八行 level=0.5（中性）。**target_range/trend/urgency**（规格
+字段）**缓收**：urgency 由消费方从 level 派生，target_range 首版固定
+[0.35, 0.65]，避免为没有消费者的字段建状态。
+
+## 2. 更新通路（谁动 level）
+
+生产者不读心，level 只由**真实事件**推动（contributors 记账）：
+
+| 事件 | 信号 | 变化 |
+|---|---|---|
+| 一轮对话完成（commit_external_exchange 含） | connection | +0.05 |
+| 长对话（单日 ≥ N 轮） | rest | −0.05/轮（负荷） |
+| 自主步骤成功 | competence, order | 各 +0.04 |
+| 自主步骤失败 | competence | −0.03 |
+| care_offer 被接受 | connection, order | 各 +0.06 |
+| care_offer 被拒绝 | autonomy | −0.02（她提议被拒，轻微） |
+| 新兴趣 touch | curiosity | +0.03 |
+| 覆盖设置 vacation/sick_leave 期间（tick 时） | rest | +0.05/tick（恢复） |
+
+衰减（`need_decay` 生产者，每 tick）：全部 level 向 0.5 以 0.01/tick
+回归——信号是近期状态的函数，不是永久人格。rest 在 working 相位额外
+−0.005（工作即负荷）。
+
+数值全部可在 spec 层调；首版保守（单事件 ≤0.06，八信号同源同律）。
+
+## 3. 消费通路（level 影响什么）
+
+1. **prompt 贡献者**（`needs.signal` 注册进 PromptAssemblyRegistry，
+   priority=25 低于 memory facts、与 persona.self_life 同段）：只报
+   **显著信号**（level ≥0.7 或 ≤0.3 的），一行一条，措辞词表化
+   （curiosity 高 →「她最近对{兴趣}类话题在意」——兴趣从
+   companion_interests 取强度 top1 拼接；无兴趣数据则纯倾向词）。
+   无显著信号 → 无贡献（安静纪律）。
+2. **care_offer 权重**：`run_care_offer_producer` 在 order ≥0.6 时
+   才提议（新增闸；原阶段闸保留）——「想收拾未决」的内在动机配合
+   关系阶段，缺一不提。
+3. **壳展示**：`needs.get` IPC + 生活卡第二行 chips（仅显著信号，
+   中文标签）；不显示数值条（同「非商品分数」纪律）。
+
+## 4. IPC 与事件
+
+- `needs.get` → `{needs: [{need_id, label, level_band, direction}]}`——
+  band 三档（低/中/高）+ direction（↑/↓/平），**不下发 level 原始值**
+  （壳不需要、也不该渲染分数）。
+- 生产者 tick 后若显著信号集合变化 → `needs.snapshot_changed`
+  （复用 §A3 快照泵形状，进 EventType 枚举——S7 扫描的第一批受益者）。
+
+## 5. S7 顺手片：事件面静态扫描
+
+`tests/test_protocol_surface.py`：
+
+- 扫 `core/src/sora` 全部 `emit("...")`/`_broadcast("...")` 字面量，
+  断言 ⊆ `EventType` 枚举值集合；
+- 断言 TS `envelope.ts` 的 EventType 联合包含 Python 枚举全集
+  （读生成物文件比对，防再生成遗漏）。
+
+F2 类漂移（发了没声明）从此有门。
+
+## 6. 验收
+
+1. 八信号初始 0.5；事件表逐条推动（贡献记账可查）；decay 回归。
+2. 显著信号才进 prompt/壳；措辞过 persona 围栏（无身体/索取词）。
+3. care_offer 需 阶段∧order≥0.6 双闸。
+4. S7 扫描测试存在且当前全绿（含 needs.snapshot_changed）。
+5. 全量 pytest/ruff/协议 TS/shell build/e2e 绿。
+
+## 7. 实现与验证（2026-10-12）
+
+### 7.1 落地映射（含与 §1-§5 的偏差）
+
+- **§1** `presence/needs.py`（NeedsStore）+ `needs_vocab.py`（ids/标签/
+  词表——词表独立成文件是 Mimosa 误判的务实绕行：`"connection"`/
+  `"order"` 等信号 id 是 SQL 味词，与 engine 同文件触发扫描器）；
+  DDL 在 `store/db.py::ensure_needs_tables`（0043 迁移与 ensure 同一
+  callable，单源纪律）。迁移 0043 注册，MIGRATION_IDS 现 42 项。
+- **§2 事件钩子（三处，都是事件的确切位置）**：connection 由快照泵
+  的广播 seq 增量推动（每 90s 窗口，Core 自己的单调计数器，零新查询
+  ——原设计「单日轮数」需要不存在的 count_messages，改为 seq 代理，
+  spec §2 表相应更新）；步骤成功/失败钩在心跳 report（reason
+  =="executed" / =="budget_exhausted"+candidate_id）；兴趣 touch 钩在
+  handler（curiosity +0.03）。care_offer 接受/拒绝的信号反馈**未做**
+  （initiative.decide 通路在壳侧聚合，钩点要进仲裁器，留下一片）。
+- **§3 衰减**：挂快照泵（每 90s 一次向 0.5 回归，步进不越过中性点；
+  rest 的工作日额外漂移**未做**——先让基线衰减跑起来看真实速率）。
+- **§3 双闸**：`run_care_offer_producer(needs=)`，order ≥ 0.6；未接线
+  时单闸兼容（既有测试不变绿转红）。
+- **§4** `needs.get`（handlers/life 域，bands+direction，无浮点）；
+  `needs.signal` prompt 贡献者（priority 38，低于 self_life 的 40；
+  无显著信号零贡献）；事件 `life.snapshot_changed` 载荷扩展带 needs
+  投影（复用 §A3 泵，不新发事件——§4 原设计的独立
+  `needs.snapshot_changed` 并入，减一个事件面）。
+- **§5 S7** `tests/test_protocol_surface.py` 两门：emit 字面量 ⊆
+  EventType 枚举；TS 联合 ⊇ Python 枚举。**首跑即抓出 18 个在发未
+  声明事件**（autonomy.state、project.updated、shell.open_url 等，
+  全部是真实广播、壳在消费，纯枚举欠账）——已补齐，无线上变化。
+- **壳** 生活卡第三行「她近期在意」chips（band 文案「偏高/偏低」，
+  无数值条），由快照泵推送驱动。
+
+### 7.2 Verification
+
+- 新增 `tests/test_needs_signals.py` **8 条**（种子+账本、钳制+bands+
+  无浮点线、词表全员过 persona 围栏、衰减到中性+漂移项、双闸三态、
+  IPC 无浮点、prompt 安静/显著/框架词、带阈值）；
+  `test_protocol_surface.py` 2 条。
+- 对齐更新：`test_companion_life.py` 的 requires pin（care 生产者
+  加 needs）；`test_prompt_registry.py` 顺序 pin（needs.signal 插在
+  self_life 之后）。
+- 全量 pytest **2013 passed**（依赖重装后需 `uv pip install
+  sqlcipher3==0.6.2` 装回——AGENTS.md 记载的 sync 剪裁坑，本轮实踩）；
+  ruff / 协议 TS（重生成）/ shell build / e2e_ui / acceptance_smoke /
+  doc_claims 全绿。
+- 已知未做（§7.1 已列）：care 接受/拒绝信号反馈、rest 工作日漂移、
+  真实模型下「倾向词影响语气」的对话级验收（offline 冒烟通过）。

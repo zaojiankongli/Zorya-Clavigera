@@ -21,6 +21,7 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
     assert [spec.id for spec in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs] == [
         "committer.snapshot",
         "persona.self_life",
+        "needs.signal",
         "relationship.prompt_snippet",
         "care.prompt_context",
         "memory.critical_baseline",

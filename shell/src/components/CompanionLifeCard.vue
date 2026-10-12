@@ -8,7 +8,7 @@ import type { SendFn } from "./SettingsPanel.vue";
 // override) and what stage we are (朋友/挚友/..., named, never a score).
 // Display-only: the override editor stays out until the interaction design
 // settles; today the card answers "她现在在干嘛、我们是什么关系".
-const props = defineProps<{ send: SendFn; authed: boolean; snapshot?: { life?: LifeStatus; stage?: string | null } | null }>();
+const props = defineProps<{ send: SendFn; authed: boolean; snapshot?: { life?: LifeStatus; stage?: string | null; needs?: NeedsView | null } | null }>();
 
 type LifeStatus = {
   phase: string;
@@ -18,9 +18,14 @@ type LifeStatus = {
   interests: { id: string; label: string; kind: string; strength: number }[];
 };
 type Relationship = { stage?: string };
+type NeedsView = {
+  needs?: { need_id: string; label: string; level_band: string; direction: string }[];
+  significant_lines?: string[];
+};
 
 const life = ref<LifeStatus | null>(null);
 const stage = ref<string | null>(null);
+const significantNeeds = ref<{ need_id: string; label: string; level_band: string }[]>([]);
 
 // §A3: the pushed snapshot wins when present (Core's change-detected fact);
 // the pull stays as bootstrap and as the fallback when no heartbeat runs.
@@ -30,6 +35,7 @@ watch(
     if (!snap) return;
     if (snap.life) life.value = snap.life;
     if (snap.stage !== undefined) stage.value = snap.stage ?? null;
+    if (snap.needs) significantNeeds.value = (snap.needs.needs ?? []).filter((n) => n.level_band !== "neutral");
   },
   { deep: true },
 );
@@ -84,6 +90,14 @@ onMounted(() => void load());
         class="life-chip"
       >{{ interest.label }}</span>
     </div>
+    <div v-if="significantNeeds.length" class="life-row interests" data-testid="life-needs">
+      <span class="muted">她近期在意：</span>
+      <span
+        v-for="need in significantNeeds.slice(0, 3)"
+        :key="need.need_id"
+        class="life-chip need"
+      >{{ need.label }}{{ need.level_band === "high" ? "偏高" : "偏低" }}</span>
+    </div>
   </section>
 </template>
 
@@ -94,5 +108,6 @@ onMounted(() => void load());
 .life-summary { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interests { flex-wrap: wrap; row-gap: 4px; }
 .life-chip { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); }
+.life-chip.need { color: var(--accent, #38634e); }
 .muted { color: var(--muted); }
 </style>

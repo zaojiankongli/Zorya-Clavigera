@@ -107,6 +107,7 @@ class CoreContext:
         synthesizer: Any | None = None,
         recognizer: Any | None = None,
         companion_life: Any | None = None,
+        needs: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
@@ -167,6 +168,8 @@ class CoreContext:
         self.recognizer = recognizer
         # companion-life-slice §1: her own schedule/availability + interests.
         self.companion_life = companion_life
+        # needs-signal-slice: eight regulation signals (goals-life §2).
+        self.needs = needs
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is

@@ -437,7 +437,8 @@ def test_app_registers_producers_with_declared_requires():
         encoding="utf-8"
     )
     assert 'requires=("initiatives", "intentions", "activity")' in source
-    assert 'requires=("initiatives", "activity", "relationship")' in source
+    # care_offer carries the needs store too: double gate needs the levels.
+    assert 'requires=("initiatives", "activity", "relationship", "needs")' in source
 
 
 def test_life_handlers_do_not_import_back_into_server():

@@ -72,6 +72,7 @@ from sora.ports.model_profiles import active_profile_id
 from sora.ports.status import resolve_provider_status
 from sora.ports.voice import list_voice_profiles, voice_profile_from_env
 from sora.presence.companion_life import CompanionLifeStore
+from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -358,6 +359,9 @@ async def run_forever(
     # companion-life-slice §1: her own schedule/availability + interests.
     companion_life = CompanionLifeStore(engine)
     await companion_life.ensure_schema()
+    # needs-signal-slice §1: eight regulation signals, seeded neutral.
+    needs = NeedsStore(engine)
+    await needs.ensure_schema()
     voice_profile = voice_profile_from_env()
     # voice_out/perceive route through the registry too (model-face-routing
     # §4.1): resolve_face returns the configured adapter or None, and None
@@ -446,6 +450,7 @@ async def run_forever(
         retention=retention,
         synthesizer=synthesizer,
         companion_life=companion_life,
+        needs=needs,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
@@ -511,6 +516,7 @@ async def run_forever(
         identity=identity,
         reflection=reflection,
         companion_life=companion_life,
+        needs=needs,
         tools=tool_runtime,
         committer=committer,
         episodes=episodes,
@@ -543,12 +549,13 @@ async def run_forever(
             activity=activity,
         )
 
-    async def _run_care(now, initiatives, activity, relationship):  # type: ignore[no-untyped-def]
+    async def _run_care(now, initiatives, activity, relationship, needs):  # type: ignore[no-untyped-def]
         return await run_care_offer_producer(
             now=now,
             initiatives=initiatives,
             activity=activity,
             relationship=relationship,
+            needs=needs,
         )
 
     from sora.application.producers import ProducerRegistry, ProducerSpec
@@ -565,7 +572,7 @@ async def run_forever(
         ProducerSpec(
             producer_id="care_offer",
             handler=_run_care,
-            requires=("initiatives", "activity", "relationship"),
+            requires=("initiatives", "activity", "relationship", "needs"),
         )
     )
     # B2 life heartbeat: a single asyncio task ticking the life paths. The loop
@@ -618,6 +625,25 @@ async def run_forever(
                 "autonomous step executed",
                 extra={"step_id": report.step_id, "candidate_id": report.candidate_id},
             )
+        # Needs hooks (needs-signal-slice §2): a finished step moves
+        # competence/order -- success feeds both, a failed dispatch trims
+        # competence. Best-effort by the same never-fail-the-tick rule.
+        if needs is not None:
+            try:
+                if report.reason == "executed":
+                    await needs.apply_event(
+                        deltas={"competence": 0.04, "order": 0.04},
+                        source="step_succeeded",
+                        now_iso=now.isoformat(),
+                    )
+                elif report.reason == "budget_exhausted" and report.candidate_id:
+                    await needs.apply_event(
+                        deltas={"competence": -0.03},
+                        source="step_failed",
+                        now_iso=now.isoformat(),
+                    )
+            except Exception:  # noqa: BLE001
+                logger.debug("needs step hook skipped", exc_info=True)
         # Remembered so `autonomy.status` can answer "why is she not doing
         # anything" with a fact rather than an absence. Best-effort: losing
         # the observation must never fail the tick.
@@ -642,18 +668,42 @@ async def run_forever(
             if ctx.relationship is not None:
                 rel = await ctx.relationship.relationship()
                 snapshot["stage"] = rel.get("stage")
+            # Needs ride the same pump (needs-signal-slice §3/§4): decay to
+            # neutral each cycle, feed connection by the broadcast-delta of
+            # this window (conversation deltas are broadcasts; the monotonic
+            # counter is Core's own fact, no extra query), then project the
+            # significant bands into the snapshot.
+            if needs is not None:
+                now_iso = clock.now().isoformat()
+                seq_now = int(ctx.event_seq)
+                delta_events = max(0, seq_now - _life_snapshot_pump.get("seq", seq_now))
+                _life_snapshot_pump["seq"] = seq_now
+                if delta_events:
+                    await needs.apply_event(
+                        deltas={"connection": min(0.02 * delta_events, 0.15)},
+                        source="chat_activity",
+                        now_iso=now_iso,
+                    )
+                await needs.decay(now_iso=now_iso)
+                snapshot["needs"] = await needs.view()
             life = snapshot.get("life") or {}
-            digest = "/".join(
-                (
-                    str(life.get("phase")),
-                    str(life.get("summary")),
-                    str(snapshot.get("stage")),
-                    ",".join(
-                        str(i.get("label"))
-                        for i in (life.get("interests") or [])[:4]
-                    ),
-                )
-            )
+            digest_parts = [
+                str(life.get("phase")),
+                str(life.get("summary")),
+                str(snapshot.get("stage")),
+                ",".join(
+                    str(i.get("label"))
+                    for i in (life.get("interests") or [])[:4]
+                ),
+                str(
+                    [
+                        (n["need_id"], n["level_band"])
+                        for n in (snapshot.get("needs") or {}).get("needs", [])
+                        if n["level_band"] != "neutral"
+                    ]
+                ),
+            ]
+            digest = "/".join(digest_parts)
             if life and digest != _life_snapshot_pump.get("digest"):
                 _life_snapshot_pump["digest"] = digest
                 await ctx.emit("life.snapshot_changed", snapshot)

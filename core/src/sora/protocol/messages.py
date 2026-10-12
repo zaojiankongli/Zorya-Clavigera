@@ -61,6 +61,7 @@ class CommandType(StrEnum):
     LIFE_WORKDAY_SET = "life.workday.set"
     LIFE_INTEREST_ADD = "life.interest.add"
     LIFE_INTEREST_TOUCH = "life.interest.touch"
+    NEEDS_GET = "needs.get"
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"
     AGREEMENT_SUPERSEDE = "agreement.supersede"
@@ -160,6 +161,7 @@ class EventType(StrEnum):
     PROJECT_STATE = "project.state"
     LIFE_STATE = "life.state"
     LIFE_SNAPSHOT_CHANGED = "life.snapshot_changed"
+    NEEDS_STATE = "needs.state"
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"
@@ -184,6 +186,27 @@ class EventType(StrEnum):
     LINEAGE_STATE = "lineage.state"
     MIGRATION_STATE = "migration.state"
     DIAG_STATE = "diag.state"
+    # Events that were emitted for months without declarations -- the S7
+    # scan (test_protocol_surface) found 18 of them; declared retroactively
+    # with no wire change (the strings were always on the wire).
+    AUTONOMY_STATE = "autonomy.state"
+    CARE_UPDATED = "care.updated"
+    CULTURE_UPDATED = "culture.updated"
+    EMOTION_UPDATED = "emotion.updated"
+    EVIDENCE_RECENT = "evidence.recent"
+    GATEWAY_STATE = "gateway.state"
+    MEMORY_UPDATED = "memory.updated"
+    PROJECT_CONSENT = "project.consent"
+    PROJECT_STEP_LIST = "project.step.list"
+    PROJECT_STEP_STATE = "project.step.state"
+    PROJECT_UPDATED = "project.updated"
+    REFLECTION_CANDIDATES = "reflection.candidates"
+    REFLECTION_PROMOTE = "reflection.promote"
+    REFLECTION_REJECT = "reflection.reject"
+    RELATIONSHIP_UPDATED = "relationship.updated"
+    SHARED_ACTIVITY_STATE = "shared.activity.state"
+    SHELL_OPEN_URL = "shell.open_url"
+    WORLD_UPDATED = "world.updated"
     ERROR = "error"
 
 

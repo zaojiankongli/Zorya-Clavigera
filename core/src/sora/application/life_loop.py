@@ -272,6 +272,9 @@ async def run_life_producers(
 CARE_OFFER_KIND = "care_offer"
 # Stage names that unlock proactive help (relationship.py's CLOSE/RAPPORT).
 CARE_OFFER_STAGES: frozenset[str] = frozenset({"挚友", "默契"})
+# Inner-motive threshold: the order signal must be at or above this for an
+# offer to go out (double gate: standing AND wanting, needs-signal-slice §3).
+CARE_OFFER_ORDER_MIN = 0.6
 
 
 async def run_care_offer_producer(
@@ -280,6 +283,7 @@ async def run_care_offer_producer(
     initiatives: Any,
     activity: Any,
     relationship: Any,
+    needs: Any = None,
     idle_for: timedelta = DEFAULT_NEXT_STEP_IDLE,
 ) -> ProducerReport:
     """At the close stage, stalled USER/SHARED next steps earn an offer.
@@ -287,12 +291,15 @@ async def run_care_offer_producer(
     The autonomy executor still refuses to advance a non-companion project
     (``only_companion_projects``); this producer is the sanctioned channel
     the design asks for: she ASKS ("要不要我帮你推进？"), the user answers
-    through initiative.decide, and only consent moves the step. No stage, no
-    offer -- a fresh acquaintance does not grab the user's workload.
+    through initiative.decide, and only consent moves the step. Two gates:
+    relationship stage (挚友/默契 -- a fresh acquaintance does not grab the
+    user's workload) AND, when the needs store is wired, an inner "want to
+    close open loops" level (order >= 0.6) -- motive plus standing, never
+    standing alone (needs-signal-slice §3).
 
-    Pure database reads plus propose(), same zero-Provider discipline as the
-    other producers; the offer candidate carries the step's source lineage so
-    forgetting the evidence retires the offer too.
+    Pure database reads plus propose(), same zero-Provider discipline as
+    the other producers; the offer candidate carries the step's source
+    lineage so forgetting the evidence retires the offer too.
     """
 
     try:
@@ -303,6 +310,18 @@ async def run_care_offer_producer(
         return ProducerReport()
     if stage not in CARE_OFFER_STAGES:
         return ProducerReport()
+    # Inner-motive gate (needs-signal-slice §3): offering to take over
+    # someone's stalled work needs the WANT (order >= 0.6), not just the
+    # standing. Unwired store = gate passes (single-gate compatibility for
+    # existing tests); wiring adds the second half of the double gate.
+    if needs is not None:
+        try:
+            levels = await needs.levels()
+            if levels.get("order", 0.5) < CARE_OFFER_ORDER_MIN:
+                return ProducerReport()
+        except Exception:  # noqa: BLE001 - a broken read closes the gate
+            logger.warning("care offer: needs read failed", exc_info=True)
+            return ProducerReport()
 
     proposed: list[dict[str, Any]] = []
     kinds: list[str] = []

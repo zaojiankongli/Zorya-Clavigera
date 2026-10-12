@@ -146,6 +146,7 @@ class RunController:
         identity: Any | None = None,
         reflection: Any | None = None,
         companion_life: Any | None = None,
+        needs: Any | None = None,
         tools: Any | None = None,
         committer: CognitiveCommitter | None = None,
         episodes: Any | None = None,
@@ -204,6 +205,7 @@ class RunController:
         self._identity = identity
         self._reflection = reflection
         self._companion_life = companion_life
+        self._needs = needs
         self._tools = tools
         self._committer = committer
         self._episodes = episodes
@@ -314,6 +316,7 @@ class RunController:
                 self._intentions, self._clock, text
             ),
             "life.recent": lambda text: _c.life_recent(self._activity, text),
+            "needs.signal": lambda text: _c.needs_signal(self._needs, text),
         }
         custom_handlers = dict(prompt_handlers or {})
         overlap = sorted(set(default_handlers) & set(custom_handlers))

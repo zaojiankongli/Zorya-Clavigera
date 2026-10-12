@@ -136,6 +136,17 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             instruction_class="subjective_interpretation",
         ),
         PromptAssemblySpec(
+            # Significant inner tendencies only; neutral signals contribute
+            # nothing (needs-signal-slice §3). Same drop-before-user-facts
+            # rule as self_life: one priority notch lower still.
+            "needs.signal",
+            16,
+            kind="needs_signal",
+            section="persona",
+            priority=38,
+            instruction_class="subjective_interpretation",
+        ),
+        PromptAssemblySpec(
             "committer.snapshot",
             10,
             kind="cognitive_snapshot",

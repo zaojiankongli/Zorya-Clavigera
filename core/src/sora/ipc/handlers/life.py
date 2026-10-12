@@ -97,7 +97,28 @@ async def life_interest_touch(ctx: Any, envelope: Envelope) -> Envelope:
     touched = await ctx.companion_life.touch_interest(
         label=str(envelope.payload.get("label", ""))
     )
+    # A shared-life topic touched feeds curiosity (needs-signal-slice §2);
+    # best-effort -- the touch stands even if the signal write fails.
+    if touched and getattr(ctx, "needs", None) is not None:
+        try:
+            from sora.ipc.handlers import now_local
+
+            await ctx.needs.apply_event(
+                deltas={"curiosity": 0.03},
+                source="interest_touched",
+                now_iso=now_local().isoformat(),
+            )
+        except Exception:  # noqa: BLE001
+            pass
     return make_conversation_event("life.state", {"touched": touched})
+
+
+async def needs_get(ctx: Any, _envelope: Envelope) -> Envelope:
+    """Bands + trend only; the shell never receives raw levels."""
+    if getattr(ctx, "needs", None) is None:
+        return make_error("unavailable", "needs not initialized")
+    view = await ctx.needs.view()
+    return make_conversation_event("needs.state", view)
 
 
 HANDLERS = {
@@ -107,4 +128,5 @@ HANDLERS = {
     CommandType.LIFE_WORKDAY_SET: life_workday_set,
     CommandType.LIFE_INTEREST_ADD: life_interest_add,
     CommandType.LIFE_INTEREST_TOUCH: life_interest_touch,
+    CommandType.NEEDS_GET: needs_get,
 }

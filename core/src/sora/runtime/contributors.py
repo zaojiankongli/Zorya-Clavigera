@@ -164,3 +164,21 @@ async def intentions(
         return None
     lines = "；".join(item["action"] for item in proposed[:3])
     return f"未完成的约定（只作候选，不要当成已经做完）：{lines}"
+
+
+async def needs_signal(needs: Any, _user_text: str) -> str | None:
+    """Significant regulation signals, one tendency line each.
+
+    needs-signal-slice §3: only levels outside the neutral band surface
+    (quiet discipline -- a calm inner state contributes nothing), and the
+    lines come from the curated vocabulary (no bodily claims, no demands).
+    """
+    if needs is None:
+        return None
+    view = await needs.view()
+    lines = view.get("significant_lines") or []
+    if not lines:
+        return None
+    return "她近期的内在倾向（背景参考，不是用户的事实，不要直接复述）：\n" + "\n".join(
+        f"- {line}" for line in lines[:3]
+    )
