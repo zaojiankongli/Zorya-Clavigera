@@ -35,7 +35,7 @@ from sora.cognition.extractors import (
     ExtractionPipeline,
     semantic_strategy_from_env,
 )
-from sora.cognition.fence import sanitize_injected_fences
+from sora.cognition.fence import StreamingScrubber, sanitize_injected_fences
 from sora.cognition.object_scope import granularity_gap, infer_object_scope
 from sora.cognition.query_intent import QueryIntent, time_scope_of
 from sora.cognition.query_safety import classify_query_safety
@@ -1515,6 +1515,13 @@ class RunController:
         max_pending_chars = 512
         first_delta_handle = None
         first_delta_seen = False
+        # H4: every byte of model text that leaves this method -- broadcast
+        # deltas, the partial-persistence buffer, AND the terminal
+        # ``complete_run`` body -- goes through one scrubber. The static strip
+        # alone was not enough: a marker split across two adjacent deltas
+        # matches in neither half, and the terminal write overwrote the
+        # sanitized partial flush with the raw assembled text.
+        scrubber = StreamingScrubber()
 
         async def _persist_content(delta: str) -> None:
             # H3: model output is an untrusted channel too — a fence-shaped
@@ -1537,6 +1544,34 @@ class RunController:
             buffered, pending_text = pending_text, ""
             last_flush = time.monotonic()
             await _persist_content(buffered)
+
+        async def _drain_scrubber() -> None:
+            """Release the scrubber's held tail on any exit from the stream.
+
+            A tail is held only while it could still grow into a marker. If
+            the stream ends (clean, cancelled, timed out or failed) the
+            fragment is plain text the static strip also leaves alone, so it
+            is emitted like any other delta -- never silently dropped.
+            """
+            nonlocal assembled, seq, pending_text
+            tail = scrubber.flush()
+            if not tail:
+                return
+            assembled += tail
+            pending_text += tail
+            await _flush_partial()
+            await self._emit(
+                "conversation.delta",
+                {
+                    "run_id": run_id,
+                    "conversation_id": conversation_id,
+                    "message_id": assistant_msg,
+                    "seq": seq,
+                    "text": tail,
+                    "done": False,
+                },
+            )
+            seq += 1
 
         try:
 
@@ -1584,8 +1619,14 @@ class RunController:
                                 first_delta_seen = True
                                 if first_delta_handle is not None:
                                     first_delta_handle.stop()
-                            assembled += chunk.text
-                            pending_text += chunk.text
+                            # H4: the scrubber decides what is safe to show; a
+                            # possible marker head at the delta tail is held
+                            # back until the next delta (or flush) settles it.
+                            clean_text = scrubber.feed(chunk.text)
+                            if not clean_text:
+                                continue
+                            assembled += clean_text
+                            pending_text += clean_text
                             timing.increment("model_delta_count")
                             if (
                                 len(pending_text) >= max_pending_chars
@@ -1599,7 +1640,7 @@ class RunController:
                                     "conversation_id": conversation_id,
                                     "message_id": assistant_msg,
                                     "seq": seq,
-                                    "text": chunk.text,
+                                    "text": clean_text,
                                     "done": False,
                                 },
                             )
@@ -1638,6 +1679,7 @@ class RunController:
                         # The timed-out request was dispatched: its tokens may
                         # well be billed. Hold as unknown, never refund.
                         await self._mark_chat_request_unknown(round_attempt)
+                        await _drain_scrubber()
                         await _flush_partial()
                         await self._store.set_message_status(
                             assistant_msg,
@@ -1773,6 +1815,11 @@ class RunController:
 
             if first_delta_handle is not None and not first_delta_seen:
                 first_delta_handle.stop(status="not_observed")
+            # H4: release whatever the scrubber held back at end of stream, so
+            # a fragment that never completed into a marker is still shown
+            # (it is plain text the static strip also leaves alone) and the
+            # terminal body matches the streamed deltas.
+            await _drain_scrubber()
             # The successful terminal write includes the complete assembled
             # content, run state and assistant evidence in one transaction.
             # Cancellation/error paths still flush their visible partial text
@@ -1839,6 +1886,7 @@ class RunController:
             # Budget: the in-flight round was already marked unknown inside
             # _consume's BaseException handler; no other attempt is open here.
             with timing.measure("run.finalization"):
+                await _drain_scrubber()
                 await _flush_partial()
                 await self._store.set_message_status(assistant_msg, MessageStatus.CANCELLED.value)
                 run = await self._store.get_run(run_id)
@@ -1859,6 +1907,7 @@ class RunController:
                 # by _consume; a failure before any dispatch (context build,
                 # memory) found no open attempt to account. Nothing to do here
                 # but let the round-level handlers keep the guarantees.
+                await _drain_scrubber()
                 await _flush_partial()
                 await self._store.set_message_status(assistant_msg, MessageStatus.ERROR.value)
                 await self._store.set_run_status(
