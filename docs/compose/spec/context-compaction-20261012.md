@@ -153,4 +153,4 @@ Hermes 的摘要可以增量更新是因为它有会话级缓存对象。Sora �
   ④ Phase E 只调 tail[-1] 而贵的是 tail[-2]。
 - 全量 `uv run pytest -q`：2026 passed, 10 skipped, 3 xfailed。
 - `uv run ruff check src ../tests scripts ../scripts`：All checks passed。
-- 提交：（本节由提交号回填）
+- 提交：55aa9ba。
