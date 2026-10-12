@@ -1,6 +1,6 @@
 # 架构演进提案 v2.1：生活轴扩展准备（2026-10-12）
 
-状态：**已采纳并落地（2026-10-12，R1-R5 首批）**。用户拍板：五片全
+状态：**已采纳并落地（2026-10-12，R1-R5 首批；R1 于同日收尾批全部完成，见 §8）**。用户拍板：五片全
 部采纳，R1 渐进迁移（机制 + life/capability 两域先行，其余域随功能片
 顺手迁）；下一功能大片选 Needs 信号层。实施记录见 §6。
 
@@ -208,3 +208,19 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
   definitions` 等）与实际迁移 41 项的差异没人核对。方向：R5 的
   register_tables 有了单一 DDL 登记处，可以派生「实际表清单 vs ADR 表组」
   对照报告，ADR 修订时用。不阻塞任何片。
+
+## 8. 收尾批（2026-10-12，同日晚二）
+
+外部架构审查后的收尾，四项全部落地：
+
+| 项 | 落地 | 证据 |
+|---|---|---|
+| R1 剩余迁移 | §6 的"渐进迁移"改为一次性完成：剩余 101 个分支搬入 13 个域模块（`ipc/handlers/{system,presentation,conversation,memory,project,self_model,autonomy,continuity,copresence,inner,voice,care,onboarding}.py`）；`server.py` 2124 → 394 行，`handle_command` 只剩版本检查 + 查表 | 每个搬出的函数体与原分支 AST 逐一比对相同；唯一丢弃的是不可达的重复 `identity.get` 分支（第二个永远不会执行）。`tests/test_ipc_dispatch.py`：每个 `CommandType` 必须有处理器、`handle_command` 不得再出现按类型分支。`identity.snapshot` 在协议里声明但从来没有处理器，列为已知缺口 |
+| 分层门禁 | `tests/test_architecture_layers.py`：L0 基础 → L6 组合根七层，只许向下 import（含函数内延迟 import）；三条现存上行例外写明理由（config→application 类型、config→vault DPAPI、store.db→cognition.lifecycle 历史迁移） | 三个负对照：在 runtime/__init__ 重导出 eval、在 cognition 加延迟 import runtime、在 handler 里 `from sora import evaluation`，三者都被拦下 |
+| 评测代码隔离 | `runtime/__init__` 删除对 `lifecycle_eval` 的重导出（无人使用），这是评测代码进入生产 import 路径的唯一入口；同一测试要求所有评测/测量模块从 `sora.__main__` 不可达 | 没有挪动文件：PyInstaller 只收集可达模块，所以"不可达"才是真正要守的性质，移目录只是形式 |
+| 回合编排分段 | `_run_stream_body` 913 → 514 行：检索/元认知/记忆事实段落抽成 `_build_memory_context`，工具定义抽成 `_tool_context`，检索 trace 回写抽成 `_record_context_trace`；流式循环未动（闭包共享可变状态，拆它等于重新设计） | 三段 AST 与原文相同（含 SQL 字面量字节）。fail-soft 的 `try/except` 随段落一起进入方法内，保证部分构建失败时已赋值的 trace_id 仍会回写，与原语义一致。`test_lock_reentrancy` 的 `_memory_lock` 结构检查扩到这三个新方法（原检查实际只覆盖 `_run_stream`） |
+
+ADR 同步修订为 v2.2（`companion-architecture-v2.md` §0）：把 Alembic / APScheduler /
+keyring / pydantic-settings / jieba / Pinia / Naive UI / Vitest 等从"采用"改为如实记录，
+§4.1 换成真实包结构与分层，§4.2 写明没有进程内写队列。
+`tests/test_adr_packages.py` 把 §3.1 表与 `pyproject.toml` 绑定，防止再次漂移。

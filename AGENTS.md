@@ -20,6 +20,19 @@
 - 记忆/情绪/关系状态不得由 UI 或 Provider 私自拥有。
 - Reflection 必须带 evidence；private inner 不默认外传；disabled 语音不假装出声。
 
+## 结构门禁（改代码结构前先看）
+
+- **分层**：`core/src/sora` 只许向同层或更低层 import（L0 config/protocol → L1 ports/store/continuity
+  → L2 cognition/presence/inner/persona/gateway → L3 capability/application → L4 runtime → L5 ipc
+  → L6 app）。由 `tests/test_architecture_layers.py` 静态检查，函数内延迟 import 也算；
+  例外进 `ALLOWED_UPWARD` 并写理由，只减不增。
+- **评测代码**（`evaluation*`、`*_eval`、`performance`、`reporting`、`quality_diagnostics`）
+  必须从 `sora.__main__` 不可达，不要在生产包的 `__init__` 里重导出它们。
+- **IPC 命令**：新命令加在 `ipc/handlers/<域>.py` 的 `HANDLERS` 表里，不要在
+  `handle_command` 里写 if 分支（`tests/test_ipc_dispatch.py` 会拦）。
+- **ADR 与依赖**：增删 Python 运行依赖时同步改 `companion-architecture-v2.md` §3.1
+  （`tests/test_adr_packages.py` 会拦）。
+
 ## 布局
 
 ```text

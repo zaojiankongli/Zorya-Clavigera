@@ -2,13 +2,41 @@
 feature: companion-architecture-v2
 status: selected-for-validation
 authority: canonical-architecture-contract
-updated: 2026-09-17
+updated: 2026-10-12
+revision: v2.2 (implementation alignment, see §0)
 platform: windows-x64-first
 ---
 
 # Sora / 早空：架构与技术选型 v2
 
 [设计总入口](../README.md)定义文档层级与冲突处理规则。
+
+## 0. v2.2 实现对齐（2026-10-12）
+
+v2 写于实现之前（2026-09-17）。一个月的实现后，有几条选型被代码事实替代了，
+但文档还写着"采用"，后来的作者会照着去引入根本没在用的包。v2.2 只做一件事：
+**让本文件描述真实运行的系统**。下表每一行都已对照 `core/pyproject.toml`、
+`shell/package.json` 与源码 import 核实；被替代的选型保留原文的备选地位，
+并写明回到它的条件。
+
+| 条目 | v2 原文 | 实际（v2.2 起为契约） | 为什么 / 何时重评 |
+|---|---|---|---|
+| ADR-02 模型运行 | Pydantic AI slim 采用 | 生产路径是自写的 `OpenAICompatibleModel`（httpx，`ports/model.py`）；`pydantic-ai-slim` 降为可选 extra `ai`，仅供 `pydantic-ai-test` profile | 只需要 OpenAI 兼容的流式、工具调用、usage、取消；自写约 230 行可控且无额外依赖树。需要延迟工具/批准恢复的通用实现、或接入非 OpenAI 协议厂商时重评 |
+| 迁移 | Alembic | 手写有序迁移：`store/db.py` 的 `MIGRATION_IDS` + `apply_migrations`（单事务、`BEGIN IMMEDIATE`、`schema_migrations` 表），新表经 `register_tables` 声明 | 只有一个 SQLite 文件、只升不降（回滚 = 恢复备份，见 ADR-09）；Alembic 的分支/降级能力用不上。需要多后端或自动差异生成时重评 |
+| 调度 | APScheduler 3.x + 内存 job store | `asyncio` 任务循环（`app.py` 的 `_pump_forever` 心跳/快照泵）+ `ProducerRegistry`（`application/producers.py`）；业务日程仍在 SQLite | 当前只有固定周期 tick；没有 cron 表达式或大量独立日程。出现按日历时刻触发的业务日程（提醒、仪式）且需要错过补偿时重评，并保持"业务表是唯一权威" |
+| 配置 | pydantic-settings + tomllib/tomlkit | 环境变量 + `<数据根>/config/provider-env.json`（`sora.config`），优先级 环境变量 > 配置文件 > 注册表 | 配置项少且由壳白名单注入；无 TOML 文件 |
+| 机密 | keyring | DPAPI current-user 加密落盘（`{"dpapi": "<b64>"}`，Python/Rust 共用格式，`continuity/vault.py`）；Vault 另用 `cryptography`（AES-GCM/scrypt），可选 `sqlcipher3` | 需要壳（Rust）与 Core（Python）读同一份密钥；DPAPI blob 两侧都能解 |
+| OpenAI SDK | `openai` 由适配层使用 | 不依赖 `openai` 包（仅随可选 `pydantic-ai-slim[openai]` 间接安装） | 同 ADR-02 |
+| 中文 FTS | jieba 预分词 | 逐字切分：`cognition/store.py::preprocess_chinese` 在每个 CJK 字后插空格，FTS5 `unicode61`；预处理带版本号 | 零依赖、索引与查询两侧天然一致；召回质量由向量与查询改写补。词级短语精度成为评测瓶颈时重评 jieba |
+| 前端状态/UI | Pinia + Naive UI | 无 Pinia、无组件库：Vue 组合式函数（`shell/src/composables/useCompanion.ts`）+ 手写组件 + `@lucide/vue` | UI 快照少，组合式函数够用；"UI 不拥有角色状态"的约束不变 |
+| 前端测试 | Vitest + Vue Test Utils + Playwright | 只有 Playwright 浏览器 e2e（真实 Core + 真实 WS），无组件单测 | e2e 覆盖主要旅程；出现大量纯 UI 逻辑时加 Vitest |
+| §4.1 模块布局 | `domain/ adapters/ self/ ...` | 见修订后的 §4.1（实际包与分层门禁） | — |
+| §4.2 单写入协调者 | Core 是 SQLite 唯一写入协调者 | 进程级唯一写入者：只有 Core 进程写库；进程内**没有**统一写队列，各 Store 共享一个 `AsyncEngine`、事务短，由 SQLite WAL + `busy_timeout=5000` 串行化，冲突敏感点（迁移、记忆提交）用 `BEGIN IMMEDIATE` 或局部 `asyncio.Lock` | 单进程、写事务短，目前无 `SQLITE_BUSY` 报告。出现 BUSY 或长写事务时再加进程内写队列 |
+| §7 命令分发 | "versioned commands" | `ipc/handlers/<域>.py` 各自导出 `HANDLERS`，`handle_command` 只查表；见 §7 | v2.1 R1 完成 |
+
+防再漂移：`tests/test_architecture_layers.py` 固定 §4.1 的分层方向与"评测代码不在生产
+import 路径上"；`tests/test_adr_packages.py` 要求 §3.1 表中标为采用的包都真实声明在
+`core/pyproject.toml` 里。改选型时先改本文件，测试会逼你改。
 
 ## 1. 决策边界
 
@@ -60,6 +88,9 @@ Tauri 的采用条件：目标模型渲染、透明浮窗、音频、混合 DPI 
 
 ### ADR-02：Pydantic AI slim 负责模型运行，领域核心负责伴侣
 
+> **v2.2 修订**：生产路径已改为自写 `OpenAICompatibleModel`，Pydantic AI 降为可选测试 profile（见 §0）。
+> 下表保留为决策记录；"领域核心负责伴侣、角色类型不依赖框架消息类"的约束不变且仍然成立。
+
 | 候选 | 决定 | 适用边界 |
 |---|---|---|
 | `pydantic-ai-slim[openai]` | 采用 | 类型化输入输出、工具循环、流式事件、延迟工具与批准恢复；其他 provider extra 按需安装 |
@@ -95,25 +126,35 @@ Rust 使用 `Cargo.lock` 与构建时固定的 toolchain。禁止三个生态自
 
 | 用途 | 选择 | 状态 / 边界 |
 |---|---|---|
-| 领域类型与协议 | `pydantic 2.13.5` | 已与核心探针共同运行；业务对象与传输对象分开 |
-| 模型运行 | `pydantic-ai-slim[openai] 2.43.0` | 已测 TestModel、结构化、流式与批准恢复 |
-| OpenAI 兼容 SDK | `openai 3.14.1` | 本次锁文件解析结果；由适配层使用，不直接散落在领域模块 |
-| 本地 API | `fastapi 0.141.1`、`uvicorn 0.53.0`、`websockets 16.1.1` | 单 worker；ASGI 内存 WS 已测，真实端口/认证留 M0 |
-| 持久化 | `SQLAlchemy[asyncio] 2.0.54`、`aiosqlite 0.22.1` | 已测 WAL、事务与 FTS5 |
-| 迁移 | `alembic 1.20.0` | 已安装；升级/回退场景留 M0 |
-| 调度 | `APScheduler 3.11.3` | 明确锁 3.x API；已测 AsyncIOScheduler 配置 |
-| 配置 | `pydantic-settings 2.15.0` + `tomllib`；写入选 `tomlkit` | 读/校验已列入依赖；tomlkit 未安装验证，M0 单独锁版本，不手拼 TOML |
-| 机密与路径 | `keyring 25.7.0`、`platformdirs 4.11.8` | 已安装；凭据读写另做 Windows 实测 |
-| 应用 HTTP | `httpx 0.28.1` | 应用自有请求；不要强塞给不同 SDK 的 HTTP 客户端 |
-| 时区 | `zoneinfo` + `tzdata 2026.4` | 明确保存 UTC 与用户时区；调度处理夏令时和时钟变化 |
-| 本地向量 | `sqlite-vec 0.1.9` | 可选；异步连接加载、KNN、重连与删除已测 |
+v2.2：本表只列真实依赖；"状态"列以 **采用** / **可选** / **未采用** 开头，
+`tests/test_adr_packages.py` 据此核对 `core/pyproject.toml`。
 
-当前 Pydantic AI 依赖还包含 `httpx2`、`pydantic-graph`、OpenTelemetry API 等。
-“slim”不是零依赖；锁文件中保留完整依赖树，不为了名字相近强行统一 HTTP 实现。
+| 用途 | 选择 | 状态 / 边界 |
+|---|---|---|
+| 领域类型与协议 | `pydantic` | 采用。业务对象与传输对象分开 |
+| 模型运行 | 自写 OpenAICompatibleModel（基于 `httpx`） | 采用。流式、工具调用、usage、取消；无自动重试（见 §0） |
+| 模型运行（测试 profile） | `pydantic-ai-slim` | 可选（extra `ai`）。仅 `pydantic-ai-test` profile 使用 |
+| OpenAI 兼容 SDK | `openai` | 未采用。不由 Core 直接依赖 |
+| 本地 API | `fastapi`、`uvicorn`、`websockets` | 采用。单 worker，loopback |
+| 持久化 | `sqlalchemy`、`aiosqlite` | 采用。只用 Core（`text()` 手写 SQL），不用 ORM 映射 |
+| 加密库 | `cryptography` | 采用。Vault 的 AES-GCM / scrypt / HKDF |
+| 加密数据库 | `sqlcipher3` | 可选。不在锁文件里，按需安装（见 AGENTS.md） |
+| 迁移 | `alembic` | 未采用。手写有序迁移（见 §0） |
+| 调度 | `apscheduler` | 未采用。asyncio 任务循环 + ProducerRegistry（见 §0） |
+| 配置 | `pydantic-settings`、`tomlkit` | 未采用。环境变量 + provider-env.json（见 §0） |
+| 机密 | `keyring` | 未采用。DPAPI 落盘（见 §0） |
+| 路径 | `platformdirs` | 采用 |
+| 应用 HTTP | `httpx` | 采用 |
+| 时区 | `tzdata` | 采用。配合标准库 `zoneinfo`；保存 UTC 与用户时区 |
+| 本地向量 | `sqlite-vec` | 可选（extra `vector`）。异步连接加载、KNN、重连与删除已测 |
+
+（v2 原文：Pydantic AI 依赖还包含 `httpx2`、`pydantic-graph`、OpenTelemetry API 等，
+"slim"不是零依赖。这也是生产路径改用自写适配器的理由之一。）
 不再叠加通用 retry 包：网络重试只由指定一层负责，模型校验重试另设有限次数。
 外部副作用工具不得因为网络失败被整个回合盲目重跑。
 
-中文 FTS 默认用 `jieba` 做索引与查询两侧一致的预分词；词典、正规化和别名规则要版本化。
+中文 FTS 用逐字切分（`preprocess_chinese`，带 `PREPROCESS_VERSION`）做索引与查询两侧一致的预处理；
+v2 原定的 `jieba` 未采用（见 §0）。正规化和别名规则要版本化。
 这不解决语义召回，因此语义检索在 M2 内落地，不再推迟到最后。
 文本处理不引入大型 RAG 框架；普通消息、文档内容与屏幕观察分开进入检索。
 
@@ -124,11 +165,11 @@ Rust 使用 `Cargo.lock` 与构建时固定的 toolchain。禁止三个生态自
 | Node | 24 LTS 系列 | 已查官方发布元数据；按构建镜像锁具体补丁 |
 | Vue / 构建 | Vue 3.5、Vite 8、`@vitejs/plugin-vue` | 版本元数据匹配，未做应用构建；M0 固定经过构建的组合 |
 | TypeScript | 5.9.3 起步，`vue-tsc` | 不因已有更新主版本就直接切换；先确保 Vue 与插件工具链一致 |
-| 状态 | Pinia | 仅 UI 快照、焦点、播放队列；不拥有情绪、记忆或关系状态 |
-| UI 组件 | Naive UI 按需导入 + `lucide-vue-next` | 主窗表单/面板用组件库；角色舞台单独渲染，不再并装第二套 UI 库 |
+| 状态 | Vue 组合式函数（v2 原定 Pinia，未采用） | 仅 UI 快照、焦点、播放队列；不拥有情绪、记忆或关系状态 |
+| UI 组件 | 手写组件 + `@lucide/vue`（v2 原定 Naive UI，未采用） | 角色舞台单独渲染；引入组件库前先在 §0 记录 |
 | 内容渲染 | 先纯文本；需要时 `markdown-it` + DOMPurify | 外部内容不交给未处理的 HTML 渲染 |
-| 测试 | Vitest、Vue Test Utils、Playwright | 浏览器测试 UI；原生浮窗/托盘/DPI 另做 Windows 验收 |
-| Python 质量 | pytest、pytest-asyncio、Ruff、Pyright | 确定性单元测试优先，真实模型评测不作为每次提交必跑 |
+| 测试 | Playwright（真实 Core + 真实 WS 的浏览器 e2e）；Vitest 未采用 | 原生浮窗/托盘/DPI 另做 Windows 验收 |
+| Python 质量 | pytest、pytest-asyncio、Ruff（Pyright 未接入） | 确定性单元测试优先，真实模型评测不作为每次提交必跑 |
 | 打包 | PyInstaller 6.22.3 + Tauri NSIS | 后端 onedir，前端/Rust 安装器；Nuitka 只作为有实测依据的备选 |
 
 不根据文档表格直接生成互不兼容的 semver 范围；M0 用实际安装/构建生成锁文件。
@@ -161,30 +202,47 @@ MiMo 模板适配与 Omni 可选会话的详细契约见 [语音架构](voice-ar
 
 ### 4.1 模块布局
 
+v2.2：下面是实际的包结构（v2 原文的 `domain/ adapters/ self/` 从未建立）。
+分层从低到高；**只允许向同层或更低层 import**，由 `tests/test_architecture_layers.py`
+静态检查（含函数内延迟 import，不含 `if TYPE_CHECKING:`）。例外写在该测试的
+`ALLOWED_UPWARD` 里并附理由，只减不增。
+
 ```text
-core/sora/
-  domain/          identity, appraisal, emotion, relationship, memory, goals
-  cognition/       entity, user-model, metacognition, simulation, value
-  presence/        embodiment, joint-attention, temporal, care
-  capability/      registry, skills, competence, tool policy
-  continuity/      vault, retention, lineage, migration
-  self/            inner-life, shared-culture, world-learning, identity-evolution
-  application/     conversation, initiative, reflection, shared projects
-  runtime/         run controller, cancellation, scheduler, state writer
-  ports/           model, vector, audio, renderer events, tools, presence
-  adapters/        pydantic_ai, sqlite, sqlite_vec, milvus, cloud/local audio
-  ipc/             versioned commands/events, auth, reconnect
-  store/           migrations, repositories, outbox, backup
-  persona/         versioned content packs, separate from executable plugins
+core/src/sora/
+  # L0 基础
+  config.py  protocol/  vector_math.py  scratch.py  subproc.py
+  # L1 基础设施（端口与存储）
+  ports/        model, embedding, voice, omni, decision, clock 等端口及其 adapter
+  store/        engine/迁移（db.py）、备份、对象仓、向量、sqlcipher 驱动
+  continuity/   vault（DPAPI/AES-GCM）、lineage、migration
+  # L2 领域
+  cognition/    记忆、检索、情绪、关系、反思、世界学习、模拟
+  presence/     表现、时间仪式、她的生活、needs
+  inner/        内在生活、共同文化
+  persona/      人格内容包与组装
+  gateway/      外部渠道网关
+  # L3 应用服务
+  capability/   能力目录、模型面、工具注册表、技能
+  application/  对话、活动/步骤、自主、生产者、共同项目、onboarding、vault 服务
+  # L4 回合编排
+  runtime/      RunController、prompt 贡献者、上下文预算、history 视图、计时
+  # L5 传输
+  ipc/          server.py（WS/鉴权/查表分发）+ handlers/<域>.py（每域一个 HANDLERS 表）
+  # L6 组合根
+  app.py  __main__.py
+  # 离线工具（不在任何层，生产代码不得 import）
+  evaluation*.py  quality_diagnostics.py  reporting.py  performance.py  **/*_eval.py
 shell/
   src-tauri/       process supervision, windows, tray, native capabilities
-  src/             views, UI stores, audio capture/playback, avatar adapter
+  src/             views, composables, audio capture/playback, avatar adapter
 packages/protocol/ generated TS types/schema fixtures
 tests/             unit, contracts, integration, evaluation scenarios
 ```
 
 领域层不 import FastAPI、Pydantic AI、Milvus 或 Tauri。无需为每张表建立一个抽象仓储，
 只在可替换基础设施边界定义端口；内部简单业务直接使用本地应用服务。
+离线评测模块放在包内是为了脚本与测试方便，但必须从 `sora.__main__` 不可达，
+这样冻结的 Core 不携带评测数据，生产代码也不会开始依赖评测夹具（同一测试检查）。
 
 ### 4.2 进程分布
 
@@ -192,7 +250,7 @@ tests/             unit, contracts, integration, evaluation scenarios
 |---|---|---|
 | Tauri 主进程 | 窗口/托盘、单实例、启动退出、原生工具入口、安装更新 | 不保存第二份关系状态，不运行模型循环 |
 | 主窗与浮窗 WebView | 展示同一核心快照；音频录制/播放由一个指定窗口持有 | 不各自创建后台生活，不重复播放音频 |
-| Python Core | 角色状态、对话、活动、调度、SQLite 唯一写入协调者 | 不在事件循环执行重推理或长时间阻塞 IO |
+| Python Core | 角色状态、对话、活动、调度；唯一写 SQLite 的进程 | 不在事件循环执行重推理或长时间阻塞 IO |
 | 可选模型 worker | 本地 embedding/ASR/TTS 等 CPU/GPU 工作，可按需卸载 | 不直接修改角色主库 |
 | 可选工具 worker | 浏览器或第三方工具隔离与超时 | 不绕过核心授权，不把进程隔离称为完整安全沙箱 |
 | 远端 Milvus/模型 | 通过 adapter 提供单项能力 | 不成为 SQLite 之外的角色事实权威 |
@@ -200,6 +258,10 @@ tests/             unit, contracts, integration, evaluation scenarios
 一个用户交互回合拥有角色发言权；背景任务可以并行读取快照、提出候选变更。
 提交时检查 `state_revision` 与来源事件；过期结论重算或丢弃。
 状态写事务很短，不能等 LLM 返回时一直持有 SQLite 事务。
+v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，写入由 SQLite WAL 与
+`busy_timeout=5000` 串行化；迁移与记忆提交等冲突敏感点用 `BEGIN IMMEDIATE` 或局部
+`asyncio.Lock`。"写事务短"因此是正确性前提而非优化：一旦出现 `SQLITE_BUSY` 或长写事务，
+先加进程内写队列，再谈其他手段。
 队列有容量限制，后台任务有并发上限；语音和用户打断优先于反思与索引重建。
 
 ### 4.3 四类状态
@@ -425,9 +487,18 @@ Pydantic JSON Schema 生成前端类型与 fixtures；`v` 为主版本，`revisi
 休眠恢复时重建日程，合并过期后台任务，不逐分钟补跑 LLM。
 真实工具没有运行就不记为完成；虚拟精力/作息可以根据经过时间重算。
 
-调度选择 APScheduler 3.x + 内存 job store，业务日程在 SQLite 以结构化字段持久化。
-启动从业务日程重建 job；每次触发用 `(schedule_id, scheduled_at)` 唯一键去重，
-根据业务区分提醒过期、后台合并和必须提示的遗漏。避免持久 job store 与业务表两套权威。[S9]
+v2.2：调度是 `asyncio` 任务循环，没有 APScheduler。`app.py` 启动心跳（自主开启时）与
+生活快照泵两个周期任务（`_pump_forever`），心跳遍历 `ProducerRegistry` 中的生产者；
+单个生产者异常不中断 tick。业务日程仍以 SQLite 为唯一权威。
+将来出现按日历时刻触发的日程时，原方案仍是首选：从业务表重建 job，每次触发用
+`(schedule_id, scheduled_at)` 唯一键去重，区分提醒过期、后台合并和必须提示的遗漏，
+避免持久 job store 与业务表两套权威。[S9]
+
+命令分发（v2.1 R1，2026-10-12 完成）：每个域一个 `ipc/handlers/<域>.py`，导出
+`HANDLERS: dict[CommandType, handler]`；`server.handle_command` 只做协议版本检查与查表，
+两个域声明同一命令时启动即失败。新命令 = 在所属域的表里加一项；
+`tests/test_ipc_dispatch.py` 要求每个 `CommandType` 都有处理器，且 `handle_command`
+里不再出现按类型分支。
 
 ## 8. 语音与角色表现
 
