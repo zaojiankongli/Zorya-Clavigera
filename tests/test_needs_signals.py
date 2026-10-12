@@ -6,7 +6,6 @@ no-demand disciplines are load-bearing: vocabulary lines are asserted
 against the persona fences, and the IPC view carries bands -- never raw
 levels -- so the shell cannot render a score.
 """
-
 from __future__ import annotations
 
 from datetime import datetime, timedelta
@@ -102,6 +101,46 @@ async def test_decay_pulls_to_neutral(tmp_path):
     )
     await store.decay(now_iso="2026-10-12T12:01:00", extra={"rest": -0.005})
     assert (await store.levels())["rest"] < 0.31
+
+
+async def test_workday_load_accumulates_then_recovers(tmp_path):
+    """Behaviour for the spec's workday row: load sinks while working, rises back off duty.
+
+    The store-level half of the wiring. Both directions matter -- a drift that
+    only ever sinks would turn every past workday into permanent load, and one
+    that only rises back would make "she has been working all day" unobservable.
+
+    Note the vocabulary direction: ``rest`` HIGH is "有余力" (has headroom), so
+    accumulating LOAD means driving the signal DOWN. That only shows while the
+    level is above neutral -- below it, the pull back to 0.5 already points the
+    right way and there is nothing left to observe.
+    """
+    store = await _store(tmp_path)
+    # Headroom (low load) to start: the workday then eats into it.
+    await store.apply_event(
+        deltas={"rest": 0.15}, source="e", now_iso="2026-10-12T09:00:00"
+    )
+    baseline = (await store.levels())["rest"]
+    assert baseline > 0.5, baseline
+
+    # Working: the drift term drags the signal further down than plain decay.
+    for i in range(5):
+        await store.decay(now_iso=f"2026-10-12T10:{i:02d}:00", extra={"rest": -0.005})
+    working = (await store.levels())["rest"]
+    assert working < baseline - 0.02, (baseline, working)
+    # The same five ticks WITHOUT the workday term differ measurably.
+    assert working < baseline - 5 * 0.01, (baseline, working)
+
+    # Now she is overworked: more work ticks push the signal BELOW neutral
+    # (load is high). Five plain off-duty ticks then restore it, which is the
+    # other half of the contract -- the drift never becomes a ratchet.
+    for i in range(5):
+        await store.decay(now_iso=f"2026-10-12T12:{i:02d}:00", extra={"rest": -0.005})
+    assert (await store.levels())["rest"] < 0.5
+    for i in range(5):
+        await store.decay(now_iso=f"2026-10-12T15:{i:02d}:00")
+    off_duty = (await store.levels())["rest"]
+    assert off_duty == pytest.approx(0.5), off_duty
 
 
 async def test_care_offer_double_gate(tmp_path):
@@ -355,3 +394,49 @@ def test_band_thresholds():
     assert band_of(0.5) == "neutral"
     assert band_of(0.3) == "low"
     assert band_of(0.29) == "low"
+
+
+def test_workday_load_drift_phases():
+    """Only the work phases load the cognitive-load signal (spec §2 decay row).
+
+    The drift term is ``extra={"rest": -0.005}`` for the work phases, so a long
+    workday accumulates load instead of recovering. The set is deliberately
+    narrow and the boundaries are the point: ``busy`` is an override for a
+    booked personal block (not her schedule), and ``off_duty`` is a weekend --
+    calling either of them "work" would load a signal for something that is
+    not work.
+    """
+    from sora.app import _workday_load_phase
+
+    for phase in ("working", "overtime"):
+        assert _workday_load_phase(phase) is True, phase
+    for phase in ("resting", "off_duty", "vacation", "sick_leave", "personal_leave", "busy", ""):
+        assert _workday_load_phase(phase) is False, phase
+
+
+def test_pump_feeds_workday_drift_to_decay():
+    """Assembly pin: the pump derives the drift from the phase it just read.
+
+    Without this the helper is a function nothing calls -- exactly the R5/F1
+    failure mode (mechanism built, never read). The pin reads the pump body as
+    text, the same way test_companion_life pins the pump's location.
+    """
+    from pathlib import Path
+
+    from sora import app as app_module
+
+    source = Path(app_module.__file__).read_text(encoding="utf-8")
+    # The pump is the last def in run_forever, so there is no following def to
+    # cut at. Its body ends where run_forever resumes: the next statement at
+    # the pump's own indent level (the `_life_snapshot_pump` state dict).
+    tail = source.split("async def _life_snapshot_tick", 1)[1]
+    pump = tail.split("\n    _life_snapshot_pump", 1)[0]
+    # Sanity: the slice really is the pump body, not a short-circuit.
+    assert "digest_parts" in pump and "life.snapshot_changed" in pump
+    assert "_workday_load_phase(work_phase)" in pump, (
+        "the pump no longer derives the load drift from the life phase"
+    )
+    assert '{"rest": -0.005}' in pump, "the workday drift term is gone"
+    assert "needs.decay(now_iso=now_iso, extra=extra)" in pump, (
+        "the drift never reaches the decay call"
+    )

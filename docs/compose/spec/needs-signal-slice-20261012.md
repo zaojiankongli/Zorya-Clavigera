@@ -121,7 +121,8 @@ F2 类漂移（发了没声明）从此有门。
   `initiative_decide` 内（不是仲裁器——decide 是唯一写终态的持久点，
   仲裁只负责「能不能浮出」），见下文「收尾批三：care 反馈」。
 - **§3 衰减**：挂快照泵（每 90s 一次向 0.5 回归，步进不越过中性点；
-  rest 的工作日额外漂移**未做**——先让基线衰减跑起来看真实速率）。
+  rest 的工作日额外漂移**已补**——泵按 `_workday_load_phase(phase)`
+  对 `working`/`overtime` 加 `extra={"rest": -0.005}`，见 §7.4）。
 - **§3 双闸**：`run_care_offer_producer(needs=)`，order ≥ 0.6；未接线
   时单闸兼容（既有测试不变绿转红）。
 - **§4** `needs.get`（handlers/life 域，bands+direction，无浮点）；
@@ -149,9 +150,8 @@ F2 类漂移（发了没声明）从此有门。
   sqlcipher3==0.6.2` 装回——AGENTS.md 记载的 sync 剪裁坑，本轮实踩）；
   ruff / 协议 TS（重生成）/ shell build / e2e_ui / acceptance_smoke /
   doc_claims 全绿。
-- 已知未做（§7.1 已列）：~~care 接受/拒绝信号反馈~~ **已补（见
-  §7.3）**、rest 工作日漂移、真实模型下「倾向词影响语气」的对话级
-  验收（offline 冒烟通过）。
+- 已知未做（§7.1 已列）：~~rest 工作日漂移~~ **已补（见 §7.4）**、
+  真实模型下「倾向词影响语气」的对话级验收（offline 冒烟通过）。
 
 ### 7.3 收尾批三：care 反馈（2026-10-12，补 §2 的最后一条钩子）
 
@@ -189,3 +189,40 @@ F2 类漂移（发了没声明）从此有门。
 **门**：定向 `test_needs_signals.py` 12 passed；相关回归
 `test_goals_decision / test_initiative_arbitration / test_companion_life /
 test_life_loop` 49 passed；ruff 全范围绿；协议零漂移；`doc_claims` OK。
+
+### 7.4 收尾批四：工作日负荷漂移（2026-10-13，补 §2 衰减行）
+
+§2 衰减表最后一行「rest 在 working 相位额外 −0.005（工作即负荷）」
+首版未实现——`NeedsStore.decay(extra=...)` 的参数从一开始就在，缺的只是
+调用方。钩点落在快照泵里，因为它**每 90s 已经读过一次
+`companion_life.status()`**，再读一次是纯浪费（同一 tick 内的两次读还可能
+给出不同相位）。
+
+**相位集合的边界（本片全部设计含量所在）**：
+
+| 相位 | 计入负荷 | 理由 |
+|---|---|---|
+| `working` | 是 | 工作时段内 |
+| `overtime` | 是 | 过了下班点还在收尾，仍是她的工作 |
+| `resting` | 否 | 休息时段 |
+| `off_duty` | 否 | 周末，按自己的节奏来 |
+| `vacation` / `sick_leave` / `personal_leave` | 否 | 覆盖顶替相位，不排班 |
+| `busy` | 否 | **一件定好的私事**，不是她的工作安排——把它当工会把私人约定读成无偿加班 |
+
+`busy` 是本片唯一真正需要判断的一项：它与其他三个覆盖同为
+`OVERRIDE_KINDS`，按"覆盖不算工作"一刀切也能说得通；但 `busy` 的语义
+（她在忙一件定好的事）与其他三个（休假/病假/事假）不同类，混在一起会让
+「她今天很忙」同时意味着「她今天负担很重」。
+
+**方向澄清**（写测试时当场纠正的一次）：`rest` 词表里 HIGH 是「有余力」，
+所以**积累负荷 = 把这个信号往下压**。漂移项只在信号位于中性以上时可见
+（低于中性时回归本身已朝正确方向）。测试按此断言，不是按"信号上升"。
+
+**测试**（`tests/test_needs_signals.py`，新增 3 条，共 15 条）：
+
+- `test_workday_load_drift_phases`：七种非工作相位各自判 False——边界逐条钉。
+- `test_pump_feeds_workday_drift_to_decay`：**装配 pin**（读 app.py 泵体
+  断言三处文本：派生、漂移项、传进 decay）。负对照：把 `extra` 改回
+  `None`，本条转红；恢复后复绿。这是 R5/F1 失败模式的标准护栏。
+- `test_workday_load_accumulates_then_recovers`：行为侧——工作 tick 使
+  `rest` 跌破中性，休息 tick 把它拉回 0.5（漂移不会变成单向棘轮）。

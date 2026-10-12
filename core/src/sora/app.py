@@ -127,6 +127,21 @@ class _UtteranceAssetSink:
 _capability_catalog = None
 
 
+# Work is load (needs-signal-slice §2 decay row): while she is in a work phase
+# the cognitive-load signal drifts BELOW neutral during the decay, so a long
+# workday reads as accumulated load instead of a recovering signal. The set is
+# deliberately narrow -- `overtime` is still her work, while `off_duty`
+# (weekend) and every override get the plain regression to neutral. `busy` does
+# NOT count: it is a booked personal block, not her work schedule, and loading
+# the signal for it would read a personal appointment as unpaid work.
+WORKDAY_LOAD_PHASES: frozenset[str] = frozenset({"working", "overtime"})
+
+
+def _workday_load_phase(phase: str) -> bool:
+    """Is this derived life phase one where she is working (and so carrying load)?"""
+    return phase in WORKDAY_LOAD_PHASES
+
+
 async def _pump_forever(tick, *, interval_s: float) -> None:
     """Run a light presence loop forever; one failed tick never stops it."""
     while True:
@@ -692,7 +707,12 @@ async def run_forever(
                         source="chat_activity",
                         now_iso=now_iso,
                     )
-                await needs.decay(now_iso=now_iso)
+                # Work is load: a work phase drifts the cognitive-load signal
+                # below neutral instead of resting it back (needs-signal-slice
+                # §2 decay row). Off-duty and every override decay plainly.
+                work_phase = str((snapshot.get("life") or {}).get("phase") or "")
+                extra = {"rest": -0.005} if _workday_load_phase(work_phase) else None
+                await needs.decay(now_iso=now_iso, extra=extra)
                 snapshot["needs"] = await needs.view()
             life = snapshot.get("life") or {}
             digest_parts = [
