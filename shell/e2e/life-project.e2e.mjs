@@ -275,6 +275,18 @@ try {
   });
   passed("autonomy switch turns on and the heartbeat actually starts");
 
+  // --- chat budget: the offline profile says so, and invents no numbers ---
+  // Core sends chat_budget=null for offline-v1 (no gateway, no ledger to
+  // describe). The panel must render that honest branch rather than a zeroed
+  // budget bar; the autonomy budget row above is untouched by it.
+  await autonomy.getByTestId("chat-budget-inert").waitFor();
+  assert.equal(
+    await autonomy.getByTestId("chat-budget").count(),
+    0,
+    "offline profile must not show a chat budget it does not have",
+  );
+  passed("offline profile renders the chat-budget inert branch, not a zero budget");
+
   await page.screenshot({ path: path.join(artifacts, "life-project.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
   console.log(`LIFE_PROJECT_E2E_OK ${report.steps.length} step(s)`);

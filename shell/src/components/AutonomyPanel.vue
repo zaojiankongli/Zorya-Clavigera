@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { Bot, RefreshCw } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 
@@ -31,6 +31,23 @@ type AutonomyStatus = {
     request_count: number | null;
     input_tokens: number | null;
     output_tokens: number | null;
+  } | null;
+  // F1 chat guard: the caps actually in force plus what today's chat turns
+  // have really spent, straight from the ledger. null means the offline
+  // profile — no gateway, so there is no chat budget to describe. Same source
+  // as the step budget's today-row (ActivityBudgetStore.snapshot(scope=...)),
+  // so the panel never shows two numbers that disagree about one ledger.
+  chat_budget: {
+    limits: {
+      request_count: number | null;
+      input_tokens: number | null;
+      output_tokens: number | null;
+    } | null;
+    today: {
+      request_count: number;
+      input_tokens: number;
+      output_tokens: number;
+    } | null;
   } | null;
   last_event: {
     event_id: string;
@@ -116,6 +133,28 @@ async function configure(payload: Record<string, unknown>) {
 
 const toggle = () => status.value && void configure({ enabled: !status.value.enabled });
 
+// Chat-guard helpers. The Core payload distinguishes "no caps in force"
+// (offline profile: chat_budget === null) from "caps exist but nothing spent
+// yet" (today === null) — the shell must not flatten the two into one blank.
+const chatLimit = (field: "request_count" | "input_tokens" | "output_tokens"): number | null =>
+  status.value?.chat_budget?.limits?.[field] ?? null;
+
+// "剩余/今日仍可发" is NOT computed: a limit of null (unset dimension) means
+// uncapped, and turning that into Infinity and rendering it as a number
+// would invent a value Core never sent.
+function chatDaily(): { state: string } | null {
+  const budget = status.value?.chat_budget;
+  if (!budget || !budget.today || !budget.limits) return null;
+  const spent = budget.today.request_count;
+  const cap = budget.limits.request_count;
+  if (cap === null) return null;
+  if (cap === 0) return { state: "已关闭：今天不再发起聊天请求" };
+  if (spent >= cap) return { state: "今日聊天预算已用尽" };
+  return { state: `今日还可发起约 ${cap - spent} 轮` };
+}
+
+const chatDailyText = computed(() => chatDaily()?.state ?? "");
+
 function saveHours() {
   if (hoursStart.value == null || hoursEnd.value == null) return;
   void configure({ enabled: status.value?.enabled ?? false, allowed_start_hour: hoursStart.value, allowed_end_hour: hoursEnd.value });
@@ -162,6 +201,7 @@ onMounted(() => void refresh());
       三件事相互独立：<strong>同意维护项目</strong>（项目页里逐项授权）让她可以有作品；
       <strong>自动推进</strong>（这里的开关）决定她能否不打扰你时自己向前走一步；
       <strong>预算</strong>限制她每天最多花多少。关掉推进不会收回已有作品，也不会停止提醒。
+      下面「今日聊天」是另一条账：这一项只在配了模型网关时才存在。
     </p>
 
     <p v-if="error" class="autonomy-error" role="alert">{{ error }}</p>
@@ -220,6 +260,20 @@ onMounted(() => void refresh());
         <button type="button" data-testid="autonomy-save-budget" :disabled="busy" @click="saveBudget">保存预算</button>
       </div>
 
+      <div v-if="status.chat_budget" class="autonomy-chat-budget" data-testid="chat-budget">
+        <span>今日聊天</span>
+        <span v-if="status.chat_budget.today" class="autonomy-chat-budget-today">
+          调用 {{ status.chat_budget.today.request_count }}<template v-if="chatLimit('request_count') !== null"> / {{ chatLimit('request_count') }}</template>
+          · 输入 {{ status.chat_budget.today.input_tokens }}<template v-if="chatLimit('input_tokens') !== null"> / {{ chatLimit('input_tokens') }}</template>
+          · 输出 {{ status.chat_budget.today.output_tokens }}<template v-if="chatLimit('output_tokens') !== null"> / {{ chatLimit('output_tokens') }}</template>
+          <template v-if="chatDailyText">（{{ chatDailyText }}）</template>
+        </span>
+        <span v-else class="muted">还没有记录</span>
+      </div>
+      <p v-else class="autonomy-hint" data-testid="chat-budget-inert">
+        离线档位：不联网、不耗预算。上面的预算只约束她自己的推进。
+      </p>
+
       <p v-if="status.last_event" class="muted" data-testid="autonomy-last-event">
         最近一次决定：{{ status.last_event.enabled ? "开启" : "关闭" }} · {{ status.last_event.allowed_start_hour }}–{{ status.last_event.allowed_end_hour }} 点
       </p>
@@ -242,6 +296,9 @@ onMounted(() => void refresh());
 .autonomy-toggle[data-state="on"] { border-color: #d8b0b6; background: #f7eced; color: #7d4550; }
 .autonomy-blocked { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid #edf1ee; }
 .autonomy-blocked > :last-child { text-align: right; }
+.autonomy-chat-budget { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid #edf1ee; }
+.autonomy-chat-budget > :last-child { text-align: right; }
+.autonomy-chat-budget-today { color: var(--muted); }
 .autonomy-hint { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
 .autonomy-form { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 0 4px; border-top: 1px solid #edf1ee; font-size: 12px; }
 .autonomy-field { display: grid; gap: 5px; min-width: 0; }

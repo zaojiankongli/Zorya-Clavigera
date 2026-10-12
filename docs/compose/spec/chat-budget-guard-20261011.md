@@ -1,7 +1,8 @@
 # 聊天预算护栏：真模型下的每回合记账与限额（2026-10-11）
 
 状态：**已实现（2026-10-11）**——逐请求记账 + 三维度限额 + 超额拒绝 +
-`autonomy.status` 可见性 + GLM usage 适配；验证见 §3。
+`autonomy.status` 可见性 + GLM usage 适配；壳面呈现（「今日聊天」行）
+于 2026-10-12 补上，见 §4。验证见 §3。
 
 ## 0. 问题
 
@@ -136,5 +137,34 @@ output 200,000 tokens/日——按 glm-4-flash 免费档量级留足日常余量
 **诚实边界**：输入预留是估算（用户文本 + 8000 token 上下文津贴），
 真实输入以网关数 settle-down，但**预留瞬间的限额判断**用的是估算——
 一个实际 20k 输入的请求在限额 2M 下按 8008 预留，可能放行后结算出
-超限（账本如实记录超额，不回滚已发生的回答）。壳面呈现（设置页/
-预算条）未做，`autonomy.status` 已有真数，下一片接线。
+超限（账本如实记录超额，不回滚已发生的回答）。
+~~壳面呈现（设置页/预算条）未做，`autonomy.status` 已有真数，下一片接线。~~
+**壳面已接线（2026-10-12）**，见下文「壳面呈现」节。
+
+## 4. 壳面呈现（2026-10-12，原「下一片」）
+
+`AutonomyPanel` 的「每日预算」区下新增「今日聊天」一行，读
+`autonomy.status` 的 `chat_budget`。三条约束：
+
+1. **离线档位不假装备预算**：`chat_budget === null`（offline-v1，
+   无网关）时渲染说明句，不渲染零值预算条。为此 `chat_budget` 的存在性
+   本身就是分支条件——Core 只在有网关时才发这个字段。
+2. **未设维度不造分母**：`limits.output_tokens === null`（该维度不限）
+   时只显示已耗 `180`，不显示 `180 / Infinity`。`chatDaily()` 只在
+   `limits.request_count` 有值时才给「还可发起约 N 轮」。
+3. **不同账目不混一行**：与上面的步骤预算（scope=autonomy/manual）
+   分开展示，因为它们是两个 scope 的两本账（`ActivityBudgetStore.
+   snapshot(scope=...)`），合成一行会把「她自己的推进」和「你发起的
+   聊天」说成同一件事。
+
+验证（临时探针壳，已删）：vite dev server + Playwright 挂载真实组件，
+两种 payload（offline 与配了网关）各跑一次——离线分支出说明句且
+`chat-budget` 行数为 0；配置档显示 `调用 12 / 200 · 输入 34500 /
+2000000 · 输出 180（今日还可发起约 188 轮）`，无限额度无分母。
+`shell_build` 绿。
+
+**e2e 未跑（如实记）**：本机沙箱对 Python 子进程拒发 `%TEMP%` 文件创建
+（`PermissionError: WinError 5`，`policy/config.py` 的 `path.mkdir`），
+四条浏览器旅程（含本片要加的 `chat-budget-inert` 断言）都在 Core 数据根
+落盘处起不来。已在**未改动的 HEAD** 上复现同一失败，确认是环境限制而非
+本片回归——不据此声称 e2e 通过。
