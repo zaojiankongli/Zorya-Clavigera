@@ -5676,7 +5676,7 @@ observations 表退役（判定见 `observations-retirement-decision-20261010.md
 对象仓资产，字节不进库）、`produced_by`（assistant 发言由哪个模型面产
 生；用户行记 human-input 或留空）。设计：utterance-ledger-plan §3。
 
-当前迁移计划包含 **42 个迁移项**（本节即当前计数的声明处）。迁移计数
+当前迁移计划包含 **43 个迁移项**（本节即当前计数的声明处）。迁移计数
 纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行；多语句 DDL 用
 `_split_statements()`（0041 走 `_ensure_column`，单语句逐列）。
 
@@ -5692,3 +5692,17 @@ observations 表退役（判定见 `observations-retirement-decision-20261010.md
 -0043（needs-signal-slice §1）：`companion_needs`（八行信号种子 0.5）。
 DDL 单源于 `store/db.py::ensure_needs_tables`，迁移 0043 与
 `NeedsStore.ensure_schema` 执行同一 callable，两轨不漂移。
+
+## 6.115 迁移计数 42→43：0044_goal_reason（2026-10-13）
+
+-0044（goal-outcome-states §3.2）：给 `goals` 补一列 `reason`。§4 写
+「失败和放弃有原因，不能为了叙事假装完成」，而没有列可放那句话就根本无法
+实现——一个失败的目标当时只有两条路：留在 active 假装还在推进，或者删掉。
+列是 `TEXT`（可空）：多数目标不在终局，且 `blocked` 允许先记录后补原因；
+**纪律在写路径**——`GoalLifeStore.set_goal_status` 对 `failed`/`abandoned`
+无 reason 直接 `ValueError`。
+
+**为什么是独立迁移而不是塞进 0011**：`_ensure_column` 只在**同一次迁移内**
+可重入；存量库不会再跑 `0011_goals_decision`，把 ALTER 埋进去会让**新库
+有列、所有已安装的库没有**——那是最坏的漂移形状。本片初稿正是这么写的，
+动代码前核对注册表才发现，已在切片文档 §3.2 记为预案自我更正。

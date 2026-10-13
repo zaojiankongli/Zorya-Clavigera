@@ -88,7 +88,43 @@ class InitiativeArbiter:
         return InitiativeGateDecision(candidate_id, True, "allowed")
 
 
+# §4's state machine, written out rather than implied:
+#   candidate -> accepted -> active -> blocked / paused / completed /
+#   failed / abandoned
+GOAL_STATUSES = frozenset(
+    {
+        "candidate",
+        "accepted",
+        "active",
+        "blocked",
+        "paused",
+        "completed",
+        "failed",
+        "abandoned",
+    }
+)
+
+# The status the step-completion path writes, kept separate from §4's
+# vocabulary because `advance_goal` marks a goal done when its last step
+# finishes and that column is also read by older clients expecting "done".
+GOAL_DONE_STATUS = "done"
+
+# §4: 「失败和放弃有原因，不能为了叙事假装完成」. Entering one of these
+# without a reason is refused at the WRITE, so the discipline does not depend
+# on a reader noticing a blank field later.
+REASON_REQUIRED_STATUSES = frozenset({"failed", "abandoned"})
+
+
 class GoalLifeStore:
+    """goals + goal_steps, with §4's terminal states actually reachable.
+
+    ``GOAL_STATUSES`` is §4's machine verbatim. The narrower
+    ``{active, paused, done}`` that used to be accepted is not a design
+    choice: it was simply the subset the code happened to implement, and the
+    gap was invisible until a caller tried to record a failure and got
+    ``invalid status`` back.
+    """
+
     def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
         self._engine = engine
         self._clock = clock or SystemClock()
@@ -130,7 +166,8 @@ class GoalLifeStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT goal_id, title, kind, status, priority, created_at, updated_at
+                        SELECT goal_id, title, kind, status, priority,
+                               created_at, updated_at, reason
                         FROM goals WHERE goal_id = :id
                         """
                     ),
@@ -156,11 +193,18 @@ class GoalLifeStore:
             "priority": float(row[4]),
             "created_at": row[5],
             "updated_at": row[6],
+            # Why a goal failed or was abandoned, when it was recorded that
+            # way. None for a goal still moving: absence of a reason is not a
+            # claim, it is just nothing to report yet.
+            "reason": row[7],
             "steps": [{"step_id": s[0], "text": s[1], "status": s[2]} for s in steps],
         }
 
     async def list_goals(self, *, status: str | None = "active") -> list[dict[str, Any]]:
-        q = "SELECT goal_id, title, kind, status, priority, updated_at FROM goals"
+        q = (
+            "SELECT goal_id, title, kind, status, priority, updated_at, reason "
+            "FROM goals"
+        )
         params: dict[str, Any] = {}
         if status:
             q += " WHERE status = :st"
@@ -176,6 +220,7 @@ class GoalLifeStore:
                 "status": r[3],
                 "priority": float(r[4]),
                 "updated_at": r[5],
+                "reason": r[6],
             }
             for r in rows
         ]
@@ -227,13 +272,38 @@ class GoalLifeStore:
                     )
         return await self.get_goal(goal_id)
 
-    async def set_goal_status(self, goal_id: str, status: str) -> dict[str, Any] | None:
-        if status not in {"active", "paused", "done"}:
-            raise ValueError("invalid status")
+    async def set_goal_status(
+        self, goal_id: str, status: str, *, reason: str | None = None
+    ) -> dict[str, Any] | None:
+        """Move a goal to any state §4 declares, recording why when it matters.
+
+        ``failed`` and ``abandoned`` require a non-empty ``reason``: §4 says a
+        goal may not be pretended complete for the sake of the narrative, and
+        the only place that can actually be enforced is here, on the write. A
+        goal that fails is then a goal with a name attached, which is also what
+        §17 criterion 5 asks of a step -- a failure that recorded no reason was
+        indistinguishable from work still in progress.
+
+        ``blocked`` does not require one: being blocked can be recorded before
+        its cause is known, and forcing a guess here would be its own kind of
+        fabrication. It may still carry one.
+        """
+        normalized = status.strip().casefold()
+        if normalized not in GOAL_STATUSES and normalized != GOAL_DONE_STATUS:
+            raise ValueError(
+                f"invalid goal status: {status!r} (expected one of "
+                f"{sorted(GOAL_STATUSES)})"
+            )
+        cleaned = (reason or "").strip() or None
+        if normalized in REASON_REQUIRED_STATUSES and not cleaned:
+            raise ValueError(f"{normalized} requires a reason")
         async with self._engine.begin() as conn:
             await conn.execute(
-                text("UPDATE goals SET status = :s, updated_at = :ts WHERE goal_id = :g"),
-                {"s": status, "ts": self._now_iso(), "g": goal_id},
+                text(
+                    "UPDATE goals SET status = :s, updated_at = :ts, reason = :r "
+                    "WHERE goal_id = :g"
+                ),
+                {"s": normalized, "ts": self._now_iso(), "r": cleaned, "g": goal_id},
             )
         return await self.get_goal(goal_id)
 

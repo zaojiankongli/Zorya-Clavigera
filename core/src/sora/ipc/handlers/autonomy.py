@@ -140,7 +140,17 @@ async def goal_status(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("unavailable", "goals not initialized")
     gid = str(envelope.payload.get("goal_id", ""))
     try:
-        goal = await ctx.goals.set_goal_status(gid, str(envelope.payload.get("status", "active")))
+        # §4: a failed or abandoned goal needs a reason. The store refuses it
+        # without one, so a refusal here means "no reason was given" and not
+        # "the goal does not exist" -- both surface as goal_error with the
+        # store's own message rather than a generic failure.
+        goal = await ctx.goals.set_goal_status(
+            gid,
+            str(envelope.payload.get("status", "active")),
+            reason=str(envelope.payload["reason"])
+            if envelope.payload.get("reason")
+            else None,
+        )
     except ValueError as exc:
         return make_error("goal_error", str(exc))
     return make_conversation_event("goal.state", {"goal": goal})

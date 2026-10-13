@@ -1543,6 +1543,40 @@ Activity 四种 mode 的交叉语义，且现有 goal 与 project 是两套并�
 它把一个错误的原因说明换成正确的。累计全量 pytest **2195 passed /
 10 skipped / 3 xfailed**，迁移仍 **42**，`perf_all --quick` OK。
 
+**当前增量（2026-10-13；§4 目标状态机：失败终于可达，且必须带原因）**：
+探针读数——`set_goal_status` 实际只接受 `{active, paused, done}`，
+`blocked` / `failed` / `abandoned` 三个 §4 声明的终局**全部被拒**
+（`invalid status`），而 `goals` 表**没有任何可放 reason 的列**。于是
+§4 紧接状态机写的那句「**失败和放弃有原因，不能为了叙事假装完成**」
+**根本无法实现**：一个失败的目标当时只有两条路——留在 active 假装还在
+推进，或者删掉。这与 §17 第五条同一族：上两片修的是「重试要有界，
+否则是伪装的坚持」，这里缺的是「失败要有名字，否则是伪装的进行中」。
+修复（`goal-outcome-states-20261013.md`）：`GOAL_STATUSES` 立 §4 八态闭集
+（`done` 作为 `advance_goal` 的遗留值**并存不改名**，免得打断已存在的
+读面）；**`failed`/`abandoned` 无非空 reason 直接 `ValueError`**，
+纪律放在**写路径**而非靠读的人事后发现，且被拒的写入不留半截状态；
+`blocked` **不**要求 reason（目标可以先标阻塞还不知道原因，逼人填猜测
+就是另一种编造）；`get_goal`/`list_goals` 下发 `reason`，空白存 `NULL`
+而非 `''`。迁移 **`0044_goal_reason`**（计数 42→43）：**预案初稿写
+「靠 `_ensure_column` 不新增迁移」是错的**——它只在同一次迁移内可重入，
+存量库不会再跑 `0011_goals_decision`，把 ALTER 埋进去会让**新库有列、
+所有已安装的库没有**，是最坏的漂移形状；核对注册表时即发现并更正。
+`doc_claims.py` 也因此**真的红了一次**（交接文档声明 42 个迁移），
+按其自身纪律补 `§6.115` 后恢复——**这条门正好证明它在守什么**。
+负对照去掉 reason 必填 → 3 条转红。累计全量 pytest **2216 passed /
+10 skipped / 3 xfailed**，迁移 **43**，`perf_all --quick` OK。
+**另修一处与本片无关但挡在面前的门禁 flaky**：LIFE-04 的
+`test_eval_all_memory_quality...` 首跑红，而它**单跑一直绿**——
+`git stash -u` 收起全部改动后在**干净基线**单跑实测 **109 秒**，
+而它的 `timeout=120`：任何改动之前就只剩 11 秒余量，全量负载下必然翻车。
+按 AGENTS「不给测试写绝对毫秒断言」，改为走 `sora.subproc.run_bounded`
+（杀整棵进程树、输出落临时文件而非管道、强制 UTF-8），期限 600s，
+并把**超时单独断言成「门自己超时」而不是「质量回归」**。诚实记录：
+这不是本片的功劳。遗留缺口如实记录：`completed` 仍无
+`success_criteria` 验收门（因此「完成」仍可无条件写入）、§3 五层层级
+未实现、§12 的 `goal_progress`/`goal_completed` 仍不可判定
+（桥依然不存在）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

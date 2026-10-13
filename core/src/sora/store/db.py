@@ -49,6 +49,7 @@ OBSERVATIONS_RETIRE_MIGRATION_ID = "0040_observations_retire"
 UTTERANCE_LEDGER_MIGRATION_ID = "0041_utterance_ledger"
 COMPANION_LIFE_MIGRATION_ID = "0042_companion_life"
 NEEDS_MIGRATION_ID = "0043_needs"
+GOAL_REASON_MIGRATION_ID = "0044_goal_reason"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -95,6 +96,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     UTTERANCE_LEDGER_MIGRATION_ID,
     COMPANION_LIFE_MIGRATION_ID,
     NEEDS_MIGRATION_ID,
+    GOAL_REASON_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -364,6 +366,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (UTTERANCE_LEDGER_MIGRATION_ID, _apply_0041_utterance_ledger),
         (COMPANION_LIFE_MIGRATION_ID, _apply_0042_companion_life),
         (NEEDS_MIGRATION_ID, _apply_0043_needs),
+        (GOAL_REASON_MIGRATION_ID, _apply_0044_goal_reason),
     )
 
 
@@ -2408,6 +2411,29 @@ async def _apply_0039_step_checkpoint(conn) -> None:  # type: ignore[no-untyped-
         conn, "activity_attempts", "checkpoint_truncated", "INTEGER NOT NULL DEFAULT 0"
     )
     await _ensure_column(conn, "activity_attempts", "checkpoint_at", "TEXT")
+
+
+async def _apply_0044_goal_reason(conn) -> None:  # type: ignore[no-untyped-def]
+    """A reason column on goals (goals-life §4).
+
+    §4 declares six terminal states and then says 「失败和放弃有原因，不能
+    为了叙事假装完成」. Without a column to hold that reason the sentence
+    cannot be implemented at all: a goal that failed had exactly two options
+    -- leave it active and pretend it was still moving, or delete it.
+
+    NULL rather than NOT NULL because most goals are not in a terminal state,
+    and because `blocked` may be recorded before its cause is known. The
+    write path is where the discipline lives: `GoalLifeStore.set_goal_status`
+    refuses `failed`/`abandoned` without a non-empty reason, so this column
+    records why rather than defaulting to an empty string that would read as
+    "no reason, no problem".
+
+    Its own migration, not a line inside 0011: existing databases never re-run
+    0011, so an ALTER buried there would give fresh databases the column and
+    leave every installed one without it -- the worst shape of drift.
+    """
+
+    await _ensure_column(conn, "goals", "reason", "TEXT")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

@@ -44,6 +44,7 @@ from sora.evaluation_data import (
     parse_embedding_retrieval_dataset,
     parse_memory_retrieval_dataset,
 )
+from sora.subproc import run_bounded
 
 # Synthetic provider credentials. Every networked call in this file is mocked or aims
 # at a `.invalid` base URL, so these never authenticate anything; they are assembled
@@ -2379,7 +2380,17 @@ def test_memory_quality_metrics_must_match_catalog_dataset_identity_and_count(
 
 def test_eval_all_memory_quality_reports_stable_temporal_case_and_metrics(tmp_path) -> None:
     report_path = tmp_path / "memory-quality-report.json"
-    completed = subprocess.run(
+    # Bounded through the repository's own helper rather than a raw
+    # subprocess.run. Two reasons, both measured on this machine:
+    #
+    # - The old `timeout=120` had ~11s of headroom over an observed 109s
+    #   standalone run, so a loaded machine (the full suite runs this after
+    #   ~2200 other tests) tipped it over and the gate reported a red that no
+    #   code change had caused. A wall-clock deadline sized from one quiet run
+    #   is exactly the flaky assertion AGENTS.md warns against.
+    # - `subprocess.run(..., timeout=)` kills the direct child only. The
+    #   deadline is not really the deadline if a descendant keeps running.
+    completed = run_bounded(
         [
             sys.executable,
             str(CORE_ROOT / "scripts" / "eval_all.py"),
@@ -2389,14 +2400,15 @@ def test_eval_all_memory_quality_reports_stable_temporal_case_and_metrics(tmp_pa
             str(report_path),
         ],
         cwd=CORE_ROOT,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        errors="replace",
-        timeout=120,
-        check=False,
+        timeout_s=600,
     )
 
+    assert not completed.timed_out, (
+        "the offline C1 evaluation hit its deadline; the gate must report that "
+        "as itself, not as a quality regression:\n"
+        + completed.stdout[-2000:]
+        + completed.stderr[-2000:]
+    )
     assert completed.returncode == 0, completed.stdout + "\n" + completed.stderr
     assert "EVAL_ALL_OK" in completed.stdout
     report = json.loads(report_path.read_text(encoding="utf-8"))
