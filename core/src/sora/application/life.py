@@ -226,7 +226,43 @@ class GoalLifeStore:
         ]
 
     async def advance_goal(self, goal_id: str) -> dict[str, Any] | None:
+        """Push a goal one step forward, and only while it is still moving.
+
+        §4: 「失败和放弃有原因，不能为了叙事假装完成」. Two rules enforce the
+        half of that sentence which is checkable here:
+
+        - **A goal that already left ``active`` is never written again.** The
+          guard lives in the SQL of BOTH updates below, not in a Python branch:
+          one of the two originally carried ``AND status = 'active'`` and the
+          other did not, and the unguarded one turned a ``failed`` goal --
+          reason and all -- into ``done``, so the row claimed both "finished"
+          and "could not do it". Duplicating the rule per call site is how
+          that happens; putting it in the WHERE clause means a future third
+          write path inherits it too.
+        - **A goal that never had any step cannot complete.** The step count is
+          a proxy for "how much plan is left", not "how much was achieved";
+          a goal created with ``steps=None`` would otherwise finish on its
+          first advance without anything having happened.
+
+        A terminal goal is returned as-is rather than raising: this method
+        answers "what is the truth about this goal now", and a question about
+        a finished goal is a normal thing to ask.
+        """
         async with self._engine.begin() as conn:
+            # Read the goal's own state FIRST. A terminal goal must not have
+            # its steps consumed either: marking a failed goal's steps done
+            # would quietly rewrite its history even though the status guard
+            # below already protects the status column.
+            current = (
+                await conn.execute(
+                    text("SELECT status FROM goals WHERE goal_id = :g"),
+                    {"g": goal_id},
+                )
+            ).first()
+            if current is None:
+                return None
+            if str(current[0]) != "active":
+                return await self.get_goal(goal_id)
             pend = (
                 await conn.execute(
                     text(
@@ -236,14 +272,23 @@ class GoalLifeStore:
                     {"g": goal_id},
                 )
             ).first()
-            if pend is None:
+            ever_had = (
                 await conn.execute(
-                    text(
-                        "UPDATE goals SET status = 'done', updated_at = :ts "
-                        "WHERE goal_id = :g AND status = 'active'"
-                    ),
-                    {"g": goal_id, "ts": self._now_iso()},
+                    text("SELECT COUNT(*) FROM goal_steps WHERE goal_id = :g"),
+                    {"g": goal_id},
                 )
+            ).scalar_one()
+            if pend is None:
+                # Nothing left to push. Done ONLY if there was a plan and it
+                # ran out; a goal that never had steps stays active.
+                if int(ever_had) > 0:
+                    await conn.execute(
+                        text(
+                            "UPDATE goals SET status = 'done', updated_at = :ts "
+                            "WHERE goal_id = :g AND status = 'active'"
+                        ),
+                        {"g": goal_id, "ts": self._now_iso()},
+                    )
             else:
                 await conn.execute(
                     text("UPDATE goal_steps SET status = 'done' WHERE step_id = :s"),
@@ -261,7 +306,8 @@ class GoalLifeStore:
                 if int(left) == 0:
                     await conn.execute(
                         text(
-                            "UPDATE goals SET status = 'done', updated_at = :ts WHERE goal_id = :g"
+                            "UPDATE goals SET status = 'done', updated_at = :ts "
+                            "WHERE goal_id = :g AND status = 'active'"
                         ),
                         {"ts": self._now_iso(), "g": goal_id},
                     )

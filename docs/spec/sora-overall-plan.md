@@ -1577,6 +1577,27 @@ Activity 四种 mode 的交叉语义，且现有 goal 与 project 是两套并�
 未实现、§12 的 `goal_progress`/`goal_completed` 仍不可判定
 （桥依然不存在）。
 
+**当前增量（2026-10-13；§4 终态守卫：advance 不能把 failed 复活成 done）**：
+上一片刚把「失败和放弃有原因」立在**写路径**上（`failed` 必带 reason），
+本片立刻发现 `advance_goal` 可以把那个 `failed` **改写成 `done` 并把
+reason 留下**——于是这一行同时声称「做成了」和「做不成」。根因是
+`advance_goal` 里两条 `UPDATE goals`，**只有一条带
+`AND status = 'active'`**：一条分支写了守卫，另一条忘了。这类缺陷
+不会报错，只在恰好走到那条路径时悄悄改写终态。探针另一读数：一个
+`steps=None` 的目标（`create_goal` 合法产出）**第一次 advance 就
+`done`**——步骤数是「还剩多少计划」的代理，不是「做成了多少」的度量。
+修复（`advance-terminal-guard-20261013.md`）：入口读 `goals.status`，
+非 `active` 直接返回现状（**终态目标连步骤都不被消费**，否则 failed 的
+步骤会被悄悄标 done 而状态列看不出来）；**两条 UPDATE 都补上同一个
+守卫**，让将来新增的第三条写入路径也继承它；`ever_had` 计数使零步骤
+目标**保持 `active`**。守卫写两遍是刻意的两层，不是重复——负对照做
+两次验证这一点：**只删 SQL 守卫时只有结构 pin 转红**，再去掉入口短路
+才 **3 条转红**，说明行为用例与结构用例各自独立承重。
+§4 的 `success_criteria` 验收门仍未实现（属 F1），因此本片收紧的是
+**谁能被写成 done** 与**零步骤不得完成**，不是完成判据本身。
+累计全量 pytest **2228 passed / 10 skipped / 3 xfailed**，迁移仍 **43**，
+ruff 0.16.8 全范围绿，`doc_claims.py` OK，`perf_all --quick` OK。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
