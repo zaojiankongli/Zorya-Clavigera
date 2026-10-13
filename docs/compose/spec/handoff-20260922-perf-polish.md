@@ -5676,7 +5676,7 @@ observations 表退役（判定见 `observations-retirement-decision-20261010.md
 对象仓资产，字节不进库）、`produced_by`（assistant 发言由哪个模型面产
 生；用户行记 human-input 或留空）。设计：utterance-ledger-plan §3。
 
-当前迁移计划包含 **43 个迁移项**（本节即当前计数的声明处）。迁移计数
+当前迁移计划包含 **44 个迁移项**（本节即当前计数的声明处）。迁移计数
 纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行；多语句 DDL 用
 `_split_statements()`（0041 走 `_ensure_column`，单语句逐列）。
 
@@ -5701,6 +5701,16 @@ DDL 单源于 `store/db.py::ensure_needs_tables`，迁移 0043 与
 列是 `TEXT`（可空）：多数目标不在终局，且 `blocked` 允许先记录后补原因；
 **纪律在写路径**——`GoalLifeStore.set_goal_status` 对 `failed`/`abandoned`
 无 reason 直接 `ValueError`。
+
+## 6.116 迁移计数 43→44：0045_goal_types（2026-10-13）
+
+-0045（goal-types §3.2）：把 `goals.kind` 的值域从 0011 的
+`project/habit/curiosity` 改写成 goals-life §3 的名字
+（`habit→activity`、`curiosity→project`，`project` 不动）。
+**与 0044 的本质区别**：0044 是「存量库没有这列，补列即可」；本片要
+改写**已存在行上的值**，没有迁移就没有人跑那条 UPDATE。旧词从未被任何
+代码读取（`kind` 是死枚举），所以改写是**正名而非改义**；`GOAL_TYPES`
+闭集挡住增量，两半各有用例。
 
 **为什么是独立迁移而不是塞进 0011**：`_ensure_column` 只在**同一次迁移内**
 可重入；存量库不会再跑 `0011_goals_decision`，把 ALTER 埋进去会让**新库

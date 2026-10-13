@@ -1779,6 +1779,34 @@ shared 挪到 virtual 之前 → **恰好 2 条转红**、报错即
 10 skipped / 3 xfailed**，迁移仍 **43**，完整 25 步 `perf_all`
 **PERF_ALL_OK**。
 
+**当前增量（2026-10-13；§3 Goal 类型正名：`kind` 是死枚举，§3 的名字没落进来）**：
+本轮本想实现 §9 Personal Project，**探针证明它已经齐了**：同意门必经
+（无同意拒建）、材料与产物真实落账、**重启后项目/版本/下一步全在**、
+`recent_completions` 把它进日记、`list_projects(owner=)` 让用户找得到——
+§16「一个 personal project 和一个 shared project」**不需要新代码**。
+真正没落的是 **§3 的类型**：`goals.kind` 的值域是 0011 的
+`project/habit/curiosity`（**没有一个是 §3 的名字**），`parent_id` 不存在，
+`grep 'ProjectGoal|ActivityGoal|…' core/src/sora` **零命中**。
+**关键判断是它是个死枚举**：`grep 'kind == .project.|get(.kind.)'` 的 9 处
+命中**没有一处读 `goals.kind`**——写入、存储、展示，**从不被分支**。
+这决定了正确形状：**不是**加 `parent_id` 做五层树（那是把一个没有读者的
+结构先建出来，正是 E7 watermark 判定降级时立的纪律：**无消费者的面不建**），
+**而是**把值域对齐 §3 并**让它第一次有读者**。修复
+（`goal-types-20261013.md`）：迁移 **`0045_goal_types`**
+（`habit→activity`、`curiosity→project`）+ 闭集
+`GOAL_TYPES={"project","activity"}`（**不建 `parent_id`**）、写路径
+fail-closed、**`list_goals(kind=...)` 成为 kind 的第一个读者**
+（未知类型是**客户端错误**而非空结果——空列表会读成「她没有这类目标」，
+那是一个断言）。**与 0044 的本质区别**：新列补上即可，**改已存在行的值
+必须有迁移**，没有迁移就没有人跑那条 UPDATE。一处测试设计上的教训：
+第一版想「把库停在 0011 看 0045 跑」，而 `apply_migrations` **永远跑到
+HEAD**、没有半途参数；改为**直接调用迁移体**于装着 0011 词汇的表上——
+那正是存量库会执行的那条语句。累计全量 pytest 见切片；迁移 **44**；
+`doc_claims.py` 因此**真的红了一次**（声明 43），按其纪律补
+`§6.116 迁移计数 43→44` 后恢复。诚实记录：ValueGoal/DevelopmentGoal
+没有实现（需要树）；ActionGoal 是 `goal_steps` 的一行不设类型；
+壳侧无类型选择器（UI 属 D2）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

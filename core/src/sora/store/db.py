@@ -50,6 +50,7 @@ UTTERANCE_LEDGER_MIGRATION_ID = "0041_utterance_ledger"
 COMPANION_LIFE_MIGRATION_ID = "0042_companion_life"
 NEEDS_MIGRATION_ID = "0043_needs"
 GOAL_REASON_MIGRATION_ID = "0044_goal_reason"
+GOAL_TYPES_MIGRATION_ID = "0045_goal_types"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -97,6 +98,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     COMPANION_LIFE_MIGRATION_ID,
     NEEDS_MIGRATION_ID,
     GOAL_REASON_MIGRATION_ID,
+    GOAL_TYPES_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -367,6 +369,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (COMPANION_LIFE_MIGRATION_ID, _apply_0042_companion_life),
         (NEEDS_MIGRATION_ID, _apply_0043_needs),
         (GOAL_REASON_MIGRATION_ID, _apply_0044_goal_reason),
+        (GOAL_TYPES_MIGRATION_ID, _apply_0045_goal_types),
     )
 
 
@@ -2434,6 +2437,30 @@ async def _apply_0044_goal_reason(conn) -> None:  # type: ignore[no-untyped-def]
     """
 
     await _ensure_column(conn, "goals", "reason", "TEXT")
+
+
+async def _apply_0045_goal_types(conn) -> None:  # type: ignore[no-untyped-def]
+    """Rewrite goals.kind onto goals-life §3's vocabulary (§16's 「五层中的」).
+
+    ``kind`` arrived in 0011 as ``project/habit/curiosity`` and was never read
+    by any code path -- written, stored, displayed, never branched on. §3
+    names the types Project/Activity/Action (§16 asks for those three of the
+    five), so this renames the two that do not match and drops ``curiosity``
+    into ``project``: a curiosity-driven goal is still a completable outcome.
+
+    A rewrite is one-way -- the old value is lost, not archived. Accepted on
+    purpose: nothing ever read it, so ``habit -> activity`` is a correction of
+    the name rather than a change of meaning. The write path now refuses
+    anything outside the new set, which is what keeps the old vocabulary from
+    re-entering through a stale client.
+    """
+
+    await conn.execute(
+        text("UPDATE goals SET kind = 'activity' WHERE kind = 'habit'")
+    )
+    await conn.execute(
+        text("UPDATE goals SET kind = 'project' WHERE kind = 'curiosity'")
+    )
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

@@ -115,6 +115,15 @@ GOAL_DONE_STATUS = "done"
 REASON_REQUIRED_STATUSES = frozenset({"failed", "abandoned"})
 
 
+# §3's type vocabulary, reduced to what §16 asks for (「五层**中的**
+# Project/Activity/Action」): ActionGoal is a goal_steps row rather than a
+# goal, and the two tree-only types (Value/Development) need parent_id, which
+# does not exist because nothing reads a tree yet. ``habit`` and
+# ``curiosity`` (0011's values) were rewritten by migration 0045; keeping them
+# out of this set is what stops a stale client from re-entering them.
+GOAL_TYPES = frozenset({"project", "activity"})
+
+
 class GoalLifeStore:
     """goals + goal_steps, with §4's terminal states actually reachable.
 
@@ -135,6 +144,15 @@ class GoalLifeStore:
     async def create_goal(
         self, *, title: str, kind: str = "project", steps: list[str] | None = None
     ) -> dict[str, Any]:
+        normalized_kind = kind.strip().casefold()
+        if normalized_kind not in GOAL_TYPES:
+            # §3's names, refused rather than defaulted (the same shape as
+            # ``set_goal_status``). 0011's ``habit``/``curiosity`` were a dead
+            # enum; letting them back in through a write would reintroduce a
+            # vocabulary nothing reads.
+            raise ValueError(
+                f"invalid goal type: {kind!r} (expected one of {sorted(GOAL_TYPES)})"
+            )
         gid = str(uuid.uuid4())
         now = self._now_iso()
         async with self._engine.begin() as conn:
@@ -146,7 +164,7 @@ class GoalLifeStore:
                     VALUES (:id, :t, :k, 'active', 0.5, :ts, :ts)
                     """
                 ),
-                {"id": gid, "t": title.strip() or "未命名目标", "k": kind, "ts": now},
+                {"id": gid, "t": title.strip() or "未命名目标", "k": normalized_kind, "ts": now},
             )
             for s in steps or []:
                 await conn.execute(
@@ -200,15 +218,37 @@ class GoalLifeStore:
             "steps": [{"step_id": s[0], "text": s[1], "status": s[2]} for s in steps],
         }
 
-    async def list_goals(self, *, status: str | None = "active") -> list[dict[str, Any]]:
+    async def list_goals(
+        self,
+        *,
+        status: str | None = "active",
+        kind: str | None = None,
+    ) -> list[dict[str, Any]]:
+        """Goals, optionally filtered by type -- the first real reader of kind.
+
+        ``kind`` arrived in 0011 and was never branched on; this filter is what
+        makes it a live vocabulary. A value outside :data:`GOAL_TYPES` is a
+        client error, not an empty result: an unknown type would otherwise look
+        like "she has no goals of that kind", which is a claim.
+        """
+        if kind is not None and kind not in GOAL_TYPES:
+            raise ValueError(
+                f"invalid goal type: {kind!r} (expected one of {sorted(GOAL_TYPES)})"
+            )
         q = (
             "SELECT goal_id, title, kind, status, priority, updated_at, reason "
             "FROM goals"
         )
         params: dict[str, Any] = {}
+        clauses: list[str] = []
         if status:
-            q += " WHERE status = :st"
+            clauses.append("status = :st")
             params["st"] = status
+        if kind is not None:
+            clauses.append("kind = :kd")
+            params["kd"] = kind
+        if clauses:
+            q += " WHERE " + " AND ".join(clauses)
         q += " ORDER BY priority DESC, updated_at DESC LIMIT 20"
         async with self._engine.connect() as conn:
             rows = (await conn.execute(text(q), params)).all()
