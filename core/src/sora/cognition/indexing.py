@@ -52,6 +52,9 @@ class EmbeddingIndexStore:
         self._engine = engine
         self._cognition = cognition
         self._embedding = embedding
+        # Memoized across turns: the width probe is a network round trip, and
+        # "what dim does this provider serve" does not change mid-process.
+        self._dim_probed = False
 
     def _embedding_enabled(self) -> bool:
         from sora.config import PROVIDER_STATUS
@@ -61,10 +64,66 @@ class EmbeddingIndexStore:
             and self._embedding is not None
         )
 
+    async def _provider_vector_dim(self) -> int | None:
+        """Ask the configured provider for one vector and return its length.
+
+        ``dim`` is metadata: nothing validates it at write or read time, so a
+        space row written before a provider was configured keeps a placeholder
+        dim forever and silently lies about the stored vectors. Probing one text
+        is the only honest source for it -- a gateway may serve a different width
+        than the model name suggests. Failures return ``None`` so a dead gateway
+        cannot block the drain or rewrite the row.
+        """
+        if not self._embedding_enabled() or self._embedding is None:
+            return None
+        try:
+            vector = await self._embedding.embed("dim probe")
+        except Exception:  # noqa: BLE001 - a probe failure must not stop indexing
+            return None
+        normalized = finite_embedding_vector(vector)
+        return None if normalized is None else len(normalized)
+
+    async def _reconcile_space_dim(self, *, space_id: str) -> None:
+        """Record the provider's real width in the space row, once per process.
+
+        ``catch_up`` runs on every turn, so the probe is memoized: a gateway that
+        is unreachable at boot is retried on a later turn rather than being
+        written off for the life of the process. When the recorded dim moves,
+        cached vectors of the old width are nulled so the following drain
+        re-embeds them at the width the queries will actually use.
+        """
+        if self._dim_probed:
+            return
+        dim = await self._provider_vector_dim()
+        if dim is None:
+            return
+        self._dim_probed = True
+        changed = await self._sync_space_dim(space_id=space_id, dim=dim)
+        if changed:
+            # Null before the drain so its null-cache-hole pass re-queues these
+            # rows: it runs at the top of the drain, so nulling afterwards would
+            # leave a hole nothing fills until some unrelated assertion arrives.
+            await self._reset_cached_vectors(space_id=space_id)
+
+    async def reconcile_space_dim_at_startup(self, *, space_id: str = "assertions-v1") -> None:
+        """Correct a placeholder ``dim`` before the first turn is served.
+
+        ``ensure_space`` inserts the row once, so a Core that started without a
+        provider keeps ``dim=8`` forever and the metadata lies about every vector
+        stored later. ``catch_up`` also reconciles, but it runs after a turn, so
+        without this call the row stays wrong until the user speaks. A probe
+        failure is swallowed: startup must not block on an unreachable gateway,
+        and the next ``catch_up`` retries it.
+        """
+        if not self._embedding_enabled():
+            return
+        await self._reconcile_space_dim(space_id=space_id)
+
     async def catch_up(self, space_id: str = "assertions-v1") -> dict[str, Any] | None:
         """Fill pending and null cache rows when embedding is configured. Disabled is a no-op."""
         if not self._embedding_enabled():
             return None
+        await self._reconcile_space_dim(space_id=space_id)
         return await self.drain_outbox(space_id=space_id)
 
     async def ensure_space(
@@ -107,6 +166,66 @@ class EmbeddingIndexStore:
             "distance": distance,
             "generation": gen,
         }
+
+    async def _sync_space_dim(self, *, space_id: str, dim: int) -> bool:
+        """Record the provider's real vector width. Returns True when it changed.
+
+        ``ensure_space`` inserts only when the row is absent, so a row created
+        before a provider was configured keeps its placeholder dim. Nothing
+        validates ``dim`` against stored vectors, which is exactly why the
+        mismatch survives: a query vector of one width against a cached vector
+        of another scores 0.0, and the row keeps ranking them anyway. Rows
+        already at that width are left untouched, so the common case is one
+        comparison and no writes.
+        """
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT dim FROM embedding_spaces WHERE space_id = :id"),
+                    {"id": space_id},
+                )
+            ).first()
+            if row is None or int(row[0]) == dim:
+                return False
+            await conn.execute(
+                text("UPDATE embedding_spaces SET dim = :d WHERE space_id = :id"),
+                {"d": dim, "id": space_id},
+            )
+        return True
+
+    async def _reset_cached_vectors(self, *, space_id: str) -> int:
+        """Null the current generation's vectors after the recorded dim moved.
+
+        The recorded dim is a promise about the vectors in the cache, so when it
+        changes every existing vector was produced under the old width and
+        scores 0.0 against a query of the new one -- it still counts as a cache
+        row while contributing nothing to ranking. A byte-width comparison
+        cannot find these: the stored width matched the dim that was recorded at
+        the time, which is the very thing that was wrong. Nulling them re-uses
+        the existing null-cache-hole path, which the following drain re-embeds.
+        """
+        async with self._engine.begin() as conn:
+            space = (
+                await conn.execute(
+                    text("SELECT generation FROM embedding_spaces WHERE space_id = :id"),
+                    {"id": space_id},
+                )
+            ).first()
+            if space is None:
+                return 0
+            changed = (
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE embedding_cache SET vector = NULL, updated_at = :ts
+                        WHERE space_id = :sid AND generation = :g
+                          AND target_type = 'assertion' AND vector IS NOT NULL
+                        """
+                    ),
+                    {"ts": _utc_now(), "sid": space_id, "g": int(space[0])},
+                )
+            ).rowcount
+        return int(changed or 0)
 
     async def enqueue_upsert(
         self, *, space_id: str, target_type: str, target_id: str, vector: list[float] | None

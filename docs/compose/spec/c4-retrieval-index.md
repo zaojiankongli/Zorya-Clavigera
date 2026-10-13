@@ -478,3 +478,46 @@ request_upper_bound = 2
   时的安全拒答和结构回归，不代表开放域语义质量。
 - 尚未完成干净 Windows、真实 Shell/UI、长期多 profile/多设备稳定性、签名和发布
   验收；这些不被本片的 Provider profile 通过替代。
+
+## Embedding space dim reconciles to the provider（2026-10-13）
+
+`embedding_spaces.dim` 是元数据：写入和读取都不校验它，而 `ensure_space()`
+只在行缺席时插入，所以「先无 Provider 启动、后配 Provider」的真实库里
+`assertions-v1` 永远停在占位的 `dim=8`、`model_id='none'`。检索仍然「能跑」——
+`vector_candidate_hits()` 用内存 cosine 重排，不看 `dim`——但记录在说谎：换成
+2048 维的第三方网关后，缓存里旧宽度向量对每条查询都得 0.0，行还照样参与排序。
+
+现在 `catch_up()` 在 drain 前先向已配置 Provider 探一次文本，把它的真实向量宽度
+写回 `embedding_spaces.dim`，并把当代已有向量置空，让同一次 drain 的空缓存行
+补全路径按真实宽度重嵌入。探针每进程只做一次：`catch_up` 每回合都跑，而
+「这个网关服务多宽」在进程内不会变；网关当时不可达则下次回合再试，不会因为
+开机时连不上就永久放弃。未配置 Provider 时 `catch_up` 仍返回 `None`，
+不写库也不触网——零 Provider 约束不变。
+
+启动路径（`app.py` 的 `ensure_space()` 之后）调
+`reconcile_space_dim_at_startup()`，所以 Core 一启起来记录就是对的，不必等用户
+说第一句话。只做 `catch_up` 是不够的：它跑在每回合之后，「先无 Provider 启动、
+后配 Provider」的库在第一句对话前会一直显示占位 `dim=8`。
+
+宽度只能由 Provider 回答，不能写死常量：模型名与真实宽度可以不一致
+（`Qwen3-Embedding-8B` 这个名字经 hcnsec 网关实际返回 `nvidia/nemotron-3-embed-1b`
+的 2048 维）。
+
+- 实现：`cognition/indexing.py` 的 `_provider_vector_dim()` / `_reconcile_space_dim()` /
+  `_sync_space_dim()` / `_reset_cached_vectors()` / `reconcile_space_dim_at_startup()`；
+  `catch_up()` 在 `drain_outbox()` 之前调用 reconcile，`app.py` 在 `ensure_space()`
+  之后调用启动版。
+- 不改 `ensure_space()` 的插入语义、迁移、索引或候选 SQL；dim 变化只多一次
+  `SELECT` +（仅当宽度确实移动时）一次 `UPDATE` 和一次当代 `UPDATE ... SET vector=NULL`。
+- Verification：`tests/test_embedding_outbox.py` 新增 6 项（记录 Provider 真实宽度、
+  每进程只探一次、换宽度后旧向量按新宽度重嵌、无 Provider 时不动 dim、
+  启动路径在首句对话前纠正占位 dim、启动路径零 Provider 不写不触网）；
+  定向 `test_embedding_outbox.py` + `test_embedding_batching.py` +
+  `test_memory_continuity.py` + `test_episode_shared_history.py` + `test_cognition.py`
+  **76 passed**；全量 pytest **2084 passed, 10 skipped, 3 xfailed**；
+  Ruff 全范围 PASS。
+- 真库验证：`%LOCALAPPDATA%\Sora\data\state.db` 的副本分别按 `catch_up()` 与
+  `app.py` 启动顺序（`ensure_space()` + `reconcile_space_dim_at_startup()`）接真实
+  网关各跑一次，`embedding_spaces` 均由 `dim=8` 变为 `dim=2048`；副本已删，
+  真库未改动（Core 需重启后由启动路径自然生效）。
+- 这不是向量质量验收；11.4 的开放域 Provider 质量门槛状态不变。

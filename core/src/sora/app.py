@@ -299,6 +299,10 @@ async def run_forever(
     activity = ActivityStore(engine)
     indexing = EmbeddingIndexStore(engine, cognition=cognition, embedding=embedding)
     await indexing.ensure_space()
+    # The space row is inserted once, so a Core that started without a provider
+    # would keep the placeholder dim=8 forever. Reconcile it before the first
+    # turn so the stored metadata matches the configured gateway from boot.
+    await indexing.reconcile_space_dim_at_startup()
     emotion = AppraisalEmotionStore(engine)
     relationship = SelfRelationshipStore(engine)
     episodes = EpisodeStore(engine)

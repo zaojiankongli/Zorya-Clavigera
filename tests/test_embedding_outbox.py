@@ -658,3 +658,212 @@ async def test_rebuild_null_rows_are_refilled_with_encoded_fact(
             )
         ).scalar_one()
     assert blob == pack_f32([0.7, 0.8])
+
+
+class FixedWidthEmbedding:
+    """Serves one vector width regardless of the text, like a real gateway."""
+
+    def __init__(self, width: int) -> None:
+        self.width = width
+        self.calls: list[str] = []
+
+    async def embed(self, text_value: str) -> list[float]:
+        self.calls.append(text_value)
+        return [0.25] * self.width
+
+    async def embed_many(self, texts: list[str]) -> list[list[float]]:
+        self.calls.extend(texts)
+        return [[0.25] * self.width for _ in texts]
+
+
+async def test_catch_up_records_the_provider_vector_width(engine, cog: CognitionStore) -> None:
+    """The space dim must follow the provider, not the placeholder 8.
+
+    ``ensure_space`` inserts only when the row is absent, so a row written
+    before a provider was configured keeps dim=8 forever. ``catch_up`` probes
+    the configured provider and rewrites the row to the width it really serves,
+    which is the only place that width is knowable -- a gateway can serve a
+    different one than the model name suggests.
+    """
+    from sora.config import PROVIDER_STATUS
+
+    embedder = FixedWidthEmbedding(2048)
+    idx = EmbeddingIndexStore(engine, cognition=cog, embedding=embedder)
+    space = await idx.ensure_space()
+    assert space["dim"] == 8
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT dim FROM embedding_spaces WHERE space_id = 'assertions-v1'")
+            )
+        ).scalar_one()
+    assert int(stored) == 8
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        await idx.catch_up()
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT dim FROM embedding_spaces WHERE space_id = 'assertions-v1'")
+            )
+        ).scalar_one()
+    assert int(stored) == 2048
+
+
+async def test_catch_up_probes_once_per_process(engine, cog: CognitionStore) -> None:
+    """The width probe is a network round trip on a per-turn path."""
+    from sora.config import PROVIDER_STATUS
+
+    embedder = FixedWidthEmbedding(2048)
+    idx = EmbeddingIndexStore(engine, cognition=cog, embedding=embedder)
+    await idx.ensure_space()
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        await idx.catch_up()
+        calls_after_first = len(embedder.calls)
+        assert calls_after_first >= 1
+        await idx.catch_up()
+        await idx.catch_up()
+        assert len(embedder.calls) == calls_after_first
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+
+
+async def test_catch_up_reembeds_vectors_of_the_wrong_width(
+    engine, cog: CognitionStore
+) -> None:
+    """A stale-width vector scores 0.0 against every query, so it must be rebuilt.
+
+    Without invalidation the row would still count as a cache hit while
+    contributing nothing to ranking -- a silent hole the dim fix alone leaves
+    behind. A byte-width comparison cannot find these rows: their stored width
+    matched the dim that was recorded at the time, which is the very thing that
+    was wrong.
+    """
+    from sora.config import PROVIDER_STATUS
+
+    narrow = FixedWidthEmbedding(8)
+    idx = EmbeddingIndexStore(engine, cognition=cog, embedding=narrow)
+    await idx.ensure_space(dim=8)
+    ev = await cog.append_evidence(content="我喜欢咖啡", source="test")
+    fact = await cog.upsert_assertion(
+        subject="user", predicate="likes", object="咖啡", source_evidence_id=ev
+    )
+    assert fact is not None
+    await idx.enqueue_from_assertion(fact.id)
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        await idx.drain_outbox()
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+    async with engine.connect() as conn:
+        blob = (
+            await conn.execute(
+                text(
+                    "SELECT vector FROM embedding_cache "
+                    "WHERE space_id = 'assertions-v1' AND target_id = :id"
+                ),
+                {"id": fact.id},
+            )
+        ).scalar_one()
+    assert blob == pack_f32([0.25] * 8)
+
+    # The provider is reconfigured to a wider model; the same store is reused.
+    # catch_up re-embeds the row itself: it reconciles the dim, nulls the stale
+    # vectors, and its drain re-queues those holes -- so the extra drain below
+    # has nothing left to do, which is what the zero at the end asserts.
+    wide = FixedWidthEmbedding(2048)
+    idx._embedding = wide
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        assert await idx.catch_up() is not None
+        assert (await idx.drain_outbox())["processed"] == 0
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text("SELECT dim FROM embedding_spaces WHERE space_id = 'assertions-v1'")
+            )
+        ).scalar_one()
+        blob = (
+            await conn.execute(
+                text(
+                    "SELECT vector FROM embedding_cache "
+                    "WHERE space_id = 'assertions-v1' AND target_id = :id"
+                ),
+                {"id": fact.id},
+            )
+        ).scalar_one()
+    assert int(row) == 2048
+    assert blob == pack_f32([0.25] * 2048)
+
+
+async def test_catch_up_without_provider_leaves_dim_alone(engine, cog: CognitionStore) -> None:
+    """Zero-provider must not rewrite the row or call a gateway."""
+    idx = EmbeddingIndexStore(engine, cognition=cog)
+    await idx.ensure_space(dim=8)
+    assert await idx.catch_up() is None
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT dim FROM embedding_spaces WHERE space_id = 'assertions-v1'")
+            )
+        ).scalar_one()
+    assert int(stored) == 8
+
+
+async def test_startup_reconcile_corrects_the_placeholder_dim_before_any_turn(
+    engine, cog: CognitionStore
+) -> None:
+    """A restarted Core must show the real dim before the user says anything.
+
+    ``catch_up`` also reconciles, but it runs after a turn, so without the
+    startup call the row stays at the placeholder until the user speaks -- which
+    is how a real install ended up serving vectors against a recorded dim=8.
+    """
+    from sora.config import PROVIDER_STATUS
+
+    idx = EmbeddingIndexStore(
+        engine, cognition=cog, embedding=FixedWidthEmbedding(2048)
+    )
+    # The startup path: ensure_space writes the row, then the reconcile runs.
+    # app.py sets this status from the same settings the adapter is built from,
+    # so a test must set it too or the zero-provider gate correctly no-ops.
+    await idx.ensure_space()
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        await idx.reconcile_space_dim_at_startup()
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT dim FROM embedding_spaces WHERE space_id = 'assertions-v1'")
+            )
+        ).scalar_one()
+    assert int(stored) == 2048
+    assert idx._dim_probed is True
+
+
+async def test_startup_reconcile_without_provider_touches_nothing(
+    engine, cog: CognitionStore
+) -> None:
+    """Zero-provider startup must not write or reach a gateway."""
+    idx = EmbeddingIndexStore(engine, cognition=cog)
+    await idx.ensure_space(dim=8)
+    assert await idx.reconcile_space_dim_at_startup() is None
+    assert idx._dim_probed is False
+    async with engine.connect() as conn:
+        stored = (
+            await conn.execute(
+                text("SELECT dim FROM embedding_spaces WHERE space_id = 'assertions-v1'")
+            )
+        ).scalar_one()
+    assert int(stored) == 8
+    from sora.config import PROVIDER_STATUS
+
+    assert PROVIDER_STATUS.get("embedding", "disabled") in {"", "disabled"}
+
