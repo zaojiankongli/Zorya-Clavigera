@@ -53,6 +53,7 @@ GOAL_REASON_MIGRATION_ID = "0044_goal_reason"
 GOAL_TYPES_MIGRATION_ID = "0045_goal_types"
 GOAL_PARENT_MIGRATION_ID = "0046_goal_parent"
 GOAL_OWNER_MIGRATION_ID = "0047_goal_owner"
+GOAL_SUCCESS_CRITERIA_MIGRATION_ID = "0048_goal_success_criteria"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -103,6 +104,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     GOAL_TYPES_MIGRATION_ID,
     GOAL_PARENT_MIGRATION_ID,
     GOAL_OWNER_MIGRATION_ID,
+    GOAL_SUCCESS_CRITERIA_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -376,6 +378,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (GOAL_TYPES_MIGRATION_ID, _apply_0045_goal_types),
         (GOAL_PARENT_MIGRATION_ID, _apply_0046_goal_parent),
         (GOAL_OWNER_MIGRATION_ID, _apply_0047_goal_owner),
+        (GOAL_SUCCESS_CRITERIA_MIGRATION_ID, _apply_0048_goal_success_criteria),
     )
 
 
@@ -2519,6 +2522,25 @@ async def _apply_0047_goal_owner(conn) -> None:  # type: ignore[no-untyped-def]
     await conn.execute(
         text("UPDATE goals SET owner = 'companion' WHERE owner IS NULL")
     )
+
+
+async def _apply_0048_goal_success_criteria(conn) -> None:  # type: ignore[no-untyped-def]
+    """success_criteria column on goals (goals-life §3 field block / §4 gate).
+
+    §3's Goal field block lists ``success_criteria`` among the fields, and
+    §4 makes it load-bearing: 进入 accepted 需要「成功条件可理解」. Without
+    the column there is nothing to be understandable, and the acceptance
+    gate could not be checked even in principle.
+
+    NULL for every existing row, and that is honest rather than a gap: the
+    rows that predate this migration were all born on ``create_goal``'s
+    fast path (straight to ``active``), which never asked for criteria.
+    Backfilling a guess would be exactly the fabrication §4 forbids --
+    only ``propose_goal`` writes criteria, from a proposal that carries
+    one.
+    """
+
+    await _ensure_column(conn, "goals", "success_criteria", "TEXT")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

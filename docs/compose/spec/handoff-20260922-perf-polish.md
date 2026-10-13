@@ -5741,5 +5741,18 @@ ladder 位次严格更低），由此 value 必为根、链长 ≤4、环不可�
 钉了这两点）。写路径闭词表拒绝未知 owner，读路径 `list_goals(owner=)`
 一次只要一份清单；未知过滤值是错误不是空结果。
 
-当前迁移计划包含 **46 个迁移项**（本节即当前计数的声明处）。迁移计数
+当前迁移计划包含 **46 个迁移项**。迁移计数
+纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行。
+
+## 6.119 迁移计数 46→47：0048_goal_success_criteria（2026-10-14）
+
+- 0048（goals-life §4）：`goals.success_criteria`（TEXT，可空）。§4 状态机里
+  candidate → accepted 的进入条件有四条，其中只有「成功条件可理解」可机器
+  检查；这一列就是那条检查的落点。存量 NULL 是诚实的——快路径
+  `create_goal` 直建 active，从未问过 criteria，不编造回填。
+  propose_goal 出生即要求非空（没有 criteria 编辑路径，模糊 candidate 会被
+  困死在没有出口的一步）；accept_goal 在入口和 UPDATE 子句两层复核
+  （terminal-guard 的教训：entry 检查单独存在时 advance 路径丢过守卫）。
+
+当前迁移计划包含 **47 个迁移项**（本节即当前计数的声明处）。迁移计数
 纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行。

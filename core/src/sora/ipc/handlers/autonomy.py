@@ -182,6 +182,48 @@ async def goal_status(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("goal.state", {"goal": goal})
 
 
+async def goal_propose(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.goals is None:
+        return make_error("unavailable", "goals not initialized")
+    title = str(envelope.payload.get("title", "未命名目标"))
+    kind = str(envelope.payload.get("kind", "project"))
+    raw_owner = envelope.payload.get("owner")
+    steps = envelope.payload.get("steps") or []
+    raw_parent = envelope.payload.get("parent_id")
+    try:
+        # §4: a proposal enters at candidate and carries the success
+        # criterion §4 will later require. The store refuses a criterion-
+        # free proposal and any illegal shape, so a refusal here is the
+        # store explaining itself -- same contract as goal.status.
+        goal = await ctx.goals.propose_goal(
+            title=title,
+            success_criteria=str(envelope.payload.get("success_criteria", "")),
+            kind=kind,
+            owner=str(raw_owner) if raw_owner else "companion",
+            steps=[str(s) for s in steps],
+            parent_id=str(raw_parent) if raw_parent else None,
+        )
+    except ValueError as exc:
+        return make_error("goal_error", str(exc))
+    return make_conversation_event("goal.state", {"goal": goal})
+
+
+async def goal_accept(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.goals is None:
+        return make_error("unavailable", "goals not initialized")
+    gid = str(envelope.payload.get("goal_id", ""))
+    try:
+        goal = await ctx.goals.accept_goal(gid)
+    except ValueError as exc:
+        # §4: only the candidate edge may be accepted, and only with a
+        # success criterion anyone can check -- both refusals come from
+        # the store, not from a guess made here.
+        return make_error("goal_error", str(exc))
+    if goal is None:
+        return make_error("goal_error", "not found")
+    return make_conversation_event("goal.state", {"goal": goal})
+
+
 async def autonomy_configure(ctx: Any, envelope: Envelope) -> Envelope:
     # R12: the write entrance for the switch and the budget. Read-only
     # before this, the only way to change either was an environment
@@ -375,6 +417,8 @@ HANDLERS = {
     CommandType.GOAL_LIST: goal_list,
     CommandType.GOAL_ADVANCE: goal_advance,
     CommandType.GOAL_STATUS: goal_status,
+    CommandType.GOAL_PROPOSE: goal_propose,
+    CommandType.GOAL_ACCEPT: goal_accept,
     CommandType.AUTONOMY_CONFIGURE: autonomy_configure,
     CommandType.AUTONOMY_STATUS: autonomy_status,
     CommandType.INITIATIVE_LIST: initiative_list,

@@ -244,12 +244,20 @@ def test_the_ladder_check_is_derived_from_the_ordered_tuple() -> None:
     A hand-written rank dict (value:0, ...) would satisfy every behaviour
     test today and drift the day §3 gains a layer -- the same failure
     mode the terminal-guard pin learned to refuse. ``GOAL_TYPE_LADDER`` is
-    the single ordered source; both comparisons must read it.
+    the single ordered source; both comparisons must read it. The check
+    moved into the shared ``_check_goal_shape`` when ``propose_goal``
+    arrived (the pin moved with it), and both create-shaped entries must
+    still call that helper.
     """
     import inspect
 
-    source = inspect.getsource(GoalLifeStore.create_goal)
+    source = inspect.getsource(GoalLifeStore._check_goal_shape)
     assert source.count("GOAL_TYPE_LADDER.index") == 2, (
-        "create_goal's tree check no longer derives both ranks from "
+        "_check_goal_shape's tree check no longer derives both ranks from "
         "GOAL_TYPE_LADDER; a copied rank table is one edit away from drift"
     )
+    for entry in (GoalLifeStore.create_goal, GoalLifeStore.propose_goal):
+        assert "_check_goal_shape" in inspect.getsource(entry), (
+            f"{entry.__name__} bypasses the shared shape rules; "
+            "duplicated checks drift apart"
+        )

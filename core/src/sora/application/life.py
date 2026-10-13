@@ -173,15 +173,17 @@ class GoalLifeStore:
     def _now_iso(self) -> str:
         return self._clock.now().isoformat()
 
-    async def create_goal(
-        self,
-        *,
-        title: str,
-        kind: str = "project",
-        owner: str = "companion",
-        steps: list[str] | None = None,
-        parent_id: str | None = None,
-    ) -> dict[str, Any]:
+    async def _check_goal_shape(
+        self, *, kind: str, owner: str, parent_id: str | None
+    ) -> tuple[str, str]:
+        """Kind/owner vocabulary and §3's tree edge, for every create-shaped write.
+
+        ``create_goal`` and ``propose_goal`` are two entries into the same
+        table. Keeping a private copy of these rules per entry is how one
+        entry would quietly lose one, so both call this. The ladder
+        comparison lives here (the structural pin moved with it).
+        """
+
         normalized_kind = kind.strip().casefold()
         if normalized_kind not in GOAL_TYPES:
             # §3's names, refused rather than defaulted (the same shape as
@@ -199,7 +201,6 @@ class GoalLifeStore:
             raise ValueError(
                 f"invalid goal owner: {owner!r} (expected one of {list(GOAL_OWNERS)})"
             )
-        parent: dict[str, Any] | None = None
         if parent_id is not None:
             parent = await self.get_goal(parent_id)
             if parent is None:
@@ -218,6 +219,21 @@ class GoalLifeStore:
                     f"kind {normalized_kind!r} cannot hang under parent kind "
                     f"{parent['kind']!r}: §3's ladder only descends"
                 )
+        return normalized_kind, normalized_owner
+
+    async def _insert_goal_row(
+        self,
+        *,
+        title: str,
+        kind: str,
+        owner: str,
+        status: str,
+        success_criteria: str | None,
+        parent_id: str | None,
+        steps: list[str] | None,
+    ) -> str:
+        """The single INSERT for goals; ``kind``/``owner`` arrive normalized."""
+
         gid = str(uuid.uuid4())
         now = self._now_iso()
         async with self._engine.begin() as conn:
@@ -226,17 +242,19 @@ class GoalLifeStore:
                     """
                     INSERT INTO goals
                         (goal_id, title, kind, owner, status, priority,
-                         created_at, updated_at, parent_id)
-                    VALUES (:id, :t, :k, :o, 'active', 0.5, :ts, :ts, :p)
+                         created_at, updated_at, parent_id, success_criteria)
+                    VALUES (:id, :t, :k, :o, :st, 0.5, :ts, :ts, :p, :sc)
                     """
                 ),
                 {
                     "id": gid,
                     "t": title.strip() or "未命名目标",
-                    "k": normalized_kind,
-                    "o": normalized_owner,
+                    "k": kind,
+                    "o": owner,
+                    "st": status,
                     "ts": now,
                     "p": parent_id,
+                    "sc": success_criteria,
                 },
             )
             for s in steps or []:
@@ -249,7 +267,134 @@ class GoalLifeStore:
                     ),
                     {"sid": str(uuid.uuid4()), "gid": gid, "t": s, "ts": now},
                 )
+        return gid
+
+    async def create_goal(
+        self,
+        *,
+        title: str,
+        kind: str = "project",
+        owner: str = "companion",
+        steps: list[str] | None = None,
+        parent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """The fast path: straight to ``active``, with no success criterion.
+
+        Kept as §16's direct creation (「一个 personal project 和一个
+        shared project」 were never gated). §4's acceptance conditions
+        belong to the candidate edge -- see :meth:`propose_goal` and
+        :meth:`accept_goal` -- and this path predates that machine, so
+        it stays: ``success_criteria`` is NULL by construction here, and
+        honest about why (never asked), rather than guessed.
+        """
+
+        normalized_kind, normalized_owner = await self._check_goal_shape(
+            kind=kind, owner=owner, parent_id=parent_id
+        )
+        gid = await self._insert_goal_row(
+            title=title,
+            kind=normalized_kind,
+            owner=normalized_owner,
+            status="active",
+            success_criteria=None,
+            parent_id=parent_id,
+            steps=steps,
+        )
         return await self.get_goal(gid)  # type: ignore[return-value]
+
+    async def propose_goal(
+        self,
+        *,
+        title: str,
+        success_criteria: str,
+        kind: str = "project",
+        owner: str = "companion",
+        steps: list[str] | None = None,
+        parent_id: str | None = None,
+    ) -> dict[str, Any]:
+        """§4's candidate entry: a proposal, not yet a commitment.
+
+        The FIRST writer for status ``candidate`` -- until now §4's
+        machine began at ``active`` because nothing could enter it, and
+        candidate/accepted sat in the closed vocabulary with no path in
+        (recorded as a gap since the outcome-states slice).
+
+        ``success_criteria`` is required at birth. §4 lists four
+        conditions for entering accepted; 「成功条件可理解」 is the one
+        that can be checked mechanically, and refusing an empty criterion
+        HERE is what keeps a vague candidate from being stranded -- there
+        is no criteria-edit path, and a candidate born without one could
+        never be accepted. Shape rules (kind/owner/tree) are the same as
+        ``create_goal``'s, via the shared helper.
+        """
+
+        cleaned = (success_criteria or "").strip()
+        if not cleaned:
+            raise ValueError(
+                "a candidate needs an understandable success criterion: "
+                "§4 requires 成功条件可理解 before acceptance"
+            )
+        normalized_kind, normalized_owner = await self._check_goal_shape(
+            kind=kind, owner=owner, parent_id=parent_id
+        )
+        gid = await self._insert_goal_row(
+            title=title,
+            kind=normalized_kind,
+            owner=normalized_owner,
+            status="candidate",
+            success_criteria=cleaned,
+            parent_id=parent_id,
+            steps=steps,
+        )
+        return await self.get_goal(gid)  # type: ignore[return-value]
+
+    async def accept_goal(self, goal_id: str) -> dict[str, Any] | None:
+        """candidate -> accepted, the gate §4 lists four conditions for.
+
+        Only the second condition (成功条件可理解) is machine-checkable in
+        the first version -- allowed scope, resources, and conflict with
+        safety/boundaries/higher goals are judgment the Decision module
+        does not have yet. Checking the one that IS checkable, at the
+        exact edge §4 places it, is not pretending the other three
+        exist: the refusal message names only what was actually enforced.
+
+        ``accepted -> active`` needs no method of its own: that edge is
+        already legal through :meth:`set_goal_status` (neither status is
+        terminal), so the full machine -- propose, accept, then set
+        active -- is reachable without a second promote.
+
+        The candidate guard is two-layer, same lesson as the terminal
+        guard: an entry check that reads, AND the status written back
+        only while the row still says ``candidate``.
+        """
+
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT status, success_criteria FROM goals WHERE goal_id = :g"),
+                    {"g": goal_id},
+                )
+            ).first()
+            if row is None:
+                return None
+            if str(row[0]) != "candidate":
+                raise ValueError(
+                    f"goal is {row[0]}, not candidate; §4's edge into "
+                    "accepted starts at candidate"
+                )
+            if not str(row[1] or "").strip():
+                raise ValueError(
+                    "§4: 成功条件可理解 — an accepted goal needs a success "
+                    "criterion anyone can check"
+                )
+            await conn.execute(
+                text(
+                    "UPDATE goals SET status = 'accepted', updated_at = :ts "
+                    "WHERE goal_id = :g AND status = 'candidate'"
+                ),
+                {"ts": self._now_iso(), "g": goal_id},
+            )
+        return await self.get_goal(goal_id)  # type: ignore[return-value]
 
     async def get_goal(self, goal_id: str) -> dict[str, Any] | None:
         async with self._engine.connect() as conn:
@@ -259,7 +404,7 @@ class GoalLifeStore:
                         """
                         SELECT goal_id, title, kind, status, priority,
                                created_at, updated_at, reason, parent_id,
-                               owner
+                               owner, success_criteria
                         FROM goals WHERE goal_id = :id
                         """
                     ),
@@ -297,6 +442,11 @@ class GoalLifeStore:
             # mean a row that somehow escaped both the migration and the
             # write path, and the filter simply would not list it.
             "owner": row[9],
+            # §4's acceptance gate (成功条件可理解). NULL for the fast
+            # path (create_goal never asked) and for rows older than
+            # 0048 -- absence is "no criterion recorded", not a claim
+            # that none is needed.
+            "success_criteria": row[10],
             "steps": [{"step_id": s[0], "text": s[1], "status": s[2]} for s in steps],
         }
 
@@ -327,7 +477,7 @@ class GoalLifeStore:
             )
         q = (
             "SELECT goal_id, title, kind, status, priority, updated_at, reason, "
-            "parent_id, owner "
+            "parent_id, owner, success_criteria "
             "FROM goals"
         )
         params: dict[str, Any] = {}
@@ -357,6 +507,7 @@ class GoalLifeStore:
                 "reason": r[6],
                 "parent_id": r[7],
                 "owner": r[8],
+                "success_criteria": r[9],
             }
             for r in rows
         ]

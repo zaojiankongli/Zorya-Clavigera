@@ -1920,6 +1920,32 @@ goal_error）+ `test_goal_owner.py` 10 个。负对照 A（删写路径校验）
 做，本片是它的前置）；success_criteria 未做；壳侧无 owner 分段 UI
 （D2）；协议无需变更。
 
+**当前增量（2026-10-14；§4 propose/accept 入口——candidate 不再是死状态，
+成功条件在出生和采纳两处被检查）**：§4 状态机的 candidate→accepted
+从 outcome-states 切片起无任何写入者，进入 accepted 四条件中的「成功
+条件可理解」也无落点——本片一次补上。契约：propose_goal 出生即要求
+success_criteria 非空（没有 criteria 编辑路径，模糊 candidate 会被困死
+在没有出口的一步）；accept_goal 三层守卫（入口状态检查 + criteria 复查
+防掏空 + UPDATE 带 `AND status = 'candidate'`——terminal-guard 的教训
+单独一层会丢）；拒绝消息只讲实际执行的检查，不假装其余三条（允许范围/
+资源/不冲突）存在；accepted→active 复用 set_goal_status，完整链
+propose→accept→set。落地（`goal-propose-accept-20261014.md`）：迁移
+0048_goal_success_criteria（`_ensure_column`，存量 NULL 是诚实的——快
+路径从未问过，不编造回填）+ create_goal 校验/插入拆共享
+`_check_goal_shape`/`_insert_goal_row` + 协议 GOAL_PROPOSE/GOAL_ACCEPT
+重生成 + IPC goal_propose/goal_accept + `test_goal_propose_accept.py`
+13 个。负对照**四层各承重**：A 废出生检查 → 2 红（DID NOT RAISE + WS
+vague 收 goal.state）；B 废 criteria 复查 → 1 红（掏空测试）；C 废入口
+状态检查 → 1 红（only-a-candidate 报错文案变成 criteria 消息）；D 删
+UPDATE 守卫 → 1 红（结构 pin：「entry check alone is how the advance
+path lost its guard」）；恢复后零残留。教训：插 handler 误删邻函数
+def 行（ruff 当场拦）；CommandType 手滑 title-case 两次；shape pin
+随承重代码迁入共享 helper。累计全量 pytest **2358 passed / 10 skipped /
+3 xfailed**（上一切片 2345 + 新增 13，对账吻合），迁移 **47**
+（handoff §6.119 声明处），ruff 全范围绿，DOC_CLAIMS_OK。诚实记录：
+candidate 生命周期治理未做；壳侧无提案 UI；create_goal 快路径仍直建
+active（§16 口径）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

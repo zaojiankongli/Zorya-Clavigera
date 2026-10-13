@@ -80,6 +80,8 @@ class CommandType(StrEnum):
     GOAL_LIST = "goal.list"
     GOAL_ADVANCE = "goal.advance"
     GOAL_STATUS = "goal.status"
+    GOAL_PROPOSE = "goal.propose"
+    GOAL_ACCEPT = "goal.accept"
     INITIATIVE_LIST = "initiative.list"
     INITIATIVE_DECIDE = "initiative.decide"
     INITIATIVE_ARBITRATE = "initiative.arbitrate"

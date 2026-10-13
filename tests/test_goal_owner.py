@@ -266,14 +266,21 @@ async def test_the_shell_sees_owners_and_gets_refused_on_a_bad_one(engine, clock
 def test_the_write_path_validates_against_the_constant() -> None:
     """Pin the mechanism: the check must read GOAL_OWNERS, not a copy.
 
-    A hand-written tuple inside create_goal would satisfy every behaviour
-    test today and drift the day §3 gains a fourth owner -- the same
-    failure mode the ladder pin refuses.
+    A hand-written tuple inside the shape check would satisfy every
+    behaviour test today and drift the day §3 gains a fourth owner -- the
+    same failure mode the ladder pin refuses. The check lives in the
+    shared ``_check_goal_shape`` (moved when ``propose_goal`` arrived),
+    so both entries must call it and it must read the constant.
     """
     import inspect
 
-    source = inspect.getsource(GoalLifeStore.create_goal)
+    source = inspect.getsource(GoalLifeStore._check_goal_shape)
     assert "normalized_owner not in GOAL_OWNERS" in source, (
-        "create_goal's owner check no longer reads GOAL_OWNERS; a copied "
+        "the shape check no longer reads GOAL_OWNERS; a copied "
         "vocabulary is one edit away from drift"
     )
+    for entry in (GoalLifeStore.create_goal, GoalLifeStore.propose_goal):
+        assert "_check_goal_shape" in inspect.getsource(entry), (
+            f"{entry.__name__} bypasses the shared shape rules; "
+            "duplicated checks drift apart"
+        )
