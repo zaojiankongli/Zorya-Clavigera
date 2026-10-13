@@ -1620,6 +1620,35 @@ ruff 0.16.8 全范围绿，`doc_claims.py` OK，`perf_all --quick` OK。
 其余 10 条行为用例照绿，这正是装配 pin 存在的理由。累计全量 pytest
 **2239 passed / 10 skipped / 3 xfailed**，迁移仍 **43**。
 
+**当前增量（2026-10-13；§6「UI 必须区分这些模式」：历史行露着两个内部标识符）**：
+审计发现 §6 的 **mode 轴本身不存在**（`virtual/cognitive/tool_backed/shared`
+在 `core/src/sora` 下零命中，`resume_token`/`last_progress_at`/`blockers`/
+`next_actions` 四列也没有）——那是另一片，本片**不假装**。但 §6 那句要求
+今天就有一处被违反，且在**唯一一处把活动类型显示给人看的地方**：
+`ProjectPanel.vue` 的步骤历史四个字段里三个已本地化，
+**只有 `activity_kind` 直接吐 `memory_curation`/`story`/`reading`**；
+另有一处更严重——失败提示把 **`reason_code` 原样嵌进用户句子**
+（「这一步没有完成：被拒绝（`source_invalidated`）」）。两处同一族：
+**机器词表没有对应显示词，就等于把内部契约当成界面文案**。此前没人发现，
+因为 Core 侧 e2e 只断言了**已本地化**的那个字段（`已完成`），
+且此前八片全在 Core。修复：新增 `kindLabel`（3 项）与 `reasonLabel`
+（14 项），回退到原值（与 `phaseLabel` 同形），**词表留在壳里**——
+显示词是产品文案，不是应用状态的一部分。**另修两处与本片无关、
+但挡在门前的既有故障**：① 六个 e2e 文件**同一类缺陷的六份拷贝**
+（数据根建在 `%TEMP%`，本机对子进程不可写 → `PermissionError`；
+且 `matchOutput` 把 stderr 丢弃，于是唯一报错是「startup exited: 1」，
+最需要原因的那一刻没有原因）。`git stash -u` 确认**基线同样红**，
+此前一直没人看见是因为 `--quick` 跳过 e2e 组件。统一修法：数据根与
+Playwright temp 改到 `output/e2e-scratch/`（gitignored），
+**并改 `process.env` 而非只改子进程 `env`**——浏览器是在 node 进程里
+启动的，这是我第一次尝试时漏掉的一步。② `appearance.e2e.mjs` 一处
+**固定 `setTimeout(150)` 然后断言正在播放**（0.4 秒片段），
+改为轮询上升 + 与下降同一套 5 秒期限。修后**六个 e2e 逐个实跑全绿**
+（13/9/8/7/11/12 步），**完整 25 步 `perf_all`（不带 --quick）首次
+`PERF_ALL_OK`**。诚实记录：`reasonLabel` **只有映射、没有渲染层
+证据**——来源选择器只给有效 evidence id，按钮产生不出失败的步，
+要在 e2e 里造出真实拒绝需新增 Core 侧夹具；壳无单测框架。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

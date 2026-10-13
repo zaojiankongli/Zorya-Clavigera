@@ -118,6 +118,36 @@ const phaseLabel = (phase: string) =>
     cancelled: "已取消",
     interrupted: "被打断",
   })[phase] ?? phase;
+
+// goals-life §6: the UI must distinguish activity kinds, not print the
+// internal enum. A step history is one of the few places a user ever sees
+// what she was doing, and "memory_curation" tells them nothing.
+const kindLabel = (kind: string) =>
+  ({
+    memory_curation: "整理已有内容",
+    story: "写一段故事",
+    reading: "读一段材料",
+  })[kind] ?? kind;
+// Step reasons are machine codes, same problem. A refusal reason lands inside
+// a user-facing sentence, so the code has to become a phrase first.
+const reasonLabel = (code: string) =>
+  ({
+    source_invalidated: "来源已失效",
+    privacy_locked: "保险库已锁定",
+    consent_required: "需要你的同意",
+    budget_exhausted: "自主预算用完了",
+    foreground_preempted: "你说话时先让开了",
+    deadline_exceeded: "超出了时间上限",
+    no_material: "没有可用的材料",
+    retry_exhausted: "已经试够了次数",
+    provider_unconfigured: "没有配置模型",
+    provider_failed: "模型没有完成",
+    invalid_request: "请求本身不成立",
+    idempotency_conflict: "同样的请求已经在进行",
+    revision_conflict: "项目在这期间变了",
+    cancelled: "被取消",
+    interrupted: "被中断",
+  })[code] ?? code;
 // A step needs a source to cite: a companion completion without evidence is
 // refused by Core, so the button is only honest when the next step carries one.
 const canRunStep = computed(
@@ -252,7 +282,7 @@ async function runStep() {
     stepNotice.value = record
       ? record.phase === "succeeded"
         ? "她刚完成了一步，产物已经保存。"
-        : `这一步没有完成：${phaseLabel(record.phase)}${record.reason_code ? `（${record.reason_code}）` : ""}`
+        : `这一步没有完成：${phaseLabel(record.phase)}${record.reason_code ? `（${reasonLabel(record.reason_code)}）` : ""}`
       : "";
     await loadProject(selected.value.project_id);
   } catch (cause) {
@@ -501,7 +531,7 @@ onMounted(() => {
           <ul v-if="stepHistory.length" class="step-history" data-testid="step-history">
             <li v-for="record in stepHistory" :key="record.step_id" :data-phase="record.phase">
               <span>{{ phaseLabel(record.phase) }}</span>
-              <span>{{ record.activity_kind }}</span>
+              <span>{{ kindLabel(record.activity_kind) }}</span>
               <span>{{ record.trigger === "autonomous" ? "自主" : "手动" }}</span>
               <span class="muted">{{ record.ended_at?.replace("T", " ").slice(0, 16) }}</span>
             </li>

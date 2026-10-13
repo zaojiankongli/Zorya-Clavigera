@@ -9,7 +9,6 @@ import { rmSync, mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createRequire } from "node:module";
@@ -88,7 +87,14 @@ async function main() {
   // Reserved but NOT created: Core bootstraps its own data root (a node-pre-
   // created directory denies file creation to the Core process on this
   // machine, see life-project.e2e.mjs).
-  const dataDir = path.join(tmpdir(), `sora-ui-e2e-${randomUUID().slice(0, 8)}`);
+  //
+  // Under the repository, not %TEMP%: the Core child inherits this path and
+  // this machine's %TEMP% is not writable for it. `output/` is gitignored.
+  const scratch = path.join(REPO, "output", "e2e-scratch");
+  const dataDir = path.join(scratch, `ui-${randomUUID().slice(0, 8)}`);
+  process.env.TEMP = scratch;
+  process.env.TMP = scratch;
+  process.env.TMPDIR = scratch;
 
   console.log("spawning core...");
   const core = await spawnCore(dataDir);

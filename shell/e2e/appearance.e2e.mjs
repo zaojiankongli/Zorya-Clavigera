@@ -6,7 +6,6 @@ import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -18,8 +17,21 @@ mkdirSync(artifacts, { recursive: true });
 // Reserved but NOT created: Core bootstraps its own data root (a node-pre-
 // created directory denies file creation to the Core process on this machine,
 // see life-project.e2e.mjs).
-const data = path.join(tmpdir(), `sora-appearance-e2e-${randomUUID().slice(0, 8)}`);
-const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+//
+// Under the repository rather than %TEMP%: the Core child inherits this path
+// and this machine's %TEMP% is not writable for it (PermissionError on mkdir).
+// `output/` is the existing artifact home and is gitignored, so this adds no
+// tracked path.
+const scratch = path.join(root, "output", "e2e-scratch");
+const data = path.join(scratch, `appearance-${randomUUID().slice(0, 8)}`);
+const env = {
+  ...process.env,
+  SORA_MODEL_PROFILE: "offline-v1",
+  SORA_VOICE_PROFILE: "disabled",
+  TEMP: scratch,
+  TMP: scratch,
+  TMPDIR: scratch,
+};
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;
 const processes = [];
@@ -47,8 +59,12 @@ function matchOutput(proc, expression) {
       if (match) { clearTimeout(timeout); resolve(match); }
     });
     proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
-    proc.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`startup exited: ${code}`)); });
-    proc.stderr.on("data", () => {});
+    let stderr = "";
+    proc.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    proc.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`startup exited: ${code}\n${stderr.slice(-1500)}`));
+    });
   });
 }
 
@@ -71,6 +87,11 @@ try {
   const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
     "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
   await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
+  // Playwright resolves its artifact temp from THIS process's environment, so
+  // the redirect must be on process.env, not only in the child `env` above.
+  process.env.TEMP = scratch;
+  process.env.TMP = scratch;
+  process.env.TMPDIR = scratch;
   browser = await chromium.launch({ headless: true });
   const context = await browser.newContext({ viewport: { width: 1280, height: 900 } });
   page = await context.newPage();
@@ -256,8 +277,15 @@ try {
     const states = [];
     const stop = m.onSpeakingChange((s) => states.push(s));
     const started = m.appendUtterance(btoa(binary), 24000);
-    // Give playback a moment to start before asserting the rise.
-    await new Promise((r) => setTimeout(r, 150));
+    // Give playback a moment to start before asserting the rise. 150 ms used
+    // to be plenty for a 400 ms segment; on a loaded machine the audio thread
+    // can take longer, and a fixed sleep here is a flaky assertion wearing a
+    // constant's clothes. Poll for the rise, with the same deadline the drain
+    // below already uses.
+    const riseDeadline = Date.now() + 5000;
+    while (!m.isSpeaking() && Date.now() < riseDeadline) {
+      await new Promise((r) => setTimeout(r, 25));
+    }
     const during = m.isSpeaking();
     // appendUtterance resolves when play() begins, not when playback ends;
     // wait for the actual fall (segment is 0.4 s).

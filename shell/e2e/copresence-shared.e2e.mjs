@@ -10,7 +10,6 @@ import { once } from "node:events";
 import { mkdirSync, appendFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -19,8 +18,18 @@ const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(shell, "..");
 const artifacts = path.join(root, "output", "playwright", "copresence-shared");
 mkdirSync(artifacts, { recursive: true });
-const data = path.join(tmpdir(), `sora-shared-e2e-${randomUUID().slice(0, 8)}`);
-const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+// Under the repository, not %TEMP%: the Core child inherits this path and this
+// machine's %TEMP% is not writable for it. `output/` is gitignored.
+const scratch = path.join(root, "output", "e2e-scratch");
+const data = path.join(scratch, `copresence-shared-${randomUUID().slice(0, 8)}`);
+const env = {
+  ...process.env,
+  SORA_MODEL_PROFILE: "offline-v1",
+  SORA_VOICE_PROFILE: "disabled",
+  TEMP: scratch,
+  TMP: scratch,
+  TMPDIR: scratch,
+};
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;
 const processes = [];
@@ -50,8 +59,12 @@ function matchOutput(proc, expression) {
       if (match) { clearTimeout(timeout); resolve(match); }
     });
     proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
-    proc.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`startup exited: ${code}`)); });
-    proc.stderr.on("data", () => {});
+    let stderr = "";
+    proc.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    proc.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`startup exited: ${code}\n${stderr.slice(-1500)}`));
+    });
   });
 }
 
@@ -75,6 +88,11 @@ try {
   const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
     "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
   await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
+  // Playwright resolves its artifact temp from THIS process's environment, so
+  // the redirect must be on process.env, not only in the child `env` above.
+  process.env.TEMP = scratch;
+  process.env.TMP = scratch;
+  process.env.TMPDIR = scratch;
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (error) => errors.push(String(error)));

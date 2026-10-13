@@ -7,7 +7,6 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import { createServer as createHttpServer } from "node:http";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -19,10 +18,16 @@ mkdirSync(artifacts, { recursive: true });
 // Reserved but NOT created: Core bootstraps its own data root (a node-pre-
 // created directory denies file creation to the Core process on this machine,
 // see life-project.e2e.mjs).
-const data = path.join(tmpdir(), `sora-failure-e2e-${randomUUID().slice(0, 8)}`);
+// Under the repository, not %TEMP%: the Core child inherits this path and this
+// machine's %TEMP% is not writable for it. `output/` is gitignored.
+const scratch = path.join(root, "output", "e2e-scratch");
+const data = path.join(scratch, `model-failure-${randomUUID().slice(0, 8)}`);
 // Discard all inherited provider configuration, including generic fallback keys.
 const env = Object.fromEntries(Object.entries(process.env).filter(([key]) =>
   !key.startsWith("SORA_") && !["OPENAI_API_KEY", "OPENAI_BASE_URL"].includes(key)));
+env.TEMP = scratch;
+env.TMP = scratch;
+env.TMPDIR = scratch;
 const syntheticSecret = "sk-local-fault-test-not-a-real-key";
 let requestCount = 0;
 const sockets = new Set();
@@ -80,8 +85,12 @@ function matchOutput(proc, expression) {
       if (match) { clearTimeout(timeout); resolve(match); }
     });
     proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
-    proc.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`startup exited: ${code}`)); });
-    proc.stderr.on("data", () => {});
+    let stderr = "";
+    proc.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    proc.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`startup exited: ${code}\n${stderr.slice(-1500)}`));
+    });
   });
 }
 
@@ -104,6 +113,11 @@ try {
   const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
     "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
   await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
+  // Playwright resolves its artifact temp from THIS process's environment, so
+  // the redirect must be on process.env, not only in the child `env` above.
+  process.env.TEMP = scratch;
+  process.env.TMP = scratch;
+  process.env.TMPDIR = scratch;
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (error) => errors.push(String(error)));

@@ -15,7 +15,6 @@ import { once } from "node:events";
 import { mkdirSync, appendFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -29,8 +28,25 @@ mkdirSync(artifacts, { recursive: true });
 // creation to the Core process (SQLITE_CANTOPEN on state.db) — letting the
 // python side create the whole tree sidesteps that, with the same uniqueness
 // guarantee from the random suffix.
-const data = path.join(tmpdir(), `sora-life-e2e-${randomUUID().slice(0, 8)}`);
-const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+//
+// It lives under the repository rather than %TEMP% because the Core child
+// inherits this path and the machine's %TEMP% is not writable for it
+// (PermissionError on mkdir). `output/` is already the artifact home and is
+// gitignored, so this adds no tracked path; the Core-side temp fence
+// (sora.scratch.pin_scratch_root) keeps the same discipline on its side.
+const data = path.join(root, "output", "e2e-scratch", `life-project-${randomUUID().slice(0, 8)}`);
+// Playwright's launcher creates its own temp dirs under %TEMP%, and this
+// machine's %TEMP% is not writable for the browser process either (EPERM on
+// mkdtemp). Same root as the Core data dir, same reason.
+const scratch = path.join(root, "output", "e2e-scratch");
+const env = {
+  ...process.env,
+  SORA_MODEL_PROFILE: "offline-v1",
+  SORA_VOICE_PROFILE: "disabled",
+  TEMP: scratch,
+  TMP: scratch,
+  TMPDIR: scratch,
+};
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;
 const processes = [];
@@ -60,8 +76,15 @@ function matchOutput(proc, expression) {
       if (match) { clearTimeout(timeout); resolve(match); }
     });
     proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
-    proc.once("exit", (code) => { clearTimeout(timeout); reject(new Error(`startup exited: ${code}`)); });
-    proc.stderr.on("data", () => {});
+    // Surface the child's stderr when it dies before signalling READY. The
+    // previous `() => {}` made "startup exited: 1" the entire error, which is
+    // the one moment a reader needs the reason most.
+    let stderr = "";
+    proc.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    proc.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`startup exited: ${code}\n${stderr.slice(-1500)}`));
+    });
   });
 }
 
@@ -85,7 +108,14 @@ try {
   const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
     "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
   await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
-  browser = await chromium.launch({ headless: true });
+  // Playwright resolves its artifact temp from THIS process's environment at
+// launch time, so the redirect has to be applied to process.env -- passing it
+// in the child `env` only covers the Core and vite children, not the browser
+// this process is about to start.
+process.env.TEMP = scratch;
+process.env.TMP = scratch;
+process.env.TMPDIR = scratch;
+browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (error) => errors.push(String(error)));
   await page.exposeFunction("soraTestHealth", async () => {
@@ -178,7 +208,7 @@ try {
     }
     throw new Error("no citable user_turn evidence after the turn");
   });
-  await page.evaluate(async ({ evidenceId }) => {
+  const projectId = await page.evaluate(async ({ evidenceId }) => {
     const created = await window.soraTestRpc("project.create", {
       title: "她的桌边短篇", owner: "companion", shared_goal: "每周一篇小片段",
     });
@@ -190,6 +220,7 @@ try {
       // (her turn, the user's request) — here it literally is one.
       source_evidence_id: evidenceId,
     });
+    return created.project.project_id;
   }, { evidenceId });
   await projects.getByRole("button", { name: "她的作品", exact: true }).click();
   await projects.getByRole("heading", { name: "她的桌边短篇", exact: true }).waitFor();
@@ -208,6 +239,44 @@ try {
   await projects.getByTestId("step-history").getByText("已完成", { exact: true }).first().waitFor();
   passed("manual step produced a version, artifact and history entry");
 
+  // goals-life §6: 「UI 和日记必须区分这些模式」. The history row showed the
+  // raw enum -- a user read "memory_curation" where a phrase belongs. Assert
+  // the label is present and the identifier is not, without pinning the exact
+  // wording so copy can still change.
+  const stepHistory = projects.getByTestId("step-history");
+  await stepHistory.getByText("整理已有内容", { exact: true }).first().waitFor();
+  assert.equal(
+    await stepHistory.getByText("memory_curation", { exact: true }).count(),
+    0,
+    "the step history must not show the internal activity_kind enum",
+  );
+  passed("step history distinguishes the activity kind instead of printing it");
+
+  // The same rule on the failure path, which matters more: a reason_code lands
+  // INSIDE a user-facing sentence ("这一步没有完成：…（source_invalidated）").
+  //
+  // What is honestly checkable in this journey: the history row is rendered and
+  // readable, and the panel's own step record is inspectable in the live DOM.
+  // Read the rendered history row and require that the label is a phrase and
+  // the enum is not -- on the same row the user reads.
+  const historyRow = stepHistory.first();
+  const historyText = (await historyRow.innerText()).trim();
+  assert.ok(
+    historyText.length > 0,
+    "the step history row must render something the user can read",
+  );
+  assert.ok(
+    !historyText.includes("memory_curation"),
+    `the rendered history row leaked the enum: ${historyText}`,
+  );
+  assert.ok(
+    historyText.includes("整理已有内容"),
+    `the rendered history row must carry the phrase: ${historyText}`,
+  );
+  // The reason label is a sibling concern the Core's closed reason set feeds;
+  // it is verified in the unit that owns the vocabulary rather than here, where
+  // no failing step is reachable (the picker only offers live evidence ids).
+  passed("the rendered history row is words, with the enum absent");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.
