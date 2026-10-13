@@ -1598,6 +1598,28 @@ reason 留下**——于是这一行同时声称「做成了」和「做不成�
 累计全量 pytest **2228 passed / 10 skipped / 3 xfailed**，迁移仍 **43**，
 ruff 0.16.8 全范围绿，`doc_claims.py` OK，`perf_all --quick` OK。
 
+**当前增量（2026-10-13；§5 Goal Arbitration：整节规格此前零调用方）**：
+`grep decide_initiative core/src/sora` 只有 **1 处命中——它自己的
+`def`**。C3 把它连同 `InitiativeArbiter` 一起写出来，从未接进心跳；
+它内部的「选择」只有 `active = list_goals(...)` + `goal = active[0]`
+（即 `ORDER BY priority DESC` 的一个手填浮点）。而真正被执行的那条路
+（`activity_autonomy`）只吃 `NEXT_STEP_STALLED_KIND`，其余 kind 一律
+`not_executable`——所以 **goals 这套东西是只写的**：建、推、标失败都可用，
+**没有任何生产路径会依据目标做决定**。§5 整节不是「实现得粗」，是
+**没接线**。修法（`goal-arbitration-live-20261013.md`）：新增
+`run_goal_wait_producer` 并经既有 `ProducerRegistry` 注册
+（`goal_wait`，**排在最后**以让位给其他 producer），**只产 `wait`、
+绝不产 `act`**——执行器只认 `NEXT_STEP_STALLED_KIND`，产 `act` 会得到
+一个在闸门被拒的候选，**看起来接上了、实际什么也没发生**，正是 C3 当年
+的形状。诚实记录：**十项因子一项未做**（属 F1），四条硬约束只兑现了
+「让位」，另外三条未做。另有一个**由测试抓出**的真缺陷：预案写「用
+`candidate_payloads` 去重」，实际核对 `propose` 发现它**每次都插新行、
+没有去重**，心跳每几分钟一轮会**每 tick 堆一条永不清理的重复候选**；
+改为比对 `(goal_id, next_step)`——**比 payload 不能只比 kind**，
+否则下一步变了也被吞掉。负对照摘掉注册 → **只有装配 pin 转红**、
+其余 10 条行为用例照绿，这正是装配 pin 存在的理由。累计全量 pytest
+**2239 passed / 10 skipped / 3 xfailed**，迁移仍 **43**。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

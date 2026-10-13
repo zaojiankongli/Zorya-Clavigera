@@ -30,6 +30,7 @@ from sora.application.life_loop import (
     LifeLoop,
     run_agenda_sweep,
     run_care_offer_producer,
+    run_goal_wait_producer,
     run_life_producers,
     surface_new_candidates,
 )
@@ -606,6 +607,27 @@ async def run_forever(
     async def _run_agenda(now, agenda):  # type: ignore[no-untyped-def]
         return await run_agenda_sweep(now=now, agenda=agenda)
 
+    # goals-life §5: §5's goal selection had no caller at all -- goals could be
+    # created, advanced, failed and completed, and nothing ever chose anything
+    # because of one. This producer is that missing wire. It proposes ``wait``,
+    # never ``act``: the executor accepts only NEXT_STEP_STALLED_KIND, so an
+    # ``act`` candidate here would be refused at the gate -- the exact shape C3
+    # left behind. Registered through the same registry, so the heartbeat still
+    # names no producer.
+    async def _run_goal_wait(now, goals, initiatives):  # type: ignore[no-untyped-def]
+        # Only speaks when no other producer did this tick. §5's selection
+        # decides what she would work on; it must not outrank a real stall or a
+        # care offer that already said something.
+        if _tick_state.get("others_proposed"):
+            return ProducerReport()
+        return await run_goal_wait_producer(now=now, goals=goals, initiatives=initiatives)
+
+    # Per-tick scratch shared with _life_tick below: how many candidates the
+    # other producers produced. A dict rather than a nonlocal because the
+    # handler is built here and read in the tick loop.
+    _tick_state: dict[str, int] = {"others_proposed": 0}
+
+    from sora.application.life_loop import ProducerReport
     from sora.application.producers import ProducerRegistry, ProducerSpec
 
     _producer_registry = ProducerRegistry()
@@ -630,6 +652,13 @@ async def run_forever(
             requires=("agenda",),
         )
     )
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="goal_wait",
+            handler=_run_goal_wait,
+            requires=("goals", "initiatives"),
+        )
+    )
     # B2 life heartbeat: a single asyncio task ticking the life paths. The loop
     # object is always built so the runtime write entrance (R12) can start it on
     # demand; whether the task actually runs is decided below, from the operator
@@ -637,6 +666,7 @@ async def run_forever(
     # separate gates: a running heartbeat only proposes candidates, and every
     # tick re-reads the live policy before she may spend anything.
     async def _life_tick(now: datetime) -> None:
+        _tick_state["others_proposed"] = 0
         # Producers resolve through the registry (architecture-evolution §A1):
         # the heartbeat lists no producers by name -- gates and dependencies
         # live in the specs, and a tick asks the registry what runs NOW.
@@ -654,6 +684,8 @@ async def run_forever(
             # opens the initiatives page (B5). The gate still arbitrates on
             # the shell side; this only announces that candidates exist.
             if getattr(report, "candidates", None):
+                if spec.producer_id != "goal_wait":
+                    _tick_state["others_proposed"] += len(report.candidates)
                 await surface_new_candidates(ctx.emit, report)
         # Producers first, then at most one step, so a step can act on a
         # candidate the producers just created in the same tick.

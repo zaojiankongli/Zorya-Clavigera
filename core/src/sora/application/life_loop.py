@@ -149,9 +149,7 @@ DEFAULT_DUE_GRACE = DUE_GRACE
 DEFAULT_NEXT_STEP_IDLE = timedelta(days=3)
 
 
-def _stall_reason(
-    *, title: str, text: str, waiting_on: object, idle_days: int
-) -> str:
+def _stall_reason(*, title: str, text: str, waiting_on: object, idle_days: int) -> str:
     """One line saying how long this step has been waiting, and on whom.
 
     The "on whom" half is not decoration: the candidate reaches the shell's
@@ -415,6 +413,81 @@ async def run_agenda_sweep(*, now: datetime, agenda: Any) -> ProducerReport:
         logger.warning("agenda sweep failed", exc_info=True)
         return ProducerReport()
     return ProducerReport(proposed=0, kinds=("agenda_expired",) if expired else ())
+
+
+GOAL_WAIT_KIND = "wait"
+
+
+async def run_goal_wait_producer(*, now: datetime, goals: Any, initiatives: Any) -> ProducerReport:
+    """Give §5's goal selection a caller (goals-life §5).
+
+    §5 asks which goal she should work on, weighed by ten factors and bounded
+    by four hard constraints. None of that is implemented, and the function
+    that used to answer it -- ``decide_initiative`` -- had **zero callers**:
+    goals could be created, advanced, failed and completed, and no production
+    path ever chose anything because of one. This producer is that missing
+    wire, and it deliberately does LESS than the section asks:
+
+    - It proposes ``wait``, never ``act``. The autonomy executor accepts only
+      ``NEXT_STEP_STALLED_KIND`` and refuses everything else as
+      ``not_executable``; proposing ``act`` here would produce a candidate that
+      is refused at the gate, which is exactly the shape C3 left behind --
+      wired-looking, doing nothing. ``wait`` is visible, presentable and
+      feedback-able without becoming a new autonomous trigger.
+    - It proposes only when there is nothing else to propose, so it never
+      competes with a real stall or a care offer.
+    - It stays silent when there is no active goal. Quiet discipline: no goal
+      is not a reason to talk.
+
+    Pure local reads plus one ``propose``. No Provider is reachable from here,
+    same as every other producer.
+    """
+    try:
+        active = await goals.list_goals(status="active")
+    except Exception:  # noqa: BLE001 - a broken read means no candidates today
+        logger.warning("goal wait producer failed", exc_info=True)
+        return ProducerReport()
+    if not active:
+        return ProducerReport()
+
+    goal = active[0]
+    goal_id = str(goal["goal_id"])
+    # `propose` always inserts a fresh row, so without this check a heartbeat
+    # running every few minutes would stack one identical candidate per tick,
+    # forever. The other producers dedupe the same way, through
+    # candidate_payloads scoped to their own kind.
+    already = {
+        (p.get("goal_id"), p.get("next_step"))
+        for p in await initiatives.candidate_payloads(GOAL_WAIT_KIND)
+    }
+    pending: list[str] = []
+    try:
+        detail = await goals.get_goal(goal_id)
+        if detail is not None:
+            pending = [s for s in detail["steps"] if s.get("status") == "pending"]
+    except Exception:  # noqa: BLE001 - unreadable steps still leave a wait
+        logger.warning("goal wait producer step read failed", exc_info=True)
+
+    next_step = pending[0]["text"] if pending else None
+    if (goal_id, next_step) in already:
+        return ProducerReport()
+
+    try:
+        candidate = await initiatives.propose(
+            kind=GOAL_WAIT_KIND,
+            reason=f"她有在进行中的目标：{str(goal['title'])[:30]}",
+            payload={"goal_id": goal_id, "next_step": next_step},
+            now=now,
+            expires_in=timedelta(days=1),
+        )
+    except Exception:  # noqa: BLE001 - never fail the tick over one candidate
+        logger.warning("goal wait propose failed", exc_info=True)
+        return ProducerReport()
+    return ProducerReport(
+        proposed=1,
+        kinds=(GOAL_WAIT_KIND,),
+        candidates=(candidate,),
+    )
 
 
 async def surface_new_candidates(emit: Any | None, report: ProducerReport) -> None:
