@@ -133,11 +133,19 @@ TERMINAL_GOAL_STATUSES = frozenset(
 
 # §3's type vocabulary, reduced to what §16 asks for (「五层**中的**
 # Project/Activity/Action」): ActionGoal is a goal_steps row rather than a
-# goal, and the two tree-only types (Value/Development) need parent_id, which
-# does not exist because nothing reads a tree yet. ``habit`` and
-# ``curiosity`` (0011's values) were rewritten by migration 0045; keeping them
-# out of this set is what stops a stale client from re-entering them.
-GOAL_TYPES = frozenset({"project", "activity"})
+# goal. ``habit`` and ``curiosity`` (0011's values) were rewritten by
+# migration 0045; keeping them out of this set is what stops a stale
+# client from re-entering them.
+#
+# The ladder IS the tree rule: §3 lists the types as a strict hierarchy
+# (Value 长期方向 → Development 中期成长 → Project 可完成成果 → Activity
+# 当前任务), so a child goal's type must sit strictly BELOW its parent's.
+# That single comparison replaces a depth counter, a cycle check and a
+# per-type depth table: value can only be a root (nothing ranks above it),
+# a chain can be at most four rows long, and a cycle would require an
+# upward edge at insert time, which the check refuses.
+GOAL_TYPE_LADDER: tuple[str, ...] = ("value", "development", "project", "activity")
+GOAL_TYPES = frozenset(GOAL_TYPE_LADDER)
 
 
 class GoalLifeStore:
@@ -158,7 +166,12 @@ class GoalLifeStore:
         return self._clock.now().isoformat()
 
     async def create_goal(
-        self, *, title: str, kind: str = "project", steps: list[str] | None = None
+        self,
+        *,
+        title: str,
+        kind: str = "project",
+        steps: list[str] | None = None,
+        parent_id: str | None = None,
     ) -> dict[str, Any]:
         normalized_kind = kind.strip().casefold()
         if normalized_kind not in GOAL_TYPES:
@@ -169,6 +182,25 @@ class GoalLifeStore:
             raise ValueError(
                 f"invalid goal type: {kind!r} (expected one of {sorted(GOAL_TYPES)})"
             )
+        parent: dict[str, Any] | None = None
+        if parent_id is not None:
+            parent = await self.get_goal(parent_id)
+            if parent is None:
+                # A parent that does not exist would silently promote the row
+                # to a root, and "this goal hangs under X" would be a claim
+                # nobody could check.
+                raise ValueError(f"parent goal not found: {parent_id!r}")
+            child_rank = GOAL_TYPE_LADDER.index(normalized_kind)
+            parent_rank = GOAL_TYPE_LADDER.index(str(parent["kind"]))
+            if child_rank <= parent_rank:
+                # §3's ladder only descends. Refusing here is what keeps
+                # value a root, caps a chain at four rows and makes cycles
+                # unrepresentable -- no separate depth or cycle check exists
+                # because this one comparison covers all three.
+                raise ValueError(
+                    f"kind {normalized_kind!r} cannot hang under parent kind "
+                    f"{parent['kind']!r}: §3's ladder only descends"
+                )
         gid = str(uuid.uuid4())
         now = self._now_iso()
         async with self._engine.begin() as conn:
@@ -176,11 +208,18 @@ class GoalLifeStore:
                 text(
                     """
                     INSERT INTO goals
-                        (goal_id, title, kind, status, priority, created_at, updated_at)
-                    VALUES (:id, :t, :k, 'active', 0.5, :ts, :ts)
+                        (goal_id, title, kind, status, priority, created_at,
+                         updated_at, parent_id)
+                    VALUES (:id, :t, :k, 'active', 0.5, :ts, :ts, :p)
                     """
                 ),
-                {"id": gid, "t": title.strip() or "未命名目标", "k": normalized_kind, "ts": now},
+                {
+                    "id": gid,
+                    "t": title.strip() or "未命名目标",
+                    "k": normalized_kind,
+                    "ts": now,
+                    "p": parent_id,
+                },
             )
             for s in steps or []:
                 await conn.execute(
@@ -201,7 +240,7 @@ class GoalLifeStore:
                     text(
                         """
                         SELECT goal_id, title, kind, status, priority,
-                               created_at, updated_at, reason
+                               created_at, updated_at, reason, parent_id
                         FROM goals WHERE goal_id = :id
                         """
                     ),
@@ -231,6 +270,9 @@ class GoalLifeStore:
             # way. None for a goal still moving: absence of a reason is not a
             # claim, it is just nothing to report yet.
             "reason": row[7],
+            # §3's tree link. None means root -- a goal created before 0046
+            # or a deliberate top-level one; the two are the same fact.
+            "parent_id": row[8],
             "steps": [{"step_id": s[0], "text": s[1], "status": s[2]} for s in steps],
         }
 
@@ -252,7 +294,8 @@ class GoalLifeStore:
                 f"invalid goal type: {kind!r} (expected one of {sorted(GOAL_TYPES)})"
             )
         q = (
-            "SELECT goal_id, title, kind, status, priority, updated_at, reason "
+            "SELECT goal_id, title, kind, status, priority, updated_at, reason, "
+            "parent_id "
             "FROM goals"
         )
         params: dict[str, Any] = {}
@@ -277,6 +320,7 @@ class GoalLifeStore:
                 "priority": float(r[4]),
                 "updated_at": r[5],
                 "reason": r[6],
+                "parent_id": r[7],
             }
             for r in rows
         ]

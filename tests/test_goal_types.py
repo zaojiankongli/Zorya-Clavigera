@@ -47,8 +47,9 @@ async def clock():
     return FakeClock(NOW)
 
 
-def test_the_type_vocabulary_is_section_3s_two_deliverable_names() -> None:
-    assert GOAL_TYPES == frozenset({"project", "activity"})
+def test_the_type_vocabulary_is_section_3s_ladder() -> None:
+    """§3 lists five rungs; Action stays a goal_steps row, the rest are kinds."""
+    assert GOAL_TYPES == frozenset({"value", "development", "project", "activity"})
 
 
 @pytest.mark.asyncio
@@ -155,7 +156,14 @@ async def test_the_closed_set_holds_after_the_rewrite(engine, clock) -> None:
 
 def test_migration_is_registered_in_the_ordered_list() -> None:
     """A migration that exists but is not registered never runs."""
-    from sora.store.db import GOAL_TYPES_MIGRATION_ID, MIGRATION_IDS
+    from sora.store.db import (
+        GOAL_PARENT_MIGRATION_ID,
+        GOAL_TYPES_MIGRATION_ID,
+        MIGRATION_IDS,
+    )
 
     assert GOAL_TYPES_MIGRATION_ID in MIGRATION_IDS
-    assert MIGRATION_IDS[-1] == GOAL_TYPES_MIGRATION_ID
+    # Migrations only ever append, so the tail is where a NEW id has to
+    # appear: when the goal-tree slice added 0046_goal_parent, the old
+    # positional pin (last == 0045) had to move with it.
+    assert MIGRATION_IDS[-1] == GOAL_PARENT_MIGRATION_ID

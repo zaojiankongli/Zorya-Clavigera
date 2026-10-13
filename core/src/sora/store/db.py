@@ -51,6 +51,7 @@ COMPANION_LIFE_MIGRATION_ID = "0042_companion_life"
 NEEDS_MIGRATION_ID = "0043_needs"
 GOAL_REASON_MIGRATION_ID = "0044_goal_reason"
 GOAL_TYPES_MIGRATION_ID = "0045_goal_types"
+GOAL_PARENT_MIGRATION_ID = "0046_goal_parent"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -99,6 +100,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     NEEDS_MIGRATION_ID,
     GOAL_REASON_MIGRATION_ID,
     GOAL_TYPES_MIGRATION_ID,
+    GOAL_PARENT_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -370,6 +372,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (NEEDS_MIGRATION_ID, _apply_0043_needs),
         (GOAL_REASON_MIGRATION_ID, _apply_0044_goal_reason),
         (GOAL_TYPES_MIGRATION_ID, _apply_0045_goal_types),
+        (GOAL_PARENT_MIGRATION_ID, _apply_0046_goal_parent),
     )
 
 
@@ -2461,6 +2464,35 @@ async def _apply_0045_goal_types(conn) -> None:  # type: ignore[no-untyped-def]
     await conn.execute(
         text("UPDATE goals SET kind = 'project' WHERE kind = 'curiosity'")
     )
+
+
+async def _apply_0046_goal_parent(conn) -> None:  # type: ignore[no-untyped-def]
+    """A parent_id column on goals (goals-life §3's tree).
+
+    §3 lists five goal types as a strict ladder -- Value (long direction)
+    → Development (mid growth) → Project (finishable outcome) → Activity
+    (current task) → Action (next step) -- and the Goal field block names
+    ``parent_id`` as the link. 0011 shipped none of that: the table got
+    ``kind`` as a dead enum (fixed by 0045) and no way to hang anything
+    under anything. The comment on ``GOAL_TYPES`` recorded the gap
+    explicitly: the two tree-only types need parent_id "which does not
+    exist because nothing reads a tree yet".
+
+    NULL for every existing row: a goal created before this migration is a
+    root by construction, not by loss -- no parent link existed to lose.
+    The write path enforces the structure (parent must exist; child's
+    ladder position must be strictly lower), which also makes cycles
+    impossible: a cycle would need an edge pointing upward at insert time.
+
+    ActionGoal stays out: §16 asks for the five layers "中的" Project/
+    Activity, and Action is a ``goal_steps`` row, not a goal. The column
+    still exists so a future Action-as-goal does not need another ALTER.
+
+    Own migration, not a line in 0011: existing databases never re-run
+    0011 (same drift argument as 0044/0045).
+    """
+
+    await _ensure_column(conn, "goals", "parent_id", "TEXT")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

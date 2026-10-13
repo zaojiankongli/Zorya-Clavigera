@@ -1861,6 +1861,38 @@ UPDATE `AND status NOT IN ({terminal_sql})` **由常量运行时派生**（不�
 累计全量 pytest **2322 passed / 10 skipped / 3 xfailed**，迁移仍 **44**，
 ruff 全范围绿，DOC_CLAIMS_OK。
 
+**当前增量（2026-10-14；§3 Goal 树——parent_id 落地，Value/Development
+两型有了挂处）**：0045 正名时在 GOAL_TYPES 上方留了自述缺口注释
+「the two tree-only types need parent_id, which does not exist」——本片
+补它。探针读数（真库真 store）：kind=value/development 被拒、create_goal
+无 parent_id 参数、goals 列无 parent_id。设计：`GOAL_TYPE_LADDER =
+(value, development, project, activity)`（GOAL_TYPES 由它派生），
+**阶梯即树规则**——子的 ladder 位次必须严格低于父，一条比较同时买到
+三件事：value 必为根（没有类型排它上面）、链长 ≤4（没有第五个位次）、
+环不可表示（成环需要一条向上的边，而向上的边在插入时就被拒绝）——
+不需要深度计数器和环检测器，不存在需要它们拦的违例。父不存在 →
+`ValueError: parent goal not found`（否则「挂在 X 下」是没人能核对的
+断言）；跳级允许（禁攀爬不禁跳级）；存量行 parent_id=NULL（迁移前的
+目标是根，不是丢了父链接）；Action 保持 goal_steps 行不进 GOAL_TYPES。
+落地（`goal-tree-parent-20261014.md`）：迁移 0046_goal_parent
+（`_ensure_column`，同 0044 形状）+ create_goal(parent_id=) 两级校验
++ get_goal/list_goals 行带 parent_id + IPC goal.create 透传
+（ValueError → goal_error，同 goal.status 契约）+ `test_goal_tree.py`
+13 个。负对照 A（`if False and …` 删阶梯比较）→ 6 行为用例转红
+（4 非法形状+链封顶+WS 非法边）；B（幽灵父默认 project）→ 1 转红；
+两层各自独立承重，恢复后零残留。**迁移三处登记的教训**：初稿只补了
+常量与 apply_migrations 注册表，`MIGRATION_IDS` 是**独立元组**（第三处
+登记点），doc_claims 因此仍读 44；随后 test_goal_types 的**位置 pin**
+（`MIGRATION_IDS[-1] == 0045`）转红——位置 pin 随迁移尾巴移动是设计
+使然，更新它正是它的职责；两型词表 pin 扩为 §3 四型。**环境备忘**：
+shell 下 python 建不了 %TEMP% 的目录（PermissionError，gettempdir
+落回 cwd，mkdtemp 表现为挂死）——探针一律用仓库内 goalprobe-* 用完
+即删。累计全量 pytest **2335 passed / 10 skipped / 3 xfailed**（上一
+切片 2322 + 新增 13，对账吻合），迁移 **45**，ruff 全范围绿，
+DOC_CLAIMS_OK。诚实记录：explain_active_goal/lineage 未做（§14 另一
+片，树的读面停在「行携带 parent_id」）；壳侧无树 UI（D2）；协议无需
+变更（payload 不逐字段枚举）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

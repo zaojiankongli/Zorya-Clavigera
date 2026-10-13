@@ -113,7 +113,20 @@ async def goal_create(ctx: Any, envelope: Envelope) -> Envelope:
     title = str(envelope.payload.get("title", "未命名目标"))
     kind = str(envelope.payload.get("kind", "project"))
     steps = envelope.payload.get("steps") or []
-    goal = await ctx.goals.create_goal(title=title, kind=kind, steps=[str(s) for s in steps])
+    raw_parent = envelope.payload.get("parent_id")
+    try:
+        # §3: the tree rules (parent must exist; the ladder only descends)
+        # live in the store, so a refusal here is the store explaining the
+        # shape it refused -- same contract as goal.status. Without the
+        # catch an illegal tree edge would surface as a server fault.
+        goal = await ctx.goals.create_goal(
+            title=title,
+            kind=kind,
+            steps=[str(s) for s in steps],
+            parent_id=str(raw_parent) if raw_parent else None,
+        )
+    except ValueError as exc:
+        return make_error("goal_error", str(exc))
     return make_conversation_event("goal.state", {"goal": goal})
 
 
