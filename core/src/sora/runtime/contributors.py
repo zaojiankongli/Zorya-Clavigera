@@ -37,6 +37,42 @@ async def self_life(companion_life: Any, _user_text: str) -> str | None:
     return f"{SELF_LIFE_TEXT}\n{line}"
 
 
+async def energy_load(energy: Any, _user_text: str) -> str | None:
+    """Her current load, as a tendency word (energy-load §3.2).
+
+    §8 asks that load "affect activity and expression length, and never be
+    described as a real bodily physiological measure". This is the read half
+    of that: one line, only when the day is outside the quiet bands, drawn
+    from a vocabulary table that the persona fences check.
+
+    Returns None on a quiet day -- the quiet discipline. A contributor that
+    always adds a line spends budget on every turn to say "load is normal",
+    and 11.4 already measured what that costs (a second block evicted user
+    memories once).
+    """
+    if energy is None:
+        return None
+    try:
+        view = await energy.load_view()
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    line = _load_line(view)
+    if line is None:
+        return None
+    from sora.presence.energy_vocab import LOAD_FRAME
+
+    return f"{LOAD_FRAME}\n{line}"
+
+
+def _load_line(view: dict[str, Any]) -> str | None:
+    """The vocabulary line for one load read, or None when quiet."""
+    from sora.presence.energy_vocab import LOAD_LINES
+
+    load = str(view.get("interaction_load") or "")
+    cognitive = str(view.get("cognitive_load") or "")
+    return LOAD_LINES.get((load, cognitive))
+
+
 async def life_recent(activity: Any, _user_text: str) -> str | None:
     """Her real recent completions (B6), only when artifacts exist.
 

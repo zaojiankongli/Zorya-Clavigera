@@ -146,6 +146,29 @@ async def agenda_sweep(ctx: Any, _envelope: Envelope) -> Envelope:
     return make_conversation_event("agenda.state", {"expired": expired, "swept": len(expired)})
 
 
+async def energy_get(ctx: Any, _envelope: Envelope) -> Envelope:
+    """Bands only; the shell never receives raw levels or floats (§8)."""
+    if getattr(ctx, "energy", None) is None:
+        return make_error("unavailable", "energy not initialized")
+    from sora.application.activity_budget import BUDGET_DIMENSIONS
+
+    view = await ctx.energy.load_view()
+    # The autonomy ledger's remainder is a separate read. The limits come from
+    # the step runtime -- a property, not a method (activity_execution.py:471)
+    # -- and it is the same object the executor measures against, so the number
+    # here and the number enforced cannot drift. None when no budget is
+    # configured: no invented denominator.
+    budget = getattr(ctx, "autonomy_budget", None)
+    limits = None
+    steps = getattr(ctx, "steps", None)
+    if steps is not None:
+        limits = getattr(steps, "budget_limits", None)
+    view["background_budget"] = await ctx.energy.background_budget_view(
+        budget, limits, BUDGET_DIMENSIONS
+    )
+    return make_conversation_event("energy.state", view)
+
+
 HANDLERS = {
     CommandType.LIFE_STATUS: life_status,
     CommandType.LIFE_OVERRIDE_SET: life_override_set,
@@ -156,4 +179,5 @@ HANDLERS = {
     CommandType.NEEDS_GET: needs_get,
     CommandType.AGENDA_VIEW: agenda_view,
     CommandType.AGENDA_SWEEP: agenda_sweep,
+    CommandType.ENERGY_GET: energy_get,
 }

@@ -86,6 +86,7 @@ class CoreContext:
         companion_life: Any | None = None,
         needs: Any | None = None,
         agenda: Any | None = None,
+        energy: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
@@ -149,6 +150,8 @@ class CoreContext:
         self.needs = needs
         # agenda-reminder: the plan view + overdue sweep (goals-life §7).
         self.agenda = agenda
+        # energy-load: the load read face (goals-life §8). No table of its own.
+        self.energy = energy
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is

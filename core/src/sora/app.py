@@ -74,6 +74,7 @@ from sora.ports.status import resolve_provider_status
 from sora.ports.voice import list_voice_profiles, voice_profile_from_env
 from sora.presence.agenda import AgendaStore
 from sora.presence.companion_life import CompanionLifeStore
+from sora.presence.energy import EnergyStore
 from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
@@ -393,6 +394,10 @@ async def run_forever(
     # already holds, plus the sweep that closes the ones that missed their
     # window. No table of its own -- it projects intentions and next steps.
     agenda = AgendaStore(engine, clock=clock)
+    # energy-load (goals-life §8): the load read face. Also declares no table:
+    # two of §8's four fields already have a home (companion_needs.rest and the
+    # autonomy budget ledger), so this only projects them.
+    energy = EnergyStore(engine, clock=clock)
     voice_profile = voice_profile_from_env()
     # voice_out/perceive route through the registry too (model-face-routing
     # §4.1): resolve_face returns the configured adapter or None, and None
@@ -482,6 +487,7 @@ async def run_forever(
         companion_life=companion_life,
         needs=needs,
         agenda=agenda,
+        energy=energy,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
@@ -550,6 +556,7 @@ async def run_forever(
         reflection=reflection,
         companion_life=companion_life,
         needs=needs,
+        energy=energy,
         tools=tool_runtime,
         skill_store=skill_store,
         committer=committer,

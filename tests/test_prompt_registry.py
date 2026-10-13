@@ -29,6 +29,7 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "activity.active_agreements",
         "persona.self_life",
         "needs.signal",
+        "energy.load",
         "reflection.list_active",
         "recent_tool_evidence",
         "episodes.list_open",

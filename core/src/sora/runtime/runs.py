@@ -147,6 +147,7 @@ class RunController:
         reflection: Any | None = None,
         companion_life: Any | None = None,
         needs: Any | None = None,
+        energy: Any | None = None,
         tools: Any | None = None,
         skill_store: Any | None = None,
         committer: CognitiveCommitter | None = None,
@@ -207,6 +208,7 @@ class RunController:
         self._reflection = reflection
         self._companion_life = companion_life
         self._needs = needs
+        self._energy = energy
         self._tools = tools
         # SkillFileStore (H5): file-backed operational knowledge; the skills
         # index contributor reads it, the skill tools read it via ToolRuntime.
@@ -322,6 +324,7 @@ class RunController:
             "life.recent": lambda text: _c.life_recent(self._activity, text),
             "needs.signal": lambda text: _c.needs_signal(self._needs, text),
             "skills.index": lambda text: _c.skills_index(self._skill_store, text),
+            "energy.load": lambda text: _c.energy_load(self._energy, text),
         }
         custom_handlers = dict(prompt_handlers or {})
         overlap = sorted(set(default_handlers) & set(custom_handlers))

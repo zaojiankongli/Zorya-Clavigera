@@ -175,6 +175,20 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
                     stability="volatile",
         ),
         PromptAssemblySpec(
+            # Her current load as a tendency word (energy-load §3.2). Same
+            # drop-before-user-facts rule and same notch as needs.signal: the
+            # line is a preference, and it is the FIRST thing to go when the
+            # budget tightens -- 11.4 measured a second block evicting user
+            # memories once, so nothing subjective sits above the facts.
+            "energy.load",
+            17,
+            kind="energy_load",
+            section="persona",
+            priority=37,
+            instruction_class="subjective_interpretation",
+                    stability="volatile",
+        ),
+        PromptAssemblySpec(
             "committer.snapshot",
             10,
             kind="cognitive_snapshot",
