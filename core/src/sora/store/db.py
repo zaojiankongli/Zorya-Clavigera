@@ -52,6 +52,7 @@ NEEDS_MIGRATION_ID = "0043_needs"
 GOAL_REASON_MIGRATION_ID = "0044_goal_reason"
 GOAL_TYPES_MIGRATION_ID = "0045_goal_types"
 GOAL_PARENT_MIGRATION_ID = "0046_goal_parent"
+GOAL_OWNER_MIGRATION_ID = "0047_goal_owner"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -101,6 +102,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     GOAL_REASON_MIGRATION_ID,
     GOAL_TYPES_MIGRATION_ID,
     GOAL_PARENT_MIGRATION_ID,
+    GOAL_OWNER_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -373,6 +375,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (GOAL_REASON_MIGRATION_ID, _apply_0044_goal_reason),
         (GOAL_TYPES_MIGRATION_ID, _apply_0045_goal_types),
         (GOAL_PARENT_MIGRATION_ID, _apply_0046_goal_parent),
+        (GOAL_OWNER_MIGRATION_ID, _apply_0047_goal_owner),
     )
 
 
@@ -2493,6 +2496,29 @@ async def _apply_0046_goal_parent(conn) -> None:  # type: ignore[no-untyped-def]
     """
 
     await _ensure_column(conn, "goals", "parent_id", "TEXT")
+
+
+async def _apply_0047_goal_owner(conn) -> None:  # type: ignore[no-untyped-def]
+    """owner column on goals (goals-life §3: companion / user / shared).
+
+    §3's Goal field block names ``owner``, and the sentence under the block
+    is a product rule rather than a nicety: 「用户目标、她的目标和共同目标
+    不能混成一个待办列表」. Without the column every goal lands in one
+    undifferentiated pile -- exactly the mixing that line forbids -- and no
+    reader could ever split them again.
+
+    Existing rows are backfilled to ``companion``: the only writer so far
+    has been her own goal path (``goal.create`` defaults to the same
+    value), so those rows are hers by construction rather than by guess.
+    There is no user-goal or shared-goal writer yet that could have
+    produced anything else. The rewrite targets only NULL, so re-running
+    with an owner already set never clobbers it.
+    """
+
+    await _ensure_column(conn, "goals", "owner", "TEXT")
+    await conn.execute(
+        text("UPDATE goals SET owner = 'companion' WHERE owner IS NULL")
+    )
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

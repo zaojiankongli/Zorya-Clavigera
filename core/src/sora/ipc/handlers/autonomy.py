@@ -112,16 +112,19 @@ async def goal_create(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("unavailable", "goals not initialized")
     title = str(envelope.payload.get("title", "未命名目标"))
     kind = str(envelope.payload.get("kind", "project"))
+    raw_owner = envelope.payload.get("owner")
     steps = envelope.payload.get("steps") or []
     raw_parent = envelope.payload.get("parent_id")
     try:
         # §3: the tree rules (parent must exist; the ladder only descends)
-        # live in the store, so a refusal here is the store explaining the
-        # shape it refused -- same contract as goal.status. Without the
-        # catch an illegal tree edge would surface as a server fault.
+        # and the owner vocabulary live in the store, so a refusal here is
+        # the store explaining the shape it refused -- same contract as
+        # goal.status. Without the catch an illegal tree edge or a fourth
+        # owner would surface as a server fault.
         goal = await ctx.goals.create_goal(
             title=title,
             kind=kind,
+            owner=str(raw_owner) if raw_owner else "companion",
             steps=[str(s) for s in steps],
             parent_id=str(raw_parent) if raw_parent else None,
         )
@@ -134,7 +137,17 @@ async def goal_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.goals is None:
         return make_error("unavailable", "goals not initialized")
     st = envelope.payload.get("status")
-    goals = await ctx.goals.list_goals(status=str(st) if st is not None else "active")
+    raw_owner = envelope.payload.get("owner")
+    try:
+        # §3: 「不能混成一个待办列表」 has to be reachable from the wire,
+        # so the shell can ask for ONE owner's list; a bad owner comes back
+        # as the store's refusal rather than a server fault.
+        goals = await ctx.goals.list_goals(
+            status=str(st) if st is not None else "active",
+            owner=str(raw_owner) if raw_owner else None,
+        )
+    except ValueError as exc:
+        return make_error("goal_error", str(exc))
     return make_conversation_event("goal.state", {"goals": goals})
 
 

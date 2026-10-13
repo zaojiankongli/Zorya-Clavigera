@@ -1893,6 +1893,33 @@ DOC_CLAIMS_OK。诚实记录：explain_active_goal/lineage 未做（§14 另一
 片，树的读面停在「行携带 parent_id」）；壳侧无树 UI（D2）；协议无需
 变更（payload 不逐字段枚举）。
 
+**当前增量（2026-10-14；§3 owner——companion/user/shared 落地，三个目标
+群体不再混成一个待办列表）**：§3 字段块点名 `owner` 并在其下写明
+「用户目标、她的目标和共同目标不能混成一个待办列表」——本片补这一列。
+探针读数（真库真 store）：goals 列无 owner、create_goal 无 owner 参数、
+迁移数 45。四候选中的取舍：§14 explain_active_goal 的 lineage 与仓内
+continuity 身份链是两个概念（现在做是空壳）、candidate/accepted 入口
+依赖尚不存在的 success_criteria（先做会是空检查）、owner 是后两者的
+前置——**提案时就要知道这是谁的目标**。契约两条：写路径闭词表
+`GOAL_OWNERS = ("companion","user","shared")`（§3 原序，未知 →
+ValueError 不入桶——自由文本 owner 有三种拼法，三份清单会静默合并）+
+读路径 `list_goals(owner=)` 一次只要一份清单（未知过滤值是**错误不是
+空结果**，「她没有 user 目标」是一个断言）。默认/回填 companion：到此
+为止唯一写入方是她自己的 goal 路径，按构造不是按猜；回填只碰 NULL，
+迁移直调测试钉了不覆盖已设值。落地（`goal-owner-20261014.md`）：迁移
+0047_goal_owner（`_ensure_column` + NULL 回填）+ create 校验 +
+get/list 行带 owner + IPC goal.create/goal_list 透传（两处 ValueError →
+goal_error）+ `test_goal_owner.py` 10 个。负对照 A（删写路径校验）→
+2 转红（DID NOT RAISE + WS 收 goal.state 而非 error）；B（删读面过滤
+子句）→ 2 转红（混合用例多一行 + WS list 返回两份）；两层各自承重，
+恢复后零残留。**位置 pin 再次移动**：test_goal_types 的
+`MIGRATION_IDS[-1]` pin 0046→0047 是设计使然（注释已记两轮沿革）。
+累计全量 pytest **2345 passed / 10 skipped / 3 xfailed**（上一切片 2335
++ 新增 10，对账吻合），迁移 **46**，ruff 全范围绿，DOC_CLAIMS_OK。
+诚实记录：candidate/accepted 仍无入口（propose/accept 带 owner 一起
+做，本片是它的前置）；success_criteria 未做；壳侧无 owner 分段 UI
+（D2）；协议无需变更。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

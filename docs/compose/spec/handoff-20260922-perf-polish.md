@@ -5728,3 +5728,18 @@ ladder 位次严格更低），由此 value 必为根、链长 ≤4、环不可�
 
 当前迁移计划包含 **45 个迁移项**（本节即当前计数的声明处）。迁移计数
 纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行。
+
+## 6.118 迁移计数 45→46：0047_goal_owner（2026-10-14）
+
+-0047（goals-life §3）：`goals.owner`（TEXT，可空）+ 回填
+`UPDATE ... SET owner='companion' WHERE owner IS NULL`。§3 的 Goal 字段块
+点名 `owner companion / user / shared`，块下那句是产品规则
+（「用户目标、她的目标和共同目标不能混成一个待办列表」）：没有这列，所有
+目标堆在一个无差别的 pile 里，正是该句禁止的混合。存量行回填 companion
+——到此为止唯一的写入方是她自己的 goal 路径（`goal.create` 默认同值），
+按构造而非按猜属于她；回填只碰 NULL，重跑不覆盖已设值（迁移直调测试
+钉了这两点）。写路径闭词表拒绝未知 owner，读路径 `list_goals(owner=)`
+一次只要一份清单；未知过滤值是错误不是空结果。
+
+当前迁移计划包含 **46 个迁移项**（本节即当前计数的声明处）。迁移计数
+纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行。

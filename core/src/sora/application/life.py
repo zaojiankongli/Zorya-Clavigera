@@ -147,6 +147,14 @@ TERMINAL_GOAL_STATUSES = frozenset(
 GOAL_TYPE_LADDER: tuple[str, ...] = ("value", "development", "project", "activity")
 GOAL_TYPES = frozenset(GOAL_TYPE_LADDER)
 
+# §3's ownership vocabulary. The column exists because of the sentence
+# under the field block -- 「用户目标、她的目标和共同目标不能混成一个待办
+# 列表」 -- so a closed set at the WRITE is the whole point: a free-text
+# owner could be spelled three ways and the lists would silently merge
+# again. ``companion`` is the default because every writer so far has been
+# her own goal path.
+GOAL_OWNERS: tuple[str, ...] = ("companion", "user", "shared")
+
 
 class GoalLifeStore:
     """goals + goal_steps, with §4's terminal states actually reachable.
@@ -170,6 +178,7 @@ class GoalLifeStore:
         *,
         title: str,
         kind: str = "project",
+        owner: str = "companion",
         steps: list[str] | None = None,
         parent_id: str | None = None,
     ) -> dict[str, Any]:
@@ -181,6 +190,14 @@ class GoalLifeStore:
             # vocabulary nothing reads.
             raise ValueError(
                 f"invalid goal type: {kind!r} (expected one of {sorted(GOAL_TYPES)})"
+            )
+        normalized_owner = owner.strip().casefold()
+        if normalized_owner not in GOAL_OWNERS:
+            # §3: three owners, refused rather than bucketed. An unknown
+            # one would park the goal where no ``owner`` filter looks, and
+            # three separated lists are then one list with a typo in it.
+            raise ValueError(
+                f"invalid goal owner: {owner!r} (expected one of {list(GOAL_OWNERS)})"
             )
         parent: dict[str, Any] | None = None
         if parent_id is not None:
@@ -208,15 +225,16 @@ class GoalLifeStore:
                 text(
                     """
                     INSERT INTO goals
-                        (goal_id, title, kind, status, priority, created_at,
-                         updated_at, parent_id)
-                    VALUES (:id, :t, :k, 'active', 0.5, :ts, :ts, :p)
+                        (goal_id, title, kind, owner, status, priority,
+                         created_at, updated_at, parent_id)
+                    VALUES (:id, :t, :k, :o, 'active', 0.5, :ts, :ts, :p)
                     """
                 ),
                 {
                     "id": gid,
                     "t": title.strip() or "未命名目标",
                     "k": normalized_kind,
+                    "o": normalized_owner,
                     "ts": now,
                     "p": parent_id,
                 },
@@ -240,7 +258,8 @@ class GoalLifeStore:
                     text(
                         """
                         SELECT goal_id, title, kind, status, priority,
-                               created_at, updated_at, reason, parent_id
+                               created_at, updated_at, reason, parent_id,
+                               owner
                         FROM goals WHERE goal_id = :id
                         """
                     ),
@@ -273,6 +292,11 @@ class GoalLifeStore:
             # §3's tree link. None means root -- a goal created before 0046
             # or a deliberate top-level one; the two are the same fact.
             "parent_id": row[8],
+            # §3's owner: which list this goal belongs to. Rows that
+            # predate 0047 were backfilled to ``companion``; None would
+            # mean a row that somehow escaped both the migration and the
+            # write path, and the filter simply would not list it.
+            "owner": row[9],
             "steps": [{"step_id": s[0], "text": s[1], "status": s[2]} for s in steps],
         }
 
@@ -281,21 +305,29 @@ class GoalLifeStore:
         *,
         status: str | None = "active",
         kind: str | None = None,
+        owner: str | None = None,
     ) -> list[dict[str, Any]]:
-        """Goals, optionally filtered by type -- the first real reader of kind.
+        """Goals, optionally filtered by type or owner.
 
         ``kind`` arrived in 0011 and was never branched on; this filter is what
-        makes it a live vocabulary. A value outside :data:`GOAL_TYPES` is a
-        client error, not an empty result: an unknown type would otherwise look
-        like "she has no goals of that kind", which is a claim.
+        makes it a live vocabulary. ``owner`` is §3's separation made callable:
+        「用户目标、她的目标和共同目标不能混成一个待办列表」 -- the rule is
+        only kept if a reader can ask for ONE list at a time. A value outside
+        either vocabulary is a client error, not an empty result: an unknown
+        type or owner would otherwise look like "she has no goals of that
+        kind", which is a claim.
         """
         if kind is not None and kind not in GOAL_TYPES:
             raise ValueError(
                 f"invalid goal type: {kind!r} (expected one of {sorted(GOAL_TYPES)})"
             )
+        if owner is not None and owner not in GOAL_OWNERS:
+            raise ValueError(
+                f"invalid goal owner: {owner!r} (expected one of {list(GOAL_OWNERS)})"
+            )
         q = (
             "SELECT goal_id, title, kind, status, priority, updated_at, reason, "
-            "parent_id "
+            "parent_id, owner "
             "FROM goals"
         )
         params: dict[str, Any] = {}
@@ -306,6 +338,9 @@ class GoalLifeStore:
         if kind is not None:
             clauses.append("kind = :kd")
             params["kd"] = kind
+        if owner is not None:
+            clauses.append("owner = :ow")
+            params["ow"] = owner
         if clauses:
             q += " WHERE " + " AND ".join(clauses)
         q += " ORDER BY priority DESC, updated_at DESC LIMIT 20"
@@ -321,6 +356,7 @@ class GoalLifeStore:
                 "updated_at": r[5],
                 "reason": r[6],
                 "parent_id": r[7],
+                "owner": r[8],
             }
             for r in rows
         ]
