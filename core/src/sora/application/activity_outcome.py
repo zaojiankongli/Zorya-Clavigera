@@ -101,10 +101,15 @@ UNCLASSIFIED_SUPPORTED = frozenset(OUTCOME_KINDS - UNLINKED_KINDS - PENDING_CONS
 #     (§17 criterion 1). Blocked: "there was nothing to work on" is a
 #     constraint on the work, not a defect in it, and reporting it as a fault
 #     would say the reading broke when it was never attempted.
+#   * ``no_output_expected`` -- the executor DECLARED it produces nothing
+#     (§6's `virtual`). Blocked, and the read face says so explicitly through
+#     ``expected_no_output``, because "nothing was owed" is not the same claim
+#     as "an external party stopped it" even though both land here.
 #
-# ``provider_failed`` is deliberately ABSENT: that one means the thing was
-# tried and did not work, which is ``no_meaningful_progress``, not a block.
-# Collapsing them would make a real fault look like bad luck.
+# ``provider_failed`` and ``empty_draft`` are deliberately ABSENT: those mean
+# the thing was tried and did not work -- the first because the call broke,
+# the second because a model was asked and returned nothing. Collapsing them
+# with a block would make a real fault look like bad luck.
 BLOCKED_REASONS = frozenset(
     {
         "cancelled",
@@ -114,6 +119,7 @@ BLOCKED_REASONS = frozenset(
         "consent_required",
         "budget_exhausted",
         "no_material",
+        "no_output_expected",
         "deadline_exceeded",
     }
 )
@@ -182,4 +188,9 @@ async def classify_attempt(conn: Any, *, attempt_id: str) -> dict[str, Any]:
         # extractor is not wired yet" from "the ledger cannot answer this".
         "pending_consumer": sorted(PENDING_CONSUMER_KINDS),
         "unlinked": sorted(UNLINKED_KINDS),
+        # True only when the executor declared it produces nothing and none
+        # arrived: "nothing was owed" rather than "something stopped it".
+        # Without it, a rest and a refusal read identically as `blocked`,
+        # and §6's `virtual` would be invisible in the diary.
+        "expected_no_output": reason == "no_output_expected",
     }

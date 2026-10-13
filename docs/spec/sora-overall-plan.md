@@ -1726,6 +1726,34 @@ project_owner=...)` 先由 owner 判 `shared`，否则回落执行器判据；
 ——没有产物就没有「不声称」的余地）；`waiting_on` 语义未改
 （那是 §10 的等待方，与活动模式是两个东西）。
 
+**当前增量（2026-10-13；空草稿不是故障：`virtual` 缺的不是 kind 是一个诚实的终局）**：
+上一片做完 `shared` 后只剩 `virtual` 未返回，注释写「没有对应 activity kind」。
+本片照这个思路去实现，**查出的是另一个问题**，而且更值得修。§6 说
+`virtual` 是「休息、发呆等叙事状态，**不声称外部成果**」；要让它可能，
+必须先回答「一个什么都不产出的步，账上怎么写？」而现值是
+`activity_execution.py:1316` 把**空草稿一律记成 `provider_failed`**——
+于是「她休息了一会儿什么都没产出」与「模型返回了空」在账上**完全相同**，
+前者是正确行为、后者是真故障，§12 的分类必然把两者都读成
+`no_meaningful_progress`，正是本会话 §12 片写下的纪律所要防的事
+（「不知道」与「没产出」不能是同一个断言）。顺带事实核查：
+`life_recent` 只读 `author='companion'` 且必须有产物行，所以 `virtual` 步
+**天然不会**被当成「她最近完成的事」，那一半无需加固。修复
+（`empty-draft-outcome-20261013.md`）：新增两个 reason——
+`empty_draft`（模型被调用却没给东西，**真故障**，phase `failed`）与
+`no_output_expected`（执行器**声明**自己不产出，phase `cancelled`，
+与 `privacy_locked`/`no_material` 同一族），由
+`ActivityStepExecutor.produces_nothing()` 区分而非猜空串。
+**本片最易做错的一处**：把两个新 reason 都塞进 `BLOCKED_REASONS` 最省事，
+但那会让真故障读成「运气不好被挡住」。另有一处**被自己的用例当场抓住**：
+第一版只在 Protocol 上给默认体，而 **Protocol 的默认只对继承它的实现生效，
+两个实现类都不继承**——`getattr` 兜住它只是把默认值藏进调用点。
+**既有的 8 处 `provider_failed` 断言零回归**：逐处核对我们才发现它们
+**全部测的是「执行器抛异常」而非「空草稿」**，因此没有为绿灯改别人的断言。
+诚实记录：**`virtual` kind 本身仍未实现**（本片只把账做对，不假装已可用）；
+`cancelled` 与「用户取消」暂不可区分（闭集所限，真要区分应加相而非加更长的
+reason）；不改 phase 值域、不加列、不迁移。累计全量 pytest **2274 passed /
+10 skipped / 3 xfailed**，迁移仍 **43**，完整 25 步 `perf_all` 见切片。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

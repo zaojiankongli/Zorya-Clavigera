@@ -124,6 +124,15 @@ class ModelStepExecutor:
         # Set by the last run; read by the budget layer when settling.
         self.last_usage: Any | None = None
 
+    def produces_nothing(self) -> bool:
+        """A model step owes a draft; an empty one is a fault, not a rest.
+
+        Declared explicitly for the same reason ``LocalCurationExecutor``
+        declares it: the Protocol's default only reaches implementations that
+        inherit from it, and neither of these does.
+        """
+        return False
+
     def refusal_reason(self) -> str | None:
         """Why this executor may not dispatch, or None if it may.
 

@@ -123,6 +123,15 @@ STEP_REASONS = frozenset(
         # read it). A refusal, not a fault, and a distinct one: "no material"
         # must not read as "the thing broke".
         "no_material",
+        # A model was asked and returned nothing. A fault -- and deliberately
+        # NOT the same reason as an executor that declared it produces nothing
+        # (``no_output_expected`` below): resting is correct behaviour, an
+        # empty answer from a paid call is not.
+        "empty_draft",
+        # The executor declared it produces no output and none arrived. That is
+        # the step working as designed, so it routes like the other
+        # "nothing was owed" refusals rather than to ``failed``.
+        "no_output_expected",
         # Same request, already tried its budget of tries (§17 criterion 5).
         # Terminal on purpose: a caller told this is not retryable has to
         # change its approach, and the ledger says so rather than sitting in a
@@ -156,6 +165,13 @@ PHASE_FOR_REASON: dict[str, str] = {
     # nothing to retry and no bill to settle. §12 then reads it as `blocked`,
     # because that vocabulary lives on the outcome side, not here.
     "no_material": "cancelled",
+    # Same promise, one step further: the executor SAID it produces nothing,
+    # so an empty result is the step working rather than the step breaking.
+    # `cancelled` reads as "nothing was owed", which is what this is; the
+    # reason carries the rest. If a UI ever needs to tell "she rested" from
+    # "the user said stop" this is the pair to separate -- with a new PHASE,
+    # not with a longer reason.
+    "no_output_expected": "cancelled",
 }
 
 
@@ -390,6 +406,19 @@ class ActivityStepExecutor(Protocol):
 
     async def run(self, *, command: StepCommand, project: dict[str, Any]) -> str: ...
 
+    def produces_nothing(self) -> bool:
+        """True when an empty result is this executor working, not breaking.
+
+        Declared rather than inferred, because the alternative -- guessing
+        from the empty string -- makes "she rested and produced nothing"
+        indistinguishable from "the model returned nothing", and only one of
+        those is a fault (§6's `virtual`, §12's outcome classes).
+
+        Default False keeps every existing executor on the old path, where an
+        empty draft is a real failure.
+        """
+        return False
+
 
 class LocalCurationExecutor:
     """R1's executor: reorganize what the project already holds, locally.
@@ -404,6 +433,16 @@ class LocalCurationExecutor:
     """
 
     kind = LOCAL_CURATION_KIND
+
+    # Declared on the class, not left to the Protocol's default: a Protocol
+    # body only binds implementations that inherit from it, and this one does
+    # not. Without the explicit False, `getattr` in the empty-draft path was
+    # the only thing standing between a missing attribute and an
+    # AttributeError -- and a default that only exists in a protocol is a
+    # default that can silently stop applying.
+    def produces_nothing(self) -> bool:
+        """This executor always writes one summary contribution."""
+        return False
 
     def __init__(self, *, max_items: int = 5) -> None:
         self._max_items = max(1, int(max_items))
@@ -1317,7 +1356,28 @@ class ActivityStepService:
             # An empty answer is still a request that was sent and paid for.
             if self._budget is not None:
                 await self._budget.mark_unknown(attempt_id=attempt_id)
-            return await self._fail(attempt_id, step_id, "provider_failed", "empty draft")
+            # Two different claims, two reasons. The closed reason set exists so
+            # a UI can map them without parsing prose: a model that was asked
+            # and returned nothing is a fault, whereas an executor that
+            # DECLARED it produces nothing is a step doing exactly what it said
+            # it would. Collapsing them made "she rested and produced nothing"
+            # indistinguishable from "the model broke" -- which is what §6's
+            # `virtual` needs and §12's outcome classes cannot express while
+            # both read the same.
+            declared = bool(
+                getattr(executor, "produces_nothing", None)
+                and executor.produces_nothing()
+            )
+            if declared:
+                return await self._fail(
+                    attempt_id,
+                    step_id,
+                    "no_output_expected",
+                    "executor declares no output by design",
+                )
+            return await self._fail(
+                attempt_id, step_id, "empty_draft", "executor returned no content"
+            )
 
         usage = getattr(executor, "last_usage", None)
         snapshot = await self._commit_success(attempt_id, step_id, command, stamp, draft.strip())
