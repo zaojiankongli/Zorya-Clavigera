@@ -43,6 +43,10 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.application.activity import ActivityStore
 from sora.application.activity_budget import ActivityBudgetStore, BudgetLimits
+from sora.application.activity_kinds import (
+    UnknownActivityKindError,
+    artifact_kind_for,
+)
 from sora.application.shared_project import (
     DEFAULT_PROJECT_ARTIFACT_REGISTRY,
     ProjectArtifactRegistry,
@@ -87,6 +91,10 @@ STEP_REASONS = frozenset(
         "consent_required",
         "privacy_locked",
         "budget_exhausted",
+        # Nothing to work on (§9: she may pause rather than invent that she
+        # read it). A refusal, not a fault, and a distinct one: "no material"
+        # must not read as "the thing broke".
+        "no_material",
         "provider_unconfigured",
         "provider_failed",
         "foreground_preempted",
@@ -108,6 +116,13 @@ PHASE_FOR_REASON: dict[str, str] = {
     "foreground_preempted": "interrupted",
     "privacy_locked": "cancelled",
     "consent_required": "cancelled",
+    # Nothing to read is a constraint on the work, not a defect in it, and not a
+    # new phase either: `phase` is a closed set the schema CHECKs and that the
+    # live-attempt partial unique index depends on. A refused reading is the
+    # same promise as `privacy_locked` -- "it was not attempted", so there is
+    # nothing to retry and no bill to settle. §12 then reads it as `blocked`,
+    # because that vocabulary lives on the outcome side, not here.
+    "no_material": "cancelled",
 }
 
 
@@ -1363,12 +1378,26 @@ class ActivityStepService:
         # is that proof here, so this reuses the existing guard rather than
         # inventing a second one.
         evidence = command.input_refs[0]["source_id"] if command.input_refs else None
+        # Declared per activity kind, not a constant (goals-life §17 criterion 1):
+        # a hardcoded "note" made a reading step and a story step leave identical
+        # rows, so the ledger could not tell one kind of progress from another.
+        # An unregistered kind is refused here rather than defaulted.
+        try:
+            declared_kind = artifact_kind_for(command.activity_kind)
+        except UnknownActivityKindError as exc:
+            return await self._fail(
+                attempt_id,
+                step_id,
+                "invalid_request",
+                str(exc),
+                checkpoint=rejected_checkpoint,
+            )
         try:
             _actor, _status, artifact_kind = validate_contribution(
                 actor=command.actor,
                 status="completed",
                 source_evidence_id=evidence,
-                kind="note",
+                kind=declared_kind,
                 registry=self._registry,
             )
         except ValueError as exc:

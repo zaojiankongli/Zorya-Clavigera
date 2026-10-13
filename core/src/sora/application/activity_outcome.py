@@ -81,6 +81,10 @@ UNCLASSIFIED_SUPPORTED = frozenset(OUTCOME_KINDS - PENDING_CONSUMER_KINDS)
 #   * ``interrupted`` -- the process died; the work may have been paid for.
 #   * ``privacy_locked`` / ``consent_required`` -- refused before dispatch.
 #   * ``budget_exhausted`` -- refused before dispatch.
+#   * ``no_material`` -- a reading step over a project holding nothing to read
+#     (§17 criterion 1). Blocked: "there was nothing to work on" is a
+#     constraint on the work, not a defect in it, and reporting it as a fault
+#     would say the reading broke when it was never attempted.
 #
 # ``provider_failed`` is deliberately ABSENT: that one means the thing was
 # tried and did not work, which is ``no_meaningful_progress``, not a block.
@@ -93,6 +97,7 @@ BLOCKED_REASONS = frozenset(
         "privacy_locked",
         "consent_required",
         "budget_exhausted",
+        "no_material",
         "deadline_exceeded",
     }
 )

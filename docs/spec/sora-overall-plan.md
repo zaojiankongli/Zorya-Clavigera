@@ -1456,6 +1456,27 @@ goal_completed）因无下游消费者**永不返回**并由读面 `pending_cons
 仍未做：真模型下「生活状态/倾向词影响语气」的对话级验收、真实跨日使用
 （H1）、30/90 天仿真（11.10）、§12 下游消费。
 
+**当前增量（2026-10-13；§17 第一条验收修复：读与写在账上不再同一件事）**：
+审计 goals-life §17 五条验收，前四条已有覆盖，**第一条零覆盖**
+（`grep READING_KIND tests/` 无命中）。先跑探针再写设计：用真执行器分别跑
+`reading` 与 `story` 两种步，发现**两条记录逐字相同**——`_commit_success`
+把 artifact kind **写死**为 `"note"`，`activity_kind` 停在 step 行从未流入
+产物。后果正是 §17 禁止的：系统没有能力表达「这次没有读任何材料」，于是
+「读完一章」与「随手记一笔」在账上等价。修复两处（`reading-progress-truth
+-20261013.md`）：**①** 新增 `application/activity_kinds.py` 显式登记
+activity→产物 kind 映射（reading→note、story→story、memory_curation→note），
+提交期查表、**未登记的 kind fail-closed 拒绝而非兜底**（原缺陷就是一个
+兜底）；**②** `_material_for` 改为空项目返回 `None`，`reading` 步在
+**调用模型之前**就抛 `NoMaterialToWorkOn`——既不花钱也**不可能**留下一个
+后人当成「她读过」的产物；story 仍可从空白起笔（单独钉住，防止一次「顺手
+收紧」静悄悄砍掉这个真实能力）。`no_material` 进 `STEP_REASONS`，映到
+`cancelled`（与 `privacy_locked` 同为「未尝试」的承诺）——**`blocked`
+不是合法 phase**，schema CHECK 与在途 partial unique index 都不允许，
+该词属于 §12 的结果词汇表。负对照：删掉 `"story": "story"` 一行后 3 条
+用例转红。累计全量 pytest **2170 passed / 10 skipped / 3 xfailed**，
+ruff 0.16.8 全范围绿，迁移仍 **42**，`perf_all --quick` OK。未做：真实
+Provider 下 reading 的理解质量（F1）、壳侧不呈现产物种类（D2）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

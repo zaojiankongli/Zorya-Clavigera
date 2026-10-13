@@ -39,6 +39,10 @@ DEFAULT_DEADLINE_S = 60.0
 STORY_KIND = "story"
 READING_KIND = "reading"
 
+# What a kind that CAN begin from nothing is told when there is nothing yet.
+# Reading never gets this: it is the fabrication §17 forbids.
+EMPTY_PROJECT_PLACEHOLDER = "（这个项目还没有内容）"
+
 _ACTIVITY_PROMPTS = {
     STORY_KIND: (
         "你在继续一个属于自己的短篇项目。请接着已有内容写下一个片段，"
@@ -77,6 +81,20 @@ class ControlledCallPolicy:
     # If a step cannot report usage, the reservation is charged in full. Set
     # False only for a provider whose absence of usage is genuinely harmless.
     require_usage_reporting: bool = True
+
+
+class NoMaterialToWorkOn(ModelProviderError):
+        """There was nothing authorized to work on, so nothing was produced.
+
+        A refusal, not a failure: §9 says she may pause when there is no
+        material, model or tool -- rather than inventing that she has read it.
+        Subclassing the port error keeps the vocabulary upstream already maps;
+        like :class:`ModelStepTimeout` this is application-layer, and it adds
+        no content to the boundary.
+        """
+
+        def __init__(self) -> None:
+            super().__init__("no_material")
 
 
 class ModelStepExecutor:
@@ -132,6 +150,16 @@ class ModelStepExecutor:
             raise ModelProviderError("provider_error")
 
         material = self._material_for(project)
+        if material is None:
+            if self.kind == READING_KIND:
+                # §17 criterion 1: without material there is nothing to have
+                # read. Refusing BEFORE the call means no bill and, more
+                # importantly, no artifact -- an artifact here is exactly what
+                # a later reader would take as "she read this".
+                raise NoMaterialToWorkOn()
+            # Story may legitimately open from nothing; it gets the placeholder
+            # this method used to return unconditionally.
+            material = EMPTY_PROJECT_PLACEHOLDER
         limits = ModelRequestLimits(
             max_output_tokens=self._policy.max_output_tokens,
             deadline_s=self._policy.deadline_s,
@@ -182,12 +210,23 @@ class ModelStepExecutor:
         self.last_usage = usage
         return "".join(parts).strip()
 
-    def _material_for(self, project: dict[str, Any]) -> str:
+    def _material_for(self, project: dict[str, Any]) -> str | None:
         """Only what the project already holds, and only within the cap.
 
         No chat history, no unrelated memories, no private inner: an autonomous
         step's input is its own project. The cap keeps a long project from
         turning into an unbounded bill.
+
+        Returns ``None`` when the project holds nothing at all. The caller
+        decides what that means, and only for one kind: a reading step cannot
+        honestly produce a reading from an empty project, so it refuses. A
+        story step still receives a placeholder, because writing an opening
+        from nothing is a real thing to do and refusing it would be inventing a
+        rule the product never asked for.
+
+        This used to always return the placeholder string, which meant a model
+        was handed "（这个项目还没有内容）" and duly wrote a confident summary of
+        nothing -- the concrete path by which "已经读完" gets fabricated.
         """
 
         pieces: list[str] = []
@@ -207,8 +246,10 @@ class ModelStepExecutor:
                 "【待解问题】"
                 + "；".join(str(q.get("question", ""))[:80] for q in questions[:3])
             )
-        text = "\n\n".join(pieces) or "（这个项目还没有内容）"
-        return text[: self._policy.max_material_chars]
+        if not pieces:
+            return None
+        text = "\n\n".join(pieces)
+        return text[: self._policy.max_material_chars] or None
 
 
 def _exceeds(parts: list[str], max_output_tokens: int) -> bool:
