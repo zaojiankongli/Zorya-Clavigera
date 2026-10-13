@@ -358,6 +358,13 @@ class GoalLifeStore:
         exact edge §4 places it, is not pretending the other three
         exist: the refusal message names only what was actually enforced.
 
+        On top of §4's gate sits §13's red line: 她不能自行接受用户的高
+        风险目标. There is no risk model to grade goals by, so the
+        conservative reading is the enforced one -- only companion's own
+        candidates cross this gate; user and shared proposals wait for
+        the person they belong to. The refusal says exactly that, and
+        does not pretend a risk tier was consulted.
+
         ``accepted -> active`` needs no method of its own: that edge is
         already legal through :meth:`set_goal_status` (neither status is
         terminal), so the full machine -- propose, accept, then set
@@ -365,22 +372,37 @@ class GoalLifeStore:
 
         The candidate guard is two-layer, same lesson as the terminal
         guard: an entry check that reads, AND the status written back
-        only while the row still says ``candidate``.
+        only while the row still says ``candidate``. The owner guard is
+        two-layer for the same reason: no path updates ``owner`` today
+        (0047 writes it once at INSERT/backfill), but the write-side
+        lesson of this file is that "no path today" is exactly when the
+        second layer earns its keep.
         """
 
         async with self._engine.begin() as conn:
             row = (
                 await conn.execute(
-                    text("SELECT status, success_criteria FROM goals WHERE goal_id = :g"),
+                    text(
+                        "SELECT status, success_criteria, owner "
+                        "FROM goals WHERE goal_id = :g"
+                    ),
                     {"g": goal_id},
                 )
             ).first()
             if row is None:
                 return None
             if str(row[0]) != "candidate":
+                # Status first: "not a candidate" is the more basic fact
+                # about the row, whatever its owner.
                 raise ValueError(
                     f"goal is {row[0]}, not candidate; §4's edge into "
                     "accepted starts at candidate"
+                )
+            if str(row[2]) != "companion":
+                raise ValueError(
+                    f"§13 她不能自行接受用户的高风险目标 — accepting a "
+                    f"{row[2]} goal is not hers to accept; only "
+                    "companion's own candidates cross this gate"
                 )
             if not str(row[1] or "").strip():
                 raise ValueError(
@@ -390,7 +412,8 @@ class GoalLifeStore:
             await conn.execute(
                 text(
                     "UPDATE goals SET status = 'accepted', updated_at = :ts "
-                    "WHERE goal_id = :g AND status = 'candidate'"
+                    "WHERE goal_id = :g AND status = 'candidate' "
+                    "AND owner = 'companion'"
                 ),
                 {"ts": self._now_iso(), "g": goal_id},
             )

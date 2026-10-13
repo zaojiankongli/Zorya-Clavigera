@@ -1971,6 +1971,30 @@ docstring 里的「manual UPDATE」字样（改「hand-edited row」——pin �
 （纯读面，迁移数仍 47），ruff 全范围绿。诚实记录：explain 不解释
 waiting 选择；candidate 生命周期治理未做；壳侧无解释 UI。
 
+**当前增量（2026-10-14；§13 自主性红线——她不能替用户接受目标，accept
+第一次查 owner）**：§13 四条「她不能」的第二条（自行接受用户的高风险
+目标）在代码里零检查——0048 接上的 accept_goal 只 SELECT
+status/success_criteria，owner 从未被读过：owner='user'/'shared' 的
+candidate 走 goal.accept 与她自己的提案待遇完全相同，而 0047 之后
+owner 正是三份清单的分界。无风险模型可依，红线的保守方向是拒绝一切
+非 companion 的采纳（拒绝消息如实讲 owner 一刀切，不假装存在风险
+分级）。两层守卫：entry 检查（SELECT 加 owner；顺序 missing→status→
+owner→criteria，「不是 candidate」是更基础的事实）+ UPDATE 带
+`AND owner = 'companion'`（当前 owner 无 UPDATE 路径，第二层防未来
+写者——本仓写侧教训）。附带产出 §13 八条盘点表（`goal-accept-owner-
+gate-20261014.md` §6.1：五条有实现、本片装第六条、「自己的」目标的
+归属未机器化与「阻止用户离开」无落点诚实记录）。负对照两层各承重：A
+废 entry 检查 → 4 红（三条 DID NOT RAISE + WS 收 goal.state 而非
+error）；B 删 UPDATE 守卫 → 1 红（结构 pin）；恢复后零残留。教训：
+UPDATE 守卫会在 entry 失守时静默空转——accept 返回 get_goal 不查
+rowcount，WS 会把一次拒绝误读成一次成功（goal.state 是未动的
+candidate），所以「拒绝必须在 entry 以异常发生」。`test_goal_accept_
+owner_gate.py` 9 个；set_goal_status 的 owner 语义（她替用户
+pause/abandon 是否越权）与 user/shared 候选的正门确认路径不做，诚实
+记录。累计全量 pytest **2377 passed / 10 skipped /
+3 xfailed**（上一切片 2368 + 新增 9，对账吻合），**无迁移**（迁移数仍 47），ruff
+全范围绿。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
