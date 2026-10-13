@@ -68,6 +68,29 @@ NON_TERMINAL_PHASES = frozenset({"queued", "reserved", "dispatched", "running"})
 # reading) are R2 and need budget accounting before they may dispatch.
 LOCAL_CURATION_KIND = "memory_curation"
 
+# How many attempts one step gets, counting the first one (so this is three
+# tries, i.e. two retries). goals-life §17 criterion 5 asks a failed goal to
+# "record a reason and adjust strategy"; before this existed, `retry` reissued
+# the byte-identical request forever, because inputs are frozen by design and
+# nothing bounded the count -- six attempts, one request digest, one reason
+# code. That reads like persistence and is not: it is the same paid request
+# again, with no new information.
+#
+# This is a CODE constant rather than a per-call parameter on purpose: a limit
+# the caller supplies each time is not a limit. Three is chosen so a genuine
+# transient fault (a dropped connection, a restarted process) still gets its
+# retries while a deterministic one runs out. Work that is waiting on an
+# external condition is NOT this case -- that is `waiting_on`, and it should
+# not be answered by raising this number.
+MAX_STEP_ATTEMPTS = 3
+
+# The same reason twice in a row means the approach did not change, not that
+# the world did. This gate is by NATURE where the count limit is by VOLUME,
+# and it fires first: the deterministic failures most worth stopping -- wrong
+# material, revoked consent, an incompatible adapter -- are exactly the ones
+# that would otherwise be retried forever.
+MAX_SAME_REASON_ATTEMPTS = 2
+
 # Fallback reservation sizing for an executor that does not publish its own
 # policy. Deliberately modest: an executor that cannot say what it will cost
 # should not be handed a large allowance on a guess.
@@ -95,6 +118,11 @@ STEP_REASONS = frozenset(
         # read it). A refusal, not a fault, and a distinct one: "no material"
         # must not read as "the thing broke".
         "no_material",
+        # Same request, already tried its budget of tries (§17 criterion 5).
+        # Terminal on purpose: a caller told this is not retryable has to
+        # change its approach, and the ledger says so rather than sitting in a
+        # loop that looks like persistence.
+        "retry_exhausted",
         "provider_unconfigured",
         "provider_failed",
         "foreground_preempted",
@@ -1901,6 +1929,17 @@ class ActivityStepService:
 
         ``retry_key`` makes a duplicate retry request idempotent: replaying it
         returns the attempt the first call created instead of opening a second.
+
+        A fourth rule came from goals-life §17 criterion 5 and is the reason
+        this method can refuse at all: **a step gets a bounded number of
+        attempts**. Inputs are frozen (rule two), so without a bound a
+        deterministic failure would reissue the byte-identical request
+        forever -- once per ``retry_key`` the caller invents -- while each pass
+        reserves budget. Two gates stop it, both raising ``retry_exhausted``
+        with ``retryable=False`` so the caller has to change approach rather
+        than being told to try again: ``MAX_STEP_ATTEMPTS`` counts tries, and
+        ``MAX_SAME_REASON_ATTEMPTS`` stops when the same reason repeats, which
+        catches the deterministic case before the volume bound does.
         """
 
         key = retry_key.strip()
@@ -1964,6 +2003,20 @@ class ActivityStepService:
                     retryable=True,
                 )
             # A replayed retry key returns the attempt it already created.
+            #
+            # Found through the ``retry:<key>`` marker the retry attempt is born
+            # with. That marker lives in reason_code, which `_transition`
+            # overwrites with the real outcome once the attempt runs -- so it
+            # survives exactly while a retry is queued, and is gone afterwards.
+            # That limit is the pre-existing contract, not something this slice
+            # introduces: once a retry has run, "replay the same key" and "start
+            # another retry" are the same request against the same ledger, and
+            # distinguishing them would need a durable key column. Until then
+            # the attempt bounds below are what keep the repetition honest.
+            #
+            # This MUST come before those bounds: a replay is not a new try, so
+            # refusing it as `retry_exhausted` would tell a caller that used one
+            # attempt that it has run out of them.
             replay = (
                 await conn.execute(
                     text(
@@ -1975,6 +2028,36 @@ class ActivityStepService:
             ).first()
             if replay is not None:
                 return await self._get_on(conn, project_id, step_id)
+            # §17 criterion 5. Inputs are frozen by design, so without a bound
+            # a deterministic failure reissues one identical request forever.
+            # Checked inside this transaction, against the ledger, so two
+            # callers racing the last retry cannot both slip past the limit.
+            if latest_no >= MAX_STEP_ATTEMPTS:
+                raise StepError(
+                    "retry_exhausted",
+                    f"step already used all {MAX_STEP_ATTEMPTS} attempts; "
+                    "a further attempt needs a new step with adjusted inputs",
+                    retryable=False,
+                )
+            same_reason = (
+                await conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM activity_attempts "
+                        "WHERE step_id = :sid AND phase = 'failed' "
+                        "  AND reason_code = ("
+                        "    SELECT reason_code FROM activity_attempts "
+                        "    WHERE attempt_id = :aid)"
+                    ),
+                    {"sid": step_id, "aid": latest_id},
+                )
+            ).scalar_one()
+            if int(same_reason) >= MAX_SAME_REASON_ATTEMPTS:
+                raise StepError(
+                    "retry_exhausted",
+                    f"the same failure repeated {same_reason} times; retrying it "
+                    "again would repeat the same request",
+                    retryable=False,
+                )
             try:
                 refs = tuple(json.loads(refs_json or "[]"))
             except json.JSONDecodeError:

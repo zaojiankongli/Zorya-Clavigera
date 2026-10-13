@@ -1477,6 +1477,27 @@ activity→产物 kind 映射（reading→note、story→story、memory_curation
 ruff 0.16.8 全范围绿，迁移仍 **42**，`perf_all --quick` OK。未做：真实
 Provider 下 reading 的理解质量（F1）、壳侧不呈现产物种类（D2）。
 
+**当前增量（2026-10-13；§17 第五条验收修复：重试必须有界，否则是伪装的坚持）**：
+§17 余下四条审计后，第五条**零覆盖**。探针（真服务 + 真预算账本，永远失败
+的执行器）读数：**六次尝试、一个 request digest、一个 reason code**——
+`retry()` 的三条规则里「输入冻结」是对的（design §9），但与**无任何上限**
+合起来，确定性失败会把同一条请求重发到天荒地老，每轮还按预算预留并可能
+计费。`grep max_attempt|retry_limit|too_many` 在 `core/src/sora` 下**零命中**：
+全仓没有一处限制重试次数。这正是 §17「伪装成功」的结构形态——看起来在坚持、
+每次都记了原因码，却**没有任何东西因此改变**。修复（`retry-adaptation-20261013.md`）：
+`MAX_STEP_ATTEMPTS = 3`（按**次数**拦）与 `MAX_SAME_REASON_ATTEMPTS = 2`
+（按**性质**拦，同因连续两次即停），两者都在 `retry()` 的事务内读账本，
+**并发抢最后一次机会时不会双双穿过上限**；耗尽时抛
+`retry_exhausted` 且 **`retryable=False`**——这是承重信息，留 `True` 会让
+上层把它当又一次可重试拒绝，「有界」重新变成「无界」。不新增 phase
+（`blocked` 非合法值，见上一条）。两道闸不是同一件事：首次负对照把
+`MAX_STEP_ATTEMPTS` 改成 99 时**用例没有转红**——同因闸先触发、两闸互相
+掩护，于是补了「每次失败原因都不同」的用例把计数闸单独钉住，再做对照
+才转红。**未做且如实标注**：重放路径的 `reason_code='retry:<key>'` 标记会被
+`_transition` 覆盖（pre-existing），彻底修需持久列，属另一片；
+不自动改输入重试（三条理由见切片 §4）。累计全量 pytest **2180 passed /
+10 skipped / 3 xfailed**，迁移仍 **42**，`perf_all --quick` OK。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
