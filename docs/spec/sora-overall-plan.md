@@ -1946,6 +1946,31 @@ def 行（ruff 当场拦）；CommandType 手滑 title-case 两次；shape pin
 candidate 生命周期治理未做；壳侧无提案 UI；create_goal 快路径仍直建
 active（§16 口径）。
 
+**当前增量（2026-10-14；§14 explain_active_goal 读面——「她现在在忙什么，
+为什么是这个」有了不编造的答案）**：§14 API 九个名字里最后一个零实现
+（其余八个均已接线），而 0046 parent_id 树 / 0047 owner / 0048
+success_criteria 正是它的内容物——数据已齐，缺的是组织成诚实解释的读
+路径。契约：`explain_active_goal(goal_id=None) -> dict | None`，有
+goal_id 解释任意状态（同 advance_goal 契约——「为什么是这个」也可能问
+failed），无参数取 `list_goals(status="active")[0]`（与 goal_wait
+producer 同行的选择，不是另一套排序）；无 active/不存在 → None（静默
+纪律）。返回四段：goal 完整行 + lineage（root-first 祖先链，走
+parent_id；seen 集合防手改行造环 + ladder 长度上限双保险）+ next_step
+（首个 pending step）+ active_goal_count（选择诚实性——「三选一的头名」
+而不是唯一）。**纯读**：结构 pin 钉 source 无 INSERT/UPDATE/DELETE。
+协议 GOAL_EXPLAIN command/event 同名（先例 project.step.list）+ IPC
+goal_explain（静默 None → `{"explanation": null}`）+ `test_goal_
+explain.py` 10 个（`goal-explain-20261014.md`）。负对照两层各承重：A 禁
+lineage 走链 → 2 红（store 层 `[] vs [value,development]` + WS 层）；B
+无 active 时 raise 代替 None → 2 红（静默纪律 DID RAISE + WS server
+fault EndOfStream）；恢复后零残留。教训：FakeClock 下多行同 priority
+同时间戳并列顺序不定，测试必须显式抬 priority 造确定赢家；结构 pin 撞
+docstring 里的「manual UPDATE」字样（改「hand-edited row」——pin 被钉
+函数里连注释都不能提禁词）。累计全量 pytest **2368 passed / 10 skipped /
+3 xfailed**（上一切片 2358 + 新增 10，对账吻合），**无迁移**
+（纯读面，迁移数仍 47），ruff 全范围绿。诚实记录：explain 不解释
+waiting 选择；candidate 生命周期治理未做；壳侧无解释 UI。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

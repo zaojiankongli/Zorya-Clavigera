@@ -224,6 +224,19 @@ async def goal_accept(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("goal.state", {"goal": goal})
 
 
+async def goal_explain(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.goals is None:
+        return make_error("unavailable", "goals not initialized")
+    raw = envelope.payload.get("goal_id")
+    # §14: explain_active_goal() answers 「她现在在忙什么，为什么是这个」
+    # from rows that already exist. No active goal is a quiet answer (null
+    # explanation), not an error -- same discipline as the wait producer.
+    explanation = await ctx.goals.explain_active_goal(
+        str(raw) if raw else None
+    )
+    return make_conversation_event("goal.explain", {"explanation": explanation})
+
+
 async def autonomy_configure(ctx: Any, envelope: Envelope) -> Envelope:
     # R12: the write entrance for the switch and the budget. Read-only
     # before this, the only way to change either was an environment
@@ -419,6 +432,7 @@ HANDLERS = {
     CommandType.GOAL_STATUS: goal_status,
     CommandType.GOAL_PROPOSE: goal_propose,
     CommandType.GOAL_ACCEPT: goal_accept,
+    CommandType.GOAL_EXPLAIN: goal_explain,
     CommandType.AUTONOMY_CONFIGURE: autonomy_configure,
     CommandType.AUTONOMY_STATUS: autonomy_status,
     CommandType.INITIATIVE_LIST: initiative_list,

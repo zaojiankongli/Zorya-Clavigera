@@ -512,6 +512,74 @@ class GoalLifeStore:
             for r in rows
         ]
 
+    async def explain_active_goal(
+        self, goal_id: str | None = None
+    ) -> dict[str, Any] | None:
+        """§14's ``explain_active_goal()``: what she is on, and where it sits.
+
+        The question the shell actually asks is 「她现在在忙什么，为什么是
+        这个」, and since the tree landed the answer has three parts: the goal
+        itself, the ancestor chain that justifies it (root value → … → this
+        task), and the next concrete step. All three are compositions of rows
+        that already exist -- no new state, no model call.
+
+        Selection: an explicit ``goal_id`` explains that goal whatever its
+        status (a question about a finished goal is a normal thing to ask,
+        same contract as ``advance_goal``). Without one, the top active goal
+        under list_goals' own ordering (priority DESC, updated_at DESC) --
+        the same row ``run_goal_wait_producer`` treats as primary, so the
+        explanation never describes a different goal than the life loop is
+        waiting on. ``active_goal_count`` is returned alongside so a reader
+        can see when 「the active goal」 was a choice among several rather
+        than a singleton claim.
+
+        ``lineage`` is root-first (value at [0], immediate parent last): the
+        explanation reads as 「因为那个方向 → 这个阶段 → 这件事」. The walk
+        is bounded by the ladder length and refuses to revisit a row --
+        insert-time rules make cycles unrepresentable, but a hand-edited
+        row could still create one and a read face must not hang on it.
+
+        None means exactly what it says: no such goal, or no active goal to
+        explain. Quiet discipline, same as the wait producer.
+        """
+        if goal_id is not None:
+            goal = await self.get_goal(goal_id)
+            if goal is None:
+                return None
+        else:
+            active = await self.list_goals(status="active")
+            if not active:
+                return None
+            goal = await self.get_goal(active[0]["goal_id"])
+            if goal is None:  # pragma: no cover - row vanished between reads
+                return None
+        lineage: list[dict[str, Any]] = []
+        seen: set[str] = {str(goal["goal_id"])}
+        cursor = goal.get("parent_id")
+        while cursor is not None and cursor not in seen and len(lineage) < len(
+            GOAL_TYPE_LADDER
+        ):
+            seen.add(cursor)
+            parent = await self.get_goal(cursor)
+            if parent is None:
+                break
+            lineage.append(
+                {
+                    "goal_id": parent["goal_id"],
+                    "title": parent["title"],
+                    "kind": parent["kind"],
+                }
+            )
+            cursor = parent.get("parent_id")
+        lineage.reverse()
+        pending = [s for s in goal["steps"] if s.get("status") == "pending"]
+        return {
+            "goal": goal,
+            "lineage": lineage,
+            "next_step": pending[0] if pending else None,
+            "active_goal_count": len(await self.list_goals(status="active")),
+        }
+
     async def advance_goal(self, goal_id: str) -> dict[str, Any] | None:
         """Push a goal one step forward, and only while it is still moving.
 
