@@ -114,6 +114,22 @@ GOAL_DONE_STATUS = "done"
 # on a reader noticing a blank field later.
 REASON_REQUIRED_STATUSES = frozenset({"failed", "abandoned"})
 
+# §4's diagram ends at completed / failed / abandoned: no edge leads out.
+# ``blocked`` and ``paused`` are deliberately NOT here -- pausing and resuming
+# is §17 criterion 3, so a pause that could never be left would be a trap, not
+# a state. ``done`` joins them because ``advance_goal`` writes it and older
+# clients read it (same reason it is allowed by ``set_goal_status`` at all).
+#
+# ``set_goal_status`` is the write path that needed this: ``create_goal``
+# always writes ``active``, ``advance_goal`` grew its own guard, and this one
+# had none -- a probe walked a ``failed`` goal (reason and all) to
+# ``completed`` in a single UPDATE, and the reason was erased by the same
+# statement. The row then claimed only success, which is exactly the sentence
+# §4 forbids, reachable through the very entry point the shell uses.
+TERMINAL_GOAL_STATUSES = frozenset(
+    {"completed", "failed", "abandoned", GOAL_DONE_STATUS}
+)
+
 
 # §3's type vocabulary, reduced to what §16 asks for (「五层**中的**
 # Project/Activity/Action」): ActionGoal is a goal_steps row rather than a
@@ -373,6 +389,15 @@ class GoalLifeStore:
         ``blocked`` does not require one: being blocked can be recorded before
         its cause is known, and forcing a guess here would be its own kind of
         fabrication. It may still carry one.
+
+        A goal that already reached :data:`TERMINAL_GOAL_STATUSES` is frozen:
+        §4's diagram has no edge leaving a terminal state, so ``failed`` may
+        not become ``completed`` (the reason would be erased by the same
+        statement, leaving a row that claims only success) and ``completed``
+        may not be revived to ``active``. Refused at the write, inside the
+        same transaction that would have done it -- and again in the UPDATE's
+        own WHERE, because a guard that exists only in one branch is how the
+        advance path lost its guard in the first place.
         """
         normalized = status.strip().casefold()
         if normalized not in GOAL_STATUSES and normalized != GOAL_DONE_STATUS:
@@ -383,11 +408,25 @@ class GoalLifeStore:
         cleaned = (reason or "").strip() or None
         if normalized in REASON_REQUIRED_STATUSES and not cleaned:
             raise ValueError(f"{normalized} requires a reason")
+        terminal_sql = ",".join(f"'{s}'" for s in sorted(TERMINAL_GOAL_STATUSES))
         async with self._engine.begin() as conn:
+            current = (
+                await conn.execute(
+                    text("SELECT status FROM goals WHERE goal_id = :g"),
+                    {"g": goal_id},
+                )
+            ).first()
+            if current is None:
+                return None
+            if str(current[0]) in TERMINAL_GOAL_STATUSES:
+                raise ValueError(
+                    f"goal is already {current[0]}; §4 has no edge out of a "
+                    "terminal state"
+                )
             await conn.execute(
                 text(
                     "UPDATE goals SET status = :s, updated_at = :ts, reason = :r "
-                    "WHERE goal_id = :g"
+                    f"WHERE goal_id = :g AND status NOT IN ({terminal_sql})"
                 ),
                 {"s": normalized, "ts": self._now_iso(), "r": cleaned, "g": goal_id},
             )

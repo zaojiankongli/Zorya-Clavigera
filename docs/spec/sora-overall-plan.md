@@ -1834,6 +1834,33 @@ tiebreak**，SQLite 按扫描顺序返回，于是「哪 50 条被返回」是�
 **至此 goals-life §16 首版五条全部有实现**（Needs/四种 mode/personal+
 shared/Agenda、Goal 三型），§17 五条验收全部有覆盖。
 
+**当前增量（2026-10-14；§4 终态守卫补到 set_goal_status——第三条写路径
+没装守卫）**：上一片（`advance-terminal-guard-20261013.md`）给 advance
+的两条 UPDATE 装了 `AND status='active'`，docstring 自己写了
+「if some other path could resurrect a failed goal…」——本片就是那个
+other path 的清点。写路径全清点：UPDATE goals 全仓只有 advance 两条
+（有守卫）、`set_goal_status` 一条、迁移 0045。探针读数（真库真 store）：
+改前 `set_goal_status` **完全不读当前状态**——`completed→active` 复活成功、
+`failed→completed` 一行同时抹 reason 并声称完成，且这是**壳所用的正式
+入口**（IPC `goal.status`）。修复（`goal-status-terminal-guard-20261014.md`）：
+`TERMINAL_GOAL_STATUSES = frozenset({completed, failed, abandoned,
+GOAL_DONE_STATUS})`（paused/blocked 刻意不在内——§17-3 暂停要能恢复），
+entry 检查（事务内 SELECT status → 抛
+`goal is already {status}; §4 has no edge out of a terminal state`）+
+UPDATE `AND status NOT IN ({terminal_sql})` **由常量运行时派生**（不手写
+清单防漂移）。**结构 pin 的一次教训**：初版断言 `"NOT IN"` 与
+`"terminal_sql"` 两个松散子串，被负对照 B（删子句+留提及 NOT IN 的注释+
+未动定义行）骗过——23 全绿；改为断言**合并片段**
+`status NOT IN ({terminal_sql})` 后同一负对照转红。pin 要断言不可拆的
+整体，不是可被旁路各自满足的部件。负对照 A（删 entry 检查）→ 19 行为
+用例转红。两层各自独立承重。诚实记录：candidate/accepted 仍是死状态
+（本片只堵终态出口不接入口）；转移边未完整强制（active→candidate 仍可写）；
+终态连自己的 reason 重写也拒绝（最严解释）。测试调用方式备忘：显式传
+`../tests/...` 路径时 pytest 找不到 pytest.ini 的 `asyncio_mode=auto`，
+裸 async 假失败——子集用 `-c pytest.ini`，全量用 core 下 argless。
+累计全量 pytest **2322 passed / 10 skipped / 3 xfailed**，迁移仍 **44**，
+ruff 全范围绿，DOC_CLAIMS_OK。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
