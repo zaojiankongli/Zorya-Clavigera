@@ -35,6 +35,7 @@ from sora.application.activity_modes import (
     SUPPORTED_MODES,
     UnknownActivityModeError,
     mode_for,
+    mode_for_activity,
 )
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -50,12 +51,14 @@ def test_the_declared_vocabulary_is_section_6s_four_modes() -> None:
 
 
 def test_only_the_two_decidable_modes_are_claimed_as_supported() -> None:
-    """`virtual` and `shared` are declared but must not be returned.
+    """`virtual` is the one value that stays unreturned.
 
-    Returning a mode nothing produces is the "wired-looking, does nothing"
-    shape; the gap is stated instead of papered over.
+    `shared` joined the supported set once it became derivable from the
+    project owner (a joint project has the user's contribution in it, §6).
+    Returning a value nothing produces is the "wired-looking, does nothing"
+    shape; that gap is stated instead of papered over.
     """
-    assert SUPPORTED_MODES == frozenset({"cognitive", "tool_backed"})
+    assert SUPPORTED_MODES == frozenset({"shared", "cognitive", "tool_backed"})
     assert not (SUPPORTED_MODES & (ACTIVITY_MODES - SUPPORTED_MODES))
     for kind in MODE_FOR_ACTIVITY:
         assert mode_for(kind) in SUPPORTED_MODES
@@ -181,7 +184,10 @@ async def test_a_step_row_carries_its_mode(engine) -> None:
         )
     )
     row = snapshot.to_dict()
-    assert row["mode"] == mode_for("memory_curation") == "tool_backed"
+    # A SHARED project: §6's `shared` wins, and the how-axis moves to `cost`
+    # so nothing is lost by the new value.
+    assert row["mode"] == "shared"
+    assert row["cost"] == mode_for_activity("memory_curation") == "tool_backed"
     assert row["activity_kind"] == "memory_curation", (
         "the two axes are both present and independent"
     )
@@ -215,6 +221,7 @@ async def test_a_row_of_an_unregistered_kind_reports_no_mode_rather_than_raising
         cancelled=False,
     )
     assert snapshot.to_dict()["mode"] is None
+    assert snapshot.to_dict()["cost"] is None
 
 
 def test_the_mode_table_is_not_a_copy_of_the_artifact_table() -> None:

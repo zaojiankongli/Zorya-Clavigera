@@ -22,18 +22,26 @@ agree, structurally (does ``run`` touch the model port?), so adding a model
 to an executor without updating this table turns the suite red instead of
 quietly mislabelling steps.
 
-Two of §6's four values have no corresponding activity kind yet:
+Two of §6's four values are axes rather than alternatives:
 
-- ``virtual`` — resting, spacing out: a narrative state that must not claim
-  external results. No such activity kind exists;
-- ``shared`` — waiting on, or containing, the user's contribution. The
-  *next_step* side of that exists (``project_next_steps.waiting_on``, §10)
-  but it is not an activity.
+- ``cognitive`` / ``tool_backed`` answer **how** the work was done, and are
+  read off the executor that will run it;
+- ``shared`` answers **who took part**, and is read off
+  ``shared_projects.owner`` through the step's ``project_id``.
 
-They are declared because §6's closed set is the contract, and left
-unreturned because returning a mode nothing produces would be the exact
-"wired-looking, does nothing" shape the rest of this work keeps removing.
-``ACTIVITY_MODES`` minus ``SUPPORTED_MODES`` is that coverage gap, stated.
+§6 prints all four in one block, which is layout rather than a claim that
+they exclude one another: a step on a joint project that calls a model is
+both ``shared`` and ``cognitive``. The read face therefore publishes ``mode``
+(who) beside ``cost`` (how), so adding one value never swallowed another.
+
+``virtual`` — resting, spacing out: a narrative state that must not claim
+external results — is the one value left unreturned. Nothing produces such an
+activity today, and the point of "不声称外部成果" is that it produces no
+artifact; a step with no artifact is either a failure or something else.
+Building it means a step that legitimately produces nothing, which is a
+different piece of work.
+
+``ACTIVITY_MODES`` minus ``SUPPORTED_MODES`` is the coverage gap, stated.
 """
 
 from __future__ import annotations
@@ -43,6 +51,10 @@ from __future__ import annotations
 ACTIVITY_MODES = frozenset({"virtual", "cognitive", "tool_backed", "shared"})
 
 # What this module can currently decide, and why:
+#   shared       - the step's project is a shared one, so a user's contribution
+#                  is in it (§6: 「等待或包含用户贡献」). Derived from
+#                  ``shared_projects.owner`` through the step's project_id, so
+#                  it is a fact on the ledger rather than a label.
 #   cognitive     - the executor reaches a model port, so §6's "实际调用模型
 #                   才推进" holds for it by construction.
 #   tool_backed   - everything else. §6 pairs it with "需要真实工具结果";
@@ -51,19 +63,25 @@ ACTIVITY_MODES = frozenset({"virtual", "cognitive", "tool_backed", "shared"})
 #                   than "called a tool". Kept as the spec words it, with the
 #                   gap noted here and in the slice spec rather than by
 #                                     renaming the enum behind the reader.
-#   virtual /
-#   shared        - no activity kind produces them yet.
-SUPPORTED_MODES = frozenset({"cognitive", "tool_backed"})
+#   virtual      - no activity kind produces it yet.
+SUPPORTED_MODES = frozenset({"shared", "cognitive", "tool_backed"})
 
-# activity_kind -> mode. The same explicit allow-list shape as
-# ``activity_kinds.ARTIFACT_KIND_FOR_ACTIVITY``, and for the same reason: an
-# unregistered kind is refused rather than defaulted, so a new executor has
-# to say what kind of work it is instead of inheriting a label.
+# activity_kind -> mode, by HOW the work is done. The second axis: `shared`
+# answers WHO took part, and is resolved by project owner in
+# :func:`mode_for` below. §6 lists all four in one block, which is layout, not
+# a claim that they are mutually exclusive -- and they are not: a step on a
+# shared project that calls a model is both `shared` and `cognitive`, and the
+# read face carries `mode` (who) beside `cost` (how) so neither is lost.
 MODE_FOR_ACTIVITY: dict[str, str] = {
     "memory_curation": "tool_backed",
     "story": "cognitive",
     "reading": "cognitive",
 }
+
+# `shared_projects.owner` values (shared_project.normalize_owner). ``shared``
+# is the joint one; ``companion`` is hers alone, and autonomy already refuses
+# to advance those unprompted (activity_autonomy.only_companion_projects).
+SHARED_PROJECT_OWNER = "shared"
 
 # The property that decides `cognitive`, named so the structural test can
 # assert against the same vocabulary the code reasons in.
@@ -78,8 +96,8 @@ class UnknownActivityModeError(ValueError):
     """
 
 
-def mode_for(activity_kind: str) -> str:
-    """§6's mode for ``activity_kind``.
+def mode_for_activity(activity_kind: str) -> str:
+    """HOW the work is done, from the executor's own nature.
 
     Raises :class:`UnknownActivityModeError` for a kind nobody declared; the
     caller turns that into a step refusal.
@@ -95,3 +113,27 @@ def mode_for(activity_kind: str) -> str:
             f"declared mode for {activity_kind} is not currently decidable: {mode}"
         )
     return mode
+
+
+def mode_for(activity_kind: str, *, project_owner: str | None = None) -> str:
+    """§6's mode for a step, across both axes.
+
+    ``shared`` is decided first and wins: a step on a joint project has the
+    user's contribution in it, and that is the fact a reader (or a diary) needs
+    before anything about cost. The "how" is still available, and is published
+    beside this as ``cost`` by the read face -- otherwise adding ``shared``
+    would have quietly swallowed the model/local distinction.
+
+    ``project_owner`` is the step's ``shared_projects.owner``. ``None`` (not
+    resolvable) falls back to the how-axis rather than guessing, so a read that
+    cannot see the project still answers something true about the executor.
+
+    The kind is validated **even when the owner already decided the answer**.
+    Short-circuiting on ``shared`` would let an unregistered kind read as a
+    perfectly ordinary joint step, which is the same silent-default this
+    module exists to refuse -- just with a friendlier-looking value.
+    """
+    cost = mode_for_activity(activity_kind)
+    if project_owner == SHARED_PROJECT_OWNER:
+        return "shared"
+    return cost

@@ -47,7 +47,11 @@ from sora.application.activity_kinds import (
     UnknownActivityKindError,
     artifact_kind_for,
 )
-from sora.application.activity_modes import UnknownActivityModeError, mode_for
+from sora.application.activity_modes import (
+    UnknownActivityModeError,
+    mode_for,
+    mode_for_activity,
+)
 from sora.application.shared_project import (
     DEFAULT_PROJECT_ARTIFACT_REGISTRY,
     ProjectArtifactRegistry,
@@ -254,18 +258,31 @@ def _make_checkpoint(kind: str, content: Any, *, now: str) -> StepCheckpoint | N
     )
 
 
-def _mode_or_none(activity_kind: str) -> str | None:
-    """§6's mode for a kind, or None when the kind is not registered.
+async def _modes_for_step(conn, *, activity_kind: str, project_id: str) -> dict[str, str | None]:
+    """§6's two axes for one step, read together.
 
-    Read-face variant of :func:`mode_for`: the WRITE path refuses an
-    unregistered kind (see ``normalize``), but a read must not raise on a row
-    some other path or an older build wrote. None says "not declared" instead
-    of inventing a label.
+    ``mode`` is who took part (a joint project says ``shared``), ``cost`` is
+    how the work is done. Both are resolved here so a caller gets them
+    together and cannot accidentally publish one without the other.
     """
+    owner: str | None = None
     try:
-        return mode_for(activity_kind)
+        row = (
+            await conn.execute(
+                text("SELECT owner FROM shared_projects WHERE project_id = :pid"),
+                {"pid": project_id},
+            )
+        ).first()
+        owner = str(row[0]) if row is not None else None
+    except Exception:  # noqa: BLE001 - an unreadable project must not fail a read
+        logger.warning("activity mode: project owner read failed", exc_info=True)
+    try:
+        return {
+            "mode": mode_for(activity_kind, project_owner=owner),
+            "cost": mode_for_activity(activity_kind),
+        }
     except UnknownActivityModeError:
-        return None
+        return {"mode": None, "cost": None}
 
 
 @dataclass(frozen=True, slots=True)
@@ -293,18 +310,23 @@ class StepSnapshot:
     # nothing was produced. Shape: {"kind", "content", "truncated", "at"} or
     # {"kind", "redacted": "source_invalidated"} when its sources were forgotten.
     checkpoint: dict[str, Any] | None = None
+    # §6's two axes, resolved when the snapshot was built (the project owner
+    # is a read, and ``to_dict`` must stay sync). ``mode`` answers who took
+    # part -- ``shared`` when the step ran on a joint project; ``cost``
+    # answers how the work was done. Both None when the kind is unregistered.
+    mode: str | None = None
+    cost: str | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
             "step_id": self.step_id,
             "project_id": self.project_id,
             "activity_kind": self.activity_kind,
-            # §6's mode, derived from the executor rather than stored on the
-            # row: a column would keep claiming `cognitive` after someone gave
-            # an executor a different implementation. None when the kind was
-            # never registered, which is the honest answer for a row written
-            # by an older Core.
-            "mode": _mode_or_none(self.activity_kind),
+            # §6, both axes: who took part, and how the work was done. Derived
+            # from the project owner and the executor rather than stored, so a
+            # row cannot claim a mode the code stopped having.
+            "mode": self.mode,
+            "cost": self.cost,
             "trigger": self.trigger,
             "phase": self.phase,
             "reason_code": self.reason_code,
@@ -1826,6 +1848,9 @@ class ActivityStepService:
         if row is None:
             raise StepError("invalid_request", "step not found")
         checkpoint = await self._checkpoint_view(conn, row)
+        modes = await _modes_for_step(
+            conn, activity_kind=str(row["activity_kind"]), project_id=str(row["project_id"])
+        )
         return StepSnapshot(
             step_id=str(row["step_id"]),
             project_id=str(row["project_id"]),
@@ -1843,6 +1868,8 @@ class ActivityStepService:
             ended_at=row["ended_at"],
             cancelled=row["cancelled_at"] is not None,
             checkpoint=checkpoint,
+            mode=modes["mode"],
+            cost=modes["cost"],
         )
 
     async def _checkpoint_view(self, conn, row) -> dict[str, Any] | None:  # type: ignore[no-untyped-def]
