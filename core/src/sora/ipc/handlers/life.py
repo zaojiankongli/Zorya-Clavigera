@@ -121,6 +121,31 @@ async def needs_get(ctx: Any, _envelope: Envelope) -> Envelope:
     return make_conversation_event("needs.state", view)
 
 
+async def agenda_view(ctx: Any, _envelope: Envelope) -> Envelope:
+    """The plan card: open commitments and undecided next steps (§7)."""
+    if getattr(ctx, "agenda", None) is None:
+        return make_error("unavailable", "agenda not initialized")
+    from sora.ipc.handlers import now_local
+
+    view = await ctx.agenda.view(now=now_local())
+    return make_conversation_event("agenda.state", view)
+
+
+async def agenda_sweep(ctx: Any, _envelope: Envelope) -> Envelope:
+    """Close commitments that aged past the grace window (§7).
+
+    The user-visible exit for the sweep: the heartbeat is off by default, so
+    without this the expiry would only ever run in tests. Returns the closed
+    ids -- a miss the user can see, not one that vanishes.
+    """
+    if getattr(ctx, "agenda", None) is None:
+        return make_error("unavailable", "agenda not initialized")
+    from sora.ipc.handlers import now_local
+
+    expired = await ctx.agenda.expire_overdue(now=now_local())
+    return make_conversation_event("agenda.state", {"expired": expired, "swept": len(expired)})
+
+
 HANDLERS = {
     CommandType.LIFE_STATUS: life_status,
     CommandType.LIFE_OVERRIDE_SET: life_override_set,
@@ -129,4 +154,6 @@ HANDLERS = {
     CommandType.LIFE_INTEREST_ADD: life_interest_add,
     CommandType.LIFE_INTEREST_TOUCH: life_interest_touch,
     CommandType.NEEDS_GET: needs_get,
+    CommandType.AGENDA_VIEW: agenda_view,
+    CommandType.AGENDA_SWEEP: agenda_sweep,
 }

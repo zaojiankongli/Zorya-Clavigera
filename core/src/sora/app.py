@@ -28,6 +28,7 @@ from sora.application.copresence import CoPresenceStore, JointAttentionStore, Sh
 from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.life_loop import (
     LifeLoop,
+    run_agenda_sweep,
     run_care_offer_producer,
     run_life_producers,
     surface_new_candidates,
@@ -71,6 +72,7 @@ from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
 from sora.ports.status import resolve_provider_status
 from sora.ports.voice import list_voice_profiles, voice_profile_from_env
+from sora.presence.agenda import AgendaStore
 from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
@@ -387,6 +389,10 @@ async def run_forever(
     # needs-signal-slice §1: eight regulation signals, seeded neutral.
     needs = NeedsStore(engine)
     await needs.ensure_schema()
+    # agenda-reminder (goals-life §7): the plan view over commitments she
+    # already holds, plus the sweep that closes the ones that missed their
+    # window. No table of its own -- it projects intentions and next steps.
+    agenda = AgendaStore(engine, clock=clock)
     voice_profile = voice_profile_from_env()
     # voice_out/perceive route through the registry too (model-face-routing
     # §4.1): resolve_face returns the configured adapter or None, and None
@@ -475,6 +481,7 @@ async def run_forever(
         synthesizer=synthesizer,
         companion_life=companion_life,
         needs=needs,
+        agenda=agenda,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
@@ -585,6 +592,13 @@ async def run_forever(
             needs=needs,
         )
 
+    # goals-life §7 (agenda-reminder): the sweep producer surfaces nothing --
+    # it closes commitments that aged past the grace window. The reminder
+    # producer above already announced them while they were still in window,
+    # so this is expiry, not a second announcement of the same miss.
+    async def _run_agenda(now, agenda):  # type: ignore[no-untyped-def]
+        return await run_agenda_sweep(now=now, agenda=agenda)
+
     from sora.application.producers import ProducerRegistry, ProducerSpec
 
     _producer_registry = ProducerRegistry()
@@ -600,6 +614,13 @@ async def run_forever(
             producer_id="care_offer",
             handler=_run_care,
             requires=("initiatives", "activity", "relationship", "needs"),
+        )
+    )
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="agenda_due",
+            handler=_run_agenda,
+            requires=("agenda",),
         )
     )
     # B2 life heartbeat: a single asyncio task ticking the life paths. The loop

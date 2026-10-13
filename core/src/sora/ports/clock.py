@@ -24,6 +24,15 @@ class Clock(Protocol):
     def now(self) -> datetime: ...
 
 
+# How late a commitment may be before it counts as missed rather than due.
+# Declared here, beside the clock, because both the life-loop reminder
+# producer and the agenda sweep must answer "how late is late" the same way:
+# a second definition in either place would let the two disagree about the
+# same commitment. One day: past it, expiring is the honest outcome and
+# re-reminding would be nagging about a loop nobody is holding open.
+DUE_GRACE = timedelta(days=1)
+
+
 class SystemClock:
     """Default clock: the machine's wall clock."""
 

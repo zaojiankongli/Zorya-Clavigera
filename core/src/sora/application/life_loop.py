@@ -27,7 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
-from sora.ports.clock import Clock, SystemClock
+from sora.ports.clock import DUE_GRACE, Clock, SystemClock
 
 logger = logging.getLogger(__name__)
 
@@ -142,7 +142,10 @@ class LifeLoop:
 
 INTENTION_DUE_KIND = "intention_due"
 NEXT_STEP_STALLED_KIND = "project_next_step_stalled"
-DEFAULT_DUE_GRACE = timedelta(days=1)
+# Alias, not a second definition: the constant lives in ports/clock because
+# the agenda sweep (presence, a lower layer) must read the same grace, and a
+# domain module may not import upward to reach it.
+DEFAULT_DUE_GRACE = DUE_GRACE
 DEFAULT_NEXT_STEP_IDLE = timedelta(days=3)
 
 
@@ -267,7 +270,7 @@ async def run_life_producers(
     )
 
 
-# --- companion-life-slice §3: care offers unlock at the CLOSE stage ---
+# --- companion-life-slice: care offers unlock at the CLOSE stage ---
 
 CARE_OFFER_KIND = "care_offer"
 # Stage names that unlock proactive help (relationship.py's CLOSE/RAPPORT).
@@ -362,6 +365,33 @@ async def run_care_offer_producer(
         kinds=tuple(kinds),
         candidates=tuple(proposed),
     )
+
+
+async def run_agenda_sweep(*, now: datetime, agenda: Any) -> ProducerReport:
+    """Close commitments that missed their window (goals-life §7).
+
+    This producer surfaces NOTHING. §7 asks that a missed reminder be
+    expired, merged or notified -- and expiring is the part that was
+    missing: the only expiry path lived inside ``ProspectiveStore.propose()``,
+    which runs when the user says something. A commitment that aged past the
+    grace window therefore stayed ``open`` until that moment, and the first
+    thing that then happened to it was being marked expired: nobody ever saw
+    it, and the row never left the open set on its own.
+
+    Expiring here does not re-announce the miss either: the reminder
+    producer already surfaced the commitment while it was still inside its
+    window, and a second "you missed this" candidate would say the same
+    thing twice. ``missed`` counts the closures so the tick's report is
+    honest about what it did -- content-free, like every other field.
+
+    Pure local read plus one UPDATE; no Provider is reachable from here.
+    """
+    try:
+        expired = await agenda.expire_overdue(now=now)
+    except Exception:  # noqa: BLE001 - a failed sweep never fails the tick
+        logger.warning("agenda sweep failed", exc_info=True)
+        return ProducerReport()
+    return ProducerReport(proposed=0, kinds=("agenda_expired",) if expired else ())
 
 
 async def surface_new_candidates(emit: Any | None, report: ProducerReport) -> None:
