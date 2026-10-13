@@ -47,6 +47,7 @@ from sora.application.activity_kinds import (
     UnknownActivityKindError,
     artifact_kind_for,
 )
+from sora.application.activity_modes import UnknownActivityModeError, mode_for
 from sora.application.shared_project import (
     DEFAULT_PROJECT_ARTIFACT_REGISTRY,
     ProjectArtifactRegistry,
@@ -253,6 +254,20 @@ def _make_checkpoint(kind: str, content: Any, *, now: str) -> StepCheckpoint | N
     )
 
 
+def _mode_or_none(activity_kind: str) -> str | None:
+    """§6's mode for a kind, or None when the kind is not registered.
+
+    Read-face variant of :func:`mode_for`: the WRITE path refuses an
+    unregistered kind (see ``normalize``), but a read must not raise on a row
+    some other path or an older build wrote. None says "not declared" instead
+    of inventing a label.
+    """
+    try:
+        return mode_for(activity_kind)
+    except UnknownActivityModeError:
+        return None
+
+
 @dataclass(frozen=True, slots=True)
 class StepSnapshot:
     """Everything a caller may learn about one step.
@@ -284,6 +299,12 @@ class StepSnapshot:
             "step_id": self.step_id,
             "project_id": self.project_id,
             "activity_kind": self.activity_kind,
+            # §6's mode, derived from the executor rather than stored on the
+            # row: a column would keep claiming `cognitive` after someone gave
+            # an executor a different implementation. None when the kind was
+            # never registered, which is the honest answer for a row written
+            # by an older Core.
+            "mode": _mode_or_none(self.activity_kind),
             "trigger": self.trigger,
             "phase": self.phase,
             "reason_code": self.reason_code,

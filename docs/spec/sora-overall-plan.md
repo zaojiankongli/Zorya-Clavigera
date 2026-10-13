@@ -1649,6 +1649,32 @@ Playwright temp 改到 `output/e2e-scratch/`（gitignored），
 证据**——来源选择器只给有效 evidence id，按钮产生不出失败的步，
 要在 e2e 里造出真实拒绝需新增 Core 侧夹具；壳无单测框架。
 
+**当前增量（2026-10-13；§6 Activity mode：不是加一列，是把已有事实命名出来）**：
+`grep -n '\bmode\b' core/src/sora` **74 处命中全部无关**（vault
+convenience/privacy、copresence focus、Pydantic `model_dump`、retrieval
+trace、SQLite `open`）——**这条轴整条没建**。而 §16 把「四种 Activity mode」
+列为首版交付项。关键是**不加列**：§6 对 `cognitive` 的定义是
+「**实际调用模型才推进**」，而「是否调用模型」**不是人该填的字段，是执行器
+本身的性质**。探针用 AST 读两个执行器的 `run`（非子串搜注释）：
+`LocalCurationExecutor.run` 不触达 `_model`/`.stream(`，
+`ModelStepExecutor.run` 都触达——**这是代码的事实，不是标签**。
+加一列会立刻腐坏：给执行器改一行代码而不改列，那一列仍说 `cognitive`，
+**一个能说谎的字段不如没有**（与 §12「判据必须来自已落盘事实」同一论证）。
+因此改为**派生**：`activity_modes.py::mode_for` 查显式登记表，读面由
+`StepSnapshot.to_dict()` 下发。**结构 pin**：逐个已注册 executor，用 AST
+核对 `run` 是否触达模型端口，与 `mode_for` 返回值必须一致——**给
+执行器接上模型而忘了改表，套件转红而不是读面静默贴错标签**。
+`virtual`/`shared` 声明但**当前不返回**（没有对应 kind），
+`memory_curation` 沿用 spec 的 `tool_backed` 词并**在 docstring 写明落差**
+（它不调模型也不调工具），不擅自改名。**一处真回归被安全 pin 当场抓住**：
+加 `mode` 键后 `test_the_snapshot_never_leaks_the_authority_stamp` 转红——
+它断言**精确键集**正是为了拦住 stamp 下发，因此把 `mode` **显式加进键集**
+而非放宽断言（放宽等于拆掉这道 pin）。累计全量 pytest **2249 passed /
+10 skipped / 3 xfailed**，迁移仍 **43**（不建表），完整 25 步 `perf_all`
+**PERF_ALL_OK**。诚实记录：§6 其余四列（`resume_token`/`last_progress_at`/
+`blockers`/`next_actions`）未实现；**mode 不是数据**，随代码变，无法回答
+「当时那次是不是 cognitive」，要回答必须记录，属另一片。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

@@ -518,6 +518,10 @@ async def test_the_snapshot_never_leaks_the_authority_stamp(steps) -> None:
         "step_id",
         "project_id",
         "activity_kind",
+        # §6's mode: derived from the kind, so it carries no authority of its
+        # own. Listed here rather than tolerated by a looser assertion, because
+        # this key set is the pin that stops a stamp from ever being published.
+        "mode",
         "trigger",
         "phase",
         "reason_code",
