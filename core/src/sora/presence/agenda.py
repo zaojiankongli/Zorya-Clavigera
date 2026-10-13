@@ -48,6 +48,12 @@ TIMING_IDLE = "idle"
 
 # Bound on the projected rows: the same ceiling the life-loop producers use,
 # so a large backlog cannot turn one card read into an unbounded scan.
+#
+# The bound stays. What changed is that the payload now ADMITS it: `count` is
+# the true total (a separate COUNT, not the length of the clipped list) and
+# `shown` is how many were actually returned. Before, a 60-commitment backlog
+# reported `count: 50` -- a plan view that under-reports its own contents is
+# lying by omission, and the shell had no field to notice it with.
 _VIEW_LIMIT = 50
 
 
@@ -68,6 +74,12 @@ class AgendaStore:
     async def view(self, *, now: datetime | None = None) -> dict[str, Any]:
         """Project open commitments; never writes.
 
+        Returns ``items`` (at most ``_VIEW_LIMIT`` per kind), ``count`` (the
+        TRUE total of both kinds, independent of the cap), ``shown`` (how many
+        were actually returned), and ``now``. ``count > shown`` is the
+        truncation signal: the card is shorter than the plan, and the shell
+        can say "还有 N 条" instead of reading the cap as the whole plan.
+
         Both halves require their own ``source_evidence_id``: an item without
         lineage cannot be retired when its evidence is forgotten (A1), and
         showing it would advertise a loop the system cannot close.
@@ -82,6 +94,13 @@ class AgendaStore:
             # nothing and the user would never learn it was missed. The sweep
             # is what decides an overdue row is gone; until then it is still
             # an open commitment and belongs on the plan.
+            #
+            # ``ORDER BY ... , <id>`` closes the sort: without a tiebreak,
+            # undated intentions (``due_at IS NULL`` sorts them last as a
+            # group) come back in SQLite's scan order, so WHICH rows the LIMIT
+            # drops depends on storage order. That is the "refresh the page and
+            # she changed her mind" shape activity_autonomy already fixed for
+            # candidates; the same (last_sort_key, id) discipline applies here.
             intentions = (
                 await conn.execute(
                     text(
@@ -89,13 +108,23 @@ class AgendaStore:
                         SELECT intention_id, cue, action, due_at, source_evidence_id
                         FROM prospective_intentions
                         WHERE status = 'open' AND source_evidence_id IS NOT NULL
-                        ORDER BY due_at IS NULL, due_at
+                        ORDER BY due_at IS NULL, due_at, intention_id
                         LIMIT :lim
                         """
                     ),
                     {"lim": _VIEW_LIMIT},
                 )
             ).mappings().all()
+            intention_total = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT COUNT(*) FROM prospective_intentions
+                        WHERE status = 'open' AND source_evidence_id IS NOT NULL
+                        """
+                    )
+                )
+            ).scalar_one()
             steps = (
                 await conn.execute(
                     text(
@@ -107,13 +136,26 @@ class AgendaStore:
                         WHERE p.status = 'active'
                           AND ns.status IN ('proposed', 'ready', 'waiting')
                           AND ns.source_evidence_id IS NOT NULL
-                        ORDER BY ns.updated_at
+                        ORDER BY ns.updated_at, ns.next_step_id
                         LIMIT :lim
                         """
                     ),
                     {"lim": _VIEW_LIMIT},
                 )
             ).mappings().all()
+            step_total = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT COUNT(*) FROM project_next_steps AS ns
+                        JOIN shared_projects AS p ON p.project_id = ns.project_id
+                        WHERE p.status = 'active'
+                          AND ns.status IN ('proposed', 'ready', 'waiting')
+                          AND ns.source_evidence_id IS NOT NULL
+                        """
+                    )
+                )
+            ).scalar_one()
         items: list[dict[str, Any]] = []
         for row in intentions:
             items.append(
@@ -150,7 +192,18 @@ class AgendaStore:
         # stay grouped so the card reads as "commitments, then next steps"
         # rather than an interleaving that hides which is which.
         items.sort(key=lambda item: (0 if item["kind"] == "intention" else 1,))
-        return {"items": items, "count": len(items), "now": now_iso}
+        # `count` is the TRUE total, `shown` is what was actually returned.
+        # Reporting len(items) as `count` made a 60-commitment backlog look
+        # like exactly 50 -- and the shell, holding only `count`, had no way
+        # to notice the cap. Two numbers say what one could not: the difference
+        # between them is the part the card is not showing.
+        total = int(intention_total) + int(step_total)
+        return {
+            "items": items,
+            "count": total,
+            "shown": len(items),
+            "now": now_iso,
+        }
 
     async def expire_overdue(self, *, now: datetime | None = None) -> list[str]:
         """Close intentions whose due time passed the grace window.

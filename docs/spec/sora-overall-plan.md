@@ -1807,6 +1807,33 @@ HEAD**、没有半途参数；改为**直接调用迁移体**于装着 0011 词�
 没有实现（需要树）；ActionGoal 是 `goal_steps` 的一行不设类型；
 壳侧无类型选择器（UI 属 D2）。
 
+**当前增量（2026-10-13；§7 Agenda 视图：count 在说谎，无日期行没有稳定次序）**：
+先探针核休眠规则——**休眠行为本身是对的**：6 天睡眠后卡片仍同时显示迟到的
+与未来的（迟到的保持可见）、`expire_overdue` 只关真正过期的、第二次清理
+为空。但同一趟查出视图两处真缺陷（60 条无日期 open 承诺）：
+`count returned: 50`（实际 60）**且 payload 无任何截断信号**——
+壳只拿到 `count`，无从知道被截断，用户看到 50 条就以为「一共就这些」；
+第二处更隐蔽：`ORDER BY due_at IS NULL, due_at` **对无日期行彼此没有
+tiebreak**，SQLite 按扫描顺序返回，于是「哪 50 条被返回」是存储顺序的
+偶然——这正是 `activity_autonomy.py:313` 为候选立过纪律的同一族
+（「刷新一下她的想法就变了」）。修复（`agenda-view-truncation-20261013.md`）：
+`count` 改成**真总数**（各 kind 一条 `COUNT(*)`，与 LIMIT 无关）并新增
+`shown`，`count > shown` 即截断信号；两处查询补 `, <id>` 收口排序。
+**tiebreak 必须放 SQL 而不是 Python**：Python 排的只是被 LIMIT 截剩的
+50 条，丢掉的 10 条仍是扫描顺序选的——**在 Python 里收口等于没收口**。
+一处**被自己的用例纠正的期望**：我断言「cap 丢掉 n50..n59」，实际丢掉
+`n5..n9`——**id 是 TEXT，`ORDER BY id` 是字典序**（`n1 < n10 < n19 < n2`）。
+**这不是缺陷是我的期望错了**（字典序确定且可复现，正是本片要的），
+改为断言 `shown == sorted(shown)[:LIMIT]`——**钉住规则本身而不是脑中的
+数字序**。负对照摘掉 tiebreak → 稳定性用例转红（报错正是
+`At index 2 diff: 'n2' != 'n10'`），休眠用例**不受影响**（证明独立）。
+诚实记录：LIMIT 不取消（它是防线，本片修的是上限要诚实）；壳侧不显示
+「还有 N 条」（数据里已有这个事实，文案属 D2）；协议未重生成
+（shell 不消费新字段）。累计全量 pytest **2299 passed / 10 skipped /
+3 xfailed**，迁移仍 **44**，完整 25 步 `perf_all` 见切片。
+**至此 goals-life §16 首版五条全部有实现**（Needs/四种 mode/personal+
+shared/Agenda、Goal 三型），§17 五条验收全部有覆盖。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
