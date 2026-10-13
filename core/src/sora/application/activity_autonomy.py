@@ -65,10 +65,28 @@ AUTONOMY_REASONS = frozenset(
     }
 )
 
-# Which executor kind to prefer when several are registered. ``story`` first
-# because a stalled next step on her own project is usually creative work; the
-# local curation kind is the fallback that also works with no Provider.
-PREFERRED_KINDS = ("story", "reading", "memory_curation")
+# Which executor kind to prefer when several are registered.
+#
+# Local curation FIRST, and that is a cost decision, not a taste one
+# (goals-life §15's 「用户不在线时大量调用模型制造生活」, §9's Routine).
+# ``memory_curation`` reads what the project already holds and reorganizes it
+# on this machine: no Provider, no tokens, no budget reservation. ``story`` and
+# ``reading`` each open a paid call.
+#
+# The order used to be the reverse, on the reasoning that "a stalled next step
+# on her own project is usually creative work". But ``_pick_kind`` is not
+# consulted per-project -- it is consulted once per tick, before anyone knows
+# what the step actually needs -- so a creative-first order means every idle
+# tick spends a model call even when a purely local pass would have covered
+# the same project. The spend is still bounded (20 requests / 8k output tokens
+# a day by default), so this was never unbounded; it was paying the expensive
+# option for work the cheap one could do.
+#
+# Not a prohibition: when the local kind is unregistered, or a provider is
+# what makes the work possible at all, the paid kinds are still chosen. The
+# autonomy budget, allowed hours, consent and companion-only gates all apply
+# unchanged.
+PREFERRED_KINDS = ("memory_curation", "story", "reading")
 
 # A finished step becomes a candidate rather than a popup (design B4.7). C4 then
 # decides *when* the user hears about it, through the same quiet-hours and
@@ -455,8 +473,14 @@ def _pick_kind(steps: ActivityStepService) -> str | None:
     """First preferred kind that actually has an executor.
 
     Asking what is registered (rather than what is configured) is what keeps the
-    zero-Provider promise true: with no model configured, only the local kind is
-    returned, so autonomy cannot silently promise creative work it cannot do.
+    zero-Provider promise true with no model: the local kind is returned and
+    autonomy cannot promise creative work it cannot do.
+
+    With a model configured the registration set is all three, so the choice is
+    made by ``PREFERRED_KINDS`` instead -- and that is why the local kind leads
+    there. Asking "is a model configured" instead would answer a different
+    question: what this tick can do for free comes before what it can do for
+    money.
     """
 
     available = set(steps.available_kinds())
