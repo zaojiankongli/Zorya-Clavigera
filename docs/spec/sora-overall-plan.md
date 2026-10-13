@@ -1754,6 +1754,31 @@ project_owner=...)` 先由 owner 判 `shared`，否则回落执行器判据；
 reason）；不改 phase 值域、不加列、不迁移。累计全量 pytest **2274 passed /
 10 skipped / 3 xfailed**，迁移仍 **43**，完整 25 步 `perf_all` 见切片。
 
+**当前增量（2026-10-13；§6 virtual：四模式首次全齐，命名而非新 kind）**：
+接 `empty-draft-outcome-20261013.md`。探针确认上一片已把账做对——休息步
+`phase='cancelled'`、`reason='no_output_expected'`、无产物，
+且 `recent_completions` 正确返回 0 行（日记隐身）——**但 `mode` 仍报
+`tool_backed`**，因为 `mode_for` 只按 `activity_kind` 判，而休息步复用
+`memory_curation`。所以 `virtual` 缺的**不是新 kind、不是新列**，
+是一个可派生的区分事实。修复（`virtual-mode-20261013.md`）：
+`mode_for` 增第三判据 `produces_nothing`（执行器自己的声明，
+经 `self._executors` 在读面取——它是「会跑的代码」的性质，不是行的性质，
+与 `available_kinds()` 同形状，**不加列**）；**优先级 virtual > shared >
+how**，理由是「更具体先判」：共同项目上的休息步没产出任何东西，
+若先判 shared 会**把一次不存在的贡献记到用户头上**。这条优先级
+**错了不报错、只静默给出貌似合理的错误答案**，因此测试按
+**决策树全部六个叶子逐格钉住**（外加三条 pairwise），负对照把
+shared 挪到 virtual 之前 → **恰好 2 条转红**、报错即
+`assert 'shared' == 'virtual'`。`SUPPORTED_MODES` 变为**四值全齐**
+——**「§6 首版四种 Activity mode」这条交付项第一次真的齐了**，
+但齐的是**模式命名**，不是「休息活动」的产品形态（谁触发、何时触发、
+要不要进自治轮换——属另一片）；`rest` kind 未新增（判据在执行器
+不在 kind，复用 `memory_curation` + 声明）。另：一次模型切换打断编辑后，
+`SUPPORTED_MODES` **注释改了集合没改**，被两条旧断言当场抓住——
+断言钉住集合本身的价值正在于此。累计全量 pytest **2283 passed /
+10 skipped / 3 xfailed**，迁移仍 **43**，完整 25 步 `perf_all`
+**PERF_ALL_OK**。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

@@ -144,9 +144,10 @@ def test_mode_for_takes_owner_and_cost_does_not() -> None:
 # --- the vocabulary ---------------------------------------------------------
 
 
-def test_only_virtual_remains_undecided() -> None:
+def test_the_vocabulary_is_complete() -> None:
+    """§6's four modes are all decidable (virtual joined in a later slice)."""
     assert ACTIVITY_MODES == frozenset({"virtual", "cognitive", "tool_backed", "shared"})
-    assert SUPPORTED_MODES == ACTIVITY_MODES - {"virtual"}
+    assert SUPPORTED_MODES == ACTIVITY_MODES
     assert mode_for("story") in SUPPORTED_MODES
 
 

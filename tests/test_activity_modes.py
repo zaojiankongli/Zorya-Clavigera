@@ -50,16 +50,15 @@ def test_the_declared_vocabulary_is_section_6s_four_modes() -> None:
     assert ACTIVITY_MODES == frozenset({"virtual", "cognitive", "tool_backed", "shared"})
 
 
-def test_only_the_two_decidable_modes_are_claimed_as_supported() -> None:
-    """`virtual` is the one value that stays unreturned.
+def test_all_four_modes_are_decidable_now() -> None:
+    """§6's complete vocabulary is derivable, and that is itself pinned.
 
-    `shared` joined the supported set once it became derivable from the
-    project owner (a joint project has the user's contribution in it, §6).
-    Returning a value nothing produces is the "wired-looking, does nothing"
-    shape; that gap is stated instead of papered over.
+    `virtual` joined last, read off the executor's own `produces_nothing()`
+    declaration (empty-draft + virtual-mode slices). A future value that
+    cannot be derived must shrink SUPPORTED_MODES back and say so -- this
+    test going red is the moment to have that argument.
     """
-    assert SUPPORTED_MODES == frozenset({"shared", "cognitive", "tool_backed"})
-    assert not (SUPPORTED_MODES & (ACTIVITY_MODES - SUPPORTED_MODES))
+    assert SUPPORTED_MODES == ACTIVITY_MODES
     for kind in MODE_FOR_ACTIVITY:
         assert mode_for(kind) in SUPPORTED_MODES
 

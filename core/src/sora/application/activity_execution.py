@@ -274,12 +274,23 @@ def _make_checkpoint(kind: str, content: Any, *, now: str) -> StepCheckpoint | N
     )
 
 
-async def _modes_for_step(conn, *, activity_kind: str, project_id: str) -> dict[str, str | None]:
+async def _modes_for_step(
+    conn,
+    *,
+    activity_kind: str,
+    project_id: str,
+    produces_nothing: bool = False,
+) -> dict[str, str | None]:
     """§6's two axes for one step, read together.
 
-    ``mode`` is who took part (a joint project says ``shared``), ``cost`` is
-    how the work is done. Both are resolved here so a caller gets them
-    together and cannot accidentally publish one without the other.
+    ``mode`` is the most specific of three facts (executor declares no output /
+    joint project / how the work is done), ``cost`` is always the how-axis.
+    Both are resolved here so a caller gets them together and cannot
+    accidentally publish one without the other.
+
+    ``produces_nothing`` comes from the caller's own executor registry: it is a
+    property of the code that would run, not of the row, so it cannot be read
+    from the database.
     """
     owner: str | None = None
     try:
@@ -294,7 +305,11 @@ async def _modes_for_step(conn, *, activity_kind: str, project_id: str) -> dict[
         logger.warning("activity mode: project owner read failed", exc_info=True)
     try:
         return {
-            "mode": mode_for(activity_kind, project_owner=owner),
+            "mode": mode_for(
+                activity_kind,
+                project_owner=owner,
+                produces_nothing=produces_nothing,
+            ),
             "cost": mode_for_activity(activity_kind),
         }
     except UnknownActivityModeError:
@@ -1908,8 +1923,22 @@ class ActivityStepService:
         if row is None:
             raise StepError("invalid_request", "step not found")
         checkpoint = await self._checkpoint_view(conn, row)
+        # The executor's own "produces nothing" declaration is §6's `virtual`
+        # fact. It lives on the registered executor object, not in the row, so
+        # it is read here -- a snapshot built by a Core that never registered
+        # this kind simply gets False, which is the pre-virtual behaviour.
+        kind = str(row["activity_kind"])
+        executor = self._executors.get(kind)
         modes = await _modes_for_step(
-            conn, activity_kind=str(row["activity_kind"]), project_id=str(row["project_id"])
+            conn,
+            activity_kind=kind,
+            project_id=str(row["project_id"]),
+            produces_nothing=(
+                bool(getattr(executor, "produces_nothing", None))
+                and executor.produces_nothing()
+                if executor is not None
+                else False
+            ),
         )
         return StepSnapshot(
             step_id=str(row["step_id"]),

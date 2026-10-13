@@ -32,14 +32,15 @@ Two of §6's four values are axes rather than alternatives:
 §6 prints all four in one block, which is layout rather than a claim that
 they exclude one another: a step on a joint project that calls a model is
 both ``shared`` and ``cognitive``. The read face therefore publishes ``mode``
-(who) beside ``cost`` (how), so adding one value never swallowed another.
+(who/what) beside ``cost`` (how), so adding one value never swallowed another.
 
-``virtual`` — resting, spacing out: a narrative state that must not claim
-external results — is the one value left unreturned. Nothing produces such an
-activity today, and the point of "不声称外部成果" is that it produces no
-artifact; a step with no artifact is either a failure or something else.
-Building it means a step that legitimately produces nothing, which is a
-different piece of work.
+All four values are decidable now. ``virtual`` -- resting, spacing out: a
+narrative state that must not claim external results -- reads off the
+executor's own ``produces_nothing()`` declaration, which is what makes "she
+rested" distinguishable from "the model broke" (see the empty-draft slice).
+It is judged first of the three facts because it is the most specific: a rest
+step on a joint project produced no artifact, so calling it ``shared`` would
+attribute to the user a contribution that does not exist.
 
 ``ACTIVITY_MODES`` minus ``SUPPORTED_MODES`` is the coverage gap, stated.
 """
@@ -51,6 +52,12 @@ from __future__ import annotations
 ACTIVITY_MODES = frozenset({"virtual", "cognitive", "tool_backed", "shared"})
 
 # What this module can currently decide, and why:
+#   virtual       - the executor DECLARED it produces nothing
+#                   (``produces_nothing()``), so §6's 「不声称外部成果」 holds
+#                   by construction. Judged first of the three facts because it
+#                   is the most specific: a rest step on a joint project
+#                   produced no artifact, so calling it `shared` would
+#                   attribute to the user a contribution that does not exist.
 #   shared       - the step's project is a shared one, so a user's contribution
 #                  is in it (§6: 「等待或包含用户贡献」). Derived from
 #                  ``shared_projects.owner`` through the step's project_id, so
@@ -63,8 +70,7 @@ ACTIVITY_MODES = frozenset({"virtual", "cognitive", "tool_backed", "shared"})
 #                   than "called a tool". Kept as the spec words it, with the
 #                   gap noted here and in the slice spec rather than by
 #                                     renaming the enum behind the reader.
-#   virtual      - no activity kind produces it yet.
-SUPPORTED_MODES = frozenset({"shared", "cognitive", "tool_backed"})
+SUPPORTED_MODES = frozenset({"virtual", "shared", "cognitive", "tool_backed"})
 
 # activity_kind -> mode, by HOW the work is done. The second axis: `shared`
 # answers WHO took part, and is resolved by project owner in
@@ -115,25 +121,42 @@ def mode_for_activity(activity_kind: str) -> str:
     return mode
 
 
-def mode_for(activity_kind: str, *, project_owner: str | None = None) -> str:
-    """§6's mode for a step, across both axes.
+def mode_for(
+    activity_kind: str,
+    *,
+    project_owner: str | None = None,
+    produces_nothing: bool = False,
+) -> str:
+    """§6's mode for a step, across all three facts that decide it.
 
-    ``shared`` is decided first and wins: a step on a joint project has the
-    user's contribution in it, and that is the fact a reader (or a diary) needs
-    before anything about cost. The "how" is still available, and is published
-    beside this as ``cost`` by the read face -- otherwise adding ``shared``
-    would have quietly swallowed the model/local distinction.
+    The order is the contract, and it is load-bearing in a way that does not
+    show up as an error:
 
-    ``project_owner`` is the step's ``shared_projects.owner``. ``None`` (not
-    resolvable) falls back to the how-axis rather than guessing, so a read that
-    cannot see the project still answers something true about the executor.
+    1. ``virtual`` -- the executor declared it produces nothing (§6: 「不声称
+       外部成果」). Judged FIRST because it is the most specific claim: a rest
+       step on a joint project produced no artifact, so calling it ``shared``
+       would attribute a contribution to the user that does not exist.
+    2. ``shared`` -- the project is a joint one, so the user's contribution is
+       in it.
+    3. otherwise the how-axis: ``cognitive`` / ``tool_backed``.
 
-    The kind is validated **even when the owner already decided the answer**.
-    Short-circuiting on ``shared`` would let an unregistered kind read as a
-    perfectly ordinary joint step, which is the same silent-default this
-    module exists to refuse -- just with a friendlier-looking value.
+    Getting this order wrong returns a plausible answer rather than raising,
+    which is exactly why the pairwise precedence is pinned in tests instead of
+    being left to a reader's memory.
+
+    ``project_owner`` is the step's ``shared_projects.owner``; ``None`` (not
+    resolvable) falls through to the how-axis rather than guessing.
+    ``produces_nothing`` is the executor's own declaration; an executor that
+    cannot be found reads as ``False``, which is the pre-existing behaviour.
+
+    The kind is validated **even when an earlier rule already decided the
+    answer**. Short-circuiting would let an unregistered kind read as a
+    perfectly ordinary ``shared`` or ``virtual`` step -- the same silent-default
+    this module exists to refuse, just with a friendlier-looking value.
     """
     cost = mode_for_activity(activity_kind)
+    if produces_nothing:
+        return "virtual"
     if project_owner == SHARED_PROJECT_OWNER:
         return "shared"
     return cost
