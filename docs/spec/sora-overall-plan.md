@@ -1498,6 +1498,27 @@ Provider 下 reading 的理解质量（F1）、壳侧不呈现产物种类（D2�
 不自动改输入重试（三条理由见切片 §4）。累计全量 pytest **2180 passed /
 10 skipped / 3 xfailed**，迁移仍 **42**，`perf_all --quick` OK。
 
+**当前增量（2026-10-13；§17 第二条审计：等用户被当成停滞，已修）**：
+跑 14 个真实心跳日后读数分两半。**行本身是对的**：owner=shared 与
+owner=companion 的 `next_step` 两周后都仍是 `waiting`/`user`。**但
+companion 项目在第 4 天产出了一个 `project_next_step_stalled` 候选**，
+reason 是「她的下一步已等待约 3 天」——而真相是**用户**在等
+（`waiting_on='user'`）。根因在 `stalled_next_steps` 的两处 SQL：
+`ns.status IN ('proposed','ready','waiting')` 把「球在用户那边」与
+「她该推进却没推进」并列了。代价不是措辞：**这个 kind 是唯一可执行的**
+（`activity_autonomy.py:327` 的仲裁只放行它），于是「需要用户选择」被提升
+成了「她可以自主行动」的触发器，正是 §10「不替用户决定」禁止的动作。
+修复（`waiting-vs-stalled-20261013.md`）：只排除 `waiting_on='user'`
+（§10 点名的只有用户，故只排用户；等第三方仍算真停滞），两条 SQL 改为
+**共享同一个片段** `_NOT_WAITING_ON_USER`——规则被复制两次就会有一次被漏改，
+而漏改的后果是「算不算 stalled」取决于哪个调用方在问；候选文案改由
+`_stall_reason` 拼出等待方，因为候选会进壳的提议面板，**账对了、文案错了，
+对用户仍然是错的**。负对照把判据换成 `1 = 0` → 4 条用例转红（含 14 天
+端到端那条）。累计全量 pytest **2189 passed / 10 skipped / 3 xfailed**，
+迁移仍 **42**，`perf_all --quick` OK。诚实记录：§17 第 2 条按**字面**
+（状态不漂移）原本就通过，本片修的是读数旁边那个会误触发自治的候选，
+不冒充「原来不满足验收」。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

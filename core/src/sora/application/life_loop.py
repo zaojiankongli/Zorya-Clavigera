@@ -149,6 +149,21 @@ DEFAULT_DUE_GRACE = DUE_GRACE
 DEFAULT_NEXT_STEP_IDLE = timedelta(days=3)
 
 
+def _stall_reason(
+    *, title: str, text: str, waiting_on: object, idle_days: int
+) -> str:
+    """One line saying how long this step has been waiting, and on whom.
+
+    The "on whom" half is not decoration: the candidate reaches the shell's
+    proposal panel, and a line reading "her next step has waited 3 days" about
+    a step that is waiting on somebody else states something false to the
+    user. When nobody is named, the step is simply overdue.
+    """
+    head = f"项目「{title[:30]}」的下一步已等待约 {idle_days} 天"
+    who = str(waiting_on).strip() if waiting_on else ""
+    return f"{head}（在等 {who[:20]}）" if who else head
+
+
 @dataclass(frozen=True, slots=True)
 class ProducerReport:
     """Content-free tally of one producer pass.
@@ -247,7 +262,15 @@ async def run_life_producers(
             idle_days = max(1, int(next_step_idle.total_seconds() // 86400))
             candidate = await initiatives.propose(
                 kind=NEXT_STEP_STALLED_KIND,
-                reason=f"项目「{str(item['title'])[:30]}」的下一步已等待约 {idle_days} 天",
+                # Say who is being waited on. A step blocked on another party
+                # is genuinely stalled, and "her next step has waited 3 days"
+                # reads as if she were the one sitting on it.
+                reason=_stall_reason(
+                    title=str(item["title"]),
+                    text=str(item["text"]),
+                    waiting_on=item.get("waiting_on"),
+                    idle_days=idle_days,
+                ),
                 payload={
                     "project_id": str(item["project_id"]),
                     "next_step_id": step_id,

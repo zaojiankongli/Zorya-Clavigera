@@ -31,6 +31,24 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+# The one `waiting_on` value that means "the user has to choose", and the only
+# party §10 names when it says 不替用户决定. Waiting on anyone else (another
+# person, an external condition) is not covered here: only the user is a party
+# she is forbidden to decide for.
+WAITING_ON_USER = "user"
+
+# Shared by both branches of ``stalled_next_steps`` on purpose. The two queries
+# used to differ only by the owner filter, so a rule added to one and not the
+# other would make "is this stalled?" depend on which caller asked -- and the
+# caller is exactly what must not decide that.
+_NOT_WAITING_ON_USER = """
+                              AND NOT (
+                                  ns.status = 'waiting'
+                                  AND ns.waiting_on = 'user'
+                              )
+"""
+
+
 def _bounded_limit(value: int, *, default: int = 20, maximum: int = 50) -> int:
     if isinstance(value, bool) or not isinstance(value, int):
         return default
@@ -449,6 +467,16 @@ class ActivityStore:
         autonomy executor consumes companion-owned stalls, the care-offer
         producer consumes user/shared ones; None returns both, unchanged
         for existing callers.
+
+        **A step waiting on the USER is not stalled** (goals-life §10/§17).
+        ``status = 'waiting'`` with ``waiting_on = 'user'`` means the ball is
+        in the user's court; her pausing there is correct behaviour, not a
+        stall. Listing it made the producer announce "her next step has been
+        waiting 3 days" about a step that was waiting for the user -- and that
+        kind is the only one the autonomy executor will act on
+        (activity_autonomy.py), so a user decision became an autonomous
+        action. Waiting on some *other* party still counts: only the user is
+        excluded, because only the user is the one §10 says not to decide for.
         """
         cutoff = (datetime.fromisoformat(now) - idle_for).isoformat()
         if owner is None:
@@ -458,13 +486,17 @@ class ActivityStore:
                         text(
                             """
                             SELECT ns.next_step_id, ns.project_id, p.title, ns.text,
-                                   ns.source_evidence_id, ns.updated_at, p.owner
+                                   ns.source_evidence_id, ns.updated_at, p.owner,
+                                   ns.waiting_on
                             FROM project_next_steps AS ns
                             JOIN shared_projects AS p ON p.project_id = ns.project_id
                             WHERE p.status = 'active'
                               AND ns.status IN ('proposed', 'ready', 'waiting')
                               AND ns.updated_at <= :cutoff
                               AND ns.source_evidence_id IS NOT NULL
+                            """
+                            + _NOT_WAITING_ON_USER
+                            + """
                             ORDER BY ns.updated_at
                             LIMIT 50
                             """
@@ -479,7 +511,8 @@ class ActivityStore:
                         text(
                             """
                             SELECT ns.next_step_id, ns.project_id, p.title, ns.text,
-                                   ns.source_evidence_id, ns.updated_at, p.owner
+                                   ns.source_evidence_id, ns.updated_at, p.owner,
+                                   ns.waiting_on
                             FROM project_next_steps AS ns
                             JOIN shared_projects AS p ON p.project_id = ns.project_id
                             WHERE p.status = 'active'
@@ -487,6 +520,9 @@ class ActivityStore:
                               AND ns.updated_at <= :cutoff
                               AND ns.source_evidence_id IS NOT NULL
                               AND p.owner = :owner
+                            """
+                            + _NOT_WAITING_ON_USER
+                            + """
                             ORDER BY ns.updated_at
                             LIMIT 50
                             """
