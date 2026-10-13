@@ -39,6 +39,7 @@ from sora.application.activity_outcome import (
     OUTCOME_KINDS,
     PENDING_CONSUMER_KINDS,
     UNCLASSIFIED_SUPPORTED,
+    UNLINKED_KINDS,
     classify_attempt,
 )
 from sora.cognition.store import CognitionStore
@@ -161,8 +162,11 @@ def test_outcome_kinds_is_exactly_the_seven_of_section_12() -> None:
         }
     )
     # The spec's taxonomy is declared whole; coverage is reported separately
-    # instead of by quietly shrinking the contract.
-    assert PENDING_CONSUMER_KINDS | UNCLASSIFIED_SUPPORTED == OUTCOME_KINDS
+    # instead of by quietly shrinking the contract. Two reasons for not being
+    # decidable yet are tracked separately -- see test_outcome_decidability.py
+    # for why "needs a bridge" is not "needs a consumer".
+    assert UNLINKED_KINDS | PENDING_CONSUMER_KINDS | UNCLASSIFIED_SUPPORTED == OUTCOME_KINDS
+    assert not (UNLINKED_KINDS & UNCLASSIFIED_SUPPORTED)
     assert not (PENDING_CONSUMER_KINDS & UNCLASSIFIED_SUPPORTED)
 
 
@@ -312,4 +316,6 @@ async def test_the_read_face_reports_its_own_coverage(engine, clock) -> None:
     view = await _classify(engine, str(snapshot.attempt_id))
     assert view["supported"] == sorted(UNCLASSIFIED_SUPPORTED)
     assert view["pending_consumer"] == sorted(PENDING_CONSUMER_KINDS)
+    assert view["unlinked"] == sorted(UNLINKED_KINDS)
     assert view["outcome"] not in view["pending_consumer"]
+    assert view["outcome"] not in view["unlinked"]

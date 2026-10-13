@@ -1519,6 +1519,30 @@ reason 是「她的下一步已等待约 3 天」——而真相是**用户**在
 （状态不漂移）原本就通过，本片修的是读数旁边那个会误触发自治的候选，
 不冒充「原来不满足验收」。
 
+**当前增量（2026-10-13；§12 收尾：把两种「还不能判」分开）**：
+`activity-outcome-taxonomy-20261013.md` 曾把 §12 七项里的四项一并标成
+「等下游消费者」。对全新迁移库逐表 PRAGMA 后发现**只有一项成立**：
+`activity_steps` **没有 `goal_id`、也没有任何 question 外键**，
+`activity_attempts→activity_steps→goals` 那条 JOIN **根本解析不了**
+（`no such column: s.goal_id`）。仓库里有两套共用一个词的 step——
+`goal_steps`（归 `goals`，由 `GoalStore.advance_goal` 推进）与
+`activity_steps`（归 `shared_projects`）——**中间没有任何连线**；
+三张表唯一共有的列是 `created_at`，那是时间不是关联。
+`grep life_activities` 在 `core/src/sora` 下只有一处命中：**它自己的
+`CREATE TABLE`**（db.py:1123）。那张表**有 `goal_id`**，本该正是那座桥，
+ADR §5 与 `c3-goals-decision.md` 都记过它，而实现从未跟上。
+因此 `question_opened`/`goal_progress`/`goal_completed` 是**结构上判不出**
+（缺的是桥，不是消费者），只有 `knowledge_candidate` 真的只缺消费者。
+本片（`outcome-decidability-20261013.md`）把两组拆开、读面分别下发
+`unlinked` 与 `pending_consumer`，并**把「缺桥」从注释里的猜测变成 CI 里
+会红的事实**：schema 断言打在真库上（而不是常量上），`life_activities`
+的零引用用 **AST 判定**以区分「执行代码引用」与「注释里说明缺口」。
+**不建桥**：加列要决定「这个步属于哪个目标」，那是 §3 Goal 层级与 §6
+Activity 四种 mode 的交叉语义，且现有 goal 与 project 是两套并行体系，
+先加一列会把两套的缝固化进 schema。诚实记录：本片**不产生用户可见功能**，
+它把一个错误的原因说明换成正确的。累计全量 pytest **2195 passed /
+10 skipped / 3 xfailed**，迁移仍 **42**，`perf_all --quick` OK。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

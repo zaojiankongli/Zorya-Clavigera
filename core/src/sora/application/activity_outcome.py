@@ -29,6 +29,12 @@ boundary: wiring a brand-new class into the retrieval hot path before a
 single real reading of it exists would trade a measured budget
 (``context_recall == 1.0`` under the stress profile) for an unmeasured one.
 
+Three of the seven classes cannot be decided here for a reason worth stating
+plainly: the ledger has no wire from an attempt to a goal or a question
+(``UNLINKED_KINDS``). That is a missing BRIDGE, not a missing consumer, and
+the difference decides what the next piece of work has to be. Only
+``knowledge_candidate`` is genuinely waiting for a consumer.
+
 Read failures raise. They never return a class: "I could not tell" and
 "nothing was produced" are different claims, and only one of them is true
 when the answer is unknown.
@@ -59,18 +65,28 @@ OUTCOME_KINDS = frozenset(
     }
 )
 
-# The four that need a downstream consumer to be decidable: a knowledge
-# candidate requires memory extraction, an opened question requires the
-# project's open-question ledger, goal progress/completion requires the goal
-# state machine. Naming them without a reader would produce a class nothing
-# ever looks up, so this module never returns them and says so explicitly
-# rather than letting a caller infer coverage from an absence.
-PENDING_CONSUMER_KINDS = frozenset(
-    {"knowledge_candidate", "question_opened", "goal_progress", "goal_completed"}
-)
+# The four this module cannot currently decide -- but for TWO DIFFERENT
+# REASONS, and conflating them sends the next reader down the wrong path.
+#
+# ``UNLINKED_KINDS``: the ledger has no wire between an activity attempt and
+# the thing the class names. ``activity_steps`` carries no ``goal_id`` and no
+# question reference, so a successful attempt cannot be shown to have advanced
+# a goal or opened a question no matter who reads it. Wiring a consumer would
+# not help; a BRIDGE has to exist first. (The ``life_activities`` table has a
+# ``goal_id`` and has never been read or written by anything -- it is the
+# unbuilt bridge, asserted in tests/test_outcome_decidability.py.)
+#
+# ``PENDING_CONSUMER_KINDS``: the wire exists (evidence_events) and only the
+# extractor is missing. Connecting it is the whole remaining job.
+#
+# Both sets are reported on every read, separately, so "nobody reads this
+# yet" is never mistaken for "this is not answerable yet".
+UNLINKED_KINDS = frozenset({"question_opened", "goal_progress", "goal_completed"})
+
+PENDING_CONSUMER_KINDS = frozenset({"knowledge_candidate"})
 
 # The subset this module can decide from durably recorded facts.
-UNCLASSIFIED_SUPPORTED = frozenset(OUTCOME_KINDS - PENDING_CONSUMER_KINDS)
+UNCLASSIFIED_SUPPORTED = frozenset(OUTCOME_KINDS - UNLINKED_KINDS - PENDING_CONSUMER_KINDS)
 
 # Reasons that mean "an external constraint stopped this", not "it did not
 # work". These are the same reasons ``PHASE_FOR_REASON`` routes to
@@ -162,5 +178,8 @@ async def classify_attempt(conn: Any, *, attempt_id: str) -> dict[str, Any]:
         "result_ref": result_ref,
         "artifact_id": completed_artifact,
         "supported": sorted(UNCLASSIFIED_SUPPORTED),
+        # Two lists, two reasons. A shell (or the next slice) can tell "the
+        # extractor is not wired yet" from "the ledger cannot answer this".
         "pending_consumer": sorted(PENDING_CONSUMER_KINDS),
+        "unlinked": sorted(UNLINKED_KINDS),
     }
