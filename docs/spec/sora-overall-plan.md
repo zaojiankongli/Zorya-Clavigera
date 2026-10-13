@@ -1435,6 +1435,30 @@ CoreContext 契约（首跑抓出死字段 `episodes`）、ADR 表组与实际 s
 范围绿。仍未做：真模型下「生活状态/倾向词影响语气」的对话级验收、
 真实跨日使用（H1）、30/90 天仿真（11.10）。
 
+**当前增量（2026-10-13；生活轴第四片 §12 活动结果分类 + Energy 收口）**：
+**Energy 负荷读面**（`energy-load-20261013.md`，goals-life §8）：审计发现 §8
+四个字段里 `cognitive_energy` 已是 `companion_needs.rest`（标签就是「认知
+负荷」）、`background_budget` 已在自治账本里，于是**不建 energy 表**，
+只做只读投影 + 一个 prompt 倾向词贡献者；`energy.get` 可达，协议重生成。
+**活动结果分类**（`activity-outcome-taxonomy-20261013.md`，§12）：§12 的
+七项分类此前**一项都没有**——执行器只记 `succeeded`/`failed` 等终局相，
+从不说明这次活动「产出了什么类别的结果」。本片给出一个**纯读判读层**
+（不加列、不改 phase、不动执行器事务不变量）：`succeeded` 且有产物 →
+`artifact_created`，外部约束族 reason（预算/隐私/授权/抢占/中断/截止）→
+`blocked`，**`provider_failed` 不许躲进 blocked**（真故障必须看起来像故障，
+否则永远不会被修），其余 → `no_meaningful_progress`。七项闭集**声明完整**，
+其中四类（knowledge_candidate / question_opened / goal_progress /
+goal_completed）因无下游消费者**永不返回**并由读面 `pending_consumer`
+明示——这是 §12「结果进入 Evidence，再由 Memory/Appraisal 处理」的
+**前半句**；后半句没做，理由是 A1 来源传播边界与 LIFE-04 检索预算。
+累计全量 pytest **2158 passed / 10 skipped / 3 xfailed**，ruff 0.16.8
+全范围绿，迁移计数仍为 **42**（两片均不建表），`perf_all --quick` OK。
+仍未做：真模型下「生活状态/倾向词影响语气」的对话级验收、真实跨日使用
+（H1）、30/90 天仿真（11.10）、§12 下游消费。
+
+**上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
+10 skipped / 3 xfailed（见下条增量末段）。
+
 **当前增量（2026-09-27）**：已完成 Migration `0026_shared_project_lifecycle`、
 不可变 typed `SharedProject`/`ProjectVersion`/`Contribution`/`Decision`/
 `OpenQuestion`/`NextStep` 与 `ProjectArtifactRegistry`；项目读路径使用 bounded

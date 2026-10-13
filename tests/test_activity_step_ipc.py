@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 from starlette.testclient import TestClient
 
 from sora.application.activity import ActivityStore
@@ -261,3 +262,80 @@ async def test_bad_payloads_answer_invalid_request_not_a_crash(engine, clock) ->
         )
         assert reply["type"] == "error"
         assert "invalid_request" in reply["payload"]["message"]
+
+
+# --- goals-life §12: the outcome read face must be reachable too ---------------
+
+
+@pytest.mark.asyncio
+async def test_activity_outcome_get_is_reachable_over_the_wire(engine, clock) -> None:
+    """The §12 classification answers over IPC, not just as a library call.
+
+    Same premise as this whole file: a command that is not reachable over the
+    transport is not wired, whatever the enum and the handler say.
+    """
+
+    activity = ActivityStore(engine)
+    await activity.record_companion_consent("grant")
+    project = await activity.create_story(title="她的小说", owner="companion")
+
+    client = _client(engine, clock, with_steps=True)
+    with client:
+        created = _call(
+            client,
+            "project.step.execute",
+            {
+                "project_id": project["project_id"],
+                "activity_kind": "memory_curation",
+                "actor": "companion",
+                "trigger": "autonomous",
+                "idempotency_key": "outcome-ipc-1",
+                "expected_project_revision": project["revision"],
+                "input_refs": [{"source_id": await citable_source(engine), "revision": 1}],
+            },
+        )
+        step = created["payload"]["step"]
+        assert step["phase"] == "succeeded"
+
+        async with engine.connect() as conn:
+            attempt_id = (
+                await conn.execute(
+                    text("SELECT attempt_id FROM activity_attempts WHERE step_id = :sid"),
+                    {"sid": step["step_id"]},
+                )
+            ).scalar_one()
+
+        reply = _call(client, "activity.outcome.get", {"attempt_id": attempt_id})
+        assert reply["type"] == "activity.outcome", reply["payload"]
+        outcome = reply["payload"]["outcome"]
+        assert outcome["outcome"] == "artifact_created"
+        assert outcome["artifact_id"] == step["completed_artifact_id"]
+
+
+@pytest.mark.asyncio
+async def test_an_unknown_attempt_is_an_error_not_a_fabricated_class(engine, clock) -> None:
+    """"Nothing was produced" must not be the answer to an unanswerable question."""
+
+    client = _client(engine, clock, with_steps=True)
+    with client:
+        reply = _call(client, "activity.outcome.get", {"attempt_id": "no-such-attempt"})
+        assert reply["type"] == "error"
+        assert reply["payload"]["code"] == "project_error"
+
+
+@pytest.mark.asyncio
+async def test_outcome_get_without_a_step_runtime_answers_unavailable(engine, clock) -> None:
+    client = _client(engine, clock, with_steps=False)
+    with client:
+        reply = _call(client, "activity.outcome.get", {"attempt_id": "whatever"})
+        assert reply["type"] == "error"
+        assert reply["payload"]["code"] == "unavailable"
+
+
+@pytest.mark.asyncio
+async def test_outcome_get_requires_an_attempt_id(engine, clock) -> None:
+    client = _client(engine, clock, with_steps=True)
+    with client:
+        reply = _call(client, "activity.outcome.get", {})
+        assert reply["type"] == "error"
+        assert reply["payload"]["code"] == "invalid_request"

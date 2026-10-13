@@ -1688,6 +1688,18 @@ class ActivityStepService:
 
     # --- query and cancel --------------------------------------------------
 
+    async def classify(self, attempt_id: str) -> dict[str, Any]:
+        """Name what one attempt produced (goals-life §12).
+
+        A read over what this service already durably recorded; it writes
+        nothing and adds no state. Raises ``LookupError`` when the attempt is
+        unknown or has not terminated -- "cannot tell" is not a class.
+        """
+        from sora.application.activity_outcome import classify_attempt
+
+        async with self._engine.connect() as conn:
+            return await classify_attempt(conn, attempt_id=attempt_id)
+
     async def get(
         self,
         project_id: str,

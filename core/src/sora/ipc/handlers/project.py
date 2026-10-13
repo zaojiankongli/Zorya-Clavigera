@@ -331,7 +331,27 @@ async def project_next_step_set(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("project.state", {"project": proj, "next_step": next_step})
 
 
+async def activity_outcome_get(ctx: Any, envelope: Envelope) -> Envelope:
+    """goals-life §12: what did this attempt actually produce?
+
+    A read. An unknown or unfinished attempt is an error, not a class: the
+    taxonomy exists so a result has a name, and "nothing came out" must not
+    be the answer to a question that was never answerable.
+    """
+    if ctx.steps is None:
+        return make_error("unavailable", "step runtime not initialized")
+    attempt_id = str(envelope.payload.get("attempt_id", "")).strip()
+    if not attempt_id:
+        return make_error("invalid_request", "attempt_id is required")
+    try:
+        view = await ctx.steps.classify(attempt_id)
+    except LookupError as exc:
+        return make_error("project_error", str(exc))
+    return make_conversation_event("activity.outcome", {"outcome": view})
+
+
 HANDLERS = {
+    CommandType.ACTIVITY_OUTCOME_GET: activity_outcome_get,
     CommandType.PROJECT_COMPANION_CONSENT: project_companion_consent,
     CommandType.PROJECT_CREATE: project_create,
     CommandType.PROJECT_APPEND: project_append,
