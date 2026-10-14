@@ -47,6 +47,8 @@ class CommandType(StrEnum):
     PROJECT_QUESTION_ADD = "project.question.add"
     PROJECT_QUESTION_STATUS = "project.question.status"
     PROJECT_DECISION_ADD = "project.decision.add"
+    PROJECT_DISAGREE_ADD = "project.disagree.add"
+    PROJECT_DISAGREE_SETTLE = "project.disagree.settle"
     PROJECT_NEXT_STEP_SET = "project.next_step.set"
     PROJECT_COMPANION_CONSENT = "project.companion.consent"
     PROJECT_STEP_EXECUTE = "project.step.execute"

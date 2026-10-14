@@ -1995,6 +1995,43 @@ pause/abandon 是否越权）与 user/shared 候选的正门确认路径不做�
 3 xfailed**（上一切片 2368 + 新增 9，对账吻合），**无迁移**（迁移数仍 47），ruff
 全范围绿。
 
+**当前增量（2026-10-14；§10 disagreements 落地——分歧与决策分家，
+「不替用户决定」有了落点）**：§10 字段块九项里 decisions 与
+unresolved_questions 都有表，唯独 disagreements 零实现——line 224
+「需要用户选择时进入 waiting，不替用户决定」没有可核对的承载物。
+契约：分歧（仍站着的立场，open/settled/invalidated）与决策（已做出
+的选择，0026 起 immutable）分家，不给 decisions 加 status——那会给
+「决策不可变」的纪律开反例；born open only 无 proposed 半死态；settle
+后分歧行**保留可见**（立场是项目历史，与 questions 只显示 open 刻意
+不同），invalidated 才是删除线；add 默认 actor=companion（台账维护
+者是她，用户直接表态的正门将来再提为必填——现在发明是猜测）；
+settle 用单条带 `AND status='open'` 守卫的 UPDATE，拒绝即 False，
+IPC 先转 error 再展示 state——**单层够**的理由是「没有会被吞掉的
+entry 异常」（§13 教训的镜像：那里 accept 返回 get_goal 不查
+rowcount，UPDATE 空转会被 WS 误读成成功）。落地
+（`project-disagreements-20261014.md`）：迁移 0049_project_disagreements
+（CREATE TABLE + 索引 project_id/status/created_at）+ DISAGREEMENT_
+STATUSES 闭集 + Disagreement frozen dataclass + get_project 读面 +
+协议 project.disagree.add/settle + IPC + `test_project_disagreements
+.py` 12 个。负对照两层：A 废必填检查 → 1 红；B 删 UPDATE 守卫 → 2 红
+**且结构 pin 被 docstring 骗过**（docstring 复述同一子串，删 SQL 后
+source 检查仍真——上次 docstring 撞 pin 禁词、这次 docstring 帮 SQL
+打掩护，教训归一：pin 的子串必须选 docstring 不会复述的形态，行为
+测试兜底）。教训：get_project 公开契约返回 dict 非对象，初版 4 处
+断言全红；**新增表必须同步 ADR §5 表组**（AGENTS「ADR 与表」条款）——
+首轮全量 2388 passed/1 failed，唯一失败就是 test_adr_tables 抓
+project_disagreements 未登记，当场补
+companion-architecture-v2.md line 293（表名+用途列），重跑回填；
+这是迁移三处登记之外的第四处，凡 CREATE TABLE 都躲不掉。探察顺带
+记录：set_goal_status 不装 owner 门（唯一生产调用
+方是用户的手 goal.status，缺的原语是操作者身份不是一刀切）。位置 pin
+第五次移动 0045→…→0049。累计全量 pytest **2389 passed / 10 skipped /
+3 xfailed**（上一切片 2377 + 新增 12，对账吻合；重跑前首轮曾因 ADR
+§5 未登记新表 1 红，修复后重跑全绿），迁移
+**48**（handoff §6.120 声明处），ruff 全范围绿，DOC_CLAIMS_OK。诚实
+记录：invalidated 无正门（真实触发条件未在产品出现，不发明）；壳侧
+无分歧 UI。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 

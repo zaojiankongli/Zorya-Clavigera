@@ -54,6 +54,7 @@ GOAL_TYPES_MIGRATION_ID = "0045_goal_types"
 GOAL_PARENT_MIGRATION_ID = "0046_goal_parent"
 GOAL_OWNER_MIGRATION_ID = "0047_goal_owner"
 GOAL_SUCCESS_CRITERIA_MIGRATION_ID = "0048_goal_success_criteria"
+PROJECT_DISAGREEMENTS_MIGRATION_ID = "0049_project_disagreements"
 
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
@@ -105,6 +106,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     GOAL_PARENT_MIGRATION_ID,
     GOAL_OWNER_MIGRATION_ID,
     GOAL_SUCCESS_CRITERIA_MIGRATION_ID,
+    PROJECT_DISAGREEMENTS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -379,6 +381,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (GOAL_PARENT_MIGRATION_ID, _apply_0046_goal_parent),
         (GOAL_OWNER_MIGRATION_ID, _apply_0047_goal_owner),
         (GOAL_SUCCESS_CRITERIA_MIGRATION_ID, _apply_0048_goal_success_criteria),
+        (PROJECT_DISAGREEMENTS_MIGRATION_ID, _apply_0049_project_disagreements),
     )
 
 
@@ -2541,6 +2544,45 @@ async def _apply_0048_goal_success_criteria(conn) -> None:  # type: ignore[no-un
     """
 
     await _ensure_column(conn, "goals", "success_criteria", "TEXT")
+
+
+async def _apply_0049_project_disagreements(conn) -> None:  # type: ignore[no-untyped-def]
+    """project_disagreements table (goals-life §10 field block).
+
+    §10's field block lists ``disagreements`` next to ``decisions`` and
+    ``unresolved_questions``, and those two had tables while disagreements
+    had nowhere to be written. The distinction the table preserves: a
+    decision is a choice that was made; a disagreement is a divergence
+    that is still standing between the two participants. §10's rule --
+    需要用户选择时进入 waiting，不替用户决定 -- needs somewhere to record
+    what the two sides actually disagree about, or "waiting" has no
+    content and the project silently collapses into one person's plan.
+
+    Shape mirrors ``project_decisions`` (0026): ``topic`` names what the
+    divergence is about, ``position`` is the stance this row records, and
+    ``actor`` is whose stance it is. Statuses are born ``open``; settling
+    happens through the store's settle path, never at insert time.
+    """
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS project_disagreements (
+            disagreement_id TEXT PRIMARY KEY,
+            project_id TEXT NOT NULL,
+            topic TEXT NOT NULL,
+            position TEXT NOT NULL,
+            actor TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'open',
+            source_evidence_id TEXT,
+            state_revision INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_project_disagreements_project
+            ON project_disagreements (project_id, status, created_at)
+        """
+    ):
+        await conn.execute(text(statement))
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

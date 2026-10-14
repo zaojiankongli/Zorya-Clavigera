@@ -12,6 +12,7 @@ from sora.application.shared_project import (
     DEFAULT_PROJECT_ARTIFACT_REGISTRY,
     Contribution,
     Decision,
+    Disagreement,
     NextStep,
     OpenQuestion,
     ProjectArtifactRegistry,
@@ -330,6 +331,21 @@ class ActivityStore:
                     {"id": project_id, "lim": limits["questions"]},
                 )
             ).mappings().all()
+            disagreements = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT disagreement_id, project_id, topic, position, actor,
+                               status, source_evidence_id, state_revision, created_at
+                        FROM project_disagreements
+                        WHERE project_id = :id AND status != 'invalidated'
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"id": project_id, "lim": limits["questions"]},
+                )
+            ).mappings().all()
             next_step_row = (
                 await conn.execute(
                     text(
@@ -404,6 +420,20 @@ class ActivityStore:
             )
             for item in questions
         )
+        disagreement_objects = tuple(
+            Disagreement(
+                disagreement_id=str(item["disagreement_id"]),
+                project_id=str(item["project_id"]),
+                topic=str(item["topic"]),
+                position=str(item["position"]),
+                actor=normalize_actor(str(item["actor"])),
+                status=str(item["status"]),  # type: ignore[arg-type]
+                source_evidence_id=item["source_evidence_id"],
+                revision=int(item["state_revision"]),
+                created_at=str(item["created_at"]),
+            )
+            for item in disagreements
+        )
         next_step = (
             NextStep(
                 next_step_id=str(next_step_row["next_step_id"]),
@@ -442,6 +472,7 @@ class ActivityStore:
             contributions=contribution_objects,
             decisions=decision_objects,
             open_questions=question_objects,
+            disagreements=disagreement_objects,
             next_step=next_step,
             artifact_count=artifact_count,
             has_more_artifacts=artifact_count > len(version_objects),
@@ -1039,6 +1070,151 @@ class ActivityStore:
                     "revision": revision,
                     "resolved_at": now if normalized_status != "open" else None,
                     "question_id": question_id,
+                    "project_id": project_id,
+                },
+            )
+            if result.rowcount == 0:
+                return False
+            await conn.execute(
+                text(
+                    "UPDATE shared_projects SET state_revision = :revision, updated_at = :ts "
+                    "WHERE project_id = :id"
+                ),
+                {"revision": revision, "ts": now, "id": project_id},
+            )
+        return True
+
+    async def add_disagreement(
+        self,
+        project_id: str,
+        *,
+        topic: str,
+        position: str,
+        actor: str = "companion",
+        source_evidence_id: str | None = None,
+    ) -> dict[str, Any]:
+        """Record one standing position in a divergence (goals-life §10).
+
+        Born ``open`` only: a settled disagreement at insert time would be
+        a decision wearing the wrong name, and §10 keeps those apart --
+        a decision is the choice that was made, a disagreement is what
+        still stands. Both ``topic`` and ``position`` are required;
+        either empty collapses the row into a vague open_question.
+        """
+
+        topic = topic.strip()
+        position = position.strip()
+        if not topic or not position:
+            raise ValueError("disagreement topic and position are required")
+        normalized_actor = normalize_actor(actor)
+        disagreement_id = str(uuid.uuid4())
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT state_revision, status, owner FROM shared_projects "
+                        "WHERE project_id = :id"
+                    ),
+                    {"id": project_id},
+                )
+            ).first()
+            if row is None:
+                raise ValueError("project not found")
+            if row[1] != "active":
+                raise ValueError(f"project not active: {row[1]}")
+            await self._require_companion_consent(conn, str(row[2]), normalized_actor)
+            revision = int(row[0]) + 1
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO project_disagreements
+                        (disagreement_id, project_id, topic, position, actor, status,
+                         source_evidence_id, state_revision, created_at)
+                    VALUES (:disagreement_id, :project_id, :topic, :position, :actor,
+                            'open', :evidence, :revision, :ts)
+                    """
+                ),
+                {
+                    "disagreement_id": disagreement_id,
+                    "project_id": project_id,
+                    "topic": topic,
+                    "position": position,
+                    "actor": normalized_actor,
+                    "evidence": source_evidence_id,
+                    "revision": revision,
+                    "ts": now,
+                },
+            )
+            await conn.execute(
+                text(
+                    "UPDATE shared_projects SET state_revision = :revision, updated_at = :ts "
+                    "WHERE project_id = :id"
+                ),
+                {"revision": revision, "ts": now, "id": project_id},
+            )
+        return {
+            "disagreement_id": disagreement_id,
+            "project_id": project_id,
+            "topic": topic,
+            "position": position,
+            "actor": normalized_actor,
+            "status": "open",
+            "source_evidence_id": source_evidence_id,
+            "created_at": now,
+        }
+
+    async def settle_disagreement(
+        self,
+        project_id: str,
+        disagreement_id: str,
+        *,
+        actor: str = "user",
+        source_evidence_id: str | None = None,
+    ) -> bool:
+        """Mark a standing divergence settled (§10: positions converged).
+
+        Returns ``False`` -- never an exception -- when the project is
+        missing/inactive or the disagreement is not ``open``. One
+        guarded UPDATE (``AND status = 'open'``) is enough here unlike
+        the goal write paths: the refusal *is* the ``False``, and the
+        IPC layer turns any ``False`` into an error before showing a
+        state event, so there is no entry-check exception to swallow
+        (the owner-gate lesson from goals §13).
+        """
+
+        normalized_actor = normalize_actor(actor)
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT state_revision, status, owner FROM shared_projects "
+                        "WHERE project_id = :id"
+                    ),
+                    {"id": project_id},
+                )
+            ).first()
+            if row is None or row[1] != "active":
+                return False
+            await self._require_companion_consent(conn, str(row[2]), normalized_actor)
+            revision = int(row[0]) + 1
+            result = await conn.execute(
+                text(
+                    """
+                    UPDATE project_disagreements
+                    SET status = 'settled',
+                        source_evidence_id = COALESCE(:evidence, source_evidence_id),
+                        state_revision = :revision
+                    WHERE disagreement_id = :disagreement_id
+                      AND project_id = :project_id
+                      AND status = 'open'
+                    """
+                ),
+                {
+                    "evidence": source_evidence_id,
+                    "revision": revision,
+                    "disagreement_id": disagreement_id,
                     "project_id": project_id,
                 },
             )

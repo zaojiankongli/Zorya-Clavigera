@@ -5756,3 +5756,14 @@ ladder 位次严格更低），由此 value 必为根、链长 ≤4、环不可�
 
 当前迁移计划包含 **47 个迁移项**（本节即当前计数的声明处）。迁移计数
 纪律不变：新迁移须同步 MIGRATION_IDS + 本节补行。
+## 6.120 迁移计数 47→48：0049_project_disagreements（2026-10-14）
+
+- 0049（goals-life §10）：新建 `project_disagreements` 表（TEXT 键，
+  可空）。「分歧」与「决策」分家——disagreement 是仍站着的立场
+  （open/settled/invalidated），decision 是已做出的选择。born open only，
+  settle 后分歧行保留可见（立场是项目历史的一部分，与 questions 只显示
+  open 不同）。这给了 §10「需要用户选择时进入 waiting，不替用户决定」
+  一个承载物：用户表态前记下双方立场，settle 时才收敛成 decision。
+
+当前迁移计划包含 **48 个迁移项**（本节即当前计数的声明处，迁移清单
+以补丁同步进 MIGRATION_IDS + 顺序注册表）。

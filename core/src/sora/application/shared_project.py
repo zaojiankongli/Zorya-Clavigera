@@ -48,6 +48,10 @@ CONTRIBUTION_STATUSES = frozenset(
 )
 QUESTION_STATUSES = frozenset({"open", "answered", "dismissed", "invalidated"})
 DECISION_STATUSES = frozenset({"proposed", "accepted", "superseded", "invalidated"})
+# A disagreement is born open and ends settled or forgotten -- there is no
+# "proposed" half-state, because a divergence either stands between the
+# two participants or it does not.
+DISAGREEMENT_STATUSES = frozenset({"open", "settled", "invalidated"})
 NEXT_STEP_STATUSES = frozenset(
     {"proposed", "ready", "waiting", "completed", "cancelled", "invalidated"}
 )
@@ -250,6 +254,41 @@ class OpenQuestion:
 
 
 @dataclass(frozen=True, slots=True)
+class Disagreement:
+    """One still-standing (or settled) divergence between the participants.
+
+    Kept apart from :class:`Decision` on purpose: a decision records the
+    choice that was made, a disagreement records the two positions that
+    had not converged when the choice was still open. §10's
+    「需要用户选择时进入 waiting，不替用户决定」 is only checkable if the
+    positions themselves survive the choice.
+    """
+
+    disagreement_id: str
+    project_id: str
+    topic: str
+    position: str
+    actor: ProjectActor
+    status: str
+    source_evidence_id: str | None
+    revision: int
+    created_at: str
+
+    def to_dict(self) -> dict[str, Any]:
+        return {
+            "id": self.disagreement_id,
+            "project_id": self.project_id,
+            "topic": self.topic,
+            "position": self.position,
+            "actor": self.actor,
+            "status": self.status,
+            "source_evidence_id": self.source_evidence_id,
+            "revision": self.revision,
+            "created_at": self.created_at,
+        }
+
+
+@dataclass(frozen=True, slots=True)
 class NextStep:
     next_step_id: str
     project_id: str
@@ -296,6 +335,7 @@ class SharedProject:
     contributions: tuple[Contribution, ...] = ()
     decisions: tuple[Decision, ...] = ()
     open_questions: tuple[OpenQuestion, ...] = ()
+    disagreements: tuple[Disagreement, ...] = ()
     next_step: NextStep | None = None
     artifact_count: int = 0
     has_more_artifacts: bool = False
@@ -323,6 +363,7 @@ class SharedProject:
             "contributions": [item.to_dict() for item in self.contributions],
             "decisions": [item.to_dict() for item in self.decisions],
             "open_questions": [item.to_dict() for item in self.open_questions],
+            "disagreements": [item.to_dict() for item in self.disagreements],
             "next_step": self.next_step.to_dict() if self.next_step else None,
             "artifact_count": self.artifact_count,
             "has_more_artifacts": self.has_more_artifacts,

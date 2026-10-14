@@ -157,14 +157,14 @@ async def test_the_closed_set_holds_after_the_rewrite(engine, clock) -> None:
 def test_migration_is_registered_in_the_ordered_list() -> None:
     """A migration that exists but is not registered never runs."""
     from sora.store.db import (
-        GOAL_SUCCESS_CRITERIA_MIGRATION_ID,
         GOAL_TYPES_MIGRATION_ID,
         MIGRATION_IDS,
+        PROJECT_DISAGREEMENTS_MIGRATION_ID,
     )
 
     assert GOAL_TYPES_MIGRATION_ID in MIGRATION_IDS
     # Migrations only ever append, so the tail is where a NEW id has to
-    # appear: the positional pin moved at every goal slice since 0046
-    # (0045 -> 0046 -> 0047 -> 0048). A positional pin that never moved
-    # would have gone green while registering nothing.
-    assert MIGRATION_IDS[-1] == GOAL_SUCCESS_CRITERIA_MIGRATION_ID
+    # appear: the positional pin moved at every goal/project slice since
+    # 0046 (0045 -> 0046 -> 0047 -> 0048 -> 0049). A positional pin that
+    # never moved would have gone green while registering nothing.
+    assert MIGRATION_IDS[-1] == PROJECT_DISAGREEMENTS_MIGRATION_ID

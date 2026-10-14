@@ -304,6 +304,56 @@ async def project_decision_add(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("project.state", {"project": proj, "decision": decision})
 
 
+async def project_disagree_add(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.activity is None:
+        return make_error("unavailable", "activity not initialized")
+    pid = str(envelope.payload.get("project_id", ""))
+    try:
+        disagreement = await ctx.activity.add_disagreement(
+            pid,
+            topic=str(envelope.payload.get("topic", "")),
+            position=str(envelope.payload.get("position", "")),
+            actor=str(envelope.payload.get("actor", "companion")),
+            source_evidence_id=(
+                str(envelope.payload["source_evidence_id"])
+                if envelope.payload.get("source_evidence_id")
+                else None
+            ),
+        )
+        proj = await ctx.activity.get_project(pid)
+    except ValueError as exc:
+        return make_error("project_error", str(exc))
+    if proj is None:
+        return make_error("project_error", "project not found")
+    return make_conversation_event(
+        "project.state", {"project": proj, "disagreement": disagreement}
+    )
+
+
+async def project_disagree_settle(ctx: Any, envelope: Envelope) -> Envelope:
+    if ctx.activity is None:
+        return make_error("unavailable", "activity not initialized")
+    pid = str(envelope.payload.get("project_id", ""))
+    disagreement_id = str(envelope.payload.get("disagreement_id", ""))
+    try:
+        settled = await ctx.activity.settle_disagreement(
+            pid,
+            disagreement_id,
+            actor=str(envelope.payload.get("actor", "user")),
+            source_evidence_id=(
+                str(envelope.payload["source_evidence_id"])
+                if envelope.payload.get("source_evidence_id")
+                else None
+            ),
+        )
+        proj = await ctx.activity.get_project(pid)
+    except ValueError as exc:
+        return make_error("project_error", str(exc))
+    if not settled or proj is None:
+        return make_error("project_error", "disagreement not found")
+    return make_conversation_event("project.state", {"project": proj})
+
+
 async def project_next_step_set(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.activity is None:
         return make_error("unavailable", "activity not initialized")
@@ -366,5 +416,7 @@ HANDLERS = {
     CommandType.PROJECT_QUESTION_ADD: project_question_add,
     CommandType.PROJECT_QUESTION_STATUS: project_question_status,
     CommandType.PROJECT_DECISION_ADD: project_decision_add,
+    CommandType.PROJECT_DISAGREE_ADD: project_disagree_add,
+    CommandType.PROJECT_DISAGREE_SETTLE: project_disagree_settle,
     CommandType.PROJECT_NEXT_STEP_SET: project_next_step_set,
 }
