@@ -2120,6 +2120,41 @@ ruff 全范围绿，完整 25 步 `perf_all` 见切片。诚实记录：**干净
 （H1）——本片只做代码级拒写，「真实旧安装包 + 真实新库」的端到端属发布
 验收现场项。
 
+**当前增量（2026-10-15；11.10 数据回填的边界：行为是对的，但没用例在守）**：
+接上一片「拒写」。11.10 那句「旧版真实数据经新的 schema 迁移，覆盖中断、
+失败回滚、旧二进制拒写新库」逐件核：**失败回滚已有厚钉**
+（`test_memory_continuity.py` 注入 `CREATE TABLE memory_retrieval_traces`
+失败，断言 schema 前后逐字一致、数据不动、id 未记录）、**拒写上一片已落**；
+剩下「旧版真实数据经新 schema」这一件——0020 里确实有数据回填
+（`INSERT INTO assertion_sources SELECT … FROM assertions a JOIN
+evidence_events`），但**边界行为零用例**。探针在真实既有行上跑（滚回
+pre-0020 形状 → 灌 5 条断言 → 迁移 → 读回）：五条边界全对（真实引用回填、
+悬空跳过、NULL 跳过、同一 evidence 多条断言全部回填无 PK 冲突、
+`memory_context_state` 恰好一行），而 `grep assertion_sources` 的 5 处命中
+**全是别的话题**。这不是覆盖率形式问题：那条 `JOIN` 的跳过行为是
+**副作用**而非谁写下的决定——有人把 `JOIN` 改成 `LEFT JOIN`「让回填更
+完整」，悬空引用就会进一张声明了 `REFERENCES evidence_events(id)` 且
+`evidence_id NOT NULL` 的表，**没有任何用例会红**；有人给
+`assertion_sources` 加 `UNIQUE(assertion_id)`，同一 evidence 被多条断言
+引用的真实数据直接迁移失败。修复
+（`migration-backfill-edges-20261015.md`）：把探针读数钉成 6 条用例，
+**不动任何生产源码**（补钉不修缺陷）。回滚手法与「失败回滚」测试**刻意
+不同**（那个注入失败证「不留痕迹」，本片制造旧库好观察回填），docstring
+写明以免下一个人当成重复代码；只 DROP 0020 新建的表与触发器、
+**不碰它加的列**（`ALTER TABLE DROP COLUMN` 不是所有 SQLite 都支持，
+能少依赖一个版本特性就少依赖）。负对照 `JOIN → LEFT JOIN` → **2 条转红**，
+且失败比预期更硬：`IntegrityError: NOT NULL constraint failed:
+assertion_sources.evidence_id`——**迁移直接失败**而非静默写脏行
+（spec §2 预测「撞外键或写脏行」，实际撞 NOT NULL，已修正记录）。
+诚实记录：0020 的第二条数据路径 `legacy_deleted`（迁移前就存在的
+tombstone 传播）**不重复钉**（规则驱动全集扫描，forget 传播已有覆盖）；
+**真实旧安装包端到端仍未做**（H1）——本片是同 schema 内重放回填路径，
+不是「拿 11.1 时代的冻结包迁到 48 项」。累计全量 pytest **2415 passed /
+9 skipped / 3 xfailed**，迁移仍 **48**，ruff 全范围绿，完整 25 步
+`perf_all` 见切片。**至此 11.10 四条验收里三条有本地证据**
+（拒写/回滚/数据回填边界），干净机、真实双机、证书、长期试用四项
+仍属外部条件。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
