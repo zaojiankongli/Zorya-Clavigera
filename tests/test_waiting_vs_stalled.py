@@ -43,6 +43,13 @@ from sora.cognition.store import CognitionStore
 from sora.ports.clock import FakeClock
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+# Fixed epoch on purpose: every claim below is about a *duration*, and the rows
+# this file ages are back-dated to it (see ``_step``), so nothing here reads the
+# wall clock. An earlier version let ``set_next_step`` stamp the row with real
+# time while these assertions advanced a fake clock -- the end-to-end test was
+# then armed for exactly ``idle + 1 day`` after START (cutoff 2026-10-14T04:00Z
+# vs a row stamped 04:04Z => "not stalled" => no candidate). Green at 10:46 in
+# one session, red at 12:05 in the next, no code change in between.
 START = datetime(2026, 10, 13, 4, 0, tzinfo=UTC)  # 12:00 at UTC+8
 TWO_WEEKS = timedelta(days=14)
 
@@ -71,12 +78,55 @@ async def _project(engine, *, owner: str, title: str = "共同项目"):  # type:
 
 
 async def _step(activity, pid, src, *, status: str, waiting_on: str | None):  # type: ignore[no-untyped-def]
-    return await activity.set_next_step(
+    step = await activity.set_next_step(
         pid,
         text_content="用户选择第二章视角",
         status=status,
         waiting_on=waiting_on,
         source_evidence_id=src,
+    )
+    # Age the row onto the synthetic epoch. ``stalled_next_steps`` compares
+    # ``ns.updated_at`` against an injected ``now``, but ``set_next_step``
+    # stamps ``_utc_now()`` -- so without this the assertion depends on the
+    # machine's wall clock, and the whole file becomes a calendar bomb.
+    # Same move as ``test_activity_autonomy._seed_stalled_candidate``.
+    async with activity._engine.begin() as conn:  # noqa: SLF001 - test setup
+        await conn.execute(
+            text(
+                "UPDATE project_next_steps SET updated_at = :at "
+                "WHERE next_step_id = :sid"
+            ),
+            {"at": START.isoformat(), "sid": str(step["next_step_id"])},
+        )
+    return step
+
+
+# --- the epoch these assertions run on --------------------------------------
+
+
+@pytest.mark.asyncio
+async def test_the_seeded_row_carries_the_fake_epoch_not_the_wall_clock(engine) -> None:
+    """Guard for the guard: the age assertions must not read the machine clock.
+
+    Every stall query here compares ``ns.updated_at`` against an injected
+    ``now``. If ``_step`` stops back-dating, nothing fails *today* -- the file
+    just goes red on whatever day real time walks past ``START + idle`` (it did,
+    2026-10-14T04:04Z, with no code change anywhere). So pin the row's stamp
+    directly: if this goes red the file is a calendar bomb again, long before a
+    behaviour assertion does.
+    """
+    activity, pid, src = await _project(engine, owner="companion")
+    step = await _step(activity, pid, src, status="waiting", waiting_on="小林")
+    async with engine.connect() as conn:
+        stamped = (
+            await conn.execute(
+                text("SELECT updated_at FROM project_next_steps WHERE next_step_id = :sid"),
+                {"sid": str(step["next_step_id"])},
+            )
+        ).scalar_one()
+    assert stamped == START.isoformat(), (
+        "the seeded step must be aged onto the fake epoch; a wall-clock stamp "
+        f"({stamped}) makes every idle assertion here expire with the calendar"
     )
 
 

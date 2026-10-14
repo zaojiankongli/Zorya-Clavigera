@@ -2032,6 +2032,65 @@ companion-architecture-v2.md line 293（表名+用途列），重跑回填；
 记录：invalidated 无正门（真实触发条件未在产品出现，不发明）；壳侧
 无分歧 UI。
 
+**当前增量（2026-10-14；末道门抓出一条历法炸弹——假时钟的 idle 钉挂在
+墙上）**：验收审计片跑全量门时 1 红：`test_waiting_vs_stalled.py::test_the_
+stall_candidate_carries_the_waiting_party`（§17-2 的承重测试，与审计片
+无关），而上一片记录的全量读数是绿的——两次运行之间**没有一行代码改动**，
+只有墙钟从 10:46 走到 12:05。根因：`stalled_next_steps` 的 SQL 是
+`ns.updated_at <= (now - idle_for)`，拿**墙钟写的列**（`set_next_step` 用
+模块级 `_utc_now()`，无 `now` 注入点）去比**注入的假 `now`**（测试硬编码
+`START = 2026-10-13T04:00Z` 再 `advance(idle+1d)`）——于是真实条件是
+`START + 1d ≥ 墙钟`，**引信恰好一天**。探针读数：row.updated_at =
+`2026-10-14T04:04:37Z` vs cutoff `2026-10-14T04:00:00Z`，差 4 分钟，
+「等小林」被判成没空闲；同文件另两条同形钉引信 11 天与 2 天，所以最先炸的
+是引信最短的那条。修法照抄仓库已有手法（`test_activity_autonomy._
+seed_stalled_candidate` 对同一张表做同一件事）：`_step` 把行回拨到假时钟
+纪元，`START` 保持硬编码（本文件钉的全是**时长**不是日历），再加一条直接
+读回 `updated_at` 的护栏钉——删掉回拨当场红，而不是几个月后由一条行为断言
+红。不做：不给 `ActivityStore` 加 `now` 注入（生产写路径的时钟注入属 ADR
+级改动；`life.py` 的 `GoalStore`/`InitiativeStore` 已有 `clock:` 形，但本片
+不为尚不存在的需求铺路）；不横扫所有 `FakeClock` 文件——注入 `now` 的生产
+入口只有三处，喂 `project_next_steps` 的只有这一个文件未回拨（排查读数见
+spec §6.3）。教训：**钉「时长」的测试不能把假时钟放在墙上**；最小推进量
+（`idle+1d`）是最短的引信；全量门红要先分辨「被改动弄红」与「被日历弄红」。
+累计全量 pytest **2401 passed / 9 skipped / 3 xfailed**，ruff 全范围绿，
+DOC_CLAIMS_OK。诚实记录：上一片的 10 skipped 在本机不可复现（现仅
+`test_salience_cues.py:462` 的 9 个参数化用例 skip，sqlite-vec /
+sqlcipher3 / Git Bash 三处条件 skip 本次全未触发），历史读数不改写。
+`fake-clock-wall-clock-epoch-20261014.md`；`test_waiting_vs_stalled.py`
++1（10 passed）。
+
+**当前增量（2026-10-14；§16/§17 验收审计——十条从「有覆盖」变成可
+核对的钉）**：§16 首版五条与 §17 验收五条在十余份切片文档里被反复
+声明「有覆盖」，但没有任何一处可被机器核对——本片逐条探察后把十条
+各钉成一条可执行断言或一条引用钉，并给出诚实缺口清单。§16 五钉：
+Need 五种 ⊆ NEED_IDS 八信号；{project, activity} ⊆ GOAL_TYPES +
+fresh schema 有 goal_steps（Action）；ACTIVITY_MODES == 四型（等值
+不是子集，挡第五种 mode 混入）；"project" in GOAL_TYPES + shared_
+projects 表在（能力级覆盖非特定实例）；AgendaStore.view 可调用
+（「休眠恢复」无可钉专词——作息状态机与 life.status 是两个概念，
+探察曾误记 872dbee 用 sleep/wake，tests/ 零命中，如实记录不发明）。
+§17 五引用钉读专用测试文件源文本防条款标记被静默删除（不 import
+不执行，零回归面）：criterion 1→reading_progress、2→waiting_vs_
+stalled、3→goal_status_terminal_guard、4→needs_signals（「不责备」
+是结构性的：needs 只产候选不产文本责备，钉产生候选的闸）、5→
+activity_outcome+retry_adaptation。诚实缺口进模块 docstring：H1 需
+真人实测、F1/F2 外部条件项、三条都不装钉（装了就是假的机器可核对
+性）。选型时评估过 candidate 生命周期（过期政策是发明）、set_goal_
+status 操作者身份（她没有任何能完成目标的生产入口，YAGNI）、§5
+arbitration 接入 explain（initiative_candidates 是 0029 另一套体系，
+reason 已有）——都不是缺口，本片是当下唯一零发明的收口。
+`goals-life-acceptance-audit-20261014.md`；`test_goals_life_v1_audit
+.py` 10 个。教训：create_engine/apply_migrations 是 async 协程（初版
+当同步调用报 TypeError）；改函数体为 async 时 def 行要一起改。
+累计全量 pytest **2401 passed / 9 skipped / 3 xfailed**（2389 + 本片 10 +
+上一条增量的护栏 1 = 2400；实际多 1 是上一切片记为 skipped 的环境条件
+测试本机已满足而转绿，对账见上一条增量），**无迁移**（仍 48）、无协议、
+无 IPC、不动生产源码，ruff 全范围绿。诚实记录：H1/F1/F2 三条非机器
+可核对项不装钉；§17-4 不断言「无责备文本」（弱断言典范）；引用钉钉住
+「文件还在」不等于钉住「文件还绿」——本片末道门红的正是 §17-2 引用钉
+指向的那份文件（见上一条增量）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
