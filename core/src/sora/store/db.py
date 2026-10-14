@@ -7,6 +7,32 @@ from typing import Any
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+
+class SchemaTooNewError(RuntimeError):
+    """The database is a LATER generation than this binary understands.
+
+    11.10's 「旧二进制拒写新库」. Without this, an older binary opens a
+    newer database, sees no *missing* migration (the check was one-way: "ids
+    I know that the db lacks"), and writes happily into columns its code has
+    never heard of -- while believing itself up to date.
+
+    The message names both generations and lists the ids it does not
+    recognise, so an operator can see WHAT is new rather than only that
+    something is.
+    """
+
+    def __init__(self, *, db_generation: str, binary_generation: str, unknown: list[str]) -> None:
+        self.db_generation = db_generation
+        self.binary_generation = binary_generation
+        self.unknown = unknown
+        shown = ", ".join(unknown[:5]) + ("…" if len(unknown) > 5 else "")
+        super().__init__(
+            f"database schema is newer than this build: db is at {db_generation}, "
+            f"this build knows up to {binary_generation}. "
+            f"unknown migrations: {shown or '(none named)'}. "
+            "Upgrade the application; this build will not write to this database."
+        )
+
 INITIAL_MIGRATION_ID = "0001_initial"
 ASSETS_MIGRATION_ID = "0002_assets"
 CONVERSATION_MIGRATION_ID = "0004_conversation"
@@ -522,6 +548,43 @@ async def _apply_0043_needs(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_needs_tables(conn)
 
 
+def _refuse_if_db_is_newer(recorded: set[str]) -> None:
+    """Raise when the database carries migrations this build cannot place.
+
+    Two ways a recorded id can be "ahead" of this build, both refused:
+
+    - it IS in the plan but past the point this build knows (a genuinely newer
+      release recorded it);
+    - it is NOT in the plan at all -- a naming scheme this build has never
+      seen. Un-placeable is treated as newer, because the alternative is
+      guessing "it is probably old", which is the exact failure this guard
+      exists to prevent.
+
+    Position in ``MIGRATION_IDS`` is the comparison, never the id strings:
+    ``0010_self_relationship`` vs ``0009_appraisal_emotion`` compare the
+    wrong way as text only by luck of zero padding, and any future
+    non-prefixed or renumbered id would break it outright.
+    """
+    order = {migration_id: position for position, migration_id in enumerate(MIGRATION_IDS)}
+    known_last = len(MIGRATION_IDS) - 1
+    db_last = max((order[mid] for mid in recorded if mid in order), default=-1)
+    unplaceable = sorted(mid for mid in recorded if mid not in order)
+    if db_last > known_last or unplaceable:
+        # An unplaceable id is the most informative answer when one exists: it
+        # names something this build genuinely cannot place, whereas the last
+        # positioned id is merely "the newest one I happen to recognise". The
+        # latter is still reported (as binary_generation) and the full list of
+        # unrecognised ids is on `unknown`, so nothing is lost either way.
+        db_generation = unplaceable[-1] if unplaceable else MIGRATION_IDS[db_last]
+        raise SchemaTooNewError(
+            db_generation=db_generation,
+            binary_generation=MIGRATION_IDS[known_last],
+            unknown=sorted(
+                [MIGRATION_IDS[i] for i in range(known_last + 1, db_last + 1)] + unplaceable
+            ),
+        )
+
+
 async def apply_migrations(engine: AsyncEngine) -> list[str]:
     """Apply every not-yet-recorded migration once, in MIGRATION_IDS order.
 
@@ -531,6 +594,14 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
     migration still commits its own id, and the whole run shares one
     transaction, so an interrupted run leaves the database on a migration
     boundary exactly as before.
+
+    Refuses to touch a database from a LATER generation (11.10's 旧二进制拒写
+    新库). The one-way check that used to exist -- "ids I know that the db
+    lacks" -- is exactly backwards for this: an old binary sees nothing
+    missing and writes into columns it has never heard of. Generation is
+    compared by POSITION in MIGRATION_IDS, never by comparing the id strings,
+    because the ids are name-prefixed and their lexicographic order is not
+    their sequence order.
     """
     applied: list[str] = []
     async with engine.begin() as conn:
@@ -549,6 +620,11 @@ async def apply_migrations(engine: AsyncEngine) -> list[str]:
         existing = {
             row[0] for row in (await conn.execute(text("SELECT id FROM schema_migrations"))).all()
         }
+
+        # Refuse a NEWER database before applying anything. Raised inside this
+        # transaction, so a refused open writes nothing at all -- not even a
+        # migration this build could have run.
+        _refuse_if_db_is_newer(existing)
 
         async def _record(migration_id: str) -> None:
             await conn.execute(

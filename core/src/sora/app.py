@@ -80,6 +80,7 @@ from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
+    SchemaTooNewError,
     apply_migrations,
     create_engine,
     dispose_engine,
@@ -199,7 +200,21 @@ async def open_store(
     if pending is not None:
         logger.warning("applied pending restore: %s", pending)
     engine = await create_engine(paths.db_path)
-    applied = await apply_migrations(engine)
+    try:
+        applied = await apply_migrations(engine)
+    except SchemaTooNewError as exc:
+        # 11.10 旧二进制拒写新库. The refusal is the point; a bare traceback is
+        # not. Say what is new, what this build knows, and that nothing was
+        # written -- an operator reading the log must be able to act on it
+        # without re-deriving the state from the schema.
+        logger.error(
+            "refusing to open a database from a later schema generation: %s "
+            "(this build knows up to %s; unrecognised: %s). Nothing was written.",
+            exc.db_generation,
+            exc.binary_generation,
+            ", ".join(exc.unknown) or "(none named)",
+        )
+        raise
     await write_app_meta(engine, core_version=__version__, protocol_v=PROTOCOL_V)
     return paths, engine, applied
 

@@ -1,4 +1,5 @@
 from sora.store.db import (
+    SchemaTooNewError,
     apply_migrations,
     create_engine,
     dispose_engine,
@@ -20,6 +21,7 @@ __all__ = [
     "LocalObjectStore",
     "ObjectStoreError",
     "Sensitivity",
+    "SchemaTooNewError",
     "apply_migrations",
     "create_engine",
     "dispose_engine",
