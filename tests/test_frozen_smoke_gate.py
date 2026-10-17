@@ -164,6 +164,39 @@ def test_a_failed_build_does_not_destroy_the_working_one() -> None:
     )
 
 
+def test_a_failed_build_leaves_no_staging_litter() -> None:
+    """Every failure path must remove the staging ROOT, not just its child.
+
+    Measured (2026-10-17): a build that failed in Analysis left an empty
+    `dist-staging/` beside `dist/`, because cleanup targeted `$staging`
+    (`dist-staging/sora-core`) which that failure never created. An empty
+    staging root next to a working `dist/` reads as "a build directory that
+    failed to fill" -- the impression this whole rewrite exists to avoid, and
+    the reason a reader would go looking for a build problem that is not there.
+
+    Both failure paths are covered: PyInstaller's non-zero exit, and the
+    "reported success but the tree is unusable" branch. A test that only checked
+    one of them would pass while the other still leaked.
+    """
+    src = _build_source()
+    # Every `exit` inside the build must be preceded by a staging-root removal.
+    # Counting is the point: a new failure path added later without cleanup
+    # changes the counts and fails here.
+    exits = [ln for ln in src.splitlines() if ln.strip().startswith("exit ")]
+    cleanups = [ln for ln in src.splitlines() if "Remove-Item" in ln and "$stagingRoot" in ln]
+    assert exits, "the build has no exit paths; this test would be vacuous"
+    assert len(cleanups) >= len(exits), (
+        f"{len(exits)} exit path(s) but only {len(cleanups)} staging-root"
+        f" cleanup(s); a failure path can leave litter: exits={exits}"
+    )
+    # And the cleanup must target the ROOT: removing `$staging` alone is the bug.
+    for line in cleanups:
+        assert "$stagingRoot" in line, line
+    assert not any(
+        "Remove-Item" in ln and "$staging " in ln for ln in src.splitlines()
+    ), "a failure path still removes only the `sora-core` child, not the root"
+
+
 def test_staging_keeps_the_pyinstaller_name_because_the_exe_name_is_load_bearing() -> None:
     """`--name` drives both the output directory AND the executable name.
 

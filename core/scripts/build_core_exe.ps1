@@ -5,9 +5,15 @@
 # stock Windows box refuses unsigned scripts, so the bare `powershell -File`
 # form fails with "is not digitally signed" before the build starts.
 #
-# This deletes dist/ before building, so an interrupted run leaves an exe with
-# no `_internal/` tree -- a launcher with no interpreter. `frozen_smoke.py`
-# reports that as FROZEN_SMOKE_INCOMPLETE rather than as a Core READY defect.
+# This builds into a staging directory and swaps only after the result is
+# verified (see `Test-FrozenBuild` and the swap at the end). An interrupted or
+# failed build therefore leaves the previous artifact in place, untouched.
+#
+# That was not always true: until 2026-10-17 this script removed `dist/` first,
+# so a failure anywhere cost the machine its working artifact -- and a COLLECT
+# that died partway left an exe with no `_internal/` tree, i.e. a launcher with
+# no interpreter, which runs and prints nothing. `frozen_smoke.py` reports that
+# as FROZEN_SMOKE_INCOMPLETE rather than as a Core READY defect.
 $ErrorActionPreference = "Stop"
 $core = $PSScriptRoot
 if ((Split-Path -Leaf $core) -eq "scripts") {
@@ -114,7 +120,12 @@ if ($LASTEXITCODE -ne 0) {
     } else {
         Write-Host "there was no previous build at $dist"
     }
-    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+    # Remove the whole staging ROOT, not just `$staging`. Measured: a build that
+    # failed in Analysis left an empty `dist-staging/` next to `dist/`, because
+    # the removal below only targeted the `sora-core` child that never got
+    # created. An empty staging root beside `dist/` reads as "a build directory
+    # that failed to fill", which is the impression this script exists to avoid.
+    if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
     exit $LASTEXITCODE
 }
 
@@ -122,7 +133,7 @@ if ($LASTEXITCODE -ne 0) {
 if (-not (Test-FrozenBuild $staging)) {
     Write-Host "PyInstaller reported success but $staging is not a usable build"
     Write-Host "(missing sora-core.exe or _internal/); not touching $dist"
-    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+    if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
     exit 1
 }
 
