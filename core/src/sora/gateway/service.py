@@ -3,19 +3,21 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import socket
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
 
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.gateway.adapters.qq_bot import QqBotAdapter
 from sora.gateway.config import (
     MAX_REPLY_CHARS,
     MAX_TEXT_CHARS,
     GatewayConfig,
     IncomingMessage,
     MessageKey,
+    QqBotConfig,
 )
 from sora.gateway.http import GatewayError, create_gateway_app
 from sora.gateway.store import GatewayStore, route_key
@@ -40,7 +42,14 @@ class _Job:
 
 
 class LocalChannelGateway:
-    def __init__(self, ctx: Any, engine: AsyncEngine, config: GatewayConfig) -> None:
+    def __init__(
+        self,
+        ctx: Any,
+        engine: AsyncEngine,
+        config: GatewayConfig,
+        *,
+        qq_config: QqBotConfig | None = None,
+    ) -> None:
         self.ctx = ctx
         self.config = config
         self.store = GatewayStore(engine)
@@ -49,6 +58,19 @@ class LocalChannelGateway:
             self.state = "starting"
         self.error = config.error
         self.port: int | None = None
+        # Native adapters are outbound (QQ pushes events to us), so they do not
+        # go through the loopback listener -- but they do share this gateway's
+        # claims, dedupe, admission lock and run ownership. Holding them here
+        # (rather than on CoreContext) keeps their lifecycle in one place:
+        # start()/close() below. See adapters/qq_bot.py.
+        self.adapters: dict[str, Any] = {}
+        if qq_config is not None and qq_config.configured:
+            self.adapters[QqBotAdapter.name] = QqBotAdapter(self, qq_config)
+        # True once the claim tables exist and stale claims are recovered. The
+        # HTTP path additionally needs the listener; a native adapter does not,
+        # so an unrelated port conflict must not take the QQ path down with it.
+        self._dispatch_ready = False
+        self._started = False
         self._admission = asyncio.Lock()
         self._jobs: dict[tuple[str, str], _Job] = {}
         self._server: _EmbeddedServer | None = None
@@ -73,7 +95,12 @@ class LocalChannelGateway:
             "max_text_chars": MAX_TEXT_CHARS,
             "timeout_s": self.config.timeout_s,
             "error": self.error,
-            "native_adapters": [],
+            # Only adapters that are actually enabled (credentials present, or a
+            # credential error worth surfacing). Zero config lists nothing.
+            "native_adapters": sorted(self.adapters),
+            "adapters": {
+                name: adapter.status() for name, adapter in sorted(self.adapters.items())
+            },
         }
 
     async def desktop_snapshot(self) -> dict:
@@ -87,17 +114,47 @@ class LocalChannelGateway:
         return snapshot
 
     async def start(self) -> None:
-        if self.state != "starting":
-            return
+        """Prepare shared storage, open the listener, start every adapter.
+
+        Re-entrant on purpose: adapters can be registered after the first call
+        (a platform added at runtime, or a test pointing one at a local fake
+        service), and each one still needs the shared claim tables. Everything
+        inside is idempotent.
+        """
+        first = not self._started
+        self._started = True
+        # Storage is shared: the loopback listener and every outbound adapter
+        # take claims from the same tables. Prepare it before either path runs.
+        # A gateway whose config was rejected (invalid token/allowlist) has
+        # nothing to prepare -- touching the schema for it would be a side
+        # effect of a configuration error, which is exactly what the existing
+        # zero-config contract forbids.
+        if (self.state == "starting" or self.adapters) and not self._dispatch_ready:
+            failure = await self._prepare_storage()
+            if failure is not None:
+                if self.state == "starting":
+                    self.state, self.error = "unavailable", failure
+                for adapter in self.adapters.values():
+                    adapter.mark_unavailable(failure)
+                return
+        if first and self.state == "starting":
+            await self._start_listener()
+        for adapter in self.adapters.values():
+            await adapter.start()
+
+    async def _prepare_storage(self) -> str | None:
+        """Create/recover the claim tables. Error code, or None when ready."""
         if self.ctx.runs is None or self.ctx.conversations is None:
-            self.state, self.error = "unavailable", "core_unavailable"
-            return
+            return "core_unavailable"
         try:
             await self.store.ensure_schema()
             await self.store.recover()
         except Exception:
-            self.state, self.error = "unavailable", "storage_unavailable"
-            return
+            return "storage_unavailable"
+        self._dispatch_ready = True
+        return None
+
+    async def _start_listener(self) -> None:
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             sock.bind(("127.0.0.1", self.config.port))
@@ -147,6 +204,13 @@ class LocalChannelGateway:
                 self.port = None
 
     async def close(self) -> None:
+        # Outbound adapters go first: they are the ones with runs in flight, and
+        # they stop through the same ``cancel()`` the loopback bridge uses.
+        # Closing them is not conditional on the listener ever having started.
+        for adapter in self.adapters.values():
+            with suppress(Exception):
+                await adapter.close()
+        self._dispatch_ready = False
         if self.state in {"disabled", "misconfigured", "stopped"}:
             return
         async with self._admission:
@@ -171,7 +235,16 @@ class LocalChannelGateway:
         identity = (route, message.message_id)
         digest = hashlib.sha256(message.text.encode("utf-8")).hexdigest()
         async with self._admission:
-            if self.state != "listening":
+            # Gate on storage readiness, not on the loopback listener's state.
+            # A native adapter (QQ pushes events to us) reaches submit() without
+            # the HTTP listener ever binding -- that is the whole point of
+            # §2.2 -- and `test_adapter_works_without_the_loopback_listener`
+            # pins it: the gateway is `disabled` with `port is None` while the
+            # adapter still runs a real Core turn. Keying this on
+            # `state == "listening"` would make every outbound adapter dead on
+            # arrival, and the failure would look like "the reply never came"
+            # rather than like a state check.
+            if not self._dispatch_ready:
                 raise GatewayError("unavailable", 503)
             row = await self.store.get(*identity)
             duplicate = row is not None
@@ -220,6 +293,14 @@ class LocalChannelGateway:
         if row is None:
             raise GatewayError("not_found", 404)
         status = row["status"]
+        if status == "deferred":
+            # The row is `deferred` (that status *is* the park queue, read by
+            # `conversation.deferred_messages`), but the bridge vocabulary has
+            # no such word: to a sender a parked message is simply not answered
+            # yet. Reporting the storage status verbatim would leak an internal
+            # state name onto the wire and change the shape every existing
+            # bridge already parses, so the wire stays `pending`.
+            status = "pending"
         reply = None
         code = row["error_code"]
         if status == "completed":
@@ -251,6 +332,12 @@ class LocalChannelGateway:
             "pending": 202,
             "running": 202,
             "cancelling": 202,
+            # A parked message is **accepted**, not refused: the reply hold means
+            # "kept and answered when she is around again". Without this entry
+            # the map raised KeyError on the deferred claim, which the HTTP
+            # layer surfaced as a 500/409 -- telling the sender their message
+            # had failed at exactly the moment the product promises to keep it.
+            "deferred": 202,
             "cancelled": 409,
             "interrupted": 409,
             "timed_out": 504,
@@ -307,6 +394,17 @@ class LocalChannelGateway:
                 started = await self.ctx.runs.send(
                     conversation_id=job.conversation_id, text=text, nickname=nickname
                 )
+                if started.get("deferred"):
+                    # The reply hold parked this message: "kept and answered
+                    # when she is around again", not a failure. `send` answers
+                    # a parked message with `{"deferred": True, ...}` and **no
+                    # run_id**, so reading `started["run_id"]` here raised
+                    # KeyError, the fail-soft catch below relabelled it
+                    # `interrupted`, and a late-night message was told it had
+                    # failed. Record the park and return without dispatching:
+                    # there is no run to settle.
+                    await self.store.attach(job.route, job.message_id, started)
+                    return
                 job.run_id = started["run_id"]
                 await self.store.attach(job.route, job.message_id, started)
                 while True:

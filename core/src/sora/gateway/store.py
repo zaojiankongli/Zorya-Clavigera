@@ -56,6 +56,27 @@ class GatewayStore:
                 )
             """)
             )
+            # When the adapter actually handed this reply to the platform.
+            #
+            # `status = 'completed'` means Core finished the *run*, which is not
+            # the same fact as "the reader saw it": the platform can reject the
+            # send (429 etc.) after the run completed. The adapter needs the
+            # second fact to tell a replay it should ignore (bubble already
+            # delivered) from one it must retry (bubble never went out), and the
+            # two are indistinguishable from `status` alone.
+            #
+            # Owned here rather than in the migration chain: this table belongs
+            # to the gateway (`ensure_schema`), not to the ADR-04 core schema.
+            columns = {
+                row[1]
+                for row in (
+                    await conn.execute(text("PRAGMA table_info(gateway_requests)"))
+                ).fetchall()
+            }
+            if "reply_sent_at" not in columns:
+                await conn.execute(
+                    text("ALTER TABLE gateway_requests ADD COLUMN reply_sent_at TEXT")
+                )
 
     async def recover(self) -> None:
         # Core recovery runs first. A dispatch interrupted before its IDs were saved
@@ -167,6 +188,17 @@ class GatewayStore:
             )
 
     async def attach(self, route: str, message_id: str, started: dict[str, Any]) -> None:
+        if started.get("deferred"):
+            # A parked message has no run to attach: ``runs.send`` answered with
+            # ``{"deferred": True, ...}`` and **no** run_id. Reading the key
+            # here raised KeyError, which propagated into ``_execute``'s
+            # fail-soft catch and relabelled the claim ``interrupted`` -- so a
+            # message the product deliberately kept was reported to the sender
+            # as failed. Record the park instead, and keep run_id NULL: nothing
+            # is running, and restart recovery must not treat it as a
+            # half-finished dispatch.
+            await self.park(route, message_id)
+            return
         async with self.engine.begin() as conn:
             await conn.execute(
                 text("""
@@ -181,6 +213,25 @@ class GatewayStore:
                     "mid": message_id,
                     "now": datetime.now(UTC).isoformat(),
                 },
+            )
+
+    async def park(self, route: str, message_id: str) -> None:
+        """Mark a claim ``deferred``: accepted and queued, not failed.
+
+        The status column *is* the queue (`conversation.deferred_messages`
+        reads it), and restart recovery only relabels pending/running/
+        cancelling claims -- so a deferred row survives ``recover()`` as
+        deferred. That is what makes "kept and answered when she is around
+        again" survivable across a restart.
+        """
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text("""
+                UPDATE gateway_requests SET status = 'deferred', run_id = NULL,
+                    updated_at = :now
+                WHERE route_key = :route AND message_id = :mid
+            """),
+                {"route": route, "mid": message_id, "now": datetime.now(UTC).isoformat()},
             )
 
     async def finish(
@@ -200,6 +251,44 @@ class GatewayStore:
                     "now": datetime.now(UTC).isoformat(),
                 },
             )
+
+    async def mark_reply_sent(self, route: str, message_id: str) -> None:
+        """记下「这条回复已经交到平台手上」。
+
+        与 ``finish(status='completed')`` 是两件事：后者说回合跑完了，这个说气泡
+        真的出去了。适配器重放时要靠它区分「已经发过，别再发」与「回合完成了但
+        没发出去，必须补发」。
+        """
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text("""
+                UPDATE gateway_requests SET reply_sent_at = :now
+                    WHERE route_key = :route AND message_id = :mid
+            """),
+                {
+                    "now": datetime.now(UTC).isoformat(),
+                    "route": route,
+                    "mid": message_id,
+                },
+            )
+
+    async def reply_was_sent(self, route: str, message_id: str) -> bool:
+        """``mark_reply_sent`` 记过没有。查询失败由调用方决定偏置。"""
+        async with self.engine.connect() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text("""
+                    SELECT reply_sent_at FROM gateway_requests
+                        WHERE route_key = :route AND message_id = :mid
+                """),
+                        {"route": route, "mid": message_id},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        return bool(row and row.get("reply_sent_at"))
 
     async def outcome(self, row: dict[str, Any]) -> dict[str, Any] | None:
         async with self.engine.connect() as conn:

@@ -1,19 +1,36 @@
 ---
 feature: desktop-channel-gateway
 status: implemented-verified
-updated: 2026-09-19
+updated: 2026-10-16
 ---
 
 # Desktop Channel Gateway (Core)
+
+> **2026-10-16 勘误**：本文下方 §「Delivered Boundary」原文写着本网关
+> 「does not … implement a native platform adapter」，状态表的
+> `native_adapters` 也写作 `[]  // none implemented`。**那条边界已在同日被
+> `qq-official-adapter-20261016.md` 扩展**：新增了第一个原生平台适配器
+> （QQ 官方机器人，出站 WS + REST）。本文其余契约（loopback HTTP 入口、
+> 四字段信封、幂等、202 重发、路由与记忆语义）**全部不变**；
+> `native_adapters` 现在按实际启用情况返回（零配置时仍为空）。
+> 下面 §「Platform Adapter Choices Still Pending」改为记录**已选与未选**。
 
 ## Delivered Boundary
 
 An opt-in local HTTP server accepts messages from separately operated QQ, WeChat,
 or custom bridges. It shares the desktop Core's RunController, ConversationStore,
-cognition, persona, relationship and tool approval policy. It does not log into
-platforms, implement a native platform adapter, register callbacks, or send any
-external messages. The bridge initiates each request and receives a final text
+cognition, persona, relationship and tool approval policy. The HTTP endpoint
+itself does not log into platforms, register platform callbacks, or send any
+external messages: the bridge initiates each request and receives a final text
 reply for that request, or a bounded pending/terminal response.
+
+**A native platform adapter is a separate, opt-in layer on top of this endpoint**
+(`sora/gateway/adapters/`, first one: QQ official bot, 2026-10-16). It is outbound
+(connects to the platform, receives pushed events, sends replies by REST) and so
+does **not** go through the loopback listener; it drives the *same*
+`LocalChannelGateway` in-process so claims, idempotency, admission limits, reply
+holds and route/memory semantics are identical. Zero credentials keep it
+disabled: no outbound connection, and `native_adapters` stays empty.
 
 The listener is fixed to IPv4 `127.0.0.1`, separate from desktop IPC. There is no
 host setting, outbound connector, CORS support, bridge WebSocket, or Core admin
@@ -201,7 +218,8 @@ Envelope of type `gateway.status` and empty payload. The reply has type
   max_text_chars: number;    // 4096
   timeout_s: number;         // default 60
   error: string | null;
-  native_adapters: [];       // none implemented
+  native_adapters: string[]; // enabled adapter names; [] when unconfigured
+  adapters?: Record<string, unknown>; // per-adapter state: no secrets, no openids
 }
 ```
 
@@ -212,21 +230,21 @@ Error codes: `invalid_enabled`, `invalid_token`, `shared_shell_token`,
 `invalid_allowlist`, `invalid_limits`, `core_unavailable`, `storage_unavailable`,
 `bind_failed`, `listener_failed`. No new protocol type class/schema is introduced.
 
-## Platform Adapter Choices Still Pending
+## Platform Adapter Choices
 
-QQ official bot APIs use registered bot/application identities with approved scopes
-and supported event types. A bot is not a logged-in personal QQ account. OneBot
-bridges expose a different event/send contract and require a chosen implementation,
-event identity verification and account configuration. None is bundled or claimed
-as working by this local endpoint.
+平台适配器分**已选**与**未选**两类，避免把「接口存在」读成「平台已接通」。
 
-WeChat public-account APIs, WeCom application/customer-contact APIs and personal
-WeChat sessions are different products and authorization models. A WeCom robot
-webhook is not a general personal-account inbox. Personal-account automation is
-not implied by accepting `channel: "wechat"`; any chosen bridge must establish its
-own supported access and authenticated event contract. Official, OneBot, WeCom,
-personal-account and custom adapters await the user's account/credential choices
-and separate authorization for external message sending.
+**已选（2026-10-16）**：**QQ 官方机器人**——注册的 bot/application 身份 + 官方事件/发送
+契约，出站 WS 收事件、REST 发回复，实现在 `sora/gateway/adapters/qq_bot.py`，
+契约与验收见 `qq-official-adapter-20261016.md`。它**不是**登录个人 QQ 号：
+bot 与个人账号是不同产品。诚实边界照旧——**真实 QQ 号收发尚未验收**（协议细节未经
+官方文档核对，需用户拿真凭据联调后才能声称可用）。
+
+**未选**：OneBot 桥接（事件/发送契约不同，需选定实现与事件身份校验）、
+WeChat 公众平台 / 企业微信应用 / 个人微信会话（三者是不同产品与授权模型；
+个人微信无官方 API，hook 方案有封号风险，用户已决定搁置）、custom。
+接受 `channel: "wechat"` **不代表**个人号自动化被支持；每个平台都要各自建立
+受支持的访问方式与已鉴权的事件契约，并单独授权对外发送。
 
 ## Verification
 
