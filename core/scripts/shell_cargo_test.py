@@ -27,6 +27,23 @@ CRATE = ROOT / "shell" / "src-tauri"
 TIMEOUT_S = 1800
 _RESULT = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed")
 
+# Pin the scratch root before spawning anything, like every other gate script.
+#
+# Measured (2026-10-18): on this machine `tempfile.gettempdir()` falls back to
+# `core/` because `%TEMP%` refuses file creation. `run_bounded` then writes its
+# output capture there, and the compiler/linker it spawns inherits that TEMP --
+# `link.exe` fails with `LNK1104: 无法打开文件 ...\lnk{...}.tmp`, and the gate
+# reports CARGO_TEST_FAILED with exit 101 while `cargo test` run from a normal
+# shell succeeds. The failure looks like a Rust build error and is not one.
+#
+# `tests/test_temp_root.py`'s predicate gate did not catch this script because it
+# only looks for a script that creates a temporary root *itself*; this one
+# delegates that to `run_bounded`, which the predicate does not follow.
+from sora.scratch import pin_scratch_root  # noqa: E402
+
+pin_scratch_root()
+
+
 
 def parse_cargo_summary(output: str) -> tuple[int, int, int]:
     """Return (passed, failed, targets_with_no_tests) from ``cargo test`` output."""

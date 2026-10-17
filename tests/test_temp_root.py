@@ -72,7 +72,7 @@ def test_sqlite_can_create_files_in_its_temp_directory() -> None:
             probe.unlink()
 
 
-GATE_ENTRIES = ("perf_all.py", "eval_all.py", "acceptance_smoke.py")
+GATE_ENTRIES = ("perf_all.py", "eval_all.py", "acceptance_smoke.py", "shell_cargo_test.py")
 SCRIPTS = REPO_ROOT / "core" / "scripts"
 # Two script roots exist (AGENTS.md layout lists a top-level scripts/ as well), and
 # scripts/eval_memory_quality.py was registered as an evaluation entry while its pin
@@ -159,6 +159,18 @@ def test_the_orchestrating_gates_pin_before_they_spawn() -> None:
     perf_all.py and eval_all.py create no scratch of their own, so the scan above cannot
     see them -- which is exactly why they are named here: a child inherits the redirect
     only if the orchestrator set it first.
+
+    `shell_cargo_test.py` was missing from this list until 2026-10-18, and the cost was
+    measured rather than imagined: this machine's ``tempfile.gettempdir()`` resolves to
+    ``core/`` (the ambient %TEMP% refuses file creation), so ``run_bounded`` wrote its
+    output capture there and the compiler/linker it spawns inherited that TEMP.
+    ``link.exe`` then failed with ``LNK1104: 无法打开文件 ...lnk{...}.tmp`` and the gate
+    reported ``CARGO_TEST_FAILED`` with exit 101 -- a *build* error for what was really
+    a scratch-root problem. Run from a normal shell, the same ``cargo test`` succeeded.
+
+    The scan above could not catch it because that script creates no temporary root
+    itself; it delegates to ``run_bounded``. Any script that only *spawns* belongs on
+    this list, so the list is the place to look when a new gate appears.
     """
 
     for name in GATE_ENTRIES:

@@ -738,6 +738,39 @@ impl Drop for CoreSupervisor {
 mod tests {
     use super::*;
 
+    /// A scratch directory the test process is actually allowed to write.
+    ///
+    /// `std::env::temp_dir()` is not a reliable choice here. Measured on this
+    /// machine (2026-10-17/18): the `cargo test` binary is denied with
+    /// `os error 5 (拒绝访问)` on `%TEMP%`, `%LOCALAPPDATA%` **and**
+    /// `C:\Windows\Temp`, while the same code compiled standalone with `rustc`
+    /// writes to those paths fine. A write to the *current directory* succeeds
+    /// in both cases. So the restriction belongs to the test binary's token, not
+    /// to the paths and not to this code.
+    ///
+    /// Four tests used `temp_dir()` and all four failed for that reason; the
+    /// other 25 passed. `/target/` is gitignored, which makes it the natural
+    /// place for scratch that must never be committed.
+    ///
+    /// Falls back to `temp_dir()` when the current directory is not writable, so
+    /// this still works on a machine where the restriction is absent.
+    fn test_scratch_root(tag: &str) -> std::path::PathBuf {
+        let unique = format!("{tag}-{}", std::process::id());
+        let candidates = [
+            std::env::current_dir().unwrap_or_default().join("target").join("test-scratch"),
+            std::env::temp_dir(),
+        ];
+        for base in candidates {
+            let dir = base.join(&unique);
+            if std::fs::create_dir_all(&dir).is_ok() {
+                return dir;
+            }
+        }
+        // Last resort: hand back the temp path so the failure names the real
+        // location instead of an invented one.
+        std::env::temp_dir().join(unique)
+    }
+
     #[test]
     fn parse_ready_basic() {
         let line = r"SORA_CORE_READY version=0.1.0 protocol_v=1 token=abc123 host=127.0.0.1 port=18765 data_dir=C:\Users\x\Sora\data migrations=0001_initial,0002_assets";
@@ -781,7 +814,7 @@ mod tests {
 
     #[test]
     fn provider_env_roundtrip_and_missing_file() {
-        let dir = std::env::temp_dir().join(format!("sora-provider-env-test-{}", std::process::id()));
+        let dir = test_scratch_root("sora-provider-env-test");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("config").join("provider-env.json");
 
@@ -895,7 +928,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn secrets_are_encrypted_at_rest_and_roundtrip() {
-        let dir = std::env::temp_dir().join(format!("sora-provider-dpapi-{}", std::process::id()));
+        let dir = test_scratch_root("sora-provider-dpapi");
         let _ = std::fs::remove_dir_all(&dir);
         let path = dir.join("config").join("provider-env.json");
 
@@ -1066,7 +1099,7 @@ mod tests {
         let previous = std::env::var("SORA_CORE_CMD").ok();
         std::env::set_var("SORA_CORE_CMD", format!("{program} {flag} {script}"));
 
-        let root = std::env::temp_dir().join(format!("sora-sup-{}", std::process::id()));
+        let root = test_scratch_root("sora-sup");
         let _ = std::fs::remove_dir_all(&root);
         let mut sup = CoreSupervisor::new(root.clone(), root.clone());
 
@@ -1116,7 +1149,7 @@ mod tests {
         let previous = std::env::var("SORA_CORE_CMD").ok();
         std::env::set_var("SORA_CORE_CMD", format!("{program} {flag} {script}"));
 
-        let root = std::env::temp_dir().join(format!("sora-sup-err-{}", std::process::id()));
+        let root = test_scratch_root("sora-sup-err");
         let _ = std::fs::remove_dir_all(&root);
         let mut sup = CoreSupervisor::new(root.clone(), root.clone());
 
