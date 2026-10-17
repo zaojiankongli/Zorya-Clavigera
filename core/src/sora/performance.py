@@ -478,6 +478,23 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
             True,
         ),
+        # The cheap half of the frozen check, and the only part that runs before
+        # a push. `frozen-smoke` starts the packaged Core, so it is long_running
+        # and `--quick` skips it -- which is how a freeze 14 rounds old went
+        # unnoticed (frozen_smoke.py's own docstring records it). This one only
+        # compares modification times and always exits 0, printing
+        # FROZEN_CURRENT / FROZEN_STALE for a reader or a wrapper to act on.
+        # `gates=True` because making a stale artifact visible is the point;
+        # the exit code stays 0 so it cannot redden developers who have not
+        # re-frozen.
+        PerformanceSpec(
+            "frozen-staleness",
+            "frozen_staleness.py",
+            "the packaged Core contains the current source (or says it does not)",
+            "distribution",
+            True,
+            False,
+        ),
         PerformanceSpec(
             "hotpath-plans",
             "explain_hotpaths.py",

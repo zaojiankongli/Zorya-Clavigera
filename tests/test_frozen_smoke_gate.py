@@ -49,8 +49,15 @@ def test_no_build_skips_rather_than_fails() -> None:
     # The skip must be keyed on the exe's absence and return success. Read the
     # block up to the next top-level statement rather than splitting on the
     # marker: the `return 0` follows the prints, not the message itself.
-    head = src.split("if not EXE.exists():")[1]
-    block = head.split("\n    if ")[0]
+    #
+    # There are now TWO `if not EXE.exists():` branches -- the `--staleness-only`
+    # fast path (which prints FROZEN_ABSENT) and this one -- so splitting on the
+    # first occurrence lands in the wrong block. Anchor on the marker that
+    # belongs to this branch and read backwards instead.
+    marker_at = src.index("FROZEN_SMOKE_SKIPPED")
+    head = src[:marker_at]
+    block = head[head.rindex("if not EXE.exists():") :] + src[marker_at:]
+    block = block.split("\n    if ")[0]
     assert "FROZEN_SMOKE_SKIPPED" in block, "the absent-exe branch must skip"
     assert "return 0" in block, "the exe-absent path must succeed, not fail"
 
@@ -236,3 +243,39 @@ def test_the_staging_root_is_ignored_by_git() -> None:
     text = ignore.read_text(encoding="utf-8")
     assert "dist-staging/" in text, "the staging root is not ignored"
 
+
+def test_the_cheap_staleness_member_runs_in_the_quick_gate() -> None:
+    """A stale freeze must be visible to automation, not only to a reader.
+
+    `frozen-smoke` starts the packaged Core, so it is `long_running` and
+    `perf_all --quick` skips it. That is exactly how a freeze 14 rounds old went
+    unnoticed. `frozen-staleness` is the cheap half: one directory walk, no
+    build, no process start, so it fits in the fast gate.
+
+    Both properties are pinned here rather than in prose:
+      * it is a catalog member with `long_running=False` (so `--quick` runs it);
+      * it exits 0 in every case -- absent, incomplete, stale, current -- because
+        a non-zero exit would redden every developer who has not re-frozen and
+        they would learn to ignore the member.
+    """
+    from sora.performance import PERFORMANCE_SPECS
+
+    matches = [s for s in PERFORMANCE_SPECS if s.id == "frozen-staleness"]
+    assert len(matches) == 1, f"expected one frozen-staleness member, got {matches}"
+    spec = matches[0]
+    assert spec.script == "frozen_staleness.py"
+    assert spec.long_running is False, (
+        "a long_running member is skipped by --quick, which defeats the purpose"
+    )
+    assert spec.gates is True
+
+    script = Path(__file__).resolve().parents[1] / "core" / "scripts" / spec.script
+    src = script.read_text(encoding="utf-8")
+    # Every outcome must be a printed marker plus a zero exit.
+    for marker in ("FROZEN_CURRENT", "FROZEN_STALE", "FROZEN_ABSENT",
+                   "FROZEN_INCOMPLETE"):
+        assert marker in src, f"{marker} is not emitted"
+    assert "return 0" in src and "return 1" not in src, (
+        "this member must never fail the gate: staleness is a local condition and"
+        " a red member would be ignored"
+    )
