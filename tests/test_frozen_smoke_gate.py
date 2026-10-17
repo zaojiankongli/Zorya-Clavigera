@@ -28,6 +28,9 @@ from pathlib import Path
 SCRIPT = (
     Path(__file__).resolve().parents[1] / "core" / "scripts" / "frozen_smoke.py"
 )
+BUILD_SCRIPT = (
+    Path(__file__).resolve().parents[1] / "core" / "scripts" / "build_core_exe.ps1"
+)
 
 
 def _source() -> str:
@@ -124,3 +127,79 @@ def test_staleness_compares_against_packaged_code_only() -> None:
     assert "src" in scope and "sora" in scope
     for excluded in ('"../tests"', '"tests"', '"shell"'):
         assert excluded not in scope, f"staleness must not scan {excluded}"
+
+
+def _build_source() -> str:
+    assert BUILD_SCRIPT.is_file(), f"{BUILD_SCRIPT} is missing"
+    return BUILD_SCRIPT.read_text(encoding="utf-8")
+
+
+def test_a_failed_build_does_not_destroy_the_working_one() -> None:
+    """The build must not delete the good artifact before it has a new one.
+
+    Until 2026-10-17 `build_core_exe.ps1` removed `dist/sora-core` on its first
+    line and only then ran PyInstaller. A build that failed -- or that died in
+    COLLECT, the last step -- therefore left the machine with no runnable
+    artifact, or with an exe and no `_internal/` beside it. That partial shape
+    is what round 14 found: a 12 MB launcher that prints nothing, which the gate
+    reported as "could not parse READY line: ''" -- a Core-looking diagnosis for
+    an artifact problem.
+
+    A working build is a real asset; the replacement must be verified first.
+    """
+    src = _build_source()
+    assert "dist-staging" in src, "the build no longer stages"
+    assert "Test-FrozenBuild" in src, "there is no usability check to gate the swap"
+    # The swap must be the only place `$dist` is deleted, and it must come after
+    # the staging tree was proven usable.
+    deletes = [
+        line
+        for line in src.splitlines()
+        if "Remove-Item" in line and "$dist" in line
+    ]
+    assert len(deletes) == 1, f"expected exactly one removal of $dist, got {deletes}"
+    guard_at = src.index("Test-FrozenBuild $staging")
+    assert guard_at < src.index(deletes[0]), (
+        "the old build is removed before staging is known to be usable"
+    )
+
+
+def test_staging_keeps_the_pyinstaller_name_because_the_exe_name_is_load_bearing() -> None:
+    """`--name` drives both the output directory AND the executable name.
+
+    Building the staging tree as `sora-core-staging` produces
+    `sora-core-staging/sora-core-staging.exe`. That looks like a complete build
+    -- it has `_internal/` -- and would swap into place and pass a mere
+    directory check, while `core_process.rs` goes on looking for exactly
+    `dist/sora-core/sora-core.exe` and falls back to `uv run`. That is how a
+    very expensive mistake stays invisible: the app still starts, just from
+    source, so nothing looks wrong.
+
+    Only the *location* may differ, via `--distpath`.
+    """
+    src = _build_source()
+    assert '"--name", "sora-core",' in src, (
+        "the staging build must keep --name sora-core so the exe keeps its name"
+    )
+    assert '"--name", "sora-core-staging"' not in src, (
+        "naming the build after the staging dir renames the executable too"
+    )
+    assert '"--distpath"' in src, "no separate output location for staging"
+    # And the check that decides "usable" must require this exact exe name.
+    check = src.split("function Test-FrozenBuild")[1].split("\n}")[0]
+    assert "sora-core.exe" in check and "_internal" in check, (
+        "usability must require both the interpreter tree and the exe name"
+    )
+
+
+def test_the_staging_root_is_ignored_by_git() -> None:
+    """A failed build leaves a half-built tree where `dist/` does not cover it.
+
+    `.gitignore` has `dist/`, which matches that exact name -- not
+    `dist-staging/`. Without a rule the partial tree is untracked-but-visible,
+    one `git add -A` away from being committed as if it were source.
+    """
+    ignore = Path(__file__).resolve().parents[1] / ".gitignore"
+    text = ignore.read_text(encoding="utf-8")
+    assert "dist-staging/" in text, "the staging root is not ignored"
+

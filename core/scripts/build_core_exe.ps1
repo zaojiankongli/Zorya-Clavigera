@@ -18,7 +18,40 @@ Set-Location $core
 $dist = Join-Path $core "dist\sora-core"
 $work = Join-Path $core "build\pyinstaller"
 
-if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+# Build into a staging dir and swap only after the build succeeds.
+#
+# Until 2026-10-17 this removed `$dist` first and then built. A failure anywhere
+# in the build therefore left the machine with **no** working artifact -- and if
+# PyInstaller died partway through COLLECT (the last step, which is what creates
+# the output tree) it left an exe with no `_internal/` beside it, which is a
+# launcher with no interpreter. Running that exe prints nothing at all, and the
+# gate reported "could not parse READY line: ''" -- a diagnosis pointing at
+# Core's READY protocol while the artifact was the problem.
+#
+# The old artifact is a real thing that works. Deleting it before knowing the
+# replacement works is how a broken build costs a working one.
+#
+# Staging keeps `--name sora-core`, because PyInstaller names BOTH the output
+# directory and the executable after it: building as `sora-core-staging` yields
+# `sora-core-staging/sora-core-staging.exe`. The exe's name is load-bearing --
+# `core_process.rs` looks for exactly `dist/sora-core/sora-core.exe` -- so a
+# staging build must produce the same filename. Only the directory location
+# differs, via `--distpath`.
+$stagingRoot = Join-Path $core "dist-staging"
+$staging = Join-Path $stagingRoot "sora-core"
+
+# `_internal` is written AFTER the exe (verified: exe 13:24:08, _internal
+# 13:24:10), so the exe alone is not evidence of a usable build -- the tree is
+# complete only once `_internal/` exists next to it. Both names are checked
+# because a build made with the wrong `--name` has the tree but not this exe.
+function Test-FrozenBuild([string]$path) {
+    return (Test-Path (Join-Path $path "sora-core.exe")) -and
+           (Test-Path (Join-Path $path "_internal"))
+}
+
+if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
+# --clean governs PyInstaller's own cache; the work dir is safe to drop because
+# it is rebuilt from scratch on every run.
 if (Test-Path $work) { Remove-Item -Recurse -Force $work }
 
 $py = Join-Path $core ".venv\Scripts\python.exe"
@@ -49,11 +82,10 @@ $pyArgs.AddRange([string[]]@(
     "--hidden-import", "uvicorn.protocols.websockets.auto",
     "--hidden-import", "uvicorn.lifespan.on",
     "--collect-submodules", "sora",
-    "--distpath", (Join-Path $core "dist"),
+    "--distpath", $stagingRoot,
     "--workpath", $work,
     "--specpath", $work
 ))
-
 $vecOk = $false
 try {
     $vecDll = & $py -c "import sqlite_vec,os; print(os.path.dirname(sqlite_vec.__file__))"
@@ -75,7 +107,34 @@ if (-not $vecOk) {
 $entry = Join-Path $core "sora_entry.py"
 Write-Host "PyInstaller $entry"
 & $py -m PyInstaller @pyArgs $entry
-if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+if ($LASTEXITCODE -ne 0) {
+    Write-Host "build FAILED (exit $LASTEXITCODE); leaving the existing artifact untouched"
+    if (Test-Path $dist) {
+        Write-Host "the previous build at $dist is unchanged and still runnable"
+    } else {
+        Write-Host "there was no previous build at $dist"
+    }
+    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+    exit $LASTEXITCODE
+}
+
+# Success means the staging tree is complete. Only now is the old one replaced.
+if (-not (Test-FrozenBuild $staging)) {
+    Write-Host "PyInstaller reported success but $staging is not a usable build"
+    Write-Host "(missing sora-core.exe or _internal/); not touching $dist"
+    if (Test-Path $staging) { Remove-Item -Recurse -Force $staging }
+    exit 1
+}
+
+if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
+Move-Item -LiteralPath $staging -Destination $dist
+if (-not (Test-FrozenBuild $dist)) {
+    Write-Host "the swap did not produce a usable build at $dist"
+    exit 1
+}
+# Move-Item leaves the now-empty staging root behind; an empty `dist-staging/`
+# next to `dist/` looks like a build directory that failed to fill.
+if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
 
 Write-Host "Built: $dist"
 Get-ChildItem $dist | Select-Object Name, Length

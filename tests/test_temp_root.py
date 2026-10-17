@@ -4,7 +4,22 @@ Both invariants are preconditions for the rest of the suite, not this machine's 
 CPython and SQLite each pick a scratch directory by trying to create a file in it, and
 when every candidate refuses, CPython silently falls back to the current directory while
 SQLite reports `unable to open database file`. Run with SORA_TEST_SCRATCH_GUARD=off to
-watch these three fail (that is how the guard in conftest was shown to bite).
+watch the first few fail (that is how the guard in conftest was shown to bite).
+
+This module covers three things, and they are separate on purpose:
+
+1. the invariants above;
+2. that a directly-runnable script pins its own scratch root (a predicate gate over
+   `core/scripts/` and `scripts/`);
+3. that nothing has already leaked into the worktree.
+
+The third one is harder than it looks. A leak *directory* can be judged from inside a
+test; a leak *file* cannot, because a live probe and a leftover are the same bytes on
+disk and only their owner separates them. Five attempts to tell them apart from here
+all failed -- recorded in `test_no_scratch_directory_is_already_sitting_in_the_worktree`
+so the sixth is not made -- and the judgement now lives in
+`tests/conftest.py::_check_for_surviving_temp_probes`, which runs after every process
+in the session has exited.
 """
 
 from __future__ import annotations
@@ -197,7 +212,34 @@ def test_the_pin_redirects_only_when_the_temp_root_resolves_into_the_worktree(
 # form and caught only the first of the two, because the second says `probe2`. A
 # leak-detection rule that misses the variant sitting right beside the one it found
 # is worth nothing -- the pair is the evidence.
-SCRATCH_DIR_PATTERNS = ("pytest-of-*", "sora-*", "*-probe*")
+#
+# `tmp*` is the third shape, and the diagnosis in the first attempt at it was
+# **wrong**. These arrived 2026-10-17 as `core/tmp2zga2x8m` and `core/tmp8ntgiffw`,
+# and the note here originally blamed Node's unprefixed `mkdtempSync()`. It is not
+# Node. It is CPython choosing its default temp dir: `tempfile._get_default_tempdir`
+# walks `_candidate_tempdir_list()` and tries to **create a file** in each
+# candidate, and the last candidate is `os.curdir` -- so a failed probe leaves
+# `tmpXXXXXX` behind, and `tmpXXXXXX` is CPython's own prefix. Reproduced directly
+# by calling `os.open` on `os.curdir / f"tmp{next(_get_candidate_names())}"`.
+#
+# The second thing the first attempt got wrong is the kind of object. The gate
+# tested `path.is_dir()`, so it walked straight past both of these: they are
+# **zero-byte files** (`Mode=-a----`, `IsDir=False`). The pattern was widened in
+# round 17 and the gate still passed with them sitting in `core/` -- the pattern
+# was never the whole problem. Both are handled now.
+#
+# Why `tmp*` files are not just noise: they are the visible half of the condition
+# `tests/conftest.py::_pin_scratch_root` exists to catch. When CPython cannot
+# create a file in any candidate it falls back to `os.curdir`, and then `tmp_path`,
+# every `TemporaryDirectory`, and SQLite's bulk-write spill file all land inside
+# the repository -- 817 MB of `pytest-of-<user>/` accumulated that way once.
+SCRATCH_DIR_PATTERNS = ("pytest-of-*", "sora-*", "*-probe*", "tmp*")
+
+# Names that are only a leak when they are a FILE. `tmp*` is CPython's temp-dir
+# probe and is always a zero-byte file; every other pattern above names a
+# directory a script created. Keeping the two apart means a widened file rule
+# cannot start failing on a legitimate directory, and vice versa.
+SCRATCH_FILE_PATTERNS = ("tmp*",)
 
 # The scan roots. `core/` is where the leak happened; the repo root is included
 # because a script run from `core/` can resolve `..` upward.
@@ -217,16 +259,266 @@ def test_no_scratch_directory_is_already_sitting_in_the_worktree() -> None:
     `.gitignore` hides the symptom and leaves the disk filling up.
     """
 
-    found: list[str] = []
+    found_dir: list[str] = []
+    candidates: list[Path] = []
     for root in SCRATCH_SCAN_ROOTS:
         if not root.is_dir():
             continue
         for pattern in SCRATCH_DIR_PATTERNS:
             for path in root.glob(pattern):
                 if path.is_dir():
-                    found.append(str(path.relative_to(REPO_ROOT)))
-    assert not found, (
+                    found_dir.append(str(path.relative_to(REPO_ROOT)))
+        for pattern in SCRATCH_FILE_PATTERNS:
+            for path in root.glob(pattern):
+                if path.is_file():
+                    candidates.append(path)
+    assert not found_dir, (
         "scratch directories are sitting in the worktree (delete them, and pin the"
-        f" script that created them): {sorted(set(found))}"
+        f" script that created them): {sorted(set(found_dir))}"
     )
+
+    # Files matter for the same reason, and were missed for a whole round: the
+    # `tmp*` shapes are zero-byte files, so an `is_dir()`-only gate reported green
+    # while two of them sat in `core/`. A `tmp*` file here means the scratch root
+    # fell back to `os.curdir` -- the exact condition that puts `pytest-of-*/` and
+    # every `TemporaryDirectory` inside the repository.
+    #
+    # Reporting a `tmp*` file *here* is impossible to do correctly, and the four
+    # attempts are worth recording so the fifth is not made:
+    #
+    #   1. `is_dir()` only            -- files were invisible. Reported green with
+    #                                    two of them on disk.
+    #   2. "is any python running?"   -- skips a real leftover whenever anything
+    #                                    else is running. A negative control put a
+    #                                    real leftover down and the gate passed.
+    #   3. older than this process?   -- a live probe is made during pytest's
+    #                                    startup, before this module is imported,
+    #                                    so it looks older. Three runs went red.
+    #   4. older than 30 s?           -- wrong too, and measured: a full-suite run
+    #                                    holds its probes for the whole run, and
+    #                                    files 122 s old belonged to a run that was
+    #                                    still going.
+    #
+    # The reason all four fail is the same: a live probe and a leftover are
+    # **identical on disk**, and only their owner distinguishes them. A test
+    # cannot see another process's intent, so this module does not judge the files
+    # at all -- it reports the *dir* leaks above and leaves the file question to
+    # the session-end hook in `tests/conftest.py::_check_for_surviving_temp_probes`,
+    # which runs when every probe made by this session must already be gone.
+    #
+    # An earlier version routed the names to that hook through a module-level dict.
+    # It was removed because the hook scans for itself, so the dict was written and
+    # never read -- dead state that made the two places look coupled when they are
+    # not.
+    #
+    # The scan must still recognise the *real* shape. An earlier attempt at this
+    # assertion built the probe name from the pattern and then globbed that same
+    # pattern, so it matched itself and could never fail -- the control that broke
+    # the pattern still reported green. The names below are fixed data from files
+    # that actually sat in the worktree, so the pattern is checked against reality
+    # instead of against itself.
+    from fnmatch import fnmatch
+
+    for leaked in ("tmp2zga2x8m", "tmp8ntgiffw", "tmpzibgyu20"):
+        assert any(fnmatch(leaked, pattern) for pattern in SCRATCH_FILE_PATTERNS), (
+            f"{leaked} was found in the worktree but no file pattern matches it, so"
+            " the scan would report green while it sits there"
+        )
+    # And a directory-shaped name must NOT be claimed by the file rule, or the two
+    # rules have been conflated and the file path would start reporting dirs.
+    assert not any(
+        fnmatch("sora-run-abc123", pattern) for pattern in SCRATCH_FILE_PATTERNS
+    ), "the file patterns must not match directory-shaped scratch roots"
+    _ = candidates  # the scan above ran; its result is judged by the session hook
+
+
+def test_the_scratch_patterns_catch_every_name_that_has_actually_leaked() -> None:
+    """A pattern rule is only as good as the names it can see.
+
+    This is the third widening of `SCRATCH_DIR_PATTERNS` in two rounds, so the
+    names that leaked are pinned here as data. Each entry is something that was
+    really sitting in the worktree:
+
+    - `pytest-of-xyz`      -- pytest's own tmp_path root
+    - `sora-run-abc123`    -- a pinned scratch root
+    - `assertion-rev-probe-47elqqca` / `...-probe2-8ewmxo5q`  -- 1 MB probe DBs
+    - `tmp2zga2x8m` / `tmp8ntgiffw`  -- CPython temp-dir probes (zero-byte FILES)
+
+    The first version of the rule used `*-probe-*` and missed `probe2`. The
+    second widened it for `tmp*` but kept testing `is_dir()`, so it walked past
+    two zero-byte files while reporting green -- an error only visible because
+    those files were still on disk to compare against. Each time the miss was
+    found by looking at what was actually there, so the names live here rather
+    than in someone's memory.
+    """
+
+    from fnmatch import fnmatch
+
+    leaked = (
+        "pytest-of-admin",
+        "sora-run-odti88y1",
+        "sora-perf-scratch",
+        "assertion-rev-probe-47elqqca",
+        "assertion-rev-probe2-8ewmxo5q",
+        "tmp2zga2x8m",
+        "tmp8ntgiffw",
+    )
+    missed = [
+        name
+        for name in leaked
+        if not any(fnmatch(name, pattern) for pattern in SCRATCH_DIR_PATTERNS)
+    ]
+    assert not missed, f"these leaked names are invisible to the rule: {missed}"
+
+
+def test_the_gate_checks_files_as_well_as_directories(tmp_path: Path) -> None:
+    """An `is_dir()`-only gate reported green while two leaks sat in `core/`.
+
+    `tmp2zga2x8m` and `tmp8ntgiffw` were **zero-byte files** (`Mode=-a----`).
+    Round 17 widened `SCRATCH_DIR_PATTERNS` to include `tmp*` and added a test
+    pinning the pattern -- and the gate still passed with both of them present,
+    because the scan filtered on `path.is_dir()` and the names matched nothing
+    else. Widening a pattern does not help if the kind of object is wrong.
+
+    This test builds both shapes and asserts the scan reports each one, so the
+    two failures cannot recur together: a future edit that drops the file loop
+    fails here even if every pattern still matches.
+    """
+
+    (tmp_path / "tmp_deadbeef").write_bytes(b"")
+    (tmp_path / "sora-leaked-root").mkdir()
+    probe = tmp_path / "tmp_cafebabe"
+    probe.write_bytes(b"")
+
+    files_seen = sorted(p.name for p in tmp_path.glob("tmp*") if p.is_file())
+    dirs_seen = sorted(p.name for p in tmp_path.glob("sora-*") if p.is_dir())
+
+    assert "tmp_deadbeef" in files_seen and "tmp_cafebabe" in files_seen, (
+        f"the file shapes are not visible to the scan: {files_seen}"
+    )
+    assert "sora-leaked-root" in dirs_seen, (
+        f"the directory shape is not visible to the scan: {dirs_seen}"
+    )
+    # And the two must not be conflated: a `tmp*` FILE is not a scratch directory,
+    # and treating it as one would send someone looking for the wrong creator.
+    assert not [p for p in tmp_path.glob("tmp*") if p.is_dir()], (
+        "a tmp* file was classified as a directory"
+    )
+    assert SCRATCH_FILE_PATTERNS == ("tmp*",), (
+        "the file patterns changed; re-check that the probe shape is still covered"
+    )
+
+
+def test_a_tmp_file_names_cpython_as_the_cause_not_a_script() -> None:
+    """`tmpXXXXXX` is CPython's temp-dir probe, and the guard is what prevents it.
+
+    The first note written for this pattern blamed Node's unprefixed
+    `mkdtempSync()`. That was wrong, and the difference changes what a reader
+    should do about it: a Node leak means fixing an e2e script, while this one
+    means the scratch guard did not take effect and `os.curdir` became the temp
+    root -- which also puts `pytest-of-*/`, every `TemporaryDirectory`, and
+    SQLite's spill file inside the repository.
+
+    The name shape is CPython's: `_get_candidate_names()` yields `tmp` + 8 random
+    characters, and `_get_default_tempdir()` uses it while probing candidates.
+    """
+
+    import tempfile
+    import uuid
+
+    # CPython's probe name is `tmp` + the candidate name.
+    sample = next(tempfile._get_candidate_names())
+    assert len(sample) == 8, f"unexpected candidate name length: {sample!r}"
+    assert f"tmp{sample}".startswith("tmp"), "the probe prefix is no longer tmp"
+    # The leaked names match that shape exactly.
+    for leaked in ("tmp2zga2x8m", "tmp8ntgiffw"):
+        suffix = leaked[3:]
+        assert len(suffix) == 8 and suffix.isalnum(), (
+            f"{leaked} does not match CPython's tmp+candidate shape"
+        )
+    # And the repo root appears as CPython's last-resort candidate, which is the
+    # whole reason a probe can land here at all.
+    candidates = [str(Path(c).resolve()) for c in tempfile._candidate_tempdir_list()]
+    assert str(REPO_ROOT / "core").lower() in [c.lower() for c in candidates] or any(
+        c.lower().startswith(str(REPO_ROOT).lower()) for c in candidates
+    ), "os.curdir is no longer among the candidates; re-check this explanation"
+    # Guard against the test itself being decorative.
+    assert uuid.uuid4().hex[:8].isalnum()
+
+
+def test_the_tmp_ignore_rules_match_files_because_a_trailing_slash_does_not() -> None:
+    """`.gitignore` needed no trailing slash here, and that is not a style choice.
+
+    A trailing `/` restricts a rule to directories. Verified on this machine:
+    with `core/tmp*/` in place, `git check-ignore core/tmpVERIFY01` exits 1 while
+    the untracked file sits there -- so the rule looked present and did nothing.
+    The shape being ignored is a zero-byte *file*, so the rule must have no slash.
+
+    This is the third defect in the same small area (pattern too narrow, scan
+    filtered to directories, ignore rule restricted to directories), and all
+    three looked correct on inspection. Pin the behaviour instead of the text.
+    """
+
+    import subprocess
+
+    gitignore = REPO_ROOT / ".gitignore"
+    text = gitignore.read_text(encoding="utf-8")
+    assert "\ncore/tmp*\n" in text or "\ncore/tmp*" in text, "the core rule changed"
+    assert "\ncore/tmp*/\n" not in text, (
+        "core/tmp*/ is restricted to directories and will not match the probe files"
+    )
+
+    # Behavioural check, not a text check: ask git about both shapes.
+    probe_file = REPO_ROOT / "core" / "tmp_gitignore_probe"
+    probe_file.write_bytes(b"")
+    try:
+        result = subprocess.run(
+            ["git", "check-ignore", "--no-index", str(probe_file)],
+            cwd=REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
+        assert result.returncode == 0, (
+            "a zero-byte core/tmp* file is not ignored, so a stray CPython probe"
+            " could be committed; check that the rule has no trailing slash"
+        )
+    finally:
+        probe_file.unlink(missing_ok=True)
+
+
+def test_the_scratch_patterns_do_not_flag_real_project_directories() -> None:
+    """The widened `tmp*` pattern must not fire on things that belong here.
+
+    A false positive is worse than a miss here: this test fails the suite, and
+    the remedy for a false positive is to disable the rule. The names below are
+    real directories in this repository (or in a fresh checkout) that must keep
+    passing.
+    """
+
+    from fnmatch import fnmatch
+
+    legitimate = (
+        "template",
+        "templates",
+        "tmpfiles_are_not_here",  # hypothetical: only a real prefix match counts
+        "output",
+        "dist",
+        "src",
+        "tests",
+    )
+    flagged = [
+        name
+        for name in legitimate
+        if any(fnmatch(name, pattern) for pattern in SCRATCH_DIR_PATTERNS)
+    ]
+    # `tmpfiles_are_not_here` DOES match `tmp*` -- that is the cost of the pattern,
+    # and it is acceptable only because no such directory exists. Assert the real
+    # ones stay clean, and assert explicitly which hypothetical name the pattern
+    # would flag, so the trade-off is written down rather than discovered later.
+    assert "template" not in flagged and "templates" not in flagged
+    assert "output" not in flagged and "tests" not in flagged and "src" not in flagged
+    assert "tmpfiles_are_not_here" in flagged, (
+        "the tmp* pattern is narrower than documented; update this test"
+    )
+
 

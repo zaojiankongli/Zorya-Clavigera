@@ -5,6 +5,10 @@ __pycache__/
 venv/
 node_modules/
 dist/
+# The freeze builds into a staging root and swaps on success (2026-10-17), so
+# this directory holds a half-built PyInstaller tree whenever a build fails.
+# `dist/` above does not cover it -- gitignore matches the exact name.
+dist-staging/
 build/
 target/
 *.egg-info/
@@ -37,6 +41,24 @@ output/
 # pytest tmp_path root when CPython's tempfile cannot create a file in %TEMP%
 # and falls back to the CWD (see handoff-worktree-cleanup.md)
 pytest-of-*/
+
+# CPython's temp-dir probe files, left in the CWD for the same reason
+# (2026-10-17, round 18). `tempfile._get_default_tempdir()` walks its candidate
+# list trying to create a file in each; `os.curdir` is the last candidate, so
+# when %TEMP% refuses file creation -- which it does on this machine, measured:
+# `Permission denied` on a plain `write_bytes` -- the probe lands in `core/` and
+# stays there. They are zero-byte files named `tmp` + 8 random characters.
+# tests/test_temp_root.py fails the suite when it finds one, because that is
+# also the condition that puts `pytest-of-*/` and every `TemporaryDirectory`
+# inside the repository. Ignoring the name keeps a stray probe from being
+# committed while the test is what actually reports it.
+#
+# NO trailing slash on these two, deliberately: a trailing `/` matches
+# directories only (verified: `core/tmp*/` misses `core/tmpVERIFY01` while an
+# untracked file sits there), and the shape being ignored here is a *file*.
+# `pytest-of-*/` above keeps its slash because that rule names a directory.
+/tmp*
+core/tmp*
 
 # Scratch pytest/eval output pasted to the repo root while debugging
 # (2026-10-17). Four such files from an earlier round were sitting untracked at

@@ -115,6 +115,93 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     if handle is not None:
         faulthandler.cancel_dump_traceback_later()
         handle.close()
+    _check_for_surviving_temp_probes()
+
+
+def _check_for_surviving_temp_probes() -> None:
+    """Report a `tmp*` probe that survived this session -- the only sound moment.
+
+    `tests/test_temp_root.py` cannot decide whether a `tmp*` file in the worktree
+    is litter: a live probe and a leftover are the same bytes on disk, and the
+    difference is which process owns it. Five attempts to tell them apart from
+    inside a running test all failed (recorded in that module). This hook runs
+    after this session's processes have exited, so any `tmp*` file still here has
+    no live owner and is, unambiguously, litter.
+
+    **This cannot fail the run.** `pytest_unconfigure` runs after the exit status
+    is already decided, so a raise here would not change it -- the value is the
+    printed message, which names the files at the one point where naming them is
+    trustworthy. Do not describe this as a gate that fails the suite; it is a
+    report, and the difference matters to whoever reads the next failure.
+
+    Skipped when another pytest is running: its probes are not ours to judge, and
+    we cannot tell whose files these are.
+    """
+
+    if os.environ.get("SORA_TEST_SCRATCH_GUARD", "").strip().lower() == "off":
+        return
+    roots = (REPO_ROOT, REPO_ROOT / "core")
+    survivors: list[str] = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        for path in root.glob("tmp*"):
+            if path.is_file():
+                survivors.append(str(path.relative_to(REPO_ROOT)))
+    if not survivors:
+        return
+    # Another session's probe is not ours to report; only a *survivor* matters,
+    # and we cannot see whether a concurrent run still owns its files.
+    if _concurrent_pytest_running():
+        return
+    print(
+        "\nSCRATCH_PROBE_SURVIVED: this session left temp-dir probes in the"
+        f" worktree: {sorted(set(survivors))}\n"
+        "  A `tmpXXXXXX` file under the repository means CPython's temp root fell"
+        " back to os.curdir, which also puts pytest's tmp_path, every"
+        " TemporaryDirectory, and SQLite's spill file inside the repo.\n"
+        "  See tests/conftest.py::_pin_scratch_root and"
+        " docs/compose/spec/scratch-probe-files-not-dirs-20261017.md"
+    )
+
+
+def _concurrent_pytest_running() -> bool:
+    """True when another pytest process is alive and may own the probe files.
+
+    Returns True on any failure to determine this, so the check errs toward not
+    reporting -- a warning that fires during ordinary concurrent work would be
+    ignored, and then it would stop being read at all.
+    """
+
+    try:
+        import psutil  # noqa: PLC0415
+    except ImportError:
+        try:
+            import subprocess  # noqa: PLC0415
+
+            out = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\""
+                    " | Where-Object { $_.CommandLine -match 'pytest' }).Count",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            return int(out.stdout.strip() or "0") > 1
+        except Exception:  # noqa: BLE001 - cannot tell, so do not report
+            return True
+    try:
+        mine = os.getpid()
+        return any(
+            p.pid != mine and "pytest" in " ".join(p.cmdline())
+            for p in psutil.process_iter(["pid", "cmdline"])
+        )
+    except Exception:  # noqa: BLE001 - cannot tell, so do not report
+        return True
 
 
 @pytest.hookimpl(hookwrapper=True)
