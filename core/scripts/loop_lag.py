@@ -153,12 +153,15 @@ async def main() -> None:
                 lineage = LineageRegistry(lineage_engine)
                 await lineage.ensure()
             finally:
-                # Both handles, in one place, on every exit path. The first
-                # `dispose_engine(engine)` that used to sit above the `if obj_mb`
-                # was skipped entirely when the 20000-row insert raised.
+                # Only the FIRST engine is disposed here. `lineage_engine` must
+                # stay alive past this block: `reset_active` below uses
+                # `lineage._engine` to flip the instance state before each
+                # measured run, and disposing it here made that raise
+                # "unable to open database file" on an already-closed handle --
+                # measured, after the 20000-row insert started succeeding.
+                # Its lifetime is the whole iteration, so it is disposed after
+                # the measurement instead.
                 await dispose_engine(engine)
-                if lineage_engine is not None:
-                    await dispose_engine(lineage_engine)
 
         # Bind the loop variables explicitly. This function is defined inside the
         # "for rows, obj_mb in ..." loop and called later, so a closure that read

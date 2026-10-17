@@ -292,11 +292,31 @@ def _sqlite_url(db_path: Path) -> str:
 # synchronous=NORMAL is the documented WAL pairing: a transaction stays durable
 # across an application crash; only an OS-level crash can lose the newest
 # commits, which is the accepted trade for a single-user local companion.
+#
+# cache_size is raised off SQLite's 2 MB default. Measured 2026-10-18
+# (`scripts/loop_lag.py`, which inserts 20000 rows into `messages` in one
+# transaction): with the default cache the insert aborts at **row 19960** with
+# `sqlite3.OperationalError: unable to open database file`, and the abort point
+# tracks BYTES rather than rows -- a 120-char payload fails at row 17685, not
+# 19960. Splitting into 1000-row transactions also avoids it, as does raising the
+# cache. The threshold sits between 8 MB and 16 MB:
+#
+#     cache_size=-2048   -> FAILED at 19960
+#     cache_size=-8192   -> FAILED at 19960
+#     cache_size=-16384  -> 20000 rows OK
+#     cache_size=-32768  -> 20000 rows OK
+#
+# 16 MB is chosen because it is the smallest value measured to work, not because
+# it is round. This is a page cache (memory, per connection), not a file size
+# limit: a bounce to disk mid-transaction is what fails, and the message names
+# the file rather than the cache, which is why this looked like a path bug for
+# three rounds.
 _CONNECTION_PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys=ON",
     "PRAGMA busy_timeout=5000",
     "PRAGMA journal_mode=WAL",
     "PRAGMA synchronous=NORMAL",
+    "PRAGMA cache_size=-16384",
 )
 
 
