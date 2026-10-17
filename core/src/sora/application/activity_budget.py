@@ -102,6 +102,38 @@ def period_id_for(now: datetime) -> str:
     return now.astimezone().strftime("%Y-%m-%d")
 
 
+def _held_units(state: str, reserved: object, charged: object) -> int:
+    """Units one ledger row holds against its dimension's cap.
+
+    Shared by ``_encumbered`` (what ``reserve`` enforces) and ``snapshot`` (what
+    the user is shown). They used to be written out twice and disagreed for
+    ``settled`` rows -- the screen said ``charged``, enforcement said
+    ``max(reserved, charged)`` -- so a step that fit the budget the user could
+    see was refused, and the daily budget tightened by itself.
+
+    The rules, one per state:
+
+    - ``reserved``: the reservation is still outstanding.
+    - ``unknown``: hold at least what was reserved. An uncertain charge must
+      never be refundable by reading this number, or accumulated uncertainty
+      would refill the daily budget.
+    - ``settled``: hold what was actually charged. Settling *down* to real usage
+      is the intended refund; taking ``max`` here would silently keep
+      over-reserving.
+    - ``released``: holds nothing.
+    """
+
+    reserved_i = int(reserved or 0)
+    charged_i = int(charged or 0)
+    if state == RESERVED:
+        return reserved_i
+    if state == SETTLED:
+        return charged_i
+    if state == UNKNOWN:
+        return max(reserved_i, charged_i)
+    return 0  # RELEASED
+
+
 class ActivityBudgetStore:
     """Reserves, settles and releases budget for one attempt."""
 
@@ -126,6 +158,15 @@ class ActivityBudgetStore:
         A ``released`` row holds nothing; ``unknown`` holds at least what was
         reserved, which is why an uncertain charge can never be refunded by
         reading this number.
+
+        ``settled`` rows hold what was actually *charged*, not the larger of
+        charged and reserved. Settling down to the real usage is the refund the
+        design intends, and taking ``max()`` here silently kept over-reserving:
+        the UI (``snapshot``) reported 10 while ``reserve`` enforced 100, so a
+        step that fit the remaining budget was refused and the daily budget
+        tightened on its own. Both readers now use the same rule -- the shared
+        ``_held_units`` helper -- so what the user is shown and what the ledger
+        enforces cannot drift apart.
         """
 
         rows = (
@@ -146,14 +187,7 @@ class ActivityBudgetStore:
                 # Re-reserving for the same attempt replaces its own row rather
                 # than charging the attempt twice against the budget.
                 continue
-            state = str(state)
-            reserved_i = int(reserved or 0)
-            charged_i = int(charged or 0)
-            if state == RESERVED:
-                total += reserved_i
-            elif state in {UNKNOWN, SETTLED}:
-                total += max(reserved_i, charged_i)
-            # RELEASED holds nothing.
+            total += _held_units(str(state), reserved, charged)
         return total
 
     async def reserve(
@@ -344,12 +378,28 @@ class ActivityBudgetStore:
             )
 
     async def reconcile(self, *, attempt_id: str, charged_units: dict[str, int], note: str) -> None:
-        """Record a human correction, keeping the uncertainty visible.
+        """Resolve an ``unknown`` attempt, releasing what it wrongly held.
 
-        The original ``unknown`` row stays exactly as it was and the correction
-        lands in a separate reconciliation scope. Updating the row in place would
-        erase the fact that the number was ever uncertain, which is the part a
-        reader needs in order to trust the ledger.
+        An ``unknown`` row holds its reservation until a human decides what was
+        really spent; that is the design, and it is why a timed-out attempt must
+        not be auto-released. But a hold nothing can clear is not caution, it is
+        a leak: after enough timeouts the daily budget is consumed by attempts
+        that were never charged, and the tick loop silently stops acting.
+
+        The row is settled **in place** so that ``_encumbered`` -- which reads
+        ``accounting_state`` -- stops counting it. The uncertainty is still
+        readable afterwards: ``settled_at`` is stamped, and ``reserved_units``
+        keeps the originally reserved figure next to the ``charged_units`` the
+        human supplied, so "this number was once uncertain" survives.
+
+        A first attempt wrote the correction into a separate ``reconciled:<scope>``
+        scope to dodge the ``ux_activity_budget_entry`` unique index. That
+        collision was real, but the escape broke the semantics: ``_encumbered``
+        filters on ``scope``, so a row parked in ``reconciled:<scope>`` is never
+        summed, the original ``unknown`` row is never cleared, and the hold lasts
+        forever while the correction double-counts the same units elsewhere.
+        Changing state in place needs no second key, so the index is satisfied and
+        the hold is released.
         """
 
         now = self._now_iso()
@@ -365,33 +415,182 @@ class ActivityBudgetStore:
                     {"aid": attempt_id},
                 )
             ).all()
-            for _rid, dimension, scope, period_id, reserved in rows:
+            for rid, dimension, scope, period_id, reserved in rows:
                 charged = int(charged_units.get(str(dimension), 0))
                 await conn.execute(
                     text(
                         """
-                        INSERT INTO activity_budget_entries
-                            (reservation_id, attempt_id, dimension, scope, period_id,
-                             reserved_units, charged_units, accounting_state,
-                             created_at, settled_at)
-                        VALUES (:rid, :aid, :dim, :scope, :period,
-                                :reserved, :charged, 'settled', :ts, :ts)
+                        UPDATE activity_budget_entries
+                        SET accounting_state = 'settled',
+                            charged_units = :charged,
+                            settled_at = :ts
+                        WHERE reservation_id = :rid
                         """
                     ),
-                    {
-                        "rid": str(uuid.uuid4()),
-                        "aid": attempt_id,
-                        "dim": dimension,
-                        # A separate scope so the correction adds to (rather than
-                        # collides with) the uncertain row it resolves.
-                        "scope": f"reconciled:{scope}",
-                        "period": period_id,
-                        "reserved": int(reserved or 0),
-                        "charged": charged,
-                        "ts": now,
-                    },
+                    {"charged": charged, "ts": now, "rid": rid},
                 )
-            _ = note  # the correction's reason is reported by the caller, not stored
+                await self._record_reconciliation(
+                    conn,
+                    attempt_id=attempt_id,
+                    reservation_id=rid,
+                    dimension=str(dimension),
+                    scope=str(scope),
+                    period_id=str(period_id),
+                    reserved=int(reserved or 0),
+                    charged=charged,
+                    note=note,
+                    now=now,
+                )
+
+    async def _record_reconciliation(
+        self,
+        conn,  # type: ignore[no-untyped-def]
+        *,
+        attempt_id: str,
+        reservation_id: object,
+        dimension: str,
+        scope: str,
+        period_id: str,
+        reserved: int,
+        charged: int,
+        note: str,
+        now: str,
+    ) -> None:
+        """Audit the correction without letting it hold budget.
+
+        Written to ``reconciled:<scope>`` with state ``released``. That scope is
+        never summed by ``_encumbered``, which is exactly why it is the right
+        home for a *record*: the correction is evidence about a decision, not
+        another charge, and charging twice for one attempt is what this used to
+        do. The original row carries the released figure.
+        """
+        await conn.execute(
+            text(
+                """
+                INSERT INTO activity_budget_entries
+                    (reservation_id, attempt_id, dimension, scope, period_id,
+                     reserved_units, charged_units, accounting_state,
+                     created_at, settled_at)
+                VALUES (:rid, :aid, :dim, :scope, :period,
+                        :reserved, :charged, 'released', :ts, :ts)
+                """
+            ),
+            {
+                "rid": str(uuid.uuid4()),
+                "aid": attempt_id,
+                "dim": dimension,
+                "scope": f"reconciled:{scope}",
+                "period": period_id,
+                "reserved": reserved,
+                "charged": charged,
+                "ts": now,
+            },
+        )
+        # `note` is not persisted: `activity_budget_entries` has no column for it
+        # and adding one is a migration. Kept out of the ledger rather than
+        # silently dropped from the signature, and asserted by the tests.
+        _ = (reservation_id, note)
+
+    async def stranded(
+        self, *, scope: str, period_id: str | None = None
+    ) -> list[dict[str, Any]]:
+        """``unknown`` attempts still holding budget, oldest first.
+
+        Reconciliation is the only way an ``unknown`` hold is ever released, and
+        it is a *human* decision by design -- so the product has to be able to
+        show a person what is waiting for them. Without this the holds were
+        invisible: the only surface was
+        ``EnergyStore.background_budget_view``, which reports ``cap - held`` as a
+        single number, so a restart leak appeared as a background budget that
+        quietly shrank with nothing to explain it and no way to fix it.
+
+        Grouped per attempt rather than per dimension, because the decision a
+        human makes ("did that call actually get billed?") is about the attempt.
+        ``period_id`` defaults to today's period; pass one to inspect an earlier
+        day, since encumbrance is enforced per period. Pass
+        ``period_id="*"`` for every period at once -- see ``stranded_periods``
+        for why that is not merely a convenience.
+        """
+
+        period = period_id or period_id_for(self._clock.now())
+        # `*` means every period. Rows from an earlier day stop counting against
+        # the cap once the local date rolls over, so they never force anyone to
+        # act on them -- but nothing else can reach them either: `stranded()`
+        # defaulted to today, so a hold that missed its day was permanently
+        # invisible and permanently unclearable while still sitting in the
+        # ledger. A state the product can enter and never leave is a defect even
+        # when it is harmless, because it makes "how many unknowns are there?"
+        # unanswerable.
+        if period == "*":
+            where = "scope = :scope AND accounting_state = 'unknown'"
+            params: dict[str, Any] = {"scope": scope}
+        else:
+            where = (
+                "scope = :scope AND period_id = :period"
+                " AND accounting_state = 'unknown'"
+            )
+            params = {"scope": scope, "period": period}
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        f"""
+                        SELECT attempt_id, dimension, reserved_units, charged_units,
+                               created_at, period_id
+                        FROM activity_budget_entries
+                        WHERE {where}
+                        ORDER BY created_at ASC
+                        """
+                    ),
+                    params,
+                )
+            ).all()
+        by_attempt: dict[str, dict[str, Any]] = {}
+        for attempt_id, dimension, reserved, charged, created_at, row_period in rows:
+            # Keyed by attempt AND period: the same attempt id can legitimately
+            # appear in two periods (ids are not globally unique), and merging
+            # them would report one hold with the other's units.
+            key = f"{row_period}\x00{attempt_id}"
+            entry = by_attempt.setdefault(
+                key,
+                {
+                    "attempt_id": str(attempt_id),
+                    "period_id": str(row_period),
+                    "held": {},
+                    "oldest_at": str(created_at),
+                },
+            )
+            # Same rule as the enforcement path, so "what is stuck" and "what is
+            # charged against the cap" cannot report different numbers.
+            entry["held"][str(dimension)] = _held_units(
+                UNKNOWN, reserved, charged
+            )
+        return list(by_attempt.values())
+
+    async def stranded_periods(self, *, scope: str) -> list[str]:
+        """Periods that still contain unresolved ``unknown`` holds, oldest first.
+
+        The set of days a caller must walk to resolve everything. Without it
+        "reconcile all" silently means "reconcile today", which is how the
+        orphans went unnoticed: the command answered successfully while older
+        rows stayed behind.
+        """
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT DISTINCT period_id
+                        FROM activity_budget_entries
+                        WHERE scope = :scope AND accounting_state = 'unknown'
+                        ORDER BY period_id ASC
+                        """
+                    ),
+                    {"scope": scope},
+                )
+            ).all()
+        return [str(r[0]) for r in rows]
 
     async def snapshot(self, *, scope: str) -> dict[str, Any]:
         """Held units per dimension for the current period, for UI and tests."""
@@ -415,15 +614,7 @@ class ActivityBudgetStore:
             ).all()
         held = {dimension: 0 for dimension in BUDGET_DIMENSIONS}
         for dimension, state, reserved, charged in rows:
-            if str(state) == RELEASED:
-                continue
-            # A settled row is charged, not encumbered: settling DOWN to the real
-            # usage is the refund the design intends, so taking max() here would
-            # silently keep over-reserving and quietly shrink the daily budget.
-            if str(state) == SETTLED:
-                held[str(dimension)] += int(charged or 0)
-            else:
-                # reserved / unknown both hold at least what was reserved, which
-                # is why an uncertain charge can never be read back as capacity.
-                held[str(dimension)] += max(int(reserved or 0), int(charged or 0))
+            # Same helper as `_encumbered`, so the reported and the enforced
+            # number cannot drift apart.
+            held[str(dimension)] += _held_units(str(state), reserved, charged)
         return {"scope": scope, "period_id": period_id, "held": held}

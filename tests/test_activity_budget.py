@@ -32,7 +32,6 @@ import pytest_asyncio
 
 from sora.application.activity import ActivityStore
 from sora.application.activity_budget import (
-    UNKNOWN,
     ActivityBudgetStore,
     BudgetLimits,
     period_id_for,
@@ -307,12 +306,29 @@ async def test_an_uncharged_dimension_is_not_written_as_zero_settlement(budget) 
 
 @pytest.mark.asyncio
 async def test_reconcile_appends_rather_than_overwrites(budget, engine) -> None:
-    """A human correction is visible next to the uncertainty it resolved."""
+    """A human correction is readable, AND it releases the units it resolved.
+
+    The audit half is the original claim: the reservation that was once uncertain
+    must stay legible, so ``reserved_units`` keeps the figure that was reserved
+    next to the ``charged_units`` the human supplied, plus a ``settled_at`` stamp.
+
+    The half that was missing: reconciliation has to *release*. It used to leave
+    the ``unknown`` row untouched and write the correction into a separate
+    ``reconciled:<scope>`` scope. ``_encumbered`` filters on ``scope``, so that
+    correction was never summed and the ``unknown`` hold lasted forever -- five
+    timed-out attempts could consume a whole daily budget with nothing ever
+    charged. A test that only counted states per attempt passed throughout.
+    """
 
     await budget.reserve(attempt_id="a1", scope="autonomy", limits=_limits(), units={})
     await budget.mark_unknown(attempt_id="a1")
+    held_before = (await budget.snapshot(scope="autonomy"))["held"]
+    assert held_before["request_count"] == 1, "the unknown row must hold first"
+
     await budget.reconcile(
-        attempt_id="a1", charged_units={"request_count": 1}, note="provider invoice"
+        attempt_id="a1",
+        charged_units={"request_count": 1, "input_tokens": 10, "output_tokens": 10},
+        note="provider invoice",
     )
     from sqlalchemy import text
 
@@ -320,13 +336,39 @@ async def test_reconcile_appends_rather_than_overwrites(budget, engine) -> None:
         rows = (
             await conn.execute(
                 text(
-                    "SELECT accounting_state, COUNT(*) FROM activity_budget_entries "
-                    "WHERE attempt_id = 'a1' GROUP BY accounting_state"
+                    "SELECT accounting_state, reserved_units, charged_units, dimension"
+                    " FROM activity_budget_entries"
+                    " WHERE attempt_id = 'a1' AND scope = 'autonomy'"
                 )
             )
         ).all()
-    states = {str(state) for state, _ in rows}
-    assert UNKNOWN in states and "settled" in states
+    states = {str(state) for state, _, _, _ in rows}
+    assert states == {"settled"}, f"the unknown hold must be resolved, got {states}"
+    # The uncertainty is still readable: the reserved figure survives beside the
+    # charged one, so a reader can see the number was once unknown and by how much.
+    reserved_by_dim = {str(dim): int(res or 0) for _, res, _, dim in rows}
+    charged_by_dim = {str(dim): int(ch or 0) for _, _, ch, dim in rows}
+    # `units={}` reserves no tokens: only the implied request_count.
+    assert reserved_by_dim["request_count"] == 1
+    assert charged_by_dim["input_tokens"] == 10
+
+    # Released: the units no longer count against the cap.
+    held_after = (await budget.snapshot(scope="autonomy"))["held"]
+    assert held_after["input_tokens"] == 10, held_after
+    assert held_after["output_tokens"] == 10, held_after
+
+    # And the correction is still on the record, in its own scope, holding nothing.
+    async with engine.connect() as conn:
+        audit = (
+            await conn.execute(
+                text(
+                    "SELECT accounting_state, COUNT(*) FROM activity_budget_entries"
+                    " WHERE attempt_id = 'a1' AND scope = 'reconciled:autonomy'"
+                    " GROUP BY accounting_state"
+                )
+            )
+        ).all()
+    assert {str(s) for s, _ in audit} == {"released"}, audit
 
 
 def test_period_id_follows_the_local_calendar_day() -> None:

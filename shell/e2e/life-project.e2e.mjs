@@ -43,6 +43,9 @@ const env = {
   ...process.env,
   SORA_MODEL_PROFILE: "offline-v1",
   SORA_VOICE_PROFILE: "disabled",
+  // SORA_PACING=off: no reply holds, no pacing coin -- a night run behaves
+  // like a day run (see presence/reply_pacing.py).
+  SORA_PACING: "off",
   TEMP: scratch,
   TMP: scratch,
   TMPDIR: scratch,

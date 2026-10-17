@@ -163,8 +163,10 @@ def test_migration_is_registered_in_the_ordered_list() -> None:
     )
 
     assert GOAL_TYPES_MIGRATION_ID in MIGRATION_IDS
+    assert PROJECT_DISAGREEMENTS_MIGRATION_ID in MIGRATION_IDS
     # Migrations only ever append, so the tail is where a NEW id has to
-    # appear: the positional pin moved at every goal/project slice since
-    # 0046 (0045 -> 0046 -> 0047 -> 0048 -> 0049). A positional pin that
-    # never moved would have gone green while registering nothing.
-    assert MIGRATION_IDS[-1] == PROJECT_DISAGREEMENTS_MIGRATION_ID
+    # appear: the positional pin moved at every goal/project/life slice
+    # since 0046 (0045 -> 0046 -> 0047 -> 0048 -> 0049 -> 0050 -> 0051 ->
+    # 0052 -> 0053). A positional pin that never moved would have gone green
+    # while registering nothing.
+    assert MIGRATION_IDS[-1] == "0053_skill_body_fingerprint"

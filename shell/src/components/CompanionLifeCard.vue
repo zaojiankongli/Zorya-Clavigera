@@ -6,16 +6,19 @@ import type { SendFn } from "./SettingsPanel.vue";
 // companion-life-slice §1/§2: one quiet card for HER side of the
 // relationship -- what her day looks like (phase from her own workday /
 // override) and what stage we are (朋友/挚友/..., named, never a score).
-// Display-only: the override editor stays out until the interaction design
-// settles; today the card answers "她现在在干嘛、我们是什么关系".
+// It stays display-first; the only controls are the exception buttons below:
+// recording a fact (a leave, a late finish) is not an editor, and the card
+// still answers "她现在在干嘛、我们是什么关系".
 const props = defineProps<{ send: SendFn; authed: boolean; snapshot?: { life?: LifeStatus; stage?: string | null; needs?: NeedsView | null } | null }>();
 
 type LifeStatus = {
   phase: string;
   summary: string;
   override: string | null;
+  override_until?: string | null;
   workday: { start: string; end: string };
   interests: { id: string; label: string; kind: string; strength: number }[];
+  today?: { kind: string; summary: string; at: string }[];
 };
 type Relationship = { stage?: string };
 type NeedsView = {
@@ -40,6 +43,15 @@ watch(
   { deep: true },
 );
 
+// The day record's timestamps are stored in UTC; the card shows the local
+// clock so 「她今天」 reads the same as the chat's 今天.
+const clockOf = (at: string) => {
+  const when = new Date(at);
+  return Number.isNaN(when.getTime())
+    ? ""
+    : when.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+};
+
 const phaseLabel = (phase: string) =>
   ({
     working: "工作时段",
@@ -50,7 +62,45 @@ const phaseLabel = (phase: string) =>
     sick_leave: "病假",
     personal_leave: "事假",
     busy: "在忙",
+    workday: "照常上班",
   })[phase] ?? phase;
+
+// A leave, a late finish, a day worked through the weekend: the card records
+// the fact so her phase follows it. She may also record a rest-day work
+// herself (the schedule producer does it from her own unfinished work), which
+// shows up here as the phase -- the card itself never writes on her behalf.
+const exceptionChoices: { kind: string; label: string; days?: number }[] = [
+  { kind: "vacation", label: "今天休假", days: 1 },
+  { kind: "sick_leave", label: "病假", days: 1 },
+  { kind: "personal_leave", label: "事假", days: 1 },
+  { kind: "busy", label: "在忙" },
+  { kind: "workday", label: "照常上班", days: 1 },
+  { kind: "overtime", label: "加班", days: 1 },
+];
+
+const saving = ref(false);
+
+async function setOverride(kind: string, days?: number) {
+  if (!props.authed || saving.value) return;
+  saving.value = true;
+  try {
+    const payload: Record<string, unknown> = { kind };
+    if (days !== undefined) payload.days = days;
+    const reply = await props.send("life.override_set", payload, ["life.state"]);
+    life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
+  } catch { /* quiet card; a refused exception needs no alarm */ }
+  finally { saving.value = false; }
+}
+
+async function clearOverride() {
+  if (!props.authed || saving.value) return;
+  saving.value = true;
+  try {
+    const reply = await props.send("life.override_clear", {}, ["life.state"]);
+    life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
+  } catch { /* quiet card */ }
+  finally { saving.value = false; }
+}
 
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
@@ -78,6 +128,15 @@ onMounted(() => void load());
       <span class="life-phase">{{ life.override ?? phaseLabel(life.phase) }}</span>
       <span class="life-summary">{{ life.summary }}</span>
     </div>
+    <div v-if="life.today && life.today.length" class="life-row today" data-testid="life-today">
+      <span class="muted">她今天：</span>
+      <span
+        v-for="entry in life.today.slice(0, 3)"
+        :key="entry.at + entry.summary"
+        class="life-day-item"
+        :title="entry.summary"
+      >{{ clockOf(entry.at) }} {{ entry.summary }}</span>
+    </div>
     <div v-if="stage" class="life-row" data-testid="life-stage">
       <Heart :size="14" />
       <span>{{ stageLine(stage) }}</span>
@@ -98,6 +157,24 @@ onMounted(() => void load());
         class="life-chip need"
       >{{ need.label }}{{ need.level_band === "high" ? "偏高" : "偏低" }}</span>
     </div>
+    <div class="life-row interests" data-testid="life-exceptions">
+      <span class="muted">今天：</span>
+      <button
+        v-for="choice in exceptionChoices"
+        :key="choice.kind"
+        type="button"
+        class="life-chip life-action"
+        :disabled="saving"
+        @click="setOverride(choice.kind, choice.days)"
+      >{{ choice.label }}</button>
+      <button
+        v-if="life.override"
+        type="button"
+        class="life-chip life-action"
+        :disabled="saving"
+        @click="clearOverride()"
+      >清除</button>
+    </div>
   </section>
 </template>
 
@@ -107,7 +184,45 @@ onMounted(() => void load());
 .life-phase { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
 .life-summary { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interests { flex-wrap: wrap; row-gap: 4px; }
+.today { flex-wrap: wrap; row-gap: 4px; }
+.life-day-item { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .life-chip { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); }
 .life-chip.need { color: var(--accent, #38634e); }
+.life-action { cursor: pointer; font-family: inherit; }
+.life-action:disabled { opacity: 0.5; cursor: default; }
 .muted { color: var(--muted); }
+@media (max-width: 700px) {
+  /* The conversation column at ≤700px is a fixed 484px at 390x844 and this card
+     is what grew: 「她今天」 plus the seven exception buttons took it from 58px
+     to 140px (the global button rule gives every chip a 36px box and 9/14
+     padding, so the control row wrapped onto two 36px lines, 76px for the row
+     alone). The send button sits 724 + card-height from the top, and the bottom
+     nav starts at 783 -- so the 82px of growth pushed the composer past it:
+     「更多」 from `.nav-rail` intercepted the send click (e2e_memory step 7) and
+     appearance.e2e's "mobile send button must be above navigation without
+     scrolling" failed. Nothing here is dropped: the control row is pinned to
+     the window's second line (it is the card's only interactive promise and
+     must never be pushed below the fold), the display-only rows follow and the
+     card scrolls vertically inside its own window, so the card can never grow
+     the composer out of the viewport again no matter what Core adds to
+     `life.today` or interests. */
+  .life-card { padding: 6px 10px; gap: 4px; max-height: 56px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; margin-bottom: 4px; }
+  .life-row { gap: 4px; }
+  .today, .interests { row-gap: 3px; }
+  .life-chip, .life-day-item { padding: 0 3px; }
+  /* The global rule (36px min-height, 9px/14px padding) is sized for a normal
+     button; at 10px chips it is what turned the control row into a 36px-tall
+     two-line block. min-height 0 + 3px side padding is what makes the widest
+     control row fit the 310px the card has at 390 -- measured, with Core's 7th
+     control 清除 (rendered whenever an override is set), as 272px of chips plus
+     7 x 4px gaps = 300px, so the row stays on ONE line in every state and no
+     control is ever pushed below the fold or needs a sideways scroll. */
+  .life-action { min-height: 0; padding: 1px 3px; }
+  /* Order, not markup: phase then the day-controls stay in the window's first
+     lines at every narrow width, while the context rows (她今天 / 关系阶段 /
+     兴趣 / 在意) scroll below. The controls are the only focusables, so DOM
+     and visual focus order stay in agreement. */
+  .life-card > .life-row { order: 1; }
+  .life-card > [data-testid="life-phase"], .life-card > [data-testid="life-exceptions"] { order: 0; }
+}
 </style>

@@ -1,0 +1,103 @@
+"""Reply pacing (2026-10-15): a hold is a tendency, not a switch.
+
+The hold says when she is not around -- it was never a promise about every
+single message. While the busy override runs she may still find a moment and
+answer anyway; while she is around the answer may still take a beat before it
+comes. Both halves are ONE coin per message, flipped from that message's own
+inputs (``_coin``), and both are numbers on a policy object -- no global
+random, and no hidden coin in tests.
+
+The deterministic reading is the dataclass default (``ReplyPacing()``: holds
+park, both probabilities zero), so any caller who says nothing keeps the
+byte-identical behavior of the earlier slices. The app builds the product
+policy explicitly from ``SORA_PACING`` (default ``human``); the e2e harness sets
+``off`` -- no hold gate, no coin -- so a night run behaves like a day run.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import os
+from collections.abc import Mapping
+from dataclasses import dataclass
+
+from sora.presence.companion_life import HOLD_BUSY
+
+# The park reason that says "she is around, the answer just takes a beat".
+# It rides the same ack field as HOLD_BUSY / HOLD_RESTING; the shell renders
+# parked rows like any other sent message, so no label is needed.
+DAWDLE_REASON = "dawdle"
+
+_PEEK_SALT = b"peek"
+_DAWDLE_SALT = b"dawdle"
+
+
+def _coin(seed: str, *, salt: bytes) -> float:
+    """A stable value in [0, 1) for one decision about one message.
+
+    Same seed and salt give the same number: a reading is reproducible from
+    the inputs that produced it (conversation, text, local day). Different
+    salts are independent, so "may she look up" and "does the answer wait"
+    never share a verdict.
+    """
+    digest = hashlib.blake2b(salt + b"\x00" + seed.encode("utf-8"), digest_size=8).digest()
+    return int.from_bytes(digest, "big") / float(1 << 64)
+
+
+@dataclass(frozen=True, slots=True)
+class ReplyPacing:
+    """The numbers behind "usually, but not always".
+
+    ``holds`` gates the whole schedule machinery: with it off no message ever
+    parks (the e2e instant mode). ``peek_busy`` is the chance that, while the
+    busy override runs, she takes a moment and answers anyway -- off-hours
+    holds stay a real boundary, because the user asked for the busy break, not
+    for her to be around at 03:00. ``dawdle`` is the chance that, while she is
+    around, the answer waits for the next beat instead of starting now.
+    """
+
+    holds: bool = True
+    peek_busy: float = 0.0
+    dawdle: float = 0.0
+
+    def __post_init__(self) -> None:
+        for name in ("peek_busy", "dawdle"):
+            value = getattr(self, name)
+            if not 0.0 <= value <= 1.0:
+                raise ValueError(f"{name} must be within [0, 1]")
+
+    @classmethod
+    def human(cls) -> ReplyPacing:
+        """The product floor: about a third of busy messages still find a
+        moment, and about one free message in seven takes a beat first."""
+        return cls(holds=True, peek_busy=0.35, dawdle=0.15)
+
+    @classmethod
+    def off(cls) -> ReplyPacing:
+        """"秒回": the hold gate and the coin are both gone."""
+        return cls(holds=False, peek_busy=0.0, dawdle=0.0)
+
+    @classmethod
+    def from_env(cls, env: Mapping[str, str] | None = None) -> ReplyPacing:
+        raw = (os.environ if env is None else env).get("SORA_PACING", "").strip().lower()
+        if raw in {"off", "0", "false", "instant"}:
+            return cls.off()
+        # Unset, "human", "on" -- and anything unrecognized: the product
+        # behavior. A typo must not silently turn a person into a switchboard.
+        return cls.human()
+
+    def parks(self, *, hold: tuple[str, str | None] | None, seed: str) -> bool:
+        """True when this message waits instead of starting a turn right now.
+
+        ``hold`` is the ``reply_hold`` reading for the moment the message
+        arrived (None while she is around). While the busy hold runs the coin
+        decides whether she finds a moment; off-hours holds always park.
+        """
+        if not self.holds:
+            return False
+        if hold is None:
+            return _coin(seed, salt=_DAWDLE_SALT) < self.dawdle
+        reason, _until = hold
+        if reason != HOLD_BUSY:
+            return True
+        return _coin(seed, salt=_PEEK_SALT) >= self.peek_busy

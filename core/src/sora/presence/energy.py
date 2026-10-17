@@ -121,7 +121,7 @@ class EnergyStore:
         return band_of(float(row[0]))
 
     async def background_budget_view(
-        self, budget: Any | None, limits: Any | None, dimensions: tuple[str, ...]
+        self, ledger: Any | None, limits: Any | None, dimensions: tuple[str, ...]
     ) -> dict[str, int] | None:
         """Remaining autonomy budget per dimension, or None when unconfigured.
 
@@ -130,15 +130,20 @@ class EnergyStore:
         absent: a missing dimension must not invent a denominator
         (chat-budget-guard §4).
 
+        ``ledger`` and ``limits`` are *different objects*, and the parameter was
+        once named ``budget`` for the store, which is how a caller came to pass
+        the caps in and get a permanent None (the AttributeError below was
+        swallowed by the fail-soft catch). The names now say which is which.
+
         ``dimensions`` is passed in rather than imported: the budget module is
         a HIGHER layer than this one, and the layering gate counts a
         function-local import as a dependency just the same. The caller (an
         L3 service or the handler) owns that knowledge and hands it down.
         """
-        if budget is None or limits is None:
+        if ledger is None or limits is None:
             return None
         try:
-            snapshot = await budget.snapshot(scope="autonomy")
+            snapshot = await ledger.snapshot(scope="autonomy")
         except Exception:  # noqa: BLE001 - a read failure is "unknown", not a crash
             return None
         held = snapshot.get("held") or {}

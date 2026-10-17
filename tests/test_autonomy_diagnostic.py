@@ -313,7 +313,6 @@ async def test_the_command_answers_with_the_budget_and_the_policy(engine) -> Non
 @pytest.mark.asyncio
 async def test_the_command_answers_even_when_autonomy_is_off(engine) -> None:
     """The most important time to be able to ask is when it is switched off."""
-
     service = _service(engine)
 
     async def health() -> bool:
@@ -591,3 +590,570 @@ def test_the_gate_order_is_advice_not_a_mirror_of_the_tick(engine) -> None:
     assert status["blocked_by"] == "no_work_pending"
     # Both are genuinely unmet; only the advice is ordered.
     assert set(status["blocked_by_all"]) == {"no_work_pending", "no_executor"}
+
+
+# --- stranded holds and the reconciliation entrance ---------------------------
+
+
+async def _strand_one(engine, *, attempt_id: str = "crashed-step") -> ActivityBudgetStore:
+    """Leave a reservation the way a crash does: reserved, then unknown.
+
+    Mirrors ``recover_interrupted`` (activity_execution.py), which rewrites a
+    dispatched attempt's rows to ``unknown`` because the call may already have
+    been billed. That state is deliberate -- and, until this round, permanent.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore, BudgetLimits
+
+    ledger = ActivityBudgetStore(engine)
+    limits = BudgetLimits(request_count=20, input_tokens=40000, output_tokens=8000)
+    await ledger.reserve(
+        attempt_id=attempt_id,
+        scope="autonomy",
+        limits=limits,
+        units={"request_count": 1, "input_tokens": 100, "output_tokens": 100},
+    )
+    await ledger.mark_unknown(attempt_id=attempt_id)
+    return ledger
+
+
+def _ctx_with_ledger(engine, ledger) -> CoreContext:
+    async def health() -> bool:
+        return True
+
+    return CoreContext(
+        token=TOKEN,
+        data_dir=str(Path(engine.url.database or ".")),
+        health_fn=health,
+        steps=_service(engine),
+        autonomy_policy=AutonomyPolicy(enabled=True),
+        autonomy_budget=BudgetLimits(
+            request_count=20, input_tokens=40000, output_tokens=8000
+        ),
+        autonomy_ledger=ledger,
+    )
+
+
+@pytest.mark.asyncio
+async def test_a_stranded_hold_is_named_by_the_status_command(engine) -> None:
+    """The user must be able to see what is waiting for a decision.
+
+    ``unknown`` units stay encumbered by design, so the only way a person learns
+    that a crash is eating their budget is if something names it. Before this
+    round the sole surface was ``background_budget`` shrinking, which says
+    nothing about why or what to do.
+    """
+
+    ledger = await _strand_one(engine)
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.status", {})
+
+    stranded = reply["payload"]["stranded"]
+    assert [s["attempt_id"] for s in stranded] == ["crashed-step"], stranded
+    assert stranded[0]["held"]["input_tokens"] == 100
+
+
+@pytest.mark.asyncio
+async def test_reconcile_over_the_wire_releases_the_hold(engine) -> None:
+    """The command exists, and it actually restores the budget.
+
+    ``ActivityBudgetStore.reconcile`` had no production caller before this: the
+    method was correct and unreachable, so every interrupted step permanently
+    consumed budget with no in-product way to release it.
+    """
+
+    ledger = await _strand_one(engine)
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    held_before = (await ledger.snapshot(scope="autonomy"))["held"]
+    assert held_before["request_count"] == 1
+
+    with client:
+        reply = _call(
+            client,
+            "autonomy.reconcile",
+            {"attempt_id": "crashed-step", "charged_units": {}, "note": "process died"},
+        )
+        after = _call(client, "autonomy.status", {})
+
+    assert reply["type"] == "autonomy.state", reply
+    assert reply["payload"]["reconciled"] == ["crashed-step"]
+    assert after["payload"]["stranded"] == []
+    held_after = (await ledger.snapshot(scope="autonomy"))["held"]
+    assert held_after["request_count"] == 0, "the hold must be released, not re-charged"
+
+
+@pytest.mark.asyncio
+async def test_reconcile_records_what_the_human_said_was_spent(engine) -> None:
+    """Reconciling is a statement, not a refund: the charge is what you report."""
+
+    ledger = await _strand_one(engine, attempt_id="billed-anyway")
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    with client:
+        reply = _call(
+            client,
+            "autonomy.reconcile",
+            {
+                "attempt_id": "billed-anyway",
+                "charged_units": {"request_count": 1, "input_tokens": 100},
+            },
+        )
+
+    assert reply["type"] == "autonomy.state", reply
+    held = (await ledger.snapshot(scope="autonomy"))["held"]
+    # The provider did get billed: input stays charged at the reported figure and
+    # output, which the human left out, is released.
+    assert held["input_tokens"] == 100
+    assert held["output_tokens"] == 0
+
+
+@pytest.mark.asyncio
+async def test_reconcile_refuses_a_hold_that_does_not_exist(engine) -> None:
+    """A typo must not report success while leaving the hold in place."""
+
+    ledger = await _strand_one(engine)
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.reconcile", {"attempt_id": "no-such-attempt"})
+
+    assert reply["type"] == "error", reply
+    assert reply["payload"]["code"] == "not_found"
+    assert (await ledger.snapshot(scope="autonomy"))["held"]["request_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reconcile_all_clears_every_hold_of_the_period(engine) -> None:
+    ledger = await _strand_one(engine, attempt_id="one")
+    await _strand_one(engine, attempt_id="two")
+    await _strand_one(engine, attempt_id="three")
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.reconcile", {"all": True})
+
+    assert reply["type"] == "autonomy.state", reply
+    assert sorted(reply["payload"]["reconciled"]) == ["one", "three", "two"]
+    assert (await ledger.snapshot(scope="autonomy"))["held"]["request_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_reconcile_validates_its_arguments(engine) -> None:
+    """Bad input is a refusal with a reason, never a silent partial write."""
+
+    ledger = await _strand_one(engine)
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    with client:
+        for payload, why in (
+            ({}, "no target"),
+            ({"all": True, "charged_units": {"nonsense": 1}}, "unknown dimension"),
+            ({"all": True, "charged_units": {"input_tokens": -1}}, "negative"),
+            ({"all": True, "charged_units": {"input_tokens": "many"}}, "not an int"),
+            ({"all": True, "charged_units": 5}, "not an object"),
+        ):
+            reply = _call(client, "autonomy.reconcile", payload)
+            assert reply["type"] == "error", (why, reply)
+            assert reply["payload"]["code"] == "invalid_request", (why, reply)
+
+    # None of the refusals touched the ledger.
+    assert (await ledger.snapshot(scope="autonomy"))["held"]["request_count"] == 1
+
+
+# --- the chat scope has the same shape, and the same hole --------------------
+
+
+async def _strand_chat(engine, *, count: int = 1, prefix: str = "chat"):
+    """Leave chat reservations the way a cancelled reply does.
+
+    ``runs.py`` calls ``_mark_chat_request_unknown`` when a streaming reply is
+    cancelled (``except BaseException``) or times out, on the reasoning that a
+    dispatched request may already be billed. That state had no entrance either.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore, BudgetLimits
+
+    ledger = ActivityBudgetStore(engine)
+    limits = BudgetLimits(
+        request_count=200, input_tokens=2_000_000, output_tokens=200_000
+    )
+    for i in range(count):
+        await ledger.reserve(
+            attempt_id=f"{prefix}:{i}",
+            scope="chat",
+            limits=limits,
+            units={"request_count": 1, "input_tokens": 8_000, "output_tokens": 512},
+        )
+        await ledger.mark_unknown(attempt_id=f"{prefix}:{i}")
+    return ledger
+
+
+def _ctx_with_chat(engine, ledger) -> CoreContext:
+    async def health() -> bool:
+        return True
+
+    from sora.config import chat_budget_limits
+
+    return CoreContext(
+        token=TOKEN,
+        data_dir=str(Path(engine.url.database or ".")),
+        health_fn=health,
+        steps=_service(engine),
+        autonomy_policy=AutonomyPolicy(enabled=True),
+        autonomy_budget=BudgetLimits(
+            request_count=20, input_tokens=40000, output_tokens=8000
+        ),
+        autonomy_ledger=ledger,
+        chat_budget=ledger,
+        chat_budget_limits=chat_budget_limits,
+    )
+
+
+@pytest.mark.asyncio
+async def test_autonomy_status_names_stranded_chat_holds(engine) -> None:
+    """`today` shows the budget falling; this says why.
+
+    The chat scope had no name for its stranded holds at all -- the only signal
+    was `chat_budget.today` shrinking. Note the whole `chat_budget` block is
+    None on the offline profile by design (``app.py``: the chat ledger only
+    exists when a gateway can be reached, since the offline profile makes no
+    billable calls), so this test supplies the configured shape explicitly.
+    """
+
+    ledger = await _strand_chat(engine, count=2)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.status", {})
+
+    stranded = reply["payload"]["chat_budget"]["stranded"]
+    assert sorted(s["attempt_id"] for s in stranded) == ["chat:0", "chat:1"]
+    assert stranded[0]["held"]["request_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_chat_budget_is_absent_on_the_offline_profile(engine) -> None:
+    """No gateway means no chat budget -- and reconciling it changes nothing.
+
+    ``app.py`` builds the chat ledger only for a non-offline model profile, so
+    `chat_budget` is None there. Pinned because a probe of mine asserted the
+    opposite and read the resulting None as a defect: the status block is
+    supposed to be absent, and the reconcile command still answers (it operates
+    on the shared ledger) without inventing a budget that does not exist.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore
+
+    ledger = ActivityBudgetStore(engine)
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(
+        token=TOKEN,
+        data_dir=str(Path(engine.url.database or ".")),
+        health_fn=health,
+        steps=_service(engine),
+        autonomy_policy=AutonomyPolicy(enabled=True),
+        autonomy_budget=BudgetLimits(request_count=20),
+        autonomy_ledger=ledger,
+        chat_budget=None,  # the offline profile
+        chat_budget_limits=None,
+    )
+    client = TestClient(create_ipc_app(ctx))
+    with client:
+        status = _call(client, "autonomy.status", {})
+        recon = _call(client, "autonomy.reconcile", {"scope": "chat", "all": True})
+
+    assert status["payload"]["chat_budget"] is None
+    # Nothing stranded, so it reports an empty clear rather than an error.
+    assert recon["type"] == "autonomy.state", recon
+    assert recon["payload"]["reconciled"] == []
+
+
+# --- holds left behind by an earlier day -------------------------------------
+
+
+async def _strand_in_period(engine, *, attempt_id: str, period_id: str) -> None:
+    """Write an `unknown` hold directly into a past period.
+
+    Going through ``reserve`` would stamp today's period, and the point is a row
+    that missed its day -- which is exactly what a crash on the 16th leaves.
+    """
+
+    from sqlalchemy import text
+
+    async with engine.begin() as conn:
+        for dimension, units in (
+            ("request_count", 1),
+            ("input_tokens", 8000),
+            ("output_tokens", 512),
+        ):
+            await conn.execute(
+                text(
+                    "INSERT INTO activity_budget_entries (reservation_id, attempt_id,"
+                    " dimension, scope, period_id, reserved_units, charged_units,"
+                    " accounting_state, created_at)"
+                    " VALUES (:rid, :aid, :dim, 'chat', :per, :res, 0, 'unknown', :ts)"
+                ),
+                {
+                    # Includes the period: the same attempt id on two days is two
+                    # separate holds, and reservation_id is the primary key.
+                    "rid": f"{period_id}-{attempt_id}-{dimension}",
+                    "aid": attempt_id,
+                    "dim": dimension,
+                    "per": period_id,
+                    "res": units,
+                    "ts": f"{period_id}T02:00:00+00:00",
+                },
+            )
+
+
+@pytest.mark.asyncio
+async def test_a_hold_from_an_earlier_day_is_named_and_clearable(engine) -> None:
+    """A state the product can enter must have a way out.
+
+    Holds are keyed by local day, so once the date rolls over an unresolved
+    `unknown` row stops counting against the budget -- nothing forces anyone to
+    act on it. But nothing could reach it either: `stranded()` defaulted to
+    today, so the row was invisible, unreachable by name (the name check reads
+    that same today-list), and skipped by `all: true`, which answered
+    successfully while it stayed behind. Permanently stuck rows also make "how
+    many unknowns are there?" unanswerable.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore
+
+    await _strand_in_period(engine, attempt_id="chat:old:0", period_id="2026-10-16")
+    ledger = ActivityBudgetStore(engine)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+
+    with client:
+        status = _call(client, "autonomy.status", {})
+        # Today's list is correct to be empty: it is what the budget measures.
+        assert status["payload"]["chat_budget"]["stranded"] == []
+        # ...but the earlier period is named rather than silently forgotten.
+        assert status["payload"]["chat_budget"]["stranded_periods"] == ["2026-10-16"]
+
+        reply = _call(
+            client, "autonomy.reconcile", {"scope": "chat", "all": True, "period_id": "*"}
+        )
+
+    assert reply["type"] == "autonomy.state", reply
+    assert reply["payload"]["reconciled"] == ["chat:old:0"]
+    assert reply["payload"]["reconciled_periods"] == ["2026-10-16"]
+    # The row is genuinely resolved, not merely unlisted.
+    assert await ledger.stranded(scope="chat", period_id="*") == []
+    assert await ledger.stranded_periods(scope="chat") == []
+
+
+@pytest.mark.asyncio
+async def test_reconcile_all_still_means_today_by_default(engine) -> None:
+    """Widening the command must not change what an existing call meant."""
+
+    await _strand_in_period(engine, attempt_id="chat:old:0", period_id="2026-10-16")
+    ledger = await _strand_chat(engine, count=1)  # today's hold
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+
+    with client:
+        reply = _call(client, "autonomy.reconcile", {"scope": "chat", "all": True})
+
+    assert reply["type"] == "autonomy.state", reply
+    assert reply["payload"]["reconciled"] == ["chat:0"]
+    # The earlier day is untouched by a default call.
+    assert await ledger.stranded(scope="chat", period_id="*") != []
+    assert await ledger.stranded_periods(scope="chat") == ["2026-10-16"]
+
+
+@pytest.mark.asyncio
+async def test_a_named_hold_can_be_reached_across_periods(engine) -> None:
+    """Naming an attempt works even when it is not from today.
+
+    `reconcile` looks the attempt up by id without a period filter, so listing
+    it for the period it belongs to is enough.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore
+
+    await _strand_in_period(engine, attempt_id="chat:old:0", period_id="2026-10-16")
+    ledger = ActivityBudgetStore(engine)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+
+    with client:
+        missed = _call(
+            client, "autonomy.reconcile", {"scope": "chat", "attempt_id": "chat:old:0"}
+        )
+        hit = _call(
+            client,
+            "autonomy.reconcile",
+            {"scope": "chat", "attempt_id": "chat:old:0", "period_id": "2026-10-16"},
+        )
+
+    # Without the period it is not visible, and a name we cannot see is refused
+    # rather than silently reported as cleared.
+    assert missed["type"] == "error", missed
+    assert missed["payload"]["code"] == "not_found"
+    assert hit["type"] == "autonomy.state", hit
+    assert hit["payload"]["reconciled"] == ["chat:old:0"]
+    assert await ledger.stranded_periods(scope="chat") == []
+
+
+@pytest.mark.parametrize("period", ["yesterday", "2026-13-01x", "2026/10/17", "20-10-17"])
+@pytest.mark.asyncio
+async def test_a_malformed_period_is_refused(engine, period) -> None:
+    """A bad day must not quietly match nothing and report success."""
+
+    ledger = await _strand_chat(engine, count=1)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+    with client:
+        reply = _call(
+            client,
+            "autonomy.reconcile",
+            {"scope": "chat", "all": True, "period_id": period},
+        )
+        assert reply["type"] == "error", (period, reply)
+        assert reply["payload"]["code"] == "invalid_request", (period, reply)
+
+    assert (await ledger.snapshot(scope="chat"))["held"]["request_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_stranding_spans_periods_are_reported_separately(engine) -> None:
+    """The same attempt id in two periods is two holds, not one.
+
+    Attempt ids are not namespaced by period (they are uuids, or
+    `chat:{turn}:{round}`), so the same id can legitimately appear on two days --
+    and held units belong to their own day. Keying the grouping by attempt alone
+    would report one entry carrying whichever period's units won, hiding the
+    other. Verified reachable: both rows are listed, and a single
+    `reconcile(attempt_id=...)` resolves every period for that id at once,
+    because the lookup filters on the id without a period.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore
+
+    await _strand_in_period(engine, attempt_id="same-id", period_id="2026-10-15")
+    await _strand_in_period(engine, attempt_id="same-id", period_id="2026-10-16")
+    ledger = ActivityBudgetStore(engine)
+
+    entries = await ledger.stranded(scope="chat", period_id="*")
+    assert sorted(e["period_id"] for e in entries) == ["2026-10-15", "2026-10-16"], entries
+    assert all(e["attempt_id"] == "same-id" for e in entries)
+
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+    with client:
+        reply = _call(
+            client, "autonomy.reconcile", {"scope": "chat", "all": True, "period_id": "*"}
+        )
+
+    assert reply["type"] == "autonomy.state", reply
+    # Both periods were addressed, and both rows are gone.
+    assert reply["payload"]["reconciled_periods"] == ["2026-10-15", "2026-10-16"]
+    assert await ledger.stranded(scope="chat", period_id="*") == []
+
+
+
+
+@pytest.mark.asyncio
+async def test_reconcile_clears_chat_holds_when_asked_for_that_scope(engine) -> None:
+    """Cancelling long replies must not silently eat the day's budget."""
+
+    ledger = await _strand_chat(engine, count=3)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+    held_before = (await ledger.snapshot(scope="chat"))["held"]
+    assert held_before["request_count"] == 3
+
+    with client:
+        reply = _call(
+            client, "autonomy.reconcile", {"scope": "chat", "all": True}
+        )
+
+    assert reply["type"] == "autonomy.state", reply
+    assert reply["payload"]["reconciled_scope"] == "chat"
+    assert sorted(reply["payload"]["reconciled"]) == ["chat:0", "chat:1", "chat:2"]
+    assert (await ledger.snapshot(scope="chat"))["held"]["request_count"] == 0
+
+
+@pytest.mark.asyncio
+async def test_reconcile_defaults_to_the_autonomy_scope(engine) -> None:
+    """Adding `scope` must not change what an existing caller meant."""
+
+    ledger = await _strand_one(engine)
+    await _strand_chat(engine, count=1)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.reconcile", {"all": True})
+
+    assert reply["type"] == "autonomy.state", reply
+    assert reply["payload"]["reconciled_scope"] == "autonomy"
+    assert reply["payload"]["reconciled"] == ["crashed-step"]
+    # The chat hold is untouched: scopes are independent.
+    assert (await ledger.snapshot(scope="chat"))["held"]["request_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reconcile_rejects_an_unknown_scope(engine) -> None:
+    """A scope typo must not clear the wrong budget."""
+
+    ledger = await _strand_one(engine)
+    client = TestClient(create_ipc_app(_ctx_with_ledger(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.reconcile", {"scope": "budget", "all": True})
+
+    assert reply["type"] == "error", reply
+    assert reply["payload"]["code"] == "invalid_request"
+    assert (await ledger.snapshot(scope="autonomy"))["held"]["request_count"] == 1
+
+
+@pytest.mark.asyncio
+async def test_both_scopes_live_in_one_ledger(engine) -> None:
+    """`app.py` sets `chat_budget = budget`: one store, two scope keys.
+
+    This is why `autonomy.reconcile` needs only a scope argument and no second
+    store look-up. Pinned because the earlier draft of this handler *did* thread
+    `ctx.chat_budget` through, which was dead code -- the two attributes are the
+    same object, so no test could tell the branch apart from its absence, and a
+    mutation that deleted it survived. Asserting the invariant is the useful
+    thing; asserting a fake distinction between the two would not be.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore
+
+    ledger = ActivityBudgetStore(engine)
+
+    async def health() -> bool:
+        return True
+
+    from sora.config import chat_budget_limits
+
+    ctx = CoreContext(
+        token=TOKEN,
+        data_dir=str(Path(engine.url.database or ".")),
+        health_fn=health,
+        steps=_service(engine),
+        autonomy_policy=AutonomyPolicy(enabled=True),
+        autonomy_budget=BudgetLimits(request_count=20),
+        autonomy_ledger=ledger,
+        # What app.py actually does: the same instance for both.
+        chat_budget=ledger,
+        chat_budget_limits=chat_budget_limits,
+    )
+    assert ctx.chat_budget is ctx.autonomy_ledger
+
+
+@pytest.mark.asyncio
+async def test_reconcile_scopes_do_not_interfere(engine) -> None:
+    """Clearing one budget's holds must leave the other's alone."""
+
+    ledger = await _strand_one(engine)  # autonomy hold 'crashed-step'
+    await _strand_chat(engine, count=1)
+    client = TestClient(create_ipc_app(_ctx_with_chat(engine, ledger)))
+    with client:
+        reply = _call(client, "autonomy.reconcile", {"scope": "chat", "all": True})
+
+    assert reply["type"] == "autonomy.state", reply
+    assert reply["payload"]["reconciled"] == ["chat:0"]
+    # The chat ledger released; the autonomy hold is untouched.
+    assert (await ledger.snapshot(scope="chat"))["held"]["request_count"] == 0
+    assert (
+        await ledger.snapshot(scope="autonomy")
+    )["held"]["request_count"] == 1, "reconciling chat must not clear autonomy holds"
+
+
+

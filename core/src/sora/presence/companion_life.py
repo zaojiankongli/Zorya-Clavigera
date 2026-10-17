@@ -4,8 +4,10 @@ Design: docs/compose/spec/companion-life-slice-20261012.md §1. Two facts the
 user can ask about and she can answer from data:
 
 - a workday window plus derived phase (working / overtime / resting /
-  off_duty), with explicit overrides (vacation / sick_leave / personal_leave
-  / busy) that eclipse the derived phase until they expire;
+  off_duty), with explicit overrides that eclipse the derived phase until
+  they expire: vacation / sick_leave / personal_leave / busy replace it
+  outright, while `workday` says a rest day still counts as a working day
+  (the clock then decides) and `overtime` says the day runs past its end;
 - interests she accumulates from shared life (strength grows when touched).
 
 The no-body discipline (persona registry) is structural here: the store
@@ -14,23 +16,35 @@ presence/availability vocabulary ("在赶工/今天休息"), never feeling words
 ("发烧/累"), so the persona fences and this store cannot conspire to claim
 a body. Overrides are SET, not generated: a sick day is a fact about her
 schedule the user (or a future consented proposal from her) records -- Core
-never invents its own illness.
+never invents its own illness. The schedule exceptions follow the same
+rule: a leave, a day worked through a weekend, a late finish -- each is
+recorded by the user or from a plan she already committed to, never from a
+mood and never at random.
 
 Time handling: phases derive from the LOCAL calendar clock at read time;
 an expired override is simply absent from the answer (expiry is a function
 of now, not an event to write back).
+
+Reply holds: a phase can name a *hold* -- the busy override, or the hours
+outside her workday window. A hold means a message arriving right now is
+not answered on the spot but kept and handed over later (runs.flush_deferred).
+It is a fact about her schedule, never a choice to ignore someone, and it
+stays in the same availability vocabulary: no bodily states, no invented
+reasons, no promises about when exactly she is back beyond the schedule she
+already has.
 """
 
 from __future__ import annotations
 
 import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.presence.life_day import insert_life_day_event_on
 from sora.store.db import ensure_companion_life_tables
 
 OVERRIDE_KINDS: tuple[str, ...] = (
@@ -38,14 +52,29 @@ OVERRIDE_KINDS: tuple[str, ...] = (
     "sick_leave",
     "personal_leave",
     "busy",
+    # Schedule exceptions (life-schedule slice): a rest day worked through,
+    # or a workday carried past its end. Set exactly like the leaves are.
+    "workday",
+    "overtime",
 )
 INTEREST_KINDS: tuple[str, ...] = ("hobby", "work", "taste", "routine")
+
+# Reply holds: while one is in force, a message that arrives is kept and
+# handed over later instead of being answered on the spot. Presence facts
+# only -- "she is not here right now", never a bodily or emotional excuse.
+HOLD_BUSY = "busy"
+HOLD_RESTING = "resting"
+# Hours after the workday window that still count as "around"; later than
+# that the hold lasts until the next workday start.
+_DAY_TAIL_MIN = 300
 
 _OVERRIDE_SUMMARIES: dict[str, str] = {
     "vacation": "今天休假",
     "sick_leave": "今天请了病假",
     "personal_leave": "今天请了事假",
     "busy": "这会儿在忙一件定好的事",
+    "workday": "今天照常上班",
+    "overtime": "今天加班，还没收工",
 }
 
 _OVERRIDE_LABELS: dict[str, str] = {
@@ -53,6 +82,8 @@ _OVERRIDE_LABELS: dict[str, str] = {
     "sick_leave": "病假",
     "personal_leave": "事假",
     "busy": "在忙",
+    "workday": "照常上班",
+    "overtime": "加班",
 }
 
 
@@ -65,6 +96,11 @@ class LifePhase:
     override: str | None
     override_note: str | None
     override_until: str | None
+    # A hold is the answer to "would a message arriving now be answered on
+    # the spot?" -- see reply_hold(). hold_until is the moment the hold is
+    # expected to lift, or None when nothing about her schedule promises one.
+    hold: str | None = None
+    hold_until: str | None = None
 
 
 def _parse_hhmm(value: str) -> int | None:
@@ -90,6 +126,29 @@ def _parse_iso(value: str) -> datetime | None:
 def _local_now() -> datetime:
     """Local wall clock, timezone-aware (phases follow the local calendar)."""
     return datetime.now().astimezone()
+
+
+def _next_day_start(now: datetime, start_min: int) -> datetime:
+    """The next local instance of HH:MM (today's if still ahead, else tomorrow)."""
+
+    candidate = now.replace(
+        hour=start_min // 60, minute=start_min % 60, second=0, microsecond=0
+    )
+    if candidate <= now:
+        candidate += timedelta(days=1)
+    return candidate
+
+
+def reply_hold(phase: LifePhase) -> tuple[str, str | None] | None:
+    """(reason, until) when a message arriving now should be kept for later.
+
+    ``reason`` is HOLD_BUSY or HOLD_RESTING; ``until`` is when the hold is
+    expected to lift, or None when nothing about her schedule promises one.
+    """
+
+    if phase.hold is None:
+        return None
+    return phase.hold, phase.hold_until
 
 
 class CompanionLifeStore:
@@ -135,11 +194,31 @@ class CompanionLifeStore:
         }
 
     async def derive_life_state(self, now: datetime) -> LifePhase:
-        """Phase at one instant: override (unexpired) > weekend > clock."""
+        """Phase at one instant: override (unexpired) > weekend > clock.
+
+        ``workday`` is the one override that does not replace the clock: it
+        only says today counts as a working day, so the weekend branch is
+        suppressed and working / overtime / resting are derived as usual.
+        ``overtime`` replaces the clock but, being a day she is around, has
+        no hold.
+        """
 
         row = await self._state_row()
+        # ``or`` would be wrong here: midnight parses to 0, and 0 is falsy --
+        # a window that starts at 00:00 must not silently become 09:00.
+        start_raw = _parse_hhmm(row["workday_start"])
+        end_raw = _parse_hhmm(row["workday_end"])
+        start = start_raw if start_raw is not None else 540
+        end = end_raw if end_raw is not None else 1080
+        minute = now.hour * 60 + now.minute
+        # Outside the window (with its tail) she is not around: a message
+        # that arrives then waits for the next workday start. This is the
+        # schedule talking, not a judgement about the message.
+        night = not (start <= minute < end + _DAY_TAIL_MIN)
+        night_until = _next_day_start(now, start).isoformat()
         override = row.get("override_kind")
         until_raw = row.get("override_until")
+        workday_exception = False
         if override in OVERRIDE_KINDS:
             until = _parse_iso(str(until_raw)) if until_raw else None
             if until is not None and until.tzinfo is None and now.tzinfo is not None:
@@ -147,41 +226,68 @@ class CompanionLifeStore:
                 # an aware probe: align sides so calendar comparison is true.
                 until = until.replace(tzinfo=now.tzinfo)
             if until is None or now <= until:
-                # Vocabulary-only summary: the note is the setter's own text
-                # (shown in the UI as-is) and is deliberately NOT folded into
-                # the summary -- a note like 重感冒 would make her *say* a
-                # bodily state, which the persona fences rightly reject.
-                return LifePhase(
-                    phase=override,
-                    summary=_OVERRIDE_SUMMARIES[override],
-                    override=override,
-                    override_note=row.get("override_note"),
-                    override_until=until_raw,
-                )
+                if override == "workday":
+                    workday_exception = True
+                elif override == "overtime":
+                    return LifePhase(
+                        phase="overtime",
+                        summary=_OVERRIDE_SUMMARIES["overtime"],
+                        override=override,
+                        override_note=row.get("override_note"),
+                        override_until=until_raw,
+                        hold=None,
+                        hold_until=None,
+                    )
+                else:
+                    # Vocabulary-only summary: the note is the setter's own
+                    # text (shown in the UI as-is) and is deliberately NOT
+                    # folded into the summary -- a note like 重感冒 would make
+                    # her *say* a bodily state, which the persona fences
+                    # rightly reject.
+                    busy = override == "busy"
+                    return LifePhase(
+                        phase=override,
+                        summary=_OVERRIDE_SUMMARIES[override],
+                        override=override,
+                        override_note=row.get("override_note"),
+                        override_until=until_raw,
+                        hold=HOLD_BUSY if busy else None,
+                        hold_until=until_raw if busy else None,
+                    )
         # An expired override reads as absent; nothing to write back.
-        start = _parse_hhmm(row["workday_start"]) or 540
-        end = _parse_hhmm(row["workday_end"]) or 1080
-        minute = now.hour * 60 + now.minute
-        if now.weekday() >= 5:
+        hold, hold_until = (HOLD_RESTING, night_until) if night else (None, None)
+        # On an exception day the summary is the exception itself, all day:
+        # it is the fact the model sees about today, whichever clock phase
+        # happens to be running.
+        exception_summary = exception_note = exception_until = None
+        if workday_exception:
+            exception_summary = _OVERRIDE_SUMMARIES["workday"]
+            exception_note = row.get("override_note")
+            exception_until = until_raw
+        if now.weekday() >= 5 and not workday_exception:
             return LifePhase(
                 phase="off_duty",
                 summary="周末，按自己的节奏来",
                 override=None,
                 override_note=None,
                 override_until=None,
+                hold=hold,
+                hold_until=hold_until,
             )
         if start <= minute < end:
             phase, summary = "working", "在工作时段里"
-        elif end <= minute < end + 300:  # up to ~5h past the window
+        elif end <= minute < end + _DAY_TAIL_MIN:  # up to ~5h past the window
             phase, summary = "overtime", "过了下班点还在收尾"
         else:
             phase, summary = "resting", "休息时段"
         return LifePhase(
             phase=phase,
-            summary=summary,
-            override=None,
-            override_note=None,
-            override_until=None,
+            summary=exception_summary or summary,
+            override="workday" if workday_exception else None,
+            override_note=exception_note,
+            override_until=exception_until,
+            hold=hold,
+            hold_until=hold_until,
         )
 
     async def status(self, now: datetime) -> dict[str, Any]:
@@ -208,7 +314,19 @@ class CompanionLifeStore:
         kind: str,
         note: str | None = None,
         until: datetime | None = None,
+        origin: str = "user",
     ) -> dict[str, Any]:
+        """Record a schedule exception (leave / busy / workday / overtime).
+
+        ``origin`` records who decided it: the user through the life card, or
+        her own committed plan (the schedule-exception producer). The same
+        transaction appends a day row, so 「她的一天」 shows the exception
+        without anyone re-deriving it later.
+
+        ``until=None`` stays NULL: an exception with no promised end must not
+        invent one.
+        """
+
         if kind not in OVERRIDE_KINDS:
             raise ValueError(f"unknown override kind: {kind}")
         await self.ensure_schema()
@@ -228,6 +346,12 @@ class CompanionLifeStore:
                     "u": until.isoformat() if until else None,
                     "ts": datetime.now().isoformat(),
                 },
+            )
+            await insert_life_day_event_on(
+                conn,
+                kind="schedule",
+                summary=_OVERRIDE_SUMMARIES[kind],
+                origin=origin,
             )
         return await self.status(_local_now())
 

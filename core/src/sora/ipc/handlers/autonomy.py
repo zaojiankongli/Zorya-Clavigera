@@ -6,6 +6,7 @@ Moved verbatim from server.py's if-chain (architecture-evolution §A2, R1).
 from __future__ import annotations
 
 import logging
+import re
 from datetime import UTC, datetime
 from typing import Any
 
@@ -17,6 +18,13 @@ from sora.protocol import (
 )
 
 logger = logging.getLogger(__name__)
+
+# The budget scopes a human may reconcile. Both are written by production code
+# (`mark_unknown` from a cancelled step and from a cancelled/timed-out chat
+# stream) and neither had an entrance before. Kept as a literal rather than
+# imported: the ledger module owns dimensions, not scope names, and a typo here
+# must be caught by `autonomy.reconcile`'s own validation.
+RECONCILABLE_SCOPES = frozenset({"autonomy", "chat"})
 
 
 async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
@@ -101,9 +109,47 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
             ),
             "today": today,
         }
+        # Stranded chat holds, named like the autonomy ones. `today` above shows
+        # the budget going down; these say why. Without them a user who cancels
+        # long replies watches the number shrink with no explanation and no way
+        # to act -- and unlike autonomy, nothing else in the product surfaces it.
+        status["chat_budget"]["stranded"] = None
+        try:
+            status["chat_budget"]["stranded"] = await ctx.chat_budget.stranded(
+                scope="chat"
+            )
+            # Older periods, for the same reason as the autonomy block: `today`
+            # is what the budget measures, so an earlier day's holds would
+            # otherwise be unreachable -- and `all: true` would answer "nothing
+            # to do" while they sat there.
+            status["chat_budget"]["stranded_periods"] = (
+                await ctx.chat_budget.stranded_periods(scope="chat")
+            )
+        except Exception:  # noqa: BLE001 - a status view must not raise
+            logger.warning("autonomy.status could not read stranded chat holds")
     # model-face-routing §4.1: the frozen slot -> face selection, so a
     # diagnostic never has to re-derive routing from raw environment.
     status["selected_faces"] = dict(ctx.selected_faces)
+    # Stranded holds: attempts whose billing outcome nobody knows, still counting
+    # against today's cap. They are the one part of the budget the user can act
+    # on, and before this they had no surface at all -- a restart leak showed up
+    # only as `background_budget` shrinking, with nothing naming the cause. Empty
+    # list (not None) when the ledger answers "nothing stranded"; None when the
+    # ledger itself is unavailable, so a caller can tell "none" from "unknown".
+    status["stranded"] = None
+    if ctx.autonomy_ledger is not None:
+        try:
+            status["stranded"] = await ctx.autonomy_ledger.stranded(scope="autonomy")
+            # Older periods still holding unresolved rows. `stranded` above is
+            # today only -- that is what the budget measures -- so without this
+            # an earlier day's holds are invisible, and `all: true` would report
+            # success while leaving them behind. Named so a caller knows to ask
+            # for `period_id: "*"` rather than believing the ledger is clean.
+            status["stranded_periods"] = (
+                await ctx.autonomy_ledger.stranded_periods(scope="autonomy")
+            )
+        except Exception:  # noqa: BLE001 - a status view must not raise
+            logger.warning("autonomy.status could not read stranded holds")
     return status
 
 
@@ -342,6 +388,136 @@ async def autonomy_status(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("autonomy.state", status)
 
 
+async def autonomy_reconcile(ctx: Any, envelope: Envelope) -> Envelope:
+    """Resolve stranded ``unknown`` holds: the human half of the budget design.
+
+    ``mark_unknown`` (a timeout, a crash, a cancel mid-flight) deliberately keeps
+    charging for the doubt rather than assuming a dispatched call was free. The
+    design's other half is that a *human* later decides what was really spent --
+    and that half had no entrance: ``ActivityBudgetStore.reconcile`` had no
+    production caller and no command, so every interrupted step permanently
+    consumed budget. Four unclean restarts were enough to take the background
+    budget from 5 to 1 with nothing in the product able to restore it.
+
+    ``attempt_id`` reconciles one attempt; ``all`` reconciles every stranded hold
+    of the current period. ``charged_units`` is the human's answer about what was
+    actually billed; omitting a dimension means "nothing was charged for it",
+    which is the honest reading for a step that never got a response.
+
+    ``scope`` selects which budget: ``autonomy`` (default) or ``chat``. The chat
+    scope has the same shape and the same hole -- ``_mark_chat_request_unknown``
+    is called when a streaming reply is cancelled or times out (runs.py), and
+    nothing could clear it, so cancelling long replies silently ate the day's
+    chat budget. Chat holds are scoped to the local day, so they stop counting at
+    the rollover, but they are never cleaned up and the user cannot see them.
+
+    This does not decide anything on the user's behalf: it is a write entrance,
+    exactly like ``autonomy.configure``.
+    """
+
+    ledger = ctx.autonomy_ledger
+    if ledger is None:
+        return make_error("unavailable", "autonomy budget ledger not initialized")
+
+    # Which budget. One ledger holds both scopes (app.py: `chat_budget = budget`),
+    # so this selects the scope key, not a different store. A look-up through
+    # `ctx.chat_budget` would be dead code -- the two attributes are the same
+    # object -- and an untestable branch is worse than none, so there is none.
+    scope = str(envelope.payload.get("scope") or "autonomy")
+    if scope not in RECONCILABLE_SCOPES:
+        return make_error(
+            "invalid_request",
+            f"scope must be one of {', '.join(sorted(RECONCILABLE_SCOPES))}",
+        )
+
+    # Read from the module that owns them instead of restating the three names
+    # here, so a fourth dimension in the ledger cannot be rejected by this
+    # validator. Function-local, matching how this module already reaches
+    # `sora.application.activity_autonomy`.
+    from sora.application.activity_budget import BUDGET_DIMENSIONS
+
+    raw_charged = envelope.payload.get("charged_units") or {}
+    if not isinstance(raw_charged, dict):
+        return make_error("invalid_request", "charged_units must be an object")
+    charged: dict[str, int] = {}
+    for dimension, value in raw_charged.items():
+        if dimension not in BUDGET_DIMENSIONS:
+            return make_error(
+                "invalid_request", f"unknown budget dimension {dimension!r}"
+            )
+        try:
+            amount = int(value)
+        except (TypeError, ValueError):
+            return make_error(
+                "invalid_request", f"charged_units[{dimension}] must be an integer"
+            )
+        if amount < 0:
+            return make_error(
+                "invalid_request", "charged_units cannot be negative"
+            )
+        charged[dimension] = amount
+
+    reconcile_all = bool(envelope.payload.get("all"))
+    attempt_id = envelope.payload.get("attempt_id")
+    if not reconcile_all and not attempt_id:
+        return make_error(
+            "invalid_request", "attempt_id is required unless all=true"
+        )
+
+    # Which period. Defaults to the current one, which is what the budget is
+    # measured against. `"*"` spans every period: rows from an earlier day stop
+    # counting at the rollover, so nothing forces anyone to clear them, and
+    # before this they could not be reached at all -- `stranded()` only ever
+    # looked at today, so `all: true` answered successfully while yesterday's
+    # rows stayed behind forever.
+    raw_period = envelope.payload.get("period_id")
+    period = str(raw_period) if raw_period else None
+    if period is not None and period != "*":
+        # A caller may name a specific day, but it must look like one of ours
+        # rather than an arbitrary string that quietly matches nothing.
+        if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", period):
+            return make_error(
+                "invalid_request",
+                'period_id must be YYYY-MM-DD, "*", or omitted',
+            )
+
+    try:
+        stranded = await ledger.stranded(scope=scope, period_id=period)
+        targets = (
+            [str(entry["attempt_id"]) for entry in stranded]
+            if reconcile_all
+            else [str(attempt_id)]
+        )
+        # A named attempt that is not actually stranded is a refusal, not a
+        # silent no-op: reporting success for a typo would leave the hold in
+        # place while telling the user it was cleared.
+        if not reconcile_all:
+            known = {str(entry["attempt_id"]) for entry in stranded}
+            if str(attempt_id) not in known:
+                return make_error(
+                    "not_found", f"no stranded hold for attempt {attempt_id}"
+                )
+        for target in targets:
+            await ledger.reconcile(
+                attempt_id=target,
+                charged_units=charged,
+                note=str(envelope.payload.get("note", "")) or "user reconciled",
+            )
+    except Exception:  # noqa: BLE001 - reported as a command failure, with context
+        logger.exception("autonomy.reconcile failed")
+        return make_error("internal_error", "command failed")
+
+    status = await _autonomy_status_payload(ctx)
+    status["reconciled"] = targets
+    status["reconciled_scope"] = scope
+    # Which periods were addressed. Echoed so a caller can tell "cleared today"
+    # from "cleared everything" -- the ambiguity is what let orphans persist.
+    status["reconciled_periods"] = sorted({str(e["period_id"]) for e in stranded}) if (
+        reconcile_all and period == "*"
+    ) else ([period] if period and period != "*" else None)
+    return make_conversation_event("autonomy.state", status)
+
+
 async def _care_offer_feedback(
     ctx: Any, *, kind: str | None, candidate_id: str, accept: bool
 ) -> None:
@@ -435,6 +611,7 @@ HANDLERS = {
     CommandType.GOAL_EXPLAIN: goal_explain,
     CommandType.AUTONOMY_CONFIGURE: autonomy_configure,
     CommandType.AUTONOMY_STATUS: autonomy_status,
+    CommandType.AUTONOMY_RECONCILE: autonomy_reconcile,
     CommandType.INITIATIVE_LIST: initiative_list,
     CommandType.INITIATIVE_ARBITRATE: initiative_arbitrate,
     CommandType.INITIATIVE_DECIDE: initiative_decide,

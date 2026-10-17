@@ -490,6 +490,72 @@ async def run_goal_wait_producer(*, now: datetime, goals: Any, initiatives: Any)
     )
 
 
+SCHEDULE_EXCEPTION_KIND = "schedule_exception"
+
+
+async def run_schedule_exception_producer(
+    *,
+    now: datetime,
+    companion_life: Any,
+    activity: Any,
+) -> ProducerReport:
+    """Let a rest day become a working day she actually planned (life-schedule).
+
+    The schedule exceptions are recorded facts, never moods: a leave is the
+    user's note, and this producer is the second allowed source -- a plan she
+    already committed to. A rest day on which she still has unfinished
+    companion-owned work is exactly that: the plan exists as rows
+    (``shared_projects`` with an open next step), so writing ``workday`` states
+    what is already true instead of inventing a mood. It is her own schedule
+    decision, so it is written silently -- no candidate, no announcement; the
+    life card and the phase are where it becomes visible.
+
+    Boundaries, all deliberate:
+
+    - Any unexpired override already set (the user's or her own) wins: this
+      producer never overwrites one, and its own ``workday`` row is the
+      once-a-day guard -- it expires at the next midnight.
+    - Only rest days (the derived ``off_duty`` phase). The clock already
+      derives overtime for the evening tail, so nothing here extends a
+      workday past its end; a longer evening stays a user-recorded
+      ``overtime`` override.
+    - No leave is ever generated. There is no health signal on this path, and
+      inventing one is precisely what the module docstring forbids.
+    - Pure local reads plus one UPDATE; no Provider is reachable from here.
+    """
+    try:
+        phase = await companion_life.derive_life_state(now)
+    except Exception:  # noqa: BLE001 - a broken read means no decision today
+        logger.warning("schedule exception producer failed", exc_info=True)
+        return ProducerReport()
+    if phase.override is not None:
+        return ProducerReport()
+    if phase.phase != "off_duty":
+        return ProducerReport()
+    try:
+        projects = await activity.list_projects(limit=5, owner="companion")
+    except Exception:  # noqa: BLE001 - an unreadable list means no decision
+        logger.warning("schedule exception work read failed", exc_info=True)
+        return ProducerReport()
+    carrying = any(
+        str(row.get("status")) == "active" and row.get("next_step") for row in projects
+    )
+    if not carrying:
+        return ProducerReport()
+    until = (now + timedelta(days=1)).replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        await companion_life.set_override(
+            kind="workday",
+            note="她自己的安排：手上的事还没收尾",
+            until=until,
+            origin="companion",
+        )
+    except Exception:  # noqa: BLE001 - never fail the tick over one decision
+        logger.warning("schedule exception set failed", exc_info=True)
+        return ProducerReport()
+    return ProducerReport(kinds=(SCHEDULE_EXCEPTION_KIND,))
+
+
 async def surface_new_candidates(emit: Any | None, report: ProducerReport) -> None:
     """Push the tick's new candidates to every window (B5: 推送式浮出).
 

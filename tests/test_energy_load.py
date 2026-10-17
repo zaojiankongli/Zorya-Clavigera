@@ -392,8 +392,13 @@ async def test_handler_reads_limits_through_the_real_property(tmp_path):
     assert reply.payload["background_budget"] is None
 
     # With limits and a ledger, the remainder flows through the property.
+    # `autonomy_ledger` is the STORE; `autonomy_budget` is the caps. This test
+    # used to put the store in `autonomy_budget` and pass, while production
+    # passed the real caps there, `.snapshot()` raised AttributeError, and the
+    # fail-soft catch turned `background_budget` into a permanent None. The
+    # fake agreeing with the bug is what kept it invisible.
     class _Ctx2(_Ctx):
-        autonomy_budget = _FakeBudget({"request_count": 4})
+        autonomy_ledger = _FakeBudget({"request_count": 4})
         steps = _FakeSteps(_FakeLimits())
 
     reply2 = await life_handlers.energy_get(_Ctx2(), envelope)
@@ -410,3 +415,69 @@ async def test_handler_is_unavailable_without_a_store():
     reply = await life_handlers.energy_get(_Ctx(), Envelope(type="energy.get", payload={}))
     assert reply.type == "error"
     assert reply.payload["code"] == "unavailable"
+
+
+async def test_background_budget_survives_the_real_object_shapes(tmp_path):
+    """The real store, the real limits, the real handler -- no fakes.
+
+    Every other test in this file injects a fake ledger, and the fake is what
+    let this break: production handed `background_budget_view` the *caps*
+    (``BudgetLimits``) where it expected the *store*, ``.snapshot()`` raised
+    ``AttributeError: 'BudgetLimits' object has no attribute 'snapshot'``, and
+    the function's fail-soft ``except Exception: return None`` reported "no
+    budget configured" instead. `background_budget` was None in every build, and
+    a fake that agreed with the caller kept the suite green.
+
+    So this one uses the genuine objects: a real ``ActivityBudgetStore`` over a
+    real engine, real ``BudgetLimits``, and the real handler reading the real
+    context attributes.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore, BudgetLimits
+    from sora.ipc.handlers import life as life_handlers
+    from sora.protocol.messages import Envelope
+
+    store = await _store(tmp_path)
+    ledger = ActivityBudgetStore(store._engine)  # type: ignore[attr-defined]
+    limits = BudgetLimits(request_count=5, input_tokens=500, output_tokens=500)
+
+    await ledger.reserve(
+        attempt_id="a1",
+        scope="autonomy",
+        limits=limits,
+        units={"request_count": 1, "input_tokens": 100, "output_tokens": 100},
+    )
+
+    class _RealSteps:
+        budget_limits = limits
+
+    class _Ctx:
+        energy = store
+        autonomy_ledger = ledger
+        steps = _RealSteps()
+
+    reply = await life_handlers.energy_get(_Ctx(), Envelope(type="energy.get", payload={}))
+    assert reply.type == "energy.state"
+    # 5 reserved, 1 spent -> 4 left. The point is that it is not None.
+    assert reply.payload["background_budget"] is not None, (
+        "passing the caps where the ledger belongs must not degrade to None"
+    )
+    assert reply.payload["background_budget"]["request_count"] == 4
+    assert reply.payload["background_budget"]["input_tokens"] == 400
+
+
+async def test_a_limits_object_is_not_accepted_as_a_ledger(tmp_path):
+    """The two objects are distinguishable, so the mix-up is detectable.
+
+    ``background_budget_view`` returns None for a wrong-typed ledger because its
+    catch is intentionally broad. This pins the fact that the *real* ledger has
+    ``snapshot`` and the real caps do not, so a future reader can see why the
+    attribute names matter.
+    """
+
+    from sora.application.activity_budget import ActivityBudgetStore, BudgetLimits
+
+    store = await _store(tmp_path)
+    ledger = ActivityBudgetStore(store._engine)  # type: ignore[attr-defined]
+    assert hasattr(ledger, "snapshot")
+    assert not hasattr(BudgetLimits(request_count=1), "snapshot")

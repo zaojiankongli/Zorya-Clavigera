@@ -60,6 +60,7 @@ from sora.application.shared_project import (
 )
 from sora.cognition.sources import SourceValidationError, validate_refs
 from sora.ports.clock import Clock, SystemClock
+from sora.presence.life_day import insert_life_day_event_on
 
 logger = logging.getLogger(__name__)
 
@@ -1773,6 +1774,31 @@ class ActivityStepService:
                 ),
                 {"aid": attempt_id, "ref": artifact_id, "ts": now},
             )
+            # 「她的一天」: a step she carried out herself is a fact about today.
+            # The day row commits in this same transaction as the artifact, and
+            # only for her own work -- a step the user drove is not her day.
+            author = getattr(actor, "value", actor)
+            if str(author) == "companion":
+                title_row = (
+                    await conn.execute(
+                        text(
+                            "SELECT title FROM shared_projects WHERE project_id = :id"
+                        ),
+                        {"id": project_id},
+                    )
+                ).first()
+                title = str(title_row[0]) if title_row and title_row[0] else ""
+                await insert_life_day_event_on(
+                    conn,
+                    kind="step_completed",
+                    summary=(
+                        f"把「{title}」往前推了一步：{content}"
+                        if title
+                        else f"把手上那件事往前推了一步：{content}"
+                    ),
+                    project_id=str(project_id),
+                    origin="companion",
+                )
             return await self.get(str(project_id), step_id, conn=conn)
 
     async def _fail(

@@ -7,6 +7,7 @@ byte-identical to the original branches.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sora.protocol import (
@@ -16,6 +17,8 @@ from sora.protocol import (
     make_error,
 )
 
+logger = logging.getLogger(__name__)
+
 
 async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
     # The derived phase is a pure function of the local clock plus the
@@ -24,7 +27,16 @@ async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
         return make_error("unavailable", "companion life not initialized")
     from sora.ipc.handlers import now_local
 
-    status = await ctx.companion_life.status(now_local())
+    now = now_local()
+    status = await ctx.companion_life.status(now)
+    # her-day slice: what she actually did today, from the day record. The
+    # card shows it when it exists; a missing record is an empty list rather
+    # than an error -- an empty day is honestly empty.
+    if ctx.life_day is not None:
+        try:
+            status["today"] = await ctx.life_day.today(now, limit=4)
+        except Exception:  # noqa: BLE001 - the card answers even if the record hiccups
+            status["today"] = []
     return make_conversation_event("life.state", {"life": status})
 
 
@@ -58,6 +70,13 @@ async def life_override_clear(ctx: Any, _envelope: Envelope) -> Envelope:
     if ctx.companion_life is None:
         return make_error("unavailable", "companion life not initialized")
     status = await ctx.companion_life.clear_override()
+    # Deferred reply: "I'm done being busy" is the moment the parked messages
+    # come due. Delivery is best-effort -- clearing must answer regardless.
+    if ctx.runs is not None:
+        try:
+            await ctx.runs.flush_deferred()
+        except Exception:  # noqa: BLE001 - the pump retries what this misses
+            logger.debug("deferred delivery after clear_override failed", exc_info=True)
     return make_conversation_event("life.state", {"life": status})
 
 
@@ -153,12 +172,18 @@ async def energy_get(ctx: Any, _envelope: Envelope) -> Envelope:
     from sora.application.activity_budget import BUDGET_DIMENSIONS
 
     view = await ctx.energy.load_view()
-    # The autonomy ledger's remainder is a separate read. The limits come from
-    # the step runtime -- a property, not a method (activity_execution.py:471)
-    # -- and it is the same object the executor measures against, so the number
-    # here and the number enforced cannot drift. None when no budget is
-    # configured: no invented denominator.
-    budget = getattr(ctx, "autonomy_budget", None)
+    # The autonomy ledger's remainder is a separate read: `autonomy_ledger` is
+    # the STORE (what has been spent), while the limits come from the step
+    # runtime -- a property, not a method (activity_execution.py:471) -- and it
+    # is the same object the executor measures against, so the number here and
+    # the number enforced cannot drift. None when no budget is configured: no
+    # invented denominator.
+    #
+    # These two used to be confused: this passed `autonomy_budget` (the caps)
+    # into the store position, so `.snapshot()` raised AttributeError, the
+    # store's fail-soft catch turned it into None, and `background_budget` was
+    # None in every build.
+    budget = getattr(ctx, "autonomy_ledger", None)
     limits = None
     steps = getattr(ctx, "steps", None)
     if steps is not None:
