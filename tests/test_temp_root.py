@@ -246,6 +246,101 @@ SCRATCH_FILE_PATTERNS = ("tmp*",)
 SCRATCH_SCAN_ROOTS = (REPO_ROOT, REPO_ROOT / "core")
 
 
+def test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out(tmp_path: Path) -> None:
+    """Show, both ways, that the guard is what keeps `pytest-of-*` outside the repo.
+
+    `core/pytest-of-<user>` turned up on 2026-10-17 and could not be reproduced by
+    running test files normally -- which made it look like a mystery. It is not:
+    it appears exactly when a pytest process starts with a temp root that resolves
+    into the worktree **and** the guard does not redirect it. Reproduced:
+
+        guard=on   exit=1  leaked=[]
+        guard=off  exit=1  leaked=['core/pytest-of-<user>']
+
+    This is a subprocess run rather than a simulation, because the whole question
+    is whether a real pytest invocation creates the directory. It also pins the
+    guard's purpose: if someone deletes `_pin_scratch_root`, the `guard=on` line
+    starts leaking and this fails.
+    """
+
+    import subprocess
+    import sys
+
+    guard_file = REPO_ROOT / "tests" / "conftest.py"
+    assert guard_file.is_file(), "the guard's conftest moved"
+    assert "_pin_scratch_root" in guard_file.read_text(encoding="utf-8"), (
+        "the scratch guard is gone from conftest, so nothing keeps pytest's"
+        " tmp_path out of the worktree"
+    )
+
+    py = REPO_ROOT / "core" / ".venv" / "Scripts" / "python.exe"
+    if not py.is_file():  # pragma: no cover - only when the venv is missing
+        py = Path(sys.executable)
+    core = REPO_ROOT / "core"
+
+    def leaked() -> list[str]:
+        return sorted(
+            str(p.relative_to(REPO_ROOT))
+            for root in (REPO_ROOT, core)
+            for p in root.glob("pytest-of-*")
+            if p.is_dir()
+        )
+
+    def clean() -> None:
+        import shutil
+
+        for root in (REPO_ROOT, core):
+            for p in root.glob("pytest-of-*"):
+                if p.is_dir():
+                    shutil.rmtree(p, ignore_errors=True)
+            # The guard's own scratch root, which lands under `core/` when the
+            # hostile TEMP points there -- see the note below.
+            scratch = root / "sora-test-scratch"
+            if scratch.is_dir():
+                shutil.rmtree(scratch, ignore_errors=True)
+
+    # A hostile temp root: TEMP resolving inside the repository is the real
+    # condition on this machine, not a contrived one.
+    #
+    # NOTE what this shows about the guard's limit, measured while writing this
+    # test: with `TEMP=core/`, `_pin_scratch_root` falls back to `base = TEMP`,
+    # so it creates `core/sora-test-scratch` -- redirected out of `os.curdir`
+    # but still inside the repository. The guard reliably prevents
+    # `core/pytest-of-*`; it does not make the worktree clean when the ambient
+    # temp root is already the worktree. The real fix for that condition is on
+    # the machine, not in this file.
+    hostile = {"TEMP": str(core), "TMP": str(core)}
+    target = "test_tmp_path_lands_outside_the_repository"
+
+    clean()
+    try:
+        on = subprocess.run(
+            [str(py), "-m", "pytest", "-q", "-c", "pyproject.toml",
+             f"../tests/test_temp_root.py::{target}"],
+            cwd=core, capture_output=True, text=True,
+            env={**os.environ, **hostile},
+        )
+        assert leaked() == [], (
+            "the guard is on but pytest's tmp_path root landed in the worktree:"
+            f" {leaked()} (exit={on.returncode})"
+        )
+
+        clean()
+        off = subprocess.run(
+            [str(py), "-m", "pytest", "-q", "-c", "pyproject.toml",
+             f"../tests/test_temp_root.py::{target}"],
+            cwd=core, capture_output=True, text=True,
+            env={**os.environ, **hostile, "SORA_TEST_SCRATCH_GUARD": "off"},
+        )
+        assert leaked(), (
+            "with the guard off and TEMP inside the worktree, pytest's tmp_path"
+            " root should land in the repository -- it did not, so this test is no"
+            " longer measuring the guard (exit=" + str(off.returncode) + ")"
+        )
+    finally:
+        clean()
+
+
 def test_no_scratch_directory_is_already_sitting_in_the_worktree() -> None:
     """Catch the leak that already happened, not only the code that would cause one.
 
