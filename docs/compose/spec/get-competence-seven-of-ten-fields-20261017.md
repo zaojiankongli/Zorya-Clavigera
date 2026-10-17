@@ -111,6 +111,65 @@ restored                 -> GREEN
 所以「零 trial 时计数为 0」不是碰巧成立。若没这道守卫，
 每个下游的 `+=` 都会在第一次 new skill 上抛异常。
 
+## 5. 接进 UI（第 32 回合补的）
+
+**上一版这一条是「未做」，而且是本片最该被抓的漏洞。**
+`skill.competence` 当时只有 IPC 和用例消费它——这正是交接文档里记着的
+`skill.list` 连续 8 个回合没人调的那个失败模式。
+
+现在接完了：
+
+- `useCompanion.ts`：`SkillCompetence` 类型 + `readSkillCompetence()` + 导出。
+- `SkillsPanel.vue`：每行一个「记录」按钮，渲染
+  `trial_count / success_count / failure_count / partial_success_count`
+  与 `last_verified_at`。
+- `App.vue`：三个新 prop 传下去。
+- `_skills-panel.e2e.mjs`：mock 加 `skill.competence → skill.competence.state`
+  分支 + `COMPETENCES` 夹具 + 12 条断言（19 → **31** 步）。
+
+`unavailable_fields` **在界面上照实说**：渲染成「这个版本还测不了：
+environment_profile、calibration_error、known_limits」。
+不显示会读成「查过、没问题」，显示成 0 会读成「测过、完全校准」。
+
+### 这里踩了两个坑，都是本项目已经记过的老坑
+
+**坑一：composable 写好了，没人调。**
+我先只加 `readSkillCompetence()` 就以为接完了。**没有 Vue 组件调它**，
+所以 e2e 的 mock 分支是**死代码**，而「19 步全绿」对这条路径什么都没证明。
+是查 `Select-String -Path shell/src/**/*.vue -Pattern readSkillCompetence`
+返回空才发现的。**「测试全绿」和「功能被用到」是两件事。**
+
+**坑二：`addInitScript` 的参数是解构的。**
+mock 里我加了 `competences` 夹具，但注入函数签名还是
+`({ rows, limits }) => ...`——**`competences` 在页面里是 `undefined`**，
+于是每个技能都落到兜底对象、`.skills-record` 永远不出现，
+e2e 报的是 `waitForSelector: Timeout`。
+这个文件的**头部注释自己就写着**「`addInitScript` 收到的是副本」，
+我读过了、还是踩了同一个类的坑：**注入的东西改了，注入签名也要改。**
+
+## Verification（第 32 回合补）
+
+| 项 | 结果 |
+|---|---|
+| `scripts/shell_build.py` | `SHELL_BUILD_OK`（TS 接受新类型） |
+| `scripts/e2e_skills.py` | **31 步全过**（19 → 31） |
+| `scripts/e2e_ui.py` | `SHELL_UI_E2E_OK`（9 步） |
+| 相关 pytest | 19 passed |
+| ruff / doc_claims / lint_scripts / acceptance_smoke | 全绿 |
+
+**可证伪性实测**：把 mock 里那段 `skill.competence` 分支删掉再跑 e2e：
+
+```text
+baseline (branch present) -> GREEN
+branch removed           -> RED
+restored                 -> GREEN
+```
+
+所以那 12 条新断言**真的在走新路径**，不是碰巧绿。
+（这个对照脚本我第一版写错了：断言用的是 `'skill.competence' not in broken`，
+而这个字符串在 `skill.competence.state` 里也有，于是断言恒假。
+改成断言**分支标记**才真的验到了。）
+
 ## 未做（写明）
 
 - **`environment_profile` / `calibration_error` / `known_limits` 仍未建模。**
@@ -118,8 +177,8 @@ restored                 -> GREEN
   `companion-architecture-v2.md` §5（ADR-04），那是一次 schema 变更，不在本片范围。
 - **`calibration_error` 到底该怎么算没有定义。** 它需要「预测概率 vs 实际结果」
   的比较，而 ledger 现在只累加一个标量 confidence，没有任何东西记录「当时预测了多少」。
-- **没有接进对话/回合路径**：`skill.competence` 目前只有 IPC 与用例消费它，
-  UI（SkillsPanel）还没有调用它。
+- **没接进对话/回合路径**：`skill.competence` 现在有 IPC + UI 面板消费，
+  但对话里她不会主动引用这些数字（只有用户点「记录」才读）。
 - §12 仍缺 7 个 API（`execute_skill`、`run_skill_trial`、`create_skill_draft`、
   `validate_skill`、`expand_execution_plan`、`verify_skill_outcome`、
   `validate_information_flow`）；§10 四个漂移触发点仍未接线。

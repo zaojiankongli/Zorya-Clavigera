@@ -31,6 +31,7 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   reflectionCandidates, promoteReflection, rejectReflection,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
+  skillCompetence, skillCompetenceError, readSkillCompetence,
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
@@ -85,6 +86,9 @@ function navigate(id: string) {
             :explain="explainSkill"
             :limits="skillLimits"
             :limit-error="skillLimitError"
+            :read-competence="readSkillCompetence"
+            :competences="skillCompetence"
+            :competence-error="skillCompetenceError"
           />
           <template v-if="view === 'memory'"><span class="eyebrow">OUR MEMORIES</span><h1 class="detail-title">我们记得的事</h1></template>
           <template v-if="view === 'settings'">

@@ -83,6 +83,38 @@ export type SkillLimit = {
   capability_id: string | null;
 };
 
+// The evidence behind a verdict (skill.competence → `skill.competence.state`).
+//
+// `SkillLimit` says *why* she cannot claim a skill; this says *what the record
+// shows* -- how many trials, how they went, when it was last checked. The panel
+// shows it next to the reason so "3 successes, 1 failure" is visible instead of
+// being summarised into a sentence the user has to trust.
+//
+// `unavailable_fields` is not decoration. Core's spec lists ten profile fields
+// and the schema can represent seven; the missing three are *named* here rather
+// than sent as zeroes. The panel must render them as unavailable -- showing
+// `calibration_error: 0` would read as "measured, perfectly calibrated", and an
+// empty `known_limits` would read as "no known limits". Neither was measured.
+export type SkillCompetence = {
+  skill_id: string;
+  known: boolean;
+  capability_id: string | null;
+  status: string | null;
+  version: string | null;
+  confidence: number | null;
+  measured: boolean;
+  threshold: number;
+  trial_count: number;
+  success_count: number;
+  failure_count: number;
+  partial_success_count: number;
+  consecutive_failures: number;
+  last_verified_at: string | null;
+  requested_environment: string | null;
+  environment_profile: string | null;
+  unavailable_fields: string[];
+};
+
 export const initiativeKindLabel = (kind: string) =>
   ({
     ask: "想问你",
@@ -293,7 +325,11 @@ export function useCompanion() {
   }
   // 11.6: vault lifecycle. Status comes from Core; locking is a Core decision
   // (lock screen/sleep also lock it from the Rust side), never a local flag.
-  const vault = ref<{ exists: boolean; state: string; mode: string | null; locked: boolean; last_error: string | null } | null>(null);
+  // `db_encrypted` reports whether the DATABASE FILE is actually encrypted --
+  // null when Core could not tell. The vault can be unlocked over a plaintext
+  // database (the engine opens before the vault exists), so this has to travel
+  // with the status or the UI can only show a reassuring half-truth.
+  const vault = ref<{ exists: boolean; state: string; mode: string | null; locked: boolean; last_error: string | null; db_encrypted: boolean | null } | null>(null);
   async function refreshVault() {
     try {
       const reply = await send("vault.status", {}, ["vault.state"]);
@@ -733,6 +769,33 @@ export function useCompanion() {
     }
   }
 
+  // "What does the record actually show?" -- the numbers behind `skill.explain`.
+  //
+  // Separate from the explanation on purpose: Core returns prose there and
+  // counts here, and the panel shows both rather than parsing a sentence back
+  // into numbers. Keyed by skill id like `skillLimits`, and not cached into the
+  // list for the same reason -- trials move, and stale counts next to a live
+  // verdict are worse than no counts.
+  const skillCompetence = ref<Record<string, SkillCompetence | undefined>>({});
+  const skillCompetenceError = ref("");
+
+  async function readSkillCompetence(skillId: string) {
+    try {
+      const reply = await send(
+        "skill.competence",
+        { skill_id: skillId },
+        ["skill.competence.state"],
+      );
+      const competence = reply.payload as unknown as SkillCompetence;
+      skillCompetence.value = { ...skillCompetence.value, [skillId]: competence };
+      skillCompetenceError.value = "";
+      return competence;
+    } catch (e) {
+      skillCompetenceError.value = String(e);
+      return null;
+    }
+  }
+
   onMounted(() => { void refresh(); timer = window.setInterval(refresh, 2500); });
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
   return { status, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
@@ -743,6 +806,7 @@ export function useCompanion() {
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
+    skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     refreshInitiatives, decideInitiative,

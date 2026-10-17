@@ -53,6 +53,32 @@ const LIMITS = {
   },
 };
 
+// The counts behind each verdict (skill.competence → `skill.competence.state`).
+// `coffee` has never been tried, so every count is 0 and `last_verified_at` is
+// null; `notes` has a real record. Both carry the same three
+// `unavailable_fields` because Core's schema cannot represent them -- the panel
+// must show them as unavailable rather than as good news.
+const COMPETENCES = {
+  coffee: {
+    skill_id: "coffee", known: true, capability_id: "c2", status: "enabled",
+    version: "1", confidence: null, measured: false, threshold: 0.6,
+    trial_count: 0, success_count: 0, failure_count: 0,
+    partial_success_count: 0, consecutive_failures: 0,
+    last_verified_at: null, requested_environment: null,
+    environment_profile: null,
+    unavailable_fields: ["environment_profile", "calibration_error", "known_limits"],
+  },
+  notes: {
+    skill_id: "notes", known: true, capability_id: "c3", status: "disabled",
+    version: "1", confidence: 0.95, measured: true, threshold: 0.6,
+    trial_count: 4, success_count: 3, failure_count: 1,
+    partial_success_count: 0, consecutive_failures: 0,
+    last_verified_at: "2026-10-17T09:00:00Z", requested_environment: null,
+    environment_profile: null,
+    unavailable_fields: ["environment_profile", "calibration_error", "known_limits"],
+  },
+};
+
 const server = await createServer({ server: { port: 0 }, logLevel: "silent" });
 await server.listen();
 const base = server.resolvedUrls.local[0];
@@ -65,7 +91,7 @@ page.on("pageerror", (e) => errors.push(String(e)));
 // copy, so a Node-side `sent` stays empty however many requests go out.
 const sent = () => page.evaluate(() => globalThis.__SENT ?? []);
 
-await page.addInitScript(({ rows, limits }) => {
+await page.addInitScript(({ rows, limits, competences }) => {
   globalThis.isTauri = true;
   globalThis.__TAURI_INTERNALS__ = {
     invoke: async (command) => {
@@ -129,6 +155,26 @@ await page.addInitScript(({ rows, limits }) => {
           } }));
         return;
       }
+      // `skill.competence` answers with `skill.competence.state` (the counts
+      // behind a verdict), which is a third shape. Without this branch the
+      // generic `skill.*` fallback below would answer `skill.state` and the
+      // panel would wait forever on a reply that never comes -- the failure
+      // looks like "the numbers never appear", not like a mock bug.
+      if (req.type === "skill.competence") {
+        const id = req.payload?.skill_id;
+        queueMicrotask(() => this.#emit({
+          type: "skill.competence.state", reply_to: req.id,
+          payload: competences[id] ?? {
+            skill_id: id, known: false, capability_id: null, status: null,
+            version: null, confidence: null, measured: false, threshold: 0.6,
+            trial_count: 0, success_count: 0, failure_count: 0,
+            partial_success_count: 0, consecutive_failures: 0,
+            last_verified_at: null, requested_environment: null,
+            environment_profile: null,
+            unavailable_fields: ["environment_profile", "calibration_error", "known_limits"],
+          } }));
+        return;
+      }
       // Every other skill command answers with a fresh `skill.state` (Core's
       // contract in ipc/handlers/inner.py), so the panel re-reads rather than
       // patching a local list.
@@ -141,7 +187,7 @@ await page.addInitScript(({ rows, limits }) => {
   }
   globalThis.WebSocket = FakeSocket;
   globalThis.__SENT = [];
-}, { rows: ROWS, limits: LIMITS });
+}, { rows: ROWS, limits: LIMITS, competences: COMPETENCES });
 
 const results = [];
 const check = (name, ok, detail = "") => {
@@ -237,6 +283,57 @@ try {
   const why2 = await rows.nth(2).locator(".skills-why").innerText();
   check("a different row gets a different reason",
     why2.includes("还没被启用") && !why2.includes("一次都没试过"), why2);
+
+  // "记录" -- the counts behind the verdict (§12 get_competence), end to end.
+  //
+  // This is the check that makes the mock's `skill.competence` branch load-
+  // bearing: without that branch the generic `skill.*` fallback answers
+  // `skill.state`, no `.skills-record` ever appears, and the wait below times
+  // out. So a green run here proves the panel really calls Core and renders
+  // what comes back.
+  const recordButtons = await page.getByRole("button", { name: "记录" }).count();
+  check("every row offers 记录", recordButtons === 3, `got ${recordButtons}`);
+
+  await rows.nth(1).getByRole("button", { name: "记录" }).click();
+  await page.waitForSelector(".skills-record", { timeout: 5000 });
+  const askedRecord = (await sent()).findLast((s) => s.type === "skill.competence");
+  check("记录 sends skill.competence with the bare id",
+    askedRecord?.payload?.skill_id === "coffee", JSON.stringify(askedRecord?.payload));
+
+  const record = rows.nth(1).locator(".skills-record");
+  check("the record reports the real trial count",
+    await record.getAttribute("data-trials") === "0");
+  check("an unmeasured skill is marked unmeasured, not zero",
+    await record.getAttribute("data-measured") === "false");
+  const recordText = await record.innerText();
+  check("zero trials reads as 'never tried', not as a score",
+    recordText.includes("一次都没试过"), recordText);
+  check("the record says it was never verified",
+    recordText.includes("还没验证过"), recordText);
+
+  // The unmeasurable fields must be *named*. Core cannot represent
+  // calibration_error or known_limits, and silently omitting them would read as
+  // "checked, nothing to report".
+  check("the unmeasurable fields are named, not hidden",
+    recordText.includes("校准") === false && recordText.includes("测不了"), recordText);
+  check("calibration_error is reported as unavailable, never as 0",
+    recordText.includes("calibration_error"), recordText);
+  check("known_limits is reported as unavailable, never as an empty list",
+    recordText.includes("known_limits"), recordText);
+
+  // A second row must get its own numbers: a panel that hardcoded one record
+  // would pass everything above.
+  await rows.nth(2).getByRole("button", { name: "记录" }).click();
+  await page.waitForTimeout(200);
+  const record2 = rows.nth(2).locator(".skills-record");
+  check("a different row gets its own trial count",
+    await record2.getAttribute("data-trials") === "4");
+  const record2Text = await record2.innerText();
+  check("a measured skill shows its successes and failures",
+    record2Text.includes("试过 4 次") && record2Text.includes("成 3") && record2Text.includes("败 1"),
+    record2Text);
+  check("a measured skill reports when it was verified",
+    record2Text.includes("上次验证"), record2Text);
 
   check("no uncaught page errors", errors.length === 0, errors.join("; "));
 } catch (e) {
