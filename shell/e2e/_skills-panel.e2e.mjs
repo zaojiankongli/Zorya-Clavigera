@@ -247,10 +247,40 @@ try {
   check("disable sends skill.disable with the bare id",
     off?.payload?.skill_id === "tea", JSON.stringify(off?.payload));
 
+  // Delete is two-step. `skill.delete` removes the SKILL.md, the capability row,
+  // every trial and the competence profile -- there is no undo -- so one click
+  // must not be enough. This asserts the negative first: the first click must
+  // NOT send anything.
   await rows.nth(1).getByRole("button", { name: "删除" }).click();
   await page.waitForTimeout(150);
+  const premature = (await sent()).findLast((s) => s.type === "skill.delete");
+  check("the first click does not delete", premature === undefined,
+    premature ? JSON.stringify(premature.payload) : "");
+
+  // The button is replaced by a confirm/cancel pair, and the row explains what
+  // is lost. The warning is the part a user reads before confirming.
+  const warning = rows.nth(1).locator(".skills-delete-warning");
+  check("the confirm step says the practice record goes too",
+    (await warning.count()) === 1);
+  const warningText = await warning.innerText();
+  check("the warning names the lost evidence",
+    warningText.includes("把握") && warningText.includes("撤销"), warningText);
+
+  // Cancel must return the row to its normal state and still send nothing.
+  await rows.nth(1).getByRole("button", { name: "取消" }).click();
+  await page.waitForTimeout(150);
+  check("cancel sends nothing",
+    (await sent()).findLast((s) => s.type === "skill.delete") === undefined);
+  check("cancel restores the 删除 button",
+    (await rows.nth(1).getByRole("button", { name: "删除" }).count()) === 1);
+
+  // Now the real confirmation.
+  await rows.nth(1).getByRole("button", { name: "删除" }).click();
+  await page.waitForTimeout(100);
+  await rows.nth(1).getByRole("button", { name: "确认删除？" }).click();
+  await page.waitForTimeout(200);
   const del = (await sent()).findLast((s) => s.type === "skill.delete");
-  check("delete sends skill.delete with the bare id",
+  check("confirming sends skill.delete with the bare id",
     del?.payload?.skill_id === "coffee", JSON.stringify(del?.payload));
 
   // "Why can't she?" -- the §12 explanation, end to end.

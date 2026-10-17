@@ -125,6 +125,29 @@ def run_bounded(
     ) as raw:
         out_path = Path(raw) / "stdout.txt"
         err_path = Path(raw) / "stderr.txt"
+
+        # Point the CHILD at this directory too.
+        #
+        # Measured (2026-10-18): `scripts/e2e_skills.py` runs node through here,
+        # and Playwright died with
+        #   browserType.launch: EPERM: operation not permitted,
+        #   mkdtemp '...\\Temp\\playwright-artifacts-XXXXXX'
+        # while the same file run from a shell passed 36/36. The restriction
+        # belongs to the process tree (it hits node's mkdtemp but not Python's,
+        # because Python falls back to the worktree while node honours TEMP), so
+        # the child inherits it through the environment. Giving the child a TEMP
+        # it is known to be able to create in fixes it: verified by running the
+        # same node probe with TEMP pointed at a writable directory.
+        #
+        # This is also the right default in general -- a child of a gate should
+        # put its scratch next to the gate's, not in an unpredictable place.
+        child_env = {
+            **child_env,
+            "TEMP": raw,
+            "TMP": raw,
+            "TMPDIR": raw,
+        }
+
         with open(out_path, "w+b") as out_file, open(err_path, "w+b") as err_file:
             proc = subprocess.Popen(
                 list(argv),

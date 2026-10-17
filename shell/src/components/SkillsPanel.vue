@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type { SkillCapability, SkillCompetence, SkillLimit } from "../composables/useCompanion";
 
 const props = defineProps<{
@@ -40,6 +40,28 @@ const confidenceLabel = (c: SkillCapability) =>
   c.confidence === null ? "未测过" : `${Math.round(c.confidence * 100)}%`;
 
 const hasSkills = computed(() => props.skills.length > 0);
+
+// Which row is currently asking "are you sure?".
+//
+// One id, not a set: only one deletion can be in flight from this panel, and a
+// second row's pending state would be meaningless if it survived the first
+// confirmation. Starting a confirm on another row replaces it.
+const confirming = ref<string | null>(null);
+
+function askDelete(id: string) {
+  confirming.value = id;
+}
+
+function cancelDelete() {
+  confirming.value = null;
+}
+
+async function confirmDelete(id: string) {
+  // Clear first: if `remove` throws, the row must not stay in a state where the
+  // warn button looks clickable but the list has already been re-read.
+  confirming.value = null;
+  return props.remove(id);
+}
 
 // The record behind a verdict: "3 successes, 1 failure, last checked …".
 //
@@ -115,8 +137,41 @@ const verifiedLabel = (c: SkillCompetence) =>
           >
             {{ c.status === "enabled" ? "停用" : "启用" }}
           </button>
-          <button class="skills-button danger" @click="remove(skillId(c))">删除</button>
+          <button
+            v-if="confirming !== skillId(c)"
+            class="skills-button danger"
+            data-action="delete"
+            @click="askDelete(skillId(c))"
+          >
+            删除
+          </button>
+          <!--
+            Two-step delete. `skill.delete` is not a hide: Core removes the
+            SKILL.md, the capability row, every trial and the competence profile
+            (ipc/handlers/inner.py `skill_delete` + skills.py
+            `retire_skill_capability`). There is no undo, and the evidence is
+            what makes a skill claimable again -- so one click must not be
+            enough. The confirm button names what is lost rather than saying
+            "确定吗", and the first button is replaced rather than added so a
+            double-click on the same spot cannot delete.
+          -->
+          <template v-else>
+            <button
+              class="skills-button danger"
+              data-action="delete-confirm"
+              @click="confirmDelete(skillId(c))"
+            >
+              确认删除？
+            </button>
+            <button class="skills-button" data-action="delete-cancel" @click="cancelDelete()">
+              取消
+            </button>
+          </template>
         </div>
+
+        <p v-if="confirming === skillId(c)" class="skills-delete-warning">
+          删掉之后，她练过的记录和把握也会一起消失，不能撤销。
+        </p>
 
         <!-- Her own sentence about why she can't claim it. Rendered from Core's
              `detail` rather than re-derived here: the surface must not compute a
@@ -215,5 +270,16 @@ const verifiedLabel = (c: SkillCompetence) =>
   margin: 2px 0 0;
   font-size: 11px;
   color: #9a958e;
+}
+/* The consequence of confirming a delete. Coloured like the danger button so the
+   sentence and the button read as one action, and placed under the row rather
+   than in a modal so the skill it applies to stays visible. */
+.skills-delete-warning {
+  flex: 1 1 100%;
+  margin: 0;
+  padding-top: 6px;
+  border-top: 1px dashed #e4c9c6;
+  font-size: 12px;
+  color: #b4453c;
 }
 </style>

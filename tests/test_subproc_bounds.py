@@ -171,3 +171,80 @@ def test_cjk_output_survives_the_round_trip(tmp_path: Path) -> None:
     assert result.returncode == 0
     assert "修正成为当前事实" in result.stdout, repr(result.stdout)
     assert "\ufffd" not in result.stdout, repr(result.stdout)
+
+
+def test_the_child_gets_a_temp_dir_it_can_create_in(tmp_path: Path) -> None:
+    """A child must not inherit a TEMP it cannot use.
+
+    Measured 2026-10-18: `scripts/e2e_skills.py` runs node through run_bounded,
+    and Playwright died with
+
+        browserType.launch: EPERM: operation not permitted,
+        mkdtemp '...\\Temp\\playwright-artifacts-XXXXXX'
+
+    while the same file run from a shell passed 36/36. The restriction hits
+    node's mkdtemp but not Python's, because Python falls back to the worktree
+    while node honours TEMP -- so the child, not the code, needed a different
+    directory. Pointing the child's TEMP/TMP/TMPDIR at the capture directory
+    fixed it and unblocked every node-based e2e gate.
+
+    The child reports where it was told to write, which is the only way to see
+    the fix from outside: asserting "the run succeeded" would also pass on a
+    machine without the restriction.
+
+    **A control caught the first version of this test proving nothing.** It
+    asserted only that the child's TEMP was set and writable -- but on this
+    machine the ambient TEMP resolves to `core/`, which a Python child can
+    write, so the test stayed GREEN with the override removed. What actually
+    distinguishes the fix is that the child's TEMP is the `sora-run-` capture
+    directory this call created, not a value inherited from the parent. That is
+    asserted below.
+    """
+    script = tmp_path / "child_temp.py"
+    script.write_text(
+        "import os, tempfile\n"
+        "print('TEMP=' + (os.environ.get('TEMP') or ''))\n"
+        "print('TMP=' + (os.environ.get('TMP') or ''))\n"
+        "print('TMPDIR=' + (os.environ.get('TMPDIR') or ''))\n"
+        "print('GET=' + tempfile.gettempdir())\n",
+        encoding="utf-8",
+    )
+
+    result = run_bounded([sys.executable, str(script)], cwd=tmp_path, timeout_s=30)
+
+    assert result.returncode == 0, result.stderr
+    reported = {}
+    for line in result.stdout.splitlines():
+        if "=" in line:
+            key, _, value = line.partition("=")
+            reported[key] = value
+
+    # All three names must point somewhere, and at the same place: a child that
+    # gets TEMP but not TMPDIR still surprises tools that read the latter.
+    assert reported.get("TEMP"), result.stdout
+    assert reported.get("TMP") == reported.get("TEMP"), result.stdout
+    assert reported.get("TMPDIR") == reported.get("TEMP"), result.stdout
+    assert reported.get("GET") == reported.get("TEMP"), result.stdout
+
+    # The decisive assertion: the child's TEMP is this run's capture directory,
+    # not the parent's ambient value. Without the override the child reports the
+    # parent's TEMP, so this is what makes the test able to fail.
+    assert "sora-run-" in reported["TEMP"], (
+        "the child inherited an ambient TEMP instead of this run's capture"
+        f" directory: {reported['TEMP']!r}"
+    )
+
+    # And the directory must be one the child could actually create a file in.
+    probe = tmp_path / "child_temp_probe.py"
+    probe.write_text(
+        "import os, tempfile, pathlib\n"
+        "d = pathlib.Path(os.environ['TEMP'])\n"
+        "p = d / 'child-can-write.txt'\n"
+        "p.write_bytes(b'x')\n"
+        "p.unlink()\n"
+        "print('WROTE_OK')\n",
+        encoding="utf-8",
+    )
+    wrote = run_bounded([sys.executable, str(probe)], cwd=tmp_path, timeout_s=30)
+    assert wrote.returncode == 0, wrote.stderr
+    assert "WROTE_OK" in wrote.stdout, wrote.stdout
