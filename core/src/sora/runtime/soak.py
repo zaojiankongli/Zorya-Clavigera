@@ -189,7 +189,28 @@ async def run_soak(config: SoakConfig) -> SoakReport:
     import websockets
 
     report = SoakReport()
-    data_dir = config.data_dir or Path(tempfile.mkdtemp(prefix="sora-soak-"))
+    # Explicit `dir=`, like `subproc.run_bounded`.
+    #
+    # `tempfile.mkdtemp(prefix="sora-soak-")` used the ambient root, and on this
+    # machine `gettempdir()` falls back to `core/` because %TEMP% refuses file
+    # creation. Measured 2026-10-18: it returns
+    # `...\ai计划_new\core\sora-soak-vs0986s3` -- a soak drill's data directory
+    # inside the repository, which is exactly the litter the scratch fence
+    # exists to prevent.
+    #
+    # `pin_scratch_root()` is idempotent and returns None when the ambient root
+    # is already usable, so this is a no-op on a healthy machine.
+    data_dir = config.data_dir
+    if data_dir is None:
+        from sora.scratch import pin_scratch_root
+
+        pinned = pin_scratch_root()
+        data_dir = Path(
+            tempfile.mkdtemp(
+                prefix="sora-soak-",
+                dir=str(pinned) if pinned is not None else None,
+            )
+        )
     data_dir.mkdir(parents=True, exist_ok=True)
     py = config.python_executable or sys.executable
     core = _CoreProc(data_dir, py, pacing=config.pacing)

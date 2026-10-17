@@ -27,24 +27,63 @@ from pathlib import Path
 
 
 def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
-    """Redirect the scratch root out of the worktree. None when nothing changed."""
+    """Redirect the scratch root out of the worktree. None when nothing changed.
 
-    repo_root = repo_root or Path(__file__).resolve().parents[3]
+    A candidate base is only used if it is **outside** the repository. The first
+    version took `os.environ["TEMP"]` at face value, so when TEMP itself pointed
+    into the worktree -- which happens on a machine whose %TEMP% refuses file
+    creation, and which tests set deliberately to reproduce that -- it built
+    `core/sora-perf-scratch/` and called itself a redirect. Measured 2026-10-18:
+    the returned path contained the repository. A guard that lands inside the
+    thing it guards is worse than no guard, because the leak keeps the name of
+    the fix.
+
+    Candidates are tried in order and the first one outside the repo wins:
+    TEMP/TMP (when usable), the drive root, then the user's profile directory.
+    Returns None if every candidate is inside the repository, so a caller can
+    tell "already fine" from "could not fix".
+    """
+
+    repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
+
+    def _inside(path: Path) -> bool:
+        resolved = path.resolve()
+        return resolved == repo_root or repo_root in resolved.parents
+
     current = Path(tempfile.gettempdir()).resolve()
-    if current != repo_root and repo_root not in current.parents:
+    if not _inside(current):
         return None
-    base = Path(
-        os.environ.get("TEMP")
-        or os.environ.get("TMP")
-        or str(Path(tempfile.gettempdir()).anchor)
-    )
-    root = base / "sora-perf-scratch"
-    root.mkdir(parents=True, exist_ok=True)
-    probe = root / "probe"
-    probe.write_bytes(b"")
-    probe.unlink()
-    os.environ["TEMP"] = str(root)
-    os.environ["TMP"] = str(root)
-    os.environ["TMPDIR"] = str(root)
-    tempfile.tempdir = str(root)
-    return root
+
+    candidates = [
+        os.environ.get("TEMP"),
+        os.environ.get("TMP"),
+        os.environ.get("USERPROFILE"),
+        str(Path.home()),
+        str(Path(tempfile.gettempdir()).anchor),
+    ]
+    for raw in candidates:
+        if not raw:
+            continue
+        base = Path(raw)
+        if _inside(base):
+            # The whole point is to leave the worktree; a base inside it is not
+            # an improvement over the leak it replaces.
+            continue
+        root = base / "sora-perf-scratch"
+        try:
+            root.mkdir(parents=True, exist_ok=True)
+            probe = root / "probe"
+            probe.write_bytes(b"")
+            probe.unlink()
+        except OSError:
+            # This base cannot hold files (measured: %TEMP% on this machine can
+            # create directories but not files in some sandboxed contexts).
+            continue
+        if _inside(root):
+            continue
+        os.environ["TEMP"] = str(root)
+        os.environ["TMP"] = str(root)
+        os.environ["TMPDIR"] = str(root)
+        tempfile.tempdir = str(root)
+        return root
+    return None

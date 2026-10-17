@@ -288,6 +288,130 @@ def test_the_pin_redirects_only_when_the_temp_root_resolves_into_the_worktree(
         assert os.environ.get(name) == str(root), f"{name} was not redirected"
 
 
+def test_the_pin_never_redirects_into_the_worktree(monkeypatch) -> None:
+    """A guard that lands inside the thing it guards is worse than none.
+
+    The first version read `os.environ["TEMP"]` and trusted it. When TEMP itself
+    pointed into the worktree -- which is exactly the condition that triggers the
+    pin, and which tests set deliberately -- it built `core/sora-perf-scratch/`
+    and returned that as the "redirect". Measured 2026-10-18: the returned path
+    contained the repository, so every caller that trusted it wrote its scratch
+    straight back into the tree while the log said the root had been pinned.
+
+    Two outcomes are correct here and both are asserted:
+      * a redirect that is genuinely outside, or
+      * `None`, meaning "no usable location exists" -- honest, because on this
+        machine the user profile is also write-denied for a restricted process.
+    What is never acceptable is a non-None result inside the repository.
+
+    **A writable base outside the repo is supplied deliberately.** Without one,
+    the blind-trust version and the fixed version both return `None` (everything
+    else is denied), so the test passes for both and proves nothing -- measured:
+    the first version of this test did exactly that. Setting USERPROFILE to a
+    temp directory makes "outside" reachable, which is the only way the two
+    versions can differ.
+    """
+    from sora.scratch import pin_scratch_root
+
+    usable = Path(tempfile.mkdtemp(prefix="sora-pin-control-"))
+    inside = REPO_ROOT / "core"
+    _ENV_SNAPSHOT = {n: os.environ.get(n) for n in ("TEMP", "TMP", "TMPDIR", "USERPROFILE")}
+    monkeypatch.setenv("TEMP", str(inside))
+    monkeypatch.setenv("TMP", str(inside))
+    # A writable location that is genuinely outside the repository, so a correct
+    # implementation has somewhere to go and a wrong one still has the bait.
+    monkeypatch.setenv("USERPROFILE", str(usable))
+    # `tempfile.tempdir` (not a `gettempdir` monkeypatch) is what makes the
+    # ambient root resolve inside: `gettempdir()` returns `tempdir` when it is
+    # set. Patching `gettempdir` itself would make the assertion below vacuous,
+    # because the pin writes `tempfile.tempdir` and the patched getter ignores
+    # it -- measured: that version failed with "still resolves inside" even
+    # though the pin had done its job.
+    monkeypatch.setattr(tempfile, "tempdir", str(inside))
+
+    try:
+        root = pin_scratch_root(REPO_ROOT)
+        assert root is not None, (
+            "a writable base outside the worktree was available, so the pin must"
+            " find it -- returning None here means the blind-trust bug is back"
+        )
+        assert not _inside_worktree(root), (
+            "the pin returned a scratch root inside the worktree it exists to"
+            f" keep clean: {root}"
+        )
+        assert tempfile.tempdir == str(root), "the helper must retarget tempfile itself"
+        resolved = Path(tempfile.gettempdir()).resolve()
+        assert not _inside_worktree(resolved), (
+            f"tempfile still resolves inside the worktree after pinning: {resolved}"
+        )
+    finally:
+        shutil.rmtree(usable, ignore_errors=True)
+        # The pin mutates process-wide env and `tempfile.tempdir`; put them back
+        # so later tests in the same process see the normal root again.
+        for name in ("TEMP", "TMP", "TMPDIR", "USERPROFILE"):
+            original = _ENV_SNAPSHOT.get(name)
+            if original is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = original
+        tempfile.tempdir = None
+
+
+def test_library_code_does_not_create_an_ambient_temp_root() -> None:
+    """`src/sora` must pass `dir=` or pin, not delegate an unguarded temp root.
+
+    `run_bounded` and `soak.run_soak` both created their scratch through
+    `tempfile` with no `dir=`, so they followed `gettempdir()` -- which resolves
+    to `core/` on this machine. `run_bounded` dropped `core/sora-run-*` and
+    `soak` would have dropped `core/sora-soak-*`.
+
+    The scripts under `core/scripts` are covered by the predicate gate there;
+    this covers the library functions they call, which that gate cannot see
+    because the tempfile call is not in the script's own AST.
+
+    **Evaluation code is exempt, deliberately.** AGENTS.md requires evaluation
+    modules to be unreachable from `sora.__main__` precisely so that
+    measurement code cannot affect the product; the two remaining ambient calls
+    are both in that set (`cognition/vector_eval.py`, `evaluation.py`). They only
+    run when a developer invokes an evaluation script, and those scripts pin the
+    root themselves. Exempting them by *module* rather than by path keeps the
+    rule honest: a new ambient call in a production module still fails.
+    """
+    import ast
+
+    evaluation_modules = {"vector_eval.py", "evaluation.py", "evaluation_data.py"}
+    offenders: list[str] = []
+    for path in sorted((REPO_ROOT / "core" / "src" / "sora").rglob("*.py")):
+        if path.name in evaluation_modules:
+            continue
+        try:
+            tree = ast.parse(path.read_text(encoding="utf-8"))
+        except (SyntaxError, OSError):
+            continue
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            name = getattr(node.func, "attr", None) or getattr(node.func, "id", None)
+            if name not in {
+                "TemporaryDirectory",
+                "mkdtemp",
+                "mkstemp",
+                "NamedTemporaryFile",
+                "TemporaryFile",
+            }:
+                continue
+            keywords = {k.arg for k in node.keywords if k.arg}
+            # A call is safe if it names a directory explicitly. `sora.scratch`
+            # itself is exempt: it is the helper that computes the redirect.
+            if "dir" in keywords or path.name == "scratch.py":
+                continue
+            offenders.append(f"{path.relative_to(REPO_ROOT)}:{node.lineno}")
+    assert not offenders, (
+        "library code creates a temp root on the ambient root, which resolves"
+        f" into the worktree on this machine: {offenders}"
+    )
+
+
 # Directory names that mean "a scratch root was created here by a tool".
 #
 # `pytest-of-*` is pytest's own tmp_path root; `sora-*` is what the pin helper and
