@@ -969,6 +969,72 @@ async def test_skill_enable_and_disable_are_symmetric_ipc_commands(
 # ---------------------------------------------------------------------------
 
 
+async def test_the_failure_streak_orders_by_insertion_not_by_random_id(
+    engine: AsyncEngine,
+) -> None:
+    """A tied timestamp must fall back to insertion order, not to a random id.
+
+    `_utc_now()` returns the *same* value for back-to-back calls (measured: five
+    calls, one distinct value), so trials recorded quickly share a `created_at`.
+    The query used to break that tie with `trial_id DESC` -- and `trial_id` is a
+    random UUID, so "newest first" was really "highest random string first".
+
+    The damage is a wrong streak, not just an unstable one. With insertion order
+    `fail, success, fail` the true streak is 1; ordering the tied rows by uuid
+    can visit them `fail, fail, success` and count 2 -- revoking a skill one
+    failure early. Measured over 2000 random uuid draws, the old tiebreak gives
+    the wrong streak **65.5%** of the time.
+
+    **This test drives the real schema directly rather than `record_trial`.**
+    The store generates its own uuids, so a store-level test only hits the bad
+    ordering by luck -- an earlier version of this test passed on BOTH
+    orderings and therefore proved nothing. Inserting chosen ids makes the tie
+    adversarial by construction, which is the only way to pin a tiebreak bug.
+    """
+    from sqlalchemy import text as sa_text
+
+    from sora.capability.skills import SkillGrowthStore
+
+    ledger = SkillGrowthStore(engine)
+    reg = await ledger.upsert_skill_capability(skill_id="streak")
+    cid = reg["capability_id"]
+
+    # Adversarial ids: lexical DESC order is ['e4c8', 'b9f2', '0a17'], i.e. it
+    # visits the FIRST trial second -- hiding the success behind a failure.
+    # Insertion order is b9f2, 0a17, e4c8 = fail, success, fail.
+    same_instant = "2026-10-17T17:12:59.545325+00:00"
+    rows = [("b9f2", "fail"), ("0a17", "success"), ("e4c8", "fail")]
+    async with engine.begin() as conn:
+        for tid, outcome in rows:
+            await conn.execute(
+                sa_text(
+                    "INSERT INTO skill_trials (trial_id, capability_id, outcome, note,"
+                    " created_at) VALUES (:t, :c, :o, '', :ts)"
+                ),
+                {"t": tid, "c": cid, "o": outcome, "ts": same_instant},
+            )
+
+    # Guard the premise: if the timestamps were distinct the tiebreak would never
+    # run and this test would pass for the wrong reason.
+    async with engine.connect() as conn:
+        distinct = (
+            await conn.execute(
+                sa_text(
+                    "SELECT COUNT(DISTINCT created_at) FROM skill_trials"
+                    " WHERE capability_id = :c"
+                ),
+                {"c": cid},
+            )
+        ).scalar_one()
+    assert distinct == 1, "the rows must share one timestamp for this to test the tiebreak"
+
+    assert await ledger.consecutive_failures(cid) == 1, (
+        "a success between two failures must break the run. Ordering tied rows by"
+        " a random trial_id hides the success and counts 2, which suspends a skill"
+        " one failure too early"
+    )
+
+
 async def test_consecutive_failures_suspend_an_enabled_capability(
     engine: AsyncEngine,
 ) -> None:

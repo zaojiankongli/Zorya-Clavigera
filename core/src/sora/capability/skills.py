@@ -455,16 +455,32 @@ class SkillGrowthStore:
         repeated outright failure, and a trigger that ignored it would revoke a
         skill the moment she started making progress.
 
-        Ordered by ``created_at`` then ``trial_id``: two trials recorded in the
-        same instant must still have a stable, repeatable order, or the count
-        could change between two identical reads.
+        Ordered by ``created_at``, then by **insertion order**: ``rowid`` DESC.
+        Two trials recorded in the same instant must still be ordered by which
+        came first, or the count changes between two identical reads.
+
+        ``trial_id`` was the first tiebreak and it is wrong. ``trial_id`` is a
+        random UUID, so when ``created_at`` ties (measured: ``_utc_now()``
+        returns the *same* value for back-to-back calls) ordering by it is
+        ordering by random string. Verified directly: three trials sharing one
+        timestamp, inserted ``aaa, bbb, ccc``, come back ``ccc, bbb, aaa`` --
+        which happens to look right for that input and is unrelated to the real
+        sequence for any other. ``test_consecutive_failures_suspend_an_enabled_
+        capability`` failed on this in a full run and passed alone, which is what
+        a wrong-but-stable order looks like from outside.
+
+        ``rowid`` is correct here because ``skill_trials`` is a normal rowid
+        table (``trial_id TEXT PRIMARY KEY`` is not ``WITHOUT ROWID``), and
+        rowids are assigned monotonically on insert. It is used as a tiebreak
+        only -- ``created_at`` still leads, so the order stays right if rowids
+        are ever reused after a delete.
         """
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
                     text(
                         "SELECT outcome FROM skill_trials WHERE capability_id = :id "
-                        "ORDER BY created_at DESC, trial_id DESC"
+                        "ORDER BY created_at DESC, rowid DESC"
                     ),
                     {"id": capability_id},
                 )

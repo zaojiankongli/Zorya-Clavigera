@@ -26,8 +26,12 @@ from __future__ import annotations
 
 import ast
 import os
+import shutil
+import sys
 import tempfile
 from pathlib import Path
+
+import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 
@@ -178,6 +182,78 @@ def test_the_orchestrating_gates_pin_before_they_spawn() -> None:
         assert "pin_scratch_root(" in source, f"{name} spawns children unpinned"
     assert (SCRIPTS / "_scratch_root.py").exists() is False, (
         "the pin has one home: sora.scratch, not a second copy inside core/scripts"
+    )
+
+
+def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The subprocess-capture directory must not follow the ambient temp root.
+
+    `run_bounded` creates a `sora-run-*` directory for the child's stdout/stderr.
+    Measured 2026-10-18: `core/sora-run-wkg33txr/` appeared in the worktree
+    holding an empty `stdout.txt` + `stderr.txt`. The cause was
+    `tempfile.TemporaryDirectory(prefix="sora-run-")` with no `dir=`, which uses
+    `gettempdir()` -- and on this machine that resolves to `core/`.
+
+    Pinning in each caller was not enough: 9 of the 13 gate scripts that call
+    `run_bounded` never pinned, so the fix belongs in the function. That also
+    removes the need for a new gate to remember anything.
+
+    Both directions are asserted, because "no leak" alone is also what a broken
+    probe reports: with the ambient root forced into the worktree the directory
+    must land OUTSIDE the repository, and an unpinned `TemporaryDirectory` under
+    the same monkeypatch must land INSIDE it (proving the monkeypatch bites).
+    """
+    import sora.subproc as subproc
+
+    # A writable location outside the repository that the pin can redirect to.
+    outside = Path(tempfile.mkdtemp(prefix="sora-scratch-probe-"))
+    monkeypatch.setenv("TEMP", str(REPO_ROOT / "core"))
+    monkeypatch.setenv("TMP", str(REPO_ROOT / "core"))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+
+    # Negative control first: the hostile root really does put a plain
+    # TemporaryDirectory inside the worktree, so the assertion below can fail.
+    with tempfile.TemporaryDirectory(prefix="sora-run-") as raw:
+        assert REPO_ROOT in Path(raw).parents or REPO_ROOT == Path(raw).parent, (
+            "the monkeypatched ambient root did not land in the worktree, so this"
+            f" test cannot see the bug it exists for (got {raw})"
+        )
+
+    # Redirect the pin at the writable directory so this test never writes into
+    # the worktree itself -- otherwise cleaning up is the same problem again.
+    #
+    # `run_bounded` imports `pin_scratch_root` inside the function body, so the
+    # module attribute does not exist on `sora.subproc`; the import resolves from
+    # `sora.scratch`, which is what has to be patched.
+    pinned = outside / "pinned"
+    pinned.mkdir(parents=True, exist_ok=True)
+    import sora.scratch as scratch_mod
+
+    monkeypatch.setattr(scratch_mod, "pin_scratch_root", lambda *_a, **_k: pinned)
+
+    captured: list[str | None] = []
+    real_tempdir = tempfile.TemporaryDirectory
+
+    def _spy(*args, **kwargs):  # noqa: ANN002, ANN003, ANN202
+        captured.append(kwargs.get("dir"))
+        return real_tempdir(*args, **kwargs)
+
+    monkeypatch.setattr(subproc.tempfile, "TemporaryDirectory", _spy)
+    try:
+        subproc.run_bounded(
+            [sys.executable, "-c", "print('ok')"], cwd=REPO_ROOT / "core", timeout_s=120
+        )
+    finally:
+        shutil.rmtree(outside, ignore_errors=True)
+
+    assert captured, "run_bounded never created its capture directory"
+    chosen = captured[0]
+    assert chosen is not None, "the capture directory still follows the ambient root"
+    chosen_path = Path(str(chosen))
+    assert REPO_ROOT not in chosen_path.parents and chosen_path != REPO_ROOT, (
+        f"the capture directory landed inside the worktree: {chosen_path}"
     )
 
 

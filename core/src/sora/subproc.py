@@ -96,8 +96,32 @@ def run_bounded(
         popen_kwargs["start_new_session"] = True
     child_env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
 
+    # Explicit `dir=`, not the ambient temp root.
+    #
+    # Measured (2026-10-18): `core/sora-run-wkg33txr/` appeared in the worktree,
+    # holding an empty stdout.txt and stderr.txt -- the directory this call
+    # creates. `tempfile.TemporaryDirectory()` with no `dir=` uses
+    # `tempfile.gettempdir()`, which on this machine falls back to `core/`
+    # because %TEMP% refuses file creation. Every one of the 14 gate callers was
+    # therefore writing its capture into the repository.
+    #
+    # The capture directory is ALSO the temp root the child inherits (see
+    # child_env above), so this one line is what makes a spawned compiler able to
+    # link: without it `link.exe` fails with LNK1104 trying to create
+    # `lnk{...}.tmp`, which reads like a Rust build error and is not one.
+    #
+    # `pin_scratch_root()` is idempotent and returns None when the ambient root is
+    # already fine, so this is a no-op on a healthy machine. Doing it here rather
+    # than in each caller is deliberate: the gate scripts that forgot to pin are
+    # exactly the ones that could not be relied on to remember.
+    from sora.scratch import pin_scratch_root
+
+    scratch_root = pin_scratch_root()
+
     with tempfile.TemporaryDirectory(
-        prefix="sora-run-", ignore_cleanup_errors=True
+        prefix="sora-run-",
+        dir=str(scratch_root) if scratch_root is not None else None,
+        ignore_cleanup_errors=True,
     ) as raw:
         out_path = Path(raw) / "stdout.txt"
         err_path = Path(raw) / "stderr.txt"
