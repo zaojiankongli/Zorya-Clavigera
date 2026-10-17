@@ -49,6 +49,40 @@ export type InitiativeCandidate = {
 // cooldown / quiet hours / daily budget live there, never here.
 export type InitiativeVerdict = { allowed: boolean; reason: string };
 
+// One learned skill as Core reports it (skill.list → `capabilities`). `name` is
+// the ledger key (`skill:<id>`), which is why the panel shows the id without
+// the prefix rather than re-deriving one.
+export type SkillCapability = {
+  capability_id: string;
+  name: string;
+  version: string;
+  status: string;
+  risk: string;
+  // null = never measured. Distinct from 0, and the panel must say so.
+  confidence: number | null;
+  can_claim: boolean;
+};
+
+// Core's answer to "why can't she claim this?" (skill.explain → `skill.limit`).
+//
+// This exists because `can_claim: false` alone is not an answer a person can act
+// on: "没登记过", "你不让我用", "没试过" and "试过但不行" all render as the same
+// word. `reason` is a closed set Core owns; `detail` is her sentence about it.
+// The surface renders `detail` and never re-derives a reason from `can_claim`,
+// because two places computing the same verdict is how they come to disagree.
+export type SkillLimit = {
+  skill_id: string;
+  known: boolean;
+  can_claim: boolean;
+  reason: string;
+  detail: string;
+  status: string | null;
+  confidence: number | null;
+  measured: boolean;
+  threshold: number;
+  capability_id: string | null;
+};
+
 export const initiativeKindLabel = (kind: string) =>
   ({
     ask: "想问你",
@@ -251,6 +285,9 @@ export function useCompanion() {
   // Barge-in token: bumped whenever a new queue starts or playback stops;
   // a stale queue checks it between segments and yields (11.7).
   let queueToken: object = {};
+  // The run whose last spoken bubble is still queued: bubbles of the same
+  // turn append instead of clearing (a turn may arrive as several messages).
+  let lastSpokenRunId: string | null = null;
   function markHistorySpoken() {
     for (const m of messages.value) if (m.role === "assistant") spoken.add(m.id);
   }
@@ -283,9 +320,13 @@ export function useCompanion() {
       const text = done.content.trim();
       // Error placeholders from the model adapter read like speech but are not her.
       if (!text || text.startsWith("（模型网关错误") || text.startsWith("（无法连接模型网关")) return;
-      // Chained voice: one utterance queue per message, segments in order.
-      queueToken = {}; // a new queue supersedes any leftover one (barge-in)
-      void speakUtteranceQueue(text, done.id);
+      // Human pacing: one turn may ship several bubbles. Bubbles of the SAME
+      // run queue in order -- her voice keeps going -- while any other run
+      // supersedes the leftover queue (barge-in).
+      const append = done.run_id != null && done.run_id === lastSpokenRunId;
+      lastSpokenRunId = done.run_id ?? null;
+      if (!append) queueToken = {}; // a new queue supersedes any leftover one
+      void speakUtteranceQueue(text, done.id, append);
     },
   );
   let socket: WebSocket | null = null;
@@ -364,7 +405,9 @@ export function useCompanion() {
         const id = p.assistant_message_id as string;
         if (id && !messages.value.some((m) => m.id === id))
           messages.value.push({ id, role: "assistant", content: "", status: "streaming", run_id: runId });
-        activeRunId.value = runId ?? null;
+        // A deferred (parked) ack carries no run_id: it must not blank the stop
+        // button of a turn that parking deliberately leaves running.
+        if (runId) activeRunId.value = runId;
       } else if (reply.type === "conversation.delta") {
         const id = p.message_id as string;
         let message = messages.value.find((m) => m.id === id);
@@ -391,6 +434,8 @@ export function useCompanion() {
       } else if (reply.type === "conversation.message") {
         const message = messages.value.find((m) => m.id === p.id);
         const incoming = p.content == null ? undefined : stripInjectedFences(String(p.content));
+        // ``deferred`` rows are waiting, not an event: the shell renders a
+        // parked user message exactly like a sent one.
         if (message) Object.assign(message, { content: incoming ?? message.content, status: p.status ?? message.status });
         else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming });
         else messages.value.push(p as unknown as ChatMessage);
@@ -586,6 +631,8 @@ export function useCompanion() {
 
   /**
    * One utterance queue per assistant message: clear then play in order.
+   * Bubbles of the same run pass append=true so the queue keeps going (it is
+   * her voice mid-thought, not a new message).
    * Barge-in generation cancel (11.7): playback checks `queueToken` between
    * segments, so stopSpeaking()/a newer queue makes leftover segments stop
    * before they start; the segments themselves are already synthesized
@@ -595,6 +642,7 @@ export function useCompanion() {
   async function speakUtteranceQueue(
     text: string,
     utteranceId: string,
+    append = false,
   ): Promise<void> {
     const myToken = queueToken;
     try {
@@ -608,7 +656,7 @@ export function useCompanion() {
       if (!segments.length) return;
       // A newer queue supersedes this one (a fresh turn began mid-synthesis).
       if (myToken !== queueToken) return;
-      clearUtterances();
+      if (!append) clearUtterances();
       for (const segment of segments) {
         if (myToken !== queueToken) return;
         if (typeof segment.audio_base64 !== "string") continue;
@@ -624,6 +672,67 @@ export function useCompanion() {
     socket?.close(); socket = null; wsState.value = "idle";
     try { await invoke("core_restart"); await refresh(); } catch (e) { error.value = String(e); }
   }
+  // C4/H5: the skills she has learned, and the two things a person can decide
+  // about one. `status` and `can_claim` are Core's two separate gates and the
+  // panel must not collapse them: a skill can be enabled and still not
+  // claimable, which reads as "她学会了这套做法，但还没证明能做". Core owns both
+  // verdicts (capabilities come from the registry, never from this surface);
+  // this mirrors them.
+  //
+  // `confidence === null` means "never measured", which is NOT the same as 0
+  // and must not be rendered as a score.
+  const skills = ref<SkillCapability[]>([]);
+  const skillsError = ref("");
+
+  async function refreshSkills() {
+    try {
+      const reply = await send("skill.list", {}, ["skill.state"]);
+      skills.value = (reply.payload.capabilities as SkillCapability[]) ?? [];
+      skillsError.value = "";
+    } catch (e) { skillsError.value = String(e); }
+  }
+
+  // Core answers every one of these with a fresh `skill.state`, so the list is
+  // re-read from Core rather than patched locally -- one fact source, and a
+  // no-op (`applied: false`) stays visible instead of looking like success.
+  async function setSkillEnabled(skillId: string, enabled: boolean) {
+    const reply = await send(
+      enabled ? "skill.enable" : "skill.disable",
+      { skill_id: skillId },
+      ["skill.state"],
+    );
+    skills.value = (reply.payload.capabilities as SkillCapability[]) ?? [];
+    return reply.payload;
+  }
+
+  async function deleteSkill(skillId: string) {
+    const reply = await send("skill.delete", { skill_id: skillId }, ["skill.state"]);
+    skills.value = (reply.payload.capabilities as SkillCapability[]) ?? [];
+    return reply.payload;
+  }
+
+  // "Why can't she do this?" -- on demand, not on every refresh.
+  //
+  // Deliberately NOT cached into the skills list: the answer is composed from
+  // the ledger at the moment of asking (trials, streaks and status all move),
+  // and a stale explanation is exactly the wrong thing to show next to a live
+  // verdict. It is keyed by skill id so two open rows don't overwrite each other.
+  const skillLimits = ref<Record<string, SkillLimit | undefined>>({});
+  const skillLimitError = ref("");
+
+  async function explainSkill(skillId: string) {
+    try {
+      const reply = await send("skill.explain", { skill_id: skillId }, ["skill.limit"]);
+      const limit = reply.payload as unknown as SkillLimit;
+      skillLimits.value = { ...skillLimits.value, [skillId]: limit };
+      skillLimitError.value = "";
+      return limit;
+    } catch (e) {
+      skillLimitError.value = String(e);
+      return null;
+    }
+  }
+
   onMounted(() => { void refresh(); timer = window.setInterval(refresh, 2500); });
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
   return { status, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
@@ -632,6 +741,8 @@ export function useCompanion() {
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
+    skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
+    skillLimits, skillLimitError, explainSkill,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     refreshInitiatives, decideInitiative,

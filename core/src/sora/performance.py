@@ -90,9 +90,15 @@ class PerformanceRegistry:
         self,
         ids: Sequence[str] | None = None,
         *,
-        component: str | None = None,
+        component: str | Sequence[str] | None = None,
     ) -> tuple[PerformanceSpec, ...]:
-        """Select an allow-listed profile while preserving catalog order."""
+        """Select an allow-listed profile while preserving catalog order.
+
+        ``component`` accepts one name or several. It used to take only one, and
+        ``perf_all.py --component a --component b`` silently kept the last,
+        which reads as "both groups ran" while one group never even got
+        selected -- the same false-green shape as a run that executes nothing.
+        """
 
         requested = None if ids is None else tuple(ids)
         if requested is not None and len(requested) != len(set(requested)):
@@ -107,9 +113,18 @@ class PerformanceRegistry:
             selected = tuple(by_id[spec_id] for spec_id in requested)
         if component is None:
             return selected
-        if not component.strip():
-            raise ValueError("performance component must be non-empty")
-        return tuple(spec for spec in selected if spec.component == component)
+        wanted = (component,) if isinstance(component, str) else tuple(component)
+        if not wanted:
+            return selected
+        cleaned = []
+        for name in wanted:
+            if not str(name).strip():
+                raise ValueError("performance component must be non-empty")
+            cleaned.append(str(name))
+        if len(cleaned) != len(set(cleaned)):
+            raise ValueError("performance components must be unique")
+        wanted_set = set(cleaned)
+        return tuple(spec for spec in selected if spec.component in wanted_set)
 
     @property
     def components(self) -> tuple[str, ...]:
@@ -395,6 +410,22 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             "shell-ui-e2e",
             "e2e_ui.py",
             "the settings journey: diag, backup verify, lineage, memory search",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "shell-qq-pairing-e2e",
+            "e2e_qq_pairing.py",
+            "adopting a QQ openid restarts Core so the new allowlist is read",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "shell-skills-e2e",
+            "e2e_skills.py",
+            "the skills panel: two Core gates as two words, and why she can't claim one",
             "shell",
             True,
             True,

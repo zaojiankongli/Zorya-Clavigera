@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from sora.performance import (
@@ -16,7 +18,7 @@ from sora.performance import (
 
 
 def test_default_performance_registry_is_complete_and_selectable() -> None:
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 25
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 27
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -26,6 +28,16 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "shell-build",
         "shell-e2e",
         "shell-ui-e2e",
+        # The QQ pairing journey: adopting an openid must restart Core, because
+        # the allowlist is read once at boot. tests/test_qq_adapter.py stayed
+        # green through the bug by restarting the adapter itself, so the shell
+        # link needed a journey that drives the real button.
+        "shell-qq-pairing-e2e",
+        # The skills panel journey. It was written in round 9 and, exactly like
+        # ui.e2e.mjs before it, was a script nothing ran; the panel is the only
+        # place a person can see Core's two gates as two words, so its rotting
+        # would be invisible from the Core side.
+        "shell-skills-e2e",
         "shell-cargo-test",
         "shell-appearance-e2e",
         "shell-life-project-e2e",
@@ -258,3 +270,181 @@ def test_a_hanging_component_is_cut_off_and_reported_red(tmp_path) -> None:
     )
     assert quick.timed_out is False, "a missing script must not be reported as a timeout"
     assert quick.returncode != 0
+
+
+def test_a_run_that_executes_nothing_does_not_report_ok() -> None:
+    """A gate that skipped everything has checked nothing and must not say OK.
+
+    ``--quick --component shell`` is exactly this shape: every shell spec is
+    ``long_running``, so the run selects 9 steps, executes 0, and used to print
+    the same ``PERF_ALL_OK`` as a full pass, exiting 0. Reading that as a green
+    shell gate is how round 9's shell work went ungated for a whole round.
+
+    The JSON report was always honest about it (``skipped`` vs ``passed``); only
+    the terminal marker lied, which is the one a person actually reads.
+    """
+
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    core = Path(__file__).resolve().parents[1] / "core"
+    perf_all = core / "scripts" / "perf_all.py"
+
+    vacuous = subprocess.run(
+        [sys.executable, str(perf_all), "--quick", "--component", "shell"],
+        cwd=core,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+    assert vacuous.returncode != 0, (
+        "a run that executed 0 of 9 selected steps exited 0 and claimed success"
+    )
+    assert "PERF_ALL_OK" not in vacuous.stdout, (
+        "a run that executed nothing printed the success marker"
+    )
+    assert "PERF_ALL_NOTHING_RAN" in vacuous.stdout
+
+    # The opposite direction, so the guard cannot be satisfied by always failing:
+    # a component whose steps all execute must still report OK.
+    real = subprocess.run(
+        [sys.executable, str(perf_all), "--component", "protocol"],
+        cwd=core,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=300,
+    )
+    assert real.returncode == 0, f"a real run failed:\n{real.stdout[-800:]}"
+    assert "PERF_ALL_OK" in real.stdout
+
+
+def test_repeating_component_selects_every_group_named() -> None:
+    """``--component a --component b`` must run both, not silently keep the last.
+
+    ``--only`` already used ``action="append"``; ``--component`` did not, so the
+    second flag overwrote the first and the run looked like "I covered both
+    groups" while one group was never even selected. Same false-green shape as a
+    run that executes nothing.
+    """
+
+    from sora.performance import DEFAULT_PERFORMANCE_REGISTRY as R
+
+    one = R.select(component="protocol")
+    assert [s.id for s in one], "the single-component form must keep working"
+    assert all(s.component == "protocol" for s in one)
+
+    both = R.select(component=("protocol", "tooling"))
+    assert {s.component for s in both} == {"protocol", "tooling"}
+    # Superset, and catalog order preserved: the union is not just the last group.
+    assert len(both) > len(one)
+    assert {s.id for s in one} <= {s.id for s in both}
+
+    # A repeated name is a mistake, not a way to run something twice.
+    with pytest.raises(ValueError, match="unique"):
+        R.select(component=("protocol", "protocol"))
+    with pytest.raises(ValueError, match="non-empty"):
+        R.select(component=("protocol", ""))
+
+    # An empty sequence is "no component filter", not "select nothing".
+    assert len(R.select(component=())) == len(R.select())
+
+
+def test_a_passing_member_can_still_say_something_must_be_seen() -> None:
+    """Member output must not be discarded just because the member passed.
+
+    `perf_all.py` printed a member's stdout only when it FAILED. So a member
+    could announce something a reader had to see and have it swallowed:
+    `frozen_smoke.py` warns FROZEN_SMOKE_STALE when the frozen artifact is
+    older than `core/src/sora`, and through the gate that warning was invisible
+    -- `[  ok  ]` and nothing else. The reader concludes "the packaged Core was
+    verified against this code", which is exactly what was not checked.
+
+    Echo only lines the member prefixes with `WARNING`: echoing all output
+    would bury the summary in measurement noise, and a noisy gate gets ignored.
+    """
+    from pathlib import Path
+
+    source = Path(__file__).resolve().parents[1] / "core" / "scripts" / "perf_all.py"
+    assert source.is_file()
+    text = source.read_text(encoding="utf-8")
+
+    # The echo must be on the success branch and keyed on the WARNING prefix.
+    passed_branch = text.split("        else:", 1)[1].split("total = time.perf_counter()", 1)[0]
+    assert 'startswith("WARNING")' in passed_branch, (
+        "a passing member's WARNING lines are still discarded"
+    )
+    assert "result.stdout" in passed_branch, "nothing from stdout is read on success"
+
+    # And a stale artifact must be named in the summary, not only inline: the
+    # summary is what gets quoted.
+    assert "STALE ARTIFACTS" in text, "staleness never reaches the summary"
+    assert "stale: list[str]" in text, "no accumulator for stale members"
+    # The accumulator has to be FED. Without this the marker string and the
+    # summary both still exist and the warning is still printed inline -- but
+    # nothing reaches the summary, and a test that only greps for the two
+    # strings above passes on that broken version.
+    assert 'stale.append(spec.id)' in text, "the stale accumulator is never filled"
+    assert "FROZEN_SMOKE_STALE" in passed_branch, (
+        "nothing decides whether a passed member was stale"
+    )
+
+    # It must stay NON-fatal: a member that passed did prove something real,
+    # and failing here would redden every developer who has not re-frozen --
+    # an ignored gate is worse than no gate.
+    summary = text.split("if stale:", 1)[1].split("if failures:", 1)[0]
+    assert "return 1" not in summary, "staleness must not fail the run"
+
+
+def test_the_stale_warning_reaches_stdout_not_just_the_member_line(tmp_path) -> None:
+    """Behavioural: drive the real CLI and require the warning in the summary.
+
+    The static assertions above were not enough -- replacing the stale check
+    with `False` still left every marker string in the file, and the source-only
+    version of this test passed on that broken code.
+
+    This runs `perf_all.py --component distribution` for real against the
+    on-disk artifact, forcing the stale condition by making a source file newer
+    than the exe. If the exe is absent this is skipped rather than faked: the
+    alternative is asserting on a synthetic run, which is how the weak version
+    of this test came about in the first place.
+
+    Note the JSON report does NOT carry this: `PerformanceRunResult` has no
+    stdout field, so the human-readable line and the summary are the only
+    places staleness can appear. That is precisely why it must appear there.
+    """
+    import os
+    import subprocess
+    import sys
+
+    core = Path(__file__).resolve().parents[1] / "core"
+    exe = core / "dist" / "sora-core" / "sora-core.exe"
+    if not exe.exists() or not (exe.parent / "_internal").is_dir():
+        pytest.skip("no frozen build present; nothing to be stale")
+
+    victim = core / "src" / "sora" / "config.py"
+    assert victim.is_file()
+    original = victim.stat().st_mtime
+    try:
+        os.utime(victim, None)  # now: newer than the exe
+        proc = subprocess.run(
+            [sys.executable, "scripts/perf_all.py", "--component", "distribution"],
+            cwd=core,
+            capture_output=True,
+            text=True,
+            timeout=600,
+        )
+    finally:
+        os.utime(victim, (original, original))
+
+    assert proc.returncode == 0, f"staleness must not fail the run:\n{proc.stdout[-800:]}"
+    assert "WARNING frozen exe is older" in proc.stdout, (
+        "the member's warning was not echoed on the passing branch"
+    )
+    assert "STALE ARTIFACTS: frozen-smoke" in proc.stdout, (
+        "staleness never reached the summary, which is the line people quote"
+    )

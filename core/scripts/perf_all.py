@@ -72,8 +72,9 @@ def main() -> int:
     )
     parser.add_argument(
         "--component",
+        action="append",
         choices=DEFAULT_PERFORMANCE_REGISTRY.components,
-        help="run only measurements in this registered component",
+        help="run only measurements in this registered component (may be repeated)",
     )
     parser.add_argument(
         "--json-out",
@@ -85,7 +86,7 @@ def main() -> int:
     try:
         selected_specs = DEFAULT_PERFORMANCE_REGISTRY.select(
             tuple(args.only) if args.only else None,
-            component=args.component,
+            component=tuple(args.component) if args.component else None,
         )
     except ValueError as exc:
         parser.error(str(exc))
@@ -98,6 +99,9 @@ def main() -> int:
 
     failures: list[str] = []
     skipped: list[str] = []
+    # Members that passed but flagged their own result as not describing the
+    # current source (currently: a frozen build older than core/src/sora).
+    stale: list[str] = []
     run_results: list[PerformanceRunResult] = []
     started_all = time.perf_counter()
 
@@ -142,6 +146,20 @@ def main() -> int:
                 failures.append(spec.id)
             else:
                 print("         (measurement, does not gate)")
+        else:
+            # A passing member's output used to be discarded entirely, so a
+            # member could announce something a reader must see and have it
+            # swallowed -- measured on frozen_smoke.py, whose
+            # "FROZEN_SMOKE_STALE" warning (this artifact does not contain the
+            # current source) was invisible through the gate that runs it.
+            # Only lines the member prefixes with WARNING are echoed: echoing
+            # everything would bury the summary in measurement noise.
+            for line in (result.stdout or "").splitlines():
+                if line.lstrip().startswith("WARNING"):
+                    print(f"         ! {line.strip()}")
+            ok_but_stale = "FROZEN_SMOKE_STALE" in (result.stdout or "")
+            if ok_but_stale:
+                stale.append(spec.id)
 
     total = time.perf_counter() - started_all
     report = build_performance_run_report(
@@ -156,15 +174,38 @@ def main() -> int:
             encoding="utf-8",
         )
         print(f"JSON {args.json_out.resolve()}", flush=True)
+    ran = len(selected_specs) - len(skipped)
     print()
-    print(f"ran {len(selected_specs) - len(skipped)} step(s) in {total:.1f}s")
+    print(f"ran {ran} step(s) in {total:.1f}s")
     if skipped:
         print(f"skipped by --quick: {', '.join(skipped)}")
+    if stale:
+        # Not a failure: the member proved a real property of a real artifact.
+        # But "PERF_ALL_OK" alone would be read as "the current code was
+        # checked", and for these members it was not.
+        print(
+            f"STALE ARTIFACTS: {', '.join(stale)} -- a member passed against an"
+            " artifact older than the source it packages"
+        )
     if failures:
         print(f"GATING FAILURES: {', '.join(failures)}")
         print("PERF_ALL_FAILED")
         return 1
+    # A run that selected steps but executed none has checked nothing, and
+    # printing the same OK marker as a full run is how that reads as a pass.
+    # `--quick --component shell` is exactly this shape: every shell spec is
+    # long_running, so it prints "ran 0 step(s)" and then OK. The JSON report was
+    # always honest about it (skipped/passed counts); only the marker lied.
+    if selected_specs and ran == 0:
+        print(
+            f"every one of the {len(selected_specs)} selected step(s) was skipped"
+            " -- nothing was checked"
+        )
+        print("PERF_ALL_NOTHING_RAN")
+        return 1
     print("PERF_ALL_OK")
+    if skipped:
+        print(f"(partial: {len(skipped)} step(s) skipped by --quick)")
     return 0
 
 

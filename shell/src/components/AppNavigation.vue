@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { ref } from "vue";
-import { MessageCircle, BookHeart, Cable, Settings2, FolderKanban, BellRing, Coffee, Ellipsis, X } from "@lucide/vue";
+import { MessageCircle, BookHeart, Cable, Settings2, FolderKanban, BellRing, Coffee, Ellipsis, X, Sparkles } from "@lucide/vue";
 import { useAppearance } from "../composables/useAppearance";
 defineProps<{ view: string; pendingCount: number; connected: boolean }>();
 const emit = defineEmits<{ navigate: [view: string] }>();
@@ -8,7 +8,7 @@ const { theme } = useAppearance();
 const expanded = ref(false);
 const groups = [
   { label: "日常相伴", items: [{ id: "chat", label: "相伴", icon: MessageCircle }, { id: "copresence", label: "共处", icon: Coffee }, { id: "memory", label: "记忆", icon: BookHeart }] },
-  { label: "一起做点事", items: [{ id: "projects", label: "项目", icon: FolderKanban }, { id: "initiatives", label: "提议", icon: BellRing }] },
+  { label: "一起做点事", items: [{ id: "projects", label: "项目", icon: FolderKanban }, { id: "initiatives", label: "提议", icon: BellRing }, { id: "skills", label: "她会的", icon: Sparkles }] },
   { label: "连接与管理", items: [{ id: "channels", label: "渠道", icon: Cable }, { id: "settings", label: "设置", icon: Settings2 }] },
 ];
 function navigate(id: string) { expanded.value = false; emit("navigate", id); }

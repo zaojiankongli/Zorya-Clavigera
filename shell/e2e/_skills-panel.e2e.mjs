@@ -1,0 +1,255 @@
+/**
+ * Focused check for the skills panel (C4/H5, spec §15).
+ *
+ * Deliberately standalone rather than folded into `ui.e2e.mjs`: that file is
+ * another slice's in-flight work and currently fails earlier, on the backup
+ * panel. This harness stubs only what this panel needs and asserts its own
+ * contract, so a failure here means the panel broke, not the suite.
+ *
+ * It also encodes three things that cost real debugging time and are easy to
+ * get wrong in a shell harness:
+ *   - the shell assigns `socket.onmessage` AFTER construction and sends `auth`
+ *     from `onopen`, so a stub that only dispatches from `addEventListener` (or
+ *     greets from a constructor microtask) never authenticates and every later
+ *     `send` rejects with "早空暂时没有连接";
+ *   - onboarding must be exactly `"completed"` (onboarding.py:23) or the
+ *     backdrop stays up and intercepts every click;
+ *   - an array captured by `addInitScript` is a *copy*. Assertions must read
+ *     the page-side array, or they silently pass on an empty list.
+ *
+ * Run from shell/:  node e2e/_skills-panel.e2e.mjs
+ */
+import { chromium } from "playwright";
+import { createServer } from "vite";
+
+const ROWS = [
+  // Enabled and claimable: "she can actually do this".
+  { capability_id: "c1", name: "skill:tea", version: "1", status: "enabled",
+    risk: "medium", confidence: 0.8, can_claim: true },
+  // Enabled but never measured: Core's two gates disagree. This is the state
+  // the whole panel exists to show, and it must not look like "off".
+  { capability_id: "c2", name: "skill:coffee", version: "1", status: "enabled",
+    risk: "low", confidence: null, can_claim: false },
+  // Practised well then stopped by the user: high confidence, no claim.
+  { capability_id: "c3", name: "skill:notes", version: "1", status: "disabled",
+    risk: "medium", confidence: 0.95, can_claim: false },
+];
+
+// One explanation per row the panel can ask about. The three are deliberately
+// *different* reasons: a panel that printed a fixed sentence would pass a
+// single-row check and still be useless, which is the bug this covers.
+const LIMITS = {
+  coffee: {
+    skill_id: "coffee", known: true, can_claim: false, reason: "never_measured",
+    detail: "步骤学会了，但一次都没试过，所以没有把握可声称。",
+    status: "enabled", confidence: null, measured: false, threshold: 0.6,
+    capability_id: "c2",
+  },
+  notes: {
+    skill_id: "notes", known: true, can_claim: false, reason: "not_enabled",
+    detail: "技能还没被启用，所以她不能声称会做。",
+    status: "disabled", confidence: 0.95, measured: true, threshold: 0.6,
+    capability_id: "c3",
+  },
+};
+
+const server = await createServer({ server: { port: 0 }, logLevel: "silent" });
+await server.listen();
+const base = server.resolvedUrls.local[0];
+const browser = await chromium.launch();
+const page = await browser.newPage();
+
+const errors = [];
+page.on("pageerror", (e) => errors.push(String(e)));
+// Read from the page, never from a Node-side array: addInitScript receives a
+// copy, so a Node-side `sent` stays empty however many requests go out.
+const sent = () => page.evaluate(() => globalThis.__SENT ?? []);
+
+await page.addInitScript(({ rows, limits }) => {
+  globalThis.isTauri = true;
+  globalThis.__TAURI_INTERNALS__ = {
+    invoke: async (command) => {
+      if (command === "core_status") {
+        return { phase: "ready", error: null,
+          ready: { host: "127.0.0.1", port: 1, token: "t", version: "0", data_dir: "" } };
+      }
+      if (command === "core_start") return null;
+      throw new Error(`unsupported bridge call: ${command}`);
+    },
+    transformCallback: (cb) => cb,
+  };
+
+  class FakeSocket {
+    static OPEN = 1;
+    constructor() {
+      this.readyState = 1;
+      this.listeners = {};
+      // Greet on a macrotask, and again on `auth`: the shell assigns `onopen`
+      // and `onmessage` synchronously right after construction, so a
+      // constructor microtask would race them and the greeting would vanish.
+      setTimeout(() => { this.onopen?.(); this.#greet(); }, 0);
+    }
+    #greet() {
+      this.#emit({ type: "hello.ack", payload: {} });
+      this.#emit({ type: "onboarding.state", payload: {
+        state: "completed", vault_mode: "convenience", vault_exists: true,
+        nickname: "小饶", providers: {}, sqlite_vec: null, data_dir: "" } });
+      this.#emit({ type: "health.state", payload: {
+        status: "ok", db_ok: true, providers: {}, core_version: "0" } });
+    }
+    // Two channels are load-bearing and must stay separate: `onmessage` carries
+    // the unsolicited pushes (hello/onboarding/health), while each in-flight
+    // `send` awaits its own reply through `addEventListener("message")`. A stub
+    // that no-ops addEventListener resolves the greeting but hangs every
+    // promise, which looks exactly like "the panel never got data".
+    #emit(msg) {
+      const event = { data: JSON.stringify(msg) };
+      if (this.onmessage) this.onmessage(event);
+      for (const fn of this.listeners.message ?? []) fn(event);
+    }
+    addEventListener(kind, fn) { (this.listeners[kind] ??= []).push(fn); }
+    removeEventListener(kind, fn) {
+      this.listeners[kind] = (this.listeners[kind] ?? []).filter((f) => f !== fn);
+    }
+    send(raw) {
+      const req = JSON.parse(raw);
+      globalThis.__SENT.push({ type: req.type, payload: req.payload });
+      if (req.type === "auth") { this.#greet(); return; }
+      // `skill.explain` is the one skill command that answers with a DIFFERENT
+      // event (`skill.limit`) and a different payload shape. Answering it with
+      // `skill.state` would leave the request unresolved and the panel would
+      // just hang on "为什么" -- so the stub mirrors Core's real contract here.
+      if (req.type === "skill.explain") {
+        const id = req.payload?.skill_id;
+        queueMicrotask(() => this.#emit({
+          type: "skill.limit", reply_to: req.id, payload: limits[id] ?? {
+            skill_id: id, known: false, can_claim: false, reason: "unknown_skill",
+            detail: "这个技能没有登记过。", status: null, confidence: null,
+            measured: false, threshold: 0.6, capability_id: null,
+          } }));
+        return;
+      }
+      // Every other skill command answers with a fresh `skill.state` (Core's
+      // contract in ipc/handlers/inner.py), so the panel re-reads rather than
+      // patching a local list.
+      const isSkill = String(req.type).startsWith("skill.");
+      const payload = isSkill ? { capabilities: rows } : {};
+      queueMicrotask(() => this.#emit({
+        type: isSkill ? "skill.state" : "ack", payload, reply_to: req.id }));
+    }
+    close() {}
+  }
+  globalThis.WebSocket = FakeSocket;
+  globalThis.__SENT = [];
+}, { rows: ROWS, limits: LIMITS });
+
+const results = [];
+const check = (name, ok, detail = "") => {
+  results.push({ name, ok });
+  console.log(`${ok ? "PASS" : "FAIL"}  ${name}${ok || !detail ? "" : `  — ${detail}`}`);
+};
+
+try {
+  await page.goto(base, { waitUntil: "load" });
+  await page.waitForSelector("nav", { timeout: 20000 });
+
+  // Open through the real navigation, not a direct mount.
+  await page.getByRole("button", { name: /她会的/ }).first().click();
+  await page.waitForSelector(".skills-card", { timeout: 10000 });
+  check("nav entry opens the skills panel", true);
+
+  const before = await sent();
+  check("panel sends skill.list on open",
+    before.some((s) => s.type === "skill.list"),
+    JSON.stringify(before.map((s) => s.type)));
+
+  const rows = page.locator(".skills-row");
+  const count = await rows.count();
+  check("renders one row per skill", count === 3, `got ${count}`);
+
+  const text = await page.locator(".skills-card").innerText();
+
+  // `skill:` is a ledger key, not something to show a person.
+  check("strips the skill: prefix",
+    text.includes("tea") && !text.includes("skill:tea"));
+
+  // The two Core gates are shown as two separate words.
+  check("enabled + claimable reads as ready", text.includes("可以帮上忙"));
+  check("enabled but unmeasured reads as untried", text.includes("还没试过"));
+  check("disabled reads as stopped", text.includes("已停用"));
+
+  // A million-dollar distinction: null means "never measured", NOT 0.
+  // Assert per-row rather than on the card's whole text: "80%" contains the
+  // substring "0%", so a card-wide `!includes("0%")` fails for the wrong reason.
+  const unmeasured = await rows.nth(1).innerText();
+  check("null confidence is not rendered as a score",
+    unmeasured.includes("未测过") && !/\d+%/.test(unmeasured), unmeasured.replace(/\n/g, " | "));
+
+  // 0.95 must not round up to 100.
+  check("confidence renders as a percentage",
+    text.includes("80%") && text.includes("95%"));
+
+  await rows.nth(2).getByRole("button", { name: "启用" }).click();
+  await page.waitForTimeout(150);
+  const on = (await sent()).findLast((s) => s.type === "skill.enable");
+  check("enable sends skill.enable with the bare id",
+    on?.payload?.skill_id === "notes", JSON.stringify(on?.payload));
+
+  await rows.nth(0).getByRole("button", { name: "停用" }).click();
+  await page.waitForTimeout(150);
+  const off = (await sent()).findLast((s) => s.type === "skill.disable");
+  check("disable sends skill.disable with the bare id",
+    off?.payload?.skill_id === "tea", JSON.stringify(off?.payload));
+
+  await rows.nth(1).getByRole("button", { name: "删除" }).click();
+  await page.waitForTimeout(150);
+  const del = (await sent()).findLast((s) => s.type === "skill.delete");
+  check("delete sends skill.delete with the bare id",
+    del?.payload?.skill_id === "coffee", JSON.stringify(del?.payload));
+
+  // "Why can't she?" -- the §12 explanation, end to end.
+  //
+  // Only un-claimable rows offer it: asking why she *can* do something is not a
+  // question. `tea` is claimable, so it must have no button.
+  const whyButtons = await page.getByRole("button", { name: "为什么" }).count();
+  check("only un-claimable rows offer 为什么", whyButtons === 2, `got ${whyButtons}`);
+  const teaRow = await rows.nth(0).innerText();
+  check("a claimable row offers no 为什么", !teaRow.includes("为什么"));
+
+  await rows.nth(1).getByRole("button", { name: "为什么" }).click();
+  await page.waitForSelector(".skills-why", { timeout: 5000 });
+  const asked = (await sent()).findLast((s) => s.type === "skill.explain");
+  check("为什么 sends skill.explain with the bare id",
+    asked?.payload?.skill_id === "coffee", JSON.stringify(asked?.payload));
+
+  const why = await rows.nth(1).locator(".skills-why").innerText();
+  check("shows Core's own sentence, not a locally invented one",
+    why.includes("一次都没试过"), why);
+  check("the explanation carries its reason for styling",
+    await rows.nth(1).locator(".skills-why").getAttribute("data-reason") === "never_measured");
+
+  // The load-bearing check: a *second* row must get its own answer. A panel
+  // that hardcoded one sentence would pass everything above and still be
+  // exactly the bug -- "why" that cannot distinguish "never tried" from
+  // "you switched it off".
+  await rows.nth(2).getByRole("button", { name: "为什么" }).click();
+  await page.waitForTimeout(150);
+  const why2 = await rows.nth(2).locator(".skills-why").innerText();
+  check("a different row gets a different reason",
+    why2.includes("还没被启用") && !why2.includes("一次都没试过"), why2);
+
+  check("no uncaught page errors", errors.length === 0, errors.join("; "));
+} catch (e) {
+  check("harness ran to completion", false, String(e?.message ?? e));
+}
+
+await page.screenshot({ path: "dist/skills-panel.png", fullPage: true }).catch(() => {});
+await browser.close();
+await server.close();
+
+const failed = results.filter((r) => !r.ok).length;
+console.log(`\n${results.length - failed}/${results.length} checks passed`);
+console.log("screenshot: shell/dist/skills-panel.png");
+// The marker the perf gate greps for; printed only when every check passed.
+if (!failed) console.log("SKILLS_PANEL_E2E_OK");
+process.exit(failed ? 1 : 0);

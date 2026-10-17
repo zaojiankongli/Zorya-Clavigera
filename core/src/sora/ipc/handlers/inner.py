@@ -11,6 +11,7 @@ from typing import Any
 from sora.protocol import (
     CommandType,
     Envelope,
+    EventType,
     make_conversation_event,
     make_error,
 )
@@ -71,6 +72,105 @@ async def skill_list(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("unavailable", "skills not initialized")
     return make_conversation_event(
         "skill.state", {"capabilities": await ctx.skills.list_capabilities()}
+    )
+
+
+async def skill_set_enabled(ctx: Any, envelope: Envelope, *, enabled: bool) -> Envelope:
+    """Admit or withdraw one learned skill (§6 step 7, §15).
+
+    Shared by ``skill.enable`` and ``skill.disable``: they are the same
+    transition in opposite directions, and giving each its own body would let
+    the two drift until the pair stopped being symmetrical.
+
+    Enabling is *not* the same as being able to claim the skill. The reply
+    carries ``can_claim`` and ``needs_practice`` so a surface can show "she has
+    this procedure but has not shown she can do it" instead of a toggle that
+    looks like it did nothing.
+    """
+    if ctx.skills is None:
+        return make_error("unavailable", "skills not initialized")
+    skill_id = str(envelope.payload.get("skill_id", "")).strip()
+    if not skill_id:
+        return make_error("invalid_request", "skill_id is required")
+    from sora.capability.skill_files import valid_skill_id
+
+    if not valid_skill_id(skill_id):
+        return make_error("invalid_request", "invalid skill id")
+    result = await ctx.skills.set_skill_enabled(skill_id, enabled=enabled)
+    return make_conversation_event(
+        "skill.state",
+        {**result, "capabilities": await ctx.skills.list_capabilities()},
+    )
+
+
+async def skill_enable(ctx: Any, envelope: Envelope) -> Envelope:
+    return await skill_set_enabled(ctx, envelope, enabled=True)
+
+
+async def skill_disable(ctx: Any, envelope: Envelope) -> Envelope:
+    return await skill_set_enabled(ctx, envelope, enabled=False)
+
+
+async def skill_explain(ctx: Any, envelope: Envelope) -> Envelope:
+    """Why she may not claim one skill (spec §12 ``explain_skill_limit``).
+
+    §13's first failure mode is "模型知道 API 就宣称有能力", and the defence is
+    an answer the user can check. A bare ``can_claim: false`` cannot be told
+    apart from "no such skill", "never tried", "tried and failed", or "you
+    switched it off" -- so the honest "I have the steps but nothing proves I can
+    do them" reads exactly like the wrong "I can't do that".
+
+    Read-only: the verdict comes from the ledger's own gates, so this cannot
+    disagree with what ``claim_can_do`` actually decides. An unknown skill is
+    answered, not rejected -- "没有登记过" is the most useful thing to say and
+    is not an input error.
+    """
+    if ctx.skills is None:
+        return make_error("unavailable", "skills not initialized")
+    skill_id = str(envelope.payload.get("skill_id", "")).strip()
+    if not skill_id:
+        return make_error("invalid_request", "skill_id is required")
+    from sora.capability.skill_files import valid_skill_id
+
+    if not valid_skill_id(skill_id):
+        return make_error("invalid_request", "invalid skill id")
+    explanation = await ctx.skills.explain_skill_limit(skill_id)
+    return make_conversation_event(EventType.SKILL_LIMIT, explanation)
+
+
+async def skill_delete(ctx: Any, envelope: Envelope) -> Envelope:
+    """Remove one learned skill entirely (§12 retire_skill; §15 "delete").
+
+    Both halves must go together. Deleting only the file would leave a ledger
+    row asserting an ability whose operational knowledge is gone; deleting only
+    the row would leave a directory that ``index()`` still lists. So this
+    removes the body and then the capability, and reports each half separately
+    so a partial outcome is visible instead of being rounded to "ok".
+    """
+    if ctx.skills is None:
+        return make_error("unavailable", "skills not initialized")
+    skill_id = str(envelope.payload.get("skill_id", "")).strip()
+    if not skill_id:
+        return make_error("invalid_request", "skill_id is required")
+    from sora.capability.skill_files import valid_skill_id
+
+    if not valid_skill_id(skill_id):
+        return make_error("invalid_request", "invalid skill id")
+    file_removed = False
+    if ctx.skill_store is not None:
+        file_removed = await ctx.skill_store.delete(skill_id)
+    ledger = await ctx.skills.retire_skill_capability(skill_id)
+    return make_conversation_event(
+        "skill.state",
+        {
+            "skill_id": skill_id,
+            "file_removed": file_removed,
+            "capability_removed": ledger["removed"],
+            # "nothing to delete" is a legitimate answer and must not be
+            # presented as a successful deletion of something that existed.
+            "deleted": file_removed or ledger["found"],
+            "capabilities": await ctx.skills.list_capabilities(),
+        },
     )
 
 
@@ -179,6 +279,10 @@ HANDLERS = {
     CommandType.WORLD_INTEREST_LIST: world_interest_list,
     CommandType.WORLD_CLAIM_LIST: world_claim_list,
     CommandType.SKILL_LIST: skill_list,
+    CommandType.SKILL_ENABLE: skill_enable,
+    CommandType.SKILL_DISABLE: skill_disable,
+    CommandType.SKILL_DELETE: skill_delete,
+    CommandType.SKILL_EXPLAIN: skill_explain,
     CommandType.SIM_PLAN: sim_plan,
     CommandType.SIM_LIST: sim_list,
     CommandType.TEMPORAL_LANDMARK_LIST: temporal_landmark_list,

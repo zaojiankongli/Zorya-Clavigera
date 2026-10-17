@@ -10,10 +10,14 @@ skill-system-20261012.md).
 
 from __future__ import annotations
 
+import logging
 import re
+import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 # Directory-name safety: the skill id becomes a filesystem path component.
 SKILL_ID_PATTERN = re.compile(r"^[a-z0-9_-]{1,64}$")
@@ -97,6 +101,35 @@ class SkillFileStore:
             description=description,
             content=content,
         )
+
+    async def delete(self, skill_id: str) -> bool:
+        """Remove one skill's directory; True when something was removed.
+
+        Spec acceptance (capability-skill-growth-v1 §15) promises the user can
+        *delete* each skill, and §12 names `retire_skill`. Neither had any
+        implementation: this store could write and read, and there was no IPC
+        command to remove anything, so a skill she learned was permanent the
+        moment it was saved.
+
+        The whole ``<skill_id>/`` directory goes, not just ``SKILL.md``: a skill
+        is a directory that happens to contain SKILL.md, and leaving sibling
+        files behind would make the next `index()` skip the directory while its
+        contents linger on disk -- neither present nor gone.
+
+        ``valid_skill_id`` is re-checked here for the same reason the write path
+        checks it: this is the one method that deletes a tree, so an id that can
+        escape the root (``..``, separators) must be refused before it reaches
+        the filesystem, not after.
+        """
+        if not valid_skill_id(skill_id):
+            raise ValueError(f"invalid skill id: {skill_id!r}")
+        directory = self._root / skill_id
+        # Guard against a symlink or an unexpected file where a skill dir
+        # should be: only ever remove a real directory that is not a link.
+        if not directory.is_dir() or directory.is_symlink():
+            return False
+        shutil.rmtree(directory)
+        return True
 
     async def write(
         self,
@@ -229,4 +262,36 @@ async def _skill_write_tool(args: dict[str, Any], **runtime: Any) -> Any:
     path = await store.write(
         skill_id=skill_id, name=name, description=description, content=content
     )
-    return {"skill_id": skill_id, "saved": True, "path": str(path)}
+    out: dict[str, Any] = {"skill_id": skill_id, "saved": True, "path": str(path)}
+    # Bridge into the competence ledger (capability-skill-growth-v1 §2: "知道步骤
+    # 不代表有权限或实际能力"). The file is the fact source for *existence*; this
+    # call makes the same skill addressable by claim_can_do/record_trial, which
+    # before this were unreachable for anything she learned. The row lands
+    # `disabled`, so learning is never the same act as claiming.
+    ledger = runtime.get("skills")
+    if ledger is not None:
+        try:
+            from sora.capability.skills import fingerprint_skill_body
+
+            # Pass the *steps'* hash so re-learning the same id with different
+            # steps withdraws the old evidence (§10 "不能静默用新步骤覆盖旧能力").
+            # Without it the ledger kept the old confidence, and she could claim
+            # the new steps on proof earned by the old ones.
+            out["capability"] = await ledger.upsert_skill_capability(
+                skill_id=skill_id,
+                body_fingerprint=fingerprint_skill_body(
+                    content=content, name=name, description=description
+                ),
+            )
+            if out["capability"].get("evidence_withdrawn"):
+                # Reported, not silent: a withdrawal the caller cannot see is
+                # how a skill loses its competence with no explanation.
+                out["evidence_withdrawn"] = True
+        except Exception as exc:  # noqa: BLE001
+            # The file is already on disk, so the skill *works*; only its
+            # addressability is missing. Report that honestly instead of
+            # returning a bare success that hides a half-done bridge -- the
+            # failure this whole method exists to stop being invisible.
+            logger.warning("skill %r saved but ledger bridge failed", skill_id, exc_info=True)
+            out["capability_error"] = str(exc)
+    return out

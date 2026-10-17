@@ -20,7 +20,7 @@ from sora.capability.catalog import (
     discover_capabilities,
 )
 from sora.capability.faces.registry import build_face, register_family
-from sora.capability.tools import ToolRegistry
+from sora.capability.tools import ToolRegistry, ToolRuntime
 
 
 def _build_openai_chat(settings: dict[str, str]) -> Any:
@@ -119,35 +119,55 @@ def assemble_catalog(
 
 
 class _ToolRegistryAdapter:
-    """Adapts ToolRegistry to the catalog's DomainRegistry protocol.
+    """Adapts ToolRuntime to the catalog's DomainRegistry protocol.
 
-    The tool registry has its own visibility semantics (toolsets + check_fn
-    + capability gating); the catalog only needs counts and rows, and the
-    counts deliberately reflect what the MODEL can see (available faces of
-    visibility), matching the diagnostic surface users care about.
+    **The number must be the model's number, not the registry's.** This adapter
+    previously read ``registry.visible_names()`` -- the synchronous check_fn
+    world -- while the real visibility gate lives on ``ToolRuntime`` and is
+    async (it queries ``SkillGrowthStore``). The catalog protocol is sync by
+    design ("the catalog never learns what a tool is"), so the two could not
+    meet and the adapter silently reported capability-gated tools as visible.
+    A tool hidden from the model counted as healthy in ``capabilities.list``:
+    the diagnostic surface said "she can use this" about a tool the model could
+    not see, which is the exact inversion this catalog exists to prevent.
+
+    Now it reads the runtime's published gate reading, so ``healthy`` matches
+    ``visible_openai_tool_defs()`` by construction. The runtime is optional so
+    a bare registry still adapts (that path has no capability gate to consult,
+    and says so rather than guessing).
     """
 
-    def __init__(self, registry: ToolRegistry) -> None:
+    def __init__(self, registry: ToolRegistry, runtime: ToolRuntime | None = None) -> None:
         self._registry = registry
+        self._runtime = runtime
+
+    def _hidden(self) -> frozenset[str]:
+        return self._runtime.hidden_tool_names() if self._runtime is not None else frozenset()
 
     def entries(self) -> int:
         return len(self._registry.names())
 
     def healthy_count(self) -> int:
-        return len(self._registry.visible_names())
+        # visible_names() returns a tuple; subtract via a set rather than
+        # relying on sequence ops.
+        return len(set(self._registry.visible_names()) - self._hidden())
 
     def diagnostics(self) -> list[dict[str, Any]]:
-        visible = set(self._registry.visible_names())
+        visible = set(self._registry.visible_names()) - self._hidden()
         return [
             {"tool": name, "visible": name in visible}
             for name in self._registry.names()
         ]
 
 
-def mount_tool_domain(catalog: CapabilityCatalog, registry: ToolRegistry) -> None:
+def mount_tool_domain(
+    catalog: CapabilityCatalog, registry: ToolRegistry, runtime: ToolRuntime | None = None
+) -> None:
     """Attach the tool domain once its registry exists (late mount).
 
     Keeps catalog assembly independent of assembly order inside app startup.
+    Pass ``runtime`` so the counts reflect the capability gate; without it the
+    adapter can only see the raw registry (see ``_ToolRegistryAdapter``).
     """
     from sora.capability.assembly import _ToolRegistryAdapter
 
@@ -155,7 +175,7 @@ def mount_tool_domain(catalog: CapabilityCatalog, registry: ToolRegistry) -> Non
         CapabilityCategory(
             name="tools",
             description="她能做什么动作（工具面）",
-            registry=_ToolRegistryAdapter(registry),
+            registry=_ToolRegistryAdapter(registry, runtime),
         )
     )
 

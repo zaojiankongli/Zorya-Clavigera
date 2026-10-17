@@ -539,10 +539,35 @@ class ToolRuntime:
         self._skill_store = skill_store
         self._pending: dict[str, PendingApproval] = {}
         self._operation_lock = asyncio.Lock()
+        # Last capability-gate reading, published for the SYNCHRONOUS diagnostic
+        # surfaces (capability catalog -> `capabilities.list` -> settings panel).
+        # The gate itself is async because it queries SkillGrowthStore; the
+        # catalog protocol is sync by design ("the catalog never learns what a
+        # tool is"), so the two cannot meet and the adapter used to read the raw
+        # registry instead -- reporting capability-gated tools as visible while
+        # the model could not see them. `visible_manifest()` refreshes this, so
+        # the snapshot always describes the turn just assembled.
+        self._hidden_by_capability: frozenset[str] = frozenset()
 
     @property
     def registry(self) -> ToolRegistry:
         return self._registry
+
+    def hidden_tool_names(self) -> frozenset[str]:
+        """Capability-gated tool names from the most recent visibility read.
+
+        Empty before the first turn: "not yet computed" is deliberately not
+        the same as "nothing is hidden", and callers that need the truth must
+        await ``visible_manifest()`` (or :meth:`refresh_visibility`) first.
+        """
+        return self._hidden_by_capability
+
+    async def refresh_visibility(self) -> frozenset[str]:
+        """Recompute and publish the capability-gate reading without building
+        the manifest. Startup calls this so the diagnostic surface is truthful
+        before any turn has run."""
+        self._hidden_by_capability = frozenset(await self._capability_hidden_names())
+        return self._hidden_by_capability
 
     async def _capability_hidden_names(self) -> set[str]:
         """Names of tools whose declared capability is missing or not enabled."""
@@ -568,12 +593,12 @@ class ToolRuntime:
 
     async def visible_manifest(self) -> list[dict[str, Any]]:
         """Registry manifest minus capability-gated tools that are not enabled."""
-        hidden = await self._capability_hidden_names()
+        hidden = await self.refresh_visibility()
         return [t for t in self._registry.manifest() if t["name"] not in hidden]
 
     async def visible_openai_tool_defs(self) -> list[dict[str, Any]]:
         """OpenAI-format defs the model is allowed to see this turn."""
-        hidden = await self._capability_hidden_names()
+        hidden = await self.refresh_visibility()
         return [
             d for d in self._registry.openai_tool_defs() if d["function"]["name"] not in hidden
         ]
@@ -801,6 +826,14 @@ class ToolRuntime:
             # model args -- the model cannot point a skill read at an
             # arbitrary path, only at an id the store validates.
             runtime["skill_store"] = self._skill_store
+        if self._skills is not None:
+            # The competence ledger is injected for the same reason and under
+            # the same boundary as the file store: skill_write bridges the two
+            # (SkillFileStore -> capabilities), and that write must not be
+            # reachable from model-supplied arguments. Injected only when the
+            # runtime actually owns one, so a caller that wired no ledger keeps
+            # the old argument shape instead of seeing a phantom key.
+            runtime["skills"] = self._skills
         return await self._registry.dispatch(name, args, **runtime)
 
 
