@@ -905,3 +905,123 @@ class SkillGrowthStore:
             "threshold": CLAIM_THRESHOLD,
             "capability_id": capability_id,
         }
+
+    async def get_competence(
+        self, skill_id: str, environment: str | None = None
+    ) -> dict[str, Any]:
+        """The competence *data* behind the verdict (spec capability-skill-growth-v1 §7, §12).
+
+        ``explain_skill_limit`` answers "may she claim it, and why not"; this answers
+        "what does the evidence actually say", which is what a UI needs to render a
+        profile instead of a sentence. The two are deliberately separate: this one
+        reports numbers and **never composes prose**, so a surface cannot be tempted
+        to re-derive the claim verdict from the numbers and disagree with the gate.
+        For the same reason it does not return ``can_claim`` -- that would be a
+        second implementation of the gate; the numbers it does report are pinned
+        against the gate in `tests/test_skill_competence.py` instead. Both branches
+        return the same keys, so a caller never branches on the answer.
+
+        **The spec's §7 ``CompetenceProfile`` lists ten fields; this store can
+        represent six of them plus ``confidence``.** Reading the real schema:
+        ``capabilities`` has ``status``/``version``, ``skill_trials`` records one row
+        per trial with an ``outcome``, and ``competence_profiles`` holds only
+        ``confidence`` and ``last_calibrated_at``. So the counts below are *derived
+        from trial history*, not stored counters -- honest, because the trials are
+        the evidence. Three fields have no source at all and are reported in
+        ``unavailable_fields`` rather than returned as zeros or ignored:
+
+        - ``environment_profile``: the schema is single-environment; there is no
+          column to key a competence reading by environment, so the ``environment``
+          argument is echoed back as *requested* and never used to filter.
+        - ``calibration_error``: predates a probability-vs-outcome comparison that
+          nothing in the ledger computes. ``0.0`` would claim perfect calibration.
+        - ``known_limits``: a list of discovered limits; limits currently surface as
+          refusal `detail` text in ``explain_skill_limit``, not as data.
+
+        Returning ``0`` for a `calibration_error` that was never measured, or folding
+        ``known_limits`` into an empty list, would make "not represented" look like
+        "measured and clean" -- the same confusion ``measured`` exists to prevent
+        for ``confidence``.
+        """
+        record = await self.capability_for_skill(skill_id)
+        if record is None:
+            return {
+                "skill_id": skill_id,
+                "known": False,
+                "capability_id": None,
+                "status": None,
+                "version": None,
+                "confidence": None,
+                "measured": False,
+                "threshold": CLAIM_THRESHOLD,
+                "trial_count": 0,
+                "success_count": 0,
+                "failure_count": 0,
+                "partial_success_count": 0,
+                "consecutive_failures": 0,
+                "last_verified_at": None,
+                "requested_environment": environment,
+                "environment_profile": None,
+                # Named, not zeroed: nothing was measured because nothing is known.
+                "unavailable_fields": [
+                    "environment_profile",
+                    "calibration_error",
+                    "known_limits",
+                ],
+            }
+
+        capability_id = str(record["capability_id"])
+        async with self._engine.connect() as conn:
+            counts = (
+                await conn.execute(
+                    text(
+                        "SELECT "
+                        "COUNT(*), "
+                        "SUM(CASE WHEN outcome = 'success' THEN 1 ELSE 0 END), "
+                        "SUM(CASE WHEN outcome = 'fail' THEN 1 ELSE 0 END), "
+                        "SUM(CASE WHEN outcome = 'partial' THEN 1 ELSE 0 END) "
+                        "FROM skill_trials WHERE capability_id = :id"
+                    ),
+                    {"id": capability_id},
+                )
+            ).first()
+            profile = (
+                await conn.execute(
+                    text(
+                        "SELECT confidence, last_calibrated_at FROM competence_profiles "
+                        "WHERE capability_id = :id"
+                    ),
+                    {"id": capability_id},
+                )
+            ).first()
+        # `SUM` over zero rows is NULL, not 0 -- `COUNT(*)` is the only one that is
+        # already an int. Coercing with `or 0` keeps "no trials" from surfacing as
+        # None in a numeric field a caller will sum.
+        total = int(counts[0] or 0) if counts else 0
+        confidence = None if profile is None else float(profile[0])
+        streak = await self.consecutive_failures(capability_id)
+        return {
+            "skill_id": skill_id,
+            "known": True,
+            "capability_id": capability_id,
+            "status": str(record["status"]),
+            "version": record.get("version"),
+            "confidence": confidence,
+            # Same rule as everywhere else in the ledger: a measured zero is
+            # measured.
+            "measured": confidence is not None,
+            "threshold": CLAIM_THRESHOLD,
+            "trial_count": total,
+            "success_count": int(counts[1] or 0) if counts else 0,
+            "failure_count": int(counts[2] or 0) if counts else 0,
+            "partial_success_count": int(counts[3] or 0) if counts else 0,
+            "consecutive_failures": streak,
+            "last_verified_at": None if profile is None else profile[1],
+            "requested_environment": environment,
+            "environment_profile": None,
+            "unavailable_fields": [
+                "environment_profile",
+                "calibration_error",
+                "known_limits",
+            ],
+        }

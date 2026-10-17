@@ -138,6 +138,43 @@ async def skill_explain(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event(EventType.SKILL_LIMIT, explanation)
 
 
+async def skill_competence(ctx: Any, envelope: Envelope) -> Envelope:
+    """The evidence behind one skill's verdict (spec §12 ``get_competence``).
+
+    ``skill.explain`` returns a *reason* ("never measured", "suspended after
+    failures"); this returns the numbers that reason was drawn from. They are
+    separate commands because they answer different questions -- a surface that
+    wants to render a profile ("3 successes, 1 failure, last checked Tuesday")
+    should not have to parse prose, and the sentence is not a substitute for the
+    record.
+
+    The reply may contain ``unavailable_fields``: the spec's §7
+    ``CompetenceProfile`` lists ten fields and the schema can represent seven.
+    ``environment_profile``, ``calibration_error`` and ``known_limits`` have no
+    column, so they are **named** rather than returned as zeros -- a
+    ``calibration_error`` of ``0.0`` would read as "measured, and perfectly
+    calibrated". A surface must show them as unavailable, not as good news.
+
+    Read-only. An unknown skill is answered, like ``skill.explain``: "没有登记过"
+    is a useful answer and not an input error.
+    """
+    if ctx.skills is None:
+        return make_error("unavailable", "skills not initialized")
+    skill_id = str(envelope.payload.get("skill_id", "")).strip()
+    if not skill_id:
+        return make_error("invalid_request", "skill_id is required")
+    from sora.capability.skill_files import valid_skill_id
+
+    if not valid_skill_id(skill_id):
+        return make_error("invalid_request", "invalid skill id")
+    environment = envelope.payload.get("environment")
+    competence = await ctx.skills.get_competence(
+        skill_id,
+        None if environment is None else str(environment),
+    )
+    return make_conversation_event(EventType.SKILL_COMPETENCE_STATE, competence)
+
+
 async def skill_delete(ctx: Any, envelope: Envelope) -> Envelope:
     """Remove one learned skill entirely (§12 retire_skill; §15 "delete").
 
@@ -283,6 +320,7 @@ HANDLERS = {
     CommandType.SKILL_DISABLE: skill_disable,
     CommandType.SKILL_DELETE: skill_delete,
     CommandType.SKILL_EXPLAIN: skill_explain,
+    CommandType.SKILL_COMPETENCE: skill_competence,
     CommandType.SIM_PLAN: sim_plan,
     CommandType.SIM_LIST: sim_list,
     CommandType.TEMPORAL_LANDMARK_LIST: temporal_landmark_list,

@@ -1,0 +1,245 @@
+"""`get_competence` -- the evidence behind the verdict (spec §7, §12).
+
+`explain_skill_limit` answers "may she claim it, and why not". This answers "what
+does the evidence say", which is what a surface needs to render a profile rather
+than a sentence. The tests below are shaped by one finding: **the spec's §7
+`CompetenceProfile` lists ten fields and this store can represent seven.**
+Reading the real schema --
+
+    capabilities        (capability_id, name, version, status, risk, ...)
+    skill_trials        (trial_id, capability_id, outcome, note, created_at)
+    competence_profiles (capability_id, confidence, last_calibrated_at)
+
+-- the counts are derivable from trial history, but `environment_profile`,
+`calibration_error` and `known_limits` have no column anywhere. Those three are
+reported by name in `unavailable_fields`, and the tests assert they are *not*
+returned as plausible zeros: a `calibration_error` of `0.0` would read as
+"measured, and perfectly calibrated".
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from sora.capability.skills import CLAIM_THRESHOLD, SkillGrowthStore
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+
+@pytest.fixture
+async def engine(tmp_path: Path):
+    eng = await create_engine(tmp_path / "competence.db")
+    await apply_migrations(eng)
+    yield eng
+    await dispose_engine(eng)
+
+
+async def _competence(engine: AsyncEngine, skill_id: str, **kw) -> dict:
+    return await SkillGrowthStore(engine).get_competence(skill_id, **kw)
+
+
+async def test_an_unknown_skill_reports_no_records_without_raising(
+    engine: AsyncEngine,
+) -> None:
+    """Unknown is an answer, and its shape matches the known case.
+
+    Same rule the explanation follows: a caller must not branch on keys just
+    because the skill is missing.
+    """
+    out = await _competence(engine, "never-heard-of-it")
+    assert out["known"] is False
+    assert out["capability_id"] is None
+    assert out["trial_count"] == 0
+    assert out["confidence"] is None
+    assert out["measured"] is False, "no records is not a measurement of zero"
+    # Shape parity with the known case is asserted in the next test.
+
+
+async def test_counts_are_derived_from_trial_history(engine: AsyncEngine) -> None:
+    """Every count comes from `skill_trials`, so it cannot drift from the evidence."""
+    ledger = SkillGrowthStore(engine)
+    cid = (await ledger.upsert_skill_capability(skill_id="tea"))["capability_id"]
+
+    empty = await _competence(engine, "tea")
+    assert empty["known"] is True
+    assert empty["trial_count"] == 0
+    # `SUM` over zero rows is NULL in SQL, so an unguarded implementation returns
+    # None here and every downstream `+=` raises. This is the assertion that
+    # catches that.
+    for field in ("success_count", "failure_count", "partial_success_count"):
+        assert empty[field] == 0, f"{field} must be 0, not None, with no trials"
+        assert isinstance(empty[field], int)
+
+    await ledger.record_trial(capability_id=cid, outcome="success")
+    await ledger.record_trial(capability_id=cid, outcome="success")
+    await ledger.record_trial(capability_id=cid, outcome="fail")
+    await ledger.record_trial(capability_id=cid, outcome="partial")
+
+    out = await _competence(engine, "tea")
+    assert out["trial_count"] == 4
+    assert out["success_count"] == 2
+    assert out["failure_count"] == 1
+    assert out["partial_success_count"] == 1
+    # The counts partition the trials exactly; a missing outcome class in the SQL
+    # would show up as a sum smaller than the total.
+    assert (
+        out["success_count"] + out["failure_count"] + out["partial_success_count"]
+        == out["trial_count"]
+    )
+    assert out["last_verified_at"] is not None
+
+
+async def test_the_three_unrepresented_fields_are_named_not_zeroed(
+    engine: AsyncEngine,
+) -> None:
+    """The core finding: say "not representable", never fake a plausible value.
+
+    This test fails if someone later "completes" the spec's §7 shape by filling
+    `calibration_error` with `0.0` (claims perfect calibration) or `known_limits`
+    with `[]` (claims no known limits). Both would be inventions -- nothing in the
+    ledger computes either.
+    """
+    ledger = SkillGrowthStore(engine)
+    await ledger.upsert_skill_capability(skill_id="tea")
+
+    out = await _competence(engine, "tea")
+    assert out["unavailable_fields"] == [
+        "environment_profile",
+        "calibration_error",
+        "known_limits",
+    ]
+    # Named in the list, and absent as data.
+    assert out["environment_profile"] is None
+    assert "calibration_error" not in out, "must not invent a calibration error"
+    assert "known_limits" not in out, "must not invent an empty limit list"
+
+    # The same three are declared for an unknown skill, for the same reason, and
+    # the shape must not vary with the answer.
+    unknown = await _competence(engine, "never-heard-of-it")
+    assert unknown["unavailable_fields"] == out["unavailable_fields"]
+    assert set(unknown) == set(out), (
+        "the unknown-skill answer must have the same keys as the known one;"
+        f" only in unknown: {set(unknown) - set(out)};"
+        f" only in known: {set(out) - set(unknown)}"
+    )
+
+
+async def test_the_environment_is_echoed_but_never_filters(engine: AsyncEngine) -> None:
+    """There is one environment in the schema, so claiming a per-environment
+    reading would be a lie whichever way it went.
+
+    The argument is echoed back as *requested* so a caller can see what it asked
+    for, while `environment_profile` stays None because nothing stores one.
+    """
+    ledger = SkillGrowthStore(engine)
+    cid = (await ledger.upsert_skill_capability(skill_id="tea"))["capability_id"]
+    await ledger.record_trial(capability_id=cid, outcome="success")
+
+    a = await _competence(engine, "tea", environment="windows-desktop")
+    b = await _competence(engine, "tea", environment="some-other-machine")
+    assert a["requested_environment"] == "windows-desktop"
+    assert b["requested_environment"] == "some-other-machine"
+    assert a["environment_profile"] is None
+    # The numbers must not change with the environment, because no column can
+    # make them change -- if they ever do, something started filtering by a field
+    # that does not exist.
+    for field in ("trial_count", "success_count", "confidence"):
+        assert a[field] == b[field], f"{field} changed with the environment"
+    # And with no environment given, the key still exists: a surface reads one shape.
+    c = await _competence(engine, "tea")
+    assert c["requested_environment"] is None
+    assert set(c) == set(a)
+
+
+async def test_competence_agrees_with_the_claim_gate(engine: AsyncEngine) -> None:
+    """The data and the verdict must not be able to disagree.
+
+    `get_competence` deliberately does not return `can_claim` -- it would be a
+    second implementation of the gate. This test pins the agreement instead: the
+    numbers it reports are consistent with what `claim_can_do` decides.
+    """
+    ledger = SkillGrowthStore(engine)
+    cid = (await ledger.upsert_skill_capability(skill_id="tea"))["capability_id"]
+    await ledger.set_skill_enabled("tea", enabled=True)
+
+    never = await _competence(engine, "tea")
+    assert never["confidence"] is None
+    assert await ledger.claim_can_do(cid) is False
+    assert never["threshold"] == CLAIM_THRESHOLD
+
+    # Enough successes to clear the threshold, driven through the real path.
+    for _ in range(5):
+        await ledger.record_trial(capability_id=cid, outcome="success")
+    good = await _competence(engine, "tea")
+    assert good["confidence"] is not None
+    assert good["confidence"] >= CLAIM_THRESHOLD
+    assert good["success_count"] == 5
+    assert await ledger.claim_can_do(cid) is True
+    assert good["measured"] is True
+
+
+def _wire_client(engine: AsyncEngine):
+    """A real IPC app over the real WS, with only `skills` wired.
+
+    CoreContext declares ~60 collaborators and `skill.competence` reads exactly
+    one, so this wires that one and leaves the rest at their `None` defaults
+    rather than fabricating a whole Core for a read-only command.
+    """
+    from starlette.testclient import TestClient
+
+    from sora.ipc import CoreContext, create_ipc_app
+
+    ctx = CoreContext(
+        token="competence-token",
+        data_dir=str(Path(str(engine.url.database)).parent),
+        health_fn=lambda: {"status": "ok"},
+        skills=SkillGrowthStore(engine),
+    )
+    return ctx, TestClient(create_ipc_app(ctx))
+
+
+def test_skill_competence_is_reachable_over_the_wire(engine: AsyncEngine) -> None:
+    """The ledger tests above are not a delivered capability until IPC reaches it.
+
+    AGENTS.md: 新能力必须进 IPC/运行时，不能只存在于测试. This is also where the
+    *event type* is checked: a handler that replies with an undeclared type is a
+    protocol violation the TS union cannot see.
+    """
+    ctx, client = _wire_client(engine)
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json(
+            {"v": 1, "revision": 0, "type": "auth", "payload": {"token": "competence-token"}}
+        )
+        assert ws.receive_json()["type"] == "hello.ack"
+
+        ws.send_json(
+            {
+                "v": 1,
+                "revision": 0,
+                "type": "skill.competence",
+                "payload": {"skill_id": "tea"},
+            }
+        )
+        reply = ws.receive_json()
+        assert reply["type"] == "skill.competence.state", (
+            "the event must be declared in EventType, not invented here"
+        )
+        payload = reply["payload"]
+        assert payload["known"] is False
+        assert payload["trial_count"] == 0
+        # The three unrepresentable fields must survive the wire as *named*
+        # absences; a UI reads this to decide what to grey out.
+        assert payload["unavailable_fields"] == [
+            "environment_profile",
+            "calibration_error",
+            "known_limits",
+        ]
+
+        for bad in ({"skill_id": "../escape"}, {}):
+            ws.send_json(
+                {"v": 1, "revision": 0, "type": "skill.competence", "payload": bad}
+            )
+            assert ws.receive_json()["type"] == "error", f"{bad} must be an input error"
+
