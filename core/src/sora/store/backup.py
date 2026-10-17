@@ -12,9 +12,79 @@ from typing import Any
 from sora import __version__
 from sora.config import AppPaths
 from sora.continuity.lineage import open_db_read_only
-from sora.store.db import MIGRATION_IDS
+from sora.store.db import MIGRATION_IDS, _db_key
 
 ALL_MIGRATIONS = list(MIGRATION_IDS)
+
+
+def _connect(db_path: Path, *, encrypted: bool | None = None) -> sqlite3.Connection:
+    """Open ``db_path`` with the runtime page key, if there is one.
+
+    Every connection in this module used to be a bare ``sqlite3.connect``. That
+    was fine while the database was always plaintext, but §11.6 made page-level
+    encryption real: with a vault open (or ``SORA_DB_KEY`` set) the live file is
+    SQLCipher-encrypted, and a keyless ``sqlite3.connect`` answers
+    ``file is not a database``. Backups -- and, worse, the *restore* path that
+    opens the live database to archive a rollback pack -- failed outright.
+
+    The key comes from the same single source the engine uses
+    (:func:`sora.store.db._db_key`), so "back up what the engine can read" holds
+    by construction rather than by keeping two key lookups in sync.
+
+    Opening *encrypted* is what keeps the backup encrypted: reading through a
+    decrypted connection and writing a plain file would hand anyone with the
+    backups directory a readable copy of a vault-protected database.
+
+    The key is applied only when the file is actually encrypted. A page key can
+    be resolvable while the live file is still plaintext -- the vault is created
+    and unlocked *after* ``create_engine`` already opened its plaintext
+    connections, and nothing re-encrypts an existing database (the engine's own
+    docstring promises "unset keeps the historical plaintext path so existing
+    installs are untouched"). Handing a key to a plaintext file made SQLCipher
+    answer ``file is not a database``, so ``backup.create`` failed for every user
+    who had just created a vault, even though the engine was reading that same
+    file happily. The header, not the resolver, decides.
+
+    ``encrypted`` overrides that probe for a destination that does not exist yet
+    (see ``create_backup``): there the caller knows the answer and a header read
+    cannot.
+    """
+    key = _db_key()
+    if key is None:
+        return sqlite3.connect(str(db_path))
+    from sora.store.sqlcipher_driver import (
+        build_connect_kwargs,
+        driver_available,
+        header_is_plaintext_sqlite,
+    )
+
+    if encrypted is None:
+        encrypted = not (db_path.exists() and header_is_plaintext_sqlite(db_path))
+    if not encrypted:
+        # Existing plaintext database: keep the historical plaintext path.
+        return sqlite3.connect(str(db_path))
+    if not driver_available():
+        raise RuntimeError(
+            "the database key is set but the sqlcipher3 driver is not installed"
+        )
+    import sqlcipher3
+
+    return sqlcipher3.connect(**build_connect_kwargs(db_path, key))
+
+
+def _is_encrypted_connection(conn: sqlite3.Connection) -> bool:
+    """True when ``conn`` was opened through SQLCipher (i.e. carries a page key).
+
+    Used to hand ``create_backup``'s destination the source's encryption state.
+    Read from the live connection rather than by re-deriving from the resolver,
+    because the resolver is exactly what disagreed with the file in the first
+    place.
+    """
+    try:
+        return bool(conn.execute("PRAGMA cipher_version").fetchone())
+    except sqlite3.Error:
+        # Plain sqlite3 has no `cipher_version`; that is the plaintext answer.
+        return False
 
 
 def _sha256(path: Path) -> str:
@@ -47,7 +117,7 @@ def _newer_content_than(paths: AppPaths, threshold: str) -> dict[str, Any] | Non
     """
     if not paths.db_path.exists():
         return None
-    conn = sqlite3.connect(str(paths.db_path))
+    conn = _connect(paths.db_path)
     conn.execute("PRAGMA query_only=ON")
     # messages carries created_at; events carries occurred_at
     queries = (
@@ -157,10 +227,18 @@ def create_backup(paths: AppPaths) -> dict[str, Any]:
     ts = _reserve_backup_name(paths, now)
     db_name = f"state-{ts}.db"
     dest = paths.backups / db_name
-    src = sqlite3.connect(str(paths.db_path))
+    src = _connect(paths.db_path)
     try:
         lineage = _read_lineage(src)
-        out = sqlite3.connect(str(dest))
+        # The destination is opened with the same key as the source: an
+        # encrypted vault's backup must stay encrypted (see `_connect`).
+        #
+        # `encrypted=` is passed explicitly rather than left to `_connect`'s
+        # header probe: `dest` does not exist yet, so a probe would answer
+        # "plaintext" for a fresh file and silently write a plaintext backup of
+        # an encrypted database. The source is the only authority on whether this
+        # backup is encrypted.
+        out = _connect(dest, encrypted=_is_encrypted_connection(src))
         try:
             src.backup(out)
         finally:
@@ -299,41 +377,58 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
 
     # 1) build the replacement from the verified backup
     tmp = paths.data / (paths.db_path.name + f".restore-{backup_id}.tmp")
-    conn = sqlite3.connect(str(src_db))
+    # The tmp is a FULL COPY of the database, so it must not outlive a failed
+    # restore. Everything between its construction and the swap runs inside the
+    # try, and the finally removes it on every exit: after a success replace()
+    # has already consumed it (missing_ok makes the unlink a no-op), after a
+    # failure it is cleaned up here. A kill -9 reaches neither half -- that case
+    # is swept on the next start by apply_pending_restore. A leftover
+    # state.db.restore-*.tmp is a whole database the user cannot identify and
+    # dare not delete.
     try:
-        out = sqlite3.connect(str(tmp))
+        conn = _connect(src_db)
         try:
-            conn.backup(out)
+            # The tmp replaces the live database, so it must carry the same
+            # encryption; a plaintext tmp would be swapped in as the live file.
+            # Taken from the source connection rather than probed, because `tmp`
+            # does not exist yet and a fresh file always probes as plaintext.
+            out = _connect(tmp, encrypted=_is_encrypted_connection(conn))
+            try:
+                conn.backup(out)
+            finally:
+                out.close()
         finally:
-            out.close()
-    finally:
-        conn.close()
+            conn.close()
 
-    # 2) archive the live db (incl. WAL/SHM) as a rollback pack
-    rollback_dir: Path | None = None
-    if paths.db_path.exists():
-        # A rollback pack is the user's only way back after a restore, so two
-        # restores in the same second must not share one.
-        rollback_dir = _reserve_timestamped_dir(paths, "rollback", datetime.now(UTC))
-        for suffix in ("", "-wal", "-shm"):
+        # 2) archive the live db (incl. WAL/SHM) as a rollback pack
+        rollback_dir: Path | None = None
+        if paths.db_path.exists():
+            # A rollback pack is the user's only way back after a restore, so two
+            # restores in the same second must not share one.
+            rollback_dir = _reserve_timestamped_dir(paths, "rollback", datetime.now(UTC))
+            for suffix in ("", "-wal", "-shm"):
+                f = Path(str(paths.db_path) + suffix)
+                if f.exists():
+                    shutil.move(str(f), rollback_dir / f.name)
+            rollback_manifest = {
+                "archived_at": datetime.now(UTC).isoformat(),
+                "reason": f"pre-restore archive for backup {backup_id}",
+                "database_hash": _sha256(rollback_dir / paths.db_path.name),
+            }
+            (rollback_dir / "rollback.manifest.json").write_text(
+                json.dumps(rollback_manifest, indent=2) + "\n", encoding="utf-8"
+            )
+
+        # 3) swap in; stale WAL/SHM of the old db would corrupt the restored file
+        for suffix in ("-wal", "-shm"):
             f = Path(str(paths.db_path) + suffix)
             if f.exists():
-                shutil.move(str(f), rollback_dir / f.name)
-        rollback_manifest = {
-            "archived_at": datetime.now(UTC).isoformat(),
-            "reason": f"pre-restore archive for backup {backup_id}",
-            "database_hash": _sha256(rollback_dir / paths.db_path.name),
-        }
-        (rollback_dir / "rollback.manifest.json").write_text(
-            json.dumps(rollback_manifest, indent=2) + "\n", encoding="utf-8"
-        )
-
-    # 3) swap in; stale WAL/SHM of the old db would corrupt the restored file
-    for suffix in ("-wal", "-shm"):
-        f = Path(str(paths.db_path) + suffix)
-        if f.exists():
-            f.unlink()
-    tmp.replace(paths.db_path)
+                f.unlink()
+        tmp.replace(paths.db_path)
+    finally:
+        # Our own partial work, and nothing else: the live db, the backup and
+        # any rollback pack are the user's data and stay untouched.
+        tmp.unlink(missing_ok=True)
 
     _rotate_writer_epoch_after_restore(paths, backup_id)
     return {
@@ -346,7 +441,7 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
 
 def _rotate_writer_epoch_after_restore(paths: AppPaths, backup_id: str) -> None:
     """Bump writer_epoch in the restored db so an old copy is detectably stale (spec §5)."""
-    conn = sqlite3.connect(str(paths.db_path))
+    conn = _connect(paths.db_path)
     try:
         has_meta = conn.execute(
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name='app_meta'"
@@ -390,24 +485,110 @@ def _rotate_writer_epoch_after_restore(paths: AppPaths, backup_id: str) -> None:
         conn.close()
 
 
+# Only the shape this module creates. Deliberately NOT ``state.db*``: that
+# would match the live database and its WAL/SHM, which must never be swept.
+_RESTORE_TMP_GLOB = "state.db.restore-*.tmp"
+
+
+def sweep_restore_tmp(paths: AppPaths) -> list[str]:
+    """Remove orphaned restore temporaries; returns the names removed.
+
+    A restore that was killed between building its ``.tmp`` and swapping it in
+    never reaches the ``finally`` in :func:`restore_backup` -- the process died
+    with the file half-made. The only thing that can clean up after a kill -9 or
+    a power loss is the next start, and this runs there (before any engine opens
+    the database, so no writer can be holding the file).
+
+    Each file is removed independently and failures are swallowed: sweeping is
+    best-effort housekeeping, and a file that cannot be deleted (still open,
+    permissions) must not stop the start -- nor stop the other orphans from
+    being removed.
+    """
+    swept: list[str] = []
+    for leftover in sorted(paths.data.glob(_RESTORE_TMP_GLOB)):
+        try:
+            leftover.unlink()
+        except OSError:
+            continue
+        swept.append(leftover.name)
+    return swept
+
+
 def apply_pending_restore(paths: AppPaths) -> dict[str, Any] | None:
     """Apply a staged restore before the engine opens; returns None when nothing pending.
 
-    The marker is always consumed: a failing restore must not brick every future
-    start, the caller logs the failure and the live db stays untouched.
+    The marker is always consumed *unless* the vault is still sealed: a failing
+    restore must not brick every future start, but a sealed vault is a
+    temporary, expected condition rather than a broken backup. Consuming the
+    marker there would silently discard the user's request -- they stage a
+    restore, restart, and nothing ever happens (measured: `restored: False,
+    error: file is not a database`, because for a privacy vault this runs
+    before `startup_unlock` and the page key does not exist yet).
+    Keeping the marker means the restore lands on the next start after the
+    vault is open, which is what "restart required" already promised.
+
+    Also sweeps orphaned ``state.db.restore-*.tmp`` files (see
+    :func:`sweep_restore_tmp`). That runs whether or not a restore is pending,
+    because a killed restore leaves no marker -- and the sweep is the only
+    thing that can reach it.
     """
+    swept = sweep_restore_tmp(paths)
     p = paths.backups / PENDING_RESTORE_FILE
     if not p.exists():
-        return None
+        # Report the sweep even with nothing pending: "启动时清扫了 N 个残留"
+        # is information the operator wants, and returning None for it would
+        # lose it (None already means "no staged restore").
+        return {"request": {}, "result": None, "cleaned": swept} if swept else None
     request: dict[str, Any] = {}
     try:
         request = json.loads(p.read_text(encoding="utf-8"))
         result = restore_backup(paths, str(request.get("backup_id", "")))
     except (json.JSONDecodeError, OSError, sqlite3.Error) as exc:
         result = {"restored": False, "error": f"pending restore failed: {exc}"}
-    finally:
+    # A sealed vault cannot read the encrypted live db, so a failed open is
+    # "not yet", not "no". Decided *after* the attempt and from the file itself
+    # (see the helper), so a vault that unlocks in between still gets its
+    # restore and a genuinely broken backup still stops retrying.
+    sealed = not result.get("restored") and _live_db_needs_a_key_we_do_not_have(paths)
+    if not sealed:
         p.unlink(missing_ok=True)
-    return {"request": request, "result": result}
+    else:
+        # Keep the marker: consuming it would silently discard the user's
+        # request. "restart required" already promised this lands on a start.
+        result = {
+            "restored": False,
+            "deferred": True,
+            "error": "vault is sealed; the restore will run once it is unlocked",
+        }
+    return {
+        "request": request,
+        "result": result,
+        "cleaned": swept,
+        "deferred": sealed,
+    }
+
+
+def _live_db_needs_a_key_we_do_not_have(paths: AppPaths) -> bool:
+    """True when the live db is encrypted but no page key is available right now.
+
+    Used to tell "the vault is sealed, try again after unlock" from "this backup
+    is broken, stop retrying": both surface as a failed open, and only the
+    second should consume the pending-restore marker.
+
+    Decided by the *file*, not by the vault object: a plaintext db with a sealed
+    vault would otherwise be misread as a deferral, and a db that really is
+    unreadable must still fail closed.
+    """
+    if _db_key() is not None:
+        return False
+    try:
+        from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+        if not paths.db_path.exists():
+            return False
+        return not header_is_plaintext_sqlite(paths.db_path)
+    except Exception:
+        return False
 
 
 def open_backup_read_only(paths: AppPaths, backup_id: str) -> dict[str, Any]:

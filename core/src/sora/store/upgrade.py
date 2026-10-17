@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import contextlib
-import sqlite3
 import uuid
 from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
@@ -13,12 +12,17 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.config import resolve_paths
 from sora.store import apply_migrations, create_engine, dispose_engine, health_probe
-from sora.store.backup import create_backup, verify_backup
+from sora.store.backup import _connect, create_backup, verify_backup
 
 
 def _integrity_check(db_path: Path) -> str:
-    """PRAGMA integrity_check via a short-lived sqlite3 connection; raises when not ok."""
-    conn = sqlite3.connect(str(db_path))
+    """PRAGMA integrity_check via a short-lived connection; raises when not ok.
+
+    ``_connect`` (not a bare ``sqlite3.connect``) so the check opens an
+    encrypted database with its key: the upgrade drill runs on every start,
+    including for vault users.
+    """
+    conn = _connect(db_path)
     try:
         rows = conn.execute("PRAGMA integrity_check").fetchall()
         result = "; ".join(str(r[0]) for r in rows) or "no result"

@@ -220,7 +220,7 @@ core/src/sora/
   presence/     表现、时间仪式、她的生活、needs
   inner/        内在生活、共同文化
   persona/      人格内容包与组装
-  gateway/      外部渠道网关
+  gateway/      外部渠道网关（HTTP loopback 入口 + adapters/ 原生平台适配器）
   # L3 应用服务
   capability/   能力目录、模型面、工具注册表、技能
   application/  对话、活动/步骤、自主、生产者、共同项目、onboarding、vault 服务
@@ -291,7 +291,7 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces` |
 | commitments, relationship_agreements | 约定内容、触发情境、是否完成、协商历史 | `relationship_agreements`；承诺并入 `prospective_intentions` |
 | activities, shared_projects, artifacts | 目标、进度、双方贡献、产物、未决问题、分歧 | `shared_projects`, `project_artifacts`, `project_contributions`, `project_questions`, `project_decisions`, `project_disagreements`, `project_next_steps`, `companion_project_consents`, `activity_steps`, `activity_attempts`, `activity_budget_entries`, `shared_activities`, `shared_activity_contributions`, `goals`, `goal_steps`, `initiative_candidates`, `autonomy_config_events` |
-| body_state, joint_sessions, copresence_sessions | 唯一身体状态、共同注意与共处会话 | `companion_life_state`（作息/可用性）, `life_activities`, `companion_needs`, `joint_attention_sessions`, `joint_ack_evidence`, `copresence_sessions` |
+| body_state, joint_sessions, copresence_sessions | 唯一身体状态、共同注意与共处会话 | `companion_life_state`（作息/可用性）, `life_day_events`（她一天的事实记录）, `life_activities`, `companion_needs`, `joint_attention_sessions`, `joint_ack_evidence`, `copresence_sessions` |
 | temporal_landmarks, rituals, experienced_intervals | 叙事时间、仪式与真实运行经历 | `temporal_landmarks`, `rituals`, `ritual_occurrences`, `experienced_intervals` |
 | capabilities, skills, competence_profiles | 可用能力、技能版本与验证证据 | `capabilities`, `competence_profiles`, `skill_trials`；技能正文是文件（`<数据根>/skills/`），不入库 |
 | lineage, instances, branches, writer_state | 身份谱系、设备实例、分叉与写入权 | 未建：谱系/实例/分支/写入纪元是 `app_meta` 中 `lineage.` 前缀的键（`LineageRegistry`），随备份一起走 |

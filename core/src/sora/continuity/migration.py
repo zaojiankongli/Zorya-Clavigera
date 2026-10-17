@@ -17,7 +17,7 @@ from sora.continuity.lineage import (
     LineageRegistry,
     digest_db_file,
 )
-from sora.store.backup import ALL_MIGRATIONS, _reserve_timestamped_dir
+from sora.store.backup import ALL_MIGRATIONS, _connect, _reserve_timestamped_dir
 
 PACKAGE_MANIFEST = "migration.manifest.json"
 PACKAGE_STATE_DB = "state.db"
@@ -45,8 +45,13 @@ def _hash_tree(root: Path) -> dict[str, str]:
 
 
 def _open_live_query_only(paths: AppPaths) -> sqlite3.Connection:
-    """query_only instead of mode=ro: a read-only URI cannot open a live WAL db."""
-    conn = sqlite3.connect(str(paths.db_path))
+    """query_only instead of mode=ro: a read-only URI cannot open a live WAL db.
+
+    Opens through ``sora.store.backup._connect`` so an encrypted database is
+    read with its page key: a keyless open answers "file is not a database" and
+    would break migration packaging for vault users.
+    """
+    conn = _connect(paths.db_path)
     conn.execute("PRAGMA query_only=ON")
     return conn
 
@@ -88,7 +93,11 @@ async def prepare_migration(
     # objects tree, during which no WS read, streamed delta or background task could
     # run. It is moved to a worker thread so the loop stays responsive.
     def _build_package() -> None:
-        src = sqlite3.connect(str(paths.db_path))
+        # Source opens with the page key (encrypted vaults); the package copy is
+        # deliberately plaintext -- v1 states the package is unencrypted and
+        # transport protection is the user's, so encrypting it here would change
+        # a documented contract rather than fix this connection.
+        src = _connect(paths.db_path)
         try:
             out = sqlite3.connect(str(package_dir / PACKAGE_STATE_DB))
             try:
@@ -224,7 +233,7 @@ def accept_migration(
         "device_note": device_note,
         "package_root_hash": check.get("state_root_hash"),
     }
-    conn = sqlite3.connect(str(paths.db_path))
+    conn = _connect(paths.db_path)
     try:
         row = conn.execute(
             "SELECT value FROM app_meta WHERE key = 'lineage.writer_epoch'"

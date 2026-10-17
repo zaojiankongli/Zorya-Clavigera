@@ -54,6 +54,24 @@ class VaultServiceError(Exception):
     """Typed error surfaced through IPC; message is content-free."""
 
 
+@dataclass(frozen=True, slots=True)
+class VaultRekey:
+    """Result of a password rotation: the new status plus the new wrap version.
+
+    ``key_version`` is carried explicitly rather than left to the caller to
+    re-read, because the vault exposes no public accessor for it — the rotation
+    itself is the only moment the new generation is knowable from outside.
+    A caller can therefore assert the version advanced, which is what
+    distinguishes "re-wrapped" from "returned ok without doing anything".
+    """
+
+    status: VaultStatus
+    key_version: int
+
+    def to_payload(self) -> dict[str, Any]:
+        return {**self.status.to_payload(), "key_version": self.key_version}
+
+
 class VaultService:
     def __init__(self, vault: Vault) -> None:
         self._vault = vault
@@ -120,6 +138,61 @@ class VaultService:
         self._vault.lock()
         return self._status()
 
+    async def rekey(self, *, new_password: str, current_password: str | None = None) -> VaultRekey:
+        """Rotate the password that unwraps the VMK (11.6 key lifecycle).
+
+        Re-wrapping, not re-encrypting: ``Vault.rekey_password`` keeps the same
+        VMK and bumps ``key_version``, so existing objects and the database DEK
+        stay readable. That is the whole reason a rotation is cheap here.
+
+        Two deliberate guards beyond ``Vault``'s own:
+
+        * The vault must exist. A missing vault has no VMK to re-wrap, and
+          letting it through would surface as a confusing ``VaultLockedError``
+          from an empty state rather than "there is nothing to rekey".
+        * Re-wrapping requires the unlocked VMK in memory, so the vault must be
+          unlocked. When a ``current_password`` is supplied and the vault is
+          sealed, unlock with it first — that is the only honest way a caller
+          can rotate without a separate unlock round trip, and it keeps the
+          confirm-before-rotate step (knowing the old password) enforceable
+          instead of optional.
+
+        An empty ``new_password`` is deliberately NOT re-checked here.
+        ``Vault.rekey_password`` already raises ``VaultError("new password
+        required")``, this method maps every ``VaultError`` to the same
+        ``VaultServiceError``, and both reach IPC as ``vault_error`` with
+        identical text — so a second check would be behaviourally unreachable
+        and no test could tell the two implementations apart. Password policy
+        (including whether whitespace-only is acceptable) lives in the vault,
+        which applies the same ``if not password`` rule to ``create_privacy``
+        and ``unlock``; enforcing a different rule only on rotation would make
+        the three inconsistent.
+
+        Returns the new ``key_version`` alongside the status so a caller can
+        observe that the rotation actually happened rather than trusting that
+        the command returned ok. A rotation that silently kept the old version
+        would be indistinguishable from success at the call site.
+
+        Deliberately does NOT clear ``_last_error`` on failure: a failed
+        rotation should leave whatever was wrong visible, exactly like a failed
+        unlock. On success the error is cleared because the vault is provably
+        usable under the new password.
+        """
+        if not self._vault.exists():
+            raise VaultServiceError("vault not found")
+        if current_password is not None and self._vault.state != VaultState.UNLOCKED:
+            # Reuse unlock() so the failure reporting path is identical to a
+            # plain unlock; a wrong current password must not be reported as a
+            # rekey failure.
+            await self.unlock(password=current_password)
+        try:
+            meta = self._vault.rekey_password(new_password=new_password)
+            self._last_error = None
+        except VaultError as exc:
+            self._last_error = str(exc)
+            raise VaultServiceError(str(exc)) from exc
+        return VaultRekey(status=self._status(), key_version=int(meta.key_version))
+
     @property
     def last_error(self) -> str | None:
         return self._last_error
@@ -140,4 +213,10 @@ class VaultService:
         return self._status()
 
 
-__all__ = ["LOCK_REASONS", "VaultService", "VaultServiceError", "VaultStatus"]
+__all__ = [
+    "LOCK_REASONS",
+    "VaultRekey",
+    "VaultService",
+    "VaultServiceError",
+    "VaultStatus",
+]

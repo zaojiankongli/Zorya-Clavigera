@@ -625,6 +625,29 @@ Memory 保存引用和检索投影，情绪/关系经统一提交使用结果。
 为 append-only 历史记录且存在早于校准段的乱序追加，**顺读以本快照与节末
 最新增量为准**（结构性整理已立项，见 plan-review §2.1 E13）。
 
+**后续增量（2026-10-17；修掉上一片带进来的既有红，11.4 状态不变）**：
+`0051_assertion_revision` 片落地后，`critical_baseline_assertions()` 的
+投影追加了 `a.revision`，但**按下标**构造 `Assertion` 的那处读的是
+`int(r[10])`——第 10 列是 `sal.basis AS salience_basis`，于是
+`int('explicit_boundary')` 每轮抛 `ValueError`。该读路径的三个调用方在
+`runtime/contributors.py` 与 `runtime/runs.py`，**每轮装配 prompt 都经过**；
+运行时按设计把认知失败 fail-soft 吞成 unavailable（用户回合不被拖垮），
+异常因此没有冒到日志，症状在三层外表现为「基线层整层消失」。
+工作树实跑 **9 failed / 2701 passed**，与上一片自称的 2710 passed/0 failed
+不可能同时为真。修法只改一个下标（`r[10]` → `r[11]`）。
+新增门 `tests/test_assertion_row_projection.py`：把每个「手写下标读行」的
+函数的 `keyword=r[i]` 与它 SELECT 投影第 i 列的**绑定名**逐个比对——
+第一版只做越界检查，拿真实缺陷做变异时**照样绿**（`r[10]` 在 12 列里没越界），
+改成按列名比对后 M1（还原真实缺陷）与 M2（动同文件另一个函数）双双转红，
+且门自带正/负对照防「永远绿」。顺手清掉 `perf_baseline.py` docstring 的
+`\S` 无效转义（全仓扫描其余为 0）。闭环读数：全量 pytest **2716 passed /
+9 skipped / 3 xfailed / 0 failed**、`eval_all.py` **EVAL_ALL_OK**
+（828 cases / 0 failed，其中 `c1-vector-rerank-contract` 由修前的
+`5 == 1` 恢复为 5 passed）、`perf_all.py --quick` **PERF_ALL_OK**、
+ruff 0.16.8 全范围绿、`doc_claims.py` DOC_CLAIMS_OK。
+**本片不关闭 11.4**——真实 Provider 复跑、开放域语义质量与 H 类项逐条不变。
+详见 `baseline-projection-column-drift-20261017.md`。
+
 **交付进展（2026-09-22，未纳入提交基线）**：`rebuild_index` 不再只递增 generation。
 它把仍有效的 assertion 缓存写入影子代，行数与过滤后的旧代一致才切换；
 墓碑、非 active 和待删除目标不进入新代。校验失败时删除影子并保持旧代为 active。
@@ -2155,6 +2178,271 @@ tombstone 传播）**不重复钉**（规则驱动全集扫描，forget 传播�
 （拒写/回滚/数据回填边界），干净机、真实双机、证书、长期试用四项
 仍属外部条件。
 
+**当前增量（2026-10-15；11.10 还原崩溃窗口：一个永久的孤儿数据库副本）**：
+接「数据回填」。审 `restore_backup` 的四步（verify → 建
+`state.db.restore-<id>.tmp`（**完整库副本**）→ 活库归档 rollback pack →
+replace）时发现：staged 恢复的 marker 只覆盖「还没开始还原」，
+**第 2 到 4 步之间没有任何 marker**——那段窗口里崩溃/kill，磁盘上就留
+一个整库大小的 `.tmp`，**没有任何代码路径会删它**（成功路径被 replace
+消费、失败路径没有 try/finally、下次启动只认 marker），反复中断反复
+累积。探针读数：无数据风险（活库完好，下次还原 `tmp.replace()` 天然
+覆盖同名文件），坏的是收尾——用户会在数据目录看到一个来路不明的整库
+副本，无法判断它是什么、能不能删。修复
+（`restore-tmp-cleanup-20261015.md`）两半：**失败即清**（第 2–4 步全包
+进 try，`finally` 里删自己建的那个 tmp——成功路径 replace 之后是
+no-op；形状照抄 `objects.py:121` 既有先例，不发明第二套）+
+**启动清扫**（`apply_pending_restore` 是唯一「启动早期、引擎未开、
+能动文件」的位置，顺手删数据目录里所有 `state.db.restore-*.tmp`；
+glob **精确**到这一形状而刻意不写 `state.db*`——那会连活库本体和
+-wal/-shm 一起匹配进来；per-file try 尽力而为，一个删不掉不许拦启动、
+也不许拦别的孤儿；删掉的记进返回值新键 `cleaned`，日志能说清楚
+「启动时清扫了 N 个残留还原临时文件」）。**两者缺一不可**：finally
+覆盖「本次进程内失败」，kill/断电下根本不执行 finally，只有下一次
+启动能收尾。**三处判断**：① epoch 轮换留在 try 之外——它在 replace
+之后跑，tmp 此刻已被消费，给它加清理是空操作，也不必改异常传播形状
+（失败仍照旧由 `apply_pending_restore` 的 catch 收）；② 无 marker 但有
+清扫时也返回 dict（仅当 `cleaned` 非空）——`None` 已有约定含义
+「无暂存还原」，不能拿它吞掉「清掉了 N 个」；③ 只删自己建的路径 + 只
+匹配精确 glob，活库/WAL/rollback pack 一概不碰
+（`test_sweep_leaves_everything_else_alone` 的六个诱饵钉住）。
+负对照两条：去掉 finally → 「失败即清」恰红在孤儿仍在；去掉清扫 →
+3 条恰红在「没返回清扫结果」；两处还原后复绿、零残留。7 条新用例。
+累计全量 pytest **2422 passed / 9 skipped / 3 xfailed**（2415+7），
+无迁移（仍 48）、无协议、无 IPC 命令表变化，ruff 全范围绿。
+诚实记录：**完整 25 步 `perf_all` 本次未跑**——收尾时应用正以
+`pnpm tauri dev` 使用中，vite 持有 :1420（strictPort）且 cargo 持
+`shell/src-tauri/target` 锁，e2e 五条与 `shell-cargo-test` 无法并行；
+须待应用关闭后补跑并回填，补跑前本片末道门未闭合；物理断电注入未做
+（kill 窗口用手工孤儿模拟）。
+
+**当前增量（2026-10-15；她「在忙」时用户的消息不再当场打断她）**：接上一片。
+使用者当天提出：「她这个时候在忙 我发消息 肯定是不能及时回复的 那就用消息
+队列缓存着 或者其他方式来延迟交给llm 并且将相关背景信息给Llm」（并明说
+「不过很难合并就是了」——合并文本不是需求）。核对三条既有让位规则
+（`activity_autonomy` 的 busy gate 让**她的任务**让位、`copresence` focus
+让**她的主动**让位、`activity_autonomy` B4.3 让**她的任务**让位给用户回合），
+**唯独用户的消息从来没有让位过任何人**：`conversation_send` 无条件立即开轮，
+`_send` 先取消同会话在跑的回合再开新的——她显式设的 busy override 只进提示
+词与 UI，在收消息路径上完全不可信。修复（`deferred-reply-20261015.md`）：
+**队列就是消息行本身**（`messages WHERE role='user' AND status='deferred'`，
+`MessageStatus.DEFERRED`，status 无 CHECK 故**零新表零迁移**）；忙时 `_send`
+在取消旧回合/占预算/调模型**之前**停车（插 deferred 行、发带状态的
+`conversation.message`、ack 带 `{deferred:true, reason:"busy", until:<override
+到期，未设即 null>}`、**不**建 run、**不**占预算、**不**写 evidence）；
+忙完一次性交付一轮：组合文本 = 「（以下几条是我在忙的时候发来的，刚忙完。）」
++ 每条 `[MM-DD HH:MM] 内容`（存 UTC、渲染当地时间），anchor = 首条停车行 id
+（不插新 user 行），交付前 `mark_messages_delivered` 翻行挂 run_id 并逐行重发
+让壳原位更新；交付触发三条：`life.override_clear` 钩子、`app.py` 30s
+`deferred-reply-pump`、启动一次（重启安全：`recover_incomplete_after_restart`
+只碰 streaming 行，deferred 行不动）。触发只认**显式** busy override，
+working/resting 等作息一律不延迟（没有明说就不算）。静态审阅抓到并修掉两处
+真缺陷：① 交付轮的历史重复——停车行在流开始前已翻 complete，会既在组合
+`user_text` 里又作为裸历史行出现；修法是 `_send` 把停车行 id 集合经
+`history_exclude_ids` 传进 `_run_stream_body` 排除；② 壳的停止按钮被停车 ack
+擦掉——`conversation.ack` 原来无条件 `activeRunId.value = runId ?? null`，
+而停车刻意不取消在跑的回合；改成只在带 `run_id` 时写。12 条新用例覆盖
+R1–R7 + 防重入 + 多会话 + 历史不重复。诚实记录：**本次写入环境无 shell 工具，
+pytest / ruff / `shell_build.py` / e2e / `perf_all` 均未跑**，与上一片共享同一次
+待补跑的 `perf_all`（:1420 被使用中的应用占着）；跑完前两片的末道门都未闭合。
+
+**当前增量（2026-10-15；「按照人来做」：作息慢回、打字节奏 + 分条、不必每条都
+秒回）**：使用者对「感觉还是差点意思」的答案是「就是按照人来做 能明白吗？」，
+并选定 **A→B→C 全做**（A 作息慢回 / B 打字节奏 + 分条 / C 不必每条都秒回）。
+A 把上一片的停车条件从「用户显式说她忙」扩展到**她自己的作息**：
+`LifePhase` 新增 `hold`/`hold_until`，纯函数 `reply_hold` 是唯一判据——
+显式 busy override → `busy`（`hold_until` 就是 override 到期，没设即 `None`，
+**不发明结束时间**）；休假/病假/事假**不是** hold（那是「今天不在工作时段」，
+不是「不能回」）；本地时刻落在 `[工作开始, 工作结束+5h)` 之外（含周末，无论
+当天 phase 是 resting 还是 off_duty）→ `resting`，交付时刻 = 下一个工作日开始
+（她自己的 `HH:MM`）。停车/交付/触发三条全部复用上一片，组合文本的引导句改为
+不指定原因（「下面几条是刚才发来的消息…」），因为慢回现在有作息与 busy 两个
+来源；词汇纪律由源码 fence 钉住（不写「睡/醒」，只说「不在 / 回来看到」，
+与 SELF_LIFE「我不一直在」同一套语言）。B 是**流式分条**：`STYLE_TEXT` 教她
+用单独一行的「§」把 1~3 条短消息分开、「§§」表示隔一会儿再补一句；
+`runs.py` 的 `_run_stream_body` 里新增分条器（`_burst_feed`/`_emit_bubble_text`/
+`_close_bubble`/`_burst_flush_tail`/`_final_bubble`，分隔符可跨 chunk、半截
+标记被扣住且**从不落盘**），每条气泡是**一行 assistant 消息**，下一条先插空
+内容的 streaming 行并发 `conversation.message`（壳显示「正在输入…」），等完
+节拍（`burst_pause_s=1.2` / `§§` 用 `burst_long_pause_s=8.0`，从气泡出生起算）
+再填字；超时/取消/错误四条终端路径都落在当前气泡，`run_state.message_id` 用它；
+**无分隔符时逐字节不变**（`burst.id==assistant_msg`、`text==assembled`、
+`splits==0`），证据仍只有一条 `assistant_turn`（`complete_run` 新增可选
+`evidence_content`，气泡间用换行连接、尾随分隔符不留空行）。C = 风格半边
+（不必答全、能一两句说完就一两句）+ 「§§ 隔一会儿补一句」+ 上一片的 30 秒
+pump（当时没回、过后自己想起来）；**明确不做**「她的后台活动压住用户消息」，
+因为 `desktop-companion-revival.md:208` 要求用户开口立即让出优先级。壳：
+「正在输入… / 正在回应」两态、**用户消息不带任何回执标记**（2026-10-15
+用户要求：没回就是没回）、
+同一次 run 的连续气泡语音按顺序排队（`lastSpokenRunId` + `append`）。新增
+`tests/test_reply_hold.py`（7 条：作息矩阵、夜间停车→晨间交付、词汇 fence）
+与 `tests/test_reply_burst.py`（8 条：分条、跨 chunk、节拍、长停顿、单条不变、
+尾随分隔符、壳两处 fence）。诚实记录：**本次写入环境同样没有 shell 工具，
+pytest / ruff / `shell_build.py` / e2e / `perf_all` 均未跑**，与前三片共享同一次
+待补跑的 `perf_all`；四片都尚未提交。
+
+**当前增量（2026-10-15；作息例外与她自己的安排）**：用户在「按照人来做」之后追
+加两条：「上班时间是双休 早9晚6 但有时候会请假 有时候会加班 周末和节假日照常上
+班」按「默认双休、偶尔上班；例外她和我都能记」落进系统。新增两种覆盖 kind：
+`workday`（今天照常上班，**不替换时钟**、只取消「周末 → off_duty」分支）与
+`overtime`（今天加班，替换时钟且**无 hold**——她只是晚，不是不在）；两者到期即
+失效，夜里的 hold 照旧（周六 03:00 带 `workday` 仍是 resting，摘要「今天照常上
+班」，hold 到 09:00）。例外只有两个来源：用户经 `life.override_set` 记一笔（设置
+页「她的日常」卡片新增一排按钮：今天休假 / 病假 / 事假 / 在忙 / 照常上班 / 加班 /
+清除，`saving` 防连点），或她**自己**在休息日且**没有任何未过期覆盖**时，由新
+producer `run_schedule_exception_producer`（`life_loop.py`，`app.py` 注册
+`ProducerSpec("schedule_exception", requires=("companion_life", "activity"))`）依据
+「她已承诺过的工作」（`activity.list_projects(limit=5, owner="companion")` 里有
+active 且 `next_step` 非空）记一条 `workday`（备注「她自己的安排：手上的事还没收
+尾」，到次日零点；这条覆盖本身就是一天一次的闸门，第二次判断静默跳过）。刻意不
+做：不自动生成加班（时钟的 18:00–23:00 overtime 已覆盖「还在收尾」，再往后延是
+用户记的覆盖）、绝不生成请假（设计原文 never invents its own illness）、节假日不
+建日历（只能手动记）、不动用户优先权（`revival:208`）、休假/病假/事假仍不是 hold。
+新增 `tests/test_life_schedule.py`（12 条：派生矩阵、IPC 拒绝与接受、producer 四种
+no-op 与一次性写入、卡片 fence）。诚实记录：**本次写入环境同样没有 shell 工具**，
+pytest / ruff / `shell_build.py` / e2e / `perf_all` 均未跑，与前面几片共享同一次
+待补跑的 `perf_all`；都尚未提交。
+
+**当前增量（2026-10-15；她的一天）**：用户追问「目前项目是如何理解她有她自己的生活
+这个目标的」。读代码后的结论：文档层把「她有自己的生活」定义成**可核对的产物 + 作息**
+并严禁编造（不假装身体、不补造离线经历），运行时已有默认关闭的规则心跳（作息/请假/加
+班、她自己名下项目的推进），但**没有「她今天做过什么」的记录**——`life.recent` 只给项
+目标题+版本+摘要（不带日期），「今天我/昨天我」在人格围栏里仍算编造，后台完成的事也进
+不了下一轮对话。本片补的正是这条记录：新表 `life_day_events`（migration
+`0050_life_day`；`event_id/day/kind/summary/project_id/origin/created_at`，`day` 用
+**本地日历日**），只有两个事实来源，且各自**与事实同事务**落行——（a）她自己的步骤提交
+成功（`activity_execution._commit_success`，仅 `actor == companion`，摘要「把「标题」
+往前推了一步：…」），（b）被记录的作息例外（`CompanionLifeStore.set_override` 新增
+`origin` 参数：用户在卡片按的记 `user`，她自己记的记 `companion`）。没有行就没有说法：
+心情、缺席、计划都不写行，摘要 200 字封顶，空白行不落库。读取侧三处：prompt 新增
+`life.today`（priority 38，`historical_quote`，逐行 `- …`、单行 72 字截断，空日不贡献
+任何文字）、`life.status` 载荷多一个 `today` 数组、设置页「她的日常」卡片新增一排「她今
+天：」（最多三条，本地时钟 + 摘要，`data-testid="life-today"`）。ADR-04 §5 表组同步补
+`life_day_events`（她一天的事实记录）。刻意不做：不做日记 UI、不放开「今天/昨天」的
+dated 自我指称（`_FABRICATED_HISTORY` 一字未动）、用户驱动的步骤不算她的一天、不写任何
+凭空的活动。新增 `tests/test_life_day.py`（14 条：词表、单行边界与 200 字截断、空行不
+落库、本地日界、顺序、未知 kind/origin 拒绝、两类写入的 origin、prompt 行、注册表、运
+行时签名、`life.status`、卡片与执行路径 fence）。诚实记录：**本次写入环境同样没有 shell
+工具**，pytest / ruff / `shell_build.py` / e2e / `perf_all` 均未跑，与前面几片共享同一
+次待补跑的 `perf_all`；都尚未提交。
+
+**当前增量（2026-10-16；五个生活轴切片的末道门补跑：15 条红全部转绿，2493 passed / 0 failed）**：
+前五片（`deferred-reply` / `human-pacing` / `life-schedule` / `her-day` /
+`restore-tmp-cleanup`）都以「写入环境没有 shell 工具」收尾，共享一次待补跑的门。
+本轮补跑，**抓出并修掉四处真缺陷**，然后全部门禁实测通过：
+
+1. **提示词变长把用户记忆挤出窗口**（human-pacing 引入的回归）：`STYLE_TEXT` 从 242
+   长到 367 字符（≈+78 tokens），静态 persona 与用户记忆共用同一 window，评测
+   `stress.context_recall` 由 **1.0 掉到 0.9667**（LIFE-04 红）——她多说了几句就记不住
+   用户说的事。修法是**把文本压回 240 字符**（比基线还少 2），同时保住三条产品承诺
+   （情绪优先、`§`/`§§` 分条、不必答全），**没有**动测试的预算常量。修后回到 1.0。
+   顺带把 `persona_style_contract_ok()` 从退役的「2~3 个自然段」改为新契约的五项子串
+   判定，并证明它仍**可证伪**（逐个删 marker / 换回旧契约都返回 False）。
+2. **夜间停车走网桥被报成 `interrupted`（409）**（deferred-reply × human-pacing 交叉处）：
+   停车 ack 没有 `run_id`，`gateway/service.py` 无条件取它 → `KeyError` → 被 fail-soft
+   `except` 吞成 interrupted → 409。即**凌晨从 QQ/微信来的消息被告知「失败」**。改为
+   持久化 `deferred`、线上映射 `202 pending`（`deferred` 不在 `recover()` 的重标集合里，
+   重启不会退回 interrupted）。
+3. **`00:00` 上班起点被静默换成 09:00**（life-schedule 真缺陷）：`_parse_hhmm("00:00")`
+   返回 `0`，而 `0` 是假值，被 `or 540` 吞掉——测试夹具恰恰用 `00:00–23:59` 钉自由窗口，
+   夜里根本没生效。改为显式 `is not None` 判定并加回归用例。
+4. **停车交付队列/四个分条测试的到达序随机**：`ORDER BY created_at, id` 在微秒并列时按
+   **随机 UUID4** 排序。四个新测试文件因此 flaky（`test_reply_burst` 约 7/10 失败），而
+   `conversation.py::deferred_messages` 是**生产**交付队列——用户的停车消息也可能交付颠倒。
+   全部改为 `rowid`（插入序的准确表达），四个文件各连跑 10 次共 410 次执行全绿。
+
+**验证读数（本机实跑）**：全量 pytest **2493 passed / 9 skipped / 3 xfailed / 0 failed**
+（458.19s；对照补跑前 2474 passed / 15 failed）；`ruff 0.16.8`（== `uv.lock`）全范围
+`All checks passed!`；`shell_build.py` `SHELL_BUILD_OK`；**六条 e2e 全部实跑通过**
+（`e2e_memory` 13 步、`e2e_appearance` 11 步、`e2e_ui` 9 步、`e2e_life_project` 12 步、
+`e2e_model_failure` 7 步、`e2e_copresence_shared` 8 步）；`acceptance_smoke.py`
+`ACCEPT_SMOKE_OK`；`doc_claims.py` `DOC_CLAIMS_OK`（迁移 49，补 §6.121 记录 `0050_life_day`）。
+独立验证者（两名）另做**反作弊审计**：`tight=175` / budget 180 **未改**、无 `skip`/`xfail`/
+放宽断言、产品默认 `ReplyPacing.human()`（`holds=True`）未动、可证伪实验在工作区零残留。
+
+**补跑时另抓出的两处回归（均已修）**：① **390px 窄屏下发送按钮被导航栏盖住**——
+本轮的「她的日常」卡长高（例外按钮排 + 「她今天」）把 composer 推到底部 `nav-rail` 之下，
+`e2e_memory` / `e2e_appearance` 当场红。因果隔离证实：把该卡换回 HEAD 版本即 13/13 全绿。
+实测关键数字：`send 底部 = 724 + 卡高`、`nav 顶部 = 783`，**HEAD 的卡 58px 只赢了 1px**——
+即上一片给 `.chat-log` 加的 `min-height:176px` 是**无条件**生效的，它才是把 composer
+钉在 log 末尾的原因。修法两处协同：卡片 ≤700px `max-height:56px` + 内部滚动（卡再也不能
+移动 composer），并把 176px 下限用 `@supports selector(:has(*))` 限定到它真正保护的
+**空态**。② **`test_backup_concurrency` 是既有 flaky（非本轮引入）**：它要求每个并发备份
+的 `messages` 行数 > 0，但 `create_backup` 在工作线程与回合并发跑，**可能先于第一轮提交
+完成**——那时备份**结构完整**（实测 97 张表、`integrity_check = ok`、`verify_backup.ok`
+为真）而 messages 恰为 0。实测 HEAD 版本 4/6 失败、工作区版本 4/8 失败。改法是把该判据
+换成真不变量（`integrity == 'ok'` 且 schema 含 `messages` 表），并**补一条确定性断言**：
+回合结束后再取一次备份，要求它确实持有已提交的行。独立验证者复核后判定
+「把错误的断言换成正确的断言 + 补更强断言」，非放宽；其找到的一处理论缺口（有 schema
+但无 `messages` 表）已被上述 schema 断言堵住（突变探针实测：旧替代只断表数>0 会漏，
+新断言抓到）。修后连跑 12 次全绿。
+
+**如实记录的已知存量与边界**：① **至少 5 处既有（非本轮引入）代码**用随机 UUID
+兜 tie-break（`application/life.py:875` + `activity_autonomy.py:337` 的候选选择、
+`cognition/store.py:809/399`、`presence/agenda.py:111/139`）；`life.py` 那处经实验坐实
+「换台机器/重建库后会改主意」（同一库内稳定），属可见的不诚实，**未在本轮修**，留给后续
+切片。② 网桥侧「停车消息被真正交付后取不回那句迟到回复」的关联缺口（见
+`deferred-reply-20261015.md` §7.3）未修。③ `390×700`（比 e2e 档矮 144px）仍不成立，
+是 `App.vue` 既有高度公式 `max(420px, 100dvh-360px)` 的问题（HEAD 同样不成立），超出本轮
+写作用域。④ e2e/soak/gateway 里钉 `SORA_PACING=off` 只为**时间无关性**（产品默认 `human`
+未动），停车路径由 `test_reply_hold` / `test_deferred_reply` /
+`test_parked_message_is_accepted_deferred_not_interrupted` 专门覆盖。
+**仍未跑**：`perf_all.py` 完整 25 步、`eval_all.py`、`cargo test`、真机/真模型/签名/冻结；
+本轮未提交。
+
+**当前增量（2026-10-16；接通 QQ 官方机器人——第一个真实平台适配器）**：用户说
+「核心功能目前只是一个小 demo」，追问后定为「主要还是 qq，走官方渠道」，并要求
+「多网关底层进行记忆共享，但是网关之间聊天记录显示还是各自按照各自的来」。
+**源码考查**（按用户要求读 `Hermes-Agent专题/13-多平台网关Gateway.md`）：Hermes 的
+`session_key` 只做**会话路由/缓存隔离**，其 Q4 明确写「内置记忆通常属于 profile，
+不能把它的作用域等同于 `session_key`」——即它也是**记忆共享、历史隔离**，
+与本仓库既有契约一致（`desktop-channel-gateway.md` §61 原文
+*Conversation history is separated by route, but cognition is intentionally shared*）。
+所以**架构一分未改**，补的是真正缺失的适配器（此前 `native_adapters` 硬编码为 `[]`）。
+实现分两半：**纯协议编解码**（`gateway/adapters/qq_protocol.py`，零 IO，110 条用例：
+帧解析/心跳 Hello/identify、单聊与群 @ 事件映射、@ 前缀剥离、脏事件丢弃、回复按
+UTF-16 码元分片且**不切断代理对**、发送端点分流）与**传输层**
+（`adapters/qq_bot.py`：取 token → WS → identify → 心跳 → 收事件 → REST 分片发回，
+有界退避重连）。关键设计：适配器是**出站**方向（平台推事件给我们），因此**不经过
+loopback HTTP 监听器**，而是**进程内直接调 `LocalChannelGateway.submit()`**，复用既有的
+claim 去重/准入上限/停车语义——「记忆共享 + 历史按 route 隔离」由既有
+`route_key(channel, account_id, sender_id, conversation_key)` 天然保证。凭据
+（`SORA_QQ_APP_ID/SECRET`）走既有 DPAPI 落盘并进 Rust 白名单（36→42，含
+`SORA_QQ_TOKEN_BASE_URL`）；**零凭据即禁用**（不开出站连接、`native_adapters` 为空）；
+状态不含密钥/openid 明文；明文 `http://` 基址只允许 loopback。**用户随后提供了官方文档
+链接**，Lead 抓取六页逐条核对（`bot.q.qq.com/wiki`）：**多数常量正确**（`QQBot` 鉴权前缀、
+`1<<25` = `GROUP_AND_C2C_EVENT`、两个事件名、两个发送路径、opcode 表 0/1/2/6/7/9/10/11、
+Hello 心跳毫秒、心跳 `d`=上次 `s`、`msg_id`+递增 `msg_seq` 被动回复、`GET /gateway`），
+但**抓出 5 处会让真机联调直接失败的错**并已修：① token 是**独立主机**
+（`api.bot.qq.com/app/getAppAccessToken`，与业务 `api.sgroup.qq.com` 不同），原实现把它
+拼在业务基址上；② token 失败时 **HTTP 仍是 200**，必须读响应体 `code`，原实现只看状态码
+→ 鉴权失败误报 `token_malformed`；③ **被动回复有次数上限**（单聊 4 次 / 群聊 5 次），
+原实现按分片数无上限发送；④ Identify 缺 `shard:[0,1]`；⑤ 发送体缺 `msg_type:0`。
+假服务改为**双 HTTP 服务器**并加哨兵路由，负对照证明「token 打错主机」不会再假绿。
+**独立验证另抓出一处启动崩溃**：畸形 `SORA_QQ_API_BASE`（如 `http://[::1].evil.com`）会让
+`urlsplit` 抛 `ValueError` 逃出启动期配置解析，**Core 直接崩溃退出（exit 1）** 而非承诺的
+fail-closed；修法是把解析纳入 `try`，补两条回归用例。**验证读数**：定向三文件 238 passed；
+**全量 pytest 2678 passed / 9 skipped / 3 xfailed / 0 failed**；ruff 0.16.8 全范围绿；
+`shell_build.py` `SHELL_BUILD_OK`；`e2e_ui` 9/9；`doc_claims.py` `DOC_CLAIMS_OK`。
+**凭据可从设置页填写**（AppID / AppSecret / 允许的发送者三字段走既有的
+read-modify-write + DPAPI 落盘，并用源码 fence 钉住「表单必须真的写这三个键」）。
+**用户随后提供了真实凭据**，Lead 用它做了一次**只读**真机验证（不发消息；凭据只走进程
+环境变量、**从未落盘**，验证后扫描工作区零命中）：token 打 `api.bot.qq.com` → **200**
+（79 字符 / `expires_in 7200`），而**修正前的错主机 `api.sgroup.qq.com/app/getAppAccessToken`
+真机返回 404**（第 1 处修正的因果链就此闭合）；`/gateway` 沙箱+正式均返回 WS 地址；
+WS Hello `op=10`（心跳 41250ms）、identify `intents=1<<25` + `shard=[0,1]` **被接受并收到
+READY**、心跳 `op=11` ack；**`QqBotAdapter` 真连沙箱得到 `state=connected`** 且密钥不在
+状态载荷里。**并补上最后一个阻塞点——openid 配对**（`SORA_QQ_PAIRING`，默认关、只在零名单
+时生效）：开窗时适配器才连接，陌生人**仍不进 Core**（Lead 独立查库验证：连 `gateway_requests`
+表都没被创建、0 次模型调用、0 条消息、0 会话、0 回复），只记进有界候选，桌面一键采纳并
+**采纳即关窗**。**安全事件**：用户把 AppSecret 直接贴进了会话，已按「已泄露」处理并请其重置。
+**仍未验收**：**从未收发过任何真实消息**（无沙箱用户绑定），配对真机闭环也没走。
+**验证读数**：定向三文件 253 passed；**全量 pytest 2694 passed / 9 skipped / 3 xfailed /
+0 failed**；ruff 0.16.8 全范围绿；`shell_build.py` `SHELL_BUILD_OK`；`e2e_ui` 9/9；
+`doc_claims.py` `DOC_CLAIMS_OK`；`acceptance_smoke.py` `ACCEPT_SMOKE_OK`。
+微信按用户决定搁置（个人微信无官方 API，hook 有封号风险）。另两点已披露未修：
+`QqBotConfig` 校验只在 `from_env`（直接构造可绕过那条安全取舍）、`_delivered` 是**进程内**
+去重（跨重启 + 平台重推**可能重复发一次回复**，但不会重复开跑）。
+
 **上一条基线（2026-10-12 生活轴三片）**：全量 pytest 2075 passed /
 10 skipped / 3 xfailed（见下条增量末段）。
 
@@ -2292,8 +2580,393 @@ community）经 `core/src/sora/store/sqlcipher_driver.py` 接入——URI key
 错误密钥+非明文头/重启）与接线测试见
 `tests/test_sqlcipher_encryption.py`（5 passed）、
 `tests/test_vault_db_key_wiring.py`（4 passed）；候选探针与选型记录见
-`docs/compose/spec/vault-lock-20260927.md`。加密备份/恢复演练、跨设备
-恢复、Windows Hello 仍开放。
+`docs/compose/spec/vault-lock-20260927.md`。加密备份/恢复演练**已跑**
+（`core/scripts/privacy_restore_drill.py`），并**跑出 privacy 库不加密库的真缺陷**
+（见下「第十六个缺陷」）；跨设备恢复、Windows Hello 仍开放。
+
+**当前增量（2026-10-17）**：**加密库上的备份/恢复/巡检已修**。只读源码考查发现
+`backup.py` 的 6 处连接全是裸 `sqlite3.connect`（无 key），而 11.6 的页级加密
+让活库是 SQLCipher 文件——实测 `create_backup` 直接
+`DatabaseError: file is not a database`，即 **privacy 模式下备份功能整体不可用**。
+根因是两组测试各自全绿却没人走过接线处：加密测试只测驱动与引擎，8 个备份测试
+全跑明文库。修法是新增 `sora.store.backup._connect`，密钥取自引擎同一事实源
+`db._db_key()`；**目的地也带 key**（否则 vault 库的备份变成明文副本，
+把安全缺陷包装成功能修复）。同源缺陷一并修掉：`lineage.open_db_read_only`、
+`store/upgrade._integrity_check`、`continuity/migration` 三处。
+新增 `tests/test_backup_encrypted.py` 6 项（先红后绿 + MUT1）；备份/迁移/结构
+79 项全绿。迁移包保持明文是 v1 **写明的**契约，未改。见
+`docs/compose/spec/backup-encrypted-db-20261017.md`。
+
+**同一片的第二个缺陷（同日）**：privacy vault 下**暂存恢复静默不发生**。
+`apply_pending_restore`（`app.py:202`）跑在 vault 解锁（`app.py:264`）**之前**，
+而 privacy 模式按设计保持 sealed，于是页密钥不存在 → `restored: False,
+file is not a database`；且 marker 被 `finally` 无条件消费，**恢复请求被当作失败丢掉**。
+用户点恢复、重启、什么都没发生。修法是把「暂时不行」与「真坏了」分开：sealed 时
+**保留** marker 下次再试，真坏才消费；判别认**文件本身**（纯字节，不需 key），
+不认 vault 对象。返回值加 `deferred`，启动日志分开记。
+测试增到 9 项，含负对照（明文库 + 无 key 仍必须恢复）与 MUT1（写死 sealed=False
+恰好只让 2 项转红）。备份/迁移/加密全套 74 项全绿。
+
+**第三个缺陷（同日，连带）**：修完上面两处后，**备份 handler 抛异常会把整条 IPC
+连接打断**。`ipc/server.py` 的读循环里 `handle_command` 是裸 await、只捕
+`WebSocketDisconnect`，于是 handler 的意外异常穿出循环关掉 socket；客户端只看到
+「连接掉了」，没有 error 帧、不知哪条命令失败。实测断连形态为 `ClosedResourceError`。
+这个缺陷一直可达，但**因上面两处修复而变得容易触发**（备份直接调 store 层）。
+修法是在 `handle_command` 内加边界，返回 `internal_error`（复用 `gateway/http.py`
+既有错误码）；`except Exception` 而非 `BaseException`，3.12 上 `CancelledError`
+继承 `BaseException`（已实测），关停仍正常展开；服务端 `logger.exception` 留 traceback，
+不回显异常文本给客户端。新增
+`tests/test_ipc.py::test_a_raising_handler_does_not_kill_the_connection`（修前
+`ClosedResourceError`、修后先收 error 帧且连接继续可用）+ MUT1；
+IPC 及依赖 96 项全绿，`test_ipc_dispatch` 的 AST 门仍过。见
+`docs/compose/spec/ipc-handler-error-boundary-20261017.md`。
+
+**第四个缺陷（同日，同一道缝的第 4 次）**：QQ 适配器把**背压超时**记成失败。
+`_answer` 的等待循环有三条出口——终局拒绝（真失败）、背压过 deadline（还在跑）、
+202 过 deadline（还在跑）——但只有终局拒绝该设 `last_error`；另两条修前分别写成
+`conversation_busy` 和保留旧值，于是设置面板把「她还在做」显示成「她没答上来」
+（消息未丢，QQ 会重推，但状态说谎）。缺口成因与前两轮同形：邻近两项测试各测一条
+分支（重试后成功 / 终局拒绝），**「背压一直持续到超时」这条 retry 的失败形态
+无人覆盖**。修法是两条「还在跑」的出口显式 `last_error = None` 并保留 debug 日志；
+`unanswered_messages` 照记，**可见性不降**。新增 1 项（修前红）+ MUT1 精确转红；
+`test_qq_adapter.py` 72 项全绿，终局拒绝那项的 `error == "binding_not_allowed"`
+作为负对照仍成立。见 `docs/compose/spec/qq-backpressure-timeout-not-a-failure-20261017.md`。
+
+**第五个缺陷（同日，同一道缝的第 5 次，且这轮是功能静默失效）**：QQ 适配器
+**心跳只发不等 ACK**，半死连接上永远自称在线。`_heartbeat_loop` 只"睡一觉 + 发
+`op=1`"，`_receive_loop` 把 `op=11`（ACK）只当忽略，**没有任何地方检查对端还在不在**。
+socket 以 OS 察觉不到的方式死掉时（NAT 超时/分区/对端假死），`send()` 本地仍成功、
+`connected` 永远 `True`——**她看着在线，对方的消息全部落空**，要等别的原因恰好弄断
+socket 才恢复（实测修前永不重连）。**修法有个必须一起改的陷阱**：心跳在独立 task，
+而收回环的 `finally` 用 `suppress(..., Exception)` 把心跳异常吞掉、且正阻塞在可能已死的
+socket 上，所以只加 ACK 检查**不会生效**——必须 `asyncio.wait(FIRST_COMPLETED)` 让两者
+竞速 + `task.result()` 重抛 + 两个 task 都取消。新增 1 项（修前红）+ MUT1 精确转红；
+QQ 两套 214 项全绿（含 5 项重连/掉线用例，证明重构没破坏退避）。见
+`docs/compose/spec/qq-heartbeat-ack-half-dead-connection-20261017.md`。
+
+**第六片（同日）：把同一段的两处"从未被走"出口补上覆盖**。`op=1` **来自服务端**
+（要求立刻心跳）与 `op=9`（丢序号重连）此前都没有任何用例走过——假服务器只**收**
+心跳、从不**发** `op=1`。其中第二条**是对上一片修复本身的检查**：`op=1` 有两种用法
+（我们的时钟、服务端要求），两者是**完全相同的帧**、都用同一个 `op=11` 回应，
+于是**对"被要求的心跳"的 ACK 可以满足对"周期性心跳"的等待**——一个不断要求心跳
+却从不回应周期心跳的服务端能让 ACK 检查永远通过。**实现无需改动**（两处出口读下来
+都正确；`op=9` 那行甚至冗余），本片是补覆盖而非修行为。新增 2 项；**MUT1a/MUT1b
+各自只打红自己那一项**，其中 MUT1b 证明上述绕过路径真实存在。见
+`docs/compose/spec/qq-heartbeat-requested-vs-periodic-ack-20261017.md`。
+
+**第六个缺陷（同日，同一道缝的第 6 次，且是上面三处修复的**镜像**）**：
+**刚建完保险库，「创建备份」就死**。第 2586 行那片修的是"文件已加密、连接没带 key"；
+这次是反过来的——**key 能解析、文件还是明文**。机制：`create_engine` 启动时读
+**一次** `_db_key()`（那时没有保险库 → 按老路径开明文连接），之后引导流程创建并解锁
+保险库，解析器**立刻**开始返回页密钥；而**树里没有任何一步重新加密已有数据库**
+（`vault_service.py`/`vault.py` 都搜不到 reencrypt，只有密钥派生）。`backup.py` 的
+`_connect()` 是独立于引擎、每次现问密钥的路径，于是拿到密钥交给明文文件 →
+`file is not a database`。**引擎读得好好的，备份按钮是死的。**
+修法：判据从"解析器有没有密钥"换成"**文件头是不是明文**"
+（`header_is_plaintext_sqlite` 本就是为这件事准备的）；`create_backup`/`restore_backup`
+的目的地是**还不存在**的新文件、探针必然答明文，所以加 `encrypted=` 显式参数由
+**源连接**决定（`_is_encrypted_connection` 读 `PRAGMA cipher_version`），
+保证明文源→明文备份、加密源→**备份仍加密**（不泄明文副本）。**发现路径值得记**：
+它是上一片 e2e 报的悬案——DOM 探针显示"备份文件已在磁盘上、面板只剩占位行、
+`.error` 为 `Error: command failed`"，顺着这个固定文案（第 8 轮 `internal_error` 的
+接口）拿到 traceback 才定案。真实 Core 复现（修前 `internal_error` / 修后
+`backup.state`）+ `e2e_ui.py` **9 步全绿**（含此前一直红的 `settings: backup create
++ verify`）；新增 1 项，**MUT1/MUT2 各自只打红新用例**；全量 pytest 2786 passed。见
+`docs/compose/spec/backup-plaintext-file-with-resolvable-key-20261017.md`。
+
+**第七个缺陷（同日，同一道缝的第 7 次）**：把上一片的修法**抽成可判定的判据再扫全树**——
+"页密钥能解析"与"文件是加密的"是两件事，任何现问 `_db_key()` 去开文件的代码在二者
+不一致时都会答错。上面的三片只修了 `store/backup._connect` **一个入口**；本轮列出
+`core/src` 全部 `_db_key()`/`sqlcipher3.connect` 调用点逐个判定，**恰好扫出第二个实例**：
+`continuity/lineage.open_db_read_only` 读 `_db_key()` 非 None 就拼 `&key=` 的
+SQLCipher URI、**从不看文件**。它的消费者是 `open_backup_read_only`（备份巡检）与
+`digest_db_file`（血缘摘要 / 迁移包根哈希），于是**建完保险库后备份巡检整条功能内部
+错误**（`backup.inspect` → `internal_error`，traceback 落在 `backup.py:611` 的计数查询，
+`file is not a database`），而备份文件本身完全正常。修法同形（判据换文件头，含
+`path.exists()` 分支——`digest_db_file` 会被喂不存在的路径）。**只读性质仍在**
+（写操作 `OperationalError`）、加密库不回归；真实 Core 修前 `internal_error` / 修后
+`ok: true, read_only: true` 带真实计数；`e2e_ui.py` **9 步全绿**（含此前一直红的
+`settings: backup create + verify`）；新增 1 项，**MUT1 只打红新用例**；五套 33 项全绿，
+全量 pytest 2787 passed。其余调用点各有正当理由并已逐一记录（引擎启动读一次=设计、
+`upgrade`/`migration` 走 `_connect` 自动继承、迁移包明文是 v1 写明的契约、
+`backup_encrypted_db` 用显式传入的 key），因此这次扫描**同时证明了没有第三处**。见
+`docs/compose/spec/lineage-readonly-plaintext-file-with-resolvable-key-20261017.md`。
+
+**第八个缺陷（同日，换个域用同一个动作）**：判据换成"**哪些配置项写进了库、也被
+SELECT 出来，却没有任何一行代码执行它？**"，第一处命中 `apply_retention` 的
+`for name, max_rows, _keep, enabled in pols:`——`keep_days` 是 `retention_policies`
+的正式列（默认 365）、由 `_DEFAULT_POLICIES` 写入、被选出来后绑给下划线变量丢掉。
+**改它没有任何效果，也没有任何报错**；而保留规格 §6（"最近窗口保留完整 trace"）与
+该文件自己的注释都要求这个时间窗口，所以这是"写了没做"，不是"可以不做"。修法是让
+年龄规则**骑在每个 policy 已有的分支上**（reflections 仍只 archive、evidence 仍
+append-only、trace 仍 trim），不新增删除语义。两个要点：**时间列按 policy 指名**
+（`evidence_events` 根本没有 `created_at`，通配一句 `WHERE created_at < ?` 会在最不能动
+的那张表上抛错）；**"要删多少"是 `(超容量) ∪ (超期)` 的并集**，因两类都在最旧那端
+可用"取最旧 n 行"表达，`n` 收在 archive/trim 共用的 `_surplus_count()` 里
+（`overflow + aged` 会重复计数删掉近期行；在 trim 子查询里加年龄 `WHERE` 会让
+"只超容量不超期"的行全匹配不到、trim 静默失效）。新测试 19 项、保留三套 30 项全绿、
+全量 pytest **2806 passed**，**变异 6/6 全杀**。过程中三个坑全是自己造的并当场修掉
+（探针把策略写在 `ensure_defaults()` 重置之前、"十年窗口下 2020 还在窗口内"的
+反向断言、`limit` 先写成 `max` 打破两个既有测试——**而这两个既有测试正是 MUT6 的
+捕获者**）；另修一处既有夹具用零填充计数器当时间戳的问题。见
+`docs/compose/spec/retention-keep-days-enforced-20261017.md`。
+
+**第九个缺陷（同日，判据换代到状态机）**：判据换成"**哪些状态是代码会写进去的，
+却没有一条路径能把它写出来？**"，第一处命中 `application/activity_budget.py`：
+`mark_unknown()`（写入 `unknown`、占用不放）有 **3 处生产调用者**（超时/崩溃/取消），
+而它唯一的收尾方法 `reconcile()`（"人类校对"）**生产调用者为 0**。规格与 docstring
+都写着"占用直到人类校对"——**占用是对的，那条路从来没接通**。实测：5 次超时把日预算
+占满、第 6 步被 `budget_exhausted` 拒绝，而这些尝试一次都没真正计费；**手动
+`reconcile()` 也释放不了**（scope 错位：`_encumbered` 按 `scope` 汇总，校对却写进
+`reconciled:<scope>`，于是原 `unknown` 行永远占用、校对还在别处又记一笔——
+那个 scope 正是规格 §S7 为绕唯一索引而引入的）。追下去还有第二个缺陷：`settled` 行
+在 `snapshot`（给人看，用 `charged`）与 `_encumbered`（`reserve` 执行，用
+`max(reserved, charged)`）规则不同，界面说剩 10、执行按 100 拒绝——规格 §S7
+第 168-169 行**当年就记过**这个失效模式，只修了一侧。修法：`reconcile()` 就地结算原行
+（占用立即可释放，`reserved_units`/`settled_at` 保留不确定性证据），校对记录另写
+`released` 审计行；并把"一行占用多少"收成共用的 `_held_units()`，两个读取方共用。
+修前诚实校对后仍占用 5、下一次仍被拒；修后占用 0、下一次通过。**变异 5/5 全杀**
+（MUT2 被**三个既有测试**抓住）。全量 pytest **2806 passed**。见
+`docs/compose/spec/budget-unknown-reconciliation-releases-20261017.md`。
+
+**第十个缺陷（同日，判据再进一步）**：第 15 轮问"谁负责收尾"，本轮问
+"**一个状态有写入方、有收尾方法，但那两样连到用户了吗？**"。链条四环：
+产生占用（`recover_interrupted()` → `unknown`，✅ 接上）、收尾方法（`reconcile()`，
+第 15 轮修对）、**收尾入口（IPC 命令：❌ 不存在）**、**可见面（❌ 不存在）**。
+追可见面时**顺带撞到第二个缺陷**：`life.py` 把 `ctx.autonomy_budget`（**上限**、
+`BudgetLimits`）传进 `EnergyStore.background_budget_view` 的**账本**参数位，函数体调
+`budget.snapshot(...)` → `AttributeError`，被 `except Exception: return None` 吞掉、
+上报成"没配置预算"。**所以 `background_budget` 在每一个构建里都是 `None`，
+用户从来没看见过背景预算**——典型 fail-soft catch-all 把接线错误伪装成数据形状。
+修法：`CoreContext` 新增 `autonomy_ledger`（真账本）并接线；`life.py` 改读它、
+参数 `budget` → `ledger`；新增 `ActivityBudgetStore.stranded()`；
+`autonomy.status` 增加 `stranded`；新增 IPC 命令 **`autonomy.reconcile`**
+（清一个 / `all` 清本周期；坏参数 `invalid_request`；指名不存在的占用 `not_found`）。
+端到端真 Core 验证六项全过（`energy.get` 修前恒为 `None`，修后
+`request_count: 19` → reconcile → `20`）。**变异 8/8 全杀**。全量 pytest
+**2814 passed**。见
+`docs/compose/spec/stranded-holds-visible-and-reconcilable-20261017.md`。
+
+**第十一个缺陷（同日，把上一轮结论当判据扫第二个 scope）**：`ActivityBudgetStore`
+用 `scope` 区分预算；全仓只有两个 scope 会写 `unknown`——`autonomy`（第 16 轮接上）
+与 **`chat`（从来没人能清）**。`runs.py:1588`（**用户取消**流式回复）、
+`runs.py:1616`（**流超时**）都标记 `unknown`（判断本身对：已派发请求可能已计费，
+按设计不自动退款），但全仓 `.reconcile(` 只有一处生产调用者——第 16 轮自己加的。
+实测：真上限下 5 次没定论的请求吃满当天聊天额度、**下一轮直接拒绝**，用户看不到
+原因也无法恢复。**诚实定级**：占用按 `period_id` 汇总，**跨日自愈**；默认上限很宽，
+50 次取消约占 25% 请求上限——是"缓慢的、看不见的漏"，不是"立刻锁死"。修法**复用**
+而非另造：`autonomy.reconcile` 增加 `scope`（默认 `autonomy` 不变），
+`autonomy.status.chat_budget` 增加 `stranded`。过程中一次**变异存活**（删掉
+`ctx.chat_budget` 分支）暴露出那是**死代码**——`app.py:355` 里两个属性指向同一对象，
+对任何测试都不可区分——于是**删掉它**并把真实不变量钉成测试，而不是补一个把假区分
+当真的测试。端到端四项全过，**变异 4/4 全杀**，全量 pytest **2821 passed**。见
+`docs/compose/spec/chat-budget-stranded-holds-20261017.md`。
+
+**第十二个缺陷（同日，把上一轮自己写的"未做"当待办）**：第 17 轮记了"没有自动清理
+跨日的孤儿 `unknown`"。本轮问更窄：**"可见 + 可清"覆盖了所有能进入 `unknown` 的行吗？**
+没有——`unknown` 行按 `period_id`（本地日）归属，而 `stranded()` 的可选 `period_id`
+**IPC 层从不传**。实测（真库 + 真 IPC）：昨天的占用看不见、按名字 `not_found`
+（名字校验读的就是当天列表）、`all` 也跳过，而 `all: true` **回答成功**——
+**工具说谎比做不到更糟**。跨日后它已不挡额度，但仍算缺陷：产品能进入、不能离开的
+状态本身是缺陷（判据是"有没有出口"），且"到底积了多少不确定"变得**不可回答**。
+修法：`stranded()` 支持 `period_id="*"`、新增 `stranded_periods()`、
+`autonomy.reconcile` 与 `autonomy.status` 增加 `period_id`／`stranded_periods`。
+另**排除**了一个不是缺陷的怀疑并记下量级：账本无限增长不需要改——每请求 3 行、
+跑满默认上限约 33 MB/年，且 60000 行 backlog 上三条热读**全走**
+`ix_activity_budget_usage (scope, period_id)`，**热路径不随年龄退化**。
+**变异 6/6 全杀**；其中 MUT6（聚合键改回只按 attempt）第一轮存活，暴露出同一提交里
+刚加的 period 键**零覆盖**，补齐后确认该键确实在做事（否则同一 attempt 跨两周期会
+隐藏一天）。全量 pytest **2829 passed**。见
+`docs/compose/spec/cross-period-orphan-holds-20261017.md`。
+
+**第十三个缺陷（同日，判据做成机械扫描；已查明、故意不修）**：把 15–18 轮的
+"有方法没入口"做成扫描（137 候选，多为假阳性），三个连成同一洞：
+`LocalObjectStore.delete_reference`／`try_collect_garbage`／`Vault.rekey_password`
+**生产调用者均为 0**。追链路：`runs.py:537` 语音 → `app.py:113`（唯一调用者）→
+`put_bytes()` 落盘 + INSERT `asset_references`；而该表全仓**只有一处 INSERT、
+一处 UPDATE（在没人调的 `delete_reference` 里）、没有 DELETE**。实测真库：
+`deleted_at=NULL`、`status='active'`，**此后没有任何路径能让字节离开磁盘**。
+`try_collect_garbage` 其实写得完整（含内容寻址去重的兄弟资产保留），
+**是"实现了没接上"，不是"忘了实现"**。**最值得记的一点**：`sources.py` 的
+fail-closed completeness 检查写着自 2026-10-09 起 `KNOWN_UNCOVERED_PROPAGATION`
+为空、"every commit owner 都有闭合路径"——实测前两句**为真**、第三句
+"语音附件不会留在磁盘上"**为假**，因为 `asset`/`message`/`utterance`
+**不在 `_KIND_TABLES` 里**（连 `SourceRef` 都表达不出来）。**完备性检查能让真实遗漏
+看不见，因为它把"完备"定义在比用户以为的更小的集合上**；空列表的信号是"都覆盖了"，
+实际是"问的问题不够大"。**本轮故意不改**：附件是否随记忆删除属产品决策（牵涉 ADR-04
+与隐私承诺），且改动这套可审计声明需在全新迁移库上双向核对，仓促改会弄坏
+fail-closed 机制本身。**本轮零代码改动**，无新测试/变异，全量沿用
+**2829 passed**——**没有改动的轮次不应声称验证增益**。见
+`docs/compose/spec/forget-completeness-vs-object-bytes-20261017.md`。
+
+**第十四个缺陷（同日，已记录缺口的后果补记；零改动）**：本轮开扫前先查**并发写者占用**
+（`capability/*`、`shell/*`、`app.py` 等 20+ 文件在实时编辑），发现第 19 轮扫描里
+**测试调用点最多**的候选 `SkillGrowthStore.claim_can_do`（33 处）正好落在
+他们正在写的 `capability/skills.py`——按"最值得修"动手会**丢失更新**。
+于是把候选按 SAFE／UNSAFE 分组、只从 SAFE 组选题（**并发在场时"最值得修"
+要和"能安全地修"一起判断**）。选中 `InnerLifeStore.public_export`
+（15 处测试、零调用者）。全仓 `inner_thoughts` **只有 2 个读点**
+（`list_private` 与 `public_export` 自己），**故不是泄漏、是反过来的**：
+真库走查显示分享后 `list_private` 由 1 条变 **`[]`**（从唯一列表消失），
+而 `public_export` 直接调用能读出内容、**调用点只有定义行**；
+壳里 `inner.*` 零命中。**诚实定级**：§6.83（2026-09-27）**早已**把它记为遗留 flag
+（「当真实的 `public_export` 消费者落地时补断言」），master plan 第 2929 行
+"已钉死"**也是真的**（隐私方向确实封死）。本轮补记的是**此前没写下的后果**：
+记录同意的链路是通的、**读的一侧不存在**，于是"分享"是**只写不读**的动作，
+用户决定被忠实记录却不改变任何行为，且分享后内容从他唯一视图里消失。
+**"门锁着"和"门锁着、而且屋里没人"是两件事。** 见
+`docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
+**本轮零代码改动**，全量沿用 **2829 passed**。
+
+**第十五个缺陷已闭合（同日，把前两轮欠账收回）**：第 19、20 轮都是"已查明、等产品决策"，
+本轮**按"规格是否已写好"而不是按严重程度**挑选并动手。三个"有实现、没入口"里，
+`try_collect_garbage` 与 `public_export` 卡在产品决策，而 `Vault.rekey_password`
+的规格早已决定——`vault-lock-20260927.md` §已知边界原话「密钥生命周期
+（**换密钥/rekey**）…**属后续增量**」。实现本就完整（重包同一 VMK、
+`key_version+1`、tmp-file rename fail-closed），缺的只有入口。本轮补
+`VaultService.rekey()`／`VaultRekey`／`VAULT_REKEY` 命令／handler 注册／协议 TS／
+**12 项新测试**。**两次变异存活各教了一件事**：① 服务层的空密码检查**行为不可达**
+（vault 本来就拒、文案与会话码都一样），**删掉而非补测试**，同时保留 IPC 层同类检查
+并写明它属于线边界（`invalid_request` vs `vault_error` 是两个不同的答案），
+改写后 **6/6 全杀**；② 全量里弄红了 `test_wire_care_backup.py` 一个**与 vault 无关**的
+测试（`vault|rekey` 零命中、单跑绿）——**"单跑绿、全量红"是泄漏的形状**，
+4 格顺序对照定死归属：`VaultService.__init__` 写的
+`_register_db_key_resolver()` 是**模块级全局**，泄漏出去让后继测试的明文 engine
+"看起来该加密"。**修法在测试侧**（`set_db_key_resolver(None)`，其 docstring 已写
+"used by tests"）。**全量里出现与改动无关的失败，先做顺序对照再谈环境。**
+**第十六个缺陷（同日，跑出来的，不是查出来的）**：privacy 模式的保险库**不加密数据库**。
+上一片是修一个已定位的欠账，这一片是把 §11.6 一直挂在"未做"里的
+「真机 privacy vault 端到端（设密码→备份→恢复）」**真的走一遍**——
+真 Core 进程、真 WS、真 privacy 库、两次真重启
+（`core/scripts/privacy_restore_drill.py`）。结果 `state.db` 文件头是
+`SQLite format 3`，**四次连续启动（每次都成功解锁）后仍是明文**；
+只设 `SORA_DB_KEY` 的对照**是加密的**，故加密本身未坏。
+根因是开机顺序：`app.py:214` 建引擎（`create_engine` 在这一行取一次
+`_db_key()`），保险库 `app.py:269` 才构造、`273–274` 才 `startup_unlock`——
+**密钥永远不可能在它被问的那一刻存在**。因此 `vault.status` 报 `sealed` 时
+`state.db` 仍可读，§11.6「privacy 必须密码 KEK 解锁」目前不成立。
+**已排除错修法**：原以为是 resolver 注册过早，实测 resolver 是惰性的
+（`create_privacy()` 后立刻返回密钥），真因是"连接已明文开好、没人再开第二次"。
+**顺带证明第 15 轮的延迟恢复逻辑是对的**：手工构造其前置条件（加密库 + 无钥匙）后，
+marker 在无 key 启动时保留、带 key 启动时落地并消费。**代码没洞，是流程走不到它。**
+**本片最该记的是"我的演练一开始是假的"**：第一版跑出 OK，做变异
+（`if not sealed:` → `if True:`，即第 15 轮那个原始缺陷）后**依然绿**——
+库是明文，`sealed` 从未成立。**"演练全绿"与"演练真在测东西"是两件事**，
+修法是让演练断言自己的前置条件，于是它现在诚实报 FAIL。
+未改一行产品代码（四个开问题属产品语义）。**同日加强版见下**。
+
+**第十六个缺陷的同日加强版（把"为什么不能顺手修"量成了硬约束）**：三组实测。
+**① 单纯调换启动顺序只解决一半**：把保险库挪到 `create_engine` 之前，
+convenience 模式变 **ENCRYPTED**，但 **privacy 那格仍是 PLAINTEXT**
+（privacy 库开机按设计 sealed，采样时依然没有密钥）——上一轮"开机顺序"的说法
+**只在 convenience 成立**。**② 天真修法会把能用的安装变成开不了机**：
+按今天代码启动 OK、历史可读；把密钥供上则
+`sqlcipher3.dbapi2.DatabaseError: file is not a database`（SQLCipher 打开明文文件
+是硬失败 `hmac check failed for pgno=1`）。所以"开始要密钥"不是加密，
+是**让用户历史打不开**，正撞 §11.6 红线「错误密钥不创建空库覆盖旧库」。
+**正确修法必须先"转换"明文库。** **③ 转换可行、驱动不是瓶颈**：
+`sqlcipher_export` 转出的文件头 ENCRYPTED 且用密钥读得回（`sqlcipher3` 0.6.2）。
+阻塞点在应用层：何时转、断电留下"半加密"怎么办。**④ `-wal` 才是明文真正所在**：
+复测上一轮那句（当时是推断）后结果更糟——写入一条消息后明文内容**在 `-wal` 找得到、
+在主库 `state.db` 反而找不到**（未 checkpoint），用户明文的实时副本此刻就在 WAL 里；
+转换必须**先处理 WAL 再谈主库**，否则"主库已加密"是假象。
+**两轮均未改一行产品代码。**见
+`docs/compose/spec/privacy-vault-does-not-encrypt-20261017.md` §4、§8。
+
+**第十七个缺陷的验证补完（同日）**：前四段的每环验证里都有**替身**——
+Core 侧直接调 `open_store`、壳侧跑的是 `cmd /c echo`、UI 侧是手工构造的字符串，
+正是"假件与缺陷合谋"的形状（真 Core 若把日志写到壳不读的流上，三个测试会全绿）。
+本段用**真 Core + 真拒绝 + 真管道**补上：**stdout 0 行 / stderr 27 行，
+经壳的真实过滤规则留下 2 行（ERROR 行 + 异常类型行）**，
+`REAL_CORE_REFUSAL_REACHES_THE_UI_FIELD`——过滤规则在**真实数据**上有效。
+**并否掉了一条我自己提出的竞态**：读数里 stdout 全空而等待循环由 stdout 喂的 channel
+驱动，故怀疑 stdout 关闭会让最后一个 sender 掉线、走 `Disconnected` 而**丢掉退出码**
+（模型 300/300 走那一支）；但写真 Rust 测试（子进程**只往 stderr 写**再 `exit 3`）
+**通过**了。原因是**我第一版模型在 stdout EOF 丢了 sender**，而真代码
+`let (tx, rx) = mpsc::channel()` 的 **`tx` 活在函数作用域**（566 行）、线程只拿 clone（570 行），
+channel **永不 disconnect**、那一支**到不了**；改对生命周期后：dropped→`stdout closed` 200/200、
+kept-alive→`exited early` 200/200，只有与真代码一致的模型能复现。
+**留下的是测试不是猜测**：新增 Rust 第 29 项，断言报的是 **"exited early"**、
+**并断言不是 "stdout closed"**（那是另一种故障：管道关了但进程还活着，报错会引错方向）；
+核过不是空跑（`1>&2` 实测 stdout 0 / stderr 678 字节）。
+变异 3 个：MUT2/MUT3 killed；**MUT1 幸存且合理**——那一支到不了，没有输入能走到它，
+属第 17 轮记过的"变异幸存三种含义"之**第一种（死代码）**，处理办法不是给不可达分支
+硬造测试，而是**在源码写明它为什么到不了**。**未改任何产品行为。**见
+`docs/compose/spec/stderr-only-refusal-still-reports-exit-20261017.md`。
+
+**第十七个缺陷的**第三**段闭环（同日，用户真正读到的那一层）**：这条链已连走三轮，
+每轮看**用户实际能看到的那一段**——第十七个缺陷修 Core 的拒绝与日志，
+其壳侧闭环修壳把 Core 的遗言带进 `CoreStatus.error`，本段看 **`App.vue` 怎么显示它**。
+上一轮记为"未测"，**实际比"未测"更糟：是坏的**。`App.vue:114` 用
+`<p v-if="status?.error" class="error">{{ status.error }}</p>` 渲染，
+而 **`App.vue` 的 `<style>` 里根本没有 `.error` 规则**（实测计数 0），
+按浏览器默认值渲染；真 Chromium、420px 设置栏下量到
+**水平溢出（scrollWidth 594 vs clientWidth 420）**且**换行折叠**
+（`white-space: normal`）。①换行一塌，"原因句+异常行+文件路径"**连成一整段**，
+于是上一段特意保留的多行结构**正好白做**（那一轮论证过"原因在 traceback **之前**，
+要靠行结构认出来"）；②没有 `overflow-wrap`，`C:\Users\...\store\db.py` 把自己顶出容器。
+**性质不是"样式不好看"**：每一环单独看都对，是**上一层为可读性做的功被下一层抹掉**。
+修法：加 `.error { … white-space: pre-wrap; overflow-wrap: anywhere; }`，
+`anywhere` 与紧邻的 `.connection-error` 已在用的同一味药一致，**未新造一套**；
+复测 `scrollWidth == clientWidth`、`white-space: pre-wrap` → `RENDERS_FINE`。
+**负对照先跑**（把探针指向删掉规则的 `App.vue`，必须红）。
+新增**常驻静态门** `tests/test_core_error_is_readable.py`（2 项）：
+一次性探针删掉后什么都不守，故断言**元素仍走 `class="error"`** 且**两条声明都在**。
+**变异 5/5 全杀**；**MUT3 第一次幸存又是我的变异写错**——锚点
+`overflow-wrap: anywhere; }` 在**上一行 `.connection-error` 里也出现**，
+`replace(...,1)` 改的是那一条，`.error` 根本没被碰过，换唯一锚点后即杀
+（**与上一段的 MUT2 同类错误：先证明变异真的改变了被测对象**）。见
+`docs/compose/spec/viewer-can-read-the-core-startup-error-20261017.md`。
+
+**第十七个缺陷的壳侧闭环（同日）**：上一轮修在 Core，本片查**用户真正看的地方**，
+结果比记的更严重——**那句唯一有用的话，壳根本没转给用户**。
+改动前 `core_process.rs` 只把 Core 的 stderr `eprintln!` 进壳自己的 stderr，
+而给 UI 的 `CoreStatus.error` 只有一个 **`core exited early: 1`**；
+解释去了一个用户不会有开着的终端，**上一轮的修法在用户看的地方等于没修**。
+修法：有界尾部缓冲（`CORE_TAIL_LINES = 12`），stdout/stderr 两条读线程都写，
+三条失败路径都改成 `with_tail(reason, &tail)`；只留尾部并**过滤噪声**
+（拒绝是"先打日志再抛异常"，真原因在 traceback **之前**，
+不滤掉 `File "..."`/`^^^`/缩进续行就会把那一行挤出去），
+且**退出码留在开头**（拼接而非替换）。
+`cargo test` **20 项 → 28 项全绿**。变异验证第一次跑出**两个幸存者**：
+MUT1（改掉**真正的调用点**、让 `with_tail` 没人调用）幸存——
+因为所有测试都**直接调用 `with_tail`**，测的是辅助函数不是接线（"假件与缺陷合谋"），
+**修法是补一个走真实 `CoreSupervisor::start()` 的测试**而非再加断言；
+MUT2 是**我写错的变异**（`let t = line` 在本规则下是空操作）。
+**负对照还抓出一个真 bug**：`t.starts_with("    ")` 中 `t` 已 `trim()` 过，
+**被 trim 掉的东西不可能再 starts_with 到**，该规则**永远不成立**，
+改成检查未裁剪的 `line`。最终 **5/5 全杀**。
+**环境发现**：`shell_cargo_test.py` 在本机**假失败**（`LNK1104` 打不开
+`%LOCALAPPDATA%\Temp\lnk*.tmp`、DPAPI 测试 `os error 5`），
+**是沙箱不许可写 Temp，不是代码问题**——受限环境里这道门的 FAIL 不算代码证据。
+见 `docs/compose/spec/shell-surfaces-core-startup-refusal-20261017.md`。
+
+**第十七个缺陷（同日，从"不能修"里切出的一块"能修"）**：照文档设 `SORA_DB_KEY`，
+Core 就开不了机且不说为什么。前三轮都在同一片里绕，但这条**不同类**：
+第 23 轮为证明"天真修法危险"做过给明文库配密钥的实验，结论是 `file is not a database`、
+起不来——我当时记成"天真修法会怎样"，**它其实是"用户今天照文档做会怎样"**。
+`SORA_DB_KEY` 是**写进文档的显式覆盖**（`vault-lock-20260927.md` §162、本文件 §2575），
+而**每个已存在的安装都是明文库**（第十六个缺陷：privacy 库不加密）。
+两者相交即：设个环境变量，Core 再也起不来，拿到一段无从下手的 traceback，
+**暗示的补救方向恰好是反的**（文档让设、实际要取消）。
+**这不是那个难问题，是少了一句拒绝。** 修法：`PlaintextDatabaseWithKeyError`
+（`store/db.py`，在建引擎**之前**判定：配了密钥 **且** 文件存在 **且** 头是明文），
+`store/__init__.py` 同样导出，`app.py` 的 `open_store` 捕获后 `logger.error`
+一句操作者可执行的话再抛出。**为什么拒绝而不自动转换**：转换要重写每一页（含 `-wal`），
+中断会留下**半加密**的库，比"拒绝启动"难恢复得多——**取消密钥永远可恢复，
+撕裂的转换不是**，与 §11.6「错误密钥不创建空库覆盖旧库」同理。
+**新增 8 项测试**，其中**邻居用例比拒绝本身更要紧**：无库文件+密钥仍**建出加密库**、
+明文+无密钥**照常打开**（老安装零影响）、加密+错误密钥照旧 fail-closed
+且**不被误报**成"明文那个错"。**"消息真到人眼前了吗"单独测一条**：
+只断言"抛出了异常"不够——异常自带 message，任何只查 message 的断言
+都会在**日志调用被删掉时依然全绿**；实测真进程 stdout/stderr 三句都在。
+**变异 5/5 全杀**，MUT2/MUT3（过紧守卫）由**邻居用例**抓，
+MUT5（删掉日志调用）**恰由那 1 项可见性测试**抓。见
+`docs/compose/spec/db-key-on-plaintext-refusal-20261017.md`。
+
+端到端真 Core 8 项全过（含**磁盘 `key_version=2`**、**旧密码被拒**、**新密码通过**）。
+全量 pytest **2843 passed**。见
+`docs/compose/spec/vault-rekey-entrance-20261017.md`。
 
 ### 11.7 实际音频与同一角色对话：进行中（首个链式纵向已验证）
 

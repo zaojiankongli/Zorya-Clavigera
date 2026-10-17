@@ -1,4 +1,5 @@
 from sora.store.db import (
+    PlaintextDatabaseWithKeyError,
     SchemaTooNewError,
     apply_migrations,
     create_engine,
@@ -20,6 +21,7 @@ __all__ = [
     "AssetRef",
     "LocalObjectStore",
     "ObjectStoreError",
+    "PlaintextDatabaseWithKeyError",
     "Sensitivity",
     "SchemaTooNewError",
     "apply_migrations",

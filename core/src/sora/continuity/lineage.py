@@ -60,9 +60,41 @@ def _read_meta_rows(conn: sqlite3.Connection) -> dict[str, str]:
 
 
 def open_db_read_only(path: Path) -> sqlite3.Connection:
-    """Read-only URI connection; any write attempt fails at SQLite level."""
-    uri = f"file:{quote(path.resolve().as_posix())}?mode=ro"
-    return sqlite3.connect(uri, uri=True)
+    """Read-only URI connection; any write attempt fails at SQLite level.
+
+    The key is attached through the URI exactly as the engine does it, because
+    with a vault open the file is SQLCipher-encrypted: a keyless read-only open
+    answers "file is not a database", which would break digesting and
+    backup inspection for precisely the users who enabled encryption.
+
+    The key is attached only when the file is actually encrypted. A page key can
+    resolve while the file is still plaintext -- creating a vault does not
+    re-encrypt an existing database, but the vault's resolver starts handing out
+    a key the moment it unlocks. Handing that key to a plaintext file made
+    SQLCipher answer "file is not a database", so ``backup.inspect`` failed with
+    an ``internal_error`` for every user who had just created a vault, on a file
+    the engine was reading happily. This is the same disagreement
+    ``sora.store.backup._connect`` fixes, in the second place that asked the
+    resolver instead of the file; the header decides here too.
+    """
+    base = f"file:{quote(path.resolve().as_posix())}?mode=ro"
+    from sora.store.db import _db_key
+
+    key = _db_key()
+    from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+    if key is None or (path.exists() and header_is_plaintext_sqlite(path)):
+        # No key, or an existing plaintext file: the historical plaintext path.
+        return sqlite3.connect(base, uri=True)
+    from sora.store.sqlcipher_driver import driver_available
+
+    if not driver_available():
+        raise RuntimeError(
+            "the database key is set but the sqlcipher3 driver is not installed"
+        )
+    import sqlcipher3
+
+    return sqlcipher3.connect(f"{base}&key={key}", uri=True)
 
 
 def digest_db_file(path: Path) -> str:

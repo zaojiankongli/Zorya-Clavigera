@@ -8,6 +8,25 @@ from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
 
+class PlaintextDatabaseWithKeyError(RuntimeError):
+    """A page key is configured, but the database on disk is unencrypted.
+
+    11.6. `SORA_DB_KEY` is the documented explicit override, and every existing
+    install starts as plaintext, so this combination is reachable by doing the
+    documented thing. It cannot work: SQLCipher authenticates page 1 before
+    anything else, and a plaintext page fails that check -- the driver reports
+    `file is not a database`, which tells a user nothing they can act on.
+
+    Raised BEFORE the engine is built so the failure is a named condition with
+    an explanation, not a codec traceback from inside a worker thread.
+
+    Deliberately a refusal, not an automatic conversion: rewriting every page of
+    a live database (and its -wal) is a migration that must survive interruption,
+    and a half-converted database is far worse than one that declined to start.
+    Unsetting the key is always recoverable; a torn conversion is not.
+    """
+
+
 class SchemaTooNewError(RuntimeError):
     """The database is a LATER generation than this binary understands.
 
@@ -81,7 +100,10 @@ GOAL_PARENT_MIGRATION_ID = "0046_goal_parent"
 GOAL_OWNER_MIGRATION_ID = "0047_goal_owner"
 GOAL_SUCCESS_CRITERIA_MIGRATION_ID = "0048_goal_success_criteria"
 PROJECT_DISAGREEMENTS_MIGRATION_ID = "0049_project_disagreements"
-
+LIFE_DAY_MIGRATION_ID = "0050_life_day"
+ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
+CAPABILITY_FINGERPRINT_MIGRATION_ID = "0052_capability_schema_fingerprint"
+SKILL_BODY_FINGERPRINT_MIGRATION_ID = "0053_skill_body_fingerprint"
 # Ordered ids applied by apply_migrations(). Tests and backup manifests import this
 # instead of copying the list; a new migration is added here and in apply_migrations.
 MIGRATION_IDS: tuple[str, ...] = (
@@ -133,6 +155,10 @@ MIGRATION_IDS: tuple[str, ...] = (
     GOAL_OWNER_MIGRATION_ID,
     GOAL_SUCCESS_CRITERIA_MIGRATION_ID,
     PROJECT_DISAGREEMENTS_MIGRATION_ID,
+    LIFE_DAY_MIGRATION_ID,
+    ASSERTION_REVISION_MIGRATION_ID,
+    CAPABILITY_FINGERPRINT_MIGRATION_ID,
+    SKILL_BODY_FINGERPRINT_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -313,17 +339,43 @@ async def create_engine(db_path: Path) -> AsyncEngine:
     (page-level authenticated encryption, 11.6); the driver consumes the key
     argument before any statement runs. Unset keeps the historical plaintext
     path so existing installs are untouched.
+
+    A key against an *existing plaintext* database is refused up front, with an
+    explanation, rather than allowed to fail inside the codec. SQLCipher does
+    not treat a plaintext file as "the same database, still unencrypted"; it
+    treats it as corrupt, so the driver raises
+    ``DatabaseError: file is not a database`` (measured: `hmac check failed for
+    pgno=1`). That is an unactionable traceback at startup for a user who did
+    the documented thing -- set the override -- on an install that has been
+    running without a key. Encryption of an existing database is a CONVERSION
+    (decide when, handle the -wal, survive interruption), not a flag flip; until
+    that exists, saying so is the honest behavior. A refusal to start is
+    recoverable by unsetting the variable, whereas a half-converted database is
+    not.
     """
     db_path.parent.mkdir(parents=True, exist_ok=True)
     key = _db_key()
     if key is not None:
         import aiosqlite
 
-        from sora.store.sqlcipher_driver import build_connect_kwargs, driver_available
+        from sora.store.sqlcipher_driver import (
+            build_connect_kwargs,
+            driver_available,
+            header_is_plaintext_sqlite,
+        )
 
         if not driver_available():
             raise RuntimeError(
                 "SORA_DB_KEY is set but the sqlcipher3 driver is not installed"
+            )
+        if db_path.exists() and header_is_plaintext_sqlite(db_path):
+            raise PlaintextDatabaseWithKeyError(
+                f"a page key is configured but {db_path.name} is an unencrypted "
+                "database. SQLCipher cannot read a plaintext file, and encrypting "
+                "an existing database is a conversion that would have to rewrite "
+                "every page (including the -wal) -- it is not done automatically, "
+                "because an interrupted conversion leaves the database unusable. "
+                "Unset SORA_DB_KEY/clear the vault to keep using this data."
             )
         kwargs = build_connect_kwargs(db_path, key)
 
@@ -408,6 +460,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (GOAL_OWNER_MIGRATION_ID, _apply_0047_goal_owner),
         (GOAL_SUCCESS_CRITERIA_MIGRATION_ID, _apply_0048_goal_success_criteria),
         (PROJECT_DISAGREEMENTS_MIGRATION_ID, _apply_0049_project_disagreements),
+        (LIFE_DAY_MIGRATION_ID, _apply_0050_life_day),
+        (ASSERTION_REVISION_MIGRATION_ID, _apply_0051_assertion_revision),
+        (CAPABILITY_FINGERPRINT_MIGRATION_ID, _apply_0052_capability_schema_fingerprint),
+        (SKILL_BODY_FINGERPRINT_MIGRATION_ID, _apply_0053_skill_body_fingerprint),
     )
 
 
@@ -2659,6 +2715,111 @@ async def _apply_0049_project_disagreements(conn) -> None:  # type: ignore[no-un
         """
     ):
         await conn.execute(text(statement))
+
+
+async def _apply_0050_life_day(conn) -> None:  # type: ignore[no-untyped-def]
+    """life_day_events table (her-day slice).
+
+    「她的一天」 is a record, not a narrative: one row per fact that already
+    happened and is stored elsewhere (a finished step's artifact, a schedule
+    exception that was recorded). It exists so the model can answer
+    「你今天做了什么」 from data instead of inventing a day, and so the life
+    card can show what she actually did. No row is ever written for an
+    absence or a mood -- an empty day is honestly empty.
+    """
+
+    await ensure_life_day_tables(conn)
+
+
+async def ensure_life_day_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """Idempotent life_day DDL; the one place it is declared.
+
+    Run by migration 0050 AND by LifeDayStore.ensure_schema, like
+    ensure_companion_life_tables (the single-source rule).
+    """
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS life_day_events (
+            event_id TEXT PRIMARY KEY,
+            day TEXT NOT NULL,
+            kind TEXT NOT NULL,
+            summary TEXT NOT NULL,
+            project_id TEXT,
+            origin TEXT NOT NULL DEFAULT 'companion',
+            created_at TEXT NOT NULL
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_life_day_events_day
+            ON life_day_events (day, created_at)
+        """
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0051_assertion_revision(conn) -> None:  # type: ignore[no-untyped-def]
+    """Per-fact revision so a cached vector can be judged against its source (11.4).
+
+    ADR §5.2 step 2 promises "只有来源 revision 仍有效才保存缓存与排队索引操作",
+    and §5.1 promises ``Hit`` carries ``source_revision``. Neither was checkable:
+    ``embedding_cache.source_revision`` was written as a literal 0 by every
+    production writer, and ``assertions`` had no revision at all. A stale vector
+    therefore looked exactly like a fresh one, and ``rebuild_index`` could only
+    compare record counts -- which pass while a row carries a vector produced
+    from a superseded reading of the same fact.
+
+    ``DEFAULT 0`` is meaningful rather than a placeholder. Every pre-migration
+    row is 0 on both sides, so upgrading does not mark the whole existing cache
+    stale and needs no backfill; any write after this migration bumps to >= 1,
+    which is exactly what makes the old vector detectably behind.
+    """
+
+    await _ensure_column(conn, "assertions", "revision", "INTEGER NOT NULL DEFAULT 0")
+
+
+async def _apply_0052_capability_schema_fingerprint(conn) -> None:  # type: ignore[no-untyped-def]
+    """Record the tool contract a capability was verified against (§10).
+
+    ``capability-skill-growth-v1`` §10 names "工具 schema 变化" as a condition
+    that must push a skill to degraded/suspended, and §4 pins
+    ``capability_manifest_hash`` into every expanded step. Neither was
+    checkable: ``capabilities`` carried a hand-written ``version`` string that
+    nothing compared against the live tool declaration, so a tool whose
+    parameters changed kept its old competence verdict and continued to be
+    claimable as if the contract still held.
+
+    ``NULL`` is meaningful rather than a placeholder, for the same reason
+    ``0051``'s ``DEFAULT 0`` was. Every pre-migration row is NULL, which
+    :func:`sora.capability.skills.capability_drift` reads as "no fingerprint
+    was ever recorded", NOT as drift. Backfilling a live hash here would
+    retroactively bless capabilities that were never actually verified against
+    today's schema -- the flattering reading, and the one the column exists to
+    prevent. Detection becomes live per capability the next time one is
+    registered or verified.
+    """
+
+    await _ensure_column(conn, "capabilities", "parameters_fingerprint", "TEXT")
+
+
+async def _apply_0053_skill_body_fingerprint(conn) -> None:  # type: ignore[no-untyped-def]
+    """Record the skill *steps* a capability's competence was earned against (§10).
+
+    §4's ``capability_manifest_hash`` covers the tool contract; ``0052`` made the
+    tool-schema half checkable. But §10 also says "技能版本和历史 outcome 保留，
+    **不能静默用新步骤覆盖旧能力**", and nothing recorded which *steps* an
+    accumulated verdict belonged to. ``SkillFileStore.write`` replaces
+    ``SKILL.md`` in place and ``upsert_skill_capability`` left ``status`` and
+    ``competence_profiles`` untouched on re-save, so re-learning the same
+    ``skill_id`` with different steps carried the old confidence forward: she
+    could claim an ability at 0.95 earned by steps that no longer existed.
+
+    ``NULL`` means "no body fingerprint was ever recorded" and is treated as
+    "cannot compare", never as a change -- the same argument ``0051`` and
+    ``0052`` make. Every pre-migration row is NULL, so no existing capability is
+    retroactively invalidated; detection starts on the next write.
+    """
+
+    await _ensure_column(conn, "capabilities", "body_fingerprint", "TEXT")
 
 
 async def write_app_meta(engine: AsyncEngine, *, core_version: str, protocol_v: int) -> None:

@@ -106,16 +106,45 @@ async def test_backups_during_writes_are_consistent_and_error_free(busy_core) ->
     assert errors == [], errors
     assert verified == created, f"{verified} of {created} backups verified"
 
-    # Every backup must be a readable, complete SQLite database.
+    # Every backup must be a readable, complete SQLite database. ``complete``
+    # means schema + integrity, NOT "contains messages": ``create_backup`` runs
+    # in a worker thread in parallel with the turns, so a backup can legitimately
+    # finish before the first turn commits anything -- its ``messages`` table is
+    # then honestly empty (measured: 97 tables, PRAGMA integrity_check = ok,
+    # verify ok, 0 rows), and asserting >0 on every file made this test fail
+    # about half the time. That a backup taken *after* the writes holds them is
+    # asserted deterministically below instead, which is the stronger claim.
+    #
+    # ``has_messages`` keeps the schema half of the old claim: a backup whose
+    # sqlite_master has tables but no ``messages`` table at all would previously
+    # have failed on the SELECT, and must still fail. It is a schema assertion,
+    # so it holds no matter which turn the snapshot caught.
     for db_file in sorted(paths.backups.glob("state-*.db")):
         conn = sqlite3.connect(f"file:{db_file.as_posix()}?mode=ro", uri=True)
         try:
             integrity = conn.execute("PRAGMA integrity_check").fetchone()[0]
-            count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+            has_messages = conn.execute(
+                "SELECT COUNT(*) FROM sqlite_master"
+                " WHERE type='table' AND name='messages'"
+            ).fetchone()[0]
         finally:
             conn.close()
         assert integrity == "ok", f"{db_file.name}: integrity {integrity}"
-        assert int(count) > 0, f"{db_file.name} is empty"
+        assert int(has_messages) == 1, f"{db_file.name}: no messages table"
+
+    # Deterministic counterweight: once the turns are done, a backup must hold
+    # their committed rows. This is the property the parallel section above was
+    # really trying to prove, and it does not depend on thread timing.
+    final = await asyncio.to_thread(create_backup, paths)
+    final_check = await asyncio.to_thread(verify_backup, paths, final["backup_id"])
+    assert final_check.get("ok"), final_check
+    final_name = final["database_path"].split("\\")[-1].split("/")[-1]
+    conn = sqlite3.connect(f"file:{(paths.backups / final_name).as_posix()}?mode=ro", uri=True)
+    try:
+        final_count = conn.execute("SELECT COUNT(*) FROM messages").fetchone()[0]
+    finally:
+        conn.close()
+    assert int(final_count) > 0, "a backup taken after the turns must hold their rows"
 
 
 async def test_a_backup_taken_while_idle_holds_all_committed_rows(busy_core) -> None:
