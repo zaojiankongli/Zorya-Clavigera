@@ -6,6 +6,14 @@
 # (wave closeout / release) — that honesty boundary is documented in
 # docs/compose/spec/perf-trigger-local-20261010.md.
 #
+# WHAT THIS DOES NOT COVER (2026-10-17, measured): --quick skips every
+# long_running member, which is all 10 shell e2e journeys, the frozen smoke,
+# and 8 of the timing scripts -- 19 of 27 members. A green push therefore says
+# nothing about the packaged Core or about the shell, and "quick gate OK" read
+# alone is easy to over-trust. The full set is a deliberate human decision:
+#   uv run python scripts/perf_all.py
+# The skip list is printed on every run for exactly this reason.
+#
 # Skip explicitly: SORA_SKIP_PERF=1 git push ...  (the skip is announced,
 # never silent). Install with: uv run python scripts/install_hooks.py
 set -uo pipefail

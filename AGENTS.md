@@ -99,7 +99,11 @@ uv run python scripts/shell_build.py
 # 五条旅程都在 perf_all 的门里（e2e_memory / e2e_ui / e2e_appearance /
 # e2e_life_project / e2e_model_failure）；单跑某一条：uv run python scripts/e2e_ui.py
 uv run python scripts/e2e_memory.py
-# 冻结：powershell -File scripts/build_core_exe.ps1
+# 冻结：powershell -ExecutionPolicy Bypass -File scripts/build_core_exe.ps1
+#   （不带 -ExecutionPolicy Bypass，默认策略会以「not digitally signed」拒绝，
+#     构建根本没开始；这条命令 2026-10-17 实测才补上）
+#   然后：uv run python scripts/frozen_smoke.py —— 冻结产物**能起且能服务**才算数，
+#     只构建不等于能跑。产物残缺（有 exe、无 _internal/）会报 FROZEN_SMOKE_INCOMPLETE
 
 cd ..\shell
 pnpm install
@@ -140,6 +144,9 @@ pnpm tauri dev
 | `SORA_MODEL_PROFILE=omni-compatible` + `SORA_OMNI_BASE_URL/MODEL/API_KEY/VOICE` | Omni 语音模型（chat audio 阶段一；OpenAI/DashScope 同构） |
 | `SORA_OMNI_REALTIME_BASE_URL/MODEL/API_KEY/VOICE` | Omni Realtime WS 会话（阶段二；voice.omni.* IPC） |
 | `SORA_MIMO_API_KEY` | MiMo TTS（无则不连接） |
+| `SORA_QQ_APP_ID` / `SORA_QQ_APP_SECRET` | QQ 官方机器人适配器（**无凭据即禁用**：不开出站连接、`native_adapters` 为空）。`APP_SECRET` 按 DPAPI 落盘；密钥不进日志/状态/IPC |
+| `SORA_QQ_ALLOWED_SENDERS` / `SORA_QQ_API_BASE` / `SORA_QQ_SANDBOX` / `SORA_QQ_TOKEN_BASE_URL` | QQ 适配器可选项：允许的发送者（缺省复用 `SORA_GATEWAY_ALLOWLIST` 里 `channel=="qq"` 的 sender）、业务 API 基址（**明文 `http://` 只允许 loopback**）、沙箱开关、取 token 的独立主机（默认 `https://api.bot.qq.com`） |
+| `SORA_QQ_PAIRING` | **默认关**。开窗（truthy）且**尚无允许名单**时适配器才连接，好让用户收到自己第一条消息、从桌面看到自己的 openid 并一键采纳；**陌生人仍不进 Core**（只进有界候选，不落记忆）。采纳时会同时清空该键（采纳即关窗） |
 | `SORA_SQLITE_VEC` | 1 启用 sqlite-vec |
 
 Provider 类变量（模型/网关/语音/Embedding）推荐在应用「设置 → 自定义 Provider

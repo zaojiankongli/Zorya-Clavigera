@@ -1,5 +1,13 @@
 # Build PyInstaller onedir for sora-core (Windows)
-# Usage: powershell -File scripts/build_core_exe.ps1
+# Usage: powershell -ExecutionPolicy Bypass -File scripts/build_core_exe.ps1
+#
+# The `-ExecutionPolicy Bypass` is not decoration: the default policy on a
+# stock Windows box refuses unsigned scripts, so the bare `powershell -File`
+# form fails with "is not digitally signed" before the build starts.
+#
+# This deletes dist/ before building, so an interrupted run leaves an exe with
+# no `_internal/` tree -- a launcher with no interpreter. `frozen_smoke.py`
+# reports that as FROZEN_SMOKE_INCOMPLETE rather than as a Core READY defect.
 $ErrorActionPreference = "Stop"
 $core = $PSScriptRoot
 if ((Split-Path -Leaf $core) -eq "scripts") {

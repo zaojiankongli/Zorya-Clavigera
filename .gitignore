@@ -37,3 +37,12 @@ output/
 # pytest tmp_path root when CPython's tempfile cannot create a file in %TEMP%
 # and falls back to the CWD (see handoff-worktree-cleanup.md)
 pytest-of-*/
+
+# Scratch pytest/eval output pasted to the repo root while debugging
+# (2026-10-17). Four such files from an earlier round were sitting untracked at
+# the root: they are tails of test runs, they describe failures that were later
+# fixed, and nothing stopped them from being committed as if they were source.
+# Keep them out; if a run needs to be kept, it belongs under dist/ (ignored).
+/*_tail.txt
+/full_pytest_rerun*.txt
+/eval_fail_tail.txt

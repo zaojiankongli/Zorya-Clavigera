@@ -29,6 +29,61 @@ from sora.subproc import kill_tree
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
+# PyInstaller's onedir layout puts the interpreter and every collected library
+# beside the exe. The exe alone cannot run: it loads `_internal/python312.dll`
+# at startup and dies before printing anything.
+INTERNAL = EXE.parent / "_internal"
+
+
+def _newest_source_mtime() -> float:
+    """The newest mtime among the files this exe is supposed to contain.
+
+    Only ``core/src/sora`` -- the packaged application code. Deliberately not
+    the test tree, the docs, or the shell: those change constantly and are not
+    in the artifact, so counting them would report "stale" on every run and
+    train everyone to ignore the answer.
+    """
+    newest = 0.0
+    for path in (ROOT / "core" / "src" / "sora").rglob("*.py"):
+        try:
+            newest = max(newest, path.stat().st_mtime)
+        except OSError:
+            continue
+    return newest
+
+
+def _report_staleness() -> bool:
+    """Is the frozen exe older than the source it packages?
+
+    Printed, never fatal. A stale build is a *local* condition -- the artifact is
+    gitignored and the shell falls back to source when it is absent -- so
+    failing here would redden every developer who has not re-frozen. But silence
+    is how a 14-round-old freeze went unnoticed: this gate had never been run,
+    so nobody learned the exe was from two days earlier.
+
+    The check exists because nothing else can notice. `build_core_exe.ps1` is
+    manual, no CI builds it, and the pre-push hook runs `perf_all --quick`,
+    which SKIPS every long_running member -- frozen-smoke among them (verified:
+    `--quick --component distribution` reports PERF_ALL_NOTHING_RAN). So a
+    stale freeze is invisible to every automated path that exists.
+
+    Returns True when stale.
+    """
+    newest = _newest_source_mtime()
+    if newest <= 0:
+        return False
+    exe_mtime = EXE.stat().st_mtime
+    if exe_mtime >= newest:
+        print("frozen exe is at least as new as core/src/sora")
+        return False
+    hours = (newest - exe_mtime) / 3600.0
+    print(
+        f"WARNING frozen exe is older than core/src/sora by {hours:.1f}h "
+        "-- it does not contain the current source. Rebuild before trusting"
+        " any packaged-Core behaviour (this run still verifies the OLD build)."
+    )
+    print("FROZEN_SMOKE_STALE")
+    return True
 
 
 def main() -> int:
@@ -38,6 +93,20 @@ def main() -> int:
         print("run `powershell -File scripts/build_core_exe.ps1` in core/ first")
         print("FROZEN_SMOKE_SKIPPED")
         return 0
+    if not INTERNAL.is_dir():
+        # A *partial* build, not a missing one. `EXE.exists()` is not "there is a
+        # frozen Core here": an onedir build whose `_internal/` tree is absent
+        # (interrupted build, interrupted cleanup, a copy that dropped hidden
+        # dirs) is a 12 MB launcher with no interpreter. Running it yields an
+        # empty stdout, and the gate then reported "could not parse READY line:
+        # ''" -- which reads like a Core defect when the real answer is "this
+        # artifact is not a build". Name the actual condition instead.
+        print(f"frozen exe exists but {INTERNAL.name}/ is missing: {EXE.parent}")
+        print("this is a partial build, not a missing one -- rebuild with")
+        print("`powershell -File scripts/build_core_exe.ps1` in core/")
+        print("FROZEN_SMOKE_INCOMPLETE")
+        return 1
+    stale = _report_staleness()
 
     tmp = Path(tempfile.mkdtemp(prefix="sora-frozen-"))
     data = tmp / "data"
@@ -128,7 +197,14 @@ def main() -> int:
         print("FROZEN_SMOKE_FAILED")
         return 1
     print("no token in runtime logs")
-    print("FROZEN_SMOKE_OK")
+    if stale:
+        # Still OK: this run proved the *old* artifact starts and serves, which
+        # is a real property of a real build. The marker is what a reader must
+        # not miss, because "the frozen smoke passed" would otherwise be read as
+        # "the current code freezes and runs".
+        print("FROZEN_SMOKE_OK (stale: this verified a build older than the source)")
+    else:
+        print("FROZEN_SMOKE_OK")
     return 0
 
 
