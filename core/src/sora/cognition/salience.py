@@ -63,6 +63,28 @@ _RETENTION_BARE = ("记住", "牢记", "谨记", "别忘", "不要忘", "请勿�
 # require an imperative frame.
 _RETENTION_FRAMED = ("记下来", "记好", "记一记", "记一下")
 _RETENTION_FRAME = r"(?:一定要|务必|千万|请|帮我|麻烦|得|要)(?:给我)?"
+# Aspect guard. The bare retention verbs are matched without a frame because no
+# common *compound* ends in them -- but 了 is not a compound, it is the perfective
+# particle, and it turns an instruction into a report of something already done:
+#
+#     记住这件事   = remember this        (an instruction, a cue)
+#     我记住了     = I have remembered it (a statement, NOT a cue)
+#
+# "我记住了" was reading as IMPORTANT, so the user telling her "I already took
+# that in" was stored as the user demanding she retain something. That is the
+# expensive direction: a fact about the past becoming a standing priority.
+#
+# The guard is applied to 记住/牢记/谨记 ONLY, not to the 别忘 family. 别忘 is
+# already an imperative ("don't forget"), and "千万别忘了我对花生过敏" is a real
+# instruction whose 了 belongs to 忘了 -- the first version guarded the whole
+# alternative and silently dropped that row, which the held-out suite caught.
+#
+# 记住吧 / 记住啊 / 记住哦 stay instructions (they address her), and 记住了吗 is a
+# question the interrogative-tail rule already drops.
+_RETENTION_PERFECTIVE = r"(?!了)"
+# Verbs whose bare form is an instruction, so a trailing 了 reports completion
+# instead. Kept separate from the 别忘 family for the reason above.
+_RETENTION_COMPLETABLE = ("记住", "牢记", "谨记")
 # Priority nouns. Their affirmative side stays hand-written because the two take
 # different frames ("是大事" but "重中之重"), so they are pinned by explicit
 # polarity tests rather than by the derived pairing test.
@@ -118,6 +140,17 @@ _ADJECTIVE_ALTS = _alts(_IMPORTANCE_ADJECTIVES)
 _REGARD_ALTS = _alts(_REGARD_VERBS)
 _BOUNDARY_ALTS = _alts(_BOUNDARY_NOUNS)
 _RETENTION_BARE_ALTS = _alts(_RETENTION_BARE)
+# The completable verbs, each followed by the aspect guard; the 别忘 family is
+# matched unguarded because it is already an imperative. Order matters: the
+# guarded group must come first, or the unguarded bare alternative would match
+# 记住 and leave 了 unconsumed.
+_RETENTION_COMPLETABLE_ALTS = (
+    "(?:" + "|".join(re.escape(w) for w in _RETENTION_COMPLETABLE) + ")"
+    + _RETENTION_PERFECTIVE
+)
+_RETENTION_IMPERATIVE_ALTS = _alts(
+    tuple(w for w in _RETENTION_BARE if w not in _RETENTION_COMPLETABLE)
+)
 _RETENTION_FRAMED_ALTS = _alts(_RETENTION_FRAMED)
 _PRIORITY_ALTS = _alts(_PRIORITY_NOUNS)
 # Grouped here rather than written inline: both are interpolated next to other
@@ -152,7 +185,8 @@ _IMPORTANCE_CUE = re.compile(
     # "对我来说很重要" from an inherited prior fact into an unattached one.
     rf"对我(?:的日常|来说|而言)很{_ADJECTIVE_ALTS}|"
     rf"(?:我|我们)(?:{_INTENSITY}|也|都|确实|真的|一直|比较)*{_REGARD_ALTS}|"
-    rf"{_RETENTION_BARE_ALTS}|{_RETENTION_FRAME}{_RETENTION_FRAMED_ALTS}|请记一下|"
+    rf"(?:{_RETENTION_COMPLETABLE_ALTS}|{_RETENTION_IMPERATIVE_ALTS})|"
+    rf"{_RETENTION_FRAME}{_RETENTION_FRAMED_ALTS}|请记一下|"
     r"希望你记得|希望你记住|"
     r"优先级(?:最高|很高|较高|第一|高)|重中之重|"
     r"(?:是|算)(?:一件|个)?大事|马虎不得|含糊不得|怠慢不得"
@@ -295,6 +329,30 @@ _CLAUSE_OPERATORS: tuple[ClauseOperator, ...] = (
         pattern=re.compile(
             r"(?:他|她|他们|她们|大家|别人|有人|人们|妈|妈妈|爸|爸爸|老师|老板|领导|同事|"
             r"朋友|专家|医生|老公|老婆|哥哥|姐姐|弟弟|妹妹|儿子|女儿)"
+            r"(?:都|也)?(?:说|讲|觉得|认为|承认)"
+        ),
+        ends_at_ye=False,
+    ),
+    # A proper-name speaker: "张三说这个很重要" is Zhang San's priority, not the
+    # user's. The closed list above cannot cover names -- there is no noun list
+    # that ends in "every Chinese surname plus every nickname" -- so this row
+    # recognises the *frame* instead of the vocabulary: a name-like token
+    # immediately before a reporting verb.
+    #
+    # This was a tracked gap in the expensive direction (somebody else's priority
+    # stored as the user's). The two failing cases that pinned it are
+    # "张三说这个很重要" and "赵五觉得这事很关键".
+    #
+    # The name token excludes 我 (and 咱) at *every* position, not just at the
+    # start. A first attempt used a leading `(?<!我)` lookahead and the wildcard
+    # simply began one character later: "我也觉得这很重要" matched as
+    # 我[也觉]得, and "对我来说这是大事" matched as 对我说 -- the user's own claims
+    # were suppressed, which is the opposite failure and a worse one. Excluding
+    # the character inside the class is what actually keeps them readable.
+    ClauseOperator(
+        name="named_reporter",
+        pattern=re.compile(
+            r"(?:(?![我咱])[\u4e00-\u9fff]){2,4}"
             r"(?:都|也)?(?:说|讲|觉得|认为|承认)"
         ),
         ends_at_ye=False,

@@ -605,19 +605,30 @@ def test_an_a_not_a_question_beside_an_assertion_keeps_the_assertion() -> None:
     assert reading(text) == expected
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "completive aspect: 我记住了 reports that the user already remembered "
-        "something, it does not ask for it to be retained. Fires on the "
-        "pre-change baseline too, so this is a tracked gap rather than a "
-        "regression. Closing it needs an aspect guard, which is a different "
-        "mechanism from every cue row; removing this marker is part of that "
-        "change."
-    ),
-)
 def test_a_completed_act_of_remembering_is_not_an_instruction() -> None:
+    """Perfective 了 reports completion; it does not ask for retention.
+
+    "我记住了" says the user has already taken something in. Reading it as a cue
+    stored a fact about the past as a standing priority -- the expensive
+    direction. Closed by the aspect guard in `_RETENTION_PERFECTIVE`; this was
+    `xfail(strict=True)` until that existed.
+
+    The rows below are the other half: the guard must not swallow real
+    instructions. `别忘` is already imperative and its 了 belongs to 忘了, so
+    "千万别忘了我对花生过敏" must keep reading as a cue -- the first version of the
+    guard guarded the whole family and silently dropped it, which the held-out
+    suite caught.
+    """
     assert reading("我记住了") is None
+    assert reading("记住了") is None
+
+    # Still instructions: the aspect particle is absent, or it belongs to a verb
+    # that was already imperative.
+    assert reading("记住这件事") is not None
+    assert reading("请记住这个") is not None
+    assert reading("千万别忘了我对花生过敏") is not None
+    assert reading("别忘了我对花生过敏") is not None
+    assert reading("牢记这件事") is not None
 
 
 @pytest.mark.parametrize("attr", DEEMPHASIS_FREE_FAMILIES)
@@ -859,8 +870,13 @@ REVIEW_ROUND5_RECOVERED = (
 )
 
 # Reported speech whose subject is a proper name. These fired before the guard too,
-# so it is a pre-existing gap in the *expensive* direction: somebody else's priority
-# stored as the user's. A closed noun list cannot cover names, hence strict xfail.
+# so it was a pre-existing gap in the *expensive* direction: somebody else's
+# priority stored as the user's. A closed noun list cannot cover names, so the
+# fix recognises the *frame* (a name-like token before a reporting verb) rather
+# than the vocabulary -- see `_CLAUSE_OPERATORS["named_reporter"]` in salience.py.
+#
+# These were `xfail(strict=True)` until that row existed; the marker's own reason
+# said "removing this marker is part of that change".
 REVIEW_ROUND5_REPORTED_SPEECH_GAPS = ("张三说这个很重要", "赵五觉得这事很关键")
 
 
@@ -876,17 +892,24 @@ def test_the_clause_guard_releases_cues_it_should(
 
 
 @pytest.mark.parametrize("text", REVIEW_ROUND5_REPORTED_SPEECH_GAPS)
-@pytest.mark.xfail(
-    strict=True,
-    reason=(
-        "proper-name reporter subjects are not expressible as a closed list. The "
-        "real fix is a clause-scoped speaker frame - someone other than the user "
-        "before 说/觉得/认为 - not more nouns. Removing this marker is part of that "
-        "change."
-    ),
-)
 def test_a_named_third_party_does_not_set_the_users_salience(text: str) -> None:
+    """A proper-name speaker must not make their priority the user's.
+
+    The named-reporter row is a 2-4 CJK wildcard before a reporting verb, which
+    is the kind of rule that can silently swallow the *user's* own claims -- the
+    opposite and worse failure. So this test carries both directions: the rows
+    below must stay readable as the user's priority.
+    """
     assert reading(text) is None
+
+    # Negative controls: the user speaking must still register. The first attempt
+    # at this row used a leading lookahead instead of excluding 我 from the token,
+    # and the wildcard simply shifted one character right -- "我也觉得这很重要"
+    # matched as 我[也觉]得 and was suppressed. These three rows are what caught
+    # that, and they stay here so the next edit to the row is measured too.
+    assert reading("我也觉得这很重要") is not None
+    assert reading("对我来说这是大事") is not None
+    assert reading("我说这个很重要") is not None
 
 
 @pytest.mark.parametrize(
@@ -920,3 +943,36 @@ def test_clause_scope_intervals_merge_rather_than_scan_per_operator() -> None:
     # 3, not 2: with no correlative 也 anywhere in the text, each operator's own
     # frame exemption drops the abutting position, and the merge keeps the earliest.
     assert start == 3 and end == 4001, (start, end)
+
+
+def test_the_named_reporter_row_costs_one_pass_not_a_rescan() -> None:
+    """Structural fence on the new row's cost, again with no millisecond assertion.
+
+    `named_reporter` is a 2-4 CJK wildcard before a reporting verb, which is the
+    shape that backtracks. It is folded into the single `_CLAUSE_OPERATOR`
+    alternation, so it is matched inside the one `finditer` pass the module
+    already makes -- not as an extra scan per cue.
+
+    Measured (A/B, same process, 2026-10-17): on 30k CJK with no reporting verb
+    the whole extraction goes 16.6 ms -> 35.5 ms, and on 5k named reporters it is
+    the reading that changes (the fix), not the cost class. Both stay in tens of
+    milliseconds, nowhere near the 36 s incident.
+
+    This asserts the *shape*: one alternation containing the row, and the row
+    still anchored to a reporting verb rather than matching bare names.
+    """
+
+    operators = {op.name: op for op in salience._CLAUSE_OPERATORS}
+    assert "named_reporter" in operators, "the row was removed; the gap reopens"
+    # One combined pattern, so the cost is one pass: every operator appears in it.
+    for name in operators:
+        assert f"?P<{name}>" in salience._CLAUSE_OPERATOR.pattern, name
+
+    row = operators["named_reporter"].pattern
+    # A name alone is not a speaker frame: it must be followed by a verb.
+    assert row.search("张三") is None, "a bare name must not suppress a cue"
+    assert row.search("张三说") is not None
+    # And the user is excluded from the name token at every position, not just
+    # the first -- the leading-lookahead version matched 我[也觉]得.
+    assert row.search("我也觉得") is None
+    assert row.search("对我来说") is None
