@@ -58,6 +58,8 @@ Object.assign(env, {
   SORA_OPENAI_API_KEY: syntheticSecret, SORA_OPENAI_MODEL: "local-failure-fixture",
   SORA_OPENAI_BASE_URL: `http://127.0.0.1:${gateway.address().port}/v1`,
   SORA_VOICE_PROFILE: "disabled", SORA_SQLITE_VEC: "0",
+  // SORA_PACING=off: no reply holds, no pacing coin (see reply_pacing.py).
+  SORA_PACING: "off",
 });
 const processes = [];
 let browser;

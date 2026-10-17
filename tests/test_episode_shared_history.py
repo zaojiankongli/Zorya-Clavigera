@@ -168,6 +168,16 @@ async def test_configured_embedding_reorders_only_fts_selection(env) -> None:
     assert old is not None and current is not None
     indexing = EmbeddingIndexStore(engine, cognition=cog)
     await indexing.ensure_space()
+    # The seeded row must survive the read gate: source_revision equals the
+    # assertion's real revision, so the gate treats the vector as current and
+    # the fusion refusal the test pins is about lexical status, not staleness.
+    async with engine.connect() as conn:
+        old_revision = (
+            await conn.execute(
+                text("SELECT revision FROM assertions WHERE id = :id"),
+                {"id": old.id},
+            )
+        ).scalar_one()
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -176,10 +186,10 @@ async def test_configured_embedding_reorders_only_fts_selection(env) -> None:
                     (cache_id, space_id, generation, target_type, target_id,
                      vector, source_revision, updated_at)
                 VALUES ('stale-name', 'assertions-v1', 1, 'assertion', :tid,
-                        :vec, 0, '2026-09-22T00:00:00+00:00')
+                        :vec, :rev, '2026-09-22T00:00:00+00:00')
                 """
             ),
-            {"tid": old.id, "vec": pack_f32([1.0, 0.0])},
+            {"tid": old.id, "vec": pack_f32([1.0, 0.0]), "rev": int(old_revision)},
         )
     await indexing.enqueue_upsert(
         space_id="assertions-v1",

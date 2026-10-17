@@ -28,6 +28,8 @@ from sora.gateway.store import route_key
 from sora.ipc import CoreContext, create_ipc_app
 from sora.ipc.server import handle_command
 from sora.ports.model import ModelChunk
+from sora.presence.companion_life import CompanionLifeStore
+from sora.presence.reply_pacing import ReplyPacing
 from sora.protocol import Envelope
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -666,7 +668,20 @@ async def test_concurrent_channels_return_only_their_own_reply(setup):
 async def test_actual_core_startup_and_persistent_gateway_replay(tmp_path):
     process_env = {key: value for key, value in os.environ.items() if not key.startswith("SORA_")}
     process_env.update(
-        env(SORA_GATEWAY_PORT="0", SORA_MODEL_PROFILE="offline-v1", SORA_VOICE_PROFILE="disabled")
+        env(
+            SORA_GATEWAY_PORT="0",
+            SORA_MODEL_PROFILE="offline-v1",
+            SORA_VOICE_PROFILE="disabled",
+            # Determinism, not a contract change: the product default
+            # (SORA_PACING unset -> human) parks a message whenever her
+            # schedule holds -- which is every night, so this test used to be
+            # green at noon and a 409 at 03:00. The e2e launchers pin the same
+            # instant mode for the same reason. The parking path itself is
+            # covered, clock-independently, by
+            # test_parked_message_is_accepted_deferred_not_interrupted and by
+            # tests/test_reply_hold.py / tests/test_deferred_reply.py.
+            SORA_PACING="off",
+        )
     )
     first_reply = None
     for restart in range(2):
@@ -718,6 +733,124 @@ async def test_actual_core_startup_and_persistent_gateway_replay(tmp_path):
                 proc.kill()
                 await proc.wait()
             assert TOKEN.encode() not in await stderr
+
+
+async def test_parked_message_is_accepted_deferred_not_interrupted(tmp_path):
+    """A reply hold over the bridge is an accepted message, never a 409.
+
+    Regression: ``runs.send`` legitimately answers a parked message with
+    ``{"deferred": True, ...}`` and no ``run_id``. ``_execute`` used to read
+    ``started["run_id"]`` unconditionally, so the KeyError was swallowed by the
+    fail-soft ``except Exception`` and reported as ``interrupted`` (409) -- a
+    late-night message from QQ/WeChat was told it had failed while the product
+    intent is "kept and answered when she is around again".
+
+    Clock-independent by construction: the hold is the explicit ``busy``
+    override (no promised end), whose ``reply_hold`` reading never depends on
+    the wall clock. ``ReplyPacing()``'s default zero peek probability makes the
+    park deterministic -- and it is passed **explicitly** below rather than
+    left to the ``RunController`` default: the park is a coin flip keyed on
+    ``(conversation, text, local day)`` (``reply_pacing._coin``), so a caller
+    that picked up the product policy (``ReplyPacing.human()``,
+    ``peek_busy=0.35``) would let ~a third of messages answer anyway and this
+    test would turn red on those calendar days alone. Pinning the policy is
+    what keeps the reading a property of the code, not of the date.
+    """
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    cognition = CognitionStore(engine)
+    life = CompanionLifeStore(engine)
+    await life.ensure_schema()
+    await life.set_override(kind="busy", note="\u89c1\u5ba2\u6237")
+
+    class _NeverCalledModel:
+        profile_id = "gateway-park-test"
+        supports_tools = False
+
+        async def stream(self, **kwargs):  # pragma: no cover - the park prevents it
+            raise AssertionError("a parked message must not dispatch a model turn")
+
+    async def health():
+        return True
+
+    model = _NeverCalledModel()
+    ctx = CoreContext(
+        token=SHELL_TOKEN,
+        data_dir=str(tmp_path),
+        health_fn=health,
+        conversations=store,
+        cognition=cognition,
+    )
+    runs = RunController(
+        store,
+        model,
+        ctx.emit,
+        cognition=cognition,
+        companion_life=life,
+        # Explicit deterministic policy: see the docstring -- the default
+        # happens to be identical today, but the park must not be decided by
+        # whichever default the product settles on later, nor by today's date.
+        pacing=ReplyPacing(),
+    )
+    ctx.runs = runs
+    gateway = LocalChannelGateway(
+        ctx,
+        engine,
+        GatewayConfig(
+            enabled=True,
+            token=TOKEN,
+            bindings=BINDINGS,
+            port=0,
+            timeout_s=5,
+            response_wait_s=2,
+        ),
+    )
+    ctx.gateway = gateway
+    await gateway.start()
+    assert gateway.state == "listening"
+    transport = httpx.ASGITransport(app=create_gateway_app(gateway), client=("127.0.0.1", 34567))
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1", headers=HEADERS
+        ) as client:
+            response = await client.post("/v1/messages", json=envelope())
+            assert response.status_code == 202
+            assert response.json() == {
+                **{k: v for k, v in envelope().items() if k != "text"},
+                "status": "pending",
+                "duplicate": False,
+            }
+            assert response.headers["retry-after"] == "1"
+            assert "reply_text" not in response.json()
+
+            # The park is persisted as ``deferred``, not as a failure: restart
+            # recovery only relabels pending/running/cancelling claims, so the
+            # queued message cannot be rewritten as ``interrupted``.
+            route = route_key(IncomingMessage(**envelope()), "bot-a")
+            row = await gateway.store.get(route, "message-1")
+            assert row["status"] == "deferred" and row["run_id"] is None
+            await gateway.store.recover()
+            assert (await gateway.store.get(route, "message-1"))["status"] == "deferred"
+            assert gateway.status()["inflight"] == 0
+
+            # The claim was taken: replay is a duplicate and never opens a
+            # second dispatch (idempotency/replay contract unchanged).
+            replay = await client.post("/v1/messages", json=envelope())
+            assert replay.status_code == 202 and replay.json()["duplicate"] is True
+            async with engine.connect() as conn:
+                assert await conn.scalar(text("SELECT count(*) FROM runs")) == 0
+                roles = (
+                    await conn.execute(
+                        text("SELECT role, status FROM messages ORDER BY rowid")
+                    )
+                ).all()
+            assert [(r[0], r[1]) for r in roles] == [("user", "deferred")]
+    finally:
+        await gateway.close()
+        for rid in list(runs._active):
+            await runs.cancel(rid)
+        await dispose_engine(engine)
 
 
 async def test_disconnect_after_claim_does_not_leave_retry_pending_forever(setup):

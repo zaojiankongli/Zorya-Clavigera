@@ -11,7 +11,7 @@ import { chromium } from "playwright";
 const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(shell, "..");
 const data = mkdtempSync(path.join(tmpdir(), "sora-diag3-"));
-const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled", SORA_PACING: "off" };
 delete env.SORA_OPENAI_API_KEY; delete env.SORA_MIMO_API_KEY;
 const procs = [];
 function launch(exe, args, cwd) { const p = spawn(exe, args, { cwd, env, windowsHide: true, stdio: ["ignore","pipe","pipe"] }); procs.push(p); return p; }

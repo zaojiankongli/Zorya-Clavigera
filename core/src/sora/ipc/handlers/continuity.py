@@ -53,6 +53,20 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
             status = await ctx.vault_service.unlock(
                 password=str(password) if password is not None else None
             )
+        elif envelope.type == CommandType.VAULT_REKEY:
+            # Rotation is the one vault command that changes key material, so it
+            # demands the new password explicitly and refuses an empty one here
+            # rather than deep inside the vault: an empty string is a caller
+            # bug, not a credential.
+            new_password = envelope.payload.get("new_password")
+            if not new_password:
+                return make_error("invalid_request", "new_password is required")
+            current = envelope.payload.get("current_password")
+            rekeyed = await ctx.vault_service.rekey(
+                new_password=str(new_password),
+                current_password=str(current) if current is not None else None,
+            )
+            return make_conversation_event("vault.state", rekeyed.to_payload())
         else:
             status = await ctx.vault_service.lock(
                 reason=str(envelope.payload.get("reason", "manual"))
@@ -189,6 +203,7 @@ HANDLERS = {
     CommandType.VAULT_STATUS: vault,
     CommandType.VAULT_UNLOCK: vault,
     CommandType.VAULT_LOCK: vault,
+    CommandType.VAULT_REKEY: vault,
     CommandType.RETENTION_APPLY: retention_apply,
     CommandType.BACKUP_CREATE: backup_create,
     CommandType.BACKUP_LIST: backup_list,

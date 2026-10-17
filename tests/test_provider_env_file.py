@@ -11,6 +11,8 @@ from sora.ports.embedding import embedding_settings_from_env
 from sora.ports.model_profiles import active_profile_id, openai_settings
 from sora.ports.voice import mimo_settings
 
+REPO = Path(__file__).resolve().parents[1]
+
 # Key names and fake values are assembled programmatically so this test never
 # contains a credentials literal; the values are placeholders that match no
 # real provider.
@@ -172,3 +174,65 @@ def test_corrupted_dpapi_blob_drops_value_without_crashing(config_root: Path) ->
         "SORA_EMBEDDING_MODEL": "file-embed-model",
     }
     assert embedding_settings_from_env() is None  # missing key -> fail closed
+
+
+def test_the_settings_page_can_configure_the_qq_adapter() -> None:
+    """The QQ adapter is only usable if its credentials are writable from the UI.
+
+    A backend adapter with no settings fields would mean hand-editing
+    ``provider-env.json``; the ``provider_config_set`` path applies the same
+    read-modify-write + DPAPI treatment, but it only ever sees the keys the form
+    sends. Pinned by source so "the adapter exists" and "the user can turn it
+    on" cannot drift apart.
+    """
+
+    source = (REPO / "shell" / "src" / "components" / "ProviderConfig.vue").read_text(
+        encoding="utf-8"
+    )
+    for key in (
+        "SORA_QQ_APP_ID",
+        "SORA_QQ_APP_SECRET",
+        "SORA_QQ_ALLOWED_SENDERS",
+        "SORA_QQ_PAIRING",
+    ):
+        assert f'"{key}"' in source, f"{key} is not written by the settings form"
+
+
+def test_qq_credentials_are_named_as_secrets() -> None:
+    """The secret half must be DPAPI-encrypted; the id/allowlist stay readable."""
+
+    from sora.config import is_provider_secret_name
+
+    assert is_provider_secret_name("SORA_QQ_APP_SECRET")
+    assert not is_provider_secret_name("SORA_QQ_APP_ID")
+    assert not is_provider_secret_name("SORA_QQ_ALLOWED_SENDERS")
+    # The pairing switch is a switch, not a credential.
+    assert not is_provider_secret_name("SORA_QQ_PAIRING")
+
+
+def test_the_settings_page_can_close_the_pairing_window() -> None:
+    """The openid pairing window must be adoptable from the UI, not by hand.
+
+    Core exposes the candidate openids and the window flag, but *acting* on that
+    only works if the shell can write the allowlist and clear the flag. Pinned by
+    source so "the status reports candidates" and "the user can adopt one"
+    cannot drift apart -- the failure mode is a window the user can open but not
+    close from inside the app.
+    """
+    channels = (REPO / "shell" / "src" / "components" / "ChannelsPanel.vue").read_text(
+        encoding="utf-8"
+    )
+    # The adopt path writes the allowlist and clears the window in the SAME
+    # payload (adopt-and-close; a quoted or bare object key both count).
+    for key in ("SORA_QQ_ALLOWED_SENDERS", "SORA_QQ_PAIRING"):
+        assert key in channels, f"{key} is not written by the adoption path"
+    # It reuses the existing command rather than inventing a new IPC surface.
+    assert "provider_config_set" in channels
+    # And it is gated on the window actually being open.
+    assert "pairing_candidates" in channels and "pairing" in channels
+
+    settings = (REPO / "shell" / "src" / "components" / "ProviderConfig.vue").read_text(
+        encoding="utf-8"
+    )
+    # The switch itself is editable on the settings page.
+    assert '"SORA_QQ_PAIRING"' in settings

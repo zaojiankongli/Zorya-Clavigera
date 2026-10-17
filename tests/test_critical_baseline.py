@@ -244,6 +244,35 @@ async def test_cap_eight_latest_first(cog: CognitionStore) -> None:
     assert rows[0].object == "底线9"
 
 
+async def test_baseline_row_reads_revision_not_salience_basis(
+    cog: CognitionStore,
+) -> None:
+    """Column-order regression: `revision` must not read `salience_basis`.
+
+    `critical_baseline_assertions` is the only SELECT in `store.py` that
+    returns `salience_basis` *between* `importance_level` and `revision`.
+    When the assertion-revision slice appended `a.revision` to the tail of
+    every `Assertion(...)` construction site, this one silently read index 10
+    -- the basis string 'explicit_boundary' -- as `int(r[10])`, raising
+    `ValueError` on every turn that had a CRITICAL assertion. Prompt
+    assembly then lost the whole baseline layer, so the symptom surfaced
+    three call sites away as "frame line missing".
+
+    Asserting the *parsed value* is what makes this fail here rather than in
+    whichever end-to-end test happens to render a prompt first. A row born at
+    revision 1 (spec §2.2 site 1) is the cheapest value that cannot be
+    confused with a level or a basis.
+    """
+    await _critical(cog, "avoid_topic", "别提工作")
+    rows = await cog.critical_baseline_assertions()
+    assert len(rows) == 1
+    assert rows[0].revision >= 1, (
+        "revision came back at the migration default 0 for a freshly written "
+        "assertion -- the read is not picking up a.revision"
+    )
+    assert rows[0].importance_level == int(ImportanceLevel.CRITICAL)
+
+
 
 async def test_no_critical_ships_no_block(cog: CognitionStore) -> None:
     ev = await cog.append_evidence(content="喜欢茶", source="test")

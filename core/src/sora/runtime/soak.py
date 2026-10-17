@@ -24,6 +24,14 @@ class SoakConfig:
     restart_after: int | None = None  # None = no restart drill
     data_dir: Path | None = None
     python_executable: str | None = None
+    # The drill measures load/latency/persistence, not her reply schedule. The
+    # product default (SORA_PACING unset -> human) parks every message sent
+    # outside her workday window, so a nightly run would wait forever on an ack
+    # that has no reply to deliver and fail with a TimeoutError. Pinning the
+    # instant mode here makes the drill read the same at any hour; the parking
+    # path has its own clock-independent coverage (tests/test_reply_hold.py,
+    # tests/test_deferred_reply.py, test_gateway.py's deferred regression).
+    pacing: str = "off"
 
 
 @dataclass
@@ -105,9 +113,12 @@ def _rss_bytes(pid: int) -> int | None:
 
 
 class _CoreProc:
-    def __init__(self, data_dir: Path, python_executable: str) -> None:
+    def __init__(
+        self, data_dir: Path, python_executable: str, *, pacing: str | None = None
+    ) -> None:
         self.data_dir = data_dir
         self.python_executable = python_executable
+        self.pacing = pacing
         self.proc: subprocess.Popen[str] | None = None
         self.port = 0
         self.token = ""
@@ -124,6 +135,11 @@ class _CoreProc:
             "--port",
             "0",
         ]
+        env = None
+        if self.pacing is not None:
+            # Explicit, not inherited: the drill must not pick up whatever
+            # SORA_PACING the developer's shell happens to export.
+            env = {**os.environ, "SORA_PACING": self.pacing}
         self.proc = subprocess.Popen(
             cmd,
             stdout=subprocess.PIPE,
@@ -131,6 +147,7 @@ class _CoreProc:
             text=True,
             encoding="utf-8",
             errors="replace",
+            env=env,
         )
         assert self.proc.stdout is not None
         line = self.proc.stdout.readline()
@@ -175,7 +192,7 @@ async def run_soak(config: SoakConfig) -> SoakReport:
     data_dir = config.data_dir or Path(tempfile.mkdtemp(prefix="sora-soak-"))
     data_dir.mkdir(parents=True, exist_ok=True)
     py = config.python_executable or sys.executable
-    core = _CoreProc(data_dir, py)
+    core = _CoreProc(data_dir, py, pacing=config.pacing)
     started = time.monotonic()
     try:
         core.start()
@@ -246,7 +263,7 @@ async def run_soak(config: SoakConfig) -> SoakReport:
         # restart drill: same data dir, fresh process; history must survive
         if config.restart_after is not None and config.messages >= config.restart_after:
             core.stop()
-            core = _CoreProc(data_dir, py)
+            core = _CoreProc(data_dir, py, pacing=config.pacing)
             core.start()
             async with websockets.connect(f"ws://127.0.0.1:{core.port}/ws") as ws:
                 await ws.send(

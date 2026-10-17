@@ -15,7 +15,7 @@ const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const root = path.resolve(shell, "..");
 const data = path.join(tmpdir(), `sora-diag-mobile-${randomUUID().slice(0, 8)}`);
 mkdirSync(path.join(root, "output", "playwright", "appearance"), { recursive: true });
-const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled" };
+const env = { ...process.env, SORA_MODEL_PROFILE: "offline-v1", SORA_VOICE_PROFILE: "disabled", SORA_PACING: "off" };
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;
 const procs = [];

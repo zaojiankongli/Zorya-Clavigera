@@ -57,7 +57,14 @@ class CoreContext:
         steps: Any | None = None,
         step_coordinator: Any | None = None,
         autonomy_policy: Any | None = None,
+        # `autonomy_budget` is the **caps** (a BudgetLimits); `autonomy_ledger`
+        # is the store that records what has been spent against them. Two
+        # different objects with confusingly similar names -- passing the caps
+        # where a store is expected is how `background_budget` silently became
+        # None (life.py handed it to EnergyStore.background_budget_view, which
+        # called `.snapshot()` on limits and had the AttributeError swallowed).
         autonomy_budget: Any | None = None,
+        autonomy_ledger: Any | None = None,
         autonomy_config: Any | None = None,
         # F1 chat guard: the chat-scope ledger + its limit resolver. None on
         # the offline profile (no gateway, nothing to report but the fact).
@@ -78,6 +85,12 @@ class CoreContext:
         inner: Any | None = None,
         world: Any | None = None,
         skills: Any | None = None,
+        # SkillFileStore (H5): the file-backed skill bodies. Handlers own
+        # view/disable/delete so the acceptance criterion "用户可以查看、禁用和
+        # 删除每个技能" (capability-skill-growth-v1 §15) has a surface at all --
+        # before this the store was reachable only from the tool runtime, so
+        # nothing in the app could remove a skill she had learned.
+        skill_store: Any | None = None,
         simulation: Any | None = None,
         reflection: Any | None = None,
         retention: Any | None = None,
@@ -87,6 +100,9 @@ class CoreContext:
         needs: Any | None = None,
         agenda: Any | None = None,
         energy: Any | None = None,
+        # her-day slice: the factual record of what she did today; the
+        # life.status handler reads it into the card payload.
+        life_day: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
@@ -139,6 +155,7 @@ class CoreContext:
         self.inner = inner
         self.world = world
         self.skills = skills
+        self.skill_store = skill_store
         self.simulation = simulation
         self.reflection = reflection
         self.retention = retention
@@ -152,6 +169,8 @@ class CoreContext:
         self.agenda = agenda
         # energy-load: the load read face (goals-life §8). No table of its own.
         self.energy = energy
+        # her-day slice: 「她的一天」 -- read by life.status for the card.
+        self.life_day = life_day
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is
@@ -184,6 +203,9 @@ class CoreContext:
         # answers a different question than the one asked is worse than none.
         self.autonomy_policy = autonomy_policy
         self.autonomy_budget = autonomy_budget
+        # The ledger the caps are measured against. Read-only for handlers:
+        # nothing here mutates the caps, it reports and reconciles holds.
+        self.autonomy_ledger = autonomy_ledger
         # The ledger behind `autonomy.configure` (R12): decisions are events, so
         # "why did she start acting on her own" has a row to point at.
         self.autonomy_config = autonomy_config
@@ -309,9 +331,22 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
     if envelope.v != PROTOCOL_V:
         return make_error("unsupported_protocol", f"unsupported protocol version {envelope.v}")
     registered = _REGISTERED_HANDLERS.get(str(envelope.type))
-    if registered is not None:
+    if registered is None:
+        return make_error("unknown_command", f"unknown command type {envelope.type}")
+    try:
         return await registered(ctx, envelope)
-    return make_error("unknown_command", f"unknown command type {envelope.type}")
+    except Exception:
+        # One failing command must not take the whole session down. Without this
+        # the exception propagated out of the read loop in `create_ipc_app` (which
+        # catches only WebSocketDisconnect) and closed the socket: the client saw
+        # a dropped connection and could not tell which command failed or why.
+        # `asyncio.CancelledError` is not an Exception on 3.8+, so shutdown still
+        # unwinds properly.
+        #
+        # The message is deliberately generic: handler exceptions can carry user
+        # text or paths, and this frame is sent to the client.
+        logger.exception("ipc handler failed: %s", envelope.type)
+        return make_error("internal_error", "command failed")
 
 
 def create_ipc_app(ctx: CoreContext) -> FastAPI:

@@ -1,4 +1,4 @@
-"""Performance harness for the Core hot paths (Sora / 早空).
+r"""Performance harness for the Core hot paths (Sora / 早空).
 
 Run:  uv run --project core --directory core python scripts/perf_baseline.py
       uv run --project core --directory core python scripts/perf_baseline.py --json out.json

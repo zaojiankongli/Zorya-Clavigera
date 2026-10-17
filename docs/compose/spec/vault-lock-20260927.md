@@ -192,8 +192,12 @@ dist/sqlite-encryption-probe.json` 记录事实（非门槛）：
 - 锁屏/睡眠监听为壳 Rust 侧真实系统事件（WTS + PowerBroadcast），
   但「锁定后浮窗视觉阻断」联动未做；
 - 真实多用户/干净机/备份恢复演练未做，不得声称 11.6 验收；
-- 页级加密默认**关闭**（未设 SORA_DB_KEY）；设置 UI、密钥生命周期
-  （换密钥/rekey）、与 VaultService VMK 的接线属后续增量。
+- 页级加密默认**关闭**（未设 SORA_DB_KEY）；设置 UI 属后续增量。
+  **密钥生命周期（换密钥/rekey）已于 2026-10-17 落地**：`Vault.rekey_password`
+  的入口补齐（`vault.rekey` IPC + `VaultService.rekey()`），见
+  `docs/compose/spec/vault-rekey-entrance-20261017.md`。
+  **与 VaultService VMK 的接线**亦已存在（`VaultService` 构造时
+  `_register_db_key_resolver`，锁定时 resolver 返回 None 使连盘即 seal）。
 
 下一步：SORA_DB_KEY 与 VaultService 的接线（锁定时连盘即 seal）；壳浮窗
 锁定视觉联动；加密备份/恢复演练。

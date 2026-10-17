@@ -3,6 +3,7 @@ use std::io::{BufRead, BufReader};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -13,7 +14,7 @@ use serde::{Deserialize, Serialize};
 /// file under the data root and passed to the child at spawn time. Keys stay
 /// out of SQLite, IPC payloads and logs — same trust level as the user setting
 /// the variable themselves.
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 36] = [
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 43] = [
     "SORA_MODEL_PROFILE",
     "SORA_OPENAI_BASE_URL",
     "SORA_OPENAI_MODEL",
@@ -66,6 +67,30 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 36] = [
     "SORA_CHAT_BUDGET_REQUESTS",
     "SORA_CHAT_BUDGET_INPUT_TOKENS",
     "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
+    // QQ official-bot adapter (slice: qq-official-adapter-20261016). Absent
+    // credentials keep the adapter disabled -- it opens no outbound connection
+    // and never appears in `native_adapters`. The secret is DPAPI-encrypted in
+    // this same file (see is_provider_secret_name); the allowed-senders list is
+    // not a secret, so it stays readable on disk like a base URL.
+    "SORA_QQ_APP_ID",
+    "SORA_QQ_APP_SECRET",
+    "SORA_QQ_API_BASE",
+    // The access-token endpoint is a separate official host (api.bot.qq.com)
+    // from the business OpenAPI base, and the two doc pages disagree on it, so
+    // the override has to survive a settings-page save.
+    //
+    // Note: `is_provider_secret_name` matches the TOKEN substring, so this base
+    // URL gets DPAPI-wrapped on write like a secret. That is fail-safe (it
+    // round-trips through both readers) and deliberately left alone: rewriting
+    // the shared redaction heuristic to exempt one key would weaken it for the
+    // keys it exists for.
+    "SORA_QQ_TOKEN_BASE_URL",
+    "SORA_QQ_SANDBOX",
+    "SORA_QQ_ALLOWED_SENDERS",
+    // Opt-in openid discovery window (empty allowlist only). Persistable so the
+    // "adopt this openid" flow can set the allowlist and clear this flag in one
+    // save; it is a switch, not a secret, so it stays readable on disk.
+    "SORA_QQ_PAIRING",
 ];
 
 pub fn provider_config_path(data_root: &Path) -> PathBuf {
@@ -352,6 +377,58 @@ pub struct CoreSupervisor {
     core_dir: PathBuf,
 }
 
+/// Keep the last few Core output lines. Bounded on purpose: a runaway Core must
+/// not grow this without limit, and only the tail carries the failure reason.
+const CORE_TAIL_LINES: usize = 12;
+
+/// Lines the UI can never do anything with, dropped so the real reason survives
+/// the tail limit. A traceback's value is its final line and the ERROR line the
+/// Core logged before it, not the `File ".../site-packages/..."` frames.
+fn is_noise(line: &str) -> bool {
+    let t = line.trim();
+    t.is_empty()
+        || t.starts_with("Traceback (most recent call last)")
+        || t.starts_with("File \"")
+        || t.starts_with("^")
+        // Continuation lines are indented in the RAW line; testing the trimmed
+        // one can never match (trim() removes exactly what is being looked for).
+        || line.starts_with(' ')
+        || line.starts_with('\t')
+        || t.starts_with("During handling of")
+        || t.starts_with("The above exception")
+}
+
+fn push_tail(tail: &Arc<Mutex<Vec<String>>>, line: &str) {
+    if is_noise(line) {
+        return;
+    }
+    if let Ok(mut buf) = tail.lock() {
+        buf.push(line.trim().to_string());
+        while buf.len() > CORE_TAIL_LINES {
+            buf.remove(0);
+        }
+    }
+}
+
+/// Read the retained lines. Used to explain a startup failure; empty when the
+/// Core produced nothing (in which case the caller's own message must stand).
+fn read_tail(tail: &Arc<Mutex<Vec<String>>>) -> Vec<String> {
+    tail.lock().map(|b| b.clone()).unwrap_or_default()
+}
+
+/// Combine a short reason with the Core's own last words.
+///
+/// The reason alone ("core exited early: 1") tells a user nothing they can act
+/// on, and the Core's output alone lacks the exit code; together they are the
+/// difference between a dead app and an actionable one.
+fn with_tail(reason: &str, tail: &Arc<Mutex<Vec<String>>>) -> String {
+    let lines = read_tail(tail);
+    if lines.is_empty() {
+        return reason.to_string();
+    }
+    format!("{reason}\n\n{}", lines.join("\n"))
+}
+
 /// Parse `SORA_CORE_READY version=0.1.0 protocol_v=1 token=abc data_dir=C:\... migrations=0001_initial`
 pub fn parse_ready_line(line: &str) -> Option<CoreReadyInfo> {
     let line = line.trim();
@@ -480,18 +557,31 @@ impl CoreSupervisor {
         let stdout = child.stdout.take().ok_or("core stdout missing")?;
         let stderr = child.stderr.take().ok_or("core stderr missing")?;
 
+        // Both streams feed a bounded tail so a startup failure can say WHY.
+        // Previously stderr was only echoed to the shell's own stderr and the
+        // UI was told "core exited early: 1" -- the explanation (e.g. the
+        // 11.6 refusal to open a plaintext database with a page key) went to a
+        // terminal the user does not have open. The Core's own last words are
+        // the only actionable thing available at that point.
         let (tx, rx) = mpsc::channel::<String>();
+        let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+
+        let stdout_tail = Arc::clone(&tail);
+        let tx_out = tx.clone();
         thread::spawn(move || {
             let reader = BufReader::new(stdout);
             for line in reader.lines().map_while(Result::ok) {
-                if tx.send(line).is_err() {
+                push_tail(&stdout_tail, &line);
+                if tx_out.send(line).is_err() {
                     break;
                 }
             }
         });
+        let stderr_tail = Arc::clone(&tail);
         thread::spawn(move || {
             let reader = BufReader::new(stderr);
             for line in reader.lines().map_while(Result::ok) {
+                push_tail(&stderr_tail, &line);
                 eprintln!("[core] {line}");
             }
         });
@@ -513,19 +603,34 @@ impl CoreSupervisor {
                     if std::time::Instant::now() > deadline {
                         let _ = child.kill();
                         self.status.phase = CorePhase::Failed;
-                        self.status.error = Some("timeout waiting for SORA_CORE_READY".into());
+                        self.status.error =
+                            Some(with_tail("timeout waiting for SORA_CORE_READY", &tail));
                         return Err(self.status.error.clone().unwrap());
                     }
                     // Check if process already died.
                     if let Some(code) = child.try_wait().ok().flatten() {
+                        // Nonzero exit with output is usually a refusal the Core
+                        // explained (11.6/11.10 both log a sentence before
+                        // re-raising); carry that sentence to the UI.
                         self.status.phase = CorePhase::Failed;
-                        self.status.error = Some(format!("core exited early: {code}"));
+                        self.status.error =
+                            Some(with_tail(&format!("core exited early: {code}"), &tail));
                         return Err(self.status.error.clone().unwrap());
                     }
                 }
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    // Unreachable while `tx` (above) is alive: this function
+                    // owns it for the whole loop and the stdout thread holds
+                    // only a clone, so the channel never disconnects. Kept as a
+                    // defensive arm -- an mpsc receiver has to answer
+                    // Disconnected somehow -- but do NOT read it as a live
+                    // path: a measured model that dropped the sender at stdout
+                    // EOF took this branch 200/200 times, while modelling the
+                    // real lifetime took the exit branch 200/200, which is what
+                    // a stderr-only failing child actually produces.
                     self.status.phase = CorePhase::Failed;
-                    self.status.error = Some("core stdout closed before READY".into());
+                    self.status.error =
+                        Some(with_tail("core stdout closed before READY", &tail));
                     let _ = child.kill();
                     return Err(self.status.error.clone().unwrap());
                 }
@@ -747,12 +852,44 @@ mod tests {
             "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
             "SORA_OMNI_FORMAT",
             "SORA_MIMO_TTS_FORMAT",
+            // QQ official-bot adapter: without these in the allowlist a
+            // hand-edited config worked only when Core was launched directly,
+            // and the settings page could never persist the credentials.
+            "SORA_QQ_APP_ID",
+            "SORA_QQ_APP_SECRET",
+            "SORA_QQ_API_BASE",
+            // The token host is separate from the business base in the official
+            // docs and the pages disagree on it, so the override must persist.
+            "SORA_QQ_TOKEN_BASE_URL",
+            "SORA_QQ_SANDBOX",
+            "SORA_QQ_ALLOWED_SENDERS",
+            // The pairing window's flag must survive a save: adopting a
+            // candidate writes the allowlist and clears this in one payload.
+            "SORA_QQ_PAIRING",
         ] {
             assert!(
                 PROVIDER_ENV_ALLOWLIST.contains(&key),
                 "allowlist missing {key}"
             );
         }
+    }
+
+    #[test]
+    fn qq_credentials_are_treated_as_secrets() {
+        // Fail-closed at rest: the credential must be DPAPI-wrapped on write,
+        // while the app id / api base / sender allowlist stay readable.
+        assert!(is_provider_secret_name("SORA_QQ_APP_SECRET"));
+        assert!(!is_provider_secret_name("SORA_QQ_APP_ID"));
+        assert!(!is_provider_secret_name("SORA_QQ_API_BASE"));
+        assert!(!is_provider_secret_name("SORA_QQ_SANDBOX"));
+        assert!(!is_provider_secret_name("SORA_QQ_ALLOWED_SENDERS"));
+        // The pairing switch is a switch, not a credential.
+        assert!(!is_provider_secret_name("SORA_QQ_PAIRING"));
+        // Documented quirk, asserted so a future rename notices: the TOKEN
+        // substring makes the *base URL* classify as a secret. It still
+        // round-trips (both readers decrypt), so this is fail-safe, not a bug;
+        // it is pinned here rather than "fixed" by weakening the heuristic.
+        assert!(is_provider_secret_name("SORA_QQ_TOKEN_BASE_URL"));
     }
 
     #[cfg(windows)]
@@ -811,5 +948,259 @@ mod tests {
         // Without process env, the file alone silences the registry entry.
         let merged = merged_provider_env(file, registry, |_| false);
         assert_eq!(merged.get("SORA_VOICE_PROFILE").map(String::as_str), Some("mimo-tts-template"));
+    }
+
+    fn tail_of(lines: &[&str]) -> Arc<Mutex<Vec<String>>> {
+        let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        for line in lines {
+            push_tail(&tail, line);
+        }
+        tail
+    }
+
+    #[test]
+    fn startup_failure_reports_the_cores_own_words() {
+        // The whole point: "core exited early: 1" alone is not actionable. A
+        // Core refused at startup (11.6 plaintext+key, 11.10 schema too new)
+        // logs its explanation first; that sentence must reach the UI.
+        let tail = tail_of(&[
+            "2026-10-17 13:00:00,000 ERROR sora refusing to start: a page key is configured but state.db is not an encrypted database. Unset SORA_DB_KEY to keep using this data.",
+        ]);
+        let msg = with_tail("core exited early: 1", &tail);
+        assert!(msg.starts_with("core exited early: 1"), "exit code must stay");
+        assert!(msg.contains("Unset SORA_DB_KEY"), "the remedy must reach the user");
+        assert!(msg.contains("not an encrypted database"));
+    }
+
+    #[test]
+    fn startup_failure_without_output_stays_short() {
+        // No output must not produce a dangling separator or an empty body.
+        let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        assert_eq!(with_tail("core exited early: 1", &tail), "core exited early: 1");
+    }
+
+    #[test]
+    fn traceback_frames_do_not_crowd_out_the_reason() {
+        // The refusal is logged BEFORE the traceback, and the tail is small, so
+        // without filtering the frames would evict the one useful line.
+        let tail = tail_of(&[
+            "ERROR sora refusing to start: a page key is configured",
+            "Traceback (most recent call last):",
+            "  File \"C:\\sora\\app.py\", line 216, in open_store",
+            "    engine = await create_engine(paths.db_path)",
+            "                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^",
+            "  File \"C:\\sora\\store\\db.py\", line 372, in create_engine",
+            "    raise PlaintextDatabaseWithKeyError(",
+            "sora.store.db.PlaintextDatabaseWithKeyError: a page key is configured but state.db is not an encrypted database",
+        ]);
+        let msg = with_tail("core exited early: 1", &tail);
+        assert!(msg.contains("refusing to start"), "the ERROR line must survive");
+        assert!(msg.contains("PlaintextDatabaseWithKeyError"), "the final line must survive");
+        assert!(!msg.contains("Traceback (most recent call last)"));
+        assert!(!msg.contains("^^^^^^^^^^^"));
+    }
+
+    #[test]
+    fn the_tail_is_bounded() {
+        // A Core that spams output must not grow this without limit.
+        let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        for i in 0..(CORE_TAIL_LINES * 5) {
+            push_tail(&tail, &format!("line {i}"));
+        }
+        let kept = read_tail(&tail);
+        assert_eq!(kept.len(), CORE_TAIL_LINES, "must keep exactly the cap");
+        assert_eq!(kept.last().map(String::as_str), Some("line 59"), "newest kept");
+        assert!(!kept.iter().any(|l| l == "line 0"), "oldest evicted");
+    }
+
+    #[test]
+    fn real_error_lines_are_not_mistaken_for_noise() {
+        // Negative control for is_noise: a rule that swallowed everything would
+        // satisfy the tests above while showing the user nothing.
+        for keep in [
+            "ERROR sora refusing to start: a page key is configured",
+            "sora.store.db.PlaintextDatabaseWithKeyError: a page key is configured",
+            "sqlcipher3.dbapi2.DatabaseError: file is not a database",
+            "SORA_CORE_READY version=0.1.0 protocol_v=1 token=x host=127.0.0.1 port=1 data_dir=/tmp",
+        ] {
+            assert!(!is_noise(keep), "dropped a real line: {keep}");
+        }
+        // Both indentations must be dropped: r#"..."#-style fixtures are easy to
+        // write with no leading spaces, so an unindented-only rule looks correct
+        // until it meets a real traceback (which IS indented).
+        for drop in [
+            "Traceback (most recent call last):",
+            "  File \"C:\\sora\\app.py\", line 216, in open_store",
+            "\tFile \"x.py\", line 1",
+            "    indented continuation",
+        ] {
+            assert!(is_noise(drop), "kept a noise line: {drop}");
+        }
+    }
+
+    /// The wiring, not just the helper.
+    ///
+    /// Every other test here calls `with_tail` directly, so deleting the call
+    /// sites leaves them all green -- they would be validating a function
+    /// nobody calls. This drives `CoreSupervisor::start` itself, pointing it at
+    /// a program that prints an explanation and exits nonzero. That is what the
+    /// Core does on a refusal: 11.6 and 11.10 both log a sentence, then
+    /// re-raise, so the exit code alone tells the user nothing.
+    ///
+    /// `SORA_CORE_CMD` is the documented shell override (AGENTS.md "壳启动 Core
+    /// 顺序"), which makes this reachable without building a fake Core.
+    #[test]
+    fn start_reports_the_cores_explanation_not_just_the_exit_code() {
+        // `cmd /c` needs no extra dependency and exists on the gate platform.
+        let program = if cfg!(windows) {
+            "cmd"
+        } else {
+            "sh"
+        };
+        let (flag, script) = if cfg!(windows) {
+            ("/c", "echo refusing to start: a page key is configured & exit 3")
+        } else {
+            ("-c", "echo 'refusing to start: a page key is configured'; exit 3")
+        };
+        // SAFETY-ish: single-threaded within this test; restored at the end.
+        let previous = std::env::var("SORA_CORE_CMD").ok();
+        std::env::set_var("SORA_CORE_CMD", format!("{program} {flag} {script}"));
+
+        let root = std::env::temp_dir().join(format!("sora-sup-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut sup = CoreSupervisor::new(root.clone(), root.clone());
+
+        let result = sup.start();
+
+        match previous {
+            Some(v) => std::env::set_var("SORA_CORE_CMD", v),
+            None => std::env::remove_var("SORA_CORE_CMD"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(result.is_err(), "a child that exits 3 before READY must fail");
+        let status = sup.status();
+        assert_eq!(status.phase, CorePhase::Failed);
+
+        let err = status.error.expect("error field must be set");
+        assert!(
+            err.contains("refusing to start: a page key is configured"),
+            "the Core's own explanation must reach the UI, got: {err}"
+        );
+        assert!(
+            err.contains("exited early"),
+            "the exit code must remain for diagnosis, got: {err}"
+        );
+    }
+
+    /// The same failure, but written to STDERR -- which is what the real Core does.
+    ///
+    /// The wait loop is driven by a channel fed only by the STDOUT reader, so a
+    /// child that says nothing on stdout changes which branch fires: stdout EOF
+    /// drops the last sender and `recv_timeout` returns Disconnected, whose
+    /// message is "core stdout closed before READY" and carries no exit code.
+    ///
+    /// This is not hypothetical. The real refusal was measured writing 27 lines
+    /// to stderr and 0 to stdout, and a faithful model of the loop took the
+    /// Disconnected branch 300/300 times. The test above missed it because
+    /// `echo` writes to stdout, so try_wait() won that race instead.
+    #[test]
+    fn a_refusal_written_only_to_stderr_still_reports_the_exit_code() {
+        let program = if cfg!(windows) { "cmd" } else { "sh" };
+        // Redirect the text to stderr (1>&2), leaving stdout empty.
+        let (flag, script) = if cfg!(windows) {
+            ("/c", "echo refusing to start: a page key is configured 1>&2 & exit 3")
+        } else {
+            ("-c", "echo 'refusing to start: a page key is configured' 1>&2; exit 3")
+        };
+        let previous = std::env::var("SORA_CORE_CMD").ok();
+        std::env::set_var("SORA_CORE_CMD", format!("{program} {flag} {script}"));
+
+        let root = std::env::temp_dir().join(format!("sora-sup-err-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let mut sup = CoreSupervisor::new(root.clone(), root.clone());
+
+        let result = sup.start();
+
+        match previous {
+            Some(v) => std::env::set_var("SORA_CORE_CMD", v),
+            None => std::env::remove_var("SORA_CORE_CMD"),
+        }
+        let _ = std::fs::remove_dir_all(&root);
+
+        assert!(result.is_err(), "a child that exits 3 before READY must fail");
+        let status = sup.status();
+        assert_eq!(status.phase, CorePhase::Failed);
+        let err = status.error.expect("error field must be set");
+
+        // The explanation must arrive regardless of which stream carried it.
+        assert!(
+            err.contains("refusing to start: a page key is configured"),
+            "the explanation must survive the stderr path, got: {err}"
+        );
+        // And the diagnostic must not claim the wrong thing. "stdout closed"
+        // is a true statement about the pipe but a misleading one about the
+        // failure: the user needs to know the process DIED, and how.
+        assert!(
+            err.contains("exited early"),
+            "a child that exited nonzero must be reported as an exit, not as a \
+             closed pipe (the exit code is the diagnosis), got: {err}"
+        );
+        // Pin the negative too: the "stdout closed" wording is a DIFFERENT
+        // failure (a Core that closed its pipe but is still running). Reporting
+        // it here would send the user looking for the wrong thing.
+        assert!(
+            !err.contains("stdout closed"),
+            "a nonzero exit must not be reported as a closed stdout, got: {err}"
+        );
+    }
+
+    /// Kept: the streaming loop the supervisor runs over both pipes.
+    #[test]
+    fn a_failing_childs_output_reaches_the_error_field() {
+        let argv: Vec<&str> = if cfg!(windows) {
+            vec!["cmd", "/c", "echo refusing to start: a page key is configured & exit 3"]
+        } else {
+            vec!["sh", "-c", "echo 'refusing to start: a page key is configured'; exit 3"]
+        };
+
+        let (tx, rx) = mpsc::channel::<String>();
+        let tail: Arc<Mutex<Vec<String>>> = Arc::new(Mutex::new(Vec::new()));
+        let mut child = Command::new(argv[0])
+            .args(&argv[1..])
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn");
+
+        let stdout = child.stdout.take().expect("stdout");
+        let stderr = child.stderr.take().expect("stderr");
+        for (stream, is_out) in [
+            (Box::new(stdout) as Box<dyn std::io::Read + Send>, true),
+            (Box::new(stderr) as Box<dyn std::io::Read + Send>, false),
+        ] {
+            let tail = Arc::clone(&tail);
+            let tx = tx.clone();
+            thread::spawn(move || {
+                for line in BufReader::new(stream).lines().map_while(Result::ok) {
+                    push_tail(&tail, &line);
+                    if is_out && tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            });
+        }
+
+        let status = child.wait().expect("wait");
+        std::thread::sleep(Duration::from_millis(150));
+
+        assert_eq!(status.code(), Some(3), "the child must exit nonzero");
+        let msg = with_tail(&format!("core exited early: {}", status.code().unwrap()), &tail);
+        assert!(
+            msg.contains("refusing to start: a page key is configured"),
+            "the child's explanation must reach the error field, got: {msg}"
+        );
+        assert!(msg.contains("core exited early: 3"), "exit code must stay: {msg}");
+        drop(rx);
     }
 }

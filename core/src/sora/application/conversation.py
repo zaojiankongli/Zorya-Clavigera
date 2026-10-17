@@ -17,6 +17,10 @@ class MessageStatus(StrEnum):
     COMPLETE = "complete"
     CANCELLED = "cancelled"
     ERROR = "error"
+    # Deferred reply (2026-10-15): the user sent this while the busy override
+    # was set. The row is the queue entry -- it is delivered (flipped to
+    # COMPLETE) once she is free again.
+    DEFERRED = "deferred"
 
 
 class RunStatus(StrEnum):
@@ -209,6 +213,78 @@ class ConversationStore:
             await self._touch_conversation_on(conn, conversation_id, now)
         return mid
 
+    async def deferred_messages(
+        self, conversation_id: str | None = None
+    ) -> list[dict]:
+        """User messages parked while she was busy (deferred reply 2026-10-15).
+
+        The queue is the status column itself: a row with status ``deferred``
+        is a message the user sent while the busy override was set. There is
+        no separate table and no migration -- the row already carries its
+        arrival time and content, and delivery flips the status in place.
+        """
+        query = (
+            "SELECT id, conversation_id, content, created_at FROM messages "
+            "WHERE role = 'user' AND status = :status"
+        )
+        params: dict[str, str] = {"status": MessageStatus.DEFERRED.value}
+        if conversation_id is not None:
+            query += " AND conversation_id = :cid"
+            params["cid"] = conversation_id
+        # Arrival order, deterministically. ``created_at`` is microsecond
+        # resolution, so two messages sent within the same microsecond tie;
+        # ``id`` is a random UUID4 and would then order them at random --
+        # the user would see her own words delivered out of order.
+        # ``rowid`` is SQLite's monotonic insertion counter, so it is the
+        # exact expression of "the order these rows arrived in".
+        query += " ORDER BY created_at, rowid"
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(text(query), params)).all()
+        return [
+            {
+                "id": row[0],
+                "conversation_id": row[1],
+                "content": row[2],
+                "created_at": row[3],
+            }
+            for row in rows
+        ]
+
+    async def mark_messages_delivered(
+        self, message_ids: list[str], run_id: str
+    ) -> None:
+        """Flip parked messages to complete against the run that answers them.
+
+        One transaction: the status flip and the conversation timestamps are
+        the same user-visible event ("she finally saw these"). Batches are a
+        handful of rows, so a loop of single-row updates is deliberate -- no
+        IN-list/expanding bindparams machinery for tiny sets.
+        """
+        if not message_ids:
+            return
+        now = _utc_now()
+        async with self._engine.begin() as conn:
+            for message_id in message_ids:
+                row = (
+                    await conn.execute(
+                        text("SELECT conversation_id FROM messages WHERE id = :id"),
+                        {"id": message_id},
+                    )
+                ).first()
+                await conn.execute(
+                    text(
+                        "UPDATE messages SET status = :status, run_id = :rid "
+                        "WHERE id = :id"
+                    ),
+                    {
+                        "status": MessageStatus.COMPLETE.value,
+                        "rid": run_id,
+                        "id": message_id,
+                    },
+                )
+                if row is not None:
+                    await self._touch_conversation_on(conn, row[0], now)
+
     async def append_message_content(self, message_id: str, delta: str) -> None:
         async with self._engine.begin() as conn:
             await conn.execute(
@@ -273,6 +349,7 @@ class ConversationStore:
         modality: str = "text",
         media_assets: list[dict] | None = None,
         produced_by: str | None = None,
+        evidence_content: str | None = None,
     ) -> str:
         """Atomically persist a completed assistant message, run and evidence.
 
@@ -280,6 +357,10 @@ class ConversationStore:
         message body, terminal run state and assistant evidence in one
         transaction avoids a separate partial flush and keeps the durable
         terminal state consistent with the evidence that describes it.
+
+        ``evidence_content`` lets a split reply (several bubbles, one run)
+        store the whole turn as one evidence row while the last bubble keeps
+        its own body; without it the two are the same string.
         """
 
         evidence_id = str(uuid.uuid4())
@@ -328,7 +409,7 @@ class ConversationStore:
                 run_id=run_id,
                 kind="assistant_turn",
                 source=source,
-                content=content,
+                content=evidence_content if evidence_content is not None else content,
                 created_at=now,
             )
         return evidence_id

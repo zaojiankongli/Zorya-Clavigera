@@ -53,12 +53,33 @@ def paragraph_count(reply: str) -> int:
     return len([block for block in reply.split("\n\n") if block.strip()])
 
 
+# The shipped style contract, as substrings of the live ``persona.style`` block.
+# The paragraph half ("2~3 个自然段") was superseded when human pacing replaced
+# one long letter with 1~3 messages (human-pacing-20261015 §3.2 / §3.3): the
+# emotion-first half stayed, the burst shape replaced the paragraph shape. Each
+# marker is independently falsifiable -- a style block that keeps only token
+# mentions but loses the placement rule fails on "单独一行", not on "§§".
+STYLE_CONTRACT_MARKERS: tuple[str, ...] = (
+    "先接住情绪",  # emotion first, never advice first
+    "1~3 条短消息",  # burst shape: one topic per message, 1~3 messages
+    "单独一行",  # placement the runtime's splitter actually requires
+    "「§」",  # the short beat (runs.py::_BURST_SPLIT_RE)
+    "「§§」",  # the long-beat variant (runs.py::_BURST_LONG_MARK)
+)
+
+
 def persona_style_contract_ok() -> bool:
     """The static profile must carry the style/emotion-first contract.
 
     Resolved through ``DEFAULT_PROFILE_ID`` rather than a literal id: an earlier version
     of this check named conversation-v1, so the moment the shipped profile moved on the
     audit would quietly grade the retired one.
+
+    Falsifiable by content: every marker in :data:`STYLE_CONTRACT_MARKERS` must be a
+    substring of the live style block, so deleting a rule from ``STYLE_TEXT`` (or
+    reverting the block to the retired paragraph contract) turns this False. The
+    negative direction is pinned by
+    ``tests/test_persona_dialogue_eval.py::test_style_contract_is_falsifiable_by_content``.
     """
 
     profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
@@ -68,7 +89,7 @@ def persona_style_contract_ok() -> bool:
         (block.text for block in profile.blocks if block.id == "persona.style"),
         "",
     )
-    return "先接住情绪" in style and "2~3 个自然段" in style
+    return all(marker in style for marker in STYLE_CONTRACT_MARKERS)
 
 
 def persona_own_life_contract_ok() -> bool:

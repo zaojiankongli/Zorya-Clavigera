@@ -11,6 +11,7 @@ from sora.application.copresence import CoPresenceStore, JointAttentionStore
 from sora.application.life import InitiativeStore
 from sora.config import PROVIDER_STATUS
 from sora.ipc import CoreContext, create_ipc_app
+from sora.protocol import CommandType
 from sora.store import apply_migrations, create_engine, dispose_engine, health_probe
 
 
@@ -72,6 +73,73 @@ def test_ws_auth_then_hello(ctx: CoreContext) -> None:
         health = ws.receive_json()
         assert health["type"] == "health.state"
         assert health["payload"]["providers"] == PROVIDER_STATUS
+
+
+def test_a_raising_handler_does_not_kill_the_connection(ctx: CoreContext) -> None:
+    """One bad command must not take the whole session down with it.
+
+    `handle_command` had no error boundary and the read loop caught only
+    WebSocketDisconnect, so any handler exception propagated out of the loop and
+    closed the socket. The client's only symptom is a dropped connection: no
+    error frame, nothing naming the command that failed.
+
+    This is reachable without a synthetic handler -- the backup handlers call
+    straight into store code that raises (an encrypted db opened while the vault
+    is sealed), which is exactly the path rounds 6-7 made exercisable.
+    """
+    from sora.ipc import server as ipc_server
+
+    async def _boom(_ctx, _envelope):
+        raise RuntimeError("handler exploded")
+
+    # Patch the registry entry, not the module, so the real dispatch path runs.
+    # Keys are `str(command)` (see `_merged_command_handlers`).
+    ipc_server._REGISTERED_HANDLERS[str(CommandType.HEALTH_GET)] = _boom
+    try:
+        client = TestClient(create_ipc_app(ctx))
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(
+                {
+                    "v": 1,
+                    "id": str(uuid4()),
+                    "revision": 0,
+                    "type": "auth",
+                    "payload": {"token": "test-token-secret"},
+                }
+            )
+            assert ws.receive_json()["type"] == "hello.ack"
+
+            ws.send_json(
+                {
+                    "v": 1,
+                    "id": str(uuid4()),
+                    "revision": 0,
+                    "type": "health.get",
+                    "payload": {},
+                }
+            )
+            reply = ws.receive_json()
+            assert reply["type"] == "error", (
+                "a raising handler produced no error frame; the client just "
+                "loses the connection and cannot tell what failed"
+            )
+            assert reply["payload"]["code"] == "internal_error"
+
+            # And the connection must still work for the next command. `hello` is
+            # served by the same context and touches no optional domain.
+            ws.send_json(
+                {
+                    "v": 1,
+                    "id": str(uuid4()),
+                    "revision": 0,
+                    "type": "hello",
+                    "payload": {},
+                }
+            )
+            assert ws.receive_json()["type"] != "error"
+    finally:
+        ipc_server._REGISTERED_HANDLERS.pop(str(CommandType.HEALTH_GET), None)
+        ipc_server._REGISTERED_HANDLERS.update(ipc_server._merged_command_handlers())
 
 
 def test_ws_presentation_set(ctx: CoreContext) -> None:

@@ -215,3 +215,42 @@ def test_app_logs_the_refusal_with_the_remedy(
     assert any("Nothing was modified" in r.getMessage() for r in caplog.records), (
         "the log must state that the database was not touched"
     )
+
+
+async def test_a_zero_length_file_is_adopted_rather_than_refused(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An empty file holds no data, so creating a fresh database loses nothing.
+
+    This is the deliberate boundary of the refusal: it keys off the plaintext
+    SQLite MAGIC, and a zero-length file has no header, so the guard stays
+    silent. That is the right answer here -- refusing would block a first run
+    after a crash left an empty file behind -- but it is worth pinning, because
+    the shape is close enough to the plaintext case that a future tightening of
+    the condition could start refusing it and break that recovery.
+    """
+    path = tmp_path / "empty.db"
+    path.write_bytes(b"")
+    monkeypatch.setenv("SORA_DB_KEY", DB_KEY)
+
+    engine = await create_engine(path)
+    try:
+        await apply_migrations(engine)
+    finally:
+        await dispose_engine(engine)
+
+    assert path.stat().st_size > 0, "a real database must have been created"
+    assert not header_is_plaintext_sqlite(path), "and it must be encrypted"
+
+
+async def test_the_empty_file_boundary_does_not_claim_plaintext(tmp_path: Path) -> None:
+    """The predicate the guard uses must not report an empty file as plaintext.
+
+    Stated separately from the behaviour above: if `header_is_plaintext_sqlite`
+    ever changed to treat an empty file as plaintext, the guard would start
+    refusing the recovery case, and the test above would be the only thing that
+    noticed. Pinning the predicate too makes the intent explicit.
+    """
+    path = tmp_path / "empty.db"
+    path.write_bytes(b"")
+    assert not header_is_plaintext_sqlite(path)

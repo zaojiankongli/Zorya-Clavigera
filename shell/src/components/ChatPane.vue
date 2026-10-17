@@ -72,7 +72,8 @@ async function toggleTalk() {
       <article v-for="message in messages" :key="message.id" class="chat-row" :class="message.role">
         <span class="chat-role">{{ message.role === 'user' ? '你' : '早空' }}</span>
         <div class="chat-body">{{ message.content || (message.status === 'streaming' ? '…' : '') }}</div>
-        <span v-if="message.status !== 'complete'" class="chat-st">{{ message.status === 'streaming' ? '正在回应' : message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
+        <!-- 状态只属于她自己那侧：你发出去的消息就像正常聊天一样，等她回就是等她回。 -->
+        <span v-if="message.role === 'assistant' && message.status !== 'complete'" class="chat-st">{{ message.status === 'streaming' ? (message.content ? '正在回应' : '正在输入…') : message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
       </article>
     </div>
     <form class="composer" @submit.prevent="submit">
@@ -170,6 +171,19 @@ async function toggleTalk() {
      (56px min-height input, grows on demand). 176px = the empty state's
      measured height + its padding. */
   .chat-log { min-height: 176px; }
+  /* ...but that floor protects exactly ONE thing: the starter chips, which
+     only exist while the log is empty. Once a conversation is on screen it is
+     a 176px reservation that pins the composer to the log's end instead of
+     the conversation card's bottom, so any growth above the pane (the 她的日常
+     card gained 「她今天」 and seven exception buttons this round) is paid for
+     by pushing the send button down -- measured at 390x844: send bottom =
+     724 + card height, while the bottom nav starts at 783. Scoping the floor
+     to the state it protects is what stops a card from being able to move the
+     composer at all; engines without :has() keep the unconditional floor
+     above, which is today's behaviour. */
+  @supports selector(:has(*)) {
+    .chat-log:not(:has(.chat-empty)) { min-height: 0; }
+  }
   /* The keyboard-shortcut hint costs a full composer row (~26px) on a screen
      where the chat log is the thing being squeezed — the 近况 card (D2.2)
      already took ~50px above it. Keyboard hints are meaningless on touch. */

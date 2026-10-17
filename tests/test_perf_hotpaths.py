@@ -538,9 +538,13 @@ async def test_upsert_assertion_repeat_path_stops_at_four_statements(
     prior-assertion read, then an early return.
 
     The three neighbourhood reads become one statement, leaving the fence, the
-    merged read, the prior-assertion read and the new source link: 4. Bounded with
-    headroom, and asserted on the *repeat* call specifically so the win is on the
-    path an ordinary conversation actually takes.
+    merged read, the prior-assertion read and the new source link: 4. The
+    assertion-revision contract adds one more statement on the restated-fact
+    path — the revision bump UPDATE that marks the fact's support as changed —
+    so the repeat path carries the fence, the merged read, the prior read, the
+    source link and the bump: bounded at 5. Asserted on the *repeat* call
+    specifically so the win is on the path an ordinary conversation actually
+    takes; the first-insert path still stops at its own budget.
     """
     eng, counter = await _budget_setup(tmp_path, "assertion-budget.db")
     try:
@@ -569,7 +573,7 @@ async def test_upsert_assertion_repeat_path_stops_at_four_statements(
         )
         repeat_count = counter.count
         assert again is not None and again.id == first.id
-        assert repeat_count <= 4, f"repeat upsert issued {repeat_count} statements"
+        assert repeat_count <= 5, f"repeat upsert issued {repeat_count} statements"
     finally:
         await dispose_engine(eng)
 

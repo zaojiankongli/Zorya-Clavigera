@@ -185,3 +185,131 @@ async def test_registration_existence_is_not_visibility(
     assert prop["state"] == "proposed"
     res = await tools.approve(prop["operation_id"])
     assert res["state"] == "succeeded"
+
+
+# ---------------------------------------------------------------------------
+# The diagnostic surface must agree with the model's actual tool face.
+#
+# Regression: `_ToolRegistryAdapter` read `registry.visible_names()` (the
+# synchronous check_fn world) while the capability gate lives on ToolRuntime
+# and is async. The catalog protocol is sync by design, so the adapter never
+# consulted the gate and reported capability-gated tools as visible -- the
+# settings panel said "she can use this" about a tool the model could not see,
+# the exact inversion the catalog exists to prevent.
+# ---------------------------------------------------------------------------
+
+
+async def test_catalog_diagnostics_agree_with_the_model_schema(
+    store, events, tmp_path: Path
+) -> None:
+    """`healthy` must equal the number of tools the model actually receives.
+
+    This is the assertion the old adapter would have failed: it reported the
+    raw registry's count (2) while the model saw 1.
+    """
+    from sora.capability.assembly import _ToolRegistryAdapter
+
+    out, emit = events
+    reg = ToolRegistry()
+    reg.register(_gated_spec("net.fetch"))
+    reg.register(
+        ToolSpec(
+            name="free_tool",
+            toolset="net",
+            risk="low",
+            requires_approval=False,
+            description="不受门控",
+            parameters={"type": "object", "properties": {}},
+            handler=_echo,
+        )
+    )
+    skills = SkillGrowthStore(store._engine)
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, registry=reg, skills=skills)
+    adapter = _ToolRegistryAdapter(reg, tools)
+
+    defs = await tools.visible_openai_tool_defs()
+    assert adapter.healthy_count() == len(defs), "diagnostic count diverged from the model schema"
+    rows = {r["tool"]: r["visible"] for r in adapter.diagnostics()}
+    assert rows == {"free_tool": True, "web_fetch": False}
+    # entries counts existence, which is a different question from visibility.
+    assert adapter.entries() == 2
+
+
+async def test_catalog_diagnostics_follow_the_capability_turning_on(
+    store, events, tmp_path: Path
+) -> None:
+    """Enabling the capability must move BOTH the schema and the count."""
+    from sora.capability.assembly import _ToolRegistryAdapter
+
+    out, emit = events
+    reg = ToolRegistry()
+    reg.register(_gated_spec("net.fetch"))
+    skills = SkillGrowthStore(store._engine)
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, registry=reg, skills=skills)
+    adapter = _ToolRegistryAdapter(reg, tools)
+
+    defs_before = await tools.visible_openai_tool_defs()
+    assert adapter.healthy_count() == len(defs_before) == 0
+    await skills.register_capability(name="net.fetch", enabled=True)
+    # The snapshot is published by the visibility read, so read it FIRST and
+    # then compare -- evaluating healthy_count() before any read would compare
+    # against "not computed yet" (see the ordering test below).
+    defs_after = await tools.visible_openai_tool_defs()
+    assert adapter.healthy_count() == len(defs_after) == 1
+
+
+async def test_stale_snapshot_is_why_the_adapter_must_be_read_after_a_turn(
+    store, events, tmp_path: Path
+) -> None:
+    """Pin the ordering contract that made the regression invisible.
+
+    ``hidden_tool_names()`` publishes on each visibility read, so a caller that
+    asks for the count *before* any read sees the pre-computation reading. That
+    is deliberate (startup calls ``refresh_visibility()`` once for this reason),
+    but it must be pinned: reading the count first and assuming it is current is
+    exactly how a diagnostic can silently disagree with the model schema.
+    """
+    from sora.capability.assembly import _ToolRegistryAdapter
+
+    out, emit = events
+    reg = ToolRegistry()
+    reg.register(_gated_spec("net.fetch"))
+    skills = SkillGrowthStore(store._engine)
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, registry=reg, skills=skills)
+    adapter = _ToolRegistryAdapter(reg, tools)
+
+    # Before any read: the gate has not run, so the adapter cannot know.
+    assert adapter.healthy_count() == 1
+    # Startup does this once so the settings panel is truthful immediately.
+    await tools.refresh_visibility()
+    assert adapter.healthy_count() == 0
+
+
+async def test_adapter_without_runtime_does_not_invent_a_gate(
+    store, events, tmp_path: Path
+) -> None:
+    """No runtime means no gate to consult: report the registry honestly.
+
+    A bare adapter must not pretend it applied capability gating it cannot see.
+    """
+    from sora.capability.assembly import _ToolRegistryAdapter
+
+    reg = ToolRegistry()
+    reg.register(_gated_spec("net.fetch"))
+    adapter = _ToolRegistryAdapter(reg)
+    assert adapter.healthy_count() == 1, "no runtime -> no gate -> registry view stands"
+    assert adapter.diagnostics() == [{"tool": "web_fetch", "visible": True}]
+
+
+async def test_hidden_names_are_empty_before_the_first_visibility_read(
+    store, events, tmp_path: Path
+) -> None:
+    """"Not computed yet" must not read as "nothing is hidden"."""
+    out, emit = events
+    reg = ToolRegistry()
+    reg.register(_gated_spec("net.fetch"))
+    skills = SkillGrowthStore(store._engine)
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, registry=reg, skills=skills)
+    assert tools.hidden_tool_names() == frozenset(), "published reading starts empty by design"
+    await tools.refresh_visibility()
+    assert tools.hidden_tool_names() == frozenset({"web_fetch"})

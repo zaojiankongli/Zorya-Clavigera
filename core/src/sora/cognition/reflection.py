@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import bindparam, text
@@ -314,17 +314,46 @@ class ReflectionStore:
         return created
 
 
-# name -> (max_rows, keep_days). Trace tables follow the retention spec §6:
-# a recent window keeps full traces, and nothing here silently deletes user
-# memory. "evidence" is observe-only because raw evidence is append-only.
-# policy name -> (table, id column, mode). mode is "archive" (keep the row,
+def _surplus_count(total: int, max_rows: int, aged: int) -> int:
+    """How many of the *oldest* rows a policy must shed.
+
+    The rows to remove are ``(over capacity) UNION (past keep_days)``. Both kinds
+    are the oldest rows, so the union is exactly the oldest ``n`` for the ``n``
+    computed here -- callers order by ``created_at ASC`` and take ``n``, which is
+    what makes the union expressible as a single LIMIT.
+
+    Capacity is a hard ceiling and age is an additional trigger, so the union is
+    the larger of the two surpluses, each measured against the same ordered rows:
+
+    - ``overflow`` = ``total - max_rows`` (the oldest rows above the ceiling)
+    - ``aged``     = rows past ``keep_days`` (also the oldest ones)
+
+    ``overflow + aged`` is wrong: when the old rows are *also* the over-ceiling
+    rows -- the common case, since both are the oldest -- it counts them twice and
+    removes more than the union. That would shed recent rows the policy promised
+    to keep.
+    """
+    capacity = max(int(total) - max(int(max_rows), 0), 0)
+    return max(capacity, max(int(aged), 0))
+
+
+# Trace tables follow the retention spec §6: a recent window keeps full traces,
+# and nothing here silently deletes user memory. "evidence" is observe-only
+# because raw evidence is append-only.
+#
+# name -> (table, id column, mode, time column). mode is "archive" (keep the row,
 # change status), "trim" (delete derived diagnostics), or "observe" (report
 # only, because the table is an append-only ledger of raw evidence).
-_POLICY_TARGETS: dict[str, tuple[str, str, str]] = {
-    "evidence": ("evidence_events", "id", "observe"),
-    "reflections": ("reflections", "reflection_id", "archive"),
-    "retrieval_trace": ("memory_retrieval_traces", "id", "trim"),
-    "commit_trace": ("commit_traces", "id", "trim"),
+#
+# The time column is named per policy rather than assumed to be `created_at`:
+# `evidence_events` has only `occurred_at`/`recorded_at`, so a blanket
+# `WHERE created_at < ?` would raise on the very table that must never be aged
+# out. `None` means the policy has no age rule at all.
+_POLICY_TARGETS: dict[str, tuple[str, str, str, str | None]] = {
+    "evidence": ("evidence_events", "id", "observe", None),
+    "reflections": ("reflections", "reflection_id", "archive", "created_at"),
+    "retrieval_trace": ("memory_retrieval_traces", "id", "trim", "created_at"),
+    "commit_trace": ("commit_traces", "id", "trim", "created_at"),
 }
 
 # Rows per archived write. Well under SQLITE_MAX_VARIABLE_NUMBER (32766 here) so a
@@ -373,13 +402,13 @@ class RetentionStore:
                     text("SELECT name, max_rows, keep_days, enabled FROM retention_policies")
                 )
             ).all()
-        for name, max_rows, _keep, enabled in pols:
+        for name, max_rows, keep_days, enabled in pols:
             if not int(enabled):
                 continue
             plan = _POLICY_TARGETS.get(name)
             if plan is None:
                 continue
-            table, id_col, mode = plan
+            table, id_col, mode, time_col = plan
             async with self._engine.begin() as conn:
                 # Capacity pressure is about the *live* surface. Counting closed
                 # rows too would report overflow against rows nobody can read, and
@@ -392,7 +421,41 @@ class RetentionStore:
                 ).scalar_one()
                 overflow = int(total) - int(max_rows)
                 count = 0
-                if overflow > 0:
+
+                # Age rule (`keep_days`). The column existed and was selectable
+                # since the first retention slice but nothing ever read it, so an
+                # operator who set it got silence -- while the spec's §6 asks for
+                # exactly this ("a recent window keeps full traces"). Enforced
+                # here through the *same* per-mode handling as capacity, so no new
+                # deletion semantics are introduced: reflections are archived (row
+                # kept, status changed), traces are trimmed (derived diagnostics),
+                # and evidence is never touched (append-only, and it has no
+                # `created_at` -- hence the per-policy time column).
+                aged = 0
+                cutoff: str | None = None
+                if time_col is not None and int(keep_days) > 0:
+                    # ISO-8601 strings compare lexicographically in the same
+                    # order as the instants they encode, which is what the
+                    # capacity path already relies on when it orders by
+                    # `created_at`; so the cutoff is built in the same form.
+                    cutoff = (
+                        datetime.now(UTC) - timedelta(days=int(keep_days))
+                    ).isoformat()
+                    aged = int(
+                        (
+                            await conn.execute(
+                                text(
+                                    f"SELECT COUNT(*) FROM {table}{scope}"
+                                    + (" AND " if scope else " WHERE ")
+                                    + f"{time_col} < :cutoff"
+                                ),
+                                {"cutoff": cutoff},
+                            )
+                        ).scalar_one()
+                    )
+                if overflow <= 0 and aged <= 0:
+                    count = 0
+                else:
                     if mode == "archive":
                         # Reflections keep their row; status carries the state.
                         #
@@ -407,13 +470,22 @@ class RetentionStore:
                         #   at exactly the ceiling (100), and `invalidated` rows are
                         #   untouched (16,667) because `scope` filtered both the
                         #   count and the candidates.
+                        # The candidate set is "over capacity OR too old": the age
+                        # rule (`keep_days`) rides the same per-mode handling as
+                        # capacity instead of adding a second deletion path, so
+                        # reflections are still archived (row kept) rather than
+                        # deleted. Both kinds of surplus row are the oldest ones,
+                        # so taking the oldest `_surplus_count(...)` is equivalent
+                        # to the union; the arithmetic lives in one helper so the
+                        # archive and trim paths cannot drift apart.
+                        limit = _surplus_count(total, max_rows, aged)
                         rows = (
                             await conn.execute(
                                 text(
                                     f"SELECT {id_col} FROM {table}{scope} "
                                     "ORDER BY created_at ASC LIMIT :n"
                                 ),
-                                {"n": overflow},
+                                {"n": limit},
                             )
                         ).all()
                         ids = [row[0] for row in rows]
@@ -438,17 +510,38 @@ class RetentionStore:
                         # larger than that would fail the whole retention run;
                         # a subquery has no such ceiling and needs no round trip
                         # to fetch the ids first.
-                        result = await conn.execute(
-                            text(
+                        #
+                        # The subquery is deliberately NOT filtered by the age
+                        # predicate, and `limit` counts rows rather than being
+                        # "whichever surplus is larger":
+                        #
+                        #   the rows to remove are (over capacity) UNION (past
+                        #   keep_days), and both kinds are the oldest ones.
+                        #
+                        # `max(overflow, aged)` is wrong when the two sets do not
+                        # overlap: with 40k rows, a 10-row ceiling and every row
+                        # "past keep_days", it removes 40k and empties the table
+                        # instead of keeping the newest 10. `overflow + aged`
+                        # double-counts the overlap and can also overshoot. So the
+                        # kept count is derived directly: keep at least max_rows,
+                        # and additionally keep anything inside the window.
+                        # Filtering the subquery by age instead would drop every
+                        # row that is merely over capacity (the age `WHERE` matches
+                        # nothing, and the trim silently does nothing) -- caught by
+                        # tests/test_retention_maintenance.py, whose fixture dates
+                        # its traces inside the 30-day default window.
+                        limit = _surplus_count(total, max_rows, aged)
+                        result = await conn.execute(                            text(
                                 f"DELETE FROM {table} WHERE rowid IN ("
-                                f"  SELECT rowid FROM {table} ORDER BY created_at ASC LIMIT :n"
+                                f"  SELECT rowid FROM {table}"
+                                f" ORDER BY created_at ASC LIMIT :n"
                                 f")"
                             ),
-                            {"n": overflow},
+                            {"n": limit},
                         )
                         count = int(result.rowcount or 0)
                     else:
-                        count = overflow  # observe only: raw evidence is append-only
+                        count = aged if aged > 0 else overflow  # observe only: append-only
                 aid = str(uuid.uuid4())
                 action = {"archive": "archive", "trim": "trim", "observe": "observe_only"}[mode]
                 await conn.execute(

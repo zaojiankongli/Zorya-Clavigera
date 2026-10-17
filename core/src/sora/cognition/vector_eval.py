@@ -135,7 +135,11 @@ async def _run_vector_case(case: dict[str, Any]) -> tuple[bool, dict[str, Any]]:
                         "target_type": "assertion",
                         "target_id": assertion.id,
                         "vector": pack_f32(vector),
-                        "source_revision": 0,
+                        # The revision the assertion actually sits at. A seeded 0
+                        # would now be refused by the read gate (source_revision
+                        # must equal a.revision), so the eval would measure its
+                        # own staleness policy instead of rerank quality.
+                        "source_revision": int(getattr(assertion, "revision", 0)),
                         "updated_at": "2026-01-01T00:00:00+00:00",
                     }
                 )

@@ -454,8 +454,17 @@ async def test_configured_vectors_cannot_override_fts_time_or_abstain(
     assert old_name and tea and new_name and coffee
     # The old name is geometrically nearest to "现在怎么称呼", and coffee is
     # nearest to a color question. Neither may enter unless FTS already selected it.
-    # Supersede normally drops the old cache, so this row is a stale vector that
-    # fusion must still refuse.
+    # The seeded row is deliberately stale on STATUS (the assertion is superseded),
+    # not on revision: source_revision names the revision the vector was built
+    # from, so it must equal the assertion's real revision for the read gate to
+    # even see the row. The fusion refusal this test pins is about status.
+    async with engine.connect() as conn:
+        old_revision = (
+            await conn.execute(
+                text("SELECT revision FROM assertions WHERE id = :id"),
+                {"id": old_name.id},
+            )
+        ).scalar_one()
     async with engine.begin() as conn:
         await conn.execute(
             text(
@@ -464,10 +473,10 @@ async def test_configured_vectors_cannot_override_fts_time_or_abstain(
                     (cache_id, space_id, generation, target_type, target_id,
                      vector, source_revision, updated_at)
                 VALUES ('stale-old-name', 'assertions-v1', 1, 'assertion', :tid,
-                        :vec, 0, '2026-09-22T00:00:00+00:00')
+                        :vec, :rev, '2026-09-22T00:00:00+00:00')
                 """
             ),
-            {"tid": old_name.id, "vec": pack_f32([1.0, 0.0])},
+            {"tid": old_name.id, "vec": pack_f32([1.0, 0.0]), "rev": int(old_revision)},
         )
     await idx.enqueue_upsert(
         space_id="assertions-v1", target_type="assertion", target_id=new_name.id, vector=[0.2, 0.1]

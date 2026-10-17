@@ -136,6 +136,18 @@ RunController 端到端只发可见工具/存在≠可见）。定向
 ../tests/test_tool_registry.py ../tests/test_prompt_stability.py`
 → 24 passed。
 
+> **补记（2026-10-17）：本节的「已完成」当时只覆盖了门本身，没有覆盖读数。**
+> 上面 6 条用例**全部**直接测 `ToolRuntime.visible_*`，**没有一条**测
+> catalog 适配器 `_ToolRegistryAdapter`。而适配器读的是同步的
+> `registry.visible_names()`，从未咨询异步的能力门——于是
+> `capabilities.list` 把被门控隐藏的工具报成 healthy/visible，
+> 与模型实际 schema **反着**。已在
+> `capability-diagnostic-agreement-20261017.md` 修复并补 4 条用例
+> （含负对照：改回旧写法后 3 条新用例红、8 条旧用例仍绿）。
+> 门（`ToolRuntime`）的实现本来就是对的，坏的只有**给用户看的那个数**。
+> 教训与本仓既有纪律一致：**集成路径上的一句"已完成"，要用装配后的对象验证，
+> 而不是用自建 fixture 验证。**
+
 ### 6.1 SP 稳定前缀不变量（已完成，2026-10-10）
 
 现状核查：`persona/assembly.py` 的 base = 静态 profile 文本 + nickname/offline

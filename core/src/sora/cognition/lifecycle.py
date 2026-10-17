@@ -564,7 +564,8 @@ async def invalidate_assertions(
     for aid in affected:
         await conn.execute(
             text("""
-                UPDATE assertions SET status = 'deleted', updated_at = :ts WHERE id = :id
+                UPDATE assertions SET status = 'deleted', revision = revision + 1,
+                    updated_at = :ts WHERE id = :id
             """),
             {"id": aid, "ts": now},
         )

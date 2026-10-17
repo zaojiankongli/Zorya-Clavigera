@@ -39,6 +39,14 @@ const mimoVoice = ref("");
 
 // --- 感知槽（perceive）：ASR（同上） ---
 
+// --- 外部渠道（qq-official-adapter）：QQ 官方机器人凭据 ---
+const qqAppId = ref("");
+const qqAppSecret = ref("");
+const qqAllowedSenders = ref("");
+// One-time openid discovery window. Off by default; only ever meaningful with an
+// EMPTY allowed-senders list, and the Core ignores it if that list is filled in.
+const qqPairing = ref(false);
+
 // --- 记忆向量（embedding，独立） ---
 const embeddingBaseUrl = ref("");
 const embeddingModel = ref("");
@@ -59,6 +67,10 @@ function fill(config: Record<string, string>) {
   embeddingBaseUrl.value = config.SORA_EMBEDDING_BASE_URL || "";
   embeddingModel.value = config.SORA_EMBEDDING_MODEL || "";
   embeddingApiKey.value = config.SORA_EMBEDDING_API_KEY || "";
+  qqAppId.value = config.SORA_QQ_APP_ID || "";
+  qqAppSecret.value = config.SORA_QQ_APP_SECRET || "";
+  qqAllowedSenders.value = config.SORA_QQ_ALLOWED_SENDERS || "";
+  qqPairing.value = ["1", "true", "yes", "on"].includes((config.SORA_QQ_PAIRING || "").trim().toLowerCase());
 }
 
 async function load() {
@@ -121,6 +133,16 @@ async function save() {
     set("SORA_EMBEDDING_BASE_URL", embeddingBaseUrl.value);
     set("SORA_EMBEDDING_MODEL", embeddingModel.value);
     set("SORA_EMBEDDING_API_KEY", embeddingApiKey.value);
+    // QQ official-bot adapter. Empty app id/secret means "not configured": the
+    // adapter opens no outbound connection at all, so clearing these is a
+    // supported way to turn the channel off, not a broken half-config.
+    set("SORA_QQ_APP_ID", qqAppId.value);
+    set("SORA_QQ_APP_SECRET", qqAppSecret.value);
+    set("SORA_QQ_ALLOWED_SENDERS", qqAllowedSenders.value);
+    // The pairing switch always sends its real value: "" is the explicit
+    // "delete this key" that the merge layer treats as remove, which is exactly
+    // what "window closed" means on disk.
+    set("SORA_QQ_PAIRING", qqPairing.value ? "1" : "");
     await invoke("provider_config_set", { config: payload });
     await props.restart();
     await load();
@@ -194,6 +216,17 @@ onMounted(load);
           在 <code>config/provider-env.json</code> 配 <code>SORA_OMNI_REALTIME_*</code> /
           <code>SORA_ASR_*</code>（密钥建议经 DPAPI 加密），保存本页设置不会动它们。
         </p>
+      </div>
+      <div class="provider-block">
+        <h4>外部渠道：QQ 官方机器人（可选）</h4>
+        <p class="muted">
+          留空即关闭：不建立任何出站连接，<code>native_adapters</code> 也不会列出
+          <code>qq</code>。凭据按 DPAPI 加密落盘，不进日志与状态载荷。
+          保存后重启 Core 生效。<strong>真实 QQ 收发尚未验收</strong>，需用你自己的机器人凭据联调。
+        </p>
+        <label class="field"><span>机器人 AppID</span><input v-model="qqAppId" type="text" placeholder="QQ 开放平台机器人 AppID" autocomplete="off" /></label>
+        <label class="field"><span>AppSecret</span><input v-model="qqAppSecret" :type="showKeys ? 'text' : 'password'" placeholder="机器人 AppSecret" autocomplete="off" /></label>
+        <label class="field"><span>允许的发送者</span><input v-model="qqAllowedSenders" type="text" placeholder='JSON 数组，如 ["openid"]；留空则用本地网关的 qq 绑定' autocomplete="off" /></label>
       </div>
       <div class="provider-block">
         <h4>记忆向量检索（可选）</h4>

@@ -32,6 +32,7 @@ from sora.application.life_loop import (
     run_care_offer_producer,
     run_goal_wait_producer,
     run_life_producers,
+    run_schedule_exception_producer,
     surface_new_candidates,
 )
 from sora.application.onboarding import OnboardingService
@@ -63,6 +64,7 @@ from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.continuity.vault import Vault
 from sora.gateway import GatewayConfig, LocalChannelGateway
+from sora.gateway.config import QqBotConfig
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, create_ipc_app, generate_token
@@ -76,10 +78,12 @@ from sora.ports.voice import list_voice_profiles, voice_profile_from_env
 from sora.presence.agenda import AgendaStore
 from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.energy import EnergyStore
+from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
+    PlaintextDatabaseWithKeyError,
     SchemaTooNewError,
     apply_migrations,
     create_engine,
@@ -198,8 +202,34 @@ async def open_store(
     # Replace Restore must complete before the engine opens (instance-continuity §4)
     pending = apply_pending_restore(paths)
     if pending is not None:
-        logger.warning("applied pending restore: %s", pending)
-    engine = await create_engine(paths.db_path)
+        if pending.get("deferred"):
+            # Expected for a privacy vault, which is still sealed at this point:
+            # the restore needs the page key, so it waits for unlock instead of
+            # being recorded as a failure. Saying so keeps "nothing happened" from
+            # looking like a broken feature.
+            logger.warning(
+                "pending restore deferred until the vault is unlocked: %s", pending
+            )
+        else:
+            logger.warning("applied pending restore: %s", pending)
+    try:
+        engine = await create_engine(paths.db_path)
+    except PlaintextDatabaseWithKeyError:
+        # 11.6: a page key is configured but this database is unencrypted.
+        # A bare traceback buries the one sentence that tells the user what to
+        # do (measured: 26 lines of stack with the explanation last), and the
+        # remedy -- unset the key -- is the opposite of what the documented
+        # override suggested. Say it in the log, then re-raise so the process
+        # still exits nonzero rather than continuing with no database.
+        logger.error(
+            "refusing to start: a page key is configured but %s is not an "
+            "encrypted database. SQLCipher cannot read a plaintext file, and "
+            "encrypting an existing database is a conversion, not a setting. "
+            "Nothing was modified. Unset SORA_DB_KEY (or clear the vault) to "
+            "keep using this data.",
+            paths.db_path.name,
+        )
+        raise
     try:
         applied = await apply_migrations(engine)
     except SchemaTooNewError as exc:
@@ -406,6 +436,10 @@ async def run_forever(
     # needs-signal-slice §1: eight regulation signals, seeded neutral.
     needs = NeedsStore(engine)
     await needs.ensure_schema()
+    # her-day slice: the factual record of what she actually did today (a
+    # finished step's artifact, a recorded schedule exception).
+    life_day = LifeDayStore(engine)
+    await life_day.ensure_schema()
     # agenda-reminder (goals-life §7): the plan view over commitments she
     # already holds, plus the sweep that closes the ones that missed their
     # window. No table of its own -- it projects intentions and next steps.
@@ -478,6 +512,9 @@ async def run_forever(
         # object the heartbeat, the step service and the diagnostic all read.
         autonomy_policy=effective_autonomy.policy,
         autonomy_budget=autonomy_budget,
+        # The ledger the caps above are measured against. Without it the shell's
+        # background-budget read had no store to call and reported None.
+        autonomy_ledger=budget,
         autonomy_config=autonomy_config,
         chat_budget=chat_budget,
         chat_budget_limits=chat_budget_limits,
@@ -496,6 +533,9 @@ async def run_forever(
         inner=inner,
         world=world,
         skills=skills,
+        # Same store the tool runtime uses: the IPC surface needs it to satisfy
+        # §15's "用户 can view/disable/delete each skill", which had no command.
+        skill_store=skill_store,
         simulation=simulation,
         reflection=reflection,
         retention=retention,
@@ -504,6 +544,7 @@ async def run_forever(
         needs=needs,
         agenda=agenda,
         energy=energy,
+        life_day=life_day,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),
@@ -549,8 +590,26 @@ async def run_forever(
     # already happened before ctx construction.
     from sora.capability.assembly import mount_tool_domain
 
-    mount_tool_domain(_capability_catalog, tool_runtime.registry)
+    # Pass the runtime, not just the registry: the capability gate is async and
+    # lives on the runtime, so the catalog's count is only truthful when it can
+    # read the published gate result (see _ToolRegistryAdapter).
+    mount_tool_domain(_capability_catalog, tool_runtime.registry, tool_runtime)
+    # Publish the gate reading before the first turn, so the settings/diagnostic
+    # surface reports the model's real tool face from startup rather than an
+    # empty "nothing hidden yet" that reads as "nothing is hidden".
+    await tool_runtime.refresh_visibility()
     committer = CognitiveCommitter(engine)
+    # Reply pacing (2026-10-15): in the product the hold is a tendency; the
+    # e2e harness runs SORA_PACING=off so a night run behaves like a day run.
+    from sora.presence.reply_pacing import ReplyPacing
+
+    reply_pacing = ReplyPacing.from_env()
+    logger.info(
+        "reply pacing holds=%s peek_busy=%s dawdle=%s",
+        reply_pacing.holds,
+        reply_pacing.peek_busy,
+        reply_pacing.dawdle,
+    )
     runs = RunController(
         conversations,
         model,
@@ -571,8 +630,10 @@ async def run_forever(
         identity=identity,
         reflection=reflection,
         companion_life=companion_life,
+        pacing=reply_pacing,
         needs=needs,
         energy=energy,
+        life_day=life_day,
         tools=tool_runtime,
         skill_store=skill_store,
         committer=committer,
@@ -637,6 +698,17 @@ async def run_forever(
             return ProducerReport()
         return await run_goal_wait_producer(now=now, goals=goals, initiatives=initiatives)
 
+    # life-schedule slice: her own schedule exception. A rest day on which she
+    # still has unfinished companion-owned work becomes a recorded ``workday``
+    # -- silent (no candidate), bounded to one decision per day by the override
+    # it writes, and skipped entirely whenever any override is already set.
+    async def _run_schedule_exception(now, companion_life, activity):  # type: ignore[no-untyped-def]
+        return await run_schedule_exception_producer(
+            now=now,
+            companion_life=companion_life,
+            activity=activity,
+        )
+
     # Per-tick scratch shared with _life_tick below: how many candidates the
     # other producers produced. A dict rather than a nonlocal because the
     # handler is built here and read in the tick loop.
@@ -672,6 +744,15 @@ async def run_forever(
             producer_id="goal_wait",
             handler=_run_goal_wait,
             requires=("goals", "initiatives"),
+        )
+    )
+    # The schedule exception is a side effect, not a candidate: the tick loop
+    # surfaces nothing for this producer, and the write itself is the record.
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="schedule_exception",
+            handler=_run_schedule_exception,
+            requires=("companion_life", "activity"),
         )
     )
     # B2 life heartbeat: a single asyncio task ticking the life paths. The loop
@@ -837,7 +918,21 @@ async def run_forever(
     # a failed gateway build never leaves a ticking heartbeat behind.
     ctx.autonomy_start_heartbeat = life_loop.start
     ctx.autonomy_heartbeat_running = life_loop.running
-    gateway = LocalChannelGateway(ctx, engine, GatewayConfig.from_env(shell_token=auth_token))
+    gateway_config = GatewayConfig.from_env(shell_token=auth_token)
+    # The QQ adapter is outbound (QQ pushes events to us), so it does not share
+    # the loopback listener's enablement: a user can run the official QQ bot
+    # without turning the local bridge on, and vice versa. It is held by the
+    # gateway so start()/close() below own its lifecycle in one place -- nothing
+    # is added to CoreContext (tests/test_core_context_contract.py would reject
+    # an undeclared attribute, and a declared-but-unread one must be deleted).
+    # Credentials absent => qq_config.configured is False => no adapter object,
+    # no connection, and "qq" never appears in native_adapters.
+    gateway = LocalChannelGateway(
+        ctx,
+        engine,
+        gateway_config,
+        qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
+    )
     ctx.gateway = gateway
     app = create_ipc_app(ctx)
     # The shell reserves stdout for READY and may close its reader after startup.
@@ -873,11 +968,23 @@ async def run_forever(
 
     logger.info("starting core providers=%s", provider_status)
     _life_snapshot_task: asyncio.Task[None] | None = None
+    _deferred_pump_task: asyncio.Task[None] | None = None
     try:
         # Started here rather than at construction so a failed gateway build
         # never leaves a ticking heartbeat behind.
         if heartbeat_should_run(autonomy_enabled(), ctx.autonomy_policy):
             life_loop.start()
+        # Deferred reply: a restart can happen with messages that were parked
+        # while she was busy; deliver them once, then let the pump watch for
+        # the moment the busy override ends.
+        try:
+            await runs.flush_deferred()
+        except Exception:  # noqa: BLE001 - parked rows survive; the pump retries
+            logger.debug("startup deferred delivery failed", exc_info=True)
+        _deferred_pump_task = asyncio.create_task(
+            _pump_forever(runs.flush_deferred, interval_s=30.0),
+            name="deferred-reply-pump",
+        )
         # The snapshot pump is presence, not autonomy: always on, so the
         # life card follows her state even with the heartbeat disabled.
         _life_snapshot_task = asyncio.create_task(
@@ -891,6 +998,8 @@ async def run_forever(
         # observe disappear -- gateway, embedding, then engine. The pump
         # stops with it.
         await life_loop.stop()
+        if _deferred_pump_task is not None:
+            _deferred_pump_task.cancel()
         if _life_snapshot_task is not None:
             _life_snapshot_task.cancel()
         await gateway.close()

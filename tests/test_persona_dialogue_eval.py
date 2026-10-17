@@ -209,3 +209,71 @@ def test_registry_profile_backs_the_style_contract() -> None:
     profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select("conversation-v1")
     assert profile is not None
     assert persona_style_contract_ok() is True
+
+
+def test_style_contract_is_falsifiable_by_content(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The contract must fail when the rule is removed, not only when it is worded.
+
+    Two directions, both driven through the public check (not by re-implementing
+    it here):
+      * positive -- the shipped style block satisfies every declared marker;
+      * negative -- dropping any single marker, and reverting the whole block to
+        the retired paragraph contract, all return False. A check that cannot go
+        False (an always-true rate) would pass the first assertion alone.
+    """
+
+    import sora.persona.dialogue_eval as dialogue_eval
+    from sora.persona.dialogue_eval import STYLE_CONTRACT_MARKERS
+    from sora.persona.registry import (
+        DEFAULT_PERSONA_PROFILE_REGISTRY,
+        PersonaBlockSpec,
+        PersonaProfile,
+        PersonaProfileRegistry,
+    )
+
+    assert STYLE_CONTRACT_MARKERS, "the marker table must not be empty"
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select("conversation-v1")
+    assert profile is not None
+    style = next(b.text for b in profile.blocks if b.id == "persona.style")
+    assert all(marker in style for marker in STYLE_CONTRACT_MARKERS)
+
+    non_style = tuple(b for b in profile.blocks if b.id != "persona.style")
+
+    def _registry_with(style_text: str) -> PersonaProfileRegistry:
+        return PersonaProfileRegistry().register(
+            PersonaProfile(
+                id="conversation-v1",
+                version="1",
+                blocks=(
+                    *non_style,
+                    PersonaBlockSpec(
+                        id="persona.style",
+                        version="1",
+                        order=20,
+                        section="persona",
+                        text=style_text,
+                    ),
+                ),
+            )
+        )
+
+    for marker in STYLE_CONTRACT_MARKERS:
+        mutated = _registry_with(style.replace(marker, ""))
+        monkeypatch.setattr(
+            dialogue_eval, "DEFAULT_PERSONA_PROFILE_REGISTRY", mutated
+        )
+        assert dialogue_eval.persona_style_contract_ok() is False, (
+            f"removing {marker!r} from STYLE_TEXT must break the contract"
+        )
+
+    # The contract the burst rule replaced: emotion-first still present, but the
+    # paragraph shape is not the shipped contract any more.
+    retired = (
+        "回复风格：\n"
+        "- 想说多件事时拆成 2~3 个自然段，段间空行。\n"
+        "- 对方情绪低落时先接住情绪。"
+    )
+    monkeypatch.setattr(
+        dialogue_eval, "DEFAULT_PERSONA_PROFILE_REGISTRY", _registry_with(retired)
+    )
+    assert dialogue_eval.persona_style_contract_ok() is False

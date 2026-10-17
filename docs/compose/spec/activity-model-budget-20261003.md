@@ -185,6 +185,13 @@ UI 与设置页暴露预算、`cancel_latency` 类的前台抢占接线。
 - **不宣称 exactly-once**：本地最多一次成功可验证；远端计费最多一次
   **不能**由客户端保证。`max_transport_attempts=1` 只保证适配器不自发重发。
 - **钱没有单价**：预算是 token 数量上限，不是金额上限。
-- `recover_interrupted()` 依旧**未在 app.py 启动时调用**（R1 起就记着）。
+- ~~`recover_interrupted()` 依旧**未在 app.py 启动时调用**（R1 起就记着）。~~
+  **此条已过时（2026-10-17 核实）**：`app.py:388` 确实调用它。这正是本轮追出
+  缺陷的前提——它**真的**在跑，所以每次非正常退出都会把在途 step 的预留改成
+  `unknown`。该状态的收尾入口（`reconcile` 的 IPC 命令）与可见面（`autonomy.status`
+  的 `stranded`）见 `budget-unknown-reconciliation-releases-20261017.md` 与
+  `stranded-holds-visible-and-reconcilable-20261017.md`。
+  **教训**：一条"未做"的限制记录会**悄悄变成假话**——功能被别人接上了，而限制清单
+  没人回头改。限制清单本身也需要被验证，不能只往下追加。
 - 真模型、干净机、原生双窗、签名照旧未验收。C1 记忆检索评测的
   `expected 15 cases, parsed 8` 仍是接手前既有问题（见 R1 切片 §S7 的 stash 对照）。

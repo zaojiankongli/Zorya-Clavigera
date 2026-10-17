@@ -96,6 +96,38 @@ async def life_recent(activity: Any, _user_text: str) -> str | None:
     )
 
 
+async def life_today(life_day: Any, _user_text: str) -> str | None:
+    """What she actually did today, from the day record (her-day slice).
+
+    One row per fact that already happened and is stored elsewhere (a finished
+    step's artifact, a recorded schedule exception), so 「今天我…」 may only
+    quote a row. An empty day contributes nothing: inventing an afternoon is
+    exactly what this line exists to prevent.
+    """
+    if life_day is None:
+        return None
+    try:
+        rows = await life_day.today(limit=4)
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    if not rows:
+        return None
+    lines: list[str] = []
+    for row in rows:
+        line = str(row.get("summary", "")).strip()
+        if not line:
+            continue
+        if len(line) > 72:
+            line = line[:71].rstrip() + "…"
+        lines.append(f"- {line}")
+    if not lines:
+        return None
+    return (
+        "她今天真实做过的事（当天事实记录，按发生顺序，可追溯；没说过的不要编）：\n"
+        + "\n".join(lines)
+    )
+
+
 async def committer_snapshot(committer: Any, _user_text: str) -> str | None:
     if committer is None:
         return None

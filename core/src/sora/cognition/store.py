@@ -90,6 +90,7 @@ class Assertion:
     importance_level: int = 0
     event_time: str | None = None
     event_time_order: float | None = None
+    revision: int = 0
 
     def display(self) -> str:
         return f"{self.subject}:{self.predicate}={self.object}"
@@ -413,6 +414,15 @@ class CognitionStore:
             for row in prior:
                 if row["predicate"] == predicate and row["object"] == object:
                     if source_evidence_id:
+                        # Site 2 (assertion-revision-index spec §2.2): the fact's
+                        # *support* changed, so the row's revision must move whether
+                        # this evidence attaches for the first time or restates the
+                        # slot with a NEW source. The old arm only bumped when
+                        # source_evidence_id was NULL, so a restated fact kept its old
+                        # revision and every cached vector for it looked current.
+                        changed_support = row["source_evidence_id"] is None or str(
+                            source_evidence_id
+                        ) != str(row["source_evidence_id"])
                         await conn.execute(
                             text("""
                             INSERT OR IGNORE INTO assertion_sources
@@ -420,10 +430,11 @@ class CognitionStore:
                         """),
                             {"a": row["id"], "e": source_evidence_id, "ts": now},
                         )
-                        if row["source_evidence_id"] is None:
+                        if changed_support:
                             await conn.execute(
                                 text("""
                                 UPDATE assertions SET source_evidence_id = :ev, confidence = :c,
+                                    revision = revision + 1,
                                     updated_at = :ts WHERE id = :id
                             """),
                                 {
@@ -438,6 +449,7 @@ class CognitionStore:
                                 "source_evidence_id": source_evidence_id,
                                 "confidence": confidence,
                                 "updated_at": now,
+                                "revision": int(row["revision"]) + 1,
                             }
                     if importance is not None:
                         same_signal = (
@@ -507,9 +519,9 @@ class CognitionStore:
                     """
                     INSERT INTO assertions
                         (id, subject, predicate, object, confidence, status,
-                         source_evidence_id, created_at, updated_at, superseded_by)
+                         source_evidence_id, created_at, updated_at, superseded_by, revision)
                     VALUES
-                        (:id, :s, :p, :o, :c, :st, :ev, :ts, :ts, :superseded_by)
+                        (:id, :s, :p, :o, :c, :st, :ev, :ts, :ts, :superseded_by, 1)
                     """
                 ),
                 {
@@ -576,6 +588,10 @@ class CognitionStore:
             importance_level=int(importance.level) if importance is not None else 0,
             event_time=evidence_occurred_at if source_evidence_id else now,
             event_time_order=evidence_event_jd,
+            # Born at revision 1 (spec §2.2 site 1). The dataclass is the baseline
+            # every later revision comparison reads; leaving the default 0 here
+            # made freshly written facts look pre-migration stale.
+            revision=1,
         )
 
     async def search_active(
@@ -645,7 +661,7 @@ class CognitionStore:
                             """
                             SELECT a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
                                    a.source_evidence_id, a.created_at, a.updated_at,
-                                   COALESCE(sal.level, 0) AS importance_level
+                                   COALESCE(sal.level, 0) AS importance_level, a.revision
                             FROM assertions a
                             LEFT JOIN assertion_salience sal
                               ON sal.assertion_id = a.id AND sal.status = 'active'
@@ -670,6 +686,7 @@ class CognitionStore:
                 created_at=row["created_at"],
                 updated_at=row["updated_at"],
                 importance_level=int(row["importance_level"]),
+                revision=int(row["revision"]),
             )
             for row in rows
         }
@@ -705,7 +722,8 @@ class CognitionStore:
                         """
                         SELECT a.id, a.subject, a.predicate, a.object, a.confidence,
                                a.status, a.source_evidence_id, a.created_at, a.updated_at,
-                               sal.level AS importance_level, sal.basis AS salience_basis
+                               sal.level AS importance_level, sal.basis AS salience_basis,
+                               a.revision AS revision
                         FROM assertions a
                         JOIN assertion_salience sal
                           ON sal.assertion_id = a.id AND sal.status = 'active'
@@ -733,6 +751,7 @@ class CognitionStore:
                 created_at=r[7],
                 updated_at=r[8],
                 importance_level=int(r[9]),
+                revision=int(r[11]),
             )
             for r in rows
         ]
@@ -745,7 +764,7 @@ class CognitionStore:
                         """
                         SELECT a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
                                a.source_evidence_id, a.created_at, a.updated_at,
-                               COALESCE(sal.level, 0) AS importance_level
+                               COALESCE(sal.level, 0) AS importance_level, a.revision
                         FROM assertions a
                         LEFT JOIN assertion_salience sal
                           ON sal.assertion_id = a.id AND sal.status = 'active'
@@ -769,6 +788,7 @@ class CognitionStore:
                 created_at=r[7],
                 updated_at=r[8],
                 importance_level=int(r[9]),
+                revision=int(r[10]),
             )
             for r in rows
         ]
@@ -1053,7 +1073,7 @@ async def _retire_assertion(
     await conn.execute(
         text("""
             UPDATE assertions
-            SET status = :st, superseded_by = :new, updated_at = :ts
+            SET status = :st, superseded_by = :new, revision = revision + 1, updated_at = :ts
             WHERE id = :id
         """),
         {"st": AssertionStatus.SUPERSEDED.value, "new": replaced_by, "ts": now, "id": assertion_id},

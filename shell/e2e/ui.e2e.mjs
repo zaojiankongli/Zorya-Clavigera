@@ -54,6 +54,9 @@ async function spawnCore(dataDir) {
   const venvPy = path.join(REPO, "core", ".venv", "Scripts", "python.exe");
   const proc = spawn(venvPy, ["-m", "sora", "--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"], {
     cwd: path.join(REPO, "core"),
+    // SORA_PACING=off: no reply holds, no pacing coin -- a night run behaves
+    // like a day run (see presence/reply_pacing.py).
+    env: { ...process.env, SORA_PACING: "off" },
     stdio: ["ignore", "pipe", "pipe"],
   });
   proc.stdout.setEncoding("utf8");

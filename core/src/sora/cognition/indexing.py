@@ -311,7 +311,13 @@ class EmbeddingIndexStore:
         return oid
 
     async def _enqueue_null_cache_rows(self, space_id: str) -> None:
-        """Queue current-generation cache holes so a later drain can fill them."""
+        """Queue current-generation cache holes so a later drain can fill them.
+
+        A hole is either a missing vector or a vector computed from a stale
+        assertion revision. Without the revision arm a fact that changed after
+        its vector was written kept that vector forever: nothing else re-queues
+        a row whose vector is non-null.
+        """
         async with self._engine.connect() as conn:
             space = (
                 await conn.execute(
@@ -329,7 +335,8 @@ class EmbeddingIndexStore:
                         FROM embedding_cache c
                         JOIN assertions a ON a.id = c.target_id
                         WHERE c.space_id = :sid AND c.generation = :g
-                          AND c.target_type = 'assertion' AND c.vector IS NULL
+                          AND c.target_type = 'assertion'
+                          AND (c.vector IS NULL OR c.source_revision <> a.revision)
                           AND a.status = 'active'
                           AND NOT EXISTS (
                             SELECT 1 FROM index_outbox o
@@ -348,7 +355,14 @@ class EmbeddingIndexStore:
 
     async def _embed_missing_payloads(
         self, rows: list[Any]
-    ) -> tuple[dict[str, list[float]], int]:
+    ) -> tuple[dict[str, list[float]], int, dict[str, int]]:
+        """Embed pending upserts and return ``(vectors, failed, revisions)``.
+
+        ``revisions`` records the revision each vector was computed from. The
+        write side compares it against the row's current revision inside the
+        same transaction, so a fact that changed while the HTTP call was in
+        flight cannot store a vector describing an older value.
+        """
         need: list[str] = []
         seen: set[str] = set()
         for _oid, _gen, op, tt, tid, payload in rows:
@@ -357,7 +371,7 @@ class EmbeddingIndexStore:
             seen.add(tid)
             need.append(tid)
         if not need or self._cognition is None or self._embedding is None:
-            return {}, 0
+            return {}, 0, {}
         facts = await self._cognition.get_assertions(need)
         vectors: dict[str, list[float]] = {}
         failed = 0
@@ -392,40 +406,56 @@ class EmbeddingIndexStore:
                     failed += 1
         known = {fact.id for fact in facts}
         failed += sum(1 for item in need if item not in vectors and item not in known)
-        return vectors, failed
+        revisions = {fact.id: int(getattr(fact, "revision", 0)) for fact in facts}
+        return vectors, failed, revisions
 
     async def drain_outbox(
-        self, *, space_id: str = "assertions-v1", limit: int = 50
+        self,
+        *,
+        space_id: str = "assertions-v1",
+        limit: int = 50,
+        _ops: tuple[str, ...] | None = None,
     ) -> dict[str, Any]:
         """Process pending ops into embedding_cache (local derived index).
 
         Configured embedding fills missing payloads from ``encode_fact_for_embedding``.
         Disabled embedding still writes a cache row with a null vector and does not
         call a provider. HTTP embedding happens outside the SQLite transaction.
+
+        ``_ops`` restricts the batch to specific outbox ops; ``rebuild_index`` uses
+        it so its 追平 drain settles upserts without consuming pending deletes,
+        which the switch transaction owns. The return keys stay exactly
+        ``processed / skipped / failed``.
         """
         processed = 0
         skipped = 0
         failed = 0
         if self._embedding_enabled():
             await self._enqueue_null_cache_rows(space_id)
+        query = (
+            "SELECT outbox_id, generation, op, target_type, target_id, payload "
+            "FROM index_outbox WHERE space_id = :sid AND state = 'pending' "
+        )
+        params: dict[str, Any] = {"sid": space_id, "lim": limit}
+        if _ops:
+            query += "AND op IN :ops "
+            params["ops"] = list(_ops)
+        query += "ORDER BY created_at ASC LIMIT :lim"
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
-                    text(
-                        """
-                        SELECT outbox_id, generation, op, target_type, target_id, payload
-                        FROM index_outbox
-                        WHERE space_id = :sid AND state = 'pending'
-                        ORDER BY created_at ASC
-                        LIMIT :lim
-                        """
-                    ),
-                    {"sid": space_id, "lim": limit},
+                    text(query).bindparams(bindparam("ops", expanding=True))
+                    if _ops
+                    else text(query),
+                    params,
                 )
             ).all()
         vectors: dict[str, list[float]] = {}
+        embedded_revisions: dict[str, int] = {}
         if self._embedding_enabled() and rows:
-            vectors, embed_failed = await self._embed_missing_payloads(list(rows))
+            vectors, embed_failed, embedded_revisions = await self._embed_missing_payloads(
+                list(rows)
+            )
             failed += embed_failed
         async with self._engine.begin() as conn:
             await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
@@ -450,6 +480,7 @@ class EmbeddingIndexStore:
                     skipped += 1
                     continue
                 tomb = False
+                live_revision: int | None = None
                 if op == "upsert":
                     tomb = (
                         await conn.execute(
@@ -461,11 +492,20 @@ class EmbeddingIndexStore:
                         )
                     ).first() is not None
                     if tt == "assertion":
-                        status = (
+                        # Revision is read in the same transaction as the write.
+                        # A fact edited while the embedding HTTP call was in
+                        # flight reports a higher revision here than the one the
+                        # vector was built from, and that vector is not stored.
+                        assertion_row = (
                             await conn.execute(
-                                text("SELECT status FROM assertions WHERE id = :id"), {"id": tid}
+                                text("SELECT status, revision FROM assertions WHERE id = :id"),
+                                {"id": tid},
                             )
-                        ).scalar_one_or_none()
+                        ).first()
+                        status = assertion_row[0] if assertion_row is not None else None
+                        live_revision = (
+                            int(assertion_row[1]) if assertion_row is not None else None
+                        )
                         tomb = tomb or status != "active"
                 if tomb:
                     await conn.execute(
@@ -494,6 +534,13 @@ class EmbeddingIndexStore:
                         if not vector:
                             continue
                         blob = pack_f32(vector)
+                        # The vector was computed outside this transaction. If the
+                        # fact moved on since, storing it would pair a new revision
+                        # with a vector describing the old value, and nothing would
+                        # ever re-queue it. Leave the op pending for the next drain.
+                        if embedded_revisions.get(tid) != live_revision:
+                            skipped += 1
+                            continue
                     else:
                         blob = None
                     await conn.execute(
@@ -502,9 +549,11 @@ class EmbeddingIndexStore:
                             INSERT INTO embedding_cache
                                 (cache_id, space_id, generation, target_type, target_id,
                                  vector, source_revision, updated_at)
-                            VALUES (:cid, :sid, :gen, :tt, :tid, :vec, 0, :ts)
+                            VALUES (:cid, :sid, :gen, :tt, :tid, :vec, :rev, :ts)
                             ON CONFLICT (space_id, generation, target_type, target_id)
-                            DO UPDATE SET vector = excluded.vector, updated_at = excluded.updated_at
+                            DO UPDATE SET vector = excluded.vector,
+                                          source_revision = excluded.source_revision,
+                                          updated_at = excluded.updated_at
                             """
                         ),
                         {
@@ -514,6 +563,7 @@ class EmbeddingIndexStore:
                             "tt": tt,
                             "tid": tid,
                             "vec": blob,
+                            "rev": live_revision or 0,
                             "ts": _utc_now(),
                         },
                     )
@@ -525,6 +575,45 @@ class EmbeddingIndexStore:
                     {"id": oid, "ts": _utc_now()},
                 )
                 processed += 1
+            # Water-level: the confirmed cursor is the highest rowid this space's
+            # done outbox rows reach, not a timestamp. A timestamp cannot say
+            # "everything up to here is settled"; a rowid can. Only move the
+            # cursor when this drain (or an earlier one) actually settled rows.
+            cursor = (
+                await conn.execute(
+                    text(
+                        "SELECT MAX(rowid) FROM index_outbox "
+                        "WHERE space_id = :sid AND state = 'done'"
+                    ),
+                    {"sid": space_id},
+                )
+            ).scalar_one_or_none()
+            if cursor is not None:
+                confirmed_gen = (
+                    await conn.execute(
+                        text("SELECT generation FROM embedding_spaces WHERE space_id = :id"),
+                        {"id": space_id},
+                    )
+                ).scalar_one_or_none()
+                if confirmed_gen is not None:
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO index_progress
+                                (space_id, generation, confirmed_cursor, updated_at)
+                            VALUES (:sid, :g, :cur, :ts)
+                            ON CONFLICT(space_id) DO UPDATE SET
+                                confirmed_cursor = excluded.confirmed_cursor,
+                                updated_at = excluded.updated_at
+                            """
+                        ),
+                        {
+                            "sid": space_id,
+                            "g": int(confirmed_gen),
+                            "cur": str(int(cursor)),
+                            "ts": _utc_now(),
+                        },
+                    )
         return {"processed": processed, "skipped": skipped, "failed": failed}
 
     async def rebuild_index(
@@ -537,8 +626,22 @@ class EmbeddingIndexStore:
         generation is applied before the copy. The live generation stays put
         until the shadow row count matches that filtered source. A mismatch
         deletes the shadow and leaves status active on the old generation.
+
+        追平: while embedding is configured, pending ``upsert`` outbox rows are
+        drained first, outside the switch transaction and bounded at 20 batches,
+        so the shadow copies settled vectors instead of placing NULL-vector
+        placeholders a rebuild cannot heal. Pending ``delete`` rows are NOT
+        consumed here -- the switch transaction owns them, and consuming them
+        early would let branch 2 resurrect the fact as a placeholder.
         """
         now = _utc_now()
+        drained = 0
+        if self._embedding_enabled():
+            for _round in range(20):
+                settle = await self.drain_outbox(space_id=space_id, _ops=("upsert",))
+                drained += int(settle["processed"])
+                if not settle["processed"]:
+                    break
         async with self._engine.begin() as conn:
             await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
             row = (
@@ -589,7 +692,7 @@ class EmbeddingIndexStore:
                       )
                     UNION ALL
                     SELECT :prefix || a.id, :sid, :new, 'assertion', a.id,
-                           NULL, 0, :ts
+                           NULL, a.revision, :ts
                     FROM assertions a
                     WHERE a.status = 'active'
                       AND NOT EXISTS (
@@ -645,6 +748,28 @@ class EmbeddingIndexStore:
                 )
             ).scalar_one()
             verified = int(copied) == int(expected)
+            stale_rows = 0
+            if verified:
+                # Per-row revision consistency: equal counts alone would pass while
+                # a copied row still pairs a new assertion value with the vector of
+                # an old one. ADR §5.2 forbids comparing record totals only.
+                stale_rows = int(
+                    (
+                        await conn.execute(
+                            text(
+                                """
+                                SELECT COUNT(*) FROM embedding_cache c
+                                JOIN assertions a ON a.id = c.target_id
+                                WHERE c.space_id = :sid AND c.generation = :g
+                                  AND c.target_type = 'assertion'
+                                  AND c.source_revision <> a.revision
+                                """
+                            ),
+                            {"sid": space_id, "g": new_gen},
+                        )
+                    ).scalar_one()
+                )
+                verified = stale_rows == 0
             if verified and _shadow_verifier is not None:
                 verified = bool(_shadow_verifier(int(copied), int(expected)))
             if not verified:
@@ -671,6 +796,9 @@ class EmbeddingIndexStore:
                     "model_id": model_id,
                     "dim": int(dim),
                     "distance": distance,
+                    "stale_rows": stale_rows,
+                    "drained": drained,
+                    "confirmed_cursor": None,
                 }
             await conn.execute(
                 text(
@@ -701,6 +829,19 @@ class EmbeddingIndexStore:
                 ),
                 {"g": new_gen, "id": space_id},
             )
+            # The cursor is the outbox water level at the moment this generation
+            # was confirmed: the max rowid of done rows. `now` said "when" but
+            # never "up to which row everything is settled"; the rowid does.
+            cursor = (
+                await conn.execute(
+                    text(
+                        "SELECT MAX(rowid) FROM index_outbox "
+                        "WHERE space_id = :sid AND state = 'done'"
+                    ),
+                    {"sid": space_id},
+                )
+            ).scalar_one_or_none()
+            confirmed_cursor = str(int(cursor)) if cursor is not None else None
             await conn.execute(
                 text(
                     """
@@ -712,7 +853,7 @@ class EmbeddingIndexStore:
                         updated_at = excluded.updated_at
                     """
                 ),
-                {"sid": space_id, "g": new_gen, "cur": now, "ts": now},
+                {"sid": space_id, "g": new_gen, "cur": confirmed_cursor, "ts": now},
             )
         return {
             "space_id": space_id,
@@ -724,6 +865,9 @@ class EmbeddingIndexStore:
             "model_id": model_id,
             "dim": int(dim),
             "distance": distance,
+            "stale_rows": stale_rows,
+            "drained": drained,
+            "confirmed_cursor": confirmed_cursor,
         }
 
     async def vector_candidates(
@@ -800,11 +944,12 @@ class EmbeddingIndexStore:
                     text(
                         """
                         SELECT a.id, a.subject, a.predicate, a.object, a.status,
-                               a.created_at, c.vector
+                               a.created_at, c.vector, c.source_revision
                         FROM embedding_cache c
                         JOIN assertions a ON a.id = c.target_id
                         WHERE c.space_id = 'assertions-v1' AND c.generation = :g
                           AND c.target_type = 'assertion' AND c.vector IS NOT NULL
+                          AND c.source_revision = a.revision
                           AND a.id IN :ids
                         """
                     ).bindparams(bindparam("ids", expanding=True)),
@@ -832,7 +977,7 @@ class EmbeddingIndexStore:
         if query_vector is None:
             ranked = sorted(permitted_rows, key=lambda row: allowed_rank[row[0]])
             return tuple(
-                VectorCandidateHit(row[0], rank=index)
+                VectorCandidateHit(row[0], rank=index, source_revision=int(row[7]))
                 for index, row in enumerate(ranked[: candidate_scope.limit], start=1)
             )
         ranked_with_scores = [
@@ -843,7 +988,9 @@ class EmbeddingIndexStore:
             key=lambda item: (-item[1], allowed_rank[item[0][0]])
         )
         return tuple(
-            VectorCandidateHit(row[0], rank=index, score=score)
+            VectorCandidateHit(
+                row[0], rank=index, score=score, source_revision=int(row[7])
+            )
             for index, (row, score) in enumerate(
                 ranked_with_scores[: candidate_scope.limit], start=1
             )
@@ -970,10 +1117,24 @@ class EmbeddingIndexStore:
                     {"id": space_id, "g": int(space[0]) if space else 1},
                 )
             ).scalar_one()
+            progress = (
+                await conn.execute(
+                    text(
+                        "SELECT generation, confirmed_cursor FROM index_progress "
+                        "WHERE space_id = :id"
+                    ),
+                    {"id": space_id},
+                )
+            ).first()
         return {
             "space_id": space_id,
             "generation": int(space[0]) if space else None,
             "status": space[1] if space else None,
             "pending_outbox": int(pending),
             "cache_rows": int(cache_n),
+            # The generation the cursor was confirmed at, and the cursor itself:
+            # the max rowid of done outbox rows for this space. None means no
+            # drain or rebuild has ever settled a row for this space.
+            "confirmed_generation": int(progress[0]) if progress else None,
+            "confirmed_cursor": None if not progress else progress[1],
         }

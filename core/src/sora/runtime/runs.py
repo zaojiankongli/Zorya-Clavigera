@@ -5,6 +5,7 @@ import contextlib
 import hashlib
 import json
 import logging
+import re
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from contextlib import nullcontext
@@ -51,6 +52,8 @@ from sora.cognition.salience import importance_signal_from_fields
 from sora.persona.assembly import build_persona
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.ports.model import ConversationModel
+from sora.presence.companion_life import reply_hold
+from sora.presence.reply_pacing import DAWDLE_REASON, ReplyPacing
 from sora.runtime.context import (
     DEFAULT_CONTEXT_BUDGET_PROFILE_REGISTRY,
     ContextBudgetProfile,
@@ -92,6 +95,57 @@ _DECISION_REWRITE_MIN_PROB = 0.6
 logger = logging.getLogger(__name__)
 
 
+def _deferred_stamp(raw: object) -> str:
+    """Local ``MM-DD HH:MM`` for a stored UTC timestamp; empty when unparseable."""
+    if not isinstance(raw, str) or not raw:
+        return ""
+    try:
+        return datetime.fromisoformat(raw).astimezone().strftime("%m-%d %H:%M")
+    except ValueError:
+        return ""
+
+
+def _deferred_line(row: Mapping[str, Any]) -> str:
+    stamp = _deferred_stamp(row.get("created_at"))
+    content = str(row.get("content", ""))
+    return f"[{stamp}] {content}" if stamp else content
+
+
+def _deferred_prompt_text(
+    rows: Sequence[Mapping[str, Any]], *, extra_content: str | None = None
+) -> str:
+    """The turn text for parked messages: one honest frame + timestamped lines.
+
+    The frame names no cause (she may have been busy, or simply not there):
+    the timestamps carry the when, and she phrases the rest herself. Each
+    message keeps its own line -- the user explicitly said merging the texts
+    is not wanted, so composition happens only here, in the prompt.
+    """
+    lines = ["（下面几条是刚才发来的消息；每条前面标了发来的时间，按顺序一起回。）"]
+    for row in rows:
+        lines.append(_deferred_line(row))
+    if extra_content is not None:
+        lines.append(
+            _deferred_line(
+                {"content": extra_content, "created_at": datetime.now(UTC).isoformat()}
+            )
+        )
+    return "\n".join(lines)
+
+
+# Burst split (human pacing): the model marks its own breaks with a lone 「§」
+# (or 「§§」 for a longer beat) on its own line -- see persona STYLE_TEXT.
+# A split ships as several assistant rows (one per bubble) sharing one run, so
+# the shell renders them as separate messages; without a separator the reply
+# is a single bubble and every byte behaves exactly as before.
+_BURST_SPLIT_RE = re.compile(r"\n[ \t]*(§{1,2})[ \t]*\n")
+_BURST_LONG_MARK = "§§"
+# A tail that could still grow into a separator is withheld, never emitted:
+# the model streams in arbitrary chunks, so 「\n」 and 「\n§」 may each be the
+# head of a marker that completes in the next chunk.
+_BURST_HOLD_RE = re.compile(r"\n[ \t]*§{0,2}[ \t]*$")
+
+
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
 ContextTraceSink = Callable[[dict[str, Any]], None]
 RuntimeTimingSink = Callable[[dict[str, Any]], None]
@@ -130,6 +184,8 @@ class RunController:
         emit: EmitFn,
         *,
         stream_timeout_s: float = 60.0,
+        burst_pause_s: float = 1.2,
+        burst_long_pause_s: float = 8.0,
         max_retries: int = 1,
         cognition: Any | None = None,
         entities: Any | None = None,
@@ -146,8 +202,10 @@ class RunController:
         identity: Any | None = None,
         reflection: Any | None = None,
         companion_life: Any | None = None,
+        pacing: ReplyPacing | None = None,
         needs: Any | None = None,
         energy: Any | None = None,
+        life_day: Any | None = None,
         tools: Any | None = None,
         skill_store: Any | None = None,
         committer: CognitiveCommitter | None = None,
@@ -191,12 +249,19 @@ class RunController:
             else tuple(item for item in (default_strategy,) if item is not None)
         )
         self._stream_timeout_s = stream_timeout_s
+        # Human pacing: a reply may arrive as several short bubbles; the gap
+        # before a follow-up bubble is what makes them read as separate
+        # messages rather than one block with blank lines.
+        self._burst_pause_s = burst_pause_s
+        self._burst_long_pause_s = burst_long_pause_s
         self._max_retries = max_retries
         self._cognition = cognition
         self._entities = entities
         self._attention = attention
         self._metacog = metacog
         self._activity = activity
+        # her-day slice: the day record the life.today prompt step reads.
+        self._life_day = life_day
         self._indexing = indexing
         self._emotion = emotion
         self._relationship = relationship
@@ -207,6 +272,11 @@ class RunController:
         self._identity = identity
         self._reflection = reflection
         self._companion_life = companion_life
+        # Reply pacing (2026-10-15): the coin stays off unless a policy is
+        # wired -- see sora.presence.reply_pacing. The app builds it from
+        # SORA_PACING; the deterministic default parks on holds exactly as
+        # the earlier slices did.
+        self._pacing = pacing if pacing is not None else ReplyPacing()
         self._needs = needs
         self._energy = energy
         self._tools = tools
@@ -322,6 +392,7 @@ class RunController:
                 self._intentions, self._clock, text
             ),
             "life.recent": lambda text: _c.life_recent(self._activity, text),
+            "life.today": lambda text: _c.life_today(self._life_day, text),
             "needs.signal": lambda text: _c.needs_signal(self._needs, text),
             "skills.index": lambda text: _c.skills_index(self._skill_store, text),
             "energy.load": lambda text: _c.energy_load(self._energy, text),
@@ -408,6 +479,49 @@ class RunController:
             return await self._send(
                 conversation_id=conversation_id, text=text, nickname=nickname, offline=offline
             )
+
+    async def flush_deferred(self, *, conversation_id: str | None = None) -> list[dict[str, Any]]:
+        """Deliver parked messages once she is around to answer (deferred reply).
+
+        Triggers: startup, ``life.override_clear``, an idle pump in ``app.py``
+        and the next free send. A hold (busy override, or hours outside her
+        workday window) refuses delivery until it lifts -- see
+        ``companion_life.reply_hold`` -- unless pacing turned the gate off
+        (the e2e instant mode). Best-effort by design -- a full budget or a
+        conversation whose turn is still in flight leaves its rows parked for
+        the next trigger. The delivery flip is transactional, so a row is
+        never answered twice.
+        """
+        if self._companion_life is None:
+            return []
+        if self._pacing.holds:
+            # Schedule judgement is local: the injected clock supplies the
+            # instant, ``astimezone`` reads it in the machine's zone.
+            life = await self._companion_life.derive_life_state(self._clock.now().astimezone())
+            if reply_hold(life) is not None:
+                return []
+        delivered: list[dict[str, Any]] = []
+        async with self._memory_lock:
+            rows = await self._store.deferred_messages(conversation_id)
+            batches: dict[str, list[dict[str, Any]]] = {}
+            for row in rows:
+                batches.setdefault(row["conversation_id"], []).append(row)
+            for cid, batch in batches.items():
+                if self.active_run_for(cid) is not None:
+                    continue
+                try:
+                    delivered.append(
+                        await self._send(
+                            conversation_id=cid,
+                            text=_deferred_prompt_text(batch),
+                            nickname=None,
+                            offline=None,
+                            deferred_batch=batch,
+                        )
+                    )
+                except ValueError as exc:  # budget gate: stays parked
+                    logger.warning("deferred delivery skipped: %s", exc)
+        return delivered
 
     async def _store_utterance_asset(self, audio_b64: str) -> dict[str, Any] | None:
         """Persist utterance audio to the object store; None = degrade.
@@ -647,6 +761,7 @@ class RunController:
         text: str,
         nickname: str | None,
         offline: bool | None,
+        deferred_batch: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         content = text.strip()
         if not content:
@@ -660,6 +775,48 @@ class RunController:
         if conversation_id is None:
             conversation_id = await self._store.create_conversation()
 
+        # Deferred reply (2026-10-15): a reply hold parks the message instead
+        # of interrupting her -- an explicit busy override, or hours outside
+        # her workday window (she is simply not around then). The row itself
+        # is the queue entry; it is delivered (flipped to COMPLETE) once the
+        # hold lifts. A parked message does not cancel a reply in flight.
+        # Reply pacing (2026-10-15): the hold is a tendency, not a switch --
+        # ``parks`` flips ONE coin per message from its own inputs: the busy
+        # hold may be interrupted, a free message may still take a beat. With
+        # ``pacing.holds`` off there is no gate at all (the e2e instant mode).
+        if deferred_batch is None and self._companion_life is not None and self._pacing.holds:
+            now = self._clock.now().astimezone()
+            life = await self._companion_life.derive_life_state(now)
+            hold = reply_hold(life)
+            seed = f"{conversation_id}|{content}|{now.date().isoformat()}"
+            if self._pacing.parks(hold=hold, seed=seed):
+                reason = hold[0] if hold is not None else DAWDLE_REASON
+                hold_until = hold[1] if hold is not None else None
+                parked = await self._store.insert_message(
+                    conversation_id=conversation_id,
+                    role="user",
+                    content=content,
+                    status=MessageStatus.DEFERRED.value,
+                )
+                await self._emit(
+                    "conversation.message",
+                    {
+                        "id": parked,
+                        "conversation_id": conversation_id,
+                        "role": "user",
+                        "content": content,
+                        "status": MessageStatus.DEFERRED.value,
+                        "reason": reason,
+                    },
+                )
+                return {
+                    "conversation_id": conversation_id,
+                    "user_message_id": parked,
+                    "deferred": True,
+                    "reason": reason,
+                    "until": hold_until,
+                }
+
         # offline persona is a property of the model actually in use, not a flag
         # the caller can forget to update (real-model integration 2026-09)
         if offline is None:
@@ -669,6 +826,20 @@ class RunController:
         existing = self._by_conversation.get(conversation_id)
         if existing:
             await self.cancel(existing)
+
+        # Parked messages join this turn once she is free: the composed text
+        # is what she is asked to answer, while every row keeps its own
+        # content. Merging the texts was never the point -- composition is a
+        # prompt-shaping concern only.
+        pending: list[dict[str, Any]] = []
+        turn_text = content
+        if deferred_batch is not None:
+            pending = list(deferred_batch)
+            turn_text = _deferred_prompt_text(pending)
+        else:
+            pending = await self._store.deferred_messages(conversation_id)
+            if pending:
+                turn_text = _deferred_prompt_text(pending, extra_content=content)
 
         # One recorder per user turn: the preparation work below is the
         # registered run.preparation stage, and the SAME recorder continues
@@ -683,21 +854,31 @@ class RunController:
         # tool rounds reserve their own attempts under the same turn.
         turn_key = str(uuid4())
         budget_attempt = await self._reserve_chat_request(
-            turn_key=turn_key, round_no=0, content=content
+            turn_key=turn_key, round_no=0, content=turn_text
         )
         try:
             with timing.measure("run.preparation"):
-                user_msg = await self._store.insert_message(
-                    conversation_id=conversation_id,
-                    role="user",
-                    content=content,
-                    status=MessageStatus.COMPLETE.value,
-                )
+                # The run comes first so the user row carries its run_id at
+                # insert: every row a turn answers (fresh or delivered) is
+                # stamped with the turn that answered it.
                 run_id = await self._store.create_run(
                     conversation_id=conversation_id,
                     provider_profile=self._model.profile_id,
                 )
                 timing.attach_run_id(run_id)
+                if deferred_batch is not None:
+                    # The rows this turn answers already exist: use the first
+                    # parked message as the evidence anchor and skip the
+                    # new-row insert (delivery adds no message of its own).
+                    user_msg = deferred_batch[0]["id"]
+                else:
+                    user_msg = await self._store.insert_message(
+                        conversation_id=conversation_id,
+                        role="user",
+                        content=content,
+                        status=MessageStatus.COMPLETE.value,
+                        run_id=run_id,
+                    )
                 assistant_msg = await self._store.insert_message(
                     conversation_id=conversation_id,
                     role="assistant",
@@ -706,16 +887,35 @@ class RunController:
                     run_id=run_id,
                 )
                 await self._store.set_run_status(run_id, RunStatus.STREAMING.value)
-                await self._emit(
-                    "conversation.message",
-                    {
-                        "id": user_msg,
-                        "conversation_id": conversation_id,
-                        "role": "user",
-                        "content": content,
-                        "status": MessageStatus.COMPLETE.value,
-                    },
-                )
+                if deferred_batch is None:
+                    await self._emit(
+                        "conversation.message",
+                        {
+                            "id": user_msg,
+                            "conversation_id": conversation_id,
+                            "role": "user",
+                            "content": content,
+                            "status": MessageStatus.COMPLETE.value,
+                        },
+                    )
+                if pending:
+                    # Walk the parked rows into the run that answered them;
+                    # the shell updates each row in place (same id).
+                    await self._store.mark_messages_delivered(
+                        [row["id"] for row in pending], run_id
+                    )
+                    for row in pending:
+                        await self._emit(
+                            "conversation.message",
+                            {
+                                "id": row["id"],
+                                "conversation_id": conversation_id,
+                                "role": "user",
+                                "content": row["content"],
+                                "status": MessageStatus.COMPLETE.value,
+                                "run_id": run_id,
+                            },
+                        )
                 await self._emit(
                     "conversation.run_state",
                     {
@@ -731,7 +931,7 @@ class RunController:
                     run_id=run_id,
                     kind="user_turn",
                     source="conversation.send",
-                    content=content,
+                    content=turn_text,
                 )
                 cognitive_holder: dict[str, Any] = {}
                 if self._cognition is not None:
@@ -739,7 +939,7 @@ class RunController:
                         await self._commit_user_turn(
                             conversation_id=conversation_id,
                             run_id=run_id,
-                            content=content,
+                            content=turn_text,
                             message_id=user_msg,
                         )
                         or {}
@@ -749,12 +949,12 @@ class RunController:
                     if self._committer is not None and evidence_id:
                         await self._commit_shared_story(
                             conversation_id=conversation_id,
-                            content=content,
+                            content=turn_text,
                             evidence_id=evidence_id,
                         )
                     else:
                         await self._maybe_shared_story(
-                            conversation_id=conversation_id, content=content
+                            conversation_id=conversation_id, content=turn_text
                         )
                 if self._initiatives is not None:
                     # The user took the floor: defer pending proactive
@@ -795,12 +995,15 @@ class RunController:
                 conversation_id=conversation_id,
                 assistant_msg=assistant_msg,
                 user_message_id=user_msg,
-                user_text=content,
+                user_text=turn_text,
                 nickname=nickname,
                 offline=offline,
                 turn_memory=cognitive_holder.get("turn_memory"),
                 timing=timing,
                 turn_key=turn_key,
+                history_exclude_ids=(
+                    frozenset(row["id"] for row in pending) if pending else None
+                ),
             )
         )
         self._active[run_id] = ActiveRun(run_id=run_id, conversation_id=conversation_id, task=task)
@@ -971,6 +1174,7 @@ class RunController:
         turn_memory: TurnMemoryRead | None = None,
         timing: RuntimeTimingRecorder | None = None,
         turn_key: str | None = None,
+        history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         if timing is None:
             timing = RuntimeTimingRecorder(
@@ -991,6 +1195,7 @@ class RunController:
                 turn_memory=turn_memory,
                 timing=timing,
                 turn_key=turn_key,
+                history_exclude_ids=history_exclude_ids,
             )
         except asyncio.CancelledError:
             outcome = "cancelled"
@@ -1028,6 +1233,7 @@ class RunController:
         turn_memory: TurnMemoryRead | None,
         timing: RuntimeTimingRecorder,
         turn_key: str | None = None,
+        history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         # Resolved first so the persona prompt carries it. This used to run in
         # _send before the task was created, which delayed the first token; here it
@@ -1081,11 +1287,15 @@ class RunController:
         # this is the wire bound.
         from sora.runtime.history_view import build_history_view
 
+        # Deferred delivery: the parked rows were folded into ``user_text``
+        # (frame + timestamped lines), so they must not also appear as bare
+        # history messages -- the model would read every one of them twice.
+        excluded_ids = {assistant_msg, user_message_id} | set(history_exclude_ids or ())
         history_view = build_history_view(
             [
                 m
                 for m in hist_rows
-                if m.id not in {assistant_msg, user_message_id} and m.content
+                if m.id not in excluded_ids and m.content
             ],
             max_history_tokens=self._HISTORY_VIEW_MAX_TOKENS,
         )
@@ -1127,6 +1337,27 @@ class RunController:
         # sanitized partial flush with the raw assembled text.
         scrubber = StreamingScrubber()
 
+        # Burst state (human pacing): one run may ship several bubbles. ``id``
+        # and ``text`` always describe the bubble currently receiving text;
+        # ``open`` says whether that bubble's row exists yet -- it is created
+        # lazily on the first text after a separator, so a trailing separator
+        # never leaves an empty row behind. ``last_id``/``last_text`` remember
+        # the closed bubble so finalisation can still name a real row when the
+        # reply ended on a separator. Without any separator: id is
+        # assistant_msg, text == assembled, splits == 0 -- every byte behaves
+        # exactly as before the splitter existed.
+        burst: dict[str, Any] = {
+            "id": assistant_msg,
+            "text": "",
+            "open": True,
+            "last_id": assistant_msg,
+            "last_text": "",
+            "buffer": "",
+            "next_at": 0.0,
+            "long_pending": False,
+            "splits": 0,
+        }
+
         async def _persist_content(delta: str) -> None:
             # H3: model output is an untrusted channel too — a fence-shaped
             # block in a reply must not persist as if the system injected it.
@@ -1134,7 +1365,7 @@ class RunController:
             # check), so stream persistence keeps its per-delta cost.
             delta = sanitize_injected_fences(delta)
             with timing.measure("stream.persistence"):
-                await self._store.append_message_content(assistant_msg, delta)
+                await self._store.append_message_content(burst["id"], delta)
             timing.increment("persistence_write_count")
 
         # Omni models (stage 1) deliver the whole utterance audio on the
@@ -1149,6 +1380,137 @@ class RunController:
             last_flush = time.monotonic()
             await _persist_content(buffered)
 
+        def _final_bubble() -> tuple[str, str]:
+            """(row id, text) of the bubble a terminal write should settle."""
+            if burst["open"]:
+                return str(burst["id"]), str(burst["text"])
+            return str(burst["last_id"]), str(burst["last_text"])
+
+        async def _emit_bubble_text(text: str) -> None:
+            """Emit one safe span into the current bubble, opening it first."""
+            nonlocal assembled, seq, pending_text
+            if not text:
+                return
+            if not burst["open"]:
+                # First text after a separator: the follow-up bubble is born
+                # here (typing indicator, then her beat before it fills in).
+                row = await self._store.insert_message(
+                    conversation_id=conversation_id,
+                    role="assistant",
+                    content="",
+                    status=MessageStatus.STREAMING.value,
+                    run_id=run_id,
+                )
+                burst["id"] = row
+                burst["text"] = ""
+                burst["open"] = True
+                burst["next_at"] = time.monotonic() + (
+                    self._burst_long_pause_s
+                    if burst["long_pending"]
+                    else self._burst_pause_s
+                )
+                burst["long_pending"] = False
+                await self._emit(
+                    "conversation.message",
+                    {
+                        "id": row,
+                        "conversation_id": conversation_id,
+                        "role": "assistant",
+                        "content": "",
+                        "status": MessageStatus.STREAMING.value,
+                        "run_id": run_id,
+                    },
+                )
+            gap = burst["next_at"] - time.monotonic()
+            if gap > 0:
+                await asyncio.sleep(gap)
+            assembled += text
+            burst["text"] += text
+            pending_text += text
+            if (
+                len(pending_text) >= max_pending_chars
+                or time.monotonic() - last_flush >= flush_interval_s
+            ):
+                await _flush_partial()
+            await self._emit(
+                "conversation.delta",
+                {
+                    "run_id": run_id,
+                    "conversation_id": conversation_id,
+                    "message_id": burst["id"],
+                    "seq": seq,
+                    "text": text,
+                    "done": False,
+                },
+            )
+            seq += 1
+
+        async def _close_bubble(*, long_pause: bool) -> None:
+            """Settle the current bubble; the next one waits its beat."""
+            nonlocal assembled
+            await _flush_partial()
+            await self._store.set_message_status(
+                burst["id"], MessageStatus.COMPLETE.value
+            )
+            await self._emit(
+                "conversation.message",
+                {
+                    "id": burst["id"],
+                    "conversation_id": conversation_id,
+                    "role": "assistant",
+                    "content": burst["text"],
+                    "status": MessageStatus.COMPLETE.value,
+                    "run_id": run_id,
+                },
+            )
+            burst["last_id"] = burst["id"]
+            burst["last_text"] = burst["text"]
+            burst["text"] = ""
+            burst["open"] = False
+            burst["long_pending"] = long_pause
+            burst["splits"] += 1
+            timing.increment("burst_split_count")
+            # Evidence should read as one reply: bubbles join with the
+            # paragraph break the separator stood for.
+            assembled += "\n"
+
+        async def _burst_feed(text: str) -> None:
+            """Route model text through the splitter into the current bubble."""
+            burst["buffer"] += text
+            while True:
+                match = _BURST_SPLIT_RE.search(burst["buffer"])
+                if match is None:
+                    hold = _BURST_HOLD_RE.search(burst["buffer"])
+                    cut = hold.start() if hold is not None else len(burst["buffer"])
+                    if cut:
+                        head = burst["buffer"][:cut]
+                        burst["buffer"] = burst["buffer"][cut:]
+                        await _emit_bubble_text(head)
+                    return
+                head = burst["buffer"][: match.start()]
+                long_pause = match.group(1) == _BURST_LONG_MARK
+                burst["buffer"] = burst["buffer"][match.end() :]
+                if head:
+                    await _emit_bubble_text(head)
+                if burst["text"]:
+                    await _close_bubble(long_pause=long_pause)
+
+        async def _burst_flush_tail() -> None:
+            """End of stream: buffered text is content, never a marker head.
+
+            A buffer that is *only* an unfinished marker fragment ("\\n§") is
+            the model reaching for a separator that never completed; showing
+            it would leak markup the reader never asked for, so it is dropped
+            instead. Anything else is real text and is emitted.
+            """
+            head = burst["buffer"]
+            if not head:
+                return
+            burst["buffer"] = ""
+            if _BURST_HOLD_RE.fullmatch(head) is not None:
+                return
+            await _emit_bubble_text(head)
+
         async def _drain_scrubber() -> None:
             """Release the scrubber's held tail on any exit from the stream.
 
@@ -1157,33 +1519,18 @@ class RunController:
             fragment is plain text the static strip also leaves alone, so it
             is emitted like any other delta -- never silently dropped.
             """
-            nonlocal assembled, seq, pending_text
             tail = scrubber.flush()
             if not tail:
                 return
-            assembled += tail
-            pending_text += tail
-            await _flush_partial()
-            await self._emit(
-                "conversation.delta",
-                {
-                    "run_id": run_id,
-                    "conversation_id": conversation_id,
-                    "message_id": assistant_msg,
-                    "seq": seq,
-                    "text": tail,
-                    "done": False,
-                },
-            )
-            seq += 1
+            await _burst_feed(tail)
 
         try:
 
             async def _consume(
                 round_tool_calls: list[dict[str, Any]], *, round_attempt: str | None
             ) -> None:
-                nonlocal assembled, first_delta_handle, first_delta_seen
-                nonlocal seq, pending_text, turn_audio_b64
+                nonlocal first_delta_handle, first_delta_seen
+                nonlocal turn_audio_b64
                 if first_delta_handle is None:
                     first_delta_handle = timing.start("model.first_delta")
                 # Ask for stream usage only when a budget is in force and the
@@ -1229,26 +1576,10 @@ class RunController:
                             clean_text = scrubber.feed(chunk.text)
                             if not clean_text:
                                 continue
-                            assembled += clean_text
-                            pending_text += clean_text
                             timing.increment("model_delta_count")
-                            if (
-                                len(pending_text) >= max_pending_chars
-                                or time.monotonic() - last_flush >= flush_interval_s
-                            ):
-                                await _flush_partial()
-                            await self._emit(
-                                "conversation.delta",
-                                {
-                                    "run_id": run_id,
-                                    "conversation_id": conversation_id,
-                                    "message_id": assistant_msg,
-                                    "seq": seq,
-                                    "text": clean_text,
-                                    "done": False,
-                                },
-                            )
-                            seq += 1
+                            # Human pacing: the splitter routes the text into
+                            # the current bubble and settles bubbles on 「§」.
+                            await _burst_feed(clean_text)
                 except BaseException:
                     if first_delta_handle is not None and not first_delta_seen:
                         first_delta_handle.stop(status="error")
@@ -1284,11 +1615,13 @@ class RunController:
                         # well be billed. Hold as unknown, never refund.
                         await self._mark_chat_request_unknown(round_attempt)
                         await _drain_scrubber()
+                        await _burst_flush_tail()
                         await _flush_partial()
+                        final_id, final_text = _final_bubble()
                         await self._store.set_message_status(
-                            assistant_msg,
+                            final_id,
                             MessageStatus.ERROR.value,
-                            content=assembled + "\n（流式超时）",
+                            content=final_text + "\n（流式超时）",
                         )
                         await self._store.set_run_status(
                             run_id,
@@ -1302,7 +1635,7 @@ class RunController:
                                 "run_id": run_id,
                                 "conversation_id": conversation_id,
                                 "status": RunStatus.ERROR.value,
-                                "message_id": assistant_msg,
+                                "message_id": final_id,
                                 "error": "stream timeout",
                             },
                         )
@@ -1316,21 +1649,7 @@ class RunController:
                 timing.increment("tool_round_count")
                 if round_no > self._max_tool_rounds:
                     note = "\n（工具调用轮次已达上限，本轮停止继续调用工具。）"
-                    assembled += note
-                    await _flush_partial()
-                    await _persist_content(note)
-                    await self._emit(
-                        "conversation.delta",
-                        {
-                            "run_id": run_id,
-                            "conversation_id": conversation_id,
-                            "message_id": assistant_msg,
-                            "seq": seq,
-                            "text": note,
-                            "done": False,
-                        },
-                    )
-                    seq += 1
+                    await _burst_feed(note)
                     break
 
                 waiting_approval = False
@@ -1367,21 +1686,7 @@ class RunController:
                         "\n（我发起了需要你批准的工具操作，请通过批准流程确认；"
                         "在你确认前我不会假设它已执行。）"
                     )
-                    assembled += note
-                    await _flush_partial()
-                    await _persist_content(note)
-                    await self._emit(
-                        "conversation.delta",
-                        {
-                            "run_id": run_id,
-                            "conversation_id": conversation_id,
-                            "message_id": assistant_msg,
-                            "seq": seq,
-                            "text": note,
-                            "done": False,
-                        },
-                    )
-                    seq += 1
+                    await _burst_feed(note)
                     break
 
                 # feed executed results back and continue the same turn
@@ -1424,6 +1729,9 @@ class RunController:
             # (it is plain text the static strip also leaves alone) and the
             # terminal body matches the streamed deltas.
             await _drain_scrubber()
+            # Burst tail: a separator-shaped fragment that never completed is
+            # plain text as well -- emit it before the terminal write.
+            await _burst_flush_tail()
             # The successful terminal write includes the complete assembled
             # content, run state and assistant evidence in one transaction.
             # Cancellation/error paths still flush their visible partial text
@@ -1443,20 +1751,26 @@ class RunController:
                 # Each round settled its own ledger row as its stream ended
                 # (inside _consume), so by the time the run is marked complete
                 # the ledger already holds real usage, never the raw estimate.
+                # A split reply settles its last bubble; earlier bubbles were
+                # already closed by the splitter. Evidence keeps the whole
+                # turn (paragraph breaks included) even when it shipped as
+                # several messages.
+                final_id, final_text = _final_bubble()
                 await self._store.complete_run(
                     run_id=run_id,
-                    message_id=assistant_msg,
+                    message_id=final_id,
                     conversation_id=conversation_id,
-                    content=assembled,
+                    content=final_text,
                     source=self._model.profile_id,
                     modality=ledger_modality,
                     media_assets=ledger_assets,
                     produced_by=self._model.profile_id,
+                    evidence_content=(assembled.rstrip("\n") if burst["splits"] else None),
                 )
                 terminal_delta: dict[str, Any] = {
                     "run_id": run_id,
                     "conversation_id": conversation_id,
-                    "message_id": assistant_msg,
+                    "message_id": final_id,
                     "seq": seq,
                     "text": "",
                     "done": True,
@@ -1477,10 +1791,10 @@ class RunController:
                 await self._emit(
                     "conversation.message",
                     {
-                        "id": assistant_msg,
+                        "id": final_id,
                         "conversation_id": conversation_id,
                         "role": "assistant",
-                        "content": assembled,
+                        "content": final_text,
                         "status": MessageStatus.COMPLETE.value,
                     },
                 )
@@ -1491,8 +1805,10 @@ class RunController:
             # _consume's BaseException handler; no other attempt is open here.
             with timing.measure("run.finalization"):
                 await _drain_scrubber()
+                await _burst_flush_tail()
                 await _flush_partial()
-                await self._store.set_message_status(assistant_msg, MessageStatus.CANCELLED.value)
+                final_id, _ = _final_bubble()
+                await self._store.set_message_status(final_id, MessageStatus.CANCELLED.value)
                 run = await self._store.get_run(run_id)
                 if run and run.status not in {RunStatus.CANCELLED.value, RunStatus.COMPLETE.value}:
                     await self._store.set_run_status(run_id, RunStatus.CANCELLED.value, ended=True)
@@ -1502,7 +1818,7 @@ class RunController:
                         "run_id": run_id,
                         "conversation_id": conversation_id,
                         "status": RunStatus.CANCELLED.value,
-                        "message_id": assistant_msg,
+                        "message_id": final_id,
                     },
                 )
         except Exception as exc:  # noqa: BLE001
@@ -1512,8 +1828,10 @@ class RunController:
                 # memory) found no open attempt to account. Nothing to do here
                 # but let the round-level handlers keep the guarantees.
                 await _drain_scrubber()
+                await _burst_flush_tail()
                 await _flush_partial()
-                await self._store.set_message_status(assistant_msg, MessageStatus.ERROR.value)
+                final_id, _ = _final_bubble()
+                await self._store.set_message_status(final_id, MessageStatus.ERROR.value)
                 await self._store.set_run_status(
                     run_id, RunStatus.ERROR.value, error=str(exc), ended=True
                 )
@@ -1523,7 +1841,7 @@ class RunController:
                         "run_id": run_id,
                         "conversation_id": conversation_id,
                         "status": RunStatus.ERROR.value,
-                        "message_id": assistant_msg,
+                        "message_id": final_id,
                         "error": str(exc),
                     },
                 )

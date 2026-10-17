@@ -120,13 +120,25 @@ async def test_trim_handles_a_backlog_larger_than_the_parameter_limit(
             )
         )
         for i in range(limit):
+            # Realistic ISO timestamps, strictly increasing and all inside the
+            # 30-day default window. The previous fixture used a bare zero-padded
+            # counter ("00000000") as a sort key, which is not a timestamp: every
+            # row compared as `past keep_days`, so once the age rule was enforced
+            # the whole table was legitimately aged out and this test measured the
+            # age rule instead of the parameter-limit ceiling it exists for. (The
+            # `created_at` ordering under test is unchanged -- these still sort
+            # oldest-first.)
+            ts = (
+                f"2026-09-22T{i // 3600:02d}:{(i // 60) % 60:02d}:{i % 60:02d}"
+                f".{i:06d}+00:00"
+            )
             await conn.execute(
                 text(
                     "INSERT INTO memory_retrieval_traces "
                     "(id, query, purpose, candidates_json, selected_json, created_at) "
                     "VALUES (:id, :q, 'answer', '[]', '[]', :ts)"
                 ),
-                {"id": f"t{i:06d}", "q": "q", "ts": f"{i:08d}"},
+                {"id": f"t{i:06d}", "q": "q", "ts": ts},
             )
 
     actions = {a["policy"]: a for a in await store.apply_retention()}

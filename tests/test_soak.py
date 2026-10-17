@@ -5,6 +5,21 @@ from pathlib import Path
 from sora.runtime.soak import SoakConfig, run_soak
 
 
+def test_soak_drill_pins_the_instant_pacing_mode() -> None:
+    """The drill reads the same at any hour.
+
+    With the product default (``SORA_PACING`` unset -> human) every message sent
+    outside her workday window is parked instead of answered, so a night run
+    would wait forever on a turn that never starts -- the drill would report
+    load it never measured. Pinning ``off`` in ``SoakConfig`` keeps this gate
+    independent of the wall clock; the parking path keeps its own coverage in
+    tests/test_reply_hold.py, tests/test_deferred_reply.py and the gateway
+    regression in tests/test_gateway.py.
+    """
+    assert SoakConfig().pacing == "off"
+    assert SoakConfig(pacing="human").pacing == "human"
+
+
 async def test_soak_load_and_restart_drill(tmp_path: Path) -> None:
     """Miniature soak: message load + db growth + kill/restart persistence."""
     report = await run_soak(

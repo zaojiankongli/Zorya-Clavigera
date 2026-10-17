@@ -167,6 +167,7 @@ _COLUMNS = """
         julianday(source_event.recorded_at),
         julianday(a.created_at)
     ) AS event_time_order,
+    a.revision,
     CASE WHEN sal.assertion_id IS NULL THEN 0 ELSE 1 END AS salience_present,
     sal.basis AS salience_basis,
     sal.status AS salience_status

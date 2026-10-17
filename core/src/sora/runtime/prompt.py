@@ -146,6 +146,9 @@ TOOL_INSTRUCTIONS_PRIORITY = 100
 # tight window drops the just-finished work first, the declared hobbies second,
 # and the user's facts last of all.
 LIFE_RECENT_PRIORITY = 38
+# her-day slice: her own day record sits in the same band as the completion
+# record -- both are real, traceable facts, and both drop before user memory.
+LIFE_TODAY_PRIORITY = 38
 
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
@@ -289,6 +292,19 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=LIFE_RECENT_PRIORITY,
             instruction_class="historical_quote",
                     stability="volatile",
+        ),
+        PromptAssemblySpec(
+            # Her day (her-day slice): what she actually did today, from the
+            # day record -- a finished step's artifact, a schedule exception
+            # that was recorded. Empty on an empty day: 「今天我…」 may only
+            # ever quote a row, never invent one.
+            "life.today",
+            91,
+            kind="life_today",
+            section="persona",
+            priority=LIFE_TODAY_PRIORITY,
+            instruction_class="historical_quote",
+            stability="volatile",
         ),
         PromptAssemblySpec(
             # H5 skills index (skill-system §1.2): names and one-line

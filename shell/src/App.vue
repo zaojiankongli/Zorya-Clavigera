@@ -18,6 +18,7 @@ import AutonomyPanel from "./components/AutonomyPanel.vue";
 import RecentActivityCard from "./components/RecentActivityCard.vue";
 import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
+import SkillsPanel from "./components/SkillsPanel.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
@@ -28,6 +29,8 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   recentSteps,
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
+  skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
+  skillLimits, skillLimitError, explainSkill,
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
@@ -36,13 +39,14 @@ const focusChat = ref(false);
 const settingsTab = ref("appearance");
 const settingSections = [{ id: "appearance", label: "外观与主题" }, { id: "models", label: "模型与声音" }, { id: "privacy", label: "隐私与保险库" }, { id: "autonomy", label: "她的自主推进" }, { id: "system", label: "数据与工具" }];
 function openAppearance() { navigate("settings"); settingsTab.value = "appearance"; }
-const title = computed(() => ({ chat: "和早空在一起", projects: "共同项目", copresence: "安静共处", initiatives: "主动提议", memory: "我们记得的事", channels: "相连的地方", settings: "偏好与设置" })[view.value]);
+const title = computed(() => ({ chat: "和早空在一起", projects: "共同项目", copresence: "安静共处", initiatives: "主动提议", skills: "她会做的事", memory: "我们记得的事", channels: "相连的地方", settings: "偏好与设置" })[view.value]);
 const providerLabel = computed(() => profiles.value.find(p => p.active)?.label || (health.value?.providers.chat?.includes("disabled") ? "离线" : "未配置"));
 const ttsLabel = computed(() => ttsState.value === "configured" ? "已启用 · 回复后自动朗读" : ttsState.value === "needs_profile" ? "已设 API Key，未开启语音档位" : "未启用");
 
 function navigate(id: string) {
   view.value = id; if (id === "settings" && pendingApprovals.value.length) settingsTab.value = "system";
   if (id === "settings" && authed.value) void request("model.profiles");
+  if (id === "skills" && authed.value) void refreshSkills();
 }
 </script>
 
@@ -65,10 +69,23 @@ function navigate(id: string) {
       </div>
       <div v-show="view !== 'chat'" class="detail-scroll">
         <div class="detail-content">
-          <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" />
+          <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" :restart="restart" />
           <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" :conversation-id="conversationId ?? ''" />
           <CoPresencePanel v-if="view === 'copresence'" :send="send" :authed="authed" />
           <InitiativesPanel v-if="view === 'initiatives'" :authed="authed" />
+          <!-- Read on open rather than polling: skills change when a turn
+               learns one, which is rare, and a stale list here would offer
+               enable/delete for rows that no longer exist. -->
+          <SkillsPanel
+            v-if="view === 'skills'"
+            :skills="skills"
+            :error="skillsError"
+            :set-enabled="setSkillEnabled"
+            :remove="deleteSkill"
+            :explain="explainSkill"
+            :limits="skillLimits"
+            :limit-error="skillLimitError"
+          />
           <template v-if="view === 'memory'"><span class="eyebrow">OUR MEMORIES</span><h1 class="detail-title">我们记得的事</h1></template>
           <template v-if="view === 'settings'">
             <span class="eyebrow">PREFERENCES</span><h1 class="detail-title">让相处更自在</h1><p class="detail-intro">外观、连接与数据，各自有个安放的地方。</p>
@@ -133,6 +150,15 @@ function navigate(id: string) {
 .preference-row .muted { text-align: right; }
 .voice-hint { margin: 4px 0 0; font-size: 12px; line-height: 1.7; }
 .connection-error { padding: 7px 22px; background: #faf0f1; color: #9b515e; display: flex; justify-content: space-between; align-items: center; font-size: 12px; overflow-wrap: anywhere; }
+/* status.error carries the Core's OWN last output lines (see
+   core_process::with_tail), so it is multi-line and contains long unbroken
+   Windows paths. Without these two declarations the browser default
+   white-space:normal collapses the newlines -- running the reason, the
+   exception line and a path into one paragraph -- and the path overflows the
+   box (measured: 594px of content in a 420px container). pre-wrap keeps the
+   line structure the Core produced; anywhere is the same remedy the sibling
+   .connection-error above already uses. */
+.error { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: #9b515e; white-space: pre-wrap; overflow-wrap: anywhere; }
 @media (max-width: 1080px) { .sora-app { grid-template-columns: 78px minmax(0, 1fr); } .conversation-area { padding: 22px 20px 14px; } .header-note { display: none; } }
 @media (max-width: 700px) {
   .sora-app { height: auto; min-height: 100dvh; grid-template-columns: minmax(0, 1fr); padding-bottom: 78px; }

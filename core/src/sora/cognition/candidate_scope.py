@@ -22,6 +22,7 @@ class VectorCandidateHit:
     id: str
     rank: int
     score: float | None = None
+    source_revision: int = 0
 
     def __post_init__(self) -> None:
         if not self.id:
@@ -30,7 +31,12 @@ class VectorCandidateHit:
             raise ValueError("vector candidate rank must be positive")
 
     def as_trace(self) -> dict[str, object]:
-        return {"id": self.id, "rank": self.rank, "score": self.score}
+        return {
+            "id": self.id,
+            "rank": self.rank,
+            "score": self.score,
+            "source_revision": self.source_revision,
+        }
 
 
 @dataclass(frozen=True, slots=True)

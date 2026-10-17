@@ -183,3 +183,50 @@ def test_the_pin_redirects_only_when_the_temp_root_resolves_into_the_worktree(
     assert tempfile.tempdir == str(root), "the helper must retarget tempfile itself"
     for name in ("TEMP", "TMP", "TMPDIR"):
         assert os.environ.get(name) == str(root), f"{name} was not redirected"
+
+
+# Directory names that mean "a scratch root was created here by a tool".
+#
+# `pytest-of-*` is pytest's own tmp_path root; `sora-*` is what the pin helper and
+# several scripts name theirs. `*-probe*` is the shape that leaked on 2026-10-16:
+# two 1 MB probe databases (`assertion-rev-probe-47elqqca`,
+# `assertion-rev-probe2-8ewmxo5q`) were left in `core/` by a script that built an
+# ambient temp root, and they survived a full day because **nothing looked**.
+#
+# `*-probe*` and not `*-probe-*`: the first version of this rule used the hyphenated
+# form and caught only the first of the two, because the second says `probe2`. A
+# leak-detection rule that misses the variant sitting right beside the one it found
+# is worth nothing -- the pair is the evidence.
+SCRATCH_DIR_PATTERNS = ("pytest-of-*", "sora-*", "*-probe*")
+
+# The scan roots. `core/` is where the leak happened; the repo root is included
+# because a script run from `core/` can resolve `..` upward.
+SCRATCH_SCAN_ROOTS = (REPO_ROOT, REPO_ROOT / "core")
+
+
+def test_no_scratch_directory_is_already_sitting_in_the_worktree() -> None:
+    """Catch the leak that already happened, not only the code that would cause one.
+
+    `test_no_directly_runnable_script_builds_scratch_unpinned` reads *scripts* and
+    prevents future leaks; it cannot see a directory a script already left behind.
+    Those are invisible in a different way: they are untracked, so `git status`
+    shows them only as `??` among many, and nothing fails. The two 10-16 probe
+    databases were exactly this -- found only while sorting files for a commit.
+
+    Delete the directory and fix the script that made it; adding it to
+    `.gitignore` hides the symptom and leaves the disk filling up.
+    """
+
+    found: list[str] = []
+    for root in SCRATCH_SCAN_ROOTS:
+        if not root.is_dir():
+            continue
+        for pattern in SCRATCH_DIR_PATTERNS:
+            for path in root.glob(pattern):
+                if path.is_dir():
+                    found.append(str(path.relative_to(REPO_ROOT)))
+    assert not found, (
+        "scratch directories are sitting in the worktree (delete them, and pin the"
+        f" script that created them): {sorted(set(found))}"
+    )
+
