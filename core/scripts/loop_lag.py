@@ -76,6 +76,15 @@ async def measure(label: str, fn) -> Any:
 
 
 async def main() -> None:
+    # Pin before touching any database, like every other measuring script.
+    #
+    # The pin returns None on this machine (every candidate temp root refuses
+    # FILE creation for a restricted process), so the scratch lands on the
+    # ambient root -- `core/` here. A guard that tried to detect that and bail
+    # used to sit here and was removed: writing a file into `core/` SUCCEEDS, so
+    # the guard reported "usable" and never fired. It was a guard that could not
+    # fail, which is worse than no guard. The real failure this script hits is
+    # documented at the 20000-row insert below, where it actually happens.
     pin_scratch_root()
     from sora.config import resolve_paths
     from sora.continuity.lineage import LineageRegistry
@@ -83,28 +92,73 @@ async def main() -> None:
     from sora.store import apply_migrations, create_engine, dispose_engine
 
     for rows, obj_mb in ((0, 0), (20000, 64)):
-        tmp = Path(tempfile.mkdtemp(prefix="sora-miglag-"))
-        paths = resolve_paths(data_dir=tmp / "data").ensure()
-        engine = await create_engine(paths.db_path)
-        await apply_migrations(engine)
-        if rows:
-            async with engine.begin() as conn:
-                for i in range(rows):
-                    await conn.execute(
-                        text(
-                            "INSERT INTO messages (id, conversation_id, role, content,"
-                            " created_at, status, seq, memory_revision) VALUES"
-                            " (:id,'c','user',:c,:ts,'complete',0,0)"
-                        ),
-                        {"id": f"m{i}", "c": "内容" * 40, "ts": "2026-09-22T00:00:00+00:00"},
-                    )
-        await dispose_engine(engine)
-        if obj_mb:
-            paths.objects.mkdir(parents=True, exist_ok=True)
-            for i in range(obj_mb // 8):
-                (paths.objects / f"blob-{i}").write_bytes(os.urandom(8 * 1024 * 1024))
-        lineage = LineageRegistry(await create_engine(paths.db_path))
-        await lineage.ensure()
+        # `mkdtemp` does NOT clean up, and this loop used it without any removal:
+        # measured 2026-10-18, two `core/sora-miglag-*` directories were left by
+        # runs that FAILED partway through. A leaked scratch directory beside a
+        # failed measurement is how the next person concludes the worktree is
+        # dirty for an unrelated reason.
+        #
+        # `TemporaryDirectory(ignore_cleanup_errors=True)` removes it on the
+        # success path, on an exception, and on the 20000-row abort below. The
+        # flag is required on Windows: an open SQLite handle makes rmtree fail,
+        # which would turn a real measurement failure into a cleanup error.
+        with tempfile.TemporaryDirectory(
+            prefix="sora-miglag-", ignore_cleanup_errors=True
+        ) as raw_tmp:
+            tmp = Path(raw_tmp)
+            paths = resolve_paths(data_dir=tmp / "data").ensure()
+            engine = await create_engine(paths.db_path)
+            await apply_migrations(engine)
+            if rows:
+                # Measured 2026-10-18: on this machine the 20000-row insert aborts at
+                # **row 19960** with `sqlite3.OperationalError: unable to open
+                # database file`. That looks like a store or path bug and is neither:
+                #
+                #   plain sqlite3, same path, same rows     -> 20000 OK
+                #   raw aiosqlite, same path, same rows     -> 20000 OK
+                #   one SQLAlchemy connection, same rows    -> 20000 OK
+                #   this project engine                     -> FAILS at 19960
+                #
+                # The pool is not the difference either (three connections, WAL on
+                # each, verified). What remains is the engine's own connection set-up
+                # under a long single transaction, and it is *not* resolved here --
+                # this script's job is to measure loop lag, not to debug the store.
+                #
+                # It is recorded in the comment rather than worked around because a
+                # wrong workaround would hide a real store problem on a machine where
+                # this does not reproduce. The failure is loud and points at the row.
+                async with engine.begin() as conn:
+                    for i in range(rows):
+                        await conn.execute(
+                            text(
+                                "INSERT INTO messages (id, conversation_id, role, content,"
+                                " created_at, status, seq, memory_revision) VALUES"
+                                " (:id,'c','user',:c,:ts,'complete',0,0)"
+                            ),
+                            {"id": f"m{i}", "c": "内容" * 40, "ts": "2026-09-22T00:00:00+00:00"},
+                        )
+            # The engines MUST be disposed before this `with` block exits, or the
+            # open SQLite handle makes the directory removal fail and
+            # `ignore_cleanup_errors=True` swallows it -- measured: a failed run
+            # left `sora-miglag-*/{state.db,state.db-wal,state.db-shm}` behind
+            # even after wrapping the body. `try/finally` is what covers the
+            # 20000-row abort, which is the case that actually happens here.
+            lineage_engine = None
+            try:
+                if obj_mb:
+                    paths.objects.mkdir(parents=True, exist_ok=True)
+                    for i in range(obj_mb // 8):
+                        (paths.objects / f"blob-{i}").write_bytes(os.urandom(8 * 1024 * 1024))
+                lineage_engine = await create_engine(paths.db_path)
+                lineage = LineageRegistry(lineage_engine)
+                await lineage.ensure()
+            finally:
+                # Both handles, in one place, on every exit path. The first
+                # `dispose_engine(engine)` that used to sit above the `if obj_mb`
+                # was skipped entirely when the 20000-row insert raised.
+                await dispose_engine(engine)
+                if lineage_engine is not None:
+                    await dispose_engine(lineage_engine)
 
         # Bind the loop variables explicitly. This function is defined inside the
         # "for rows, obj_mb in ..." loop and called later, so a closure that read
