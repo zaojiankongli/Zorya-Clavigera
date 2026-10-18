@@ -241,6 +241,29 @@ async def main() -> int:
                 encoding="utf-8",
             )
             print(f"JSON {args.json_out.resolve()}")
+
+        # The script's own conclusion ("keep them serial") is a claim about a
+        # same-process RATIO, which AGENTS.md permits asserting -- unlike an
+        # absolute millisecond bound, which is banned because it flakes. Without
+        # this the member always returned 0 while printing a conclusion nothing
+        # checked: if concurrency ever became the faster choice, the printed
+        # "Conclusion: keep them serial" would simply be false and stay green.
+        #
+        # Measured 2026-10-18 over four runs: 0.32, 0.32, 0.44, 0.47 -- the
+        # direction is stable, the magnitude is not, so the bound is placed at
+        # the direction (serial must win) and not near the observed values.
+        ratio = serial_ms / concurrent_ms if concurrent_ms else float("inf")
+        if ratio >= 1.0:
+            print(
+                f"PROMPT_ASSEMBLY_CONCLUSION_STALE: serial/gather = {ratio:.2f}x,"
+                " so gather is NOT slower and the printed conclusion (keep them"
+                " serial) no longer follows from the measurement"
+            )
+            return 1
+        print(
+            f"conclusion holds: serial/gather = {ratio:.2f}x < 1.00"
+            " (the reads stay serial)"
+        )
         print("PROMPT_ASSEMBLY_OK")
         return 0
     finally:
