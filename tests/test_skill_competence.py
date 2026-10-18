@@ -180,6 +180,71 @@ async def test_competence_agrees_with_the_claim_gate(engine: AsyncEngine) -> Non
     assert good["measured"] is True
 
 
+async def test_an_activity_backed_trial_is_marked_in_its_note(
+    engine: AsyncEngine,
+) -> None:
+    """The one place evidence kind survives today: the `note` prefix.
+
+    Spec §8: 工具返回 200 不一定代表业务完成 -- a success needs evidence. Two
+    trials that both count as "success" are NOT the same evidence:
+
+        record_trial(outcome="success")                    # self-reported
+        record_activity_outcome(activity_outcome="artifact_created")  # a file
+                                                           # really exists
+
+    `record_activity_outcome` writes `note = "activity:<outcome>"` when no note
+    was given. That prefix is the ONLY way a caller can later tell which
+    successes were backed by an artifact and which were just asserted -- and it
+    was undocumented and untested, so nothing stopped it being dropped.
+
+    `get_competence` deliberately does not expose notes (it reports counts), so
+    this reads `skill_trials` directly: the contract under test is what the
+    store WROTE, which is what any future evidence-aware surface would read.
+    """
+    from sqlalchemy import text as sa_text
+
+    ledger = SkillGrowthStore(engine)
+    cid = (await ledger.upsert_skill_capability(skill_id="evidence"))["capability_id"]
+
+    await ledger.record_trial(capability_id=cid, outcome="success", note="自报的")
+    await ledger.record_activity_outcome(
+        capability_id=cid, activity_outcome="artifact_created"
+    )
+
+    async with engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                sa_text(
+                    "SELECT note FROM skill_trials WHERE capability_id = :c"
+                    " ORDER BY created_at, trial_id"
+                ),
+                {"c": cid},
+            )
+        ).all()
+    notes = [r[0] for r in rows]
+    assert notes[0] == "自报的", "an explicit note must be kept verbatim"
+    assert notes[1] == "activity:artifact_created", (
+        f"the evidence marker must be recorded so the kind of success is"
+        f" recoverable; got {notes!r}"
+    )
+    # And the marker is a convention, not a coincidence: an explicit note wins
+    # over the prefix, which is what makes the two calls non-interchangeable.
+    await ledger.record_activity_outcome(
+        capability_id=cid, activity_outcome="artifact_created", note="手写的"
+    )
+    async with engine.connect() as conn:
+        last = (
+            await conn.execute(
+                sa_text(
+                    "SELECT note FROM skill_trials WHERE capability_id = :c"
+                    " ORDER BY created_at DESC, trial_id DESC LIMIT 1"
+                ),
+                {"c": cid},
+            )
+        ).scalar_one()
+    assert last == "手写的", "an explicit note must not be overwritten by the prefix"
+
+
 def _wire_client(engine: AsyncEngine):
     """A real IPC app over the real WS, with only `skills` wired.
 
