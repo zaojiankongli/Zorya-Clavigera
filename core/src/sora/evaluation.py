@@ -12,6 +12,7 @@ import json
 import math
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -2094,6 +2095,35 @@ def _parse_cases(spec: EvaluationSpec, output: str) -> list[dict[str, Any]]:
     return parser(output) if parser is not None else []
 
 
+def _remove_leftover(path: Path) -> None:
+    """Retry a temp directory's removal, then name it instead of hiding it.
+
+    AGENTS.md requires `ignore_cleanup_errors=True` on every `TemporaryDirectory`
+    here, and it is right: on Windows a still-open handle turns a passing profile
+    into a spurious failure (measured 30% once). But "ignored" is not "removed":
+    measured 2026-10-18, `sora-eval-*` directories kept appearing in `core/`, and
+    the only writer of that prefix is the `TemporaryDirectory` in
+    `_run_external_profile`. Two things have to be true at once for one to
+    survive -- the scratch root fell back to os.curdir because `pin_scratch_root`
+    found no writable base outside the worktree, AND the cleanup failed -- which
+    is exactly the combination a silent `ignore_cleanup_errors` hides.
+
+    Same shape as `realmodel_smoke._remove_data_dir`: retry with backoff (the
+    handle is usually released a moment after the child exits), then report on
+    stderr. Reporting rather than raising, because a leftover directory must not
+    turn a passing evaluation into a failure.
+    """
+
+    if not path.exists():
+        return
+    for attempt in range(5):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.2 * (attempt + 1))
+    print(f"EVAL_LEFTOVER_DIR {path}", file=sys.stderr)
+
+
 def _parse_metrics(spec: EvaluationSpec, output: str) -> dict[str, Any] | None:
     parser = _METRICS_PARSERS.get(spec.metrics_parser or "")
     if spec.metrics_parser == "embedding-metrics-json":
@@ -2238,6 +2268,7 @@ def _run_one(
                 else _parse_cases(spec, stdout)
             )
             metrics = _parse_metrics(spec, stdout)
+        _remove_leftover(Path(temporary_dir))
         result.update(
             stdout=stdout[-20000:],
             stderr=stderr[-20000:],

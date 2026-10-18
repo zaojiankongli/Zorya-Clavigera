@@ -2626,3 +2626,66 @@ def test_eval_all_memory_quality_reports_stable_temporal_case_and_metrics(tmp_pa
     )
     assert stages["error_examples"] == []
     assert {item["case_id"] for item in stages["near_misses"]} == {"RET-12", "RET-13"}
+
+
+def test_a_leftover_eval_directory_is_removed_or_named(tmp_path: Path) -> None:
+    """`_remove_leftover` must not be a silent `rmtree`.
+
+    `_run_external_profile` uses `TemporaryDirectory(..., ignore_cleanup_errors=
+    True)`, which AGENTS.md requires (a held Windows handle otherwise turns a
+    passing profile into a spurious failure). But "ignored" is not "removed":
+    measured 2026-10-18, `sora-eval-*` directories kept reappearing in `core/`,
+    and this block is that prefix's only writer. The helper retries and then
+    NAMES the survivor on stderr.
+
+    Both halves are asserted, because removing the retry would be invisible in
+    the passing case and removing the report would restore the silent leak:
+
+      * a removable directory is gone, with nothing printed;
+      * a directory whose file is still open survives, and the marker is printed.
+
+    The second arm is what makes this test worth having; the first alone would
+    pass for a bare `shutil.rmtree`.
+    """
+    import contextlib
+    import io
+
+    from sora.evaluation import _remove_leftover
+
+    # Absent: a no-op, and no output.
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        _remove_leftover(tmp_path / "never-existed")
+    assert stderr.getvalue() == ""
+
+    # Removable: gone, silent, and without the 5x backoff.
+    removable = tmp_path / "removable"
+    removable.mkdir()
+    (removable / "f.txt").write_text("x", encoding="utf-8")
+    stderr = io.StringIO()
+    with contextlib.redirect_stderr(stderr):
+        _remove_leftover(removable)
+    assert not removable.exists()
+    assert stderr.getvalue() == ""
+
+    # Held open: survives, and is named.
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    held = locked / "held.txt"
+    held.write_text("x", encoding="utf-8")
+    handle = held.open()  # noqa: SIM115 - deliberately held across the call
+    try:
+        stderr = io.StringIO()
+        with contextlib.redirect_stderr(stderr):
+            _remove_leftover(locked)
+        survived = locked.exists()
+        reported = stderr.getvalue()
+    finally:
+        handle.close()
+
+    assert survived, (
+        "the fixture did not reproduce a locked directory, so the reporting arm"
+        " was never exercised"
+    )
+    assert "EVAL_LEFTOVER_DIR" in reported, reported
+    assert str(locked) in reported, reported
