@@ -41,6 +41,17 @@ DEFAULT_LIMIT = 10
 #: while breaking a future caller.
 MAX_LIMIT = 500
 
+#: The ceiling for a caller-supplied *version number*.
+#:
+#: Deliberately not ``MAX_LIMIT``: that bounds a list size, and the two are
+#: different questions. `identity_versions.version` increments once per identity
+#: change, so a long-lived install is nowhere near 500 -- a request asking for
+#: version 800 is a real lookup, not a scan. The bound exists to reject the
+#: absurd (and, before this, ``{"from_version": "abc"}`` produced
+#: ``identity_error: invalid literal for int() with base 10: 'abc'`` -- an
+#: exception message where a request-shaped answer belonged).
+MAX_VERSION = 10**9
+
 
 def bounded_int(
     payload: dict[str, Any],

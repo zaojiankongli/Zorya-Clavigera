@@ -238,3 +238,110 @@ def test_conversation_history_zero_is_invalid_not_silent_100(tmp_path: Path) -> 
     assert value is None
     assert error is not None
     assert error.payload["code"] == "invalid_request"
+
+
+def test_version_numbers_answer_with_a_request_shaped_error(tmp_path: Path) -> None:
+    """A bad version number must not surface an exception message.
+
+    Three sites in `self_model.py` read a version with a bare `int(...)` inside a
+    `try/except (ValueError, TypeError)` answering `identity_error: <text>`. So a
+    caller sending `{"from_version": "abc"}` received
+
+        identity_error: invalid literal for int() with base 10: 'abc'
+
+    -- the interpreter's sentence where a request-shaped one belonged. That is
+    the same defect I fixed for `identity.history`'s limit in the same file and
+    then, in the same round, deferred for these three with the reasoning "no scan
+    surface, errors already mapped". The reasoning was right about *cost* and
+    wrong about *message quality*; this test pins the second half.
+
+    Version numbers are NOT bounded like a list size: `identity_versions.version`
+    increments per identity change, so asking for version 800 is a real lookup.
+    `MAX_VERSION` exists only to reject the absurd.
+    """
+    from starlette.testclient import TestClient
+
+    from sora.ipc import create_ipc_app
+
+    ctx, engine = _build_identity_ctx(tmp_path)
+    client = TestClient(create_ipc_app(ctx))
+    try:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(
+                {"v": 1, "revision": 0, "type": "auth",
+                 "payload": {"token": "ver-token"}}
+            )
+            assert ws.receive_json()["type"] == "hello.ack"
+
+            for cmd, payload, field in (
+                ("identity.compare", {"from_version": "abc", "to_version": 1},
+                 "from_version"),
+                ("identity.compare", {"from_version": 1, "to_version": "xyz"},
+                 "to_version"),
+                ("identity.revert", {"target_version": "abc"}, "target_version"),
+            ):
+                ws.send_json(
+                    {"v": 1, "revision": 0, "type": cmd, "payload": payload}
+                )
+                reply = ws.receive_json()
+                assert reply["type"] == "error", (payload, reply["type"])
+                assert reply["payload"]["code"] == "invalid_request", (
+                    payload,
+                    reply["payload"],
+                )
+                message = str(reply["payload"]["message"])
+                # Request-shaped, not the interpreter's sentence.
+                assert field in message, (payload, message)
+                assert "invalid literal" not in message, (
+                    "a ValueError message leaked to the caller: " + message
+                )
+
+            # Negative control: a real version still works, so the refusals above
+            # are about the input and not about the command being broken.
+            ws.send_json(
+                {"v": 1, "revision": 0, "type": "identity.history", "payload": {}}
+            )
+            history = ws.receive_json()
+            assert history["type"] == "identity.state", history["type"]
+    finally:
+        _dispose_engine(engine)
+
+
+def _build_identity_ctx(tmp_path: Path):
+    """A real IPC context wired to a real identity store.
+
+    `anyio.run` rather than pytest-asyncio: this module's tests are sync-style
+    (the other IPC tests here are too), and mixing modes per-module is how a
+    fixture silently stops running.
+    """
+    import anyio
+
+    from sora.cognition.care_identity import IdentityEvolutionStore
+    from sora.ipc import CoreContext
+    from sora.store import apply_migrations, create_engine
+
+    holder: dict[str, object] = {}
+
+    async def build() -> None:
+        engine = await create_engine(tmp_path / "versions.db")
+        await apply_migrations(engine)
+        store = IdentityEvolutionStore(engine)
+        await store.snapshot_identity("稳重 倾听 陪伴")
+        holder["ctx"] = CoreContext(
+            token="ver-token",
+            data_dir=str(tmp_path),
+            health_fn=lambda: {"status": "ok"},
+            identity=store,
+        )
+        holder["engine"] = engine
+
+    anyio.run(build)
+    return holder["ctx"], holder["engine"]
+
+
+def _dispose_engine(engine) -> None:
+    import anyio
+
+    from sora.store import dispose_engine
+
+    anyio.run(dispose_engine, engine)

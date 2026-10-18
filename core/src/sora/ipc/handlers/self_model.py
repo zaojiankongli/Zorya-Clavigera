@@ -8,7 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
-from sora.ipc.handlers.payload import bounded_int
+from sora.ipc.handlers.payload import MAX_VERSION, bounded_int
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -94,13 +94,38 @@ async def identity_history(ctx: Any, envelope: Envelope) -> Envelope:
             res = await ctx.identity.history(limit=limit)
             return make_conversation_event("identity.state", {"history": res})
         if envelope.type == CommandType.IDENTITY_COMPARE:
+            # Version numbers: validated for message quality, not for scan size
+            # (a version is a primary-key lookup, so there is nothing to bound
+            # for cost). Before this, `{"from_version": "abc"}` answered with
+            # `identity_error: invalid literal for int() with base 10: 'abc'` --
+            # an exception message instead of a request-shaped one. The `or 0`
+            # fallback is kept: 0 means "not given", and the store answers
+            # "identity version not found" for it, which is the real answer.
+            from_version, error = bounded_int(
+                envelope.payload, "from_version", default=0, minimum=0,
+                maximum=MAX_VERSION,
+            )
+            if error is not None:
+                return error
+            to_version, error = bounded_int(
+                envelope.payload, "to_version", default=0, minimum=0,
+                maximum=MAX_VERSION,
+            )
+            if error is not None:
+                return error
             res = await ctx.identity.compare(
-                from_version=int(envelope.payload.get("from_version") or 0),
-                to_version=int(envelope.payload.get("to_version") or 0),
+                from_version=from_version,
+                to_version=to_version,
             )
             return make_conversation_event("identity.state", {"comparison": res})
+        target_version, error = bounded_int(
+            envelope.payload, "target_version", default=0, minimum=0,
+            maximum=MAX_VERSION,
+        )
+        if error is not None:
+            return error
         res = await ctx.identity.revert(
-            target_version=int(envelope.payload.get("target_version") or 0),
+            target_version=target_version,
             note=str(envelope.payload.get("note", "")),
         )
         return make_conversation_event("identity.state", {"reverted": res})
