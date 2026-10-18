@@ -3054,7 +3054,23 @@ class RunController:
                 ),
                 {"ver": version, "revision": project_revision, "ts": now, "id": pid},
             )
-            # Episode: continue today's open episode for this project, else start one.
+            # Episode: continue the most recent ACTIVE episode for this project,
+            # else start one.
+            #
+            # The comment used to say "continue today's open episode". There is no
+            # date bound in the query below, and that was not an oversight in the
+            # comment only -- measured 2026-10-18: nothing in production ever
+            # closes an episode. `close_episode_on` is the only writer of
+            # `status='closed'` (episode.py:208) and its only caller anywhere is
+            # `tests/test_episode_shared_history.py:646`; `lifecycle.py` only ever
+            # sets `status='invalidated'` (the privacy path). So this SELECT finds
+            # the same row every time and every commit appends to it: one episode
+            # per activity, open indefinitely, however many days it spans.
+            #
+            # Stated here rather than silently "fixed" by adding a date filter:
+            # whether an episode should end at a local-day boundary, on inactivity,
+            # or on an explicit action is a product decision, and picking one is
+            # not the same as making the code match its comment.
             refs = [f"evidence:{evidence_id}"]
             latest = (
                 await conn.execute(
