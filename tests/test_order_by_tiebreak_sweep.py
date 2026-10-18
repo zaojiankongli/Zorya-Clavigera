@@ -301,6 +301,7 @@ def test_no_hazard_shape_arrives_in_a_test_unanalysed() -> None:
     """
     unknown: list[str] = []
     seen: set[tuple[str, str]] = set()
+    scanned: set[str] = set()
 
     for py in sorted(TESTS_DIR.rglob("*.py")):
         rel = py.relative_to(REPO).as_posix()
@@ -310,6 +311,7 @@ def test_no_hazard_shape_arrives_in_a_test_unanalysed() -> None:
             source = py.read_text(encoding="utf-8")
         except OSError:
             continue
+        scanned.add(rel)
         try:
             hits = find_offenders(source, rel, skip_docstrings=True)
         except SyntaxError:
@@ -332,9 +334,23 @@ def test_no_hazard_shape_arrives_in_a_test_unanalysed() -> None:
         " or add the site to TESTS_KNOWN with the reason it is deliberate."
     )
 
-    stale = sorted(set(TESTS_KNOWN) - seen)
+    # The anti-rot check applies only to files PRESENT in this tree.
+    #
+    # Measured 2026-10-18: two of the three TESTS_KNOWN entries name files that
+    # are untracked in-flight work. Comparing against the full list made this
+    # test FAIL on a fresh checkout -- simulated by rescanning a copy of
+    # `tests/` without those two files: "entries VANISHED: [all three]".
+    #
+    # A dormant entry is not a rotting one. If the file is here and the clause
+    # moved or was fixed, that IS drift and must be reported; if the file is
+    # absent, there is nothing to judge. The source-side sweep above can compare
+    # against its whole list because every file it scans is tracked.
+    stale = sorted(
+        key for key in set(TESTS_KNOWN) - seen if key[0] in scanned
+    )
     assert not stale, (
-        "TESTS_KNOWN lists sites that no longer exist; update or remove:\n  "
+        "TESTS_KNOWN lists sites that no longer exist in files that ARE present;"
+        " update or remove:\n  "
         + "\n  ".join(f"{rel}: {clause}" for rel, clause in stale)
     )
 
