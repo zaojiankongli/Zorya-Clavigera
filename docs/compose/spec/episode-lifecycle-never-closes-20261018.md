@@ -41,8 +41,31 @@ SELECT id FROM episodes WHERE activity_id = :aid AND status = 'active'
 ORDER BY started_at DESC LIMIT 1
 ```
 
-**于是「按天分段」从不发生**：一个共同项目从第一天起就只有一个 episode，
-此后每次提交都追加进去，跨越任意天数。
+**于是那个「否则新建」的分支实际上是死代码**：一个共同项目从第一天起就只有一个
+episode，此后每次提交都追加进去。
+
+## 3.1 更正（第 77 回合）：跨天延续是**刻意的**，我上一轮的框定错了
+
+本片最初把「按天分段从不发生」写成了缺陷的后果。**这个框定是错的**，
+纠正它的是测试自己：
+
+```python
+async def test_story_continues_across_days_on_same_episode(env):
+    ...
+    # "Next day": a fresh store view over the same DB restores the open episode.
+    ...
+    # Closing is idempotent-ish: closed episode leaves the open list.
+    closed = await fresh.close_episode(episode_id=eid)
+```
+
+**测试名和注释都写明**：episode **就是要跨天延续**的（「next day」后同一个
+episode 被恢复是预期），并且它**手工调用 `close_episode`** 来结束。
+
+所以设计不是「按天分段」，而是**「一个 episode 延续到被某件事关闭为止」**。
+真正的缺口因此不是「分段没做」，而是**生产中没有任何东西触发那次关闭**
+（这也解释了为什么唯一调用 closer 的地方是测试 —— 测试在演示预期用法）。
+
+本片没有改 §3 的机制证据（创建/延续可达、关闭不可达），只改框定。
 
 ## 4. 顺带修掉的一处「与代码不符的注释」
 
@@ -56,9 +79,10 @@ ORDER BY started_at DESC LIMIT 1
 **只在散文里成立、没有任何机制核对的声明**。已改成它实际做的事，并把 §2 的证据
 写在注释里，好让下一个读的人不必重新推导一遍。
 
-**没有顺手加日期过滤**：一个 episode 应该按本地日边界结束、按闲置结束、还是按
-用户显式动作结束，是**产品判定**；挑一个是替 owner 拍板，和「让代码符合它自己的
-注释」不是一回事。
+**没有顺手加日期过滤**：episode 该在什么事件上结束（闲置？显式动作？某个项目
+里程碑？）是**产品判定**；挑一个是替 owner 拍板，和「让代码符合它自己的注释」
+不是一回事。§3.1 的更正也说明：**按天并不是设计意图**，所以加日期过滤更不是
+「修回原样」。
 
 ## Verification
 

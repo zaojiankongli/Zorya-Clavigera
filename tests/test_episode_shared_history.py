@@ -816,3 +816,46 @@ async def test_episode_requires_typed_existing_evidence(env) -> None:  # type: i
     ev = await cog.append_evidence(content="真证据", source="test", kind="user_turn")
     ep = await episodes.create_episode(title="有证据", evidence_refs=[f"evidence:{ev}"])
     assert ep["status"] == "active"
+
+
+async def test_a_non_open_episode_is_not_selected_for_continuation(env) -> None:  # type: ignore[no-untyped-def]
+    """The commit's SELECT must ask for exactly what its callee demands.
+
+    `continue_episode_on` requires `status='active'` AND `closure_state='open'`
+    and RAISES `ValueError("episode is not open")` otherwise (episode.py:182-187);
+    `list_open` filters on the same pair. The project-commit SELECT used to filter
+    on `status` alone, so a row with `status='active'` and `closure_state<>'open'`
+    would be selected and then raise inside the commit -- failing the commit
+    instead of falling through to "start one".
+
+    No product path writes that combination: every existing writer moves both
+    columns together, and `close_episode_on` (the only writer of
+    `status='closed'`) has no production caller. So the row is written directly
+    here, and this pins a latent inconsistency rather than a live defect.
+
+    Reported honestly: the test cannot fail on the current product paths, only on
+    the shape the SQL was widened to accept.
+    """
+    engine, store, cog, committer, runs, events, emotion, activity, episodes = env
+    await _send(env, STORY_TRIGGER)
+    open_eps = await episodes.list_open()
+    assert len(open_eps) == 1, open_eps
+    first = open_eps[0]["episode_id"]
+
+    # The combination no product path produces: still 'active', no longer 'open'.
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE episodes SET closure_state = 'closed' WHERE id = :id"),
+            {"id": first},
+        )
+    assert await episodes.list_open() == [], (
+        "the fixture did not take: list_open still reports the episode"
+    )
+
+    # A second commit must not blow up on that row; it starts a new episode.
+    await _send(env, STORY_TRIGGER)
+    after = await episodes.list_open()
+    assert len(after) == 1, after
+    assert after[0]["episode_id"] != first, (
+        "the commit continued an episode whose closure_state is not 'open'"
+    )

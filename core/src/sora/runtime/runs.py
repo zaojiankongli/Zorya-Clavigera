@@ -3054,7 +3054,7 @@ class RunController:
                 ),
                 {"ver": version, "revision": project_revision, "ts": now, "id": pid},
             )
-            # Episode: continue the most recent ACTIVE episode for this project,
+            # Episode: continue the most recent OPEN episode for this project,
             # else start one.
             #
             # The comment used to say "continue today's open episode". There is no
@@ -3065,17 +3065,30 @@ class RunController:
             # `tests/test_episode_shared_history.py:646`; `lifecycle.py` only ever
             # sets `status='invalidated'` (the privacy path). So this SELECT finds
             # the same row every time and every commit appends to it: one episode
-            # per activity, open indefinitely, however many days it spans.
+            # per activity until something closes it.
             #
-            # Stated here rather than silently "fixed" by adding a date filter:
-            # whether an episode should end at a local-day boundary, on inactivity,
-            # or on an explicit action is a product decision, and picking one is
-            # not the same as making the code match its comment.
+            # Cross-day continuation is INTENDED -- `test_story_continues_across_
+            # days_on_same_episode` asserts that a fresh store view restores the
+            # open episode and keeps appending to it. What is missing is the
+            # closure TRIGGER, not day-based segmentation, so no date filter was
+            # added here: choosing when an episode ends is a product decision.
+            #
+            # The filter matches the callee's precondition. `continue_episode_on`
+            # requires `status='active'` AND `closure_state='open'` and RAISES
+            # otherwise (episode.py:182-187); `list_open` uses the same pair. This
+            # SELECT asked for only the first, so a row with status='active' and
+            # closure_state<>'open' would be selected and then raise inside the
+            # commit instead of falling through to "start one". No current path
+            # writes that combination (every existing writer moves both columns
+            # together), so this is a latent inconsistency, not a live defect --
+            # fixed because the query should ask for exactly what its callee
+            # demands.
             refs = [f"evidence:{evidence_id}"]
             latest = (
                 await conn.execute(
                     text(
-                        "SELECT id FROM episodes WHERE activity_id = :aid AND status = 'active' "
+                        "SELECT id FROM episodes WHERE activity_id = :aid "
+                        "AND status = 'active' AND closure_state = 'open' "
                         "ORDER BY started_at DESC LIMIT 1"
                     ),
                     {"aid": pid},
