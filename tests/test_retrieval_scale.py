@@ -139,12 +139,23 @@ async def test_entity_exact_route_does_not_degrade_between_sizes(tmp_path: Path)
 
     small = await measure(300)
     large = await measure(6000)
-    # Threshold measured with a negative control (dropping both expression
-    # indexes and re-running this comparison):
-    #   indexes present -> 2.38x      indexes dropped -> 3.99x
-    # A 2.8x bound sits between them, so a lost index fails the test while
-    # ordinary noise does not. Note the ratio is only ~1.7x apart: the plan test
-    # above is the primary guard, and this is the secondary one.
+    # Threshold, and the negative control that justifies it.
+    #
+    # Originally recorded here: "indexes present -> 2.38x, indexes dropped ->
+    # 3.99x", from which 2.8x was chosen. Re-measured 2026-10-18 against this
+    # test's own query (imported, not retyped, so there is no drift), four rounds
+    # each:
+    #     indexes present -> 0.86, 0.96, 0.94, 0.90   (max 0.96)
+    #     indexes dropped -> 5.27, 7.34, 6.89, 6.90   (min 5.27)
+    # The stale 2.38x is what misled a review of this file into thinking the
+    # bound was tight; it is not. The claim is still true and holds with room to
+    # spare, on both sides:
+    #     pass side: 0.96 vs 2.8  -> ~2.9x headroom before noise could fail it
+    #     fail side: 5.27 vs 2.8  -> ~1.9x margin, so a lost index cannot slip by
+    # Only the recorded numbers were wrong, not the guard. Left as a dated pair
+    # rather than replacing the old figure outright: the old one may have been
+    # true for an earlier query shape, and erasing it would hide that the
+    # measurement has moved.
     assert large < small * 2.8, (
         f"300 facts={small * 1000:.3f} ms, 6000 facts={large * 1000:.3f} ms "
         f"(ratio {large / small:.2f}x; expected well under 2.8x when indexed)"

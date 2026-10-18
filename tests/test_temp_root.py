@@ -553,6 +553,85 @@ def test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out(tmp_path: Path) 
         clean()
 
 
+def _scratch_producer_alive() -> str:
+    """A sentence telling the reader whose litter this probably is, or "".
+
+    This test fires on any `sora-*` / `pytest-of-*` directory in the worktree, and
+    it CANNOT tell a leaked one from a directory a concurrent process still owns
+    -- the same ambiguity this module's file section documents at length for
+    `tmp*` files.
+
+    It keeps failing rather than skipping, because attempt #2 ("skip when anything
+    else is running") was measured here and rejected: a negative control put a
+    real leftover down and the gate passed. Weakening the verdict to avoid a
+    nuisance is how a gate stops guarding.
+
+    What IS free is telling the reader which reading to reach for first. Measured
+    2026-10-18: this fired in three consecutive full-suite runs, every time
+    because another agent was running `eval_all.py` -- the directory listing
+    changed between two commands a minute apart, which is what an in-flight run
+    looks like. Without the hint the natural reaction is to distrust the gate.
+
+    **Why not reuse `conftest._concurrent_pytest_running`.** That helper answers
+    "is another pytest session running" and matches only `pytest` in the command
+    line. The concurrency actually observed here came from `eval_all.py`, which it
+    would not see -- so reusing it would print "nothing is mid-run, this is a real
+    leftover" in precisely the case that motivated the hint. Same technique,
+    different question; do not merge them.
+    """
+
+    markers = ("pytest", "eval_all", "perf_all")
+    try:
+        import psutil  # noqa: PLC0415
+    except ImportError:
+        # psutil is NOT installed in this environment (measured), so this branch
+        # is the live one, not a fallback of last resort.
+        try:
+            import subprocess  # noqa: PLC0415
+
+            pattern = "|".join(markers)
+            out = subprocess.run(
+                [
+                    "powershell",
+                    "-NoProfile",
+                    "-Command",
+                    "(Get-CimInstance Win32_Process -Filter \"Name='python.exe'\""
+                    f" | Where-Object {{ $_.CommandLine -match '{pattern}' }}).Count",
+                ],
+                capture_output=True,
+                text=True,
+                timeout=30,
+            )
+            count = int(out.stdout.strip() or "0")
+        except Exception:  # noqa: BLE001 - a hint must never mask the real failure
+            return ""
+    else:
+        try:
+            mine = os.getpid()
+            count = sum(
+                1
+                for p in psutil.process_iter(["pid", "cmdline"])
+                if p.info["pid"] != mine
+                and p.info.get("cmdline")
+                and any(m in " ".join(p.info["cmdline"]) for m in markers)
+            )
+        except Exception:  # noqa: BLE001
+            return ""
+
+    if count <= 0:
+        return (
+            "\n  No pytest/eval/perf process is alive right now, so nothing is"
+            " mid-run: this is a real leftover. Find the script that made it and"
+            " pin its scratch root."
+        )
+    return (
+        f"\n  {count} pytest/eval/perf process(es) are alive right now, so these"
+        " may be a concurrent run's in-flight scratch rather than a leak. Re-run"
+        " this check when the tree is quiet before concluding, and do NOT delete a"
+        " directory another run still owns."
+    )
+
+
 def test_no_scratch_directory_is_already_sitting_in_the_worktree() -> None:
     """Catch the leak that already happened, not only the code that would cause one.
 
@@ -581,7 +660,9 @@ def test_no_scratch_directory_is_already_sitting_in_the_worktree() -> None:
                     candidates.append(path)
     assert not found_dir, (
         "scratch directories are sitting in the worktree (delete them, and pin the"
-        f" script that created them): {sorted(set(found_dir))}"
+        " script that created them): "
+        f"{sorted(set(found_dir))}"
+        f"{_scratch_producer_alive()}"
     )
 
     # Files matter for the same reason, and were missed for a whole round: the
@@ -829,3 +910,33 @@ def test_the_scratch_patterns_do_not_flag_real_project_directories() -> None:
     )
 
 
+
+
+def test_the_attribution_hint_never_masks_the_real_failure() -> None:
+    """The hint must never raise, and must always be a string.
+
+    It is appended to the assertion message of
+    `test_no_scratch_directory_is_already_sitting_in_the_worktree`. A raise inside
+    it would replace that message with an unrelated traceback and destroy the one
+    piece of information the gate produces -- which directories are sitting there.
+
+    Both process-probing branches are failure-tolerant by design (no psutil, no
+    PowerShell, a permission error, a non-integer count), and the measured
+    environment has psutil MISSING, so the fallback branch is the live one. This
+    pins the contract rather than the branch: whatever happens, a string comes
+    back.
+    """
+    from test_temp_root import _scratch_producer_alive
+
+    first = _scratch_producer_alive()
+    assert isinstance(first, str), first
+    # Idempotent and repeatable: it reads the process table, it does not mutate.
+    assert _scratch_producer_alive() == first
+
+    # When it speaks, it must say which reading to reach for. An empty string is
+    # allowed (cannot tell), but a non-empty one must be actionable.
+    if first:
+        assert "mid-run" in first or "alive right now" in first, first
+        assert "delete" in first.lower(), (
+            "the hint must warn against deleting another run's directory: " + first
+        )
