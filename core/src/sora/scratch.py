@@ -34,10 +34,17 @@ def scratch_root_is_worktree(repo_root: Path | None = None) -> bool:
 
     Exposed because `pin_scratch_root` cannot always fix it, and a caller that
     cannot tell "already fine" from "could not fix" proceeds blind. Measured
-    2026-10-18 in a sandboxed child: every candidate base (TEMP, TMP,
-    USERPROFILE, home, the drive root) answered PermissionError, so the pin
-    returned None while this stayed True -- and `acceptance_smoke.py` wrote a
-    `sora-accept-*` directory into `core/` on every run.
+    2026-10-18: in an **ad-hoc shell-launched** `uv run python` child every
+    candidate base answered PermissionError for the probe write, the pin returned
+    None while this stayed True, and `acceptance_smoke.py` wrote a
+    `sora-accept-*` directory into `core/` on every such run.
+
+    Do not read that as "nothing outside the repository is writable". The same
+    probe run from the project's own pytest child found `sora-perf-scratch`,
+    `sora-test-scratch` AND a brand-new name all WRITABLE, and a sweep of
+    `%TEMP%` found 78 writable directories. The narrow token belongs to the
+    ad-hoc child, not to the machine. That distinction matters: the first reading
+    suggests the pin is useless and should be deleted, which would be wrong.
     """
 
     repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()

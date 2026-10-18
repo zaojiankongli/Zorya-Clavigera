@@ -37,12 +37,38 @@ Path.home()    False         False             NO (PermissionError)
 drive anchor   False         False             NO (PermissionError)
 ```
 
-**所有候选都不可写。** 这个沙箱给 Python 子进程的令牌在仓库外**没有任何可写位置**
-（`%TEMP%` 也不例外）。于是 `tempfile.gettempdir()` 回退到 `os.curdir` = `core/`，
+**所有候选都不可写** —— 于是 `tempfile.gettempdir()` 回退到 `os.curdir` = `core/`，
 `pin_scratch_root` 找不到合格基址、返回 None，`mkdtemp` 就写进了仓库。
 
 **我先前猜的「`USERPROFILE` 因为包含仓库被跳过」是错的** —— `_inside(base)` 问的是
 「基址是否在仓库里」，不是「是否包含仓库」。是实测纠正了这个猜测。
+
+### 更正（第 72 回合）：「仓库外没有任何可写位置」是错的
+
+上表最初被读成「这个沙箱在仓库外**没有任何可写位置**」。**这是错的**，
+而且这个错误结论会误导人（最坏情况：得出「pin 没用，删掉它」）。
+
+第 72 回合做了决定性对照 —— **同一个探针，放进项目自己的 pytest 进程里跑**：
+
+| 进程 | `TEMP/sora-perf-scratch` | `TEMP/sora-test-scratch` | 全新名字 |
+|---|---|---|---|
+| 我手工起的 `uv run python` | PermissionError | PermissionError | PermissionError |
+| **项目自己的 pytest 子进程** | **WRITABLE** | **WRITABLE** | **WRITABLE** |
+
+再遍历 `%TEMP%`：**78 个目录可写**（含 conftest 的 `sora-test-scratch`、
+一批 `sora-*-e2e-*`、`playwright-artifacts-*`）。
+
+**真实机制**：**手工启动的 python 子进程拿到的沙箱令牌更窄**，
+项目自己的 pytest 子进程权限更宽。不是「机器上没有可写位置」，
+而是「**那个 ad-hoc 子进程**没有」。
+
+这也解释了这次泄漏：我是用 `uv run python scripts/acceptance_smoke.py`
+**手工**跑的它 —— 正是那条窄令牌路径。
+
+**这个区别为什么重要**：按错误读数，pin 在仓库外永远不可能成功、看起来像死代码；
+按正确读数，pin 在项目自己的运行里是有效的，只在 ad-hoc 路径上会失败 ——
+所以**该保留 pin、并让失败可见**（本片的 WARNING），而不是删掉它。
+`scratch.py` 的 docstring 已同步更正。
 
 **（三）`pin_scratch_root` 的 docstring 在说假话。**
 它写着：
