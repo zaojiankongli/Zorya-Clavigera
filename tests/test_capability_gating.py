@@ -313,3 +313,77 @@ async def test_hidden_names_are_empty_before_the_first_visibility_read(
     assert tools.hidden_tool_names() == frozenset(), "published reading starts empty by design"
     await tools.refresh_visibility()
     assert tools.hidden_tool_names() == frozenset({"web_fetch"})
+
+
+def test_declaring_a_capability_does_not_silently_skip_the_drift_half() -> None:
+    """Two halves of one guarantee: visibility AND drift detection.
+
+    §3 gives a capability-bound tool a visibility gate, and `refresh_visibility`
+    implements it. §10 requires the *opposite* direction too: when the tool's
+    schema moves under a verified capability, the capability must be suspended.
+
+    Only the first is reachable today. This asserts they arrive together: the
+    moment a builtin spec declares `capability=`, `revalidate_schema` must have a
+    production caller, or the declaration buys a guarantee that cannot fire.
+
+    NOT a claim that the current state is wrong -- it is a claim about what must
+    change together. See the spec note named above for the full evidence and for
+    the three product decisions that closing it requires.
+    """
+    import ast
+
+    src_root = Path(__file__).resolve().parents[1] / "core" / "src" / "sora"
+    tools_src = src_root / "capability" / "tools.py"
+    tree = ast.parse(tools_src.read_text(encoding="utf-8"))
+
+    declared: list[str] = []
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        fname = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+        if fname != "ToolSpec":
+            continue
+        for kw in node.keywords:
+            if kw.arg != "capability":
+                continue
+            # `capability=None` is the default spelled out; anything else binds.
+            if isinstance(kw.value, ast.Constant) and kw.value.value is None:
+                continue
+            declared.append(f"tools.py:{node.lineno}")
+
+    if not declared:
+        # Today's state: no builtin tool is gated on a capability, so both halves
+        # are dormant together and there is nothing to mismatch. Recorded rather
+        # than skipped, so the reason is visible in the output.
+        print(
+            "no builtin tool declares a capability; the visibility gate and the"
+            " drift check are both dormant (measured 2026-10-18)"
+        )
+        return
+
+    # Real call sites only. The first version tested `"revalidate_schema" in line
+    # and "def " not in line`, which counted a COMMENT in skills.py ("#: the first
+    # `revalidate_schema` against any real tool schema ...") as a caller -- so the
+    # assertion passed vacuously and the control that binds a capability stayed
+    # GREEN. Measured. An AST Call node cannot be faked by prose.
+    callers: list[str] = []
+    for py in sorted(src_root.rglob("*.py")):
+        try:
+            module = ast.parse(py.read_text(encoding="utf-8"))
+        except SyntaxError:
+            continue
+        for node in ast.walk(module):
+            if not isinstance(node, ast.Call):
+                continue
+            fname = getattr(node.func, "id", None) or getattr(node.func, "attr", None)
+            if fname == "revalidate_schema":
+                callers.append(f"{py.relative_to(src_root).as_posix()}:{node.lineno}")
+
+    assert callers, (
+        f"these tools now declare a capability: {declared} -- so a tool bound to a"
+        " capability would be hidden when that capability is disabled (the"
+        " visibility half works), while a tool whose SCHEMA moved would keep its"
+        " capability enabled and stay claimable (the drift half never runs:"
+        " `revalidate_schema` has no production caller). Wire the drift half, or"
+        " record why the capability cannot be tool-backed."
+    )
