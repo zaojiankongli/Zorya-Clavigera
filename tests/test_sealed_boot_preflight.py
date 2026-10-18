@@ -173,20 +173,30 @@ async def test_the_exposure_withdrawal_survives_boot_shaped_preflight_and_finish
         await dispose_engine(engine)
 
 
-def test_run_forever_builds_a_vault_service_only_when_the_preflight_had_none() -> None:
+def test_only_one_vault_service_is_built_per_boot() -> None:
     """One VaultService per boot.
 
     Recorded as a leftover on 2026-10-18: ``open_store`` built one (to unlock the
     vault before the engine) and ``run_forever`` built a second for the IPC surface.
     The second construction re-registers the page-key resolver, undoing the
     withdrawal the test above demonstrates.
+
+    Both halves are asserted after the assembly extraction: the runtime that wires
+    the IPC surface is ``assemble_runtime`` now, so the guarded construction lives
+    there -- and ``run_forever`` must contain none at all.
     """
-    body = APP.read_text(encoding="utf-8").split("async def run_forever(", 1)[1]
-    assert "pre.vault_service" in body, "run_forever must reuse the preflighted vault"
-    guard = body.index("if vault_service is None:")
-    construct = body.index("VaultService(")
+    source = APP.read_text(encoding="utf-8")
+    assembler = source.split("async def assemble_runtime(", 1)[1]
+    assert "pre.vault_service" in assembler, "the assembler must reuse the preflighted vault"
+    guard = assembler.index("if vault_service is None:")
+    construct = assembler.index("VaultService(")
     assert construct > guard, (
-        "run_forever constructs a VaultService before checking whether the "
-        "preflight already built one; that re-registers the page-key resolver and "
-        "undoes the exposure withdrawal"
+        "a VaultService is constructed before checking whether the preflight "
+        "already built one; that re-registers the page-key resolver and undoes the "
+        "exposure withdrawal"
+    )
+    runner = source.split("async def run_forever(", 1)[1]
+    assert "VaultService(" not in runner, (
+        "run_forever builds a VaultService of its own again -- the second instance "
+        "re-registers the page-key resolver and undoes the exposure withdrawal"
     )

@@ -2545,6 +2545,29 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（隐私库转换 S2a：把装配抽出来 + 让 IPC 能换上下文）**：S2（sealed boot）要在解锁后
+再走一次"完成"、并在**同一个进程**里把完整运行时装上，所以需要两件基础设施，本轮做出来、
+**行为零变化**。① `assemble_runtime(pre, paths, engine, applied, auth_token, *, enable_sqlite_vec)`
+承担 `app.py` 原 515–1198 行的全部装配（约 684 行**逐字搬移**，diff 仅 +78/−22），返回
+`AssembledRuntime`（ctx/runs/life_loop/gateway/embedding/provider_status/life_snapshot_tick）。
+**边界不是猜的**：AST 自由变量分析给出"块从宿主借用"的名字恰好六个、"尾部需要"的块内绑定
+恰好七个——两者就是签名与返回包的全部（第一版分析把 lambda 形参 `token` 误报成宿主借用，
+修正后才对）。② `CoreContextHolder` + `create_ipc_app_over(holder)`：HTTP 与 WS **每次**读
+`holder.current`；WS 在上下文被换掉时**把 emitter 搬到新 ctx**（不搬的话客户端"每个命令都有
+回复、却再也收不到任何事件"）。`create_ipc_app(ctx)` 保留为薄包装（~95 个调用点一行不改），
+**生产路径也走 holder**，所以这条机制在真启动里被执行。测试：新 3 项
+（`test_ipc_context_holder.py`，含"在同一个已连接 socket 上换上下文"）+ 1 项加强
+（`run_forever` 不得再自建 VaultService）。门禁：`e2e_ui` 12 步、`e2e_vault_privacy` 11 步、
+**boot matrix 七例逐字不变**、全量 **3081 passed**、ruff 与 `doc_claims` 绿。
+**被两道既有门禁各抓到一件事**：契约门只认接收者**字面叫 `ctx`** 的属性访问，我写
+`current.remove_emitter(...)` 于是被判"声明了没人读"——改法是给 emitter 簿记变量改名
+`attached`、结束清理仍走 `ctx.`（不放宽门禁）；`test_temp_root` 报的 `core/sora-run-*`
+查证是**我自己 `job_kill` 掉的 e2e** 留下的 `run_bounded` 捕获目录（父进程被杀、
+finally 没跑），**不是产品泄漏**，删掉即绿。**未做**：S2b（`sealed_context`/`complete()`/
+解锁触发/次序重排）、**S2b 之前必须先渲染一次 sealed 窗口**（设计 §3.D 的证伪条件：
+壳若给不出可用的解锁屏，应退回 §3.A）、S3/S4/S5。见
+`docs/compose/spec/sealed-boot-s2a-assembly-and-holder-20261019.md`。
+
 **同日增量（隐私库转换 S1：把"开店"拆成判定与完成 + 单实例 VaultService）**：
 最长寿的那条遗留（隐私库下暂存的转换**永远不落盘**）按设计
 （`privacy-vault-conversion-design-20261019.md`）开工，本轮是 **S1 = 纯拆分**：

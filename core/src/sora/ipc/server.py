@@ -349,11 +349,47 @@ async def handle_command(ctx: CoreContext, envelope: Envelope) -> Envelope:
         return make_error("internal_error", "command failed")
 
 
+class CoreContextHolder:
+    """The IPC layer's one indirection to the live context.
+
+    WHY THIS EXISTS (sealed boot, S2 of the privacy-vault conversion)
+    -----------------------------------------------------------------
+    A privacy vault has no page key at startup, so Core has to serve a MINIMAL
+    context (paths + vault, no stores) until the user unlocks, and then continue
+    in the SAME process with the fully assembled runtime. Two things follow:
+
+    * every request and every command must read the CURRENT context rather than
+      one captured when the app was built; and
+    * a WebSocket opened during the sealed window must survive the swap -- its
+      push emitter has to MOVE to the new context, or events would be appended to
+      the old context's emitter list and never reach the client.
+
+    A holder rather than mutating the context in place: the CoreContext contract
+    gate (tests/test_core_context_contract.py) allows post-construction writes
+    only for LATE_BOUND/SESSION_STATE, each with a stated reason. Re-pointing one
+    attribute in a holder keeps that gate's meaning instead of turning it into a
+    rubber stamp.
+    """
+
+    def __init__(self, current: CoreContext) -> None:
+        self.current = current
+
+
 def create_ipc_app(ctx: CoreContext) -> FastAPI:
+    """A fixed context: the long-standing entry point (tests, single-context runs)."""
+    return create_ipc_app_over(CoreContextHolder(ctx))
+
+
+def create_ipc_app_over(holder: CoreContextHolder) -> FastAPI:
+    """The same app, but every request and command reads ``holder.current``.
+
+    See CoreContextHolder for why the swap must be visible per-message.
+    """
     app = FastAPI(title="sora-core", version=__version__, docs_url=None, redoc_url=None)
 
     @app.get("/health")
     async def http_health() -> dict[str, Any]:
+        ctx = holder.current
         db_ok = await ctx.db_ok()
         return {
             "status": "ok" if db_ok else "degraded",
@@ -368,6 +404,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
 
     @app.get("/onboarding")
     async def http_onboarding() -> dict[str, Any]:
+        ctx = holder.current
         if ctx.onboarding is None:
             return {"error": "unavailable"}
         snap = await ctx.onboarding.snapshot()
@@ -376,6 +413,7 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
     @app.websocket("/ws")
     async def websocket_endpoint(ws: WebSocket) -> None:
         await ws.accept()
+        ctx = holder.current
         try:
             raw = await ws.receive_json()
         except Exception:
@@ -409,6 +447,10 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
             event.seq = seq
             await ws.send_json(event.model_dump(mode="json"))
 
+        # The emitter lives on ONE context; ``attached`` remembers which. The current
+        # context is re-read on every message, so a sealed boot that swaps
+        # holder.current mid-connection moves the emitter with it.
+        attached = ctx
         ctx.add_emitter(_push)
         try:
             while True:
@@ -422,12 +464,22 @@ def create_ipc_app(ctx: CoreContext) -> FastAPI:
                         ).model_dump(mode="json")
                     )
                     continue
+                ctx = holder.current
+                if ctx is not attached:
+                    # Sealed boot finished while this socket was open (S2): the
+                    # runtime was assembled and installed. The emitter has to move
+                    # with it, or this client would simply stop receiving events.
+                    attached.remove_emitter(_push)
+                    ctx.add_emitter(_push)
+                    attached = ctx
                 reply = await handle_command(ctx, envelope)
                 reply.reply_to = envelope.id
                 await ws.send_json(reply.model_dump(mode="json"))
         except WebSocketDisconnect:
             return
         finally:
+            # ``ctx`` is the context the emitter is attached to: the loop keeps it in
+            # step with ``attached`` on every iteration.
             ctx.remove_emitter(_push)
 
     return app

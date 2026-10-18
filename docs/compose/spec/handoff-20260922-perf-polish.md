@@ -6706,6 +6706,57 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.186 隐私库转换 S2a：装配抽取 + CoreContextHolder（2026-10-19）
+
+S2（sealed boot）要在解锁后再走一次"完成"、并在同一进程里装上完整运行时。本片是它的地基，
+**行为零变化**，两件基础设施：
+
+**① 装配是一个可重复调用的函数。** `assemble_runtime(pre, paths, engine, applied, auth_token, *,
+enable_sqlite_vec)` 现在承担 `app.py` 原 **515–1198 行**的全部内容（约 684 行**逐字搬移、
+没有重新缩进**，diff 仅 **+78/−22**），返回 `AssembledRuntime`（ctx/runs/life_loop/gateway/
+embedding/provider_status/life_snapshot_tick）。
+**边界由 AST 自由变量分析给出，不是猜的**：块"从宿主借用"的名字恰好六个
+（`pre, paths, engine, applied, auth_token, enable_sqlite_vec`），尾部（uvicorn/pumps/shutdown）
+需要的块内绑定恰好七个。**第一版分析把 `token` 误报为宿主借用**——追下去是 `app.py:813`
+那个 `lambda package_dir, token:` 的形参（我的分析没把 lambda 形参算作"块内已绑定"）。
+修正后读数才对。**这与 §6.183/§6.184 的教训同型：探针漏一种绑定形状，幻觉就变成结论。**
+
+**② IPC 能换上下文。** `CoreContextHolder`（唯一后置写入是 `holder.current`）+
+`create_ipc_app_over(holder)`：HTTP 处理器与 WS 循环**每次**读 `holder.current`；
+WS 在被换掉时**把 emitter 搬过去**（`attached` 记录它挂在哪个 ctx 上）——不搬的话客户端
+"每个命令都有回复，却再也收不到任何事件"。**为什么用 holder 而不是原地改 ctx**：
+`test_core_context_contract.py` 把构造后写 ctx 限制在 `LATE_BOUND`/`SESSION_STATE`，
+沿用同一 ctx 换 store 要登记约 40 条 = 把门禁变成橡皮图章。`create_ipc_app(ctx)` 保留为薄包装
+（~95 个调用点一行不改），**生产路径也走 holder**，机制在真启动里被执行。
+
+**测试**：`test_ipc_context_holder.py` 3 项（薄包装仍收裸 ctx；holder 换上下文对 HTTP 可见；
+**在同一个已连接 socket 上换上下文**——换后命令走新 ctx、emitter 随之搬走，且断言必须写在
+**连接内**：断开时 finally 会摘掉 emitter，写在块外等于什么都没测）；
+`test_sealed_boot_preflight.py` 里那条源码断言改为指向 `assemble_runtime` 并**加强**：
+`run_forever` 自身不得再构造 `VaultService`。
+
+**门禁（都实跑）**：ruff 0.16.8 全绿；`e2e_ui` **12 步**（真实 Core + WS，走的就是 holder 路径）；
+`e2e_vault_privacy` **11 步**；`verify_vault_boot_matrix` **七例逐字不变**；
+全量 **3081 passed / 9 skipped / 0 failed**；`doc_claims` OK。
+
+**被两道既有门禁抓到的两件事（都记下来）**：
+1. `test_core_context_contract.py::test_every_declared_attribute_has_a_reader` 报
+   `remove_emitter` "没人读"：该门只认接收者**字面叫 `ctx`**（或 `self.ctx`）的访问，
+   而 finally 被写成了 `current.remove_emitter(...)`。**改法不是放宽门禁**：emitter 簿记
+   变量改名 `attached`，结束清理仍写 `ctx.remove_emitter(...)`（两条在每条路径上指向同一对象，
+   注释写明这条不变量）。
+2. `test_temp_root.py` 报 `core/sora-run-4vfzq2fx` 留在工作树：查证是**我自己**在验证中途
+   `job_kill` 掉的 e2e 留下的 `run_bounded` 捕获目录（父进程被杀、finally 没跑），
+   **不是产品泄漏**，也不是脚本缺陷。该测试自己的提示是对的：树上有并发进程时先别下结论、
+   也别删别人的目录。
+
+**未做**：S2b（`sealed_context` / `complete()` / 解锁触发 / `run_forever` 在 sealed 分支下
+"先服务解锁、后起 pumps 与 gateway"的次序重排）——**只有 S2b 完成才能宣称"隐私库的转换能落盘"**；
+**S2b 之前必须先渲染一次 sealed 窗口**（设计 §3.D 自己写了证伪条件：若壳在"Core READY 但没有
+engine"下给不出可用的解锁屏，UX 代价评估失效，应退回 §3.A）；S3（谓词扩展 + 文案）、
+S4（壳侧解锁屏）、S5（崩溃注入）。见
+`docs/compose/spec/sealed-boot-s2a-assembly-and-holder-20261019.md`。
+
 ## 6.185 隐私库转换 S1：把"开店"拆成判定与完成 + 单实例 VaultService（2026-10-19）
 
 设计（§6.184 之前那一轮派生的 `privacy-vault-conversion-design-20261019.md`）把

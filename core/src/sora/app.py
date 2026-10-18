@@ -68,7 +68,8 @@ from sora.gateway import GatewayConfig, LocalChannelGateway
 from sora.gateway.config import QqBotConfig
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
-from sora.ipc import CoreContext, create_ipc_app, generate_token
+from sora.ipc import CoreContext, generate_token
+from sora.ipc.server import CoreContextHolder, create_ipc_app_over
 from sora.ports.clock import SystemClock
 from sora.ports.decision import build_decision
 from sora.ports.embedding import build_embedding, close_embedding
@@ -488,29 +489,40 @@ async def open_store(
     return await finish_store(pre)
 
 
-async def run_forever(
+@dataclass(frozen=True, slots=True)
+class AssembledRuntime:
+    """What run_forever needs once the store exists (see assemble_runtime).
+
+    A bundle rather than the context alone because serving and the shutdown order
+    need the pump targets: the heartbeat loop, the gateway and the embedding client
+    are created during assembly and closed afterwards.
+    """
+
+    ctx: CoreContext
+    runs: RunController
+    life_loop: LifeLoop
+    gateway: LocalChannelGateway
+    embedding: Any | None
+    provider_status: dict[str, str]
+    life_snapshot_tick: Any
+
+
+async def assemble_runtime(
+    pre: StorePreflight,
+    paths: AppPaths,
+    engine: AsyncEngine,
+    applied: list[str],
+    auth_token: str,
     *,
-    data_dir: str | Path | None = None,
-    cache_dir: str | Path | None = None,
-    log_dir: str | Path | None = None,
-    host: str = "127.0.0.1",
-    port: int = 0,
-    token: str | None = None,
-    enable_sqlite_vec: bool = False,
-) -> None:
-    logging.basicConfig(
-        level=logging.INFO,
-        format="%(asctime)s %(levelname)s %(name)s %(message)s",
-    )
-    # The two halves are called here rather than through ``open_store`` so this
-    # function can reuse the vault the preflight built and unlocked (see below).
-    pre = await preflight_store(
-        data_dir=data_dir,
-        cache_dir=cache_dir,
-        log_dir=log_dir,
-    )
-    paths, engine, applied = await finish_store(pre)
-    auth_token = token or generate_token()
+    enable_sqlite_vec: bool,
+) -> AssembledRuntime:
+    """Build every store, model and service, and return the wired context.
+
+    This is the body of the old run_forever from the engine onwards. It is a
+    separate function because the sealed-boot path (a privacy vault has no key at
+    startup) must be able to call it AFTER an unlock, without a second copy of this
+    wiring -- docs/compose/spec/privacy-vault-conversion-design-20261019.md.
+    """
 
     # Bind port=0 and announce the real port only after uvicorn owns the socket.
     sqlite_vec_status: str | None = None
@@ -1196,7 +1208,57 @@ async def run_forever(
         qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
     )
     ctx.gateway = gateway
-    app = create_ipc_app(ctx)
+    return AssembledRuntime(
+        ctx=ctx,
+        runs=runs,
+        life_loop=life_loop,
+        gateway=gateway,
+        embedding=embedding,
+        provider_status=provider_status,
+        life_snapshot_tick=_life_snapshot_tick,
+    )
+
+async def run_forever(
+    *,
+    data_dir: str | Path | None = None,
+    cache_dir: str | Path | None = None,
+    log_dir: str | Path | None = None,
+    host: str = "127.0.0.1",
+    port: int = 0,
+    token: str | None = None,
+    enable_sqlite_vec: bool = False,
+) -> None:
+    logging.basicConfig(
+        level=logging.INFO,
+        format="%(asctime)s %(levelname)s %(name)s %(message)s",
+    )
+    # The two halves are called here rather than through ``open_store`` so this
+    # function can reuse the vault the preflight built and unlocked (see below).
+    pre = await preflight_store(
+        data_dir=data_dir,
+        cache_dir=cache_dir,
+        log_dir=log_dir,
+    )
+    paths, engine, applied = await finish_store(pre)
+    auth_token = token or generate_token()
+
+    # Assembly is one function so the sealed path can reuse it after an unlock.
+    runtime = await assemble_runtime(
+        pre, paths, engine, applied, auth_token, enable_sqlite_vec=enable_sqlite_vec
+    )
+    ctx = runtime.ctx
+    runs = runtime.runs
+    life_loop = runtime.life_loop
+    gateway = runtime.gateway
+    embedding = runtime.embedding
+    provider_status = runtime.provider_status
+    _life_snapshot_tick = runtime.life_snapshot_tick
+    # The app resolves the context through a holder: a sealed boot replaces
+    # holder.current once the user unlocks (S2), and every request and command then
+    # runs against the assembled runtime -- including sockets that were already
+    # open during the sealed window (see ipc/server.py).
+    holder = CoreContextHolder(ctx)
+    app = create_ipc_app_over(holder)
     # The shell reserves stdout for READY and may close its reader after startup.
     log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
     log_config["handlers"]["access"]["stream"] = "ext://sys.stderr"
