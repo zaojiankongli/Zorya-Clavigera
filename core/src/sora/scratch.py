@@ -26,6 +26,25 @@ import tempfile
 from pathlib import Path
 
 
+def scratch_root_is_worktree(repo_root: Path | None = None) -> bool:
+    """True when CPython's temp root currently resolves inside the worktree.
+
+    That is the condition the pin exists for: with it true, every `mkdtemp`,
+    `TemporaryDirectory` and SQLite spill file lands in the repository.
+
+    Exposed because `pin_scratch_root` cannot always fix it, and a caller that
+    cannot tell "already fine" from "could not fix" proceeds blind. Measured
+    2026-10-18 in a sandboxed child: every candidate base (TEMP, TMP,
+    USERPROFILE, home, the drive root) answered PermissionError, so the pin
+    returned None while this stayed True -- and `acceptance_smoke.py` wrote a
+    `sora-accept-*` directory into `core/` on every run.
+    """
+
+    repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
+    current = Path(tempfile.gettempdir()).resolve()
+    return current == repo_root or repo_root in current.parents
+
+
 def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
     """Redirect the scratch root out of the worktree. None when nothing changed.
 
@@ -39,9 +58,17 @@ def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
     the fix.
 
     Candidates are tried in order and the first one outside the repo wins:
-    TEMP/TMP (when usable), the drive root, then the user's profile directory.
-    Returns None if every candidate is inside the repository, so a caller can
-    tell "already fine" from "could not fix".
+    TEMP/TMP (when usable), the user's profile directory, home, then the drive
+    root.
+
+    **None does NOT mean "already fine".** It is returned both when there was
+    nothing to do and when no candidate could be used -- and the previous version
+    of this docstring claimed a caller could tell those apart, which was false.
+    A caller that must know asks :func:`scratch_root_is_worktree` afterwards: if
+    it is still True, the pin gave up and scratch data will land in the worktree.
+    The return value is left as-is rather than split, because every existing
+    caller treats None as "proceed" and a redirect is a convenience, not a
+    precondition.
     """
 
     repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()

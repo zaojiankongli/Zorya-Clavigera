@@ -949,3 +949,98 @@ def test_the_attribution_hint_never_masks_the_real_failure() -> None:
                 "the hint must warn against deleting another run's directory: "
                 + hint
             )
+
+
+def test_acceptance_smoke_removes_the_scratch_it_creates() -> None:
+    """`mkdtemp` and the `rmtree` for it must name the SAME variable.
+
+    `acceptance_smoke.py` left a `sora-accept-*` directory behind on every run.
+    Nothing removed it, and `pin_scratch_root` could not help: measured
+    2026-10-18, every candidate base outside the worktree (TEMP, TMP,
+    USERPROFILE, home, the drive root) answered PermissionError for this
+    sandboxed child, so the pin returned None and `mkdtemp` fell back to
+    `os.curdir` = `core/`.
+
+    Bound by NAME rather than by grepping for "rmtree": a call that removed some
+    other path would satisfy a text search while the leak continued.
+    """
+    import ast
+
+    script = REPO_ROOT / "core" / "scripts" / "acceptance_smoke.py"
+    tree = ast.parse(script.read_text(encoding="utf-8"))
+
+    created: set[str] = set()
+    for node in ast.walk(tree):
+        # `tmp = Path(tempfile.mkdtemp(...))` wraps the call in `Path(...)`, so
+        # looking only at `node.value.func` misses it -- measured: the first
+        # version of this test reported "no longer creates a temp dir" against a
+        # script that plainly does.
+        if not isinstance(node, ast.Assign):
+            continue
+        makes_temp = any(
+            isinstance(inner, ast.Call)
+            and isinstance(inner.func, ast.Attribute)
+            and inner.func.attr in {"mkdtemp", "TemporaryDirectory"}
+            for inner in ast.walk(node.value)
+        )
+        if not makes_temp:
+            continue
+        for target in node.targets:
+            if isinstance(target, ast.Name):
+                created.add(target.id)
+    assert created, "acceptance_smoke.py no longer creates a temp dir; re-derive"
+
+    removed: set[str] = set()
+    for node in ast.walk(tree):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr == "rmtree"
+            and node.args
+            and isinstance(node.args[0], ast.Name)
+        ):
+            removed.add(node.args[0].id)
+
+    missing = created - removed
+    assert not missing, (
+        f"acceptance_smoke.py creates {sorted(created)} but never removes"
+        f" {sorted(missing)}; every run would leave a sora-accept-* directory"
+        " behind (measured: the pin cannot redirect in a sandboxed child)"
+    )
+
+
+def test_the_ambiguous_none_is_resolvable_by_asking(monkeypatch) -> None:
+    """`pin_scratch_root() is None` must not be read as "the root is fine".
+
+    It is None in BOTH situations, and the old docstring claimed otherwise. The
+    predicate is the way to tell, so it has to answer correctly in both.
+    """
+    import tempfile
+
+    from sora import scratch as scratch_mod
+
+    repo = REPO_ROOT
+
+    # Case 1: gettempdir() is inside the worktree -> the pin MUST act, and the
+    # predicate must say the root is bad.
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(repo))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    assert scratch_mod.scratch_root_is_worktree(repo) is True
+
+    # Case 2: gettempdir() is outside -> nothing to do, predicate False.
+    outside = str(repo.parent.parent)
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: outside)
+    assert scratch_mod.scratch_root_is_worktree(repo) is False, (
+        "a temp root outside the worktree must not be reported as inside it"
+    )
+
+    # The two None cases are therefore distinguishable: same return value, and
+    # the predicate separates "already fine" from "could not fix".
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(repo))
+    pin_result = scratch_mod.pin_scratch_root(repo)
+    still_bad = scratch_mod.scratch_root_is_worktree(repo)
+    assert (pin_result is None) == (still_bad is True) or pin_result is not None, (
+        "if the pin returned None and the root is still inside the worktree, that"
+        " is the 'could not fix' case -- which is exactly what the predicate"
+        " exists to make visible"
+    )

@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -14,7 +15,7 @@ from sora.subproc import kill_tree
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "src"))
 
-from sora.scratch import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root, scratch_root_is_worktree  # noqa: E402
 
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
@@ -23,6 +24,18 @@ if not PY.exists():
 
 def main() -> int:
     pin_scratch_root(ROOT)
+    if scratch_root_is_worktree(ROOT):
+        # The pin gave up: no base outside the worktree accepts file creation
+        # (measured: every candidate answers PermissionError for a sandboxed
+        # child). Say so instead of leaking quietly -- this is what put a
+        # `sora-accept-*` directory in `core/` on every run before the cleanup
+        # below existed. Not fatal: the smoke test's job is to exercise the
+        # binary, and the scratch root is the environment's problem.
+        print(
+            "WARNING scratch root is still inside the worktree; this run writes"
+            " temporary data into the repository (the pin could not redirect)",
+            file=sys.stderr,
+        )
     tmp = Path(tempfile.mkdtemp(prefix="sora-accept-"))
     data = tmp / "data"
     stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
@@ -90,6 +103,16 @@ def main() -> int:
         stderr.seek(0)
         runtime_logs = stderr.read()
         stderr.close()
+        # Remove this run's scratch directory. Without this the script left a
+        # `sora-accept-<suffix>/` behind on EVERY run, and measured 2026-10-18 it
+        # landed inside the repository: `pin_scratch_root` cannot redirect when no
+        # candidate base outside the worktree accepts file creation, which is the
+        # case for a sandboxed child on this machine -- every candidate (TEMP,
+        # TMP, USERPROFILE, home, the drive root) answered PermissionError. The
+        # pin is best-effort; the cleanup is not, so it is unconditional.
+        # `ignore_errors` because a leaked directory must never turn a passing
+        # smoke run into a failure; the worktree gate reports leftovers.
+        shutil.rmtree(tmp, ignore_errors=True)
 
     assert "--- Logging error ---" not in runtime_logs, "logging failed after READY"
     assert runtime_logs.count('"GET /health HTTP/1.1" 200') >= 3, "missing stderr access logs"
