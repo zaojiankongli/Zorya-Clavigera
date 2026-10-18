@@ -38,6 +38,10 @@ LATE_BOUND = {
     "gateway": "LocalChannelGateway takes ctx itself",
     "autonomy_start_heartbeat": "LifeLoop needs runs.has_active_run",
     "autonomy_heartbeat_running": "LifeLoop needs runs.has_active_run",
+    "on_vault_unlocked": (
+        "the sealed-boot completion callback closes over the holder, which only "
+        "exists inside run_forever (S2b)"
+    ),
 }
 # Session state handlers own and mutate; each is the single home of that fact.
 SESSION_STATE = {

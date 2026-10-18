@@ -77,6 +77,10 @@ class CoreContext:
         initiatives: Any | None = None,
         intentions: Any | None = None,
         vault_service: Any | None = None,
+        # Sealed boot (S2b): what to do once the user unlocks a vault that had no
+        # key at startup. Installed after construction (LATE_BOUND) by
+        # ``app.run_forever``, which is why it is a callback and not a service.
+        on_vault_unlocked: Callable[[], Awaitable[None]] | None = None,
         joint_attention: Any | None = None,
         shared_activity: Any | None = None,
         copresence: Any | None = None,
@@ -147,6 +151,7 @@ class CoreContext:
         self.initiatives = initiatives
         self.intentions = intentions
         self.vault_service = vault_service
+        self.on_vault_unlocked = on_vault_unlocked
         self.joint_attention = joint_attention
         self.shared_activity = shared_activity
         self.copresence = copresence
@@ -373,6 +378,23 @@ class CoreContextHolder:
 
     def __init__(self, current: CoreContext) -> None:
         self.current = current
+
+    def swap(self, current: CoreContext) -> None:
+        """Install an assembled runtime, carrying live push emitters over.
+
+        A socket opened during the sealed window registered its emitter on the
+        SEALED context. Without moving it, everything emitted before that client's
+        next message -- including the vault.state that reports the finished
+        conversion -- would land in a context nobody reads any more. (The read loop
+        also re-reads ``holder.current`` per message, so the move is idempotent:
+        add_emitter de-duplicates and remove_emitter tolerates absence.)
+        """
+        previous, self.current = self.current, current
+        if previous is current:
+            return
+        for emit in list(previous._emitters):
+            current.add_emitter(emit)
+        previous._emitters.clear()
 
 
 def create_ipc_app(ctx: CoreContext) -> FastAPI:

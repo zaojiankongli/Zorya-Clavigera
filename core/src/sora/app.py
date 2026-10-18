@@ -1218,6 +1218,109 @@ async def assemble_runtime(
         life_snapshot_tick=_life_snapshot_tick,
     )
 
+def sealed_boot_enabled() -> bool:
+    """Whether a key-less boot WAITS for the vault unlock instead of proceeding.
+
+    OFF by default, and the default is the point: while sealed, Core serves a
+    context with no stores, and the design
+    (docs/compose/spec/privacy-vault-conversion-design-20261019.md, §3.D and the
+    unknown U1) has NOT verified what the shell renders in that window. Turning the
+    behaviour on before that render would trade a known limitation -- "the staged
+    conversion never lands" -- for an unknown "the app looks broken".
+
+    S4 (the shell's unlock screen) flips this default. Until then the switch exists
+    so the mechanism can be exercised end to end, which is what
+    core/scripts/verify_sealed_boot.py does.
+    """
+    return os.environ.get("SORA_SEALED_BOOT", "").strip().lower() in {
+        "1",
+        "true",
+        "yes",
+        "on",
+    }
+
+
+def sealed_context(pre: StorePreflight, auth_token: str) -> CoreContext:
+    """The minimal context served while a key-less boot waits for the unlock.
+
+    Only paths and the vault service: no stores, no runtime. Handlers that check
+    their store for None answer ``unavailable``; the ones that do not reach
+    ``handle_command``'s generic error boundary. That asymmetry is MEASURED by the
+    verifier rather than assumed here.
+    """
+
+    async def _not_ready() -> bool:
+        # /health reports degraded for the whole sealed window: there is no
+        # database to probe, and claiming ok would be the reassuring half-truth
+        # this codebase keeps deleting.
+        return False
+
+    return CoreContext(
+        token=auth_token,
+        data_dir=str(pre.paths.data),
+        health_fn=_not_ready,
+        vault_service=pre.vault_service,
+        paths=pre.paths,
+    )
+
+
+class SealedBoot:
+    """The sealed -> assembled transition, in one place so it can be tested.
+
+    A privacy vault has no page key at startup, so the boot builds no engine and
+    serves ``sealed_context`` until the user unlocks. ``complete()`` is what the
+    vault handler calls when that happens: it applies the staged work -- the
+    conversion, which is the point of the whole design -- and only THEN creates the
+    engine, so the ordering the conversion needs ("no engine exists yet") is
+    literal rather than hopeful. Then it assembles the runtime and installs it in
+    the holder, which is what makes it visible to already-connected sockets.
+    """
+
+    def __init__(
+        self,
+        *,
+        pre: StorePreflight,
+        holder: CoreContextHolder,
+        auth_token: str,
+        enable_sqlite_vec: bool,
+    ) -> None:
+        self._pre = pre
+        self._holder = holder
+        self._auth_token = auth_token
+        self._enable_sqlite_vec = enable_sqlite_vec
+        self.paths: AppPaths = pre.paths
+        self.applied: list[str] = []
+        self.engine: AsyncEngine | None = None
+        self.runtime: AssembledRuntime | None = None
+
+    @property
+    def completed(self) -> bool:
+        return self.runtime is not None
+
+    async def complete(self) -> AssembledRuntime | None:
+        """Finish the boot after an unlock. Idempotent, and resumable.
+
+        Returns None when it was already done. The engine is recorded as soon as it
+        exists so a retry after a later failure does not build a second one.
+        """
+        if self.runtime is not None:
+            return None
+        if self.engine is None:
+            paths, engine, applied = await finish_store(self._pre)
+            self.paths, self.engine, self.applied = paths, engine, applied
+        runtime = await assemble_runtime(
+            self._pre,
+            self.paths,
+            self.engine,
+            self.applied,
+            self._auth_token,
+            enable_sqlite_vec=self._enable_sqlite_vec,
+        )
+        self.runtime = runtime
+        self._holder.swap(runtime.ctx)
+        return runtime
+
+
 async def run_forever(
     *,
     data_dir: str | Path | None = None,
@@ -1239,25 +1342,42 @@ async def run_forever(
         cache_dir=cache_dir,
         log_dir=log_dir,
     )
-    paths, engine, applied = await finish_store(pre)
     auth_token = token or generate_token()
+    use_sealed = pre.sealed and sealed_boot_enabled()
 
-    # Assembly is one function so the sealed path can reuse it after an unlock.
-    runtime = await assemble_runtime(
-        pre, paths, engine, applied, auth_token, enable_sqlite_vec=enable_sqlite_vec
-    )
-    ctx = runtime.ctx
-    runs = runtime.runs
-    life_loop = runtime.life_loop
-    gateway = runtime.gateway
-    embedding = runtime.embedding
-    provider_status = runtime.provider_status
-    _life_snapshot_tick = runtime.life_snapshot_tick
-    # The app resolves the context through a holder: a sealed boot replaces
-    # holder.current once the user unlocks (S2), and every request and command then
-    # runs against the assembled runtime -- including sockets that were already
-    # open during the sealed window (see ipc/server.py).
-    holder = CoreContextHolder(ctx)
+    paths: AppPaths = pre.paths
+    applied: list[str] = []
+    engine: AsyncEngine | None = None
+    runtime: AssembledRuntime | None = None
+    boot: SealedBoot | None = None
+
+    if use_sealed:
+        # No key exists and one can arrive: serve the minimum until the user
+        # unlocks, then complete() in this same process. What the sealed context can
+        # answer is deliberate -- see sealed_context.
+        logger.warning(
+            "sealed boot: no database key at startup (%s); waiting for the vault unlock",
+            pre.reason,
+        )
+        holder = CoreContextHolder(sealed_context(pre, auth_token))
+        boot = SealedBoot(
+            pre=pre,
+            holder=holder,
+            auth_token=auth_token,
+            enable_sqlite_vec=enable_sqlite_vec,
+        )
+    else:
+        paths, engine, applied = await finish_store(pre)
+        # Assembly is one function so the sealed path can reuse it after an unlock.
+        runtime = await assemble_runtime(
+            pre, paths, engine, applied, auth_token, enable_sqlite_vec=enable_sqlite_vec
+        )
+        # The app resolves the context through a holder: a sealed boot replaces
+        # holder.current once the user unlocks (S2b), and every request and command
+        # then runs against the assembled runtime -- including sockets that were
+        # already open during the sealed window (see ipc/server.py).
+        holder = CoreContextHolder(runtime.ctx)
+
     app = create_ipc_app_over(holder)
     # The shell reserves stdout for READY and may close its reader after startup.
     log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
@@ -1290,42 +1410,77 @@ async def run_forever(
 
     server.startup = _startup  # type: ignore[method-assign]
 
-    logger.info("starting core providers=%s", provider_status)
-    _life_snapshot_task: asyncio.Task[None] | None = None
-    _deferred_pump_task: asyncio.Task[None] | None = None
-    try:
-        # Started here rather than at construction so a failed gateway build
-        # never leaves a ticking heartbeat behind.
-        if heartbeat_should_run(autonomy_enabled(), ctx.autonomy_policy):
-            life_loop.start()
+    provider_status_note = (
+        runtime.provider_status if runtime is not None else "(sealed: no store yet)"
+    )
+    logger.info("starting core providers=%s", provider_status_note)
+    _pump_tasks: list[asyncio.Task[None]] = []
+
+    async def start_runtime(rt: AssembledRuntime) -> None:
+        """Start the pumps and the gateway for an assembled runtime.
+
+        Started here rather than at construction so a failed gateway build never
+        leaves a ticking heartbeat behind. In a sealed boot this runs from
+        ``complete_after_unlock`` instead of before serve().
+        """
+        if heartbeat_should_run(autonomy_enabled(), rt.ctx.autonomy_policy):
+            rt.life_loop.start()
         # Deferred reply: a restart can happen with messages that were parked
         # while she was busy; deliver them once, then let the pump watch for
         # the moment the busy override ends.
         try:
-            await runs.flush_deferred()
+            await rt.runs.flush_deferred()
         except Exception:  # noqa: BLE001 - parked rows survive; the pump retries
             logger.debug("startup deferred delivery failed", exc_info=True)
-        _deferred_pump_task = asyncio.create_task(
-            _pump_forever(runs.flush_deferred, interval_s=30.0),
-            name="deferred-reply-pump",
+        _pump_tasks.append(
+            asyncio.create_task(
+                _pump_forever(rt.runs.flush_deferred, interval_s=30.0),
+                name="deferred-reply-pump",
+            )
         )
         # The snapshot pump is presence, not autonomy: always on, so the
         # life card follows her state even with the heartbeat disabled.
-        _life_snapshot_task = asyncio.create_task(
-            _pump_forever(_life_snapshot_tick, interval_s=90.0),
-            name="life-snapshot-pump",
+        _pump_tasks.append(
+            asyncio.create_task(
+                _pump_forever(rt.life_snapshot_tick, interval_s=90.0),
+                name="life-snapshot-pump",
+            )
         )
-        await gateway.start()
+        await rt.gateway.start()
+
+    async def complete_after_unlock() -> None:
+        """Sealed boot: the vault unlocked, so finish the boot in this process."""
+        nonlocal paths, engine, applied, runtime
+        assert boot is not None  # only installed on the sealed path
+        assembled = await boot.complete()
+        if assembled is None:
+            return
+        paths, engine, applied, runtime = boot.paths, boot.engine, boot.applied, assembled
+        logger.info("sealed boot complete: store assembled after the vault unlock")
+        await start_runtime(assembled)
+
+    if use_sealed:
+        assert boot is not None
+        # Installed on the context the IPC layer is serving; the holder swap inside
+        # complete() is what makes the assembled runtime visible to every socket.
+        ctx = holder.current
+        ctx.on_vault_unlocked = complete_after_unlock
+    else:
+        assert runtime is not None
+        await start_runtime(runtime)
+
+    try:
         await server.serve()
     finally:
         # Shutdown order (A5): the heartbeat stops before anything it could
         # observe disappear -- gateway, embedding, then engine. The pump
-        # stops with it.
-        await life_loop.stop()
-        if _deferred_pump_task is not None:
-            _deferred_pump_task.cancel()
-        if _life_snapshot_task is not None:
-            _life_snapshot_task.cancel()
-        await gateway.close()
-        await close_embedding(embedding)
-        await dispose_engine(engine)
+        # stops with it. A sealed boot that never completed has nothing to stop.
+        if runtime is not None:
+            await runtime.life_loop.stop()
+        for task in _pump_tasks:
+            task.cancel()
+        if runtime is not None:
+            await runtime.gateway.close()
+            await close_embedding(runtime.embedding)
+        if engine is not None:
+            await dispose_engine(engine)

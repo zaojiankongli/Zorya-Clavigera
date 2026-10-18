@@ -53,6 +53,20 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
             status = await ctx.vault_service.unlock(
                 password=str(password) if password is not None else None
             )
+            if status.state == "unlocked" and ctx.on_vault_unlocked is not None:
+                # Sealed boot (S2b): the page key exists only NOW, so this is the
+                # moment the staged conversion can run and the runtime can be
+                # assembled. Awaited BEFORE the status payload is built so the reply
+                # the panel receives already reports the finished state
+                # (conversion_pending False) instead of the one that was true a
+                # moment ago.
+                #
+                # A failure here propagates: the unlock itself succeeded, but the
+                # user's action did not produce a usable Core, and reporting
+                # "unlocked" while the runtime never came up would leave the shell
+                # showing a healthy vault over a dead app. complete() is resumable,
+                # so retrying the unlock is a real recovery path.
+                await ctx.on_vault_unlocked()
         elif envelope.type == CommandType.VAULT_REKEY:
             # Rotation is the one vault command that changes key material, so it
             # demands the new password explicitly and refuses an empty one here

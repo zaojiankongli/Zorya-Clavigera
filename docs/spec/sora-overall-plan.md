@@ -2545,6 +2545,32 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（隐私库转换 S2b：引擎在解锁之后才建 —— 转换首次真的落盘）**：
+从 §6.173 起十几轮交接反复写着"**核心缺陷仍未修：隐私库的转换依然永远不落**"。
+S2b 把它接上：需要 key、没有 key、但有 key 来源时，**先不建任何东西**——
+`sealed_context`（只有 token/paths/vault_service，`db_ok()` 恒 False）由 IPC 服务，
+`SealedBoot.complete()` 在 `vault.unlock` 成功那一刻被触发（`ctx.on_vault_unlocked`，
+LATE_BOUND 登记）：**先 `finish_store`（转换在这里，engine 仍未存在，于是
+"no engine exists" 是字面事实）→ 再 `assemble_runtime` → `holder.swap`（换上下文并把
+已连接 socket 的 emitter 搬过去）→ 最后才起 pumps 与 gateway**。完成是幂等且可续的
+（先记 engine 再装配，重试不会建第二个）；解锁回复在状态载荷组装**之前**触发完成，
+所以面板收到的 `vault.state` 里 `conversion_pending` 已是 false。
+**开关 `SORA_SEALED_BOOT` 默认关**：设计 §3.D 的证伪条件（壳在"Core 已 READY 但没有 store"
+时渲染成什么样 = U1）**还没量过**，在没量之前翻默认就是用已知限制换未知的"看起来坏了"。
+**证据**：新脚本 `core/scripts/verify_sealed_boot.py` 对**真 Core**跑 8 项全绿——
+sealed 启动照样 READY、**它确实在等**（库仍 PLAINTEXT、标记仍在）、sealed 期内要 store 的命令答
+`unavailable`、解锁回复 `conversion_pending=false`、**同一条 socket**随后由装配好的运行时服务、
+**`db=ENCRYPTED marker=False`（转换落盘）**；单测 4 项（含"错误密码不触发、正确密码触发"走真实 WS）；
+变异：**NEG1（开关恒 False = 产品默认）与 NEG2（sealed 恒 False）都让脚本红**（负对照证明脚本量的
+是开关的效果），MUT3 让 2 项单测红，**MUT4 幸存且合理**（失败走异常路径，判断之后的代码不执行——
+它是防御性的，不是测试缺口）。门禁：e2e_ui 12 步、vault privacy 11 步、**矩阵七例逐字不变**
+（开关 off；矩阵那条 privacy/转换 staged 的变化由新脚本负责量）、全量 **3085 passed**。
+**顺带被既有门禁抓到两处结构回归**并修好：`test_companion_life` 的日志锚点（把多行日志调用
+改回单行，只动形状）与 `test_life_loop` 的 A5 停机次序/心跳门控判据（按 `runtime.*` 新名字更新，
+断言本身一字未改）。**未做**：U1/U3 渲染测量（**翻默认前必做**）、S3（谓词扩展 + 重写已不准确的
+"两种保险库模式都一样"文案）、S4（壳侧解锁屏）、S5（崩溃注入）。见
+`docs/compose/spec/sealed-boot-s2b-conversion-lands-20261019.md`。
+
 **同日增量（隐私库转换 S2a：把装配抽出来 + 让 IPC 能换上下文）**：S2（sealed boot）要在解锁后
 再走一次"完成"、并在**同一个进程**里把完整运行时装上，所以需要两件基础设施，本轮做出来、
 **行为零变化**。① `assemble_runtime(pre, paths, engine, applied, auth_token, *, enable_sqlite_vec)`

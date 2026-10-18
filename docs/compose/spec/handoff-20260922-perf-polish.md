@@ -6706,6 +6706,66 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.187 隐私库转换 S2b：引擎在解锁之后才建 —— 转换首次真的落盘（2026-10-19）
+
+**这是十几轮交接里那句"核心缺陷仍未修：隐私库的转换依然永远不落"被真实读数推翻的一次。**
+设计（§6.185 派生）把修复拆成 S1–S5；S1 拆出判定/完成，S2a 抽出装配并让 IPC 能换上下文，
+**S2b 把两者接起来**。
+
+**机制**：需要 key、没有 key、但有 key 来源时，``run_forever`` 先不建任何东西——
+``sealed_context``（token / data_dir / health_fn / vault_service / paths，``db_ok()`` 恒 False）
+由 IPC 服务（holder），``SealedBoot.complete()`` 挂在 ``ctx.on_vault_unlocked``
+（LATE_BOUND 登记，见契约门）：``vault.unlock`` 成功那一刻在 ``continuity.py`` 被 await，
+完成顺序是 **finish_store（转换在这里，engine 仍未存在——于是"no engine exists"是字面事实）
+→ assemble_runtime → holder.swap（换上下文 + 把已连接 socket 的 emitter 搬过去）→ 才起
+pumps 与 gateway**。完成**幂等且可续**（先记 engine 再装配，重试不建第二个 engine）；
+解锁回复在状态载荷组装**之前**触发完成，所以面板收到的 ``vault.state`` 里
+``conversion_pending`` 已经是 false，不需要额外 emit。完成失败**不吞**：解锁本身成功了，
+但用户要的东西没到位，把失败报成成功才是更坏的谎，而 ``complete()`` 可续所以重试是真恢复路径。
+
+**开关 ``SORA_SEALED_BOOT`` 默认关**，理由写在函数 docstring 里：设计 §3.D 的证伪条件
+（U1：壳在"Core 已 READY 但没有 store"的窗口里渲染成什么样）**还没量过**。没量之前翻默认，
+等于用已知限制（转换不落）换未知的"看起来坏了"。S4 才翻；在那之前开关的作用是让机制能被
+**真实地跑一遍**。
+
+**证据（真 Core，8/8）**：新脚本 ``core/scripts/verify_sealed_boot.py``：
+```text
+the install starts as plaintext with a staged conversion   [db=PLAINTEXT marker=True]
+a sealed boot still reaches READY                          [READY seen]
+it WAITED: the database is still plaintext and the marker is intact
+the socket authenticates during the sealed window          [hello.ack]
+a store-backed command answers unavailable while sealed    [error/unavailable]
+the unlock is answered with the finished conversion state  [vault.state conversion_pending=False]
+the SAME socket is then served by the assembled runtime    [core.snapshot_state]
+the conversion LANDED                                      [db=ENCRYPTED marker=False]
+SEALED_BOOT_VERIFY_OK
+```
+**单测 4 项**（`test_sealed_boot_s2b.py`）：开关默认 off；`sealed_context` 只提供保险库；
+**错误密码不触发完成、正确密码触发**（走真实 IPC + WS）；**解锁先于引擎时转换落盘**。
+**变异**：NEG1（开关恒 False = 产品默认）与 NEG2（sealed 恒 False）都让脚本红——**负对照证明
+脚本量的是开关的效果**；MUT3（不再触发完成）让 2 项单测红；**MUT4（去掉"解锁成功"判断）幸存，
+且这是合理的**：错误密码走 `VaultServiceError` 异常路径，判断之后的代码根本不执行，
+所以那是**防御性条件**，今天没有输入能走到它——记下来，免得下次被当成测试有牙。
+
+**一个我自己造的假阴性**：第一版"转换落盘"测试用手搓玩具表，报
+`converted file unreadable; removed`。追下去：adoption 的证明是**用 key 真读一次 `app_meta`**
+（`backup.py:511-516`），我的库里没有那张表——**夹具不真实，不是产品缺陷**；
+改成真跑迁移建库后一次通过。写进测试 docstring。
+
+**门禁**：`e2e_ui` 12 步、`e2e_vault_privacy` 11 步、**boot matrix 七例逐字不变**（开关 off，
+那条 `privacy/转换 staged` 仍是 PLAINTEXT+marker_left=True——它的变化由新脚本负责量）、
+全量 **3085 passed / 9 skipped / 0 failed**、ruff 与 `doc_claims` 绿。
+**顺带被既有门禁抓到两处结构性回归**，都是"改判据不如改回结构"的正面例子：
+`test_companion_life` 的锚点是 `logger.info("starting core providers=`，我把它改成多行调用 →
+把日志改回单行（值先算出来），**只动形状不动语义**；`test_life_loop` 钉 A5 停机次序与心跳门控，
+抽取后名字成了 `runtime.*`/`rt.*` → 按新名字更新判据，**断言本身一字未改**。
+
+**未做**：**U1/U3 渲染测量（翻默认开关之前的第一件事）**；S3（谓词扩展 + 重写"两种保险库模式
+都一样"这句——修好后对隐私库就是假的）；S4（壳侧解锁屏：Core 已 READY 但没有 store 时不能渲染成
+"Core 挂了"）；S5（崩溃注入）。矩阵脚本**没有**加 sealed 行：它的模型是"READY + 最终库状态"，
+表达不了"先等、解锁后才落"，那条由 `verify_sealed_boot.py` 专门覆盖（分工写进两边 docstring）。
+见 `docs/compose/spec/sealed-boot-s2b-conversion-lands-20261019.md`。
+
 ## 6.186 隐私库转换 S2a：装配抽取 + CoreContextHolder（2026-10-19）
 
 S2（sealed boot）要在解锁后再走一次"完成"、并在同一进程里装上完整运行时。本片是它的地基，

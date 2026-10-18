@@ -194,8 +194,11 @@ def test_app_stops_the_heartbeat_before_closing_gateway_and_engine() -> None:
     """Structural pin on the A5 shutdown order (loop -> gateway -> engine)."""
 
     source = (REPO_ROOT / "core" / "src" / "sora" / "app.py").read_text(encoding="utf-8")
-    stop_at = source.find("await life_loop.stop()")
-    gateway_at = source.find("await gateway.close()")
+    # The names are read off the runtime bundle after the S2b extraction (the
+    # assembly became ``assemble_runtime``; serving and shutdown run in ``run_forever``
+    # and use its ``runtime``). The ORDER is what this pins, and it is unchanged.
+    stop_at = source.find("await runtime.life_loop.stop()")
+    gateway_at = source.find("await runtime.gateway.close()")
     engine_at = source.find("await dispose_engine(engine)")
     assert 0 < stop_at < gateway_at < engine_at, (stop_at, gateway_at, engine_at)
     # The loop task still only starts behind an explicit permission: the
@@ -204,9 +207,9 @@ def test_app_stops_the_heartbeat_before_closing_gateway_and_engine() -> None:
     # enabled=False, which heartbeat_should_run refuses to start on. The pin
     # follows the gate, so a revert to an unconditional start fails here.
     assert (
-        "if heartbeat_should_run(autonomy_enabled(), ctx.autonomy_policy):" in source
+        "if heartbeat_should_run(autonomy_enabled(), rt.ctx.autonomy_policy):" in source
     )
-    assert "life_loop.start()" in source
+    assert "rt.life_loop.start()" in source
     # The pending-tools gate is an async COUNT: awaited in the tick, passed as
     # the bare method to LifeLoop (which resolves awaitables). Both buggy
     # shapes -- an un-awaited call in the tick, and the same inside a lambda
