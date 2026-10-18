@@ -938,26 +938,26 @@ class SkillGrowthStore:
         return the same keys, so a caller never branches on the answer.
 
         **The spec's §7 ``CompetenceProfile`` lists ten fields; this store can
-        represent six of them plus ``confidence``.** Reading the real schema:
+        represent seven of them plus ``confidence``.** Reading the real schema:
         ``capabilities`` has ``status``/``version``, ``skill_trials`` records one row
         per trial with an ``outcome``, and ``competence_profiles`` holds only
         ``confidence`` and ``last_calibrated_at``. So the counts below are *derived
         from trial history*, not stored counters -- honest, because the trials are
-        the evidence. Three fields have no source at all and are reported in
-        ``unavailable_fields`` rather than returned as zeros or ignored:
+        the evidence. ``known_limits`` is derived too (round 58): the limits a skill
+        carries are the states the claim gate refuses for, so they are computed from
+        the same fields the verdict uses. Two fields still have no source at all and
+        are reported in ``unavailable_fields`` rather than returned as zeros or
+        ignored:
 
         - ``environment_profile``: the schema is single-environment; there is no
           column to key a competence reading by environment, so the ``environment``
           argument is echoed back as *requested* and never used to filter.
         - ``calibration_error``: predates a probability-vs-outcome comparison that
           nothing in the ledger computes. ``0.0`` would claim perfect calibration.
-        - ``known_limits``: a list of discovered limits; limits currently surface as
-          refusal `detail` text in ``explain_skill_limit``, not as data.
 
-        Returning ``0`` for a `calibration_error` that was never measured, or folding
-        ``known_limits`` into an empty list, would make "not represented" look like
-        "measured and clean" -- the same confusion ``measured`` exists to prevent
-        for ``confidence``.
+        Returning ``0`` for a `calibration_error` that was never measured would
+        make "not represented" look like "measured and clean" -- the same confusion
+        ``measured`` exists to prevent for ``confidence``.
         """
         record = await self.capability_for_skill(skill_id)
         if record is None:
@@ -982,8 +982,11 @@ class SkillGrowthStore:
                 "unavailable_fields": [
                     "environment_profile",
                     "calibration_error",
-                    "known_limits",
                 ],
+                # `known_limits` IS derivable even here: an unknown skill's limit
+                # is that it does not exist. A list, not a None, so both branches
+                # return the same shape.
+                "known_limits": ["unknown_skill"],
             }
 
         capability_id = str(record["capability_id"])
@@ -1035,9 +1038,53 @@ class SkillGrowthStore:
             "last_verified_at": None if profile is None else profile[1],
             "requested_environment": environment,
             "environment_profile": None,
+            # `known_limits` is DERIVED, not stored: the limits a skill carries
+            # are exactly the states the claim gate refuses for, so the set is
+            # computed from the same fields the verdict uses. Empty means "no
+            # limit currently applies" -- which is a measurement (status enabled,
+            # measured, above threshold), distinct from the unknown case above
+            # where the whole skill is missing.
+            #
+            # `environment_profile` and `calibration_error` stay unavailable:
+            # they still have no column and nothing computes them, and reporting
+            # a derived-but-real list beside them keeps the distinction visible.
+            "known_limits": self._known_limits(
+                status=str(record["status"]),
+                confidence=confidence,
+                streak=streak,
+                trial_count=total,
+            ),
             "unavailable_fields": [
                 "environment_profile",
                 "calibration_error",
-                "known_limits",
             ],
         }
+
+    @staticmethod
+    def _known_limits(
+        *, status: str, confidence: float | None, streak: int, trial_count: int
+    ) -> list[str]:
+        """The limit identifiers that currently apply, in a stable order.
+
+        Mirrors the branches of :meth:`explain_skill_limit` exactly -- an
+        explanation that computed its own limits could disagree with the gate it
+        explains, so this reuses the same conditions in the same order. Kept as
+        a pure function so the mapping is testable without a store.
+        """
+        limits: list[str] = []
+        if status != "enabled":
+            if streak >= FAILURE_STREAK_LIMIT:
+                limits.append("suspended_after_failures")
+            else:
+                limits.append("not_enabled")
+        if confidence is None:
+            if trial_count == 0:
+                limits.append("never_measured")
+            else:
+                # Trials exist but no profile row: the profile was withdrawn
+                # (steps changed), which is its own situation -- the evidence is
+                # gone rather than absent.
+                limits.append("evidence_withdrawn")
+        elif confidence < CLAIM_THRESHOLD:
+            limits.append("below_threshold")
+        return limits

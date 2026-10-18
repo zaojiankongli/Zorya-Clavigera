@@ -24,7 +24,11 @@ from pathlib import Path
 import pytest
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from sora.capability.skills import CLAIM_THRESHOLD, SkillGrowthStore
+from sora.capability.skills import (
+    CLAIM_THRESHOLD,
+    FAILURE_STREAK_LIMIT,
+    SkillGrowthStore,
+)
 from sora.store import apply_migrations, create_engine, dispose_engine
 
 
@@ -91,15 +95,18 @@ async def test_counts_are_derived_from_trial_history(engine: AsyncEngine) -> Non
     assert out["last_verified_at"] is not None
 
 
-async def test_the_three_unrepresented_fields_are_named_not_zeroed(
+async def test_the_unrepresentable_fields_are_named_not_zeroed(
     engine: AsyncEngine,
 ) -> None:
     """The core finding: say "not representable", never fake a plausible value.
 
     This test fails if someone later "completes" the spec's §7 shape by filling
-    `calibration_error` with `0.0` (claims perfect calibration) or `known_limits`
-    with `[]` (claims no known limits). Both would be inventions -- nothing in the
-    ledger computes either.
+    `calibration_error` with `0.0` (claims perfect calibration). `known_limits`
+    is no longer in this list: round 58 found it IS derivable -- the limits a
+    skill carries are the states the claim gate refuses for -- so it became real
+    data (see `test_known_limits_are_derived_from_the_claim_gate`). Inventing
+    `calibration_error` would still be an invention: nothing in the ledger
+    computes it.
     """
     ledger = SkillGrowthStore(engine)
     await ledger.upsert_skill_capability(skill_id="tea")
@@ -108,22 +115,77 @@ async def test_the_three_unrepresented_fields_are_named_not_zeroed(
     assert out["unavailable_fields"] == [
         "environment_profile",
         "calibration_error",
-        "known_limits",
     ]
     # Named in the list, and absent as data.
     assert out["environment_profile"] is None
     assert "calibration_error" not in out, "must not invent a calibration error"
-    assert "known_limits" not in out, "must not invent an empty limit list"
+    # known_limits is now DATA, and an unpractised skill carries exactly the
+    # limits its state implies -- never an empty list pretending to be clean.
+    assert "known_limits" in out, "known_limits is derived data and must be present"
+    assert out["known_limits"] == ["not_enabled", "never_measured"], out["known_limits"]
 
-    # The same three are declared for an unknown skill, for the same reason, and
-    # the shape must not vary with the answer.
+    # The shape must not vary with the answer, and an unknown skill's limit is
+    # that it does not exist.
     unknown = await _competence(engine, "never-heard-of-it")
     assert unknown["unavailable_fields"] == out["unavailable_fields"]
+    assert unknown["known_limits"] == ["unknown_skill"]
     assert set(unknown) == set(out), (
         "the unknown-skill answer must have the same keys as the known one;"
         f" only in unknown: {set(unknown) - set(out)};"
         f" only in known: {set(out) - set(unknown)}"
     )
+
+
+async def test_known_limits_are_derived_from_the_claim_gate(
+    engine: AsyncEngine,
+) -> None:
+    """`known_limits` must agree with what the claim gate refuses for.
+
+    The list is computed from the same fields `explain_skill_limit` branches on,
+    in the same order -- a derived limit that disagreed with the verdict would be
+    a second implementation of the gate. Each state here is driven through the
+    real store, then the limit set is asserted against what the explanation says.
+
+    An empty list is a MEASUREMENT, not a default: status enabled + measured +
+    above threshold means no limit currently applies. Asserted last, because
+    "no limits found" is exactly the reading an absent filter would produce.
+    """
+    ledger = SkillGrowthStore(engine)
+    cid = (await ledger.upsert_skill_capability(skill_id="limits"))["capability_id"]
+
+    # Learned but never enabled.
+    out = await _competence(engine, "limits")
+    assert out["known_limits"] == ["not_enabled", "never_measured"], out["known_limits"]
+
+    # Enabled, never tried.
+    await ledger.set_skill_enabled("limits", enabled=True)
+    out = await _competence(engine, "limits")
+    assert out["known_limits"] == ["never_measured"], out["known_limits"]
+
+    # Tried and too weak.
+    await ledger.record_trial(capability_id=cid, outcome="fail")
+    out = await _competence(engine, "limits")
+    assert out["known_limits"] == ["below_threshold"], out["known_limits"]
+
+    # Driven below the suspension line: the suspension is its own limit.
+    for _ in range(FAILURE_STREAK_LIMIT - 1):
+        await ledger.record_trial(capability_id=cid, outcome="fail")
+    await ledger.suspend_on_failure_streak(cid)
+    out = await _competence(engine, "limits")
+    assert "suspended_after_failures" in out["known_limits"], out["known_limits"]
+    # And the explanation's reason agrees -- one gate, two views.
+    explanation = await ledger.explain_skill_limit("limits")
+    assert explanation["reason"] == "suspended_after_failures"
+
+    # Finally: enough real successes to clear everything. Empty means clean.
+    for _ in range(6):
+        await ledger.record_trial(capability_id=cid, outcome="success")
+    await ledger.set_skill_enabled("limits", enabled=True)
+    out = await _competence(engine, "limits")
+    assert out["known_limits"] == [], (
+        f"a claimable skill must carry no limits, got {out['known_limits']}"
+    )
+    assert await ledger.claim_can_do(cid) is True
 
 
 async def test_the_environment_is_echoed_but_never_filters(engine: AsyncEngine) -> None:
@@ -294,13 +356,15 @@ def test_skill_competence_is_reachable_over_the_wire(engine: AsyncEngine) -> Non
         payload = reply["payload"]
         assert payload["known"] is False
         assert payload["trial_count"] == 0
-        # The three unrepresentable fields must survive the wire as *named*
-        # absences; a UI reads this to decide what to grey out.
+        # The unrepresentable fields must survive the wire as *named* absences;
+        # a UI reads this to decide what to grey out. `known_limits` is no longer
+        # among them (round 58): it is derived data now, and for an unknown skill
+        # it says so instead of being absent.
         assert payload["unavailable_fields"] == [
             "environment_profile",
             "calibration_error",
-            "known_limits",
         ]
+        assert payload["known_limits"] == ["unknown_skill"]
 
         for bad in ({"skill_id": "../escape"}, {}):
             ws.send_json(
