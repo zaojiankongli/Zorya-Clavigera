@@ -94,5 +94,40 @@
 
 - ~~supersede 的过滤器没有自己的测试~~ → **已关闭**（本片）。
 - 三个版本号站点仍保留裸 int()；`MAX_LIMIT=500` 仍是选的不是测出来的。
-- `agreement.add` 的 `source`/`actor` 字段没有专门的用例
-  （`normalize_actor` 的行为未被直接钉住）。
+
+---
+
+## 6. 补记（第 53 片）：`normalize_actor` 的闭环
+
+上一片「未做」写明 `source`/`actor` 字段（`normalize_actor`）没有直接用例。
+补上了一条，钉三个独立性质（读的是 `shared_project.py:60` 的实现，不是猜的）：
+
+| 性质 | 为什么重要 |
+|---|---|
+| `{"assistant", "sora"}` → `"companion"` | **她自己的动作不能被记成第三方的** —— 否则「Sora 提出的约定」会变成一个不存在的人说的 |
+| casefold | `"User"`/`"USER"` 是同一个 actor，按 actor 过滤的查询不会因大小写漏行 |
+| 未知 actor raise | **fail-closed**：错误是一个 error，不是一行 garbage actor 的记录 |
+
+并且**线上**验证了 agreement 路径：`actor: "Sora"` 存进数据库的是 `companion`；
+`actor: "donald"` 是 `agreement_error`。
+
+### 一个我预期错的断言（写明）
+
+我以为 `"companion "`（带尾空格）会被拒。**实测被接受** —— strip 发生在检查
+**之前**。我的第一版负例表里有它，测试当场红。修正为把这条记成文档
+（「strip 在检查之前」），负例表里换成真正会被拒的 tab 变体。
+**断言写的是我以为的行为而不是实测行为 —— 这正是本会话反复出现的错误，
+这次被测试自己抓了回来。**
+
+### 可证伪性（GREEN/RED/GREEN，实测）
+
+删掉 sora→companion 的别名映射 → **转红**（她的约定要么 raise 要么记错人）；
+还原 → 转绿。
+
+### 未做（更新）
+
+- ~~`normalize_actor` 没有直接用例~~ → **已关闭**（本片）。
+- 三个版本号站点仍保留裸 int()；`MAX_LIMIT=500` 仍是选的不是测出来的。
+- **`normalize_actor` 的 22 个调用点里，只有 agreement 两个被线上覆盖**；
+  其余 20 个（question/decision/next_step/disagreement 等）走的是同一函数，
+  但没有各自的端到端用例。

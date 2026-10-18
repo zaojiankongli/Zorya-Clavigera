@@ -206,3 +206,55 @@ def test_supersede_with_new_text_appends_a_replacement_row(
         ids = {a["agreement_id"]: a["text"] for a in listed["payload"]["agreements"]}
         assert ids.get(new_id) == NEW_TEXT, ids
         assert old_id not in ids, ids
+
+
+def test_the_actor_field_is_normalized_and_fail_closed(activity_ctx: CoreContext) -> None:
+    """`actor` has a closed vocabulary, an alias, and a reject path.
+
+    `normalize_actor` (shared_project.py:60) strips, casefolds, aliases
+    {"assistant", "sora"} -> "companion", and raises ValueError for anything
+    outside {user, companion, system}. 22 call sites feed it, including
+    `propose_agreement` and `supersede_agreement`, and nothing tested it.
+
+    Three properties matter and are easy to get wrong independently:
+
+    * the alias is what keeps "Sora said so" from being recorded as a *third
+      party* -- her own action must land as `companion`;
+    * casefolding means "User" and "USER" are the same actor, so a query that
+      filters by actor cannot miss rows because of case;
+    * the reject path is what fail-closed looks like: an unknown actor is an
+      error, not a row with a garbage actor column.
+    """
+    from sora.application.shared_project import normalize_actor
+
+    assert normalize_actor("user") == "user"
+    assert normalize_actor("User") == "user"
+    assert normalize_actor("  USER  ") == "user"
+    assert normalize_actor("Sora") == "companion"
+    assert normalize_actor("assistant") == "companion"
+    assert normalize_actor("system") == "system"
+
+    # Rejected: unknown names. The strip happens BEFORE the check, so
+    # "companion " is accepted -- measured; the first version of this test
+    # expected it to raise and was wrong about that.
+    for bad in ("、", "sora\tfriend", "donald"):
+        with pytest.raises(ValueError):
+            normalize_actor(bad)
+
+    # And through the agreement path: the alias lands in the stored row, and an
+    # invalid actor is a domain error rather than a stored garbage value.
+    client = _client(activity_ctx)
+    with client.websocket_connect("/ws") as ws:
+        _auth(ws)
+        added = _send(
+            ws, "agreement.add",
+            {"text": "她提出的约定", "actor": "Sora"},
+        )
+        assert added["type"] == "agreement.state", added["type"]
+        assert added["payload"]["agreement"]["actor"] == "companion", (
+            added["payload"]
+        )
+
+        bad = _send(ws, "agreement.add", {"text": "测试", "actor": "donald"})
+        assert bad["type"] == "error", bad["type"]
+        assert bad["payload"]["code"] == "agreement_error", bad["payload"]
