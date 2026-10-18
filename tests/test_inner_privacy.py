@@ -33,6 +33,12 @@ EXPORT_ALLOWLIST = {
     "core/src/sora/inner/inner_life.py",
 }
 
+# Literal prefixes that only ever appear when code is naming the inner layer's
+# tables. Kept next to the allowlists because the scan below matches on them:
+# a name can be assembled (`inner_{kind}`) without ever containing the whole
+# table name, so a complete-name match alone is defeatable.
+_PREFIXES = ("inner_", "share_decisions")
+
 
 @pytest_asyncio.fixture
 async def inner(tmp_path: Path):
@@ -161,3 +167,194 @@ def test_inner_table_and_export_gate_are_allowlisted() -> None:
             assert "inner_thoughts" not in source, f"{rel} reads inner_thoughts"
         if rel not in EXPORT_ALLOWLIST:
             assert "public_export" not in source, f"{rel} exports inner content"
+
+
+def test_the_scan_cannot_be_defeated_by_building_the_name_at_runtime() -> None:
+    """The allowlist above matches SOURCE TEXT, so it is defeatable in principle.
+
+    Measured 2026-10-17: from a non-inner module,
+    ``"SELECT content FROM " + "inner_" + "thoughts"`` reads a private thought
+    out of the single shared ``state.db``. There is no view, trigger or
+    per-layer database behind it, so this static scan is the ONLY barrier --
+    its reach is the whole privacy claim for the prompt/persona layers.
+
+    The scan therefore has to cover the *assembled* name, not just the literal.
+    This test closes two holes that a naive string check leaves open:
+
+      1. a guarded table name formed by concatenation / f-string / .format;
+      2. the export gate called through getattr / a rebound alias, which never
+         spells ``public_export`` at a call site.
+
+    Asserted as a predicate over every module rather than by listing today's
+    offenders: there are none right now (checked: zero sites assemble a guarded
+    name dynamically), and the point is to keep it that way. A future author who
+    reaches for the table from a new layer gets a red test instead of a silent
+    leak.
+    """
+    import ast
+
+    repo_root = Path(__file__).resolve().parents[1]
+    guarded = ("inner_thoughts", "share_decisions")
+    offenders: list[str] = []
+
+    def fold(node: ast.AST) -> str:
+        """Statically fold a string expression to its literal text.
+
+        Folding BEFORE matching is the whole point: ``"public_" + "export"``
+        is an ``ast.BinOp``, not a ``Constant``, so a Constant-only predicate
+        cannot see it. This was measured -- the first version of this guard's
+        own negative control failed for exactly that reason, which is the same
+        shape as the hole it was written to close.
+        """
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return fold(node.left) + fold(node.right)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(fold(v) for v in node.values if not isinstance(v, ast.FormattedValue))
+        return ""
+
+    for py_file in (repo_root / "core" / "src").rglob("*.py"):
+        rel = py_file.relative_to(repo_root).as_posix()
+        if rel in INNER_TABLE_ALLOWLIST:
+            continue  # the inner layer itself may name its own table
+        source = py_file.read_text(encoding="utf-8")
+        try:
+            tree = ast.parse(source)
+        except SyntaxError:  # pragma: no cover - a broken file fails elsewhere
+            continue
+        for node in ast.walk(tree):
+            # (1) pieces that together spell a guarded table name, OR an
+            #     f-string/format that mentions the guarded PREFIX next to a
+            #     placeholder (i.e. `inner_{t}`), which assembles the name
+            #     without any literal ever containing it whole.
+            if isinstance(node, ast.JoinedStr):
+                literal = fold(node)
+                has_placeholder = any(
+                    isinstance(v, ast.FormattedValue) for v in node.values
+                )
+                if (has_placeholder and any(p in literal for p in _PREFIXES)) or any(
+                    g in literal for g in guarded
+                ):
+                    offenders.append(f"{rel}:{node.lineno}: assembles {literal!r}+...")
+            elif isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+                literal = fold(node)
+                if any(g in literal for g in guarded):
+                    offenders.append(f"{rel}:{node.lineno}: assembles {literal!r}")
+            elif isinstance(node, ast.Call):
+                fn = node.func
+                is_format = (isinstance(fn, ast.Attribute) and fn.attr == "format") or (
+                    isinstance(fn, ast.Name) and fn.id == "format"
+                )
+                if is_format:
+                    # The template is the RECEIVER of `.format`, not its args:
+                    # `"inner_{}".format(t)` puts the literal in fn.value.
+                    literal = (
+                        fold(fn.value)
+                        if isinstance(fn, ast.Attribute)
+                        else "".join(fold(a) for a in node.args)
+                    )
+                    if any(p in literal for p in _PREFIXES):
+                        offenders.append(
+                            f"{rel}:{node.lineno}: assembles {literal!r} with .format"
+                        )
+
+        # (2) the export gate reached by attribute indirection.
+        if rel not in EXPORT_ALLOWLIST:
+            for node in ast.walk(tree):
+                if isinstance(node, ast.Call):
+                    fn = node.func
+                    if isinstance(fn, ast.Name) and fn.id == "getattr":
+                        # Fold every argument: the name may itself be assembled.
+                        for a in node.args:
+                            text = fold(a)
+                            if "public_" in text or "export" in text:
+                                offenders.append(
+                                    f"{rel}:{node.lineno}: getattr reaches the "
+                                    f"export gate ({text!r})"
+                                )
+                                break
+
+    assert not offenders, (
+        "the inner-layer allowlist is a STATIC scan and is the only barrier "
+        "(one shared state.db, no view/trigger), so a runtime-assembled name or "
+        "an indirect call defeats it:\n  " + "\n  ".join(offenders)
+    )
+
+
+def test_the_scan_predicate_actually_recognises_a_defeating_site() -> None:
+    """Negative control: the predicate above must FAIL on a real offender.
+
+    A predicate that matches nothing passes vacuously -- and this one is
+    supposed to report "no offenders", which is exactly that shape. Feed it the
+    constructions that defeated the naive version and require them to be found.
+    """
+    import ast
+
+    guarded = ("inner_thoughts", "share_decisions")
+
+    def fold(node: ast.AST) -> str:
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            return node.value
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return fold(node.left) + fold(node.right)
+        if isinstance(node, ast.JoinedStr):
+            return "".join(fold(v) for v in node.values if not isinstance(v, ast.FormattedValue))
+        return ""
+
+    def finds_assembled_name(src: str) -> bool:
+        for n in ast.walk(ast.parse(src)):
+            if isinstance(n, ast.JoinedStr):
+                literal = fold(n)
+                has_placeholder = any(
+                    isinstance(v, ast.FormattedValue) for v in n.values
+                )
+                if (has_placeholder and any(p in literal for p in _PREFIXES)) or any(
+                    g in literal for g in guarded
+                ):
+                    return True
+            elif isinstance(n, ast.BinOp) and isinstance(n.op, ast.Add):
+                if any(g in fold(n) for g in guarded):
+                    return True
+            elif isinstance(n, ast.Call):
+                fn = n.func
+                is_format = (isinstance(fn, ast.Attribute) and fn.attr == "format") or (
+                    isinstance(fn, ast.Name) and fn.id == "format"
+                )
+                if is_format:
+                    literal = (
+                        fold(fn.value)
+                        if isinstance(fn, ast.Attribute)
+                        else "".join(fold(a) for a in n.args)
+                    )
+                    if any(p in literal for p in _PREFIXES):
+                        return True
+        return False
+
+    def finds_indirect_gate(src: str) -> bool:
+        return any(
+            isinstance(n, ast.Call)
+            and isinstance(n.func, ast.Name)
+            and n.func.id == "getattr"
+            and any(("public_" in fold(a) or "export" in fold(a)) for a in n.args)
+            for n in ast.walk(ast.parse(src))
+        )
+
+    # Every form that assembles the name without ever containing it whole.
+    # The f-string and .format cases were found by PLANTING them in the real
+    # tree and watching the earlier version of this guard stay green.
+    assert finds_assembled_name('sql = "SELECT content FROM inner_" + "thoughts"')
+    assert finds_assembled_name('sql = f"SELECT content FROM inner_{t}"')
+    assert finds_assembled_name('sql = "SELECT content FROM inner_{}".format(t)')
+    assert finds_indirect_gate('content = await getattr(inner, "public_" + "export")(tid)')
+    assert finds_indirect_gate('content = await getattr(inner, "public_export")(tid)')
+
+    # And the negative direction: ordinary code must NOT be reported, or the
+    # predicate is simply always true and proves nothing.
+    assert not finds_indirect_gate("content = await inner.public_export(tid)"), (
+        "a direct call is handled by the allowlist, not by the getattr predicate"
+    )
+    assert not finds_assembled_name('sql = "SELECT * FROM messages"')
+    assert not finds_assembled_name('sql = f"SELECT * FROM messages WHERE id={i}"')
+    assert not finds_assembled_name('sql = "value={}".format(x)')
+    assert not finds_assembled_name('variable = "inner_state"')
