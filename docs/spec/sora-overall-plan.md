@@ -2545,6 +2545,610 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（167 条英文错误消息：上一轮修的是其中一个例子）**：§11.6 上一段留了
+"**Core 侧其他英文文案未审查、是否到 UI 面上没查**"。本轮量掉，**结论是系统性的**：
+`make_error` **203 处中 167 处（82%）纯英文、仅 2 处中文**；shell 侧**错误变成可见状态 69 处**、
+**渲染错误绑定 11 处**、**两者都有的文件 9 个**。关键一行是 `useCompanion.ts` 的
+`reject(new Error(String(reply.payload.message ?? "请求失败")))`——**Core 英文诊断被直接包成 Error**、
+面板 `catch` 后原样显示。**但 `test_goal_status_terminal_guard` 写着
+"the message is the entire diagnosis"——"Core 消息是诊断"是刻意设计、不该改**；
+错的是**另一端**（shell 把诊断放在用户读的位置），**故修在边界**：
+用机器可读 **code 选中文**、**诊断原样保留并标注"技术原因"**，新增
+`shell/src/lib/coreErrorText.ts` 接在**命令应答 reject** 与**应用级横幅**两个边界点——
+**一处改动、9 个面受益**。测试（`test_core_error_text_covers_codes.py`，5 项、AST 交叉核对）
+断言每个 code 有中文、无孤儿、句子中文且互不相同、**不得等于 fallback**、
+两个边界点确实用了映射；**第一轮就抓到 `not_found` 缺失**（手工清点漏、AST 没漏）。
+**变异 6/6 杀死**——其中 MUT4 第一次 SURVIVED 是真缺口（"互不相同"只比条目之间、
+**没和 fallback 比**，写成 fallback 原文即等于没有映射），补断言后全杀。
+**未做**：只改两个边界点（**别处仍自拼文本，如 ChannelsPanel 的适配器错误，未量是否英文**）；
+**只覆盖字面量 code**（**34 处动态 code 不在核对范围**，带新 code 时**不会拦**）；
+**没有真渲染验证**（**没在浏览器触发过 Core 错误**）；诊断仍英文内联同行
+（**是否折叠未决策**）；**"Core 消息该不该区分面向用户/面向诊断"没有立项**。见
+`docs/compose/spec/core-error-text-at-the-shell-boundary-20261018.md`。
+
+**同日增量（失败提示读不通：中文句子里塞着 Core 的英文异常）**：§11.6 上一段修的是
+"**延后**被误报为失败"，**但那一行本身的问题没修**——`lastConversionError` 是
+**Core 的原始英文**（`backup.py` 写 `f"conversion failed: {exc}"`）**被插进中文句子中间**，
+真失败时显示 "上次转换未能完成: conversion failed: [Errno 21] Is a directory: …。重试会…"；
+**修 deferred 只让它少出现，没让它在出现时读得通**，而它恰是**真出问题时唯一看得见的一句**。
+**修法**：主句纯中文（`vault-convert-failed`），原始原因放**单独一行**
+`vault-convert-failed-reason`、**标注"技术原因（供排查）"**、**弱化为非警报色**；
+**原始文本不丢**（引导日志早滚没，那是用户/支持唯一线索）。**故意不写"数据未被改动"**：
+失败可能发生在 `adopt_converted_database`（换主文件）**中途**，而"adopt 中途失败"
+**是已记录的未测情形**，写"没被动"就是猜（"Nothing was modified" 只在**延后**路径成立，
+该推理不能搬过来）。**真渲染**：旅程加 PHASE B，**11 步全过**——主句无原始英文、
+原因在独立标注行、延后提示消失（`deferred=0`）；**诚实说明** PHASE B 的 payload 是手写的
+（故"标记+失败并存"那屏同形**不可达**），验的是**通知排版**，**Core writer 由 Python 测试覆盖**。
+**顺带查出更危险的相邻问题**：面板"见 deferred 就显示延后、且不显示失败"——
+**若真实失败被记成 `deferred: true`，失败就藏在延后提示后面、用户永远不知道坏了**；
+原测试断言了 `converted is False`/有 `error`/有 `at` **却没断言 `deferred is False`** → **补上**。
+**变异 3/3 杀死**（塞回主句 / 把失败记成 deferred / 去掉独立行）。
+**旅程又踩坑**：注释里用**反引号**包 `backups`，而整段是 **JS 模板字符串**——
+反引号截断，报 `Unexpected identifier`（模板串里写东西先看反引号与 `${`）。
+**未做**：**核心缺陷仍未修**（隐私转换依然永远不落）；**PHASE B 手写 payload**、
+**真实 Core 失败+真渲染的贯通没做**；**Core 其他英文文案未审查**
+（启动日志英文面向排查可接受，**是否也会出现在 UI 面上没查**）；
+**"技术原因"是否该默认折叠**未验证未决策；**旅程不入常规门禁**（按需——没人跑就等于没人验）。见
+`docs/compose/spec/conversion-failure-notice-readable-20261018.md`。
+
+**同日增量（真渲染隐私面板：证实两条挂了两轮的断言，并发现一个自造矛盾）**：
+"隐私不给按钮"（§11.6 §6.171）与"隐私显示 deferred 提示"（§6.173）都依赖一段
+`v-if/v-else-if` 链，而**读链 ≠ 渲染**。shell **无组件测试框架**，故新增
+`shell/e2e/vault-privacy.e2e.mjs` + `core/scripts/e2e_vault_privacy.py`：
+**真 Core + 真隐私保险库 + 真浏览器**（数据 Python 预建）。
+**旅程踩坑**：面板在 **隐私与保险库**（不是数据与工具，`ui.e2e.mjs` 本来点对，我抄错）；
+且不应在"三个可能 testid"上 waitFor（分不清"没渲染"与"选了另一行"），
+改等稳定锚点 `vault-panel` 再打印实际 testid。
+**结果：两条断言均成立**（`deferred=1`、`button=0`、`staged=0`、无页面错误），
+并**证实 §6.179 那条"未验证"的推断**：隐私模式**确实**显示 deferred 提示。
+**但截图暴露了自造矛盾**：同一事件被显示两遍——"上次转换未能完成…重试将再次安排在下次启动时
+进行" 与 "已记录，但上次启动时无法完成…"。**根因**：`lastConversionFailed` 只判断
+`converted === false`，该条件对"**试过但坏了**"与"**根本没试（没钥匙）**"**同样为真**；
+§6.170 写下"**deferred ≠ failed**"并给 Core 记录加了 `deferred` 字段，
+**但面板 computed 没用它**——规则在 Core 侧落实、在 UI 侧漏了。
+**修法**：`converted === false && deferred !== true`。**该发现只可能来自看渲染结果**
+（代码读起来对、两条断言各自也通过，是截图让矛盾显形）。修后 `failed=0`。
+**测试与变异**：旅程新增 `a deferral is not ALSO reported as a failure`、
+静态测试断言 computed 含 `last.deferred`、另一条断言旅程保留该断言；
+**变异 2/2 杀死**。工程细节：`pnpm dev` 的 vite 是孙进程，
+`proc.kill()` 在 Windows 杀不到 → **永不退出**；改 `taskkill /T /F` + 显式 `process.exit`
+（**现在 9 秒**）；数据根自删（`output/e2e-scratch` 已堆几百个历史目录）。
+**未做**：**旅程不入常规门禁**（组件表在并发写入者地盘、且要起 Core+vite），
+**按需运行——没人跑就等于没人验**；**核心缺陷仍未修**（隐私转换永远不落，只修了显示）；
+**Core 错误文案仍是未翻译英文**（截图里直接给中文用户看）；**`failed` 文案现成死路**
+（修好后走不到），真实失败路径渲染未单独验证。见
+`docs/compose/spec/privacy-vault-render-verified-20261018.md`。
+
+**同日增量（我修好了功能，却让 UI 继续声称它不可用）**：§11.6 上一段修好顺序后，
+便利保险库能在启动阶段提供密钥、转换真能落盘；但更早给面板加的开关没跟着改
+（`conversion_supported = bool(SORA_DB_KEY)`）——它问的是"这次暂存能否在下次启动跑成"，
+却只认环境变量，于是**恰恰是本轮修复让它能用的那批便利保险库安装会被藏起按钮**：
+**功能可用、界面说不可用**（§6.171/§6.173/§6.177 那类"说的与做的不符"的反方向）。
+**修法**：`conversion_supported = bool(SORA_DB_KEY) or vault_mode == "convenience"`
+（隐私库 sealed，仍不行）。**文案按配置分岔**：上一轮"保险库模式（隐私与便捷）都做不到"
+**现在是假的**；只讲隐私则会**把没有保险库的安装归咎于不存在的隐私库**——
+故隐私库说明**解锁不改变结局**，无密钥来源则指出设 `SORA_DB_KEY` 或改用免密保险库；
+两句都点明便利保险库没有此问题。**4 项测试，变异 2/2 杀死**：
+改回 env-only 被 convenience 测试杀死（**正是我引入的回归**），
+写死 True 被 privacy 与双向测试同时杀死。
+**e2e 现走"能工作"分支**（旅程本就点"便捷模式"）：`conversion staged from the vault panel`
++ 11 步——**真实便利保险库 → 按钮出现 → 暂存成功**，落盘由启动矩阵证明；
+**代价是该 e2e 不再覆盖"不支持"分支**（只剩单测）。
+**未做**：**隐私模式仍永远不落**（只让告知正确，修法未设计未实现）；
+隐私分支文案**无真实浏览器验证**；**隐私模式下面板提示仍未验证**；
+`conversion_supported` **只看 mode**，跨用户/换机 DPAPI 解不开时会偏乐观（未测量）；
+两个 VaultService 实例与 `startup_unlock()` 提前未动；`frozen-staleness` 为既有状态。见
+`docs/compose/spec/conversion-supported-after-order-fix-20261018.md`。
+
+**同日增量（启动矩阵固化 + 量掉两个"只靠推断"的隐私场景）**：上一段留了
+"**隐私库+加密库/隐私库+标记未实测**、**矩阵脚本已删未固化**"，本轮一起处理。
+固化为 `core/scripts/verify_vault_boot_matrix.py`，**七例全绿**：
+`no vault/plaintext`、`convenience/plaintext`、**`convenience/转换 staged → ENCRYPTED`**、
+**`convenience/已加密 → ready`**、`privacy/plaintext`、
+**`privacy/已加密 → ready=False 且 refused_legibly=True`**、
+**`privacy/转换 staged → PLAINTEXT ready=True 且 marker_left=True`**。
+**两个原靠推断的隐私结论实测一致但现有读数**：隐私+已加密**拒绝启动且理由可读**
+（sealed 库启动期无钥匙，已知限制）；隐私+转换标记**延后但标记保留、启动照常成功**
+——**延后不挡住自己的启动**，安装仍可用。
+**脚本纪律**：每场景**必须声明期望**（没声明判 FAIL——仓库有过"场景无必需短语、
+通过数月却什么也没证明"的先例）；**守护线程+deadline 读输出**（避免挂死），
+被拒场景额外断言理由可读。**变异 2/2 杀死**：恢复原顺序 → 转换变 PLAINTEXT 且 marker 残留、
+已加密 ready=False；**不再扣留钥匙 → convenience/明文 ready=False，正是 §6.23 的砖**。
+新增记账测试 3 项（不启动 Core）：期望值白名单（防 `ENCRYPTED` 笔误）、
+**隐私三例必须在表且结论写对**（最易被"整理表格"删掉）、
+**负对照只允许一例期望拒绝**。**变异 3/3 杀死**。
+**未做**：**隐私+已加密仍起不来**（只量准并钉住，**未修**，修法未设计）；
+**隐私+转换标记仍永不落**（§6.173 的面板提示在隐私模式下实际会显示，
+**但未验证**）；脚本**不入常规门禁**（十余次真实启动，按需）；
+两个 VaultService 实例状态不一致未测；`startup_unlock()` 提前后是否依赖 engine 未审查。见
+`docs/compose/spec/vault-boot-matrix-verifier-20261018.md`。
+
+**同日增量（顺序修好了：加密库能开了，转换也真的落得下来）——并推翻上一轮判断**：
+§11.6 上一段结论"修它需要产品决策"**是错的**。顾虑是"保险库提前会让明文库撞
+`PlaintextDatabaseWithKeyError`（§6.23 实测开不了机）"，但**有一条规则完全不碰该守卫**：
+**只有当磁盘文件确实加密时才暴露保险库派生的密钥**——它不改守卫语义，
+只让守卫在保险库场景下**永远看不到无用的钥匙**，且顺着 resolver 已有契约
+（"no VMK → None"）把"没钥匙可给"扩展成"**这里没有可用的钥匙**"。
+**修法**（集中在 `open_store`）：保险库存在则先构造+`startup_unlock()` →
+`apply_pending_conversion`（真拿得到钥匙）→ **唯一一处**：非加密则
+`set_db_key_resolver(None)` → `create_engine`；`run_forever` 那段不动。
+**五例真实启动矩阵全绿**：无库+明文、便利库+明文（**未被拒绝**）、
+**便利库+标记 → 转换落下（ENCRYPTED，只靠保险库）**、
+**便利库+已加密+无标记 → 能开了**（原 `exit=1`）、隐私库(sealed)+明文。
+**变异 2/2 杀死，而幸存者教了一课**：MUT2 第一次 SURVIVED——
+我先猜"便利库在明文库上没钥匙"，**实测推翻**（`_db_key()` 就是 `<set>`）；
+真因是我写了**两个撤回点**、MUT2 只关掉前一个，故它测的是"前一个是否多余"
+（**答案是多余**）；**删掉前一个、单点化权威**后两者皆死，MUT2 的失败正是
+`ready=False refused=True`——**§6.23 的砖是真风险，此规则正是挡它的东西**；
+教训钉成测试 `test_the_exposure_rule_has_exactly_one_authority`（撤回点只许一处且早于 engine）。
+**上一轮那条限制记录已作废**：`test_conversion_boot_ordering.py` 里"转换早于保险库"
+那条断言**被反转**（其 docstring 原就写着"若翻转需先重新测量"，我照做了）。
+**未做**：**隐私保险库+加密库仍未修也没测**；**隐私库+转换标记未单独跑**
+（按机制推断仍 defer，故"隐私库转换需先解锁"**可能仍成立**）；
+两个 VaultService 实例**重复构造**（未测状态不一致）；`startup_unlock()` 跑得更早
+（未审查是否依赖 engine）；**五例矩阵脚本已删、未固化**。见
+`docs/compose/spec/vault-before-engine-ordering-20261018.md`。
+
+**同日增量（便利保险库救不了加密库——而我的提示说它能救）**：为回答"顺序能否绕开"，
+实测**加密库 + 便利保险库**（便利库免密，故"没人解锁"不是理由）：
+真实三次启动 → **`ready=False exit=1`，BASELINE_CONFIRMED**。
+**比"转换不落"更严重**：**任何已加密的库在便利保险库下也起不来**——
+机器持着钥匙（DPAPI 可解），却因**保险库构造在 `create_engine` 之后**而拿不到；
+**不是"转换不生效"，是"转换之后就打不开"**。
+**而上一轮的提示**（"a convenience vault unlocks automatically"）**读起来就是
+"解锁就行"**，实测证明**它救不了**（自动解锁是真的，但保险库构造太晚）——
+**这是 §6.171/§6.173 修过的同一类缺陷（给错建议），又犯了一次**。
+**修法**：`db.py` 异常文档 + `app.py` 日志都改为**点名"已知顺序限制、不是文件坏了"**、
+**"两种保险库模式都一样"**、**保留 "Nothing was modified"**；
+docstring **记下便利库的实测**（否则该措辞以后像过度声明、易被"改回"成错误版本）。
+**2 项测试 + 变异 2/2 杀死**（误导短语须消失、须含 "known ordering limitation" 与
+"either vault mode"、须保留安慰句）。**边界：只改了话，没改行为**——
+加密库+便利库**依然起不来**。**下一步已想清未实施**：保险库构造前移 +
+**"只在文件确实加密时才暴露密钥"**（明文不变/加密可开/转换可用/失败不砖）；
+难点是 `create_engine` 目前以"有无钥匙"决定明密，改看文件头会迫使
+`PlaintextDatabaseWithKeyError` 语义重新划界——**产品决策**。见
+`docs/compose/spec/convenience-vault-cannot-rescue-encrypted-db-20261018.md`。
+
+**同日增量（修好一个，另外两个还在把句子埋在调用栈下面）**：上一段的"未做"写着
+**"只量了这一个失败路径的尾巴"**。本轮把 `open_store` 里另外两个拒绝处理器都量了：
+**两个都有，一个更糟**——`PlaintextDatabaseWithKeyError` 栈行 **10/12**；
+**`SchemaTooNewError` 栈行 9/12，且处理器那句
+`refusing to open a database from a later schema … Nothing was written.`
+完全在窗口之外**——**"你的数据完好无损"没到达用户**，
+而那是"构建拒绝打开你的数据库"时用户最需要知道的一句。
+（上一轮只修了 `EncryptedDatabaseWithoutKeyError`，**把这两个当成"应该也一样"**——
+**"未做"清单存在的意义就是挡住这种假设。**）
+**修法**：两个都改成 `logger.error(...)` 后 **`raise SystemExit(1) from None`**；
+改后实测**都变成总行数 1、栈行 0/1**，两句关键话都在窗口内。
+新增 7 项（`test_startup_refusals_reach_the_operator.py`，参数化覆盖三者）：
+必须写日志且含关键句、**必须 `raise SystemExit(1)`**（**不是**任意 `raise`——
+上一轮那条断言接受任意 `raise`，**分不清修好的与坏掉的形状**），
+外加**漂移负对照** `test_the_three_refusals_are_treated_the_same_way`
+（"只修一个、其余留着"正是本轮开头的情形）。
+**变异 2/2 杀死**：把 SchemaTooNew 改回裸 `raise` → **被逐处理器测试与漂移负对照
+同时杀死**；删掉 "Nothing was written" → 被句子测试杀死。
+**未做**：**只量了 `open_store` 里的三个**（`build_context`/`run_forever` 之后
+还有别的失败路径，尾巴没量过）；**没量日志级别的影响**；
+**静态测试不重复验证尾巴**；结构问题仍未修。见
+`docs/compose/spec/all-startup-refusals-reach-the-operator-20261018.md`。
+
+**补记（同日）：把一次性测量变成可重复脚本 + 修掉我自己检查里的一处真空通过。**
+上一轮"未做"写着**"静态测试不重复验证尾巴（真证据是那两次真实启动测量，脚本已删）"**
+——**那份证据已经不存在了**。固化为
+`core/scripts/verify_refusals_reach_the_operator.py`：**从 Rust 源码读
+`CORE_TAIL_LINES`**（不写死），覆盖**四个**场景（含上一轮没量过的**端口被占用**），
+每个**必须命中指定解释短语**、**窗口内栈占比 ≤ 一半**、**退出码非 0**。
+**脚本自己踩坑**：第一版阻塞 `readline()` 在"进程活着但不再打印"时**永远阻塞**，
+deadline 轮不到检查、**脚本挂死而非报告超时**——改守护线程读 + 主循环轮询
+（**"探针自己不能有'永不返回'这个失败方式"**，性能约定里早写着）。
+**并验证脚本有牙**：把 `SchemaTooNewError` 改回裸 `raise` → `rc=1` 且点名
+**`stack frames (9/12)`** 与 **`missing: ['Nothing was written']`**，
+**与上一轮手工测量完全一致**。**顺带修掉端口场景的真空通过**：
+它原先没有必需短语、对"有没有解释"毫无证据；实测**确实解释了**
+（uvicorn `[Errno 10048] error while attempting to bind`，exit=3），
+故把该措辞加进必需短语（注释写明这是 uvicorn 的措辞）。
+**未做**：只覆盖启动期四场景；**日志级别的影响没量**；脚本**不入常规门禁**。
+
+**再补记（同日）：把脚本的"记账"提成单测进门禁。** 上一段缺口是"脚本按需运行、
+不在门禁里"，但直接进 `perf_all.py` 不合适：**组件表在并发写入者地盘**
+（`src/sora/performance.py`），且脚本**真启动 Core 七八次**会拖慢常规门禁。
+**故分两半**：贵的（真进程量尾巴）留在按需脚本；**便宜的纯记账提成单测进套件** ——
+`tests/test_refusal_verifier_bookkeeping.py`（5 项、**不启动 Core**）：
+每场景**必须声明据以判定的短语**（**正是上一轮真空通过的形状**）、
+`REQUIRED` 不许有孤儿、短语非空、`window()` 取尾巴、`stack_share()` **双向**可辨。
+**变异 3/3 杀死**，**MUT1 复现我上一轮的错误**（删端口场景短语）。
+**脚本自身也改了**：场景标签原先**由函数返回**（跑完才知道），
+使"每场景都有短语"**跑前无法检查**——**正是漏洞来源**；
+改为**标签静态声明在 `SCENARIOS` 里**。
+**仍未做**：**脚本贵的那一半仍不在门禁里**（没人跑就不会重新验证真实尾巴）。
+
+**同日增量（壳到底看得到什么：量 `CORE_TAIL_LINES`）**：上一段的"未做"里有
+**"没有 UI 面——`core_status.error` 是否含这句未验证"**。本轮量掉并修了一处：
+**壳从不看日志**，Rust 监督器**只报最后 `CORE_TAIL_LINES`（=12）行**。
+实测（真实启动、27 行、取末 12）：**修前 `stack-ish 6/12`**、
+我写的 `refusing to start` 那行**在窗口之外**，
+但**最后一行仍含完整解释**（"no page key is available"、"Nothing was modified"
+都在）——**故壳确实拿到了理由，只是被 6 行调用栈埋住**。
+**修法**：该条件**改成干净退出**（`logger.error` 后
+`raise SystemExit(1) from None`，不打 traceback）——**理由是这个条件完全已知、
+那句话就是全部信息**，traceback 只加噪声（孪生兄弟保留 traceback 是指向 codec 内部、
+需要诊断）；改后 **`stack-ish 0/12`、四个关键短语全 YES、exit 仍 1**。
+**并把依赖钉成测试**：新增用例读 `core_process.rs` 的 `CORE_TAIL_LINES`
+断言 4..40 并写明"太小装不下句子、太大又会把栈装回来"；
+原静态断言从"必须有 `raise`"改为"必须 `raise SystemExit(1)`"。
+**未做**：结构问题仍未修；便利保险库+已加密库启动仍未直接实测；
+**只量了这一个失败路径的尾巴**——其他启动失败（如 `SchemaTooNewError`）
+**没有同样量过**，可能同样有"解释被调用栈埋住"的问题。
+
+**同日增量（加密库+无钥匙：具名失败，以及"两个方向各坏一类"的双向证据）**：
+为回答"只把转换那步挪到保险库之后够吗"，实测**转换之后的启动**——真实三次：
+boot1 `PLAINTEXT` → boot2（staged+key）`ENCRYPTED` → **boot3（无 key）
+`ready=False exit=1`，`file is not a database`** → **转换后的下一次无钥匙启动起不来**
+（因为 `create_engine` 在保险库构造之前）。**两个方向各弄坏一类安装**：
+只挪转换 → 下次启动打不开；把保险库整体前移 → **已有明文库+便利保险库撞
+`PlaintextDatabaseWithKeyError`**（§6.23 实测是开不了机）——
+**取舍必须产品决定，这条现有双向证据**。**本轮改报告不改行为**：
+新增 `EncryptedDatabaseWithoutKeyError`，在**构建 engine 之前**抛出，
+点名文件、点名原因、并明确 **"Nothing was modified"**；**仍是拒绝不是回退**
+（当明文打开要么照样失败，要么**看起来像空库**、诱导覆盖式恢复）。
+**5 项测试钉住三个相邻状态**（守卫放错比原 traceback 更糟）：
+加密+无钥匙→具名异常、**已存在明文库+无钥匙→正常打开**、加密+有钥匙→可读、
+空文件→**当明文采纳**、新建明文→正常。**变异 3/3 杀死**，其中 MUT3 第一次幸存是
+**真缺口**——没有测试构造"启动前就存在的明文库"（新建库 check 时不存在、
+空文件 size=0 都绕过去），补测试后杀死；MUT1 第一次 `<error>` 是我留下孤立 `raise`
+（模块无法解析 = collection error 不是行为杀），改 `if False:` 并 `ast.parse` 后才真杀。
+**未做**：**结构没修**（仍拒绝启动，能否启动仍取决于产品决策）；
+**便利保险库+已加密库的启动没直接实测**；**没有 UI 面**
+（`core_status.error` 是否含这句**未验证**）。见
+`docs/compose/spec/encrypted-db-without-key-diagnostic-20261018.md`。
+
+**补记（同日）：把"最后一节能读"变成"用户看得到"**。上一段的事实是新异常**不在
+`app.py` 已有的 except 里**、直接冒到 traceback——**"最后一行能读"不等于"用户看得到"**；
+其孪生兄弟 `PlaintextDatabaseWithKeyError` 早有**先 `logger.error` 再 `raise`** 的待遇。
+本轮补上同样的 `except EncryptedDatabaseWithoutKeyError`，**真实启动验证**：
+`exit=1` + 日志含 `refusing to start: …Nothing was modified.` + 异常仍具名
+→ **KEYLESS_BOOT_EXPLAINS_ITSELF**；并加静态测试钉住（含 `logger.error(`、`raise`、
+"Nothing was modified"——**删掉该 except 测试会红**）。
+另**改了**一个已有测试的失败点：`test_sealed_vault_blocks_new_engine_on_encrypted_file`
+原期望失败落在 `apply_migrations`（`raises(Exception)`），加守卫后**提前到
+`create_engine` 且具名**——**意图不变、机制前移且更好**，故改成具名异常
+（**不是放宽成 Exception 让它变绿**）。
+
+**同日增量（便利模式同样不落；该功能实际只在显式 `SORA_DB_KEY` 时可用）**：
+上一片把"便利模式没验证"记成边界，本轮实测**它同样不落**——
+真实双启动（convenience 保险库 → IPC 暂存 → 连开两次）仍是 `PLAINTEXT`、
+`pending=True`、`last` 为 `no database key available at startup`。
+而面板当时报 `state='unlocked'`——**保险库是解锁的**。
+**故两种模式都不落，该转换功能实际只在显式设置 `SORA_DB_KEY` 时可用**（配置逃生舱）。
+**由此修掉上一轮我自己写的一句错建议**：deferred 时写"请先解锁保险库"——
+**对便利模式是错的**（它本来就解锁着）。**修法**：`vault.status` 新增
+`conversion_supported`（取值**是否设置 `SORA_DB_KEY`**，只有它在启动阶段可用），
+面板 true → 显示按钮；false → **不显示按钮**、显示 `vault-convert-unsupported`
+说明并点明**"转换在保险库初始化之前执行，隐私与便捷都做不到"**，不再给错建议。
+**测试**：`conversion_supported` **双向断言**（写死任一边都会让单边测试骗用户）、
+按钮条件含该标志、**负对照**断言错建议文案已消失且含"已知限制"；
+**e2e 改为断言真实行为**——e2e 不设 `SORA_DB_KEY`，正确行为是**没有按钮、有限制说明**，
+故 7c 由"点击按钮"改为"限制被说明"。
+**仍未做**：**限制本身没修**（真正的解法是产品决策，未立项）——
+**本轮修掉的是"UI 会撒谎"，功能对普通安装依然不可用**；
+`conversion_supported` 只看环境变量；真断电未测、跨机恢复需第二台机器。见
+`docs/compose/spec/privacy-vault-conversion-limitation-20261018.md` §8-§11。
+
+**同日增量（隐私保险库的转换在启动阶段永远做不到——这是设计限制，不是 bug）**：
+前几轮验证都用了 `SORA_DB_KEY` 或直接传 key，**没验过"钥匙来自隐私保险库"**。
+本轮真实双启动实测：建隐私保险库 → 解锁 → IPC 暂存 → **连开两次仍是
+`PLAINTEXT`、标记仍在、`conversion_pending` 永真** → **PRIVACY_CONVERSION_NEVER_LANDS**，
+而面板一直承诺"将在下次启动时…"。**根因**：`app.py` 的
+`apply_pending_conversion(paths, _db_key())` 在 `VaultService(...)/startup_unlock()`
+**之前**运行，而 `_db_key()` 只能通过 VaultService 注册的 resolver 拿到保险库密钥；
+隐私保险库按设计**启动时 sealed**，永远不会在那一步前解锁 → 每次启动都 defer。
+**不能顺手改顺序**：转换后的库在 `create_engine` 时也要同一把钥匙，
+"先解锁再建 engine"与"隐私库启动时 sealed"的承诺冲突，且 §6.23 实测轻率重排
+**会把已有安装弄成开不了机**——**这是产品语义决策**。
+**本轮让承诺变成实话**：deferral **记进 outcome**（以前不记，`last_conversion` 为 null）、
+`error` 点名 `at startup`、记录新增 `deferred`（**deferred ≠ failed**）、
+面板据 `deferred` 显示"上次启动时无法完成…请先解锁保险库"而非重复"下次启动"。
+**4 项测试 + 变异 3/3 杀死**；新增 `test_conversion_boot_ordering.py` **把根因钉进测试**
+（conversion 必须早于 VaultService 与 create_engine）——**将来若有人重排让它可行，
+测试会要求重新测量**。**未做**：**限制本身没修**（真正的解法是产品决策、未立项）；
+**便利模式没实测**（按同一推理它也应 defer）；**没测解锁后在会话内转换**；
+双启动探针未固化为 e2e。见
+`docs/compose/spec/privacy-vault-conversion-limitation-20261018.md`。
+
+**同日增量（回滚归档漏掉了还在 WAL 里的行）**：`adopt_converted_database` 换主文件前
+把活库拷到 `conversion-rollback/`，docstring 说这让"错误推广可恢复"——
+**安全承诺，此前只断言过"文件存在"**。第一次验证**成立**（500 行回退后全在），
+**但那次先 checkpoint 过、WAL 是空的**，前提遮住了风险。第二次构造
+**100 行已提交但仍在 `-wal`** 的库：`rows IN THE ARCHIVE = 200 (live had 300)`
+→ **ARCHIVE_INCOMPLETE**——归档只拷主文件，**回退会把转换前存在的数据悄悄丢掉**；
+**带洞的安全网比没有网更糟，因为它被信任**。**修法：归档前
+`PRAGMA wal_checkpoint(TRUNCATE)`** 把 WAL 折进主文件（此时安全：调用方已声明无 engine，
+与替换同一依赖）；**无法 checkpoint → 拒绝归档**，不写会骗人的回退点。
+修后 `ARCHIVE_COMPLETE` 且完整回退流程仍 OK。新增 2 项（共 13 项）：
+**归档含 WAL 中的行**（用不关闭的句柄——关闭会 checkpoint，首次写该测试即踩坑）、
+**真执行回退并读回全部行**（非只断言文件存在）；**变异 1/1 杀死**。
+**顺带发现（未修）**：**被拒的推广也会留下归档**（完整快照，不再误导但是无用副本）。
+**未做**：归档目录**只保留最近一份**（覆盖同名，简化但没写明）；
+**"checkpoint 失败"分支无测试**；**真断电仍未测**；**无跨机恢复**。见
+`docs/compose/spec/rollback-archive-completeness-20261018.md`。
+
+**同日增量（断电窗口：转换成功了，却告诉用户"失败"）**：连续几轮"未做"里的
+**"断电序列无覆盖"**本轮量掉，**并量出真 bug**。时序 `convert→adopt(换主文件)→
+unlink(marker)`；**W1（换后删前）**重建后下一次启动报
+`converted: false "source is not a plaintext SQLite database"`——
+**而库是密文、97 张表可读**：**假失败**，用户会去重试一个**已成功**的转换
+（**反向的半真话**，与之前"误以为安全"同源）。**修法**：正常路径前加
+"库已加密则视为请求已满足"。**第一版写宽了**——只判"非明文"就当已加密，
+round 67 那条**故意写坏库头**的测试立刻红：**损坏的头也不是明文**，
+守卫把**谁都打不开的库**报成"完成"——**假失败与假成功是同一枚硬币**，
+故收窄为**"非明文 且 用钥匙真能读出 `sqlite_master`"**并补负对照。
+**W2（写候选后换前）**重跑成功（靠 §6.162 的 `sweep_converted_leftovers` 清残留，
+否则 convert 每次都以 "refusing to export into an existing file" 失败——
+**瞬时崩溃变永久故障**），**以前没测过，现已钉住**。
+**变异 3/3 全杀**，其中"削弱成只看文件头"**被负对照 + round 67 旧测试同时杀死**
+（说明收窄守卫一放宽就推翻旧结论）。新增 3 项（共 15 项）。
+**未做**：**"重建窗口"不是"真断电"**（没在转换中真杀进程）；
+**第三态没测**（候选写一半被杀、删不掉的半文件会让重试继续失败）；
+**没测 adopt 中途失败与崩溃窗口的组合**；`already_encrypted` 在 UI 上未区分。
+见 `docs/compose/spec/conversion-crash-windows-20261018.md`。
+
+**同日增量（转换失败要让用户看见）**：上一片边界第一条——**失败后按钮悄悄回来、
+没有"上次转换失败"的提示**，而启动日志会滚走，用户的经历就是"点了、重启了、
+什么都没发生"。**做法**：`apply_pending_conversion` 无论成败都把
+`{at, converted, error}` 写进 `last-conversion-outcome.json`（**best-effort：
+记录失败不得把转换失败升级成启动失败**）；`last_conversion_outcome` 读它，
+**缺失/损坏 → None 绝不抛**（状态路径不许炸）；`VAULT_STATUS` 带 `last_conversion`；
+面板在按钮**之前**渲染 `role="alert"` 的失败说明，成功时不显示。
+实现为 `computed` 而非方法——**模板里的方法引用永远为真，TS2774 当场抓的**。
+**3 项测试，变异 3/3 全杀**，其中 MUT3 第一次是**坏变异**（删 except 分支留下
+没有 except/finally 的 try，**模块无法解析**——pytest 的 collection error
+**不是行为学杀死**）；`ast.parse` 证明可导入后改成 re-raise 才得到真杀。
+**正对照必须有**：只会说失败的记录会把成功显示成坏（成功也被记录并断言）。
+**未做**：**错误文本没翻译**（Core 原始 error，无密钥但措辞没产品化）；
+**无 e2e 失败路径**（真实 Core 上难安全构造失败）；**无 Tauri 人工点击**；
+**断电序列仍无覆盖**；回滚归档无上限/轮转。见
+`docs/compose/spec/conversion-failure-visible-20261018.md`。
+
+**同日增量（"已暂存"要来自 Core，而不是组件的记忆）**：上一片的边界——
+**暂存状态是组件内存 ref，面板刷新就回到按钮**，Core 幂等兜底不出错但 **UI 在说谎**。
+**做法：让双方读同一份事实**——Core 新增 `conversion_pending`（读启动路径消费的
+**同一个标记文件**，故 UI 与启动路径**不可能分歧**）并放进 `VAULT_STATUS` payload
+（`ctx.paths` 为 None 时省略——不猜）；shell 删掉本地 ref、暂存后主动 `refresh()`。
+**e2e 抓了单测抓不到的真 bug**：单测 4/4 绿、构建绿，e2e 却红——
+**`refresh()` 有 `busy` 守卫，而暂存处理函数 `busy=true` 之后才 await refresh()，
+refresh 被自己的调用者静默短路，状态从未刷新**；修法是**先清 busy 再 refresh**。
+**为什么单测抓不到**：单测验"Core 会报告什么"，bug 在"shell 什么时机去问"——
+**跨进程时序只有真浏览器 e2e 能看到**。诊断中探针又错两次（猜属性名 AttributeError；
+复现上下文缺 runs/conversations 得到 `core_unavailable` 假问题）——**先证伪探针再继续**。
+测试期间又修一处前置（无 `vault_service` 时读到的是 `unavailable` 错误而非状态）。
+4 项测试（含新增 staged 状态断言）；**变异 2/2 全杀**。
+**未做**：**转换失败没有提示**（标记在异常时也被消费，按钮会回来但没有失败提示）；
+**`window.confirm` 依旧朴素**；**没有 Tauri 人工点击**；**断电序列仍无覆盖**。
+见 `docs/compose/spec/staged-state-persists-across-refresh-20261018.md`。
+
+**同日增量（转换入口的 UI 面：按钮、警告、以及那句话）**：上一片补了命令但
+**"UI 面还没有"**。本轮补进 `VaultPanel.vue`：**按钮只在 `db_encrypted === false`
+时出现**（已加密根本不提供，未知也不出现）；**文案直说"下次启动时加密数据库"**；
+**点击先弹确认**，确认框三句话——会发生什么 / **它挡不住什么**（便捷模式钥匙来自
+本机账户，**不等同于密码保护**）/ 确认继续，拒绝就什么都不发；暂存后变状态行防重复。
+**那句话是重点**：只说"加密"不说"挡不住本机上的其他程序"，
+就是把 §6.157 起在消除的半真话又造一次。**e2e 11 步（原 10）两个分支都测**
+（明文→点击→接受→断言暂存状态行；已加密→**断言按钮不存在**）；
+**截图人工审过**。shell 无组件测试设施，故**静态测试钉文案**（e2e 只断言 testid，
+**那句话删掉 e2e 依然绿**）3 项，含**顺序断言**（先弹确认再发命令）。
+**变异第一轮 1/3 幸存——断言作用域错了**：MUT3（删确认框里"下次启动"）幸存，
+因为我查的是**整个文件**而**按钮文案和状态行里也有这四个字**；
+**缩到确认框文案里**后 **3/3 全杀**——**幸存者先诊断是哪一种，这次是断言测错了东西**。
+**未做**：**`window.confirm` 最朴素**（三句话挤一个原生弹窗，视觉没产品化）；
+**暂存状态没持久化到 UI**（内存 ref，面板刷新回到按钮，Core 端幂等兜底）；
+**`db_encrypted === null` 无任何解释**；**暂存后的转换结果没有反馈**；
+**没有 Tauri 桌面壳里的人工点击**；**断电序列仍无覆盖**。
+见 `docs/compose/spec/conversion-entrance-ui-20261018.md`。
+
+**同日增量（`vault.stage_conversion`：用户终于点得到了）**：前三片每轮"未做"里都有
+**"没有 IPC/UI 入口——用户还点不到"**。本轮补上入口，**沿仓库既有模式**：
+新增 `CommandType.VAULT_STAGE_CONVERSION`（docstring 写明**为什么没有 convert now**）、
+`app.py` 在**既有** `backup_fns` 表加注入点（**不另开通路**）、
+handler 注册进 `HANDLERS`（**不是** if 分支，dispatch 门会拦）、重新生成协议。
+**两条 shell 依赖的行为**：**未确认 → `confirmation_required` 专门错误码**
+（shell 必须分清"需要决定"和"失败"，否则用户学不到"convenience 钥匙来自本机账户、
+转换后的文件不需要用户知道的密码就能打开"）；**拒绝时不写标记**。
+**端到端实测（真 Core+真 WS）**：未确认→专门错误码+无标记；确认→
+`vault.conversion {staged, restart_required}`；**带钥匙启动→`db=ENCRYPTED`+标记消费**
+（**IPC 暂存的标记正是启动路径消费的，闭环**）；对已加密库再暂存→幂等拒绝。
+**测试两次踩坑**：①手写 stub **没有 token**、认证挂——**stub 掩盖接线 bug**，
+改用真 `CoreContext`；②fixture 没建库，**想测确认路径实际走的是缺库路径**——真建库。
+3 项测试；**变异 2/2 全杀**。**未做**：**UI 面还没有**（命令可达但壳里没按钮、
+那句话没写给用户看，`VaultPanel.vue` 入口是下一步）；**没真机点过按钮**；
+**幂等拒绝的呈现没有产品化**；命令没有"engine 存在时拒绝"测试——**因为根本没有那个路径**（命令只暂存）。
+见 `docs/compose/spec/vault-stage-conversion-ipc-20261018.md`。
+
+**同日增量（转换后的库真的能跑一轮对话）**：上一片最后一条是"**真机核对只到
+'文件头变密文 + READY'**——没有在转换后的库里跑完整对话"。本轮补掉。
+**第一次尝试又是我自己写错的**：手搓 WS 客户端一直超时，原因是**猜协议**——
+①漏了 `SORA_PACING=off`（Core 有回话节奏控制）；②拿猜的 `auth.ok` 比对，
+而 Core **先推 `hello.ack`**，我把推送当成了认证结果。
+**改成复用 `privacy_restore_drill.py` 已验证的契约**（`--port 0`、从 `SORA_CORE_READY`
+解析 port/token、`SORA_PACING=off`、**用 `reply_to` 关联**、`core.snapshot` 读回）后：
+`[1] PLAINTEXT` → `[2] ENCRYPTED 标记消费` → `[3] 转换后的库上跑一轮：
+send_ok/conversation.ack/messages=2/**marker_read_back=True**` →
+`[4] 同一加密文件**重启**后再跑一遍，结果相同、仍是 ENCRYPTED` → **`CONVERTED_DB_SERVES_OK`**。
+**关键点**：`marker_read_back` 证明**真的落盘并可读回来**（不是只看 ack）；
+**第二次打开**才是密码学不匹配或陈旧 WAL 会暴露的地方；两轮 `messages: 2`
+说明 schema 完整、WAL/FTS 仍可用。固化成 `core/scripts/verify_converted_db_serves.py`。
+**未做**：**仍无 IPC/UI 入口**（转换路径与产物都验证过，但**用户还点不到**）；
+**convenience 语义边界没产品化**；回滚归档无上限/轮转；**"转换中途断电"序列仍无覆盖**；
+**真实对话只覆盖"一问一答 + 读回"**——没跑多轮长对话、没验证记忆检索/FTS 命中、
+没验证大表在加密下的性能。见 `docs/compose/spec/staged-conversion-wiring-20261018.md` §10。
+
+**同日增量（真的启动了一次 Core——第一次读数骗了我）**：上一片写着"**没有在真实开机流程
+里跑过**"，本轮做掉，**第一次读数看起来像接线坏了**（标记未消费、库仍明文、Core 拒绝启动）。
+**但那是我的探针错了**：`paths.backups` 是 `data` 的**同级**目录（`<root>/backups`），
+我把标记写进了 `<data>/backups`——**写错地方产品当然看不见**
+（**单测一直是对的**，它们用 `paths.backups`，**只有手工探针猜了路径**）。
+改成解析路径后**真实三次启动全绿**：boot1 `PLAINTEXT` → boot2 **`ready=True` 且
+`db=CIPHERTEXT`、标记消费、日志 `applied pending conversion`** → boot3 不再转换 →
+**`BOOT_CONVERSION_OK`**。**关键点：boot2 既转换成功又照常 READY**，
+说明转换确实在 `create_engine` **之前**发生（不是"转完 engine 起不来"，
+那正是上一片记录的故障形态）。**固化成可重复脚本**
+`core/scripts/verify_staged_conversion_boot.py`，并补测试
+**钉住标记位置**（断言 `marker.parent == paths.backups` 且 `paths.data` 不在其祖先里），
+**把踩过的坑变成会红的规矩**。
+**未做**：**仍无 IPC/UI 入口**（真实启动路径已验证，但**用户还点不到**）；
+**convenience 语义边界没产品化**；回滚归档无上限/轮转；
+**"转换中途断电"序列仍无覆盖**；**真机核对只到"文件头变密文 + READY"**，
+没在转换后的库里跑一整轮对话确认所有表可用。
+见 `docs/compose/spec/staged-conversion-wiring-20261018.md` §8。
+
+**同日增量（把转换接进启动：先记请求，下次开机在 engine 打开之前做）**：
+上一片证明**进程内不可能正确**（空闲 engine 会让推广"成功"并把 engine 弄砖），
+**所以正确接线只有一种形状**——现在记请求、**下次启动在 `create_engine` 之前**做掉，
+即 `apply_pending_restore` 已在用的形状。`backup.py` 新增
+`stage_conversion`/`apply_pending_conversion`；`app.py` **紧跟 `apply_pending_restore`
+之后、`create_engine` 之前**调用且**整体包 try——暂存作业绝不能让开机失败**。
+**一条"不许假装"**：convenience 钥匙来自 **DPAPI 本机账户**，转换后的库**不需要用户
+知道的密码就能打开**（挡的是随手拷走文件的读取，不是有决心的本机攻击者），
+故 `stage_conversion` **默认要求显式确认**——**说"已加密"而不说这层限制正是要消除的半真话**；
+另三条拒绝（无库/已加密不暂存、**无钥匙时保留标记 `deferred`——deferred 不是取消**）。
+**实测 `STAGE_APPLY_OK`**：确认后写标记、无钥匙时**标记保留库不变**、有钥匙时转换成功
+**`tables via key: 97`**、**第二次启动返回 None 不再开火**。
+**测试抓出真 bug**：原实现把 `JSONDecodeError` 吞成 `request={}` 后继续往下走，
+**一份 `{not json` 仍触发破坏性替换**——修为"损坏=没有请求（删标记、什么都不做）"，
+并补"合法但缺确认"也拒绝。**变异验证先诊断幸存者**：第一轮 2 个幸存**都是我写坏的变异**
+（追加在 `return` 之后、永不可达 = **no-op**）；改成真变异后两项被杀；
+**MUT-B 诊断出该分支的可观察价值是错误信息而非行为**，故**补断言诊断**（换文案即被杀），
+并新增用例要求"读不出来"与"没授权"**用不同诊断**。新增 8 项测试。
+**未做**：**没有 IPC/UI 入口**（能力可达但**用户还点不到**，`vault.stage_conversion` 是下一步）；
+**没在真实开机流程跑过**（调用点只过 lint 与分层检查，**没真重启 Core 看日志**）；
+**convenience 语义边界没产品化**（没写给用户看）；回滚归档无上限/轮转；
+**没测"转换中途断电"**（会留下已转换库+未消费标记，下次启动两个守卫都拒绝，**该序列无覆盖**）。
+见 `docs/compose/spec/staged-conversion-wiring-20261018.md`。
+
+**同日增量（空闲 engine 会让推广"成功"并把 engine 弄坏）**：上一片量的是
+"**有连接被检出**"、依赖 Windows 文件锁让替换失败。但生产里真正会遇到的是
+**Core 里有一个活着的 engine**——**"有 engine"与"有连接被检出"不是一回事，结果相反**：
+**(a) 有连接被检出** → `PermissionError` 拒绝、活库不变、连接仍可读（安全）；
+**(b) engine 空闲** → **`adopted=True`**，随后 engine **`file is not a database`**——
+**"成功但把 engine 弄砖了"，比拒绝更糟**，而**文件锁在这一格完全不生效**。
+根因：`create_engine` 在**创建时**决定明文/加密、**不会重看文件头**。
+**修法**：把"没有 engine"变成调用方**必须显式声明**的参数，不传即拒绝
+（库无法可靠探测，故让调用方陈述），**自然接线因此变成 `apply_pending_restore`
+的形状：现在暂存、下次启动在 engine 打开前推广**——**"IPC 里点一下就转换"
+在进程内不可能正确，不是没做，是不能那样做**。
+新增 2 项（共 11 项）：不声明→拒绝且活库逐字节不变、候选保留；
+守卫必须**早于**归档与删除；**变异删掉守卫 → 两项测试同时杀死**。
+**未做**：**仍没接启动流程/无 IPC 入口**（已证明进程内不可能正确）；
+**本函数不主动检测活跃 engine**；rollback 无上限/轮转；
+**`leftover_sidecars` 分支无测试**；仍无跨机恢复与 GiB 级库测试。
+见 `docs/compose/spec/converted-database-adoption-20261018.md` §5.2。
+
+**同日增量（"不静默会怎样"实测：好消息 + 我自己的排序 bug）**：上一片把
+"**没有在活跃 writer 存在时测过**"写进"未做"，本轮量掉。
+**好消息**：持有打开句柄时 `Path.replace` 抛 `PermissionError`，推广**被拒绝**、
+活库保持明文、**已提交的行一行不少**（`rows via fresh handle: 25`，与推广前一致）
+——**"调用方必须先停连接"这条纪律在 Windows 上由文件锁强制执行**，
+但**不可移植**（别平台替换语义不同，且**锁只覆盖替换那一步**）。
+**坏消息**：原实现"**先删 `-wal`/`-shm` 再 replace**"**顺序错了**——`-wal` 里可能有
+**已提交但未 checkpoint** 的行，先删等于**在可能失败的替换之前先把它们毁掉**，
+而调用方只会收到一句"refused"；这次没丢数据**纯属 Windows 先让 replace 失败**，
+**顺序上的侥幸不能当正确性**。**修法**：删 sidecar **挪到 replace 成功之后**，
+并如实回报失败位置（替换失败 → `swap failed` 且**先把归档放回去**；
+替换成功但 sidecar 删不掉 → **`adopted: True` 带 `leftover_sidecars`**，不再静默）。
+**正反两面都量**：成功路径 `SUCCESS_PATH_OK`；把顺序**改回旧版** →
+**新测试 `test_a_refused_swap_does_not_destroy_committed_wal_rows` 把它杀死**。
+**未做**：该保证**不可移植**、本函数**仍不主动检测活跃连接**；
+**`leftover_sidecars` 分支没有测试**；rollback 仍无上限/轮转；
+**仍无跨机恢复与 GiB 级库测试**。见
+`docs/compose/spec/converted-database-adoption-20261018.md` §5.1。
+
+**同日增量（补上"推广"这一步：「能被识别」不是「会被清掉」）**：
+上一片证明了截断产物**读不出来**，但**没写"推广前必须删除残留 `dest`"的逻辑或测试**
+——一个只能产出候选、却没人能安全把它变成活库的原语，**接线时等于没写完**。
+`adopt_converted_database` **复用 `backup.py` 已验证的形状**（建 tmp → 归档 rollback →
+清陈旧 WAL/SHM → **原子 replace**）：**先验候选**（读不出 → **删掉候选、活库一字节不动**）、
+**归档活库做退路**、**删陈旧 `-wal`/`-shm`**（旧 WAL 与新主文件配对会描述已不存在的页）、
+**原子替换**、失败则**把归档放回去**；转换产物即暂存区，**无额外临时文件泄漏**。
+三条拒绝均来自实测：候选缺失／**候选读不出（删除）**／**活库已加密（拒绝——硬换需要它自己的钥匙，
+且会毁掉金库保护库且无退路）**；另有 `sweep_converted_leftovers`（被 kill 的推广只能下次启动清，
+逐一删、失败吞掉）。三种结局实测：提升且**100 行仍在**、**rollback 逐字节一致**；
+截断候选**被拒且被删**、活库不变；活库已加密**被拒且不毁候选**。
+**变异 4/4 全杀**，其中 MUT3 **第一次幸存**，诊断出**不是零覆盖而是我的变异是 no-op**
+（转换本身会打开活库连接、SQLite 顺手清掉陈旧 sidecar），**改测试（种在转换之后）而非改产品代码**
+后杀死。**未做**：**仍没接启动流程、无 IPC/UI 入口**（补的是**能力**不是**产品功能**，
+真正接线还要定"何时做"与"engine 已持连接时如何收尾"）；**没在活跃 writer 时测过**
+（要求调用方先停所有连接，**只写 docstring、未强制未测**）；**rollback 无上限/轮转**；
+**没测"一个删不掉的文件不影响其他被清"**；**仍无跨机/跨用户恢复**（需第二台机器）、
+**没测 GiB 级库**。见 `docs/compose/spec/converted-database-adoption-20261018.md`。
+
+**同日增量（补上缺失的转换原语）**：前几片只做到**让用户看得见**明文库；
+**转换本身一直不存在**。本轮重新实测（此前"`sqlcipher_export` 可行"只是引用旧结论，
+且**我第一次探针写错了**——半成品 `src.backup(dst)` 把明文副本写进目标，
+打印出假的 `after export: PLAINTEXT`，方向也搞反了），清掉重写后三条独立证据齐备：
+**目标 CIPHERTEXT、含中文的行逐行保留、错钥匙被拒、当明文读也被拒**
+（**第三条最易漏**——文件可以拒错钥匙却仍被明文客户端读，那样转换只是表面功夫）。
+`sqlcipher_driver.py` 新增 `convert_plaintext_to_encrypted`（写加密副本）与
+`plaintext_conversion_is_readable`（**用钥匙把行读回来**，"头部变了"不是证据）；
+**三条拒绝规则都来自实测**（目标已存在／源已加密／驱动缺失），**源文件逐字节不变**。
+**刻意不接进启动流程**：naive 重排会让已有明文库 `file is not a database`、**搞砖安装**；
+真正接线需可验证+可回滚的推广流程，`backup.py:378-427` 已有那个形状
+（建 tmp → rollback pack → 清陈旧 WAL/SHM → **原子 replace**），**下一步应复用它**。
+**变异 4/4 全杀**（含"可读性探针恒 True"这个负对照）。**未做**：**没接启动流程、
+没有 IPC/UI 入口**；**没处理 WAL/SHM**（推广前必须 checkpoint 并清 `-wal`/`-shm`）；
+**没在 ≥50000 行的真实规模库上测**；**没做跨机/跨用户恢复**（§11.6 验收要求，需第二台机器）；
+**没测转换中断后清理半成品**。见
+`docs/compose/spec/plaintext-to-encrypted-conversion-20261017.md`。
+**补测（同日）**：三条"未做"逐条量掉，**第一条推翻了我的担心**——
+WAL 下**最坏场景也不丢**（保持活连接不关闭直接转换：连接见 300 行、产物也 300 行），
+但把**主库文件单独复制**再读得到 **`no such table`**——**schema 全在 WAL 里**，
+故"调用方是否已 checkpoint"是**依赖却未写明的隐藏前提**；
+它能工作是因为**打开连接**（SQLite 合并 WAL）**而非复制文件**——**已写进 docstring 并钉成测试**。
+**产物自包含**（不生成 sidecar，删掉后仍读全），故**只替换主库文件是安全的**；
+**≥50000 行实测**（`thoughts=50000+evidence=5000`，6.6 MiB）行数全对**并抽查内容** → `SCALE_OK`；
+**截断产物被可读性探针判 False** → `INTERRUPTION_DETECTABLE`。
+**变异验证**：把实现改成"复制主库文件再导出"→ **正是新加的 WAL 测试把它杀掉**。
+**仍未做**：**「能被识别」≠「会被清掉」**（没写推广前删除残留 `dest` 的逻辑/测试）；
+**没测 GiB 级库**的内存与失败中间态。
+
+**同日增量（把"保险库已解锁"这句半真话还回去）**：隐私库让 `state.db` 停在**明文**
+（实测：四次连续启动、每次保险库都解锁成功，`state.db` 头部**每次 `PLAINTEXT`**）。
+根因早已记录：**engine 在 `app.py:216` 建好，vault 在 `:287` 才构造、`:292` 才 unlock**
+——**`create_engine` 问钥匙那一刻钥匙还不存在**，且没有东西事后转换已有库；
+naive 重排会**搞砖已有安装**（`file is not a database`），**故改启动顺序是产品决策、本轮不做**。
+**但"用户能不能知道"没人做过**：实测 `vault.state` 发布
+`exists/state/mode/locked/last_error`，**没有一处提到数据库是否加密**，
+壳据此渲染**「已解锁 / 隐私锁定」**——**用户看到"保护中"，而磁盘上的数据仍可直接读取，
+锁定保险库也不会让它不可读**。**这不是加功能，是把一句已存在的事实还回去。**
+**修法：只报告、不转换**——`VaultStatus` 新增 `db_encrypted: bool | None`
+（**None = 无法判定，绝不猜**：无路径/文件不存在/读不了都返回 None，
+**False 会虚报、True 会撒谎**）；**判据是文件头部而非保险库对象**；
+壳**只在能判定时**渲染，`null` 时什么都不显示、不造假警报。
+**顺手挖出真缺陷：全局钥匙解析器会泄漏**——`VaultService.__init__` 把 resolver 注册进
+**模块级列表**、**销毁时没人摘掉**，于是已离开作用域的服务**仍把 DEK 交给下一次
+`create_engine`**（实测：构造再丢弃后新建的库**头部变成密文**）；
+表现是**"单跑绿、进套件红"**——**泄漏的签名**，我的读数被上一个测试污染。
+**修在产品侧**（补 `close()`/上下文管理器 + 测试 fixture 清空）；**边界**：生产里服务是
+**进程级长生命周期**，该泄漏线上**看不见**、**只在测试里显形**，未说成线上缺陷。
+**变异 4/4 全杀**，其中**"永远声称明文"由正对照杀死**——没有它，一个恒返回 False 的谓词
+能骗过其余三项。**未做**：**没有转换数据库**（转换流程仍不存在，下次启动仍明文，
+**只是让用户看得见**）；**未在真壳里点一遍 VaultPanel**（构建与类型过，未走真实浏览器）。
+**补记（同日）**：该缺口已补——`shell/e2e/ui.e2e.mjs` 加第 7b 步
+（真实 Core + 真实 WS + 真实浏览器）：**9 步 → 10 步，`PASS settings: vault panel
+reports database encryption`**；按 AGENTS.md **用 `data-testid` 断言、不匹配中文文案**，
+明文/加密命中其一即算通过，**判定明文时必须同时出现那段说明**
+（只有警告没有后果正是要消除的半真话）；**并证明这步不是真空通过**——
+删掉那两行 `data-testid` 后整条旅程红且失败信息点名该选择器，恢复后逐字节一致
+（`E2E_STEP_HAS_TEETH`）。**仍未做**：e2e 只验"那行出现了"，**未断言结论与真实文件头一致**
+（需控制本机引导状态，Core 侧 4 项单测已覆盖两种结论）；**截图未做视觉审查**。
+**再补记（同日）**：截图已审阅（渲染正确：状态=已解锁/模式=便捷/数据库=未加密+说明，
+配色排版与面板一致），**但它纠正了我的措辞**——截图里模式是**便捷**不是隐私；
+回去实测**两种模式都停在明文**（convenience 与 privacy 的 `db_encrypted` 均为 `False`、
+头部均 `PLAINTEXT`）。故**这不是隐私库的边缘情形，而是默认安装的常态**，
+那条警告在**普通安装**上就会亮；且 §11.6 第 60 行早已把
+「**普通 SQLite 与备份库仍明文**」记为**已知缺口**，
+而 §6.23 实测显示**调换开机顺序只让 convenience 变 ENCRYPTED、privacy 仍 PLAINTEXT**。
+**结论修正：明文不是本轮新发现的缺陷，本轮新发现的是"界面没说"这件事。**
+见 `docs/compose/spec/vault-status-reports-db-encryption-20261017.md`。
+
 **依赖**：11.1-11.2 的全域失效与取消；页级加密/冻结候选探针可并行，
 必须在真实语音和发布验收前完成敏感数据门禁。
 **入口**：设置中的锁定/解锁/模式切换，以及锁屏、睡眠和空闲事件，统一阻断 UI、WS、
@@ -2834,6 +3438,31 @@ fail-closed 机制本身。**本轮零代码改动**，无新测试/变异，全
 `_register_db_key_resolver()` 是**模块级全局**，泄漏出去让后继测试的明文 engine
 "看起来该加密"。**修法在测试侧**（`set_db_key_resolver(None)`，其 docstring 已写
 "used by tests"）。**全量里出现与改动无关的失败，先做顺序对照再谈环境。**
+**第十六个缺陷的延伸审计（同日，两个假设都被推翻）**：`privacy_restore_drill.py` 诚实报红
+`live_db_is_encrypted`（本缺陷根因）与 **`restore_deferred_while_sealed`**（marker consumed
+while sealed）——后者看起来像**另一个**问题（用户排队恢复、重启后被丢掉，与是否加密无关）。
+查它：**假设一**（`app.py:205` 读 `pending.get("deferred")` 而 `deferred` 被放在 `result` 下）
+由 `backup.py:567` 的顶层 `"deferred": sealed` **推翻**；**假设二**（明文库让延迟分支永不触发）
+**现象对、结论错**——复现跑出"marker 没了"但 **`restored: True`**，**恢复成功了**，
+消费 marker 是**正确**的，这个复现什么都没证明（加非明文头对照仍是两条路都成功），
+**我没能制造出"应用失败"这个前提**。**读代码得到答案**：脚本 211–217 行自己写明
+"with a privacy vault the db stays plaintext, so the restore **succeeds** at this boot
+instead of deferring"，26–31 行说前提不成立时宁可报红也不报空洞 OK——
+**两项红是同一个根因；`restore_deferred_while_sealed` 是依赖断言，不是独立缺陷；
+产品代码无 bug，本轮未改任何产品代码。**
+**但由此发现一个值得钉住的耦合**：延迟分支的触发前提是**应用失败**，而它区分"封存/稍后重试"
+与"备份坏了"的依据是**活库文件头**——故本缺陷有个没人写下的副作用：**只要活库是明文，
+"延后"就变成"已应用"**；若该次应用**失败**，marker 会被直接丢掉，
+`restart_required: true` 的承诺（"重启后生效"）落空——**一个加密缺陷同时削弱了一个数据安全机制**。
+新增 **6 项**（`tests/test_pending_restore_deferral.py`）把两条分支都钉住（此前均未被直接测过）：
+封存形状→**保留** marker 且 `deferred=true`；明文库→**消费**（真坏了不能每次启动重试）；
+成功→消费且 `deferred=false`；**已有密钥+失败→不延后**；`deferred` 在顶层且是 `bool`
+（`app.py` 依赖该形状）；载荷含 backup_id 与 confirm_overwrite。**变异 4/4 全杀**；
+**MUT4 第一次幸存是我缺一个用例**（原 5 项全在"无密钥"下跑，该支不执行、变异是空操作），
+补"已有密钥+失败"后即杀。**未做**：没修根因（那是**产品决策**，第 23 轮实测过"顺手改"
+**会把安装弄坏**：明文库+密钥→`file is not a database`）；**钻取脚本仍红且应该继续红**，
+本轮**没有**把它改成绿。见 `docs/compose/spec/pending-restore-deferral-20261017.md`。
+
 **第十六个缺陷（同日，跑出来的，不是查出来的）**：privacy 模式的保险库**不加密数据库**。
 上一片是修一个已定位的欠账，这一片是把 §11.6 一直挂在"未做"里的
 「真机 privacy vault 端到端（设密码→备份→恢复）」**真的走一遍**——
@@ -2872,6 +3501,27 @@ convenience 模式变 **ENCRYPTED**，但 **privacy 那格仍是 PLAINTEXT**
 转换必须**先处理 WAL 再谈主库**，否则"主库已加密"是假象。
 **两轮均未改一行产品代码。**见
 `docs/compose/spec/privacy-vault-does-not-encrypt-20261017.md` §4、§8。
+
+**第十七个缺陷的边界审计（同日，结论：没有有害绕过）**：第 23 轮量到明文实测住在
+`state.db-wal` 里、主库反而没有（未 checkpoint），而那道拒绝按**主库文件头**判定——
+于是要问"有没有主库头不是明文魔数、但磁盘仍是明文的状态"。**五种形状逐步实测**：
+①四种形状里只有**主库 0 字节**能穿过去（造出 1MB 加密库）；
+②构造"0 字节主库 + 已填充 `-wal`"时**差点报了个假缺陷**——跑出 `-wal`/`-shm` 都不见了、
+像是数据被静默销毁，但去证明数据真在 `-wal` 里时发现 **`-wal` 也没了**：
+**是我的探针为看内容用 `sqlite3` 打开过它、SQLite 顺手 checkpoint 掉了**，
+"丢失"发生在**探针里**不在产品里（**不能把自己造出来的缺陷报出去**）；
+③改成"杀掉写进程的同一进程里只用裸文件写入截断主库"后 `-wal` 活下来，
+`create_engine` **仍 OPENED**；④**对照把结论反过来**：无密钥与有密钥**一样丢数据**，
+**密钥不是原因**，故不是绕过、不是加密引入的回归；⑤**机制是 SQLite 自己的 `-wal` 校验**：
+裸 `sqlite3`、零产品代码下主库截断时一样读不回、主库完好时读得回
+（`rows=[('COMMITTED-ROW-IN-THE-WAL',)]`）。
+**结论：那道拒绝没有被有害地绕过**；唯一"漏"的 0 字节格是**良性的、且应该放行**
+（空文件不含数据；拒绝它会挡住"崩溃后留下空文件"的恢复）；`-wal` 里有数据也救不回，
+但把主库截成 0 字节**本身**就破坏了恢复能力，与加密无关。**未改任何产品代码。**
+留下两把锁（`tests/test_db_key_on_plaintext.py` 现 **10 项**）：0 字节+密钥应**建出加密库**而非拒绝，
+以及绑定**谓词本身**（空文件不得判为明文）——因为若谓词变了，前一条会是唯一发现者。
+**变异 2/2 全杀**，两条新测试均在击杀者名单里。见
+`docs/compose/spec/db-key-refusal-boundary-audit-20261017.md`。
 
 **第十七个缺陷的验证补完（同日）**：前四段的每环验证里都有**替身**——
 Core 侧直接调 `open_store`、壳侧跑的是 `cmd /c echo`、UI 侧是手工构造的字符串，
@@ -3065,6 +3715,101 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 资产授权与 adapter 实现分别记录，不能把全部缺口归因于等待模型文件。
 
 ### 11.9 有证据的成长与长期保留：进行中（身份版本化纵向已验证）
+
+**同日第五片（把四轮的"判断"变成一道门）**：那条根因（**用与时间无关的第二键决定平局**）
+已逐个判过四处，**但结论只活在散文里——第五处会静悄悄地来**。于是把形状写成谓词：
+*按时间列排序、再用一个与时间无关的列破平局*。**扫出 6 处，其中
+`presence/agenda.py:131` 是手工扫描漏掉的新站点**（`LIMIT :lim`、`_VIEW_LIMIT = 50`
+的**有界列表**；调用方 `for row in steps:` **按集合迭代不按下标取**，
+故平局只决定上限边界上哪几条同等有效的步骤进得来，**低严重性**）。
+**把四轮的严重性规则也写进门**（**只问一件事**：能不能有两行共用平局键、
+且语句会不会对挑中的那行动手），6 处各带实测理由登记。
+**门自己也有洞——负对照抓出来的**：第一版就红在
+`predicate missed the concatenated form`，**根因是我只从 `ast.Constant` 出发折叠，
+而 `"a"+"b"+"c"` 能折叠的是外层 `BinOp`**——**与第三片同型错误**；
+修法是遍历所有候选节点类型。**并种一个真违规证明门有牙**：种进 `agenda.py`
+→ 基线绿、种后红并点名 `agenda.py:258`、拔掉恢复且**文件逐字节一致**
+（`PLANTED_OFFENDER_CAUGHT`）；**我第一次自检也错了**（硬编码行号 259、实际 258
+导致误报"门很弱"）——改的是我的检查方式而非迁就门。
+**未做**：没改产品代码；**没给表加唯一约束**（产品决策）；**静态谓词挡不住运行期拼出的列名**；
+**清单的安全理由会随写入语义变化而过期而门不会自己发现**——真正的护栏仍是
+**每表一行不变量应由 schema 保证**。见
+`docs/compose/spec/order-by-tiebreak-sweep-20261017.md`。
+
+**同日第四片（把上一片"没判定"的那两处判掉：又是防御性代码）**：上一片扫出 3 处
+非单调平局键、判掉 1 处，`capability/skills.py:302,429` 以"在并发写入者地盘"为由**没判定**。
+**"没判定"不是结论**——回去判：该文件 `git log` 显示**已提交、非正在编辑**，
+**读取不冲突，之前的推迟是过度保守**。两处同形：
+`WHERE name = :n ORDER BY created_at, capability_id LIMIT 1`。
+**看起来像活的缺陷**：`name TEXT NOT NULL` **无唯一约束**，主键 `capability_id` 是 **uuid**，
+平局时由随机 uuid 决定；`register_capability()`（plain INSERT）三次 → **3 行同名**、
+**其中两行 `created_at` 完全相同**。**量概率不取单样本**（40 次）：
+**前两名撞 tick 5/40 = 12%，5 次全部由 uuid 决定赢家**；**受控两行实验**证明
+**证据撤回落到了哪一行跟着 uuid 走、而不是跟着用户改的是哪个技能走**。
+**但产品路径不产生第二行**：docstring（270-275）写明必须 **re-pointed instead of
+re-inserted**，**实测生产入口**（`skill_files.py:280` → `upsert_skill_capability`）
+**连存 4 次 → 始终同一 `capability_id`、`created` 只有第一次 True、最终 1 行**，
+故 find-by-name **只有单一候选**；能造重复行的 `register_capability()` **无任何生产调用者**
+（**与第三片 `public_export` 同型**）。**故 DEFENSIVE，非活动缺陷，未改产品代码。**
+留 4 项测试；**第一版两项变异又幸存，但这次先问为什么**——把三种 SQL 变体在两种状态下对撞，
+**证明 MUT1 是真的 no-op（一行时任何 ORDER BY 都返回那行）、MUT2 是零覆盖（需两行）**，
+补一项驱动真实入口且两行的测试后 **2/2 全杀**；写该项时**我第一版断言写错**
+（断言真实行保持 enabled，实际两行都 disabled **但原因不同**），
+改的是**断言与事实一致**而非删掉断言。**未做**：不给 `name` 加唯一约束
+（**会改生产写入语义、是产品决策**）；**12% 是本机时钟分辨率下的读数**（换机器会变），
+只证明"平局可达"不是"线上发生率"。见
+`docs/compose/spec/skill-name-uniqueness-invariant-20261017.md`。
+
+**同日第三片（一个负结果：扫描器说三处有问题，实测一处都不成立）**：
+`inner_life.py:139` 修过的那个真缺陷——**用与时间无关的第二键决定平局，赢家就是随机的**，
+两侧行代表相反决定（share/hide）时就是 **50/50 的隐私泄漏**（注释实测约**三次跑一次**）——
+**根因是通用的**，于是全树扫 `ORDER BY ... LIMIT 1`/"latest"，命中 5 处、**3 处**平局键非单调。
+`cognition/store.py:829`（`ORDER BY updated_at DESC, id ASC`）最像：`id` 是
+**uuid 文本主键**，`id ASC` 是随机串字典序，且**方向与 `updated_at DESC` 打架**；
+实测平局时**确实由 uuid 决定**，同形。**但我两次实测都是自己写错的**：
+①调用缺 `source_evidence_id` 抛 `TypeError` 得到 **0 行**，探针却打印"写路径保证一行"——
+**结论与自己的数据矛盾**；②补参数后 `retract_assertion` 抛同样的错、第 2 步没跑，我又读出一个结论。
+**第三次驱动真实 API 走完整生命周期才对**：**同一事实重复 upsert 三次 → 始终 1 行**
+（**原地更新**不是追加）、撤回挑对行、**撤回后重写不产生新 active 行**。
+**故正常操作下 active 至多一行，那条平局键永远没有歧义赢家——是防御性代码，不是活动缺陷**
+（`(subject,predicate,object)` 只有非唯一索引，历史/恢复库可能带平局）。
+**结论：扫描器命中≠缺陷；先量严重性再报。未改任何产品代码。**
+留在 `tests/test_assertion_retract_determinism.py` 的 4 项**第一版是假的**：
+**变异验证 3/3 全部幸存**，因为**我的测试自己重写 SQL 查询、从没运行生产的 statement**
+（同 §6.148 那次）——**重写成驱动真实 `retract_assertion` 后 3/3 全杀**，
+各由为它而写的那一项杀死。**未做**：`capability/skills.py` 两处在并发写入者地盘未判定；
+未测并发写入同 tick 双 active；**未走真实备份恢复路径**造历史平局。见
+`docs/compose/spec/assertion-tiebreak-is-defensive-20261017.md`。
+
+**同日第二片（把"静态门是唯一屏障"这件事量出来）**：§11.9 写着 `public_export()`
+是 inner 内容离开 inner 层的**唯一**路径，实测它**在整个生产树里没有任何调用者**——
+好的一面是没代码能从这漏出去，坏的一面是**也没代码能经过它**。该问的是
+"将来有人从别的层读 inner，会不会绕过这道闸"。**先量谁在读**：`inner_thoughts`
+全树 7 处、其中**只有一处读 `content`**（`inner_life.py:121`，就在 `public_export` 内部），
+故"prompt/persona 层结构性读不到"**在今天成立**。**再拿真谓词试五种绕法**：
+它是**字符串匹配**（`assert "inner_thoughts" not in source`），
+**H1 运行期拼表名 → MISSED**、H2 别名后调用 → CAUGHT、H3 JOIN → CAUGHT、
+**H4 getattr 间接 → MISSED**、H5 `SELECT *` → CAUGHT（3/5）。
+**关键一步是问严重性而不是直接报缺陷**：洞存在≠有害，先问"静态门是不是唯一的墙"。
+实测从**非 inner 模块**运行期拼表名——**明文读到了**（`secret leaked: True`），
+一个共享 `state.db`、**没有视图/触发器/分层库**，**故静态门就是唯一的墙、洞是真问题**；
+**但同时**全树扫过**今天零个**此类站点——是**面向未来的弱点**不是**活的缺陷**，
+两者必须分开说。**修法：把"完整名字"换成"折叠后匹配"**——根因不是某个字符串，
+是**匹配发生在折叠之前**（`getattr(inner, "public_" + "export")` 的 arg1 是
+**BinOp 不是 Constant**）。**这里我自己犯的错由负对照抓出**：第一版负对照**没过**，
+原因**正是那个 BinOp——我写的谓词和我试图堵的洞是同一个形状**。
+**光靠推理不够，把洞种进真树**：4 种漏法种进非 inner 模块，**L1 拼接 CAUGHT、
+L2 f-string MISSED（新洞，推理没找到它）**、L3/L4 getattr CAUGHT——
+`f"…inner_{t}"` 折叠后只剩常量部分、**完整名字永不出现**；同病还有 `.format`
+且**更隐蔽**（模板在 `fn.value` **接收者**里、不在参数里）。修法：f-string 含占位符
+且字面量出现 `inner_` 前缀即违规；`.format` 折叠**接收者**。
+**结果 L1–L5 五种全部 CAUGHT**（种前干净、种后红、拔掉恢复）；**另一侧也证**：
+负对照断言**正常代码不报**（直接调用、`SELECT * FROM messages`、`f"…id={i}"`、
+`"value={}".format(x)`、变量名恰好叫 `inner_state`），种进真树后**全树仍绿**＝**零误报**。
+`tests/test_inner_privacy.py` 6→**9 项**。**未做**：**没改产品代码**；
+**`public_export` 仍无调用者**（"分享一条内心想法"这个**功能**依然没接线，是产品决策）；
+**静态门仍挡不住**动态 SQL 里的变量，真正的墙应在运行期（分层库/视图/列权限）、
+属架构改动未立项。见 `docs/compose/spec/inner-privacy-scan-hardening-20261017.md`。
 
 **当前增量（2026-10-10 晚；H3 记忆围栏输出侧清洗，Hermes 借鉴第一片）**：
 注入标签成为系统保留字——`sora.cognition.fence.sanitize_injected_fences`
