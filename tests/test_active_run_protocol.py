@@ -87,7 +87,20 @@ async def test_shell_derives_active_run_from_message_status() -> None:
     """The shell half: source-level, because there is no shell test runner."""
     source = SHELL_COMPANION.read_text(encoding="utf-8")
     assert "function syncActiveRun()" in source
-    assert 'find((m) => m.status === "streaming")' in source
+    # Pin the SIGNAL, not the shape of the scan. The contract is that activeRunId is
+    # derived from the message's own status -- the only terminal signal a successful
+    # turn sends -- and never from run_state. The first version derived it with
+    # `[...messages].reverse().find(...)`; the frontend perf slice (2026-10-19) walks
+    # the array backwards in place, which is the same answer (last streaming message)
+    # with no per-token copy, and turned this assertion red without changing behaviour.
+    sync_body = _branch(source, "function syncActiveRun()")
+    assert 'status === "streaming"' in sync_body, (
+        "activeRunId must come from the message's streaming status"
+    )
+    assert "run_state" not in sync_body, (
+        "activeRunId must never wait on conversation.run_state; a successful turn "
+        "does not emit a terminal one"
+    )
 
     # Both terminal events must resync, and the success path must be one of them:
     # the done=true delta is the only terminal signal a successful turn sends.
