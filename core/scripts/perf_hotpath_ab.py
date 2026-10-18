@@ -241,7 +241,18 @@ def make_facts(count: int, distinct: int) -> list[Assertion]:
     ]
 
 
-def bench_pure_python() -> None:
+def bench_pure_python() -> list[str]:
+    """Measure the pure-Python polish points; return any EXACTNESS failures.
+
+    The module docstring's load-bearing claim is "statement counts and
+    byte-equality are exact". Byte-equality was computed here and then only
+    printed: a rewrite that changed `preprocess_chinese`'s output would print
+    `False` and the member would still exit 0, so the gate would stay green while
+    behaviour silently changed. The mismatches are now returned so `main` can
+    fail on them. (Statement counts are exact too, but they are the *point* of
+    the A/B -- they are expected to differ, so they cannot be asserted.)
+    """
+    failures: list[str] = []
     print("--- preprocess_chinese ---", flush=True)
     samples = [
         "user:likes=项目17 混合 mixed 文本",
@@ -251,6 +262,13 @@ def bench_pure_python() -> None:
     ]
     mismatches = [s for s in samples if before_preprocess(s) != preprocess_chinese(s)]
     print(f"byte-identical on {len(samples)} sample shapes: {not mismatches}", flush=True)
+    if mismatches:
+        for sample in mismatches:
+            failures.append(
+                "preprocess_chinese changed bytes for "
+                f"{sample[:40]!r}: before={before_preprocess(sample)!r}"
+                f" after={preprocess_chinese(sample)!r}"
+            )
     long_cjk = "这是一个用来测试中文预处理开销的较长句子" * 4
     timed("before (per-character loop)", lambda: before_preprocess(long_cjk), 20000)
     timed("after  (str.translate)", lambda: preprocess_chinese(long_cjk), 20000)
@@ -268,6 +286,31 @@ def bench_pure_python() -> None:
     parsed = R._parse_query(query)
     scope = R._time_scope(query)
     pool = make_facts(200, 200)
+    # The A/B premise is "same answers, less work". `interleaved` only times, so
+    # the answers were never compared: a rewrite that changed which facts are
+    # eligible would have shown a flattering ratio and stayed green. Compare the
+    # two result lists once, directly.
+    before_answers = [before_fact_matches(query, parsed, f) for f in pool]
+    after_answers = [R._fact_matches_parsed(parsed, scope, f) for f in pool]
+    disagreements = [
+        i
+        for i, (b, a) in enumerate(
+            zip(before_answers, after_answers, strict=True)
+        )
+        if b != a
+    ]
+    print(
+        f"identical eligibility verdicts on {len(pool)} candidates:"
+        f" {not disagreements}",
+        flush=True,
+    )
+    if disagreements:
+        first = disagreements[0]
+        failures.append(
+            f"fact eligibility changed on {len(disagreements)}/{len(pool)} candidates;"
+            f" first at index {first}: before={before_answers[first]!r}"
+            f" after={after_answers[first]!r}"
+        )
     ratios = interleaved(
         lambda: [before_fact_matches(query, parsed, f) for f in pool],
         lambda: [R._fact_matches_parsed(parsed, scope, f) for f in pool],
@@ -278,11 +321,22 @@ def bench_pure_python() -> None:
         f"over {len(ratios)} alternating rounds",
         flush=True,
     )
+    return failures
 
 
 async def main() -> int:
     await bench_migrations()
-    bench_pure_python()
+    failures = bench_pure_python()
+    if failures:
+        print()
+        for failure in failures:
+            print(f"PERF_HOTPATH_AB_EXACTNESS_FAILED: {failure}", flush=True)
+        return 1
+    print()
+    print(
+        "exactness holds: byte-equality and eligibility verdicts unchanged",
+        flush=True,
+    )
     print("PERF_HOTPATH_AB_OK", flush=True)
     return 0
 

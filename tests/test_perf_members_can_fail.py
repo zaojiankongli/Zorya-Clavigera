@@ -52,12 +52,6 @@ CANNOT_FAIL_BY_DESIGN = {
         " be measuring the offline profile, not the product. Exit: define a"
         " provider-configured comparison."
     ),
-    "perf_hotpath_ab": (
-        "A/B timing for the polish points, and its own findings are conditional"
-        " (faster when objects repeat, slower when they do not), so no single"
-        " direction is assertable. It DOES print machine-independent SQL statement"
-        " counts -- asserting those is the way out."
-    ),
 }
 
 #: The three ways a script can judge its own RESULT (rather than its setup).
@@ -172,3 +166,50 @@ def test_db_growth_actually_judges_its_reading() -> None:
     )
     # The budget must be a named constant, not a literal buried in the branch.
     assert "MAX_PROJECTED_MIB_50_TURNS_PER_DAY" in src, "the budget constant is gone"
+
+
+def test_hotpath_ab_enforces_its_exactness_claim(monkeypatch) -> None:
+    """`perf_hotpath_ab` must FAIL when its A/B stops being behaviour-preserving.
+
+    The module docstring's load-bearing claim is "statement counts and
+    byte-equality are exact". Both checks were computed and only *printed*: a
+    rewrite that changed `preprocess_chinese`'s output, or changed which facts
+    are eligible, printed `False` and the member still exited 0.
+
+    This drives the failure path directly by monkeypatching the subject
+    functions -- `bench_pure_python` looks them up as module globals, so this is
+    a real behaviour change, not a source-text assertion. The gate above only
+    proves the member *can* fail; this proves it fails for the right reason.
+    """
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "perf_hotpath_ab_probe", SCRIPTS / "perf_hotpath_ab.py"
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+
+    # 1. Unbroken: no exactness failures.
+    assert module.bench_pure_python() == []
+
+    # 2. Break byte-equality: the "after" function no longer matches its
+    #    predecessor on the sample shapes.
+    monkeypatch.setattr(module, "preprocess_chinese", lambda text: "changed")
+    failures = module.bench_pure_python()
+    assert failures, "a changed byte-equality must be reported as a failure"
+    assert any("changed bytes" in f for f in failures), failures
+    monkeypatch.undo()
+
+    # 3. Break eligibility: the after-function returns a different verdict.
+    monkeypatch.setattr(
+        module.R, "_fact_matches_parsed", lambda parsed, scope, fact: "changed"
+    )
+    failures = module.bench_pure_python()
+    assert failures, "changed eligibility verdicts must be reported as a failure"
+    assert any("eligibility changed" in f for f in failures), failures
+    monkeypatch.undo()
+
+    # 4. And unbroken again, so the arms above are about the change and not about
+    #    the function being permanently upset.
+    assert module.bench_pure_python() == []
