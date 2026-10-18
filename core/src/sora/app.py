@@ -4,6 +4,7 @@ import asyncio
 import logging
 import os
 from copy import deepcopy
+from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -200,12 +201,57 @@ def _live_database_is_encrypted(db_path: Path) -> bool:
     return not header_is_plaintext_sqlite(db_path)
 
 
-async def open_store(
+@dataclass(frozen=True, slots=True)
+class StorePreflight:
+    """What startup knows about the store BEFORE any engine exists (11.6).
+
+    Slice S1 of the sealed-boot design
+    (docs/compose/spec/privacy-vault-conversion-design-20261019.md): this is the
+    decision, computed in one place and returned as data. It is deliberately NOT
+    acted on yet -- ``open_store`` keeps today's behaviour (build the engine and
+    let ``create_engine`` refuse when the key is missing), so the slice is a pure
+    split and every existing caller is unaffected.
+
+    S2 consumes ``sealed``: an install that needs a key, has none, and HAS a key
+    path (the user can type a password) must wait for the unlock instead of
+    refusing, and then run the staged conversion before the first engine is ever
+    created. That ordering is the only way a privacy vault's staged conversion can
+    land: with a live engine the file swap is unsafe (measured), and once the
+    engine exists the plaintext/encrypted decision has already been made.
+    """
+
+    paths: AppPaths
+    #: None when there is no vault file: like today, no vault is constructed
+    #: implicitly (see test_open_store_does_not_create_a_vault_when_none_exists).
+    vault: Vault | None
+    vault_service: VaultService | None
+    #: The database on disk is encrypted, or a conversion/restore is staged.
+    needs_key_now: bool
+    #: A page key is resolvable right now (vault unlocked, or SORA_DB_KEY).
+    has_key_now: bool
+    #: Some path to a key exists, so waiting is a door that can actually open.
+    key_path_exists: bool
+    #: Which predicate fired, for the log and for IPC ("database-is-encrypted"...).
+    reason: str | None
+
+    @property
+    def sealed(self) -> bool:
+        """Needs a key, has none, and could get one -> wait for the unlock."""
+        return self.needs_key_now and not self.has_key_now and self.key_path_exists
+
+
+async def preflight_store(
     *,
     data_dir: str | Path | None = None,
     cache_dir: str | Path | None = None,
     log_dir: str | Path | None = None,
-) -> tuple[AppPaths, AsyncEngine, list[str]]:
+) -> StorePreflight:
+    """Resolve paths, apply a pending restore, bring the vault up, then DECIDE.
+
+    Builds no engine and assembles no store: after this returns, the database has
+    not been opened. This is every step the old ``open_store`` ran before the
+    engine, plus the sealed-boot predicate.
+    """
     paths = resolve_paths(data_dir, cache_dir, log_dir).ensure()
     if data_dir:
         # An explicit --data-dir must also move the *config* channel, not just the
@@ -259,10 +305,71 @@ async def open_store(
     # this change also withdrew the key BEFORE the conversion; that copy was
     # redundant (a mutation removing it alone survived), so it is gone -- one
     # authority, so removing it cannot silently leave the other one in charge.
+    # Only when the vault file already exists: constructing one implicitly would
+    # give every zero-vault install a vault and, with DPAPI, silently switch on a
+    # key the exposure rules then have to reason about -- the contract
+    # test_open_store_does_not_create_a_vault_when_none_exists pins.
+    #
+    # run_forever REUSES this pair instead of building its own: a second
+    # VaultService re-registers the global page-key resolver
+    # (``VaultService.__init__`` calls ``set_db_key_resolver``), which silently
+    # undoes the exposure withdrawal finish_store applies for a plaintext
+    # database. One vault, one service, one unlock, one authority.
+    vault = None
     vault_service = None
     if paths.vault_path.exists():
-        vault_service = VaultService(Vault(paths.vault_path), db_path=paths.db_path)
+        vault = Vault(paths.vault_path)
+        vault_service = VaultService(vault, db_path=paths.db_path)
         await vault_service.startup_unlock()
+    return _decide_store_preflight(paths, vault, vault_service)
+
+
+def _decide_store_preflight(
+    paths: AppPaths, vault: Vault | None, vault_service: VaultService | None
+) -> StorePreflight:
+    """The sealed-boot predicate, computed and returned WITHOUT being acted on.
+
+    Slice S1: ``open_store`` keeps today's behaviour and lets ``create_engine``
+    refuse when a key is missing. Keeping the decision as data (rather than
+    branching on it here) is what makes the next slice reviewable: the callers
+    that must change are the ones named in the design, not "every caller".
+    """
+    from sora.store.backup import PENDING_RESTORE_FILE, conversion_pending
+    from sora.store.db import _db_key
+
+    reasons: list[str] = []
+    if _live_database_is_encrypted(paths.db_path):
+        reasons.append("database-is-encrypted")
+    if conversion_pending(paths):
+        reasons.append("conversion-staged")
+    if (paths.backups / PENDING_RESTORE_FILE).exists():
+        reasons.append("restore-staged")
+
+    status = vault_service.status() if vault_service is not None else None
+    return StorePreflight(
+        paths=paths,
+        vault=vault,
+        vault_service=vault_service,
+        needs_key_now=bool(reasons),
+        has_key_now=_db_key() is not None,
+        # Three ways a key can still arrive: the explicit escape hatch, a privacy
+        # vault the user can unlock by typing, or a convenience vault that really
+        # did unlock (DPAPI usable). A convenience vault whose DPAPI blob cannot
+        # be read has NO key path -- waiting would be a door that never opens, so
+        # that case must keep the readable refusal.
+        key_path_exists=bool(
+            os.environ.get("SORA_DB_KEY")
+            or (status is not None and status.mode == "privacy")
+            or (status is not None and status.state == "unlocked")
+        ),
+        reason=",".join(reasons) or None,
+    )
+
+
+async def finish_store(pre: StorePreflight) -> tuple[AppPaths, AsyncEngine, list[str]]:
+    """Apply the staged work, then build the engine (the old ``open_store`` tail)."""
+    paths = pre.paths
+    vault_service = pre.vault_service
 
     try:
         from sora.store.db import _db_key
@@ -365,6 +472,22 @@ async def open_store(
     return paths, engine, applied
 
 
+async def open_store(
+    *,
+    data_dir: str | Path | None = None,
+    cache_dir: str | Path | None = None,
+    log_dir: str | Path | None = None,
+) -> tuple[AppPaths, AsyncEngine, list[str]]:
+    """The unchanged three-tuple contract: preflight, then finish.
+
+    Kept so the non-startup call sites (tests, perf and profile scripts) are
+    untouched by the split. ``run_forever`` calls the two halves directly so it
+    can reuse the vault the preflight already unlocked.
+    """
+    pre = await preflight_store(data_dir=data_dir, cache_dir=cache_dir, log_dir=log_dir)
+    return await finish_store(pre)
+
+
 async def run_forever(
     *,
     data_dir: str | Path | None = None,
@@ -379,11 +502,14 @@ async def run_forever(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",
     )
-    paths, engine, applied = await open_store(
+    # The two halves are called here rather than through ``open_store`` so this
+    # function can reuse the vault the preflight built and unlocked (see below).
+    pre = await preflight_store(
         data_dir=data_dir,
         cache_dir=cache_dir,
         log_dir=log_dir,
     )
+    paths, engine, applied = await finish_store(pre)
     auth_token = token or generate_token()
 
     # Bind port=0 and announce the real port only after uvicorn owns the socket.
@@ -400,12 +526,25 @@ async def run_forever(
         return await health_probe(engine)
 
     provider_status = resolve_provider_status()
-    vault = Vault(paths.vault_path)
-    # 11.6: auto-unlock at startup (convenience via DPAPI; privacy stays
-    # sealed until the user supplies the password). A failed unlock is
-    # recorded and the vault left byte-identical — never an empty-db overwrite.
-    vault_service = VaultService(vault, db_path=paths.db_path)
-    vault_status = await vault_service.startup_unlock()
+    # 11.6: the vault was built and auto-unlocked in the preflight (convenience via
+    # DPAPI; privacy stays sealed until the user supplies the password; a failed
+    # unlock is recorded and the vault left byte-identical — never an empty-db
+    # overwrite). REUSE that pair instead of building a second one: a second
+    # VaultService re-registers the global page-key resolver, undoing the exposure
+    # withdrawal finish_store just applied for a plaintext database. One vault, one
+    # service, one unlock.
+    vault_service = pre.vault_service
+    if vault_service is None:
+        # No vault file. The same shape as before: a service still exists so
+        # vault.status can answer exists=False, and nothing can have been
+        # unlocked here, so there is no second unlock and no resolver to
+        # re-register.
+        vault = Vault(paths.vault_path)
+        vault_service = VaultService(vault, db_path=paths.db_path)
+        vault_status = await vault_service.startup_unlock()
+    else:
+        vault = pre.vault
+        vault_status = vault_service.status()
     if vault_status.exists and vault_status.state != "unlocked":
         logger.warning(
             "vault sealed at startup (mode=%s, error=%s)",

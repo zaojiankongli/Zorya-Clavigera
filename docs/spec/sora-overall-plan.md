@@ -2545,6 +2545,31 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（隐私库转换 S1：把"开店"拆成判定与完成 + 单实例 VaultService）**：
+最长寿的那条遗留（隐私库下暂存的转换**永远不落盘**）按设计
+（`privacy-vault-conversion-design-20261019.md`）开工，本轮是 **S1 = 纯拆分**：
+`open_store` 拆成 `preflight_store`（建 engine 之前的全部步骤 + **判定**
+`sealed = needs_key_now and not has_key_now and key_path_exists`，**只算不用**）与
+`finish_store`（转换 → 撤回钥匙 → `create_engine` → 迁移 → app_meta），
+`open_store` 保持三元组契约，14 个非启动调用点一行不改。
+**顺手修掉记了多轮的"两个 VaultService 实例"**：`VaultService.__init__` 会重注册全局
+page-key 解析器，于是 `run_forever` 的第二个实例把 `finish_store` 刚为**明文库**
+执行的撤回（防 §6.23"开不了机"的那条）**悄悄恢复**——现在复用 preflight 那一对：
+一个 vault、一个 service、一次解锁、一个权威（只有"没有 vault 文件"时才在
+`run_forever` 里建，保持"不隐式造 vault"的既有契约）。
+新增 `test_sealed_boot_preflight.py` **8 项**（零回归边界、隐私库是"能打开的门"、
+无钥匙来源必须继续可读拒绝、便利库已解锁不必等、撤回在 boot 形状下仍然成立并
+**当场演示**第二个实例如何把它翻回去、`run_forever` 的构造点必须在 guard 之后），
+**变异 8/8 杀死**。门禁全部实跑：**`verify_vault_boot_matrix.py` 七例逐字不变**
+（含 `privacy/转换 staged → db=PLAINTEXT marker_left=True`——**它仍然延后，正是 S2 要修的**）、
+`e2e_ui` 12 步、`e2e_vault_privacy` 11 步（`deferred=1` 与拆分前一致）、全量套件绿。
+**未做**：S2（`CoreContextHolder`/`create_ipc_app(holder)`/`sealed_context`/`complete()`/
+把 `run_forever` 约 640 行装配体抽成 `assemble_runtime`/WS emitter 迁移）、
+S3（谓词扩展 + 重写已不准确的"两种保险库模式都一样"文案）、S4（壳侧解锁屏，
+设计 U1 明确"sealed 窗口壳渲染成什么样完全未验证"）、S5（崩溃注入）。
+**S2 之前不能宣称"隐私库的转换能落盘"。** 见
+`docs/compose/spec/sealed-boot-s1-store-preflight-20261019.md`。
+
 **同日增量（ChannelsPanel 的适配器/网关错误：§6.183 写"未量"，本轮量掉并修在边界）**：
 §6.183 结尾自己留着"**适配器的错误不是 IPC code，未管、未量它是否英文**"。量掉的结果是
 **系统性缺陷**：`gateway.status` 的 `error` 与 `adapters[*].error` 全是英文 snake_case **码**，

@@ -6706,6 +6706,63 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.185 隐私库转换 S1：把"开店"拆成判定与完成 + 单实例 VaultService（2026-10-19）
+
+设计（§6.184 之前那一轮派生的 `privacy-vault-conversion-design-20261019.md`）把
+"**隐私库下暂存的明文→加密转换永远不落盘**"拆成 S1–S5。本轮做 **S1：纯拆分**。
+
+**拆法**：`open_store` → `preflight_store`（建 engine 之前的一切 + 判定）+
+`finish_store`（转换 → 撤回 → `create_engine` → 迁移 → `write_app_meta`）；
+`open_store` 保留三元组契约，14 个测试/脚本调用点一行不改。新增 frozen dataclass
+`StorePreflight`（`needs_key_now`/`has_key_now`/`key_path_exists`/`reason` +
+只读属性 `sealed`）。**判定只算不用**，`run_forever` 之外没有调用方读它——
+"零变化"因此可验证。`reason` 是机器可读的三种来源：
+`database-is-encrypted` / `conversion-staged` / `restore-staged`。
+
+**顺手修掉的遗留：一次启动只有一个 VaultService。** 原来 `open_store` 建一个（为了在
+engine 之前解锁），`run_forever` **又建一个**给 IPC——多轮交接记着"两个实例未动"。
+**这不是洁癖**：`VaultService.__init__` 调用 `set_db_key_resolver`，所以第二个实例把
+`finish_store` 刚为**明文库**执行的**撤回**（`set_db_key_resolver(None)`，防的是 §6.23
+那次"开不了机"）**悄悄恢复**。现在复用 preflight 那一对：一个 vault、一个 service、
+一次解锁、一个权威；只有"**根本没有 vault 文件**"时才在 `run_forever` 里建，
+保持 `test_open_store_does_not_create_a_vault_when_none_exists` 钉的契约。
+
+**测试 `test_sealed_boot_preflight.py` 8 项**：零回归边界（无库无标记 → 三谓词全 False、
+不建 vault 对象）；有标记但无钥匙来源 → `sealed` False（**不许开成一扇打不开的门**）；
+**隐私库 + 标记 → `sealed` True（本片靶心）**；恢复标记同窗（**直接测谓词**，因为真标记会被
+`apply_pending_restore` 消费掉——这一步是我先写错、被真实日志纠正的：合成标记被
+"applied" 掉了，于是 `needs_key_now` 为 False）；便利库已解锁 → 不必等；
+`open_store` 三元组契约；**撤回在 boot 形状下仍成立，并当场演示"再建一个 VaultService
+就把钥匙恢复回去"**；`run_forever` 的构造点必须在 `if vault_service is None:` 之后。
+
+**变异 8/8 杀死**（sealed 恒 False / needs_key_now 恒 False / 去掉隐私项 / 丢掉恢复标记 /
+回到双实例 / preflight 无条件建库 / has_key_now 恒 False / 去掉撤回）。
+**记一个自己的坑**：MUT5 第一次报 KILLED，其实是我的变异脚本把 from/to 写成了一样
+（**no-op 变异的"存活"没有信息量**，反之它报 KILLED 也是假的），重写后才是真读数。
+
+**门禁（都实跑）**：
+
+```text
+verify_vault_boot_matrix.py  -> VAULT_BOOT_MATRIX_OK，七例与记录**逐字一致**
+                                （privacy/转换 staged：db=PLAINTEXT、marker_left=True
+                                 —— 仍然延后，正是 S2 要修的那一条）
+e2e_ui.py                    -> UI_E2E_OK（12 步，真 Core + 真浏览器）
+e2e_vault_privacy.py         -> VAULT_PRIVACY_E2E_OK（11 步，deferred=1 与拆分前一致）
+ruff 0.16.8                  -> All checks passed
+全量 pytest                  -> 见本片提交时的读数
+```
+
+**未做**：S2（`CoreContextHolder` / `create_ipc_app(holder)` / `sealed_context` /
+`complete()` / 把 `run_forever` 约 640 行装配体抽成 `assemble_runtime` /
+`adopt_emitters` 迁移已连接的 WS）；S3（谓词扩展 + 重写"两种保险库模式都一样"这句
+**修好后对隐私库就是假的**文案）；S4（壳侧解锁屏——设计 U1：**sealed 窗口里壳渲染成
+什么样完全未验证**，在那之前 UX 不能称可行）；S5（崩溃注入）。
+**只有 S2 完成才能宣称"隐私库的转换能落盘"。**
+**一条只读观察（未证）**：`continuity/migration.py:301` 也会 `create_engine`；
+若它在同进程跑，第二个 VaultService 恢复出的钥匙可能让它在明文库上撞
+`PlaintextDatabaseWithKeyError`。**没跑过，只记录。**
+见 `docs/compose/spec/sealed-boot-s1-store-preflight-20261019.md`。
+
 ## 6.184 网关/适配器的英文 token：§6.183 说"未量"，量掉——33 个码 + 7 个状态（2026-10-19）
 
 §6.183 结尾自己写着"**适配器的错误不是 IPC code，本轮没管、没量它是否英文**"。
