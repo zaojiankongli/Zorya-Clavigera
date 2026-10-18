@@ -95,6 +95,14 @@ class CommandType(StrEnum):
     VAULT_UNLOCK = "vault.unlock"
     VAULT_LOCK = "vault.lock"
     VAULT_REKEY = "vault.rekey"
+    #: Queue a plaintext -> encrypted conversion for the NEXT start (11.6).
+    #:
+    #: There is deliberately no "convert now": measured 2026-10-18, an engine that
+    #: merely exists (no connection checked out) lets the file swap succeed and then
+    #: can never open the database again ("file is not a database") because
+    #: ``create_engine`` decides plaintext-vs-encrypted when it is built. So the
+    #: command stages a marker and the boot path performs it before the engine opens.
+    VAULT_STAGE_CONVERSION = "vault.stage_conversion"
     JOINT_ATTENTION_PROPOSE = "joint.propose"
     JOINT_ATTENTION_ACK = "joint.ack"
     JOINT_ATTENTION_STATUS = "joint.status"
@@ -190,6 +198,12 @@ class EventType(StrEnum):
     INITIATIVE_STATE = "initiative.state"
     INITIATIVE_SURFACE = "initiative.surface"
     VAULT_STATE = "vault.state"
+    # Emitted by `vault.stage_conversion`'s handler when the conversion has been
+    # queued for the next start. The command above was declared in 216a1f5's
+    # vault slice but this event was not, and `test_every_emitted_event_is_declared`
+    # caught it in the next full run: the payload reached the wire undeclared, so
+    # the TS union (and therefore the shell) could not name it.
+    VAULT_CONVERSION = "vault.conversion"
     JOINT_ATTENTION_STATE = "joint.state"
     COPRESENCE_STATE = "copresence.state"
     CULTURE_STATE = "culture.state"
