@@ -55,9 +55,15 @@ const LIMITS = {
 
 // The counts behind each verdict (skill.competence → `skill.competence.state`).
 // `coffee` has never been tried, so every count is 0 and `last_verified_at` is
-// null; `notes` has a real record. Both carry the same three
-// `unavailable_fields` because Core's schema cannot represent them -- the panel
-// must show them as unavailable rather than as good news.
+// null; `notes` has a real record.
+//
+// `known_limits` is real data now (Core derives it from the same fields the claim
+// gate refuses for), so each fixture carries exactly the limits its own state
+// implies -- not an empty array standing in for "never checked":
+//   coffee: enabled, never measured        -> ["never_measured"]
+//   notes : disabled, measured, above gate -> ["not_enabled"]
+// `unavailable_fields` is down to two: environment_profile and calibration_error
+// still have no column in Core's schema.
 const COMPETENCES = {
   coffee: {
     skill_id: "coffee", known: true, capability_id: "c2", status: "enabled",
@@ -66,7 +72,8 @@ const COMPETENCES = {
     partial_success_count: 0, consecutive_failures: 0,
     last_verified_at: null, requested_environment: null,
     environment_profile: null,
-    unavailable_fields: ["environment_profile", "calibration_error", "known_limits"],
+    known_limits: ["never_measured"],
+    unavailable_fields: ["environment_profile", "calibration_error"],
   },
   notes: {
     skill_id: "notes", known: true, capability_id: "c3", status: "disabled",
@@ -75,7 +82,8 @@ const COMPETENCES = {
     partial_success_count: 0, consecutive_failures: 0,
     last_verified_at: "2026-10-17T09:00:00Z", requested_environment: null,
     environment_profile: null,
-    unavailable_fields: ["environment_profile", "calibration_error", "known_limits"],
+    known_limits: ["not_enabled"],
+    unavailable_fields: ["environment_profile", "calibration_error"],
   },
 };
 
@@ -171,7 +179,10 @@ await page.addInitScript(({ rows, limits, competences }) => {
             partial_success_count: 0, consecutive_failures: 0,
             last_verified_at: null, requested_environment: null,
             environment_profile: null,
-            unavailable_fields: ["environment_profile", "calibration_error", "known_limits"],
+            // An unknown skill's limit is that it does not exist -- named, not an
+            // empty array (which would mean "no limit applies").
+            known_limits: ["unknown_skill"],
+            unavailable_fields: ["environment_profile", "calibration_error"],
           } }));
         return;
       }
@@ -348,8 +359,20 @@ try {
     recordText.includes("校准") === false && recordText.includes("测不了"), recordText);
   check("calibration_error is reported as unavailable, never as 0",
     recordText.includes("calibration_error"), recordText);
-  check("known_limits is reported as unavailable, never as an empty list",
-    recordText.includes("known_limits"), recordText);
+  // The still-unrepresentable fields must be *named*. Core cannot represent
+  // calibration_error or environment_profile, and silently omitting them would
+  // read as "checked, nothing to report".
+  check("the unmeasurable fields are named, not hidden",
+    recordText.includes("校准") === false && recordText.includes("测不了"), recordText);
+  check("calibration_error is reported as unavailable, never as 0",
+    recordText.includes("calibration_error"), recordText);
+  // known_limits is NOT unavailable any more: it is derived data, and it must
+  // not be lumped in with the fields that have no source.
+  check("known_limits is no longer reported as unavailable",
+    recordText.includes("known_limits") === false, recordText);
+  check("the applied limits are shown for this row",
+    await record.getAttribute("data-limits") === "1"
+      && recordText.includes("never_measured"), recordText);
 
   // A second row must get its own numbers: a panel that hardcoded one record
   // would pass everything above.
@@ -364,6 +387,10 @@ try {
     record2Text);
   check("a measured skill reports when it was verified",
     record2Text.includes("上次验证"), record2Text);
+  check("a different row gets its own limit, not the first row's",
+    await record2.getAttribute("data-limits") === "1"
+      && record2Text.includes("not_enabled")
+      && !record2Text.includes("never_measured"), record2Text);
 
   check("no uncaught page errors", errors.length === 0, errors.join("; "));
 } catch (e) {

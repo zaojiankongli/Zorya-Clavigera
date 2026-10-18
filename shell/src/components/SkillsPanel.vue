@@ -85,6 +85,18 @@ const trialSummary = (c: SkillCompetence) =>
 
 const verifiedLabel = (c: SkillCompetence) =>
   c.last_verified_at === null ? "还没验证过" : `上次验证 ${c.last_verified_at}`;
+
+// Which limits currently apply to this skill, straight from Core.
+//
+// Rendered as Core's identifiers, not translated into this file's own words: the
+// set is closed and owned by the ledger, and a second vocabulary in the surface
+// is exactly how the two come to disagree. An EMPTY list is a measurement ("no
+// limit applies"), not an absence, so the two cases must read differently --
+// otherwise "she is fully capable" and "nothing was checked" look identical.
+const limitsLabel = (c: SkillCompetence) =>
+  c.known_limits.length
+    ? `当前限制：${c.known_limits.join("、")}`
+    : "当前没有限制";
 </script>
 
 <template>
@@ -187,9 +199,14 @@ const verifiedLabel = (c: SkillCompetence) =>
           class="skills-record"
           :data-trials="competences[skillId(c)]!.trial_count"
           :data-measured="competences[skillId(c)]!.measured ? 'true' : 'false'"
+          :data-limits="competences[skillId(c)]!.known_limits.length"
         >
           <p class="skills-record-line">{{ trialSummary(competences[skillId(c)]!) }}</p>
           <p class="skills-record-line">{{ verifiedLabel(competences[skillId(c)]!) }}</p>
+          <p
+            class="skills-record-line"
+            :class="{ 'skills-record-clear': !competences[skillId(c)]!.known_limits.length }"
+          >{{ limitsLabel(competences[skillId(c)]!) }}</p>
           <p
             v-if="unavailableNote(competences[skillId(c)]!)"
             class="skills-record-gap"
@@ -264,6 +281,10 @@ const verifiedLabel = (c: SkillCompetence) =>
   color: var(--muted, #8a8580);
 }
 .skills-record-line { margin: 0; }
+/* "No limit applies" is good news and must LOOK different from a list of limits.
+   Same colour as a healthy row, so the two readings cannot be confused by a
+   glance at an unstyled line. */
+.skills-record-clear { color: #2b6b3f; }
 /* The unmeasurable fields. Deliberately not styled as a warning: it is a
    limitation of this build, not a problem with this skill. */
 .skills-record-gap {

@@ -90,11 +90,15 @@ export type SkillLimit = {
 // shows it next to the reason so "3 successes, 1 failure" is visible instead of
 // being summarised into a sentence the user has to trust.
 //
-// `unavailable_fields` is not decoration. Core's spec lists ten profile fields
-// and the schema can represent seven; the missing three are *named* here rather
-// than sent as zeroes. The panel must render them as unavailable -- showing
-// `calibration_error: 0` would read as "measured, perfectly calibrated", and an
-// empty `known_limits` would read as "no known limits". Neither was measured.
+// `unavailable_fields` is not decoration. Core's spec §7 lists ten profile
+// fields; eight now carry real data and two do not. The missing two are *named*
+// here rather than sent as zeroes: showing `calibration_error: 0` would read as
+// "measured, perfectly calibrated". That is still unmeasured.
+//
+// `known_limits` used to be in that list and is not any more: Core derives it
+// from the same fields the claim gate refuses for, so it is real data now. An
+// EMPTY array means "no limit currently applies" -- a measurement -- which is
+// why this type requires the field rather than treating absence as clean.
 export type SkillCompetence = {
   skill_id: string;
   known: boolean;
@@ -112,6 +116,11 @@ export type SkillCompetence = {
   last_verified_at: string | null;
   requested_environment: string | null;
   environment_profile: string | null;
+  // Identifiers of the limits that currently apply, e.g. "never_measured" or
+  // "below_threshold". Rendered as-is; the panel must not map them to its own
+  // sentences, because Core owns the closed set and a second vocabulary is how
+  // the two come to disagree.
+  known_limits: string[];
   unavailable_fields: string[];
 };
 
