@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sora.ipc.handlers.payload import bounded_int
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -83,8 +84,14 @@ async def identity_history(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("unavailable", "identity not initialized")
     try:
         if envelope.type == CommandType.IDENTITY_HISTORY:
-            raw_limit = envelope.payload.get("limit", 20)
-            res = await ctx.identity.history(limit=int(raw_limit or 20))
+            # Bounded: `history` puts its limit straight into `LIMIT :lim`, and a
+            # bare int() here raised ValueError on {"limit": "abc"}. The try below
+            # did catch it, but as `identity_error: invalid literal ...` -- an
+            # exception message instead of a request-shaped answer.
+            limit, error = bounded_int(envelope.payload, "limit", default=20)
+            if error is not None:
+                return error
+            res = await ctx.identity.history(limit=limit)
             return make_conversation_event("identity.state", {"history": res})
         if envelope.type == CommandType.IDENTITY_COMPARE:
             res = await ctx.identity.compare(

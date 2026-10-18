@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sora.ipc.handlers.payload import bounded_int
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -185,16 +186,28 @@ async def project_step(ctx: Any, envelope: Envelope) -> Envelope:
             if isinstance(mark, dict):
                 since = mark.get("ended_at")
                 since_row = mark.get("row_id")
+            # `limit` and `latest` come from the payload. Both used to be bare
+            # int() casts: {"limit": "abc"} raised out of the handler and the
+            # dispatcher reported internal_error for a malformed request, and
+            # {"latest": 10**12} reached the query unbounded.
+            limit, error = bounded_int(envelope.payload, "limit", default=50)
+            if error is not None:
+                return error
+            latest_raw = envelope.payload.get("latest")
+            if latest_raw is None:
+                latest = None
+            else:
+                latest, error = bounded_int(
+                    {"latest": latest_raw}, "latest", default=1
+                )
+                if error is not None:
+                    return error
             listed = await ctx.steps.list_recent(
                 since=str(since) if since else None,
                 since_row_id=int(since_row) if since_row is not None else None,
                 project_id=str(envelope.payload.get("project_id") or "") or None,
-                limit=int(envelope.payload.get("limit", 50)),
-                latest=(
-                    int(envelope.payload["latest"])
-                    if envelope.payload.get("latest") is not None
-                    else None
-                ),
+                limit=limit,
+                latest=latest,
             )
             return make_conversation_event("project.step.list", listed)
     except StepError as exc:

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sora.ipc.handlers.payload import bounded_int
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -68,7 +69,13 @@ async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.conversations is None:
         return make_error("unavailable", "conversation not initialized")
     cid = str(envelope.payload.get("conversation_id", ""))
-    limit = int(envelope.payload.get("limit", 100) or 100)
+    # Bounded: the old `int(payload.get("limit", 100) or 100)` raised on
+    # {"limit": "abc"} (dispatcher -> internal_error) and accepted 10**9, which
+    # put that many rows into the reply envelope. Note the `or 100` also meant
+    # limit=0 silently meant 100 -- the helper keeps 0 invalid instead.
+    limit, error = bounded_int(envelope.payload, "limit", default=100)
+    if error is not None:
+        return error
     rows = await ctx.conversations.history(cid, limit=limit)
     messages = [
         {

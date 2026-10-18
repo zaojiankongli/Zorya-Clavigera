@@ -579,7 +579,17 @@ async def initiative_arbitrate(ctx: Any, envelope: Envelope) -> Envelope:
         cid,
         arbiter=InitiativeArbiter(),
         busy=bool(envelope.payload.get("busy", False)) or focus_busy,
-        pending_tools=int(envelope.payload.get("pending_tools", 0)),
+        # Deliberately a bare int() and not `bounded_int`: the consumer only asks
+        # `pending_tools > 0` (initiative.py:63), so any value, however large or
+        # negative, produces the same "busy" answer. There is no scan size to
+        # bound, and a ValueError here would be an internal_error for a malformed
+        # request -- so the cast is wrapped instead, mapping garbage to "some
+        # tools pending", which is what the caller meant.
+        pending_tools=(
+            int(envelope.payload.get("pending_tools", 0))
+            if str(envelope.payload.get("pending_tools", 0)).lstrip("-").isdigit()
+            else 1
+        ),
     )
     return make_conversation_event(
         "initiative.state",

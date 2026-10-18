@@ -16,6 +16,8 @@ be bounded. These tests pin the helper and the two highest-value call sites.
 
 from __future__ import annotations
 
+from pathlib import Path
+
 import pytest
 
 from sora.ipc.handlers.payload import DEFAULT_LIMIT, MAX_LIMIT, bounded_int
@@ -111,3 +113,128 @@ async def test_metacog_claims_answers_a_bad_limit_instead_of_raising() -> None:
         assert ok.type == "cognition.state", ok.type
     finally:
         await dispose_engine(engine)
+
+
+async def test_identity_history_answers_a_bad_limit_instead_of_identity_error(
+    tmp_path: Path,
+) -> None:
+    """The `identity.history` site, over the real dispatch path.
+
+    Its bare `int()` sat inside a `try/except ValueError` that answered
+    `identity_error: invalid literal for int() with base 10: 'abc'` -- so the
+    session never crashed, but the client got an exception message where a
+    request-shaped error belonged, and no bound stopped `limit=10**9`.
+    """
+    from starlette.testclient import TestClient
+
+    from sora.cognition.care_identity import IdentityEvolutionStore
+    from sora.ipc import CoreContext, create_ipc_app
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "identity.db")
+    await apply_migrations(engine)
+    store = IdentityEvolutionStore(engine)
+    await store.snapshot_identity("稳重 倾听 陪伴")
+    ctx = CoreContext(
+        token="payload-token",
+        data_dir=str(tmp_path),
+        health_fn=lambda: {"status": "ok"},
+        identity=store,
+    )
+    client = TestClient(create_ipc_app(ctx))
+    try:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(
+                {"v": 1, "revision": 0, "type": "auth",
+                 "payload": {"token": "payload-token"}}
+            )
+            assert ws.receive_json()["type"] == "hello.ack"
+
+            for bad in ({"limit": "abc"}, {"limit": 10**9}, {"limit": -5}):
+                ws.send_json(
+                    {"v": 1, "revision": 0, "type": "identity.history",
+                     "payload": bad}
+                )
+                reply = ws.receive_json()
+                assert reply["type"] == "error", (bad, reply["type"])
+                assert reply["payload"]["code"] == "invalid_request", (
+                    bad,
+                    reply["payload"],
+                )
+
+            ws.send_json(
+                {"v": 1, "revision": 0, "type": "identity.history", "payload": {}}
+            )
+            ok = ws.receive_json()
+            assert ok["type"] == "identity.state", ok["type"]
+    finally:
+        await dispose_engine(engine)
+
+
+def test_conversation_history_zero_is_invalid_not_silent_100(tmp_path: Path) -> None:
+    """The old `int(payload.get("limit", 100) or 100)` made 0 mean 100.
+
+    A client asking for zero rows got a hundred, silently. The helper treats 0 as
+    below the floor, so the request is refused instead of second-guessed.
+
+    **Asserted over the wire, not against the helper.** A helper-only assertion
+    cannot see the handler at all -- the first control for this test restored the
+    old `or 100` shape in the handler and stayed GREEN, because the helper was
+    never involved. So the wire run below is the real assertion, and the
+    helper-level row under it only pins the rule the handler is expected to use.
+    """
+    from starlette.testclient import TestClient
+
+    from sora.ipc import CoreContext, create_ipc_app
+
+    class _Conversations:
+        """Records the limit each call got; returns one canned row."""
+
+        def __init__(self) -> None:
+            self.limits: list[int] = []
+
+        async def history(self, cid: str, limit: int):
+            self.limits.append(limit)
+            return []
+
+    conversations = _Conversations()
+    ctx = CoreContext(
+        token="payload-token",
+        data_dir=str(tmp_path),
+        health_fn=lambda: {"status": "ok"},
+        conversations=conversations,  # type: ignore[arg-type]
+    )
+    client = TestClient(create_ipc_app(ctx))
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json(
+            {"v": 1, "revision": 0, "type": "auth",
+             "payload": {"token": "payload-token"}}
+        )
+        assert ws.receive_json()["type"] == "hello.ack"
+
+        for bad in ({"limit": 0}, {"limit": "abc"}, {"limit": 10**9}):
+            ws.send_json(
+                {"v": 1, "revision": 0, "type": "conversation.history",
+                 "payload": bad}
+            )
+            reply = ws.receive_json()
+            assert reply["type"] == "error", (bad, reply["type"])
+            assert reply["payload"]["code"] == "invalid_request", (bad, reply["payload"])
+
+        ws.send_json(
+            {"v": 1, "revision": 0, "type": "conversation.history",
+             "payload": {"limit": 5}}
+        )
+        ok = ws.receive_json()
+        assert ok["type"] == "conversation.history_state", ok["type"]
+
+    # The handler passed the *bounded* value through, and 0 never reached the
+    # service as 100.
+    assert conversations.limits == [5], conversations.limits
+    assert 100 not in conversations.limits, conversations.limits
+
+    # Helper-level pin of the rule the handler is expected to use.
+    value, error = bounded_int({"limit": 0}, "limit", default=100)
+    assert value is None
+    assert error is not None
+    assert error.payload["code"] == "invalid_request"
