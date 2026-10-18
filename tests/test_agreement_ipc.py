@@ -138,3 +138,71 @@ def test_supersede_removes_the_old_row_from_the_active_list(
         assert first not in ids, (
             f"a superseded agreement is still listed as active: {ids}"
         )
+
+
+def test_supersede_an_unknown_id_is_an_agreement_error(activity_ctx: CoreContext) -> None:
+    """A missing or already-retired id must be a domain answer, not a crash.
+
+    The store raises ValueError("active agreement not found") when the UPDATE
+    matched zero rows -- which covers both "never existed" and "already
+    superseded". The handler maps that to `agreement_error`; this is what keeps
+    a stale card in the shell from producing internal_error.
+    """
+    client = _client(activity_ctx)
+    with client.websocket_connect("/ws") as ws:
+        _auth(ws)
+
+        def add(text: str) -> str:
+            reply = _send(ws, "agreement.add", {"text": text, "actor": "user"})
+            assert reply["type"] == "agreement.state", reply["type"]
+            return reply["payload"]["agreement"]["agreement_id"]
+
+        real = add("真实约定")
+
+        for unknown in ("no-such-agreement", "", real + "-suffix"):
+            reply = _send(ws, "agreement.supersede", {"agreement_id": unknown})
+            assert reply["type"] == "error", (unknown, reply["type"])
+            assert reply["payload"]["code"] == "agreement_error", (
+                unknown,
+                reply["payload"],
+            )
+
+        # Negative control: the real id still works, so the three refusals above
+        # are about the id and not about the command having been broken.
+        reply = _send(ws, "agreement.supersede", {"agreement_id": real})
+        assert reply["type"] == "agreement.state", reply["type"]
+        assert reply["payload"]["status"] == "superseded", reply["payload"]
+
+
+def test_supersede_with_new_text_appends_a_replacement_row(
+    activity_ctx: CoreContext,
+) -> None:
+    """The other half of supersede: `new_text` inserts a replacement.
+
+    The store links old.superseded_by -> the new row's id, so the audit trail
+    ("what replaced this?") survives even though the old row left the active
+    list. This is asserted directly because `agreement.list` cannot see it --
+    the old row is exactly the one the list now hides.
+    """
+    client = _client(activity_ctx)
+    with client.websocket_connect("/ws") as ws:
+        _auth(ws)
+
+        added = _send(ws, "agreement.add", {"text": "旧版：每天记一笔"})
+        old_id = added["payload"]["agreement"]["agreement_id"]
+
+        NEW_TEXT = "新版：每天记一笔，睡前确认"
+        reply = _send(
+            ws, "agreement.supersede",
+            {"agreement_id": old_id, "text": NEW_TEXT},
+        )
+        assert reply["type"] == "agreement.state", reply["type"]
+        assert reply["payload"]["status"] == "superseded", reply["payload"]
+        new_id = reply["payload"]["new_id"]
+        assert new_id, f"no replacement row was created: {reply['payload']}"
+
+        # The replacement is active and carries the new text.
+        listed = _send(ws, "agreement.list", {})
+        ids = {a["agreement_id"]: a["text"] for a in listed["payload"]["agreements"]}
+        assert ids.get(new_id) == NEW_TEXT, ids
+        assert old_id not in ids, ids

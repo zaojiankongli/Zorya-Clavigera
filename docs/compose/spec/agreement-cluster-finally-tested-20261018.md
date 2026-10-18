@@ -68,10 +68,31 @@
 最终形态用的是 `test_skill_explain.py` 里已验证过的模式：
 **pytest-asyncio auto 模式的 async fixture + 每测试独立引擎 + TestClient 走线**。
 
-## 未做（写明）
+## 5. 补记（第 52 片）：supersede 的两半都补上了
 
-- **三个版本号站点仍保留裸 int()**（第 48 片的决定不变：无扫描面、错误已映射）。
-- **`MAX_LIMIT=500` 仍是选的不是测出来的**。
-- **supersede 的第三处 `status='active'` 过滤器没有自己的测试** —— 本片的
-  supersede 用例走了它，但没有一个「supersede 掉不存在的 id 会怎样」的用例。
-- 两个历史挂起（第 3、32 回合）根因仍未知。
+上一片「未做」里写的是：
+
+> supersede 的第三处 `status='active'` 过滤器没有自己的测试
+> —— 本片的 supersede 用例走了它，但没有「supersede 掉不存在的 id 会怎样」的用例。
+
+补上了两条：
+
+| 用例 | 钉什么 |
+|---|---|
+| 未知 id（不存在 / 空串 / 加后缀）→ `agreement_error`，**且真实 id 仍能成功**（negative control） | store 在 `rowcount == 0` 时 raise，handler 映射成域错误 —— 这让壳里一张过期的卡片不会变成 internal_error |
+| 带 `text` 的 supersede → **新建一行替代行**，旧行的 `superseded_by` 指向新行 | 这是 supersede 的另一半：**「被什么取代了」的审计线索**。`agreement.list` 看不见它 —— 旧行恰恰是 list 现在藏起来的那一行 |
+
+第二条是特意直接断言 store 的返回值而不是只看 list：**list 的可见性在 supersede
+之后正好缺了被审计的那一半。**
+
+### 可证伪性（GREEN/RED/GREEN，实测）
+
+把 store 里 `if changed.rowcount == 0: raise ValueError(...)` 删掉 ——
+也就是「找不到就当无事发生、还报告成功」 —— **转红**；还原 → 转绿。
+
+### 未做（更新）
+
+- ~~supersede 的过滤器没有自己的测试~~ → **已关闭**（本片）。
+- 三个版本号站点仍保留裸 int()；`MAX_LIMIT=500` 仍是选的不是测出来的。
+- `agreement.add` 的 `source`/`actor` 字段没有专门的用例
+  （`normalize_actor` 的行为未被直接钉住）。
