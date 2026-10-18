@@ -10,11 +10,18 @@ Reading the real schema --
     skill_trials        (trial_id, capability_id, outcome, note, created_at)
     competence_profiles (capability_id, confidence, last_calibrated_at)
 
--- the counts are derivable from trial history, but `environment_profile`,
-`calibration_error` and `known_limits` have no column anywhere. Those three are
-reported by name in `unavailable_fields`, and the tests assert they are *not*
-returned as plausible zeros: a `calibration_error` of `0.0` would read as
-"measured, and perfectly calibrated".
+-- the counts are derivable from trial history. `environment_profile` and
+`calibration_error` have no column anywhere, so they are reported by name in
+`unavailable_fields` and the tests assert they are *not* returned as plausible
+zeros: a `calibration_error` of `0.0` would read as "measured, and perfectly
+calibrated". `known_limits` used to be in that group and is not any more: the
+limits a skill carries are exactly the states the claim gate refuses for, so it
+is derived from the same fields the verdict uses.
+
+**Which §7 fields are represented, and how many, is asserted -- not written in
+prose.** `test_the_spec_field_split_is_exactly_eight_of_ten` reads §7's field
+list out of the spec document and compares it against a real payload, because a
+count in a docstring drifts the moment either side changes.
 """
 
 from __future__ import annotations
@@ -30,6 +37,8 @@ from sora.capability.skills import (
     SkillGrowthStore,
 )
 from sora.store import apply_migrations, create_engine, dispose_engine
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 @pytest.fixture
@@ -372,3 +381,68 @@ def test_skill_competence_is_reachable_over_the_wire(engine: AsyncEngine) -> Non
             )
             assert ws.receive_json()["type"] == "error", f"{bad} must be an input error"
 
+
+
+async def test_the_spec_field_split_is_exactly_eight_of_ten(
+    engine: AsyncEngine,
+) -> None:
+    """The §7 field split is read from the spec, not restated from memory.
+
+    `get_competence`'s docstring says "eight of §7's ten fields carry real data;
+    ``environment_profile`` is a key that is always None, ``calibration_error`` is
+    not returned at all". A sentence like that drifts in either direction: adding
+    a field to §7, or to the payload, silently makes it false.
+
+    So this parses §7's field list out of the spec document and compares it
+    against a real payload. It also pins *which* two are missing -- if someone
+    later "fixes" ``calibration_error`` by returning ``0.0``, the split changes
+    and this fails, which is the point.
+    """
+    spec = REPO_ROOT / "docs" / "spec" / "capability-skill-growth-v1.md"
+    assert spec.is_file(), f"the spec moved: {spec}"
+
+    # §7 is a fenced ```text block directly under the "## 7. CompetenceProfile"
+    # heading, one field per line.
+    text = spec.read_text(encoding="utf-8")
+    heading = text.index("## 7. CompetenceProfile")
+    fence_open = text.index("```text", heading) + len("```text")
+    fence_close = text.index("```", fence_open)
+    declared = [
+        line.strip()
+        for line in text[fence_open:fence_close].splitlines()
+        if line.strip()
+    ]
+    assert len(declared) == 10, f"§7 no longer lists ten fields: {declared}"
+
+    ledger = SkillGrowthStore(engine)
+    await ledger.upsert_skill_capability(skill_id="split")
+    payload = await _competence(engine, "split")
+
+    # "Represented" means the key exists AND is not in the unavailable list.
+    represented = [
+        field
+        for field in declared
+        if field in payload and field not in payload["unavailable_fields"]
+    ]
+    missing = [field for field in declared if field not in represented]
+
+    assert represented == [
+        "skill_id",
+        "trial_count",
+        "success_count",
+        "failure_count",
+        "partial_success_count",
+        "known_limits",
+        "last_verified_at",
+        "status",
+    ], f"the represented set changed: {represented}"
+    assert missing == ["environment_profile", "calibration_error"], (
+        f"the missing set changed: {missing} -- if this is intentional, the"
+        " docstring and this assertion both need updating together"
+    )
+    # The count in the docstring is 8 of 10; derived, not restated.
+    assert len(represented) == 8
+    assert len(declared) == 10
+
+    # And the declaration matches: exactly the missing fields are unavailable.
+    assert sorted(payload["unavailable_fields"]) == sorted(missing)

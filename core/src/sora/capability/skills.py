@@ -937,8 +937,14 @@ class SkillGrowthStore:
         against the gate in `tests/test_skill_competence.py` instead. Both branches
         return the same keys, so a caller never branches on the answer.
 
-        **The spec's §7 ``CompetenceProfile`` lists ten fields; this store can
-        represent seven of them plus ``confidence``.** Reading the real schema:
+        **The spec's §7 ``CompetenceProfile`` lists ten fields; eight of them carry
+        real data here** (``skill_id``, ``trial_count``, ``success_count``,
+        ``failure_count``, ``partial_success_count``, ``known_limits``,
+        ``last_verified_at``, ``status``), plus ``confidence`` which §7 does not
+        name. ``environment_profile`` is present as a key but is always ``None``;
+        ``calibration_error`` is not returned at all. Both are listed in
+        ``unavailable_fields`` so a surface greys them out instead of reading a
+        default as a measurement. Reading the real schema:
         ``capabilities`` has ``status``/``version``, ``skill_trials`` records one row
         per trial with an ``outcome``, and ``competence_profiles`` holds only
         ``confidence`` and ``last_calibrated_at``. So the counts below are *derived
