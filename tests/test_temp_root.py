@@ -930,13 +930,22 @@ def test_the_attribution_hint_never_masks_the_real_failure() -> None:
 
     first = _scratch_producer_alive()
     assert isinstance(first, str), first
-    # Idempotent and repeatable: it reads the process table, it does not mutate.
-    assert _scratch_producer_alive() == first
 
-    # When it speaks, it must say which reading to reach for. An empty string is
-    # allowed (cannot tell), but a non-empty one must be actionable.
-    if first:
-        assert "mid-run" in first or "alive right now" in first, first
-        assert "delete" in first.lower(), (
-            "the hint must warn against deleting another run's directory: " + first
-        )
+    # NOT asserted: that two calls return the SAME string. The first version did,
+    # and it failed in a full-suite run -- because this reads a LIVE process
+    # table, and another agent starting or stopping a process between the two
+    # calls changes the count. Asserting stability of a live environment is the
+    # same mistake as the `created_at` position assertion fixed earlier this
+    # session, and it was made here while writing a test about flakiness.
+    #
+    # What is stable is the SHAPE: every call is either the empty string (cannot
+    # tell) or one of the two actionable readings.
+    for _ in range(3):
+        hint = _scratch_producer_alive()
+        assert isinstance(hint, str), hint
+        if hint:
+            assert "mid-run" in hint or "alive right now" in hint, hint
+            assert "delete" in hint.lower(), (
+                "the hint must warn against deleting another run's directory: "
+                + hint
+            )

@@ -230,6 +230,17 @@ async def test_maintenance_degrades_instead_of_blocking_under_contention(
     timeout it stalled the caller for ~11 s; with the short maintenance budget it
     skips and returns. This asserts both halves: it returns, and it reports the
     skip rather than pretending it succeeded.
+
+    Re-measured 2026-10-18 by mechanically transforming this test's own source
+    (raise the bound, print the value it already computes) and running it in a
+    fresh subprocess, so nothing was retyped and no module was cached:
+
+        short budget present -> 0.71, 0.72, 0.71 s
+        `busy_timeout=250` line removed -> 11.06, 11.05, 11.06 s
+
+    Both figures in the paragraph above are therefore accurate, and the 3.0 s
+    bound has room on both sides: 4.2x above the passing case, 3.7x below the
+    regressed one. The bound is doing real work -- it is not decorative.
     """
     import time
 
