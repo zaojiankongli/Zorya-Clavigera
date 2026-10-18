@@ -81,14 +81,19 @@ def main() -> int:
                 stderr=subprocess.DEVNULL,
                 env=env,
             )
-            # The marker line is written when a test starts; wait for the actual
-            # timeout dump, then stop only this invocation's child process.
-            deadline = time.monotonic() + BUDGET_S + 15.0
-            while proc.poll() is None and time.monotonic() < deadline:
-                if dump.exists() and "Timeout (" in dump.read_text(
+            # The dump lands at N seconds and the hard deadline exits at 2N. The
+            # old loop killed the child the moment it saw the dump, so the exit
+            # code was always the kill's (1) and the deadline could never be
+            # observed -- measured: this member reported exit 1 while the real
+            # contract is 99. Wait past 2N (with margin) for the child to end
+            # itself; only then is its return code the watchdog's own.
+            dump_seen = False
+            hard_deadline = time.monotonic() + BUDGET_S * 2 + 10.0
+            while proc.poll() is None and time.monotonic() < hard_deadline:
+                if not dump_seen and dump.exists() and "Timeout (" in dump.read_text(
                     encoding="utf-8", errors="replace"
                 ):
-                    break
+                    dump_seen = True
                 time.sleep(0.2)
             if proc.poll() is None:
                 kill_tree(proc.pid)
@@ -106,15 +111,30 @@ def main() -> int:
         text = dump.read_text(encoding="utf-8", errors="replace")
         named = "test_this_hangs_on_purpose" in text
         dumped = "Timeout (" in text
+        # The hard deadline: since 2026-10-18 the watchdog does not only dump, it
+        # ENDS the run with exit 99 after 2x the budget. This member was written
+        # for the dump-only watchdog and did not check that -- so removing the
+        # `threading.Timer` from conftest would have left this gate green while
+        # the suite lost its "never returns" guarantee (AGENTS.md: a gate must
+        # not have "never returns" as a failure mode). tests/test_test_watchdog.py
+        # pins the same contract inside pytest; this is the gate-side twin.
+        ended = proc.returncode == 99 if proc.returncode is not None else False
         print(f"watchdog file: {dump.relative_to(ROOT)} ({len(text)} bytes)")
         print(f"dump fired:                  {dumped}")
         print(f"dump names the hanging test: {named}")
+        print(f"run ended with exit 99:      {ended} (got {proc.returncode})")
         for line in text.splitlines()[:5]:
             print("   " + line.encode("ascii", "backslashreplace").decode()[:110])
         print()
-        if dumped and named:
+        if dumped and named and ended:
             print("WATCHDOG_OK")
             return 0
+        if dumped and named and not ended:
+            # The dump half works; the deadline half is gone. Distinct message so
+            # a reader knows which half regressed instead of re-deriving it.
+            print("WATCHDOG_NO_HARD_DEADLINE: the dump fired but the run was not"
+                  " ended with exit 99 -- the never-returns failure mode is back")
+            return 1
         print("WATCHDOG_DID_NOT_FIRE")
         return 1
 
