@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Cable, CircleCheck, MessageCircle, RefreshCw, Copy } from "@lucide/vue";
+import { describeGatewayError, gatewayStateLabel } from "../lib/gatewayErrorText";
 import type { SendFn } from "./SettingsPanel.vue";
 const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promise<void> | void }>();
 // Adapter state comes from the Core's `gateway.status`. The platform bridge is
@@ -70,8 +71,12 @@ async function adopt(openid: string) {
     await props.restart();
     pairingNotice.value = "已采纳为你的身份，配对窗口已关闭，Core 已重启生效。";
     await refresh();
-  } catch (e) { error.value = String(e); }
-  finally { adopting.value = ""; }
+  } catch (e) {
+    // Tauri commands reject with a plain ENGLISH sentence (core_process.rs:
+    // "CryptProtectData failed"), and this ref is the alert text -- without a
+    // Chinese sentence in front, that sentence is the whole message.
+    error.value = "渠道设置没能生效（技术原因：" + String(e) + "）";
+  } finally { adopting.value = ""; }
 }
 // The local listener's own state, which is NOT the same thing as an outbound
 // adapter's connection. `ready` is accepted alongside `listening` because the
@@ -79,9 +84,13 @@ async function adopt(openid: string) {
 const localState = computed(() => {
   const value = gateway.value;
   if (!value) return { label: "等待连接", online: false };
-  if (value.state === "disabled") return { label: "未启用", online: false };
-  if (value.state === "listening" || value.state === "ready") return { label: "可用", online: true };
-  return { label: value.state, online: false };
+  // The label goes through the mapping: this chip used to fall through to
+  // `value.state`, so a gateway that was up but misconfigured showed the user
+  // "misconfigured" (seen in the recorded screenshot, not inferred).
+  return {
+    label: gatewayStateLabel(value.state),
+    online: value.state === "listening" || value.state === "ready",
+  };
 });
 function adapterOf(id: string): Adapter | null {
   return gateway.value?.adapters?.[id] ?? null;
@@ -99,7 +108,10 @@ function channelState(id: string): { detail: string; label: string; online: bool
     return { detail: `已连接 · 已收 ${adapter.accepted_messages} 条 · 已回 ${adapter.sent_messages} 条`, label: "已连接", online: true };
   }
   if (adapter.error) {
-    return { detail: `连接失败：${adapter.error}`, label: "连接异常", online: false };
+    // The error value is an English CODE from Core (see gatewayErrorText.ts);
+    // rendering it bare is what §6.183 left unmeasured here. The sentence is
+    // Chinese and the code stays as labelled detail.
+    return { detail: describeGatewayError(adapter.error), label: "连接异常", online: false };
   }
   return { detail: adapter.state === "connecting" ? "正在连接…" : "已配置 · 等待连接", label: adapter.state === "connecting" ? "连接中" : "等待连接", online: false };
 }
@@ -108,10 +120,16 @@ function channelState(id: string): { detail: string; label: string; online: bool
 const adapterError = computed(() => {
   const out: string[] = [];
   for (const [id, adapter] of Object.entries(gateway.value?.adapters ?? {})) {
-    if (adapter.error) out.push(`${id}: ${adapter.error}`);
+    if (adapter.error) out.push(`${id}: ${describeGatewayError(adapter.error)}`);
   }
   return out.join("；");
 });
+// The gateway-wide error is an English code too, and the alert below used to
+// print it as the whole message. Translated at the boundary like every other
+// Core error, so the primary text is readable and the code survives as detail.
+const gatewayError = computed(() =>
+  gateway.value?.error ? describeGatewayError(gateway.value.error) : "",
+);
 watch(() => props.authed, refresh);
 onMounted(refresh);
 </script>
@@ -142,7 +160,7 @@ onMounted(refresh);
       <div class="section-heading"><h3>本地网关</h3><span class="status-label" :class="{ online: localState.online }">{{ localState.label }}</span></div>
       <dl><div><dt>已绑定身份</dt><dd>{{ gateway?.binding_count ?? 0 }}</dd></div><div><dt>正在处理</dt><dd>{{ gateway?.inflight ?? 0 }}</dd></div></dl>
       <div v-if="gateway?.endpoint" class="endpoint"><code>{{ gateway.endpoint }}</code><button class="icon-button ghost" :title="copied ? '已复制' : '复制地址'" aria-label="复制地址" @click="copyEndpoint"><Copy :size="16" /></button></div>
-      <p v-if="gateway?.error || adapterError || error" class="error" role="alert">{{ error || gateway?.error || adapterError }}</p>
+      <p v-if="gatewayError || adapterError || error" class="error" role="alert">{{ error || gatewayError || adapterError }}</p>
     </section>
   </div>
 </template>

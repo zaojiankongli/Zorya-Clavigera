@@ -2545,6 +2545,38 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（ChannelsPanel 的适配器/网关错误：§6.183 写"未量"，本轮量掉并修在边界）**：
+§6.183 结尾自己留着"**适配器的错误不是 IPC code，未管、未量它是否英文**"。量掉的结果是
+**系统性缺陷**：`gateway.status` 的 `error` 与 `adapters[*].error` 全是英文 snake_case **码**，
+共 **33 个**（`listener_failed`/`invalid_credentials`/`token_rate_limited`/`reply_too_large`…），
+而面板的 `role="alert"` 原本是 `{{ error || gateway?.error || adapterError }}`——
+网关绑不上端口时**用户读到的整句就是 "listener_failed"**。**33 个码 + 7 个状态 token**
+（`misconfigured` 等，见下）新增中文表 `shell/src/lib/gatewayErrorText.ts`，
+在同一形状上修：**码选一句中文、码本身作为"技术原因"保留**（诊断不丢）。接三处渲染点
+（行详情/适配器聚合/`role=alert`），采纳失败那条 **Tauri 英文句子**（`core_process.rs:146`）
+前面也补了中文句。**方法上最有价值的一点**：我第一版 AST 扫描器只看到 **16/33** 且测试全绿，
+派出的**独立审计**（不复用我的探针，逐行读源码 + 真跑：坏配置、真占端口、桩 listener、
+适配器会话失败阶梯）才给出 33——漏掉的 17 个全在"**异常携带的码**"（`_fail(exc.code)` ←
+`raise _SessionFailure("…")`）与"元组赋值"两种形状里。故本轮测试**不靠单一探针**：
+静态扫描 + **独立枚举出的声明式期望表**取并集双向核对，扫描器本身再按**五种形状**做夹具自检；
+`test_gateway_error_text_covers_codes.py` 10 项，**变异 18 杀 / 1 无操作**。两个幸存者各教一件事：
+①防腐烂断言**按文本搜字面量**时，**docstring 里的同一个 token 让改名通过**（改 AST 常量后红），
+②"retry=True 不得被收集"的夹具**没有任何处理器绑定那个类**，断言在测一条到不了的路径。
+**真渲染补上了 §6.183 的缺口**：门内的 `shell/e2e/ui.e2e.mjs` 现在以"启用但配置错误"的网关启动
+Core，第 9 步进"渠道"页断言"主句中文 + **诊断仍带 invalid_token** + 状态芯片中文"，
+**12 步全绿**（截图 `dist/ui-e2e/06-channels-gateway-error.png`）。
+**而第二个缺陷正是看一眼截图才发现的**：状态芯片仍写着 **`misconfigured`**（`localState` 落到裸 token）——
+审计早标为"同族、未修"，我原本把它写进了"未做"；改成状态表后重渲为 **"配置有误"**。
+**未做**：`GatewayError` 新码只被期望表兜住（扫描器按同模块取码，`http.py` 10 个桥接码故意不进表）；
+适配器行未与告警行共用同一函数；状态扫描看不到只从 dict 字面量产生的状态；
+`core_process.rs` 那两句仍是英文（只是前面有了中文句）。见
+`docs/compose/spec/gateway-error-text-at-the-shell-boundary-20261019.md`。
+
+**共享工作树的插曲（如实记）**：本轮与另一切片（`frontend-perf-slice-20261019`）**同树并行写入**。
+它的 `syncActiveRun` 倒序化让 `tests/test_active_run_protocol.py` 的一条**源码形状断言**失效
+（行为等价：仍是"最后一条 streaming 消息的 run_id"）——那是全量套件唯一的红，我把断言改成
+**钉语义**（必须来自 `status === "streaming"`、不得读 `run_state`）而非钉 `.find(...)` 的写法。
+
 **同日增量（167 条英文错误消息：上一轮修的是其中一个例子）**：§11.6 上一段留了
 "**Core 侧其他英文文案未审查、是否到 UI 面上没查**"。本轮量掉，**结论是系统性的**：
 `make_error` **203 处中 167 处（82%）纯英文、仅 2 处中文**；shell 侧**错误变成可见状态 69 处**、

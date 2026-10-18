@@ -6706,6 +6706,68 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.184 网关/适配器的英文 token：§6.183 说"未量"，量掉——33 个码 + 7 个状态（2026-10-19）
+
+§6.183 结尾自己写着"**适配器的错误不是 IPC code，本轮没管、没量它是否英文**"。
+本轮量掉：`gateway.status` 的 `error` 与 `adapters[*].error` 是 **33 个英文 snake_case 码**
+（`listener_failed` / `invalid_credentials` / `token_rate_limited` / `reply_too_large` …），
+面板 `role="alert"` 原本是 `{{ error || gateway?.error || adapterError }}`——
+**网关绑不上端口时用户读到的整句就是 "listener_failed"**。取值集合**封闭**：
+`last_error = exc.code` 存的是**我们自己的** `GatewayError` 码，平台 code 在
+`_access_token`（`qq_bot.py:431-434`）就被映射掉、message 故意不落。
+
+**修法仍是边界**：新增 `shell/src/lib/gatewayErrorText.ts`——33 个码 → 中文句 +
+兜底 + `describeGatewayError(code)` → `"<句>（技术原因：<code>）"`，接三处渲染点；
+采纳失败那条 **Tauri 纯英文 reject**（`core_process.rs:146 "CryptProtectData failed"`）
+前面补中文句。另加 `GATEWAY_STATE_TEXT`（7 个状态 + 容差 `ready`）+ `gatewayStateLabel`。
+
+**方法：单一探针第二次咬人，所以这轮改成两条腿。** 我第一版 AST 扫描器只看到 **16/33**、
+**测试全绿**；派出的独立审计（**不复用我的探针**：逐行读源码 + 真跑坏配置/真占端口/
+桩 listener/会话失败阶梯）才给出 33。漏的 17 个全在两种形状里：**异常携带的码**
+（`_fail(exc.code)` ← `raise _SessionFailure("token_rejected")`）与**元组赋值**
+（`self.state, self.error = "unavailable", "bind_failed"`）。故测试 = 静态扫描
+∪ **独立枚举的声明式期望表**，双向核对，外加**五种形状的夹具自检**；
+`test_gateway_error_text_covers_codes.py` **10 项**（含真跑 `GatewayConfig/QqBotConfig`
+10 条坏输入路径的行为断言，与"期望码必须仍是包里的 AST 常量"的防腐烂检查）。
+
+**变异 18 杀 / 1 无操作，两个幸存者各教一件事**：
+① 防腐烂断言**按文本搜字面量**，而 `heartbeat_timeout` 也出现在 **docstring** 里，
+于是"改名"通过 → 改 AST 常量后红；**MUT9b（只改一处）随后暴露更深的洞**：
+防腐烂看不见"新出现的码" → 补第五条扫描规则（异常携带的码），
+现在新加一个 `_SessionFailure("brand_new_code")` 会被直接打红。
+② "retry=True 不得被收集"的夹具里**没有任何处理器绑定那个类**，断言在测一条到不了的路径；
+补上 `except RetryFailure as exc` 并接到写 `last_error` 的函数后立刻红。
+**变异工具的坑**：MUT10 的**还原串**（`error.value = String(e);`）在文件里出现两次，
+还原失败并**把变异留在树上**——靠"变异后扫残留标记"发现，此后还原串都取唯一的。
+
+**真渲染（补上 §6.183 的"没在浏览器里验过"）**：门内的 `shell/e2e/ui.e2e.mjs`
+改以"**启用但配置错误**"的网关启动 Core（`SORA_GATEWAY_ENABLED=1` + 太短的 token →
+`invalid_token`；这种状态 Core 照常启动，见 `service.py:132-143`），第 9 步进"渠道"页：
+
+```text
+PASS  channels: gateway error reads as a sentence, code kept as detail —
+      网关令牌不合法（技术原因：invalid_token） / 配置有误
+UI_E2E_OK   (12 step(s))
+```
+
+断言在语义上：主句必须含中文、**必须仍带 `invalid_token`**、状态芯片同样必须含中文。
+**第二个缺陷是看一眼截图才发现的**：芯片那时写着 **`misconfigured`**（`localState` 落到裸 token）——
+审计早标为"同族、未修"，我也已把它写进"未做"；重渲后为 **"配置有误"**。
+（截图 `dist/ui-e2e/06-channels-gateway-error.png`。§6.181 的教训再次成立：
+**读一段链 ≠ 渲染它**。）
+
+**与另一切片同树并行**：本轮期间 `frontend-perf-slice-20261019` 在同一棵树上改
+`useCompanion.ts` 等文件，它的 `syncActiveRun` 倒序化让
+`tests/test_active_run_protocol.py` 的一条**源码形状断言**失效（行为等价：仍是
+"最后一条 streaming 消息的 run_id"）。那是全量套件唯一的红，收口方式是把断言改成
+**钉语义**（必须来自 `status === "streaming"`、不得读 `run_state`），不再钉 `.find(...)` 的写法。
+
+**未做**：`GatewayError` 新增码只被期望表兜住（扫描器按"同模块 + 有 `.code` 处理器"取码，
+`http.py` 的 10 个桥接码**故意不进表**，因为适配器是进程内直调 `submit()`）；
+适配器行未与告警行共用同一函数；状态扫描看不到"只从 dict 字面量产生"的状态；
+非字符串 `exc.code` 未端到端跑；`core_process.rs` 那两句仍是英文。
+见 `docs/compose/spec/gateway-error-text-at-the-shell-boundary-20261019.md`。
+
 ## 6.183 167 条英文错误消息：上一轮修的是其中一个例子（2026-10-18）
 
 §6.182 结尾自己留了"**Core 侧其他英文文案未审查**、**是否也会出现在 UI 面上没查**"。

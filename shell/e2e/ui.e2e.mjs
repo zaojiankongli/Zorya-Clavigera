@@ -56,7 +56,17 @@ async function spawnCore(dataDir) {
     cwd: path.join(REPO, "core"),
     // SORA_PACING=off: no reply holds, no pacing coin -- a night run behaves
     // like a day run (see presence/reply_pacing.py).
-    env: { ...process.env, SORA_PACING: "off" },
+    //
+    // A gateway that is ENABLED but misconfigured, so step 9 renders a REAL error
+    // instead of a stubbed one: `gateway.status.error` is then the code
+    // "invalid_token". Core boots fine in this state -- a misconfigured gateway
+    // starts no listener and refuses nothing at startup (gateway/service.py:132-143).
+    env: {
+      ...process.env,
+      SORA_PACING: "off",
+      SORA_GATEWAY_ENABLED: "1",
+      SORA_GATEWAY_TOKEN: "short",
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   proc.stdout.setEncoding("utf8");
@@ -363,6 +373,36 @@ async function main() {
     }
     step("settings: memory search responds", true);
     await page.screenshot({ path: path.join(artifacts, "05-settings-full.png"), fullPage: true });
+
+    // 9. channels: a gateway error reaches the user as a Chinese sentence.
+    //
+    // Measured 2026-10-19: `gateway.status` carries English snake_case CODES
+    // (`listener_failed`, `invalid_credentials`, `token_rate_limited`, ... -- 33
+    // of them), and this panel rendered them bare. The role=alert line was
+    // `{{ error || gateway?.error || adapterError }}`, so a gateway that failed to
+    // bind showed the user exactly "listener_failed". Static tests assert the
+    // mapping exists; only a render shows what the user actually reads.
+    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "渠道" }).click();
+    const gatewayAlert = page.locator(".gateway-status [role='alert']");
+    await gatewayAlert.waitFor({ timeout: 20000 });
+    const alertText = (await gatewayAlert.innerText()).replace(/\s+/g, " ").trim();
+    const sentence = alertText.split("（技术原因")[0].trim();
+    if (!/[\u4e00-\u9fff]/.test(sentence)) {
+      throw new Error(`the gateway alert's primary sentence is not Chinese: ${alertText}`);
+    }
+    if (!alertText.includes("invalid_token")) {
+      throw new Error(`the gateway alert dropped the diagnosis: ${alertText}`);
+    }
+    // The status chip is the same defect one line up: `localState` fell through to the
+    // raw token, and the first recorded render of this panel showed "misconfigured".
+    const chipText = (await page.locator(".gateway-status .status-label").first().innerText())
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!/[\u4e00-\u9fff]/.test(chipText)) {
+      throw new Error(`the gateway status chip is not Chinese: ${chipText}`);
+    }
+    step("channels: gateway error reads as a sentence, code kept as detail", true, `${alertText} / ${chipText}`);
+    await page.screenshot({ path: path.join(artifacts, "06-channels-gateway-error.png"), fullPage: true });
 
     if (pageErrors.length) {
       step("no page errors", false, pageErrors.join(" | "));
