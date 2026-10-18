@@ -20,7 +20,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "core" / "src"))
 
-from sora.scratch import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root, remove_leftover  # noqa: E402
 
 DATASET_PATH = ROOT / "evals" / "memory_retrieval_cn_v1.json"
 
@@ -1310,6 +1310,15 @@ async def _run() -> int:
         }
         salience_scale_ok = salience_scale["failed"] == 0
         await dispose_engine(engine)
+
+    # `ignore_cleanup_errors=True` above is required by AGENTS.md (a held Windows
+    # handle would otherwise turn a passing run into a spurious failure), but
+    # "ignored" is not "removed". Measured 2026-10-18: `sora-memory-quality-*`
+    # directories kept reappearing in `core/`, and this block is that prefix's
+    # only writer. `remove_leftover` retries and then names the survivor on
+    # stderr; it lives in `sora.scratch` so this script and `sora.evaluation`
+    # share one implementation.
+    remove_leftover(Path(raw))
 
     passed = sum(bool(item["pass"]) for item in results)
     failures = len(results) - passed

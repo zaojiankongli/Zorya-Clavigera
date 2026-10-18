@@ -22,8 +22,42 @@ gate entries (``eval_all.py``, ``acceptance_smoke.py``) free to leak: one run of
 from __future__ import annotations
 
 import os
+import shutil
+import sys
 import tempfile
+import time
 from pathlib import Path
+
+
+def remove_leftover(path: Path) -> None:
+    """Retry a scratch directory's removal, then name it instead of hiding it.
+
+    `TemporaryDirectory(..., ignore_cleanup_errors=True)` is required by
+    AGENTS.md and is right: on Windows a still-open handle turns a passing run
+    into a spurious failure (measured 30% once). But "ignored" is not "removed".
+
+    Two things must both be true for a directory to survive: this process's temp
+    root fell back to `os.curdir` (because `pin_scratch_root` found no writable
+    base outside the worktree), AND the cleanup failed. That combination is
+    exactly what the silent flag hides -- measured 2026-10-18, `sora-eval-*` and
+    `sora-memory-quality-*` directories kept reappearing inside `core/`, and each
+    prefix has a single writer that used the silent flag.
+
+    Retry with backoff (the handle is usually released a moment after the child
+    exits), then report on stderr. Reporting rather than raising, because a
+    leftover directory must not turn a passing run into a failure. Same shape as
+    `scripts/realmodel_smoke.py::_remove_data_dir`, kept here so both the library
+    and the scripts share one implementation instead of three.
+    """
+
+    if not path.exists():
+        return
+    for attempt in range(5):
+        shutil.rmtree(path, ignore_errors=True)
+        if not path.exists():
+            return
+        time.sleep(0.2 * (attempt + 1))
+    print(f"SCRATCH_LEFTOVER_DIR {path}", file=sys.stderr)
 
 
 def scratch_root_is_worktree(repo_root: Path | None = None) -> bool:
