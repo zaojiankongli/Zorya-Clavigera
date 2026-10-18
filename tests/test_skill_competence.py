@@ -282,38 +282,49 @@ async def test_an_activity_backed_trial_is_marked_in_its_note(
         capability_id=cid, activity_outcome="artifact_created"
     )
 
+    # Order-independent on purpose. An earlier version of this test asserted
+    # notes[0]/notes[1] against `ORDER BY created_at, trial_id` -- but
+    # `_utc_now()` is `datetime.now(UTC).isoformat()` and the Windows system
+    # clock advances in ~15.6 ms ticks, so two consecutive record_trial calls
+    # collide on `created_at` about 60% of the time (measured: 36 of 60 pairs
+    # identical; only 16 distinct stamps in 30 consecutive calls). The tiebreak
+    # was then the random trial_id, so the order was a coin flip and the test
+    # failed intermittently in the full suite. That is the same mistake this
+    # session already fixed once, in a different shape.
     async with engine.connect() as conn:
         rows = (
             await conn.execute(
-                sa_text(
-                    "SELECT note FROM skill_trials WHERE capability_id = :c"
-                    " ORDER BY created_at, trial_id"
-                ),
+                sa_text("SELECT note FROM skill_trials WHERE capability_id = :c"),
                 {"c": cid},
             )
         ).all()
-    notes = [r[0] for r in rows]
-    assert notes[0] == "自报的", "an explicit note must be kept verbatim"
-    assert notes[1] == "activity:artifact_created", (
-        f"the evidence marker must be recorded so the kind of success is"
-        f" recoverable; got {notes!r}"
+    notes = sorted(r[0] for r in rows)
+    assert notes == sorted(["自报的", "activity:artifact_created"]), (
+        "an explicit note must be kept verbatim AND the evidence marker recorded,"
+        f" so the kind of success stays recoverable; got {notes!r}"
     )
-    # And the marker is a convention, not a coincidence: an explicit note wins
-    # over the prefix, which is what makes the two calls non-interchangeable.
+
+    # The marker is a convention, not a coincidence: an explicit note wins over
+    # the prefix, which is what makes the two calls non-interchangeable. Asserted
+    # as a set again -- a third row whose stamp may collide with the others.
     await ledger.record_activity_outcome(
         capability_id=cid, activity_outcome="artifact_created", note="手写的"
     )
     async with engine.connect() as conn:
-        last = (
+        rows = (
             await conn.execute(
-                sa_text(
-                    "SELECT note FROM skill_trials WHERE capability_id = :c"
-                    " ORDER BY created_at DESC, trial_id DESC LIMIT 1"
-                ),
+                sa_text("SELECT note FROM skill_trials WHERE capability_id = :c"),
                 {"c": cid},
             )
-        ).scalar_one()
-    assert last == "手写的", "an explicit note must not be overwritten by the prefix"
+        ).all()
+    notes = sorted(r[0] for r in rows)
+    assert notes == sorted(["自报的", "activity:artifact_created", "手写的"]), (
+        "the explicit note must be recorded verbatim instead of the activity"
+        f" prefix; got {notes!r}"
+    )
+    # And no prefix leaked into a row that was given an explicit note: exactly one
+    # row carries the marker, even though there are two activity-backed calls.
+    assert notes.count("activity:artifact_created") == 1, notes
 
 
 def _wire_client(engine: AsyncEngine):
