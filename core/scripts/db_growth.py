@@ -28,6 +28,26 @@ sys.path.insert(0, str(ROOT / "src"))
 
 from sora.performance import build_performance_metric_report  # noqa: E402
 
+#: Ceiling for the one-year projection at 50 turns/day.
+#:
+#: **Measured 2026-10-18, not chosen blind.** The current value is 439.1 MiB, and
+#: the measurement is deterministic: two runs of the same scenario both report
+#: exactly 25231 bytes/turn, because this is SQLite page accounting for a fixed
+#: schema and fixed turn text -- bytes, not milliseconds, so it does not move with
+#: machine speed.
+#:
+#: Until this bound existed the script printed its projections and exited 0, so a
+#: ten-fold growth regression would have stayed green: the gate proved the
+#: member *ran*, not that the reading was sane. AGENTS.md forbids absolute
+#: millisecond assertions, and this is not one -- it is a byte budget, which is a
+#: property of the code.
+#:
+#: 1 GiB gives 2.3x headroom over today's 439 MiB. It is a product expectation
+#: (a local single-user companion database growing a gigabyte a year at moderate
+#: use is already a lot), not a tight fit around the current number -- a bound
+#: tuned to the measurement would fail on the next legitimate feature.
+MAX_PROJECTED_MIB_50_TURNS_PER_DAY = 1024.0
+
 WATCHED = (
     "messages",
     "runs",
@@ -81,9 +101,20 @@ async def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--turns", type=int, default=50)
     parser.add_argument("--json-out", type=Path, help="optional metric report destination")
+    # The budget is a flag as well as a module constant so the assertion can be
+    # tested at all: a test that cannot force the over-budget branch can only
+    # check that the branch exists. See tests/test_db_growth_budget.py.
+    parser.add_argument(
+        "--max-annual-mib",
+        type=float,
+        default=MAX_PROJECTED_MIB_50_TURNS_PER_DAY,
+        help="annual growth budget at 50 turns/day (MiB); exceeding it fails the member",
+    )
     args = parser.parse_args()
     if args.turns < 1:
         parser.error("--turns must be positive")
+    if args.max_annual_mib <= 0:
+        parser.error("--max-annual-mib must be positive")
 
     turns = args.turns
     tmp = Path(tempfile.mkdtemp(prefix="sora-growth-"))
@@ -139,8 +170,28 @@ async def main() -> int:
     # number is comparable to a product expectation, not just a microbenchmark.
     per_turn = (size_after - size_before) / turns
     projections = (("50 turns/day x 1 year", 50 * 365), ("200 turns/day x 1 year", 200 * 365))
+    projected_mib: dict[str, float] = {}
     for label, daily in projections:
-        print(f"projected {label}: {per_turn * daily / 1024 / 1024:.1f} MiB")
+        mib = per_turn * daily / 1024 / 1024
+        projected_mib[label] = mib
+        print(f"projected {label}: {mib:.1f} MiB")
+
+    # The only assertion this member makes, and it is a byte budget rather than a
+    # time: machine-independent and reproducible (two runs agree exactly). Before
+    # it existed the script always exited 0, so an order-of-magnitude growth
+    # regression was invisible.
+    annual = projected_mib["50 turns/day x 1 year"]
+    budget = args.max_annual_mib
+    if annual > budget:
+        print(
+            f"DB_GROWTH_OVER_BUDGET: projected {annual:.1f} MiB/year at 50 turns/day"
+            f" exceeds the {budget:.0f} MiB budget"
+            f" (measured {per_turn:.0f} bytes/turn)"
+        )
+        return 1
+    print(
+        f"annual projection within budget: {annual:.1f} MiB <= {budget:.0f} MiB"
+    )
     if args.json_out is not None:
         report = build_performance_metric_report(
             "db-growth",
@@ -167,10 +218,10 @@ async def main() -> int:
                 ],
                 "file_bytes_per_turn": round((size_after - size_before) / turns, 6),
                 "file_size_after_bytes": size_after,
-                "projections_mib": {
-                    label: per_turn * daily / 1024 / 1024
-                    for label, daily in projections
-                },
+                # Reuse the dict the budget check reads, so the reported number
+                # and the number that was judged cannot diverge.
+                "projections_mib": projected_mib,
+                "annual_budget_mib": budget,
             },
         )
         args.json_out.parent.mkdir(parents=True, exist_ok=True)
