@@ -1,0 +1,70 @@
+"""Payload accessors shared by the IPC handlers.
+
+Handlers read untrusted input out of `Envelope.payload`, and several of them did
+it with a bare `int(...)`:
+
+    limit = int(envelope.payload.get("limit", 10))
+
+Measured 2026-10-18: sending `{"limit": "abc"}` to `metacog.claims` raises
+`ValueError` out of the handler. The dispatcher catches it, so the session
+survives, but the client receives `internal_error: command failed` and Core logs
+it at exception level -- for what is a malformed request, not a failure. Ten call
+sites used that shape.
+
+`sora.protocol.make_error` is the answer the caller should have received, so the
+helpers below return an envelope instead of a value when the input is bad:
+
+    limit, error = bounded_int(envelope.payload, "limit", default=10, maximum=500)
+    if error is not None:
+        return error
+
+Deliberately not exceptions: an IPC handler's job is to answer every request with
+a well-formed envelope, and a helper that raises would just move the same problem
+one frame up.
+"""
+
+from __future__ import annotations
+
+from typing import Any
+
+from sora.protocol import Envelope, make_error
+
+#: What `limit` may be when the caller does not say. Small on purpose: these feed
+#: payloads that are rendered or put in a prompt.
+DEFAULT_LIMIT = 10
+#: The ceiling for any caller-supplied limit. Chosen so a request cannot ask for
+#: an unbounded scan: measured, `metacog.claims` with `limit=10**9` was accepted
+#: and passed straight to `LIMIT :lim`.
+MAX_LIMIT = 500
+
+
+def bounded_int(
+    payload: dict[str, Any],
+    key: str,
+    *,
+    default: int,
+    minimum: int = 1,
+    maximum: int = MAX_LIMIT,
+) -> tuple[int | None, Envelope | None]:
+    """Read an integer from a payload, or the error envelope to answer with.
+
+    Returns ``(value, None)`` on success and ``(None, error)`` on bad input. A
+    missing key yields ``default``; an explicit ``null`` does too, because
+    clients serialise absent fields as null often enough that rejecting it would
+    be a worse contract than accepting it.
+    """
+    raw = payload.get(key, default)
+    if raw is None:
+        raw = default
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return None, make_error(
+            "invalid_request", f"{key} must be an integer"
+        )
+    if value < minimum or value > maximum:
+        return None, make_error(
+            "invalid_request",
+            f"{key} must be between {minimum} and {maximum}",
+        )
+    return value, None

@@ -8,6 +8,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sora.ipc.handlers.payload import DEFAULT_LIMIT, bounded_int
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -22,7 +23,13 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.cognition is None:
         return make_error("unavailable", "cognition not initialized")
     q = str(envelope.payload.get("query", ""))
-    hits = await ctx.cognition.search_active(q, limit=int(envelope.payload.get("limit", 8)))
+    # Bounded and validated: a bare int() here raised ValueError on
+    # {"limit": "abc"}, which the dispatcher turned into `internal_error` -- a
+    # malformed request reported as a Core failure, and logged as one.
+    limit, error = bounded_int(envelope.payload, "limit", default=8)
+    if error is not None:
+        return error
+    hits = await ctx.cognition.search_active(q, limit=limit)
     return make_conversation_event(
         "memory.state",
         {
@@ -93,7 +100,14 @@ async def attention_get(ctx: Any, envelope: Envelope) -> Envelope:
 async def metacog_claims(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.metacog is None:
         return make_error("unavailable", "metacognition not initialized")
-    claims = await ctx.metacog.last_claims(limit=int(envelope.payload.get("limit", 10)))
+    # This was the worst of the bare int() sites: `limit` went straight into
+    # `LIMIT :lim`, so `{"limit": 1000000000}` asked for every claim ever
+    # recorded and `{"limit": "abc"}` raised. Both are now a 4xx-shaped
+    # `invalid_request` instead of internal_error / unbounded scan.
+    limit, error = bounded_int(envelope.payload, "limit", default=DEFAULT_LIMIT)
+    if error is not None:
+        return error
+    claims = await ctx.metacog.last_claims(limit=limit)
     return make_conversation_event("cognition.state", {"claims": claims})
 
 
@@ -106,10 +120,12 @@ async def evidence_recent(ctx: Any, envelope: Envelope) -> Envelope:
         # conversation on screen, and the unscoped shape sorts the whole
         # ledger. Requiring it keeps this an index range read.
         return make_error("invalid_request", "conversation_id required")
-    try:
-        limit = int(envelope.payload.get("limit", 8))
-    except (TypeError, ValueError):
-        return make_error("invalid_request", "limit must be a number")
+    # This site already validated its input before the shared helper existed --
+    # the shape the others are being brought up to. Using the helper now so the
+    # ceiling is applied here too: it accepted any integer, including negative.
+    limit, error = bounded_int(envelope.payload, "limit", default=8)
+    if error is not None:
+        return error
     # Citable only: evidence the user forgot stays in the raw ledger for
     # management but must not be pickable as the ground for new work.
     items = await ctx.cognition.recent_citable_evidence(conversation_id=cid, limit=limit)
