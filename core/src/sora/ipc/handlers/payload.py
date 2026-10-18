@@ -32,9 +32,13 @@ from sora.protocol import Envelope, make_error
 #: What `limit` may be when the caller does not say. Small on purpose: these feed
 #: payloads that are rendered or put in a prompt.
 DEFAULT_LIMIT = 10
-#: The ceiling for any caller-supplied limit. Chosen so a request cannot ask for
-#: an unbounded scan: measured, `metacog.claims` with `limit=10**9` was accepted
-#: and passed straight to `LIMIT :lim`.
+#: The ceiling for any caller-supplied limit. **Measured 2026-10-18, not guessed**
+#: (round 46 wrote down that it was chosen): a `confidence_claims` row is ~183
+#: bytes of JSON, so a `metacog.claims` reply at this ceiling is **89.5 KiB** of
+#: envelope — visible but not a transport problem. Raise or lower only with a new
+#: measurement: halving it would break nothing today (no shell consumer exists),
+#: but silently shrinking an API bound is the kind of change that reads as a fix
+#: while breaking a future caller.
 MAX_LIMIT = 500
 
 

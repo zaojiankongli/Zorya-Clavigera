@@ -108,8 +108,41 @@ if error is not None:
   `autonomy.py`、`conversation.py` 里还有 7 处同样的裸 `int()` **没有改** ——
   它们的行为与修前三处一致（会抛 ValueError → internal_error）。
   助手已经就位，改它们是机械工作，但**没有验证过就不算完成**。
-- **`agreement.add` 仍然没有测试**（本片只处理了 `metacog.claims`）。
-- **`MAX_LIMIT = 500` 是选的，不是测出来的**：没有量过「多少条 claim 进 prompt
-  会超预算」。
+- ~~`agreement.add` 仍然没有测试~~ → 第 51 片已关闭（`tests/test_agreement_ipc.py`）。
+- ~~`MAX_LIMIT = 500` 是选的，不是测出来的~~ → **第 54 片已测**，见下。
 - 没有给 dispatcher 加「handler 抛 ValueError 时映射成 invalid_request」的兜底
   —— 那会掩盖真正的编程错误。
+
+---
+
+## 补记（第 54 片）：`MAX_LIMIT` 测了
+
+第 46 片把它写进「未做」：**「`MAX_LIMIT = 500` 是选的，不是测出来的：没有量过
+多少条 claim 进 prompt 会超预算。」** 这一回合量了。
+
+### 测量（真实 schema、真实 store、真实序列化）
+
+先按猜的列名插 `confidence_claims`，**当场被 NOT NULL 约束打回** ——
+我又在没读 schema 的情况下写了 INSERT。读了真实 DDL（`claim_type` 是
+NOT NULL 且我没有的列）之后重新插。
+
+```text
+limit=  10 ->   10 行, envelope=  1,846 bytes (1.8 KiB)
+limit= 100 ->  100 行, envelope= 18,366 bytes (17.9 KiB)
+limit= 500 ->  500 行, envelope= 91,675 bytes (89.5 KiB)   ← 上界处
+```
+
+每行约 **183 bytes** 的 JSON。**89.5 KiB 可见但不是传输问题。**
+
+### 顺带发现：`last_claims` 没有任何消费者
+
+查「谁消费这个上界」时发现：`last_claims` **只有 IPC handler 自己调用**，
+壳里没有任何渲染。所以「进 prompt 会超预算」这个担心**目前不成立** ——
+它现在只是一个没人读的读表面。
+
+这不改变结论（500 仍然合理），但改变了**理由**：上界防的是
+「没人预料的扫描」，不是「过大的 prompt」。两者在将来会分化——如果哪天
+壳真的开始渲染 claims，89.5 KiB 的上限就要按渲染预算重新评估。
+
+**500 保留**，理由写进了源码注释：**调低它今天不会破坏任何东西，
+但悄悄收缩一个 API 上界是那种「看起来像修复、实际弄坏未来调用方」的改动。**
