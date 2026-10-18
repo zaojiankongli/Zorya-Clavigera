@@ -189,9 +189,15 @@ def test_app_logs_the_refusal_with_the_remedy(
 
     A raised error alone prints a stack with the explanation at the bottom; the
     reader who set the documented override needs the remedy stated up front.
-    `app.open_store` therefore logs it before re-raising. Pinned here because a
-    future refactor that drops the log call would leave the raised message --
+    `app.open_store` therefore logs it, then exits WITHOUT a traceback. Pinned here
+    because a future refactor that drops the log call would leave the exit code --
     and every other test in this file -- perfectly green.
+
+    The clean exit is deliberate and measured (2026-10-18): the shell never reads
+    the log, and the Rust supervisor reports only the last 12 lines of Core output.
+    Re-raising put 10 of those 12 lines in front of the sentence, so the operator
+    read stack frames instead of the remedy. This test therefore expects SystemExit
+    -- the exception object was never what the user saw.
 
     Runs against an explicit tmp data dir so it never touches the real one.
     """
@@ -206,8 +212,11 @@ def test_app_logs_the_refusal_with_the_remedy(
     monkeypatch.setenv("SORA_DB_KEY", DB_KEY)
 
     with caplog.at_level(logging.ERROR, logger="sora"):
-        with pytest.raises(PlaintextDatabaseWithKeyError):
+        with pytest.raises(SystemExit) as excinfo:
             asyncio.run(open_store(data_dir=data))
+    assert excinfo.value.code not in (0, None), (
+        "the refusal must exit nonzero; a zero code would read as success"
+    )
 
     assert any("SORA_DB_KEY" in r.getMessage() for r in caplog.records), (
         "the refusal must name the variable the user set"

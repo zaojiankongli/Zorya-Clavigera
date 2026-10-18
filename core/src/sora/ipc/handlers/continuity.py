@@ -73,7 +73,49 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
             )
     except VaultServiceError as exc:
         return make_error("vault_error", str(exc))
-    return make_conversation_event("vault.state", status.to_payload())
+    payload = status.to_payload()
+    # Surface the staged-conversion state with the status it belongs to: the shell
+    # keeps its own click in a component ref, which a refresh loses, so the marker
+    # -- the one file the boot path consumes -- is the only source both can agree
+    # on. Reading it here means the panel cannot re-offer a conversion that is
+    # already queued, and cannot miss one either.
+    if ctx.paths is not None:
+        from sora.store.backup import conversion_pending, last_conversion_outcome
+
+        payload["conversion_pending"] = await asyncio.to_thread(
+            conversion_pending, ctx.paths
+        )
+        # And the last attempt's outcome: the boot log scrolls away, so without
+        # this a failed conversion looks like "I clicked, restarted, nothing
+        # happened" -- the button returns with no explanation.
+        payload["last_conversion"] = await asyncio.to_thread(
+            last_conversion_outcome, ctx.paths
+        )
+        # Whether a conversion staged NOW could actually run at the next start.
+        #
+        # UPDATED 2026-10-18 after the ordering fix (handoff §6.178). BEFORE the fix
+        # this was `bool(SORA_DB_KEY)` alone, because the vault was constructed after
+        # the conversion step, so no vault-derived key could exist in time. The fix
+        # builds the vault FIRST, and the seven-case boot matrix confirms a staged
+        # conversion now lands with NO environment variable at all -- as long as the
+        # vault can unlock by itself.
+        #
+        # So the question is "will a key exist at the next startup?", and the answer
+        # is: an explicit SORA_DB_KEY, or a CONVENIENCE vault (which unlocks without
+        # a password via DPAPI). A PRIVACY vault is sealed at startup and stays
+        # sealed, so its request would defer on every start -- the button must stay
+        # hidden there, and the panel says why.
+        #
+        # Leaving this as `bool(SORA_DB_KEY)` would have hidden the entrance from
+        # exactly the installs the fix just made work: the feature would work while
+        # the UI still claimed it could not.
+        import os as _os
+
+        vault_mode = payload.get("mode") if payload.get("exists") else None
+        payload["conversion_supported"] = (
+            bool(_os.environ.get("SORA_DB_KEY")) or vault_mode == "convenience"
+        )
+    return make_conversation_event("vault.state", payload)
 
 
 async def retention_apply(ctx: Any, envelope: Envelope) -> Envelope:
@@ -199,11 +241,40 @@ async def migration_verify(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("migration.state", {"verify": fn(Path(package_dir), token)})
 
 
+async def vault_stage_conversion(ctx: Any, envelope: Envelope) -> Envelope:
+    """Queue the plaintext -> encrypted conversion for the next start (11.6).
+
+    There is no "convert now" path on purpose. Measured 2026-10-18: an engine that
+    merely exists -- no connection checked out, which is the ordinary state of a
+    running Core -- lets the file swap succeed and then can never open the database
+    again, because ``create_engine`` decides plaintext-vs-encrypted when it is built
+    and does not re-read the header. The boot path performs the conversion instead,
+    before any engine exists.
+
+    The acknowledgement is explicit and required. A convenience-mode vault derives
+    its key from the OS account, so the converted file can still be opened without a
+    password the user knows: it stops casual file copying, not a determined local
+    attacker. Saying "your data is encrypted now" without that caveat would be the
+    reassuring half-truth §11.6 has been removing.
+    """
+    fn = ctx.backup_fns.get("stage_conversion")
+    if fn is None:
+        return make_error("unavailable", "conversion not initialized")
+    confirm = bool(envelope.payload.get("confirm_plaintext_expiry"))
+    result = await asyncio.to_thread(fn, confirm)
+    if result.get("staged") is False and result.get("requires_confirmation"):
+        # A refusal the shell must surface as a question, not a failure: the user
+        # has to opt in to what convenience-mode encryption does not protect.
+        return make_error("confirmation_required", str(result.get("error", "")))
+    return make_conversation_event("vault.conversion", result)
+
+
 HANDLERS = {
     CommandType.VAULT_STATUS: vault,
     CommandType.VAULT_UNLOCK: vault,
     CommandType.VAULT_LOCK: vault,
     CommandType.VAULT_REKEY: vault,
+    CommandType.VAULT_STAGE_CONVERSION: vault_stage_conversion,
     CommandType.RETENTION_APPLY: retention_apply,
     CommandType.BACKUP_CREATE: backup_create,
     CommandType.BACKUP_LIST: backup_list,

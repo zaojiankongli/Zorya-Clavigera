@@ -318,6 +318,254 @@ def verify_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
 
 PENDING_RESTORE_FILE = "pending-restore.json"
 
+#: Marker for a staged plaintext -> encrypted conversion (11.6).
+#:
+#: Conversion CANNOT run while Core is up. Measured 2026-10-18: with an engine that
+#: merely exists (no connection checked out) the swap SUCCEEDS and then that engine
+#: is permanently broken -- ``create_engine`` decides plaintext-vs-encrypted when it
+#: is built and never re-reads the header, so its next query fails with
+#: "file is not a database". So the only correct wiring is this one: record the
+#: request now, perform it on the next start before the engine opens, exactly like
+#: ``stage_restore`` / ``apply_pending_restore``.
+PENDING_CONVERSION_FILE = "pending-conversion.json"
+
+#: Where the last conversion attempt's outcome is recorded (see
+#: :func:`_record_conversion_outcome` / :func:`last_conversion_outcome`).
+CONVERSION_OUTCOME_FILE = "last-conversion-outcome.json"
+
+
+def conversion_pending(paths: AppPaths) -> bool:
+    """Whether a staged conversion is waiting for the next start.
+
+    The shell needs this to keep the "convert" button hidden after the user has
+    already clicked it: the staged state lives in a marker file on disk, not in
+    the UI, so a panel that only remembers its own click re-offers the action on
+    every refresh. Reading the marker -- the same file the boot path consumes --
+    means the UI and the boot path can never disagree about whether something is
+    staged.
+    """
+    return (paths.backups / PENDING_CONVERSION_FILE).exists()
+
+
+def stage_conversion(paths: AppPaths, *, confirm_plaintext_expiry: bool = False) -> dict[str, Any]:
+    """Queue "encrypt the live database on the next start".
+
+    Refuses when there is nothing to do (no database, or already encrypted) rather
+    than writing a marker that would fire on every start forever. Refuses for a
+    convenience-mode vault too unless the caller explicitly acknowledges what it
+    means: a convenience vault's key comes from DPAPI, so the converted database
+    can be reopened without any password the user knows -- the encryption stops
+    casual file reading, not a determined local attacker. Saying "your data is
+    encrypted now" without that caveat would be a reassuring half-truth of exactly
+    the kind §6.157 set out to remove.
+    """
+    if not paths.db_path.exists():
+        return {"staged": False, "error": "no database to convert"}
+    try:
+        from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+        if not header_is_plaintext_sqlite(paths.db_path):
+            return {"staged": False, "error": "database is already encrypted"}
+    except ImportError:
+        return {"staged": False, "error": "encryption driver unavailable"}
+    if not confirm_plaintext_expiry:
+        return {
+            "staged": False,
+            "requires_confirmation": True,
+            "error": (
+                "a convenience-mode vault derives its key from the OS account, so "
+                "the converted file can still be opened without a password the user "
+                "knows; pass confirm_plaintext_expiry=True to accept that"
+            ),
+        }
+    payload = {
+        "staged_at": datetime.now(UTC).isoformat(),
+        "confirm_plaintext_expiry": True,
+    }
+    (paths.backups / PENDING_CONVERSION_FILE).write_text(
+        json.dumps(payload, indent=2) + "\n", encoding="utf-8"
+    )
+    return {"staged": True, "restart_required": True}
+
+
+def apply_pending_conversion(paths: AppPaths, key: str | None) -> dict[str, Any] | None:
+    """Perform a staged conversion before the engine opens; None when none pending.
+
+    Must be called from the same place as :func:`apply_pending_restore` -- before
+    ``create_engine`` -- because that is the only window in which replacing the
+    file cannot brick a live engine.
+
+    The marker is consumed unless the key is unavailable, which is the same
+    "not yet, rather than no" rule the restore path follows: a sealed vault at
+    startup is an expected condition, and consuming the marker there would
+    silently discard the user's request while telling them a restart was enough.
+    """
+    from sora.store.sqlcipher_driver import (
+        adopt_converted_database,
+        convert_plaintext_to_encrypted,
+        sweep_converted_leftovers,
+    )
+
+    swept = sweep_converted_leftovers(paths.data, paths.db_path.name + ".enc-candidate*")
+    marker = paths.backups / PENDING_CONVERSION_FILE
+    if not marker.exists():
+        return {"request": {}, "result": None, "cleaned": swept} if swept else None
+
+    request: dict[str, Any] = {}
+    try:
+        request = json.loads(marker.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, OSError) as exc:
+        # A damaged marker is NOT a request. Treating it as one (an empty dict that
+        # still fell through to the conversion below) would perform a destructive
+        # file swap on the strength of a corrupt file -- caught by
+        # test_a_corrupt_marker_does_not_block_the_start, which saw the database
+        # converted from "{not json". Drop it and do nothing: the live database is
+        # left byte-identical and the next start is unaffected.
+        marker.unlink(missing_ok=True)
+        return {
+            "request": {},
+            "result": {
+                "converted": False,
+                "error": f"ignored unreadable conversion marker: {type(exc).__name__}",
+            },
+            "cleaned": swept,
+            "deferred": False,
+        }
+    if not isinstance(request, dict) or not request.get("confirm_plaintext_expiry"):
+        # A well-formed but unacknowledged marker is not an instruction either; the
+        # caller must have accepted what convenience-mode encryption does and does
+        # not protect (stage_conversion enforces the same thing on the way in).
+        marker.unlink(missing_ok=True)
+        return {
+            "request": request if isinstance(request, dict) else {},
+            "result": {
+                "converted": False,
+                "error": "marker lacks confirm_plaintext_expiry; refusing to convert",
+            },
+            "cleaned": swept,
+            "deferred": False,
+        }
+
+    if not key:
+        # No key yet at boot. Keep the marker -- the request was made deliberately.
+        #
+        # Measured 2026-10-18 with a REAL double boot: a privacy-vault install never
+        # satisfies this. `_db_key()` only sees a vault-derived key after
+        # VaultService registers its resolver, and app.py constructs VaultService
+        # AFTER this function runs -- so a staged conversion on a sealed-vault
+        # install defers on every boot, forever, while the UI keeps promising
+        # "next start". Recording the reason is what lets the surface stop
+        # repeating that promise when it cannot be kept.
+        deferred_result = {
+            "converted": False,
+            "deferred": True,
+            "error": "no database key available at startup (the vault is sealed)",
+        }
+        _record_conversion_outcome(paths, deferred_result)
+        return {
+            "request": request,
+            "result": deferred_result,
+            "cleaned": swept,
+            "deferred": True,
+        }
+
+    candidate = paths.data / (paths.db_path.name + ".enc-candidate")
+
+    # A crash between the swap and the marker unlink leaves the database ENCRYPTED
+    # with the marker still on disk (measured 2026-10-18). Re-running the normal
+    # path then hits convert_plaintext_to_encrypted's own guard ("source is not a
+    # plaintext database") and would report the conversion as FAILED -- while the
+    # file is already encrypted and fully readable. A user following that message
+    # would retry a conversion that already succeeded, so the window is closed
+    # here: if the live database is already encrypted, the staged request's goal
+    # is met and it is reported as done, not as broken.
+    #
+    # "Not plaintext" alone is NOT enough to claim that: a corrupt or foreign file
+    # also fails the plaintext check, and calling it "already encrypted" would
+    # report success over a database nobody can read. Require the key to actually
+    # open it -- the same proof the adoption path demands.
+    from sora.store.sqlcipher_driver import (
+        header_is_plaintext_sqlite,
+        plaintext_conversion_is_readable,
+    )
+
+    if (
+        paths.db_path.exists()
+        and not header_is_plaintext_sqlite(paths.db_path)
+        and plaintext_conversion_is_readable(paths.db_path, key, "sqlite_master")
+    ):
+        already = {
+            "converted": True,
+            "already_encrypted": True,
+            "note": "the database was already encrypted; the staged request is satisfied",
+        }
+        marker.unlink(missing_ok=True)
+        _record_conversion_outcome(paths, already)
+        return {"request": request, "result": already, "cleaned": swept, "deferred": False}
+
+    result: dict[str, Any]
+    try:
+        convert_plaintext_to_encrypted(paths.db_path, candidate, key)
+        # The engine has NOT been created yet at this point in startup, so it is
+        # truthful to tell the adoption there is none.
+        adopted = adopt_converted_database(
+            paths.db_path,
+            candidate,
+            key,
+            "app_meta",
+            rollback_dir=paths.backups / "conversion-rollback",
+            caller_has_no_engine=True,
+        )
+        result = {"converted": adopted.get("adopted", False), **adopted}
+    except Exception as exc:  # noqa: BLE001 - a staged job must not brick the start
+        result = {"converted": False, "error": f"conversion failed: {exc}"}
+        candidate.unlink(missing_ok=True)
+
+    marker.unlink(missing_ok=True)
+    _record_conversion_outcome(paths, result)
+    return {"request": request, "result": result, "cleaned": swept, "deferred": False}
+
+
+def _record_conversion_outcome(paths: AppPaths, result: dict[str, Any]) -> None:
+    """Persist the last conversion attempt's outcome where the shell can read it.
+
+    The boot log scrolls away and most users never see it, so a failed conversion
+    currently looks like "I clicked the button, restarted, and nothing happened" --
+    the button quietly returns (the marker is consumed either way) with no
+    explanation. Writing a small outcome file gives the status surface something
+    honest to show. Best-effort by design: this runs before the engine opens, and a
+    failure to record the outcome must not turn a failed conversion into a failed
+    start.
+    """
+    outcome = {
+        "at": datetime.now(UTC).isoformat(),
+        "converted": bool(result.get("converted")),
+        "error": result.get("error"),
+        # Deferred is not the same as failed: the request is still queued and may
+        # land when a key exists. The shell needs the distinction to avoid telling
+        # the user "it failed" when nothing has been attempted yet.
+        "deferred": bool(result.get("deferred")),
+    }
+    try:
+        (paths.backups / CONVERSION_OUTCOME_FILE).write_text(
+            json.dumps(outcome, indent=2) + "\n", encoding="utf-8"
+        )
+    except OSError:
+        pass
+
+
+def last_conversion_outcome(paths: AppPaths) -> dict[str, Any] | None:
+    """The recorded outcome of the last conversion attempt, or None."""
+    try:
+        payload = json.loads(
+            (paths.backups / CONVERSION_OUTCOME_FILE).read_text(encoding="utf-8")
+        )
+    except (json.JSONDecodeError, OSError):
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return payload
+
 
 def stage_restore(
     paths: AppPaths, backup_id: str, *, confirm_overwrite: bool = False

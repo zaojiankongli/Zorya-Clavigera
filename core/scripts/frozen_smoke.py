@@ -18,6 +18,7 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tempfile
 import urllib.request
 from pathlib import Path
@@ -88,6 +89,31 @@ def _report_staleness() -> bool:
 
 def main() -> int:
     pin_scratch_root()
+
+    # `--staleness-only`: report whether the artifact contains the current
+    # source, WITHOUT starting it. Fast (one directory walk), so a quick gate can
+    # run it; the full smoke below takes long enough that it is a long_running
+    # member and `--quick` skips it, which is how a two-day-old freeze went
+    # unnoticed for 14 rounds.
+    #
+    # Exits 0 in BOTH cases on purpose. Staleness is a local condition -- the
+    # artifact is gitignored and the shell falls back to source -- so a non-zero
+    # exit here would redden every developer who has not re-frozen, and they
+    # would learn to ignore it. The marker line is the signal; `FROZEN_STALE`
+    # versus `FROZEN_CURRENT` is greppable, and a wrapper that *wants* to be
+    # strict can act on it.
+    if "--staleness-only" in sys.argv[1:]:
+        if not EXE.exists():
+            print(f"frozen exe not found: {EXE}")
+            print("FROZEN_ABSENT")
+            return 0
+        if not INTERNAL.is_dir():
+            print(f"frozen exe exists but {INTERNAL.name}/ is missing: {EXE.parent}")
+            print("FROZEN_INCOMPLETE")
+            return 0
+        _report_staleness()
+        return 0
+
     if not EXE.exists():
         print(f"frozen exe not found: {EXE}")
         print("run `powershell -File scripts/build_core_exe.ps1` in core/ first")

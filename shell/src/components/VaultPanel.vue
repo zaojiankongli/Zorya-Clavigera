@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { Lock, LockOpen, ShieldCheck } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 
@@ -13,12 +13,59 @@ type VaultStatus = {
   mode: string | null;
   locked: boolean;
   last_error: string | null;
+  // Whether the DATABASE FILE is encrypted, or null when Core could not tell.
+  // The vault can be unlocked over a plaintext database, so the vault state
+  // alone would read as "protected" when the data on disk is not.
+  db_encrypted: boolean | null;
+  // Whether a plaintext->encrypted conversion is staged for the next start.
+  // Reported by Core from the marker file the boot path consumes, so the panel
+  // survives refresh: a component-local "I clicked it" flag would forget.
+  conversion_pending: boolean;
+  // The last conversion attempt's outcome, recorded by Core at boot (null when
+  // there has never been one). Shown so a failed attempt is visible before the
+  // button is offered again.
+  last_conversion: {
+    at: string;
+    converted: boolean;
+    error: string | null;
+    deferred?: boolean;
+  } | null;
+  // Whether staging a conversion now could actually run at the next start.
+  // Measured 2026-10-18: it cannot in either vault mode, because the conversion
+  // step precedes vault initialisation -- only an explicit SORA_DB_KEY is present
+  // at that point. The panel must not offer an action that cannot land.
+  conversion_supported?: boolean;
 };
 
 const status = ref<VaultStatus | null>(null);
 const password = ref("");
 const busy = ref(false);
 const error = ref("");
+
+// Whether the last recorded conversion attempt failed. Computed (not a method):
+// a method reference in the template is always truthy, which the type checker
+// catches — and a computed re-evaluates when status updates.
+//
+// A DEFERRAL is not a failure, and excluding it here is not cosmetic. Measured
+// 2026-10-18 on a real render (shell/e2e/vault-privacy.e2e.mjs, screenshot in
+// dist/vault-privacy-e2e/): `converted === false` is equally true for "we tried and it
+// broke" and "we never tried because there was no key", so the panel showed BOTH the
+// failure notice ("上次转换未能完成… 重试将再次安排在下次启动时进行") AND the deferred
+// notice for the same single event -- two contradictory accounts of one thing.
+const lastConversionFailed = computed(() => {
+  const last = status.value?.last_conversion;
+  return last != null && last.converted === false && last.deferred !== true;
+});
+const lastConversionError = computed(() => {
+  const message = status.value?.last_conversion?.error;
+  return typeof message === "string" && message.trim() ? message.trim() : null;
+});
+// Deferred is NOT failed: the request is still queued, but the boot could not get
+// a key. Shown separately so the page tells the truth instead of promising the
+// same "next start" indefinitely.
+const lastConversionDeferred = computed(
+  () => status.value?.last_conversion?.deferred === true,
+);
 
 const stateLabel = (row: VaultStatus) => {
   if (!row.exists) return "未创建（首次启动向导中创建）";
@@ -70,6 +117,54 @@ async function unlock() {
   }
 }
 
+// 11.6: the entrance for the plaintext -> encrypted conversion. There is no
+// "convert now" — an engine that merely exists makes the swap succeed and then
+// that engine can never open the file again (create_engine decides
+// plaintext-vs-encrypted when it is built), so Core stages a marker and the
+// conversion lands on the next start, before the engine opens.
+//
+// Whether something is staged is read from Core (conversion_pending on the
+// status), NOT from a local flag: a component ref forgets on refresh, and then
+// the panel would re-offer a conversion that is already queued. After staging,
+// a refresh also picks up the marker, so the state line persists without the
+// panel having to remember anything.
+function stageConversion() {
+  // The user must see what this does and does not do BEFORE opting in. A
+  // convenience-mode vault derives its key from the OS account, so the converted
+  // file can still be opened without a password they know: this stops casual file
+  // copying, not a determined local attacker. Saying "encrypted" without that
+  // caveat would be the reassuring half-truth this panel exists to avoid.
+  const message =
+    "将在下次启动时把数据库转为加密文件。\n\n" +
+    "请注意：便捷模式（本机账户）的加密可以阻止直接拷走文件后被读取，" +
+    "但无法阻止本机上的其他程序或使用者——它不等同于密码保护。\n\n" +
+    "确认继续吗？";
+  if (!window.confirm(message) || busy.value) return;
+  void (async () => {
+    busy.value = true;
+    error.value = "";
+    try {
+      await props.send(
+        "vault.stage_conversion",
+        { confirm_plaintext_expiry: true },
+        ["vault.conversion"],
+      );
+      // Re-read the status so the staged line comes from the marker on disk
+      // rather than from assuming the send worked. Clear busy FIRST:
+      // refresh() returns early while busy is set (it guards against overlapping
+      // status reads), so refreshing before this made the panel keep showing the
+      // button even though the marker existed -- the e2e caught the staged line
+      // never appearing.
+      busy.value = false;
+      await refresh();
+    } catch (cause) {
+      error.value = String(cause);
+    } finally {
+      busy.value = false;
+    }
+  })();
+}
+
 watch(() => props.authed, (authed) => { if (authed) void refresh(); });
 onMounted(() => void refresh());
 </script>
@@ -84,6 +179,106 @@ onMounted(() => void refresh());
         <span class="vault-state" :data-state="status.state">{{ stateLabel(status) }}</span>
       </div>
       <div class="vault-row"><span>模式</span><span class="muted">{{ status.mode === "privacy" ? "隐私锁定" : status.mode === "convenience" ? "便捷（本机账户）" : "—" }}</span></div>
+      <!-- The vault state alone is a reassuring half-truth: a privacy vault can
+           read "已解锁" while the database holding the data is still plaintext
+           (measured: the engine opens before the vault exists, and nothing
+           converts an existing database afterwards). Report the FILE's real
+           state instead of letting "unlocked" imply "encrypted". Rendered only
+           when Core could actually determine it, so an unknown never claims
+           either answer. -->
+      <div v-if="status.db_encrypted === false" class="vault-row" data-testid="vault-db-plaintext">
+        <span>数据库</span>
+        <span class="vault-db-warning">未加密（明文文件）</span>
+      </div>
+      <div v-else-if="status.db_encrypted === true" class="vault-row" data-testid="vault-db-encrypted">
+        <span>数据库</span>
+        <span class="muted">已加密</span>
+      </div>
+      <p v-if="status.db_encrypted === false" class="vault-db-note" role="note">
+        保险库已解锁，但数据本身仍以明文存放在磁盘上，因此锁定保险库不会使这段数据不可读。
+      </p>
+      <!-- 11.6: the conversion entrance, offered only while the database is
+           actually plaintext and only when Core could determine that (an unknown
+           never claims either answer). The button stages; the conversion happens
+           on the next start, so the confirmation must say so. Whether something
+           is staged comes from Core (the marker file), so the state line
+           survives a panel refresh instead of forgetting the user's click. -->
+      <div v-if="status.db_encrypted === false" class="vault-convert">
+        <!-- The last attempt's outcome comes from Core (recorded at boot, where
+             the log scrolls away). A failed attempt must be visible BEFORE the
+             button is offered again, or "I clicked, restarted, nothing happened"
+             is all the user ever learns.
+
+             The Chinese sentence and the technical reason are SEPARATE elements.
+             Measured 2026-10-18 by rendering a real failure (shell/e2e/vault-privacy
+             .e2e.mjs): Core's `error` is raw English -- "conversion failed: [Errno 21]
+             Is a directory: ..." -- and interpolating it into the middle of a Chinese
+             sentence produced "上次转换未能完成: conversion failed: ...。重试将再次安排…",
+             which a Chinese reader cannot parse. The raw text is still needed to
+             diagnose, so it is kept on its own labelled line rather than dropped.
+             Deliberately NO claim that the data was untouched: a failure inside
+             adoption is a documented untested case, so asserting it would be a guess. -->
+        <p
+          v-if="lastConversionFailed"
+          class="vault-db-note"
+          data-testid="vault-convert-failed"
+          role="alert"
+        >
+          上次转换未能完成。重试会再次安排在下次启动时进行。
+        </p>
+        <p
+          v-if="lastConversionFailed && lastConversionError"
+          class="vault-db-detail"
+          data-testid="vault-convert-failed-reason"
+        >
+          技术原因（供排查）：{{ lastConversionError }}
+        </p>
+        <button
+          v-if="!status.conversion_pending && status.conversion_supported"
+          data-testid="vault-convert"
+          :disabled="busy"
+          title="下次启动时加密数据库"
+          @click="stageConversion"
+        ><ShieldCheck :size="14" />下次启动时加密数据库</button>
+        <!-- Not supported in this configuration: say so instead of offering a
+             button whose request would defer forever. Updated 2026-10-18 after the
+             ordering fix: a CONVENIENCE vault now supplies the key at startup (boot
+             matrix case "convenience / conversion staged" lands), so the entrance is
+             offered for it. Two configurations remain unsupported and they have
+             DIFFERENT reasons, so the note must not blame one for the other:
+               * no vault and no SORA_DB_KEY -> there is no key source at all;
+               * a privacy vault -> sealed at startup, no key without the password. -->
+        <p
+          v-else-if="!status.conversion_pending && !status.conversion_supported"
+          class="vault-db-note"
+          data-testid="vault-convert-unsupported"
+          role="note"
+        >
+          <template v-if="status.exists && status.mode === 'privacy'">
+            当前配置下无法在启动时转换：隐私保险库在启动阶段是锁定的，拿不到数据库密钥，所以请求会一直延后。解锁保险库本身不会改变这一点——启动阶段永远没有密码。要加密数据，请在设置 SORA_DB_KEY 的安装上使用转换，或改用免密（便利）保险库。
+          </template>
+          <template v-else>
+            当前配置下无法在启动时转换：启动阶段没有任何可用的数据库密钥来源（既没有免密保险库，也没有 SORA_DB_KEY），所以请求会一直延后。设置 SORA_DB_KEY，或改用免密（便利）保险库，即可完成转换。
+          </template>
+        </p>
+        <!-- A staged request that keeps deferring must not repeat "next start"
+             forever. Updated 2026-10-18 after the ordering fix: a deferred result is
+             now expected only for a PRIVACY vault, which is sealed at startup so no
+             key exists then. The advice must not be "unlock the vault" -- unlocking
+             happens later in the SAME session, and the next startup is sealed again,
+             so that action changes nothing. The text names the real reason instead. -->
+        <p
+          v-else-if="lastConversionDeferred"
+          class="vault-db-note"
+          data-testid="vault-convert-deferred"
+          role="alert"
+        >
+          已记录，但上次启动时无法完成：启动阶段拿不到数据库密钥。隐私保险库在启动时是锁定的，而解锁只对当前这次会话有效——下次启动仍然拿不到钥匙。免密（便利）保险库没有这个问题。
+        </p>
+        <p v-else class="vault-db-note" data-testid="vault-convert-staged" role="status">
+          已记录：将在下次启动时把数据库转为加密文件。
+        </p>
+      </div>
       <div class="vault-actions">
         <button
           v-if="status.exists && !status.locked"
@@ -122,5 +317,17 @@ onMounted(() => void refresh());
 .vault-actions button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; }
 .vault-lock-button { border-color: #d8b0b6; background: #f7eced; color: #7d4550; }
 .vault-error { color: #a2535f; font-size: 12px; margin: 0; }
+.vault-db-warning { color: #a2535f; font-size: 13px; }
+.vault-db-note { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: #a2535f; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* The technical reason sits below its Chinese sentence, muted rather than alarming:
+   it is diagnostic material, not the message. `overflow-wrap: anywhere` matters here
+   because the value is an exception string that can contain a long path. */
+.vault-db-detail { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: #7a7f88; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vault-convert { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
+.vault-convert button {
+  display: inline-flex; align-items: center; gap: 6px; justify-content: center;
+  border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px;
+  background: #eaf3ed; color: #38634e; font-size: 12px;
+}
 .muted { color: var(--muted); font-size: 12px; }
 </style>

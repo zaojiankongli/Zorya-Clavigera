@@ -20,7 +20,12 @@ import pytest_asyncio
 from sora.application.vault_service import VaultService
 from sora.config import resolve_paths
 from sora.continuity import Vault
-from sora.store import apply_migrations, create_engine, dispose_engine
+from sora.store import (
+    EncryptedDatabaseWithoutKeyError,
+    apply_migrations,
+    create_engine,
+    dispose_engine,
+)
 from sora.store.db import _db_key, set_db_key_resolver
 from sora.store.sqlcipher_driver import driver_available
 
@@ -102,13 +107,15 @@ async def test_sealed_vault_blocks_new_engine_on_encrypted_file(
     await dispose_engine(eng)
     # Lock: the resolver now yields None; the file is encrypted, so a fresh
     # engine must fail closed rather than treat it as plaintext.
+    #
+    # The failure now lands in create_engine itself, as a NAMED condition
+    # (EncryptedDatabaseWithoutKeyError), instead of surfacing later as a codec
+    # error during migrations. The intent is unchanged -- fail closed, never read
+    # an encrypted file as plaintext -- and failing earlier with an explanation is
+    # strictly better than a 26-line "file is not a database" traceback.
     await service.lock(reason="lock_screen")
-    eng2 = await create_engine(app_paths.db_path)
-    try:
-        with pytest.raises(Exception):  # noqa: B017 - cipher error is required
-            await apply_migrations(eng2)
-    finally:
-        await dispose_engine(eng2)
+    with pytest.raises(EncryptedDatabaseWithoutKeyError):
+        await create_engine(app_paths.db_path)
 
 
 @pytest_asyncio.fixture

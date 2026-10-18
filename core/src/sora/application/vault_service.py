@@ -39,6 +39,22 @@ class VaultStatus:
     state: str  # sealed | unlocking | unlocked | locking | missing
     mode: str | None  # convenience | privacy | None
     last_error: str | None = None
+    #: Whether the live database file is actually encrypted, or None when it
+    #: could not be determined (no path wired in, or the file does not exist).
+    #:
+    #: This is reported because the vault state alone is a *reassuring
+    #: half-truth*: measured 2026-10-17, a privacy vault reports
+    #: state="unlocked" while the database holding the data still begins with the
+    #: plaintext SQLite header -- the engine is built at app.py:216 but the vault
+    #: is constructed at :287 and unlocked at :292, so no key exists when
+    #: ``create_engine`` asks, and nothing converts an existing database
+    #: afterwards. A user reading "已解锁 / 隐私锁定" had no way to tell.
+    #:
+    #: Reporting the fact is deliberately separate from *changing* it: converting
+    #: a plaintext database is a product decision (a naive reorder bricks
+    #: existing installs -- measured round 23), so this only makes the real state
+    #: visible.
+    db_encrypted: bool | None = None
 
     def to_payload(self) -> dict[str, Any]:
         return {
@@ -47,6 +63,7 @@ class VaultStatus:
             "mode": self.mode,
             "locked": self.state != "unlocked",
             "last_error": self.last_error,
+            "db_encrypted": self.db_encrypted,
         }
 
 
@@ -73,9 +90,14 @@ class VaultRekey:
 
 
 class VaultService:
-    def __init__(self, vault: Vault) -> None:
+    def __init__(self, vault: Vault, *, db_path: Any = None) -> None:
         self._vault = vault
         self._last_error: str | None = None
+        #: Optional live database path, used ONLY to report whether the file is
+        #: actually encrypted. Passing None (every test that does not care) makes
+        #: the status report db_encrypted=None -- "not determined" -- rather than
+        #: guessing a reassuring answer.
+        self._db_path = db_path
         self._register_db_key_resolver()
 
     def _register_db_key_resolver(self) -> None:
@@ -100,6 +122,31 @@ class VaultService:
         from sora.store.db import set_db_key_resolver
 
         set_db_key_resolver(None)
+
+    def close(self) -> None:
+        """Release the process-global hook this service installed.
+
+        ``__init__`` registers the page-key resolver in a module-level list that
+        outlives the object. Nothing removed it before, so a service that went
+        out of scope kept a closure holding a still-unlocked vault -- and the
+        next ``create_engine`` in the same process silently opened its database
+        ENCRYPTED. Measured 2026-10-17: constructing one VaultService and
+        dropping it left exactly one resolver registered, and a fresh database
+        created afterwards began with ciphertext instead of the SQLite header.
+
+        In production the service is long-lived for the whole Core process, so
+        this was invisible; it surfaced as a test that passed alone and failed in
+        the suite, which is the classic signature of a leak rather than a bad
+        assertion. Owning code -- and any test that constructs one -- should call
+        this when done.
+        """
+        self._unregister_db_key_resolver()
+
+    def __enter__(self) -> VaultService:
+        return self
+
+    def __exit__(self, *exc_info: object) -> None:
+        self.close()
 
     async def startup_unlock(self) -> VaultStatus:
         """Auto-unlock at Core start: convenience unlocks via DPAPI; privacy
@@ -197,17 +244,41 @@ class VaultService:
     def last_error(self) -> str | None:
         return self._last_error
 
+    def _database_is_encrypted(self) -> bool | None:
+        """Whether the live database file is encrypted, or None if unknown.
+
+        Decided by the FILE, not by the vault: a plaintext db with an unlocked
+        privacy vault is exactly the combination that misleads, and the header is
+        the only honest witness (the same reasoning ``backup.py`` uses when it
+        applies the key only to a file that is actually encrypted).
+
+        Returns None -- "cannot tell" -- rather than a guess when there is no
+        path, no file, or the header cannot be read.
+        """
+        path = self._db_path
+        if path is None:
+            return None
+        try:
+            if not path.exists():
+                return None
+            from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+            return not header_is_plaintext_sqlite(path)
+        except OSError:
+            return None
+
     def _status(self) -> VaultStatus:
+        encrypted = self._database_is_encrypted()
         exists = self._vault.exists()
         if not exists:
-            return VaultStatus(False, "missing", None, self._last_error)
+            return VaultStatus(False, "missing", None, self._last_error, encrypted)
         state = self._vault.state
         try:
             mode = self._vault.mode
         except (VaultError, ValueError, KeyError):
             mode = None
         state_value = str(state.value if isinstance(state, VaultState) else state)
-        return VaultStatus(True, state_value, mode, self._last_error)
+        return VaultStatus(True, state_value, mode, self._last_error, encrypted)
 
     def status(self) -> VaultStatus:
         return self._status()

@@ -27,6 +27,30 @@ class PlaintextDatabaseWithKeyError(RuntimeError):
     """
 
 
+class EncryptedDatabaseWithoutKeyError(RuntimeError):
+    """The database on disk is encrypted, but no page key is available yet.
+
+    11.6. Measured 2026-10-18 with real boots: after a conversion, starting Core
+    without the key fails inside the codec with ``file is not a database`` and exit
+    code 1 -- a traceback that names neither the cause nor the fix. The cause is
+    structural: ``open_store`` builds the engine BEFORE the vault is constructed, so
+    a vault-derived key cannot exist at that moment.
+
+    Measured again, and this is the part that matters for the message: a CONVENIENCE
+    vault does not rescue it either. The vault would unlock automatically via DPAPI,
+    but it is still constructed later, so a machine that holds the key cannot boot
+    its own encrypted database. Saying "a convenience vault unlocks automatically"
+    therefore described a remedy that does not work -- the wording now says so
+    instead of implying one.
+
+    Raised before the engine is built, for the same reason as
+    :class:`PlaintextDatabaseWithKeyError`: a named condition with an explanation
+    beats a codec traceback. It is a refusal, not a fallback -- opening an encrypted
+    file as plaintext would either fail later anyway or, worse, look like an empty
+    database and invite a "recover" that overwrites it.
+    """
+
+
 class SchemaTooNewError(RuntimeError):
     """The database is a LATER generation than this binary understands.
 
@@ -410,6 +434,26 @@ async def create_engine(db_path: Path) -> AsyncEngine:
             connect_args={"async_creator_fn": _aiosqlite_encrypted_creator},
         )
     else:
+        # No key available yet. If the file on disk is encrypted, opening it as
+        # plaintext fails inside the codec with "file is not a database" -- an
+        # unactionable traceback for a user whose vault is fine but is constructed
+        # later in startup (measured 2026-10-18: after a conversion, a keyless boot
+        # exits 1 with exactly that message). Name the condition instead.
+        from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+        if (
+            db_path.exists()
+            and db_path.stat().st_size > 0
+            and not header_is_plaintext_sqlite(db_path)
+        ):
+            raise EncryptedDatabaseWithoutKeyError(
+                f"{db_path.name} is an encrypted database, but no page key is "
+                "available at this point in startup. This is a known ordering "
+                "limitation, not a damaged file: the engine is built before the "
+                "vault is loaded, so the key cannot exist yet -- for either vault "
+                "mode, including a convenience vault that would unlock without a "
+                "password. Nothing was modified."
+            )
         engine = create_async_engine(_sqlite_url(db_path))
 
     @event.listens_for(engine.sync_engine, "connect")

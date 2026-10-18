@@ -83,6 +83,7 @@ from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
+    EncryptedDatabaseWithoutKeyError,
     PlaintextDatabaseWithKeyError,
     SchemaTooNewError,
     apply_migrations,
@@ -93,10 +94,12 @@ from sora.store import (
     write_app_meta,
 )
 from sora.store.backup import (
+    apply_pending_conversion,
     apply_pending_restore,
     create_backup,
     list_backups,
     open_backup_read_only,
+    stage_conversion,
     stage_restore,
     verify_backup,
 )
@@ -181,6 +184,22 @@ logger = logging.getLogger("sora")
 CONTROLLED_STEP_POLICY = ControlledCallPolicy()
 
 
+def _live_database_is_encrypted(db_path: Path) -> bool:
+    """Whether the database on disk is an encrypted file (11.6).
+
+    A missing or zero-length file is NOT encrypted: there is nothing to decrypt and
+    a fresh database is created in plaintext unless an explicit key asks otherwise.
+    This mirrors the probes in ``create_engine`` and ``apply_pending_conversion`` so
+    the three agree about the same file -- an earlier round was burned by two code
+    paths disagreeing about a half-written file.
+    """
+    from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+    if not db_path.exists() or db_path.stat().st_size == 0:
+        return False
+    return not header_is_plaintext_sqlite(db_path)
+
+
 async def open_store(
     *,
     data_dir: str | Path | None = None,
@@ -212,6 +231,68 @@ async def open_store(
             )
         else:
             logger.warning("applied pending restore: %s", pending)
+
+    # A staged plaintext -> encrypted conversion (11.6) also runs here, and for the
+    # same reason: it REPLACES the database file, so it must happen before any
+    # engine exists. Doing it in-process was measured to be unsafe -- with an idle
+    # engine the swap succeeds and then that engine can never open the file again
+    # ("file is not a database"), because create_engine decides plaintext-vs-
+    # encrypted when it is built. Hence: stage now, apply on the next start.
+    #
+    # The vault is brought up HERE, before the engine, for the same "before any
+    # engine exists" reason. Measured 2026-10-18: with the vault constructed later
+    # (its previous position, in run_forever) an encrypted database could not be
+    # opened at all -- not even with a convenience vault that unlocks itself via
+    # DPAPI -- because the key simply did not exist yet. A machine holding the key
+    # was locked out of its own data, and a staged conversion could never land
+    # (its marker was re-deferred on every start).
+    #
+    # Exposure rule, in ONE place (immediately before the engine is built): the
+    # vault's key stays exposed only while the live database is actually encrypted.
+    # Exposing it for a plaintext database would trip PlaintextDatabaseWithKeyError
+    # and refuse to start -- the bricking measured in §6.23. The resolver's own
+    # contract already yields None when there is no key to give; this extends that
+    # to "no key is USABLE here", which is the honest answer for a plaintext file.
+    #
+    # Measured 2026-10-18: a convenience vault DOES expose a key even on a plaintext
+    # database, so this rule is load-bearing, not theoretical. An earlier version of
+    # this change also withdrew the key BEFORE the conversion; that copy was
+    # redundant (a mutation removing it alone survived), so it is gone -- one
+    # authority, so removing it cannot silently leave the other one in charge.
+    vault_service = None
+    if paths.vault_path.exists():
+        vault_service = VaultService(Vault(paths.vault_path), db_path=paths.db_path)
+        await vault_service.startup_unlock()
+
+    try:
+        from sora.store.db import _db_key
+
+        pending_conversion = apply_pending_conversion(paths, _db_key())
+    except Exception as exc:  # noqa: BLE001 - a staged job must never block boot
+        logger.error("pending conversion could not be applied: %s", exc)
+        pending_conversion = None
+    if pending_conversion is not None:
+        if pending_conversion.get("deferred"):
+            # No key yet (sealed privacy vault): the marker is kept, so this lands
+            # on a later start once the vault is unlocked. Same rule as restore.
+            logger.warning(
+                "pending conversion deferred until a database key is available: %s",
+                pending_conversion,
+            )
+        else:
+            logger.warning("applied pending conversion: %s", pending_conversion)
+
+    # The single exposure authority, immediately before the engine is built. A
+    # failed or deferred conversion leaves a PLAINTEXT file: exposing the key then
+    # would turn a recoverable non-conversion into a refusal to start, so it is
+    # withdrawn. Measured: a convenience vault DOES hand out a key for a plaintext
+    # database, so without this the common "vault created, database still plaintext"
+    # install would refuse to start -- the §6.23 bricking.
+    if vault_service is not None and not _live_database_is_encrypted(paths.db_path):
+        from sora.store.db import set_db_key_resolver
+
+        set_db_key_resolver(None)
+
     try:
         engine = await create_engine(paths.db_path)
     except PlaintextDatabaseWithKeyError:
@@ -219,8 +300,13 @@ async def open_store(
         # A bare traceback buries the one sentence that tells the user what to
         # do (measured: 26 lines of stack with the explanation last), and the
         # remedy -- unset the key -- is the opposite of what the documented
-        # override suggested. Say it in the log, then re-raise so the process
-        # still exits nonzero rather than continuing with no database.
+        # override suggested.
+        #
+        # Exit WITHOUT a traceback. Measured 2026-10-18: the shell never sees the
+        # log -- the Rust supervisor reports only the last 12 lines of output, and
+        # a re-raise put 10 of those 12 in front of the sentence. This condition is
+        # fully understood and the sentence is the whole story, so the clean exit is
+        # what the operator should read. The process still exits nonzero.
         logger.error(
             "refusing to start: a page key is configured but %s is not an "
             "encrypted database. SQLCipher cannot read a plaintext file, and "
@@ -229,7 +315,31 @@ async def open_store(
             "keep using this data.",
             paths.db_path.name,
         )
-        raise
+        raise SystemExit(1) from None
+    except EncryptedDatabaseWithoutKeyError:
+        # 11.6, the mirror image of the case above: the database on disk IS
+        # encrypted but no page key is available yet. Measured 2026-10-18: this is
+        # what a converted install looks like when it restarts, and the raw failure
+        # was `file is not a database` after 26 lines of stack -- naming neither the
+        # cause nor the fix, for a user whose vault is fine. The vault is built later
+        # in startup (open_store returns before it), so this is a structural ordering
+        # condition, not a corrupted file.
+        #
+        # Exit WITHOUT a traceback, unlike the sibling case above which re-raises.
+        # Measured: the shell never sees the log -- the Rust supervisor reports only
+        # the last 12 lines of output, and a re-raise puts eleven stack frames in
+        # front of the explanation, so the operator-facing error banner is mostly
+        # frames. This condition is fully understood and the sentence is the whole
+        # story, so a clean single-line exit is what the user should read.
+        logger.error(
+            "refusing to start: %s is encrypted but no page key is available at "
+            "this point in startup. This is a known ordering limitation, not a "
+            "damaged file -- the engine is built before the vault is loaded, so the "
+            "key cannot exist yet for either vault mode (a convenience vault "
+            "unlocking without a password does not help here). Nothing was modified.",
+            paths.db_path.name,
+        )
+        raise SystemExit(1) from None
     try:
         applied = await apply_migrations(engine)
     except SchemaTooNewError as exc:
@@ -237,6 +347,12 @@ async def open_store(
         # not. Say what is new, what this build knows, and that nothing was
         # written -- an operator reading the log must be able to act on it
         # without re-deriving the state from the schema.
+        #
+        # Exit WITHOUT a traceback, for a measured reason: the shell sees only the
+        # last 12 lines of output, and a re-raise left 9 of them as stack frames
+        # with this sentence ENTIRELY outside the window -- so the reassurance that
+        # nothing was written never reached the user, on the one failure where
+        # "your data is intact" is the thing they most need to know.
         logger.error(
             "refusing to open a database from a later schema generation: %s "
             "(this build knows up to %s; unrecognised: %s). Nothing was written.",
@@ -244,7 +360,7 @@ async def open_store(
             exc.binary_generation,
             ", ".join(exc.unknown) or "(none named)",
         )
-        raise
+        raise SystemExit(1) from None
     await write_app_meta(engine, core_version=__version__, protocol_v=PROTOCOL_V)
     return paths, engine, applied
 
@@ -288,7 +404,7 @@ async def run_forever(
     # 11.6: auto-unlock at startup (convenience via DPAPI; privacy stays
     # sealed until the user supplies the password). A failed unlock is
     # recorded and the vault left byte-identical — never an empty-db overwrite.
-    vault_service = VaultService(vault)
+    vault_service = VaultService(vault, db_path=paths.db_path)
     vault_status = await vault_service.startup_unlock()
     if vault_status.exists and vault_status.state != "unlocked":
         logger.warning(
@@ -565,6 +681,13 @@ async def run_forever(
                 paths, bid, confirm_overwrite=confirm_overwrite
             ),
             "inspect": lambda bid: open_backup_read_only(paths, bid),
+            # 11.6: queue the plaintext -> encrypted conversion for the NEXT start.
+            # It cannot run now -- see VAULT_STAGE_CONVERSION's docstring -- so the
+            # command only stages, and apply_pending_conversion performs it in
+            # open_store() before the engine opens.
+            "stage_conversion": lambda confirm: stage_conversion(
+                paths, confirm_plaintext_expiry=confirm
+            ),
         },
         paths=paths,
     )

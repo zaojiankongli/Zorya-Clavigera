@@ -277,6 +277,73 @@ async function main() {
     await page.locator("p.mono").filter({ hasText: "lineage" }).first().waitFor({ timeout: 15000 });
     step("settings: lineage identity", true);
 
+    // 7b. settings: the vault panel reports the DATABASE's real encryption state.
+    // A privacy vault can be unlocked over a plaintext database (the engine opens
+    // before the vault exists), so "已解锁 / 隐私锁定" alone reads as "protected"
+    // while the data on disk is not. The panel now renders a 数据库 row driven by
+    // `db_encrypted`; this step proves that row reaches the DOM in a real browser.
+    //
+    // Asserted structurally via data-testid rather than by the Chinese copy, per
+    // AGENTS.md: copy moves, testids are the contract. Either the plaintext or the
+    // encrypted variant must be present once Core has answered -- the point is
+    // that the fact is surfaced at all, not which answer this machine gives.
+    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
+    await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
+    // Wait for Core's vault.status reply to populate the panel (状态 row present).
+    await page.locator(".vault-state").first().waitFor({ timeout: 20000 });
+    const dbRow = page.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
+    await dbRow.first().waitFor({ timeout: 20000 });
+    const dbText = (await dbRow.first().innerText()).replace(/\s+/g, " ").trim();
+    if (!dbText) {
+      throw new Error("the vault panel rendered a database row with no text");
+    }
+    // If it says plaintext, the explanatory note must be shown too -- a bare
+    // warning without the consequence ("locking the vault does not make this data
+    // unreadable") is the half-truth this change exists to remove.
+    // `.first()`: the panel legitimately renders more than one note now (the
+    // plaintext warning AND the conversion-limitation note), and a strict locator
+    // fails on multiple matches.
+    if (await page.locator('[data-testid="vault-db-plaintext"]').count()) {
+      await page.locator(".vault-db-note").first().waitFor({ timeout: 5000 });
+    }
+    step("settings: vault panel reports database encryption", true);
+    await page.screenshot({ path: path.join(artifacts, "04b-settings-vault.png"), fullPage: true });
+
+    // 7c. settings: the conversion entrance, and its KNOWN LIMITATION.
+    //
+    // Measured 2026-10-18 with real double boots: a staged conversion cannot run
+    // at startup in either vault mode, because the conversion step precedes vault
+    // initialisation and no page key exists at that moment. Core now reports
+    // `conversion_supported`, and this journey runs WITHOUT SORA_DB_KEY -- so the
+    // correct behaviour here is: no button, and a note explaining the limitation.
+    // Asserting that is more valuable than clicking a control that cannot work.
+    if (await page.locator('[data-testid="vault-db-plaintext"]').count()) {
+      if (await page.locator('[data-testid="vault-convert"]').count()) {
+        // Supported configuration (an explicit SORA_DB_KEY): exercise the entrance.
+        const convert = page.locator('[data-testid="vault-convert"]');
+        page.once("dialog", (dialog) => dialog.accept());
+        await convert.click();
+        await page
+          .locator('[data-testid="vault-convert-staged"]')
+          .waitFor({ timeout: 20000 });
+        step("settings: conversion staged from the vault panel", true);
+      } else {
+        // Unsupported configuration: the limitation must be stated, not promised.
+        await page
+          .locator('[data-testid="vault-convert-unsupported"]')
+          .waitFor({ timeout: 20000 });
+        step("settings: conversion limitation stated instead of a dead button", true);
+      }
+    } else {
+      // The database is already encrypted on this run; the entrance must NOT be
+      // offered (it exists only for plaintext), so assert its absence instead.
+      const count = await page.locator('[data-testid="vault-convert"]').count();
+      if (count !== 0) {
+        throw new Error("conversion entrance offered for an already-encrypted database");
+      }
+      step("settings: conversion entrance correctly absent for encrypted db", true);
+    }
+
     // 8. settings: memory search responds.
     // The old wait accepted any body text containing "遗忘", which the panel renders
     // regardless of the search -- an assertion that cannot fail. A row inside
