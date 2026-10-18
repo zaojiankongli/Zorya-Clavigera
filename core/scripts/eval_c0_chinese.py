@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import shutil
 import tempfile
 from pathlib import Path
 
@@ -18,9 +19,33 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 
 
 async def run_all() -> int:
+    """Own the scratch directory, so a run cannot leave one behind.
+
+    `pin_scratch_root()` moves the root out of the worktree only when a base
+    outside it accepts file creation, and an ad-hoc shell-launched child may have
+    no such base (measured 2026-10-18: every candidate answered PermissionError
+    from a plain `uv run python`). When the pin gives up, `mkdtemp` falls back to
+    os.curdir and the `sora-c0-eval-*` directory lands in `core/` -- which is the
+    litter that showed up in this worktree for many rounds, attributed to "another
+    agent's eval run" because nothing here said otherwise.
+
+    The try/finally covers the exception path too, and `dispose_engine` moved in
+    here for the same reason it did in `loop_lag.py` (round 43): leaving it inside
+    the body meant an early abort skipped it and the engine kept the file handle.
+    """
     pin_scratch_root()
     tmp = Path(tempfile.mkdtemp(prefix="sora-c0-eval-"))
-    engine = await create_engine(tmp / "state.db")
+    engine = None
+    try:
+        engine = await create_engine(tmp / "state.db")
+        return await _run_all(engine, tmp)
+    finally:
+        if engine is not None:
+            await dispose_engine(engine)
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+async def _run_all(engine, tmp: Path) -> int:  # type: ignore[no-untyped-def]
     await apply_migrations(engine)
     cog = CognitionStore(engine)
     results: list[tuple[str, bool, str]] = []
@@ -110,8 +135,6 @@ async def run_all() -> int:
     projects = await act.list_projects()
     ok = any(p["current_version"] >= 1 for p in projects)
     results.append(("CN-08 共同故事", ok, ""))
-
-    await dispose_engine(engine)
 
     print("C0 Chinese Evaluation")
     print("-" * 48)

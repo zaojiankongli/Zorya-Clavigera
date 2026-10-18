@@ -7,6 +7,7 @@ every other task stalls for its duration. This measures both.
 from __future__ import annotations
 
 import asyncio
+import shutil
 import statistics
 import sys
 import tempfile
@@ -20,10 +21,25 @@ sys.path.insert(0, str(ROOT / "src"))
 
 
 async def main() -> None:
+    """Own the scratch directory, so the probe does not leak one per run.
+
+    `pin_scratch_root()` only redirects when a base outside the worktree accepts
+    file creation; an ad-hoc shell-launched child may have none, and then
+    `mkdtemp` falls back to os.curdir. The try/finally removes the directory on
+    either path -- measured 2026-10-18, this probe left `sora-vault-*` behind
+    every time it ran.
+    """
     pin_scratch_root()
+    tmp = Path(tempfile.mkdtemp(prefix="sora-vault-"))
+    try:
+        await _measure(tmp)
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
+async def _measure(tmp: Path) -> None:
     from sora.continuity.vault import SCRYPT_N, Vault
 
-    tmp = Path(tempfile.mkdtemp(prefix="sora-vault-"))
     vault = Vault(tmp / "vault.json")
     print(f"scrypt N={SCRYPT_N} r=8 p=1")
 
