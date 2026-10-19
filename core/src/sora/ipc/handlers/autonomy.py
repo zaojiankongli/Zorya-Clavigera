@@ -197,6 +197,20 @@ async def goal_list(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("goal.state", {"goals": goals})
 
 
+async def _broadcast_goal(ctx: Any, goal: dict[str, Any]) -> None:
+    """Tell EVERY window that a goal changed, not just the one that asked.
+
+    The reply of a command reaches only its requester. A goal, though, belongs to
+    the relationship: a proposal made in one window (or by the companion's own
+    step) has to appear in the other one, or the user has to reload to see it. The
+    shell reacts to this event by re-reading the lists, so the payload only has to
+    name the goal.
+    """
+    try:
+        await ctx.emit("goal.state", {"goal": goal})
+    except Exception:  # noqa: BLE001 - a failed push must not fail the command
+        return
+
 async def goal_advance(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.goals is None:
         return make_error("unavailable", "goals not initialized")
@@ -204,6 +218,7 @@ async def goal_advance(ctx: Any, envelope: Envelope) -> Envelope:
     goal = await ctx.goals.advance_goal(gid)
     if goal is None:
         return make_error("goal_error", "not found")
+    await _broadcast_goal(ctx, goal)
     return make_conversation_event("goal.state", {"goal": goal})
 
 
@@ -225,6 +240,7 @@ async def goal_status(ctx: Any, envelope: Envelope) -> Envelope:
         )
     except ValueError as exc:
         return make_error("goal_error", str(exc))
+    await _broadcast_goal(ctx, goal)
     return make_conversation_event("goal.state", {"goal": goal})
 
 
@@ -251,6 +267,7 @@ async def goal_propose(ctx: Any, envelope: Envelope) -> Envelope:
         )
     except ValueError as exc:
         return make_error("goal_error", str(exc))
+    await _broadcast_goal(ctx, goal)
     return make_conversation_event("goal.state", {"goal": goal})
 
 
@@ -267,6 +284,7 @@ async def goal_accept(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("goal_error", str(exc))
     if goal is None:
         return make_error("goal_error", "not found")
+    await _broadcast_goal(ctx, goal)
     return make_conversation_event("goal.state", {"goal": goal})
 
 

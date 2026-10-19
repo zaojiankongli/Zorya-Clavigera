@@ -7,6 +7,7 @@ import { Monitor, ArrowUpRight, RotateCw, Palette, PanelLeftClose, PanelLeftOpen
 // vault panels no longer costs every start-up their parse + CSS. Each of these is
 // a local file served from disk, so the chunk arrives on the first click.
 import PresenceScene from "./components/PresenceScene.vue";
+import GoalCard from "./components/GoalCard.vue";
 import AppNavigation from "./components/AppNavigation.vue";
 import ChatPane from "./components/ChatPane.vue";
 import OnboardingPanel from "./components/OnboardingPanel.vue";
@@ -43,6 +44,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   // a second 2.5s core_status poll and a second reading of the SAME facts in one
   // window. It now renders the state of this instance instead.
   initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError,
+  goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal,
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
@@ -144,6 +146,19 @@ function navigate(id: string) {
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
           <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
+          <!-- Goals (11.5): her proposals and her reasons were invisible until this
+               card existed. It only shows when there is something to say. -->
+          <GoalCard
+            v-if="authed && (goals.length || goalProposals.length || goalExplanation || goalError)"
+            :goals="goals"
+            :proposals="goalProposals"
+            :explanation="goalExplanation"
+            :explained="goalExplained"
+            :busy="goalBusy"
+            :error="goalError"
+            :accept="acceptGoal"
+            :explain="explainGoal"
+          />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend" />
           <div class="conversation-footer"><span>{{ onboarding?.nickname ? `${onboarding.nickname}与早空` : '你与早空' }}</span><span>{{ health?.providers.chat?.includes('disabled') ? '离线模式' : '本机保存' }}</span></div>
         </section>

@@ -48,6 +48,26 @@ type CoreStatus = {
   webview_data_dir?: WebviewDataDirNotice | null;
 };
 type Health = { status: string; db_ok: boolean; providers: Record<string, string>; core_version: string };
+/** One goal row as Core returns it (goal.list / goal.state). */
+export type GoalRow = {
+  goal_id: string;
+  title: string;
+  kind?: string;
+  status?: string;
+  owner?: string;
+  success_criteria?: string;
+  parent_id?: string | null;
+  steps?: { status?: string; title?: string; body?: string }[];
+};
+
+/** §14's explanation: the goal, the ancestor chain, the next concrete step. */
+export type GoalExplanation = {
+  goal?: GoalRow;
+  lineage?: { goal_id: string; title: string; kind?: string }[];
+  next_step?: { title?: string; body?: string; status?: string } | null;
+  active_goal_count?: number;
+};
+
 export type ChatMessage = {
   id: string;
   role: string;
@@ -210,6 +230,18 @@ export function useCompanion() {
   const presentation = ref<PresentationState | null>(null);
   const wsState = ref("idle");
   const error = ref("");
+  // Goals (11.5): Core has had propose -> accept -> explain over IPC for a long
+  // time, and the shell used NONE of it, so her proposals and her reasons were
+  // invisible. These three refs are the whole surface.
+  const goals = ref<GoalRow[]>([]);
+  const goalProposals = ref<GoalRow[]>([]);
+  const goalExplanation = ref<GoalExplanation | null>(null);
+  // Whether an explanation was ASKED for. Core answers null when there is
+  // nothing to explain (no active goal), and "asked and got nothing" must not
+  // look like "never asked".
+  const goalExplained = ref(false);
+  const goalBusy = ref(false);
+  const goalError = ref("");
   const messages = ref<ChatMessage[]>([]);
   const conversationId = ref<string | null>(null);
   const activeRunId = ref<string | null>(null);
@@ -347,6 +379,68 @@ export function useCompanion() {
       void refreshInitiatives();
     } finally {
       initiativeBusy.value = false;
+    }
+  }
+
+  // ---- Goals (11.5) -------------------------------------------------------
+  // Two lists, because the store keeps them apart: a proposal is a CANDIDATE
+  // (she suggested it, nobody agreed yet) and an active goal is a decision the
+  // user already took. Merging them into one list would be exactly the
+  // "everything is one to-do list" the goal design refuses.
+  async function refreshGoals() {
+    if (!authed.value) return;
+    try {
+      // Three lists, because the store's vocabulary has three relevant states:
+      // candidate (her proposal, nobody agreed yet), accepted (agreed, not started)
+      // and active (in progress). The first two requests are ONE list for the
+      // user: a goal the user just accepted is already "ours" even before it is
+      // advanced, and listing only 'active' made an accepted goal vanish from
+      // the screen at the exact moment the user said yes.
+      const [active, accepted, candidates] = await Promise.all([
+        send("goal.list", { status: "active" }, ["goal.state"]),
+        send("goal.list", { status: "accepted" }, ["goal.state"]),
+        send("goal.list", { status: "candidate" }, ["goal.state"]),
+      ]);
+      goals.value = [
+        ...((active.payload.goals as GoalRow[] | undefined) ?? []),
+        ...((accepted.payload.goals as GoalRow[] | undefined) ?? []),
+      ];
+      goalProposals.value = (candidates.payload.goals as GoalRow[] | undefined) ?? [];
+    } catch (cause) {
+      // A stale list is not an honest answer while the user is about to accept
+      // something, so the failure says so instead of silently showing old rows.
+      goalError.value = String(cause);
+    }
+  }
+
+  async function acceptGoal(goalId: string) {
+    goalBusy.value = true;
+    goalError.value = "";
+    try {
+      await send("goal.accept", { goal_id: goalId }, ["goal.state"]);
+      // Re-read rather than patching locally: the store may refuse for a reason
+      // of its own (a criterion nobody can check), and the shell must not show a
+      // state Core disagrees with.
+      await refreshGoals();
+    } catch (cause) {
+      goalError.value = String(cause);
+      await refreshGoals();
+    } finally {
+      goalBusy.value = false;
+    }
+  }
+
+  async function explainGoal(goalId?: string) {
+    goalBusy.value = true;
+    goalError.value = "";
+    try {
+      const reply = await send("goal.explain", goalId ? { goal_id: goalId } : {}, ["goal.explain"]);
+      goalExplanation.value = (reply.payload.explanation as GoalExplanation | undefined) ?? null;
+      goalExplained.value = true;
+    } catch (cause) {
+      goalError.value = String(cause);
+    } finally {
+      goalBusy.value = false;
     }
   }
 
@@ -650,6 +744,15 @@ export function useCompanion() {
           syncActiveRun();
         }
       }
+    } else if (reply.type === "goal.state" && !reply.reply_to) {
+      // Core pushes the goal it just changed. ONLY the broadcast counts: the
+      // reply to our own goal.list carries the same event type, and reacting to
+      // it would make every list read trigger another one (measured: a request
+      // storm that never settled). Re-read the lists instead of patching them
+      // locally: a locally-patched list would claim a state Core does not hold.
+      if (p.goal || p.goals) void refreshGoals();
+    } else if (reply.type === "goal.explain" && !reply.reply_to) {
+      goalExplanation.value = (p.explanation as GoalExplanation | undefined) ?? null;
     } else if (reply.type === "tool.approval_required") {
       const id = p.operation_id as string;
       if (id && !pendingApprovals.value.some((item) => item.operation_id === id)) {
@@ -717,6 +820,7 @@ export function useCompanion() {
             void request("presentation.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
+            void refreshGoals();
             // The ack carries boot_id + event_seq (R7): the reconnect contract's
             // detection half. The query half is refreshRecentSteps.
             reconcileSteps(reply.payload as { boot_id?: string; event_seq?: number });
@@ -976,6 +1080,7 @@ export function useCompanion() {
     skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
+    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
