@@ -8,6 +8,8 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 
 # 进度与问题汇总（2026-10-19）
 
+> **想先看结论**：新的「现状快照」在 @B@status-20260720.md@B@（一页读完：已解决什么、已验证什么、还欠什么、你怎么自己测）。本文是它的底稿与索引。
+
 ## 0. 取证边界
 
 - 本文只做**汇总**：读 git、读文档、读 Lead 留在 `dist/` 的后台日志。**没有**运行 pytest / ruff / `pnpm build` / `cargo test` / 任何 e2e。
