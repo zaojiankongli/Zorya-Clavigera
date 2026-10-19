@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3165 passed / 9 skipped / 0 failed**（697.17s，P-18 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3174 passed / 9 skipped / 0 failed**（951.27s，P-19 目标面之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -111,7 +111,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed / 9 skipped / 0 failed（697.17s；提示挪位后复跑 662.63s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed / 9 skipped / 0 failed（951.27s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -392,6 +392,13 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **顺带修掉的不一致**：失败原因此前只在当次会话里（刷新后只剩「未完成」）。现在 `ConversationStore.snapshot()` 把失败助手消息的 run 错误带进 payload（只查失败行），壳再翻译成中文句子。
 - **测试**：新 `tests/test_chat_qq_style_bubble.py`（5）、`tests/test_history_carries_run_error.py`（3）；旧断言被**改写**而非删除（`test_reply_burst.py`、`model-failure.e2e.mjs`），改写处都写了理由。e2e：model-failure 7 步、ui 12、memory 13、appearance 14 全过；全量 **3165 passed / 9 skipped / 0 failed（662.63s）**。新包 `dist/sora-portable-5/`。见 `qq-style-chat-bubble-20261019.md`。
 - **边界**：没去掉 Core 的逐字推送（只是不渲染中间态）；等待期间只有那一行提示与悬浮窗的「正在回应你」。
+### P-19【P1，已修 2026-10-19】目标面：Core 早有目标生命周期，壳一次都没用过
+
+- **缺的是什么（不是「少个面板」）**：Core 侧 `goal.propose / goal.accept / goal.explain / goal.list` 早就通了；而 `shell/src` 里 `goal` 只出现在注释里。后果：**她的提案用户看不见**——而 store 规定没有成功条件的提案不能被采纳（§4），所以看不见的提案=永远无法被同意；也没人能问「她现在在忙什么、为什么是这个」。路线图早就写着「壳侧无提案 UI / 壳侧无解释 UI」。
+- **已做**：① 壳：`GoalCard.vue`（新）+ composable 的 `acceptGoal/explainGoal/refreshGoals` + 对话栏里的卡片（她的提议含「算完成的条件」、正在推进的每条一个「为什么是这件事」、解释块含血脉与下一步）；② Core：`autonomy.py` 的四个改目标的命令现在 `ctx.emit("goal.state", ...)` **推给所有窗口**——命令应答只回到请求方，实测没有广播时提案在另一个窗口**不出现**。
+- **过程中量到的三个真问题**：① 同一种事件类型不能都当广播（`goal.state` 既是查询应答也是变更通知，第一版都当广播 → **请求风暴**，e2e 里表现为一次读都没完成）→ 现在只认没有 `reply_to` 的帧；② 采纳把状态改成 `accepted`，而壳只读 `active` → 用户点采纳的瞬间**目标从屏幕消失** → 现在读三份状态、显示两份列表；③ `goal.explain` 不带 id 解释的是「她现在在忙的那个」，刚采纳还没开始的目标会得到「她现在没有正在推进的目标」→ 每条目标各有一个解释自己的按钮，并区分「答 null」与「没问过」。
+- **测试**：`tests/test_goal_broadcast.py`（3，Core 广播行为）+ `tests/test_goal_surface_wiring.py`（6，壳侧接线静态）；真浏览器旅程 `core/scripts/e2e_goal.py` 6 步 `GOAL_UI_E2E_OK`（第二个 WS 客户端提提案 → 壳里出现 → 点采纳 → 进入目标列表 → 点「为什么是这件事」→ 解释里有它）；**全量 3174 passed / 9 skipped / 0 failed（951.27s）**，其余四条 e2e（ui 12 / memory 13 / appearance 14 / model-failure 7）全过；新包 `dist/sora-portable-6/`。见 `goal-surface-20261019.md`。
+- **边界**：卡片只展示不新建（提目标仍是 Core 的事）；解释内容是 Core 现成行的组合，没有新推理；没做「先不」按钮（store 侧没有「拒绝候选」的语义）。
 ## 5. 合并/提交计划
 
 ### 5.0 已执行（2026-10-19，本树绿之后）
