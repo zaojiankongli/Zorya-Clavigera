@@ -293,10 +293,24 @@ async def test_a_trailing_separator_does_not_leave_an_empty_bubble(rig, events) 
     ]
 
 
-def test_the_shell_labels_a_reply_that_is_still_being_typed() -> None:
+def test_the_shell_shows_no_loading_bubble_while_a_reply_is_still_being_typed() -> None:
+    """QQ-style (2026-10-19, the user's own request): no placeholder bubble.
+
+    The old pane put an empty bubble with 「正在输入…」 in the conversation while a
+    reply was still arriving. The user asked for QQ's behaviour instead: the bubble
+    appears when the reply is finished, and the only hint while waiting is a small
+    line next to the input box. The store keeps the streaming row (that is where
+    the text accumulates); the PANE is what hides it.
+    """
     pane = SHELL_CHAT_PANE.read_text(encoding="utf-8")
-    assert "'正在输入…'" in pane
-    assert "'正在回应'" in pane
+    assert "visibleMessages" in pane, "the pane must filter the streaming row out"
+    assert 'role === "assistant" && m.status === "streaming"' in pane
+    assert "早空正在输入…" in pane, "the waiting hint belongs next to the composer"
+    assert 'data-testid="typing-hint"' in pane
+    # The old in-conversation wording must be gone: those two strings were only
+    # ever shown on a placeholder bubble.
+    assert "正在输入…" not in pane.replace("早空正在输入…", "")
+    assert "正在回应" not in pane
 
 
 def test_the_shell_plays_bubbles_of_one_run_in_order() -> None:

@@ -1,0 +1,60 @@
+---
+feature: qq-style-chat-bubble
+status: 已实现——按用户要求改成 QQ 那种：等待时没有加载气泡，回复整段出现；等待提示挪到输入框旁
+updated: 2026-10-19
+baseline: HEAD 7361656 + 本片改动
+sources: 用户原话「我不喜欢那个他回复会加载那种气泡 发了就发了 没发就没发」「学习qq那种的」
+---
+
+# 聊天气泡改成 QQ 那种：没有加载气泡，回复整段出现
+
+## 1. 用户要的是什么
+
+原话：「聊天的时候我不喜欢那个他回复会加载那种气泡，发了就发了，没发就没发」，补充：「学习qq那种的」。
+
+原来的实现：她一开始回话，界面就**立一个空气泡**（正文是「…」，下面一行小字「正在输入…」/「正在回应」），
+然后文字一个字一个字填进去；失败时那个泡还是空的，只有「未完成」。
+
+QQ 的做法（这次要学的）：**对话里不留占位气泡**，消息说完才出现一个完整气泡；等待时只有输入框旁边
+一行很轻的「对方正在输入…」。
+
+## 2. 改了什么
+
+| 位置 | 改动 | 为什么 |
+| --- | --- | --- |
+| `shell/src/components/ChatPane.vue` | 新增 `visibleMessages`：**仍在流式中的助手行不渲染**；正文只在有内容时渲染；`chat-st` 只剩「已停止 / 未完成」 | 占位气泡就是用户不要的东西；空正文渲染出来也是它 |
+| 同上 | 输入框旁新增 `data-testid="typing-hint"` 的「早空正在输入…」（`responding` 由消息列表推导，不新增 prop） | 等待提示要有，但不在对话里 |
+| `shell/src/composables/useCompanion.ts` | 终态 `run_state(error)` → `message.errorText`（P-17 已做）；**历史快照**里的失败消息也用 `describeRunError` 翻译 | 失败轮次必须自己说原因 |
+| `core/src/sora/application/conversation.py` | `snapshot()` 把**失败助手消息的 run 错误**带进 payload（只查失败行） | 刷新后失败原因不能丢：原因在 run 上，消息本身是空的 |
+
+## 3. 顺带修掉的一个不一致
+
+失败原因此前只存在于**当次会话**里：刷新历史后，失败轮次只剩「未完成」——因为壳读的是
+`core.snapshot`，而原因存在 `runs.error` 上、消息行是空的。现在 `snapshot()` 会把失败那一行的
+run 错误带出来，壳再翻译成中文句子。
+
+## 4. 门禁读数
+
+```text
+uv run pytest -q -o asyncio_mode=auto ../tests/test_chat_qq_style_bubble.py     # 5 passed（新）
+uv run pytest -q -o asyncio_mode=auto ../tests/test_history_carries_run_error.py  # 3 passed（新）
+uv run pytest -q -o asyncio_mode=auto ../tests/test_reply_burst.py                 # 旧断言已按新产品行为改写
+uv run python scripts/e2e_model_failure.py   # 7 步 MODEL_FAILURE_UI_E2E_OK（断言已按新行为改写）
+uv run python scripts/e2e_ui.py              # 12 步 SHELL_UI_E2E_OK
+uv run python scripts/e2e_memory.py          # 13 步 SHELL_E2E_OK
+uv run python scripts/e2e_appearance.py      # 14 步 APPEARANCE_UI_E2E_OK
+uv run ruff check src scripts ../tests ../scripts  # All checks passed
+```
+
+全量 pytest 与打包读数见 `progress-consolidation-20261019.md` §1.6。
+
+## 5. 诚实边界
+
+- **没有**去掉「逐字出现」这件事本身：现在是「等她说完整段出现」（因为流式中的行根本不渲染），
+  但 Core 仍然逐字推送，存储里也是逐字累积的。若以后想保留流式、只去掉占位泡，
+  只需要把 `visibleMessages` 的过滤条件收窄。
+- 等待期间界面**没有**她的气泡，只有输入框旁那行提示；如果模型要等很久（>60 s 才会超时），
+  这段时间的反馈就只有这一行字与悬浮窗的「正在回应你」。
+- 「已停止 / 未完成」两个旧状态词保留：取消与失败仍需要区分，只是失败现在多了原因句。
+- e2e 与旧单测里写死旧形状的断言被**改写**（不是删除）：`model-failure.e2e.mjs` 的失败行改为断言
+  原因句，`test_reply_burst.py` 改为断言「不再有占位气泡」。改写处都写了为什么。

@@ -23,6 +23,21 @@ async function chooseStarter(starter: string) {
 }
 const log = ref<HTMLElement | null>(null);
 const follow = ref(true);
+// QQ-style bubble (2026-10-19, the user's own request: 「学习qq那种的」).
+// QQ does not put a loading placeholder bubble in the conversation: the message
+// appears when it is finished, and the only hint while waiting is a small line
+// next to the input box. So an assistant row that is still streaming is NOT
+// rendered at all -- its text keeps accumulating in the store and shows up in one
+// piece when the run ends.
+const visibleMessages = computed(() =>
+  props.messages.filter((m) => !(m.role === "assistant" && m.status === "streaming")),
+);
+// The waiting hint. Derived from the messages themselves (an assistant row that is
+// still streaming exists but is not rendered), so no new prop and no second source
+// of truth.
+const responding = computed(() =>
+  props.messages.some((m) => m.role === "assistant" && m.status === "streaming"),
+);
 async function submit() {
   const value = text.value.trim();
   if (!value || props.sending || !props.authed) return;
@@ -66,7 +81,7 @@ async function toggleTalk() {
 <template>
   <div class="chat-pane" :class="{ compact }">
     <div class="chat-log" ref="log" role="log" aria-label="与早空的对话" aria-live="polite" @scroll="onScroll">
-      <div v-if="!messages.length" class="chat-empty">
+      <div v-if="!visibleMessages.length" class="chat-empty">
         <template v-if="!compact">
           <img v-if="theme === 'anna'" class="empty-badge" src="/themes/anna/sakura-parasol.svg" alt="" width="64" height="64" />
           <span v-else class="empty-monogram" aria-hidden="true">早</span>
@@ -80,9 +95,12 @@ async function toggleTalk() {
         </template>
         <p v-else class="compact-greeting">想和早空说些什么？</p>
       </div>
-      <article v-for="message in messages" :key="message.id" class="chat-row" :class="message.role">
+      <article v-for="message in visibleMessages" :key="message.id" class="chat-row" :class="message.role">
         <span class="chat-role">{{ message.role === 'user' ? '你' : '早空' }}</span>
-        <div class="chat-body">{{ message.content || (message.status === 'streaming' ? '…' : '') }}</div>
+        <!-- No body without content: an empty bubble IS the "loading bubble" the
+             user asked to get rid of, and for a failed run the sentence below is
+             the whole message. -->
+        <div v-if="message.content" class="chat-body">{{ message.content }}</div>
         <!-- Measured 2026-10-19: Core persists a failed run's assistant row EMPTY, so
              an empty bubble plus a small「未完成」read as "the app ignored me". A run
              error now carries a sentence (RUN_ERROR_TEXT in lib/coreErrorText.ts). -->
@@ -90,7 +108,7 @@ async function toggleTalk() {
         <!-- 状态只属于她自己那侧：你发出去的消息就像正常聊天一样，等她回就是等她回。 -->
         <!-- When a run failed we already render the reason above; 「未完成」on top of it
              would be a second, vaguer sentence for the same event. -->
-        <span v-if="message.role === 'assistant' && message.status !== 'complete' && !message.errorText" class="chat-st">{{ message.status === 'streaming' ? (message.content ? '正在回应' : '正在输入…') : message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
+        <span v-if="message.role === 'assistant' && message.status !== 'complete' && !message.errorText" class="chat-st">{{ message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
       </article>
     </div>
     <form class="composer" @submit.prevent="submit">
@@ -111,6 +129,8 @@ async function toggleTalk() {
         ><Mic :size="17" /><span v-if="recording" class="talk-dot" /></button>
         <span v-if="transcribing" class="composer-status">正在识别…</span>
         <span v-else-if="!authed" class="composer-status">等待连接</span>
+        <!-- The QQ-style waiting hint: no bubble in the conversation, just this. -->
+        <span v-else-if="responding" class="composer-status" data-testid="typing-hint">早空正在输入…</span>
         <button v-if="activeRunId" class="icon-button stop" type="button" title="停止回应" aria-label="停止回应" @click="cancel"><Square :size="16" /></button>
         <button v-else type="submit" class="icon-button primary send-button" title="发送" aria-label="发送" :disabled="!authed || sending || !text.trim()"><ArrowUp :size="20" /></button>
       </div>

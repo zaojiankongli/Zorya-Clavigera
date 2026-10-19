@@ -199,7 +199,10 @@ try {
     const row = page.locator(".chat-row.assistant").nth(previous);
     await row.waitFor();
     if (expectedStatus === "error") {
-      await row.locator(".chat-st").filter({ hasText: "未完成" }).waitFor();
+      // A failed run now SAYS why (P-17): the reason sentence replaces the old
+      // vague「未完成」label, and the row itself appears only when the run ended
+      // (QQ-style: no placeholder bubble while it was still running).
+      await row.locator('[data-testid="chat-run-error"]').waitFor();
     } else {
       await row.locator(".chat-st").waitFor({ state: "detached" });
     }
@@ -210,7 +213,10 @@ try {
     assert.equal((await page.locator("body").innerText()).includes(syntheticSecret), false);
   }
   await send("这是合成限流测试，请简短回应。", "error");
-  assert.equal(await page.locator(".chat-row.assistant .chat-body").first().innerText(), "");
+  // The failed reply has no body at all (an empty bubble is exactly the
+  // "loading bubble" the user asked to remove) and carries the reason instead.
+  assert.equal(await page.locator(".chat-row.assistant .chat-body").count(), 0);
+  assert.ok((await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").first().innerText()).length > 0);
   assert.equal(events.some(e => e.type === "conversation.run_state" && e.payload.status === "error"), true);
   passed("HTTP 429 is an error, no gateway body leaks, composer unlocks");
   await page.screenshot({ path: path.join(artifacts, "rate-limit.png"), fullPage: true });
@@ -228,9 +234,13 @@ try {
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.connection-state[data-state="authed"]').waitFor();
   await page.waitForFunction(() => document.querySelectorAll(".chat-row.assistant").length === 4);
+  // The failed turn has NO body: an empty bubble is the "loading bubble" the user
+  // asked to remove (QQ-style, 2026-10-19). Its reason line below replaces it.
   assert.deepEqual(await page.locator(".chat-row.assistant .chat-body").allInnerTexts(),
-    ["", "恢复回复 2", "这是中断前保存的片段", "恢复回复 4"]);
-  assert.deepEqual(await page.locator(".chat-row.assistant .chat-st").allInnerTexts(), ["未完成", "未完成"]);
+    ["恢复回复 2", "这是中断前保存的片段", "恢复回复 4"]);
+  const failureLines = await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").allInnerTexts();
+  assert.equal(failureLines.length, 2, "each failed turn states its reason");
+  assert.ok(failureLines.every((line) => line.trim().length > 0));
   assert.equal(requestCount, 4);
   assert.equal(JSON.stringify(events).includes(syntheticSecret), false);
   assert.deepEqual(errors, []);

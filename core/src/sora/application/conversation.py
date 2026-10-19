@@ -652,17 +652,29 @@ class ConversationStore:
         messages: list[dict] = []
         if cid:
             for m in await self.history(cid, limit=50):
-                messages.append(
-                    {
-                        "id": m.id,
-                        "role": m.role,
-                        "content": sanitize_injected_fences(m.content),
-                        "status": m.status,
-                        "run_id": m.run_id,
-                        "seq": m.seq,
-                        "created_at": m.created_at,
-                    }
-                )
+                entry: dict = {
+                    "id": m.id,
+                    "role": m.role,
+                    "content": sanitize_injected_fences(m.content),
+                    "status": m.status,
+                    "run_id": m.run_id,
+                    "seq": m.seq,
+                    "created_at": m.created_at,
+                }
+                # A failed turn's REASON lives on the run, not on the message: the
+                # message is persisted empty (that is what the shell renders), so
+                # without this a reloaded history could only say「未完成」about a
+                # turn that had just explained itself in the session. Joined only
+                # for failed assistant rows, so the common path costs nothing.
+                if (
+                    m.role == "assistant"
+                    and m.status == MessageStatus.ERROR.value
+                    and m.run_id
+                ):
+                    run = await self.get_run(m.run_id)
+                    if run is not None and run.error:
+                        entry["error"] = run.error
+                messages.append(entry)
         return {
             "conversation_id": cid,
             "conversations": convs,

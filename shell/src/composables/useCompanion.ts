@@ -559,7 +559,15 @@ export function useCompanion() {
     if (reply.type === "onboarding.state") onboarding.value = p as unknown as Onboarding;
     else if (reply.type === "presentation.state") presentation.value = p as unknown as PresentationState;
     else if (reply.type === "core.snapshot_state" || reply.type === "conversation.history_state") {
-      messages.value = (p.messages as ChatMessage[]) || [];
+      // A reloaded history carries the failed turn's reason (Core joins the run's
+      // error into the message), so the sentence survives a restart. Without it a
+      // failed turn showed a bare「未完成」after a reload, right after explaining
+      // itself in the session.
+      messages.value = ((p.messages as ChatMessage[]) || []).map((m) => {
+        if (m.role !== "assistant" || m.status !== "error") return m;
+        const reason = (m as unknown as { error?: string }).error;
+        return reason ? { ...m, errorText: describeRunError(reason) } : m;
+      });
       conversationId.value = (p.conversation_id as string) || null;
       // Replayed history was never "just said" in this session: never read it aloud.
       markHistorySpoken();

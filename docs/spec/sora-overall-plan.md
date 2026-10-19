@@ -4072,6 +4072,15 @@ private inner 不默认送外部 Provider；用户反馈可修订关怀，来源
 
 ### 11.10 发布验收：开放，最后收口
 
+**同日增量（聊天气泡改成 QQ 那种：没有加载气泡，P-18）**：
+用户反馈「我不喜欢那个他回复会加载那种气泡，发了就发了，没发就没发」＋「学习qq那种的」。QQ 的做法是
+对话里不留占位气泡、消息说完才出现、等待时只在输入框旁给一行轻提示。本片照此改：`ChatPane` 用
+`visibleMessages` 过滤掉仍在流式中的助手行，正文只在有内容时渲染，等待提示挪成输入框旁的
+`typing-hint`。同时补上一个此前的不一致：失败原因只活在当次会话（刷新后只剩「未完成」），
+现在 `ConversationStore.snapshot()` 会把失败助手消息的 run 错误带进 payload，壳再翻译成中文句子。
+旧断言改写而非删除（`model-failure.e2e.mjs`、`test_reply_burst.py`），新增
+`test_chat_qq_style_bubble.py`（5）、`test_history_carries_run_error.py`（3）。e2e 全过。见
+`docs/compose/spec/qq-style-chat-bubble-20261019.md`。
 **同日增量（真机反馈第一轮：模型失败必须可读，超时不再刚好卡死）**：
 免安装包实测后，「发消息没反应」被定位为两件事叠在一起——① 一次真实模型调用在 **30.87 s** 超时
 （库内 `runs.error=model_provider_timeout`，助手消息 0 字节）；② 失败在界面只剩一个「未完成」和一个
