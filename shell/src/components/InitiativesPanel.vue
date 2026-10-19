@@ -1,27 +1,39 @@
 <script setup lang="ts">
 import { onMounted, watch } from "vue";
 import { BellRing, Check, RefreshCw, X } from "@lucide/vue";
-import { useCompanion, initiativeKindLabel } from "../composables/useCompanion";
+import { initiativeKindLabel } from "../composables/useCompanion";
+import type { InitiativeCandidate, InitiativeVerdict } from "../composables/useCompanion";
 
-// 11.5/B5: proactive candidates surfaced through the Core gate. The page keeps
-// only a view model over the composable's shared state — the float bubble
-// reads the same candidates and verdicts, so both windows answer alike.
+// 11.5/B5: proactive candidates surfaced through the Core gate. This panel used
+// to call useCompanion() itself, so one window held two composable instances:
+// two WebSockets, two 2.5s core_status polls, two message histories and two
+// speak-watches over separate `spoken` sets — the same reply was synthesized
+// twice and the second clearUtterances() cut the first playback off. The parent
+// now owns the single instance per window and passes its state down as props;
+// this file is a pure view over them. Windows still do not share state (the
+// float bubble is its own window with its own instance), so accepting a
+// candidate is reflected immediately only in the window that clicked it.
 // Acceptance/rejection is a Core decision, never local.
-const props = defineProps<{ authed: boolean }>();
-
-const { initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError,
-  refreshInitiatives, decideInitiative } = useCompanion();
+const props = defineProps<{
+  authed: boolean;
+  candidates: InitiativeCandidate[];
+  verdicts: Record<string, InitiativeVerdict>;
+  busy: boolean;
+  panelError: string;
+  refresh: () => Promise<void> | void;
+  decide: (candidateId: string, accept: boolean) => Promise<unknown> | unknown;
+}>();
 
 const kindLabel = initiativeKindLabel;
 
 watch(
   () => props.authed,
   (authed) => {
-    if (authed) void refreshInitiatives();
+    if (authed) void props.refresh();
   },
 );
 onMounted(() => {
-  if (props.authed) void refreshInitiatives();
+  if (props.authed) void props.refresh();
 });
 </script>
 
@@ -33,32 +45,32 @@ onMounted(() => {
         <h1>早空的主动提议</h1>
         <p>提议由 Core 的闸门决定何时出现：安静时段、冷却和每日预算都在 Core 判断，不由页面决定。</p>
       </div>
-      <button class="icon-button ghost" title="刷新提议" aria-label="刷新提议" :disabled="!authed || initiativeBusy" @click="refreshInitiatives">
+      <button class="icon-button ghost" title="刷新提议" aria-label="刷新提议" :disabled="!authed || busy" @click="refresh">
         <RefreshCw :size="17" />
       </button>
     </header>
 
-    <p v-if="initiativeError" class="error" role="alert">{{ initiativeError }}</p>
+    <p v-if="panelError" class="error" role="alert">{{ panelError }}</p>
 
-    <div v-if="!initiativeCandidates.length" class="initiatives-empty" data-testid="initiatives-empty">
+    <div v-if="!candidates.length" class="initiatives-empty" data-testid="initiatives-empty">
       <BellRing :size="28" />
       <p>现在没有待处理的主动提议。早空想开口时会经过闸门，不会打扰你。</p>
     </div>
 
     <ul v-else class="candidate-list" data-testid="initiative-candidates">
-      <li v-for="candidate in initiativeCandidates" :key="candidate.candidate_id" class="candidate-row" :data-state="initiativeVerdicts[candidate.candidate_id]?.allowed ? 'allowed' : 'held'">
+      <li v-for="candidate in candidates" :key="candidate.candidate_id" class="candidate-row" :data-state="verdicts[candidate.candidate_id]?.allowed ? 'allowed' : 'held'">
         <div class="candidate-main">
           <span class="candidate-kind">{{ kindLabel(candidate.kind) }}</span>
           <p class="candidate-reason">{{ candidate.reason }}</p>
-          <span v-if="initiativeVerdicts[candidate.candidate_id] && !initiativeVerdicts[candidate.candidate_id].allowed" class="candidate-held">
-            暂不出现（{{ initiativeVerdicts[candidate.candidate_id].reason }}）
+          <span v-if="verdicts[candidate.candidate_id] && !verdicts[candidate.candidate_id].allowed" class="candidate-held">
+            暂不出现（{{ verdicts[candidate.candidate_id].reason }}）
           </span>
         </div>
         <div class="candidate-actions">
-          <button class="accept-button" title="接受提议" aria-label="接受提议" :disabled="initiativeBusy" @click="decideInitiative(candidate.candidate_id, true)">
+          <button class="accept-button" title="接受提议" aria-label="接受提议" :disabled="busy" @click="decide(candidate.candidate_id, true)">
             <Check :size="15" />接受
           </button>
-          <button class="icon-button ghost" title="拒绝提议" aria-label="拒绝提议" :disabled="initiativeBusy" @click="decideInitiative(candidate.candidate_id, false)">
+          <button class="icon-button ghost" title="拒绝提议" aria-label="拒绝提议" :disabled="busy" @click="decide(candidate.candidate_id, false)">
             <X :size="15" />
           </button>
         </div>

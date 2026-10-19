@@ -51,6 +51,11 @@ SESSION_STATE = {
     "autonomy_last_reason": "life tick records why it did nothing (autonomy.status)",
     "_realtime": "the one live omni voice session",
     "_realtime_pump": "its receive pump task",
+    # Sealed boot (S4): the window ends when the unlock lands, and the very reply
+    # that ends it must stop saying "blocked" -- otherwise the shell keeps its
+    # unlock screen up over a Core that is fully assembled.
+    "startup_blocked": "vault.unlock clears it once the runtime is assembled",
+    "startup_block_reason": "cleared with startup_blocked (they are one fact)",
 }
 
 

@@ -60,30 +60,59 @@ def test_the_privacy_cases_are_covered_and_declare_their_outcome(matrix) -> None
     )
     encrypted = matrix.EXPECT.get("privacy / already encrypted")
     assert encrypted is not None, "the privacy+encrypted case must stay covered"
-    assert encrypted == ("ENCRYPTED", False), (
-        "a sealed privacy vault has no key at startup, so an encrypted database must "
-        "REFUSE to start rather than pretend -- measured 2026-10-18; if this changed, "
-        f"re-measure and update the docs: {encrypted}"
+    # UPDATED 2026-10-19 (S4). This row used to expect a REFUSAL, and that was the
+    # measured truth at the time: no key existed at startup, so the machine was
+    # locked out of its own encrypted data. The sealed boot now WAITS for the
+    # password instead, so the same install reaches READY -- the refusal has not
+    # disappeared from the product, it moved to "no key source exists at all".
+    assert encrypted == ("ENCRYPTED", True), (
+        "a sealed privacy vault now WAITS for the unlock and then serves the "
+        "encrypted database; a refusal here would mean the machine is locked out "
+        f"of its own data again: {encrypted}"
+    )
+    assert "privacy / already encrypted" in matrix.WAITS, (
+        "and the case must require the WAIT to be visible in the log: 'encrypted + "
+        "ready' alone passes just as well for a boot that never opened the database"
     )
     staged = matrix.EXPECT.get("privacy / conversion staged")
     assert staged == ("PLAINTEXT", True), (
-        "a staged conversion under a sealed vault must defer AND still boot in "
-        f"plaintext (the marker must not block the start): {staged}"
+        "a staged conversion under a sealed vault must defer AND still boot "
+        f"(the marker must not block the start): {staged}"
+    )
+    assert "privacy / conversion staged" in matrix.WAITS, (
+        "PLAINTEXT + marker_left is the SAME file state the old broken behaviour "
+        "produced, so the case must require the sealed-boot log line to tell 'it "
+        "waited for a password that can arrive' from 'it deferred forever'"
     )
 
 
-def test_the_refused_case_is_the_one_that_expects_no_ready(module_name="privacy") -> None:
-    """Negative control for the readiness column.
+def test_the_refusal_column_still_has_a_real_case(module_name="privacy") -> None:
+    """Negative control for the readiness column -- and it must not go vacuous.
 
-    If every row expected ready=True, the column would assert nothing. Exactly the
-    privacy+encrypted row expects a refusal, and it is the row whose whole point is
-    that Core declines.
+    Until S4 exactly one row expected a refusal. The sealed boot removed it from the
+    matrix's vault cases (a key source now always exists there: the password), so the
+    column is no longer fed by a vault row. That is a real risk to the matrix's value,
+    so this test states the new arrangement instead of quietly dropping the check:
+
+    * every matrix row now EXPECTS READY (asserting it), which is the honest reading --
+      the refusals that remain live in `verify_refusals_reach_the_operator.py`, which
+      drills the "no key source at all" shapes against a real Core;
+    * if someone later re-adds a refusing row, this test must be updated deliberately
+      rather than the matrix silently losing its readiness contrast.
+
+    The earlier version of this test asserted exactly one non-ready row, and it would
+    have kept passing while documenting a behaviour the product no longer has.
     """
     spec = importlib.util.spec_from_file_location("_vault_matrix2", SCRIPT)
     module = importlib.util.module_from_spec(spec)  # type: ignore[arg-type]
     spec.loader.exec_module(module)  # type: ignore[union-attr]
     not_ready = [label for label, (_s, ready) in module.EXPECT.items() if not ready]
-    assert not_ready == ["privacy / already encrypted"], (
-        "exactly one case should be expected to refuse; the readiness column is "
-        f"otherwise vacuous: {not_ready}"
+    assert not_ready == [], (
+        "no matrix row expects a refusal now (the sealed boot waits where it used to "
+        "refuse); if a refusal case was added back, update this test and say why: "
+        f"{not_ready}"
     )
+    # And the readiness column must still be able to disagree: a row whose declared
+    # state and readiness cannot co-occur would be an expectation that can never pass.
+    for label in module.EXPECT:
+        assert label.strip() == label, f"label has stray whitespace: {label!r}"

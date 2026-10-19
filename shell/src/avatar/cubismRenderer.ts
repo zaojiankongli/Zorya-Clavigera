@@ -5,22 +5,15 @@ import { CubismShaderManager_WebGL } from "../../vendor/cubism/dist/rendering/cu
 import { ACubismMotion } from "../../vendor/cubism/dist/motion/acubismmotion";
 import type { CubismMotion } from "../../vendor/cubism/dist/motion/cubismmotion";
 import type { AvatarRenderer, PresentationState } from "./types";
+import { loadCubismCore } from "./cubismCore";
 
 const base = "/live2d/dujiaoshou_4/";
-let coreLoad: Promise<void> | null = null;
 
-function loadCore(): Promise<void> {
-  if (!coreLoad) {
-    coreLoad = new Promise<void>((resolve, reject) => {
-      const script = document.createElement("script");
-      script.src = "/vendor/cubism/live2dcubismcore.min.js";
-      script.onload = () => resolve();
-      script.onerror = () => { script.remove(); reject(new Error("Live2D 运行库加载失败")); };
-      document.head.appendChild(script);
-    }).catch((error) => { coreLoad = null; throw error; });
-  }
-  return coreLoad;
-}
+// A 4x4 identity, shared: CubismMatrix44's constructor AND loadIdentity() each
+// allocate a Float32Array(16), and the draw loop used to build a new matrix every
+// frame (30/s). setMatrix() copies element-wise and scale()/translate() only
+// assign, so resetting from this constant is a complete per-frame reset.
+const IDENTITY = new Float32Array([1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]);
 
 class CompanionModel extends CubismUserModel {
   motions = new Map<string, CubismMotion>();
@@ -110,6 +103,14 @@ export class CubismAvatarRenderer implements AvatarRenderer {
   private bounds = { left: -1, right: 1, top: 1, bottom: -1 };
   private state: PresentationState | null = null;
   private touchedAt = 0;
+  // The shell keeps this component mounted while the chat view is hidden (v-show),
+  // so the WebGL context, the parsed model and the uploaded texture survive a trip
+  // to settings -- but a hidden canvas must not keep a 30 fps loop alive.
+  private visible = true;
+  private frames = 0;
+  private readonly matrix = new CubismMatrix44();
+  // Reused per frame; setRenderState is called synchronously before drawModel().
+  private readonly viewport: number[] = [0, 0, 0, 0];
 
   private async bytes(file: string) {
     const response = await fetch(base + file, { signal: this.abort.signal });
@@ -121,7 +122,10 @@ export class CubismAvatarRenderer implements AvatarRenderer {
     this.loading = true;
     this.canvas = canvas;
     try {
-      await loadCore();
+      // Idempotent: AvatarStage awaits this before importing this module (the core
+      // must exist when the framework is evaluated); calling it again here keeps
+      // the module self-contained for any other caller.
+      await loadCubismCore();
       this.abort.signal.throwIfAborted();
       if (!CubismFramework.isStarted()) CubismFramework.startUp();
       if (!CubismFramework.isInitialized()) CubismFramework.initialize();
@@ -192,7 +196,9 @@ export class CubismAvatarRenderer implements AvatarRenderer {
       this.abort.signal.throwIfAborted();
       model.play("login");
       if (this.state) this.apply(this.state);
-      this.frame = requestAnimationFrame(this.draw);
+      // A renderer mounted while hidden (the presence scene is v-show'd, not v-if'd)
+      // must not start a loop it will not use.
+      if (this.visible) this.frame = requestAnimationFrame(this.draw);
     } catch (error) {
       this.cleanup();
       throw error;
@@ -203,21 +209,27 @@ export class CubismAvatarRenderer implements AvatarRenderer {
   }
 
   private draw = (now: number) => {
-    if (this.disposed || !this.canvas || !this.gl || !this.model) return;
+    if (this.disposed || !this.visible || !this.canvas || !this.gl || !this.model) return;
     this.frame = requestAnimationFrame(this.draw);
     if (document.hidden) { this.previous = 0; return; }
+    const canvas = this.canvas, gl = this.gl;
+    // A v-show'd ancestor leaves the canvas in the DOM with a 0x0 box. Resizing
+    // the drawing buffer down to 1x1 and drawing into it was pure waste, and the
+    // next visible frame paid to resize it back.
+    const cssW = canvas.clientWidth, cssH = canvas.clientHeight;
+    if (!cssW || !cssH) { this.previous = 0; return; }
     if (now - this.previous < 1000 / 30) return;
     const dt = this.previous ? Math.min((now - this.previous) / 1000, 0.1) : 0;
     this.previous = now;
-    const canvas = this.canvas, gl = this.gl;
     const dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const w = Math.max(1, Math.round(canvas.clientWidth * dpr));
-    const h = Math.max(1, Math.round(canvas.clientHeight * dpr));
+    const w = Math.max(1, Math.round(cssW * dpr));
+    const h = Math.max(1, Math.round(cssH * dpr));
     if (canvas.width !== w || canvas.height !== h) { canvas.width = w; canvas.height = h; }
     this.model.update(dt);
     const b = this.bounds;
     const scale = Math.min(w / (b.right - b.left), h / (b.top - b.bottom)) * 0.91;
-    const matrix = new CubismMatrix44();
+    const matrix = this.matrix;
+    matrix.setMatrix(IDENTITY);
     matrix.scale(scale * 2 / w, scale * 2 / h);
     matrix.translate(-(b.left + b.right) * scale / w, -(b.bottom + b.top) * scale / h);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
@@ -226,10 +238,35 @@ export class CubismAvatarRenderer implements AvatarRenderer {
     gl.clear(gl.COLOR_BUFFER_BIT);
     const renderer = this.model.getRenderer();
     renderer.setMvpMatrix(matrix);
-    renderer.setRenderState(null!, [0, 0, w, h]);
+    this.viewport[0] = 0; this.viewport[1] = 0; this.viewport[2] = w; this.viewport[3] = h;
+    renderer.setRenderState(null!, this.viewport);
     renderer.drawModel();
-    canvas.dataset.frame = String(Number(canvas.dataset.frame || 0) + 1);
+    // Liveness hook for the runtime probes (no app code reads it; the e2e gate
+    // watches .avatar-stage[data-ready]). Counting in a field avoids a DOM
+    // attribute READ on every frame just to increment what we last wrote.
+    this.frames += 1;
+    canvas.dataset.frame = String(this.frames);
   };
+
+  /**
+   * Pause/resume the render loop without tearing the renderer down. The presence
+   * scene is hidden with v-show when the user opens settings or toggles 专心聊天,
+   * so this is what keeps the ~1.9 MB of model + texture from being re-fetched,
+   * re-decoded and re-uploaded every time they come back.
+   */
+  setVisible(visible: boolean) {
+    if (this.visible === visible) return;
+    this.visible = visible;
+    if (visible) {
+      if (!this.disposed && this.canvas && this.model && !this.frame) {
+        this.previous = 0;
+        this.frame = requestAnimationFrame(this.draw);
+      }
+    } else {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+    }
+  }
 
   apply(state: PresentationState) {
     const oldMotion = this.state?.motion;

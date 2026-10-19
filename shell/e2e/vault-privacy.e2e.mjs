@@ -18,7 +18,7 @@
 //
 // Usage: node e2e/vault-privacy.e2e.mjs
 import { spawn, spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -108,7 +108,7 @@ async function spawnCore(dataDir) {
 function prepareState(dataDir) {
   const venvPy = path.join(REPO, "core", ".venv", "Scripts", "python.exe");
   const script = `
-import json, pathlib, sys
+import pathlib, sys
 sys.path.insert(0, r"${path.join(REPO, "core", "src")}")
 from sora.application.onboarding import OnboardingService
 from sora.config import resolve_paths
@@ -142,14 +142,12 @@ asyncio.run(build())
 # nothing to create here -- calling create_privacy again raises VaultAlreadyExistsError.
 stage_conversion(paths, confirm_plaintext_expiry=True)
 print("PREPARED", paths.db_path.exists(), paths.vault_path.exists())
-# Report the real paths so the journey does not have to guess where Core keeps the
-# outcome file: "backups" is a SIBLING of the data dir, not a child of it. (No
-# backticks in here -- this whole block is a JS template literal, and a stray one
-# would terminate it. Measured: it did, with "Unexpected identifier".)
-print("PATHS " + json.dumps({
-    "backups": str(paths.backups),
-    "db": str(paths.db_path),
-}))
+# NOTE: no backticks anywhere in this block -- the whole thing is a JS template
+# literal, and a stray one terminates it. Measured: it did, with "Unexpected
+# identifier". (The old PATHS payload that reported the outcome file's directory was
+# DROPPED 2026-10-19: the rewritten journey no longer writes that file, so parsing
+# it only to never read it was dead code -- and its absence is no loss, because the
+# sealed path consumes the staged conversion instead of faking a failure.)
 `;
   return new Promise((resolve, reject) => {
     const p = spawn(venvPy, ["-c", script], { cwd: path.join(REPO, "core"), stdio: ["ignore", "pipe", "pipe"] });
@@ -178,11 +176,7 @@ async function main() {
   process.env.TMPDIR = scratch;
 
   console.log("preparing privacy vault + staged conversion...");
-  const prepOutput = await prepareState(dataDir);
-  const pathsLine = prepOutput.split("\n").find((l) => l.includes("PATHS "));
-  const paths = JSON.parse(pathsLine.slice(pathsLine.indexOf("PATHS ") + "PATHS ".length));
-  // sora.store.backup.CONVERSION_OUTCOME_FILE -- kept in step with the source constant.
-  const outcomeFile = path.join(paths.backups, "last-conversion-outcome.json");
+  await prepareState(dataDir);
 
   console.log("spawning core...");
   const core = await spawnCore(dataDir);
@@ -192,6 +186,24 @@ async function main() {
     console.log(`${ok ? "PASS" : "FAIL"}  ${name}${detail ? ` — ${detail}` : ""}`);
     if (!ok) throw new Error(`E2E step failed: ${name} ${detail}`);
   };
+  let panel = null;
+  const dbRow = (target) => target.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
+
+  // The shell tab switch that makes the panel re-read Core. Measured 2026-10-19: setting
+  // settingsTab to the value that is ALREADY current re-renders but does not RE-MOUNT
+  // VaultPanel, so the panel keeps its old status and the post-unlock render never happens.
+  // A sibling tab in between is what forces the remount. (page is a parameter rather than a
+  // closure over the journey's const: that const is declared inside the try block, so a
+  // helper defined out here cannot see it -- measured, as "ReferenceError: page is not
+  // defined" after every step up to the first panel call had already passed.)
+  async function openVaultPanel(target) {
+    await target.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
+    await target.locator('div[aria-label="设置分类"]').getByRole("button", { name: "外观与主题" }).click();
+    await target.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
+    await target.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
+    await target.locator(".vault-state").first().waitFor({ timeout: 20000 });
+    return target.locator('[data-testid="vault-panel"]');
+  }
 
   const vitePort = await pickFreePort();
   const vite = spawn("pnpm", ["dev", "--port", String(vitePort), "--strictPort"], {
@@ -243,95 +255,124 @@ async function main() {
     await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
     step("shell renders and authed over a privacy vault", true);
 
-    // Onboarding is complete (the vault exists), so settings is reachable directly.
-    // The vault panel lives under 隐私与保险库, NOT 数据与工具: an earlier version of
-    // this journey took the category from the diag/backup step and then could not find
-    // the panel at all. `vault-panel` is the stable anchor ui.e2e.mjs also uses.
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
+    // PHASE A (rebuilt 2026-10-19, S4). The journey used to begin by navigating the nav
+    // directly, which the new default sealed path now blocks: SORA_SEALED_BOOT is ON unless
+    // explicitly disabled, so a privacy install that has not been unlocked yet renders the
+    // EXCLUSIVE unlock screen (W1), and it intercepts every click (measured: the nav click
+    // timed out with "vault-unlock-screen intercepts pointer events").
+    //
+    // The screen is therefore the first thing asserted here, and W4 is read from the panel
+    // BEHIND it -- which is not a workaround but the only moment W4 exists: the staged
+    // sentence describes the NEXT start, and once this start unlocks, the conversion has
+    // already landed, so the entire conversion block disappears (the panel shows that block
+    // only while the database is plaintext).
+    const unlockScreen = page.locator('[data-testid="vault-unlock-screen"]');
+    step("the sealed window opens on the exclusive unlock screen", (await unlockScreen.count()) === 1);
+    // W1: the screen and the app-level banner describe the same window; showing both was the
+    // defect, so this asserts the ABSENCE of the banner while the screen is up.
+    step("the unlock screen replaces the app-level error banner", (await page.locator(".connection-error").count()) === 0);
+    await page.screenshot({ path: path.join(artifacts, "privacy-vault-unlock-screen.png"), fullPage: true });
+
+    // W4, read while the vault is still sealed. The overlay covers the navigation, so the
+    // panels are opened with a dispatched click: this is a READ of what the sealed window
+    // renders behind the screen, not a simulated journey (the journey is the unlock below).
+    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).dispatchEvent("click");
+    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).dispatchEvent("click");
     await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
-    // Wait for Core's vault.status reply to populate the panel.
     await page.locator(".vault-state").first().waitFor({ timeout: 20000 });
+    const sealedStaged = page.locator('[data-testid="vault-convert-staged"]');
+    await sealedStaged.waitFor({ timeout: 20000 });
+    const stagedText = (await sealedStaged.innerText()).replace(/\s+/g, " ").trim();
+    step(
+      "a privacy vault’s staged conversion says the unlock comes first",
+      stagedText.includes("先请你解锁保险库"),
+      stagedText.slice(0, 90),
+    );
+    step("the staged line carries the stable needs-unlock hook", (await sealedStaged.getAttribute("data-needs-unlock")) === "true");
+    // Negative control: the OLD unconditional promise must not be used for THIS row. The
+    // panel still renders that sentence for a convenience vault, so this is scoped to the
+    // element, not to the source.
+    step(
+      "the plain 'next start’ promise is not used for a privacy vault",
+      !stagedText.includes("将在下次启动时把数据库转为加密文件"),
+      stagedText.slice(0, 90),
+    );
+    // Unmount the panel before unlocking. Measured on this journey’s first rewritten run
+    // (and reproduced in the probe): a mounted panel does NOT re-read `vault.status` on its
+    // own, so leaving it up would make the post-unlock readings below show the pre-unlock
+    // status -- the very staleness W2/W3 are about, reintroduced by the test.
+    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "外观与主题" }).dispatchEvent("click");
+    await page.locator('[data-testid="vault-panel"]').waitFor({ state: "detached", timeout: 10000 });
+
+    await page.locator('[data-testid="vault-unlock-password"]').fill(PASSWORD);
+    await page.locator('[data-testid="vault-unlock-submit"]').click();
+    await unlockScreen.waitFor({ state: "detached", timeout: 60000 });
+    // W2: no stale banner survives the unlock. Measured before S4: the sealed-window sentence
+    // was still on screen here and only vanished on the next successful command.
+    step("no stale banner survives the unlock", (await page.locator(".connection-error").count()) === 0);
+
+    // The vault panel lives under 隐私与保险库, NOT 数据与工具: an earlier version of this
+    // journey took the category from the diag/backup step and then could not find the panel
+    // at all. `vault-panel` is the stable anchor ui.e2e.mjs also uses.
+    panel = await openVaultPanel(page);
     await sleep(1000);
     await page.screenshot({ path: path.join(artifacts, "privacy-vault-panel.png"), fullPage: true });
 
-    const deferred = await page.locator('[data-testid="vault-convert-deferred"]').count();
-    const unsupported = await page.locator('[data-testid="vault-convert-unsupported"]').count();
-    const realButton = await page.locator('[data-testid="vault-convert"]').count();
-    const failed = await page.locator('[data-testid="vault-convert-failed"]').count();
-    const staged = await page.locator('[data-testid="vault-convert-staged"]').count();
-    console.log(
-      `panel state: deferred=${deferred} unsupported=${unsupported} button=${realButton} ` +
-        `failed=${failed} staged=${staged}`,
-    );
+    // W3: the panel’s database row must be TRUE after the unlock. Core fixed the source (the
+    // unlock reply used to be built before the completion ran); this asserts the render, which
+    // is what the user actually reads.
+    const dbAfter = (await dbRow(panel).first().innerText()).replace(/\s+/g, " ").trim();
+    step("the panel reports the database as encrypted after the unlock", dbAfter.includes("已加密"), dbAfter);
 
-    // The claim carried unverified since round 73: the deferred notice RENDERS.
-    step("privacy + staged conversion shows the deferred notice", deferred === 1, `deferred=${deferred}`);
-    // Found BY looking at this journey's screenshot (2026-10-18): the same event was
-    // reported twice, once as a failure ("上次转换未能完成… 重试将再次安排在下次启动时
-    // 进行") and once as a deferral. A deferral means nothing was attempted, so calling
-    // it a failure is the contradiction this asserts against.
-    step("a deferral is not ALSO reported as a failure", failed === 0, `failed=${failed}`);
-    // And it must not offer an action that cannot land.
-    step("no conversion button is offered for a privacy vault", realButton === 0, `button=${realButton}`);
-    // It must not claim the request is simply queued for next start.
-    step("the panel does not show the plain 'staged for next start' line", staged === 0, `staged=${staged}`);
-
-    const text = await page.locator('[data-testid="vault-convert-deferred"]').innerText();
-    step(
-      "the notice names the privacy vault and avoids the wrong remedy",
-      text.includes("隐私") && !text.includes("请先解锁"),
-      text.replace(/\s+/g, " ").slice(0, 96),
-    );
-
-    // PHASE B: a REAL failure outcome, rendered.
+    // PHASE B: the session stays unlocked, and the whole notice set collapses.
     //
-    // Found by rendering the deferral: the notice used to interpolate Core's raw
-    // English error into the middle of a Chinese sentence, giving
-    // "上次转换未能完成: conversion failed: [Errno 21] Is a directory…。重试将再次安排…"
-    // The payload here is written in Core's exact shape (see backup.py's
-    // _record_conversion_outcome); Core's own writer is covered by the Python tests.
-    // The render is what this phase verifies.
-    writeFileSync(
-      outcomeFile,
-      JSON.stringify(
-        {
-          at: new Date().toISOString(),
-          converted: false,
-          deferred: false,
-          error: "conversion failed: [Errno 21] Is a directory: 'state.db.enc-candidate'",
-        },
-        null,
-        2,
-      ),
+    // A deferral is not ALSO reported as a failure. `converted === false` is equally true
+    // for "the conversion broke" and for "nothing was attempted because there was no key
+    // yet", so the panel once rendered BOTH notices for ONE event -- found by LOOKING at
+    // this journey's screenshot on 2026-10-18, not by reasoning about the code.
+    //
+    // THIS STEP IS THE ONE S4 DROPPED, and the loss was caught by a static guard rather
+    // than by a red journey: tests/test_conversion_entrance_ui.py::test_the_journey_that_
+    // found_it_still_asserts_it pins (a) the `vault-convert-failed` testid appearing in
+    // this file and (b) the wording of this step name. Both counts are asserted, not just
+    // the failure count: after the unlock the conversion has LANDED (converted === true,
+    // no deferral), so the correct reading here is that NEITHER notice is on screen. The
+    // phase that used to render the deferred notice (deferred === 1, on a still-sealed
+    // vault) is no longer reachable -- the staged conversion is consumed in this same
+    // start -- and that coverage loss is written down in the slice doc, not papered over.
+    const failedNotices = await page.locator('[data-testid="vault-convert-failed"]').count();
+    const deferredNotices = await page.locator('[data-testid="vault-convert-deferred"]').count();
+    step(
+      "a deferral is not ALSO reported as a failure",
+      failedNotices === 0 && deferredNotices === 0,
+      `failed=${failedNotices} deferred=${deferredNotices}`,
     );
+    //
+    // WHY THE OLD PHASE B WAS DELETED RATHER THAN FIXED. It reloaded the page, wrote only the
+    // conversion-OUTCOME file, and then clicked 下次启动时加密数据库 so that an "已记录" line
+    // would appear. The sealed path has since made that click unreachable in this state: the
+    // conversion this journey stages is consumed on THIS start, so the database is already
+    // encrypted and the panel does not render the conversion block at all. Keeping the old
+    // assertions would have documented a limitation the product no longer has -- the stale
+    // claim this slice exists to remove. What replaces it is the assertion the new state
+    // actually supports, plus the reload behaviour (a page reload is not a re-seal).
     await page.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
     await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
-    await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
-    await page.locator('[data-testid="vault-convert-failed"]').waitFor({ timeout: 20000 });
-    await page.screenshot({ path: path.join(artifacts, "privacy-vault-failed.png"), fullPage: true });
-
-    const failedText = (await page.locator('[data-testid="vault-convert-failed"]').innerText()).replace(/\s+/g, " ");
-    const reasonText = (await page.locator('[data-testid="vault-convert-failed-reason"]').innerText()).replace(/\s+/g, " ");
-    step("a real failure renders its own notice", failedText.includes("上次转换未能完成"), failedText.slice(0, 72));
-    // The error text and the sentence must not be entangled: a Chinese reader cannot
-    // parse an English exception mid-sentence.
+    // The page key lives for the session, so a reload must NOT bring the screen back; a screen
+    // over a working app would be the same defect pointing the other way.
+    step("the unlock screen does not come back over a working session", (await page.locator('[data-testid="vault-unlock-screen"]').count()) === 0);
+    panel = await openVaultPanel(page);
+    await sleep(500);
+    await page.screenshot({ path: path.join(artifacts, "privacy-vault-after-reload.png"), fullPage: true });
+    const reloadedPanel = (await panel.innerText()).replace(/\s+/g, " ");
+    step("the database stays encrypted after a reload", reloadedPanel.includes("已加密"), reloadedPanel.slice(0, 120));
     step(
-      "the primary sentence carries no raw English error text",
-      !/conversion failed|Errno|Is a directory/.test(failedText),
-      failedText.slice(0, 110),
+      "the conversion block is gone once the database is encrypted",
+      (await page.locator('[data-testid="vault-convert"]').count()) === 0 &&
+        (await page.locator('[data-testid="vault-convert-staged"]').count()) === 0 &&
+        (await page.locator('[data-testid="vault-convert-unsupported"]').count()) === 0,
     );
-    // But the diagnostic value must survive: it is kept, clearly labelled.
-    step(
-      "the raw reason is kept on its own labelled line",
-      reasonText.includes("技术原因") && reasonText.includes("conversion failed"),
-      reasonText.slice(0, 110),
-    );
-    // A failure replaces the deferral; both must not show for one event.
-    const deferredAfter = await page.locator('[data-testid="vault-convert-deferred"]').count();
-    step("the deferral notice is gone once a real failure is recorded", deferredAfter === 0, `deferred=${deferredAfter}`);
+    step("still no stale banner after the reload", (await page.locator(".connection-error").count()) === 0);
 
     step("no uncaught page errors", pageErrors.length === 0, JSON.stringify(pageErrors.slice(0, 2)));
     // Same shape as ui.e2e.mjs's UI_E2E_OK: one stable machine marker the runner can

@@ -64,7 +64,14 @@ watch(
     if (authed) void loadProject();
   },
 );
-watch(() => props.steps.length, () => void loadProject());
+// The list is capped at 8 entries (useCompanion keeps `[step, ...rest].slice(0, 8)`),
+// so once the cap is reached `steps.length` stops changing and this watch never
+// fired again: the card kept showing the project's OLD next_step forever. The
+// head step's identity is what actually moves when a new step arrives.
+watch(
+  () => `${props.steps[0]?.step_id ?? ""}:${props.steps[0]?.phase ?? ""}:${props.steps.length}`,
+  () => void loadProject(),
+);
 onMounted(() => void loadProject());
 </script>
 

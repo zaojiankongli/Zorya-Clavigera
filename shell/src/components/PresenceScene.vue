@@ -4,7 +4,12 @@ import { ArrowUpRight, Coffee, BookHeart, Palette, Volume2, VolumeX } from "@luc
 import AvatarStage from "./AvatarStage.vue";
 import { useAppearance } from "../composables/useAppearance";
 import type { PresentationState } from "../avatar/types";
-const props = defineProps<{ active: boolean; state: PresentationState | null; authed: boolean; responding: boolean; voiceReady: boolean; voiceMuted: boolean }>();
+// `active` = this window is the body surface (mount the avatar at all);
+// `visible` = the scene is actually on screen (run its render loop).
+// They used to be one flag, so toggling 专心聊天 or opening settings destroyed
+// and rebuilt the Live2D renderer -- ~1.9 MB re-fetched, texture re-decoded,
+// shaders recompiled -- for what is only a visibility change.
+const props = defineProps<{ active: boolean; visible: boolean; state: PresentationState | null; authed: boolean; responding: boolean; voiceReady: boolean; voiceMuted: boolean }>();
 const emit = defineEmits<{ navigate: [view: string]; appearance: []; toggleVoice: [] }>();
 const { theme, scene, portrait } = useAppearance();
 const illustrated = computed(() => theme.value === 'anna' && portrait.value === 'illustration');
@@ -20,7 +25,7 @@ const statusLabel = computed(() => props.responding ? '正在回应你' : props.
       <div class="presence-status"><span class="status-dot" :class="{ online: authed }" />{{ statusLabel }}</div>
       <button class="scene-edit icon-button" title="更换主题与场景" aria-label="更换主题与场景" @click="emit('appearance')"><Palette :size="17" /></button>
       <img v-if="illustrated" class="anna-figure" :src="scene === 'iridescent' ? '/themes/anna/iridescent-character.png' : '/themes/anna/sakura-character.png'" alt="八奈见杏菜主题插画" />
-      <div v-else class="character-space"><AvatarStage v-if="active" :state="state" /></div>
+      <div v-else class="character-space"><AvatarStage v-if="active" :state="state" :visible="visible" /></div>
       <span class="scene-caption">{{ illustrated ? '八奈见 · 主题插画' : 'Live2D · 动态形象' }}</span>
       <span v-if="theme === 'anna'" class="scene-location">{{ scene === 'iridescent' ? '虹彩日常' : '樱花小憩' }}</span>
     </div>

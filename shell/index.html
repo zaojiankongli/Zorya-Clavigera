@@ -8,10 +8,13 @@
 
   <body>
     <div id="app"></div>
-    <!-- Live2D Cubism Core must be loaded before the app module: the vendored framework
-         evaluates Live2DCubismCore.* at module scope, so a later dynamic injection is
-         too late and the whole app fails to render. -->
-    <script src="/vendor/cubism/live2dcubismcore.min.js"></script>
+    <!-- Live2D Cubism Core is deliberately NOT loaded here. The vendored framework
+         reads Live2DCubismCore.* while its module is evaluated, so the core has to be
+         in place BEFORE that module is imported -- src/avatar/cubismCore.ts plus the
+         dynamic import in AvatarStage.vue now do exactly that, in that order. The tag
+         that used to live here put 228 kB (66 kB gzip) on every page view, including
+         the float window and the illustration portrait where no Cubism model is ever
+         mounted, and a failed core load took the whole window down with it. -->
     <script type="module" src="/src/main.ts"></script>
   </body>
 </html>

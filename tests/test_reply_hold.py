@@ -229,4 +229,16 @@ async def test_hold_vocabulary_stays_about_presence() -> None:
     # Status text only belongs to her side of the conversation.
     assert re.search(r"message\.role === 'assistant' && message\.status", pane) is not None
     companion = SHELL_COMPANION.read_text(encoding="utf-8")
-    assert "reason?: string" not in companion
+    # A hold's reason is a fact about HER schedule, so it must never become an
+    # optional field a message carries into the shell. The check used to be a raw
+    # substring ("reason?: string" not in companion), which also matched PREFIXED
+    # names: the sealed-window slice (W1, 2026-10-19) added
+    # `startup_block_reason?: string | null` -- Core's own closed-set vocabulary for
+    # "startup is waiting for the vault unlock" -- and the fence tripped on it.
+    # That is a false positive, not a leak (measured: this is the ONLY line in the
+    # file containing "reason?:"), so the fence is narrowed to the bare field it
+    # meant to forbid while prefixed names stay legal.
+    assert not re.search(r"(?<![A-Za-z0-9_])reason\?:", companion), (
+        "the shell must not carry an optional bare `reason` field: holds are "
+        "presence facts, not something the surface renders"
+    )

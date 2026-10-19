@@ -40,19 +40,38 @@ PASSWORD = "correct horse battery staple"
 #:
 #: ENCRYPTED/PLAINTEXT is the live file after the run; `ready` is whether Core
 #: announced SORA_CORE_READY (i.e. it actually served).
+#:
+#: UPDATED 2026-10-19 for S4, which turned the sealed boot ON by default. Two rows
+#: changed meaning, and neither is a regression:
+#:
+#:  * "privacy / already encrypted" used to REFUSE to start (no key at startup, so
+#:    the machine was locked out of its own data). It now reaches READY and WAITS for
+#:    the password -- the refusal moved to the case where no key source exists at all
+#:    (convenience vault whose DPAPI blob this account cannot open), which is still
+#:    asserted below under `sealed_off`.
+#:  * "privacy / conversion staged" still ends with a PLAINTEXT file and a live
+#:    marker, but for a different reason: it WAITED instead of beginning a start that
+#:    could never convert. The row alone cannot tell those apart, so the case now also
+#:    requires the sealed-boot log line -- otherwise the same reading would pass for
+#:    the old broken behaviour.
 EXPECT: dict[str, tuple[str, bool]] = {
     "no vault / plaintext": ("PLAINTEXT", True),
     "convenience / plaintext": ("PLAINTEXT", True),
     "convenience / conversion staged": ("ENCRYPTED", True),
     "convenience / already encrypted": ("ENCRYPTED", True),
     "privacy / plaintext": ("PLAINTEXT", True),
-    # A sealed privacy vault has no key at startup, so an encrypted database cannot
-    # be opened: the boot must REFUSE rather than pretend. Measured below.
-    "privacy / already encrypted": ("ENCRYPTED", False),
-    # Sealed again -- nothing can convert, so the marker must survive and the start
-    # must still succeed in plaintext rather than being blocked by its own marker.
+    # READY, but blocked on the vault: it serves a minimal context until the unlock.
+    "privacy / already encrypted": ("ENCRYPTED", True),
     "privacy / conversion staged": ("PLAINTEXT", True),
 }
+
+#: Rows that must show the sealed-boot WAIT in the log, not just a matching file.
+#: Without this, "privacy / conversion staged -> PLAINTEXT + marker" would pass
+#: identically for the old behaviour (proceed in plaintext, defer forever) and for
+#: the new one (wait for a password that can actually arrive).
+WAITS: frozenset[str] = frozenset(
+    {"privacy / already encrypted", "privacy / conversion staged"}
+)
 
 
 def header(p: pathlib.Path) -> str:
@@ -171,6 +190,12 @@ def run_cases() -> list[tuple[str, bool, str]]:
             refused = any("refusing to start" in line for line in out)
             ok = ok and refused
             detail += f" refused_legibly={refused}"
+        # ...and for the WAITING cases, "it is waiting" must be observable rather than
+        # inferred from a file that looks the same either way (see WAITS).
+        if declared and label in WAITS:
+            waited = any("sealed boot: no database key at startup" in line for line in out)
+            ok = ok and waited
+            detail += f" waited_for_unlock={waited}"
         results.append((label, ok, detail))
 
     def convenience(paths) -> None:

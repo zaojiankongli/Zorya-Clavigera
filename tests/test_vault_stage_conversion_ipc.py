@@ -69,12 +69,24 @@ def _ctx(paths) -> CoreContext:
     from sora.application.vault_service import VaultService
     from sora.continuity.vault import Vault
 
+    service = VaultService(Vault(paths.vault_path))
+    # The SAME call the boot path makes (`preflight_store` -> `startup_unlock`).
+    # Without it every context here would report a convenience vault as "sealed",
+    # which is not a state production ever serves: the whole point of convenience
+    # mode is that startup unlocks it via DPAPI. An earlier version of this helper
+    # skipped it, and the difference mattered once `conversion_supported` started
+    # asking the LIVE state instead of the mode name (a convenience vault that did
+    # not unlock is one DPAPI may not be able to open next time).
+    import asyncio
+
+    asyncio.run(service.startup_unlock())
+
     return CoreContext(
         token=TOKEN,
         data_dir=str(paths.root),
         health_fn=health,
         paths=paths,
-        vault_service=VaultService(Vault(paths.vault_path)),
+        vault_service=service,
         backup_fns={
             "stage_conversion": lambda confirm: stage_conversion(
                 paths, confirm_plaintext_expiry=confirm
@@ -184,11 +196,15 @@ def test_the_status_says_whether_a_conversion_could_actually_run(
 ) -> None:
     """Offering the button when the request provably cannot land is a false promise.
 
-    Measured 2026-10-18 with real double boots: a staged conversion never lands in
-    EITHER vault mode, because the conversion step runs before the vault is
-    initialised and no page key exists then. Only an explicit SORA_DB_KEY is
-    available at that point, so that is what the status reports -- and the shell
-    hides the button (showing the limitation) when it is false.
+    The "unsupported" direction here is the install with NO VAULT at all: there is no
+    key source in the process, so a staged conversion would defer on every start.
+
+    (Before S3 this test also covered the privacy case; S3 measured that a privacy
+    vault NOW converts -- the sealed boot waits for the password and finishes in the
+    same start -- so that direction moved to
+    `test_a_privacy_vault_now_counts_as_supported_BUT_says_it_will_ask`. Keeping the
+    old expectation here would have made this test assert a limitation the product no
+    longer has, which is how a suite starts defending a bug.)
 
     Both directions are asserted: a report that was hardcoded either way would pass
     a one-sided test while telling users something untrue.
@@ -239,16 +255,24 @@ def test_a_convenience_vault_now_counts_as_supported(app_paths, monkeypatch) -> 
     )
 
 
-def test_a_privacy_vault_still_counts_as_unsupported(app_paths, monkeypatch) -> None:
-    """The other half: privacy remains unsupported, and for a real reason.
+def test_a_privacy_vault_now_counts_as_supported_BUT_says_it_will_ask(
+    app_paths, monkeypatch
+) -> None:
+    """S3: the other half of the flip, and the half that must not over-promise.
 
-    Measured 2026-10-18 on real boots (boot matrix case "privacy / conversion
-    staged"): a sealed privacy vault has no key at startup, so the request defers on
-    every start -- the marker survives and the database stays plaintext. Offering the
-    entrance there would queue work that never runs.
+    It was FALSE until 2026-10-19, and it was TRUE-when-written: with no sealed boot,
+    a privacy vault was sealed at startup, nothing could supply a page key, and the
+    staged conversion re-deferred on every start (boot matrix "privacy / conversion
+    staged -> db=PLAINTEXT marker_left=True").
 
-    Without this test the report could be "always True" for any vault and still pass,
-    so this is the direction that keeps the convenience result meaningful.
+    S2b changed the fact, so the report has to change with it. Leaving it FALSE after
+    S2b would be the reverse of §6.180: the feature works while the UI says it cannot,
+    and the entrance stays hidden from exactly the installs that now work.
+
+    But "supported" is not the whole truth either -- unlike the convenience case, the
+    key arrives only after the user types. So the payload carries BOTH answers, and
+    this test asserts both: a report that collapsed them would either hide the button
+    or offer it without warning that the next start stops at a password prompt.
     """
     from sora.continuity.vault import Vault
 
@@ -258,7 +282,61 @@ def test_a_privacy_vault_still_counts_as_unsupported(app_paths, monkeypatch) -> 
     client = _client(app_paths)
     after = (_call(client, "vault.status", {}).get("payload") or {})
     assert after.get("mode") == "privacy", f"precondition: {after.get('mode')}"
+    assert after.get("conversion_supported") is True, (
+        "with sealed boot the staged conversion lands in the same start the user "
+        f"unlocks in, so the entrance is valid: {after}"
+    )
+    assert after.get("conversion_needs_unlock") is True, (
+        "and it will ask for the password at the next start -- the panel must say "
+        f"so, or the offer hides a prompt: {after}"
+    )
+
+
+def test_a_convenience_vault_that_did_NOT_unlock_is_reported_unsupported(
+    app_paths, monkeypatch
+) -> None:
+    """§6.180's recorded optimism, closed by asking a fact instead of a mode name.
+
+    `mode == "convenience"` asserts "DPAPI will open this next time", which is false
+    after a Windows user change or a machine move -- `Vault.unlock` then raises
+    "DPAPI unwrap failed (wrong user or corrupted blob)". Reporting `supported: True`
+    there promises a conversion whose next start REFUSES to boot.
+
+    This context has a convenience vault on disk and never unlocked it (no
+    `startup_unlock`, which is what a fresh context in this file looks like), so the
+    live state is "sealed": the honest answer is "cannot land".
+    """
+    from sora.application.vault_service import VaultService
+    from sora.continuity.vault import Vault
+
+    monkeypatch.delenv("SORA_DB_KEY", raising=False)
+    Vault(app_paths.vault_path).create_convenience()
+
+    # Deliberately NOT via _client(): that helper runs `startup_unlock()` like the
+    # boot path does, and this test is about what the report says when the unlock
+    # did NOT happen. Building the service and never unlocking it is the shape of a
+    # convenience vault whose DPAPI blob this account cannot open.
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(
+        token=TOKEN,
+        data_dir=str(app_paths.root),
+        health_fn=health,
+        paths=app_paths,
+        vault_service=VaultService(Vault(app_paths.vault_path)),
+    )
+    client = TestClient(create_ipc_app(ctx))
+    after = (_call(client, "vault.status", {}).get("payload") or {})
+    assert after.get("mode") == "convenience", f"precondition: {after.get('mode')}"
+    assert after.get("state") != "unlocked", (
+        f"precondition: this context never unlocked the vault, got {after.get('state')}"
+    )
     assert after.get("conversion_supported") is False, (
-        "a privacy vault is sealed at startup and stays sealed, so a staged "
-        f"conversion cannot run -- the entrance must not be offered: {after}"
+        "a convenience vault that is NOT unlocked now may be one DPAPI cannot open "
+        f"(another Windows user / another machine); do not promise the conversion: {after}"
+    )
+    assert after.get("conversion_needs_unlock") is False, (
+        "and it must not claim an unlock would help -- convenience mode takes no "
+        f"password at all: {after}"
     )

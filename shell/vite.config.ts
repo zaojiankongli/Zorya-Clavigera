@@ -14,6 +14,14 @@ export default defineConfig(() => ({
         main: "index.html",
         float: "float.html",
       },
+      output: {
+        // Name the on-demand Live2D chunk so the build output (and any gate that
+        // asserts it is absent from the first-load HTML) can read it by name
+        // instead of guessing which content-hashed chunk holds the framework.
+        manualChunks(id: string) {
+          return id.includes("vendor/cubism") ? "live2d" : undefined;
+        },
+      },
     },
   },
   server: {

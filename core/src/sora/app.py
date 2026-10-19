@@ -60,6 +60,7 @@ from sora.config import (
     autonomy_enabled,
     autonomy_policy_from_env,
     resolve_paths,
+    sealed_boot_enabled,
 )
 from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
@@ -1218,27 +1219,6 @@ async def assemble_runtime(
         life_snapshot_tick=_life_snapshot_tick,
     )
 
-def sealed_boot_enabled() -> bool:
-    """Whether a key-less boot WAITS for the vault unlock instead of proceeding.
-
-    OFF by default, and the default is the point: while sealed, Core serves a
-    context with no stores, and the design
-    (docs/compose/spec/privacy-vault-conversion-design-20261019.md, §3.D and the
-    unknown U1) has NOT verified what the shell renders in that window. Turning the
-    behaviour on before that render would trade a known limitation -- "the staged
-    conversion never lands" -- for an unknown "the app looks broken".
-
-    S4 (the shell's unlock screen) flips this default. Until then the switch exists
-    so the mechanism can be exercised end to end, which is what
-    core/scripts/verify_sealed_boot.py does.
-    """
-    return os.environ.get("SORA_SEALED_BOOT", "").strip().lower() in {
-        "1",
-        "true",
-        "yes",
-        "on",
-    }
-
 
 def sealed_context(pre: StorePreflight, auth_token: str) -> CoreContext:
     """The minimal context served while a key-less boot waits for the unlock.
@@ -1261,6 +1241,15 @@ def sealed_context(pre: StorePreflight, auth_token: str) -> CoreContext:
         health_fn=_not_ready,
         vault_service=pre.vault_service,
         paths=pre.paths,
+        # Tells `vault.status` (and through it the shell) that this is a WAITING
+        # Core rather than a broken one. Measured 2026-10-19 (U1): without this the
+        # sealed window reaches the user as an app-level red banner saying
+        # "该能力当前不可用（技术原因：conversation not initialized）", i.e. a locked
+        # vault is presented as a failure. The shell must not have to infer the
+        # state by matching an error code -- that would be a second vocabulary for
+        # a fact Core already knows.
+        startup_blocked=True,
+        startup_block_reason="vault-locked",
     )
 
 

@@ -81,6 +81,16 @@ class CoreContext:
         # key at startup. Installed after construction (LATE_BOUND) by
         # ``app.run_forever``, which is why it is a callback and not a service.
         on_vault_unlocked: Callable[[], Awaitable[None]] | None = None,
+        # Sealed boot (S4): TRUE only on the minimal context served while a
+        # key-less boot waits for the unlock, so `vault.status` can tell the shell
+        # "this is not a broken Core, it is a locked one". A boolean on the context
+        # rather than a flag read from the environment because the assembled
+        # runtime must report FALSE without anyone remembering to clear it -- the
+        # two contexts are different objects and only one of them is blocked.
+        startup_blocked: bool = False,
+        #: Why it is blocked, as a closed token the shell maps to its own words.
+        #: None when not blocked. Currently only "vault-locked".
+        startup_block_reason: str | None = None,
         joint_attention: Any | None = None,
         shared_activity: Any | None = None,
         copresence: Any | None = None,
@@ -152,6 +162,8 @@ class CoreContext:
         self.intentions = intentions
         self.vault_service = vault_service
         self.on_vault_unlocked = on_vault_unlocked
+        self.startup_blocked = startup_blocked
+        self.startup_block_reason = startup_block_reason
         self.joint_attention = joint_attention
         self.shared_activity = shared_activity
         self.copresence = copresence

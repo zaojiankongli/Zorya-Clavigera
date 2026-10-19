@@ -2,12 +2,35 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { appendUtterance, clearUtterances, playEncodedAudio, stopSpeaking } from "../audio/speak";
 import { stripInjectedFences } from "../security/fence";
+import { describeCoreError } from "../lib/coreErrorText";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
 
 export type Onboarding = {
   state: string; vault_mode: string | null; vault_exists: boolean; nickname: string | null;
   providers: Record<string, string>; sqlite_vec: string | null; data_dir: string;
+};
+
+// W1/W4 (measured 2026-10-19, U1 -- docs/compose/spec/sealed-window-u1-measured-20261019.md):
+// while a key-less boot WAITS for the vault unlock, Core is READY but has no store, so
+// every store-backed command answers `unavailable`. The shell must show an unlock screen
+// then, and it learns that from Core's OWN report -- `startup_blocked` on `vault.state` --
+// rather than by matching an error code, which would be a second vocabulary for a fact
+// Core already knows.
+//   startup_block_reason: the closed set Core owns (currently only "vault-locked").
+//   conversion_needs_unlock: a privacy vault can land a staged conversion, but the next
+//     start stops at the password prompt first -- the panel has to say so (W4) instead of
+//     promising the plain "next start".
+export type VaultSnapshot = {
+  exists: boolean;
+  state: string;
+  mode: string | null;
+  locked: boolean;
+  last_error: string | null;
+  db_encrypted: boolean | null;
+  startup_blocked?: boolean;
+  startup_block_reason?: string | null;
+  conversion_needs_unlock?: boolean;
 };
 type CoreStatus = {
   phase: string; error: string | null;
@@ -338,7 +361,28 @@ export function useCompanion() {
   // null when Core could not tell. The vault can be unlocked over a plaintext
   // database (the engine opens before the vault exists), so this has to travel
   // with the status or the UI can only show a reassuring half-truth.
-  const vault = ref<{ exists: boolean; state: string; mode: string | null; locked: boolean; last_error: string | null; db_encrypted: boolean | null } | null>(null);
+  const vault = ref<VaultSnapshot | null>(null);
+  // W1: the one condition the unlock screen may use. Derived from Core's report, never
+  // from an error code -- measured 2026-10-19 (U1), the sealed window used to reach the
+  // user as "该能力当前不可用（技术原因：conversation not initialized）", i.e. a locked
+  // vault presented as a broken app.
+  const startupBlocked = computed(() => vault.value?.startup_blocked === true);
+  const startupBlockReason = computed(() => vault.value?.startup_block_reason ?? null);
+  // W1/W2: entering the sealed window clears whatever app-level error was already set and
+  // keeps it clear (see noteError below). Without this clear, a request that failed BEFORE
+  // vault.status reported the block stays in `error` and re-appears as the stale red
+  // banner the moment the unlock screen goes away -- exactly the defect W2 measured
+  // (banner_after_unlock was the same sentence, banner_after_chat was "").
+  watch(startupBlocked, (blocked) => { if (blocked) error.value = ""; });
+
+  // W1/W2: the sealed window's `unavailable` answers are a WAIT, not a failure. Putting one
+  // in `error` is what rendered the whole window as an application-level red banner, and
+  // the banner then outlived the unlock because only the next SUCCESSFUL command cleared it.
+  // The unlock screen says where the app is; this surface stays quiet.
+  function noteError(cause: unknown) {
+    if (startupBlocked.value) return;
+    error.value = String(cause);
+  }
   async function refreshVault() {
     try {
       const reply = await send("vault.status", {}, ["vault.state"]);
@@ -350,11 +394,27 @@ export function useCompanion() {
     await refreshVault();
   }
   async function unlockVault(password: string) {
-    await send("vault.unlock", { password }, ["vault.state"]);
+    const reply = await send("vault.unlock", { password }, ["vault.state"]);
+    // W2 (measured 2026-10-19, U1): the success path must clear the app-level error HERE.
+    // The banner used to survive the unlock and only disappear on the next successful
+    // command, so the one moment the user had just fixed the problem looked unchanged.
+    error.value = "";
+    // Core reports the window as over in the unlock reply itself (continuity.py clears
+    // ctx.startup_blocked before building it), so the screen lifts without waiting for a
+    // second round trip -- but the reply is a snapshot taken INSIDE that command, so the
+    // fresh read still follows and is what the panel renders.
+    vault.value = reply.payload as unknown as VaultSnapshot;
     await refreshVault();
   }
+  // The watcher below only ever acts on an assistant message that has just become
+  // complete and has not been spoken yet. The old key rebuilt an id:role:status
+  // string for the WHOLE list on every streaming delta (every token); this key
+  // names exactly the thing the watcher reacts to.
+  const nextSpeakableId = computed(() => messages.value.find(
+    (m) => m.role === "assistant" && m.status === "complete" && !spoken.has(m.id),
+  )?.id ?? "");
   watch(
-    () => `${ttsState.value}|${voiceMuted.value}|${messages.value.map((m) => `${m.id}:${m.role}:${m.status}`).join("|")}`,
+    () => `${ttsState.value}|${voiceMuted.value}|${nextSpeakableId.value}`,
     () => {
       if (!voiceReady.value || voiceMuted.value || !authed.value) return;
       const done = messages.value.find(
@@ -397,7 +457,13 @@ export function useCompanion() {
       try { reply = JSON.parse(event.data); } catch { return; }
       if (reply.reply_to !== id) return;
       cleanup();
-      if (reply.type === "error") reject(new Error(String(reply.payload.message ?? "请求失败")));
+      if (reply.type === "error") {
+        // The code picks a Chinese sentence and the diagnosis rides along as labelled
+        // detail. Measured 2026-10-18: 167 of Core's 203 error messages are English-only,
+        // and panels render the caught error, so passing `payload.message` straight
+        // through showed a Chinese user "goals not initialized" as the whole message.
+        reject(new Error(describeCoreError(reply.payload.code, reply.payload.message)));
+      }
       else if (expect && !expect.includes(reply.type)) reject(new Error("应答类型不匹配"));
       else resolve(reply);
     };
@@ -409,7 +475,7 @@ export function useCompanion() {
 
   async function request(type: string, payload: Record<string, unknown> = {}) {
     try { return await send(type, payload); }
-    catch (e) { error.value = String(e); return null; }
+    catch (e) { noteError(e); return null; }
   }
 
   // A run is "active" only while one of its messages is still streaming. The
@@ -420,7 +486,26 @@ export function useCompanion() {
   // "停止回应" after the first reply: exactly one message could be sent per page
   // load, and the send button never came back. Derive it from message status.
   function syncActiveRun() {
-    activeRunId.value = [...messages.value].reverse().find((m) => m.status === "streaming")?.run_id ?? null;
+    // This runs on EVERY streaming delta. The old form allocated a copy of the
+    // whole array and reversed it before scanning; walking backwards in place
+    // finds the streaming message in a couple of steps and allocates nothing.
+    const list = messages.value;
+    activeRunId.value = null;
+    for (let i = list.length - 1; i >= 0; i--) {
+      const message = list[i];
+      if (message.status === "streaming") { activeRunId.value = message.run_id ?? null; return; }
+    }
+  }
+
+  // Per-token lookups (conversation.delta / conversation.message) used a forward
+  // scan of the whole history; the message being streamed is at or within a step
+  // of the tail, so scanning backwards is one or two steps instead of n. Ids are
+  // unique -- conversation.ack refuses to push a duplicate -- so first-match and
+  // last-match cannot differ.
+  function messageById(id: string) {
+    const list = messages.value;
+    for (let i = list.length - 1; i >= 0; i--) if (list[i].id === id) return list[i];
+    return undefined;
   }
 
   function apply(reply: Reply) {
@@ -455,7 +540,7 @@ export function useCompanion() {
         if (runId) activeRunId.value = runId;
       } else if (reply.type === "conversation.delta") {
         const id = p.message_id as string;
-        let message = messages.value.find((m) => m.id === id);
+        let message = messageById(id);
         if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined }; messages.value.push(message); }
         // H3: the rendered face is defended independently of Core — a fence-
         // shaped marker in a delta never accumulates into visible content.
@@ -477,7 +562,7 @@ export function useCompanion() {
         }
         syncActiveRun();
       } else if (reply.type === "conversation.message") {
-        const message = messages.value.find((m) => m.id === p.id);
+        const message = messageById(p.id as string);
         const incoming = p.content == null ? undefined : stripInjectedFences(String(p.content));
         // ``deferred`` rows are waiting, not an event: the shell renders a
         // parked user message exactly like a sent one.
@@ -532,7 +617,16 @@ export function useCompanion() {
     } else if (reply.type === "life.snapshot_changed") {
       // §A3: pushed only on change; never a command reply.
       lifeSnapshot.value = p as typeof lifeSnapshot.value;
-    } else if (reply.type === "error" && !reply.reply_to) error.value = String(p.message ?? "请求失败");
+    } else if (reply.type === "error" && !reply.reply_to) {
+      // An unsolicited error lands in the app-level banner, which is the most visible
+      // surface in the shell -- so it goes through the same code -> Chinese mapping
+      // rather than showing Core's English diagnosis on its own.
+      //
+      // W1/W2: except in the sealed window. There, a broadcast `unavailable` is Core
+      // saying "not assembled yet, waiting for the unlock" -- the unlock screen carries
+      // that message, and a second red banner would contradict it.
+      if (!startupBlocked.value) error.value = describeCoreError(p.code, p.message);
+    }
   }
 
   async function refresh() {
@@ -809,7 +903,8 @@ export function useCompanion() {
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
   return { status, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
-    voiceMuted, voiceReady, ttsState, setVoiceMuted, vault, refreshVault, lockVault, unlockVault,
+    voiceMuted, voiceReady, ttsState, setVoiceMuted,
+    vault, refreshVault, lockVault, unlockVault, startupBlocked, startupBlockReason,
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,

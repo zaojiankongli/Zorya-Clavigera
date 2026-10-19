@@ -132,6 +132,12 @@ async def drive(port: int, token: str) -> dict[str, dict]:
         await ws.send(_envelope("core.snapshot", {}))
         out["sealed"] = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
 
+        # S4: the frame the shell renders its unlock screen from. Before it, the shell
+        # had to INFER "waiting" by matching an error code, and it got it wrong (the
+        # sealed window appeared as an app-level red banner). This asks Core directly.
+        await ws.send(_envelope("vault.status", {}))
+        out["status"] = json.loads(await asyncio.wait_for(ws.recv(), timeout=20))
+
         await ws.send(_envelope("vault.unlock", {"password": PASSWORD}))
         out["unlock"] = json.loads(await asyncio.wait_for(ws.recv(), timeout=120))
 
@@ -199,12 +205,25 @@ def main() -> int:
                   out["sealed"].get("type") == "error"
                   and out["sealed"].get("payload", {}).get("code") == "unavailable",
                   f"{out['sealed'].get('type')}/{out['sealed'].get('payload', {}).get('code')}")
+            status = out["status"].get("payload", {})
+            check("the sealed boot SAYS it is blocked, so the shell need not guess",
+                  out["status"].get("type") == "vault.state"
+                  and status.get("startup_blocked") is True
+                  and status.get("startup_block_reason") == "vault-locked",
+                  f"startup_blocked={status.get('startup_blocked')} "
+                  f"reason={status.get('startup_block_reason')}")
             unlock = out["unlock"]
             check("the unlock is answered with the finished conversion state",
                   unlock.get("type") == "vault.state"
                   and unlock.get("payload", {}).get("conversion_pending") is False,
                   f"{unlock.get('type')} conversion_pending="
                   f"{unlock.get('payload', {}).get('conversion_pending')}")
+            unlock_payload = unlock.get("payload", {})
+            check("the unlock frame ends the block and reports the ENCRYPTED file",
+                  unlock_payload.get("startup_blocked") is False
+                  and unlock_payload.get("db_encrypted") is True,
+                  f"startup_blocked={unlock_payload.get('startup_blocked')} "
+                  f"db_encrypted={unlock_payload.get('db_encrypted')}")
             check("the SAME socket is then served by the assembled runtime",
                   out["after"].get("type") != "error",
                   str(out["after"].get("type")))

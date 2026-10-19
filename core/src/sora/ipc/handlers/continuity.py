@@ -56,10 +56,7 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
             if status.state == "unlocked" and ctx.on_vault_unlocked is not None:
                 # Sealed boot (S2b): the page key exists only NOW, so this is the
                 # moment the staged conversion can run and the runtime can be
-                # assembled. Awaited BEFORE the status payload is built so the reply
-                # the panel receives already reports the finished state
-                # (conversion_pending False) instead of the one that was true a
-                # moment ago.
+                # assembled.
                 #
                 # A failure here propagates: the unlock itself succeeded, but the
                 # user's action did not produce a usable Core, and reporting
@@ -67,6 +64,20 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
                 # showing a healthy vault over a dead app. complete() is resumable,
                 # so retrying the unlock is a real recovery path.
                 await ctx.on_vault_unlocked()
+                # W3 (measured 2026-10-19, U1): the reply used to carry the status
+                # object built BEFORE the completion ran, so the panel printed
+                # "数据库 未加密（明文文件）" immediately after a successful unlock --
+                # the one moment the user is looking for a truthful answer. The file
+                # was already ENCRYPTED by then; only the reading was stale. Re-read
+                # AFTER the completion instead of reordering the completion before
+                # the unlock (impossible: the key comes from the unlock).
+                status = ctx.vault_service.status()
+                # The window is over, so stop reporting a blocked Core. Without this
+                # the unlock reply -- the very frame that ends the block -- would
+                # still say "startup_blocked: true", and the shell would keep the
+                # unlock screen up over a Core that is fully assembled.
+                ctx.startup_blocked = False
+                ctx.startup_block_reason = None
         elif envelope.type == CommandType.VAULT_REKEY:
             # Rotation is the one vault command that changes key material, so it
             # demands the new password explicitly and refuses an empty one here
@@ -88,6 +99,19 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
     except VaultServiceError as exc:
         return make_error("vault_error", str(exc))
     payload = status.to_payload()
+    # Sealed boot (S4): whether this Core is WAITING for an unlock rather than
+    # broken. Measured 2026-10-19 (U1): the shell had no way to know, so it rendered
+    # the sealed window as an app-level error banner. Reported on the status the
+    # shell already polls, because that is the one frame it is guaranteed to read
+    # before it decides how to render startup -- a separate command would arrive
+    # after the decision had been made.
+    #
+    # Both keys are always present (not only when true): a field that disappears
+    # when it is false cannot be distinguished from a field Core forgot to send,
+    # which is how "no data" reads as "no problem" (the same rule
+    # `db_encrypted: null` follows).
+    payload["startup_blocked"] = bool(ctx.startup_blocked)
+    payload["startup_block_reason"] = ctx.startup_block_reason
     # Surface the staged-conversion state with the status it belongs to: the shell
     # keeps its own click in a component ref, which a refresh loses, so the marker
     # -- the one file the boot path consumes -- is the only source both can agree
@@ -107,28 +131,54 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
         )
         # Whether a conversion staged NOW could actually run at the next start.
         #
-        # UPDATED 2026-10-18 after the ordering fix (handoff §6.178). BEFORE the fix
-        # this was `bool(SORA_DB_KEY)` alone, because the vault was constructed after
-        # the conversion step, so no vault-derived key could exist in time. The fix
-        # builds the vault FIRST, and the seven-case boot matrix confirms a staged
-        # conversion now lands with NO environment variable at all -- as long as the
-        # vault can unlock by itself.
+        # The question is "will a key exist at the next startup?". Three sources can
+        # answer yes, and they are NOT interchangeable -- the shell has to tell the
+        # user what will happen, so the answer travels as two keys:
         #
-        # So the question is "will a key exist at the next startup?", and the answer
-        # is: an explicit SORA_DB_KEY, or a CONVENIENCE vault (which unlocks without
-        # a password via DPAPI). A PRIVACY vault is sealed at startup and stays
-        # sealed, so its request would defer on every start -- the button must stay
-        # hidden there, and the panel says why.
+        #   SORA_DB_KEY                 -> runs with no interaction at all
+        #   convenience vault, unlocked -> DPAPI unlocks it at startup, same
+        #   privacy vault               -> the key arrives only after the user types
+        #                                  the password, so the NEXT START WILL ASK
+        #                                  (that is `conversion_needs_unlock`)
         #
-        # Leaving this as `bool(SORA_DB_KEY)` would have hidden the entrance from
-        # exactly the installs the fix just made work: the feature would work while
-        # the UI still claimed it could not.
+        # UPDATED 2026-10-19 (S3). The old answer was
+        # `bool(SORA_DB_KEY) or mode == "convenience"`, which was true when it was
+        # written: a privacy vault was sealed at startup, the sealed window did not
+        # exist, and its staged conversion deferred forever. S2b changed that -- the
+        # boot now WAITS for the unlock and then converts in the same start -- so
+        # the old answer became a "the feature works while the UI says it cannot"
+        # report, the exact reverse-defect §6.180 was written about.
+        #
+        # Two honest refinements, both from measured failures:
+        #
+        # * A convenience vault counts only if it REALLY unlocked. `mode ==
+        #   "convenience"` assumes DPAPI can open it, which is false after a Windows
+        #   user change or a machine move (`continuity/vault.py` "DPAPI unwrap
+        #   failed"). Reporting supported there would promise a conversion that
+        #   refuses to start instead. §6.180 recorded this optimism as a known gap;
+        #   this closes it by asking the live state instead of the mode name.
+        # * A privacy vault counts, but says the unlock will be asked for --
+        #   otherwise the panel would offer "下次启动时加密" with no warning that the
+        #   next launch stops at a password prompt.
         import os as _os
 
         vault_mode = payload.get("mode") if payload.get("exists") else None
-        payload["conversion_supported"] = (
-            bool(_os.environ.get("SORA_DB_KEY")) or vault_mode == "convenience"
+        vault_state = payload.get("state") if payload.get("exists") else None
+        has_env_key = bool(_os.environ.get("SORA_DB_KEY"))
+        # "Really unlocked now" is the witness for a convenience vault, the same way
+        # the file header is the witness for db_encrypted: a mode name is an
+        # intention, the live state is a fact.
+        convenience_ready = vault_mode == "convenience" and vault_state == "unlocked"
+        privacy_ready = vault_mode == "privacy"
+        needs_unlock = privacy_ready and not has_env_key
+        payload["conversion_supported"] = bool(
+            has_env_key or convenience_ready or privacy_ready
         )
+        # Said separately from "supported": supported answers "can it land", this
+        # answers "what will it cost me at the next start". A privacy vault can land
+        # AND will stop at a password prompt; collapsing the two would either hide
+        # the entrance or fail to warn.
+        payload["conversion_needs_unlock"] = needs_unlock
     return make_conversation_event("vault.state", payload)
 
 

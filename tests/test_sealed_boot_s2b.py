@@ -37,7 +37,7 @@ from sora.application.vault_service import VaultService
 from sora.config import resolve_paths
 from sora.continuity import Vault
 from sora.ipc import CoreContext, create_ipc_app
-from sora.ipc.server import CoreContextHolder
+from sora.ipc.server import CoreContextHolder, create_ipc_app_over
 from sora.store import apply_migrations, create_engine, dispose_engine
 from sora.store.backup import PENDING_CONVERSION_FILE, conversion_pending, stage_conversion
 from sora.store.db import set_db_key_resolver
@@ -71,19 +71,40 @@ async def _plaintext_database(paths: object) -> None:
         await dispose_engine(engine)
 
 
-def test_the_wait_is_off_by_default(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The default path must not change before the shell side is verified.
+def test_the_wait_is_ON_by_default_and_the_old_path_is_still_reachable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """S4 flips the default, and the flip is the point.
 
-    Flipping this default without S4 would trade a known limitation ("the
-    conversion never lands") for an unknown "the app looks broken".
+    The switch existed for exactly one reason (design §3.D): nobody had measured
+    what the shell renders in the "Core READY but no store" window, so turning the
+    behaviour on would have traded a known limitation ("a privacy vault's staged
+    conversion never lands", "an encrypted privacy database refuses to start") for
+    an unknown "the app looks broken".
+
+    U1 measured it on 2026-10-19: usable, and the conversion really lands. So the
+    default flips -- with it OFF, the two known limitations come back, and the machine
+    is locked out of its own encrypted data.
+
+    The explicit OFF spellings are still honoured, because the boot-matrix verifier
+    and the refusal drills have to exercise the old path: a switch that can only be
+    on is not a switch.
     """
-    assert sealed_boot_enabled() is False
+    assert sealed_boot_enabled() is True, (
+        "S4 measured the sealed window as usable; OFF is the documented limitation "
+        "coming back (no conversion, and an encrypted privacy database refuses)"
+    )
     for value in ("1", "true", "YES", "on"):
         monkeypatch.setenv("SORA_SEALED_BOOT", value)
         assert sealed_boot_enabled() is True, value
-    for value in ("0", "no", "off", ""):
+    for value in ("0", "no", "off"):
         monkeypatch.setenv("SORA_SEALED_BOOT", value)
         assert sealed_boot_enabled() is False, value
+    # An EMPTY value is "not set", not "off": the shell injects the variable only
+    # when it has something to say, and reading "" as OFF would silently restore the
+    # old behaviour on every install whose launcher exports an empty default.
+    monkeypatch.setenv("SORA_SEALED_BOOT", "")
+    assert sealed_boot_enabled() is True
 
 
 async def test_the_sealed_context_offers_only_the_vault(tmp_path: pathlib.Path) -> None:
@@ -106,6 +127,14 @@ async def test_the_sealed_context_offers_only_the_vault(tmp_path: pathlib.Path) 
     assert await ctx.db_ok() is False, "/health must not claim ok with no database"
     for name in ("onboarding", "conversations", "runs", "tools", "gateway"):
         assert getattr(ctx, name) is None, f"{name} must not exist during the sealed window"
+    # S4: and it must SAY it is waiting. The shell used to have no way to tell a
+    # waiting Core from a broken one, so the sealed window reached the user as an
+    # app-level red banner ("该能力当前不可用（技术原因：conversation not initialized）").
+    assert ctx.startup_blocked is True, (
+        "the sealed context must report itself as blocked, or the shell can only "
+        "infer the state by matching an error code"
+    )
+    assert ctx.startup_block_reason == "vault-locked", ctx.startup_block_reason
 
 
 def test_an_unlock_fires_the_waiter_and_a_wrong_password_does_not(
@@ -166,6 +195,87 @@ def test_an_unlock_fires_the_waiter_and_a_wrong_password_does_not(
     assert ok["type"] == "vault.state", ok
     assert fired == ["complete"], "a successful unlock is what finishes the boot"
     set_db_key_resolver(None)
+
+
+@pytest.mark.skipif(not driver_available(), reason="sqlcipher3 not installed")
+async def test_the_unlock_reply_reports_the_state_AFTER_the_completion(
+    tmp_path: pathlib.Path,
+) -> None:
+    """W3 (measured 2026-10-19, U1): the reply must not describe the pre-unlock world.
+
+    The panel's "数据库" row reads `db_encrypted` from the vault.state reply. That
+    reply used to be built from the VaultStatus object the unlock returned, i.e. the
+    one measured BEFORE `complete()` ran -- so the user typed the right password,
+    watched the vault report 已解锁, and was told 数据库 未加密（明文文件） in the very
+    same frame, while the file on disk was already ENCRYPTED. One stale reading at
+    the one moment the user is asking that exact question.
+
+    Driven through the real IPC path (TestClient + WS) because that is where the
+    ordering lives: the handler awaits the completion and then re-reads the status.
+    Asserting the handler's source instead would pass for any order that merely
+    mentions both calls.
+    """
+    data = tmp_path / "data"
+    paths = resolve_paths(data_dir=data).ensure()
+    Vault(paths.vault_path).create_privacy(PASSPHRASE)
+    await _plaintext_database(paths)
+    assert stage_conversion(paths, confirm_plaintext_expiry=True)["staged"] is True
+
+    pre = await preflight_store(data_dir=data)
+    assert pre.sealed is True
+    holder = CoreContextHolder(sealed_context(pre, TOKEN))
+    boot = SealedBoot(
+        pre=pre, holder=holder, auth_token=TOKEN, enable_sqlite_vec=False
+    )
+
+    async def complete() -> None:
+        await boot.complete()
+
+    holder.current.on_vault_unlocked = complete
+    client = TestClient(create_ipc_app_over(holder))
+
+    try:
+        with client.websocket_connect("/ws") as ws:
+            ws.send_json(
+                {
+                    "v": 1,
+                    "id": str(uuid4()),
+                    "revision": 0,
+                    "type": "auth",
+                    "payload": {"token": TOKEN},
+                }
+            )
+            assert ws.receive_json()["type"] == "hello.ack"
+            ws.send_json(
+                {
+                    "v": 1,
+                    "id": str(uuid4()),
+                    "revision": 0,
+                    "type": "vault.unlock",
+                    "payload": {"password": PASSPHRASE},
+                }
+            )
+            reply = ws.receive_json()
+
+        assert reply["type"] == "vault.state", reply
+        payload = reply["payload"]
+        assert payload["state"] == "unlocked", payload
+        assert payload["db_encrypted"] is True, (
+            "the unlock reply must describe the file AFTER the completion ran; a "
+            "False here is the stale reading W3 is about (the file is encrypted by "
+            f"this point): {payload}"
+        )
+        assert payload["conversion_pending"] is False, (
+            f"the conversion landed in this start, so nothing is pending: {payload}"
+        )
+        assert payload["startup_blocked"] is False, (
+            "the frame that ENDS the sealed window must not still claim it is "
+            f"blocked, or the shell keeps its unlock screen up: {payload}"
+        )
+    finally:
+        set_db_key_resolver(None)
+        if boot.engine is not None:
+            await dispose_engine(boot.engine)
 
 
 @pytest.mark.skipif(not driver_available(), reason="sqlcipher3 not installed")

@@ -1,29 +1,36 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
-import { Monitor, ArrowUpRight, RotateCw, Palette, PanelLeftClose, PanelLeftOpen } from "@lucide/vue";
+import { computed, defineAsyncComponent, ref, watch } from "vue";
+import { Monitor, ArrowUpRight, RotateCw, Palette, PanelLeftClose, PanelLeftOpen, LockOpen } from "@lucide/vue";
+// Only the surfaces a window paints before the user touches anything are in the
+// first-load chunk: the chat view, the navigation rail and the wizard. Everything
+// behind a navigation click is split out, so opening the settings, projects or
+// vault panels no longer costs every start-up their parse + CSS. Each of these is
+// a local file served from disk, so the chunk arrives on the first click.
 import PresenceScene from "./components/PresenceScene.vue";
 import AppNavigation from "./components/AppNavigation.vue";
-import AppearanceSettings from "./components/AppearanceSettings.vue";
 import ChatPane from "./components/ChatPane.vue";
-import SettingsPanel from "./components/SettingsPanel.vue";
-import ChannelsPanel from "./components/ChannelsPanel.vue";
 import OnboardingPanel from "./components/OnboardingPanel.vue";
-import AudioSettings from "./components/AudioSettings.vue";
-import ProviderConfig from "./components/ProviderConfig.vue";
-import ProjectPanel from "./components/ProjectPanel.vue";
-import InitiativesPanel from "./components/InitiativesPanel.vue";
-import CoPresencePanel from "./components/CoPresencePanel.vue";
-import VaultPanel from "./components/VaultPanel.vue";
-import AutonomyPanel from "./components/AutonomyPanel.vue";
 import RecentActivityCard from "./components/RecentActivityCard.vue";
 import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
-import SkillsPanel from "./components/SkillsPanel.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
+const AppearanceSettings = defineAsyncComponent(() => import("./components/AppearanceSettings.vue"));
+const SettingsPanel = defineAsyncComponent(() => import("./components/SettingsPanel.vue"));
+const ChannelsPanel = defineAsyncComponent(() => import("./components/ChannelsPanel.vue"));
+const AudioSettings = defineAsyncComponent(() => import("./components/AudioSettings.vue"));
+const ProviderConfig = defineAsyncComponent(() => import("./components/ProviderConfig.vue"));
+const ProjectPanel = defineAsyncComponent(() => import("./components/ProjectPanel.vue"));
+const InitiativesPanel = defineAsyncComponent(() => import("./components/InitiativesPanel.vue"));
+const CoPresencePanel = defineAsyncComponent(() => import("./components/CoPresencePanel.vue"));
+const VaultPanel = defineAsyncComponent(() => import("./components/VaultPanel.vue"));
+const AutonomyPanel = defineAsyncComponent(() => import("./components/AutonomyPanel.vue"));
+const SkillsPanel = defineAsyncComponent(() => import("./components/SkillsPanel.vue"));
+
 const { status, health, onboarding, presentation, error, messages, activeRunId, sending,
   pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
+  startupBlocked, startupBlockReason, unlockVault,
   voiceMuted, voiceReady, ttsState, setVoiceMuted,
   recording, transcribing, startTalk, stopTalkAndSend,
   recentSteps,
@@ -32,14 +39,66 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
   skillCompetence, skillCompetenceError, readSkillCompetence,
+  // The initiatives panel used to call useCompanion() itself -- a second WebSocket,
+  // a second 2.5s core_status poll and a second reading of the SAME facts in one
+  // window. It now renders the state of this instance instead.
+  initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError,
+  refreshInitiatives, decideInitiative,
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
 const view = ref("chat");
 const focusChat = ref(false);
+
+// W1/W2 (measured 2026-10-19, U1 -- docs/compose/spec/sealed-window-u1-measured-20261019.md):
+// a key-less boot (privacy vault, S2b sealed window) leaves Core READY with no store, so
+// every store-backed command answers `unavailable` and the window used to render as an
+// application-level red banner -- "Error: 该能力当前不可用（技术原因：conversation not
+// initialized）" -- with the landing page saying nothing about the vault. The window is not
+// a failure: the data is still there, it is waiting for the password. So the unlock screen
+// is a FIRST-CLASS surface of this view, and the condition is Core's own report
+// (`startup_blocked`), never a guessed error code.
+//
+// It must be split off the top level rather than v-if'd inside .app-content: the caption
+// under the field has to name the reason Core gave ("vault-locked" means a password opens
+// it), and every other top-level node stays untouched so the panels that already exist
+// keep their own error bindings.
+const unlockPassword = ref("");
+const unlockBusy = ref(false);
+const unlockError = ref("");
+const unlockReasonText = computed(() => {
+  if (startupBlockReason.value === "vault-locked") return "保险库已锁定。输入保险库密码即可解锁，数据一直都在本机。";
+  // An unknown reason is shown as "Core says it is blocked" rather than dressed up with a
+  // sentence that claims to know why.
+  return "核心启动时停下了，需要先解锁保险库才能继续。";
+});
+async function submitUnlock() {
+  if (!unlockPassword.value || unlockBusy.value) return;
+  unlockBusy.value = true;
+  unlockError.value = "";
+  try {
+    await unlockVault(unlockPassword.value);
+    unlockPassword.value = "";
+  } catch (cause) {
+    // Wrong credentials fail closed in Core; the vault file is untouched, so the screen
+    // stays up and says so in place instead of dropping the user into a half-built app.
+    unlockError.value = String(cause);
+  } finally {
+    unlockBusy.value = false;
+  }
+}
 const settingsTab = ref("appearance");
 const settingSections = [{ id: "appearance", label: "外观与主题" }, { id: "models", label: "模型与声音" }, { id: "privacy", label: "隐私与保险库" }, { id: "autonomy", label: "她的自主推进" }, { id: "system", label: "数据与工具" }];
 function openAppearance() { navigate("settings"); settingsTab.value = "appearance"; }
+// The system panel is shared by the memory view and the settings 数据与工具 tab and
+// is kept mounted on purpose (v-show) so its diagnostics/backup/memory-search state
+// survives a trip between the two. It used to mount at START-UP, though -- before
+// either surface was ever opened -- which dragged its chunk (13 kB + 1 kB CSS) into
+// the first load. Mounting on first show and keeping it afterwards preserves the
+// state-preserving half and drops the start-up half.
+const systemShown = computed(() => view.value === "memory" || (view.value === "settings" && settingsTab.value === "system"));
+const systemMounted = ref(false);
+watch(systemShown, (shown) => { if (shown) systemMounted.value = true; }, { immediate: true });
 const title = computed(() => ({ chat: "和早空在一起", projects: "共同项目", copresence: "安静共处", initiatives: "主动提议", skills: "她会做的事", memory: "我们记得的事", channels: "相连的地方", settings: "偏好与设置" })[view.value]);
 const providerLabel = computed(() => profiles.value.find(p => p.active)?.label || (health.value?.providers.chat?.includes("disabled") ? "离线" : "未配置"));
 const ttsLabel = computed(() => ttsState.value === "configured" ? "已启用 · 回复后自动朗读" : ttsState.value === "needs_profile" ? "已设 API Key，未开启语音档位" : "未启用");
@@ -56,9 +115,13 @@ function navigate(id: string) {
     <AppNavigation :view="view" :pending-count="pendingApprovals.length" :connected="authed" @navigate="navigate" />
     <div class="app-content">
       <header class="app-header"><div class="header-title"><span class="header-brand">{{ title }}</span><span class="header-note">属于你们的日常</span></div><div class="header-actions"><button v-if="view === 'chat'" class="icon-button ghost focus-toggle" :aria-pressed="focusChat" :title="focusChat ? '显示陪伴场景' : '专心聊天'" :aria-label="focusChat ? '显示陪伴场景' : '专心聊天'" @click="focusChat = !focusChat"><component :is="focusChat ? PanelLeftOpen : PanelLeftClose" :size="18" /></button><button class="icon-button ghost" title="外观与主题" aria-label="外观与主题" @click="openAppearance"><Palette :size="18" /></button><button class="desktop-switch" title="到桌面陪伴" :disabled="!!needsWizard" @click="switchTo('float')"><Monitor :size="16" /><span>桌面陪伴</span><ArrowUpRight :size="14" /></button></div></header>
-      <div v-if="error || bodyError" class="connection-error" role="alert">{{ error || bodyError }}<button class="icon-button ghost" title="重试连接" aria-label="重试连接" @click="restart"><RotateCw :size="15" /></button></div>
+      <!-- W1: while the unlock screen is up it is the ONLY thing the user may act on, and
+           the app-level banner must not be rendered at all. Measured 2026-10-19 (U1): the
+           banner and the unlock screen describe the same window, and the banner called it
+           a failure. `startupBlocked` is the gate, not the error. -->
+      <div v-if="!startupBlocked && (error || bodyError)" class="connection-error" role="alert">{{ error || bodyError }}<button class="icon-button ghost" title="重试连接" aria-label="重试连接" @click="restart"><RotateCw :size="15" /></button></div>
       <div v-show="view === 'chat'" class="companion-view" :class="{ 'focus-chat': focusChat }">
-        <PresenceScene v-show="!focusChat" :active="active && view === 'chat' && !focusChat" :state="presentation" :authed="authed" :responding="!!activeRunId" :voice-ready="voiceReady" :voice-muted="voiceMuted" @navigate="navigate" @appearance="openAppearance" @toggle-voice="setVoiceMuted(!voiceMuted)" />
+        <PresenceScene v-show="!focusChat" :active="active" :visible="view === 'chat' && !focusChat" :state="presentation" :authed="authed" :responding="!!activeRunId" :voice-ready="voiceReady" :voice-muted="voiceMuted" @navigate="navigate" @appearance="openAppearance" @toggle-voice="setVoiceMuted(!voiceMuted)" />
         <section class="conversation-area" aria-label="对话">
           <div class="conversation-heading"><div><h2>聊聊吧</h2><span>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
@@ -73,7 +136,16 @@ function navigate(id: string) {
           <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" :restart="restart" />
           <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" :conversation-id="conversationId ?? ''" />
           <CoPresencePanel v-if="view === 'copresence'" :send="send" :authed="authed" />
-          <InitiativesPanel v-if="view === 'initiatives'" :authed="authed" />
+          <InitiativesPanel
+            v-if="view === 'initiatives'"
+            :authed="authed"
+            :candidates="initiativeCandidates"
+            :verdicts="initiativeVerdicts"
+            :busy="initiativeBusy"
+            :panel-error="initiativeError"
+            :refresh="refreshInitiatives"
+            :decide="decideInitiative"
+          />
           <!-- Read on open rather than polling: skills change when a turn
                learns one, which is rare, and a stale list here would offer
                enable/delete for rows that no longer exist. -->
@@ -101,7 +173,7 @@ function navigate(id: string) {
               <div class="preference-row"><span>语音 / TTS</span><span class="muted">{{ ttsLabel }}</span></div>
               <div class="preference-row"><span>实时多模态 / Omni</span><span class="muted">未配置</span></div>
               <p v-if="!voiceReady" class="voice-hint">语音也可直接在下方「自定义 Provider 配置」里填写，保存后自动重启生效；无需手动设环境变量。</p>
-              <ProviderConfig :restart="restart" />
+              <ProviderConfig :restart="restart" :visible="settingsTab === 'models'" />
             </section>
             <AudioSettings v-if="active && settingsTab === 'models'" />
             <VaultPanel v-if="authed && settingsTab === 'privacy'" :send="send" :authed="authed" />
@@ -112,7 +184,7 @@ function navigate(id: string) {
           <!-- v-show needs an element root: on the multi-root SettingsPanel it
                warns at runtime and does not apply (ui.e2e treats that warning
                as a page error), so the directive lives on this wrapper. -->
-          <div v-show="view === 'memory' || (view === 'settings' && settingsTab === 'system')">
+          <div v-if="systemMounted" v-show="systemShown">
             <SettingsPanel :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" />
           </div>
           <section v-if="view === 'settings' && settingsTab === 'system'" class="settings-section"><div class="section-heading"><h2>本机连接</h2><button :disabled="!status" @click="restart"><RotateCw :size="15" />重新启动</button></div><p class="muted">{{ status?.ready?.version || '尚未启动' }} · {{ connectionLabel }}</p><p class="muted">{{ status?.ready?.data_dir }}</p><p v-if="status?.error" class="error">{{ status.error }}</p></section>
@@ -120,6 +192,22 @@ function navigate(id: string) {
       </div>
     </div>
     <OnboardingPanel v-if="needsWizard && onboarding" :onboarding="onboarding" :send="send" />
+    <!-- W1: the exclusive unlock surface. Last child so it paints over the shell the way a
+         modal does, and it never renders on a healthy start (the flag is absent/false
+         there), so a normal launch only pays for one falsy comparison. -->
+    <div v-if="startupBlocked" class="vault-unlock-screen" data-testid="vault-unlock-screen" role="dialog" aria-modal="true" aria-label="解锁保险库">
+      <form class="vault-unlock-card" @submit.prevent="submitUnlock">
+        <h1>早空的数据还在</h1>
+        <p class="vault-unlock-lead">{{ unlockReasonText }}</p>
+        <p class="vault-unlock-note">在解锁之前，对话与其他能力都会保持不可用。</p>
+        <label class="vault-unlock-field">
+          <span>保险库密码</span>
+          <input v-model="unlockPassword" data-testid="vault-unlock-password" type="password" autocomplete="current-password" placeholder="输入保险库密码" :disabled="unlockBusy" />
+        </label>
+        <p v-if="unlockError" class="vault-unlock-error" role="alert">{{ unlockError }}</p>
+        <button data-testid="vault-unlock-submit" type="submit" :disabled="unlockBusy || !unlockPassword"><LockOpen :size="15" />{{ unlockBusy ? "正在解锁…" : "解锁" }}</button>
+      </form>
+    </div>
   </main>
 </template>
 
@@ -163,6 +251,20 @@ function navigate(id: string) {
    line structure the Core produced; anywhere is the same remedy the sibling
    .connection-error above already uses. */
 .error { margin: 4px 0 0; font-size: 12px; line-height: 1.6; color: #9b515e; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* W1: the unlock screen covers the whole viewport rather than sitting inside the
+   navigation grid -- while it is up there is nothing else to do in this window, and a
+   screen that shared space with the (then useless) nav rail would read as a panel, not as
+   the one thing standing between the user and their data. */
+.vault-unlock-screen { position: fixed; inset: 0; z-index: 40; display: grid; place-items: center; padding: 24px; background: var(--page); }
+.vault-unlock-card { width: min(420px, 100%); display: grid; gap: 10px; padding: 26px 28px; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); box-shadow: 0 12px 40px #28456c12; }
+.vault-unlock-card h1 { font-family: var(--font-display); font-size: 22px; font-weight: 500; margin: 0; }
+.vault-unlock-lead { margin: 0; font-size: 13px; line-height: 1.7; }
+.vault-unlock-note { margin: 0; font-size: 12px; line-height: 1.6; color: var(--muted); }
+.vault-unlock-field { display: grid; gap: 6px; font-size: 12px; color: var(--muted); }
+.vault-unlock-field input { border: 1px solid var(--line); border-radius: 8px; padding: 9px 11px; background: white; color: inherit; font: inherit; font-size: 13px; }
+.vault-unlock-card button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; border: 1px solid #a6c3b2; border-radius: 9px; padding: 10px 14px; background: #eaf3ed; color: #38634e; font-size: 13px; }
+.vault-unlock-card button:disabled { opacity: .55; }
+.vault-unlock-error { margin: 0; font-size: 12px; line-height: 1.6; color: #a2535f; overflow-wrap: anywhere; }
 @media (max-width: 1080px) { .sora-app { grid-template-columns: 78px minmax(0, 1fr); } .conversation-area { padding: 22px 20px 14px; } .header-note { display: none; } }
 @media (max-width: 700px) {
   .sora-app { height: auto; min-height: 100dvh; grid-template-columns: minmax(0, 1fr); padding-bottom: 78px; }

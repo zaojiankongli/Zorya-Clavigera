@@ -80,6 +80,11 @@ def default_paths() -> AppPaths:
     return _paths_for_root(root)
 
 
+def _truthy_env(name: str) -> bool:
+    """A switch: only the explicit truthy spellings are on, everything else is off."""
+    return os.environ.get(name, "").strip().casefold() in {"1", "true", "yes", "on"}
+
+
 def autonomy_enabled() -> bool:
     """B2: the life heartbeat never starts unless explicitly enabled.
 
@@ -87,9 +92,40 @@ def autonomy_enabled() -> bool:
     mid-session surprise. Deliberately strict: anything other than the truthy
     spellings is off.
     """
-    return os.environ.get("SORA_AUTONOMY_ENABLED", "").strip().casefold() in {
-        "1", "true", "yes", "on",
-    }
+    return _truthy_env("SORA_AUTONOMY_ENABLED")
+
+
+def sealed_boot_enabled() -> bool:
+    """Whether a key-less boot WAITS for the vault unlock instead of proceeding (11.6).
+
+    ON by default since S4. The reason the switch existed at all was the design's
+    own falsification condition (§3.D, unknown U1): "if the shell cannot give a
+    usable unlock screen while Core is READY but has no store, this plan's UX cost
+    assessment fails and the fallback is §3.A". That was measured on 2026-10-19
+    (`core/scripts/probe_sealed_window.py` + `shell/e2e/sealed-window.probe.mjs`):
+    the user reaches 设置 -> 隐私与保险库, types the password, the same socket is
+    then served by the assembled runtime, chat really comes back, and the staged
+    conversion lands in that same start (`PLAINTEXT -> ENCRYPTED`,
+    `marker_left=False`). Verdict: USABLE-BUT-CONFUSING -- the window is usable;
+    what it lacked was the PRESENTATION (W1-W4), and S4 fixes that in the shell.
+
+    So the default flips, and it has to: with the switch off, a privacy vault's
+    staged conversion never lands (it defers on every start, because no key exists
+    before the engine is built) and an already-encrypted privacy database refuses
+    to start at all -- the machine is locked out of its own data.
+
+    `SORA_SEALED_BOOT=0` restores the old behaviour, which is kept for exactly one
+    reason: the boot-matrix verifier and the refusal drills need to exercise the
+    old path, and a switch that can only be on is not a switch.
+
+    Deliberately in config rather than app: this is a policy read, and the shell
+    side (which also needs to know whether the window is expected) must not import
+    the composition root to ask.
+    """
+    explicit = os.environ.get("SORA_SEALED_BOOT", "").strip().casefold()
+    if not explicit:
+        return True
+    return explicit in {"1", "true", "yes", "on"}
 
 
 def provider_env_file() -> Path:

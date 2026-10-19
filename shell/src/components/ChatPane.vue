@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { nextTick, ref, useId, watch } from "vue";
+import { computed, nextTick, ref, useId, watch } from "vue";
 import { ArrowUp, Mic, RotateCcw, Square } from "@lucide/vue";
 import { useAppearance } from "../composables/useAppearance";
 import type { ChatMessage } from "../composables/useCompanion";
@@ -35,7 +35,18 @@ function keydown(event: KeyboardEvent) {
 function onScroll() {
   if (log.value) follow.value = log.value.scrollHeight - log.value.scrollTop - log.value.clientHeight < 70;
 }
-watch(() => props.messages.map((m) => `${m.id}:${m.content}:${m.status}`).join("|"), async () => {
+// The old key rebuilt the FULL text of every message on every streaming token --
+// a 50-message conversation copies ~100 kB of string per delta just to decide
+// whether to re-pin the scroll. Only the tail can move while a reply streams, so
+// the key names the tail (plus the length, which is what a history reload or a
+// deleted message changes). A change confined to a non-tail message with an
+// unchanged length does not move the bottom of the log, which is the one case
+// this deliberately does not react to.
+const logKey = computed(() => {
+  const last = props.messages[props.messages.length - 1];
+  return `${props.messages.length}|${last?.id ?? ""}|${last?.content ?? ""}|${last?.status ?? ""}`;
+});
+watch(logKey, async () => {
   await nextTick();
   if (follow.value && log.value) log.value.scrollTop = log.value.scrollHeight;
 }, { immediate: true });

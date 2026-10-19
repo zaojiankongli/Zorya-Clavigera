@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Save } from "@lucide/vue";
 
@@ -11,7 +11,10 @@ import { Save } from "@lucide/vue";
 // Save is MERGE semantics (model-face-routing D2): the payload below
 // overwrites same-name keys and never deletes anything, so hand-edited keys
 // (realtime/ASR/budget) survive a settings-page save untouched.
-const props = defineProps<{ restart: () => Promise<void> | void }>();
+const props = defineProps<{
+  restart: () => Promise<void> | void;
+  visible: boolean;
+}>();
 
 const loading = ref(true);
 const unavailable = ref(false);
@@ -154,7 +157,21 @@ async function save() {
   }
 }
 
-onMounted(load);
+// This component mounts with the settings view, but the "模型与声音" block sits
+// behind v-show — so loading on mount would invoke provider_config_get (and
+// DPAPI-decrypt every key) as soon as Settings was opened, even while the user
+// stayed on the appearance tab. Load on the first reveal instead, and exactly
+// once: re-loading on a later tab switch would discard unsaved drafts.
+let loaded = false;
+watch(
+  () => props.visible,
+  (visible) => {
+    if (!visible || loaded) return;
+    loaded = true;
+    void load();
+  },
+  { immediate: true },
+);
 </script>
 <template>
   <section class="settings-section">

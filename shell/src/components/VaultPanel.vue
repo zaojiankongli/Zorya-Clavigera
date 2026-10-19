@@ -31,10 +31,17 @@ type VaultStatus = {
     deferred?: boolean;
   } | null;
   // Whether staging a conversion now could actually run at the next start.
-  // Measured 2026-10-18: it cannot in either vault mode, because the conversion
-  // step precedes vault initialisation -- only an explicit SORA_DB_KEY is present
-  // at that point. The panel must not offer an action that cannot land.
+  // UPDATED 2026-10-19 (S3): the old answer ("it cannot in either vault mode") was
+  // measured before the sealed window existed. S2b now keeps the boot WAITING for
+  // the unlock, so a privacy vault can land its conversion in the same start, and
+  // Core reports that as supported. What the panel must still not do is promise the
+  // plain "next start" for a vault that will stop at a password prompt first --
+  // that is `conversion_needs_unlock` below (W4).
   conversion_supported?: boolean;
+  // W4 (measured 2026-10-19, U1): true when the next start asks for the vault
+  // password BEFORE it converts. A privacy vault without SORA_DB_KEY: the key only
+  // exists after the user types it, so "将在下次启动时转换" is half of the story.
+  conversion_needs_unlock?: boolean;
 };
 
 const status = ref<VaultStatus | null>(null);
@@ -275,7 +282,25 @@ onMounted(() => void refresh());
         >
           已记录，但上次启动时无法完成：启动阶段拿不到数据库密钥。隐私保险库在启动时是锁定的，而解锁只对当前这次会话有效——下次启动仍然拿不到钥匙。免密（便利）保险库没有这个问题。
         </p>
-        <p v-else class="vault-db-note" data-testid="vault-convert-staged" role="status">
+        <!-- W4 (measured 2026-10-19, U1, screenshot 02-settings-vault.png): this line
+             used to say "将在下次启动时把数据库转为加密文件" unconditionally. Once S2b
+             makes a privacy vault's staged conversion land in the start AFTER the next
+             one, that sentence is true but incomplete in the way that matters: the next
+             start does not convert first, it STOPS and asks for the password. Core
+             reports which of the two it will be (`conversion_needs_unlock`, true for a
+             privacy vault with no SORA_DB_KEY), so the panel forks on Core's answer
+             instead of guessing from the mode name. One testid on both branches: the
+             difference is the sentence, and the journeys already anchor on it. -->
+        <p
+          v-if="status.conversion_needs_unlock"
+          class="vault-db-note"
+          data-testid="vault-convert-staged"
+          data-needs-unlock="true"
+          role="status"
+        >
+          已记录：下次启动会先请你解锁保险库，然后在启动时完成转换。
+        </p>
+        <p v-else class="vault-db-note" data-testid="vault-convert-staged" data-needs-unlock="false" role="status">
           已记录：将在下次启动时把数据库转为加密文件。
         </p>
       </div>

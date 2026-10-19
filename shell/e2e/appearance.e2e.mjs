@@ -227,11 +227,16 @@ try {
   await page.waitForFunction(() => document.querySelector('.avatar-stage[data-ready="true"]') || document.querySelector('.avatar-feedback button'), { timeout: 60000 });
   assert.equal(await page.locator('.avatar-stage').getAttribute('data-ready'), 'true', await page.locator('.avatar-stage').innerText());
   assert.equal(await page.locator('.anna-figure').count(), 0);
+  // The canvas must SURVIVE the focus toggle. The presence scene is hidden with
+  // v-show, so the renderer is paused and resumed, not destroyed and rebuilt --
+  // a rebuild re-fetches the 429 kB moc + 1.17 MB texture and recompiles shaders.
+  await page.evaluate(() => { document.querySelector('.avatar-stage canvas').dataset.identity = 'kept'; });
   await page.getByRole('button', { name: '专心聊天', exact: true }).click();
   await page.getByRole('button', { name: '显示陪伴场景', exact: true }).click();
   await page.locator('.avatar-stage[data-ready="true"]').waitFor({ timeout: 60000 });
+  assert.equal(await page.locator('.avatar-stage canvas').getAttribute('data-identity'), 'kept', 'the Live2D canvas must survive the focus toggle');
   await page.screenshot({ path: path.join(artifacts, 'live2d-compatibility.png') });
-  passed('existing Live2D renderer mounts and remounts behind themed decorations');
+  passed('existing Live2D renderer pauses and resumes behind themed decorations without a rebuild');
 
   // E8 lip-sync & speaking lifecycle (design: lip-sync-speaking-lifecycle-
   // 20261010). The speak module is importable from the dev server, so drive
