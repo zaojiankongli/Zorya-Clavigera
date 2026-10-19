@@ -106,7 +106,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、最终树 **3106 passed / 9 skipped / 0 failed**（938s） | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、最终树 **3106 passed / 9 skipped / 0 failed**（873s） | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -369,6 +369,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - `abc0b89` `test(vault): U5 收口——转换后的库在保险库派生钥匙下也跑一轮（并收进 perf_all）`：vault 组件第 4 成员，env-key + vault-key 两 case 全 PASS。
 - `31b92e6` `test(gate): 真启动可见性进 perf_all（P-01 门禁半）`：shell-visibility 成员 + 诚实跳过 + 二值判据。
 - `575fdf9` `fix(gate): shell-visibility 自建数据根 —— 干净机不再「永远跳过」`：脚本自建最小数据根；直跑 SHELL_VISIBILITY_OK（33/40）。
+- `75f3dd6` `docs(vault): P-02 从读码变实测——回滚归档是 1 MB 明文整库、用户不知情；决策草案就绪`：探针 + 四路决策草案（未改行为）。
 
 前提：**先满足 P-05**（当前树的一次完整绿）再提交；全程 `git add -- <显式路径>`，不用 `git add -A`。组内自带测试与验证脚本，避免「测试依赖未跟踪文件」的形状。
 
