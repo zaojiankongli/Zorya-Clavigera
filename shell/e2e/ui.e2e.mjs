@@ -258,6 +258,19 @@ async function main() {
     }
     step("messages carry a time and the day separator", true);
 
+    // 4c. QQ-style avatars: a real chat anchors each message on a face. After the
+    // name label above every bubble was removed, the side and the colour were the
+    // only cues for who spoke.
+    const avatar = page.locator(".chat-row.assistant .chat-avatar").first();
+    await avatar.waitFor({ timeout: 10000 });
+    const avatarText = (await avatar.innerText()).trim();
+    if (!avatarText) {
+      throw new Error("her side has no avatar mark");
+    }
+    const userAvatar = page.locator(".chat-row.user .chat-avatar").first();
+    await userAvatar.waitFor({ timeout: 10000 });
+    step("each message is anchored on an avatar", true);
+
     // 5. settings: diag.
     // The settings panel is not in the DOM until its view is selected -- the shell swaps
     // views rather than stacking them -- so clicking its controls from the chat view

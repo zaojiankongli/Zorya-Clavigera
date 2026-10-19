@@ -118,6 +118,23 @@ def test_messages_carry_a_time_and_a_day_separator() -> None:
     )
 
 
+def test_each_message_is_anchored_on_an_avatar() -> None:
+    """QQ-style: a real chat anchors every message on a face.
+
+    Once the name label above every bubble was removed (that was a table, not a
+    chat), the SIDE and the COLOUR were the only cues for who spoke. The avatar is
+    the anchor QQ uses; her side carries the monogram (her default face is Live2D,
+    so there is no still image of it), yours a neutral person mark.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+    assert 'data-testid="chat-avatar"' in pane, "every row needs an avatar anchor"
+    assert ".chat-avatar.assistant" in pane and ".chat-avatar.user" in pane
+    assert "chat-column" in pane, "the bubble column must sit beside the avatar"
+    assert "flex-direction: row-reverse" in pane, (
+        "your own messages keep the avatar on the RIGHT, like QQ"
+    )
+
+
 def test_the_old_placeholder_wording_is_gone() -> None:
     pane = PANE.read_text(encoding="utf-8")
     without_hint = pane.replace("早空正在输入…", "")

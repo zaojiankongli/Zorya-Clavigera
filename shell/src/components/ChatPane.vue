@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, useId, watch } from "vue";
-import { ArrowUp, Mic, RotateCcw, Square } from "@lucide/vue";
+import { ArrowUp, Mic, RotateCcw, Square, User } from "@lucide/vue";
 import { useAppearance } from "../composables/useAppearance";
 import type { ChatMessage } from "../composables/useCompanion";
 const props = defineProps<{
@@ -145,6 +145,16 @@ async function toggleTalk() {
         <!-- A date separator, like a real chat: without it, "昨天那条" is a guess. -->
         <p v-if="row.day" class="chat-day" data-testid="chat-day">{{ row.day }}</p>
       <article class="chat-row" :class="row.message.role">
+        <!-- QQ-style avatar. Measured 2026-07-20: once the name label above every
+             bubble was gone, the SIDE and the COLOUR were the only cues for who
+             spoke -- and a real chat anchors each message on a face. Her side gets
+             the monogram (the default face is Live2D, so there is no still image
+             of it to show), yours gets a neutral person mark. -->
+        <span class="chat-avatar" :class="row.message.role" aria-hidden="true" data-testid="chat-avatar">
+          <template v-if="row.message.role === 'assistant'">早</template>
+          <User v-else :size="14" />
+        </span>
+        <div class="chat-column">
         <!-- No body without content: an empty bubble IS the "loading bubble" the
              user asked to get rid of, and for a failed run the sentence below is
              the whole message. -->
@@ -159,6 +169,7 @@ async function toggleTalk() {
         <span v-if="row.message.role === 'assistant' && row.message.status !== 'complete' && !row.message.errorText" class="chat-st">{{ row.message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
         <!-- The time, like a real chat. Small and quiet, under the bubble. -->
         <span v-if="timeLabel(row.message.at)" class="chat-time" data-testid="chat-time">{{ timeLabel(row.message.at) }}</span>
+        </div>
       </article>
       </template>
     </div>
@@ -201,7 +212,13 @@ async function toggleTalk() {
 .starter-button { max-width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; transition: border-color .15s ease, background-color .15s ease; }
 .starter-button:hover { border-color: var(--accent); background: var(--accent-soft); }
 .starter-hint { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
-.chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; }
+.chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; display: flex; gap: 8px; align-items: flex-start; }
+.chat-row.user { flex-direction: row-reverse; margin-left: auto; }
+.chat-column { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
+.chat-row.user .chat-column { align-items: flex-end; }
+.chat-avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
+.chat-avatar.assistant { background: var(--accent-soft); color: var(--accent-strong); }
+.chat-avatar.user { background: var(--surface-soft, var(--surface)); color: var(--muted); border: 1px solid var(--line); }
 .chat-body { padding: 11px 15px; border: 0; border-radius: 4px 16px 16px 16px; background: var(--surface-soft); font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user { margin-left: auto; }
 .user .chat-body { border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
