@@ -14,9 +14,16 @@ and the other two were assumed fine:
                                        "Nothing was written" -- was ENTIRELY
                                        outside the window                (fixed now)
 
+U9 added a FOURTH refusal of the same family, measured by
+`core/scripts/probe_key_source_conflict.py`: a page key is configured, the file is
+encrypted, and that key does not open it. Before the fix the whole boot output was
+112 lines ending in 36 stack frames whose last line was `file is not a database` --
+naming neither the cause nor the fact that two key sources exist. See
+`docs/compose/spec/key-source-conflict-20261019.md`.
+
 For the schema refusal that loss is the worst of the three: "your data is intact" is
-exactly what a user needs when a build refuses their database. All three now log the
-sentence and exit WITHOUT a traceback, so the window carries the sentence alone.
+exactly what a user needs when a build refuses their database. All of them now log
+the sentence and exit WITHOUT a traceback, so the window carries the sentence alone.
 
 These tests read app.py statically because the alternative -- spawning Core three
 times and inspecting tails -- is a slow integration test for a property that is
@@ -36,6 +43,7 @@ APP = pathlib.Path(__file__).resolve().parents[1] / "core" / "src" / "sora" / "a
 REFUSALS = {
     "PlaintextDatabaseWithKeyError": "Nothing was modified",
     "EncryptedDatabaseWithoutKeyError": "no page key is available",
+    "DatabaseKeyRejectedError": "Nothing was modified",
     "SchemaTooNewError": "Nothing was written",
 }
 

@@ -1,0 +1,192 @@
+"""U9: a configured page key that does not open the file is a NAMED refusal.
+
+11.6 has two page-key sources since the sealed-boot work: the vault resolver
+(sora.store.db.set_db_key_resolver, registered by VaultService) and the documented
+SORA_DB_KEY override. _db_key() returns the resolver key first and only then the
+environment variable -- i.e. the vault wins -- and until this slice nothing said so
+anywhere. probe_key_source_conflict.py measured the two shapes that mattered:
+
+* both sources present and different -> the vault key is used, the environment key
+  is ignored with no log line at all;
+* a key that does not open the file  -> 36 stack frames from a worker thread ending
+  in "file is not a database", naming neither the cause nor which source supplied
+  the key.
+
+The second shape is reachable by following the docs (convert with SORA_DB_KEY, later
+create a convenience vault, restart). The two sibling conditions already refuse with
+a sentence, so this one does too: verify_page_key() costs one page read at
+engine-build time and create_engine raises DatabaseKeyRejectedError, which app.py
+logs and exits from WITHOUT a traceback.
+
+No SQL strings and no credential-shaped literals (Mimosa gate).
+"""
+
+from __future__ import annotations
+
+import pathlib
+
+import pytest
+import pytest_asyncio
+
+from sora.store import (
+    DatabaseKeyRejectedError,
+    apply_migrations,
+    create_engine,
+    dispose_engine,
+)
+from sora.store.db import set_db_key_resolver
+from sora.store.sqlcipher_driver import (
+    driver_available,
+    verify_page_key,
+    wrong_key_is_rejected,
+)
+
+pytestmark = pytest.mark.skipif(
+    not driver_available(), reason="sqlcipher3 driver not installed"
+)
+
+APP = pathlib.Path(__file__).resolve().parents[1] / "core" / "src" / "sora" / "app.py"
+
+GOOD_KEY = "-".join(["database", "key", "rejected", "good"])
+WRONG_KEY = "-".join(["database", "key", "rejected", "wrong"])
+
+
+@pytest_asyncio.fixture
+async def encrypted_db(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> pathlib.Path:
+    """A real encrypted database, created through the env-key path."""
+    path = tmp_path / "state.db"
+    monkeypatch.setenv("SORA_DB_KEY", GOOD_KEY)
+    engine = await create_engine(path)
+    try:
+        await apply_migrations(engine)
+    finally:
+        await dispose_engine(engine)
+    monkeypatch.delenv("SORA_DB_KEY", raising=False)
+    return path
+
+
+def test_verify_page_key_distinguishes_the_two_keys(encrypted_db: pathlib.Path) -> None:
+    """The helper is the whole mechanism: one read, no writes, binary answer."""
+    assert verify_page_key(encrypted_db, GOOD_KEY) is True
+    assert verify_page_key(encrypted_db, WRONG_KEY) is False
+    assert wrong_key_is_rejected(encrypted_db, WRONG_KEY) is True
+    assert wrong_key_is_rejected(encrypted_db, GOOD_KEY) is False
+
+
+async def test_a_wrong_key_is_refused_before_the_engine_is_built(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The refusal must appear at create_engine, not from a worker thread later.
+
+    Measured before this slice: the failure arrived on the first statement, so a
+    caller that only builds the engine saw no error at all -- the traceback then
+    surfaced two layers away from the key that caused it.
+    """
+    monkeypatch.setenv("SORA_DB_KEY", WRONG_KEY)
+    with pytest.raises(DatabaseKeyRejectedError):
+        await create_engine(encrypted_db)
+
+
+async def test_the_refusal_names_both_key_sources_and_the_remedy(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A user who cannot tell which source was used cannot act on the refusal."""
+    monkeypatch.setenv("SORA_DB_KEY", WRONG_KEY)
+    with pytest.raises(DatabaseKeyRejectedError) as caught:
+        await create_engine(encrypted_db)
+    message = str(caught.value)
+    assert "encrypted" in message, "must name the actual condition"
+    assert "SORA_DB_KEY" in message, "must name the environment override"
+    assert "vault" in message, "must name the other source"
+    assert "wins" in message, "must state the precedence that surprised them"
+    assert "Nothing was modified" in message, "must say the data is intact"
+    assert "damaged" in message, (
+        "a wrong key and a damaged page 1 are indistinguishable at this layer, "
+        "so claiming certainty would be false"
+    )
+
+
+async def test_the_refusal_does_not_touch_the_file(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Refusing must leave the database byte-identical."""
+    before = encrypted_db.read_bytes()
+    monkeypatch.setenv("SORA_DB_KEY", WRONG_KEY)
+    with pytest.raises(DatabaseKeyRejectedError):
+        await create_engine(encrypted_db)
+    assert encrypted_db.read_bytes() == before
+
+
+async def test_the_right_key_is_unaffected(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Negative control: a good key still opens, so the check is not a behaviour change."""
+    monkeypatch.setenv("SORA_DB_KEY", GOOD_KEY)
+    engine = await create_engine(encrypted_db)
+    try:
+        await apply_migrations(engine)
+    finally:
+        await dispose_engine(engine)
+
+
+def test_the_vault_key_keeps_precedence_over_the_environment(
+    encrypted_db: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Precedence is unchanged on purpose; only its silence was the defect.
+
+    Which source SHOULD win when a file was written with the other one is a product
+    decision (U9), not a bug fix. What a fix can do is stop it from happening
+    invisibly.
+    """
+    from sora.store import db as store_db
+
+    monkeypatch.setattr(store_db, "_ENV_KEY_SHADOWED_WARNED", False)
+    monkeypatch.setenv("SORA_DB_KEY", WRONG_KEY)
+    set_db_key_resolver(lambda: GOOD_KEY)
+    try:
+        with caplog.at_level("WARNING"):
+            assert store_db._db_key() == GOOD_KEY
+            assert store_db._db_key() == GOOD_KEY  # second call must not re-warn
+    finally:
+        set_db_key_resolver(None)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert len(warnings) == 1, f"expected exactly one warning, got {len(warnings)}"
+    text = warnings[0].getMessage()
+    assert "SORA_DB_KEY" in text and "ignored" in text
+    assert "precedence" in text, "the message must state which source won"
+
+
+def test_identical_sources_do_not_warn(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """No warning noise when the two sources agree -- that is the normal case."""
+    from sora.store import db as store_db
+
+    monkeypatch.setattr(store_db, "_ENV_KEY_SHADOWED_WARNED", False)
+    monkeypatch.setenv("SORA_DB_KEY", GOOD_KEY)
+    set_db_key_resolver(lambda: GOOD_KEY)
+    try:
+        with caplog.at_level("WARNING"):
+            assert store_db._db_key() == GOOD_KEY
+    finally:
+        set_db_key_resolver(None)
+    assert not [r for r in caplog.records if r.levelname == "WARNING"]
+
+
+def test_app_exits_without_a_traceback() -> None:
+    """The shell sees the last 12 lines of output; the sentence has to be there.
+
+    Same reasoning as the sibling refusals (see
+    tests/test_startup_refusals_reach_the_operator.py): a bare raise fills the
+    window with frames and pushes the explanation out of it.
+    """
+    source = APP.read_text(encoding="utf-8")
+    assert "except DatabaseKeyRejectedError:" in source
+    block = source.split("except DatabaseKeyRejectedError:", 1)[1].split("\n    try:", 1)[0]
+    assert "logger.error(" in block
+    assert "vault" in block and "SORA_DB_KEY" in block
+    assert "raise SystemExit(1) from None" in block

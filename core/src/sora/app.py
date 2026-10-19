@@ -86,6 +86,7 @@ from sora.presence.needs import NeedsStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
+    DatabaseKeyRejectedError,
     EncryptedDatabaseWithoutKeyError,
     PlaintextDatabaseWithKeyError,
     SchemaTooNewError,
@@ -446,6 +447,26 @@ async def finish_store(pre: StorePreflight) -> tuple[AppPaths, AsyncEngine, list
             "damaged file -- the engine is built before the vault is loaded, so the "
             "key cannot exist yet for either vault mode (a convenience vault "
             "unlocking without a password does not help here). Nothing was modified.",
+            paths.db_path.name,
+        )
+        raise SystemExit(1) from None
+    except DatabaseKeyRejectedError:
+        # U9 (measured by probe_key_source_conflict.py): a key IS configured, the
+        # file IS encrypted, and that key does not open it. Two sources can supply
+        # a page key and the vault one silently wins over SORA_DB_KEY, so "wrong
+        # key" here often means "the other source was used when this file was
+        # written", not "the user typed something wrong". The raw shape was 36
+        # stack frames ending in `file is not a database`, which names neither the
+        # cause nor either key source. Exit WITHOUT a traceback for the same
+        # measured reason as the two refusals above: the shell only sees the last
+        # 12 lines, so the sentence has to BE the window.
+        logger.error(
+            "refusing to start: %s is an encrypted database and the page key that "
+            "is configured does not open it. Either this is not the key the file "
+            "was encrypted with -- the open vault and SORA_DB_KEY can both supply "
+            "one, and the vault key wins when both are set -- or page 1 is damaged. "
+            "Nothing was modified. Start with the key this database was encrypted "
+            "with (unset SORA_DB_KEY, or clear the vault), or restore a backup.",
             paths.db_path.name,
         )
         raise SystemExit(1) from None

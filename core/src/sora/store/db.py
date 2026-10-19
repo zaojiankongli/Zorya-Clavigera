@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,27 @@ class EncryptedDatabaseWithoutKeyError(RuntimeError):
     database and invite a "recover" that overwrites it.
     """
 
+
+class DatabaseKeyRejectedError(RuntimeError):
+    """A page key is configured, the file IS encrypted, and that key does not open it.
+
+    11.6 / U9. Two key SOURCES exist and the newer one wins silently: the vault
+    resolver registered by VaultService, then the documented SORA_DB_KEY override
+    (measured by ``probe_key_source_conflict.py``: with both present and different,
+    ``_db_key()`` returns the vault key and the environment key is ignored with no
+    log line). A database encrypted under one source and opened with the other is
+    reachable by following the docs -- e.g. convert with SORA_DB_KEY, later create
+    a convenience vault, restart -- and the codec answer was ``file is not a
+    database`` from a worker thread: 36 frames, no cause, no remedy.
+
+    Raised BEFORE the engine is built, like its two siblings, so the operator gets
+    a named condition instead of a codec traceback. It is deliberately a refusal:
+    guessing which of the two keys the file wants would mean opening it twice and
+    silently switching key sources, which is a product decision (U9), not a fix.
+
+    The message says "or the file is damaged" because a wrong key and a damaged
+    page 1 are indistinguishable at this layer; claiming certainty would be false.
+    """
 
 class SchemaTooNewError(RuntimeError):
     """The database is a LATER generation than this binary understands.
@@ -360,15 +382,43 @@ def set_db_key_resolver(resolver: Callable[[], str | None] | None) -> None:
         _DB_KEY_RESOLVER.append(resolver)
 
 
+#: One warning per process when both key sources are set and disagree (U9). The
+#: precedence itself is unchanged -- only its silence was the defect.
+_ENV_KEY_SHADOWED_WARNED = False
+
+
 def _db_key() -> str | None:
     """Resolved page key, else the env override, else None (plaintext)."""
     import os
 
+    env_key = os.environ.get("SORA_DB_KEY") or None
     for resolver in _DB_KEY_RESOLVER:
         key = resolver()
         if key:
+            _warn_if_env_key_is_shadowed(key, env_key)
             return key
-    return os.environ.get("SORA_DB_KEY") or None
+    return env_key
+
+
+def _warn_if_env_key_is_shadowed(vault_key: str, env_key: str | None) -> None:
+    """Say out loud that two key sources are present and the vault one won.
+
+    Measured (probe_key_source_conflict.py): with a resolver key and SORA_DB_KEY
+    both set and different, nothing anywhere recorded which one was used. A user
+    who converted a database with the documented override and later created a
+    vault then has no way to learn that their environment key stopped applying.
+    Warning once per process keeps a boot log readable.
+    """
+    global _ENV_KEY_SHADOWED_WARNED
+    if env_key is None or env_key == vault_key or _ENV_KEY_SHADOWED_WARNED:
+        return
+    _ENV_KEY_SHADOWED_WARNED = True
+    logging.getLogger(__name__).warning(
+        "SORA_DB_KEY is set but a vault-derived page key takes precedence and the "
+        "two differ; the environment key is being ignored. If this database was "
+        "encrypted with SORA_DB_KEY, the vault that is open now belongs to a "
+        "different key -- clear the vault (or unset SORA_DB_KEY) before starting.",
+    )
 
 
 async def create_engine(db_path: Path) -> AsyncEngine:
@@ -406,6 +456,7 @@ async def create_engine(db_path: Path) -> AsyncEngine:
             build_connect_kwargs,
             driver_available,
             header_is_plaintext_sqlite,
+            verify_page_key,
         )
 
         if not driver_available():
@@ -420,6 +471,20 @@ async def create_engine(db_path: Path) -> AsyncEngine:
                 "every page (including the -wal) -- it is not done automatically, "
                 "because an interrupted conversion leaves the database unusable. "
                 "Unset SORA_DB_KEY/clear the vault to keep using this data."
+            )
+        if (
+            db_path.exists()
+            and db_path.stat().st_size > 0
+            and not verify_page_key(db_path, key)
+        ):
+            raise DatabaseKeyRejectedError(
+                f"{db_path.name} is an encrypted database, but the page key that "
+                "is configured does not open it. Either the key is not the key "
+                "this file was encrypted with -- two sources can supply one, the "
+                "open vault and SORA_DB_KEY, and the vault one wins when both are "
+                "set -- or page 1 of the file is damaged. Nothing was modified. "
+                "Start with the key this database was encrypted with (unset "
+                "SORA_DB_KEY, or clear the vault), or restore a backup.",
             )
         kwargs = build_connect_kwargs(db_path, key)
 

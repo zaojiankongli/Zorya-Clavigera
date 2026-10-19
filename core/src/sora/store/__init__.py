@@ -1,4 +1,5 @@
 from sora.store.db import (
+    DatabaseKeyRejectedError,
     EncryptedDatabaseWithoutKeyError,
     PlaintextDatabaseWithKeyError,
     SchemaTooNewError,
@@ -20,6 +21,7 @@ from sora.store.vector import ensure_vec
 
 __all__ = [
     "AssetRef",
+    "DatabaseKeyRejectedError",
     "EncryptedDatabaseWithoutKeyError",
     "LocalObjectStore",
     "ObjectStoreError",

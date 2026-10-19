@@ -80,18 +80,48 @@ def header_is_plaintext_sqlite(db_path: Path) -> bool:
     return db_path.read_bytes()[:15] == b"SQLite format 3"
 
 
-def wrong_key_is_rejected(db_path: Path, wrong_key: str) -> bool:
-    """Open with a wrong key; any read of the schema must raise (fail-closed)."""
+def verify_page_key(db_path: Path, key: str) -> bool:
+    """True when ``key`` really decrypts this file's first page.
+
+    U9, measured: two page-key SOURCES exist -- the vault resolver registered by
+    VaultService and the documented SORA_DB_KEY override -- and the resolver wins
+    silently. When the winning key is not the key the file was encrypted with,
+    SQLCipher answers ``file is not a database`` from a worker thread: 36 stack
+    frames that name neither the cause nor which source supplied the key
+    (``probe_key_source_conflict.py`` records the shape). One connection and one
+    schema read is the cheapest thing that turns that into a named condition.
+
+    Reads only: no writes, no schema work, no checkpoint.
+
+    Measured cost of a correct key: 140-181 ms per call on the development machine
+    (median 148.8 ms), because SQLCipher derives the page key from the passphrase
+    with PBKDF2 -- the same cost every new encrypted connection pays. Plaintext
+    installs (the current default) never reach this path and pay nothing. Reported
+    rather than avoided: the alternative (checking on the first pooled connection
+    instead) lands the failure where callers cannot refuse before returning, and
+    SQLAlchemy wraps exceptions raised from a connect event, losing the named type.
+
+    The codec's three stderr lines are NOT suppressed. Measured with a logging spy:
+    sqlcipher3's C extension writes them straight to file descriptor 2, bypassing
+    Python logging, and redirecting fd 2 during the check would be process-global.
+    The whole wrong-key boot is 4 lines with the refusal sentence LAST, so it sits
+    inside the Rust supervisor's 12-line window.
+    """
     import sqlcipher3
 
-    conn = sqlcipher3.connect(**build_connect_kwargs(db_path, wrong_key))
+    conn = sqlcipher3.connect(**build_connect_kwargs(db_path, key))
     try:
         conn.execute("SELECT count(*) FROM sqlite_master").fetchone()
-    except Exception:  # noqa: BLE001 - any cipher error is the required behavior
         return True
+    except Exception:  # noqa: BLE001 - wrong key and damage are indistinguishable here
+        return False
     finally:
         conn.close()
-    return False
+
+
+def wrong_key_is_rejected(db_path: Path, wrong_key: str) -> bool:
+    """Open with a wrong key; any read of the schema must raise (fail-closed)."""
+    return not verify_page_key(db_path, wrong_key)
 
 
 def convert_plaintext_to_encrypted(source_path: Path, dest_path: Path, key: str) -> None:
