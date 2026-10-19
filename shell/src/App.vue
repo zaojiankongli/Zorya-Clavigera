@@ -44,7 +44,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   // a second 2.5s core_status poll and a second reading of the SAME facts in one
   // window. It now renders the state of this instance instead.
   initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError,
-  goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal,
+  goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
@@ -164,6 +164,8 @@ function navigate(id: string) {
                 :create="createGoal"
                 :complete="completeGoal"
                 :pause="pauseGoal"
+                :owner-filter="goalOwnerFilter"
+                :set-owner-filter="setGoalOwnerFilter"
               />
             </template>
           </ChatPane>

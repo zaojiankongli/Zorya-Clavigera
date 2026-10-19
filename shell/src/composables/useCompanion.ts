@@ -237,6 +237,11 @@ export function useCompanion() {
   // invisible. These three refs are the whole surface.
   const goals = ref<GoalRow[]>([]);
   const goalProposals = ref<GoalRow[]>([]);
+  // §3: 「用户目标、她的目标和共同目标不能混成一个待办列表」. The store can
+  // answer for ONE owner at a time; the card is where that separation becomes
+  // visible. "all" is the default because a person arriving at the card has not
+  // decided whose list they are looking at yet.
+  const goalOwnerFilter = ref<"all" | "user" | "companion" | "shared">("all");
   const goalExplanation = ref<GoalExplanation | null>(null);
   // Whether an explanation was ASKED for. Core answers null when there is
   // nothing to explain (no active goal), and "asked and got nothing" must not
@@ -409,11 +414,13 @@ export function useCompanion() {
       // the screen at the exact moment the user said yes. Paused is read too --
       // otherwise putting a goal aside would make it disappear, which reads as
       // "lost" rather than "later".
+      const owner =
+        goalOwnerFilter.value === "all" ? {} : { owner: goalOwnerFilter.value };
       const [active, accepted, paused, candidates] = await Promise.all([
-        send("goal.list", { status: "active" }, ["goal.state"]),
-        send("goal.list", { status: "accepted" }, ["goal.state"]),
-        send("goal.list", { status: "paused" }, ["goal.state"]),
-        send("goal.list", { status: "candidate" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "active" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "accepted" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "paused" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "candidate" }, ["goal.state"]),
       ]);
       if (token !== goalsRefreshToken) return;
       goals.value = [
@@ -428,6 +435,12 @@ export function useCompanion() {
       if (token !== goalsRefreshToken) return;
       goalError.value = String(cause);
     }
+  }
+
+  // Switching the owner segment re-reads the lists for that owner only.
+  async function setGoalOwnerFilter(owner: "all" | "user" | "companion" | "shared") {
+    goalOwnerFilter.value = owner;
+    await refreshGoals();
   }
 
   async function acceptGoal(goalId: string) {
@@ -1141,7 +1154,7 @@ export function useCompanion() {
     skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
-    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal,
+    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),

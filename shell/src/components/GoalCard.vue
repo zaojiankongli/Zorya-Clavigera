@@ -37,6 +37,8 @@ const props = defineProps<{
   create: (title: string, kind: string) => void;
   complete: (goalId: string) => void;
   pause: (goalId: string) => void;
+  ownerFilter: "all" | "user" | "companion" | "shared";
+  setOwnerFilter: (owner: "all" | "user" | "companion" | "shared") => void;
 }>();
 
 // Core's real vocabulary is the §3 ladder (value / development / project / activity).
@@ -67,6 +69,15 @@ function ownerText(owner?: string): string {
   if (owner === "shared") return "共同的";
   return "";
 }
+
+// §3's separation, made visible: the three owners are three lists, not one
+// to-do list with a name in front of it.
+const OWNER_SEGMENTS: { value: "all" | "user" | "companion" | "shared"; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "user", label: "你的" },
+  { value: "companion", label: "她的" },
+  { value: "shared", label: "共同的" },
+];
 
 const lineage = computed(() => props.explanation?.lineage ?? []);
 const nextStep = computed(() => props.explanation?.next_step ?? null);
@@ -101,6 +112,18 @@ function submitCreate() {
   >
     <header class="goal-head">
       <span class="goal-title">目标</span>
+      <div class="goal-segments" role="group" aria-label="按归属筛选目标">
+        <button
+          v-for="segment in OWNER_SEGMENTS"
+          :key="segment.value"
+          class="goal-segment"
+          type="button"
+          :class="{ active: ownerFilter === segment.value }"
+          :aria-pressed="ownerFilter === segment.value"
+          :data-testid="'goal-owner-' + segment.value"
+          @click="setOwnerFilter(segment.value)"
+        >{{ segment.label }}</button>
+      </div>
       <button
         v-if="goals.length"
         class="icon-button ghost goal-why"
@@ -230,6 +253,9 @@ function submitCreate() {
 .goal-card { flex: none; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .goal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .goal-title { font-size: 12px; color: var(--muted); letter-spacing: 1px; }
+.goal-segments { display: flex; gap: 4px; }
+.goal-segment { font-size: 11px; padding: 2px 8px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.goal-segment.active { border-color: var(--accent); color: var(--accent-strong); background: var(--accent-soft); }
 .goal-why { font-size: 12px; }
 .goal-list { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 8px; }
 .goal-item { padding: 9px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-2, var(--surface)); }

@@ -180,7 +180,16 @@ try {
   assert.ok(ownText.includes("你的"), ownText);
   passed("the user can set a goal of their own, and it shows as theirs");
 
-  // 2) A proposal, made over the protocol by someone else (the user's own client).
+  // 2) The owner segment: §3 keeps the three owners apart ("用户目标、她的目标和
+  //    共同目标不能混成一个待办列表"). Switching to 她的 must hide the USER's goal.
+  await page.locator('[data-testid="goal-owner-companion"]').click();
+  await page.locator('[data-testid="goal-empty"]').waitFor({ timeout: 20000 });
+  passed("switching to 她的 hides your own goal -- the three owners stay apart");
+  await page.locator('[data-testid="goal-owner-all"]').click();
+  await page.locator('[data-testid="goal-list"]').waitFor({ timeout: 20000 });
+  passed("全部 brings the list back");
+
+  // 3) A proposal, made over the protocol by someone else (the user's own client).
   const proposed = await callCore(host, port, token, "goal.propose", {
     title: "一起把阳台的花都换一遍",
     kind: "project",

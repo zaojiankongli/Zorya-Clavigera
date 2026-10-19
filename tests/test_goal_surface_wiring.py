@@ -60,8 +60,8 @@ def test_the_three_states_are_read_as_two_lists() -> None:
     reads three statuses and shows two lists.
     """
     source = COMPANION.read_text(encoding="utf-8")
-    for status in ("active", "accepted", "candidate"):
-        assert f'{{ status: "{status}" }}' in source, f"the {status} list is not read"
+    for status in ("active", "accepted", "paused", "candidate"):
+        assert f'status: "{status}"' in source, f"the {status} list is not read"
 
 
 def test_a_stale_read_cannot_overwrite_a_newer_one() -> None:
@@ -149,6 +149,32 @@ def test_a_goal_can_be_finished_or_put_aside() -> None:
     assert "GoalCard" in app, "the card is not mounted at all"
     assert ":goals=" in app and ":proposals=" in app, "the lists are not passed in"
     assert "goalProposals" in app, "the proposal list is not passed in"
+
+
+def test_the_three_owners_are_three_lists_not_one_todo_list() -> None:
+    """§3 keeps the three owners apart.
+
+    The store can answer for ONE owner at a time (list_goals(owner=...)); the card
+    is where that separation becomes visible. A single list with a 「你的」/「她的」
+    marker in front of each row is the merged list §3 refuses -- a marker labels
+    it, it does not separate it.
+    """
+    source = COMPANION.read_text(encoding="utf-8")
+    assert "goalOwnerFilter" in source, "the shell must be able to ask for one owner"
+    assert "setGoalOwnerFilter" in source
+    assert "{ ...owner, status:" in source, (
+        "every list read must carry the owner filter -- a filter that only some "
+        "reads honour would leak the other owners' goals back in"
+    )
+    card = CARD.read_text(encoding="utf-8")
+    # The testids are built from the segment values, so the VALUES are what must be
+    # pinned -- the template expression is checked too, so a rename is visible.
+    assert "'goal-owner-' + segment.value" in card, (
+        "the segment buttons must carry a stable testid built from their value"
+    )
+    for value in ("all", "user", "companion", "shared"):
+        assert f'value: "{value}"' in card, f"the {value} segment is missing"
+    assert "ownerFilter" in card, "the card must know which segment is active"
 
 
 def test_the_card_lives_inside_the_scrollable_log() -> None:
