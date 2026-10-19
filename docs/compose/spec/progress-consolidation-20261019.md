@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest 3121 passed / 9 skipped / 0 failed；ruff/pnpm build/cargo test/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 5 个提交，P-00/P-03/P-04 已修，P-01/P-02 仍待真人/产品决策）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3123 passed / 9 skipped / 0 failed**（580.95s）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-03/P-04/P-05/P-07/P-08 已修，P-01/P-02 仍待真人/产品决策）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -107,7 +107,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、最终树 **3121 passed / 9 skipped / 0 failed**（615s） | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed / 9 skipped / 0 failed（580.95s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123 读数） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -379,6 +379,9 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - `01df28d` `test(vault): U6 关闭——startup_unlock 不依赖 engine（无 DB 文件也能解锁）`：3 项测试，产品代码零改动。
 - `2ee957d` `feat(shell): P-07 —— WebView2 档案目录被切换时告知用户（不改数据）`：CoreStatus 可选字段 + 可关闭通知 + appearance 14 步真渲染。
 - `5bceafd` `test(runtime): U2 关闭——assemble_runtime 的后置接线不依赖「半成品 ctx」`：静态顺序 + 真实装配 2 项测试，产品代码零改动。
+- `199133d` `test(ipc): U3 关闭——holder 迁移 emitter 的写法是 swap()，补测生产调用`：2 项测试覆盖 `CoreContextHolder.swap()` 的 emitter 迁移/幂等与开着的 socket 迁移（原测试只覆盖 `.current =`）。
+
+**最终绿在 `199133d` 上取到**：`cd core; uv run pytest -q` → **3123 passed / 9 skipped / 0 failed in 580.95s（exit 0）**，日志 `dist/lead-pytest-20261019s.log`。此后只回填本文件，不再改代码。
 
 前提：**先满足 P-05**（当前树的一次完整绿）再提交；全程 `git add -- <显式路径>`，不用 `git add -A`。组内自带测试与验证脚本，避免「测试依赖未跟踪文件」的形状。
 
@@ -429,7 +432,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 
 ## 6. 下一步建议（按优先级）
 
-1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；最新全量 pytest 读数见 §1.6（本轮末回填）。
+1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test 55 / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；在 `199133d` 上取到最终全量 **3123 passed / 9 skipped / 0 failed（580.95s）**，见 §1.6 与 §5.0。
 2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
 3. ~~**把真启动可见性收进自动门禁**（P-01 后半）~~ **已做**：`shell-visibility` 进 perf_all（long_running），脚本自建数据根、前置缺失诚实跳过，`--only` 直跑 22.1s；剩余是真人无沙箱复跑（P-01 本体）。
 4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
