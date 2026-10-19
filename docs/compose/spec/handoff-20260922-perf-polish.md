@@ -6706,6 +6706,36 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.207 P-06 第一步：可双击的免安装测试包（2026-10-19）
+
+「原生窗口没验过」的下一步不是再写探针，而是给真人一个双击就能跑的包。
+`scripts/package_portable.py` 生成 `dist/sora-portable/`（63.5 MB）：release 壳 `Sora.exe` +
+当天重编的冻结 Core（PyInstaller onedir）+ 两个启动器（真实数据根 / 干净测试数据根）+ 中文 README。
+目录布局按 `core_dir()` 的**安装后**查找顺序放（`exe 同级的 core/dist/sora-core`），所以双击跑的是
+真实安装的形态，不依赖 `uv`。
+
+自检：包内冻结 Core 独立启动成功（53 条迁移、providers 全 disabled、uvicorn 听 loopback、
+`Application startup complete`）；壳 GUI 在本 agent 沙箱里启动后既没有日志也没有窗口——与 P-01
+的结论一致（沙箱不能替代真人）。所以这一片**只交付了包与自检**，原生窗口/浮窗的读数仍等真人。
+
+踩到的坑：第一版打包脚本用 PowerShell 5.1 + 中文 here-string，`.ps1` 无 BOM 时被按 ANSI 解码，
+中文变成乱码并吞掉了 here-string 结束符，脚本直接语法错误。改成 Python 写盘（显式 UTF-8）后一次通过；
+`.cmd` 启动器内容保持纯 ASCII（cmd 用 GBK 控制台），中文说明放进 `README-先读我.txt`。
+## 6.206 P-02 闭合：明文回滚副本只在 swap 期间存在（2026-10-19）
+
+实测（`probe_conversion_rollback_archive.py`）早已证明：转换成功后磁盘上留着
+`backups/conversion-rollback/state.db` —— 明文整库、1,015,808 B、无钥匙可读 237 张表。
+选项 A（告知）已实现，但「用户被告知有一份明文副本」显然不是隐私承诺。用户回复
+「这个你自己来做呗」，于是工程侧拍板选 **B1 短生命周期变体**：副本只为让 swap 可逆而存在，
+swap+清 sidecar 成功后**同进程删除**；进程在两者之间被杀则下次启动清扫（`sweep_conversion_rollback_archive`，
+仅当 live 库加密且钥匙可读）；`keep_rollback_archive=True` 是唯一保留开关（测试/诊断）。
+B2（加密归档）与 C（纳入保险库）**未做**：它们要新密钥来源 + 解密恢复路径 + 矩阵/崩溃窗口扩展，
+属新切片；本次改动没有削弱 swap 的安全性——转换在 swap 前已验证可读、swap 原子、失败仍放回副本。
+
+修后同一探针：`archive_exists=false` / `MISSING` / 目录 0 文件，且转换照旧成功。
+新增 9 项测试（删除、保留开关、三种清扫边界、提示语义、静态接线）；既有 3 项归档完整性
+测试改为显式 `keep_rollback_archive=True` 后仍绿（`test_converted_database_adoption.py` 22 passed）。
+见 `docs/compose/spec/conversion-rollback-archive-removal-20261019.md` 与决策 §8。
 ## 6.205 U9 工程半：两把钥匙冲突不再是 36 帧 codec traceback（2026-10-19）
 
 设计 U9 记「`SORA_DB_KEY` 与保险库的优先级从未被产品化」，此前只有读码。本片先用
