@@ -505,7 +505,7 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
         PerformanceSpec(
             "shell-visibility",
             "verify_shell_visibility.py",
-            "a real launch shows the main window and no failure dialog (skips without staged data)",
+            "a real launch shows the main window and no failure dialog",
             "shell",
             True,
             True,

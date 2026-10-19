@@ -6706,6 +6706,24 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.197 shell-visibility 的自我修正：自建数据根，不再「干净机永远跳过」（2026-10-19）
+
+6.196 刚把 `shell-visibility` 注册成门禁成员，但成员仍要求本地存在一份
+`output/appdata`（用户数据的 gitignored 副本），否则打印 `SHELL_VISIBILITY_SKIPPED` 退 0。
+后果：**干净机器上这个「唯一的真启动判据」永远跳过**——等于把「没人跑」换成了「跑了但跳过了」。
+
+修法：脚本自己用 `apply_migrations` 在 `dist/_shell_visibility/appdata/Sora/data/state.db`
+重建一个最小数据根（每次删掉重建，避免 schema 漂移藏进来），前置只剩
+「非 Windows / 缺 `target/debug/sora-shell.exe` / 缺 core venv」；数据根构建失败也诚实跳过并
+打印原因。静态测试相应改为断言 `_prepare_data_root`、`apply_migrations`，并**禁止**再出现
+`output/appdata` 依赖。
+
+复跑：`perf_all --only shell-visibility` **PERF_ALL_OK（22.1s）**；直跑
+**SHELL_VISIBILITY_OK**：33/40 可见、0 弹窗、1 个 webview、回退目录 232 个文件（自建根）。
+诚实边界：自建根是最小安装（明文库 + migrations，可能停在 onboarding），验证的是窗口可见性
+与无原生失败弹窗，不是完整安装 UI；干净机仍须先构建 debug 壳。见
+`docs/compose/spec/real-launch-visibility-gate-member-20261019.md`。
+
 ## 6.196 真启动可见性进门禁：P-01 的门禁半（2026-10-19）
 
 P-01 的核心不是某一条 bug，而是「壳启动后有没有窗口」**没有任何自动门禁在看**。

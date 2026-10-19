@@ -38,8 +38,15 @@ def test_the_probe_skips_honestly_when_a_prerequisite_is_absent() -> None:
         "the probe must name a skip for every prerequisite (non-Windows, missing "
         f"binary, missing venv, missing staged data root); found {skipped}"
     )
-    for needle in ("no debug binary", "no core venv", "no staged data root"):
+    for needle in ("no debug binary", "no core venv", "could not prepare a data root"):
         assert needle in source, f"missing honest skip for: {needle}"
+    assert "_prepare_data_root" in source and "apply_migrations" in source, (
+        "the probe must build its own data root; requiring a hand-staged copy under "
+        "output/appdata made the only real-launch check SKIP on every clean machine"
+    )
+    assert 'output" / "appdata' not in source, (
+        "the probe must not depend on the local staged copy again"
+    )
 
 
 def test_the_verdict_is_binary_not_a_visible_streak_threshold() -> None:

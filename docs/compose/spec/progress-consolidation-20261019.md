@@ -250,14 +250,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **来源**：本轮 `cargo test` 真实读数；`source-mutation-left-in-worktree-20261019.md`。
 - **修复**：恢复调用（写明必须在任何 webview 创建之前）；同文件字面量 NUL 改为 `\u{0}` 转义；新增 `tests/test_source_hygiene.py` 扫 `MUTATION:` token 与 NUL 字节。
 - **验证**：`cargo test` **53 passed / 0 failed**；新栅栏 **3 passed**。
-- **剩余（已缓解）**：真启动判据现已进 perf_all（`shell-visibility`，见 P-01 更新）；剩余是「无 staged 数据根时跳过」的诚实降级 + 真人无沙箱复跑。
+- **剩余（已缓解）**：真启动判据现已进 perf_all（`shell-visibility`，见 P-01 更新），且脚本自建数据根；剩余是「需先构建 debug 壳」的前置 + 真人无沙箱复跑。
 
 ### P-01【P0，门禁半已做】桌面 GUI 起不来的根因未确证；真启动可见性现已进 perf_all
 
 - **现象/证据**：属本应用的 `msedgewebview2.exe` **0 个**、主窗 `visible=False`、`EBWebView` 自 2026-10-16 15:53 起未被写；壳只有一行 `body lease revoked`。三格对照把根因缩小到**壳进程的写入范围**（工作区外的全新目录也不被创建；工作区内目录可见 19/24）。
 - **来源**：`silent-gui-failure-webview-never-starts-20261019.md` §2–§4；`webview-data-dir-fallback-20261019.md` §2、§5.1、§6；`gui-failure-not-silent-20261019.md` §7（根因未确证）。
 - **影响**：任何原生/GUI/打包验收都不能开始；而把修复那行删掉时 `cargo test` 仍 53 passed、仓库门禁仍绿（t6 复核）。
-- **已做（门禁半）**：`shell-visibility` 注册为 perf_all 成员（component shell、gates、long_running、timeout 300s）；前置缺失时诚实跳过；判据保持二值。真跑 `--only shell-visibility` **PERF_ALL_OK（21.6s）**，直跑 **SHELL_VISIBILITY_OK（31/40 可见、0 弹窗）**。见 `real-launch-visibility-gate-member-20261019.md`。
+- **已做（门禁半）**：`shell-visibility` 注册为 perf_all 成员（component shell、gates、long_running、timeout 300s）；前置缺失时诚实跳过；脚本自建最小数据根（不再依赖 `output/appdata` 副本）。判据保持二值。真跑 `--only shell-visibility` **PERF_ALL_OK（22.1s）**，直跑 **SHELL_VISIBILITY_OK（33/40 可见、0 弹窗）**。见 `real-launch-visibility-gate-member-20261019.md`。
 - **建议动作（剩余）**：① 真人**关掉本 agent 沙箱**后跑一次壳，做「沙箱 vs 代码」的唯一分隔实验。
 - **验收方式**：连续 3 次启动「可见 streak > 0 且 `#32770` 采样 = 0」；且该判据作为门禁成员能无人值守地红/绿。
 
@@ -420,7 +420,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 
 1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；最新全量 pytest 读数见 §1.6（本轮末回填）。
 2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
-3. ~~**把真启动可见性收进自动门禁**（P-01 后半）~~ **已做**：`shell-visibility` 进 perf_all（long_running），前置缺失诚实跳过，`--only` 直跑 21.6s；剩余是真人无沙箱复跑（P-01 本体）。
+3. ~~**把真启动可见性收进自动门禁**（P-01 后半）~~ **已做**：`shell-visibility` 进 perf_all（long_running），脚本自建数据根、前置缺失诚实跳过，`--only` 直跑 22.1s；剩余是真人无沙箱复跑（P-01 本体）。
 4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
 5. **S5**：崩溃注入已实测（`CONVERSION_CRASH_WINDOWS_OK`，进 perf_all quick）；**R8 的「两个 VaultService」在代码上已不成立**——两个构造点条件互斥（`app.py:324` 仅在有 vault 时建，`:556` 仅在 preflight 没建时兜底），每次启动至多一个实例；剩余「单实例从不 `close()`」为资源卫生项，未改。
 6. ~~**U5 已关闭**~~：转换后的库在保险库派生钥匙下也能跑一轮（`CONVERTED_DB_SERVES_OK`，env-key + vault-key 两 case），已进 perf_all。见 `converted-db-serves-vault-key-20261019.md`。

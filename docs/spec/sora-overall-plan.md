@@ -4400,3 +4400,10 @@ converted-db-serves，109.7s 全过）。R8 的「两个 VaultService」经复�
 静态栅栏 `tests/test_shell_visibility_gate.py` 钉住四种跳过、二值判据与 `long_running`。
 **剩余**：真人关掉本沙箱复跑一次壳，确认根因是环境还是代码（P-01 本体）。
 见 `docs/compose/spec/real-launch-visibility-gate-member-20261019.md`。
+
+
+**同日追加（shell-visibility 自给自足）**：门禁成员原先要求本地 `output/appdata` 副本，
+否则跳过——干净机上等于永远不跑。改为脚本自己用 `apply_migrations` 在
+`dist/_shell_visibility` 建最小数据根（每次重建），前置只剩「非 Windows / 缺 debug 壳 / 缺 venv」。
+复跑 `--only shell-visibility` **PERF_ALL_OK（22.1s）**，直跑 **SHELL_VISIBILITY_OK**
+（33/40 可见、0 弹窗、232 个回退文件）。

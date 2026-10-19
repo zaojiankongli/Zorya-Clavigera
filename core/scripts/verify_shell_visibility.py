@@ -28,9 +28,11 @@ a user of that script actually gets, and it is the one this slice must work in.
 
 from __future__ import annotations
 
+import asyncio
 import ctypes
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -101,6 +103,39 @@ def _webview_children(pid: int) -> int:
     return int(out.stdout.strip() or "0")
 
 
+def _prepare_data_root(fake_local: Path) -> Path:
+    """Create a fresh, minimal data root the sanctioned launch path can boot on.
+
+    Earlier versions required a hand-staged copy of the user's data under
+    `output/appdata` and SKIPPED without it -- which meant the only real-launch
+    check in the repository never ran on a clean machine. A synthetic root makes the
+    member self-sufficient: plaintext database + migrations is all the window check
+    needs (onboarding may still be pending in the UI; the probe judges windows, not
+    the wizard).
+
+    Kept under `dist/` (gitignored). Rebuilt each run so a schema drift cannot hide.
+    """
+    root = fake_local / "Sora"
+    shutil.rmtree(fake_local, ignore_errors=True)
+    data_dir = root / "data"
+    data_dir.mkdir(parents=True, exist_ok=True)
+
+    from sora.config import resolve_paths
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    paths = resolve_paths(data_dir=data_dir, cache_dir=root / "cache")
+
+    async def build() -> None:
+        engine = await create_engine(paths.db_path)
+        try:
+            await apply_migrations(engine)
+        finally:
+            await dispose_engine(engine)
+
+    asyncio.run(build())
+    return root
+
+
 def main() -> int:
     # pin_scratch_root() can give up in an ad-hoc child (measured: every candidate
     # base refuses the probe write). Say so instead of letting the temp files appear
@@ -127,14 +162,14 @@ def main() -> int:
         return 0
 
     # The sanctioned path: LOCALAPPDATA is the shell's data root, SORA_DATA_ROOT is unset.
-    fake_local = REPO / "output" / "appdata"
-    data_root = fake_local / "Sora"
+    fake_local = REPO / "dist" / "_shell_visibility" / "appdata"
+    try:
+        data_root = _prepare_data_root(fake_local)
+    except Exception as exc:  # noqa: BLE001 - a member cannot go red on setup failure
+        print(f"SHELL_VISIBILITY_SKIPPED: could not prepare a data root: {exc}")
+        return 0
     if not (data_root / "data" / "state.db").exists():
-        # The sanctioned launch path needs a real staged data root (a copy of the
-        # user's Sora data under output/appdata, gitignored). Without one there is
-        # nothing meaningful to launch; skip, and name the missing path so nobody
-        # mistakes the skip for a pass.
-        print(f"SHELL_VISIBILITY_SKIPPED: no staged data root at {data_root}")
+        print(f"SHELL_VISIBILITY_SKIPPED: data root was built without a database at {data_root}")
         return 0
 
     env = dict(os.environ)
