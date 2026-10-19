@@ -21,6 +21,38 @@ from sora.protocol import (
 
 logger = logging.getLogger(__name__)
 
+#: Directory (under <root>/backups) holding the conversion rollback archive.
+ROLLBACK_ARCHIVE_DIR = "conversion-rollback"
+
+
+def conversion_rollback_status(paths: Any) -> dict[str, Any]:
+    """Describe the plaintext rollback archive a successful conversion leaves behind.
+
+    P-02 (measured 2026-10-19): after a conversion the disk still holds a **plaintext
+    whole-database copy** at `backups/conversion-rollback/<db name>` -- 1,015,808 B and
+    237 tables readable WITHOUT the key in the sample -- and the shell never mentioned
+    it anywhere. Whether to keep, delete or encrypt that archive is a product decision
+    (docs/compose/spec/conversion-rollback-archive-decision-20261019.md), so Core does
+    not change the data here. It only stops the surface from being silent: the status
+    the panel already polls carries the archive's presence and size.
+
+    The relative path is built from the known directory + file name rather than from
+    `relative_to(paths.root)`: an absolute user path does not belong in a payload that
+    is rendered (and screenshotted), and the two constants are the whole truth here.
+    """
+    if paths is None:
+        return {"exists": False, "bytes": None, "relative_path": None}
+    archive = paths.backups / ROLLBACK_ARCHIVE_DIR / paths.db_path.name
+    try:
+        size = archive.stat().st_size
+    except OSError:
+        return {"exists": False, "bytes": None, "relative_path": None}
+    return {
+        "exists": True,
+        "bytes": int(size),
+        "relative_path": f"{ROLLBACK_ARCHIVE_DIR}/{archive.name}",
+    }
+
 
 async def vault(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.vault_service is None:
@@ -129,6 +161,9 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
         payload["last_conversion"] = await asyncio.to_thread(
             last_conversion_outcome, ctx.paths
         )
+        # Always present (an object even when absent), same rule as startup_blocked:
+        # a field that disappears cannot be told apart from a field Core forgot.
+        payload["conversion_rollback"] = conversion_rollback_status(ctx.paths)
         # Whether a conversion staged NOW could actually run at the next start.
         #
         # The question is "will a key exist at the next startup?". Three sources can

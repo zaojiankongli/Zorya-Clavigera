@@ -349,6 +349,10 @@ async function main() {
       !stagedText.includes("将在下次启动时把数据库转为加密文件"),
       stagedText.slice(0, 90),
     );
+    step(
+      "no rollback notice before any conversion has run",
+      (await page.locator('[data-testid="vault-conversion-rollback-notice"]').count()) === 0,
+    );
     // Unmount the panel before unlocking. Measured on this journey’s first rewritten run
     // (and reproduced in the probe): a mounted panel does NOT re-read `vault.status` on its
     // own, so leaving it up would make the post-unlock readings below show the pre-unlock
@@ -375,6 +379,18 @@ async function main() {
     // is what the user actually reads.
     const dbAfter = (await dbRow(panel).first().innerText()).replace(/\s+/g, " ").trim();
     step("the panel reports the database as encrypted after the unlock", dbAfter.includes("已加密"), dbAfter);
+
+    // P-02 (measured 2026-10-19): the conversion left a PLAINTEXT whole-database
+    // rollback copy. Keeping/deleting/encrypting it is still a product decision, so
+    // this asserts only that the panel TELLS the user -- silence was the defect.
+    const rollbackNotice = page.locator('[data-testid="vault-conversion-rollback-notice"]');
+    await rollbackNotice.waitFor({ timeout: 20000 });
+    const rollbackText = (await rollbackNotice.innerText()).replace(/\s+/g, " ").trim();
+    step(
+      "the panel tells the user a plaintext rollback copy exists",
+      rollbackText.includes("未加密回滚副本") && rollbackText.includes("conversion-rollback/"),
+      rollbackText.slice(0, 140),
+    );
 
     // PHASE B: the session stays unlocked, and the whole notice set collapses.
     //

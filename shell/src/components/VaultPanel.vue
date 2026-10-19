@@ -30,6 +30,16 @@ type VaultStatus = {
     error: string | null;
     deferred?: boolean;
   } | null;
+  // P-02 (measured 2026-10-19): a successful conversion leaves a PLAINTEXT whole
+  // database copy at backups/conversion-rollback/<db name> -- readable without the
+  // key, overwritten on every attempt. Whether to keep/delete/encrypt it is still an
+  // open product decision, so Core only REPORTS it here; the defect being closed is
+  // that the panel said nothing at all about a plaintext copy of the user's data.
+  conversion_rollback: {
+    exists: boolean;
+    bytes: number | null;
+    relative_path: string | null;
+  } | null;
   // Whether staging a conversion now could actually run at the next start.
   // UPDATED 2026-10-19 (S3): the old answer ("it cannot in either vault mode") was
   // measured before the sealed window existed. S2b now keeps the boot WAITING for
@@ -73,6 +83,15 @@ const lastConversionError = computed(() => {
 const lastConversionDeferred = computed(
   () => status.value?.last_conversion?.deferred === true,
 );
+const rollbackArchive = computed(() => status.value?.conversion_rollback ?? null);
+// Human-readable size; no number formatting libraries, one helper is enough.
+const rollbackArchiveSize = computed(() => {
+  const bytes = rollbackArchive.value?.bytes;
+  if (typeof bytes !== "number") return "";
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+  if (bytes >= 1024) return `${Math.round(bytes / 1024)} KB`;
+  return `${bytes} B`;
+});
 
 const stateLabel = (row: VaultStatus) => {
   if (!row.exists) return "未创建（首次启动向导中创建）";
@@ -203,6 +222,18 @@ onMounted(() => void refresh());
       </div>
       <p v-if="status.db_encrypted === false" class="vault-db-note" role="note">
         保险库已解锁，但数据本身仍以明文存放在磁盘上，因此锁定保险库不会使这段数据不可读。
+      </p>
+      <!-- P-02: the conversion keeps a plaintext whole-database rollback copy. Keep /
+           delete / encrypt is an open product decision, so this only TELLS the user --
+           silence about a plaintext copy of their data was the defect. -->
+      <p
+        v-if="rollbackArchive?.exists"
+        class="vault-db-note"
+        data-testid="vault-conversion-rollback-notice"
+        role="note"
+      >
+        磁盘上还保留着一份转换前的未加密回滚副本（{{ rollbackArchiveSize }}，位于
+        {{ rollbackArchive.relative_path }}）。它不受保险库保护，转换成功后仍然存在；若不再需要回退，可在文件管理器中手动删除。
       </p>
       <!-- 11.6: the conversion entrance, offered only while the database is
            actually plaintext and only when Core could determine that (an unknown

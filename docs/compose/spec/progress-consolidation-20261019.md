@@ -261,12 +261,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作（剩余）**：① 真人**关掉本 agent 沙箱**后跑一次壳，做「沙箱 vs 代码」的唯一分隔实验。
 - **验收方式**：连续 3 次启动「可见 streak > 0 且 `#32770` 采样 = 0」；且该判据作为门禁成员能无人值守地红/绿。
 
-### P-02【P0，已测量 + 决策草案就绪】转换后磁盘留下**明文整库**回滚归档，隐私承诺不成立（等你三选一）
+### P-02【P0，A 已实现；B1/B2/C 待拍板】转换后磁盘留下**明文整库**回滚归档，隐私承诺不成立
 
 - **现象/证据（2026-10-19 已实测，不再只是读码）**：真转换后 `backups/conversion-rollback/state.db` = **1,015,808 B 明文整库**（无钥匙可读 237 张表）、单文件固定名、shell 全仓 **0 处提及**。探针 `probe_conversion_rollback_archive.py`，读数见 `conversion-rollback-archive-decision-20261019.md`。
 - **来源**：`privacy-vault-conversion-design-20261019.md` §5 R5、§7 U11（「只描述、不擅自选」）。
 - **影响**：用户以为「已加密」，而磁盘上有一份未加密副本；与 §11.6 的隐私语义直接冲突。
 - **建议动作**：**已写决策草案**（`conversion-rollback-archive-decision-20261019.md`，A/B1/B2/C 四路的影响、风险、工作量、验收）；工程建议先做 A（UI 告知，成本最低、不阻塞后续）。**未改行为**，等拍板。
+- **已做（选定 A 的最小子集）**：`vault.status` 始终带 `conversion_rollback`（exists/bytes/relative_path，不含绝对路径），VaultPanel 渲染 `vault-conversion-rollback-notice` 提示；sealed 旅程 16 步真渲染，含「转换前通知不在」负对照；**没有删除/加密/迁移任何归档**。见 `conversion-rollback-notice-20261019.md`。
+- **仍待拍板**：B1（成功后删除）、B2（加密归档）、C（纳入保险库/对象仓）。
 - **验收方式**：一份决策记录 + 一条真启动读数（转换落盘后 `backups/conversion-rollback/` 下无明文整库，或用户已明确确认保留）。
 
 ### P-03【P1，已修 2026-10-19】sealed boot 默认已在树上翻为 ON，曾只由「按需探针」守着

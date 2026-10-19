@@ -6706,6 +6706,30 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.199 P-02 选项 A 落地：明文回滚副本现在会被告知（2026-10-19）
+
+6.198 测得「转换后留下明文整库归档，shell 全仓 0 处提及」。决策草案列了四路
+（A 告知 / B1 删除 / B2 加密 / C 纳入保险库），工程建议先做 A；本轮实现 A，
+**不改变任何数据与转换结果**。
+
+- Core：`ipc/handlers/continuity.py` 新增纯函数 `conversion_rollback_status(paths)`，
+  `vault.status` **始终**携带 `conversion_rollback = {exists, bytes, relative_path}`
+  （无归档时 exists:false，不是缺字段——与 startup_blocked/db_encrypted 同一规则）；
+  `relative_path` 由常量拼出，**不含用户绝对路径**（payload 会被渲染与截图）。
+- Shell：VaultPanel 增加 `data-testid="vault-conversion-rollback-notice"` 提示，
+  写出大小与相对路径，并说明「不受保险库保护、转换成功后仍存在、可手动删除」；
+  **没有删除按钮**（B1 是产品决定，静态测试断言不存在 delete testid）。
+
+真渲染（`e2e_vault_privacy.py`，真 Core + 真隐私库 + 真浏览器）：sealed 旅程 **16 步**
+（原 14 + 「通知渲染出来」+「转换前通知不在」负对照），legacy 6 步，两标记全过；
+读数示例：「磁盘上还保留着一份转换前的未加密回滚副本（996…，位于 conversion-rollback/…）」。
+新增 `tests/test_conversion_rollback_notice.py`（4 项：无归档/有归档/面板无删除入口
+/旅程双断言）。
+
+**必读边界**：A 只告知，明文副本仍在磁盘、仍不受保险库保护；B1/B2/C 未做，等拍板。
+选项落地时必须同步改 `conversion_rollback_status` 与提示（静态测试会提醒）。见
+`docs/compose/spec/conversion-rollback-notice-20261019.md`。
+
 ## 6.198 P-02 实测：转换后的回滚归档是一份 1 MB 的明文整库，用户不知情（2026-10-19）
 
 设计 §5 R5 / §7 U11 把「转换后留下明文整库归档」写成产品决策项，但此前只有读码。

@@ -1,6 +1,6 @@
 ---
 feature: conversion-rollback-archive-decision
-status: DECISION DRAFT —— 未改行为；等用户三选一
+status: 选项 A 已实现（只告知，不改数据；见 conversion-rollback-notice-20261019.md）；B1/B2/C 仍待拍板
 updated: 2026-10-19
 baseline: HEAD 5cfa125 + 本片只新增一个测量探针与本文
 ---
@@ -95,3 +95,13 @@ cd core
 uv run python scripts/probe_conversion_rollback_archive.py
 # CONVERSION_ROLLBACK_ARCHIVE_MEASURED + VERDICT/USER_IS_TOLD
 ```
+
+
+## 7. 实施状态（2026-10-19 更新）
+
+- **A 已实现**：`vault.status` 始终携带 `conversion_rollback`（exists/bytes/relative_path），
+  VaultPanel 渲染 `vault-conversion-rollback-notice` 提示；sealed 旅程 16 步真渲染，
+  含「转换前通知不在」的负对照。**没有删除、加密或迁移任何归档**。
+- **B1 / B2 / C 仍未做**：等拍板。选项落地时需同步改
+  `conversion_rollback_status` 的语义与该提示（静态测试会提醒）。
+- 本机探针读数见 §1；A 的实现记录见 `conversion-rollback-notice-20261019.md`。

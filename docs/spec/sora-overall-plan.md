@@ -4415,3 +4415,12 @@ converted-db-serves，109.7s 全过）。R8 的「两个 VaultService」经复�
 （无钥匙可读 237 张表）、单文件固定名、shell 全仓 0 处提及 → 用户不知道它存在。
 **未改行为**；决策草案 `conversion-rollback-archive-decision-20261019.md` 列出 A（UI 告知）/
 B1（删除）/ B2（加密归档）/ C（纳入保险库）四路的影响、风险、工作量与验收，等用户拍板。
+
+
+**同日增量（P-02 选项 A：把明文回滚副本说给用户听）**：决策草案里 A（仅告知、不改数据）
+被实现：`vault.status` 始终带 `conversion_rollback`（exists/bytes/relative_path，不含绝对路径），
+VaultPanel 渲染 `vault-conversion-rollback-notice`（「磁盘上还保留着一份转换前的未加密回滚副本
+（<大小>，位于 conversion-rollback/<db>）…」）。**没有删除/加密/迁移任何归档**。
+真渲染：sealed 旅程 **16 步**（原 14 + 渲染断言 + 转换前负对照），legacy 6 步，两标记全过；
+新增静态/单测 4 项。B1（删除）/ B2（加密）/ C（纳入保险库）仍待拍板。
+见 `docs/compose/spec/conversion-rollback-notice-20261019.md`。
