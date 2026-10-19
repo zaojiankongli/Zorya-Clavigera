@@ -6722,6 +6722,13 @@ providers 全 disabled、uvicorn 听 loopback、`Application startup complete`�
 把它当成「沙箱起不来」写进记录会是错的。**仍未断言**：窗口可见与浮窗交互——那要真人双击。
 所以这一片交付的是包 + 进程级自检，可见性读数仍等真人。
 
+**第一轮真人反馈（2026-10-19）**：用「干净数据」启动器时界面显示「未配置模型」。查证不是环境变量问题——
+本机**没有任何**持久 `SORA_*` 环境变量，模型配置是应用自己存在数据根的
+`config/provider-env.json`（真实数据根里那份有 15 个键，密钥为 DPAPI 本机加密）；干净数据根是新档案，
+没有该文件，所以 providers 全 disabled。修复在包这一层：三个启动器（①干净数据+复制真实模型配置、
+②纯干净、③真实数据），并实测 ① 的效果——同一冻结 Core 下把配置复制进去后启动为
+`chat/asr/embedding=configured`（不复制时全 disabled）。**产品代码零改动**：这是测试包的口径问题。
+
 踩到的坑：第一版打包脚本用 PowerShell 5.1 + 中文 here-string，`.ps1` 无 BOM 时被按 ANSI 解码，
 中文变成乱码并吞掉了 here-string 结束符，脚本直接语法错误。改成 Python 写盘（显式 UTF-8）后一次通过；
 `.cmd` 启动器内容保持纯 ASCII（cmd 用 GBK 控制台），中文说明放进 `README-先读我.txt`。

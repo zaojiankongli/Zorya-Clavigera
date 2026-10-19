@@ -19,6 +19,7 @@ Output: dist/sora-portable/ (git-ignored). Nothing here is installed or register
 
 from __future__ import annotations
 
+import argparse
 import shutil
 import sys
 from pathlib import Path
@@ -26,33 +27,60 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SHELL_EXE = REPO / "shell" / "src-tauri" / "target" / "release" / "sora-shell.exe"
 CORE_DIR = REPO / "core" / "dist" / "sora-core"
-OUT = REPO / "dist" / "sora-portable"
+DEFAULT_OUT = REPO / "dist" / "sora-portable"
 
-LAUNCHER_REAL = """@echo off
-rem Real data root: %LOCALAPPDATA%\\Sora -- the install a user sees.
+#: 1) clean data root + the machine's real provider config, so the model works.
+#: The config lives at %LOCALAPPDATA%\\Sora\\config\\provider-env.json -- the app's own
+#: settings file, NOT an environment variable. A brand-new data root has no such file,
+#: which is why the clean profile used to say "no model configured".
+LAUNCHER_CLEAN_WITH_MODEL = """@echo off
+rem Clean data root + this machine's provider config (model works, real data untouched).
+set SORA_DATA_ROOT=%~dp0test-data
+if not exist "%~dp0test-data\\config" mkdir "%~dp0test-data\\config"
+set SRC=%LOCALAPPDATA%\\Sora\\config\\provider-env.json
+set DST=%~dp0test-data\\config\\provider-env.json
+if exist "%SRC%" copy /Y "%SRC%" "%DST%" >nul
 start "" "%~dp0Sora.exe"
 """
 
+#: 2) completely clean: no provider config at all (offline model only).
 LAUNCHER_CLEAN = """@echo off
-rem Clean test: data root = test-data\\ inside this folder. Delete the folder to reset.
+rem Completely clean: remove any imported provider config, keep the local data.
 set SORA_DATA_ROOT=%~dp0test-data
+set DST=%~dp0test-data\\config\\provider-env.json
+if exist "%DST%" del /Q "%DST%"
+start "" "%~dp0Sora.exe"
+"""
+
+#: 3) the real data root, exactly what a shipped install uses.
+LAUNCHER_REAL = """@echo off
+rem Real data root: %LOCALAPPDATA%\\Sora -- this is the install a user sees.
 start "" "%~dp0Sora.exe"
 """
 
 README = """早空 Sora —— 免安装测试包（P-06 实测用）
 
-怎么启动
-  A. 双击「1-用干净测试数据启动.cmd」  ← 建议先用这个：数据落在本文件夹 test-data\\ 里，
-     不影响你现在已有的数据；想重来就删掉 test-data 文件夹。
-  B. 双击「2-用真实数据启动.cmd」      ← 用 %LOCALAPPDATA%\\Sora 里现有的数据。
+三个启动器，按需要选一个双击
+  1-推荐-干净数据+真实模型.cmd
+      数据写在本文件夹 test-data\\（不碰你现有数据），并把本机现有的模型配置
+      （%LOCALAPPDATA%\\Sora\\config\\provider-env.json）复制进来，所以模型可用。
+  2-干净数据-不连模型.cmd
+      完全干净：没有任何模型配置，界面会显示「未配置模型」，只能用离线模型。
+  3-真实数据.cmd
+      直接用 %LOCALAPPDATA%\\Sora 里现有的数据（等于平时用的那个安装）。
+
+为什么 2 号会显示「未配置模型」
+  模型配置不是环境变量，是应用自己保存在数据根下的 config\\provider-env.json。
+  干净档案里没有这个文件，所以显示未配置 —— 这不是读取失败，是新档案的正常状态。
+  用 1 号启动器会把它复制进来；里面的密钥是 DPAPI 本机当前用户加密的，只在这台机器有效。
 
 测试时请留意（这些就是要验证的东西）
   1. 窗口有没有出现？主窗 1100x760，标题「早空 Sora」。
-     完全没有窗口 = P-01 那个问题复现了，请告诉我「双击后完全没反应」还是「有窗口但白屏」。
-  2. 有没有弹窗？不该有。WebView2 档案目录不可写时，壳会退回到 <数据根>\\webview，
-     并在界面顶部显示一条可关闭的说明（这是 P-07 的修复，看到它是正常的）。
-  3. 窗口出现后：连接状态是否变成 connected；发一条消息是否收到回复。
-     默认用离线模型，不联网、不需要任何密钥。
+      完全没有窗口 = P-01 那个问题复现了，请告诉我「双击后完全没反应」还是「有窗口但白屏」。
+  2. 有没有弹窗？不该有。WebView2 档案目录不可写时，壳会回退到 <数据根>\\webview，
+      并在界面顶部显示一条可关闭的说明（这是 P-07 的修复，看到它是正常的）。
+  3. 连接状态是否变成 connected；发一条消息是否收到回复。
+      （1 号用真实模型配置；2 号只有离线模型，也应当能回话。）
   4. 设置 → 隐私与保险库：能否看到数据库是否加密、有没有转换入口；锁定/解锁是否正常。
   5. 能不能切到悬浮窗；头像是否常驻、不反复重载。
   6. 退出后重开一次，是否仍然正常（第二次启动是最容易出问题的地方）。
@@ -70,7 +98,17 @@ README = """早空 Sora —— 免安装测试包（P-06 实测用）
 """
 
 
-def main() -> int:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--out",
+        type=Path,
+        default=DEFAULT_OUT,
+        help="output directory (default: dist/sora-portable)",
+    )
+    args = parser.parse_args(argv)
+    out: Path = args.out.resolve()
+
     missing = [str(p) for p in (SHELL_EXE, CORE_DIR / "sora-core.exe") if not p.exists()]
     if missing:
         for path in missing:
@@ -84,31 +122,42 @@ def main() -> int:
         )
         return 1
 
-    if OUT.exists():
-        shutil.rmtree(OUT)
-    (OUT / "core" / "dist").mkdir(parents=True)
+    # Rebuild in place but NEVER delete test-data: that is the tester's data from a
+    # previous run, and silently wiping it would look like a bug in the product.
+    out.mkdir(parents=True, exist_ok=True)
+    for stale in out.iterdir():
+        if stale.name == "test-data":
+            continue
+        if stale.is_dir():
+            shutil.rmtree(stale, ignore_errors=False)
+        else:
+            stale.unlink()
+    (out / "core" / "dist").mkdir(parents=True, exist_ok=True)
 
-    shutil.copy2(SHELL_EXE, OUT / "Sora.exe")
-    shutil.copytree(CORE_DIR, OUT / "core" / "dist" / "sora-core")
+    shutil.copy2(SHELL_EXE, out / "Sora.exe")
+    shutil.copytree(CORE_DIR, out / "core" / "dist" / "sora-core")
 
-    (OUT / "1-用干净测试数据启动.cmd").write_text(
+    (out / "1-推荐-干净数据+真实模型.cmd").write_text(
+        LAUNCHER_CLEAN_WITH_MODEL, encoding="ascii", errors="strict"
+    )
+    (out / "2-干净数据-不连模型.cmd").write_text(
         LAUNCHER_CLEAN, encoding="ascii", errors="strict"
     )
-    (OUT / "2-用真实数据启动.cmd").write_text(
+    (out / "3-真实数据.cmd").write_text(
         LAUNCHER_REAL, encoding="ascii", errors="strict"
     )
-    (OUT / "README-先读我.txt").write_text(README, encoding="utf-8")
+    (out / "README-先读我.txt").write_text(README, encoding="utf-8")
 
-    total = sum(p.stat().st_size for p in OUT.rglob("*") if p.is_file())
-    print(f"package ready: {OUT}")
-    for entry in sorted(OUT.iterdir()):
+    total = sum(p.stat().st_size for p in out.rglob("*") if p.is_file())
+    print(f"package ready: {out}")
+    for entry in sorted(out.iterdir()):
         kind = "dir " if entry.is_dir() else "file"
         print(f"  {kind} {entry.name}")
-    frozen_exe = OUT / "core" / "dist" / "sora-core" / "sora-core.exe"
+    frozen_exe = out / "core" / "dist" / "sora-core" / "sora-core.exe"
     print(f"  frozen core: {frozen_exe.stat().st_size} bytes")
     print(f"  total bytes: {total}")
     return 0
 
 
 if __name__ == "__main__":
-    raise SystemExit(main())
+    raise SystemExit(main(sys.argv[1:]))
