@@ -80,6 +80,14 @@ uv run pytest -q -c pytest.ini ../tests/test_conversion_crash_hooks.py ../tests/
 uv run ruff check src ../tests scripts ../scripts               # All checks passed
 ```
 
+## 6.1 首次全量跑抓到的一个自己的缺陷（已修）
+
+第一次全量 `pytest` 红在 `test_temp_root.py::test_no_directly_runnable_script_builds_scratch_unpinned`：
+本脚本在 `readable_with_key` 里用 `tempfile.mkdtemp(prefix="crash-read-")` **没传 `dir=`**——
+在这台机器上 ambient temp 会回落到 `core/`，正是该栅栏存在的理由。已改成
+`dir=str(ROOT)`（本脚本自己的 `dist/_conversion_crash`）。修后
+`test_temp_root.py` **19 passed**，脚本仍 **CONVERSION_CRASH_WINDOWS_OK**。
+
 ## 7. 诚实边界
 
 - **S5 只做了第一半**：设计 §9 的 S5 还包含「合并两个 VaultService（R8）」，未做。

@@ -93,7 +93,11 @@ def readable_with_key(db: pathlib.Path, label: str) -> bool:
 
     last = ""
     for attempt in range(10):
-        tmp = pathlib.Path(tempfile.mkdtemp(prefix="crash-read-"))
+        # Explicit dir= under this run's own root (dist/, gitignored): a bare
+        # mkdtemp follows the ambient root, which on this machine falls back to
+        # core/ -- tests/test_temp_root.py's script predicate caught exactly that
+        # on this file's first full-suite run.
+        tmp = pathlib.Path(tempfile.mkdtemp(prefix="crash-read-", dir=str(ROOT)))
         try:
             copy = tmp / db.name
             _shutil.copy2(db, copy)
