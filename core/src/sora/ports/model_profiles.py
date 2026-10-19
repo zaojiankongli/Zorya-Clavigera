@@ -72,11 +72,19 @@ def openai_settings() -> dict[str, str] | None:
     )
     if not key:
         return None
-    return {
+    settings = {
         "api_key": key,
         "base_url": pick("SORA_OPENAI_BASE_URL") or "https://api.openai.com/v1",
         "model": pick("SORA_OPENAI_MODEL") or "gpt-4o-mini",
     }
+    # Present ONLY when configured, so the unset shape stays exactly the three
+    # adapter-shaped keys other code and tests already rely on. A hand-edited
+    # provider-env.json reaches the adapter the same way the key/base/model do; the
+    # adapter resolves its own default (60 s) when this key is absent.
+    timeout = pick("SORA_OPENAI_TIMEOUT_S")
+    if timeout:
+        settings["timeout_s"] = timeout
+    return settings
 
 
 _TRUE_VALUES = frozenset({"1", "true", "yes", "on"})

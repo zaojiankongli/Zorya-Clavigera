@@ -59,6 +59,39 @@ export const CORE_ERROR_TEXT: Record<string, string> = {
 export const CORE_ERROR_FALLBACK = "操作失败";
 
 /**
+ * Run-level failures: the value Core stores in `runs.error` and sends on
+ * `conversation.run_state(status=error).error`.
+ *
+ * These are NOT `make_error` codes -- they come from the model adapters
+ * (`ModelProviderError`, sora/ports/model.py), so they are absent from
+ * CORE_ERROR_TEXT by construction and the cross-check test must not require them
+ * there. Measured 2026-10-19 on a real packaged build: the assistant bubble was
+ * persisted EMPTY with status error and the UI rendered nothing but a small grey
+ * 「未完成」, so a provider timeout looked exactly like "the app ignored me".
+ */
+export const RUN_ERROR_TEXT: Record<string, string> = {
+  model_provider_timeout: "模型服务没有及时回应（超时）。可以再发一次，或在设置里改用离线模型。",
+  model_provider_transport_error: "连不上模型服务。检查网络或代理设置后再试；也可以改用离线模型。",
+  model_provider_http_error: "模型服务返回了错误（检查 API Key、模型名和额度）。",
+  model_provider_protocol_error: "模型服务返回了无法解析的内容。可以再试一次。",
+  model_provider_provider_error: "模型服务报错了。可以再试一次，或改用离线模型。",
+};
+
+/** Shown when a run ends in error and this build has no sentence for the reason. */
+export const RUN_ERROR_FALLBACK = "这次回应没有完成。可以再发一次，或改用离线模型。";
+
+/**
+ * Chinese text for a run failure. Accepts the identifier with or without the
+ * HTTP suffix the adapter appends (e.g. `model_provider_http_error (HTTP 401)`).
+ */
+export function describeRunError(reason: string | null | undefined): string {
+  const raw = (reason ?? "").trim();
+  if (!raw) return RUN_ERROR_FALLBACK;
+  const base = raw.split(" ")[0];
+  return RUN_ERROR_TEXT[base] ?? RUN_ERROR_FALLBACK;
+}
+
+/**
  * A readable sentence for a Core error, with the diagnosis kept as detail.
  *
  * The diagnosis is never dropped: for many errors it is the whole explanation

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import os
 import uuid
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -203,6 +204,31 @@ class PydanticAITestModel:
         yield ModelChunk(text="", done=True)
 
 
+#: Streaming read timeout for one chat call. Measured 2026-10-19 on the configured
+#: OpenAI-compatible gateway: a cold call's first chunk took 13.28 s, and a real
+#: packaged run failed after 30.87 s with zero chunks (`model_provider_timeout`),
+#: i.e. the gateway sometimes sends nothing for over 30 s. 60 s matches the
+#: gateway's own default deadline (SORA_GATEWAY_TIMEOUT_S) and leaves room above the
+#: measured cold path. Override with SORA_OPENAI_TIMEOUT_S (1..600 s).
+DEFAULT_MODEL_TIMEOUT_S = 60.0
+
+
+def model_timeout_s(settings: dict[str, str]) -> float:
+    """Resolve the streaming timeout: explicit setting, then env, then the default.
+
+    Bad values fall back instead of failing the adapter: a hand-edited config file
+    with `"0"` must not make every turn crash.
+    """
+    raw = settings.get("timeout_s") or os.environ.get("SORA_OPENAI_TIMEOUT_S") or ""
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return DEFAULT_MODEL_TIMEOUT_S
+    if not 1.0 <= value <= 600.0:
+        return DEFAULT_MODEL_TIMEOUT_S
+    return value
+
+
 class OpenAICompatibleModel:
     """OpenAI-compatible chat completions via httpx. No SDK required.
 
@@ -226,11 +252,14 @@ class OpenAICompatibleModel:
         self,
         settings: dict[str, str],
         *,
-        timeout_s: float = 30.0,
+        timeout_s: float | None = None,
         transport: Any = None,  # optional httpx.AsyncBaseTransport, for tests
     ) -> None:
         self._settings = settings
-        self._timeout_s = timeout_s
+        # Resolved here, not at the two construction sites: build_model() and the
+        # capability registry both build this adapter, and a timeout that depends on
+        # which one you came through is the kind of difference nobody finds twice.
+        self._timeout_s = timeout_s if timeout_s is not None else model_timeout_s(settings)
         self._transport = transport
         # Set by the last controlled call whose billed output exceeded the ceiling
         # we asked for. Read before dispatch by the step executor.

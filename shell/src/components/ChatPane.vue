@@ -83,8 +83,14 @@ async function toggleTalk() {
       <article v-for="message in messages" :key="message.id" class="chat-row" :class="message.role">
         <span class="chat-role">{{ message.role === 'user' ? '你' : '早空' }}</span>
         <div class="chat-body">{{ message.content || (message.status === 'streaming' ? '…' : '') }}</div>
+        <!-- Measured 2026-10-19: Core persists a failed run's assistant row EMPTY, so
+             an empty bubble plus a small「未完成」read as "the app ignored me". A run
+             error now carries a sentence (RUN_ERROR_TEXT in lib/coreErrorText.ts). -->
+        <p v-if="message.errorText" class="chat-error" data-testid="chat-run-error" role="status">{{ message.errorText }}</p>
         <!-- 状态只属于她自己那侧：你发出去的消息就像正常聊天一样，等她回就是等她回。 -->
-        <span v-if="message.role === 'assistant' && message.status !== 'complete'" class="chat-st">{{ message.status === 'streaming' ? (message.content ? '正在回应' : '正在输入…') : message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
+        <!-- When a run failed we already render the reason above; 「未完成」on top of it
+             would be a second, vaguer sentence for the same event. -->
+        <span v-if="message.role === 'assistant' && message.status !== 'complete' && !message.errorText" class="chat-st">{{ message.status === 'streaming' ? (message.content ? '正在回应' : '正在输入…') : message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
       </article>
     </div>
     <form class="composer" @submit.prevent="submit">
@@ -133,6 +139,7 @@ async function toggleTalk() {
 .user .chat-role { text-align: right; }
 .user .chat-body { border-color: transparent; border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
 .chat-st { display: block; color: var(--muted); font-size: 11px; margin: 6px 4px 0; }
+.chat-error { margin: 8px 4px 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
 .composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer-input { display: block; width: 100%; resize: none; box-sizing: border-box; border: 0; outline: 0; padding: 2px 0; min-height: 56px; max-height: 150px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.7; }

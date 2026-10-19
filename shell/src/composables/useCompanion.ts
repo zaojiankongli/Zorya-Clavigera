@@ -2,7 +2,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { appendUtterance, clearUtterances, playEncodedAudio, stopSpeaking } from "../audio/speak";
 import { stripInjectedFences } from "../security/fence";
-import { describeCoreError } from "../lib/coreErrorText";
+import { describeCoreError, describeRunError } from "../lib/coreErrorText";
 import { describeTechnicalFailure } from "../lib/userFacingError";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
@@ -48,7 +48,17 @@ type CoreStatus = {
   webview_data_dir?: WebviewDataDirNotice | null;
 };
 type Health = { status: string; db_ok: boolean; providers: Record<string, string>; core_version: string };
-export type ChatMessage = { id: string; role: string; content: string; status: string; run_id?: string };
+export type ChatMessage = {
+  id: string;
+  role: string;
+  content: string;
+  status: string;
+  run_id?: string;
+  // Present only when this assistant message's run ENDED IN ERROR. The text is the
+  // shell's, derived from the run's reason code (RUN_ERROR_TEXT): Core persists the
+  // bubble empty, so without this a provider timeout renders as nothing at all.
+  errorText?: string;
+};
 type Reply = { type: string; payload: Record<string, unknown>; reply_to?: string; seq?: number };
 export type StepEvent = {
   step_id: string;
@@ -610,11 +620,24 @@ export function useCompanion() {
           // timeout/error events omit message_id, so reconcile by run_id too.
           // Never let a delayed terminal for another run stop the current one.
           const runId = typeof p.run_id === "string" ? p.run_id : undefined;
+          const reason = typeof p.error === "string" ? p.error : "";
+          let matched = false;
           for (const message of messages.value) {
             if (message.role !== "assistant" || message.status !== "streaming") continue;
             if (message.id === p.message_id || (runId && message.run_id === runId)) {
               message.status = state;
+              matched = true;
+              // Measured 2026-10-19 on the packaged build: a provider timeout leaves
+              // the assistant row EMPTY with status error, and rendering only the
+              // status word made the failure indistinguishable from being ignored.
+              // The reason is the shell's sentence, keyed by Core's identifier.
+              if (state === "error") message.errorText = describeRunError(reason);
             }
+          }
+          // An error terminal that matched no bubble (older events omit message_id
+          // AND the ack may have been dropped) must still not be silent.
+          if (state === "error" && !matched && !startupBlocked.value) {
+            error.value = describeRunError(reason);
           }
           syncActiveRun();
         }
