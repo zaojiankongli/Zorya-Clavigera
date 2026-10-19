@@ -4459,3 +4459,12 @@ App 渲染可关闭的 `role="status"` 通知（`webview-data-dir-notice`）。*
 return 前赋值。结论：没有运行中的闭包会看到 None。新增 2 项测试（静态顺序 + 真实装配后
 ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码零改动。
 见 `docs/compose/spec/assemble-runtime-ctx-completeness-20261019.md`。
+
+
+**同日增量（U3 关闭：holder 迁移 emitter 的写法已有且已测）**：设计 U3 当时说「迁移写法未知，
+`adopt_emitters` 只是建议」。核对现状：S2a 已实现 `CoreContextHolder.swap()`（previous 的
+`_emitters` 逐个 `add_emitter` 到 current 后清空；去重 ⇒ 幂等），S2b 的
+`SealedBoot.complete()` 在生产调用；WS 读循环每帧重读 `holder.current` 并惰性重挂，是
+第二层保障。真正缺口是测试：原有测试只覆盖 `.current =` 路径，`swap()` 本身没有测试；
+已补 2 项（swap 迁移/幂等 + open socket 下 swap），`test_ipc_context_holder.py` 5 passed。
+见 `docs/compose/spec/holder-emitter-swap-20261019.md`。

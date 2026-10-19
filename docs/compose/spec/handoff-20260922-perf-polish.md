@@ -6706,6 +6706,26 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.204 U3 关闭：holder 迁移 emitter 的写法是 swap()，且现在有测试（2026-10-19）
+
+设计 U3 记录「迁移 emitter 的正确写法未知；`adopt_emitters` 是建议不是现状」。核对后发现
+S2a 早已实现 `CoreContextHolder.swap()`：把 previous 的 `_emitters` 逐个 `add_emitter` 到
+current 后清空 previous（`add_emitter` 去重 ⇒ 重复 swap 幂等）；S2b 的
+`SealedBoot.complete()` 在生产调用它。另外 WS 读循环每帧重读 `holder.current`，
+与 `attached` 不同就 remove/add emitter——第二层保障，即使某条路径直接改 `holder.current`
+（测试里就这么做）下一帧也会挂回去。
+
+**真正的缺口是测试**：`tests/test_ipc_context_holder.py` 原有那条「swap 下 socket 存活」
+用的是 `holder.current = after`，只覆盖读循环重挂；生产真正调用的 `swap()` 没有任何测试。
+本轮补 2 项：
+1) `swap()` 迁移/幂等/换回（previous 清空、current 收到、重复 swap 不重复）；
+2) open WS 时 `swap()`：之后命令跑在新 context、emitter 只在新 context 上。
+
+`test_ipc_context_holder.py` **5 passed**（原 3 + 2）。结论：设计里建议的 `adopt_emitters`
+不需要另造。边界：新测试断言 emitter 挂在哪个 context，没有做「swap 后新 context 主动
+emit 一帧、客户端真的收到」的异步形状（TestClient 同步 WS + app 线程需要 portal）；
+读循环重挂路径由既有测试覆盖。见 `docs/compose/spec/holder-emitter-swap-20261019.md`。
+
 ## 6.203 U2 关闭：assemble_runtime 的后置接线不依赖「半成品 ctx」（2026-10-19）
 
 设计 U2 记录：`assemble_runtime` 抽出后，`run_forever` 里那些后置赋值/闭包

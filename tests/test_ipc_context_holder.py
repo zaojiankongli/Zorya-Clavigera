@@ -95,3 +95,67 @@ def test_a_swap_under_an_open_socket_moves_the_target_and_the_emitter(
         # finally clause), so asserting after the block would prove nothing.
         assert len(before._emitters) == 0, "the emitter stayed on the replaced context"
         assert len(after._emitters) == 1, "the emitter was not moved to the new context"
+
+
+def test_swap_moves_live_emitters_and_is_idempotent(tmp_path: pathlib.Path) -> None:
+    """U3: the API a sealed boot actually calls is `holder.swap()`, not `.current =`.
+
+    The earlier test in this file assigns `holder.current` directly, which exercises
+    the per-message re-attach in the read loop. Production uses `swap()`, whose whole
+    job is to carry live push emitters over BEFORE the next message arrives -- the
+    vault.state that reports a finished conversion could otherwise be appended to a
+    context nobody reads. Nothing asserted `swap()` itself; this does.
+    """
+    before = _ctx(tmp_path, "offline")
+    after = _ctx(tmp_path, "configured")
+    pushed: list[tuple[str, dict]] = []
+
+    async def hook(type_: str, payload: dict, seq: int) -> None:
+        pushed.append((type_, payload))
+
+    before.add_emitter(hook)
+    holder = CoreContextHolder(before)
+
+    holder.swap(after)
+    assert before._emitters == [], "swap left the emitter on the replaced context"
+    assert after._emitters == [hook], "swap did not carry the live emitter over"
+
+    # The read loop may run swap again defensively; add_emitter de-duplicates.
+    holder.swap(after)
+    assert after._emitters == [hook], "a repeated swap duplicated the emitter"
+
+    # Swapping back moves it with the current context again.
+    holder.swap(before)
+    assert after._emitters == []
+    assert before._emitters == [hook]
+
+
+def test_swap_under_an_open_socket_keeps_commands_and_the_emitter(
+    tmp_path: pathlib.Path,
+) -> None:
+    """The production path: `swap()` while a sealed-window socket is open."""
+    before = _ctx(tmp_path, "offline")
+    after = _ctx(tmp_path, "configured")
+    holder = CoreContextHolder(before)
+    client = TestClient(create_ipc_app_over(holder))
+
+    with client.websocket_connect("/ws") as ws:
+        ws.send_json(
+            {
+                "v": 1,
+                "id": str(uuid4()),
+                "revision": 0,
+                "type": "auth",
+                "payload": {"token": TOKEN},
+            }
+        )
+        assert ws.receive_json()["type"] == "hello.ack"
+        ws.send_json({"v": 1, "revision": 0, "type": "health.get", "payload": {}})
+        assert ws.receive_json()["payload"]["providers"] == {"chat": "offline"}
+
+        holder.swap(after)
+
+        ws.send_json({"v": 1, "revision": 0, "type": "health.get", "payload": {}})
+        assert ws.receive_json()["payload"]["providers"] == {"chat": "configured"}
+        assert len(before._emitters) == 0
+        assert len(after._emitters) == 1

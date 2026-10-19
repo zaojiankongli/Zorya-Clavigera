@@ -439,6 +439,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 8. **P-09 的现场已安静**：本轮多轮检查未再观察到并发写入者；`.gitignore` 已收 `$null`/`uv-*.lock`，提交仍沿用显式路径。
 9. **U6 已审查并关闭**：`startup_unlock()` 不依赖 engine，便利库/隐私库在无 DB 文件下行为正确；3 项测试。见 `vault-unlock-without-engine-20261019.md`。
 10. **U2 已审计并关闭**：`assemble_runtime` 的后置接线不依赖「运行中的 ctx 已完整」（emitter 构造时可用；observer 只在步骤完成时触发，而 heartbeat/gateway 在 assembly 之后才启动；runs/tools/committer 在 return 前赋值）。2 项测试。见 `assemble-runtime-ctx-completeness-20261019.md`。
+11. **U3 已关闭**：`CoreContextHolder.swap()` 就是 emitter 迁移 API（S2a 实现、S2b 生产调用），读循环每帧重挂是第二层保障；补 2 项测试覆盖 `swap()` 本身（原测试只覆盖 `.current =`）。见 `holder-emitter-swap-20261019.md`。
 
 ## 7. 本文件没做的事
 

@@ -621,6 +621,13 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 创建它的那次 `create_ipc_app` 调用上（`:405-412`）。**没有**读到一个现成的"迁移"API；
 `adopt_emitters` 是本文的建议，不是现状。
 
+> **2026-10-19 已关闭（`holder-emitter-swap-20261019.md`）**：S2a 已实现
+> `CoreContextHolder.swap()`（把 previous 的 `_emitters` 逐个 `add_emitter` 到 current
+> 后清空 previous；`add_emitter` 去重 ⇒ 幂等），S2b 的 `SealedBoot.complete()` 在生产调用；
+> WS 读循环还每帧重读 `holder.current` 并惰性重挂作为第二层保障。设计里建议的
+> `adopt_emitters` **不需要另造**。缺口是测试：原来只有 `.current =` 路径被覆盖，
+> `swap()` 本身无测试；已补 2 项（swap 迁移/幂等 + open socket 下 swap），文件 5 passed。
+
 **U4. 崩溃窗口没有实测。** §4.4 的三行崩溃结论全部是**读码推断**。
 特别是"替换成功、sidecar 未删"这一窗口：**无法从内容上区分"陈旧 WAL"与
 "新加密库的合法 WAL"**——这条我**没有**想到一个可靠的检测办法，
