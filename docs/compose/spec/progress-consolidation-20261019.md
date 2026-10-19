@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3133 passed / 9 skipped / 0 failed**（743.48s，U9 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-03/P-04/P-05/P-07/P-08/P-16（U9 工程半）已修，P-01/P-02/P-16（U9 决策半）仍待真人/产品决策）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3142 passed / 9 skipped / 0 failed**（716.11s，P-02/P-06 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -107,8 +107,9 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
+| 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed / 9 skipped / 0 failed（743.48s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133，U9 后） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed / 9 skipped / 0 failed（716.11s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133，U9 后） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -270,15 +271,16 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作（剩余）**：① 真人**关掉本 agent 沙箱**后跑一次壳，做「沙箱 vs 代码」的唯一分隔实验。
 - **验收方式**：连续 3 次启动「可见 streak > 0 且 `#32770` 采样 = 0」；且该判据作为门禁成员能无人值守地红/绿。
 
-### P-02【P0，A 已实现；B1/B2/C 待拍板】转换后磁盘留下**明文整库**回滚归档，隐私承诺不成立
+### P-02【P0，已修 2026-10-19】转换后磁盘留下**明文整库**回滚归档 —— 已拍板选「短生命周期」并落地
 
 - **现象/证据（2026-10-19 已实测，不再只是读码）**：真转换后 `backups/conversion-rollback/state.db` = **1,015,808 B 明文整库**（无钥匙可读 237 张表）、单文件固定名、shell 全仓 **0 处提及**。探针 `probe_conversion_rollback_archive.py`，读数见 `conversion-rollback-archive-decision-20261019.md`。
 - **来源**：`privacy-vault-conversion-design-20261019.md` §5 R5、§7 U11（「只描述、不擅自选」）。
 - **影响**：用户以为「已加密」，而磁盘上有一份未加密副本；与 §11.6 的隐私语义直接冲突。
 - **建议动作**：**已写决策草案**（`conversion-rollback-archive-decision-20261019.md`，A/B1/B2/C 四路的影响、风险、工作量、验收）；工程建议先做 A（UI 告知，成本最低、不阻塞后续）。**未改行为**，等拍板。
 - **已做（选定 A 的最小子集）**：`vault.status` 始终带 `conversion_rollback`（exists/bytes/relative_path，不含绝对路径），VaultPanel 渲染 `vault-conversion-rollback-notice` 提示；sealed 旅程 16 步真渲染，含「转换前通知不在」负对照；**没有删除/加密/迁移任何归档**。见 `conversion-rollback-notice-20261019.md`。
-- **仍待拍板**：B1（成功后删除）、B2（加密归档）、C（纳入保险库/对象仓）。
-- **验收方式**：一份决策记录 + 一条真启动读数（转换落盘后 `backups/conversion-rollback/` 下无明文整库，或用户已明确确认保留）。
+- **已拍板并落地（2026-10-19，用户授权工程侧决定）**：选 **B1 短生命周期变体** —— 副本只在 swap 期间存在：swap+清 sidecar 成功后**同进程删除**；进程被杀留下的残留下次启动清扫（仅当 live 库加密**且**钥匙可读才删）；`keep_rollback_archive=True` 是唯一保留开关（诊断/测试）。A 的提示保留为「残留未清」兜底。B2（加密归档）/C（纳入保险库）未做——收益是副本受保护，但需要新密钥来源与恢复路径，属新切片。
+- **实测（同一探针，决定后）**：`archive_exists: false`、`archive_header: MISSING`、`archive_file_count_in_dir: 0`，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT 从 `PLAINTEXT_WHOLE_DB_ARCHIVE` 变为 `NOT_A_PLAINTEXT_WHOLE_DB`。
+- **验收方式**：~~决策记录 + 一条真启动读数~~ **已满足**：决策记录见 `conversion-rollback-archive-decision-20261019.md` §8，实现记录见 `conversion-rollback-archive-removal-20261019.md`，读数即上一条。新增 9 项测试；既有 3 项归档完整性测试改为显式保留后仍绿。
 
 ### P-03【P1，已修 2026-10-19】sealed boot 默认已在树上翻为 ON，曾只由「按需探针」守着
 
@@ -306,13 +308,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：等后台跑完，再跑一次 `uv run ruff check src ../tests scripts ../scripts`，两者都记进切片；`perf_all --quick` 也要一次。
 - **验收方式**：同一棵工作树上 `pytest 0 failed`、`ruff All checks passed`、`pnpm build` 退出 0、`shell_cargo_test.py` 报 `CARGO_TEST_OK`，四条读数带时间戳。
 
-### P-06【P1】前端两片只验了 web 路径：真机窗口、浮窗、打包产物未验
+### P-06【P1，已打包待实测】前端两片只验了 web 路径：真机窗口、浮窗、打包产物未验
 
 - **现象/证据**：运行时读数全部来自 `vite preview`/`vite dev` + 无头 Chromium + Tauri 桥 mock；`float.html` 只做静态体积解析，没在浏览器里真正加载浮窗；没有 1080p/移动端视觉对比。
 - **来源**：`frontend-perf-slice-20261019.md` §8（第 1/2/8 条）；`frontend-runtime-slice-20261019.md` §9（第 2/3/4 条）。
 - **影响**：「首屏瘦身」「同窗单实例」在 DOM/网络层已被证明，但**用户真的能用**（原生窗口、双窗）仍无读数。
 - **建议动作**：把两片并入 D4 原生实测清单；浮窗单独跑一次运行时探针。
-- **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列。
+- **已做（2026-10-19）**：`scripts/package_portable.py` 生成免安装测试包 `dist/sora-portable/`（63,561,492 B）：`Sora.exe`（release 壳，7,930,880 B）+ `core/dist/sora-core`（当天重编的冻结 Core）+ 两个启动器（真实数据根 / 干净测试数据根）+ 中文 README。布局按 `core_dir()` 的「安装后」查找顺序摆放，双击即按真实安装的方式起 Core（不再依赖 `uv`）。**自检**：包内冻结 Core 独立启动成功（53 条迁移全部应用、providers 全 disabled、uvicorn 监听 loopback，`Application startup complete`）；壳 GUI 在本 agent 沙箱里启动后未写出任何日志（与 P-01 一致，沙箱无法替代真人实测）。
+- **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列；**当前的真人实测**就是双击 `dist/sora-portable/1-用干净测试数据启动.cmd`，按包内 README 的 6 条逐项记录。
 
 ### P-07【P1，已修 2026-10-19】WebView2 回退会**换档案**：现在会明确告知（偏好影响仍未度量）
 
