@@ -484,6 +484,7 @@ def apply_pending_conversion(paths: AppPaths, key: str | None) -> dict[str, Any]
     # also fails the plaintext check, and calling it "already encrypted" would
     # report success over a database nobody can read. Require the key to actually
     # open it -- the same proof the adoption path demands.
+    from sora.store.crash_hook import maybe_crash
     from sora.store.sqlcipher_driver import (
         header_is_plaintext_sqlite,
         plaintext_conversion_is_readable,
@@ -506,6 +507,9 @@ def apply_pending_conversion(paths: AppPaths, key: str | None) -> dict[str, Any]
     result: dict[str, Any]
     try:
         convert_plaintext_to_encrypted(paths.db_path, candidate, key)
+        # Test-only crash window (design §4.4 row 1): the candidate exists, the live
+        # database is untouched. Recovery must simply re-run the conversion.
+        maybe_crash("before-swap")
         # The engine has NOT been created yet at this point in startup, so it is
         # truthful to tell the adoption there is none.
         adopted = adopt_converted_database(
@@ -517,6 +521,10 @@ def apply_pending_conversion(paths: AppPaths, key: str | None) -> dict[str, Any]
             caller_has_no_engine=True,
         )
         result = {"converted": adopted.get("adopted", False), **adopted}
+        # Test-only crash window (design §4.4 row 2): the live file is encrypted and
+        # the marker is still here. Recovery must take the "already encrypted, proof
+        # required" branch below instead of reporting the conversion as failed.
+        maybe_crash("after-adopt")
     except Exception as exc:  # noqa: BLE001 - a staged job must not brick the start
         result = {"converted": False, "error": f"conversion failed: {exc}"}
         candidate.unlink(missing_ok=True)

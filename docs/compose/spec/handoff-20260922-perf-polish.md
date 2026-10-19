@@ -6706,6 +6706,34 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.194 转换三窗口崩溃注入：U4 的风险在转换路径里不存在（2026-10-19）
+
+设计 §4.4 用读码给出三条崩溃结论，U4 明写「没有实测」，并把「替换成功、陈旧 sidecar 未删」
+列为想不到检测办法的风险。本轮用**测试专用挂点**把三个窗口真的 kill 掉测：
+
+- `core/src/sora/store/crash_hook.py`：`SORA_CONVERSION_CRASH_AT` 命中时 `os._exit(89)`
+  （不是 raise——raise 会被转换自己的 `except Exception` 吞成「失败记录」，那就不是崩溃了）；
+- 三个挂点：`before-swap`（候选已写）、`after-swap`（replace 后、sidecar 删除前）、
+  `after-adopt`（adopt 成功、marker 未消费）；
+- 生产不可触发：变量不在 `PROVIDER_ENV_ALLOWLIST`；静态测试钉住白名单与调用点顺序。
+
+脚本 `core/scripts/verify_vault_conversion_crash_windows.py`：每窗口（a）带挂点真启动断言
+崩溃后磁盘形状，（b）去掉挂点重启断言恢复，（c）复制 db+sidecar 用钥匙打开证明可读。
+真跑 **CONVERSION_CRASH_WINDOWS_OK**：三窗口都恢复（READY、marker 消费、outcome 成功、可读）。
+
+**最重要的读数是推翻设计假设**：三个窗口崩溃时 `-wal`/`-shm` 都是 **null**。
+adopt 在 replace 之前必须归档，归档前 `PRAGMA wal_checkpoint(TRUNCATE)` 并关闭连接，
+WAL 已被截断/移除，所以「旧明文 WAL 留在新加密主文件旁」这个状态**在转换路径不存在**；
+恢复后出现的 24 KB WAL 是恢复进程自己的加密 WAL（taskkill 强杀，未 checkpoint），
+复制出来用钥匙可读。U4 说的「无法从内容区分」在头部层面是对的（两者都是 `377f0682...`），
+但该窗口不需要区分。边界：唯一调用方是转换路径（`rollback_dir` 恒传）；若将来有
+不带归档/checkpoint 的调用方，需重测。
+
+已注册 perf_all **vault** 组件（gates、非 long_running，11.9–12.2s）：
+`perf_all --component vault` 3 成员全过；`--quick` 11 步 38.2s 含它。
+S5 剩余：合并两个 VaultService（R8）。见
+`docs/compose/spec/conversion-crash-windows-measured-20261019.md`。
+
 ## 6.193 Core 错误 code 本来就是闭集——「34 个动态 code」是统计口径错误（2026-10-19）
 
 上一轮收尾时留了一句「动态构造的 34 个 IPC code 不在覆盖范围」。本轮 AST 重扫

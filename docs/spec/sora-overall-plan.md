@@ -4366,3 +4366,13 @@ ChannelsPanel 共 9 处；appearance e2e 新增一步**真渲染**（注入生�
 已把扫描扩到整个 package、补齐 3 条中文、新增 `tests/test_core_error_codes_are_closed.py`
 （断言 code 必须是字面量，带正对照）。定向测试 10 passed，ruff 绿，壳 build 绿。
 见 `docs/compose/spec/core-error-code-vocabulary-closed-20261019.md`。
+
+
+**同日增量（转换三窗口崩溃注入：S5 第一半）**：设计 §4.4/U4 的崩溃结论此前只有读码。
+本轮加测试专用挂点 `SORA_CONVERSION_CRASH_AT`（`os._exit(89)`，不在 provider 白名单），
+用真进程 kill 测三窗口：**before-swap / after-swap / after-adopt 全部恢复**
+（`CONVERSION_CRASH_WINDOWS_OK`：崩溃形状、恢复 READY、marker 消费、outcome success、db 可读）。
+**推翻 U4/R3 的担心**：崩溃时 sidecar 全为 null——adopt 在 replace 前必须 checkpoint 归档，
+WAL 已被截断/移除，所谓「陈旧明文 WAL」在转换路径不存在；恢复后看到的 WAL 是恢复进程自己的加密 WAL。
+已注册 perf_all 的 vault 组件（quick 11 步含它）。
+见 `docs/compose/spec/conversion-crash-windows-measured-20261019.md`。

@@ -16,6 +16,8 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from sora.store.crash_hook import maybe_crash
+
 _CONNECTION_PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys=ON",
     "PRAGMA busy_timeout=5000",
@@ -309,6 +311,12 @@ def adopt_converted_database(
                 pass
         result["reason"] = f"swap failed: {type(exc).__name__}"
         return result
+
+    # Test-only crash window (design §4.4 row 3): the swap landed but the stale
+    # sidecars are still here. Recovery is what the dedicated script measures -- the
+    # design's U4 assumed this state cannot be detected, so the script records the
+    # actual sidecar shape rather than assuming it.
+    maybe_crash("after-swap")
 
     # 4. Only NOW drop the old database's sidecars.
     #

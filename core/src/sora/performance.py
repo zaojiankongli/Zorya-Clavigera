@@ -494,6 +494,15 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             timeout_s=600,
         ),
         PerformanceSpec(
+            "conversion-crash-windows",
+            "verify_vault_conversion_crash_windows.py",
+            "staged conversion crash windows (before/after swap, after adoption) recover",
+            "vault",
+            True,
+            False,
+            timeout_s=300,
+        ),
+        PerformanceSpec(
             "frozen-smoke",
             "frozen_smoke.py",
             "the frozen Core starts and serves",

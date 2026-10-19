@@ -617,6 +617,13 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 "新加密库的合法 WAL"**——这条我**没有**想到一个可靠的检测办法，
 所以它既没有设计修复，也没有测试。
 
+> **2026-10-19 实测更正（`conversion-crash-windows-measured-20261019.md`）**：三个窗口已用
+> 测试专用挂点 + 真实 kill 测过（`CONVERSION_CRASH_WINDOWS_OK`）。**「替换成功、sidecar 未删」
+> 这个状态在转换路径里不存在**：adopt 在 replace 之前必须先归档，归档前会
+> `PRAGMA wal_checkpoint(TRUNCATE)` 并关闭连接，WAL 被截断/移除，所以崩溃时 sidecar 为 null。
+> 头部确实无法区分（实测两者前 16 字节都是 `377f0682...`），但该窗口不需要区分。
+> 边界：只覆盖唯一调用方（转换路径，`rollback_dir` 恒传）。
+
 **U5. "转换后的库真的能跑一轮对话"只在便利库/显式钥匙下测过。**
 【实测·文档】`staged-conversion-wiring-20261018.md` 第 10 节
 （`CONVERTED_DB_SERVES_OK`）用的是 `SORA_DB_KEY` 路径；
