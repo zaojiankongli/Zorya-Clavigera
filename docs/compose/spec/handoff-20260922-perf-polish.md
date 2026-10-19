@@ -6706,6 +6706,26 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.201 U6 关闭：startup_unlock 不依赖 engine（2026-10-19）
+
+S1/S2a 把保险库的构造与 `startup_unlock()` 提前到 engine **之前**，但 U6 记录
+「它是否偷偷依赖 engine」从未审计——若依赖，sealed boot 的排序前提就是假的。
+
+审计：`startup_unlock()` 只做三件事——检查 vault 文件存在、`vault.unlock()`
+（便利库 DPAPI；隐私库无密码记录 `VaultUnlockError`）、返回 `_status()`；
+`_database_is_encrypted()` 只读文件头，文件不存在返回 None，**不创建文件**。
+函数体不 import/调用任何 engine/DB API。
+
+新增 `tests/test_vault_unlock_without_engine.py`（3 项）：
+1) 便利库 + 无 DB 文件：解锁成功、`_db_key()` 非空（之前为 None 的正对照）、
+   db 文件仍不存在、`db_encrypted is None`；
+2) 隐私库 + 无 DB 文件：sealed、无钥匙、不建库；
+3) 静态：`startup_unlock` 源码不出现 engine/create_engine。
+
+**U6 关闭，产品代码零改动**。边界：只证明该函数自身；`assemble_runtime` 后继闭包对
+「ctx 已完整」的依赖（U2）仍未逐项审计。见
+`docs/compose/spec/vault-unlock-without-engine-20261019.md`。
+
 ## 6.200 R8 剩余半：VaultService 关闭时释放全局 resolver（2026-10-19）
 
 R8 的「两个 VaultService」已由 S2a 消除（两个构造点条件互斥，每次启动至多一个），

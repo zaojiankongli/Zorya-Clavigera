@@ -635,6 +635,11 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 **保险库派生钥匙下没有同样的读数**。
 
 **U6. `startup_unlock()` 提前到 engine 之前是否依赖 engine 存在——仍未审查。**
+
+> **2026-10-19 已审查（`vault-unlock-without-engine-20261019.md`）**：`startup_unlock()`
+> 只读 vault 文件并返回 status，不 import/调用 engine，也不建库；便利库在**无 DB 文件**时
+> 正常解锁并给出页面钥匙，隐私库无密码保持 sealed。新增 3 项测试（含「无副作用建库」与
+> 源码不引用 engine 的静态断言）。**U6 关闭**；设计前提出错的地方没有出现。
 这是 §6.178 自己留下的开放项，本文没有补。
 
 **U7. 两个 VaultService 实例的状态不一致情形未知。** §6.178 遗留，本文只建议合并，

@@ -432,6 +432,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 6. ~~**U5 已关闭**~~：转换后的库在保险库派生钥匙下也能跑一轮（`CONVERTED_DB_SERVES_OK`，env-key + vault-key 两 case），已进 perf_all。见 `converted-db-serves-vault-key-20261019.md`。
 7. **把前端两片并入 D4 原生实测清单**（P-06）：web 读数已足够好，缺的是原生窗口与浮窗的同一组读数。
 8. **P-09 的现场已安静**：本轮多轮检查未再观察到并发写入者；`.gitignore` 已收 `$null`/`uv-*.lock`，提交仍沿用显式路径。
+9. **U6 已审查并关闭**：`startup_unlock()` 不依赖 engine，便利库/隐私库在无 DB 文件下行为正确；3 项测试。见 `vault-unlock-without-engine-20261019.md`。
 
 ## 7. 本文件没做的事
 

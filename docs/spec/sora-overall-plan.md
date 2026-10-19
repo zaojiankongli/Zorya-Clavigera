@@ -4432,3 +4432,11 @@ VaultService」，但该实例从不 `close()`——它注册的进程级 page-k
 `dispose_engine` **之后**调用 `vault_service.close()`，正常装配走 `runtime.ctx`、
 sealed 未完成走 `holder.current`；新增 2 项测试（解锁后有钥匙 -> close 后为 None 且幂等；
 源码顺序 + 两分支都在）。见 `docs/compose/spec/vault-service-shutdown-close-20261019.md`。
+
+
+**同日增量（U6 关闭：startup_unlock 不依赖 engine）**：设计 U6 记录「保险库提前到 engine 之前
+是否依赖 engine 未审查」。审计 + 测试结论：`startup_unlock()` 只读 vault 文件并返回 status，
+不 import/调用 engine、不建库；便利库在没有 DB 文件时正常解锁并暴露页面钥匙（正对照），
+隐私库无密码保持 sealed，两者都不产生 DB 文件。新增 `tests/test_vault_unlock_without_engine.py`
+（3 项，含源码不引用 engine 的静态断言）。设计前提出错的地方没有出现，产品代码零改动。
+见 `docs/compose/spec/vault-unlock-without-engine-20261019.md`。
