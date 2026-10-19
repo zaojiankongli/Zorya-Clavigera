@@ -361,12 +361,33 @@ pub struct CoreReadyInfo {
     pub data_dir: String,
 }
 
+/// Why the WebView2 profile directory was moved (or could not be).
+///
+/// Measured 2026-10-19: when the default profile dir is not writable by the shell
+/// process, `run()` points WebView2 at `<data_root>/webview` so a window can exist
+/// at all. That is a deliberate trade (a window beats reusing the old profile), but
+/// it replaces `localStorage` and the profile cache: the user's local UI state starts
+/// over. Silently losing it is the defect P-07 records, so the choice travels to the
+/// UI as data -- Core/rust does not invent user-facing Chinese; the shell maps it.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+pub struct WebviewDataDirNotice {
+    /// "fallback" (moved) or "unavailable" (neither path was writable).
+    pub kind: String,
+    pub fallback: String,
+    pub default: Option<String>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct CoreStatus {
     pub phase: CorePhase,
     pub ready: Option<CoreReadyInfo>,
     pub error: Option<String>,
     pub restarts: u32,
+    /// Present only when the WebView2 profile directory was changed or could not be
+    /// used; `serde(default)` keeps older callers (and the e2e bridge mocks)
+    /// deserializing without it.
+    #[serde(default)]
+    pub webview_data_dir: Option<WebviewDataDirNotice>,
 }
 
 pub struct CoreSupervisor {
@@ -503,6 +524,7 @@ impl CoreSupervisor {
                 ready: None,
                 error: None,
                 restarts: 0,
+                webview_data_dir: None,
             },
             max_restarts: 3,
             data_root,
@@ -1236,4 +1258,36 @@ mod tests {
         assert!(msg.contains("core exited early: 3"), "exit code must stay: {msg}");
         drop(rx);
     }
+    /// The optional field must not break older callers/bridge mocks that omit it.
+    #[test]
+    fn a_core_status_without_the_webview_notice_deserializes() {
+        let status = CoreStatus {
+            phase: CorePhase::Idle,
+            ready: None,
+            error: None,
+            restarts: 0,
+            webview_data_dir: None,
+        };
+        let mut value = serde_json::to_value(&status).expect("serialize");
+        value
+            .as_object_mut()
+            .expect("object")
+            .remove("webview_data_dir");
+        let parsed: CoreStatus = serde_json::from_value(value).expect("older payload must parse");
+        assert!(parsed.webview_data_dir.is_none());
+    }
+
+    /// Rust carries a structured fact; the Chinese sentence belongs to the shell.
+    #[test]
+    fn the_webview_notice_is_structured_data_not_a_sentence() {
+        let notice = WebviewDataDirNotice {
+            kind: "fallback".to_string(),
+            fallback: "D:/Sora/webview".to_string(),
+            default: Some("C:/Users/x/AppData/Local/app.sora.desktop".to_string()),
+        };
+        let json = serde_json::to_string(&notice).expect("serialize");
+        assert!(json.contains("\"kind\":\"fallback\""), "{json}");
+        assert!(!json.contains("技术"), "rust must not carry user-facing Chinese: {json}");
+    }
+
 }

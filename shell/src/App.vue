@@ -28,7 +28,7 @@ const VaultPanel = defineAsyncComponent(() => import("./components/VaultPanel.vu
 const AutonomyPanel = defineAsyncComponent(() => import("./components/AutonomyPanel.vue"));
 const SkillsPanel = defineAsyncComponent(() => import("./components/SkillsPanel.vue"));
 
-const { status, health, onboarding, presentation, error, messages, activeRunId, sending,
+const { status, webviewNotice, health, onboarding, presentation, error, messages, activeRunId, sending,
   pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
   startupBlocked, startupBlockReason, unlockVault,
   voiceMuted, voiceReady, ttsState, setVoiceMuted,
@@ -47,6 +47,9 @@ const { status, health, onboarding, presentation, error, messages, activeRunId, 
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
+// P-07: a dismissible notice, not an error -- the app works, it just lost the old
+// WebView2 profile (local state) because the default location was unwritable.
+const webviewNoticeDismissed = ref(false);
 const view = ref("chat");
 const focusChat = ref(false);
 
@@ -120,6 +123,15 @@ function navigate(id: string) {
            banner and the unlock screen describe the same window, and the banner called it
            a failure. `startupBlocked` is the gate, not the error. -->
       <div v-if="!startupBlocked && (error || bodyError)" class="connection-error" role="alert">{{ error || bodyError }}<button class="icon-button ghost" title="重试连接" aria-label="重试连接" @click="restart"><RotateCw :size="15" /></button></div>
+<div
+  v-if="webviewNotice && !webviewNoticeDismissed"
+  class="webview-data-dir-notice"
+  role="status"
+  data-testid="webview-data-dir-notice"
+>
+  <span>{{ webviewNotice.sentence }}<span v-if="webviewNotice.detail" class="muted">（{{ webviewNotice.detail }}）</span></span>
+  <button class="icon-button ghost" title="知道了" aria-label="知道了" @click="webviewNoticeDismissed = true">×</button>
+</div>
       <div v-show="view === 'chat'" class="companion-view" :class="{ 'focus-chat': focusChat }">
         <PresenceScene v-show="!focusChat" :active="active" :visible="view === 'chat' && !focusChat" :state="presentation" :authed="authed" :responding="!!activeRunId" :voice-ready="voiceReady" :voice-muted="voiceMuted" @navigate="navigate" @appearance="openAppearance" @toggle-voice="setVoiceMuted(!voiceMuted)" />
         <section class="conversation-area" aria-label="对话">
@@ -242,6 +254,9 @@ function navigate(id: string) {
 .preference-row .muted { text-align: right; }
 .voice-hint { margin: 4px 0 0; font-size: 12px; line-height: 1.7; }
 .connection-error { padding: 7px 22px; background: #faf0f1; color: #9b515e; display: flex; justify-content: space-between; align-items: center; font-size: 12px; overflow-wrap: anywhere; }
+/* P-07: a notice, not an error -- informational chrome for a deliberate trade. */
+.webview-data-dir-notice { padding: 7px 22px; background: var(--accent-soft); color: var(--text); display: flex; justify-content: space-between; align-items: center; gap: 12px; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
+.webview-data-dir-notice .muted { font-size: 11px; }
 /* status.error carries the Core's OWN last output lines (see
    core_process::with_tail), so it is multi-line and contains long unbroken
    Windows paths. Without these two declarations the browser default

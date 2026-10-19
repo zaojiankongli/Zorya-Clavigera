@@ -103,6 +103,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真启动可见性 | **SHELL_VISIBILITY_OK**：两次 33/40、35/40 可见，0 弹窗、254 个回退文件 | `verify_shell_visibility.py` 本轮终端输出 |
 | 转换崩溃窗口 | **CONVERSION_CRASH_WINDOWS_OK**：三窗口崩溃形状 + 恢复 + 可读；`perf_all --component vault` 3 成员全过，quick 11 步 | `conversion-crash-windows-measured-20261019.md` |
 | 转换后服务（U5） | **CONVERTED_DB_SERVES_OK**：env-key 与 vault-key（便利库派生钥匙）两 case 各跑「转换 → 一轮 → 重启再一轮」；vault 组件 4 成员全过 | `converted-db-serves-vault-key-20261019.md` |
+| WebView2 档案通知（P-07） | **真渲染**：appearance e2e 14 步（通知可见 + 可关闭）；ui 12 / vault 16+6 全过；cargo 55 passed | `webview-profile-notice-20261019.md` |
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
@@ -305,13 +306,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：把两片并入 D4 原生实测清单；浮窗单独跑一次运行时探针。
 - **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列。
 
-### P-07【P1】WebView2 回退会**换档案**：`localStorage` 与缓存从零开始，影响未度量
+### P-07【P1，已修 2026-10-19】WebView2 回退会**换档案**：现在会明确告知（偏好影响仍未度量）
 
 - **现象/证据**：切到 `<data_root>/webview` 后旧档案仍在原地但不再被使用；文档自己承认「刻意取舍，但没有度量用户可见影响」。
 - **来源**：`webview-data-dir-fallback-20261019.md` §6。
 - **影响**：受限环境里用户会丢偏好/本地状态，且没有任何告知。
+- **已做**：`CoreStatus` 增加可选 `webview_data_dir`（Rust 只给结构：kind/fallback/default），`core_status`/`core_restart` 回包附带；shell `useCompanion` 映射成中文，App 渲染 `data-testid="webview-data-dir-notice"`（`role="status"`，可「知道了」关闭）。**没有新增 invoke 命令**，既有 e2e 桥 mock 不用改。真渲染：appearance e2e **14 步**（新增「报告」与「可关闭」两步），ui 12 步、vault 16+6 步全过。见 `webview-profile-notice-20261019.md`。
 - **建议动作**：回退发生时在 UI 或报告里明说「档案已切换」；若能读旧档案，做一次可选迁移。
-- **验收方式**：一次真启动后对比切换前后 `localStorage` 键集合，且用户可见提示存在。
+- **验收方式**：~~用户可见提示存在~~ 已达成（注入形状真渲染）；**仍未做**：真实受限机器上对比切换前后 `localStorage` 键集合（本机无法构造「切换发生」的现场）。
 
 ### P-08【P1，2026-10-19 已修两半】错误文案：直接边界统一出口 + code 词表闭集
 

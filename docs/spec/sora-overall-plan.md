@@ -4440,3 +4440,13 @@ sealed 未完成走 `holder.current`；新增 2 项测试（解锁后有钥匙 -
 隐私库无密码保持 sealed，两者都不产生 DB 文件。新增 `tests/test_vault_unlock_without_engine.py`
 （3 项，含源码不引用 engine 的静态断言）。设计前提出错的地方没有出现，产品代码零改动。
 见 `docs/compose/spec/vault-unlock-without-engine-20261019.md`。
+
+
+**同日增量（P-07：WebView2 档案目录被切换时会告知）**：受限环境下壳把 WebView2 档案目录切到
+`<data_root>/webview` 才能起窗口，但旧 `localStorage`/缓存随旧档案失效且此前无告知。
+实现沿用边界规则：Rust 只给结构（`CoreStatus.webview_data_dir = {kind, fallback, default}`，
+可选字段，`serde(default)`），中文句子在 shell；`core_status`/`core_restart` 回包附带，
+App 渲染可关闭的 `role="status"` 通知（`webview-data-dir-notice`）。**没有新增 invoke 命令**，
+既有 e2e 桥 mock 不需改。真渲染：appearance e2e **14 步**（报告 + 可关闭），ui 12、vault 16+6
+全过；cargo test **55 passed**（+2）；Python 静态栅栏 4 项。见
+`docs/compose/spec/webview-profile-notice-20261019.md`。

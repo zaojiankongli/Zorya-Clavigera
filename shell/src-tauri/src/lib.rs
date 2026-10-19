@@ -9,7 +9,7 @@ use tauri::{
 
 mod core_process;
 
-use core_process::{CoreStatus, CoreSupervisor};
+use core_process::{CoreStatus, CoreSupervisor, WebviewDataDirNotice};
 
 struct AppState {
     supervisor: Mutex<std::sync::Arc<Mutex<CoreSupervisor>>>,
@@ -1033,10 +1033,14 @@ async fn toggle_float_window(app: tauri::AppHandle) -> Result<bool, String> {
 
 #[tauri::command]
 fn core_status(state: tauri::State<'_, AppState>) -> CoreStatus {
-    let outer = state.supervisor.lock().unwrap();
-    let mut sup = outer.lock().unwrap();
-    let _ = sup.maybe_restart();
-    sup.status()
+    let mut status = {
+        let outer = state.supervisor.lock().unwrap();
+        let mut sup = outer.lock().unwrap();
+        let _ = sup.maybe_restart();
+        sup.status()
+    };
+    status.webview_data_dir = webview_data_dir_notice();
+    status
 }
 
 #[tauri::command]
@@ -1045,7 +1049,9 @@ fn core_restart(state: tauri::State<'_, AppState>) -> Result<CoreStatus, String>
     let mut sup = outer.lock().unwrap();
     sup.stop();
     sup.start()?;
-    Ok(sup.status())
+    let mut status = sup.status();
+    status.webview_data_dir = webview_data_dir_notice();
+    Ok(status)
 }
 
 #[tauri::command]
@@ -1336,6 +1342,14 @@ fn spawn_session_watch(_supervisor: std::sync::Arc<Mutex<CoreSupervisor>>) {}
 /// 之后才调用用户闭包），所以在 .setup() 里设已经太晚 —— 只有 Builder 之前有效。
 const WEBVIEW2_USER_DATA_FOLDER_ENV: &str = "WEBVIEW2_USER_DATA_FOLDER";
 
+/// What `apply_webview_data_dir_override` decided, kept for the status command.
+///
+/// A one-slot global is enough: the decision happens once, in `run()`, before any
+/// window exists. It is reported through `core_status` (the frame the shell already
+/// polls) instead of a new command, so no additional round trip is added to startup.
+static WEBVIEW_DATA_DIR_NOTICE: std::sync::Mutex<Option<WebviewDataDirNotice>> =
+    std::sync::Mutex::new(None);
+
 /// 与 tauri.conf.json 的 identifier 一致。Tauri 用它拼默认档案目录，
 /// 所以它一变、这里算出来的「默认位置」就会指错；由
 /// the_identifier_matches_tauri_conf 钉住。
@@ -1424,6 +1438,13 @@ fn webview_data_dir_plan(
 
 /// 在 run() 顶部、Builder 之前调用（见 WEBVIEW2_USER_DATA_FOLDER_ENV 的注释：
 /// 那是最后一个「窗口还没被创建」的时机）。
+fn webview_data_dir_notice() -> Option<WebviewDataDirNotice> {
+    WEBVIEW_DATA_DIR_NOTICE
+        .lock()
+        .ok()
+        .and_then(|slot| slot.clone())
+}
+
 fn apply_webview_data_dir_override(data_root: &std::path::Path) {
     let existing = std::env::var(WEBVIEW2_USER_DATA_FOLDER_ENV).ok();
     let default_dir = default_webview_profile_dir(APP_IDENTIFIER);
@@ -1440,6 +1461,14 @@ fn apply_webview_data_dir_override(data_root: &std::path::Path) {
             eprintln!("[shell] webview-data-dir 无法解析默认档案目录；沿用默认行为");
         }
         WebviewDataDirPlan::UseFallback(dir) => {
+            let notice = WebviewDataDirNotice {
+                kind: "fallback".to_string(),
+                fallback: dir.display().to_string(),
+                default: default_dir.as_deref().map(|d| d.display().to_string()),
+            };
+            if let Ok(mut slot) = WEBVIEW_DATA_DIR_NOTICE.lock() {
+                *slot = Some(notice);
+            }
             std::env::set_var(WEBVIEW2_USER_DATA_FOLDER_ENV, &dir);
             eprintln!(
                 "[shell] webview-data-dir default={} writable=false fallback={}（已切换：默认档案目录写不进去会让 WebView2 起不来、窗口永不显示）",
@@ -1451,6 +1480,14 @@ fn apply_webview_data_dir_override(data_root: &std::path::Path) {
             );
         }
         WebviewDataDirPlan::Unavailable => {
+            let notice = WebviewDataDirNotice {
+                kind: "unavailable".to_string(),
+                fallback: fallback.display().to_string(),
+                default: default_dir.as_deref().map(|d| d.display().to_string()),
+            };
+            if let Ok(mut slot) = WEBVIEW_DATA_DIR_NOTICE.lock() {
+                *slot = Some(notice);
+            }
             eprintln!(
                 "[shell] webview-data-dir default={} 与 {} 都不可写；WebView2 可能起不来（现场由 gui-failure 报告记录）",
                 default_dir

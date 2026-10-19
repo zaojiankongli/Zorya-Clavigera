@@ -6706,6 +6706,30 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.202 P-07 落地：WebView2 档案目录被切换时，用户会被告知（2026-10-19）
+
+受限环境下壳把 `WEBVIEW2_USER_DATA_FOLDER` 指到 `<data_root>/webview` 才能起窗口，
+代价是旧档案里的 `localStorage`/缓存不再使用——此前完全静默（P-07）。本轮补上告知，
+沿用项目边界规则：**Rust 只携带结构，中文句子归 shell**。
+
+- `core_process.rs`：`WebviewDataDirNotice { kind, fallback, default }`；
+  `CoreStatus` 增加 `#[serde(default)] pub webview_data_dir: Option<...>`（旧调用方与
+  既有 e2e 桥 mock 不带该字段也能解析，有单测）；
+- `lib.rs`：`apply_webview_data_dir_override` 在 fallback/unavailable 分支记录一槽；
+  `core_status`/`core_restart` 回包附上。**没有新增 invoke 命令**，所以不用改 9 个 e2e mock；
+- shell：`useCompanion` 映射两句中文 + 路径；`App.vue` 渲染 `role="status"` 的可关闭通知
+  （「知道了」），不是 error banner——应用是能用的。
+
+真渲染：`appearance.e2e.mjs` 的 mock 在 `window.__webviewNotice` 为真时返回受限机器形状，
+旅程在 onboarding 后等待（2.5s 轮询）并断言文本含「档案目录已切到数据目录」+ fallback 路径
++「本地界面偏好」，再点关闭断言消失；**appearance 14 步**（原 12 + 2），ui 12、vault 16+6 全过。
+`cargo test` **55 passed**（+2：旧 JSON 缺字段可解析、notice 是结构化数据且不含中文）。
+新增 `tests/test_webview_profile_notice.py`（4 项）。
+
+诚实边界：只在**注入的 mock 形状**下真渲染——本机没有「默认可写」的机器可制造真实切换；
+「不切换 → 不显示」只有单测覆盖；文案不承诺迁移旧 localStorage（未做）。见
+`docs/compose/spec/webview-profile-notice-20261019.md`。
+
 ## 6.201 U6 关闭：startup_unlock 不依赖 engine（2026-10-19）
 
 S1/S2a 把保险库的构造与 `startup_unlock()` 提前到 engine **之前**，但 U6 记录

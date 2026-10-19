@@ -33,9 +33,19 @@ export type VaultSnapshot = {
   startup_block_reason?: string | null;
   conversion_needs_unlock?: boolean;
 };
+type WebviewDataDirNotice = {
+  // "fallback" (profile moved) or "unavailable" (neither path writable).
+  kind: string;
+  fallback?: string | null;
+  default?: string | null;
+};
 type CoreStatus = {
   phase: string; error: string | null;
   ready: { host: string; port: number; token: string; version: string; data_dir: string } | null;
+  // P-07: present only when the WebView2 profile directory was moved or is unusable.
+  // Rust carries the structured fact; the Chinese sentence lives here (same boundary
+  // rule as coreErrorText: Core/rust produces codes, the shell produces user text).
+  webview_data_dir?: WebviewDataDirNotice | null;
 };
 type Health = { status: string; db_ok: boolean; providers: Record<string, string>; core_version: string };
 export type ChatMessage = { id: string; role: string; content: string; status: string; run_id?: string };
@@ -164,6 +174,27 @@ export const initiativeKindLabel = (kind: string) =>
 
 export function useCompanion() {
   const status = ref<CoreStatus | null>(null);
+  // P-07 (measured 2026-10-19): when the default WebView2 profile dir is not writable
+  // the shell points WebView2 at <data_root>/webview so a window exists at all. That
+  // deliberately gives up the old profile (localStorage, cache), and before this it
+  // happened silently. Report it as a dismissible notice, not an error: the app works.
+  const webviewNotice = computed(() => {
+    const notice = status.value?.webview_data_dir;
+    if (!notice) return null;
+    if (notice.kind === "fallback") {
+      return {
+        sentence: "桌面窗口的档案目录已切到数据目录：默认位置不可写，本地界面偏好（主题缓存等）会从新档案开始。",
+        detail: notice.fallback ?? null,
+      };
+    }
+    if (notice.kind === "unavailable") {
+      return {
+        sentence: "默认档案目录与回退目录都不可写，桌面窗口可能无法显示。",
+        detail: notice.fallback ?? null,
+      };
+    }
+    return null;
+  });
   const health = ref<Health | null>(null);
   const onboarding = ref<Onboarding | null>(null);
   const presentation = ref<PresentationState | null>(null);
@@ -902,7 +933,7 @@ export function useCompanion() {
 
   onMounted(() => { void refresh(); timer = window.setInterval(refresh, 2500); });
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
-  return { status, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
+  return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
     voiceMuted, voiceReady, ttsState, setVoiceMuted,
     vault, refreshVault, lockVault, unlockVault, startupBlocked, startupBlockReason,

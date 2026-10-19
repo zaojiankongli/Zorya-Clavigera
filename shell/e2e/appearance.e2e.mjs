@@ -115,7 +115,15 @@ try {
     window.__TAURI_INTERNALS__ = {
       transformCallback: (callback) => callback,
       invoke: async (command) => {
-        if (command === "core_status" || command === "core_restart") return state;
+        if (command === "core_status" || command === "core_restart") {
+          // P-07: Rust reports the structured fact only when the profile dir moved;
+          // the shell maps it to a dismissible notice. The flag lets the journey
+          // inject the restricted-machine shape without an unwritable filesystem.
+          if (window.__webviewNotice) {
+            return { ...state, webview_data_dir: { kind: "fallback", fallback: "D:/Sora/webview", default: "C:/Users/x/AppData/Local/app.sora.desktop" } };
+          }
+          return state;
+        }
         if (command === "core_health") return window.soraTestHealth();
         if (command === "toggle_float_window") return true;
         // Flipped by the technical-error step below: a Tauri command rejects with a
@@ -151,6 +159,22 @@ try {
   // visible before driving it. Without this the next click raced the dismissal.
   await page.locator("button.send-button").waitFor();
   passed("onboarding and authenticated Core");
+  // P-07: a moved profile directory must be REPORTED, not silently swallowed. The
+  // mock answers core_status with the restricted-machine shape; the shell polls every
+  // 2.5s, so the notice appears without a reload.
+  await page.evaluate(() => { window.__webviewNotice = true; });
+  const webviewNotice = page.locator('[data-testid="webview-data-dir-notice"]');
+  await webviewNotice.waitFor({ timeout: 20000 });
+  const webviewNoticeText = (await webviewNotice.innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(webviewNoticeText.includes("档案目录已切到数据目录"), webviewNoticeText);
+  assert.ok(webviewNoticeText.includes("D:/Sora/webview"), "the fallback location must be visible");
+  assert.ok(webviewNoticeText.includes("本地界面偏好"), webviewNoticeText);
+  await page.screenshot({ path: path.join(artifacts, 'webview-profile-notice.png'), fullPage: true });
+  passed("a moved webview profile directory is reported, not silent");
+  await webviewNotice.getByRole("button", { name: "知道了" }).click();
+  await webviewNotice.waitFor({ state: "detached", timeout: 5000 });
+  passed("the webview profile notice is dismissible");
+  await page.evaluate(() => { window.__webviewNotice = false; });
 
 
   const nav = page.locator('nav[aria-label="主要导航"]');
