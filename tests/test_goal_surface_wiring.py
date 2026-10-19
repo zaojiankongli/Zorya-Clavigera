@@ -97,7 +97,8 @@ def test_the_card_uses_core_s_own_kind_vocabulary() -> None:
     """
     card = CARD.read_text(encoding="utf-8")
     life = LIFE.read_text(encoding="utf-8")
-    assert 'GOAL_TYPE_LADDER: tuple[str, ...] = ("value", "development", "project", "activity")' in life, (
+    ladder = 'GOAL_TYPE_LADDER: tuple[str, ...] = ("value", "development", "project", "activity")'
+    assert ladder in life, (
         "Core's ladder changed; the card's labels must be checked again"
     )
     for kind in ("value", "development", "project", "activity"):
@@ -126,7 +127,24 @@ def test_the_user_can_set_a_goal_and_the_entry_is_reachable() -> None:
     )
 
 
-def test_the_card_is_wired_into_the_conversation() -> None:
+def test_a_goal_can_be_finished_or_put_aside() -> None:
+    """A goal that can never be finished is a wish.
+
+    Core's own rule is that a goal may not be "pretended complete" for the sake of
+    the narrative -- but the USER saying "this one is done" is a fact the store
+    cannot check and only they can. set_goal_status asks for a reason only when a
+    goal FAILS or is ABANDONED, so these two transitions need none.
+    """
+    source = COMPANION.read_text(encoding="utf-8")
+    assert '"goal.status"' in source, "the shell must be able to move a goal"
+    assert '"completed"' in source and '"paused"' in source
+    card = CARD.read_text(encoding="utf-8")
+    assert 'data-testid="goal-complete"' in card, "there must be a way to finish a goal"
+    assert 'data-testid="goal-pause"' in card, "and a way to put one aside"
+    assert "已放一放" in card, (
+        "a paused goal must SHOW its state -- the button label is 先放一放, the "
+        "state marker says 已放一放, and the two must not read the same"
+    )
     app = APP.read_text(encoding="utf-8")
     assert "GoalCard" in app, "the card is not mounted at all"
     assert ":goals=" in app and ":proposals=" in app, "the lists are not passed in"

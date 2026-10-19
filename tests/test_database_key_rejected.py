@@ -99,8 +99,10 @@ async def test_the_refusal_names_both_key_sources_and_the_remedy(
     message = str(caught.value)
     assert "encrypted" in message, "must name the actual condition"
     assert "SORA_DB_KEY" in message, "must name the environment override"
-    assert "vault" in message, "must name the other source"
-    assert "wins" in message, "must state the precedence that surprised them"
+    assert "none of the configured page keys" in message, (
+        "the refusal now says that NO configured key opens the file -- which is the "
+        "fact after the P-16 decision (the one that opens it wins)"
+    )
     assert "Nothing was modified" in message, "must say the data is intact"
     assert "damaged" in message, (
         "a wrong key and a damaged page 1 are indistinguishable at this layer, "
@@ -136,11 +138,12 @@ def test_the_vault_key_keeps_precedence_over_the_environment(
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
 ) -> None:
-    """Precedence is unchanged on purpose; only its silence was the defect.
+    """The ORDER of the candidates is unchanged; only its silence was the defect.
 
-    Which source SHOULD win when a file was written with the other one is a product
-    decision (U9), not a bug fix. What a fix can do is stop it from happening
-    invisibly.
+    Which source is PREFERRED is still vault-then-env (the order in which they are
+    consulted). The P-16 decision (2026-07-20) changed the other half: which source
+    is USED is decided by the file (the key that opens it wins) -- see
+    test_the_key_that_actually_opens_the_file_wins below.
     """
     from sora.store import db as store_db
 
@@ -158,6 +161,57 @@ def test_the_vault_key_keeps_precedence_over_the_environment(
     text = warnings[0].getMessage()
     assert "SORA_DB_KEY" in text and "ignored" in text
     assert "precedence" in text, "the message must state which source won"
+
+
+async def test_the_key_that_actually_opens_the_file_wins(
+    encrypted_db: pathlib.Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """P-16 decision (2026-07-20): the key that OPENS the file wins.
+
+    The old rule was "the vault wins", and the ordinary sequence -- convert with
+    SORA_DB_KEY, later create a convenience vault, restart -- turned into a refusal
+    to start, with the reason two layers away from the cause. A preference is not a
+    fact about the file; the file is.
+
+    Here the database was encrypted with SORA_DB_KEY and the vault holds a
+    different key, so the engine must come up on the environment key.
+    """
+    monkeypatch.setenv("SORA_DB_KEY", GOOD_KEY)
+    set_db_key_resolver(lambda: WRONG_KEY)
+    try:
+        with caplog.at_level("WARNING"):
+            engine = await create_engine(encrypted_db)
+            try:
+                await apply_migrations(engine)
+            finally:
+                await dispose_engine(engine)
+    finally:
+        set_db_key_resolver(None)
+    warnings = [r for r in caplog.records if r.levelname == "WARNING"]
+    assert any("does not open" in w.getMessage() for w in warnings), (
+        "the losing source must be named, or the user cannot tell which key is in use"
+    )
+    assert any("does not protect it" in w.getMessage() for w in warnings), (
+        "the consequence must be said: the vault does not hold this database"
+    )
+
+
+async def test_the_conflict_is_only_resolved_when_a_key_really_opens_the_file(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Neither key opening it is still a refusal -- the fallback is not a bypass."""
+    monkeypatch.setenv("SORA_DB_KEY", WRONG_KEY)
+    set_db_key_resolver(lambda: "-".join(["database", "key", "rejected", "also", "wrong"]))
+    try:
+        with pytest.raises(DatabaseKeyRejectedError) as caught:
+            await create_engine(encrypted_db)
+    finally:
+        set_db_key_resolver(None)
+    message = str(caught.value)
+    assert "SORA_DB_KEY" in message, "both configured sources must be named"
+    assert "vault" in message, "both configured sources must be named"
 
 
 def test_identical_sources_do_not_warn(

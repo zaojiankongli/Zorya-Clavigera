@@ -387,17 +387,38 @@ def set_db_key_resolver(resolver: Callable[[], str | None] | None) -> None:
 _ENV_KEY_SHADOWED_WARNED = False
 
 
-def _db_key() -> str | None:
-    """Resolved page key, else the env override, else None (plaintext)."""
+def _db_key_candidates() -> list[tuple[str, str]]:
+    """Every configured page-key source, as (source, key), preferred first.
+
+    "Preferred" is the historical order: the vault resolver first, the
+    SORA_DB_KEY override second. WHICH ONE ACTUALLY OPENS THE FILE is a different
+    question, and it is decided where the file is known (create_engine) -- a
+    preference is not a fact about the file.
+    """
     import os
 
-    env_key = os.environ.get("SORA_DB_KEY") or None
+    out: list[tuple[str, str]] = []
     for resolver in _DB_KEY_RESOLVER:
         key = resolver()
         if key:
-            _warn_if_env_key_is_shadowed(key, env_key)
-            return key
-    return env_key
+            out.append(("vault", key))
+            break
+    env_key = os.environ.get("SORA_DB_KEY") or None
+    if env_key:
+        out.append(("env", env_key))
+    return out
+
+
+def _db_key() -> str | None:
+    """Resolved page key, else the env override, else None (plaintext)."""
+    candidates = _db_key_candidates()
+    if not candidates:
+        return None
+    source, key = candidates[0]
+    if source == "vault":
+        env_key = next((k for s, k in candidates if s == "env"), None)
+        _warn_if_env_key_is_shadowed(key, env_key)
+    return key
 
 
 def _warn_if_env_key_is_shadowed(vault_key: str, env_key: str | None) -> None:
@@ -472,20 +493,42 @@ async def create_engine(db_path: Path) -> AsyncEngine:
                 "because an interrupted conversion leaves the database unusable. "
                 "Unset SORA_DB_KEY/clear the vault to keep using this data."
             )
-        if (
-            db_path.exists()
-            and db_path.stat().st_size > 0
-            and not verify_page_key(db_path, key)
-        ):
-            raise DatabaseKeyRejectedError(
-                f"{db_path.name} is an encrypted database, but the page key that "
-                "is configured does not open it. Either the key is not the key "
-                "this file was encrypted with -- two sources can supply one, the "
-                "open vault and SORA_DB_KEY, and the vault one wins when both are "
-                "set -- or page 1 of the file is damaged. Nothing was modified. "
-                "Start with the key this database was encrypted with (unset "
-                "SORA_DB_KEY, or clear the vault), or restore a backup.",
-            )
+        # P-16 decision (2026-07-20): when two sources can supply a key and they
+        # differ, the one that actually OPENS this file wins -- and the loser is
+        # named. The old rule was "the vault wins", which turned the ordinary
+        # sequence (convert with SORA_DB_KEY, later create a vault, restart) into a
+        # refusal to start, with the reason two layers away from the cause. A
+        # preference is not a fact about the file; the file is.
+        if db_path.exists() and db_path.stat().st_size > 0:
+            candidates = _db_key_candidates()
+            source_name = {"vault": "the open vault", "env": "SORA_DB_KEY"}
+            if not verify_page_key(db_path, key):
+                for other_source, other_key in candidates[1:]:
+                    if not verify_page_key(db_path, other_key):
+                        continue
+                    logging.getLogger(__name__).warning(
+                        "%s does not open %s, but %s does: using the latter. The "
+                        "database is encrypted with the OTHER key, so the vault "
+                        "does not protect it -- convert it again (设置 → 隐私与保险库)"
+                        " if you want the vault to be the one that holds it.",
+                        source_name.get(candidates[0][0], candidates[0][0]),
+                        db_path.name,
+                        source_name.get(other_source, other_source),
+                    )
+                    key = other_key
+                    break
+                else:
+                    raise DatabaseKeyRejectedError(
+                        f"{db_path.name} is an encrypted database, but none of the "
+                        "configured page keys opens it ("
+                        + ", ".join(
+                            source_name.get(s, s) for s, _ in candidates
+                        )
+                        + "). Either the key is not the key this file was encrypted "
+                        "with, or page 1 of the file is damaged. Nothing was "
+                        "modified. Start with the key this database was encrypted "
+                        "with, or restore a backup.",
+                    )
         kwargs = build_connect_kwargs(db_path, key)
 
         def _aiosqlite_encrypted_creator(*_a: object, **_k: object) -> object:

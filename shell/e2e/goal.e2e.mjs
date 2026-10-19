@@ -223,6 +223,15 @@ try {
   assert.ok(activeText.includes("一起把阳台的花都换一遍"), activeText);
   passed("采纳 accepts the proposal and it becomes an active goal");
 
+  // 6) A goal can be put aside -- otherwise "目标" is a wish list.
+  // The filter is on the TYPE PREFIX too: the proposal's title contains the
+  // user's title as a substring ("一起把阳台的花都换一遍" contains "把阳台的花都换一遍"),
+  // so a plain title filter would match two rows.
+  const ownRow = page.locator(".goal-item", { hasText: "：把阳台的花都换一遍" });
+  await ownRow.locator('[data-testid="goal-pause"]').click();
+  await page.locator(".goal-item", { hasText: "已放一放" }).waitFor({ timeout: 20000 });
+  passed("先放一放 puts the goal aside, and it stays visible with its state");
+
   // 5) 为什么 explains it, with the goal in the answer.
   // The button belongs to a ROW: click the one on the adopted goal, not the
   // first one on screen (the user's own goal is listed above it).

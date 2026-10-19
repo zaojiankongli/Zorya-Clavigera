@@ -35,6 +35,8 @@ const props = defineProps<{
   accept: (goalId: string) => void;
   explain: (goalId?: string) => void;
   create: (title: string, kind: string) => void;
+  complete: (goalId: string) => void;
+  pause: (goalId: string) => void;
 }>();
 
 // Core's real vocabulary is the §3 ladder (value / development / project / activity).
@@ -175,6 +177,7 @@ function submitCreate() {
         <p class="goal-item-title">
           {{ kindText(goal.kind) }}：{{ goal.title }}
           <span v-if="ownerText(goal.owner)" class="goal-owner">{{ ownerText(goal.owner) }}</span>
+          <span v-if="goal.status === 'paused'" class="goal-state">已放一放</span>
         </p>
         <!-- Each goal explains ITSELF. The header button explains "what she is on
              now", which is a different question: an accepted goal is ours but not
@@ -186,6 +189,25 @@ function submitCreate() {
           data-testid="goal-explain-row"
           @click="explain(goal.goal_id)"
         >为什么是这件事</button>
+        <!-- A goal that can never be finished is a wish. Core's own rule is that a
+             goal may not be "pretended complete" -- but the USER saying "this one
+             is done" is a fact only they can know, and set_goal_status asks for a
+             reason only when a goal FAILS or is ABANDONED. -->
+        <button
+          class="goal-why-row"
+          type="button"
+          :disabled="busy"
+          data-testid="goal-complete"
+          @click="complete(goal.goal_id)"
+        >做完了</button>
+        <button
+          v-if="goal.status !== 'paused'"
+          class="goal-why-row"
+          type="button"
+          :disabled="busy"
+          data-testid="goal-pause"
+          @click="pause(goal.goal_id)"
+        >先放一放</button>
       </li>
     </ul>
 
@@ -214,6 +236,7 @@ function submitCreate() {
 .goal-item.proposal { border-color: var(--accent); }
 .goal-item-title { margin: 0; font-size: 13px; line-height: 1.6; }
 .goal-owner { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.goal-state { margin-left: 6px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
 .goal-criterion { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
 .goal-accept { margin-top: 8px; font-size: 12px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent-strong); cursor: pointer; }
 .goal-why-row { margin-top: 6px; font-size: 11px; padding: 3px 10px; border-radius: 999px; border: 1px solid var(--line); background: transparent; color: var(--muted); cursor: pointer; }

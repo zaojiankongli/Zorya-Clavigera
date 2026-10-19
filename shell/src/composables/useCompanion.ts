@@ -399,21 +399,25 @@ export function useCompanion() {
     if (!authed.value) return;
     const token = ++goalsRefreshToken;
     try {
-      // Three lists, because the store's vocabulary has three relevant states:
-      // candidate (her proposal, nobody agreed yet), accepted (agreed, not started)
-      // and active (in progress). The first two requests are ONE list for the
-      // user: a goal the user just accepted is already "ours" even before it is
-      // advanced, and listing only 'active' made an accepted goal vanish from
-      // the screen at the exact moment the user said yes.
-      const [active, accepted, candidates] = await Promise.all([
+      // Four lists, because the store's vocabulary has four relevant states:
+      // candidate (her proposal, nobody agreed yet), accepted (agreed, not started),
+      // active (in progress) and paused (put aside). The first three are ONE list
+      // for the user: a goal the user just accepted is already "ours" even before
+      // it is advanced, and listing only 'active' made an accepted goal vanish from
+      // the screen at the exact moment the user said yes. Paused is read too --
+      // otherwise putting a goal aside would make it disappear, which reads as
+      // "lost" rather than "later".
+      const [active, accepted, paused, candidates] = await Promise.all([
         send("goal.list", { status: "active" }, ["goal.state"]),
         send("goal.list", { status: "accepted" }, ["goal.state"]),
+        send("goal.list", { status: "paused" }, ["goal.state"]),
         send("goal.list", { status: "candidate" }, ["goal.state"]),
       ]);
       if (token !== goalsRefreshToken) return;
       goals.value = [
         ...((active.payload.goals as GoalRow[] | undefined) ?? []),
         ...((accepted.payload.goals as GoalRow[] | undefined) ?? []),
+        ...((paused.payload.goals as GoalRow[] | undefined) ?? []),
       ];
       goalProposals.value = (candidates.payload.goals as GoalRow[] | undefined) ?? [];
     } catch (cause) {
@@ -462,6 +466,28 @@ export function useCompanion() {
       goalBusy.value = false;
     }
   }
+
+  // Finishing or putting aside a goal. Core's own rule is that a goal may not be
+  // "pretended complete" for the sake of the narrative -- but the USER saying
+  // "this one is done" is a fact the store cannot check and only they can. The
+  // reason is only required for failed/abandoned (set_goal_status), so these two
+  // need none.
+  async function setGoalState(goalId: string, status: "completed" | "paused") {
+    goalBusy.value = true;
+    goalError.value = "";
+    try {
+      await send("goal.status", { goal_id: goalId, status }, ["goal.state"]);
+      await refreshGoals();
+    } catch (cause) {
+      goalError.value = String(cause);
+      await refreshGoals();
+    } finally {
+      goalBusy.value = false;
+    }
+  }
+
+  const completeGoal = (goalId: string) => setGoalState(goalId, "completed");
+  const pauseGoal = (goalId: string) => setGoalState(goalId, "paused");
 
   async function explainGoal(goalId?: string) {
     goalBusy.value = true;
@@ -1113,7 +1139,7 @@ export function useCompanion() {
     skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
-    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal,
+    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
