@@ -6706,6 +6706,28 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.205 U9 工程半：两把钥匙冲突不再是 36 帧 codec traceback（2026-10-19）
+
+设计 U9 记「`SORA_DB_KEY` 与保险库的优先级从未被产品化」，此前只有读码。本片先用
+`core/scripts/probe_key_source_conflict.py` 称出真实形状，再只修**能修的那一半**：
+
+1. 优先级是隐式的：`_db_key()` 先 resolver（vault）后 env，两者都在且不同时 vault 赢、
+   env 被**静默忽略**，零日志行。本轮改为每进程告警一次（说明谁赢、谁被忽略）；
+   **优先级本身未动**——哪把钥匙该赢是产品决策。
+2. 「钥匙不对」没有名字：既不是「明文库 + 钥匙」也不是「加密库 + 没钥匙」，而是
+   钥匙有、库加密、钥匙打不开。修前实测：`DatabaseError: file is not a database`、
+   **36 帧**、真 Core 启动 **112 行**输出、末尾是 traceback、没有一句能照做的话。
+   本轮加 `verify_page_key()`（一次只读连接 + 一次 schema 读）+ `DatabaseKeyRejectedError`，
+   `create_engine` 在造引擎前抛出；`app.py` 记一句可照做的拒绝并
+   `SystemExit(1) from None`，与三个同类拒绝同一形状。REFUSALS 漂移门禁从 3 条变 4 条。
+
+修后同一 probe：启动合并输出 **4 行**、无 traceback、**最后一行就是拒绝句子**，
+仍拒绝启动（行为不变）。代价实测 **median 148.76 ms**（140.30–181.32，20 次）——与
+每条新加密连接的 SQLCipher PBKDF2 同源，明文安装为 0。前 3 行是 SQLCipher 直接写
+stderr 的 codec 行（logging spy 证实不走 Python logging），没为它们 dup2 整个 stderr。
+新增 `tests/test_database_key_rejected.py` 8 项；`test_db_key_on_plaintext` 等邻居仍绿。
+见 `docs/compose/spec/key-source-conflict-20261019.md`。
+
 ## 6.204 U3 关闭：holder 迁移 emitter 的写法是 swap()，且现在有测试（2026-10-19）
 
 设计 U3 记录「迁移 emitter 的正确写法未知；`adopt_emitters` 是建议不是现状」。核对后发现

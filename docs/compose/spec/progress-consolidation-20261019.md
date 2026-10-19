@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3123 passed / 9 skipped / 0 failed**（580.95s）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-03/P-04/P-05/P-07/P-08 已修，P-01/P-02 仍待真人/产品决策）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3133 passed / 9 skipped / 0 failed**（743.48s，U9 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-03/P-04/P-05/P-07/P-08/P-16（U9 工程半）已修，P-01/P-02/P-16（U9 决策半）仍待真人/产品决策）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -107,7 +107,8 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed / 9 skipped / 0 failed（580.95s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123 读数） |
+| 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed / 9 skipped / 0 failed（743.48s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133，U9 后） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -140,6 +141,7 @@ D2 的 Core/壳/评测面已闭合（近况卡、`project.step.state` 消费、�
 - **已验证**：便利库/隐私库 × 明文/加密 × 转换标记的**七例启动矩阵**（`VAULT_BOOT_MATRIX_OK`）；顺序修复后「便利库 + 标记 → 转换真的落盘」；`SORA_DB_KEY` 配明文库的**可读拒绝**。证据：`vault-before-engine-ordering-20261018.md`、`vault-boot-matrix-verifier-20261018.md`、`db-key-on-plaintext-refusal-20261017.md`。
 - **已验证（新，未提交）**：S2b sealed boot 下**解锁后同进程完成转换**（真 Core 8/8，S4 复验 10/10）；U1 真渲染 12 项观测，判决 `USABLE-BUT-CONFUSING`；S4 实现 + 独立复验 V1–V9 全 PASS、AFTER 两次运行 24 项 OBS 逐键相同、判决升为 `USABLE`。证据：`sealed-boot-s2b-20261019.md`、`sealed-window-u1-measured-20261019.md`、`sealed-window-s4-verification-20261019.md`。
 - **已在树上但未提交**：`sealed_boot_enabled()` 默认翻到 **ON**（`core/src/sora/config.py` 未提交差异，docstring 明写「ON by default since S4」），`SORA_SEALED_BOOT=0` 保留旧路径；`conversion_supported` 改成区分 `SORA_DB_KEY` / 便利库 / **隐私库需解锁**（`continuity.py`）。
+- **已验证（本轮，U9 工程半）**：「钥匙有 + 库加密 + 钥匙打不开」这条从 `DatabaseError`（36 帧、真启动 112 行）变成 `DatabaseKeyRejectedError`（启动 4 行、末行即拒绝句子）；两来源并存且不同时每进程告警一次；**优先级本身未改**（仍是产品决策）。证据：`key-source-conflict-20261019.md`。
 - **未验证**：S5 崩溃注入；转换后**明文回滚归档**的产品语义（P-02）；`startup_unlock()` 提前是否依赖 engine；两个 `VaultService` 实例的一致性。证据：`privacy-vault-conversion-design-20261019.md` §5 R5/R8、§7 U4/U6/U7。
 
 ### §11.7 实际音频 —— 进行中（链式纵向已验证）
@@ -232,6 +234,12 @@ D2 的 Core/壳/评测面已闭合（近况卡、`project.step.state` 消费、�
 | `machine-proxy-breaks-loopback-tests-20261018.md` | 机器代理导致 loopback 测试失败的**环境**结论（无代码改动） |
 | `ipc-payload-int-was-unvalidated-20261018.md`、`payload-int-debt-cleared-20261018.md` | IPC payload int 未校验 → 债务清零 |
 | `timing-bound-audit-20261018.md` | 时间界审计（禁止绝对毫秒断言的纪律落地） |
+
+### 3.8 钥匙来源冲突（10-19，U9 工程半）
+
+| 切片 | 内容 |
+| --- | --- |
+| `key-source-conflict-20261019.md` | **实测 + 修复**：两把页钥匙（vault 派生 vs `SORA_DB_KEY`）并存且不同时静默取 vault 的；「钥匙有、库加密、打不开」由 36 帧 codec traceback（真启动 112 行）变为 `DatabaseKeyRejectedError`（启动 4 行、末行即句子），并每进程告警一次谁被忽略。优先级本身未改（产品决策）。 |
 
 ### 3.7 10-15 – 10-17 的其余批次（一句话带过，均有 `status:` 行）
 
@@ -357,6 +365,13 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 
 - 证据：S4 复验里 M2（去掉 `App.vue` 的 `!startupBlocked &&`）**未打红任何判据**，因为该轮 `error` 本来就是空串。来源：`sealed-window-s4-verification-20261019.md` §7、§9。
 
+### P-16【P1，U9 工程半已修 2026-10-19；决策半待产品】两个数据库钥匙来源：优先级隐式 + 「钥匙不对」无名
+
+- 问题（实测，不再是读码）：`_db_key()` 先 vault resolver 后 `SORA_DB_KEY`，两者并存且不同时 vault 赢、env 被**静默忽略**（零日志行）；而「钥匙有、库加密、钥匙打不开」既不是「明文库 + 钥匙」也不是「加密库 + 没钥匙」，修前是 `DatabaseError: file is not a database`、**36 帧**、真 Core 启动 **112 行**、末尾 traceback、无一句可照做。
+- 已修（不改数据、不改优先级）：`verify_page_key()` + `DatabaseKeyRejectedError` + `create_engine` 造引擎前拒绝 + `app.py` 无 traceback 退出 + 每进程一次「谁被忽略」告警；REFUSALS 门禁 3→4。修后启动 **4 行**、末行即拒绝句子，仍拒绝启动。
+- 代价（实测）：正确钥匙一次验证 **median 148.76 ms**（140.30–181.32，20 次）＝与每条新加密连接同源的 SQLCipher PBKDF2；明文安装 0。
+- 仍待产品决策：两来源都在且不同时**文件该用哪把**（是否自动回退到另一来源、还是要求用户显式清掉一个）。来源：`key-source-conflict-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
+
 ## 5. 合并/提交计划
 
 ### 5.0 已执行（2026-10-19，本树绿之后）
@@ -381,7 +396,9 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - `5bceafd` `test(runtime): U2 关闭——assemble_runtime 的后置接线不依赖「半成品 ctx」`：静态顺序 + 真实装配 2 项测试，产品代码零改动。
 - `199133d` `test(ipc): U3 关闭——holder 迁移 emitter 的写法是 swap()，补测生产调用`：2 项测试覆盖 `CoreContextHolder.swap()` 的 emitter 迁移/幂等与开着的 socket 迁移（原测试只覆盖 `.current =`）。
 
-**最终绿在 `199133d` 上取到**：`cd core; uv run pytest -q` → **3123 passed / 9 skipped / 0 failed in 580.95s（exit 0）**，日志 `dist/lead-pytest-20261019s.log`。此后只回填本文件，不再改代码。
+**U9 之后（本片）**：`verify_page_key()` + `DatabaseKeyRejectedError` + `app.py` 无名 traceback 修掉 + 两来源不一致每进程告警 + `tests/test_database_key_rejected.py`（8 项）+ REFUSALS 门禁 3→4 条；见 `key-source-conflict-20261019.md`。全量 **3133 passed / 9 skipped / 0 failed（743.48s，exit 0）**，日志 `dist/lead-pytest-20261019u.log`。
+
+**3123 的最终绿在 `199133d` 上**：同一条命令 → 3123 passed（580.95s），日志 `dist/lead-pytest-20261019s.log`。
 
 前提：**先满足 P-05**（当前树的一次完整绿）再提交；全程 `git add -- <显式路径>`，不用 `git add -A`。组内自带测试与验证脚本，避免「测试依赖未跟踪文件」的形状。
 
@@ -443,6 +460,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 9. **U6 已审查并关闭**：`startup_unlock()` 不依赖 engine，便利库/隐私库在无 DB 文件下行为正确；3 项测试。见 `vault-unlock-without-engine-20261019.md`。
 10. **U2 已审计并关闭**：`assemble_runtime` 的后置接线不依赖「运行中的 ctx 已完整」（emitter 构造时可用；observer 只在步骤完成时触发，而 heartbeat/gateway 在 assembly 之后才启动；runs/tools/committer 在 return 前赋值）。2 项测试。见 `assemble-runtime-ctx-completeness-20261019.md`。
 11. **U3 已关闭**：`CoreContextHolder.swap()` 就是 emitter 迁移 API（S2a 实现、S2b 生产调用），读循环每帧重挂是第二层保障；补 2 项测试覆盖 `swap()` 本身（原测试只覆盖 `.current =`）。见 `holder-emitter-swap-20261019.md`。
+12. **U9 工程半已关闭、决策半待产品**：两来源冲突从「36 帧 codec traceback、真启动 112 行」变成「有名字的拒绝、启动 4 行、末行即句子」，并每进程告警一次谁被忽略；**没有**决定两来源都在且不同时文件该用哪把。见 `key-source-conflict-20261019.md`（P-16）。
 
 ## 7. 本文件没做的事
 

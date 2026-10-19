@@ -2545,6 +2545,21 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（U9 工程半：两把钥匙冲突从「无名 traceback」变成有名字的拒绝）**：
+设计 U9 一直只有读码记录（「`SORA_DB_KEY` 与保险库派生钥匙的优先级从未产品化」）。
+本片先实测再修能修的那一半。实测（新探针 `core/scripts/probe_key_source_conflict.py`）：
+两来源并存且不同时 **vault 钥匙胜出、`SORA_DB_KEY` 被静默忽略、零日志行**；
+「钥匙有 + 库加密 + 钥匙打不开」这条**既没有名字也没有句子**——
+`DatabaseError: file is not a database`、**36 帧**，真 Core 启动 **112 行**输出、末尾是 traceback、
+没有一句能照做的话。修法与两个兄弟拒绝同形：`verify_page_key()`（一次只读连接 + 一次
+schema 读）+ `DatabaseKeyRejectedError`，`create_engine` 在造引擎前抛出；`app.py` 记一句
+可照做的拒绝并 `SystemExit(1) from None`；两来源不一致时**每进程告警一次**。
+修后同一 probe：启动合并输出 **4 行**、无 traceback、**末行即拒绝句子**，仍然拒绝启动（行为不变）。
+代价实测 **median 148.76 ms**（140.30–181.32，20 次）＝与每条新加密连接同源的 SQLCipher
+PBKDF2，明文安装 0。**优先级本身未改**：哪把钥匙该赢（文件是另一把加密的是否自动回退）
+仍是产品决策；本轮只让它不再静默、不再无名。新测试 `tests/test_database_key_rejected.py` 8 项，
+REFUSALS 漂移门禁 3→4 条。见 `docs/compose/spec/key-source-conflict-20261019.md`。
+
 **同日增量（U1 实测：sealed 窗口是 USABLE-BUT-CONFUSING —— 不用退回 §3.A）**：
 S2b 默认关的唯一理由是设计 §3.D 的**证伪条件**（壳若在"Core READY 但没有 store"下给不出可用
 解锁屏，就该退回 §3.A）。本轮**只量不改**：真隐私库 + 真暂存标记 + `SORA_SEALED_BOOT=1` 的真 Core
