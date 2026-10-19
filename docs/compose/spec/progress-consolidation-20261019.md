@@ -395,6 +395,18 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
 
+### P-29【P2，已闭 2026-07-20】§11.4 的「真实 Provider 的 36/36 未复跑」——今天复跑了，全过
+
+- **挂着的是什么**：路线图 §11.4 明写「仍未做，不据此关闭 11.4：真实 Provider 的 36/36 **本轮未复跑**（Provider 门槛读数仍是 2026-09-26 那次的）」。也就是说这项门槛**从 2026-09-26 之后就没再跑过**。
+- **为什么现在能跑**：门槛用的 embedding profile 是 `api.siliconflow.cn / BAAI/bge-m3 / 1024 维`——正好就是用户本机已配置的那一套（`SORA_EMBEDDING_*`），而 `embedding_settings_from_env()` 本身就有「环境变量 → 本地 provider-env.json」的回落（产品口径），所以**评测不用手工注入密钥也能找到它**。
+- **实测（2026-07-20）**：
+  - `eval_all.py --only c1-open-memory-retrieval-provider --include-provider --max-provider-requests 2` → **PASS 36 passed, 0 failed**、EVAL_ALL_OK；
+  - `eval_open_embedding_retrieval.py --max-requests 2` → 36/36、final Recall@5 **1.0**、误答率 **0.0**、时序 **1.0**、重要度覆盖/准确 **1.0/1.0**、trace 完整 **1.0**；embedding：model=BAAI/bge-m3、dim=1024、inputs=37、batches=[32,5]、**requests=2（上限 2）**、失败请求 0；
+  - 同日**离线零 Provider 词法路径**也复跑一次：同样 **36/36**（与 2026-09-28 记录一致）。
+- **边界**：**不据此关闭 11.4**——干净 Windows、真实 Shell/UI、`perf_all.py` 全量、长期稳定性、签名与发布验收照旧开放；这次复跑的样本量与 2026-09-26 同量级，长期稳定性仍未证明。
+- **成本**：用掉了用户本机的 embedding 额度：37 个输入、2 个请求（可忽略）。
+- **文档**：`open-retrieval-quality-20260926.md`（复跑记录一节）、路线图 §11.4 增量。
+
 ### P-28【P1，已修 2026-07-20】采纳之后「她做了什么」看不到——决定成了故事的结尾
 
 - **缺的是什么**：提议里带着它说的那一步（`payload.project_id` / `next_step_id`），Core 也报得出最近步骤的阶段；但提议面板**只用一句话交代「已采纳 / 先不」**就结束了。

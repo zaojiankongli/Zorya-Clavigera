@@ -193,6 +193,34 @@ Provider dry-run PASS。真实 Provider 仍未运行。
 - `compose_offline_report.py` 能把这组诊断和 AI runtime 性能 artifact 放在同一
   offline profile 中，仍不把 11.4 标为验收。
 
+## 复跑记录：真实 Provider 36/36（2026-07-20）
+
+路线图 §11.4 一直挂着「真实 Provider 的 36/36 **本轮未复跑**（读数仍是 2026-09-26 那次的）」。
+今天用**用户本机已配置的 embedding profile** 复跑完成——profile 与下文记的完全相同
+（api.siliconflow.cn / BAAI/bge-m3 / 1024 维）：
+
+```text
+cd core
+uv run python scripts/eval_all.py --only c1-open-memory-retrieval-provider \\
+  --include-provider --max-provider-requests 2
+  PASS c1-open-memory-retrieval-provider: 36 passed, 0 failed, 0 skipped
+  EVAL_ALL_OK
+
+uv run python scripts/eval_open_embedding_retrieval.py --max-requests 2 \\
+  --json-out dist/open-embed-provider-20260720.json
+  cases=36 passed=36 failed=0
+  final_recall_at_5=1.0  false_answer_rate=0.0  temporal_consistency=1.0
+  importance coverage/accuracy=1.0/1.0  trace_completeness=1.0
+  embedding: model=BAAI/bge-m3 dim=1024 inputs=37 batches=[32,5] requests=2（上限 2）
+  provider_profile=api.siliconflow.cn  retrieval_profile=provider-semantic-prototype
+  OPEN_EMBED_RETRIEVAL_OK
+```
+
+同日**离线零 Provider 词法路径**也复跑了一次：同样 **36/36**、final Recall@5 1.0、误答率 0.0、
+时序 1.0、重要度 1.0/1.0、trace 1.0（与 2026-09-28 记录一致——那条路径自那天起就是 36/36）。
+
+**预算**：37 个 embedding 输入、2 个请求（上限 2）、失败请求 0——与 2026-09-26 那次同量级。
+
 ## 追加进展：真实 embedding Provider 首次开放域 profile（2026-09-26）
 
 在用户已配置的 embedding profile 上执行了严格预算的真实 Provider profile：

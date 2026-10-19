@@ -1210,8 +1210,32 @@ owner 4.0，其余分量与 top-5 一字未动。解释层自身**不加 SQL**�
 `safety_gate` + 按扩展机制注册一个把关系域问句读成 `works_as` 的第三方解释器」构造反例：
 无本地判定时三条分类问句都会选中 `job` 事实（泄漏），有时全空。
 
-仍未做，不据此关闭 11.4：真实 Provider 的 36/36 **本轮未复跑**（Provider 门槛读数仍是
-2026-09-26 那次的），干净 Windows、真实 Shell/UI、`perf_all.py` 全量、长期稳定性、
+**同日增量（2026-07-20；真实 Provider 的 36/36 复跑完成，11.4 状态不变）**：上一段挂着的
+「真实 Provider 的 36/36 本轮未复跑」今天复跑完了——用的是**用户本机已配置的 embedding
+profile**（api.siliconflow.cn / BAAI/bge-m3 / 1024 维，与本节记的 profile 相同）：
+
+```text
+cd core
+uv run python scripts/eval_all.py --only c1-open-memory-retrieval-provider \
+  --include-provider --max-provider-requests 2
+  PASS c1-open-memory-retrieval-provider: 36 passed, 0 failed, 0 skipped
+  EVAL_ALL_OK
+
+uv run python scripts/eval_open_embedding_retrieval.py --max-requests 2 \
+  --json-out dist/open-embed-provider-20260720.json
+  cases=36 passed=36 failed=0
+  final_recall_at_5=1.0  false_answer_rate=0.0  temporal_consistency=1.0
+  importance coverage/accuracy=1.0/1.0  trace_completeness=1.0
+  embedding: model=BAAI/bge-m3 dim=1024 inputs=37 batches=[32,5] requests=2（上限 2）
+  provider_profile=api.siliconflow.cn  retrieval_profile=provider-semantic-prototype
+  OPEN_EMBED_RETRIEVAL_OK
+```
+
+同日**离线零 Provider 词法路径**也复跑了一次（`eval_open_memory_quality.py`）：**36/36**、
+final Recall@5 1.0、误答率 0.0、时序 1.0、重要度 1.0/1.0、trace 1.0——与 2026-09-28 记录一致
+（这条路径自那天起就是 36/36；本段挂着的只是**真实 Provider** 侧未复跑）。
+
+**仍未做，不据此关闭 11.4**：干净 Windows、真实 Shell/UI、`perf_all.py` 全量、长期稳定性、
 签名与发布验收照旧开放；`validate_refs` 跨 owner 合并（3.0 条/轮，最大单点）刻意排在
 本片之后。已知粗糙：`她住哪个小区` 会解析成 `lives_in` 而库内只有城市级事实
 （该问法**未**写进测试，避免把粗粒度匹配固化成契约）；覆盖度打平一律拒读

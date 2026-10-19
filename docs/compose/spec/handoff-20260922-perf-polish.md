@@ -6706,6 +6706,30 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.224 §11.4 的「真实 Provider 的 36/36 未复跑」今天复跑了（2026-07-20）
+
+路线图 §11.4 挂着「真实 Provider 的 36/36 **本轮未复跑**（读数仍是 2026-09-26 那次的）」——这项门槛
+从 2026-09-26 之后就没再跑过。今天能跑，是因为门槛用的 embedding profile
+（api.siliconflow.cn / BAAI/bge-m3 / 1024 维）**正好就是用户本机已配置的那一套**，而
+`embedding_settings_from_env()` 本来就有「环境变量 → 本地 provider-env.json」的回落（产品口径）。
+
+```text
+cd core
+uv run python scripts/eval_all.py --only c1-open-memory-retrieval-provider \\
+  --include-provider --max-provider-requests 2
+  PASS c1-open-memory-retrieval-provider: 36 passed, 0 failed, 0 skipped   EVAL_ALL_OK
+
+uv run python scripts/eval_open_embedding_retrieval.py --max-requests 2
+  cases=36 passed=36 failed=0   final_recall_at_5=1.0  false_answer_rate=0.0
+  temporal_consistency=1.0  importance 1.0/1.0  trace_completeness=1.0
+  embedding: BAAI/bge-m3 dim=1024 inputs=37 batches=[32,5] requests=2（上限 2）
+  OPEN_EMBED_RETRIEVAL_OK
+```
+
+同日离线零 Provider 词法路径也复跑一次：同样 36/36（与 2026-09-28 记录一致）。
+
+**边界**：不据此关闭 11.4——干净 Windows、真实 Shell/UI、`perf_all.py` 全量、长期稳定性、签名与
+发布验收照旧开放。成本：用户本机 embedding 额度 37 个输入 / 2 个请求。
 ## 6.223 采纳之后「她做了什么」要看得见（P-28，2026-07-20）
 
 提议里带着它说的那一步（`payload.project_id` / `next_step_id`），Core 也报得出最近步骤的阶段；但提议面板
