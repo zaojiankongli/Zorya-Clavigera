@@ -166,6 +166,13 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
         # Always present (an object even when absent), same rule as startup_blocked:
         # a field that disappears cannot be told apart from a field Core forgot.
         payload["conversion_rollback"] = conversion_rollback_status(ctx.paths)
+        # WHICH key opened the live database (P-16, 2026-07-20): "vault" | "env" |
+        # null. A database opened with the environment key is NOT held by the
+        # vault, and the panel has to be able to say that -- otherwise "已加密"
+        # is true and "保险库握着它" is a claim the file does not support.
+        from sora.store.db import db_key_source
+
+        payload["db_key_source"] = db_key_source()
         # Whether a conversion staged NOW could actually run at the next start.
         #
         # The question is "will a key exist at the next startup?". Three sources can

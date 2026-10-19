@@ -386,6 +386,19 @@ def set_db_key_resolver(resolver: Callable[[], str | None] | None) -> None:
 #: precedence itself is unchanged -- only its silence was the defect.
 _ENV_KEY_SHADOWED_WARNED = False
 
+#: Which configured source actually OPENED the live database: "vault" | "env" |
+#: None (plaintext, or no engine yet). P-16 (2026-07-20): "the vault wins" was a
+#: preference, not a fact about the file -- the key that opens the file wins (see
+#: create_engine). This records which one it was, so the surface can say it: a
+#: database opened with the ENVIRONMENT key is NOT held by the vault, and saying
+#: otherwise would be a claim the file does not support.
+_DB_KEY_SOURCE: str | None = None
+
+
+def db_key_source() -> str | None:
+    """Which configured page-key source opened the live database."""
+    return _DB_KEY_SOURCE
+
 
 def _db_key_candidates() -> list[tuple[str, str]]:
     """Every configured page-key source, as (source, key), preferred first.
@@ -468,6 +481,7 @@ async def create_engine(db_path: Path) -> AsyncEngine:
     recoverable by unsetting the variable, whereas a half-converted database is
     not.
     """
+    global _DB_KEY_SOURCE
     db_path.parent.mkdir(parents=True, exist_ok=True)
     key = _db_key()
     if key is not None:
@@ -499,8 +513,9 @@ async def create_engine(db_path: Path) -> AsyncEngine:
         # sequence (convert with SORA_DB_KEY, later create a vault, restart) into a
         # refusal to start, with the reason two layers away from the cause. A
         # preference is not a fact about the file; the file is.
+        candidates = _db_key_candidates()
+        winning_source = candidates[0][0] if candidates else None
         if db_path.exists() and db_path.stat().st_size > 0:
-            candidates = _db_key_candidates()
             source_name = {"vault": "the open vault", "env": "SORA_DB_KEY"}
             if not verify_page_key(db_path, key):
                 for other_source, other_key in candidates[1:]:
@@ -516,6 +531,7 @@ async def create_engine(db_path: Path) -> AsyncEngine:
                         source_name.get(other_source, other_source),
                     )
                     key = other_key
+                    winning_source = other_source
                     break
                 else:
                     raise DatabaseKeyRejectedError(
@@ -529,6 +545,7 @@ async def create_engine(db_path: Path) -> AsyncEngine:
                         "modified. Start with the key this database was encrypted "
                         "with, or restore a backup.",
                     )
+        _DB_KEY_SOURCE = winning_source
         kwargs = build_connect_kwargs(db_path, key)
 
         def _aiosqlite_encrypted_creator(*_a: object, **_k: object) -> object:
@@ -542,6 +559,9 @@ async def create_engine(db_path: Path) -> AsyncEngine:
             connect_args={"async_creator_fn": _aiosqlite_encrypted_creator},
         )
     else:
+        # No key at all: the database is plaintext (or not there yet). The source
+        # stays None -- there is no key to attribute.
+        _DB_KEY_SOURCE = None
         # No key available yet. If the file on disk is encrypted, opening it as
         # plaintext fails inside the codec with "file is not a database" -- an
         # unactionable traceback for a user whose vault is fine but is constructed

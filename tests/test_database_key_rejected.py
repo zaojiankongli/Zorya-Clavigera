@@ -214,6 +214,67 @@ async def test_the_conflict_is_only_resolved_when_a_key_really_opens_the_file(
     assert "vault" in message, "both configured sources must be named"
 
 
+async def test_the_source_that_opened_the_file_is_recorded(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Which key holds the database has to be knowable, not guessable.
+
+    P-16 (2026-07-20): a database opened with the ENVIRONMENT key is not held by
+    the vault, and the surface has to be able to say so -- "已加密" is true and
+    "保险库握着它" is a claim the file does not support.
+    """
+    from sora.store.db import db_key_source, set_db_key_resolver
+
+    monkeypatch.setenv("SORA_DB_KEY", GOOD_KEY)
+    set_db_key_resolver(lambda: WRONG_KEY)
+    try:
+        engine = await create_engine(encrypted_db)
+        try:
+            await apply_migrations(engine)
+        finally:
+            await dispose_engine(engine)
+        assert db_key_source() == "env", (
+            "the environment key opened the file, so that is who holds it"
+        )
+    finally:
+        set_db_key_resolver(None)
+
+
+async def test_the_vault_source_is_recorded_when_the_vault_wins(
+    encrypted_db: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from sora.store.db import db_key_source, set_db_key_resolver
+
+    monkeypatch.setenv("SORA_DB_KEY", GOOD_KEY)
+    set_db_key_resolver(lambda: GOOD_KEY)
+    try:
+        engine = await create_engine(encrypted_db)
+        try:
+            await apply_migrations(engine)
+        finally:
+            await dispose_engine(engine)
+        assert db_key_source() == "vault"
+    finally:
+        set_db_key_resolver(None)
+
+
+async def test_a_plaintext_database_has_no_key_source(
+    tmp_path: pathlib.Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No key means nothing to attribute -- the field is null, not "vault"."""
+    from sora.store.db import db_key_source, set_db_key_resolver
+
+    monkeypatch.delenv("SORA_DB_KEY", raising=False)
+    set_db_key_resolver(None)
+    path = tmp_path / "plain.db"
+    engine = await create_engine(path)
+    try:
+        await apply_migrations(engine)
+    finally:
+        await dispose_engine(engine)
+    assert db_key_source() is None
+
+
 def test_identical_sources_do_not_warn(
     monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:

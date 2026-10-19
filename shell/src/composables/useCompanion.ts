@@ -29,6 +29,8 @@ export type VaultSnapshot = {
   locked: boolean;
   last_error: string | null;
   db_encrypted: boolean | null;
+  // Which key opened the live database (P-16): "vault" | "env" | null.
+  db_key_source?: string | null;
   startup_blocked?: boolean;
   startup_block_reason?: string | null;
   conversion_needs_unlock?: boolean;

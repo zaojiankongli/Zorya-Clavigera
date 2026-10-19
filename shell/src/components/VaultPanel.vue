@@ -17,6 +17,10 @@ type VaultStatus = {
   // The vault can be unlocked over a plaintext database, so the vault state
   // alone would read as "protected" when the data on disk is not.
   db_encrypted: boolean | null;
+  // Which key opened the live database (P-16): "vault" | "env" | null. A database
+  // opened with the environment key is NOT held by the vault, and saying
+  // "保险库握着它" when it does not would be a claim the file does not support.
+  db_key_source?: string | null;
   // Whether a plaintext->encrypted conversion is staged for the next start.
   // Reported by Core from the marker file the boot path consumes, so the panel
   // survives refresh: a component-local "I clicked it" flag would forget.
@@ -222,6 +226,18 @@ onMounted(() => void refresh());
       </div>
       <p v-if="status.db_encrypted === false" class="vault-db-note" role="note">
         保险库已解锁，但数据本身仍以明文存放在磁盘上，因此锁定保险库不会使这段数据不可读。
+      </p>
+      <!-- P-16 (2026-07-20): the database is encrypted, but with the ENVIRONMENT
+           key -- so this vault does not hold it. Core reports which key opened the
+           file (db_key_source) precisely so this sentence can be said: "已加密" is
+           true, "保险库握着它" is not. -->
+      <p
+        v-if="status.exists && status.db_encrypted === true && status.db_key_source === 'env'"
+        class="vault-db-note"
+        data-testid="vault-db-key-source-note"
+        role="note"
+      >
+        这个库是用 SORA_DB_KEY 那把钥匙加密的，<strong>保险库并没有握着它</strong>——换句话说，锁定或删除保险库都不会影响它的可读性。想要保险库接管，在下面再转换一次即可。
       </p>
       <!-- P-02 decision (2026-10-19): the plaintext rollback copy is deleted right
            after the swap, so this notice should normally never render. It still does

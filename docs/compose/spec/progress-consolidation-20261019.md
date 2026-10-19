@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3180 passed / 10 skipped / 0 failed**（1772.70s，P-16 闭合 + 目标可完成之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3186 passed / 10 skipped / 0 failed**（1159.97s，P-16 尾巴进界面之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -112,7 +112,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed / 10 skipped / 0 failed（1772.70s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed / 10 skipped / 0 failed（1159.97s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -389,7 +389,8 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - 代价（实测）：正确钥匙一次验证 **median 148.76 ms**（140.30–181.32，20 次）＝与每条新加密连接同源的 SQLCipher PBKDF2；明文安装 0。
 - **决策半已闭（2026-07-20）**：不再问「两把钥匙谁优先」，改问「**哪一把能打开这个文件**」——因为偏好不是关于文件的事实，文件才是。现在 `create_engine` 在候选钥匙里逐一把关：能打开的那把**赢**，并**点名输的那把**与后果（「这个库是用另一把钥匙加密的，所以保险库并不保护它；要让保险库接管就再转换一次」）。两把都打不开时仍是**有名有姓的拒绝**，且拒绝句列出**所有已配置的来源**。
 - **为什么值得这么定**：用户按文档走就会踩到「先用 `SORA_DB_KEY` 转换、后来建了便利保险库、重启」这条常见序列——旧规则（保险库赢）把它变成**拒绝启动**，而原因离原因有两层远。现在它照常启动，并说清用的是哪一把、以及保险库因此**没有**握着这个库。
-- **代价**：多一次页读（只在两把钥匙冲突且第一把打不开时才发生）；其余路径不变。测试：`tests/test_database_key_rejected.py`（10 项，含「能打开的那把赢」与「两把都打不开仍拒绝」）。
+- **代价**：多一次页读（只在两把钥匙冲突且第一把打不开时才发生）；其余路径不变。测试：`tests/test_database_key_rejected.py`（13 项，含「能打开的那把赢」「两把都打不开仍拒绝」「db_key_source 三种状态」）。
+- **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
 
 ### P-17【P1，已修 2026-10-19】模型超时被渲染成空气泡——用户看到的是「发消息没反应」
@@ -429,7 +430,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **顺带修掉两个真问题**：① **我上一版把 Core 的类型词表记错了**（卡片写 `task/habit`，Core 真实阶梯是 `value/development/project/activity`）——一个「成长方向」的目标会被标成 Core 根本不写的词；现在按 Core 的词表标，并有测试**直接从 `life.py` 读阶梯**来校对。② **慢的一次读可以盖掉新的一次**：采纳触发两次重读（命令应答 + 广播），慢的那次读的是采纳**之前**的状态、后到就把新状态盖回去（用户刚点采纳、目标却不见了）→ 现在每次重读带令牌，**只应用最新那次**。
 - **e2e 自己也修了竞态**：它等的是「列表容器出现」而不是「那句话出现」，而容器里本来就有用户自己那条目标 → 断言在重读落地**之前**就读了列表；改成等**带那句话的列表**。（产品缺陷与测试缺陷分开记。）
 - **顺带抓到一个真布局缺陷**：卡片最初是聊天栏的**兄弟节点**，它占掉了那一栏固定高度的一部分 → **发送按钮被页脚盖住**（memory 旅程）、**掉到屏幕外**（appearance 的手机端断言）。压扁卡片不够——问题不是它多高，是它在栏外。现在卡片渲染在**可滚动的对话流里**（`ChatPane` 的 `#top` 插槽），跟着对话滚，**占不到输入区的位置**；代价是目标列表要往上滚才看得到。
-- **测试**：`tests/test_goal_surface_wiring.py` **10 项**（含词表校对、令牌守卫、卡片必须待在可滚动对话流里）；真浏览器旅程 `core/scripts/e2e_goal.py` **8 步 GOAL_UI_E2E_OK**（含「用户自己设定目标」「先放一放」两步）；五条 e2e 全过（ui 12 / memory 13 / goal 8 / model-failure 7 / appearance 14）；全量 **3180 passed / 10 skipped / 0 failed（1772.70s）**；新包 `dist/sora-portable-9/`。
+- **测试**：`tests/test_goal_surface_wiring.py` **10 项**（含词表校对、令牌守卫、卡片必须待在可滚动对话流里）；`tests/test_vault_key_source_note.py` **3 项**（Core 报字段、面板读字段、出现条件三个都要）；`tests/test_database_key_rejected.py` **13 项**（含 `db_key_source` 三种状态）；真浏览器旅程 `core/scripts/e2e_goal.py` **8 步 GOAL_UI_E2E_OK**；e2e 全过（ui 12 / memory 13 / goal 8 / model-failure 7 / appearance 14 / vault-privacy 16+6）；全量 **3186 passed / 10 skipped / 0 failed（1159.97s）**；新包 `dist/sora-portable-10/`。
 - **补上「做完了 / 先放一放」**：Core 的 `goal.status` 有完整 §4 词表而壳一次没用过 → 目标只能被设立与采纳，**不能被结束**。现在每条目标两个动作（`completed` / `paused`），放一放的目标**仍留在列表**并标「已放一放」（消失会被读成「没了」）；壳现在读四份状态、展示两份。
 - **skip 数量说明**：同一棵树在低负载下是 **9 skipped**，多出的那一个是 `test_subproc_bounds` 里「本 OS 随父进程回收子进程」的分支——那轮我同时在跑 tauri 编译，机器负载高；它不是新增测试的跳过（新增/改动的 19 项全 passed）。
 ## 5. 合并/提交计划
