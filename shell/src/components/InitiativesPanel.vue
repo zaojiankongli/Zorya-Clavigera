@@ -17,6 +17,7 @@ import type { InitiativeCandidate, InitiativeVerdict } from "../composables/useC
 const props = defineProps<{
   authed: boolean;
   candidates: InitiativeCandidate[];
+  decided: InitiativeCandidate[];
   verdicts: Record<string, InitiativeVerdict>;
   busy: boolean;
   panelError: string;
@@ -52,12 +53,25 @@ onMounted(() => {
 
     <p v-if="panelError" class="error" role="alert">{{ panelError }}</p>
 
-    <div v-if="!candidates.length" class="initiatives-empty" data-testid="initiatives-empty">
+    <div v-if="!candidates.length && !decided.length" class="initiatives-empty" data-testid="initiatives-empty">
       <BellRing :size="28" />
       <p>现在没有待处理的主动提议。早空想开口时会经过闸门，不会打扰你。</p>
     </div>
 
-    <ul v-else class="candidate-list" data-testid="initiative-candidates">
+    <!-- The proposals already answered. They used to vanish the moment you
+         decided, so the panel showed nothing afterwards and the decision left no
+         trace -- the same defect class as a goal that disappears when it is done. -->
+    <ul v-if="decided.length" class="candidate-list decided" data-testid="initiative-decided">
+      <li v-for="item in decided" :key="item.candidate_id" class="candidate-row" :data-state="item.state">
+        <div class="candidate-main">
+          <span class="candidate-kind">{{ kindLabel(item.kind) }}</span>
+          <p class="candidate-reason">{{ item.reason }}</p>
+          <span class="candidate-held">{{ item.state === "accepted" ? "已采纳" : "先不" }}</span>
+        </div>
+      </li>
+    </ul>
+
+    <ul v-if="candidates.length" class="candidate-list" data-testid="initiative-candidates">
       <li v-for="candidate in candidates" :key="candidate.candidate_id" class="candidate-row" :data-state="verdicts[candidate.candidate_id]?.allowed ? 'allowed' : 'held'">
         <div class="candidate-main">
           <span class="candidate-kind">{{ kindLabel(candidate.kind) }}</span>

@@ -43,7 +43,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   // The initiatives panel used to call useCompanion() itself -- a second WebSocket,
   // a second 2.5s core_status poll and a second reading of the SAME facts in one
   // window. It now renders the state of this instance instead.
-  initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError,
+  initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError,
   goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
@@ -182,6 +182,7 @@ function navigate(id: string) {
             v-if="view === 'initiatives'"
             :authed="authed"
             :candidates="initiativeCandidates"
+            :decided="initiativeDecided"
             :verdicts="initiativeVerdicts"
             :busy="initiativeBusy"
             :panel-error="initiativeError"

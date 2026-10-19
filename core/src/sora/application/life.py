@@ -862,6 +862,46 @@ class InitiativeStore:
             )
         return {"candidate_id": candidate_id, "state": state}
 
+    async def list_decided(self, limit: int = 10) -> list[dict[str, Any]]:
+        """The candidates the user already answered (accepted / rejected).
+
+        ``list_proposed`` only returns state='proposed', so a decided candidate
+        DISAPPEARS from the surface. The decision was recorded (the row keeps its
+        state), but the person who made it is left with nothing: the same defect
+        class as a goal that vanishes when it is finished -- an action that leaves
+        no trace. The surface needs to be able to say "已采纳 / 先不" about the
+        proposals it already handled.
+        """
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT candidate_id, kind, reason, payload, state, expires_at,
+                               source_evidence_id, created_at
+                        FROM initiative_candidates
+                        WHERE state IN ('accepted', 'rejected')
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": limit},
+                )
+            ).all()
+        return [
+            {
+                "candidate_id": r[0],
+                "kind": r[1],
+                "reason": r[2],
+                "payload": json.loads(r[3] or "{}"),
+                "state": r[4],
+                "expires_at": r[5],
+                "source_evidence_id": r[6],
+                "created_at": r[7],
+            }
+            for r in rows
+        ]
+
     async def list_proposed(self, limit: int = 10) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (

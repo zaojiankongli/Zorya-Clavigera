@@ -314,6 +314,11 @@ export function useCompanion() {
   // the float bubble. The gate verdict is Core-owned (initiative.arbitrate);
   // this surface only mirrors it — acceptance/rejection stays a Core decision.
   const initiativeCandidates = ref<InitiativeCandidate[]>([]);
+  // The proposals the user already answered. A decided proposal used to vanish
+  // from the surface: the decision was recorded in the store, but the panel showed
+  // nothing afterwards, so the person who answered it had no trace -- the same
+  // defect class as a goal that disappears when it is finished.
+  const initiativeDecided = ref<InitiativeCandidate[]>([]);
   const initiativeVerdicts = ref<Record<string, InitiativeVerdict>>({});
   const initiativeBusy = ref(false);
   const initiativeError = ref("");
@@ -367,6 +372,8 @@ export function useCompanion() {
       const reply = await send("initiative.list", {}, ["initiative.state"]);
       initiativeCandidates.value =
         (reply.payload.candidates as InitiativeCandidate[] | undefined) ?? [];
+      initiativeDecided.value =
+        (reply.payload.decided as InitiativeCandidate[] | undefined) ?? [];
       await arbitrateInitiatives(initiativeCandidates.value);
     } catch (cause) {
       // The decision surface says its failures out loud: a stale list is not
@@ -383,12 +390,13 @@ export function useCompanion() {
     initiativeError.value = "";
     try {
       await send("initiative.decide", { candidate_id: candidateId, accept }, ["initiative.state"]);
-      initiativeCandidates.value = initiativeCandidates.value.filter(
-        (c) => c.candidate_id !== candidateId,
-      );
       const next = { ...initiativeVerdicts.value };
       delete next[candidateId];
       initiativeVerdicts.value = next;
+      // Re-read instead of removing the row locally: the decided list comes from
+      // Core (it is the record), and a locally-removed row would leave the panel
+      // with no trace of the decision at all.
+      await refreshInitiatives();
     } catch (cause) {
       initiativeError.value = String(cause);
       // The decide failed in Core: re-read so the panel never shows a state
@@ -1166,7 +1174,7 @@ export function useCompanion() {
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,
-    initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
+    initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
     refreshInitiatives, decideInitiative,

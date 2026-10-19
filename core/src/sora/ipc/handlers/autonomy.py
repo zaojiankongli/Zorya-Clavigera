@@ -576,7 +576,13 @@ async def initiative_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.initiatives is None:
         return make_error("unavailable", "initiatives not initialized")
     items = await ctx.initiatives.list_proposed()
-    return make_conversation_event("initiative.state", {"candidates": items})
+    # The decided ones travel with the same answer: a proposal the user already
+    # handled must not vanish from the surface (it is still in the store, but the
+    # panel had nothing to show for it).
+    decided = await ctx.initiatives.list_decided()
+    return make_conversation_event(
+        "initiative.state", {"candidates": items, "decided": decided}
+    )
 
 
 async def initiative_arbitrate(ctx: Any, envelope: Envelope) -> Envelope:
