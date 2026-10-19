@@ -2545,6 +2545,24 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（U1 实测：sealed 窗口是 USABLE-BUT-CONFUSING —— 不用退回 §3.A）**：
+S2b 默认关的唯一理由是设计 §3.D 的**证伪条件**（壳若在"Core READY 但没有 store"下给不出可用
+解锁屏，就该退回 §3.A）。本轮**只量不改**：真隐私库 + 真暂存标记 + `SORA_SEALED_BOOT=1` 的真 Core
++ 真浏览器（新探针 `core/scripts/probe_sealed_window.py` + `shell/e2e/sealed-window.probe.mjs`），
+**12 项机器观测 + 5 张截图**。**正面结论**：sealed 启动不是死路——用户走
+**设置 → 隐私与保险库 → 输入密码 → 解锁**，同一条 socket 随后被装配好的运行时接管、
+**聊天真的来回**（离线模型回了话）、**暂存的转换在这次启动里就落盘**（`PLAINTEXT → ENCRYPTED`，
+`marker_left=False`）；**§3.A 备选不需要**。**四个已量到的呈现缺陷 = S4 工作清单**：
+W1 sealed 窗口被渲染成**应用级错误**（红条 `Error: 该能力当前不可用（技术原因：conversation not initialized）`），
+落地页也不提示"保险库需要解锁"；W2 那条错误条**过期**（解锁成功后仍在，直到下一次成功命令才消失）；
+W3 保险库面板的"数据库"行**过期**（状态取自解锁应答，而应答在完成之前组装）；
+W4 面板那句"**已记录：将在下次启动时把数据库转为加密文件**"在 S2b 打开后就是假的（本次会话就会落）。
+另与 S3 相邻：`conversion_supported` 目前只看 `SORA_DB_KEY`/便利库，隐私库这条路径也该算"支持"。
+**边界**：本片零产品行为改动（探针显式设开关，默认路径、矩阵七例、既有旅程全不变）；
+判决由脚本按**预先写好的规则**算出（`verdict()`），不是读图印象；探针**不进任何门禁**（按需运行，
+代价"没人跑就等于没人验"已知并写进文档）。见
+`docs/compose/spec/sealed-window-u1-measured-20261019.md`。
+
 **同日增量（隐私库转换 S2b：引擎在解锁之后才建 —— 转换首次真的落盘）**：
 从 §6.173 起十几轮交接反复写着"**核心缺陷仍未修：隐私库的转换依然永远不落**"。
 S2b 把它接上：需要 key、没有 key、但有 key 来源时，**先不建任何东西**——
@@ -4273,3 +4291,40 @@ shell build 免跑，理由记录于各 [S5]）；ruff **0.16.8**（与 uv.lock 
 （38 migrations）；`generate_protocol.py` 重生成**逐字节一致（零漂移）**。
 真实 Provider、干净机、签名、原生实测仍未跑，11.4/11.10 验收状态不变；
 H1–H6 保持等待用户/外部条件。
+
+
+**同日增量（全量套件的两条红：一条是真丢了的覆盖，一条是栅栏误报）**：接手时 `uv run pytest -q`
+是 **3104 项 2 red**，两条都不是产品缺陷，但性质不同。① `test_conversion_entrance_ui.py::
+test_the_journey_that_found_it_still_asserts_it` 是一条**静态守卫**，它读
+`shell/e2e/vault-privacy.e2e.mjs` 源文本，要求出现 `data-testid="vault-convert-failed"` 与步骤名
+`a deferral is not ALSO reported as a failure`。S4 把这条 journey 从 11 步重写成 14 步时
+**整段删掉了 Phase B**（那次写 outcome 文件 + 点「下次启动时加密数据库」），也把这两个字符串
+一起带走——于是「deferral 不得同时被报成 failure」（2026-10-18 **看截图才发现**的自相矛盾）
+**失去了机器守护**。删除在行为上是对的（sealed 路径现在**在本次启动内消费**暂存的转换，
+旧断言在该形状里不可达），所以修法是断言**该形状真正支持的规则**：解锁后 failed 与 deferred
+两个 testid 的 count **都为 0**（旧形状的 `deferred === 1` 覆盖**没有替代者**，如实记在切片文档）。
+真跑 `e2e_vault_privacy.py`：**14 步全 PASS**，新增步读数 `failed=0 deferred=0`。
+② `test_reply_hold.py::test_hold_vocabulary_stays_about_presence` 第 232 行是**裸子串**
+`"reason?: string" not in companion`；W1 新增的 `startup_block_reason?: string | null`
+（Core 自己的封闭词表）以 `reason` 结尾而误中。先数后改（全文只有那一行含 `reason?:`，
+且是**带前缀**的），再把栅栏收窄到它本来要禁的**裸**字段
+（`(?<![A-Za-z0-9_])reason\?:`），`startup_block_reason`/`reason_code` 不再触发、
+裸 `reason?:` 仍触发；变异证明它还是活的（插入裸字段 → 该测试 1 failed；还原后逐字节相同）。
+另外清掉 S4 重写的死代码残渣：`prepareState` 仍打印 `PATHS {...}` 但无人再读
+（`outcomeFile`/`writeFileSync` 各只剩 1 次声明）。**没有动任何产品代码。**
+见 `docs/compose/spec/red-suite-repair-after-sealed-window-20261019.md`。
+
+
+**同日增量（工作树合并与一条未还原的变异：先跑门禁再信文档）**：本轮先把散在工作树里的
+U1/S4/sealed 解锁屏、GUI 失败可见性、WebView2 档案目录回退、前端两片与错误文案，按文件边界合并为
+**3 个提交**（Rust 侧 / Core+壳 sealed / 前端一次收口）；合并前发现并修掉一条**未还原的单行变异**：
+`run()` 里 `apply_webview_data_dir_override(&root)` 只剩 `// MUTATION: call removed`，
+`cargo test` 是 **52 passed / 1 failed**，唯一红恰是 S4 复核补的接线源码断言（它这次替产品挡了下来）。
+恢复调用后 **53 passed / 0 failed**，真启动探针 **SHELL_VISIBILITY_OK**（两次 33/40、35/40 可见，
+0 个 `#32770`，回退目录 254 个文件）。同文件一个字面量 NUL 改为 `\u{0}`（否则工具把 lib.rs 当二进制），
+新增 `tests/test_source_hygiene.py` 扫 `MUTATION:` 与 NUL；探针自身在 pin 失败时把
+`core/tmpqho9rlmw` 留在工作树，被 `test_temp_root.py` 抓到，已改为 `mkdtemp` + `remove_leftover`。
+最终同一棵树：全量 pytest **3090 passed / 9 skipped / 0 failed**；ruff 全范围绿；`pnpm build` 1996 modules；
+`cargo test` 53；`e2e_vault_privacy` 14 步、`e2e_ui` 12 步、`e2e_appearance` 11 步全过；
+`perf_all --quick` PERF_ALL_OK（仅冻结产物陈旧告警）。开放问题与优先级见
+`docs/compose/spec/progress-consolidation-20261019.md`（P-00 已修，P-01/P-02 仍需真人/产品决策）。

@@ -435,4 +435,3 @@ kill 后：POST_KILL_SHELL_ALIVE=0 / python -m sora 残留 0 / webview2 残留 0
 5. T5 **没有重跑 pnpm build**（T4 没碰前端；T3 里 PNPM_BUILD_EXIT=0 仍然有效），也没有重跑 T1 的 8 条变异矩阵——T5 的定向检查是「新旧修订同输入对照 + 单次真启动」。
 6. 沿用 T3 的观察项：报告里「窗口 main: 存在, is_visible() 读取失败」与 EnumWindows 的 ABSENT 不一致（Tauri 注册表 vs 原生 HWND），可能轻微误导用户；未判缺陷。
 7. 时间/数量有运行间方差（本次 +3.0s 与默认 +20.0s 是同一机制的不同配置）。
-

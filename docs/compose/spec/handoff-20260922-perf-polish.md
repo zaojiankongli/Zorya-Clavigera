@@ -6706,6 +6706,65 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.189 合并工作树时抓到一条未还原的变异（2026-10-19）
+
+本轮任务是把散落的切片合并成可提交的历史，并开始处理开发中遗留的问题。**先跑门禁再信文档**这条
+纪律当场兑现：`cargo test` 报 **52 passed / 1 failed**，唯一红是
+`webview_data_dir_wiring_tests::run_actually_calls_the_webview_data_dir_override`。追下去发现
+`shell/src-tauri/src/lib.rs` 的 `run()` 里，上一轮复核做单行变异时删掉的调用**没有还原**：
+
+```rust
+let root = data_root();
+// MUTATION: call removed
+let core = core_dir();
+```
+
+纯函数单测全绿、仓库门禁也绿——只有那条源码断言看见了。恢复
+`apply_webview_data_dir_override(&root)` 后 **53 passed**；同文件一个字面量 NUL
+（`"SoraVaultWatch<NUL>"`）让编辑工具把 lib.rs 当二进制，改成等价 `\u{0}` 转义。
+新增 `tests/test_source_hygiene.py`（3 项，含正对照）扫产品源码里的 `MUTATION:` token 与 NUL 字节。
+
+真启动补跑：`verify_shell_visibility.py` 两次 **SHELL_VISIBILITY_OK**（33/40、35/40 可见，
+0 个 `#32770`，1 个 msedgewebview2，回退目录 254 个文件）。第一次跑完却把
+`core/tmpqho9rlmw` 留在了工作树，被 `test_temp_root.py` 抓到（它同时提示"可能是并发运行的
+临时目录"）；根因是 ad-hoc 子进程里 `pin_scratch_root()` 所有候选都不可写、tempfile 回落到
+`os.curdir`，而 `ignore_cleanup_errors=True` 静默留下目录。改成
+`mkdtemp(prefix="sora-shell-visibility-")` + `finally: remove_leftover(tmp)`，pin 失败时打印
+`SCRATCH_ROOT_IN_WORKTREE`；复跑无残留、`test_temp_root.py` 单跑 **19 passed**。
+
+最终同一棵树：全量 pytest **3090 passed / 9 skipped / 0 failed**（1064s）；ruff 绿；
+`pnpm build` 1996 modules；`cargo test` 53；三条 e2e（vault 14 / ui 12 / appearance 11）全过。
+工作树按文件边界合并为 3 个提交。开放问题清单与提交分组见
+`docs/compose/spec/progress-consolidation-20261019.md`。见
+`docs/compose/spec/source-mutation-left-in-worktree-20261019.md`。
+
+## 6.188 U1 实测：sealed 窗口 USABLE-BUT-CONFUSING（2026-10-19）
+
+S2b 默认关的唯一理由是设计 §3.D 的证伪条件：**壳若在"Core READY 但没有 store"的窗口里给不出
+可用解锁屏，就该退回 §3.A**。本轮**只量不改**——真隐私库 + 真暂存标记 + `SORA_SEALED_BOOT=1`
+的真 Core + 真浏览器。工具：`core/scripts/probe_sealed_window.py`（准备安装 + 算判决）+
+`shell/e2e/sealed-window.probe.mjs`（真浏览器）。**是测量不是门禁**：判决不好不会变红，
+它只不许报告没观测到的东西。
+
+**12 项观测**（全部机器读数）：壳照常渲染；**应用级红条** `Error: 该能力当前不可用
+（技术原因：conversation not initialized）`；设置 → 隐私与保险库**可达**，状态"已锁定"，
+**有解锁控件**；**从 UI 解锁成功**；解锁后**聊天真的来回**（离线模型回"（离线模式）我听到了"）；
+`banner_after_unlock` **仍是过期红条**、`banner_after_chat` 为空（成功命令后才清）；
+`vault_db_row_after_unlock` 仍写"未加密（明文文件）"（状态取自解锁应答，而应答在完成之前组装）；
+`page_errors=[]`；**文件：库 PLAINTEXT → ENCRYPTED，marker_left=False**。
+截图 `dist/sealed-window/01..05*.png`。**判决 USABLE-BUT-CONFUSING**（规则在 `verdict()`，可核）。
+
+**正面结论**：sealed 启动不是死路，**§3.A 备选不需要**——用户从既有 UI 就能走通
+"解锁 → 运行时接管同一条 socket → 聊天可用 → 转换落盘"。
+**要补的是呈现**，四条写进 S4 工作清单：W1 窗口被渲染成错误、落地页不提示解锁；
+W2 错误条过期；W3 面板数据库行过期；W4"将在下次启动时转换"这句在 S2b 打开后就是假的。
+另：`conversion_supported`（`continuity.py`）该把隐私库这条路径算进来（S3）。
+
+**边界**：零产品行为改动（探针显式设开关；默认路径、矩阵七例、既有旅程全不变）；
+探针**不进任何门禁**，按需运行——"没人跑就等于没人验"这个已知代价写进了文档与路线图；
+我只测到"过期红条会被下一次成功命令清掉"，**没有**测"用户不操作时它会不会自己清"。
+见 `docs/compose/spec/sealed-window-u1-measured-20261019.md`。
+
 ## 6.187 隐私库转换 S2b：引擎在解锁之后才建 —— 转换首次真的落盘（2026-10-19）
 
 **这是十几轮交接里那句"核心缺陷仍未修：隐私库的转换依然永远不落"被真实读数推翻的一次。**

@@ -1,0 +1,419 @@
+---
+feature: progress-consolidation-20261019
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest 3090 passed / 9 skipped / 0 failed；ruff/pnpm build/cargo test/doc_claims/协议零漂移/三条 e2e 全过；工作树按文件边界合并为 3 个提交）
+updated: 2026-10-19
+baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
+sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
+---
+
+# 进度与问题汇总（2026-10-19）
+
+## 0. 取证边界
+
+- 本文只做**汇总**：读 git、读文档、读 Lead 留在 `dist/` 的后台日志。**没有**运行 pytest / ruff / `pnpm build` / `cargo test` / 任何 e2e。
+- 每条结论都能回到来源；看不到的写「未确认」。数值读数分三类来源：① 切片文档（作者自报）② 独立验证者文档（明确不采信实现者）③ `dist/` 日志（Lead 的后台 job 输出）。
+- 本轮唯一写入是本文件。没有 `git add`/`commit`/`checkout`，没有删除任何文件。
+
+## 0.1 本轮 Lead 的复核更新（2026-10-19 13:2x–13:5x）
+
+本节由 Lead 在汇总稿之后补写：只记录**本轮真实跑过**的读数与**本轮改动**，不改动 §1–§3 的转引结论。
+
+- **P-00（P0，已修并经真启动复核，本轮最重要）**：`shell/src-tauri/src/lib.rs` 的 `run()` 里，`apply_webview_data_dir_override(&root)` 被一条**未还原的变异**替换成了 `// MUTATION: call removed`。`cargo test` 当时是 **52 passed / 1 failed**，唯一红的是
+  `webview_data_dir_wiring_tests::run_actually_calls_the_webview_data_dir_override`——即 S4 复核时为「接线没人看」补的那条源码断言，这次真的替产品挡住了。恢复调用后 **53 passed / 0 failed**。
+  同一文件还有一个**字面量 NUL 字节**（`"SoraVaultWatch<NUL>"`），导致编辑工具把 `lib.rs` 当二进制拒绝改写；已改为等价转义 `\u{0}`，文件 NUL 计数为 0。
+  修复后真启动探针 `verify_shell_visibility.py` **SHELL_VISIBILITY_OK**：33/40 采样可见、0 个 `#32770`、1 个 webview 子进程、回退目录 254 个文件、override 行存在。
+  详见 `source-mutation-left-in-worktree-20261019.md`；新增栅栏 `tests/test_source_hygiene.py`（3 项，含正对照）。
+- **本轮真实读数**（同一棵工作树）：
+  - `pnpm build`：**exit 0**，1996 modules，1.22s（`dist/lead-pnpm-build-20261019b.log`）；
+  - `cargo test`（`shell/src-tauri`）：修复变异前 52/1，修复后 **53 passed / 0 failed**；
+  - `uv run ruff check src ../tests scripts ../scripts`：**All checks passed**（先修掉 `verify_shell_visibility.py:159` 的 E501：把长行拆成 `fallback_file_count`）；
+  - `uv run python scripts/doc_claims.py`：**DOC_CLAIMS_OK**；
+  - `uv run python scripts/generate_protocol.py`：重生成后 `git status` 对 `packages/protocol` 无改动（**零漂移**）；
+  - 全量 `pytest`：本轮后台重跑，读数见 §1.6（跑完回填；跑完之前不得称为绿）。
+- **更正 §1.4 / P-09 的现场判断**：13:40 出现的 `source-mutation-left-in-worktree-20261019.md`、`tests/test_source_hygiene.py`，以及 `$null` / `core/uv-*.lock` 的消失，**都是本轮 Lead 自己做的**（清理垃圾 + 修复变异）。从 13:20 起**没有观察到第二个写入者的活动**；提交仍坚持显式路径，但理由是"历史上有过多会话共享树"，不是"此刻有人在并发写"。
+- **提交分组据此收敛为 4 个提交**（A 独立；D、E 并入 B；C 独立；F 文档），见 §5。
+
+## 1. 基线
+
+### 1.1 分支与 HEAD
+
+- 分支 `refactor/arch-alignment`，HEAD `af9f2f0`（feat(core): 隐私库转换 S2b —— 引擎在解锁之后才建，暂存转换首次真的落盘（开关默认关））。
+- `git log --oneline -15` 覆盖 2026-10-17–19；与本轮主题相关的**已提交**节点：
+  - `af9f2f0` S2b；`2ced4c4` S2a（`assemble_runtime` + `CoreContextHolder`）；`b6d8e09` S1（`preflight_store`/`finish_store`）；
+  - `887c4da` 桌面窗口什么都不显示的**文档**切片（WebView2 从未启动，壳把失败藏起来）；
+  - `da59cdb` 网关/适配器错误值的 33 码 + 7 状态中文映射（壳侧文件仍在树上，见 1.2）；
+  - `6f2bd46` 路线图与交接刷新 + 未提交工作树的提交计划（`commit-plan-20261019.md` 已入库）。
+- 结论：**S1/S2a/S2b 与网关文案主体已提交；U1 实测、S3/S4、GUI 失败可见性、WebView2 回退、前端两片、red-suite 修复全部还在工作树**。
+
+### 1.2 未提交（工作树）
+
+`git diff --stat`：**30 files changed, 2783 insertions(+), 286 deletions(-)**。按主题分：
+
+| 主题 | 文件（工作树） | 规模（行） |
+| --- | --- | --- |
+| sealed boot S3/S4（Core） | `core/src/sora/app.py`、`config.py`、`ipc/handlers/continuity.py`、`ipc/server.py` | 31 / 42 / 90 / 12 |
+| sealed boot S3/S4（验证脚本） | `core/scripts/verify_sealed_boot.py`、`verify_vault_boot_matrix.py` | +19 / 35 |
+| sealed boot S4（壳） | `shell/src/App.vue`、`components/VaultPanel.vue`、`composables/useCompanion.ts` | 138 / 33 / 115 |
+| GUI 失败可见性 + WebView2 回退 | `shell/src-tauri/src/lib.rs`、`Cargo.toml` | **1696** / 1 |
+| 前端性能/运行时 | `shell/src/avatar/cubismRenderer.ts`、`components/AvatarStage.vue`、`ChatPane.vue`、`InitiativesPanel.vue`、`PresenceScene.vue`、`ProviderConfig.vue`、`RecentActivityCard.vue`、`shell/index.html`、`shell/float.html`、`shell/vite.config.ts` | 81/35/15/48/9/23/9/11/11/8 |
+| e2e | `shell/e2e/vault-privacy.e2e.mjs`（S4 重写 11→14 步）、`appearance.e2e.mjs` | 223 / 7 |
+| 测试 | `tests/test_sealed_boot_s2b.py`、`test_vault_stage_conversion_ipc.py`、`test_vault_matrix_verifier_bookkeeping.py`、`test_reply_hold.py`、`test_core_context_contract.py` | 124/110/57/14/5 |
+| 文档 | `docs/spec/sora-overall-plan.md`（+40）、`docs/compose/spec/handoff-20260922-perf-polish.md`（+27） | |
+
+**两个「stat-dirty」文件**（`git status` 显示 modified，`git diff` 为空，无内容可提交）：
+`core/src/sora/application/shared_project.py`、`core/src/sora/presence/agenda.py`。同一现象已记在 `docs/compose/spec/commit-plan-20261019.md` §3。
+
+### 1.3 未跟踪（20 项，截至 13:35）
+
+- 脚本 3：`core/scripts/probe_sealed_window.py`（U1 探针）、`core/scripts/verify_shell_visibility.py`（真启动可见性，184 行，**零引用**）、`shell/e2e/sealed-window.probe.mjs`；
+- 启动辅助 2：`run-app-sandbox-safe.ps1`（把 `LOCALAPPDATA` 指到仓库内可写副本）、`run-app-current-core.ps1`（用当前源码的 Core 覆盖陈旧冻结包）；
+- 壳源码 2：`shell/src/avatar/cubismCore.ts`（Live2D 全局脚本的唯一加载点）、`shell/src/lib/coreErrorText.ts`（26 码 → 中文）；
+- 测试 1：`tests/test_core_error_text_covers_codes.py`；
+- 文档 12：`docs/compose/spec/` 下的 `core-error-text-at-the-shell-boundary-20261018.md`、`frontend-perf-slice-20261019.md`、`frontend-runtime-slice-20261019.md`、`gui-failure-baseline-20261019.md`、`gui-failure-not-silent-20261019.md`、`gui-failure-verification-20261019.md`、`privacy-vault-conversion-design-20261019.md`、`red-suite-repair-after-sealed-window-20261019.md`、`sealed-window-s4-verification-20261019.md`、`sealed-window-u1-measured-20261019.md`、`webview-data-dir-fallback-20261019.md`、`webview-data-dir-verification-20261019.md`；
+- 13:40 再复查时列表多出 2 项，**不是我创建的**：`docs/compose/spec/source-mutation-left-in-worktree-20261019.md`、`tests/test_source_hygiene.py`（见 1.4）；本文件自身也是未跟踪项。
+
+### 1.4 并发写入者与垃圾文件（读到的现场）
+
+- 13:22 第一次 `git status --short` 里有 `?? $null` 与 `?? core/uv-b2179e51a6f233ae.lock`；13:35 复查两者**已不在列表**（不是我删的——本轮只读）。
+- `commit-plan-20261019.md` §0 记录过「HEAD 在核对过程中自己前进」「`shell/src` 下 8 个文件 15 分钟内被改」，结论是**工作树里有第二个写入者**，所以提交只能 `git add -- <显式路径>`。
+- 本轮同样观察到文档在持续追加：`docs/spec/sora-overall-plan.md` 与 handoff 的最新增量（§6.188 / 11.6 U1 段）比 `commit-plan-20261019.md` 记录的版本多。
+- **最直接的证据**：13:40 复查时未跟踪列表多出 `docs/compose/spec/source-mutation-left-in-worktree-20261019.md` 与 `tests/test_source_hygiene.py` —— 它们的主题（源码变异残留、源码卫生）与本文无关，是另一个写入者在核对窗口内新建的。
+
+### 1.5 现有的验证读数（都是别人跑的，不是本轮）
+
+| 门 | 最近读数 | 来源 | 备注 |
+| --- | --- | --- | --- |
+| 全量 pytest（修复前） | 2 failed / 3085 passed / 9 skipped，1031s | `dist/lead-pytest-1.log`（12:27） | 两条红见 P-05；与 `red-suite-repair-…` §0 的 3104 项 2 red 一致 |
+| 全量 pytest（修复后） | **3087 passed / 9 skipped / 0 failed**，961s | `dist/lead-pytest-2.log`（12:47） | 与 `red-suite-repair-…` §4 自报一致 |
+| 全量 pytest（当前重跑） | **未知**：日志只到 9% | `dist/lead-pytest-20261019b.log`（13:22 起） | 后台仍在跑；**不得当成绿** |
+| ruff | 1 条 E501：`core/scripts/verify_shell_visibility.py:159`（102>100） | `dist/lead_ruff.txt`（13:11） | 该文件现在第 160 行是 `fallback_dir_files` 变量（58 字符），**修复在树上但没有修复后的 ruff 读数** |
+| `pnpm build` | ✓ built（1.22s） | `dist/lead-pnpm-build-20261019b.log`（13:22:59） | 12:10 另有一次同样成功 |
+| `e2e_ui` | 12 步 `UI_E2E_OK` | `dist/lead-e2e-ui.log`（12:53） | |
+| `e2e_vault_privacy` | **14 步** `VAULT_PRIVACY_E2E_OK` | `dist/lead-e2e-vault-2.log`（12:49） | S4 重写后从 11 步升到 14 步 |
+| `cargo test` | 44 passed（GUI 片）→ 52 → **53 passed** | `gui-failure-not-silent-…` §5、`webview-data-dir-fallback-…` §4/§5.1 | 仓库门禁 `shell_cargo_test.py` 报 `CARGO_TEST_OK` |
+| 真 Core 端到端（sealed） | 8/8（S2b 片）→ S4 复验时同一脚本 **10/10** | `sealed-boot-s2b-conversion-lands-…` §4.1、`sealed-window-s4-verification-…` §6 | 含 `PLAINTEXT → ENCRYPTED`、`marker_left=False` |
+
+### 1.6 本轮 Lead 补跑的读数（回填）
+
+| 门 | 本轮读数 | 产物 |
+| --- | --- | --- |
+| ruff | **All checks passed**（ruff 0.16.8；修掉 E501 后） | 本轮终端输出 |
+| pnpm build | **exit 0**，1996 modules，1.22s | `dist/lead-pnpm-build-20261019b.log` |
+| cargo test | **53 passed / 0 failed**（恢复 `apply_webview_data_dir_override` 后） | `dist/lead-cargo-test-20261019c.log` |
+| 真启动可见性 | **SHELL_VISIBILITY_OK**：两次 33/40、35/40 可见，0 弹窗、254 个回退文件 | `verify_shell_visibility.py` 本轮终端输出 |
+| e2e_vault_privacy | **14 步 PASS**，`VAULT_PRIVACY_E2E_OK` | `dist/lead-e2e-vault-20261019c.log` |
+| e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
+| e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；最终干净重跑：**3090 passed / 9 skipped / 0 failed**（1064s） | `dist/lead-pytest-20261019b.log` / `-c.log` |
+
+
+## 2. 已交付能力（按路线图 §11.1–§11.9）
+
+判定口径：**已验证** = 有真实入口 + 机器读数；**部分验证** = 本地/替身路径已验、真实条件未验；**未验证** = 只有设计或只有静态读码。
+
+### §11.1 C1 记忆可靠性与用户控制 —— 本地切片已验证（部分）
+
+显式事实编码、多值偏好、字面中文检索、来源查看、遗忘事务与 revision 边界已落地；`KNOWN_UNCOVERED_PROPAGATION` 已清零。
+**未验证**：类人深度记忆、语义改写召回、整条消息粒度之外的逐项派生重算。证据：`docs/spec/sora-overall-plan.md` §11.1「当前限制」段。
+
+### §11.2 统一认知提交 —— 本地切片已验证（首版纵向）
+
+`CognitiveCommitter.commit_many` 单事务 CAS、带类型来源校验、失败整体回滚已落地；模型上下文读同一已提交状态。**未验证**：cycle 生命周期、跨模块 proposal 依赖图、用户可见解释链 UI。证据：§11.2 交付进展末句。
+
+### §11.3 Episode 与多视角评价 —— 本地切片已验证
+
+Episode 建/续、多视角追加重评、遗忘关闭经历、故事不写成用户事实均有定向测试。**未验证**：用户可见修正历史、真实跨日重启证据。证据：§11.3 交付进展末句。
+
+### §11.4 深度检索/未来意图/可重建索引 —— 带限制验收
+
+Provider 质量门槛达标、salience 与 vector 面多轮收口、E1–E4 已闭。**未验证**：开放域语义检索与真实 Provider 复跑。证据：§11.4 节标题 + 2026-10-10 收口段「仍未做：真实 Provider 复跑、干净 Windows 机、签名」。
+
+### §11.5 共同项目/关系约定/跨日生活 —— 进行中（首个 Core 纵向已验证）
+
+D2 的 Core/壳/评测面已闭合（近况卡、`project.step.state` 消费、生活轴三片、活动结果分类、step checkpoint）。**未验证**：D4 原生实测（需真人）、真模型下「生活状态影响语气」、真实跨日使用。证据：§11.5 状态快照（2026-10-10）。
+
+### §11.6 Vault 锁定/加密存储/恢复 —— 进行中，本轮变化最大
+
+- **已验证**：便利库/隐私库 × 明文/加密 × 转换标记的**七例启动矩阵**（`VAULT_BOOT_MATRIX_OK`）；顺序修复后「便利库 + 标记 → 转换真的落盘」；`SORA_DB_KEY` 配明文库的**可读拒绝**。证据：`vault-before-engine-ordering-20261018.md`、`vault-boot-matrix-verifier-20261018.md`、`db-key-on-plaintext-refusal-20261017.md`。
+- **已验证（新，未提交）**：S2b sealed boot 下**解锁后同进程完成转换**（真 Core 8/8，S4 复验 10/10）；U1 真渲染 12 项观测，判决 `USABLE-BUT-CONFUSING`；S4 实现 + 独立复验 V1–V9 全 PASS、AFTER 两次运行 24 项 OBS 逐键相同、判决升为 `USABLE`。证据：`sealed-boot-s2b-20261019.md`、`sealed-window-u1-measured-20261019.md`、`sealed-window-s4-verification-20261019.md`。
+- **已在树上但未提交**：`sealed_boot_enabled()` 默认翻到 **ON**（`core/src/sora/config.py` 未提交差异，docstring 明写「ON by default since S4」），`SORA_SEALED_BOOT=0` 保留旧路径；`conversion_supported` 改成区分 `SORA_DB_KEY` / 便利库 / **隐私库需解锁**（`continuity.py`）。
+- **未验证**：S5 崩溃注入；转换后**明文回滚归档**的产品语义（P-02）；`startup_unlock()` 提前是否依赖 engine；两个 `VaultService` 实例的一致性。证据：`privacy-vault-conversion-design-20261019.md` §5 R5/R8、§7 U4/U6/U7。
+
+### §11.7 实际音频 —— 进行中（链式纵向已验证）
+
+链式语音、打断、E8 口型与 speaking 生命周期已闭（appearance e2e 11 步）。**未验证**：真实 ASR 听写/试听九步人工清单、真机目视、真 viseme。证据：§11.7 状态快照。
+
+### §11.8 实际形象/窗口迁移/安静共处 —— 进行中
+
+共同注意/共处/SharedActivity 事实层与壳面（E9）已闭；原生双窗此前可用。**未验证**：真实资产口型、干净机多窗、指涉链解析（未立项）。证据：§11.8 状态快照 + 2026-10-10 增量。
+
+### §11.9 有证据的成长与长期保留 —— 进行中
+
+身份版本化、反思候选确认/驳回、保留与归档恢复、引用注入（E6）已闭。**未验证**：真实模型是否善用引用（F1）、30/90 天仿真。证据：§11.9 与 §11.10 验收段。
+
+### §11.10 发布验收 —— 开放
+
+干净 Windows、旧版真实数据迁移、双机加密恢复、正式签名渠道、跨日真实试用**全部未做**；`release-readiness-20260927.md` 是本地可准备项盘点。证据：§11.10。
+
+## 3. 最近切片索引（2026-10-15 – 10-19，按主题）
+
+状态一句话取自各文件自己的 `status:` 行（或首段结论）；路径相对于 `docs/compose/spec/`。
+
+### 3.1 vault 转换链（11.6 主线，10-17 – 10-18）
+
+| 切片 | 状态一句话 |
+| --- | --- |
+| `plaintext-to-encrypted-conversion-20261017.md` | 新原语（库层）；**未接启动** |
+| `converted-database-adoption-20261018.md` | 受控采纳（7 测试）；**未接启动** |
+| `staged-conversion-wiring-20261018.md` | 接进 boot 路径，能力首次可达（8 测试） |
+| `vault-stage-conversion-ipc-20261018.md` | IPC 入口接通，真 WS 端到端（3 测试） |
+| `vault-before-engine-ordering-20261018.md` | **修复**：原本「上锁 + 死功能」，矩阵 5/5 |
+| `vault-boot-matrix-verifier-20261018.md` | 启动矩阵**固化**（7/7），隐私两例由推断变实测 |
+| `conversion-supported-after-order-fix-20261018.md` | 修回「功能可用而 UI 说不可用」的反向缺陷（4 测试） |
+| `conversion-failure-visible-20261018.md`、`conversion-failure-notice-readable-20261018.md` | 转换结果落 `last_conversion`；英文诊断移出主句（真渲染 PHASE B） |
+| `privacy-vault-render-verified-20261018.md` | 真渲染两条断言成立，并抓出「失败/延后」自相矛盾并修 |
+| `privacy-vault-does-not-encrypt-20261017.md` | 缺陷确认未修；天真修法实测会砸坏安装 |
+| `privacy-vault-conversion-limitation-20261018.md` | 只量限制、只做诚实呈现（4 测试） |
+| `conversion-crash-windows-20261018.md` | 修掉「转换成功却报失败」的断电窗口（3 测试） |
+| `rollback-archive-completeness-20261018.md` | 回滚归档漏 WAL 行的静默丢数据，已修（2 测试） |
+| `vault-rekey-entrance-20261017.md` | rekey 入口，真 Core 8 项全过 |
+| `vault-status-reports-db-encryption-20261017.md` | 状态上报 `db_encrypted`，顺带堵一个泄漏 |
+
+### 3.2 sealed boot（10-19，S1 → S4）
+
+| 切片 | 状态一句话 |
+| --- | --- |
+| `privacy-vault-conversion-design-20261019.md` | **仅设计**：不建 engine、推迟装配；未实现未运行 |
+| `sealed-boot-s1-store-preflight-20261019.md` | S1 落地：拆分判定/完成 + 单实例 VaultService（8 测试，矩阵七例不变） |
+| `sealed-boot-s2a-assembly-and-holder-20261019.md` | S2a 落地：抽出 `assemble_runtime` + `CoreContextHolder`（3+1 测试，全量 3081） |
+| `sealed-boot-s2b-conversion-lands-20261019.md` | S2b 落地：解锁后同进程装配，**转换首次真落盘**（8/8；全量 3085） |
+| `sealed-window-u1-measured-20261019.md` | U1 实测：12 项观测 + 5 图，判决 `USABLE-BUT-CONFUSING`，列出 W1–W4 |
+| `sealed-window-s4-verification-20261019.md` | S4 独立复验：V1–V9 全 PASS、判决 `USABLE`、3 条变异自检 |
+
+### 3.3 GUI 失败可见性（10-19，四段递进）
+
+| 切片 | 状态一句话 |
+| --- | --- |
+| `silent-gui-failure-webview-never-starts-20261019.md` | **发现，未修**：0 个 `msedgewebview2` 进程、主窗 `visible=False`、失败全静默 |
+| `gui-failure-baseline-20261019.md` | 修复前原始读数（BEFORE）：约 2.8–6.3 s 进入「无可见主窗、进程仍活着、磁盘无报告」 |
+| `gui-failure-not-silent-20261019.md` | 已实现：看门狗 + 诊断报告 + 原生兜底；`cargo test` 44、11 变异全杀 |
+| `gui-failure-verification-20261019.md` | 独立验证（T3）：5/5 次可见 `#32770`、6 份报告真落盘、旧判据假阴性被复现 |
+| `webview-data-dir-fallback-20261019.md` | 修根因：默认档案目录对壳进程不可写 → 回退 `<data_root>/webview`（真启动可见 29–36/40、0 弹窗） |
+| `webview-data-dir-verification-20261019.md` | 独立复核（t6）：形状复现；**36/40 未复现**（29–33/40）；单行变异在 unit 层不可见 |
+
+### 3.4 前端性能与运行时（10-19，两份 verifier 报告）
+
+| 切片 | 状态一句话 |
+| --- | --- |
+| `frontend-perf-slice-20261019.md` | 通过：首屏 gzip **191,201 → 59,420 B（−68.9%）**，Live2D 按需加载；V1–V7 全过（唯一不成立的是「console warning 全空」） |
+| `frontend-runtime-slice-20261019.md` | 通过：同窗单实例（WS 1→1）、头像常驻（模型 7→7、shader 13→13）、面板惰性挂载；**无失败项** |
+
+### 3.5 错误文案（10-18 – 10-19）
+
+| 切片 | 状态一句话 |
+| --- | --- |
+| `core-error-text-at-the-shell-boundary-20261018.md` | 量出 203 处 `make_error` 中 167 处纯英文；改在**边界**（26 码 → 中文 + 保留诊断），5 测试 / 6 变异 |
+| `gateway-error-text-at-the-shell-boundary-20261019.md` | 33 码 + 8 状态全中文；10 测试；真渲染 12 步；变异 18 杀 / 1 无操作 |
+
+### 3.6 测试维护与门禁（10-17 – 10-19）
+
+| 切片 | 状态一句话 |
+| --- | --- |
+| `red-suite-repair-after-sealed-window-20261019.md` | 两条红都修：e2e 重写丢了「deferral≠failure」覆盖、静态词表栅栏被 `startup_block_reason` 误报；修复后 **3087 passed** |
+| `unreproducible-failure-and-a-wrong-probe-20261018.md` | 未复现的失败 + 一次写错的探针，老实记账 |
+| `all-skipped-gates-actually-run-20261018.md` | 被跳过的门真正跑了一遍 |
+| `perf-full-gate-actually-ran-20261018.md` | 完整 `perf_all` 首次真跑 |
+| `rust-gate-was-red-20261018.md` | Rust 门曾经是红的（0 测试也算过的形态） |
+| `frozen-staleness-in-quick-gate-20261018.md` | 冻结产物陈旧被快速门抓到 |
+| `acceptance-smoke-leaked-every-run-20261018.md`、`sora-run-leak-fixed-at-source-20261018.md`、`pin-itself-landed-in-the-worktree-20261018.md` | 临时根/仓库泄漏一族，逐个从源头修 |
+| `machine-proxy-breaks-loopback-tests-20261018.md` | 机器代理导致 loopback 测试失败的**环境**结论（无代码改动） |
+| `ipc-payload-int-was-unvalidated-20261018.md`、`payload-int-debt-cleared-20261018.md` | IPC payload int 未校验 → 债务清零 |
+| `timing-bound-audit-20261018.md` | 时间界审计（禁止绝对毫秒断言的纪律落地） |
+
+### 3.7 10-15 – 10-17 的其余批次（一句话带过，均有 `status:` 行）
+
+生活轴与迁移：`deferred-reply`、`her-day`、`human-pacing`、`life-schedule`、`migration-backfill-edges`、`restore-tmp-cleanup`、`schema-generation-guard`（均 implemented）；
+能力/技能：`capability-*` 六片 + `skill-explain-*`、`skill-name-uniqueness-invariant`（后者 negative result，无产品改动）；
+QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心跳/背压修复（implemented）；
+备份/保留/拒绝可见：`backup-*-20261017`、`retention-keep-days-enforced`、`stranded-holds-*`、`viewer-can-read-the-core-startup-error`、`shell-surfaces-core-startup-refusal`、`stderr-only-refusal-still-reports-exit`（均 implemented / fixed）；
+平局键与防御性代码：`order-by-tiebreak-sweep`、`assertion-tiebreak-is-defensive`（negative result：加门禁，不改产品代码）。
+
+## 4. 开发中遇到的问题
+
+分级：**P0 阻断**（挡住验收/上线）· **P1 应修**（有真实影响，工程可做）· **P2 条件受限**（需真人/外部条件）。
+
+### P-00【P0，已修】工作树里留着一条未还原的变异：WebView2 回退整行被删
+
+- **现象/证据**：`run()` 里 `apply_webview_data_dir_override(&root)` 只剩 `// MUTATION: call removed`；`cargo test` 52 passed / 1 failed，`known_local_app_data` 报 never used（整条调用链变死码）。若按原计划直接提交，这一片修好的回退会被提交成死代码。
+- **来源**：本轮 `cargo test` 真实读数；`source-mutation-left-in-worktree-20261019.md`。
+- **修复**：恢复调用（写明必须在任何 webview 创建之前）；同文件字面量 NUL 改为 `\u{0}` 转义；新增 `tests/test_source_hygiene.py` 扫 `MUTATION:` token 与 NUL 字节。
+- **验证**：`cargo test` **53 passed / 0 failed**；新栅栏 **3 passed**。
+- **剩余**：该真启动判据仍未进自动门禁（与 P-01 后半同一条）；本轮是人工跑的一次读数。
+
+### P-01【P0】桌面 GUI 起不来的根因未确证，且「窗口能起来」不在任何自动门禁里
+
+- **现象/证据**：属本应用的 `msedgewebview2.exe` **0 个**、主窗 `visible=False`、`EBWebView` 自 2026-10-16 15:53 起未被写；壳只有一行 `body lease revoked`。三格对照把根因缩小到**壳进程的写入范围**（工作区外的全新目录也不被创建；工作区内目录可见 19/24）。
+- **来源**：`silent-gui-failure-webview-never-starts-20261019.md` §2–§4；`webview-data-dir-fallback-20261019.md` §2、§5.1、§6；`gui-failure-not-silent-20261019.md` §7（根因未确证）。
+- **影响**：任何原生/GUI/打包验收都不能开始；而把修复那行删掉时 `cargo test` 仍 53 passed、仓库门禁仍绿（t6 复核）。
+- **建议动作**：① 真人**关掉本 agent 沙箱**后跑一次壳，做「沙箱 vs 代码」的唯一分隔实验；② 把 `core/scripts/verify_shell_visibility.py` 的判据（主窗可见 + 无 `#32770`）收进 `perf_all.py` 或一条 e2e，并写明它测的是**真启动**。
+- **验收方式**：连续 3 次启动「可见 streak > 0 且 `#32770` 采样 = 0」；且该判据作为门禁成员能无人值守地红/绿。
+
+### P-02【P0】转换后磁盘留下**明文整库**回滚归档，隐私承诺不成立（需产品决策）
+
+- **现象/证据**：归档路径 `backups/conversion-rollback/<db 名>`，内容是 checkpoint 后的**明文整库**，不受保险库保护；**每次转换覆盖同名文件**，更早回退点不存在。
+- **来源**：`privacy-vault-conversion-design-20261019.md` §5 R5、§7 U11（「只描述、不擅自选」）。
+- **影响**：用户以为「已加密」，而磁盘上有一份未加密副本；与 §11.6 的隐私语义直接冲突。
+- **建议动作**：产品决策三选一——(a) UI 明确告知存在明文归档；(b) 转换成功后按用户确认删除或加密归档；(c) 保留但纳入保险库保护。决策前不要扩大「已加密」的对外说法。
+- **验收方式**：一份决策记录 + 一条真启动读数（转换落盘后 `backups/conversion-rollback/` 下无明文整库，或用户已明确确认保留）。
+
+### P-03【P1】sealed boot 默认已在树上翻为 ON，但守住它的是「按需探针」而非门禁
+
+- **现象/证据**：`config.py` 未提交差异把 `sealed_boot_enabled()` 默认改成 `True`（docstring：ON by default since S4）；U1/S4 的读数来自 `probe_sealed_window.py` + `shell/e2e/sealed-window.probe.mjs`，两者**都不进任何门禁**（「没人跑就等于没人验」）。
+- **来源**：`sealed-window-u1-measured-20261019.md` §4；`sealed-window-s4-verification-20261019.md` §9；`sealed-boot-s2b-conversion-lands-20261019.md` §6。
+- **影响**：默认路径改了，回归只能靠人记得跑；矩阵脚本也不含 sealed 行（它的模型表达不了「先等、解锁后才落」）。
+- **建议动作**：S5（崩溃注入）+ 一条 sealed 形状的 e2e 进常规门禁；把 `verify_sealed_boot.py` 加进 `perf_all` 的按需/长任务成员（分工已写进两个脚本的 docstring）。
+- **验收方式**：把开关写成回归（`SORA_SEALED_BOOT=0/1` 两侧各红/绿一次），并在门禁输出里留标记。
+
+### P-04【P1】「deferred 渲染」这条覆盖在 S4 重写后**没有替代者**
+
+- **现象/证据**：S4 把 `vault-privacy.e2e.mjs` 从 11 步重写成 14 步时删掉 Phase B，旧断言 `deferred === 1` 在该形状里不可达；现在只断言「failed 与 deferred 两个 testid 的 count 都为 0」。
+- **来源**：`red-suite-repair-after-sealed-window-20261019.md` §1、§5.1。
+- **影响**：在仍封印的库上渲染 deferred 通知这条路径**无人断言**；下次改文案不会被抓。
+- **建议动作**：写一条**显式走旧路径**（`SORA_SEALED_BOOT=0`）的 dedicated journey，或把「deferred 提示」补进组件级测试。
+- **验收方式**：该 journey 在旧路径上跑出 `deferred === 1`，在 sealed 路径上跑出两计数为 0。
+
+### P-05【P1】「最终工作树」的绿状态未由本轮确认：pytest 重跑未出结果、ruff 修复后无读数
+
+- **现象/证据**：`dist/lead-pytest-20261019b.log` 只到 9%（13:22 起，后台仍在跑）；完整绿的最新记录是 12:47 的 3087 passed。`dist/lead_ruff.txt` 记的是**修复前**的 1 条 E501（`verify_shell_visibility.py:159`），该处现已是 `fallback_dir_files` 变量（第 160 行 58 字符），但**没有修复后的 ruff 输出**。
+- **来源**：`dist/lead-pytest-1.log`、`dist/lead-pytest-2.log`、`dist/lead-pytest-20261019b.log`、`dist/lead_ruff.txt`；本文 1.5 节。
+- **影响**：提交计划（§5）的前置条件不是「曾经绿过」，而是「当前这棵树绿」；现在缺这一条。
+- **建议动作**：等后台跑完，再跑一次 `uv run ruff check src ../tests scripts ../scripts`，两者都记进切片；`perf_all --quick` 也要一次。
+- **验收方式**：同一棵工作树上 `pytest 0 failed`、`ruff All checks passed`、`pnpm build` 退出 0、`shell_cargo_test.py` 报 `CARGO_TEST_OK`，四条读数带时间戳。
+
+### P-06【P1】前端两片只验了 web 路径：真机窗口、浮窗、打包产物未验
+
+- **现象/证据**：运行时读数全部来自 `vite preview`/`vite dev` + 无头 Chromium + Tauri 桥 mock；`float.html` 只做静态体积解析，没在浏览器里真正加载浮窗；没有 1080p/移动端视觉对比。
+- **来源**：`frontend-perf-slice-20261019.md` §8（第 1/2/8 条）；`frontend-runtime-slice-20261019.md` §9（第 2/3/4 条）。
+- **影响**：「首屏瘦身」「同窗单实例」在 DOM/网络层已被证明，但**用户真的能用**（原生窗口、双窗）仍无读数。
+- **建议动作**：把两片并入 D4 原生实测清单；浮窗单独跑一次运行时探针。
+- **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列。
+
+### P-07【P1】WebView2 回退会**换档案**：`localStorage` 与缓存从零开始，影响未度量
+
+- **现象/证据**：切到 `<data_root>/webview` 后旧档案仍在原地但不再被使用；文档自己承认「刻意取舍，但没有度量用户可见影响」。
+- **来源**：`webview-data-dir-fallback-20261019.md` §6。
+- **影响**：受限环境里用户会丢偏好/本地状态，且没有任何告知。
+- **建议动作**：回退发生时在 UI 或报告里明说「档案已切换」；若能读旧档案，做一次可选迁移。
+- **验收方式**：一次真启动后对比切换前后 `localStorage` 键集合，且用户可见提示存在。
+
+### P-08【P1】错误文案只覆盖两个边界点与字面量 code，仍有自拼文本
+
+- **现象/证据**：`coreErrorText` 只接命令应答 reject 与应用级横幅；`ChannelsPanel` 适配器行、`provider_config_set` 的 Tauri 纯英文 reject 仍在别处；动态构造的 34 个 code 不在覆盖测试范围。
+- **来源**：`core-error-text-at-the-shell-boundary-20261018.md` §6；`gateway-error-text-at-the-shell-boundary-20261019.md` §8。
+- **影响**：中文用户仍可能在渠道页读到英文句子/裸码；新增 code 不会被覆盖测试拦住。
+- **建议动作**：把「用户可见文本」收成一个出口函数（当前是逐点接线）；给动态 code 建闭集检查。
+- **验收方式**：扫描器把 `String(e)`/模板拼接进可见状态的写法判红；新增 code 未映射时覆盖测试红。
+
+### P-09【P1】共享工作树里存在第二个写入者，提交边界靠人工避让
+
+- **现象/证据**：`commit-plan-20261019.md` §0 记录 HEAD 自行前进、8 个 shell 文件 15 分钟内被改；本轮 13:22 见到的 `?? $null` 与 `?? core/uv-*.lock` 在 13:35 已消失；文档被持续追加（plan/handoff 出现 commit-plan 未列的新段）。
+- **来源**：`commit-plan-20261019.md` §0/§2；本文 1.4。
+- **影响**：`git add -A` 会把他人的半成品与垃圾一并提交；按文件粒度的 `git diff` 也可能混合多个主题（`frontend-perf-slice` §4 已踩）。
+- **建议动作**：沿用「只 `git add -- <显式路径>`」+ 提交前用 `git diff --cached --stat` 复核；进程层面约定同一时刻只有一个写入者动 `shell/src`。
+- **验收方式**：每次提交的 `--cached` 清单与 §5 分组完全一致，无跨主题文件。
+
+### P-10【P2】干净机 / 签名 / 真模型 / 30–90 天仿真（§11.10）
+
+- 来源：`docs/spec/sora-overall-plan.md` §11.10 验收四条；§0.3 开放项表（F1/F2 标「需授权与外部条件」）。**需要真人点头与第二台机器/证书**。
+
+### P-11【P2】D4 原生实测 N1–N9 / A1–A5
+
+- 来源：§0.3 开放项表 P0 行（「只有真人 + 这台机器」；托盘、鼠标穿透、休眠唤醒、真实出声无法自动化）；清单见 `docs/compose/spec/native-desktop-acceptance.md`。
+
+### P-12【P2】本机沙箱的「按进程写入拒绝」机制未定位
+
+- 证据：同一条 `create_dir_all` 在壳进程里 `os error 5`，外部 pwsh 可写；服务 `CodexSandboxService.OpenAI` 与过滤驱动 `ClawFlt` 被处理过但拒绝依旧。来源：`gui-failure-not-silent-20261019.md` §6、`webview-data-dir-fallback-20261019.md` §6、`run-app-sandbox-safe.ps1` 文件头。**这不是产品代码问题，但它决定了本机所有验收的口径**。
+
+### P-13【P2】真实 ASR/TTS、真 viseme、真机目视
+
+- 来源：§11.7 状态快照（H5 九步人工清单、真 viseme 未立项）；零 Provider 约束下没有可用 TTS，`frontend-runtime-slice-20261019.md` §9 第 1 条因此只能给代理证据。
+
+### P-14【P2】跨 Windows 用户/跨机的 DPAPI 不可用情形从未真实构造
+
+- 来源：`privacy-vault-conversion-design-20261019.md` §5 R6、§7 U12（结论来自读码，没有第二台机器/第二个用户实测）；连带 `conversion_supported` 的乐观偏差仍在（同文 §5 R6 缓解条）。
+
+### P-15【P2】M2 那层纵深防御独立不可观测（不声称已验证、也不声称多余）
+
+- 证据：S4 复验里 M2（去掉 `App.vue` 的 `!startupBlocked &&`）**未打红任何判据**，因为该轮 `error` 本来就是空串。来源：`sealed-window-s4-verification-20261019.md` §7、§9。
+
+## 5. 合并/提交计划
+
+### 5.0 已执行（2026-10-19，本树绿之后）
+
+- `0443182` `feat(shell): 启动失败不再静默 + WebView2 档案目录回退` —— 组 A（含还原未清理的变异、NUL 修复、`test_source_hygiene`、`.gitignore` 两行、`run-app-*.ps1`）。
+- `637b806` `feat(core+shell): sealed boot 默认开启（S4）+ 首屏/运行时常驻 + 错误文案一次收口` —— 组 B+C 合并（38 文件，因 App.vue/useCompanion/VaultPanel 三片同文件混改，按 hunk 拆会产生红掉的中间提交）。
+- 第 3 个提交即**本文件所在的 docs 提交**（组 F）：路线图增量 + 交接 §6.189 + 本汇总 + 一处 EOF 空行清理。
+
+前提：**先满足 P-05**（当前树的一次完整绿）再提交；全程 `git add -- <显式路径>`，不用 `git add -A`。组内自带测试与验证脚本，避免「测试依赖未跟踪文件」的形状。
+
+**Lead 收敛后的执行分组（4 个提交，按顺序）**：A → B（含原 D、E）→ C → F。原因是 `App.vue`/`useCompanion.ts`/`VaultPanel.vue` 同时承载 sealed 解锁屏、错误文案接线与前端运行时改动，按 hunk 拆会产生自身红掉的中间提交；A 与 C 的文件集与 B 不重叠，可独立成立。
+
+### 组 A：GUI 失败可见性 + WebView2 档案目录回退（Rust 侧）
+
+- 路径：`shell/src-tauri/src/lib.rs`、`shell/src-tauri/Cargo.toml`（+1 特性 `Win32_UI_Shell`）、`core/scripts/verify_shell_visibility.py`（新）、`run-app-sandbox-safe.ps1`（新）、`run-app-current-core.ps1`（新）、`docs/compose/spec/gui-failure-baseline-20261019.md`、`gui-failure-not-silent-20261019.md`、`gui-failure-verification-20261019.md`、`webview-data-dir-fallback-20261019.md`、`webview-data-dir-verification-20261019.md`。
+- 建议信息：`fix(shell): 窗口起不来不再静默 + WebView2 档案目录按进程写入范围回退`；正文写清两片各自的门（`cargo test 53`、真启动 0 弹窗）与**根因未确证**。
+- 追加（Lead 本轮）：`tests/test_source_hygiene.py`（新栅栏）、`docs/compose/spec/source-mutation-left-in-worktree-20261019.md`（还原记录）。`run-app-*.ps1` 作为开发者工具入库（文件头写清了本机沙箱前提）。
+- 前置检查：`cargo test` + `shell_cargo_test.py` + `verify_shell_visibility.py`（真启动）。**不要**把 `lib.rs` 拆成两个提交——两片改的是同一文件的不同段，按 hunk 拆只会制造不可独立运行的提交。
+
+### 组 B：sealed boot S3/S4 + 默认翻转（Core + 壳 + 测试）
+
+- 路径：`core/src/sora/app.py`、`core/src/sora/config.py`、`core/src/sora/ipc/handlers/continuity.py`、`core/src/sora/ipc/server.py`、`core/scripts/verify_sealed_boot.py`、`core/scripts/verify_vault_boot_matrix.py`、`core/scripts/probe_sealed_window.py`（新）、`shell/e2e/sealed-window.probe.mjs`（新）、`shell/e2e/vault-privacy.e2e.mjs`、`shell/src/App.vue`、`shell/src/components/VaultPanel.vue`、`shell/src/composables/useCompanion.ts`、`tests/test_sealed_boot_s2b.py`、`tests/test_vault_stage_conversion_ipc.py`、`tests/test_vault_matrix_verifier_bookkeeping.py`、`tests/test_core_context_contract.py`、`docs/compose/spec/sealed-window-u1-measured-20261019.md`、`sealed-window-s4-verification-20261019.md`、`privacy-vault-conversion-design-20261019.md`。
+- 建议信息：`feat(vault): sealed boot 默认开启 + 壳侧解锁屏（W1–W4）与转换状态新鲜度修复`。
+- **必须先解决的问题**：`App.vue`/`VaultPanel.vue`/`useCompanion.ts` 与「错误文案」「前端运行时」两片**同文件混改**。选一条：① 按 hunk 拆（逐段 `git add -p`，每个中间态都要能编译）；② 把这几片作为**一次主题提交**。**推荐 ②**，理由与 `commit-plan-20261019.md` §2 对 `coreErrorText.ts` 的判断同构：只提交映射不提交接线，那个提交自身就是红的。
+
+### 组 C：前端性能与运行时
+
+- 路径：`shell/src/avatar/cubismCore.ts`（新）、`shell/src/avatar/cubismRenderer.ts`、`shell/src/components/AvatarStage.vue`、`ChatPane.vue`、`InitiativesPanel.vue`、`PresenceScene.vue`、`ProviderConfig.vue`、`RecentActivityCard.vue`、`shell/index.html`、`shell/float.html`、`shell/vite.config.ts`、`shell/e2e/appearance.e2e.mjs`、`docs/compose/spec/frontend-perf-slice-20261019.md`、`frontend-runtime-slice-20261019.md`。
+- 建议信息：`perf(shell): 首屏瘦身（Live2D 按需）+ 头像常驻与面板惰性挂载`。
+- 前置检查：`pnpm build` + `e2e_ui`（12 步）+ `e2e_appearance`（11 步）。
+
+### 组 D：用户可见错误文案（Core → 壳边界）
+
+- 路径：`shell/src/lib/coreErrorText.ts`（新）、`tests/test_core_error_text_covers_codes.py`（新）、`docs/compose/spec/core-error-text-at-the-shell-boundary-20261018.md`。
+- 建议信息：`fix(shell): Core 诊断不再原样进用户眼睛——26 码 → 中文，诊断留作技术原因`。
+- 注意：网关那半（`gatewayErrorText.ts` + 33 码）**已在 `da59cdb` 提交**；本组只补 Core 那半。因 `useCompanion.ts` 的接线在组 B，**本组单独提交会是红的**——并入组 B，或把组 B 排在前面。
+
+### 组 E：测试维护（栅栏收窄 + red-suite）
+
+- 路径：`tests/test_reply_hold.py`、`docs/compose/spec/red-suite-repair-after-sealed-window-20261019.md`。
+- 建议信息：`test: 词表栅栏收窄到裸字段 + 恢复 deferral 断言（并如实记下覆盖缺口）`。
+
+### 组 F：路线图与交接
+
+- 路径：`docs/spec/sora-overall-plan.md`、`docs/compose/spec/handoff-20260922-perf-polish.md`。
+- 建议信息：`docs: 路线图 §11.6 补 U1/S4 增量 + 交接 §6.188`。前置：`doc_claims.py` 通过（它核对索引名/脚本名/测试名是否仍存在）。
+
+### 明确不提交
+
+- `core/src/sora/application/shared_project.py`、`core/src/sora/presence/agenda.py`：仅 mtime 变化，`git diff` 为空。
+- 垃圾/临时（13:22 见到、13:35 已不在列表）：`$null`、`core/uv-*.lock`；`core/tmp*` 若再出现同样排除。建议把 `$null` 与 `core/uv-*.lock` 写进 `.gitignore`（**本片不改**，留给提交者）。
+- `dist/`（日志、截图、`_s4_verify/`）、`output/`、`core/.venv/`：已被 gitignore，不入库。
+- ~~不属于本分组的并发产物~~：`source-mutation-left-in-worktree-20261019.md` 与 `tests/test_source_hygiene.py` 是**本轮 Lead 自己**写的，已随组 A 提交（见 §0.1 的现场更正）。
+- 待定：`run-app-*.ps1` 是否作为**开发者工具**入库（它们解释了本机沙箱下怎么起壳，但含本机路径假设）。若入库，放组 A 并在正文写清适用条件。
+
+## 6. 下一步建议（按优先级）
+
+1. **先把当前树的绿拿到手**（P-05，进行中）：ruff / pnpm build / cargo test / doc_claims / 协议零漂移均已由本轮拿到；只剩全量 pytest 在跑。跑完后按 §5 执行 4 个提交，再补一次 `perf_all --quick`。
+2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
+3. **把真启动可见性收进自动门禁**（P-01 后半）：`verify_shell_visibility.py` 已在树上但**零引用**；接进 `perf_all.py` 或一条 e2e，判据用二值（可见/不可见、有无 `#32770`），不要用可见 streak 阈值（本机实测 26–37/40 抖动）。
+4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
+5. **补 S5 崩溃注入 + `SORA_SEALED_BOOT=0` 的 dedicated journey**（P-03/P-04）：默认开关已翻，守着它的只有按需探针。
+6. **按组 A→B→C→E→F 提交**（组 D 并入 B）：每组前跑最窄检查；全程显式路径 `git add`。
+7. **把前端两片并入 D4 原生实测清单**（P-06）：web 读数已足够好，缺的是原生窗口与浮窗的同一组读数。
+8. **清理 P-09 的流程风险**：约定同一时刻只有一个写入者动 `shell/src`；`$null`/`uv-*.lock` 进 `.gitignore`。否则下一次汇总还会看到「读的过程中树变了」。
+
+## 7. 本文件没做的事
+
+- 没有运行任何测试/构建/lint/e2e；§1.5 的读数全部转引日志或切片文档。
+- 没有验证 §5 的分组在每个中间提交上可编译/可运行（这需要真正 `git add -p` 与试跑，属提交者）。
+- 没有读完 `docs/compose/spec` 全部文档：§3 覆盖 10-15–10-19 的 73 份带 `status:` 行的切片中的主要项，其余按主题合并成一句（3.7）。
