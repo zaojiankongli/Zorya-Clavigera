@@ -6714,9 +6714,13 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 目录布局按 `core_dir()` 的**安装后**查找顺序放（`exe 同级的 core/dist/sora-core`），所以双击跑的是
 真实安装的形态，不依赖 `uv`。
 
-自检：包内冻结 Core 独立启动成功（53 条迁移、providers 全 disabled、uvicorn 听 loopback、
-`Application startup complete`）；壳 GUI 在本 agent 沙箱里启动后既没有日志也没有窗口——与 P-01
-的结论一致（沙箱不能替代真人）。所以这一片**只交付了包与自检**，原生窗口/浮窗的读数仍等真人。
+自检（两次；第一次的猜测已被第二次推翻，如实记下）：① 包内冻结 Core 独立启动成功（53 条迁移、
+providers 全 disabled、uvicorn 听 loopback、`Application startup complete`）；② **整包**在 agent
+沙箱内也起得来——壳存活、stdout 有 `[shell] core ready`、服务者是包内**冻结** Core、数据根建出
+完整目录、WebView2 档案回退按设计切到 `<数据根>/webview`。第一次 smoke 之所以「什么都没有」，
+是我自己的启动脚本写法问题（`Start-Process` 没重定向、随后 `Get-Process` 卡住），不是产品缺陷；
+把它当成「沙箱起不来」写进记录会是错的。**仍未断言**：窗口可见与浮窗交互——那要真人双击。
+所以这一片交付的是包 + 进程级自检，可见性读数仍等真人。
 
 踩到的坑：第一版打包脚本用 PowerShell 5.1 + 中文 here-string，`.ps1` 无 BOM 时被按 ANSI 解码，
 中文变成乱码并吞掉了 here-string 结束符，脚本直接语法错误。改成 Python 写盘（显式 UTF-8）后一次通过；

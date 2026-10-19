@@ -314,8 +314,8 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **来源**：`frontend-perf-slice-20261019.md` §8（第 1/2/8 条）；`frontend-runtime-slice-20261019.md` §9（第 2/3/4 条）。
 - **影响**：「首屏瘦身」「同窗单实例」在 DOM/网络层已被证明，但**用户真的能用**（原生窗口、双窗）仍无读数。
 - **建议动作**：把两片并入 D4 原生实测清单；浮窗单独跑一次运行时探针。
-- **已做（2026-10-19）**：`scripts/package_portable.py` 生成免安装测试包 `dist/sora-portable/`（63,561,492 B）：`Sora.exe`（release 壳，7,930,880 B）+ `core/dist/sora-core`（当天重编的冻结 Core）+ 两个启动器（真实数据根 / 干净测试数据根）+ 中文 README。布局按 `core_dir()` 的「安装后」查找顺序摆放，双击即按真实安装的方式起 Core（不再依赖 `uv`）。**自检**：包内冻结 Core 独立启动成功（53 条迁移全部应用、providers 全 disabled、uvicorn 监听 loopback，`Application startup complete`）；壳 GUI 在本 agent 沙箱里启动后未写出任何日志（与 P-01 一致，沙箱无法替代真人实测）。
-- **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列；**当前的真人实测**就是双击 `dist/sora-portable/1-用干净测试数据启动.cmd`，按包内 README 的 6 条逐项记录。
+- **已做（2026-10-19）**：`scripts/package_portable.py` 生成免安装测试包 `dist/sora-portable/`（63,561,492 B）：`Sora.exe`（release 壳，7,930,880 B）+ `core/dist/sora-core`（当天重编的冻结 Core）+ 两个启动器（真实数据根 / 干净测试数据根）+ 中文 README。布局按 `core_dir()` 的「安装后」查找顺序摆放，双击即按真实安装的方式起 Core（不再依赖 `uv`）。**自检（两次，修正了先前「壳在沙箱里起不来」的猜测）**：① 包内冻结 Core 独立启动成功（53 条迁移全部应用、providers 全 disabled、uvicorn 监听 loopback、`Application startup complete`）；② **整包**在 agent 沙箱内直接启动也成功——壳进程存活、stdout 打出 `[shell] core ready`、由包内**冻结** Core 服务（不是 uv），数据根自动建出 data/logs/objects/webview 等目录，且 WebView2 档案回退按设计生效（默认目录不可写 → `<数据根>/webview`，日志里有那句说明）。**未**在此环境断言「窗口可见」：那正是要真人双击看的 P-01/P-06 剩余部分。
+- **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列；**当前的真人实测**就是双击 `dist/sora-portable/1-用干净测试数据启动.cmd`，按包内 README 的 6 条逐项记录（数据落在包内 test-data\\，不碰现有数据）。
 
 ### P-07【P1，已修 2026-10-19】WebView2 回退会**换档案**：现在会明确告知（偏好影响仍未度量）
 
