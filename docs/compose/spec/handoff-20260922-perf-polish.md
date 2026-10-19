@@ -6706,6 +6706,17 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.223 采纳之后「她做了什么」要看得见（P-28，2026-07-20）
+
+提议里带着它说的那一步（`payload.project_id` / `next_step_id`），Core 也报得出最近步骤的阶段；但提议面板
+只用一句话交代「已采纳 / 先不」就结束了。她真正去做那一步，只出现在**共同项目**面板——而用户刚做完决定的
+地方，恰恰不知道结果。
+
+本片把提议与它说的那一步对上（先按 `next_step_id`，再按 `project_id`），于是「已采纳」可以接着变成
+「已采纳 · 还在等时机」→「已开始做 · 执行中 / 已完成 / 失败了（原因）」。步骤列表来自 Core 的
+`project.step.list`（连接时就读），壳不自己猜。测试 `tests/test_initiative_follow_up_visible.py`（3，静态）。
+
+**边界**：没有浏览器旅程渲染这一段（要造出主动提议需要自治层真的产出候选）。
 ## 6.222 提议处理完要留痕（P-27，2026-07-20）
 
 主动提议的处理路径：Core 里有 `initiative_candidates` 表，状态从 `proposed` 变 `accepted`/`rejected`，

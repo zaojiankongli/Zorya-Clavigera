@@ -114,6 +114,10 @@ export type InitiativeCandidate = {
   reason: string;
   state: string;
   expires_at: string;
+  // The candidate's own payload: for the "her next step has stalled" kind it
+  // carries the project_id and next_step_id the proposal is about. That is what
+  // lets the panel say what happened to it after the user accepted.
+  payload?: { project_id?: string; next_step_id?: string; text?: string };
 };
 
 // The gate's word per candidate, decided by Core (initiative.arbitrate):

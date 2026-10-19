@@ -183,6 +183,7 @@ function navigate(id: string) {
             :authed="authed"
             :candidates="initiativeCandidates"
             :decided="initiativeDecided"
+            :steps="recentSteps"
             :verdicts="initiativeVerdicts"
             :busy="initiativeBusy"
             :panel-error="initiativeError"

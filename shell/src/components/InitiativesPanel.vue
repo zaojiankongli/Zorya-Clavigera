@@ -2,7 +2,7 @@
 import { onMounted, watch } from "vue";
 import { BellRing, Check, RefreshCw, X } from "@lucide/vue";
 import { initiativeKindLabel } from "../composables/useCompanion";
-import type { InitiativeCandidate, InitiativeVerdict } from "../composables/useCompanion";
+import type { InitiativeCandidate, InitiativeVerdict, StepEvent } from "../composables/useCompanion";
 
 // 11.5/B5: proactive candidates surfaced through the Core gate. This panel used
 // to call useCompanion() itself, so one window held two composable instances:
@@ -18,6 +18,7 @@ const props = defineProps<{
   authed: boolean;
   candidates: InitiativeCandidate[];
   decided: InitiativeCandidate[];
+  steps: StepEvent[];
   verdicts: Record<string, InitiativeVerdict>;
   busy: boolean;
   panelError: string;
@@ -26,6 +27,40 @@ const props = defineProps<{
 }>();
 
 const kindLabel = initiativeKindLabel;
+
+// What happened to the step a proposal was about. The proposal carries the
+// project_id / next_step_id it refers to, and the steps Core reports carry the
+// phase -- so "已采纳" can be followed by "她已经开始做了" instead of silence.
+const PHASE_TEXT: Record<string, string> = {
+  queued: "排队中",
+  dispatched: "执行中",
+  running: "执行中",
+  succeeded: "已完成",
+  failed: "失败了",
+  cancelled: "已取消",
+  interrupted: "被打断",
+};
+
+function linkedStep(candidate: InitiativeCandidate): StepEvent | undefined {
+  const payload = candidate.payload;
+  if (!payload) return undefined;
+  if (payload.next_step_id) {
+    const exact = props.steps.find((step) => step.step_id === payload.next_step_id);
+    if (exact) return exact;
+  }
+  if (payload.project_id) {
+    return props.steps.find((step) => step.project_id === payload.project_id);
+  }
+  return undefined;
+}
+
+function followUpText(candidate: InitiativeCandidate): string {
+  if (candidate.state !== "accepted") return "先不";
+  const step = linkedStep(candidate);
+  if (!step) return "已采纳 · 还在等时机";
+  const phase = PHASE_TEXT[step.phase] ?? step.phase;
+  return step.reason_code ? `已开始做 · ${phase}（${step.reason_code}）` : `已开始做 · ${phase}`;
+}
 
 watch(
   () => props.authed,
@@ -66,7 +101,7 @@ onMounted(() => {
         <div class="candidate-main">
           <span class="candidate-kind">{{ kindLabel(item.kind) }}</span>
           <p class="candidate-reason">{{ item.reason }}</p>
-          <span class="candidate-held">{{ item.state === "accepted" ? "已采纳" : "先不" }}</span>
+          <span class="candidate-held" data-testid="initiative-follow-up">{{ followUpText(item) }}</span>
         </div>
       </li>
     </ul>
