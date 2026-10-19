@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest 3096 passed / 9 skipped / 0 failed；ruff/pnpm build/cargo test/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 5 个提交，P-00/P-03/P-04 已修，P-01/P-02 仍待真人/产品决策）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest 3100 passed / 9 skipped / 0 failed；ruff/pnpm build/cargo test/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 5 个提交，P-00/P-03/P-04 已修，P-01/P-02 仍待真人/产品决策）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -105,7 +105,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、最终树 **3096 passed / 9 skipped / 0 failed**（637s） | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、最终树 **3100 passed / 9 skipped / 0 failed**（733s） | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -362,6 +362,8 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - `fa68856` `test(perf): sealed boot 的两条真 Core 判据进 perf_all（P-03）`：vault 组件两成员，`perf_all --quick` 与 `--component vault` 全过。
 - `787ba0b` `fix(shell): 第三类错误文案——直接边界的技术原因进「中文句子（技术原因：raw）」`（P-08 第一半）：9 处直接边界 + appearance e2e 真渲染 12 步。
 - `fcf7dfb` `test(core): 错误 code 词表闭集——推翻「34 个动态 code」的记录，补 3 个传输层 code`（P-08 第二半）：209/209 字面量、补 bad_request/unauthorized/unsupported_protocol、闭集栅栏。
+- `3f841f6` `feat(vault): 转换三窗口崩溃注入（S5 第一半）—— 真实 kill 测试推翻 U4 的 sidecar 风险`：CONVERSION_CRASH_WINDOWS_OK + vault 组件第三成员。
+- `a4d33ae` `fix(scripts): 崩溃窗口脚本的临时目录改用显式 dir`（首次全量 test_temp_root 红，已修）。
 
 前提：**先满足 P-05**（当前树的一次完整绿）再提交；全程 `git add -- <显式路径>`，不用 `git add -A`。组内自带测试与验证脚本，避免「测试依赖未跟踪文件」的形状。
 
@@ -412,7 +414,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 
 ## 6. 下一步建议（按优先级）
 
-1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；最终全量 pytest **3096 passed / 9 skipped / 0 failed**。
+1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；最终全量 pytest **3100 passed / 9 skipped / 0 failed**。
 2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
 3. **把真启动可见性收进自动门禁**（P-01 后半）：`verify_shell_visibility.py` 已在树上但**零引用**；接进 `perf_all.py` 或一条 e2e，判据用二值（可见/不可见、有无 `#32770`），不要用可见 streak 阈值（本机实测 26–37/40 抖动）。
 4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
