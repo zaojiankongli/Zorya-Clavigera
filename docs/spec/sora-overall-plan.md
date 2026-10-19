@@ -1457,6 +1457,22 @@ Core 契约按需保留，防复活 pin 在 `tests/test_activity_step_catchup.py
 仍开放：D4 原生实测（H1，需真人）、F1/F2 外部条件项。
 本节正文为 append-only 历史记录，顺读以本快照与节末最新增量为准。
 
+**同日增量（2026-07-20；关系约定第一次有界面 + Core 命令表 × 壳面全量对照）**：先做了一次
+**全量对照**——Core 命令表 **147** 条，壳里用到 **72** 条，**75** 条没有界面；其中大多数是**设计如此**
+（内部机制、无消费者的读面；本节「无消费者的面不建」的纪律），但有一类是**真的缺面**：**关系约定**。
+Core 侧 `agreement.list` / `agreement.add` / `agreement.supersede` 一直在，而本节明写「关系约定影响
+后续倾听、建议、主动候选与沉默」——这些约定**在影响她的行为**，用户却既看不到也没法新增。
+
+本片在**共同项目**面板顶部加了一段「**我们之间的约定**」：列出当前有效的约定（文本来自 Core）、
+一个输入框「记下」= 新增、一条一个「换一句」= `supersede`（Core 的词表里**没有**删除命令，
+所以界面不发明不存在的「删」）；别的窗口新增/替换时当前窗口会重读。浏览器旅程
+`life-project.e2e.mjs` 加两步并真跑过：「an agreement the user wrote is listed with Core's data」、
+「replacing an agreement rewrites it instead of adding a second one」（该旅程现 14 步）。
+
+**没做的**：「项目事务读有写无」那一类（问题/决策/分歧能看不能改）**故意不建**——本节已写明「用户直接
+表态的正门将来再提为必填——现在发明是猜测」。见
+`docs/compose/spec/agreement-surface-20260720.md`。
+
 **当前增量（2026-10-12；生活轴三片 + 架构演进 v2.1 收尾）**：她自己的
 生活从「6 条写死 prompt」长成有状态、可问、可演化的一层——
 **她自己的生活片**（`companion-life-slice-20261012.md`）：`CompanionLifeStore`

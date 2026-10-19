@@ -45,6 +45,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   // window. It now renders the state of this instance instead.
   initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError,
   goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
+  agreements, agreementBusy, agreementError, addAgreement, supersedeAgreement,
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
@@ -176,7 +177,7 @@ function navigate(id: string) {
       <div v-show="view !== 'chat'" class="detail-scroll">
         <div class="detail-content">
           <ChannelsPanel v-if="view === 'channels'" :send="send" :authed="authed" :restart="restart" />
-          <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" :conversation-id="conversationId ?? ''" />
+          <ProjectPanel v-if="view === 'projects'" :send="send" :authed="authed" :chat-configured="health?.providers.chat === 'configured'" :conversation-id="conversationId ?? ''" :agreements="agreements" :agreement-busy="agreementBusy" :agreement-error="agreementError" :add-agreement="addAgreement" :supersede-agreement="supersedeAgreement" />
           <CoPresencePanel v-if="view === 'copresence'" :send="send" :authed="authed" />
           <InitiativesPanel
             v-if="view === 'initiatives'"

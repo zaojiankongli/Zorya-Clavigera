@@ -108,6 +108,15 @@ export type ReflectionCandidate = {
   created_at: string;
 };
 
+/** A relationship agreement (11.5): 「我们之间的约定」. */
+export type Agreement = {
+  agreement_id: string;
+  text: string;
+  source?: string;
+  actor?: string;
+  created_at?: string;
+};
+
 export type InitiativeCandidate = {
   candidate_id: string;
   kind: string;
@@ -245,6 +254,13 @@ export function useCompanion() {
   // time, and the shell used NONE of it, so her proposals and her reasons were
   // invisible. These three refs are the whole surface.
   const goals = ref<GoalRow[]>([]);
+  // 「我们之间的约定」: Core has had agreement.list / agreement.add /
+  // agreement.supersede for a long time and the shell used NONE of them, so the
+  // user could neither see the agreements nor make one -- and §11.5 says the
+  // agreements steer how she listens, suggests and stays silent.
+  const agreements = ref<Agreement[]>([]);
+  const agreementBusy = ref(false);
+  const agreementError = ref("");
   const goalProposals = ref<GoalRow[]>([]);
   // Finished goals. They leave the working list on purpose -- a done goal is not
   // work in progress -- but they must not VANISH: a click on 做完了 that empties
@@ -467,6 +483,57 @@ export function useCompanion() {
     await refreshGoals();
   }
 
+  // ---- 约定 (11.5) ---------------------------------------------------------
+  async function refreshAgreements() {
+    if (!authed.value) return;
+    try {
+      const reply = await send("agreement.list", {}, ["agreement.state"]);
+      agreements.value = (reply.payload.agreements as Agreement[] | undefined) ?? [];
+    } catch (cause) {
+      agreementError.value = String(cause);
+    }
+  }
+
+  async function addAgreement(text: string) {
+    const body = text.trim();
+    if (!body) return;
+    agreementBusy.value = true;
+    agreementError.value = "";
+    try {
+      await send(
+        "agreement.add",
+        { text: body, source: "user", actor: "user" },
+        ["agreement.state"],
+      );
+      await refreshAgreements();
+    } catch (cause) {
+      agreementError.value = String(cause);
+    } finally {
+      agreementBusy.value = false;
+    }
+  }
+
+  // There is no "remove": the store's vocabulary is supersede (a new text
+  // replaces the old one), so the surface offers exactly that and nothing more.
+  async function supersedeAgreement(agreementId: string, text: string) {
+    const body = text.trim();
+    if (!body) return;
+    agreementBusy.value = true;
+    agreementError.value = "";
+    try {
+      await send(
+        "agreement.supersede",
+        { agreement_id: agreementId, text: body, actor: "user" },
+        ["agreement.state"],
+      );
+      await refreshAgreements();
+    } catch (cause) {
+      agreementError.value = String(cause);
+    } finally {
+      agreementBusy.value = false;
+    }
+  }
+
   async function acceptGoal(goalId: string) {
     goalBusy.value = true;
     goalError.value = "";
@@ -564,6 +631,7 @@ export function useCompanion() {
       void refreshRecentSteps();
       void refreshReflectionCandidates();
       void refreshInitiatives();
+      void refreshAgreements();
     }
   }
   const authed = computed(() => wsState.value === "authed");
@@ -844,6 +912,9 @@ export function useCompanion() {
           syncActiveRun();
         }
       }
+    } else if (reply.type === "agreement.state" && !reply.reply_to) {
+      // Someone else added or replaced an agreement: re-read the list.
+      void refreshAgreements();
     } else if (reply.type === "goal.state" && !reply.reply_to) {
       // Core pushes the goal it just changed. ONLY the broadcast counts: the
       // reply to our own goal.list carries the same event type, and reacting to
@@ -1181,6 +1252,7 @@ export function useCompanion() {
     initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
+    agreements, agreementBusy, agreementError, refreshAgreements, addAgreement, supersedeAgreement,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),

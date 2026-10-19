@@ -4,6 +4,7 @@ import {
   CheckCircle2,
   CircleDot,
   FolderKanban,
+  HeartHandshake,
   HelpCircle,
   Pause,
   Play,
@@ -13,12 +14,18 @@ import {
   Sparkles,
 } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
+import type { Agreement } from "../composables/useCompanion";
 
 const props = defineProps<{
   send: SendFn;
   authed: boolean;
   chatConfigured: boolean;
   conversationId: string;
+  agreements: Agreement[];
+  agreementBusy: boolean;
+  agreementError: string;
+  addAgreement: (text: string) => void;
+  supersedeAgreement: (agreementId: string, text: string) => void;
 }>();
 
 type ProjectSummary = {
@@ -74,6 +81,24 @@ type ProjectDetail = ProjectSummary & {
 };
 
 const projects = ref<ProjectSummary[]>([]);
+// The agreement form. One input serves both jobs: an empty box adds a new
+// agreement, and "换一句" on a row switches that row's text (the store's
+// vocabulary is supersede -- there is no "remove", and inventing one would be
+// inventing product semantics).
+const agreementDraft = ref("");
+const replacingId = ref<string | null>(null);
+function startReplace(agreementId: string) {
+  replacingId.value = replacingId.value === agreementId ? null : agreementId;
+  agreementDraft.value = "";
+}
+function submitAgreement() {
+  const body = agreementDraft.value.trim();
+  if (!body) return;
+  if (replacingId.value) props.supersedeAgreement(replacingId.value, body);
+  else props.addAgreement(body);
+  agreementDraft.value = "";
+  replacingId.value = null;
+}
 const selected = ref<ProjectDetail | null>(null);
 const title = ref("");
 const goal = ref("");
@@ -409,6 +434,52 @@ onMounted(() => {
       </button>
     </header>
 
+    <!-- 约定 (11.5): Core had agreement.list / agreement.add /
+         agreement.supersede all along and the shell used none of them, so the user
+         could neither see 「我们之间的约定」 nor make one -- while §11.5 says the
+         agreements steer how she listens, suggests and stays silent. -->
+    <section class="agreement-card" data-testid="agreement-card">
+      <div class="section-heading">
+        <h3><HeartHandshake :size="15" />我们之间的约定</h3>
+        <span>{{ agreements.length }} 条</span>
+      </div>
+      <p v-if="agreementError" class="error" role="status" data-testid="agreement-error">{{ agreementError }}</p>
+      <ul v-if="agreements.length" class="agreement-list" data-testid="agreement-list">
+        <li v-for="item in agreements" :key="item.agreement_id" class="agreement-row" :data-replacing="replacingId === item.agreement_id">
+          <span class="agreement-text">{{ item.text }}</span>
+          <button
+            class="icon-button ghost"
+            type="button"
+            :disabled="agreementBusy"
+            :data-testid="'agreement-replace-' + item.agreement_id"
+            @click="startReplace(item.agreement_id)"
+          >换一句</button>
+        </li>
+      </ul>
+      <p v-else class="muted" data-testid="agreement-empty">
+        还没有约定。写下你们说好的事——她之后会照着它听、照着它建议。
+      </p>
+      <div class="agreement-form">
+        <input
+          v-model="agreementDraft"
+          class="agreement-input"
+          type="text"
+          maxlength="200"
+          :placeholder="replacingId ? '换掉这一条…' : '再定一条…'"
+          aria-label="约定的内容"
+          data-testid="agreement-input"
+          @keyup.enter="submitAgreement"
+        />
+        <button
+          class="goal-accept"
+          type="button"
+          :disabled="agreementBusy || !agreementDraft.trim()"
+          data-testid="agreement-submit"
+          @click="submitAgreement"
+        >{{ replacingId ? "换" : "记下" }}</button>
+      </div>
+    </section>
+
     <div class="consent-row" data-testid="project-consent">
       <ShieldCheck :size="16" />
       <div class="consent-text">
@@ -574,6 +645,18 @@ onMounted(() => {
 </template>
 
 <style scoped>
+.agreement-card { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.agreement-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.agreement-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.agreement-text { font-size: 13px; line-height: 1.6; }
+.agreement-form { display: flex; gap: 6px; align-items: center; }
+.agreement-input { flex: 1 1 auto; min-width: 0; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.agreement-card { margin: 0 0 16px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.agreement-list { list-style: none; margin: 0 0 8px; padding: 0; display: grid; gap: 6px; }
+.agreement-row { display: flex; align-items: center; gap: 8px; justify-content: space-between; }
+.agreement-text { font-size: 13px; line-height: 1.6; }
+.agreement-form { display: flex; gap: 6px; align-items: center; }
+.agreement-input { flex: 1 1 auto; min-width: 0; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .project-panel { display: grid; gap: 20px; }
 .consent-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfb; color: var(--accent); }
 .consent-text { flex: 1; min-width: 0; display: grid; gap: 2px; color: inherit; font-size: 13px; }

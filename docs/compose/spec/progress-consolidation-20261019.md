@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3199 passed / 10 skipped / 0 failed**（1011.11s，P-28 采纳后续之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3203 passed / 10 skipped / 0 failed**（990.95s，P-31 约定界面之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -114,7 +114,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed**（962.23s）、**P-27 之后 3196 passed**（1050.38s）、**P-28 之后 3199 passed / 10 skipped / 0 failed（1011.11s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed**（962.23s）、**P-27 之后 3196 passed**（1050.38s）、**P-28 之后 3199 passed**（1011.11s）、**P-31 之后 3203 passed / 10 skipped / 0 failed（990.95s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -395,6 +395,15 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
 
+### P-31【P1，已修 2026-07-20】「我们之间的约定」Core 早有、壳上全无
+
+- **怎么发现的**：这一轮先做了一次**全量对照**——Core 命令表 **147** 条，壳里用到 **72** 条，**75** 条没有界面。大多数「没界面」是**设计如此**（内部机制、无消费者的读面），但有一类是**真的缺面**：**关系约定**。
+- **为什么它是真缺口**：Core 侧 `agreement.list` / `agreement.add` / `agreement.supersede` 一直在，而 §11.5 明写「关系约定影响后续倾听、建议、主动候选与沉默」——这些约定**在影响她的行为**，用户却既**看不到**也**没法新增**。
+- **已做**：共同项目面板顶部多一段「**我们之间的约定**」——列出当前有效的约定（文本来自 Core）、输入框「记下」= 新增、每条一个「换一句」= `supersede`（Core 词表里**没有**删除命令，界面不发明不存在的「删」）；别的窗口变更时当前窗口重读。
+- **真跑过**：`life-project.e2e.mjs` 加两步并通过（「写下的约定出现在列表」「换一句是替换而不是多一条」），该旅程现 **14 步**。测试 `tests/test_agreement_surface.py` 4 项。
+- **没做的**：「项目事务读有写无」那一类（问题/决策/分歧能看不能改）**故意不建**——路线图已写明「用户直接表态的正门将来再提为必填——现在发明是猜测」。
+- **文档**：`agreement-surface-20260720.md`（含 147/72/75 的全量对照底账）；路线图 §11.5 增量。
+
 ### P-30【P2，机器那半已闭 2026-07-20】§11.7「真实 ASR 听写」：第一次有真读数
 
 - **挂着的是什么**：§11.7 的「真实 ASR 听写/试听九步人工清单（H5）」一直只有人工清单这一种验法——所有 ASR 测试都用**假 transport**，所以从没有读数回答过「请求到底发出去没有」「返回结构对不对」「它到底听见了什么」。
@@ -421,7 +430,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **缺的是什么**：提议里带着它说的那一步（`payload.project_id` / `next_step_id`），Core 也报得出最近步骤的阶段；但提议面板**只用一句话交代「已采纳 / 先不」**就结束了。
 - **为什么这是缺口**：她真正去做那一步，只出现在**共同项目**面板——而用户刚做完决定的地方，恰恰不知道结果。
 - **已做**：面板把提议与它说的那一步对上（先按 `next_step_id`，再按 `project_id`），于是「已采纳」可以接着变成「已采纳 · 还在等时机」→「已开始做 · 执行中 / 已完成 / 失败了（原因）」。步骤列表由 Core 的 `project.step.list` 提供（连接时就读），壳不自己猜。
-- **测试**：`tests/test_initiative_follow_up_visible.py`（3，壳侧静态）+ 上一片的 2+4 项。
+- **测试**：`tests/test_initiative_follow_up_visible.py`（3，壳侧静态）+ 上一片的 2+4 项；全量 **3203 passed / 10 skipped / 0 failed（990.95s）**；新包 `dist/sora-portable-18/`。
 - **边界**：**没有浏览器旅程**渲染这一段（要造出主动提议需要自治层真的产出候选）；「还在等时机」到「已开始做」之间的那一跳由 Core 的自主调度决定，壳只是如实转述。
 
 ### P-27【P1，已修 2026-07-20】采纳/忽略一个提议之后，那条提议**凭空消失**

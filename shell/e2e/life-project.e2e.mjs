@@ -189,6 +189,28 @@ browser = await chromium.launch({ headless: true });
   await projects.getByTestId("consent-revoke").waitFor();
   passed("consent granted through the panel with a Core receipt");
 
+  // --- 约定 (11.5): the user writes down an agreement, sees it, and replaces it ---
+  // Core had agreement.list / agreement.add / agreement.supersede all along and the
+  // shell used none of them, so this surface did not exist at all.
+  await projects.getByTestId("agreement-input").fill("每周三晚上我们一起复盘这一周");
+  await projects.getByTestId("agreement-submit").click();
+  await projects.getByTestId("agreement-list").waitFor({ timeout: 20000 });
+  const agreementText = await projects.getByTestId("agreement-list").innerText();
+  if (!agreementText.includes("每周三晚上我们一起复盘这一周")) {
+    throw new Error(`the agreement was not shown: ${agreementText}`);
+  }
+  passed("an agreement the user wrote is listed with Core's data");
+
+  await projects.getByRole("button", { name: "换一句" }).first().click();
+  await projects.getByTestId("agreement-input").fill("改：每周三晚上一起复盘，周五不打扰");
+  await projects.getByTestId("agreement-submit").click();
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="agreement-list"]')?.textContent || "").includes("周五不打扰"),
+    undefined,
+    { timeout: 20000 },
+  );
+  passed("replacing an agreement rewrites it instead of adding a second one");
+
   // --- her project arrives the way it does in real use ---
   // The step's source must be a REAL evidence row (the step boundary validates
   // existence since F-4): a user turn leaves evidence, evidence.recent returns
