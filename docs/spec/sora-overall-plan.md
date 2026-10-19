@@ -4424,3 +4424,11 @@ VaultPanel 渲染 `vault-conversion-rollback-notice`（「磁盘上还保留着�
 真渲染：sealed 旅程 **16 步**（原 14 + 渲染断言 + 转换前负对照），legacy 6 步，两标记全过；
 新增静态/单测 4 项。B1（删除）/ B2（加密）/ C（纳入保险库）仍待拍板。
 见 `docs/compose/spec/conversion-rollback-notice-20261019.md`。
+
+
+**同日增量（R8 剩余半：VaultService 关闭路径）**：两个构造点条件互斥早已保证「每次启动至多一个
+VaultService」，但该实例从不 `close()`——它注册的进程级 page-key resolver 会活过对象，
+同进程再建库会静默加密（2026-10-17 实测）。本轮在 `run_forever` 的 finally 里、
+`dispose_engine` **之后**调用 `vault_service.close()`，正常装配走 `runtime.ctx`、
+sealed 未完成走 `holder.current`；新增 2 项测试（解锁后有钥匙 -> close 后为 None 且幂等；
+源码顺序 + 两分支都在）。见 `docs/compose/spec/vault-service-shutdown-close-20261019.md`。

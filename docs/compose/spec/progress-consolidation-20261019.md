@@ -427,7 +427,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
 3. ~~**把真启动可见性收进自动门禁**（P-01 后半）~~ **已做**：`shell-visibility` 进 perf_all（long_running），脚本自建数据根、前置缺失诚实跳过，`--only` 直跑 22.1s；剩余是真人无沙箱复跑（P-01 本体）。
 4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
-5. **S5**：崩溃注入已实测（`CONVERSION_CRASH_WINDOWS_OK`，进 perf_all quick）；**R8 的「两个 VaultService」在代码上已不成立**——两个构造点条件互斥（`app.py:324` 仅在有 vault 时建，`:556` 仅在 preflight 没建时兜底），每次启动至多一个实例；剩余「单实例从不 `close()`」为资源卫生项，未改。
+5. **S5**：崩溃注入已实测（`CONVERSION_CRASH_WINDOWS_OK`，进 perf_all quick）；**R8 的「两个 VaultService」在代码上已不成立**——两个构造点条件互斥（`app.py:324` 仅在有 vault 时建，`:556` 仅在 preflight 没建时兜底），每次启动至多一个实例；剩余「单实例从不 `close()`」**已修**：run_forever 在 dispose_engine 之后调用 `vault_service.close()`（正常装配与 sealed 未完成两形状都覆盖），2 项测试；见 `vault-service-shutdown-close-20261019.md`。
 6. ~~**U5 已关闭**~~：转换后的库在保险库派生钥匙下也能跑一轮（`CONVERTED_DB_SERVES_OK`，env-key + vault-key 两 case），已进 perf_all。见 `converted-db-serves-vault-key-20261019.md`。
 7. **把前端两片并入 D4 原生实测清单**（P-06）：web 读数已足够好，缺的是原生窗口与浮窗的同一组读数。
 8. **P-09 的现场已安静**：本轮多轮检查未再观察到并发写入者；`.gitignore` 已收 `$null`/`uv-*.lock`，提交仍沿用显式路径。

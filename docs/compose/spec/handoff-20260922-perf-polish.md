@@ -6706,6 +6706,28 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.200 R8 剩余半：VaultService 关闭时释放全局 resolver（2026-10-19）
+
+R8 的「两个 VaultService」已由 S2a 消除（两个构造点条件互斥，每次启动至多一个），
+但单实例**从不 close()**：`VaultService.__init__` 往 `sora.store.db` 注册进程级
+page-key resolver，`close()` 才注销。一次性 CLI 进程退出看不出问题；同进程再建库
+（测试、未来嵌入式 Core）会被上一个 vault 的 resolver 继续喂钥匙——2026-10-17 实测
+「构造再丢掉，新库一开始就是密文」，这正是 `close()` docstring 存在的理由。
+
+改法：`run_forever` 的 finally 里、`await dispose_engine(engine)` **之后**调用
+`_vault_service.close()`；正常装配取 `runtime.ctx.vault_service`，sealed 未解锁
+（runtime is None）取 `holder.current.vault_service`。放在 disposal 之后是刻意的：
+store 还在时撤销 resolver 会与 disposal 竞争。
+
+新增 `tests/test_vault_service_shutdown_close.py`（2 项）：
+1) 便利库解锁后 `_db_key()` 非空 -> close -> 为 None，再次 close 仍为 None（幂等）；
+   正对照确保该断言不是空的。
+2) 源码顺序：dispose 早于 close，且 sealed/正常两分支都在。
+
+全量 pytest 见汇总回填。诚实边界：资源卫生，不是用户可见行为；没有做「run_forever 真正
+跑完再同进程建库」的端到端形状（成本高），行为测试直接测 close 语义 + 源码钉住接线。
+见 `docs/compose/spec/vault-service-shutdown-close-20261019.md`。
+
 ## 6.199 P-02 选项 A 落地：明文回滚副本现在会被告知（2026-10-19）
 
 6.198 测得「转换后留下明文整库归档，shell 全仓 0 处提及」。决策草案列了四路

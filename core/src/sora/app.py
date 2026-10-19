@@ -1473,3 +1473,19 @@ async def run_forever(
             await close_embedding(runtime.embedding)
         if engine is not None:
             await dispose_engine(engine)
+        # Release the process-global page-key resolver this vault service installed
+        # in __init__. Nothing removed it before: a service that goes out of scope
+        # keeps a closure over a still-unlocked vault, and the NEXT create_engine in
+        # the same process would silently open a fresh database ENCRYPTED (measured
+        # 2026-10-17; see VaultService.close's docstring). In a one-shot CLI process
+        # this is invisible, but in-process reuse (tests today, embedded use later)
+        # inherits a leak that fails as "plaintext db opened as ciphertext". Close it
+        # AFTER the engine is disposed -- the resolver is not needed once the store is
+        # gone, and closing earlier would race the disposal path.
+        _vault_service = (
+            getattr(runtime.ctx, "vault_service", None)
+            if runtime is not None
+            else getattr(holder.current, "vault_service", None)
+        )
+        if _vault_service is not None:
+            _vault_service.close()
