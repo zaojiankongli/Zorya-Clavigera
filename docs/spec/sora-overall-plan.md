@@ -4356,3 +4356,13 @@ core_status/core_restart、getUserMedia、voice.transcribe、migration、AvatarS
 ChannelsPanel 共 9 处；appearance e2e 新增一步**真渲染**（注入生产同形英文拒绝，读到
 「Provider 配置读取失败（技术原因：…）」），12 步全过；新增静态栅栏 3 项。
 未做：动态构造的 34 个 code 的闭集检查。见 `docs/compose/spec/shell-technical-error-boundary-20261019.md`。
+
+
+**同日增量（Core 错误 code 词表闭集：推翻「34 个动态 code」的记录）**：用 AST 重扫
+`core/src/sora`（209 个 `make_error`）：**209 个 code 全是字面量，0 个动态**；当初记的
+「34 处 expression」统计的是**第二个参数（message/诊断）**，本来就允许动态。
+真正的缺口是**扫描范围**：覆盖测试只扫 `ipc/handlers`，漏掉 `ipc/server.py` 的
+`bad_request` / `unauthorized` / `unsupported_protocol`（它们此前落到「操作失败」兜底）。
+已把扫描扩到整个 package、补齐 3 条中文、新增 `tests/test_core_error_codes_are_closed.py`
+（断言 code 必须是字面量，带正对照）。定向测试 10 passed，ruff 绿，壳 build 绿。
+见 `docs/compose/spec/core-error-code-vocabulary-closed-20261019.md`。

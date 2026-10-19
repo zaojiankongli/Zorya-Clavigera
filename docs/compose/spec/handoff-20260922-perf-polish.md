@@ -6706,6 +6706,33 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.193 Core 错误 code 本来就是闭集——「34 个动态 code」是统计口径错误（2026-10-19）
+
+上一轮收尾时留了一句「动态构造的 34 个 IPC code 不在覆盖范围」。本轮 AST 重扫
+`core/src/sora` 全部 `.py`，实况是：
+
+```text
+make_error calls 209    distinct codes 30
+code 参数: 209 literal / 0 dynamic
+message 参数: 164 literal / 11 f-string / 34 expression
+```
+
+**那 34 个 expression 是 message（诊断），不是 code。** message 本来就允许动态；
+把它算成 code 是错的。所以没有「34 个动态 code」这个缺口——但顺着这个错误口径查下去，
+找到了**真的**缺口：覆盖测试只扫 `ipc/handlers`，而 `ipc/server.py` 会发 3 个 code
+（`bad_request` / `unauthorized` / `unsupported_protocol`），它们此前落到
+「操作失败（技术原因：invalid envelope）」的兜底。
+
+修法：扫描范围扩到整个 `core/src/sora`；shell 词表补 3 条中文；新增
+`tests/test_core_error_codes_are_closed.py`——断言每个 `make_error` 的第一个参数是
+字符串字面量，调用数 >150 防呆，并用合成片段正对照证明栅栏会命中。若将来真要动态 code，
+做法是**先建常量表**再同步栅栏与 shell 映射，而不是绕过。
+
+验证：定向 pytest 10 passed；ruff 全范围绿；`pnpm build` exit 0。全量另跑。
+**诚实边界**：message 仍是英文诊断（刻意的，原文保留在「技术原因：」后）；
+3 个传输层 code 没有浏览器旅程（auth 失败路径不可达），只有覆盖测试。
+见 `docs/compose/spec/core-error-code-vocabulary-closed-20261019.md`。
+
 ## 6.192 第三类错误文案：直接边界上的技术原因（2026-10-19）
 
 错误文案修过两类：IPC **code**（`coreErrorText`）与 `gateway.status` 的错误**值**

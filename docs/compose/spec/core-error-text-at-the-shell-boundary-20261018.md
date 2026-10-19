@@ -115,9 +115,15 @@ MUT6 回退横幅接线        -> killed [the_two_boundary_sites_use_the_mapping
 - **只改了两个边界点**：shell 里还有别的地方自己拼 Core 文本
   （例如 `ChannelsPanel` 的 `连接失败：${adapter.error}`——**适配器**的错误，不是 IPC code，
   **本轮没管、没量它是否英文**）。
-- **只覆盖字面量 code**：探针只收 `make_error("字面量", ...)`；
-  **动态构造的 code（34 处 `expression`）不在核对范围内**——
-  它们若带着新 code，覆盖测试**不会拦**。
+- ~~**只覆盖字面量 code**：动态构造的 code（34 处 `expression`）不在核对范围内。~~
+  **2026-10-19 更正并收口**：AST 重扫 `core/src/sora` 得 **209 个 `make_error` 调用、
+  209 个 code 全是字面量、0 个动态 code**——当初的「34 处 expression」统计的是
+  **第二个参数（message/诊断）**，它本来就允许动态，与 code 词表无关。
+  真正的缺口是**扫描范围**：只扫 `ipc/handlers` 漏掉了 `ipc/server.py` 的 3 个 code
+  （`bad_request` / `unauthorized` / `unsupported_protocol`），它们此前会落到
+  「操作失败」兜底。现已：扫描范围扩到整个 `core/src/sora`、补齐 3 条中文、
+  新增 `tests/test_core_error_codes_are_closed.py` 断言 code 必须是字面量（带正对照）。
+  见 `docs/compose/spec/core-error-code-vocabulary-closed-20261019.md`。
 - **没有真渲染验证**：本轮**没有**在浏览器里触发一次 Core 错误、看横幅显示什么。
   改动是纯逻辑 + 静态测试，**渲染未验证**（§6.181/§6.182 的旅程没有错误注入）。
 - **诊断仍以英文内联在同一行**（`操作失败（技术原因：goals not initialized）`）：

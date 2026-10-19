@@ -3,7 +3,9 @@
 WHY THIS EXISTS
 ---------------
 Measured 2026-10-18: Core has 203 ``make_error(...)`` call sites, 167 messages are
-English-only and only 2 are Chinese. Those messages are DIAGNOSES and Core should keep
+English-only and only 2 are Chinese. (Re-measured 2026-10-19: 209 call sites, **every
+code literal** -- the "34 dynamic codes" once recorded here counted the MESSAGE argument;
+see the closure test.) Those messages are DIAGNOSES and Core should keep
 forwarding them verbatim (`test_the_refusal_names_the_state_it_found` pins that). What
 was wrong is that the shell put the diagnosis where a user reads it: `useCompanion`
 rejected with `payload.message`, and 9 panels both print an error binding and assign one
@@ -28,14 +30,22 @@ import re
 import pytest
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
-HANDLERS = REPO / "core" / "src" / "sora" / "ipc" / "handlers"
+SRC = REPO / "core" / "src" / "sora"
 SHELL_MAP = REPO / "shell" / "src" / "lib" / "coreErrorText.ts"
 
 
 def _core_codes() -> set[str]:
-    """Every code passed as a LITERAL first argument to make_error(...)."""
+    """Every code passed as a LITERAL first argument to make_error(...).
+
+    Scans ALL of `core/src/sora`, not only `ipc/handlers`: measured 2026-10-19, the
+    transport layer emits three codes the old handler-only scan never saw
+    (`bad_request`, `unauthorized`, `unsupported_protocol` in `ipc/server.py`), so they
+    were falling back to the generic sentence while this test looked green. The shell
+    renders an IPC error the same way wherever it originates, so the vocabulary must be
+    collected from the whole package.
+    """
     codes: set[str] = set()
-    for path in sorted(HANDLERS.glob("*.py")):
+    for path in sorted(SRC.rglob("*.py")):
         tree = ast.parse(path.read_text(encoding="utf-8"))
         for node in ast.walk(tree):
             if not isinstance(node, ast.Call):
@@ -64,9 +74,9 @@ def _shell_entries() -> dict[str, str]:
 @pytest.fixture(scope="module")
 def core_codes() -> set[str]:
     codes = _core_codes()
-    assert len(codes) >= 20, (
-        f"the scan found only {len(codes)} codes; it is probably not reading the "
-        "handlers any more"
+    assert len(codes) >= 25, (
+        f"the scan found only {len(codes)} codes; it is probably not reading "
+        "core/src/sora any more"
     )
     return codes
 

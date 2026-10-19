@@ -24,6 +24,7 @@
 /** Every code Core emits via a literal `make_error("code", ...)`, with its Chinese sentence. */
 export const CORE_ERROR_TEXT: Record<string, string> = {
   agreement_error: "约定操作失败",
+  bad_request: "请求格式不合法",
   confirmation_required: "需要先确认才能继续",
   consent_required: "需要先取得同意",
   conversation_error: "对话处理失败",
@@ -46,8 +47,10 @@ export const CORE_ERROR_TEXT: Record<string, string> = {
   shared_activity_error: "共同活动操作失败",
   sim_error: "模拟运行出错",
   step_error: "步骤操作失败",
+  unauthorized: "本机连接的凭据不合法",
   unavailable: "该能力当前不可用",
   unknown_command: "无法识别的指令",
+  unsupported_protocol: "协议版本不受支持",
   vault_error: "保险库操作失败",
   voice_error: "语音操作失败",
 };

@@ -308,13 +308,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：回退发生时在 UI 或报告里明说「档案已切换」；若能读旧档案，做一次可选迁移。
 - **验收方式**：一次真启动后对比切换前后 `localStorage` 键集合，且用户可见提示存在。
 
-### P-08【P1，2026-10-19 已修第一半】错误文案：直接边界的技术原因已有统一出口
+### P-08【P1，2026-10-19 已修两半】错误文案：直接边界统一出口 + code 词表闭集
 
 - **已修（同日）**：新增 `shell/src/lib/userFacingError.ts`（`中文句子（技术原因：raw）`），接入 9 处直接边界：ProviderConfig 读/存、body_*、core_status/core_restart、getUserMedia、voice.transcribe payload、migration payload、AvatarStage 加载/挂载、ChannelsPanel 采纳。**真渲染**：appearance e2e 12 步，注入生产同形英文拒绝并断言屏幕上读到「Provider 配置读取失败（技术原因：read provider env failed…）」；静态栅栏 3 项。见 `shell-technical-error-boundary-20261019.md`。
-- **仍未修**：动态构造的 34 个 IPC code 仍不在覆盖测试范围（需要把 code 收成闭集）；`audio/probe.ts` 的事件错误无 UI 消费者，未造面；不是所有路径都有注入式真渲染。
+- **已修第二半（同日）**：AST 重扫 `core/src/sora` 得 **209 个 `make_error`、209 个字面量 code、0 个动态 code**——「34 个动态 code」是**统计口径错误**（那是 message 参数）。真正的缺口是扫描范围：只扫 `ipc/handlers` 漏了 `ipc/server.py` 的 3 个 code（`bad_request` / `unauthorized` / `unsupported_protocol`），已补齐中文；覆盖扫描扩到全包；新增 `tests/test_core_error_codes_are_closed.py`（code 必须字面量，带正对照）。见 `core-error-code-vocabulary-closed-20261019.md`。
+- **仍未修**：`audio/probe.ts` 的事件错误无 UI 消费者，未造面；不是所有路径都有注入式真渲染；3 个传输层 code 无浏览器旅程（auth 失败不可达）。
 - **来源**：`core-error-text-at-the-shell-boundary-20261018.md` §6；`gateway-error-text-at-the-shell-boundary-20261019.md` §8；`shell-technical-error-boundary-20261019.md`。
 - **影响**：中文用户仍可能在产物里读到裸码或未映射分支。
-- **建议动作**：给动态 code 建闭集检查（扫描 Core 所有 `make_error(...)` 表达式路径，或把动态 code 收成常量表）。
+- **建议动作（已完成）**：~~给动态 code 建闭集检查~~ —— code 本来就是字面量，改为**守住这一点**（闭集栅栏）并扩大覆盖扫描范围。
 - **验收方式**：新增 code 未映射时覆盖测试红。
 
 ### P-09【P1】共享工作树里存在第二个写入者，提交边界靠人工避让
