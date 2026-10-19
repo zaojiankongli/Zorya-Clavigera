@@ -4072,6 +4072,16 @@ private inner 不默认送外部 Provider；用户反馈可修订关怀，来源
 
 ### 11.10 发布验收：开放，最后收口
 
+**同日增量（QQ 渠道端到端打通 + 真人开启步骤成文，2026-07-20）**：QQ 官方机器人是**出站**的（QQ 推事件到
+我们的 WS、我们用 REST 回话）。适配器测得很厚，但那些用例**只驱动适配器本身**——
+「适配器 → 网关 → 认领 → 对话轮 → 回复 → REST」整条链路**没有被任何真 Core 走过**
+（适配器 docstring 自认「真实 QQ 号收发仍未验收：全部用例只打本地假服务」）。本片补上：
+新脚本 `core/scripts/verify_qq_channel.py` **进 perf_all**（成员 `qq-channel`、component `gateway`），
+用本地替身 + **真 Core** 走完一条 C2C 私聊：Identify（intents=33554432）→ 回复经 REST 回到
+**同一个 openid**（kind=c2c、msg_type=0、61 字）。实测 `perf_all --only qq-channel` → ok 2.8s /
+PERF_ALL_OK。真人打开真 QQ 的六步（注册机器人 → 填 AppID/AppSecret → 打开配对窗口 → 用**自己的**
+QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
+`docs/compose/spec/qq-channel-20261020.md`。**真实 QQ 收发仍未验收**（需真凭据/真网络/真机器人）。
 **同日增量（目标面：提案/采纳/解释第一次有了窗口，11.5）**：Core 侧的目标生命周期早有，壳一次没用，
 所以她的提案**用户看不见**（而没有成功条件的提案不能被采纳 → 看不见=无法被同意），也没人能问
 「她在忙什么、为什么是这个」。本片加 `GoalCard.vue`（提议 + 采纳 + 每条目标一个解释）与 Core 侧的

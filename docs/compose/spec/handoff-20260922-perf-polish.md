@@ -6706,6 +6706,25 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.211 QQ 渠道：整条链路第一次被一个真 Core 走过（2026-07-20）
+
+QQ 官方机器人是**出站**的（QQ 推事件到我们的 WS，我们用 REST 回话）。适配器测得很厚
+（`tests/test_qq_adapter.py` 约 1300 行 + 完整的假 QQ 服务，连「token 打错主机」都有哨兵路由），
+但那些用例**只驱动适配器本身**——「适配器 → 网关 → 认领 → 对话轮 → 回复 → REST」这条链路
+**没有被任何真 Core 走过**。适配器 docstring 自己写着「真实 QQ 号收发仍未验收」。
+
+本片补上：新脚本 `core/scripts/verify_qq_channel.py`（**已进 perf_all**，成员 `qq-channel`，
+component `gateway`）——本地替身 + **真 Core**（`python -m sora`，SORA_QQ_* 指向替身）→
+适配器连上并 Identify（intents=33554432）→ 被允许的 openid 推一条 C2C 私聊 → Core 回答 →
+回复经 REST 回到**同一个 openid**（kind=c2c、msg_type=0、61 字），并检查 token 没打到业务主机、
+业务流量没打到 token 主机。实测 `perf_all --only qq-channel` → **ok 2.8s / PERF_ALL_OK**。
+
+真人打开真 QQ 的六步（产品侧早就齐了，缺的是这份说明）写在
+`docs/compose/spec/qq-channel-20261020.md`：注册机器人 → 设置里填 AppID/AppSecret（DPAPI 加密）
+→ 打开配对窗口 → **用自己的 QQ** 发一条私聊（openid 只能这样被学到）→ 渠道页采纳那个 openid
+（会重启 Core，允许名单只在启动读一次）→ 渠道页显示「已连接 · 已收 N 条 · 已回 M 条」。
+
+**真实 QQ 收发仍未验收**（要真凭据/真网络/真机器人）；本片只走单聊，群聊路径没跑。
 ## 6.210 目标面：Core 早有目标生命周期，壳一次都没用过（11.5，2026-10-19）
 
 Core 侧 `goal.propose / goal.accept / goal.explain / goal.list` 早就通了，壳里一次都没用过：
