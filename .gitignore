@@ -68,3 +68,12 @@ core/tmp*
 /*_tail.txt
 /full_pytest_rerun*.txt
 /eval_fail_tail.txt
+
+# Stray 0-byte artifacts observed on this machine (2026-10-19):
+# - `$null` at the repo root is what PowerShell leaves when a redirect to `$null`
+#   is evaluated inside a job that also tees output to a file;
+# - `core/uv-<hash>.lock` is uv's temporary lock file on Windows.
+# Both were sitting untracked (root and core/); they are not source. Keeping them
+# out of the index is enough -- deleting them is a cleanup, not a requirement.
+/$null
+core/uv-*.lock
