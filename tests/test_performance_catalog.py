@@ -18,9 +18,11 @@ from sora.performance import (
 
 
 def test_default_performance_registry_is_complete_and_selectable() -> None:
-    # 33 + the QQ channel drill (2026-07-20): the QQ channel had no end-to-end
-    # gate at all, because every test drove the adapter in-process.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 34
+    # 33 + the QQ channel drill (2026-07-20) + the float-window journey
+    # (2026-07-20): the QQ channel had no end-to-end gate at all, and the float
+    # window (a separate entry) had no journey -- which is how its send button came
+    # to sit 19px below the viewport.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 35
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -29,6 +31,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     assert [spec.id for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="shell")] == [
         "shell-build",
         "shell-e2e",
+        # The float window (桌面陪伴): a separate entry rendering the chat column in
+        # 380x600. Its journey measured the send button 19px BELOW the viewport --
+        # unreachable -- so the panel is now measured against the box, not the DOM.
+        "shell-float-e2e",
         "shell-ui-e2e",
         # The QQ pairing journey: adopting an openid must restart Core, because
         # the allowlist is read once at boot. tests/test_qq_adapter.py stayed

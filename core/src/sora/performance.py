@@ -406,6 +406,18 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
             True,
         ),
+        # The float window (桌面陪伴) is a separate entry (float.html) rendering the same
+        # chat column in a 380x600 box. Measured 2026-07-20: its send button sat
+        # 19px BELOW the viewport -- unreachable. The journey now measures the box
+        # against the viewport instead of asking "is it in the DOM".
+        PerformanceSpec(
+            "shell-float-e2e",
+            "e2e_float.py",
+            "the float window: toolbar, a reachable composer in 380x600, and a turn",
+            "shell",
+            True,
+            True,
+        ),
         PerformanceSpec(
             "shell-ui-e2e",
             "e2e_ui.py",

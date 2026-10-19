@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3190 passed / 10 skipped / 0 failed**（1093.77s，P-25 头像之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3190 passed / 10 skipped / 0 failed**（962.23s，P-26 浮窗旅程之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -114,7 +114,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed / 10 skipped / 0 failed（1093.77s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed / 10 skipped / 0 failed（962.23s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -394,6 +394,19 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **代价**：多一次页读（只在两把钥匙冲突且第一把打不开时才发生）；其余路径不变。测试：`tests/test_database_key_rejected.py`（13 项，含「能打开的那把赢」「两把都打不开仍拒绝」「db_key_source 三种状态」）。
 - **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
+
+### P-26【P1，已修 2026-07-20】浮窗：发送按钮原本在窗口底下 19px——**用户根本点不到**
+
+- **怎么发现的**：给浮窗写了第一条真读数（独立入口 `float.html`，380×600 的窄栏）。第一次跑就红了：
+  `send button is below the fold: bottom=619 viewport=600`。
+- **根因**：对话日志有一条 `min-height: 176px`（给空态的三个「开场白」按钮留的高度），而浮窗那 260px 的面板
+  扣掉内边距只剩 236px，放不下 176px + 输入区 → **输入区被顶出面板**。
+- **这不是**最近几轮加的头像/时间造成的，它**一直存在**，只是从没有人量过——这正是 P-06 说的「未验」。
+- **已修**：`.compact .chat-log { min-height: 0; }`（窄栏里那三个按钮本来就不渲染，176px 是白占）。
+- **新增门禁**：`shell/e2e/float.e2e.mjs` + `core/scripts/e2e_float.py`，已进 `perf_all`（成员 `shell-float-e2e`，实测 7.5s）：
+  走完引导 → 浮窗渲染 → **按视口量**输入框与发送按钮 → 真发一条看回话 → 无页面错误。
+- **边界**：测的是浮窗**应用**这一层；原生窗口外壳（无边框、置顶、鼠标穿透、拖动）仍要真机——P-06 剩下的那一半。
+- **文档**：`float-window-journey-20260720.md`。
 
 ### P-25【P2，已修 2026-07-20】每条消息旁该有头像——QQ 最显眼的那块
 

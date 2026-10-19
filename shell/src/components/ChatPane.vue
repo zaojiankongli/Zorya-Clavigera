@@ -247,7 +247,7 @@ async function toggleTalk() {
 .talk-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: talk-pulse 1.1s ease-in-out infinite; }
 @keyframes talk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
 .compact { gap: 6px; }
-.compact .chat-log { padding: 10px 2px; }
+.compact .chat-log { padding: 10px 2px; min-height: 0; }
 .compact .chat-row { margin-bottom: 12px; max-width: 94%; }
 .compact .chat-body { padding: 8px 10px; font-size: 12px; line-height: 1.6; border-radius: 10px; }
 .compact .composer { padding: 8px; border-radius: 12px; }
