@@ -6706,6 +6706,26 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.198 P-02 实测：转换后的回滚归档是一份 1 MB 的明文整库，用户不知情（2026-10-19）
+
+设计 §5 R5 / §7 U11 把「转换后留下明文整库归档」写成产品决策项，但此前只有读码。
+本轮加探针 `core/scripts/probe_conversion_rollback_archive.py`：真跑「明文库 → 暂存转换 →
+带 key 启动完成转换」，然后检查磁盘：
+
+```text
+archive=backups/conversion-rollback/state.db  header=PLAINTEXT
+bytes=1,015,808  sqlite_master tables readable WITHOUT key = 237
+single_fixed_archive_name=true  shell_mentions_archive=false
+VERDICT: PLAINTEXT_WHOLE_DB_ARCHIVE    USER_IS_TOLD: no
+```
+
+即：用户以为已加密，同一数据根下却有一份未受保险库保护的明文整库；文件名固定、每次覆盖；
+壳里没有任何位置说明。**本片不改行为**（这是产品决策）：决策草案
+`conversion-rollback-archive-decision-20261019.md` 列了四路——A（UI 明确告知，成本最低）、
+B1（成功后删除，失去回退点）、B2（加密归档，恢复要在解锁后）、C（纳入保险库/对象仓），
+每条写了影响、风险、工作量与验收。工程建议先做 A，不阻塞 B/C；在决策前 §11.6 不应被
+表述为「已加密完成」。见 `docs/compose/spec/conversion-rollback-archive-decision-20261019.md`。
+
 ## 6.197 shell-visibility 的自我修正：自建数据根，不再「干净机永远跳过」（2026-10-19）
 
 6.196 刚把 `shell-visibility` 注册成门禁成员，但成员仍要求本地存在一份

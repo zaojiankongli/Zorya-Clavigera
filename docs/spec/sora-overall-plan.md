@@ -4407,3 +4407,11 @@ converted-db-serves，109.7s 全过）。R8 的「两个 VaultService」经复�
 `dist/_shell_visibility` 建最小数据根（每次重建），前置只剩「非 Windows / 缺 debug 壳 / 缺 venv」。
 复跑 `--only shell-visibility` **PERF_ALL_OK（22.1s）**，直跑 **SHELL_VISIBILITY_OK**
 （33/40 可见、0 弹窗、232 个回退文件）。
+
+
+**同日增量（P-02 从读码推断变成实测 + 决策草案）**：新增探针
+`probe_conversion_rollback_archive.py`，在真实转换后测得
+`backups/conversion-rollback/state.db` 是 **1,015,808 B 的明文整库**
+（无钥匙可读 237 张表）、单文件固定名、shell 全仓 0 处提及 → 用户不知道它存在。
+**未改行为**；决策草案 `conversion-rollback-archive-decision-20261019.md` 列出 A（UI 告知）/
+B1（删除）/ B2（加密归档）/ C（纳入保险库）四路的影响、风险、工作量与验收，等用户拍板。
