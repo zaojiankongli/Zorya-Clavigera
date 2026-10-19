@@ -6712,7 +6712,7 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 QQ 的做法是：对话里不留占位气泡，消息说完才出现，等待时只在输入框旁给一行轻提示。
 
 改：`ChatPane` 用 `visibleMessages` 过滤掉**仍在流式中的助手行**，正文只在有内容时渲染
-（空正文渲染出来就是那个气泡），等待提示挪成输入框旁的 `typing-hint`「早空正在输入…」。
+（空正文渲染出来就是那个气泡），等待提示按用户指定放在**对话区最上面、名称下面那一行灰字**（`App.vue` 的 `conversation-heading`：`data-testid="conversation-typing"`「早空正在输入…」，空闲时那行回到「此刻，和你」）。
 顺手修了一个不一致：失败原因以前只活在当次会话（刷新后只剩「未完成」，因为壳读 `core.snapshot`
 而原因在 `runs.error` 上、消息行是空的）；现在 `ConversationStore.snapshot()` 把失败那一行的
 run 错误带出来。
