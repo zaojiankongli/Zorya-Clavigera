@@ -89,8 +89,10 @@ async function toggleTalk() {
         </template>
         <p v-else class="compact-greeting">想和早空说些什么？</p>
       </div>
+      <!-- QQ-style (2026-07-20, the user's own reference): no name label above
+           every bubble. In a real chat you know who spoke from the side and the
+           colour; a「你」/「早空」line above each row makes it a table, not a chat. -->
       <article v-for="message in visibleMessages" :key="message.id" class="chat-row" :class="message.role">
-        <span class="chat-role">{{ message.role === 'user' ? '你' : '早空' }}</span>
         <!-- No body without content: an empty bubble IS the "loading bubble" the
              user asked to get rid of, and for a failed run the sentence below is
              the whole message. -->
@@ -145,11 +147,9 @@ async function toggleTalk() {
 .starter-button:hover { border-color: var(--accent); background: var(--accent-soft); }
 .starter-hint { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; }
-.chat-role { display: block; margin: 0 4px 7px; color: var(--muted); font-size: 11px; }
-.chat-body { padding: 12px 16px; border: 1px solid var(--line); border-radius: 4px 16px 16px; background: var(--surface); font-size: 14px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-body { padding: 11px 15px; border: 0; border-radius: 4px 16px 16px 16px; background: var(--surface-soft); font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user { margin-left: auto; }
-.user .chat-role { text-align: right; }
-.user .chat-body { border-color: transparent; border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
+.user .chat-body { border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
 .chat-st { display: block; color: var(--muted); font-size: 11px; margin: 6px 4px 0; }
 .chat-error { margin: 8px 4px 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
 .composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
@@ -175,7 +175,6 @@ async function toggleTalk() {
 .compact { gap: 6px; }
 .compact .chat-log { padding: 10px 2px; }
 .compact .chat-row { margin-bottom: 12px; max-width: 94%; }
-.compact .chat-role { display: none; }
 .compact .chat-body { padding: 8px 10px; font-size: 12px; line-height: 1.6; border-radius: 10px; }
 .compact .composer { padding: 8px; border-radius: 12px; }
 .compact .composer-input { font-size: 12px; min-height: 36px; }

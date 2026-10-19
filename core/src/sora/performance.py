@@ -520,6 +520,22 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             False,
             timeout_s=300,
         ),
+        # The QQ official-bot channel is OUTBOUND (QQ pushes events onto our WS, we
+        # answer over REST) and every test until now drove the ADAPTER in-process.
+        # The wiring between that adapter and a real Core process was therefore
+        # never measured end to end. This drill does that against a local
+        # stand-in for QQ: it needs no real credentials and never touches QQ, and
+        # it exits non-zero on its own reading (measured 2026-07-20: connected,
+        # one C2C message answered, one REST reply to the right target).
+        PerformanceSpec(
+            "qq-channel",
+            "verify_qq_channel.py",
+            "a C2C message from an allowed sender is answered over the QQ channel end to end",
+            "gateway",
+            True,
+            False,
+            timeout_s=300,
+        ),
         PerformanceSpec(
             "frozen-smoke",
             "frozen_smoke.py",

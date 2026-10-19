@@ -18,7 +18,9 @@ from sora.performance import (
 
 
 def test_default_performance_registry_is_complete_and_selectable() -> None:
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 33
+    # 33 + the QQ channel drill (2026-07-20): the QQ channel had no end-to-end
+    # gate at all, because every test drove the adapter in-process.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 34
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -61,6 +63,13 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "vault-boot-matrix",
         "conversion-crash-windows",
         "converted-db-serves",
+    ]
+    # The QQ channel drill: the channel is OUTBOUND (QQ pushes events onto our
+    # websocket, we answer over REST), and until now every test drove the ADAPTER
+    # in-process. The wiring between that adapter and a real Core was never
+    # measured, so the channel had no end-to-end gate at all.
+    assert [spec.id for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="gateway")] == [
+        "qq-channel",
     ]
     assert DEFAULT_PERFORMANCE_REGISTRY.select(("loop-lag",))[0].gates is True
     assert DEFAULT_PERFORMANCE_REGISTRY.select(

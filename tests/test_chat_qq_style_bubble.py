@@ -69,6 +69,31 @@ def test_a_failed_run_still_says_why() -> None:
     assert "message.errorText" in pane
 
 
+def test_the_bubbles_look_like_a_chat_not_a_table() -> None:
+    """QQ real-person style: no name label above every bubble.
+
+    The user asked for the interface to follow 「和真人聊天」. In a real chat you
+    know who spoke from the SIDE and the colour; a「你」/「早空」line above every
+    row turns the conversation into a table. The bubbles themselves carry the
+    identity: hers on the left in a soft fill, yours on the right in the accent
+    fill, each with the tail on its own corner.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+    assert "chat-role" not in pane, "the per-row name label is what a table has"
+    assert ".chat-body {" in pane
+    body_rule = pane.split(".chat-body {", 1)[1].split("}", 1)[0]
+    assert "border: 0" in body_rule, "QQ bubbles have no border"
+    assert "border-radius: 4px 16px 16px 16px" in body_rule, (
+        "her bubble keeps the tail on ITS corner"
+    )
+    assert ".user .chat-body" in pane
+    user_rule = pane.split(".user .chat-body {", 1)[1].split("}", 1)[0]
+    assert "border-radius: 16px 4px 16px 16px" in user_rule, (
+        "your bubble keeps the tail on the other corner"
+    )
+    assert "background: var(--accent-soft)" in user_rule
+
+
 def test_the_old_placeholder_wording_is_gone() -> None:
     pane = PANE.read_text(encoding="utf-8")
     without_hint = pane.replace("早空正在输入…", "")
