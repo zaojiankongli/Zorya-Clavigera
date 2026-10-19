@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3142 passed / 9 skipped / 0 failed**（716.11s，P-02/P-06 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3157 passed / 9 skipped / 0 failed**（792.24s，P-17 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -107,9 +107,10 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
+| 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed / 9 skipped / 0 failed（716.11s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133，U9 后） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed / 9 skipped / 0 failed（792.24s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -314,7 +315,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **来源**：`frontend-perf-slice-20261019.md` §8（第 1/2/8 条）；`frontend-runtime-slice-20261019.md` §9（第 2/3/4 条）。
 - **影响**：「首屏瘦身」「同窗单实例」在 DOM/网络层已被证明，但**用户真的能用**（原生窗口、双窗）仍无读数。
 - **建议动作**：把两片并入 D4 原生实测清单；浮窗单独跑一次运行时探针。
-- **已做（2026-10-19）**：`scripts/package_portable.py` 生成免安装测试包 `dist/sora-portable/`（63,561,492 B）：`Sora.exe`（release 壳，7,930,880 B）+ `core/dist/sora-core`（当天重编的冻结 Core）+ 两个启动器（真实数据根 / 干净测试数据根）+ 中文 README。布局按 `core_dir()` 的「安装后」查找顺序摆放，双击即按真实安装的方式起 Core（不再依赖 `uv`）。**自检（两次，修正了先前「壳在沙箱里起不来」的猜测）**：① 包内冻结 Core 独立启动成功（53 条迁移全部应用、providers 全 disabled、uvicorn 监听 loopback、`Application startup complete`）；② **整包**在 agent 沙箱内直接启动也成功——壳进程存活、stdout 打出 `[shell] core ready`、由包内**冻结** Core 服务（不是 uv），数据根自动建出 data/logs/objects/webview 等目录，且 WebView2 档案回退按设计生效（默认目录不可写 → `<数据根>/webview`，日志里有那句说明）。**未**在此环境断言「窗口可见」：那正是要真人双击看的 P-01/P-06 剩余部分。
+- **已做（2026-10-19）**：`scripts/package_portable.py` 生成免安装测试包 `dist/sora-portable/`（63,561,492 B）：`Sora.exe`（release 壳，7,930,880 B）+ `core/dist/sora-core`（当天重编的冻结 Core）+ 两个启动器（真实数据根 / 干净测试数据根）+ 中文 README。布局按 `core_dir()` 的「安装后」查找顺序摆放，双击即按真实安装的方式起 Core（不再依赖 `uv`）。**自检（两次，修正了先前「壳在沙箱里起不来」的猜测）**：① 包内冻结 Core 独立启动成功（53 条迁移全部应用、providers 全 disabled、uvicorn 监听 loopback、`Application startup complete`）；② **整包**在 agent 沙箱内直接启动也成功——壳进程存活、stdout 打出 `[shell] core ready`、由包内**冻结** Core 服务（不是 uv），数据根自动建出 data/logs/objects/webview 等目录，且 WebView2 档案回退按设计生效（默认目录不可写 → `<数据根>/webview`，日志里有那句说明）。**未**在此环境断言「窗口可见」：那正是要真人双击看的 P-01/P-06 剩余部分。**真人实测已开始**：反馈①「未配置模型」是干净档案的正常状态（已加启动器）；反馈②「发消息没反应」已定位为模型超时 + 失败不可见，见 **P-17**（已修）。
 - **验收方式**：原生窗口下首屏请求数/WS 数/帧率各一份读数，与 §3.4 的 web 读数并列；**当前的真人实测**：双击 `dist/sora-portable-2/1-推荐-干净数据+真实模型.cmd`（包内 test-data\\ 数据根 + 复制本机 provider 配置），按包内 README 的 6 条逐项记录。**实测反馈①（2026-10-19）**：用旧包的「干净数据」启动器时界面显示「未配置模型」——查证为**新档案没有 `config/provider-env.json`**（本机零个持久 SORA_* 环境变量；真实数据根那份配置有 15 个键），不是读取失败；新包因此提供 3 个启动器（带模型 / 不带模型 / 真实数据），并实测验证：把真实配置复制进干净数据根后，冻结 Core 启动为 `chat/asr/embedding=configured`（对照：不复制时为全 disabled）。
 
 ### P-07【P1，已修 2026-10-19】WebView2 回退会**换档案**：现在会明确告知（偏好影响仍未度量）
@@ -375,6 +376,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - 代价（实测）：正确钥匙一次验证 **median 148.76 ms**（140.30–181.32，20 次）＝与每条新加密连接同源的 SQLCipher PBKDF2；明文安装 0。
 - 仍待产品决策：两来源都在且不同时**文件该用哪把**（是否自动回退到另一来源、还是要求用户显式清掉一个）。来源：`key-source-conflict-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
 
+### P-17【P1，已修 2026-10-19】模型超时被渲染成空气泡——用户看到的是「发消息没反应」
+
+- **发现方式**：真人用免安装包实测后反馈「连没连上不知道，发消息没反应」。没有截图也定位了：直接读他运行留下的库——`runs.status=error`、`error=model_provider_timeout`、耗时 **30.87 s**，助手消息 **0 字节 + status=error**；而聊天只显示一个小小「未完成」。同一数据根早先**没配模型**那次（`offline-v1`）反而正常回话——这条对比把「连不上」与「模型超时」分开。
+- **直接测量**：真实配置调适配器——冷调用首块 **13.28 s**、120 s 超时下 **4.59 s**；端点可达（`/models` 1.10 s、TCP 0.27 s），本机无代理变量。结论：30 s 只是刚好不够的安全垫。
+- **已修两半**：① 壳：`RUN_ERROR_TEXT`（5 个适配器失败码 → 中文，**不**并进 `CORE_ERROR_TEXT` 以免污染 `make_error` 交叉核对）+ `describeRunError` + `message.errorText` + ChatPane `chat-run-error` 行（有句子时不再叠「未完成」）；没匹配到气泡时退回应用级错误条。② 超时：默认 30 → **60 s**，新增 `SORA_OPENAI_TIMEOUT_S`（1–600 s，env 或 provider-env.json），解析放进 `OpenAICompatibleModel.__init__` 让两条构造路径一致；`PROVIDER_ENV_ALLOWLIST` 43→44。
+- **修后实测**：新包 `dist/sora-portable-3` 对**用户那份 state.db 的副本** + 他的真实配置跑一轮真对话：`first_chunk_s=2.16`、`terminal=done`、回复 5 字；上一版同数据是 `run_state:error:model_provider_timeout` + 0 字节。
+- **测试**：`tests/test_provider_timeout_config.py`（10）+ `tests/test_chat_run_error_visible.py`（5）；全量 **3157 passed / 9 skipped / 0 failed（792.24s）**，`ruff` / `doc_claims` / `cargo test 55` / `pnpm build` 全过。见 `provider-run-error-visible-20261019.md`。
+- **边界**：没做「自动改用离线模型」（产品决策）；60 s 不是保证，只是高于实测的安全垫且可调；当时的界面是「空气泡 + 未完成」由库与代码推断，真渲染由下一次真人实测补。
 ## 5. 合并/提交计划
 
 ### 5.0 已执行（2026-10-19，本树绿之后）

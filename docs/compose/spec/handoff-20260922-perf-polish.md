@@ -6706,6 +6706,23 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.208 真机反馈第一轮：模型超时被渲染成空气泡（P-17，2026-10-19）
+
+用户用免安装包实测后说「发消息没反应」。没有截图也定位到了：读他那次运行的库，
+`runs.status=error`、`error=model_provider_timeout`、耗时 **30.87 s**，助手消息**0 字节 + error**；
+而聊天只显示一个小小的「未完成」。同一数据根**没配模型**那次（`offline-v1`）反而正常回话——这条对比
+把「连不上」与「模型超时」分开了。
+
+直接测量真实配置：冷调用首块 **13.28 s**、120 s 超时下 **4.59 s**；端点可达、本机无代理变量。
+所以不是网络断了，是 **30 s 的适配器读超时刚好不够**，加上失败在 UI 上没有句子。
+
+修两半：① `RUN_ERROR_TEXT`（5 个适配器失败码 → 中文）＋ `describeRunError` ＋ `message.errorText` ＋
+ChatPane 的 `chat-run-error` 行（有句子时不再叠「未完成」）；没匹配到气泡时退回应用级错误条。
+② 超时默认 30 → **60 s**，新增 `SORA_OPENAI_TIMEOUT_S`（1–600 s，env 或 provider-env.json），
+解析放进适配器构造函数（两条构造路径共用），`PROVIDER_ENV_ALLOWLIST` 43→44。
+测试：`test_provider_timeout_config.py`（10）、`test_chat_run_error_visible.py`（5）。
+**未做**：自动切离线模型（产品决策）；60 s 不是保证，只是高于实测的安全垫。见
+`docs/compose/spec/provider-run-error-visible-20261019.md`。
 ## 6.207 P-06 第一步：可双击的免安装测试包（2026-10-19）
 
 「原生窗口没验过」的下一步不是再写探针，而是给真人一个双击就能跑的包。
