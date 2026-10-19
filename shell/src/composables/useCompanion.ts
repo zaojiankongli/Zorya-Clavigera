@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from "vue";
 import { appendUtterance, clearUtterances, playEncodedAudio, stopSpeaking } from "../audio/speak";
 import { stripInjectedFences } from "../security/fence";
 import { describeCoreError } from "../lib/coreErrorText";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
 
@@ -666,7 +667,7 @@ export function useCompanion() {
         if (socket !== connection) return;
         socket = null; wsState.value = "idle"; activeRunId.value = null;
       };
-    } catch (e) { error.value = String(e); }
+    } catch (e) { error.value = describeTechnicalFailure("读取 Core 状态失败", e); }
     finally { refreshing = false; }
   }
 
@@ -711,7 +712,7 @@ export function useCompanion() {
       recording.value = true;
       return true;
     } catch (e) {
-      error.value = String(e);
+      error.value = describeTechnicalFailure("无法开始录音", e);
       mediaStream?.getTracks().forEach((track) => track.stop());
       mediaStream = null;
       return false;
@@ -743,7 +744,7 @@ export function useCompanion() {
       );
       const payload = reply.payload as Record<string, unknown>;
       if (!payload.ok) {
-        error.value = String(payload.error ?? "语音识别失败");
+        error.value = describeTechnicalFailure("语音识别失败", payload.error);
         return false;
       }
       const transcript = String(payload.transcript ?? "").trim();
@@ -809,7 +810,7 @@ export function useCompanion() {
 
   async function restart() {
     socket?.close(); socket = null; wsState.value = "idle";
-    try { await invoke("core_restart"); await refresh(); } catch (e) { error.value = String(e); }
+    try { await invoke("core_restart"); await refresh(); } catch (e) { error.value = describeTechnicalFailure("重启 Core 失败", e); }
   }
   // C4/H5: the skills she has learned, and the two things a person can decide
   // about one. `status` and `can_claim` are Core's two separate gates and the

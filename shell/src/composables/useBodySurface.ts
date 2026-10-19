@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { computed, onMounted, onUnmounted, ref } from "vue";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 
 export type BodyState = { primary: "main" | "float" | "hidden"; epoch: number; click_through: boolean; always_on_top: boolean };
 export function useBodySurface(surface: "main" | "float") {
@@ -14,7 +15,7 @@ export function useBodySurface(surface: "main" | "float") {
   async function command(name: string, args: Record<string, unknown> = {}) {
     error.value = "";
     if (!isTauri()) { error.value = "桌面窗口尚未启动"; return; }
-    try { accept(await invoke<BodyState>(name, args)); } catch (e) { error.value = String(e); }
+    try { accept(await invoke<BodyState>(name, args)); } catch (e) { error.value = describeTechnicalFailure("桌面窗口操作失败", e); }
   }
   onMounted(async () => {
     if (!isTauri()) return;

@@ -284,7 +284,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：写一条**显式走旧路径**（`SORA_SEALED_BOOT=0`）的 dedicated journey，或把「deferred 提示」补进组件级测试。
 - **验收方式**：该 journey 在旧路径上跑出 `deferred === 1`，在 sealed 路径上跑出两计数为 0。
 
-### P-05【P1】「最终工作树」的绿状态未由本轮确认：pytest 重跑未出结果、ruff 修复后无读数
+### P-05【P1，已闭 2026-10-19】「最终工作树」的绿状态：最终 pytest 3091 passed / 0 failed，ruff/build/cargo/e2e/perf_all 全有本轮读数
 
 - **现象/证据**：`dist/lead-pytest-20261019b.log` 只到 9%（13:22 起，后台仍在跑）；完整绿的最新记录是 12:47 的 3087 passed。`dist/lead_ruff.txt` 记的是**修复前**的 1 条 E501（`verify_shell_visibility.py:159`），该处现已是 `fallback_dir_files` 变量（第 160 行 58 字符），但**没有修复后的 ruff 输出**。
 - **来源**：`dist/lead-pytest-1.log`、`dist/lead-pytest-2.log`、`dist/lead-pytest-20261019b.log`、`dist/lead_ruff.txt`；本文 1.5 节。
@@ -308,13 +308,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：回退发生时在 UI 或报告里明说「档案已切换」；若能读旧档案，做一次可选迁移。
 - **验收方式**：一次真启动后对比切换前后 `localStorage` 键集合，且用户可见提示存在。
 
-### P-08【P1】错误文案只覆盖两个边界点与字面量 code，仍有自拼文本
+### P-08【P1，2026-10-19 已修第一半】错误文案：直接边界的技术原因已有统一出口
 
-- **现象/证据**：`coreErrorText` 只接命令应答 reject 与应用级横幅；`ChannelsPanel` 适配器行、`provider_config_set` 的 Tauri 纯英文 reject 仍在别处；动态构造的 34 个 code 不在覆盖测试范围。
-- **来源**：`core-error-text-at-the-shell-boundary-20261018.md` §6；`gateway-error-text-at-the-shell-boundary-20261019.md` §8。
-- **影响**：中文用户仍可能在渠道页读到英文句子/裸码；新增 code 不会被覆盖测试拦住。
-- **建议动作**：把「用户可见文本」收成一个出口函数（当前是逐点接线）；给动态 code 建闭集检查。
-- **验收方式**：扫描器把 `String(e)`/模板拼接进可见状态的写法判红；新增 code 未映射时覆盖测试红。
+- **已修（同日）**：新增 `shell/src/lib/userFacingError.ts`（`中文句子（技术原因：raw）`），接入 9 处直接边界：ProviderConfig 读/存、body_*、core_status/core_restart、getUserMedia、voice.transcribe payload、migration payload、AvatarStage 加载/挂载、ChannelsPanel 采纳。**真渲染**：appearance e2e 12 步，注入生产同形英文拒绝并断言屏幕上读到「Provider 配置读取失败（技术原因：read provider env failed…）」；静态栅栏 3 项。见 `shell-technical-error-boundary-20261019.md`。
+- **仍未修**：动态构造的 34 个 IPC code 仍不在覆盖测试范围（需要把 code 收成闭集）；`audio/probe.ts` 的事件错误无 UI 消费者，未造面；不是所有路径都有注入式真渲染。
+- **来源**：`core-error-text-at-the-shell-boundary-20261018.md` §6；`gateway-error-text-at-the-shell-boundary-20261019.md` §8；`shell-technical-error-boundary-20261019.md`。
+- **影响**：中文用户仍可能在产物里读到裸码或未映射分支。
+- **建议动作**：给动态 code 建闭集检查（扫描 Core 所有 `make_error(...)` 表达式路径，或把动态 code 收成常量表）。
+- **验收方式**：新增 code 未映射时覆盖测试红。
 
 ### P-09【P1】共享工作树里存在第二个写入者，提交边界靠人工避让
 

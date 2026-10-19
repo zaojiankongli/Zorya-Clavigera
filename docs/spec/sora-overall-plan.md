@@ -4346,3 +4346,13 @@ runner 一次跑两个模式、要求两个机器标记，并新增静态栅栏�
 各带硬期限；脚本补 sqlcipher3 缺失时的诚实跳过；catalog 测试同步（28→30，并钉住 vault 组件顺序）。
 真跑：`perf_all --quick` 10 步 `PERF_ALL_OK`（含 sealed-boot 5.8s）；`perf_all --component vault`
 两成员全过（5.8s + 86.5s）。见 `docs/compose/spec/vault-boot-gate-members-20261019.md`。
+
+
+**同日增量（第三类错误文案：直接边界上的技术原因）**：前两轮已把 IPC code 与 gateway 错误值
+收成中文，但**绕开 code 边界**的原始文本仍会进用户眼睛：Tauri 命令拒绝（Rust 英文）、
+Core payload 的 `error` 字段、渲染器/浏览器异常。本轮新增 `shell/src/lib/userFacingError.ts`
+（`中文句子（技术原因：raw）`，原始诊断不丢），接入 ProviderConfig 读/存、body_*、
+core_status/core_restart、getUserMedia、voice.transcribe、migration、AvatarStage、
+ChannelsPanel 共 9 处；appearance e2e 新增一步**真渲染**（注入生产同形英文拒绝，读到
+「Provider 配置读取失败（技术原因：…）」），12 步全过；新增静态栅栏 3 项。
+未做：动态构造的 34 个 code 的闭集检查。见 `docs/compose/spec/shell-technical-error-boundary-20261019.md`。

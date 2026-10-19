@@ -6706,6 +6706,34 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.192 第三类错误文案：直接边界上的技术原因（2026-10-19）
+
+错误文案修过两类：IPC **code**（`coreErrorText`）与 `gateway.status` 的错误**值**
+（`gatewayErrorText`）。第三类一直裸着——**绕开 code 边界**的原始文本：
+
+- Tauri `invoke(...)` 拒绝是 Rust 英文（`write provider config failed: ...`、
+  `CryptProtectData failed`）；
+- Core **payload** 字段是英文诊断（`voice.transcribe` 的 `error`、migration 的 `p.error`）；
+- 渲染器动态 import / Live2D 异常、`getUserMedia` 的 DOMException。
+
+它们被直接赋给用户读的 alert ref。`ChannelsPanel` 早已为采纳失败手写了正确形状
+（「渠道设置没能生效（技术原因：…）」），本轮把它提成
+`shell/src/lib/userFacingError.ts::describeTechnicalFailure`，接入 9 处
+（ProviderConfig 读/存、body_*、core_status/core_restart、录音、转写、迁移、AvatarStage、采纳）。
+原始诊断**不丢**，永远在「技术原因：」之后；cause 为空时只返回中文句。
+
+**真渲染**：`appearance.e2e.mjs` 的 mock `provider_config_get` 在开关为真时抛出生产同形的
+英文拒绝，旅程打开「模型与声音」后断言屏幕文本 `startsWith("Provider 配置读取失败")` 且同时含
+「技术原因」与原始英文；真跑 **12 步全 PASS**（原 11 + 新 1），`e2e_ui` 仍 12 步。
+静态栅栏 `tests/test_shell_technical_error_text.py`（3 项）钉住 helper、9 个边界与旅程断言；
+`ProviderConfig`/`useBodySurface`/`AvatarStage` 不得再出现裸 `error.value = String(`，
+`useCompanion` 只钉四条直接边界（`send()` 的 `String(e)` 合法，不误伤）。
+
+**未做**：动态构造的 34 个 IPC code 不在覆盖测试范围（需收成闭集）；
+`audio/probe.ts` 的事件错误没有 UI 消费者，未造面；只有 Provider 读取失败这条真渲染，
+body/save/录音/转写/形象加载的失败路径无注入式旅程。见
+`docs/compose/spec/shell-technical-error-boundary-20261019.md`。
+
 ## 6.191 sealed boot 的真 Core 判据收进 perf_all（2026-10-19）
 
 S4 之后 sealed boot 是**默认产品路径**，但守住它的 `verify_sealed_boot.py`（10 项断言，5.6s）

@@ -118,7 +118,13 @@ try {
         if (command === "core_status" || command === "core_restart") return state;
         if (command === "core_health") return window.soraTestHealth();
         if (command === "toggle_float_window") return true;
-        if (command === "provider_config_get") return {};
+        // Flipped by the technical-error step below: a Tauri command rejects with a
+        // plain ENGLISH sentence in production (Rust: "write provider config failed"),
+        // and this is the only such boundary a browser journey can inject.
+        if (command === "provider_config_get") {
+          if (window.__providerConfigFail) throw new Error("read provider env failed: EACCES");
+          return {};
+        }
         if (command === "provider_config_set") return [];
         // The shell polls body_status on mount and every 2 s. Leaving it unsupported
         // made the app render its connection-error banner for the whole run, so the
@@ -185,7 +191,20 @@ try {
   await page.getByRole('radio', { name: '虹彩日常场景', exact: true }).check();
   await page.getByRole('radio', { name: '主题插画', exact: true }).check();
   await page.screenshot({ path: path.join(artifacts, 'appearance-settings.png'), fullPage: true });
+  // A Tauri rejection must read as a Chinese sentence with the raw cause kept as
+  // labelled detail -- never as the whole message (the family measured 2026-10-19:
+  // direct invoke rejections bypass the IPC code boundary). The mock throws the same
+  // shape production does; the assertion is on the RENDERED text.
+  await page.evaluate(() => { window.__providerConfigFail = true; });
   await page.locator('.settings-tabs').getByRole('button', { name: '模型与声音', exact: true }).click();
+  const providerError = page.locator('.provider-section .error');
+  await providerError.waitFor({ timeout: 20000 });
+  const providerErrorText = (await providerError.innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(providerErrorText.startsWith("Provider 配置读取失败"), providerErrorText);
+  assert.ok(providerErrorText.includes("技术原因") && providerErrorText.includes("read provider env failed"), providerErrorText);
+  await page.screenshot({ path: path.join(artifacts, 'technical-error-detail.png'), fullPage: true });
+  passed("a Tauri rejection renders as a Chinese sentence with labelled technical detail");
+  await page.evaluate(() => { window.__providerConfigFail = false; });
   assert.equal(await page.locator('.provider-section').isVisible(), true);
   assert.equal(await page.locator('.appearance-settings').count(), 0);
   await page.locator('.settings-tabs').getByRole('button', { name: '数据与工具', exact: true }).click();

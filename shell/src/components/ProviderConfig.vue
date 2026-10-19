@@ -2,6 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Save } from "@lucide/vue";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 
 // Provider settings the user fills in the app. They are persisted to a local
 // JSON file under the data root and injected as env vars into Core at spawn —
@@ -81,7 +82,7 @@ async function load() {
   try {
     fill(await invoke<Record<string, string>>("provider_config_get"));
   } catch (e) {
-    error.value = String(e);
+    error.value = describeTechnicalFailure("Provider 配置读取失败", e);
   } finally {
     loading.value = false;
   }
@@ -151,7 +152,7 @@ async function save() {
     await load();
     notice.value = "已保存并重启 Core，新配置已生效。";
   } catch (e) {
-    error.value = String(e);
+    error.value = describeTechnicalFailure("Provider 配置没能保存", e);
   } finally {
     saving.value = false;
   }

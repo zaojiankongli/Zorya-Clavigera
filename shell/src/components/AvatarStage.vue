@@ -4,6 +4,7 @@ import { RotateCw } from "@lucide/vue";
 import type { CubismAvatarRenderer } from "../avatar/cubismRenderer";
 import type { PresentationState } from "../avatar/types";
 import { onLipLevel, onSpeakingChange } from "../audio/speak";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 
 // `visible` is the presence scene's visibility, not the window's: the shell hides
 // the scene with v-show, so this component stays mounted (and the WebGL context,
@@ -46,7 +47,7 @@ async function mount() {
     const module = await import("../avatar/cubismRenderer");
     instance = new module.CubismAvatarRenderer();
   } catch (e) {
-    if (!unmounted) { error.value = String(e); loading.value = false; }
+    if (!unmounted) { error.value = describeTechnicalFailure("形象加载失败", e); loading.value = false; }
     return;
   }
   renderer = instance;
@@ -63,7 +64,7 @@ async function mount() {
       if (renderer && !speaking) renderer.setLipLevel(0);
     });
   } catch (e) {
-    if (!unmounted && renderer === instance) error.value = String(e);
+    if (!unmounted && renderer === instance) error.value = describeTechnicalFailure("形象加载失败", e);
   } finally { if (!unmounted && renderer === instance) loading.value = false; }
 }
 

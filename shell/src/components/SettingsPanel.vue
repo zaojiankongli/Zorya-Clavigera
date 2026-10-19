@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 
 export type SendFn = (
   type: string,
@@ -184,7 +185,7 @@ const prepareMigration = () =>
       migrationNote.value = "";
       await loadLineage();
     } else {
-      error.value = String(p.error ?? "migration prepare failed");
+      error.value = describeTechnicalFailure("迁移包准备失败", p.error);
     }
   });
 

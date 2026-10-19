@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Cable, CircleCheck, MessageCircle, RefreshCw, Copy } from "@lucide/vue";
 import { describeGatewayError, gatewayStateLabel } from "../lib/gatewayErrorText";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 import type { SendFn } from "./SettingsPanel.vue";
 const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promise<void> | void }>();
 // Adapter state comes from the Core's `gateway.status`. The platform bridge is
@@ -75,7 +76,10 @@ async function adopt(openid: string) {
     // Tauri commands reject with a plain ENGLISH sentence (core_process.rs:
     // "CryptProtectData failed"), and this ref is the alert text -- without a
     // Chinese sentence in front, that sentence is the whole message.
-    error.value = "渠道设置没能生效（技术原因：" + String(e) + "）";
+    // Tauri commands reject with a plain ENGLISH sentence (core_process.rs:
+    // "CryptProtectData failed"); this helper keeps that as labelled detail behind a
+    // Chinese sentence -- one shape for every technical boundary in the shell.
+    error.value = describeTechnicalFailure("渠道设置没能生效", e);
   } finally { adopting.value = ""; }
 }
 // The local listener's own state, which is NOT the same thing as an outbound
