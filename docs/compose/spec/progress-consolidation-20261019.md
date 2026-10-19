@@ -102,6 +102,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | cargo test | **53 passed / 0 failed**（恢复 `apply_webview_data_dir_override` 后） | `dist/lead-cargo-test-20261019c.log` |
 | 真启动可见性 | **SHELL_VISIBILITY_OK**：两次 33/40、35/40 可见，0 弹窗、254 个回退文件 | `verify_shell_visibility.py` 本轮终端输出 |
 | 转换崩溃窗口 | **CONVERSION_CRASH_WINDOWS_OK**：三窗口崩溃形状 + 恢复 + 可读；`perf_all --component vault` 3 成员全过，quick 11 步 | `conversion-crash-windows-measured-20261019.md` |
+| 转换后服务（U5） | **CONVERTED_DB_SERVES_OK**：env-key 与 vault-key（便利库派生钥匙）两 case 各跑「转换 → 一轮 → 重启再一轮」；vault 组件 4 成员全过 | `converted-db-serves-vault-key-20261019.md` |
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
@@ -414,14 +415,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 
 ## 6. 下一步建议（按优先级）
 
-1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；最终全量 pytest **3100 passed / 9 skipped / 0 failed**。
+1. ~~**先把当前树的绿拿到手**（P-05）~~ **已闭**：ruff / pnpm build / cargo test / doc_claims / 协议零漂移 / 三条 e2e / perf_all 均已拿到；最新全量 pytest 读数见 §1.6（本轮末回填）。
 2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
-3. **把真启动可见性收进自动门禁**（P-01 后半）：`verify_shell_visibility.py` 已在树上但**零引用**；接进 `perf_all.py` 或一条 e2e，判据用二值（可见/不可见、有无 `#32770`），不要用可见 streak 阈值（本机实测 26–37/40 抖动）。
+3. **把真启动可见性收进自动门禁**（P-01 后半）：`verify_shell_visibility.py` 已在树上但**零引用**；需先决定「无 staged 数据根/无桌面会话时诚实跳过」的成员形态，再接进 `perf_all`。
 4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
-5. **S5 已做第一半**：转换三窗口崩溃注入已实测（`CONVERSION_CRASH_WINDOWS_OK`）并进 `perf_all`（quick 也跑）；**剩余**：合并两个 VaultService（R8）。见 `conversion-crash-windows-measured-20261019.md`。
-6. **按组 A→B→C→E→F 提交**（组 D 并入 B）：每组前跑最窄检查；全程显式路径 `git add`。
+5. **S5**：崩溃注入已实测（`CONVERSION_CRASH_WINDOWS_OK`，进 perf_all quick）；**R8 的「两个 VaultService」在代码上已不成立**——两个构造点条件互斥（`app.py:324` 仅在有 vault 时建，`:556` 仅在 preflight 没建时兜底），每次启动至多一个实例；剩余「单实例从不 `close()`」为资源卫生项，未改。
+6. ~~**U5 已关闭**~~：转换后的库在保险库派生钥匙下也能跑一轮（`CONVERTED_DB_SERVES_OK`，env-key + vault-key 两 case），已进 perf_all。见 `converted-db-serves-vault-key-20261019.md`。
 7. **把前端两片并入 D4 原生实测清单**（P-06）：web 读数已足够好，缺的是原生窗口与浮窗的同一组读数。
-8. **清理 P-09 的流程风险**：约定同一时刻只有一个写入者动 `shell/src`；`$null`/`uv-*.lock` 进 `.gitignore`。否则下一次汇总还会看到「读的过程中树变了」。
+8. **P-09 的现场已安静**：本轮多轮检查未再观察到并发写入者；`.gitignore` 已收 `$null`/`uv-*.lock`，提交仍沿用显式路径。
 
 ## 7. 本文件没做的事
 

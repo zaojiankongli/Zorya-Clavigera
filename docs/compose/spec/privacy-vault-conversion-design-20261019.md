@@ -625,6 +625,11 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 > 边界：只覆盖唯一调用方（转换路径，`rollback_dir` 恒传）。
 
 **U5. "转换后的库真的能跑一轮对话"只在便利库/显式钥匙下测过。**
+
+> **2026-10-19 补测（`converted-db-serves-vault-key-20261019.md`）**：`verify_converted_db_serves.py`
+> 现在跑 `env-key` 与 `vault-key`（便利库 DPAPI 派生钥匙，环境无 `SORA_DB_KEY`）两 case，
+> 都完成「转换 → 起 WS 跑一轮 → 重启再跑一轮」，`CONVERTED_DB_SERVES_OK`；已注册 perf_all
+> 的 vault 组件。**U5 关闭**（隐私库 sealed 路径的「解锁后服务同一轮」由 sealed boot 探针覆盖）。
 【实测·文档】`staged-conversion-wiring-20261018.md` 第 10 节
 （`CONVERTED_DB_SERVES_OK`）用的是 `SORA_DB_KEY` 路径；
 **保险库派生钥匙下没有同样的读数**。

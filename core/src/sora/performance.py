@@ -503,6 +503,15 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             timeout_s=300,
         ),
         PerformanceSpec(
+            "converted-db-serves",
+            "verify_converted_db_serves.py",
+            "a converted database serves an offline turn under env-key and vault-derived key",
+            "vault",
+            True,
+            False,
+            timeout_s=300,
+        ),
+        PerformanceSpec(
             "frozen-smoke",
             "frozen_smoke.py",
             "the frozen Core starts and serves",

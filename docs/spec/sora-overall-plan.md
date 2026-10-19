@@ -4376,3 +4376,14 @@ ChannelsPanel 共 9 处；appearance e2e 新增一步**真渲染**（注入生�
 WAL 已被截断/移除，所谓「陈旧明文 WAL」在转换路径不存在；恢复后看到的 WAL 是恢复进程自己的加密 WAL。
 已注册 perf_all 的 vault 组件（quick 11 步含它）。
 见 `docs/compose/spec/conversion-crash-windows-measured-20261019.md`。
+
+
+**同日增量（U5 收口：转换后的库在保险库派生钥匙下也能跑一轮）**：设计 U5 指出
+「转换后真的能跑一轮对话」只在 `SORA_DB_KEY` 下测过。`verify_converted_db_serves.py` 现在跑
+两 case：`env-key` 与 `vault-key`（便利保险库 DPAPI 派生钥匙，环境无 `SORA_DB_KEY`），
+都完成「转换 → 起 WS 跑一轮 → 重启再跑一轮」，**CONVERTED_DB_SERVES_OK**；
+`_session()` 先从环境剥掉任何 `SORA_DB_KEY`，防止第二个 case 静默退化。
+已注册 perf_all 的 vault 组件（4 成员：sealed-boot / vault-boot-matrix / crash-windows /
+converted-db-serves，109.7s 全过）。R8 的「两个 VaultService」经复核在代码上已不成立
+（两个构造点条件互斥，每次启动至多一个）；剩余「从不 close」为资源卫生项。
+见 `docs/compose/spec/converted-db-serves-vault-key-20261019.md`。

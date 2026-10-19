@@ -6706,6 +6706,32 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.195 U5 收口：转换后的库在保险库派生钥匙下也能跑一轮（2026-10-19）
+
+设计 U5 的缺口写得很准：「转换后的库真的能跑一轮对话」只在 `SORA_DB_KEY` 下测过，
+保险库派生钥匙下没有读数。`core/scripts/verify_converted_db_serves.py` 现在跑两 case：
+
+- `env-key`：明文库 → 暂存 marker → 用 `SORA_DB_KEY` 转换 → 起 WS 跑离线一轮 → 重启再跑一轮；
+- `vault-key`：先建**便利保险库**（DPAPI）+ 完成 onboarding，再同样转换/服务，**环境里没有**
+  `SORA_DB_KEY`——钥匙只能来自启动期 `startup_unlock()`。
+
+关键实现：`_session()` 先从环境剥掉任何 `SORA_DB_KEY`，再按 case 显式注入；否则第二个 case
+在外层环境有该变量时会静默退化成第一个。静态栅栏 `tests/test_converted_db_serves_coverage.py`
+钉住「两个 case」「剥离环境变量」「是 perf_all 成员」。
+
+真跑两 case 都 PASS：`created=PLAINTEXT converted=ENCRYPTED marker_consumed=True`、
+`send_type=conversation.ack`、`messages=2`、marker 回读 true，重启后同样通过。
+**CONVERTED_DB_SERVES_OK**；耗时 17.3s / 经 perf_all 21.0s。注册为 vault 组件第 4 个成员
+（非 long_running）：`perf_all --component vault` 4 成员 109.7s 全过。
+
+同轮复核 **R8**（设计说「两个 VaultService」）：代码上已不成立——两个构造点条件互斥
+（`app.py:324` 仅在有 vault 时建；`:556` 仅在 preflight 没建时兜底），每次启动至多一个实例。
+剩余「单实例从不 `close()`」是资源卫生项，未改。
+
+诚实边界：跑的是离线模型（不触网）；便利库 DPAPI 只在当前 Windows 用户下成立；
+隐私库 sealed 的「解锁后服务同一轮」由 sealed boot 探针覆盖，不在本片。见
+`docs/compose/spec/converted-db-serves-vault-key-20261019.md`。
+
 ## 6.194 转换三窗口崩溃注入：U4 的风险在转换路径里不存在（2026-10-19）
 
 设计 §4.4 用读码给出三条崩溃结论，U4 明写「没有实测」，并把「替换成功、陈旧 sidecar 未删」
