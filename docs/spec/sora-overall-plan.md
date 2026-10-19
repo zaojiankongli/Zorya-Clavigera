@@ -4387,3 +4387,16 @@ WAL 已被截断/移除，所谓「陈旧明文 WAL」在转换路径不存在�
 converted-db-serves，109.7s 全过）。R8 的「两个 VaultService」经复核在代码上已不成立
 （两个构造点条件互斥，每次启动至多一个）；剩余「从不 close」为资源卫生项。
 见 `docs/compose/spec/converted-db-serves-vault-key-20261019.md`。
+
+
+**同日增量（真启动可见性进门禁：P-01 门禁半）**：`verify_shell_visibility.py` 早在树上但
+**零引用**——删掉 `run()` 的接线时 `cargo test` 仍全绿（S4 复核实测）。本轮把它注册为
+`perf_all` 的 `shell-visibility` 成员（component shell、gates、**long_running**、timeout 300s）：
+拉起真的 `sora-shell.exe`，判据保持**二值**（主窗至少可见一次 + 原生 `#32770` 弹窗零次，
+不设可见 streak 阈值——本机实测 29–36/40 抖动）；缺 debug binary / venv / staged 数据根 /
+非 Windows 时打印 `SHELL_VISIBILITY_SKIPPED: <原因>` 并退 0（跳过不被误读成通过）。
+真跑：`perf_all --only shell-visibility` **PERF_ALL_OK（21.6s）**；直跑
+**SHELL_VISIBILITY_OK**（31/40 可见、0 弹窗、1 个 webview、回退目录 254 文件）。
+静态栅栏 `tests/test_shell_visibility_gate.py` 钉住四种跳过、二值判据与 `long_running`。
+**剩余**：真人关掉本沙箱复跑一次壳，确认根因是环境还是代码（P-01 本体）。
+见 `docs/compose/spec/real-launch-visibility-gate-member-20261019.md`。

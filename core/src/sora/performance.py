@@ -503,6 +503,15 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             timeout_s=300,
         ),
         PerformanceSpec(
+            "shell-visibility",
+            "verify_shell_visibility.py",
+            "a real launch shows the main window and no failure dialog (skips without staged data)",
+            "shell",
+            True,
+            True,
+            timeout_s=300,
+        ),
+        PerformanceSpec(
             "converted-db-serves",
             "verify_converted_db_serves.py",
             "a converted database serves an offline turn under env-key and vault-derived key",

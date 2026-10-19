@@ -6706,6 +6706,31 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.196 真启动可见性进门禁：P-01 的门禁半（2026-10-19）
+
+P-01 的核心不是某一条 bug，而是「壳启动后有没有窗口」**没有任何自动门禁在看**。
+`verify_shell_visibility.py` 早就在树上，却**零引用**——S4 复核实测：删掉 `run()` 里
+`apply_webview_data_dir_override(&root)`，`cargo test` 仍 53 passed、仓库门禁仍绿。
+
+本轮把它变成 `perf_all` 成员 `shell-visibility`（component shell、gates、**long_running**、
+timeout 300s）：
+
+- **诚实跳过**：缺 debug binary / venv / staged 数据根 / 非 Windows 时打印
+  `SHELL_VISIBILITY_SKIPPED: <原因>` 并退 0——gating 成员不能因为开发者没建 debug 包就假红，
+  但跳过原因会出现在门禁输出里，不会被误读成通过；
+- **二值判据**：主窗至少出现一次可见（`visible = best > 0`）+ 原生失败弹窗 `#32770` 零次；
+  **禁止**可见 streak 阈值（本机实测 29–36/40 抖动，阈值必 flake），streak 只作读数打印；
+- **静态栅栏** `tests/test_shell_visibility_gate.py` 钉住四种跳过、二值判据与 `long_running`。
+
+真跑：`perf_all --only shell-visibility` **PERF_ALL_OK（21.6s）**；
+直跑 `verify_shell_visibility.py` **SHELL_VISIBILITY_OK**：31/40 可见、0 弹窗、
+1 个 msedgewebview2、回退目录 254 文件、override 行存在。历史同日读数 33/40、35/40。
+成员在 `--quick` 跳过（设计如此），完整 `perf_all` 覆盖。
+
+**剩余**：真人关掉本沙箱复跑一次壳，做「沙箱 vs 代码」的分隔实验——门禁能发现窗口起不来，
+但解决不了「本机为什么按进程拒绝写默认档案目录」。见
+`docs/compose/spec/real-launch-visibility-gate-member-20261019.md`。
+
 ## 6.195 U5 收口：转换后的库在保险库派生钥匙下也能跑一轮（2026-10-19）
 
 设计 U5 的缺口写得很准：「转换后的库真的能跑一轮对话」只在 `SORA_DB_KEY` 下测过，
