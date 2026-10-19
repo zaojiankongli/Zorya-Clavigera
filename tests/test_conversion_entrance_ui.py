@@ -245,3 +245,36 @@ def test_the_journey_that_found_it_still_asserts_it() -> None:
     assert "a deferral is not ALSO reported as a failure" in journey, (
         "the journey must name the assertion, so a failure points at the right claim"
     )
+
+
+def test_the_restored_deferred_coverage_has_a_runner_and_a_fence() -> None:
+    """The legacy-deferred journey is the ONLY place the deferred notice is asserted.
+
+    S4 made that render unreachable on the default path, so it was dropped and the
+    loss was recorded honestly (red-suite doc §5.1). This slice restored it with a
+    dedicated legacy mode. The mode has two ways to disappear silently: delete the
+    branch from the journey, or stop running it from the runner. Both are fenced here
+    -- the same lesson as the assertion above, which S4 already trimmed once.
+    """
+    import pathlib as _pathlib
+
+    root = _pathlib.Path(__file__).resolve().parents[1]
+    journey = (root / "shell" / "e2e" / "vault-privacy.e2e.mjs").read_text(encoding="utf-8")
+    runner = (root / "core" / "scripts" / "e2e_vault_privacy.py").read_text(encoding="utf-8")
+
+    assert "PRIVACY_DEFERRED_LEGACY" in journey, (
+        "the legacy-deferred mode was removed from the journey; the deferred notice "
+        "then has no behavioural assertion at all"
+    )
+    assert "VAULT_PRIVACY_LEGACY_E2E_OK" in journey, (
+        "the legacy mode must end with its own machine marker, not reuse the sealed one"
+    )
+    assert "SORA_SEALED_BOOT" in journey, (
+        "the legacy mode must actually run the old boot path, otherwise deferred is "
+        "unreachable and the branch can never pass"
+    )
+    assert "legacy-deferred" in runner and "VAULT_PRIVACY_LEGACY_E2E_OK" in runner, (
+        "the runner must execute the legacy mode and require its marker, not only the "
+        "sealed mode"
+    )
+    assert '"sealed"' in runner, "the runner must still execute the sealed mode"

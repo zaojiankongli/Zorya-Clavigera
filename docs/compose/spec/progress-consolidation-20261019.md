@@ -101,7 +101,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | pnpm build | **exit 0**，1996 modules，1.22s | `dist/lead-pnpm-build-20261019b.log` |
 | cargo test | **53 passed / 0 failed**（恢复 `apply_webview_data_dir_override` 后） | `dist/lead-cargo-test-20261019c.log` |
 | 真启动可见性 | **SHELL_VISIBILITY_OK**：两次 33/40、35/40 可见，0 弹窗、254 个回退文件 | `verify_shell_visibility.py` 本轮终端输出 |
-| e2e_vault_privacy | **14 步 PASS**，`VAULT_PRIVACY_E2E_OK` | `dist/lead-e2e-vault-20261019c.log` |
+| e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
 | pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；最终干净重跑：**3090 passed / 9 skipped / 0 failed**（1064s） | `dist/lead-pytest-20261019b.log` / `-c.log` |
@@ -274,9 +274,10 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：S5（崩溃注入）+ 一条 sealed 形状的 e2e 进常规门禁；把 `verify_sealed_boot.py` 加进 `perf_all` 的按需/长任务成员（分工已写进两个脚本的 docstring）。
 - **验收方式**：把开关写成回归（`SORA_SEALED_BOOT=0/1` 两侧各红/绿一次），并在门禁输出里留标记。
 
-### P-04【P1】「deferred 渲染」这条覆盖在 S4 重写后**没有替代者**
+### P-04【P1，已修 2026-10-19】「deferred 渲染」这条覆盖在 S4 重写后曾没有替代者
 
-- **现象/证据**：S4 把 `vault-privacy.e2e.mjs` 从 11 步重写成 14 步时删掉 Phase B，旧断言 `deferred === 1` 在该形状里不可达；现在只断言「failed 与 deferred 两个 testid 的 count 都为 0」。
+- **已修**：新增 `PRIVACY_DEFERRED_LEGACY=1` 的 dedicated 分支（Core 以 `SORA_SEALED_BOOT=0` 启动），真跑 legacy 6 步 + sealed 14 步，读数 `deferred=1 / failed=0`，两个机器标记都出现；runner 现在一次跑两个模式。新增静态栅栏防它被再次删掉。见 `privacy-deferred-legacy-journey-20261019.md`。
+- **原现象/证据**：S4 把 `vault-privacy.e2e.mjs` 从 11 步重写成 14 步时删掉 Phase B，旧断言 `deferred === 1` 在该形状里不可达；现在只断言「failed 与 deferred 两个 testid 的 count 都为 0」。
 - **来源**：`red-suite-repair-after-sealed-window-20261019.md` §1、§5.1。
 - **影响**：在仍封印的库上渲染 deferred 通知这条路径**无人断言**；下次改文案不会被抓。
 - **建议动作**：写一条**显式走旧路径**（`SORA_SEALED_BOOT=0`）的 dedicated journey，或把「deferred 提示」补进组件级测试。

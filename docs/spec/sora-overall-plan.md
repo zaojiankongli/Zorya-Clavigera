@@ -4328,3 +4328,12 @@ U1/S4/sealed 解锁屏、GUI 失败可见性、WebView2 档案目录回退、前
 `cargo test` 53；`e2e_vault_privacy` 14 步、`e2e_ui` 12 步、`e2e_appearance` 11 步全过；
 `perf_all --quick` PERF_ALL_OK（仅冻结产物陈旧告警）。开放问题与优先级见
 `docs/compose/spec/progress-consolidation-20261019.md`（P-00 已修，P-01/P-02 仍需真人/产品决策）。
+
+
+**同日增量（补回 deferred 通知的覆盖：`SORA_SEALED_BOOT=0` 的 dedicated journey）**：
+S4 把隐私旅程重写成 14 步后，「在仍封印的库上渲染 deferred 通知」（旧 `deferred === 1`）
+变成不可达形状，替换断言只写「两条都不在」，于是 deferred 通知**失去唯一的行为断言**。
+本轮给同一份 journey 加 `PRIVACY_DEFERRED_LEGACY=1` 分支（Core 以 `SORA_SEALED_BOOT=0` 启动），
+真跑得到 **legacy 6 步 + sealed 14 步**，读数 `deferred=1 / failed=0`、数据库保持明文；
+runner 一次跑两个模式、要求两个机器标记，并新增静态栅栏防止分支或 runner 被删。
+见 `docs/compose/spec/privacy-deferred-legacy-journey-20261019.md`。

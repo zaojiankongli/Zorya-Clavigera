@@ -34,6 +34,12 @@ const { chromium } = require("playwright");
 
 const PASSWORD = "correct horse battery staple";
 
+// When set, the journey runs the LEGACY boot path (SORA_SEALED_BOOT=0): the app starts
+// on a plaintext database, the staged conversion has no key, and Core records a deferred
+// outcome. That is the only shape in which the panel's deferred notice renders, and it
+// lost its behavioural watchdog when S4 rewrote the sealed journey (see red-suite doc).
+const LEGACY_DEFERRED = process.env.PRIVACY_DEFERRED_LEGACY === "1";
+
 async function pickFreePort() {
   const probe = createServer();
   probe.listen(0, "127.0.0.1");
@@ -84,7 +90,11 @@ async function spawnCore(dataDir) {
   const venvPy = path.join(REPO, "core", ".venv", "Scripts", "python.exe");
   const proc = spawn(venvPy, ["-m", "sora", "--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"], {
     cwd: path.join(REPO, "core"),
-    env: { ...process.env, SORA_PACING: "off" },
+    env: {
+      ...process.env,
+      SORA_PACING: "off",
+      ...(LEGACY_DEFERRED ? { SORA_SEALED_BOOT: "0" } : {}),
+    },
     stdio: ["ignore", "pipe", "pipe"],
   });
   proc.stdout.setEncoding("utf8");
@@ -254,6 +264,48 @@ async function main() {
     await page.locator("a.brand-mark").waitFor({ timeout: 30000 });
     await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
     step("shell renders and authed over a privacy vault", true);
+
+    if (LEGACY_DEFERRED) {
+      // WHY THIS MODE EXISTS (coverage restored 2026-10-19).
+      //
+      // S4 rewrote the sealed path so a privacy vault's staged conversion is consumed in
+      // the SAME start after the unlock. That made the old `deferred === 1` render (a
+      // still-sealed vault showing the deferred notice) unreachable, and the rewrite only
+      // asserted "failed=0 deferred=0" -- so the deferred NOTICE lost its behavioural
+      // watchdog. This branch covers it again by running the product with
+      // `SORA_SEALED_BOOT=0`: boot proceeds on a plaintext database, the staged
+      // conversion has no key, Core records a deferred outcome, and the panel must render
+      // exactly one deferred notice and zero failure notices.
+      step(
+        "the legacy path starts without the unlock screen",
+        (await page.locator('[data-testid="vault-unlock-screen"]').count()) === 0,
+      );
+      panel = await openVaultPanel(page);
+      await sleep(500);
+      await page.screenshot({
+        path: path.join(artifacts, "privacy-vault-legacy-deferred.png"),
+        fullPage: true,
+      });
+      const deferredNotice = page.locator('[data-testid="vault-convert-deferred"]');
+      await deferredNotice.first().waitFor({ timeout: 20000 });
+      const deferredCount = await deferredNotice.count();
+      const failedCount = await page.locator('[data-testid="vault-convert-failed"]').count();
+      step("the legacy start renders the deferred notice", deferredCount === 1, `deferred=${deferredCount}`);
+      step(
+        "a legacy deferral is not ALSO reported as a failure",
+        failedCount === 0 && deferredCount === 1,
+        `failed=${failedCount} deferred=${deferredCount}`,
+      );
+      const dbOnDeferred = (await dbRow(panel).first().innerText()).replace(/\s+/g, " ").trim();
+      step(
+        "the database stays plaintext while the request defers",
+        dbOnDeferred.includes("未加密"),
+        dbOnDeferred,
+      );
+      step("no uncaught page errors", pageErrors.length === 0, JSON.stringify(pageErrors.slice(0, 2)));
+      console.log("VAULT_PRIVACY_LEGACY_E2E_OK");
+      return 0;
+    }
 
     // PHASE A (rebuilt 2026-10-19, S4). The journey used to begin by navigating the nav
     // directly, which the new default sealed path now blocks: SORA_SEALED_BOOT is ON unless

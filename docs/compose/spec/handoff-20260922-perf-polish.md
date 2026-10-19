@@ -6706,6 +6706,26 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.190 补回 deferred 通知的覆盖：SORA_SEALED_BOOT=0 的 dedicated journey（2026-10-19）
+
+上一轮合并时如实记录了 S4 的覆盖损失：重写后的隐私旅程在**同一次启动**里消费暂存的转换，
+旧 Phase B 的 `deferred === 1` 不可达，替换断言只写「解锁后 failed 与 deferred 都为 0」——
+于是 deferred 通知**没有任何行为断言**。本轮把它补回，不是靠改文案，而是**让旧路径重新可跑**：
+
+- journey 增加 `PRIVACY_DEFERRED_LEGACY=1` 分支；`spawnCore` 在该模式下注入
+  `SORA_SEALED_BOOT=0`，于是启动不等待解锁、明文库上跑转换、`_db_key()` 为空 →
+  `store/backup.py` 写 deferred 结果并保留 marker；
+- 断言：无解锁屏、`vault-convert-deferred` count **= 1**、`vault-convert-failed` **= 0**、
+  数据库行仍是「未加密」、无 page error、`VAULT_PRIVACY_LEGACY_E2E_OK`；
+- runner `e2e_vault_privacy.py` 现在一次跑 **sealed + legacy** 两个模式，两个标记都要出现，
+  任一模式 0 个 PASS 行都拒绝计为通过。
+
+真跑：**sealed 14 步 + legacy 6 步**，legacy 读数 `deferred=1 / failed=0`、
+`数据库 未加密（明文文件）`。新增静态栅栏（`test_conversion_entrance_ui.py`）防止分支
+或 runner 再次被顺手删掉。诚实边界：legacy 是测试专用路径；该模式下面板仍按 vault mode
+渲染「下次启动会先请你解锁」那句（描述的是默认路径），本片没有改这个语义；旅程按需运行，
+不在自动门禁里。见 `docs/compose/spec/privacy-deferred-legacy-journey-20261019.md`。
+
 ## 6.189 合并工作树时抓到一条未还原的变异（2026-10-19）
 
 本轮任务是把散落的切片合并成可提交的历史，并开始处理开发中遗留的问题。**先跑门禁再信文档**这条

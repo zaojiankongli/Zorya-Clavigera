@@ -179,7 +179,10 @@ CRLF-as-trailing-whitespace，那是**另一个写入者** 0:59 的改动，本�
 
 ## 5. 未做 / 诚实边界
 
-1. **旧的 deferred 渲染覆盖没有替代者**：本片恢复的是一条**更弱**的断言（两条都不在）。
+1. **[已补，2026-10-19 同日] 旧的 deferred 渲染覆盖**：本片当时恢复的是一条**更弱**的断言（两条都不在）。
+   同日新增 `PRIVACY_DEFERRED_LEGACY=1`（Core 以 `SORA_SEALED_BOOT=0` 启动）的 dedicated 分支，
+   真跑得 `deferred=1 / failed=0`（legacy 6 步 + sealed 14 步，两个 OK 标记）；见
+   `privacy-deferred-legacy-journey-20261019.md`。下面这段是补之前的原记录，保留。
    在仍封印的库上渲染 deferred 通知（`deferred === 1`）现在无人断言——因为 sealed 路径
    让该形状不可达。要真覆盖它，需要一个**显式走旧路径**（`SORA_SEALED_BOOT=0`）的 dedicated
    journey；本片没做。
