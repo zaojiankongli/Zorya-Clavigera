@@ -218,6 +218,14 @@ def run_cases() -> list[tuple[str, bool, str]]:
 
 
 def main() -> int:
+    # Encrypted-database cases cannot run without the optional driver; skip honestly
+    # rather than turning a perf_all member red on a machine that never had it.
+    try:
+        import sqlcipher3  # noqa: F401
+    except Exception:  # noqa: BLE001 - any import failure means "not available"
+        print("VAULT_BOOT_MATRIX_SKIPPED: sqlcipher3 is not installed")
+        return 0
+
     sys.path.insert(0, str(REPO / "core" / "src"))
     shutil.rmtree(ROOT, ignore_errors=True)
     ROOT.mkdir(parents=True, exist_ok=True)

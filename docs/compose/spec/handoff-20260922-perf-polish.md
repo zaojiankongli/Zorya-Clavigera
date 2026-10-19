@@ -6706,6 +6706,25 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.191 sealed boot 的真 Core 判据收进 perf_all（2026-10-19）
+
+S4 之后 sealed boot 是**默认产品路径**，但守住它的 `verify_sealed_boot.py`（10 项断言，5.6s）
+与 `verify_vault_boot_matrix.py`（七种形状，87s）都只是**按需探针**——没人跑就等于没人验。
+本轮把两者注册为 `perf_all` 的 **vault** 组件成员：
+
+- `sealed-boot`：gates=True、long_running=False（进 `--quick`），timeout 300s；
+- `vault-boot-matrix`：gates=True、long_running=True，timeout 600s。
+
+两个脚本补上 `sqlcipher3` 缺失时的诚实跳过（`SEALED_BOOT_VERIFY_SKIPPED` /
+`VAULT_BOOT_MATRIX_SKIPPED`，退出 0）——AGENTS.md 的 `uv sync` 会移除这个按需依赖，
+gating 成员不能在同步后假红；跳过行仍可读。catalog 测试同步：成员数 28→30，
+并像 shell/storage/ai-runtime 那样**钉住 vault 组件的 id 与顺序**，删成员会红。
+
+真跑：`perf_all --quick` **10 步 PERF_ALL_OK**（sealed-boot 5.8s）；
+`perf_all --component vault` 两成员 **5.8s + 86.5s，PERF_ALL_OK**；
+catalog/member 测试 **23 passed**。仍开放：P-01（壳窗口可见性不在门禁，需要真启动 GUI）、
+S5 崩溃注入。见 `docs/compose/spec/vault-boot-gate-members-20261019.md`。
+
 ## 6.190 补回 deferred 通知的覆盖：SORA_SEALED_BOOT=0 的 dedicated journey（2026-10-19）
 
 上一轮合并时如实记录了 S4 的覆盖损失：重写后的隐私旅程在**同一次启动**里消费暂存的转换，

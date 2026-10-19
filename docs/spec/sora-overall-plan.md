@@ -4337,3 +4337,12 @@ S4 把隐私旅程重写成 14 步后，「在仍封印的库上渲染 deferred 
 真跑得到 **legacy 6 步 + sealed 14 步**，读数 `deferred=1 / failed=0`、数据库保持明文；
 runner 一次跑两个模式、要求两个机器标记，并新增静态栅栏防止分支或 runner 被删。
 见 `docs/compose/spec/privacy-deferred-legacy-journey-20261019.md`。
+
+
+**同日增量（sealed boot 的两条真 Core 判据进门禁：P-03）**：S4 把 sealed boot 翻成默认路径后，
+守住它的只有按需探针（`verify_sealed_boot.py` 5.6s / `verify_vault_boot_matrix.py` 87s），
+而"没人跑就等于没人验"。本轮把两者注册进 `perf_all` 的 **vault** 组件：
+`sealed-boot`（gates、非 long_running，进 `--quick`）与 `vault-boot-matrix`（gates、long_running），
+各带硬期限；脚本补 sqlcipher3 缺失时的诚实跳过；catalog 测试同步（28→30，并钉住 vault 组件顺序）。
+真跑：`perf_all --quick` 10 步 `PERF_ALL_OK`（含 sealed-boot 5.8s）；`perf_all --component vault`
+两成员全过（5.8s + 86.5s）。见 `docs/compose/spec/vault-boot-gate-members-20261019.md`。

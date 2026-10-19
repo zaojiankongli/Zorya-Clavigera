@@ -470,6 +470,29 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
             True,
         ),
+        # 11.6 sealed boot became the DEFAULT product path in S4, but it was guarded
+        # only by on-demand probes: "nobody runs it" meant "nobody verifies it". These
+        # two real-Core checks are cheap enough to be members (5.6s / 87s measured
+        # 2026-10-19) and each exits non-zero on its own reading, so the default boot
+        # shape now has a machine gate instead of a memory of one.
+        PerformanceSpec(
+            "sealed-boot",
+            "verify_sealed_boot.py",
+            "a key-less boot WAITS, then the unlock lands the conversion on the same socket",
+            "vault",
+            True,
+            False,
+            timeout_s=300,
+        ),
+        PerformanceSpec(
+            "vault-boot-matrix",
+            "verify_vault_boot_matrix.py",
+            "seven vault x database x staged-marker shapes boot in the expected state",
+            "vault",
+            True,
+            True,
+            timeout_s=600,
+        ),
         PerformanceSpec(
             "frozen-smoke",
             "frozen_smoke.py",

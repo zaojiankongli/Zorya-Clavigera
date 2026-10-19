@@ -18,7 +18,7 @@ from sora.performance import (
 
 
 def test_default_performance_registry_is_complete_and_selectable() -> None:
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 28
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 30
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -49,6 +49,12 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     assert [spec.id for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="storage")] == [
         "db-growth",
         "loop-lag",
+    ]
+    # The sealed boot became the DEFAULT product path in S4; the two real-Core
+    # verifiers were on-demand only (nothing ran them), so they are members now.
+    assert [spec.id for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="vault")] == [
+        "sealed-boot",
+        "vault-boot-matrix",
     ]
     assert DEFAULT_PERFORMANCE_REGISTRY.select(("loop-lag",))[0].gates is True
     assert DEFAULT_PERFORMANCE_REGISTRY.select(

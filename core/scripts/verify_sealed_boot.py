@@ -173,6 +173,15 @@ def prepare(data_dir: pathlib.Path) -> object:
 
 
 def main() -> int:
+    # A perf_all member must not go red on a machine where the optional driver is
+    # absent (AGENTS.md: `uv sync` removes sqlcipher3). Say "skipped" instead of
+    # pretending an encrypted-database check ran.
+    try:
+        import sqlcipher3  # noqa: F401
+    except Exception:  # noqa: BLE001 - any import failure means "not available"
+        print("SEALED_BOOT_VERIFY_SKIPPED: sqlcipher3 is not installed")
+        return 0
+
     sys.path.insert(0, str(REPO / "core" / "src"))
     shutil.rmtree(ROOT, ignore_errors=True)
     ROOT.mkdir(parents=True, exist_ok=True)

@@ -266,10 +266,11 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **建议动作**：产品决策三选一——(a) UI 明确告知存在明文归档；(b) 转换成功后按用户确认删除或加密归档；(c) 保留但纳入保险库保护。决策前不要扩大「已加密」的对外说法。
 - **验收方式**：一份决策记录 + 一条真启动读数（转换落盘后 `backups/conversion-rollback/` 下无明文整库，或用户已明确确认保留）。
 
-### P-03【P1】sealed boot 默认已在树上翻为 ON，但守住它的是「按需探针」而非门禁
+### P-03【P1，已修 2026-10-19】sealed boot 默认已在树上翻为 ON，曾只由「按需探针」守着
 
 - **现象/证据**：`config.py` 未提交差异把 `sealed_boot_enabled()` 默认改成 `True`（docstring：ON by default since S4）；U1/S4 的读数来自 `probe_sealed_window.py` + `shell/e2e/sealed-window.probe.mjs`，两者**都不进任何门禁**（「没人跑就等于没人验」）。
 - **来源**：`sealed-window-u1-measured-20261019.md` §4；`sealed-window-s4-verification-20261019.md` §9；`sealed-boot-s2b-conversion-lands-20261019.md` §6。
+- **已修**：`performance.py` 新增 `vault` 组件：`sealed-boot`（进 --quick，5.8s）与 `vault-boot-matrix`（long_running，86.5s）；两脚本在 sqlcipher3 缺失时诚实跳过。真跑 `perf_all --component vault` 两成员全过、`PERF_ALL_OK`。见 `vault-boot-gate-members-20261019.md`。
 - **影响**：默认路径改了，回归只能靠人记得跑；矩阵脚本也不含 sealed 行（它的模型表达不了「先等、解锁后才落」）。
 - **建议动作**：S5（崩溃注入）+ 一条 sealed 形状的 e2e 进常规门禁；把 `verify_sealed_boot.py` 加进 `perf_all` 的按需/长任务成员（分工已写进两个脚本的 docstring）。
 - **验收方式**：把开关写成回归（`SORA_SEALED_BOOT=0/1` 两侧各红/绿一次），并在门禁输出里留标记。
@@ -408,7 +409,7 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 2. **真人无沙箱复跑一次壳**（P-01）：唯一能把「沙箱」与「代码回归」分开的实验。**必须真人 + 外部条件**（关掉 DeepSeek Harness 后重启）。
 3. **把真启动可见性收进自动门禁**（P-01 后半）：`verify_shell_visibility.py` 已在树上但**零引用**；接进 `perf_all.py` 或一条 e2e，判据用二值（可见/不可见、有无 `#32770`），不要用可见 streak 阈值（本机实测 26–37/40 抖动）。
 4. **对 P-02 做产品决策**（明文回滚归档）：不能由工程单方面决定；决策前不要把 §11.6 的「已加密」说成完成。**需要真人拍板**。
-5. **补 S5 崩溃注入 + `SORA_SEALED_BOOT=0` 的 dedicated journey**（P-03/P-04）：默认开关已翻，守着它的只有按需探针。
+5. **补 S5 崩溃注入**（P-03/P-04 的剩余部分）：dedicated journey 与 perf_all 的 vault 组件已落地；崩溃注入仍未做。
 6. **按组 A→B→C→E→F 提交**（组 D 并入 B）：每组前跑最窄检查；全程显式路径 `git add`。
 7. **把前端两片并入 D4 原生实测清单**（P-06）：web 读数已足够好，缺的是原生窗口与浮窗的同一组读数。
 8. **清理 P-09 的流程风险**：约定同一时刻只有一个写入者动 `shell/src`；`$null`/`uv-*.lock` 进 `.gitignore`。否则下一次汇总还会看到「读的过程中树变了」。
