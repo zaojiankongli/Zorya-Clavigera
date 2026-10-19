@@ -32,12 +32,6 @@ const follow = ref(true);
 const visibleMessages = computed(() =>
   props.messages.filter((m) => !(m.role === "assistant" && m.status === "streaming")),
 );
-// The waiting hint. Derived from the messages themselves (an assistant row that is
-// still streaming exists but is not rendered), so no new prop and no second source
-// of truth.
-const responding = computed(() =>
-  props.messages.some((m) => m.role === "assistant" && m.status === "streaming"),
-);
 async function submit() {
   const value = text.value.trim();
   if (!value || props.sending || !props.authed) return;
@@ -129,8 +123,6 @@ async function toggleTalk() {
         ><Mic :size="17" /><span v-if="recording" class="talk-dot" /></button>
         <span v-if="transcribing" class="composer-status">正在识别…</span>
         <span v-else-if="!authed" class="composer-status">等待连接</span>
-        <!-- The QQ-style waiting hint: no bubble in the conversation, just this. -->
-        <span v-else-if="responding" class="composer-status" data-testid="typing-hint">早空正在输入…</span>
         <button v-if="activeRunId" class="icon-button stop" type="button" title="停止回应" aria-label="停止回应" @click="cancel"><Square :size="16" /></button>
         <button v-else type="submit" class="icon-button primary send-button" title="发送" aria-label="发送" :disabled="!authed || sending || !text.trim()"><ArrowUp :size="20" /></button>
       </div>

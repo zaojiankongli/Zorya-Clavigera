@@ -39,6 +39,7 @@ SHELL_COMPANION = (
 SHELL_CHAT_PANE = (
     Path(__file__).resolve().parents[1] / "shell" / "src" / "components" / "ChatPane.vue"
 )
+SHELL_APP = Path(__file__).resolve().parents[1] / "shell" / "src" / "App.vue"
 
 
 @pytest_asyncio.fixture
@@ -305,11 +306,15 @@ def test_the_shell_shows_no_loading_bubble_while_a_reply_is_still_being_typed() 
     pane = SHELL_CHAT_PANE.read_text(encoding="utf-8")
     assert "visibleMessages" in pane, "the pane must filter the streaming row out"
     assert 'role === "assistant" && m.status === "streaming"' in pane
-    assert "早空正在输入…" in pane, "the waiting hint belongs next to the composer"
-    assert 'data-testid="typing-hint"' in pane
+    # The waiting hint is the grey line under the conversation name (App.vue), not a
+    # bubble and not a composer-row label.
+    app = SHELL_APP.read_text(encoding="utf-8")
+    assert "早空正在输入…" in app
+    assert 'data-testid="conversation-typing"' in app
+    assert "typing-hint" not in pane
     # The old in-conversation wording must be gone: those two strings were only
     # ever shown on a placeholder bubble.
-    assert "正在输入…" not in pane.replace("早空正在输入…", "")
+    assert "正在输入…" not in pane
     assert "正在回应" not in pane
 
 

@@ -23,7 +23,7 @@ QQ 的做法（这次要学的）：**对话里不留占位气泡**，消息说�
 | 位置 | 改动 | 为什么 |
 | --- | --- | --- |
 | `shell/src/components/ChatPane.vue` | 新增 `visibleMessages`：**仍在流式中的助手行不渲染**；正文只在有内容时渲染；`chat-st` 只剩「已停止 / 未完成」 | 占位气泡就是用户不要的东西；空正文渲染出来也是它 |
-| 同上 | 输入框旁新增 `data-testid="typing-hint"` 的「早空正在输入…」（`responding` 由消息列表推导，不新增 prop） | 等待提示要有，但不在对话里 |
+| 同上 → `shell/src/App.vue` | 等待提示**挪到对话区最上面、名称下面那一行灰字**：标题「聊聊吧」下面的副标题「此刻，和你」在她打字时变成「早空正在输入…」（`data-testid="conversation-typing"`，`responding` 由 `activeRunId` 推导） | 用户指定：「就在最上面名称下面一行灰字」——QQ 那样的提示在名字底下，不在对话里也不在按钮旁 |
 | `shell/src/composables/useCompanion.ts` | 终态 `run_state(error)` → `message.errorText`（P-17 已做）；**历史快照**里的失败消息也用 `describeRunError` 翻译 | 失败轮次必须自己说原因 |
 | `core/src/sora/application/conversation.py` | `snapshot()` 把**失败助手消息的 run 错误**带进 payload（只查失败行） | 刷新后失败原因不能丢：原因在 run 上，消息本身是空的 |
 
@@ -53,8 +53,8 @@ uv run ruff check src scripts ../tests ../scripts  # All checks passed
 - **没有**去掉「逐字出现」这件事本身：现在是「等她说完整段出现」（因为流式中的行根本不渲染），
   但 Core 仍然逐字推送，存储里也是逐字累积的。若以后想保留流式、只去掉占位泡，
   只需要把 `visibleMessages` 的过滤条件收窄。
-- 等待期间界面**没有**她的气泡，只有输入框旁那行提示；如果模型要等很久（>60 s 才会超时），
-  这段时间的反馈就只有这一行字与悬浮窗的「正在回应你」。
+- 等待期间界面**没有**她的气泡，只有名称下面那行灰字；如果模型要等很久（>60 s 才会超时），
+  这段时间的反馈就只有这一行字与陪伴场景里的「正在回应你」。
 - 「已停止 / 未完成」两个旧状态词保留：取消与失败仍需要区分，只是失败现在多了原因句。
 - e2e 与旧单测里写死旧形状的断言被**改写**（不是删除）：`model-failure.e2e.mjs` 的失败行改为断言
   原因句，`test_reply_burst.py` 改为断言「不再有占位气泡」。改写处都写了为什么。

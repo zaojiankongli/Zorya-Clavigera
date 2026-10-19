@@ -22,6 +22,7 @@ import pathlib
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 PANE = REPO / "shell" / "src" / "components" / "ChatPane.vue"
+APP = REPO / "shell" / "src" / "App.vue"
 
 
 def test_a_streaming_reply_has_no_bubble_in_the_conversation() -> None:
@@ -35,14 +36,23 @@ def test_a_streaming_reply_has_no_bubble_in_the_conversation() -> None:
     )
 
 
-def test_the_waiting_hint_is_next_to_the_composer() -> None:
+def test_the_waiting_hint_is_the_grey_line_under_the_conversation_name() -> None:
+    """The user chose the QQ-mobile-like placement: under the name, as a grey line.
+
+    App.vue's conversation heading ("聊聊吧" with the subtitle "此刻，和你") is where
+    the indicator goes: while she is typing, that subtitle line becomes
+    「早空正在输入…」. It is NOT a bubble and NOT next to the composer buttons.
+    """
+    app = APP.read_text(encoding="utf-8")
+    assert "早空正在输入…" in app
+    assert 'data-testid="conversation-typing"' in app
+    heading = app.split('<div class="conversation-heading">', 1)[1].split("</div>", 1)[0]
+    assert "conversation-typing" in heading, "the line belongs under the name"
+    assert "此刻，和你" in heading, "the idle subtitle must come back when she stops"
+    # And the composer row must NOT carry a second copy.
     pane = PANE.read_text(encoding="utf-8")
-    assert "早空正在输入…" in pane
-    assert 'data-testid="typing-hint"' in pane
-    composer = pane.split('<form class="composer"', 1)[1]
-    assert "typing-hint" in composer, "the hint belongs to the composer, not the log"
-    log = pane.split('<div class="chat-log"', 1)[1].split('<form class="composer"', 1)[0]
-    assert "typing-hint" not in log
+    assert "typing-hint" not in pane
+    assert "早空正在输入…" not in pane
 
 
 def test_a_row_without_content_renders_no_body() -> None:

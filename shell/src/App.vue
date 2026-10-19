@@ -103,6 +103,9 @@ const systemShown = computed(() => view.value === "memory" || (view.value === "s
 const systemMounted = ref(false);
 watch(systemShown, (shown) => { if (shown) systemMounted.value = true; }, { immediate: true });
 const title = computed(() => ({ chat: "和早空在一起", projects: "共同项目", copresence: "安静共处", initiatives: "主动提议", skills: "她会做的事", memory: "我们记得的事", channels: "相连的地方", settings: "偏好与设置" })[view.value]);
+// QQ-style: while a reply is being produced, the line under the conversation name
+// says so. One source of truth (the run id), one place it shows.
+const responding = computed(() => !!activeRunId.value);
 const providerLabel = computed(() => profiles.value.find(p => p.active)?.label || (health.value?.providers.chat?.includes("disabled") ? "离线" : "未配置"));
 const ttsLabel = computed(() => ttsState.value === "configured" ? "已启用 · 回复后自动朗读" : ttsState.value === "needs_profile" ? "已设 API Key，未开启语音档位" : "未启用");
 
@@ -135,7 +138,9 @@ function navigate(id: string) {
       <div v-show="view === 'chat'" class="companion-view" :class="{ 'focus-chat': focusChat }">
         <PresenceScene v-show="!focusChat" :active="active" :visible="view === 'chat' && !focusChat" :state="presentation" :authed="authed" :responding="!!activeRunId" :voice-ready="voiceReady" :voice-muted="voiceMuted" @navigate="navigate" @appearance="openAppearance" @toggle-voice="setVoiceMuted(!voiceMuted)" />
         <section class="conversation-area" aria-label="对话">
-          <div class="conversation-heading"><div><h2>聊聊吧</h2><span>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
+          <div class="conversation-heading"><div><h2>聊聊吧</h2><!-- QQ-style: while she is typing, the line under the name says so (a grey
+           line, not a bubble in the conversation). Idle keeps the old subtitle. -->
+<span v-if="responding" class="conversation-typing" data-testid="conversation-typing">早空正在输入…</span><span v-else>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
           <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
