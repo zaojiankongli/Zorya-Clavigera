@@ -92,6 +92,13 @@ async function toggleTalk() {
       <!-- QQ-style (2026-07-20, the user's own reference): no name label above
            every bubble. In a real chat you know who spoke from the side and the
            colour; a「你」/「早空」line above each row makes it a table, not a chat. -->
+      <!-- The goal card is rendered INSIDE the log, not above it. Measured
+           2026-07-20: as a sibling of the pane it stole the column's fixed height
+           and pushed the composer out of reach -- the send button ended up under
+           the footer on one journey and below the fold on the mobile one. Inside
+           the log it scrolls with the conversation and cannot take the send
+           button away. -->
+      <slot name="top" />
       <article v-for="message in visibleMessages" :key="message.id" class="chat-row" :class="message.role">
         <!-- No body without content: an empty bubble IS the "loading bubble" the
              user asked to get rid of, and for a failed run the sentence below is

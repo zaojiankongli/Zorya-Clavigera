@@ -22,7 +22,7 @@
 //   the goal, the ancestor chain that justifies it, and the next concrete step.
 // * A failure says so. A stale list next to an 采纳 button is not an honest
 //   answer, so goalError is rendered instead of the old rows.
-import { computed } from "vue";
+import { computed, ref } from "vue";
 import type { GoalExplanation, GoalRow } from "../composables/useCompanion";
 
 const props = defineProps<{
@@ -34,14 +34,26 @@ const props = defineProps<{
   error: string;
   accept: (goalId: string) => void;
   explain: (goalId?: string) => void;
+  create: (title: string, kind: string) => void;
 }>();
 
+// Core's real vocabulary is the §3 ladder (value / development / project / activity).
+// The first version of this card invented task/habit, which Core never writes, so a
+// growth-direction goal would have been labelled with a word the store does not know.
 const KIND_TEXT: Record<string, string> = {
-  value: "方向",
-  project: "共同项目",
-  task: "这件事",
-  habit: "习惯",
+  value: "长期方向",
+  development: "成长方向",
+  project: "一起做成的事",
+  activity: "眼下这件事",
 };
+
+// The same ladder, as the choices a person can pick when setting a goal.
+const KIND_CHOICES: { value: string; label: string }[] = [
+  { value: "project", label: "一起做成的事" },
+  { value: "activity", label: "眼下这件事" },
+  { value: "development", label: "成长方向" },
+  { value: "value", label: "长期方向" },
+];
 
 function kindText(kind?: string): string {
   return (kind && KIND_TEXT[kind]) || "目标";
@@ -57,6 +69,24 @@ function ownerText(owner?: string): string {
 const lineage = computed(() => props.explanation?.lineage ?? []);
 const nextStep = computed(() => props.explanation?.next_step ?? null);
 const explainedGoal = computed(() => props.explanation?.goal ?? null);
+
+// The create form. A goal the USER states goes straight to active (Core's
+// goal.create is the fast path and asks for no criterion); the criterion is
+// only required on the candidate edge, which is where HER proposals live.
+const creating = ref(false);
+const draftTitle = ref("");
+const draftKind = ref("project");
+function toggleCreate() {
+  creating.value = !creating.value;
+  if (!creating.value) draftTitle.value = "";
+}
+function submitCreate() {
+  const title = draftTitle.value.trim();
+  if (!title) return;
+  props.create(title, draftKind.value);
+  draftTitle.value = "";
+  creating.value = false;
+}
 </script>
 
 <template>
@@ -82,6 +112,47 @@ const explainedGoal = computed(() => props.explanation?.goal ?? null);
     </header>
 
     <p v-if="error" class="goal-error" role="status" data-testid="goal-error">{{ error }}</p>
+    <!-- Empty state is ONE line on purpose. Measured 2026-07-20: a card that is
+         always on screen pushed the composer out of reach -- the send button ended
+         up under the footer on the desktop journey and below the fold on the
+         mobile one. A chat column that cannot reach its own send button is a
+         broken chat column. -->
+    <p v-if="!goals.length && !proposals.length" class="goal-empty" data-testid="goal-empty">
+      还没有目标 · 写下你想一起做成的事
+    </p>
+
+    <div class="goal-create">
+      <button
+        v-if="!creating"
+        class="goal-add"
+        type="button"
+        data-testid="goal-create-open"
+        @click="toggleCreate"
+      >＋ 设定一个目标</button>
+      <template v-else>
+        <input
+          v-model="draftTitle"
+          class="goal-input"
+          type="text"
+          maxlength="120"
+          placeholder="想一起做成的事…"
+          aria-label="目标"
+          data-testid="goal-create-title"
+          @keyup.enter="submitCreate"
+        />
+        <select v-model="draftKind" class="goal-kind" aria-label="目标类型" data-testid="goal-create-kind">
+          <option v-for="choice in KIND_CHOICES" :key="choice.value" :value="choice.value">{{ choice.label }}</option>
+        </select>
+        <button
+          class="goal-accept"
+          type="button"
+          :disabled="busy || !draftTitle.trim()"
+          data-testid="goal-create-submit"
+          @click="submitCreate"
+        >设定</button>
+        <button class="goal-cancel" type="button" @click="toggleCreate">先不</button>
+      </template>
+    </div>
 
     <ul v-if="proposals.length" class="goal-list" data-testid="goal-proposals">
       <li v-for="proposal in proposals" :key="proposal.goal_id" class="goal-item proposal">
@@ -134,7 +205,7 @@ const explainedGoal = computed(() => props.explanation?.goal ?? null);
 </template>
 
 <style scoped>
-.goal-card { margin: 0 0 14px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
+.goal-card { flex: none; margin: 0 0 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 14px; background: var(--surface); }
 .goal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .goal-title { font-size: 12px; color: var(--muted); letter-spacing: 1px; }
 .goal-why { font-size: 12px; }
@@ -149,6 +220,13 @@ const explainedGoal = computed(() => props.explanation?.goal ?? null);
 .goal-why-row:disabled { opacity: .5; cursor: default; }
 .goal-accept:disabled { opacity: .5; cursor: default; }
 .goal-error { margin: 8px 0 0; color: #b3261e; font-size: 12px; }
+.goal-create { margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
+.goal-empty { margin: 6px 0 0; font-size: 11px; color: var(--muted); line-height: 1.4; }
+.goal-add { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--line); background: transparent; color: var(--muted); cursor: pointer; }
+.goal-add:hover { color: var(--accent-strong); border-color: var(--accent); }
+.goal-input { flex: 1 1 160px; min-width: 120px; font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.goal-kind { font-size: 12px; padding: 5px 7px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
+.goal-cancel { font-size: 12px; padding: 4px 8px; border: 0; background: transparent; color: var(--muted); cursor: pointer; }
 .goal-explanation { margin: 10px 0 0; padding-top: 9px; border-top: 1px dashed var(--line); }
 .goal-lineage, .goal-next, .goal-quiet { margin: 4px 0 0; font-size: 12px; color: var(--muted); line-height: 1.6; }
 </style>

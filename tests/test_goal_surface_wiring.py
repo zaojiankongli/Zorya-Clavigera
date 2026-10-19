@@ -2,24 +2,31 @@
 
 WHY THIS EXISTS
 ---------------
-Core has had goal.propose / goal.accept / goal.explain over IPC since the goals
-slice landed, and the shell used NONE of it. So:
+Core has had goal.propose / goal.accept / goal.explain / goal.list over IPC since the
+goals slice landed, and the shell used NONE of it. So:
 
 * her proposals were invisible, and a proposal nobody can see is a proposal that
   can never be accepted (the store refuses a criterion-free one, so the criterion
   is part of the message);
-* there was no way to ask what she is busy with and why.
+* there was no way to ask what she is busy with and why;
+* and the user could not state a goal of their own at all.
 
 The plan already flagged this as 「壳侧无提案 UI / 壳侧无解释 UI」. These checks pin
 the wiring on both sides, statically, because the runtime proof is the browser
 journey (shell/e2e/goal.e2e.mjs):
 
   1. the shell READS the lists (goal.list) and ACTS on them (goal.accept),
-  2. the card renders a proposal with its success criterion, and
-  3. Core PUSHES a goal change to every window, so a proposal made elsewhere
+  2. the card renders a proposal with its success criterion,
+  3. the user can set a goal of their own (goal.create, owner="user"),
+  4. Core PUSHES a goal change to every window, so a proposal made elsewhere
      appears without a reload.
 
-Point 3 is a Core behaviour that had to be ADDED: a command reply reaches only
+Point 3 came from a real gap the first version left open: the card could adopt but
+not create, so a person could answer her proposals and never state one. The card
+therefore renders even when there is nothing to show -- otherwise the entry point
+would be unreachable exactly when it is most needed.
+
+Point 4 is a Core behaviour that had to be ADDED: a command reply reaches only
 its requester, so a proposal made in one window (or by her own step) was invisible
 in the other one until a reload.
 """
@@ -34,6 +41,7 @@ CARD = REPO / "shell" / "src" / "components" / "GoalCard.vue"
 APP = REPO / "shell" / "src" / "App.vue"
 AUTONOMY = REPO / "core" / "src" / "sora" / "ipc" / "handlers" / "autonomy.py"
 JOURNEY = REPO / "shell" / "e2e" / "goal.e2e.mjs"
+LIFE = REPO / "core" / "src" / "sora" / "application" / "life.py"
 
 
 def test_the_shell_reads_and_acts_on_goals() -> None:
@@ -41,6 +49,7 @@ def test_the_shell_reads_and_acts_on_goals() -> None:
     assert 'send("goal.list"' in source, "the shell must read the goal lists"
     assert 'send("goal.accept"' in source, "and be able to accept a proposal"
     assert 'send("goal.explain"' in source, "and be able to ask why"
+    assert "goal.create" in source, "and be able to set one"
 
 
 def test_the_three_states_are_read_as_two_lists() -> None:
@@ -55,6 +64,21 @@ def test_the_three_states_are_read_as_two_lists() -> None:
         assert f'{{ status: "{status}" }}' in source, f"the {status} list is not read"
 
 
+def test_a_stale_read_cannot_overwrite_a_newer_one() -> None:
+    """A slow earlier read must not undo a newer one.
+
+    Measured 2026-07-20: accepting a proposal fires TWO refreshes (the command
+    reply and the broadcast), and without a guard the slower one -- which had read
+    the pre-accept state -- could win, so the accepted goal was missing from the
+    list the user was looking at.
+    """
+    source = COMPANION.read_text(encoding="utf-8")
+    assert "goalsRefreshToken" in source, "the refreshes are not versioned"
+    assert "if (token !== goalsRefreshToken) return;" in source, (
+        "a stale read must be dropped, not applied"
+    )
+
+
 def test_the_card_shows_the_criterion_and_the_actions() -> None:
     card = CARD.read_text(encoding="utf-8")
     assert 'data-testid="goal-proposals"' in card, "proposals need their own list"
@@ -63,11 +87,71 @@ def test_the_card_shows_the_criterion_and_the_actions() -> None:
     assert 'data-testid="goal-explain-row"' in card, "each goal must explain itself"
 
 
+def test_the_card_uses_core_s_own_kind_vocabulary() -> None:
+    """The first version of the card invented words Core never writes.
+
+    Core's ladder is value / development / project / activity (life.py
+    GOAL_TYPE_LADDER). The card shipped task/habit, which do not exist, so a
+    growth-direction goal would have been labelled with a word the store cannot
+    produce. The vocabulary is read from Core, not remembered by the shell.
+    """
+    card = CARD.read_text(encoding="utf-8")
+    life = LIFE.read_text(encoding="utf-8")
+    assert 'GOAL_TYPE_LADDER: tuple[str, ...] = ("value", "development", "project", "activity")' in life, (
+        "Core's ladder changed; the card's labels must be checked again"
+    )
+    for kind in ("value", "development", "project", "activity"):
+        assert f'{kind}: ' in card, f"the card does not label the {kind} kind"
+    for invented in ("task:", "habit:", "curiosity:"):
+        assert invented not in card, f"{invented} is not a kind Core writes"
+
+
+def test_the_user_can_set_a_goal_and_the_entry_is_reachable() -> None:
+    """A goal the user states goes straight to active, owned by the user.
+
+    Core's goal.create is the fast path and asks for no success criterion -- that
+    requirement belongs to the candidate edge, where HER proposals live. The owner
+    is "user" because §3 keeps the three vocabularies apart on purpose.
+    """
+    source = COMPANION.read_text(encoding="utf-8")
+    assert '"goal.create"' in source
+    assert 'owner: "user"' in source, "the user's goal must be owned by the user"
+    card = CARD.read_text(encoding="utf-8")
+    assert 'data-testid="goal-create-open"' in card
+    assert 'data-testid="goal-create-title"' in card
+    assert 'data-testid="goal-create-submit"' in card
+    app = APP.read_text(encoding="utf-8")
+    assert 'v-if="authed"' in app, (
+        "the card must render even with no goals, or the entry point is unreachable"
+    )
+
+
 def test_the_card_is_wired_into_the_conversation() -> None:
     app = APP.read_text(encoding="utf-8")
     assert "GoalCard" in app, "the card is not mounted at all"
     assert ":goals=" in app and ":proposals=" in app, "the lists are not passed in"
     assert "goalProposals" in app, "the proposal list is not passed in"
+
+
+def test_the_card_lives_inside_the_scrollable_log() -> None:
+    """A card above the pane steals the column's fixed height.
+
+    Measured 2026-07-20: as a sibling of the chat pane, the goal card pushed the
+    composer out of reach -- the send button ended up under the footer on the
+    desktop journey and below the fold on the mobile one. Two browser journeys
+    went red on it. Inside the log it scrolls with the conversation and cannot
+    take the send button away.
+    """
+    pane = (REPO / "shell" / "src" / "components" / "ChatPane.vue").read_text(
+        encoding="utf-8"
+    )
+    app = APP.read_text(encoding="utf-8")
+    assert '<slot name="top" />' in pane, "the pane has no place for the card"
+    log = pane.split('<div class="chat-log"', 1)[1].split("<article v-for", 1)[0]
+    assert '<slot name="top" />' in log, (
+        "the slot must be INSIDE the scrollable log, not next to it"
+    )
+    assert "<template #top>" in app, "the card is not passed into that slot"
 
 
 def test_core_pushes_goal_changes_to_every_window() -> None:
@@ -86,3 +170,4 @@ def test_the_journey_covers_the_whole_loop() -> None:
     assert "goal.propose" in journey, "the journey must make a real proposal"
     assert "goal-accept" in journey, "and accept it"
     assert "goal-explain-row" in journey, "and ask why"
+    assert "goal-create-submit" in journey, "and set one of their own"

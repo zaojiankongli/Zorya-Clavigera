@@ -168,7 +168,19 @@ try {
   await page.locator("button.send-button").waitFor();
   passed("onboarding and authenticated Core");
 
-  // 1) A proposal, made over the protocol by someone else (the user's own client).
+  // 1) The USER sets a goal of their own -- from an empty state, so this also
+  //    proves the entry point is reachable when there is nothing to show yet.
+  await page.locator('[data-testid="goal-create-open"]').click();
+  await page.locator('[data-testid="goal-create-title"]').fill("把阳台的花都换一遍");
+  await page.locator('[data-testid="goal-create-kind"]').selectOption("project");
+  await page.locator('[data-testid="goal-create-submit"]').click();
+  await page.locator('[data-testid="goal-list"]').waitFor({ timeout: 20000 });
+  const ownText = await page.locator('[data-testid="goal-list"]').innerText();
+  assert.ok(ownText.includes("把阳台的花都换一遍"), ownText);
+  assert.ok(ownText.includes("你的"), ownText);
+  passed("the user can set a goal of their own, and it shows as theirs");
+
+  // 2) A proposal, made over the protocol by someone else (the user's own client).
   const proposed = await callCore(host, port, token, "goal.propose", {
     title: "一起把阳台的花都换一遍",
     kind: "project",
@@ -178,7 +190,7 @@ try {
   assert.notEqual(proposed.type, "error", `goal.propose refused: ${JSON.stringify(proposed.payload)}`);
   passed("Core accepts a proposal with a success criterion");
 
-  // 2) The shell must SHOW it -- and without a reload: Core broadcasts the change
+  // 3) The shell must SHOW it -- and without a reload: Core broadcasts the change
   //    to every window, so the card appears while the user is looking at it.
   const proposals = page.locator('[data-testid="goal-proposals"]');
   try {
@@ -200,15 +212,22 @@ try {
   assert.ok(proposalText.includes("算完成的条件"), proposalText);
   passed("the shell shows her proposal with its success criterion");
 
-  // 3) 采纳 moves it into the active list.
+  // 4) 采纳 moves it into the active list.
   await page.locator('[data-testid="goal-accept"]').first().click();
-  await page.locator('[data-testid="goal-list"]').waitFor({ timeout: 20000 });
-  const activeText = await page.locator('[data-testid="goal-list"]').innerText();
+  // Wait for the TEXT, not for the container: the list already exists (the user's
+  // own goal is in it), so waiting for the container resolved instantly and the
+  // assertion then read the list BEFORE the refresh after the accept had landed.
+  const adopted = page.locator('[data-testid="goal-list"]', { hasText: "一起把阳台的花都换一遍" });
+  await adopted.waitFor({ timeout: 20000 });
+  const activeText = await adopted.innerText();
   assert.ok(activeText.includes("一起把阳台的花都换一遍"), activeText);
   passed("采纳 accepts the proposal and it becomes an active goal");
 
-  // 4) 为什么 explains it, with the goal in the answer.
-  await page.locator('[data-testid="goal-explain-row"]').first().click();
+  // 5) 为什么 explains it, with the goal in the answer.
+  // The button belongs to a ROW: click the one on the adopted goal, not the
+  // first one on screen (the user's own goal is listed above it).
+  const adoptedRow = page.locator(".goal-item", { hasText: "一起把阳台的花都换一遍" });
+  await adoptedRow.locator('[data-testid="goal-explain-row"]').click();
   const explanation = page.locator('[data-testid="goal-explanation"]');
   await explanation.waitFor({ timeout: 20000 });
   const explanationText = await explanation.innerText();

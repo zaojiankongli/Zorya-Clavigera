@@ -387,8 +387,17 @@ export function useCompanion() {
   // (she suggested it, nobody agreed yet) and an active goal is a decision the
   // user already took. Merging them into one list would be exactly the
   // "everything is one to-do list" the goal design refuses.
+  // A slow earlier read must not overwrite a newer one. Measured 2026-07-20:
+  // accepting a proposal fires TWO refreshes (the command reply and the broadcast),
+  // and the slower one -- which had read the PRE-accept state -- resolved last, so
+  // the accepted goal was missing from the list the user was looking at. Last
+  // writer wins by COMPLETION order was the bug; the fix is to apply only the
+  // newest read.
+  let goalsRefreshToken = 0;
+
   async function refreshGoals() {
     if (!authed.value) return;
+    const token = ++goalsRefreshToken;
     try {
       // Three lists, because the store's vocabulary has three relevant states:
       // candidate (her proposal, nobody agreed yet), accepted (agreed, not started)
@@ -401,6 +410,7 @@ export function useCompanion() {
         send("goal.list", { status: "accepted" }, ["goal.state"]),
         send("goal.list", { status: "candidate" }, ["goal.state"]),
       ]);
+      if (token !== goalsRefreshToken) return;
       goals.value = [
         ...((active.payload.goals as GoalRow[] | undefined) ?? []),
         ...((accepted.payload.goals as GoalRow[] | undefined) ?? []),
@@ -409,6 +419,7 @@ export function useCompanion() {
     } catch (cause) {
       // A stale list is not an honest answer while the user is about to accept
       // something, so the failure says so instead of silently showing old rows.
+      if (token !== goalsRefreshToken) return;
       goalError.value = String(cause);
     }
   }
@@ -425,6 +436,28 @@ export function useCompanion() {
     } catch (cause) {
       goalError.value = String(cause);
       await refreshGoals();
+    } finally {
+      goalBusy.value = false;
+    }
+  }
+
+  // A goal the USER states. Core's goal.create is the fast path: straight to
+  // "active", and it asks for no success criterion -- that requirement belongs to
+  // the candidate edge, which is where HER proposals live (propose_goal refuses a
+  // criterion-free candidate, and §4 wants one). The owner is "user" because
+  // §3 keeps the three vocabularies apart on purpose.
+  async function createGoal(title: string, kind: string) {
+    goalBusy.value = true;
+    goalError.value = "";
+    try {
+      await send(
+        "goal.create",
+        { title: title.trim(), kind, owner: "user" },
+        ["goal.state"],
+      );
+      await refreshGoals();
+    } catch (cause) {
+      goalError.value = String(cause);
     } finally {
       goalBusy.value = false;
     }
@@ -1080,7 +1113,7 @@ export function useCompanion() {
     skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
-    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal,
+    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
