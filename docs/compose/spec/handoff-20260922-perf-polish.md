@@ -6706,6 +6706,30 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.203 U2 关闭：assemble_runtime 的后置接线不依赖「半成品 ctx」（2026-10-19）
+
+设计 U2 记录：`assemble_runtime` 抽出后，`run_forever` 里那些后置赋值/闭包
+（`steps.set_emitter(ctx.emit)`、`set_success_observer(...)`、`ctx.runs/tools/committer`）
+是否依赖「ctx 已完整」未逐项审查。审计结论成立且可解释：
+
+- `ctx = CoreContext(...)` 先建（`runs=None, tools=None`），emitter 用 `ctx.emit`——
+  构造时就有（context 本身就是 broadcaster，所以不能一次表达式塞进构造器）；
+- `set_success_observer(make_step_success_observer(engine, reflection))` 只在**步骤完成**
+  时触发；heartbeat/gateway 在 `start_runtime` 才启动，而它发生在 assembly 返回之后；
+- `ctx.runs/tools/committer` 在 return 前赋值；`refresh_visibility()` 只读 tool_runtime 自身；
+- sealed 路径 `complete_after_unlock -> boot.complete() -> start_runtime` 顺序相同。
+
+唯一理论窗口「observer 已接、runs 未赋值时步骤完成」不可达——此时没有任何 step 在跑。
+
+新增 `tests/test_assemble_runtime_ctx_completeness.py`（2 项）：
+1) 静态顺序：CoreContext < set_emitter < ctx.runs < ctx.tools < ctx.committer < return；
+2) 真实装配（tmp 根、offline、无网络）：`ctx.runs/tools/committer` 非空、
+   `steps._emit.__self__ is ctx`、`_success_observer` 已接。
+
+**产品代码零改动。** 边界：钉住当前接线，不保证未来新增接线；没有启动 heartbeat/gateway
+做端到端 tick。 U9（DB key 与保险库优先级）仍属产品决定。见
+`docs/compose/spec/assemble-runtime-ctx-completeness-20261019.md`。
+
 ## 6.202 P-07 落地：WebView2 档案目录被切换时，用户会被告知（2026-10-19）
 
 受限环境下壳把 `WEBVIEW2_USER_DATA_FOLDER` 指到 `<data_root>/webview` 才能起窗口，

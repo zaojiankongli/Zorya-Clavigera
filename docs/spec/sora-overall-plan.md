@@ -4450,3 +4450,12 @@ App 渲染可关闭的 `role="status"` 通知（`webview-data-dir-notice`）。*
 既有 e2e 桥 mock 不需改。真渲染：appearance e2e **14 步**（报告 + 可关闭），ui 12、vault 16+6
 全过；cargo test **55 passed**（+2）；Python 静态栅栏 4 项。见
 `docs/compose/spec/webview-profile-notice-20261019.md`。
+
+
+**同日增量（U2 关闭：assemble_runtime 的后置接线不依赖半成品 ctx）**：逐项核对
+`steps.set_emitter(ctx.emit)` / `set_success_observer(...)` / `ctx.runs|tools|committer` /
+`ToolRuntime(ctx.emit)` / `refresh_visibility()`：emitter 在构造时已存在；observer 只在步骤完成
+时触发，而 heartbeat/gateway 在 `start_runtime`（assembly 返回之后）才启动；三个后置字段都在
+return 前赋值。结论：没有运行中的闭包会看到 None。新增 2 项测试（静态顺序 + 真实装配后
+ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码零改动。
+见 `docs/compose/spec/assemble-runtime-ctx-completeness-20261019.md`。

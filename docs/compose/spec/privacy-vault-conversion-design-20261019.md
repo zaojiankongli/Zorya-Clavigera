@@ -607,6 +607,15 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 `steps.set_success_observer(...)`（`:701`）、`ctx.runs/ctx.tools/ctx.committer`）
 有没有依赖"ctx 已经完整"这一前提——未逐一审查。** 只知道它们**晚于** `CoreContext(...)` 构造。
 
+
+> **2026-10-19 已审计（`assemble-runtime-ctx-completeness-20261019.md`）**：逐项核对了
+> `steps.set_emitter(ctx.emit)`、`set_success_observer(...)`、`ctx.runs/tools/committer`、
+> `ToolRuntime(ctx.emit)` 与 `refresh_visibility()`：前两者只用构造时已存在的 `ctx.emit` / 独立
+> 服务；observer 只在步骤完成时触发，而 heartbeat/gateway 在 `start_runtime`（assembly 返回之后）
+> 才启动；后三者都在 return 之前赋值。**结论：没有闭包会在运行中看到半成品 ctx。** 新增 2 项测试
+> （静态顺序 + 真实装配后 `ctx.runs/tools/committer` 非空、`steps._emit.__self__ is ctx`、
+> observer 已接）。**U2 关闭。**
+
 **U3. `holder` 迁移 emitter 的正确写法未知。**
 `ctx._emitters` 是私有列表（`ipc/server.py:222`），连接的 `_push` 闭包绑定在
 创建它的那次 `create_ipc_app` 调用上（`:405-412`）。**没有**读到一个现成的"迁移"API；
