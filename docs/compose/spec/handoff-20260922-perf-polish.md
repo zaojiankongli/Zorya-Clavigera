@@ -6706,6 +6706,29 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.225 真实 ASR：第一次有真读数（11.7，2026-07-20）
+
+§11.7 一直挂着「真实 ASR 听写/试听九步人工清单（H5）」，而所有 ASR 测试都用**假 transport**——
+所以从没有读数回答过「请求发出去没有」「返回结构对不对」「它听见了什么」。
+
+今天用**用户本机已配置的 ASR provider**（api.siliconflow.cn / XingChenAGI-XingChenGSR-V1.0）跑了真实链路：
+语料是**真实中文语音**（`dist/mimo-tts-eval/*.wav`，TTS 评测留下的五段），原文在 `mimo_tts_eval.CASES`，
+所以能**逐字比**。
+
+```text
+cd core
+uv run python scripts/verify_asr_provider.py --json-out dist/asr-provider-20260720.json
+  5 个用例全部非空转写，requests=5（真的发出去了）
+  逐字相似度 0.8 / 0.8533 / 1.0（逐字命中）/ 0.6087 / 0.9032；合计 0.833；exact 1/5
+  时延 1.2–2.8 s   ASR_PROVIDER_OK
+```
+
+**边界**：真人麦克风音频（噪声、距离、房间）完全未测（语料是 TTS 合成、干净无气口）；九步人工清单
+（H5）仍开放；相似度是字符级不是 WER，0.83 只说明「大致听对」。
+
+**过程中的自己的错**：第一版用**包装** httpx transport 的类来数请求，而 httpx 会把 transport 当上下文
+管理器进入 → 请求**根本没出去**就报了 `__aenter__` 缺失。改成**继承** `httpx.AsyncHTTPTransport` 再覆盖
+`handle_async_request` 才对——差点让「通路已通」这句话建立在一次没触网的读数上。
 ## 6.224 §11.4 的「真实 Provider 的 36/36 未复跑」今天复跑了（2026-07-20）
 
 路线图 §11.4 挂着「真实 Provider 的 36/36 **本轮未复跑**（读数仍是 2026-09-26 那次的）」——这项门槛

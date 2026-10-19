@@ -3800,6 +3800,27 @@ E8 口型与 speaking 生命周期已闭（播放层包络驱动 + 渲染器 max
 零 Core 改动，appearance e2e 11 步）。仍开放：真实 ASR 听写/试听九步
 人工清单（H5）、真机目视确认、真 viseme（未立项）。
 
+**同日增量（2026-07-20；真实 ASR 的机器那半已验，人工那半仍开放）**：上面挂着的「真实 ASR
+听写」一直只有人工清单这一种验法，因为没有任何真实转写读数。今天用**用户本机已配置的 ASR
+provider**（api.siliconflow.cn / XingChenAGI-XingChenGSR-V1.0）跑了一次真链路：语料是**真实中文
+语音**（`dist/mimo-tts-eval/*.wav`，TTS 评测留下的五段），原文在 `mimo_tts_eval.CASES` 里，所以
+能逐字比。
+
+```text
+cd core
+uv run python scripts/verify_asr_provider.py --json-out dist/asr-provider-20260720.json
+  5 个用例全部拿到非空转写，requests=5（真的发出去了，不是本地假响应）
+  逐字相似度（difflib 字符级）：0.8 / 0.8533 / 1.0（逐字命中）/ 0.6087 / 0.9032
+  合计 0.833；exact 1/5；时延 1.2–2.8 s
+  ASR_PROVIDER_OK
+```
+
+要点：**通路**已证（鉴权、multipart 形状、响应解析都对，5 个请求真的出去了）；**质量**在
+干净 TTS 音频上约 0.83 字符相似度（数字那条逐字命中，最弱的是含人名那条——它把「阿策，冰糖是你
+给我选的声音」改述成了「他选的冰糖，是你给我挑的」）。**真人麦克风音频（噪声、距离、房间）
+仍然未测**，九步人工清单也仍开放；这一段只把「机器那半」从未验变成已验。见
+`docs/compose/spec/real-asr-provider-20260720.md`。
+
 **依赖**：11.2 的取消/owner 与 11.6 的锁定/keyring；沿用历史 MiMo 合成适配器。
 **入口**：用户配置并试听 -> 按键录音 -> ASR -> 同一 Core 对话 -> 分句合成队列 ->
 音频传送与壳内唯一 owner 播放；未配置时保持文字，disabled 状态如实反馈。
