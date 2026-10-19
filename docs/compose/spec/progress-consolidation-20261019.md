@@ -265,7 +265,18 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **验证**：`cargo test` **53 passed / 0 failed**；新栅栏 **3 passed**。
 - **剩余（已缓解）**：真启动判据现已进 perf_all（`shell-visibility`，见 P-01 更新），且脚本自建数据根；剩余是「需先构建 debug 壳」的前置 + 真人无沙箱复跑。
 
-### P-01【P0，门禁半已做】桌面 GUI 起不来的根因未确证；真启动可见性现已进 perf_all
+### P-01【P0，**已闭 2026-07-20**】桌面 GUI 起不来 —— 根因确证是**本 agent 沙箱**，不是代码
+
+- **结论（有真机证据）**：用户在**沙箱之外**双击免安装包（`dist/sora-portable-6/7/8`）运行，
+  报「**现在对话没问题了**」——窗口出现、能发消息、早空回了话。也就是说：此前在本 agent 沙箱里
+  测到的「GUI 起不来」（`msedgewebview2.exe` 0 个、主窗 `visible=False`、`EBWebView` 不被写）
+  是**沙箱的写入范围**造成的，**不是产品回归**。
+- **因此**：本条从「根因未确证」变成「已确证为沙箱产物」；代码侧该做的三件都做了——看门狗+诊断报告+
+  原生兜底（`gui-failure-not-silent`）、WebView2 档案目录回退（`webview-data-dir-fallback`）、
+  回退时明确告知用户（P-07）。
+- **仍然开着的一条**：真启动可见性的**自动判据**（`shell-visibility` 成员）在本 agent 沙箱里是
+  「诚实跳过」或按沙箱形状判红——它量的是「本机能不能起窗口」，而本机正好是沙箱。它作为门禁保留，
+  但它的绿灯在沙箱里**不代表**用户机器上的可见性；真机可见性已由上面这条真人证据覆盖。
 
 - **现象/证据**：属本应用的 `msedgewebview2.exe` **0 个**、主窗 `visible=False`、`EBWebView` 自 2026-10-16 15:53 起未被写；壳只有一行 `body lease revoked`。三格对照把根因缩小到**壳进程的写入范围**（工作区外的全新目录也不被创建；工作区内目录可见 19/24）。
 - **来源**：`silent-gui-failure-webview-never-starts-20261019.md` §2–§4；`webview-data-dir-fallback-20261019.md` §2、§5.1、§6；`gui-failure-not-silent-20261019.md` §7（根因未确证）。
