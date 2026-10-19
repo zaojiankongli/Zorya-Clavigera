@@ -246,6 +246,18 @@ async function main() {
     await page.screenshot({ path: path.join(artifacts, "03-chat.png"), fullPage: true });
     step("chat round-trip (offline model)", true);
 
+    // 4b. QQ-style times: a real chat says WHEN. The stamp is under the bubble and
+    // the day separator stands between messages.
+    const timeLabel = await page.locator('[data-testid="chat-time"]').first().innerText();
+    if (!/^\d{1,2}:\d{2}$/.test(timeLabel.trim())) {
+      throw new Error(`the message has no readable time: ${timeLabel}`);
+    }
+    const dayLabel = await page.locator('[data-testid="chat-day"]').first().innerText();
+    if (!dayLabel.trim()) {
+      throw new Error("the first message of a day carries no day separator");
+    }
+    step("messages carry a time and the day separator", true);
+
     // 5. settings: diag.
     // The settings panel is not in the DOM until its view is selected -- the shell swaps
     // views rather than stacking them -- so clicking its controls from the chat view

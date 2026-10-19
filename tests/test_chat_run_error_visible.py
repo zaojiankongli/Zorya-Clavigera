@@ -76,8 +76,12 @@ def test_the_companion_stores_the_reason_on_the_failed_message() -> None:
 def test_the_chat_renders_the_error_line_and_drops_the_vague_status() -> None:
     markup = CHAT.read_text(encoding="utf-8")
     assert 'data-testid="chat-run-error"' in markup
-    assert "message.errorText" in markup
-    assert "!message.errorText" in markup, (
+    # The rows are rendered through the date/time wrapper, so the message is
+    # reached as row.message (2026-07-20: the QQ-style time/date separator moved
+    # the message into a wrapper row; the assertions follow the variable, not the
+    # shape of the template).
+    assert "row.message.errorText" in markup
+    assert "!row.message.errorText" in markup, (
         "「未完成」 next to a sentence for the same event is noise; it must be suppressed"
     )
     assert ".chat-error" in markup, "the sentence needs a distinct style, not body text"

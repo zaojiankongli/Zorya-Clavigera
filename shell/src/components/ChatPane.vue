@@ -32,6 +32,48 @@ const follow = ref(true);
 const visibleMessages = computed(() =>
   props.messages.filter((m) => !(m.role === "assistant" && m.status === "streaming")),
 );
+// QQ-style times: a real chat says WHEN. The stamp is Core's created_at for
+// history rows and the arrival time for a message that just reached the window
+// (within a second of Core creating it).
+function timeLabel(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+}
+function dayKey(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  return date.getFullYear() + "-" + (date.getMonth() + 1) + "-" + date.getDate();
+}
+function dayLabel(iso?: string): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const today = new Date();
+  const startOfToday = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const startOfThat = new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime();
+  const days = Math.round((startOfToday - startOfThat) / 86400000);
+  if (days === 0) return "今天";
+  if (days === 1) return "昨天";
+  return date.getMonth() + 1 + "月" + date.getDate() + "日";
+}
+// A date separator between messages, like a real chat: without it, "昨天那条"
+// is a guess.
+const displayRows = computed(() => {
+  const rows: { message: (typeof props.messages)[number]; day: string }[] = [];
+  let lastDay = "";
+  // From visibleMessages, NOT from props.messages: the streaming rows are filtered
+  // out there, and iterating the raw list would put the loading bubble back.
+  for (const message of visibleMessages.value) {
+    const day = dayKey(message.at);
+    const label = day && day !== lastDay ? dayLabel(message.at) : "";
+    if (day) lastDay = day;
+    rows.push({ message, day: label });
+  }
+  return rows;
+});
 async function submit() {
   const value = text.value.trim();
   if (!value || props.sending || !props.authed) return;
@@ -99,20 +141,26 @@ async function toggleTalk() {
            the log it scrolls with the conversation and cannot take the send
            button away. -->
       <slot name="top" />
-      <article v-for="message in visibleMessages" :key="message.id" class="chat-row" :class="message.role">
+      <template v-for="row in displayRows" :key="row.message.id">
+        <!-- A date separator, like a real chat: without it, "昨天那条" is a guess. -->
+        <p v-if="row.day" class="chat-day" data-testid="chat-day">{{ row.day }}</p>
+      <article class="chat-row" :class="row.message.role">
         <!-- No body without content: an empty bubble IS the "loading bubble" the
              user asked to get rid of, and for a failed run the sentence below is
              the whole message. -->
-        <div v-if="message.content" class="chat-body">{{ message.content }}</div>
+        <div v-if="row.message.content" class="chat-body">{{ row.message.content }}</div>
         <!-- Measured 2026-10-19: Core persists a failed run's assistant row EMPTY, so
              an empty bubble plus a small「未完成」read as "the app ignored me". A run
              error now carries a sentence (RUN_ERROR_TEXT in lib/coreErrorText.ts). -->
-        <p v-if="message.errorText" class="chat-error" data-testid="chat-run-error" role="status">{{ message.errorText }}</p>
+        <p v-if="row.message.errorText" class="chat-error" data-testid="chat-run-error" role="status">{{ row.message.errorText }}</p>
         <!-- 状态只属于她自己那侧：你发出去的消息就像正常聊天一样，等她回就是等她回。 -->
         <!-- When a run failed we already render the reason above; 「未完成」on top of it
              would be a second, vaguer sentence for the same event. -->
-        <span v-if="message.role === 'assistant' && message.status !== 'complete' && !message.errorText" class="chat-st">{{ message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
+        <span v-if="row.message.role === 'assistant' && row.message.status !== 'complete' && !row.message.errorText" class="chat-st">{{ row.message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
+        <!-- The time, like a real chat. Small and quiet, under the bubble. -->
+        <span v-if="timeLabel(row.message.at)" class="chat-time" data-testid="chat-time">{{ timeLabel(row.message.at) }}</span>
       </article>
+      </template>
     </div>
     <form class="composer" @submit.prevent="submit">
       <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
@@ -158,6 +206,8 @@ async function toggleTalk() {
 .user { margin-left: auto; }
 .user .chat-body { border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
 .chat-st { display: block; color: var(--muted); font-size: 11px; margin: 6px 4px 0; }
+.chat-time { display: block; color: var(--muted); font-size: 10px; margin: 4px 4px 0; }
+.chat-day { margin: 14px 4px 8px; text-align: center; color: var(--muted); font-size: 11px; }
 .chat-error { margin: 8px 4px 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
 .composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }

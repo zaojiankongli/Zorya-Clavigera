@@ -28,11 +28,15 @@ APP = REPO / "shell" / "src" / "App.vue"
 def test_a_streaming_reply_has_no_bubble_in_the_conversation() -> None:
     pane = PANE.read_text(encoding="utf-8")
     assert "visibleMessages" in pane
+    assert "for (const message of visibleMessages.value)" in pane, (
+        "the rendered rows must come from the FILTERED list -- iterating the raw "
+        "messages would put the loading bubble back"
+    )
     assert 'm.role === "assistant" && m.status === "streaming"' in pane, (
         "the filter must exclude exactly the still-streaming assistant rows"
     )
-    assert 'v-for="message in visibleMessages"' in pane, (
-        "the conversation must render the filtered list, not the raw one"
+    assert 'v-for="row in displayRows"' in pane, (
+        "the conversation must render the filtered rows, not the raw message list"
     )
 
 
@@ -57,7 +61,7 @@ def test_the_waiting_hint_is_the_grey_line_under_the_conversation_name() -> None
 
 def test_a_row_without_content_renders_no_body() -> None:
     pane = PANE.read_text(encoding="utf-8")
-    assert '<div v-if="message.content" class="chat-body">' in pane, (
+    assert 'v-if="row.message.content" class="chat-body"' in pane, (
         "an empty bubble is the loading bubble the user asked to remove"
     )
 
@@ -92,6 +96,26 @@ def test_the_bubbles_look_like_a_chat_not_a_table() -> None:
         "your bubble keeps the tail on the other corner"
     )
     assert "background: var(--accent-soft)" in user_rule
+
+
+def test_messages_carry_a_time_and_a_day_separator() -> None:
+    """A real chat says WHEN.
+
+    The stamp is Core's created_at for history rows and the arrival time for a
+    message that just reached the window (within a second of Core creating it).
+    The day separator stands between messages so "昨天那条" is not a guess.
+    """
+    pane = PANE.read_text(encoding="utf-8")
+    assert 'data-testid="chat-time"' in pane, "the time must be on screen"
+    assert 'data-testid="chat-day"' in pane, "the day separator must be on screen"
+    assert "timeLabel(" in pane and "dayLabel(" in pane
+    source = (REPO / "shell" / "src" / "composables" / "useCompanion.ts").read_text(
+        encoding="utf-8"
+    )
+    assert "at?: string" in source, "a message must be able to carry a time"
+    assert "created_at" in source, (
+        "history rows take Core's created_at -- inventing a time would be a guess"
+    )
 
 
 def test_the_old_placeholder_wording_is_gone() -> None:

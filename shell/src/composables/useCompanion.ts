@@ -76,6 +76,11 @@ export type ChatMessage = {
   content: string;
   status: string;
   run_id?: string;
+  // When this message happened (ISO). History rows carry Core's created_at; a
+  // message that arrives live is stamped when it reaches the window -- which is
+  // within a second of Core creating it. A real chat shows times, and without
+  // them "三天前那条" is a guess.
+  at?: string;
   // Present only when this assistant message's run ENDED IN ERROR. The text is the
   // shell's, derived from the run's reason code (RUN_ERROR_TEXT): Core persists the
   // bubble empty, so without this a provider timeout renders as nothing at all.
@@ -739,9 +744,11 @@ export function useCompanion() {
       // failed turn showed a bare「未完成」after a reload, right after explaining
       // itself in the session.
       messages.value = ((p.messages as ChatMessage[]) || []).map((m) => {
-        if (m.role !== "assistant" || m.status !== "error") return m;
-        const reason = (m as unknown as { error?: string }).error;
-        return reason ? { ...m, errorText: describeRunError(reason) } : m;
+        const created = (m as unknown as { created_at?: string }).created_at;
+        const stamped = created ? { ...m, at: created } : m;
+        if (stamped.role !== "assistant" || stamped.status !== "error") return stamped;
+        const reason = (stamped as unknown as { error?: string }).error;
+        return reason ? { ...stamped, errorText: describeRunError(reason) } : stamped;
       });
       conversationId.value = (p.conversation_id as string) || null;
       // Replayed history was never "just said" in this session: never read it aloud.
@@ -759,14 +766,14 @@ export function useCompanion() {
         const runId = (p.run_id as string) || undefined;
         const id = p.assistant_message_id as string;
         if (id && !messages.value.some((m) => m.id === id))
-          messages.value.push({ id, role: "assistant", content: "", status: "streaming", run_id: runId });
+          messages.value.push({ id, role: "assistant", content: "", status: "streaming", run_id: runId, at: new Date().toISOString() });
         // A deferred (parked) ack carries no run_id: it must not blank the stop
         // button of a turn that parking deliberately leaves running.
         if (runId) activeRunId.value = runId;
       } else if (reply.type === "conversation.delta") {
         const id = p.message_id as string;
         let message = messageById(id);
-        if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined }; messages.value.push(message); }
+        if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined, at: new Date().toISOString() }; messages.value.push(message); }
         // H3: the rendered face is defended independently of Core — a fence-
         // shaped marker in a delta never accumulates into visible content.
         message.content += stripInjectedFences((p.text as string) || "");
@@ -792,8 +799,8 @@ export function useCompanion() {
         // ``deferred`` rows are waiting, not an event: the shell renders a
         // parked user message exactly like a sent one.
         if (message) Object.assign(message, { content: incoming ?? message.content, status: p.status ?? message.status });
-        else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming });
-        else messages.value.push(p as unknown as ChatMessage);
+        else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming, at: (p as unknown as { created_at?: string }).created_at ?? new Date().toISOString() });
+        else messages.value.push({ ...(p as unknown as ChatMessage), at: (p as unknown as { created_at?: string }).created_at ?? new Date().toISOString() });
         syncActiveRun();
       } else if (reply.type === "conversation.run_state") {
         const state = String(p.status);

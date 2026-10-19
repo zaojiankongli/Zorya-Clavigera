@@ -464,4 +464,9 @@ async def test_shell_keeps_the_stop_button_and_says_nothing_about_the_park() -> 
     assert "if (runId) activeRunId.value = runId;" in companion
     chat_pane = SHELL_CHAT_PANE.read_text(encoding="utf-8")
     assert "已收好" not in chat_pane
-    assert "message.role === 'assistant' && message.status !== 'complete'" in chat_pane
+    # The status line belongs to her side only. The rows now come from the
+    # date/time wrapper, so the message is reached as row.message (2026-07-20).
+    assert (
+        "row.message.role === 'assistant' && row.message.status !== 'complete'"
+        in chat_pane
+    )

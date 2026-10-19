@@ -226,8 +226,12 @@ async def test_hold_vocabulary_stays_about_presence() -> None:
     assert HOLD_BUSY == "busy" and HOLD_RESTING == "resting"
     pane = SHELL_CHAT_PANE.read_text(encoding="utf-8")
     assert "已收好" not in pane
-    # Status text only belongs to her side of the conversation.
-    assert re.search(r"message\.role === 'assistant' && message\.status", pane) is not None
+    # Status text only belongs to her side of the conversation. The rows now come
+    # from the date/time wrapper, so the message is reached as row.message
+    # (2026-07-20).
+    assert re.search(
+        r"row\.message\.role === 'assistant' && row\.message\.status", pane
+    ) is not None
     companion = SHELL_COMPANION.read_text(encoding="utf-8")
     # A hold's reason is a fact about HER schedule, so it must never become an
     # optional field a message carries into the shell. The check used to be a raw
