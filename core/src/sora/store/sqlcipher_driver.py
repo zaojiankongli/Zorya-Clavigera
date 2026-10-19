@@ -214,6 +214,7 @@ def adopt_converted_database(
     *,
     rollback_dir: Path | None = None,
     caller_has_no_engine: bool,
+    keep_rollback_archive: bool = False,
 ) -> dict[str, Any]:
     """Promote a converted copy over the live database, or leave it untouched.
 
@@ -240,6 +241,13 @@ def adopt_converted_database(
     Returns a content-free dict describing what happened; raises nothing for an
     unusable candidate, because "refused" is a normal outcome, not an error.
 
+    ``keep_rollback_archive`` is False in production (P-02 decision, 2026-10-19):
+    the archive is plaintext, so keeping it past the swap leaves a whole readable
+    copy of a database the user asked to encrypt. It exists to make the swap
+    reversible while it happens, and it is deleted as soon as the swap and the
+    sidecar cleanup have succeeded. Passing True keeps it -- used by the tests that
+    measure the archive completeness and by diagnostics; see
+    docs/compose/spec/conversion-rollback-archive-removal-20261019.md.
     ``caller_has_no_engine`` must be passed as True, and it is a deliberate
     speed bump rather than a formality. Measured 2026-10-18, two engine states give
     opposite outcomes:
@@ -372,6 +380,23 @@ def adopt_converted_database(
     if leftover_sidecars:
         result["leftover_sidecars"] = leftover_sidecars
         result["reason"] = "adopted, but stale sidecars could not be removed"
+
+    # 5. P-02 decision (2026-10-19): the plaintext archive must not outlive the
+    #    swap. It exists so the swap can be undone; once the converted database is
+    #    live and its stale sidecars are gone, keeping it means a whole readable
+    #    copy of the database the user just asked to encrypt -- the privacy promise
+    #    would be void while the UI says it was kept. Failure to delete is reported
+    #    (the archive is still on disk, so the caller can surface it), never raised:
+    #    the conversion itself succeeded.
+    archive_removed: bool | None = None
+    if archived is not None and not keep_rollback_archive:
+        try:
+            archived.unlink(missing_ok=True)
+            archive_removed = True
+        except OSError:
+            archive_removed = False
+            result["rollback_archive_removal_failed"] = True
+        result["rollback_archive_removed"] = archive_removed
 
     result["adopted"] = True
     return result

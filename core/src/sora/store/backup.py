@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import shutil
 import sqlite3
 import threading
@@ -15,6 +16,8 @@ from sora.continuity.lineage import open_db_read_only
 from sora.store.db import MIGRATION_IDS, _db_key
 
 ALL_MIGRATIONS = list(MIGRATION_IDS)
+
+logger = logging.getLogger(__name__)
 
 
 def _connect(db_path: Path, *, encrypted: bool | None = None) -> sqlite3.Connection:
@@ -333,6 +336,9 @@ PENDING_CONVERSION_FILE = "pending-conversion.json"
 #: :func:`_record_conversion_outcome` / :func:`last_conversion_outcome`).
 CONVERSION_OUTCOME_FILE = "last-conversion-outcome.json"
 
+#: Where ``adopt_converted_database`` keeps the pre-conversion plaintext copy.
+CONVERSION_ROLLBACK_DIR = "conversion-rollback"
+
 
 def conversion_pending(paths: AppPaths) -> bool:
     """Whether a staged conversion is waiting for the next start.
@@ -501,6 +507,7 @@ def apply_pending_conversion(paths: AppPaths, key: str | None) -> dict[str, Any]
             "note": "the database was already encrypted; the staged request is satisfied",
         }
         marker.unlink(missing_ok=True)
+        already["rollback_archives_removed"] = sweep_conversion_rollback_archive(paths, key)
         _record_conversion_outcome(paths, already)
         return {"request": request, "result": already, "cleaned": swept, "deferred": False}
 
@@ -530,9 +537,57 @@ def apply_pending_conversion(paths: AppPaths, key: str | None) -> dict[str, Any]
         candidate.unlink(missing_ok=True)
 
     marker.unlink(missing_ok=True)
+    if result.get("converted"):
+        result["rollback_archives_removed"] = sweep_conversion_rollback_archive(paths, key)
     _record_conversion_outcome(paths, result)
     return {"request": request, "result": result, "cleaned": swept, "deferred": False}
 
+
+
+
+def sweep_conversion_rollback_archive(paths: AppPaths, key: str | None) -> list[str]:
+    """Delete the plaintext rollback archive once the conversion has landed.
+
+    P-02 decision (2026-10-19). The archive exists so the swap can be undone; a
+    plaintext whole-database copy that survives the swap voids exactly the privacy
+    the conversion was asked for. The in-process path deletes it right after the
+    swap (``sqlcipher_driver.adopt_converted_database``), so this sweep only
+    handles the two windows it cannot: a process killed between the swap and that
+    delete, and an archive left behind by an older build.
+
+    It only acts when the live database is ENCRYPTED and the key opens it -- the
+    only state in which the plaintext copy is provably unnecessary. A plaintext
+    live database means the conversion has not landed, and the copy is the way back
+    from a failed attempt, so it is left alone.
+
+    Best-effort like the other sweeps: a file that cannot be deleted must not stop
+    the start, and one failure must not stop the others (same reasoning as
+    ``sweep_converted_leftovers``). Returns the names removed.
+    """
+    removed: list[str] = []
+    directory = paths.backups / CONVERSION_ROLLBACK_DIR
+    if not directory.is_dir():
+        return removed
+    from sora.store.sqlcipher_driver import (
+        header_is_plaintext_sqlite,
+        plaintext_conversion_is_readable,
+    )
+
+    if not paths.db_path.exists() or header_is_plaintext_sqlite(paths.db_path):
+        return removed
+    if not key or not plaintext_conversion_is_readable(paths.db_path, key, "sqlite_master"):
+        return removed
+    for leftover in sorted(directory.iterdir()):
+        if not leftover.is_file():
+            continue
+        try:
+            leftover.unlink()
+        except OSError:
+            continue
+        removed.append(leftover.name)
+    if removed:
+        logger.info("removed the plaintext conversion rollback archive: %s", removed)
+    return removed
 
 def _record_conversion_outcome(paths: AppPaths, result: dict[str, Any]) -> None:
     """Persist the last conversion attempt's outcome where the shell can read it.

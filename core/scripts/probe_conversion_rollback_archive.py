@@ -8,9 +8,14 @@ WHY THIS EXISTS
 from reading code: after a successful plaintext -> encrypted conversion, the adoption
 path leaves a **plaintext whole-database copy** at
 `backups/conversion-rollback/<db name>`, unprotected by the vault, overwritten on every
-attempt. The design says this needs a PRODUCT decision, so this probe does **not** change
-behaviour -- it measures the state a decision has to be made about, so the record is not
-another read-code claim.
+attempt. The probe first measured that state (1,015,808 B, 237 tables readable without a
+key) so the decision would not rest on reading code.
+
+P-02 decision (2026-10-19): that copy now lives only as long as the swap needs it --
+deleted right after a successful swap, and swept on the next start if a crash left it
+(see `conversion-rollback-archive-removal-20261019.md`). This probe is kept so the new
+answer stays measurable: `archive_exists: False` is now the expected reading, and any
+future change that brings a plaintext copy back turns it True again.
 
 What it records:
   1. after a real conversion, does the archive exist?
@@ -19,8 +24,8 @@ What it records:
   4. is the path a single fixed file (so a later attempt overwrites it)?
   5. does the shell mention it anywhere? (0 mentions = the user is not told)
 
-Exit 0 regardless of whether the archive exists: this is a measurement, not a gate, and
-a product decision may legitimately change the answer. The marker names the finding.
+Exit 0 regardless of whether the archive exists: this is a measurement, not a gate. The
+marker names the finding; after the P-02 decision the expected finding is `False`.
 """
 
 from __future__ import annotations

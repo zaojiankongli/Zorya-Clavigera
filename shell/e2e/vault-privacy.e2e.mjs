@@ -380,16 +380,16 @@ async function main() {
     const dbAfter = (await dbRow(panel).first().innerText()).replace(/\s+/g, " ").trim();
     step("the panel reports the database as encrypted after the unlock", dbAfter.includes("已加密"), dbAfter);
 
-    // P-02 (measured 2026-10-19): the conversion left a PLAINTEXT whole-database
-    // rollback copy. Keeping/deleting/encrypting it is still a product decision, so
-    // this asserts only that the panel TELLS the user -- silence was the defect.
-    const rollbackNotice = page.locator('[data-testid="vault-conversion-rollback-notice"]');
-    await rollbackNotice.waitFor({ timeout: 20000 });
-    const rollbackText = (await rollbackNotice.innerText()).replace(/\s+/g, " ").trim();
+    // P-02 decision (2026-10-19): the plaintext rollback copy is deleted right after the
+    // swap, so after a successful conversion the notice must be ABSENT -- "the copy is
+    // gone" is now the property, not "the user is warned about it". The old assertion
+    // (notice visible) is exactly what this step used to measure; it would now pass a
+    // regression where the archive came back. A leftover that still renders it (crash
+    // between swap and delete, or a failed delete) is covered by
+    // tests/test_conversion_rollback_notice.py, which plants an archive on purpose.
     step(
-      "the panel tells the user a plaintext rollback copy exists",
-      rollbackText.includes("未加密回滚副本") && rollbackText.includes("conversion-rollback/"),
-      rollbackText.slice(0, 140),
+      "a successful conversion leaves no plaintext rollback notice",
+      (await page.locator('[data-testid="vault-conversion-rollback-notice"]').count()) === 0,
     );
 
     // PHASE B: the session stays unlocked, and the whole notice set collapses.

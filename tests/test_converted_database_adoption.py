@@ -110,7 +110,7 @@ def test_a_rollback_copy_of_the_plaintext_original_is_kept(
 
     result = adopt_converted_database(
         live_db, candidate, KEY, "thoughts", rollback_dir=rollback,
-        caller_has_no_engine=True,
+        caller_has_no_engine=True, keep_rollback_archive=True,
     )
     assert result["adopted"] is True
 
@@ -166,7 +166,7 @@ def test_the_archive_contains_rows_that_were_still_in_the_wal(
 
     result = adopt_converted_database(
         live_db, candidate, KEY, "thoughts", rollback_dir=rollback,
-        caller_has_no_engine=True,
+        caller_has_no_engine=True, keep_rollback_archive=True,
     )
     con2.close()
 
@@ -203,7 +203,7 @@ def test_restoring_the_archive_really_brings_the_rows_back(
 
     result = adopt_converted_database(
         live_db, candidate, KEY, "thoughts", rollback_dir=rollback,
-        caller_has_no_engine=True,
+        caller_has_no_engine=True, keep_rollback_archive=True,
     )
     assert result["adopted"] is True
     assert not header_is_plaintext_sqlite(live_db), "precondition: conversion landed"

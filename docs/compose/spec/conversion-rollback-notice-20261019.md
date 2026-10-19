@@ -1,11 +1,16 @@
 ---
 feature: conversion-rollback-notice
-status: 已实现并真渲染（sealed 旅程 16 步；legacy 6 步；无数据行为改动）
+status: 已实现并真渲染（sealed 旅程 16 步；legacy 6 步）；**已被 P-02 决定收窄为「残留提示」**（正常转换不再留归档，见 conversion-rollback-archive-removal-20261019.md）
 updated: 2026-10-19
 baseline: HEAD adf7714 + 本片改动
 ---
 
 # P-02 选项 A：把「明文回滚副本」说给用户听（只告知，不改数据）
+
+> **2026-10-19 后续（P-02 已拍板）**：主方案选了 B1 短生命周期——归档在 swap 成功后立即删除，
+> 崩溃残留下次启动清扫。因此本片描述的提示现在只在**残留未清**时渲染（正常转换后
+> `conversion_rollback.exists` 恒为 false）。文案已改为「转换成功后会立即删除它；看到这条说明
+> 删除尚未完成」。实现记录见 `conversion-rollback-archive-removal-20261019.md`。
 
 ## 1. 背景
 

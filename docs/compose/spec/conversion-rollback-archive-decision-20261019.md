@@ -1,6 +1,6 @@
 ---
 feature: conversion-rollback-archive-decision
-status: 选项 A 已实现（只告知，不改数据；见 conversion-rollback-notice-20261019.md）；B1/B2/C 仍待拍板
+status: 已拍板并实施——A（告知）保留为兜底，选 B1 变体（归档只在 swap 期间存在，成功即删 + 启动清扫）；实测归档已不再遗留
 updated: 2026-10-19
 baseline: HEAD 5cfa125 + 本片只新增一个测量探针与本文
 ---
@@ -97,11 +97,48 @@ uv run python scripts/probe_conversion_rollback_archive.py
 ```
 
 
+## 8. 决定（2026-10-19，用户授权工程侧拍板）
+
+用户回复「这个你自己来做呗」，于是按 §4 的顺序落地：**A 保留为兜底，主方案选 B1 的
+「短生命周期」变体**，理由如下。
+
+**选 B1-短生命周期而不是 B2（加密归档）或 C（纳入保险库）**：
+
+- 这份副本的**全部用途**是让 swap 可逆。转换产物在 swap **之前**已经通过钥匙验证可读
+  （adoption 第 1 步），swap 本身是原子 `Path.replace`；所以「转换成功之后归档还有用」
+  只在「转换产物后来损坏」这一种情况下成立——而那时用户要的是能读的库，不是一份
+  也需要同一把钥匙的密文副本。
+- B2 会保留回退点，但**引入新的密钥/恢复路径**：隐私库 sealed 启动期没有钥匙、
+  恢复必须解锁之后做，等于把「一次原子替换」升级成一套需要矩阵与崩溃窗口验证的子系统。
+  C 更重（对象仓存整库 + 权限 + 清理策略）。两者都是**大**工作量，而真正被用户看见的
+  收益（明文副本不再长期存在）B1 已经拿到。
+- 风险是**有界且可测**的：转换在 swap 前验证、swap 原子、失败路径把副本放回。
+  B1 没有删除这个能力——它只限制了副本的**寿命**。
+
+**落地的形状**（与「删掉归档」这个粗糙说法不同，细节都为了不丢安全网）：
+
+1. 正常情况下：swap + 清理 stale sidecar 成功 → **同一进程内立即删除**副本
+   （`adopt_converted_database(keep_rollback_archive=False)`，默认）。
+2. swap **失败**时：副本仍在（删除只在成功之后执行），既有「把副本放回」的防御逻辑不变。
+3. 进程在 swap 与删除之间被杀：副本留在盘上 → **下一次启动清扫**，但只在
+   「live 库是加密的**且**钥匙真的打得开」时才删（`sweep_conversion_rollback_archive`）。
+   库还是明文（转换没落）时保留——那是失败尝试的回退点。
+4. 诊断/测试要检查归档内容时显式传 `keep_rollback_archive=True`，这是唯一的保留方式。
+5. 选项 A 的提示保留：它现在描述的是「尚未清掉的残留」，而不是「转换成功后一直存在」；
+   正常情况下 `conversion_rollback.exists` 恒为 false，提示不渲染。
+
+**实测（同一探针，决定之后）**：`archive_exists: false`、`archive_header: MISSING`、
+`archive_file_count_in_dir: 0`，而 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、
+`marker_consumed: true` —— 转换照旧成功，明文副本不再遗留。VERDICT 变为
+`NOT_A_PLAINTEXT_WHOLE_DB`。
+
+**边界**：没有做 B2/C 的加密归档；如果将来产品要求「转换后仍保留可回退的加密副本」，
+那是新切片（需要恢复路径与密钥来源设计），不是在本次改动上打补丁。
+
 ## 7. 实施状态（2026-10-19 更新）
 
 - **A 已实现**：`vault.status` 始终携带 `conversion_rollback`（exists/bytes/relative_path），
   VaultPanel 渲染 `vault-conversion-rollback-notice` 提示；sealed 旅程 16 步真渲染，
   含「转换前通知不在」的负对照。**没有删除、加密或迁移任何归档**。
-- **B1 / B2 / C 仍未做**：等拍板。选项落地时需同步改
-  `conversion_rollback_status` 的语义与该提示（静态测试会提醒）。
+- **B1 变体已实现（见 §8）**：归档在 swap 成功后被删，崩溃残留下次启动清扫；`keep_rollback_archive=True` 是唯一的保留开关（诊断/测试）。B2/C 未做。
 - 本机探针读数见 §1；A 的实现记录见 `conversion-rollback-notice-20261019.md`。

@@ -28,13 +28,15 @@ ROLLBACK_ARCHIVE_DIR = "conversion-rollback"
 def conversion_rollback_status(paths: Any) -> dict[str, Any]:
     """Describe the plaintext rollback archive a successful conversion leaves behind.
 
-    P-02 (measured 2026-10-19): after a conversion the disk still holds a **plaintext
-    whole-database copy** at `backups/conversion-rollback/<db name>` -- 1,015,808 B and
-    237 tables readable WITHOUT the key in the sample -- and the shell never mentioned
-    it anywhere. Whether to keep, delete or encrypt that archive is a product decision
-    (docs/compose/spec/conversion-rollback-archive-decision-20261019.md), so Core does
-    not change the data here. It only stops the surface from being silent: the status
-    the panel already polls carries the archive's presence and size.
+    P-02 (measured 2026-10-19): after a conversion the disk used to still hold a
+    **plaintext whole-database copy** at `backups/conversion-rollback/<db name>` --
+    1,015,808 B and 237 tables readable WITHOUT the key in the sample. The decision
+    taken (docs/compose/spec/conversion-rollback-archive-decision-20261019.md) is that
+    the copy lives only as long as the swap needs it: it is deleted right after a
+    successful swap, and a crash leftover is swept on the next start (see
+    `sweep_conversion_rollback_archive`). This status therefore normally reports
+    `exists: False`; when it reports True the copy is a leftover whose removal has not
+    happened yet, and telling the user is still better than silence.
 
     The relative path is built from the known directory + file name rather than from
     `relative_to(paths.root)`: an absolute user path does not belong in a payload that

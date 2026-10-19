@@ -5,14 +5,17 @@ WHY THIS EXISTS
 Measured 2026-10-19: after a successful plaintext -> encrypted conversion, disk still
 holds `backups/conversion-rollback/<db name>` -- a **plaintext whole database**
 (1,015,808 B, 237 tables readable WITHOUT the key in the sample), overwritten on every
-attempt, and the shell mentioned it nowhere. The product decision (keep / delete /
-encrypt) is still open (docs/compose/spec/conversion-rollback-archive-decision-20261019.md),
-so this slice deliberately does **not** change the data. It stops the surface from being
-silent: Core reports presence/size and the panel renders a notice.
+attempt, and the shell mentioned it nowhere.
 
-These checks pin the reporting half. If the archive is later deleted or encrypted
-(options B1/B2 in the decision draft), the producer here must change with it -- the
-test is meant to make that coupling explicit, not to entrench plaintext forever.
+The decision has since been taken (2026-10-19, docs/compose/spec/
+conversion-rollback-archive-decision-20261019.md §8): the archive lives only as long as
+the swap needs it and is deleted right after a successful swap, so the status produced
+by a normal conversion is now "no archive" (see
+tests/test_conversion_rollback_archive_removal.py). What remains here is the REPORTING
+half, and it still matters for the two states that outlive the rule: a process killed
+between the swap and the delete (before the next start sweeps it) and a delete that
+failed because the file was locked. Those leftovers are still plaintext and still
+deserve a sentence.
 """
 
 from __future__ import annotations
@@ -60,8 +63,9 @@ def test_the_panel_renders_the_notice_and_does_not_delete_anything() -> None:
     assert 'data-testid="vault-conversion-rollback-notice"' in panel
     assert "未加密回滚副本" in panel, "the notice must name what the copy is"
     assert "conversion-rollback/" in panel or "relative_path" in panel
-    # Option B1 (delete) is a product decision; until it is taken, the panel must not
-    # offer a delete action for the archive.
+    # The archive is now deleted by Core (P-02 decision), so the panel still must not
+    # offer a delete action: the case this notice describes is a leftover the next start
+    # sweeps, and a manual delete button would be a second, untracked way to destroy it.
     assert "vault-conversion-rollback-delete" not in panel
 
     handler = HANDLER.read_text(encoding="utf-8")
@@ -71,9 +75,17 @@ def test_the_panel_renders_the_notice_and_does_not_delete_anything() -> None:
     )
 
 
-def test_the_journey_asserts_the_rendered_notice_and_the_pre_conversion_absence() -> None:
+def test_the_journey_asserts_the_new_expectation_and_the_negative_control() -> None:
+    """After the P-02 decision the journey's positive step INVERTED on purpose.
+
+    It used to assert the notice is visible after a successful conversion. With the
+    archive deleted right after the swap, "visible" would now mean the plaintext copy
+    came back -- a regression passing as success. The journey therefore asserts
+    absence, and the negative control from before any conversion is kept so a panel
+    that renders the notice unconditionally still fails.
+    """
     journey = JOURNEY.read_text(encoding="utf-8")
-    assert "the panel tells the user a plaintext rollback copy exists" in journey
+    assert "a successful conversion leaves no plaintext rollback notice" in journey
     assert "no rollback notice before any conversion has run" in journey, (
         "a negative control matters: without it the positive step would pass on a "
         "panel that renders the notice unconditionally"

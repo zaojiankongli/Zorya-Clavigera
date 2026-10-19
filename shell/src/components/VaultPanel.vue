@@ -223,17 +223,21 @@ onMounted(() => void refresh());
       <p v-if="status.db_encrypted === false" class="vault-db-note" role="note">
         保险库已解锁，但数据本身仍以明文存放在磁盘上，因此锁定保险库不会使这段数据不可读。
       </p>
-      <!-- P-02: the conversion keeps a plaintext whole-database rollback copy. Keep /
-           delete / encrypt is an open product decision, so this only TELLS the user --
-           silence about a plaintext copy of their data was the defect. -->
+      <!-- P-02 decision (2026-10-19): the plaintext rollback copy is deleted right
+           after the swap, so this notice should normally never render. It still does
+           for the two states that outlive that rule -- a process killed between the
+           swap and the delete, before the next start sweeps it, or a delete that
+           failed (reported by Core). Silence about a plaintext copy of the user's
+           data was the original defect; the promise is now "it goes away", not
+           "it stays forever". -->
       <p
         v-if="rollbackArchive?.exists"
         class="vault-db-note"
         data-testid="vault-conversion-rollback-notice"
         role="note"
       >
-        磁盘上还保留着一份转换前的未加密回滚副本（{{ rollbackArchiveSize }}，位于
-        {{ rollbackArchive.relative_path }}）。它不受保险库保护，转换成功后仍然存在；若不再需要回退，可在文件管理器中手动删除。
+        磁盘上还留着一份转换前的未加密回滚副本（{{ rollbackArchiveSize }}，位于
+        {{ rollbackArchive.relative_path }}）。转换成功后会立即删除它；这个提示出现，说明删除尚未完成或旧版本留下的副本还在。可在文件管理器中手动删除，或下次启动时由 Core 清理。
       </p>
       <!-- 11.6: the conversion entrance, offered only while the database is
            actually plaintext and only when Core could determine that (an unknown

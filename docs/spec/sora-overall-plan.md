@@ -2545,6 +2545,18 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**同日增量（P-02 闭合：明文回滚副本不再长期存在）**：
+转换成功后磁盘上原本留着一份**明文整库**副本（实测 1,015,808 B、无钥匙可读 237 张表、
+单文件固定名），而转换正是用户要求的「把库加密」——这份副本让隐私承诺在磁盘上不成立。
+先实测（`probe_conversion_rollback_archive.py`），再由用户授权工程侧拍板（「这个你自己来做呗」）：
+选 **B1 短生命周期变体**，A（告知）保留为兜底。实现三处：`adopt_converted_database` 在 swap+清
+sidecar 成功后**同进程删除**副本（失败路径仍把副本放回；`keep_rollback_archive=True` 是唯一保留
+开关）；`sweep_conversion_rollback_archive` 在启动时清扫「swap 与删除之间被杀」的残留，且**仅当**
+live 库加密且钥匙真能打开才删；`conversion_rollback_status` 语义改为「尚未清掉的残留」，
+A 的提示只在残留时渲染。**修后同一探针**：`archive_exists=false` / `MISSING` / 目录 0 文件，
+而转换照旧成功（ENCRYPTED、READY、marker 消费）。新增 `tests/test_conversion_rollback_archive_removal.py`
+9 项；既有 3 项归档完整性测试改为显式保留后仍绿。**未做** B2（加密归档）/C（纳入保险库）：
+要新密钥来源与解密恢复路径，属新切片。见 `docs/compose/spec/conversion-rollback-archive-removal-20261019.md`。
 **同日增量（U9 工程半：两把钥匙冲突从「无名 traceback」变成有名字的拒绝）**：
 设计 U9 一直只有读码记录（「`SORA_DB_KEY` 与保险库派生钥匙的优先级从未产品化」）。
 本片先实测再修能修的那一半。实测（新探针 `core/scripts/probe_key_source_conflict.py`）：
