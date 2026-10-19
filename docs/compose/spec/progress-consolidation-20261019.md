@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3157 passed / 9 skipped / 0 failed**（792.24s，P-17 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3165 passed / 9 skipped / 0 failed**（697.17s，P-18 之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -107,10 +107,11 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | e2e_vault_privacy | sealed **14 步** + legacy-deferred **6 步**，两个 OK 标记 | `dist/lead-e2e-vault-both-20261019d.log` |
 | e2e_ui | **12 步 PASS**，`UI_E2E_OK` | `dist/lead-e2e-ui-20261019c.log` |
 | e2e_appearance | **11 步 PASS**，`APPEARANCE_UI_E2E_OK` | `dist/lead-e2e-appearance-20261019c.log` |
+| 聊天气泡（P-18） | **按用户要求改成 QQ 那种**：流式中的助手行不渲染（`visibleMessages` 过滤）、正文只在有内容时渲染、等待提示挪到输入框旁（`typing-hint`）；失败原因现在也能带过刷新（`snapshot()` 带 run 错误）。e2e：model-failure 7 / ui 12 / memory 13 / appearance 14 全过 | `qq-style-chat-bubble-20261019.md` |
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed / 9 skipped / 0 failed（792.24s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed / 9 skipped / 0 failed（697.17s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -384,6 +385,13 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **修后实测**：新包 `dist/sora-portable-3` 对**用户那份 state.db 的副本** + 他的真实配置跑一轮真对话：`first_chunk_s=2.16`、`terminal=done`、回复 5 字；上一版同数据是 `run_state:error:model_provider_timeout` + 0 字节。
 - **测试**：`tests/test_provider_timeout_config.py`（10）+ `tests/test_chat_run_error_visible.py`（5）；全量 **3157 passed / 9 skipped / 0 failed（792.24s）**，`ruff` / `doc_claims` / `cargo test 55` / `pnpm build` 全过。见 `provider-run-error-visible-20261019.md`。
 - **边界**：没做「自动改用离线模型」（产品决策）；60 s 不是保证，只是高于实测的安全垫且可调；当时的界面是「空气泡 + 未完成」由库与代码推断，真渲染由下一次真人实测补。
+### P-18【P1，已修 2026-10-19，按用户要求】聊天气泡：不要「加载气泡」，改成 QQ 那种
+
+- **用户原话**：「聊天的时候我不喜欢那个他回复会加载那种气泡，发了就发了，没发就没发」，补充「学习qq那种的」。原实现是：助手行一出现就是空气泡（正文「…」+ 小字「正在输入…」），文字再逐字填进去。
+- **已做**：`ChatPane` 新增 `visibleMessages`——**仍在流式中的助手行不渲染**，正文只在有内容时渲染（空正文本身也是那个气泡）；等待提示挪到输入框旁（`data-testid="typing-hint"`「早空正在输入…」，由消息列表推导，不新增 prop）。
+- **顺带修掉的不一致**：失败原因此前只在当次会话里（刷新后只剩「未完成」）。现在 `ConversationStore.snapshot()` 把失败助手消息的 run 错误带进 payload（只查失败行），壳再翻译成中文句子。
+- **测试**：新 `tests/test_chat_qq_style_bubble.py`（5）、`tests/test_history_carries_run_error.py`（3）；旧断言被**改写**而非删除（`test_reply_burst.py`、`model-failure.e2e.mjs`），改写处都写了理由。e2e：model-failure 7 步、ui 12、memory 13、appearance 14 全过；全量 **3165 passed / 9 skipped / 0 failed（697.17s）**。新包 `dist/sora-portable-4/`。见 `qq-style-chat-bubble-20261019.md`。
+- **边界**：没去掉 Core 的逐字推送（只是不渲染中间态）；等待期间只有那一行提示与悬浮窗的「正在回应你」。
 ## 5. 合并/提交计划
 
 ### 5.0 已执行（2026-10-19，本树绿之后）

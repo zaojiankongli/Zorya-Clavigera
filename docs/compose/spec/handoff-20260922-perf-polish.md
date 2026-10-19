@@ -6706,6 +6706,21 @@ stale-consent，隐私方向确实封死）。本轮新增的是**此前没写�
 见 `docs/compose/spec/inner-share-has-no-consumer-20261017.md`。
 **本轮零代码改动**，全量沿用 **2829 passed**。
 
+## 6.209 聊天气泡改成 QQ 那种：没有加载气泡（P-18，2026-10-19）
+
+用户原话：「我不喜欢那个他回复会加载那种气泡，发了就发了，没发就没发」＋「学习qq那种的」。
+QQ 的做法是：对话里不留占位气泡，消息说完才出现，等待时只在输入框旁给一行轻提示。
+
+改：`ChatPane` 用 `visibleMessages` 过滤掉**仍在流式中的助手行**，正文只在有内容时渲染
+（空正文渲染出来就是那个气泡），等待提示挪成输入框旁的 `typing-hint`「早空正在输入…」。
+顺手修了一个不一致：失败原因以前只活在当次会话（刷新后只剩「未完成」，因为壳读 `core.snapshot`
+而原因在 `runs.error` 上、消息行是空的）；现在 `ConversationStore.snapshot()` 把失败那一行的
+run 错误带出来。
+
+旧断言被**改写**而不是删掉：`model-failure.e2e.mjs` 改为断言原因句存在、`test_reply_burst.py` 改为
+断言「不再有占位气泡」。新测试：`test_chat_qq_style_bubble.py`（5）、`test_history_carries_run_error.py`（3）。
+e2e 全过：model-failure 7 / ui 12 / memory 13 / appearance 14。见
+`docs/compose/spec/qq-style-chat-bubble-20261019.md`。
 ## 6.208 真机反馈第一轮：模型超时被渲染成空气泡（P-17，2026-10-19）
 
 用户用免安装包实测后说「发消息没反应」。没有截图也定位到了：读他那次运行的库，
