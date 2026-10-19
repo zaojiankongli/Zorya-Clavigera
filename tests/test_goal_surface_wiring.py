@@ -177,6 +177,24 @@ def test_the_three_owners_are_three_lists_not_one_todo_list() -> None:
     assert "ownerFilter" in card, "the card must know which segment is active"
 
 
+def test_finished_goals_leave_the_list_but_do_not_vanish() -> None:
+    """A click on 做完了 that empties the screen reads as "the app swallowed it".
+
+    A finished goal is not work in progress, so it leaves the working list -- but
+    the record stays visible (「最近做完」). The same class of defect as the loading
+    bubble: an event that happens without a trace of itself.
+    """
+    source = COMPANION.read_text(encoding="utf-8")
+    assert "goalsCompleted" in source, "finished goals must be read"
+    assert 'status: "completed"' in source, "and the list must ask for that status"
+    card = CARD.read_text(encoding="utf-8")
+    assert 'data-testid="goal-completed"' in card, (
+        "the finished goals need a place on screen -- otherwise finishing one looks "
+        "like losing it"
+    )
+    assert "最近做完" in card
+
+
 def test_the_card_lives_inside_the_scrollable_log() -> None:
     """A card above the pane steals the column's fixed height.
 

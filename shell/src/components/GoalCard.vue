@@ -28,6 +28,7 @@ import type { GoalExplanation, GoalRow } from "../composables/useCompanion";
 const props = defineProps<{
   goals: GoalRow[];
   proposals: GoalRow[];
+  completed: GoalRow[];
   explanation: GoalExplanation | null;
   explained: boolean;
   busy: boolean;
@@ -234,6 +235,12 @@ function submitCreate() {
       </li>
     </ul>
 
+    <!-- Finished goals leave the working list, but they must not vanish: a click on
+         做完了 that empties the screen reads as "the app swallowed it". -->
+    <p v-if="completed.length" class="goal-done" data-testid="goal-completed">
+      最近做完：{{ completed.map((g) => g.title).join("、") }}
+    </p>
+
     <div v-if="explained" class="goal-explanation" data-testid="goal-explanation">
       <p v-if="explainedGoal" class="goal-item-title">她在推进：{{ explainedGoal.title }}</p>
       <p v-if="lineage.length" class="goal-lineage">
@@ -271,6 +278,7 @@ function submitCreate() {
 .goal-error { margin: 8px 0 0; color: #b3261e; font-size: 12px; }
 .goal-create { margin-top: 6px; display: flex; gap: 6px; align-items: center; flex-wrap: wrap; }
 .goal-empty { margin: 6px 0 0; font-size: 11px; color: var(--muted); line-height: 1.4; }
+.goal-done { margin: 8px 0 0; font-size: 11px; color: var(--muted); line-height: 1.5; }
 .goal-add { font-size: 12px; padding: 4px 10px; border-radius: 999px; border: 1px dashed var(--line); background: transparent; color: var(--muted); cursor: pointer; }
 .goal-add:hover { color: var(--accent-strong); border-color: var(--accent); }
 .goal-input { flex: 1 1 160px; min-width: 120px; font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }

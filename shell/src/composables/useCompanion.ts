@@ -237,6 +237,11 @@ export function useCompanion() {
   // invisible. These three refs are the whole surface.
   const goals = ref<GoalRow[]>([]);
   const goalProposals = ref<GoalRow[]>([]);
+  // Finished goals. They leave the working list on purpose -- a done goal is not
+  // work in progress -- but they must not VANISH: a click on 做完了 that empties
+  // the screen reads as "the app swallowed it", which is the same class of defect
+  // as the loading bubble.
+  const goalsCompleted = ref<GoalRow[]>([]);
   // §3: 「用户目标、她的目标和共同目标不能混成一个待办列表」. The store can
   // answer for ONE owner at a time; the card is where that separation becomes
   // visible. "all" is the default because a person arriving at the card has not
@@ -416,11 +421,12 @@ export function useCompanion() {
       // "lost" rather than "later".
       const owner =
         goalOwnerFilter.value === "all" ? {} : { owner: goalOwnerFilter.value };
-      const [active, accepted, paused, candidates] = await Promise.all([
+      const [active, accepted, paused, candidates, completed] = await Promise.all([
         send("goal.list", { ...owner, status: "active" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "accepted" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "paused" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "candidate" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "completed" }, ["goal.state"]),
       ]);
       if (token !== goalsRefreshToken) return;
       goals.value = [
@@ -429,6 +435,7 @@ export function useCompanion() {
         ...((paused.payload.goals as GoalRow[] | undefined) ?? []),
       ];
       goalProposals.value = (candidates.payload.goals as GoalRow[] | undefined) ?? [];
+      goalsCompleted.value = (completed.payload.goals as GoalRow[] | undefined) ?? [];
     } catch (cause) {
       // A stale list is not an honest answer while the user is about to accept
       // something, so the failure says so instead of silently showing old rows.
@@ -1154,7 +1161,7 @@ export function useCompanion() {
     skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
-    goals, goalProposals, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
+    goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),

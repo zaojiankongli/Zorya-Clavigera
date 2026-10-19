@@ -252,6 +252,16 @@ try {
   assert.ok(explanationText.includes("一起把阳台的花都换一遍"), explanationText);
   passed("为什么 explains the goal she is on");
 
+  // 7) 做完了 must not swallow the goal: it leaves the working list and shows up
+  //    as 「最近做完」. (After the explain step, because completing it moves it out
+  //    of the working list -- which is the point.)
+  const adoptedRow2 = page.locator(".goal-item", { hasText: "：一起把阳台的花都换一遍" });
+  await adoptedRow2.locator('[data-testid="goal-complete"]').click();
+  await page.locator('[data-testid="goal-completed"]').waitFor({ timeout: 20000 });
+  const doneText = await page.locator('[data-testid="goal-completed"]').innerText();
+  assert.ok(doneText.includes("一起把阳台的花都换一遍"), doneText);
+  passed("做完了 moves the goal out of the working list and keeps a record of it");
+
   assert.deepEqual(errors, []);
   passed("no browser runtime errors");
   await page.screenshot({ path: path.join(artifacts, "goal-card.png"), fullPage: true });
