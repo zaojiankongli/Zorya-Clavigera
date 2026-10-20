@@ -124,10 +124,23 @@ async def test_shell_derives_active_run_from_message_status() -> None:
 def _branch(source: str, marker: str) -> str:
     """Return the text of the else-if branch introduced by *marker*.
 
-    Slicing to the next else-if is enough for these checks and keeps the test from
-    depending on the file's formatting.
+    The branch's end is found by MATCHING BRACES, not by looking for the next
+    literal "} else if (". The old heuristic cut the slice at the first
+    else-if **anywhere inside** the branch -- so a braced inner if/else-if
+    truncated it, and a real call further down (P-57: the branch's
+    syncActiveRun()) fell outside the slice and the gate went blind to it.
+
+    The property this test checks ("this branch calls syncActiveRun()") does not
+    depend on the file's formatting, and now the slice does not either.
     """
     start = source.index(marker)
     rest = source[start + len(marker):]
-    ends = [i for i in (rest.find("} else if ("), rest.find("\n  }")) if i != -1]
-    return rest[: min(ends)] if ends else rest
+    depth = 0
+    for index, char in enumerate(rest):
+        if char == "{":
+            depth += 1
+        elif char == "}":
+            depth -= 1
+            if depth == 0:
+                return rest[:index]
+    return rest
