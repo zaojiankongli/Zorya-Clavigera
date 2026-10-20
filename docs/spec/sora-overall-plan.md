@@ -3950,6 +3950,13 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 断言）。**未证明**：拖动、点击穿透开启后的那一档、干净机/其它缩放/多屏、艺术验收。详见
 [native-float-measured](../compose/spec/native-float-measured-20260720.md)。
 
+**再补一段（P-42，2026-07-20 夜）**：她的半截稿也要能被忘掉——P-38 那份**抄本**与步骤的
+checkpoint 之间**缺一条链接**，所以「来源被忘掉」对它无效（用户忘掉一件事，她抽屉里那份稿子
+还在）。迁移 0051（inner_thoughts.source_step_id ✓）补上链接，读面**遮蔽**（来源没了就读不
+出来，与 checkpoint 的读面同一条规则；步骤读不到则 fail-closed）。门禁
+tests/test_inner_draft_forgotten.py（3 项）。详见
+[her-unfinished-drafts §5](../compose/spec/her-unfinished-drafts-20260720.md)。
+
 **再补一段（P-40，2026-07-20 夜）**：规格 §6 的「自我分享」那一半——**她有一句想跟你说**。
 新增一个 producer（心跳的**登记表**里加一条）：读她的私密空间、挑**她压得最久**的那条、提
 一条 inner_share 提议（**载荷只有 id，理由只有「我有一句想跟你说」**——正文仍只从那道闸

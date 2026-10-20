@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 import re
 import uuid
 from datetime import UTC, datetime
@@ -38,6 +39,7 @@ async def add_unfinished_draft_on(
     actor: str,
     content: str,
     kind: str,
+    source_step_id: str = "",
 ) -> str:
     """一次没成的尝试，也是她的东西：写进她的私密空间（只她自己知道）。
 
@@ -66,23 +68,38 @@ async def add_unfinished_draft_on(
     line = f"{frame}{text}"
     if len(line) > UNFINISHED_DRAFT_MAX_CHARS:
         line = line[: UNFINISHED_DRAFT_MAX_CHARS - 1].rstrip() + "…"
-    row = await add_thought_on(conn, content=line, kind="draft")
+    row = await add_thought_on(
+        conn, content=line, kind="draft", source_step_id=source_step_id
+    )
     return str(row["thought_id"])
 
 
 async def add_thought_on(
-    conn: Any, *, content: str, kind: str = "note", visibility: str = "private"
+    conn: Any,
+    *,
+    content: str,
+    kind: str = "note",
+    visibility: str = "private",
+    source_step_id: str = "",
 ) -> dict[str, Any]:
     tid = str(uuid.uuid4())
     await conn.execute(
         text(
             """
             INSERT INTO inner_thoughts
-                (thought_id, kind, content, visibility, status, created_at)
-            VALUES (:id, :k, :c, :v, 'open', :ts)
+                (thought_id, kind, content, visibility, status, created_at,
+                 source_step_id)
+            VALUES (:id, :k, :c, :v, 'open', :ts, :sid)
             """
         ),
-        {"id": tid, "k": kind, "c": content.strip(), "v": visibility, "ts": _utc_now()},
+        {
+            "id": tid,
+            "k": kind,
+            "c": content.strip(),
+            "v": visibility,
+            "ts": _utc_now(),
+            "sid": source_step_id,
+        },
     )
     return {
         "thought_id": tid,
@@ -111,7 +128,8 @@ class InnerLifeStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT thought_id, kind, content, visibility, status, created_at
+                        SELECT thought_id, kind, content, visibility, status,
+                               created_at, source_step_id
                         FROM inner_thoughts
                         WHERE visibility = 'private' AND status = 'open'
                         ORDER BY created_at DESC LIMIT :lim
@@ -120,7 +138,7 @@ class InnerLifeStore:
                     {"lim": limit},
                 )
             ).all()
-        return [
+        items = [
             {
                 "thought_id": r[0],
                 "kind": r[1],
@@ -128,9 +146,59 @@ class InnerLifeStore:
                 "visibility": r[3],
                 "status": r[4],
                 "created_at": r[5],
+                "source_step_id": r[6] or "",
             }
             for r in rows
         ]
+        return await self._redact_dead_sources(items)
+
+    async def _redact_dead_sources(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """A draft of hers stops being readable when its sources are gone.
+
+        The same rule the checkpoint's read face follows (F-4 extended to
+        partial results): what she wrote may not stand on a source the person
+        removed. The thought carries the step it came from, so the check can
+        actually run -- without that link there is nothing to check, and a
+        forgotten fact keeps living in her private space.
+
+        Fail-closed: a step that cannot be read leaves the draft unreadable
+        rather than readable-because-unknown.
+        """
+        from sora.cognition.sources import SourceValidationError, validate_refs
+
+        for row in rows:
+            step_id = str(row.get("source_step_id") or "")
+            if not step_id:
+                continue
+            try:
+                async with self._engine.connect() as conn:
+                    step = (
+                        await conn.execute(
+                            text(
+                                "SELECT input_refs_json FROM activity_steps "
+                                "WHERE step_id = :sid"
+                            ),
+                            {"sid": step_id},
+                        )
+                    ).first()
+                if step is None:
+                    raise SourceValidationError("step is gone")
+                refs = [
+                    f"evidence:{str(ref.get('source_id', '')).strip()}"
+                    for ref in json.loads(step[0] or "[]")
+                    if isinstance(ref, dict)
+                    and str(ref.get("source_id", "")).strip()
+                ]
+                if not refs:
+                    continue
+                async with self._engine.connect() as conn:
+                    await validate_refs(conn, refs)
+            except SourceValidationError:
+                row["content"] = ""
+                row["redacted"] = "source_invalidated"
+            except Exception:  # noqa: BLE001 - a broken check must not blank her words
+                continue
+        return rows
 
     async def decide_share(
         self, thought_id: str, *, share: bool, reason: str = ""

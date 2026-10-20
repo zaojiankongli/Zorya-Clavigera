@@ -1851,6 +1851,10 @@ class ActivityStepService:
                 actor=actor,
                 content=checkpoint.content,
                 kind=checkpoint.kind,
+                # The link that lets the read face check the draft's sources
+                # later: without it a forgotten fact keeps living in her
+                # private space (P-42).
+                source_step_id=step_id,
             )
         except Exception:  # noqa: BLE001 - a private note never breaks a verdict
             logger.debug("unfinished draft not recorded", exc_info=True)
