@@ -388,12 +388,18 @@ export function useCompanion() {
   const innerThoughts = ref<InnerThought[]>([]);
   const sharedThoughts = ref<InnerThought[]>([]);
   const innerError = ref("");
+  // Whether she keeps her private thoughts at all (inner-life §11). The
+  // person can close her private space; then she stops keeping things and
+  // nothing uses what she already kept. The switch has to show its state --
+  // a switch you cannot see is not a switch.
+  const innerSpaceEnabled = ref(true);
 
   async function refreshInnerThoughts() {
     try {
       const reply = await send("inner.list", {}, ["inner.state"]);
       innerThoughts.value = (reply.payload.thoughts as InnerThought[] | undefined) ?? [];
       sharedThoughts.value = (reply.payload.shared as InnerThought[] | undefined) ?? [];
+      if (typeof reply.payload.enabled === "boolean") innerSpaceEnabled.value = reply.payload.enabled;
       innerError.value = "";
     } catch (cause) {
       innerError.value = String(cause);
@@ -409,6 +415,21 @@ export function useCompanion() {
         { thought_id: thoughtId, conversation_id: conversationId.value ?? "" },
         ["inner.state"],
       );
+      await refreshInnerThoughts();
+    } catch (cause) {
+      innerError.value = String(cause);
+    }
+  }
+
+  /** Keep her private thoughts, or stop keeping them.
+
+   * Closing it is the person's choice (inner-life §11): she stops keeping new
+   * things and nothing uses what she already kept. It does NOT erase what she
+   * kept -- looking at her private self is not the right to rewrite it.
+   */
+  async function setInnerSpace(enabled: boolean) {
+    try {
+      await send("inner.space.set", { enabled }, ["inner.state"]);
       await refreshInnerThoughts();
     } catch (cause) {
       innerError.value = String(cause);
@@ -1440,6 +1461,7 @@ export function useCompanion() {
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
+    innerSpaceEnabled, setInnerSpace,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,

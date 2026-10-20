@@ -52,4 +52,4 @@ D2.3：作品本身先来（它自己那一段，「先让人看见她做了什�
 
 - 路线图：docs/spec/sora-overall-plan.md §11.5 增量
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-58
-- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §6.173
+- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §249

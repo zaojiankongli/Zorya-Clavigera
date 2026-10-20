@@ -82,4 +82,4 @@ her-world §4 早就把两条写下来了：
 - 路线图：docs/spec/sora-overall-plan.md §11.5 增量
 - 规格：docs/spec/inner-life-private-self-v1.md §2 / §11
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-56
-- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §6.171
+- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §247

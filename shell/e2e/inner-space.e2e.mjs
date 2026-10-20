@@ -502,6 +502,25 @@ browser = await chromium.launch({ headless: true });
   await innerCard.getByTestId("inner-summary").click();
   await innerCard.getByText("还没写完", { exact: true }).waitFor();
   passed("her unfinished writing shows up in her drawer, marked unfinished");
+
+  // --- the person can close her private space (P-60) ---
+  //
+  // inner-life §11: 「用户关闭私密内容后，后续主动和普通对话不再使用它」. The
+  // switch is here; the Core side (the capture and the proactive path both
+  // stop) is covered by tests/test_private_space_switch.py.
+  const spaceToggle = innerCard.getByTestId("inner-space-toggle");
+  await spaceToggle.waitFor({ timeout: 20000 });
+  await spaceToggle.click();
+  await innerCard
+    .getByTestId("inner-summary")
+    .getByText("她不再记新的了", { exact: false })
+    .waitFor({ timeout: 20000 });
+  await spaceToggle.click();
+  await innerCard
+    .getByTestId("inner-summary")
+    .getByText("她记着", { exact: false })
+    .waitFor({ timeout: 20000 });
+  passed("her private space can be closed and reopened by the person");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

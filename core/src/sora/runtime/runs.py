@@ -2629,6 +2629,11 @@ class RunController:
         if self._inner is None or not text:
             return
         try:
+            # inner-life §11: the person can close her private space. Then she
+            # stops keeping things -- and nothing may use what she already
+            # kept (the proactive path checks the same flag).
+            if not await self._inner.private_space_enabled():
+                return
             thought = self._inner.capture_private_thought(text)
             if not thought:
                 return

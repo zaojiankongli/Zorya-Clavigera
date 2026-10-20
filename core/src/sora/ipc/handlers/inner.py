@@ -42,16 +42,41 @@ async def _inner_state(ctx: Any) -> dict[str, Any]:
     private in the next).
     """
     if ctx.inner is None:
-        return {"thoughts": [], "shared": []}
+        return {"thoughts": [], "shared": [], "enabled": False}
     return {
         "thoughts": await ctx.inner.list_private(),
         "shared": await ctx.inner.list_shared(),
+        # Whether she keeps her private thoughts at all (inner-life §11). The
+        # surface needs it: a switch the user cannot see the state of is not a
+        # switch.
+        "enabled": await ctx.inner.private_space_enabled(),
     }
 
 
 async def inner_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.inner is None:
         return make_error("unavailable", "inner not initialized")
+    return make_conversation_event("inner.state", await _inner_state(ctx))
+
+
+async def inner_space_set(ctx: Any, envelope: Envelope) -> Envelope:
+    """Turn her private space on or off (inner-life §11).
+
+    The spec's acceptance criterion: 「用户关闭私密内容后，后续主动和普通对话
+    不再使用它」. Closing it stops the keeping (the capture) and the using
+    (the proactive path); it does NOT erase what she already kept -- looking
+    at her private self is not the right to rewrite its history (§4).
+    """
+    if ctx.inner is None:
+        return make_error("unavailable", "inner not initialized")
+    raw = envelope.payload.get("enabled")
+    enabled = raw if isinstance(raw, bool) else str(raw).strip().casefold() in {
+        "1",
+        "true",
+        "on",
+        "yes",
+    }
+    await ctx.inner.set_private_space_enabled(enabled)
     return make_conversation_event("inner.state", await _inner_state(ctx))
 
 
@@ -398,6 +423,7 @@ HANDLERS = {
     CommandType.INNER_LIST: inner_list,
     CommandType.INNER_SHARE: inner_share,
     CommandType.INNER_HIDE: inner_hide,
+    CommandType.INNER_SPACE_SET: inner_space_set,
     CommandType.WORLD_INTEREST_LIST: world_interest_list,
     CommandType.WORLD_CLAIM_LIST: world_claim_list,
     CommandType.SKILL_LIST: skill_list,

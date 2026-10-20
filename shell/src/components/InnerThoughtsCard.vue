@@ -19,6 +19,11 @@ const props = defineProps<{
   error?: string;
   share: (thoughtId: string) => Promise<void>;
   hide: (thoughtId: string) => Promise<void>;
+  // Whether she keeps her private thoughts at all (inner-life §11). The person
+  // can close her private space; then she stops keeping new things and
+  // nothing uses what she already kept. It does not erase what she kept.
+  enabled: boolean;
+  setEnabled: (enabled: boolean) => Promise<void>;
 }>();
 
 const expanded = ref(false);
@@ -36,6 +41,7 @@ const clockOf = (at: string) => {
 // said and marked as her own note ("我先记一下…"), so calling them "还没说的"
 // would claim more than we know. "她自己记下的" says exactly what it is.
 const summary = computed(() => {
+  if (!props.enabled) return "她不再记新的了";
   const held = props.thoughts.length;
   const told = props.shared.length;
   if (held && told) return `她记着 ${held} 句，已经说过 ${told} 句`;
@@ -43,6 +49,12 @@ const summary = computed(() => {
   if (told) return `她已经说过 ${told} 句`;
   return "她心里的话";
 });
+
+// The card stays reachable even when she keeps nothing: the switch is the way
+// back, and a switch you cannot find is not a switch.
+const visible = computed(
+  () => props.thoughts.length > 0 || props.shared.length > 0 || !props.enabled,
+);
 
 async function act(thoughtId: string, action: (id: string) => Promise<void>) {
   if (props.busy) return;
@@ -56,7 +68,7 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 
 <template>
   <section
-    v-if="thoughts.length || shared.length"
+    v-if="visible"
     class="inner-card"
     data-testid="inner-card"
   >
@@ -73,6 +85,25 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 
     <div v-if="expanded" class="inner-detail">
       <p v-if="error" class="inner-error" role="alert">{{ error }}</p>
+
+      <!-- The switch: her private space is hers, and closing it is the
+           person's choice (inner-life §11). It stops the keeping and the
+           using; what she already kept stays here, because looking at her
+           private self is not the right to rewrite it (§4). -->
+      <div class="inner-switch-row">
+        <span class="inner-switch-label">保留她的心里话</span>
+        <button
+          class="inner-action"
+          type="button"
+          data-testid="inner-space-toggle"
+          :aria-pressed="enabled"
+          :disabled="busy"
+          @click="setEnabled(!enabled)"
+        >{{ enabled ? "不保留" : "重新保留" }}</button>
+      </div>
+      <p v-if="!enabled" class="inner-note">
+        她不再记新的了，也不会拿心里话主动来找你。已经记下的还在这儿。
+      </p>
 
       <section v-if="thoughts.length" class="inner-group">
         <p class="inner-group-title">她自己记下的</p>
@@ -125,7 +156,7 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
         </article>
       </section>
 
-      <p v-if="!thoughts.length && !shared.length" class="muted">
+      <p v-if="!thoughts.length && !shared.length && enabled" class="muted">
         她现在没有瞒着你的心事。
       </p>
     </div>
@@ -143,6 +174,8 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 .inner-text { margin: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .inner-time { margin: 0; font-size: 11px; color: var(--muted); }
 .inner-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
+.inner-switch-row { display: flex; align-items: center; gap: 8px; }
+.inner-switch-label { flex: 1; min-width: 0; font-size: 12px; }
 .inner-note { font-size: 10px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 2px 7px; }
 .inner-action { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); }
 .inner-action.muted { color: var(--muted); }

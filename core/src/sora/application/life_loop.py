@@ -418,6 +418,13 @@ async def run_inner_share_producer(
     if inner is None or initiatives is None:
         return ProducerReport()
     try:
+        # inner-life §11: 「用户关闭私密内容后，后续主动和普通对话不再使用它」.
+        # The proactive path is the one that USED it, so this is where the
+        # switch bites. (The prompt never carried it -- the privacy rule in
+        # sora/runtime/context.py holds it out -- so ordinary conversation
+        # already answers to that half of the sentence.)
+        if not await inner.private_space_enabled():
+            return ProducerReport()
         thoughts = await inner.list_private(limit=5)
     except Exception:  # noqa: BLE001 - a broken read means no proposal today
         logger.warning("inner share: private space read failed", exc_info=True)

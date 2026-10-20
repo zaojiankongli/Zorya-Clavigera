@@ -58,4 +58,4 @@ P-06 的原生层读数里，**唯一**一格没量到的是「窗口跟不跟�
 
 - 路线图：docs/spec/sora-overall-plan.md §11.8 增量
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-59
-- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §6.174
+- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §250

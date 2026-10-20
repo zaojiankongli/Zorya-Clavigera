@@ -26,6 +26,12 @@ def _utc_now() -> str:
 #: 私密空间里放的是**一行**，不是一篇（与 life_day 的记录同一条纪律）。
 UNFINISHED_DRAFT_MAX_CHARS = 200
 
+#: The private space's on/off switch lives in app_meta. The 0001_initial
+#: app_meta table is the single home for persisted settings (the lineage
+#: registry's own precedent, with its keys prefixed): one boolean does not
+#: deserve a table, a migration and an ADR row.
+PRIVATE_SPACE_KEY = "inner.private_space_enabled"
+
 #: 两种「没说完」的说法。都是事实，不是评价。
 _UNFINISHED_FRAMES = {
     "partial_output": "我写到一半：",
@@ -120,6 +126,40 @@ class InnerLifeStore:
         async with self._engine.begin() as conn:
             return await add_thought_on(
                 conn, content=content, kind=kind, visibility=visibility
+            )
+
+    async def private_space_enabled(self) -> bool:
+        """Whether she keeps her private thoughts at all (inner-life §11).
+
+        The spec's acceptance criterion: 「用户关闭私密内容后，后续主动和普通
+        对话不再使用它」. The default is ON: the private space is HERS, and
+        closing it is the person's choice, never the default.
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT value FROM app_meta WHERE key = :k"),
+                    {"k": PRIVATE_SPACE_KEY},
+                )
+            ).first()
+        if row is None:
+            return True
+        return str(row[0]).strip().casefold() not in {"0", "false", "off", "no"}
+
+    async def set_private_space_enabled(self, enabled: bool) -> None:
+        """Turn the private space on or off. The rows she already kept stay.
+
+        Closing it is not erasing: inner-life §4 says the right to look at her
+        private self is not the right to rewrite its history, and nothing here
+        deletes a row.
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO app_meta (key, value) VALUES (:k, :v) "
+                    "ON CONFLICT(key) DO UPDATE SET value = :v"
+                ),
+                {"k": PRIVATE_SPACE_KEY, "v": "1" if enabled else "0"},
             )
 
     async def list_private(self, limit: int = 20) -> list[dict[str, Any]]:

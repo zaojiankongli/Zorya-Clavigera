@@ -55,4 +55,4 @@ updated: 2026-07-21
 
 - 路线图：docs/spec/sora-overall-plan.md §11.5 增量
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-57
-- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §6.172
+- 交接：docs/compose/spec/handoff-20260922-perf-polish.md §248
