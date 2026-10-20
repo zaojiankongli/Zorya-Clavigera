@@ -62,10 +62,20 @@ def test_the_card_has_the_two_actions_and_no_others() -> None:
 
 
 def test_the_card_is_silent_when_she_has_nothing() -> None:
-    """No thoughts, no card: a normal state needs no panel."""
+    """No thoughts, no card: a normal state needs no panel.
+
+    P-60 added ONE clause: the card also shows when the person has CLOSED her
+    private space -- otherwise the switch would be a one-way door (she could
+    turn it off and never turn it on again).
+
+    The other half of the sentence still holds: a read that FAILED leaves the
+    space open (the flag's default is ON), so a failed read still conjures
+    nothing.
+    """
     shown = _template(CARD)
-    assert 'v-if="thoughts.length || shared.length"' in shown, (
-        "a read that failed must not conjure the card into existence"
+    assert 'v-if="thoughts.length || shared.length || !enabled"' in shown, (
+        "a read that failed must not conjure the card into existence -- and a "
+        "CLOSED private space must still show it, or the switch is a one-way door"
     )
 
 

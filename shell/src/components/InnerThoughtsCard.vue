@@ -51,10 +51,8 @@ const summary = computed(() => {
 });
 
 // The card stays reachable even when she keeps nothing: the switch is the way
-// back, and a switch you cannot find is not a switch.
-const visible = computed(
-  () => props.thoughts.length > 0 || props.shared.length > 0 || !props.enabled,
-);
+// back, and a switch you cannot find is not a switch. (The rule itself lives in
+// the template, so the gate that reads the template can pin it.)
 
 async function act(thoughtId: string, action: (id: string) => Promise<void>) {
   if (props.busy) return;
@@ -68,7 +66,7 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 
 <template>
   <section
-    v-if="visible"
+    v-if="thoughts.length || shared.length || !enabled"
     class="inner-card"
     data-testid="inner-card"
   >

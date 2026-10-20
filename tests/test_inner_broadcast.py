@@ -55,9 +55,11 @@ async def test_sharing_broadcasts_the_two_lists(inner: InnerLifeStore) -> None:
     kinds = [type_ for type_, _ in ctx.events]
     assert "inner.state" in kinds, "the other windows must be told"
     payload = dict(ctx.events[kinds.index("inner.state")][1])
-    assert set(payload) == {"thoughts", "shared"}, (
-        "the broadcast carries the two LISTS -- and nothing else"
+    assert set(payload) == {"thoughts", "shared", "enabled"}, (
+        "the broadcast carries the two LISTS and the switch's state -- and nothing else"
     )
+    # P-60: the flag is a BOOLEAN, not content -- no thought rides along with it.
+    assert isinstance(payload["enabled"], bool)
     assert [t["thought_id"] for t in payload["shared"]] == [thought["thought_id"]]
     # It moved from one half to the other -- that is the whole point of the
     # broadcast: the other windows must not keep showing the old state.
