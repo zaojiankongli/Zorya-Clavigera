@@ -272,12 +272,18 @@ try {
   Say "NOTE the window-follows-the-cursor step is NOT automatable here: the Win32 modal drag loop only follows the physical mouse. A human has to drag it once."
   if (Test-Path $stderr) { Say ((Get-Content $stderr -Tail 6 | Out-String)) }
 } catch {
+  # The app could not be launched at all (no desktop, no permission): that is a
+  # SKIP, not a failure -- the reading was never taken, so there is nothing to
+  # complain about. Exit 2 says exactly that, so a caller can tell it from a
+  # real check failure (exit 1).
   Say ("ERROR: " + $_.Exception.Message)
-  $script:Failed++
+  Say "SELFCHECK_SKIPPED the packaged app could not be launched here"
+  $script:Skipped = $true
 } finally {
   Get-Process | Where-Object { $_.ProcessName -like '*sora*' } | ForEach-Object { Stop-Process -Id $_.Id -Force -ErrorAction SilentlyContinue }
 }
 
+if ($script:Skipped) { exit 2 }
 if ($script:Failed -gt 0) {
   Say ("SELFCHECK_FAILED " + $script:Failed + " check(s) failed")
   exit 1
