@@ -75,6 +75,17 @@ def test_the_card_speaks_her_language() -> None:
         assert word not in shown, f"the card still says {word}"
 
 
+def test_the_card_says_when_something_can_no_longer_be_read() -> None:
+    """A redacted thought must not render as an empty line.
+
+    An empty line reads as "she has nothing to say"; the truth is "that one can
+    no longer be read" (its sources are gone).
+    """
+    card = CARD.read_text(encoding="utf-8")
+    assert "那句已经不能看了" in card
+    assert "item.redacted" in card
+
+
 def test_the_app_renders_the_card() -> None:
     app = APP.read_text(encoding="utf-8")
     assert "InnerThoughtsCard" in app

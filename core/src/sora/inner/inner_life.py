@@ -337,7 +337,8 @@ class InnerLifeStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT thought_id, kind, visibility, status, created_at
+                        SELECT thought_id, kind, visibility, status, created_at,
+                               source_step_id
                         FROM inner_thoughts
                         WHERE visibility = 'shared' AND status = 'open'
                         ORDER BY created_at DESC LIMIT :lim
@@ -359,6 +360,9 @@ class InnerLifeStore:
                     "visibility": row[2],
                     "status": row[3],
                     "created_at": row[4],
+                    "source_step_id": row[5] or "",
                 }
             )
-        return out
+        # The same rule as the private half: a draft of hers may not stand on
+        # a source the person removed (P-42).
+        return await self._redact_dead_sources(out)

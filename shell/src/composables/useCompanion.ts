@@ -141,6 +141,8 @@ export type InnerThought = {
   visibility: string;
   status: string;
   created_at: string;
+  /** Set when the thought's sources are gone: the content is not showable. */
+  redacted?: string;
 };
 
 // One learned skill as Core reports it (skill.list → `capabilities`). `name` is

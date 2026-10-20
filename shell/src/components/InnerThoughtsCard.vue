@@ -82,7 +82,10 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
           class="inner-item"
           data-testid="inner-thought"
         >
-          <p class="inner-text">{{ item.content }}</p>
+          <!-- A redacted thought (its sources are gone) must SAY so: an empty
+               line would read as "she has nothing to say" instead of "that one
+               can no longer be read". -->
+          <p class="inner-text">{{ item.redacted ? "那句已经不能看了" : item.content }}</p>
           <p class="inner-time">{{ clockOf(item.created_at) }}</p>
           <!-- A half-written draft is readable but NOT publishable: the spec
                says a truncated draft must not be fed back as a finished product
@@ -109,7 +112,7 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
           class="inner-item shared"
           data-testid="inner-shared"
         >
-          <p class="inner-text">{{ item.content }}</p>
+          <p class="inner-text">{{ item.redacted ? "那句已经不能看了" : item.content }}</p>
           <p class="inner-time">{{ clockOf(item.created_at) }}</p>
           <button
             class="inner-action muted"

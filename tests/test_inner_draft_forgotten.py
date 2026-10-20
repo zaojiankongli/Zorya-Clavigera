@@ -71,6 +71,28 @@ async def test_a_draft_whose_step_is_gone_is_redacted(engine) -> None:
     assert items[0]["redacted"] == "source_invalidated"
 
 
+async def test_the_shared_half_redacts_too(engine) -> None:
+    """What she already let out is not a way around the rule.
+
+    The shared list is the one the user sees most: a draft that left her
+    drawer must not become readable there just because it was shared.
+    """
+    store = InnerLifeStore(engine)
+    async with engine.begin() as conn:
+        thought_id = await add_unfinished_draft_on(
+            conn,
+            actor="companion",
+            content="她写下了一半",
+            kind="partial_output",
+            source_step_id="step-that-is-not-there",
+        )
+    await store.decide_share(thought_id, share=True)
+    shared = await store.list_shared()
+    assert len(shared) == 1
+    assert shared[0]["content"] == ""
+    assert shared[0]["redacted"] == "source_invalidated"
+
+
 async def test_a_plain_thought_is_not_redacted(engine) -> None:
     """Her own words have no step behind them, so nothing to check."""
     store = InnerLifeStore(engine)
