@@ -87,6 +87,31 @@ async function spawnCore(dataDir) {
   return { proc, port, token };
 }
 
+// One call over a SECOND WebSocket: the private space is Core's, and the
+// journey speaks the protocol directly rather than through the shell's own
+// connection (the same shape goal.e2e.mjs uses).
+async function callCore(host, port, token, type, payload) {
+  const socket = new WebSocket(`ws://${host}:${port}/ws`);
+  const frames = [];
+  await new Promise((resolve, reject) => {
+    socket.onopen = () => resolve();
+    socket.onerror = () => reject(new Error("second websocket failed to open"));
+  });
+  socket.onmessage = (event) => frames.push(JSON.parse(event.data));
+  socket.send(JSON.stringify({ type: "auth", payload: { token } }));
+  await new Promise((resolve) => { socket.onmessage = (event) => { frames.push(JSON.parse(event.data)); resolve(); }; });
+  const id = randomUUID();
+  socket.send(JSON.stringify({ v: 1, revision: 0, id, type, payload }));
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const reply = frames.find((frame) => frame.reply_to === id);
+    if (reply) { socket.close(); return reply; }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  socket.close();
+  throw new Error(`no reply for ${type}`);
+}
+
 async function waitForHttp(url, timeoutMs) {
   return waitUntil(async () => {
     const r = await fetch(url);
@@ -270,6 +295,22 @@ async function main() {
     const userAvatar = page.locator(".chat-row.user .chat-avatar").first();
     await userAvatar.waitFor({ timeout: 10000 });
     step("each message is anchored on an avatar", true);
+
+    // 4e. P-33: her private space answers over the REAL WebSocket, and it
+    // answers BOTH halves in one read -- what she holds back and what she
+    // chose to let out. The card stays out of the way when she has nothing
+    // (quiet is the normal state).
+    const innerReply = await callCore("127.0.0.1", core.port, core.token, "inner.list", {});
+    if (innerReply.type !== "inner.state") {
+      throw new Error(`inner.list answered ${innerReply.type}`);
+    }
+    if (!Array.isArray(innerReply.payload.thoughts) || !Array.isArray(innerReply.payload.shared)) {
+      throw new Error(`inner.list must answer both halves: ${JSON.stringify(innerReply.payload)}`);
+    }
+    if (await page.locator('[data-testid="inner-card"]').count()) {
+      throw new Error("the private-space card must stay hidden while she has nothing to say");
+    }
+    step("her private space answers over the real websocket, and stays quiet when empty", true);
 
     // 4d. Person-voice: a surface that talks ABOUT her must not talk like a
     // dashboard. The life card used to print a band ("连接 偏高") and the

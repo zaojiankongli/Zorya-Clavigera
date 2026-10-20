@@ -8,7 +8,14 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+#: Cues that SHE is holding something back. They are first-person phrases, so
+#: they belong to what SHE said -- never to what the user said (see
+#: :meth:`InnerLifeStore.capture_private_thought`).
 _PRIVATE_CUE = re.compile(r"(?:我先记一下|默默记下|先不说|心里想)")
+
+#: A private thought is a LINE, not a whole reply: the sentence she said that
+#: holds something back.
+_SENTENCE_SPLIT = re.compile(r"[。！？!?\n]+")
 
 
 def _utc_now() -> str:
@@ -145,9 +152,66 @@ class InnerLifeStore:
             return None
         return str(row[0])
 
-    def maybe_capture_private(self, user_text: str) -> str | None:
-        """Rule: private cue in companion-side content is not auto-derived from user facts."""
-        # reserved for future companion-generated thoughts
-        if _PRIVATE_CUE.search(user_text):
-            return user_text
+    def capture_private_thought(self, her_text: str) -> str | None:
+        """The line of HER OWN words that holds something back.
+
+        ONLY call this with what she said. The user's words are user facts:
+        keeping them in her private space is the "hidden user facts" back door
+        the inner-life spec names as a failure mode (§9). This helper used to
+        be called with the USER's message, so 「我先记一下」 in a user turn
+        became one of HER private thoughts -- the user's business filed in her
+        drawer, and she never said it.
+
+        Returns the sentence that holds the cue (a thought is a line, not a
+        whole reply), or None when she said nothing of the kind.
+        """
+        if not her_text:
+            return None
+        for sentence in _SENTENCE_SPLIT.split(her_text):
+            candidate = sentence.strip()
+            if candidate and _PRIVATE_CUE.search(candidate):
+                return candidate
         return None
+
+    async def list_shared(self, limit: int = 20) -> list[dict[str, Any]]:
+        """What she chose to let out.
+
+        This reader goes THROUGH :meth:`public_export` -- the one gate the
+        inner-life spec names -- so there is still exactly ONE way out of the
+        inner layer. A candidate whose latest decision is not 'share' (or
+        whose visibility was flipped by hand) is skipped here exactly as it
+        would be there; share -> hide -> regret must not resurrect consent.
+
+        The candidate query does NOT read the content column: the text comes
+        from the gate, so "one place reads inner content" stays true.
+        """
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT thought_id, kind, visibility, status, created_at
+                        FROM inner_thoughts
+                        WHERE visibility = 'shared' AND status = 'open'
+                        ORDER BY created_at DESC LIMIT :lim
+                        """
+                    ),
+                    {"lim": max(1, min(int(limit), 100))},
+                )
+            ).all()
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            exported = await self.public_export(str(row[0]))
+            if exported is None:
+                continue
+            out.append(
+                {
+                    "thought_id": row[0],
+                    "kind": row[1],
+                    "content": exported,
+                    "visibility": row[2],
+                    "status": row[3],
+                    "created_at": row[4],
+                }
+            )
+        return out

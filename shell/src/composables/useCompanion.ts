@@ -133,6 +133,16 @@ export type InitiativeCandidate = {
 // cooldown / quiet hours / daily budget live there, never here.
 export type InitiativeVerdict = { allowed: boolean; reason: string };
 
+/** One line of her own words from the private space (P-33). */
+export type InnerThought = {
+  thought_id: string;
+  kind: string;
+  content: string;
+  visibility: string;
+  status: string;
+  created_at: string;
+};
+
 // One learned skill as Core reports it (skill.list → `capabilities`). `name` is
 // the ledger key (`skill:<id>`), which is why the panel shows the id without
 // the prefix rather than re-deriving one.
@@ -348,6 +358,44 @@ export function useCompanion() {
   async function rejectReflection(reflectionId: string) {
     await send("reflection.reject", { reflection_id: reflectionId }, ["reflection.reject"]);
     await refreshReflectionCandidates();
+  }
+
+  // P-33: her private space. 「她还没说的」 and 「她告诉你的」 are two halves of
+  // ONE read (Core's inner.list answers both), so a thought can never show up
+  // in two places at once -- and the shell never owns the list, it mirrors it.
+  const innerThoughts = ref<InnerThought[]>([]);
+  const sharedThoughts = ref<InnerThought[]>([]);
+  const innerError = ref("");
+
+  async function refreshInnerThoughts() {
+    try {
+      const reply = await send("inner.list", {}, ["inner.state"]);
+      innerThoughts.value = (reply.payload.thoughts as InnerThought[] | undefined) ?? [];
+      sharedThoughts.value = (reply.payload.shared as InnerThought[] | undefined) ?? [];
+      innerError.value = "";
+    } catch (cause) {
+      innerError.value = String(cause);
+    }
+  }
+
+  /** Tell me this one. Core records the decision; the shared list is the truth. */
+  async function shareThought(thoughtId: string) {
+    try {
+      await send("inner.share", { thought_id: thoughtId }, ["inner.state"]);
+      await refreshInnerThoughts();
+    } catch (cause) {
+      innerError.value = String(cause);
+    }
+  }
+
+  /** Take it back: a later hide re-seals it (share -> hide -> regret). */
+  async function hideThought(thoughtId: string) {
+    try {
+      await send("inner.hide", { thought_id: thoughtId }, ["inner.state"]);
+      await refreshInnerThoughts();
+    } catch (cause) {
+      innerError.value = String(cause);
+    }
   }
 
   // B5: proactive candidates, one state shared by the initiatives panel and
@@ -909,6 +957,12 @@ export function useCompanion() {
         else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming, at: (p as unknown as { created_at?: string }).created_at ?? new Date().toISOString() });
         else messages.value.push({ ...(p as unknown as ChatMessage), at: (p as unknown as { created_at?: string }).created_at ?? new Date().toISOString() });
         syncActiveRun();
+        // P-33: she may have just said something she is holding back. Re-read
+        // her private space in the same breath, so the card is there when she
+        // has said it -- and the read is Core's answer, not a guess.
+        if (p.status === "complete" || message?.status === "complete") {
+          void refreshInnerThoughts();
+        }
       } else if (reply.type === "conversation.run_state") {
         const state = String(p.status);
         if (["complete", "cancelled", "error"].includes(state)) {
@@ -1019,6 +1073,9 @@ export function useCompanion() {
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
             void refreshGoals();
+            // Her private space, read once per connection: a thought she let
+            // out in an earlier session is still hers to be told.
+            void refreshInnerThoughts();
             // The ack carries boot_id + event_seq (R7): the reconnect contract's
             // detection half. The query half is refreshRecentSteps.
             reconcileSteps(reply.payload as { boot_id?: string; event_seq?: number });
@@ -1273,6 +1330,7 @@ export function useCompanion() {
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
+    innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,

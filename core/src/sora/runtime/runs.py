@@ -1798,6 +1798,11 @@ class RunController:
                         "status": MessageStatus.COMPLETE.value,
                     },
                 )
+                # Her own words that hold something back become her private
+                # space. Best-effort by construction (the helper swallows its
+                # own failures), because a private note is never worth failing
+                # a turn for.
+                await self._capture_her_private_thought(assembled)
         except asyncio.CancelledError:
             # Partial content stays; status cancelled — never claim complete.
             # Flush first so cancellation does not lose the tail the user saw.
@@ -2395,14 +2400,6 @@ class RunController:
                 return None
             return await add_interest_on(conn, topic)
 
-        async def apply_inner(conn: Any) -> dict[str, Any] | None:
-            from sora.inner.inner_life import add_thought_on
-
-            draft = self._inner.maybe_capture_private(content)
-            if not draft:
-                return None
-            return await add_thought_on(conn, content=draft, kind="draft")
-
         async def apply_care(conn: Any) -> dict[str, Any] | None:
             from sora.cognition.care_identity import add_preference_on
 
@@ -2464,7 +2461,6 @@ class RunController:
             ("relationship", apply_relationship, self._relationship),
             ("culture", apply_culture, self._culture),
             ("world", apply_world, self._world),
-            ("inner", apply_inner, self._inner),
             ("care", apply_care, self._care),
         ):
             if store is not None:
@@ -2594,14 +2590,6 @@ class RunController:
                     await self._emit("world.updated", {"interest": topic})
             except Exception:
                 pass
-        if self._inner is not None:
-            try:
-                # Companion-private thoughts stay out of user facts by default.
-                draft = self._inner.maybe_capture_private(content)
-                if draft:
-                    await self._inner.add_thought(content=draft, kind="draft")
-            except Exception:
-                pass
         if self._care is not None:
             try:
                 topic = self._care.extract_sensitive(content)
@@ -2610,6 +2598,28 @@ class RunController:
                     await self._emit("care.updated", {"topic": topic})
             except Exception:
                 pass
+
+    async def _capture_her_private_thought(self, text: str) -> None:
+        """Her own words that hold something back become her private space.
+
+        11.9 / inner-life §3: the private space holds what SHE has going on,
+        and the spec's failure modes name the opposite as a defect -- the
+        private space becoming a back door for hidden user facts. The capture
+        used to run on the USER's message, so a user turn that said 「我先记
+        一下」 filed the user's own business as one of her private thoughts.
+
+        Best-effort: every failure here is swallowed, because a turn must not
+        fail over a private note.
+        """
+        if self._inner is None or not text:
+            return
+        try:
+            thought = self._inner.capture_private_thought(text)
+            if not thought:
+                return
+            await self._inner.add_thought(content=thought, kind="thought")
+        except Exception:  # noqa: BLE001 - never fail a turn over a private note
+            logger.debug("private thought capture skipped", exc_info=True)
 
     async def _post_commit_derived(
         self, *, conversation_id: str, content: str, holder: dict[str, Any]

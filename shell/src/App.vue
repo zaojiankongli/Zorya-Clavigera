@@ -14,6 +14,7 @@ import OnboardingPanel from "./components/OnboardingPanel.vue";
 import RecentActivityCard from "./components/RecentActivityCard.vue";
 import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
+import InnerThoughtsCard from "./components/InnerThoughtsCard.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
@@ -37,6 +38,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   recentSteps,
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
+  innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
   skillCompetence, skillCompetenceError, readSkillCompetence,
@@ -147,6 +149,10 @@ function navigate(id: string) {
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
           <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
+          <!-- P-33: what she is holding back, and what she chose to let out.
+               Quiet when there is nothing: her private space is not a panel
+               that waits for content. -->
+          <InnerThoughtsCard v-if="authed" :thoughts="innerThoughts" :shared="sharedThoughts" :error="innerError" :share="shareThought" :hide="hideThought" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot

@@ -33,25 +33,40 @@ async def culture_meme_add(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("culture.state", {"meme": meme})
 
 
+async def _inner_state(ctx: Any) -> dict[str, Any]:
+    """Both lists in one read.
+
+    "What she is holding back" and "what she chose to let out" are two halves
+    of the same answer, and a surface that has to ask twice can show the two
+    halves out of step (a thought shared in one window and still listed as
+    private in the next).
+    """
+    if ctx.inner is None:
+        return {"thoughts": [], "shared": []}
+    return {
+        "thoughts": await ctx.inner.list_private(),
+        "shared": await ctx.inner.list_shared(),
+    }
+
+
 async def inner_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.inner is None:
         return make_error("unavailable", "inner not initialized")
-    items = await ctx.inner.list_private()
-    return make_conversation_event("inner.state", {"thoughts": items})
+    return make_conversation_event("inner.state", await _inner_state(ctx))
 
 
 async def inner_share(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.inner is None:
         return make_error("unavailable", "inner not initialized")
     res = await ctx.inner.decide_share(str(envelope.payload.get("thought_id", "")), share=True)
-    return make_conversation_event("inner.state", res)
+    return make_conversation_event("inner.state", {**res, **(await _inner_state(ctx))})
 
 
 async def inner_hide(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.inner is None:
         return make_error("unavailable", "inner not initialized")
     res = await ctx.inner.decide_share(str(envelope.payload.get("thought_id", "")), share=False)
-    return make_conversation_event("inner.state", res)
+    return make_conversation_event("inner.state", {**res, **(await _inner_state(ctx))})
 
 
 async def world_interest_list(ctx: Any, envelope: Envelope) -> Envelope:
