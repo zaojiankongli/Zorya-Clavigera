@@ -107,8 +107,10 @@ ctypes 直接调 Win32，**不需要编译器、不需要临时目录、不需�
 以及一个**字面量**叫 `%SystemDrive%` 的目录（`ProgramData/Chatterfly/conf`）。
 它们是 **Windows 组件写进「拥有焦点的那个进程的工作目录」**的产物；应用的启动器
 （`start "" "%~dp0Sora.exe"`）让工作目录就是**安装目录**。ADR-09 写的是「用户数据在
-%LOCALAPPDATA%\Sora，**不写安装目录**」——这一条目前**没有完全成立**：不是我们的代码写的，
-但它落在用户的安装目录里。**下一片处理**（让应用自己把工作目录定到数据根）。
+%LOCALAPPDATA%\Sora，**不写安装目录**」——这一条当时**没有完全成立**：不是我们的代码写的，
+但它落在用户的安装目录里。**P-55 已修**（把工作目录定到数据根；前后两个包对比：包 31 的安装
+目录里有 debug.log，包 32 里什么都没有）——见
+docs/compose/spec/install-dir-stays-clean-20260721.md。
 
 **（二）`pin_scratch_root()` 在没有 home 目录时会抛异常。** `Path.home()` 在
 HOME/USERPROFILE 都解析不出来时抛 RuntimeError，而候选列表是**先把所有候选算出来**再逐个

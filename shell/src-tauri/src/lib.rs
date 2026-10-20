@@ -1020,6 +1020,23 @@ fn data_root() -> std::path::PathBuf {
     std::env::temp_dir().join("Sora")
 }
 
+/// 把进程的工作目录定到**数据根**：安装目录里不该出现用户数据（ADR-09）。
+///
+/// 真机读数（2026-07-21，Windows 11 真机 + 打包后的 exe）：打包出来的目录里会多出
+/// `debug.log`（内容是 pyimmwrapper.cpp / t_skinfilemap.cpp——**微软拼音输入法**）和一个
+/// **字面量**叫 `%SystemDrive%` 的目录（ProgramData/Chatterfly/conf）。它们是 Windows 组件
+/// 写进「拥有键盘焦点那个进程的工作目录」的产物，而启动器
+/// （`start "" "%~dp0Sora.exe"`）让工作目录就是**安装目录**——于是用户的安装目录里多出
+/// 别人的垃圾。
+///
+/// 工作目录定到数据根之后，这些东西落在**用户数据**里（那本来就是它们该去的地方），
+/// 安装目录保持干净。`core_dir()` 走的是 exe 相对路径，WebView2 的档案目录另有覆盖，
+/// 所以换工作目录不影响这两件事。
+fn set_working_directory_to_data_root(data_root: &std::path::Path) -> std::io::Result<()> {
+    std::fs::create_dir_all(data_root)?;
+    std::env::set_current_dir(data_root)
+}
+
 fn core_dir() -> std::path::PathBuf {
     if let Ok(dir) = std::env::var("SORA_CORE_DIR") {
         return std::path::PathBuf::from(dir);
@@ -1590,6 +1607,15 @@ pub fn run() {
     // is dead code and a machine whose default profile dir is unwritable shows
     // no window at all (the exact failure this slice fixes).
     apply_webview_data_dir_override(&root);
+    // The working directory must not be the install directory: Windows
+    // components (the IME) write into the working directory of the process
+    // that holds the keyboard focus, and the user's install folder is not a
+    // place for that (ADR-09).
+    if let Err(error) = set_working_directory_to_data_root(&root) {
+        eprintln!(
+            "[shell] working directory stays at the install directory: {error}"
+        );
+    }
     let core = core_dir();
     let mut supervisor = CoreSupervisor::new(root, core);
     if let Err(e) = supervisor.start() {
@@ -2644,6 +2670,44 @@ mod webview_data_dir_wiring_tests {
         assert!(
             between.contains("apply_webview_data_dir_override(&root)"),
             "run() must call apply_webview_data_dir_override BEFORE tauri::Builder -- a webview built without it is the very failure this slice fixes"
+        );
+    }
+}
+
+#[cfg(test)]
+mod working_directory_tests {
+    // 真机读数（2026-07-21）：Windows 的输入法组件把 debug.log 与一个字面量
+    // %SystemDrive% 目录写进了**安装目录**——因为工作目录就是安装目录。单测证明不了
+    // 运行时（那要真启动 + 真窗口），但能证明**接线没被悄悄摘掉**。
+    #[test]
+    fn run_moves_the_working_directory_to_the_data_root() {
+        let src = include_str!("../src/lib.rs");
+        let run_at = src.find("pub fn run() {").expect("run() must exist");
+        // 接线必须在窗口被创建之前：它要早于 tauri::Builder。
+        let builder_at = src[run_at..]
+            .find("tauri::Builder::default()")
+            .expect("Builder must follow run()");
+        let between = &src[run_at..run_at + builder_at];
+        assert!(
+            between.contains("set_working_directory_to_data_root(&root)"),
+            "run() must move the working directory to the data root BEFORE tauri::Builder -- otherwise the install directory collects what the IME writes"
+        );
+    }
+
+    #[test]
+    fn the_helper_creates_the_root_and_sets_the_working_directory() {
+        let src = include_str!("../src/lib.rs");
+        let at = src
+            .find("fn set_working_directory_to_data_root")
+            .expect("the helper must exist");
+        let helper = &src[at..(at + 700).min(src.len())];
+        assert!(
+            helper.contains("create_dir_all"),
+            "the helper must create the data root first: set_current_dir fails on a missing directory"
+        );
+        assert!(
+            helper.contains("set_current_dir"),
+            "the helper must actually move the working directory"
         );
     }
 }

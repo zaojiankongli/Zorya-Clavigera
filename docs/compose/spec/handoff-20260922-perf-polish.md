@@ -9959,3 +9959,31 @@ RuntimeError，而候选列表是先算齐再逐个试的）——一个便利�
 
 详见 `docs/compose/spec/native-selfcheck-real-20260721.md`。
 
+
+
+## 6.170 应用不该往**安装目录**里写东西（2026-07-21）
+
+上一节的自检给出了一条 ADR-09 的**反例**：打包出来的目录里跑一次应用之后，会多出
+`debug.log`（内容是 `pyimmwrapper.cpp` / `t_skinfilemap.cpp`——**微软拼音输入法**）和一个
+**字面量**叫 `%SystemDrive%` 的目录。ADR-09 写的是「用户数据在 %LOCALAPPDATA%\Sora，
+**不写安装目录**」。
+
+**根因**：它们是 **Windows 组件写进「拥有键盘焦点那个进程的工作目录」**的产物；启动器
+`start "" "%~dp0Sora.exe"` 让工作目录就是安装目录。不是我们的代码写的，但它落在用户的
+目录里。
+
+**修法**：`run()` 里、**任何窗口被创建之前**，把进程自己的工作目录定到数据根
+（`set_working_directory_to_data_root(&root)`，先建目录再 `set_current_dir`）。核对过三处
+依赖，都不受影响：`core_dir()` 走 exe 相对路径、WebView2 档案目录另有覆盖、Core 子进程
+有自己的 cwd。
+
+**读数**（同一个打包流程，前后两个包）：包 31（修之前）安装目录里有 `debug.log`；
+包 32（修之后）**什么都没有**，而那些文件落到了数据根里。同时原生自检 **16 项全过**
+（`SELFCHECK_OK`）——改了工作目录之后应用照常起、浮窗照常工作。cargo test **59 passed**
+（+2）。
+
+**边界**：量的是**这一个 Windows 组件**（微软拼音）在这台机器上的行为；按**别的方式**写
+安装目录的组件管不了，没测；数据根建不出来的那一档没测。
+
+详见 `docs/compose/spec/install-dir-stays-clean-20260721.md`。
+
