@@ -573,7 +573,11 @@ browser = await chromium.launch({ headless: true });
   await focusCard.waitFor({ timeout: 20000 });
   await focusCard.getByText("把第二段的结尾写完", { exact: false }).waitFor();
   await focusCard.getByText("还想知道", { exact: true }).waitFor();
-  passed("what she is busy with -- and what she is still wondering -- on one card, in her own words");
+  // What she has NOT finished (P-56): the draft her interrupted step left
+  // behind, read back from her private space -- the same words her drawer
+  // shows, now on the card that says what she is busy with.
+  await focusCard.getByText("没写完", { exact: true }).waitFor({ timeout: 20000 });
+  passed("what she is busy with -- what she is still wondering -- and what she has not finished -- on one card, in her own words");
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
@@ -586,4 +590,10 @@ browser = await chromium.launch({ headless: true });
 } finally {
   if (browser) await browser.close();
   for (const proc of processes) proc.kill();
+  // The stub server keeps node's event loop alive: a LISTENING handle is
+  // referenced, so the process never exits on its own. Every other journey
+  // closes its server here -- this one did not, so the wrapper waited out its
+  // whole deadline (900s) and reported a FAILURE for a journey that had
+  // passed every single step (the success screenshot was on disk).
+  await new Promise((resolve) => gateway.close(resolve));
 }

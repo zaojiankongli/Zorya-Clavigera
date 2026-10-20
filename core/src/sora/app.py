@@ -1174,6 +1174,17 @@ async def assemble_runtime(
                         )
                     except Exception:  # noqa: BLE001 - a broken read means no questions
                         snapshot["life"]["questions"] = []
+                # The creations she has not finished (P-56): the same drafts her
+                # private space holds, read back for the card. The snapshot is
+                # pushed on a timer, so the card re-reads life.status when it
+                # shows them (P-51's lesson: a snapshot is stale by the time
+                # she has just written something).
+                inner = getattr(ctx, "inner", None)
+                if inner is not None:
+                    try:
+                        snapshot["life"]["impulses"] = await inner.creative_impulses()
+                    except Exception:  # noqa: BLE001 - a broken read means no impulses
+                        snapshot["life"]["impulses"] = []
             if ctx.relationship is not None:
                 rel = await ctx.relationship.relationship()
                 snapshot["stage"] = rel.get("stage")

@@ -152,6 +152,68 @@ class InnerLifeStore:
         ]
         return await self._redact_dead_sources(items)
 
+    #: The kind her unfinished work carries (P-38). The creative impulse is
+    #: read back from THESE rows -- never composed here.
+    DRAFT_KIND = "draft"
+
+    async def creative_impulses(self, *, limit: int = 5) -> list[dict[str, Any]]:
+        """她还没写完的东西：只从**她自己的半截稿**里读出来。
+
+        规格（inner-life-private-self-v1 §2）的 creative_impulse。规格 §11 的验收是
+        「早空可以有一个未完成的个人创作，不必立即通知用户」——所以这里是一份**清单**，
+        不是一次打断。
+
+        两条纪律（her-world §4 早就写下来了，不是这里发明的）：
+
+        - **只从她的半成品里读**：来源是 P-38 写进她私密空间的那条半截稿
+          （kind='draft'）。她没写过的东西**不写**——拼出来的创作冲动就是编的。
+        - **指不回来源的不写**：每一条都必须带着它来自哪一步（source_step_id），
+          没有来源链接的稿子**不列出来**（her-world §4：「指不回的**不写**」）——一条
+          追不到出处的想法，写出来就是编的。
+        - **来源被忘掉的稿子读不出来**：按 P-42 的规则 fail-closed，于是它在这里是
+          「读不出来」而不是「没有」——界面要**说出**这一点（P-43 的纪律：读不出来
+          的那句不能只是一行空白）。
+
+        她心里话（kind='thought'）不是创作冲动：那是她压着没说的一句，不是她动笔
+        写了一半的东西。两者都在她的私密空间里，但只有后者是「没写完的作品」。
+        """
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT thought_id, kind, content, visibility, status,
+                               created_at, source_step_id
+                        FROM inner_thoughts
+                        WHERE visibility = 'private' AND status = 'open'
+                          AND kind = :kind
+                          AND COALESCE(source_step_id, '') != ''
+                        ORDER BY created_at DESC, rowid DESC LIMIT :lim
+                        """
+                    ),
+                    {"kind": self.DRAFT_KIND, "lim": max(1, min(int(limit), 50))},
+                )
+            ).all()
+        items = [
+            {
+                "thought_id": r[0],
+                "kind": r[1],
+                "content": r[2],
+                "visibility": r[3],
+                "status": r[4],
+                "created_at": r[5],
+                "source_step_id": r[6] or "",
+            }
+            for r in rows
+        ]
+        redacted = await self._redact_dead_sources(items)
+        for row in redacted:
+            # A redacted draft is still a thing she started -- it just cannot be
+            # read any more. Say which one it is, so the surface can show that
+            # instead of an empty line (P-43).
+            row["readable"] = bool(str(row.get("content") or ""))
+        return redacted
+
     async def _redact_dead_sources(self, rows: list[dict[str, Any]]) -> list[dict[str, Any]]:
         """A draft of hers stops being readable when its sources are gone.
 

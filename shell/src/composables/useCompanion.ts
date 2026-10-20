@@ -294,6 +294,12 @@ export function useCompanion() {
   const herQuestions = ref<
     { project_id: string; project_title: string; question: string }[]
   >([]);
+  // 「她还没写完的」: her own half-written drafts, read back from Core (P-56).
+  // The words are HERS -- a draft that cannot be read any more says so
+  // instead of rendering as a blank line.
+  const herImpulses = ref<
+    { thought_id: string; content: string; readable: boolean }[]
+  >([]);
   const herNextSteps = ref<{ project_id: string; title: string; text: string }[]>([]);
   // 「我们之间的约定」: Core has had agreement.list / agreement.add /
   // agreement.supersede for a long time and the shell used NONE of them, so the
@@ -451,6 +457,9 @@ export function useCompanion() {
         project_title: string;
         question: string;
       }[];
+      // What she has not finished (P-56): her own half-written drafts. The
+      // card reads the PULLED copy; the type says what Core sends either way.
+      impulses?: { thought_id: string; content: string; readable: boolean }[];
     };
     stage?: string | null;
     // Needs ride the same pump. `significant_lines` are HER sentences about her
@@ -603,6 +612,10 @@ export function useCompanion() {
       herQuestions.value = (
         (lifeReply.payload.life as { questions?: typeof herQuestions.value } | undefined)
           ?.questions ?? []
+      );
+      herImpulses.value = (
+        (lifeReply.payload.life as { impulses?: typeof herImpulses.value } | undefined)
+          ?.impulses ?? []
       );
       herGoals.value = (goalReply.payload.goals as GoalRow[] | undefined) ?? [];
       herNextSteps.value = (
@@ -1418,7 +1431,7 @@ export function useCompanion() {
     initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
-    herGoals, herNextSteps, herQuestions, refreshHerFocus,
+    herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
     agreements, agreementBusy, agreementError, refreshAgreements, addAgreement, supersedeAgreement,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,

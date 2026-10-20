@@ -13,13 +13,18 @@ const props = defineProps<{
   goals: GoalRow[];
   nextSteps: { project_id: string; title: string; text: string }[];
   questions?: { project_id: string; project_title: string; question: string }[];
+  // What she has not finished: her OWN half-written drafts (P-56). The text is
+  // hers; a draft that can no longer be read says so, because a blank line
+  // would read as "she wrote nothing" (the P-43 lesson).
+  impulses?: { thought_id: string; content: string; readable: boolean }[];
 }>();
 
 const empty = computed(
   () =>
     props.goals.length === 0 &&
     props.nextSteps.length === 0 &&
-    (props.questions?.length ?? 0) === 0,
+    (props.questions?.length ?? 0) === 0 &&
+    (props.impulses?.length ?? 0) === 0,
 );
 </script>
 
@@ -44,6 +49,14 @@ const empty = computed(
         <span class="focus-text">{{ item.question }}</span>
       </li>
     </ul>
+    <!-- What she has not finished: the drafts SHE wrote and got cut off
+         (P-56). Read back from Core, never composed here. -->
+    <ul v-if="impulses && impulses.length" class="focus-list focus-impulses">
+      <li v-for="item in impulses" :key="item.thought_id" class="focus-item">
+        <span class="focus-label">没写完</span>
+        <span class="focus-text">{{ item.readable ? item.content : "那句已经不能看了" }}</span>
+      </li>
+    </ul>
   </section>
 </template>
 
@@ -55,4 +68,5 @@ const empty = computed(
 .focus-label { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
 .focus-text { min-width: 0; overflow-wrap: anywhere; }
 .focus-questions { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.focus-impulses { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
 </style>

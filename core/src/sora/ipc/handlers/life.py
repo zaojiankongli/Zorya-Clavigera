@@ -46,6 +46,16 @@ async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
             status["questions"] = await activity.open_questions(owner="companion")
         except Exception:  # noqa: BLE001 - a broken read means no questions
             status["questions"] = []
+    # The creations she has not finished (P-56): read back from her OWN
+    # half-written drafts, never composed here. Fail-soft like the questions
+    # above: her state is still worth showing when the private space cannot
+    # be read.
+    inner = getattr(ctx, "inner", None)
+    if inner is not None:
+        try:
+            status["impulses"] = await inner.creative_impulses()
+        except Exception:  # noqa: BLE001 - a broken read means no impulses
+            status["impulses"] = []
     return make_conversation_event("life.state", {"life": status})
 
 
