@@ -86,6 +86,21 @@ def scratch_root_is_worktree(repo_root: Path | None = None) -> bool:
     return current == repo_root or repo_root in current.parents
 
 
+def _home_or_none() -> str | None:
+    """The home directory, or None when the platform cannot tell us.
+
+    Path.home() raises RuntimeError when neither HOME nor USERPROFILE resolves
+    (measured: an agent sandbox without them). This function is a convenience
+    -- it redirects scratch data out of the worktree -- so it must degrade to
+    "no candidate", never take the caller down with it: the gate entries call
+    it before they do anything else.
+    """
+    try:
+        return str(Path.home())
+    except RuntimeError:
+        return None
+
+
 def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
     """Redirect the scratch root out of the worktree. None when nothing changed.
 
@@ -126,7 +141,7 @@ def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
         os.environ.get("TEMP"),
         os.environ.get("TMP"),
         os.environ.get("USERPROFILE"),
-        str(Path.home()),
+        _home_or_none(),
         str(Path(tempfile.gettempdir()).anchor),
     ]
     for raw in candidates:

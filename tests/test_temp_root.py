@@ -1044,3 +1044,34 @@ def test_the_ambiguous_none_is_resolvable_by_asking(monkeypatch) -> None:
         " is the 'could not fix' case -- which is exactly what the predicate"
         " exists to make visible"
     )
+
+
+def test_pin_scratch_root_survives_a_missing_home_directory(monkeypatch, tmp_path: Path) -> None:
+    """A convenience must not take the gate down with it.
+
+    Path.home() raises RuntimeError when neither HOME nor USERPROFILE resolves
+    (measured: an agent sandbox without them). pin_scratch_root is what every gate
+    entry calls before it does anything else, so a raise here stops the whole run
+    with a message that says nothing about the product. The function redirects
+    scratch data out of the worktree; when it cannot, it must say so by returning
+    None, not by raising.
+    """
+    from sora import scratch
+
+    def _no_home() -> Path:
+        raise RuntimeError("Could not determine home directory.")
+
+    fake_repo = tmp_path / "repo"
+    fake_repo.mkdir()
+    monkeypatch.setattr(scratch.Path, "home", staticmethod(_no_home))
+    monkeypatch.setattr(scratch.tempfile, "gettempdir", lambda: str(fake_repo))
+    monkeypatch.setenv("TEMP", str(fake_repo))
+    monkeypatch.setenv("TMP", str(fake_repo))
+    monkeypatch.setenv("TMPDIR", str(fake_repo))
+    monkeypatch.setenv("USERPROFILE", str(fake_repo / "profile"))
+    monkeypatch.setenv("HOME", "")
+
+    result = scratch.pin_scratch_root(fake_repo)
+    assert result is None or not _inside_worktree(result), (
+        f"the scratch root landed inside the worktree: {result}"
+    )
