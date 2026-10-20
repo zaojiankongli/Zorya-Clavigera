@@ -298,6 +298,59 @@ async def test_a_consent_change_keeps_the_rejected_draft(engine, clock) -> None:
     assert snapshot.checkpoint["content"] == DRAFT
 
 
+async def test_an_interrupted_step_of_hers_becomes_her_private_thought(
+    engine, clock
+) -> None:  # type: ignore[no-untyped-def]
+    """P-38's link, on a REAL step of hers.
+
+    The earlier chain test ran a USER step (that fixture's actor is "user"),
+    so its draft never became hers -- correctly. This one runs a step of HERS
+    (actor="companion", with a real source), lets the authority lapse under
+    her while she writes (the person speaks, and the product preempts a
+    running step -- desktop-companion §7), and asserts the draft lands in HER
+    private space, linked to the step it came from.
+    """
+    from sora.inner.inner_life import InnerLifeStore
+
+    activity, service, _budget, coordinator = _kit(engine, clock)
+    cognition = CognitionStore(engine)
+    await activity.record_companion_consent("grant")
+    project = await activity.create_story(title="她的桌边短篇", owner="companion")
+    evidence = await cognition.append_evidence(
+        content="她想写完那篇短篇的开头", source="user"
+    )
+
+    model = ScriptedModel(side_effect=lambda: coordinator.invalidate(reason="user_turn"))
+    _register_story(service, model)
+
+    snapshot = await service.execute(
+        StepCommand(
+            project_id=str(project["project_id"]),
+            activity_kind="story",
+            actor="companion",
+            trigger="manual",
+            idempotency_key="her-draft",
+            expected_project_revision=int(project["revision"]),
+            input_refs=[{"source_id": evidence}],
+        )
+    )
+    assert snapshot.phase == "interrupted", (
+        "the person spoke while she was writing: her step is preempted"
+    )
+    assert snapshot.checkpoint is not None
+    assert snapshot.checkpoint["kind"] == "rejected_draft"
+    assert snapshot.checkpoint["content"] == DRAFT
+
+    store = InnerLifeStore(engine)
+    thoughts = await store.list_private()
+    assert len(thoughts) == 1, "她写到一半的东西进的是她的抽屉"
+    assert thoughts[0]["kind"] == "draft"
+    assert DRAFT in thoughts[0]["content"]
+    assert thoughts[0]["source_step_id"] == snapshot.step_id, (
+        "没有这条链接，来源被忘掉时她抽屉里那份稿子还在（P-42）"
+    )
+
+
 # --- CP-03 来源被遗忘：写面保留，读面遮蔽 --------------------------------------------
 
 
