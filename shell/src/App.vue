@@ -15,6 +15,7 @@ import RecentActivityCard from "./components/RecentActivityCard.vue";
 import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
 import InnerThoughtsCard from "./components/InnerThoughtsCard.vue";
+import HerFocusCard from "./components/HerFocusCard.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
@@ -39,6 +40,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
+  herGoals, herNextSteps, refreshHerFocus,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
   skillCompetence, skillCompetenceError, readSkillCompetence,
@@ -116,6 +118,9 @@ const ttsLabel = computed(() => ttsState.value === "configured" ? "已启用 · 
 
 function navigate(id: string) {
   view.value = id; if (id === "settings" && pendingApprovals.value.length) settingsTab.value = "system";
+  // Coming back to the conversation: what she is busy with may have moved
+  // (a step finished, a project advanced) while the user was elsewhere.
+  if (id === "chat") void refreshHerFocus();
   if (id === "settings" && authed.value) void request("model.profiles");
   if (id === "skills" && authed.value) void refreshSkills();
 }
@@ -153,6 +158,9 @@ function navigate(id: string) {
                Quiet when there is nothing: her private space is not a panel
                that waits for content. -->
           <InnerThoughtsCard v-if="authed" :thoughts="innerThoughts" :shared="sharedThoughts" :error="innerError" :share="shareThought" :hide="hideThought" />
+          <!-- Her own world, in one glance: the goals she wrote and the next
+               step of her own project. Every word on it is hers. -->
+          <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot

@@ -287,6 +287,11 @@ export function useCompanion() {
   // time, and the shell used NONE of it, so her proposals and her reasons were
   // invisible. These three refs are the whole surface.
   const goals = ref<GoalRow[]>([]);
+  // 「她现在在忙什么」：她**自己**的目标与她**自己**项目的下一步。两样都是她写下的
+  // 文字（不是系统替她总结的句子），所以这一面只是把散在三个面板里的事实收到一处，
+  // 不新增任何关于她的断言。
+  const herGoals = ref<GoalRow[]>([]);
+  const herNextSteps = ref<{ project_id: string; title: string; text: string }[]>([]);
   // 「我们之间的约定」: Core has had agreement.list / agreement.add /
   // agreement.supersede for a long time and the shell used NONE of them, so the
   // user could neither see the agreements nor make one -- and §11.5 says the
@@ -575,6 +580,36 @@ export function useCompanion() {
   }
 
   // Switching the owner segment re-reads the lists for that owner only.
+  async function refreshHerFocus() {
+    if (!authed.value) return;
+    try {
+      const [goalReply, projectReply] = await Promise.all([
+        send("goal.list", { owner: "companion", status: "active" }, ["goal.state"]),
+        send("project.list", { owner: "companion" }, ["project.state"]),
+      ]);
+      herGoals.value = (goalReply.payload.goals as GoalRow[] | undefined) ?? [];
+      herNextSteps.value = (
+        (projectReply.payload.projects as
+          | { project_id: string; title: string; next_step?: unknown }[]
+          | undefined) ?? []
+      )
+        .map((project) => {
+          const step = project.next_step;
+          const text =
+            typeof step === "string" ? step : ((step as { text?: string } | undefined)?.text ?? "");
+          return {
+            project_id: String(project.project_id ?? ""),
+            title: String(project.title ?? ""),
+            text: String(text ?? ""),
+          };
+        })
+        .filter((item) => item.text !== "");
+    } catch (cause) {
+      herGoals.value = [];
+      herNextSteps.value = [];
+    }
+  }
+
   async function setGoalOwnerFilter(owner: "all" | "user" | "companion" | "shared") {
     goalOwnerFilter.value = owner;
     await refreshGoals();
@@ -1101,6 +1136,7 @@ export function useCompanion() {
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
             void refreshGoals();
+            void refreshHerFocus();
             // Her private space, read once per connection: a thought she let
             // out in an earlier session is still hers to be told.
             void refreshInnerThoughts();
@@ -1365,6 +1401,7 @@ export function useCompanion() {
     initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
+    herGoals, herNextSteps, refreshHerFocus,
     agreements, agreementBusy, agreementError, refreshAgreements, addAgreement, supersedeAgreement,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,

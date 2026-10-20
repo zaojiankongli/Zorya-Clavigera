@@ -296,6 +296,22 @@ browser = await chromium.launch({ headless: true });
   await projects.getByRole("heading", { name: "她的桌边短篇", exact: true }).waitFor();
   passed("her project appears under the companion filter with Core data");
 
+  // A second project with a step she has NOT done yet, so the focus card has
+  // something of hers to show. (Created while the consent is still granted:
+  // a companion project needs it.)
+  await page.evaluate(async ({ evidenceId }) => {
+    const created = await window.soraTestRpc("project.create", {
+      title: "她的第二个开头", owner: "companion", shared_goal: "再写一段",
+    });
+    await window.soraTestRpc("project.next_step.set", {
+      project_id: created.project.project_id,
+      text: "把第二段的结尾写完",
+      status: "ready",
+      source_evidence_id: evidenceId,
+    });
+  }, { evidenceId });
+
+
   // --- one manual step: the user presses the button, she does the work ---
   const stepCard = projects.getByTestId("companion-step-card");
   // A provider IS configured here (the local stub), so the kind selector may
@@ -533,6 +549,12 @@ browser = await chromium.launch({ headless: true });
     .first()
     .waitFor({ timeout: 20000 });
   passed("she offers what she is holding back, and says it when you accept");
+
+  await goTo("相伴");
+  const focusCard = page.getByTestId("her-focus");
+  await focusCard.waitFor({ timeout: 20000 });
+  await focusCard.getByText("把第二段的结尾写完", { exact: false }).waitFor();
+  passed("what she is busy with is on one card, in her own words");
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);

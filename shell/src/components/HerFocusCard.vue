@@ -1,0 +1,43 @@
+<script setup lang="ts">
+import { computed } from "vue";
+import { Compass } from "@lucide/vue";
+import type { GoalRow } from "../composables/useCompanion";
+
+// 「她现在在忙这些」：她**自己**的目标，和她**自己**项目的下一步。
+//
+// 里面每一句都是她写下的字（目标标题、步骤文字），不是系统替她总结的话——所以
+// 这张卡只做一件事：把散在三个面板里的事实收到一处，让人一眼看到她在忙什么。
+//
+// 她没什么在忙的时候，这张卡**不出现**（安静是正常态）。
+const props = defineProps<{
+  goals: GoalRow[];
+  nextSteps: { project_id: string; title: string; text: string }[];
+}>();
+
+const empty = computed(() => props.goals.length === 0 && props.nextSteps.length === 0);
+</script>
+
+<template>
+  <section v-if="!empty" class="focus-card" data-testid="her-focus">
+    <p class="focus-title"><Compass :size="14" /> 她现在在忙这些</p>
+    <ul class="focus-list">
+      <li v-for="goal in goals" :key="goal.goal_id" class="focus-item">
+        <span class="focus-label">目标</span>
+        <span class="focus-text">{{ goal.title }}</span>
+      </li>
+      <li v-for="step in nextSteps" :key="step.project_id" class="focus-item">
+        <span class="focus-label">下一步</span>
+        <span class="focus-text">{{ step.title }}：{{ step.text }}</span>
+      </li>
+    </ul>
+  </section>
+</template>
+
+<style scoped>
+.focus-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; flex: none; }
+.focus-title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+.focus-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
+.focus-item { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 1.6; }
+.focus-label { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
+.focus-text { min-width: 0; overflow-wrap: anywhere; }
+</style>
