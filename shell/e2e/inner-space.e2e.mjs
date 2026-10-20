@@ -645,6 +645,25 @@ browser = await chromium.launch({ headless: true });
   await focusCard.getByText("没写完", { exact: true }).waitFor({ timeout: 20000 });
   passed("what she is busy with -- what she is still wondering -- and what she has not finished -- on one card, in her own words");
 
+  // --- she was interrupted; the SAME step can run again (P-61) ---
+  //
+  // Core's retry has been there all along ("only failed/interrupted steps
+  // retry", "a cancelled step is never revived", "the inputs are frozen") --
+  // but the shell had no way to use it, so goals-life §17's 「再恢复原步骤」 was
+  // half-built: the machine could, the person could not.
+  await goTo("项目");
+  const retryButton = projects.getByTestId("step-retry").first();
+  await retryButton.waitFor({ timeout: 20000 });
+  await retryButton.click();
+  await projects.getByTestId("step-notice").waitFor({ timeout: 90000 });
+  const retryNotice = await projects.getByTestId("step-notice").innerText();
+  assert.ok(
+    !retryNotice.includes("没有完成"),
+    `the retried step must not end unfinished again: ${retryNotice}`,
+  );
+  passed("the step she was interrupted in can run again");
+  await goTo("相伴");
+
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
   console.log(`INNER_SPACE_E2E_OK ${report.steps.length} step(s)`);

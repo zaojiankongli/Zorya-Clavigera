@@ -69,6 +69,10 @@ type StepRecord = {
   completed_artifact_id: string | null;
   ended_at: string | null;
   created_at: string;
+  // The attempt this row is about. Core's retry names the attempt it saw, so
+  // without it the shell cannot say "this one, again" (and two retries of the
+  // same failure would each be charged).
+  attempt_id: string | null;
 };
 // One node of the trail (P-58): a decision, an open question or a
 // disagreement, with the time it happened. Core derives the order; the panel
@@ -324,6 +328,50 @@ const stepKindHint = computed(() => {
   if (stepKind.value === "reading") return "她会读一段允许的材料并记下理解（需要已配置模型，消耗自主预算）。";
   return "她会在本机整理当前进展并保存为新的一个版本；不联网、不消耗预算。";
 });
+
+/** Run the SAME step again (Core's retry).
+
+  * A step that was interrupted or failed can run again: the inputs are frozen,
+    so it is the same work, not a new one. A CANCELLED step is never revived
+    (the user said stop) and a succeeded one is already done -- so the button
+    only shows for the first two.
+  * The attempt id names which failure is being retried, and the retry key is
+    stable per (step, attempt) so a double click cannot open two attempts. */
+async function retryStep(record: StepRecord) {
+  if (stepBusy.value || !selected.value || !record.attempt_id) return;
+  stepBusy.value = true;
+  stepNotice.value = "";
+  try {
+    const reply = await props.send(
+      "project.step.retry",
+      {
+        project_id: selected.value.project_id,
+        step_id: record.step_id,
+        expected_attempt_id: record.attempt_id,
+        retry_key: `retry:${record.step_id}:${record.attempt_id}`,
+      },
+      ["project.step.state"],
+    );
+    const retried = (reply.payload as { step?: StepRecord } | undefined)?.step ?? null;
+    stepNotice.value = retried
+      ? retried.phase === "succeeded"
+        ? "她刚又做完了一步。"
+        : `这一次还是没完成：${phaseLabel(retried.phase)}${retried.reason_code ? `（${reasonLabel(retried.reason_code)}）` : ""}`
+      : "她又试了一次。";
+    await loadProject(selected.value.project_id);
+  } catch (cause) {
+    // A refusal (the attempts are used up, the step was cancelled, the attempt
+    // moved on) is a message, not a silent retry: the user decides what next.
+    stepNotice.value = String(cause);
+  } finally {
+    stepBusy.value = false;
+  }
+}
+
+/** Which steps may run again: interrupted or failed. Not cancelled, not done. */
+function canRetry(record: StepRecord): boolean {
+  return (record.phase === "interrupted" || record.phase === "failed") && !!record.attempt_id;
+}
 
 async function runStep() {
   if (!selected.value || !canRunStep.value) return;
@@ -645,6 +693,16 @@ onMounted(() => {
               <span>{{ kindLabel(record.activity_kind) }}</span>
               <span>{{ record.trigger === "autonomous" ? "自主" : "手动" }}</span>
               <span class="muted">{{ record.ended_at?.replace("T", " ").slice(0, 16) }}</span>
+              <!-- She was interrupted (you spoke while she was writing); the same
+                   step can run again. A cancelled step is never revived. -->
+              <button
+                v-if="canRetry(record)"
+                class="inner-action"
+                type="button"
+                data-testid="step-retry"
+                :disabled="stepBusy"
+                @click="retryStep(record)"
+              >再试一次</button>
             </li>
           </ul>
         </section>
