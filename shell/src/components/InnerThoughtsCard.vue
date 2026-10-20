@@ -84,7 +84,13 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
         >
           <p class="inner-text">{{ item.content }}</p>
           <p class="inner-time">{{ clockOf(item.created_at) }}</p>
+          <!-- A half-written draft is readable but NOT publishable: the spec
+               says a truncated draft must not be fed back as a finished product
+               (it would read as her finished utterance). So the button is gone
+               for a draft, and the truth is stated instead. -->
+          <span v-if="item.kind === 'draft'" class="inner-note">还没写完</span>
           <button
+            v-else
             class="inner-action"
             data-testid="inner-share"
             :disabled="busy"
@@ -134,6 +140,7 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 .inner-text { margin: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .inner-time { margin: 0; font-size: 11px; color: var(--muted); }
 .inner-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
+.inner-note { font-size: 10px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 2px 7px; }
 .inner-action { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); }
 .inner-action.muted { color: var(--muted); }
 .inner-action:disabled { opacity: 0.6; cursor: default; }

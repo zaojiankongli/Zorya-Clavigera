@@ -1821,6 +1821,40 @@ class ActivityStepService:
                 conn, attempt_id, step_id, code, message, checkpoint=checkpoint
             )
 
+    async def _record_her_unfinished_draft(
+        self,
+        conn,  # type: ignore[no-untyped-def]
+        *,
+        step_id: str,
+        checkpoint: StepCheckpoint | None,
+    ) -> None:
+        """把她的半截稿记成她的一条心里话（她的私密空间）。
+
+        只有**她**写的才算（actor=companion）：用户自己写的东西不是她的心事。
+        写失败不算失败——这条是给她的，不是给步骤的判决，所以任何异常都不许让
+        步骤的终态翻掉。
+        """
+        if checkpoint is None:
+            return
+        try:
+            from sora.inner.inner_life import add_unfinished_draft_on
+
+            row = (
+                await conn.execute(
+                    text("SELECT actor FROM activity_steps WHERE step_id = :sid"),
+                    {"sid": step_id},
+                )
+            ).first()
+            actor = str(row[0]) if row is not None else ""
+            await add_unfinished_draft_on(
+                conn,
+                actor=actor,
+                content=checkpoint.content,
+                kind=checkpoint.kind,
+            )
+        except Exception:  # noqa: BLE001 - a private note never breaks a verdict
+            logger.debug("unfinished draft not recorded", exc_info=True)
+
     async def _fail_in_conn(
         self,
         conn,  # type: ignore[no-untyped-def]
@@ -1880,6 +1914,12 @@ class ActivityStepService:
                     "at": checkpoint.at,
                     "aid": attempt_id,
                 },
+            )
+            # 她的半截稿也进她的私密空间（只她自己知道）。规格 §3 说那里放「她自己
+            # 活动的草稿」——一次没成的尝试也是她的东西。与终态同一个事务：出现与
+            # 判定一起，不会有「判了失败、字却没记下」的半截状态。
+            await self._record_her_unfinished_draft(
+                conn, step_id=step_id, checkpoint=checkpoint
             )
         project_id = (
             await conn.execute(

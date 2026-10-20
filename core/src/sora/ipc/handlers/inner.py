@@ -77,7 +77,15 @@ async def _speak_the_line(ctx: Any, envelope: Envelope, thought_id: str) -> None
     if not conversation_id or getattr(ctx, "conversations", None) is None:
         return
     try:
-        line = await ctx.inner.shared_line(thought_id)
+        thought = await ctx.inner.shared_thought(thought_id)
+        if not thought:
+            return
+        if thought.get("kind") == "draft":
+            # 一段没写完的稿子不进对话：规格 §4.2 说被拒的贡献与超时截断的半截草稿
+            # 「不当作成品喂回模型」。用户仍然能在卡片里读到它——只是它不冒充她
+            # 说出口的一句话。
+            return
+        line = str(thought.get("content") or "")
         if not line:
             return
         message_id = await ctx.conversations.insert_message(

@@ -22,6 +22,54 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+#: 私密空间里放的是**一行**，不是一篇（与 life_day 的记录同一条纪律）。
+UNFINISHED_DRAFT_MAX_CHARS = 200
+
+#: 两种「没说完」的说法。都是事实，不是评价。
+_UNFINISHED_FRAMES = {
+    "partial_output": "我写到一半：",
+    "rejected_draft": "这版没写成，先收着：",
+}
+
+
+async def add_unfinished_draft_on(
+    conn: Any,
+    *,
+    actor: str,
+    content: str,
+    kind: str,
+) -> str:
+    """一次没成的尝试，也是她的东西：写进她的私密空间（只她自己知道）。
+
+    规格 §3：她的私密空间放「她对自己活动的草稿」。被拒的稿子、超时截断的半截，
+    都不是「没有」，而是「还没说完」——所以它们该在她的抽屉里，而不是只躺在排查用的
+    checkpoint 列里。
+
+    三条纪律：
+
+    - **必须是她写的**：actor 必须是 companion。用户自己写的东西不是她的心事
+      （规格 §3：不能保存无来源的用户事实；§9：私密空间不能成为隐藏用户事实的后门）。
+    - **正文是她的原文**：只加一句事实说明（「我写到一半：」），不替她多说别的
+      （person-voice 纪律：不替她多说话）。
+    - **有界**：私密空间放一行，不是一篇；正文取前若干字并标注截断。
+
+    返回新行 id；不该记时返回空串。
+    """
+    if actor != "companion":
+        return ""
+    text = str(content or "").strip()
+    if not text:
+        return ""
+    frame = _UNFINISHED_FRAMES.get(kind)
+    if frame is None:
+        return ""
+    line = f"{frame}{text}"
+    if len(line) > UNFINISHED_DRAFT_MAX_CHARS:
+        line = line[: UNFINISHED_DRAFT_MAX_CHARS - 1].rstrip() + "…"
+    row = await add_thought_on(conn, content=line, kind="draft")
+    return str(row["thought_id"])
+
+
 async def add_thought_on(
     conn: Any, *, content: str, kind: str = "note", visibility: str = "private"
 ) -> dict[str, Any]:
@@ -110,6 +158,27 @@ class InnerLifeStore:
                 },
             )
         return {"thought_id": thought_id, "decided": decided}
+
+    async def shared_thought(self, thought_id: str) -> dict[str, Any] | None:
+        """The shared row (kind + content), through the gate.
+
+        The KIND matters to the caller: an unfinished draft may be read but must
+        not be published as her utterance (spec §4.2), so the reader needs to
+        know which kind it is holding.
+        """
+        content = await self.public_export(thought_id)
+        if content is None:
+            return None
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT kind FROM inner_thoughts WHERE thought_id = :id"),
+                    {"id": thought_id},
+                )
+            ).first()
+        if row is None:
+            return None
+        return {"kind": str(row[0]), "content": content}
 
     async def shared_line(self, thought_id: str) -> str | None:
         """The line she let out, through the gate.
