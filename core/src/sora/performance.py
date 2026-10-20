@@ -467,6 +467,14 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
         ),
         PerformanceSpec(
+            "shell-inner-space-e2e",
+            "e2e_inner_space.py",
+            "her step preempted by the person speaking -> her private space",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
             "shell-model-failure-e2e",
             "e2e_model_failure.py",
             "the model failure and recovery surface",

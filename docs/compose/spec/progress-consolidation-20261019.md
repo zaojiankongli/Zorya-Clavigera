@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3250 passed / 9 skipped / 0 failed**（763.91s，P-46 那条链验完之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3250 passed / 9 skipped / 0 failed**（848.37s，P-47 那条链在真浏览器里跑通之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -12,7 +12,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 
 ## 0. 一览表（P-00…P-39，2026-07-20 汇总）
 
-**已闭（40 项）**——每一条的证据在下面各自的条目里：
+**已闭（41 项）**——每一条的证据在下面各自的条目里：
 
 | 项 | 一句话 | 闭于 |
 | --- | --- | --- |
@@ -54,6 +54,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | P-44 | 她提的那句，不能是一段没写完的稿子 | 2026-07-20 |
 | P-45 | 把这条链放到真浏览器里：先量到「哪一步够不着」 | 2026-07-20 |
 | P-46 | 那条链接，在「她自己的一个真步骤」上被验到了 | 2026-07-20 |
+| P-47 | 那条链在真浏览器里跑通了 | 2026-07-20 |
 
 **仍开（8 项）**——谁来做、卡在哪：
 
@@ -452,6 +453,14 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **代价**：多一次页读（只在两把钥匙冲突且第一把打不开时才发生）；其余路径不变。测试：`tests/test_database_key_rejected.py`（13 项，含「能打开的那把赢」「两把都打不开仍拒绝」「db_key_source 三种状态」）。
 - **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
+
+### P-47【P1，已真机跑通 2026-07-20】那条链**在真浏览器里**跑通了：她写到一半被抢断 → 她的抽屉 → 卡片上写着「还没写完」
+
+- **补的是最后那块证据**：P-45 量到「在浏览器里够不着」✓ —— 离线模型秒回 ✓，用户开口赶不上她写完 ✓。这一轮给旅程配了一个**本地模型替身**（core/scripts/e2e_inner_space.py + shell/e2e/inner-space.e2e.mjs ✓）：它把**她那个步骤的调用**拖慢 ✓，让用户的消息能落在她写到一半的时候 ✓ → 产品让出交互优先级 ✓ → 她的稿子进了抽屉 ✓ → 卡片上标着「还没写完」 ✓✓。
+- **为什么必须用替身**：这不是绕过什么，而是**赛跑需要时间** ✓（真实模型也是慢的 ✓）；替身只在本地 ✓，不连任何真服务 ✓。
+- **旅程也钉住了别的**：没有来源的步骤被 Core 拒绝 ✓（真边界 ✓）→ 她的抽屉仍然空 ✓（那一步够不着 ✓）；她的抽屉**默认收起** ✓（点开才看 ✓）。
+- **门禁**：新旅程 **15 步** ✓，并**登记进 perf_all** ✓（component=shell ✓）——不登记的旅程会烂掉 ✓（life-project 那条就是这么烂过的 ✓）。
+- **文档**：inner-voice-20261020.md §8；路线图 §11.5 增量。
 
 ### P-46【P1，已补测 2026-07-20】那条链接，在**她自己的一个真步骤**上被验到了
 

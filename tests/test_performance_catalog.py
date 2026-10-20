@@ -22,7 +22,7 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # (2026-07-20): the QQ channel had no end-to-end gate at all, and the float
     # window (a separate entry) had no journey -- which is how its send button came
     # to sit 19px below the viewport.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 35
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 36
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -49,6 +49,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "shell-cargo-test",
         "shell-appearance-e2e",
         "shell-life-project-e2e",
+        # Her private space: a step of hers preempted by the person speaking
+        # leaves her unfinished writing in her drawer (P-38/P-47).
+        "shell-inner-space-e2e",
         "shell-model-failure-e2e",
         "shell-copresence-shared-e2e",
         # The real-launch visibility probe: the ONLY check that would catch the shell

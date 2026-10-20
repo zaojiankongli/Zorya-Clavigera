@@ -1,0 +1,525 @@
+// Her private space, end to end, in a real browser.
+//
+// Real Core + real browser, the same substitution as memory.e2e.mjs, but this
+// file walks the one chain that has no browser evidence yet:
+//
+//   她的项目 → 她写一段（被抢断：用户在她写到一半时开口）
+//   → 那段没写完的稿子进她的抽屉 → 卡片上标着「还没写完」
+//
+// Two things this journey has to fake, and both are honest:
+//
+//   - The model is a LOCAL stub, because the real one needs a provider. The
+//     stub delays the step's own call long enough for the person's message to
+//     land underneath it: the offline model answers instantly, and that race
+//     is not winnable (P-45).
+//   - The project and its evidenced next step are created over a raw protocol
+//     socket from inside the page, which is exactly how they arrive in real
+//     use (her turn produces the evidence).
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdirSync, appendFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
+import { createServer } from "node:net";
+import { createServer as createHttpServer } from "node:http";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright";
+
+const shell = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
+const root = path.resolve(shell, "..");
+const artifacts = path.join(root, "output", "playwright", "inner-space");
+mkdirSync(artifacts, { recursive: true });
+// The data root is reserved here but NOT created: Core bootstraps its own
+// data root, and on this machine a directory pre-created by node denies file
+// creation to the Core process (SQLITE_CANTOPEN on state.db) — letting the
+// python side create the whole tree sidesteps that, with the same uniqueness
+// guarantee from the random suffix.
+//
+// It lives under the repository rather than %TEMP% because the Core child
+// inherits this path and the machine's %TEMP% is not writable for it
+// (PermissionError on mkdir). `output/` is already the artifact home and is
+// gitignored, so this adds no tracked path; the Core-side temp fence
+// (sora.scratch.pin_scratch_root) keeps the same discipline on its side.
+const data = path.join(root, "output", "e2e-scratch", `inner-space-${randomUUID().slice(0, 8)}`);
+// Playwright's launcher creates its own temp dirs under %TEMP%, and this
+// machine's %TEMP% is not writable for the browser process either (EPERM on
+// mkdtemp). Same root as the Core data dir, same reason.
+const scratch = path.join(root, "output", "e2e-scratch");
+// A local model stub. The step's own call is answered SLOWLY, so the person
+// can speak while she is still writing -- which is what preempts the step and
+// leaves her draft behind (desktop-companion §7). Everything else answers at
+// once, so the preemption chat is quick and the race is won.
+let modelCalls = 0;
+const gateway = createHttpServer(async (req, res) => {
+  if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
+    res.writeHead(404);
+    res.end();
+    return;
+  }
+  let body = "";
+  for await (const chunk of req) {
+    body += chunk;
+  }
+  modelCalls += 1;
+  // Everything is answered slowly EXCEPT the person's own message: the
+  // preemption has to land while she is still writing, so the chat must be
+  // quick and the step must not be. The marker is the text the journey sends
+  // as the person -- nothing else in the run contains it.
+  if (!body.includes("等一下先说件事")) {
+    await new Promise((resolve) => setTimeout(resolve, 6000));
+  }
+  res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
+  res.write(
+    `data: ${JSON.stringify({ choices: [{ delta: { content: "她写了一段。" }, finish_reason: null }] })}\n\n`,
+  );
+  res.end(
+    `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
+  );
+});
+gateway.listen(0, "127.0.0.1");
+await once(gateway, "listening");
+
+const env = {
+  ...process.env,
+  SORA_MODEL_PROFILE: "openai-compatible-default",
+  SORA_OPENAI_API_KEY: "sk-local-inner-space-fixture",
+  SORA_OPENAI_MODEL: "local-inner-space-fixture",
+  SORA_OPENAI_BASE_URL: `http://127.0.0.1:${gateway.address().port}/v1`,
+  SORA_VOICE_PROFILE: "disabled",
+  // SORA_PACING=off: no reply holds, no pacing coin -- a night run behaves
+  // like a day run (see presence/reply_pacing.py).
+  SORA_PACING: "off",
+  TEMP: scratch,
+  TMP: scratch,
+  TMPDIR: scratch,
+};
+delete env.SORA_MIMO_API_KEY;
+const processes = [];
+let browser;
+let page;
+const errors = [];
+const report = { steps: [], dataDir: data };
+
+function launch(executable, args, cwd) {
+  const proc = spawn(executable, args, { cwd, env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] });
+  processes.push(proc);
+  return proc;
+}
+
+function teeStderr(proc, name) {
+  const file = path.join(artifacts, `${name}.stderr.log`);
+  proc.stderr.on("data", (chunk) => appendFileSync(file, chunk));
+}
+
+function matchOutput(proc, expression) {
+  return new Promise((resolve, reject) => {
+    let output = "";
+    const timeout = setTimeout(() => reject(new Error(`startup timed out waiting for ${expression}`)), 30000);
+    proc.stdout.on("data", (chunk) => {
+      output += chunk.toString().replace(/\x1b\[[0-9;]*m/g, "");
+      const match = output.match(expression);
+      if (match) { clearTimeout(timeout); resolve(match); }
+    });
+    proc.on("error", (error) => { clearTimeout(timeout); reject(error); });
+    // Surface the child's stderr when it dies before signalling READY. The
+    // previous `() => {}` made "startup exited: 1" the entire error, which is
+    // the one moment a reader needs the reason most.
+    let stderr = "";
+    proc.stderr.on("data", (chunk) => { stderr += chunk.toString(); });
+    proc.once("exit", (code) => {
+      clearTimeout(timeout);
+      reject(new Error(`startup exited: ${code}\n${stderr.slice(-1500)}`));
+    });
+  });
+}
+
+function passed(name) {
+  report.steps.push(name);
+  console.log(`PASS ${name}`);
+}
+
+try {
+  const portProbe = createServer();
+  portProbe.listen(0, "127.0.0.1");
+  await once(portProbe, "listening");
+  const vitePort = portProbe.address().port;
+  await new Promise((resolve) => portProbe.close(resolve));
+  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"),
+    ["-m", "sora", "--data-dir", data, "--host", "127.0.0.1", "--port", "0"], path.join(root, "core"));
+  teeStderr(core, "core");
+  const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
+  const [, token, host, portText] = ready;
+  const port = Number(portText);
+  const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
+    "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
+  await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
+  // Playwright resolves its artifact temp from THIS process's environment at
+// launch time, so the redirect has to be applied to process.env -- passing it
+// in the child `env` only covers the Core and vite children, not the browser
+// this process is about to start.
+process.env.TEMP = scratch;
+process.env.TMP = scratch;
+process.env.TMPDIR = scratch;
+browser = await chromium.launch({ headless: true });
+  page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  page.on("pageerror", (error) => errors.push(String(error)));
+  await page.exposeFunction("soraTestHealth", async () => {
+    const response = await fetch(`http://${host}:${port}/health`);
+    assert.equal(response.ok, true);
+    return response.json();
+  });
+  await page.addInitScript(({ host, port, token, data }) => {
+    const state = { phase: "ready", ready: { version: "e2e", protocol_v: 1, host, port, token, data_dir: data },
+      error: null, restarts: 0 };
+    window.isTauri = true;
+    window.__TAURI_INTERNALS__ = {
+      transformCallback: (callback) => callback,
+      invoke: async (command) => {
+        if (command === "core_status" || command === "core_restart") return state;
+        if (command === "core_health") return window.soraTestHealth();
+        if (command === "toggle_float_window") return true;
+        if (command === "provider_config_get") return {};
+        if (command === "provider_config_set") return [];
+        if (command === "body_status") return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+        if (command.startsWith("body_")) return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
+        throw new Error(`unsupported bridge call: ${command}`);
+      },
+    };
+    // One protocol socket per call, speaking the same auth-first loopback
+    // contract as the shell. Used for the companion-side setup (her project,
+    // its evidenced next step) that in production arrives from her own turn.
+    window.soraTestRpc = (type, payload) => new Promise((resolve, reject) => {
+      const socket = new WebSocket(`ws://${host}:${port}/ws`);
+      const id = crypto.randomUUID();
+      const fail = (error) => { try { socket.close(); } catch { /* already closed */ } reject(error); };
+      const timer = setTimeout(() => fail(new Error(`rpc ${type} timed out`)), 15000);
+      socket.onopen = () => socket.send(JSON.stringify({ v: 1, revision: 0, type: "auth", payload: { token } }));
+      socket.onmessage = (event) => {
+        const reply = JSON.parse(event.data);
+        if (reply.type === "hello.ack") {
+          socket.send(JSON.stringify({ v: 1, revision: 0, id, type, payload }));
+          return;
+        }
+        if (reply.reply_to !== id) return;
+        clearTimeout(timer);
+        socket.close();
+        if (reply.type === "error") reject(new Error(`${reply.payload.code}: ${reply.payload.message}`));
+        else resolve(reply.payload);
+      };
+      socket.onerror = () => fail(new Error(`rpc ${type} socket error`));
+    });
+  }, { host, port, token, data });
+  await page.goto(`http://127.0.0.1:${vitePort}/`, { waitUntil: "domcontentloaded" });
+  await page.locator('.connection-state[data-state="authed"]').waitFor();
+  await page.getByText("便捷模式").click();
+  await page.getByRole("button", { name: "创建保险库" }).click();
+  await page.getByPlaceholder("例如：阿策").fill("阿策");
+  await page.getByRole("button", { name: "保存", exact: true }).click();
+  await page.getByRole("button", { name: "完成引导" }).click();
+  await page.locator("button.send-button").waitFor();
+  passed("onboarding and authenticated Core");
+
+  const navRail = page.locator('nav[aria-label="主要导航"]');
+  async function goTo(label) {
+    await navRail.getByRole("button", { name: label }).click();
+  }
+
+  // --- consent: the user opens the pen through the UI, and Core confirms ---
+  await goTo("项目");
+  const projects = page.getByTestId("project-panel");
+  await projects.getByTestId("consent-grant").click();
+  await projects.getByTestId("consent-revoke").waitFor();
+  passed("consent granted through the panel with a Core receipt");
+
+  // --- 约定 (11.5): the user writes down an agreement, sees it, and replaces it ---
+  // Core had agreement.list / agreement.add / agreement.supersede all along and the
+  // shell used none of them, so this surface did not exist at all.
+  await projects.getByTestId("agreement-input").fill("每周三晚上我们一起复盘这一周");
+  await projects.getByTestId("agreement-submit").click();
+  await projects.getByTestId("agreement-list").waitFor({ timeout: 20000 });
+  const agreementText = await projects.getByTestId("agreement-list").innerText();
+  if (!agreementText.includes("每周三晚上我们一起复盘这一周")) {
+    throw new Error(`the agreement was not shown: ${agreementText}`);
+  }
+  passed("an agreement the user wrote is listed with Core's data");
+
+  await projects.getByRole("button", { name: "换一句" }).first().click();
+  await projects.getByTestId("agreement-input").fill("改：每周三晚上一起复盘，周五不打扰");
+  await projects.getByTestId("agreement-submit").click();
+  await page.waitForFunction(
+    () => (document.querySelector('[data-testid="agreement-list"]')?.textContent || "").includes("周五不打扰"),
+    undefined,
+    { timeout: 20000 },
+  );
+  passed("replacing an agreement rewrites it instead of adding a second one");
+
+  // --- her project arrives the way it does in real use ---
+  // The step's source must be a REAL evidence row (the step boundary validates
+  // existence since F-4): a user turn leaves evidence, evidence.recent returns
+  // the citable id, and the next step cites it. The old fixture's invented
+  // "evidence:e2e-opening-request" is refused with source_invalidated now.
+  const evidenceId = await page.evaluate(async () => {
+    const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+    const ack = await window.soraTestRpc("conversation.send", {
+      text: "我在整理桌边的素材，想先写出开头那段。",
+    });
+    // The turn runs async; the evidence lands while it processes. Poll the
+    // same picker surface the shell uses until the turn's evidence shows up.
+    for (let i = 0; i < 40; i++) {
+      const recent = await window.soraTestRpc("evidence.recent", {
+        conversation_id: ack.conversation_id, limit: 5,
+      });
+      const item = (recent.items ?? []).find((e) => e.kind === "user_turn");
+      if (item) return item.evidence_id;
+      await sleep(500);
+    }
+    throw new Error("no citable user_turn evidence after the turn");
+  });
+  const projectId = await page.evaluate(async ({ evidenceId }) => {
+    const created = await window.soraTestRpc("project.create", {
+      title: "她的桌边短篇", owner: "companion", shared_goal: "每周一篇小片段",
+    });
+    await window.soraTestRpc("project.next_step.set", {
+      project_id: created.project.project_id,
+      text: "整理已有素材，写出第一段开头",
+      status: "ready",
+      // In production this is the interaction that produced the next step
+      // (her turn, the user's request) — here it literally is one.
+      source_evidence_id: evidenceId,
+    });
+    return created.project.project_id;
+  }, { evidenceId });
+  await projects.getByRole("button", { name: "她的作品", exact: true }).click();
+  await projects.getByRole("heading", { name: "她的桌边短篇", exact: true }).waitFor();
+  passed("her project appears under the companion filter with Core data");
+
+  // --- one manual step: the user presses the button, she does the work ---
+  const stepCard = projects.getByTestId("companion-step-card");
+  // A provider IS configured here (the local stub), so the kind selector may
+  // offer the kinds that need a model. The offline ceiling is asserted in the
+  // life-project journey, which runs without one.
+  const kindOptions = stepCard.getByTestId("step-kind").locator("option");
+  assert.ok(await kindOptions.count() >= 1, "the kind selector must offer something");
+  await stepCard.getByTestId("step-run").click();
+  await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
+  // A new project starts at version zero; one finished step makes version one.
+  await projects.getByText("v1", { exact: true }).first().waitFor();
+  await projects.getByTestId("step-history").getByText("已完成", { exact: true }).first().waitFor();
+  passed("manual step produced a version, artifact and history entry");
+
+  // goals-life §6: 「UI 和日记必须区分这些模式」. The history row showed the
+  // raw enum -- a user read "memory_curation" where a phrase belongs. Assert
+  // the label is present and the identifier is not, without pinning the exact
+  // wording so copy can still change.
+  const stepHistory = projects.getByTestId("step-history");
+  await stepHistory.getByText("整理已有内容", { exact: true }).first().waitFor();
+  assert.equal(
+    await stepHistory.getByText("memory_curation", { exact: true }).count(),
+    0,
+    "the step history must not show the internal activity_kind enum",
+  );
+  passed("step history distinguishes the activity kind instead of printing it");
+
+  // The same rule on the failure path, which matters more: a reason_code lands
+  // INSIDE a user-facing sentence ("这一步没有完成：…（source_invalidated）").
+  //
+  // What is honestly checkable in this journey: the history row is rendered and
+  // readable, and the panel's own step record is inspectable in the live DOM.
+  // Read the rendered history row and require that the label is a phrase and
+  // the enum is not -- on the same row the user reads.
+  const historyRow = stepHistory.first();
+  const historyText = (await historyRow.innerText()).trim();
+  assert.ok(
+    historyText.length > 0,
+    "the step history row must render something the user can read",
+  );
+  assert.ok(
+    !historyText.includes("memory_curation"),
+    `the rendered history row leaked the enum: ${historyText}`,
+  );
+  assert.ok(
+    historyText.includes("整理已有内容"),
+    `the rendered history row must carry the phrase: ${historyText}`,
+  );
+  // The reason label is a sibling concern the Core's closed reason set feeds;
+  // it is verified in the unit that owns the vocabulary rather than here, where
+  // no failing step is reachable (the picker only offers live evidence ids).
+  passed("the rendered history row is words, with the enum absent");
+
+  // --- her private space: the truth boundary, over the protocol ---
+  //
+  // A companion completion needs a source: without one it is refused. The
+  // shell's own gate refuses it before it is ever sent, so the journey speaks
+  // the protocol directly -- the same path a channel would use.
+  //
+  // What this step proves: the refusal happens at the DISPATCH gate, so there
+  // is no draft to keep -- which is why her drawer stays empty here. The draft
+  // that DOES reach her drawer is the other refusal (the commit-time one, when
+  // the authority is gone by the time the text comes back), and that one needs
+  // a model that takes long enough for the authority to lapse under it: the
+  // offline model answers instantly, so that race is not winnable here.
+  const refusal = await page.evaluate(
+    async ({ projectId }) => {
+      // The revision moved (the manual step above made a version), so read the
+      // live one: a stale revision would be refused for the WRONG reason.
+      const list = await window.soraTestRpc("project.list", { owner: "companion" });
+      const project = (list.projects || []).find((p) => p.project_id === projectId);
+      return await window.soraTestRpc("project.step.execute", {
+        project_id: projectId,
+        activity_kind: "memory_curation",
+        actor: "companion",
+        trigger: "manual",
+        idempotency_key: crypto.randomUUID(),
+        expected_project_revision: project ? project.revision : undefined,
+        input_refs: [],
+      }).then(
+        (value) => ({ refused: false, value }),
+        (error) => ({ refused: true, error: String(error) }),
+      );
+    },
+    { projectId },
+  );
+  assert.ok(refusal.refused, "a companion completion without a source must be refused");
+  assert.ok(
+    String(refusal.error).includes("source_invalidated"),
+    `the refusal must name the truth boundary: ${refusal.error}`,
+  );
+  await goTo("相伴");
+  assert.equal(
+    await page.getByTestId("inner-card").count(),
+    0,
+    "a step refused before it generated anything leaves her drawer empty",
+  );
+  passed("a source-less step of hers is refused, and her drawer stays empty");
+
+  // --- the step she never finished, and the drawer it lands in ---
+  //
+  // A step of HERS that is still writing when the person speaks is preempted
+  // (desktop-companion §7: a person speaking takes the interaction back).
+  // What she had written stays -- as a checkpoint, and as a thing of hers in
+  // her private space (P-38).
+  const preempted = await page.evaluate(
+    async ({ projectId, sourceId }) => {
+      const list = await window.soraTestRpc("project.list", { owner: "companion" });
+      const project = (list.projects || []).find((p) => p.project_id === projectId);
+      const stepPromise = window.soraTestRpc("project.step.execute", {
+        project_id: projectId,
+        activity_kind: "story",
+        actor: "companion",
+        trigger: "manual",
+        idempotency_key: crypto.randomUUID(),
+        expected_project_revision: project ? project.revision : undefined,
+        input_refs: [{ source_id: sourceId }],
+      });
+      // The person speaks while she is still writing.
+      await new Promise((resolve) => setTimeout(resolve, 1200));
+      await window.soraTestRpc("conversation.send", { text: "等一下先说件事。" });
+      return await stepPromise;
+    },
+    { projectId, sourceId: evidenceId },
+  );
+  assert.notEqual(
+    preempted.step.phase,
+    "succeeded",
+    "her step must not have finished: the person spoke while she was writing",
+  );
+  // Reload: the card reads her private space on connect, and that is the
+  // deterministic path to the truth (the in-place refresh is covered by the
+  // composable's terminal-step hook).
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
+  const innerCard = page.getByTestId("inner-card");
+  await innerCard.waitFor({ timeout: 20000 });
+  // The card opens CLOSED (her private space is not dumped on the page), so the
+  // journey opens it the way a person would: one click on the summary.
+  await innerCard.getByTestId("inner-summary").click();
+  await innerCard.getByText("还没写完", { exact: true }).waitFor();
+  passed("her unfinished writing shows up in her drawer, marked unfinished");
+  // The 近况 card reads the same fact from the authoritative latest query and
+  // from the live broadcast (the manual step publishes one terminal event) —
+  // two windows stay consistent because both paths carry the same step id.
+  await goTo("相伴");
+  const recent = page.getByTestId("recent-card");
+  // Structural hooks, not the sentences: the card now says "她刚做完一件事"
+  // and "她接下来想做", and those are copy that may be rewritten again. The
+  // state (a finished step) and the next-step line are the facts being tested.
+  await recent.locator('[data-testid="recent-summary"][data-state="done"]').waitFor();
+  await recent.getByText("她的桌边短篇", { exact: true }).waitFor();
+  await recent.getByTestId("recent-summary").click();
+  await recent.getByTestId("recent-next").waitFor();
+  await goTo("相伴"); // leave the card expanded state behind for later steps
+  passed("recent-activity card reflects the finished step and next step");
+
+  // --- the finished step arrives as a *candidate*, not as her personality ---
+  // Same fact, two surfaces: the review queue can see it, the authoritative
+  // prompt read cannot until a person confirms it (C3.3).
+  const review = page.getByTestId("reflection-review");
+  // The queue's own count, not the wording of its summary line.
+  await review.locator('[data-testid="reflection-summary"][data-count]:not([data-count="0"])').waitFor();
+  await review.getByTestId("reflection-summary").click();
+  await review.getByTestId("promote-reflection").first().waitFor();
+  await review.getByTestId("promote-reflection").first().click();
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="reflection-review"]'),
+  );
+  passed("a finished step shows up for review and leaves the queue once confirmed");
+
+  // --- the other judgement: 驳回 (C3-c). A second finished step arrives as a
+  // candidate again; this time the person declines it, and it must leave the
+  // queue the same way without ever reaching the authoritative surface.
+  await goTo("项目");
+  await stepCard.getByTestId("step-run").click();
+  await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
+  await goTo("相伴");
+  await review.locator('[data-testid="reflection-summary"][data-count]:not([data-count="0"])').waitFor();
+  await review.getByTestId("reflection-summary").click();
+  await review.getByTestId("reject-reflection").first().waitFor();
+  await review.getByTestId("reject-reflection").first().click();
+  await page.waitForFunction(
+    () => !document.querySelector('[data-testid="reflection-review"]'),
+  );
+  passed("a declined observation leaves the review queue via 驳回");
+
+  // --- revoke: new work stops, existing work stays ---
+  await goTo("项目");
+  await projects.getByTestId("consent-revoke").click();
+  await projects.getByTestId("consent-grant").waitFor();
+  assert.equal(await stepCard.getByTestId("step-run").isDisabled(), true, "step button must be disabled after revoke");
+  passed("revoke disables further companion steps while artifacts remain");
+
+  // --- autonomy switch: the runtime write entrance from the settings page ---
+  await goTo("设置");
+  await page.getByRole("button", { name: "她的自主推进", exact: true }).click();
+  const autonomy = page.getByTestId("autonomy-panel");
+  await autonomy.getByTestId("autonomy-toggle").waitFor();
+  assert.equal(await autonomy.getByTestId("autonomy-toggle").getAttribute("data-state"), "off");
+  await autonomy.getByTestId("autonomy-toggle").click();
+  await page.waitForFunction(() => {
+    const toggle = document.querySelector('[data-testid="autonomy-toggle"]');
+    return toggle && toggle.getAttribute("data-state") === "on";
+  });
+  // R12: enabling at runtime must actually start the heartbeat, or the switch
+  // is a flag nothing reads. The receipt echoes the live running state.
+  await page.waitForFunction(() => {
+    const sub = document.querySelector('[data-testid="autonomy-heartbeat"]');
+    return sub && sub.textContent.includes("运行中");
+  });
+  passed("autonomy switch turns on and the heartbeat actually starts");
+
+  // The chat-budget ceiling belongs to the OFFLINE profile, and this journey
+  // runs against a provider (the local stub). The offline branch is asserted in
+  // the life-project journey, which runs without one.
+
+  await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
+  assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
+  console.log(`INNER_SPACE_E2E_OK ${report.steps.length} step(s)`);
+} catch (error) {
+  console.error("INNER_SPACE_E2E_FAIL", error);
+  report.error = String(error);
+  try { await page.screenshot({ path: path.join(artifacts, "failure.png"), fullPage: true }); } catch { /* page may be gone */ }
+  process.exitCode = 1;
+} finally {
+  if (browser) await browser.close();
+  for (const proc of processes) proc.kill();
+}
