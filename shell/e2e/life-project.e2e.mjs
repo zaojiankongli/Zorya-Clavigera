@@ -302,6 +302,52 @@ browser = await chromium.launch({ headless: true });
   // it is verified in the unit that owns the vocabulary rather than here, where
   // no failing step is reachable (the picker only offers live evidence ids).
   passed("the rendered history row is words, with the enum absent");
+
+  // --- her private space: the truth boundary, over the protocol ---
+  //
+  // A companion completion needs a source: without one it is refused. The
+  // shell's own gate refuses it before it is ever sent, so the journey speaks
+  // the protocol directly -- the same path a channel would use.
+  //
+  // What this step proves: the refusal happens at the DISPATCH gate, so there
+  // is no draft to keep -- which is why her drawer stays empty here. The draft
+  // that DOES reach her drawer is the other refusal (the commit-time one, when
+  // the authority is gone by the time the text comes back), and that one needs
+  // a model that takes long enough for the authority to lapse under it: the
+  // offline model answers instantly, so that race is not winnable here.
+  const refusal = await page.evaluate(
+    async ({ projectId }) => {
+      // The revision moved (the manual step above made a version), so read the
+      // live one: a stale revision would be refused for the WRONG reason.
+      const list = await window.soraTestRpc("project.list", { owner: "companion" });
+      const project = (list.projects || []).find((p) => p.project_id === projectId);
+      return await window.soraTestRpc("project.step.execute", {
+        project_id: projectId,
+        activity_kind: "memory_curation",
+        actor: "companion",
+        trigger: "manual",
+        idempotency_key: crypto.randomUUID(),
+        expected_project_revision: project ? project.revision : undefined,
+        input_refs: [],
+      }).then(
+        (value) => ({ refused: false, value }),
+        (error) => ({ refused: true, error: String(error) }),
+      );
+    },
+    { projectId },
+  );
+  assert.ok(refusal.refused, "a companion completion without a source must be refused");
+  assert.ok(
+    String(refusal.error).includes("source_invalidated"),
+    `the refusal must name the truth boundary: ${refusal.error}`,
+  );
+  await goTo("相伴");
+  assert.equal(
+    await page.getByTestId("inner-card").count(),
+    0,
+    "a step refused before it generated anything leaves her drawer empty",
+  );
+  passed("a source-less step of hers is refused, and her drawer stays empty");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

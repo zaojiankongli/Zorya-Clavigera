@@ -336,6 +336,11 @@ export function useCompanion() {
     // review surface re-reads here — from the same authoritative query, not from
     // the broadcast body, which carries no reflections.
     if (step.phase === "succeeded") void refreshReflectionCandidates();
+    // A step of HERS that did not finish leaves a draft in her private space
+    // (P-38). The step's terminal event is the only signal the shell gets, so
+    // this is where her drawer gets re-read -- otherwise the card would keep
+    // showing a state that stopped being true.
+    void refreshInnerThoughts();
   }
 
   // C3-b: observations she produced from real work, waiting for someone to agree
