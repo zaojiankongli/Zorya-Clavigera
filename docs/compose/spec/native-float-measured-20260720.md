@@ -165,7 +165,7 @@ cargo test **57 passed**（+1 项源码形状断言：读回那段用的是「�
 **仍然不能自动测的那一格**（脚本自己在日志里写明）：窗口跟不跟手。Win32 模态拖动只跟随
 物理鼠标，程序化移光标会被系统忽略——**要人用手拖一次**。
 
-## 10. 但这个自检**从来没跑通过**（P-53）
+## 10. 但这个自检**从来没跑通过**（P-53）——**这一条后来被推翻了**（P-54）
 
 上一段把它固化成「原生自检」（scripts/native_selfcheck.ps1 ✓：启动**打包后的** exe ✓，用
 Win32 读它自己窗口的样式位 ✓，逐项 PASS/FAIL ✓，失败非零退出 ✓）——**但它从来没真正跑通
@@ -177,6 +177,18 @@ Win32 读它自己窗口的样式位 ✓，逐项 PASS/FAIL ✓，失败非零�
 里不该多出 test-data-native-probe 与 debug.log ✓）。
 
 它现在至少**分得清**「跑不了」（退出码 2 ✓）与「检查没过」（退出码 1 ✓）✓。
+
+> **P-54 的更正（2026-07-21）**：上面两条判断**都不成立**。
+> ① **它跑通过**：`dist/native-selfcheck2.txt`（2026-10-20 16:16，包 22）最后一行就是
+> `SELFCHECK_OK`。
+> ② **`SELFCHECK_SKIPPED` 证明不了「类型没加载」**：类型加载在 try 之前，真失败的话日志里
+> 一行 `SELFCHECK_SKIPPED` 都不会有。真正的原因是 CodeDom 建带 ACL 的编译临时目录被拒
+> （ERROR_ACCESS_DENIED），而且**只在「venv python → powershell」这条链上**发生——也就是
+> 打包流程唯一真正用的那条链。
+>
+> 现在的样子：探针是 **scripts/native_selfcheck.py**（ctypes，不需要编译器），
+> **16 项全过**，并且**已经挂进打包流程**。见
+> docs/compose/spec/native-selfcheck-real-20260721.md。
 
 ## 11. 来源
 

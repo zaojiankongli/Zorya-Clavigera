@@ -28,6 +28,15 @@ REPO = Path(__file__).resolve().parents[1]
 SHELL_EXE = REPO / "shell" / "src-tauri" / "target" / "release" / "sora-shell.exe"
 CORE_DIR = REPO / "core" / "dist" / "sora-core"
 DEFAULT_OUT = REPO / "dist" / "sora-portable"
+#: The native self-check (P-54). It launches the PACKAGED app and reads its real
+#: window styles, so a broken native layer cannot ship as "ready".
+#:
+#: It is a Python probe, not a PowerShell script: the first version compiled its
+#: Win32 helpers with Add-Type, and CodeDom's temp directory (created with an
+#: explicit ACL) is denied under this machine's venv python -- the one interpreter
+#: that calls this script. ctypes needs no compiler, so the probe runs from here.
+SELFCHECK_SCRIPT = REPO / "scripts" / "native_selfcheck.py"
+SELFCHECK_LOG = REPO / "dist" / "native-selfcheck-packaging.txt"
 
 #: 1) clean data root + the machine's real provider config, so the model works.
 #: The config lives at %LOCALAPPDATA%\\Sora\\config\\provider-env.json -- the app's own
@@ -84,8 +93,9 @@ README = """早空 Sora —— 免安装测试包（P-06 实测用）
   4. 设置 → 隐私与保险库：能否看到数据库是否加密、有没有转换入口；锁定/解锁是否正常。
   5. 能不能切到悬浮窗；头像是否常驻、不反复重载。
   6. 退出后重开一次，是否仍然正常（第二次启动是最容易出问题的地方）。
-7. 原生层可以机器自检（在仓库根目录跑）：
-   powershell -NoProfile -ExecutionPolicy Bypass -File scripts\native_selfcheck.ps1 -Package <这个文件夹>
+7. 原生层可以机器自检：打包时已经自动跑过一遍（结果在仓库的
+   dist\native-selfcheck-packaging.txt），也可以在仓库根目录再跑一次：
+   uv run --project core python scripts\native_selfcheck.py --package <这个文件夹>
    它会启动这个包，量浮窗的无边框/常驻置顶/不占任务栏/穿透，并逐项给 PASS/FAIL。
 
 出问题时要什么
@@ -101,6 +111,68 @@ README = """早空 Sora —— 免安装测试包（P-06 实测用）
 """
 
 
+def run_native_selfcheck(package_dir: Path, *, timeout_s: int) -> int:
+    """Measure the packaged app's native window layer (P-54).
+
+    The self-check launches the PACKAGED exe and reads its real window styles:
+    topmost, no taskbar button, click-through, drag. Its exit codes mean
+    different things and must not be collapsed into one:
+
+      0  every check ran and passed
+      1  a check failed      -> the native layer is broken
+      2  the reading was never taken (the probe could not be set up, or the app
+         could not be launched) -- nobody measured anything
+      3  the probe ran, but some checks were skipped (a dependency was missing)
+
+    Exit 2 is NOT a pass. In the default mode the packaging still succeeds and
+    says out loud that the native layer was NOT verified; in strict mode it
+    fails, because the caller asked for the reading.
+    """
+    if not SELFCHECK_SCRIPT.exists():
+        print("native self-check script is missing: " + str(SELFCHECK_SCRIPT), file=sys.stderr)
+        return 2
+    argv = [
+        sys.executable,
+        str(SELFCHECK_SCRIPT),
+        "--package",
+        str(package_dir),
+        "--out",
+        str(SELFCHECK_LOG),
+    ]
+    try:
+        from sora.subproc import run_bounded
+    except ImportError:
+        # Plain `python scripts/package_portable.py` (no uv) still works: the
+        # helper itself only needs the standard library.
+        sys.path.insert(0, str(REPO / "core" / "src"))
+        try:
+            from sora.subproc import run_bounded
+        except ImportError as exc:
+            print("cannot run the native self-check: " + str(exc), file=sys.stderr)
+            return 2
+    result = run_bounded(argv, cwd=REPO, timeout_s=timeout_s)
+    if result.timed_out:
+        print(
+            "native self-check timed out after " + str(timeout_s) + "s", file=sys.stderr
+        )
+        return 2
+    for line in (result.stdout or "").strip().splitlines():
+        print("  " + line)
+    code = result.returncode
+    if code == 0:
+        print("native self-check: OK (" + str(SELFCHECK_LOG) + ")")
+    elif code == 1:
+        print("native self-check: FAILED -- the native layer is broken", file=sys.stderr)
+    elif code == 2:
+        print(
+            "native self-check: could not run here -- nothing was measured",
+            file=sys.stderr,
+        )
+    else:
+        print("native self-check: partial -- some checks were skipped", file=sys.stderr)
+    return code
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -108,6 +180,21 @@ def main(argv: list[str] | None = None) -> int:
         type=Path,
         default=DEFAULT_OUT,
         help="output directory (default: dist/sora-portable)",
+    )
+    parser.add_argument(
+        "--selfcheck",
+        choices=("auto", "on", "off"),
+        default="auto",
+        help=(
+            "run the native self-check against the package that was just built: "
+            "auto (default) runs it and reports, on requires it to pass, off skips it"
+        ),
+    )
+    parser.add_argument(
+        "--selfcheck-timeout",
+        type=int,
+        default=300,
+        help="seconds the native self-check may take (default: 300)",
     )
     args = parser.parse_args(argv)
     out: Path = args.out.resolve()
@@ -159,6 +246,32 @@ def main(argv: list[str] | None = None) -> int:
     frozen_exe = out / "core" / "dist" / "sora-core" / "sora-core.exe"
     print(f"  frozen core: {frozen_exe.stat().st_size} bytes")
     print(f"  total bytes: {total}")
+
+    # The native layer is part of the product, so it is measured on the package
+    # that was just built -- not on a dev build. "Could not run" and "ran and
+    # failed" are kept apart: only the second one blocks the package.
+    if args.selfcheck != "off":
+        code = run_native_selfcheck(out, timeout_s=args.selfcheck_timeout)
+        if code == 1:
+            print(
+                "the native layer failed its self-check -- do not ship this package",
+                file=sys.stderr,
+            )
+            return 1
+        if code == 2:
+            print(
+                "the native layer was NOT verified (the self-check could not run here)",
+                file=sys.stderr,
+            )
+            if args.selfcheck == "on":
+                return 2
+        elif code == 3:
+            print(
+                "the native layer was only PARTIALLY verified (some checks skipped)",
+                file=sys.stderr,
+            )
+            if args.selfcheck == "on":
+                return 3
     return 0
 
 

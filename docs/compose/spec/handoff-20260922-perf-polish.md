@@ -9903,3 +9903,59 @@ sealed 与"解锁前必须开引擎"的先后。**本轮未改一行产品代码
 
 
 
+
+
+## 6.169 原生自检终于能跑了——而 P-53 写下来的原因是错的（2026-07-21）
+
+上一节（P-53）把原生自检挂进打包流程，没挂成，并且写下「下一轮要修两处：① 它自己的
+类型加载；② 它把数据目录建在包里」。这一节把两处都修了，**并且推翻了 P-53 的一条结论**。
+
+**先说被推翻的那条。** P-53 写「它**没能加载 Win32 类型**（SELFCHECK_SKIPPED），也就是说
+**这个自检从来没有真正跑通过**」。两处都对不上：
+
+- **它跑通过**：`dist/native-selfcheck2.txt`（2026-10-20 16:16，包 22）最后一行就是
+  `SELFCHECK_OK`。
+- **`SELFCHECK_SKIPPED` 证明不了「类型没加载」**：类型加载在 try **之前**，真失败的话脚本
+  会直接死在 `Add-Type` 上，日志里**一行 `SELFCHECK_SKIPPED` 都不会有**。当时没有人读那句
+  `ERROR:` 的原文——**结论是猜的**。
+
+**真原因（实测）**：`Add-Type` 走 CodeDom，而 CodeDom 用**带显式 ACL 的方式**建编译临时
+目录；这一步被拒：`Win32Exception: A required privilege is not held by the client`
+（ERROR_ACCESS_DENIED），栈顶是 `TempFileCollection.CreateTempDirectoryWithAce`。
+它**只在一种调用链上**发生：
+
+| 调用链 | Add-Type |
+| --- | --- |
+| venv python → powershell | **失败**（E_ACCESSDENIED） |
+| system python → powershell | 成功 |
+| venv python → powershell → csc.exe | 成功（编译器本身没被挡） |
+
+**打包流程用的正是 venv python**（`uv run --project core`）——所以自检在**唯一真正需要它的
+那条路上**必然报「跑不了」。
+
+**修法**：探针从 PowerShell 换成 **scripts/native_selfcheck.py**（ctypes，不需要编译器、
+不需要临时目录、不需要 ACL；旧的 .ps1 删掉）。检查项、日志格式、退出码保持原样，
+并多了一种退出码 3（**量了但有跳过**）。探针的数据目录改到**包外**，并**拒绝**任何落在包里
+的数据目录。
+
+**顺带挖出「拖动那一项原来是飘的」**：改写后头两次 `drag.input_reaches` 是红的。读回现场
+才看清：合成点击确实注入了、也确实落在浮窗上，**但浮窗不是前台窗口**——后台窗口里的
+WebView2 收不到指针事件。修法：点之前把浮窗提到前台（前台锁会拒绝 `SetForegroundWindow`，
+所以再试 `SwitchToThisWindow`），**并把结果读回来核对**；拿不到前台时报 **SKIP** 而不是
+FAIL。改完之后连跑三次全过。
+
+**读数**：自检 **16 项全过**（包 30 连跑 3 次 + 包 31 由打包流程带出来，共 4 次全绿）；
+打包流程 `--selfcheck auto|on|off` 已接上，**「没过」拒绝出包、「没量到」只喊一声**；
+新增 `tests/test_native_selfcheck.py`（9 项）与 `tests/test_temp_root.py` 的 1 项回归。
+
+**顺带两个真发现**：① 应用把 **Windows 组件**（微软拼音输入法）的 `debug.log` 与一个字面量
+`%SystemDrive%` 目录写进了**安装目录**——ADR-09 的「不写安装目录」目前**没有完全成立**，
+下一片处理；② `pin_scratch_root()` 在没有 home 目录时**抛异常**（`Path.home()` 抛
+RuntimeError，而候选列表是先算齐再逐个试的）——一个便利函数把门禁带崩了，已改成惰性求值
+并补了回归测试。
+
+**边界**：窗口跟不跟手那一格仍然要人用手拖一次；自检需要桌面会话（无头时是退出码 2「没量到」）；
+测的是这台机器（Win11、单显示器、DPI 144、有输入法在场），干净机/多屏/别的缩放/签名都没测。
+
+详见 `docs/compose/spec/native-selfcheck-real-20260721.md`。
+

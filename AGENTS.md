@@ -99,6 +99,10 @@ uv run python scripts/shell_build.py
 # 五条旅程都在 perf_all 的门里（e2e_memory / e2e_ui / e2e_appearance /
 # e2e_life_project / e2e_model_failure）；单跑某一条：uv run python scripts/e2e_ui.py
 uv run python scripts/e2e_memory.py
+# 原生层自检（量打包后浮窗的原生行为：置顶/不占任务栏/穿透/拖动）：
+#   uv run --project core python scripts/native_selfcheck.py --package dist\sora-portable-N
+#   打包流程自带这一步：scripts/package_portable.py（--selfcheck auto|on|off）；
+#   退出码 0=全过 / 1=有没过 / 2=没量到 / 3=有跳过 —— 「没量到」不是「通过」
 # 冻结：powershell -ExecutionPolicy Bypass -File scripts/build_core_exe.ps1
 #   （不带 -ExecutionPolicy Bypass，默认策略会以「not digitally signed」拒绝，
 #     构建根本没开始；这条命令 2026-10-17 实测才补上）
