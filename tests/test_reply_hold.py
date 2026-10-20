@@ -234,15 +234,30 @@ async def test_hold_vocabulary_stays_about_presence() -> None:
     ) is not None
     companion = SHELL_COMPANION.read_text(encoding="utf-8")
     # A hold's reason is a fact about HER schedule, so it must never become an
-    # optional field a message carries into the shell. The check used to be a raw
-    # substring ("reason?: string" not in companion), which also matched PREFIXED
-    # names: the sealed-window slice (W1, 2026-10-19) added
-    # `startup_block_reason?: string | null` -- Core's own closed-set vocabulary for
-    # "startup is waiting for the vault unlock" -- and the fence tripped on it.
-    # That is a false positive, not a leak (measured: this is the ONLY line in the
-    # file containing "reason?:"), so the fence is narrowed to the bare field it
-    # meant to forbid while prefixed names stay legal.
-    assert not re.search(r"(?<![A-Za-z0-9_])reason\?:", companion), (
-        "the shell must not carry an optional bare `reason` field: holds are "
+    # optional field a MESSAGE carries into the shell.
+    #
+    # This fence has been narrowed twice, and both times for the same reason: it
+    # was scanning the WHOLE file, so it kept catching fields that have nothing
+    # to do with holds.
+    #
+    #   1. it used to be a raw substring ("reason?: string" not in companion),
+    #      which also matched PREFIXED names: the sealed-window slice (W1,
+    #      2026-10-19) added `startup_block_reason?: string | null` -- Core's own
+    #      closed-set vocabulary -- and the fence tripped on it.
+    #   2. P-62 (2026-07-21) added a goal's recorded why
+    #      (`reason?: string | null` on the goal row, and the reason a goal is
+    #      abandoned with) -- a DIFFERENT fact, in a different type.
+    #
+    # So the fence is now scoped to the type it always meant: the MESSAGE type.
+    # A goal's recorded why is allowed (P-62 needs it to say WHY a goal was
+    # given up on); a message may not carry a bare optional reason.
+    start = companion.index("export type ChatMessage = {")
+    message_type = companion[start : companion.index("\n};", start)]
+    assert not re.search(r"(?<![A-Za-z0-9_])reason\?:", message_type), (
+        "a message must not carry an optional bare `reason` field: holds are "
         "presence facts, not something the surface renders"
+    )
+    # The fence must still bite -- otherwise "narrowed" would just mean "off".
+    assert re.search(r"(?<![A-Za-z0-9_])reason\?:", "  reason?: string;"), (
+        "the fence's own pattern no longer matches the field it forbids"
     )
