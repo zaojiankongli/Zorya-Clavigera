@@ -1449,7 +1449,7 @@ class RunController:
             """Settle the current bubble; the next one waits its beat."""
             nonlocal assembled
             await _flush_partial()
-            await self._store.set_message_status(
+            bubble_created_at = await self._store.set_message_status(
                 burst["id"], MessageStatus.COMPLETE.value
             )
             await self._emit(
@@ -1461,6 +1461,9 @@ class RunController:
                     "content": burst["text"],
                     "status": MessageStatus.COMPLETE.value,
                     "run_id": run_id,
+                    # The row's own stamp (P-57): the shell shows the message's
+                    # time from the same source it will show after a reload.
+                    "created_at": bubble_created_at,
                 },
             )
             burst["last_id"] = burst["id"]
@@ -1618,7 +1621,7 @@ class RunController:
                         await _burst_flush_tail()
                         await _flush_partial()
                         final_id, final_text = _final_bubble()
-                        await self._store.set_message_status(
+                        failed_created_at = await self._store.set_message_status(
                             final_id,
                             MessageStatus.ERROR.value,
                             content=final_text + "\n（流式超时）",
@@ -1637,6 +1640,7 @@ class RunController:
                                 "status": RunStatus.ERROR.value,
                                 "message_id": final_id,
                                 "error": "stream timeout",
+                                "created_at": failed_created_at,
                             },
                         )
                     return
@@ -1756,7 +1760,7 @@ class RunController:
                 # turn (paragraph breaks included) even when it shipped as
                 # several messages.
                 final_id, final_text = _final_bubble()
-                await self._store.complete_run(
+                completed = await self._store.complete_run(
                     run_id=run_id,
                     message_id=final_id,
                     conversation_id=conversation_id,
@@ -1774,6 +1778,10 @@ class RunController:
                     "seq": seq,
                     "text": "",
                     "done": True,
+                    # Core's own stamp for the message (P-57): the shell used to
+                    # fall back to the moment the event ARRIVED, so the time on a
+                    # message changed when the page was reloaded.
+                    "created_at": completed.message_created_at,
                 }
                 if turn_audio_b64 is not None:
                     # Optional fields only on omni turns: text-model payloads
@@ -1796,6 +1804,7 @@ class RunController:
                         "role": "assistant",
                         "content": final_text,
                         "status": MessageStatus.COMPLETE.value,
+                        "created_at": completed.message_created_at,
                     },
                 )
                 # Her own words that hold something back become her private
@@ -1813,7 +1822,9 @@ class RunController:
                 await _burst_flush_tail()
                 await _flush_partial()
                 final_id, _ = _final_bubble()
-                await self._store.set_message_status(final_id, MessageStatus.CANCELLED.value)
+                cancelled_created_at = await self._store.set_message_status(
+                    final_id, MessageStatus.CANCELLED.value
+                )
                 run = await self._store.get_run(run_id)
                 if run and run.status not in {RunStatus.CANCELLED.value, RunStatus.COMPLETE.value}:
                     await self._store.set_run_status(run_id, RunStatus.CANCELLED.value, ended=True)
@@ -1824,6 +1835,7 @@ class RunController:
                         "conversation_id": conversation_id,
                         "status": RunStatus.CANCELLED.value,
                         "message_id": final_id,
+                        "created_at": cancelled_created_at,
                     },
                 )
         except Exception as exc:  # noqa: BLE001
@@ -1836,7 +1848,9 @@ class RunController:
                 await _burst_flush_tail()
                 await _flush_partial()
                 final_id, _ = _final_bubble()
-                await self._store.set_message_status(final_id, MessageStatus.ERROR.value)
+                failed_created_at = await self._store.set_message_status(
+                    final_id, MessageStatus.ERROR.value
+                )
                 await self._store.set_run_status(
                     run_id, RunStatus.ERROR.value, error=str(exc), ended=True
                 )
@@ -1848,6 +1862,7 @@ class RunController:
                         "status": RunStatus.ERROR.value,
                         "message_id": final_id,
                         "error": str(exc),
+                        "created_at": failed_created_at,
                     },
                 )
         finally:

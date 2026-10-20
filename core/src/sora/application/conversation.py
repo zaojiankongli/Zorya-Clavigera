@@ -45,6 +45,20 @@ def _utc_now() -> str:
 
 
 @dataclass(frozen=True, slots=True)
+class CompletedRun:
+    """What the terminal write of one assistant turn produced (P-57).
+
+    message_created_at is the ROW's own stamp -- the same value the history
+    read returns. It travels back so the shell can show the message's time
+    from the same source it will show after a reload, instead of stamping the
+    moment the event arrived (two sources, two answers).
+    """
+
+    evidence_id: str
+    message_created_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class MessageRow:
     id: str
     conversation_id: str
@@ -294,18 +308,34 @@ class ConversationStore:
 
     async def set_message_status(
         self, message_id: str, status: str, content: str | None = None
-    ) -> None:
+    ) -> str:
+        """Settle one message row and hand back the row's own stamp.
+
+        The returned created_at is the SAME value the history read gives
+        (P-57): a message that was written at 10:00 must not show 10:00:12
+        live and 10:00 after a reload. RETURNING keeps it one statement --
+        the terminal write is on the hot path, and a second SELECT per reply
+        would be a second round trip for a value the row already holds.
+        """
         async with self._engine.begin() as conn:
             if content is None:
-                await conn.execute(
-                    text("UPDATE messages SET status = :s WHERE id = :id"),
+                result = await conn.execute(
+                    text(
+                        "UPDATE messages SET status = :s WHERE id = :id"
+                        " RETURNING created_at"
+                    ),
                     {"s": status, "id": message_id},
                 )
             else:
-                await conn.execute(
-                    text("UPDATE messages SET status = :s, content = :c WHERE id = :id"),
+                result = await conn.execute(
+                    text(
+                        "UPDATE messages SET status = :s, content = :c"
+                        " WHERE id = :id RETURNING created_at"
+                    ),
                     {"s": status, "c": content, "id": message_id},
                 )
+            row = result.first()
+        return str(row[0]) if row is not None else ""
 
     @staticmethod
     async def _insert_evidence_on(
@@ -350,7 +380,7 @@ class ConversationStore:
         media_assets: list[dict] | None = None,
         produced_by: str | None = None,
         evidence_content: str | None = None,
-    ) -> str:
+    ) -> CompletedRun:
         """Atomically persist a completed assistant message, run and evidence.
 
         A successful stream already has all text in memory.  Writing the final
@@ -369,7 +399,7 @@ class ConversationStore:
             json.dumps(media_assets, ensure_ascii=False) if media_assets else None
         )
         async with self._engine.begin() as conn:
-            await conn.execute(
+            updated = await conn.execute(
                 text(
                     """
                     UPDATE messages
@@ -377,6 +407,7 @@ class ConversationStore:
                         modality = :modality, media_assets = :assets,
                         produced_by = :produced_by
                     WHERE id = :id
+                    RETURNING created_at
                     """
                 ),
                 {
@@ -388,6 +419,7 @@ class ConversationStore:
                     "produced_by": produced_by,
                 },
             )
+            message_row = updated.first()
             await conn.execute(
                 text(
                     """
@@ -412,7 +444,10 @@ class ConversationStore:
                 content=evidence_content if evidence_content is not None else content,
                 created_at=now,
             )
-        return evidence_id
+        return CompletedRun(
+            evidence_id=evidence_id,
+            message_created_at=str(message_row[0]) if message_row is not None else "",
+        )
 
     async def history(
         self, conversation_id: str, limit: int = 100, *, for_model: bool = False

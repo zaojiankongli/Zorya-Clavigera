@@ -568,6 +568,23 @@ browser = await chromium.launch({ headless: true });
     .waitFor({ timeout: 20000 });
   passed("she offers what she is holding back, and says it when you accept");
 
+  // --- the time on a message has ONE source (P-57) ---
+  //
+  // The live bubble used to carry the moment the event ARRIVED, while the
+  // reloaded history read the row's own created_at -- so the time on a
+  // message CHANGED when the page was reloaded. Core now hands its own stamp
+  // over, and the same text must survive the reload.
+  const timeBefore = await page.locator('[data-testid="chat-time"]').last().innerText();
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
+  const timeAfter = await page.locator('[data-testid="chat-time"]').last().innerText();
+  assert.equal(
+    timeAfter,
+    timeBefore,
+    "the time on a message must not change when the page reloads",
+  );
+  passed("a message's time is the same live and after a reload");
+
   await goTo("相伴");
   const focusCard = page.getByTestId("her-focus");
   await focusCard.waitFor({ timeout: 20000 });

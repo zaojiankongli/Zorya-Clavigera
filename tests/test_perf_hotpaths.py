@@ -379,7 +379,7 @@ async def test_complete_run_uses_one_terminal_sql_batch(engine: AsyncEngine) -> 
 
     counter = _Counter()
     counter.attach(engine)
-    evidence_id = await store.complete_run(
+    completed = await store.complete_run(
         run_id=run_id,
         message_id=message_id,
         conversation_id=conversation_id,
@@ -391,7 +391,10 @@ async def test_complete_run_uses_one_terminal_sql_batch(engine: AsyncEngine) -> 
     # for assistant evidence, all inside ConversationStore.complete_run's
     # single transaction.
     assert counter.count == 3
-    assert evidence_id
+    assert completed.evidence_id
+    # The row's own stamp comes back with the same statement (RETURNING), not
+    # with an extra SELECT: the terminal write is on the hot path.
+    assert completed.message_created_at
 
 
 async def test_cancel_active_run_does_not_repeat_terminal_recovery(engine: AsyncEngine) -> None:

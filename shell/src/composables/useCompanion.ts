@@ -1023,6 +1023,12 @@ export function useCompanion() {
         // success-path end of the run, so the message stops streaming here.
         if (p.done) {
           message.status = "complete";
+          // Core's own stamp for this message (P-57). Without it the bubble
+          // kept the moment the event ARRIVED, while the reloaded history
+          // showed the row's created_at -- so the time on a message changed
+          // when the page was reloaded. One fact, one source.
+          const stamped = p.created_at as string | undefined;
+          if (stamped) message.at = stamped;
           // Omni turn (stage 1): speech already exists — play it directly and
           // mark the message spoken so the chained-TTS watcher never fires
           // (voice-architecture §2.2: one speech authority per turn).
@@ -1040,9 +1046,14 @@ export function useCompanion() {
         const incoming = p.content == null ? undefined : stripInjectedFences(String(p.content));
         // ``deferred`` rows are waiting, not an event: the shell renders a
         // parked user message exactly like a sent one.
-        if (message) Object.assign(message, { content: incoming ?? message.content, status: p.status ?? message.status });
-        else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming, at: (p as unknown as { created_at?: string }).created_at ?? new Date().toISOString() });
-        else messages.value.push({ ...(p as unknown as ChatMessage), at: (p as unknown as { created_at?: string }).created_at ?? new Date().toISOString() });
+        const stamped = (p as unknown as { created_at?: string }).created_at;
+        if (message) {
+          Object.assign(message, { content: incoming ?? message.content, status: p.status ?? message.status });
+          // Core's stamp wins over the arrival time (P-57): the same source the
+          // reloaded history uses.
+          if (stamped) message.at = stamped;
+        } else if (incoming != null) messages.value.push({ ...(p as unknown as ChatMessage), content: incoming, at: stamped ?? new Date().toISOString() });
+        else messages.value.push({ ...(p as unknown as ChatMessage), at: stamped ?? new Date().toISOString() });
         syncActiveRun();
         // P-33: she may have just said something she is holding back. Re-read
         // her private space in the same breath, so the card is there when she
@@ -1064,6 +1075,10 @@ export function useCompanion() {
             if (message.role !== "assistant" || message.status !== "streaming") continue;
             if (message.id === p.message_id || (runId && message.run_id === runId)) {
               message.status = state;
+              // The row's own stamp, so a failed turn reads the same live and
+              // after a reload (P-57).
+              const stamped = p.created_at as string | undefined;
+              if (stamped) message.at = stamped;
               matched = true;
               // Measured 2026-10-19 on the packaged build: a provider timeout leaves
               // the assistant row EMPTY with status error, and rendering only the
