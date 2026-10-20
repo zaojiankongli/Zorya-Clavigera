@@ -212,6 +212,17 @@ impl BodyWindows for NativeBodyWindows<'_> {
         {
             return Err(format!("{} window did not become visible", window.label()));
         }
+        // 真机读数（2026-07-20）：浮窗**显示之后**，平台会按默认把「不进任务栏」那
+        // 两位算回来（显示前 ex=0x198，显示后 ex=0x40118 → 又占任务栏了）。所以显示
+        // 完成后要再按一次。
+        //
+        // 这一步**不**让 show 失败：窗口已经可见了，任务栏上多一个按钮是外观问题，
+        // 不是一个「窗口没出来」的失败——但它会被如实记下来，不悄悄咽掉。
+        if surface == BodySurface::Float {
+            if let Err(error) = apply_float_skip_taskbar(&window) {
+                eprintln!("[shell] float skip-taskbar not applied after show: {error}");
+            }
+        }
         Ok(())
     }
 
@@ -236,6 +247,12 @@ impl BodyWindows for NativeBodyWindows<'_> {
         window
             .set_always_on_top(enabled)
             .map_err(|e| e.to_string())?;
+        // 置顶这一步同样会把「不进任务栏」那两位恢复成默认（真机读数：ex 0x198 ->
+        // 0x40118）。浮窗的两个原生特征——常驻置顶、不占任务栏——必须**一起**成立，
+        // 所以这里把任务栏那两位再按一次。
+        if let Err(error) = apply_float_skip_taskbar(&window) {
+            eprintln!("[shell] float skip-taskbar not applied after always-on-top: {error}");
+        }
         if window.is_always_on_top().map_err(|e| e.to_string())? != enabled {
             return Err("float window did not apply always-on-top".into());
         }
@@ -1500,6 +1517,53 @@ fn apply_webview_data_dir_override(data_root: &std::path::Path) {
     }
 }
 
+/// 让浮窗**不进任务栏**，并把扩展样式读回来核对。
+///
+/// 真机读数（2026-07-20）：tauri.conf.json 里写了 skipTaskbar: true，但平台给浮窗的
+/// 扩展样式是 WS_EX_APPWINDOW（=占一个任务栏位置）而不是 WS_EX_TOOLWINDOW（=不进
+/// 任务栏）——配置与平台不一致，桌面伴侣会在任务栏上留一个按钮。
+///
+/// Tauri 没有 skip-taskbar 的 getter（与鼠标穿透一样：注释里写着「exposes no
+/// getter」），所以唯一诚实的核对方式就是**直接读扩展样式本身**：设完不看读数，
+/// 等于没做。
+#[cfg(windows)]
+fn apply_float_skip_taskbar(window: &tauri::WebviewWindow) -> Result<(), String> {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
+    };
+    // Tauri 的 set_skip_taskbar 也调一次，好让它自己的状态与平台一致。
+    window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
+    let hwnd = window.hwnd().map_err(|e| e.to_string())?;
+    // 但**不靠它**：真机读数（2026-07-20）显示，Tauri 那次调用之后扩展样式一点没变
+    // （ex 仍是 0x40118，带着 WS_EX_APPWINDOW = 占任务栏位置）。所以这里自己动那两
+    // 个位——Windows 认这个位——并且**读回来核对**：「我们要求过」不等于「它发生了」。
+    unsafe {
+        let mut ex = GetWindowLongW(hwnd.0 as *mut std::ffi::c_void, GWL_EXSTYLE) as u32;
+        ex |= WS_EX_TOOLWINDOW;
+        ex &= !WS_EX_APPWINDOW;
+        SetWindowLongW(
+            hwnd.0 as *mut std::ffi::c_void,
+            GWL_EXSTYLE,
+            ex as i32,
+        );
+    }
+    let ex = unsafe { GetWindowLongW(hwnd.0 as *mut std::ffi::c_void, GWL_EXSTYLE) } as u32;
+    let tool_window = ex & WS_EX_TOOLWINDOW != 0;
+    let app_window = ex & WS_EX_APPWINDOW != 0;
+    if !tool_window || app_window {
+        return Err(format!(
+            "float window did not apply skip-taskbar (ex=0x{ex:X})"
+        ));
+    }
+    Ok(())
+}
+
+/// 非 Windows 上没有任务栏这回事，直接成功。
+#[cfg(not(windows))]
+fn apply_float_skip_taskbar(_window: &tauri::WebviewWindow) -> Result<(), String> {
+    Ok(())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let root = data_root();
@@ -1551,6 +1615,13 @@ pub fn run() {
             }
         })
         .setup(|app| {
+            // 浮窗是桌面伴侣，不该在任务栏上占一个位置：配置里写了 skipTaskbar，
+            // 平台没照做（真机读数 2026-07-20），所以这里显式要一次，并且读回核对。
+            if let Some(float) = app.get_webview_window("float") {
+                if let Err(error) = apply_float_skip_taskbar(&float) {
+                    eprintln!("[shell] float skip-taskbar not applied: {error}");
+                }
+            }
             let show = MenuItem::with_id(app, "show", "显示主窗", true, None::<&str>)?;
             let float = MenuItem::with_id(app, "float", "显示浮窗", true, None::<&str>)?;
             let recover = MenuItem::with_id(app, "recover", "恢复桌面交互", true, None::<&str>)?;
@@ -2557,5 +2628,43 @@ mod webview_data_dir_wiring_tests {
             between.contains("apply_webview_data_dir_override(&root)"),
             "run() must call apply_webview_data_dir_override BEFORE tauri::Builder -- a webview built without it is the very failure this slice fixes"
         );
+    }
+}
+
+#[cfg(test)]
+mod float_skip_taskbar_tests {
+    // 真机读数（2026-07-20，Windows 11 真机 + 打包后的 exe）说：配置里写了
+    // skipTaskbar: true，平台给浮窗的扩展样式却是 WS_EX_APPWINDOW（占任务栏位置）
+    // 而不是 WS_EX_TOOLWINDOW（不进任务栏）——桌面伴侣会在任务栏上留一个按钮。
+    //
+    // 单测证明不了运行时（那要真启动 + 真窗口），但能证明**接线没被悄悄摘掉**，
+    // 并且提醒后来的人：这里必须**读回核对**，不能只设不验。
+    #[test]
+    fn the_setup_asks_the_float_to_leave_the_taskbar() {
+        let src = include_str!("../src/lib.rs");
+        let setup_at = src.find(".setup(|app| {").expect("setup hook must exist");
+        let after = &src[setup_at..(setup_at + 1500).min(src.len())];
+        assert!(
+            after.contains("apply_float_skip_taskbar"),
+            "the setup hook must ask the float to leave the taskbar"
+        );
+    }
+
+    #[test]
+    fn the_helper_sets_it_and_reads_the_extended_style_back() {
+        let src = include_str!("../src/lib.rs");
+        let at = src
+            .find("fn apply_float_skip_taskbar")
+            .expect("the helper must exist");
+        let helper = &src[at..(at + 1600).min(src.len())];
+        for needle in [
+            "set_skip_taskbar(true)",
+            "GetWindowLongW",
+            "GWL_EXSTYLE",
+            "WS_EX_TOOLWINDOW",
+            "WS_EX_APPWINDOW",
+        ] {
+            assert!(helper.contains(needle), "the helper must use {needle}");
+        }
     }
 }
