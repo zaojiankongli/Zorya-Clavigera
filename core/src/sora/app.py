@@ -32,6 +32,7 @@ from sora.application.life_loop import (
     run_agenda_sweep,
     run_care_offer_producer,
     run_goal_wait_producer,
+    run_inner_share_producer,
     run_life_producers,
     run_schedule_exception_producer,
     surface_new_candidates,
@@ -986,6 +987,14 @@ async def assemble_runtime(
     # ``act`` candidate here would be refused at the gate -- the exact shape C3
     # left behind. Registered through the same registry, so the heartbeat still
     # names no producer.
+    # She has something she wants to say (inner-life §6, the self-sharing half).
+    # The candidate carries no text: only the id of the thought, so the line
+    # itself still has to leave through the gate.
+    async def _run_inner_share(now, initiatives, inner):  # type: ignore[no-untyped-def]
+        return await run_inner_share_producer(
+            now=now, initiatives=initiatives, inner=inner
+        )
+
     async def _run_goal_wait(now, goals, initiatives):  # type: ignore[no-untyped-def]
         # Only speaks when no other producer did this tick. §5's selection
         # decides what she would work on; it must not outrank a real stall or a
@@ -1040,6 +1049,16 @@ async def assemble_runtime(
             producer_id="goal_wait",
             handler=_run_goal_wait,
             requires=("goals", "initiatives"),
+        )
+    )
+    # She has something she wants to say: the other half of inner-life §6
+    # ("self-sharing"). The proposal carries NO text -- only the id of the
+    # thought -- so the line itself still has to leave through the gate.
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="inner_share",
+            handler=_run_inner_share,
+            requires=("initiatives", "inner"),
         )
     )
     # The schedule exception is a side effect, not a candidate: the tick loop

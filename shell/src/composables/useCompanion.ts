@@ -230,6 +230,7 @@ export const initiativeKindLabel = (kind: string) =>
     project_follow_up: "跟进项目",
     intention_due: "到期约定",
     project_next_step_stalled: "跟进项目",
+    inner_share: "想跟你说",
   })[kind] ?? kind;
 
 /**
@@ -489,6 +490,15 @@ export function useCompanion() {
     initiativeBusy.value = true;
     initiativeError.value = "";
     try {
+      // She proposed to tell you something: accepting it IS what lets the line
+      // leave her private space. So the share comes FIRST -- the line goes out
+      // through the gate and she says it in the conversation -- and the decision
+      // then closes the proposal. A refusal shares nothing.
+      if (accept) {
+        const candidate = initiativeCandidates.value.find((c) => c.candidate_id === candidateId);
+        const thoughtId = (candidate?.payload as { thought_id?: string } | undefined)?.thought_id;
+        if (thoughtId) await shareThought(thoughtId);
+      }
       await send("initiative.decide", { candidate_id: candidateId, accept }, ["initiative.state"]);
       const next = { ...initiativeVerdicts.value };
       delete next[candidateId];

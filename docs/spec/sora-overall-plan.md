@@ -3950,6 +3950,15 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 断言）。**未证明**：拖动、点击穿透开启后的那一档、干净机/其它缩放/多屏、艺术验收。详见
 [native-float-measured](../compose/spec/native-float-measured-20260720.md)。
 
+**再补一段（P-40，2026-07-20 夜）**：规格 §6 的「自我分享」那一半——**她有一句想跟你说**。
+新增一个 producer（心跳的**登记表**里加一条）：读她的私密空间、挑**她压得最久**的那条、提
+一条 inner_share 提议（**载荷只有 id，理由只有「我有一句想跟你说」**——正文仍只从那道闸
+出来）；壳侧「接受」时**先分享、再落定**，于是她在对话里说出口。六道检查（relevance /
+timing / share_policy / privacy / user_burden / truthfulness）拆给各处已有的闸。门禁
+tests/test_inner_share_proposal.py（5 项）。**未做**：没有「她压了多久」的时间闸；被拒的
+那件事不会再提（产品决定）；这条提议是给用户的——她的私密内容仍进不了她的提示。详见
+[she-wants-to-say](../compose/spec/she-wants-to-say-20260720.md)。
+
 **再补一段（P-39，2026-07-20 夜）**：私密空间**会广播**——她在 A 窗口点「现在说」，B
 窗口的卡也必须跟着变（否则两个窗口对同一件事的答案不一样）。Core 在分享/收回后广播
 inner.state（两份名单），壳收到就重读。门禁 tests/test_inner_broadcast.py（3 项）。

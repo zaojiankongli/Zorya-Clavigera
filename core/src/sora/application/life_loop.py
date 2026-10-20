@@ -388,6 +388,71 @@ async def run_care_offer_producer(
     )
 
 
+INNER_SHARE_KIND = "inner_share"
+#: 她一次只提一件事：多件一起提，就不像是「有一句想说」了。
+INNER_SHARE_MAX = 1
+
+
+async def run_inner_share_producer(
+    *,
+    now: datetime,
+    initiatives: Any,
+    inner: Any = None,
+) -> ProducerReport:
+    """她有一句想跟你说（inner-life §6 的「自我分享」那一半）。
+
+    规格 §6 说分享要过 relevance / timing / share_policy / privacy /
+    user_burden / truthfulness 六道检查。这一片把它们拆给各处已有的闸：
+
+    - **privacy**：只提**她自己的**私密空间（用户的东西不是她的心事，inner-life
+      §3/§9）；
+    - **truthfulness**：提议里**不带正文**——只说「我有一句想跟你说」；正文仍然只
+      从那道闸出来（你答应了，她才说出口）；
+    - **timing / user_burden**：现有的提议闸管（安静时段、冷却、每日额度）——这一条
+      提议走同一道闸；
+    - **relevance**：她确实有还没说出口的话（不是凭空想起）。
+
+    Zero-Provider：纯读 + propose()，与其他 producer 同一套纪律。
+    """
+
+    if inner is None or initiatives is None:
+        return ProducerReport()
+    try:
+        thoughts = await inner.list_private(limit=5)
+    except Exception:  # noqa: BLE001 - a broken read means no proposal today
+        logger.warning("inner share: private space read failed", exc_info=True)
+        return ProducerReport()
+    if not thoughts:
+        return ProducerReport()
+    seen = {
+        payload.get("thought_id")
+        for payload in await initiatives.candidate_payloads(INNER_SHARE_KIND)
+    }
+    proposed: list[dict[str, Any]] = []
+    kinds: list[str] = []
+    for thought in reversed(thoughts):  # the one she has held longest goes first
+        thought_id = str(thought.get("thought_id") or "")
+        if not thought_id or thought_id in seen:
+            continue
+        candidate = await initiatives.propose(
+            kind=INNER_SHARE_KIND,
+            reason="我有一句想跟你说",
+            payload={"thought_id": thought_id},
+            now=now,
+        )
+        proposed.append(candidate)
+        kinds.append(INNER_SHARE_KIND)
+        if len(proposed) >= INNER_SHARE_MAX:
+            break
+    return ProducerReport(
+        proposed=len(proposed),
+        skipped_existing=0,
+        skipped_no_source=0,
+        kinds=tuple(kinds),
+        candidates=tuple(proposed),
+    )
+
+
 async def run_agenda_sweep(*, now: datetime, agenda: Any) -> ProducerReport:
     """Close commitments that missed their window (goals-life §7).
 
