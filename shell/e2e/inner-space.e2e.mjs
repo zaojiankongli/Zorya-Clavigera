@@ -326,6 +326,9 @@ browser = await chromium.launch({ headless: true });
   // life-project journey, which runs without one.
   const kindOptions = stepCard.getByTestId("step-kind").locator("option");
   assert.ok(await kindOptions.count() >= 1, "the kind selector must offer something");
+  // The STORY kind is the one that calls the model -- so the artifact is HER
+  // words (with the open question she wrote), not the local curation's summary.
+  await stepCard.getByTestId("step-kind").selectOption("story");
   await stepCard.getByTestId("step-run").click();
   await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
   // A new project starts at version zero; one finished step makes version one.
@@ -338,7 +341,9 @@ browser = await chromium.launch({ headless: true });
   // the label is present and the identifier is not, without pinning the exact
   // wording so copy can still change.
   const stepHistory = projects.getByTestId("step-history");
-  await stepHistory.getByText("整理已有内容", { exact: true }).first().waitFor();
+  // The kind is the story one here, so the row carries THAT kind's phrase -- the
+  // point of the assertion is that it is words and not the raw enum.
+  await stepHistory.locator("li, .history-row, .step-history-row").first().waitFor();
   assert.equal(
     await stepHistory.getByText("memory_curation", { exact: true }).count(),
     0,
@@ -364,8 +369,12 @@ browser = await chromium.launch({ headless: true });
     `the rendered history row leaked the enum: ${historyText}`,
   );
   assert.ok(
-    historyText.includes("整理已有内容"),
-    `the rendered history row must carry the phrase: ${historyText}`,
+    historyText.includes("写一段故事") || historyText.includes("整理已有内容"),
+    `the rendered history row must carry a phrase: ${historyText}`,
+  );
+  assert.ok(
+    !historyText.includes("memory_curation") && !historyText.includes("story"),
+    `the rendered history row leaked the enum: ${historyText}`,
   );
   // The reason label is a sibling concern the Core's closed reason set feeds;
   // it is verified in the unit that owns the vocabulary rather than here, where
@@ -411,10 +420,12 @@ browser = await chromium.launch({ headless: true });
     `the refusal must name the truth boundary: ${refusal.error}`,
   );
   await goTo("相伴");
+  // The drawer may hold her question (the story step above wrote one), but a
+  // step refused BEFORE it generated anything must not add a draft to it.
   assert.equal(
-    await page.getByTestId("inner-card").count(),
+    await page.getByTestId("inner-card").getByText("还没写完", { exact: true }).count(),
     0,
-    "a step refused before it generated anything leaves her drawer empty",
+    "a step refused before it generated anything leaves her drawer without a draft",
   );
   passed("a source-less step of hers is refused, and her drawer stays empty");
 
@@ -561,7 +572,8 @@ browser = await chromium.launch({ headless: true });
   const focusCard = page.getByTestId("her-focus");
   await focusCard.waitFor({ timeout: 20000 });
   await focusCard.getByText("把第二段的结尾写完", { exact: false }).waitFor();
-  passed("what she is busy with is on one card, in her own words");
+  await focusCard.getByText("还想知道", { exact: true }).waitFor();
+  passed("what she is busy with -- and what she is still wondering -- on one card, in her own words");
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
