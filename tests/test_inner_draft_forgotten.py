@@ -29,7 +29,7 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 async def engine(tmp_path: Path):
     eng = await create_engine(tmp_path / "forget.db")
     applied = await apply_migrations(eng)
-    assert "0053_inner_thought_source" in applied
+    assert "0054_inner_thought_source" in applied
     yield eng
     await dispose_engine(eng)
 

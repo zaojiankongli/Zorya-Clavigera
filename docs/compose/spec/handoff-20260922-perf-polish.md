@@ -5825,7 +5825,7 @@ STALE CLAIMS (1):
 **这条本身值得记**：那道门的设计意图就是"新迁移必须同时改三处"，本次漏掉的正是
 第三处（本节补行）。计数纪律见 6.122 结尾。
 
-新增 `0053_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
+新增 `0054_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
 她的半截稿要能被忘掉（P-42），读面得知道它来自哪一步。
 
 当前迁移计划包含 **53 个迁移项**（本节即当前计数的声明处，迁移清单

@@ -147,7 +147,7 @@ GOAL_OWNER_MIGRATION_ID = "0047_goal_owner"
 GOAL_SUCCESS_CRITERIA_MIGRATION_ID = "0048_goal_success_criteria"
 PROJECT_DISAGREEMENTS_MIGRATION_ID = "0049_project_disagreements"
 LIFE_DAY_MIGRATION_ID = "0050_life_day"
-INNER_THOUGHT_SOURCE_MIGRATION_ID = "0053_inner_thought_source"
+INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
 CAPABILITY_FINGERPRINT_MIGRATION_ID = "0052_capability_schema_fingerprint"
 SKILL_BODY_FINGERPRINT_MIGRATION_ID = "0053_skill_body_fingerprint"
@@ -203,10 +203,10 @@ MIGRATION_IDS: tuple[str, ...] = (
     GOAL_SUCCESS_CRITERIA_MIGRATION_ID,
     PROJECT_DISAGREEMENTS_MIGRATION_ID,
     LIFE_DAY_MIGRATION_ID,
-    INNER_THOUGHT_SOURCE_MIGRATION_ID,
     ASSERTION_REVISION_MIGRATION_ID,
     CAPABILITY_FINGERPRINT_MIGRATION_ID,
     SKILL_BODY_FINGERPRINT_MIGRATION_ID,
+    INNER_THOUGHT_SOURCE_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -655,10 +655,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (GOAL_SUCCESS_CRITERIA_MIGRATION_ID, _apply_0048_goal_success_criteria),
         (PROJECT_DISAGREEMENTS_MIGRATION_ID, _apply_0049_project_disagreements),
         (LIFE_DAY_MIGRATION_ID, _apply_0050_life_day),
-    (INNER_THOUGHT_SOURCE_MIGRATION_ID, _apply_0053_inner_thought_source),
         (ASSERTION_REVISION_MIGRATION_ID, _apply_0051_assertion_revision),
         (CAPABILITY_FINGERPRINT_MIGRATION_ID, _apply_0052_capability_schema_fingerprint),
         (SKILL_BODY_FINGERPRINT_MIGRATION_ID, _apply_0053_skill_body_fingerprint),
+        (INNER_THOUGHT_SOURCE_MIGRATION_ID, _apply_0054_inner_thought_source),
     )
 
 
@@ -2926,7 +2926,7 @@ async def _apply_0050_life_day(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_life_day_tables(conn)
 
 
-async def _apply_0053_inner_thought_source(conn) -> None:  # type: ignore[no-untyped-def]
+async def _apply_0054_inner_thought_source(conn) -> None:  # type: ignore[no-untyped-def]
     """inner_thoughts learns which step a draft of hers came from (P-42).
 
     A private thought that holds a draft of hers must stop being readable the
