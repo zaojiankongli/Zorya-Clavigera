@@ -84,6 +84,20 @@ SRCCOPY = 0x00CC0020
 INPUT_MOUSE = 0
 LEFTDOWN = 0x0002
 LEFTUP = 0x0004
+#: MOUSEEVENTF_* -- the input-queue way to move the mouse. SetCursorPos
+#: teleports the cursor; it does NOT put a MOVE through the queue the way a
+#: physical mouse does, and a caption drag follows the queue.
+WM_NCLBUTTONDOWN = 0x00A1
+HTCAPTION = 2
+MOUSEEVENTF_MOVE = 0x0001
+MOUSEEVENTF_ABSOLUTE = 0x8000
+MOUSEEVENTF_VIRTUALDESK = 0x4000
+#: GetSystemMetrics for the virtual screen (the ABSOLUTE coordinates are
+#: normalized over it, not over the primary monitor).
+SM_XVIRTUALSCREEN = 76
+SM_YVIRTUALSCREEN = 77
+SM_CXVIRTUALSCREEN = 78
+SM_CYVIRTUALSCREEN = 79
 
 
 def _require_windows() -> None:
@@ -233,6 +247,23 @@ class Win32:
             ctypes.c_int,
         ]
         self.SendInput.restype = wintypes.UINT
+
+        self.PostMessageW = u32.PostMessageW
+        self.PostMessageW.argtypes = [
+            wintypes.HWND,
+            ctypes.c_uint,
+            ctypes.c_ssize_t,
+            ctypes.c_ssize_t,
+        ]
+        self.PostMessageW.restype = wintypes.BOOL
+
+        self.ScreenToClient = u32.ScreenToClient
+        self.ScreenToClient.argtypes = [wintypes.HWND, ctypes.POINTER(_POINT)]
+        self.ScreenToClient.restype = wintypes.BOOL
+
+        self.GetSystemMetrics = u32.GetSystemMetrics
+        self.GetSystemMetrics.argtypes = [ctypes.c_int]
+        self.GetSystemMetrics.restype = ctypes.c_int
 
         self.GetForegroundWindow = u32.GetForegroundWindow
         self.GetForegroundWindow.argtypes = []
@@ -390,6 +421,49 @@ class Win32:
 
     def foreground_hwnd(self) -> int:
         return int(self.GetForegroundWindow())
+
+    def post_caption_drag(self, hwnd: int) -> bool:
+        """Post the caption drag the way tao does (P-59 diagnostic).
+
+        tao's Windows drag is: ReleaseCapture, then PostMessage(WM_NCLBUTTONDOWN,
+        HTCAPTION). Windows answers that with its own caption-drag loop, and the
+        loop moves the window on the mouse moves that reach it.
+
+        Posting it here -- from the probe, with the button already down -- asks
+        the platform directly whether the loop follows a mouse move at all,
+        without the app's own path in between.
+        """
+        point = _POINT()
+        self.GetCursorPos(self._ctypes.byref(point))
+        client = _POINT(point.x, point.y)
+        self.ScreenToClient(hwnd, self._ctypes.byref(client))
+        lparam = ((client.y & 0xFFFF) << 16) | (client.x & 0xFFFF)
+        return bool(self.PostMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION, lparam))
+
+    def move_mouse(self, x: int, y: int) -> bool:
+        """Move the cursor with an injected mouse MOVE -- not SetCursorPos.
+
+        SetCursorPos teleports the cursor; the move never goes through the
+        input queue the way a physical mouse's move does. A caption drag
+        (WM_NCLBUTTONDOWN's modal loop) follows the window with the moves
+        that come through the queue -- so a probe that wants to measure
+        "does the window follow" has to inject them that way.
+
+        The ABSOLUTE coordinates are normalized over the VIRTUAL screen
+        (MOUSEEVENTF_VIRTUALDESK), not over the primary monitor.
+        """
+        left = int(self.GetSystemMetrics(SM_XVIRTUALSCREEN))
+        top = int(self.GetSystemMetrics(SM_YVIRTUALSCREEN))
+        width = int(self.GetSystemMetrics(SM_CXVIRTUALSCREEN))
+        height = int(self.GetSystemMetrics(SM_CYVIRTUALSCREEN))
+        if width <= 0 or height <= 0:
+            return False
+        item = _INPUT()
+        item.type = INPUT_MOUSE
+        item.mi.dx = int((x - left) * 65535 / max(1, width - 1))
+        item.mi.dy = int((y - top) * 65535 / max(1, height - 1))
+        item.mi.dwFlags = MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK
+        return self.SendInput(1, self._ctypes.byref(item), self._ctypes.sizeof(_INPUT)) == 1
 
     def activate(self, hwnd: int) -> bool:
         """Bring the float window to the foreground, and report whether it worked.
@@ -827,16 +901,49 @@ def _measure(
         activated = win.activate(float_win.hwnd)
         time.sleep(0.4)
         cursor = win.cursor_pos()
-        win.set_cursor(hx, hy)
+        # The float's rectangle BEFORE the drag: "does the window follow the
+        # cursor" is a question about the window, so it needs the window's own
+        # before and after.
+        before = win.describe(float_win.hwnd)
+        # The move goes through the input queue (an injected mouse MOVE), not
+        # through SetCursorPos: a caption drag follows the queue, and a
+        # teleported cursor never enters it.
+        win.move_mouse(hx, hy)
         time.sleep(0.3)
         landed = win.root_at(hx, hy)
         foreground = win.foreground_hwnd()
         down = win.send_mouse(LEFTDOWN)
         time.sleep(0.3)
-        win.set_cursor(hx + 120, hy + 80)
-        time.sleep(0.3)
+        win.move_mouse(hx + 120, hy + 80)
+        time.sleep(0.4)
+        cursor_mid = win.cursor_pos()
         up = win.send_mouse(LEFTUP)
         time.sleep(0.5)
+        after = win.describe(float_win.hwnd)
+        followed = after.left != before.left or after.top != before.top
+        report.say(
+            "DRAG_DIAGNOSTIC window_follows="
+            + f"({before.left},{before.top})->({after.left},{after.top})"
+            + f" cursor=({cursor[0]},{cursor[1]})->({cursor_mid[0]},{cursor_mid[1]})"
+            + f" followed={followed}"
+        )
+        # The same drag, but with the platform's own message posted by the
+        # probe: does the caption loop follow a mouse move at all? (P-59)
+        platform_before = win.describe(float_win.hwnd)
+        win.post_caption_drag(float_win.hwnd)
+        time.sleep(0.3)
+        win.move_mouse(hx + 240, hy + 160)
+        time.sleep(0.5)
+        platform_after = win.describe(float_win.hwnd)
+        report.say(
+            "DRAG_DIAGNOSTIC platform_caption_drag="
+            + f"({platform_before.left},{platform_before.top})"
+            + f"->({platform_after.left},{platform_after.top})"
+            + " (the platform's own message, posted the way tao posts it)"
+        )
+        win.move_mouse(hx, hy)
+        time.sleep(0.3)
+
         events_line = run_drive("drag-events", env, data_root)
         if not activated:
             report.skip(
@@ -896,9 +1003,13 @@ def _finish(report: Report, data_root: Path, win: Win32, float_win: WindowInfo) 
     except OSError as exc:
         report.say(f"SHOT_FAILED {exc}")
     report.say(
-        "NOTE the window-follows-the-cursor step is NOT automatable here: "
-        "the Win32 modal drag loop only follows the physical mouse. "
-        "A human has to drag it once."
+        "NOTE the window-follows-the-cursor step is NOT automatable here, and this"
+        " is what was measured (2026-07-21): the injected mouse move DOES reach the"
+        " cursor (the page sees the pointer event at the handle), the platform DOES"
+        " accept the drag request, and the window still does NOT move -- and the"
+        " platform's OWN caption message, posted the way tao posts it, does not"
+        " move it either. So the limit is the synthetic input, not the app's"
+        " path. A human has to drag it once with a real mouse."
     )
     stderr_path = data_root / "selfcheck-stderr.txt"
     if stderr_path.exists():
