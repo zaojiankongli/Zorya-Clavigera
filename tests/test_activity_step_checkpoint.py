@@ -199,6 +199,80 @@ async def test_a_preempted_draft_survives_as_a_checkpoint(engine, clock) -> None
     assert all(DRAFT not in str(v["content"]) for v in after["versions"])
 
 
+async def test_a_rejected_draft_becomes_her_private_space(engine, clock) -> None:  # type: ignore[no-untyped-def]
+    """The chain, end to end, at the Core level (P-38 -> P-40 -> P-34).
+
+    A step of hers that did not finish leaves a draft (the checkpoint). That
+    draft is a thing of HERS: it goes into her private space (P-38), linked to
+    the step it came from -- so it can be redacted when the sources are gone
+    (P-42). And it is NOT offered to the user (P-40): a half-written draft may
+    not be published as her utterance, so offering it would be a proposal that
+    can never be spoken.
+    """
+    from sora.application.life_loop import run_inner_share_producer
+    from sora.inner.inner_life import InnerLifeStore, add_unfinished_draft_on
+
+    activity, service, _budget, coordinator = _kit(engine, clock)
+    project = await _companion_project(activity)
+    model = ScriptedModel(side_effect=lambda: coordinator.invalidate(reason="user_turn"))
+    _register_story(service, model)
+
+    snapshot = await service.execute(_story_command(project))
+    assert snapshot.checkpoint is not None
+    assert snapshot.checkpoint["kind"] == "rejected_draft"
+
+    # The step in this fixture is a USER step (the command's actor is
+    # "user"), so its draft is the user's business and must NOT land in her
+    # private space -- that is the back-door rule of inner-life §9. Her own
+    # draft goes there, and it carries the step it came from.
+    store = InnerLifeStore(engine)
+    assert await store.list_private() == [], (
+        "用户自己的稿子不是她的心事（inner-life §9）"
+    )
+    async with engine.begin() as conn:
+        await add_unfinished_draft_on(
+            conn,
+            actor="companion",
+            content=DRAFT,
+            kind="rejected_draft",
+            source_step_id=snapshot.step_id,
+        )
+    thoughts = await store.list_private()
+    assert len(thoughts) == 1, "她的半截稿进的是她的私密空间"
+    assert thoughts[0]["kind"] == "draft"
+    assert DRAFT in thoughts[0]["content"]
+    assert thoughts[0]["source_step_id"] == snapshot.step_id, (
+        "没有这条链接，来源被忘掉时她抽屉里那份稿子还在（P-42）"
+    )
+
+    class _Initiatives:
+        def __init__(self) -> None:
+            self.proposed: list[dict[str, Any]] = []
+            self.payloads: list[dict[str, Any]] = []
+
+        async def candidate_payloads(self, kind: str) -> list[dict[str, Any]]:
+            return [p for p in self.payloads if p.get("kind") == kind]
+
+        async def propose(self, *, kind, reason, payload, now, **kwargs):
+            candidate = {
+                "candidate_id": "c1",
+                "kind": kind,
+                "reason": reason,
+                "payload": payload,
+            }
+            self.proposed.append(candidate)
+            self.payloads.append({"kind": kind, **payload})
+            return candidate
+
+    initiatives = _Initiatives()
+    report = await run_inner_share_producer(
+        now=datetime.now(UTC), initiatives=initiatives, inner=store
+    )
+    assert report.proposed == 0, (
+        "一段没写完的稿子不能被提成一句话：规格 §4.2 说它不当作成品喂回模型"
+    )
+
+
 # --- CP-02 consent 变化 ------------------------------------------------------------
 
 

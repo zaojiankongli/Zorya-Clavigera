@@ -434,6 +434,12 @@ async def run_inner_share_producer(
         thought_id = str(thought.get("thought_id") or "")
         if not thought_id or thought_id in seen:
             continue
+        if str(thought.get("kind") or "") == "draft":
+            # A half-written draft may not be published as her utterance
+            # (inner-life §4.2: a truncated draft is not a finished product),
+            # so offering it would be a proposal that can never be accepted
+            # into the conversation. It stays in her drawer.
+            continue
         candidate = await initiatives.propose(
             kind=INNER_SHARE_KIND,
             reason="我有一句想跟你说",

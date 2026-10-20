@@ -31,7 +31,7 @@ from sora.application.life_loop import (
     INNER_SHARE_MAX,
     run_inner_share_producer,
 )
-from sora.inner.inner_life import InnerLifeStore
+from sora.inner.inner_life import InnerLifeStore, add_unfinished_draft_on
 from sora.store import apply_migrations, create_engine, dispose_engine
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -103,6 +103,27 @@ async def test_the_same_thought_is_not_proposed_twice(inner: InnerLifeStore) -> 
         now=datetime.now(UTC), initiatives=initiatives, inner=inner
     )
     assert report.proposed == 0
+
+
+async def test_a_half_written_draft_is_not_offered(inner: InnerLifeStore) -> None:
+    """A draft may not be published as her utterance (inner-life §4.2).
+
+    So offering it would be a proposal that can never be spoken -- a dud. It
+    stays in her drawer until she finishes it.
+    """
+    async with inner._engine.begin() as conn:
+        await add_unfinished_draft_on(
+            conn,
+            actor="companion",
+            content="她写下了一半",
+            kind="rejected_draft",
+        )
+    initiatives = _Initiatives()
+    report = await run_inner_share_producer(
+        now=datetime.now(UTC), initiatives=initiatives, inner=inner
+    )
+    assert report.proposed == 0
+    assert initiatives.proposed == []
 
 
 async def test_she_proposes_one_thing_at_a_time(inner: InnerLifeStore) -> None:
