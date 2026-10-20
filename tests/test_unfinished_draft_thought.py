@@ -144,7 +144,12 @@ async def test_an_unfinished_draft_is_not_published_as_her_words(engine) -> None
             )
         ).scalar_one()
     assert count == 0, "a half-written draft must not become her utterance"
-    assert ctx.events == []
+    # No SPEECH -- but the private space still broadcasts its two lists (P-39),
+    # so the other windows know the state changed.
+    kinds = [type_ for type_, _ in ctx.events]
+    assert "conversation.message" not in kinds, (
+        "an unfinished draft must not be posted as her utterance"
+    )
 
 
 def test_the_card_says_a_draft_is_unfinished() -> None:

@@ -115,14 +115,28 @@ async def inner_share(ctx: Any, envelope: Envelope) -> Envelope:
     thought_id = str(envelope.payload.get("thought_id", ""))
     res = await ctx.inner.decide_share(thought_id, share=True)
     await _speak_the_line(ctx, envelope, thought_id)
-    return make_conversation_event("inner.state", {**res, **(await _inner_state(ctx))})
+    state = await _inner_state(ctx)
+    # 她决定说与不说，别的窗口也得知道：私密空间不是只有这一个窗口看得见。
+    # 广播的是**两份名单**，不是正文——正文仍旧只能从那道闸出来。
+    try:
+        await ctx.emit("inner.state", state)
+    except Exception:  # noqa: BLE001 - a broadcast never fails the decision
+        logger.debug("inner.state broadcast skipped", exc_info=True)
+    return make_conversation_event("inner.state", {**res, **state})
 
 
 async def inner_hide(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.inner is None:
         return make_error("unavailable", "inner not initialized")
-    res = await ctx.inner.decide_share(str(envelope.payload.get("thought_id", "")), share=False)
-    return make_conversation_event("inner.state", {**res, **(await _inner_state(ctx))})
+    thought_id = str(envelope.payload.get("thought_id", ""))
+    res = await ctx.inner.decide_share(thought_id, share=False)
+    state = await _inner_state(ctx)
+    # 收回也一样要告诉别的窗口：否则 A 窗口收回了，B 窗口还显示着「她已经说过」。
+    try:
+        await ctx.emit("inner.state", state)
+    except Exception:  # noqa: BLE001 - a broadcast never fails the decision
+        logger.debug("inner.state broadcast skipped", exc_info=True)
+    return make_conversation_event("inner.state", {**res, **state})
 
 
 async def world_interest_list(ctx: Any, envelope: Envelope) -> Envelope:

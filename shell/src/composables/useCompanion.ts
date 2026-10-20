@@ -1037,6 +1037,12 @@ export function useCompanion() {
         initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, 20);
         void arbitrateInitiatives(fresh);
       }
+    } else if (reply.type === "inner.state") {
+      // Another window changed her private space (she let something out, or
+      // took it back). Re-read it -- the card must not keep showing a state
+      // that is no longer true. The payload carries the two LISTS, never the
+      // text of a thought: the text only leaves through the gate.
+      void refreshInnerThoughts();
     } else if (reply.type === "life.snapshot_changed") {
       // §A3: pushed only on change; never a command reply.
       lifeSnapshot.value = p as typeof lifeSnapshot.value;
