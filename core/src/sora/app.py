@@ -1163,6 +1163,17 @@ async def assemble_runtime(
             snapshot: dict[str, Any] = {"life": None, "stage": None}
             if ctx.companion_life is not None:
                 snapshot["life"] = await ctx.companion_life.status(_now_local())
+                # The questions she is still holding (P-51): read back from the
+                # lines SHE wrote in her own reading notes. The card reads this
+                # snapshot, so they have to ride it.
+                activity = getattr(ctx, "activity", None)
+                if activity is not None:
+                    try:
+                        snapshot["life"]["questions"] = await activity.open_questions(
+                            owner="companion"
+                        )
+                    except Exception:  # noqa: BLE001 - a broken read means no questions
+                        snapshot["life"]["questions"] = []
             if ctx.relationship is not None:
                 rel = await ctx.relationship.relationship()
                 snapshot["stage"] = rel.get("stage")

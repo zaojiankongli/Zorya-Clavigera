@@ -45,6 +45,24 @@ def test_the_card_is_silent_when_she_has_nothing() -> None:
     assert 'v-if="!empty"' in shown
 
 
+def test_the_questions_reach_the_card() -> None:
+    """What she is still wondering about is read back from HER OWN notes.
+
+    The Core reads the lines she wrote in her reading notes (P-50) and the
+    card shows them; nothing composes them here.
+    """
+    shown = _template(CARD)
+    assert "还想知道" in shown
+    assert "item.question" in shown
+    composable = COMPOSABLE.read_text(encoding="utf-8")
+    assert "questions" in composable
+    core = REPO / "core" / "src" / "sora" / "application" / "activity.py"
+    source = core.read_text(encoding="utf-8")
+    assert "我还想知道：" in source, (
+        "the questions are read back from the line SHE wrote"
+    )
+
+
 def test_the_reads_are_hers() -> None:
     composable = COMPOSABLE.read_text(encoding="utf-8")
     assert 'owner: "companion"' in composable, (

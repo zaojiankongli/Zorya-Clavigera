@@ -594,6 +594,59 @@ class ActivityStore:
             ).mappings().all()
         return [dict(row) for row in rows]
 
+    #: The line her reading prompt asks her to write (P-50): the one question
+    #: she did not settle. Her curiosity queue is READ BACK from what she wrote
+    #: -- never composed by us.
+    OPEN_QUESTION_PREFIX = "我还想知道："
+
+    async def open_questions(
+        self, *, owner: str = "companion", limit: int = 5
+    ) -> list[dict[str, Any]]:
+        """The questions she is still holding, read out of her OWN artifacts.
+
+        The reading prompt (activity_model_step.py) asks her to write the one
+        question she did not settle, on a line of its own. This reads those
+        lines back: a question is only ever shown when SHE wrote it, attached
+        to the project she read. Nothing is composed here -- a project she never
+        asked anything about simply has no question.
+        """
+        found: list[dict[str, Any]] = []
+        try:
+            projects = await self.list_projects(owner=owner)
+        except Exception:  # noqa: BLE001 - a broken read means no questions
+            return []
+        for project in projects:
+            try:
+                detail = await self.get_project(str(project["project_id"]))
+            except Exception:  # noqa: BLE001 - one unreadable project is not a failure
+                continue
+            if not detail:
+                continue
+            for version in detail.get("versions", ()):  # newest first
+                # The project view exposes the artifact's author as "actor"
+                # (normalize_actor) -- reading "author" skipped every version.
+                if str(version.get("actor") or "") != "companion":
+                    continue
+                for line in str(version.get("content") or "").splitlines():
+                    text = line.strip()
+                    if not text.startswith(self.OPEN_QUESTION_PREFIX):
+                        continue
+                    question = text[len(self.OPEN_QUESTION_PREFIX) :].strip()
+                    if not question:
+                        continue
+                    found.append(
+                        {
+                            "project_id": str(project["project_id"]),
+                            "project_title": str(project.get("title") or ""),
+                            "version": int(version.get("version") or 0),
+                            "question": question,
+                        }
+                    )
+                    break
+                if found and found[-1]["project_id"] == str(project["project_id"]):
+                    break
+        return found[:limit]
+
     async def list_projects(
         self,
         limit: int = 20,

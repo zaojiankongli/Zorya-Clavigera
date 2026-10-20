@@ -291,6 +291,9 @@ export function useCompanion() {
   // 文字（不是系统替她总结的句子），所以这一面只是把散在三个面板里的事实收到一处，
   // 不新增任何关于她的断言。
   const herGoals = ref<GoalRow[]>([]);
+  const herQuestions = ref<
+    { project_id: string; project_title: string; question: string }[]
+  >([]);
   const herNextSteps = ref<{ project_id: string; title: string; text: string }[]>([]);
   // 「我们之间的约定」: Core has had agreement.list / agreement.add /
   // agreement.supersede for a long time and the shell used NONE of them, so the
@@ -441,6 +444,13 @@ export function useCompanion() {
       override: string | null;
       workday: { start: string; end: string };
       interests: { id: string; label: string; kind: string; strength: number }[];
+      // The questions she is still holding, read back from the lines SHE wrote
+      // in her own reading notes (P-50/P-51).
+      questions?: {
+        project_id: string;
+        project_title: string;
+        question: string;
+      }[];
     };
     stage?: string | null;
     // Needs ride the same pump. `significant_lines` are HER sentences about her
@@ -583,10 +593,17 @@ export function useCompanion() {
   async function refreshHerFocus() {
     if (!authed.value) return;
     try {
-      const [goalReply, projectReply] = await Promise.all([
+      const [goalReply, projectReply, lifeReply] = await Promise.all([
         send("goal.list", { owner: "companion", status: "active" }, ["goal.state"]),
         send("project.list", { owner: "companion" }, ["project.state"]),
+        // Read FRESH: the life snapshot is pushed every 90s, so it is stale
+        // right after she writes something down.
+        send("life.status", {}, ["life.state"]),
       ]);
+      herQuestions.value = (
+        (lifeReply.payload.life as { questions?: typeof herQuestions.value } | undefined)
+          ?.questions ?? []
+      );
       herGoals.value = (goalReply.payload.goals as GoalRow[] | undefined) ?? [];
       herNextSteps.value = (
         (projectReply.payload.projects as
@@ -1401,7 +1418,7 @@ export function useCompanion() {
     initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
-    herGoals, herNextSteps, refreshHerFocus,
+    herGoals, herNextSteps, herQuestions, refreshHerFocus,
     agreements, agreementBusy, agreementError, refreshAgreements, addAgreement, supersedeAgreement,
     refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,

@@ -40,7 +40,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
-  herGoals, herNextSteps, refreshHerFocus,
+  herGoals, herNextSteps, herQuestions, refreshHerFocus,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
   skillCompetence, skillCompetenceError, readSkillCompetence,
@@ -160,7 +160,7 @@ function navigate(id: string) {
           <InnerThoughtsCard v-if="authed" :thoughts="innerThoughts" :shared="sharedThoughts" :error="innerError" :share="shareThought" :hide="hideThought" />
           <!-- Her own world, in one glance: the goals she wrote and the next
                step of her own project. Every word on it is hers. -->
-          <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" />
+          <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" :questions="herQuestions" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot

@@ -67,12 +67,19 @@ const gateway = createHttpServer(async (req, res) => {
   // quick and the step must not be. The marker is the text the journey sends
   // as the person -- nothing else in the run contains it.
   if (!body.includes("等一下先说件事")) {
-    await new Promise((resolve) => setTimeout(resolve, 6000));
+    await new Promise((resolve) => setTimeout(resolve, 3000));
   }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
   res.write(
     `data: ${JSON.stringify({
-      choices: [{ delta: { content: "这段我先记一下，回头再跟你细说。" }, finish_reason: null }],
+      choices: [
+        {
+          delta: {
+            content: "这段我先记一下，回头再跟你细说。\n我还想知道：第二段会不会把节奏带快。",
+          },
+          finish_reason: null,
+        },
+      ],
     })}\n\n`,
   );
   res.end(

@@ -12,9 +12,15 @@ import type { GoalRow } from "../composables/useCompanion";
 const props = defineProps<{
   goals: GoalRow[];
   nextSteps: { project_id: string; title: string; text: string }[];
+  questions?: { project_id: string; project_title: string; question: string }[];
 }>();
 
-const empty = computed(() => props.goals.length === 0 && props.nextSteps.length === 0);
+const empty = computed(
+  () =>
+    props.goals.length === 0 &&
+    props.nextSteps.length === 0 &&
+    (props.questions?.length ?? 0) === 0,
+);
 </script>
 
 <template>
@@ -30,6 +36,14 @@ const empty = computed(() => props.goals.length === 0 && props.nextSteps.length 
         <span class="focus-text">{{ step.title }}：{{ step.text }}</span>
       </li>
     </ul>
+    <!-- What she is still wondering about: the questions SHE wrote in her own
+         reading notes. Never composed here. -->
+    <ul v-if="questions && questions.length" class="focus-list focus-questions">
+      <li v-for="item in questions" :key="item.project_id" class="focus-item">
+        <span class="focus-label">还想知道</span>
+        <span class="focus-text">{{ item.question }}</span>
+      </li>
+    </ul>
   </section>
 </template>
 
@@ -40,4 +54,5 @@ const empty = computed(() => props.goals.length === 0 && props.nextSteps.length 
 .focus-item { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 1.6; }
 .focus-label { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
 .focus-text { min-width: 0; overflow-wrap: anywhere; }
+.focus-questions { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
 </style>

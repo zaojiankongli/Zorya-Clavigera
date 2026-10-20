@@ -37,6 +37,15 @@ async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
             status["today"] = await ctx.life_day.today(now, limit=4)
         except Exception:  # noqa: BLE001 - the card answers even if the record hiccups
             status["today"] = []
+    # The questions she is still holding (P-50/P-51): read back from the lines
+    # SHE wrote in her own reading notes. Fail-soft: her state is still worth
+    # showing when the reading side cannot be read.
+    activity = getattr(ctx, "activity", None)
+    if activity is not None:
+        try:
+            status["questions"] = await activity.open_questions(owner="companion")
+        except Exception:  # noqa: BLE001 - a broken read means no questions
+            status["questions"] = []
     return make_conversation_event("life.state", {"life": status})
 
 
