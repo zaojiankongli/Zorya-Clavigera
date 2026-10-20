@@ -340,6 +340,62 @@ class SharedProject:
     artifact_count: int = 0
     has_more_artifacts: bool = False
 
+    def timeline(self) -> list[dict[str, Any]]:
+        """One chronological trail of the project's reasoning (P-58).
+
+        The panel could show the decisions, the open questions and the
+        disagreements -- but each in its own list, and each WITHOUT a time. So
+        the user could not see when anything happened, nor in what order the
+        reasoning unfolded: "why are we doing this" had no answer, because a
+        decision that came before a question looked like one that came after.
+
+        This merges them into one trail, oldest first. **No new facts**: every
+        row is a row the project already holds, with its own created_at. The
+        versions stay out of it on purpose (D2.3: the work itself comes first,
+        in its own section).
+        """
+        rows: list[dict[str, Any]] = []
+        for decision in self.decisions:
+            text = f"{decision.question} -> {decision.selected_option}"
+            if decision.rationale:
+                text = f"{text}: {decision.rationale}"
+            rows.append(
+                {
+                    "at": decision.created_at,
+                    "kind": "decision",
+                    "who": decision.actor,
+                    "text": text,
+                    "id": decision.decision_id,
+                    "status": decision.status,
+                }
+            )
+        for question in self.open_questions:
+            rows.append(
+                {
+                    "at": question.created_at,
+                    "kind": "question",
+                    "who": question.actor,
+                    "text": question.question,
+                    "id": question.question_id,
+                    "status": question.status,
+                }
+            )
+        for disagreement in self.disagreements:
+            rows.append(
+                {
+                    "at": disagreement.created_at,
+                    "kind": "disagreement",
+                    "who": disagreement.actor,
+                    "text": f"{disagreement.topic}: {disagreement.position}",
+                    "id": disagreement.disagreement_id,
+                    "status": disagreement.status,
+                }
+            )
+        # The order is the point of the trail, so it is sorted by the row's own
+        # timestamp; the kind breaks a tie so the order is deterministic.
+        rows.sort(key=lambda row: (str(row["at"]), str(row["kind"]), str(row["id"])))
+        return rows
+
     def to_dict(self) -> dict[str, Any]:
         versions = [item.to_dict() for item in self.versions]
         return {
@@ -364,6 +420,9 @@ class SharedProject:
             "decisions": [item.to_dict() for item in self.decisions],
             "open_questions": [item.to_dict() for item in self.open_questions],
             "disagreements": [item.to_dict() for item in self.disagreements],
+            # The trail the panel shows: the project's reasoning in order, each
+            # row with the time it happened (P-58).
+            "timeline": self.timeline(),
             "next_step": self.next_step.to_dict() if self.next_step else None,
             "artifact_count": self.artifact_count,
             "has_more_artifacts": self.has_more_artifacts,

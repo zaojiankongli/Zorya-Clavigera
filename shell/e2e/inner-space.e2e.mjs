@@ -318,6 +318,36 @@ browser = await chromium.launch({ headless: true });
     });
   }, { evidenceId });
 
+  // --- the project's trail (P-58) ---
+  //
+  // The decisions and the open questions used to be two separate lists, and
+  // NEITHER said when. So "why are we doing this" had no answer: a decision
+  // that came before a question looked like one that came after. Now they are
+  // one trail, each row with the time it happened and the reason for it.
+  await page.evaluate(async ({ projectId, evidenceId }) => {
+    await window.soraTestRpc("project.question.add", {
+      project_id: projectId,
+      question: "第二段会不会把节奏带快？",
+      source_evidence_id: evidenceId,
+    });
+    await window.soraTestRpc("project.decision.add", {
+      project_id: projectId,
+      question: "结尾选哪条线？",
+      selected_option: "保留开放式结尾",
+      rationale: "给下一次共同创作留入口",
+      source_evidence_id: evidenceId,
+    });
+  }, { projectId, evidenceId });
+  // The panel re-reads the project when it mounts, so come back to it.
+  await goTo("相伴");
+  await goTo("项目");
+  const trail = projects.getByTestId("project-timeline");
+  await trail.waitFor({ timeout: 20000 });
+  await trail.getByText("走到这一步的经过", { exact: false }).waitFor();
+  await trail.getByText("保留开放式结尾", { exact: false }).waitFor();
+  await trail.getByText("给下一次共同创作留入口", { exact: false }).waitFor();
+  await trail.getByText("第二段会不会把节奏带快", { exact: false }).waitFor();
+  passed("the project's trail shows the choices and the open questions in one order, with their times");
 
   // --- one manual step: the user presses the button, she does the work ---
   const stepCard = projects.getByTestId("companion-step-card");

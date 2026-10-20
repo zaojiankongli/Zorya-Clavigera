@@ -2,10 +2,9 @@
 import { computed, onMounted, ref, watch } from "vue";
 import {
   CheckCircle2,
-  CircleDot,
+  Clock3,
   FolderKanban,
   HeartHandshake,
-  HelpCircle,
   Pause,
   Play,
   Plus,
@@ -71,6 +70,18 @@ type StepRecord = {
   ended_at: string | null;
   created_at: string;
 };
+// One node of the trail (P-58): a decision, an open question or a
+// disagreement, with the time it happened. Core derives the order; the panel
+// only renders it.
+type TimelineRow = {
+  at: string;
+  kind: "decision" | "question" | "disagreement";
+  who: string;
+  text: string;
+  id: string;
+  status: string;
+};
+
 type ProjectDetail = ProjectSummary & {
   artifacts: Artifact[];
   open_questions: Question[];
@@ -78,6 +89,7 @@ type ProjectDetail = ProjectSummary & {
   next_step: NextStep | null;
   artifact_count: number;
   has_more_artifacts: boolean;
+  timeline: TimelineRow[];
 };
 
 const projects = ref<ProjectSummary[]>([]);
@@ -100,6 +112,34 @@ function submitAgreement() {
   replacingId.value = null;
 }
 const selected = ref<ProjectDetail | null>(null);
+
+// The trail's clock (P-58). The times are stored in UTC; the panel shows the
+// local clock, and names the day when it is not today -- a trail that spans
+// two days must not show the same "15:04" twice.
+const clockOf = (at: string) => {
+  const when = new Date(at);
+  if (Number.isNaN(when.getTime())) return "";
+  const time = when.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  const today = new Date();
+  const sameDay =
+    when.getFullYear() === today.getFullYear() &&
+    when.getMonth() === today.getMonth() &&
+    when.getDate() === today.getDate();
+  if (sameDay) return time;
+  return when.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) + " " + time;
+};
+
+// The three kinds are facts about what happened, so the labels say exactly
+// that: a choice she made, a question still open, a difference that stood.
+const timelineKindLabel = (kind: string) =>
+  kind === "decision" ? "取舍" : kind === "question" ? "未决" : "分歧";
+
+// How many of the trail's nodes are still open -- the count the old
+// "未决问题" heading carried, so nothing the user could read before goes
+// missing.
+const openQuestionCount = computed(
+  () => selected.value?.timeline.filter((row) => row.kind === "question").length ?? 0,
+);
 const title = ref("");
 const goal = ref("");
 const nextStepText = ref("");
@@ -627,17 +667,29 @@ onMounted(() => {
           </div>
         </section>
 
-        <section class="project-grid">
-          <div class="project-section">
-            <div class="section-heading"><h3><HelpCircle :size="15" />未决问题</h3><span>{{ selected.open_questions.length }}</span></div>
-            <ul v-if="selected.open_questions.length"><li v-for="question in selected.open_questions" :key="question.id">{{ question.question }}</li></ul>
-            <p v-else class="muted">当前没有未决问题。</p>
+        <!-- 走到这一步的经过 (P-58) -->
+        <!--
+             The decisions, the open questions and the disagreements used to be
+             three separate lists, and none of them said WHEN. So the user could
+             not see the order the reasoning unfolded in -- and "why are we doing
+             this" had no answer, because a decision that came before a question
+             looked like one that came after. One trail, one order, one clock.
+             The versions stay in their own section (D2.3: the work comes
+             first).
+        -->
+        <section class="project-section" data-testid="project-timeline">
+          <div class="section-heading">
+            <h3><Clock3 :size="15" />走到这一步的经过</h3>
+            <span>{{ selected.timeline.length }} 个节点<span v-if="openQuestionCount"> · {{ openQuestionCount }} 个未决</span></span>
           </div>
-          <div class="project-section">
-            <div class="section-heading"><h3><CircleDot :size="15" />最近取舍</h3><span>{{ selected.decisions.length }}</span></div>
-            <ul v-if="selected.decisions.length"><li v-for="decision in selected.decisions" :key="decision.decision_id">{{ decision.question }}：{{ decision.selected_option }}</li></ul>
-            <p v-else class="muted">还没有取舍记录。</p>
-          </div>
+          <ol v-if="selected.timeline.length" class="timeline-list">
+            <li v-for="row in selected.timeline" :key="row.kind + '-' + row.id" class="timeline-row">
+              <span class="timeline-time">{{ clockOf(row.at) }}</span>
+              <span class="timeline-kind" :data-kind="row.kind">{{ timelineKindLabel(row.kind) }}</span>
+              <span class="timeline-text">{{ row.text }}</span>
+            </li>
+          </ol>
+          <p v-else class="muted">还没有记录下任何取舍或问题。</p>
         </section>
       </article>
     </div>
@@ -658,6 +710,12 @@ onMounted(() => {
 .agreement-form { display: flex; gap: 6px; align-items: center; }
 .agreement-input { flex: 1 1 auto; min-width: 0; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .project-panel { display: grid; gap: 20px; }
+.timeline-list { margin: 0; padding: 0 0 0 4px; list-style: none; display: grid; gap: 6px; }
+.timeline-row { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.6; }
+.timeline-time { flex: none; color: var(--muted); font-size: 10px; min-width: 62px; }
+.timeline-kind { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
+.timeline-kind[data-kind="question"] { color: #8a5a1f; border-color: #e4cfa6; }
+.timeline-text { min-width: 0; overflow-wrap: anywhere; }
 .consent-row { display: flex; align-items: center; gap: 10px; padding: 12px 14px; border: 1px solid var(--line); border-radius: 10px; background: #fbfdfb; color: var(--accent); }
 .consent-text { flex: 1; min-width: 0; display: grid; gap: 2px; color: inherit; font-size: 13px; }
 .consent-row button { border: 1px solid #a6c3b2; border-radius: 7px; padding: 7px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; white-space: nowrap; }
