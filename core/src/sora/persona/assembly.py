@@ -62,9 +62,12 @@ class PersonaSlots:
         if self.nickname:
             parts.append(_NICKNAME_TEXT.format(nickname=self.nickname))
         if self.memory_slots.get("user_facts"):
-            parts.append(f"已知用户事实（工作槽）：{self.memory_slots['user_facts']}")
+            # She reads this block, so it is written to her: 「你告诉过我的事」
+            # instead of the store's name for the slot. The store's vocabulary
+            # is not hers, and the prompt is where her voice is assembled.
+            parts.append(f"你告诉过我的事：{self.memory_slots['user_facts']}")
         if self.memory_slots.get("pending_commitments"):
-            parts.append(f"未决约定：{self.memory_slots['pending_commitments']}")
+            parts.append(f"我们之间还没定下的：{self.memory_slots['pending_commitments']}")
         parts.append(_OFFLINE_TEXT if self.offline else _ONLINE_TEXT)
         return "\n".join(parts)
 

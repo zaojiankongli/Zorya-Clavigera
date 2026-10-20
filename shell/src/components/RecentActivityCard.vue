@@ -24,14 +24,17 @@ const companionProject = ref<CompanionProject | null>(null);
 const latestDone = computed(() => props.steps.find((step) => step.phase === "succeeded") ?? null);
 const latestAny = computed(() => props.steps[0] ?? null);
 
+// Her day, in her words. The card used to read like a run monitor ("最近一步
+// 已完成"), which is how the system talks about itself; the user is asking
+// what SHE has been doing, so the sentence names her.
 const summary = computed(() => {
   if (latestDone.value) {
     const at = latestDone.value.ended_at?.replace("T", " ").slice(5, 16) ?? "";
-    return `最近一步已完成 · ${at}`;
+    return `她刚做完一件事 · ${at}`;
   }
-  if (latestAny.value) return `最近一步：${stepState(latestAny.value.phase)}`;
-  if (companionProject.value) return "还没有完成过一步";
-  return "还没有开始";
+  if (latestAny.value) return `她手头的事：${stepState(latestAny.value.phase)}`;
+  if (companionProject.value) return "事情定了，她还没动手";
+  return "她还没开始";
 });
 
 const stepState = (phase: string) =>
@@ -80,6 +83,7 @@ onMounted(() => void loadProject());
     <button
       class="recent-toggle"
       data-testid="recent-summary"
+      :data-state="latestDone ? 'done' : 'idle'"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
@@ -91,12 +95,12 @@ onMounted(() => void loadProject());
     </button>
     <div v-if="expanded" class="recent-detail">
       <template v-if="latestAny">
-        <p>最近一步<span v-if="category(latestDone)" class="recent-cat">{{ category(latestDone) }}</span>：{{ stepState(latestAny.phase) }}<template v-if="latestAny.reason_code">（{{ latestAny.reason_code }}）</template></p>
-        <p v-if="companionProject?.next_step">她的下一步<span class="recent-cat">计划</span>：{{ companionProject.next_step }}</p>
-        <p v-else-if="companionProject">还没有写下下一步。</p>
+        <p>她刚做完的<span v-if="category(latestDone)" class="recent-cat">{{ category(latestDone) }}</span>：{{ stepState(latestAny.phase) }}</p>
+        <p v-if="companionProject?.next_step" data-testid="recent-next">她接下来想做<span class="recent-cat">计划</span>：{{ companionProject.next_step }}</p>
+        <p v-else-if="companionProject">她还没写下接下来要做什么。</p>
       </template>
       <p v-else class="muted">
-        {{ companionProject ? "项目已就位，等她或你按下第一步。" : "同意并创建她的项目后，实际进展会出现在这里——不编造离线期间的活动。" }}
+        {{ companionProject ? "事情已经定下了，等她或你迈出第一步。" : "等她有了自己的事，实际进展会出现在这里——她没做过的事，她不会说有。" }}
       </p>
     </div>
   </section>

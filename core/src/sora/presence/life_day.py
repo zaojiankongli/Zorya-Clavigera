@@ -13,6 +13,11 @@ Discipline:
   is a short factual line written at the moment the fact was committed, and it
   is bounded (whitespace collapsed, 200 characters max). Plans, moods and
   absences never become rows -- an empty day is honestly empty.
+- **In her own voice.** The row records *her* work, so it is written in the
+  first person ("我把「…」往前推了一步"). The facts do not change -- only the
+  speaker changes. The surface that shows these rows is titled 「她今天」, and a
+  third-person line under that heading reads as a status report about a system
+  rather than as one person's day.
 - **Local day boundary.** ``day`` is the local ISO date of the moment the fact
   happened, so 「今天」 in chat and on the life card mean the same local day.
 """

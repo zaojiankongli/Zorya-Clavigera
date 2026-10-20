@@ -307,10 +307,13 @@ browser = await chromium.launch({ headless: true });
   // two windows stay consistent because both paths carry the same step id.
   await goTo("相伴");
   const recent = page.getByTestId("recent-card");
-  await recent.getByTestId("recent-summary").getByText("最近一步已完成", { exact: false }).waitFor();
+  // Structural hooks, not the sentences: the card now says "她刚做完一件事"
+  // and "她接下来想做", and those are copy that may be rewritten again. The
+  // state (a finished step) and the next-step line are the facts being tested.
+  await recent.locator('[data-testid="recent-summary"][data-state="done"]').waitFor();
   await recent.getByText("她的桌边短篇", { exact: true }).waitFor();
   await recent.getByTestId("recent-summary").click();
-  await recent.getByText("她的下一步", { exact: false }).waitFor();
+  await recent.getByTestId("recent-next").waitFor();
   await goTo("相伴"); // leave the card expanded state behind for later steps
   passed("recent-activity card reflects the finished step and next step");
 
@@ -318,7 +321,8 @@ browser = await chromium.launch({ headless: true });
   // Same fact, two surfaces: the review queue can see it, the authoritative
   // prompt read cannot until a person confirms it (C3.3).
   const review = page.getByTestId("reflection-review");
-  await review.getByTestId("reflection-summary").getByText("待确认", { exact: false }).waitFor();
+  // The queue's own count, not the wording of its summary line.
+  await review.locator('[data-testid="reflection-summary"][data-count]:not([data-count="0"])').waitFor();
   await review.getByTestId("reflection-summary").click();
   await review.getByTestId("promote-reflection").first().waitFor();
   await review.getByTestId("promote-reflection").first().click();
@@ -334,7 +338,7 @@ browser = await chromium.launch({ headless: true });
   await stepCard.getByTestId("step-run").click();
   await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
   await goTo("相伴");
-  await review.getByTestId("reflection-summary").getByText("待确认", { exact: false }).waitFor();
+  await review.locator('[data-testid="reflection-summary"][data-count]:not([data-count="0"])').waitFor();
   await review.getByTestId("reflection-summary").click();
   await review.getByTestId("reject-reflection").first().waitFor();
   await review.getByTestId("reject-reflection").first().click();

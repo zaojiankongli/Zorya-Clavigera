@@ -1791,10 +1791,15 @@ class ActivityStepService:
                 await insert_life_day_event_on(
                     conn,
                     kind="step_completed",
+                    # Her own account of her own work, so it is written in the
+                    # first person. The surface that shows this row is titled
+                    # 「她今天」, and a third-person line under that heading reads
+                    # as a status report about a system instead of a person's
+                    # day. The facts are unchanged -- only the speaker changes.
                     summary=(
-                        f"把「{title}」往前推了一步：{content}"
+                        f"我把「{title}」往前推了一步：{content}"
                         if title
-                        else f"把手上那件事往前推了一步：{content}"
+                        else f"我把手上那件事往前推了一步：{content}"
                     ),
                     project_id=str(project_id),
                     origin="companion",

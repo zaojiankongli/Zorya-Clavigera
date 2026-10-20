@@ -271,6 +271,18 @@ async function main() {
     await userAvatar.waitFor({ timeout: 10000 });
     step("each message is anchored on an avatar", true);
 
+    // 4d. Person-voice: a surface that talks ABOUT her must not talk like a
+    // dashboard. The life card used to print a band ("连接 偏高") and the
+    // initiatives panel explained Core's own gates to the user. The column the
+    // user reads every day must carry none of that vocabulary.
+    const columnText = await page.locator(".conversation-area").innerText();
+    const systemWords = ["偏高", "偏低", "闸门", "冷却", "每日预算", "Core 的", "最近一步", "待确认的观察"];
+    const spoken = systemWords.filter((word) => columnText.includes(word));
+    if (spoken.length) {
+      throw new Error(`the conversation column still speaks in system words: ${spoken.join(", ")}`);
+    }
+    step("about-her surfaces speak in her words, not the dashboard's", true);
+
     // 5. settings: diag.
     // The settings panel is not in the DOM until its view is selected -- the shell swaps
     // views rather than stacking them -- so clicking its controls from the chat view

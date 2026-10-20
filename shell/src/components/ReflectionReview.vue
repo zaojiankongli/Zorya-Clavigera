@@ -63,17 +63,18 @@ const declineOne = (id: string) =>
     <button
       class="reflection-toggle"
       data-testid="reflection-summary"
+      :data-count="candidates.length"
       :aria-expanded="expanded"
       @click="expanded = !expanded"
     >
       <Bookmark :size="14" />
-      <span class="reflection-summary">有 {{ candidates.length }} 条待确认的观察</span>
+      <span class="reflection-summary">有 {{ candidates.length }} 条她还没确定是不是自己的话</span>
     </button>
     <div v-if="expanded" class="reflection-list">
       <p v-if="failure" class="reflection-error">{{ failure }}</p>
       <article v-for="item in candidates" :key="item.reflection_id" class="reflection-item">
         <p class="reflection-text">{{ item.text }}</p>
-        <p class="reflection-source">凭 {{ item.evidence.length }} 条来源 · 尚未确认</p>
+        <p class="reflection-source">有 {{ item.evidence.length }} 处依据 · 等你点头</p>
         <div class="reflection-actions">
           <button
             class="promote-reflection"

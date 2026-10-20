@@ -206,7 +206,10 @@ try {
   // Tauri bridge, so no mock entry is needed here.
   await goTo("提议");
   const initiatives = page.getByTestId("initiatives-panel");
-  await initiatives.getByText("现在没有待处理的主动提议。早空想开口时会经过闸门，不会打扰你。", { exact: true }).waitFor();
+  // The stable hook, not the sentence: the empty-state copy is written in her
+  // words now ("她想开口时会先挑时机"), and AGENTS.md asks e2e selectors to be
+  // structural rather than user-facing copy that gets rewritten.
+  await initiatives.getByTestId("initiatives-empty").waitFor();
   passed("initiatives panel reflects empty proposed view through the gate");
   await goTo("相伴");
   await search("我叫什么名字", "称呼：阿策");

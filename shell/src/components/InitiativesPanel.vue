@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { onMounted, watch } from "vue";
 import { BellRing, Check, RefreshCw, X } from "@lucide/vue";
-import { initiativeKindLabel } from "../composables/useCompanion";
+import { initiativeKindLabel, initiativeReasonText } from "../composables/useCompanion";
 import type { InitiativeCandidate, InitiativeVerdict, StepEvent } from "../composables/useCompanion";
 
 // 11.5/B5: proactive candidates surfaced through the Core gate. This panel used
@@ -59,7 +59,10 @@ function followUpText(candidate: InitiativeCandidate): string {
   const step = linkedStep(candidate);
   if (!step) return "已采纳 · 还在等时机";
   const phase = PHASE_TEXT[step.phase] ?? step.phase;
-  return step.reason_code ? `已开始做 · ${phase}（${step.reason_code}）` : `已开始做 · ${phase}`;
+  // The raw reason_code is Core's internal diagnosis ("tool_denied"), and a
+  // code in the user's face is the system talking about itself. The phase
+  // says what happened; the detail lives in the project view and the log.
+  return `已开始做 · ${phase}`;
 }
 
 watch(
@@ -78,8 +81,8 @@ onMounted(() => {
     <header class="initiatives-header">
       <div>
         <span class="eyebrow">INITIATIVES</span>
-        <h1>早空的主动提议</h1>
-        <p>提议由 Core 的闸门决定何时出现：安静时段、冷却和每日预算都在 Core 判断，不由页面决定。</p>
+        <h1>她想说的话</h1>
+        <p>她想开口时会先挑时机：该安静的时候、你刚说过话、或者今天说得已经够多，她就先不说。</p>
       </div>
       <button class="icon-button ghost" title="刷新提议" aria-label="刷新提议" :disabled="!authed || busy" @click="refresh">
         <RefreshCw :size="17" />
@@ -90,7 +93,7 @@ onMounted(() => {
 
     <div v-if="!candidates.length && !decided.length" class="initiatives-empty" data-testid="initiatives-empty">
       <BellRing :size="28" />
-      <p>现在没有待处理的主动提议。早空想开口时会经过闸门，不会打扰你。</p>
+      <p>现在没有她想说的话。她想开口时会先挑时机，不会一直打扰你。</p>
     </div>
 
     <!-- The proposals already answered. They used to vanish the moment you
@@ -112,7 +115,7 @@ onMounted(() => {
           <span class="candidate-kind">{{ kindLabel(candidate.kind) }}</span>
           <p class="candidate-reason">{{ candidate.reason }}</p>
           <span v-if="verdicts[candidate.candidate_id] && !verdicts[candidate.candidate_id].allowed" class="candidate-held">
-            暂不出现（{{ verdicts[candidate.candidate_id].reason }}）
+            暂不出现（{{ initiativeReasonText(verdicts[candidate.candidate_id].reason) }}）
           </span>
         </div>
         <div class="candidate-actions">

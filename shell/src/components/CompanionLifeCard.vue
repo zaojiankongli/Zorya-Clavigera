@@ -22,13 +22,15 @@ type LifeStatus = {
 };
 type Relationship = { stage?: string };
 type NeedsView = {
-  needs?: { need_id: string; label: string; level_band: string; direction: string }[];
+  // Her own sentences about her state (Core's curated vocabulary). The bands
+  // behind them stay in Core: a person's state is not a score, so the card
+  // shows what she would say, not 「连接 偏高」.
   significant_lines?: string[];
 };
 
 const life = ref<LifeStatus | null>(null);
 const stage = ref<string | null>(null);
-const significantNeeds = ref<{ need_id: string; label: string; level_band: string }[]>([]);
+const significantLines = ref<string[]>([]);
 
 // §A3: the pushed snapshot wins when present (Core's change-detected fact);
 // the pull stays as bootstrap and as the fallback when no heartbeat runs.
@@ -38,7 +40,7 @@ watch(
     if (!snap) return;
     if (snap.life) life.value = snap.life;
     if (snap.stage !== undefined) stage.value = snap.stage ?? null;
-    if (snap.needs) significantNeeds.value = (snap.needs.needs ?? []).filter((n) => n.level_band !== "neutral");
+    if (snap.needs) significantLines.value = snap.needs.significant_lines ?? [];
   },
   { deep: true },
 );
@@ -149,13 +151,16 @@ onMounted(() => void load());
         class="life-chip"
       >{{ interest.label }}</span>
     </div>
-    <div v-if="significantNeeds.length" class="life-row interests" data-testid="life-needs">
-      <span class="muted">她近期在意：</span>
+    <!-- Her own voice, not the dashboard's: Core already writes one sentence per
+         significant signal and the card used to print the band behind it
+         instead. A person's state is not a score, so the surface shows her
+         sentence. -->
+    <div v-if="significantLines.length" class="life-row interests" data-testid="life-needs">
       <span
-        v-for="need in significantNeeds.slice(0, 3)"
-        :key="need.need_id"
-        class="life-chip need"
-      >{{ need.label }}{{ need.level_band === "high" ? "偏高" : "偏低" }}</span>
+        v-for="line in significantLines.slice(0, 2)"
+        :key="line"
+        class="life-line"
+      >{{ line }}</span>
     </div>
     <div class="life-row interests" data-testid="life-exceptions">
       <span class="muted">今天：</span>
@@ -187,7 +192,7 @@ onMounted(() => void load());
 .today { flex-wrap: wrap; row-gap: 4px; }
 .life-day-item { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .life-chip { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); }
-.life-chip.need { color: var(--accent, #38634e); }
+.life-line { color: var(--accent, #38634e); overflow-wrap: anywhere; }
 .life-action { cursor: pointer; font-family: inherit; }
 .life-action:disabled { opacity: 0.5; cursor: default; }
 .muted { color: var(--muted); }

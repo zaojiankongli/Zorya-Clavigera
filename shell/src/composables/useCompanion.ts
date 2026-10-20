@@ -222,6 +222,26 @@ export const initiativeKindLabel = (kind: string) =>
     project_next_step_stalled: "跟进项目",
   })[kind] ?? kind;
 
+/**
+ * Why she stayed quiet, in a sentence a person would use.
+ *
+ * Core owns a CLOSED set of reasons (sora.application.life.INITIATIVE_REASONS);
+ * the shell owns the sentence, exactly as RUN_ERROR_TEXT owns the sentence for
+ * a failed turn. The raw code ("quiet_hours") is a system talking about itself
+ * in the user's face -- she is a person, and a person says "这个点她不开口".
+ */
+export const initiativeReasonText = (reason: string) =>
+  ({
+    allowed: "她觉得现在可以说",
+    expired: "这件事已经过去了",
+    busy: "她正忙着",
+    pending_tools: "还有一件事没办完",
+    quiet_hours: "这个点她不开口",
+    daily_budget: "今天说得已经够多",
+    cooldown: "刚说过，先缓一缓",
+    state: "时机还没到",
+  })[reason] ?? "时机还没到";
+
 export function useCompanion() {
   const status = ref<CoreStatus | null>(null);
   // P-07 (measured 2026-10-19): when the default WebView2 profile dir is not writable
@@ -357,6 +377,13 @@ export function useCompanion() {
       interests: { id: string; label: string; kind: string; strength: number }[];
     };
     stage?: string | null;
+    // Needs ride the same pump. `significant_lines` are HER sentences about her
+    // own state (Core's curated vocabulary); the bands behind them stay in
+    // Core -- a person's state is not a score, so the surface shows the line.
+    needs?: {
+      needs?: { need_id: string; label: string; level_band: string; direction: string }[];
+      significant_lines?: string[];
+    } | null;
   } | null>(null);
 
   const allowedInitiatives = computed(() =>

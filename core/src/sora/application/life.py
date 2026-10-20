@@ -17,6 +17,25 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+#: The closed set of reasons a surfacing verdict may carry. It is CODE, not a
+#: comment, so the shell's Chinese sentence table (initiativeReasonText in
+#: shell/src/composables/useCompanion.ts) can be cross-checked against it
+#: instead of drifting away from it -- the same discipline CORE_ERROR_TEXT
+#: follows for IPC codes.
+INITIATIVE_REASONS: frozenset[str] = frozenset(
+    {
+        "allowed",
+        "expired",
+        "busy",
+        "pending_tools",
+        "quiet_hours",
+        "daily_budget",
+        "cooldown",
+        "state",
+    }
+)
+
+
 @dataclass(frozen=True, slots=True)
 class InitiativeGateDecision:
     """Typed verdict for surfacing one proactive candidate (11.5).
@@ -26,7 +45,11 @@ class InitiativeGateDecision:
 
     candidate_id: str
     allowed: bool
-    reason: str  # allowed|expired|busy|pending_tools|quiet_hours|daily_budget|cooldown|state
+    reason: str
+
+    def __post_init__(self) -> None:
+        if self.reason not in INITIATIVE_REASONS:
+            raise ValueError(f"unknown initiative gate reason: {self.reason}")
 
 
 @dataclass(frozen=True, slots=True)

@@ -2583,6 +2583,17 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 不新增 UI 呈现；D4 原生实测与 F1 真模型路径的验收状态不变。详见
 [step-checkpoint-design](../compose/spec/step-checkpoint-design-20261009.md) [S5]。
 
+**当前增量（2026-07-20；P-32「把她当成一个真实的人来设计」）**：界面上任何一句
+关于早空的话，要么是她自己说的，要么是系统转述的事实。落地四处：Core 早已为
+八个调节信号写好她自己的句子（「她最近很想和人交流」）并随生活快照下发，壳却
+改印档位（连接偏高）——生命卡改为渲染她的句子；「她的一天」的步骤记录改为第一人称；
+提议面板去掉 Core 的闸门／冷却／预算措辞，并把八个拦截理由译成人话（Core 拥有
+闭合集合 INITIATIVE_REASONS，壳拥有句子，与 RUN_ERROR_TEXT 同一做法）；反思队列
+的「待确认的观察／凭 N 条来源」改为「她还没确定是不是自己的话／有 N 处依据 ·
+等你点头」。门禁 tests/test_person_voice_surface.py（7 项，含两组集合对照）与
+浏览器旅程 ui 第 15 步。详见
+[person-voice-surfaces](../compose/spec/person-voice-surfaces-20261020.md)。
+
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
 **同日增量（P-02 闭合：明文回滚副本不再长期存在）**：
