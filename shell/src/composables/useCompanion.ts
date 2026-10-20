@@ -436,6 +436,19 @@ export function useCompanion() {
    * things and nothing uses what she already kept. It does NOT erase what she
    * kept -- looking at her private self is not the right to rewrite it.
    */
+  /** Forget one thing of hers (inner-life §10: the delete entrance).
+
+   * Only the private half can be deleted -- what she already said stays said
+   * (that is what 收回 is for). */
+  async function forgetThought(thoughtId: string) {
+    try {
+      await send("inner.forget", { thought_id: thoughtId }, ["inner.state"]);
+      await refreshInnerThoughts();
+    } catch (cause) {
+      innerError.value = String(cause);
+    }
+  }
+
   async function setInnerSpace(enabled: boolean) {
     try {
       await send("inner.space.set", { enabled }, ["inner.state"]);
@@ -1486,7 +1499,7 @@ export function useCompanion() {
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
-    innerSpaceEnabled, setInnerSpace,
+    innerSpaceEnabled, setInnerSpace, forgetThought,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,

@@ -40,7 +40,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
-  innerSpaceEnabled, setInnerSpace,
+  innerSpaceEnabled, setInnerSpace, forgetThought,
   herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
@@ -158,7 +158,7 @@ function navigate(id: string) {
           <!-- P-33: what she is holding back, and what she chose to let out.
                Quiet when there is nothing: her private space is not a panel
                that waits for content. -->
-          <InnerThoughtsCard v-if="authed" :thoughts="innerThoughts" :shared="sharedThoughts" :error="innerError" :share="shareThought" :hide="hideThought" :enabled="innerSpaceEnabled" :set-enabled="setInnerSpace" />
+          <InnerThoughtsCard v-if="authed" :thoughts="innerThoughts" :shared="sharedThoughts" :error="innerError" :share="shareThought" :hide="hideThought" :forget="forgetThought" :enabled="innerSpaceEnabled" :set-enabled="setInnerSpace" />
           <!-- Her own world, in one glance: the goals she wrote and the next
                step of her own project. Every word on it is hers. -->
           <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" :questions="herQuestions" :impulses="herImpulses" />

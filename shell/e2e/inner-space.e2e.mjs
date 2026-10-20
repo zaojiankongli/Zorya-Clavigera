@@ -521,6 +521,27 @@ browser = await chromium.launch({ headless: true });
     .getByText("她记着", { exact: false })
     .waitFor({ timeout: 20000 });
   passed("her private space can be closed and reopened by the person");
+
+  // --- the drawer can be emptied (P-63) ---
+  //
+  // inner-life §10 asks for a VIEW and a DELETE entrance; the view existed
+  // (the card), the delete did not -- so her drawer only ever grew. Deleting is
+  // two clicks: the first asks, the second does it. What she already SAID stays
+  // said (the conversation is not ours to erase), so the check is on the drawer.
+  // The DRAFT is what the focus card shows as 「没写完」 (P-56), so this
+  // deletes a plain note instead -- the two halves of her private space are
+  // different things, and the check should not take away what the next step
+  // asserts on.
+  const thoughtRows = innerCard.locator('[data-testid="inner-thought"]');
+  const beforeRows = await thoughtRows.count();
+  const thoughtRow = thoughtRows.filter({ hasNotText: "还没写完" }).first();
+  await thoughtRow.locator('[data-testid="inner-forget"]').click();
+  await thoughtRow.locator('[data-testid="inner-forget-confirm"]').click();
+  await page.waitForFunction(
+    (n) => document.querySelectorAll('[data-testid="inner-thought"]').length === n - 1,
+    beforeRows,
+  );
+  passed("a private thing of hers can be deleted, and the drawer says so");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

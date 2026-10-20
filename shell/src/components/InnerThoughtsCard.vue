@@ -19,6 +19,9 @@ const props = defineProps<{
   error?: string;
   share: (thoughtId: string) => Promise<void>;
   hide: (thoughtId: string) => Promise<void>;
+  // Forget one of hers (inner-life §10: the delete entrance). Only the
+  // private half can go: what she already said stays said.
+  forget: (thoughtId: string) => Promise<void>;
   // Whether she keeps her private thoughts at all (inner-life §11). The person
   // can close her private space; then she stops keeping new things and
   // nothing uses what she already kept. It does not erase what she kept.
@@ -27,6 +30,18 @@ const props = defineProps<{
 }>();
 
 const expanded = ref(false);
+
+// Deleting is not a one-click gesture: the first click asks, the second one
+// does it. A private space the person cannot empty is a drawer they have to
+// live with.
+const confirmForgetId = ref<string | null>(null);
+function askForget(thoughtId: string) {
+  confirmForgetId.value = thoughtId;
+}
+async function doForget(thoughtId: string) {
+  confirmForgetId.value = null;
+  await props.forget(thoughtId);
+}
 
 // The times are stored in UTC; the card shows the local clock so 「今天」
 // means the same here as in the chat.
@@ -130,6 +145,29 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
           >
             读给我听
           </button>
+          <button
+            v-if="confirmForgetId !== item.thought_id"
+            class="inner-action muted"
+            type="button"
+            data-testid="inner-forget"
+            :disabled="busy"
+            @click="askForget(item.thought_id)"
+          >删掉</button>
+          <template v-else>
+            <button
+              class="inner-action"
+              type="button"
+              data-testid="inner-forget-confirm"
+              :disabled="busy"
+              @click="doForget(item.thought_id)"
+            >真的删掉</button>
+            <button
+              class="inner-action muted"
+              type="button"
+              data-testid="inner-forget-cancel"
+              @click="confirmForgetId = null"
+            >先不</button>
+          </template>
         </article>
       </section>
 

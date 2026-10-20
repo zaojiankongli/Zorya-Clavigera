@@ -120,6 +120,7 @@ class CommandType(StrEnum):
     INNER_SHARE = "inner.share"
     INNER_HIDE = "inner.hide"
     INNER_SPACE_SET = "inner.space.set"
+    INNER_FORGET = "inner.forget"
     WORLD_INTEREST_LIST = "world.interest.list"
     WORLD_CLAIM_LIST = "world.claim.list"
     SKILL_LIST = "skill.list"

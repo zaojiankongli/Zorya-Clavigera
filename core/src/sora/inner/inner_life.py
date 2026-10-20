@@ -302,6 +302,54 @@ class InnerLifeStore:
                 continue
         return rows
 
+    async def forget_private_item(self, thought_id: str) -> bool:
+        """Forget one thing of hers (inner-life §10: 用户查看/删除入口).
+
+        The spec's first version asks for a VIEW and a DELETE entrance; the
+        view existed (the card), the delete did not -- so the drawer only grew.
+
+        The rules:
+
+        - **Only the private half can be deleted.** What she already let out
+          was SAID: it is in the conversation, and deleting the copy in her
+          drawer would not unsay it. That is what 收回 (hide) is for.
+        - **The words go.** A delete that only hides the row leaves the
+          sentence in the database, and "I asked you to forget it" would be a
+          polite fiction. The row stays as a tombstone (so the trail of what
+          was withdrawn is answerable), but its content does not.
+        - **Only her own things.** A thought is hers by construction
+          (§9: the private space must not become a back door for user facts),
+          and this method refuses anything that is not private.
+        """
+        tid = thought_id.strip()
+        if not tid:
+            return False
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT visibility, status FROM inner_thoughts"
+                        " WHERE thought_id = :id"
+                    ),
+                    {"id": tid},
+                )
+            ).first()
+            if row is None:
+                return False
+            visibility, status = str(row[0]), str(row[1])
+            if visibility != "private":
+                return False
+            if status == "forgotten":
+                return True
+            await conn.execute(
+                text(
+                    "UPDATE inner_thoughts SET content = '', status = 'forgotten'"
+                    " WHERE thought_id = :id"
+                ),
+                {"id": tid},
+            )
+        return True
+
     async def decide_share(
         self, thought_id: str, *, share: bool, reason: str = ""
     ) -> dict[str, Any]:

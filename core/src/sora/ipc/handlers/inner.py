@@ -59,6 +59,23 @@ async def inner_list(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("inner.state", await _inner_state(ctx))
 
 
+async def inner_forget(ctx: Any, envelope: Envelope) -> Envelope:
+    """Forget one thing of hers (inner-life §10: 用户查看/删除入口).
+
+    Only the private half: what she already let out was SAID, and the copy in
+    the conversation is not ours to erase. The words themselves go -- a delete
+    that only hides the row would make "I asked you to forget it" a fiction.
+    """
+    if ctx.inner is None:
+        return make_error("unavailable", "inner not initialized")
+    forgotten = await ctx.inner.forget_private_item(
+        str(envelope.payload.get("thought_id", ""))
+    )
+    return make_conversation_event(
+        "inner.state", {**await _inner_state(ctx), "forgotten": forgotten}
+    )
+
+
 async def inner_space_set(ctx: Any, envelope: Envelope) -> Envelope:
     """Turn her private space on or off (inner-life §11).
 
@@ -424,6 +441,7 @@ HANDLERS = {
     CommandType.INNER_SHARE: inner_share,
     CommandType.INNER_HIDE: inner_hide,
     CommandType.INNER_SPACE_SET: inner_space_set,
+    CommandType.INNER_FORGET: inner_forget,
     CommandType.WORLD_INTEREST_LIST: world_interest_list,
     CommandType.WORLD_CLAIM_LIST: world_claim_list,
     CommandType.SKILL_LIST: skill_list,
