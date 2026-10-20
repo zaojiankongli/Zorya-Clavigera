@@ -3939,7 +3939,7 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 
 **当前增量（2026-07-20；P-35「P-06 的原生那一半第一次有真机读数」）**：P-06 的原生层
 一直挂着「需要真机」——而这台机器**就是**真机（Windows 11 + 打包后的 exe + 真桌面）。
-新脚本 scripts/native_float_probe.ps1（启动打包后的 exe、读它自己窗口的 Win32 样式位、只截
+新脚本 scripts/native_selfcheck.ps1（启动打包后的 exe、读它自己窗口的 Win32 样式位、只截
 浮窗那块矩形）+ scripts/native_float_drive.mjs（用 WebView2 的 DevTools 协议在应用自己的
 网页里调 toggle_float_window 把浮窗叫出来）。量到：置顶 ✓、无标题栏 ✓、透明 ✓、body 切换
 ✓，但 **skipTaskbar 没生效**（EXSTYLE 0x40118 = WS_EX_APPWINDOW，桌面伴侣在任务栏上留了
@@ -3959,6 +3959,15 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 原因是**测量方法**（Tauri 走 Win32 模态拖动循环，只跟随物理鼠标，程序化移光标会被
 系统忽略），所以「跟手」那一格**要人用手拖一次**。门禁 cargo test 57。详见
 [native-float-measured §8](../compose/spec/native-float-measured-20260720.md)。
+
+**同片第三段（P-37，2026-07-20 夜）**：把探针固化成**能当门禁用的原生自检**
+（scripts/native_selfcheck.ps1）：逐项 PASS/FAIL，**任何一项失败就非零退出**，14 项全过。
+检查项覆盖探针自身可信（DPI 感知/窗口找到——「什么都没量到」不许报 PASS）、外框尺寸==
+配置尺寸（无边框的代理）、常驻置顶、不占任务栏、body 切换、命中测试（**打在拖动柄上**，
+浮窗中心可能是透明空洞）、指针事件到达页面＋平台接受拖动、穿透位＋**点击真的落到浮窗
+后面**。**仍不能自动测的一格**：窗口跟不跟手（Win32 模态拖动只跟随物理鼠标）——脚本在
+日志里写明，**要人用手拖一次**。详见
+[native-float-measured §9](../compose/spec/native-float-measured-20260720.md)。
 
 ### 11.9 有证据的成长与长期保留：进行中（身份版本化纵向已验证）
 

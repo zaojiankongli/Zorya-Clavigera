@@ -16,9 +16,9 @@ P-06（浮窗）从打包那天起就分两半：**应用层**（浮窗这个界
 
 ## 2. 怎么量的（可复现）
 
-新脚本：
+新脚本（第三段把它固化成带 PASS/FAIL 的自检，第一、二段用的是同一套量法）：
 
-- scripts/native_float_probe.ps1 —— 启动打包后的 Sora.exe（**自己的数据根**，不碰
+- scripts/native_selfcheck.ps1 —— 启动打包后的 Sora.exe（**自己的数据根**，不碰
   用户的 %LOCALAPPDATA%\Sora），用 Win32 枚举**它自己的**顶层窗口，读每个窗口的
   WS_STYLE / WS_EXSTYLE / 尺寸 / 可见性；然后**只截浮窗自己那块矩形**（不截整屏）。
 - scripts/native_float_drive.mjs —— 让浮窗**从应用自己的网页里**出来：WebView2 的
@@ -72,7 +72,7 @@ body 切换 ✓。**
 ## 6. 门禁
 
 - cargo test **57 passed**（+2 项源码形状断言：setup 必须调它、helper 必须读回扩展样式）。
-- 真机复测：scripts/native_float_probe.ps1（上面的读数就是它出的）。
+- 真机复测：scripts/native_selfcheck.ps1（上面的读数就是它出的）。
 
 ## 7. 边界（这次**没有**证明的）
 
@@ -134,7 +134,38 @@ body 切换 ✓。**
 
 cargo test **57 passed**（+1 项源码形状断言：读回那段用的是「只动那两位」的写法）。
 
-## 9. 来源
+## 9. 第三段（P-37）：把探针固化成「原生自检」
+
+前两段是**手工**跑的探针：脚本一次量一堆东西，读数要人读。这一段把它变成**能当门禁用的
+自检**：
+
+    scripts/native_selfcheck.ps1 -Package dist\sora-portable-22
+
+它逐项给出 PASS/FAIL，**任何一项失败就以非零码退出**，所以以后每次打包后都能一条命令
+复测原生层。检查项（14 项全过）：
+
+| 检查 | 问的是什么 |
+| --- | --- |
+| probe.dpi_aware / probe.float_found / probe.main_found | **探针自己可不可信**（量的是物理像素吗？窗口找到了吗？） |
+| float.size | 外框尺寸 == 配置尺寸（有边框的窗口外框会大于客户区） |
+| float.topmost / float.no_taskbar | WS_EX_TOPMOST；有 WS_EX_TOOLWINDOW 且无 WS_EX_APPWINDOW |
+| body.switch | 浮窗上来时主窗确实隐藏 |
+| float.hit_test | 命中测试落在**拖动柄**上（浮窗中心可能是透明空洞，那里量到的是画而不是窗口） |
+| drag.input_reaches / drag.platform_ok | 指针事件到达页面（isTrusted）＋ 平台接受拖动请求 |
+| clickthrough.bit / clickthrough.effect | WS_EX_TRANSPARENT ＋ **点击真的落到浮窗后面** |
+
+**两件让自检可信的事**：
+
+1. **先验探针自己**：DPI 感知没设上、窗口没找到，都直接 FAIL——一个「什么都没量到」的
+   探针不许报 PASS（这正是上一段那两个探针自己的错教会我们的）。
+2. **命中测试打在有内容的地方**：浮窗中心可能是透明区域，点击落到后面是**对的**，拿它当
+   「浮窗在不在指针下」会量到画而不是窗口。改用拖动柄（必然有内容），两次命中测试用
+   同一个点，可比。
+
+**仍然不能自动测的那一格**（脚本自己在日志里写明）：窗口跟不跟手。Win32 模态拖动只跟随
+物理鼠标，程序化移光标会被系统忽略——**要人用手拖一次**。
+
+## 10. 来源
 
 - 路线图：docs/spec/sora-overall-plan.md §11.8 增量（2026-07-20）
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-35
