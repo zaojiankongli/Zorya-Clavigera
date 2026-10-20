@@ -676,6 +676,10 @@ export function useCompanion() {
             project_id: String(project.project_id ?? ""),
             title: String(project.title ?? ""),
             text: String(text ?? ""),
+            // Who the step is waiting on (Core's own fact: §10 「需要用户选择时
+            // 进入 waiting，不替用户决定」). Without it the glance card shows a
+            // step that is actually blocked on the person, as if it were moving.
+            waiting_on: String((project as { waiting_on?: string | null }).waiting_on ?? ""),
           };
         })
         .filter((item) => item.text !== "");

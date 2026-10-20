@@ -312,8 +312,12 @@ browser = await chromium.launch({ headless: true });
     });
     await window.soraTestRpc("project.next_step.set", {
       project_id: created.project.project_id,
-      text: "把第二段的结尾写完",
+      // This one waits on the PERSON (goals-life §10: 需要用户选择时进入 waiting,
+      // 不替用户决定) -- so the glance card can say which step is theirs to
+      // answer.
+      text: "第二段的结尾你来定",
       status: "ready",
+      waiting_on: "user",
       source_evidence_id: evidenceId,
     });
   }, { evidenceId });
@@ -658,7 +662,8 @@ browser = await chromium.launch({ headless: true });
   await goTo("相伴");
   const focusCard = page.getByTestId("her-focus");
   await focusCard.waitFor({ timeout: 20000 });
-  await focusCard.getByText("把第二段的结尾写完", { exact: false }).waitFor();
+  await focusCard.getByText("第二段的结尾你来定", { exact: false }).waitFor();
+  await focusCard.getByText("等你回话", { exact: true }).waitFor();
   await focusCard.getByText("还想知道", { exact: true }).waitFor();
   // What she has NOT finished (P-56): the draft her interrupted step left
   // behind, read back from her private space -- the same words her drawer

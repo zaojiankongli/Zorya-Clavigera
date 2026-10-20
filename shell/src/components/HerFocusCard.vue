@@ -11,7 +11,7 @@ import type { GoalRow } from "../composables/useCompanion";
 // 她没什么在忙的时候，这张卡**不出现**（安静是正常态）。
 const props = defineProps<{
   goals: GoalRow[];
-  nextSteps: { project_id: string; title: string; text: string }[];
+  nextSteps: { project_id: string; title: string; text: string; waiting_on?: string }[];
   questions?: { project_id: string; project_title: string; question: string }[];
   // What she has not finished: her OWN half-written drafts (P-56). The text is
   // hers; a draft that can no longer be read says so, because a blank line
@@ -37,7 +37,12 @@ const empty = computed(
         <span class="focus-text">{{ goal.title }}</span>
       </li>
       <li v-for="step in nextSteps" :key="step.project_id" class="focus-item">
-        <span class="focus-label">下一步</span>
+        <!-- A step that is waiting on the PERSON is the one row on this card
+             they can act on. Saying so is not a claim about her: it is Core's own
+             waiting_on (goals-life §10: 需要用户选择时进入 waiting，不替用户决定). -->
+        <span class="focus-label" :data-waiting="step.waiting_on === 'user' ? 'user' : ''">{{
+          step.waiting_on === "user" ? "等你回话" : "下一步"
+        }}</span>
         <span class="focus-text">{{ step.title }}：{{ step.text }}</span>
       </li>
     </ul>
