@@ -29,6 +29,9 @@ const props = defineProps<{
   goals: GoalRow[];
   proposals: GoalRow[];
   completed: GoalRow[];
+  // Goals that were given up on, with the reason. They left the working list
+  // but they did not vanish: a fact with a name attached is still a fact.
+  abandoned: GoalRow[];
   explanation: GoalExplanation | null;
   explained: boolean;
   busy: boolean;
@@ -38,6 +41,7 @@ const props = defineProps<{
   create: (title: string, kind: string) => void;
   complete: (goalId: string) => void;
   pause: (goalId: string) => void;
+  abandon: (goalId: string, reason: string) => void;
   ownerFilter: "all" | "user" | "companion" | "shared";
   setOwnerFilter: (owner: "all" | "user" | "companion" | "shared") => void;
 }>();
@@ -79,6 +83,23 @@ const OWNER_SEGMENTS: { value: "all" | "user" | "companion" | "shared"; label: s
   { value: "companion", label: "她的" },
   { value: "shared", label: "共同的" },
 ];
+
+// Giving up on a goal asks for a reason FIRST: Core refuses an abandoned goal
+// without one (§4: a failure and an abandonment both carry a reason, so a goal
+// may not be pretended -- and the shell must not pretend the reason is optional).
+const abandoningGoalId = ref<string | null>(null);
+const abandonReason = ref("");
+function toggleAbandon(goalId: string) {
+  abandoningGoalId.value = abandoningGoalId.value === goalId ? null : goalId;
+  abandonReason.value = "";
+}
+function submitAbandon(goalId: string) {
+  const reason = abandonReason.value.trim();
+  if (!reason) return;
+  props.abandon(goalId, reason);
+  abandoningGoalId.value = null;
+  abandonReason.value = "";
+}
 
 const lineage = computed(() => props.explanation?.lineage ?? []);
 const nextStep = computed(() => props.explanation?.next_step ?? null);
@@ -232,6 +253,36 @@ function submitCreate() {
           data-testid="goal-pause"
           @click="pause(goal.goal_id)"
         >先放一放</button>
+        <!-- Giving up on a goal. It asks for a reason because Core insists on
+             one: a goal that was given up on is a fact, and a fact without a
+             reason is indistinguishable from work still in progress. -->
+        <button
+          class="goal-why-row"
+          type="button"
+          :disabled="busy"
+          data-testid="goal-abandon"
+          @click="toggleAbandon(goal.goal_id)"
+        >放弃</button>
+        <template v-if="abandoningGoalId === goal.goal_id">
+          <input
+            v-model="abandonReason"
+            class="goal-input"
+            type="text"
+            maxlength="120"
+            placeholder="为什么放弃这件事…"
+            aria-label="放弃的原因"
+            data-testid="goal-abandon-reason"
+            @keyup.enter="submitAbandon(goal.goal_id)"
+          />
+          <button
+            class="goal-accept"
+            type="button"
+            :disabled="busy || !abandonReason.trim()"
+            data-testid="goal-abandon-submit"
+            @click="submitAbandon(goal.goal_id)"
+          >确认放弃</button>
+          <button class="goal-cancel" type="button" @click="toggleAbandon(goal.goal_id)">先不</button>
+        </template>
       </li>
     </ul>
 
@@ -239,6 +290,14 @@ function submitCreate() {
          做完了 that empties the screen reads as "the app swallowed it". -->
     <p v-if="completed.length" class="goal-done" data-testid="goal-completed">
       最近做完：{{ completed.map((g) => g.title).join("、") }}
+    </p>
+
+    <!-- The same for the ones given up on -- and the reason travels with them,
+         because a reason nobody can see is a reason nobody gave. -->
+    <p v-if="abandoned.length" class="goal-done" data-testid="goal-abandoned">
+      <span v-for="goal in abandoned" :key="goal.goal_id" class="goal-abandoned-row">
+        已放弃：{{ goal.title }}<span v-if="goal.reason"> —— {{ goal.reason }}</span>
+      </span>
     </p>
 
     <div v-if="explained" class="goal-explanation" data-testid="goal-explanation">

@@ -241,6 +241,27 @@ try {
   await page.locator(".goal-item", { hasText: "已放一放" }).waitFor({ timeout: 20000 });
   passed("先放一放 puts the goal aside, and it stays visible with its state");
 
+  // 7) Giving up on a goal asks WHY (P-62).
+  //
+  // Core refuses an abandoned goal without a reason (§4: a failure and an
+  // abandonment both carry one -- "不能为了叙事假装完成"). And the goal must
+  // STAY VISIBLE afterwards: a goal that was given up on, with the reason, is a
+  // fact about us; a list that swallows it reads as "the app lost it".
+  await ownRow.locator('[data-testid="goal-abandon"]').click();
+  await page.locator('[data-testid="goal-abandon-reason"]').fill("花期过了，换盆太折腾");
+  await page.locator('[data-testid="goal-abandon-submit"]').click();
+  await page.locator('[data-testid="goal-abandoned"]').waitFor({ timeout: 20000 });
+  const abandonedText = await page.locator('[data-testid="goal-abandoned"]').innerText();
+  assert.ok(
+    abandonedText.includes("把阳台的花都换一遍"),
+    `the abandoned goal must stay visible: ${abandonedText}`,
+  );
+  assert.ok(
+    abandonedText.includes("花期过了"),
+    `the reason must travel with it: ${abandonedText}`,
+  );
+  passed("giving up on a goal asks why, and the goal stays visible with its reason");
+
   // 5) 为什么 explains it, with the goal in the answer.
   // The button belongs to a ROW: click the one on the adopted goal, not the
   // first one on screen (the user's own goal is listed above it).

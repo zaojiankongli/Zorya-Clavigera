@@ -49,7 +49,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   // a second 2.5s core_status poll and a second reading of the SAME facts in one
   // window. It now renders the state of this instance instead.
   initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError,
-  goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
+  goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, abandonGoal, goalOwnerFilter, setGoalOwnerFilter,
   agreements, agreementBusy, agreementError, addAgreement, supersedeAgreement,
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
@@ -172,6 +172,7 @@ function navigate(id: string) {
                 :goals="goals"
                 :proposals="goalProposals"
                 :completed="goalsCompleted"
+                :abandoned="goalsAbandoned"
                 :explanation="goalExplanation"
                 :explained="goalExplained"
                 :busy="goalBusy"
@@ -181,6 +182,7 @@ function navigate(id: string) {
                 :create="createGoal"
                 :complete="completeGoal"
                 :pause="pauseGoal"
+                :abandon="abandonGoal"
                 :owner-filter="goalOwnerFilter"
                 :set-owner-filter="setGoalOwnerFilter"
               />

@@ -60,6 +60,10 @@ export type GoalRow = {
   success_criteria?: string;
   parent_id?: string | null;
   steps?: { status?: string; title?: string; body?: string }[];
+  // Why a goal failed or was abandoned, when it was recorded that way (Core
+  // refuses both without a reason). Absent for a goal still moving: no reason
+  // is not a claim, it is just nothing to report yet.
+  reason?: string | null;
 };
 
 /** §14's explanation: the goal, the ancestor chain, the next concrete step. */
@@ -314,6 +318,11 @@ export function useCompanion() {
   // the screen reads as "the app swallowed it", which is the same class of defect
   // as the loading bubble.
   const goalsCompleted = ref<GoalRow[]>([]);
+  // Goals that were given up on. They leave the working list, but they do not
+  // vanish: a goal that was abandoned, with the reason, is a fact about us --
+  // hiding it would read as "the app swallowed it" (the same reasoning the
+  // finished list follows).
+  const goalsAbandoned = ref<GoalRow[]>([]);
   // §3: 「用户目标、她的目标和共同目标不能混成一个待办列表」. The store can
   // answer for ONE owner at a time; the card is where that separation becomes
   // visible. "all" is the default because a person arriving at the card has not
@@ -596,12 +605,13 @@ export function useCompanion() {
       // "lost" rather than "later".
       const owner =
         goalOwnerFilter.value === "all" ? {} : { owner: goalOwnerFilter.value };
-      const [active, accepted, paused, candidates, completed] = await Promise.all([
+      const [active, accepted, paused, candidates, completed, abandoned] = await Promise.all([
         send("goal.list", { ...owner, status: "active" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "accepted" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "paused" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "candidate" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "completed" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "abandoned" }, ["goal.state"]),
       ]);
       if (token !== goalsRefreshToken) return;
       goals.value = [
@@ -611,6 +621,7 @@ export function useCompanion() {
       ];
       goalProposals.value = (candidates.payload.goals as GoalRow[] | undefined) ?? [];
       goalsCompleted.value = (completed.payload.goals as GoalRow[] | undefined) ?? [];
+      goalsAbandoned.value = (abandoned.payload.goals as GoalRow[] | undefined) ?? [];
     } catch (cause) {
       // A stale list is not an honest answer while the user is about to accept
       // something, so the failure says so instead of silently showing old rows.
@@ -761,11 +772,21 @@ export function useCompanion() {
   // "this one is done" is a fact the store cannot check and only they can. The
   // reason is only required for failed/abandoned (set_goal_status), so these two
   // need none.
-  async function setGoalState(goalId: string, status: "completed" | "paused") {
+  async function setGoalState(
+    goalId: string,
+    status: "completed" | "paused" | "abandoned",
+    reason?: string,
+  ) {
     goalBusy.value = true;
     goalError.value = "";
     try {
-      await send("goal.status", { goal_id: goalId, status }, ["goal.state"]);
+      await send(
+        "goal.status",
+        // A reason is only required for failed/abandoned (set_goal_status), so
+        // the first two need none; sending it anyway would be noise.
+        reason ? { goal_id: goalId, status, reason } : { goal_id: goalId, status },
+        ["goal.state"],
+      );
       await refreshGoals();
     } catch (cause) {
       goalError.value = String(cause);
@@ -777,6 +798,10 @@ export function useCompanion() {
 
   const completeGoal = (goalId: string) => setGoalState(goalId, "completed");
   const pauseGoal = (goalId: string) => setGoalState(goalId, "paused");
+  /** Give up on a goal. Core refuses without a reason (§4: a failure and an
+   *  abandonment both carry one), so the reason is part of the action. */
+  const abandonGoal = (goalId: string, reason: string) =>
+    setGoalState(goalId, "abandoned", reason);
 
   async function explainGoal(goalId?: string) {
     goalBusy.value = true;
@@ -1467,7 +1492,8 @@ export function useCompanion() {
     skillCompetence, skillCompetenceError, readSkillCompetence,
     initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     lifeSnapshot,
-    goals, goalProposals, goalsCompleted, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
+    goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal,
+    abandonGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
     herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
     agreements, agreementBusy, agreementError, refreshAgreements, addAgreement, supersedeAgreement,
     refreshInitiatives, decideInitiative,
