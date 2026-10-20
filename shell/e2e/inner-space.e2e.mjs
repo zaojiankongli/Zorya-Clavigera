@@ -71,7 +71,9 @@ const gateway = createHttpServer(async (req, res) => {
   }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
   res.write(
-    `data: ${JSON.stringify({ choices: [{ delta: { content: "她写了一段。" }, finish_reason: null }] })}\n\n`,
+    `data: ${JSON.stringify({
+      choices: [{ delta: { content: "这段我先记一下，回头再跟你细说。" }, finish_reason: null }],
+    })}\n\n`,
   );
   res.end(
     `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`,
@@ -510,6 +512,27 @@ browser = await chromium.launch({ headless: true });
   // The chat-budget ceiling belongs to the OFFLINE profile, and this journey
   // runs against a provider (the local stub). The offline branch is asserted in
   // the life-project journey, which runs without one.
+
+  // --- she offers it herself, and you accept ---
+  //
+  // The stub's reply carries a private cue ("我先记一下"), so HER OWN words
+  // become a thought of hers (the capture reads what she said, not what the
+  // user said). The heartbeat turns that into a proposal -- with no text in
+  // it -- and accepting it lets the line out: she says it in the
+  // conversation.
+  await goTo("提议");
+  const proposals = page.getByTestId("initiative-candidates");
+  await proposals
+    .getByText("我有一句想跟你说", { exact: false })
+    .waitFor({ timeout: 90000 });
+  await proposals.locator(".accept-button").first().click();
+  await goTo("相伴");
+  await page
+    .locator(".chat-row.assistant")
+    .filter({ hasText: "我先记一下" })
+    .first()
+    .waitFor({ timeout: 20000 });
+  passed("she offers what she is holding back, and says it when you accept");
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
