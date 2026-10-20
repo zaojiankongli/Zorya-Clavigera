@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3240 passed / 9 skipped / 0 failed**（712.08s，P-40 她有一句想跟你说之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3242 passed / 9 skipped / 0 failed**（902.24s，P-40 接线守卫之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -12,7 +12,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 
 ## 0. 一览表（P-00…P-39，2026-07-20 汇总）
 
-**已闭（32 项）**——每一条的证据在下面各自的条目里：
+**已闭（35 项）**——每一条的证据在下面各自的条目里：
 
 | 项 | 一句话 | 闭于 |
 | --- | --- | --- |
@@ -48,6 +48,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | P-37 | 把探针固化成「原生自检」：一条命令复测原生层 | 2026-07-20 |
 | P-38 | 她的半截稿也进她的抽屉——她的内心生活不再稀薄 | 2026-07-20 |
 | P-39 | 私密空间会广播——两个窗口对同一件事的答案必须一样 | 2026-07-20 |
+| P-40 | 「她有一句想跟你说」：规格 §6 的「自我分享」那一半 | 2026-07-20 |
 
 **仍开（8 项）**——谁来做、卡在哪：
 
@@ -166,7 +167,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed**（962.23s）、**P-27 之后 3196 passed**（1050.38s）、**P-28 之后 3199 passed**（1011.11s）、**P-31 之后 3203 passed / 10 skipped / 0 failed（990.95s，exit 0）**、**P-32 之后 3211 passed / 9 skipped / 0 failed（1020.37s，exit 0）**、**P-33 之后 3223 passed / 9 skipped / 0 failed（815.25s，exit 0）**、**P-34 之后 3225 passed / 9 skipped / 0 failed（641.94s，exit 0）**、**P-38 之后 3232 passed / 9 skipped / 0 failed（768.99s，exit 0）**、**P-39 之后 3235 passed / 9 skipped / 0 failed（907.17s，exit 0）**、**P-40 之后 3240 passed / 9 skipped / 0 failed（712.08s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed**（962.23s）、**P-27 之后 3196 passed**（1050.38s）、**P-28 之后 3199 passed**（1011.11s）、**P-31 之后 3203 passed / 10 skipped / 0 failed（990.95s，exit 0）**、**P-32 之后 3211 passed / 9 skipped / 0 failed（1020.37s，exit 0）**、**P-33 之后 3223 passed / 9 skipped / 0 failed（815.25s，exit 0）**、**P-34 之后 3225 passed / 9 skipped / 0 failed（641.94s，exit 0）**、**P-38 之后 3232 passed / 9 skipped / 0 failed（768.99s，exit 0）**、**P-39 之后 3235 passed / 9 skipped / 0 failed（907.17s，exit 0）**、**P-40 之后 3240 passed / 9 skipped / 0 failed（712.08s，exit 0）**、**接线守卫之后 3242 passed / 9 skipped / 0 failed（902.24s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）

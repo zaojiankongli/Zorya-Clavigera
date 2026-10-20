@@ -230,7 +230,7 @@ export const initiativeKindLabel = (kind: string) =>
     project_follow_up: "跟进项目",
     intention_due: "到期约定",
     project_next_step_stalled: "跟进项目",
-    inner_share: "想跟你说",
+    inner_share: "心里话",
   })[kind] ?? kind;
 
 /**
