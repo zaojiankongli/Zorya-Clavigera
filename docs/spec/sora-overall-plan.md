@@ -3940,7 +3940,7 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 **当前增量（2026-07-20；P-35「P-06 的原生那一半第一次有真机读数」）**：P-06 的原生层
 一直挂着「需要真机」——而这台机器**就是**真机（Windows 11 + 打包后的 exe + 真桌面）。
 新脚本 scripts/native_float_probe.ps1（启动打包后的 exe、读它自己窗口的 Win32 样式位、只截
-浮窗那块矩形）+ scripts/native_float_toggle.mjs（用 WebView2 的 DevTools 协议在应用自己的
+浮窗那块矩形）+ scripts/native_float_drive.mjs（用 WebView2 的 DevTools 协议在应用自己的
 网页里调 toggle_float_window 把浮窗叫出来）。量到：置顶 ✓、无标题栏 ✓、透明 ✓、body 切换
 ✓，但 **skipTaskbar 没生效**（EXSTYLE 0x40118 = WS_EX_APPWINDOW，桌面伴侣在任务栏上留了
 一个按钮，而配置写着 skipTaskbar: true）。修法的两处真相：Tauri 的 set_skip_taskbar(true)
@@ -3949,6 +3949,16 @@ waiting_on/继续）。**范围判定（授权代做，理由在切片 [S1]）**
 读数：浮窗隐藏与显示时都是 0x198 = TOPMOST + TOOLWINDOW。门禁 cargo test 57（+2 源码形状
 断言）。**未证明**：拖动、点击穿透开启后的那一档、干净机/其它缩放/多屏、艺术验收。详见
 [native-float-measured](../compose/spec/native-float-measured-20260720.md)。
+
+**同片第二段（P-36，2026-07-20 夜）**：把剩下两项原生行为一次量完。**穿透**：EXSTYLE
+出现 WS_EX_TRANSPARENT ✓，且在浮窗正中的命中测试从「返回浮窗」变成「返回它后面的
+窗口」→ 点击真的落到后面 ✓；顺带量出**第二个真缺陷**——开穿透会把扩展样式整个换掉
+（0x198 → 0xC0138，TOOLWINDOW 没了、APPWINDOW 又回来），修法同源：开穿透后把任务栏那
+两位再按一次（只动那两位），修后 0x801B8 ✓。**拖动**：合成输入落在拖动柄上 ✓、指针
+事件到达页面（isTrusted=true ✓）、平台接受 start_dragging ✓，**但窗口没跟着走**——
+原因是**测量方法**（Tauri 走 Win32 模态拖动循环，只跟随物理鼠标，程序化移光标会被
+系统忽略），所以「跟手」那一格**要人用手拖一次**。门禁 cargo test 57。详见
+[native-float-measured §8](../compose/spec/native-float-measured-20260720.md)。
 
 ### 11.9 有证据的成长与长期保留：进行中（身份版本化纵向已验证）
 

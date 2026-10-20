@@ -237,9 +237,18 @@ impl BodyWindows for NativeBodyWindows<'_> {
 
     fn set_click_through(&self, enabled: bool) -> Result<(), String> {
         // Tauri exposes no getter for cursor-event passthrough.
-        self.window(BodySurface::Float)?
+        let window = self.window(BodySurface::Float)?;
+        window
             .set_ignore_cursor_events(enabled)
-            .map_err(|e| e.to_string())
+            .map_err(|e| e.to_string())?;
+        // 真机读数（2026-07-20）：开启穿透会把浮窗的扩展样式整个换掉
+        // （0x198 -> 0xC0138），其中 **WS_EX_TOOLWINDOW 没了、WS_EX_APPWINDOW 又回来**
+        // —— 浮窗于是又出现在任务栏上。穿透与「不占任务栏」是两个独立的原生特征，
+        // 都要成立，所以这里把任务栏那两位再按一次（只动那两位，穿透那两位不动）。
+        if let Err(error) = force_float_taskbar_bits(&window) {
+            eprintln!("[shell] float skip-taskbar not applied after click-through: {error}");
+        }
+        Ok(())
     }
 
     fn set_always_on_top(&self, enabled: bool) -> Result<(), String> {
@@ -1526,17 +1535,20 @@ fn apply_webview_data_dir_override(data_root: &std::path::Path) {
 /// Tauri 没有 skip-taskbar 的 getter（与鼠标穿透一样：注释里写着「exposes no
 /// getter」），所以唯一诚实的核对方式就是**直接读扩展样式本身**：设完不看读数，
 /// 等于没做。
+/// 只动「不进任务栏」那两位（WS_EX_TOOLWINDOW / 不带 WS_EX_APPWINDOW），并读回核对。
+///
+/// **为什么自己动而不调 Tauri 的 setter**：真机读数（2026-07-20）显示 Tauri 的
+/// set_skip_taskbar(true) 之后扩展样式一点没变（ex 仍是 0x40118）。而这里的写法是
+/// 「读当前值 → 只改那两位 → 写回」，所以**别的位（穿透的 WS_EX_TRANSPARENT/LAYERED）
+/// 不会被顺手抹掉**。
+///
+/// **为什么还要读回**：「我们要求过」不等于「它发生了」。
 #[cfg(windows)]
-fn apply_float_skip_taskbar(window: &tauri::WebviewWindow) -> Result<(), String> {
+fn force_float_taskbar_bits(window: &tauri::WebviewWindow) -> Result<(), String> {
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         GetWindowLongW, SetWindowLongW, GWL_EXSTYLE, WS_EX_APPWINDOW, WS_EX_TOOLWINDOW,
     };
-    // Tauri 的 set_skip_taskbar 也调一次，好让它自己的状态与平台一致。
-    window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
     let hwnd = window.hwnd().map_err(|e| e.to_string())?;
-    // 但**不靠它**：真机读数（2026-07-20）显示，Tauri 那次调用之后扩展样式一点没变
-    // （ex 仍是 0x40118，带着 WS_EX_APPWINDOW = 占任务栏位置）。所以这里自己动那两
-    // 个位——Windows 认这个位——并且**读回来核对**：「我们要求过」不等于「它发生了」。
     unsafe {
         let mut ex = GetWindowLongW(hwnd.0 as *mut std::ffi::c_void, GWL_EXSTYLE) as u32;
         ex |= WS_EX_TOOLWINDOW;
@@ -1548,14 +1560,19 @@ fn apply_float_skip_taskbar(window: &tauri::WebviewWindow) -> Result<(), String>
         );
     }
     let ex = unsafe { GetWindowLongW(hwnd.0 as *mut std::ffi::c_void, GWL_EXSTYLE) } as u32;
-    let tool_window = ex & WS_EX_TOOLWINDOW != 0;
-    let app_window = ex & WS_EX_APPWINDOW != 0;
-    if !tool_window || app_window {
+    if ex & WS_EX_TOOLWINDOW == 0 || ex & WS_EX_APPWINDOW != 0 {
         return Err(format!(
             "float window did not apply skip-taskbar (ex=0x{ex:X})"
         ));
     }
     Ok(())
+}
+
+/// 启动时用：Tauri 的 setter 也调一次（让它的内部状态与平台一致），再自己动那两位。
+#[cfg(windows)]
+fn apply_float_skip_taskbar(window: &tauri::WebviewWindow) -> Result<(), String> {
+    window.set_skip_taskbar(true).map_err(|e| e.to_string())?;
+    force_float_taskbar_bits(window)
 }
 
 /// 非 Windows 上没有任务栏这回事，直接成功。
@@ -2653,18 +2670,28 @@ mod float_skip_taskbar_tests {
     #[test]
     fn the_helper_sets_it_and_reads_the_extended_style_back() {
         let src = include_str!("../src/lib.rs");
-        let at = src
+        // 两条路径都要在：启动时用 Tauri 的 setter（让它的内部状态与平台一致），
+        // 而真正动样式位的那个 helper 只读改那两位并读回核对。
+        let startup_at = src
             .find("fn apply_float_skip_taskbar")
-            .expect("the helper must exist");
-        let helper = &src[at..(at + 1600).min(src.len())];
+            .expect("the startup helper must exist");
+        let startup = &src[startup_at..(startup_at + 900).min(src.len())];
+        assert!(
+            startup.contains("set_skip_taskbar(true)"),
+            "the startup path must ask Tauri as well, so its own state matches"
+        );
+        let raw_at = src
+            .find("fn force_float_taskbar_bits")
+            .expect("the raw helper must exist");
+        let raw = &src[raw_at..(raw_at + 1200).min(src.len())];
         for needle in [
-            "set_skip_taskbar(true)",
             "GetWindowLongW",
+            "SetWindowLongW",
             "GWL_EXSTYLE",
             "WS_EX_TOOLWINDOW",
             "WS_EX_APPWINDOW",
         ] {
-            assert!(helper.contains(needle), "the helper must use {needle}");
+            assert!(raw.contains(needle), "the raw helper must use {needle}");
         }
     }
 }

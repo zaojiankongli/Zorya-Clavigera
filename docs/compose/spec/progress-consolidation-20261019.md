@@ -395,10 +395,19 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
 
+### P-36【P1，已修并真机复测 2026-07-20】浮窗剩下两项原生行为：穿透与拖动，一次量完
+
+- **穿透（click-through）两个读数**：EXSTYLE 出现 WS_EX_TRANSPARENT ✓；**后果**更关键——在浮窗正中做命中测试，开穿透前返回浮窗（is_float=True），开穿透后返回它后面的窗口（is_float=False）→ **点击真的落到浮窗后面** ✓。
+- **顺带量出第二个真缺陷**：开穿透会把扩展样式整个换掉（0x198 → 0xC0138），**WS_EX_TOOLWINDOW 没了、WS_EX_APPWINDOW 又回来** → 浮窗又出现在任务栏上。修法与上一段同源：穿透与「不占任务栏」是两个独立特征，都要成立 → 开穿透后把任务栏那两位再按一次（只动那两位）。修后 0x801B8 = TOPMOST + CLICK_THROUGH + TOOLWINDOW + LAYERED ✓。
+- **拖动测到最后一格**：合成输入**确实落在拖动柄上**（命中测试 ✓）、指针事件**确实到达页面**（页面记录到 pointerdown，坐标正是拖动柄，isTrusted=true ✓）、平台**接受**了这次拖动（直接调 start_dragging 返回 ok ✓）——**但窗口没有跟着走**。原因是**测量方法**：Tauri 的拖动走 Win32 模态拖动循环，而模态循环只跟随**物理鼠标**，程序化移动光标在循环期间会被系统忽略。所以「跟手」那一格**合成输入测不了，要人用手拖一次**。
+- **顺手修掉两个探针自己的错**：按尺寸找浮窗（DPI 感知后是物理像素 570×900 → 匹配不到，测量被静默跳过）→ 改成按标题找；用 SendInput 的归一化绝对坐标移鼠标（落到离目标 175px 处）→ 改用 SetCursorPos。
+- **门禁**：cargo test 57（+1 源码形状断言）。
+- **文档**：native-float-measured-20260720.md §8；路线图 §11.8 增量。
+
 ### P-35【P1，已修并真机复测 2026-07-20】P-06 的原生那一半：第一次有真机读数（并量出一个真缺陷）
 
 - **为什么现在能做**：P-06 的原生层一直挂着「需要真机」——而这台机器**就是**真机（Windows 11 + 打包后的 exe + 真桌面）。「需要真机」不是外部条件，是**没人去量**。
-- **怎么量的**：新脚本 scripts/native_float_probe.ps1（启动打包后的 exe，**自己的数据根**，用 Win32 读它自己窗口的 WS_STYLE/WS_EXSTYLE/尺寸/可见性，**只截浮窗那块矩形**）+ scripts/native_float_toggle.mjs（用 WebView2 的 DevTools 协议在**应用自己的网页里**调 toggle_float_window 把浮窗叫出来，不用鼠标/向导）。
+- **怎么量的**：新脚本 scripts/native_float_probe.ps1（启动打包后的 exe，**自己的数据根**，用 Win32 读它自己窗口的 WS_STYLE/WS_EXSTYLE/尺寸/可见性，**只截浮窗那块矩形**）+ scripts/native_float_drive.mjs（用 WebView2 的 DevTools 协议在**应用自己的网页里**调 toggle_float_window 把浮窗叫出来，不用鼠标/向导）。
 - **量到的（修之前）**：浮窗 380×600、TOPMOST ✓、无标题栏 ✓（像素）、透明 ✓（像素）、body 切换 ✓；但 EXSTYLE 是 0x40118 —— **WS_EX_APPWINDOW（占任务栏位置）**，而配置写着 skipTaskbar: true。**桌面伴侣在任务栏上留了一个按钮，此前没有任何读数发现它。**
 - **修法的两处真相**：① 调 Tauri 的 set_skip_taskbar(true) **一点用都没有**（读回发现 ex 仍是 0x40118；Tauri 没有 getter，唯一的诚实核对就是直接读扩展样式）→ 改成自己动那两位并读回核对；② 浮窗**显示之后**平台会把那两位按默认算回来（0x198 → 0x40118），所以「不进任务栏」必须在**显示之后**与**置顶之后**各按一次——常驻置顶与不占任务栏必须**一起**成立。
 - **修之后的真机读数**：浮窗隐藏时与显示时都是 EXSTYLE 0x198 = TOPMOST + TOOLWINDOW ✓；主窗仍是 0x40110 = APPWINDOW ✓。
