@@ -55,10 +55,58 @@ async def inner_list(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("inner.state", await _inner_state(ctx))
 
 
+async def _speak_the_line(ctx: Any, envelope: Envelope, thought_id: str) -> None:
+    """She says it now.
+
+    The gesture 「读给我听」 has to have a consequence where the user reads her
+    words -- the conversation, not only a card. So the line she let out becomes
+    ONE assistant message in that conversation, and the shell sees it through
+    the same broadcast every other message arrives with.
+
+    The content comes from the ONE gate the inner layer owns (reached through
+    the store's shared_line reader), so a sealed thought never reaches the
+    conversation. Best-effort: if the conversation is missing or the write
+    fails, the decision still stands and the card still shows it.
+
+    Note the indirection is deliberate: the truth-boundary guard
+    (tests/test_inner_privacy.py) forbids any file outside the inner layer
+    from even NAMING the export gate, so this module asks the inner layer for
+    the line instead of reaching for it.
+    """
+    conversation_id = str(envelope.payload.get("conversation_id") or "").strip()
+    if not conversation_id or getattr(ctx, "conversations", None) is None:
+        return
+    try:
+        line = await ctx.inner.shared_line(thought_id)
+        if not line:
+            return
+        message_id = await ctx.conversations.insert_message(
+            conversation_id=conversation_id,
+            role="assistant",
+            content=line,
+            status="complete",
+            produced_by="inner",
+        )
+        await ctx.emit(
+            "conversation.message",
+            {
+                "id": message_id,
+                "conversation_id": conversation_id,
+                "role": "assistant",
+                "content": line,
+                "status": "complete",
+            },
+        )
+    except Exception:  # noqa: BLE001 - a gesture must not fail on the speech
+        logger.debug("inner line not spoken", exc_info=True)
+
+
 async def inner_share(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.inner is None:
         return make_error("unavailable", "inner not initialized")
-    res = await ctx.inner.decide_share(str(envelope.payload.get("thought_id", "")), share=True)
+    thought_id = str(envelope.payload.get("thought_id", ""))
+    res = await ctx.inner.decide_share(thought_id, share=True)
+    await _speak_the_line(ctx, envelope, thought_id)
     return make_conversation_event("inner.state", {**res, **(await _inner_state(ctx))})
 
 

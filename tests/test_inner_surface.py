@@ -37,6 +37,9 @@ def test_the_card_reads_the_two_halves_from_core() -> None:
     assert "reply.payload.thoughts" in composable
     assert "reply.payload.shared" in composable
     assert "shareThought" in composable and "hideThought" in composable
+    # The share has to know WHICH conversation to speak into: the gesture ends
+    # with her line in the chat, not only in the card.
+    assert "conversation_id: conversationId.value" in composable
 
 
 def test_the_card_has_the_two_actions_and_no_others() -> None:
@@ -45,12 +48,17 @@ def test_the_card_has_the_two_actions_and_no_others() -> None:
         'data-testid="inner-card"',
         'data-testid="inner-share"',
         'data-testid="inner-hide"',
-        "她还没说的",
-        "她告诉你的",
-        "告诉我",
+        # What the card calls its contents must be true of them: these lines are
+        # ones she said and marked as her own note, so "她自己记下的" is the
+        # honest name and "还没说的" would overclaim.
+        "她自己记下的",
+        "她已经说过的",
+        "读给我听",
         "收回",
     ):
         assert needle in card, needle
+    for overclaim in ("她还没说的", "她告诉你的"):
+        assert overclaim not in card, f"the card still claims {overclaim}"
 
 
 def test_the_card_is_silent_when_she_has_nothing() -> None:

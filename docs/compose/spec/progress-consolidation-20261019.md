@@ -1,6 +1,6 @@
 ---
 feature: progress-consolidation-20261019
-status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3223 passed / 9 skipped / 0 failed**（815.25s，P-33 心里话之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
+status: 汇总 + Lead 复核 + 已合并（本树绿：pytest **3225 passed / 9 skipped / 0 failed**（641.94s，P-34 心里话说完之后）；ruff/pnpm build/cargo test 55/doc_claims/协议零漂移/三条 e2e/perf_all 全过；工作树合并为 **32 个提交**（5 个原始分组 + 各片独立测试提交 + 文档回填），P-00/P-02/P-03/P-04/P-05/P-06（已打包）/P-07/P-08/P-16（U9 工程半）已修，P-01、P-16 决策半、P-06 原生实测仍待真人/产品决策；P-17（模型失败可读 + 超时可配）已修 2026-10-19）
 updated: 2026-10-19
 baseline: 分支 refactor/arch-alignment，HEAD af9f2f0 + 未提交工作树
 sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/spec/handoff-20260922-perf-polish.md §6.178–§6.183；docs/compose/spec 的 2026-10-15–19 切片；git status/log/diff；dist/lead-*.log 与 dist/lead_ruff.txt
@@ -114,7 +114,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | 真机「没反应」（P-17） | **定位到根因**：库内 `runs.error=model_provider_timeout`、耗时 30.87 s、助手消息 0 字节；直接测量冷调用首块 13.28 s（30 s 超时）→ 30 s 太紧，且失败在 UI 上只剩空气泡 | 用户实测数据（`dist/sora-portable-2/test-data`）＋真实适配器调用复现 |
 | 明文回滚归档（P-02） | **决定后实测**：`archive_exists: false`、`archive_header: MISSING`、目录 0 文件，同时 `converted_db: ENCRYPTED`、`recovery_boot_ready: true`、`marker_consumed: true`；VERDICT `NOT_A_PLAINTEXT_WHOLE_DB`（决定前同一探针：PLAINTEXT、1,015,808 B、237 表） | `probe_conversion_rollback_archive.py` 现场输出 |
 | 钥匙来源冲突（U9） | **KEY_SOURCE_CONFLICT_MEASURED**：修前单把错钥匙 = 36 帧 `DatabaseError`、真启动 **112 行**无句子；修后 = `DatabaseKeyRejectedError`、启动 **4 行**、**末行即拒绝句子**、无 traceback；代价 = 一次 SQLCipher KDF（idle median 148.76 ms / 带负载 median 206.72 ms） | `probe_key_source_conflict.py` 现场输出 |
-| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed**（962.23s）、**P-27 之后 3196 passed**（1050.38s）、**P-28 之后 3199 passed**（1011.11s）、**P-31 之后 3203 passed / 10 skipped / 0 failed（990.95s，exit 0）**、**P-32 之后 3211 passed / 9 skipped / 0 failed（1020.37s，exit 0）**、**P-33 之后 3223 passed / 9 skipped / 0 failed（815.25s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
+| pytest 全量 | 第一次重跑：**1 failed / 3086 passed / 9 skipped**，唯一红是 `test_temp_root.py::test_no_scratch_directory_is_already_sitting_in_the_worktree`——起因是本轮可见性探针在 pin 失败时把 `core/tmpqho9rlmw` 留在工作树（已删；脚本改为 `mkdtemp`+`remove_leftover`，单跑 19 passed）；合并后重跑 **3090 / 3091 passed**、**3121 passed / 9 skipped**（615s）、**最终树 3123 passed**（580.95s）、**U9 之后 3133 passed**（743.48s）、**P-02/P-06 之后 3142 passed**（716.11s）、**P-17 之后 3157 passed**（792.24s）、**P-18 之后 3165 passed**（697.17s）、**P-19 之后 3174 passed**（951.27s）、**P-20 之后 3175 passed**（1059.06s）、**P-21 之后 3178 passed**（1429.35s）、**P-16 闭合 + 目标可完成之后 3180 passed**（1772.70s）、**P-16 尾巴进界面之后 3186 passed**（1159.97s）、**D2 归属分段之后 3187 passed**（912.69s）、**P-23 之后 3188 passed**（1611.61s）、**P-24 之后 3189 passed**（1094.15s）、**P-25 之后 3190 passed**（1093.77s）、**P-26 之后 3190 passed**（962.23s）、**P-27 之后 3196 passed**（1050.38s）、**P-28 之后 3199 passed**（1011.11s）、**P-31 之后 3203 passed / 10 skipped / 0 failed（990.95s，exit 0）**、**P-32 之后 3211 passed / 9 skipped / 0 failed（1020.37s，exit 0）**、**P-33 之后 3223 passed / 9 skipped / 0 failed（815.25s，exit 0）**、**P-34 之后 3225 passed / 9 skipped / 0 failed（641.94s，exit 0）** | `dist/lead-pytest-20261019b.log` / `-c.log` / `-d.log` / `-e.log` / `-s.log`（3123）/ `-u.log`（3133）/ `-v.log`（3142）/ `-x.log`（3157）/ `-y.log` 与 `-z.log`（3165） |
 
 
 ## 2. 已交付能力（按路线图 §11.1–§11.9）
@@ -394,6 +394,15 @@ QQ 官方适配器：`qq-official-adapter-20261016`（in-progress）+ 三片心�
 - **代价**：多一次页读（只在两把钥匙冲突且第一把打不开时才发生）；其余路径不变。测试：`tests/test_database_key_rejected.py`（13 项，含「能打开的那把赢」「两把都打不开仍拒绝」「db_key_source 三种状态」）。
 - **尾巴也已补上**：Core 把「这次是哪一把钥匙打开的库」报进 `vault.status`（新增 `db_key_source`：`vault`/`env`/null），壳在 设置 → 隐私与保险库 显示「这个库是用 SORA_DB_KEY 那把钥匙加密的，**保险库并没有握着它**」。条件是三个都要（有保险库 + 库已加密 + 环境变量那把钥匙打开）；**没有**浏览器旅程渲染它（要构造「用环境变量加密的库 + 另一把保险库钥匙」），目前是静态断言。
 - 来源：`key-source-conflict-20261019.md`、`provider-run-error-visible-20261019.md`、`privacy-vault-conversion-design-20261019.md` U9。
+
+### P-34【P1，已修 2026-07-20】「她记着的那句，现在说给你听」——卡里的名字得是真的
+
+- **上一片自己留下的口子**：那些句子是**她说过的**（句子里标着「我先记一下」），卡片标题「她还没说的」是**多说了**。P-32 的规矩是「不要用系统口吻替她说话」，这条是它的延伸：**不要替她多说话**。现在标题改成「她自己记下的」/「她已经说过的」，摘要改成「她记着 N 句」。
+- **「读给我听」真的有后果**：Core 记录同意之后，把**她那一句**作为一条**她自己的消息**写进当前对话（正文取自那道闸：shared_line → public_export），用和别的消息一样的广播发出去——她出现在聊天里，不只是卡片里。没有模型参与：那些字本来就是她说的。
+- **门禁**：tests/test_inner_her_voice.py 加两项（分享后对话里多一条她的消息；**封着的心事永远进不了对话**）；tests/test_inner_surface.py 改写措辞断言（并新增「不许再出现多说的说法」）。
+- **一件容易测歪的事**（记下来）：inner.share 作用在一条被 hide 过的心事上是**用户请她说**，所以它会重新打开决定并说出口——闸管的是「没有分享决定时谁能出去」，不是「拒绝用户」。第一版测试把它当成漏洞，改成直接测「说话这条路本身不导出闸会拒绝的东西」。
+- **仍然没做的**：她的私密内容**进不了她的提示**（提示要发去云端；11.9 规矩 + 静态门都守着）。她心里话稀薄的根因（捕捉靠话术）没变。
+- **文档**：inner-voice-20261020.md §7；路线图 §11.9 增量。
 
 ### P-33【P1，已修 2026-07-20】「她的心里话」：有表、有决定，**没有人**
 

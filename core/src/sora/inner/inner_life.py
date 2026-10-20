@@ -111,6 +111,16 @@ class InnerLifeStore:
             )
         return {"thought_id": thought_id, "decided": decided}
 
+    async def shared_line(self, thought_id: str) -> str | None:
+        """The line she let out, through the gate.
+
+        A thin reader over :meth:`public_export` for the callers OUTSIDE this
+        module (the IPC layer), so the two-condition rule stays in ONE place
+        and the static allowlist (only inner_life.py may reach the export gate)
+        keeps holding.
+        """
+        return await self.public_export(thought_id)
+
     async def public_export(self, thought_id: str) -> str | None:
         """The ONLY path for inner content to leave the inner layer (11.9).
 

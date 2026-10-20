@@ -378,10 +378,15 @@ export function useCompanion() {
     }
   }
 
-  /** Tell me this one. Core records the decision; the shared list is the truth. */
+  /** Read it to me. Core records the decision AND posts her line into this
+   * conversation, so the gesture has a consequence where she actually talks. */
   async function shareThought(thoughtId: string) {
     try {
-      await send("inner.share", { thought_id: thoughtId }, ["inner.state"]);
+      await send(
+        "inner.share",
+        { thought_id: thoughtId, conversation_id: conversationId.value ?? "" },
+        ["inner.state"],
+      );
       await refreshInnerThoughts();
     } catch (cause) {
       innerError.value = String(cause);

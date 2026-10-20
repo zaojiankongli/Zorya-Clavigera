@@ -35,7 +35,7 @@ from sora.application.conversation import ConversationStore
 from sora.cognition.commit import CognitiveCommitter
 from sora.cognition.store import CognitionStore
 from sora.inner.inner_life import InnerLifeStore
-from sora.ipc.handlers.inner import inner_list
+from sora.ipc.handlers.inner import _speak_the_line, inner_list, inner_share
 from sora.ports.model import ModelChunk
 from sora.protocol import CommandType, Envelope
 from sora.runtime.runs import RunController
@@ -60,8 +60,13 @@ class _SayingModel:
 
 
 class _Ctx:
-    def __init__(self, inner: InnerLifeStore) -> None:
+    def __init__(self, inner: InnerLifeStore, conversations=None, events=None) -> None:
         self.inner = inner
+        self.conversations = conversations
+        self.events = events if events is not None else []
+
+    async def emit(self, type_: str, payload: dict) -> None:
+        self.events.append((type_, payload))
 
 
 @pytest_asyncio.fixture
@@ -233,6 +238,86 @@ async def test_a_shared_thought_is_readable_and_a_later_hide_reseals_it(inner) -
     assert [
         t["thought_id"] for t in await inner.list_private()
     ] == [thought["thought_id"]]
+
+
+async def test_sharing_lets_her_say_it_in_the_conversation(inner, engine) -> None:
+    """The gesture 「读给我听」 must end with her words in the chat.
+
+    Not only in the card: the user reads her where they read her. The line
+    comes from the gate (shared_line -> public_export), so a sealed thought
+    never reaches the conversation.
+    """
+    conversations = ConversationStore(engine)
+    await conversations.ensure_schema()
+    conversation_id = await conversations.create_conversation()
+    ctx = _Ctx(inner, conversations)
+    thought = await inner.add_thought(content="我先记一下这周的事，回头再聊")
+
+    await inner_share(
+        ctx,
+        Envelope(
+            type=CommandType.INNER_SHARE,
+            payload={
+                "thought_id": thought["thought_id"],
+                "conversation_id": conversation_id,
+            },
+        ),
+    )
+
+    async with engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT role, content FROM messages "
+                    "WHERE conversation_id = :cid ORDER BY created_at, rowid"
+                ),
+                {"cid": conversation_id},
+            )
+        ).all()
+    assert [(r[0], r[1]) for r in rows] == [
+        ("assistant", "我先记一下这周的事，回头再聊")
+    ], "her line must land in the conversation as a message from her"
+    assert ctx.events and ctx.events[0][0] == "conversation.message"
+    assert ctx.events[0][1]["content"] == "我先记一下这周的事，回头再聊"
+
+
+async def test_a_sealed_thought_never_reaches_the_conversation(inner, engine) -> None:
+    """The gate holds on the way OUT.
+
+    Note what is NOT tested here: inner.share ON a hidden thought. That is the
+    user asking her to say it, so it re-opens the decision and she says it --
+    the gate is about what leaves WITHOUT a share decision, not about
+    refusing the user. What this pins is that the SPEAKING path itself never
+    exports anything the gate would refuse.
+    """
+    conversations = ConversationStore(engine)
+    await conversations.ensure_schema()
+    conversation_id = await conversations.create_conversation()
+    ctx = _Ctx(inner, conversations)
+    thought = await inner.add_thought(content="我先不说这个")
+    await inner.decide_share(thought["thought_id"], share=False)
+
+    await _speak_the_line(
+        ctx,
+        Envelope(
+            type=CommandType.INNER_SHARE,
+            payload={
+                "thought_id": thought["thought_id"],
+                "conversation_id": conversation_id,
+            },
+        ),
+        thought["thought_id"],
+    )
+
+    async with engine.connect() as conn:
+        count = (
+            await conn.execute(
+                text("SELECT COUNT(*) FROM messages WHERE conversation_id = :cid"),
+                {"cid": conversation_id},
+            )
+        ).scalar_one()
+    assert count == 0, "a sealed thought must not become a message"
+    assert ctx.events == []
 
 
 async def test_the_list_command_carries_both_halves(inner) -> None:

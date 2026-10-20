@@ -32,12 +32,15 @@ const clockOf = (at: string) => {
     : when.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
 };
 
+// What the card says must be TRUE of what it holds. These lines are ones SHE
+// said and marked as her own note ("我先记一下…"), so calling them "还没说的"
+// would claim more than we know. "她自己记下的" says exactly what it is.
 const summary = computed(() => {
   const held = props.thoughts.length;
   const told = props.shared.length;
-  if (held && told) return `她有 ${held} 句还没说的，${told} 句已经说给你了`;
-  if (held) return `她有 ${held} 句还没说的`;
-  if (told) return `她有 ${told} 句已经说给你了`;
+  if (held && told) return `她记着 ${held} 句，已经说过 ${told} 句`;
+  if (held) return `她记着 ${held} 句`;
+  if (told) return `她已经说过 ${told} 句`;
   return "她心里的话";
 });
 
@@ -72,7 +75,7 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
       <p v-if="error" class="inner-error" role="alert">{{ error }}</p>
 
       <section v-if="thoughts.length" class="inner-group">
-        <p class="inner-group-title">她还没说的</p>
+        <p class="inner-group-title">她自己记下的</p>
         <article
           v-for="item in thoughts"
           :key="item.thought_id"
@@ -87,13 +90,13 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
             :disabled="busy"
             @click="act(item.thought_id, share)"
           >
-            告诉我
+            读给我听
           </button>
         </article>
       </section>
 
       <section v-if="shared.length" class="inner-group">
-        <p class="inner-group-title">她告诉你的</p>
+        <p class="inner-group-title">她已经说过的</p>
         <article
           v-for="item in shared"
           :key="item.thought_id"
