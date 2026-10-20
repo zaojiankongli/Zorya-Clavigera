@@ -546,6 +546,22 @@ browser = await chromium.launch({ headless: true });
     beforeRows,
   );
   passed("a private thing of hers can be deleted, and the drawer says so");
+
+  // --- a meme the person declared is kept, and can be taken back (P-65) ---
+  //
+  // 「记住这个梗：……」 was written by Core and read by nobody: the row was
+  // there, and the shell had no surface for it at all. Now it is visible, and
+  // the person can take it back.
+  await page.evaluate(async () => {
+    await window.soraTestRpc("conversation.send", { text: "记住这个梗：猫猫点头" });
+  });
+  const memeCard = page.getByTestId("culture-memes");
+  await memeCard.waitFor({ timeout: 20000 });
+  await memeCard.getByText("猫猫点头", { exact: false }).waitFor();
+  passed("a meme the person declared is kept, and it is visible");
+  await memeCard.getByTestId("culture-meme-retire").first().click();
+  await memeCard.waitFor({ state: "detached", timeout: 20000 });
+  passed("and it can be taken back");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

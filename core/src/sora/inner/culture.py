@@ -8,7 +8,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-_MEME_CUE = re.compile(r"(?:记住这个梗|我们的梗|以后就这么说)")
+_MEME_CUE = re.compile(r"(?:记住这个梗|我们的梗|以后就这么说)\s*[:：]?\s*(.*)", re.DOTALL)
 
 
 def _utc_now() -> str:
@@ -166,6 +166,14 @@ class SharedCultureStore:
 
     @staticmethod
     def meme_cue(text_in: str) -> str | None:
-        if _MEME_CUE.search(text_in):
-            return text_in.strip()
-        return None
+        """The meme's own words, if the message declares one.
+
+        「记住这个梗：猫猫点头」 -> 「猫猫点头」. What is kept is the PHRASE:
+        the cue is a form of words, not the thing itself -- keeping the whole
+        line would put the instruction into the drawer with the joke.
+        """
+        match = _MEME_CUE.search(text_in)
+        if match is None:
+            return None
+        phrase = match.group(1).strip()
+        return phrase or text_in.strip()

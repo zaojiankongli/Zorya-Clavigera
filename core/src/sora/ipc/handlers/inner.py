@@ -26,6 +26,22 @@ async def culture_meme_list(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("culture.state", {"memes": items})
 
 
+async def culture_meme_retire(ctx: Any, envelope: Envelope) -> Envelope:
+    """Take one of our memes back (shared-culture §4: the use of a meme is
+    bounded by the situation and the cooling-off, and the person can refuse
+    one -- a refused meme must not come back on its own).
+
+    The store's retire is what moves the row out of the active list; the
+    surface then shows what is left.
+    """
+    if ctx.culture is None:
+        return make_error("unavailable", "culture not initialized")
+    retired = await ctx.culture.retire(str(envelope.payload.get("item_id", "")))
+    return make_conversation_event(
+        "culture.state", {"memes": await ctx.culture.list_memes(), "retired": retired}
+    )
+
+
 async def culture_meme_add(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.culture is None:
         return make_error("unavailable", "culture not initialized")
@@ -437,6 +453,7 @@ async def reflection_reject(ctx: Any, envelope: Envelope) -> Envelope:
 HANDLERS = {
     CommandType.CULTURE_MEME_LIST: culture_meme_list,
     CommandType.CULTURE_MEME_ADD: culture_meme_add,
+    CommandType.CULTURE_MEME_RETIRE: culture_meme_retire,
     CommandType.INNER_LIST: inner_list,
     CommandType.INNER_SHARE: inner_share,
     CommandType.INNER_HIDE: inner_hide,

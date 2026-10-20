@@ -138,6 +138,18 @@ export type InitiativeCandidate = {
 export type InitiativeVerdict = { allowed: boolean; reason: string };
 
 /** One line of her own words from the private space (P-33). */
+// One of our memes (shared-culture §2). The person declares one with
+// 「记住这个梗：……」 and it is kept; times_used is how often it has been used
+// since. It is NOT a shared thing yet unless both sides use it.
+export type CultureMeme = {
+  item_id: string;
+  kind: string;
+  text: string;
+  status: string;
+  times_used: number;
+  created_at: string;
+};
+
 export type InnerThought = {
   thought_id: string;
   kind: string;
@@ -364,6 +376,8 @@ export function useCompanion() {
     // this is where her drawer gets re-read -- otherwise the card would keep
     // showing a state that stopped being true.
     void refreshInnerThoughts();
+    // A meme the person declared lands here too (the same terminal event).
+    void refreshCultureMemes();
   }
 
   // C3-b: observations she produced from real work, waiting for someone to agree
@@ -402,6 +416,29 @@ export function useCompanion() {
   // nothing uses what she already kept. The switch has to show its state --
   // a switch you cannot see is not a switch.
   const innerSpaceEnabled = ref(true);
+  // The memes the person established (shared-culture §2). They are kept by
+  // Core; the shell only mirrors the list.
+  const cultureMemes = ref<CultureMeme[]>([]);
+
+  async function refreshCultureMemes() {
+    try {
+      const reply = await send("culture.meme.list", {}, ["culture.state"]);
+      cultureMemes.value = (reply.payload.memes as CultureMeme[] | undefined) ?? [];
+    } catch {
+      // The memes are a side surface: a failed read must not break the chat.
+      cultureMemes.value = [];
+    }
+  }
+
+  /** Take one of our memes back. Core retires the row; we re-read the list. */
+  async function retireMeme(itemId: string) {
+    try {
+      await send("culture.meme.retire", { item_id: itemId }, ["culture.state"]);
+      await refreshCultureMemes();
+    } catch (cause) {
+      innerError.value = String(cause);
+    }
+  }
 
   async function refreshInnerThoughts() {
     try {
@@ -857,6 +894,9 @@ export function useCompanion() {
       void refreshReflectionCandidates();
       void refreshInitiatives();
       void refreshAgreements();
+      // The memes the person established (shared-culture §2): Core keeps them,
+      // and nothing else would tell the shell they exist.
+      void refreshCultureMemes();
     }
   }
   const authed = computed(() => wsState.value === "authed");
@@ -1197,6 +1237,9 @@ export function useCompanion() {
         initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, 20);
         void arbitrateInitiatives(fresh);
       }
+    } else if (reply.type === "culture.state" || reply.type === "culture.updated") {
+      // A meme was declared or taken back. Re-read the list from Core.
+      void refreshCultureMemes();
     } else if (reply.type === "inner.state") {
       // Another window changed her private space (she let something out, or
       // took it back). Re-read it -- the card must not keep showing a state
@@ -1240,6 +1283,9 @@ export function useCompanion() {
           if (reply.type === "hello.ack") {
             wsState.value = "authed"; error.value = ""; pendingApprovals.value = [];
             void request("onboarding.status");
+            // The memes live in Core's store; the first read happens here, so
+            // the card is not empty until something else happens.
+            void refreshCultureMemes();
             void request("presentation.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
@@ -1503,7 +1549,7 @@ export function useCompanion() {
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
-    innerSpaceEnabled, setInnerSpace, forgetThought,
+    innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,

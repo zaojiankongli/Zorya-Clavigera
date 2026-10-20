@@ -116,6 +116,7 @@ class CommandType(StrEnum):
     SHARED_ACTIVITY_RESUME = "shared.activity.resume"
     CULTURE_MEME_LIST = "culture.meme.list"
     CULTURE_MEME_ADD = "culture.meme.add"
+    CULTURE_MEME_RETIRE = "culture.meme.retire"
     INNER_LIST = "inner.list"
     INNER_SHARE = "inner.share"
     INNER_HIDE = "inner.hide"
