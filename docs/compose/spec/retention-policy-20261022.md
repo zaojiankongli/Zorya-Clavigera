@@ -43,7 +43,7 @@ retention-capacity-v1 §10：「**用户按类别设置**」 ✓（forever ✓ /
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 uv.lock 一致 ✓）。
 - 协议**零漂移** ✓（重生成逐字节相同 ✓）。
 - pnpm build ✓（**vue-tsc 过** ✓，**0 个类型错误** ✓）。
-- 全量 pytest：见 §3 末尾的读数。
+- 全量 pytest：**3432 passed, 9 skipped, 2 warnings in 1046.54s (0:17:26)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3432 ✅，**没有一项倒退** ✅；+23 正好是**那几个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅、`tests/test_disk_full.py` 的 **5 项** ✅、`tests/test_retention_policy.py` 的 **6 项** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
