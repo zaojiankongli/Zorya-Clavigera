@@ -656,6 +656,28 @@ class ConversationStore:
             )
         return eid
 
+    async def previous_message_at(self) -> str | None:
+        """When the thread said anything BEFORE the message being handled.
+
+        The silence between two messages is how long you were away
+        (temporal-rituals §6) -- and unlike the app's own gap it still
+        counts when the app never stopped running: the desktop one is
+        always on.
+
+        The row that is one back is the previous message (the one just
+        written is the last), so this is the moment the exchange paused.
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT created_at FROM messages "
+                        "ORDER BY created_at DESC LIMIT 1 OFFSET 1"
+                    )
+                )
+            ).first()
+        return str(row[0]) if row else None
+
     async def recent_tool_evidence(self, limit: int = 4) -> list[dict[str, str]]:
         """Most recent tool proposals/results for next-turn model awareness."""
         async with self._engine.connect() as conn:

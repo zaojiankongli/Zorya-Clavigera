@@ -279,7 +279,12 @@ _ABSENCE_IS_FRESH_FOR = 3600.0
 _ABSENCE_IS_LONG = 7
 
 
-async def shared_absence(temporal: Any, _user_text: str) -> str | None:
+async def shared_absence(
+    temporal: Any,
+    _user_text: str,
+    conversations: Any = None,
+    clock: Any = None,
+) -> str | None:
     """How long the app was not running -- said once, as a fact, not a debt.
 
     temporal-rituals §6: the length of an absence changes how rich the
@@ -296,16 +301,34 @@ async def shared_absence(temporal: Any, _user_text: str) -> str | None:
     quiet once the reunion has been said (a fact repeated every turn is
     nagging).
     """
-    if temporal is None:
-        return None
-    absence = await temporal.latest_absence()
-    if not absence:
-        return None
-    seconds = float(absence.get("seconds") or 0.0)
+    seconds = 0.0
+    # The app was not running (the operational gap, §5).
+    if temporal is not None:
+        absence = await temporal.latest_absence()
+        if absence:
+            since_boot = absence.get("since_boot")
+            if since_boot is not None and float(since_boot) <= _ABSENCE_IS_FRESH_FOR:
+                seconds = float(absence.get("seconds") or 0.0)
+    # The thread was silent: you were away even though the app never stopped
+    # (§6). This one is computed live, so it speaks on the first message
+    # after the silence and not on the next one.
+    if conversations is not None and clock is not None:
+        from datetime import datetime
+
+        last = await conversations.previous_message_at()
+        if last:
+            try:
+                moment = datetime.fromisoformat(str(last))
+            except ValueError:
+                moment = None
+            if moment is not None:
+                now = clock.now()
+                if moment.tzinfo is None:
+                    moment = moment.replace(tzinfo=now.tzinfo)
+                gap = max(0.0, (now - moment).total_seconds())
+                if gap > seconds:
+                    seconds = gap
     if seconds < _ABSENCE_WORTH_SAYING:
-        return None
-    since_boot = absence.get("since_boot")
-    if since_boot is None or float(since_boot) > _ABSENCE_IS_FRESH_FOR:
         return None
     days = int(seconds // 86400)
     if days < 1:
