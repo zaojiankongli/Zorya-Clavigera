@@ -368,6 +368,55 @@ async function retryStep(record: StepRecord) {
   }
 }
 
+// 双方轮流贡献 (P-67): the trail above shows the decisions and the open
+// questions, and until now only the OTHER side could add any. The person
+// takes a turn too.
+const contributeKind = ref<"decision" | "question">("decision");
+const contributeQuestion = ref("");
+const contributeOption = ref("");
+const contributeSource = ref("");
+
+async function contribute() {
+  if (!selected.value || busy.value) return;
+  const question = contributeQuestion.value.trim();
+  if (!question) return;
+  const source = contributeSource.value.trim() || undefined;
+  try {
+    if (contributeKind.value === "decision") {
+      const option = contributeOption.value.trim();
+      if (!option) return;
+      await props.send(
+        "project.decision.add",
+        {
+          project_id: selected.value.project_id,
+          question,
+          selected_option: option,
+          actor: "user",
+          source_evidence_id: source,
+        },
+        ["project.state"],
+      );
+    } else {
+      await props.send(
+        "project.question.add",
+        {
+          project_id: selected.value.project_id,
+          question,
+          actor: "user",
+          source_evidence_id: source,
+        },
+        ["project.state"],
+      );
+    }
+    contributeQuestion.value = "";
+    contributeOption.value = "";
+    contributeSource.value = "";
+    await loadProject(selected.value.project_id);
+  } catch (cause) {
+    error.value = String(cause);
+  }
+}
+
 /** Which steps may run again: interrupted or failed. Not cancelled, not done. */
 function canRetry(record: StepRecord): boolean {
   return (record.phase === "interrupted" || record.phase === "failed") && !!record.attempt_id;
@@ -749,6 +798,54 @@ onMounted(() => {
           </ol>
           <p v-else class="muted">还没有记录下任何取舍或问题。</p>
         </section>
+
+        <!-- 双方轮流贡献 (P-67) -->
+        <!--
+             The trail above shows the decisions and the open questions -- and
+             until now only the OTHER side could put any there. A shared
+             project is 双方轮流贡献 (shared-culture §6), so the person takes a
+             turn too: a choice they made, or a question they are asking.
+        -->
+        <section class="project-section" data-testid="project-contribute">
+          <div class="section-heading"><h3><Plus :size="15" />记一条</h3></div>
+          <div class="contribute-form">
+            <select v-model="contributeKind" aria-label="记什么" data-testid="contribute-kind">
+              <option value="decision">一个取舍</option>
+              <option value="question">一个问题</option>
+            </select>
+            <input
+              v-model="contributeQuestion"
+              class="contribute-input"
+              aria-label="要定的是哪件事"
+              placeholder="要定的是哪件事？"
+              data-testid="contribute-question"
+            />
+            <input
+              v-if="contributeKind === 'decision'"
+              v-model="contributeOption"
+              class="contribute-input"
+              aria-label="定了哪一个"
+              placeholder="定了哪一个？"
+              data-testid="contribute-option"
+            />
+            <select v-model="contributeSource" aria-label="来源" data-testid="contribute-source">
+              <option value="">不指定来源</option>
+              <option v-for="item in citableSources" :key="item.evidence_id" :value="item.evidence_id">
+                {{ item.snippet || item.kind }} · {{ item.occurred_at.slice(5, 16) }}
+              </option>
+            </select>
+            <button
+              type="button"
+              :disabled="
+                busy ||
+                !contributeQuestion.trim() ||
+                (contributeKind === 'decision' && !contributeOption.trim())
+              "
+              data-testid="contribute-submit"
+              @click="contribute"
+            >记下</button>
+          </div>
+        </section>
       </article>
     </div>
   </section>
@@ -768,6 +865,8 @@ onMounted(() => {
 .agreement-form { display: flex; gap: 6px; align-items: center; }
 .agreement-input { flex: 1 1 auto; min-width: 0; font-size: 13px; padding: 6px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .project-panel { display: grid; gap: 20px; }
+.contribute-form { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.contribute-input { flex: 1 1 180px; min-width: 0; font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .timeline-list { margin: 0; padding: 0 0 0 4px; list-style: none; display: grid; gap: 6px; }
 .timeline-row { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.6; }
 .timeline-time { flex: none; color: var(--muted); font-size: 10px; min-width: 62px; }

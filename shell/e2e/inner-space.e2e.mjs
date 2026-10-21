@@ -308,6 +308,19 @@ browser = await chromium.launch({ headless: true });
   await projects.getByRole("heading", { name: "她的桌边短篇", exact: true }).waitFor();
   passed("her project appears under the companion filter with Core data");
 
+  // --- you can take a turn in the project's reasoning (P-67) ---
+  //
+  // The trail (P-58) shows the decisions and the open questions -- and until
+  // now only the OTHER side could put any there. A shared project is
+  // 双方轮流贡献 (shared-culture §6), so the person adds one too: a choice they
+  // made, with the reason they made it.
+  await projects.getByTestId("contribute-kind").selectOption("decision");
+  await projects.getByTestId("contribute-question").fill("第二个开头从哪一段接上？");
+  await projects.getByTestId("contribute-option").fill("从窗边那一句接");
+  await projects.getByTestId("contribute-submit").click();
+  await projects.getByText("从窗边那一句接", { exact: false }).waitFor({ timeout: 20000 });
+  passed("the person can add a decision to the project's trail");
+
   // A second project with a step she has NOT done yet, so the focus card has
   // something of hers to show. (Created while the consent is still granted:
   // a companion project needs it.)
