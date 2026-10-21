@@ -33,7 +33,7 @@ retention-capacity-v1 §15 的第一条验收：「**五年模拟不会产生指
 - `tests/test_capacity.py`：**11 项** ✓（**比例在涨** ✓ 认得出来 ✓、**比例没变** ✓ 认得出来 ✓）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 uv.lock 一致 ✓）。
 - pnpm build ✓（**vue-tsc 过** ✓，**0 个类型错误** ✓）。
-- 全量 pytest：见 §3 末尾的读数。
+- 全量 pytest：**3426 passed, 9 skipped, 2 warnings in 916.78s (0:15:16)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3426 ✅，**没有一项倒退** ✅；+17 正好是**那两个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅ 与 `tests/test_disk_full.py` 的 **5 项** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
