@@ -152,7 +152,7 @@ class TemporalRitualStore:
         # The local zone's offset at that moment. `to_instant` may hand the
         # instant back in UTC (a test double may), and a UTC-tagged stamp
         # would lose the promise -- so the offset is measured, not assumed.
-        offset = naive.replace(tzinfo=UTC) - back.astimezone(UTC)
+        offset = self._local_offset(instant)
         if back.utcoffset() == offset:
             return back.isoformat()
         return naive.replace(tzinfo=timezone(offset)).isoformat()
