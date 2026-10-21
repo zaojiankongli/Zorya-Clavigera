@@ -737,6 +737,25 @@ class CapacityStore:
             raise ValueError(f"unknown retention policy: {name}")
         return stored
 
+    async def table_rows(self, *, limit: int = 8) -> list[dict[str, Any]]:
+        """Which tables hold the rows, biggest first.
+
+        The row COUNT, not the bytes: this SQLite build has no dbstat, so the
+        bytes per table cannot be measured (the index amplification is in
+        `not_measured` for the same reason). The count is the honest proxy --
+        and it is the one that points at the retention policies, which name
+        tables too.
+        """
+
+        present = await self._existing_tables()
+        counts = await self._table_counts(present)
+        rows = [
+            {"table": table, "rows": int(count)}
+            for table, count in counts.items()
+        ]
+        rows.sort(key=lambda row: (-int(row["rows"]), str(row["table"])))
+        return rows[: max(1, int(limit))]
+
     async def report(self, *, window_days: int = 30) -> dict[str, Any]:
         """Everything in one payload (the settings page reads this)."""
 
@@ -746,6 +765,7 @@ class CapacityStore:
         return {
             "storage": breakdown.to_payload(),
             "growth": growth.to_payload(),
+            "table_rows": await self.table_rows(),
             "retention_preview": preview,
             "generated_at": self._clock.now().isoformat(),
         }

@@ -116,6 +116,7 @@ type CapacityState = {
   storage: CapacityStorage;
   growth: CapacityGrowth;
   retention_preview: CapacityPreviewRow[];
+  table_rows: Array<{ table: string; rows: number }>;
   generated_at: string;
 };
 
@@ -493,6 +494,11 @@ function fmtTime(iso: string): string {
         这是按现在的行率外推的预测，不是承诺；用法一变就要重算。
       </p>
       <p class="muted">派生节点的比例：{{ shapeText(capacity.growth) }}</p>
+      <p class="muted">
+        <template v-for="row in capacity.table_rows" :key="row.table"
+          >{{ row.table }} {{ row.rows }} 行 · </template
+        >
+      </p>
       <p class="muted">
         保存的语音 {{ capacity.growth.saved_audio_minutes.toFixed(1) }} 分钟 ·
         图片 {{ fmtBytes(capacity.growth.image_bytes) }}

@@ -328,10 +328,21 @@ async def test_the_report_carries_all_three_parts(store) -> None:
 
     capacity, _engine, _paths = store
     report = await capacity.report(window_days=30)
-    assert set(report) == {"storage", "growth", "retention_preview", "generated_at"}
+    assert set(report) == {
+        "storage",
+        "growth",
+        "table_rows",
+        "retention_preview",
+        "generated_at",
+    }
     assert report["storage"]["total_bytes"] > 0
     assert report["growth"]["days_measured"] >= 1
     assert isinstance(report["retention_preview"], list)
+    # Which tables hold the rows, biggest first.
+    assert isinstance(report["table_rows"], list)
+    assert report["table_rows"] == sorted(
+        report["table_rows"], key=lambda row: (-int(row["rows"]), str(row["table"]))
+    )
 
 
 async def test_the_command_answers_with_the_measurement(store) -> None:
