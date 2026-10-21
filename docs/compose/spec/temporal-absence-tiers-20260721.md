@@ -29,7 +29,7 @@ temporal-rituals §6 的重逢策略**分三档** ✓：
 - `tests/test_temporal_absence_tiers.py`：**3 项** ✓（**一周以上**的那一句**不提**未决事项 ✓、
   改口共同语境 ✓；**一周以内**照旧**给入口** ✓；**另外那三条不许**仍然不许 ✓）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 `uv.lock` 一致 ✓）。
-- 全量 pytest：**见 §3 末尾的读数**。
+- 全量 pytest：**3371 passed, 9 skipped, 2 warnings in 1212.97s (0:20:12)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3377 → 3380 → 3380 ✓，**没有一项倒退** ✓；这一读数是**在已提交、树完全安静的那棵树上** 跑的 ✓（跑前后各核了一次 git status --short，都是空的 ✓）。
 
 ## 4. 边界（这一片**没有**证明的）
 
