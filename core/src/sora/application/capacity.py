@@ -623,6 +623,65 @@ class CapacityStore:
                 )
         return preview
 
+    async def retention_policies(self) -> list[dict[str, Any]]:
+        """Every retention policy, what it says now, and what it would shed.
+
+        The preview rides along with the settings: a person choosing a
+        retention window should see the effect of that choice BEFORE choosing
+        it (retention §11), not after.
+        """
+
+        await self._retention.ensure_defaults()
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT name, max_rows, keep_days, enabled "
+                        "FROM retention_policies ORDER BY name"
+                    )
+                )
+            ).all()
+        preview = {str(row["policy"]): row for row in await self.retention_preview()}
+        policies: list[dict[str, Any]] = []
+        for name, max_rows, keep_days, enabled in rows:
+            plan = preview.get(str(name))
+            policies.append(
+                {
+                    "policy": str(name),
+                    "max_rows": int(max_rows),
+                    "keep_days": int(keep_days),
+                    "enabled": bool(int(enabled)),
+                    "mode": (plan or {}).get("mode"),
+                    "total_rows": (plan or {}).get("total_rows", 0),
+                    "would_remove": (plan or {}).get("would_remove", 0),
+                    "over_capacity": (plan or {}).get("over_capacity", 0),
+                    "aged_out": (plan or {}).get("aged_out", 0),
+                }
+            )
+        return policies
+
+    async def set_retention_policy(
+        self,
+        name: str,
+        *,
+        keep_days: int | None = None,
+        max_rows: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any]:
+        """Change one retention policy (retention §10: the person sets them).
+
+        The row it writes is the row the retention run reads, so the change is
+        what the next run honours -- there is no second place where the
+        answer could live.
+        """
+
+        stored = await self._retention.set_policy(
+            name, max_rows=max_rows, keep_days=keep_days, enabled=enabled
+        )
+        if stored is None:
+            raise ValueError(f"unknown retention policy: {name}")
+        return stored
+
     async def report(self, *, window_days: int = 30) -> dict[str, Any]:
         """Everything in one payload (the settings page reads this)."""
 

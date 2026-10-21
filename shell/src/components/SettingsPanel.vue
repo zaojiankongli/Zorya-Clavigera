@@ -98,6 +98,18 @@ type CapacityPreviewRow = {
   cutoff: string | null;
 };
 
+type RetentionPolicy = {
+  policy: string;
+  max_rows: number;
+  keep_days: number;
+  enabled: boolean;
+  mode: string | null;
+  total_rows: number;
+  would_remove: number;
+  over_capacity: number;
+  aged_out: number;
+};
+
 type CapacityState = {
   storage: CapacityStorage;
   growth: CapacityGrowth;
@@ -145,6 +157,7 @@ const busy = ref(false);
 
 const diag = ref<DiagState | null>(null);
 const capacity = ref<CapacityState | null>(null);
+const retention = ref<RetentionPolicy[]>([]);
 const backups = ref<BackupItem[]>([]);
 const lastVerify = ref<Record<string, unknown> | null>(null);
 const restoreConfirm = ref(false);
@@ -191,6 +204,34 @@ const loadCapacity = () =>
     const msg = await props.send("capacity.get", {}, ["capacity.state"]);
     capacity.value = msg.payload as unknown as CapacityState;
   });
+
+const loadRetention = () =>
+  run(async () => {
+    const msg = await props.send("retention.get", {}, ["retention.state"]);
+    retention.value = (msg.payload.policies as RetentionPolicy[] | undefined) ?? [];
+  });
+
+// Change one policy. The row it writes is the row the retention run reads,
+// so the next run honours it (retention §10).
+async function setRetention(policy: string, keepDays: number) {
+  const msg = await props.send(
+    "retention.set",
+    { policy, keep_days: keepDays },
+    ["retention.state"],
+  );
+  retention.value = (msg.payload.policies as RetentionPolicy[] | undefined) ?? [];
+}
+
+// The windows the spec names (retention §10), plus "no age rule".
+function keepDayOptions(current: number): number[] {
+  const base = [30, 90, 365, 0];
+  return base.includes(current) ? base : [...base, current].sort((a, b) => a - b);
+}
+
+function keepDayLabel(days: number): string {
+  if (days === 0) return "只按上限清";
+  return `${days} 天`;
+}
 
 // Bytes the way a person reads them: the number is real, the unit is a
 // convenience.
@@ -466,6 +507,36 @@ function fmtTime(iso: string): string {
         class="muted"
       >
         {{ key }}：量不到 —— {{ reason }}
+      </p>
+    </template>
+  </section>
+
+  <section v-show="mode !== 'memory'" class="settings-section">
+    <h2>设置 · 保留策略</h2>
+    <div class="row">
+      <button type="button" :disabled="!canOperate" @click="loadRetention">
+        读取保留策略
+      </button>
+    </div>
+    <template v-if="retention.length">
+      <p v-for="row in retention" :key="row.policy" class="muted">
+        {{ row.policy }}：现有 {{ row.total_rows }} 行 · 上限 {{ row.max_rows }} 行
+        <template v-if="row.mode === 'observe'">· 只报告，不清</template>
+        <template v-else>· 会清掉 {{ row.would_remove }} 行</template>
+        <select
+          class="retention-window"
+          data-testid="retention-policy-window"
+          :value="row.keep_days"
+          :disabled="!canOperate || row.mode === 'observe'"
+          @change="setRetention(row.policy, Number(($event.target as HTMLSelectElement).value))"
+        >
+          <option v-for="days in keepDayOptions(row.keep_days)" :key="days" :value="days">
+            {{ keepDayLabel(days) }}
+          </option>
+        </select>
+      </p>
+      <p class="muted">
+        改的是保留清理下一次会读的那一行；「会清掉几行」是改之前的预览。
       </p>
     </template>
   </section>

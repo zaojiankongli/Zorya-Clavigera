@@ -402,8 +402,17 @@ class RetentionPlan:
 
     @property
     def would_remove(self) -> int:
-        """Rows that go away on the next retention run."""
+        """Rows that go away on the next retention run.
 
+        Zero for an observe-only policy: that one REPORTS the pressure and
+        never removes anything (the raw evidence is append-only). Saying it
+        would remove rows would be a lie about what is about to happen -- and
+        the preview the settings page shows is read by a person deciding
+        whether to trust this number.
+        """
+
+        if self.mode == "observe":
+            return 0
         return self.limit
 
 
@@ -493,6 +502,74 @@ class RetentionStore:
             aged=aged,
             cutoff=cutoff,
         )
+
+    def policy_names(self) -> tuple[str, ...]:
+        """The policies this build knows about (the ones a person may set).
+
+        A name that is not here has no table behind it, so setting one would
+        be a setting that does nothing.
+        """
+
+        return tuple(sorted(_POLICY_TARGETS))
+
+    async def set_policy(
+        self,
+        name: str,
+        *,
+        max_rows: int | None = None,
+        keep_days: int | None = None,
+        enabled: bool | None = None,
+    ) -> dict[str, Any] | None:
+        """Change one policy (retention §10: the person sets the categories).
+
+        The row is the same one the retention run reads, so a change here is
+        what the next run honours -- no second place to keep the answer.
+
+        ``max_rows`` must leave at least one row: a ceiling of zero would
+        mean "keep nothing", and a person picking a retention window does not
+        mean that. ``keep_days=0`` means "no age rule", which is what the
+        machinery already reads that way.
+
+        Returns the stored row, or None when the policy is not one this build
+        knows.
+        """
+
+        if name not in _POLICY_TARGETS:
+            return None
+        if max_rows is not None and int(max_rows) < 1:
+            raise ValueError("max_rows must keep at least one row")
+        if keep_days is not None and int(keep_days) < 0:
+            raise ValueError("keep_days cannot be negative")
+        await self.ensure_defaults()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT name, max_rows, keep_days, enabled "
+                        "FROM retention_policies WHERE name = :n"
+                    ),
+                    {"n": name},
+                )
+            ).first()
+            if row is None:
+                return None
+            new_max = int(row[1]) if max_rows is None else int(max_rows)
+            new_days = int(row[2]) if keep_days is None else int(keep_days)
+            new_on = int(row[3]) if enabled is None else (1 if enabled else 0)
+            await conn.execute(
+                text(
+                    "UPDATE retention_policies "
+                    "SET max_rows = :m, keep_days = :k, enabled = :e "
+                    "WHERE name = :n"
+                ),
+                {"m": new_max, "k": new_days, "e": new_on, "n": name},
+            )
+        return {
+            "policy": name,
+            "max_rows": new_max,
+            "keep_days": new_days,
+            "enabled": bool(new_on),
+        }
 
     async def apply_retention(self) -> list[dict[str, Any]]:
         """Archive overflow rows; never silent-delete user memory without forget."""

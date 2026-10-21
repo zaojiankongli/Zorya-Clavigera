@@ -179,6 +179,11 @@ class CommandType(StrEnum):
     #: what a retention policy would shed. A READ: it measures and it never
     #: deletes anything.
     CAPACITY_GET = "capacity.get"
+    #: retention §10/§11: read the retention policies (with the preview of
+    #: what each would shed), and change one. Setting a policy writes the row
+    #: the retention run reads -- one place, one answer.
+    RETENTION_GET = "retention.get"
+    RETENTION_SET = "retention.set"
 
 
 class EventType(StrEnum):
@@ -207,6 +212,8 @@ class EventType(StrEnum):
     #: retention §4/§13: the capacity read -- what the machine is storing, how
     #: fast that grows, and what a retention policy would shed. A READ.
     CAPACITY_STATE = "capacity.state"
+    #: The retention policies and what each of them would shed.
+    RETENTION_STATE = "retention.state"
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"

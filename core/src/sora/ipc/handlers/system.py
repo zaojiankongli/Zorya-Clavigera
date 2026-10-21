@@ -180,6 +180,63 @@ async def capacity_get(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("capacity.state", report)
 
 
+async def retention_get(ctx: Any, envelope: Envelope) -> Envelope:
+    """Every retention policy, what it says now, and what it would shed.
+
+    retention §10: the person sets the categories. The preview rides along
+    so the effect of a choice is visible BEFORE the choice (retention §11).
+    """
+
+    if ctx.capacity is None:
+        return make_error("unavailable", "capacity not initialized")
+    try:
+        policies = await ctx.capacity.retention_policies()
+    except Exception:  # noqa: BLE001 - a failed read is "unknown", not a crash
+        return make_error("unavailable", "retention read failed")
+    return make_conversation_event("retention.state", {"policies": policies})
+
+
+async def retention_set(ctx: Any, envelope: Envelope) -> Envelope:
+    """Change one retention policy.
+
+    The row it writes is the row the retention run reads, so the next run
+    honours it -- there is no second copy of the answer.
+    """
+
+    if ctx.capacity is None:
+        return make_error("unavailable", "capacity not initialized")
+    payload = envelope.payload
+    name = str(payload.get("policy", "")).strip()
+    if not name:
+        return make_error("invalid_request", "a policy name is required")
+
+    def _int_or_none(key: str) -> int | None:
+        raw = payload.get(key)
+        if raw is None:
+            return None
+        try:
+            return int(raw)
+        except (TypeError, ValueError) as exc:
+            raise ValueError(f"{key} must be a whole number") from exc
+
+    enabled_raw = payload.get("enabled")
+    try:
+        enabled = None if enabled_raw is None else bool(enabled_raw)
+        await ctx.capacity.set_retention_policy(
+            name,
+            keep_days=_int_or_none("keep_days"),
+            max_rows=_int_or_none("max_rows"),
+            enabled=enabled,
+        )
+    except ValueError as exc:
+        return make_error("invalid_request", str(exc))
+    except Exception:  # noqa: BLE001 - a failed write is "not done", not a crash
+        return make_error("unavailable", "retention write failed")
+    return make_conversation_event(
+        "retention.state", {"policies": await ctx.capacity.retention_policies()}
+    )
+
+
 HANDLERS = {
     CommandType.HELLO: hello,
     CommandType.HEALTH_GET: health_get,
@@ -189,4 +246,6 @@ HANDLERS = {
     CommandType.MODEL_PROFILES: model_profiles,
     CommandType.DIAG_GET: diag_get,
     CommandType.CAPACITY_GET: capacity_get,
+    CommandType.RETENTION_GET: retention_get,
+    CommandType.RETENTION_SET: retention_set,
 }
