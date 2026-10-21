@@ -161,7 +161,14 @@ function navigate(id: string) {
                chat's room: on a phone they pushed the composer down under the
                navigation, and a chat you cannot write in is not a chat. A
                bounded, scrollable strip keeps every one of them reachable. -->
-          <div class="chat-cards">
+          <input
+            id="shared-things-toggle"
+            class="shared-things-toggle"
+            type="checkbox"
+            aria-controls="shared-things"
+          />
+          <label class="shared-things-label" for="shared-things-toggle">你们的事（一起经历过的、一起定下的）</label>
+          <div class="chat-cards" id="shared-things">
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
           <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
@@ -321,6 +328,11 @@ function navigate(id: string) {
 /* The cards above the chat may not take the chat's room. They keep their own
    height and scroll inside it; the chat pane takes what is left. */
 .chat-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* The disclosure that opens them on a phone. The checkbox itself is never
+   seen; the label is the button. On a desktop the label is hidden and the
+   cards are simply there. */
+.shared-things-toggle { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+.shared-things-label { display: none; }
 /* The pane fills its row. A grid row is a definite size, so the pane's own
    children (the log and the composer) are laid out against it and the log
    shrinks instead of the composer falling out of the window. */
@@ -378,8 +390,13 @@ function navigate(id: string) {
   .desktop-switch { padding: 8px; }
   .desktop-switch > svg:last-child { display: none; }
   .companion-view { grid-template-columns: minmax(0, 1fr); }
-  .conversation-area { height: max(420px, calc(100dvh - 360px)); min-height: 420px; margin: 0 12px 12px; padding: 20px 16px 12px; border-radius: 16px; grid-template-rows: auto minmax(0, 1fr) minmax(300px, 2fr) auto; }
-  .chat-cards { max-height: 18vh; }
+  .conversation-area { height: max(420px, calc(100dvh - 360px)); min-height: 420px; margin: 0 12px 12px; padding: 20px 16px 12px; border-radius: 16px; position: relative; grid-template-rows: auto auto minmax(300px, 1fr) auto; }
+  /* The chat is the point on a phone, so the surfaces above it get one tap
+     away instead of taking its room. Open, they float over the chat rather
+     than squeezing it -- and the composer stays where it was. */
+  .shared-things-label { display: inline-flex; align-items: center; gap: 6px; margin: 0 0 8px; padding: 7px 11px; border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); color: var(--muted); font-size: 12px; }
+  .chat-cards { position: absolute; left: 12px; right: 12px; bottom: 44px; max-height: 56vh; overflow-y: auto; overscroll-behavior: contain; display: none; z-index: 6; padding: 8px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); box-shadow: 0 12px 40px #28456c1f; }
+  .shared-things-toggle:checked ~ .chat-cards { display: block; }
   .focus-chat .conversation-area { width: calc(100% - 24px); height: calc(100dvh - 160px); margin: 12px; }
   .detail-content { padding: 28px 20px 38px; }
   .detail-scroll { overflow: visible; }

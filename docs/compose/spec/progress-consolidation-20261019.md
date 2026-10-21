@@ -88,6 +88,7 @@ sources: AGENTS.md；docs/spec/sora-overall-plan.md §0.3/§11；docs/compose/sp
 | P-78 | **验数**：P-77 那条每轮的查询用整套 perf 门量过了——36/36 通过、零 gating failure | 2026-07-21 |
 | P-79 | **让冻结门验的是当前的 Core**：那个 exe 比源码旧了 15.3 小时——重冻之后 FROZEN_CURRENT、FROZEN_SMOKE_OK（真的起得来、带着自己的库、鉴权第一） | 2026-07-21 |
 | P-80 | **崩溃时还在跑的那一步，不该永远卡着**：死在一个 step 中间的 attempt 永远停在 running，那一步再也重试不了——现在开机就把它收成 interrupted（不是 succeeded，不补造进度） | 2026-07-21 |
+| P-81 | **手机上，那些卡不再挤着聊天**：它们退出布局、聊天整块是自己的；要的时候一个手势叫出来，浮在上面而不是把聊天挤小 | 2026-07-21 |
 
 **仍开（8 项）**——谁来做、卡在哪：
 
