@@ -157,6 +157,11 @@ function navigate(id: string) {
           <div class="conversation-heading"><div><h2>聊聊吧</h2><!-- QQ-style: while she is typing, the line under the name says so (a grey
            line, not a bubble in the conversation). Idle keeps the old subtitle. -->
 <span v-if="responding" class="conversation-typing" data-testid="conversation-typing">早空正在输入…</span><span v-else>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
+          <!-- The surfaces that hang above the chat. They may not eat the
+               chat's room: on a phone they pushed the composer down under the
+               navigation, and a chat you cannot write in is not a chat. A
+               bounded, scrollable strip keeps every one of them reachable. -->
+          <div class="chat-cards">
           <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
           <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
@@ -171,11 +176,6 @@ function navigate(id: string) {
                kept by Core; until she uses one too they are not yet "ours",
                and the card says so by saying "你记下的". -->
           <CultureMemesCard v-if="authed" :memes="cultureMemes" :retire="retireMeme" />
-          <!-- The two things you two agreed on. They are always here (the
-               forms are how the first one gets recorded), so they get a
-               bounded strip of their own: on a phone they would otherwise
-               push the composer down under the navigation. -->
-          <div class="shared-things">
           <!-- The moments the person recorded as shared history (temporal-rituals
                §7). Core keeps them and she can reach them (P-68); the form here
                is how one gets recorded in the first place. -->
@@ -316,8 +316,14 @@ function navigate(id: string) {
 .desktop-switch { background: var(--surface); font-size: 12px; border-radius: 9px; }
 .companion-view { flex: 1; display: grid; grid-template-columns: minmax(280px, 39%) minmax(0, 1fr); min-height: 0; }
 .companion-view.focus-chat { grid-template-columns: minmax(0, 1fr); }
-.conversation-area { min-width: 0; min-height: 0; padding: 26px 30px 15px; display: flex; flex-direction: column; background: var(--surface); margin: 20px 20px 20px 0; border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 8px 32px #28456c05; }
-.shared-things { flex: none; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+.conversation-area { min-width: 0; min-height: 0; padding: 26px 30px 15px; display: grid; grid-template-rows: auto minmax(0, auto) minmax(220px, 1fr) auto; background: var(--surface); margin: 20px 20px 20px 0; border: 1px solid var(--line); border-radius: 20px; box-shadow: 0 8px 32px #28456c05; }
+/* The cards above the chat may not take the chat's room. They keep their own
+   height and scroll inside it; the chat pane takes what is left. */
+.chat-cards { min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+/* The pane fills its row. A grid row is a definite size, so the pane's own
+   children (the log and the composer) are laid out against it and the log
+   shrinks instead of the composer falling out of the window. */
+.conversation-area > .chat-pane { height: auto; min-height: 0; }
 .focus-chat .conversation-area { max-width: 980px; width: calc(100% - 40px); margin: 20px auto; }
 .conversation-heading { display: flex; justify-content: space-between; align-items: center; gap: 8px; flex: none; padding-bottom: 17px; border-bottom: 1px solid var(--line); }
 .conversation-heading h2 { font-size: 18px; font-weight: 600; margin: 0 0 7px; }
@@ -371,8 +377,8 @@ function navigate(id: string) {
   .desktop-switch { padding: 8px; }
   .desktop-switch > svg:last-child { display: none; }
   .companion-view { grid-template-columns: minmax(0, 1fr); }
-  .conversation-area { height: max(420px, calc(100dvh - 360px)); min-height: 420px; margin: 0 12px 12px; padding: 20px 16px 12px; border-radius: 16px; }
-  .shared-things { max-height: 26vh; }
+  .conversation-area { height: max(420px, calc(100dvh - 360px)); min-height: 420px; margin: 0 12px 12px; padding: 20px 16px 12px; border-radius: 16px; grid-template-rows: auto minmax(0, 1fr) minmax(300px, 2fr) auto; }
+  .chat-cards { max-height: 18vh; }
   .focus-chat .conversation-area { width: calc(100% - 24px); height: calc(100dvh - 160px); margin: 12px; }
   .detail-content { padding: 28px 20px 38px; }
   .detail-scroll { overflow: visible; }
