@@ -29,6 +29,7 @@ evaluate_retention(now)、preview_expiry(policy)。
 
 from __future__ import annotations
 
+import shutil
 from dataclasses import dataclass
 from datetime import date, timedelta
 from pathlib import Path
@@ -108,6 +109,20 @@ def _dir_bytes(path: Path) -> int:
     return total
 
 
+def _free_space(path: Path) -> tuple[int, int]:
+    """How much room is left on the volume a directory lives on.
+
+    Zero and zero when the platform will not say (the reading is skipped,
+    not invented).
+    """
+
+    try:
+        usage = shutil.disk_usage(path)
+    except OSError:
+        return (0, 0)
+    return (int(usage.free), int(usage.total))
+
+
 def _percentile(values: list[int], fraction: float) -> int:
     """The nearest-rank percentile of a list (no interpolation, no numpy).
 
@@ -134,6 +149,11 @@ class StorageBreakdown:
     logs_bytes: int
     backups_bytes: int
     staging_bytes: int
+    #: The volume the data root lives on: how much room is LEFT and how much
+    #: it has. "Will the disk fill up" is the question a capacity read that
+    #: only counts bytes cannot answer (retention §4).
+    disk_free_bytes: int
+    disk_total_bytes: int
 
     @property
     def total_bytes(self) -> int:
@@ -158,6 +178,8 @@ class StorageBreakdown:
             "logs_bytes": self.logs_bytes,
             "backups_bytes": self.backups_bytes,
             "staging_bytes": self.staging_bytes,
+            "disk_free_bytes": self.disk_free_bytes,
+            "disk_total_bytes": self.disk_total_bytes,
             "total_bytes": self.total_bytes,
         }
 
@@ -297,6 +319,7 @@ class CapacityStore:
         """
 
         db = self._paths.db_path
+        free_bytes, disk_total = _free_space(self._paths.data)
         return StorageBreakdown(
             sqlite_bytes=_file_bytes(db),
             wal_bytes=_file_bytes(db.with_name(db.name + "-wal")),
@@ -306,6 +329,8 @@ class CapacityStore:
             logs_bytes=_dir_bytes(self._paths.logs),
             backups_bytes=_dir_bytes(self._paths.backups),
             staging_bytes=_dir_bytes(self._paths.staging),
+            disk_free_bytes=free_bytes,
+            disk_total_bytes=disk_total,
         )
 
     async def _existing_tables(self) -> set[str]:

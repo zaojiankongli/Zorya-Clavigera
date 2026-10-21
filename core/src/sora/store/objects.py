@@ -101,7 +101,16 @@ class LocalObjectStore:
             object_key = f"{PLAIN_PREFIX}{content_hash}"
             encryption_state = "none"
 
-        staging.write_bytes(disk_bytes)
+        try:
+            staging.write_bytes(disk_bytes)
+        except OSError:
+            # A full disk leaves a PARTIAL file behind. The bytes are not
+            # there, so the file must not be either: a half-written object
+            # in the staging directory is litter that looks like data, and
+            # nothing ever comes back for it (retention §15: capacity must not
+            # turn into missing references).
+            staging.unlink(missing_ok=True)
+            raise
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
