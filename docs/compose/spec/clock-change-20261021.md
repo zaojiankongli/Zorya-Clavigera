@@ -57,7 +57,7 @@ temporal-rituals §5 恢复流程第 2/3 步：「**检测系统时间/时区变
   （**瞬间不动** ✓）、**旧行按旧读法读** ✓（**当地那个钟点** ✓，**不是 UTC 那个** ✓））。
 - ruff 全范围 **All checks passed** ✓。
 - doc_claims **DOC_CLAIMS_OK** ✓。
-- 全量 pytest：见 §3 末尾的读数。
+- 全量 pytest：**3409 passed, 9 skipped, 2 warnings in 898.33s (0:14:58)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3391 → 3409 ✅，**没有一项倒退** ✅；+18 正好是**那两个新文件** ✓——`tests/test_temporal_reanchor.py` 的 **7 项** ✓ 与 `tests/test_clock_watch.py` 的 **11 项** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 

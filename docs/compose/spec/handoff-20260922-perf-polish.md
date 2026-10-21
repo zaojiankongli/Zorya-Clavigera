@@ -10798,7 +10798,7 @@ temporal-rituals §5 第 3 步：「**重算虚拟作息、energy 和日历**」
 **没换时区就什么也不动** ✓（**空列表** ✓，**一个字节都不写** ✓）。
 
 **读数**：tests/test_temporal_reanchor.py **7 项** ✓；ruff 全范围 All checks passed ✓（0.16.8 ✓，与
-uv.lock 一致 ✓）；doc_claims DOC_CLAIMS_OK ✓；全量 pytest 见下。
+uv.lock 一致 ✓）；doc_claims DOC_CLAIMS_OK ✓；全量 pytest **3409 passed, 9 skipped, 2 warnings in 898.33s (0:14:58)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3391 → 3409 ✅，**没有一项倒退** ✅；+18 正好是**那两个新文件** ✓——`tests/test_temporal_reanchor.py` 的 **7 项** ✓ 与 `tests/test_clock_watch.py` 的 **11 项** ✅）。
 
 **边界**：**生产路径用的是这台机器自己的规则** ✓（`astimezone()` ✓），**测试用的是替身** ✓——**替身证明的
 是那条缝** ✓，**系统规则本身由操作系统负责** ✓；**旧数据没有回填** ✗（P-87 补上了**旧读法** ✓ 与**开机归一**
@@ -10830,9 +10830,37 @@ temporal-rituals §5 恢复流程第 2/3 步：「**检测系统时间/时区变
 字符串比，比的是**写下来的数字** ✓，不是**它们指的那个瞬间** ✓：**每天凌晨那几个小时的消息全都不算数** ✓。
 
 **读数**：tests/test_clock_watch.py **11 项** ✓；ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；
-doc_claims DOC_CLAIMS_OK ✓；全量 pytest 见下。
+doc_claims DOC_CLAIMS_OK ✓；全量 pytest **3409 passed, 9 skipped, 2 warnings in 898.33s (0:14:58)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3391 → 3409 ✅，**没有一项倒退** ✅；+18 正好是**那两个新文件** ✓——`tests/test_temporal_reanchor.py` 的 **7 项** ✓ 与 `tests/test_clock_watch.py` 的 **11 项** ✅）。
 
 **边界**：**跨重启认不出钟跳** ✓——**单调钟不活得比进程久** ✓，这是**机器的性质** ✓；**两个时区可能同名** ✓；
 **时区在 app 开着的时候换** ✓：**这一片只在启动时查** ✓；**生产路径用的是系统规则** ✓，**测试用的是替身** ✓。
 
 详见 `docs/compose/spec/clock-change-20261021.md`。
+
+## 6.279 打包的壳与冻结的 Core 都重新做过了（2026-10-21）
+
+这一轮之前**打包的壳是旧的** ✓——`shell/src-tauri/target/release/sora-shell.exe` 是 2026-10-20T18:57Z 那个 ✓，
+而 `shell/src/components/RitualsCard.vue` 是 2026-10-21T10:47Z ✓，所以**壳里没有 P-82/P-83 那张卡** ✓。
+而**重建它需要的 cargo 这台机器上有** ✓（cargo 1.98.1 ✓）——所以那不是**借口** ✓，是**没做** ✓。
+
+**壳重做**：shell/ 里 `pnpm build` ✓ + `pnpm tauri build` ✓（**3m 39s** ✓，**退出码 0** ✓）→
+新的 `shell/src-tauri/target/release/sora-shell.exe`（**7,945,216 字节** ✓，2026-10-21T11:28:31Z ✓，
+sha256 `850E9C87E5A3E1664E1D823A4DD020E97288EA2612B58FC414622B591B78B0EB` ✓）。**里面那两份前端资源换了名** ✓
+（`main-dv_vvOdS.js` → `main-zFLqqQYI.js` ✓、`float-mi4v2NAu.js` → `float-0w3yFNdy.js` ✓），
+**与 shell/dist 里那两份一致** ✓——所以壳里**确实有**那张卡 ✓（**资源载荷是 brotli 压过的** ✓，
+**别拿明文去 grep** ✓，**只有文件名能看** ✓）。
+
+**冻结的 Core 也重做了** ✓（PyInstaller onedir ✓；`powershell -ExecutionPolicy Bypass -File
+scripts/build_core_exe.ps1` ✓——**不带 Bypass 的话默认策略会以「not digitally signed」拒绝** ✓，
+**构建根本没开始** ✓）：**FROZEN_CURRENT** ✓（**不比 core/src/sora 老** ✓）、**FROZEN_SMOKE_OK** ✓
+（**能起** ✓ READY ✓、HEALTH db_ok=True ✓、AUTH hello.ack ✓、**token 没进日志** ✓）。
+
+**打包**：`scripts/package_portable.py --out dist/sora-portable-35 --selfcheck auto` ✓ → `Sora.exe` 与刚编出来
+那个**逐字节相同** ✓（**同一个 sha256** ✓）、包里的**冻结 Core** 与刚冻那个**也逐字节相同** ✓。
+
+**原生层自检**（它量的是**打包后的那个包** ✓，**不是**源码树 ✓）：**8 项 PASS** ✓（浮窗找得到 ✓、尺寸 ✓、
+置顶 ✓、不占任务栏 ✓、点击穿透 ✓、命中测试 ✓、DPI ✓）+ **1 项 SKIP** ✓（`drag.input_reaches` ✓——
+**浮窗没能被拉到前台** ✓，**所以合成的点击到不了它那一页** ✓，**那个读数从来没被取到** ✓）→
+**SELFCHECK_PARTIAL** ✓（**退出码 3 = 有跳过** ✓，**不是通过** ✓）。**拖动那一步在这台机器上不可自动化** ✓
+（2026-07-21 实测 ✓：合成的鼠标移动**到得了**光标 ✓，**平台也接了拖动请求** ✓，**但窗口不动** ✓，
+**平台自己的标题栏消息也不动** ✓——**限制在合成输入** ✓，**不在这个 app 的路上** ✓，**得真人用鼠标拖一次** ✓）。

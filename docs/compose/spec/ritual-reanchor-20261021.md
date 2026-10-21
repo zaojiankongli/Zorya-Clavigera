@@ -61,7 +61,7 @@ P-85 自己的 §4 就写着这一条 ✓：「**换时区之后**那个链**仍
   + `test_ritual_cadence_guard` ✓）。
 - ruff 全范围 **All checks passed** ✓（**0.16.8** ✓，与 `uv.lock` 一致 ✓）。
 - doc_claims **DOC_CLAIMS_OK** ✓。
-- 全量 pytest：**这一片没有自己跑** ✗（**Lead 那边在跑全量** ✓）——上面那一组是这一片自己的读数 ✓。
+- 全量 pytest：**3409 passed, 9 skipped, 2 warnings in 898.33s (0:14:58)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3391 → 3409 ✅，**没有一项倒退** ✅；+18 正好是**那两个新文件** ✓——`tests/test_temporal_reanchor.py` 的 **7 项** ✓ 与 `tests/test_clock_watch.py` 的 **11 项** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
