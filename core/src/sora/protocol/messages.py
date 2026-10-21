@@ -141,6 +141,7 @@ class CommandType(StrEnum):
     TEMPORAL_RITUAL_SKIP = "temporal.ritual.skip"
     TEMPORAL_RITUAL_PAUSE = "temporal.ritual.pause"
     TEMPORAL_RITUAL_RESUME = "temporal.ritual.resume"
+    TEMPORAL_RITUAL_UPDATE = "temporal.ritual.update"
     REFLECTION_LIST = "reflection.list"
     REFLECTION_INDUCT = "reflection.induct"
     REFLECTION_CANDIDATES = "reflection.candidates"

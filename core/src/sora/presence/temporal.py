@@ -347,6 +347,61 @@ class TemporalRitualStore:
                 await self._queue_next(conn, row[0], row[1], row[2])
         return {"occurrence_id": occurrence_id, "state": "skipped"}
 
+    async def update_ritual(
+        self,
+        ritual_id: str,
+        *,
+        title: str | None = None,
+        schedule_hint: str | None = None,
+        next_at: str | None = None,
+    ) -> dict[str, Any] | None:
+        """Change it (temporal-rituals §8: a ritual must be modifiable).
+
+        The moment it comes round can move, and so can its name and how often
+        it comes round. Moving the moment moves the OPEN occurrence -- the one
+        that is still ahead of you -- rather than rewriting history.
+        """
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT title, schedule_hint, status FROM rituals "
+                        "WHERE ritual_id = :r"
+                    ),
+                    {"r": ritual_id},
+                )
+            ).first()
+            if row is None:
+                return None
+            new_title = row[0] if title is None else title.strip()
+            if not new_title:
+                # A ritual with no name is not a ritual; refuse rather than
+                # write a blank one.
+                return None
+            new_hint = row[1] if schedule_hint is None else schedule_hint.strip()
+            await conn.execute(
+                text(
+                    "UPDATE rituals SET title = :t, schedule_hint = :h "
+                    "WHERE ritual_id = :r"
+                ),
+                {"t": new_title, "h": new_hint, "r": ritual_id},
+            )
+            if next_at:
+                # The open occurrence is the one still ahead of you; move it.
+                await conn.execute(
+                    text(
+                        "UPDATE ritual_occurrences SET scheduled_for = :sf "
+                        "WHERE ritual_id = :r AND state = 'pending'"
+                    ),
+                    {"sf": next_at, "r": ritual_id},
+                )
+        return {
+            "ritual_id": ritual_id,
+            "title": new_title,
+            "schedule_hint": new_hint,
+            "status": row[2],
+        }
+
     async def set_ritual_paused(self, ritual_id: str, paused: bool) -> bool:
         """Pause it, or pick it up again (temporal-rituals §8: pausable).
 

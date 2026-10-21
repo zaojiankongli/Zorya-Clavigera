@@ -526,14 +526,14 @@ export function useCompanion() {
   }
 
   /** Agree on one: something repeatable that both of you accepted (§8). */
-  async function addRitual(title: string, scheduleHint = "daily") {
+  async function addRitual(title: string, scheduleHint = "daily", firstAt?: string) {
     const text = title.trim();
     if (!text) return false;
     ritualError.value = "";
     try {
       await send(
         "temporal.ritual.create",
-        { title: text, schedule_hint: scheduleHint },
+        { title: text, schedule_hint: scheduleHint, ...(firstAt ? { first_at: firstAt } : {}) },
         ["temporal.state"],
       );
       await refreshRituals();
@@ -562,6 +562,18 @@ export function useCompanion() {
   /** Pick it up again. */
   async function resumeRitual(ritualId: string) {
     return _ritualCall("temporal.ritual.resume", { ritual_id: ritualId }, "这个仪式没能继续");
+  }
+
+  /** Change it (temporal-rituals §8: a ritual must be modifiable). */
+  async function updateRitual(
+    ritualId: string,
+    changes: { title?: string; scheduleHint?: string; nextAt?: string },
+  ) {
+    const payload: Record<string, unknown> = { ritual_id: ritualId };
+    if (changes.title !== undefined) payload.title = changes.title;
+    if (changes.scheduleHint !== undefined) payload.schedule_hint = changes.scheduleHint;
+    if (changes.nextAt !== undefined) payload.next_at = changes.nextAt;
+    return _ritualCall("temporal.ritual.update", payload, "这个仪式没能改");
   }
 
   async function _ritualCall(type: string, payload: Record<string, unknown>, problem: string) {
@@ -1705,7 +1717,7 @@ export function useCompanion() {
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
     landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
     rituals, ritualError, refreshRituals, addRitual,
-    confirmRitual, skipRitual, pauseRitual, resumeRitual,
+    confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,

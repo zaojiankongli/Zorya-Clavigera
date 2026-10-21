@@ -616,9 +616,18 @@ browser = await chromium.launch({ headless: true });
   await ritualCard.getByTestId("temporal-ritual-add").click();
   await ritualCard.getByText("每天早安", { exact: false }).waitFor({ timeout: 20000 });
   passed("a ritual you agreed on is visible");
+  // --- and a ritual you agreed on can be changed (P-75) ---
+  //
+  // temporal-rituals §8: a ritual must be modifiable. A wrong name or a
+  // wrong hour is not a life sentence.
+  await ritualCard.getByTestId("temporal-ritual-edit").first().click();
+  await ritualCard.getByTestId("temporal-ritual-edit-title").fill("每天早上说早安");
+  await ritualCard.getByTestId("temporal-ritual-edit-save").click();
+  await ritualCard.getByText("每天早上说早安", { exact: false }).waitFor({ timeout: 20000 });
+  passed("and a ritual you agreed on can be changed");
   await ritualCard.getByTestId("temporal-ritual-skip").first().click();
   await ritualCard.getByTestId("temporal-ritual-pause").first().click();
-  await ritualCard.getByText("每天早安", { exact: false }).waitFor({ state: "detached", timeout: 20000 });
+  await ritualCard.getByText("每天早上说早安", { exact: false }).waitFor({ state: "detached", timeout: 20000 });
   passed("and it can be skipped, and set down");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —

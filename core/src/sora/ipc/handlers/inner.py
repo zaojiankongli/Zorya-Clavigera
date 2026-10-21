@@ -465,6 +465,25 @@ async def temporal_ritual_confirm(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def temporal_ritual_update(ctx: Any, envelope: Envelope) -> Envelope:
+    """Change it (temporal-rituals §8: a ritual must be modifiable)."""
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    payload = envelope.payload
+    updated = await ctx.temporal.update_ritual(
+        str(payload.get("ritual_id", "")),
+        title=str(payload.get("title", "")) or None,
+        schedule_hint=str(payload.get("schedule_hint", "")) or None,
+        next_at=str(payload.get("next_at", "")) or None,
+    )
+    if updated is None:
+        return make_error("invalid_request", "no such ritual, or it needs a name")
+    return make_conversation_event(
+        "temporal.state",
+        {"ritual": updated, "rituals": await ctx.temporal.ritual_overview()},
+    )
+
+
 async def temporal_ritual_skip(ctx: Any, envelope: Envelope) -> Envelope:
     """Skip this one (temporal-rituals §8: a ritual must be skippable).
 
@@ -599,6 +618,7 @@ HANDLERS = {
     CommandType.TEMPORAL_RITUAL_SKIP: temporal_ritual_skip,
     CommandType.TEMPORAL_RITUAL_PAUSE: temporal_ritual_pause,
     CommandType.TEMPORAL_RITUAL_RESUME: temporal_ritual_resume,
+    CommandType.TEMPORAL_RITUAL_UPDATE: temporal_ritual_update,
     CommandType.REFLECTION_LIST: reflection_list,
     CommandType.REFLECTION_INDUCT: reflection_induct,
     CommandType.REFLECTION_CANDIDATES: reflection_candidates,

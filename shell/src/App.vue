@@ -45,7 +45,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
   innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
   landmarks, addLandmark, removeLandmark, landmarkError,
-  rituals, ritualError, addRitual, confirmRitual, skipRitual, pauseRitual,
+  rituals, ritualError, addRitual, confirmRitual, skipRitual, pauseRitual, updateRitual,
   herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
@@ -190,6 +190,7 @@ function navigate(id: string) {
             :confirm="confirmRitual"
             :skip="skipRitual"
             :pause="pauseRitual"
+            :update="updateRitual"
             :error="ritualError"
           />
           </div>

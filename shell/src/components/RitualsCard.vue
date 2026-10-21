@@ -16,22 +16,68 @@ const props = defineProps<{
   rituals: TemporalRitual[];
   busy?: boolean;
   error?: string;
-  add: (title: string, scheduleHint?: string) => void | Promise<boolean>;
+  add: (
+    title: string,
+    scheduleHint?: string,
+    firstAt?: string,
+  ) => void | Promise<boolean>;
   confirm: (ritualId: string) => void | Promise<boolean>;
   skip: (ritualId: string) => void | Promise<boolean>;
   pause: (ritualId: string) => void | Promise<boolean>;
+  update: (
+    ritualId: string,
+    changes: { title?: string; scheduleHint?: string; nextAt?: string },
+  ) => void | Promise<boolean>;
 }>();
 
 const draft = ref("");
 const hint = ref("daily");
+const at = ref("09:00");
+const editing = ref<string | null>(null);
+const editTitle = ref("");
+const editHint = ref("daily");
+const editAt = ref("");
+
+// The moment a ritual comes round, in this machine's local time. If the
+// hour has already passed today, it is tomorrow -- a ritual you agreed to
+// at nine in the evening for "nine in the morning" starts tomorrow, not in
+// the past.
+function nextMoment(time: string): string {
+  const parts = time.split(":").map((n) => Number(n));
+  const moment = new Date();
+  moment.setHours(parts[0] || 0, parts[1] || 0, 0, 0);
+  if (moment.getTime() <= Date.now()) moment.setDate(moment.getDate() + 1);
+  return moment.toISOString();
+}
 
 async function submit() {
   const text = draft.value.trim();
   if (!text) return;
-  const ok = await props.add(text, hint.value);
+  const ok = await props.add(text, hint.value, at.value ? nextMoment(at.value) : undefined);
   // Only clear it when the row really landed -- a failed write must not look
   // like a lost sentence.
   if (ok) draft.value = "";
+}
+
+function startEdit(item: TemporalRitual) {
+  editing.value = item.ritual_id;
+  editTitle.value = item.title;
+  editHint.value = item.schedule_hint || "daily";
+  editAt.value = "";
+}
+
+async function saveEdit() {
+  const id = editing.value;
+  if (!id) return;
+  const title = editTitle.value.trim();
+  if (!title) return;
+  const changes: { title?: string; scheduleHint?: string; nextAt?: string } = {
+    title,
+    scheduleHint: editHint.value,
+  };
+  if (editAt.value) changes.nextAt = nextMoment(editAt.value);
+  const ok = await props.update(id, changes);
+  if (ok) editing.value = null;
 }
 
 function when(iso: string | null) {
@@ -75,7 +121,42 @@ function when(iso: string | null) {
             :disabled="busy"
             @click="pause(item.ritual_id)"
           >先不做了</button>
+          <button
+            class="ritual-action"
+            type="button"
+            data-testid="temporal-ritual-edit"
+            :disabled="busy"
+            @click="startEdit(item)"
+          >改</button>
         </span>
+        <form
+          v-if="editing === item.ritual_id"
+          class="ritual-edit"
+          data-testid="temporal-ritual-edit-form"
+          @submit.prevent="saveEdit"
+        >
+          <input
+            v-model="editTitle"
+            class="ritual-input"
+            type="text"
+            data-testid="temporal-ritual-edit-title"
+          />
+          <select v-model="editHint" class="ritual-hint" data-testid="temporal-ritual-edit-hint">
+            <option value="daily">每天</option>
+            <option value="weekly">每周</option>
+          </select>
+          <input
+            v-model="editAt"
+            class="ritual-hint"
+            type="time"
+            data-testid="temporal-ritual-edit-time"
+          />
+          <button
+            class="ritual-action ritual-add"
+            type="submit"
+            data-testid="temporal-ritual-edit-save"
+          >保存</button>
+        </form>
       </li>
     </ul>
     <p v-else class="ritual-empty">还没定过什么。定一件你们会一起做的事。</p>
@@ -92,6 +173,12 @@ function when(iso: string | null) {
         <option value="daily">每天</option>
         <option value="weekly">每周</option>
       </select>
+      <input
+        v-model="at"
+        class="ritual-hint"
+        type="time"
+        data-testid="temporal-ritual-time"
+      />
       <button
         class="ritual-action ritual-add"
         type="button"
