@@ -254,6 +254,21 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
                     stability="volatile",
         ),
         PromptAssemblySpec(
+            # The memes the person established (shared-culture §2). A meme
+            # becomes OURS when both sides have used it (§4) -- the person
+            # declared it, so the prompt carries theirs and she may play
+            # along. Optional and volatile: a quiet drawer adds no line, and
+            # a meme that is taken back must not stay in a cached prefix.
+            "culture.memes",
+            45,
+            kind="culture_meme",
+            section="relationship",
+            priority=55,
+            required=False,
+            instruction_class="memory_fact",
+                    stability="volatile",
+        ),
+        PromptAssemblySpec(
             "activity.active_agreements",
             60,
             kind="activity_agreement",

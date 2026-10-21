@@ -387,6 +387,7 @@ class RunController:
             "activity.active_agreements": lambda text: _c.activity_agreements(
                 self._activity, text
             ),
+            "culture.memes": lambda text: _c.culture_memes(self._culture, text),
             "episodes.list_open": lambda text: _c.open_episodes(self._episodes, text),
             "intentions.propose": lambda text: _c.intentions(
                 self._intentions, self._clock, text
@@ -1807,6 +1808,17 @@ class RunController:
                         "created_at": completed.message_created_at,
                     },
                 )
+                # Did she use one of ours? A meme she used becomes OURS
+                # (shared-culture §4: it takes both sides), and the count is
+                # what the card shows. Best-effort: a failed count never
+                # fails a turn.
+                if self._culture is not None:
+                    try:
+                        used = await self._culture.note_use(text_in=final_text, by_her=True)
+                        for meme in used:
+                            await self._emit("culture.updated", {"meme": meme})
+                    except Exception:  # noqa: BLE001 - a count is not a verdict
+                        logger.debug("meme use count skipped", exc_info=True)
                 # Her own words that hold something back become her private
                 # space. Best-effort by construction (the helper swallows its
                 # own failures), because a private note is never worth failing
@@ -2403,7 +2415,11 @@ class RunController:
             cue = SharedCultureStore.meme_cue(content)
             if not cue:
                 return None
-            return await remember_meme_on(conn, text_content=cue)
+            meme = await remember_meme_on(conn, text_content=cue)
+            # The person's side of it: declaring a meme IS using it. It is not
+            # ours yet -- that needs her side too (shared-culture §4).
+            await self._culture._note_use_on(conn, text_in=content, by_her=False)
+            return meme
 
         async def apply_world(conn: Any) -> dict[str, Any] | None:
             from sora.cognition.world_learning import add_interest_on
@@ -2594,6 +2610,8 @@ class RunController:
                 cue = SharedCultureStore.meme_cue(content)
                 if cue:
                     meme = await self._culture.remember_meme(text_content=cue)
+                    # The declaration is the person's use of it (§4 needs hers too).
+                    await self._culture.note_use(text_in=content, by_her=False)
                     await self._emit("culture.updated", {"meme": meme})
             except Exception:
                 pass

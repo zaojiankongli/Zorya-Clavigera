@@ -64,13 +64,22 @@ async def test_a_taken_back_meme_leaves_the_list(culture: SharedCultureStore) ->
 
 
 def test_the_card_does_not_claim_them_as_ours_yet() -> None:
-    """§4: it takes BOTH sides to make a meme ours."""
+    """§4: it takes BOTH sides to make a meme ours.
+
+    P-65 (the surface) had only "你记下的" -- one group, because nothing had
+    ever been used by her side. P-66 added the second half: a meme she has
+    used too IS ours, and the card says so. The rule is now sharper, not
+    weaker: the OURS group holds the shared ones and NOTHING else.
+    """
     card = CARD.read_text(encoding="utf-8")
-    assert "你记下的梗" in card
-    assert "我们的梗" not in card, (
-        "they are not ours until she uses one too -- calling them ours would "
-        "be claiming it for her"
+    assert "你记下的梗" in card, "the ones you declared and she has not used"
+    assert "我们的梗" in card, "the ones both of you have used"
+    # The split is by Core's own status -- the card does not decide.
+    assert 'meme.status === "shared"' in card, (
+        "only a meme Core calls shared may be shown as ours"
     )
+    assert 'data-testid="culture-meme-ours"' in card
+    assert 'data-testid="culture-meme-yours"' in card
     assert 'data-testid="culture-meme-retire"' in card
     composable = COMPOSABLE.read_text(encoding="utf-8")
     assert "culture.meme.list" in composable

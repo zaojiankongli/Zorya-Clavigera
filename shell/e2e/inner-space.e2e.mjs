@@ -62,6 +62,11 @@ const gateway = createHttpServer(async (req, res) => {
     body += chunk;
   }
   modelCalls += 1;
+  // The model plays along with a meme the person declared: the reply carries
+  // the phrase back. That is what makes the meme OURS (shared-culture §4: it
+  // takes both sides -- the person declared it, and now she used it too).
+  const declaredMeme = body.match(/记住这个梗：([^"\\\n]+)/);
+  const memeEcho = declaredMeme ? "\n（" + declaredMeme[1].trim() + "）" : "";
   // Everything is answered slowly EXCEPT the person's own message: the
   // preemption has to land while she is still writing, so the chat must be
   // quick and the step must not be. The marker is the text the journey sends
@@ -75,7 +80,7 @@ const gateway = createHttpServer(async (req, res) => {
       choices: [
         {
           delta: {
-            content: "这段我先记一下，回头再跟你细说。\n我还想知道：第二段会不会把节奏带快。",
+            content: "这段我先记一下，回头再跟你细说。\n我还想知道：第二段会不会把节奏带快。" + memeEcho,
           },
           finish_reason: null,
         },
@@ -559,6 +564,10 @@ browser = await chromium.launch({ headless: true });
   await memeCard.waitFor({ timeout: 20000 });
   await memeCard.getByText("猫猫点头", { exact: false }).waitFor();
   passed("a meme the person declared is kept, and it is visible");
+  // The stub played along, so the meme has been used on BOTH sides now: it is
+  // OURS (shared-culture §4), and the card says so.
+  await memeCard.getByText("我们的梗", { exact: true }).waitFor({ timeout: 20000 });
+  passed("and once she has used it too, it is ours");
   await memeCard.getByTestId("culture-meme-retire").first().click();
   await memeCard.waitFor({ state: "detached", timeout: 20000 });
   passed("and it can be taken back");

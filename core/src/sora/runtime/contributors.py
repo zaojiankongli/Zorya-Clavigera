@@ -207,6 +207,27 @@ async def activity_agreements(activity: Any, _user_text: str) -> str | None:
     return f"相处约定（应遵守）：{lines}"
 
 
+async def culture_memes(culture: Any, _user_text: str) -> str | None:
+    """The memes the person established, so she can play along.
+
+    shared-culture §2 lists 梗 and 暗号 as part of what we share; §4 says a meme
+    only becomes OURS when both sides have used it. The person's side is the
+    declaration itself (「记住这个梗：……」), so the prompt carries what they
+    established and she may use it -- the card then shows which have become
+    ours.
+
+    Capped, and quiet when there is nothing (the quiet discipline: a
+    contributor that has nothing to say returns None).
+    """
+    if culture is None:
+        return None
+    memes = await culture.list_memes()
+    if not memes:
+        return None
+    lines = "；".join(str(m.get("text") or "") for m in memes[:5])
+    return "我们之间的梗（可以用，但别硬塞）：" + lines
+
+
 async def open_episodes(episodes: Any, _user_text: str) -> str | None:
     if episodes is None:
         return None
