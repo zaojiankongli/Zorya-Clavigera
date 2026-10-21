@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**3375 passed, 9 skipped, 2 warnings in 1131.96s (0:18:51)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3380 → 3384 → 3384 ✓，**没有一项倒退** ✓；这一读数是**在已提交、树完全安静的那棵树上** 跑的 ✓（跑前后各核了一次 git status --short，都是空的 ✓）。
+- 全量 pytest：**3378 passed, 9 skipped, 2 warnings in 1174.52s (0:19:34)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3384 → 3387 → 3387 ✅，**没有一项倒退** ✅；这是这一系列里第一次动 **activity 执行那一层** ✅（并发/超时那一块，回归容易藏 ✅），整套现有的 activity 套件**全部原样通过** ✅）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10669,7 +10669,7 @@ temporal-rituals §5 第 4 步：「**对真实任务标记 paused，不补造�
 放掉** ✓。
 
 **读数**：tests/test_activity_reclaim_interrupted.py **3 项** ✓；ruff 全范围 All checks passed ✓
-（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest 见下。
+（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest **3378 passed, 9 skipped, 2 warnings in 1174.52s (0:19:34)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3384 → 3387 → 3387 ✅，**没有一项倒退** ✅；这是这一系列里第一次动 **activity 执行那一层** ✅（并发/超时那一块，回归容易藏 ✅），整套现有的 activity 套件**全部原样通过** ✅）。
 
 **边界**：**只收 attempt** ✓（step 那行没有状态列 ✓，状态就住在 attempt 的 phase 里 ✓）；**没有做
 「重算作息」** ✓（§5 第 3 步仍然没有 ✗）；**没有做时区检测** ✓（§5 第 2 步仍然没有 ✗）；

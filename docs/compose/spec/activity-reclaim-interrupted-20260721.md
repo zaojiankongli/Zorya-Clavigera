@@ -34,7 +34,7 @@ be resumed by this one**」——**不被恢复**是对的 ✓，但**没有人�
 - `tests/test_activity_reclaim_interrupted.py`：**3 项** ✓（**上一个进程**留下的 `running` → 变
   `interrupted` ✓；**不是 succeeded** ✓；**自己这个进程**的 attempt **不动** ✓）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 `uv.lock` 一致 ✓）。
-- 全量 pytest：**见 §3 末尾的读数**。
+- 全量 pytest：**3378 passed, 9 skipped, 2 warnings in 1174.52s (0:19:34)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3384 → 3387 → 3387 ✅，**没有一项倒退** ✅；这是这一系列里第一次动 **activity 执行那一层** ✅（并发/超时那一块，回归容易藏 ✅），整套现有的 activity 套件**全部原样通过** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
