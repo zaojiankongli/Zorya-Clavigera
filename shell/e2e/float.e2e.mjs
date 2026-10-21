@@ -167,17 +167,21 @@ try {
   passed("the composer and the send button are reachable in the 380x600 box");
 
   // 3. A turn, end to end, in the narrow surface -- with the QQ-style marks.
+  // Count the assistant rows BEFORE the send: she may have opened the
+  // conversation herself (the persona ruler's 主动消息库 ✓), and the reply is
+  // the row that comes AFTER whatever was already there.
+  const before = await page.locator(".chat-row.assistant").count();
   await composer.fill("在吗");
   await send.click();
-  const reply = page.locator(".chat-row.assistant").first();
+  const reply = page.locator(".chat-row.assistant").nth(before);
   await reply.waitFor({ timeout: 20000 });
-  await page.locator(".chat-row.assistant .chat-st").waitFor({ state: "detached", timeout: 20000 });
+  await reply.locator(".chat-st").waitFor({ state: "detached", timeout: 20000 });
   const replyText = await reply.innerText();
   if (!replyText.includes("（离线模式）我听到了")) {
     throw new Error(`the float window did not get the canned reply: ${replyText}`);
   }
-  await page.locator(".chat-row.assistant .chat-avatar").first().waitFor({ timeout: 10000 });
-  await page.locator(".chat-row.assistant .chat-time").first().waitFor({ timeout: 10000 });
+  await reply.locator(".chat-avatar").first().waitFor({ timeout: 10000 });
+  await reply.locator(".chat-time").first().waitFor({ timeout: 10000 });
   passed("a reply arrives in the float window, with the avatar and the time");
 
   await page.screenshot({ path: path.join(artifacts, "float.png"), fullPage: true });

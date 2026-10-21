@@ -54,6 +54,14 @@ updated: 2026-10-22
 - tests/test_initiative_speaker.py：**5 项** ✓（**第一次见面她先开口** ✓、
   **阶段闸门是真的** ✓、**熟的人会得到日常问候** ✓、**额度与冷却是真的** ✓、
   **语料不许和标尺走偏** ✓）。
+- **浏览器那几条路**（**她先开口** ✓ **改了对话的形状** ✓，所以**那些门要学会它** ✓）：
+  **三条** ✓（float ✓、ui ✓、model-failure ✓）**原来假设「第一条 assistant 行就是回复」** ✓——
+  现在**改成数发送前有几条** ✓、**取后面那一条** ✓（memory 那条**本来就是这么写的** ✓）；
+  **appearance 那条** ✗ **等的是空状态里的开场白按钮** ✓——**她先说了话** ✓，**空状态就没了** ✓。
+  **那一段的处理** ✓：**开场白按钮** ✓ **从空状态里拆出来** ✓，**改成「你还没说过话时都在」** ✓——
+  **第一次对话最需要它** ✓，**她已经开口的时候更需要有它** ✓。
+- **跑过的路** ✓：ui ✓、float ✓、model-failure ✓、memory ✓、appearance ✓、goal ✓、inner-space ✓、
+  copresence-shared ✓、life-project ✓、vault-privacy ✓——**十条全绿** ✓。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 uv.lock 一致 ✓）。
 - doc_claims **DOC_CLAIMS_OK** ✓。
 - 全量 pytest：见 §3 末尾的读数。

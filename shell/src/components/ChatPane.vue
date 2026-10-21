@@ -32,6 +32,14 @@ const follow = ref(true);
 const visibleMessages = computed(() =>
   props.messages.filter((m) => !(m.role === "assistant" && m.status === "streaming")),
 );
+// The starters stay until YOU have spoken. She may open the conversation
+// herself (the persona ruler's 主动消息库 ✓ -- she greets you on the first
+// launch ✓), and the openers are exactly what a FIRST conversation needs: with
+// the greeting on screen the empty state is gone, and without the starters the
+// first screen would be hers and nothing else.
+const hasUserSpoken = computed(() =>
+  props.messages.some((m) => m.role === "user"),
+);
 // QQ-style times: a real chat says WHEN. The stamp is Core's created_at for
 // history rows and the arrival time for a message that just reached the window
 // (within a second of Core creating it).
@@ -124,13 +132,22 @@ async function toggleTalk() {
           <span class="tiny-label">SORA · 早空</span>
           <h2>和早空，从一句话开始</h2>
           <p>分享一件小事，或慢慢整理你的想法。</p>
-          <div class="chat-starters" role="group" aria-label="建议开场，点击填入输入框，不会发送">
-            <button v-for="starter in starters" :key="starter" type="button" class="starter-button" @click="chooseStarter(starter)">{{ starter }}</button>
-          </div>
-          <span class="starter-hint">点选仅填入输入框，已有草稿会保留</span>
         </template>
         <p v-else class="compact-greeting">想和早空说些什么？</p>
       </div>
+      <!-- The starters are NOT part of the empty state: they stay until the
+           person has spoken (see hasUserSpoken ✓). She may open the
+           conversation herself ✓, and the openers are what a first
+           conversation needs ✓. -->
+      <div
+        v-if="!compact && !hasUserSpoken"
+        class="chat-starters"
+        role="group"
+        aria-label="建议开场，点击填入输入框，不会发送"
+      >
+        <button v-for="starter in starters" :key="starter" type="button" class="starter-button" @click="chooseStarter(starter)">{{ starter }}</button>
+      </div>
+      <span v-if="!compact && !hasUserSpoken" class="starter-hint">点选仅填入输入框，已有草稿会保留</span>
       <!-- QQ-style (2026-07-20, the user's own reference): no name label above
            every bubble. In a real chat you know who spoke from the side and the
            colour; a「你」/「早空」line above each row makes it a table, not a chat. -->

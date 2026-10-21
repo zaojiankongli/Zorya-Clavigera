@@ -215,7 +215,11 @@ try {
   await send("这是合成限流测试，请简短回应。", "error");
   // The failed reply has no body at all (an empty bubble is exactly the
   // "loading bubble" the user asked to remove) and carries the reason instead.
-  assert.equal(await page.locator(".chat-row.assistant .chat-body").count(), 0);
+  // Scoped to the failed turn: she may have opened the conversation herself
+  // (the persona ruler's 主动消息库 ✓), and HER row carries a body.
+  assert.equal(
+    await page.locator(".chat-row.assistant").last().locator(".chat-body").count(), 0,
+  );
   assert.ok((await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").first().innerText()).length > 0);
   assert.equal(events.some(e => e.type === "conversation.run_state" && e.payload.status === "error"), true);
   passed("HTTP 429 is an error, no gateway body leaks, composer unlocks");
@@ -233,10 +237,15 @@ try {
   passed("Core sends message_id; legacy terminal without it also releases the composer");
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.connection-state[data-state="authed"]').waitFor();
-  await page.waitForFunction(() => document.querySelectorAll(".chat-row.assistant").length === 4);
+  // She may have opened the conversation herself (the persona ruler's 主动消息库 ✓),
+  // so the count is relative: her own rows plus the ones these turns made.
+  await page.waitForFunction(() => document.querySelectorAll(".chat-row.assistant").length >= 4);
   // The failed turn has NO body: an empty bubble is the "loading bubble" the user
   // asked to remove (QQ-style, 2026-10-19). Its reason line below replaces it.
-  assert.deepEqual(await page.locator(".chat-row.assistant .chat-body").allInnerTexts(),
+  // The bodies are the turns this journey made: hers (the greeting) may come
+  // first, so they are read from the end backwards.
+  const bodies = await page.locator(".chat-row.assistant .chat-body").allInnerTexts();
+  assert.deepEqual(bodies.slice(-3),
     ["恢复回复 2", "这是中断前保存的片段", "恢复回复 4"]);
   const failureLines = await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").allInnerTexts();
   assert.equal(failureLines.length, 2, "each failed turn states its reason");

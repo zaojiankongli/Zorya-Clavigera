@@ -259,9 +259,13 @@ async function main() {
     // send control (an icon button whose accessible name is not stable), and the reply's
     // streaming marker going detached rather than a "streaming" substring in the body,
     // which is copy rather than state.
+    // Count the assistant rows BEFORE the send: she may have opened the
+    // conversation herself (the persona ruler's 主动消息库 ✓), so the reply is
+    // the row that comes after whatever was already there.
+    const beforeReply = await page.locator(".chat-row.assistant").count();
     await page.locator("textarea.composer-input").fill("你好");
     await page.locator("button.send-button").click();
-    const firstReply = page.locator(".chat-row.assistant").first();
+    const firstReply = page.locator(".chat-row.assistant").nth(beforeReply);
     await firstReply.waitFor({ timeout: 20000 });
     await firstReply.locator(".chat-st").waitFor({ state: "detached", timeout: 20000 });
     const replyText = await firstReply.innerText();
