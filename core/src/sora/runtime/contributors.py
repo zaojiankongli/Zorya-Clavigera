@@ -274,6 +274,9 @@ async def shared_rituals(temporal: Any, _user_text: str) -> str | None:
 # repeated every turn is nagging, not a reunion.
 _ABSENCE_WORTH_SAYING = 86400.0
 _ABSENCE_IS_FRESH_FOR = 3600.0
+# A week is "very long" (temporal-rituals §6): the reunion stops offering
+# the backlog and restores the shared context instead.
+_ABSENCE_IS_LONG = 7
 
 
 async def shared_absence(temporal: Any, _user_text: str) -> str | None:
@@ -307,6 +310,11 @@ async def shared_absence(temporal: Any, _user_text: str) -> str | None:
     days = int(seconds // 86400)
     if days < 1:
         return None
+    if days >= _ABSENCE_IS_LONG:
+        # A very long absence: §6 says do not dump the backlog -- restore the
+        # shared context first. So this one points at what you two did, not at
+        # everything that piled up.
+        return "隔了" + str(days) + "天。先从你们一起做过的事说起？"
     return "隔了" + str(days) + "天。要接着哪件？"
 
 
