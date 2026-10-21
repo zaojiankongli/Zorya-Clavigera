@@ -10629,3 +10629,27 @@ P-77 为了量「你们的沉默」**每轮**多跑一条查询。AGENTS.md 写�
 索引、只一行，但**它是每轮都有的**；哪天它变贵了，该消掉的是**它**。
 
 详见 `docs/compose/spec/perf-gate-p78-20260721.md`。
+
+## 6.270 让冻结门验的是当前的 Core（2026-07-21）
+
+P-78 跑整套 perf 门时门自己标出来：冻结的那个 exe **比源码旧 15.3 小时**，「这一轮验的还是**旧**打包」。
+`frozen_staleness.py` 的**自己的文档**说得更重：「从打包 Core 上量的东西，量的是**和树上不同的代码**，
+那比不量更糟」。
+
+而 P-68 到 P-78 的改动**全在 Core 里**——所以「打包之后的 Core 还能不能起、还能不能服务」这件事
+**一直是没验过的**。
+
+**修法**：重新冻结（`build_core_exe.ps1`，带 `-ExecutionPolicy Bypass`——默认策略会以
+「not digitally signed」**拒绝，构建根本没开始**）；那个脚本**先构建到暂存目录、验过再换**，
+中途失败**不会**毁掉原来那个产物。
+
+**读数**：`frozen_staleness.py` → **FROZEN_CURRENT**（那句「旧 15.3 小时」的警告没了）；
+`frozen_smoke.py` → **FROZEN_SMOKE_OK**（`READY` / `HEALTH db_ok=True` / `AUTH hello.ack` /
+`no token in runtime logs`）——**冻结的那个 Core 真的起来了、带着自己的库、鉴权第一那条契约也成立**。
+
+**边界**：**只冻了 Core**——打包的 Tauri 壳**没有**重打（那要 cargo），而 `frozen_smoke` **只起 Core**，
+所以这一片验的正是**打包后的 Core 还能不能起、还能不能服务**，**壳**仍然是旧的；**这一片没有改任何源码**
+（产物是 gitignored 的本地东西，`frozen_staleness` 自己也说「这是本地条件，退出码永远是 0」——
+它是**给人看的信号**，不是给 CI 看的红灯）；**没有重跑整套 perf 门**（只跑了冻结那两项，树没变）。
+
+详见 `docs/compose/spec/frozen-refresh-20260721.md`。
