@@ -26,6 +26,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
+import pytest
 import pytest_asyncio
 from sqlalchemy import text
 
@@ -58,7 +59,7 @@ async def _seed(engine, table: str, column: str, rows: list[str]) -> None:
                         "INSERT INTO messages (id, role, content, created_at) "
                         "VALUES (:id, 'user', 'hi', :ts)"
                     ),
-                    {"id": f"m{index}", "ts": stamp},
+                    {"id": f"m{index}-{stamp}", "ts": stamp},
                 )
             else:
                 await conn.execute(
@@ -190,6 +191,84 @@ async def test_the_preview_does_not_delete_anything(store) -> None:
             (await conn.execute(text("SELECT COUNT(*) FROM messages"))).scalar_one()
         )
     assert before == after, "the preview changed the tables"
+
+
+async def _seed_assertions(engine, stamps: list[str]) -> None:
+    """Derived rows (the nodes the spec worries about growing too fast)."""
+
+    async with engine.begin() as conn:
+        for index, stamp in enumerate(stamps):
+            await conn.execute(
+                text(
+                    "INSERT INTO assertions "
+                    "(id, subject, predicate, object, confidence, status, created_at, updated_at) "
+                    "VALUES (:id, 'user', 'likes', :obj, 1.0, 'active', :ts, :ts)"
+                ),
+                {"id": f"a{index}-{stamp}", "obj": f"thing{index}", "ts": stamp},
+            )
+
+
+async def test_the_shape_says_whether_the_derived_nodes_run_away(store) -> None:
+    """**派生节点的比例有没有漂** ✓（retention §15 那条验收的形状 ✓）。"""
+
+    capacity, engine, _paths = store
+    capacity._clock = FakeClock(datetime(2026, 10, 10, 12, 0, tzinfo=UTC))
+    # Day 1: ten events, ten derived rows -- one per event.
+    await _seed(
+        engine,
+        "messages",
+        "created_at",
+        [f"2026-10-09T0{hour}:00:00+00:00" for hour in range(1, 9)]
+        + ["2026-10-09T10:00:00+00:00", "2026-10-09T11:00:00+00:00"],
+    )
+    await _seed_assertions(
+        engine,
+        [f"2026-10-09T0{hour}:30:00+00:00" for hour in range(1, 9)]
+        + ["2026-10-09T10:30:00+00:00", "2026-10-09T11:30:00+00:00"],
+    )
+    # Day 2: ten events, THIRTY derived rows -- three per event. The ratio
+    # rose, so the derived nodes are growing faster than the events.
+    await _seed(
+        engine,
+        "messages",
+        "created_at",
+        [f"2026-10-10T0{hour}:00:00+00:00" for hour in range(1, 9)]
+        + ["2026-10-10T10:00:00+00:00", "2026-10-10T11:00:00+00:00"],
+    )
+    await _seed_assertions(
+        engine,
+        [f"2026-10-10T09:{minute:02d}:30+00:00" for minute in range(30)],
+    )
+    growth = await capacity.growth(window_days=30)
+    assert growth.derived_events_first == 10, growth.derived_events_first
+    assert growth.derived_events_second == 10, growth.derived_events_second
+    assert growth.derived_ratio_first == pytest.approx(1.0)
+    assert growth.derived_ratio_second == pytest.approx(3.0)
+    assert growth.derived_ratio_growth == pytest.approx(3.0)
+    assert growth.derived_shape == "rising", growth.derived_shape
+
+
+async def test_the_shape_is_flat_when_the_ratio_holds(store) -> None:
+    """比例**没变** ✓ → **派生节点跟着事件一起长** ✓，**不是指数级** ✓。"""
+
+    capacity, engine, _paths = store
+    capacity._clock = FakeClock(datetime(2026, 10, 10, 12, 0, tzinfo=UTC))
+    for day in ("09", "10"):
+        await _seed(
+            engine,
+            "messages",
+            "created_at",
+            [f"2026-10-{day}T0{hour}:00:00+00:00" for hour in range(1, 9)]
+            + [f"2026-10-{day}T10:00:00+00:00", f"2026-10-{day}T11:00:00+00:00"],
+        )
+        await _seed_assertions(
+            engine,
+            [f"2026-10-{day}T0{hour}:30:00+00:00" for hour in range(1, 9)]
+            + [f"2026-10-{day}T10:30:00+00:00", f"2026-10-{day}T11:30:00+00:00"],
+        )
+    growth = await capacity.growth(window_days=30)
+    assert growth.derived_shape == "flat", growth.derived_shape
+    assert growth.derived_ratio_growth == pytest.approx(1.0)
 
 
 async def test_what_cannot_be_measured_is_said(store) -> None:

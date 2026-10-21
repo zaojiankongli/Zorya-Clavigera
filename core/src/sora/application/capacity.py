@@ -192,6 +192,18 @@ class GrowthEstimate:
     source_rows: int
     derived_rows: int
     derived_node_ratio: float
+    #: The SHAPE of the growth (retention §15: "五年模拟不会产生指数级
+    #: reflection/link 增长"). The derived rows per event, first half of the
+    #: window against the second half: if the ratio does not rise, the
+    #: derived nodes grow WITH the events (linear), not faster than them.
+    #: Measured, not simulated -- and the numbers behind the verdict are in
+    #: the payload so the reader can judge the noise.
+    derived_ratio_first: float | None
+    derived_ratio_second: float | None
+    derived_ratio_growth: float | None
+    derived_events_first: int
+    derived_events_second: int
+    derived_shape: str
     asset_bytes: int
     audio_bytes: int
     image_bytes: int
@@ -222,6 +234,12 @@ class GrowthEstimate:
             "source_rows": self.source_rows,
             "derived_rows": self.derived_rows,
             "derived_node_ratio": self.derived_node_ratio,
+            "derived_ratio_first": self.derived_ratio_first,
+            "derived_ratio_second": self.derived_ratio_second,
+            "derived_ratio_growth": self.derived_ratio_growth,
+            "derived_events_first": self.derived_events_first,
+            "derived_events_second": self.derived_events_second,
+            "derived_shape": self.derived_shape,
             "asset_bytes": self.asset_bytes,
             "audio_bytes": self.audio_bytes,
             "image_bytes": self.image_bytes,
@@ -410,23 +428,53 @@ class CapacityStore:
 
         present = await self._existing_tables()
         event_tables = {table for table, _column in _EVENT_TABLES}
+        derived_tables = {table for table, _column in _DERIVED_TABLES}
         event_days: dict[str, int] = {}
         row_days: dict[str, int] = {}
+        derived_days: dict[str, int] = {}
         for table, column in _GROWING_TABLES:
             if table not in present:
                 continue
             counts = await self._daily_counts(table, column, start_iso, end_iso)
             is_event = table in event_tables
+            is_derived = table in derived_tables
             for day, count in counts.items():
                 row_days[day] = row_days.get(day, 0) + count
                 if is_event:
                     event_days[day] = event_days.get(day, 0) + count
+                if is_derived:
+                    derived_days[day] = derived_days.get(day, 0) + count
 
         today = end.astimezone().date().isoformat()
         first = min([*row_days, today])
         days = _local_days(first, today)
         series_rows = [row_days.get(day, 0) for day in days]
         series_events = [event_days.get(day, 0) for day in days]
+
+        # The SHAPE: the derived rows per event, first half against second
+        # half (retention §15: the derived nodes must not grow FASTER than the
+        # events). Measured over the window, not simulated over five years --
+        # and the counts behind it are in the payload so a thin window cannot
+        # pass as a verdict.
+        half = len(days) // 2
+        first_days, second_days = days[:half], days[half:]
+        derived_first = sum(derived_days.get(day, 0) for day in first_days)
+        derived_second = sum(derived_days.get(day, 0) for day in second_days)
+        events_first = sum(event_days.get(day, 0) for day in first_days)
+        events_second = sum(event_days.get(day, 0) for day in second_days)
+        ratio_first = (derived_first / events_first) if events_first else None
+        ratio_second = (derived_second / events_second) if events_second else None
+        ratio_growth = (
+            (ratio_second / ratio_first)
+            if ratio_first and ratio_second is not None and ratio_first > 0
+            else None
+        )
+        if ratio_first is None or ratio_second is None:
+            shape = "unknown"
+        elif ratio_second > ratio_first:
+            shape = "rising"
+        else:
+            shape = "flat"
 
         totals = await self._table_counts(present)
         source_rows = sum(totals.get(table, 0) for table, _c in _EVENT_TABLES)
@@ -488,6 +536,12 @@ class CapacityStore:
             source_rows=source_rows,
             derived_rows=derived_rows,
             derived_node_ratio=(derived_rows / source_rows) if source_rows else 0.0,
+            derived_ratio_first=ratio_first,
+            derived_ratio_second=ratio_second,
+            derived_ratio_growth=ratio_growth,
+            derived_events_first=events_first,
+            derived_events_second=events_second,
+            derived_shape=shape,
             asset_bytes=asset_bytes,
             audio_bytes=audio_bytes,
             image_bytes=image_bytes,

@@ -72,6 +72,12 @@ type CapacityGrowth = {
   source_rows: number;
   derived_rows: number;
   derived_node_ratio: number;
+  derived_ratio_first: number | null;
+  derived_ratio_second: number | null;
+  derived_ratio_growth: number | null;
+  derived_events_first: number;
+  derived_events_second: number;
+  derived_shape: "flat" | "rising" | "unknown";
   asset_bytes: number;
   audio_bytes: number;
   image_bytes: number;
@@ -197,6 +203,22 @@ function fmtBytes(bytes: number): string {
     unit += 1;
   }
   return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+// Is the derived-node ratio holding? retention §15 asks whether the
+// derived nodes ever grow FASTER than the events (that would be
+// exponential). This is measured over the window, not simulated, so the
+// numbers behind the verdict are shown with it.
+function shapeText(growth: CapacityGrowth): string {
+  if (growth.derived_shape === "unknown") {
+    return "还看不出来（这段时间的事件太少）";
+  }
+  const first = (growth.derived_ratio_first ?? 0).toFixed(2);
+  const second = (growth.derived_ratio_second ?? 0).toFixed(2);
+  if (growth.derived_shape === "rising") {
+    return `在涨（${first} → ${second}）：派生节点比事件长得快`;
+  }
+  return `没变（${first} → ${second}）：派生节点跟着事件一起长，不是指数级`;
 }
 
 // The forecast is a band, not a promise (retention §4: 预测不是承诺).
@@ -426,6 +448,7 @@ function fmtTime(iso: string): string {
       <p class="muted">
         这是按现在的行率外推的预测，不是承诺；用法一变就要重算。
       </p>
+      <p class="muted">派生节点的比例：{{ shapeText(capacity.growth) }}</p>
       <ul>
         <li v-for="row in capacity.retention_preview" :key="row.policy">
           {{ row.policy }}：现有 {{ row.total_rows }} 行 · 保留上限
