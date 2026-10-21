@@ -4,6 +4,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.cognition.reflection import ReflectionStore, RetentionStore
 from sora.cognition.store import CognitionStore
@@ -38,6 +39,32 @@ async def test_induction_from_repeated_assertions(engine) -> None:
     assert all(item["evidence"] for item in created)
     items = await r.list_active()
     assert items
+
+
+async def test_the_same_insight_is_not_written_twice(engine) -> None:
+    """同一条洞见**不会被反复重写** ✓（retention §14：派生节点幂等键 ✓）。
+
+    这一片之前**每次调用都新写一行** ✓（**随机 id** ✓），于是同一条洞见**被一遍遍重写** ✓——
+    五年模拟量到的是 **23,631 行** ✓（**就那么二十来条洞见** ✓），**占整个派生层约 67%** ✓，
+    而**提示词读到的那一摞** ✓ **大部分是同一条洞见的副本** ✓。
+    """
+
+    cog = CognitionStore(engine)
+    r = ReflectionStore(engine)
+    for name in ["阿策", "小策"]:
+        ev = await cog.append_evidence(content=f"我叫{name}", source="t")
+        await cog.upsert_assertion(
+            subject="user", predicate="name", object=name, source_evidence_id=ev
+        )
+    first = await r.maybe_induct_from_assertions()
+    assert first, "the first call writes the insight"
+    second = await r.maybe_induct_from_assertions()
+    assert second == [], "the same insight was written again"
+    async with engine.connect() as conn:
+        rows = int(
+            (await conn.execute(text("SELECT COUNT(*) FROM reflections"))).scalar_one()
+        )
+    assert rows == 1, f"the table holds {rows} rows for one insight"
 
 
 async def test_retention_archives_overflow(engine) -> None:

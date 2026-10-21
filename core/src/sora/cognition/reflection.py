@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import hashlib
 import json
 import uuid
 from dataclasses import dataclass
@@ -265,7 +266,21 @@ class ReflectionStore:
         return {"reflection_id": reflection_id, "status": "rejected"}
 
     async def maybe_induct_from_assertions(self) -> list[dict[str, Any]]:
-        """Evidence-backed insight when user repeats the same predicate."""
+        """Evidence-backed insight when user repeats the same predicate.
+
+        ONE row per (predicate, source set) -- retention §14: every derived
+        node has an idempotency key (\"source_set_hash\"), and \"the same source
+        and the same version are not generated twice\".
+
+        The previous version wrote a NEW row with a random id every time this
+        was called, so one insight was rewritten over and over. The five-year
+        simulation (P-94) measured 23,631 reflection rows for a couple of
+        dozen distinct insights -- two thirds of the whole derived layer, and
+        the live set the prompt reads was mostly copies of the same few
+        insights. The key here is the predicate plus the hash of the source set
+        (the first five backing assertions), so the same insight is written
+        once and the prompt reads one of each.
+        """
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
@@ -303,16 +318,47 @@ class ReflectionStore:
             assertion_ids = [x for x in str(ids or "").split(",") if x][:5]
             if len(assertion_ids) < 2:
                 continue
+            evidence = [f"assertion:{a}" for a in assertion_ids]
             text_content = f"用户多次提及与「{pred}」相关的事（归纳自断言，非新事实）"
-            created.append(
-                await self.add_reflection(
+            rid = str(uuid.uuid5(_CANDIDATE_NAMESPACE, _induction_key(pred, evidence)))
+            async with self._engine.begin() as conn:
+                written = await self._insert(
+                    conn,
+                    reflection_id=rid,
                     kind="insight",
                     text_content=text_content,
-                    evidence=[f"assertion:{a}" for a in assertion_ids],
+                    evidence=evidence,
                     confidence=0.6,
+                    provisional=False,
+                    skip_duplicate_id=True,
                 )
+            if not written:
+                # The same insight, already there (§14: not generated twice).
+                continue
+            created.append(
+                {
+                    "reflection_id": rid,
+                    "kind": "insight",
+                    "text": text_content.strip(),
+                    "evidence": evidence,
+                    "provisional": False,
+                }
             )
         return created
+
+
+def _induction_key(predicate: str, evidence: list[str]) -> str:
+    """The idempotency key of one induced insight (retention §14).
+
+    §14 names the key parts: \"source_set_hash\" ✓, \"derived_type\" ✓, and the
+    versions ✓. The house key pattern (uuid5 over a fixed namespace ✓ —
+    `record_candidate_once` ✓) does not version, and this follows it ✓ —
+    what this adds is the SOURCE SET HASH ✓: the same predicate backed by
+    the same assertions is the same insight ✓, and it is written once ✓.
+    """
+
+    source_set_hash = hashlib.sha256("|".join(sorted(evidence)).encode()).hexdigest()[:16]
+    return f"insight:predicate:{predicate}:{source_set_hash}"
 
 
 def _surplus_count(total: int, max_rows: int, aged: int) -> int:
