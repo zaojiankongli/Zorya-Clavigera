@@ -10653,3 +10653,27 @@ P-78 跑整套 perf 门时门自己标出来：冻结的那个 exe **比源码�
 它是**给人看的信号**，不是给 CI 看的红灯）；**没有重跑整套 perf 门**（只跑了冻结那两项，树没变）。
 
 详见 `docs/compose/spec/frozen-refresh-20260721.md`。
+
+## 6.271 崩溃时还在跑的那一步，不该永远卡着（2026-07-21）
+
+temporal-rituals §5 第 4 步：「**对真实任务标记 paused，不补造进度**」；§15：「**关机三天后不会声称完成
+真实阅读**」。
+
+这一片之前**没有这条路**：一个进程**死在一步中间** → attempt 永远停在 `running` ✓；**重试只接受
+`failed` 或 `interrupted`** ✓ → 那一步**再也重试不了** ✓（「cannot retry from phase running」 ✓）；
+**每个 step 最多一个活着的 attempt** ✓ → 连新的 attempt 都开不出来 ✓；于是它**永远挂在她「她现在在
+忙这些」那张卡上** ✓，而**没有任何东西产出过** ✓。
+
+**修法**：**开机时把上一个进程留下的活 attempt 收成 `interrupted`** ✓——**不是** `succeeded` ✓（被砍断的
+一步没有产出 ✓，说它做完了就是**补造进度** ✓）；**自己这个进程**正在跑的 **不动** ✓；它**占住的预算也
+放掉** ✓。
+
+**读数**：tests/test_activity_reclaim_interrupted.py **3 项** ✓；ruff 全范围 All checks passed ✓
+（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest 见下。
+
+**边界**：**只收 attempt** ✓（step 那行没有状态列 ✓，状态就住在 attempt 的 phase 里 ✓）；**没有做
+「重算作息」** ✓（§5 第 3 步仍然没有 ✗）；**没有做时区检测** ✓（§5 第 2 步仍然没有 ✗）；
+**「不补造进度」只做到了这一步** ✓（别的路没有逐条查过 ✓）；**这一片没有动界面** ✓（那张卡**自己
+会看到** ✓，但**没有**专门的断言 ✓）。
+
+详见 `docs/compose/spec/activity-reclaim-interrupted-20260721.md`。

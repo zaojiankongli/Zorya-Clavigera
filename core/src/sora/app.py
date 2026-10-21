@@ -766,6 +766,13 @@ async def assemble_runtime(
     missed = await temporal.reconcile_missed()
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
+    # A process that died mid-step left its attempt running for good, and a
+    # step whose attempt is still live can never be retried. Mark those
+    # interrupted (not succeeded: a cut-short step produced no result) so the
+    # step is runnable again -- and so nothing claims she finished it.
+    reclaimed = await steps.reclaim_interrupted_attempts()
+    if reclaimed:
+        logger.warning("interrupted attempts reclaimed from a previous run: %s", reclaimed)
     # temporal-rituals §5: the operational gap. The space between the last
     # session and this one is how long the app was not running -- and it is
     # the fact a reunion is built on (§6). Recorded BEFORE this session opens,

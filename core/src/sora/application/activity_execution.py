@@ -1167,6 +1167,51 @@ class ActivityStepService:
         await self._announce(snapshot)
         return snapshot
 
+    async def reclaim_interrupted_attempts(self) -> int:
+        """At boot: the attempts a previous process left running are over.
+
+        A process that dies mid-step leaves its attempt in 'running' for good.
+        The retry path only accepts 'failed' or 'interrupted', and the
+        live-attempt index says a step has at most one live attempt -- so
+        without this the step could never be retried, and it would sit in her
+        "what she is busy with" card for good.
+
+        It is marked 'interrupted', never 'succeeded': a step that was cut
+        short produced no result, and claiming it did would be fabricating
+        progress (temporal-rituals §5: 不补造进度 -- mark it paused, do not
+        invent progress).
+
+        The budget those attempts held is released with them: a hold nobody
+        can clear is a hold that keeps encumbering the budget forever.
+        """
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT attempt_id FROM activity_attempts "
+                        "WHERE phase IN ('queued', 'reserved', 'dispatched', 'running') "
+                        "AND runtime_instance_id <> :rid"
+                    ),
+                    {"rid": self._runtime_instance_id},
+                )
+            ).all()
+            if not rows:
+                return 0
+            await conn.execute(
+                text(
+                    "UPDATE activity_attempts SET phase = 'interrupted', "
+                    "reason_code = COALESCE(reason_code, 'runtime gone'), "
+                    "ended_at = :ts "
+                    "WHERE phase IN ('queued', 'reserved', 'dispatched', 'running') "
+                    "AND runtime_instance_id <> :rid"
+                ),
+                {"ts": self._clock.now().isoformat(), "rid": self._runtime_instance_id},
+            )
+        for (attempt_id,) in rows:
+            if self._budget is not None:
+                await self._budget.release(attempt_id=attempt_id)
+        return len(rows)
+
     async def _owner_of(self, conn, project_id: str) -> str:  # type: ignore[no-untyped-def]
         row = (
             await conn.execute(
