@@ -30,6 +30,10 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "persona.self_life",
         "needs.signal",
         "energy.load",
+        # The persona's output rules and its one negative example. Persona, but
+        # not the persona's identity: style notes, so they are droppable and a
+        # tight window gives them up before it gives up the user's facts.
+        "persona.output_rules",
         "reflection.list_active",
         # The moments the person recorded as shared history
         # (temporal-rituals §7). Volatile like the rest of this tier: a

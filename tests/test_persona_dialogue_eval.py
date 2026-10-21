@@ -14,7 +14,7 @@ from sora.persona.dialogue_eval import (
     BANNED_BOILERPLATE,
     evaluate_case,
     paragraph_count,
-    persona_output_constraints_ok,
+    persona_output_rules_ok,
     persona_style_contract_ok,
     summarize_metrics,
 )
@@ -207,23 +207,32 @@ def test_paragraph_count_counts_blank_line_blocks() -> None:
     assert paragraph_count("一段\n\n\n\n二段") == 2
 
 
-def test_the_output_constraints_are_present_and_last() -> None:
-    """**输出约束要在** ✓，**而且在最后** ✓。
+def test_the_output_rules_are_present_and_droppable() -> None:
+    """**输出约束要在** ✓，**而且要是能丢的** ✓。
 
-    人格标尺：「这一段放在最后，模型对尾部也有加权」 ✓。
+    它们**是人格** ✓（人格标尺：「**这一段放在最后，模型对尾部也有加权**」 ✓），
+    但**不是人格的身份** ✓——**是风格注脚** ✓。
+
+    **为什么不能放在静态提示词里** ✓：**静态提示词先记账** ✓、**而且永远不丢** ✓，
+    而**用户自己的事实** ✓ 与它**共用同一个窗口** ✓——**风格注脚不能压在事实上面** ✓
+    （仓库自己的规矩：「**nothing subjective sits above the facts**」 ✓）。
+    **实测**：静态人格 **118 token** ✓、紧窗口 **175** ✓（**只剩 3 token 的余量** ✓），
+    **61 token 的规则放进去** ✓ → **用户的事实被挤出去了** ✓。
+    所以它们**走一个可以丢的贡献者** ✓（**优先级在事实之下** ✓）。
     """
 
-    assert persona_output_constraints_ok() is True
+    assert persona_output_rules_ok() is True
 
 
-def test_the_output_constraints_contract_is_falsifiable_by_position(
+def test_the_output_rules_contract_is_falsifiable_by_placement(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """**位置就是那条规则** ✓——挪回前面 ✓，这道检查**必须变红** ✓。"""
+    """**位置就是那条规则** ✓——**放回静态人格里** ✓，这道检查**必须变红** ✓。"""
 
     import sora.persona.dialogue_eval as dialogue_eval
     from sora.persona.registry import (
         DEFAULT_PERSONA_PROFILE_REGISTRY,
+        PERSONA_OUTPUT_RULES_TEXT,
         PersonaBlockSpec,
         PersonaProfile,
         PersonaProfileRegistry,
@@ -231,27 +240,28 @@ def test_the_output_constraints_contract_is_falsifiable_by_position(
 
     profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     assert profile is not None
-    blocks = profile.sorted_blocks()
-    moved = PersonaProfile(
+    folded = PersonaProfile(
         id=profile.id,
         version=profile.version,
         blocks=(
-            *blocks[:-1],
+            *profile.blocks,
             PersonaBlockSpec(
-                id=blocks[-1].id,
+                id="persona.style_notes",
                 version="1",
-                order=5,  # no longer last
+                order=90,
                 section="persona",
-                text=blocks[-1].text,
+                # The rules folded back into the static persona -- exactly the
+                # shape that pushed the user's fact out of the tight window.
+                text=PERSONA_OUTPUT_RULES_TEXT,
             ),
         ),
     )
     monkeypatch.setattr(
         dialogue_eval,
         "DEFAULT_PERSONA_PROFILE_REGISTRY",
-        PersonaProfileRegistry().register(moved),
+        PersonaProfileRegistry().register(folded),
     )
-    assert dialogue_eval.persona_output_constraints_ok() is False
+    assert dialogue_eval.persona_output_rules_ok() is False
 
 
 def test_registry_profile_backs_the_style_contract() -> None:

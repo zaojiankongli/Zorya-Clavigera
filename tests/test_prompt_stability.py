@@ -300,13 +300,12 @@ def test_the_profile_parameter_is_an_invalidation_event() -> None:
     **A/B 就成了拿一份提示词跟自己比** ✓。
     """
 
-    first = assemble_system_prompt(
-        nickname=None, offline=False, profile_id="conversation-v1"
-    )
-    second = assemble_system_prompt(
-        nickname=None, offline=False, profile_id="conversation-v2"
-    )
-    assert first != second
+    # The profile decides the persona's OUTPUT RULES (the droppable
+    # contributor), so two profiles mean two different turns.
+    from sora.persona.registry import persona_output_rules
+
+    assert persona_output_rules("conversation-v1") is None
+    assert persona_output_rules("conversation-v2") is not None
     # An unknown profile fails closed instead of falling back silently.
     with pytest.raises(ValueError):
         assemble_system_prompt(

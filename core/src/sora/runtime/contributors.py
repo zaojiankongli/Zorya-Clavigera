@@ -37,6 +37,20 @@ async def self_life(companion_life: Any, _user_text: str) -> str | None:
     return f"{SELF_LIFE_TEXT}\n{line}"
 
 
+async def output_rules(profile_id: str | None, _user_text: str) -> str | None:
+    """The persona's output rules, when that profile carries any.
+
+    The rules (reply length, no inner monologue, one exclamation mark) and the
+    one negative example the persona ruler asks for. None means the profile
+    has no extra rules and this contributes nothing -- which is how the
+    provider A/B compares two personas without changing anything else.
+    """
+
+    from sora.persona.registry import persona_output_rules
+
+    return persona_output_rules(profile_id)
+
+
 async def energy_load(energy: Any, _user_text: str) -> str | None:
     """Her current load, as a tendency word (energy-load §3.2).
 

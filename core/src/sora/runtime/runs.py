@@ -405,6 +405,9 @@ class RunController:
             "persona.self_life": lambda text: _c.self_life(
                 self._companion_life, text
             ),
+            "persona.output_rules": lambda text: _c.output_rules(
+                self._persona_profile_id, text
+            ),
             "committer.snapshot": lambda text: _c.committer_snapshot(
                 self._committer, text
             ),

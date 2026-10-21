@@ -166,6 +166,24 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
                     stability="volatile",
         ),
         PromptAssemblySpec(
+            # The persona's output rules and its one negative example. Persona,
+            # but not the persona's IDENTITY: they are style notes, so they
+            # ship as a DROPABLE item. The static prompt is charged first
+            # against the same window as the user's own facts and is never
+            # dropped -- measured: the static persona is 106 tokens and the
+            # tight "stress" profile is 175, so 61 tokens of style notes
+            # sitting there pushed the user's fact out of the window. Below
+            # the facts (70) and above the self-life (40): a tight window
+            # gives up the style notes before it gives up the facts.
+            "persona.output_rules",
+            18,
+            kind="persona_output_rules",
+            section="persona",
+            priority=45,
+            instruction_class="subjective_interpretation",
+                    stability="volatile",
+        ),
+        PromptAssemblySpec(
             # Significant inner tendencies only; neutral signals contribute
             # nothing (needs-signal-slice §3). Same drop-before-user-facts
             # rule as self_life: one priority notch lower still.

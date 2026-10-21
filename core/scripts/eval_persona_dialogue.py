@@ -32,7 +32,7 @@ from sora.persona.dialogue_eval import (  # noqa: E402
     BANNED_BOILERPLATE,
     CheckResult,
     evaluate_case,
-    persona_output_constraints_ok,
+    persona_output_rules_ok,
     summarize_metrics,
 )
 from sora.ports.model import ModelChunk  # noqa: E402
@@ -164,15 +164,16 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
             # The output constraints must be present AND last (the ruler says
             # the model weights the tail). A contract that cannot go False is
             # not a contract, so this is reported as a case of its own.
-            constraints_ok = persona_output_constraints_ok()
+            rules_ok = persona_output_rules_ok()
             check_results.append(
                 CheckResult(
-                    "persona.output_constraints",
-                    "output_constraints_present_and_last",
-                    "pass" if constraints_ok else "fail",
-                    "constraints block is the last one"
-                    if constraints_ok
-                    else "the output constraints are missing or not last",
+                    "persona.output_rules",
+                    "output_rules_present_and_droppable",
+                    "pass" if rules_ok else "fail",
+                    "the rules are there and they can be dropped"
+                    if rules_ok
+                    else "the output rules are missing, not droppable, or folded "
+                    "into the static persona",
                 )
             )
         finally:

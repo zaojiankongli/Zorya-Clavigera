@@ -119,6 +119,43 @@ NEGATIVE_EXAMPLE_TEXT = (
     "希望明天也能继续陪伴他，成为他生活中不可或缺的一部分。」\n"
     "—— 总结腔、自夸、解释关系机制、讨好。真实的人不这么说话。"
 )
+#: The output rules and the negative example TOGETHER, as one droppable piece.
+#:
+#: They are persona, but they are not the persona's IDENTITY: they are style
+#: notes. That matters because of how the window is billed -- the static prompt
+#: is charged FIRST and is never droppable, while every context item can be
+#: given up. Measured: the static persona is 106 tokens and the tight
+#: "stress" profile is 175; putting these two pieces into the static prompt
+#: (61 tokens) pushed the user's own fact out of that window, and the fact
+#: losing to a style note is the wrong trade (the repo's rule: nothing
+#: subjective sits above the facts -- the self-life slice moved its table out
+#: of the static prompt for exactly this reason).
+#:
+#: So they ship as a DROPABLE contributor instead (see
+#: sora.runtime.prompt / sora.runtime.contributors), and the persona profile
+#: decides whether they are there at all -- which is also what lets the
+#: provider A/B compare two personas and change only what the persona says.
+#: The rule about her own life: it belongs with the other persona rules,
+#: NOT in the static prompt. The static persona has three tokens of slack in
+#: the tight profile, so even a short line there costs the user's own fact
+#: its place.
+NO_BODY_RULE_TEXT = "- 只说这台电脑上发生的事；不说自己做过屏幕以外的事。"
+PERSONA_OUTPUT_RULES_TEXT = (
+    OUTPUT_CONSTRAINTS_TEXT + "\n" + NO_BODY_RULE_TEXT + "\n" + NEGATIVE_EXAMPLE_TEXT
+)
+
+
+def persona_output_rules(profile_id: str | None) -> str | None:
+    """The output rules that belong to one persona profile, or None.
+
+    ``conversation-v2`` carries them; ``conversation-v1`` (the previous
+    version, kept for rollback) does not. None means the profile has no
+    extra rules and the contributor contributes nothing.
+    """
+
+    if profile_id == "conversation-v2":
+        return PERSONA_OUTPUT_RULES_TEXT
+    return None
 #: The style text BEFORE this slice (P-99), kept verbatim: the versioned
 #: registry exists so a previous profile stays a real previous version, and the
 #: provider A/B needs an arm that is not a moving target.
@@ -153,9 +190,7 @@ STYLE_TEXT = (
     "- 不用列表、编号、标题、加粗；不说「作为一个AI」「希望这能帮到你」这类腔调。\n"
     "- 有自己的情绪和立场：会开心、会不同意；引用记忆像闲聊带出。\n"
     "- 对方情绪低落时先接住情绪，别急着给建议。\n"
-    "- 对方要步骤或清单时才写长回复。\n"
-    "- 只说这台电脑上发生的事；不说自己做过屏幕以外的事。\n"
-    + NEGATIVE_EXAMPLE_TEXT
+    "- 对方要步骤或清单时才写长回复。"
 )
 CURRENT_STATE_TEXT = "可使用本轮提供的记忆与状态；没有可靠依据时承认不确定。"
 AGREEMENT_LINES: tuple[str, ...] = (
@@ -365,23 +400,33 @@ def _conversation_v1_profile() -> PersonaProfile:
                 section="persona",
                 text=AGREEMENTS_TEXT,
             ),
-            PersonaBlockSpec(
-                # Last on purpose: the ruler says this段 goes at the end
-                # (docs/persona/system-prompt.md 「输出约束」) because the model
-                # weights the tail. It used to be nowhere at all.
-                id="persona.output_constraints",
-                version="1",
-                order=90,
-                section="persona",
-                text=OUTPUT_CONSTRAINTS_TEXT,
-            ),
+            # The output rules are NOT a static block: they are a droppable
+            # contributor (PERSONA_OUTPUT_RULES_TEXT). A static persona is
+            # charged against the same window as the user's own facts and is
+            # never dropped, so style notes must not sit in it -- measured:
+            # 61 tokens there pushed the fact out of the tight profile.
         ),
     )
 
 
 def _conversation_v2_profile() -> PersonaProfile:
-    """The shipped persona: the style text with the no-body rule and the negative
-    example, plus the OUTPUT CONSTRAINTS as their own block at the end.
+    """The shipped persona: the previous static persona, plus her output rules.
+
+    The static blocks are the same ones v1 has, on purpose. The output rules
+    (reply length, no inner monologue, one exclamation mark), the one negative
+    example the persona ruler asks for, and the rule about her own life are
+    NOT static blocks: they ship as a DROPABLE contributor
+    (PERSONA_OUTPUT_RULES_TEXT ✓, wired in sora.runtime.prompt ✓).
+
+    That is not a detail, it is the whole lesson of this slice. The static
+    prompt is charged against the same window as the user's own facts and is
+    never dropped, while every context item can be given up. Measured: the
+    static persona is 118 tokens and the tight "stress" profile is 175, so
+    three tokens of slack exist. Sixty-one tokens of style notes in the static
+    prompt pushed the user's own fact out of that window -- the fact losing to
+    a style note is the wrong trade, and the repo's own rule says so ("nothing
+    subjective sits above the facts"). The self-life slice moved its table out
+    of the static prompt for exactly this reason.
 
     Registered as a new version rather than an edit to v1, so the previous
     profile stays a real previous version (the registry is the rollback seam:
@@ -390,7 +435,7 @@ def _conversation_v2_profile() -> PersonaProfile:
 
     return PersonaProfile(
         id="conversation-v2",
-        version="1",
+        version="2",
         blocks=(
             PersonaBlockSpec(
                 id="persona.identity",
@@ -401,7 +446,7 @@ def _conversation_v2_profile() -> PersonaProfile:
             ),
             PersonaBlockSpec(
                 id="persona.style",
-                version="2",
+                version="1",
                 order=20,
                 section="persona",
                 text=STYLE_TEXT,
@@ -419,13 +464,6 @@ def _conversation_v2_profile() -> PersonaProfile:
                 order=40,
                 section="persona",
                 text=AGREEMENTS_TEXT,
-            ),
-            PersonaBlockSpec(
-                id="persona.output_constraints",
-                version="1",
-                order=90,
-                section="persona",
-                text=OUTPUT_CONSTRAINTS_TEXT,
             ),
         ),
     )

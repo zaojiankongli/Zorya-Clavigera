@@ -65,8 +65,6 @@ STYLE_CONTRACT_MARKERS: tuple[str, ...] = (
     "单独一行",  # placement the runtime's splitter actually requires
     "「§」",  # the short beat (runs.py::_BURST_SPLIT_RE)
     "「§§」",  # the long-beat variant (runs.py::_BURST_LONG_MARK)
-    "反面教材",  # the negative example (the README's "太像客服" fix)
-    "屏幕以外",  # only what happens on this machine
 )
 # The output constraints, as their own block, at the END of the persona.
 #
@@ -79,8 +77,10 @@ OUTPUT_CONSTRAINT_MARKERS: tuple[str, ...] = (
     "回复长度",
     "内心独白",
     "感叹号",
+    "反面教材",
+    "屏幕以外",
 )
-OUTPUT_CONSTRAINTS_BLOCK_ID = "persona.output_constraints"
+OUTPUT_RULES_CONTRIBUTOR_ID = "persona.output_rules"
 
 
 def persona_style_contract_ok() -> bool:
@@ -107,26 +107,47 @@ def persona_style_contract_ok() -> bool:
     return all(marker in style for marker in STYLE_CONTRACT_MARKERS)
 
 
-def persona_output_constraints_ok() -> bool:
-    """The output constraints must be present -- and LAST.
+def persona_output_rules_ok() -> bool:
+    """The output rules must exist -- and they must be DROPABLE.
 
-    Falsifiable by content and by position: the last block of the shipped
-    profile must BE the constraints block, and every declared marker must be a
-    substring of it. Moving the block back to the front, or emptying it, turns
-    this False -- which is the point, because the position IS the rule (the
-    model weights the tail).
+    Two things are checked, and both were measured:
+
+    * the rules and the negative example are there (the persona ruler asks for
+      both; the README names the negative example as the fix for "她说话太像客服");
+    * they are NOT in the static persona. The static prompt is charged against
+      the same window as the user's own facts and is never dropped, so style
+      notes there cost the user their own facts -- measured: 61 tokens of
+      rules in the static prompt pushed the fact out of the tight "stress"
+      profile (118 + 29 + 25 = 172 of 175, and 61 tokens more does not fit).
+
+    The droppable seam is the prompt contributor "persona.output_rules", whose
+    priority sits below the user's facts (70): a tight window gives up the
+    style notes before it gives up the facts.
     """
 
+    from sora.persona.registry import PERSONA_OUTPUT_RULES_TEXT
+    from sora.runtime.prompt import DEFAULT_PROMPT_ASSEMBLY_REGISTRY, MEMORY_FACT_PRIORITY
+
+    if not all(marker in PERSONA_OUTPUT_RULES_TEXT for marker in OUTPUT_CONSTRAINT_MARKERS):
+        return False
+    spec = next(
+        (
+            item
+            for item in DEFAULT_PROMPT_ASSEMBLY_REGISTRY.specs
+            if item.id == OUTPUT_RULES_CONTRIBUTOR_ID
+        ),
+        None,
+    )
+    if spec is None or spec.required:
+        return False
+    if spec.priority >= MEMORY_FACT_PRIORITY:
+        return False
+    # And the static persona must NOT carry them.
     profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     if profile is None:
         return False
-    blocks = profile.sorted_blocks()
-    if not blocks:
-        return False
-    last = blocks[-1]
-    if last.id != OUTPUT_CONSTRAINTS_BLOCK_ID:
-        return False
-    return all(marker in last.text for marker in OUTPUT_CONSTRAINT_MARKERS)
+    static_text = "\n".join(block.text for block in profile.blocks)
+    return "回复长度" not in static_text and "反面教材" not in static_text
 
 
 def persona_own_life_contract_ok() -> bool:
