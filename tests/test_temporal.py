@@ -28,10 +28,13 @@ async def test_landmarks(engine) -> None:
 async def test_ritual_confirm_and_missed(engine) -> None:
     t = TemporalRitualStore(engine)
     r = await t.create_ritual(title="晚安")
-    # past occurrence
+    # A moment past the port's DUE_GRACE: "past" means past the grace, not
+    # past the second (the clock port says so, beside the clock).
     from datetime import UTC, datetime, timedelta
 
-    past = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    from sora.ports.clock import DUE_GRACE
+
+    past = (datetime.now(UTC) - DUE_GRACE - timedelta(days=1)).isoformat()
     oid = await t.schedule_occurrence(r["ritual_id"], scheduled_for=past)
     missed = await t.reconcile_missed()
     assert any(m["occurrence_id"] == oid for m in missed)
@@ -40,6 +43,25 @@ async def test_ritual_confirm_and_missed(engine) -> None:
     oid2 = await t.schedule_occurrence(r["ritual_id"])
     res = await t.confirm_occurrence(oid2, note="晚安")
     assert res["state"] == "completed"
+
+
+async def test_a_commitment_inside_the_grace_is_due_not_missed(engine) -> None:
+    """Late is not the same as over: you still have a day to keep it.
+
+    The clock port declares one answer to "how late is late" (DUE_GRACE), and
+    the sweep and the prompt both use it -- so a moment two hours old is
+    still DUE, not missed.
+    """
+    from datetime import UTC, datetime, timedelta
+
+    t = TemporalRitualStore(engine)
+    r = await t.create_ritual(title="晚安")
+    two_hours_ago = (datetime.now(UTC) - timedelta(hours=2)).isoformat()
+    oid = await t.schedule_occurrence(r["ritual_id"], scheduled_for=two_hours_ago)
+    missed = await t.reconcile_missed()
+    assert not any(m["occurrence_id"] == oid for m in missed), (
+        "inside the grace it is still due -- calling it missed would be nagging"
+    )
 
 
 async def test_offline_interval(engine) -> None:

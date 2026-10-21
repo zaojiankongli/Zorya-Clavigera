@@ -236,6 +236,38 @@ async def shared_landmarks(temporal: Any, _user_text: str) -> str | None:
     return "你们一起经历过的事（可以提，但别硬提）：" + "；".join(parts)
 
 
+async def shared_rituals(temporal: Any, _user_text: str) -> str | None:
+    """The rituals you agreed on -- asked about, never accused of.
+
+    temporal-rituals §8: a ritual is something the two of you agreed to do
+    together. §15 wants two things at once: after missing one, ASK whether to
+    continue, and do NOT blame. §13 lists "missing a ritual becomes a
+    relationship debt" as a failure mode to avoid.
+
+    So this line never says what was not done, never counts, and never asks
+    for an apology. It asks a question and leaves the answer to you.
+    """
+    if temporal is None:
+        return None
+    overview = await temporal.ritual_overview()
+    if not overview:
+        return None
+    parts = []
+    for item in overview:
+        title = str(item.get("title") or "").strip()
+        if not title:
+            continue
+        if item.get("due"):
+            parts.append("「" + title + "」——这一个还没做，要现在做吗？")
+        elif item.get("missed"):
+            parts.append("「" + title + "」——上一个没做，还要继续吗？")
+        if len(parts) >= 3:
+            break
+    if not parts:
+        return None
+    return "你们定过的仪式（可以问，但别追着问）：" + "；".join(parts)
+
+
 async def culture_memes(culture: Any, _user_text: str) -> str | None:
     """The memes the person established, so she can play along.
 

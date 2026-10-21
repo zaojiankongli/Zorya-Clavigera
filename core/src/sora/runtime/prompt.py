@@ -268,6 +268,19 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
                     stability="volatile",
         ),
         PromptAssemblySpec(
+            # The rituals the two of you agreed on (temporal-rituals §8). When
+            # one is due -- or was missed -- she asks, she does not accuse
+            # (§15/§13). Optional and low, so a tight window drops it first.
+            "temporal.rituals",
+            46,
+            kind="shared_ritual",
+            section="relationship",
+            priority=58,
+            required=False,
+            instruction_class="memory_fact",
+                    stability="volatile",
+        ),
+        PromptAssemblySpec(
             # The memes the person established (shared-culture §2). A meme
             # becomes OURS when both sides have used it (§4) -- the person
             # declared it, so the prompt carries theirs and she may play

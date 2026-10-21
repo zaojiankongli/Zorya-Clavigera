@@ -409,6 +409,62 @@ async def temporal_landmark_remove(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def temporal_ritual_list(ctx: Any, envelope: Envelope) -> Envelope:
+    """The rituals the two of you agreed on, and where each one stands."""
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    return make_conversation_event(
+        "temporal.state", {"rituals": await ctx.temporal.ritual_overview()}
+    )
+
+
+async def temporal_ritual_create(ctx: Any, envelope: Envelope) -> Envelope:
+    """Agree on one (temporal-rituals §8: a user-confirmed ritual).
+
+    A ritual is something the person agreed to -- so it is created only when
+    the person asks for it, and it starts as an agreement, not as a debt.
+    """
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    title = str(envelope.payload.get("title", "")).strip()
+    if not title:
+        # The one vocabulary for "that request does not make sense" --
+        # invalid_request already exists (and the shell already has a Chinese
+        # sentence for it). A second code for the same fact would make the
+        # shell fall back to its generic sentence.
+        return make_error("invalid_request", "a ritual needs a title")
+    ritual = await ctx.temporal.create_ritual(
+        title=title,
+        schedule_hint=str(envelope.payload.get("schedule_hint", "daily")),
+        first_at=str(envelope.payload.get("first_at", "")) or None,
+    )
+    return make_conversation_event(
+        "temporal.state",
+        {"ritual": ritual, "rituals": await ctx.temporal.ritual_overview()},
+    )
+
+
+async def temporal_ritual_confirm(ctx: Any, envelope: Envelope) -> Envelope:
+    """Say it happened. Confirming is the person's own word, not a click."""
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    note = str(envelope.payload.get("note", ""))
+    occurrence_id = str(envelope.payload.get("occurrence_id", ""))
+    ritual_id = str(envelope.payload.get("ritual_id", ""))
+    if occurrence_id:
+        confirmed = await ctx.temporal.confirm_occurrence(occurrence_id, note=note)
+    elif ritual_id:
+        # The person says "it happened" -- they should not have to name which
+        # occurrence, because they mean the one in front of them.
+        confirmed = await ctx.temporal.confirm_current(ritual_id, note=note)
+    else:
+        return make_error("invalid_request", "a ritual confirmation needs a ritual")
+    return make_conversation_event(
+        "temporal.state",
+        {"confirmed": confirmed, "rituals": await ctx.temporal.ritual_overview()},
+    )
+
+
 async def reflection_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.reflection is None:
         return make_error("unavailable", "reflection not initialized")
@@ -489,6 +545,9 @@ HANDLERS = {
     CommandType.TEMPORAL_LANDMARK_LIST: temporal_landmark_list,
     CommandType.TEMPORAL_LANDMARK_ADD: temporal_landmark_add,
     CommandType.TEMPORAL_LANDMARK_REMOVE: temporal_landmark_remove,
+    CommandType.TEMPORAL_RITUAL_LIST: temporal_ritual_list,
+    CommandType.TEMPORAL_RITUAL_CREATE: temporal_ritual_create,
+    CommandType.TEMPORAL_RITUAL_CONFIRM: temporal_ritual_confirm,
     CommandType.REFLECTION_LIST: reflection_list,
     CommandType.REFLECTION_INDUCT: reflection_induct,
     CommandType.REFLECTION_CANDIDATES: reflection_candidates,

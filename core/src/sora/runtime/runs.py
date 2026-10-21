@@ -393,6 +393,7 @@ class RunController:
             ),
             "culture.memes": lambda text: _c.culture_memes(self._culture, text),
             "temporal.landmarks": lambda text: _c.shared_landmarks(self._temporal, text),
+            "temporal.rituals": lambda text: _c.shared_rituals(self._temporal, text),
             "episodes.list_open": lambda text: _c.open_episodes(self._episodes, text),
             "intentions.propose": lambda text: _c.intentions(
                 self._intentions, self._clock, text

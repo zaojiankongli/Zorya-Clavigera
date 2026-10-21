@@ -7,11 +7,24 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from sora.ports.clock import Clock, SystemClock
+from sora.ports.clock import DUE_GRACE, Clock, SystemClock
 
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
+
+
+def _as_datetime(stamp: str | None) -> datetime | None:
+    """An ISO stamp as an aware datetime, or None when it is not one."""
+    if not stamp:
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment
 
 
 class TemporalRitualStore:
@@ -80,9 +93,21 @@ class TemporalRitualStore:
             )
         return int(res.rowcount or 0) > 0
 
-    async def create_ritual(self, *, title: str, schedule_hint: str = "daily") -> dict[str, Any]:
+    async def create_ritual(
+        self,
+        *,
+        title: str,
+        schedule_hint: str = "daily",
+        first_at: str | None = None,
+    ) -> dict[str, Any]:
         rid = str(uuid.uuid4())
         now = self._now_iso()
+        oid = str(uuid.uuid4())
+        # A ritual with no moment is not a ritual yet (temporal-rituals §8:
+        # something repeatable that both of you agreed on). The first
+        # occurrence is what makes it real -- and it is what she can ask
+        # about later.
+        start = first_at or self._next_moment(schedule_hint)
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -95,12 +120,59 @@ class TemporalRitualStore:
                 ),
                 {"id": rid, "t": title.strip(), "h": schedule_hint, "ts": now},
             )
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO ritual_occurrences
+                        (occurrence_id, ritual_id, scheduled_for, state, note, created_at)
+                    VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
+                    """
+                ),
+                {"oid": oid, "rid": rid, "sf": start, "ts": now},
+            )
         return {
             "ritual_id": rid,
             "title": title,
             "schedule_hint": schedule_hint,
             "status": "active",
+            "occurrence_id": oid,
+            "scheduled_for": start,
         }
+
+    def _is_expired(self, stamp: str | None, now: datetime) -> bool:
+        """How late is late -- one definition, used by the sweep and the prompt.
+
+        DUE_GRACE is the clock port's single answer to that question. A second
+        definition here would let the boot sweep and the prompt disagree
+        about the same occurrence, and the person would be told two
+        different things about one moment.
+        """
+        moment = _as_datetime(stamp)
+        if moment is None:
+            return False
+        return now - moment > DUE_GRACE
+
+    def _next_moment(self, schedule_hint: str, after: str | None = None) -> str:
+        """When this ritual comes round again, as an ISO stamp.
+
+        A ritual is repeatable (temporal-rituals §8), so every one of them
+        has a next one. The app may have been away for days: the next moment
+        is then counted from now, so the missed ones do not pile up as a
+        debt (§13).
+        """
+        hint = (schedule_hint or "").strip().lower()
+        step = timedelta(days=7) if hint in {"weekly", "week", "每周"} else timedelta(days=1)
+        base = self._clock.now()
+        if after:
+            moment = _as_datetime(after)
+            if moment is not None:
+                if base - moment > DUE_GRACE:
+                    # It was done late (the app was away): count from now, so
+                    # the chain does not lag behind by days.
+                    moment = base
+                if moment + step > base:
+                    base = moment
+        return (base + step).isoformat()
 
     async def schedule_occurrence(self, ritual_id: str, scheduled_for: str | None = None) -> str:
         oid = str(uuid.uuid4())
@@ -129,7 +201,11 @@ class TemporalRitualStore:
             )
             row = (
                 await conn.execute(
-                    text("SELECT ritual_id FROM ritual_occurrences WHERE occurrence_id = :id"),
+                    text(
+                        "SELECT o.ritual_id, o.scheduled_for, r.schedule_hint "
+                        "FROM ritual_occurrences o JOIN rituals r ON r.ritual_id = o.ritual_id "
+                        "WHERE o.occurrence_id = :id"
+                    ),
                     {"id": occurrence_id},
                 )
             ).first()
@@ -138,35 +214,165 @@ class TemporalRitualStore:
                     text("UPDATE rituals SET last_fired_at = :ts WHERE ritual_id = :r"),
                     {"ts": self._now_iso(), "r": row[0]},
                 )
+                # Doing one does not end the ritual (temporal-rituals §8): the
+                # next one is already on the calendar.
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO ritual_occurrences
+                            (occurrence_id, ritual_id, scheduled_for, state, note, created_at)
+                        VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
+                        """
+                    ),
+                    {
+                        "oid": str(uuid.uuid4()),
+                        "rid": row[0],
+                        "sf": self._next_moment(row[2], row[1]),
+                        "ts": self._now_iso(),
+                    },
+                )
         return {"occurrence_id": occurrence_id, "state": "completed"}
 
-    async def reconcile_missed(self, *, grace_minutes: int = 0) -> list[dict[str, Any]]:
-        """Startup: pending past occurrences → missed. No relationship penalty."""
+    async def ritual_overview(self) -> list[dict[str, Any]]:
+        """Each active ritual with the state of its most recent occurrence.
+
+        temporal-rituals §8: a ritual is something the two of you agreed to do
+        together. The question the prompt has to answer is "is one of ours
+        due, and did we miss one" -- so this returns exactly that, and the
+        caller decides what to say about it.
+
+        A "missed" occurrence is returned as a fact, not as a debt: §13 lists
+        "missing a ritual becomes a relationship penalty" as a failure mode.
+        """
         now = self._clock.now()
+        async with self._engine.connect() as conn:
+            rituals = (
+                await conn.execute(
+                    text(
+                        "SELECT ritual_id, title, schedule_hint FROM rituals "
+                        "WHERE status = 'active' ORDER BY created_at ASC"
+                    )
+                )
+            ).all()
+            overview: list[dict[str, Any]] = []
+            for rid, title, hint in rituals:
+                occ = (
+                    await conn.execute(
+                        text(
+                            "SELECT occurrence_id, scheduled_for, state FROM ritual_occurrences "
+                            "WHERE ritual_id = :r ORDER BY scheduled_for DESC LIMIT 5"
+                        ),
+                        {"r": rid},
+                    )
+                ).all()
+                pending = next((o for o in occ if o[2] == "pending"), None)
+                done = next((o for o in occ if o[2] == "completed"), None)
+                due = False
+                if pending is not None and not self._is_expired(pending[1], now):
+                    when = _as_datetime(pending[1])
+                    due = when is not None and when <= now
+                # A miss stays worth asking about until a LATER one is
+                # confirmed -- that is the "ask whether to continue" of §15.
+                # A pending occurrence that is already past the grace counts
+                # as missed too: the boot sweep may simply not have run yet,
+                # and it would answer the same way (the same rule, one place).
+                missed_at = None
+                for o in occ:
+                    expired = o[2] == "missed" or (
+                        o[2] == "pending" and self._is_expired(o[1], now)
+                    )
+                    if not expired:
+                        continue
+                    at = _as_datetime(o[1])
+                    if at is not None and (missed_at is None or at > missed_at):
+                        missed_at = at
+                done_at = _as_datetime(done[1]) if done is not None else None
+                unresolved_miss = missed_at is not None and (
+                    done_at is None or missed_at > done_at
+                )
+                overview.append(
+                    {
+                        "ritual_id": rid,
+                        "title": title,
+                        "schedule_hint": hint,
+                        "occurrence_id": pending[0] if pending is not None else None,
+                        "scheduled_for": pending[1] if pending is not None else None,
+                        "state": "pending" if pending is not None else "none",
+                        "due": due,
+                        "missed": unresolved_miss,
+                    }
+                )
+        return overview
+
+    async def confirm_current(self, ritual_id: str, note: str = "") -> dict[str, Any]:
+        """Confirm the occurrence that is open right now.
+
+        The person says "it happened" -- they should not have to name which
+        occurrence, because they are talking about the one in front of them.
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT occurrence_id FROM ritual_occurrences "
+                        "WHERE ritual_id = :r AND state = 'pending' "
+                        "ORDER BY scheduled_for DESC LIMIT 1"
+                    ),
+                    {"r": ritual_id},
+                )
+            ).first()
+        if row is None:
+            return {"occurrence_id": "", "state": "none"}
+        return await self.confirm_occurrence(row[0], note=note)
+
+    async def reconcile_missed(self, *, grace: timedelta | None = None) -> list[dict[str, Any]]:
+        """Startup: pending past occurrences → missed. No relationship penalty.
+
+        "Past" means past the port's DUE_GRACE, not past the second: a
+        commitment you still have a day to keep is due, not missed.
+        """
+        now = self._clock.now()
+        limit = DUE_GRACE if grace is None else grace
         missed: list[dict[str, Any]] = []
         async with self._engine.begin() as conn:
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT occurrence_id, ritual_id, scheduled_for FROM ritual_occurrences "
-                        "WHERE state = 'pending'"
+                        "SELECT o.occurrence_id, o.ritual_id, o.scheduled_for, r.schedule_hint "
+                        "FROM ritual_occurrences o JOIN rituals r ON r.ritual_id = o.ritual_id "
+                        "WHERE o.state = 'pending'"
                     )
                 )
             ).all()
-            for oid, rid, sf in rows:
-                try:
-                    sched = datetime.fromisoformat(sf)
-                except ValueError:
+            for oid, rid, sf, hint in rows:
+                sched = _as_datetime(sf)
+                if sched is None:
                     continue
-                if sched.tzinfo is None:
-                    sched = sched.replace(tzinfo=UTC)
-                if sched + timedelta(minutes=grace_minutes) < now:
+                if now - sched > limit:
                     await conn.execute(
                         text(
                             "UPDATE ritual_occurrences SET state = 'missed' "
                             "WHERE occurrence_id = :id"
                         ),
                         {"id": oid},
+                    )
+                    # Missing one does not end the ritual either (§8/§13), and
+                    # the next moment is counted from now -- so being away for
+                    # days does not build a backlog of missed moments.
+                    await conn.execute(
+                        text(
+                            """
+                            INSERT INTO ritual_occurrences
+                                (occurrence_id, ritual_id, scheduled_for, state, note, created_at)
+                            VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
+                            """
+                        ),
+                        {
+                            "oid": str(uuid.uuid4()),
+                            "rid": rid,
+                            "sf": self._next_moment(hint, sf),
+                            "ts": self._now_iso(),
+                        },
                     )
                     missed.append(
                         {

@@ -39,6 +39,9 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         # the rest of this tier: a meme that is taken back must not stay in a
         # cached prefix.
         "culture.memes",
+        # The rituals you agreed on (temporal-rituals §8). When one is due --
+        # or was missed -- she asks, she does not accuse (§15/§13).
+        "temporal.rituals",
         "recent_tool_evidence",
         "episodes.list_open",
         "intentions.propose",
