@@ -207,6 +207,11 @@ class GrowthEstimate:
     asset_bytes: int
     audio_bytes: int
     image_bytes: int
+    #: The saved audio, in MINUTES (retention §4: saved_audio_minutes). Read
+    #: from the WAV headers of the objects that can be read back; the ones
+    #: that cannot (a sealed vault) are reported separately rather than
+    #: counted as zero minutes.
+    saved_audio_minutes: float
     #: What could NOT be measured, and why (§4 asks for it; a number that
     #: was invented would be worse than an absent one).
     not_measured: dict[str, str]
@@ -243,6 +248,7 @@ class GrowthEstimate:
             "asset_bytes": self.asset_bytes,
             "audio_bytes": self.audio_bytes,
             "image_bytes": self.image_bytes,
+            "saved_audio_minutes": self.saved_audio_minutes,
             "not_measured": dict(self.not_measured),
         }
 
@@ -545,6 +551,7 @@ class CapacityStore:
             asset_bytes=asset_bytes,
             audio_bytes=audio_bytes,
             image_bytes=image_bytes,
+            saved_audio_minutes=audio_minutes,
             not_measured=not_measured,
         )
 

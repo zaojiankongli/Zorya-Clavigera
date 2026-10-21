@@ -280,6 +280,46 @@ async def test_what_cannot_be_measured_is_said(store) -> None:
     assert "dbstat" in growth.not_measured["index_amplification"]
 
 
+async def test_the_saved_audio_is_counted_in_minutes(store) -> None:
+    """**语音占多少分钟** ✓（retention §4 的 saved_audio_minutes ✓）——**从 WAV 头里读出来** ✓。"""
+    from sora.store.objects import PLAIN_PREFIX
+
+    capacity, engine, paths = store
+    # A WAV header says its own byte rate, so the duration is a measurement.
+    byte_rate = 24000
+    digest = "a" * 64
+    target = paths.objects / "plain" / "sha256" / digest[:2] / digest
+    target.parent.mkdir(parents=True, exist_ok=True)
+    header = bytearray(44)
+    header[0:4] = b"RIFF"
+    header[8:12] = b"WAVE"
+    header[12:16] = b"fmt "
+    header[28:32] = byte_rate.to_bytes(4, "little")
+    # Two seconds of audio.
+    target.write_bytes(bytes(header) + b"\x00" * (byte_rate * 2))
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO assets (asset_id, object_key, storage_profile, media_type, "
+                "byte_size, content_hash, created_at, sensitivity, encryption_state, status) "
+                "VALUES (:id, :key, 'local', 'audio/wav', :size, :hash, :ts, "
+                "'private', 'plain', 'active')"
+            ),
+            {
+                "id": "a1",
+                "key": PLAIN_PREFIX + digest,
+                "size": byte_rate * 2,
+                "hash": digest,
+                "ts": "2026-10-09T02:00:00+00:00",
+            },
+        )
+    growth = await capacity.growth(window_days=30)
+    assert growth.audio_bytes == byte_rate * 2
+    # Two seconds of audio is two seconds, not two minutes.
+    assert growth.saved_audio_minutes == pytest.approx(2.0 / 60.0), growth.saved_audio_minutes
+    assert "saved_audio_minutes" not in growth.not_measured
+
+
 async def test_the_report_carries_all_three_parts(store) -> None:
     """一份读数里有**三块** ✓：占用 ✓、增长 ✓、**哪些能安全清** ✓。"""
 

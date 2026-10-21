@@ -81,6 +81,7 @@ type CapacityGrowth = {
   asset_bytes: number;
   audio_bytes: number;
   image_bytes: number;
+  saved_audio_minutes: number;
   not_measured: Record<string, string>;
 };
 
@@ -449,6 +450,10 @@ function fmtTime(iso: string): string {
         这是按现在的行率外推的预测，不是承诺；用法一变就要重算。
       </p>
       <p class="muted">派生节点的比例：{{ shapeText(capacity.growth) }}</p>
+      <p class="muted">
+        保存的语音 {{ capacity.growth.saved_audio_minutes.toFixed(1) }} 分钟 ·
+        图片 {{ fmtBytes(capacity.growth.image_bytes) }}
+      </p>
       <ul>
         <li v-for="row in capacity.retention_preview" :key="row.policy">
           {{ row.policy }}：现有 {{ row.total_rows }} 行 · 保留上限
