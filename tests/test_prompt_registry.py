@@ -42,6 +42,10 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         # The rituals you agreed on (temporal-rituals §8). When one is due --
         # or was missed -- she asks, she does not accuse (§15/§13).
         "temporal.rituals",
+        # How long the app was not running (temporal-rituals §6): a reunion is
+        # a moment, and it says the time that passed -- as a fact, never as a
+        # debt and never as "I was waiting for you".
+        "temporal.absence",
         "recent_tool_evidence",
         "episodes.list_open",
         "intentions.propose",

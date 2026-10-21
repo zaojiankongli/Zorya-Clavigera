@@ -281,6 +281,20 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
                     stability="volatile",
         ),
         PromptAssemblySpec(
+            # How long the app was not running (temporal-rituals §6): a reunion
+            # is a moment, and it says the time that passed -- as a fact, never
+            # as a debt and never as "I was waiting for you". Optional and
+            # high: it is the first thing after coming back.
+            "temporal.absence",
+            47,
+            kind="shared_absence",
+            section="relationship",
+            priority=62,
+            required=False,
+            instruction_class="memory_fact",
+                    stability="volatile",
+        ),
+        PromptAssemblySpec(
             # The memes the person established (shared-culture §2). A meme
             # becomes OURS when both sides have used it (§4) -- the person
             # declared it, so the prompt carries theirs and she may play

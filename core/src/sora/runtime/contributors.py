@@ -268,6 +268,48 @@ async def shared_rituals(temporal: Any, _user_text: str) -> str | None:
     return "你们定过的仪式（可以问，但别追着问）：" + "；".join(parts)
 
 
+# Below a day, nothing happened worth announcing (temporal-rituals §6: a
+# short absence just continues the topic). Above a day, the reunion says so --
+# but only in the first stretch after the app came back, because a fact
+# repeated every turn is nagging, not a reunion.
+_ABSENCE_WORTH_SAYING = 86400.0
+_ABSENCE_IS_FRESH_FOR = 3600.0
+
+
+async def shared_absence(temporal: Any, _user_text: str) -> str | None:
+    """How long the app was not running -- said once, as a fact, not a debt.
+
+    temporal-rituals §6: the length of an absence changes how rich the
+    reunion is, not how close the two of you are. §5 step 6: produce a
+    ReunionContext, not an emotion.
+
+    So this line acknowledges the time that passed and offers the open
+    items. It never says "I was waiting for you" (§6: no pressure), never
+    claims anything happened while you were away (§6: no claiming
+    unexecuted work), and never dumps the backlog (§6: a very long absence
+    restores the shared context first).
+
+    Quiet for a short gap (§6: a short one just continues the topic) and
+    quiet once the reunion has been said (a fact repeated every turn is
+    nagging).
+    """
+    if temporal is None:
+        return None
+    absence = await temporal.latest_absence()
+    if not absence:
+        return None
+    seconds = float(absence.get("seconds") or 0.0)
+    if seconds < _ABSENCE_WORTH_SAYING:
+        return None
+    since_boot = absence.get("since_boot")
+    if since_boot is None or float(since_boot) > _ABSENCE_IS_FRESH_FOR:
+        return None
+    days = int(seconds // 86400)
+    if days < 1:
+        return None
+    return "隔了" + str(days) + "天。要接着哪件？"
+
+
 async def culture_memes(culture: Any, _user_text: str) -> str | None:
     """The memes the person established, so she can play along.
 

@@ -766,6 +766,14 @@ async def assemble_runtime(
     missed = await temporal.reconcile_missed()
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
+    # temporal-rituals §5: the operational gap. The space between the last
+    # session and this one is how long the app was not running -- and it is
+    # the fact a reunion is built on (§6). Recorded BEFORE this session opens,
+    # or the gap would be measured against ourselves.
+    absence = await temporal.record_absence()
+    if absence and absence["seconds"] > 0:
+        logger.info("absence since the last session: %.0fs", absence["seconds"])
+    await temporal.open_session()
 
     from sora.capability.faces.registry import selected_face_ids
 
@@ -1535,6 +1543,15 @@ async def run_forever(
             await runtime.gateway.close()
             await close_embedding(runtime.embedding)
         if engine is not None:
+            # Close the session before the engine goes: the next boot measures
+            # the gap from here (temporal-rituals §5), and an unclosed row
+            # would make it count the time she was running as time you were
+            # away.
+            if runtime is not None and runtime.ctx.temporal is not None:
+                try:
+                    await runtime.ctx.temporal.close_session()
+                except Exception:
+                    logger.warning("closing the temporal session failed", exc_info=True)
             await dispose_engine(engine)
         # Release the process-global page-key resolver this vault service installed
         # in __init__. Nothing removed it before: a service that goes out of scope

@@ -472,6 +472,129 @@ class TemporalRitualStore:
                     )
         return missed
 
+    async def open_session(self, at: str | None = None) -> str:
+        """Mark the start of a run (temporal-rituals §5: the operational gap).
+
+        The intervals ARE the real running experience (ADR §5): one row per
+        session, and the space between two sessions is the absence.
+        """
+        start = at or self._now_iso()
+        iid = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO experienced_intervals
+                        (interval_id, started_at, ended_at, reason)
+                    VALUES (:id, :s, NULL, 'session')
+                    """
+                ),
+                {"id": iid, "s": start},
+            )
+        return iid
+
+    async def close_session(self, at: str | None = None) -> bool:
+        """Close the open session row, so the next boot can measure the gap.
+
+        Without this the gap would be measured from the previous START, which
+        counts the time she was running as time you were away.
+        """
+        end = at or self._now_iso()
+        async with self._engine.begin() as conn:
+            res = await conn.execute(
+                text(
+                    "UPDATE experienced_intervals SET ended_at = :e "
+                    "WHERE ended_at IS NULL AND reason = 'session'"
+                ),
+                {"e": end},
+            )
+        return int(res.rowcount or 0) > 0
+
+    async def record_absence(self) -> dict[str, Any] | None:
+        """The gap since the last session -- how long the app was not running.
+
+        temporal-rituals §5: compute the operational gap. §6: an absence is a
+        fact with a length; the length changes how rich the reunion is, not
+        how close the two of you are.
+
+        The first run has no previous session, so there is no absence yet.
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT started_at, ended_at FROM experienced_intervals "
+                        "WHERE reason = 'session' AND ended_at IS NOT NULL "
+                        "ORDER BY ended_at DESC LIMIT 1"
+                    )
+                )
+            ).first()
+        if row is None:
+            return None
+        ended = _as_datetime(row[1])
+        if ended is None:
+            return None
+        # The absence is the space BETWEEN two runs: from when the app stopped
+        # to now. Measuring from when it started would count the time she was
+        # running as time you were away.
+        now = self._clock.now()
+        seconds = max(0.0, (now - ended).total_seconds())
+        await self.record_offline_interval(
+            started_at=ended.isoformat(),
+            ended_at=now.isoformat(),
+            reason="offline",
+        )
+        return {
+            "started_at": ended.isoformat(),
+            "ended_at": now.isoformat(),
+            "seconds": seconds,
+        }
+
+    async def latest_absence(self) -> dict[str, Any] | None:
+        """The most recent gap, and how long ago it ended.
+
+        The reunion is a moment (temporal-rituals §6), not a state she
+        repeats: a gap that ended long ago has already been said.
+        """
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT started_at, ended_at FROM experienced_intervals "
+                        "WHERE reason = 'offline' AND ended_at IS NOT NULL "
+                        "ORDER BY ended_at DESC LIMIT 1"
+                    )
+                )
+            ).first()
+            session = (
+                await conn.execute(
+                    text(
+                        "SELECT started_at FROM experienced_intervals "
+                        "WHERE reason = 'session' AND ended_at IS NULL "
+                        "ORDER BY started_at DESC LIMIT 1"
+                    )
+                )
+            ).first()
+        if row is None:
+            return None
+        started = _as_datetime(row[0])
+        ended = _as_datetime(row[1])
+        if started is None or ended is None:
+            return None
+        # The reunion is a moment: it is said in the first stretch after the
+        # app came back, not every turn afterwards.
+        since_boot = None
+        if session is not None:
+            opened = _as_datetime(session[0])
+            if opened is not None:
+                since_boot = max(0.0, (self._clock.now() - opened).total_seconds())
+        return {
+            "started_at": started.isoformat(),
+            "ended_at": ended.isoformat(),
+            "seconds": max(0.0, (ended - started).total_seconds()),
+            "since_boot": since_boot,
+        }
+
     async def record_offline_interval(
         self, started_at: str, ended_at: str | None = None, reason: str = "offline"
     ) -> str:
