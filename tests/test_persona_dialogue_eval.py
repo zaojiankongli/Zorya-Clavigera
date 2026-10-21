@@ -9,10 +9,12 @@ from sora.evaluation_data import (
     PersonaDialogueCase,
     parse_persona_dialogue_dataset,
 )
+from sora.persona.assembly import DEFAULT_PROFILE_ID
 from sora.persona.dialogue_eval import (
     BANNED_BOILERPLATE,
     evaluate_case,
     paragraph_count,
+    persona_output_constraints_ok,
     persona_style_contract_ok,
     summarize_metrics,
 )
@@ -205,8 +207,57 @@ def test_paragraph_count_counts_blank_line_blocks() -> None:
     assert paragraph_count("一段\n\n\n\n二段") == 2
 
 
+def test_the_output_constraints_are_present_and_last() -> None:
+    """**输出约束要在** ✓，**而且在最后** ✓。
+
+    人格标尺：「这一段放在最后，模型对尾部也有加权」 ✓。
+    """
+
+    assert persona_output_constraints_ok() is True
+
+
+def test_the_output_constraints_contract_is_falsifiable_by_position(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """**位置就是那条规则** ✓——挪回前面 ✓，这道检查**必须变红** ✓。"""
+
+    import sora.persona.dialogue_eval as dialogue_eval
+    from sora.persona.registry import (
+        DEFAULT_PERSONA_PROFILE_REGISTRY,
+        PersonaBlockSpec,
+        PersonaProfile,
+        PersonaProfileRegistry,
+    )
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    assert profile is not None
+    blocks = profile.sorted_blocks()
+    moved = PersonaProfile(
+        id=profile.id,
+        version=profile.version,
+        blocks=(
+            *blocks[:-1],
+            PersonaBlockSpec(
+                id=blocks[-1].id,
+                version="1",
+                order=5,  # no longer last
+                section="persona",
+                text=blocks[-1].text,
+            ),
+        ),
+    )
+    monkeypatch.setattr(
+        dialogue_eval,
+        "DEFAULT_PERSONA_PROFILE_REGISTRY",
+        PersonaProfileRegistry().register(moved),
+    )
+    assert dialogue_eval.persona_output_constraints_ok() is False
+
+
 def test_registry_profile_backs_the_style_contract() -> None:
-    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select("conversation-v1")
+    # The SHIPPED profile, not a literal id: the persona moves on, and a check
+    # pinned to an old id would grade a retired profile.
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     assert profile is not None
     assert persona_style_contract_ok() is True
 
@@ -232,7 +283,7 @@ def test_style_contract_is_falsifiable_by_content(monkeypatch: pytest.MonkeyPatc
     )
 
     assert STYLE_CONTRACT_MARKERS, "the marker table must not be empty"
-    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select("conversation-v1")
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
     assert profile is not None
     style = next(b.text for b in profile.blocks if b.id == "persona.style")
     assert all(marker in style for marker in STYLE_CONTRACT_MARKERS)
@@ -242,7 +293,7 @@ def test_style_contract_is_falsifiable_by_content(monkeypatch: pytest.MonkeyPatc
     def _registry_with(style_text: str) -> PersonaProfileRegistry:
         return PersonaProfileRegistry().register(
             PersonaProfile(
-                id="conversation-v1",
+                id=profile.id,
                 version="1",
                 blocks=(
                     *non_style,

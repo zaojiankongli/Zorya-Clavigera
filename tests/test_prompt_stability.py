@@ -289,7 +289,29 @@ def test_assembly_signature_pins_the_invalidation_enumeration() -> None:
     event -- the corresponding event test must land in the same change.
     """
     params = inspect.signature(assemble_system_prompt).parameters
-    assert set(params) == {"nickname", "offline"}
+    assert set(params) == {"nickname", "offline", "profile_id"}
+
+
+def test_the_profile_parameter_is_an_invalidation_event() -> None:
+    """**换一份人格档案，提示词必须不一样** ✓。
+
+    上面那条枚举说：**加一个参数就是加一次失效事件** ✓——这一条**就是那个事件** ✓。
+    两个档案 ✓、两个提示词 ✓；**不然那个参数会被收下然后被忽略** ✓，
+    **A/B 就成了拿一份提示词跟自己比** ✓。
+    """
+
+    first = assemble_system_prompt(
+        nickname=None, offline=False, profile_id="conversation-v1"
+    )
+    second = assemble_system_prompt(
+        nickname=None, offline=False, profile_id="conversation-v2"
+    )
+    assert first != second
+    # An unknown profile fails closed instead of falling back silently.
+    with pytest.raises(ValueError):
+        assemble_system_prompt(
+            nickname=None, offline=False, profile_id="no-such-profile"
+        )
 
 
 async def test_tool_schema_stable_across_calls(tmp_path: Path) -> None:

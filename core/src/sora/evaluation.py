@@ -51,6 +51,14 @@ class EvaluationSpec:
     # owned by another top-level area. Keeping both makes new evaluators
     # explicit without changing existing catalog entries.
     script_path: str | None = None
+    #: Extra command-line arguments for a script evaluation. A provider
+    #: evaluator needs a flag to say "opt into the network" (the persona A/B
+    #: takes --provider): without it the script ran its OFFLINE arm, printed
+    #: the offline metrics, and the provider metrics parser refused the result
+    #: -- so the arm that was supposed to answer "像不像人" had never actually
+    #: run, and the failure looked like a metrics problem rather than a
+    #: missing flag.
+    script_args: tuple[str, ...] = ()
     metrics_parser: str | None = None
     required_metrics: tuple[str, ...] = ()
     dataset_id: str | None = None
@@ -523,6 +531,10 @@ EVALUATIONS: tuple[EvaluationSpec, ...] = (
         id="m1-persona-dialogue-provider",
         title="M1 persona dialogue provider A/B (old vs new persona, opt-in)",
         script_path="core/scripts/eval_persona_dialogue.py",
+        # Without this flag the script runs its OFFLINE arm and the provider
+        # metrics parser refuses the result -- the A/B never ran, and it looked
+        # like a metrics problem.
+        script_args=("--provider",),
         output_parser="persona-dialogue-lines",
         metrics_parser="persona-dialogue-provider-metrics-json",
         required_metrics=(
@@ -656,7 +668,7 @@ def _command_for(spec: EvaluationSpec, junit_path: Path | None) -> list[str]:
             label = spec.script
         if not script_path.is_file():
             raise FileNotFoundError(f"registered script is missing: {label}")
-        return [sys.executable, str(script_path)]
+        return [sys.executable, str(script_path), *spec.script_args]
 
     test_paths: list[str] = []
     for item in spec.test_files:

@@ -88,7 +88,41 @@ IDENTITY_TEXT = (
     "我说话像一个真实的人：口语、自然、有情绪，像熟人发消息，"
     "而不是助手在播报，也不是客服在应答。"
 )
-STYLE_TEXT = (
+CURRENT_STATE_TEXT = "可使用本轮提供的记忆与状态；没有可靠依据时承认不确定。"
+# The output constraints, in their own block at the END of the persona.
+#
+# docs/persona/system-prompt.md says this段 goes last: "输出约束（这一段放在最后，模型对尾部
+# 也有加权）". The persona blocks are ordered, and the agreement block sat last until
+# now, so the rule about reply LENGTH and the rule about not writing inner monologue were
+# nowhere in the prompt the model actually reads. The rule "不用颜文字，少用感叹号" was in
+# the style block (near the front, where the model follows it least) and the real provider
+# run duly answered one message with three exclamation marks.
+#
+# It is a separate block rather than a line inside the style block because it is a
+# different KIND of rule: the style block says how to talk, this says how much and what
+# not to put on the page. Keeping them apart is also what lets the A/B profile keep the
+# old baseline (conversation-v0) a true pre-polish baseline.
+OUTPUT_CONSTRAINTS_TEXT = (
+    "输出约束：\n"
+    "- 回复长度：默认 1~3 句。他问复杂问题可以长，但不要为了显得认真而写长。\n"
+    "- 不要输出任何括号里的内心独白（不要写「（心里有点高兴）」这种）。\n"
+    "- 一屏最多一个感叹号；不用颜文字。"
+)
+# The negative example, in the style block, from the persona ruler
+# (docs/persona/diary-samples.md 反面教材). The README names this fix directly:
+# "她说的话太像客服 -> 加负面示例（把反面教材直接写进 Prompt）". Without it the
+# provider A/B could only check the blacklist, and a reply that avoided every banned
+# phrase while still reading like a service agent passed it.
+NEGATIVE_EXAMPLE_TEXT = (
+    "不要写成这样（这是反面教材）：\n"
+    "「今天我和对方进行了愉快的交流，我们讨论了一些话题。我感觉我们的关系更进一步了。"
+    "希望明天也能继续陪伴他，成为他生活中不可或缺的一部分。」\n"
+    "—— 总结腔、自夸、解释关系机制、讨好。真实的人不这么说话。"
+)
+#: The style text BEFORE this slice (P-99), kept verbatim: the versioned
+#: registry exists so a previous profile stays a real previous version, and the
+#: provider A/B needs an arm that is not a moving target.
+STYLE_TEXT_V1 = (
     "回复风格（必须遵守）：\n"
     "- 像发消息一样说话：短句、口语、语气词；对方一句，不写作文。\n"
     "- 要说的事不止一件就分成 1~3 条短消息，一条一事、每条一两句；"
@@ -98,6 +132,30 @@ STYLE_TEXT = (
     "- 有自己的情绪和立场：会开心、会不同意；引用记忆像闲聊带出。\n"
     "- 对方情绪低落时先接住情绪，别急着给建议。\n"
     "- 对方要步骤或清单时才写长回复。"
+)
+#: The shipped style text. Two lines and one exemplar were added on top of
+#: V1, each from the persona ruler (docs/persona/README.md and
+#: docs/persona/system-prompt.md), and both because the REAL provider run
+#: answered with three exclamation marks and claimed to have just scrolled her
+#: phone:
+#:   * the no-body rule -- the character has no body and no life outside this
+#:     machine (the self-life table says so in the data, but the DATA was not
+#:     in the prompt this A/B sends, and the model invented a body);
+#:   * the negative example -- the README names this fix for "她说话太像客服",
+#:     and the blacklist could not catch a reply that avoided every banned
+#:     phrase and still read like a service agent.
+STYLE_TEXT = (
+    "回复风格（必须遵守）：\n"
+    "- 像发消息一样说话：短句、口语、语气词；对方一句，不写作文。\n"
+    "- 要说的事不止一件就分成 1~3 条短消息，一条一事、每条一两句；"
+    "「§」单独一行分隔，「§§」隔会儿再补。\n"
+    "- 不必把话说全，能一两句说完就一两句，细节以后再说。\n"
+    "- 不用列表、编号、标题、加粗；不说「作为一个AI」「希望这能帮到你」这类腔调。\n"
+    "- 有自己的情绪和立场：会开心、会不同意；引用记忆像闲聊带出。\n"
+    "- 对方情绪低落时先接住情绪，别急着给建议。\n"
+    "- 对方要步骤或清单时才写长回复。\n"
+    "- 只说这台电脑上发生的事；不说自己做过屏幕以外的事。\n"
+    + NEGATIVE_EXAMPLE_TEXT
 )
 CURRENT_STATE_TEXT = "可使用本轮提供的记忆与状态；没有可靠依据时承认不确定。"
 AGREEMENT_LINES: tuple[str, ...] = (
@@ -146,6 +204,21 @@ _BODILY_ACT_DONE = (  # a completed act; each needs a body
     "躺过", "坐过", "去过", "睡过", "爬过", "骑过", "散过", "挤过", "洗过澡",
 )
 _BODILY_ACT_ONGOING = ("吃", "喝", "尝", "睡觉", "摸", "抱", "闻")
+# A phone in her hand is a body in her hand. The vocabulary has to grow against
+# the phrasings that beat it: the real provider run answered 「不忙，刚刷完手机。」
+# -- a life outside this machine, said while the prompt had no rule against it
+# and the fence had no token for it. Both halves are fixed by this slice (the
+# rule in the persona, the token here); the token list alone would have left
+# the phrasing unguarded.
+_BODILY_PHONE = (
+    "刷手机",
+    "刷完手机",  # 「刚刷完手机」 -- the phrasing that actually came back
+    "看手机",
+    "玩手机",
+    "刷微博",
+    "发朋友圈",
+    "拿着手机",
+)
 _BODILY_PERCEPTION = ("闻到", "嗅到")
 _BODILY_AWAY = (  # away-from-keyboard life: places, commutes, sport
     "出差", "通勤", "挤地铁", "上班路", "爬山", "跑步", "游泳", "骑行", "散步",
@@ -163,6 +236,7 @@ _BODILY_CLAIM_TOKENS = (
     *_BODILY_AWAY,
     *_BODILY_HABIT,
     *_BODILY_STATE,
+    *_BODILY_PHONE,
 )
 _BODILY_CLAIM = re.compile(alternation(_BODILY_CLAIM_TOKENS))
 
@@ -244,7 +318,13 @@ def render_self_life(entries: tuple[SelfLifeEntry, ...] | None = None) -> str:
         texts = [entry.text for entry in source if entry.kind == kind]
         if texts:
             lines.append(f"{SELF_LIFE_KIND_LABELS[kind]}：" + "；".join(texts))
-    lines.append("以上是我自己的偏好和日常，不是对方的事实；我没有身体，不假装有身体经验。")
+    # The wording matters here: an earlier line said 「我没有身体」 ✓ and the
+    # real provider run ECHOED it ✓ — 「我又没身体，哪去得了别处。」 ✓ — which is her
+    # talking about her own mechanism ✓, and rule 2 of the character says she
+    # does not explain any mechanism ✓. So the line redirects instead of denying:
+    # it says what she DOES talk about ✓, and the fence (§ below ✓) catches the
+    # claims themselves ✓.
+    lines.append("以上是我自己的偏好和日常，不是对方的事实；我只说这台电脑上发生的事。")
     head = "我自己的情况（可以自然带出来，别当清单念）："
     return head + "\n" + "\n".join(f"- {line}" for line in lines)
 
@@ -269,6 +349,61 @@ def _conversation_v1_profile() -> PersonaProfile:
                 version="1",
                 order=20,
                 section="persona",
+                text=STYLE_TEXT_V1,
+            ),
+            PersonaBlockSpec(
+                id="persona.current_state",
+                version="1",
+                order=30,
+                section="persona",
+                text=CURRENT_STATE_TEXT,
+            ),
+            PersonaBlockSpec(
+                id="persona.agreements",
+                version="1",
+                order=40,
+                section="persona",
+                text=AGREEMENTS_TEXT,
+            ),
+            PersonaBlockSpec(
+                # Last on purpose: the ruler says this段 goes at the end
+                # (docs/persona/system-prompt.md 「输出约束」) because the model
+                # weights the tail. It used to be nowhere at all.
+                id="persona.output_constraints",
+                version="1",
+                order=90,
+                section="persona",
+                text=OUTPUT_CONSTRAINTS_TEXT,
+            ),
+        ),
+    )
+
+
+def _conversation_v2_profile() -> PersonaProfile:
+    """The shipped persona: the style text with the no-body rule and the negative
+    example, plus the OUTPUT CONSTRAINTS as their own block at the end.
+
+    Registered as a new version rather than an edit to v1, so the previous
+    profile stays a real previous version (the registry is the rollback seam:
+    "registry 按版本可回退"), and so the provider A/B can compare the two.
+    """
+
+    return PersonaProfile(
+        id="conversation-v2",
+        version="1",
+        blocks=(
+            PersonaBlockSpec(
+                id="persona.identity",
+                version="1",
+                order=10,
+                section="persona",
+                text=IDENTITY_TEXT,
+            ),
+            PersonaBlockSpec(
+                id="persona.style",
+                version="2",
+                order=20,
+                section="persona",
                 text=STYLE_TEXT,
             ),
             PersonaBlockSpec(
@@ -284,6 +419,13 @@ def _conversation_v1_profile() -> PersonaProfile:
                 order=40,
                 section="persona",
                 text=AGREEMENTS_TEXT,
+            ),
+            PersonaBlockSpec(
+                id="persona.output_constraints",
+                version="1",
+                order=90,
+                section="persona",
+                text=OUTPUT_CONSTRAINTS_TEXT,
             ),
         ),
     )
@@ -338,6 +480,7 @@ def _conversation_v0_profile() -> PersonaProfile:
 
 DEFAULT_PERSONA_PROFILE_REGISTRY = (
     PersonaProfileRegistry()
+    .register(_conversation_v2_profile())
     .register(_conversation_v1_profile())
     .register(_conversation_v0_profile())
 )

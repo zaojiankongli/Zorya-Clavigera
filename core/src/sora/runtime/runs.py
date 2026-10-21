@@ -49,7 +49,7 @@ from sora.cognition.retrieval import (
     query_object_hint,
 )
 from sora.cognition.salience import importance_signal_from_fields
-from sora.persona.assembly import build_persona
+from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.ports.model import ConversationModel
 from sora.presence.companion_life import reply_hold
@@ -139,11 +139,23 @@ def _deferred_prompt_text(
 # the shell renders them as separate messages; without a separator the reply
 # is a single bubble and every byte behaves exactly as before.
 _BURST_SPLIT_RE = re.compile(r"\n[ \t]*(§{1,2})[ \t]*\n")
+# A separator the model did NOT put on its own line. The splitter only knows
+# the own-line form, so "…！§\n下一句" leaves the marker in the text -- and
+# the reader sees a stray "§" in her message. The marker is markup, not
+# content, so it goes: the provider A/B produced one such reply in ten, which
+# is a product bug, not a style slip.
+_BURST_MARKER_RE = re.compile(r"§{1,2}[ \t]*(?=\n|$)")
 _BURST_LONG_MARK = "§§"
 # A tail that could still grow into a separator is withheld, never emitted:
 # the model streams in arbitrary chunks, so 「\n」 and 「\n§」 may each be the
 # head of a marker that completes in the next chunk.
 _BURST_HOLD_RE = re.compile(r"\n[ \t]*§{0,2}[ \t]*$")
+
+
+def _strip_burst_marker(text: str) -> str:
+    """Drop separator markers the model wrote outside the own-line form."""
+
+    return _BURST_MARKER_RE.sub("", text)
 
 
 EmitFn = Callable[[str, dict[str, Any]], Awaitable[None]]
@@ -172,8 +184,21 @@ class TurnMemoryRead:
     trace_id: str | None
 
 
-def assemble_system_prompt(*, nickname: str | None, offline: bool) -> str:
-    return build_persona(nickname=nickname, offline=offline).to_prompt()
+def assemble_system_prompt(
+    *, nickname: str | None, offline: bool, profile_id: str | None = None
+) -> str:
+    """The persona part of the system prompt.
+
+    ``profile_id`` selects a registered persona profile (the versioned registry
+    is the rollback seam). It is a parameter rather than a module constant so
+    that the provider A/B can send the REAL prompt with two different
+    personas -- an A/B over a hand-built prompt measures a prompt nobody is
+    ever shown.
+    """
+
+    return build_persona(nickname=nickname, offline=offline).to_prompt(
+        profile_id=profile_id or DEFAULT_PROFILE_ID
+    )
 
 
 class RunController:
@@ -221,6 +246,9 @@ class RunController:
         extractors: Sequence[Any] | None = None,
         max_tool_rounds: int = 3,
         prompt_registry: PromptAssemblyRegistry | None = None,
+        # Which registered persona profile this turn speaks with (None = the
+        # shipped one). The provider A/B names one per arm.
+        persona_profile_id: str | None = None,
         prompt_handlers: Mapping[str, PromptStepHandler] | None = None,
         context_builder: PromptContextBuilder | None = None,
         context_profile: ContextBudgetProfile | None = None,
@@ -319,6 +347,9 @@ class RunController:
         self._memory_lock = asyncio.Lock()
         self._prototype_vectors: dict[str, list[list[float]]] | None = None
         self._prompt_registry = prompt_registry or DEFAULT_PROMPT_ASSEMBLY_REGISTRY
+        # Which registered persona profile this turn speaks with. None means the
+        # shipped one; the provider A/B names one per arm.
+        self._persona_profile_id = persona_profile_id
         if not context_profile_id.strip():
             raise ValueError("context_profile_id must be non-empty")
         if context_builder is not None and (
@@ -569,7 +600,11 @@ class RunController:
         carries the cognitive revision so the invalidation hook can detect
         drift while the session lives.
         """
-        base = assemble_system_prompt(nickname=None, offline=self._offline())
+        base = assemble_system_prompt(
+            nickname=None,
+            offline=self._offline(),
+            profile_id=self._persona_profile_id,
+        )
         items = await self._collect_prompt_context_items("")
         built = self._context_builder.build(base, items)
         revision = 0
@@ -1251,7 +1286,9 @@ class RunController:
         if self._cognition is not None:
             with timing.measure("prompt.nickname"):
                 nickname = await self._cognition.prompt_nickname(nickname)
-        system = assemble_system_prompt(nickname=nickname, offline=offline)
+        system = assemble_system_prompt(
+            nickname=nickname, offline=offline, profile_id=self._persona_profile_id
+        )
         with timing.measure("prompt.source_assembly"):
             prompt_items = await self._collect_prompt_context_items(
                 user_text, timing=timing
@@ -1399,6 +1436,7 @@ class RunController:
         async def _emit_bubble_text(text: str) -> None:
             """Emit one safe span into the current bubble, opening it first."""
             nonlocal assembled, seq, pending_text
+            text = _strip_burst_marker(text)
             if not text:
                 return
             if not burst["open"]:

@@ -127,6 +127,31 @@ class _StampMixin:
             self.stamps.setdefault("first_delta", now)
 
 
+async def test_a_marker_written_inline_never_reaches_the_reader(rig, events) -> None:
+    """**标记不是内容** ✓——**读者不该看见一个「§」** ✓。
+
+    这一条是从**真的那一次 provider 跑**里长出来的 ✓：她答的是「恭喜啊，升职了！§」 ✓
+    **接一行再说话** ✓——**标记在行尾** ✓（**不是独占一行** ✓），**分不开** ✓，
+    于是**那个「§」就跟着进了消息** ✓。**产品不能把这个漏给人看** ✓。
+    """
+
+    conversations, engine = rig
+    out, emit = events
+    model = _ScriptedModel(
+        "恭喜啊，升职了！§\n通勤确实磨人，不过晚上吃火锅庆祝很应景。"
+    )
+    runs = RunController(conversations, model, emit=emit, burst_pause_s=0.0)
+
+    started = await runs.send(conversation_id=None, text="我升职了")
+    await _settle(runs, started["run_id"])
+
+    rows = await _assistant_rows(engine)
+    shown = [content for _, _, content in rows]
+    assert all("§" not in content for content in shown), shown
+    # The text is untouched otherwise: only the marker goes.
+    assert any("恭喜啊，升职了！" in content for content in shown)
+
+
 async def test_a_separator_splits_the_reply_into_bubbles(rig, events) -> None:
     conversations, engine = rig
     out, emit = events

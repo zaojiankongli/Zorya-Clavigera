@@ -10,7 +10,7 @@ from sora.persona.registry import (
     PersonaProfileRegistry,
 )
 
-DEFAULT_PROFILE_ID = "conversation-v1"
+DEFAULT_PROFILE_ID = "conversation-v2"
 # Runtime suffixes that are not part of the static persona profile.
 _NICKNAME_TEXT = "对方的称呼：「{nickname}」。聊天时自然地用这个称呼，但不要每句都带。"
 _OFFLINE_TEXT = (
@@ -84,6 +84,18 @@ def build_persona(
     return slots
 
 
+def _selected_profile_version() -> str:
+    """The version of the profile that is actually shipped.
+
+    It used to be the literal "1", which stayed true only while the shipped
+    profile was the first one. A persona slice that registers a new profile
+    must not have the summary keep reporting the old version.
+    """
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    return profile.version if profile is not None else "unknown"
+
+
 def persona_summary(slots: PersonaSlots) -> dict[str, Any]:
     return {
         "nickname": slots.nickname,
@@ -92,5 +104,5 @@ def persona_summary(slots: PersonaSlots) -> dict[str, Any]:
         "agreements": list(AGREEMENT_LINES),
         "memory_slot_keys": list(slots.memory_slots.keys()),
         "profile_id": DEFAULT_PROFILE_ID,
-        "profile_version": "1",
+        "profile_version": _selected_profile_version(),
     }

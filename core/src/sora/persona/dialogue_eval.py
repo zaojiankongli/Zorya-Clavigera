@@ -65,7 +65,22 @@ STYLE_CONTRACT_MARKERS: tuple[str, ...] = (
     "单独一行",  # placement the runtime's splitter actually requires
     "「§」",  # the short beat (runs.py::_BURST_SPLIT_RE)
     "「§§」",  # the long-beat variant (runs.py::_BURST_LONG_MARK)
+    "反面教材",  # the negative example (the README's "太像客服" fix)
+    "屏幕以外",  # only what happens on this machine
 )
+# The output constraints, as their own block, at the END of the persona.
+#
+# docs/persona/system-prompt.md: 「输出约束（这一段放在最后，模型对尾部也有加权）」.
+# The rule about reply length and the rule about not writing inner monologue
+# were nowhere in the prompt the model reads; the rule about exclamation marks
+# sat near the front of the style block, where the model follows it least, and
+# the real provider run duly answered one message with three of them.
+OUTPUT_CONSTRAINT_MARKERS: tuple[str, ...] = (
+    "回复长度",
+    "内心独白",
+    "感叹号",
+)
+OUTPUT_CONSTRAINTS_BLOCK_ID = "persona.output_constraints"
 
 
 def persona_style_contract_ok() -> bool:
@@ -90,6 +105,28 @@ def persona_style_contract_ok() -> bool:
         "",
     )
     return all(marker in style for marker in STYLE_CONTRACT_MARKERS)
+
+
+def persona_output_constraints_ok() -> bool:
+    """The output constraints must be present -- and LAST.
+
+    Falsifiable by content and by position: the last block of the shipped
+    profile must BE the constraints block, and every declared marker must be a
+    substring of it. Moving the block back to the front, or emptying it, turns
+    this False -- which is the point, because the position IS the rule (the
+    model weights the tail).
+    """
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    if profile is None:
+        return False
+    blocks = profile.sorted_blocks()
+    if not blocks:
+        return False
+    last = blocks[-1]
+    if last.id != OUTPUT_CONSTRAINTS_BLOCK_ID:
+        return False
+    return all(marker in last.text for marker in OUTPUT_CONSTRAINT_MARKERS)
 
 
 def persona_own_life_contract_ok() -> bool:

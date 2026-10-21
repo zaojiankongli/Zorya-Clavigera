@@ -28,6 +28,7 @@ from sora.persona.registry import (
     SELF_LIFE_TEXT,
     SelfLifeEntry,
     render_self_life,
+    reply_claims_lived_experience,
     self_life_violations,
 )
 from sora.runtime.prompt import (
@@ -85,8 +86,17 @@ def test_the_honesty_fence_actually_rejects_a_bodily_claim() -> None:
     assert self_life_violations.__doc__
 
 
-def test_the_block_says_it_has_no_body_and_is_not_always_on() -> None:
-    assert "我没有身体" in SELF_LIFE_TEXT
+def test_the_block_redirects_instead_of_denying_a_body() -> None:
+    """**不说「我没有身体」** ✓——**说了她就顺着谈机制** ✓。
+
+    真的那一次 provider 跑里，她答的是「**我又没身体**，哪去得了别处。」 ✓——
+    **那是在解释自己的机制** ✓，而人物设定第 2 条写着**不解释任何机制** ✓。
+    所以这一行改成**引导**：说她**说什么** ✓，而不是**否认什么** ✓。
+    **围栏** ✓（词表 ✓）去抓**那些说法本身** ✓。
+    """
+
+    assert "我没有身体" not in SELF_LIFE_TEXT
+    assert "只说这台电脑上发生的事" in SELF_LIFE_TEXT
     assert "我不一直在" in SELF_LIFE_TEXT
 
 
@@ -118,6 +128,19 @@ def test_self_life_is_not_baked_into_the_static_persona_prompt() -> None:
     assert "我自己的情况" not in assemble_system_prompt(nickname=None, offline=True)
 
 
+def test_the_fence_catches_a_phone_in_her_hand() -> None:
+    """**手里一部手机就是身上一部手机** ✓。
+
+    这一条是从**真的那一次 provider 跑**里长出来的 ✓：她答的是「不忙，**刚刷完手机**。」 ✓——
+    **屏幕外头的生活** ✓，而**围栏的词表里当时没有这一句** ✓（**围栏要对着打败它的说法长** ✓）。
+    """
+
+    hit = reply_claims_lived_experience("不忙，刚刷完手机。")
+    assert hit is not None, "the phone phrasing went through the fence"
+    assert "手机" in hit
+    assert reply_claims_lived_experience("不忙，刚忙完。") is None
+
+
 def test_the_contract_catches_self_life_in_static_text_under_any_block_id(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -139,7 +162,9 @@ def test_the_contract_catches_self_life_in_static_text_under_any_block_id(
             PersonaBlockSpec(
                 id="persona.flavor",
                 version="1",
-                order=90,
+                # A free order: the profile already ends on one (the output
+                # constraints), and the registry refuses duplicate orders.
+                order=profile.blocks[-1].order + 1,
                 section="persona",
                 text=f"闲聊时可以提一句：{SELF_LIFE[0].text}",
             ),

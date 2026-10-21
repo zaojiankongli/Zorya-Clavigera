@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Any
@@ -26,11 +27,12 @@ from sora.evaluation_data import (  # noqa: E402
     PersonaDialogueCase,
     load_persona_dialogue_dataset,
 )
-from sora.persona.assembly import build_persona  # noqa: E402
+from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona  # noqa: E402
 from sora.persona.dialogue_eval import (  # noqa: E402
     BANNED_BOILERPLATE,
     CheckResult,
     evaluate_case,
+    persona_output_constraints_ok,
     summarize_metrics,
 )
 from sora.ports.model import ModelChunk  # noqa: E402
@@ -159,6 +161,20 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
                     "marker with title and version" if present else "marker/title/version missing",
                 )
             )
+            # The output constraints must be present AND last (the ruler says
+            # the model weights the tail). A contract that cannot go False is
+            # not a contract, so this is reported as a case of its own.
+            constraints_ok = persona_output_constraints_ok()
+            check_results.append(
+                CheckResult(
+                    "persona.output_constraints",
+                    "output_constraints_present_and_last",
+                    "pass" if constraints_ok else "fail",
+                    "constraints block is the last one"
+                    if constraints_ok
+                    else "the output constraints are missing or not last",
+                )
+            )
         finally:
             for run_id in list(controller._active):
                 await controller.cancel(run_id)
@@ -181,7 +197,7 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
             "dataset_case_count": dataset.case_count,
             "evaluator_version": 1,
             "model_profile": model.profile_id,
-            "persona_profile": "conversation-v1",
+            "persona_profile": DEFAULT_PROFILE_ID,
             "requests_total": 0,
             "failed_requests": 0,
         }
@@ -197,7 +213,12 @@ def main(argv: list[str] | None = None) -> int:
         "--max-requests",
         type=int,
         default=None,
-        help="provider A/B request budget; offline mode uses 0 requests",
+        help=(
+            "provider A/B request budget; offline mode uses 0 requests. "
+            "Falls back to SORA_EVAL_MAX_PROVIDER_REQUESTS, which is how the "
+            "registry hands the caller's --max-provider-requests down -- "
+            "without it that promise never reached this script."
+        ),
     )
     parser.add_argument(
         "--provider",
@@ -212,10 +233,25 @@ def main(argv: list[str] | None = None) -> int:
     )
     args = parser.parse_args(argv)
 
+    max_requests = args.max_requests
+    if max_requests is None:
+        raw = os.environ.get("SORA_EVAL_MAX_PROVIDER_REQUESTS", "").strip()
+        if raw:
+            try:
+                max_requests = int(raw)
+            except ValueError:
+                parser.error("SORA_EVAL_MAX_PROVIDER_REQUESTS must be an integer")
+            if max_requests < 1:
+                parser.error("SORA_EVAL_MAX_PROVIDER_REQUESTS must be positive")
+
     if args.provider:
-        return main_provider(
-            args.dataset, args.limit, args.max_requests, args.json_out
+        # The replies are the point of this arm (the blind-review sheet reads
+        # them), so a provider run leaves its artifact at a stable path even
+        # when nobody passed --json-out.
+        json_out = args.json_out or (
+            CORE_ROOT / "dist" / "eval-persona-dialogue-provider.json"
         )
+        return main_provider(args.dataset, args.limit, max_requests, json_out)
 
     results, metrics = asyncio.run(run_offline(args.dataset))
     failed_cases = sorted(
@@ -254,13 +290,109 @@ def main(argv: list[str] | None = None) -> int:
 
 # --- Provider A/B mode (explicit opt-in only) ---
 
-A_B_PROFILES: tuple[str, ...] = ("conversation-v0", "conversation-v1")
+# The A/B arms: the previous shipped persona against the current one. It used
+# to be v0 (no style block at all) against v1, which measured what the style
+# block is worth; now it measures what THIS slice changed, and v0 stays
+# available in the registry for the older question.
+A_B_PROFILES: tuple[str, ...] = ("conversation-v1", "conversation-v2")
 
 
 def _provider_budget_fail(reason: str) -> int:
     print(f"PROVIDER_BUDGET_FAIL reason={reason}")
     print("SKIP PROVIDER_BUDGET persona provider A/B not run")
     return 2
+
+
+class _EmptyReply(RuntimeError):
+    """A turn that came back with no text at all."""
+
+
+def _float_env(name: str, default: float) -> float:
+    """A float from the environment, or the default when it is not usable."""
+
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = float(raw)
+    except ValueError:
+        return default
+    return value if value >= 0 else default
+
+
+async def _one_turn(
+    controller: Any,
+    pieces: list[tuple[str, str]],
+    mark: int,
+    user_text: str,
+    *,
+    attempts: int = 3,
+) -> str:
+    """One REAL turn, retried when the gateway is the problem.
+
+    The turn goes through the RunController -- the same path the app takes --
+    so the prompt is the one a person is actually shown: the persona blocks, the
+    declared self-life, the state and the memory fence. The earlier version
+    called the model directly with the static persona alone, which made the A/B
+    a measurement of a prompt nobody is ever shown: the replies it judged were
+    missing her declared hobbies, and one of them answered 「没有。」 to
+    「你平时喜欢做什么？」.
+
+    The reply is assembled the way the shell renders it: one bubble per
+    assistant message ✓, the text inside a bubble joined without a break ✓
+    (the deltas arrive per chunk ✓), and the bubbles joined with a blank line ✓
+    (which is also how the shape checker reads a reply ✓).
+
+    A rate limit (HTTP 429 ✓) and a cold-call timeout ✓ are the GATEWAY
+    failing, not the persona ✓, so the turn is retried ✓ rather than reported
+    as a quality verdict it never got ✓.
+    """
+
+    from sora.ports.model import ModelProviderError
+
+    delay = 5.0
+    last: Exception | None = None
+    for _attempt in range(attempts):
+        try:
+            started = await controller.send(conversation_id=None, text=user_text)
+            active = controller._active.get(started["run_id"])
+            if active is not None:
+                await asyncio.wait_for(active.task, timeout=180)
+            bubbles: dict[str, list[str]] = {}
+            for message_id, text in pieces[mark:]:
+                bubbles.setdefault(message_id, []).append(text)
+            reply = "\n\n".join(
+                "".join(parts).strip()
+                for parts in bubbles.values()
+                if "".join(parts).strip()
+            )
+            if not reply:
+                # An empty reply is a BROKEN TURN, not a persona verdict: the
+                # provider produced nothing (measured: one reply in ten came
+                # back with no text at all). Counting it as "she said nothing"
+                # would put a failure of the gateway into the naturalness
+                # reading, so it is retried and, if it stays empty, counted as a
+                # failed request.
+                raise _EmptyReply("the turn produced no text")
+            return reply
+        except ModelProviderError as exc:
+            retryable = exc.code == "timeout" or (
+                exc.code == "http_error" and exc.status_code == 429
+            )
+            last = exc
+            if not retryable:
+                raise
+            await asyncio.sleep(delay)
+            delay *= 2
+        except asyncio.TimeoutError as exc:
+            last = exc
+            await asyncio.sleep(delay)
+            delay *= 2
+        except _EmptyReply as exc:
+            last = exc
+            await asyncio.sleep(delay)
+            delay *= 2
+    raise last if last is not None else RuntimeError("no attempt ran")
 
 
 async def run_provider(
@@ -270,8 +402,13 @@ async def run_provider(
 
     Returns None when the chat provider is unconfigured (caller prints SKIP).
     """
+    import tempfile
+
+    from sora.application.conversation import ConversationStore
     from sora.ports.model import OpenAICompatibleModel
     from sora.ports.model_profiles import openai_settings
+    from sora.runtime.runs import RunController
+    from sora.store import apply_migrations, create_engine, dispose_engine
 
     settings = openai_settings()
     if settings is None:
@@ -283,18 +420,55 @@ async def run_provider(
     model = OpenAICompatibleModel(settings)
     replies: dict[str, dict[str, str]] = {}
     requests_total = 0
-    for profile_id in A_B_PROFILES:
-        system = build_persona(offline=False).to_prompt(profile_id=profile_id)
-        for case in cases:
-            text_parts: list[str] = []
-            async for chunk in model.stream(
-                system=system, history=[], user_text=case.user_text
-            ):
-                if chunk.text:
-                    text_parts.append(chunk.text)
-            replies.setdefault(case.id, {})[profile_id] = "".join(text_parts)
-            requests_total += 1
-    await model_close(model)
+    failed_requests = 0
+    # Pacing and retry are part of running this arm for real: the configured
+    # gateway answers a burst of twenty requests with HTTP 429, and its cold
+    # first call was measured at 13.28 s (a packaged run died at 30.87 s with
+    # zero chunks). Neither failure says anything about the persona, so the arm
+    # waits and retries instead of reporting a quality verdict it never got.
+    pause_s = _float_env("SORA_EVAL_PROVIDER_PAUSE_S", 3.0)
+    with tempfile.TemporaryDirectory(
+        prefix="sora-persona-", ignore_cleanup_errors=True
+    ) as temporary:
+        engine = await create_engine(Path(temporary) / "persona-provider.db")
+        await apply_migrations(engine)
+        store = ConversationStore(engine)
+        try:
+            for profile_id in A_B_PROFILES:
+                # Deltas arrive per CHUNK; the bubbles are the assistant
+                # messages. So the pieces are kept in order with their message
+                # id, and the bubbles are rebuilt from that order.
+                pieces: list[tuple[str, str]] = []
+
+                async def emit(kind: str, payload: dict[str, Any]) -> None:
+                    if kind == "conversation.delta":
+                        pieces.append(
+                            (str(payload.get("message_id") or ""), str(payload.get("text") or ""))
+                        )
+
+                controller = RunController(
+                    store, model, emit, persona_profile_id=profile_id
+                )
+                for case in cases:
+                    mark = len(pieces)
+                    try:
+                        reply = await _one_turn(controller, pieces, mark, case.user_text)
+                    except Exception as exc:  # noqa: BLE001 - one failed turn is a count, not a verdict
+                        failed_requests += 1
+                        print(
+                            f"WARN {case.id} {profile_id} turn failed: "
+                            f"{type(exc).__name__}"
+                        )
+                        continue
+                    replies.setdefault(case.id, {})[profile_id] = reply
+                    requests_total += 1
+                    if pause_s > 0:
+                        await asyncio.sleep(pause_s)
+                for run_id in list(controller._active):
+                    await controller.cancel(run_id)
+        finally:
+            await model_close(model)
+            await dispose_engine(engine)
     check_results: list[dict[str, Any]] = []
     boilerplate_hits = 0
     for case in cases:
@@ -319,7 +493,7 @@ async def run_provider(
         "dataset_version": dataset.version,
         "dataset_case_count": len(cases),
         "requests_total": requests_total,
-        "failed_requests": 0,
+        "failed_requests": failed_requests,
         "boilerplate_hits": boilerplate_hits,
         "manual_review_required": len(cases) * len(A_B_PROFILES),
         "profile_ids": list(A_B_PROFILES),
