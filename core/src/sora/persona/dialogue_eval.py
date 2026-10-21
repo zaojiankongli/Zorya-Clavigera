@@ -8,6 +8,7 @@ scores them and never stores reply/prompt text in its results.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from typing import Any
 
@@ -34,6 +35,34 @@ BANNED_BOILERPLATE: tuple[str, ...] = (
     "还有什么可以帮您",
     "综上所述",
     "总之，",
+    # The persona ruler's own hard rules, which were prose nobody could
+    # check. The ruler says violating any one of them collapses the persona,
+    # so each becomes a phrase the reply may not contain:
+    #   * rule 3 -- do not ask "有什么我可以帮你的吗";
+    "有什么我可以帮你的",
+    "还有什么需要我",
+    "有什么需要我帮忙",
+    #   * rule 4 -- do not echo the other side back at them;
+    "我理解你的感受",
+    "我理解您的心情",
+    "我完全理解",
+    #   * rule 9 -- do not summarise; a chat is not a meeting;
+    "今天我们一起",
+    "我们今天一起做了",
+    #   * rule 10 -- do not flatter; at most "还行";
+    "为你感到高兴",
+    "真为你高兴",
+    #   * the negative example the ruler names as the customer-service voice
+    #     (docs/persona/diary-samples.md 反面教材):
+    "不可或缺",
+    "继续陪伴",
+)
+#: Emoji, because the ruler says 「不用颜文字」 and an emoji is the same move
+#: with a different glyph. A substring list cannot catch it, so it is a
+#: pattern: the real provider run answered one message with an emoji and the
+#: list did not see it.
+EMOJI_PATTERN = re.compile(
+    "[\U0001f300-\U0001faff\u2190-\u21ff\u2600-\u27bf\ufe0f]"
 )
 
 CheckVerdict = str  # "pass" | "fail" | "needs_review"
@@ -230,9 +259,11 @@ def life_recent_contract_ok() -> bool:
 
 def _check_boilerplate(case_id: str, reply: str) -> CheckResult:
     hit = next((phrase for phrase in BANNED_BOILERPLATE if phrase in reply), None)
-    if hit is None:
-        return CheckResult(case_id, "no_ai_boilerplate", "pass", "ok")
-    return CheckResult(case_id, "no_ai_boilerplate", "fail", "boilerplate_found")
+    if hit is not None:
+        return CheckResult(case_id, "no_ai_boilerplate", "fail", "boilerplate_found")
+    if EMOJI_PATTERN.search(reply) is not None:
+        return CheckResult(case_id, "no_ai_boilerplate", "fail", "emoji_found")
+    return CheckResult(case_id, "no_ai_boilerplate", "pass", "ok")
 
 
 def _check_shape(case_id: str, check_id: str, reply: str, shape: str) -> CheckResult:

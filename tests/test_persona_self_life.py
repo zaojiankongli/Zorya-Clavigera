@@ -97,7 +97,7 @@ def test_the_block_redirects_instead_of_denying_a_body() -> None:
 
     assert "我没有身体" not in SELF_LIFE_TEXT
     assert "只说这台电脑上发生的事" in SELF_LIFE_TEXT
-    assert "我不一直在" in SELF_LIFE_TEXT
+    assert "我不总在" in SELF_LIFE_TEXT
 
 
 def test_self_life_is_a_droppable_contributor_below_memory_facts() -> None:
@@ -126,6 +126,20 @@ def test_self_life_is_not_baked_into_the_static_persona_prompt() -> None:
     from sora.runtime.runs import assemble_system_prompt
 
     assert "我自己的情况" not in assemble_system_prompt(nickname=None, offline=True)
+
+
+def test_the_self_life_does_not_explain_the_mechanism() -> None:
+    """她**不解释自己的机制** ✓（人物设定第 2 条 ✓）。
+
+    真的那一次 provider 跑里，她答的是「**机器没开，我就不存在。**」 ✓——
+    **那是在解释自己的机制** ✓，而且是**用户没问** ✓。
+    **机制归身份那一段说一次** ✓（她「住在这台电脑里」 ✓），
+    **她自己的日常不该再讲一遍** ✓——**模型会顺着原话说出来** ✓。
+    """
+
+    for entry in SELF_LIFE:
+        assert "机器" not in entry.text, entry.text
+        assert "程序" not in entry.text, entry.text
 
 
 def test_the_fence_catches_a_phone_in_her_hand() -> None:
