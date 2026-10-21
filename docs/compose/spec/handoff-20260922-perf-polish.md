@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**3384 passed, 9 skipped, 2 warnings in 1228.76s (0:20:28)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3392 → 3393 → 3393 ✅，**没有一项倒退** ✅；这一片又改了 **RitualsCard.vue** ✅，**之前那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause ✓ 与「这次跳过」那句 ✓），**P-82 的那两条也还绿着** ✅——所以加「多久来一次」**没有碰坏已有的钩子** ✅，而且**上一片的时间显示还在** ✅）。
+- 全量 pytest：**3388 passed, 9 skipped, 2 warnings in 1029.40s (0:17:09)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3393 → 3397 → 3397 ✅，**没有一项倒退** ✅；+4 正好是那个新文件的四项 ✓）。**这一片动了两处门在看的地方** ✓：**Core 的错误码词表** ✓（`test_core_error_text_covers_codes.py` ✓ 双向核对 ✓——**没有漂移** ✓，因为这一片**复用了已有的 `invalid_request`** ✓，没有再造一个码 ✓）；**生成的协议** ✓（这一片**没有新命令** ✓，所以漂移那道门**无事可做** ✓，重生成仍是逐字节相同 ✓）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10750,7 +10750,7 @@ P-83 把「多久来一次」写到了卡上 ✓，但当时**只有两个词** 
 （不认识的**就写它自己** ✓，**不写成「每天」** ✓）。
 
 **读数**：tests/test_ritual_cadence_guard.py **4 项** ✓；ruff 全范围 All checks passed ✓（0.16.8 ✓，与
-uv.lock 一致 ✓）；全量 pytest 见下。
+uv.lock 一致 ✓）；全量 pytest **3388 passed, 9 skipped, 2 warnings in 1029.40s (0:17:09)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3393 → 3397 → 3397 ✅，**没有一项倒退** ✅；+4 正好是那个新文件的四项 ✓）。**这一片动了两处门在看的地方** ✓：**Core 的错误码词表** ✓（`test_core_error_text_covers_codes.py` ✓ 双向核对 ✓——**没有漂移** ✓，因为这一片**复用了已有的 `invalid_request`** ✓，没有再造一个码 ✓）；**生成的协议** ✓（这一片**没有新命令** ✓，所以漂移那道门**无事可做** ✓，重生成仍是逐字节相同 ✓）。
 
 **边界**：**「每月」还不支持** ✓——它现在**被拒绝** ✓（**而不是被假装成每天** ✓），**这是一道诚实的拒绝** ✓，
 **不是**一个「每月」的仪式 ✓；**存根里已有的行仍旧按每天算** ✓（但那条路**现在走不通了** ✓）；
