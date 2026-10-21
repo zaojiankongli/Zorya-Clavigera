@@ -10503,7 +10503,7 @@ y=955 ✓（视口 844 ✓、导航条从 783 开始 ✓）。
 
 **读数**：真浏览器 appearance **14 步** ✓（**这一片之前是红的** ✓——同一行、同一个错 ✓，现在
 **绿了** ✓）；真浏览器 inner-space **30 步** ✓；`scripts/shell_build.py` **SHELL_BUILD_OK** ✓；
-ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest 见下。
+ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest **3353 passed, 9 skipped, 2 warnings in 802.15s (0:13:22)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3362 → 3362 ✓，**没有一项倒退** ✅）。这一读数是**在已提交、树完全安静的那棵树上跑的** ✅（提交前后各核了一次 `git status --short`，都是空的 ✅）。
 
 **边界**：**手机上那列卡只剩一条窄缝** ✓——聊天先保住 ✓ 是这一片的取舍 ✓；**「手机上就不该有这些
 卡」那个答案要把它们挪到别的视图** ✓，那是**另一片**的活 ✓；**桌面上的列序没动** ✓；

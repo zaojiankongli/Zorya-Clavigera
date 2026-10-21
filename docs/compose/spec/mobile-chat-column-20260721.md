@@ -32,7 +32,8 @@ P-72 自己在规格里写下了这条边界 ✓：「移动端那道门仍然�
 - 真浏览器 inner-space **30 步** ✓（布局改了，那条旅程里点卡片、点输入区都还成立 ✓）。
 - 壳的构建：**SHELL_BUILD_OK** ✓（`pnpm build` 含 `vue-tsc --noEmit` ✓）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 `uv.lock` 一致 ✓）。
-- 全量 pytest：**见 §3 末尾的读数**。
+- 全量 pytest：**3353 passed, 9 skipped, 2 warnings in 802.15s (0:13:22)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3362 → 3362 ✓，**没有一项倒退** ✅）。
+- 这一读数是**在已提交、树完全安静的那棵树上跑的** ✅（提交前后各核了一次 `git status --short` ，都是空的 ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
