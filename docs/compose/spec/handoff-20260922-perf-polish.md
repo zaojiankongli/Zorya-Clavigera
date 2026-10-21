@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**3381 passed, 9 skipped, 2 warnings in 1136.94s (0:18:56)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3387 → 3390 → 3390 ✅，**没有一项倒退** ✅；这一片改的是 **shell/src/App.vue** ✅，**有 11 个 Python 测试文件读它** ✅（渲染出来的 status.error 与它的 .error 规则 ✅、对话区的标题与副标题 ✅、等待提示 ✅、约定／私处／目标／主动／技能／webview 那些面 ✅）——**全部原样通过** ✅，所以手机上的布局改动**没有碰到任何一条被钉住的 App.vue 契约** ✅）。
+- 全量 pytest：**3383 passed, 9 skipped, 2 warnings in 1120.40s (0:18:40)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3390 → 3392 → 3392 ✅，**没有一项倒退** ✅；这一片改的是 **RitualsCard.vue** ✅，**上一片那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause 那些钩子 ✓ 与「这次跳过」那句 ✓）——所以加当地时间**没有碰坏那张卡已有的契约** ✅）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10713,7 +10713,7 @@ checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest **338
 
 **读数**：tests/test_ritual_local_time.py **2 项** ✓；真浏览器 inner-space **31 步** ✓；
 `scripts/shell_build.py` **SHELL_BUILD_OK** ✓；ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock
-一致 ✓）；全量 pytest 见下。
+一致 ✓）；全量 pytest **3383 passed, 9 skipped, 2 warnings in 1120.40s (0:18:40)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3390 → 3392 → 3392 ✅，**没有一项倒退** ✅；这一片改的是 **RitualsCard.vue** ✅，**上一片那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause 那些钩子 ✓ 与「这次跳过」那句 ✓）——所以加当地时间**没有碰坏那张卡已有的契约** ✅）。
 
 **边界**：**漂移本身还没有修** ✓（那要按**当地时区**算下一个时刻 ✓，而这台机器上的 Python 拿不到
 **带夏令时规则的本地时区对象** ✓，**验不了** ✓）——**但至少它现在是看得见的** ✓（看见了才谈得上修 ✓）；

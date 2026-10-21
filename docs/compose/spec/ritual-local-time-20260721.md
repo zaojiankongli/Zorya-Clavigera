@@ -22,7 +22,7 @@ updated: 2026-07-21
 - `tests/test_ritual_local_time.py`：**2 项** ✓（卡上写的是**当地的那个点** ✓；**改**的表单**从真相
   开始** ✓）。
 - 真浏览器 inner-space **31 步** ✓；壳的构建 **SHELL_BUILD_OK** ✓；ruff 全范围 **All checks passed** ✓。
-- 全量 pytest：**见 §3 末尾的读数**。
+- 全量 pytest：**3383 passed, 9 skipped, 2 warnings in 1120.40s (0:18:40)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3390 → 3392 → 3392 ✅，**没有一项倒退** ✅；这一片改的是 **RitualsCard.vue** ✅，**上一片那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause 那些钩子 ✓ 与「这次跳过」那句 ✓）——所以加当地时间**没有碰坏那张卡已有的契约** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
