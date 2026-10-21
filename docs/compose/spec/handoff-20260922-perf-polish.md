@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**3360 passed, 9 skipped, 2 warnings in 1089.14s (0:18:09)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3362 → 3369 → 3369 ✓，**没有一项倒退** ✓）。
+- 全量 pytest：**3368 passed, 9 skipped, 2 warnings in 1097.54s (0:18:17)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3369 → 3377 → 3377 ✓，**没有一项倒退** ✓；这一读数是**在已提交、树完全安静的那棵树上** 跑的 ✓（跑前后各核了一次 git status --short，都是空的 ✓）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10561,7 +10561,7 @@ temporal-rituals §8：「仪式是双方认可、可重复的共同活动」，
 **读数**：tests/test_temporal_ritual_update.py **8 项** ✓；真浏览器 inner-space **31 步** ✓（多出的
 那一步：「**你们定过的仪式能被改**」 ✓）；真浏览器 appearance **14 步** ✓；`scripts/shell_build.py`
 **SHELL_BUILD_OK** ✓；ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；协议**零漂移** ✓；
-全量 pytest 见下。
+全量 pytest **3368 passed, 9 skipped, 2 warnings in 1097.54s (0:18:17)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3369 → 3377 → 3377 ✓，**没有一项倒退** ✓；这一读数是**在已提交、树完全安静的那棵树上** 跑的 ✓（跑前后各核了一次 git status --short，都是空的 ✓）。
 
 **边界**：**周期改了，下一次不一定跟着挪** ✓（明确给了时刻才会挪 ✓）；**「每天九点」是绝对时刻串起来的** ✓
 （**换时区／夏令时会漂** ✓，这一点**没有**修 ✓）；**壳上的时间只到分钟** ✓；规格 §12 的

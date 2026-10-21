@@ -36,7 +36,7 @@ temporal-rituals §8：「仪式是双方认可、可重复的共同活动」，
 - 真浏览器 appearance **14 步** ✓（那张卡多了一个按钮，移动端布局没坏 ✓）。
 - 壳的构建：**SHELL_BUILD_OK** ✓（`pnpm build` 含 `vue-tsc --noEmit` ✓）；协议**零漂移** ✓。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 `uv.lock` 一致 ✓）。
-- 全量 pytest：**见 §3 末尾的读数**。
+- 全量 pytest：**3368 passed, 9 skipped, 2 warnings in 1097.54s (0:18:17)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3369 → 3377 → 3377 ✓，**没有一项倒退** ✓；这一读数是**在已提交、树完全安静的那棵树上** 跑的 ✓（跑前后各核了一次 git status --short，都是空的 ✓）。
 
 ## 4. 边界（这一片**没有**证明的）
 
