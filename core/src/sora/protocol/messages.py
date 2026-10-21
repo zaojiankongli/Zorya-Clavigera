@@ -204,6 +204,9 @@ class EventType(StrEnum):
     NEEDS_STATE = "needs.state"
     AGENDA_STATE = "agenda.state"
     ENERGY_STATE = "energy.state"
+    #: retention §4/§13: the capacity read -- what the machine is storing, how
+    #: fast that grows, and what a retention policy would shed. A READ.
+    CAPACITY_STATE = "capacity.state"
     AGREEMENT_STATE = "agreement.state"
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"
