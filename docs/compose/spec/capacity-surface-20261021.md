@@ -35,7 +35,7 @@ retention-capacity-v1 §4 的第一句：「**设置页基于真实数据展示*
 ## 3. 门禁
 
 - `pnpm build` ✓（**vue-tsc 过** ✓，**vite 出包** ✓，**0 个类型错误** ✓）。
-- **打包的壳**（含这一节 ✓）重新构建 ✓ + **重新打包** ✓ + **原生层自检** ✓——读数见交接文档 §6.281 ✓。 全量 pytest：**3426 passed, 9 skipped, 2 warnings in 916.78s (0:15:16)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3426 ✅，**没有一项倒退** ✅；+17 正好是**那两个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅ 与 `tests/test_disk_full.py` 的 **5 项** ✅）。
+- **打包的壳**（含这一节 ✓）重新构建 ✓ + **重新打包** ✓ + **原生层自检** ✓——读数见交接文档 §6.281 ✓。 全量 pytest：**3434 passed, 9 skipped, 2 warnings in 727.07s (0:12:07)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3434 ✅，**没有一项倒退** ✅；+25 正好是**那几个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅、`tests/test_disk_full.py` 的 **5 项** ✅、`tests/test_retention_policy.py` 的 **6 项** ✅、`tests/test_scenario_five_year_growth.py` 的 **1 项** ✅、`tests/test_reflection.py` 新增的 **1 项** ✅）。 全量 pytest：**3426 passed, 9 skipped, 2 warnings in 916.78s (0:15:16)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3426 ✅，**没有一项倒退** ✅；+17 正好是**那两个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅ 与 `tests/test_disk_full.py` 的 **5 项** ✅）。
 - Core 那一侧的门（P-88）✓。
 
 ## 4. 边界（这一片**没有**证明的）

@@ -83,8 +83,9 @@ RetentionStore.apply_retention（**保留清理** ✓，和开机时同一条 �
 - tests/test_scenario_five_year_growth.py：**1 项** ✓（跑**同一条脚本路径** ✓，
   **60 天**的小时间线 ✓，**6–10 秒** ✓；**断言落点** ✓ + **PASS 行数下限** ✓ +
   **那几条读数不许丢** ✓）——**这样它不会烂在树里没人读** ✓。
-- **全量五年运行**：**墙钟 112.78 秒** ✓（**带归纳** ✓）／**64.4 秒** ✓（**不带归纳** ✓），
-  两次都 **FIVE_YEAR_GROWTH_OK** ✓，**退出码 0** ✓。
+- **全量五年运行**：**墙钟 106.42 秒** ✓（**带归纳** ✓）／**64.4 秒** ✓（**不带归纳** ✓），
+  两次都 **FIVE_YEAR_GROWTH_OK** ✓，**退出码 0** ✓。**（这组读数是 P-97 那个幂等键修好之后重量的** ✓。**）
+- 全量 pytest：**3434 passed, 9 skipped, 2 warnings in 727.07s (0:12:07)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3434 ✅，**没有一项倒退** ✅；+25 正好是**那几个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅、`tests/test_disk_full.py` 的 **5 项** ✅、`tests/test_retention_policy.py` 的 **6 项** ✅、`tests/test_scenario_five_year_growth.py` 的 **1 项** ✅、`tests/test_reflection.py` 新增的 **1 项** ✅）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 uv.lock 一致 ✓）。
 - doc_claims **DOC_CLAIMS_OK** ✓。
 - 词表**自检**：72 条词条逐条过**规则表** ✓（**写错一个词就会当场报出来** ✓，

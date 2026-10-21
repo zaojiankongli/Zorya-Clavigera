@@ -47,7 +47,7 @@ retention-capacity-v1 §14 的「**派生节点幂等键**」 ✓（`source_set_
   **被忘掉之后不再归纳** ✓ 那条**照样过** ✓）。
 - 五年模拟重跑 ✓：**FIVE_YEAR_GROWTH_OK** ✓（**106.42 秒** ✓），**种子固定** ✓，**可复现** ✓。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 uv.lock 一致 ✓）。
-- 全量 pytest：见 §3 末尾的读数。
+- 全量 pytest：**3434 passed, 9 skipped, 2 warnings in 727.07s (0:12:07)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3409 → 3434 ✅，**没有一项倒退** ✅；+25 正好是**那几个新文件** ✅——`tests/test_capacity.py` 的 **12 项** ✅、`tests/test_disk_full.py` 的 **5 项** ✅、`tests/test_retention_policy.py` 的 **6 项** ✅、`tests/test_scenario_five_year_growth.py` 的 **1 项** ✅、`tests/test_reflection.py` 新增的 **1 项** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
