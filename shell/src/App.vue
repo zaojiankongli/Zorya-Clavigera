@@ -17,6 +17,7 @@ import ReflectionReview from "./components/ReflectionReview.vue";
 import InnerThoughtsCard from "./components/InnerThoughtsCard.vue";
 import HerFocusCard from "./components/HerFocusCard.vue";
 import CultureMemesCard from "./components/CultureMemesCard.vue";
+import LandmarksCard from "./components/LandmarksCard.vue";
 import { useCompanion } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
@@ -42,6 +43,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
   innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
+  landmarks, addLandmark, landmarkError,
   herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
@@ -167,6 +169,10 @@ function navigate(id: string) {
                kept by Core; until she uses one too they are not yet "ours",
                and the card says so by saying "你记下的". -->
           <CultureMemesCard v-if="authed" :memes="cultureMemes" :retire="retireMeme" />
+          <!-- The moments the person recorded as shared history (temporal-rituals
+               §7). Core keeps them and she can reach them (P-68); the form here
+               is how one gets recorded in the first place. -->
+          <LandmarksCard v-if="authed" :landmarks="landmarks" :add="addLandmark" :error="landmarkError" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot

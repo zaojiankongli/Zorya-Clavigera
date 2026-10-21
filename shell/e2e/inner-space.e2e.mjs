@@ -584,6 +584,18 @@ browser = await chromium.launch({ headless: true });
   await memeCard.getByTestId("culture-meme-retire").first().click();
   await memeCard.waitFor({ state: "detached", timeout: 20000 });
   passed("and it can be taken back");
+
+  // --- a moment you went through together can be recorded, and is visible (P-69) ---
+  //
+  // temporal-rituals §7: the things the two of you went through. Core had kept
+  // them for a long time and she could reach them (P-68), but the shell could
+  // neither show one nor record one -- so the row was written by nobody.
+  const landmarkCard = page.getByTestId("temporal-landmarks");
+  await landmarkCard.waitFor({ timeout: 20000 });
+  await landmarkCard.getByTestId("temporal-landmark-input").fill("第一次一起完成引导");
+  await landmarkCard.getByTestId("temporal-landmark-add").click();
+  await landmarkCard.getByText("第一次一起完成引导", { exact: false }).waitFor({ timeout: 20000 });
+  passed("a moment you went through together can be recorded, and it is visible");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

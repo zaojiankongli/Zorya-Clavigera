@@ -150,6 +150,17 @@ export type CultureMeme = {
   created_at: string;
 };
 
+// A thing the person recorded as shared history (temporal-rituals §7): a
+// project finished, a first meeting, a date they named. Core has kept these
+// for a long time and she can reach them (P-68); the shell could neither
+// show one nor add one.
+export type TemporalLandmark = {
+  landmark_id: string;
+  label: string;
+  kind: string;
+  occurred_at: string;
+};
+
 export type InnerThought = {
   thought_id: string;
   kind: string;
@@ -437,6 +448,37 @@ export function useCompanion() {
       await refreshCultureMemes();
     } catch (cause) {
       innerError.value = String(cause);
+    }
+  }
+
+  // The moments the person recorded as shared history (temporal-rituals §7).
+  // Core keeps them and she can reach them (P-68); the shell mirrors the
+  // list and can add one.
+  const landmarks = ref<TemporalLandmark[]>([]);
+  const landmarkError = ref("");
+
+  async function refreshLandmarks() {
+    try {
+      const reply = await send("temporal.landmark.list", {}, ["temporal.state"]);
+      landmarks.value = (reply.payload.landmarks as TemporalLandmark[] | undefined) ?? [];
+    } catch {
+      // A side surface: a failed read must not break the chat.
+      landmarks.value = [];
+    }
+  }
+
+  /** Record one thing we went through together (temporal-rituals §7). */
+  async function addLandmark(label: string) {
+    const text = label.trim();
+    if (!text) return false;
+    landmarkError.value = "";
+    try {
+      await send("temporal.landmark.add", { label: text }, ["temporal.state"]);
+      await refreshLandmarks();
+      return true;
+    } catch (cause) {
+      landmarkError.value = describeTechnicalFailure("这一条没能记下来", cause);
+      return false;
     }
   }
 
@@ -1240,6 +1282,10 @@ export function useCompanion() {
     } else if (reply.type === "culture.state" || reply.type === "culture.updated") {
       // A meme was declared or taken back. Re-read the list from Core.
       void refreshCultureMemes();
+    } else if (reply.type === "temporal.state") {
+      // A landmark was recorded (here or in another window). Re-read the
+      // list from Core -- the card must not keep showing a stale one.
+      void refreshLandmarks();
     } else if (reply.type === "inner.state") {
       // Another window changed her private space (she let something out, or
       // took it back). Re-read it -- the card must not keep showing a state
@@ -1286,6 +1332,9 @@ export function useCompanion() {
             // The memes live in Core's store; the first read happens here, so
             // the card is not empty until something else happens.
             void refreshCultureMemes();
+            // The same for the moments we went through together: they are
+            // already in Core's store, so read them once the link is up.
+            void refreshLandmarks();
             void request("presentation.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
@@ -1550,6 +1599,7 @@ export function useCompanion() {
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
+    landmarks, landmarkError, refreshLandmarks, addLandmark,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,
