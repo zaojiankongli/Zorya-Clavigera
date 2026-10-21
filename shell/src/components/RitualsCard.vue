@@ -110,7 +110,10 @@ function whenText(iso: string | null) {
 function cadence(hint: string | null) {
   const value = (hint || "").trim().toLowerCase();
   if (value.startsWith("weekly") || value === "week" || value === "每周") return "每周";
-  return "每天";
+  if (value === "daily" || !value) return "每天";
+  // A cadence we do not know is shown as itself. Saying "每天" about
+  // something that is not every day would be a lie on the card.
+  return hint || "每天";
 }
 </script>
 

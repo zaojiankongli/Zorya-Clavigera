@@ -27,6 +27,14 @@ def _as_datetime(stamp: str | None) -> datetime | None:
     return moment
 
 
+# The cadences a ritual may have (temporal-rituals §8: something repeatable
+# that both of you agreed on). "week" and "每周" are the same word in two
+# scripts, so the store takes both. Anything else is refused: a cadence we do
+# not know is not a cadence, and silently treating it as "daily" would bring
+# a monthly ritual round every single day.
+RITUAL_CADENCES = frozenset({"daily", "weekly", "week", "每周"})
+
+
 class TemporalRitualStore:
     def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
         self._engine = engine
@@ -100,6 +108,9 @@ class TemporalRitualStore:
         schedule_hint: str = "daily",
         first_at: str | None = None,
     ) -> dict[str, Any]:
+        hint = (schedule_hint or "").strip().lower()
+        if hint not in RITUAL_CADENCES:
+            raise ValueError(f"unknown ritual cadence: {schedule_hint}")
         rid = str(uuid.uuid4())
         now = self._now_iso()
         oid = str(uuid.uuid4())

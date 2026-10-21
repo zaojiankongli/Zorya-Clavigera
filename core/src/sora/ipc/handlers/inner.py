@@ -433,11 +433,15 @@ async def temporal_ritual_create(ctx: Any, envelope: Envelope) -> Envelope:
         # sentence for it). A second code for the same fact would make the
         # shell fall back to its generic sentence.
         return make_error("invalid_request", "a ritual needs a title")
-    ritual = await ctx.temporal.create_ritual(
-        title=title,
-        schedule_hint=str(envelope.payload.get("schedule_hint", "daily")),
-        first_at=str(envelope.payload.get("first_at", "")) or None,
-    )
+    try:
+        ritual = await ctx.temporal.create_ritual(
+            title=title,
+            schedule_hint=str(envelope.payload.get("schedule_hint", "daily")),
+            first_at=str(envelope.payload.get("first_at", "")) or None,
+        )
+    except ValueError as exc:
+        # A cadence we do not know is not one we may quietly turn into "daily".
+        return make_error("invalid_request", str(exc))
     return make_conversation_event(
         "temporal.state",
         {"ritual": ritual, "rituals": await ctx.temporal.ritual_overview()},
