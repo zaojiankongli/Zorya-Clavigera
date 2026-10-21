@@ -49,7 +49,7 @@ updated: 2026-10-22
 - `tests/test_persona_self_life.py`：**围栏认得「刚刷完手机」** ✓；**自己那一行不再说「我没有身体」** ✓。
 - `tests/test_reply_burst.py`：**行尾的标记不会到读者眼前** ✓。
 - ruff 全范围 **All checks passed** ✓。
-- 全量 pytest：见 §3 末尾的读数。
+- 全量 pytest：**3446 passed, 9 skipped, 2 warnings in 899.61s (0:14:59)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3426 → 3446 ✅，**没有一项倒退** ✅；+20 正好是**这一轮新加的那些** ✅）。
 
 ## 4. 边界（这一片**没有**证明的）
 
