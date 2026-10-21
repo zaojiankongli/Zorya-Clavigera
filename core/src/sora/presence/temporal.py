@@ -35,10 +35,38 @@ def _as_datetime(stamp: str | None) -> datetime | None:
 RITUAL_CADENCES = frozenset({"daily", "weekly", "week", "每周"})
 
 
+class LocalClock:
+    """The person's own wall clock.
+
+    "Every day at nine" is a nine o'clock promise *in their own time*: adding
+    a day in UTC moves that hour by an hour twice a year (daylight saving) and
+    by whatever the zone shift is, so the promise would quietly drift.
+
+    Python does not hand out a DST-aware tzinfo for the system zone, but
+    `astimezone()` knows the machine's own rules, so both conversions go
+    through it. A test can hand in its own.
+    """
+
+    def to_local(self, moment: datetime) -> datetime:
+        """An instant as a naive local wall time."""
+        return moment.astimezone().replace(tzinfo=None)
+
+    def to_instant(self, naive: datetime) -> datetime:
+        """A naive local wall time as an instant."""
+        return naive.astimezone()
+
+
 class TemporalRitualStore:
-    def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        clock: Clock | None = None,
+        local_clock: Any | None = None,
+    ) -> None:
         self._engine = engine
         self._clock = clock or SystemClock()
+        self._local = local_clock or LocalClock()
 
     def _now_iso(self) -> str:
         return self._clock.now().isoformat()
@@ -197,18 +225,26 @@ class TemporalRitualStore:
         debt (§13).
         """
         hint = (schedule_hint or "").strip().lower()
-        step = timedelta(days=7) if hint in {"weekly", "week", "每周"} else timedelta(days=1)
-        base = self._clock.now()
+        days = 7 if hint in {"weekly", "week", "每周"} else 1
+        anchor = self._clock.now()
         if after:
             moment = _as_datetime(after)
             if moment is not None:
-                if base - moment > DUE_GRACE:
-                    # It was done late (the app was away): count from now, so
-                    # the chain does not lag behind by days.
-                    moment = base
-                if moment + step > base:
-                    base = moment
-        return (base + step).isoformat()
+                anchor = moment
+        # The same LOCAL wall time, one step later. Adding a day in UTC would
+        # move the hour by an hour twice a year, and by whatever the zone
+        # shift is -- the promise would quietly drift.
+        naive_next = self._local.to_local(anchor) + timedelta(days=days)
+        nxt = self._local.to_instant(naive_next)
+        # If that still lands in the past (the app was away for days), step
+        # forward a day at a time -- keeping the same local hour -- until it is
+        # ahead of us. A backlog of missed moments is not a debt
+        # (temporal-rituals §13).
+        now = self._clock.now()
+        while nxt <= now:
+            naive_next = naive_next + timedelta(days=1)
+            nxt = self._local.to_instant(naive_next)
+        return nxt.isoformat()
 
     async def schedule_occurrence(self, ritual_id: str, scheduled_for: str | None = None) -> str:
         oid = str(uuid.uuid4())
