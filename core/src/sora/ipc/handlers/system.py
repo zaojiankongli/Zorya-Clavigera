@@ -136,6 +136,16 @@ async def model_profiles(ctx: Any, envelope: Envelope) -> Envelope:
 
 async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
     db_ok = await ctx.db_ok()
+    # The machine's own clock and timezone (clock-change slice, temporal-rituals
+    # §5 step 2). A read, and a fail-soft one: a broken read must not turn the
+    # whole diagnostic into an error -- the other fields are still true.
+    clock_state = None
+    watch = getattr(ctx, "clock_watch", None)
+    if watch is not None:
+        try:
+            clock_state = await watch.state()
+        except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            clock_state = None
     return make_conversation_event(
         "diag.state",
         {
@@ -147,6 +157,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
             "sqlite_vec": ctx.sqlite_vec,
             "data_dir": ctx.data_dir,
             "uptime_ms": ctx.uptime_ms,
+            "clock": clock_state,
         },
     )
 

@@ -30,6 +30,7 @@ from typing import Any
 
 from sqlalchemy import text
 
+from sora.presence.temporal import LocalClock
 from sora.store.db import ensure_life_day_tables
 
 #: Facts a day row may describe. ``step_completed`` is a finished step whose
@@ -42,18 +43,42 @@ _ORIGINS: tuple[str, ...] = ("companion", "user")
 _SUMMARY_WIDTH = 200
 
 
-def _local(moment: datetime | None) -> datetime:
+def _local(moment: datetime | None, local_clock: Any | None = None) -> datetime:
     """Return an aware local datetime (naive input is read as local time)."""
 
+    clock = local_clock or LocalClock()
     if moment is None:
-        return datetime.now().astimezone()
-    return moment.astimezone()
+        return clock.to_instant(clock.to_local(datetime.now(UTC)))
+    return clock.to_instant(clock.to_local(moment))
 
 
-def _day_of(moment: datetime) -> str:
-    """Local ISO date of ``moment`` -- the day boundary the record uses."""
+def _day_of(moment: datetime, local_clock: Any | None = None) -> str:
+    """Local ISO date of ``moment`` -- the day boundary the record uses.
 
-    return moment.astimezone().date().isoformat()
+    The local zone is a parameter, not a global: the machine's zone is one
+    fact, and a test that moves it has to be able to say so (the clock-change
+    slice, temporal-rituals §5 step 3). In production it is the OS's own rules.
+    """
+
+    clock = local_clock or LocalClock()
+    return clock.to_local(moment).date().isoformat()
+
+
+def _as_aware(stamp: str | None) -> datetime | None:
+    """An ISO stamp as an aware UTC datetime, or None when it is not one.
+
+    ``created_at`` is written in UTC, so a naive stamp read back is UTC too.
+    """
+
+    if not stamp:
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return moment
 
 
 def _bounded_summary(summary: str) -> str:
@@ -78,6 +103,7 @@ async def insert_life_day_event_on(
     project_id: str | None = None,
     origin: str = "companion",
     at: datetime | None = None,
+    local_clock: Any | None = None,
 ) -> str:
     """Append one factual row inside the caller's transaction; returns its id.
 
@@ -93,7 +119,7 @@ async def insert_life_day_event_on(
     line = _bounded_summary(summary)
     if not line:
         return ""
-    moment = _local(at)
+    moment = _local(at, local_clock)
     event_id = uuid.uuid4().hex
     await conn.execute(
         text(
@@ -107,7 +133,7 @@ async def insert_life_day_event_on(
         ),
         {
             "event_id": event_id,
-            "day": _day_of(moment),
+            "day": _day_of(moment, local_clock),
             "kind": kind,
             "summary": line,
             "project_id": project_id,
@@ -126,8 +152,11 @@ class LifeDayStore:
     callers that do not.
     """
 
-    def __init__(self, engine) -> None:
+    def __init__(self, engine, *, local_clock: Any | None = None) -> None:
         self._engine = engine
+        # The machine's own zone: one fact, injected so a test that moves the
+        # zone can say so. In production it is the OS's rules.
+        self._local_clock = local_clock or LocalClock()
 
     async def ensure_schema(self) -> None:
         async with self._engine.begin() as conn:
@@ -150,6 +179,7 @@ class LifeDayStore:
                 project_id=project_id,
                 origin=origin,
                 at=at,
+                local_clock=self._local_clock,
             )
 
     async def today(
@@ -157,7 +187,7 @@ class LifeDayStore:
     ) -> list[dict[str, Any]]:
         """Today's rows in the order they happened (oldest first)."""
 
-        moment = _local(now)
+        moment = _local(now, self._local_clock)
         bounded = max(1, min(int(limit), 20))
         async with self._engine.connect() as conn:
             rows = (
@@ -173,7 +203,7 @@ class LifeDayStore:
                             LIMIT :lim
                             """
                         ),
-                        {"day": _day_of(moment), "lim": bounded},
+                        {"day": _day_of(moment, self._local_clock), "lim": bounded},
                     )
                 )
                 .mappings()
@@ -190,3 +220,40 @@ class LifeDayStore:
             }
             for row in rows
         ]
+
+    async def recompute_days(self) -> int:
+        """Re-label the day rows after the machine's timezone moved.
+
+        temporal-rituals §5 step 3: recompute the calendar. The ``day``
+        column is the LOCAL date the fact happened on, and a zone change
+        moves that boundary -- a row written at 07:00 in the old zone can
+        belong to the previous day in the new one, so 「她今天」 would show
+        the wrong rows (or none at all).
+
+        The instant in ``created_at`` does not move, so the label can be
+        recomputed from it: the fact stays exactly as it happened, and the
+        day it is filed under follows the person.
+
+        Returns how many rows were re-labelled.
+        """
+
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text("SELECT event_id, created_at, day FROM life_day_events")
+                )
+            ).all()
+            moved = 0
+            for event_id, created_at, day in rows:
+                moment = _as_aware(str(created_at))
+                if moment is None:
+                    continue
+                new_day = _day_of(moment, self._local_clock)
+                if new_day == day:
+                    continue
+                await conn.execute(
+                    text("UPDATE life_day_events SET day = :d WHERE event_id = :id"),
+                    {"d": new_day, "id": event_id},
+                )
+                moved += 1
+        return moved

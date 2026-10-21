@@ -32,6 +32,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.ports.clock import Clock, SystemClock
+from sora.presence.temporal import LocalClock
 
 # Interaction-intensity bands, pre-registered so the thresholds are a
 # property of the code rather than a number a later reader has to guess:
@@ -68,9 +69,18 @@ def _utc_now() -> datetime:
 class EnergyStore:
     """Read-only projection of her current load (goals-life §8)."""
 
-    def __init__(self, engine: AsyncEngine, *, clock: Clock | None = None) -> None:
+    def __init__(
+        self,
+        engine: AsyncEngine,
+        *,
+        clock: Clock | None = None,
+        local_clock: Any | None = None,
+    ) -> None:
         self._engine = engine
         self._clock = clock or SystemClock()
+        # The machine's own zone: one fact, injected so a test that moves the
+        # zone can say so (the clock-change slice, temporal-rituals §5 step 3).
+        self._local_clock = local_clock or LocalClock()
 
     def _now(self) -> datetime:
         return self._clock.now()
@@ -82,9 +92,18 @@ class EnergyStore:
         boundary ``ActivityBudgetStore.period_id_for`` uses, so "today" means
         one thing across the load read and the budget ledger.
         """
-        local = now.astimezone()
+        local = self._local_clock.to_local(now)
         start = local.replace(hour=0, minute=0, second=0, microsecond=0)
         end = start.replace(hour=23, minute=59, second=59, microsecond=999999)
+        # The rows are stored in UTC, so the window has to be compared in UTC
+        # as well. Comparing a UTC stamp with a local-offset stamp as TEXT
+        # orders them by the digits they were written with, not by the instant
+        # they name: a message at 04:00 in a +08 zone is stored as
+        # "2026-10-20T20:00:00.000000+00:00", while a local-midnight bound
+        # reads "2026-10-21T00:00:00+08:00" -- the row sorted BEFORE the
+        # bound and the small hours of every single day went missing.
+        start_utc = self._local_clock.to_instant(start).astimezone(UTC)
+        end_utc = self._local_clock.to_instant(end).astimezone(UTC)
         async with self._engine.connect() as conn:
             row = (
                 await conn.execute(
@@ -94,7 +113,7 @@ class EnergyStore:
                         WHERE created_at >= :start AND created_at <= :end
                         """
                     ),
-                    {"start": start.isoformat(), "end": end.isoformat()},
+                    {"start": start_utc.isoformat(), "end": end_utc.isoformat()},
                 )
             ).first()
         return int(row[0]) if row is not None else 0

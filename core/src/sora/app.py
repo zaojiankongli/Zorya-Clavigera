@@ -24,6 +24,7 @@ from sora.application.activity_model_step import (
     ModelStepExecutor,
 )
 from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_should_run
+from sora.application.clock_recovery import ClockRecovery
 from sora.application.conversation import ConversationStore
 from sora.application.copresence import CoPresenceStore, JointAttentionStore, SharedActivityStore
 from sora.application.life import GoalLifeStore, InitiativeStore
@@ -80,6 +81,7 @@ from sora.ports.model_profiles import active_profile_id
 from sora.ports.status import resolve_provider_status
 from sora.ports.voice import list_voice_profiles, voice_profile_from_env
 from sora.presence.agenda import AgendaStore
+from sora.presence.clock_watch import ClockWatch
 from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.energy import EnergyStore
 from sora.presence.life_day import LifeDayStore
@@ -763,9 +765,42 @@ async def assemble_runtime(
         await maintain_database(engine)
     except Exception:
         logger.warning("database maintenance skipped", exc_info=True)
+    # temporal-rituals §5, the missed sweep (step 5). It runs BEFORE the clock
+    # recovery below, and the order is load-bearing: the sweep judges
+    # "overdue" in absolute time (UTC), so a timezone change cannot turn a
+    # commitment the person still keeps into a missed one -- while the
+    # re-anchor would step an overdue occurrence forward into the future and
+    # the miss would never be recorded at all (§8 asks whether to continue).
     missed = await temporal.reconcile_missed()
     if missed:
         logger.warning("ritual occurrences marked missed: %s", len(missed))
+    # temporal-rituals §5 steps 2 and 3: notice that the machine's clock or
+    # timezone moved, and recompute what that made stale (the ritual chain, the
+    # calendar). §13 lists "a timezone change is recorded as a long absence" as
+    # a failure mode and §15 asks that switching timezone not make it look
+    # like the user left: the gap below is measured in UTC, so it is not
+    # inflated by the change -- that is arithmetic, not a correction.
+    clock_watch = ClockWatch(engine, clock=clock)
+    clock_recovery = ClockRecovery(
+        watch=clock_watch,
+        temporal=temporal,
+        life_day=life_day,
+        companion_life=companion_life,
+        energy=energy,
+    )
+    try:
+        clock_report = await clock_recovery.run(clock.now())
+    except Exception:
+        logger.warning("clock change recovery skipped", exc_info=True)
+        clock_report = None
+    if clock_report is not None and clock_report.changed:
+        logger.warning(
+            "the machine's clock moved: %s; re-anchored %d ritual occurrence(s), "
+            "re-filed %d day row(s)",
+            [c.get("kind") for c in clock_report.changes],
+            len(clock_report.reanchored),
+            clock_report.calendar_days_moved,
+        )
     # A process that died mid-step left its attempt running for good, and a
     # step whose attempt is still live can never be retried. Mark those
     # interrupted (not succeeded: a cut-short step produced no result) so the
@@ -850,6 +885,7 @@ async def assemble_runtime(
         agenda=agenda,
         energy=energy,
         life_day=life_day,
+        clock_watch=clock_watch,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),

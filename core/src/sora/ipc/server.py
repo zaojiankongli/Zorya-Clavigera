@@ -117,6 +117,10 @@ class CoreContext:
         # her-day slice: the factual record of what she did today; the
         # life.status handler reads it into the card payload.
         life_day: Any | None = None,
+        # clock-change slice (temporal-rituals §5 step 2): the machine's own
+        # clock and timezone. The diagnostic surface quotes it, so the zone the
+        # machine is in is a fact somebody can look at.
+        clock_watch: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
@@ -188,6 +192,8 @@ class CoreContext:
         self.energy = energy
         # her-day slice: 「她的一天」 -- read by life.status for the card.
         self.life_day = life_day
+        # clock-change slice: the machine's own clock and timezone.
+        self.clock_watch = clock_watch
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is
