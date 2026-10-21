@@ -29,6 +29,7 @@ evaluate_retention(now)、preview_expiry(policy)。
 
 from __future__ import annotations
 
+import math
 import shutil
 from dataclasses import dataclass
 from datetime import date, timedelta
@@ -128,13 +129,16 @@ def _percentile(values: list[int], fraction: float) -> int:
 
     Nearest-rank because the forecast is a BAND over what actually
     happened: an interpolated percentile would be a number nobody measured.
+    The rank is ceil(fraction * n), so p50 of four values is the second one
+    (not the average of the middle two, which nobody observed).
     """
 
     if not values:
         return 0
     ordered = sorted(values)
-    index = int(round(fraction * (len(ordered) - 1)))
-    return int(ordered[max(0, min(index, len(ordered) - 1))])
+    rank = math.ceil(fraction * len(ordered))
+    index = max(0, min(rank - 1, len(ordered) - 1))
+    return int(ordered[index])
 
 
 @dataclass(frozen=True, slots=True)
