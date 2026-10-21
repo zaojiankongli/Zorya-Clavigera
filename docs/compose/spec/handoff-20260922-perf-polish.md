@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**3383 passed, 9 skipped, 2 warnings in 1120.40s (0:18:40)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3390 → 3392 → 3392 ✅，**没有一项倒退** ✅；这一片改的是 **RitualsCard.vue** ✅，**上一片那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause 那些钩子 ✓ 与「这次跳过」那句 ✓）——所以加当地时间**没有碰坏那张卡已有的契约** ✅）。
+- 全量 pytest：**3384 passed, 9 skipped, 2 warnings in 1228.76s (0:20:28)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3392 → 3393 → 3393 ✅，**没有一项倒退** ✅；这一片又改了 **RitualsCard.vue** ✅，**之前那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause ✓ 与「这次跳过」那句 ✓），**P-82 的那两条也还绿着** ✅——所以加「多久来一次」**没有碰坏已有的钩子** ✅，而且**上一片的时间显示还在** ✅）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10730,7 +10730,7 @@ checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest **338
 
 **读数**：tests/test_ritual_cadence.py **1 项** ✓；真浏览器 inner-space **31 步** ✓；
 `scripts/shell_build.py` **SHELL_BUILD_OK** ✓；ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock
-一致 ✓）；全量 pytest 见下。
+一致 ✓）；全量 pytest **3384 passed, 9 skipped, 2 warnings in 1228.76s (0:20:28)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3392 → 3393 → 3393 ✅，**没有一项倒退** ✅；这一片又改了 **RitualsCard.vue** ✅，**之前那张卡的钉子照样过** ✅（temporal-ritual-add / -confirm / -skip / -pause ✓ 与「这次跳过」那句 ✓），**P-82 的那两条也还绿着** ✅——所以加「多久来一次」**没有碰坏已有的钩子** ✅，而且**上一片的时间显示还在** ✅）。
 
 **边界**：**只是把已有的那件事显示出来** ✓（那个周期**本来就是**存着的 ✓，**没有新数据** ✓）；**两个词**
 而已 ✓——**别的周期**（比如「每月」✓）**现在会落回「每天」** ✗（**说错比不说的好** ✗，但**那是谎** ✗），
