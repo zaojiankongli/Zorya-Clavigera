@@ -29,7 +29,7 @@ temporal-rituals §5 第 3 步：「**重算虚拟作息、energy 和日历**」
 - `tests/test_temporal_local_hour.py`：**3 项** ✓（**夏令时那天下一次仍是当地九点** ✓——UTC 上**差 23
   小时** ✓ 而不是 24 ✓；**换时区**也一样 ✓；**链不落在过去** ✓、**钟点不变** ✓）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 `uv.lock` 一致 ✓）。
-- 全量 pytest：**见 §3 末尾的读数**。
+- 全量 pytest：**3391 passed, 9 skipped, 2 warnings in 1108.47s (0:18:28)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3388 → 3391 ✓，**没有一项倒退** ✅；+3 正好是那个新文件的三项 ✓）。
 
 ## 4. 边界（这一片**没有**证明的）
 
