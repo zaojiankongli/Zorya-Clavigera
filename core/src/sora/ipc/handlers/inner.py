@@ -392,6 +392,23 @@ async def temporal_landmark_add(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("temporal.state", {"landmark": lm})
 
 
+async def temporal_landmark_remove(ctx: Any, envelope: Envelope) -> Envelope:
+    """Take one back (temporal-rituals §7).
+
+    The row goes away, so the prompt stops carrying it too -- she can no
+    longer bring up something the person took back.
+    """
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    removed = await ctx.temporal.remove_landmark(
+        str(envelope.payload.get("landmark_id", ""))
+    )
+    return make_conversation_event(
+        "temporal.state",
+        {"landmarks": await ctx.temporal.list_landmarks(), "removed": removed},
+    )
+
+
 async def reflection_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.reflection is None:
         return make_error("unavailable", "reflection not initialized")
@@ -471,6 +488,7 @@ HANDLERS = {
     CommandType.SIM_LIST: sim_list,
     CommandType.TEMPORAL_LANDMARK_LIST: temporal_landmark_list,
     CommandType.TEMPORAL_LANDMARK_ADD: temporal_landmark_add,
+    CommandType.TEMPORAL_LANDMARK_REMOVE: temporal_landmark_remove,
     CommandType.REFLECTION_LIST: reflection_list,
     CommandType.REFLECTION_INDUCT: reflection_induct,
     CommandType.REFLECTION_CANDIDATES: reflection_candidates,

@@ -482,6 +482,20 @@ export function useCompanion() {
     }
   }
 
+  /** Take one back: the row goes away -- and so does her reach for it (P-70). */
+  async function removeLandmark(landmarkId: string) {
+    if (!landmarkId) return false;
+    landmarkError.value = "";
+    try {
+      await send("temporal.landmark.remove", { landmark_id: landmarkId }, ["temporal.state"]);
+      await refreshLandmarks();
+      return true;
+    } catch (cause) {
+      landmarkError.value = describeTechnicalFailure("这一条没能收起来", cause);
+      return false;
+    }
+  }
+
   async function refreshInnerThoughts() {
     try {
       const reply = await send("inner.list", {}, ["inner.state"]);
@@ -1599,7 +1613,7 @@ export function useCompanion() {
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
-    landmarks, landmarkError, refreshLandmarks, addLandmark,
+    landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,

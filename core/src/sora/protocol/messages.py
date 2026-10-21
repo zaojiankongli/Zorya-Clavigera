@@ -134,6 +134,7 @@ class CommandType(StrEnum):
     SIM_LIST = "sim.list"
     TEMPORAL_LANDMARK_LIST = "temporal.landmark.list"
     TEMPORAL_LANDMARK_ADD = "temporal.landmark.add"
+    TEMPORAL_LANDMARK_REMOVE = "temporal.landmark.remove"
     REFLECTION_LIST = "reflection.list"
     REFLECTION_INDUCT = "reflection.induct"
     REFLECTION_CANDIDATES = "reflection.candidates"

@@ -14,6 +14,7 @@ const props = defineProps<{
   busy?: boolean;
   error?: string;
   add: (label: string) => void | Promise<boolean>;
+  remove: (landmarkId: string) => void | Promise<boolean>;
 }>();
 
 const draft = ref("");
@@ -46,6 +47,13 @@ function day(iso: string) {
       >
         <span class="landmark-text">{{ item.label }}</span>
         <span class="landmark-day">{{ day(item.occurred_at) }}</span>
+        <button
+          class="landmark-action"
+          type="button"
+          data-testid="temporal-landmark-remove"
+          :disabled="busy"
+          @click="remove(item.landmark_id)"
+        >收起来</button>
       </li>
     </ul>
     <p v-else class="landmark-empty">还没记下什么。记一件你们一起经历过的事——她接得到。</p>

@@ -43,7 +43,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
   innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
-  landmarks, addLandmark, landmarkError,
+  landmarks, addLandmark, removeLandmark, landmarkError,
   herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
   skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
   skillLimits, skillLimitError, explainSkill,
@@ -172,7 +172,7 @@ function navigate(id: string) {
           <!-- The moments the person recorded as shared history (temporal-rituals
                §7). Core keeps them and she can reach them (P-68); the form here
                is how one gets recorded in the first place. -->
-          <LandmarksCard v-if="authed" :landmarks="landmarks" :add="addLandmark" :error="landmarkError" />
+          <LandmarksCard v-if="authed" :landmarks="landmarks" :add="addLandmark" :remove="removeLandmark" :error="landmarkError" />
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot

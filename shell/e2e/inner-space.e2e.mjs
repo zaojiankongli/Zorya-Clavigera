@@ -596,6 +596,14 @@ browser = await chromium.launch({ headless: true });
   await landmarkCard.getByTestId("temporal-landmark-add").click();
   await landmarkCard.getByText("第一次一起完成引导", { exact: false }).waitFor({ timeout: 20000 });
   passed("a moment you went through together can be recorded, and it is visible");
+  // --- and one you want to take back can be taken back (P-70) ---
+  //
+  // A landmark you cannot take back is one you are stuck with: a mis-typed
+  // line, or one that should not be there at all.
+  const landmarkRows = landmarkCard.getByTestId("temporal-landmark");
+  await landmarkCard.getByTestId("temporal-landmark-remove").first().click();
+  await landmarkRows.first().waitFor({ state: "detached", timeout: 20000 });
+  passed("and a moment you want to take back can be taken back");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

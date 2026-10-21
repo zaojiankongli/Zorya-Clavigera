@@ -61,6 +61,25 @@ class TemporalRitualStore:
             for r in rows
         ]
 
+    async def remove_landmark(self, landmark_id: str) -> bool:
+        """Take one back: the row goes away, so nobody can reach it any more.
+
+        A landmark is something the person recorded (temporal-rituals §7). If
+        it was a mistake, or it should not be there, it has to leave -- and
+        because the prompt reads the same rows, leaving the table also takes
+        it out of what she can say.
+
+        This is a real delete, not a soft flag: the table has no status
+        column, and "take it back" has to mean "it is gone" rather than
+        "it is hidden somewhere the person cannot reach".
+        """
+        async with self._engine.begin() as conn:
+            res = await conn.execute(
+                text("DELETE FROM temporal_landmarks WHERE landmark_id = :id"),
+                {"id": landmark_id},
+            )
+        return int(res.rowcount or 0) > 0
+
     async def create_ritual(self, *, title: str, schedule_hint: str = "daily") -> dict[str, Any]:
         rid = str(uuid.uuid4())
         now = self._now_iso()
