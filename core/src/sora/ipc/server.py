@@ -121,6 +121,10 @@ class CoreContext:
         # clock and timezone. The diagnostic surface quotes it, so the zone the
         # machine is in is a fact somebody can look at.
         clock_watch: Any | None = None,
+        # retention §4/§13: the capacity read (what is stored, how fast it
+        # grows, what a retention policy would shed). The settings page
+        # reads it; it is a measurement and it never deletes anything.
+        capacity: Any | None = None,
         voice_profile: str = "disabled",
         voice_profiles: list[dict[str, Any]] | None = None,
         realtime_factory: Any | None = None,
@@ -194,6 +198,8 @@ class CoreContext:
         self.life_day = life_day
         # clock-change slice: the machine's own clock and timezone.
         self.clock_watch = clock_watch
+        # retention §4/§13: the capacity read.
+        self.capacity = capacity
         self.voice_profile = voice_profile
         self.voice_profiles = voice_profiles or []
         # Stage-2 realtime session (omni-voice-plan §7-P2): the factory is

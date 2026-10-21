@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import uuid
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -370,6 +371,42 @@ _DEFAULT_POLICIES: tuple[tuple[str, int, int], ...] = (
 )
 
 
+@dataclass(frozen=True, slots=True)
+class RetentionPlan:
+    """What one policy would shed, counted the way the action counts it.
+
+    The preview and the action share this arithmetic on purpose: a preview
+    that computes something else than the action would run is a lie about
+    what is about to happen (retention §11: the user sees the impact before
+    anything is removed).
+    """
+
+    name: str
+    table: str
+    id_col: str
+    mode: str
+    scope: str
+    time_col: str | None
+    total: int
+    max_rows: int
+    keep_days: int
+    overflow: int
+    aged: int
+    cutoff: str | None
+
+    @property
+    def limit(self) -> int:
+        """How many rows this policy would shed."""
+
+        return _surplus_count(self.total, self.max_rows, self.aged)
+
+    @property
+    def would_remove(self) -> int:
+        """Rows that go away on the next retention run."""
+
+        return self.limit
+
+
 class RetentionStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
@@ -392,6 +429,71 @@ class RetentionStore:
                 )
         self._ensured = True
 
+    async def plan(
+        self, conn: AsyncConnection, name: str, max_rows: int, keep_days: int
+    ) -> RetentionPlan | None:
+        """What this policy would shed, counted the way the action counts it.
+
+        One arithmetic, two callers: the retention run and the preview the
+        settings page shows (retention §11: the user sees the impact before
+        anything is removed). A preview that counted differently from the
+        action would be a lie about what is about to happen.
+
+        Capacity pressure is about the *live* surface. Counting closed rows
+        too would report overflow against rows nobody can read, and the
+        candidate query would rewrite `invalidated` as `archived` -- a ticket
+        back to active, since restore only asks for status='archived'
+        (audit O6).
+
+        The age rule (`keep_days`): ISO-8601 strings compare lexicographically
+        in the same order as the instants they encode, which is what the
+        capacity path already relies on when it orders by `created_at`; so the
+        cutoff is built in the same form. The time column is named per policy
+        (some tables have no `created_at` at all).
+        """
+
+        target = _POLICY_TARGETS.get(name)
+        if target is None:
+            return None
+        table, id_col, mode, time_col = target
+        scope = " WHERE status = 'active'" if mode == "archive" else ""
+        total = int(
+            (
+                await conn.execute(text(f"SELECT COUNT(*) FROM {table}{scope}"))
+            ).scalar_one()
+        )
+        overflow = total - int(max_rows)
+        aged = 0
+        cutoff: str | None = None
+        if time_col is not None and int(keep_days) > 0:
+            cutoff = (datetime.now(UTC) - timedelta(days=int(keep_days))).isoformat()
+            aged = int(
+                (
+                    await conn.execute(
+                        text(
+                            f"SELECT COUNT(*) FROM {table}{scope}"
+                            + (" AND " if scope else " WHERE ")
+                            + f"{time_col} < :cutoff"
+                        ),
+                        {"cutoff": cutoff},
+                    )
+                ).scalar_one()
+            )
+        return RetentionPlan(
+            name=name,
+            table=table,
+            id_col=id_col,
+            mode=mode,
+            scope=scope,
+            time_col=time_col,
+            total=total,
+            max_rows=int(max_rows),
+            keep_days=int(keep_days),
+            overflow=overflow,
+            aged=aged,
+            cutoff=cutoff,
+        )
+
     async def apply_retention(self) -> list[dict[str, Any]]:
         """Archive overflow rows; never silent-delete user memory without forget."""
         await self.ensure_defaults()
@@ -405,54 +507,17 @@ class RetentionStore:
         for name, max_rows, keep_days, enabled in pols:
             if not int(enabled):
                 continue
-            plan = _POLICY_TARGETS.get(name)
-            if plan is None:
-                continue
-            table, id_col, mode, time_col = plan
             async with self._engine.begin() as conn:
-                # Capacity pressure is about the *live* surface. Counting closed
-                # rows too would report overflow against rows nobody can read, and
-                # the candidate query below would rewrite `invalidated` as
-                # `archived` -- a ticket back to active, since restore only asks
-                # for status='archived' (audit O6).
-                scope = " WHERE status = 'active'" if mode == "archive" else ""
-                total = (
-                    await conn.execute(text(f"SELECT COUNT(*) FROM {table}{scope}"))
-                ).scalar_one()
-                overflow = int(total) - int(max_rows)
+                # The counting lives in ONE place (`plan`), so the preview the
+                # settings page shows and the run that actually sheds rows
+                # cannot disagree about what would go (retention §11: the user
+                # sees the impact before anything is removed).
+                plan = await self.plan(conn, name, max_rows, keep_days)
+                if plan is None:
+                    continue
+                table, id_col, mode, scope = plan.table, plan.id_col, plan.mode, plan.scope
+                overflow, aged = plan.overflow, plan.aged
                 count = 0
-
-                # Age rule (`keep_days`). The column existed and was selectable
-                # since the first retention slice but nothing ever read it, so an
-                # operator who set it got silence -- while the spec's §6 asks for
-                # exactly this ("a recent window keeps full traces"). Enforced
-                # here through the *same* per-mode handling as capacity, so no new
-                # deletion semantics are introduced: reflections are archived (row
-                # kept, status changed), traces are trimmed (derived diagnostics),
-                # and evidence is never touched (append-only, and it has no
-                # `created_at` -- hence the per-policy time column).
-                aged = 0
-                cutoff: str | None = None
-                if time_col is not None and int(keep_days) > 0:
-                    # ISO-8601 strings compare lexicographically in the same
-                    # order as the instants they encode, which is what the
-                    # capacity path already relies on when it orders by
-                    # `created_at`; so the cutoff is built in the same form.
-                    cutoff = (
-                        datetime.now(UTC) - timedelta(days=int(keep_days))
-                    ).isoformat()
-                    aged = int(
-                        (
-                            await conn.execute(
-                                text(
-                                    f"SELECT COUNT(*) FROM {table}{scope}"
-                                    + (" AND " if scope else " WHERE ")
-                                    + f"{time_col} < :cutoff"
-                                ),
-                                {"cutoff": cutoff},
-                            )
-                        ).scalar_one()
-                    )
                 if overflow <= 0 and aged <= 0:
                     count = 0
                 else:
@@ -478,7 +543,7 @@ class RetentionStore:
                         # so taking the oldest `_surplus_count(...)` is equivalent
                         # to the union; the arithmetic lives in one helper so the
                         # archive and trim paths cannot drift apart.
-                        limit = _surplus_count(total, max_rows, aged)
+                        limit = plan.limit
                         rows = (
                             await conn.execute(
                                 text(
@@ -530,7 +595,7 @@ class RetentionStore:
                         # nothing, and the trim silently does nothing) -- caught by
                         # tests/test_retention_maintenance.py, whose fixture dates
                         # its traces inside the 30-day default window.
-                        limit = _surplus_count(total, max_rows, aged)
+                        limit = plan.limit
                         result = await conn.execute(                            text(
                                 f"DELETE FROM {table} WHERE rowid IN ("
                                 f"  SELECT rowid FROM {table}"

@@ -24,6 +24,7 @@ from sora.application.activity_model_step import (
     ModelStepExecutor,
 )
 from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_should_run
+from sora.application.capacity import CapacityStore
 from sora.application.clock_recovery import ClockRecovery
 from sora.application.conversation import ConversationStore
 from sora.application.copresence import CoPresenceStore, JointAttentionStore, SharedActivityStore
@@ -740,6 +741,10 @@ async def assemble_runtime(
     # two of §8's four fields already have a home (companion_needs.rest and the
     # autonomy budget ledger), so this only projects them.
     energy = EnergyStore(engine, clock=clock)
+    # retention §4/§13: what the machine is storing, how fast that grows, and
+    # what a retention policy would shed. It only MEASURES (it never deletes
+    # anything), and it needs the paths because the bytes live in files.
+    capacity = CapacityStore(engine, paths)
     voice_profile = voice_profile_from_env()
     # voice_out/perceive route through the registry too (model-face-routing
     # §4.1): resolve_face returns the configured adapter or None, and None
@@ -886,6 +891,7 @@ async def assemble_runtime(
         energy=energy,
         life_day=life_day,
         clock_watch=clock_watch,
+        capacity=capacity,
         recognizer=recognizer,
         voice_profile=voice_profile,
         voice_profiles=list_voice_profiles(),

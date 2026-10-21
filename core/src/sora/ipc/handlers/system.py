@@ -162,6 +162,24 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def capacity_get(ctx: Any, envelope: Envelope) -> Envelope:
+    """What the machine is storing, how fast that grows, what could be cleaned.
+
+    retention §4/§13: the settings page shows the real numbers -- the bytes
+    by category, the growth measured over a window, and the forecast BAND
+    (§4: 预测不是承诺 ✓). It is a READ ✓: the preview says what a retention
+    policy would shed and **sheds nothing** ✓.
+    """
+
+    if ctx.capacity is None:
+        return make_error("unavailable", "capacity not initialized")
+    try:
+        report = await ctx.capacity.report()
+    except Exception:  # noqa: BLE001 - a failed measurement is "unknown", not a crash
+        return make_error("unavailable", "capacity read failed")
+    return make_conversation_event("capacity.state", report)
+
+
 HANDLERS = {
     CommandType.HELLO: hello,
     CommandType.HEALTH_GET: health_get,
@@ -170,4 +188,5 @@ HANDLERS = {
     CommandType.CORE_SNAPSHOT: core_snapshot,
     CommandType.MODEL_PROFILES: model_profiles,
     CommandType.DIAG_GET: diag_get,
+    CommandType.CAPACITY_GET: capacity_get,
 }

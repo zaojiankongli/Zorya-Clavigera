@@ -175,6 +175,10 @@ class CommandType(StrEnum):
     MIGRATION_PREPARE = "migration.prepare"
     MIGRATION_VERIFY = "migration.verify"
     DIAG_GET = "diag.get"
+    #: retention §4/§13: what the machine is storing, how fast that grows, and
+    #: what a retention policy would shed. A READ: it measures and it never
+    #: deletes anything.
+    CAPACITY_GET = "capacity.get"
 
 
 class EventType(StrEnum):
