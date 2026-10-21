@@ -63,7 +63,9 @@ function startEdit(item: TemporalRitual) {
   editing.value = item.ritual_id;
   editTitle.value = item.title;
   editHint.value = item.schedule_hint || "daily";
-  editAt.value = "";
+  // Prefill with the hour it actually comes round, so the form starts from
+  // the truth rather than from an empty box.
+  editAt.value = localTime(item.scheduled_for);
 }
 
 async function saveEdit() {
@@ -83,6 +85,25 @@ async function saveEdit() {
 function when(iso: string | null) {
   return (iso || "").slice(0, 10);
 }
+
+// When it comes round, in this machine's local time. "Every day at nine" is a
+// nine o'clock promise: if the card only showed a date, nobody could check
+// that the promise is still being kept.
+function localTime(iso: string | null) {
+  if (!iso) return "";
+  const moment = new Date(iso);
+  if (Number.isNaN(moment.getTime())) return "";
+  return (
+    String(moment.getHours()).padStart(2, "0") + ":" + String(moment.getMinutes()).padStart(2, "0")
+  );
+}
+
+function whenText(iso: string | null) {
+  const day = when(iso);
+  const clock = localTime(iso);
+  if (!day) return "";
+  return clock ? day + " " + clock : day;
+}
 </script>
 
 <template>
@@ -96,7 +117,7 @@ function when(iso: string | null) {
         data-testid="temporal-ritual"
       >
         <span class="ritual-text">{{ item.title }}</span>
-        <span class="ritual-when">{{ when(item.scheduled_for) }}</span>
+        <span class="ritual-when">{{ whenText(item.scheduled_for) }}</span>
         <span v-if="item.due" class="ritual-flag" data-testid="temporal-ritual-due">到点了</span>
         <span v-else-if="item.missed" class="ritual-flag" data-testid="temporal-ritual-missed">上次没做</span>
         <span class="ritual-actions">
