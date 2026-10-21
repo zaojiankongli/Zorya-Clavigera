@@ -465,6 +465,54 @@ async def temporal_ritual_confirm(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def temporal_ritual_skip(ctx: Any, envelope: Envelope) -> Envelope:
+    """Skip this one (temporal-rituals §8: a ritual must be skippable).
+
+    Skipping is not failing. It closes the occurrence, the chain continues,
+    and nobody is asked about it again.
+    """
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    occurrence_id = str(envelope.payload.get("occurrence_id", ""))
+    ritual_id = str(envelope.payload.get("ritual_id", ""))
+    if occurrence_id:
+        skipped = await ctx.temporal.skip_occurrence(occurrence_id)
+    elif ritual_id:
+        skipped = await ctx.temporal.skip_current(ritual_id)
+    else:
+        return make_error("invalid_request", "a skip needs a ritual")
+    return make_conversation_event(
+        "temporal.state",
+        {"skipped": skipped, "rituals": await ctx.temporal.ritual_overview()},
+    )
+
+
+async def temporal_ritual_pause(ctx: Any, envelope: Envelope) -> Envelope:
+    """Set it down for now (temporal-rituals §8: pausable)."""
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    paused = await ctx.temporal.set_ritual_paused(
+        str(envelope.payload.get("ritual_id", "")), True
+    )
+    return make_conversation_event(
+        "temporal.state",
+        {"paused": paused, "rituals": await ctx.temporal.ritual_overview()},
+    )
+
+
+async def temporal_ritual_resume(ctx: Any, envelope: Envelope) -> Envelope:
+    """Pick it up again."""
+    if ctx.temporal is None:
+        return make_error("unavailable", "temporal not initialized")
+    resumed = await ctx.temporal.set_ritual_paused(
+        str(envelope.payload.get("ritual_id", "")), False
+    )
+    return make_conversation_event(
+        "temporal.state",
+        {"resumed": resumed, "rituals": await ctx.temporal.ritual_overview()},
+    )
+
+
 async def reflection_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.reflection is None:
         return make_error("unavailable", "reflection not initialized")
@@ -548,6 +596,9 @@ HANDLERS = {
     CommandType.TEMPORAL_RITUAL_LIST: temporal_ritual_list,
     CommandType.TEMPORAL_RITUAL_CREATE: temporal_ritual_create,
     CommandType.TEMPORAL_RITUAL_CONFIRM: temporal_ritual_confirm,
+    CommandType.TEMPORAL_RITUAL_SKIP: temporal_ritual_skip,
+    CommandType.TEMPORAL_RITUAL_PAUSE: temporal_ritual_pause,
+    CommandType.TEMPORAL_RITUAL_RESUME: temporal_ritual_resume,
     CommandType.REFLECTION_LIST: reflection_list,
     CommandType.REFLECTION_INDUCT: reflection_induct,
     CommandType.REFLECTION_CANDIDATES: reflection_candidates,

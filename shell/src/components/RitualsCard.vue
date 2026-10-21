@@ -1,0 +1,123 @@
+<script setup lang="ts">
+import { ref } from "vue";
+import { RefreshCw } from "@lucide/vue";
+import type { TemporalRitual } from "../composables/useCompanion";
+
+// 「你们定过的仪式」：something repeatable that both of you agreed on
+// (temporal-rituals §8).
+//
+// The card is always here: the form is how a ritual gets agreed on, and a
+// card that only appears once there is something is a card you can never
+// fill.
+//
+// Skipping is not failing (§8): 「这次跳过」 closes this one and the ritual
+// carries on. 「先不做了」 sets it down -- and then she stops asking about it.
+const props = defineProps<{
+  rituals: TemporalRitual[];
+  busy?: boolean;
+  error?: string;
+  add: (title: string, scheduleHint?: string) => void | Promise<boolean>;
+  confirm: (ritualId: string) => void | Promise<boolean>;
+  skip: (ritualId: string) => void | Promise<boolean>;
+  pause: (ritualId: string) => void | Promise<boolean>;
+}>();
+
+const draft = ref("");
+const hint = ref("daily");
+
+async function submit() {
+  const text = draft.value.trim();
+  if (!text) return;
+  const ok = await props.add(text, hint.value);
+  // Only clear it when the row really landed -- a failed write must not look
+  // like a lost sentence.
+  if (ok) draft.value = "";
+}
+
+function when(iso: string | null) {
+  return (iso || "").slice(0, 10);
+}
+</script>
+
+<template>
+  <section class="ritual-card" data-testid="temporal-rituals">
+    <p class="ritual-title"><RefreshCw :size="14" /> 你们定过的仪式</p>
+    <ul v-if="rituals.length" class="ritual-list" data-testid="temporal-ritual-list">
+      <li
+        v-for="item in rituals"
+        :key="item.ritual_id"
+        class="ritual-item"
+        data-testid="temporal-ritual"
+      >
+        <span class="ritual-text">{{ item.title }}</span>
+        <span class="ritual-when">{{ when(item.scheduled_for) }}</span>
+        <span v-if="item.due" class="ritual-flag" data-testid="temporal-ritual-due">到点了</span>
+        <span v-else-if="item.missed" class="ritual-flag" data-testid="temporal-ritual-missed">上次没做</span>
+        <span class="ritual-actions">
+          <button
+            class="ritual-action"
+            type="button"
+            data-testid="temporal-ritual-confirm"
+            :disabled="busy"
+            @click="confirm(item.ritual_id)"
+          >做过了</button>
+          <button
+            class="ritual-action"
+            type="button"
+            data-testid="temporal-ritual-skip"
+            :disabled="busy"
+            @click="skip(item.ritual_id)"
+          >这次跳过</button>
+          <button
+            class="ritual-action"
+            type="button"
+            data-testid="temporal-ritual-pause"
+            :disabled="busy"
+            @click="pause(item.ritual_id)"
+          >先不做了</button>
+        </span>
+      </li>
+    </ul>
+    <p v-else class="ritual-empty">还没定过什么。定一件你们会一起做的事。</p>
+    <div class="ritual-form">
+      <input
+        v-model="draft"
+        class="ritual-input"
+        type="text"
+        data-testid="temporal-ritual-input"
+        placeholder="定一件你们会一起做的事"
+        @keyup.enter="submit"
+      />
+      <select v-model="hint" class="ritual-hint" data-testid="temporal-ritual-hint">
+        <option value="daily">每天</option>
+        <option value="weekly">每周</option>
+      </select>
+      <button
+        class="ritual-action ritual-add"
+        type="button"
+        data-testid="temporal-ritual-add"
+        :disabled="busy || !draft.trim()"
+        @click="submit"
+      >定下</button>
+    </div>
+    <p v-if="error" class="ritual-error" data-testid="temporal-ritual-error">{{ error }}</p>
+  </section>
+</template>
+
+<style scoped>
+.ritual-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; flex: none; }
+.ritual-title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
+.ritual-list { margin: 0 0 6px; padding: 0; list-style: none; display: grid; gap: 4px; }
+.ritual-item { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.6; flex-wrap: wrap; }
+.ritual-text { min-width: 0; overflow-wrap: anywhere; }
+.ritual-when { flex: none; font-size: 10px; color: var(--muted); }
+.ritual-flag { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; }
+.ritual-actions { flex: none; display: inline-flex; gap: 4px; margin-left: auto; }
+.ritual-empty { margin: 0 0 6px; font-size: 11px; color: var(--muted); }
+.ritual-form { display: flex; gap: 6px; flex-wrap: wrap; }
+.ritual-input { flex: 1 1 60px; min-width: 0; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
+.ritual-hint { flex: none; font-size: 11px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.ritual-action { flex: none; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.ritual-action:disabled { opacity: 0.6; cursor: default; }
+.ritual-error { margin: 6px 0 0; font-size: 11px; color: var(--danger, #b3261e); }
+</style>

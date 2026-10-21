@@ -139,6 +139,31 @@ class TemporalRitualStore:
             "scheduled_for": start,
         }
 
+    async def _queue_next(
+        self, conn: Any, ritual_id: str, scheduled_for: str, hint: str
+    ) -> None:
+        """The next moment of a ritual, in the same transaction that closed one.
+
+        A ritual is repeatable (temporal-rituals §8), so every way of closing
+        an occurrence -- done, skipped, missed -- leaves the next one queued.
+        One place does that, so the three ways cannot drift apart.
+        """
+        await conn.execute(
+            text(
+                """
+                INSERT INTO ritual_occurrences
+                    (occurrence_id, ritual_id, scheduled_for, state, note, created_at)
+                VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
+                """
+            ),
+            {
+                "oid": str(uuid.uuid4()),
+                "rid": ritual_id,
+                "sf": self._next_moment(hint, scheduled_for),
+                "ts": self._now_iso(),
+            },
+        )
+
     def _is_expired(self, stamp: str | None, now: datetime) -> bool:
         """How late is late -- one definition, used by the sweep and the prompt.
 
@@ -216,21 +241,7 @@ class TemporalRitualStore:
                 )
                 # Doing one does not end the ritual (temporal-rituals §8): the
                 # next one is already on the calendar.
-                await conn.execute(
-                    text(
-                        """
-                        INSERT INTO ritual_occurrences
-                            (occurrence_id, ritual_id, scheduled_for, state, note, created_at)
-                        VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
-                        """
-                    ),
-                    {
-                        "oid": str(uuid.uuid4()),
-                        "rid": row[0],
-                        "sf": self._next_moment(row[2], row[1]),
-                        "ts": self._now_iso(),
-                    },
-                )
+                await self._queue_next(conn, row[0], row[1], row[2])
         return {"occurrence_id": occurrence_id, "state": "completed"}
 
     async def ritual_overview(self) -> list[dict[str, Any]]:
@@ -304,6 +315,97 @@ class TemporalRitualStore:
                 )
         return overview
 
+    async def skip_occurrence(self, occurrence_id: str, note: str = "") -> dict[str, Any]:
+        """This one is skipped (temporal-rituals §8: a ritual must be skippable).
+
+        Skipping is not failing: the occurrence is closed, the chain
+        continues, and nobody is asked about it again. That is the whole
+        point of a ritual being skippable -- the alternative is a ritual you
+        can only break.
+        """
+        async with self._engine.begin() as conn:
+            res = await conn.execute(
+                text(
+                    "UPDATE ritual_occurrences SET state = 'skipped', note = :n "
+                    "WHERE occurrence_id = :id AND state = 'pending'"
+                ),
+                {"n": note, "id": occurrence_id},
+            )
+            if not int(res.rowcount or 0):
+                return {"occurrence_id": occurrence_id, "state": "not_pending"}
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT o.ritual_id, o.scheduled_for, r.schedule_hint "
+                        "FROM ritual_occurrences o JOIN rituals r ON r.ritual_id = o.ritual_id "
+                        "WHERE o.occurrence_id = :id"
+                    ),
+                    {"id": occurrence_id},
+                )
+            ).first()
+            if row:
+                await self._queue_next(conn, row[0], row[1], row[2])
+        return {"occurrence_id": occurrence_id, "state": "skipped"}
+
+    async def set_ritual_paused(self, ritual_id: str, paused: bool) -> bool:
+        """Pause it, or pick it up again (temporal-rituals §8: pausable).
+
+        A paused ritual is not an active one, so it leaves the prompt and the
+        list -- the person is not asked about something they set down.
+        """
+        async with self._engine.begin() as conn:
+            res = await conn.execute(
+                text(
+                    "UPDATE rituals SET status = :s WHERE ritual_id = :id"
+                ),
+                {"s": "paused" if paused else "active", "id": ritual_id},
+            )
+            if not int(res.rowcount or 0):
+                return False
+            if not paused:
+                # Picking it up again needs an open occurrence, or there is
+                # nothing to be asked about and nothing to confirm.
+                row = (
+                    await conn.execute(
+                        text(
+                            "SELECT occurrence_id FROM ritual_occurrences "
+                            "WHERE ritual_id = :r AND state = 'pending' LIMIT 1"
+                        ),
+                        {"r": ritual_id},
+                    )
+                ).first()
+                if row is None:
+                    hint = (
+                        await conn.execute(
+                            text("SELECT schedule_hint FROM rituals WHERE ritual_id = :r"),
+                            {"r": ritual_id},
+                        )
+                    ).first()
+                    await self._queue_next(
+                        conn,
+                        ritual_id,
+                        self._now_iso(),
+                        hint[0] if hint else "daily",
+                    )
+        return True
+
+    async def skip_current(self, ritual_id: str, note: str = "") -> dict[str, Any]:
+        """Skip the occurrence that is open right now."""
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT occurrence_id FROM ritual_occurrences "
+                        "WHERE ritual_id = :r AND state = 'pending' "
+                        "ORDER BY scheduled_for DESC LIMIT 1"
+                    ),
+                    {"r": ritual_id},
+                )
+            ).first()
+        if row is None:
+            return {"occurrence_id": "", "state": "none"}
+        return await self.skip_occurrence(row[0], note=note)
+
     async def confirm_current(self, ritual_id: str, note: str = "") -> dict[str, Any]:
         """Confirm the occurrence that is open right now.
 
@@ -359,21 +461,7 @@ class TemporalRitualStore:
                     # Missing one does not end the ritual either (§8/§13), and
                     # the next moment is counted from now -- so being away for
                     # days does not build a backlog of missed moments.
-                    await conn.execute(
-                        text(
-                            """
-                            INSERT INTO ritual_occurrences
-                                (occurrence_id, ritual_id, scheduled_for, state, note, created_at)
-                            VALUES (:oid, :rid, :sf, 'pending', NULL, :ts)
-                            """
-                        ),
-                        {
-                            "oid": str(uuid.uuid4()),
-                            "rid": rid,
-                            "sf": self._next_moment(hint, sf),
-                            "ts": self._now_iso(),
-                        },
-                    )
+                    await self._queue_next(conn, rid, sf, hint)
                     missed.append(
                         {
                             "occurrence_id": oid,

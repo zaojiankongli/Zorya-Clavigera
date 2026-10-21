@@ -604,6 +604,22 @@ browser = await chromium.launch({ headless: true });
   await landmarkCard.getByTestId("temporal-landmark-remove").first().click();
   await landmarkRows.first().waitFor({ state: "detached", timeout: 20000 });
   passed("and a moment you want to take back can be taken back");
+
+  // --- a ritual you agreed on can be skipped, and set down (P-72) ---
+  //
+  // temporal-rituals §8: a ritual must be skippable, pausable and modifiable.
+  // Without those, a ritual is something you can only break -- and then she
+  // asks about it again every day.
+  const ritualCard = page.getByTestId("temporal-rituals");
+  await ritualCard.waitFor({ timeout: 20000 });
+  await ritualCard.getByTestId("temporal-ritual-input").fill("每天早安");
+  await ritualCard.getByTestId("temporal-ritual-add").click();
+  await ritualCard.getByText("每天早安", { exact: false }).waitFor({ timeout: 20000 });
+  passed("a ritual you agreed on is visible");
+  await ritualCard.getByTestId("temporal-ritual-skip").first().click();
+  await ritualCard.getByTestId("temporal-ritual-pause").first().click();
+  await ritualCard.getByText("每天早安", { exact: false }).waitFor({ state: "detached", timeout: 20000 });
+  passed("and it can be skipped, and set down");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.

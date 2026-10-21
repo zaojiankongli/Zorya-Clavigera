@@ -161,6 +161,20 @@ export type TemporalLandmark = {
   occurred_at: string;
 };
 
+// A ritual you agreed on (temporal-rituals §8): something repeatable that
+// both of you accepted. Core keeps it, asks about it, and can be told to
+// leave it alone (P-71).
+export type TemporalRitual = {
+  ritual_id: string;
+  title: string;
+  schedule_hint: string;
+  occurrence_id: string | null;
+  scheduled_for: string | null;
+  state: string;
+  due: boolean;
+  missed: boolean;
+};
+
 export type InnerThought = {
   thought_id: string;
   kind: string;
@@ -492,6 +506,72 @@ export function useCompanion() {
       return true;
     } catch (cause) {
       landmarkError.value = describeTechnicalFailure("这一条没能收起来", cause);
+      return false;
+    }
+  }
+
+  // The rituals you agreed on (temporal-rituals §8). Core keeps them and
+  // asks about them (P-71); the shell mirrors the list and can drive them.
+  const rituals = ref<TemporalRitual[]>([]);
+  const ritualError = ref("");
+
+  async function refreshRituals() {
+    try {
+      const reply = await send("temporal.ritual.list", {}, ["temporal.state"]);
+      rituals.value = (reply.payload.rituals as TemporalRitual[] | undefined) ?? [];
+    } catch {
+      // A side surface: a failed read must not break the chat.
+      rituals.value = [];
+    }
+  }
+
+  /** Agree on one: something repeatable that both of you accepted (§8). */
+  async function addRitual(title: string, scheduleHint = "daily") {
+    const text = title.trim();
+    if (!text) return false;
+    ritualError.value = "";
+    try {
+      await send(
+        "temporal.ritual.create",
+        { title: text, schedule_hint: scheduleHint },
+        ["temporal.state"],
+      );
+      await refreshRituals();
+      return true;
+    } catch (cause) {
+      ritualError.value = describeTechnicalFailure("这个仪式没能定下来", cause);
+      return false;
+    }
+  }
+
+  /** Say it happened. */
+  async function confirmRitual(ritualId: string) {
+    return _ritualCall("temporal.ritual.confirm", { ritual_id: ritualId }, "这一次没能记下来");
+  }
+
+  /** Skip this one -- skipping is not failing (§8). */
+  async function skipRitual(ritualId: string) {
+    return _ritualCall("temporal.ritual.skip", { ritual_id: ritualId }, "这一次没能跳过");
+  }
+
+  /** Set it down for now (§8: a ritual must be pausable). */
+  async function pauseRitual(ritualId: string) {
+    return _ritualCall("temporal.ritual.pause", { ritual_id: ritualId }, "这个仪式没能暂停");
+  }
+
+  /** Pick it up again. */
+  async function resumeRitual(ritualId: string) {
+    return _ritualCall("temporal.ritual.resume", { ritual_id: ritualId }, "这个仪式没能继续");
+  }
+
+  async function _ritualCall(type: string, payload: Record<string, unknown>, problem: string) {
+    ritualError.value = "";
+    try {
+      await send(type, payload, ["temporal.state"]);
+      await refreshRituals();
+      return true;
+    } catch (cause) {
+      ritualError.value = describeTechnicalFailure(problem, cause);
       return false;
     }
   }
@@ -1293,18 +1373,27 @@ export function useCompanion() {
         initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, 20);
         void arbitrateInitiatives(fresh);
       }
-    } else if (reply.type === "culture.state" || reply.type === "culture.updated") {
-      // A meme was declared or taken back. Re-read the list from Core.
+    } else if ((reply.type === "culture.state" || reply.type === "culture.updated") && !reply.reply_to) {
+      // A meme was declared or taken back -- in another window, or by a turn
+      // of Core's own. ONLY the broadcast counts: the reply to our own
+      // culture.meme.list carries the same type, and reacting to it would
+      // make every list read trigger another one (the goal.state branch
+      // above already carries that guard, for the same reason).
       void refreshCultureMemes();
-    } else if (reply.type === "temporal.state") {
-      // A landmark was recorded (here or in another window). Re-read the
-      // list from Core -- the card must not keep showing a stale one.
+    } else if (reply.type === "temporal.state" && !reply.reply_to) {
+      // A landmark was recorded (here or in another window), or a ritual
+      // moved. Re-read both from Core -- the cards must not keep showing
+      // a stale one. ONLY the broadcast counts: our own list reply carries
+      // the same type, and reacting to it would make every read trigger
+      // another one (the goal.state branch above says why).
       void refreshLandmarks();
-    } else if (reply.type === "inner.state") {
+      void refreshRituals();
+    } else if (reply.type === "inner.state" && !reply.reply_to) {
       // Another window changed her private space (she let something out, or
       // took it back). Re-read it -- the card must not keep showing a state
       // that is no longer true. The payload carries the two LISTS, never the
-      // text of a thought: the text only leaves through the gate.
+      // text of a thought: the text only leaves through the gate. ONLY the
+      // broadcast counts (same reason as the goal.state branch above).
       void refreshInnerThoughts();
     } else if (reply.type === "life.snapshot_changed") {
       // §A3: pushed only on change; never a command reply.
@@ -1349,6 +1438,7 @@ export function useCompanion() {
             // The same for the moments we went through together: they are
             // already in Core's store, so read them once the link is up.
             void refreshLandmarks();
+            void refreshRituals();
             void request("presentation.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
@@ -1614,6 +1704,8 @@ export function useCompanion() {
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
     landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
+    rituals, ritualError, refreshRituals, addRitual,
+    confirmRitual, skipRitual, pauseRitual, resumeRitual,
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,
