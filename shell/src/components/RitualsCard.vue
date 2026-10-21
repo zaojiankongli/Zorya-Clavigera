@@ -104,6 +104,14 @@ function whenText(iso: string | null) {
   if (!day) return "";
   return clock ? day + " " + clock : day;
 }
+
+// How often it comes round. Without it "每天早安" and "每周复盘" look the
+// same on the card: two different promises, one line each.
+function cadence(hint: string | null) {
+  const value = (hint || "").trim().toLowerCase();
+  if (value.startsWith("weekly") || value === "week" || value === "每周") return "每周";
+  return "每天";
+}
 </script>
 
 <template>
@@ -117,7 +125,7 @@ function whenText(iso: string | null) {
         data-testid="temporal-ritual"
       >
         <span class="ritual-text">{{ item.title }}</span>
-        <span class="ritual-when">{{ whenText(item.scheduled_for) }}</span>
+        <span class="ritual-when">{{ cadence(item.schedule_hint) }} · {{ whenText(item.scheduled_for) }}</span>
         <span v-if="item.due" class="ritual-flag" data-testid="temporal-ritual-due">到点了</span>
         <span v-else-if="item.missed" class="ritual-flag" data-testid="temporal-ritual-missed">上次没做</span>
         <span class="ritual-actions">
