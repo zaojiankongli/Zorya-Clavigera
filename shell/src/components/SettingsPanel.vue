@@ -38,6 +38,66 @@ type DiagState = {
   uptime_ms: number;
 };
 
+type CapacityStorage = {
+  sqlite_bytes: number;
+  wal_bytes: number;
+  objects_bytes: number;
+  resources_bytes: number;
+  cache_bytes: number;
+  logs_bytes: number;
+  backups_bytes: number;
+  staging_bytes: number;
+  total_bytes: number;
+};
+
+type CapacityGrowth = {
+  window_days: number;
+  measured_from: string;
+  measured_to: string;
+  days_measured: number;
+  daily_events_low: number;
+  daily_events_mid: number;
+  daily_events_high: number;
+  daily_rows_low: number;
+  daily_rows_mid: number;
+  daily_rows_high: number;
+  bytes_per_row: number;
+  daily_bytes_low: number;
+  daily_bytes_mid: number;
+  daily_bytes_high: number;
+  one_year_bytes_low: number;
+  one_year_bytes_high: number;
+  five_year_bytes_low: number;
+  five_year_bytes_high: number;
+  source_rows: number;
+  derived_rows: number;
+  derived_node_ratio: number;
+  asset_bytes: number;
+  audio_bytes: number;
+  image_bytes: number;
+  not_measured: Record<string, string>;
+};
+
+type CapacityPreviewRow = {
+  policy: string;
+  table: string;
+  mode: string;
+  total_rows: number;
+  max_rows: number;
+  keep_days: number;
+  would_remove: number;
+  over_capacity: number;
+  aged_out: number;
+  cutoff: string | null;
+};
+
+type CapacityState = {
+  storage: CapacityStorage;
+  growth: CapacityGrowth;
+  retention_preview: CapacityPreviewRow[];
+  generated_at: string;
+};
+
 type BackupItem = {
   backup_id: string;
   created_at: string;
@@ -77,6 +137,7 @@ const error = ref<string | null>(null);
 const busy = ref(false);
 
 const diag = ref<DiagState | null>(null);
+const capacity = ref<CapacityState | null>(null);
 const backups = ref<BackupItem[]>([]);
 const lastVerify = ref<Record<string, unknown> | null>(null);
 const restoreConfirm = ref(false);
@@ -117,6 +178,37 @@ const loadDiag = () =>
     const msg = await props.send("diag.get", {}, ["diag.state"]);
     diag.value = msg.payload as unknown as DiagState;
   });
+
+const loadCapacity = () =>
+  run(async () => {
+    const msg = await props.send("capacity.get", {}, ["capacity.state"]);
+    capacity.value = msg.payload as unknown as CapacityState;
+  });
+
+// Bytes the way a person reads them: the number is real, the unit is a
+// convenience.
+function fmtBytes(bytes: number): string {
+  if (!Number.isFinite(bytes) || bytes <= 0) return "0 B";
+  const units = ["B", "KB", "MB", "GB", "TB"];
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < units.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(unit === 0 ? 0 : 1)} ${units[unit]}`;
+}
+
+// The forecast is a band, not a promise (retention §4: 预测不是承诺).
+function forecastBand(
+  growth: CapacityGrowth,
+  key: "one_year" | "five_year",
+): string {
+  const low = key === "one_year" ? growth.one_year_bytes_low : growth.five_year_bytes_low;
+  const high = key === "one_year" ? growth.one_year_bytes_high : growth.five_year_bytes_high;
+  if (low === high) return fmtBytes(high);
+  return `${fmtBytes(low)} ~ ${fmtBytes(high)}`;
+}
 
 const loadBackups = () =>
   run(async () => {
@@ -306,6 +398,46 @@ function fmtTime(iso: string): string {
       <p class="muted">
         {{ diag.data_dir }} · 运行 {{ Math.round(diag.uptime_ms / 1000) }}s · vec
         {{ diag.sqlite_vec ?? "n/a" }}
+      </p>
+    </template>
+  </section>
+
+  <section v-show="mode !== 'memory'" class="settings-section">
+    <h2>设置 · 容量与增长</h2>
+    <div class="row">
+      <button type="button" :disabled="!canOperate" @click="loadCapacity">
+        读取容量
+      </button>
+    </div>
+    <template v-if="capacity">
+      <p>
+        共 {{ fmtBytes(capacity.storage.total_bytes) }} · 数据库
+        {{ fmtBytes(capacity.storage.sqlite_bytes) }} · 对象
+        {{ fmtBytes(capacity.storage.objects_bytes) }} · 缓存
+        {{ fmtBytes(capacity.storage.cache_bytes) }} · 日志
+        {{ fmtBytes(capacity.storage.logs_bytes) }}
+      </p>
+      <p class="muted">
+        每天 {{ capacity.growth.daily_rows_mid }} 行（最近
+        {{ capacity.growth.days_measured }} 天的真实行率）· 一年约
+        {{ forecastBand(capacity.growth, "one_year") }} · 五年约
+        {{ forecastBand(capacity.growth, "five_year") }}
+      </p>
+      <p class="muted">
+        这是按现在的行率外推的预测，不是承诺；用法一变就要重算。
+      </p>
+      <ul>
+        <li v-for="row in capacity.retention_preview" :key="row.policy">
+          {{ row.policy }}：现有 {{ row.total_rows }} 行 · 保留上限
+          {{ row.max_rows }} 行 · 会清掉 {{ row.would_remove }} 行
+        </li>
+      </ul>
+      <p
+        v-for="(reason, key) in capacity.growth.not_measured"
+        :key="key"
+        class="muted"
+      >
+        {{ key }}：量不到 —— {{ reason }}
       </p>
     </template>
   </section>
