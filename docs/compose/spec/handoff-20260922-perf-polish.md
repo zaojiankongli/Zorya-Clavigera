@@ -10590,3 +10590,42 @@ temporal-rituals §6 的重逢策略**分三档** ✓：短暂自然继续 ✓�
 没有新表 ✓、没有动协议 ✓。
 
 详见 `docs/compose/spec/temporal-absence-tiers-20260721.md`。
+
+## 6.268 另一种缺席：你在、app 也开着、你走了（2026-07-21）
+
+temporal-rituals §6：缺席长度影响重逢内容的丰富度，**不直接降低关系**。
+
+P-74 量的那个「缺席」是**app 没跑的那段时间**——而**桌面端那个常开的 app 恰好就是「你走了但 app
+一直在」这种情况**。真正的「你不在」是**你们多久没说话**。
+
+**修法**：**对话的沉默也是缺席**（上一句消息到这一句之间有多久）；**实时算**：在**沉默之后的第一句**说，
+**下一句就不说了**（重逢是一个时刻）；**app 没跑的那段仍然算**（§5 的 operational gap），两者取
+**更长的那个**。
+
+**读数**：tests/test_temporal_silence_absence.py **4 项** ✓；全量 pytest **3375 passed, 9 skipped, 2
+warnings in 1131.96s** ✓（exit 0 ✓，树在跑前跑后都干净 ✓）。
+
+**边界**：**只看这一条对话** ✓；**只看「上一句」** ✓；**app 没跑那一档**仍然靠「回来后的头一个钟头」
+压着 ✓，这一档靠**沉默被打破**压着 ✓；**没有动协议、没有新表、没有迁移** ✓（messages.created_at 与
+idx_messages_created_at **早就在**，这一片只是去读它 ✓）。
+
+详见 `docs/compose/spec/temporal-silence-absence-20260721.md`。
+
+## 6.269 验数：P-77 那条每轮的查询，用整套 perf 门量过（2026-07-21）
+
+P-77 为了量「你们的沉默」**每轮**多跑一条查询。AGENTS.md 写着改到热路径就跑
+`scripts/perf_all.py`——所以这一片**先量再走**。
+
+**读数**：整套 perf 门 **36/36 通过**，`PERF_ALL_OK`，**0 个 gating failure**。
+与这一片直接相关的：`perf_baseline`（**每轮的 SQL 语句条数**）、`explain_hotpaths`
+（**查询计划走热路径索引**）、`db_growth`（**每轮新增的行与字节**）、`session_stability`
+（**400 轮**）、`prompt_assembly`（**提示装配仍然串行**）、`turn_cost` / `first_token` /
+`cancel_latency` / `loop_lag` / `startup_time`。**真浏览器那几条也过**（`appearance` 含 390px 布局、
+`inner_space`、`e2e_life_project`、`e2e_model_failure`、`e2e_copresence_shared`、
+`verify_shell_visibility` 一次真的启动）。
+
+**边界**：**冻结包是旧的**——门自己标出来了（那个 exe 比源码早 15.3 小时），所以这一轮**验的是旧
+打包的行为**；**重新打包才能验新的**，这一片没有做。**每轮多一条查询**这件事没有被消掉——它走
+索引、只一行，但**它是每轮都有的**；哪天它变贵了，该消掉的是**它**。
+
+详见 `docs/compose/spec/perf-gate-p78-20260721.md`。
