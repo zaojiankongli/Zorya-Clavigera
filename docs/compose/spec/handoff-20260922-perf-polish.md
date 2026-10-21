@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**3378 passed, 9 skipped, 2 warnings in 1174.52s (0:19:34)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3384 → 3387 → 3387 ✅，**没有一项倒退** ✅；这是这一系列里第一次动 **activity 执行那一层** ✅（并发/超时那一块，回归容易藏 ✅），整套现有的 activity 套件**全部原样通过** ✅）。
+- 全量 pytest：**3381 passed, 9 skipped, 2 warnings in 1136.94s (0:18:56)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3387 → 3390 → 3390 ✅，**没有一项倒退** ✅；这一片改的是 **shell/src/App.vue** ✅，**有 11 个 Python 测试文件读它** ✅（渲染出来的 status.error 与它的 .error 规则 ✅、对话区的标题与副标题 ✅、等待提示 ✅、约定／私处／目标／主动／技能／webview 那些面 ✅）——**全部原样通过** ✅，所以手机上的布局改动**没有碰到任何一条被钉住的 App.vue 契约** ✅）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10693,7 +10693,7 @@ temporal-rituals §5 第 4 步：「**对真实任务标记 paused，不补造�
 
 **读数**：tests/test_mobile_shared_things.py **3 项** ✓；真浏览器 appearance **14 步** ✓（**含 390px
 布局那道** ✓）；inner-space **31 步** ✓；`scripts/shell_build.py` **SHELL_BUILD_OK** ✓；ruff 全范围 All
-checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest 见下。
+checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest **3381 passed, 9 skipped, 2 warnings in 1136.94s (0:18:56)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅；总数 3387 → 3390 → 3390 ✅，**没有一项倒退** ✅；这一片改的是 **shell/src/App.vue** ✅，**有 11 个 Python 测试文件读它** ✅（渲染出来的 status.error 与它的 .error 规则 ✅、对话区的标题与副标题 ✅、等待提示 ✅、约定／私处／目标／主动／技能／webview 那些面 ✅）——**全部原样通过** ✅，所以手机上的布局改动**没有碰到任何一条被钉住的 App.vue 契约** ✅）。
 
 **边界**：**真手机没有量过** ✓（读数来自桌面浏览器的 390px 视口 ✓）；**那个展开／收起是纯 CSS 的** ✓
 （**没有状态可编程** ✓，切到手机或转屏时勾选状态**跟着那个勾选框走** ✓）；**手机上那些卡浮起来时盖住
