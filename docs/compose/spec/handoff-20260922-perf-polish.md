@@ -2407,7 +2407,7 @@ Verification 与本次全量结果见 `provider-status-security-20260923.md`；�
 
 ## 6.14 最终离线验证与文档校准（2026-09-24）
 
-- 全量 pytest：**643 passed**，2 个上游 Starlette/httpx 弃用警告；定向
+- 全量 pytest：**3360 passed, 9 skipped, 2 warnings in 1089.14s (0:18:09)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3362 → 3369 → 3369 ✓，**没有一项倒退** ✓）。
   `test_evaluation.py`：24 passed；Ruff 全范围通过。
 - 完整 `eval_all`：7 项离线 PASS、2 项 Provider SKIP，168 passed / 0 failed；
   报告 `core/dist/eval-report-verified-20260924.json`。Provider 默认跳过，未触网。
@@ -10531,8 +10531,8 @@ temporal-rituals §5：「**计算 operational gap**」 ✓、「**生成 Reunio
   头一个钟头里说** ✓（重逢是一个**时刻** ✓）；
 - **那一行的三条不许** ✓：不施压 ✓、不声称你不在的时候她做过什么 ✓、不倾倒积压 ✓。
 
-**读数**：tests/test_temporal_absence.py **6 项** ✓；tests/test_prompt_registry.py **重新钉**过 ✓；
-ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；协议零漂移 ✓；全量 pytest 见下。
+**读数**：tests/test_temporal_absence.py **7 项** ✓；tests/test_prompt_registry.py **重新钉**过 ✓；
+ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；协议零漂移 ✓；全量 pytest **3360 passed, 9 skipped, 2 warnings in 1089.14s (0:18:09)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3362 → 3369 → 3369 ✓，**没有一项倒退** ✓）。
 
 **边界**：**只有「系统不在」这一种缺席** ✓（「你在、app 也开着、你走了」测不到 ✓）；**「你为什么
 不在」还不知道** ✓（你说了才算 ✓，没有人替你猜 ✓）；**重逢那句话只是提示里的一行** ✓（她说不说
