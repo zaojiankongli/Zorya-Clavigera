@@ -28,6 +28,7 @@ from sora.application.capacity import CapacityStore
 from sora.application.clock_recovery import ClockRecovery
 from sora.application.conversation import ConversationStore
 from sora.application.copresence import CoPresenceStore, JointAttentionStore, SharedActivityStore
+from sora.application.initiative_speaker import InitiativeSpeaker
 from sora.application.life import GoalLifeStore, InitiativeStore
 from sora.application.life_loop import (
     LifeLoop,
@@ -1336,6 +1337,16 @@ async def assemble_runtime(
         qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
     )
     ctx.gateway = gateway
+    # She may open the conversation herself (the persona ruler's 主动消息库 ✓).
+    # Best-effort by design: a companion who cannot find a line must still
+    # start the app, and the line is hers to choose, not the boot's.
+    try:
+        speaker = InitiativeSpeaker(conversations, relationship, engine, clock=clock)
+        spoken = await speaker.maybe_speak(emit=ctx.emit)
+        if spoken is not None:
+            logger.info("she opened the conversation: %s", spoken["initiative_id"])
+    except Exception:
+        logger.warning("the initiative speaker stayed quiet", exc_info=True)
     return AssembledRuntime(
         ctx=ctx,
         runs=runs,

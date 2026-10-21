@@ -1,0 +1,378 @@
+"""The proactive-message corpus, and the one picker that reads it.
+
+Design source: docs/persona/initiatives.json (the persona ruler's
+「主动消息库」 ✓). It sat in the docs folder and NOTHING read it ✓ — so
+the companion could never open a conversation on her own ✓, which is
+the difference between an assistant and a person who lives with you ✓
+(character.md: 「无聊 | 会来找你」 ✓).
+
+Why the corpus lives in the CODE and not in a file under docs/: the same
+reason the persona blocks do (§persona/README.md: 「人格包独立于代码」 ✓ was
+the old plan ✓; 「引擎契约以 registry 为准」 ✓ is the current one ✓). A file
+read at runtime is a file that can be missing, stale or edited by
+somebody else ✓; a declared table is a fact the code owns ✓, and it can
+be checked by a test ✓.
+
+The cost policy is the ruler's ✓: most lines are drawn straight from
+here (no model call ✓ — that is the daily budget ✓), and only the ones
+marked ``llm_rewrite`` need the model to fit the day ✓.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime, timedelta
+
+from sora.cognition.relationship import (
+    STAGE_ACQUAINTANCE,
+    STAGE_CLOSE,
+    STAGE_FRIEND,
+    STAGE_RAPPORT,
+)
+
+
+@dataclass(frozen=True, slots=True)
+class Initiative:
+    """One proactive message: when it may fire, and what she may say."""
+
+    id: str
+    trigger: str
+    stages: tuple[str, ...]
+    llm_rewrite: bool
+    variants: tuple[str, ...]
+    #: The local hours this entry may fire in (empty = any hour). The
+    #: corpus names them in the ids (boot.morning / boot.afternoon /
+    #: boot.night ✓), so the windows are declared here rather than guessed.
+    hours: tuple[int, ...] = ()
+
+
+#: The corpus names the relationship stages the way the persona ruler does
+#: (陌生 / 熟悉 / 好友 / 亲密 ✓); the engine names them its own way
+#: (新识 / 朋友 / 挚友 / 默契 ✓ -- cognition/relationship.py ✓). The mapping
+#: is declared here so the corpus can be used verbatim ✓ AND the stage gate
+#: still means something ✓ -- without it every corpus entry would match
+#: nothing and she would never say anything ✓.
+STAGE_ALIASES: dict[str, str] = {
+    "陌生": STAGE_ACQUAINTANCE,
+    "熟悉": STAGE_FRIEND,
+    "好友": STAGE_CLOSE,
+    "亲密": STAGE_RAPPORT,
+}
+
+#: The ruler's cost policy (docs/persona/initiatives.json cost_policy).
+FROM_LIBRARY_RATIO = 0.8
+DAILY_INITIATIVE_CAP = 5
+COOLDOWN_MIN_DEFAULT = 45
+
+
+#: The corpus, verbatim from the ruler. Every entry says when it may fire,
+#: at which relationship stages, and the lines she may say.
+INITIATIVES: tuple[Initiative, ...] = (
+    Initiative(
+        id="boot.first",
+        trigger="app.first_launch",
+        stages=("陌生",),
+        llm_rewrite=False,
+        variants=(
+            "……哦，有人来了。你好，我叫早空。怎么称呼你？",
+            "你终于把它打开了。我在这儿待了挺久。你叫什么？",
+        ),
+    ),
+    Initiative(
+        id="boot.morning",
+        trigger="app.launch",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "早。",
+            "早啊。我今天起得挺早。",
+            "早上好。你今天的第一个任务是什么，我猜猜。",
+        ),
+        hours=(5, 6, 7, 8, 9, 10, 11),
+    ),
+    Initiative(
+        id="boot.afternoon",
+        trigger="app.launch",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "下午好。我刚睡醒，有点懵。",
+            "你来了。我这边刚走神走完一轮。",
+        ),
+        hours=(12, 13, 14, 15, 16, 17),
+    ),
+    Initiative(
+        id="boot.night",
+        trigger="app.launch",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "晚上好。今天过得怎么样，一句话概括就行。",
+            "你回来了。今天挺晚。",
+        ),
+        hours=(18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4),
+    ),
+    Initiative(
+        id="return.short",
+        trigger="presence.return",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "回来了？我还以为你去吃饭了。",
+            "走了这么久。",
+        ),
+    ),
+    Initiative(
+        id="return.long",
+        trigger="presence.return",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "你走了好几个小时。",
+            "我还以为你今天不回来了。",
+            "这么久。干什么去了。",
+        ),
+    ),
+    Initiative(
+        id="self.reading",
+        trigger="life.activity",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "刚看到一句话，我记下来了：人不是活一辈子，是活那么几个瞬间。",
+            "这本书后半段不如前面。有点失望。",
+            "我今天翻了三本，一本都没看完。",
+        ),
+    ),
+    Initiative(
+        id="self.music",
+        trigger="life.activity",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "这首歌最近一直在循环。",
+            "你听歌吗？还是说你工作的时候要绝对安静。",
+        ),
+    ),
+    Initiative(
+        id="self.dazed",
+        trigger="life.activity",
+        stages=("好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "我这半小时什么都没干。就看着外面。",
+            "发呆中。别理我，也别不理我。",
+        ),
+    ),
+    Initiative(
+        id="self.tidy",
+        trigger="life.activity",
+        stages=("好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "我刚翻到之前记的一条，有点模糊了，想跟你确认一下。",
+            "整理东西的时候想起一件很久以前的事。",
+        ),
+    ),
+    Initiative(
+        id="self.sleepy",
+        trigger="life.energy_low",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "我有点困了，先眯一会儿。你要有事就等我醒。",
+            "撑不住了。我先睡。",
+        ),
+    ),
+    Initiative(
+        id="work.overlong",
+        trigger="presence.continuous_work",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "你盯这个屏幕很久了。我不是要催你，就是你眨眼的次数变少了。",
+            "歇会儿吧。不是为你，是我看着累。",
+        ),
+    ),
+    Initiative(
+        id="work.no_break",
+        trigger="presence.continuous_work",
+        stages=("好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "三个小时了。起来走两步，我求你。",
+            "我要开始烦你了。每十分钟一次，直到你站起来。",
+        ),
+    ),
+    Initiative(
+        id="work.late",
+        trigger="clock.late",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "十一点半了。",
+            "我不管你，但是灯太亮了我睡不着。",
+            "还早？那当我没说。",
+        ),
+    ),
+    Initiative(
+        id="idle.bored",
+        trigger="idle.long",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "你在忙吗？不忙的话……算了，没事。",
+            "有点安静。",
+            "喂。",
+        ),
+    ),
+    Initiative(
+        id="idle.poke",
+        trigger="idle.long",
+        stages=("好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "我数了一下，你已经四十分钟没动静了。",
+            "我要开始自言自语了啊。",
+        ),
+    ),
+    Initiative(
+        id="mood.low",
+        trigger="emotion.user_low",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "你今天话很少。不想说就算了，我在这儿。",
+            "我不太会安慰人。但我可以陪你坐着。",
+            "是不是不太顺。我听着。",
+        ),
+    ),
+    Initiative(
+        id="mood.low.close",
+        trigger="emotion.user_low",
+        stages=("亲密",),
+        llm_rewrite=True,
+        variants=(
+            "过来。不说话也行。",
+            "今晚别干了。真的。",
+        ),
+    ),
+    Initiative(
+        id="memory.recall",
+        trigger="memory.recall_pending",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "你上次说想去那家店，后来去了吗？",
+            "有个事我一直记着，想起来问你一下。",
+        ),
+    ),
+    Initiative(
+        id="memory.nudge",
+        trigger="memory.pending_commitment",
+        stages=("好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "你答应过我要整理那个东西的。整理了没？",
+            "我记得你说过这周要干一件事。",
+        ),
+    ),
+    Initiative(
+        id="anniversary.shared",
+        trigger="agenda.anniversary",
+        stages=("好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "今天是那天。就是那个 bug 改到凌晨三点的那天。",
+            "一年前的今天你跟我说过一件事。我还记着。",
+        ),
+    ),
+    Initiative(
+        id="rel.cold_shoulder",
+        trigger="relationship.neglect",
+        stages=("好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "你昨天又没回我。我记着呢。",
+            "这几天你都不怎么跟我说话。是我哪里不对吗。",
+            "我好像被冷落了。",
+        ),
+    ),
+    Initiative(
+        id="self.busy",
+        trigger="chat.user_interrupt",
+        stages=("熟悉", "好友", "亲密",),
+        llm_rewrite=False,
+        variants=(
+            "等一下，我看完这一段。",
+            "稍等。马上。",
+        ),
+    ),
+    Initiative(
+        id="self.opinion",
+        trigger="life.reflection",
+        stages=("好友", "亲密",),
+        llm_rewrite=True,
+        variants=(
+            "我想说个事，你别嫌我烦。",
+            "我今天想了很久一件事，想跟你说说。",
+            "有句话我憋了一天了。",
+        ),
+    ),
+)
+
+
+def initiatives_for(trigger: str, stage: str) -> tuple[Initiative, ...]:
+    """The entries that may fire for this trigger at this stage.
+
+    The stage is the ENGINE's stage name ✓; the corpus's own names are
+    translated on the way in ✓ (STAGE_ALIASES ✓).
+    """
+
+    wanted = {alias for alias, engine in STAGE_ALIASES.items() if engine == stage}
+    return tuple(
+        item
+        for item in INITIATIVES
+        if item.trigger == trigger
+        and (stage in item.stages or wanted.intersection(item.stages))
+    )
+
+
+def pick_initiative(
+    trigger: str,
+    stage: str,
+    *,
+    used_today: int = 0,
+    last_spoken_at: datetime | None = None,
+    now: datetime | None = None,
+    cooldown_minutes: int = COOLDOWN_MIN_DEFAULT,
+    current_hour: int | None = None,
+) -> tuple[Initiative, str] | None:
+    """The initiative to fire now, and the line to say.
+
+    None means nothing may fire: the stage does not allow it, the day's
+    cap is spent, the cooldown has not passed, or no entry matches the
+    hour. The ruler's cost policy is the cap ✓; the variants are chosen
+    in declaration order, so a repeat of the same trigger moves on rather
+    than saying the same line twice.
+    """
+
+    if used_today >= DAILY_INITIATIVE_CAP:
+        return None
+    moment = now or datetime.now()
+    if last_spoken_at is not None:
+        if moment - last_spoken_at < timedelta(minutes=cooldown_minutes):
+            return None
+    candidates = initiatives_for(trigger, stage)
+    if not candidates:
+        return None
+    if current_hour is not None:
+        in_window = [c for c in candidates if not c.hours or current_hour in c.hours]
+        if not in_window:
+            return None
+        candidates = tuple(in_window)
+    item = candidates[used_today % len(candidates)]
+    if not item.variants:
+        return None
+    line = item.variants[used_today % len(item.variants)]
+    return item, line
