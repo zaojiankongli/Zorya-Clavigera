@@ -61,6 +61,8 @@ type CapacityGrowth = {
   daily_rows_low: number;
   daily_rows_mid: number;
   daily_rows_high: number;
+  daily_rows_mean: number;
+  daily_events_mean: number;
   bytes_per_row: number;
   daily_bytes_low: number;
   daily_bytes_mid: number;
@@ -482,7 +484,7 @@ function fmtTime(iso: string): string {
         {{ fmtBytes(capacity.storage.logs_bytes) }}
       </p>
       <p class="muted">
-        每天 {{ capacity.growth.daily_rows_mid }} 行（最近
+        每天 {{ capacity.growth.daily_rows_mean.toFixed(1) }} 行（最近
         {{ capacity.growth.days_measured }} 天的真实行率）· 一年约
         {{ forecastBand(capacity.growth, "one_year") }} · 五年约
         {{ forecastBand(capacity.growth, "five_year") }}

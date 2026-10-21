@@ -203,6 +203,13 @@ class GrowthEstimate:
     daily_rows_low: int
     daily_rows_mid: int
     daily_rows_high: int
+    #: The MEAN, next to the band. The band is percentiles (low/mid/high are
+    #: p10/p50/p90 of the same quantity, so they always order), while the
+    #: mean is what "how much does it grow per day" actually means -- a mostly
+    #: quiet install has a median of zero and a mean of one.
+    daily_events_mean: float
+    daily_rows_mean: float
+    daily_bytes_mean: float
     bytes_per_row: float
     daily_bytes_low: int
     daily_bytes_mid: int
@@ -247,9 +254,12 @@ class GrowthEstimate:
             "daily_events_low": self.daily_events_low,
             "daily_events_mid": self.daily_events_mid,
             "daily_events_high": self.daily_events_high,
+            "daily_events_mean": self.daily_events_mean,
             "daily_rows_low": self.daily_rows_low,
             "daily_rows_mid": self.daily_rows_mid,
             "daily_rows_high": self.daily_rows_high,
+            "daily_rows_mean": self.daily_rows_mean,
+            "daily_bytes_mean": self.daily_bytes_mean,
             "bytes_per_row": self.bytes_per_row,
             "daily_bytes_low": self.daily_bytes_low,
             "daily_bytes_mid": self.daily_bytes_mid,
@@ -332,6 +342,20 @@ class CapacityStore:
             disk_free_bytes=free_bytes,
             disk_total_bytes=disk_total,
         )
+
+    async def _logical_db_bytes(self) -> int:
+        """The database's logical size in bytes (its pages), not the file's.
+
+        The WAL is a log: it holds pages that have not been checkpointed yet
+        and shrinks again at the next one. Folding it into "how much does one
+        row cost" would make that number move with the checkpoint schedule
+        instead of with the data.
+        """
+
+        async with self._engine.connect() as conn:
+            pages = int((await conn.execute(text("PRAGMA page_count"))).scalar_one())
+            page_size = int((await conn.execute(text("PRAGMA page_size"))).scalar_one())
+        return pages * page_size
 
     async def _existing_tables(self) -> set[str]:
         """Which of the tables this build measures are actually there.
@@ -512,23 +536,30 @@ class CapacityStore:
         derived_rows = sum(totals.get(table, 0) for table, _c in _DERIVED_TABLES)
         total_rows = sum(totals.values())
 
-        breakdown = await self.storage_breakdown()
-        db_bytes = breakdown.sqlite_bytes + breakdown.wal_bytes
+        # The LOGICAL size of the database, not the bytes on disk: the WAL is a
+        # log that shrinks again at the next checkpoint, and folding it into
+        # "how much does one row cost" makes the number swing with the
+        # checkpoint schedule instead of with the data.
+        db_bytes = await self._logical_db_bytes()
         bytes_per_row = (db_bytes / total_rows) if total_rows else 0.0
 
+        # The band is percentiles of ONE quantity, so low <= mid <= high always
+        # holds. The mean sits beside it: on a mostly quiet install the median
+        # day is zero and the mean is the real rate.
         rows_low = _percentile(series_rows, 0.1)
+        rows_mid = _percentile(series_rows, 0.5)
         rows_high = _percentile(series_rows, 0.9)
-        rows_mid = int(round(sum(series_rows) / len(series_rows))) if series_rows else 0
         events_low = _percentile(series_events, 0.1)
+        events_mid = _percentile(series_events, 0.5)
         events_high = _percentile(series_events, 0.9)
-        events_mid = (
-            int(round(sum(series_events) / len(series_events))) if series_events else 0
-        )
+        rows_mean = (sum(series_rows) / len(series_rows)) if series_rows else 0.0
+        events_mean = (sum(series_events) / len(series_events)) if series_events else 0.0
 
         daily_bytes = {
             "low": int(rows_low * bytes_per_row),
             "mid": int(rows_mid * bytes_per_row),
             "high": int(rows_high * bytes_per_row),
+            "mean": int(rows_mean * bytes_per_row),
         }
         asset_bytes, audio_bytes, image_bytes = await self._asset_bytes()
         audio_minutes, unreadable = await self._audio_minutes()
@@ -553,9 +584,12 @@ class CapacityStore:
             daily_events_low=events_low,
             daily_events_mid=events_mid,
             daily_events_high=events_high,
+            daily_events_mean=events_mean,
             daily_rows_low=rows_low,
             daily_rows_mid=rows_mid,
             daily_rows_high=rows_high,
+            daily_rows_mean=rows_mean,
+            daily_bytes_mean=float(daily_bytes["mean"]),
             bytes_per_row=bytes_per_row,
             daily_bytes_low=daily_bytes["low"],
             daily_bytes_mid=daily_bytes["mid"],
@@ -586,9 +620,13 @@ class CapacityStore:
         The same arithmetic the retention run uses (one helper), so this is
         the truth about what is about to happen rather than a second guess
         (retention §11: the user sees the impact first).
+
+        A READ: it writes nothing. The default policies are written by the
+        retention run at boot, and a capacity read that had to write first
+        would fail on a database that is read-only -- which is exactly the
+        situation where somebody wants to know how much space is left.
         """
 
-        await self._retention.ensure_defaults()
         preview: list[dict[str, Any]] = []
         async with self._engine.connect() as conn:
             pols = (
@@ -599,6 +637,13 @@ class CapacityStore:
                     )
                 )
             ).all()
+            if not pols:
+                # A fresh database: the policies the retention run would write
+                # at boot. Reported, not written (this is a read).
+                pols = [
+                    (name, max_rows, keep_days, 1)
+                    for name, max_rows, keep_days in self._retention.default_policies()
+                ]
             for name, max_rows, keep_days, enabled in pols:
                 if not int(enabled):
                     continue
@@ -629,9 +674,10 @@ class CapacityStore:
         The preview rides along with the settings: a person choosing a
         retention window should see the effect of that choice BEFORE choosing
         it (retention §11), not after.
+
+        A READ, like the rest of this module: it writes nothing.
         """
 
-        await self._retention.ensure_defaults()
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
@@ -641,6 +687,11 @@ class CapacityStore:
                     )
                 )
             ).all()
+        if not rows:
+            rows = [
+                (name, max_rows, keep_days, 1)
+                for name, max_rows, keep_days in self._retention.default_policies()
+            ]
         preview = {str(row["policy"]): row for row in await self.retention_preview()}
         policies: list[dict[str, Any]] = []
         for name, max_rows, keep_days, enabled in rows:

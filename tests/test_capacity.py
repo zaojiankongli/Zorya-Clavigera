@@ -121,9 +121,12 @@ async def test_the_growth_is_measured_not_invented(store) -> None:
     # The span runs from the first day that has rows -- the 28 days before
     # that are NOT zero-event days, they are days the app was not running.
     assert growth.days_measured == 2, growth.days_measured
-    assert growth.daily_events_mid == 3, growth.daily_events_mid
+    # The band is percentiles of one quantity, so it always orders.
+    assert growth.daily_events_mid == 2, growth.daily_events_mid
     assert growth.daily_events_low <= growth.daily_events_mid
     assert growth.daily_events_mid <= growth.daily_events_high
+    # The mean is the real rate: three events a day over those two days.
+    assert growth.daily_events_mean == pytest.approx(3.0), growth.daily_events_mean
     assert growth.source_rows == 6
     assert growth.one_year_bytes_high >= growth.one_year_bytes_low
     assert growth.five_year_bytes_high >= growth.one_year_bytes_high

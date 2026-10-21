@@ -762,7 +762,14 @@ async def assemble_runtime(
     identity = IdentityEvolutionStore(engine)
     lineage = LineageRegistry(engine)
     await lineage.ensure()
-    await retention.apply_retention()
+    # Maintenance, not correctness: a failure must not stop Core from starting
+    # (the same rule the WAL checkpoint follows). A database that cannot be
+    # written to is exactly when somebody wants the app to come up and say
+    # how full the disk is -- not to refuse to start.
+    try:
+        await retention.apply_retention()
+    except Exception:
+        logger.warning("retention pass skipped", exc_info=True)
     # Fold the WAL back into the main database once per start and refresh the
     # planner statistics the hot-path indexes depend on (retention spec §8).
     # Maintenance, not correctness: a failure must not stop Core from starting.

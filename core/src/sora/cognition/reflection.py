@@ -503,6 +503,17 @@ class RetentionStore:
             cutoff=cutoff,
         )
 
+    def default_policies(self) -> tuple[tuple[str, int, int], ...]:
+        """The policies a fresh install gets (name, max_rows, keep_days).
+
+        Exposed so a READ can report what the policies say without writing
+        them first: a capacity read that had to write before it could answer
+        would fail on a read-only database -- which is exactly when somebody
+        wants to know how much space is left.
+        """
+
+        return _DEFAULT_POLICIES
+
     def policy_names(self) -> tuple[str, ...]:
         """The policies this build knows about (the ones a person may set).
 
