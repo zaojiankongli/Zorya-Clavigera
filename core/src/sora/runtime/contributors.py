@@ -207,6 +207,35 @@ async def activity_agreements(activity: Any, _user_text: str) -> str | None:
     return f"相处约定（应遵守）：{lines}"
 
 
+async def shared_landmarks(temporal: Any, _user_text: str) -> str | None:
+    """The moments the person recorded as shared history.
+
+    temporal-rituals §7: a TemporalLandmark is a dated thing that happened to
+    the two of us (a project finished, a first meeting, a date the person
+    named). They are only useful if she can reach them, so they ride the prompt
+    like the memes do.
+
+    Capped, and quiet when there is nothing (the quiet discipline).
+    """
+    if temporal is None:
+        return None
+    landmarks = await temporal.list_landmarks(limit=5)
+    if not landmarks:
+        return None
+    parts = []
+    for item in landmarks:
+        label = str(item.get("label") or "").strip()
+        if not label:
+            # A landmark with no name is a row nobody can mention -- it would
+            # ride the prompt as a bare date.
+            continue
+        when = str(item.get("occurred_at") or "")[:10]
+        parts.append(label + "（" + when + "）")
+    if not parts:
+        return None
+    return "你们一起经历过的事（可以提，但别硬提）：" + "；".join(parts)
+
+
 async def culture_memes(culture: Any, _user_text: str) -> str | None:
     """The memes the person established, so she can play along.
 

@@ -196,6 +196,7 @@ class RunController:
         emotion: Any | None = None,
         relationship: Any | None = None,
         culture: Any | None = None,
+        temporal: Any | None = None,
         world: Any | None = None,
         inner: Any | None = None,
         care: Any | None = None,
@@ -266,6 +267,9 @@ class RunController:
         self._emotion = emotion
         self._relationship = relationship
         self._culture = culture
+        # The shared landmarks (temporal-rituals §7): what the person recorded
+        # as shared history, so she can reach them.
+        self._temporal = temporal
         self._world = world
         self._inner = inner
         self._care = care
@@ -388,6 +392,7 @@ class RunController:
                 self._activity, text
             ),
             "culture.memes": lambda text: _c.culture_memes(self._culture, text),
+            "temporal.landmarks": lambda text: _c.shared_landmarks(self._temporal, text),
             "episodes.list_open": lambda text: _c.open_episodes(self._episodes, text),
             "intentions.propose": lambda text: _c.intentions(
                 self._intentions, self._clock, text

@@ -921,6 +921,7 @@ async def assemble_runtime(
         emotion=emotion,
         relationship=relationship,
         culture=culture,
+        temporal=temporal,
         world=world,
         inner=inner,
         care=care,

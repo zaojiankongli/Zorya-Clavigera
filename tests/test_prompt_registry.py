@@ -31,6 +31,10 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "needs.signal",
         "energy.load",
         "reflection.list_active",
+        # The moments the person recorded as shared history
+        # (temporal-rituals §7). Volatile like the rest of this tier: a
+        # landmark is a record of the past, not a standing fact about now.
+        "temporal.landmarks",
         # The memes the person established (shared-culture §2). Volatile like
         # the rest of this tier: a meme that is taken back must not stay in a
         # cached prefix.

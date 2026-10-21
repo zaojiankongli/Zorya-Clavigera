@@ -10317,4 +10317,28 @@ shared-culture §6（创作陪伴）：「**双方轮流贡献**」。
 她自己的事 ✓）；这一片**没有**碰 Core 的写路径 ✓（它早就在那儿 ✓，这一片只是让人够得着 ✓）。
 
 详见 `docs/compose/spec/project-contribute-form-20260721.md`。
+## 6.259 你记下的里程碑，她接得到（2026-07-21）
+
+temporal-rituals §7（主观时间、缺席、重逢与共同仪式）：「两个人一起经历过的事」。
+
+那件事**早就存得下** ✓（C3 的迁移 0012 ✓、`TemporalRitualStore` ✓），IPC 上也有
+`temporal.landmark.add` ✓（`temporal.landmark.list` ✓）。但**没有人把它接进提示** ✓——
+装配登记里没有这一步 ✓，于是她**看不见任何一行** ✓。你写下了，她不知道 ✓。
+
+**修法**：提示里多一行「你们一起经历过的事（可以提，但别硬提）」✓——§7 说了
+**landmark 不自动等于庆祝** ✓，所以那一行**不催她庆祝** ✓；安静的日子**不添一行** ✓；
+没有名字的记录**跳过** ✓（它会以一个光秃秃的日期骑在提示里 ✓）；它和开放的事同在
+`episodes` 段 ✓，但优先级更低 ✓，所以预算紧了**先丢它** ✓、开放的事留下 ✓。
+
+**读数**：tests/test_temporal_landmark_prompt.py 6 项 ✓；tests/test_prompt_registry.py
+**重新钉**过 ✓（新增的这一步**进单子** ✓——不是把栅栏放宽 ✓，与 4dfaeb8 同一处道理 ✓）；
+ruff 全范围 All checks passed ✓（0.16.8 ✓，与 uv.lock 一致 ✓）；全量 pytest **3328 passed, 9 skipped, 3 warnings in 671.00s (0:11:11)** ✅（exit 0 ✅，在 core/ 下跑 uv run pytest -q，不带路径参数 ✅）。
+
+**边界**：这一片**只**让她接得到 ✓；**壳上没有入口** ✗（`shell/` 里一处 `temporal` 都没有 ✗）——
+「你**记得下**」那一半还是壳上的活 ✗；**不会自动庆祝** ✓（提不提、怎么提取决于模型 ✓，
+这一层没测过 ✓）；**只带最近 5 条** ✓（更早的还在库里、只是没带 ✓）；`kind` **不进提示** ✓
+（只有你写的那句话与日期 ✓）。
+
+详见 `docs/compose/spec/temporal-landmark-prompt-20260721.md`。
+
 

@@ -254,6 +254,20 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
                     stability="volatile",
         ),
         PromptAssemblySpec(
+            # The moments the person recorded as shared history
+            # (temporal-rituals §7). A landmark nobody can reach is a row
+            # nobody reads; the prompt is what makes it usable. Optional and
+            # low, so a tight window drops it before it drops a fact.
+            "temporal.landmarks",
+            44,
+            kind="shared_landmark",
+            section="episodes",
+            priority=40,
+            required=False,
+            instruction_class="memory_fact",
+                    stability="volatile",
+        ),
+        PromptAssemblySpec(
             # The memes the person established (shared-culture §2). A meme
             # becomes OURS when both sides have used it (§4) -- the person
             # declared it, so the prompt carries theirs and she may play
