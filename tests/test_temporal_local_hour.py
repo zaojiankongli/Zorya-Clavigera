@@ -49,13 +49,23 @@ class _ShiftingZone:
         return self._base + (timedelta(hours=1) if day >= self._switch else timedelta(0))
 
     def to_local(self, moment: datetime) -> datetime:
-        """An instant as a naive local wall time."""
+        """An instant as a naive local wall time.
+
+        The input is converted to UTC FIRST, the way the production
+        ``LocalClock`` does it (``moment.astimezone()``). Adding the offset to
+        the moment's own wall reading is only right for a UTC-tagged input,
+        and P-86 started handing this double a stamp that carries the local
+        offset -- which is the whole point of that slice: the promise has to
+        be readable out of the stamp. A double that only models one shape of
+        input proves less than it looks like it proves.
+        """
+        utc = moment.astimezone(UTC)
         for shift in (timedelta(0), timedelta(days=1), timedelta(days=-1)):
-            probe = moment + shift
+            probe = utc + shift
             candidate = (probe + self._offset(probe.date())).replace(tzinfo=None)
-            if self.to_instant(candidate) == moment:
+            if self.to_instant(candidate) == utc:
                 return candidate
-        return (moment + self._offset(moment.date())).replace(tzinfo=None)
+        return (utc + self._offset(utc.date())).replace(tzinfo=None)
 
     def to_instant(self, naive: datetime) -> datetime:
         """A naive local wall time as an instant."""

@@ -92,7 +92,13 @@ async def test_the_moment_can_be_moved(temporal: TemporalRitualStore) -> None:
     updated = await temporal.update_ritual(ritual["ritual_id"], next_at=later)
     assert updated is not None
     overview = await temporal.ritual_overview()
-    assert overview[0]["scheduled_for"] == later, "the open one moved"
+    # The MOMENT moved to that instant. The stamp is written down in the
+    # machine's own local zone now (P-86: the promise -- the wall clock hour
+    # -- has to be readable out of the stamp), so the bytes differ from what
+    # the caller passed while the instant does not.
+    assert datetime.fromisoformat(overview[0]["scheduled_for"]) == datetime.fromisoformat(
+        later
+    ), "the open one moved"
     assert overview[0]["scheduled_for"] != before
 
 

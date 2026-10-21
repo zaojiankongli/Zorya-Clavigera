@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from typing import Any
 
 from sqlalchemy import text
@@ -25,6 +25,30 @@ def _as_datetime(stamp: str | None) -> datetime | None:
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
     return moment
+
+
+def _read_promise(stamp: str | None) -> tuple[date, time] | None:
+    """The promise a stamp carries: its own local date and wall time-of-day.
+
+    The offset EMBEDDED in the stamp is the zone the promise was made in, so
+    a stamp written as 2026-10-24T09:00:00+08:00 is a nine o'clock promise --
+    not a one o'clock one, whatever the machine's zone happens to be now. A
+    naive stamp carries no offset and therefore no promise: there is nothing
+    in it to read.
+
+    This is the shape a stamp has when it was written by a machine that was
+    somewhere else. :meth:`TemporalRitualStore._read_promise` adds the one
+    case this plain reading gets wrong.
+    """
+    if not stamp:
+        return None
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        return None
+    return moment.date(), moment.time()
 
 
 # The cadences a ritual may have (temporal-rituals §8: something repeatable
@@ -70,6 +94,89 @@ class TemporalRitualStore:
 
     def _now_iso(self) -> str:
         return self._clock.now().isoformat()
+
+    def _local_offset(self, instant: datetime) -> timedelta:
+        """The machine's own UTC offset, measured the way the stamp is.
+
+        Measured, not assumed: ``to_instant`` may hand the instant back in
+        UTC (a test double may), and the offset is the difference between the
+        local wall time and the instant it names.
+        """
+
+        naive = self._local.to_local(instant)
+        back = self._local.to_instant(naive)
+        return naive.replace(tzinfo=UTC) - back.astimezone(UTC)
+
+    def _read_promise(self, stamp: str | None) -> tuple[date, time] | None:
+        """The promise a stamp carries, in the machine's current zone.
+
+        A stamp written in a zone with its own offset carries the promise IN
+        that offset -- that is the rule since this slice, and the whole point
+        of it: the promise has to survive the person moving.
+
+        One shape is different: a stamp that carries **UTC** while the machine
+        is **not** on UTC. That is the OLD shape -- the shell sends
+        ``toISOString()``, so the hour the person asked for is the machine's
+        own local wall time of that instant. Reading it as the UTC wall hour
+        instead would move every ritual that already exists to the wrong hour
+        (nine o'clock would become one o'clock), so the old reading is kept
+        for exactly that case.
+
+        A stamp written since the rule never carries UTC unless the machine is
+        on UTC -- and then the two readings are the same thing anyway.
+        """
+
+        promise = _read_promise(stamp)
+        if promise is None:
+            return None
+        moment = _as_datetime(stamp)
+        if moment is None:
+            return None
+        if moment.utcoffset() == timedelta(0) and self._local_offset(moment) != timedelta(0):
+            # The old shape: the hour asked for is the machine's local wall
+            # time of that instant -- which is what the old code read.
+            local = self._local.to_local(moment)
+            return local.date(), local.time()
+        return promise
+
+    def _local_stamp(self, instant: datetime) -> str:
+        """An instant as a stamp in the machine's CURRENT local zone.
+
+        The promise lives in the stamp, so the stamp has to say which zone it
+        was made in -- otherwise "every day at nine" is read back as whatever
+        the machine's zone happens to be when the chain is stepped. The
+        instant never changes; only the way it is written down does.
+        """
+        naive = self._local.to_local(instant)
+        back = self._local.to_instant(naive)
+        # The local zone's offset at that moment. `to_instant` may hand the
+        # instant back in UTC (a test double may), and a UTC-tagged stamp
+        # would lose the promise -- so the offset is measured, not assumed.
+        offset = naive.replace(tzinfo=UTC) - back.astimezone(UTC)
+        if back.utcoffset() == offset:
+            return back.isoformat()
+        return naive.replace(tzinfo=timezone(offset)).isoformat()
+
+    def _stamp_from_input(self, stamp: str | None) -> str | None:
+        """A caller's stamp, written down in the machine's current local zone.
+
+        A naive stamp is a wall clock value -- what a person typing
+        '2026-10-24T09:00' means -- so it is read HERE, not as UTC. An aware
+        stamp keeps its instant and is only re-written in the local zone.
+        """
+        if not stamp:
+            return None
+        try:
+            moment = datetime.fromisoformat(stamp)
+        except ValueError:
+            return None
+        if moment.tzinfo is None:
+            moment = self._local.to_instant(moment)
+        return self._local_stamp(moment)
+
+    def _now_stamp(self) -> str:
+        """Now, written down in the machine's current local zone."""
+        return self._local_stamp(self._clock.now())
 
     async def record_landmark(
         self, *, label: str, kind: str = "milestone", source: str = "user"
@@ -146,7 +253,10 @@ class TemporalRitualStore:
         # something repeatable that both of you agreed on). The first
         # occurrence is what makes it real -- and it is what she can ask
         # about later.
-        start = first_at or self._next_moment(schedule_hint)
+        # The first moment is written down in the machine's current local
+        # zone, so the stamp carries the promise (a naive '09:00' means
+        # nine o'clock HERE; a UTC '01:00Z' means the same nine o'clock).
+        start = self._stamp_from_input(first_at) or self._next_moment(schedule_hint)
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -226,29 +336,38 @@ class TemporalRitualStore:
         """
         hint = (schedule_hint or "").strip().lower()
         days = 7 if hint in {"weekly", "week", "每周"} else 1
-        anchor = self._clock.now()
-        if after:
-            moment = _as_datetime(after)
-            if moment is not None:
-                anchor = moment
-        # The same LOCAL wall time, one step later. Adding a day in UTC would
-        # move the hour by an hour twice a year, and by whatever the zone
-        # shift is -- the promise would quietly drift.
-        naive_next = self._local.to_local(anchor) + timedelta(days=days)
+        now = self._clock.now()
+        # The HOUR is the promise. It is read out of the anchor's OWN
+        # offset -- the zone the promise was made in -- and not out of the
+        # machine's zone now: that is the difference between a promise that
+        # follows the person and one that quietly stays where it was.
+        promise = self._read_promise(after) if after else None
+        if promise is None:
+            # No anchor, or one that carries no promise: the promise is the
+            # local wall time of now, exactly as it was before.
+            local_now = self._local.to_local(now)
+            promise = (local_now.date(), local_now.time())
+        anchor_date, promised_time = promise
+        # The same LOCAL wall time, one step later, placed in the zone the
+        # machine is in NOW. Adding a day in UTC would move the hour by an
+        # hour twice a year, and by whatever the zone shift is -- the
+        # promise would quietly drift.
+        naive_next = datetime.combine(anchor_date + timedelta(days=days), promised_time)
         nxt = self._local.to_instant(naive_next)
         # If that still lands in the past (the app was away for days), step
         # forward a day at a time -- keeping the same local hour -- until it is
         # ahead of us. A backlog of missed moments is not a debt
         # (temporal-rituals §13).
-        now = self._clock.now()
         while nxt <= now:
             naive_next = naive_next + timedelta(days=1)
             nxt = self._local.to_instant(naive_next)
-        return nxt.isoformat()
+        return self._local_stamp(nxt)
 
     async def schedule_occurrence(self, ritual_id: str, scheduled_for: str | None = None) -> str:
         oid = str(uuid.uuid4())
-        when = scheduled_for or self._now_iso()
+        # Same rule as the first moment: the stamp carries the local zone
+        # it was written in, so the promise can be read back out of it.
+        when = self._stamp_from_input(scheduled_for) or self._now_stamp()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -435,12 +554,15 @@ class TemporalRitualStore:
             )
             if next_at:
                 # The open occurrence is the one still ahead of you; move it.
+                # The new moment is written down in the local zone too: the
+                # promise is the wall time, and it has to be readable.
+                moved = self._stamp_from_input(next_at) or next_at
                 await conn.execute(
                     text(
                         "UPDATE ritual_occurrences SET scheduled_for = :sf "
                         "WHERE ritual_id = :r AND state = 'pending'"
                     ),
-                    {"sf": next_at, "r": ritual_id},
+                    {"sf": moved, "r": ritual_id},
                 )
         return {
             "ritual_id": ritual_id,
@@ -448,6 +570,140 @@ class TemporalRitualStore:
             "schedule_hint": new_hint,
             "status": row[2],
         }
+
+    async def normalise_pending_stamps(self) -> list[dict[str, Any]]:
+        """Write the open chain's stamps down in the machine's current zone.
+
+        The promise lives in the stamp (the offset it was written with), and a
+        stamp written before that rule existed carries the offset of wherever
+        the machine was then -- which for the shell's ``toISOString()`` is UTC.
+        A UTC stamp reads back as the UTC wall hour, so a nine o'clock promise
+        would be read as one o'clock, and the chain would step to the wrong
+        hour exactly once before it corrected itself.
+
+        The INSTANT never changes: only the way it is written down does. A
+        stamp that already carries the local offset comes back byte-identical,
+        so this is a no-op on a healthy database and a repair on an old one --
+        and the rows it did rewrite are reported, so the repair is visible
+        rather than silent.
+        """
+
+        changed: list[dict[str, Any]] = []
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT o.occurrence_id, o.ritual_id, o.scheduled_for "
+                        "FROM ritual_occurrences o "
+                        "JOIN rituals r ON r.ritual_id = o.ritual_id "
+                        "WHERE o.state = 'pending' AND r.status = 'active'"
+                    )
+                )
+            ).all()
+            for oid, rid, stamp in rows:
+                moment = _as_datetime(str(stamp))
+                if moment is None:
+                    continue
+                if moment.utcoffset() != timedelta(0):
+                    # It carries a promise of its own (the zone it was made
+                    # in). Rewriting that would move the promise -- the very
+                    # thing this slice is about.
+                    continue
+                if self._local_offset(moment) == timedelta(0):
+                    # The machine is on UTC as well: the two readings are the
+                    # same thing, so there is nothing to repair.
+                    continue
+                normalised = self._local_stamp(moment)
+                if normalised == stamp:
+                    continue
+                await conn.execute(
+                    text(
+                        "UPDATE ritual_occurrences SET scheduled_for = :sf "
+                        "WHERE occurrence_id = :id"
+                    ),
+                    {"sf": normalised, "id": oid},
+                )
+                changed.append(
+                    {
+                        "ritual_id": rid,
+                        "occurrence_id": oid,
+                        "from": stamp,
+                        "to": normalised,
+                    }
+                )
+        return changed
+
+    async def reanchor_pending(self) -> list[dict[str, Any]]:
+        """Re-anchor the OPEN occurrence to where the person is NOW.
+
+        A chain that was written in another zone is still anchored to THAT
+        zone's hour: the promise is read out of the stamp in the zone it was
+        made in, and the machine's own zone says nothing about it. This is
+        the operation that re-anchors it to where the person is now -- nine
+        o'clock stays nine o'clock, in the new zone.
+
+        The promise is read from the stamp's OWN offset, then built in the
+        CURRENT zone -- the same wall hour -- and stepped forward a day at a
+        time until it is in the future (a backlog of missed moments is not a
+        debt, temporal-rituals §13).
+
+        It is safe to call when nothing changed: the promise then already
+        lands on the same instant, nothing moves, and the list comes back
+        empty. Nothing is written at all in that case -- not even the same
+        stamp twice.
+
+        Call the miss sweep (reconcile_missed) FIRST: an occurrence that is
+        already overdue is stepped forward into the future here, and a miss
+        that has not been recorded yet would be lost.
+        """
+        now = self._clock.now()
+        moved: list[dict[str, Any]] = []
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT o.occurrence_id, o.ritual_id, o.scheduled_for "
+                        "FROM ritual_occurrences o JOIN rituals r ON r.ritual_id = o.ritual_id "
+                        "WHERE o.state = 'pending' AND r.status = 'active'"
+                    )
+                )
+            ).all()
+            for oid, rid, stamp in rows:
+                promise = self._read_promise(stamp)
+                if promise is None:
+                    # A stamp that carries no promise (naive, or unreadable)
+                    # has no hour to keep: leave it alone.
+                    continue
+                promise_date, promised_time = promise
+                naive = datetime.combine(promise_date, promised_time)
+                nxt = self._local.to_instant(naive)
+                before = _as_datetime(stamp)
+                if before is not None and nxt == before:
+                    # The promise already lands where it is: the zone did
+                    # not move, and the occurrence is not touched at all.
+                    continue
+                # The zone moved: the same wall hour in the new zone, and
+                # forward until it is in the future.
+                while nxt <= now:
+                    naive = naive + timedelta(days=1)
+                    nxt = self._local.to_instant(naive)
+                after_stamp = self._local_stamp(nxt)
+                await conn.execute(
+                    text(
+                        "UPDATE ritual_occurrences SET scheduled_for = :sf "
+                        "WHERE occurrence_id = :id"
+                    ),
+                    {"sf": after_stamp, "id": oid},
+                )
+                moved.append(
+                    {
+                        "ritual_id": rid,
+                        "occurrence_id": oid,
+                        "from": stamp,
+                        "to": after_stamp,
+                    }
+                )
+        return moved
 
     async def set_ritual_paused(self, ritual_id: str, paused: bool) -> bool:
         """Pause it, or pick it up again (temporal-rituals §8: pausable).
@@ -486,7 +742,7 @@ class TemporalRitualStore:
                     await self._queue_next(
                         conn,
                         ritual_id,
-                        self._now_iso(),
+                        self._now_stamp(),
                         hint[0] if hint else "daily",
                     )
         return True
