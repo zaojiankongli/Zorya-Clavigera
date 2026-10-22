@@ -520,6 +520,14 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 > 仍然**没做**：另外三个要素（`relates_to` / `expires_at` / `wanted_outcome`）✗
 > 与 **`llm_rewrite`** ✗（仍然没有消费者 ✓）。
 > 见 `docs/compose/spec/initiative-why-20261023.md`。
+>
+> **2026-10-23 又量到一件事**：语料 **15 个 trigger 里只有 5 个能被现在的两个入口产生**
+> （boot 的 `app.launch`/`app.first_launch`，tick 的 `clock.late`/`idle.long`/
+> `relationship.neglect`）；**10 个 trigger 没有任何候选来源**（`life.activity`、
+> `emotion.user_low`、`memory.*`、`agenda.anniversary`、`life.reflection`…），
+> 而语料里 `llm_rewrite=True` 的 8 条**全在这 10 个里**——所以**单接 `llm_rewrite`
+> 不会生效**：先要有候选来源（产品规格:128 的「值得继续的话题、约定、共同活动、新发现」），
+> 再接改写。
 
 > ⚠️ **这一条与 Lead 正在改的 `initiatives.py` / `initiative_speaker.py` 同文件。本文只记录，
 > 不实现、不排期**，请 Lead 合并时一并判。
