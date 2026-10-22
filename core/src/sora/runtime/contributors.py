@@ -210,6 +210,34 @@ async def committer_snapshot(committer: Any, _user_text: str) -> str | None:
     )
 
 
+async def relationship_address(relationship: Any, _user_text: str) -> str | None:
+    """How to address the person, by relationship stage (audit G-03).
+
+    character.md's stage table has a 称呼 column and the engine had ONE address
+    sentence for every stage: she called a stranger and a close friend by the
+    same manner. The nickname itself still comes from the static persona suffix
+    (it is a fact); this adds only the STAGE-specific nuance, so the two lines
+    do not repeat each other.
+
+    Quiet when no relationship store is wired: a missing stage must not become
+    an invented closeness.
+    """
+
+    if relationship is None:
+        return None
+    try:
+        view = await relationship.prompt_view()
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    from sora.cognition.relationship import relationship_stage, stage_address_manner
+
+    stage = relationship_stage(view.trust, view.familiarity)
+    manner = stage_address_manner(stage)
+    if manner is None:
+        return None
+    return f"称呼的分寸：{manner}"
+
+
 async def relationship_history(relationship: Any, _user_text: str) -> str | None:
     """The three countable things you two have actually done (audit G-03).
 

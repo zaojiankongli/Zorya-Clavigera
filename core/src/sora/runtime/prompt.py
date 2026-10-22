@@ -153,6 +153,20 @@ LIFE_TODAY_PRIORITY = 38
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
         PromptAssemblySpec(
+            # How to address the person at this stage (audit G-03, the 称呼
+            # column of the ruler's stage table): the engine had ONE address
+            # sentence for every stage. The nickname itself stays in the static
+            # suffix (it is a fact); this is only the stage nuance, so it is a
+            # droppable subjective note like the style rules.
+            "relationship.address",
+            19,
+            kind="relationship_address",
+            section="relationship",
+            priority=46,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
             # What you two have actually done together (audit G-03): the three
             # countable things the persona ruler names, read from rows that
             # already exist. Optional and below memory facts -- it is the

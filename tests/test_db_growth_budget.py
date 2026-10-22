@@ -11,8 +11,12 @@ millisecond assertions (they flake), which is why `first_token` / `cancel_latenc
 / `turn_cost` legitimately only report. Growth is measured in BYTES, which is a
 property of the code and the schema, not of the machine's speed.
 
-The measurement is deterministic: two consecutive runs both report exactly
-25231 bytes/turn, so a budget can be asserted without flaking.
+The measurement is deterministic: two consecutive runs report the same
+bytes/turn, so a budget can be asserted without flaking. The NUMBER itself is a
+property of the code and moves when the prompt gains a context item (measured
+25231 -> 25313 bytes/turn when the stage-address line landed; one more selected
+item is persisted with the retrieval trace). That is why the over-budget arm
+asserts the reported number is NAMED, not what it equals.
 """
 
 from __future__ import annotations
@@ -28,10 +32,11 @@ PY = CORE / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():  # pragma: no cover - only when the venv is missing
     PY = Path(sys.executable)
 
-#: The measured value the budget is set against. Recorded so the headroom is
-#: visible: 1024 MiB budget vs 439.1 MiB actual is 2.3x, deliberately loose
-#: because a bound tuned to today's reading fails on the next real feature.
-MEASURED_ANNUAL_MIB = 439.1
+#: The last measured value, for the failure message only. The budget is set with
+#: headroom (1024 MiB vs ~440.6 MiB today = 2.3x), deliberately loose because a
+#: bound tuned to today's reading fails on the next real feature -- and it did:
+#: adding one context item moved this number by ~1.5 MiB/year.
+MEASURED_ANNUAL_MIB = 440.6
 
 
 def _run(*args: str, json_out: Path | None = None) -> subprocess.CompletedProcess:
@@ -61,8 +66,13 @@ def test_a_tighter_budget_fails_the_member(tmp_path: Path) -> None:
         f" exit was {result.returncode}\n{result.stdout[-800:]}"
     )
     assert "DB_GROWTH_OVER_BUDGET" in result.stdout, result.stdout[-600:]
-    # The message must name the numbers, or a reader cannot tell how far over.
-    assert "439.1" in result.stdout, result.stdout[-600:]
+    # The message must NAME the numbers, or a reader cannot tell how far over.
+    # It must not pin today's exact reading: a legitimate new prompt item moves
+    # the byte count (that is a property of the code, not a regression).
+    import re
+
+    assert re.search(r"projected \d+\.\d+ MiB/year", result.stdout), result.stdout[-600:]
+    assert re.search(r"measured \d+ bytes/turn", result.stdout), result.stdout[-600:]
     assert "100 MiB budget" in result.stdout, result.stdout[-600:]
 
 

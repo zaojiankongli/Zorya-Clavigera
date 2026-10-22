@@ -43,6 +43,7 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "persona.output_rules",
         # What you two have actually done together (audit G-03): the three
         # countable things the persona ruler names.
+        "relationship.address",
         "relationship.history",
         "reflection.list_active",
         # The moments the person recorded as shared history

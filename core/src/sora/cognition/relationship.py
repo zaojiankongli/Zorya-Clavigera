@@ -325,6 +325,26 @@ class SelfRelationshipStore:
         )
 
 
+#: How to ADDRESS the person at each stage (character.md's 称呼 column).
+#: The ruler's stage table says 陌生 → 你, 熟悉 → 昵称, 好友 → 昵称/偶尔带尾音,
+#: 亲密 → 自定义称呼, and until this slice the engine had exactly one address
+#: sentence that ignored the stage -- she called a stranger and a close friend
+#: by the same manner. Declared as words, not a score: the contributor ships
+#: them verbatim, so a test can compare the table with the ruler.
+STAGE_ADDRESS_MANNER: dict[str, str] = {
+    STAGE_ACQUAINTANCE: "你们刚认识：称呼保持一点距离，先别用昵称或亲昵的叫法。",
+    STAGE_FRIEND: "你们已经熟了：用昵称，可以偶尔开个小玩笑。",
+    STAGE_CLOSE: "你们很熟：昵称就好，偶尔带一点尾音也可以，也可以直接吐槽对方。",
+    STAGE_RAPPORT: "你们很近：不叫名字直接说话也可以，允许只说半句。",
+}
+
+
+def stage_address_manner(stage: str) -> str | None:
+    """The address manner for one engine stage, or None for an unknown stage."""
+
+    return STAGE_ADDRESS_MANNER.get(stage)
+
+
 #: A silence shorter than this is an ordinary pause, not neglect.
 ABSENCE_DECAY_AFTER_DAYS = 3
 #: Per-day decay after the grace, and the caps for one absence episode.

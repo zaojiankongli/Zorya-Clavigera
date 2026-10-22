@@ -435,6 +435,9 @@ class RunController:
             "relationship.history": lambda text: _c.relationship_history(
                 self._relationship, text
             ),
+            "relationship.address": lambda text: _c.relationship_address(
+                self._relationship, text
+            ),
             "care.prompt_context": lambda text: _c.care_context(self._care, text),
             "memory.critical_baseline": lambda text: _c.critical_baseline(
                 self._cognition, text
