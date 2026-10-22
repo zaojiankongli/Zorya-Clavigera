@@ -40,6 +40,40 @@ def relationship_stage(trust: float, familiarity: float) -> str:
     return STAGE_ACQUAINTANCE
 
 
+# How ordinary time together moves familiarity (audit G-03, step 2):
+# 「阶段由三个可数指标推进：有效互动轮次 + 相处天数 + 共同完成事项数」.
+#
+# The ruler's limit (product spec §92) is that these numbers shape EXPRESSION,
+# never permissions. So they do not touch trust at all -- trust still moves only
+# on real signals (thanks/complaint/boundary/apology) -- and they only raise a
+# CEILING on familiarity: days and turns set how familiar a relationship CAN
+# become, and each ordinary turn adds one small step toward that ceiling.
+# Without this, a thousand ordinary turns left familiarity at 0.1 forever.
+ORDINARY_TURN_FAMILIARITY = 0.0005
+FAMILIARITY_CEILING_BASE = 0.10
+FAMILIARITY_DAYS_WEIGHT = 0.003
+FAMILIARITY_DAYS_CAP = 0.20
+FAMILIARITY_TURNS_WEIGHT = 0.0005
+FAMILIARITY_TURNS_CAP = 0.20
+FAMILIARITY_SHARED_WEIGHT = 0.02
+FAMILIARITY_SHARED_CAP = 0.20
+FAMILIARITY_CEILING_MAX = 0.90
+
+
+def familiarity_ceiling(
+    *, days_known: int, effective_turns: int, shared_done: int
+) -> float:
+    """How far time together may carry familiarity (the measured ceiling)."""
+
+    ceiling = (
+        FAMILIARITY_CEILING_BASE
+        + min(FAMILIARITY_DAYS_CAP, max(0, days_known) * FAMILIARITY_DAYS_WEIGHT)
+        + min(FAMILIARITY_TURNS_CAP, max(0, effective_turns) * FAMILIARITY_TURNS_WEIGHT)
+        + min(FAMILIARITY_SHARED_CAP, max(0, shared_done) * FAMILIARITY_SHARED_WEIGHT)
+    )
+    return min(FAMILIARITY_CEILING_MAX, ceiling)
+
+
 # One line of how the stage should sound, per band -- wording, not a score.
 _STAGE_VOICE = {
     STAGE_ACQUAINTANCE: "关系阶段：刚认识——克制、礼貌，不主动涉入对方的事。",
@@ -290,6 +324,52 @@ class SelfRelationshipStore:
             "days_known": days,
             "effective_turns": int(turns or 0),
             "shared_done": int(shared or 0),
+        }
+
+    async def grow_familiarity(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """One ordinary turn moves familiarity a little, up to the measured ceiling.
+
+        This is the "关系会长" leg of audit G-03. Three things are true at once:
+
+        * **ordinary talk counts** -- one user turn is one small step
+          (ORDINARY_TURN_FAMILIARITY), so a long conversation is not stuck at
+          0.1 forever;
+        * **time is a ceiling, not a gift** -- days/turns/shared raise how far
+          familiarity may go (familiarity_ceiling), and the step stops there;
+        * **trust is untouched** -- permissions are still earned only by real
+          signals, per product spec §92. A thousand ordinary turns cannot make
+          her trust you more; they can only make her *used* to you.
+        """
+
+        metrics = await self.activity_metrics(now=now)
+        ceiling = familiarity_ceiling(
+            days_known=int(metrics["days_known"]),
+            effective_turns=int(metrics["effective_turns"]),
+            shared_done=int(metrics["shared_done"]),
+        )
+        await self.ensure_row()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text("SELECT familiarity FROM relationship_state WHERE id = 1")
+                )
+            ).first()
+            current = float(row[0]) if row is not None else 0.0
+            raised = min(ceiling, current + ORDINARY_TURN_FAMILIARITY)
+            grew = raised > current + 1e-12
+            if grew:
+                await conn.execute(
+                    text(
+                        "UPDATE relationship_state SET familiarity = :f, "
+                        "updated_at = :ts WHERE id = 1"
+                    ),
+                    {"f": _clamp(raised), "ts": (now or datetime.now(UTC)).isoformat()},
+                )
+        return {
+            "grew": grew,
+            "familiarity": _clamp(raised),
+            "ceiling": ceiling,
+            "metrics": metrics,
         }
 
     async def prompt_view(self) -> RelationshipPromptView:

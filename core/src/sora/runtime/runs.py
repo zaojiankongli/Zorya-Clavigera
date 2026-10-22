@@ -981,6 +981,18 @@ class RunController:
                                 )
                     except Exception:  # noqa: BLE001 - a cooling never fails a turn
                         logger.debug("relationship absence decay skipped", exc_info=True)
+                # Growing (audit G-03, step 2): one ordinary turn is one small
+                # step of familiarity, bounded by a ceiling that days/turns/
+                # shared work raise. Trust is untouched -- time together may
+                # change how she TALKS to you, never what she is allowed to do.
+                # Best-effort, like the cooling above.
+                if self._relationship is not None:
+                    try:
+                        await self._relationship.grow_familiarity(
+                            now=self._clock.now()
+                        )
+                    except Exception:  # noqa: BLE001 - growth never fails a turn
+                        logger.debug("relationship growth skipped", exc_info=True)
                 assistant_msg = await self._store.insert_message(
                     conversation_id=conversation_id,
                     role="assistant",
