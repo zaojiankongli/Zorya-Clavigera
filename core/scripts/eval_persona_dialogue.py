@@ -30,11 +30,13 @@ from sora.evaluation_data import (  # noqa: E402
 )
 from sora.persona.assembly import DEFAULT_PROFILE_ID  # noqa: E402
 from sora.persona.dialogue_eval import (  # noqa: E402
+    OUTPUT_RULES_MARKER,
     CheckResult,
     evaluate_case,
     judge_provider_replies,
     persona_output_rules_ok,
     persona_rules_contract_ok,
+    summarize_arm_presence,
     summarize_metrics,
     summarize_provider_results,
 )
@@ -364,6 +366,29 @@ def _float_env(name: str, default: float) -> float:
     return value if value >= 0 else default
 
 
+class _PromptCapture:
+    """Remember the system prompt the controller sent on the last turn.
+
+    Audit G-06: the two arms differ ONLY by the droppable output-rules block,
+    and a tight window gives that block up -- so the run has to be able to say
+    whether it actually reached the model. The wrapper exposes the inner
+    model's attributes unchanged and only records the `system» kwarg; the text
+    stays in this process (metrics carry booleans, never prompts).
+    """
+
+    def __init__(self, inner: Any) -> None:
+        self._inner = inner
+        self.last_system = ""
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._inner, name)
+
+    async def stream(self, **kwargs: Any):  # type: ignore[no-untyped-def]
+        self.last_system = str(kwargs.get("system") or "")
+        async for chunk in self._inner.stream(**kwargs):
+            yield chunk
+
+
 async def _one_turn(
     controller: Any,
     pieces: list[tuple[str, str]],
@@ -462,7 +487,13 @@ async def run_provider(
     if limit is not None:
         cases = cases[:limit]
     model = OpenAICompatibleModel(settings)
+    # Audit G-06: the two arms differ ONLY by the droppable output-rules block,
+    # so a run must be able to say whether that block actually reached the model
+    # in each turn. The wrapper records the system prompt the controller sent
+    # (content stays local: only booleans travel into the metrics).
+    capture = _PromptCapture(model)
     replies: dict[str, dict[str, str]] = {}
+    systems: dict[str, dict[str, str]] = {}
     requests_total = 0
     failed_requests = 0
     # Pacing and retry are part of running this arm for real: the configured
@@ -502,7 +533,7 @@ async def run_provider(
                     return emit
 
                 controller = RunController(
-                    store, model, _collector(pieces), persona_profile_id=profile_id
+                    store, capture, _collector(pieces), persona_profile_id=profile_id
                 )
                 for case in cases:
                     mark = len(pieces)
@@ -516,6 +547,7 @@ async def run_provider(
                         )
                         continue
                     replies.setdefault(case.id, {})[profile_id] = reply
+                    systems.setdefault(case.id, {})[profile_id] = capture.last_system
                     requests_total += 1
                     if pause_s > 0:
                         await asyncio.sleep(pause_s)
@@ -532,9 +564,13 @@ async def run_provider(
     check_results, reply_results = judge_provider_replies(
         cases, A_B_PROFILES, replies
     )
+    for entry in check_results:
+        system = (systems.get(entry["case_id"]) or {}).get(entry["profile_id"])
+        entry["rules_present"] = bool(system and OUTPUT_RULES_MARKER in system)
     readings = summarize_provider_results(
         reply_results, replies=requests_total, failed_requests=failed_requests
     )
+    arms = summarize_arm_presence(cases, A_B_PROFILES, systems)
     metrics = {
         "dataset_id": dataset.dataset_id,
         "dataset_version": dataset.version,
@@ -550,6 +586,13 @@ async def run_provider(
         "fabrication_failures": readings["fabrication_failures"],
         "manual_review_required": readings["manual_review_required"],
         "replies_judged": readings["replies_judged"],
+        # Audit G-06: did the arms actually differ in THIS run? The two static
+        # personas are byte-identical, so the only difference is the droppable
+        # rules block -- these counts say whether it reached the model.
+        "cases_judged": arms["cases_judged"],
+        "cases_with_differing_arms": arms["cases_with_differing_arms"],
+        "cases_with_identical_arms": arms["cases_with_identical_arms"],
+        "output_rules_seen": arms["output_rules_seen"],
         "profile_ids": list(A_B_PROFILES),
         "chat_model": settings["model"],
         # 2: the readings changed from "one substring list" to the shared

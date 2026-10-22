@@ -111,6 +111,12 @@ OUTPUT_CONSTRAINT_MARKERS: tuple[str, ...] = (
     "屏幕以外",
 )
 OUTPUT_RULES_CONTRIBUTOR_ID = "persona.output_rules"
+#: A substring of the DROPPABLE half only (the shipped style block does not
+#: carry it). The provider arm records, per turn, whether this marker reached
+#: the model -- that is the difference between "the two arms really differed in
+#: this window" and "the droppable block was given up, so the arms were the same
+#: prompt" (audit G-06).
+OUTPUT_RULES_MARKER = "输出约束"
 
 #: The short-reply bound, DERIVED from the shipped style contract: one block is
 #: one message (the shell renders each assembled bubble as its own message), and
@@ -557,6 +563,50 @@ def judge_provider_replies(
                 }
             )
     return per_case, results
+
+
+def summarize_arm_presence(
+    cases: Sequence[Any],
+    profile_ids: Sequence[str],
+    systems: dict[str, dict[str, str]],
+    *,
+    marker: str = OUTPUT_RULES_MARKER,
+) -> dict[str, Any]:
+    """Which A/B arms actually carried the differing block in this run.
+
+    The two shipped arms differ ONLY by the droppable output-rules contributor
+    (their static blocks are byte-identical). In a window tight enough to give
+    that contributor up, both arms see the SAME prompt -- so "no difference in
+    the replies" would be a property of the window, not of the persona (audit
+    G-06). This counts, per arm, how many turns really carried the marker, and
+    how many cases had two different prompts.
+
+    Content-free: booleans and counts only, never a prompt or a reply.
+    """
+
+    seen: dict[str, int] = {profile_id: 0 for profile_id in profile_ids}
+    differing = 0
+    judged = 0
+    for case in cases:
+        by_profile = systems.get(case.id) or {}
+        present: dict[str, bool] = {}
+        for profile_id in profile_ids:
+            system = by_profile.get(profile_id)
+            if system is None:
+                continue
+            has = marker in system
+            present[profile_id] = has
+            seen[profile_id] += int(has)
+        if present:
+            judged += 1
+            if len(set(present.values())) > 1:
+                differing += 1
+    return {
+        "cases_judged": judged,
+        "cases_with_differing_arms": differing,
+        "cases_with_identical_arms": judged - differing,
+        "output_rules_seen": seen,
+    }
 
 
 def summarize_metrics(results: list[CheckResult]) -> dict[str, Any]:

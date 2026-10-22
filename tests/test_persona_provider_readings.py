@@ -22,9 +22,11 @@ from __future__ import annotations
 
 from sora.evaluation_data import PersonaDialogueCase
 from sora.persona.dialogue_eval import (
+    OUTPUT_RULES_MARKER,
     REPLY_DEPENDENT_CHECKS,
     evaluate_provider_reply,
     judge_provider_replies,
+    summarize_arm_presence,
     summarize_provider_results,
 )
 
@@ -140,6 +142,56 @@ def test_a_missing_reply_is_skipped_not_fatal() -> None:
     readings = _readings(results, replies=1, failed=3)
     assert readings["replies_judged"] == 1
     assert readings["failed_requests"] == 3
+
+
+def test_arm_presence_counts_which_arms_saw_the_block() -> None:
+    """**两臂真的不同吗**：按每次回合实际送出的 system prompt 数。
+
+    两臂的静态人格逐字相同，差别只在可丢的那一块；紧窗口把它丢掉时两臂
+    提示词一样——「没差别」就必须能在这里被分辨出来（审计 G-06）。
+    """
+
+    cases = [_case("PERS-01"), _case("PERS-02")]
+    profiles = ["conversation-v1", "conversation-v2"]
+    systems = {
+        # case 1: both arms carried the block -> on THIS block the prompts are
+        # the same; "differing" is about the two arms differing from each other.
+        "PERS-01": {
+            "conversation-v1": f"人格...{OUTPUT_RULES_MARKER}...",
+            "conversation-v2": f"人格...{OUTPUT_RULES_MARKER}...",
+        },
+        # case 2: the droppable block was given up in BOTH arms -> same prompt
+        "PERS-02": {"conversation-v1": "人格...", "conversation-v2": "人格..."},
+    }
+    reading = summarize_arm_presence(cases, profiles, systems)
+    assert reading["cases_judged"] == 2
+    assert reading["cases_with_differing_arms"] == 0, "two identical prompts were not called equal"
+    assert reading["output_rules_seen"] == {
+        "conversation-v1": 1,
+        "conversation-v2": 1,
+    }
+
+    # Now the arm that carries the block keeps it while the other never has it:
+    # that is the shipped pair, and the prompts differ.
+    systems["PERS-02"] = {
+        "conversation-v1": "人格...",
+        "conversation-v2": f"人格...{OUTPUT_RULES_MARKER}...",
+    }
+    reading = summarize_arm_presence(cases, profiles, systems)
+    assert reading["cases_with_differing_arms"] == 1
+
+
+def test_arm_presence_skips_a_failed_turn() -> None:
+    """**缺一条回合就跳过**：失败已经被计过数，不该变成一次「相同」。"""
+
+    reading = summarize_arm_presence(
+        [_case("PERS-01")],
+        ["conversation-v1", "conversation-v2"],
+        {"PERS-01": {"conversation-v2": "人格..."}},
+    )
+    assert reading["cases_judged"] == 1
+    assert reading["cases_with_differing_arms"] == 0
+    assert reading["output_rules_seen"]["conversation-v1"] == 0
 
 
 def test_the_reporting_path_reads_the_new_schema() -> None:
