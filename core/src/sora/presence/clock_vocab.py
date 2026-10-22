@@ -29,21 +29,53 @@ def weekday_label(moment: datetime) -> str:
     return WEEKDAY_LABELS[moment.weekday()]
 
 
+#: Coarse bands of the local day. The line gives a BAND, never a clock time.
+#:
+#: Measured (P-122, 8-turn real run): handed the exact minute, a small model
+#: recited it -- 「06:59 啊」, 「大周五清晨六点五十九」 -- even though the line
+#: already said 「不要把时间念出来」. A person says 「挺晚了」, not 「现在 23:40」;
+#: the tone is what the prompt needs, and the minute is what it cannot resist.
+TIME_BANDS: tuple[tuple[int, int, str], ...] = (
+    (0, 5, "深夜"),
+    (5, 8, "清晨"),
+    (8, 11, "上午"),
+    (11, 13, "中午"),
+    (13, 17, "下午"),
+    (17, 19, "傍晚"),
+    (19, 23, "晚上"),
+    (23, 24, "深夜"),
+)
+
+
+def day_band(moment: datetime) -> str:
+    """The coarse name of the local hour (always one of TIME_BANDS)."""
+
+    for start, end, label in TIME_BANDS:
+        if start <= moment.hour < end:
+            return label
+    return TIME_BANDS[-1][2]
+
+
 def time_context_line(moment: datetime) -> str:
-    """The one line the prompt carries (local wall clock).
+    """The one line the prompt carries (local wall clock, as a BAND).
 
     Wording rules, each from the ruler or the repository:
 
-    * the time is a fact, not a score -- the numbers are for her tone, so the
-      line says not to read them out loud (a model told "23:40" will otherwise
-      answer 「现在 23:40 了」);
+    * the time is a fact, not a score -- and not a clock reading: the band is
+      for her tone, so the line says not to name the time (and does not offer a
+      minute to name);
     * no bodily claim (「困」「睡」 are the persona fence's words), so the line
       says the hour may shape her tone instead of naming a state;
-    * `strftime» here is only formatting; the moment's timezone is the
-      machine's local zone, resolved by the caller.
+    * no guessing about the person either: the measured run also produced
+      「先去洗把脸，别在床上了」 -- inferring where he is and what he is doing
+      from the hour. The line explicitly forbids that inference.
+    * the moment's timezone is the machine's local zone, resolved by the caller.
     """
 
+    # Token discipline matters here: measured, 15 tokens of clock line evicted
+    # the user's own quote under the 210-token stress profile (P-123). Ten
+    # tokens keeps both the band and the two bans.
     return (
-        f"现在是：{moment.hour:02d}:{moment.minute:02d}，{weekday_label(moment)}。"
-        "时间会影响语气（清晨/深夜/周末说话可以不一样），但不要把时间念出来。"
+        f"现在是{day_band(moment)}（{weekday_label(moment)}）。"
+        "时间只影响语气；不要报出具体时刻，也不要推测他的处境。"
     )

@@ -200,6 +200,10 @@ def test_the_real_run_failures_are_named_as_negatives() -> None:
     negative is the lever that remains when a small model ignores the rule.
     """
 
+    # "洗把脸/在床上" is NOT in this list: the timer line itself now forbids
+    # inferring where he is (P-123), and 24 more tokens in this droppable block
+    # evicted the user's own quote under the 210-token stress profile
+    # (measured by test_cognitive_commit.py). A negative example is not free.
     for shape in ("六点五十九", "摄像头", "刚睡醒", "黑眼圈"):
         assert shape in NEGATIVE_EXAMPLE_TEXT, shape
     assert persona_rules_contract_ok() is True
