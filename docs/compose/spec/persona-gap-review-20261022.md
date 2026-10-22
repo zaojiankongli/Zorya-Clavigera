@@ -424,6 +424,12 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 
 ### G-09 日记：143 行标尺、主窗口一个面、日预算 1 篇/天 —— 引擎零实现
 
+> **2026-10-22 Core 半边已落地**（P-110）：`diary_entries` 表（**UNIQUE(day) 就是一天一篇** ✓）、
+> `DiaryStore` / `DiaryWriter`（**只从已有行取材** ✓、**离线与空日都不写** ✓、**失败不抛** ✓）、
+> `diary.today` / `diary.recent` IPC 与 `diary.state` 事件 ✓；挂在自主心跳上 ✓。
+> **壳的日记面板仍未做** ✗；**真实模型会写成什么样还没有人看过** ✗（三条硬要求归人看）。
+> 见 `docs/compose/spec/diary-core-20261022.md`。
+
 **设计稿原文**
 - `docs/persona/diary-samples.md:3`：「这些是她写日记应该达到的水准。」`:5-9`（三条硬要求：具体细节／主观偏见／没说完的话）、`:11`（格式 `day/stage/mood/activity/anchors`）。
 - `docs/persona/system-prompt.md:111`：「日记 | **1 篇/天**」

@@ -59,6 +59,10 @@ class CommandType(StrEnum):
     ACTIVITY_OUTCOME_GET = "activity.outcome.get"
     EVIDENCE_RECENT = "evidence.recent"
     LIFE_STATUS = "life.status"
+    # Her diary (audit G-09): the Core half has one entry per local day; the
+    # surface reads it here.
+    DIARY_TODAY = "diary.today"
+    DIARY_RECENT = "diary.recent"
     LIFE_OVERRIDE_SET = "life.override.set"
     LIFE_OVERRIDE_CLEAR = "life.override.clear"
     LIFE_WORKDAY_SET = "life.workday.set"
@@ -200,6 +204,8 @@ class EventType(StrEnum):
     # row behind (a message row here would reorder against the reply).
     CONVERSATION_TYPING = "conversation.typing"
     CONVERSATION_RUN_STATE = "conversation.run_state"
+    # One diary entry was written (audit G-09): a local day got its page.
+    DIARY_STATE = "diary.state"
     CONVERSATION_HISTORY_STATE = "conversation.history_state"
     TOOL_RESULT = "tool.result"
     TOOL_APPROVAL = "tool.approval_required"

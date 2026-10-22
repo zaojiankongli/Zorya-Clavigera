@@ -148,6 +148,7 @@ GOAL_SUCCESS_CRITERIA_MIGRATION_ID = "0048_goal_success_criteria"
 PROJECT_DISAGREEMENTS_MIGRATION_ID = "0049_project_disagreements"
 LIFE_DAY_MIGRATION_ID = "0050_life_day"
 INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
+DIARY_MIGRATION_ID = "0055_diary"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
 CAPABILITY_FINGERPRINT_MIGRATION_ID = "0052_capability_schema_fingerprint"
 SKILL_BODY_FINGERPRINT_MIGRATION_ID = "0053_skill_body_fingerprint"
@@ -207,6 +208,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     CAPABILITY_FINGERPRINT_MIGRATION_ID,
     SKILL_BODY_FINGERPRINT_MIGRATION_ID,
     INNER_THOUGHT_SOURCE_MIGRATION_ID,
+    DIARY_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -659,6 +661,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (CAPABILITY_FINGERPRINT_MIGRATION_ID, _apply_0052_capability_schema_fingerprint),
         (SKILL_BODY_FINGERPRINT_MIGRATION_ID, _apply_0053_skill_body_fingerprint),
         (INNER_THOUGHT_SOURCE_MIGRATION_ID, _apply_0054_inner_thought_source),
+        (DIARY_MIGRATION_ID, _apply_0055_diary),
     )
 
 
@@ -2937,6 +2940,39 @@ async def _apply_0054_inner_thought_source(conn) -> None:  # type: ignore[no-unt
     """
 
     await _ensure_column(conn, "inner_thoughts", "source_step_id", "TEXT")
+
+
+async def _apply_0055_diary(conn) -> None:  # type: ignore[no-untyped-def]
+    """Her diary: one entry per day (persona ruler's 日预算 1 篇/天, audit G-09).
+
+    The table is written by the diary writer and read by the diary surface. The
+    UNIQUE(day) is the budget: the second attempt for the same day is a no-op,
+    so "one per day" is a schema fact, not a caller's promise.
+    """
+
+    await ensure_diary_tables(conn)
+
+
+async def ensure_diary_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """The diary DDL, declared once (migration 0055 AND DiaryStore.ensure_schema)."""
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS diary_entries (
+                id TEXT PRIMARY KEY,
+                day TEXT NOT NULL UNIQUE,
+                stage TEXT NOT NULL DEFAULT '',
+                mood TEXT NOT NULL DEFAULT '',
+                activity TEXT NOT NULL DEFAULT '',
+                anchors_json TEXT NOT NULL DEFAULT '[]',
+                content TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
 
 
 async def ensure_life_day_tables(conn) -> None:  # type: ignore[no-untyped-def]

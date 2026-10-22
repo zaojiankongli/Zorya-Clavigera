@@ -734,6 +734,20 @@ async def assemble_runtime(
     # finished step's artifact, a recorded schedule exception).
     life_day = LifeDayStore(engine)
     await life_day.ensure_schema()
+    # her diary (audit G-09): one page per local day, written from rows that
+    # already exist. The writer runs inside the heartbeat, so it is opt-in with
+    # autonomy; with no provider (offline profile) it writes nothing at all.
+    from sora.application.diary import DiaryStore, DiaryWriter
+
+    diary_store = DiaryStore(engine)
+    await diary_store.ensure_schema()
+    diary_writer = DiaryWriter(
+        diary_store,
+        model,
+        life_day=life_day,
+        emotion=emotion,
+        relationship=relationship,
+    )
     # agenda-reminder (goals-life §7): the plan view over commitments she
     # already holds, plus the sweep that closes the ones that missed their
     # window. No table of its own -- it projects intentions and next steps.
@@ -898,6 +912,7 @@ async def assemble_runtime(
         agenda=agenda,
         energy=energy,
         life_day=life_day,
+        diary=diary_store,
         clock_watch=clock_watch,
         capacity=capacity,
         recognizer=recognizer,
@@ -1222,6 +1237,17 @@ async def assemble_runtime(
             ctx.autonomy_last_reason = report.reason
         except Exception:  # noqa: BLE001 - never fail a tick over bookkeeping
             pass
+        # Her diary (audit G-09): at most one page per local day, composed from
+        # rows that already exist. Inside the heartbeat on purpose -- a
+        # background model call is autonomy spending, and a zero-provider
+        # install (offline profile) writes nothing. Best-effort: a diary must
+        # never fail the tick.
+        try:
+            entry = await diary_writer.maybe_write(now)
+            if entry is not None:
+                await ctx.emit("diary.state", {"entry": entry})
+        except Exception:  # noqa: BLE001 - a diary never fails the heartbeat
+            logger.debug("diary writer skipped", exc_info=True)
 
     async def _life_snapshot_tick() -> None:
         # Life snapshot pump (architecture-evolution §A3), on its OWN loop:

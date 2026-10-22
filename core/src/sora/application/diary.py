@@ -1,0 +1,340 @@
+"""Her diary: one entry per day, written from what actually happened (audit G-09).
+
+Design sources:
+
+* docs/persona/diary-samples.md -- the quality ruler: 「有具体细节／有主观偏见／
+  有没说完的话」, format day/stage/mood/activity/anchors;
+* docs/persona/system-prompt.md -- 「日记 | 1 篇/天」;
+* docs/spec/desktop-companion-revival.md -- the main window includes 日记.
+
+The engine had NOTHING: no table, no writer, no command, no surface. This
+module is the Core half: a store (one row per LOCAL day, enforced by
+UNIQUE(day)), and a writer that composes the material from rows that already
+exist (her day record, her mood reading, the relationship stage) and asks the
+model for the prose. It never invents a day: with no recorded fact today, or
+with no configured provider, there is no diary -- an empty day is honestly
+empty, and a zero-provider install writes nothing (hard constraint).
+
+The writer reuses the controlled-call discipline of activity_model_step: one
+request, no tools, a wall-clock deadline and an output cap. It is gated on the
+autonomy heartbeat (the diary runs from the life tick), so a user who has not
+opted into background model spending never pays for this.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import text
+
+from sora.store.db import ensure_diary_tables
+
+#: The ruler's three hard requirements, verbatim in spirit (diary-samples.md).
+DIARY_RULES = (
+    "写日记的三条硬要求：\n"
+    "1. 有具体细节。\"今天很开心\"不行，\"他哼了一句歌，哼完自己都没发现\"可以。\n"
+    "2. 有主观偏见。你可以记错、可以不满、可以不懂装懂。\n"
+    "3. 有没说完的话。真实的日记不总结，写到一半就停了很正常。"
+)
+
+DIARY_SYSTEM_PROMPT = (
+    "你是早空。你要用第一人称写今天的日记。\n"
+    + DIARY_RULES
+    + "\n只输出日记正文：2~3 个短自然段，不要标题，不要日期，不要「总结今天」的口气。"
+    "不要编造下面没有给的事，也不要写出下面没有给的数字。"
+)
+
+
+#: Mood-band words for the entry header. The stored numbers stay the source;
+#: this only names the band the entry was written under (the ruler's format
+#: asks for a mood tag, and a number is not a tag).
+_MOOD_LABELS = {
+    "happy": "不错",
+    "sad": "低落",
+    "surprised": "惊讶",
+    "neutral": "平常",
+}
+
+
+def mood_label(mood: dict[str, Any] | None) -> str:
+    """The header word for one mood reading (or 「—」 without one)."""
+
+    if not mood:
+        return "—"
+    from sora.cognition.emotion import presentation_from_mood
+
+    presentation = presentation_from_mood(
+        {"valence": float(mood.get("valence", 0.0)), "arousal": float(mood.get("arousal", 0.0))}
+    )
+    return _MOOD_LABELS.get(str(presentation or "neutral"), "平常")
+
+
+def _local_day(moment: datetime) -> str:
+    return moment.astimezone().date().isoformat()
+
+
+def _utc_iso(moment: datetime) -> str:
+    return moment.astimezone(UTC).isoformat()
+
+
+class DiaryStore:
+    """Read/write surface for her diary, one row per local day."""
+
+    def __init__(self, engine: Any, *, local_clock: Any | None = None) -> None:
+        self._engine = engine
+        # Injected only so a test that moves the zone can say so.
+        self._local_clock = local_clock
+
+    def _moment(self, now: datetime | None) -> datetime:
+        return now or datetime.now(UTC)
+
+    def day_of(self, now: datetime | None = None) -> str:
+        return _local_day(self._moment(now))
+
+    async def ensure_schema(self) -> None:
+        async with self._engine.begin() as conn:
+            await ensure_diary_tables(conn)
+
+    async def today(self, now: datetime | None = None) -> dict[str, Any] | None:
+        async with self._engine.connect() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT id, day, stage, mood, activity, anchors_json,
+                                   content, source, created_at
+                            FROM diary_entries WHERE day = :day
+                            """
+                        ),
+                        {"day": self.day_of(now)},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        return _entry(row) if row is not None else None
+
+    async def recent(self, limit: int = 10) -> list[dict[str, Any]]:
+        bounded = max(1, min(int(limit), 30))
+        async with self._engine.connect() as conn:
+            rows = (
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT id, day, stage, mood, activity, anchors_json,
+                                   content, source, created_at
+                            FROM diary_entries ORDER BY day DESC LIMIT :lim
+                            """
+                        ),
+                        {"lim": bounded},
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        return [_entry(row) for row in rows]
+
+    async def write_once(
+        self,
+        *,
+        content: str,
+        stage: str,
+        mood: str,
+        activity: str,
+        anchors: list[str],
+        source: str,
+        now: datetime | None = None,
+    ) -> dict[str, Any] | None:
+        """Insert today's entry, or None when the day already has one.
+
+        The UNIQUE(day) is the daily budget: a second attempt for the same local
+        day is a no-op at the schema level, not a caller's promise.
+        """
+
+        moment = self._moment(now)
+        day = self.day_of(moment)
+        entry_id = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    """
+                    INSERT INTO diary_entries
+                        (id, day, stage, mood, activity, anchors_json, content,
+                         source, created_at)
+                    VALUES (:id, :day, :stage, :mood, :activity, :anchors,
+                            :content, :source, :ts)
+                    ON CONFLICT(day) DO NOTHING
+                    """
+                ),
+                {
+                    "id": entry_id,
+                    "day": day,
+                    "stage": stage,
+                    "mood": mood,
+                    "activity": activity,
+                    "anchors": json.dumps(anchors, ensure_ascii=False),
+                    "content": content,
+                    "source": source,
+                    "ts": _utc_iso(moment),
+                },
+            )
+        if int(result.rowcount or 0) == 0:
+            return None
+        return await self.today(moment)
+
+
+def _entry(row: Any) -> dict[str, Any]:
+    try:
+        anchors = json.loads(str(row["anchors_json"] or "[]"))
+    except ValueError:
+        anchors = []
+    return {
+        "id": str(row["id"]),
+        "day": str(row["day"]),
+        "stage": str(row["stage"]),
+        "mood": str(row["mood"]),
+        "activity": str(row["activity"]),
+        "anchors": anchors if isinstance(anchors, list) else [],
+        "content": str(row["content"]),
+        "source": str(row["source"]),
+        "created_at": str(row["created_at"]),
+    }
+
+
+class DiaryWriter:
+    """Compose today's diary from rows that already exist, once per day.
+
+    Bounded, single-request, no tools -- the same controlled-call shape as
+    activity_model_step, and quiet on every honest refusal:
+
+    * no model, or the offline profile -> None (zero-provider installs never pay);
+    * nothing recorded today -> None (an empty day is honestly empty);
+    * an entry already exists for the day -> None (the schema owns the budget);
+    * model failure / timeout / empty text -> None (no diary is not a broken app).
+    """
+
+    def __init__(
+        self,
+        store: DiaryStore,
+        model: Any | None,
+        *,
+        life_day: Any | None = None,
+        emotion: Any | None = None,
+        relationship: Any | None = None,
+        max_output_tokens: int = 800,
+        deadline_s: float = 60.0,
+    ) -> None:
+        self._store = store
+        self._model = model
+        self._life_day = life_day
+        self._emotion = emotion
+        self._relationship = relationship
+        self._max_output_tokens = max_output_tokens
+        self._deadline_s = deadline_s
+
+    def available(self) -> bool:
+        if self._model is None:
+            return False
+        return str(getattr(self._model, "profile_id", "") or "") != "offline-v1"
+
+    async def _material(self, now: datetime) -> tuple[str, dict[str, Any]] | None:
+        events: list[dict[str, Any]] = []
+        if self._life_day is not None:
+            try:
+                events = await self._life_day.today(now, limit=8)
+            except Exception:  # noqa: BLE001 - a broken read means no diary today
+                return None
+        if not events:
+            return None
+        stage = "—"
+        if self._relationship is not None:
+            try:
+                view = await self._relationship.relationship()
+                stage = str(view.get("stage") or "—")
+            except Exception:  # noqa: BLE001 - stage is a tag, not the entry
+                stage = "—"
+        mood: dict[str, Any] | None = None
+        if self._emotion is not None:
+            try:
+                mood = await self._emotion.current_mood()
+            except Exception:  # noqa: BLE001 - mood is a tag, not the entry
+                mood = None
+        lines = [f"今天真实发生的事一共 {len(events)} 件，按顺序在下面。"]
+        lines.append(f"关系阶段：{stage}。")
+        if mood:
+            lines.append(
+                "情绪读数（只影响语气，不要写进正文）："
+                f"愉悦 {float(mood.get('valence', 0.0)):+.2f}／"
+                f"兴奋 {float(mood.get('arousal', 0.0)):+.2f}。"
+            )
+        lines.append("今天真实发生的事（只能引用这些，不能补充）：")
+        for index, event in enumerate(events, start=1):
+            summary = str(event.get("summary") or "").strip()
+            if summary:
+                lines.append(f"{index}. {summary[:120]}")
+        anchors = [
+            str(event.get("summary") or "").strip()[:24]
+            for event in events
+            if str(event.get("summary") or "").strip()
+        ][:3]
+        scheduled = any(str(e.get("kind")) == "schedule" for e in events)
+        plan = {
+            "stage": stage,
+            "mood": mood_label(mood),
+            "activity": "按安排" if scheduled else "做事",
+            "anchors": anchors,
+        }
+        return "\n".join(lines), plan
+
+    async def maybe_write(self, now: datetime | None = None) -> dict[str, Any] | None:
+        if not self.available():
+            return None
+        moment = now or datetime.now(UTC)
+        if await self._store.today(moment) is not None:
+            return None
+        material = await self._material(moment)
+        if material is None:
+            return None
+        text_material, plan = material
+        from sora.ports.model import ModelRequestLimits
+
+        limits = ModelRequestLimits(
+            max_output_tokens=self._max_output_tokens,
+            deadline_s=self._deadline_s,
+            max_transport_attempts=1,
+        )
+        parts: list[str] = []
+        try:
+            async with asyncio.timeout(self._deadline_s):
+                stream = self._model.stream(
+                    system=DIARY_SYSTEM_PROMPT,
+                    history=[],
+                    user_text=text_material,
+                    tools=None,
+                    limits=limits,
+                )
+                async for chunk in stream:
+                    if getattr(chunk, "text", None):
+                        parts.append(str(chunk.text))
+        except Exception:  # noqa: BLE001 - a failed generation is not a broken day
+            return None
+        content = "".join(parts).strip()
+        if not content:
+            return None
+        if len(content) > 1200:
+            content = content[:1200].rstrip() + "……"
+        return await self._store.write_once(
+            content=content,
+            stage=str(plan["stage"]),
+            mood=str(plan["mood"]),
+            activity=str(plan["activity"]),
+            anchors=list(plan["anchors"]),
+            source=str(getattr(self._model, "profile_id", "") or ""),
+            now=moment,
+        )

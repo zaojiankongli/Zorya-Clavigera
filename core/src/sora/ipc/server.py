@@ -117,6 +117,8 @@ class CoreContext:
         # her-day slice: the factual record of what she did today; the
         # life.status handler reads it into the card payload.
         life_day: Any | None = None,
+        # her diary (audit G-09): one entry per local day, Core-owned.
+        diary: Any | None = None,
         # clock-change slice (temporal-rituals §5 step 2): the machine's own
         # clock and timezone. The diagnostic surface quotes it, so the zone the
         # machine is in is a fact somebody can look at.
@@ -196,6 +198,7 @@ class CoreContext:
         self.energy = energy
         # her-day slice: 「她的一天」 -- read by life.status for the card.
         self.life_day = life_day
+        self.diary = diary
         # clock-change slice: the machine's own clock and timezone.
         self.clock_watch = clock_watch
         # retention §4/§13: the capacity read.
@@ -315,6 +318,7 @@ def _merged_command_handlers() -> dict[str, Any]:
         continuity,
         conversation,
         copresence,
+        diary,
         inner,
         life,
         memory,
@@ -343,6 +347,7 @@ def _merged_command_handlers() -> dict[str, Any]:
         onboarding,
         life,
         capability,
+        diary,
     ):
         for command, handler in module.HANDLERS.items():
             key = str(command)
