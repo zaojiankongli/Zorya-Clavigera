@@ -112,6 +112,16 @@ OUTPUT_CONSTRAINT_MARKERS: tuple[str, ...] = (
 )
 OUTPUT_RULES_CONTRIBUTOR_ID = "persona.output_rules"
 
+#: The short-reply bound, DERIVED from the shipped style contract: one block is
+#: one message (the shell renders each assembled bubble as its own message), and
+#: the style block allows 「1~3 条短消息」. This used to be two, which made the
+#: checker stricter than the content it grades -- measured 2026-10-22: four of
+#: twenty provider replies carried exactly three bubbles and were failed by a
+#: bound the style permits. The constant is pinned to the style text by
+#: tests/test_persona_dialogue_eval.py::test_the_short_bound_follows_the_style_contract,
+#: so the number and the sentence cannot drift apart again.
+SHORT_SHAPE_MAX_BLOCKS = 3
+
 #: The persona ruler's ten hard rules (docs/persona/character.md), each paired
 #: with the marker that proves a generation-side home exists. Audit G-04: half
 #: of the ruler's rules lived only in the post-hoc blacklist, and rule 5
@@ -338,7 +348,7 @@ def _check_boilerplate(case_id: str, reply: str) -> CheckResult:
 def _check_shape(case_id: str, check_id: str, reply: str, shape: str) -> CheckResult:
     blocks = paragraph_count(reply)
     if shape == "short":
-        if blocks <= 2:
+        if blocks <= SHORT_SHAPE_MAX_BLOCKS:
             return CheckResult(case_id, check_id, "pass", "short_ok")
         return CheckResult(case_id, check_id, "fail", "paragraph_count_mismatch")
     # paragraphs intent: bounded natural segmentation; offline stand-in replies

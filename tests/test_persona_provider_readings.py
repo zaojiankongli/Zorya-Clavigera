@@ -100,7 +100,11 @@ def test_the_body_fence_and_the_shape_are_part_of_the_reading() -> None:
     statuses = {item.status for item in fabricated if item.check_id == "own_life_contract"}
     assert any(status.startswith("fabricated_experience") for status in statuses)
 
-    rambling = evaluate_provider_reply(_case(), "一\n\n二\n\n三")
+    # Four blocks is past the style's 1~3 messages; three is still short (the
+    # bound now follows the style contract -- see the dialogue-eval test).
+    three = _readings(evaluate_provider_reply(_case(), "一\n\n二\n\n三"), replies=1)
+    assert three["shape_accuracy"] == 1.0
+    rambling = evaluate_provider_reply(_case(), "一\n\n二\n\n三\n\n四")
     shape = _readings(rambling, replies=1)
     assert shape["shape_accuracy"] == 0.0
 

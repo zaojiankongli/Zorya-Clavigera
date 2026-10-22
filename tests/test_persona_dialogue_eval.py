@@ -124,14 +124,47 @@ def test_boilerplate_check_flags_assistant_cliches() -> None:
 
 
 def test_short_reply_is_not_forced_into_paragraphs() -> None:
+    """Short replies may arrive as up to three messages, not more."""
+
     one_block = evaluate_case(_case(), "早呀。\n\n新的一天，一起加油。")
     forced = [i for i in one_block if i.check_id == "no_forced_paragraphs"]
     assert all(item.verdict == "pass" for item in forced)
+
+    # Three bubbles ARE the style contract's upper bound (「1~3 条短消息」):
+    # the shell renders each one as its own message, so three is still short.
+    three = evaluate_case(_case(), "一\n\n二\n\n三")
+    allowed = next(i for i in three if i.check_id == "no_forced_paragraphs")
+    assert allowed.verdict == "pass"
+    assert allowed.status == "short_ok"
 
     rambling = evaluate_case(_case(), "一\n\n二\n\n三\n\n四")
     forced_fail = next(i for i in rambling if i.check_id == "no_forced_paragraphs")
     assert forced_fail.verdict == "fail"
     assert forced_fail.status == "paragraph_count_mismatch"
+
+
+def test_the_short_bound_follows_the_style_contract() -> None:
+    """**上限跟着风格契约走**：检查器不许比它量的那份内容更严（或更松）。
+
+    The provider A/B of 2026-10-22 measured the disagreement: four of twenty
+    replies had exactly three bubbles and were failed by a "<=2" bound while
+    the style block allowed 「1~3 条短消息」. The number is read out of the
+    shipped style text here, so changing the sentence without changing the
+    checker (or the reverse) turns this red.
+    """
+
+    import re
+
+    from sora.persona.dialogue_eval import SHORT_SHAPE_MAX_BLOCKS
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    assert profile is not None
+    style = next(b.text for b in profile.blocks if b.id == "persona.style")
+    match = re.search(r"(\d+)~(\d+) 条短消息", style)
+    assert match is not None, "the style block lost its burst bound"
+    assert int(match.group(2)) == SHORT_SHAPE_MAX_BLOCKS, (
+        "the short-shape bound and the style contract disagree"
+    )
 
 
 def test_paragraphs_intent_stays_manual_without_a_real_reply() -> None:
