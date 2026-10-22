@@ -15,6 +15,7 @@ import RecentActivityCard from "./components/RecentActivityCard.vue";
 import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
 import InnerThoughtsCard from "./components/InnerThoughtsCard.vue";
+import DiaryCard from "./components/DiaryCard.vue";
 import HerFocusCard from "./components/HerFocusCard.vue";
 import CultureMemesCard from "./components/CultureMemesCard.vue";
 import LandmarksCard from "./components/LandmarksCard.vue";
@@ -59,6 +60,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
   typingLine,
+  diaryEntries, diaryToday, diaryError, refreshDiary,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
 // P-07: a dismissible notice, not an error -- the app works, it just lost the old
@@ -177,6 +179,16 @@ function navigate(id: string) {
                Quiet when there is nothing: her private space is not a panel
                that waits for content. -->
           <InnerThoughtsCard v-if="authed" :thoughts="innerThoughts" :shared="sharedThoughts" :error="innerError" :share="shareThought" :hide="hideThought" :forget="forgetThought" :enabled="innerSpaceEnabled" :set-enabled="setInnerSpace" />
+          <!-- The diary (audit G-09): one page per local day, written from
+               what actually happened. Folded by default; the empty state is
+               honest ("she has not written"), never a spinner. -->
+          <DiaryCard
+            v-if="authed"
+            :entries="diaryEntries"
+            :today="diaryToday"
+            :error="diaryError"
+            :refresh="refreshDiary"
+          />
           <!-- Her own world, in one glance: the goals she wrote and the next
                step of her own project. Every word on it is hers. -->
           <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" :questions="herQuestions" :impulses="herImpulses" />

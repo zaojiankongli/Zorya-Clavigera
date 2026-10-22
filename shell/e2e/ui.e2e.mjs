@@ -316,6 +316,34 @@ async function main() {
     }
     step("her private space answers over the real websocket, and stays quiet when empty", true);
 
+    // 4f. Her diary (audit G-09): the Core half answers, and the surface says
+    // the TRUTH about an empty day -- "not written" is a fact, not a spinner
+    // and not an invented page. This data dir has no provider and no recorded
+    // day fact, so both commands must answer empty here.
+    const diaryToday = await callCore("127.0.0.1", core.port, core.token, "diary.today", {});
+    if (diaryToday.type !== "diary.state") {
+      throw new Error(`diary.today answered ${diaryToday.type}`);
+    }
+    if (diaryToday.payload.entry !== null) {
+      throw new Error(`an empty data dir must have no diary entry: ${JSON.stringify(diaryToday.payload)}`);
+    }
+    const diaryRecent = await callCore("127.0.0.1", core.port, core.token, "diary.recent", { limit: 5 });
+    if (diaryRecent.type !== "diary.state" || !Array.isArray(diaryRecent.payload.entries)) {
+      throw new Error(`diary.recent must answer diary.state with an entries list: ${JSON.stringify(diaryRecent)}`);
+    }
+    if (diaryRecent.payload.entries.length !== 0) {
+      throw new Error("an empty data dir must have no diary pages");
+    }
+    const diaryCard = page.locator('[data-testid="diary-card"]');
+    await diaryCard.waitFor({ timeout: 10000 });
+    await page.locator('[data-testid="diary-summary"]').click();
+    await page.locator('[data-testid="diary-empty"]').waitFor({ timeout: 10000 });
+    const diaryEmpty = await page.locator('[data-testid="diary-empty"]').innerText();
+    if (!diaryEmpty.includes("还没写")) {
+      throw new Error(`the empty diary must say she has not written yet: ${diaryEmpty}`);
+    }
+    step("her diary answers empty over the real websocket, and the surface says so", true);
+
     // 4d. Person-voice: a surface that talks ABOUT her must not talk like a
     // dashboard. The life card used to print a band ("连接 偏高") and the
     // initiatives panel explained Core's own gates to the user. The column the

@@ -186,6 +186,20 @@ export type InnerThought = {
   redacted?: string;
 };
 
+// One diary page as Core stores it (audit G-09): one row per local day, and
+// the tags are the readings it was written under, not the shell's guesses.
+export type DiaryEntry = {
+  id: string;
+  day: string;
+  stage: string;
+  mood: string;
+  activity: string;
+  anchors: string[];
+  content: string;
+  source: string;
+  created_at: string;
+};
+
 // One learned skill as Core reports it (skill.list → `capabilities`). `name` is
 // the ledger key (`skill:<id>`), which is why the panel shows the id without
 // the prefix rather than re-deriving one.
@@ -600,6 +614,32 @@ export function useCompanion() {
       innerError.value = "";
     } catch (cause) {
       innerError.value = String(cause);
+    }
+  }
+
+  // Her diary (audit G-09). Core owns the once-a-day rule; the shell mirrors
+  // what it answers. Two reads because "today" and "before" are two questions:
+  // today's page may not exist while older pages do, and an empty day is
+  // honest, not a loading state.
+  const diaryEntries = ref<DiaryEntry[]>([]);
+  const diaryToday = ref<DiaryEntry | null>(null);
+  const diaryError = ref("");
+
+  async function refreshDiary() {
+    try {
+      const [todayReply, recentReply] = await Promise.all([
+        request("diary.today", {}),
+        request("diary.recent", { limit: 10 }),
+      ]);
+      if (todayReply) {
+        diaryToday.value = (todayReply.payload.entry as DiaryEntry | null | undefined) ?? null;
+      }
+      if (recentReply) {
+        diaryEntries.value = (recentReply.payload.entries as DiaryEntry[] | undefined) ?? [];
+      }
+      diaryError.value = "";
+    } catch (cause) {
+      diaryError.value = String(cause);
     }
   }
 
@@ -1360,6 +1400,11 @@ export function useCompanion() {
           syncActiveRun();
         }
       }
+    } else if (reply.type === "diary.state" && !reply.reply_to) {
+      // Core wrote today's page (the heartbeat's diary writer broadcast it):
+      // re-read both halves from the authoritative commands rather than
+      // trusting the event body, so the card shows what Core actually holds.
+      void refreshDiary();
     } else if (reply.type === "agreement.state" && !reply.reply_to) {
       // Someone else added or replaced an agreement: re-read the list.
       void refreshAgreements();
@@ -1473,6 +1518,9 @@ export function useCompanion() {
             // Her private space, read once per connection: a thought she let
             // out in an earlier session is still hers to be told.
             void refreshInnerThoughts();
+            // Her diary: one page per day, written by the heartbeat. Read it
+            // once per connection; the event keeps it current afterwards.
+            void refreshDiary();
             // The ack carries boot_id + event_seq (R7): the reconnect contract's
             // detection half. The query half is refreshRecentSteps.
             reconcileSteps(reply.payload as { boot_id?: string; event_seq?: number });
@@ -1728,6 +1776,7 @@ export function useCompanion() {
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
+    diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
     landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
     rituals, ritualError, refreshRituals, addRitual,

@@ -427,8 +427,11 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 > **2026-10-22 Core 半边已落地**（P-110）：`diary_entries` 表（**UNIQUE(day) 就是一天一篇** ✓）、
 > `DiaryStore` / `DiaryWriter`（**只从已有行取材** ✓、**离线与空日都不写** ✓、**失败不抛** ✓）、
 > `diary.today` / `diary.recent` IPC 与 `diary.state` 事件 ✓；挂在自主心跳上 ✓。
-> **壳的日记面板仍未做** ✗；**真实模型会写成什么样还没有人看过** ✗（三条硬要求归人看）。
-> 见 `docs/compose/spec/diary-core-20261022.md`。
+> **壳的日记面板** ✓ 也已经有了（**P-111** ✓）：主窗口那张「她的日记」卡片 ✓
+> （今天一篇 + 以前的列表 ✓、**空日如实说「还没写过」** ✓、只认 `diary.state` 广播 ✓），
+> 浏览器 e2e 第 17 步在真 Core 上验证两条命令为空、卡片说真话 ✓。
+> **真实模型会写成什么样仍然没有人看过** ✗（**三条硬要求归人看** ✓）。
+> 见 `docs/compose/spec/diary-core-20261022.md` 与 `docs/compose/spec/diary-surface-20261022.md`。
 
 **设计稿原文**
 - `docs/persona/diary-samples.md:3`：「这些是她写日记应该达到的水准。」`:5-9`（三条硬要求：具体细节／主观偏见／没说完的话）、`:11`（格式 `day/stage/mood/activity/anchors`）。
