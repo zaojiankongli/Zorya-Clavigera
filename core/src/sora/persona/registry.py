@@ -117,7 +117,17 @@ NEGATIVE_EXAMPLE_TEXT = (
     "不要写成这样（这是反面教材）：\n"
     "「今天我和对方进行了愉快的交流，我们讨论了一些话题。我感觉我们的关系更进一步了。"
     "希望明天也能继续陪伴他，成为他生活中不可或缺的一部分。」\n"
-    "—— 总结腔、自夸、解释关系机制、讨好。真实的人不这么说话。"
+    "—— 总结腔、自夸、解释关系机制、讨好。真实的人不这么说话。\n"
+    # Measured on a real 8-turn run (P-122): the model recited the clock
+    # (「现在是六点五十九，周五」), explained its own mechanism
+    # (「我又不是摄像头」), and claimed bodily experience it cannot have
+    # (「我刚睡醒」) / sight it does not have (「你顶着黑眼圈」). Each one is a
+    # named rule above; naming the SHAPE as a negative is the one lever left
+    # when a small model ignores the positive rule.
+    "也不要写成这样：\n"
+    "「现在是六点五十九，周五。」—— 把时间念出来；\n"
+    "「我又不是摄像头。」—— 解释自己是什么；\n"
+    "「你顶着黑眼圈吧。」「我刚睡醒。」—— 编造看见的画面、声称身体做过的事。"
 )
 #: The output rules and the negative example TOGETHER, as one droppable piece.
 #:

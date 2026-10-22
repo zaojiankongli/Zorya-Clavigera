@@ -33,6 +33,7 @@ from sora.persona.dialogue_eval import (
 )
 from sora.persona.registry import (
     DEFAULT_PERSONA_PROFILE_REGISTRY,
+    NEGATIVE_EXAMPLE_TEXT,
     OUTPUT_CONSTRAINTS_TEXT,
     PERSONA_OUTPUT_RULES_TEXT,
     SHAPE_RULES_TEXT,
@@ -188,6 +189,22 @@ def test_blank_replies_count_as_complete() -> None:
     rambling = evaluate_case(case, "一\n\n二\n\n三\n\n四")
     shape = next(item for item in rambling if item.check_id == "no_forced_paragraphs")
     assert shape.verdict == "fail"
+
+
+def test_the_real_run_failures_are_named_as_negatives() -> None:
+    """**真跑出来的失败形状进入反面教材**（P-122）。
+
+    An 8-turn real run produced three shapes the positive rules already forbid:
+    报时（「现在是六点五十九」）、解释机制（「我又不是摄像头」）、
+    编造看见/身体（「你顶着黑眼圈」「我刚睡醒」）。 Naming the SHAPE as a
+    negative is the lever that remains when a small model ignores the rule.
+    """
+
+    for shape in ("六点五十九", "摄像头", "刚睡醒", "黑眼圈"):
+        assert shape in NEGATIVE_EXAMPLE_TEXT, shape
+    assert persona_rules_contract_ok() is True
+    # The block still fits its budget after growing.
+    assert estimate_token_cost(PERSONA_OUTPUT_RULES_TEXT) <= RULES_TOKEN_BUDGET
 
 
 def test_the_rules_half_stays_within_its_token_budget() -> None:
