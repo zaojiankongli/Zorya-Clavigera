@@ -153,6 +153,19 @@ LIFE_TODAY_PRIORITY = 38
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
         PromptAssemblySpec(
+            # What you two have actually done together (audit G-03): the three
+            # countable things the persona ruler names, read from rows that
+            # already exist. Optional and below memory facts -- it is the
+            # relationship's own history, not a fact about the person's life.
+            "relationship.history",
+            21,
+            kind="relationship_history",
+            section="relationship",
+            priority=60,
+            instruction_class="memory_fact",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
             # The local clock and weekday (audit G-10): the ruler's assembly
             # order says 「时间上下文 | 时钟 + 距上次见面 | 每轮」 and the engine
             # shipped neither. A fact about the machine, not a subjective read,

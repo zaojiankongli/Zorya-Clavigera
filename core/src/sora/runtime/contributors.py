@@ -210,6 +210,36 @@ async def committer_snapshot(committer: Any, _user_text: str) -> str | None:
     )
 
 
+async def relationship_history(relationship: Any, _user_text: str) -> str | None:
+    """The three countable things you two have actually done (audit G-03).
+
+    A person knows how long they have known you and what you have finished
+    together. The ruler names those as the ONLY stage-advancing numbers
+    (character.md: 有效互动轮次 + 相处天数 + 共同完成事项数), and the engine had
+    none of them in the prompt: the stage line said 「朋友」 and nothing else.
+
+    Read-only and quiet: a fresh install with no completed turn and nothing
+    done together contributes NOTHING (there is no history to report yet).
+    """
+
+    if relationship is None:
+        return None
+    try:
+        metrics = await relationship.activity_metrics()
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    turns = int(metrics.get("effective_turns") or 0)
+    shared = int(metrics.get("shared_done") or 0)
+    if turns <= 0 and shared <= 0:
+        return None
+    parts = [f"你们认识第 {int(metrics.get('days_known') or 0) + 1} 天"]
+    if turns > 0:
+        parts.append(f"来回聊过 {turns} 轮")
+    if shared > 0:
+        parts.append(f"一起做成过 {shared} 件事")
+    return "你们之间的事实（可以自然带出来，不用每句都提）：" + "；".join(parts) + "。"
+
+
 async def relationship_snippet(relationship: Any, _user_text: str) -> str | None:
     if relationship is None:
         return None

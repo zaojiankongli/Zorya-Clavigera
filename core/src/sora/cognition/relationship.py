@@ -194,6 +194,65 @@ class SelfRelationshipStore:
             parts.append("用户边界：" + "；".join(bounds[-5:]))
         return "\n".join(parts)
 
+    async def activity_metrics(self, *, now: datetime | None = None) -> dict[str, Any]:
+        """The three countable things the persona ruler names (audit G-03).
+
+        character.md: 「阶段由三个可数指标推进：有效互动轮次 + 相处天数 +
+        共同完成事项数」. Two of the three had no implementation at all, and the
+        stage only moves on five regex hits -- an ordinary thousand-turn
+        conversation leaves trust/familiarity untouched.
+
+        This reads them from rows that ALREADY exist (no new table, nothing to
+        backfill, nothing fabricated):
+
+        * 有效互动轮次 -- completed USER messages (a parked/deferred row is not
+          counted until it is delivered and marked complete);
+        * 相处天数 -- since the first message row in the store, so "day 1" is
+          the day she first spoke to you (not an install timestamp that a fresh
+          profile would reset);
+        * 共同完成事项数 -- shared projects whose status is `done»
+          (active / paused / invalidated do not count).
+
+        Read-only: this method never writes, and it never derives permissions
+        (product spec §92: stages may shape expression, not unlock behaviour).
+        """
+
+        moment = now or datetime.now(UTC)
+        async with self._engine.connect() as conn:
+            first = (
+                await conn.execute(text("SELECT MIN(created_at) FROM messages"))
+            ).scalar()
+            turns = (
+                await conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM messages "
+                        "WHERE role = 'user' AND status = 'complete'"
+                    )
+                )
+            ).scalar()
+            shared = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM shared_projects WHERE status = 'done'")
+                )
+            ).scalar()
+        days = 0
+        first_at = str(first) if first else None
+        if first_at:
+            try:
+                started = datetime.fromisoformat(first_at)
+            except ValueError:
+                started = None
+            if started is not None:
+                if started.tzinfo is None:
+                    started = started.replace(tzinfo=UTC)
+                days = max(0, (moment - started).days)
+        return {
+            "first_met_at": first_at,
+            "days_known": days,
+            "effective_turns": int(turns or 0),
+            "shared_done": int(shared or 0),
+        }
+
     async def prompt_view(self) -> RelationshipPromptView:
         """Read the prompt-owned relationship state in one consistent query."""
 

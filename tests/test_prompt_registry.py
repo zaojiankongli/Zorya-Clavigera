@@ -41,6 +41,9 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         # not the persona's identity: style notes, so they are droppable and a
         # tight window gives them up before it gives up the user's facts.
         "persona.output_rules",
+        # What you two have actually done together (audit G-03): the three
+        # countable things the persona ruler names.
+        "relationship.history",
         "reflection.list_active",
         # The moments the person recorded as shared history
         # (temporal-rituals §7). Volatile like the rest of this tier: a
