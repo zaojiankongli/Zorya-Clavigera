@@ -437,6 +437,19 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             stability="volatile",
         ),
         PromptAssemblySpec(
+            # The questions she wrote and has not settled (P-51 -> chat): they
+            # were only on the life card, so the chat prompt could not answer
+            # 「你上次想知道什么」. Droppable and below the facts like every
+            # subjective line -- an open question is hers, not a user fact.
+            "inner.questions",
+            92,
+            kind="inner_questions",
+            section="persona",
+            priority=39,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
             # H5 skills index (skill-system §1.2): names and one-line
             # descriptions only -- bodies ride the skill_view tool on demand,
             # never the prompt. Absent when the library is empty (no noise

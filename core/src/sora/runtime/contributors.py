@@ -268,6 +268,36 @@ async def relationship_history(relationship: Any, _user_text: str) -> str | None
     return "你们之间的事实（可以自然带出来，不用每句都提）：" + "；".join(parts) + "。"
 
 
+async def inner_questions(activity: Any, _user_text: str) -> str | None:
+    """The questions she wrote down and has not settled (P-51 -> chat).
+
+    Her curiosity queue already existed, but only on the life CARD; the chat
+    prompt never carried it, so 「你上次想知道什么」 had no answer she could
+    give -- the line she wrote was unreachable *in the place where the question
+    would be asked*.
+
+    Read-only and quiet: no question, no line. The wording says "do not invent
+    an answer" because these are open questions about material, and a confident
+    guess would be a fabrication.
+    """
+
+    if activity is None:
+        return None
+    try:
+        questions = await activity.open_questions(owner="companion", limit=2)
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    texts = [
+        str(item.get("question") or "").strip()
+        for item in questions or []
+        if str(item.get("question") or "").strip()
+    ][:2]
+    if not texts:
+        return None
+    joined = "；".join(f"「{text}」" for text in texts)
+    return f"你还想知道的事（还没弄明白，可以找机会问他；不要编答案）：{joined}"
+
+
 async def relationship_snippet(relationship: Any, _user_text: str) -> str | None:
     if relationship is None:
         return None

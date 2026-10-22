@@ -66,6 +66,7 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "intentions.propose",
         "life.recent",
         "life.today",
+        "inner.questions",
         "skills.index",
     ]
     extra = PromptAssemblySpec("custom.context", 100)

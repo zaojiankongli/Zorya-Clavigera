@@ -476,6 +476,7 @@ class RunController:
             ),
             "life.recent": lambda text: _c.life_recent(self._activity, text),
             "life.today": lambda text: _c.life_today(self._life_day, text),
+            "inner.questions": lambda text: _c.inner_questions(self._activity, text),
             "needs.signal": lambda text: _c.needs_signal(self._needs, text),
             "skills.index": lambda text: _c.skills_index(self._skill_store, text),
             "energy.load": lambda text: _c.energy_load(self._energy, text),
