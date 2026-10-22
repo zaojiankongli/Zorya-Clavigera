@@ -38,7 +38,12 @@ from typing import Any
 from sqlalchemy import text
 
 from sora.cognition.relationship import STAGE_ACQUAINTANCE
-from sora.persona.initiatives import TIME_OF_DAY_HOURS, Initiative, pick_initiative
+from sora.persona.initiatives import (
+    TIME_OF_DAY_HOURS,
+    Initiative,
+    daily_cap_for_stage,
+    pick_initiative,
+)
 from sora.ports.clock import Clock, SystemClock
 
 #: The ruler's windows, as decision thresholds (docs/persona/initiatives.json ✓).
@@ -256,6 +261,10 @@ class InitiativeSpeaker:
             last_spoken_at=last_spoken,
             now=now,
             current_hour=now.hour,
+            # The day's allowance follows the relationship stage (P-107): a
+            # stranger gets at most one line, a close friend more -- never more
+            # than the ruler's cost ceiling.
+            daily_cap=daily_cap_for_stage(stage),
         )
         if picked is None:
             return None
@@ -322,6 +331,7 @@ class InitiativeSpeaker:
             now=now,
             current_hour=now.hour,
             signal=signal,
+            daily_cap=daily_cap_for_stage(stage),
         )
         if picked is None:
             return None

@@ -113,6 +113,31 @@ FROM_LIBRARY_RATIO = 0.8
 DAILY_INITIATIVE_CAP = 5
 COOLDOWN_MIN_DEFAULT = 45
 
+#: How often she may open a conversation at each relationship stage
+#: (character.md's 主动性 column): 陌生 极少 / 熟悉 一天 1–2 次 /
+#: 好友 一天 3–5 次 / 亲密 更高频.
+#:
+#: Two declarations meet here and one has to win. The cost policy says 5 a day
+#: (a BUDGET); the stage table says closeness may raise the frequency
+#: (「更高频」). The budget wins as a HARD CEILING -- the stage may only LOWER
+#: the allowance, never raise it past the ruler's own daily cap. That keeps the
+#: cost promise true while still letting distance show as fewer lines.
+STAGE_DAILY_CAP: dict[str, int] = {
+    "新识": 1,
+    "朋友": 2,
+    "挚友": 4,
+    "默契": 5,
+}
+
+
+def daily_cap_for_stage(stage: str) -> int:
+    """The day's allowance at one engine stage (unknown stage -> the ceiling)."""
+
+    cap = STAGE_DAILY_CAP.get(stage)
+    if cap is None:
+        return DAILY_INITIATIVE_CAP
+    return min(cap, DAILY_INITIATIVE_CAP)
+
 
 #: The corpus, verbatim from the ruler. Every entry says when it may fire,
 #: at which relationship stages, and the lines she may say.
@@ -423,6 +448,7 @@ def pick_initiative(
     cooldown_minutes: int = COOLDOWN_MIN_DEFAULT,
     current_hour: int | None = None,
     signal: tuple[str, int] | None = None,
+    daily_cap: int | None = None,
 ) -> tuple[Initiative, str] | None:
     """The initiative to fire now, and the line to say.
 
@@ -434,7 +460,8 @@ def pick_initiative(
     rather than saying the same line twice.
     """
 
-    if used_today >= DAILY_INITIATIVE_CAP:
+    cap = DAILY_INITIATIVE_CAP if daily_cap is None else daily_cap
+    if used_today >= cap:
         return None
     moment = now or datetime.now()
     if last_spoken_at is not None:
