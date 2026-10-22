@@ -194,6 +194,11 @@ class EventType(StrEnum):
     CONVERSATION_ACK = "conversation.ack"
     CONVERSATION_DELTA = "conversation.delta"
     CONVERSATION_MESSAGE = "conversation.message"
+    # Her "wait a moment" line while a slow turn is still generating (audit
+    # G-02): a STATUS event, not a message -- it explains the pause without
+    # becoming a bubble that would sit before/after the reply, and it leaves no
+    # row behind (a message row here would reorder against the reply).
+    CONVERSATION_TYPING = "conversation.typing"
     CONVERSATION_RUN_STATE = "conversation.run_state"
     CONVERSATION_HISTORY_STATE = "conversation.history_state"
     TOOL_RESULT = "tool.result"

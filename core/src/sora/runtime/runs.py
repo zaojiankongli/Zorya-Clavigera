@@ -275,6 +275,9 @@ class RunController:
         runtime_timing_sink: RuntimeTimingSink | None = None,
         clock: Any | None = None,
         step_coordinator: Any | None = None,
+        # Audit G-02: seconds of silence before she says "wait a moment".
+        # None = the configured default (SORA_SLOW_NOTICE_S, 10 s); 0 disables.
+        slow_notice_s: float | None = None,
     ) -> None:
         self._store = store
         self._model = model
@@ -283,6 +286,14 @@ class RunController:
         from sora.ports.clock import SystemClock
 
         self._clock = clock or SystemClock()
+        # Resolved once per controller: the setting only changes on restart.
+        from sora.config import slow_reply_notice_s as _configured_slow_notice
+
+        self._slow_notice_s = (
+            _configured_slow_notice()
+            if slow_notice_s is None
+            else max(0.0, float(slow_notice_s))
+        )
         # Facts reach memory through this pipeline, not through the rule table directly.
         # With nothing injected it is rules-only, which is the zero-Provider default; a
         # semantic strategy has to be built explicitly (see semantic_strategy_from_env)
@@ -1621,6 +1632,42 @@ class RunController:
                 return
             await _burst_feed(tail)
 
+        # Slow first token (audit G-02): a person does not go silent while
+        # thinking. After the configured delay she says one corpus line
+        # (「等一下，我看完这一段。」) as a TYPING STATUS event -- the shell renders
+        # that grey line under her name, so the words explain the pause without
+        # becoming a bubble: a message row inserted here would reorder against
+        # the reply (whose row is created before the run starts). No row, no
+        # reply-assembly pollution, no extra database growth.
+        slow_first = {"seen": False}
+        slow_notice_task: asyncio.Task[None] | None = None
+
+        async def _say_slow_notice() -> None:
+            await asyncio.sleep(self._slow_notice_s)
+            if slow_first["seen"]:
+                return
+            from sora.persona.initiatives import slow_reply_notice
+
+            line = slow_reply_notice()
+            if not line:
+                return
+            try:
+                await self._emit(
+                    "conversation.typing",
+                    {
+                        "run_id": run_id,
+                        "conversation_id": conversation_id,
+                        "text": line,
+                    },
+                )
+            except Exception:  # noqa: BLE001 - a notice never breaks the turn
+                logger.debug("slow reply notice skipped", exc_info=True)
+
+        if self._slow_notice_s > 0:
+            slow_notice_task = asyncio.get_running_loop().create_task(
+                _say_slow_notice(), name="slow-reply-notice"
+            )
+
         try:
 
             async def _consume(
@@ -1665,6 +1712,11 @@ class RunController:
                         if chunk.text:
                             if not first_delta_seen:
                                 first_delta_seen = True
+                                # The first byte arrived: the waiting line is
+                                # no longer true, so it must not be said.
+                                slow_first["seen"] = True
+                                if slow_notice_task is not None:
+                                    slow_notice_task.cancel()
                                 if first_delta_handle is not None:
                                     first_delta_handle.stop()
                             # H4: the scrubber decides what is safe to show; a
@@ -1971,6 +2023,10 @@ class RunController:
                     },
                 )
         finally:
+            if slow_notice_task is not None and not slow_notice_task.done():
+                slow_notice_task.cancel()
+                with contextlib.suppress(asyncio.CancelledError):
+                    await slow_notice_task
             self._cleanup(run_id)
 
     async def _build_memory_context(

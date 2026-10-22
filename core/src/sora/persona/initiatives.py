@@ -130,6 +130,22 @@ STAGE_DAILY_CAP: dict[str, int] = {
 }
 
 
+def slow_reply_notice() -> str | None:
+    """One short line for a turn whose first token is slow (audit G-02).
+
+    The ruler already has the words for "she is in the middle of something"
+    (self.busy, trigger chat.user_interrupt). This is the one place the runtime
+    reads them, so the notice cannot drift into a second, invented sentence.
+    None means the corpus lost the entry -- the caller stays quiet rather than
+    inventing words.
+    """
+
+    for entry in INITIATIVES:
+        if entry.id == "self.busy":
+            return entry.variants[0] if entry.variants else None
+    return None
+
+
 def daily_cap_for_stage(stage: str) -> int:
     """The day's allowance at one engine stage (unknown stage -> the ceiling)."""
 

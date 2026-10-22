@@ -375,6 +375,9 @@ export function useCompanion() {
   const messages = ref<ChatMessage[]>([]);
   const conversationId = ref<string | null>(null);
   const activeRunId = ref<string | null>(null);
+  // Her WORDS for a slow pause (audit G-02): a status line under her name, not
+  // a message bubble. Cleared as soon as the first byte (or the run) lands.
+  const typingLine = ref<string | null>(null);
   const sending = ref(false);
   const pendingApprovals = ref<ToolApprovalItem[]>([]);
   const lastToolResult = ref<Record<string, unknown> | null>(null);
@@ -1264,6 +1267,8 @@ export function useCompanion() {
         // button of a turn that parking deliberately leaves running.
         if (runId) activeRunId.value = runId;
       } else if (reply.type === "conversation.delta") {
+        // First byte (or the terminal done): the pause is over, stop explaining it.
+        typingLine.value = null;
         const id = p.message_id as string;
         let message = messageById(id);
         if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined, at: new Date().toISOString() }; messages.value.push(message); }
@@ -1292,6 +1297,14 @@ export function useCompanion() {
           }
         }
         syncActiveRun();
+      } else if (reply.type === "conversation.typing") {
+        // She explains a slow pause in her own words (audit G-02). A status line,
+        // not a message: it must not join the history and must vanish the moment
+        // the reply starts arriving.
+        const runId = (p.run_id as string) || null;
+        if (!runId || !activeRunId.value || runId === activeRunId.value) {
+          typingLine.value = String(p.text ?? "") || null;
+        }
       } else if (reply.type === "conversation.message") {
         const message = messageById(p.id as string);
         const incoming = p.content == null ? undefined : stripInjectedFences(String(p.content));
@@ -1313,6 +1326,7 @@ export function useCompanion() {
           void refreshInnerThoughts();
         }
       } else if (reply.type === "conversation.run_state") {
+        typingLine.value = null;
         const state = String(p.status);
         if (["complete", "cancelled", "error"].includes(state)) {
           // Terminal events must change the message, not just activeRunId:
@@ -1706,7 +1720,7 @@ export function useCompanion() {
 
   onMounted(() => { void refresh(); timer = window.setInterval(refresh, 2500); });
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
-  return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId,
+  return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId, typingLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
     voiceMuted, voiceReady, ttsState, setVoiceMuted,
     vault, refreshVault, lockVault, unlockVault, startupBlocked, startupBlockReason,

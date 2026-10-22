@@ -95,6 +95,27 @@ def autonomy_enabled() -> bool:
     return _truthy_env("SORA_AUTONOMY_ENABLED")
 
 
+def slow_reply_notice_s() -> float:
+    """Seconds of silence before she says "wait a moment" (audit G-02).
+
+    Zero turns the notice off. The default is 10 s, declared against two
+    measurements rather than taste: the gateway's cold first call was measured
+    at 13.28 s (so a shorter delay would fire on normal cold starts), and the
+    chat timeout is 60 s (so the notice still leaves the user half a minute
+    before a failure). This is the WORDS half of "she does not reply 7x24
+    instantly"; the schedule/busy half is the deferred-reply path.
+    """
+
+    raw = os.environ.get("SORA_SLOW_NOTICE_S", "").strip()
+    if not raw:
+        return 10.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 10.0
+    return max(0.0, min(value, 600.0))
+
+
 def sealed_boot_enabled() -> bool:
     """Whether a key-less boot WAITS for the vault unlock instead of proceeding (11.6).
 
