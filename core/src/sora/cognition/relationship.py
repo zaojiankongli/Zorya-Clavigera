@@ -172,6 +172,45 @@ class SelfRelationshipStore:
         async with self._engine.begin() as conn:
             return await ingest_user_signal_on(conn, content)
 
+    async def note_absence(self, *, gap_days: int) -> dict[str, Any] | None:
+        """Let a long silence cool the relationship (audit G-03, reverse half).
+
+        character.md: 「反向也要能发生：长期冷落、被敷衍、发生冲突，亲密度会掉。
+        她会察觉并且说出来。」 The engine only had the explicit signals (complaint
+        / boundary / apology), so a user who simply stopped coming back left
+        trust and familiarity frozen -- the relationship could only ever go up.
+
+        One call per returning turn (the caller measures the gap from the
+        previous message). Below the grace window nothing happens: three quiet
+        days are a pause, not neglect. Both deltas are bounded per episode, so
+        one long silence cools the relationship instead of erasing it.
+
+        Returns the new trust/familiarity and the recorded deltas, or None when
+        the gap was too short.
+        """
+
+        days = int(gap_days)
+        if days <= ABSENCE_DECAY_AFTER_DAYS:
+            return None
+        beyond = days - ABSENCE_DECAY_AFTER_DAYS
+        trust_delta = -min(ABSENCE_TRUST_CAP, ABSENCE_TRUST_PER_DAY * beyond)
+        fam_delta = -min(ABSENCE_FAMILIARITY_CAP, ABSENCE_FAMILIARITY_PER_DAY * beyond)
+        await self.ensure_row()
+        async with self._engine.begin() as conn:
+            result = await _apply_trust_on(
+                conn,
+                kind="absence",
+                delta=trust_delta,
+                reason=f"{days} 天没说话",
+                familiarity_delta=fam_delta,
+            )
+        return {
+            **result,
+            "gap_days": days,
+            "trust_delta": round(trust_delta, 4),
+            "familiarity_delta": round(fam_delta, 4),
+        }
+
     def trust_band(self, trust: float) -> str:
         if trust >= 0.75:
             return "high"
@@ -286,8 +325,25 @@ class SelfRelationshipStore:
         )
 
 
+#: A silence shorter than this is an ordinary pause, not neglect.
+ABSENCE_DECAY_AFTER_DAYS = 3
+#: Per-day decay after the grace, and the caps for one absence episode.
+#: Bounded on purpose: one long silence may cool the relationship, it must not
+#: wipe it out -- and the ruler's reverse mechanism is 「亲密度会掉」, not 「清零」.
+ABSENCE_TRUST_PER_DAY = 0.01
+ABSENCE_FAMILIARITY_PER_DAY = 0.005
+ABSENCE_TRUST_CAP = 0.15
+ABSENCE_FAMILIARITY_CAP = 0.10
+
+
 async def _apply_trust_on(
-    conn: Any, *, kind: str, delta: float, reason: str, repair: bool = False
+    conn: Any,
+    *,
+    kind: str,
+    delta: float,
+    reason: str,
+    repair: bool = False,
+    familiarity_delta: float = 0.01,
 ) -> dict[str, Any]:
     now = _utc_now()
     eid = str(uuid.uuid4())
@@ -297,7 +353,7 @@ async def _apply_trust_on(
     if row is None:
         raise RuntimeError("relationship_state row missing; ensure_row before commit")
     trust = _clamp(float(row[0]) + delta)
-    fam = _clamp(float(row[1]) + 0.01)
+    fam = _clamp(float(row[1]) + familiarity_delta)
     if repair:
         await conn.execute(
             text(

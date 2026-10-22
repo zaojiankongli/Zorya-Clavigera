@@ -163,6 +163,22 @@ ContextTraceSink = Callable[[dict[str, Any]], None]
 RuntimeTimingSink = Callable[[dict[str, Any]], None]
 
 
+def _parse_iso(value: object) -> datetime | None:
+    """One stored ISO instant as an aware UTC datetime, or None.
+
+    Used by the relationship's absence decay: an unreadable stamp means "cannot
+    measure the silence", which must be quiet rather than an invented gap.
+    """
+
+    if not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -932,6 +948,25 @@ class RunController:
                         status=MessageStatus.COMPLETE.value,
                         run_id=run_id,
                     )
+                # Reverse mechanism (audit G-03): a turn that arrives after a
+                # long silence cools the relationship ONCE. The gap is measured
+                # from the message BEFORE this one, so a burst of returning
+                # messages decays once, not once per line. Best-effort: a broken
+                # read or write must never fail the turn.
+                if self._relationship is not None:
+                    try:
+                        previous = await self._store.previous_message_at()
+                        before = _parse_iso(previous) if previous else None
+                        if before is not None:
+                            gap_days = max(
+                                0, (self._clock.now() - before).days
+                            )
+                            if gap_days > 0:
+                                await self._relationship.note_absence(
+                                    gap_days=gap_days
+                                )
+                    except Exception:  # noqa: BLE001 - a cooling never fails a turn
+                        logger.debug("relationship absence decay skipped", exc_info=True)
                 assistant_msg = await self._store.insert_message(
                     conversation_id=conversation_id,
                     role="assistant",
