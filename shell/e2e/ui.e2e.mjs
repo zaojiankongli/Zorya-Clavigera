@@ -344,6 +344,19 @@ async function main() {
     }
     step("her diary answers empty over the real websocket, and the surface says so", true);
 
+    // 4g. The person can set how she calls them (audit G-03's last piece). The
+    // card writes a REAL name fact through Core -- so the check is Core's own
+    // resolver, not the card's local state.
+    await page.locator('[data-testid="address-card"]').waitFor({ timeout: 10000 });
+    await page.locator('[data-testid="address-input"]').fill("小策");
+    await page.locator('[data-testid="address-save"]').click();
+    await page.locator('[data-testid="address-saved"]').waitFor({ timeout: 10000 });
+    const nameReply = await callCore("127.0.0.1", core.port, core.token, "relationship.call_name.get", {});
+    if (nameReply.type !== "relationship.call_name" || nameReply.payload.name !== "小策") {
+      throw new Error(`the address setting did not land in Core: ${JSON.stringify(nameReply.payload)}`);
+    }
+    step("the address setting writes a real name fact over the real websocket", true);
+
     // 4d. Person-voice: a surface that talks ABOUT her must not talk like a
     // dashboard. The life card used to print a band ("连接 偏高") and the
     // initiatives panel explained Core's own gates to the user. The column the

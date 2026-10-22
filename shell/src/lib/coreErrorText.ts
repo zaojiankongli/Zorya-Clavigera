@@ -35,6 +35,7 @@ export const CORE_ERROR_TEXT: Record<string, string> = {
   index_error: "索引操作失败",
   initiative_error: "主动提议操作失败",
   internal_error: "核心内部出错",
+  invalid_name: "这个名字不太合适，换一个吧",
   invalid_request: "请求内容不合法",
   life_error: "日常状态操作失败",
   lineage_error: "实例身份操作失败",

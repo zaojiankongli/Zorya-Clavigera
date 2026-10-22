@@ -16,6 +16,7 @@ import CompanionLifeCard from "./components/CompanionLifeCard.vue";
 import ReflectionReview from "./components/ReflectionReview.vue";
 import InnerThoughtsCard from "./components/InnerThoughtsCard.vue";
 import DiaryCard from "./components/DiaryCard.vue";
+import AddressCard from "./components/AddressCard.vue";
 import HerFocusCard from "./components/HerFocusCard.vue";
 import CultureMemesCard from "./components/CultureMemesCard.vue";
 import LandmarksCard from "./components/LandmarksCard.vue";
@@ -189,6 +190,9 @@ function navigate(id: string) {
             :error="diaryError"
             :refresh="refreshDiary"
           />
+          <!-- How she calls you, settable here (audit G-03's last piece). It is
+               an entrance, not a second truth: chat corrections still win. -->
+          <AddressCard v-if="authed" :send="send" :authed="authed" />
           <!-- Her own world, in one glance: the goals she wrote and the next
                step of her own project. Every word on it is hers. -->
           <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" :questions="herQuestions" :impulses="herImpulses" />

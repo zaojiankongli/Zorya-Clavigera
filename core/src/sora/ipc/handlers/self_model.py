@@ -50,6 +50,68 @@ async def relationship_get(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("relationship.state", {"relationship": rel})
 
 
+#: A nickname is a name, not a sentence. Sixteen CJK characters is already a
+#: long pet name; a longer string is almost always a paste accident.
+CALL_NAME_MAX_CHARS = 16
+
+
+async def relationship_call_name_get(ctx: Any, envelope: Envelope) -> Envelope:
+    """How she calls the person right now (audit G-03's last piece).
+
+    Read through the SAME resolver the prompt uses, so the setting cannot drift
+    from what she says: explicit name facts (from chat or from this setting)
+    outrank the onboarding nickname, and a forgotten name falls back to it.
+    """
+
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    fallback = None
+    if ctx.onboarding is not None:
+        try:
+            fallback = (await ctx.onboarding.snapshot()).nickname
+        except Exception:  # noqa: BLE001 - fallback is optional, not required
+            fallback = None
+    name = await ctx.cognition.prompt_nickname(fallback)
+    return make_conversation_event("relationship.call_name", {"name": name})
+
+
+async def relationship_call_name_set(ctx: Any, envelope: Envelope) -> Envelope:
+    """Set how she calls the person, writing a real name fact.
+
+    The setting does not keep its own copy: it appends one evidence row ("the
+    person chose this name in settings") and upserts the same name assertion the
+    chat path writes. That is why a later 「叫我小策」 in conversation still
+    wins -- there is one source of truth, not two.
+    """
+
+    if ctx.cognition is None:
+        return make_error("unavailable", "cognition not initialized")
+    raw = str(envelope.payload.get("name", ""))
+    name = " ".join(raw.split()).strip("「」\"'“”")
+    if not name:
+        return make_error("invalid_name", "称呼不能为空")
+    if len(name) > CALL_NAME_MAX_CHARS:
+        return make_error("invalid_name", f"称呼最多 {CALL_NAME_MAX_CHARS} 个字")
+    if any(ord(ch) < 32 for ch in name):
+        return make_error("invalid_name", "称呼里不能有控制字符")
+    evidence = await ctx.cognition.append_evidence(
+        content=f"用户在设置里把称呼改成「{name}」",
+        source="user_setting",
+        kind="user_setting",
+    )
+    await ctx.cognition.upsert_assertion(
+        subject="user",
+        predicate="name",
+        object=name,
+        source_evidence_id=evidence,
+        confidence=1.0,
+    )
+    resolved = await ctx.cognition.prompt_nickname(name)
+    return make_conversation_event(
+        "relationship.call_name", {"name": resolved, "set": name}
+    )
+
+
 async def identity_get(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.relationship is None:
         return make_error("unavailable", "relationship not initialized")
@@ -137,6 +199,8 @@ HANDLERS = {
     CommandType.EMOTION_GET: emotion_get,
     CommandType.MOOD_GET: mood_get,
     CommandType.RELATIONSHIP_GET: relationship_get,
+    CommandType.RELATIONSHIP_CALL_NAME_GET: relationship_call_name_get,
+    CommandType.RELATIONSHIP_CALL_NAME_SET: relationship_call_name_set,
     CommandType.IDENTITY_GET: identity_get,
     CommandType.IDENTITY_SNAPSHOT: identity_snapshot,
     CommandType.IDENTITY_DRIFT: identity_drift,

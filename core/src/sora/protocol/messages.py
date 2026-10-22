@@ -81,6 +81,11 @@ class CommandType(StrEnum):
     EMOTION_GET = "emotion.get"
     MOOD_GET = "mood.get"
     RELATIONSHIP_GET = "relationship.get"
+    # How she calls the person, settable by them (audit G-03's last piece).
+    # The setting writes the same name fact the chat path writes, so a later
+    # "叫我小策" in conversation still wins -- one source of truth.
+    RELATIONSHIP_CALL_NAME_GET = "relationship.call_name.get"
+    RELATIONSHIP_CALL_NAME_SET = "relationship.call_name.set"
     IDENTITY_GET = "identity.get"
     GOAL_CREATE = "goal.create"
     GOAL_LIST = "goal.list"
@@ -229,6 +234,8 @@ class EventType(StrEnum):
     INDEX_STATE = "index.state"
     EMOTION_STATE = "emotion.state"
     RELATIONSHIP_STATE = "relationship.state"
+    # The person's chosen name, read back after a get/set (P-119).
+    RELATIONSHIP_CALL_NAME = "relationship.call_name"
     GOAL_STATE = "goal.state"
     GOAL_EXPLAIN = "goal.explain"
     INITIATIVE_STATE = "initiative.state"
