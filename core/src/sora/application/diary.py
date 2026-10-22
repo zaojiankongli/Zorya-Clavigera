@@ -46,6 +46,13 @@ DIARY_SYSTEM_PROMPT = (
     + DIARY_RULES
     + "\n只输出日记正文：2~3 个短自然段，不要标题，不要日期，不要「总结今天」的口气。"
     "不要编造下面没有给的事，也不要写出下面没有给的数字。"
+    # Measured (2026-10-23, three real drafts): told only 「写到一半就停」, the
+    # model ended EVERY draft mid-word (「可能是」「他到底要弹到」「我」), which
+    # reads like a truncation bug rather than like a person stopping. The ruler
+    # wants an unfinished THOUGHT, not a cut sentence, so the prompt now says
+    # which half of that it means.
+    "大多数句子要写完。可以停在一件没做完的事、一个没想清的念头上，"
+    "但不要停在半个词上。"
 )
 
 
@@ -71,6 +78,19 @@ def mood_label(mood: dict[str, Any] | None) -> str:
         {"valence": float(mood.get("valence", 0.0)), "arousal": float(mood.get("arousal", 0.0))}
     )
     return _MOOD_LABELS.get(str(presentation or "neutral"), "平常")
+
+
+def _anchor_text(summary: str) -> str:
+    """A short, readable anchor: never cut a word in half without a marker.
+
+    The first real drafts showed anchors like 「还剩两页没看完，眼睛有点」 -- a
+    memory anchor cut mid-clause reads like a bug, not like a memory.
+    """
+
+    collapsed = " ".join(str(summary or "").split())
+    if len(collapsed) <= 14:
+        return collapsed
+    return collapsed[:14].rstrip("，。、；：,.;: ") + "…"
 
 
 def _local_day(moment: datetime) -> str:
@@ -227,7 +247,14 @@ class DiaryWriter:
         life_day: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
-        max_output_tokens: int = 800,
+        # 2000, not 800: measured on the configured gateway (agnes-3.0-flash,
+        # 2026-10-23) an 800-token ceiling was spent ENTIRELY on the hidden
+        # reasoning chain (output_tokens 800, reasoning_tokens 800) and the page
+        # came back empty -- two of three real drafts produced nothing. At 2000
+        # the same material used 646 reasoning tokens and still produced the
+        # prose. The ceiling is still a ceiling; a gateway that eats it all and
+        # returns no text yields no page, honestly.
+        max_output_tokens: int = 2000,
         deadline_s: float = 60.0,
     ) -> None:
         self._store = store
@@ -279,7 +306,7 @@ class DiaryWriter:
             if summary:
                 lines.append(f"{index}. {summary[:120]}")
         anchors = [
-            str(event.get("summary") or "").strip()[:24]
+            _anchor_text(str(event.get("summary") or ""))
             for event in events
             if str(event.get("summary") or "").strip()
         ][:3]

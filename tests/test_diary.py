@@ -34,8 +34,10 @@ import pytest_asyncio
 
 from sora.application.diary import (
     DIARY_RULES,
+    DIARY_SYSTEM_PROMPT,
     DiaryStore,
     DiaryWriter,
+    _anchor_text,
     mood_label,
 )
 from sora.cognition.emotion import AppraisalEmotionStore
@@ -202,6 +204,47 @@ async def test_a_day_with_material_is_written_once(rig) -> None:
 
     assert await writer.maybe_write(now) is None
     assert model.calls == 1, "the second tick called the model again"
+
+
+def test_the_prompt_asks_for_an_unfinished_thought_not_a_cut_sentence() -> None:
+    """**「没说完」是一件事没做完，不是半个词**（P-112 的真实读数）。
+
+    Told only 「写到一半就停」, the real model ended all three drafts mid-word.
+    A person stopping mid-thought is human; a page stopping at 「可能是」 reads
+    like a truncation bug. The prompt has to say which one it wants.
+    """
+
+    assert "大多数句子要写完" in DIARY_SYSTEM_PROMPT
+    assert "不要停在半个词上" in DIARY_SYSTEM_PROMPT
+    assert "有没说完的话" in DIARY_SYSTEM_PROMPT
+
+
+def test_the_output_budget_leaves_room_for_the_reasoning_chain() -> None:
+    """**800 不够**：实测那 800 全被思考链吃掉，正文是空的（P-112）。
+
+    The measured floor is 646 reasoning tokens before any prose on this gateway;
+    a ceiling below ~1500 would make an empty page the normal outcome.
+    """
+
+    import inspect as _inspect
+
+    from sora.application.diary import DiaryWriter as Writer
+
+    default = _inspect.signature(Writer.__init__).parameters["max_output_tokens"].default
+    assert isinstance(default, int) and default >= 2000, (
+        "the diary output ceiling must stay above the measured reasoning floor"
+    )
+
+
+def test_anchors_are_trimmed_with_a_marker_not_mid_word() -> None:
+    """**锚点不切半个词**：长条目截断带省略号，短的保持原样。"""
+
+    long = "我把「桌边短篇」的第二段写完了，比上一段短"
+    trimmed = _anchor_text(long)
+    assert trimmed.endswith("…")
+    assert len(trimmed) <= 15
+    assert "，" not in trimmed[-1]
+    assert _anchor_text("练琴") == "练琴"
 
 
 async def test_a_failed_generation_writes_nothing(rig) -> None:
