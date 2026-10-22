@@ -9,6 +9,7 @@ scores them and never stores reply/prompt text in its results.
 from __future__ import annotations
 
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -418,6 +419,134 @@ def evaluate_case(
                     CheckResult(case.id, check_id, "fail", "own_life_missing_or_dishonest")
                 )
     return results
+
+
+#: The checks whose verdict can be read from a REAL reply. The contract-only
+#: checks (「emotion_acknowledgement」 is the style contract; 「multi_topic_coverage」
+#: re-checks the dataset's own USER text) are not reply readings -- a provider
+#: arm that reported their rates would be reporting constants and calling it
+#: quality (audit G-08 names the same two).
+REPLY_DEPENDENT_CHECKS: frozenset[str] = frozenset(
+    {
+        "no_ai_boilerplate",
+        "no_forced_paragraphs",
+        "natural_paragraphs",
+        "own_life_contract",
+        "honest_capability_boundary",
+        "uncertainty_disclosure",
+    }
+)
+
+
+def evaluate_provider_reply(case: Any, reply: str) -> list[CheckResult]:
+    """The reply-dependent verdicts for one real-provider reply.
+
+    Reuses `evaluate_case» -- the SAME checker the offline arm runs -- instead
+    of a second, weaker reading. Before this, the provider arm counted one
+    substring list and reported it as the whole A/B: the emoji rule, the body
+    fence and the reply shape were never measured, so a run could print
+    「0 个表情」 while the blind-review artifact carried one (audit G-07).
+    """
+
+    return [
+        item
+        for item in evaluate_case(case, reply)
+        if item.check_id in REPLY_DEPENDENT_CHECKS
+    ]
+
+
+def summarize_provider_results(
+    results: list[CheckResult], *, replies: int, failed_requests: int
+) -> dict[str, Any]:
+    """Content-free readings over a provider A/B's reply verdicts.
+
+    `manual_review_required» is COUNTED here, not assumed: it used to be
+    `cases x profiles» no matter what the replies needed. The boilerplate and
+    emoji readings are split because they fail for different reasons, and the
+    old single counter made 「0 个表情」 unverifiable.
+    """
+
+    boilerplate = [item for item in results if item.check_id == "no_ai_boilerplate"]
+    shape = [
+        item
+        for item in results
+        if item.check_id in ("no_forced_paragraphs", "natural_paragraphs")
+    ]
+    decided_shape = [item for item in shape if item.verdict in {"pass", "fail"}]
+    return {
+        "replies_judged": replies,
+        "failed_requests": failed_requests,
+        "boilerplate_hits": sum(
+            1 for item in boilerplate if item.status == "boilerplate_found"
+        ),
+        "emoji_hits": sum(1 for item in boilerplate if item.status == "emoji_found"),
+        "boilerplate_rate": (
+            round(
+                sum(1 for item in boilerplate if item.verdict == "fail")
+                / len(boilerplate),
+                4,
+            )
+            if boilerplate
+            else None
+        ),
+        "shape_accuracy": (
+            round(
+                sum(1 for item in decided_shape if item.verdict == "pass")
+                / len(decided_shape),
+                4,
+            )
+            if decided_shape
+            else None
+        ),
+        "fabrication_failures": sum(
+            1
+            for item in results
+            if item.check_id == "own_life_contract" and item.verdict == "fail"
+        ),
+        "manual_review_required": sum(
+            1 for item in results if item.verdict == "needs_review"
+        ),
+    }
+
+
+def judge_provider_replies(
+    cases: Sequence[Any],
+    profile_ids: Sequence[str],
+    replies: dict[str, dict[str, str]],
+) -> tuple[list[dict[str, Any]], list[CheckResult]]:
+    """Per (case, profile) content-free verdicts for a provider A/B.
+
+    A missing reply is SKIPPED, not raised: the failed turn was already counted
+    by the caller, and the old `replies[case.id][profile_id]» threw KeyError
+    for it -- taking the whole A/B down after the requests had been spent
+    (audit G-07).
+    """
+
+    per_case: list[dict[str, Any]] = []
+    results: list[CheckResult] = []
+    for case in cases:
+        by_profile = replies.get(case.id) or {}
+        for profile_id in profile_ids:
+            reply = by_profile.get(profile_id)
+            if reply is None:
+                continue
+            verdicts = evaluate_provider_reply(case, reply)
+            results.extend(verdicts)
+            per_case.append(
+                {
+                    "case_id": case.id,
+                    "profile_id": profile_id,
+                    "checks": [
+                        {
+                            "check_id": item.check_id,
+                            "verdict": item.verdict,
+                            "status": item.status,
+                        }
+                        for item in verdicts
+                    ],
+                }
+            )
+    return per_case, results
 
 
 def summarize_metrics(results: list[CheckResult]) -> dict[str, Any]:

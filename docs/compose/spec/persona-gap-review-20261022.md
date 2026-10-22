@@ -300,6 +300,12 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 
 ### G-07 provider A/B 臂只跑黑名单子串：表情、身体围栏、形状都不在读数里
 
+> **2026-10-22 已落地**（P-100）：provider 臂复用离线同一套 reply-dependent 检查
+> （禁句 ✓、表情 ✓、形状 ✓、身体围栏 ✓、边界诚实 ✓、不确定性 ✓），
+> 表情单独计数、人工复核是数出来的、缺回复跳过、`evaluator_version` 1→2。
+> 见 `docs/compose/spec/provider-readings-honest-20261022.md`。
+> 本文保留当时量到的缺口作为审计记录。
+
 **设计稿原文**
 - `docs/compose/spec/persona-rules-measurable-20261022.md:42-43`：「provider A/B：20 个请求、0 失败、
   **0 客服腔命中**（含标尺那几条新规矩）、**0 个表情**。」

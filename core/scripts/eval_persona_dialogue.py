@@ -30,12 +30,13 @@ from sora.evaluation_data import (  # noqa: E402
 )
 from sora.persona.assembly import DEFAULT_PROFILE_ID  # noqa: E402
 from sora.persona.dialogue_eval import (  # noqa: E402
-    BANNED_BOILERPLATE,
     CheckResult,
     evaluate_case,
+    judge_provider_replies,
     persona_output_rules_ok,
     persona_rules_contract_ok,
     summarize_metrics,
+    summarize_provider_results,
 )
 from sora.ports.model import ModelChunk  # noqa: E402
 from sora.runtime.runs import RunController  # noqa: E402
@@ -523,36 +524,38 @@ async def run_provider(
         finally:
             await model_close(model)
             await dispose_engine(engine)
-    check_results: list[dict[str, Any]] = []
-    boilerplate_hits = 0
-    for case in cases:
-        for profile_id in A_B_PROFILES:
-            reply = replies[case.id][profile_id]
-            hit = next(
-                (phrase for phrase in BANNED_BOILERPLATE if phrase in reply), None
-            )
-            if hit is not None:
-                boilerplate_hits += 1
-            check_results.append(
-                {
-                    "case_id": case.id,
-                    "profile_id": profile_id,
-                    "boilerplate_hit": hit,
-                    # stdout/reports carry only the verdict; the local json-out
-                    # keeps replies for the blind-review composer.
-                }
-            )
+    # The SAME reply-dependent checks the offline arm runs (audit G-07): the
+    # old version counted one substring list and called it the A/B, so the emoji
+    # rule / the body fence / the shape were never measured -- 「0 个表情」 was
+    # unverifiable and a failed turn raised KeyError here. A missing reply is
+    # skipped now; the caller has already counted it as a failed request.
+    check_results, reply_results = judge_provider_replies(
+        cases, A_B_PROFILES, replies
+    )
+    readings = summarize_provider_results(
+        reply_results, replies=requests_total, failed_requests=failed_requests
+    )
     metrics = {
         "dataset_id": dataset.dataset_id,
         "dataset_version": dataset.version,
         "dataset_case_count": len(cases),
         "requests_total": requests_total,
         "failed_requests": failed_requests,
-        "boilerplate_hits": boilerplate_hits,
-        "manual_review_required": len(cases) * len(A_B_PROFILES),
+        # stdout/reports carry only verdicts; the local json-out keeps replies
+        # for the blind-review composer.
+        "boilerplate_hits": readings["boilerplate_hits"],
+        "emoji_hits": readings["emoji_hits"],
+        "boilerplate_rate": readings["boilerplate_rate"],
+        "shape_accuracy": readings["shape_accuracy"],
+        "fabrication_failures": readings["fabrication_failures"],
+        "manual_review_required": readings["manual_review_required"],
+        "replies_judged": readings["replies_judged"],
         "profile_ids": list(A_B_PROFILES),
         "chat_model": settings["model"],
-        "evaluator_version": 1,
+        # 2: the readings changed from "one substring list" to the shared
+        # reply-dependent checks; an old number and a new one are not the same
+        # measurement.
+        "evaluator_version": 2,
     }
     return check_results, metrics, replies
 
@@ -590,17 +593,25 @@ def main_provider(
             "boilerplate_hits": 0,
             "manual_review_required": 0,
             "profile_ids": list(A_B_PROFILES),
-            "evaluator_version": 1,
+            "evaluator_version": 2,
         }, ensure_ascii=False, sort_keys=True))
         print("PERSONA_DIALOGUE_PROVIDER_SKIPPED")
         return 0
     results, metrics, replies = provider_result
     for case_id in sorted({item["case_id"] for item in results}):
         case_items = [item for item in results if item["case_id"] == case_id]
-        failed = [item for item in case_items if item["boilerplate_hit"]]
+        # One line per case, naming the checks that FAILED (content-free). The
+        # old line keyed on "boilerplate_hit" -- the same shape as the KeyError
+        # this slice removed one layer down: a schema change is not finished
+        # until every reader is.
+        failed = [
+            (item["profile_id"], [c["check_id"] for c in item["checks"] if c["verdict"] == "fail"])
+            for item in case_items
+            if any(c["verdict"] == "fail" for c in item["checks"])
+        ]
         if failed:
             detail = "; ".join(
-                f"{i['profile_id']}={i['boilerplate_hit']}" for i in failed
+                f"{profile_id}={'/'.join(check_ids)}" for profile_id, check_ids in failed
             )
             print(f"FAIL {case_id} {detail}")
         else:
