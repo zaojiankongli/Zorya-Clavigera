@@ -142,3 +142,36 @@ async def test_the_corpus_has_not_drifted_from_the_ruler() -> None:
         assert mine.trigger == entry["trigger"]
         assert len(mine.variants) == len(entry["variants"])
         assert mine.llm_rewrite == bool(entry["llm_rewrite"])
+        # The WHEN half is part of the corpus too: the ruler's windows and time
+        # bands must mean the same thing in the engine, or a picker that shares
+        # a trigger between entries fires the wrong one.
+        # `when` carries two kinds of condition in the ruler: measured
+        # windows ([15, 60] minutes ✓) and named activities ("reading" ✓ for
+        # life.activity). Only the measured ones are copied into the engine --
+        # the activity triggers need a life-activity signal that this path does
+        # not have, and copying a string into a minute window would be a lie.
+        measured = {
+            name: (int(bounds[0]), int(bounds[1]))
+            for name, bounds in (entry.get("when") or {}).items()
+            if isinstance(bounds, list)
+            and len(bounds) == 2
+            and all(isinstance(bound, int) for bound in bounds)
+        }
+        assert tuple(sorted(mine.windows)) == tuple(
+            sorted((name, lo, hi) for name, (lo, hi) in measured.items())
+        ), f"the corpus shifted {entry['id']}'s when window"
+        assert mine.time_of_day == tuple(entry.get("time_of_day") or ()), (
+            f"the corpus shifted {entry['id']}'s time of day"
+        )
+
+
+def test_the_time_bands_are_declared_consistently() -> None:
+    """**时段是声明出来的** ✓：**late** ✓ 必须落在 **night** ✓ 里面 ✓。"""
+
+    from sora.persona.initiatives import TIME_OF_DAY_HOURS
+
+    assert TIME_OF_DAY_HOURS["late"], "the late band is empty"
+    assert set(TIME_OF_DAY_HOURS["late"]) <= set(TIME_OF_DAY_HOURS["night"])
+    for band, hours in TIME_OF_DAY_HOURS.items():
+        assert hours, f"the {band} band has no hours"
+        assert all(0 <= hour <= 23 for hour in hours)

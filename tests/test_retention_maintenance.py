@@ -13,6 +13,7 @@ reflections are archived by status, never removed.
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest_asyncio
@@ -31,10 +32,26 @@ async def engine(tmp_path: Path) -> AsyncIterator[AsyncEngine]:
     await dispose_engine(eng)
 
 
+def _recent_instants(count: int) -> list[str]:
+    """Ascending UTC instants, all recent relative to the run.
+
+    These used to be a fixed 2026-09-22 date, which sat inside the 30-day
+    default window exactly until 2026-10-22 -- the morning the suite began
+    measuring the AGE rule instead of the capacity rule these tests exist for
+    (20 seeded rows aged past keep_days, so the surplus was 20 rather than the
+    15 the ceiling implies). A retention test that quietly rots with the
+    calendar is a test that will be read as a product regression later.
+    """
+
+    start = datetime.now(UTC) - timedelta(seconds=count + 60)
+    return [(start + timedelta(seconds=i)).isoformat() for i in range(count)]
+
+
 async def _seed_traces(engine: AsyncEngine, count: int) -> None:
+    instants = _recent_instants(count)
     async with engine.begin() as conn:
         for i in range(count):
-            ts = f"2026-09-22T00:00:{i:02d}+00:00"
+            ts = instants[i]
             await conn.execute(
                 text(
                     "INSERT INTO memory_retrieval_traces "
@@ -119,6 +136,7 @@ async def test_trim_handles_a_backlog_larger_than_the_parameter_limit(
                 "WHERE name = 'retrieval_trace'"
             )
         )
+        instants = _recent_instants(limit)
         for i in range(limit):
             # Realistic ISO timestamps, strictly increasing and all inside the
             # 30-day default window. The previous fixture used a bare zero-padded
@@ -127,11 +145,9 @@ async def test_trim_handles_a_backlog_larger_than_the_parameter_limit(
             # the whole table was legitimately aged out and this test measured the
             # age rule instead of the parameter-limit ceiling it exists for. (The
             # `created_at` ordering under test is unchanged -- these still sort
-            # oldest-first.)
-            ts = (
-                f"2026-09-22T{i // 3600:02d}:{(i // 60) % 60:02d}:{i % 60:02d}"
-                f".{i:06d}+00:00"
-            )
+            # oldest-first.) They are now relative to the run, for the same
+            # reason the fixed date in _seed_traces had to go.
+            ts = instants[i]
             await conn.execute(
                 text(
                     "INSERT INTO memory_retrieval_traces "

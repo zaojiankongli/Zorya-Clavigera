@@ -1013,6 +1013,13 @@ async def assemble_runtime(
     ctx.runs = runs
     ctx.tools = tool_runtime
     ctx.committer = committer
+    # She may open the conversation herself (the persona ruler's 主动消息库 ✓).
+    # ONE speaker for both entrances: the boot (maybe_speak) and the always-on
+    # presence pump (maybe_speak_on_tick: late / idle / neglect). Built here so
+    # the pump closure below can reach it; the boot's own try-block still wraps
+    # the call, not the construction -- a companion who cannot find a line must
+    # still start the app.
+    speaker = InitiativeSpeaker(conversations, relationship, engine, clock=clock)
     # Producer registry (architecture-evolution §A1): the two B3-era
     # producers migrate as the first entries; M4's remaining packages
     # (needs/agenda/ritual/energy) register alongside without touching the
@@ -1298,6 +1305,20 @@ async def assemble_runtime(
             if life and digest != _life_snapshot_pump.get("digest"):
                 _life_snapshot_pump["digest"] = digest
                 await ctx.emit("life.snapshot_changed", snapshot)
+            # Time-aware initiative (presence, not autonomy ✓): the same pump
+            # that follows her state also lets her notice the hour, a long
+            # silence, or days of quiet. Zero Provider, and the ruler's day cap
+            # and cooldown still apply through the speaker's own state.
+            try:
+                spoken = await speaker.maybe_speak_on_tick(
+                    last_user_message_at=await conversations.last_user_message_at(),
+                    busy=runs.has_active_run(),
+                    emit=ctx.emit,
+                )
+                if spoken is not None:
+                    logger.info("she spoke first on time: %s", spoken["initiative_id"])
+            except Exception:  # noqa: BLE001 - a failed line never fails the pump
+                logger.debug("time initiative skipped", exc_info=True)
         except Exception:  # noqa: BLE001 - the pump never fails anything
             logger.debug("life snapshot pump skipped", exc_info=True)
 
@@ -1337,11 +1358,10 @@ async def assemble_runtime(
         qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
     )
     ctx.gateway = gateway
-    # She may open the conversation herself (the persona ruler's 主动消息库 ✓).
-    # Best-effort by design: a companion who cannot find a line must still
-    # start the app, and the line is hers to choose, not the boot's.
+    # The boot's line: best-effort by design -- a companion who cannot find a
+    # line must still start the app, and the line is hers to choose, not the
+    # boot's.
     try:
-        speaker = InitiativeSpeaker(conversations, relationship, engine, clock=clock)
         spoken = await speaker.maybe_speak(emit=ctx.emit)
         if spoken is not None:
             logger.info("she opened the conversation: %s", spoken["initiative_id"])

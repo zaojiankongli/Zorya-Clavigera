@@ -16,6 +16,15 @@ be checked by a test ✓.
 The cost policy is the ruler's ✓: most lines are drawn straight from
 here (no model call ✓ — that is the daily budget ✓), and only the ones
 marked ``llm_rewrite`` need the model to fit the day ✓.
+
+The corpus also says WHEN ✓, and that half was dropped when this table was
+copied: the ruler's `when` windows (idle 20-45 / 45+ minutes ✓, away 15-60 /
+120+ minutes ✓, continuous work 90-180 / 180+ minutes ✓) and its
+`time_of_day` bands (morning / afternoon / night / late ✓). Both are declared
+here now, so the picker can answer "may this fire for the 25 minutes we
+measured" ✓ instead of firing every entry of a trigger at once -- which is
+what would otherwise happen, because several entries share a trigger and only
+their windows tell them apart.
 """
 
 from __future__ import annotations
@@ -30,6 +39,20 @@ from sora.cognition.relationship import (
     STAGE_RAPPORT,
 )
 
+#: The ruler names the time of day (morning / afternoon / night / late ✓);
+#: the engine needs local hours. Declared so the corpus can stay verbatim ✓.
+#:
+#: ``late`` starts at 23:00 on purpose: the corpus line is 「十一点半了。」 ✓, and a
+#: window that opened at 22:00 would let her say "it is half past eleven" at ten
+#: past ten. The half hour it still misses is the price of a fixed variant; the
+#: slice document records it rather than promising the exact minute.
+TIME_OF_DAY_HOURS: dict[str, tuple[int, ...]] = {
+    "morning": (5, 6, 7, 8, 9, 10, 11),
+    "afternoon": (12, 13, 14, 15, 16, 17),
+    "night": (18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4),
+    "late": (23, 0, 1, 2),
+}
+
 
 @dataclass(frozen=True, slots=True)
 class Initiative:
@@ -40,10 +63,36 @@ class Initiative:
     stages: tuple[str, ...]
     llm_rewrite: bool
     variants: tuple[str, ...]
-    #: The local hours this entry may fire in (empty = any hour). The
-    #: corpus names them in the ids (boot.morning / boot.afternoon /
-    #: boot.night ✓), so the windows are declared here rather than guessed.
-    hours: tuple[int, ...] = ()
+    #: The ruler's ``time_of_day`` bands (empty = any hour). The corpus names
+    #: them in the ids for the launch greetings (boot.morning / boot.afternoon /
+    #: boot.night ✓) and in ``time_of_day`` for the time-aware ones (work.late ✓).
+    time_of_day: tuple[str, ...] = ()
+    #: The ruler's ``when`` windows, as (measured signal, lo, hi) in minutes.
+    #: The signal is what the trigger watches -- idle_min for idle.long, away_min
+    #: for presence.return, minutes for presence.continuous_work -- and the picker
+    #: only fires an entry whose window contains the measured value. An entry
+    #: with no window fires on the trigger alone (relationship.neglect ✓, which
+    #: is a signal-less judgement made from the silence itself).
+    windows: tuple[tuple[str, int, int], ...] = ()
+
+    def __post_init__(self) -> None:
+        for band in self.time_of_day:
+            if band not in TIME_OF_DAY_HOURS:
+                raise ValueError(f"unknown time-of-day band: {band}")
+        for name, lo, hi in self.windows:
+            if not name.strip():
+                raise ValueError("a measured window needs a signal name")
+            if lo > hi:
+                raise ValueError(f"inverted window for {name}: {lo} > {hi}")
+
+    @property
+    def hours(self) -> tuple[int, ...]:
+        """The local hours this entry may fire in (empty = any hour)."""
+
+        hours: list[int] = []
+        for band in self.time_of_day:
+            hours.extend(TIME_OF_DAY_HOURS.get(band, ()))
+        return tuple(hours)
 
 
 #: The corpus names the relationship stages the way the persona ruler does
@@ -88,7 +137,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "早啊。我今天起得挺早。",
             "早上好。你今天的第一个任务是什么，我猜猜。",
         ),
-        hours=(5, 6, 7, 8, 9, 10, 11),
+        time_of_day=("morning",),
     ),
     Initiative(
         id="boot.afternoon",
@@ -99,7 +148,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "下午好。我刚睡醒，有点懵。",
             "你来了。我这边刚走神走完一轮。",
         ),
-        hours=(12, 13, 14, 15, 16, 17),
+        time_of_day=("afternoon",),
     ),
     Initiative(
         id="boot.night",
@@ -110,7 +159,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "晚上好。今天过得怎么样，一句话概括就行。",
             "你回来了。今天挺晚。",
         ),
-        hours=(18, 19, 20, 21, 22, 23, 0, 1, 2, 3, 4),
+        time_of_day=("night",),
     ),
     Initiative(
         id="return.short",
@@ -121,6 +170,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "回来了？我还以为你去吃饭了。",
             "走了这么久。",
         ),
+        windows=(("away_min", 15, 60),),
     ),
     Initiative(
         id="return.long",
@@ -132,6 +182,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "我还以为你今天不回来了。",
             "这么久。干什么去了。",
         ),
+        windows=(("away_min", 120, 99999),),
     ),
     Initiative(
         id="self.reading",
@@ -183,6 +234,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "我有点困了，先眯一会儿。你要有事就等我醒。",
             "撑不住了。我先睡。",
         ),
+        time_of_day=("night", "late"),
     ),
     Initiative(
         id="work.overlong",
@@ -193,6 +245,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "你盯这个屏幕很久了。我不是要催你，就是你眨眼的次数变少了。",
             "歇会儿吧。不是为你，是我看着累。",
         ),
+        windows=(("minutes", 90, 180),),
     ),
     Initiative(
         id="work.no_break",
@@ -203,6 +256,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "三个小时了。起来走两步，我求你。",
             "我要开始烦你了。每十分钟一次，直到你站起来。",
         ),
+        windows=(("minutes", 180, 99999),),
     ),
     Initiative(
         id="work.late",
@@ -214,6 +268,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "我不管你，但是灯太亮了我睡不着。",
             "还早？那当我没说。",
         ),
+        time_of_day=("late",),
     ),
     Initiative(
         id="idle.bored",
@@ -225,6 +280,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "有点安静。",
             "喂。",
         ),
+        windows=(("idle_min", 20, 45),),
     ),
     Initiative(
         id="idle.poke",
@@ -235,6 +291,7 @@ INITIATIVES: tuple[Initiative, ...] = (
             "我数了一下，你已经四十分钟没动静了。",
             "我要开始自言自语了啊。",
         ),
+        windows=(("idle_min", 45, 99999),),
     ),
     Initiative(
         id="mood.low",
@@ -338,6 +395,24 @@ def initiatives_for(trigger: str, stage: str) -> tuple[Initiative, ...]:
     )
 
 
+def _window_contains(entry: Initiative, signal: tuple[str, int] | None) -> bool:
+    """Whether this entry may fire for the measured signal.
+
+    An entry WITH a window needs a matching measurement (idle_min = 25 for the
+    20-45 band ✓); an entry WITHOUT one is a signal-less trigger and must not be
+    fired by a measured path (and vice versa) -- that keeps idle.bored from
+    answering "you have been away three days" and return.long from answering
+    "you have been quiet for 25 minutes".
+    """
+
+    if not entry.windows:
+        return signal is None
+    if signal is None:
+        return False
+    name, value = signal
+    return any(window_name == name and lo <= value <= hi for window_name, lo, hi in entry.windows)
+
+
 def pick_initiative(
     trigger: str,
     stage: str,
@@ -347,14 +422,16 @@ def pick_initiative(
     now: datetime | None = None,
     cooldown_minutes: int = COOLDOWN_MIN_DEFAULT,
     current_hour: int | None = None,
+    signal: tuple[str, int] | None = None,
 ) -> tuple[Initiative, str] | None:
     """The initiative to fire now, and the line to say.
 
     None means nothing may fire: the stage does not allow it, the day's
-    cap is spent, the cooldown has not passed, or no entry matches the
-    hour. The ruler's cost policy is the cap ✓; the variants are chosen
-    in declaration order, so a repeat of the same trigger moves on rather
-    than saying the same line twice.
+    cap is spent, the cooldown has not passed, no entry matches the hour,
+    or (when a measured signal is given ✓) no entry's ``when`` window
+    contains it. The ruler's cost policy is the cap ✓; the variants are
+    chosen in declaration order, so a repeat of the same trigger moves on
+    rather than saying the same line twice.
     """
 
     if used_today >= DAILY_INITIATIVE_CAP:
@@ -363,7 +440,9 @@ def pick_initiative(
     if last_spoken_at is not None:
         if moment - last_spoken_at < timedelta(minutes=cooldown_minutes):
             return None
-    candidates = initiatives_for(trigger, stage)
+    candidates = tuple(
+        entry for entry in initiatives_for(trigger, stage) if _window_contains(entry, signal)
+    )
     if not candidates:
         return None
     if current_hour is not None:

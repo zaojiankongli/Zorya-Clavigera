@@ -27,7 +27,7 @@ from sora.evaluation_data import (  # noqa: E402
     PersonaDialogueCase,
     load_persona_dialogue_dataset,
 )
-from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona  # noqa: E402
+from sora.persona.assembly import DEFAULT_PROFILE_ID  # noqa: E402
 from sora.persona.dialogue_eval import (  # noqa: E402
     BANNED_BOILERPLATE,
     CheckResult,
@@ -385,7 +385,7 @@ async def _one_turn(
                 raise
             await asyncio.sleep(delay)
             delay *= 2
-        except asyncio.TimeoutError as exc:
+        except TimeoutError as exc:
             last = exc
             await asyncio.sleep(delay)
             delay *= 2
@@ -441,14 +441,25 @@ async def run_provider(
                 # id, and the bubbles are rebuilt from that order.
                 pieces: list[tuple[str, str]] = []
 
-                async def emit(kind: str, payload: dict[str, Any]) -> None:
-                    if kind == "conversation.delta":
-                        pieces.append(
-                            (str(payload.get("message_id") or ""), str(payload.get("text") or ""))
-                        )
+                def _collector(
+                    pieces: list[tuple[str, str]],
+                ) -> Any:
+                    """Bind the buffer: B023 -- a closure over the loop variable
+                    would keep appending to the LAST profile's list."""
+
+                    async def emit(kind: str, payload: dict[str, Any]) -> None:
+                        if kind == "conversation.delta":
+                            pieces.append(
+                                (
+                                    str(payload.get("message_id") or ""),
+                                    str(payload.get("text") or ""),
+                                )
+                            )
+
+                    return emit
 
                 controller = RunController(
-                    store, model, emit, persona_profile_id=profile_id
+                    store, model, _collector(pieces), persona_profile_id=profile_id
                 )
                 for case in cases:
                     mark = len(pieces)

@@ -678,6 +678,27 @@ class ConversationStore:
             ).first()
         return str(row[0]) if row else None
 
+    async def last_user_message_at(self) -> str | None:
+        """When the user last said anything, or None.
+
+        The time-aware initiatives measure silence from here: the initiative
+        state knows when SHE last spoke, but only the messages table knows when
+        the person did. `ORDER BY rowid` rather than `created_at`: rows are
+        append-only and rowid order is the order she actually heard them, while
+        a restored or re-stamped row can carry an older stamp.
+        """
+
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT created_at FROM messages "
+                        "WHERE role = 'user' ORDER BY rowid DESC LIMIT 1"
+                    )
+                )
+            ).first()
+        return str(row[0]) if row else None
+
     async def recent_tool_evidence(self, limit: int = 4) -> list[dict[str, str]]:
         """Most recent tool proposals/results for next-turn model awareness."""
         async with self._engine.connect() as conn:

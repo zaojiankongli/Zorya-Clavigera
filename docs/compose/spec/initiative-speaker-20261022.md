@@ -72,8 +72,12 @@ updated: 2026-10-22
   **其余十三种** ✓（presence.return ✓、life.activity ✓、clock.late ✓、idle.long ✓、
   emotion.user_low ✓、memory.* ✓、agenda.anniversary ✓、relationship.neglect ✓、
   chat.user_interrupt ✓、life.reflection ✓）**要生活循环那边的信号** ✓，**是后面的片** ✓。
-- **不调模型** ✓：语料里标了 llm_rewrite 的那几条 ✓（**5 条** ✓）**这一片也直接抽** ✓
+- **不调模型** ✓：语料里标了 llm_rewrite 的那几条 ✓（**这一片写成 5 条，实测是 8 条** ✓——
+  2026-10-22 审计更正 ✓）**这一片也直接抽** ✓
   （**要接当天的上下文** ✓，**是后面的片** ✓）——**这一片没有假装做了** ✓。
+  **成本政策的两个声明也还没有消费者** ✓：`FROM_LIBRARY_RATIO = 0.8` ✓ 声明后**零调用者** ✓，
+  `llm_rewrite` ✓ 也只声明 ✓——**这不是这一片做坏了** ✓，是**改写那一步**还没接 ✓
+  （审计把它记成 G-11 ✓，见 docs/compose/spec/persona-gap-review-20261022.md ✓）。
 - **问候发生在启动时** ✓，**广播出去的时候还没有壳连着** ✓——**但那句话在对话里** ✓，
   **壳打开就看得见** ✓（**走的是历史** ✓）。
 - **第一次启动会开一个新对话** ✓（**壳会看到两个** ✓：一个是她开的 ✓，一个是用户自己开的 ✓）。
