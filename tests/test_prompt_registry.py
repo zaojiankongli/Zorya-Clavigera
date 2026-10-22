@@ -27,6 +27,9 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "care.prompt_context",
         "memory.critical_baseline",
         "activity.active_agreements",
+        # The local clock and weekday (audit G-10): a fact about the machine,
+        # in the prompt every turn, as the ruler's assembly order asks.
+        "time.context",
         # Her current mood (audit G-01): the state the voice path and the IPC
         # surface already read, finally reaching the words she uses. Volatile
         # and droppable like every other subjective line.

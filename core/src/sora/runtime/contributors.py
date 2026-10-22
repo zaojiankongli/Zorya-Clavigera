@@ -119,6 +119,31 @@ async def mood(emotion: Any, _user_text: str) -> str | None:
         return None
 
 
+async def time_context(clock: Any, _user_text: str) -> str | None:
+    """The local wall clock and weekday, one line every turn (audit G-10).
+
+    The ruler's assembly order puts 「时间上下文 | 时钟 + 距上次见面 | 每轮」 in
+    the prompt and the template line is 「现在是：{{local_time}}，{{weekday}}」,
+    but the engine shipped neither -- she could not tell 23:40 from 09:00. This
+    is that line, read from the injected clock (B1) in the machine's own zone.
+
+    None means no clock was injected: a missing clock is quiet, never an
+    invented time. The line is a fact about the machine, so it does not use the
+    "subjective" drop-before-facts reasoning -- it still stays optional only
+    because every prompt line competes for the same window.
+    """
+
+    if clock is None:
+        return None
+    try:
+        moment = clock.now().astimezone()
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    from sora.presence.clock_vocab import time_context_line
+
+    return time_context_line(moment)
+
+
 async def life_recent(activity: Any, _user_text: str) -> str | None:
     """Her real recent completions (B6), only when artifacts exist.
 

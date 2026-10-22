@@ -427,6 +427,11 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 
 ### G-10 时间上下文只到"隔了几天"：几点、星期几不在提示词里
 
+> **2026-10-22 已落地**（P-103）：`time.context` 贡献者把**当地钟点 + 星期几**
+> 每轮放进提示词（机器本地时区；没有钟就安静；**不声称身体/诊状态**）。
+> 见 `docs/compose/spec/local-clock-prompt-20261022.md`。
+> 「距离上次说话」仍由 `temporal.absence` 管（≥1 天才说），本审计保留原记录。
+
 **设计稿原文**
 - `docs/persona/system-prompt.md:23`：「| 5 | 时间上下文 | 时钟 + 距上次见面 | **每轮** |」
 - `docs/persona/system-prompt.md:38`：「现在是：{{local_time}}，{{weekday}}。距离上次和你说话已经 {{since_last}}。」

@@ -153,6 +153,20 @@ LIFE_TODAY_PRIORITY = 38
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
         PromptAssemblySpec(
+            # The local clock and weekday (audit G-10): the ruler's assembly
+            # order says 「时间上下文 | 时钟 + 距上次见面 | 每轮」 and the engine
+            # shipped neither. A fact about the machine, not a subjective read,
+            # so it may outrank her mood/self-life lines -- but it is still
+            # optional: every prompt line competes for the same window.
+            "time.context",
+            13,
+            kind="time_context",
+            section="time",
+            priority=43,
+            instruction_class="memory_fact",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
             # Her current mood (audit G-01): mood_state already carried
             # valence/arousal and the voice path already used them, but the
             # words she says never did -- while committer.snapshot's frame

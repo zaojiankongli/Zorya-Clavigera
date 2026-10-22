@@ -409,6 +409,7 @@ class RunController:
                 self._persona_profile_id, text
             ),
             "persona.mood": lambda text: _c.mood(self._emotion, text),
+            "time.context": lambda text: _c.time_context(self._clock, text),
             "committer.snapshot": lambda text: _c.committer_snapshot(
                 self._committer, text
             ),
