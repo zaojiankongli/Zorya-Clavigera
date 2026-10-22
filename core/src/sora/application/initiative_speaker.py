@@ -22,11 +22,13 @@ from either entrance ✓. Every line still answers the ruler's cost policy
 (5 a day ✓, 45-minute cooldown ✓) and the same data-backed state ✓, so a
 relaunch -- or two pumps -- cannot say two lines at once ✓.
 
-What it does NOT do: it does not use the model ✓ (the corpus lines are drawn
-verbatim ✓ — that is the daily budget ✓), it cannot read presence directly
-(no focus/idle signal exists in Core ✓, so `presence.return` and
-`presence.continuous_work` stay unwired ✓), and it does not invent feelings
-(the corpus's emotion labels are not read by this path ✓).
+What it does now: the corpus line is the fallback, and an optional model rewrite
+(P-117) may re-voice it -- same thought, no new facts, literal line on every
+failure. What it still does NOT do: it cannot read focus/idle directly (no such
+signal exists in Core, so `presence.continuous_work` stays unwired ✓), it does
+not invent feelings (the corpus's emotion labels are not read by this path ✓),
+and it does not decide the ruler's four elements (reason is written on the
+message, the other three are still open ✓).
 """
 
 from __future__ import annotations
@@ -79,6 +81,15 @@ LATE_HOURS = TIME_OF_DAY_HOURS["late"]
 #: A candidate is checked only after this much silence -- raising a due
 #: commitment one second after answering you would be a switch, not a person.
 CANDIDATE_MIN_SILENCE_MIN = 30
+#: The person coming back (P-120). The corpus windows are 15-60 minutes
+#: (return.short) and 120+ (return.long); the greeting is said at the moment the
+#: person writes again, BEFORE her reply, so it reads as "I noticed you are
+#: back" rather than as a remark about the answer. Past a day of silence the
+#: greeting would be a lie (「你走了好几个小时」 for a week away), so the
+#: absence path / relationship cooling owns that case instead.
+RETURN_AFTER_MINUTES = 15
+RETURN_BEFORE_MINUTES = 24 * 60
+
 #: An open intention counts as "due" for this long past its date. Beyond the
 #: grace window the agenda sweep is what owns it; nagging a week-old, already
 #: expired promise would be worse than saying nothing.
@@ -376,6 +387,64 @@ class InitiativeSpeaker:
             day=day,
             used_today=used_today,
             episodes=dict(state.get("episodes") or {}),
+        )
+
+    async def maybe_speak_return(
+        self,
+        *,
+        last_user_message_at: str | None,
+        now: datetime | None = None,
+        emit: Any = None,
+    ) -> dict[str, Any] | None:
+        """Greet a person who was away and just came back (audit G-11).
+
+        Unlike the tick sources this one is turn-triggered: the only moment a
+        return is observable is the first message after the gap. The line is
+        written BEFORE her reply, so the order is "user: hi" → "her: 回来了？"
+        → "her answer" -- the shape a person's chat actually has.
+        """
+
+        previous = _parse_instant(last_user_message_at)
+        if previous is None:
+            return None
+        moment = (now or self._clock.now()).astimezone()
+        gap_minutes = max(0, int((moment - previous).total_seconds() // 60))
+        if not (RETURN_AFTER_MINUTES <= gap_minutes < RETURN_BEFORE_MINUTES):
+            return None
+        stage = await self._stage()
+        if not stage:
+            return None
+        day = moment.date().isoformat()
+        state = await self._state()
+        used_today = int(state.get("count") or 0) if str(state.get("day") or "") == day else 0
+        episodes = dict(state.get("episodes") or {})
+        # One greeting per day: coming back five times a day is normal, and a
+        # person does not announce every return.
+        episode = f"return:{day}"
+        if str(episodes.get("presence.return") or "") == episode:
+            return None
+        picked = pick_initiative(
+            "presence.return",
+            stage,
+            used_today=used_today,
+            last_spoken_at=_parse_instant(state.get("last")),
+            now=moment,
+            current_hour=moment.hour,
+            signal=("away_min", gap_minutes),
+            daily_cap=daily_cap_for_stage(stage),
+        )
+        if picked is None:
+            return None
+        item, line = picked
+        episodes["presence.return"] = episode
+        return await self._write(
+            item=item,
+            line=line,
+            emit=emit,
+            now=moment,
+            day=day,
+            used_today=used_today,
+            episodes=episodes,
         )
 
     async def _anniversary_candidate(self, now: datetime) -> tuple[str, Any, str] | None:

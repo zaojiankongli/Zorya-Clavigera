@@ -541,6 +541,13 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 > （active、**非 provisional**、**3 天内** ✓）可以让她先开口 ✓；**不念出私下原文** ✓
 > （只示意"我在想一件事" ✓，你问了她才在下一轮说 ✓），**一条只提一次** ✓。
 > **已接 3/10 个来源**，还剩 7 个没有输入。见 `docs/compose/spec/initiative-reflection-source-20261023.md`。
+>
+> **2026-10-23 第四个来源接上了**（P-120）：`presence.return` ✓——**沉默 15 分钟到 24 小时后
+> 的第一条消息** ✓ 会让她**在回复前先认一句** ✓（「你走了好几个小时。」 ✓），
+> **一天只认一次** ✓、**走同一本日预算与冷却** ✓、**带 P-114 的理由行** ✓。
+> 剩 **6 个没有输入**（`life.activity` 4 条 / `emotion.user_low` /
+> `presence.continuous_work` ✓——最后这个需要 Core 里不存在的焦点信号 ✓，**不编** ✓）。
+> 见 `docs/compose/spec/return-greeting-20261023.md`。
 > 见 `docs/compose/spec/initiative-candidates-20261023.md`。
 >
 > **2026-10-23 又量到一件事**：语料 **15 个 trigger 里只有 5 个能被现在的两个入口产生**

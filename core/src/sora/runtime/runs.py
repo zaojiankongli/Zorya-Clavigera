@@ -255,6 +255,9 @@ class RunController:
         embedding: Any | None = None,
         intentions: Any | None = None,
         initiatives: Any | None = None,
+        # The proactive speaker (P-120): lets a return be greeted before the
+        # reply. Optional so minimal contexts keep working.
+        initiative_speaker: Any | None = None,
         decision: Any | None = None,
         utterance_assets: Any | None = None,
         budget: Any | None = None,
@@ -347,6 +350,7 @@ class RunController:
         self._embedding = embedding
         self._intentions = intentions
         self._initiatives = initiatives
+        self._initiative_speaker = initiative_speaker
         # System One decision model (ports/decision.py): None means the
         # zero-provider DisabledDecision -- every rule fallback stays intact
         # and byte-identical with the pre-port behavior.
@@ -967,6 +971,7 @@ class RunController:
                 # from the message BEFORE this one, so a burst of returning
                 # messages decays once, not once per line. Best-effort: a broken
                 # read or write must never fail the turn.
+                previous = None
                 if self._relationship is not None:
                     try:
                         previous = await self._store.previous_message_at()
@@ -981,6 +986,20 @@ class RunController:
                                 )
                     except Exception:  # noqa: BLE001 - a cooling never fails a turn
                         logger.debug("relationship absence decay skipped", exc_info=True)
+                # The person came back (P-120 / audit G-11): a short absence gets
+                # one greeting BEFORE the answer, so the turn reads like a
+                # person's chat (「回来了？」 then the reply), not like a bot
+                # answering a command. Best-effort: a greeting never fails a
+                # turn, and the speaker owns the stage/cap/cooldown rules.
+                if self._initiative_speaker is not None and previous is not None:
+                    try:
+                        await self._initiative_speaker.maybe_speak_return(
+                            last_user_message_at=previous,
+                            now=self._clock.now(),
+                            emit=self._emit,
+                        )
+                    except Exception:  # noqa: BLE001 - a greeting never fails a turn
+                        logger.debug("return greeting skipped", exc_info=True)
                 # Growing (audit G-03, step 2): one ordinary turn is one small
                 # step of familiarity, bounded by a ceiling that days/turns/
                 # shared work raise. Trust is untouched -- time together may

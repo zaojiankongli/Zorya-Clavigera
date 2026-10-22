@@ -989,6 +989,28 @@ async def assemble_runtime(
         reply_pacing.peek_busy,
         reply_pacing.dawdle,
     )
+    # She may open the conversation herself (the persona ruler's 主动消息库 ✓).
+    # ONE speaker for every proactive entrance: the boot (maybe_speak), the
+    # always-on presence pump (maybe_speak_on_tick), the candidate sources
+    # (P-116/P-118) and the return greeting (P-120). Built BEFORE the controller
+    # because a returning person is greeted inside the turn that brings them
+    # back. The boot's own try-block still wraps the CALL, not the construction.
+    speaker = InitiativeSpeaker(
+        conversations,
+        relationship,
+        engine,
+        clock=clock,
+        # Candidate sources (P-116): a shared date or a due commitment can make
+        # her speak first, not only the clock.
+        agenda=agenda,
+        temporal=temporal,
+        # Her own recent reflections (P-118): a thought she recorded can make
+        # her speak first.
+        reflection=reflection,
+        # The optional rewrite (P-117). The speaker itself checks the profile:
+        # offline never calls a provider; the literal corpus line is the fallback.
+        model=model,
+    )
     runs = RunController(
         conversations,
         model,
@@ -1014,6 +1036,8 @@ async def assemble_runtime(
         needs=needs,
         energy=energy,
         life_day=life_day,
+        # P-120: greet a person who just came back, before answering them.
+        initiative_speaker=speaker,
         tools=tool_runtime,
         skill_store=skill_store,
         committer=committer,
@@ -1030,28 +1054,6 @@ async def assemble_runtime(
     ctx.runs = runs
     ctx.tools = tool_runtime
     ctx.committer = committer
-    # She may open the conversation herself (the persona ruler's 主动消息库 ✓).
-    # ONE speaker for both entrances: the boot (maybe_speak) and the always-on
-    # presence pump (maybe_speak_on_tick: late / idle / neglect). Built here so
-    # the pump closure below can reach it; the boot's own try-block still wraps
-    # the call, not the construction -- a companion who cannot find a line must
-    # still start the app.
-    speaker = InitiativeSpeaker(
-        conversations,
-        relationship,
-        engine,
-        clock=clock,
-        # Candidate sources (P-116): a shared date or a due commitment can make
-        # her speak first, not only the clock.
-        agenda=agenda,
-        temporal=temporal,
-        # Her own recent reflections (P-118): a thought she recorded can make
-        # her speak first.
-        reflection=reflection,
-        # The optional rewrite (P-117). The speaker itself checks the profile:
-        # offline never calls a provider; the literal corpus line is the fallback.
-        model=model,
-    )
     # Producer registry (architecture-evolution §A1): the two B3-era
     # producers migrate as the first entries; M4's remaining packages
     # (needs/agenda/ritual/energy) register alongside without touching the
