@@ -23,6 +23,7 @@ REPO_ROOT = CORE_ROOT.parent
 if str(CORE_ROOT) not in sys.path:
     sys.path.insert(0, str(CORE_ROOT))
 
+from sora.cognition.emotion import AppraisalEmotionStore  # noqa: E402
 from sora.evaluation_data import (  # noqa: E402
     PersonaDialogueCase,
     load_persona_dialogue_dataset,
@@ -160,6 +161,32 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
                     "life_recent_present_with_artifact",
                     "pass" if present else "fail",
                     "marker with title and version" if present else "marker/title/version missing",
+                )
+            )
+            # Her current mood reaches the words she says (audit G-01): the
+            # voice path and the IPC surface already read mood_state, the prompt
+            # never did. Seeded strong and FRESH on purpose -- the contributor is
+            # quiet on an ordinary day and on a stale row, and those are its own
+            # contract (tests/test_mood_prompt.py).
+            mood_store = AppraisalEmotionStore(engine)
+            await mood_store.update_mood(valence=0.6, arousal=0.8)
+            controller_mood = RunController(store, model, emit, emotion=mood_store)
+            started = await controller_mood.send(
+                conversation_id=None, text="今天还好吗？"
+            )
+            active = controller_mood._active.get(started["run_id"])
+            if active is not None:
+                await asyncio.wait_for(active.task, timeout=10)
+            mood_system = model.systems[-1] if model.systems else ""
+            mood_present = "她此刻的情绪" in mood_system
+            check_results.append(
+                CheckResult(
+                    "persona.mood.seeded",
+                    "mood_line_present_with_mood",
+                    "pass" if mood_present else "fail",
+                    "the mood line reached the words"
+                    if mood_present
+                    else "mood_state was seeded but the prompt line is missing",
                 )
             )
             # The output constraints must be present AND last (the ruler says

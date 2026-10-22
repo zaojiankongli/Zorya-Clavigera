@@ -87,6 +87,38 @@ def _load_line(view: dict[str, Any]) -> str | None:
     return LOAD_LINES.get((load, cognitive))
 
 
+async def mood(emotion: Any, _user_text: str) -> str | None:
+    """Her current mood, as one tendency line (audit G-01).
+
+    The data was already there: `mood_state» carries valence/arousal, and it was
+    read by the voice tone and the IPC surface -- but never by the words she
+    says, while `committer.snapshot»'s own frame claimed 「下方记忆、关系、情绪」
+    were present. This is that missing line. Two guards keep it honest: an
+    ordinary band contributes nothing (quiet discipline), and a stale row is
+    not "now" (the mood store has no decay path).
+
+    None means she stays quiet: no emotion store, no row, an ordinary day, a
+    stale row, or an unreadable one. One prompt line never breaks a turn.
+    """
+
+    if emotion is None:
+        return None
+    try:
+        view = await emotion.current_mood()
+    except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        return None
+    if not view:
+        return None
+    from sora.presence.mood_vocab import is_fresh, mood_line
+
+    if not is_fresh(view.get("updated_at")):
+        return None
+    try:
+        return mood_line(float(view["valence"]), float(view["arousal"]))
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 async def life_recent(activity: Any, _user_text: str) -> str | None:
     """Her real recent completions (B6), only when artifacts exist.
 

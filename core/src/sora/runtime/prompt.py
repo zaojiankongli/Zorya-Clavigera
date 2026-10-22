@@ -153,6 +153,21 @@ LIFE_TODAY_PRIORITY = 38
 DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
     (
         PromptAssemblySpec(
+            # Her current mood (audit G-01): mood_state already carried
+            # valence/arousal and the voice path already used them, but the
+            # words she says never did -- while committer.snapshot's frame
+            # claimed the emotion was in the prompt. It sits below the facts
+            # (70) like every other subjective line; a neutral or stale mood
+            # contributes nothing at all.
+            "persona.mood",
+            14,
+            kind="persona_mood",
+            section="persona",
+            priority=44,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
             # 早空's own life, as a contributor rather than static persona text: it must
             # sit *below* memory facts in priority so that a tight context window drops my
             # hobbies before the user's name. Measured: folded into the system prompt it

@@ -44,6 +44,12 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 
 ### G-01 她的"现在"是一句常量：状态段没有情绪、没有精力、没有"正在做"
 
+> **2026-10-22 情绪线已落地**（P-97）：`mood_state` 的 valence/arousal 现在有一行
+> **可丢的倾向词**进提示词（中性 / 过期 / 坏行都不加），离线 seeded case 量到它真的进了
+> 真回合的提示词。见 `docs/compose/spec/persona-mood-20261022.md`。
+> **「正在做」那半**（当天在做什么进状态段）仍由 life.today / self_life 各自贡献，
+> 没有折进状态段——本文保留当时量到的缺口记录。
+
 **设计稿原文**
 - `docs/persona/system-prompt.md:20`：「| 2 | 当前状态 | Emotion + Life 快照 | **每轮** |」
 - `docs/persona/system-prompt.md:34-38`：「【你现在的状态】／情绪：{{emotion_label}}（愉悦 {{p}} / 兴奋 {{a}} / 掌控 {{d}}）／精力：{{energy}}/10／你正在：{{current_activity}}」

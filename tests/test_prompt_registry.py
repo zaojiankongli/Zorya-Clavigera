@@ -27,6 +27,10 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "care.prompt_context",
         "memory.critical_baseline",
         "activity.active_agreements",
+        # Her current mood (audit G-01): the state the voice path and the IPC
+        # surface already read, finally reaching the words she uses. Volatile
+        # and droppable like every other subjective line.
+        "persona.mood",
         "persona.self_life",
         "needs.signal",
         "energy.load",
