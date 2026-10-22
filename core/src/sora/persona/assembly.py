@@ -35,14 +35,14 @@ class PersonaSlots:
     nickname: str | None = None
     offline: bool = True
     memory_slots: dict[str, str] = field(
+        # Only slots that actually render. Audit G-12: "working" was declared
+        # and NEVER rendered -- a slot nobody can see is a promise the prompt
+        # does not keep, so it is gone rather than left as a placeholder.
         default_factory=lambda: {
-            "working": "",
             "user_facts": "",
             "pending_commitments": "",
         }
     )
-    # Optional per-turn override for the persona.current_state block text.
-    current_state: str | None = None
 
     def to_prompt(
         self,
@@ -53,12 +53,7 @@ class PersonaSlots:
         resolved = (registry or DEFAULT_PERSONA_PROFILE_REGISTRY).select(profile_id)
         if resolved is None:
             raise ValueError(f"persona profile not registered: {profile_id}")
-        parts: list[str] = []
-        for block in resolved.sorted_blocks():
-            if block.id == "persona.current_state" and self.current_state:
-                parts.append(self.current_state)
-            else:
-                parts.append(block.text)
+        parts: list[str] = [block.text for block in resolved.sorted_blocks()]
         if self.nickname:
             parts.append(_NICKNAME_TEXT.format(nickname=self.nickname))
         if self.memory_slots.get("user_facts"):
@@ -76,12 +71,10 @@ def build_persona(
     *,
     nickname: str | None = None,
     offline: bool = True,
-    extra_state: str | None = None,
 ) -> PersonaSlots:
-    slots = PersonaSlots(nickname=nickname, offline=offline)
-    if extra_state:
-        slots.current_state = extra_state
-    return slots
+    # extra_state was removed here (audit G-12): it had no production caller,
+    # and a state override that nobody sets is dead weight in the prompt path.
+    return PersonaSlots(nickname=nickname, offline=offline)
 
 
 def _selected_profile_version() -> str:
@@ -100,7 +93,9 @@ def persona_summary(slots: PersonaSlots) -> dict[str, Any]:
     return {
         "nickname": slots.nickname,
         "offline": slots.offline,
-        "current_state": slots.current_state or CURRENT_STATE_TEXT,
+        # The state block is static again (audit G-12: the per-turn override had
+        # no caller). The summary quotes the block that actually renders.
+        "current_state": CURRENT_STATE_TEXT,
         "agreements": list(AGREEMENT_LINES),
         "memory_slot_keys": list(slots.memory_slots.keys()),
         "profile_id": DEFAULT_PROFILE_ID,

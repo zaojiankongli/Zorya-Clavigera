@@ -165,6 +165,26 @@ async def test_the_corpus_has_not_drifted_from_the_ruler() -> None:
         )
 
 
+def test_idle_lines_do_not_name_a_number_their_window_cannot_measure() -> None:
+    """**句子里不许报一个窗口量不出来的数**（P-115 / G-11 的读漂移）。
+
+    The old idle.poke line said 「你已经四十分钟没动静了」 while its window runs
+    from 45 minutes to twelve hours: at three hours of silence she would have
+    repeated a false measurement. A line may be vague; it may not be untrue.
+    """
+
+    import re
+
+    minute_claim = re.compile(r"[0-9零一二三四五六七八九十百]+\s*分钟")
+    for item in INITIATIVES:
+        if item.trigger != "idle.long":
+            continue
+        for variant in item.variants:
+            assert not minute_claim.search(variant), (
+                f"{item.id} claims a minute count its window cannot measure: {variant}"
+            )
+
+
 def test_the_time_bands_are_declared_consistently() -> None:
     """**时段是声明出来的** ✓：**late** ✓ 必须落在 **night** ✓ 里面 ✓。"""
 

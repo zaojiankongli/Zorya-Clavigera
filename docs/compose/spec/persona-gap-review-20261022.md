@@ -536,6 +536,11 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 **引擎现状**
 - `Initiative` 只有 `id / trigger / stages / llm_rewrite / variants`（+ 正在加的 `time_of_day / windows`）：
   **没有 reason、没有 expiry、没有 wanted_outcome**，因此界面上/日志里**无法回答"她为什么现在说这句"**。
+> **2026-10-23 扫尾**（P-115）：`FROM_LIBRARY_RATIO` **已删除**（产品规格说
+> 「不强制长期 80% 原样抽句」，留着一个零调用者的相反承诺是假话）；`idle.poke` 那句
+> 「四十分钟」**已改成不报数**（窗口 45 分钟–12 小时，原来的数是假的），标尺 json 同步。
+> 见 `docs/compose/spec/cleanups-20261023.md`。
+
 - `FROM_LIBRARY_RATIO = 0.8` **声明了但没有任何读取方**（全仓仅 1 处命中），
   即"80%"既没被强制、也没被度量——它现在是一句注释。
 - `llm_rewrite` **也只声明不消费**：生产代码里的命中全在 `initiatives.py` 自身
@@ -565,6 +570,11 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 ---
 
 ### G-12 声明的运行时槽位有死槽：记忆工作槽声明了、从不渲染
+
+> **2026-10-23 已落地**（P-115）：`working` 槽**删掉** ✓（**没有写入方** ✓，
+> 渲染一个永远空的槽才是假话 ✓）、`current_state` 覆盖与 `build_persona(extra_state=…)`
+> 一并删掉 ✓（**零生产调用者** ✓）、`persona_summary` 改为引用**真正渲染的静态块** ✓；
+> 表驱动测试钉住**声明的槽都必须渲染** ✓。见 `docs/compose/spec/cleanups-20261023.md`。
 
 **设计稿原文**
 - `docs/persona/system-prompt.md:10-11`：「运行时槽位（称呼、**记忆工作槽**、离线/网关运行模式）**作为后缀追加**。」

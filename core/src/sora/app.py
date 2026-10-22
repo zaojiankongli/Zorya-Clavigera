@@ -748,6 +748,8 @@ async def assemble_runtime(
         emotion=emotion,
         relationship=relationship,
     )
+    # One diary generation at a time, and never on the tick (P-115).
+    _diary_task: dict[str, bool] = {"running": False}
     # agenda-reminder (goals-life §7): the plan view over commitments she
     # already holds, plus the sweep that closes the ones that missed their
     # window. No table of its own -- it projects intentions and next steps.
@@ -1238,16 +1240,27 @@ async def assemble_runtime(
         except Exception:  # noqa: BLE001 - never fail a tick over bookkeeping
             pass
         # Her diary (audit G-09): at most one page per local day, composed from
-        # rows that already exist. Inside the heartbeat on purpose -- a
-        # background model call is autonomy spending, and a zero-provider
-        # install (offline profile) writes nothing. Best-effort: a diary must
-        # never fail the tick.
+        # rows that already exist. It runs OFF the tick now (P-115): a real
+        # generation measured ~20 s, and awaiting it froze every producer behind
+        # it -- autonomy steps, needs, the presence pump. It is still started
+        # from the heartbeat (autonomy spending), still once a day (the schema's
+        # UNIQUE(day) is the budget), and still best-effort.
+        if not _diary_task["running"]:
+            _diary_task["running"] = True
+            asyncio.create_task(_write_diary(now), name="diary-write")
+
+    async def _write_diary(now: datetime) -> None:
+        # Off the tick on purpose: the generated page takes tens of seconds, and
+        # the heartbeat must not wait for it. The guard above keeps two runs
+        # from racing; the schema's UNIQUE(day) is the real budget.
         try:
             entry = await diary_writer.maybe_write(now)
             if entry is not None:
                 await ctx.emit("diary.state", {"entry": entry})
         except Exception:  # noqa: BLE001 - a diary never fails the heartbeat
             logger.debug("diary writer skipped", exc_info=True)
+        finally:
+            _diary_task["running"] = False
 
     async def _life_snapshot_tick() -> None:
         # Life snapshot pump (architecture-evolution §A3), on its OWN loop:

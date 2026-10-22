@@ -109,7 +109,11 @@ STAGE_ALIASES: dict[str, str] = {
 }
 
 #: The ruler's cost policy (docs/persona/initiatives.json cost_policy).
-FROM_LIBRARY_RATIO = 0.8
+#
+# FROM_LIBRARY_RATIO = 0.8 used to be declared here and was read by nobody
+# (audit G-11). The product spec is explicit that the content library is a tone
+# ruler and a degradation path, NOT an "80% verbatim" target -- so the constant
+# was a claim the engine never made true. Deleted rather than left as a comment.
 DAILY_INITIATIVE_CAP = 5
 COOLDOWN_MIN_DEFAULT = 45
 
@@ -362,7 +366,11 @@ INITIATIVES: tuple[Initiative, ...] = (
         stages=("好友", "亲密",),
         llm_rewrite=False,
         variants=(
-            "我数了一下，你已经四十分钟没动静了。",
+            # The old line named a number ("四十分钟") while this entry fires
+            # from 45 minutes to 12 hours -- at three hours she would have been
+            # repeating a false measurement. The line is hers; the number was
+            # never measured.
+            "我数了一下，你安静好一会儿了。",
             "我要开始自言自语了啊。",
         ),
         windows=(("idle_min", 45, 99999),),
