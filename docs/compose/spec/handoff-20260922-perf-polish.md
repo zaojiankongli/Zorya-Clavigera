@@ -5828,8 +5828,8 @@ STALE CLAIMS (1):
 新增 `0054_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
 她的半截稿要能被忘掉（P-42），读面得知道它来自哪一步。
 
-当前迁移计划包含 **54 个迁移项**（本节即当前计数的声明处，迁移清单
-以补丁同步进 MIGRATION_IDS + 顺序注册表）。54 migrations in the plan。
+当前迁移计划包含 **55 个迁移项**（本节即当前计数的声明处，迁移清单
+以补丁同步进 MIGRATION_IDS + 顺序注册表）。55 migrations in the plan。
 （2026-10-22：0055_diary 把计数从 53 推到 54；补上它的同时，`MIGRATION_IDS`
 与 `_numbered_migrations` **两份声明都要改**——只改后者会让老库拒开，
 见 §6.307。）
@@ -11822,7 +11822,7 @@ trust/familiarity 两个浮点数 ✗，而它们**只在五个正则命中时�
 **接在回合里** ✓（`_send` ✓，在"沉默降温"之后、assistant 行之前 ✓，**best-effort** ✓）+
 **trust 一个字不动** ✓（**权限仍只由真实信号挣** ✓）。
 
-**读数**：新测试 «tests/test_relationship_growth.py` **5 项** ✓（**天花板有底/三维各自封顶/
+**读数**：新测试 `tests/test_relationship_growth.py` **5 项** ✓（**天花板有底/三维各自封顶/
 总封顶** ✓、**200 轮 → 0.2 且阶段仍是朋友** ✓、**60 天只抬天花板、一步只 +0.0005** ✓、
 **1000 轮也到不了「挚友」且 trust 仍 0.5** ✓、**共同完成抬天花板** ✓）；
 **相关测试 368 passed** ✓（没被弄坏 ✓）；**statement / growth 预算 7 passed** ✓
@@ -11838,4 +11838,39 @@ doc_claims **DOC_CLAIMS_OK** ✓；全量 pytest **3540 passed, 9 skipped, 2 war
 天数从第一条消息 ✓、共同完成 = `shared_projects.status='done'` ✓，**不按轮数补造** ✓）；
 **连发多条 = 多步** ✓（没做按会话去重 ✗）；**没有盲评** ✗、**没做真机目视** ✗。
 
-详见 «docs/compose/spec/relationship-growth-20261022.md«。
+详见 `docs/compose/spec/relationship-growth-20261022.md`。
+
+## 6.311 她先开口时，说得出来为什么（2026-10-23，P-114）
+
+审计 G-11 的原话是：**「她为什么说这句」是"像人"和"推送"的分界** ✓。引擎一直有
+一个**机器 trigger** ✓（`app.launch` / `idle.long` / `clock.late` … ✓），
+但它**只活在选择器里** ✗——消息行里没有、广播里没有，**刷新之后连 trigger 都看不到了** ✗，
+于是用户看到的是一句**凭空出现的话** ✗。
+
+**这一片（G-11 的 "why" 那一半）**：**一张声明的理由表** ✓（`TRIGGER_REASONS` ✓：
+**15 个语料 trigger 各一句** ✓；**双向契约** ✓——语料新增 trigger 不写理由 → **测试红** ✓，
+理由表里的孤儿条目也红 ✓）+ **理由进消息行** ✓（迁移 **0056** ✓ 的
+`messages.initiative_reason` ✓：**插入写 / 历史读 / snapshot / IPC 载荷 / 广播 / 返回值** ✓
+——**刷新之后理由仍然在** ✓）+ **壳显示它** ✓（`ChatPane.vue` ✓：只有带理由的消息
+在气泡下面出现一行小字 **「她先开口：你回来了。」** ✓；回复没有这一行 ✓）。
+
+**读数**：新测试 `tests/test_initiative_reason.py` **4 项** ✓（**语料 trigger ↔ 理由表双向** ✓、
+**返回/广播/历史行三处同一句理由** ✓、**回复没有理由** ✓、**壳真的显示** ✓）；
+**结构门禁 154 passed** ✓（**迁移两份声明都改** ✓、位置 pin 0056 ✓、
+**ADR §5 不需要改**（只加列） ✓）；**壳构建** ✓（22 bundle ✓）；
+**浏览器 e2e** ✓（`e2e_ui` **17 步** ✓、`e2e_memory` **13 步** ✓，**无页错误** ✓）；
+ruff 全范围 **All checks passed** ✓；doc_claims **DOC_CLAIMS_OK** ✓（**迁移计数 54 → 55** ✓）；
+全量 pytest **3544 passed, 9 skipped, 2 warnings in 937.63s (0:15:37)** ✅
+（exit 0 ✅，在 `core/` 下跑 `uv run pytest -q` ✓，不带路径参数 ✓；总数 **3553** ✓，
+**+4 正好是这一轮新加的那一个文件** ✓，**没有一项倒退** ✓；上一轮 **3540 passed** ✓）。
+**一次被负载吹出来的时序假失败** ✓：第一次全量跑时 `test_retrieval_scale` 的比值断言红了一次 ✓
+（**同时**在跑 `e2e_memory` ✓），单独重跑通过 ✓、安静重跑全量通过 ✓——**不是回归** ✓。
+
+**边界**：**理由是 trigger 级的，不是句子级的** ✓（同一 trigger 的不同变体共用一句 ✓；
+句子级是 G-11 的**另外三个要素** ✗——`relates_to` / `expires_at` / `wanted_outcome` ✓，
+**没做** ✗）；**理由是我们写的** ✓（语料没有 reason 字段 ✓，这 15 句是新声明的中文 ✓，
+**像不像她归人看** ✗）；**旧消息没有理由** ✓（列 NULL ✓，**不回填、不编历史** ✓）；
+**`llm_rewrite` 仍然没有消费者** ✗；**e2e 没断言这一行** ✗（那个数据目录离线、无 Provider，
+主动消息没触发 ✓——这一行由 Core 单测 + 静态壳检查覆盖 ✓）；**没做真机目视** ✗。
+
+详见 `docs/compose/spec/initiative-why-20261023.md`。

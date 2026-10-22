@@ -130,6 +130,39 @@ STAGE_DAILY_CAP: dict[str, int] = {
 }
 
 
+#: Why each kind of proactive line exists, in her own words (audit G-11).
+#:
+#: The picker has always had a machine trigger; the person never saw it. That is
+#: the difference between a person who noticed something and a push
+#: notification: the former can say WHAT made her speak. One entry per corpus
+#: trigger, keyed by the same string the corpus uses, so a new corpus trigger
+#: without a reason turns the contract test red instead of shipping an
+#: unexplained line.
+TRIGGER_REASONS: dict[str, str] = {
+    "app.first_launch": "第一次见面，我想先打个招呼。",
+    "app.launch": "你回来了。",
+    "presence.return": "你离开了一会儿，又回来了。",
+    "life.activity": "我想起自己正在做的那件事。",
+    "life.energy_low": "我有点累了，想跟你说一声。",
+    "presence.continuous_work": "你连着做了太久，我有点担心。",
+    "clock.late": "很晚了。",
+    "idle.long": "你安静了一会儿，我想看看你还在不在。",
+    "emotion.user_low": "你好像不太好，我想问一句。",
+    "memory.recall_pending": "我想起一件你提过、还没说完的事。",
+    "memory.pending_commitment": "你之前答应过一件事，我想问问。",
+    "agenda.anniversary": "今天是一个特别的日子。",
+    "relationship.neglect": "我们好久没好好说话了。",
+    "chat.user_interrupt": "你正在忙，我怕打扰你。",
+    "life.reflection": "我刚刚想到一件事，想跟你说。",
+}
+
+
+def reason_for_initiative(item: Initiative) -> str | None:
+    """The human sentence for why this line exists (None when undeclared)."""
+
+    return TRIGGER_REASONS.get(item.trigger)
+
+
 def slow_reply_notice() -> str | None:
     """One short line for a turn whose first token is slow (audit G-02).
 

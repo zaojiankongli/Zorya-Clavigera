@@ -89,6 +89,10 @@ export type ChatMessage = {
   // shell's, derived from the run's reason code (RUN_ERROR_TEXT): Core persists the
   // bubble empty, so without this a provider timeout renders as nothing at all.
   errorText?: string;
+  // Why she opened her mouth (audit G-11): set only on proactive lines, so the
+  // bubble can say 「她先开口：你回来了。」 instead of looking self-summoned.
+  // Core persists it on the row (migration 0056), so a reload keeps the why.
+  initiative_reason?: string | null;
 };
 type Reply = { type: string; payload: Record<string, unknown>; reply_to?: string; seq?: number };
 export type StepEvent = {

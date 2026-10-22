@@ -73,6 +73,9 @@ class MessageRow:
     modality: str = "text"
     media_assets: list[dict] | None = None
     produced_by: str | None = None
+    #: Why she opened her mouth on a proactive line (audit G-11). None for every
+    #: reply to a person: a reply's reason is the message it answers.
+    initiative_reason: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +183,7 @@ class ConversationStore:
         modality: str = "text",
         media_assets: list[dict] | None = None,
         produced_by: str | None = None,
+        initiative_reason: str | None = None,
     ) -> str:
         """Insert one message row (utterance ledger, migration 0041).
 
@@ -204,10 +208,11 @@ class ConversationStore:
                     """
                     INSERT INTO messages
                         (id, conversation_id, role, content, created_at, state_revision,
-                         run_id, seq, status, modality, media_assets, produced_by)
+                         run_id, seq, status, modality, media_assets, produced_by,
+                         initiative_reason)
                     VALUES
                         (:id, :cid, :role, :content, :ts, 0, :run_id, :seq, :status,
-                         :modality, :assets, :produced_by)
+                         :modality, :assets, :produced_by, :reason)
                     """
                 ),
                 {
@@ -222,6 +227,7 @@ class ConversationStore:
                     "modality": modality,
                     "assets": assets_json,
                     "produced_by": produced_by,
+                    "reason": initiative_reason,
                 },
             )
             await self._touch_conversation_on(conn, conversation_id, now)
@@ -458,7 +464,7 @@ class ConversationStore:
                     text(
                         """
                         SELECT id, conversation_id, role, content, status, run_id, seq, created_at,
-                               modality, media_assets, produced_by
+                               modality, media_assets, produced_by, initiative_reason
                         FROM messages
                         WHERE conversation_id = :cid
                           AND (:for_model = 0 OR
@@ -494,6 +500,7 @@ class ConversationStore:
                     json.loads(r[9]) if isinstance(r[9], str) and r[9] else None
                 ),
                 produced_by=r[10],
+                initiative_reason=r[11],
             )
             for r in reversed(rows)
         ]
@@ -744,6 +751,8 @@ class ConversationStore:
                 # without this a reloaded history could only say「未完成」about a
                 # turn that had just explained itself in the session. Joined only
                 # for failed assistant rows, so the common path costs nothing.
+                if m.initiative_reason:
+                    entry["initiative_reason"] = m.initiative_reason
                 if (
                     m.role == "assistant"
                     and m.status == MessageStatus.ERROR.value

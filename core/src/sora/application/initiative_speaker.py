@@ -43,6 +43,7 @@ from sora.persona.initiatives import (
     Initiative,
     daily_cap_for_stage,
     pick_initiative,
+    reason_for_initiative,
 )
 from sora.ports.clock import Clock, SystemClock
 
@@ -198,12 +199,17 @@ class InitiativeSpeaker:
             conversation_id = await self._conversations.create_conversation(title="对话")
         if not conversation_id:
             return None
+        # The reason she opened her mouth rides on the row itself (audit G-11):
+        # a reloaded history must still be able to say 「她先开口：你回来了。」
+        # instead of showing a sentence that appeared from nowhere.
+        reason = reason_for_initiative(item)
         message_id = await self._conversations.insert_message(
             conversation_id=conversation_id,
             role="assistant",
             content=line,
             status="complete",
             produced_by="initiative",
+            initiative_reason=reason,
         )
         await self._save(
             {
@@ -222,10 +228,12 @@ class InitiativeSpeaker:
                     "role": "assistant",
                     "content": line,
                     "status": "complete",
+                    "initiative_reason": reason,
                 },
             )
         return {
             "initiative_id": item.id,
+            "initiative_reason": reason,
             "conversation_id": conversation_id,
             "message_id": message_id,
             "content": line,

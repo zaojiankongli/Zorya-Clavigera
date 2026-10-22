@@ -149,6 +149,7 @@ PROJECT_DISAGREEMENTS_MIGRATION_ID = "0049_project_disagreements"
 LIFE_DAY_MIGRATION_ID = "0050_life_day"
 INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
 DIARY_MIGRATION_ID = "0055_diary"
+INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
 CAPABILITY_FINGERPRINT_MIGRATION_ID = "0052_capability_schema_fingerprint"
 SKILL_BODY_FINGERPRINT_MIGRATION_ID = "0053_skill_body_fingerprint"
@@ -209,6 +210,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     SKILL_BODY_FINGERPRINT_MIGRATION_ID,
     INNER_THOUGHT_SOURCE_MIGRATION_ID,
     DIARY_MIGRATION_ID,
+    INITIATIVE_REASON_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -662,6 +664,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (SKILL_BODY_FINGERPRINT_MIGRATION_ID, _apply_0053_skill_body_fingerprint),
         (INNER_THOUGHT_SOURCE_MIGRATION_ID, _apply_0054_inner_thought_source),
         (DIARY_MIGRATION_ID, _apply_0055_diary),
+        (INITIATIVE_REASON_MIGRATION_ID, _apply_0056_initiative_reason),
     )
 
 
@@ -2951,6 +2954,19 @@ async def _apply_0055_diary(conn) -> None:  # type: ignore[no-untyped-def]
     """
 
     await ensure_diary_tables(conn)
+
+
+async def _apply_0056_initiative_reason(conn) -> None:  # type: ignore[no-untyped-def]
+    """Why she opened her mouth (audit G-11).
+
+    A proactive line and a push notification differ in exactly one thing: the
+    reason. The picker already has one (its trigger), but it died with the
+    broadcast -- a reloaded history could only show the sentence, as if it had
+    appeared from nowhere. The reason is stored on the message row so the shell
+    can say "她先开口：你回来了。" before and after a restart.
+    """
+
+    await _ensure_column(conn, "messages", "initiative_reason", "TEXT")
 
 
 async def ensure_diary_tables(conn) -> None:  # type: ignore[no-untyped-def]

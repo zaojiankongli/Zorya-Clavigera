@@ -514,6 +514,13 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 
 ### G-11 主动候选缺产品规格要求的四要素；「80% 原样抽句」已被产品规格否决（设计冲突，非漏实现）
 
+> **2026-10-23 「why」那一半落地了**（P-114）：**15 个语料 trigger 各一句理由** ✓
+> （声明的双向契约 ✓）、**理由进消息行** ✓（迁移 0056 的 `initiative_reason` ✓，
+> 刷新后仍在 ✓）、**壳在气泡下面显示「她先开口：…」** ✓（只有主动消息有 ✓）。
+> 仍然**没做**：另外三个要素（`relates_to` / `expires_at` / `wanted_outcome`）✗
+> 与 **`llm_rewrite`** ✗（仍然没有消费者 ✓）。
+> 见 `docs/compose/spec/initiative-why-20261023.md`。
+
 > ⚠️ **这一条与 Lead 正在改的 `initiatives.py` / `initiative_speaker.py` 同文件。本文只记录，
 > 不实现、不排期**，请 Lead 合并时一并判。
 

@@ -86,6 +86,9 @@ async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
             "run_id": m.run_id,
             "seq": m.seq,
             "created_at": m.created_at,
+            # Why she opened her mouth (audit G-11). Only proactive lines have
+            # one; a reply's reason is the message it answers.
+            "initiative_reason": m.initiative_reason,
         }
         for m in rows
     ]

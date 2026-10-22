@@ -176,6 +176,10 @@ async function toggleTalk() {
              user asked to get rid of, and for a failed run the sentence below is
              the whole message. -->
         <div v-if="row.message.content" class="chat-body">{{ row.message.content }}</div>
+        <!-- Her proactive lines carry the reason she spoke (audit G-11). Only
+             those rows have it: a reply's reason is the message it answers, and
+             rendering "为什么" on every bubble would be noise. -->
+        <p v-if="row.message.initiative_reason" class="chat-why" data-testid="chat-initiative-reason">她先开口：{{ row.message.initiative_reason }}</p>
         <!-- Measured 2026-10-19: Core persists a failed run's assistant row EMPTY, so
              an empty bubble plus a small「未完成」read as "the app ignored me". A run
              error now carries a sentence (RUN_ERROR_TEXT in lib/coreErrorText.ts). -->
@@ -240,6 +244,7 @@ async function toggleTalk() {
 .user { margin-left: auto; }
 .user .chat-body { border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
 .chat-st { display: block; color: var(--muted); font-size: 11px; margin: 6px 4px 0; }
+.chat-why { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
 .chat-time { display: block; color: var(--muted); font-size: 10px; margin: 4px 4px 0; }
 .chat-day { margin: 14px 4px 8px; text-align: center; color: var(--muted); font-size: 11px; }
 .chat-error { margin: 8px 4px 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
