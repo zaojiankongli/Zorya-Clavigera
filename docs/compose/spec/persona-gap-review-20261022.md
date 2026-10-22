@@ -521,6 +521,14 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 > 与 **`llm_rewrite`** ✗（仍然没有消费者 ✓）。
 > 见 `docs/compose/spec/initiative-why-20261023.md`。
 >
+> **2026-10-23 候选来源开始接上了**（P-116）：**纪念日** ✓（人记下的 landmark，月日相同，
+> 一年提一次 ✓）与**到期的约定** ✓（agenda 的 open intention，3 天宽限内 ✓）现在能让她先开口 ✓，
+> 走**同一套阶段闸门/日上限/冷却** ✓，且**只在沉默 ≥ 30 分钟后**考虑 ✓。
+> 还差 **8 个来源**（`life.activity` / `emotion.user_low` / `presence.return` /
+> `presence.continuous_work` / `memory.recall_pending` / `life.reflection` 等）；
+> **`llm_rewrite` 仍然没有生产消费者**（8 条 True 的仍然不可达）。
+> 见 `docs/compose/spec/initiative-candidates-20261023.md`。
+>
 > **2026-10-23 又量到一件事**：语料 **15 个 trigger 里只有 5 个能被现在的两个入口产生**
 > （boot 的 `app.launch`/`app.first_launch`，tick 的 `clock.late`/`idle.long`/
 > `relationship.neglect`）；**10 个 trigger 没有任何候选来源**（`life.activity`、

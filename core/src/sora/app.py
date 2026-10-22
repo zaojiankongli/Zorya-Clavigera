@@ -1036,7 +1036,16 @@ async def assemble_runtime(
     # the pump closure below can reach it; the boot's own try-block still wraps
     # the call, not the construction -- a companion who cannot find a line must
     # still start the app.
-    speaker = InitiativeSpeaker(conversations, relationship, engine, clock=clock)
+    speaker = InitiativeSpeaker(
+        conversations,
+        relationship,
+        engine,
+        clock=clock,
+        # Candidate sources (P-116): a shared date or a due commitment can make
+        # her speak first, not only the clock.
+        agenda=agenda,
+        temporal=temporal,
+    )
     # Producer registry (architecture-evolution §A1): the two B3-era
     # producers migrate as the first entries; M4's remaining packages
     # (needs/agenda/ritual/energy) register alongside without touching the

@@ -67,6 +67,16 @@ LATE_QUIET_MINUTES = 20
 #: The late band comes from the corpus's own time_of_day name (one source ✓).
 LATE_HOURS = TIME_OF_DAY_HOURS["late"]
 
+#: Candidate sources (audit G-11 / product spec :128): proactive candidates come
+#: from real commitments and real shared history, not only from the clock.
+#: A candidate is checked only after this much silence -- raising a due
+#: commitment one second after answering you would be a switch, not a person.
+CANDIDATE_MIN_SILENCE_MIN = 30
+#: An open intention counts as "due" for this long past its date. Beyond the
+#: grace window the agenda sweep is what owns it; nagging a week-old, already
+#: expired promise would be worse than saying nothing.
+COMMITMENT_GRACE_DAYS = 3
+
 
 def _parse_instant(value: Any) -> datetime | None:
     """One stored ISO instant, tz-aware, or None.
@@ -99,11 +109,18 @@ class InitiativeSpeaker:
         engine: Any,
         *,
         clock: Clock | None = None,
+        agenda: Any | None = None,
+        temporal: Any | None = None,
     ) -> None:
         self._conversations = conversations
         self._relationship = relationship
         self._engine = engine
         self._clock = clock or SystemClock()
+        # Optional candidate sources (P-116). None is a valid wiring (tests, a
+        # minimal context): with no source, the tick simply has no candidate and
+        # the clock-driven lines behave exactly as before.
+        self._agenda = agenda
+        self._temporal = temporal
 
     async def _stage(self) -> str:
         """The relationship stage she is in now (the corpus is gated by it)."""
@@ -287,6 +304,79 @@ class InitiativeSpeaker:
             episodes=dict(state.get("episodes") or {}),
         )
 
+    async def _anniversary_candidate(self, now: datetime) -> tuple[str, Any, str] | None:
+        """A shared date that came around again (audit G-11 / product :128).
+
+        Only rows that already exist: a landmark the person recorded whose
+        month/day is today, from an earlier year. The episode carries the YEAR,
+        so the same date cannot be raised twice in one year -- a companion who
+        says 「一年前的今天」 every hour is a notification.
+        """
+
+        if self._temporal is None:
+            return None
+        try:
+            landmarks = await self._temporal.list_landmarks(limit=20)
+        except Exception:  # noqa: BLE001 - no landmarks is quiet, not a failure
+            return None
+        for item in landmarks or []:
+            when = _parse_instant(item.get("occurred_at"))
+            if when is None or when.year >= now.year:
+                continue
+            if (when.month, when.day) != (now.month, now.day):
+                continue
+            landmark_id = str(item.get("landmark_id") or "")
+            if not landmark_id:
+                continue
+            return ("agenda.anniversary", None, f"{landmark_id}:{now.year}")
+        return None
+
+    async def _commitment_candidate(self, now: datetime) -> tuple[str, Any, str] | None:
+        """An open commitment whose date has arrived (product :128 :129).
+
+        The source is the agenda's own projection of prospective_intentions --
+        she only ever asks about something the person actually put down, with a
+        lineage row behind it. Overdue beyond the grace window is left to the
+        sweep: an expired promise is closed, not nagged.
+        """
+
+        if self._agenda is None:
+            return None
+        try:
+            view = await self._agenda.view(now=now)
+        except Exception:  # noqa: BLE001 - a broken read means no candidate
+            return None
+        for item in view.get("items") or []:
+            if str(item.get("kind") or "") != "intention":
+                continue
+            due = _parse_instant(item.get("due_at"))
+            if due is None or due > now:
+                continue
+            if now - due > timedelta(days=COMMITMENT_GRACE_DAYS):
+                continue
+            intention_id = str(item.get("id") or "")
+            if not intention_id:
+                continue
+            return ("memory.pending_commitment", None, f"nudge:{intention_id}")
+        return None
+
+    async def _candidate_trigger(
+        self, *, now: datetime
+    ) -> tuple[str, Any, str] | None:
+        """The first real-world candidate, most meaningful first.
+
+        A shared date outranks a due commitment: both are rarer and more
+        specific than "it is late", and a person leads with the meaningful one.
+        """
+
+        for candidate in (
+            await self._anniversary_candidate(now),
+            await self._commitment_candidate(now),
+        ):
+            if candidate is not None:
+                return candidate
+        return None
+
     async def maybe_speak_on_tick(
         self,
         *,
@@ -314,6 +404,51 @@ class InitiativeSpeaker:
             return None
         now = self._clock.now().astimezone()
         silence_minutes = max(0, int((now - last_user).total_seconds() // 60))
+        stage = await self._stage()
+        if not stage:
+            return None
+        day = now.date().isoformat()
+        state = await self._state()
+        used_today = int(state.get("count") or 0) if str(state.get("day") or "") == day else 0
+        episodes = dict(state.get("episodes") or {})
+        last_spoken = _parse_instant(state.get("last"))
+
+        def _pick(trigger: str, signal: tuple[str, int] | None, episode: str):
+            if str(episodes.get(trigger) or "") == episode:
+                return None
+            return pick_initiative(
+                trigger,
+                stage,
+                used_today=used_today,
+                last_spoken_at=last_spoken,
+                now=now,
+                current_hour=now.hour,
+                signal=signal,
+                daily_cap=daily_cap_for_stage(stage),
+            )
+
+        # Real candidates first (P-116): a shared date or a due commitment is
+        # more meaningful than "it is late". They also obey the same stage gate,
+        # the same daily cap and the same cooldown through _pick -- no second
+        # budget and no second rule book.
+        if silence_minutes >= CANDIDATE_MIN_SILENCE_MIN:
+            candidate = await self._candidate_trigger(now=now)
+            if candidate is not None:
+                trigger, signal, episode = candidate
+                picked = _pick(trigger, signal, episode)
+                if picked is not None:
+                    item, line = picked
+                    episodes[trigger] = episode
+                    return await self._write(
+                        item=item,
+                        line=line,
+                        emit=emit,
+                        now=now,
+                        day=day,
+                        used_today=used_today,
+                        episodes=episodes,
+                    )
+
         decision = self._time_trigger(
             now=now,
             silence_minutes=silence_minutes,
@@ -322,25 +457,7 @@ class InitiativeSpeaker:
         if decision is None:
             return None
         trigger, signal, episode = decision
-        stage = await self._stage()
-        if not stage:
-            return None
-        day = now.date().isoformat()
-        state = await self._state()
-        used_today = int(state.get("count") or 0) if str(state.get("day") or "") == day else 0
-        episodes = dict(state.get("episodes") or {})
-        if str(episodes.get(trigger) or "") == episode:
-            return None
-        picked = pick_initiative(
-            trigger,
-            stage,
-            used_today=used_today,
-            last_spoken_at=_parse_instant(state.get("last")),
-            now=now,
-            current_hour=now.hour,
-            signal=signal,
-            daily_cap=daily_cap_for_stage(stage),
-        )
+        picked = _pick(trigger, signal, episode)
         if picked is None:
             return None
         item, line = picked
