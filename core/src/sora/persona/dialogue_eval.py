@@ -111,6 +111,38 @@ OUTPUT_CONSTRAINT_MARKERS: tuple[str, ...] = (
 )
 OUTPUT_RULES_CONTRIBUTOR_ID = "persona.output_rules"
 
+#: The persona ruler's ten hard rules (docs/persona/character.md), each paired
+#: with the marker that proves a generation-side home exists. Audit G-04: half
+#: of the ruler's rules lived only in the post-hoc blacklist, and rule 5
+#: (「允许留白」) had no home at all. A blacklist can only punish a shape after
+#: it was written; the prompt is what makes her choose it.
+#:
+#: This table is a CONTRACT, not a keyword score: each marker points at the
+#: line that tells the model what to do. The falsifiable direction is pinned by
+#: `tests/test_persona_rules_generation.py` (remove any marker -> False).
+RULE_GENERATION_MARKERS: tuple[tuple[str, str], ...] = (
+    ("1 短句", "短句"),
+    ("2 不解释自己是 AI", "作为一个AI"),
+    ("3 不问「有什么我可以帮你的吗」", "有什么我可以帮你的"),
+    ("4 不复读对方的话", "不复读"),
+    ("5 允许留白", "允许留白"),
+    ("6 可以有意见", "有自己的情绪和立场"),
+    ("7 关心靠一句话加一个动作", "一句话加一个动作"),
+    ("8 不用颜文字，少用感叹号", "感叹号"),
+    ("9 不总结", "不总结"),
+    ("10 不夸", "不夸"),
+)
+#: Rules 3/4/5/7/9/10 are SHAPE rules: they must live in the droppable half,
+#: because the static persona shares a window with the user's own facts.
+SHAPE_RULE_MARKERS: tuple[str, ...] = (
+    "有什么我可以帮你的",
+    "不复读",
+    "允许留白",
+    "一句话加一个动作",
+    "不总结",
+    "不夸",
+)
+
 
 def persona_style_contract_ok() -> bool:
     """The static profile must carry the style/emotion-first contract.
@@ -177,6 +209,42 @@ def persona_output_rules_ok() -> bool:
         return False
     static_text = "\n".join(block.text for block in profile.blocks)
     return "回复长度" not in static_text and "反面教材" not in static_text
+
+
+def persona_rules_contract_ok() -> bool:
+    """Every hard rule of the persona ruler must have a generation-side home.
+
+    G-04 of the audit: 「违反任意一条，人设就塌」 was prose the engine only
+    half carried -- four and a half rules reached the prompt, and the rest were
+    blacklist entries that can only fail a reply after it was written (P-94:
+    「词表抓不住形状」). The four conditions here are all falsifiable:
+
+    * all ten rules have a marker somewhere in the prompt she actually reads;
+    * the six SHAPE rules sit in the DROPPABLE half, not the static persona
+      (the static persona has three tokens of slack in the tight profile, so a
+      style note there costs the user's own fact its place);
+    * the shape rules are not ALSO folded into the static persona;
+    * the output constraints are the LAST section of that half, which is what
+      the ruler's 「这一段放在最后，模型对尾部也有加权」 asks for.
+    """
+
+    from sora.persona.registry import OUTPUT_CONSTRAINTS_TEXT, persona_output_rules
+
+    profile = DEFAULT_PERSONA_PROFILE_REGISTRY.select(DEFAULT_PROFILE_ID)
+    if profile is None:
+        return False
+    droppable = persona_output_rules(DEFAULT_PROFILE_ID)
+    if not droppable:
+        return False
+    static_text = "\n".join(block.text for block in profile.blocks)
+    home = static_text + "\n" + droppable
+    if not all(marker in home for _, marker in RULE_GENERATION_MARKERS):
+        return False
+    if not all(marker in droppable for marker in SHAPE_RULE_MARKERS):
+        return False
+    if any(marker in static_text for marker in SHAPE_RULE_MARKERS):
+        return False
+    return droppable.rstrip().endswith(OUTPUT_CONSTRAINTS_TEXT.strip())
 
 
 def persona_own_life_contract_ok() -> bool:

@@ -140,8 +140,34 @@ NEGATIVE_EXAMPLE_TEXT = (
 #: the tight profile, so even a short line there costs the user's own fact
 #: its place.
 NO_BODY_RULE_TEXT = "- 只说这台电脑上发生的事；不说自己做过屏幕以外的事。"
+#: The persona ruler's ten hard rules, as the half the generation side was
+#: missing (audit G-04). character.md says 「违反任意一条，人设就塌」, and the
+#: engine carried four and a half of them in the prompt: rules 3/4/9/10 existed
+#: only as post-hoc blacklist entries (and P-94 itself wrote that a word list
+#: cannot catch a SHAPE), while rule 5 -- 「允许留白」 -- had no home at all.
+#:
+#: They ship in the DROPABLE half for the same measured reason as the output
+#: constraints: the static persona and the user's own facts share one window,
+#: and the tight "stress" profile has three tokens of slack, so a style note
+#: there evicts the fact it was supposed to serve.
+SHAPE_RULES_TEXT = (
+    "人格标尺的硬规矩（不是风格建议，违反任意一条人设就塌）：\n"
+    "- 不问「有什么我可以帮你的吗」，也不问「还有什么需要吗」。\n"
+    "- 不复读对方的话：不要把他说的词原样递回去，也不说「我理解你的感受」。\n"
+    "- 允许留白：「嗯。」「……」是完整的回复，不用凑够一句。\n"
+    "- 关心靠一句话加一个动作，不靠叮嘱和唠叨。\n"
+    "- 不总结、不复盘：聊天不是开会。\n"
+    "- 不夸：最多说「还行」，真觉得好就换个话题。"
+)
+#: The whole droppable style/rule half, in one piece. The ORDER is a promise:
+#: the output constraints go LAST because the ruler says 「这一段放在最后，
+#: 模型对尾部也有加权」 -- and before this slice they were FIRST in this text,
+#: which is the opposite of what the design says.
 PERSONA_OUTPUT_RULES_TEXT = (
-    OUTPUT_CONSTRAINTS_TEXT + "\n" + NO_BODY_RULE_TEXT + "\n" + NEGATIVE_EXAMPLE_TEXT
+    SHAPE_RULES_TEXT
+    + "\n" + NO_BODY_RULE_TEXT
+    + "\n" + NEGATIVE_EXAMPLE_TEXT
+    + "\n" + OUTPUT_CONSTRAINTS_TEXT
 )
 
 

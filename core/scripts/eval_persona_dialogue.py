@@ -33,6 +33,7 @@ from sora.persona.dialogue_eval import (  # noqa: E402
     CheckResult,
     evaluate_case,
     persona_output_rules_ok,
+    persona_rules_contract_ok,
     summarize_metrics,
 )
 from sora.ports.model import ModelChunk  # noqa: E402
@@ -174,6 +175,20 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
                     if rules_ok
                     else "the output rules are missing, not droppable, or folded "
                     "into the static persona",
+                )
+            )
+            # Every hard rule of the ruler needs a generation-side home (audit
+            # G-04): four and a half of them were only in the blacklist, which
+            # can punish a shape after it is written, never choose it.
+            rules_home_ok = persona_rules_contract_ok()
+            check_results.append(
+                CheckResult(
+                    "persona.rules_generation",
+                    "every_rule_has_a_generation_side_home",
+                    "pass" if rules_home_ok else "fail",
+                    "the ruler's ten rules reach the prompt"
+                    if rules_home_ok
+                    else "a rule has no generation-side home (audit G-04)",
                 )
             )
         finally:
