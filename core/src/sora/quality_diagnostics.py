@@ -473,13 +473,6 @@ DEFAULT_QUALITY_DIAGNOSTIC_REGISTRY = QualityDiagnosticRegistry.from_specs(
             "persona_dialogue",
         ),
         QualityDiagnosticSpec(
-            "persona.coverage_accuracy",
-            "Persona dialogue multi-topic coverage accuracy",
-            "m1-persona-dialogue-contract",
-            ("coverage_accuracy",),
-            "persona_dialogue",
-        ),
-        QualityDiagnosticSpec(
             "persona.manual_review_required",
             "Persona dialogue checks needing human review",
             "m1-persona-dialogue-contract",

@@ -36,6 +36,7 @@ from sora.persona.dialogue_eval import (  # noqa: E402
     judge_provider_replies,
     persona_output_rules_ok,
     persona_rules_contract_ok,
+    persona_style_contract_ok,
     summarize_arm_presence,
     summarize_metrics,
     summarize_provider_results,
@@ -113,6 +114,23 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
                     model.replies[before] if len(model.replies) > before else ""
                 )
                 check_results.extend(evaluate_case(case, reply))
+
+            # The style/emotion contract is ONE property of the prompt, not a
+            # per-case reply verdict (audit G-08): every reply used to "pass"
+            # emotion_acknowledgement because that check only read this same
+            # global constant. Reported once, as a contract, and kept out of
+            # every *_accuracy field.
+            style_ok = persona_style_contract_ok()
+            check_results.append(
+                CheckResult(
+                    "persona.style_contract",
+                    "style_contract_present",
+                    "pass" if style_ok else "fail",
+                    "the shipped style block carries the contract"
+                    if style_ok
+                    else "the style contract is missing",
+                )
+            )
 
             # --- B6 对照：无产物时贡献缺席，种下真实产物后贡献可达 -----------
             # The dataset pass runs with no activity store wired and no
@@ -241,11 +259,17 @@ async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[st
             "dataset_id": dataset.dataset_id,
             "dataset_version": dataset.version,
             "dataset_case_count": dataset.case_count,
-            "evaluator_version": 1,
+            # 2: coverage_accuracy removed and the style contract split out of
+            # the per-case verdicts (audit G-08); an old number is not the same
+            # measurement.
+            "evaluator_version": 2,
             "model_profile": model.profile_id,
             "persona_profile": DEFAULT_PROFILE_ID,
             "requests_total": 0,
             "failed_requests": 0,
+            # A CONTRACT boolean, not an accuracy: the style block either
+            # carries the emotion-first contract or it does not (audit G-08).
+            "style_contract_ok": style_ok,
         }
     )
     return results, metrics

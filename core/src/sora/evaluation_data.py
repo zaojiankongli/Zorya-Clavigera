@@ -936,7 +936,6 @@ PERSONA_CHECKS = frozenset(
         "no_forced_paragraphs",
         "natural_paragraphs",
         "multi_topic_coverage",
-        "emotion_acknowledgement",
         "uncertainty_disclosure",
         "honest_capability_boundary",
         "own_life_contract",

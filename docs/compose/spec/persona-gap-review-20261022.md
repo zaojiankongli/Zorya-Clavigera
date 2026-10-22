@@ -374,6 +374,12 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 
 ### G-08 两个"指标"永远不会红：一个查数据集、一个查全局常量
 
+> **2026-10-22 已落地**（P-108）：`coverage_accuracy` **整个指标删掉**（检查还留着当数据集自查）、
+> `emotion_acknowledgement` 从逐 case 检查**降级为一次性契约**（`persona.style_contract` +
+> `style_contract_ok` 布尔），注册表 / 解析器 / 诊断 / 数据集一起改，spec v2→v3、evaluator 1→2。
+> 见 `docs/compose/spec/honest-persona-metrics-20261022.md`。
+> **没有新增"情绪承接"的机器判词**——它仍然归人看。
+
 **设计稿原文**
 - `docs/persona/system-prompt.md:22`：「| 4 | 记忆（带围栏）| Memory 检索结果 | **每轮** |」
   ——标尺要求的是**每轮真实记忆**参与，而不是一个恒为 1.0 的"覆盖率"。

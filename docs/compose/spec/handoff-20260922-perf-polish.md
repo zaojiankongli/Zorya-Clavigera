@@ -11607,3 +11607,40 @@ doc_claims **DOC_CLAIMS_OK** ✓；全量 pytest **3518 passed, 9 skipped, 2 war
 **「这个频率像不像人」仍然归人看** ✓；**没做真机目视** ✗。
 
 详见 `docs/compose/spec/initiative-stage-cap-20261022.md`。
+
+## 6.305 两个名字骗人的指标（2026-10-22，P-108）
+
+对话质量的报告里摆着两个数 ✓（**审计 G-08** ✓），**它们都不是回复的读数** ✗：
+
+- **`coverage_accuracy`** ✓：它率的检查只核对 **`case.user_text` 里的 topics** ✓——
+  **回复一个字都不参与** ✗；解析器**本来就保证** topics 在 user_text 里 ✓，所以**恒 1.0** ✗：
+  **一个打扮成"质量"的常数** ✓。
+- **`emotion_acknowledgement`** ✓：读的是 **`persona_style_contract_ok()`** ✓（**全局常量** ✓）——
+  **每一条回复都 pass** ✓：**离线替身的回话 pass** ✓、**空回复也 pass** ✓。
+
+**这一片**：**coverage 指标整个删掉** ✓（`summarize_metrics` ✓、注册表 `required_metrics` ✓、
+指标解析器 ✓、`quality_diagnostics` 的诊断项 ✓——**四处一起改** ✓；
+**检查本身留着** ✓ 当**数据集自查** ✓）；**情绪降级为一次性契约** ✓
+（从 `evaluate_case` ✓、允许的 check 词表 ✓、数据集 JSON ✓ 里删掉 ✓；
+脚本单独报 **`persona.style_contract`** ✓ + metrics 布尔 **`style_contract_ok`** ✓）。
+**版本跟着走** ✓：契约 spec **v2→v3** ✓、离线 `evaluator_version` **1→2** ✓。
+**测试跟着改** ✓：解析器**拒绝旧 check** ✓（旧数据集**当场红** ✓，不会静默产生常数 pass ✓）、
+`evaluate_case` 对它**不再编判词** ✓、metrics 里**没有** `coverage_accuracy` ✓。
+
+**读数**：离线评测 **15 项 PASS** ✓（多一条 `persona.style_contract` ✓）、
+**`style_contract_ok: true`** ✓、**没有 `coverage_accuracy`** ✓、`manual_review_required: 2` ✓；
+ruff 全范围 **All checks passed** ✓；doc_claims **DOC_CLAIMS_OK** ✓；
+全量 pytest **3518 passed, 9 skipped, 2 warnings in 998.81s (0:16:38)** ✅
+（exit 0 ✅，在 `core/` 下跑 `uv run pytest -q` ✓，不带路径参数 ✓；总数 **3527** ✓，
+**没有新增测试文件** ✓（改的是既有测试 ✓，一换一 ✓），**没有一项倒退** ✓；
+上一轮 **3518 passed** ✓）。
+
+**边界**：**没有新增"情绪承接"的机器判词** ✗——它**仍然归人看** ✓
+（盲评表的"情绪承接"那一栏 ✓）；这一片**只是停掉了一个假判词** ✓，**没造一个真判词** ✓；
+**`multi_topic_coverage` 检查还在** ✓（**数据集自查** ✓，**不在任何 accuracy 里** ✓）；
+**契约变化是 breaking 的** ✓（依赖 `coverage_accuracy` 的旧报告会少一个键 ✓，
+**注册表/解析器/诊断三处都改了** ✓、**两个版本号都升了** ✓）；
+**诊断面板少了一项** ✓（`persona.coverage_accuracy` 删掉 ✓——**因为它量的不是她** ✓）；
+**没做真机目视** ✗。
+
+详见 `docs/compose/spec/honest-persona-metrics-20261022.md`。

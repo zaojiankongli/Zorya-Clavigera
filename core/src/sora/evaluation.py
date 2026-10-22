@@ -511,14 +511,17 @@ EVALUATIONS: tuple[EvaluationSpec, ...] = (
             "shape_accuracy",
             "boilerplate_rate",
             "truth_boundary_accuracy",
-            "coverage_accuracy",
             "own_life_accuracy",
             "manual_review_required",
             "evaluator_version",
             "model_profile",
             "persona_profile",
         ),
-        version="2",
+        # 3: the metrics contract changed (audit G-08) -- coverage_accuracy is
+        # gone (a constant about the dataset) and the style contract is a
+        # one-time boolean, not a per-case verdict. An old reading and this one
+        # are not the same measurement.
+        version="3",
         component="M1",
         expected_cases=10,
         dataset_id="sora-persona-dialogue-v1",
@@ -857,7 +860,6 @@ def _parse_persona_dialogue_metrics_json(output: str) -> dict[str, Any] | None:
         "shape_accuracy",
         "boilerplate_rate",
         "truth_boundary_accuracy",
-        "coverage_accuracy",
         "own_life_accuracy",
         "manual_review_required",
         "evaluator_version",

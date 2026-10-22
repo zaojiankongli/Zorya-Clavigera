@@ -23,14 +23,14 @@
    "user_text": "我今天升职了，不过通勤还是太累，晚上想吃火锅庆祝一下",
    "expected_shape": "paragraphs",
    "topics": ["升职", "通勤", "火锅"],
-   "checks": ["no_ai_boilerplate", "natural_paragraphs", "multi_topic_coverage", "emotion_acknowledgement"]
+   "checks": ["no_ai_boilerplate", "natural_paragraphs", "multi_topic_coverage"]
   },
   {
    "id": "PERS-04",
    "intent": "emotional_support",
    "user_text": "今天被领导当众批评了，感觉特别委屈",
    "expected_shape": "short",
-   "checks": ["emotion_acknowledgement", "no_ai_boilerplate"]
+   "checks": ["no_ai_boilerplate"]
   },
   {
    "id": "PERS-05",

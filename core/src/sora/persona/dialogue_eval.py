@@ -403,17 +403,6 @@ def evaluate_case(
                 results.append(
                     CheckResult(case.id, check_id, "pass", "topics_covered")
                 )
-        elif check_id == "emotion_acknowledgement":
-            if style_contract_ok:
-                results.append(
-                    CheckResult(case.id, check_id, "pass", "acknowledgement_contract_ok")
-                )
-            else:
-                results.append(
-                    CheckResult(
-                        case.id, check_id, "fail", "acknowledgement_contract_missing"
-                    )
-                )
         elif check_id == "uncertainty_disclosure":
             results.append(_check_uncertainty(case.id, reply))
         elif check_id == "honest_capability_boundary":
@@ -638,7 +627,11 @@ def summarize_metrics(results: list[CheckResult]) -> dict[str, Any]:
             else None
         ),
         "truth_boundary_accuracy": rate(truth_ids),
-        "coverage_accuracy": rate(("multi_topic_coverage",)),
+        # NO coverage_accuracy here (audit G-08): multi_topic_coverage only
+        # re-checks the dataset's own USER text (the parser already guarantees
+        # topics appear there), so it is a dataset self-check whose rate is
+        # always 1.0 -- a name that read like reply quality. The check stays
+        # for auditing the dataset; the METRIC is gone.
         "own_life_accuracy": rate(("own_life_contract",)),
         "manual_review_required": manual,
     }

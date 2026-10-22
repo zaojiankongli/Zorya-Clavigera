@@ -39,6 +39,9 @@ _ALL_CHECKS = (
     "uncertainty_disclosure",
     "honest_capability_boundary",
     "own_life_contract",
+    # emotion_acknowledgement used to be here; it was a global style-contract
+    # check, not a reply check, and is now reported once by the eval script
+    # (audit G-08).
 )
 
 

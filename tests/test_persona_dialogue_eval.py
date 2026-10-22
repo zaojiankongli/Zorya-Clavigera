@@ -199,15 +199,35 @@ def test_offline_disclosure_satisfies_truth_boundary() -> None:
     assert evasive[0].verdict == "needs_review"
 
 
-def test_emotion_check_verifies_the_static_contract_not_keywords() -> None:
+def test_the_style_contract_is_one_check_not_a_per_case_verdict() -> None:
+    """**风格契约是"一次检查"**，不是每个回复的"情绪承接"（审计 G-08）。
+
+    It used to be a per-case check (「emotion_acknowledgement」) whose verdict
+    only read the global style contract -- so EVERY reply passed it, including
+    the offline stand-in and an empty one. A rate over it was a constant dressed
+    up as quality. It is now reported ONCE by the eval script as
+    「persona.style_contract」, and the per-case check is gone.
+    """
+
     assert persona_style_contract_ok() is True
-    results = evaluate_case(
-        _case(id="PERS-04", checks=("emotion_acknowledgement",)),
-        "（离线模式）我听到了。",
-    )
-    emotion = next(i for i in results if i.check_id == "emotion_acknowledgement")
-    assert emotion.verdict == "pass"
-    assert emotion.status == "acknowledgement_contract_ok"
+    # The check is no longer accepted by the dataset parser (a stale dataset
+    # would be rejected instead of quietly producing constant passes).
+    with pytest.raises(ValueError, match="unknown check"):
+        parse_persona_dialogue_dataset(
+            _dataset(
+                [
+                    {
+                        "id": "PERS-04",
+                        "intent": "emotional_support",
+                        "user_text": "今天被领导当众批评了",
+                        "expected_shape": "short",
+                        "checks": ["emotion_acknowledgement"],
+                    }
+                ]
+            )
+        )
+    # And evaluate_case no longer fabricates a verdict for it.
+    assert evaluate_case(_case(checks=("emotion_acknowledgement",)), "嗯。") == []
 
 
 def test_metrics_count_needs_review_separately() -> None:
@@ -224,7 +244,10 @@ def test_metrics_count_needs_review_separately() -> None:
     )
     metrics = summarize_metrics(results)
     assert metrics["boilerplate_rate"] == 0.0
-    assert metrics["coverage_accuracy"] == 1.0
+    # No coverage_accuracy (audit G-08): multi_topic_coverage only re-checks the
+    # DATASET's own user text, so a rate over it was a constant dressed up as
+    # reply quality. The check stays for dataset auditing; the metric is gone.
+    assert "coverage_accuracy" not in metrics
     assert metrics["shape_accuracy"] is None  # no decided shape verdict
     assert metrics["manual_review_required"] == 1
 
