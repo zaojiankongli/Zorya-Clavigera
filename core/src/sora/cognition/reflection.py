@@ -151,7 +151,8 @@ class ReflectionStore:
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT reflection_id, kind, text, evidence_json, confidence, provisional "
+                        "SELECT reflection_id, kind, text, evidence_json, confidence, provisional, "
+                        "created_at "
                         "FROM reflections WHERE status = 'active' " + clause +
                         " ORDER BY created_at DESC LIMIT :lim"
                     ),
@@ -166,6 +167,10 @@ class ReflectionStore:
                 "evidence": json.loads(r[3] or "[]"),
                 "confidence": float(r[4]),
                 "provisional": bool(r[5]),
+                # Audit G-11 source (P-118): "a thought she had recently" needs
+                # the moment it was recorded; without it the speaker cannot tell
+                # a fresh reflection from a year-old one.
+                "created_at": r[6],
             }
             for r in rows
         ]

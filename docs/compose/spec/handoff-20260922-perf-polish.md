@@ -11972,3 +11972,31 @@ False** ✓，广播与返回值都带 ✓——**没有静默失败** ✓）+ *
 **开机那句永远是原文** ✓；**e2e 不覆盖主动消息** ✗；**没做真机目视** ✗。
 
 详见 `docs/compose/spec/initiative-rewrite-20261023.md`。
+
+## 6.315 她自己的念头，也能让她先开口（2026-10-23，P-118）
+
+语料里 `life.reflection`（`self.opinion` ✓）三句都是**通用**的 ✓（不宣称具体内容 ✓），
+但此前**没有任何来源** ✗（P-115 量到 10/15 不可达 ✓，P-116/P-117 之后剩 7 个 ✓）。
+
+**这一片**：**来源是 reflection 行** ✓（`_reflection_candidate` ✓：`status='active'` ✓、
+**非 provisional** ✓、**最近 3 天内** ✓ → 她先开口 ✓，**episode = reflection id** ✓ 一条一次 ✓）+
+**不念私下原文** ✓（语料只示意"我在想一件事" ✓；你问了她才在**下一轮**说 ✓——
+`reflection.list_active` 本来就在提示词里 ✓）+ **排序** ✓（纪念日 > 约定 > 念头 ✓）+
+`list_active` **补了 `created_at`** ✓（"最近"需要时间 ✓）+ **同一套闸门/额度/冷却/30 分钟沉默** ✓；
+`self.opinion` 是 True ✓，所以有模型时会走 P-117 的改写与回退 ✓。
+
+**读数**：新测试 `tests/test_initiative_reflection.py` **4 项** ✓（**最近念头先开口且带理由** ✓、
+**十天前不再提** ✓、**provisional 不算来源** ✓、**同一条只提一次** ✓）；
+**相关 188 passed** ✓；ruff 全范围 **All checks passed** ✓；doc_claims **DOC_CLAIMS_OK** ✓；
+全量 pytest **3562 passed, 9 skipped, 2 warnings in 930.18s (0:15:30)** ✅
+（exit 0 ✅，在 `core/` 下跑 `uv run pytest -q` ✓，不带路径参数 ✓；总数 **3571** ✓，
+**+4 正好是这一轮新加的那一个文件** ✓，**没有一项倒退** ✓；上一轮 **3558 passed** ✓）。
+
+**边界**：**只接了 3/10 个来源** ✓（还剩 `life.activity` 4 条 / `emotion.user_low` /
+`presence.return` / `presence.continuous_work` / `memory.recall_pending` ✓ **没有输入** ✗）；
+**"3 天"是声明的** ✓；**provisional 一律不碰** ✓（**等人判断的候选不能冒充"她自己的想法"** ✓）；
+**这一格的改写没有真模型读数** ✗（P-117 只读了纪念日/约定两句 ✓）；
+**reflection 内容不会被她主动说出来** ✓（这是设计 ✓）；**e2e 不覆盖主动消息** ✗；
+**没做真机目视** ✗。
+
+详见 `docs/compose/spec/initiative-reflection-source-20261023.md`。

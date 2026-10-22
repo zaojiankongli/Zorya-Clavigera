@@ -531,6 +531,11 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 > `memory.nudge`）现在会调模型**只改语气、保持原意**（**40 字上限** ✓、**一次请求无工具** ✓），
 > **失败/超限/换行/离线一律回退原文** ✓，**`initiative_rewritten` 标记不静默** ✓；
 > 另外 6 条 True 仍在没有来源的 trigger 上。见 `docs/compose/spec/initiative-rewrite-20261023.md`。
+>
+> **2026-10-23 第三个来源接上了**（P-118）：`life.reflection` ✓——**她自己记下的 reflection**
+> （active、**非 provisional**、**3 天内** ✓）可以让她先开口 ✓；**不念出私下原文** ✓
+> （只示意"我在想一件事" ✓，你问了她才在下一轮说 ✓），**一条只提一次** ✓。
+> **已接 3/10 个来源**，还剩 7 个没有输入。见 `docs/compose/spec/initiative-reflection-source-20261023.md`。
 > 见 `docs/compose/spec/initiative-candidates-20261023.md`。
 >
 > **2026-10-23 又量到一件事**：语料 **15 个 trigger 里只有 5 个能被现在的两个入口产生**

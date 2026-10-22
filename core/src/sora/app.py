@@ -1045,6 +1045,9 @@ async def assemble_runtime(
         # her speak first, not only the clock.
         agenda=agenda,
         temporal=temporal,
+        # Her own recent reflections (P-118): a thought she recorded can make
+        # her speak first.
+        reflection=reflection,
         # The optional rewrite (P-117). The speaker itself checks the profile:
         # offline never calls a provider; the literal corpus line is the fallback.
         model=model,

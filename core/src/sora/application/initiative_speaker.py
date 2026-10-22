@@ -118,6 +118,7 @@ class InitiativeSpeaker:
         clock: Clock | None = None,
         agenda: Any | None = None,
         temporal: Any | None = None,
+        reflection: Any | None = None,
         model: Any | None = None,
         rewrite_deadline_s: float = 20.0,
     ) -> None:
@@ -130,6 +131,10 @@ class InitiativeSpeaker:
         # the clock-driven lines behave exactly as before.
         self._agenda = agenda
         self._temporal = temporal
+        # Her own recent thoughts (P-118): a reflection she already recorded can
+        # be the thing she opens with -- the words are still the corpus's, the
+        # fact ("I have been thinking about something") is hers.
+        self._reflection = reflection
         # The rewrite is OPTIONAL and never the authority (audit G-11): with no
         # model, or on the offline profile, the corpus line is what she says.
         self._model = model
@@ -429,6 +434,32 @@ class InitiativeSpeaker:
             return ("memory.pending_commitment", None, f"nudge:{intention_id}")
         return None
 
+    async def _reflection_candidate(self, now: datetime) -> tuple[str, Any, str] | None:
+        """A thought she recorded recently and has not said out loud.
+
+        The source is her OWN reflection row (evidence-backed, active, not a
+        candidate awaiting review). The corpus line only says she has been
+        thinking about something -- it does not read the reflection back, so a
+        private note is never dumped into the chat by surprise; if the person
+        asks what it is, the next turn has the reflection in the prompt.
+        """
+
+        if self._reflection is None:
+            return None
+        try:
+            rows = await self._reflection.list_active(limit=5)
+        except Exception:  # noqa: BLE001 - no reflections is quiet, not a failure
+            return None
+        for row in rows or []:
+            recorded = _parse_instant(row.get("created_at"))
+            if recorded is None or now - recorded > timedelta(days=3):
+                continue
+            reflection_id = str(row.get("reflection_id") or "")
+            if not reflection_id:
+                continue
+            return ("life.reflection", None, f"reflection:{reflection_id}")
+        return None
+
     async def _candidate_trigger(
         self, *, now: datetime
     ) -> tuple[str, Any, str] | None:
@@ -441,6 +472,7 @@ class InitiativeSpeaker:
         for candidate in (
             await self._anniversary_candidate(now),
             await self._commitment_candidate(now),
+            await self._reflection_candidate(now),
         ):
             if candidate is not None:
                 return candidate
