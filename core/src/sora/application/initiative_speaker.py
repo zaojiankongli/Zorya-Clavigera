@@ -31,7 +31,9 @@ verbatim ✓ — that is the daily budget ✓), it cannot read presence directly
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -39,6 +41,9 @@ from sqlalchemy import text
 
 from sora.cognition.relationship import STAGE_ACQUAINTANCE
 from sora.persona.initiatives import (
+    REWRITE_MAX_CHARS,
+    REWRITE_MAX_OUTPUT_TOKENS,
+    REWRITE_SYSTEM_PROMPT,
     TIME_OF_DAY_HOURS,
     Initiative,
     daily_cap_for_stage,
@@ -46,6 +51,8 @@ from sora.persona.initiatives import (
     reason_for_initiative,
 )
 from sora.ports.clock import Clock, SystemClock
+
+logger = logging.getLogger(__name__)
 
 #: The ruler's windows, as decision thresholds (docs/persona/initiatives.json ✓).
 #: They measure SILENCE, never a mood: they say when a trigger may fire.
@@ -111,6 +118,8 @@ class InitiativeSpeaker:
         clock: Clock | None = None,
         agenda: Any | None = None,
         temporal: Any | None = None,
+        model: Any | None = None,
+        rewrite_deadline_s: float = 20.0,
     ) -> None:
         self._conversations = conversations
         self._relationship = relationship
@@ -121,6 +130,10 @@ class InitiativeSpeaker:
         # the clock-driven lines behave exactly as before.
         self._agenda = agenda
         self._temporal = temporal
+        # The rewrite is OPTIONAL and never the authority (audit G-11): with no
+        # model, or on the offline profile, the corpus line is what she says.
+        self._model = model
+        self._rewrite_deadline_s = rewrite_deadline_s
 
     async def _stage(self) -> str:
         """The relationship stage she is in now (the corpus is gated by it)."""
@@ -196,6 +209,58 @@ class InitiativeSpeaker:
             return ("idle.long", ("idle_min", silence_minutes), f"{day}:{band}")
         return None
 
+    async def _compose(self, item: Initiative, line: str, now: datetime) -> tuple[str, bool]:
+        """One line, optionally re-voiced for this moment (audit G-11).
+
+        Contract (product spec :132): the corpus is a tone ruler and a fallback,
+        not a verbatim target; and the literal line is what she says whenever
+        the rewrite is unavailable, fails, or breaks the output contract. There
+        is no silent failure: the caller records the rewritten flag on the
+        event and in its return value.
+        """
+
+        if not item.llm_rewrite or self._model is None:
+            return line, False
+        if str(getattr(self._model, "profile_id", "") or "") == "offline-v1":
+            return line, False
+        from sora.ports.model import ModelRequestLimits
+
+        reason = reason_for_initiative(item) or "（没写理由）"
+        material = (
+            f"原句：{line}\n"
+            f"她为什么现在说这句：{reason}\n"
+            f"现在时间：{now.strftime('%H:%M')}\n"
+        )
+        limits = ModelRequestLimits(
+            max_output_tokens=REWRITE_MAX_OUTPUT_TOKENS,
+            deadline_s=self._rewrite_deadline_s,
+            max_transport_attempts=1,
+        )
+        parts: list[str] = []
+        try:
+            async with asyncio.timeout(self._rewrite_deadline_s):
+                stream = self._model.stream(
+                    system=REWRITE_SYSTEM_PROMPT,
+                    history=[],
+                    user_text=material,
+                    tools=None,
+                    limits=limits,
+                )
+                async for chunk in stream:
+                    if getattr(chunk, "text", None):
+                        parts.append(str(chunk.text))
+        except Exception:  # noqa: BLE001 - a failed rewrite falls back to the line
+            logger.warning("initiative rewrite failed; saying the literal line", exc_info=True)
+            return line, False
+        candidate = "".join(parts).strip().strip("「」\"'“”").strip()
+        if not candidate or "\n" in candidate or len(candidate) > REWRITE_MAX_CHARS:
+            logger.warning(
+                "initiative rewrite broke the output contract (%s chars); literal line kept",
+                len(candidate),
+            )
+            return line, False
+        return candidate, True
+
     async def _write(
         self,
         *,
@@ -220,10 +285,11 @@ class InitiativeSpeaker:
         # a reloaded history must still be able to say 「她先开口：你回来了。」
         # instead of showing a sentence that appeared from nowhere.
         reason = reason_for_initiative(item)
+        spoken_line, rewritten = await self._compose(item, line, now)
         message_id = await self._conversations.insert_message(
             conversation_id=conversation_id,
             role="assistant",
-            content=line,
+            content=spoken_line,
             status="complete",
             produced_by="initiative",
             initiative_reason=reason,
@@ -243,14 +309,17 @@ class InitiativeSpeaker:
                     "id": message_id,
                     "conversation_id": conversation_id,
                     "role": "assistant",
-                    "content": line,
+                    "content": spoken_line,
                     "status": "complete",
                     "initiative_reason": reason,
+                    # Visible on every event, so a fallback is never silent.
+                    "initiative_rewritten": rewritten,
                 },
             )
         return {
             "initiative_id": item.id,
             "initiative_reason": reason,
+            "initiative_rewritten": rewritten,
             "conversation_id": conversation_id,
             "message_id": message_id,
             "content": line,

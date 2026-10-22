@@ -525,8 +525,12 @@ initiatives.json）与产品规格 §3.2 §4.3 §7 逐条对照三处引擎落�
 > 一年提一次 ✓）与**到期的约定** ✓（agenda 的 open intention，3 天宽限内 ✓）现在能让她先开口 ✓，
 > 走**同一套阶段闸门/日上限/冷却** ✓，且**只在沉默 ≥ 30 分钟后**考虑 ✓。
 > 还差 **8 个来源**（`life.activity` / `emotion.user_low` / `presence.return` /
-> `presence.continuous_work` / `memory.recall_pending` / `life.reflection` 等）；
-> **`llm_rewrite` 仍然没有生产消费者**（8 条 True 的仍然不可达）。
+> `presence.continuous_work` / `memory.recall_pending` / `life.reflection` 等）。
+>
+> **2026-10-23 改写接上了**（P-117）：两条**可达**的 True 条目（`anniversary.shared` /
+> `memory.nudge`）现在会调模型**只改语气、保持原意**（**40 字上限** ✓、**一次请求无工具** ✓），
+> **失败/超限/换行/离线一律回退原文** ✓，**`initiative_rewritten` 标记不静默** ✓；
+> 另外 6 条 True 仍在没有来源的 trigger 上。见 `docs/compose/spec/initiative-rewrite-20261023.md`。
 > 见 `docs/compose/spec/initiative-candidates-20261023.md`。
 >
 > **2026-10-23 又量到一件事**：语料 **15 个 trigger 里只有 5 个能被现在的两个入口产生**

@@ -1045,6 +1045,9 @@ async def assemble_runtime(
         # her speak first, not only the clock.
         agenda=agenda,
         temporal=temporal,
+        # The optional rewrite (P-117). The speaker itself checks the profile:
+        # offline never calls a provider; the literal corpus line is the fallback.
+        model=model,
     )
     # Producer registry (architecture-evolution §A1): the two B3-era
     # producers migrate as the first entries; M4's remaining packages

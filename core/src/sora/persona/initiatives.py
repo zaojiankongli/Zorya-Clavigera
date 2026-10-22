@@ -161,6 +161,26 @@ TRIGGER_REASONS: dict[str, str] = {
 }
 
 
+#: The rewrite's contract (product spec :132 -- the corpus is a TONE ruler and
+#: a fallback, not a verbatim target). It may only re-voice the SAME thought:
+#: the literal line stays the fallback on every failure, and the model may not
+#: add facts it was not given.
+REWRITE_SYSTEM_PROMPT = (
+    "你是早空。下面是一句你已经想好、准备主动对他说的话。"
+    "把它改成此刻更自然的一句，保持原意。\n"
+    "只输出这一句：不要解释，不要引号，不要换行，不超过 40 个字。"
+    "不要添加原句里没有的事实。"
+)
+REWRITE_MAX_CHARS = 40
+#: The rewrite's output ceiling. 300 (and even 1200) was measured on the
+#: configured gateway to come back EMPTY sometimes: its hidden reasoning chain
+#: is billed inside completion_tokens, and a short budget is spent before any
+#: prose (the diary slice measured the same thing at 800). 2000 leaves room for
+#: the chain and the one-sentence answer; the per-line cost is still bounded by
+#: the day's initiative cap.
+REWRITE_MAX_OUTPUT_TOKENS = 2000
+
+
 def reason_for_initiative(item: Initiative) -> str | None:
     """The human sentence for why this line exists (None when undeclared)."""
 
