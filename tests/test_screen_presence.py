@@ -206,6 +206,12 @@ def test_the_browser_journey_reads_the_presence_back() -> None:
     """The e2e must prove the shell really reported, not just that a unit did."""
 
     root = Path(__file__).resolve().parents[1]
-    journey = (root / "shell" / "e2e" / "ui.e2e.mjs").read_text(encoding="utf-8")
-    assert "presence.status" in journey
-    assert "windows" in journey
+    ui_journey = (root / "shell" / "e2e" / "ui.e2e.mjs").read_text(encoding="utf-8")
+    float_journey = (root / "shell" / "e2e" / "float.e2e.mjs").read_text(encoding="utf-8")
+    for name, journey in (("ui", ui_journey), ("float", float_journey)):
+        assert "presence.status" in journey, f"{name} journey never reads presence back"
+        assert "windows" in journey, f"{name} journey does not inspect the window list"
+    # The two journeys prove different windows: one surface alone would miss a
+    # window that silently never reports.
+    assert '"main"' in ui_journey
+    assert '"float"' in float_journey

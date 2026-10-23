@@ -76,6 +76,31 @@ function matchOutput(proc, expression) {
 }
 function passed(name) { steps.push(name); console.log(`PASS  ${name}`); }
 
+// One call over a SECOND WebSocket (same shape as ui.e2e.mjs): the presence read
+// is Core's, and the journey must prove the FLOAT window reported it -- the
+// shell's own connection cannot answer that question (P-138).
+async function callCore(host, port, token, type, payload) {
+  const socket = new WebSocket(`ws://${host}:${port}/ws`);
+  const frames = [];
+  await new Promise((resolve, reject) => {
+    socket.onopen = () => resolve();
+    socket.onerror = () => reject(new Error("second websocket failed to open"));
+  });
+  socket.onmessage = (event) => frames.push(JSON.parse(event.data));
+  socket.send(JSON.stringify({ type: "auth", payload: { token } }));
+  await new Promise((resolve) => { socket.onmessage = (event) => { frames.push(JSON.parse(event.data)); resolve(); }; });
+  const id = randomUUID();
+  socket.send(JSON.stringify({ v: 1, revision: 0, id, type, payload }));
+  const deadline = Date.now() + 20000;
+  while (Date.now() < deadline) {
+    const reply = frames.find((frame) => frame.reply_to === id);
+    if (reply) { socket.close(); return reply; }
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  }
+  socket.close();
+  throw new Error(`no reply for ${type}`);
+}
+
 try {
   const probe = createServer();
   probe.listen(0, "127.0.0.1");
@@ -165,6 +190,17 @@ try {
     throw new Error(`the send button is outside the 380px column: ${JSON.stringify(box)}`);
   }
   passed("the composer and the send button are reachable in the 380x600 box");
+
+  // 2b. Screen presence (P-134/P-138): the FLOAT window reports from its own
+  //     composable, so this read proves the second window's heartbeat is real.
+  //     ui.e2e.mjs proves "main" -- neither journey alone would catch a window
+  //     that silently never reports.
+  const presence = await callCore(host, port, token, "presence.status", {});
+  const seen = presence.payload.windows || [];
+  if (!seen.includes("float")) {
+    throw new Error(`the float window never reported presence: ${JSON.stringify(seen)}`);
+  }
+  passed("the float window reports screen presence to the real Core");
 
   // 3. A turn, end to end, in the narrow surface -- with the QQ-style marks.
   // Count the assistant rows BEFORE the send: she may have opened the
