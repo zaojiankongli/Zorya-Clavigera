@@ -224,6 +224,15 @@ function submitCreate() {
           <span v-if="ownerText(goal.owner)" class="goal-owner">{{ ownerText(goal.owner) }}</span>
           <span v-if="goal.status === 'paused'" class="goal-state">已放一放</span>
         </p>
+        <!-- The criterion is what makes 「做完了」 checkable, so it has to stay
+             visible AFTER 采纳 too -- on the proposal card alone it disappeared
+             exactly when the person was about to decide whether the goal was
+             done (P-140). -->
+        <p v-if="goal.success_criteria" class="goal-criterion" data-testid="goal-criterion">
+          算完成的条件：{{ goal.success_criteria }}
+        </p>
+
+
         <!-- Each goal explains ITSELF. The header button explains "what she is on
              now", which is a different question: an accepted goal is ours but not
              yet the one she is working on. -->

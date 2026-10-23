@@ -230,6 +230,11 @@ try {
   await adopted.waitFor({ timeout: 20000 });
   const activeText = await adopted.innerText();
   assert.ok(activeText.includes("一起把阳台的花都换一遍"), activeText);
+  // P-140: the criterion survives 采纳. It is the thing 「做完了」 is checked
+  // against, and it used to be visible only on the proposal card -- i.e. it
+  // disappeared exactly when the person was about to decide the goal was done.
+  assert.ok(activeText.includes("算完成的条件"), activeText);
+  assert.ok(activeText.includes("阳台的花盆全部换完并浇过水"), activeText);
   passed("采纳 accepts the proposal and it becomes an active goal");
 
   // 6) A goal can be put aside -- otherwise "目标" is a wish list.
