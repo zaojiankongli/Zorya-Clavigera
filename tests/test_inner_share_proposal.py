@@ -21,14 +21,17 @@ Nothing here runs a Provider.
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.application.life_loop import (
     INNER_SHARE_KIND,
     INNER_SHARE_MAX,
+    INNER_SHARE_MIN_AGE_HOURS,
     run_inner_share_producer,
 )
 from sora.inner.inner_life import InnerLifeStore, add_unfinished_draft_on
@@ -68,8 +71,25 @@ async def inner(tmp_path: Path):
     await dispose_engine(engine)
 
 
+async def _age(inner: InnerLifeStore, thought_id: str, *, hours: float) -> None:
+    """Move a thought back in time (the holder is the age gate, P-132)."""
+
+    stamp = (datetime.now(UTC) - timedelta(hours=hours)).isoformat()
+    async with inner._engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE inner_thoughts SET created_at = :ts WHERE thought_id = :id"),
+            {"ts": stamp, "id": thought_id},
+        )
+
+
+async def _old_thought(inner: InnerLifeStore, content: str) -> dict[str, Any]:
+    thought = await inner.add_thought(content=content)
+    await _age(inner, thought["thought_id"], hours=INNER_SHARE_MIN_AGE_HOURS + 2)
+    return thought
+
+
 async def test_she_proposes_to_tell_you_something(inner: InnerLifeStore) -> None:
-    thought = await inner.add_thought(content="我记着一件事")
+    thought = await _old_thought(inner, "我记着一件事")
     initiatives = _Initiatives()
     report = await run_inner_share_producer(
         now=datetime.now(UTC), initiatives=initiatives, inner=inner
@@ -94,7 +114,7 @@ async def test_nothing_to_say_means_nothing_proposed(inner: InnerLifeStore) -> N
 
 
 async def test_the_same_thought_is_not_proposed_twice(inner: InnerLifeStore) -> None:
-    await inner.add_thought(content="我记着一件事")
+    await _old_thought(inner, "我记着一件事")
     initiatives = _Initiatives()
     await run_inner_share_producer(
         now=datetime.now(UTC), initiatives=initiatives, inner=inner
@@ -128,7 +148,7 @@ async def test_a_half_written_draft_is_not_offered(inner: InnerLifeStore) -> Non
 
 async def test_she_proposes_one_thing_at_a_time(inner: InnerLifeStore) -> None:
     for index in range(3):
-        await inner.add_thought(content=f"第 {index} 件事")
+        await _old_thought(inner, f"第 {index} 件事")
     initiatives = _Initiatives()
     report = await run_inner_share_producer(
         now=datetime.now(UTC), initiatives=initiatives, inner=inner

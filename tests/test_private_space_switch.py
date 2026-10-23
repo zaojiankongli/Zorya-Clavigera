@@ -29,6 +29,7 @@ Nothing here runs a Provider.
 from __future__ import annotations
 
 import asyncio
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest_asyncio
@@ -100,7 +101,15 @@ async def test_the_switch_persists(inner) -> None:
 async def test_a_closed_private_space_stops_the_proactive_share(inner, engine) -> None:
     """The proactive path is the one that USED it -- so this is where it bites."""
     initiatives = _FakeInitiatives()
-    await inner.add_thought(content="我先记一下这周的事", kind="thought")
+    thought = await inner.add_thought(content="我先记一下这周的事", kind="thought")
+    # P-132: she only offers a thought she has HELD for a while. Age it past
+    # the gate so this test still measures the switch, not the age rule.
+    stamp = (datetime.now(UTC) - timedelta(hours=12)).isoformat()
+    async with engine.begin() as conn:
+        await conn.execute(
+            text("UPDATE inner_thoughts SET created_at = :ts WHERE thought_id = :id"),
+            {"ts": stamp, "id": thought["thought_id"]},
+        )
 
     report = await run_inner_share_producer(
         now=_now(), initiatives=initiatives, inner=inner

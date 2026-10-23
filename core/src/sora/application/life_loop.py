@@ -391,6 +391,29 @@ async def run_care_offer_producer(
 INNER_SHARE_KIND = "inner_share"
 #: 她一次只提一件事：多件一起提，就不像是「有一句想说」了。
 INNER_SHARE_MAX = 1
+#: 「她压了多久」的时间闸（P-132 / 路线图 P-40 的未做项）。一条刚记下十分钟的
+#: 心事，下一拍就来提「我有一句想跟你说」，不是压着，是倒出来。所以只有**放过一段
+#: 时间**的那条才会被提；6 小时是**声明的常数**（不是量出来的），写在提新闻的同一处，
+#: 理由与阈值一起可读。
+INNER_SHARE_MIN_AGE_HOURS = 6
+
+
+def _parsed_instant(value: Any) -> datetime | None:
+    """A stored ISO stamp as an aware datetime, or None when it is not one.
+
+    The private space writes UTC stamps; a naive one is read as UTC, the same
+    rule the initiative speaker's parser uses. None means "cannot measure the
+    age", which for the gate below is a skip: a thought whose age cannot be
+    proven is not one she has provably held.
+    """
+
+    try:
+        parsed = datetime.fromisoformat(str(value))
+    except (TypeError, ValueError):
+        return None
+    from datetime import UTC
+
+    return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
 
 
 async def run_inner_share_producer(
@@ -431,6 +454,7 @@ async def run_inner_share_producer(
         return ProducerReport()
     if not thoughts:
         return ProducerReport()
+    threshold = now - timedelta(hours=INNER_SHARE_MIN_AGE_HOURS)
     seen = {
         payload.get("thought_id")
         for payload in await initiatives.candidate_payloads(INNER_SHARE_KIND)
@@ -440,6 +464,12 @@ async def run_inner_share_producer(
     for thought in reversed(thoughts):  # the one she has held longest goes first
         thought_id = str(thought.get("thought_id") or "")
         if not thought_id or thought_id in seen:
+            continue
+        recorded = _parsed_instant(thought.get("created_at"))
+        if recorded is None or recorded > threshold:
+            # Too fresh (or unmeasurable): she has not held it long enough to
+            # call it 「压了几天的一句话」. It stays in the drawer and the next
+            # ticks will consider it again once it has aged.
             continue
         if str(thought.get("kind") or "") == "draft":
             # A half-written draft may not be published as her utterance
