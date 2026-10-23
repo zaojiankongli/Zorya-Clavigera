@@ -165,10 +165,45 @@ try {
   const workday = await callCore("127.0.0.1", port, token, "life.workday.set", { start: "00:00", end: "23:59" });
   if (workday.type !== "life.state") throw new Error(`life.workday.set answered ${workday.type}`);
 
-  // 1. She is busy (a real override through Core, not a UI flag).
-  const busy = await callCore("127.0.0.1", port, token, "life.override.set", { kind: "busy", note: "见客户" });
-  if (busy.type !== "life.state") throw new Error(`life.override.set answered ${busy.type}`);
+  // 1. She is busy -- through the CARD's own control, the path a person takes.
+  //    (Setting it from a second socket answers that socket only: life.state is a
+  //    reply, not a broadcast, so the card would keep saying 周末. Driving the
+  //    button is both more faithful and covers the chips, which had no e2e.)
+  // The section is a CSS-only disclosure (a visually hidden checkbox drives
+  // `#shared-things`), so the checkbox itself cannot take a pointer click at this
+  // viewport -- the sticky conversation heading covers it. Setting the property is
+  // exactly what a label click does to it.
+  await page.locator("#shared-things-toggle").evaluate((el) => {
+    el.checked = true;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  const busyChip = page.locator('[data-testid="life-exceptions"] button', { hasText: "在忙" });
+  await busyChip.waitFor({ timeout: 20000 });
+  // Dispatched rather than pointer-clicked: the card lives inside the scrollable
+  // 「你们的事」 panel, and at 1280x900 Playwright's minimal scroll leaves the chip
+  // under the sticky conversation heading, so hit-testing refuses the click. This
+  // step is about the card's own data path (chip -> Core -> card); reachability of
+  // the panel is what appearance.e2e measures. The handler still runs.
+  await busyChip.scrollIntoViewIfNeeded();
+  await busyChip.click({ force: true });
   console.log("PASS  the busy override is set in Core");
+
+  // 1b. The card follows Core, not a local flag: the override was set over the
+  // protocol by ANOTHER client, and the push snapshot must reach this window.
+  // P-142: it also has to say WHEN the exception ends -- 「在忙」 set without a
+  // day never expires, and that is exactly what the suffix says.
+  const lifeCard = page.locator('[data-testid="life-card"]');
+  await lifeCard.waitFor({ timeout: 20000 });
+  // Wait for the reply to land: the chip answers over the socket, so the card
+  // updates a beat after the click.
+  const phaseText = await waitUntil(async () => {
+    const text = await page.locator('[data-testid="life-phase"]').innerText();
+    return text.includes("在忙") ? text : null;
+  }, 15000, "the life card to follow the override");
+  if (!phaseText.includes("没有结束时间")) {
+    throw new Error("the card dropped when the exception ends: " + phaseText);
+  }
+  console.log("PASS  the life card shows the override and when it ends");
 
   // 2. A message sent now is PARKED, and she says so in the UI.
   //
@@ -192,9 +227,18 @@ try {
   // polls again on a 30 s pump. So give the delivery a real window.
   await sleep(2000);
   const before = await page.locator(".chat-row.assistant").count();
-  const cleared = await callCore("127.0.0.1", port, token, "life.override.clear", {});
-  if (cleared.type !== "life.state") throw new Error(`life.override.clear answered ${cleared.type}`);
+  const clearChip = page.locator('[data-testid="life-exceptions"] button', { hasText: "清除" });
+  await clearChip.waitFor({ timeout: 20000 });
+  await clearChip.scrollIntoViewIfNeeded();
+  await clearChip.click({ force: true });
   await waitUntil(async () => (await page.locator(".chat-row.assistant").count()) > before, 120000, "the deferred reply");
+  // 3b. And once the hold lifts, the card stops claiming she is busy.
+  await waitUntil(
+    async () => !(await page.locator('[data-testid="life-phase"]').innerText()).includes("在忙"),
+    20000,
+    "the life card to drop the cleared override",
+  );
+  console.log("PASS  clearing the override also clears it on the card");
   // ...but only once she starts answering: the line is a status, not a message.
   await statusLine.waitFor({ state: "detached", timeout: 30000 });
   console.log("PASS  the parked message is answered and the wait line disappears");

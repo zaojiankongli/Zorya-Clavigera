@@ -59,6 +59,10 @@ class CommandType(StrEnum):
     ACTIVITY_OUTCOME_GET = "activity.outcome.get"
     EVIDENCE_RECENT = "evidence.recent"
     LIFE_STATUS = "life.status"
+    # The READ command behind gateway.state (P-142). It was dispatched under a bare
+    # string and never declared, so the generated schema/TS did not know it existed --
+    # the shell called it anyway, and nothing could tell it apart from a typo.
+    GATEWAY_STATUS = "gateway.status"
     # Her diary (audit G-09): the Core half has one entry per local day; the
     # surface reads it here.
     DIARY_TODAY = "diary.today"

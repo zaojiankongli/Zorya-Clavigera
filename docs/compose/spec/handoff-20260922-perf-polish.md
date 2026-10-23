@@ -12673,3 +12673,40 @@ ruff 全范围 **All checks passed** ✓；doc_claims **DOC_CLAIMS_OK** ✓；�
 **边界**：**只显示种类，不显示内容** ✓（`project_artifact:<id>` 的 id 没翻成「哪一件产物」✗，依据正文没展示 ✗）；
 **没有 e2e** ✗（候选要靠「一步真的做完并留下产物」才会出现 ✓，这条旅程没有造它 ✓）；**已知种类的词表是壳的** ✓
 （加一种新 ref kind 时面板会**原样显示** ✓ 而不是崩 ✓，但也不会自动有中文 ✓——**这是有意的** ✓：壳不替 Core 编类别 ✓）。
+
+
+## 6.339 生活卡的七个例外按钮一直是死的（2026-10-24，P-142）
+
+**抓到的缺陷**：生活卡上那排例外按钮——「今天休假 / 病假 / 事假 / 在忙 / 照常上班 / 加班 / 清除」——
+**点了没有任何反应，也没有任何报错** ✗。原因不是 CSS、也不是权限 ✓：壳发的是 `life.override_set`
+（**下划线** ✗），Core 的命令名是 `life.override.set`（**点号** ✓）；Core 回 `unknown_command` ✓，
+卡片把它稳稳吞掉 ✓（注释写着「a refused exception needs no alarm」✓）；**没有一条旅程点过这些按钮** ✗，
+所以它静静坏了很久 ✗。真 Core 探针确认了两种拼法的差别 ✓：`life.override_set` → `unknown_command` ✓，
+`life.override.set` → `life.state {"phase": "busy"}` ✓。
+
+**附带发现**：`gateway.status` 一直以**裸字符串**注册在分派表里 ✓，从没进过 `CommandType` ✗——生成的
+schema/TS 不承认它存在 ✗（渠道面板一直在用它 ✓）。已声明 ✓、按声明注册 ✓、协议重新生成 ✓（`PROTOCOL_DRIFT_OK` ✓）。
+
+**修了什么**：卡片改用点号 ✓；**一道新门** ✓ `tests/test_shell_command_names.py`——`shell/src` 里每一个
+**字面量**的 `send()`/`request()` 都必须在 Core 的真实分派表里 ✓，分派表里每个键必须在 `CommandType` 里 ✓
+（裸字符串 key → 红 ✓）。**负对照（实跑）** ✓：把卡片改回 `life.override_set` → 两条测试红 ✓；
+在真浏览器里点「在忙」→ 卡片一直停在「周末」✓、Core 的 `life.status.override` 仍是 `null` ✓（这就是修复前用户看到的样子 ✓）。
+
+**顺带补上的那句话**（本来这一片的正题）✓：例外是**有期限的** ✓，`life.state` 一直带着 `override_until` ✓，
+壳的类型也声明了它 ✓，但卡片从来没渲染 ✗——「今天休假」设成两天和设成今晚**长得一模一样** ✗，「在忙」设成没有天数
+**永远不会自己结束** ✗，除非你记得点过「清除」✓。现在结束时间接在**已有的** summary 行上 ✓：有结束时间 →
+「 · 到 10/26 09:00」✓；没有 → 「 · 没有结束时间（点「清除」恢复）」✓；**不加新行** ✓（390px 布局把这卡钉在 56px ✓，
+加一行曾经把输入框挤出视口 ✓）。
+
+**还有一处值得记下来** ✓：`tests/test_life_schedule.py::test_the_life_card_can_record_the_facts`
+一直是绿的 ✓——因为它把**错的命令名**写进了断言 ✓（`life.override_set` ✗）。测试在替缺陷作证 ✓，
+而不是在检查缺陷 ✓。这一片把它改成点号 ✓，并把「命令名是否存在」交给新增的 `test_shell_command_names.py`
+（对照 Core 真实分派表 ✓）——钉一个字符串不等于钉一个协议 ✓。
+
+**读数**：`e2e_busy` **8 步** ✓（`SHELL_BUSY_E2E_OK` ✓，6 → 8 ✓；第 1 / 1b / 3b 步现在点的是卡片自己的
+「在忙」与「清除」 ✓）；`test_shell_command_names` **3 passed** ✓；`test_life_until_surface` **3 passed** ✓；
+`PROTOCOL_DRIFT_OK` ✓；`pnpm lint` / `pnpm build` exit 0 ✓；全量 pytest **3657 passed, 9 skipped, 2 warnings in 1037.64s (0:17:17)**。
+
+**边界**：**只抓字面量命令名** ✓（抓不到「命令存在、载荷字段名错」✗——那类靠各自单测 ✓）；**只验证了「在忙」与「清除」** ✓
+（其余五个例外的语义没有逐个验证 ✗）；**`gateway.status` 的声明是补账** ✓（没改它的应答类型 ✓，仍是 `gateway.state` ✓）；
+**没有重跑 appearance 旅程** ✗（这一片没新增行 ✓，390px 布局未回归 ✓；但没有当场量 ✗）；**没做真机目视** ✗。

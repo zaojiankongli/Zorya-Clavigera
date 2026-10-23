@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, ref, watch } from "vue";
+import { computed, onMounted, ref, watch } from "vue";
 import { CalendarClock, Heart } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 
@@ -88,7 +88,7 @@ async function setOverride(kind: string, days?: number) {
   try {
     const payload: Record<string, unknown> = { kind };
     if (days !== undefined) payload.days = days;
-    const reply = await props.send("life.override_set", payload, ["life.state"]);
+    const reply = await props.send("life.override.set", payload, ["life.state"]);
     life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
   } catch { /* quiet card; a refused exception needs no alarm */ }
   finally { saving.value = false; }
@@ -98,11 +98,21 @@ async function clearOverride() {
   if (!props.authed || saving.value) return;
   saving.value = true;
   try {
-    const reply = await props.send("life.override_clear", {}, ["life.state"]);
+    const reply = await props.send("life.override.clear", {}, ["life.state"]);
     life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
   } catch { /* quiet card */ }
   finally { saving.value = false; }
 }
+
+// An override carries WHEN it ends (P-142), and the card used to drop it: 「今天休假」 set for two days looked identical to one that ends tonight, and 「在忙」 set without a day never expires at all. The suffix rides the existing summary line rather than adding a row -- the 390px layout pins this card to 56px (see the media query) and a new row is what pushed the composer out of the viewport once already.
+const untilSuffix = computed(() => {
+  if (!life.value?.override) return "";
+  const raw = life.value.override_until;
+  if (!raw) return " · 没有结束时间（点「清除」恢复）";
+  const when = new Date(raw);
+  if (Number.isNaN(when.getTime())) return "";
+  return ` · 到 ${when.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`;
+});
 
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
@@ -128,7 +138,7 @@ onMounted(() => void load());
     <div class="life-row" data-testid="life-phase">
       <CalendarClock :size="14" />
       <span class="life-phase">{{ life.override ?? phaseLabel(life.phase) }}</span>
-      <span class="life-summary">{{ life.summary }}</span>
+      <span class="life-summary">{{ life.summary }}{{ untilSuffix }}</span>
     </div>
     <div v-if="life.today && life.today.length" class="life-row today" data-testid="life-today">
       <span class="muted">她今天：</span>

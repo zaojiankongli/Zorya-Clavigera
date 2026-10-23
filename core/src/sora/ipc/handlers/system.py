@@ -241,7 +241,7 @@ HANDLERS = {
     CommandType.HELLO: hello,
     CommandType.HEALTH_GET: health_get,
     CommandType.AUTH: auth,
-    "gateway.status": gateway_status,
+    CommandType.GATEWAY_STATUS: gateway_status,
     CommandType.CORE_SNAPSHOT: core_snapshot,
     CommandType.MODEL_PROFILES: model_profiles,
     CommandType.DIAG_GET: diag_get,

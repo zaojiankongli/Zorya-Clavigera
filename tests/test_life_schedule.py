@@ -287,10 +287,16 @@ async def test_activity_failures_stay_quiet(life):
 
 
 def test_the_life_card_can_record_the_facts():
+    # These were pinned as `life.override_set` / `life.override_clear` until P-142 --
+    # names Core never dispatched. The test was therefore asserting the defect: the
+    # card sent unknown commands, Core refused them, the card swallowed the refusal,
+    # and this assertion stayed green while every chip did nothing. The dotted names
+    # are the protocol's, and tests/test_shell_command_names.py now checks the whole
+    # shell against Core's real dispatch table instead of trusting a pinned string.
     card = CARD.read_text(encoding="utf-8")
     for needle in (
-        "life.override_set",
-        "life.override_clear",
+        "life.override.set",
+        "life.override.clear",
         "今天休假",
         "照常上班",
         "加班",
