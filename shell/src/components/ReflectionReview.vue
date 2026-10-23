@@ -48,6 +48,31 @@ async function actOne(
   }
 }
 
+// What the basis IS, not just how many refs (P-141). The decision in front of
+// the person is 「确认这是她的话吗」, and a count alone cannot help: "有 1 处依据"
+// says nothing about whether that basis is one of her finished project artifacts
+// or something the person said. Core sends typed refs ("project_artifact:<id>",
+// "evidence:<id>"); this maps the KNOWN kinds to words and shows an unknown kind
+// verbatim -- the surface never invents a category.
+const EVIDENCE_KIND_LABELS: Record<string, string> = {
+  project_artifact: "她的项目产物",
+  evidence: "对话里的原话",
+  assertion: "记下的事实",
+  episode: "一段共同经历",
+  reflection: "她先前的想法",
+};
+
+function evidenceSummary(item: ReflectionCandidate): string {
+  const counts = new Map<string, number>();
+  for (const ref of item.evidence) {
+    const kind = String(ref).split(":")[0] || "unknown";
+    counts.set(kind, (counts.get(kind) ?? 0) + 1);
+  }
+  if (!counts.size) return "没有可看的依据";
+  const parts = [...counts.entries()].map(([kind, count]) => `${EVIDENCE_KIND_LABELS[kind] ?? kind} ${count}`);
+  return `依据：${parts.join(" · ")}`;
+}
+
 const confirmOne = (id: string) =>
   actOne(id, props.promote, "确认没有成功，这条观察仍然停在待确认里。");
 const declineOne = (id: string) =>
@@ -74,7 +99,7 @@ const declineOne = (id: string) =>
       <p v-if="failure" class="reflection-error">{{ failure }}</p>
       <article v-for="item in candidates" :key="item.reflection_id" class="reflection-item">
         <p class="reflection-text">{{ item.text }}</p>
-        <p class="reflection-source">有 {{ item.evidence.length }} 处依据 · 等你点头</p>
+        <p class="reflection-source" data-testid="reflection-basis">{{ evidenceSummary(item) }} · 等你点头</p>
         <div class="reflection-actions">
           <button
             class="promote-reflection"

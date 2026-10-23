@@ -12652,3 +12652,24 @@ ruff 全范围 **All checks passed** ✓；doc_claims **DOC_CLAIMS_OK** ✓；�
 **边界**：**只把判据显示出来** ✓，没有做「做完了时自动核对判据」✗（那需要判定人/判定方式 ✓，产品决定 ✓，
 路线图记在 F1 ✓）；**用户自建的目标**本来就没有判据 ✓（`create_goal` 路径 `success_criteria=None` ✓），
 所以那一行不渲染 ✓——**空的不显示，不是漏了** ✓；**没做真机目视** ✗。
+
+## 6.338 判断「这是她的话吗」时，看得见依据是什么（2026-10-24，P-141）
+
+反思候选要一个人点头才进提示 ✓，面板上一直写着「有 N 处依据」✓——可**只有数量** ✗。「1 处依据」说不出
+这份依据是**她做完的项目产物** ✓，还是**你在对话里说过的话** ✓；而这两件事对「这是不是她的话」的判断
+完全不同 ✗。硬约束也写着「Reflection 必须带 evidence」✓，现在 evidence 在载荷里 ✓、面板上却只剩一个数字 ✗。
+
+**这一片**：只改**呈现** ✓。Core 早就在载荷里带 typed refs ✓（`project_artifact:<id>` / `evidence:<id>` ✓），
+壳把**已知种类**译成中文 ✓（她的项目产物 / 对话里的原话 / 记下的事实 / 一段共同经历 / 她先前的想法 ✓）；
+**未知种类原样显示** ✓（`EVIDENCE_KIND_LABELS[kind] ?? kind` ✓，不发明类别 ✓）；**空依据**说「没有可看的依据」✓
+（不说「0 处依据」✓）。
+
+**读数**：新测试 `tests/test_reflection_basis_surface.py` **2 项** ✓；`pnpm lint` / `pnpm build` exit 0 ✓
+（`vue-tsc --noEmit` 过 ✓、22 bundle ✓）；ruff 全范围 **All checks passed** ✓；全量 pytest **3651 passed, 9 skipped, 2 warnings in 934.30s (0:15:34)**。
+
+**负对照**：把那一行改回 `有 {{ item.evidence.length }} 处依据` ✓ →
+`test_the_panel_names_the_basis_instead_of_counting_it` 当场红 ✓；改回后 2 passed ✓。
+
+**边界**：**只显示种类，不显示内容** ✓（`project_artifact:<id>` 的 id 没翻成「哪一件产物」✗，依据正文没展示 ✗）；
+**没有 e2e** ✗（候选要靠「一步真的做完并留下产物」才会出现 ✓，这条旅程没有造它 ✓）；**已知种类的词表是壳的** ✓
+（加一种新 ref kind 时面板会**原样显示** ✓ 而不是崩 ✓，但也不会自动有中文 ✓——**这是有意的** ✓：壳不替 Core 编类别 ✓）。
