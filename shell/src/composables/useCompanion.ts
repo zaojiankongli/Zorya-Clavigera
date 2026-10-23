@@ -1372,10 +1372,13 @@ export function useCompanion(surface: "main" | "float" = "main") {
         // the reply starts arriving.
         const runId = (p.run_id as string) || null;
         const text = payloadText(p.text) || null;
-        if (p.reason === "busy") {
-          // Parked, not running: the person's message is waiting and she has
-          // said so. This line outlives the send (no run exists to own it) and
-          // is cleared by the next reply.
+        const awayReason = p.reason === "busy" || p.reason === "resting";
+        if (awayReason) {
+          // Parked, not running: the person's message is waiting and the line
+          // says so. This outlives the send (no run exists to own it) and is
+          // cleared by the next reply. "resting" is the off-hours hold (P-144):
+          // she is not around, and the text Core sends is the app's sentence
+          // about when she is back -- not her pretending to be busy.
           awayLine.value = text;
         } else if (!runId || !activeRunId.value || runId === activeRunId.value) {
           // The line is her own sentence. A non-string payload value is not one,

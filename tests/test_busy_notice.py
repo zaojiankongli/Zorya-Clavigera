@@ -97,8 +97,14 @@ async def test_a_busy_park_says_wait_a_moment(rig, events) -> None:
         ).scalar_one() == 1
 
 
-async def test_an_off_duty_park_says_nothing(rig, events) -> None:
-    """Negative control: she is not "in the middle of something" -- she is away."""
+async def test_an_off_duty_park_says_when_she_is_back(rig, events) -> None:
+    """She is not "in the middle of something" -- she is away (P-144).
+
+    The busy line would be a lie here. Silence was the old answer, and it is the
+    same "发了消息没反应" shape the busy notice exists to prevent -- except this
+    one lasts all night. So the line is the APP's: it names when she is back and
+    claims nothing about what she is doing.
+    """
 
     conversations, life, engine = rig
     out, emit = events
@@ -113,7 +119,15 @@ async def test_an_off_duty_park_says_nothing(rig, events) -> None:
 
     assert result.get("deferred") is True, result
     notices = [p for t, p in out if t == "conversation.typing"]
-    assert notices == [], "an away park claimed she was mid-something"
+    assert len(notices) == 1, notices
+    notice = notices[0]
+    assert notice["reason"] == "resting", notice
+    assert "之后回你" in notice["text"], notice
+    # The hour comes from the hold itself (the next workday start), not a guess.
+    assert "09:00" in notice["text"], notice
+    # Still not answering: no run, no corpus busy line.
+    assert "run_id" not in notice
+    assert "看完这一段" not in notice["text"], "the busy line would be a lie here"
 
 
 def test_the_shell_renders_the_busy_line_without_a_run() -> None:
@@ -122,6 +136,9 @@ def test_the_shell_renders_the_busy_line_without_a_run() -> None:
     companion = (SHELL / "composables" / "useCompanion.ts").read_text(encoding="utf-8")
     assert "const awayLine = ref<string | null>(null)" in companion
     assert 'p.reason === "busy"' in companion
+    assert 'p.reason === "resting"' in companion, (
+        "the off-hours line would be dropped by the shell: it routes on the reason"
+    )
     assert "awayLine.value = null" in companion, (
         "nothing clears the busy line; it would outlive the answer"
     )

@@ -52,7 +52,7 @@ from sora.cognition.salience import importance_signal_from_fields
 from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.ports.model import ConversationModel
-from sora.presence.companion_life import HOLD_BUSY, reply_hold
+from sora.presence.companion_life import HOLD_BUSY, HOLD_RESTING, reply_hold
 from sora.presence.reply_pacing import DAWDLE_REASON, ReplyPacing
 from sora.runtime.context import (
     DEFAULT_CONTEXT_BUDGET_PROFILE_REGISTRY,
@@ -909,6 +909,39 @@ class RunController:
                 # at all, and "等一下，我看完这一段" would be a lie then. A dawdle
                 # park (pacing's coin, no hold) gets no line either -- she is
                 # taking a beat, not busy.
+                # The RESTING hold is a different silence (P-144): she is not
+                # around at all -- hours outside her workday -- so the busy line
+                # would be a lie. But saying NOTHING is the same "发了消息没反应"
+                # shape the busy notice exists to prevent, and this one lasts all
+                # night. So the line is the app's, not her voice: it states when
+                # she is back (the hold itself carries the instant) and claims
+                # nothing about what she is doing.
+                if reason == HOLD_RESTING:
+                    try:
+                        from datetime import datetime as _dt
+
+                        when = ""
+                        if hold_until:
+                            try:
+                                back = _dt.fromisoformat(str(hold_until))
+                                when = back.astimezone().strftime("%H:%M")
+                            except ValueError:
+                                when = ""
+                        text = (
+                            f"她这个点不在，{when} 之后回你。"
+                            if when
+                            else "她这个点不在，回头再回你。"
+                        )
+                        await self._emit(
+                            "conversation.typing",
+                            {
+                                "conversation_id": conversation_id,
+                                "text": text,
+                                "reason": HOLD_RESTING,
+                            },
+                        )
+                    except Exception:  # noqa: BLE001 - a notice never breaks the park
+                        logger.debug("resting notice skipped", exc_info=True)
                 if reason == HOLD_BUSY:
                     from sora.persona.initiatives import slow_reply_notice
 
