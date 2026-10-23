@@ -150,6 +150,7 @@ LIFE_DAY_MIGRATION_ID = "0050_life_day"
 INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
 DIARY_MIGRATION_ID = "0055_diary"
 INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
+INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
 CAPABILITY_FINGERPRINT_MIGRATION_ID = "0052_capability_schema_fingerprint"
 SKILL_BODY_FINGERPRINT_MIGRATION_ID = "0053_skill_body_fingerprint"
@@ -211,6 +212,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     INNER_THOUGHT_SOURCE_MIGRATION_ID,
     DIARY_MIGRATION_ID,
     INITIATIVE_REASON_MIGRATION_ID,
+    INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -665,6 +667,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (INNER_THOUGHT_SOURCE_MIGRATION_ID, _apply_0054_inner_thought_source),
         (DIARY_MIGRATION_ID, _apply_0055_diary),
         (INITIATIVE_REASON_MIGRATION_ID, _apply_0056_initiative_reason),
+        (
+            INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID,
+            _apply_0057_initiative_four_elements,
+        ),
     )
 
 
@@ -2967,6 +2973,21 @@ async def _apply_0056_initiative_reason(conn) -> None:  # type: ignore[no-untype
     """
 
     await _ensure_column(conn, "messages", "initiative_reason", "TEXT")
+
+
+async def _apply_0057_initiative_four_elements(conn) -> None:  # type: ignore[no-untyped-def]
+    """The rest of the ruler's four candidate elements (audit G-11).
+
+    product spec :128: candidates must carry **reason, related event, expiry and
+    wanted outcome**. The reason shipped in 0056; these three columns carry the
+    rest on the same row, so a proactive line can always answer "what made it,
+    what was it tied to, when did it stop being true, and what did she want" --
+    before and after a restart.
+    """
+
+    await _ensure_column(conn, "messages", "initiative_relates_to", "TEXT")
+    await _ensure_column(conn, "messages", "initiative_expires_at", "TEXT")
+    await _ensure_column(conn, "messages", "initiative_wanted_outcome", "TEXT")
 
 
 async def ensure_diary_tables(conn) -> None:  # type: ignore[no-untyped-def]

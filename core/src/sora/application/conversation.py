@@ -76,6 +76,11 @@ class MessageRow:
     #: Why she opened her mouth on a proactive line (audit G-11). None for every
     #: reply to a person: a reply's reason is the message it answers.
     initiative_reason: str | None = None
+    #: The rest of the four elements (product spec :128): the event a candidate
+    #: relates to, when it stops being valid, and what she hoped would happen.
+    initiative_relates_to: str | None = None
+    initiative_expires_at: str | None = None
+    initiative_wanted_outcome: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -184,6 +189,9 @@ class ConversationStore:
         media_assets: list[dict] | None = None,
         produced_by: str | None = None,
         initiative_reason: str | None = None,
+        initiative_relates_to: str | None = None,
+        initiative_expires_at: str | None = None,
+        initiative_wanted_outcome: str | None = None,
     ) -> str:
         """Insert one message row (utterance ledger, migration 0041).
 
@@ -209,10 +217,12 @@ class ConversationStore:
                     INSERT INTO messages
                         (id, conversation_id, role, content, created_at, state_revision,
                          run_id, seq, status, modality, media_assets, produced_by,
-                         initiative_reason)
+                         initiative_reason, initiative_relates_to,
+                         initiative_expires_at, initiative_wanted_outcome)
                     VALUES
                         (:id, :cid, :role, :content, :ts, 0, :run_id, :seq, :status,
-                         :modality, :assets, :produced_by, :reason)
+                         :modality, :assets, :produced_by, :reason, :relates_to,
+                         :expires_at, :wanted_outcome)
                     """
                 ),
                 {
@@ -228,6 +238,9 @@ class ConversationStore:
                     "assets": assets_json,
                     "produced_by": produced_by,
                     "reason": initiative_reason,
+                    "relates_to": initiative_relates_to,
+                    "expires_at": initiative_expires_at,
+                    "wanted_outcome": initiative_wanted_outcome,
                 },
             )
             await self._touch_conversation_on(conn, conversation_id, now)
@@ -464,7 +477,9 @@ class ConversationStore:
                     text(
                         """
                         SELECT id, conversation_id, role, content, status, run_id, seq, created_at,
-                               modality, media_assets, produced_by, initiative_reason
+                               modality, media_assets, produced_by, initiative_reason,
+                               initiative_relates_to, initiative_expires_at,
+                               initiative_wanted_outcome
                         FROM messages
                         WHERE conversation_id = :cid
                           AND (:for_model = 0 OR
@@ -501,6 +516,9 @@ class ConversationStore:
                 ),
                 produced_by=r[10],
                 initiative_reason=r[11],
+                initiative_relates_to=r[12],
+                initiative_expires_at=r[13],
+                initiative_wanted_outcome=r[14],
             )
             for r in reversed(rows)
         ]
@@ -753,6 +771,12 @@ class ConversationStore:
                 # for failed assistant rows, so the common path costs nothing.
                 if m.initiative_reason:
                     entry["initiative_reason"] = m.initiative_reason
+                if m.initiative_relates_to:
+                    entry["initiative_relates_to"] = m.initiative_relates_to
+                if m.initiative_expires_at:
+                    entry["initiative_expires_at"] = m.initiative_expires_at
+                if m.initiative_wanted_outcome:
+                    entry["initiative_wanted_outcome"] = m.initiative_wanted_outcome
                 if (
                     m.role == "assistant"
                     and m.status == MessageStatus.ERROR.value

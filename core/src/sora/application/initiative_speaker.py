@@ -51,6 +51,7 @@ from sora.persona.initiatives import (
     daily_cap_for_stage,
     pick_initiative,
     reason_for_initiative,
+    wanted_outcome_for,
 )
 from sora.ports.clock import Clock, SystemClock
 
@@ -94,6 +95,12 @@ RETURN_BEFORE_MINUTES = 24 * 60
 #: grace window the agenda sweep is what owns it; nagging a week-old, already
 #: expired promise would be worse than saying nothing.
 COMMITMENT_GRACE_DAYS = 3
+
+
+def _day_end(moment: datetime) -> str:
+    """The end of the local day a line is valid for (a clock line's expiry)."""
+
+    return moment.replace(hour=23, minute=59, second=59, microsecond=0).isoformat()
 
 
 def _parse_instant(value: Any) -> datetime | None:
@@ -287,6 +294,8 @@ class InitiativeSpeaker:
         day: str,
         used_today: int,
         episodes: dict[str, str],
+        relates_to: str | None = None,
+        expires_at: str | None = None,
     ) -> dict[str, Any] | None:
         """Write the line into the conversation and remember that she said it."""
 
@@ -301,6 +310,7 @@ class InitiativeSpeaker:
         # a reloaded history must still be able to say 「她先开口：你回来了。」
         # instead of showing a sentence that appeared from nowhere.
         reason = reason_for_initiative(item)
+        outcome = wanted_outcome_for(item)
         spoken_line, rewritten = await self._compose(item, line, now)
         message_id = await self._conversations.insert_message(
             conversation_id=conversation_id,
@@ -309,6 +319,9 @@ class InitiativeSpeaker:
             status="complete",
             produced_by="initiative",
             initiative_reason=reason,
+            initiative_relates_to=relates_to,
+            initiative_expires_at=expires_at,
+            initiative_wanted_outcome=outcome,
         )
         await self._save(
             {
@@ -328,6 +341,9 @@ class InitiativeSpeaker:
                     "content": spoken_line,
                     "status": "complete",
                     "initiative_reason": reason,
+                    "initiative_relates_to": relates_to,
+                    "initiative_expires_at": expires_at,
+                    "initiative_wanted_outcome": outcome,
                     # Visible on every event, so a fallback is never silent.
                     "initiative_rewritten": rewritten,
                 },
@@ -335,6 +351,9 @@ class InitiativeSpeaker:
         return {
             "initiative_id": item.id,
             "initiative_reason": reason,
+            "initiative_relates_to": relates_to,
+            "initiative_expires_at": expires_at,
+            "initiative_wanted_outcome": outcome,
             "initiative_rewritten": rewritten,
             "conversation_id": conversation_id,
             "message_id": message_id,
@@ -387,6 +406,9 @@ class InitiativeSpeaker:
             day=day,
             used_today=used_today,
             episodes=dict(state.get("episodes") or {}),
+            # The boot line relates to nothing and is only valid today.
+            relates_to=None,
+            expires_at=_day_end(now),
         )
 
     async def maybe_speak_return(
@@ -445,9 +467,13 @@ class InitiativeSpeaker:
             day=day,
             used_today=used_today,
             episodes=episodes,
+            relates_to=None,
+            expires_at=_day_end(moment),
         )
 
-    async def _anniversary_candidate(self, now: datetime) -> tuple[str, Any, str] | None:
+    async def _anniversary_candidate(
+        self, now: datetime
+    ) -> tuple[str, Any, str, str | None, str | None] | None:
         """A shared date that came around again (audit G-11 / product :128).
 
         Only rows that already exist: a landmark the person recorded whose
@@ -471,10 +497,18 @@ class InitiativeSpeaker:
             landmark_id = str(item.get("landmark_id") or "")
             if not landmark_id:
                 continue
-            return ("agenda.anniversary", None, f"{landmark_id}:{now.year}")
+            return (
+                "agenda.anniversary",
+                None,
+                f"{landmark_id}:{now.year}",
+                landmark_id,
+                _day_end(now),
+            )
         return None
 
-    async def _commitment_candidate(self, now: datetime) -> tuple[str, Any, str] | None:
+    async def _commitment_candidate(
+        self, now: datetime
+    ) -> tuple[str, Any, str, str | None, str | None] | None:
         """An open commitment whose date has arrived (product :128 :129).
 
         The source is the agenda's own projection of prospective_intentions --
@@ -500,10 +534,18 @@ class InitiativeSpeaker:
             intention_id = str(item.get("id") or "")
             if not intention_id:
                 continue
-            return ("memory.pending_commitment", None, f"nudge:{intention_id}")
+            return (
+                "memory.pending_commitment",
+                None,
+                f"nudge:{intention_id}",
+                intention_id,
+                (due + timedelta(days=COMMITMENT_GRACE_DAYS)).isoformat(),
+            )
         return None
 
-    async def _reflection_candidate(self, now: datetime) -> tuple[str, Any, str] | None:
+    async def _reflection_candidate(
+        self, now: datetime
+    ) -> tuple[str, Any, str, str | None, str | None] | None:
         """A thought she recorded recently and has not said out loud.
 
         The source is her OWN reflection row (evidence-backed, active, not a
@@ -526,12 +568,18 @@ class InitiativeSpeaker:
             reflection_id = str(row.get("reflection_id") or "")
             if not reflection_id:
                 continue
-            return ("life.reflection", None, f"reflection:{reflection_id}")
+            return (
+                "life.reflection",
+                None,
+                f"reflection:{reflection_id}",
+                reflection_id,
+                (recorded + timedelta(days=3)).isoformat(),
+            )
         return None
 
     async def _candidate_trigger(
         self, *, now: datetime
-    ) -> tuple[str, Any, str] | None:
+    ) -> tuple[str, Any, str, str | None, str | None] | None:
         """The first real-world candidate, most meaningful first.
 
         A shared date outranks a due commitment: both are rarer and more
@@ -604,7 +652,7 @@ class InitiativeSpeaker:
         if silence_minutes >= CANDIDATE_MIN_SILENCE_MIN:
             candidate = await self._candidate_trigger(now=now)
             if candidate is not None:
-                trigger, signal, episode = candidate
+                trigger, signal, episode, relates_to, expires_at = candidate
                 picked = _pick(trigger, signal, episode)
                 if picked is not None:
                     item, line = picked
@@ -617,6 +665,8 @@ class InitiativeSpeaker:
                         day=day,
                         used_today=used_today,
                         episodes=episodes,
+                        relates_to=relates_to,
+                        expires_at=expires_at,
                     )
 
         decision = self._time_trigger(
@@ -640,4 +690,7 @@ class InitiativeSpeaker:
             day=day,
             used_today=used_today,
             episodes=episodes,
+            # A clock line relates to nothing; it is only valid today.
+            relates_to=None,
+            expires_at=_day_end(now),
         )

@@ -181,6 +181,36 @@ REWRITE_MAX_CHARS = 40
 REWRITE_MAX_OUTPUT_TOKENS = 2000
 
 
+#: What she HOPES will happen (product spec :128's "wanted outcome"). The reason
+#: says why she spoke; this says what she wants out of it -- the difference
+#: between a person who noticed something and a notification with a topic.
+#: One entry per corpus trigger, bidirectional (a new trigger without an outcome
+#: turns the contract test red).
+WANTED_OUTCOMES: dict[str, str] = {
+    "app.first_launch": "想让他知道我是谁，也想记住他。",
+    "app.launch": "想打个招呼，看看他今天怎么样。",
+    "presence.return": "想知道他去了哪儿、还好吗。",
+    "life.activity": "想说说我自己在忙什么。",
+    "life.energy_low": "想让他知道我要歇一会儿。",
+    "presence.continuous_work": "想让他停下来，别把自己熬坏。",
+    "clock.late": "想让他早点睡。",
+    "idle.long": "想看看他还在不在。",
+    "emotion.user_low": "想让他知道我在，不用一个人扛。",
+    "memory.recall_pending": "想问清楚那件还没弄明白的事。",
+    "memory.pending_commitment": "想知道他答应的事有没有做。",
+    "agenda.anniversary": "想跟他一起想起那天。",
+    "relationship.neglect": "想知道我是不是被放下了。",
+    "chat.user_interrupt": "想告诉他我在忙，不是不理他。",
+    "life.reflection": "想把我想到的那件事说给他听。",
+}
+
+
+def wanted_outcome_for(item: Initiative) -> str | None:
+    """What she hopes will happen (None when the trigger has no declaration)."""
+
+    return WANTED_OUTCOMES.get(item.trigger)
+
+
 def reason_for_initiative(item: Initiative) -> str | None:
     """The human sentence for why this line exists (None when undeclared)."""
 
