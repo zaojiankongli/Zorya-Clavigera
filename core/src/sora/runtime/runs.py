@@ -1517,15 +1517,28 @@ class RunController:
             await _persist_content(buffered)
 
         def _final_bubble() -> tuple[str, str]:
-            """(row id, text) of the bubble a terminal write should settle."""
-            if burst["open"]:
-                return str(burst["id"]), str(burst["text"])
-            return str(burst["last_id"]), str(burst["last_text"])
+            """(row id, text) of the bubble a terminal write should settle.
+
+            The text is TRIMMED at the edges: measured on real 8-turn runs
+            (P-122/P-123), some replies arrived with a leading newline -- the
+            bubble then opened with an empty line before her words. Whitespace
+            is not what she said; the stored/displayed message is the words.
+            """
+
+            text = str(burst["text"]) if burst["open"] else str(burst["last_text"])
+            return (
+                str(burst["id"]) if burst["open"] else str(burst["last_id"]),
+                text.strip(),
+            )
 
         async def _emit_bubble_text(text: str) -> None:
             """Emit one safe span into the current bubble, opening it first."""
             nonlocal assembled, seq, pending_text
             text = _strip_burst_marker(text)
+            if not burst["open"]:
+                # A bubble never opens with blank lines: the first span is
+                # left-trimmed, so streaming and the final text agree (P-124).
+                text = text.lstrip()
             if not text:
                 return
             if not burst["open"]:
@@ -1947,7 +1960,9 @@ class RunController:
                     modality=ledger_modality,
                     media_assets=ledger_assets,
                     produced_by=self._model.profile_id,
-                    evidence_content=(assembled.rstrip("\n") if burst["splits"] else None),
+                    # Evidence is what she said; edge whitespace is transport
+                    # noise, not content (P-124).
+                    evidence_content=(assembled.strip() if burst["splits"] else None),
                 )
                 terminal_delta: dict[str, Any] = {
                     "run_id": run_id,
