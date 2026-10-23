@@ -12460,3 +12460,40 @@ P-131 让「她正在忙」有一句话可说 ✓，可那句话挂在**主窗**
 **边界**：**没有 e2e 断言这行真的出现** ✗（要它出现得有「忙 / 慢首字」的真实状态 ✓，`e2e_float` 走
 即时模式 ✓；这一片靠壳的静态接线测试 ✓ + 浮窗旅程不回归 ✓）；**主窗没有改成同一套** ✓（它本来就有 ✓）；
 **长文本会换行** ✓（`overflow-wrap: anywhere` ✓），**没有做省略/截断** ✗；**没做真机目视** ✗。
+## 6.331 屏幕在场：「你盯这个屏幕很久了」终于有信号（2026-10-24，P-134）
+
+标尺里 `work.overlong` 挂在 `presence.continuous_work` 上 ✓（窗口 90–180 分钟 ✓），台词是「你盯这个屏幕
+很久了。我不是要催你，就是你眨眼的次数变少了。」✓。审计一直把它记成**「无信号、未接线」** ✗——
+引擎不知道「这个人还在不在屏幕前」✗。
+
+**这一片**：一个**只观测窗口的**信号 ✓。`ScreenPresenceStore` ✓（`core/src/sora/presence/screen.py`）
+按窗口（`main`/`float` ✓）记「从什么时候开始可见」✓：**隐藏就清零** ✓；**心跳断超过 5 分钟就当不在** ✓
+（关窗/被杀/休眠都走这条 ✓，恢复后重新起算 ✓）；**多窗口取最大** ✓（浮窗常驻时，主窗隐藏不该清零 ✓）；
+未声明的窗口名 → 拒绝 ✓。**不落库** ✓：在场是活的信号，不是关于这个人的记录 ✗——Core 重启就忘掉 ✓。
+**没有键盘/鼠标监听、没有截图、不判断「你在工作」** ✓。
+
+**IPC** ✓：`presence.report {window, visible}` → `presence.state {window, visible, continuous_minutes}` ✓
+（协议由 `generate_protocol.py` 重新生成 ✓、`PROTOCOL_DRIFT_OK` ✓）。**壳** ✓：`useCompanion(surface)`
+每分钟 + 每次 `visibilitychange` 报一次 ✓（失败 swallow ✓，绝不影响回合 ✓）；主窗 `"main"` ✓、
+浮窗 `"float"` ✓。**说话侧** ✓：`_continuous_work_candidate` 在 **90 ≤ 分钟 < 180** 说 `work.overlong` ✓
+（`signal=("minutes", …)` ✓，语料窗口负责 ✓），一天一次 ✓。
+
+**为什么 180+ 不接** ✓：`work.no_break` 的语料承诺「每十分钟一次，直到你站起来」✓，而标尺自己的成本
+策略是每 45 分钟一条 + 每日额度 ✓——引擎做不到那个节奏 ✗，且当天已有行时 `pick_initiative` 会选到
+variant[1]（正是那句「我要开始烦你了」）✗，她会说一句自己不会兑现的话 ✗。这一片**记录这个矛盾** ✓
+（`CONTINUOUS_WORK_MAX_MINUTES` + docstring ✓），不把注定违约的线接上 ✓。
+
+**读数**：新测试 `tests/test_screen_presence.py` **9 项** ✓（累积 ✓、隐藏清零 ✓、断拍不算 ✓、双窗取最大 ✓、
+未知窗口拒绝 ✓、90 分钟会说 ✓、30 分钟不说 ✓、常量 ✓、壳的窗口名 ✓）；`core_context_contract` +
+`ipc_dispatch` **15 passed** ✓（新 ctx 属性已声明且被读 ✓、新命令在 HANDLERS 里 ✓）；`protocol_surface` +
+`ipc` + `ipc_dispatch` **14 passed** ✓；`PROTOCOL_DRIFT_OK` ✓；`pnpm lint` / `pnpm build` exit 0 ✓
+（22 bundle ✓、`vue-tsc --noEmit` 过 ✓）；ruff 全范围 **All checks passed** ✓；全量 pytest **3635 passed, 9 skipped, 2 warnings in 897.43s (0:14:57)**。
+
+**三组负对照**（改回后 9 passed ✓）：A `if not visible:` → `if False:`，隐藏的窗口仍算在场 ✓（2 条红）；
+B 去掉 `now - last > STALE_AFTER`，断拍 6 分钟仍算连续 ✓（1 条红）；C speaker 恒 `return None`，
+90 分钟也不再提醒 ✓（1 条红）。
+
+**边界**：**它测的是窗口，不是人** ✓（窗口开着不等于人在看 ✗——这是刻意的 ✓，也是这句话能说出口的
+唯一边界 ✓）；**不跨 Core 重启** ✓（重启从 0 开始 ✓，没有持久化 ✗）；**90 分钟是语料的窗口** ✓，
+**没量过「多少分钟提醒最像人」** ✗；**180+ 不接** ✓；**没有 e2e** ✗（`e2e_float` 是即时模式 ✓，
+等不到 90 分钟 ✓）；**没做真机目视** ✗。

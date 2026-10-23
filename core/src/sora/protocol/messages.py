@@ -72,6 +72,10 @@ class CommandType(StrEnum):
     AGENDA_VIEW = "agenda.view"
     AGENDA_SWEEP = "agenda.sweep"
     ENERGY_GET = "energy.get"
+    # The screen-presence heartbeat (P-134): the shell reports whether one of
+    # its windows is visible, and how long that has been true. Chosen over
+    # key/mouse telemetry on purpose -- it observes the WINDOW, not the person.
+    PRESENCE_REPORT = "presence.report"
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"
     AGREEMENT_SUPERSEDE = "agreement.supersede"
@@ -225,6 +229,8 @@ class EventType(StrEnum):
     NEEDS_STATE = "needs.state"
     AGENDA_STATE = "agenda.state"
     ENERGY_STATE = "energy.state"
+    # Answer to presence.report: the continuous visible minutes Core measured.
+    PRESENCE_STATE = "presence.state"
     #: retention §4/§13: the capacity read -- what the machine is storing, how
     #: fast that grows, and what a retention policy would shed. A READ.
     CAPACITY_STATE = "capacity.state"

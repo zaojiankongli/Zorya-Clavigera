@@ -135,6 +135,12 @@ MOOD_LOOKBACK_HOURS = 6
 #: is not a reason to say someone is unhappy.
 MOOD_NEGATIVE_MAX = -0.2
 
+#: The ruler's `work.overlong` window: past this much continuous visible time a
+#: reminder is humane; under it the line would be noise (P-134).
+CONTINUOUS_WORK_MIN_MINUTES = 90
+#: The next band starts here and is NOT wired -- see `_continuous_work_candidate`.
+CONTINUOUS_WORK_MAX_MINUTES = 180
+
 #: How old an UNDATED intention must be before she may bring it up again
 #: (P-128). The ruler's `memory.recall_pending` line is 「你上次说想去那家店，
 #: 后来去了吗？」 -- a recollection, not a receipt. Asking an hour after the person
@@ -184,6 +190,7 @@ class InitiativeSpeaker:
         reflection: Any | None = None,
         energy: Any | None = None,
         emotion: Any | None = None,
+        presence: Any | None = None,
         model: Any | None = None,
         rewrite_deadline_s: float = 20.0,
     ) -> None:
@@ -207,6 +214,10 @@ class InitiativeSpeaker:
         # The person's own affect statements (P-130): she may come back to
         # something they said hours ago, but only the words they actually used.
         self._emotion = emotion
+        # Screen presence (P-134): how long a window has been visible. This is
+        # the ONLY honest source for "you have been at this screen a while" --
+        # the clock does not know whether anybody is there.
+        self._presence = presence
         # The rewrite is OPTIONAL and never the authority (audit G-11): with no
         # model, or on the offline profile, the corpus line is what she says.
         self._model = model
@@ -781,6 +792,39 @@ class InitiativeSpeaker:
             )
         return None
 
+    async def _continuous_work_candidate(self, now: datetime) -> Candidate | None:
+        """A window that has been visible for a long stretch (P-134).
+
+        The ruler declares `work.overlong` for `presence.continuous_work` with
+        the window 90-180 minutes: 「你盯这个屏幕很久了。」 The signal is the
+        screen-presence heartbeat, which observes the WINDOW, not the person --
+        so the line is true in the only sense this app can prove: this screen
+        has been on and visible for that long.
+
+        The 180+ band (`work.no_break`) is deliberately NOT wired: its corpus
+        line promises 「每十分钟一次，直到你站起来」, while the ruler's own cost
+        policy (one line per 45 minutes) plus the daily cap cannot deliver that
+        cadence, and the second variant (chosen once the day already has lines)
+        says it out loud. Recording the contradiction beats shipping a promise
+        the engine will break.
+        """
+
+        if self._presence is None:
+            return None
+        minutes = int(self._presence.continuous_minutes(now))
+        if not (CONTINUOUS_WORK_MIN_MINUTES <= minutes < CONTINUOUS_WORK_MAX_MINUTES):
+            return None
+        return Candidate(
+            trigger="presence.continuous_work",
+            signal=("minutes", minutes),
+            # One line per day: the reminder is worth making once; the ruler's
+            # corpus line is not a repeating alarm here (see the note above).
+            episode=f"work:{now.date().isoformat()}",
+            relates_to=None,
+            relates_to_text=None,
+            expires_at=_day_end(now),
+        )
+
     async def _candidate_trigger(self, *, now: datetime) -> Candidate | None:
         """The first real-world candidate, most meaningful first.
 
@@ -797,6 +841,7 @@ class InitiativeSpeaker:
             await self._recall_candidate(now),
             await self._reflection_candidate(now),
             await self._energy_candidate(now),
+            await self._continuous_work_candidate(now),
         ):
             if candidate is not None:
                 return candidate

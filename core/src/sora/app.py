@@ -88,6 +88,7 @@ from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.energy import EnergyStore
 from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
+from sora.presence.screen import ScreenPresenceStore
 from sora.presence.temporal import TemporalRitualStore
 from sora.runtime.runs import RunController
 from sora.store import (
@@ -857,6 +858,10 @@ async def assemble_runtime(
         # The registry's offline fallback must not be reported as the speaker
         # when assembly delegated an unregistered profile to build_model.
         selected_faces["speaker"] = delegated_speaker
+    # Screen presence (P-134): the window visibility heartbeats land here. The
+    # handler answers them, the speaker reads the stretch, and nothing persists
+    # it -- presence is a live signal, not a record about the person.
+    presence = ScreenPresenceStore()
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),
@@ -913,6 +918,8 @@ async def assemble_runtime(
         needs=needs,
         agenda=agenda,
         energy=energy,
+        # screen presence (P-134): answers presence.report.
+        presence=presence,
         life_day=life_day,
         diary=diary_store,
         clock_watch=clock_watch,
@@ -1013,6 +1020,9 @@ async def assemble_runtime(
         # The person's own words (P-130): a statement they made can bring her
         # back to it later, instead of only when they write again.
         emotion=emotion,
+        # How long a window has been visible (P-134): the only honest source for
+        # "you have been at this screen a while".
+        presence=presence,
         # The optional rewrite (P-117). The speaker itself checks the profile:
         # offline never calls a provider; the literal corpus line is the fallback.
         model=model,

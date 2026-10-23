@@ -8,7 +8,7 @@ import { useCompanion, initiativeKindLabel } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
 const { presentation, messages, authed, sending, activeRunId, sendChat, cancel, history, error, needsWizard,
-  allowedInitiatives, typingLine, awayLine } = useCompanion();
+  allowedInitiatives, typingLine, awayLine } = useCompanion("float");
 // P-133: the float window has no heading line, so her own status words
 // ("wait, I am in the middle of something" / a slow pause) were invisible here
 // -- the one surface where the person most needs to know she heard them.

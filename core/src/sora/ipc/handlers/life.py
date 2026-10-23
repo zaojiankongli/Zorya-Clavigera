@@ -213,8 +213,38 @@ async def energy_get(ctx: Any, _envelope: Envelope) -> Envelope:
     return make_conversation_event("energy.state", view)
 
 
+async def presence_report(ctx: Any, envelope: Envelope) -> Envelope:
+    """One screen-presence heartbeat (P-134).
+
+    The payload is {`window`: "main"|"float", `visible`: bool}. Answering with
+    the measured stretch keeps the shell from keeping a second copy of the
+    number -- and the number is what the initiative speaker reads, never the
+    raw heartbeat.
+    """
+
+    store = getattr(ctx, "presence", None)
+    if store is None:
+        return make_error("unavailable", "presence not initialized")
+    from sora.ipc.handlers import now_local
+
+    window = str(envelope.payload.get("window") or "")
+    visible = bool(envelope.payload.get("visible"))
+    now = now_local()
+    if not store.report(window, visible=visible, now=now):
+        return make_error("invalid_request", f"unknown window: {window}")
+    return make_conversation_event(
+        "presence.state",
+        {
+            "window": window,
+            "visible": visible,
+            "continuous_minutes": store.continuous_minutes(now),
+        },
+    )
+
+
 HANDLERS = {
     CommandType.LIFE_STATUS: life_status,
+    CommandType.PRESENCE_REPORT: presence_report,
     CommandType.LIFE_OVERRIDE_SET: life_override_set,
     CommandType.LIFE_OVERRIDE_CLEAR: life_override_clear,
     CommandType.LIFE_WORKDAY_SET: life_workday_set,

@@ -325,7 +325,7 @@ export const initiativeReasonText = (reason: string) =>
     state: "时机还没到",
   })[reason] ?? "时机还没到";
 
-export function useCompanion() {
+export function useCompanion(surface: "main" | "float" = "main") {
   const status = ref<CoreStatus | null>(null);
   // P-07 (measured 2026-10-19): when the default WebView2 profile dir is not writable
   // the shell points WebView2 at <data_root>/webview so a window exists at all. That
@@ -1216,6 +1216,7 @@ export function useCompanion() {
   );
   let socket: WebSocket | null = null;
   let timer: number | undefined;
+  let presenceTimer: number | undefined;
   let disposed = false;
   let refreshing = false;
   let endpoint = "";
@@ -1811,8 +1812,32 @@ export function useCompanion() {
   // setInterval calls its callback for its return value never; an async function
   // there is a promise nobody can await, and a rejection inside it would be an
   // unhandled rejection instead of the connection banner `refresh` already sets.
-  onMounted(() => { void refresh(); timer = window.setInterval(() => { void refresh(); }, 2500); });
-  onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
+  // Screen presence (P-134): report whether THIS window is visible, once a
+  // minute and on every visibility change. The observation is the window, not
+  // the person -- no keys, no mouse, no screenshots -- and Core keeps only a
+  // live stretch, never a record. Fail-soft: a missed heartbeat only means she
+  // does not notice how long the screen has been on.
+  async function reportPresence() {
+    if (!authed.value) return;
+    try { await request("presence.report", { window: surface, visible: document.visibilityState === "visible" }); }
+    catch { /* presence is best-effort; it must never disturb a turn */ }
+  }
+  function onVisibility() { void reportPresence(); }
+  onMounted(() => {
+    void refresh();
+    timer = window.setInterval(() => { void refresh(); }, 2500);
+    void reportPresence();
+    presenceTimer = window.setInterval(() => { void reportPresence(); }, 60_000);
+    document.addEventListener("visibilitychange", onVisibility);
+  });
+  onUnmounted(() => {
+    disposed = true;
+    clearInterval(timer);
+    clearInterval(presenceTimer);
+    document.removeEventListener("visibilitychange", onVisibility);
+    socket?.close();
+    stopSpeaking();
+  });
   return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId, typingLine, awayLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
     voiceMuted, voiceReady, ttsState, setVoiceMuted,

@@ -114,6 +114,10 @@ class CoreContext:
         needs: Any | None = None,
         agenda: Any | None = None,
         energy: Any | None = None,
+        # screen presence (P-134): how long a window has been visible. Live
+        # state, never a record about the person -- the handler answers the
+        # heartbeat, the initiative speaker reads the minutes.
+        presence: Any | None = None,
         # her-day slice: the factual record of what she did today; the
         # life.status handler reads it into the card payload.
         life_day: Any | None = None,
@@ -196,6 +200,8 @@ class CoreContext:
         self.agenda = agenda
         # energy-load: the load read face (goals-life §8). No table of its own.
         self.energy = energy
+        # screen presence (P-134): live window-visibility stretches.
+        self.presence = presence
         # her-day slice: 「她的一天」 -- read by life.status for the card.
         self.life_day = life_day
         self.diary = diary

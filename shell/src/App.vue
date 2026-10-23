@@ -63,7 +63,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   typingLine,
   awayLine,
   diaryEntries, diaryToday, diaryError, refreshDiary,
-  send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
+  send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion("main");
 const { active, error: bodyError, switchTo } = useBodySurface("main");
 // P-07: a dismissible notice, not an error -- the app works, it just lost the old
 // WebView2 profile (local state) because the default location was unwritable.
