@@ -90,6 +90,7 @@ async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
             # lines have them; a reply's reason is the message it answers.
             "initiative_reason": m.initiative_reason,
             "initiative_relates_to": m.initiative_relates_to,
+            "initiative_relates_to_text": m.initiative_relates_to_text,
             "initiative_expires_at": m.initiative_expires_at,
             "initiative_wanted_outcome": m.initiative_wanted_outcome,
         }

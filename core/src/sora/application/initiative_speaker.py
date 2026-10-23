@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
@@ -56,6 +57,32 @@ from sora.persona.initiatives import (
 from sora.ports.clock import Clock, SystemClock
 
 logger = logging.getLogger(__name__)
+
+
+@dataclass(frozen=True, slots=True)
+class Candidate:
+    """One real-world reason to speak, with the ruler's elements filled in.
+
+    ``relates_to`` is the id stored on the message (P-125);
+    ``relates_to_text`` is the same thing said in words (P-127). The text is
+    resolved by whichever producer still holds the source row -- afterwards
+    the id alone survives, and an id is not a sentence a person can read.
+    """
+
+    trigger: str
+    signal: tuple[str, int] | None
+    episode: str
+    relates_to: str | None
+    relates_to_text: str | None
+    expires_at: str | None
+
+
+#: What the tooltip says for `life.reflection` (P-127). The reflection's own
+#: text is private inner life: it does not leave the server by default, so the
+#: readable form names the KIND of thing she was thinking about and never the
+#: content. The alternative -- copying her note into a chat tooltip -- would be
+#: the private space leaking one row at a time.
+REFLECTION_RELATES_TEXT = "她最近在想的一件事"
 
 #: The ruler's windows, as decision thresholds (docs/persona/initiatives.json ✓).
 #: They measure SILENCE, never a mood: they say when a trigger may fire.
@@ -295,6 +322,7 @@ class InitiativeSpeaker:
         used_today: int,
         episodes: dict[str, str],
         relates_to: str | None = None,
+        relates_to_text: str | None = None,
         expires_at: str | None = None,
     ) -> dict[str, Any] | None:
         """Write the line into the conversation and remember that she said it."""
@@ -320,6 +348,7 @@ class InitiativeSpeaker:
             produced_by="initiative",
             initiative_reason=reason,
             initiative_relates_to=relates_to,
+            initiative_relates_to_text=relates_to_text,
             initiative_expires_at=expires_at,
             initiative_wanted_outcome=outcome,
         )
@@ -342,6 +371,7 @@ class InitiativeSpeaker:
                     "status": "complete",
                     "initiative_reason": reason,
                     "initiative_relates_to": relates_to,
+                    "initiative_relates_to_text": relates_to_text,
                     "initiative_expires_at": expires_at,
                     "initiative_wanted_outcome": outcome,
                     # Visible on every event, so a fallback is never silent.
@@ -352,6 +382,7 @@ class InitiativeSpeaker:
             "initiative_id": item.id,
             "initiative_reason": reason,
             "initiative_relates_to": relates_to,
+            "initiative_relates_to_text": relates_to_text,
             "initiative_expires_at": expires_at,
             "initiative_wanted_outcome": outcome,
             "initiative_rewritten": rewritten,
@@ -471,9 +502,7 @@ class InitiativeSpeaker:
             expires_at=_day_end(moment),
         )
 
-    async def _anniversary_candidate(
-        self, now: datetime
-    ) -> tuple[str, Any, str, str | None, str | None] | None:
+    async def _anniversary_candidate(self, now: datetime) -> Candidate | None:
         """A shared date that came around again (audit G-11 / product :128).
 
         Only rows that already exist: a landmark the person recorded whose
@@ -497,18 +526,19 @@ class InitiativeSpeaker:
             landmark_id = str(item.get("landmark_id") or "")
             if not landmark_id:
                 continue
-            return (
-                "agenda.anniversary",
-                None,
-                f"{landmark_id}:{now.year}",
-                landmark_id,
-                _day_end(now),
+            return Candidate(
+                trigger="agenda.anniversary",
+                signal=None,
+                episode=f"{landmark_id}:{now.year}",
+                relates_to=landmark_id,
+                # The label is the WORDS the person used for that day. The id
+                # tells nobody anything; this line is what the tooltip shows.
+                relates_to_text=str(item.get("label") or "").strip() or None,
+                expires_at=_day_end(now),
             )
         return None
 
-    async def _commitment_candidate(
-        self, now: datetime
-    ) -> tuple[str, Any, str, str | None, str | None] | None:
+    async def _commitment_candidate(self, now: datetime) -> Candidate | None:
         """An open commitment whose date has arrived (product :128 :129).
 
         The source is the agenda's own projection of prospective_intentions --
@@ -534,18 +564,21 @@ class InitiativeSpeaker:
             intention_id = str(item.get("id") or "")
             if not intention_id:
                 continue
-            return (
-                "memory.pending_commitment",
-                None,
-                f"nudge:{intention_id}",
-                intention_id,
-                (due + timedelta(days=COMMITMENT_GRACE_DAYS)).isoformat(),
+            return Candidate(
+                trigger="memory.pending_commitment",
+                signal=None,
+                episode=f"nudge:{intention_id}",
+                relates_to=intention_id,
+                # The person put this promise down in their own words; the
+                # tooltip repeats those words, not the row id.
+                relates_to_text=(
+                    str(item.get("title") or item.get("action") or "").strip() or None
+                ),
+                expires_at=(due + timedelta(days=COMMITMENT_GRACE_DAYS)).isoformat(),
             )
         return None
 
-    async def _reflection_candidate(
-        self, now: datetime
-    ) -> tuple[str, Any, str, str | None, str | None] | None:
+    async def _reflection_candidate(self, now: datetime) -> Candidate | None:
         """A thought she recorded recently and has not said out loud.
 
         The source is her OWN reflection row (evidence-backed, active, not a
@@ -568,18 +601,18 @@ class InitiativeSpeaker:
             reflection_id = str(row.get("reflection_id") or "")
             if not reflection_id:
                 continue
-            return (
-                "life.reflection",
-                None,
-                f"reflection:{reflection_id}",
-                reflection_id,
-                (recorded + timedelta(days=3)).isoformat(),
+            return Candidate(
+                trigger="life.reflection",
+                signal=None,
+                episode=f"reflection:{reflection_id}",
+                relates_to=reflection_id,
+                # Deliberately NOT row["text"]: see REFLECTION_RELATES_TEXT.
+                relates_to_text=REFLECTION_RELATES_TEXT,
+                expires_at=(recorded + timedelta(days=3)).isoformat(),
             )
         return None
 
-    async def _candidate_trigger(
-        self, *, now: datetime
-    ) -> tuple[str, Any, str, str | None, str | None] | None:
+    async def _candidate_trigger(self, *, now: datetime) -> Candidate | None:
         """The first real-world candidate, most meaningful first.
 
         A shared date outranks a due commitment: both are rarer and more
@@ -652,11 +685,12 @@ class InitiativeSpeaker:
         if silence_minutes >= CANDIDATE_MIN_SILENCE_MIN:
             candidate = await self._candidate_trigger(now=now)
             if candidate is not None:
-                trigger, signal, episode, relates_to, expires_at = candidate
-                picked = _pick(trigger, signal, episode)
+                picked = _pick(
+                    candidate.trigger, candidate.signal, candidate.episode
+                )
                 if picked is not None:
                     item, line = picked
-                    episodes[trigger] = episode
+                    episodes[candidate.trigger] = candidate.episode
                     return await self._write(
                         item=item,
                         line=line,
@@ -665,8 +699,9 @@ class InitiativeSpeaker:
                         day=day,
                         used_today=used_today,
                         episodes=episodes,
-                        relates_to=relates_to,
-                        expires_at=expires_at,
+                        relates_to=candidate.relates_to,
+                        relates_to_text=candidate.relates_to_text,
+                        expires_at=candidate.expires_at,
                     )
 
         decision = self._time_trigger(

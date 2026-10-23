@@ -99,6 +99,9 @@ export type ChatMessage = {
   // The bubble shows the reason inline; the full four live in its tooltip, so
   // the chat stays quiet.
   initiative_relates_to?: string | null;
+  // The related event in words (P-127): the shell has no store to resolve the
+  // id itself, so Core writes the readable form on the row when she speaks.
+  initiative_relates_to_text?: string | null;
   initiative_expires_at?: string | null;
   initiative_wanted_outcome?: string | null;
 };

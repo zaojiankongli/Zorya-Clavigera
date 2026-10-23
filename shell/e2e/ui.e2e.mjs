@@ -326,6 +326,15 @@ async function main() {
     if (!whyTitleAttr || !whyTitleAttr.includes("她想的是")) {
       throw new Error(`the tooltip lost the four elements: ${whyTitleAttr}`);
     }
+    // P-127: the expiry is localised for a person. The boot line expires at the
+    // end of TODAY, so the tooltip must say 今天 -- an ISO timestamp would mean
+    // the shell is still printing Core's machine format.
+    if (!whyTitleAttr.includes("今天")) {
+      throw new Error(`the expiry was not localised: ${whyTitleAttr}`);
+    }
+    if (whyTitleAttr.includes("T00:") || whyTitleAttr.includes("T23:")) {
+      throw new Error(`the tooltip still prints a raw ISO timestamp: ${whyTitleAttr}`);
+    }
     step("a proactive line is visible with its reason and four elements", true);
 
     // 4e. P-33: her private space answers over the REAL WebSocket, and it

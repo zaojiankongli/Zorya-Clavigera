@@ -56,13 +56,30 @@ function whyTitle(message: ChatMessage): string {
   if (message.initiative_wanted_outcome) {
     parts.push(`她想的是：${message.initiative_wanted_outcome}`);
   }
-  if (message.initiative_relates_to) {
-    parts.push(`相关事件：${message.initiative_relates_to}`);
+  // The readable form when Core has it (P-127). The raw id is deliberately NOT
+  // the fallback: `相关事件：4f3a...` is a row key, not something a person can
+  // read, and printing it would only look like an answer. A message written
+  // before the text existed simply has no related-event line.
+  if (message.initiative_relates_to_text) {
+    parts.push(`相关事件：${message.initiative_relates_to_text}`);
   }
-  if (message.initiative_expires_at) {
-    parts.push(`这句话的有效期到：${message.initiative_expires_at}`);
+  const expires = expiryLabel(message.initiative_expires_at);
+  if (expires) {
+    parts.push(`这句话的有效期到：${expires}`);
   }
   return parts.join("\n");
+}
+
+/** An ISO expiry as local readable text; "" when it is absent or unparseable. */
+function expiryLabel(iso?: string | null): string {
+  if (!iso) return "";
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const now = new Date();
+  const sameDay = date.toDateString() === now.toDateString();
+  const time = date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+  if (sameDay) return `今天 ${time}`;
+  return date.toLocaleDateString("zh-CN", { month: "numeric", day: "numeric" }) + ` ${time}`;
 }
 
 function timeLabel(iso?: string): string {

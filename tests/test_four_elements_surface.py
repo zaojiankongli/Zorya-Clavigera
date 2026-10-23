@@ -53,3 +53,30 @@ def test_the_browser_journey_checks_a_real_proactive_line() -> None:
     assert "initiative_expires_at" in journey
     assert "chat-initiative-reason" in journey
     assert "她想的是" in journey
+
+def test_the_tooltip_uses_the_readable_related_event_not_the_row_id() -> None:
+    """P-127: `相关事件：4f3a...` was a row key, not a sentence.
+
+    Core resolves the id to words where the source row lives and stores it on the
+    message; the shell has no store to look it up itself.
+    """
+
+    pane = _read("shell/src/components/ChatPane.vue")
+    assert "initiative_relates_to_text" in pane, (
+        "the tooltip must read the resolved text, not the id"
+    )
+    assert "相关事件：${message.initiative_relates_to}" not in pane, (
+        "the tooltip still prints the raw id"
+    )
+    companion = _read("shell/src/composables/useCompanion.ts")
+    assert "initiative_relates_to_text?: string | null" in companion
+
+
+def test_the_tooltip_localises_the_expiry() -> None:
+    """P-127: an ISO string under 「有效期到」 is a timestamp, not Chinese."""
+
+    pane = _read("shell/src/components/ChatPane.vue")
+    assert "function expiryLabel" in pane
+    assert "这句话的有效期到：${message.initiative_expires_at}" not in pane, (
+        "the tooltip still interpolates the raw ISO string"
+    )

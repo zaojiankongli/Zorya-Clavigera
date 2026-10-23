@@ -151,6 +151,7 @@ INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
 DIARY_MIGRATION_ID = "0055_diary"
 INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
+INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
 CAPABILITY_FINGERPRINT_MIGRATION_ID = "0052_capability_schema_fingerprint"
 SKILL_BODY_FINGERPRINT_MIGRATION_ID = "0053_skill_body_fingerprint"
@@ -213,6 +214,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     DIARY_MIGRATION_ID,
     INITIATIVE_REASON_MIGRATION_ID,
     INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID,
+    INITIATIVE_RELATES_TEXT_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -670,6 +672,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (
             INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID,
             _apply_0057_initiative_four_elements,
+        ),
+        (
+            INITIATIVE_RELATES_TEXT_MIGRATION_ID,
+            _apply_0058_initiative_relates_text,
         ),
     )
 
@@ -2988,6 +2994,24 @@ async def _apply_0057_initiative_four_elements(conn) -> None:  # type: ignore[no
     await _ensure_column(conn, "messages", "initiative_relates_to", "TEXT")
     await _ensure_column(conn, "messages", "initiative_expires_at", "TEXT")
     await _ensure_column(conn, "messages", "initiative_wanted_outcome", "TEXT")
+
+
+async def _apply_0058_initiative_relates_text(conn) -> None:  # type: ignore[no-untyped-def]
+    """What the related event actually WAS, in words (P-127).
+
+    0057 stored the id of the landmark / commitment / reflection a candidate
+    relates to. An id is not a sentence: the tooltip could only print
+    `相关事件：4f3a...`, and the shell has no store to look it up. The readable
+    text is resolved at the moment she speaks, while the source row is still at
+    hand, and stored on the message -- the record of what she was referring to
+    has to survive the landmark being taken back.
+
+    Her private reflections are the one source whose text is NOT copied here:
+    inner life does not leave the server by default, so that kind carries a
+    generic phrase instead.
+    """
+
+    await _ensure_column(conn, "messages", "initiative_relates_to_text", "TEXT")
 
 
 async def ensure_diary_tables(conn) -> None:  # type: ignore[no-untyped-def]

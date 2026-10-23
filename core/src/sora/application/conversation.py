@@ -79,6 +79,9 @@ class MessageRow:
     #: The rest of the four elements (product spec :128): the event a candidate
     #: relates to, when it stops being valid, and what she hoped would happen.
     initiative_relates_to: str | None = None
+    #: The readable form of the related event (P-127), resolved where the source
+    #: row lives. The id alone is not a sentence a person can read.
+    initiative_relates_to_text: str | None = None
     initiative_expires_at: str | None = None
     initiative_wanted_outcome: str | None = None
 
@@ -190,6 +193,7 @@ class ConversationStore:
         produced_by: str | None = None,
         initiative_reason: str | None = None,
         initiative_relates_to: str | None = None,
+        initiative_relates_to_text: str | None = None,
         initiative_expires_at: str | None = None,
         initiative_wanted_outcome: str | None = None,
     ) -> str:
@@ -218,11 +222,12 @@ class ConversationStore:
                         (id, conversation_id, role, content, created_at, state_revision,
                          run_id, seq, status, modality, media_assets, produced_by,
                          initiative_reason, initiative_relates_to,
+                         initiative_relates_to_text,
                          initiative_expires_at, initiative_wanted_outcome)
                     VALUES
                         (:id, :cid, :role, :content, :ts, 0, :run_id, :seq, :status,
                          :modality, :assets, :produced_by, :reason, :relates_to,
-                         :expires_at, :wanted_outcome)
+                         :relates_to_text, :expires_at, :wanted_outcome)
                     """
                 ),
                 {
@@ -239,6 +244,7 @@ class ConversationStore:
                     "produced_by": produced_by,
                     "reason": initiative_reason,
                     "relates_to": initiative_relates_to,
+                    "relates_to_text": initiative_relates_to_text,
                     "expires_at": initiative_expires_at,
                     "wanted_outcome": initiative_wanted_outcome,
                 },
@@ -478,8 +484,8 @@ class ConversationStore:
                         """
                         SELECT id, conversation_id, role, content, status, run_id, seq, created_at,
                                modality, media_assets, produced_by, initiative_reason,
-                               initiative_relates_to, initiative_expires_at,
-                               initiative_wanted_outcome
+                               initiative_relates_to, initiative_relates_to_text,
+                               initiative_expires_at, initiative_wanted_outcome
                         FROM messages
                         WHERE conversation_id = :cid
                           AND (:for_model = 0 OR
@@ -517,8 +523,9 @@ class ConversationStore:
                 produced_by=r[10],
                 initiative_reason=r[11],
                 initiative_relates_to=r[12],
-                initiative_expires_at=r[13],
-                initiative_wanted_outcome=r[14],
+                initiative_relates_to_text=r[13],
+                initiative_expires_at=r[14],
+                initiative_wanted_outcome=r[15],
             )
             for r in reversed(rows)
         ]
@@ -773,6 +780,8 @@ class ConversationStore:
                     entry["initiative_reason"] = m.initiative_reason
                 if m.initiative_relates_to:
                     entry["initiative_relates_to"] = m.initiative_relates_to
+                if m.initiative_relates_to_text:
+                    entry["initiative_relates_to_text"] = m.initiative_relates_to_text
                 if m.initiative_expires_at:
                     entry["initiative_expires_at"] = m.initiative_expires_at
                 if m.initiative_wanted_outcome:
