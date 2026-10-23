@@ -12340,3 +12340,41 @@ ruff 全范围 **All checks passed** ✓；全量 pytest **3610 passed, 9 skippe
 **时段之外不说**（也不该说）✓；**同一天只说一次** ✓（被忽略也不再提 ✗）；
 **`rest` 不存在时只看 `social_energy`** ✓（读不到不报「用完了」✓）；
 **没有 e2e / 没做真机目视** ✗。
+## 6.327 她说自己不好受，她过一会儿会回来问一句（2026-10-23，P-130）
+
+标尺里 `mood.low` 挂在 `emotion.user_low` 上 ✓，台词是「你今天话很少。不想说就算了，我在这儿。」✓
+——一句**观察**，不是一句**诊断** ✓。可这条触发**没有接线** ✗。
+
+不接线的风险很具体：**那是一句关于对方的事实断言** ✗。只要有人不开心就说它，会对一个聊了一整天
+的人说「你话很少」✗——**那是读心** ✗。
+
+**这一片**：**两个事实同时为真才说** ✓。①**人真的说过** ✓：新读面
+`AppraisalEmotionStore.recent_user_affect()` ✓ 读 `appraisals` 里 `perspective = 'explicit_user'` 的行 ✓
+（从**他的原话**记下来的 ✓，不是模型猜的心情 ✓）；②**这一天真的安静** ✓：`EnergyStore.load_view()`
+的 `interaction_load` 是 **low** ✓（当天 ≤6 条 ✓）。两条时间纪律 ✓：陈述至少**过了 30 分钟** ✓
+（她的回复已经回应过它 ✓，紧接着再安慰一句是通知不是察觉 ✓）；只在**最近 6 小时**里找 ✓
+（昨天晚上的难过不该今天被当成新的翻出来 ✓）。极性阈值 `<= -0.2` ✓：明确的负面写 -0.7 ✓、
+正负混杂写 0.0 ✓，**0.0 是含糊，不是「他不开心」的理由** ✓。优先级放在**最前** ✓；
+`episode = mood:<appraisal_id>` ✓ 同一句只安慰一次 ✓。
+
+**实现中踩到、并被测试当场抓住的坑**：`appraisals.created_at` 是 UTC 文本 ✓，而 `since` 一开始
+直接用了本地偏移的 `now - 6h` ✓——SQL 里两个 TEXT 按**写下的数字**比，不按它们指的时刻比 ✓
+（`energy.py` 的注释里写过同一个坑 ✓）。结果 2 小时前的陈述被 `created_at >= :since` 过滤掉 ✓，
+候选永远 None ✓，`test_a_quiet_sad_day_brings_her_back_to_it` 当场红 ✓。修法：读面把边界
+`.astimezone(UTC)` 再 isoformat ✓。
+
+**排序纪律（被门抓住的第二步）**：读面一开始按 `created_at DESC, appraisal_id DESC` 取 ✓，`appraisal_id` 是 uuid ✓、与插入**不单调** ✓——`test_order_by_tiebreak_sweep.py` 当场报出**新站点** ✓（不是行号漂移 ✓）。按那道门自己写的修法改成 `rowid DESC` ✓（单调 ✓），**没有加白名单** ✓。
+
+**读数**：新测试 `tests/test_mood_low_candidate.py` **6 项** ✓（安静+难过会说 ✓、**聊一天不说** ✓、
+**5 分钟前不算** ✓、**正面陈述不说** ✓、同一句只一次 ✓、三个常量已声明 ✓）；相关 6 个文件
+**31 passed** ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3616 passed, 9 skipped, 2 warnings in 852.62s (0:14:12)**。
+
+**负对照 A**：删掉「这一天真的安静」这层 ✓ → `test_a_chatty_day_is_not_called_quiet` 红 ✓
+（对聊了一天的人说「你话很少」✓）；改回后 6 passed ✓。**负对照 B**：删掉 30 分钟年龄门槛 ✓ →
+`test_a_statement_from_five_minutes_ago_is_not_a_recollection` 红 ✓；改回后 6 passed ✓。
+
+**边界**：**只认显式情绪词** ✓（`_POS`/`_NEG` 两张词表 ✓；**没有说出口的难过不会触发** ✗，
+这一片不做情绪推断 ✓）；**安静 = 当天消息条数 ≤ 6** ✓ 是**代理指标** ✓ 不是真测量 ✗；
+**30 分钟 / 6 小时是声明的常数** ✓（没量「隔多久问最像人」✗）；**同一句只问一次** ✓
+（被忽略也不再提 ✗）；`mood.low.close` 仍只在「亲密」阶段 ✓（语料自己的窗 ✓）；
+**没有 e2e / 没做真机目视** ✗。

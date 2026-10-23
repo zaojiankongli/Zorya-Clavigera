@@ -1010,6 +1010,9 @@ async def assemble_runtime(
         # Her own load (P-129): a day that used her up can make the sleepy line
         # true instead of just plausible.
         energy=energy,
+        # The person's own words (P-130): a statement they made can bring her
+        # back to it later, instead of only when they write again.
+        emotion=emotion,
         # The optional rewrite (P-117). The speaker itself checks the profile:
         # offline never calls a provider; the literal corpus line is the fallback.
         model=model,

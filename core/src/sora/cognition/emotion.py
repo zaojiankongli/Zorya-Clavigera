@@ -42,6 +42,50 @@ class AppraisalEmotionStore:
                 conn, tool_name=tool_name, ok=ok, error=error
             )
 
+    async def recent_user_affect(
+        self, *, since: datetime, limit: int = 5
+    ) -> list[dict[str, Any]]:
+        """The person's own affect statements after ``since``, newest first.
+
+        Only ``perspective = 'explicit_user'`` rows: those are recorded from words
+        the person actually used (``record_user_affect_statement_on``), not from a
+        model's guess about their mood. A proactive line built on this can say
+        "you said you were unhappy" without inventing the feeling -- the
+        difference between noticing and mind-reading (P-130).
+        """
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT appraisal_id, pleasantness, meaning, created_at "
+                        "FROM appraisals "
+                        "WHERE perspective = 'explicit_user' AND created_at >= :since "
+                        # rowid, not appraisal_id: the id is a uuid, so it is
+                        # non-monotonic with insertion. Two statements recorded in
+                        # the same clock tick would then come back in an arbitrary
+                        # order, and "the newest statement" is the one this read
+                        # exists to find (the sweep in
+                        # tests/test_order_by_tiebreak_sweep.py asks for exactly
+                        # this fix instead of an allowlist entry).
+                        "ORDER BY created_at DESC, rowid DESC LIMIT :lim"
+                    ),
+                    # Stored stamps are UTC. A local-offset bound compares as
+                    # TEXT by its digits, not by the instant it names -- the same
+                    # trap energy.py documents -- so the bound is normalised first.
+                    {"since": since.astimezone(UTC).isoformat(), "lim": max(1, min(limit, 50))},
+                )
+            ).all()
+        return [
+            {
+                "appraisal_id": r[0],
+                "pleasantness": float(r[1]),
+                "meaning": r[2],
+                "created_at": r[3],
+            }
+            for r in rows
+        ]
+
     async def insert_appraisal(
         self,
         *,

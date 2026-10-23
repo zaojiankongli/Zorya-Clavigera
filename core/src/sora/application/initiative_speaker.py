@@ -123,6 +123,18 @@ RETURN_BEFORE_MINUTES = 24 * 60
 #: expired promise would be worse than saying nothing.
 COMMITMENT_GRACE_DAYS = 3
 
+#: A negative affect statement has to be at least this old before she may come
+#: back to it (P-130). Her reply already answered it; a second comfort line
+#: right after her own answer is a notification, not noticing.
+MOOD_MIN_AGE_MINUTES = 30
+#: How far back a statement may be. Past this it is yesterday's news: bringing
+#: it up today would be re-opening something the person has moved past.
+MOOD_LOOKBACK_HOURS = 6
+#: What counts as a negative statement. The recorder writes -0.7 for explicit
+#: negative words and 0.0 when both polarities appear; 0.0 is ambiguous, so it
+#: is not a reason to say someone is unhappy.
+MOOD_NEGATIVE_MAX = -0.2
+
 #: How old an UNDATED intention must be before she may bring it up again
 #: (P-128). The ruler's `memory.recall_pending` line is 「你上次说想去那家店，
 #: 后来去了吗？」 -- a recollection, not a receipt. Asking an hour after the person
@@ -171,6 +183,7 @@ class InitiativeSpeaker:
         temporal: Any | None = None,
         reflection: Any | None = None,
         energy: Any | None = None,
+        emotion: Any | None = None,
         model: Any | None = None,
         rewrite_deadline_s: float = 20.0,
     ) -> None:
@@ -191,6 +204,9 @@ class InitiativeSpeaker:
         # her own state, not a guess about the clock -- the sleepy line may only
         # fire when the load read agrees that there is nothing left today.
         self._energy = energy
+        # The person's own affect statements (P-130): she may come back to
+        # something they said hours ago, but only the words they actually used.
+        self._emotion = emotion
         # The rewrite is OPTIONAL and never the authority (audit G-11): with no
         # model, or on the offline profile, the corpus line is what she says.
         self._model = model
@@ -705,6 +721,66 @@ class InitiativeSpeaker:
             expires_at=_day_end(now),
         )
 
+    async def _mood_candidate(self, now: datetime) -> Candidate | None:
+        """The person said they were unhappy, and the day has stayed quiet.
+
+        The ruler declares ``mood.low`` for ``emotion.user_low`` with lines like
+        「你今天话很少。不想说就算了，我在这儿。」 -- an observation, not a
+        diagnosis. Two facts have to be true for it to be honest (P-130):
+
+        * the person SAID so -- an ``explicit_user`` appraisal with a negative
+          pleasantness, recorded from their own words; and
+        * the day has actually been quiet -- ``interaction_load`` is the low band.
+          Without this half the literal line would claim "you have said very
+          little" to someone who has been talking all day, which is the
+          mind-reading the ruler forbids.
+
+        The statement also has to be at least MOOD_MIN_AGE_MINUTES old: her reply
+        already answered it, and a companion who immediately follows her own
+        answer with a second comfort line is a notification. The lookback keeps
+        yesterday's bad evening from being raised today as if it were new.
+        """
+
+        if self._emotion is None or self._energy is None:
+            return None
+        now_local = now.astimezone()
+        try:
+            rows = await self._emotion.recent_user_affect(
+                since=now - timedelta(hours=MOOD_LOOKBACK_HOURS)
+            )
+        except Exception:  # noqa: BLE001 - an unreadable affect log is quiet
+            return None
+        if not rows:
+            return None
+        try:
+            view = await self._energy.load_view(now=now)
+        except Exception:  # noqa: BLE001 - no load read means no honesty check
+            return None
+        quiet_day = str(view.get("interaction_load") or "") == "low"
+        if not quiet_day:
+            return None
+        youngest = now - timedelta(minutes=MOOD_MIN_AGE_MINUTES)
+        for row in rows:
+            if float(row.get("pleasantness") or 0.0) > MOOD_NEGATIVE_MAX:
+                continue
+            recorded = _parse_instant(row.get("created_at"))
+            if recorded is None or recorded > youngest:
+                continue
+            appraisal_id = str(row.get("appraisal_id") or "")
+            if not appraisal_id:
+                continue
+            return Candidate(
+                trigger="emotion.user_low",
+                signal=None,
+                # One line per statement: the same unhappy sentence must not be
+                # comforted twice, and a second statement is a new episode.
+                episode=f"mood:{appraisal_id}",
+                relates_to=None,
+                relates_to_text=None,
+                expires_at=_day_end(now_local),
+            )
+        return None
+
     async def _candidate_trigger(self, *, now: datetime) -> Candidate | None:
         """The first real-world candidate, most meaningful first.
 
@@ -713,6 +789,9 @@ class InitiativeSpeaker:
         """
 
         for candidate in (
+            # A person who just said they are unhappy outranks a shared date, a
+            # promise, a recollection or her own tiredness (P-130).
+            await self._mood_candidate(now),
             await self._anniversary_candidate(now),
             await self._commitment_candidate(now),
             await self._recall_candidate(now),
