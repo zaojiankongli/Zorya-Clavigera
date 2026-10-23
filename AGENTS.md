@@ -98,7 +98,10 @@ uv run python scripts/shell_build.py
 # 壳的前端契约（改了 shell/src 就跑）：ESLint flat config 在 shell/eslint.config.mjs，
 # 开发时等价命令是 `cd shell; pnpm lint`（= eslint . --max-warnings 0）。
 # 它管的是 build 管不到的那一类：Options API、模板引用写法、非 scoped 样式、
-# 非空断言、`any`。排版类规则刻意不开（见 spec 文档）。
+# 非空断言、`any`，以及**类型感知**的那一类（悬空 promise、`[object Object]` 字符串化、
+# 模板字面量里的 unknown）。排版类规则刻意不开（见 spec 文档）。
+# 注意：`no-unnecessary-type-assertion` 是**故意关掉**的——ESLint 走 .vue shim 会误报，
+# 而 vue-tsc 会拒绝它的 autofix（配置里有理由，tests/test_shell_lint_contract.py 钉着）。
 uv run python scripts/shell_lint.py
 # 浏览器 e2e：真实 Core + 真实 WS + 真实浏览器（改了 shell/ 或协议就跑）
 # 五条旅程都在 perf_all 的门里（e2e_memory / e2e_ui / e2e_appearance /

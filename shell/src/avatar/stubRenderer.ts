@@ -29,7 +29,10 @@ export class StubAvatarRenderer implements AvatarRenderer {
   private raf = 0;
   private t0 = 0;
 
-  async mount(canvas: HTMLCanvasElement): Promise<void> {
+  // The port is async (the real renderer fetches model bytes); this stub has
+  // nothing to await, and returning a resolved promise keeps the two
+  // interchangeable at the call site.
+  mount(canvas: HTMLCanvasElement): Promise<void> {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.t0 = performance.now();
@@ -38,6 +41,7 @@ export class StubAvatarRenderer implements AvatarRenderer {
       this.raf = requestAnimationFrame(loop);
     };
     this.raf = requestAnimationFrame(loop);
+    return Promise.resolve();
   }
 
   apply(state: PresentationState): void {

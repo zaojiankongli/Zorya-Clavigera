@@ -32,7 +32,7 @@ export default withVueTs(
   },
   js.configs.recommended,
   pluginVue.configs["flat/essential"],
-  vueTsConfigs.recommended,
+  vueTsConfigs.recommendedTypeChecked,
   {
     files: ["src/**/*.{ts,vue}"],
     languageOptions: {
@@ -87,6 +87,16 @@ export default withVueTs(
         { prefer: "type-imports", fixStyle: "inline-type-imports" },
       ],
       "@typescript-eslint/no-non-null-assertion": "error",
+
+      // `no-unnecessary-type-assertion` is OFF, with evidence rather than taste.
+      // ESLint's TypeScript service resolves a `.vue` import through the shim in
+      // `src/vite-env.d.ts` (`DefineComponent<{}, {}, any>`), so a prop like
+      // `send: SendFn` arrives as `any` and `reply.payload as unknown as VaultStatus`
+      // LOOKS redundant. vue-tsc resolves the real SFC types and rejects the
+      // "fixed" version: running `--fix` on this rule produced 13 type errors in
+      // `vue-tsc --noEmit` across six components. Two checkers disagree, and the one
+      // that gates the build wins.
+      "@typescript-eslint/no-unnecessary-type-assertion": "off",
 
       // --- General -----------------------------------------------------------
       "no-console": ["warn", { allow: ["warn", "error"] }],

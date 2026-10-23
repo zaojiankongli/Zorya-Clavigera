@@ -23,7 +23,9 @@ const props = defineProps<{
   busy: boolean;
   panelError: string;
   refresh: () => Promise<void> | void;
-  decide: (candidateId: string, accept: boolean) => Promise<unknown> | unknown;
+  // The panel ignores the verdict; `unknown` alone would swallow the union and
+  // erase the "may be async" contract the caller's promise actually carries.
+  decide: (candidateId: string, accept: boolean) => unknown;
 }>();
 
 const kindLabel = initiativeKindLabel;

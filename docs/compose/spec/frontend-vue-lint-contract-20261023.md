@@ -98,8 +98,9 @@ SHELL_LINT_FAILED
 ## Verification（实跑）
 
 ```text
-$ cd shell && pnpm lint                     # = eslint . --max-warnings 0
+$ cd shell && pnpm lint                     # = eslint . --max-warnings 0 (type-aware)
 exit=0                                      # 47 个文件，0 error / 0 warning
+                                            # 5.9s 语法层 → 7.4s 类型感知层（实测，同一台机器）
 
 $ cd shell && pnpm build
 exit=0                                      # vue-tsc --noEmit + vite build 全绿
@@ -118,8 +119,11 @@ PERF_ALL_OK
 $ cd core && uv run pytest ../tests/test_performance_catalog.py ../tests/test_temp_root.py -q
 38 passed
 
-$ cd core && uv run pytest -q          # 全量
-3589 passed, 9 skipped, 2 warnings in 1110.93s (0:18:30)
+$ cd core && uv run pytest ../tests/test_shell_lint_contract.py -q
+5 passed
+
+$ cd core && uv run pytest -q          # 全量（含类型感知层与 test_shell_lint_contract）
+3594 passed, 9 skipped, 2 warnings in 805.60s (0:13:25)
 
 $ cd core && uv run ruff check scripts/shell_lint.py src/sora/performance.py ../tests/test_performance_catalog.py
 All checks passed!   (ruff 0.16.8，与 uv.lock 一致)
@@ -168,8 +172,45 @@ SHELL_UI_E2E_OK               (19 步)
 
 - **没开排版类规则**（见上），也没有引入 Prettier。要开的话是一次全仓 reformat，
   应作为独立一片，并先和现有密排模板的风格决定对齐。
-- **没开类型感知规则**（`recommendedTypeChecked`）。它需要 `projectService` 配置，
-  首次跑明显更慢；本片先保证「结构性错误必红」，类型感知可作为下一片的增量。
+### 4. 类型感知层（`recommendedTypeChecked`）
+
+语法层的 lint 看不见「这个 `String()` 会打印 `[object Object]`」或「这个 promise 没人接」。
+于是又跑了第二条负对照探针（同一份配置换成 `recommendedTypeChecked`），拿到 **23 条**发现，
+其中 15 条是 `no-unnecessary-type-assertion`。逐条看过之后：
+
+**真正的问题（已修）**
+
+| 位置 | 问题 | 修法 |
+|---|---|---|
+| `useCompanion.ts` 1244 | promise 用任意抛出值 `reject(e)` | `reject(e instanceof Error ? e : new Error(String(e)))`——调用方的 `String(e)` 读 `.message`，对象会变 `[object Object]` |
+| `useCompanion.ts` 1359/1363/1633 | `String(p.text)` / `String(p.content)` / `String(payload.transcript)`：载荷是 `Record<string, unknown>`，对象会被打印成 `[object Object]` | 新增 `src/lib/payloadText.ts`：字符串原样、数字/布尔转文本、**对象一律当作「没有文字」**，界面不会显示调试残留 |
+| `useCompanion.ts` 1786 | `setInterval(refresh, 2500)` 传 async 函数：返回的 promise 没人接，里面的失败变成 unhandled rejection | `setInterval(() => { void refresh(); }, 2500)`——失败仍走 `refresh` 自己设的连接横幅 |
+| `stubRenderer.ts` 32 | `async mount()` 里没有 `await` | 改成返回 `Promise.resolve()`，保留端口契约 |
+| `InitiativesPanel.vue` 26 | `Promise<unknown> | unknown`：`unknown` 吞掉整个联合，把「可能是异步」的契约抹平 | 收成 `unknown` |
+| `userFacingError.ts` 43 | `String(cause)` 对非 Error 抛出物打印 `[object Object]` | 新增 `describeUnknownCause`：先试 JSON，失败退回 `Object.prototype.toString` |
+
+**误报（规则关掉，并写明为什么）**
+
+`no-unnecessary-type-assertion` 的 15 条全是误报。ESLint 的 TS service 把 `.vue` 导入解析成
+`vite-env.d.ts` 里的 shim（`DefineComponent<{}, {}, any>`），于是 `send: SendFn` 这样的 prop
+到达时是 `any`，`reply.payload as unknown as VaultStatus` 看起来就"多余"。我先按它的 autofix
+改了一版，`vue-tsc --noEmit` **当场报 13 个类型错误**（6 个组件）——两个检查器互相矛盾，
+而卡住构建的是 vue-tsc。于是**回滚 autofix**、把这条规则 `off`，理由写进配置里。
+
+这一层带来的代价实测：`eslint .` 从 **5.9s → 7.4s**（47 个文件，同一台机器，各跑两遍）。
+门有 600s 硬期限，这个量级不构成理由去放弃它。
+
+**类型感知层的负对照**：写一个 `LintProbe.vue`（`onMounted(() => { load(); })` 悬空 promise
++ `${payload.a}` 模板字符串），门报
+
+```text
+4:1   error  Async function 'load' has no 'await' expression        @typescript-eslint/require-await
+7:3   error  Promises must be awaited, ... or be explicitly marked   @typescript-eslint/no-floating-promises
+7:20  error  Invalid type "unknown" of template literal expression   @typescript-eslint/restrict-template-expressions
+SHELL_LINT_FAILED
+```
+
+这三条**语法层一条都看不见**（`String()`/promise 都是合法语法）。删掉探针后重新 `SHELL_LINT_OK`。
 - **e2e（`shell/e2e/*.mjs`）与 `vendor/cubism`、`src-tauri` 不在 lint 范围**：前者是
   Playwright Node 脚本、后者是 vendored Cubism 与 Rust，不是我们的前端源码。
 - **没有做 UI 视觉验收**：本片只改样式作用域与引用获取方式，页面观感由 `e2e_float`

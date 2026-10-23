@@ -4,6 +4,7 @@ import { appendUtterance, clearUtterances, playEncodedAudio, stopSpeaking } from
 import { stripInjectedFences } from "../security/fence";
 import { describeCoreError, describeRunError } from "../lib/coreErrorText";
 import { describeTechnicalFailure } from "../lib/userFacingError";
+import { payloadText } from "../lib/payloadText";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
 
@@ -1241,7 +1242,10 @@ export function useCompanion() {
     connection.addEventListener("message", onMessage);
     connection.addEventListener("close", onClose);
     try { connection.send(JSON.stringify({ v: 1, revision: 0, id, type, payload })); }
-    catch (e) { cleanup(); reject(e); }
+    // A rejection reason must be an Error: `String(e)` at the call site reads
+    // `.message` and would otherwise render "[object Object]" for a thrown
+    // object. The socket's own failure text is the sentence to keep.
+    catch (e) { cleanup(); reject(e instanceof Error ? e : new Error(String(e))); }
   });
 
   async function request(type: string, payload: Record<string, unknown> = {}) {
@@ -1356,11 +1360,14 @@ export function useCompanion() {
         // the reply starts arriving.
         const runId = (p.run_id as string) || null;
         if (!runId || !activeRunId.value || runId === activeRunId.value) {
-          typingLine.value = String(p.text ?? "") || null;
+          // The line is her own sentence. A non-string payload value is not one,
+          // and String() would render it as "[object Object]" -- so it reads as
+          // "no line" instead of showing that to the user.
+          typingLine.value = payloadText(p.text) || null;
         }
       } else if (reply.type === "conversation.message") {
         const message = messageById(p.id as string);
-        const incoming = p.content == null ? undefined : stripInjectedFences(String(p.content));
+        const incoming = p.content == null ? undefined : stripInjectedFences(payloadText(p.content));
         // ``deferred`` rows are waiting, not an event: the shell renders a
         // parked user message exactly like a sent one.
         const stamped = (p as unknown as { created_at?: string }).created_at;
@@ -1630,7 +1637,7 @@ export function useCompanion() {
         error.value = describeTechnicalFailure("语音识别失败", payload.error);
         return false;
       }
-      const transcript = String(payload.transcript ?? "").trim();
+      const transcript = payloadText(payload.transcript).trim();
       if (!transcript) return false;
       return await sendChat(transcript);
     } catch (e) {
@@ -1783,7 +1790,10 @@ export function useCompanion() {
     }
   }
 
-  onMounted(() => { void refresh(); timer = window.setInterval(refresh, 2500); });
+  // setInterval calls its callback for its return value never; an async function
+  // there is a promise nobody can await, and a rejection inside it would be an
+  // unhandled rejection instead of the connection banner `refresh` already sets.
+  onMounted(() => { void refresh(); timer = window.setInterval(() => { void refresh(); }, 2500); });
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
   return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId, typingLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,

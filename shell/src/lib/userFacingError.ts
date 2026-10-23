@@ -40,8 +40,21 @@ export function technicalDetail(cause: unknown): string {
       ? cause
       : cause instanceof Error
         ? cause.message
-        : String(cause);
+        : // A thrown object has no readable message; JSON keeps its fields visible
+          // instead of "[object Object]" (the value a bare String() would print).
+          describeUnknownCause(cause);
   return raw.trim();
+}
+
+/** A non-Error thrown value, rendered without falling back to "[object Object]". */
+function describeUnknownCause(cause: unknown): string {
+  try {
+    const encoded = JSON.stringify(cause);
+    if (encoded && encoded !== "{}") return encoded;
+  } catch {
+    // A cyclic object cannot be encoded; the constructor name is still honest.
+  }
+  return Object.prototype.toString.call(cause);
 }
 
 /**

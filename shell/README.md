@@ -34,6 +34,9 @@ pnpm lint:fix   # 只自动修可自动修的（类型导入、静态 class 等�
 
 它管 `pnpm build`（只有 `vue-tsc` + `vite`）管不到的那一类问题：
 
+- 悬空 promise（`setInterval(refresh, …)`）、`[object Object]` 字符串化、模板字面量里的 `unknown`
+  —— 这些要**类型信息**才看得见，所以配置用的是 `recommendedTypeChecked`；
+
 - Options API 混进 `<script setup>` 项目、无类型的 props/emits；
 - `ref<T | null>(null)` 拿模板引用（Vue 3.5+ 用 `useTemplateRef`）；
 - `!` 穿过可空字段、`any` 兜底；
