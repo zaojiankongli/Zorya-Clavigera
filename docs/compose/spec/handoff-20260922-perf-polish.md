@@ -12710,3 +12710,34 @@ schema/TS 不承认它存在 ✗（渠道面板一直在用它 ✓）。已声�
 **边界**：**只抓字面量命令名** ✓（抓不到「命令存在、载荷字段名错」✗——那类靠各自单测 ✓）；**只验证了「在忙」与「清除」** ✓
 （其余五个例外的语义没有逐个验证 ✗）；**`gateway.status` 的声明是补账** ✓（没改它的应答类型 ✓，仍是 `gateway.state` ✓）；
 **没有重跑 appearance 旅程** ✗（这一片没新增行 ✓，390px 布局未回归 ✓；但没有当场量 ✗）；**没做真机目视** ✗。
+
+## 6.340 P-132 的六小时闸把一条老旅程按红了（2026-10-24，P-143）
+
+跑全部壳门（`perf_all --component shell`，15 个成员）时，**14 绿 1 红** ✓：`e2e_inner_space` 等
+「我有一句想跟你说」超时 ✗。原因不是新缺陷 ✓，而是 **P-132 的闸打在了老旅程上** ✗——那一场的剧本是
+「她刚记下一句 → 心跳把它变成提议 → 你接受 → 她说出口」 ✓，而 P-132 规定**刚记下的心事不算压着**
+（6 小时 ✓），于是提议永远不会出现 ✓。这不是「测试过时」能带过的 ✓：它说明这条旅程**当时确实被跑过** ✓，
+也说明**闸是对的、剧本要重新安排** ✓。
+
+**修法**：**把闸的阈值做成可配置的策略参数** ✓（`SORA_INNER_SHARE_MIN_AGE_HOURS` ✓，
+**默认仍是 6 小时** ✓）：`sora.config.inner_share_min_age_hours()` ✓（未设/解析不了→退回**声明的常数** ✓，
+负数钳 0 ✓）；`run_inner_share_producer(..., min_age_hours=None)` ✓（None 时用常数 ✓，**既有调用者行为不变** ✓）；
+`app.py` 的 producer 包装把它传进去 ✓；旅程把变量钉成 `0` ✓——理由与 `SORA_PACING=off` 一样 ✓：
+**一条要等六小时才能跑到的接受路径，永远不会在 CI 里跑** ✓。
+
+**读数**：`perf_all --component shell` **15 成员** ✓（修前 14 绿 1 红 ✓，其余成员本轮全绿：shell_lint / shell_build /
+e2e_memory / e2e_busy / e2e_float / e2e_ui / e2e_qq_pairing / e2e_skills / shell_cargo_test / e2e_appearance /
+e2e_life_project / e2e_model_failure / e2e_copresence_shared / verify_shell_visibility ✓）；`e2e_inner_space`
+**31 步** ✓（`INNER_SPACE_E2E_OK` ✓）；`test_inner_share_age_gate` **6 passed** ✓（+2：阈值旋钮 ✓、配置默认与解析 ✓）；
+ruff 全范围 **All checks passed** ✓；全量 pytest **3659 passed, 9 skipped, 2 warnings in 1038.53s (0:17:18)**。
+
+**一处分层修正（这一片自己撞出来的）** ✓：第一版把「未设时退回哪个数」写成了 `from sora.application.life_loop import INNER_SHARE_MIN_AGE_HOURS` ✓——**配置层（L0）向上 import 应用层（L3）** ✗，`test_architecture_layers` 当场红 ✓。
+修法 ✓：**常数搬到 `sora.config`（L0）** ✓，应用层向下 import ✓（名字不变 ✓，既有 import 者不受影响 ✓）——
+「两个数字必须一致」现在由一个定义保证 ✓，而不是两处手抄 ✓。
+
+**负对照（构造的，两条）**：不传 `min_age_hours`（产品默认）→ 刚记下的那条 `report.proposed == 0` ✓
+（这就是旅程原先撞到的行为 ✓）；传 `min_age_hours=0` → 同一条 `report.proposed == 1` ✓（旅程现在走的就是这条 ✓）。
+
+**边界**：**6 小时仍是声明值** ✓（没研究「多久才像压着」✗）；**旋钮只由旅程使用** ✓（不进 IPC / 设置页 ✓，
+但**没有一道门禁止生产配置设成 0** ✗——它需要改环境变量 ✓，属运维动作 ✓）；**旅程不再覆盖「六小时之前不提」** ✓
+（由 `tests/test_inner_share_age_gate.py` 覆盖 ✓，同一份 `now`、同一条闸 ✓）；**没做真机目视** ✗。

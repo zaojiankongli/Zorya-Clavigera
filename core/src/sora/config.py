@@ -116,6 +116,32 @@ def slow_reply_notice_s() -> float:
     return max(0.0, min(value, 600.0))
 
 
+#: The declared default for the private-thought age gate (P-132). It lives at L0 so
+#: the application layer imports it DOWNWARD: the gate and the knob must agree on
+#: one number, and a constant duplicated in two layers drifts.
+INNER_SHARE_MIN_AGE_HOURS = 6
+
+
+def inner_share_min_age_hours() -> float:
+    """How long a private thought must sit before she may offer it (P-132/P-143).
+
+    The product default is 6 hours and it is a DECLARED number, not a measured one
+    (see INNER_SHARE_MIN_AGE_HOURS above): a thought recorded ten minutes ago is
+    being poured out, not held. The override exists for the browser journeys, which
+    cannot wait six hours to reach the accept path -- the same reason
+    SORA_PACING=off exists. It never changes the default.
+    """
+
+    raw = os.environ.get("SORA_INNER_SHARE_MIN_AGE_HOURS", "").strip()
+    if not raw:
+        return float(INNER_SHARE_MIN_AGE_HOURS)
+    try:
+        value = float(raw)
+    except ValueError:
+        return float(INNER_SHARE_MIN_AGE_HOURS)
+    return max(0.0, value)
+
+
 def sealed_boot_enabled() -> bool:
     """Whether a key-less boot WAITS for the vault unlock instead of proceeding (11.6).
 

@@ -114,3 +114,36 @@ async def test_the_gate_is_per_thought_not_per_batch(inner: InnerLifeStore) -> N
 
 def test_the_gate_is_a_declared_constant() -> None:
     assert INNER_SHARE_MIN_AGE_HOURS == 6
+
+async def test_the_threshold_knob_lets_a_journey_reach_the_accept_path(
+    inner: InnerLifeStore,
+) -> None:
+    """P-143: the browser journey cannot wait six hours, so the gate is tunable.
+
+    The DEFAULT stays the product rule (asserted just above); the knob exists for
+    the same reason SORA_PACING=off does -- a journey that had to wait six hours
+    would never run.
+    """
+
+    thought = await inner.add_thought(content="刚想到的一句话")
+    await _age(inner, thought["thought_id"], hours=0)
+    initiatives = _Initiatives()
+    report = await run_inner_share_producer(
+        now=datetime.now(UTC),
+        initiatives=initiatives,
+        inner=inner,
+        min_age_hours=0,
+    )
+    assert report.proposed == 1
+    assert initiatives.proposed
+
+
+def test_the_config_default_is_the_declared_six_hours(monkeypatch) -> None:
+    from sora.config import inner_share_min_age_hours
+
+    monkeypatch.delenv("SORA_INNER_SHARE_MIN_AGE_HOURS", raising=False)
+    assert inner_share_min_age_hours() == float(INNER_SHARE_MIN_AGE_HOURS)
+    monkeypatch.setenv("SORA_INNER_SHARE_MIN_AGE_HOURS", "0")
+    assert inner_share_min_age_hours() == 0.0
+    monkeypatch.setenv("SORA_INNER_SHARE_MIN_AGE_HOURS", "not-a-number")
+    assert inner_share_min_age_hours() == float(INNER_SHARE_MIN_AGE_HOURS)

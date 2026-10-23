@@ -27,6 +27,7 @@ from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any
 
+from sora.config import INNER_SHARE_MIN_AGE_HOURS as DEFAULT_INNER_SHARE_MIN_AGE_HOURS
 from sora.ports.clock import DUE_GRACE, Clock, SystemClock
 
 logger = logging.getLogger(__name__)
@@ -395,7 +396,7 @@ INNER_SHARE_MAX = 1
 #: 心事，下一拍就来提「我有一句想跟你说」，不是压着，是倒出来。所以只有**放过一段
 #: 时间**的那条才会被提；6 小时是**声明的常数**（不是量出来的），写在提新闻的同一处，
 #: 理由与阈值一起可读。
-INNER_SHARE_MIN_AGE_HOURS = 6
+INNER_SHARE_MIN_AGE_HOURS = DEFAULT_INNER_SHARE_MIN_AGE_HOURS
 
 
 def _parsed_instant(value: Any) -> datetime | None:
@@ -421,6 +422,7 @@ async def run_inner_share_producer(
     now: datetime,
     initiatives: Any,
     inner: Any = None,
+    min_age_hours: float | None = None,
 ) -> ProducerReport:
     """她有一句想跟你说（inner-life §6 的「自我分享」那一半）。
 
@@ -440,6 +442,7 @@ async def run_inner_share_producer(
 
     if inner is None or initiatives is None:
         return ProducerReport()
+    hours = INNER_SHARE_MIN_AGE_HOURS if min_age_hours is None else min_age_hours
     try:
         # inner-life §11: 「用户关闭私密内容后，后续主动和普通对话不再使用它」.
         # The proactive path is the one that USED it, so this is where the
@@ -454,7 +457,7 @@ async def run_inner_share_producer(
         return ProducerReport()
     if not thoughts:
         return ProducerReport()
-    threshold = now - timedelta(hours=INNER_SHARE_MIN_AGE_HOURS)
+    threshold = now - timedelta(hours=hours)
     seen = {
         payload.get("thought_id")
         for payload in await initiatives.candidate_payloads(INNER_SHARE_KIND)

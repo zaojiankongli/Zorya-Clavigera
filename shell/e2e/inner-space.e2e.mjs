@@ -104,6 +104,10 @@ const env = {
   // SORA_PACING=off: no reply holds, no pacing coin -- a night run behaves
   // like a day run (see presence/reply_pacing.py).
   SORA_PACING: "off",
+  // P-132 holds a fresh thought back for six hours before she may offer it;
+  // this journey cannot wait that long to reach the accept path, so the gate is
+  // pinned to 0 here (the 6 h rule itself is pinned by tests/test_inner_share_age_gate.py).
+  SORA_INNER_SHARE_MIN_AGE_HOURS: "0",
   TEMP: scratch,
   TMP: scratch,
   TMPDIR: scratch,

@@ -63,6 +63,7 @@ from sora.config import (
     autonomy_budget_limits,
     autonomy_enabled,
     autonomy_policy_from_env,
+    inner_share_min_age_hours,
     resolve_paths,
     sealed_boot_enabled,
 )
@@ -1115,7 +1116,12 @@ async def assemble_runtime(
     # itself still has to leave through the gate.
     async def _run_inner_share(now, initiatives, inner):  # type: ignore[no-untyped-def]
         return await run_inner_share_producer(
-            now=now, initiatives=initiatives, inner=inner
+            now=now,
+            initiatives=initiatives,
+            inner=inner,
+            # 6 h by default; the journeys pin it to 0 so they can reach the
+            # accept path without waiting (P-143).
+            min_age_hours=inner_share_min_age_hours(),
         )
 
     async def _run_goal_wait(now, goals, initiatives):  # type: ignore[no-untyped-def]
