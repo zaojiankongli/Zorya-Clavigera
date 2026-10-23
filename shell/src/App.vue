@@ -61,6 +61,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   refreshInitiatives, decideInitiative,
   lifeSnapshot,
   typingLine,
+  awayLine,
   diaryEntries, diaryToday, diaryError, refreshDiary,
   send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion();
 const { active, error: bodyError, switchTo } = useBodySurface("main");
@@ -160,7 +161,7 @@ function navigate(id: string) {
         <section class="conversation-area" aria-label="对话">
           <div class="conversation-heading"><div><h2>聊聊吧</h2><!-- QQ-style: while she is typing, the line under the name says so (a grey
            line, not a bubble in the conversation). Idle keeps the old subtitle. -->
-<span v-if="responding" class="conversation-typing" data-testid="conversation-typing">{{ typingLine || '早空正在输入…' }}</span><span v-else>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
+<span v-if="responding || awayLine" class="conversation-typing" data-testid="conversation-typing">{{ awayLine || typingLine || '早空正在输入…' }}</span><span v-else>此刻，和你</span></div><span class="connection-state" :data-state="authed ? 'authed' : 'offline'"><span class="status-dot" :class="{ online: authed }" />{{ connectionLabel }}</span></div>
           <!-- The surfaces that hang above the chat. They may not eat the
                chat's room: on a phone they pushed the composer down under the
                navigation, and a chat you cannot write in is not a chat. A

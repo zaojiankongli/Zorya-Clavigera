@@ -52,7 +52,7 @@ from sora.cognition.salience import importance_signal_from_fields
 from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.ports.model import ConversationModel
-from sora.presence.companion_life import reply_hold
+from sora.presence.companion_life import HOLD_BUSY, reply_hold
 from sora.presence.reply_pacing import DAWDLE_REASON, ReplyPacing
 from sora.runtime.context import (
     DEFAULT_CONTEXT_BUDGET_PROFILE_REGISTRY,
@@ -897,6 +897,34 @@ class RunController:
                         "reason": reason,
                     },
                 )
+                # chat.user_interrupt (P-131): the person wrote WHILE she is busy.
+                # Parked is honest but silent -- the message sits there with no
+                # answer and no explanation, which is the "发了消息没反应" shape.
+                # The ruler already has the words for this exact moment
+                # ("等一下，我看完这一段。"), and the shell already renders a
+                # conversation.typing line; the notice says "I am here, I am busy,
+                # I will get to it" without inventing a message row.
+                #
+                # Only the BUSY hold: "resting / off duty" means she is not around
+                # at all, and "等一下，我看完这一段" would be a lie then. A dawdle
+                # park (pacing's coin, no hold) gets no line either -- she is
+                # taking a beat, not busy.
+                if reason == HOLD_BUSY:
+                    from sora.persona.initiatives import slow_reply_notice
+
+                    line = slow_reply_notice()
+                    if line:
+                        try:
+                            await self._emit(
+                                "conversation.typing",
+                                {
+                                    "conversation_id": conversation_id,
+                                    "text": line,
+                                    "reason": HOLD_BUSY,
+                                },
+                            )
+                        except Exception:  # noqa: BLE001 - a notice never breaks the park
+                            logger.debug("busy notice skipped", exc_info=True)
                 return {
                     "conversation_id": conversation_id,
                     "user_message_id": parked,

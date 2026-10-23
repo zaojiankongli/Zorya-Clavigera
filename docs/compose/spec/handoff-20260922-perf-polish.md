@@ -12378,3 +12378,40 @@ ruff 全范围 **All checks passed** ✓；全量 pytest **3610 passed, 9 skippe
 **30 分钟 / 6 小时是声明的常数** ✓（没量「隔多久问最像人」✗）；**同一句只问一次** ✓
 （被忽略也不再提 ✗）；`mood.low.close` 仍只在「亲密」阶段 ✓（语料自己的窗 ✓）；
 **没有 e2e / 没做真机目视** ✗。
+## 6.328 她正在忙，而你正好来找她（2026-10-23，P-131）
+
+标尺里 `self.busy` 挂在 `chat.user_interrupt` 上 ✓，台词是「等一下，我看完这一段。」✓——这句话的意思
+不是「别烦我」，是「我在，我忙完就回」✓。
+
+引擎里**「她忙」这件事早就有** ✓：`reply_hold` 的 busy 会把消息**停**下来（deferred reply ✓），
+消息不丢 ✓、之后一起答 ✓。可**用户那边看到的是一句话发出去、没有回音** ✗——这正是 P-17 记过的
+「发了消息没反应」形状 ✗。
+
+**这一片**：**停下的同时说一句** ✓。busy 停车时额外发一条 `conversation.typing` ✓（带
+`reason="busy"` ✓），文字**取自语料** ✓（`slow_reply_notice()` ✓，与慢首字那条提示**同一来源** ✓，
+不另写一句 ✓）。**只说给 busy** ✓：resting / off-duty 停车是「她根本不在」✓（那时候说「等一下，
+我看完这一段」是假话 ✗）；pacing 抽签的 dawdle 停车也不说 ✓——那只是缓一拍，不是在忙 ✓。
+
+**壳的第二个修**：那行灰字原来只在 `responding`（有 run）时渲染 ✓，而**停车没有 run** ✗——于是新加
+`awayLine` ✓：`reason === "busy"` 的 typing 行进 `awayLine` ✓，渲染判据改成 `responding || awayLine` ✓；
+`conversation.delta` 与 `conversation.run_state` 都会清掉它 ✓（她开始回答时，「等一下」就该消失 ✓）。
+
+**读数**：新测试 `tests/test_busy_notice.py` **3 项** ✓（busy 停车会说且带 `reason` ✓、**没跑 run /
+消息仍是 deferred** ✓、**off-duty 停车不说** ✓、壳在没有 run 时也渲染 ✓）；相关 5 个文件 **39 passed** ✓；
+`pnpm lint` / `pnpm build` exit 0 ✓（22 bundle ✓，`vue-tsc --noEmit` 过 ✓）；ruff 全范围
+**All checks passed** ✓；全量 pytest **3619 passed, 9 skipped, 2 warnings in 721.59s (0:12:01)**。
+
+**负对照 A**（不说）：busy 判断改成 `if False:` → `test_a_busy_park_says_wait_a_moment` 红 ✓；
+改回后 3 passed ✓。**负对照 B**（到处说）：改成 `if True:` → `test_an_off_duty_park_says_nothing` 红 ✓
+（她不在时也说「等一下，我看完这一段」✓）；改回后 3 passed ✓。**负对照 C**（壳的判据）：渲染改回
+`responding` → 壳接线测试红 ✓；改回后 3 passed ✓。
+
+**过程记录**：这一片第一次改 `runs.py` 时，我用「整文件重写」的方式回滚负对照，而 `read` 默认只返回
+2000 行 ✓——文件被截断成 2373 行 ✓，`py_compile` 当场报 `expected except or finally` ✓。
+`git checkout` 恢复后，所有改动改用**定点 edit** 重做 ✓（`runs.py` 3509 行、`+29/−1` ✓）。
+教训与上一片同类：**不要用读到的片段重建整文件** ✓。
+
+**边界**：**只覆盖 busy** ✓（resting / off-duty 停车仍安静 ✓，这一片不替她编句 ✓）；
+**不是消息行** ✓（不进历史 ✓、不进证据 ✓、不新增数据库行 ✓）；**浮窗不显示这行** ✗（状态行只挂主窗 ✓，
+没有补 ✗）；**`until` 没有展示** ✗（停车有预期结束时间 ✓，这一片只用语料句 ✓）；
+**没有 e2e** ✗（要植入 busy override ✓，用 Core 测试 + 壳的静态接线测试 ✓）；**没做真机目视** ✗。

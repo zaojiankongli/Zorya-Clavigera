@@ -407,6 +407,11 @@ export function useCompanion() {
   // Her WORDS for a slow pause (audit G-02): a status line under her name, not
   // a message bubble. Cleared as soon as the first byte (or the run) lands.
   const typingLine = ref<string | null>(null);
+  // The busy line (P-131): she said "wait, I am in the middle of something"
+  // when the person wrote while she was busy. It is NOT tied to a run -- the
+  // message is parked, so there is no run to be responding in -- and it is why
+  // the status line has to render without `responding`.
+  const awayLine = ref<string | null>(null);
   const sending = ref(false);
   const pendingApprovals = ref<ToolApprovalItem[]>([]);
   const lastToolResult = ref<Record<string, unknown> | null>(null);
@@ -1329,6 +1334,9 @@ export function useCompanion() {
       } else if (reply.type === "conversation.delta") {
         // First byte (or the terminal done): the pause is over, stop explaining it.
         typingLine.value = null;
+        // She is answering the parked message now: the "wait" line has done its
+        // job and must not survive next to the answer.
+        awayLine.value = null;
         const id = p.message_id as string;
         let message = messageById(id);
         if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined, at: new Date().toISOString() }; messages.value.push(message); }
@@ -1362,11 +1370,17 @@ export function useCompanion() {
         // not a message: it must not join the history and must vanish the moment
         // the reply starts arriving.
         const runId = (p.run_id as string) || null;
-        if (!runId || !activeRunId.value || runId === activeRunId.value) {
+        const text = payloadText(p.text) || null;
+        if (p.reason === "busy") {
+          // Parked, not running: the person's message is waiting and she has
+          // said so. This line outlives the send (no run exists to own it) and
+          // is cleared by the next reply.
+          awayLine.value = text;
+        } else if (!runId || !activeRunId.value || runId === activeRunId.value) {
           // The line is her own sentence. A non-string payload value is not one,
           // and String() would render it as "[object Object]" -- so it reads as
           // "no line" instead of showing that to the user.
-          typingLine.value = payloadText(p.text) || null;
+          typingLine.value = text;
         }
       } else if (reply.type === "conversation.message") {
         const message = messageById(p.id as string);
@@ -1390,6 +1404,7 @@ export function useCompanion() {
         }
       } else if (reply.type === "conversation.run_state") {
         typingLine.value = null;
+        awayLine.value = null;
         const state = String(p.status);
         if (["complete", "cancelled", "error"].includes(state)) {
           // Terminal events must change the message, not just activeRunId:
@@ -1798,7 +1813,7 @@ export function useCompanion() {
   // unhandled rejection instead of the connection banner `refresh` already sets.
   onMounted(() => { void refresh(); timer = window.setInterval(() => { void refresh(); }, 2500); });
   onUnmounted(() => { disposed = true; clearInterval(timer); socket?.close(); stopSpeaking(); });
-  return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId, typingLine,
+  return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId, typingLine, awayLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
     voiceMuted, voiceReady, ttsState, setVoiceMuted,
     vault, refreshVault, lockVault, unlockVault, startupBlocked, startupBlockReason,
