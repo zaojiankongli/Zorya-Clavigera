@@ -437,6 +437,19 @@ async function main() {
       () => document.body.innerText.includes("core 0.1.1") || document.body.innerText.includes("core e2e"),
       { timeout: 15000 },
     );
+    // P-145: the presence signal gets its product surface here, and the journey
+    // asserts it where a person would look. This is also the only place the read
+    // is proven end to end through the UI: the shell heartbeat -> Core store ->
+    // diag payload -> this row.
+    const presenceRow = page.locator('[data-testid="diag-presence"]');
+    await presenceRow.waitFor({ timeout: 15000 });
+    const presenceText = (await presenceRow.innerText()).replace(/\s+/g, " ").trim();
+    if (!/连续可见 \d+ 分钟/.test(presenceText)) {
+      throw new Error(`the presence row is not a reading: ${presenceText}`);
+    }
+    if (!presenceText.includes("主窗")) {
+      throw new Error(`the main window never reported presence: ${presenceText}`);
+    }
     step("settings: diag", true);
 
     // 6. settings: backup create + verify.

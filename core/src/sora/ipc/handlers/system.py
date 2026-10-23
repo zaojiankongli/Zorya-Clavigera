@@ -146,6 +146,23 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
             clock_state = await watch.state()
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
             clock_state = None
+    # Screen presence (P-145): the signal P-134 added is live-only, and until now
+    # nothing in the product READ it -- a read face nobody surfaces is still
+    # write-only from the user's side. The diagnostic page is the honest minimum:
+    # it is where a person goes to ask "is the app actually seeing this?".
+    presence = None
+    store = getattr(ctx, "presence", None)
+    if store is not None:
+        try:
+            from sora.ipc.handlers import now_local
+
+            now = now_local()
+            presence = {
+                "windows": list(store.windows_seen(now)),
+                "continuous_minutes": store.continuous_minutes(now),
+            }
+        except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            presence = None
     return make_conversation_event(
         "diag.state",
         {
@@ -158,6 +175,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
             "data_dir": ctx.data_dir,
             "uptime_ms": ctx.uptime_ms,
             "clock": clock_state,
+            "presence": presence,
         },
     )
 

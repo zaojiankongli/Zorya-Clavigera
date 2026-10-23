@@ -36,6 +36,20 @@ type DiagState = {
   sqlite_vec: string | null;
   data_dir: string;
   uptime_ms: number;
+  // Screen presence (P-145): null when Core has no store (sealed boot), so the
+  // row can say "not measured" instead of "0 minutes".
+  presence?: { windows: string[]; continuous_minutes: number } | null;
+};
+
+// The windows Core is holding a live stretch for, named the way the person sees
+// them. A window Core has never heard of is shown verbatim -- the surface does
+// not invent a name for it.
+const presenceLine = (presence: DiagState["presence"]): string => {
+  if (!presence) return "还没读到";
+  const windows = presence.windows.length
+    ? presence.windows.map((w) => (w === "main" ? "主窗" : w === "float" ? "浮窗" : w)).join("、")
+    : "没有窗口在报";
+  return `连续可见 ${presence.continuous_minutes} 分钟（${windows}）`;
 };
 
 type CapacityStorage = {
@@ -465,6 +479,9 @@ function fmtTime(iso: string): string {
       <p class="muted">
         {{ diag.data_dir }} · 运行 {{ Math.round(diag.uptime_ms / 1000) }}s · vec
         {{ diag.sqlite_vec ?? "n/a" }}
+      </p>
+      <p class="muted" data-testid="diag-presence">
+        屏幕在场：{{ presenceLine(diag.presence) }}
       </p>
     </template>
   </section>
