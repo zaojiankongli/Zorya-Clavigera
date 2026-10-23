@@ -162,8 +162,23 @@ try {
   // "off duty" -- a REAL hold on its own -- so clearing the busy override would
   // leave the parked message undelivered until morning (by design). This journey
   // is about the busy park; the window is pinned the way the Core fixtures pin it.
-  const workday = await callCore("127.0.0.1", port, token, "life.workday.set", { start: "00:00", end: "23:59" });
-  if (workday.type !== "life.state") throw new Error(`life.workday.set answered ${workday.type}`);
+  // P-146: the schedule is now editable from the card itself, so the journey uses
+  // that entrance rather than a second socket (which the card would never see:
+  // life.state is a reply, not a broadcast).
+  await page.locator("#shared-things-toggle").evaluate((el) => {
+    el.checked = true;
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.locator('[data-testid="life-workday-edit"]').click();
+  await page.locator('[data-testid="life-workday-start"]').fill("00:00");
+  await page.locator('[data-testid="life-workday-end"]').fill("23:59");
+  await page.locator('[data-testid="life-workday-save"]').click();
+  await waitUntil(
+    async () => (await page.locator('[data-testid="life-workday"]').innerText()).includes("00:00–23:59"),
+    15000,
+    "the workday to be saved and shown",
+  );
+  console.log("PASS  the workday is set from the card");
 
   // 1. She is busy -- through the CARD's own control, the path a person takes.
   //    (Setting it from a second socket answers that socket only: life.state is a

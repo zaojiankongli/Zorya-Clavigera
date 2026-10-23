@@ -114,6 +114,57 @@ const untilSuffix = computed(() => {
   return ` · 到 ${when.toLocaleString("zh-CN", { month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })}`;
 });
 
+// Her regular hours (P-146): the card already received `workday` in every
+// life.state payload, and `life.workday.set` existed in the protocol with no
+// caller -- so a person could change her exceptions but never her schedule, and
+// could not even READ the hours her phase is derived from. Editing is here, next
+// to the exceptions that override it, because the two answer one question.
+const editingWorkday = ref(false);
+const draftStart = ref("");
+const draftEnd = ref("");
+const workdayError = ref("");
+
+const workdayLine = computed(() => {
+  const hours = life.value?.workday;
+  return hours ? `${hours.start}–${hours.end}` : "";
+});
+
+function editWorkday() {
+  draftStart.value = life.value?.workday.start ?? "09:00";
+  draftEnd.value = life.value?.workday.end ?? "18:00";
+  workdayError.value = "";
+  editingWorkday.value = true;
+}
+
+async function saveWorkday() {
+  if (!props.authed || saving.value) return;
+  workdayError.value = "";
+  if (!draftStart.value || !draftEnd.value) {
+    workdayError.value = "上下班时间都要填。";
+    return;
+  }
+  if (draftStart.value >= draftEnd.value) {
+    // Local shape check only: Core owns the rule and refuses with its own
+    // sentence, which is rendered below if it does.
+    workdayError.value = "下班时间要晚于上班时间。";
+    return;
+  }
+  saving.value = true;
+  try {
+    const reply = await props.send(
+      "life.workday.set",
+      { start: draftStart.value, end: draftEnd.value },
+      ["life.state"],
+    );
+    life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
+    editingWorkday.value = false;
+  } catch (cause) {
+    workdayError.value = String(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
 
@@ -140,6 +191,26 @@ onMounted(() => void load());
       <span class="life-phase">{{ life.override ?? phaseLabel(life.phase) }}</span>
       <span class="life-summary">{{ life.summary }}{{ untilSuffix }}</span>
     </div>
+    <div class="life-row" data-testid="life-workday">
+      <span class="muted">作息：</span>
+      <span class="life-hours">{{ workdayLine }}</span>
+      <button
+        v-if="!editingWorkday"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-workday-edit"
+        :disabled="saving"
+        @click="editWorkday()"
+      >改作息</button>
+      <template v-else>
+        <input v-model="draftStart" type="time" class="life-time" aria-label="上班时间" data-testid="life-workday-start" />
+        <span class="muted">–</span>
+        <input v-model="draftEnd" type="time" class="life-time" aria-label="下班时间" data-testid="life-workday-end" />
+        <button type="button" class="life-chip life-action" data-testid="life-workday-save" :disabled="saving" @click="saveWorkday()">保存</button>
+        <button type="button" class="life-chip life-action" :disabled="saving" @click="editingWorkday = false">先不</button>
+      </template>
+    </div>
+    <p v-if="workdayError" class="life-error" data-testid="life-workday-error">{{ workdayError }}</p>
     <div v-if="life.today && life.today.length" class="life-row today" data-testid="life-today">
       <span class="muted">她今天：</span>
       <span
@@ -197,6 +268,9 @@ onMounted(() => void load());
 .life-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; display: grid; gap: 6px; font-size: 12px; flex: none; }
 .life-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .life-phase { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
+.life-hours { color: var(--muted); font-variant-numeric: tabular-nums; }
+.life-time { font: inherit; font-size: 11px; padding: 1px 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
+.life-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
 .life-summary { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interests { flex-wrap: wrap; row-gap: 4px; }
 .today { flex-wrap: wrap; row-gap: 4px; }
