@@ -170,6 +170,7 @@ class InitiativeSpeaker:
         agenda: Any | None = None,
         temporal: Any | None = None,
         reflection: Any | None = None,
+        energy: Any | None = None,
         model: Any | None = None,
         rewrite_deadline_s: float = 20.0,
     ) -> None:
@@ -186,6 +187,10 @@ class InitiativeSpeaker:
         # be the thing she opens with -- the words are still the corpus's, the
         # fact ("I have been thinking about something") is hers.
         self._reflection = reflection
+        # Her current load (P-129): a day that has used her up is a fact about
+        # her own state, not a guess about the clock -- the sleepy line may only
+        # fire when the load read agrees that there is nothing left today.
+        self._energy = energy
         # The rewrite is OPTIONAL and never the authority (audit G-11): with no
         # model, or on the offline profile, the corpus line is what she says.
         self._model = model
@@ -664,6 +669,42 @@ class InitiativeSpeaker:
             )
         return None
 
+    async def _energy_candidate(self, now: datetime) -> Candidate | None:
+        """The end of a day that used her up (P-129 / life.energy_low).
+
+        The ruler declares `self.sleepy` for `life.energy_low` at night/late --
+        but "I am tired" is a claim about HER state, and a clock alone cannot
+        make it true. The energy read is the one signal that can: `social_energy`
+        is the reciprocal of how much she has talked today (the corpus line is
+        "I have nothing left for today"), and `cognitive_load` is the `rest`
+        need's own band, so a loaded workday says the same thing from the other
+        side. Either band being `low` is the honest trigger; a quiet day is not
+        "spent", it is quiet, and she says nothing.
+
+        The hour is NOT checked here: the corpus entry's `time_of_day` window
+        owns that, and a rejected pick falls through to the clock lines.
+        """
+
+        if self._energy is None:
+            return None
+        try:
+            view = await self._energy.load_view(now=now)
+        except Exception:  # noqa: BLE001 - an unreadable load means no candidate
+            return None
+        spent = str(view.get("social_energy") or "") == "low" or (
+            str(view.get("cognitive_load") or "") == "low"
+        )
+        if not spent:
+            return None
+        return Candidate(
+            trigger="life.energy_low",
+            signal=None,
+            episode=f"spent:{now.date().isoformat()}",
+            relates_to=None,
+            relates_to_text=None,
+            expires_at=_day_end(now),
+        )
+
     async def _candidate_trigger(self, *, now: datetime) -> Candidate | None:
         """The first real-world candidate, most meaningful first.
 
@@ -676,6 +717,7 @@ class InitiativeSpeaker:
             await self._commitment_candidate(now),
             await self._recall_candidate(now),
             await self._reflection_candidate(now),
+            await self._energy_candidate(now),
         ):
             if candidate is not None:
                 return candidate

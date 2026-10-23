@@ -1007,6 +1007,9 @@ async def assemble_runtime(
         # Her own recent reflections (P-118): a thought she recorded can make
         # her speak first.
         reflection=reflection,
+        # Her own load (P-129): a day that used her up can make the sleepy line
+        # true instead of just plausible.
+        energy=energy,
         # The optional rewrite (P-117). The speaker itself checks the profile:
         # offline never calls a provider; the literal corpus line is the fallback.
         model=model,
