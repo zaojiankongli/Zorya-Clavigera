@@ -8,7 +8,11 @@ import { useCompanion, initiativeKindLabel } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
 
 const { presentation, messages, authed, sending, activeRunId, sendChat, cancel, history, error, needsWizard,
-  allowedInitiatives } = useCompanion();
+  allowedInitiatives, typingLine, awayLine } = useCompanion();
+// P-133: the float window has no heading line, so her own status words
+// ("wait, I am in the middle of something" / a slow pause) were invisible here
+// -- the one surface where the person most needs to know she heard them.
+const statusLine = computed(() => awayLine.value || typingLine.value || "");
 const { state, active, switchTo, clickThrough, pin, error: bodyError } = useBodySurface("float");
 const expanded = ref(false);
 async function drag(event: PointerEvent) {
@@ -47,7 +51,7 @@ const bubbleVisible = computed(() =>
       <span class="bubble-kind">{{ initiativeKindLabel(bubble.kind) }}</span>
       <span class="bubble-reason">{{ bubble.reason }}</span>
     </button>
-    <section v-if="expanded" class="float-conversation" aria-label="桌面对话"><ChatPane :messages="messages" :authed="authed && !needsWizard" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" compact /></section>
+    <section v-if="expanded" class="float-conversation" aria-label="桌面对话"><ChatPane :messages="messages" :authed="authed && !needsWizard" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :status-line="statusLine" compact /></section>
     <button v-else-if="needsWizard" class="float-notice" @click="switchTo('main')">初次见面，去主窗吧</button>
     <p v-else-if="messages.length" class="speech-line" @click="expanded = true">{{ messages[messages.length - 1].content }}</p>
     <p v-if="error || bodyError" class="float-error" role="alert">{{ error || bodyError }}</p>

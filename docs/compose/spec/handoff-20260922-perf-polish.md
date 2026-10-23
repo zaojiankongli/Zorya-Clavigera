@@ -12438,3 +12438,25 @@ ruff 全范围 **All checks passed** ✓；全量 pytest **3623 passed, 9 skippe
 重提** ✓（P-40 记下的**产品决定** ✓，这一片没改 ✗）；**只在提案侧** ✓（她自己的想法照旧不进
 提示 ✓，隐私规则在 `runtime/context.py` ✓，这一片没有放松任何隐私边界 ✓）；**没有 e2e /
 没做真机目视** ✗。
+## 6.330 浮窗也有她的状态行（2026-10-23，P-133）
+
+P-131 让「她正在忙」有一句话可说 ✓，可那句话挂在**主窗**的对话标题里 ✓（`App.vue` 的
+`conversation-heading` ✓）。浮窗（桌面陪伴，380×600 ✓）**只有一个聊天面板、没有标题** ✗——
+同一个状态在**最需要它的那个窗口看不见** ✗；慢首字的「等一下」提示在浮窗里也一样 ✗。
+
+**这一片**：`ChatPane` 收一个**可选**的 `statusLine` ✓，在**输入框上方**渲染成一行灰字 ✓
+（`data-testid="chat-status"` ✓、`role="status"` ✓）；`FloatApp` 传 `awayLine || typingLine` ✓
+（她自己的话优先 ✓）；**没传或空串就什么都不渲染** ✓（`v-if` ✓，主窗不受影响 ✓）。**不是消息** ✓：
+不进日志 ✓、不进历史 ✓、不新增数据库行 ✓。
+
+**读数**：新测试 `tests/test_float_status_line.py` **3 项** ✓（面板声明 + 渲染位置在输入框上方 ✓、
+浮窗真的传了 ✓、空串不渲染 ✓）；`pnpm lint` / `pnpm build` exit 0 ✓（`vue-tsc --noEmit` 过 ✓、
+22 bundle ✓）；`e2e_float` **5 步** ✓（`SHELL_FLOAT_E2E_OK` ✓，composer 在 380×600 里仍可达 ✓，
+无页错误 ✓）；全量 pytest **3626 passed, 9 skipped, 2 warnings in 873.06s (0:14:33)**。
+
+**负对照**：把浮窗的 `:status-line="statusLine"` 去掉 ✓，
+`test_the_float_window_passes_her_own_words_through` 当场红 ✓；补回后 6 passed ✓（含 P-131 的三条 ✓）。
+
+**边界**：**没有 e2e 断言这行真的出现** ✗（要它出现得有「忙 / 慢首字」的真实状态 ✓，`e2e_float` 走
+即时模式 ✓；这一片靠壳的静态接线测试 ✓ + 浮窗旅程不回归 ✓）；**主窗没有改成同一套** ✓（它本来就有 ✓）；
+**长文本会换行** ✓（`overflow-wrap: anywhere` ✓），**没有做省略/截断** ✗；**没做真机目视** ✗。

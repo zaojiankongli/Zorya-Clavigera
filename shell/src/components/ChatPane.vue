@@ -9,6 +9,10 @@ const props = defineProps<{
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
+  // Her own status words when there is no run to show them in (P-133): the
+  // float window has no heading, so 「她在忙 / 等下回你」 would otherwise be
+  // invisible there. Empty/undefined means "say nothing".
+  statusLine?: string;
 }>();
 // The goal card renders through this slot (see App.vue): it has to live INSIDE
 // the log, or it steals the column's height and pushes the composer out of
@@ -238,6 +242,7 @@ async function toggleTalk() {
       </article>
       </template>
     </div>
+    <p v-if="statusLine" class="chat-status" data-testid="chat-status" role="status">{{ statusLine }}</p>
     <form class="composer" @submit.prevent="submit">
       <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
       <div class="composer-actions">
@@ -292,6 +297,9 @@ async function toggleTalk() {
 .chat-time { display: block; color: var(--muted); font-size: 10px; margin: 4px 4px 0; }
 .chat-day { margin: 14px 4px 8px; text-align: center; color: var(--muted); font-size: 11px; }
 .chat-error { margin: 8px 4px 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
+/* Her status words sit above the composer, never in the log: they are not
+   messages and must not join the history when the pane reloads (P-133). */
+.chat-status { flex: none; margin: 0; padding: 0 4px; color: var(--muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer-input { display: block; width: 100%; resize: none; box-sizing: border-box; border: 0; outline: 0; padding: 2px 0; min-height: 56px; max-height: 150px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.7; }
