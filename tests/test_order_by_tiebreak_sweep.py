@@ -106,7 +106,11 @@ KNOWN_SAFE = {
     # or what any of them reports, so a tie has nothing to decide.
     "core/src/sora/capability/skills.py:809": "full list, no limit, no single pick",
     "core/src/sora/cognition/store.py:825": "upserts in place",
-    "core/src/sora/presence/agenda.py:131": "bounded list consumed by iteration",
+    # Renumbered 131 -> 132 on 2026-10-23: P-128 added `created_at` to this
+    # SELECT (the age of an undated promise), which shifted the string node's
+    # line by one. The site itself did not change: still a bounded LIST whose
+    # consumer iterates the rows instead of picking one by position.
+    "core/src/sora/presence/agenda.py:132": "bounded list consumed by iteration",
 }
 # Notes on entries that are NOT here any more, so the removals are not mistaken for
 # accidental deletions:

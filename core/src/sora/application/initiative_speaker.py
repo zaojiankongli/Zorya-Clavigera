@@ -123,6 +123,12 @@ RETURN_BEFORE_MINUTES = 24 * 60
 #: expired promise would be worse than saying nothing.
 COMMITMENT_GRACE_DAYS = 3
 
+#: How old an UNDATED intention must be before she may bring it up again
+#: (P-128). The ruler's `memory.recall_pending` line is 「你上次说想去那家店，
+#: 后来去了吗？」 -- a recollection, not a receipt. Asking an hour after the person
+#: mentioned it would be the same sentence with none of the time in it.
+RECALL_MIN_AGE_HOURS = 24
+
 
 def _day_end(moment: datetime) -> str:
     """The end of the local day a line is valid for (a clock line's expiry)."""
@@ -578,6 +584,52 @@ class InitiativeSpeaker:
             )
         return None
 
+    async def _recall_candidate(self, now: datetime) -> Candidate | None:
+        """An undated plan the person mentioned, old enough to ask about again.
+
+        The ruler has two different recollections and they must not collapse
+        into one: `memory.pending_commitment` is a promise WITH a date (due and
+        within its grace window); `memory.recall_pending` is 「你上次说想去那家
+        店，后来去了吗？」 -- a thing the person said they wanted, with no date
+        attached, which nobody would ever ask about if only dated rows fired.
+
+        The source is the same agenda projection the dated nudge uses: she only
+        ever asks about something the person actually put down, with a lineage
+        row behind it. An intention younger than RECALL_MIN_AGE_HOURS is left
+        alone -- "later" has to have actually passed.
+        """
+
+        if self._agenda is None:
+            return None
+        try:
+            view = await self._agenda.view(now=now)
+        except Exception:  # noqa: BLE001 - a broken read means no candidate
+            return None
+        threshold = now - timedelta(hours=RECALL_MIN_AGE_HOURS)
+        for item in view.get("items") or []:
+            if str(item.get("kind") or "") != "intention":
+                continue
+            if item.get("due_at"):
+                # Dated rows belong to the commitment nudge, including their
+                # grace window and their "overdue is the sweep's job" rule.
+                continue
+            created = _parse_instant(item.get("created_at"))
+            if created is None or created > threshold:
+                continue
+            intention_id = str(item.get("id") or "")
+            if not intention_id:
+                continue
+            text = str(item.get("title") or item.get("action") or "").strip()
+            return Candidate(
+                trigger="memory.recall_pending",
+                signal=None,
+                episode=f"recall:{intention_id}",
+                relates_to=intention_id,
+                relates_to_text=text or None,
+                expires_at=_day_end(now),
+            )
+        return None
+
     async def _reflection_candidate(self, now: datetime) -> Candidate | None:
         """A thought she recorded recently and has not said out loud.
 
@@ -622,6 +674,7 @@ class InitiativeSpeaker:
         for candidate in (
             await self._anniversary_candidate(now),
             await self._commitment_candidate(now),
+            await self._recall_candidate(now),
             await self._reflection_candidate(now),
         ):
             if candidate is not None:

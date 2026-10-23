@@ -105,7 +105,8 @@ class AgendaStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT intention_id, cue, action, due_at, source_evidence_id
+                        SELECT intention_id, cue, action, due_at, source_evidence_id,
+                               created_at
                         FROM prospective_intentions
                         WHERE status = 'open' AND source_evidence_id IS NOT NULL
                         ORDER BY due_at IS NULL, due_at, intention_id
@@ -166,6 +167,10 @@ class AgendaStore:
                     "action": str(row["action"]),
                     "due_at": row["due_at"],
                     "updated_at": None,
+                    # The age of an undated promise is what makes "later" mean
+                    # something: asking about a plan recorded an hour ago is
+                    # not a recollection (P-128).
+                    "created_at": row["created_at"],
                     "source_evidence_id": str(row["source_evidence_id"]),
                     "interruptibility": INTERRUPTIBLE,
                     "timing": TIMING_DUE,

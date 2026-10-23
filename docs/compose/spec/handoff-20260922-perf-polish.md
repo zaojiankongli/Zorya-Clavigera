@@ -12271,3 +12271,40 @@ ruff 全范围 **All checks passed** ✓；`pnpm lint` exit 0 ✓；`pnpm build`
 这是有意的 ✓），**没有"点进去看原行"** ✗；**旧消息不回填** ✗（迁移前写下的主动消息没有这一列 ✓，
 tooltip 少一行而不是印 id ✓）；**有效期仍由 Core 给 ISO 串** ✓，只是壳显示时本地化 ✓，
 **只做了 zh-CN** ✗；**没做真机目视** ✗；e2e 断言的是 tooltip 属性 ✓（不是悬停截图 ✗）。
+## 6.325 她记得你提过、还没定日子的事（2026-10-23，P-128）
+
+标尺里有**两条**「回忆」✓，引擎只接了其中一条 ✓：`memory.pending_commitment` 是**定过日子的
+承诺**（P-116 ✓，`due_at` 到了、在宽限期内才问 ✓）；`memory.recall_pending` 是**你随口说过、
+没有日期的愿望**——「你上次说想去那家店，后来去了吗？」✓——**没有任何路径会说出来** ✗。
+
+原因很具体：两条都用同一份 agenda 投影，而 `_commitment_candidate` 明确 `continue` 掉
+`due_at is None` 的行 ✓（nudge 只问定过日子的 ✓）——于是**没日期的行谁都不读** ✗。
+
+**这一片**：`_recall_candidate` 从**同一份投影**里读 `kind == "intention"` 且 **`due_at` 为空**、
+且 `created_at` 早于 **`RECALL_MIN_AGE_HOURS = 24`** 的行 ✓（「后来」得真的过去 ✓；一小时前
+刚说的愿望被问「后来去了吗」不是回忆，是回执 ✗）；`AgendaStore.view()` 的 intention 项补一列
+`created_at` ✓（年龄只能从这里读 ✓，**不新增表、不新增迁移** ✓）；四要素照旧 ✓
+（`relates_to` = 行 id ✓、`relates_to_text` = **那句愿望的原文** ✓（P-127 的可读文本 ✓，
+tooltip 直接显示 ✓）、`expires_at` = 当天结束 ✓、`episode = recall:<id>` ✓ 同一条只问一次 ✓）；
+阶段门 / 日额度 / 冷却 / 一次一句与别的候选**同一套** ✓，没有第二本规则书 ✓。
+
+**读数**：新测试 `tests/test_recall_candidate.py` **5 项** ✓（投影带年龄 ✓、两天前无日期的愿望
+被问且四要素带着原文 ✓、**一小时前的不算**（负对照 ✓，实际是 `idle.poke` ✓）、**有日期的仍归
+`memory.nudge`** ✓、门槛是声明的 24h 常数 ✓）；相关 7 个文件 **52 passed** ✓；
+ruff 全范围 **All checks passed** ✓；全量 pytest **3606 passed, 9 skipped, 2 warnings in 881.44s (0:14:41)**。
+
+**负对照**：把 24 小时门槛删掉（只留 `created is None`），
+`test_a_plan_from_an_hour_ago_is_not_a_recollection` 当场红 ✓（实际 `memory.recall`，
+期望 `idle.poke`，1 failed / 4 passed ✓）；改回后 5 passed ✓。
+
+**顺带修的编号**：`tests/test_order_by_tiebreak_sweep.py` 的 `KNOWN_SAFE` 把 agenda 那个
+站点按行号登记（131）✓；这一片给它前面的 SELECT 加了一行 ✓，行号变 132 ✓，全量 pytest
+当场报 `new site(s) ... agenda.py:132` ✓。**先核对站点本身没变**（仍是有界列表、按迭代
+消费、不按下标取一条 ✓）再改编号 ✓，没有把「新危险」直接塞进白名单 ✓。
+
+**边界**：**同一条愿望永远只问一次** ✓（`episode` 去重 ✓，被忽略也不再提 ✗；要「过一阵再问」
+得先有「她可以问几次」的产品决定 ✗）；**只认 agenda 投影里的行** ✓（不进
+`prospective_intentions` 的说法不会触发 ✗，这一片**不重新解析聊天原文** ✓）；
+**24 小时是声明的常数、不是学出来的** ✓（没量「隔多久问最像人」✗）；**没有 e2e** ✗
+（全新安装造不出「两天前、无日期」的愿望 ✓）；**`expires_at` 仍是当天结束** ✓，
+**问一句不等于把愿望标记成做过了** ✓；**没做真机目视** ✗。
