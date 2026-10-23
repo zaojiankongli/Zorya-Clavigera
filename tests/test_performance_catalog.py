@@ -24,7 +24,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # to sit 19px below the viewport.
     # 36 + the shell lint contract (2026-10-23): the shell had a build gate but no
     # linter, so the Vue best practices it is written by had nothing checking them.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 37
+    # 37 + the busy-park journey (P-139): every other browser journey runs with
+    # SORA_PACING=off, so the busy notice had no end-to-end proof at all.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 38
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -37,6 +39,8 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "shell-lint",
         "shell-build",
         "shell-e2e",
+        # The busy-park journey: the one browser proof of the P-131 notice.
+        "shell-busy-e2e",
         # The float window (桌面陪伴): a separate entry rendering the chat column in
         # 380x600. Its journey measured the send button 19px BELOW the viewport --
         # unreachable -- so the panel is now measured against the box, not the DOM.

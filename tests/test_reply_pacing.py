@@ -277,3 +277,31 @@ def test_app_builds_the_policy_from_env() -> None:
     ).read_text(encoding="utf-8")
     assert "ReplyPacing.from_env()" in app_source
     assert "pacing=reply_pacing," in app_source
+
+def test_the_park_profile_always_parks_while_busy() -> None:
+    """P-139: journeys need a park that is not a coin flip."""
+
+    from sora.presence.companion_life import HOLD_BUSY
+    from sora.presence.reply_pacing import ReplyPacing
+
+    park = ReplyPacing.from_env({"SORA_PACING": "park"})
+    assert park.holds is True
+    assert park.peek_busy == 0.0
+    for index in range(50):
+        assert park.parks(hold=(HOLD_BUSY, None), seed=f"seed-{index}") is True
+
+
+def test_the_product_profile_still_peeks_sometimes() -> None:
+    """Negative control: the deterministic profile must not leak into production."""
+
+    from sora.presence.companion_life import HOLD_BUSY
+    from sora.presence.reply_pacing import ReplyPacing
+
+    human = ReplyPacing.from_env({})
+    verdicts = {
+        human.parks(hold=(HOLD_BUSY, None), seed=f"seed-{index}")
+        for index in range(200)
+    }
+    assert verdicts == {True, False}, (
+        "the human profile lost its \"about a third find a moment\" half"
+    )

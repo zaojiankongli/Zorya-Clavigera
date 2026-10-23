@@ -423,6 +423,17 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
         # chat column in a 380x600 box. Measured 2026-07-20: its send button sat
         # 19px BELOW the viewport -- unreachable. The journey now measures the box
         # against the viewport instead of asking "is it in the DOM".
+        # Busy park (P-131) could not be proven by any other journey: they all
+        # run with SORA_PACING=off, where nothing is ever parked. This journey
+        # turns the deterministic park profile on and drives the real composer.
+        PerformanceSpec(
+            "shell-busy-e2e",
+            "e2e_busy.py",
+            "a message sent while she is busy is explained, then answered",
+            "shell",
+            True,
+            True,
+        ),
         PerformanceSpec(
             "shell-float-e2e",
             "e2e_float.py",

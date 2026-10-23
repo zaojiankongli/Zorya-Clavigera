@@ -78,10 +78,26 @@ class ReplyPacing:
         return cls(holds=False, peek_busy=0.0, dawdle=0.0)
 
     @classmethod
+    def park(cls) -> ReplyPacing:
+        """Holds are real and the coin always parks while one runs.
+
+        This is the DETERMINISTIC test profile (P-139): with ``human`` about a
+        third of busy messages still find a moment, so a journey that needs to
+        observe a park would be a coin flip -- and one that retries until the
+        coin lands costs a page of retry logic and minutes of CI time. It
+        changes no production behaviour: the app only reaches it through the
+        explicit ``SORA_PACING=park`` switch.
+        """
+
+        return cls(holds=True, peek_busy=0.0, dawdle=0.0)
+
+    @classmethod
     def from_env(cls, env: Mapping[str, str] | None = None) -> ReplyPacing:
         raw = (os.environ if env is None else env).get("SORA_PACING", "").strip().lower()
         if raw in {"off", "0", "false", "instant"}:
             return cls.off()
+        if raw in {"park", "always", "deterministic"}:
+            return cls.park()
         # Unset, "human", "on" -- and anything unrecognized: the product
         # behavior. A typo must not silently turn a person into a switchboard.
         return cls.human()
