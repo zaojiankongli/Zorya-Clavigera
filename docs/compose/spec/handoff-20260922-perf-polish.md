@@ -12526,3 +12526,27 @@ ruff 全范围 **All checks passed** ✓；全量 pytest **3640 passed, 9 skippe
 **边界**：**只证明「字符串在说话侧出现」** ✓——不等于它一定可达 ✓（例如被一个恒 False 的分支挡住 ✓），
 这一片不做执行级证明 ✗；**语料内容是否像人仍归人看** ✓；**`life.activity` 仍是故意不接** ✓
 （要接它得先有「她自己的活动」模型 ✓，产品决定 ✗）；**没有 e2e / 没做真机目视** ✗（静态结构门 ✓）。
+## 6.333 设置里的读数要读，不要猜（2026-10-24，P-136）
+
+「模型与声音」那一栏把四个状态并排放在用户眼前 ✓：对话、每个 profile、语音 / TTS、**实时多模态 /
+Omni** ✓。前三行都来自真实读数 ✓，**Omni 那一行是硬编码的「未配置」** ✗——即使 Omni **已经配置** ✓，
+页面仍然说未配置 ✗。这不是排版问题 ✓：`health.providers.omni` 一直是 `configured` / `disabled` ✓
+（`resolve_provider_status()` 在 Omni 设置存在时就写 configured ✓），壳只是从来没读它 ✗。
+
+**这一片**：`omniLabel` 读 `health.providers.omni` ✓（`configured` → 已配置 ✓、`needs_profile` →
+已设 Key，未开启档位 ✓、`disabled` → 未配置 ✓、其它值原样 ✓）；**还没读到 health 时**说「尚未读取」✓
+而不是猜「未配置」✗。同一栏的「对话」行原本在 health 未到时也会落到「未配置」✗，一并改掉 ✓
+（加载后的映射不变：`disabled` → 离线 ✓）。
+
+**读数**：新测试 `tests/test_provider_readings_honest.py` **3 项** ✓（Omni 读 `providers.omni` ✓、
+不再硬编码 ✓、未读到时不猜 ✓）；`pnpm lint` / `pnpm build` exit 0 ✓（`vue-tsc --noEmit` 过 ✓、
+22 bundle ✓）；`e2e_ui` **19 步全过** ✓（含「设置：diag」与「no page errors」✓，「模型与声音」整栏
+在这条旅程里渲染进 DOM ✓）；全量 pytest **3643 passed, 9 skipped, 2 warnings in 758.60s (0:12:38)**。
+
+**两条负对照**（改回后 3 passed ✓）：① Omni 行改回硬编码 → 两条红 ✓（绑定没了 + 硬编码又回来了 ✓）；
+② 两个 label 的「尚未读取」改成「未配置」→ 一条红 ✓（第一拍就在猜 ✓）。
+
+**边界**：**没有验证 Omni 真的可用** ✓（`configured` 只说明「设置存在」✓，与 `resolve_provider_status`
+语义一致 ✓，**没有连接任何 Provider** ✗——零 Provider 纪律 ✓）；**没有 e2e 断言每一行文字** ✓
+（「已配置时显示已配置」需要真配置 ✓，**没在 CI 里造这个状态** ✗）；profile 行的 `可用 / 未配置` 没改 ✓
+（它本来就是读数 ✓）。

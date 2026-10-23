@@ -124,7 +124,25 @@ const title = computed(() => ({ chat: "和早空在一起", projects: "共同项
 // QQ-style: while a reply is being produced, the line under the conversation name
 // says so. One source of truth (the run id), one place it shows.
 const responding = computed(() => !!activeRunId.value);
-const providerLabel = computed(() => profiles.value.find(p => p.active)?.label || (health.value?.providers.chat?.includes("disabled") ? "离线" : "未配置"));
+// Readings are read, not assumed (P-136). Before the first health read there is
+// no answer yet -- saying 「未配置」 then is a guess, and the same guess was
+// hardcoded for Omni below, where it stayed "未配置" even when Omni WAS
+// configured. Both rows now say what health.providers actually reports.
+const providerLabel = computed(() => {
+  const active = profiles.value.find((p) => p.active)?.label;
+  if (active) return active;
+  const chat = health.value?.providers.chat;
+  if (!chat) return "尚未读取";
+  return chat.includes("disabled") ? "离线" : "未配置";
+});
+const omniLabel = computed(() => {
+  const omni = health.value?.providers.omni;
+  if (!omni) return "尚未读取";
+  if (omni === "configured") return "已配置";
+  if (omni === "needs_profile") return "已设 Key，未开启档位";
+  if (omni.includes("disabled")) return "未配置";
+  return omni;
+});
 const ttsLabel = computed(() => ttsState.value === "configured" ? "已启用 · 回复后自动朗读" : ttsState.value === "needs_profile" ? "已设 API Key，未开启语音档位" : "未启用");
 
 function navigate(id: string) {
@@ -290,7 +308,7 @@ function navigate(id: string) {
               <div class="preference-row"><span>对话</span><span class="muted">{{ providerLabel }}</span></div>
               <div v-for="profile in profiles" :key="String(profile.id)" class="preference-row"><span>{{ profile.label }}</span><span class="muted">{{ profile.active ? '当前' : profile.available ? '可用' : '未配置' }}</span></div>
               <div class="preference-row"><span>语音 / TTS</span><span class="muted">{{ ttsLabel }}</span></div>
-              <div class="preference-row"><span>实时多模态 / Omni</span><span class="muted">未配置</span></div>
+              <div class="preference-row"><span>实时多模态 / Omni</span><span class="muted">{{ omniLabel }}</span></div>
               <p v-if="!voiceReady" class="voice-hint">语音也可直接在下方「自定义 Provider 配置」里填写，保存后自动重启生效；无需手动设环境变量。</p>
               <ProviderConfig :restart="restart" :visible="settingsTab === 'models'" />
             </section>
