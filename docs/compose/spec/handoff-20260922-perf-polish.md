@@ -12497,3 +12497,32 @@ B 去掉 `now - last > STALE_AFTER`，断拍 6 分钟仍算连续 ✓（1 条红
 唯一边界 ✓）；**不跨 Core 重启** ✓（重启从 0 开始 ✓，没有持久化 ✗）；**90 分钟是语料的窗口** ✓，
 **没量过「多少分钟提醒最像人」** ✗；**180+ 不接** ✓；**没有 e2e** ✗（`e2e_float` 是即时模式 ✓，
 等不到 90 分钟 ✓）；**没做真机目视** ✗。
+## 6.332 每条标尺触发器都要有一个归宿（2026-10-24，P-135）
+
+人格审计发现过一类**不会自己报错**的问题 ✓：标尺声明了 **15 个触发器** ✓，引擎里 **5 个根本
+没有路径** ✗——没有任何东西拿语料对照说话侧 ✓，所以缺的那几条只是「没人说」，不是「红了」✗。
+逐条补上（P-116…P-134 ✓）之后，还缺一件**防回退**的东西 ✓：下一次有人往语料里加一条触发器、
+或者改掉某个 producer 的 trigger 字符串，**没有任何门会响** ✗。
+
+**这一片**：一张**归宿表** ✓（`core/src/sora/persona/dispositions.py` ✓，不 import 任何东西 ✓）。
+每个触发器要么 `WIRED_TRIGGERS`（13 条 ✓，说话侧真的能说出来 ✓）、要么 `NOTICE_ONLY_TRIGGERS`
+（`chat.user_interrupt` ✓，语料句被用但不是被挑出来说的 ✓——`slow_reply_notice()` 那句 ✓，
+慢首字 P-109 与忙时停车 P-131 在说 ✓）、要么 `INTENTIONALLY_UNWIRED`（**必须带理由** ✓：
+`life.activity` 的阅读/听歌/发呆在引擎里没有来源 ✓，说了就是编 ✓）。
+
+门检查：语料里每个 trigger **恰好**一个归宿 ✓（新增语料没归类 → 红 ✓）；归宿表里不许有语料已没有的
+trigger ✓（改名留下的孤儿 → 红 ✓）；**说「接线」的字符串必须真在说话侧** ✓（声明了没 producer → 红 ✓）；
+**说「不接线」的不许出现** ✓（真接了不改声明 → 红 ✓）；notice-only 的句子真的读得到 ✓；
+180+ 那个 band 没被冒认 ✓。
+
+**读数**：新测试 `tests/test_trigger_dispositions.py` **5 项** ✓；相关四个文件 **25 passed** ✓；
+ruff 全范围 **All checks passed** ✓；全量 pytest **3640 passed, 9 skipped, 2 warnings in 695.57s (0:11:35)**。
+
+**三条负对照**（改回后 5 passed ✓）：① 从 `WIRED_TRIGGERS` 删掉 `presence.return` →
+`triggers with no disposition: ['presence.return']` ✓；② 把 `life.activity` 加进 `WIRED_TRIGGERS` →
+两条红 ✓（重复声明 + 源码里搜不到 ✓）；③ 把已接的 `presence.return` 放进 `INTENTIONALLY_UNWIRED` →
+两条红 ✓（重复声明 + 说话侧确实有它 ✓）。
+
+**边界**：**只证明「字符串在说话侧出现」** ✓——不等于它一定可达 ✓（例如被一个恒 False 的分支挡住 ✓），
+这一片不做执行级证明 ✗；**语料内容是否像人仍归人看** ✓；**`life.activity` 仍是故意不接** ✓
+（要接它得先有「她自己的活动」模型 ✓，产品决定 ✗）；**没有 e2e / 没做真机目视** ✗（静态结构门 ✓）。

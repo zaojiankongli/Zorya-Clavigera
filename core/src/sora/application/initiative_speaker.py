@@ -59,6 +59,10 @@ from sora.ports.clock import Clock, SystemClock
 logger = logging.getLogger(__name__)
 
 
+#: Every corpus trigger's disposition lives in one place (P-135):
+#: `sora.persona.dispositions` -- the speaker must not contain the names of
+#: triggers it cannot fire, or the 'stale declaration' test cannot work.
+
 @dataclass(frozen=True, slots=True)
 class Candidate:
     """One real-world reason to speak, with the ruler's elements filled in.
