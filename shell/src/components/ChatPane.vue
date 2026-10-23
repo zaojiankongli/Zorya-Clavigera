@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, watch } from "vue";
+import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
 import { ArrowUp, Mic, RotateCcw, Square, User } from "@lucide/vue";
 import { useAppearance } from "../composables/useAppearance";
 import type { ChatMessage } from "../composables/useCompanion";
@@ -10,9 +10,14 @@ const props = defineProps<{
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
 }>();
+// The goal card renders through this slot (see App.vue): it has to live INSIDE
+// the log, or it steals the column's height and pushes the composer out of
+// reach. Declared here so the contract is visible at the component that owns
+// the markup, instead of being discoverable only by reading the caller.
+defineSlots<{ top?: () => unknown }>();
 const { theme } = useAppearance();
 const text = ref("");
-const input = ref<HTMLTextAreaElement | null>(null);
+const input = useTemplateRef<HTMLTextAreaElement>("input");
 const composerHintId = useId();
 const starters = ["聊聊今天发生的小事", "帮我梳理一下思路", "一起安排接下来的计划"];
 async function chooseStarter(starter: string) {
@@ -21,7 +26,7 @@ async function chooseStarter(starter: string) {
   await nextTick();
   input.value?.focus();
 }
-const log = ref<HTMLElement | null>(null);
+const log = useTemplateRef<HTMLElement>("log");
 const follow = ref(true);
 // QQ-style bubble (2026-10-19, the user's own request: 「学习qq那种的」).
 // QQ does not put a loading placeholder bubble in the conversation: the message

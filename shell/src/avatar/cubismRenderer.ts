@@ -239,7 +239,10 @@ export class CubismAvatarRenderer implements AvatarRenderer {
     const renderer = this.model.getRenderer();
     renderer.setMvpMatrix(matrix);
     this.viewport[0] = 0; this.viewport[1] = 0; this.viewport[2] = w; this.viewport[3] = h;
-    renderer.setRenderState(null!, this.viewport);
+    // `null` is the default framebuffer in WebGL; the vendored signature types the
+    // parameter as WebGLFramebuffer only, so it is widened at this one call site
+    // rather than asserting a non-null value that the runtime does not have.
+    renderer.setRenderState(null as unknown as WebGLFramebuffer, this.viewport);
     renderer.drawModel();
     // Liveness hook for the runtime probes (no app code reads it; the e2e gate
     // watches .avatar-stage[data-ready]). Counting in a field avoids a DOM

@@ -54,8 +54,7 @@ const bubbleVisible = computed(() =>
   </main>
 </template>
 
-<style>
-html, body, #app { margin: 0; width: 100%; height: 100%; background: transparent !important; overflow: hidden; }
+<style scoped>
 .float-root { position: relative; width: 100%; height: 100%; padding: 6px; }
 .float-toolbar { position: relative; z-index: 5; display: flex; align-items: center; width: 100%; min-height: 38px; background: #ffffffeb; border: 1px solid #e4ebe5; border-radius: 7px; box-shadow: 0 3px 16px #233b2610; padding: 0 2px; }
 .float-toolbar .icon-button { width: 30px; height: 32px; min-height: 32px; flex-shrink: 1; }

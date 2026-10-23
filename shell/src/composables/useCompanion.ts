@@ -922,7 +922,9 @@ export function useCompanion() {
           };
         })
         .filter((item) => item.text !== "");
-    } catch (cause) {
+    } catch {
+      // A half-read glance card is worse than an empty one: both lists stay
+      // cleared and the next refresh is the recovery path.
       herGoals.value = [];
       herNextSteps.value = [];
     }
@@ -1599,9 +1601,13 @@ export function useCompanion() {
   /** Stop recording, transcribe through Core, and send the same turn. */
   async function stopTalkAndSend(): Promise<boolean> {
     if (!recording.value || !mediaRecorder) return false;
+    // Capture the recorder first: the field is cleared below, and the Promise
+    // executor runs later -- reading the field again there is what forced the
+    // non-null assertions this replaced.
+    const recorder = mediaRecorder;
     const clip = await new Promise<Blob>((resolve) => {
-      mediaRecorder!.onstop = () => resolve(new Blob(recordedChunks, { type: recordedMime }));
-      mediaRecorder!.stop();
+      recorder.onstop = () => resolve(new Blob(recordedChunks, { type: recordedMime }));
+      recorder.stop();
     });
     mediaStream?.getTracks().forEach((track) => track.stop());
     mediaStream = null;

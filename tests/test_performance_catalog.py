@@ -22,13 +22,19 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # (2026-07-20): the QQ channel had no end-to-end gate at all, and the float
     # window (a separate entry) had no journey -- which is how its send button came
     # to sit 19px below the viewport.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 36
+    # 36 + the shell lint contract (2026-10-23): the shell had a build gate but no
+    # linter, so the Vue best practices it is written by had nothing checking them.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 37
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
     # rendered, and nothing noticed because nothing ran it. Every browser journey and
     # the Rust crate are members now, so the component list is pinned, not remembered.
     assert [spec.id for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="shell")] == [
+        # The ESLint contract (2026-10-23): `pnpm build` only type-checks, so
+        # Options API in a <script setup> project, non-null assertions through a
+        # nullable field and unscoped <style> blocks all stayed green.
+        "shell-lint",
         "shell-build",
         "shell-e2e",
         # The float window (桌面陪伴): a separate entry rendering the chat column in
@@ -306,9 +312,10 @@ def test_a_run_that_executes_nothing_does_not_report_ok() -> None:
     """A gate that skipped everything has checked nothing and must not say OK.
 
     ``--quick --component shell`` is exactly this shape: every shell spec is
-    ``long_running``, so the run selects 9 steps, executes 0, and used to print
-    the same ``PERF_ALL_OK`` as a full pass, exiting 0. Reading that as a green
-    shell gate is how round 9's shell work went ungated for a whole round.
+    ``long_running``, so the run selects the whole shell group, executes 0, and
+    used to print the same ``PERF_ALL_OK`` as a full pass, exiting 0. Reading
+    that as a green shell gate is how round 9's shell work went ungated for a
+    whole round.
 
     The JSON report was always honest about it (``skipped`` vs ``passed``); only
     the terminal marker lied, which is the one a person actually reads.

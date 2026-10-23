@@ -7,6 +7,8 @@
     "cubism:build": "tsc -p vendor/cubism/tsconfig.json",
     "dev": "pnpm cubism:build && vite",
     "build": "pnpm cubism:build && vue-tsc --noEmit && vite build",
+    "lint": "eslint . --max-warnings 0",
+    "lint:fix": "eslint . --fix",
     "preview": "vite preview",
     "tauri": "tauri"
   },
@@ -17,11 +19,18 @@
     "vue": "^3.5.13"
   },
   "devDependencies": {
+    "@eslint/js": "^10.0.1",
     "@tauri-apps/cli": "^2",
     "@vitejs/plugin-vue": "^6.0.7",
+    "@vue/eslint-config-typescript": "14.9.0",
+    "eslint": "10.13.0",
+    "eslint-plugin-vue": "10.11.1",
+    "globals": "^17.13.0",
     "playwright": "1.62.0",
     "typescript": "~5.9.3",
+    "typescript-eslint": "8.72.0",
     "vite": "^8.0.16",
+    "vue-eslint-parser": "10.4.0",
     "vue-tsc": "^3.3.5"
   }
 }

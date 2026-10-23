@@ -1,0 +1,14 @@
+/* The float window is transparent on purpose: Tauri opens it with
+   "transparent": true and the desktop must show through the gaps between the
+   toolbar, the model and the speech line. These three selectors are the
+   document shell, not component styles, so they live in a global stylesheet
+   (theme.css is the other one) instead of an unscoped <style> in FloatApp.vue. */
+html,
+body,
+#app {
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  background: transparent !important;
+  overflow: hidden;
+}

@@ -390,6 +390,19 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
             False,
         ),
+        # Long-running like every other shell member: they all need node_modules
+        # (and most of them a real Core), so the quick profile is not a shell gate
+        # at all -- `--quick --component shell` must keep executing zero steps, or
+        # the "a run that executes nothing" guard in test_performance_catalog
+        # loses its subject.
+        PerformanceSpec(
+            "shell-lint",
+            "shell_lint.py",
+            "the shell sources pass the project ESLint contract",
+            "shell",
+            True,
+            True,
+        ),
         PerformanceSpec(
             "shell-build",
             "shell_build.py",

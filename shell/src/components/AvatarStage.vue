@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from "vue";
+import { onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import { RotateCw } from "@lucide/vue";
 import type { CubismAvatarRenderer } from "../avatar/cubismRenderer";
 import type { PresentationState } from "../avatar/types";
@@ -14,7 +14,7 @@ const props = withDefaults(
   defineProps<{ state: PresentationState | null; visible?: boolean }>(),
   { visible: true },
 );
-const canvas = ref<HTMLCanvasElement | null>(null);
+const canvas = useTemplateRef<HTMLCanvasElement>("canvas");
 const loading = ref(true);
 const error = ref("");
 const generation = ref(0);
