@@ -12550,3 +12550,29 @@ Omni** ✓。前三行都来自真实读数 ✓，**Omni 那一行是硬编码�
 语义一致 ✓，**没有连接任何 Provider** ✗——零 Provider 纪律 ✓）；**没有 e2e 断言每一行文字** ✓
 （「已配置时显示已配置」需要真配置 ✓，**没在 CI 里造这个状态** ✗）；profile 行的 `可用 / 未配置` 没改 ✓
 （它本来就是读数 ✓）。
+## 6.334 屏幕在场要有读面，而且 e2e 真的证明它（2026-10-24，P-137）
+
+P-134 加了一个只观测窗口的在场信号 ✓（`presence.report` ✓），但它**只有写没有读** ✗：壳和旅程都
+**没法证明**一次心跳真的到过 Core ✗——一个悄悄不再上报的壳，看起来和「这个人从没打开过窗口」
+**一模一样** ✗；单元测试只能测 store 本身 ✓，测不到真实浏览器里那条心跳到底发没发 ✗。
+
+**这一片**：**读面** ✓——新命令 `presence.status` → `presence.state {windows, continuous_minutes,
+now}` ✓（内容只有窗口名与整分钟数 ✓，协议重新生成 ✓、`PROTOCOL_DRIFT_OK` ✓）；**真浏览器旅程加一步** ✓
+——`e2e_ui` 在引导完成后调用它 ✓，断言 `windows` 里有 `main` ✓、`continuous_minutes` 是数字 ✓。
+
+**这一步当场抓到的真缺陷** ✓：第一次跑 `e2e_ui` 报 **`the main window never reported presence: []`** ✗。
+原因不是测试写错 ✓：壳的 `reportPresence()` 在 `onMounted` 里调 ✓，而它先检查 `authed` ✗——挂载那一刻
+socket 还没认证 ✓，于是**第一次上报被跳过** ✗，下一次要等 **60 秒**的定时器 ✗；一个只开一小会儿的窗口，
+**永远不会被记进在场** ✗。修法 ✓：`watch(authed, ok => { if (ok) void reportPresence(); })` ✓——认证一完成
+就报第一拍 ✓。改后 `e2e_ui` **20 步全过** ✓（19 → 20 ✓）。
+
+**读数**：`tests/test_screen_presence.py` 9 → **11 项** ✓（+2：读命令经真实 handler 的 payload ✓、
+旅程真的读回它 ✓）；`PROTOCOL_DRIFT_OK` ✓；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；
+`e2e_ui` **20 步** ✓（`SHELL_UI_E2E_OK` ✓，真实浏览器 + 真实 Core ✓）；全量 pytest **3645 passed, 9 skipped, 2 warnings in 913.84s (0:15:13)**。
+
+**负对照就是这次实跑** ✓：修 `authed` 之前 e2e 报 `the main window never reported presence: []` ✓；
+修后 20 步全过 ✓——不是构造出来的反例 ✓。
+
+**边界**：**只证明「至少一次心跳到了」** ✓（没证明持续性 ✗；持续性由 store 的 5 分钟过期单测覆盖 ✓）；
+**`continuous_minutes` 在 e2e 里不判具体值** ✓（真实旅程里它必然很小 ✓，断言一个数字只会制造假精确 ✗）；
+**浮窗的 `float` 心跳没在旅程里断言** ✗；**没做真机目视** ✗。

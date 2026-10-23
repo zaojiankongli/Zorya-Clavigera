@@ -254,6 +254,23 @@ async function main() {
     await page.locator("textarea.composer-input").waitFor({ timeout: 20000 });
     step("onboarding wizard completes", true);
 
+    // 3b. Screen presence (P-134/P-137): the shell reports whether its window is
+    // visible, and this read proves a heartbeat actually arrived at the real
+    // Core. Without it the signal is write-only: a shell that silently stopped
+    // reporting would look exactly like a person who never opened the window.
+    const presence = await callCore("127.0.0.1", core.port, core.token, "presence.status", {});
+    if (presence.type !== "presence.state") {
+      throw new Error(`presence.status answered ${presence.type}`);
+    }
+    const seenWindows = presence.payload.windows || [];
+    if (!seenWindows.includes("main")) {
+      throw new Error(`the main window never reported presence: ${JSON.stringify(seenWindows)}`);
+    }
+    if (typeof presence.payload.continuous_minutes !== "number") {
+      throw new Error(`continuous_minutes is not a number: ${presence.payload.continuous_minutes}`);
+    }
+    step("the shell reports screen presence to the real Core", true);
+
     // 4. chat: send -> streamed canned offline reply -> complete.
     // Driven through the same structural hooks memory.e2e.mjs uses: the composer and the
     // send control (an icon button whose accessible name is not stable), and the reply's

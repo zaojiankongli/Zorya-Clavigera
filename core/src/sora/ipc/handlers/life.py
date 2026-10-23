@@ -242,9 +242,35 @@ async def presence_report(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def presence_status(ctx: Any, _envelope: Envelope) -> Envelope:
+    """Read what Core currently measures about screen presence (P-137).
+
+    The report command alone made the signal write-only: no surface and no
+    journey could check that a heartbeat ever arrived, so a shell that silently
+    stopped reporting would look exactly like a person who never opened the
+    window. This read is content-free (window names, a whole-minute count).
+    """
+
+    store = getattr(ctx, "presence", None)
+    if store is None:
+        return make_error("unavailable", "presence not initialized")
+    from sora.ipc.handlers import now_local
+
+    now = now_local()
+    return make_conversation_event(
+        "presence.state",
+        {
+            "windows": list(store.windows_seen(now)),
+            "continuous_minutes": store.continuous_minutes(now),
+            "now": now.isoformat(),
+        },
+    )
+
+
 HANDLERS = {
     CommandType.LIFE_STATUS: life_status,
     CommandType.PRESENCE_REPORT: presence_report,
+    CommandType.PRESENCE_STATUS: presence_status,
     CommandType.LIFE_OVERRIDE_SET: life_override_set,
     CommandType.LIFE_OVERRIDE_CLEAR: life_override_clear,
     CommandType.LIFE_WORKDAY_SET: life_workday_set,

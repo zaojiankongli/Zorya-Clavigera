@@ -174,3 +174,38 @@ def test_the_shell_reports_its_own_window() -> None:
     assert 'useCompanion("main")' in app
     float_app = (SHELL / "FloatApp.vue").read_text(encoding="utf-8")
     assert 'useCompanion("float")' in float_app
+
+def test_the_read_command_answers_what_core_measures() -> None:
+    """Write-only would be a signal no surface or journey could prove."""
+
+    import asyncio
+
+    from sora.ipc.handlers.life import presence_report, presence_status
+    from sora.protocol import Envelope
+
+    class _Ctx:
+        presence = ScreenPresenceStore()
+
+    ctx = _Ctx()
+    report = asyncio.run(
+        presence_report(
+            ctx,
+            Envelope(type="presence.report", payload={"window": "main", "visible": True}),
+        )
+    )
+    assert report.type == "presence.state"
+    assert report.payload["window"] == "main"
+
+    status = asyncio.run(presence_status(ctx, Envelope(type="presence.status", payload={})))
+    assert status.type == "presence.state"
+    assert status.payload["windows"] == ["main"]
+    assert isinstance(status.payload["continuous_minutes"], int)
+
+
+def test_the_browser_journey_reads_the_presence_back() -> None:
+    """The e2e must prove the shell really reported, not just that a unit did."""
+
+    root = Path(__file__).resolve().parents[1]
+    journey = (root / "shell" / "e2e" / "ui.e2e.mjs").read_text(encoding="utf-8")
+    assert "presence.status" in journey
+    assert "windows" in journey

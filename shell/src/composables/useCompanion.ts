@@ -1823,6 +1823,11 @@ export function useCompanion(surface: "main" | "float" = "main") {
     catch { /* presence is best-effort; it must never disturb a turn */ }
   }
   function onVisibility() { void reportPresence(); }
+  // The first report cannot happen on mount: auth has not completed yet, so
+  // `reportPresence` has nothing to send over. Report the moment the socket is
+  // authenticated -- otherwise the first heartbeat waits a whole minute, and a
+  // window opened for a short look would never register at all (P-137).
+  watch(authed, (ok) => { if (ok) void reportPresence(); });
   onMounted(() => {
     void refresh();
     timer = window.setInterval(() => { void refresh(); }, 2500);

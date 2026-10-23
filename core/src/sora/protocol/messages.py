@@ -76,6 +76,10 @@ class CommandType(StrEnum):
     # its windows is visible, and how long that has been true. Chosen over
     # key/mouse telemetry on purpose -- it observes the WINDOW, not the person.
     PRESENCE_REPORT = "presence.report"
+    # The read face (P-137): what Core currently believes about screen presence.
+    # Without it the new signal is write-only -- the shell and the e2e journeys
+    # could not prove a heartbeat ever landed.
+    PRESENCE_STATUS = "presence.status"
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"
     AGREEMENT_SUPERSEDE = "agreement.supersede"
