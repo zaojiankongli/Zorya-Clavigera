@@ -43,6 +43,23 @@ const hasUserSpoken = computed(() =>
 // QQ-style times: a real chat says WHEN. The stamp is Core's created_at for
 // history rows and the arrival time for a message that just reached the window
 // (within a second of Core creating it).
+// The reason is visible under the bubble; the other three candidate elements
+// ride the tooltip (P-125): one small sentence is worth showing, four labelled
+// fields under every bubble would turn a chat into a panel.
+function whyTitle(message: ChatMessage): string {
+  const parts = [`她先开口：${message.initiative_reason ?? ""}`];
+  if (message.initiative_wanted_outcome) {
+    parts.push(`她想的是：${message.initiative_wanted_outcome}`);
+  }
+  if (message.initiative_relates_to) {
+    parts.push(`相关事件：${message.initiative_relates_to}`);
+  }
+  if (message.initiative_expires_at) {
+    parts.push(`这句话的有效期到：${message.initiative_expires_at}`);
+  }
+  return parts.join("\n");
+}
+
 function timeLabel(iso?: string): string {
   if (!iso) return "";
   const date = new Date(iso);
@@ -179,7 +196,12 @@ async function toggleTalk() {
         <!-- Her proactive lines carry the reason she spoke (audit G-11). Only
              those rows have it: a reply's reason is the message it answers, and
              rendering "为什么" on every bubble would be noise. -->
-        <p v-if="row.message.initiative_reason" class="chat-why" data-testid="chat-initiative-reason">她先开口：{{ row.message.initiative_reason }}</p>
+        <p
+          v-if="row.message.initiative_reason"
+          class="chat-why"
+          data-testid="chat-initiative-reason"
+          :title="whyTitle(row.message)"
+        >她先开口：{{ row.message.initiative_reason }}</p>
         <!-- Measured 2026-10-19: Core persists a failed run's assistant row EMPTY, so
              an empty bubble plus a small「未完成」read as "the app ignored me". A run
              error now carries a sentence (RUN_ERROR_TEXT in lib/coreErrorText.ts). -->

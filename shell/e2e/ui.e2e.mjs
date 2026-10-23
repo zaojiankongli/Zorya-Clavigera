@@ -300,6 +300,34 @@ async function main() {
     await userAvatar.waitFor({ timeout: 10000 });
     step("each message is anchored on an avatar", true);
 
+    // 4c2. A proactive line is visible WITH its reason, and the ruler's four
+    // elements survived the protocol (P-114/P-125): the fresh install's boot
+    // greeting is the row that opened the conversation.
+    const snapshot = await callCore("127.0.0.1", core.port, core.token, "core.snapshot", {});
+    const proactive = (snapshot.payload.messages || []).find(
+      (m) => typeof m.initiative_reason === "string" && m.initiative_reason.length > 0,
+    );
+    if (!proactive) {
+      throw new Error("the fresh install has no proactive line in its snapshot");
+    }
+    if (!proactive.initiative_wanted_outcome) {
+      throw new Error("the proactive line lost its wanted outcome (P-125)");
+    }
+    if (!proactive.initiative_expires_at) {
+      throw new Error("the proactive line lost its expiry (P-125)");
+    }
+    const whyLine = page.locator('[data-testid="chat-initiative-reason"]').first();
+    await whyLine.waitFor({ timeout: 10000 });
+    const whyText = await whyLine.innerText();
+    if (!whyText.includes("她先开口")) {
+      throw new Error(`the reason line is not rendered: ${whyText}`);
+    }
+    const whyTitleAttr = await whyLine.getAttribute("title");
+    if (!whyTitleAttr || !whyTitleAttr.includes("她想的是")) {
+      throw new Error(`the tooltip lost the four elements: ${whyTitleAttr}`);
+    }
+    step("a proactive line is visible with its reason and four elements", true);
+
     // 4e. P-33: her private space answers over the REAL WebSocket, and it
     // answers BOTH halves in one read -- what she holds back and what she
     // chose to let out. The card stays out of the way when she has nothing

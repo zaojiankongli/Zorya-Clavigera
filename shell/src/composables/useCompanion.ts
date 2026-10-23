@@ -93,6 +93,13 @@ export type ChatMessage = {
   // bubble can say 「她先开口：你回来了。」 instead of looking self-summoned.
   // Core persists it on the row (migration 0056), so a reload keeps the why.
   initiative_reason?: string | null;
+  // The rest of the ruler's four candidate elements (P-125): the event it
+  // relates to, when it stopped being valid, and what she hoped would happen.
+  // The bubble shows the reason inline; the full four live in its tooltip, so
+  // the chat stays quiet.
+  initiative_relates_to?: string | null;
+  initiative_expires_at?: string | null;
+  initiative_wanted_outcome?: string | null;
 };
 type Reply = { type: string; payload: Record<string, unknown>; reply_to?: string; seq?: number };
 export type StepEvent = {
