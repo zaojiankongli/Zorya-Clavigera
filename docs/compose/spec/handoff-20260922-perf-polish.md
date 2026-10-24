@@ -13286,3 +13286,26 @@ life-project **15 步** ✓；**产物上 ui 24 步 `SHELL_UI_E2E_OK`** ✓（`E
 **边界**：**只有两条旅程真在产物上跑过** ✗（memory ✓、ui ✓）；其余七条**只是接上了开关** ✓，没有在产物上跑 ✗；
 **没有签名、没有干净机安装** ✗；**`_skills-panel` 不需要开关** ✓（它不启动 Core ✓）——这是**分类**不是遗漏 ✓；
 **`qq-pairing` 与 `vault-privacy` 的产物场景没跑** ✗（它们带凭据/加密库依赖 ✓）。
+## 6.364 产物上的旅程成为常规门的一员（2026-10-25，P-167）
+
+P-166 给了每个旅程一个开关 ✓（`SORA_E2E_CORE_EXE` ✓），但**常规门里没人去设它** ✗：产物只在「有人记得」时被跑过 ✓。
+一个只靠记忆执行的检查，等于没有检查 ✓。
+
+**这一片**：新成员 `shell-packaged-journey` ✓（`core/scripts/e2e_ui_packaged.py` ✓）拿产物路径跑**同一条**设置旅程 ✓；
+**两个方向都诚实** ✓——**没有产物** → `PERF_MEMBER_SKIPPED: no packaged Core at …` + 一句「怎么造它」 ✓、退出 0 ✓；
+**产物比源码旧** → `WARNING … this journey measures the OLD build` ✓ + `PACKAGED_JOURNEY_STALE` ✓、照样跑 ✓。
+`perf_all.py` 学会两件事 ✓：**认得跳过标记** ✓（记成 SKIP ✓，不是 PASS ✓）、**认得新的陈旧标记** ✓；跳过摘要改成写**原因** ✓
+（以前一律印「skipped by --quick」✗，把「没有产物」说成「被 --quick 跳过」✗）。
+
+**读数**：`test_packaged_journey_member` + `test_performance_catalog` **21 passed** ✓；单员 `[ ok ] 9.9s / PERF_ALL_OK` ✓；
+`perf_all --component shell` **16 步 196.5s / PERF_ALL_OK** ✓（新增一员、其余 15 不变 ✓）；**无产物时** SKIP +
+`skipped: shell-packaged-journey (PERF_MEMBER_SKIPPED: …)` + `PERF_ALL_NOTHING_RAN`（**整轮失败 ✓，不是假绿 ✓**）✓；
+重建产物后重跑 `[ ok ]` ✓ 且**不再**报陈旧 ✓（mtime 已晚于源码 ✓）；全量 pytest **3741 passed, 9 skipped, 2 warnings in 727.80s (0:12:07)**。
+
+**负对照** ✓：把 runner 里的「认得 `PERF_MEMBER_SKIPPED`」改掉 + 把 exe 挪走 → `[ ok ] e2e_ui_packaged.py … (0.1s)` + `PERF_ALL_OK`
+——**什么都没跑却报绿** ✗。这证明那一行是**承重**的 ✓，不是装饰 ✓。（第一次的负对照改错了地方 ✓：改的是脚本 docstring 里的字符串 ✓，
+而打印那一处没动 ✓，所以还认得 ✓。）
+
+**边界**：**只有 ui 一条旅程在门里跑产物** ✗（其余八条仍只有源码树那一次 ✓）；**跳过就是「没检查」** ✓——没有产物时这一员不证明
+任何事 ✓，而**只有所有选中步骤都跳过**才失败 ✓（部分跳过仍 `PERF_ALL_OK` ✓，摘要里写着 skipped ✓）；**没有签名、没有干净机安装** ✗；
+**产物陈旧时仍然跑** ✓（刻意的 ✓：陈旧产物也证明真事 ✓），代价是这一员**可能**在源码改动后仍绿 ✓，而报告只说「量的不是当前源码」✓。

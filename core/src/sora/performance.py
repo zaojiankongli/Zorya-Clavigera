@@ -450,6 +450,21 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
             True,
         ),
+
+        # P-167: the same journey, driven against the PACKAGED Core. P-166 gave every
+        # journey one switch; nothing in the regular gate ever set it, so the binary a
+        # person installs was exercised only by hand. Honest in both directions: with
+        # no artifact it prints PERF_MEMBER_SKIPPED (recorded as SKIP, never a pass),
+        # and with a stale one it warns and marks PACKAGED_JOURNEY_STALE.
+        PerformanceSpec(
+            "shell-packaged-journey",
+            "e2e_ui_packaged.py",
+            "the settings journey runs against the packaged Core, not the source tree",
+            "shell",
+            True,
+            True,
+            timeout_s=900,
+        ),
         PerformanceSpec(
             "shell-qq-pairing-e2e",
             "e2e_qq_pairing.py",

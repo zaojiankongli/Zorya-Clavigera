@@ -26,7 +26,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # linter, so the Vue best practices it is written by had nothing checking them.
     # 37 + the busy-park journey (P-139): every other browser journey runs with
     # SORA_PACING=off, so the busy notice had no end-to-end proof at all.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 38
+    # 38 + the packaged-Core journey (P-167): the artifact a person installs
+    # had no member of its own -- only a hand-run script.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 39
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -46,6 +48,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         # unreachable -- so the panel is now measured against the box, not the DOM.
         "shell-float-e2e",
         "shell-ui-e2e",
+        # The same journey against the PACKAGED Core (P-167). It skips honestly
+        # (PERF_MEMBER_SKIPPED) when there is no artifact, and marks itself stale
+        # when the artifact is older than the source.
+        "shell-packaged-journey",
         # The QQ pairing journey: adopting an openid must restart Core, because
         # the allowlist is read once at boot. tests/test_qq_adapter.py stayed
         # green through the bug by restarting the adapter itself, so the shell

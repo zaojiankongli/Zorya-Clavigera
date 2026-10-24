@@ -99,6 +99,7 @@ def main() -> int:
 
     failures: list[str] = []
     skipped: list[str] = []
+    skip_reasons: dict[str, str] = {}
     # Members that passed but flagged their own result as not describing the
     # current source (currently: a frozen build older than core/src/sora).
     stale: list[str] = []
@@ -114,6 +115,7 @@ def main() -> int:
             continue
         if args.quick and spec.long_running:
             skipped.append(spec.id)
+            skip_reasons[spec.id] = "quick profile"
             run_results.append(
                 PerformanceRunResult(spec.id, "SKIP", skip_reason="quick profile")
             )
@@ -122,6 +124,27 @@ def main() -> int:
 
         started = time.perf_counter()
         result = run_script(path, PY, ROOT, spec.timeout_s)
+        # A member may decide it CANNOT check anything (no packaged artifact yet).
+        # Exit 0 alone would be recorded as a pass, which is exactly the fake-green
+        # shape this file has been fighting: the member says "skipped", the run says
+        # "skipped", and a run where every selected step skipped still fails below.
+        skip_line = next(
+            (
+                line.strip()
+                for line in (result.stdout or "").splitlines()
+                if line.strip().startswith("PERF_MEMBER_SKIPPED")
+            ),
+            None,
+        )
+        if result.returncode == 0 and skip_line is not None:
+            skipped.append(spec.id)
+            skip_reasons[spec.id] = skip_line
+            run_results.append(
+                PerformanceRunResult(spec.id, "SKIP", skip_reason=skip_line)
+            )
+            print(f"[ SKIP ] {spec.script:<24} {spec.description}", flush=True)
+            print(f"         {skip_line}", flush=True)
+            continue
         elapsed = time.perf_counter() - started
         ok = result.returncode == 0 and not result.timed_out
         run_results.append(
@@ -157,7 +180,10 @@ def main() -> int:
             for line in (result.stdout or "").splitlines():
                 if line.lstrip().startswith("WARNING"):
                     print(f"         ! {line.strip()}")
-            ok_but_stale = "FROZEN_SMOKE_STALE" in (result.stdout or "")
+            ok_but_stale = any(
+                marker in (result.stdout or "")
+                for marker in ("FROZEN_SMOKE_STALE", "PACKAGED_JOURNEY_STALE")
+            )
             if ok_but_stale:
                 stale.append(spec.id)
 
@@ -178,7 +204,10 @@ def main() -> int:
     print()
     print(f"ran {ran} step(s) in {total:.1f}s")
     if skipped:
-        print(f"skipped by --quick: {', '.join(skipped)}")
+        rendered = ", ".join(
+            f"{name} ({skip_reasons.get(name, 'skipped')})" for name in skipped
+        )
+        print(f"skipped: {rendered}")
     if stale:
         # Not a failure: the member proved a real property of a real artifact.
         # But "PERF_ALL_OK" alone would be read as "the current code was
@@ -205,7 +234,7 @@ def main() -> int:
         return 1
     print("PERF_ALL_OK")
     if skipped:
-        print(f"(partial: {len(skipped)} step(s) skipped by --quick)")
+        print(f"(partial: {len(skipped)} step(s) skipped)")
     return 0
 
 
