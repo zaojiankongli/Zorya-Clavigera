@@ -12991,3 +12991,31 @@ exit 0 ✓；全量 pytest **3699 passed, 9 skipped, 2 warnings in 791.05s (0:13
 **边界**：**没有展示重合度** ✓（有意的 ✓），所以「两个版本的措辞有多接近」在界面上**不可读** ✗——只能从「多了/少了」自己判断 ✓；
 **只与当前版对比** ✓：没有「任选两版对比」✗（Core 的 `compare` 支持任意两版 ✓，但界面只给了一个方向 ✓）；**token 是 Core 的分词** ✓
 （界面**原样显示** ✓、不重新分词 ✓）；**没有真机目视** ✗。
+## 6.352 每条命令的归宿（2026-10-24，P-155）
+
+「能力在，入口不在」这条线一连做了九片 ✓（P-142 / P-146 / P-147 / P-148 / P-149 / P-150 / P-152 / P-153 /
+P-154 ✓），每一片都是**先发现、再补** ✓。可是**发现**一直靠人肉扫描 ✗：登记命令 **168** 条 ✓、壳里引用 **121** 条 ✓，
+剩下 **47** 条**没人知道**是「故意没界面」还是「忘了做」✗。
+
+**这一片**：把这张表**钉进测试** ✓（`tests/test_command_surface_inventory.py` ✓），三个「故意没有界面」的桶 ✓：
+`NO_UI_MAINTENANCE` **14** ✓（运维 / CLI / 索引 / 迁移 / 诊断 ✓）、`NO_UI_BY_PUSH` **15** ✓（读的东西随
+`core.snapshot` 推给壳 ✓）、`NO_UI_MODEL_FACING` **12** ✓（模型或运行时自己发起的写 ✓），加 **USER_FACING_GAP：6 条** ✓
+——**这就是待办** ✓：`voice.omni.start/close/interrupt/send_audio` ✓（实时语音会话需要完整设计 ✓）、
+`life.interest.add` ✓（生活卡只显示不能加 ✓）、`culture.meme.add` ✓（梗能看不能记 ✓）。
+
+**门核实** ✓：每条登记命令**要么在壳里出现** ✓、**要么恰好在一个桶里** ✓（悬空 → 红 ✓）；归了类的**仍然确实没接线** ✓
+（补上界面却没挪条目 → 红 ✓，声明过期 ✓）；每条 gap **必须写清缺什么** ✓、四条语音**同时在** ✓（一个设计别走散 ✓）；
+**文档里的数字与代码一致** ✓（登记数 / gap 数 / 故意没有界面数 ✓）。门**不核实**桶里每一项的**理由文字** ✓（人的判断 ✓），
+也不核实「桶选得对不对」✗。
+
+**读数**：`test_command_surface_inventory` **3 passed** ✓；`docs/compose/spec/command-surface-inventory-20261024.md` ✓
+（引用的数字与代码一致 ✓）；ruff 全范围 **All checks passed** ✓；doc_claims **DOC_CLAIMS_OK** ✓；
+全量 pytest **3702 passed, 9 skipped, 2 warnings in 905.87s (0:15:05)**。
+
+**两条负对照** ✓：① 删掉一条归类（`sim.plan`）→ `test_every_command_is_either_reachable_or_classified` 红 ✓
+（悬空 ✓）；② 把已接线的 `life.status` 声明成 no-UI → 同一条红 ✓（过期声明 ✓）；都还原后 3 passed ✓。
+
+**边界**：**只是账本** ✓——6 条 gap 一条都没动 ✗；**「push 桶」的正确性靠人读了一遍 `core.snapshot`** ✓
+（里头确实有 mood / emotions / relationship / identity / reflections / working_memory / presentation ✓），但**没有逐项
+自动化核对** ✗；**壳的「引用」是子串匹配** ✓（注释里提到也算 ✓——真正的调用由 `test_shell_command_names` 的**字面量**扫描管 ✓，
+两者互补 ✓）；**没有真机目视** ✗。
