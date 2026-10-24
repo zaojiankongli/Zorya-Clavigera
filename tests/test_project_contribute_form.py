@@ -46,8 +46,13 @@ def test_both_kinds_reach_core_as_the_person() -> None:
     panel = PANEL.read_text(encoding="utf-8")
     assert '"project.decision.add"' in panel
     assert '"project.question.add"' in panel
-    assert panel.count('actor: "user"') == 2, (
-        "both kinds are written by the person -- the trail says who decided"
+    # P-150 added a third turn (a disagreement) and a settle action, so the count
+    # moved from 2 to 4. The check is still "every write names the person as the
+    # actor" -- it just counts one more turn and the settle call.
+    assert '"project.disagree.add"' in panel
+    assert '"project.disagree.settle"' in panel
+    assert panel.count('actor: "user"') == 4, (
+        "every contribution is written by the person -- the trail says who decided"
     )
 
 
@@ -55,4 +60,6 @@ def test_an_empty_turn_cannot_be_sent() -> None:
     """Core refuses an empty decision; the surface must not pretend otherwise."""
     panel = PANEL.read_text(encoding="utf-8")
     assert "!contributeQuestion.trim()" in panel
-    assert "contributeKind === 'decision' && !contributeOption.trim()" in panel
+    # P-150: a disagreement also needs its position (Core refuses an empty one),
+    # so the guard is now "anything but a question needs the second field".
+    assert "contributeKind !== 'question' && !contributeOption.trim()" in panel

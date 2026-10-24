@@ -12879,3 +12879,26 @@ interests / claims ✓），但**没有任何界面调用它们** ✗：她在�
 这一片让判断**可见** ✓，不可纠正 ✗；**e2e 只看到空态** ✓（新的数据根没有 interests/claims ✓），有内容的渲染只有
 静态测试 ✓，**没有在浏览器里看过一条真 claim** ✗；**有效期只显示，不解释** ✓（过期由 Core 的 `expire_old_claims`
 处理 ✓，面板不判定 ✓）；**没有真机目视** ✗。
+## 6.347 分歧可以记下，也可以收起（2026-10-24，P-150）
+
+§10 把「决定」与「还站着的分歧」分得很清楚 ✓，Core 也有两条命令 ✓（`project.disagree.add` /
+`project.disagree.settle` ✓，各自带规则测试 ✓）——但**壳里没有调用者** ✗：「记一条」只有**取舍**与**问题**
+两个选项 ✗，人没法说「这件事我跟你看法不同」✗；时间线上能看到分歧的行 ✓（P-58 的 `timeline` ✓，`status` 也在 ✓），
+却**没有地方把它收起来** ✗——一处分歧会永远停在「还站着」✗。
+
+**这一片**：「记一条」多一个**一处分歧** ✓（第二个输入框在这个选择下变成「你怎么看？」✓，同一栏不再问「定了哪一个」✗；
+提交按钮对它**要求非空** ✓，Core 拒空的 `topic`/`position` ✓）；时间线上 `kind === 'disagreement' && status === 'open'`
+的行多一个「说开了」✓ → `project.disagree.settle {disagreement_id, actor: "user"}` ✓，成功后重新读项目 ✓；
+**已收起的（`settled`）不再出现按钮** ✓——收起来的分歧不该看起来还站着 ✓。
+
+**读数**：`test_disagreement_surface` + `test_shell_command_names` **7 passed** ✓；`e2e_inner_space` **32 步** ✓
+（`INNER_SPACE_E2E_OK` ✓，31 → 32 ✓：「a disagreement can be recorded, and put to rest」✓，真浏览器走完
+记下 → 点「说开了」→ 按钮消失 ✓）；`pnpm lint` / `pnpm build` exit 0 ✓（`vue-tsc --noEmit` 过 ✓）；
+全量 pytest **3683 passed, 9 skipped, 2 warnings in 778.56s (0:12:58)**。
+
+**负对照** ✓：去掉 `status === 'open'` 这一条 → `test_a_standing_disagreement_can_be_settled_from_the_trail`
+当场红 ✓（收起来的分歧会长得还站着 ✓）；改回 7 passed ✓。
+
+**边界**：**没有「谁说的这一半」** ✓——时间线显示 `kind` 与文本 ✓，但**没有**把 `who` 显示出来 ✗，而分歧恰恰是
+两个人的事 ✓（这是这一片留下的最明显的缺 ✓）；**没有撤回** ✓（记错了只能「说开了」✓，Core 也没有撤回命令 ✗）；
+**同一条分歧只能由人收起** ✓（`actor: "user"` ✓），她自己收起自己那一半的路径没有 ✓；**没有真机目视** ✗。

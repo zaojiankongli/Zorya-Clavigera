@@ -371,7 +371,9 @@ async function retryStep(record: StepRecord) {
 // 双方轮流贡献 (P-67): the trail above shows the decisions and the open
 // questions, and until now only the OTHER side could add any. The person
 // takes a turn too.
-const contributeKind = ref<"decision" | "question">("decision");
+// P-150: a third kind. A decision is a choice that was made; a disagreement is a
+// position that still stands -- §10 keeps them apart, so the form does too.
+const contributeKind = ref<"decision" | "question" | "disagreement">("decision");
 const contributeQuestion = ref("");
 const contributeOption = ref("");
 const contributeSource = ref("");
@@ -396,6 +398,22 @@ async function contribute() {
         },
         ["project.state"],
       );
+    } else if (contributeKind.value === "disagreement") {
+      // P-150: 分歧 is a turn too. §10 keeps a decision and a standing difference
+      // apart, so this records the position -- not a choice that was made.
+      const position = contributeOption.value.trim();
+      if (!position) return;
+      await props.send(
+        "project.disagree.add",
+        {
+          project_id: selected.value.project_id,
+          topic: question,
+          position,
+          actor: "user",
+          source_evidence_id: source,
+        },
+        ["project.state"],
+      );
     } else {
       await props.send(
         "project.question.add",
@@ -411,6 +429,23 @@ async function contribute() {
     contributeQuestion.value = "";
     contributeOption.value = "";
     contributeSource.value = "";
+    await loadProject(selected.value.project_id);
+  } catch (cause) {
+    error.value = String(cause);
+  }
+}
+
+// §10: a disagreement is not a decision. It stays standing until the two sides
+// converge, so "settled" is something a person says -- and until this slice the
+// protocol could record one and settle one with no surface doing either.
+async function settleDisagreement(row: TimelineRow) {
+  if (!selected.value || busy.value) return;
+  try {
+    await props.send(
+      "project.disagree.settle",
+      { project_id: selected.value.project_id, disagreement_id: row.id, actor: "user" },
+      ["project.state"],
+    );
     await loadProject(selected.value.project_id);
   } catch (cause) {
     error.value = String(cause);
@@ -844,6 +879,15 @@ onMounted(() => {
               <span class="timeline-time">{{ clockOf(row.at) }}</span>
               <span class="timeline-kind" :data-kind="row.kind">{{ timelineKindLabel(row.kind) }}</span>
               <span class="timeline-text">{{ row.text }}</span>
+              <!-- Still standing: the two of you have not converged yet. -->
+              <button
+                v-if="row.kind === 'disagreement' && row.status === 'open'"
+                type="button"
+                class="inner-action"
+                data-testid="disagreement-settle"
+                :disabled="busy"
+                @click="settleDisagreement(row)"
+              >说开了</button>
             </li>
           </ol>
           <p v-else class="muted">还没有记录下任何取舍或问题。</p>
@@ -862,6 +906,7 @@ onMounted(() => {
             <select v-model="contributeKind" aria-label="记什么" data-testid="contribute-kind">
               <option value="decision">一个取舍</option>
               <option value="question">一个问题</option>
+              <option value="disagreement">一处分歧</option>
             </select>
             <input
               v-model="contributeQuestion"
@@ -871,11 +916,11 @@ onMounted(() => {
               data-testid="contribute-question"
             />
             <input
-              v-if="contributeKind === 'decision'"
+              v-if="contributeKind === 'decision' || contributeKind === 'disagreement'"
               v-model="contributeOption"
               class="contribute-input"
-              aria-label="定了哪一个"
-              placeholder="定了哪一个？"
+              :aria-label="contributeKind === 'disagreement' ? '你站哪一边' : '定了哪一个'"
+              :placeholder="contributeKind === 'disagreement' ? '你怎么看？（一处分歧不是取舍）' : '定了哪一个？'"
               data-testid="contribute-option"
             />
             <select v-model="contributeSource" aria-label="来源" data-testid="contribute-source">
@@ -889,7 +934,7 @@ onMounted(() => {
               :disabled="
                 busy ||
                 !contributeQuestion.trim() ||
-                (contributeKind === 'decision' && !contributeOption.trim())
+                (contributeKind !== 'question' && !contributeOption.trim())
               "
               data-testid="contribute-submit"
               @click="contribute"

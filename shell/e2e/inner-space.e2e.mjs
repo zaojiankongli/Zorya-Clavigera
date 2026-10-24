@@ -325,6 +325,24 @@ browser = await chromium.launch({ headless: true });
   await projects.getByText("从窗边那一句接", { exact: false }).waitFor({ timeout: 20000 });
   passed("the person can add a decision to the project's trail");
 
+  // --- and a disagreement is a turn too, which can then be put to rest (P-150) ---
+  //
+  // §10 keeps a decision and a standing difference apart. Both commands existed
+  // with no surface: a person could not say "we see this differently", and a
+  // disagreement that had been talked through could not be marked settled, so it
+  // stayed on the trail as if it still stood.
+  await projects.getByTestId("contribute-kind").selectOption("disagreement");
+  await projects.getByTestId("contribute-question").fill("结尾要不要留白");
+  await projects.getByTestId("contribute-option").fill("我觉得该把话说完");
+  await projects.getByTestId("contribute-submit").click();
+  await projects.getByText("我觉得该把话说完", { exact: false }).waitFor({ timeout: 20000 });
+  const settle = projects.getByTestId("disagreement-settle").first();
+  await settle.waitFor({ timeout: 20000 });
+  await settle.click();
+  // The button must go away: a settled disagreement is not still standing.
+  await settle.waitFor({ state: "detached", timeout: 20000 });
+  passed("a disagreement can be recorded, and put to rest");
+
   // A second project with a step she has NOT done yet, so the focus card has
   // something of hers to show. (Created while the consent is still granted:
   // a companion project needs it.)
