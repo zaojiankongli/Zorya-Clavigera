@@ -13194,3 +13194,23 @@ ScriptProcessor 每 2048 帧（约 85 ms）转 PCM16 → base64 → `voice.omni.
 **没在真机上调过麦克风** ✗（采样率、回声、回声消除、系统权限弹窗都没量 ✓）；**`ScriptProcessorNode` 已废弃** ✓
 （选它是为了少一层 AudioWorklet 模块加载 ✓，代价是主线程开销 ✓）；**回放没有抖动缓冲** ✗（只按播放头排队 ✓，
 网络抖动时会有空隙 ✓）；**通话内容不另存** ✓（落库由 Core 的成对提交负责 ✓）。
+## 6.360 冻结产物重建——打包门终于验的是当前源码（2026-10-25，P-163）
+
+`perf_all` 里两条冻结门最近每一轮都在报同一句警告 ✓：「frozen exe is older than core/src/sora by 67.0h -- it does not
+contain the current source」✓。也就是说：**`frozen_smoke` 一直是绿的，但它验的是一个 67 小时前的构建** ✗。绿得没错 ✓，
+但它证明的不是「今天这份源码打包之后能起来」✗。
+
+**这一片**：确认前置齐备 ✓（`pyinstaller 6.22.3` ✓、`sqlcipher3 0.6.2` ✓——后者 `uv sync` 会把它剪掉 ✓，而隐私
+保险库需要它 ✓）；用仓库自己的脚本重建 ✓（`powershell -ExecutionPolicy Bypass -File scripts/build_core_exe.ps1` ✓
+——**不带 `-ExecutionPolicy Bypass` 会被默认策略拒绝、构建根本没开始** ✓，这条是文档里写过的坑 ✓）；重跑两条冻结门 ✓。
+
+**读数**：`frozen_staleness` → **`FROZEN_CURRENT`** ✓（重建前是 stale ✓）；`frozen_smoke` → **`FROZEN_SMOKE_OK`** ✓
+（READY ✓、`HEALTH db_ok=True` ✓、`AUTH hello.ack` ✓、`no token in runtime logs` ✓）。同轮整体回归（重建之前跑的 ✓）：
+`perf_all` **38 步全绿** ✓（`PERF_ALL_OK` ✓，唯一提示就是那条陈旧警告 ✓——`shell-inner-space` 83 s ✓、
+`verify_vault_boot_matrix` 86 s ✓、`session_stability` 38 s ✓）；`eval_all` **17 个 profile / 13 passed / 4 个 provider
+按设计跳过 / 835 用例 0 失败** ✓（`EVAL_ALL_OK` ✓）；全量 pytest **3730 passed, 9 skipped, 2 warnings in 734.95s (0:12:14)**。
+
+**边界**：**重建后的 exe 只被烟测过** ✗——起得来 ✓、health ok ✓、WS 鉴权 ✓、日志里没有 token ✓；**没有**在它上面跑完整
+e2e、没验保险库/转换/QQ 的真实路径 ✗（**烟测不是验收** ✗）；**冻结产物没有签名** ✗（`installer/` 的 NSIS 骨架仍在 ✓，
+签名与干净机安装都没做 ✗）；**重建依赖本机工具链** ✓（pyinstaller + sqlcipher3 + 本机 Python 3.12 ✓），换机器要重来 ✗；
+**`dist/` 里有历史遗留目录**（`qq-repro-*`、`sora-core.bak-*`、`tmp-*`）✓——不是这一片产生的 ✓，也没有清理 ✗。
