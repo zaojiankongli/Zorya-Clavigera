@@ -292,6 +292,21 @@ async function main() {
     await page.screenshot({ path: path.join(artifacts, "03-chat.png"), fullPage: true });
     step("chat round-trip (offline model)", true);
 
+    // 4a. P-162: the voice-call entrance exists, and with no Omni provider it says
+    // so and refuses to open a session. This is the honest negative path -- the
+    // active path needs a real provider, which this suite does not have.
+    const omniRow = page.locator('[data-testid="omni-row"]');
+    await omniRow.waitFor({ timeout: 20000 });
+    const omniHint = page.locator('[data-testid="omni-unconfigured"]');
+    await omniHint.waitFor({ timeout: 20000 });
+    if (!(await omniHint.innerText()).includes("还没有配置语音模型")) {
+      throw new Error("the call entrance does not say what is missing");
+    }
+    if (!(await page.locator('[data-testid="omni-start"]').isDisabled())) {
+      throw new Error("the call button is enabled with no voice model configured");
+    }
+    step("the voice-call entrance refuses honestly with no voice model", true);
+
     // 4b. QQ-style times: a real chat says WHEN. The stamp is under the bubble and
     // the day separator stands between messages.
     const timeLabel = await page.locator('[data-testid="chat-time"]').first().innerText();

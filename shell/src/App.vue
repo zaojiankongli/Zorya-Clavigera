@@ -22,6 +22,7 @@ import CultureMemesCard from "./components/CultureMemesCard.vue";
 import LandmarksCard from "./components/LandmarksCard.vue";
 import RitualsCard from "./components/RitualsCard.vue";
 import { useCompanion } from "./composables/useCompanion";
+import { useOmniCall } from "./composables/useOmniCall";
 import { useBodySurface } from "./composables/useBodySurface";
 
 const AppearanceSettings = defineAsyncComponent(() => import("./components/AppearanceSettings.vue"));
@@ -63,7 +64,19 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   typingLine,
   awayLine,
   diaryEntries, diaryToday, diaryError, refreshDiary,
-  send, request, sendChat, cancel, history, restart, approve, reject } = useCompanion("main");
+    send, request, sendChat, cancel, history, restart, approve, reject, onOmniEvent,
+} = useCompanion("main");
+// P-162: the call lives beside the chat, not inside the store: it owns browser
+// audio resources, and they must die with the component that opened them.
+const {
+  state: omniState,
+  line: omniLine,
+  error: omniError,
+  start: startOmniCall,
+  interrupt: interruptOmniCall,
+  end: endOmniCall,
+} = useOmniCall(send, onOmniEvent);
+const omniConfigured = computed(() => health.value?.providers.omni === "configured");
 const { active, error: bodyError, switchTo } = useBodySurface("main");
 // P-07: a dismissible notice, not an error -- the app works, it just lost the old
 // WebView2 profile (local state) because the default location was unwritable.
@@ -237,7 +250,10 @@ function navigate(id: string) {
             :error="ritualError"
           />
           </div>
-          <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend">
+          <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend"
+        :omni-configured="omniConfigured" :omni-state="omniState" :omni-line="omniLine"
+        :omni-error="omniError" :start-omni-call="startOmniCall"
+        :interrupt-omni-call="interruptOmniCall" :end-omni-call="endOmniCall">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot
                  in ChatPane) so it cannot push the composer out of reach. -->

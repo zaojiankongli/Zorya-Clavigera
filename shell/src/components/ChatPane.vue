@@ -13,6 +13,17 @@ const props = defineProps<{
   // float window has no heading, so 「她在忙 / 等下回你」 would otherwise be
   // invisible there. Empty/undefined means "say nothing".
   statusLine?: string;
+  // P-162: the realtime call. 「有入口」≠「能用」: with no voice model configured the
+  // button is disabled and says what is missing, instead of opening a session Core
+  // will refuse. The refusal sentence would come from Core anyway; showing the
+  // missing piece BEFORE the click is the layer that can say it best.
+  omniConfigured?: boolean;
+  omniState?: "idle" | "starting" | "active" | "closing";
+  omniLine?: string;
+  omniError?: string;
+  startOmniCall?: () => Promise<void>;
+  interruptOmniCall?: () => Promise<void>;
+  endOmniCall?: () => Promise<void>;
 }>();
 // The goal card renders through this slot (see App.vue): it has to live INSIDE
 // the log, or it steals the column's height and pushes the composer out of
@@ -243,6 +254,31 @@ async function toggleTalk() {
       </template>
     </div>
     <p v-if="statusLine" class="chat-status" data-testid="chat-status" role="status">{{ statusLine }}</p>
+    <!-- P-162: voice call. Its own row above the composer so the state line
+         cannot push the send button around. -->
+    <div v-if="omniConfigured !== undefined" class="omni-row" data-testid="omni-row">
+      <template v-if="omniState === 'active'">
+        <span class="omni-state" data-testid="omni-state">通话中</span>
+        <span v-if="omniLine" class="omni-line" data-testid="omni-line">{{ omniLine }}</span>
+        <button type="button" class="omni-action" data-testid="omni-interrupt" @click="interruptOmniCall?.()">打断</button>
+        <button type="button" class="omni-action" data-testid="omni-end" @click="endOmniCall?.()">结束</button>
+      </template>
+      <template v-else>
+        <button
+          type="button"
+          class="omni-action"
+          data-testid="omni-start"
+          :disabled="!omniConfigured || omniState === 'starting' || omniState === 'closing'"
+          @click="startOmniCall?.()"
+        >开始语音通话</button>
+        <span v-if="!omniConfigured" class="omni-hint" data-testid="omni-unconfigured">
+          还没有配置语音模型（Omni）：在「设置 · 模型与声音」里填好之后才能通话。
+        </span>
+        <span v-else-if="omniState === 'starting'" class="omni-hint">正在接通…</span>
+      </template>
+      <span v-if="omniError" class="omni-error" role="alert" data-testid="omni-error">{{ omniError }}</span>
+    </div>
+
     <form class="composer" @submit.prevent="submit">
       <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
       <div class="composer-actions">
@@ -300,6 +336,13 @@ async function toggleTalk() {
 /* Her status words sit above the composer, never in the log: they are not
    messages and must not join the history when the pane reloads (P-133). */
 .chat-status { flex: none; margin: 0; padding: 0 4px; color: var(--muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
+.omni-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 2px 4px; font-size: 11px; }
+.omni-action { font-size: 11px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
+.omni-action:disabled { opacity: 0.55; cursor: default; }
+.omni-state { color: var(--accent, #38634e); font-weight: 600; }
+.omni-line { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.omni-hint { color: var(--muted); }
+.omni-error { color: var(--danger, #a33); }
 .composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .composer-input { display: block; width: 100%; resize: none; box-sizing: border-box; border: 0; outline: 0; padding: 2px 0; min-height: 56px; max-height: 150px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.7; }

@@ -13165,3 +13165,32 @@ e2e 只剩下**浏览器那一半** ✓。
 **边界**：**没有真 provider** ✓（测的是生命周期与载荷形状 ✓，不是「语音能不能通话」✗）；**没有浏览器侧** ✗
 （没有麦克风采集、没有 PCM 编码、没有回放接线 ✓）；**`close` 取消 pump 的时序**只间接验证 ✓（没有断言「pump 真的
 停下」✗——脚本化会话的 `events()` 本来就是有限流 ✓）；**没有量延迟/带宽** ✗；**没有真机目视** ✗。
+## 6.359 语音通话的浏览器那一半（2026-10-25，P-162）
+
+Core 侧已经齐了 ✓：命令与会话 ✓（P-161 的生命周期测试 ✓）、下行字段 ✓（P-160 的契约门 ✓）。壳侧是空的 ✗——
+`voice.omni.*` 四条没有调用者 ✓，人点不到通话 ✗。
+
+**这一片**：新 `shell/src/composables/useOmniCall.ts` ✓——**采集** ✓（`getUserMedia` → AudioContext(24000) →
+ScriptProcessor 每 2048 帧（约 85 ms）转 PCM16 → base64 → `voice.omni.send_audio` ✓）；**回放** ✓（下行 `audio_base64`
+按 `sample_rate` 转 AudioBuffer 排队播放 ✓，不逐块咔哒 ✓）；**状态机** ✓（idle → starting → active → closing → idle ✓，
+`session_ended` 广播回 idle ✓）；**打断 / 结束** ✓（结束先 `voice.omni.close` 再释放麦克风与播放上下文 ✓）；
+**入口** ✓ 在对话页自己一行 ✓（不挤 send 按钮 ✓）；**零 Provider 时按钮 disabled + 一句「还没有配置语音模型（Omni）……」** ✓，
+**不发命令** ✓——这是本环境**唯一能端到端证明**的路径 ✓；**麦克风被拒**照原样显示 DOMException ✓（说人话优先于好看 ✓）；
+`useCompanion` 加了一个极小的**广播监听表** `onOmniEvent` ✓（下行是广播、没有 reply 可以等 ✓）。
+
+**账本同步** ✓：四条 `voice.omni.*` 现在**有界面**（未配置时置灰 ✓）→ `BLOCKED_ON_DESIGN` 桶**折掉** ✓，
+`USER_FACING_GAP` 保持空 ✓，壳里引用 122 → **126** ✓，故意没有界面仍 42 ✓。**账本记「有没有入口」 ✓，不记「通不通」 ✗**
+——设计文档仍在 ✓，两条产品待决（通话中来消息 ✓、打断是否截断入库 ✓）与 7 条验收判据**一条未做** ✓。
+
+**读数**：`test_omni_call_surface` + `test_shell_command_names` + `test_command_surface_inventory` **12 passed** ✓；
+`e2e_ui` **24 步** ✓（`SHELL_UI_E2E_OK` ✓，23 → 24 ✓：「the voice-call entrance refuses honestly with no voice model」✓）；
+`pnpm lint` / `pnpm build` exit 0 ✓；全量 pytest **3730 passed, 9 skipped, 2 warnings in 829.77s (0:13:49)**。
+
+**负对照** ✓：把诚实提示的 testid 改掉（等于删掉「缺什么」那句话 ✓）→ `test_the_entrance_is_honest_when_nothing_is_configured`
+红 ✓；还原后 12 passed ✓。**第一次的负对照没咬住** ✗：把 `:disabled` 改成只看状态 ✓，而断言写的是「属性里含
+`!omniConfigured`」✓，改后仍含（只是位置变了）✓；换成「删掉提示」这种无歧义改动才红 ✓。
+
+**边界**：**没有真 provider** ✓——active 路径（真的建立会话、真的听到回应）**没有验过** ✗，负路径是真浏览器证明的 ✓；
+**没在真机上调过麦克风** ✗（采样率、回声、回声消除、系统权限弹窗都没量 ✓）；**`ScriptProcessorNode` 已废弃** ✓
+（选它是为了少一层 AudioWorklet 模块加载 ✓，代价是主线程开销 ✓）；**回放没有抖动缓冲** ✗（只按播放头排队 ✓，
+网络抖动时会有空隙 ✓）；**通话内容不另存** ✓（落库由 Core 的成对提交负责 ✓）。

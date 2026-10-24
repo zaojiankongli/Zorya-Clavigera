@@ -89,16 +89,6 @@ NO_UI_MODEL_FACING: frozenset[str] = frozenset(
 #: 通过**对话**声明的东西：Core 从聊天里读，没有按钮也不需要按钮。
 NO_UI_BY_CONVERSATION: frozenset[str] = frozenset({"culture.meme.add"})
 
-#: 等设计的：能力在，契约没定（P-159）。这一桶的条目必须能在设计文档里被点名。
-BLOCKED_ON_DESIGN: frozenset[str] = frozenset(
-    {
-        "voice.omni.start",
-        "voice.omni.close",
-        "voice.omni.interrupt",
-        "voice.omni.send_audio",
-    }
-)
-
 #: 用户能力、今天点不到、也没在设计里：每条要说清缺什么。
 USER_FACING_GAP: dict[str, str] = {}
 
@@ -118,7 +108,6 @@ def test_every_command_is_either_reachable_or_classified() -> None:
         | NO_UI_BY_PUSH
         | NO_UI_MODEL_FACING
         | NO_UI_BY_CONVERSATION
-        | BLOCKED_ON_DESIGN
         | set(USER_FACING_GAP)
     )
     registered = set(_REGISTERED_HANDLERS)
@@ -134,24 +123,22 @@ def test_every_command_is_either_reachable_or_classified() -> None:
 
     orphans = registered - referenced - classified
     assert not orphans, (
-        "every command needs a disposition (a surface, a no-UI bucket, or"
-        f" BLOCKED_ON_DESIGN): {sorted(orphans)}"
+        "every command needs a disposition (a surface or a no-UI bucket):"
+        f" {sorted(orphans)}"
     )
 
 
-def test_the_blocked_commands_point_at_a_real_design() -> None:
-    """A "we will do it later" list rots unless the design is a file we can check."""
+def test_the_voice_design_survives_its_own_bucket() -> None:
+    """The four voice commands now have a surface, so the blocked bucket is gone.
 
-    assert BLOCKED_ON_DESIGN, "the blocked list is empty -- fold it away"
+    The design document stays: it still carries the contract, the two open product
+    questions and the acceptance list. What must NOT happen is the document quietly
+    losing the sentence that says it is not an acceptance pass.
+    """
+
     assert DESIGN_DOC.exists(), f"the design document is gone: {DESIGN_DOC}"
     design = DESIGN_DOC.read_text(encoding="utf-8")
-    for name in sorted(BLOCKED_ON_DESIGN):
-        assert name in design, f"{name} is blocked on a design that never mentions it"
-    # The exact sentence, not just the two words: a looser check passed even when the
-    # status line was edited away (a negative control caught that).
-    assert "**不是**验收通过" in design, (
-        "the design must say it is not an acceptance pass"
-    )
+    assert "**不是**验收通过" in design
     for name, note in USER_FACING_GAP.items():
         assert note.strip(), f"{name} is a gap with no note"
 
@@ -159,7 +146,6 @@ def test_the_blocked_commands_point_at_a_real_design() -> None:
 def test_the_document_quotes_these_numbers() -> None:
     doc = DOC.read_text(encoding="utf-8")
     assert f"登记命令 {len(_REGISTERED_HANDLERS)} 条" in doc
-    assert f"等设计：{len(BLOCKED_ON_DESIGN)} 条" in doc
     assert f"没有入口的能力：{len(USER_FACING_GAP)} 条" in doc
     no_ui = (
         len(NO_UI_MAINTENANCE)

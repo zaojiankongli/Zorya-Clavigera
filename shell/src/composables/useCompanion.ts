@@ -412,6 +412,14 @@ export function useCompanion(surface: "main" | "float" = "main") {
   // message is parked, so there is no run to be responding in -- and it is why
   // the status line has to render without `responding`.
   const awayLine = ref<string | null>(null);
+// P-162: realtime voice events (voice.state with omni: true) are BROADCASTS, not
+// replies, so a caller that wants them has no request to point at. This is a tiny
+// listener registry: the call composable subscribes, the socket dispatches.
+const omniHandlers = new Set<(payload: Record<string, unknown>) => void>();
+function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () => void {
+  omniHandlers.add(handler);
+  return () => { omniHandlers.delete(handler); };
+}
   const sending = ref(false);
   const pendingApprovals = ref<ToolApprovalItem[]>([]);
   const lastToolResult = ref<Record<string, unknown> | null>(null);
@@ -1508,6 +1516,10 @@ export function useCompanion(surface: "main" | "float" = "main") {
       // text of a thought: the text only leaves through the gate. ONLY the
       // broadcast counts (same reason as the goal.state branch above).
       void refreshInnerThoughts();
+    } else if (reply.type === "voice.state" && !reply.reply_to && (p as Record<string, unknown>).omni) {
+      // Realtime session events: audio frames, transcripts, VAD, usage, errors.
+      // Every one of them is a broadcast; the handler decides what to do with it.
+      for (const handler of omniHandlers) handler(p as Record<string, unknown>);
     } else if (reply.type === "life.snapshot_changed") {
       // §A3: pushed only on change; never a command reply.
       lifeSnapshot.value = p as typeof lifeSnapshot.value;
@@ -1853,6 +1865,7 @@ export function useCompanion(surface: "main" | "float" = "main") {
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
+    onOmniEvent,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
