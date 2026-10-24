@@ -303,7 +303,7 @@ function navigate(id: string) {
           <template v-if="view === 'settings'">
             <span class="eyebrow">PREFERENCES</span><h1 class="detail-title">让相处更自在</h1><p class="detail-intro">外观、连接与数据，各自有个安放的地方。</p>
             <div class="settings-tabs" aria-label="设置分类"><button v-for="section in settingSections" :key="section.id" :aria-pressed="settingsTab === section.id" @click="settingsTab = section.id">{{ section.label }}<span v-if="section.id === 'system' && pendingApprovals.length" class="approval-indicator">{{ pendingApprovals.length }}</span></button></div>
-            <AppearanceSettings v-if="settingsTab === 'appearance'" />
+            <AppearanceSettings v-if="settingsTab === 'appearance'" :send="send" :authed="authed" />
             <section v-show="settingsTab === 'models'" class="settings-section provider-section"><div class="section-heading"><h2>模型与声音</h2><button class="icon-button ghost" title="刷新服务状态" aria-label="刷新服务状态" :disabled="!authed" @click="request('model.profiles')"><RotateCw :size="16" /></button></div>
               <div class="preference-row"><span>对话</span><span class="muted">{{ providerLabel }}</span></div>
               <div v-for="profile in profiles" :key="String(profile.id)" class="preference-row"><span>{{ profile.label }}</span><span class="muted">{{ profile.active ? '当前' : profile.available ? '可用' : '未配置' }}</span></div>

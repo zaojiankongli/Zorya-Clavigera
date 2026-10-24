@@ -219,6 +219,21 @@ try {
   // labelled detail -- never as the whole message (the family measured 2026-10-19:
   // direct invoke rejections bypass the IPC code boundary). The mock throws the same
   // shape production does; the assertion is on the RENDERED text.
+  // P-152: her posture can be reset without restarting Core. The appearance tab
+  // is already open here; the button is the only caller of presentation.reset, so
+  // the click is what proves the wiring (and the panel must still be mounted --
+  // a later step asserts it unmounts when the tab changes).
+  const resetButton = page.locator('[data-testid="presentation-reset"]');
+  await resetButton.waitFor({ timeout: 20000 });
+  await resetButton.click();
+  const resetNotice = page.locator('[data-testid="presentation-reset-notice"]');
+  await resetNotice.waitFor({ timeout: 20000 });
+  const resetText = await resetNotice.innerText();
+  if (!resetText.includes("默认姿态")) {
+    throw new Error("the reset did not report back: " + resetText);
+  }
+  passed("her posture can be reset without restarting Core");
+
   await page.evaluate(() => { window.__providerConfigFail = true; });
   await page.locator('.settings-tabs').getByRole('button', { name: '模型与声音', exact: true }).click();
   const providerError = page.locator('.provider-section .error');
@@ -228,6 +243,7 @@ try {
   assert.ok(providerErrorText.includes("技术原因") && providerErrorText.includes("read provider env failed"), providerErrorText);
   await page.screenshot({ path: path.join(artifacts, 'technical-error-detail.png'), fullPage: true });
   passed("a Tauri rejection renders as a Chinese sentence with labelled technical detail");
+
   await page.evaluate(() => { window.__providerConfigFail = false; });
   assert.equal(await page.locator('.provider-section').isVisible(), true);
   assert.equal(await page.locator('.appearance-settings').count(), 0);

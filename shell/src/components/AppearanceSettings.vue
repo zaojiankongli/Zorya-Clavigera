@@ -1,6 +1,35 @@
 <script setup lang="ts">
-import { useId } from "vue";
+import { ref, useId } from "vue";
 import { useAppearance } from "../composables/useAppearance";
+import type { SendFn } from "./SettingsPanel.vue";
+
+// P-152: her emotion / expression / motion come from Core (ADR: the shell only
+// renders the semantic Presentation). Nothing in the shell ever reset them, so an
+// interrupted run or a motion that never finished could leave her stuck in a pose
+// with no way back short of restarting Core. presentation.reset existed with no
+// caller; this is the recovery affordance. It is deliberately separate from the
+// theme/scene chooser: those are the app look, this is HER posture.
+const props = defineProps<{ send: SendFn; authed: boolean }>();
+
+const resetBusy = ref(false);
+const resetNotice = ref("");
+const resetError = ref("");
+
+async function resetPresentation() {
+  if (!props.authed || resetBusy.value) return;
+  resetBusy.value = true;
+  resetNotice.value = "";
+  resetError.value = "";
+  try {
+    await props.send("presentation.reset", {}, ["presentation.state"]);
+    resetNotice.value = "她回到默认姿态了。";
+  } catch (cause) {
+    // Core's refusal is the sentence the person needs; nothing is retried here.
+    resetError.value = String(cause);
+  } finally {
+    resetBusy.value = false;
+  }
+}
 
 const { theme, scene, portrait, setTheme, setScene, setPortrait } = useAppearance();
 const id = useId();
@@ -16,6 +45,25 @@ const id = useId();
         <p class="appearance-intro">选择喜欢的色彩与画面，让陪伴以你喜欢的样子出现。</p>
       </div>
     </header>
+
+    <!-- Her posture is Core's, not a theme: reset is a recovery, not a style. -->
+    <section class="appearance-posture" data-testid="presentation-reset-section">
+      <h3 class="appearance-legend">她的姿态</h3>
+      <p class="appearance-note">
+        她的表情与动作来自本机的早空。如果她卡在某个姿态里（比如一句话说到一半），
+        可以让她回到默认的样子；这不会改变她的外观、记忆或情绪记录。
+      </p>
+      <div class="row">
+        <button
+          type="button"
+          data-testid="presentation-reset"
+          :disabled="resetBusy || !authed"
+          @click="resetPresentation()"
+        >让她回到默认姿态</button>
+        <span v-if="resetNotice" class="muted" data-testid="presentation-reset-notice">{{ resetNotice }}</span>
+      </div>
+      <p v-if="resetError" class="appearance-note" role="alert" data-testid="presentation-reset-error">{{ resetError }}</p>
+    </section>
 
     <fieldset class="appearance-fieldset" :aria-describedby="`${id}-identity-note`">
       <legend class="appearance-legend">界面皮肤</legend>
