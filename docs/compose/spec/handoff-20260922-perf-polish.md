@@ -12855,3 +12855,27 @@ sealed 时先解锁 ✓、空密码拒绝 ✓）——但**没有任何界面调
 Core 侧行为由既有 IPC 测试证明 ✓，**壳这一侧只证明接线与文案** ✓）；**便捷保险库转隐私保险库没有入口** ✓
 （那是一次模式切换 ✓，`mode` 会从 convenience 变 privacy ✓，文案与后果要单独设计 ✓）；**没有「忘记密码」路径** ✓
 ——那正是文案说的「没有找回」✓（不是缺陷 ✓，是设计 ✓）；**没有真机目视** ✗。
+## 6.346 她认识的世界，也要能看见（2026-10-24，P-149）
+
+`world.interest.list` 与 `world.claim.list` 早就在 IPC 上 ✓、Core 里也有写入路径 ✓（`world_learning` 的
+interests / claims ✓），但**没有任何界面调用它们** ✗：她在关心什么 ✗、她以为世界是怎样的 ✗，都看不见 ✓；
+更麻烦的是 **claims 带来源与把握** ✓（`source_kind` / `confidence` / `valid_until` ✓）——一个不能看的判断，
+**也无法被纠正** ✗。
+
+**这一片**：一个**只读**的面 ✓，放在记忆视图里 ✓（两者回答的都是「她以为她知道的」✓）——「她在关心的事」✓ 与
+「她以为的世界」✓ 两半 ✓；每条 claim 显示**来源的词** ✓（user → 你告诉她的 ✓、system → 系统给的 ✓、inferred →
+她自己推断的 ✓、别的**原样显示** ✓）、**把握百分比** ✓、**有效期** ✓（有的话 ✓）；**空的就说空** ✓
+（「她还没记下关心什么」✓、「她还没记下关于世界的判断」✓）——不是「加载中」✗，也不是编一条 ✗；第一次进记忆
+视图时才读 ✓（不在启动时多打两个读 ✓）；读失败显示错误句子 ✓，不假装有数据 ✗。
+
+**读数**：`test_world_surface` + `test_shell_command_names` **7 passed** ✓；`e2e_ui` **21 步** ✓
+（`SHELL_UI_E2E_OK` ✓，20 → 21 ✓：新步「settings: the world card shows what she thinks she knows」✓，
+断言的是**诚实的空态** ✓）；`pnpm lint` / `pnpm build` exit 0 ✓；全量 pytest **3679 passed, 9 skipped, 2 warnings in 796.40s (0:13:16)**。
+
+**负对照** ✓：把 `world.claim.list` 改成 `world.claims` → 两条红 ✓（面板那条 + `test_shell_command_names` ✓）；
+改回后 7 passed ✓。
+
+**边界**：**只读** ✗——没有「这条判断不对」的纠正入口 ✓（那需要 Core 的写入/失效命令 ✓，`world.claim` 只有读 ✓），
+这一片让判断**可见** ✓，不可纠正 ✗；**e2e 只看到空态** ✓（新的数据根没有 interests/claims ✓），有内容的渲染只有
+静态测试 ✓，**没有在浏览器里看过一条真 claim** ✗；**有效期只显示，不解释** ✓（过期由 Core 的 `expire_old_claims`
+处理 ✓，面板不判定 ✓）；**没有真机目视** ✗。

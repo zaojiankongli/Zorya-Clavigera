@@ -562,6 +562,20 @@ async function main() {
       throw new Error(`memory search returned an unexpected row: ${rowText}`);
     }
     step("settings: memory search responds", true);
+
+    // 8b. P-149: the memory view also shows her model of the world. A fresh data
+    // root has none, so the ASSERTION is the honest empty state -- not a row that
+    // was fabricated to make the panel look populated.
+    const worldCard = page.locator('[data-testid="world-card"]');
+    await worldCard.waitFor({ timeout: 20000 });
+    const worldText = (await worldCard.innerText()).replace(/\s+/g, " ").trim();
+    if (!worldText.includes("她在关心的事") || !worldText.includes("她以为的世界")) {
+      throw new Error(`the world card is missing a half: ${worldText}`);
+    }
+    if (!worldText.includes("她还没记下关心什么")) {
+      throw new Error(`the empty state is not the honest one: ${worldText}`);
+    }
+    step("settings: the world card shows what she thinks she knows", true);
     await page.screenshot({ path: path.join(artifacts, "05-settings-full.png"), fullPage: true });
 
     // 9. channels: a gateway error reaches the user as a Chinese sentence.

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { describeTechnicalFailure } from "../lib/userFacingError";
 
 export type SendFn = (
@@ -51,6 +51,32 @@ const presenceLine = (presence: DiagState["presence"]): string => {
     : "没有窗口在报";
   return `连续可见 ${presence.continuous_minutes} 分钟（${windows}）`;
 };
+
+// P-149: her model of the world had no surface at all. `world.interest.list`
+// and `world.claim.list` were reachable over IPC and nothing called them, so the
+// topics she is curious about and the claims she holds about the world could not
+// be read, let alone corrected. This is the memory view because both answer
+// "what does she think she knows".
+type WorldInterest = { interest_id: string; topic: string; status: string };
+type WorldClaim = {
+  claim_id: string;
+  claim: string;
+  source_kind: string;
+  confidence: number;
+  valid_until: string | null;
+};
+
+// Where a claim came from, in words. Core's vocabulary is closed; an unknown
+// kind is shown verbatim rather than guessed at.
+const SOURCE_LABELS: Record<string, string> = {
+  user: "你告诉她的",
+  system: "系统给的",
+  inferred: "她自己推断的",
+};
+const sourceLabel = (kind: string) => SOURCE_LABELS[kind] ?? kind;
+const claimConfidence = (claim: WorldClaim) => `${Math.round(claim.confidence * 100)}%`;
+const claimExpiry = (claim: WorldClaim) =>
+  claim.valid_until ? `到 ${claim.valid_until.replace("T", " ").slice(0, 16)} 为止` : "";
 
 type CapacityStorage = {
   sqlite_bytes: number;
@@ -173,6 +199,32 @@ const error = ref<string | null>(null);
 const busy = ref(false);
 
 const diag = ref<DiagState | null>(null);
+
+const worldInterests = ref<WorldInterest[]>([]);
+const worldClaims = ref<WorldClaim[]>([]);
+const worldError = ref("");
+const worldLoaded = ref(false);
+
+async function loadWorld() {
+  if (!props.authed) return;
+  worldError.value = "";
+  try {
+    const interests = await props.send("world.interest.list", {}, ["world.state"]);
+    worldInterests.value = (interests.payload.interests as WorldInterest[] | undefined) ?? [];
+    const claims = await props.send("world.claim.list", {}, ["world.state"]);
+    worldClaims.value = (claims.payload.claims as WorldClaim[] | undefined) ?? [];
+    worldLoaded.value = true;
+  } catch (cause) {
+    worldError.value = String(cause);
+  }
+}
+
+// Loaded when the memory view is first shown, not at startup: these two reads
+// are only useful on the page that displays them.
+watch(
+  () => props.mode,
+  (mode) => { if (mode === "memory" && !worldLoaded.value && !worldError.value) void loadWorld(); },
+);
 const capacity = ref<CapacityState | null>(null);
 const retention = ref<RetentionPolicy[]>([]);
 const backups = ref<BackupItem[]>([]);
@@ -720,6 +772,36 @@ function fmtTime(iso: string): string {
       <li v-if="memoryQuery && !memoryHits.length" class="muted">没有匹配的记忆</li>
     </ul>
     <p class="muted" v-if="memoryNotice">{{ memoryNotice }}</p>
+  </section>
+
+  <section v-show="mode !== 'settings'" class="settings-section" data-testid="world-card">
+    <h2>设置 · 她认识的世界</h2>
+    <p v-if="worldError" class="muted">{{ worldError }}</p>
+    <div data-testid="world-interests">
+      <h3>她在关心的事</h3>
+      <p v-if="!worldInterests.length" class="muted" data-testid="world-interests-empty">
+        她还没记下关心什么。聊到她在意的话题时，她会记下来。
+      </p>
+      <ul v-else class="memory-list">
+        <li v-for="interest in worldInterests" :key="interest.interest_id">{{ interest.topic }}</li>
+      </ul>
+    </div>
+    <div data-testid="world-claims">
+      <h3>她以为的世界</h3>
+      <p v-if="!worldClaims.length" class="muted" data-testid="world-claims-empty">
+        她还没记下关于世界的判断。你告诉她的、她自己推断的，都会带着来源留在这里。
+      </p>
+      <ul v-else class="memory-list">
+        <li v-for="claim in worldClaims" :key="claim.claim_id">
+          <span class="memory-text">{{ claim.claim }}</span>
+          <span class="muted small">来源：{{ sourceLabel(claim.source_kind) }} · 把握 {{ claimConfidence(claim) }}</span>
+          <span v-if="claimExpiry(claim)" class="muted small">{{ claimExpiry(claim) }}</span>
+        </li>
+      </ul>
+    </div>
+    <p v-if="!worldLoaded && !worldError" class="muted">
+      <button type="button" :disabled="!canOperate" @click="loadWorld">读取她认识的世界</button>
+    </p>
   </section>
 
   <section v-show="mode !== 'memory'" class="settings-section">
