@@ -40,8 +40,13 @@ def test_the_slice_and_the_count_use_the_same_number() -> None:
 
 
 def test_the_identity_window_says_it_is_a_window() -> None:
+    # P-158 widened the read once the window is full, so the assertion is no
+    # longer "the limit is 20" but "the sentence quotes the limit actually used".
     panel = PANEL.read_text(encoding="utf-8")
     assert "const IDENTITY_WINDOW = 20;" in panel
-    assert '{ limit: IDENTITY_WINDOW }' in panel
+    assert "const IDENTITY_WINDOW_WIDE = 100;" in panel
     assert 'data-testid="identity-window-full"' in panel
-    assert "只显示了最近 {{ IDENTITY_WINDOW }} 版" in panel
+    assert "只显示了最近 {{ identityLimit }} 版" in panel
+    assert "只显示了最近 {{ IDENTITY_WINDOW }} 版" not in panel, (
+        "the sentence must follow the widened window, not the original 20"
+    )

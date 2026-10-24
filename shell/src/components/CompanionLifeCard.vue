@@ -213,6 +213,14 @@ async function addInterest() {
 const moreInterests = computed(() => Math.max(0, (life.value?.interests.length ?? 0) - 4));
 const moreToday = computed(() => Math.max(0, (life.value?.today?.length ?? 0) - 3));
 
+// P-158: P-157 made the slices SAY they were slices; this makes them OPENABLE.
+// A count is honest but not useful -- "还有 3 个" with no way to see them is a
+// dead end. Expanded simply means "no slice": the card scrolls inside its own
+// box on the narrow layout (max-height 56px + overflow), so nothing is pushed
+// out of the viewport.
+const showAllInterests = ref(false);
+const showAllToday = ref(false);
+
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
 
@@ -262,12 +270,25 @@ onMounted(() => void load());
     <div v-if="life.today && life.today.length" class="life-row today" data-testid="life-today">
       <span class="muted">她今天：</span>
       <span
-        v-for="entry in life.today.slice(0, 3)"
+        v-for="entry in (showAllToday ? life.today : life.today.slice(0, 3))"
         :key="entry.at + entry.summary"
         class="life-day-item"
         :title="entry.summary"
       >{{ clockOf(entry.at) }} {{ entry.summary }}</span>
-      <span v-if="moreToday" class="muted" data-testid="life-today-more">还有 {{ moreToday }} 条</span>
+      <button
+        v-if="moreToday && !showAllToday"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-today-more"
+        @click="showAllToday = true"
+      >还有 {{ moreToday }} 条</button>
+      <button
+        v-else-if="showAllToday && (life.today?.length ?? 0) > 3"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-today-less"
+        @click="showAllToday = false"
+      >收起</button>
     </div>
     <div v-if="stage" class="life-row" data-testid="life-stage">
       <Heart :size="14" />
@@ -276,7 +297,7 @@ onMounted(() => void load());
     <div v-if="life.interests.length" class="life-row interests" data-testid="life-interests">
       <span class="muted">她的兴趣：</span>
       <span
-        v-for="interest in life.interests.slice(0, 4)"
+        v-for="interest in (showAllInterests ? life.interests : life.interests.slice(0, 4))"
         :key="interest.id"
         class="life-chip"
       >{{ interest.label }}</span>
@@ -286,7 +307,20 @@ onMounted(() => void load());
          exactly when the person wants to add the first one. -->
     <div class="life-row interests" data-testid="life-interests-add">
       <span class="muted">她的兴趣：</span>
-      <span v-if="moreInterests" class="muted" data-testid="life-interests-more">还有 {{ moreInterests }} 个</span>
+      <button
+        v-if="moreInterests && !showAllInterests"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-interests-more"
+        @click="showAllInterests = true"
+      >还有 {{ moreInterests }} 个</button>
+      <button
+        v-else-if="showAllInterests && (life?.interests.length ?? 0) > 4"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-interests-less"
+        @click="showAllInterests = false"
+      >收起</button>
       <button
         v-if="!addingInterest"
         type="button"

@@ -246,7 +246,7 @@ async function loadIdentityHistory() {
   if (!props.authed) return;
   identityError.value = "";
   try {
-    const reply = await props.send("identity.history", { limit: IDENTITY_WINDOW }, ["identity.state"]);
+    const reply = await props.send("identity.history", { limit: identityLimit.value }, ["identity.state"]);
     identityHistory.value = (reply.payload.history as IdentityVersionRow[] | undefined) ?? [];
     identityLoaded.value = true;
   } catch (cause) {
@@ -282,7 +282,13 @@ async function revertIdentity(version: number) {
 // versions you are not seeing" -- saying it is the difference between a bounded
 // list and a lie of omission.
 const IDENTITY_WINDOW = 20;
-const identityWindowFull = computed(() => identityHistory.value.length >= IDENTITY_WINDOW);
+// P-158: a full window used to be a dead end ("更早的版本没有列出来"). The read
+// takes a limit, so the honest ability is "ask for more" -- one wider window, not
+// pagination: a person reads their own history once, not page by page.
+const IDENTITY_WINDOW_WIDE = 100;
+const identityShowOlder = ref(false);
+const identityLimit = computed(() => (identityShowOlder.value ? IDENTITY_WINDOW_WIDE : IDENTITY_WINDOW));
+const identityWindowFull = computed(() => identityHistory.value.length >= identityLimit.value);
 
 const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
 const comparison = ref<IdentityComparison | null>(null);
@@ -963,7 +969,15 @@ function fmtTime(iso: string): string {
         </li>
       </ul>
       <p v-if="identityHistory.length && identityWindowFull" class="muted small" data-testid="identity-window-full">
-        只显示了最近 {{ IDENTITY_WINDOW }} 版；更早的版本没有列出来。
+        只显示了最近 {{ identityLimit }} 版；更早的版本没有列出来。
+      </p>
+      <p v-if="identityHistory.length >= IDENTITY_WINDOW && !identityShowOlder" class="muted">
+        <button
+          type="button"
+          :disabled="!canOperate"
+          data-testid="identity-show-older"
+          @click="identityShowOlder = true; loadIdentityHistory()"
+        >看更早的版本</button>
       </p>
       <div v-if="comparison" class="identity-comparison" data-testid="identity-comparison">
         <p class="muted small">
