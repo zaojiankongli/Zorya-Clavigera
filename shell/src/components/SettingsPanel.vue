@@ -246,7 +246,7 @@ async function loadIdentityHistory() {
   if (!props.authed) return;
   identityError.value = "";
   try {
-    const reply = await props.send("identity.history", { limit: 20 }, ["identity.state"]);
+    const reply = await props.send("identity.history", { limit: IDENTITY_WINDOW }, ["identity.state"]);
     identityHistory.value = (reply.payload.history as IdentityVersionRow[] | undefined) ?? [];
     identityLoaded.value = true;
   } catch (cause) {
@@ -277,6 +277,12 @@ async function revertIdentity(version: number) {
     revertingVersion.value = null;
   }
 }
+
+// The read is bounded (limit 20). A full window means "there may be older
+// versions you are not seeing" -- saying it is the difference between a bounded
+// list and a lie of omission.
+const IDENTITY_WINDOW = 20;
+const identityWindowFull = computed(() => identityHistory.value.length >= IDENTITY_WINDOW);
 
 const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
 const comparison = ref<IdentityComparison | null>(null);
@@ -956,6 +962,9 @@ function fmtTime(iso: string): string {
           </template>
         </li>
       </ul>
+      <p v-if="identityHistory.length && identityWindowFull" class="muted small" data-testid="identity-window-full">
+        只显示了最近 {{ IDENTITY_WINDOW }} 版；更早的版本没有列出来。
+      </p>
       <div v-if="comparison" class="identity-comparison" data-testid="identity-comparison">
         <p class="muted small">
           第 {{ comparison.from_version }} 版 → 第 {{ comparison.to_version }} 版

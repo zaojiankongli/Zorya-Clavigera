@@ -207,6 +207,12 @@ async function addInterest() {
   }
 }
 
+// P-157: "她的兴趣" and "她今天" are SLICES (4 and 3). A list that stops without
+// saying so reads as the whole list -- the same reassuring half-truth as a stale
+// reading. Each slice that is actually cutting something off says how much.
+const moreInterests = computed(() => Math.max(0, (life.value?.interests.length ?? 0) - 4));
+const moreToday = computed(() => Math.max(0, (life.value?.today?.length ?? 0) - 3));
+
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
 
@@ -261,6 +267,7 @@ onMounted(() => void load());
         class="life-day-item"
         :title="entry.summary"
       >{{ clockOf(entry.at) }} {{ entry.summary }}</span>
+      <span v-if="moreToday" class="muted" data-testid="life-today-more">还有 {{ moreToday }} 条</span>
     </div>
     <div v-if="stage" class="life-row" data-testid="life-stage">
       <Heart :size="14" />
@@ -279,6 +286,7 @@ onMounted(() => void load());
          exactly when the person wants to add the first one. -->
     <div class="life-row interests" data-testid="life-interests-add">
       <span class="muted">她的兴趣：</span>
+      <span v-if="moreInterests" class="muted" data-testid="life-interests-more">还有 {{ moreInterests }} 个</span>
       <button
         v-if="!addingInterest"
         type="button"
