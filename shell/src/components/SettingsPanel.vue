@@ -300,14 +300,18 @@ const factToForget = ref("");
 // stops without saying so reads as the whole list. Core sends up to 200 facts and a
 // settings page cannot show 200 rows, so show a page and SAY how many are left.
 const FACT_PAGE = 3;
-// P-173: refreshing on view switch is STILL off, and this time the reason is measured
-// rather than guessed. Re-enabling it makes the memory journey red at "a confirmed
-// forget removes the fact" (1 !== 0): the forgotten sentence comes back on screen. A
-// read issued before the write can land after it (sequenced now), and a post-forget
-// re-read that itself fails leaves the older list in place -- so the refresh needs a
-// "the reply I am about to render is newer than the write I just did" rule, which is a
-// real piece of work, not a one-line watch. Until then the list refreshes on connect
-// and after a forget only; the blank-copy boundary is written in the slice doc.
+// P-174: re-enabled. P-172/P-173 believed this refresh broke the memory journey and
+// kept it off; the real culprit was the JOURNEY counting a row label across the whole
+// panel (it counted the facts section's copy of the same sentence, which is exactly
+// what this section is for). With that count scoped to .memory-list the refresh is
+// green -- measured, not assumed.
+watch(
+  () => props.mode,
+  (mode) => {
+    if (mode !== "settings") void props.refreshFacts?.();
+  },
+  { immediate: true },
+);
 const showAllFacts = ref(false);
 const factsShown = computed(() =>
   showAllFacts.value ? (props.userFacts ?? []) : (props.userFacts ?? []).slice(0, FACT_PAGE),

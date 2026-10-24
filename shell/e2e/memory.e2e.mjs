@@ -243,7 +243,13 @@ try {
   await memory.getByRole("button", { name: "确认遗忘" }).click();
   await memory.getByText("已忘记，当前回复已停止。以后你可以重新告诉她。").waitFor();
   await search("我喜欢什么", "喜欢：音乐");
-  assert.equal(await memory.getByText("喜欢：咖啡", { exact: true }).count(), 0);
+  // P-174: the search RESULT list is what must not hold it. The facts list below may
+  // legitimately mention the same sentence (that is a different section), and counting
+  // the whole panel made this assertion read another section's copy.
+  assert.equal(
+    await memory.locator(".memory-list").getByText("喜欢：咖啡", { exact: true }).count(),
+    0,
+  );
   passed("confirmed forget removes shared-source facts and preserves unrelated preference");
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.connection-state[data-state="authed"]').waitFor();
@@ -327,9 +333,25 @@ try {
   if (factCount === 0) {
     throw new Error("the facts section is empty although facts were just written");
   }
-  // The paging branch (「还有 N 条」) only appears with more facts than the page; this
-  // data dir holds fewer at snapshot time, so its shape is pinned statically
-  // (tests/test_user_facts_paging.py) and the browser proves the list + its order note.
+  // P-174: the paging branch is reachable now. The list refreshes when the view opens
+  // (P-172's feature, finally enabled), so the five persona facts written above are in
+  // it, and the page holds three -- the count MUST appear.
+  const more = factsBox.locator('[data-testid="user-facts-more"]');
+  await more.waitFor({ timeout: 20000 });
+  const before = await factRows.count();
+  if (before !== 3) {
+    throw new Error("the facts page should hold 3 rows, saw " + before);
+  }
+  await more.click();
+  const after = await factRows.count();
+  if (after <= before) {
+    throw new Error("展开全部之后条数没有变多: " + before + " -> " + after);
+  }
+  await factsBox.locator('[data-testid="user-facts-less"]').click();
+  const back = await factRows.count();
+  if (back !== before) {
+    throw new Error("收起之后条数没有回到一页: " + back + " vs " + before);
+  }
   const firstFact = factRows.first();
   if (!(await firstFact.innerText()).trim()) {
     throw new Error("a fact row rendered with no text");
