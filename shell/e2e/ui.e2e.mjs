@@ -258,9 +258,21 @@ async function main() {
     // visible, and this read proves a heartbeat actually arrived at the real
     // Core. Without it the signal is write-only: a shell that silently stopped
     // reporting would look exactly like a person who never opened the window.
-    const presence = await callCore("127.0.0.1", core.port, core.token, "presence.status", {});
-    if (presence.type !== "presence.state") {
-      throw new Error(`presence.status answered ${presence.type}`);
+    // P-169: poll instead of one immediate read -- the window reports on auth
+    // asynchronously and a loaded machine could be asked too early (the float
+    // journey hit exactly that: [] on a 3.5s run, green later in the same suite).
+    const presence = {
+      payload: { continuous_minutes: 0, windows: [] },
+    };
+    const deadline = Date.now() + 15000;
+    while (Date.now() < deadline) {
+      const read = await callCore("127.0.0.1", core.port, core.token, "presence.status", {});
+      if (read.type !== "presence.state") {
+        throw new Error(`presence.status answered ${read.type}`);
+      }
+      presence.payload = read.payload;
+      if ((read.payload.windows || []).includes("main")) break;
+      await new Promise((resolve) => setTimeout(resolve, 250));
     }
     const seenWindows = presence.payload.windows || [];
     if (!seenWindows.includes("main")) {

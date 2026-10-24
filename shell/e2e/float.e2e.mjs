@@ -80,6 +80,27 @@ function passed(name) { steps.push(name); console.log(`PASS  ${name}`); }
 // One call over a SECOND WebSocket (same shape as ui.e2e.mjs): the presence read
 // is Core's, and the journey must prove the FLOAT window reported it -- the
 // shell's own connection cannot answer that question (P-138).
+async function waitForPresence(windowName, timeoutMs, connection) {
+  // The credentials live in the try block that starts Core; this helper is defined
+  // above it, so they are passed in rather than closed over (a ReferenceError here
+  // is a broken journey, not a missing heartbeat).
+  const deadline = Date.now() + timeoutMs;
+  let seen = [];
+  while (Date.now() < deadline) {
+    const presence = await callCore(
+      connection.host,
+      connection.port,
+      connection.token,
+      "presence.status",
+      {},
+    );
+    seen = presence.payload.windows || [];
+    if (seen.includes(windowName)) return seen;
+    await new Promise((resolve) => setTimeout(resolve, 250));
+  }
+  return seen;
+}
+
 async function callCore(host, port, token, type, payload) {
   const socket = new WebSocket(`ws://${host}:${port}/ws`);
   const frames = [];
@@ -198,8 +219,13 @@ try {
   //     composable, so this read proves the second window's heartbeat is real.
   //     ui.e2e.mjs proves "main" -- neither journey alone would catch a window
   //     that silently never reports.
-  const presence = await callCore(host, port, token, "presence.status", {});
-  const seen = presence.payload.windows || [];
+  //
+  // P-169: WAIT for the heartbeat. The read used to happen once, immediately after
+  // the layout check: the window reports on auth asynchronously, so a loaded machine
+  // could be asked before the first report landed (measured: 3.5s run, []; the same
+  // member passed later in the same suite). Polling is not "eventually it passes":
+  // the negative control below asks for a window that never reports and still fails.
+  const seen = await waitForPresence("float", 15000, { host, port, token });
   if (!seen.includes("float")) {
     throw new Error(`the float window never reported presence: ${JSON.stringify(seen)}`);
   }
