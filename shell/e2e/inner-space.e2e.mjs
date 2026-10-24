@@ -324,6 +324,16 @@ browser = await chromium.launch({ headless: true });
   await projects.getByTestId("contribute-submit").click();
   await projects.getByText("从窗边那一句接", { exact: false }).waitFor({ timeout: 20000 });
   passed("the person can add a decision to the project's trail");
+  // P-151: and the trail says WHOSE turn it was. The row above was just added by
+  // the person, so an actor chip reading 你 must be on the trail -- a trail that
+  // only says what happened turns a shared project into an anonymous feed.
+  const whoChips = projects.getByTestId("timeline-who");
+  await whoChips.first().waitFor({ timeout: 20000 });
+  const whoTexts = await whoChips.allInnerTexts();
+  if (!whoTexts.some((text) => text.trim() === "你")) {
+    throw new Error("the person's own turn is not attributed to them: " + whoTexts.join(","));
+  }
+  passed("the trail says whose turn each node was");
 
   // --- and a disagreement is a turn too, which can then be put to rest (P-150) ---
   //

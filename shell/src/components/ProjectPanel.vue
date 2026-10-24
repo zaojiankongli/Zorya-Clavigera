@@ -135,6 +135,17 @@ const clockOf = (at: string) => {
 
 // The three kinds are facts about what happened, so the labels say exactly
 // that: a choice she made, a question still open, a difference that stood.
+// P-151: the trail said WHEN and WHAT, never WHO. A decision she made and a
+// decision the person made read identically, and a disagreement -- the one row
+// whose whole meaning is 两个人不一致 -- did not say which half was whose. Core
+// has carried `who` on every node since P-58; this only renders it.
+const WHO_LABELS: Record<string, string> = {
+  user: "你",
+  companion: "她",
+  system: "系统",
+};
+const whoLabel = (who: string) => WHO_LABELS[who] ?? who;
+
 const timelineKindLabel = (kind: string) =>
   kind === "decision" ? "取舍" : kind === "question" ? "未决" : "分歧";
 
@@ -878,6 +889,7 @@ onMounted(() => {
             <li v-for="row in selected.timeline" :key="row.kind + '-' + row.id" class="timeline-row">
               <span class="timeline-time">{{ clockOf(row.at) }}</span>
               <span class="timeline-kind" :data-kind="row.kind">{{ timelineKindLabel(row.kind) }}</span>
+              <span class="timeline-who" :data-who="row.who" data-testid="timeline-who">{{ whoLabel(row.who) }}</span>
               <span class="timeline-text">{{ row.text }}</span>
               <!-- Still standing: the two of you have not converged yet. -->
               <button
@@ -964,6 +976,7 @@ onMounted(() => {
 .contribute-input { flex: 1 1 180px; min-width: 0; font-size: 12px; padding: 5px 9px; border-radius: 8px; border: 1px solid var(--line); background: var(--surface); color: var(--ink); }
 .timeline-list { margin: 0; padding: 0 0 0 4px; list-style: none; display: grid; gap: 6px; }
 .timeline-row { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.6; }
+.timeline-who { font-size: 10px; padding: 0 5px; border: 1px solid var(--line); border-radius: 6px; color: var(--muted); background: var(--surface, #fff); }
 .timeline-time { flex: none; color: var(--muted); font-size: 10px; min-width: 62px; }
 .timeline-kind { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
 .timeline-kind[data-kind="question"] { color: #8a5a1f; border-color: #e4cfa6; }
