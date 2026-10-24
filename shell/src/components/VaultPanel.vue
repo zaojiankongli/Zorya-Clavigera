@@ -195,6 +195,77 @@ function stageConversion() {
   })();
 }
 
+// 11.6 key lifecycle (P-148): `vault.rekey` existed over IPC with tests that prove
+// the OLD password stops working and the wrap version moves forward -- but no
+// surface called it, so a person could not change the password of their own
+// vault. Offered for a PRIVACY vault only: for a convenience vault the same call
+// re-wraps the VMK under a password and switches the mode, and the honest copy for
+// that is a mode switch with different consequences -- a separate decision, not
+// this entrance.
+//
+// The section is gated on `mode === "privacy"` (not on state): when the vault is
+// sealed the current password is required and Core unlocks with it first; when it
+// is already unlocked there is nothing to prove, and asking for a password the
+// panel cannot check would be theatre (Core only unlocks when sealed).
+const canRekey = computed(
+  () => status.value?.exists === true && status.value?.mode === "privacy",
+);
+const needsCurrent = computed(() => status.value?.state !== "unlocked");
+const rekeyOpen = ref(false);
+const rekeyCurrent = ref("");
+const rekeyNew = ref("");
+const rekeyNewAgain = ref("");
+const rekeyError = ref("");
+const rekeyNotice = ref("");
+
+function openRekey() {
+  rekeyCurrent.value = "";
+  rekeyNew.value = "";
+  rekeyNewAgain.value = "";
+  rekeyError.value = "";
+  rekeyNotice.value = "";
+  rekeyOpen.value = true;
+}
+
+async function rekeyVault() {
+  if (!props.authed || busy.value) return;
+  rekeyError.value = "";
+  rekeyNotice.value = "";
+  if (!rekeyNew.value) {
+    rekeyError.value = "新密码不能是空的。";
+    return;
+  }
+  if (rekeyNew.value !== rekeyNewAgain.value) {
+    rekeyError.value = "两次输入的新密码不一样。";
+    return;
+  }
+  if (needsCurrent.value && !rekeyCurrent.value) {
+    rekeyError.value = "保险库现在是锁着的，要先输入现在的密码。";
+    return;
+  }
+  busy.value = true;
+  try {
+    const payload: Record<string, unknown> = { new_password: rekeyNew.value };
+    if (needsCurrent.value) payload.current_password = rekeyCurrent.value;
+    const reply = await props.send("vault.rekey", payload, ["vault.state"]);
+    const version = (reply.payload as { key_version?: number }).key_version;
+    status.value = reply.payload as unknown as VaultStatus;
+    rekeyOpen.value = false;
+    rekeyCurrent.value = "";
+    rekeyNew.value = "";
+    rekeyNewAgain.value = "";
+    rekeyNotice.value =
+      "密码已换。下次启动要用新密码——忘了就打不开，没有找回。" +
+      (typeof version === "number" ? `（密钥版本 v${version}）` : "");
+  } catch (cause) {
+    // A wrong current password, or a rotation Core refused: its sentence is the
+    // one the person needs, and the vault file is untouched.
+    rekeyError.value = String(cause);
+  } finally {
+    busy.value = false;
+  }
+}
+
 watch(() => props.authed, (authed) => { if (authed) void refresh(); });
 onMounted(() => void refresh());
 </script>
@@ -203,6 +274,62 @@ onMounted(() => void refresh());
   <section class="vault-panel" data-testid="vault-panel">
     <div class="section-heading"><h2><ShieldCheck :size="16" />保险库</h2></div>
     <p v-if="error" class="vault-error" role="alert">{{ error }}</p>
+
+    <!-- 11.6 key lifecycle: rotate the password of a privacy vault. Two steps,
+         because there is no recovery: the copy says so before the click, not
+         after. -->
+    <section v-if="canRekey" class="vault-rekey" data-testid="vault-rekey">
+      <h3>换密码</h3>
+      <p class="vault-db-detail">
+        换的是打开保险库的那一把钥匙：数据不会重新加密，也不会复制一份。
+        <strong>忘了新密码就打不开</strong>——没有找回，也没有后门。
+      </p>
+      <button
+        v-if="!rekeyOpen"
+        type="button"
+        class="vault-action"
+        data-testid="vault-rekey-open"
+        :disabled="busy"
+        @click="openRekey()"
+      >换密码</button>
+      <template v-else>
+        <input
+          v-if="needsCurrent"
+          v-model="rekeyCurrent"
+          type="password"
+          class="vault-input"
+          aria-label="现在的密码"
+          placeholder="现在的密码"
+          data-testid="vault-rekey-current"
+        />
+        <input
+          v-model="rekeyNew"
+          type="password"
+          class="vault-input"
+          aria-label="新密码"
+          placeholder="新密码"
+          data-testid="vault-rekey-new"
+        />
+        <input
+          v-model="rekeyNewAgain"
+          type="password"
+          class="vault-input"
+          aria-label="再输一次新密码"
+          placeholder="再输一次新密码"
+          data-testid="vault-rekey-confirm"
+        />
+        <button
+          type="button"
+          class="vault-action"
+          data-testid="vault-rekey-submit"
+          :disabled="busy"
+          @click="rekeyVault()"
+        >确认换密码</button>
+        <button type="button" class="vault-action" :disabled="busy" @click="rekeyOpen = false">先不</button>
+      </template>
+      <p v-if="rekeyError" class="vault-error" role="alert" data-testid="vault-rekey-error">{{ rekeyError }}</p>
+      <p v-if="rekeyNotice" class="vault-db-detail" role="status" data-testid="vault-rekey-notice">{{ rekeyNotice }}</p>
+    </section>
     <template v-if="status">
       <div class="vault-row">
         <span>状态</span>
