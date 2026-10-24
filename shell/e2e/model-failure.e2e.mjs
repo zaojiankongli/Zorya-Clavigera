@@ -220,9 +220,13 @@ try {
   // "loading bubble" the user asked to remove) and carries the reason instead.
   // Scoped to the failed turn: she may have opened the conversation herself
   // (the persona ruler's 主动消息库 ✓), and HER row carries a body.
-  assert.equal(
-    await page.locator(".chat-row.assistant").last().locator(".chat-body").count(), 0,
+  // P-175: anchor to the FAILED ROW, not the last assistant row. The old shape was a
+  // position assumption: her own opening message is also an assistant row, and a
+  // message landing after the failed turn would make this read HER body.
+  const failedRow = page.locator(
+    '.chat-row.assistant:has([data-testid="chat-run-error"])',
   );
+  assert.equal(await failedRow.locator(".chat-body").count(), 0);
   assert.ok((await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").first().innerText()).length > 0);
   assert.equal(events.some(e => e.type === "conversation.run_state" && e.payload.status === "error"), true);
   passed("HTTP 429 is an error, no gateway body leaks, composer unlocks");
