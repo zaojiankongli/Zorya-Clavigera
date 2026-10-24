@@ -25,6 +25,7 @@
 // Requires: core/.venv (python), pnpm, playwright chromium.
 
 import { spawn } from "node:child_process";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -104,8 +105,8 @@ function spawnCore(dataDir, scratch) {
   delete env.SORA_QQ_PAIRING;
 
   const child = spawn(
-    path.join(REPO, "core", ".venv", "Scripts", "python.exe"),
-    ["-m", "sora", "--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"],
+    coreExe(REPO),
+    coreArgs(["--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"]),
     { cwd: path.join(REPO, "core"), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
   );
   return new Promise((resolve, reject) => {

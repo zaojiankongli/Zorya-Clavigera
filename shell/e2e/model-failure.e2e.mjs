@@ -1,6 +1,7 @@
 // Real Core + WS + browser; native bridge substituted, provider is a local fault server.
 // No paid model requests. Verifies error/partial/recovery semantics, not model quality.
 import assert from "node:assert/strict";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -107,8 +108,10 @@ try {
   await once(portProbe, "listening");
   const vitePort = portProbe.address().port;
   await new Promise((resolve) => portProbe.close(resolve));
-  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"),
-    ["-m", "sora", "--data-dir", data, "--host", "127.0.0.1", "--port", "0"], path.join(root, "core"));
+  const core = launch(
+    coreExe(root),
+    coreArgs(["--data-dir", data, "--host", "127.0.0.1", "--port", "0"]),
+    path.join(root, "core"));
   const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
   const [, token, host, portText] = ready;
   const port = Number(portText);

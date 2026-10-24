@@ -1,5 +1,6 @@
 // Diagnostic: why is the send button not clickable?
 import { spawn } from "node:child_process";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { once } from "node:events";
 import { mkdtempSync } from "node:fs";
 import { createServer } from "node:net";
@@ -22,7 +23,7 @@ function matchOutput(proc, re) { return new Promise((res, rej) => { let o = ""; 
 try {
   const probe = createServer(); probe.listen(0, "127.0.0.1"); await once(probe, "listening");
   const vitePort = probe.address().port; await new Promise((r) => probe.close(r));
-  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"), ["-m","sora","--data-dir",data,"--host","127.0.0.1","--port","0"], path.join(root, "core"));
+  const core = launch(coreExe(root), coreArgs(["--data-dir",data,"--host","127.0.0.1","--port","0"]), path.join(root, "core"));
   const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
   const [, token, host, portText] = ready; const port = Number(portText);
   const vite = launch(process.execPath, [path.join(shell,"node_modules","vite","bin","vite.js"),"--host","127.0.0.1","--port",String(vitePort),"--strictPort"], shell);

@@ -13259,3 +13259,30 @@ P-164 让**打包后的 exe** 跑过验收契约 ✓——那是**协议层**的
 **边界**：**只跑了 memory 这一条旅程** ✗（其余 8 条浏览器旅程仍只跑源码树 ✓，没有在产物上跑过 ✗）；**没有签名、没有干净机
 安装** ✗；**覆盖只换可执行文件** ✓（附加参数不支持 ✓，刻意的 ✓）；**产物上的这条旅程仍是离线 profile** ✓（零 Provider ✓），
 所以它证明的是「打包产物能服务真实页面 + IPC 契约」✓，**不是**「打包产物在有模型时表现正常」✗。
+## 6.363 一个决定，而不是九份拷贝（2026-10-25，P-166）
+
+P-165 只让 `memory` 一条旅程能指向打包产物 ✓；**其余八条各自硬编码** `core/.venv/Scripts/python.exe` ✗——一条只能跑
+源码树的旅程回答不了「**装到机器上的那个产物还能不能用**」✗，而且九份拷贝里任何一份都可能在下次改动时悄悄走偏 ✓。
+
+**这一片**：新增 `shell/e2e/coreTarget.mjs` ✓——`coreExe(repoRoot)` ✓（`SORA_E2E_CORE_EXE` 设了就用它 ✓，否则回源码树 ✓）、
+`coreArgs(rest)` ✓（打包时不插 `-m sora` ✓）、第一次用到时打印 `E2E_TARGET packaged=...` ✓。九个「会启动 Core」的旅程 ✓
+（memory / ui / busy / appearance / life-project / float / goal / inner-space / model-failure / copresence-shared / qq-pairing /
+vault-privacy ✓）与两个开发探针（`_diag*`）✓、`sealed-window.probe.mjs` ✓ 都改成调用它 ✓；`_skills-panel.e2e.mjs`
+**不启动 Core** ✓（只用桩桥 ✓），所以不需要 ✓。**唯一保留的硬编码**是 `vault-privacy` 里 `python -c` 的助手脚本 ✓——
+那是 Python 助手、不是 Core ✓，门里用白名单写成**有理由的例外** ✓，并要求它仍然是 `-c` 调用 ✓。
+
+**过程中撞到一个真断** ✓：第一版门写的是「旅程文本里出现 `coreTarget.mjs` 就算接好了」✗——**注释里提到也算** ✗。于是
+`memory` 的注释提到模块 ✓、**import 却没加上** ✗，门全绿 ✓，旅程跑到 `const core = launch(` 时抛
+`ReferenceError: coreExe is not defined` ✗。**是旅程把它抓出来的，不是静态门** ✓。修法 ✓：门改成要求**那一行 import** ✓，
+并把所有已用 `coreExe(` / `coreArgs(` 的文件补齐 import ✓。
+
+**读数**：`test_e2e_core_target` **4 passed** ✓；源码树上 memory **13 步** ✓、ui **24 步** ✓、appearance **15 步** ✓、
+life-project **15 步** ✓；**产物上 ui 24 步 `SHELL_UI_E2E_OK`** ✓（`E2E_TARGET packaged=C:\...\sora-core.exe` ✓）；
+全量 pytest **3738 passed, 9 skipped, 2 warnings in 725.03s (0:12:05)**。
+
+**负对照** ✓：把 `goal.e2e.mjs` 改回硬编码启动 → 「每个启动 Core 的旅程都 import」与「无其它硬编码」两条同时红 ✓；
+还原后 4 passed ✓。
+
+**边界**：**只有两条旅程真在产物上跑过** ✗（memory ✓、ui ✓）；其余七条**只是接上了开关** ✓，没有在产物上跑 ✗；
+**没有签名、没有干净机安装** ✗；**`_skills-panel` 不需要开关** ✓（它不启动 Core ✓）——这是**分类**不是遗漏 ✓；
+**`qq-pairing` 与 `vault-privacy` 的产物场景没跑** ✗（它们带凭据/加密库依赖 ✓）。

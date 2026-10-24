@@ -22,6 +22,7 @@
 //      (avatar, time) present and not clipped;
 //   4. no page errors.
 import assert from "node:assert/strict";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -107,8 +108,10 @@ try {
   await once(probe, "listening");
   const vitePort = probe.address().port;
   await new Promise((resolve) => probe.close(resolve));
-  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"),
-    ["-m", "sora", "--data-dir", data, "--host", "127.0.0.1", "--port", "0"], path.join(root, "core"));
+  const core = launch(
+    coreExe(root),
+    coreArgs(["--data-dir", data, "--host", "127.0.0.1", "--port", "0"]),
+    path.join(root, "core"));
   const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
   const [, token, host, portText] = ready;
   const port = Number(portText);

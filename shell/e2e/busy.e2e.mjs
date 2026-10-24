@@ -12,6 +12,7 @@
 //      corpus sentence, not a bubble);
 //   2. clearing the override delivers the parked message and the line goes away.
 import { spawn } from "node:child_process";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { mkdirSync, writeFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -55,8 +56,7 @@ async function waitUntil(fn, timeoutMs, label) {
 }
 
 function spawnCore(dataDir) {
-  const venvPy = path.join(REPO, "core", ".venv", "Scripts", "python.exe");
-  const proc = spawn(venvPy, ["-m", "sora", "--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"], {
+    const proc = spawn(coreExe(REPO), coreArgs(["--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"]), {
     cwd: path.join(REPO, "core"),
     // SORA_PACING=park (P-139): holds are real AND the coin always parks while
     // the busy override runs -- the deterministic profile exists so this journey

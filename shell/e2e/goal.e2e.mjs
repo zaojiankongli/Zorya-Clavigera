@@ -19,6 +19,7 @@
 //   3. clicks 采纳 and expects it to move into the active list;
 //   4. asks 为什么 and expects an explanation with the goal in it.
 import assert from "node:assert/strict";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -114,8 +115,10 @@ try {
   await once(portProbe, "listening");
   const vitePort = portProbe.address().port;
   await new Promise((resolve) => portProbe.close(resolve));
-  const core = launch(path.join(root, "core", ".venv", "Scripts", "python.exe"),
-    ["-m", "sora", "--data-dir", data, "--host", "127.0.0.1", "--port", "0"], path.join(root, "core"));
+  const core = launch(
+    coreExe(root),
+    coreArgs(["--data-dir", data, "--host", "127.0.0.1", "--port", "0"]),
+    path.join(root, "core"));
   const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
   const [, token, host, portText] = ready;
   const port = Number(portText);

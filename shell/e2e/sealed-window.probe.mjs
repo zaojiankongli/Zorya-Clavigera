@@ -12,6 +12,7 @@
 //
 // Usage: node e2e/sealed-window.probe.mjs <dataDir>
 import { spawn } from "node:child_process";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { mkdirSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -58,10 +59,9 @@ async function waitUntil(fn, timeoutMs, label) {
 }
 
 async function spawnCore(dir) {
-  const venvPy = path.join(REPO, "core", ".venv", "Scripts", "python.exe");
   const proc = spawn(
-    venvPy,
-    ["-m", "sora", "--data-dir", dir, "--host", "127.0.0.1", "--port", "0"],
+    coreExe(REPO),
+    coreArgs(["--data-dir", dir, "--host", "127.0.0.1", "--port", "0"]),
     {
       cwd: path.join(REPO, "core"),
       // The switch under measurement. Everything else matches ui.e2e.mjs.

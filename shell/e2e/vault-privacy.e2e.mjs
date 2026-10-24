@@ -18,6 +18,7 @@
 //
 // Usage: node e2e/vault-privacy.e2e.mjs
 import { spawn, spawnSync } from "node:child_process";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { mkdirSync, rmSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
@@ -88,7 +89,7 @@ async function waitUntil(fn, timeoutMs, label) {
 
 async function spawnCore(dataDir) {
   const venvPy = path.join(REPO, "core", ".venv", "Scripts", "python.exe");
-  const proc = spawn(venvPy, ["-m", "sora", "--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"], {
+  const proc = spawn(coreExe(REPO), coreArgs(["--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"]), {
     cwd: path.join(REPO, "core"),
     env: {
       ...process.env,

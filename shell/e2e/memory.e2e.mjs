@@ -1,5 +1,6 @@
 // Real Core + browser, with the native Tauri startup bridge substituted locally.
 import assert from "node:assert/strict";
+import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, writeFileSync } from "node:fs";
@@ -79,19 +80,11 @@ try {
   await once(portProbe, "listening");
   const vitePort = portProbe.address().port;
   await new Promise((resolve) => portProbe.close(resolve));
-  // P-165: the same journey can drive the PACKAGED Core. Until this, every browser
-  // journey launched the source tree, so the packaged binary had never served a
-  // real page -- P-164 gave it the acceptance contract, this gives it a journey.
-  // SORA_E2E_CORE_EXE is one executable path (not a command line): the run's own
-  // --data-dir/--host/--port are appended here so a journey can never reuse another
-  // run's data directory.
-  const packaged = (process.env.SORA_E2E_CORE_EXE || "").trim();
-  const coreArgv = packaged
-    ? [packaged, "--data-dir", data, "--host", "127.0.0.1", "--port", "0"]
-    : [path.join(root, "core", ".venv", "Scripts", "python.exe"), "-m", "sora",
-       "--data-dir", data, "--host", "127.0.0.1", "--port", "0"];
-  if (packaged) console.log("E2E_TARGET packaged=" + packaged);
-  const core = launch(coreArgv[0], coreArgv.slice(1), path.join(root, "core"));
+  // P-166: one shared decision (e2e/coreTarget.mjs) instead of a copy per journey.
+  const core = launch(
+    coreExe(root),
+    coreArgs(["--data-dir", data, "--host", "127.0.0.1", "--port", "0"]),
+    path.join(root, "core"));
   const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
   const [, token, host, portText] = ready;
   const port = Number(portText);
