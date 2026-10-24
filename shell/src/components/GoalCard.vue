@@ -223,6 +223,13 @@ function submitCreate() {
           {{ kindText(goal.kind) }}：{{ goal.title }}
           <span v-if="ownerText(goal.owner)" class="goal-owner">{{ ownerText(goal.owner) }}</span>
           <span v-if="goal.status === 'paused'" class="goal-state">已放一放</span>
+        <!-- P-176: a plan with a shape. Absent numbers render nothing: "no plan" is
+             not "0 of 0 steps finished", and a card must not invent arithmetic. -->
+        <span
+          v-if="(goal.steps_total ?? 0) > 0"
+          class="goal-progress"
+          data-testid="goal-progress"
+        >第 {{ goal.steps_done ?? 0 }}/{{ goal.steps_total }} 步</span>
         </p>
         <!-- The criterion is what makes 「做完了」 checkable, so it has to stay
              visible AFTER 采纳 too -- on the proposal card alone it disappeared

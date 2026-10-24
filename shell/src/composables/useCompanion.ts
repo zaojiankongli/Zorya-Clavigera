@@ -61,6 +61,10 @@ export type GoalRow = {
   success_criteria?: string;
   parent_id?: string | null;
   steps?: { status?: string; title?: string; body?: string }[];
+  // P-176: how far the plan has come. Core derives both from goal_steps, so they
+  // cannot disagree with each other; 0/0 means "no plan", not "finished".
+  steps_total?: number;
+  steps_done?: number;
   // Why a goal failed or was abandoned, when it was recorded that way (Core
   // refuses both without a reason). Absent for a goal still moving: no reason
   // is not a claim, it is just nothing to report yet.

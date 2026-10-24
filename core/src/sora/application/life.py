@@ -494,6 +494,11 @@ class GoalLifeStore:
             # that none is needed.
             "success_criteria": row[10],
             "steps": [{"step_id": s[0], "text": s[1], "status": s[2]} for s in steps],
+            # P-176: how far the plan has come, as two numbers a card can show.
+            # Derived from the rows above, so it cannot disagree with them. A goal
+            # with no plan reports 0/0 -- "no plan" is not "finished".
+            "steps_total": len(steps),
+            "steps_done": sum(1 for s in steps if str(s[2]) == "done"),
         }
 
     async def list_goals(
@@ -542,6 +547,24 @@ class GoalLifeStore:
         q += " ORDER BY priority DESC, updated_at DESC LIMIT 20"
         async with self._engine.connect() as conn:
             rows = (await conn.execute(text(q), params)).all()
+            counts: dict[str, tuple[int, int]] = {}
+            if rows:
+                ids = [str(r[0]) for r in rows]
+                marks = ", ".join(":g" + str(i) for i in range(len(ids)))
+                grouped = (
+                    await conn.execute(
+                        text(
+                            "SELECT goal_id, COUNT(*), "
+                            "SUM(CASE WHEN status = 'done' THEN 1 ELSE 0 END) "
+                            "FROM goal_steps WHERE goal_id IN (" + marks + ") "
+                            "GROUP BY goal_id"
+                        ),
+                        {"g" + str(i): gid for i, gid in enumerate(ids)},
+                    )
+                ).all()
+                counts = {
+                    str(row[0]): (int(row[1]), int(row[2] or 0)) for row in grouped
+                }
         return [
             {
                 "goal_id": r[0],
@@ -554,6 +577,10 @@ class GoalLifeStore:
                 "parent_id": r[7],
                 "owner": r[8],
                 "success_criteria": r[9],
+                # P-176: the same two numbers get_goal reports, so the card can show
+                # "第 2/5 步" without a second read per goal.
+                "steps_total": counts.get(str(r[0]), (0, 0))[0],
+                "steps_done": counts.get(str(r[0]), (0, 0))[1],
             }
             for r in rows
         ]

@@ -240,6 +240,7 @@ try {
   assert.ok(activeText.includes("阳台的花盆全部换完并浇过水"), activeText);
   passed("采纳 accepts the proposal and it becomes an active goal");
 
+
   // 6) A goal can be put aside -- otherwise "目标" is a wish list.
   // The filter is on the TYPE PREFIX too: the proposal's title contains the
   // user's title as a substring ("一起把阳台的花都换一遍" contains "把阳台的花都换一遍"),
