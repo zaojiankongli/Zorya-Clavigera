@@ -73,7 +73,12 @@ updated: 2026-10-24
 - **没有 provider 就没有 active 路径**：真实旅程只能测「未配置 → 拒绝并给出人话」。
 - 要测 active/interrupt/close，需要一个**本地 stub realtime 服务**（假 WS 按 provider 协议回帧）
   + `SORA_OMNI_*` 指向它：**一条新旅程 + 一个测试服务器**，不是一轮的量。
-- 因此：**在 stub 存在之前，这条线不进 e2e 门**；账本里它们是 `BLOCKED_ON_DESIGN`。
+- **Core 层的契约已经有 stub 了**（P-161）：`tests/test_omni_ipc_pump.py` 用一个**脚本化会话**
+  （`_ScriptedSession`）驱动**真实的 dispatcher**，覆盖 start 的三道拒门、泵广播的六种下行形状、
+  `send_audio` 的上行与拒绝、`interrupt` 的空闲/活动两态、`close` 的清理与幂等——**不需要任何 provider**。
+  所以「等设计」剩下的部分只是**浏览器那一半**。
+- 因此：**在浏览器 stub 存在之前，这条线不进 e2e 门**；账本里它们仍是 `BLOCKED_ON_DESIGN`
+  （Core 侧的门已经在了，只是它在 pytest 里，不在 e2e 里）。
 
 ## 6. 这一片做了什么 / 没做什么
 

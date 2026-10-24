@@ -306,8 +306,16 @@ async def voice_omni_audio(ctx: Any, envelope: Envelope) -> Envelope:
     import base64 as _b64o
 
     try:
-        audio = _b64o.b64decode(str(envelope.payload.get("audio_base64", "")))
+        # validate=True, and an empty frame is refused: without it, "!!!" decodes
+        # to b"" (the stdlib ignores non-alphabet characters) and we would open a
+        # WS round trip to send nothing -- measured while writing the lifecycle
+        # tests, which is why this is stricter than the transcribe path above.
+        audio = _b64o.b64decode(
+            str(envelope.payload.get("audio_base64", "")), validate=True
+        )
     except Exception:  # noqa: BLE001
+        return make_error("voice_error", "invalid audio encoding")
+    if not audio:
         return make_error("voice_error", "invalid audio encoding")
     try:
         await ctx._realtime.send_audio(audio)

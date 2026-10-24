@@ -13139,3 +13139,29 @@ P-159 写设计时把「下行音频走哪个字段」记成**未定** ✓，理
 **边界**：**仍然没有真 provider** ✓（契约是「字段名与取值与泵一致」✓，不是「通话能跑通」✗）；**泵的行为没有测** ✓
 （事件顺序 / 重连 / 断线 ✓ 要 stub realtime 服务 ✓）；**没有一行壳代码** ✓、**没有 e2e** ✗；**两条待决仍是产品决定** ✓
 （通话中来消息 ✓、打断是否截断入库 ✓）。
+## 6.358 语音生命周期在 Core 层可测了——不需要 provider（2026-10-24，P-161）
+
+P-159 / P-160 说「要测 active/interrupt/close，需要一个 stub realtime 服务」✓——这句话当时是**没读完代码**的推断 ✗：
+**Core 层早有 `_ScriptedSession`** ✓（`tests/test_omni_ipc_pump.py` ✓），它驱动**真实的 `handle_command`** ✓，
+覆盖 start → 快照 → 泵 → 成对提交 → 失效通知 ✓。缺的是**生命周期其余部分** ✗。
+
+**这一片**：在同一个 rig 上补齐 8 条 ✓（不新建服务器 ✓、不需要 provider ✓）——start 的三道拒门 ✓（未配置 ✓、
+回合中 ✓ **句子指向 `conversation.cancel`** ✓、已有会话 ✓）、**六种下行形状** ✓（音频逐字段断言 `encoding`/
+`sample_rate` ✓、转录 ✓、VAD 两个 ✓、用量 ✓、错误 ✓、结束 ✓）、`send_audio` 的上行与拒绝 ✓、无会话时说清 ✓、
+`interrupt` 空闲/活动两态 ✓、`close` 的清理与幂等 ✓。
+
+**顺带发现并修掉一个真缺陷** ✓：`voice_omni_audio` 原先是 `b64decode(payload)`（**没有 `validate=True`** ✗）——
+「!!!」里没有合法字符 ✓，标准库**丢掉全部非法字符** → 解出空字节 → **不报错** ✗，于是**空的一帧被发出去** ✗；
+空串更是直接发送 ✗。修法 ✓：`validate=True` + **显式拒绝空帧** ✓。**空帧那条是负对照逼出来的** ✓：第一次删掉空帧
+守卫时测试**还是绿的** ✗（因为 `validate=True` 已经挡住了「!!!」✓），补了「空串」用例之后删守卫才红 ✓。
+
+**设计文档同步** ✓：§5 那句「在 stub 存在之前不进 e2e 门」按事实改了 ✓——**Core 侧的门已经在 pytest 里** ✓，
+e2e 只剩下**浏览器那一半** ✓。
+
+**读数**：`test_omni_ipc_pump` **11 passed** ✓（原有 3 + 新增 8 ✓）；`test_voice_omni_contract` +
+`test_command_surface_inventory` **6 passed** ✓；ruff 全范围 **All checks passed** ✓；`doc_claims`
+**DOC_CLAIMS_OK** ✓；全量 pytest **3724 passed, 9 skipped, 2 warnings in 894.91s (0:14:54)**。
+
+**边界**：**没有真 provider** ✓（测的是生命周期与载荷形状 ✓，不是「语音能不能通话」✗）；**没有浏览器侧** ✗
+（没有麦克风采集、没有 PCM 编码、没有回放接线 ✓）；**`close` 取消 pump 的时序**只间接验证 ✓（没有断言「pump 真的
+停下」✗——脚本化会话的 `events()` 本来就是有限流 ✓）；**没有量延迟/带宽** ✗；**没有真机目视** ✗。
