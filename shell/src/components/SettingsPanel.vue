@@ -300,11 +300,14 @@ const factToForget = ref("");
 // stops without saying so reads as the whole list. Core sends up to 200 facts and a
 // settings page cannot show 200 rows, so show a page and SAY how many are left.
 const FACT_PAGE = 3;
-// P-172: the list is refreshed on connect (snapshot) and after a forget. Refreshing
-// it on every view switch was tried and REVERTED: it made the memory journey red twice
-// (a strict-mode violation -- two「查看依据」buttons, i.e. the hit list changed under an
-// open search). Making that safe needs its own look at how memory.state replies are
-// matched, which is not this slice.
+// P-173: refreshing on view switch is STILL off, and this time the reason is measured
+// rather than guessed. Re-enabling it makes the memory journey red at "a confirmed
+// forget removes the fact" (1 !== 0): the forgotten sentence comes back on screen. A
+// read issued before the write can land after it (sequenced now), and a post-forget
+// re-read that itself fails leaves the older list in place -- so the refresh needs a
+// "the reply I am about to render is newer than the write I just did" rule, which is a
+// real piece of work, not a one-line watch. Until then the list refreshes on connect
+// and after a forget only; the blank-copy boundary is written in the slice doc.
 const showAllFacts = ref(false);
 const factsShown = computed(() =>
   showAllFacts.value ? (props.userFacts ?? []) : (props.userFacts ?? []).slice(0, FACT_PAGE),

@@ -223,12 +223,17 @@ try {
   passed("initiatives panel reflects empty proposed view through the gate");
   await goTo("相伴");
   await search("我叫什么名字", "称呼：阿策");
-  await memory.getByRole("button", { name: "查看依据" }).click();
+  // A query can legitimately return more than one row (a superseded name and the new
+  // one), so the assertion names the ROW it means instead of "the button".
+  const nameRow = memory.locator(".memory-list li").filter({ hasText: "我叫阿策" }).or(
+    memory.locator(".memory-list li").filter({ hasText: "称呼：阿策" }),
+  );
+  await nameRow.first().getByRole("button", { name: "查看依据" }).click();
   await memory.locator("blockquote").getByText("我叫阿策，我喜欢咖啡。", { exact: true }).waitFor();
   await memory.scrollIntoViewIfNeeded();
   await page.screenshot({ path: path.join(artifacts, "desktop-source.png") });
   passed("natural Chinese query and original source inspection");
-  await memory.getByRole("button", { name: "遗忘", exact: true }).click();
+  await memory.getByRole("button", { name: "遗忘", exact: true }).first().click();
   await memory.getByRole("button", { name: "确认遗忘" }).waitFor();
   await page.setViewportSize({ width: 390, height: 844 });
   await memory.getByRole("button", { name: "确认遗忘" }).scrollIntoViewIfNeeded();
@@ -253,7 +258,12 @@ try {
   await search("我叫什么名字", "称呼：小策");
   // search() navigates to the memory view, so the "查看依据" assertions below run
   // against the same visible panel as the pre-reload block.
-  await memory.getByRole("button", { name: "查看依据" }).click();
+  await memory
+    .locator(".memory-list li")
+    .filter({ hasText: "称呼：小策" })
+    .first()
+    .getByRole("button", { name: "查看依据" })
+    .click();
   await memory.locator("blockquote").getByText("我叫小策。", { exact: true }).waitFor();
   passed("reload and new evidence relearning");
 

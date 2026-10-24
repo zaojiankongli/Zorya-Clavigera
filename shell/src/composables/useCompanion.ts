@@ -434,11 +434,17 @@ const userFacts = ref<UserFact[]>([]);
 // she learned something new (measured: nine facts written, one row on screen). The
 // narrow read is memory.working, which already carries user_facts -- re-reading it
 // when the memory view is opened makes the list describe the store, not the boot.
+// A read that was issued BEFORE a write must never land after it: the view-open
+// refresh and the post-forget refresh can overlap, and last-write-wins put a forgotten
+// fact back on screen (measured: "1 !== 0" right after a confirmed forget). Each read
+// takes a ticket; only the newest ticket may replace the list.
+let factsTicket = 0;
 async function refreshUserFacts() {
+  const mine = ++factsTicket;
   const reply = await request("memory.working", {});
   // request() swallows a failure and returns null: keep the last good list then, so
   // a transient error does not read as "she forgot everything about you".
-  if (!reply) return;
+  if (!reply || mine !== factsTicket) return;
   userFacts.value = (reply.payload.user_facts as UserFact[] | null) ?? [];
 }
 
