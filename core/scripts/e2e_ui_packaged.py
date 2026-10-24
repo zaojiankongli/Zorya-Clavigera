@@ -26,7 +26,14 @@ from sora.scratch import pin_scratch_root, scratch_root_is_worktree  # noqa: E40
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
 SOURCE = ROOT / "core" / "src" / "sora"
-JOURNEY = ROOT / "core" / "scripts" / "e2e_ui.py"
+# P-168: two journeys, not one. The settings journey proves the packaged Core can
+# serve the settings contract; the memory journey proves the packaged Core can carry
+# a conversation, write memory, forget it and re-learn it. One journey would let a
+# whole half of the app go unchecked while the member still said "ok".
+JOURNEYS = (
+    ("ui", ROOT / "core" / "scripts" / "e2e_ui.py"),
+    ("memory", ROOT / "core" / "scripts" / "e2e_memory.py"),
+)
 
 
 def _newest_source_mtime() -> float:
@@ -56,31 +63,41 @@ def main() -> int:
         )
     env = dict(os.environ)
     env["SORA_E2E_CORE_EXE"] = str(EXE)
-    started = time.perf_counter()
-    result = subprocess.run(
-        [sys.executable, str(JOURNEY)],
-        cwd=str(ROOT / "core"),
-        env=env,
-        capture_output=True,
-        text=True,
-        encoding="utf-8",
-        timeout=900,
-    )
-    elapsed = time.perf_counter() - started
-    for line in (result.stdout or "").splitlines():
-        if line.startswith("E2E_TARGET") or line.startswith("   PASS") or "ok" in line:
-            print(line)
-    if result.returncode != 0:
-        tail = (result.stdout or "").strip().splitlines()[-8:]
-        for line in tail:
-            print(f"| {line}")
-        stderr_lines = (result.stderr or "").strip().splitlines()
-        if stderr_lines:
-            print(f"| {stderr_lines[-1]}")
-        print(f"PACKAGED_JOURNEY_FAILED after {elapsed:.1f}s")
+    stale = EXE.stat().st_mtime < _newest_source_mtime()
+    failures: list[str] = []
+    for name, script in JOURNEYS:
+        started = time.perf_counter()
+        result = subprocess.run(
+            [sys.executable, str(script)],
+            cwd=str(ROOT / "core"),
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=900,
+        )
+        elapsed = time.perf_counter() - started
+        target = [
+            line
+            for line in (result.stdout or "").splitlines()
+            if line.strip().startswith("E2E_TARGET")
+        ]
+        for line in target:
+            print(line.strip())
+        if result.returncode != 0:
+            print(f"PACKAGED_JOURNEY_FAILED {name} after {elapsed:.1f}s")
+            for line in (result.stdout or "").strip().splitlines()[-8:]:
+                print(f"| {line}")
+            stderr_lines = (result.stderr or "").strip().splitlines()
+            if stderr_lines:
+                print(f"| {stderr_lines[-1]}")
+            failures.append(name)
+            continue
+        print(f"PACKAGED_JOURNEY_OK {name} in {elapsed:.1f}s")
+    if failures:
+        print(f"PACKAGED_JOURNEY_FAILED: {', '.join(failures)}")
         return 1
-    print(f"PACKAGED_JOURNEY_OK in {elapsed:.1f}s")
-    if EXE.stat().st_mtime < _newest_source_mtime():
+    if stale:
         print("PACKAGED_JOURNEY_STALE")
     return 0
 

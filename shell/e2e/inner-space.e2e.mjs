@@ -766,10 +766,23 @@ browser = await chromium.launch({ headless: true });
   // reloaded history read the row's own created_at -- so the time on a
   // message CHANGED when the page was reloaded. Core now hands its own stamp
   // over, and the same text must survive the reload.
-  const timeBefore = await page.locator('[data-testid="chat-time"]').last().innerText();
+  //
+  // P-168: anchor the comparison to ONE message. `.last()` made this flaky: this
+  // journey turns autonomy on a few steps earlier, so a heartbeat initiative can
+  // land between the two reads and become "the last message" -- the assertion then
+  // compares two DIFFERENT messages and fails on a clock that happens to cross a
+  // minute (measured: expected 04:06 at 04:06). The question being asked is "does
+  // THIS message's time survive a reload", so ask it about THIS message.
+  const anchoredTime = async () =>
+    page
+      .locator("article", { hasText: "我先记一下" })
+      .last()
+      .locator('[data-testid="chat-time"]')
+      .innerText();
+  const timeBefore = await anchoredTime();
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
-  const timeAfter = await page.locator('[data-testid="chat-time"]').last().innerText();
+  const timeAfter = await anchoredTime();
   assert.equal(
     timeAfter,
     timeBefore,

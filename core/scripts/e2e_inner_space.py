@@ -61,7 +61,11 @@ def main() -> int:
             print("INNER_SPACE_E2E_OK appeared with no PASS lines -- refusing to count that")
             print("INNER_SPACE_E2E_FAILED")
             return 1
-        print(f"life-project e2e passed {len(steps)} step(s)")
+        # P-168: this wrapper used to report the OTHER journey's name, so a failing
+        # log line read "life-project e2e failed" while the inner-space member was
+        # the one that broke. The wrapper is the only thing that knows which
+        # journey it ran, so it must say its own name.
+        print(f"inner-space e2e passed {len(steps)} step(s)")
         print("INNER_SPACE_E2E_OK")
         return 0
 
