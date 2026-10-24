@@ -92,6 +92,21 @@ type IdentityVersionRow = {
   drift_severity: number | null;
 };
 
+// 11.9 also exposes a version COMPARISON (token diff + drift linkage). It had no
+// surface either. Overlap is deliberately NOT rendered as a percentage: it is a
+// similarity of wording, and a number next to her identity is exactly the score
+// this project refuses to put on her. The words that appeared/disappeared are
+// shown instead -- they are the fact, and a person can judge them.
+type IdentityComparison = {
+  from_version: number;
+  to_version: number;
+  added_tokens: string[];
+  removed_tokens: string[];
+  token_overlap: number;
+  drift_recorded: boolean;
+  drift_severity: number | null;
+};
+
 type CapacityStorage = {
   sqlite_bytes: number;
   wal_bytes: number;
@@ -264,6 +279,34 @@ async function revertIdentity(version: number) {
 }
 
 const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
+const comparison = ref<IdentityComparison | null>(null);
+const comparingVersion = ref<number | null>(null);
+
+async function compareIdentity(version: number) {
+  if (!props.authed || comparingVersion.value !== null) return;
+  const current = identityCurrent.value;
+  if (!current || current === version) return;
+  comparingVersion.value = version;
+  identityError.value = "";
+  comparison.value = null;
+  try {
+    const reply = await props.send(
+      "identity.compare",
+      { from_version: version, to_version: current },
+      ["identity.state"],
+    );
+    comparison.value = (reply.payload.comparison as IdentityComparison | undefined) ?? null;
+  } catch (cause) {
+    identityError.value = String(cause);
+  } finally {
+    comparingVersion.value = null;
+  }
+}
+
+const tokenList = (tokens: string[]) =>
+  tokens.length ? tokens.slice(0, 8).join("、") + (tokens.length > 8 ? " 等 " + tokens.length + " 个" : "") : "";
+
+
 const identityStamp = (row: IdentityVersionRow) => row.created_at.replace("T", " ").slice(0, 16);
 
 
@@ -891,6 +934,12 @@ function fmtTime(iso: string): string {
           <span v-if="row.version === identityCurrent" class="muted small">现在就是这一版。</span>
           <template v-else>
             <button
+              type="button"
+              :disabled="!canOperate || comparingVersion !== null"
+              data-testid="identity-compare"
+              @click="compareIdentity(row.version)"
+            >和现在比</button>
+            <button
               v-if="confirmingVersion !== row.version"
               type="button"
               :disabled="!canOperate || revertingVersion !== null"
@@ -907,6 +956,21 @@ function fmtTime(iso: string): string {
           </template>
         </li>
       </ul>
+      <div v-if="comparison" class="identity-comparison" data-testid="identity-comparison">
+        <p class="muted small">
+          第 {{ comparison.from_version }} 版 → 第 {{ comparison.to_version }} 版
+        </p>
+        <p v-if="comparison.added_tokens.length" class="small">
+          多了：{{ tokenList(comparison.added_tokens) }}
+        </p>
+        <p v-if="comparison.removed_tokens.length" class="small">
+          少了：{{ tokenList(comparison.removed_tokens) }}
+        </p>
+        <p v-if="!comparison.added_tokens.length && !comparison.removed_tokens.length" class="small">
+          措辞没有增删（也许只改了备注）。
+        </p>
+        <p v-if="comparison.drift_recorded" class="muted small">这两个版本之间记过一次变动。</p>
+      </div>
       <p class="muted">
         <button
           type="button"

@@ -629,7 +629,22 @@ async function main() {
       versions,
       { timeout: 20000 },
     );
-    step("settings: her identity history can be read and stepped back", true);
+    step("settings: her identity history can be read and stepped back", true);    // P-154: two versions can be compared -- the tokens that appeared and
+    // disappeared, and whether a drift was recorded. Deliberately no percentage:
+    // a similarity number beside her identity is the score this project refuses.
+    await page.locator('[data-testid="identity-refresh"]').click();
+    const compareTarget = page.locator('[data-testid="identity-version"]').last();
+    await compareTarget.getByTestId("identity-compare").click();
+    const compareBox = page.locator('[data-testid="identity-comparison"]');
+    await compareBox.waitFor({ timeout: 20000 });
+    const compareText = (await compareBox.innerText()).replace(/\s+/g, " ").trim();
+    if (!compareText.includes("多了") && !compareText.includes("少了") && !compareText.includes("措辞没有增删")) {
+      throw new Error("the comparison says nothing about the wording: " + compareText);
+    }
+    if (/%/.test(compareText)) {
+      throw new Error("the comparison leaked a score: " + compareText);
+    }
+    step("settings: two identity versions can be compared", true);
     await page.screenshot({ path: path.join(artifacts, "05-settings-full.png"), fullPage: true });
 
     // 9. channels: a gateway error reaches the user as a Chinese sentence.
