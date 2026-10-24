@@ -240,6 +240,40 @@ try {
   assert.ok(activeText.includes("阳台的花盆全部换完并浇过水"), activeText);
   passed("采纳 accepts the proposal and it becomes an active goal");
 
+  // P-176 + P-177: a goal created over the protocol must REACH the card (that was the
+  // defect: goal.create was the only goal writer that did not broadcast), and a plan
+  // must show how far it has come.
+  const withPlan = await callCore(host, port, token, "goal.create", {
+    title: "给阳台做一份换盆计划",
+    kind: "project",
+    owner: "user",
+    steps: ["量花盆尺寸", "买土", "换盆"],
+  });
+  assert.notEqual(withPlan.type, "error", "goal.create refused: " + JSON.stringify(withPlan.payload));
+  await page.waitForFunction(
+    () =>
+      [...document.querySelectorAll('[data-testid="goal-list"]')].some((row) =>
+        (row.textContent || "").includes("给阳台做一份换盆计划"),
+      ),
+    { timeout: 20000 },
+  );
+  passed("a goal created over the protocol reaches the card");
+  await page.waitForFunction(
+    () => document.body.innerText.includes("第 0/3 步"),
+    { timeout: 20000 },
+  );
+  passed("the card shows 第 0/3 步 for a fresh plan");
+  // goal.advance needs the id: an empty payload answers "not found" and the count
+  // would silently stay at 0 (measured -- that is what this line used to do).
+  const advanced = await callCore(host, port, token, "goal.advance", {
+    goal_id: withPlan.payload.goal.goal_id,
+  });
+  assert.notEqual(advanced.type, "error", "goal.advance refused: " + JSON.stringify(advanced.payload));
+  await page.waitForFunction(
+    () => document.body.innerText.includes("第 1/3 步"),
+    { timeout: 20000 },
+  );
+  passed("a goal created elsewhere reaches the card, and its step count moves");
 
   // 6) A goal can be put aside -- otherwise "目标" is a wish list.
   // The filter is on the TYPE PREFIX too: the proposal's title contains the

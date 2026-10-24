@@ -176,6 +176,13 @@ async def goal_create(ctx: Any, envelope: Envelope) -> Envelope:
         )
     except ValueError as exc:
         return make_error("goal_error", str(exc))
+    # P-177: this used to be the ONLY goal writer that did not broadcast. Every other
+    # one (advance / status / propose / accept) calls _broadcast_goal, so a goal created
+    # from another window -- or by her own client -- never reached the shell until a
+    # reload. Measured in the goal journey: the card list did not contain a goal Core had
+    # just created (`foundInList: false`), which is also why the P-176 step counter
+    # never appeared in a browser.
+    await _broadcast_goal(ctx, goal)
     return make_conversation_event("goal.state", {"goal": goal})
 
 

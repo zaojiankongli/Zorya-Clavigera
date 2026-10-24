@@ -13526,3 +13526,33 @@ Playwright strict mode 因此拒绝点击 ✓；修法 ✓：按行限定（`.me
 **边界**：**浏览器里没有看到过「第 N/M 步」** ✗（见上 ✓）；**`goal_completed` 事件仍不存在** ✓（本片只让「进度可读」✓，
 没有让「完成」可判定 ✗）；**不做比例条/百分比** ✓（与「不给内在状态打分」同一取向 ✓）；**没有「计划变过」提示** ✗
 （步骤表被手工改过时卡片会跟着变 ✓，但没有任何提示 ✓）；移动端与视觉没有做 ✗；没有真机目视 ✗。
+## 6.374 P-176 的「浏览器里看不到」不是卡片的问题（2026-10-25，P-177）
+
+P-176 想在 `goal.e2e.mjs` 里证明「第 N/M 步」，两次超时 ✓。这一片先做了一件事：**把卡片收到的 DOM 打出来** ✓，
+而不是继续猜 ✓：
+
+    DIAG create payload: {"goal":{"goal_id":"17cdc357…","title":"诊断用三步目标","status":"active",…}}
+    DIAG dom: {"listCount":1,"foundInList":false,"testids":[],"rowText":null}
+
+两行读数把问题定死了 ✓：**Core 创建成功了 ✓，但卡片的那张列表里没有它** ✗。
+
+**真因** ✓：`goal.create` 是**唯一不调 `_broadcast_goal` 的写目标命令** ✗（`advance` / `status` / `propose` / `accept` 都调了 ✓），
+而那个 helper 的注释恰好写着「a proposal made in one window … has to appear in the other one, or the user has to reload」✓。
+于是「另一个窗口（或她自己的客户端）创建的目标」要**刷新**才出现 ✓——**P-176 的那条断言因此永远等不到** ✓：它不是卡片的
+问题 ✓，也不是断言的问题 ✓。修法是一行 ✓：`await _broadcast_goal(ctx, goal)` ✓（按 helper 的注释放在返回应答之前 ✓）。
+
+**新门** ✓ `tests/test_goal_writers_broadcast.py`（AST 版 ✓，不靠字符串匹配 ✓）：`goal_create` / `goal_propose` /
+`goal_accept` / `goal_advance` / `goal_status` **都必须**调 `_broadcast_goal` ✓；调用必须在 `return make_conversation_event(...)`
+**之前** ✓（否则慢的推送会晚于「权威应答」到达 ✓）；自检 ✓：一个不广播的假 handler 必须被判红 ✓。
+
+**读数**：`test_goal_writers_broadcast` + `test_goal_progress_surface` **7 passed** ✓；`e2e_goal` **12 → 15 步** ✓
+（`GOAL_UI_E2E_OK` ✓：「a goal created over the protocol reaches the card」✓、「第 0/3 步」✓、「…its step count moves」✓）
+——**P-176 的「部分实现」现在有了浏览器证据** ✓；全量 pytest **3775 passed, 9 skipped, 2 warnings in 724.82s (0:12:04)**。**负对照** ✓：删掉 `goal_create` 的广播 → 门当场红 ✓；
+还原后 7 passed ✓。
+
+**顺手关掉的第二个假象** ✓：`goal.advance` 需要 `goal_id` ✓，e2e 最初发的是空载荷 ✗ → Core 回 `not found` ✓、计数**静静不动** ✗；
+现在那行带上了 id ✓，并且断言应答不是 error ✓。
+
+**边界**：**没有真机双眼** ✗（15 步是 headless Chromium ✓）；**多窗口**只在协议层与单窗口旅程里验过 ✓——广播本身由 `ctx.emit`
+的 fan-out 保证 ✓，但**没有同时开两个真实 Tauri 窗口并观察两边同时更新** ✗；**门只覆盖「写目标」的五个 handler** ✓，别的域若有
+同类的「写了不广播」，这条门看不到 ✗；P-176 的 `goal_completed` 事件仍不存在 ✓。
