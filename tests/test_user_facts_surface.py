@@ -1,0 +1,62 @@
+"""「她记得的关于你」要能看见、能改（P-171）。
+
+Core 每次快照都推 `user_facts`（user 主语的 active 断言，有界）——而壳**从来没读过它**：
+想知道她对你持有什么看法，只能**猜一个搜索词**。而「遗忘」那条路早就在了（`memory.forget` ✓）。
+
+**能删不能看**是半个能力：审计的前提是**看得见全量**。这一片给：
+
+- 记忆视图里一段「她记得的关于你」，来自快照，**不是**再发一条命令（快照已经有 ✓）；
+- 每条一个「忘掉」→ **两段式**（第一次变「确定忘掉？」）→ `memory.forget`；
+- 空的时候说「她还没记住关于你的事。」——**空就是空**，不装作在加载。
+
+这些是**关于人的事实**，不是她的内在状态：显示它们不违反「不给内在状态打分」那条纪律。
+
+本文件钉住：
+
+- 快照的 `user_facts` 真的进了 store（`userFacts`），且**有上限**（20）；
+- 面板有那三段 testid（列表 / 单条 / 忘掉），空态有独立 testid；
+- 忘掉发的是**已声明**的 `memory.forget`，且成功后**从本地列表移除**；
+- `App.vue` 把两者都接进去了（否则按钮是死的）。
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+STORE = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
+PANEL = ROOT / "shell" / "src" / "components" / "SettingsPanel.vue"
+APP = ROOT / "shell" / "src" / "App.vue"
+
+
+def test_the_snapshot_facts_reach_the_store_with_a_bound() -> None:
+    store = STORE.read_text(encoding="utf-8")
+    assert "export interface UserFact {" in store
+    assert "const userFacts = ref<UserFact[]>([]);" in store
+    assert "userFacts.value = ((p.user_facts as UserFact[] | null) ?? []).slice(0, 20);" in store, (
+        "the snapshot field is the source, and it stays bounded"
+    )
+
+
+def test_forgetting_uses_the_declared_command_and_drops_the_row() -> None:
+    store = STORE.read_text(encoding="utf-8")
+    assert '"memory.forget"' in store
+    assert "userFacts.value.filter((fact) => fact.id !== assertionId)" in store
+
+
+def test_the_panel_shows_them_and_asks_twice() -> None:
+    panel = PANEL.read_text(encoding="utf-8")
+    assert 'data-testid="user-facts"' in panel
+    assert "'user-fact-' + fact.id" in panel
+    assert "'user-fact-forget-' + fact.id" in panel
+    assert 'data-testid="user-facts-empty"' in panel
+    assert "她还没记住关于你的事。" in panel
+    assert "if (factToForget.value !== factId) {" in panel, (
+        "the first click must only arm the confirm"
+    )
+
+
+def test_the_app_wires_both_halves() -> None:
+    app = APP.read_text(encoding="utf-8")
+    assert ':user-facts="userFacts"' in app
+    assert ':forget-fact="forgetUserFact"' in app

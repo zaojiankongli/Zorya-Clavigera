@@ -325,6 +325,14 @@ export const initiativeReasonText = (reason: string) =>
     state: "时机还没到",
   })[reason] ?? "时机还没到";
 
+export interface UserFact {
+  id: string;
+  predicate: string;
+  object: string;
+  confidence: number;
+  updated_at: string;
+}
+
 export function useCompanion(surface: "main" | "float" = "main") {
   const status = ref<CoreStatus | null>(null);
   // P-07 (measured 2026-10-19): when the default WebView2 profile dir is not writable
@@ -415,6 +423,20 @@ export function useCompanion(surface: "main" | "float" = "main") {
 // P-162: realtime voice events (voice.state with omni: true) are BROADCASTS, not
 // replies, so a caller that wants them has no request to point at. This is a tiny
 // listener registry: the call composable subscribes, the socket dispatches.
+// P-171: Core already pushes the facts it holds about the PERSON (user-subject
+// assertions, bounded) in every snapshot -- and the shell read none of them, so the
+// only way to find out what she believes about you was to guess a search query.
+// These are facts about the person, not her inner state: showing them is the
+// "memory is auditable" half of the forget path that already existed.
+const userFacts = ref<UserFact[]>([]);
+
+// Forgetting sends the command and then drops the row the command just forgot; the
+// list is never patched ahead of Core's answer.
+async function forgetUserFact(assertionId: string) {
+  await send("memory.forget", { assertion_id: assertionId }, ["memory.state"]);
+  userFacts.value = userFacts.value.filter((fact) => fact.id !== assertionId);
+}
+
 const omniHandlers = new Set<(payload: Record<string, unknown>) => void>();
 function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () => void {
   omniHandlers.add(handler);
@@ -1325,6 +1347,8 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       markHistorySpoken();
       syncActiveRun();
       if (p.presentation) presentation.value = p.presentation as PresentationState;
+      // P-171: the facts about the person, straight from Core's user-model view.
+      userFacts.value = ((p.user_facts as UserFact[] | null) ?? []).slice(0, 20);
     } else if (reply.type.startsWith("conversation.")) {
       const cid = p.conversation_id as string | undefined;
       if (cid && conversationId.value && cid !== conversationId.value) return;
@@ -1866,6 +1890,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
+    userFacts, forgetUserFact,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

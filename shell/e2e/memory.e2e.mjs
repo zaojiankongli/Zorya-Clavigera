@@ -291,6 +291,28 @@ try {
   await page.screenshot({ path: path.join(artifacts, "memory-persona.png") });
   passed("persona facts (job, season, allergy, taste, pet) reach the panel in Chinese");
 
+  // P-171: the SAME facts, as the standing list Core pushes in every snapshot --
+  // not as search answers. The search above only finds what you already know how to
+  // ask about; this is the list a person can read without guessing a query.
+  const factsBox = page.locator('[data-testid="user-facts"]');
+  await factsBox.waitFor({ timeout: 20000 });
+  const factRows = factsBox.locator('li[data-testid^="user-fact-"]');
+  const factCount = await factRows.count();
+  if (factCount === 0) {
+    throw new Error("the facts section is empty although five facts were just written");
+  }
+  const firstFact = factRows.first();
+  if (!(await firstFact.innerText()).trim()) {
+    throw new Error("a fact row rendered with no text");
+  }
+  const forgetButton = firstFact.locator('button[data-testid^="user-fact-forget-"]');
+  await forgetButton.click();
+  if (!(await forgetButton.innerText()).includes("确定忘掉")) {
+    throw new Error("the first click must arm the forget confirm, not forget");
+  }
+  await page.screenshot({ path: path.join(artifacts, "memory-facts.png") });
+  passed("she lists what she believes about the person, and forgetting asks twice");
+
   await goTo("相伴");
   await send("我今天有点累，喜欢恐龙。");
   passed("elided-subject turn sent through the real path");

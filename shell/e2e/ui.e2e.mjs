@@ -590,6 +590,25 @@ async function main() {
     }
     step("settings: memory search responds", true);
 
+    // P-171: the standing list of what she believes about the person, out of the
+    // snapshot. The search box above only answers questions you know how to ask.
+    const factsBox = page.locator('[data-testid="user-facts"]');
+    await factsBox.waitFor({ timeout: 15000 });
+    const factRows = factsBox.locator('li[data-testid^="user-fact-"]');
+    const factCount = await factRows.count();
+    if (factCount === 0) {
+      // An empty list must SAY it is empty rather than look like a loading box.
+      await factsBox.locator('[data-testid="user-facts-empty"]').waitFor({ timeout: 5000 });
+      step("settings: the facts section says it is empty when it is", true);
+    } else {
+      const forget = factRows.first().locator('button[data-testid^="user-fact-forget-"]');
+      await forget.click();
+      if (!(await forget.innerText()).includes("确定忘掉")) {
+        throw new Error("the first click must arm the confirm, not forget");
+      }
+      step("settings: her facts about the person are listed, and forgetting asks twice", true);
+    }
+
     // 8b. P-149: the memory view also shows her model of the world. A fresh data
     // root has none, so the ASSERTION is the honest empty state -- not a row that
     // was fabricated to make the panel look populated.

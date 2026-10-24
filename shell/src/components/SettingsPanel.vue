@@ -19,6 +19,9 @@ export type ToolApprovalItem = {
 const props = defineProps<{
   mode?: "memory" | "settings";
   send: SendFn;
+  // P-171: the facts Core holds about the PERSON, and the forget action for them.
+  userFacts?: Array<{ id: string; predicate: string; object: string; updated_at: string }>;
+  forgetFact?: (assertionId: string) => Promise<void>;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
   lastToolResult: Record<string, unknown> | null;
@@ -288,6 +291,27 @@ const IDENTITY_WINDOW = 20;
 const IDENTITY_WINDOW_WIDE = 100;
 const identityShowOlder = ref(false);
 const identityLimit = computed(() => (identityShowOlder.value ? IDENTITY_WINDOW_WIDE : IDENTITY_WINDOW));
+// P-171: "她记得的关于你" -- reading and correcting the user model. Deleting is
+// two-step for the same reason everywhere else in this panel: it removes something
+// she believed, and one stray click should not do that.
+const factToForget = ref("");
+
+// P-171: reuse memoryLabel rather than keeping a second predicate map here --
+// tests/test_predicate_labels.py reads "const labels:" in this very component and
+// went red the moment a partial map appeared (the scanner picked the new one up).
+function factLabel(fact: { predicate: string; object: string }) {
+  return memoryLabel(fact);
+}
+
+async function confirmForgetFact(factId: string) {
+  if (factToForget.value !== factId) {
+    factToForget.value = factId;
+    return;
+  }
+  factToForget.value = "";
+  await props.forgetFact?.(factId);
+}
+
 const identityWindowFull = computed(() => identityHistory.value.length >= identityLimit.value);
 
 const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
@@ -851,6 +875,23 @@ function fmtTime(iso: string): string {
 
   <section v-show="mode !== 'settings'" class="settings-section">
     <h2>设置 · 记忆查看与遗忘</h2>
+    <!-- P-171: what she believes about you, out of the snapshot. The search box below
+         only answers questions you already know how to ask; this is the standing list. -->
+    <div class="user-facts" data-testid="user-facts">
+      <p class="small">她记得的关于你</p>
+      <ul v-if="userFacts && userFacts.length">
+        <li v-for="fact in userFacts" :key="fact.id" :data-testid="'user-fact-' + fact.id">
+          <span>{{ factLabel(fact) }}</span>
+          <button
+            type="button"
+            class="danger"
+            :data-testid="'user-fact-forget-' + fact.id"
+            @click="confirmForgetFact(fact.id)"
+          >{{ factToForget === fact.id ? "确定忘掉？" : "忘掉" }}</button>
+        </li>
+      </ul>
+      <p v-else class="muted small" data-testid="user-facts-empty">她还没记住关于你的事。</p>
+    </div>
     <label class="fork-row">
       搜索
       <input
