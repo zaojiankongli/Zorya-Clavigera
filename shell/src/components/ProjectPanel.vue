@@ -422,6 +422,37 @@ function canRetry(record: StepRecord): boolean {
   return (record.phase === "interrupted" || record.phase === "failed") && !!record.attempt_id;
 }
 
+// P-147: the same interrupted/failed step also needs a "stop asking" entrance.
+// The retry button answers "try again"; without a cancel the only other option is
+// to keep seeing the same row forever, and `project.step.cancel` existed in the
+// protocol with no caller. A cancelled step is never revived (Core's rule), so
+// this deliberately asks first -- saying stop is a decision, not a toggle.
+const cancellingStepId = ref("");
+
+async function cancelStep(record: StepRecord) {
+  if (stepBusy.value || !selected.value) return;
+  stepBusy.value = true;
+  cancellingStepId.value = record.step_id;
+  stepNotice.value = "";
+  try {
+    const reply = await props.send(
+      "project.step.cancel",
+      { project_id: selected.value.project_id, step_id: record.step_id },
+      ["project.step.state"],
+    );
+    const cancelled = (reply.payload as { step?: StepRecord } | undefined)?.step ?? null;
+    stepNotice.value = cancelled
+      ? "这一步先不做了。已经做完的产物会留着。"
+      : "这一步先不做了。";
+    await loadProject(selected.value.project_id);
+  } catch (cause) {
+    stepNotice.value = String(cause);
+  } finally {
+    stepBusy.value = false;
+    cancellingStepId.value = "";
+  }
+}
+
 async function runStep() {
   if (!selected.value || !canRunStep.value) return;
   stepBusy.value = true;
@@ -752,6 +783,25 @@ onMounted(() => {
                 :disabled="stepBusy"
                 @click="retryStep(record)"
               >再试一次</button>
+              <!-- P-147: "stop asking" next to "try again". Two clicks, because
+                   a cancelled step is never revived -- the person is deciding
+                   that she should not do it, not muting one row. -->
+              <button
+                v-if="canRetry(record) && cancellingStepId !== record.step_id"
+                class="inner-action"
+                type="button"
+                data-testid="step-cancel"
+                :disabled="stepBusy"
+                @click="cancellingStepId = record.step_id"
+              >不用做了</button>
+              <button
+                v-else-if="cancellingStepId === record.step_id"
+                class="inner-action"
+                type="button"
+                data-testid="step-cancel-confirm"
+                :disabled="stepBusy"
+                @click="cancelStep(record)"
+              >确认不用做了？</button>
             </li>
           </ul>
         </section>

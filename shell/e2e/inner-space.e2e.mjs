@@ -767,6 +767,10 @@ browser = await chromium.launch({ headless: true });
   await goTo("项目");
   const retryButton = projects.getByTestId("step-retry").first();
   await retryButton.waitFor({ timeout: 20000 });
+  // P-147: the same row also offers "stop asking". Asserted structurally here
+  // (the journey then retries, which consumes the interruption): a cancelled step
+  // is never revived, so a click would end this step's coverage.
+  await projects.getByTestId("step-cancel").first().waitFor({ timeout: 20000 });
   await retryButton.click();
   await projects.getByTestId("step-notice").waitFor({ timeout: 90000 });
   const retryNotice = await projects.getByTestId("step-notice").innerText();
