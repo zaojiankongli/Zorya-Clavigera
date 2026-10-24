@@ -78,6 +78,20 @@ const claimConfidence = (claim: WorldClaim) => `${Math.round(claim.confidence * 
 const claimExpiry = (claim: WorldClaim) =>
   claim.valid_until ? `到 ${claim.valid_until.replace("T", " ").slice(0, 16)} 为止` : "";
 
+// P-153: her identity evolves in versions (11.9: append-only, drift-linked), and
+// the shell had no surface for it at all -- identity.history / identity.revert
+// were reachable over IPC and called by nobody, so a person could neither see how
+// she came to think of herself nor step back to an earlier version.
+type IdentityVersionRow = {
+  version_id: string;
+  stance: string;
+  version: number;
+  note: string | null;
+  created_at: string;
+  drift_id: string | null;
+  drift_severity: number | null;
+};
+
 type CapacityStorage = {
   sqlite_bytes: number;
   wal_bytes: number;
@@ -203,6 +217,56 @@ const diag = ref<DiagState | null>(null);
 const worldInterests = ref<WorldInterest[]>([]);
 const worldClaims = ref<WorldClaim[]>([]);
 const worldError = ref("");
+const identityHistory = ref<IdentityVersionRow[]>([]);
+const identityError = ref("");
+const identityNotice = ref("");
+const identityLoaded = ref(false);
+// Two DIFFERENT states, and conflating them was a real bug (caught by the e2e):
+// "this row is asking" must not read as "a revert is in flight", or the confirm
+// click would bail out of its own guard before sending anything.
+const confirmingVersion = ref<number | null>(null);
+const revertingVersion = ref<number | null>(null);
+
+async function loadIdentityHistory() {
+  if (!props.authed) return;
+  identityError.value = "";
+  try {
+    const reply = await props.send("identity.history", { limit: 20 }, ["identity.state"]);
+    identityHistory.value = (reply.payload.history as IdentityVersionRow[] | undefined) ?? [];
+    identityLoaded.value = true;
+  } catch (cause) {
+    identityError.value = String(cause);
+  }
+}
+
+// Two steps, and the copy says what revert actually does: it appends a new
+// version that COPIES the old stance (11.9). Nothing is deleted, so the record
+// stays auditable -- saying 回到 without that would imply history was undone.
+async function revertIdentity(version: number) {
+  if (!props.authed || revertingVersion.value !== null) return;
+  confirmingVersion.value = null;
+  revertingVersion.value = version;
+  identityError.value = "";
+  identityNotice.value = "";
+  try {
+    const reply = await props.send("identity.revert", { target_version: version }, ["identity.state"]);
+    const made = (reply.payload as { reverted?: { version?: number } }).reverted?.version;
+    identityNotice.value =
+      "已按第 " + version + " 版的内容记下了新的一版" +
+      (typeof made === "number" ? "（第 " + made + " 版）" : "") +
+      "。旧的版本都还在。";
+    await loadIdentityHistory();
+  } catch (cause) {
+    identityError.value = String(cause);
+  } finally {
+    revertingVersion.value = null;
+  }
+}
+
+const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
+const identityStamp = (row: IdentityVersionRow) => row.created_at.replace("T", " ").slice(0, 16);
+
+
 const worldLoaded = ref(false);
 
 async function loadWorld() {
@@ -223,7 +287,11 @@ async function loadWorld() {
 // are only useful on the page that displays them.
 watch(
   () => props.mode,
-  (mode) => { if (mode === "memory" && !worldLoaded.value && !worldError.value) void loadWorld(); },
+  (mode) => {
+    if (mode !== "memory") return;
+    if (!worldLoaded.value && !worldError.value) void loadWorld();
+    if (!identityLoaded.value && !identityError.value) void loadIdentityHistory();
+  },
 );
 const capacity = ref<CapacityState | null>(null);
 const retention = ref<RetentionPolicy[]>([]);
@@ -799,6 +867,57 @@ function fmtTime(iso: string): string {
         </li>
       </ul>
     </div>
+    <div data-testid="identity-history">
+      <h3>她怎么变成现在这样</h3>
+      <p class="muted small">
+        她对「自己是谁」的看法是一版一版记下来的，只增不删。
+        「回到某一版」不会抹掉历史：它会按那一版的内容再记一个新版本。
+      </p>
+      <p v-if="identityError" class="muted" role="alert" data-testid="identity-error">{{ identityError }}</p>
+      <p v-else-if="identityLoaded && !identityHistory.length" class="muted" data-testid="identity-history-empty">
+        还没有记下她对自己的看法。
+      </p>
+      <ul v-else class="memory-list">
+        <li
+          v-for="row in identityHistory"
+          :key="row.version_id"
+          :data-version="row.version"
+          data-testid="identity-version"
+        >
+          <span class="memory-text">第 {{ row.version }} 版 · {{ identityStamp(row) }}</span>
+          <span class="muted small">{{ row.stance }}</span>
+          <span v-if="row.note" class="muted small">{{ row.note }}</span>
+          <span v-if="row.drift_id" class="muted small">这一版记过一次变动。</span>
+          <span v-if="row.version === identityCurrent" class="muted small">现在就是这一版。</span>
+          <template v-else>
+            <button
+              v-if="confirmingVersion !== row.version"
+              type="button"
+              :disabled="!canOperate || revertingVersion !== null"
+              data-testid="identity-revert"
+              @click="confirmingVersion = row.version"
+            >回到这一版</button>
+            <button
+              v-else
+              type="button"
+              :disabled="!canOperate || revertingVersion !== null"
+              data-testid="identity-revert-confirm"
+              @click="revertIdentity(row.version)"
+            >确认回到第 {{ row.version }} 版？</button>
+          </template>
+        </li>
+      </ul>
+      <p class="muted">
+        <button
+          type="button"
+          :disabled="!canOperate"
+          data-testid="identity-refresh"
+          @click="loadIdentityHistory"
+        >{{ identityLoaded ? "再看看" : "读取她的身份版本" }}</button>
+      </p>
+      <p v-if="identityNotice" class="muted" data-testid="identity-notice">{{ identityNotice }}</p>
+    </div>
+
     <p v-if="!worldLoaded && !worldError" class="muted">
       <button type="button" :disabled="!canOperate" @click="loadWorld">读取她认识的世界</button>
     </p>

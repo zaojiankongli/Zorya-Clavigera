@@ -576,6 +576,60 @@ async function main() {
       throw new Error(`the empty state is not the honest one: ${worldText}`);
     }
     step("settings: the world card shows what she thinks she knows", true);
+
+    // 8c. P-153: her identity has versions, and a person can step back to one.
+    //
+    // Seed two versions over the protocol (there is no UI that writes one -- drift
+    // detection does), then do the revert through the card, because the card is the
+    // only caller of identity.revert.
+    await callCore("127.0.0.1", core.port, core.token, "identity.drift", {
+      stance: "她是一个安静、慢热的陪伴者，喜欢听人把话说完。",
+    });
+    const drifted = await callCore("127.0.0.1", core.port, core.token, "identity.drift", {
+      stance: "她更爱开玩笑，也更愿意主动打断，喜欢热闹。",
+    });
+    if (drifted.type !== "identity.state") {
+      throw new Error("identity.drift answered " + drifted.type);
+    }
+    const history = page.locator('[data-testid="identity-history"]');
+    await history.waitFor({ timeout: 20000 });
+    await page.locator('[data-testid="identity-refresh"]').click();
+    await page.locator('[data-testid="identity-version"]').first().waitFor({ timeout: 20000 });
+    const versions = await page.locator('[data-testid="identity-version"]').count();
+    if (versions < 2) {
+      throw new Error("the history is missing versions: " + versions);
+    }
+    // Revert to the OLDEST listed version (lowest number, last row).
+    const oldest = page.locator('[data-testid="identity-version"]').last();
+    await oldest.getByTestId("identity-revert").click();
+    await oldest.getByTestId("identity-revert-confirm").click();
+    const notice = page.locator('[data-testid="identity-notice"]');
+    try {
+      await notice.waitFor({ timeout: 20000 });
+    } catch (cause) {
+      const diag = await page.evaluate(() => {
+        const card = document.querySelector('[data-testid="identity-history"]');
+        const err = document.querySelector('[data-testid="identity-error"]');
+        return {
+          rows: document.querySelectorAll('[data-testid="identity-version"]').length,
+          error: err ? err.textContent : null,
+          text: card ? card.textContent : null,
+          confirmButtons: document.querySelectorAll('[data-testid="identity-revert-confirm"]').length,
+        };
+      });
+      throw new Error("no revert receipt; diag=" + JSON.stringify(diag));
+    }
+    const noticeText = await notice.innerText();
+    if (!noticeText.includes("旧的版本都还在")) {
+      throw new Error("the revert did not say history stays: " + noticeText);
+    }
+    // Append-only: there is now one MORE version than before.
+    await page.waitForFunction(
+      (before) => document.querySelectorAll('[data-testid="identity-version"]').length > before,
+      versions,
+      { timeout: 20000 },
+    );
+    step("settings: her identity history can be read and stepped back", true);
     await page.screenshot({ path: path.join(artifacts, "05-settings-full.png"), fullPage: true });
 
     // 9. channels: a gateway error reaches the user as a Chinese sentence.

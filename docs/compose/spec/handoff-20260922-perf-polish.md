@@ -12944,3 +12944,31 @@ testid ✓，所以同一个改动也会让它超时 ✓——但**那一次我�
 中位 ✓，这一片没有制造过「卡住」的状态 ✓，所以只是接线 + 一次真实点击 ✓；**按钮在外观页** ✓，而姿态是**顶层**的 ✓
 （一个窗口正显示陪伴场景时，用户要先去设置 ✓——这不是最优位置 ✓，更贴的是场景旁边 ✓；这一片选择了「与外观设置同页」
 以保持面板内聚 ✓）；**没有真机目视** ✗。
+## 6.350 她怎么变成现在这样——身份版本可看、可回退（2026-10-24，P-153）
+
+她的身份是**一版一版**记下来的 ✓（11.9：append-only ✓、drift-linked ✓），`identity.history` / `identity.revert` 都在 IPC 上 ✓、
+Core 里带规则 ✓——但**壳里没有任何调用者** ✗：一个人看不见她**怎么**变成现在这样的 ✗，也不能回到某一版 ✗
+（`revert` 的语义是**追加**一个新版本 ✓，不删历史 ✓）。
+
+**这一片**：记忆视图加一节「她怎么变成现在这样」 ✓——**读** `identity.history {limit: 20}` ✓（按 Core 给的顺序 ✓：
+「第 N 版 · 时间」+ 立场 ✓ + 备注 ✓ + 「这一版记过一次变动」✓，**不显示 severity 数值** ✓，那会把它做成分数 ✗）；
+**回退**两步 ✓（「回到这一版」→「确认回到第 N 版？」✓ → `identity.revert {target_version}` ✓），回执说清**历史不会删** ✓
+（「已按第 N 版的内容记下了新的一版（第 M 版）。旧的版本都还在。」✓）；**最新一版没有回退按钮** ✓；空态一句话 ✓。
+
+**这一片自己抓到的两个真 bug** ✓：① 第一版把「这一行在问」与「回退正在发送」用**同一个 `revertingVersion`** ✓，于是第一次点击
+把它的值设成该行版本 ✓，第二次点击（确认）走进守卫 `revertingVersion !== null` ✓ → **直接 return，什么都没发** ✗；界面看起来毫无
+反应 ✓、没有错误 ✓——**只有真浏览器 e2e 能看见** ✗（静态测试当时是绿的 ✓）。修法 ✓：拆成 `confirmingVersion`（在问 ✓）与
+`revertingVersion`（在发 ✓）两个状态 ✓，确认时先清「在问」再发 ✓。② 回执里的版本号读的是 `payload.version` ✓，而 Core 的载荷是
+`{reverted: {...}}` ✓——界面会漏掉「第 M 版」✓；修成 `payload.reverted?.version` ✓。
+
+**读数**：`test_identity_history_surface` + `test_shell_command_names` **9 passed** ✓；`e2e_ui` **22 步** ✓
+（`SHELL_UI_E2E_OK` ✓，21 → 22 ✓：「settings: her identity history can be read and stepped back」✓，
+种两版 → 点「回到这一版」→ 确认 → 断言回执 + **版本数增加**（append-only ✓））；`pnpm lint` / `pnpm build` exit 0 ✓；
+全量 pytest **3696 passed, 9 skipped, 2 warnings in 766.40s (0:12:46)**。
+
+**两条负对照** ✓：① 把 ask 判断改回 `revertingVersion !== row.version` → `test_asking_and_sending_are_two_states` 红 ✓；
+② 真浏览器上的早期合并版：卡片毫无反应 ✓、`rows` 仍是 2 ✓、`error` 为 null ✓（就是那个 bug ✓）。
+
+**边界**：**`identity.drift` 没有界面** ✓——版本是靠协议种进去的 ✓，而「她什么时候改了自己的看法」这件事**没有人能触发** ✗
+（那是另一个决定 ✓：漂移应当由她的行为触发 ✓，不该给用户一个「改她身份」的按钮 ✓）；**没有对比两版** ✓（`identity.compare`
+仍在协议里没人调用 ✓）；**e2e 只回退到最早一版** ✓，没有试「回退到中间某版」或「回退后再回退」✗；**没有真机目视** ✗。
