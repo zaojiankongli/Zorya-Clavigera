@@ -71,6 +71,7 @@ class CommandType(StrEnum):
     LIFE_OVERRIDE_CLEAR = "life.override.clear"
     LIFE_WORKDAY_SET = "life.workday.set"
     LIFE_INTEREST_ADD = "life.interest.add"
+    LIFE_INTEREST_REMOVE = "life.interest.remove"
     LIFE_INTEREST_TOUCH = "life.interest.touch"
     NEEDS_GET = "needs.get"
     AGENDA_VIEW = "agenda.view"

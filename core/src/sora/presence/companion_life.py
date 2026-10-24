@@ -446,6 +446,25 @@ class CompanionLifeStore:
             )
         return {"id": interest_id, "label": label, "kind": kind}
 
+    async def remove_interest(self, interest_id: str) -> bool:
+        """Drop one interest. Returns False when the id is not there.
+
+        P-170: the card could ADD an interest (P-156) and never take one back, so a
+        mistyped label stayed on her card forever. A delete answers "did it exist"
+        rather than pretending success -- the caller has to say which it was.
+        """
+
+        interest_id = interest_id.strip()
+        if not interest_id:
+            raise ValueError("interest id must be non-empty")
+        await self.ensure_schema()
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text("DELETE FROM companion_interests WHERE id = :id"),
+                {"id": interest_id},
+            )
+        return bool(result.rowcount)
+
     async def touch_interest(self, *, label: str) -> dict[str, Any] | None:
         """Shared life: a topic touched grows her stake in it (+1 strength)."""
 

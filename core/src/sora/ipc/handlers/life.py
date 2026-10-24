@@ -129,6 +129,27 @@ async def life_interest_add(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("life.state", {"life": status, "added": created})
 
 
+async def life_interest_remove(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-170: the other half of add. Answers whether the id was really there."""
+
+    if ctx.companion_life is None:
+        return make_error("unavailable", "companion life not initialized")
+    try:
+        removed = await ctx.companion_life.remove_interest(
+            str(envelope.payload.get("id", ""))
+        )
+    except ValueError as exc:
+        return make_error("life_error", str(exc))
+    # Local import, like the sibling handlers: sora.ipc.handlers imports this
+    # module, so a module-level import would be circular.
+    from sora.ipc.handlers import now_local
+
+    status = await ctx.companion_life.status(now_local())
+    return make_conversation_event(
+        "life.state", {"life": status, "removed": removed}
+    )
+
+
 async def life_interest_touch(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.companion_life is None:
         return make_error("unavailable", "companion life not initialized")
@@ -275,6 +296,7 @@ HANDLERS = {
     CommandType.LIFE_OVERRIDE_CLEAR: life_override_clear,
     CommandType.LIFE_WORKDAY_SET: life_workday_set,
     CommandType.LIFE_INTEREST_ADD: life_interest_add,
+    CommandType.LIFE_INTEREST_REMOVE: life_interest_remove,
     CommandType.LIFE_INTEREST_TOUCH: life_interest_touch,
     CommandType.NEEDS_GET: needs_get,
     CommandType.AGENDA_VIEW: agenda_view,

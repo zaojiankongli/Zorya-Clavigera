@@ -180,6 +180,40 @@ const interestLabel = ref("");
 const interestKind = ref<string>("hobby");
 const interestError = ref("");
 
+// P-170: the card could add an interest and never take one back -- a mistyped
+// label stayed on her card forever. Deleting is one click + one confirm (the same
+// two-step shape as the exception chips), because it removes something she had.
+const trimmingInterests = ref(false);
+const removingInterestId = ref("");
+
+async function removeInterest(id: string) {
+  if (!props.authed || saving.value) return;
+
+  if (removingInterestId.value !== id) {
+    removingInterestId.value = id;
+    return;
+  }
+  saving.value = true;
+  interestError.value = "";
+  try {
+    const reply = await props.send(
+      "life.interest.remove",
+      { id },
+      ["life.state"],
+    );
+    life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
+    if (reply.payload.removed === false) {
+      // Core says the id was not there: that is a fact, not a failure.
+      interestError.value = "这一条已经不在她的兴趣里了。";
+    }
+    removingInterestId.value = "";
+  } catch (cause) {
+    interestError.value = String(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
 async function addInterest() {
   if (!props.authed || saving.value) return;
   const label = interestLabel.value.trim();
@@ -300,7 +334,15 @@ onMounted(() => void load());
         v-for="interest in (showAllInterests ? life.interests : life.interests.slice(0, 4))"
         :key="interest.id"
         class="life-chip"
-      >{{ interest.label }}</span>
+      >{{ interest.label }}<button
+          v-if="trimmingInterests"
+          type="button"
+          class="life-chip-x"
+          :data-testid="'life-interest-remove-' + interest.id"
+          :title="removingInterestId === interest.id ? '再点一次就删掉' : '删掉这一条'"
+          :disabled="saving"
+          @click="removeInterest(interest.id)"
+        >{{ removingInterestId === interest.id ? "确定删？" : "×" }}</button></span>
     </div>
     <!-- P-156: its own row, NOT inside the interests row: that row only renders when
          she already has interests, so an entrance placed there would be invisible
@@ -321,6 +363,14 @@ onMounted(() => void load());
         data-testid="life-interests-less"
         @click="showAllInterests = false"
       >收起</button>
+      <button
+        v-if="(life?.interests.length ?? 0) > 0 && !addingInterest"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-interest-trim"
+        :disabled="saving"
+        @click="trimmingInterests = !trimmingInterests"
+      >{{ trimmingInterests ? "整理好了" : "整理" }}</button>
       <button
         v-if="!addingInterest"
         type="button"
@@ -384,6 +434,7 @@ onMounted(() => void load());
 .life-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; display: grid; gap: 6px; font-size: 12px; flex: none; }
 .life-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .life-phase { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
+.life-chip-x { border: 0; background: none; color: var(--danger, #a33); font: inherit; padding: 0 0 0 3px; cursor: pointer; }
 .life-interest-input { font: inherit; font-size: 11px; padding: 1px 4px; width: 7.5em; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
 .life-interest-kind { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
 .life-hours { color: var(--muted); font-variant-numeric: tabular-nums; }

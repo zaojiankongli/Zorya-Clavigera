@@ -194,6 +194,29 @@ try {
   );
   console.log("PASS  an interest can be recorded from the card");
 
+  // P-170: and it can be taken back. The first click only arms the confirm (the
+  // two-step shape the exception chips use), the second one deletes.
+  await page.locator('[data-testid="life-interest-trim"]').click();
+  const removeButton = page.getByTestId(/^life-interest-remove-/).first();
+  await removeButton.waitFor({ timeout: 10000 });
+  await removeButton.click();
+  if (!(await removeButton.innerText()).includes("确定删")) {
+    throw new Error("the first click must arm the confirm, not delete");
+  }
+  await removeButton.click();
+  // The row itself disappears when the last interest goes, so "absent" is success:
+  // reading innerText from a vanished row times out and reads as a failure.
+  await waitUntil(
+    async () => {
+      const row = page.locator('[data-testid="life-interests"]');
+      if ((await row.count()) === 0) return true;
+      return !(await row.first().innerText()).includes("手冲咖啡");
+    },
+    15000,
+    "the interest to disappear from the card",
+  );
+  console.log("PASS  an interest can be taken back from the card");
+
   // 1. She is busy -- through the CARD's own control, the path a person takes.
   //    (Setting it from a second socket answers that socket only: life.state is a
   //    reply, not a broadcast, so the card would keep saying 周末. Driving the
