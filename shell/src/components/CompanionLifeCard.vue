@@ -165,6 +165,48 @@ async function saveWorkday() {
   }
 }
 
+// P-156: the card SHOWED her interests and could never add one -- life.interest.add
+// existed with validation and no caller. The four kinds are Core's closed set
+// (hobby / work / taste / routine); the surface uses them verbatim rather than
+// inventing a fifth vocabulary.
+const INTEREST_KINDS = [
+  { value: "hobby", label: "爱好" },
+  { value: "work", label: "工作" },
+  { value: "taste", label: "口味" },
+  { value: "routine", label: "习惯" },
+] as const;
+const addingInterest = ref(false);
+const interestLabel = ref("");
+const interestKind = ref<string>("hobby");
+const interestError = ref("");
+
+async function addInterest() {
+  if (!props.authed || saving.value) return;
+  const label = interestLabel.value.trim();
+  interestError.value = "";
+  if (!label) {
+    interestError.value = "给她记一个具体的词，比如「手冲咖啡」。";
+    return;
+  }
+  saving.value = true;
+  try {
+    const reply = await props.send(
+      "life.interest.add",
+      { label, kind: interestKind.value },
+      ["life.state"],
+    );
+    life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
+    interestLabel.value = "";
+    addingInterest.value = false;
+  } catch (cause) {
+    // Core refuses an empty label and an unknown kind; its sentence is the one to
+    // show, and the input keeps what the person typed.
+    interestError.value = String(cause);
+  } finally {
+    saving.value = false;
+  }
+}
+
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
 
@@ -232,6 +274,37 @@ onMounted(() => void load());
         class="life-chip"
       >{{ interest.label }}</span>
     </div>
+    <!-- P-156: its own row, NOT inside the interests row: that row only renders when
+         she already has interests, so an entrance placed there would be invisible
+         exactly when the person wants to add the first one. -->
+    <div class="life-row interests" data-testid="life-interests-add">
+      <span class="muted">她的兴趣：</span>
+      <button
+        v-if="!addingInterest"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-interest-open"
+        :disabled="saving"
+        @click="addingInterest = true"
+      >＋给她记一个</button>
+      <template v-else>
+        <input
+          v-model="interestLabel"
+          class="life-interest-input"
+          type="text"
+          maxlength="24"
+          aria-label="给她记一个兴趣"
+          placeholder="比如：手冲咖啡"
+          data-testid="life-interest-label"
+          @keyup.enter="addInterest()"
+        />
+        <select v-model="interestKind" class="life-interest-kind" aria-label="类别" data-testid="life-interest-kind">
+          <option v-for="kind in INTEREST_KINDS" :key="kind.value" :value="kind.value">{{ kind.label }}</option>
+        </select>
+        <button type="button" class="life-chip life-action" data-testid="life-interest-add" :disabled="saving" @click="addInterest()">记下</button>
+        <button type="button" class="life-chip life-action" :disabled="saving" @click="addingInterest = false">先不</button>
+      </template>
+    </div>
     <!-- Her own voice, not the dashboard's: Core already writes one sentence per
          significant signal and the card used to print the band behind it
          instead. A person's state is not a score, so the surface shows her
@@ -243,6 +316,7 @@ onMounted(() => void load());
         class="life-line"
       >{{ line }}</span>
     </div>
+    <p v-if="interestError" class="life-error" data-testid="life-interest-error">{{ interestError }}</p>
     <div class="life-row interests" data-testid="life-exceptions">
       <span class="muted">今天：</span>
       <button
@@ -268,6 +342,8 @@ onMounted(() => void load());
 .life-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; display: grid; gap: 6px; font-size: 12px; flex: none; }
 .life-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
 .life-phase { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
+.life-interest-input { font: inherit; font-size: 11px; padding: 1px 4px; width: 7.5em; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
+.life-interest-kind { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
 .life-hours { color: var(--muted); font-variant-numeric: tabular-nums; }
 .life-time { font: inherit; font-size: 11px; padding: 1px 3px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
 .life-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }

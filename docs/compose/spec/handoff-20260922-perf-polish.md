@@ -13019,3 +13019,32 @@ P-154 ✓），每一片都是**先发现、再补** ✓。可是**发现**一�
 （里头确实有 mood / emotions / relationship / identity / reflections / working_memory / presentation ✓），但**没有逐项
 自动化核对** ✗；**壳的「引用」是子串匹配** ✓（注释里提到也算 ✓——真正的调用由 `test_shell_command_names` 的**字面量**扫描管 ✓，
 两者互补 ✓）；**没有真机目视** ✗。
+## 6.353 她的兴趣可以记下来（2026-10-24，P-156）
+
+生活卡一直**显示**她的兴趣 ✓（life.interests ✓），life.interest.add 也一直在协议里 ✓、Core 带校验 ✓（label 非空 ✓、
+kind 属于闭集 hobby / work / taste / routine ✓）——但**壳里没有调用者** ✗：人只看得见、加不了 ✗。这是 P-155 账本里
+6 条 gap 的第一条被关掉 ✓。
+
+**这一片**：兴趣行旁边一个「＋给她记一个」✓ → 输入 + 类别下拉（**Core 的四个 kind** ✓，不发明第五套词 ✓）+
+「记下」/「先不」✓；命令 `life.interest.add {label, kind}` ✓、成功后用**回复里的 life** 更新卡片 ✓（不自改内存 ✗）；
+空 label 本地拒绝 ✓、**Core 的拒绝句子照原样显示** ✓。
+
+**e2e 抓到的一个真 bug** ✓：第一版把「＋给她记一个」放进了**兴趣那一行** ✓，而那一行只在 life.interests.length 时渲染 ✗
+——于是**想加第一条兴趣的人，正好看不见入口** ✗。静态测试看不出来 ✓（字符串都在 ✓），`e2e_busy` 一点就超时 ✓。
+修法 ✓：入口移到**独立的一行** ✓（data-testid="life-interests-add" ✓），并加一条静态断言**钉住这个位置** ✓。
+
+**读数**：`test_life_interest_surface` + `test_shell_command_names` **8 passed** ✓；`e2e_busy` **10 步** ✓
+（`SHELL_BUSY_E2E_OK` ✓，9 → 10 ✓：「an interest can be recorded from the card」✓）；`pnpm lint` / `pnpm build`
+exit 0 ✓；全量 pytest **3707 passed, 9 skipped, 2 warnings in 1164.04s (0:19:24)**。
+
+**负对照** ✓：把入口那一行的 testid 改回 life-interests ✓（等于放回条件行 ✓）→ `test_the_entrance_is_not_inside_the_conditional_row`
+当场红 ✓；还原后 8 passed ✓。
+
+**账本同步（P-155）** ✓：life.interest.add **离开 gap** ✓（「过期声明」检查要求它消失 ✓，它消失了 ✓）；**culture.meme.add 改判** ✓
+——原来记成 gap 是**判错了** ✓：它的入口是**对话** ✓（「记住这个梗：……」✓），卡片只负责把梗列出来 ✓，给一个按钮会造出第二条声明
+路径 ✗，现在归 `NO_UI_BY_CONVERSATION` ✓；gap 从 6 条降到 **4 条** ✓（只剩 `voice.omni.*` ✓），文档里的数字与代码一致 ✓。
+
+**边界**：**只做了「加」** ✓——没有「改」也没有「删」✗（Core 没有改/删兴趣的命令 ✓，那是另一件事 ✓）；**kind 的四个词是 Core 的** ✓
+但界面上只有四个中文标签、**没有解释** ✓；**没有「重复兴趣」的处理** ✓：同一个词加两次会得到两行 ✓（Core 的 add 不查重 ✓）——
+**这是产品判断** ✗，这一片没有替它决定 ✓；**移动端**这一行在 390px 下会换行 ✓、56px 卡上限内可滚动 ✓，但**没有实测** ✗；
+**没有真机目视** ✗。

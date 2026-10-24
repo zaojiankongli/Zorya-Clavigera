@@ -86,6 +86,11 @@ NO_UI_MODEL_FACING: frozenset[str] = frozenset(
     }
 )
 
+#: 通过**对话**声明的东西：Core 从聊天里读，没有按钮也不需要按钮。
+#: life.interest.add 离开这个桶（P-156 补了生活卡入口），culture.meme.add 进来
+#: （「记住这个梗：……」是它的入口，卡片只负责列出来）。
+NO_UI_BY_CONVERSATION: frozenset[str] = frozenset({"culture.meme.add"})
+
 #: 用户能力，但今天点不到：每条要说清缺什么、该放在哪。
 USER_FACING_GAP: dict[str, str] = {
     "voice.omni.start": (
@@ -95,14 +100,6 @@ USER_FACING_GAP: dict[str, str] = {
     "voice.omni.close": "同上：会话能开才谈得上关。",
     "voice.omni.interrupt": "同上：打断是会话的一部分。",
     "voice.omni.send_audio": "同上：音频上行没有任何界面。",
-    "life.interest.add": (
-        "生活卡会显示她的兴趣，却没有「我也给你记一个」的入口"
-        "（Core 的 add 带校验，直接可接）。"
-    ),
-    "culture.meme.add": (
-        "私密空间会显示梗，但人记不下新梗"
-        "（inner-space 旅程是用协议种进去的）。"
-    ),
 }
 
 
@@ -121,7 +118,11 @@ def _referenced() -> set[str]:
 def test_every_command_is_either_reachable_or_classified() -> None:
     referenced = _referenced()
     classified = (
-        NO_UI_MAINTENANCE | NO_UI_BY_PUSH | NO_UI_MODEL_FACING | set(USER_FACING_GAP)
+        NO_UI_MAINTENANCE
+        | NO_UI_BY_PUSH
+        | NO_UI_MODEL_FACING
+        | NO_UI_BY_CONVERSATION
+        | set(USER_FACING_GAP)
     )
     registered = set(_REGISTERED_HANDLERS)
 
@@ -161,5 +162,10 @@ def test_the_document_quotes_these_numbers() -> None:
         "the inventory must quote the live command count"
     )
     assert f"没有入口的能力：{len(USER_FACING_GAP)} 条" in doc
-    no_ui = len(NO_UI_MAINTENANCE) + len(NO_UI_BY_PUSH) + len(NO_UI_MODEL_FACING)
+    no_ui = (
+        len(NO_UI_MAINTENANCE)
+        + len(NO_UI_BY_PUSH)
+        + len(NO_UI_MODEL_FACING)
+        + len(NO_UI_BY_CONVERSATION)
+    )
     assert f"故意没有界面：{no_ui} 条" in doc

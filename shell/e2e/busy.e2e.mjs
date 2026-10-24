@@ -180,6 +180,20 @@ try {
   );
   console.log("PASS  the workday is set from the card");
 
+  // P-156: an interest can be recorded from the card. life.interest.add had
+  // validation and no caller; the card showed her interests and could never add
+  // one.
+  await page.locator('[data-testid="life-interest-open"]').click();
+  await page.locator('[data-testid="life-interest-label"]').fill("手冲咖啡");
+  await page.locator('[data-testid="life-interest-kind"]').selectOption("taste");
+  await page.locator('[data-testid="life-interest-add"]').click();
+  await waitUntil(
+    async () => (await page.locator('[data-testid="life-interests"]').innerText()).includes("手冲咖啡"),
+    15000,
+    "the new interest to appear on the card",
+  );
+  console.log("PASS  an interest can be recorded from the card");
+
   // 1. She is busy -- through the CARD's own control, the path a person takes.
   //    (Setting it from a second socket answers that socket only: life.state is a
   //    reply, not a broadcast, so the card would keep saying 周末. Driving the
