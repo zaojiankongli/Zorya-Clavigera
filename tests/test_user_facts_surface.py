@@ -33,15 +33,17 @@ def test_the_snapshot_facts_reach_the_store_with_a_bound() -> None:
     store = STORE.read_text(encoding="utf-8")
     assert "export interface UserFact {" in store
     assert "const userFacts = ref<UserFact[]>([]);" in store
-    assert "userFacts.value = ((p.user_facts as UserFact[] | null) ?? []).slice(0, 20);" in store, (
-        "the snapshot field is the source, and it stays bounded"
-    )
+    # P-172 moved the truncation to the panel: the store keeps what Core sent (Core
+    # already bounds it at 200) so the panel can say "还有 N 条" and offer to open it.
+    assert "userFacts.value = (p.user_facts as UserFact[] | null) ?? [];" in store
 
 
 def test_forgetting_uses_the_declared_command_and_drops_the_row() -> None:
     store = STORE.read_text(encoding="utf-8")
     assert '"memory.forget"' in store
-    assert "userFacts.value.filter((fact) => fact.id !== assertionId)" in store
+    # P-172: forgetting re-reads instead of patching locally -- the list must be what
+    # the store holds, not what this window guessed.
+    assert "await refreshUserFacts();" in store
 
 
 def test_the_panel_shows_them_and_asks_twice() -> None:

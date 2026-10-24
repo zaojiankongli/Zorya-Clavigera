@@ -57,7 +57,6 @@ NO_UI_BY_PUSH: frozenset[str] = frozenset(
         "energy.get",
         "identity.get",
         "identity.snapshot",
-        "memory.working",
         "metacog.claims",
         "mood.get",
         "needs.get",

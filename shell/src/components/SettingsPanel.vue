@@ -22,6 +22,7 @@ const props = defineProps<{
   // P-171: the facts Core holds about the PERSON, and the forget action for them.
   userFacts?: Array<{ id: string; predicate: string; object: string; updated_at: string }>;
   forgetFact?: (assertionId: string) => Promise<void>;
+  refreshFacts?: () => Promise<void>;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
   lastToolResult: Record<string, unknown> | null;
@@ -295,6 +296,22 @@ const identityLimit = computed(() => (identityShowOlder.value ? IDENTITY_WINDOW_
 // two-step for the same reason everywhere else in this panel: it removes something
 // she believed, and one stray click should not do that.
 const factToForget = ref("");
+// P-172: the same discipline as P-157/P-158 elsewhere in this shell -- a list that
+// stops without saying so reads as the whole list. Core sends up to 200 facts and a
+// settings page cannot show 200 rows, so show a page and SAY how many are left.
+const FACT_PAGE = 3;
+// P-172: the list is refreshed on connect (snapshot) and after a forget. Refreshing
+// it on every view switch was tried and REVERTED: it made the memory journey red twice
+// (a strict-mode violation -- two「查看依据」buttons, i.e. the hit list changed under an
+// open search). Making that safe needs its own look at how memory.state replies are
+// matched, which is not this slice.
+const showAllFacts = ref(false);
+const factsShown = computed(() =>
+  showAllFacts.value ? (props.userFacts ?? []) : (props.userFacts ?? []).slice(0, FACT_PAGE),
+);
+const factsRemaining = computed(() =>
+  Math.max(0, (props.userFacts?.length ?? 0) - FACT_PAGE),
+);
 
 // P-171: reuse memoryLabel rather than keeping a second predicate map here --
 // tests/test_predicate_labels.py reads "const labels:" in this very component and
@@ -879,8 +896,11 @@ function fmtTime(iso: string): string {
          only answers questions you already know how to ask; this is the standing list. -->
     <div class="user-facts" data-testid="user-facts">
       <p class="small">她记得的关于你</p>
-      <ul v-if="userFacts && userFacts.length">
-        <li v-for="fact in userFacts" :key="fact.id" :data-testid="'user-fact-' + fact.id">
+      <p v-if="userFacts && userFacts.length" class="muted small" data-testid="user-facts-order">
+        最近记下的在前。
+      </p>
+      <ul v-if="factsShown.length">
+        <li v-for="fact in factsShown" :key="fact.id" :data-testid="'user-fact-' + fact.id">
           <span>{{ factLabel(fact) }}</span>
           <button
             type="button"
@@ -891,6 +911,18 @@ function fmtTime(iso: string): string {
         </li>
       </ul>
       <p v-else class="muted small" data-testid="user-facts-empty">她还没记住关于你的事。</p>
+      <button
+        v-if="factsRemaining && !showAllFacts"
+        type="button"
+        data-testid="user-facts-more"
+        @click="showAllFacts = true"
+      >还有 {{ factsRemaining }} 条</button>
+      <button
+        v-else-if="showAllFacts && (userFacts?.length ?? 0) > FACT_PAGE"
+        type="button"
+        data-testid="user-facts-less"
+        @click="showAllFacts = false"
+      >收起</button>
     </div>
     <label class="fork-row">
       搜索

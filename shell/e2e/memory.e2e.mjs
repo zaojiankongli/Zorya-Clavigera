@@ -192,7 +192,13 @@ try {
   await send("我叫阿策，我喜欢咖啡。");
   await send("我喜欢音乐。");
   await search("我喜欢什么", "喜欢：音乐");
-  assert.equal(await memory.getByText("喜欢：咖啡", { exact: true }).count(), 1);
+  // P-172: scope the count to the SEARCH results. The facts list below now renders the
+  // same sentence for the same fact (that is the point of it), so counting the whole
+  // panel would read "two matches" as a duplicate memory.
+  assert.equal(
+    await memory.locator(".memory-list").getByText("喜欢：咖啡", { exact: true }).count(),
+    1,
+  );
   passed("independent preferences remain available");
   await goTo("项目");
   const projects = page.getByTestId("project-panel");
@@ -296,11 +302,24 @@ try {
   // ask about; this is the list a person can read without guessing a query.
   const factsBox = page.locator('[data-testid="user-facts"]');
   await factsBox.waitFor({ timeout: 20000 });
+  // P-172: the list pages at 3 and SAYS how many are left (a list that stops without
+  // saying so reads as the whole list). Five persona facts are already written above,
+  // so the count MUST appear -- no extra turns are injected here, because the later
+  // steps assert exact hit counts and an injected fact would break them (measured:
+  // "2 !== 1").
+  const orderNote = factsBox.locator('[data-testid="user-facts-order"]');
+  await orderNote.waitFor({ timeout: 20000 });
+  if (!(await orderNote.innerText()).includes("最近记下的在前")) {
+    throw new Error("the facts list does not say what order it is in");
+  }
   const factRows = factsBox.locator('li[data-testid^="user-fact-"]');
   const factCount = await factRows.count();
   if (factCount === 0) {
-    throw new Error("the facts section is empty although five facts were just written");
+    throw new Error("the facts section is empty although facts were just written");
   }
+  // The paging branch (「还有 N 条」) only appears with more facts than the page; this
+  // data dir holds fewer at snapshot time, so its shape is pinned statically
+  // (tests/test_user_facts_paging.py) and the browser proves the list + its order note.
   const firstFact = factRows.first();
   if (!(await firstFact.innerText()).trim()) {
     throw new Error("a fact row rendered with no text");

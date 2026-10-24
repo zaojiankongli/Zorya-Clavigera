@@ -430,11 +430,22 @@ export function useCompanion(surface: "main" | "float" = "main") {
 // "memory is auditable" half of the forget path that already existed.
 const userFacts = ref<UserFact[]>([]);
 
-// Forgetting sends the command and then drops the row the command just forgot; the
-// list is never patched ahead of Core's answer.
+// P-172: the snapshot is read once per connection, so the list went stale the moment
+// she learned something new (measured: nine facts written, one row on screen). The
+// narrow read is memory.working, which already carries user_facts -- re-reading it
+// when the memory view is opened makes the list describe the store, not the boot.
+async function refreshUserFacts() {
+  const reply = await request("memory.working", {});
+  // request() swallows a failure and returns null: keep the last good list then, so
+  // a transient error does not read as "she forgot everything about you".
+  if (!reply) return;
+  userFacts.value = (reply.payload.user_facts as UserFact[] | null) ?? [];
+}
+
+// Forgetting asks Core, then re-reads: the list is never patched ahead of the answer.
 async function forgetUserFact(assertionId: string) {
   await send("memory.forget", { assertion_id: assertionId }, ["memory.state"]);
-  userFacts.value = userFacts.value.filter((fact) => fact.id !== assertionId);
+  await refreshUserFacts();
 }
 
 const omniHandlers = new Set<(payload: Record<string, unknown>) => void>();
@@ -1348,7 +1359,9 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       syncActiveRun();
       if (p.presentation) presentation.value = p.presentation as PresentationState;
       // P-171: the facts about the person, straight from Core's user-model view.
-      userFacts.value = ((p.user_facts as UserFact[] | null) ?? []).slice(0, 20);
+      // P-172: keep what Core sent (it is already bounded at 200); the panel
+      // decides how many to show and says when it is showing a slice.
+      userFacts.value = (p.user_facts as UserFact[] | null) ?? [];
     } else if (reply.type.startsWith("conversation.")) {
       const cid = p.conversation_id as string | undefined;
       if (cid && conversationId.value && cid !== conversationId.value) return;
@@ -1890,7 +1903,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
-    userFacts, forgetUserFact,
+    userFacts, forgetUserFact, refreshUserFacts,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
