@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -22,6 +23,27 @@ if not PY.exists():
     PY = Path(sys.executable)
 
 
+def argv_for(*, override: str, data: Path, py: Path) -> list[str]:
+    """The command to smoke: a packaged executable, or the source tree.
+
+    P-164: the same acceptance contract (hello, health.get over WS, the zero-provider
+    set, a refused token, stdio isolation) can now run against the PACKAGED Core.
+    Until this existed the packaged binary was only ever exercised by frozen_smoke
+    (start + health + one auth), which is a smoke, not the acceptance contract.
+
+    The override is ONE executable path, not a command line: shlex would eat the
+    backslashes in a Windows path (measured), and there is nothing else a caller
+    needs to vary. The run-specific data dir, host and ephemeral port are appended
+    here for BOTH targets, so an override can never point two runs at one data
+    directory. Unset keeps the source-tree behaviour byte-identical.
+    """
+
+    tail = ["--data-dir", str(data), "--host", "127.0.0.1", "--port", "0"]
+    if override:
+        return [override.strip('"')] + tail
+    return [str(py), "-m", "sora"] + tail
+
+
 def main() -> int:
     pin_scratch_root(ROOT)
     if scratch_root_is_worktree(ROOT):
@@ -39,8 +61,12 @@ def main() -> int:
     tmp = Path(tempfile.mkdtemp(prefix="sora-accept-"))
     data = tmp / "data"
     stderr = tempfile.TemporaryFile(mode="w+t", encoding="utf-8")
+    override = os.environ.get("SORA_ACCEPT_CMD", "").strip()
+    argv = argv_for(override=override, data=data, py=PY)
+    if override:
+        print(f"ACCEPT_TARGET packaged={argv[0]}")
     proc = subprocess.Popen(
-        [str(PY), "-m", "sora", "--data-dir", str(data), "--host", "127.0.0.1", "--port", "0"],
+        argv,
         cwd=str(ROOT / "core"),
         stdout=subprocess.PIPE,
         stderr=stderr,
