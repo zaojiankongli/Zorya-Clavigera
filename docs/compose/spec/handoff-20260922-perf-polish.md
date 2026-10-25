@@ -13768,3 +13768,22 @@ P-157/P-158 给「她今天」加了「还有 N 条」与展开 ✓，可两条�
 看到过** ✗（静态门 + Core 单测各自成立 ✓）；**20 条之后仍然是死路** ✗——`today_total > 20` 时「还有 N 条」会指向**展开也看不到的**
 条目 ✓（Core 的读取上限就是 20 ✓，本片没有「看全部」✗）；**`today_total` 只在 `life.state` 里** ✓，别处（如 `core.snapshot`）没有
 一并带上 ✗；移动端与视觉没做 ✗；没有真机目视 ✗。
+## 6.385 余数只能由总数算——并把它钉成门（2026-10-25，P-188）
+
+P-187 修「她今天」时发现那个余数是 `len(截断后的列表) - 3` ✓。这一片把同一条规则**查完** ✓，又抓到一处 ✗：
+Core 的 `list_interests` 有 `LIMIT 30` ✓，而生活卡的 `moreInterests = len(interests) - 4` ✗——于是她第 31 个兴趣出现时，
+卡片会说「还有 27 个」✓，**而它只收到 30 条** ✗。**同一个缺陷，换了一个列表** ✓。
+
+**这一片** ✓：**Core** ✓ `count_interests()` ✓（真的 `COUNT(*)` ✓）+ `life.status` 里发 `interests_total` ✓；**壳** ✓
+`moreInterests = interests_total - 4` ✓；**门** ✓ `tests/test_shell_remainders_total.py`——壳里任何 `Math.max(0, …length… - N)`
+形式的余数，**必须在同一个表达式里引用一个 `total` 字段** ✓，否则红 ✓。这条规则**不认列表、不认名字** ✓，只认「你把谁的
+长度减掉了」✓。
+
+**读数**：门 **4 passed** ✓；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；`e2e_busy` **11 步** ✓；全量 pytest **3802 passed, 9 skipped, 2 warnings in 1232.93s (0:20:32)**。
+**负对照** ✓：把 `moreInterests` 改回 `len(interests) - 4` → **两条断言同时红** ✓（卡片那条 + 通用规则那条）；还原后 4 passed ✓、
+旅程 11 步绿 ✓。
+
+**边界**：**门只认 `Math.max(0, … - N)` 这一种写法** ✗——写成 `x.length > 3 ? x.length - 3 : 0` 就绕过去了 ✓；
+**`interests_total` 只在 `life.state` 里** ✓，别的读面若也要这个数得再发一次 ✗；**31 个兴趣的现场没造过** ✗（Core 单测证明
+「计数忽略上限」✓，但没有一条旅程真的摆出 31 条 ✗）；**`significantLines.slice(0, 2)` 是另一类** ✓——它**悄悄截断、连「还有 N」
+都不说** ✗，本片没有处理 ✗；移动端与视觉没做 ✗；没有真机目视 ✗。

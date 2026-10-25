@@ -244,7 +244,13 @@ async function addInterest() {
 // P-157: "她的兴趣" and "她今天" are SLICES (4 and 3). A list that stops without
 // saying so reads as the whole list -- the same reassuring half-truth as a stale
 // reading. Each slice that is actually cutting something off says how much.
-const moreInterests = computed(() => Math.max(0, (life.value?.interests.length ?? 0) - 4));
+// P-188: from Core TOT total (it caps the read at 30), not from the slice this
+// card holds -- same defect class as the 她今天 remainder fixed in P-187.
+// P-188: from Core TOT total (it caps the read at 30), not from the slice this
+// card holds -- same defect class as the 她今天 remainder fixed in P-187.
+const moreInterests = computed(() =>
+  Math.max(0, ((life.value as { interests_total?: number } | null)?.interests_total ?? 0) - 4),
+);
 // P-187: the remainder comes from Core TOT (today_total), not from the length of
 // the slice this card was handed -- otherwise a ten-entry day reports "1 more".
 const moreToday = computed(() =>

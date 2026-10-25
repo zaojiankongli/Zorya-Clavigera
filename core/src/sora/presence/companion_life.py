@@ -306,6 +306,9 @@ class CompanionLifeStore:
                 "end": row["workday_end"],
             },
             "interests": interests,
+            # P-188: the true count, so a card that shows four can still say how many
+            # there really are.
+            "interests_total": await self.count_interests(),
         }
 
     async def set_override(
@@ -415,6 +418,21 @@ class CompanionLifeStore:
             }
             for r in rows
         ]
+
+    async def count_interests(self) -> int:
+        """How many interests she has, regardless of the read limit.
+
+        P-188: the card computed 「还有 N 个」 from the TRUNCATED list it holds (Core
+        sends at most 30), so her 31st interest made the card say "27 more" while
+        showing four. Same defect class as P-187, one list over.
+        """
+
+        await self.ensure_schema()
+        async with self._engine.connect() as conn:
+            total = (
+                await conn.execute(text("SELECT COUNT(*) FROM companion_interests"))
+            ).scalar_one()
+        return int(total)
 
     async def add_interest(
         self, *, label: str, kind: str, note: str | None = None
