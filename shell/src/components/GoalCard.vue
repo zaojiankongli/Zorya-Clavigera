@@ -98,6 +98,12 @@ const completedMore = computed(() =>
   Math.max(0, (props.completed?.length ?? 0) - COMPLETED_SHOWN),
 );
 const completedTitle = computed(() => (props.completed ?? []).map((g) => g.title).join("、"));
+// P-199: which finished goal has its record open. One at a time: this is a look-back, not
+// a second list.
+const doneOpen = ref<string | null>(null);
+function toggleDone(id: string) {
+  doneOpen.value = doneOpen.value === id ? null : id;
+}
 
 // P-181: the same treatment for the ones given up on. That list was also
 // unbounded and undated, so 已放弃 read as a wall of titles with no sense of
@@ -340,8 +346,26 @@ function submitCreate() {
         最近做完：<span
           v-for="(goal, index) in completedShown"
           :key="goal.goal_id"
-        >{{ index ? "、" : "" }}{{ goal.title }}<span class="goal-done-day">{{ doneDay(goal) }}</span></span>
+        >{{ index ? "、" : "" }}<button
+          type="button"
+          class="goal-done-link"
+          data-testid="goal-done-open"
+          @click="toggleDone(goal.goal_id)"
+        >{{ goal.title }}</button><span class="goal-done-day">{{ doneDay(goal) }}</span></span>
         <span v-if="completedMore"> 等 {{ completedMore }} 件</span>
+      </span>
+      <!-- P-199: 「做完了」不该只是一行字。点开它，看它是什么时候做完的、当初算完成的条件是什么。 -->
+      <span v-if="doneOpen" class="goal-done-record" data-testid="goal-done-record">
+        <template v-for="goal in completed" :key="goal.goal_id">
+          <span v-if="goal.goal_id === doneOpen" class="goal-done-record-row">
+            <span>{{ goal.title }}</span>
+            <span class="goal-done-day">做完于 {{ doneDay(goal) }}</span>
+            <span v-if="goal.success_criteria" class="goal-done-day" data-testid="goal-done-criterion">
+              当时的条件：{{ goal.success_criteria }}
+            </span>
+            <span v-else class="goal-done-day">当时没有写下完成的条件。</span>
+          </span>
+        </template>
       </span>
     </p>
 
@@ -388,6 +412,9 @@ function submitCreate() {
 .goal-item-title { margin: 0; font-size: 13px; line-height: 1.6; }
 .goal-owner { margin-left: 6px; font-size: 11px; color: var(--muted); }
 .goal-done-day { color: var(--muted); font-size: 11px; }
+.goal-done-link { font: inherit; font-size: 12px; padding: 0; border: 0; background: transparent; color: inherit; text-decoration: underline dotted; cursor: pointer; }
+.goal-done-record { display: block; margin-top: 4px; }
+.goal-done-record-row { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
 .goal-state { margin-left: 6px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
 .goal-criterion { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
 .goal-accept { margin-top: 8px; font-size: 12px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent-strong); cursor: pointer; }

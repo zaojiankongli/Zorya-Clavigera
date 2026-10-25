@@ -131,6 +131,7 @@ STATIC_ONLY = frozenset(
         "life-needs-less",
         "diary-get-entry",
         "chat-older",
+        "goal-done-criterion",
     }
 )
 

@@ -356,6 +356,22 @@ try {
     { timeout: 20000 },
   );
   const doneText = await page.locator('[data-testid="goal-completed"]').innerText();
+  // P-199: 做完了 is not just a line -- it opens a record of when and against what.
+  await page.getByTestId("goal-done-open").first().click();
+  const record = page.getByTestId("goal-done-record");
+  await record.waitFor({ timeout: 20000 });
+  const recordText = await record.innerText();
+  if (!recordText.includes("做完于")) {
+    throw new Error("the record must say when it finished: " + recordText);
+  }
+  if (!recordText.includes("条件")) {
+    throw new Error("the record must say what the criterion was: " + recordText);
+  }
+  // Close it again: the record adds rows that later steps count, and a leak here
+  // would make the cap assertion below read the wrong number (it did: 5 vs 3).
+  await page.getByTestId("goal-done-open").first().click();
+  await page.getByTestId("goal-done-record").waitFor({ state: "detached", timeout: 20000 });
+  passed("a finished goal opens a record of when and against what");
   // P-180: 「最近做完」 now carries the day it finished. Without a stamp the line reads
   // as "recent" with nothing to measure it against.
   if (!/（\d{2}-\d{2}）/.test(doneText)) {
