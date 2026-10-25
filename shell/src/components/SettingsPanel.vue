@@ -33,6 +33,8 @@ const props = defineProps<{
   // P-207: the last sweep, or null when she has never looked.
   curiositySweepAt?: string | null;
   curiositySweepAdded?: number;
+  // P-213: the questions already decided (asked / set aside), newest first.
+  curiosityDecided?: { id: string; text: string; status: string; decided_at: string | null }[];
   curiosityError?: string;
   refreshCuriosities?: () => Promise<void>;
   decideCuriosity?: (id: string, ask: boolean) => Promise<void>;
@@ -1031,6 +1033,15 @@ function fmtTime(iso: string): string {
         </li>
       </ul>
       <p v-else class="muted small" data-testid="curiosity-empty">她眼下没有攒着的问题。</p>
+      <ul v-if="curiosityDecided && curiosityDecided.length" class="curiosity-record" data-testid="curiosity-decided">
+        <li v-for="row in curiosityDecided" :key="row.id" data-testid="curiosity-decided-item">
+          <span class="muted small">{{ row.status === "asked" ? "问过了" : "先不问" }}</span>
+          <span>{{ row.text }}</span>
+          <span v-if="row.decided_at" class="muted small">
+            {{ row.decided_at.replace("T", " ").slice(5, 16) }}
+          </span>
+        </li>
+      </ul>
       <p v-if="curiositySweepAt" class="muted small" data-testid="curiosity-sweep">
         最近一次整理：{{ curiositySweepAt.replace("T", " ").slice(5, 16) }}
         <span v-if="(curiositySweepAdded ?? 0) > 0"> · 新增 {{ curiositySweepAdded }} 条</span>

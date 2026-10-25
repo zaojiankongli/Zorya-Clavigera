@@ -304,6 +304,10 @@ async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
         return error
     rows = await ctx.curiosity.list_open(limit=limit)
     total = await ctx.curiosity.count_open()
+    # P-213: the OTHER half. A queue that only shows what is still open hides the two
+    # decisions the person already made -- "she asked it" and "I said not now" are the
+    # record of a conversation, not noise.
+    decided = await ctx.curiosity.list_decided(limit=10)
     # P-207: say when the sweep last ran, or that it has not run at all. A queue that
     # is empty because autonomy is off must not read the same as "she has nothing to
     # ask" -- the person would be looking at an idle surface and calling it agreement.
@@ -316,7 +320,7 @@ async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
     # P-187/P-188 discipline: the count comes from the store, never from the slice.
     return make_conversation_event(
         "curiosity.state",
-        {"questions": rows, "total": total, "sweep": sweep_info},
+        {"questions": rows, "total": total, "sweep": sweep_info, "decided": decided},
     )
 
 

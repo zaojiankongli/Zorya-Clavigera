@@ -449,6 +449,11 @@ const messages = ref<ChatMessage[]>([]);
 /// P-203: 她想知道的事 -- the questions she holds and has not asked yet. The count is
 /// Core's own total (never the slice), so the panel can say how many more there are.
 const curiosities = ref<{ id: string; text: string; source: string; created_at: string }[]>([]);
+// P-213: what she already asked, and what the person set aside. Both are part of the
+// record -- a queue that only shows open questions hides the conversation.
+const curiosityDecided = ref<
+  { id: string; text: string; status: string; decided_at: string | null }[]
+>([]);
 const curiosityTotal = ref(0);
 // P-207: when the sweep last ran (Core's answer, null = never). Without this the panel
 // cannot tell "she has nothing to ask" from "she never got to look".
@@ -463,6 +468,10 @@ async function refreshCuriosities(): Promise<void> {
       (reply.payload.questions as { id: string; text: string; source: string; created_at: string }[]) ?? [];
     curiosityTotal.value = Number(reply.payload.total ?? 0);
     const sweep = (reply.payload.sweep ?? {}) as { at?: string | null; added?: number };
+    curiosityDecided.value =
+      (reply.payload.decided as
+        | { id: string; text: string; status: string; decided_at: string | null }[]
+        | undefined) ?? [];
     curiositySweepAt.value = sweep.at ?? null;
     curiositySweepAdded.value = Number(sweep.added ?? 0);
     curiosityError.value = "";
@@ -2083,6 +2092,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     conversations, refreshConversations, switchConversation,
     curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
+    curiosityDecided,
     curiositySweepAt, curiositySweepAdded,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,

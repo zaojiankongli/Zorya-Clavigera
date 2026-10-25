@@ -140,6 +140,8 @@ STATIC_ONLY = frozenset(
         "chat-older",
         "goal-done-criterion",
         "diary-record-note",
+        "curiosity-decided",
+        "curiosity-decided-item",
     }
 )
 
