@@ -96,6 +96,31 @@ class CuriosityStore:
             ).scalar_one()
         return int(total)
 
+    async def list_decided(self, limit: int = 200) -> list[dict[str, Any]]:
+        """The rows that were decided, newest first (P-205).
+
+        The producer needs this: "asked last week" and "the person said not now" are
+        different answers, and only the second one is final.
+        """
+
+        bounded = max(1, min(int(limit), 500))
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT id, text, source, status, created_at, decided_at
+                        FROM companion_curiosity
+                        WHERE status != 'open'
+                        ORDER BY decided_at DESC, rowid DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": bounded},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
     async def decide(self, curiosity_id: str, *, ask: bool) -> dict[str, Any] | None:
         """Mark one asked (she said it out loud) or dropped (the person said not now).
 

@@ -28,6 +28,11 @@ from typing import Any
 #: still "we talked about this"; a pause from three days ago is a loose end.
 PAUSE_DAYS = 2
 
+#: How long an ASKED question stays quiet. The person said "ask it" (or she did), so the
+#: topic is settled for a while -- but a paused goal that stays paused for a month is a
+#: live loose end again, so this is a delay, not a veto.
+REASK_DAYS = 7
+
 
 def _parse(stamp: Any) -> datetime | None:
     if not stamp:
@@ -63,19 +68,55 @@ class CuriosityProducer:
     async def sweep(self) -> list[dict[str, Any]]:
         """Add the questions this moment justifies. Returns only what was ADDDED."""
 
-        open_rows = await self._curiosity.list_open(limit=50)
-        seen = {str(row.get("text", "")).strip() for row in open_rows}
+        rows = await self._curiosity.list_open(limit=50)
+        seen = {str(row.get("text", "")).strip() for row in rows}
+        # P-205: a decided question is remembered. "The person said not now" is final;
+        # "it was asked" only buys quiet for REASK_DAYS, because a loose end that stays
+        # loose for a month deserves to be raised again.
+        decided = await self._decided()
+        if decided is None:
+            return []
+        dropped, asked_at = decided
         added: list[dict[str, Any]] = []
         for text, source in [
             *(await self._from_paused_goals()),
             *(await self._from_missed_rituals()),
         ]:
-            if text in seen:
+            if text in seen or text in dropped:
+                continue
+            asked_when = asked_at.get(text)
+            if asked_when is not None and self._now() - asked_when < timedelta(days=REASK_DAYS):
                 continue
             row = await self._curiosity.add(text_=text, source=source)
             seen.add(text)
             added.append(row)
         return added
+
+    async def _decided(self) -> tuple[set[str], dict[str, datetime]] | None:
+        """The decided texts: dropped ones (final) and asked ones with their time.
+
+        None on a failed read: without the history the producer cannot tell a settled
+        question from a new one, and asking twice is worse than staying quiet.
+        """
+
+        try:
+            rows = await self._curiosity.list_decided(limit=200)
+        except Exception:  # noqa: BLE001 - see the docstring: silence beats repetition
+            return None
+        dropped: set[str] = set()
+        asked: dict[str, datetime] = {}
+        for row in rows:
+            text = str(row.get("text", "")).strip()
+            if not text:
+                continue
+            if row.get("status") == "dropped":
+                dropped.add(text)
+                continue
+            stamp = _parse(row.get("decided_at"))
+            if stamp is not None:
+                asked[text] = stamp
+        return dropped, asked
+
 
     async def _from_paused_goals(self) -> list[tuple[str, str]]:
         if self._goals is None:
