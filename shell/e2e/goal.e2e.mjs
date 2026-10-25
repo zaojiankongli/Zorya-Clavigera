@@ -237,6 +237,9 @@ try {
   // against, and it used to be visible only on the proposal card -- i.e. it
   // disappeared exactly when the person was about to decide the goal was done.
   assert.ok(activeText.includes("算完成的条件"), activeText);
+  // P-186: through the hook. The criterion is the thing 做完了 will be checked
+  // against, so its presence must not depend on a sentence staying put.
+  await adopted.locator('[data-testid="goal-criterion"]').first().waitFor({ timeout: 20000 });
   assert.ok(activeText.includes("阳台的花盆全部换完并浇过水"), activeText);
   passed("采纳 accepts the proposal and it becomes an active goal");
 

@@ -169,6 +169,9 @@ try {
     el.checked = true;
     el.dispatchEvent(new Event("change", { bubbles: true }));
   });
+  // P-186: the card stages her day in its own row; assert the hook so a copy
+  // edit cannot pass for a regression (or the other way round).
+  await page.locator('[data-testid="life-stage"]').waitFor({ timeout: 20000 });
   await page.locator('[data-testid="life-workday-edit"]').click();
   await page.locator('[data-testid="life-workday-start"]').fill("00:00");
   await page.locator('[data-testid="life-workday-end"]').fill("23:59");
