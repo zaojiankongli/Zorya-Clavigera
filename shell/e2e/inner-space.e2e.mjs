@@ -259,6 +259,8 @@ browser = await chromium.launch({ headless: true });
   await projects.getByTestId("agreement-input").fill("每周三晚上我们一起复盘这一周");
   await projects.getByTestId("agreement-submit").click();
   await projects.getByTestId("agreement-list").waitFor({ timeout: 20000 });
+  // P-185: the card hook too -- the list can exist while the card is missing.
+  await projects.getByTestId("agreement-card").first().waitFor({ timeout: 20000 });
   const agreementText = await projects.getByTestId("agreement-list").innerText();
   if (!agreementText.includes("每周三晚上我们一起复盘这一周")) {
     throw new Error(`the agreement was not shown: ${agreementText}`);
@@ -651,6 +653,20 @@ browser = await chromium.launch({ headless: true });
   await ritualCard.getByTestId("temporal-ritual-add").click();
   await ritualCard.getByText("每天早安", { exact: false }).waitFor({ timeout: 20000 });
   passed("a ritual you agreed on is visible");
+  // P-185: through the HOOKS, and check the promise carries a clock time. A
+  // ritual whose row has no time is the drift P-82 fixed; asserting the title
+  // alone would not notice.
+  const ritualList = ritualCard.getByTestId("temporal-ritual-list");
+  await ritualList.waitFor({ timeout: 20000 });
+  const ritualRows = ritualList.getByTestId("temporal-ritual");
+  if ((await ritualRows.count()) !== 1) {
+    throw new Error("the ritual list should hold exactly one row, saw " + (await ritualRows.count()));
+  }
+  const ritualWhen = await ritualRows.first().locator(".ritual-when").innerText();
+  if (!/\d{1,2}:\d{2}/.test(ritualWhen)) {
+    throw new Error("the ritual row carries no clock time: " + ritualWhen);
+  }
+  passed("the ritual list shows the promise with its clock time");
   // --- and a ritual you agreed on can be changed (P-75) ---
   //
   // temporal-rituals §8: a ritual must be modifiable. A wrong name or a

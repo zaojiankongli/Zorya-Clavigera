@@ -69,7 +69,6 @@ NO_HARDWARE_OR_PROFILE = frozenset({
 #: The behaviour IS exercised by a journey, but through the parent hook or through
 #: visible text. These are candidates for a later hook-based rewrite (P-183 did five).
 ASSERTED_ELSEWHERE = frozenset({
-    "agreement-card",
     "autonomy-blocked",
     "autonomy-last-event",
     "autonomy-save-budget",
@@ -114,7 +113,6 @@ ASSERTED_ELSEWHERE = frozenset({
     "temporal-ritual-edit-hint",
     "temporal-ritual-edit-time",
     "temporal-ritual-hint",
-    "temporal-ritual-list",
     "temporal-ritual-missed",
     "temporal-ritual-time",
     "vault-db-key-source-note",

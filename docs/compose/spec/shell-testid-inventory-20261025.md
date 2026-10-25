@@ -23,10 +23,10 @@ P-183 清点出 82 个从未被任何旅程引用的钩子，只处理了 5 个�
 | EMPTY_STATE | 只有背后那张表为空时才渲染 | 2 |
 | NO_PROVIDER | 实时语音在途状态：没有 Omni provider 就不可达 | 4 |
 | NO_HARDWARE_OR_PROFILE | 需要麦克风 / privacy 保险库换密码 / 真模型写日记 | 11 |
-| ASSERTED_ELSEWHERE | 行为**被测过**，但断言走的是父钩子或可见文案（P-183 转过 5 个） | 50 |
+| ASSERTED_ELSEWHERE | 行为**被测过**，但断言走的是父钩子或可见文案（P-183 转过 5 个，P-185 又转 2 个） | 48 |
 | UNCOVERED | 真正没人测、且人真的到得了 | 1 |
 
-**钩子总数：234 条 · 被旅程引用：157 条 · 待覆盖（真正的缺口）：1 条。**
+**钩子总数：234 条 · 被旅程引用：159 条 · 待覆盖（真正的缺口）：1 条。**
 
 按桶（与测试里同一份数字）：
 
@@ -34,7 +34,7 @@ P-183 清点出 82 个从未被任何旅程引用的钩子，只处理了 5 个�
 - EMPTY_STATE：2 条
 - NO_PROVIDER：4 条
 - NO_HARDWARE_OR_PROFILE：11 条
-- ASSERTED_ELSEWHERE：50 条
+- ASSERTED_ELSEWHERE：48 条
 - UNCOVERED：1 条
 
 那 1 条是 `step-cancel-confirm`：唯一走到那一行的旅程要在这条步骤上**重试**（被取消的步骤不会复活），
