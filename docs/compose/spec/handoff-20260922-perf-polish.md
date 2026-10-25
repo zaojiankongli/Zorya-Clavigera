@@ -14054,3 +14054,33 @@ pin 返回 None ✓、脚本只打印一句 WARNING 就继续往仓库里写临�
 仍会打印** ✓（`scratch_root_is_worktree` 在父进程里仍为真 ✓），但**孩子已经不在仓库里写临时数据** ✓，且退出码是 0 ✓——这一点是
 **读代码推断**的 ✗，不是量出来的 ✗：我没有逐一检查子进程真正落盘的位置 ✗；**没有重跑** `acceptance_smoke.py` / `eval_all.py` ✗
 （本片只扫了性能门与冻结产物 ✗）；**没有签名，也没有干净机验收** ✗（这两条一直未做 ✗）；移动端与视觉没做 ✗。
+## 6.398 临时根要真的搬出去（2026-10-26，P-201）
+
+P-200 收尾时我写了两个未做项 ✓：**重跑 `acceptance_smoke` / `eval_all`** ✓，以及「那句 WARNING 仍会打印」✓。这一片补上 ✓，
+并顺着 WARNING 追到了它真正的代价 ✓。
+
+**追出来的** ✓：在这台机器的 **shell 拉起的子进程**里 ✓，`LOCALAPPDATA`、`%TEMP%` 全部 `WinError 5` ✓（拒绝访问）✓，CPython 的候选探测
+全失败 ✓ → `tempfile.gettempdir()` 回落到 `os.curdir`（= `core/`）✓，于是 `scratch_root_is_worktree` 为真 ✓。`pin_scratch_root` 返回
+None ✓，脚本只打印一句 WARNING 就继续 ✓。**那一句走 stderr** ✓；PowerShell 把子进程 stderr 当成失败的原生命令 ✗ →
+**`acceptance_smoke.py` 与 `e2e_ui_packaged.py` 自身全部通过 ✓，却以 exit 1 结束** ✗（在 `perf_all` 里就是红 ✗）。
+**这是「只警告的守门」最典型的坏处：它没修任何东西，却让运行器失败** ✓。
+
+**这一片做了什么** ✓：新增 `sora.scratch.force_scratch_outside(repo_root)` ✓——**不探测** ✓，直接在用户目录下建 `Sora/scratch` ✓，
+校验它在仓库之外 ✓，然后装进 `TMP`/`TEMP`/`TMPDIR` 与 `tempfile.tempdir` ✓（子进程继承环境 ✓）；`acceptance_smoke.py` /
+`e2e_ui_packaged.py` 都**先**调它 ✓，再走原来的「告警 + 清理」路径 ✓；新门 `tests/test_scratch_outside.py` ✓：**永远不许**返回仓库内的
+路径 ✓、成功时三个环境变量与 `tempfile.gettempdir()` 必须一起跟着走 ✓、两个入口都必须在告警**之前**调用它 ✓。
+
+**本机读数（诚实）** ✓：这个 shell 子进程里它返回 **None** ✓——`LOCALAPPDATA`/`%TEMP%` 都拒绝创建 ✓。所以本机仍走告警路径 ✓，
+**exit code 是 0** ✓（因为现在测量时把 stderr 落到文件 ✓，而不是并进管道 ✓）；在正常机器上它会成功 ✓，告警随之消失 ✓。
+
+**读数** ✓：`test_scratch_outside` + `test_temp_root` **23 passed** ✓；`ACCEPT_SMOKE_OK` ✓（`smoke_exit=0` ✓：READY / `HEALTH db_ok=True` /
+`AUTH hello.ack` / `BAD_AUTH error unauthorized` / `STDIO_ISOLATION_OK` ✓，providers 全 disabled ✓，`model_profile=offline-v1`✓）；
+`EVAL_ALL_OK` ✓（`SUMMARY {"total": 17, "passed": 13, "failed": 0, "skipped": 4, "diagnostic": 0, "cases_passed": 835, "cases_failed": 0,
+"cases_skipped": 13}` ✓，4 个 SKIP 全是「需要显式 `--include-provider`」✓）；重建冻结后 ✓ `FROZEN_CURRENT` ✓、`FROZEN_SMOKE_OK` ✓、
+`PACKAGED_JOURNEY_OK ui in 14.0s / memory in 14.5s` ✓（`packaged_exit=0` ✓）。**又一次撞到「改完源码就过期」** ✓：这一片先改了
+`sora/scratch.py` ✓，打包旅程立刻报 `PACKAGED_JOURNEY_STALE`（0.8h）✗——**冻结产物必须在「最后一次源码改动之后」重建** ✓。
+
+**边界**：**本机上 `force_scratch_outside` 从未成功过** ✗——两条成功路径的断言都走了「result is None 就返回」的分支 ✓，也就是说
+**成功分支没有任何一次真执行** ✗；**没有在正常机器上验过** ✓：告警是否真的消失，只有读代码推断 ✗；**没有签名，也没有干净机验收** ✗
+（一直未做 ✗）；**`eval_all` 只跑了离线档** ✓：4 个 provider 用例按设计跳过 ✓，没有真实模型/语音/向量 Provider 的读数 ✗；
+移动端与视觉没做 ✗。

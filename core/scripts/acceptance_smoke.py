@@ -16,7 +16,11 @@ from sora.subproc import kill_tree
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "core" / "src"))
 
-from sora.scratch import pin_scratch_root, scratch_root_is_worktree  # noqa: E402
+from sora.scratch import (  # noqa: E402
+    force_scratch_outside,
+    pin_scratch_root,
+    scratch_root_is_worktree,
+)
 
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
@@ -46,6 +50,10 @@ def argv_for(*, override: str, data: Path, py: Path) -> list[str]:
 
 def main() -> int:
     pin_scratch_root(ROOT)
+    # P-201: try the no-probe redirect before giving up. On a machine whose profile
+    # directory accepts creation this silences the warning below; here it returns None
+    # and the old path (warn, then clean up) is what runs.
+    force_scratch_outside(ROOT)
     if scratch_root_is_worktree(ROOT):
         # The pin gave up: no base outside the worktree accepts file creation
         # (measured: every candidate answers PermissionError for a sandboxed

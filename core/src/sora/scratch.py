@@ -170,3 +170,44 @@ def pin_scratch_root(repo_root: Path | None = None) -> Path | None:
         tempfile.tempdir = str(root)
         return root
     return None
+
+
+def force_scratch_outside(repo_root: Path | None = None) -> Path | None:
+    """Create a scratch root OUTSIDE the worktree and install it as the temp root.
+
+    P-201: `pin_scratch_root` cannot always fix this. Its own docstring records the
+    case -- a shell-launched child where every candidate base answers PermissionError
+    -- and in that case it returns None while `scratch_root_is_worktree` stays True.
+    Callers used to print a WARNING and continue, which was worse than it looked: the
+    warning goes to stderr, PowerShell turns that into a failed native command, and two
+    scripts that had PASSED their own checks (`acceptance_smoke.py`, `e2e_ui_packaged.py`)
+    exited 1 anyway. A guard that only complains is a guard that breaks the runner.
+
+    This does not probe. It picks a directory under the user profile, creates it,
+    verifies it is outside the repository, and installs it in TMP/TEMP/TMPDIR plus
+    `tempfile.tempdir` (children inherit the environment). None means "the profile
+    directory is unusable" -- the caller may report that, never ignore it.
+    """
+
+    repo_root = (repo_root or Path(__file__).resolve().parents[3]).resolve()
+    bases: list[Path] = []
+    local = os.environ.get("LOCALAPPDATA")
+    if local:
+        bases.append(Path(local))
+    home = _home_or_none()
+    if home:
+        bases.append(Path(home))
+    for base in bases:
+        candidate = base / "Sora" / "scratch"
+        try:
+            candidate.mkdir(parents=True, exist_ok=True)
+            resolved = candidate.resolve()
+        except OSError:
+            continue
+        if resolved == repo_root or repo_root in resolved.parents:
+            continue
+        for name in ("TMP", "TEMP", "TMPDIR"):
+            os.environ[name] = str(resolved)
+        tempfile.tempdir = str(resolved)
+        return resolved
+    return None

@@ -22,7 +22,11 @@ import tempfile
 import time
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root, scratch_root_is_worktree  # noqa: E402
+from sora.scratch import (  # noqa: E402
+    force_scratch_outside,
+    pin_scratch_root,
+    scratch_root_is_worktree,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
@@ -67,7 +71,9 @@ def _scratch_outside_repo() -> str | None:
 
 def main() -> int:
     pin_scratch_root(ROOT)
-    forked = _scratch_outside_repo()
+    # P-201: the shared helper first (it needs no probe); the local one stays as the
+    # fallback for machines whose profile directory refuses creation.
+    forked = str(force_scratch_outside(ROOT) or "") or _scratch_outside_repo()
     if forked:
         os.environ["TMP"] = forked
         os.environ["TEMP"] = forked
