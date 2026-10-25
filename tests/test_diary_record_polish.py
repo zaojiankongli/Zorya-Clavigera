@@ -64,7 +64,9 @@ def test_the_two_sides_agree_on_the_word() -> None:
     card = (ROOT / "shell" / "src" / "components" / "DiaryCard.vue").read_text(
         encoding="utf-8"
     )
-    assert "today.source === DIARY_SOURCE_RECORD" in card
+    # P-211: the card reads the stored KIND now; the free-text source is no longer
+    # the contract (a record page can carry any profile id in source).
+    assert "today.source_kind === DIARY_KIND_RECORD" in card
     assert 'today.source === \'record\'' not in card, (
         "the literal must not survive in the card -- a typo there is invisible"
     )

@@ -226,6 +226,8 @@ export type InnerThought = {
 // P-210: the same word Core writes when a page is a record, not her prose. Named in one
 // place so a typo cannot turn a record into "she wrote this"; a test pins the pair.
 export const DIARY_SOURCE_RECORD = "record";
+// P-211: the kind Core now stores (CHECK-constrained on its side).
+export const DIARY_KIND_RECORD = "record";
 
 export type DiaryEntry = {
   id: string;
@@ -236,6 +238,9 @@ export type DiaryEntry = {
   anchors: string[];
   content: string;
   source: string;
+  // P-211: the data fact (written | record), so the card does not have to compare the
+  // free-text `source` against a word Core happens to write.
+  source_kind?: string;
   created_at: string;
 };
 

@@ -167,6 +167,6 @@ def test_migration_is_registered_in_the_ordered_list() -> None:
     # Migrations only ever append, so the tail is where a NEW id has to
     # appear: the positional pin moved at every slice since 0046 (0045 -> 0046
     # -> 0047 -> 0048 -> 0049 -> 0050 -> 0051 -> 0052 -> 0053 -> 0054 -> 0055 ->
-    # 0056 -> 0057 -> 0058 -> 0059 -> 0060). A positional pin that never moved would
+    # 0056 -> 0057 -> 0058 -> 0059 -> 0060 -> 0061). A positional pin that never moved would
     # have gone green while registering nothing.
-    assert MIGRATION_IDS[-1] == "0060_curiosity"
+    assert MIGRATION_IDS[-1] == "0061_diary_source_kind"

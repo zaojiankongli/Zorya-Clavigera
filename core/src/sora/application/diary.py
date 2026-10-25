@@ -48,6 +48,13 @@ DIARY_RULES = (
 #: into "her prose".
 DIARY_SOURCE_RECORD = "record"
 
+#: The two kinds a page can BE (P-211). written is her prose; record is the day as a
+#: list. A CHECK constraint keeps the column honest, so this is a data fact rather
+#: than a convention two files happen to share.
+DIARY_KIND_WRITTEN = "written"
+DIARY_KIND_RECORD = "record"
+DIARY_KINDS: tuple[str, ...] = (DIARY_KIND_WRITTEN, DIARY_KIND_RECORD)
+
 DIARY_SYSTEM_PROMPT = (
     "你是早空。你要用第一人称写今天的日记。\n"
     + DIARY_RULES
@@ -138,7 +145,7 @@ class DiaryStore:
                         text(
                             """
                             SELECT id, day, stage, mood, activity, anchors_json,
-                                   content, source, created_at
+                                   content, source, source_kind, created_at
                             FROM diary_entries WHERE day = :day
                             """
                         ),
@@ -169,7 +176,7 @@ class DiaryStore:
                         text(
                             """
                             SELECT id, day, stage, mood, activity, anchors_json,
-                                   content, source, created_at
+                                   content, source, source_kind, created_at
                             FROM diary_entries WHERE day = :day
                             """
                         ),
@@ -191,7 +198,7 @@ class DiaryStore:
                         text(
                             """
                             SELECT id, day, stage, mood, activity, anchors_json,
-                                   content, source, created_at
+                                   content, source, source_kind, created_at
                             FROM diary_entries ORDER BY day DESC LIMIT :lim
                             """
                         ),
@@ -212,6 +219,7 @@ class DiaryStore:
         activity: str,
         anchors: list[str],
         source: str,
+        source_kind: str = DIARY_KIND_WRITTEN,
         now: datetime | None = None,
     ) -> dict[str, Any] | None:
         """Insert today's entry, or None when the day already has one.
@@ -229,9 +237,9 @@ class DiaryStore:
                     """
                     INSERT INTO diary_entries
                         (id, day, stage, mood, activity, anchors_json, content,
-                         source, created_at)
+                         source, source_kind, created_at)
                     VALUES (:id, :day, :stage, :mood, :activity, :anchors,
-                            :content, :source, :ts)
+                            :content, :source, :kind, :ts)
                     ON CONFLICT(day) DO NOTHING
                     """
                 ),
@@ -244,6 +252,7 @@ class DiaryStore:
                     "anchors": json.dumps(anchors, ensure_ascii=False),
                     "content": content,
                     "source": source,
+                    "kind": source_kind,
                     "ts": _utc_iso(moment),
                 },
             )
@@ -266,6 +275,8 @@ def _entry(row: Any) -> dict[str, Any]:
         "anchors": anchors if isinstance(anchors, list) else [],
         "content": str(row["content"]),
         "source": str(row["source"]),
+        # P-211: the data fact, not a convention -- a page is either written or a record.
+        "source_kind": str(row["source_kind"] or DIARY_KIND_WRITTEN),
         "created_at": str(row["created_at"]),
     }
 
@@ -357,6 +368,7 @@ class DiaryWriter:
             activity=str(plan["activity"]),
             anchors=list(plan["anchors"]),
             source=DIARY_SOURCE_RECORD,
+            source_kind=DIARY_KIND_RECORD,
             now=now,
         )
 

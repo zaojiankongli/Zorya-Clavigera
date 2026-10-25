@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, ref } from "vue";
 import { ChevronDown, ChevronUp, NotebookPen } from "@lucide/vue";
-import { DIARY_SOURCE_RECORD, type DiaryEntry } from "../composables/useCompanion";
+import { DIARY_KIND_RECORD, type DiaryEntry } from "../composables/useCompanion";
 import type { SendFn } from "./SettingsPanel.vue";
 
 // P-111 / audit G-09: the diary's surface in the main window.
@@ -100,7 +100,7 @@ async function reload() {
 
       <!-- P-209: a page written without a model is a RECORD, and says so. Letting it pass
            as her prose would be the one thing the diary must never do. -->
-      <p v-if="today && today.source === DIARY_SOURCE_RECORD" class="diary-record-note" data-testid="diary-record-note">
+      <p v-if="today && today.source_kind === DIARY_KIND_RECORD" class="diary-record-note" data-testid="diary-record-note">
         这一页只是记录：今天没有可用的模型，她没有写，是她今天做过的事。
       </p>
       <article v-if="today" class="diary-entry" data-testid="diary-today">

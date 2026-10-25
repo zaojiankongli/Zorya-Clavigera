@@ -152,6 +152,7 @@ DIARY_MIGRATION_ID = "0055_diary"
 INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
 MESSAGE_SEQ_MIGRATION_ID = "0059_message_seq"
 CURIOSITY_MIGRATION_ID = "0060_curiosity"
+DIARY_SOURCE_KIND_MIGRATION_ID = "0061_diary_source_kind"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -219,6 +220,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     INITIATIVE_RELATES_TEXT_MIGRATION_ID,
     MESSAGE_SEQ_MIGRATION_ID,
     CURIOSITY_MIGRATION_ID,
+    DIARY_SOURCE_KIND_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -683,6 +685,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         ),
         (MESSAGE_SEQ_MIGRATION_ID, _apply_0059_message_seq),
         (CURIOSITY_MIGRATION_ID, _apply_0060_curiosity),
+        (DIARY_SOURCE_KIND_MIGRATION_ID, _apply_0061_diary_source_kind),
     )
 
 
@@ -2974,6 +2977,32 @@ async def _apply_0055_diary(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_diary_tables(conn)
 
 
+async def _apply_0061_diary_source_kind(conn) -> None:  # type: ignore[no-untyped-def]
+    """P-211: "this page is a record, not her writing" becomes a column, not a convention.
+
+    `source` has always been free text (a profile id, or the literal `record`). That made
+    "is this her prose?" a comparison two files had to agree on. The new column says it
+    directly, with a CHECK so no other value can exist in a database; historical rows are
+    labelled from what their `source` already said.
+    """
+
+    await _ensure_column(conn, "diary_entries", "source_kind", "TEXT")
+    # Label by what the OLD text already said, not by "the column is empty": adding the
+    # column gives existing rows its default, so a NULL test would find nothing and every
+    # historical record page would silently become "her prose" (the first version of this
+    # migration did exactly that; the test caught it).
+    await conn.execute(
+        text(
+            """
+            UPDATE diary_entries
+            SET source_kind = 'record'
+            WHERE source = 'record'
+              AND (source_kind IS NULL OR source_kind != 'record')
+            """
+        )
+    )
+
+
 async def _apply_0060_curiosity(conn) -> None:  # type: ignore[no-untyped-def]
     """她想知道的事 (product spec §2). See `ensure_curiosity_tables`."""
 
@@ -3098,6 +3127,8 @@ async def ensure_diary_tables(conn) -> None:  # type: ignore[no-untyped-def]
                 anchors_json TEXT NOT NULL DEFAULT '[]',
                 content TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT '',
+                source_kind TEXT NOT NULL DEFAULT 'written'
+                    CHECK (source_kind IN ('written', 'record')),
                 created_at TEXT NOT NULL
             )
             """
