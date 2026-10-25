@@ -61,4 +61,8 @@ def test_the_empty_states_are_sentences_not_spinners() -> None:
 def test_the_journey_asserts_the_honest_empty_state() -> None:
     journey = JOURNEY.read_text(encoding="utf-8")
     assert '[data-testid="world-card"]' in journey
-    assert "她还没记下关心什么" in journey
+    # P-183: the journey asserts the empty state through its HOOK. Asserting the
+    # sentence here made a copy edit look like a coverage regression -- and the other
+    # way round: the hook could be renamed with the journey still green.
+    assert '[data-testid="world-interests-empty"]' in journey
+    assert '[data-testid="world-claims-empty"]' in journey

@@ -614,12 +614,20 @@ async function main() {
     // was fabricated to make the panel look populated.
     const worldCard = page.locator('[data-testid="world-card"]');
     await worldCard.waitFor({ timeout: 20000 });
+    // P-183: assert through the HOOKS, not the sentence. AGENTS asks for stable
+    // hooks in e2e; the two halves and the empty state all ship their own testid,
+    // so a copy edit should not be able to break this step.
+    await worldCard.locator('[data-testid="world-interests"]').waitFor({ timeout: 20000 });
+    await worldCard.locator('[data-testid="world-claims"]').waitFor({ timeout: 20000 });
+    await worldCard
+      .locator('[data-testid="world-interests-empty"]')
+      .waitFor({ timeout: 20000 });
+    await worldCard
+      .locator('[data-testid="world-claims-empty"]')
+      .waitFor({ timeout: 20000 });
     const worldText = (await worldCard.innerText()).replace(/\s+/g, " ").trim();
     if (!worldText.includes("她在关心的事") || !worldText.includes("她以为的世界")) {
       throw new Error(`the world card is missing a half: ${worldText}`);
-    }
-    if (!worldText.includes("她还没记下关心什么")) {
-      throw new Error(`the empty state is not the honest one: ${worldText}`);
     }
     step("settings: the world card shows what she thinks she knows", true);
 

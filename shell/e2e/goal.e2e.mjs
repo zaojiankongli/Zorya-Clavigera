@@ -258,8 +258,12 @@ try {
     { timeout: 20000 },
   );
   passed("a goal created over the protocol reaches the card");
+  // P-183: through the HOOK, not the sentence -- the copy is not the contract.
   await page.waitForFunction(
-    () => document.body.innerText.includes("第 0/3 步"),
+    () => {
+      const chip = document.querySelector('[data-testid="goal-progress"]');
+      return Boolean(chip && /第 0\/3 步/.test(chip.textContent || ""));
+    },
     { timeout: 20000 },
   );
   passed("the card shows 第 0/3 步 for a fresh plan");
