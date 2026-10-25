@@ -42,6 +42,12 @@ DIARY_RULES = (
     "3. 有没说完的话。真实的日记不总结，写到一半就停了很正常。"
 )
 
+#: The `source` a page carries when it is a RECORD of the day rather than something she
+#: wrote (P-209). A literal, named once: the shell compares against the same word, and
+#: tests/test_diary_record_page.py pins the pair so a typo cannot silently turn a record
+#: into "her prose".
+DIARY_SOURCE_RECORD = "record"
+
 DIARY_SYSTEM_PROMPT = (
     "你是早空。你要用第一人称写今天的日记。\n"
     + DIARY_RULES
@@ -332,14 +338,25 @@ class DiaryWriter:
         ]
         if not summary:
             return None
+        # P-210: the record shows at most eight rows; if the day had more, SAY so.
+        # A record that silently stops is the same lie as a diary that pretends the day
+        # was empty -- the count comes from the store (P-187/P-188), never from the slice.
+        total = len(summary)
+        if self._life_day is not None:
+            try:
+                total = await self._life_day.count_today(now)
+            except Exception:  # noqa: BLE001 - an unknown total is reported as unknown
+                total = len(summary)
         content = "今天记下的事：\n" + "\n".join(f"· {line[:120]}" for line in summary)
+        if total > len(summary):
+            content += f"\n（还有 {total - len(summary)} 件没写进来。）"
         return await self._store.write_once(
             content=content,
             stage=str(plan["stage"]),
             mood=str(plan["mood"]),
             activity=str(plan["activity"]),
             anchors=list(plan["anchors"]),
-            source="record",
+            source=DIARY_SOURCE_RECORD,
             now=now,
         )
 
