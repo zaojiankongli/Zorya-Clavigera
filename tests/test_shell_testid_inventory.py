@@ -119,6 +119,11 @@ ASSERTED_ELSEWHERE = frozenset({
 
 #: Declared gaps: reachable, user-facing, and genuinely not covered. Kept small and
 #: explicit so the next round has a work list instead of a wall of names.
+#: Only STATIC gates cover these: the branch needs a data shape no journey reaches (a
+#: day with more needs/lines than the card shows). Said out loud rather than folded
+#: into ASSERTED_ELSEWHERE, which claims a journey looked at it.
+STATIC_ONLY = frozenset({"life-needs-more", "life-needs-less"})
+
 UNCOVERED = frozenset({"step-cancel-confirm"})
 
 BUCKETS = {
@@ -127,6 +132,7 @@ BUCKETS = {
     "NO_PROVIDER": NO_PROVIDER,
     "NO_HARDWARE_OR_PROFILE": NO_HARDWARE_OR_PROFILE,
     "ASSERTED_ELSEWHERE": ASSERTED_ELSEWHERE,
+    "STATIC_ONLY": STATIC_ONLY,
     "UNCOVERED": UNCOVERED,
 }
 

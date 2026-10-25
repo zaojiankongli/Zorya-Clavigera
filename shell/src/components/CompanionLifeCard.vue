@@ -31,6 +31,19 @@ type NeedsView = {
 const life = ref<LifeStatus | null>(null);
 const stage = ref<string | null>(null);
 const significantLines = ref<string[]>([]);
+// P-189: the needs row showed two lines and said nothing about the rest --
+// the quiet version of the same lie the remainders told. The lines are a
+// bounded set (one per non-neutral need), so the count is the array itself.
+const NEED_LINES_SHOWN = 2;
+const showAllNeedLines = ref(false);
+const needLinesShown = computed(() =>
+  showAllNeedLines.value
+    ? significantLines.value
+    : significantLines.value.slice(0, NEED_LINES_SHOWN),
+);
+const moreNeedLines = computed(() =>
+  Math.max(0, significantLines.value.length - NEED_LINES_SHOWN),
+);
 
 // §A3: the pushed snapshot wins when present (Core's change-detected fact);
 // the pull stays as bootstrap and as the fallback when no heartbeat runs.
@@ -416,10 +429,24 @@ onMounted(() => void load());
          sentence. -->
     <div v-if="significantLines.length" class="life-row interests" data-testid="life-needs">
       <span
-        v-for="line in significantLines.slice(0, 2)"
+        v-for="line in needLinesShown"
         :key="line"
         class="life-line"
       >{{ line }}</span>
+      <button
+        v-if="moreNeedLines && !showAllNeedLines"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-needs-more"
+        @click="showAllNeedLines = true"
+      >还有 {{ moreNeedLines }} 条</button>
+      <button
+        v-else-if="showAllNeedLines && significantLines.length > NEED_LINES_SHOWN"
+        type="button"
+        class="life-chip life-action"
+        data-testid="life-needs-less"
+        @click="showAllNeedLines = false"
+      >收起</button>
     </div>
     <p v-if="interestError" class="life-error" data-testid="life-interest-error">{{ interestError }}</p>
     <div class="life-row interests" data-testid="life-exceptions">
