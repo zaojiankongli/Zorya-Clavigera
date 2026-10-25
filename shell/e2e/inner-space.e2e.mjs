@@ -595,6 +595,16 @@ browser = await chromium.launch({ headless: true });
   passed("the diary can be asked for one day, and an unwritten day says so");
   // P-192: a past line can be found by its words. The journey already said things
   // to her, so searching for one of them is a real read of real history.
+  await goTo("相伴");
+  // P-194: the conversation needs something IN it before a search can find a line --
+  // otherwise this whole step (and P-192 above) only ever proved the empty answer.
+  await page.locator("textarea.composer-input").fill("阳台的薄荷该换盆了");
+  await page.locator("button.send-button").click();
+  await page
+    .locator(".chat-row.user")
+    .filter({ hasText: "阳台的薄荷该换盆了" })
+    .first()
+    .waitFor({ timeout: 30000 });
   await goTo("记忆");
   const chatSearch = page.getByTestId("chat-search");
   await chatSearch.getByTestId("chat-search-input").fill("换盆");
@@ -614,6 +624,17 @@ browser = await chromium.launch({ headless: true });
     throw new Error("the search answered neither a hit nor an empty sentence");
   }
   passed("a past line can be found by its words");
+  // P-194: if the search found something, its lines can be opened in place --
+  // and the row the person searched for is marked.
+  const hitCountNow = await chatSearch.getByTestId("chat-search-hit").count();
+  if (hitCountNow > 0) {
+    await chatSearch.getByTestId("chat-search-context").first().click();
+    await chatSearch.getByTestId("chat-search-context-lines").first().waitFor({ timeout: 20000 });
+    if (!(await chatSearch.getByTestId("chat-search-context-hit").count())) {
+      throw new Error("the context shows the window but not which line was found");
+    }
+    passed("a hit can be opened with the lines around it");
+  }
   // Back to the shared view: the steps after this one live there.
   await goTo("相伴");
 

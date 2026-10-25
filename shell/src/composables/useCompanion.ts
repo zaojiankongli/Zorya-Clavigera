@@ -436,6 +436,19 @@ const historyExhausted = ref(true);
 const loadingOlder = ref(false);
 const messages = ref<ChatMessage[]>([]);
 
+/// P-194: the lines around one message (a search hit). Asks for the page that ENDS at
+/// that message -- `before_seq` is exclusive, so +1 includes the hit itself -- and
+/// returns the rows without touching the chat the person is looking at.
+async function loadAround(seq: number, size = 7): Promise<ChatMessage[]> {
+  if (!seq) return [];
+  const reply = await send(
+    "conversation.history",
+    { conversation_id: conversationId.value, before_seq: seq + 1, limit: size },
+    ["conversation.history_state"],
+  );
+  return ((reply.payload.messages as ChatMessage[]) || []);
+}
+
 /// P-193: ask Core for the page before the oldest message the panel holds. The reply
 /// carries `before: true`, which tells the event handler to prepend instead of
 /// replacing. Nothing happens while a page is already in flight, and nothing is asked
@@ -1976,7 +1989,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
     userFacts, forgetUserFact, refreshUserFacts,
-    historyExhausted, loadingOlder, loadOlder,
+    historyExhausted, loadingOlder, loadOlder, loadAround,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

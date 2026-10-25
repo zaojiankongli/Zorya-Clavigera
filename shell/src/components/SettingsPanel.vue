@@ -23,6 +23,8 @@ const props = defineProps<{
   userFacts?: Array<{ id: string; predicate: string; object: string; updated_at: string }>;
   forgetFact?: (assertionId: string) => Promise<void>;
   refreshFacts?: () => Promise<void>;
+  // P-194: fetch the lines around a search hit (the chat store owns the read).
+  loadAround?: (seq: number, size?: number) => Promise<{ id: string; role: string; content: string; seq?: number }[]>;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
   lastToolResult: Record<string, unknown> | null;
@@ -342,6 +344,32 @@ async function runSearch() {
 }
 
 const hitWhen = (iso: string) => (iso || "").replace("T", " ").slice(5, 16);
+
+// P-194: 「看上下文」-- the lines around a hit, fetched on demand. The window ENDS at the
+// hit (Core's cursor is exclusive, so +1 includes it); the hit row is marked so the
+// person can see which line they searched for.
+const contextFor = ref<string>("");
+const contextLines = ref<{ id: string; role: string; content: string; seq?: number }[]>([]);
+const contextBusy = ref(false);
+const contextError = ref("");
+
+async function showContext(hit: { id: string; seq?: number }) {
+  contextFor.value = hit.id;
+  contextError.value = "";
+  contextLines.value = [];
+  if (!props.loadAround) {
+    contextError.value = "这个界面拿不到上下文。";
+    return;
+  }
+  contextBusy.value = true;
+  try {
+    contextLines.value = (await props.loadAround(hit.seq ?? 0)) as { id: string; role: string; content: string; seq?: number }[];
+  } catch (cause) {
+    contextError.value = String(cause);
+  } finally {
+    contextBusy.value = false;
+  }
+}
 
 const showAllFacts = ref(false);
 const factsShown = computed(() =>
@@ -963,6 +991,7 @@ function fmtTime(iso: string): string {
       >收起</button>
     </div>
     <div class="chat-search" data-testid="chat-search">
+      <!-- P-194: 看上下文 opens the lines around a hit in place. -->
       <p class="small">找一句以前说过的话</p>
       <label class="fork-row">
         原话
@@ -985,6 +1014,22 @@ function fmtTime(iso: string): string {
         <li v-for="hit in searchHits" :key="hit.id" data-testid="chat-search-hit">
           <span class="muted small">{{ hitWhen(hit.created_at) }} · {{ hit.role === "user" ? "你说的" : "她说的" }}</span>
           <span>{{ hit.snippet }}</span>
+          <button
+            type="button"
+            class="small"
+            data-testid="chat-search-context"
+            :disabled="contextBusy"
+            @click="showContext(hit)"
+          >看上下文</button>
+          <ol v-if="contextFor === hit.id && contextLines.length" class="chat-context" data-testid="chat-search-context-lines">
+            <li
+              v-for="line in contextLines"
+              :key="line.id"
+              :class="{ hit: line.id === hit.id }"
+              :data-testid="line.id === hit.id ? 'chat-search-context-hit' : 'chat-search-context-line'"
+            >{{ line.role === "user" ? "你" : "她" }}：{{ line.content }}</li>
+          </ol>
+          <p v-if="contextFor === hit.id && contextError" class="muted small" data-testid="chat-search-context-error">{{ contextError }}</p>
         </li>
       </ul>
       <p v-else-if="searchAsked" class="muted small" data-testid="chat-search-empty">没找到那句话。</p>

@@ -216,6 +216,25 @@ class ConversationStore:
         # to the same user-visible event. A second transaction could be observed
         # as a message in a conversation that had not moved yet.
         async with self._engine.begin() as conn:
+            # P-194: a message needs a monotonic position in its conversation, or
+            # nothing can page around it. Every caller left this at 0, so the paging
+            # cursor was always 0 and 看更早的 / 看上下文 had nowhere to stand -- found
+            # when the browser could not open a context window. Explicit seq wins
+            # (migrations and tests set one); otherwise take the next number.
+            if not seq:
+                seq = int(
+                    (
+                        await conn.execute(
+                            text(
+                                """
+                                SELECT COALESCE(MAX(seq), 0) + 1 FROM messages
+                                WHERE conversation_id = :cid
+                                """
+                            ),
+                            {"cid": conversation_id},
+                        )
+                    ).scalar_one()
+                )
             await conn.execute(
                 text(
                     """
@@ -563,7 +582,7 @@ class ConversationStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, conversation_id, role, content, created_at
+                        SELECT id, conversation_id, role, content, created_at, seq
                         FROM messages
                         WHERE content LIKE :q ESCAPE '!'
                         ORDER BY created_at DESC, rowid DESC
@@ -580,6 +599,8 @@ class ConversationStore:
                 "role": row[2],
                 "snippet": sanitize_injected_fences(row[3])[:280],
                 "created_at": row[4],
+                # P-194: the seq is what lets the panel ask for the lines around a hit.
+                "seq": int(row[5] or 0),
             }
             for row in rows
         ]

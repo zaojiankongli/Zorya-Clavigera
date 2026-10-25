@@ -25,6 +25,7 @@ DOC = ROOT / "docs" / "compose" / "spec" / "shell-testid-inventory-20261025.md"
 FAULT_ONLY = frozenset({
     "agreement-error",
     "chat-search-error",
+    "chat-search-context-error",
     "diary-get-error",
     "life-interest-error",
     "life-workday-error",
@@ -125,7 +126,12 @@ ASSERTED_ELSEWHERE = frozenset({
 #: day with more needs/lines than the card shows). Said out loud rather than folded
 #: into ASSERTED_ELSEWHERE, which claims a journey looked at it.
 STATIC_ONLY = frozenset(
-    {"life-needs-more", "life-needs-less", "diary-get-entry", "chat-older"}
+    {
+        "life-needs-more",
+        "life-needs-less",
+        "diary-get-entry",
+        "chat-older",
+    }
 )
 
 UNCOVERED = frozenset({"step-cancel-confirm"})
