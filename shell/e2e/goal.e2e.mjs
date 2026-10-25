@@ -308,6 +308,10 @@ try {
   await page.locator('[data-testid="goal-abandon-submit"]').click();
   await page.locator('[data-testid="goal-abandoned"]').waitFor({ timeout: 20000 });
   const abandonedText = await page.locator('[data-testid="goal-abandoned"]').innerText();
+  // P-181: 已放弃 carries the day it was given up, like 最近做完 does.
+  if (!/（\d{2}-\d{2}）/.test(abandonedText)) {
+    throw new Error('the 已放弃 line has no date: ' + abandonedText);
+  }
   assert.ok(
     abandonedText.includes("把阳台的花都换一遍"),
     `the abandoned goal must stay visible: ${abandonedText}`,

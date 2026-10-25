@@ -99,6 +99,17 @@ const completedMore = computed(() =>
 );
 const completedTitle = computed(() => (props.completed ?? []).map((g) => g.title).join("、"));
 
+// P-181: the same treatment for the ones given up on. That list was also
+// unbounded and undated, so 已放弃 read as a wall of titles with no sense of
+// when -- and a reason nobody can date is a reason nobody can check.
+const abandonedShown = computed(() => (props.abandoned ?? []).slice(0, COMPLETED_SHOWN));
+const abandonedMore = computed(() =>
+  Math.max(0, (props.abandoned?.length ?? 0) - COMPLETED_SHOWN),
+);
+const abandonedTitle = computed(() =>
+  (props.abandoned ?? []).map((g) => g.title).join("、"),
+);
+
 function doneDay(goal: { updated_at?: string }): string {
   const stamp = goal.updated_at;
   if (!stamp) return "";
@@ -337,8 +348,14 @@ function submitCreate() {
     <!-- The same for the ones given up on -- and the reason travels with them,
          because a reason nobody can see is a reason nobody gave. -->
     <p v-if="abandoned.length" class="goal-done" data-testid="goal-abandoned">
-      <span v-for="goal in abandoned" :key="goal.goal_id" class="goal-abandoned-row">
-        已放弃：{{ goal.title }}<span v-if="goal.reason"> —— {{ goal.reason }}</span>
+      <span :title="abandonedTitle">
+        <span
+          v-for="goal in abandonedShown"
+          :key="goal.goal_id"
+          class="goal-abandoned-row"
+        >已放弃：{{ goal.title }}<span class="goal-done-day">{{ doneDay(goal) }}</span>
+          <span v-if="goal.reason"> —— {{ goal.reason }}</span></span>
+        <span v-if="abandonedMore"> 等 {{ abandonedMore }} 件</span>
       </span>
     </p>
 
