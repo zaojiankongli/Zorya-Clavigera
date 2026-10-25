@@ -30,7 +30,6 @@ DESIGN_DOC = ROOT / "docs" / "compose" / "spec" / "voice-omni-design-20261024.md
 #: 运维 / CLI / 索引 / 迁移 / 诊断：不该有界面。
 NO_UI_MAINTENANCE: frozenset[str] = frozenset(
     {
-        "curiosity.sweep",
         "activity.outcome.get",
         "agenda.sweep",
         "autonomy.reconcile",

@@ -876,6 +876,16 @@ browser = await chromium.launch({ headless: true });
   const autonomy = page.getByTestId("autonomy-panel");
   await autonomy.getByTestId("autonomy-toggle").waitFor();
   assert.equal(await autonomy.getByTestId("autonomy-toggle").getAttribute("data-state"), "off");
+  // P-208: the one producer that needs no model can be run by hand -- so a person
+  // can see what she would do before handing her the switch at all.
+  await autonomy.getByTestId("autonomy-once-run").click();
+  const onceNote = autonomy.getByTestId("autonomy-once-note");
+  await onceNote.waitFor({ timeout: 20000 });
+  const noteText = await onceNote.innerText();
+  if (!noteText.includes("整理")) {
+    throw new Error("the manual sweep must say what it did: " + noteText);
+  }
+  passed("the no-model sweep can be run by hand, and says what it did");
   await autonomy.getByTestId("autonomy-toggle").click();
   await page.waitForFunction(() => {
     const toggle = document.querySelector('[data-testid="autonomy-toggle"]');

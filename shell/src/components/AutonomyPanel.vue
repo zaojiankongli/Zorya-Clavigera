@@ -12,6 +12,31 @@ import type { SendFn } from "./SettingsPanel.vue";
 // below) — turning one on must never quietly turn on the others.
 const props = defineProps<{ send: SendFn; authed: boolean }>();
 
+// P-208: 「现在整理一次」. Autonomy is off by default, so a person who wants to know what
+// she WOULD do has no way to find out except turning it on and waiting. This runs the
+// one producer that needs no model (the curiosity sweep) and says so -- the diary and
+// the proactive lines need a model, and pretending otherwise would misdescribe what
+// just happened.
+const sweepBusy = ref(false);
+const sweepNote = ref("");
+
+async function sweepOnce() {
+  sweepBusy.value = true;
+  sweepNote.value = "";
+  try {
+    const reply = await props.send("curiosity.sweep", {}, ["curiosity.state"]);
+    const added = Number(reply.payload.added ?? 0);
+    sweepNote.value =
+      added > 0
+        ? `这次整理出 ${added} 个想问的问题（在「记忆」里能看到）。`
+        : "这次没什么可整理的：没有搁置太久的目标，也没有错过的仪式。";
+  } catch (cause) {
+    sweepNote.value = String(cause);
+  } finally {
+    sweepBusy.value = false;
+  }
+}
+
 type AutonomyStatus = {
   enabled: boolean;
   policy: {
@@ -191,6 +216,21 @@ onMounted(() => void refresh());
 
 <template>
   <section class="autonomy-panel" data-testid="autonomy-panel">
+    <!-- P-208: 一次手动的「整理」：不需要模型，也不会把自主性打开。 -->
+    <div class="autonomy-once" data-testid="autonomy-once">
+      <button
+        type="button"
+        data-testid="autonomy-once-run"
+        :disabled="sweepBusy || !authed"
+        @click="sweepOnce"
+      >现在整理一次</button>
+      <p class="autonomy-switch-sub">
+        只整理她攒着想问的事（不需要模型）。日记与主动开口需要模型，这里不会跑。
+      </p>
+      <p v-if="sweepNote" class="autonomy-switch-sub" data-testid="autonomy-once-note">
+        {{ sweepNote }}
+      </p>
+    </div>
     <div class="section-heading">
       <h2><Bot :size="16" />她的自主推进</h2>
       <button class="icon-button ghost" title="刷新自主状态" aria-label="刷新自主状态" :disabled="!authed || busy" @click="refresh">
