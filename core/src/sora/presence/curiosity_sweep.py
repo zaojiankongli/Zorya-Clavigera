@@ -33,6 +33,10 @@ class CuriositySweepRunner:
         self._producer = producer
         self._clock = clock
         self._last: datetime | None = None
+        # P-207: the last COMPLETED sweep, so a surface can say when it last ran instead
+        # of leaving the person to guess whether anything is happening at all.
+        self.last_run_at: datetime | None = None
+        self.last_added = 0
 
     def _now(self) -> datetime:
         if self._clock is not None and hasattr(self._clock, "now"):
@@ -58,4 +62,6 @@ class CuriositySweepRunner:
         except Exception:  # noqa: BLE001 - see the module docstring
             logger.debug("curiosity sweep skipped", exc_info=True)
             return 0
+        self.last_run_at = moment
+        self.last_added = len(added)
         return len(added)

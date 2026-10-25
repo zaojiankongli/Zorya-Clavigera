@@ -304,8 +304,20 @@ async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
         return error
     rows = await ctx.curiosity.list_open(limit=limit)
     total = await ctx.curiosity.count_open()
+    # P-207: say when the sweep last ran, or that it has not run at all. A queue that
+    # is empty because autonomy is off must not read the same as "she has nothing to
+    # ask" -- the person would be looking at an idle surface and calling it agreement.
+    sweep = getattr(ctx, "curiosity_sweep", None)
+    last_run = getattr(sweep, "last_run_at", None) if sweep is not None else None
+    sweep_info = {
+        "at": last_run.isoformat() if last_run is not None else None,
+        "added": int(getattr(sweep, "last_added", 0)) if sweep is not None else 0,
+    }
     # P-187/P-188 discipline: the count comes from the store, never from the slice.
-    return make_conversation_event("curiosity.state", {"questions": rows, "total": total})
+    return make_conversation_event(
+        "curiosity.state",
+        {"questions": rows, "total": total, "sweep": sweep_info},
+    )
 
 
 async def curiosity_add(ctx: Any, envelope: Envelope) -> Envelope:

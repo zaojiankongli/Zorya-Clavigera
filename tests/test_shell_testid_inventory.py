@@ -44,9 +44,11 @@ FAULT_ONLY = frozenset({
 EMPTY_STATE = frozenset({
     "agreement-empty",
     "identity-history-empty",
-
     "curiosity-empty",
     "curiosity-more",
+
+    "curiosity-never",
+    "curiosity-sweep",
 })
 
 #: The realtime voice surface: with no Omni provider the only reachable state is the

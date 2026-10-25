@@ -939,6 +939,7 @@ async def assemble_runtime(
         diary=diary_store,
         curiosity=curiosity,
         curiosity_producer=curiosity_producer,
+        curiosity_sweep=curiosity_sweep,
         clock_watch=clock_watch,
         capacity=capacity,
         recognizer=recognizer,

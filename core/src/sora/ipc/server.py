@@ -126,6 +126,7 @@ class CoreContext:
         # P-203: 她想知道的事 (product spec §2).
         curiosity: Any | None = None,
         curiosity_producer: Any | None = None,
+        curiosity_sweep: Any | None = None,
         # clock-change slice (temporal-rituals §5 step 2): the machine's own
         # clock and timezone. The diagnostic surface quotes it, so the zone the
         # machine is in is a fact somebody can look at.
@@ -212,6 +213,8 @@ class CoreContext:
         self.curiosity = curiosity
         # P-204: the producer that derives questions from rows that already exist.
         self.curiosity_producer = curiosity_producer
+        # P-207: the throttled runner, so the surface can report the last sweep.
+        self.curiosity_sweep = curiosity_sweep
         # clock-change slice: the machine's own clock and timezone.
         self.clock_watch = clock_watch
         # retention §4/§13: the capacity read.

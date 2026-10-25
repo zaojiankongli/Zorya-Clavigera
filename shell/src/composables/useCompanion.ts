@@ -443,6 +443,10 @@ const messages = ref<ChatMessage[]>([]);
 /// Core's own total (never the slice), so the panel can say how many more there are.
 const curiosities = ref<{ id: string; text: string; source: string; created_at: string }[]>([]);
 const curiosityTotal = ref(0);
+// P-207: when the sweep last ran (Core's answer, null = never). Without this the panel
+// cannot tell "she has nothing to ask" from "she never got to look".
+const curiositySweepAt = ref<string | null>(null);
+const curiositySweepAdded = ref(0);
 const curiosityError = ref("");
 
 async function refreshCuriosities(): Promise<void> {
@@ -451,6 +455,9 @@ async function refreshCuriosities(): Promise<void> {
     curiosities.value =
       (reply.payload.questions as { id: string; text: string; source: string; created_at: string }[]) ?? [];
     curiosityTotal.value = Number(reply.payload.total ?? 0);
+    const sweep = (reply.payload.sweep ?? {}) as { at?: string | null; added?: number };
+    curiositySweepAt.value = sweep.at ?? null;
+    curiositySweepAdded.value = Number(sweep.added ?? 0);
     curiosityError.value = "";
   } catch (cause) {
     // The card is a reading; a failed read must not look like "she wonders nothing".
@@ -2069,6 +2076,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     conversations, refreshConversations, switchConversation,
     curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
+    curiositySweepAt, curiositySweepAdded,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

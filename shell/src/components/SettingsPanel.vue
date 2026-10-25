@@ -30,6 +30,9 @@ const props = defineProps<{
   // P-203: 她想知道的事. The person can say "ask it" or "not now"; nobody else writes it.
   curiosities?: { id: string; text: string; source: string; created_at: string }[];
   curiosityTotal?: number;
+  // P-207: the last sweep, or null when she has never looked.
+  curiositySweepAt?: string | null;
+  curiositySweepAdded?: number;
   curiosityError?: string;
   refreshCuriosities?: () => Promise<void>;
   decideCuriosity?: (id: string, ask: boolean) => Promise<void>;
@@ -1028,6 +1031,13 @@ function fmtTime(iso: string): string {
         </li>
       </ul>
       <p v-else class="muted small" data-testid="curiosity-empty">她眼下没有攒着的问题。</p>
+      <p v-if="curiositySweepAt" class="muted small" data-testid="curiosity-sweep">
+        最近一次整理：{{ curiositySweepAt.replace("T", " ").slice(5, 16) }}
+        <span v-if="(curiositySweepAdded ?? 0) > 0"> · 新增 {{ curiositySweepAdded }} 条</span>
+      </p>
+      <p v-else class="muted small" data-testid="curiosity-never">
+        她还没自己整理过。自主性关着的时候，她不会主动想这些。
+      </p>
       <p v-if="(curiosityTotal ?? 0) > curiosities.length" class="muted small" data-testid="curiosity-more">
         还有 {{ (curiosityTotal ?? 0) - curiosities.length }} 条没显示。
       </p>
