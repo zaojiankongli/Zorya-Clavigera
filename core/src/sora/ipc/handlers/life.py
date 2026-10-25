@@ -34,9 +34,14 @@ async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
     # than an error -- an empty day is honestly empty.
     if ctx.life_day is not None:
         try:
-            status["today"] = await ctx.life_day.today(now, limit=4)
+            status["today"] = await ctx.life_day.today(now, limit=20)
+            # P-187: the TRUE count of today, not the length of the slice above. The
+            # card computes 「还有 N 条」 from this; using len(status["today"]) made a
+            # ten-entry day report "1 more" (measured while reviewing P-157/P-158).
+            status["today_total"] = await ctx.life_day.count_today(now)
         except Exception:  # noqa: BLE001 - the card answers even if the record hiccups
             status["today"] = []
+            status["today_total"] = 0
     # The questions she is still holding (P-50/P-51): read back from the lines
     # SHE wrote in her own reading notes. Fail-soft: her state is still worth
     # showing when the reading side cannot be read.

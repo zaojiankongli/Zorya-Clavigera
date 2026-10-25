@@ -245,7 +245,14 @@ async function addInterest() {
 // saying so reads as the whole list -- the same reassuring half-truth as a stale
 // reading. Each slice that is actually cutting something off says how much.
 const moreInterests = computed(() => Math.max(0, (life.value?.interests.length ?? 0) - 4));
-const moreToday = computed(() => Math.max(0, (life.value?.today?.length ?? 0) - 3));
+// P-187: the remainder comes from Core TOT (today_total), not from the length of
+// the slice this card was handed -- otherwise a ten-entry day reports "1 more".
+const moreToday = computed(() =>
+  Math.max(0, ((life.value as { today_total?: number } | null)?.today_total ?? 0) - 3),
+);
+// What the card actually holds (Core sends up to 20), so expanding shows as much
+// as exists here and the count above still tells the truth about the rest.
+const todayLoaded = computed(() => (life.value?.today ?? []).length);
 
 // P-158: P-157 made the slices SAY they were slices; this makes them OPENABLE.
 // A count is honest but not useful -- "还有 3 个" with no way to see them is a
@@ -317,7 +324,7 @@ onMounted(() => void load());
         @click="showAllToday = true"
       >还有 {{ moreToday }} 条</button>
       <button
-        v-else-if="showAllToday && (life.today?.length ?? 0) > 3"
+        v-else-if="showAllToday && todayLoaded > 3"
         type="button"
         class="life-chip life-action"
         data-testid="life-today-less"

@@ -221,6 +221,24 @@ class LifeDayStore:
             for row in rows
         ]
 
+    async def count_today(self, now: datetime | None = None) -> int:
+        """How many rows today has, regardless of any read limit.
+
+        P-187: the card said 「还有 N 条」 computed from the TRUNCATED list it was given
+        (Core sends at most four), so a day with ten entries reported "1 more". A
+        remainder has to be measured against the total, not against the slice.
+        """
+
+        moment = _local(now, self._local_clock)
+        async with self._engine.connect() as conn:
+            total = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM life_day_events WHERE day = :day"),
+                    {"day": _day_of(moment, self._local_clock)},
+                )
+            ).scalar_one()
+        return int(total)
+
     async def recompute_days(self) -> int:
         """Re-label the day rows after the machine's timezone moved.
 
