@@ -13556,3 +13556,52 @@ P-176 想在 `goal.e2e.mjs` 里证明「第 N/M 步」，两次超时 ✓。这�
 **边界**：**没有真机双眼** ✗（15 步是 headless Chromium ✓）；**多窗口**只在协议层与单窗口旅程里验过 ✓——广播本身由 `ctx.emit`
 的 fan-out 保证 ✓，但**没有同时开两个真实 Tauri 窗口并观察两边同时更新** ✗；**门只覆盖「写目标」的五个 handler** ✓，别的域若有
 同类的「写了不广播」，这条门看不到 ✗；P-176 的 `goal_completed` 事件仍不存在 ✓。
+## 6.375 她做完一件事，那条目标不该消失（2026-10-25，P-178）
+
+`advance_goal` 在**最后一步**完成时写的是 `status = "done"` ✓（Core 为老客户端保留这个词 ✓，见 `GOAL_DONE_STATUS` 的注释 ✓），
+而卡片的「最近做完」只读 `status = "completed"` ✗。于是：它不在工作列表里 ✓（已终止），也不在「最近做完」里 ✗（那个词不匹配），
+**一条做完的目标从界面上彻底消失了** ✗——这正是路线图里「`goal_completed` 不可判定」的**用户侧表现** ✓。
+
+**这一片**：**壳** ✓ `refreshGoals` 从 6 个读变 **7 个** ✓——**两个终止词都读** ✓（`completed` 与 `done` ✓），合并进
+`goalsCompleted` ✓；**不动 Core 的写入词** ✓（`done` 是刻意的向后兼容 ✓，改它会打断老客户端 ✓）。
+
+**新门** ✓ `tests/test_goal_done_status.py`：**Core 能列出 `done`** ✓（否则壳多读一次只会永远拿到空数组 ✓——那是最糟的
+「看起来修了」✓）+ **壳两个词都读并合并** ✓。
+
+**读数**：门 **9 passed** ✓（含 P-176 的计数 ✓、P-177 的广播 ✓）；`pnpm lint` exit 0 ✓；`e2e_goal` **15 → 16 步** ✓
+（`GOAL_UI_E2E_OK` ✓：「a finished plan moves to 最近做完 instead of vanishing」✓）；全量 pytest **3780 passed, 9 skipped, 2 warnings in 728.01s (0:12:08)**。
+**负对照** ✓：删掉壳的 `status: "done"` 那个读 → `test_the_shell_reads_both_terminal_words_and_merges_them` 当场红 ✓；
+还原后 9 passed ✓。
+
+**过程中修掉的第二处「容器已存在」竞态** ✓：加断言时先红了一次 ✓——`goal-completed` 这个容器**在旅程里早已存在** ✓（前面那条
+三步计划已经完成 ✓），于是 `waitFor({state:"visible"})` 立刻返回 ✓，而 `innerText()` 读到的是**刷新前**的内容 ✗。改成
+`waitForFunction` 等**这条目标自己的文字** ✓。这与 P-174 / P-175 是同一类 ✓：**等容器 ≠ 等数据** ✓。
+
+**边界**：**只修了壳的读** ✗——Core 仍写 `done` ✓，任何**别的**读面（脚本、别家客户端）若不认这个词 ✓，看到的仍是一个
+「不存在」的目标 ✗，**这一片没有统一词汇** ✗；**`goal_completed` 事件仍不存在** ✓（完成依然只靠 `goal.state` 推送 + 壳重读 ✓）；
+**没有真机双眼** ✗（16 步是 headless Chromium ✓）；**`done` 与 `completed` 同时在库里的情形没测** ✗（理论上同一目标只会是其一 ✓，
+但没有 ASSERT 拦住两者并存 ✗）。
+## 6.376 会挑「下一次」的测试必须钉住「现在」（2026-10-25，P-179）
+
+全量 pytest 在 **2026-10-25 08:00 之后**红了一条 ✓：`test_the_daily_hour_survives_a_daylight_saving_change` ✓
+（`assert date(2026, 10, 26) == date(2026, 10, 25)` ✓）。它前一天还是绿的 ✓，**代码没改过** ✓。
+
+**真因** ✓：这个测试用 `TemporalRitualStore(engine, local_clock=zone)` ✓——只钉了**时区** ✓，没钉**时刻** ✗，于是 store 内部的
+`SystemClock` 给出真实时间 ✓。而 store 有一条**正确**的规则：**下一次不能排在过去** ✓。那一天的情形是：换时区后当地 09:00 换成
+UTC 是 **00:00（次日）** ✓；测试跑在 08:03 当地 = **00:03 UTC** ✓，也就是**刚刚越过**那一刻 ✓ → store 合理地排到 10-26 ✓。
+**产品是对的，测试在测日历边界** ✓。
+
+**修法** ✓：两处 `TemporalRitualStore(...)` 都加上 `clock=FakeClock(...)` ✓，把「现在」钉在**第一次发生之前** ✓；**断言本身一个字
+没改** ✓（当地九点 ✓、UTC 上差 23 小时 ✓）。
+
+**新门** ✓ `tests/test_ritual_tests_pin_clock.py`：在**调用 `ritual_overview(`** 的测试文件里 ✓（= 真的在问「下一次是什么时候」✓），
+`TemporalRitualStore(` 必须显式传 `clock=` ✓；**`local_clock=` 不算** ✓（只钉时区不钉时刻 ✓）——这一条是门的自检 ✓，
+**第一版扫描器正是把它当成了 `clock=`** ✗；范围刻意窄 ✓（`test_temporal.py` 也提 `scheduled_for` ✓，但那只是
+`schedule_occurrence` 的**输入** ✓，它的断言本来就在讲「真的现在」✓）。
+
+**读数**：门 + 三个仪式测试 **6 passed** ✓；全量 pytest **3780 passed, 9 skipped, 2 warnings in 728.01s (0:12:08)**。**负对照** ✓：把夏令时那个测试的 `clock=` 去掉 →
+`test_ritual_tests_pin_their_clock` 当场红 ✓；还原后 6 passed ✓。
+
+**边界**：**只覆盖 `test_temporal*.py` 且调 `ritual_overview(` 的构造** ✗——别的域里同样「读了真的现在」的测试没有扫 ✗；
+**没有修产品** ✓（store「下一次不排过去」是对的 ✓，这一片一个字都没改它 ✓）；**这条测试仍依赖「第一次发生」是硬编码日期** ✗
+（2026 年之后跑依然会红 ✓——本片只钉住了「现在」✓，没有让日期本身可配置 ✗）；没有真机，没有跨时区实测 ✗。

@@ -917,12 +917,18 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // "lost" rather than "later".
       const owner =
         goalOwnerFilter.value === "all" ? {} : { owner: goalOwnerFilter.value };
-      const [active, accepted, paused, candidates, completed, abandoned] = await Promise.all([
+      // P-178: SEVEN reads, not six. advance_goal writes its terminal status as
+      // "done" (Core keeps that word for older clients), while this list asked for
+      // "completed" — so a goal whose last step finished vanished from the card
+      // instead of moving to 「最近做完」. Both words are read and merged.
+      const [active, accepted, paused, candidates, completed, done, abandoned] =
+        await Promise.all([
         send("goal.list", { ...owner, status: "active" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "accepted" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "paused" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "candidate" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "completed" }, ["goal.state"]),
+        send("goal.list", { ...owner, status: "done" }, ["goal.state"]),
         send("goal.list", { ...owner, status: "abandoned" }, ["goal.state"]),
       ]);
       if (token !== goalsRefreshToken) return;
@@ -932,7 +938,10 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         ...((paused.payload.goals as GoalRow[] | undefined) ?? []),
       ];
       goalProposals.value = (candidates.payload.goals as GoalRow[] | undefined) ?? [];
-      goalsCompleted.value = (completed.payload.goals as GoalRow[] | undefined) ?? [];
+      goalsCompleted.value = [
+        ...((completed.payload.goals as GoalRow[] | undefined) ?? []),
+        ...((done.payload.goals as GoalRow[] | undefined) ?? []),
+      ];
       goalsAbandoned.value = (abandoned.payload.goals as GoalRow[] | undefined) ?? [];
     } catch (cause) {
       // A stale list is not an honest answer while the user is about to accept

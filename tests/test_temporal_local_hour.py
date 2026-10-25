@@ -75,7 +75,13 @@ class _ShiftingZone:
 async def test_the_daily_hour_survives_a_daylight_saving_change(engine) -> None:
     """「每天九点」 must still be nine after the clocks change."""
     zone = _ShiftingZone()
-    store = TemporalRitualStore(engine, local_clock=zone)
+    # P-179: pin "now". Without a clock this test reads the REAL one, and the store
+    # refuses to schedule an occurrence in the past -- so on 2026-10-25 (after 08:00
+    # local, i.e. after the shifted 09:00) the next occurrence was 10-26 and this
+    # assertion went red on a calendar boundary it never intended to test.
+    store = TemporalRitualStore(
+        engine, local_clock=zone, clock=FakeClock(zone.to_instant(datetime(2026, 10, 24, 8, 0)))
+    )
     first = zone.to_instant(datetime(2026, 10, 24, 9, 0))
     ritual = await store.create_ritual(title="早安", first_at=first.isoformat())
     await store.confirm_occurrence(ritual["occurrence_id"])
@@ -91,7 +97,9 @@ async def test_the_daily_hour_survives_a_daylight_saving_change(engine) -> None:
 async def test_the_zone_shift_keeps_the_hour_too(engine) -> None:
     """Flying somewhere else must not move the promise either."""
     zone = _ShiftingZone(base_hours=8, switch_on=date(2026, 10, 25))
-    store = TemporalRitualStore(engine, local_clock=zone)
+    store = TemporalRitualStore(
+        engine, local_clock=zone, clock=FakeClock(zone.to_instant(datetime(2026, 10, 20, 8, 0)))
+    )
     first = zone.to_instant(datetime(2026, 10, 20, 9, 0))
     ritual = await store.create_ritual(title="早安", first_at=first.isoformat())
     await store.confirm_occurrence(ritual["occurrence_id"])

@@ -265,15 +265,28 @@ try {
   passed("the card shows 第 0/3 步 for a fresh plan");
   // goal.advance needs the id: an empty payload answers "not found" and the count
   // would silently stay at 0 (measured -- that is what this line used to do).
-  const advanced = await callCore(host, port, token, "goal.advance", {
-    goal_id: withPlan.payload.goal.goal_id,
-  });
+  const planId = withPlan.payload.goal.goal_id;
+  const advanced = await callCore(host, port, token, "goal.advance", { goal_id: planId });
   assert.notEqual(advanced.type, "error", "goal.advance refused: " + JSON.stringify(advanced.payload));
+  await page.waitForFunction(() => document.body.innerText.includes("第 1/3 步"), { timeout: 20000 });
+  passed("a goal created elsewhere reaches the card, and its step count moves");
+  for (let i = 0; i < 2; i += 1) {
+    await callCore(host, port, token, "goal.advance", { goal_id: planId });
+  }
+  for (let i = 0; i < 2; i += 1) {
+    await callCore(host, port, token, "goal.advance", { goal_id: planId });
+  }
+  // P-178: finishing the plan must NOT make the goal vanish. Core writes the terminal
+  // status as "done" (kept for older clients) while the card used to read only
+  // "completed"; both words are read now, and this waits for THIS goal's text.
   await page.waitForFunction(
-    () => document.body.innerText.includes("第 1/3 步"),
+    () => {
+      const done = document.querySelector('[data-testid="goal-completed"]');
+      return Boolean(done && (done.textContent || "").includes("给阳台做一份换盆计划"));
+    },
     { timeout: 20000 },
   );
-  passed("a goal created elsewhere reaches the card, and its step count moves");
+  passed("a finished plan moves to 最近做完 instead of vanishing");
 
   // 6) A goal can be put aside -- otherwise "目标" is a wish list.
   // The filter is on the TYPE PREFIX too: the proposal's title contains the
@@ -321,7 +334,16 @@ try {
   //    of the working list -- which is the point.)
   const adoptedRow2 = page.locator(".goal-item", { hasText: "：一起把阳台的花都换一遍" });
   await adoptedRow2.locator('[data-testid="goal-complete"]').click();
-  await page.locator('[data-testid="goal-completed"]').waitFor({ timeout: 20000 });
+  // P-178: wait for THIS goal's text, not for the container. The container already
+  // existed (an earlier plan in this journey finished), so waitFor resolved before the
+  // refresh that carries the goal we just completed had landed.
+  await page.waitForFunction(
+    () => {
+      const done = document.querySelector('[data-testid="goal-completed"]');
+      return Boolean(done && (done.textContent || "").includes("一起把阳台的花都换一遍"));
+    },
+    { timeout: 20000 },
+  );
   const doneText = await page.locator('[data-testid="goal-completed"]').innerText();
   assert.ok(doneText.includes("一起把阳台的花都换一遍"), doneText);
   passed("做完了 moves the goal out of the working list and keeps a record of it");
