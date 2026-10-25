@@ -98,6 +98,11 @@ async function reload() {
     <div v-if="expanded" class="diary-detail">
       <p v-if="error" class="diary-error" role="alert">{{ error }}</p>
 
+      <!-- P-209: a page written without a model is a RECORD, and says so. Letting it pass
+           as her prose would be the one thing the diary must never do. -->
+      <p v-if="today && today.source === 'record'" class="diary-record-note" data-testid="diary-record-note">
+        这一页只是记录：今天没有可用的模型，她没有写，是她今天做过的事。
+      </p>
       <article v-if="today" class="diary-entry" data-testid="diary-today">
         <p class="diary-head">
           {{ today.day }} · {{ today.stage }} · {{ today.mood }}
@@ -151,6 +156,7 @@ async function reload() {
 </template>
 
 <style scoped>
+.diary-record-note { margin: 6px 0 2px; font-size: 11px; color: var(--muted); }
 .diary-day { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
 .diary-day-input { font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
 .diary-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); }

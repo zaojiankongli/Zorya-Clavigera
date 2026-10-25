@@ -307,6 +307,42 @@ class DiaryWriter:
             return False
         return str(getattr(self._model, "profile_id", "") or "") != "offline-v1"
 
+    async def _write_record(self, now: datetime) -> dict[str, Any] | None:
+        """P-209: the day as a list, for when nothing can write prose.
+
+        `source` is the literal `record`, so every surface can tell the person that this
+        page is a summary of rows rather than something she wrote. No adjectives, no
+        mood words: a record that editorialises is a fake diary.
+        """
+
+        material = await self._material(now)
+        if material is None:
+            return None
+        _prompt, plan = material
+        events: list[dict[str, Any]] = []
+        if self._life_day is not None:
+            try:
+                events = await self._life_day.today(now, limit=8)
+            except Exception:  # noqa: BLE001 - a broken read means no record today
+                return None
+        summary = [
+            str(event.get("summary") or "").strip()
+            for event in events
+            if str(event.get("summary") or "").strip()
+        ]
+        if not summary:
+            return None
+        content = "今天记下的事：\n" + "\n".join(f"· {line[:120]}" for line in summary)
+        return await self._store.write_once(
+            content=content,
+            stage=str(plan["stage"]),
+            mood=str(plan["mood"]),
+            activity=str(plan["activity"]),
+            anchors=list(plan["anchors"]),
+            source="record",
+            now=now,
+        )
+
     async def _material(self, now: datetime) -> tuple[str, dict[str, Any]] | None:
         events: list[dict[str, Any]] = []
         if self._life_day is not None:
@@ -357,11 +393,15 @@ class DiaryWriter:
         return "\n".join(lines), plan
 
     async def maybe_write(self, now: datetime | None = None) -> dict[str, Any] | None:
-        if not self.available():
-            return None
         moment = now or datetime.now(UTC)
         if await self._store.today(moment) is not None:
             return None
+        if not self.available():
+            # P-209: with no model there is no page in her voice -- but there IS a day.
+            # Rather than leave the diary empty (which reads as "nothing happened"),
+            # write a RECORD: the rows themselves, labelled `record` so nothing claims
+            # she wrote a sentence she did not write.
+            return await self._write_record(moment)
         material = await self._material(moment)
         if material is None:
             return None

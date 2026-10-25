@@ -139,6 +139,7 @@ STATIC_ONLY = frozenset(
         "diary-get-entry",
         "chat-older",
         "goal-done-criterion",
+        "diary-record-note",
     }
 )
 
