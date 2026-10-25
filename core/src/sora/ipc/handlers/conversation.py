@@ -187,11 +187,29 @@ async def conversation_search(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def conversation_new(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-197: start a new conversation instead of growing one thread forever.
+
+    The store has had `create_conversation` all along; the shell never called it, so a
+    person could not begin a new thread -- and 「看更早的」 existed partly because one
+    conversation held everything ever said.
+    """
+
+    if ctx.conversations is None:
+        return make_error("unavailable", "conversation not initialized")
+    title = str(envelope.payload.get("title", "") or "").strip() or "对话"
+    cid = await ctx.conversations.create_conversation(title=title)
+    return make_conversation_event(
+        "conversation.new_state", {"conversation_id": cid, "title": title}
+    )
+
+
 HANDLERS = {
     CommandType.CONVERSATION_SEND: conversation_send,
     CommandType.CONVERSATION_CANCEL: conversation_cancel,
     CommandType.CONVERSATION_HISTORY: conversation_history,
     CommandType.CONVERSATION_SEARCH: conversation_search,
+    CommandType.CONVERSATION_NEW: conversation_new,
     CommandType.TOOL_SAVE_NOTE: tool_save_note,
     CommandType.TOOL_PROPOSE: tool_propose,
     CommandType.TOOL_APPROVE: tool_approve,

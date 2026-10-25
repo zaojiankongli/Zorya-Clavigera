@@ -439,6 +439,20 @@ const historyExhausted = ref(true);
 const loadingOlder = ref(false);
 const messages = ref<ChatMessage[]>([]);
 
+/// P-197: begin a new conversation. Core creates it and answers with its id; the panel
+/// empties because this window now belongs to a different thread, not because anything
+/// was deleted. The old thread stays readable (search still finds it).
+async function startNewConversation(): Promise<void> {
+  const reply = await send("conversation.new", {}, ["conversation.new_state"]);
+  const cid = reply.payload.conversation_id as string | undefined;
+  if (!cid) return;
+  conversationId.value = cid;
+  messages.value = [];
+  focusMessageId.value = null;
+  historyExhausted.value = true;
+  markHistorySpoken();
+}
+
 /// P-196: bring one message into view. If the panel already holds it, only mark it;
 /// otherwise load the window that ends at it (the same read as P-194) and mark the
 /// row it landed on. Cleared afterwards so a re-render does not keep the highlight.
@@ -2011,7 +2025,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     onOmniEvent,
     userFacts, forgetUserFact, refreshUserFacts,
     historyExhausted, loadingOlder, loadOlder, loadAround,
-    focusMessageId, jumpToMessage, clearFocusMessage,
+    focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

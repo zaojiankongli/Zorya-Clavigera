@@ -643,6 +643,29 @@ browser = await chromium.launch({ headless: true });
       throw new Error("the jumped-to line is not the one that was found: " + focusedText);
     }
     passed("a hit can take the person back to the conversation, on that line");
+  // P-197: a new conversation starts empty, and the old one does not disappear.
+  await page.getByTestId("chat-new").first().click();
+  await page.waitForFunction(
+    () => document.querySelectorAll(".chat-row").length === 0,
+    { timeout: 20000 },
+  );
+  await page.locator("textarea.composer-input").fill("换了新的一段，先说这个");
+  await page.locator("button.send-button").click();
+  await page
+    .locator(".chat-row.user")
+    .filter({ hasText: "换了新的一段" })
+    .first()
+    .waitFor({ timeout: 30000 });
+  passed("a new conversation starts empty and takes the next line");
+  await goTo("记忆");
+  await page.getByTestId("chat-search-input").fill("换盆");
+  await page.getByTestId("chat-search-submit").click();
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="chat-search-hit"]').length > 0,
+    { timeout: 20000 },
+  );
+  passed("the old conversation is still searchable after starting a new one");
+  await goTo("相伴");
   }
   // Back to the shared view: the steps after this one live there.
   await goTo("相伴");

@@ -13964,3 +13964,24 @@ line」✓）；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；全量 pytest **38
 窗口读取会拿到**别的对话**的行 ✓（本片没有做对话切换 ✓，也没有拦住这种情况 ✗）；**`scrollIntoView` 的行为在 `compact`（浮窗）里
 没验** ✗（浮窗的日志更短 ✓，居中对齐可能把输入框挤出视野 ✗）；**没有「再跳一次」** ✓（连续点两条命中时第二次的标记会覆盖第一次 ✓，
 预期但没有测 ✗）；移动端与视觉没做 ✗；没有真机目视 ✗。
+## 6.394 可以开一段新对话（2026-10-25，P-197 —— **产品能力**）
+
+`ConversationStore.create_conversation` 一直都在 ✓，但**壳从来没有调用过** ✗：一个人没有办法开始新的一段 ✓，所有说过的话都挤在
+同一条时间线里 ✗。这也是「看更早的」（P-193）有一半存在的原因 ✓——一条线程装着全部历史 ✓。
+
+**这一片** ✓：**IPC** ✓ 新命令 `conversation.new {title?}` → `conversation.new_state {conversation_id, title}` ✓（协议已重生成 ✓）；
+**壳** ✓ store 的 `startNewConversation()` 把 `conversationId` 换成新的一段 ✓、清空面板 ✓、清掉高亮与翻页游标 ✓；面板上多一个
+「新对话」✓；**旧的那一段不会被删** ✓——搜索仍然找得到 ✓（P-192 的读面不按对话筛 ✓）。**账本** ✓：登记命令 171→**172** ✓、
+壳引用 130→**131** ✓；钩子账本 253→254 ✓（`chat-new` 被旅程引用 ✓）。
+
+**读数**：`test_conversation_new` **4 passed** ✓；`e2e_inner_space` **38 → 40 步** ✓（`INNER_SPACE_E2E_OK` ✓：
+「a new conversation starts empty and takes the next line」✓ +「the old conversation is still searchable after starting a new one」✓）；
+`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；`shell_lint` / `shell_build` 绿 ✓；
+账本/命令门 **31 passed** ✓；全量 pytest **3834 passed, 9 skipped**（18m32s）✓。
+
+**两条浏览器证据是关键** ✓：**空**（面板真的清空 ✓、下一句真的落在新的一段 ✓）与**不丢**（旧的还能搜到 ✓）。只证明「按钮点了
+没报错」是不够的 ✓——那正是「看起来做了、其实没发生」的形状 ✓（P-196 在这一轮之前就栽在这上面两次 ✓）。
+
+**边界**：**没有对话列表/切换** ✗——能**开**新的 ✓，不能**回到**旧的那一段 ✗（要靠搜索跳行 P-196 ✓）；**标题只由 Core 的默认值
+决定** ✓（壳的「新对话」不带标题 ✓，`conversation.new` 的 `title` 参数没有 UI ✗）；**旧线程的标题不会被自动改写** ✓（`touch_conversation`
+只更新时间 ✓，标题一直是建时的那个 ✗）；**没有「删掉这一段」** ✗（本片只开不删 ✓）；移动端与视觉没做 ✗；没有真机目视 ✗。

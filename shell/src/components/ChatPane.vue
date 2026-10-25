@@ -13,6 +13,8 @@ const props = defineProps<{
   // P-196: the message to scroll to and mark (a search hit the person jumped to).
   focusId?: string | null;
   clearFocus?: () => void;
+  // P-197: begin a new conversation.
+  startNewConversation?: () => Promise<void>;
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
@@ -315,6 +317,16 @@ async function toggleTalk() {
       <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
       <div class="composer-actions">
         <button class="icon-button ghost" type="button" title="刷新对话" aria-label="刷新对话" :disabled="!authed" @click="history"><RotateCcw :size="17" /></button>
+        <button
+          v-if="startNewConversation"
+          class="icon-button ghost"
+          type="button"
+          title="开一段新对话"
+          aria-label="开一段新对话"
+          data-testid="chat-new"
+          :disabled="!authed"
+          @click="startNewConversation"
+        >新对话</button>
         <button
           v-if="loadOlder && !historyExhausted"
           class="icon-button ghost"

@@ -66,7 +66,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   diaryEntries, diaryToday, diaryError, refreshDiary,
     send, request, sendChat, cancel, history, restart, approve, reject, onOmniEvent,
   loadOlder, historyExhausted, loadAround,
-  focusMessageId, jumpToMessage, clearFocusMessage,
+  focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
   userFacts, forgetUserFact, refreshUserFacts,
 } = useCompanion("main");
 // P-162: the call lives beside the chat, not inside the store: it owns browser
@@ -266,7 +266,8 @@ function navigate(id: string) {
         :omni-error="omniError" :start-omni-call="startOmniCall"
         :interrupt-omni-call="interruptOmniCall" :end-omni-call="endOmniCall"
         :load-older="loadOlder" :history-exhausted="historyExhausted"
-        :focus-id="focusMessageId" :clear-focus="clearFocusMessage">
+        :focus-id="focusMessageId" :clear-focus="clearFocusMessage"
+        :start-new-conversation="startNewConversation">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot
                  in ChatPane) so it cannot push the composer out of reach. -->
