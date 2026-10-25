@@ -88,6 +88,7 @@ from sora.presence.clock_watch import ClockWatch
 from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.curiosity import CuriosityStore
 from sora.presence.curiosity_producer import CuriosityProducer
+from sora.presence.curiosity_sweep import CuriositySweepRunner
 from sora.presence.energy import EnergyStore
 from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
@@ -747,6 +748,8 @@ async def assemble_runtime(
     curiosity_producer = CuriosityProducer(
         curiosity, goals=goals, rituals=temporal, clock=clock
     )
+    # P-206: the sweep needs a "when". Throttled, and it can never fail the heartbeat.
+    curiosity_sweep = CuriositySweepRunner(curiosity_producer, clock=clock)
     # her diary (audit G-09): one page per local day, written from rows that
     # already exist. The writer runs inside the heartbeat, so it is opt-in with
     # autonomy; with no provider (offline profile) it writes nothing at all.
@@ -1300,6 +1303,10 @@ async def assemble_runtime(
         if not _diary_task["running"]:
             _diary_task["running"] = True
             asyncio.create_task(_write_diary(now), name="diary-write")
+        # P-206: 她想知道的事 -- the sweep runs on the tick, throttled to once per
+        # MIN_INTERVAL_MINUTES inside the runner. It reads existing rows only and cannot
+        # fail the heartbeat (the runner swallows and logs).
+        await curiosity_sweep.maybe_sweep(now)
 
     async def _write_diary(now: datetime) -> None:
         # Off the tick on purpose: the generated page takes tens of seconds, and
