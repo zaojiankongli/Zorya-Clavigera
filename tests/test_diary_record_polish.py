@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 from pathlib import Path
 
-from sora.application.diary import DIARY_SOURCE_RECORD, DiaryStore, DiaryWriter
+from sora.application.diary import DiaryStore, DiaryWriter
 from sora.presence.life_day import LifeDayStore
 from sora.store import apply_migrations, create_engine, dispose_engine
 
@@ -55,18 +55,13 @@ async def test_a_short_day_has_no_such_line(tmp_path) -> None:
     await dispose_engine(engine)
 
 
-def test_the_two_sides_agree_on_the_word() -> None:
+def test_the_kind_is_not_repeated_in_the_source_field() -> None:
+    """P-212 replaced P-210's paired constants: the kind lives in ONE place now."""
+
     store = (ROOT / "shell" / "src" / "composables" / "useCompanion.ts").read_text(
         encoding="utf-8"
     )
-    assert 'export const DIARY_SOURCE_RECORD = "record";' in store
-    assert DIARY_SOURCE_RECORD == "record"
-    card = (ROOT / "shell" / "src" / "components" / "DiaryCard.vue").read_text(
-        encoding="utf-8"
-    )
-    # P-211: the card reads the stored KIND now; the free-text source is no longer
-    # the contract (a record page can carry any profile id in source).
+    assert 'export const DIARY_KIND_RECORD = "record";' in store
+    assert "DIARY_SOURCE_RECORD" not in store
+    card = (ROOT / "shell" / "src" / "components" / "DiaryCard.vue").read_text(encoding="utf-8")
     assert "today.source_kind === DIARY_KIND_RECORD" in card
-    assert 'today.source === \'record\'' not in card, (
-        "the literal must not survive in the card -- a typo there is invisible"
-    )

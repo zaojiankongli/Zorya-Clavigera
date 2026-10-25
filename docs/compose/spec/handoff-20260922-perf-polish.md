@@ -14286,3 +14286,22 @@ P-209/P-210 用 `source = "record"` 表示记录页 ✓——**自由文本里�
 也就是说**新库有约束、老库只有回填** ✓；**本机没有跑过迁移的真实旧库** ✗（回填只在测试构造的「旧形状」库上验过 ✓）；**`source` 仍然是自由文本** ✓
 （它继续存 profile id 或 `record` ✓，两种含义并存 ✗，本片没有把它拆开 ✗）；**壳仍保留 `DIARY_SOURCE_RECORD` 常量** ✓（现在没人读它了 ✓，
 但也没删 ✗，删是下一片的事 ✓）；移动端与视觉没做 ✗。
+## 6.409 种类只住在一个地方（2026-10-26，P-212）
+
+P-211 加了 `source_kind` 列 ✓，但记录页**仍然把 `record` 写进 `source`** ✗——同一个意思存在两处 ✓：改一处忘另一处，读面就会在两个字段上
+打架 ✓。而 `DIARY_SOURCE_RECORD` 这个常量在 P-211 之后**已经没有读者** ✗。
+
+**这一片** ✓：**记录页的 `source` 为空** ✓——`record` 只出现在 `source_kind` ✓，`source` 回归它的本义 **写这一页的 profile** ✓；
+**删掉 `DIARY_SOURCE_RECORD`** ✓（Core 与壳都删 ✓）；**门** ✓ `test_diary_kind_single_home` ✓：记录页 `source` 为空且 kind 为 record ✓、
+写页仍带 profile ✓、两侧旧常量都**不存在** ✓、**运行时代码里不许再出现「`source` 与 `record` 比」** ✓（迁移除外 ✓，`_apply_*` 函数体要看旧文本
+回填 ✓）；顺带把 P-209 / P-210 的门改成钉**新契约** ✓（读 `source_kind` ✓），而不是删掉它们 ✓。
+
+**扫描门自己抓到一处** ✓：第一版规则把 `db.py` 的迁移体也算成违规 ✗——那正是**合法**要看旧文本的地方 ✓。改成「跳过 `_apply_*` 函数体」✓
+并写清理由 ✓（迁移是唯一例外 ✓）。
+
+**读数**：`test_diary_kind_single_home` **4 passed** ✓；日记全家族 + `test_temp_root` **42 passed** ✓；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；
+进度索引 **216 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；`shell_lint` / `shell_build` 绿 ✓；全量 pytest **3891 passed, 10 skipped, 2 warnings in 1162.13s (0:19:22)**。
+
+**边界**：**老库里的 `source = record` 还在** ✗——本片只改写入侧 ✓，没有迁移把历史行的 `source` 清空 ✗；**没有门钉住「记录的 `source` 一定要空」
+在库层** ✗（只能靠写入侧与门 ✓，没有 CHECK ✗）；**扫描门只认两种写法** ✓（`casefold()`、`in (...)` 之类绕得过去 ✗）；**`source` 仍然可能同时是
+profile 与空串** ✓——读面没有区分「写过但没记 profile」✓，本片没有补这个语义 ✗；移动端与视觉没做 ✗。

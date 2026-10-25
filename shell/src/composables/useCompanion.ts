@@ -223,10 +223,8 @@ export type InnerThought = {
 
 // One diary page as Core stores it (audit G-09): one row per local day, and
 // the tags are the readings it was written under, not the shell's guesses.
-// P-210: the same word Core writes when a page is a record, not her prose. Named in one
-// place so a typo cannot turn a record into "she wrote this"; a test pins the pair.
-export const DIARY_SOURCE_RECORD = "record";
-// P-211: the kind Core now stores (CHECK-constrained on its side).
+// P-211/P-212: the kind Core stores (CHECK-constrained on its side). `source` is the
+// profile that wrote a page, so nothing compares it against a word any more.
 export const DIARY_KIND_RECORD = "record";
 
 export type DiaryEntry = {

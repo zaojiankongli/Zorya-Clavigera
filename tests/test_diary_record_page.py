@@ -39,7 +39,9 @@ async def test_without_a_model_the_day_is_recorded(tmp_path) -> None:
     )
     entry = await writer.maybe_write(now)
     assert entry is not None, "a day with rows must not vanish because no model is configured"
-    assert entry["source"] == "record"
+    # P-212: the kind is a column now; `source` stays empty for a record page.
+    assert entry["source_kind"] == "record"
+    assert entry["source"] == ""
     assert "换盆" in entry["content"]
     assert entry["content"].startswith("今天记下的事：")
     await dispose_engine(engine)

@@ -42,12 +42,6 @@ DIARY_RULES = (
     "3. 有没说完的话。真实的日记不总结，写到一半就停了很正常。"
 )
 
-#: The `source` a page carries when it is a RECORD of the day rather than something she
-#: wrote (P-209). A literal, named once: the shell compares against the same word, and
-#: tests/test_diary_record_page.py pins the pair so a typo cannot silently turn a record
-#: into "her prose".
-DIARY_SOURCE_RECORD = "record"
-
 #: The two kinds a page can BE (P-211). written is her prose; record is the day as a
 #: list. A CHECK constraint keeps the column honest, so this is a data fact rather
 #: than a convention two files happen to share.
@@ -367,7 +361,10 @@ class DiaryWriter:
             mood=str(plan["mood"]),
             activity=str(plan["activity"]),
             anchors=list(plan["anchors"]),
-            source=DIARY_SOURCE_RECORD,
+            # P-212: the KIND lives in source_kind. source is where a written page records
+            # which profile wrote it, so a record page leaves it empty instead of
+            # repeating the kind in a second place.
+            source="",
             source_kind=DIARY_KIND_RECORD,
             now=now,
         )
