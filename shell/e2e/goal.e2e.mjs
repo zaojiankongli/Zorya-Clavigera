@@ -357,6 +357,62 @@ try {
   assert.ok(doneText.includes("一起把阳台的花都换一遍"), doneText);
   passed("做完了 moves the goal out of the working list and keeps a record of it");
 
+
+  // P-182: the "+N more" branch of both finished lists, finally in a browser. Each
+  // list caps at three; nothing above ever produced four, so that branch was only
+  // ever pinned by a static test. Batch-create over the protocol and prove it.
+  for (let i = 0; i < 4; i += 1) {
+    const extra = await callCore(host, port, token, "goal.create", {
+      title: "批量完成 " + (i + 1),
+      kind: "project",
+      owner: "user",
+      steps: ["一步"],
+    });
+    assert.notEqual(extra.type, "error", "goal.create refused: " + JSON.stringify(extra.payload));
+    await callCore(host, port, token, "goal.advance", {
+      goal_id: extra.payload.goal.goal_id,
+    });
+  }
+  await page.waitForFunction(
+    () => {
+      const row = document.querySelector('[data-testid="goal-completed"]');
+      return Boolean(row && /等 \d+ 件/.test(row.textContent || ""));
+    },
+    { timeout: 20000 },
+  );
+  const completedDated = await page
+    .locator('[data-testid="goal-completed"] .goal-done-day')
+    .count();
+  assert.equal(completedDated, 3, "the completed line must show exactly three goals");
+  passed("最近做完 caps at three and says how many more there are");
+
+  for (let i = 0; i < 3; i += 1) {
+    const dropped = await callCore(host, port, token, "goal.create", {
+      title: "批量放弃 " + (i + 1),
+      kind: "project",
+      owner: "user",
+    });
+    assert.notEqual(dropped.type, "error", "goal.create refused: " + JSON.stringify(dropped.payload));
+    const closed = await callCore(host, port, token, "goal.status", {
+      goal_id: dropped.payload.goal.goal_id,
+      status: "abandoned",
+      reason: "这一批只是为了证明截断",
+    });
+    assert.notEqual(closed.type, "error", "goal.status refused: " + JSON.stringify(closed.payload));
+  }
+  await page.waitForFunction(
+    () => {
+      const row = document.querySelector('[data-testid="goal-abandoned"]');
+      return Boolean(row && /等 \d+ 件/.test(row.textContent || ""));
+    },
+    { timeout: 20000 },
+  );
+  const abandonedDated = await page
+    .locator('[data-testid="goal-abandoned"] .goal-done-day')
+    .count();
+  assert.equal(abandonedDated, 3, "the abandoned line must show exactly three goals");
+  passed("已放弃 caps at three and says how many more there are");
+
   assert.deepEqual(errors, []);
   passed("no browser runtime errors");
   await page.screenshot({ path: path.join(artifacts, "goal-card.png"), fullPage: true });
