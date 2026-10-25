@@ -429,7 +429,36 @@ export function useCompanion(surface: "main" | "float" = "main") {
   const goalExplained = ref(false);
   const goalBusy = ref(false);
   const goalError = ref("");
-  const messages = ref<ChatMessage[]>([]);
+  // P-193: how many rows a history page asks for, and whether the oldest page has been
+// reached. The panel shows 看更早的 only while there may be more.
+const HISTORY_PAGE = 100;
+const historyExhausted = ref(true);
+const loadingOlder = ref(false);
+const messages = ref<ChatMessage[]>([]);
+
+/// P-193: ask Core for the page before the oldest message the panel holds. The reply
+/// carries `before: true`, which tells the event handler to prepend instead of
+/// replacing. Nothing happens while a page is already in flight, and nothing is asked
+/// once the oldest page has been reached.
+async function loadOlder(): Promise<void> {
+  if (loadingOlder.value || historyExhausted.value) return;
+  const oldest = messages.value.find((m) => typeof (m as { seq?: number }).seq === "number");
+  const oldestSeq = (oldest as { seq?: number } | undefined)?.seq ?? 0;
+  if (!oldestSeq) {
+    historyExhausted.value = true;
+    return;
+  }
+  loadingOlder.value = true;
+  try {
+    await send(
+      "conversation.history",
+      { conversation_id: conversationId.value, before_seq: oldestSeq, limit: HISTORY_PAGE },
+      ["conversation.history_state"],
+    );
+  } finally {
+    loadingOlder.value = false;
+  }
+}
   const conversationId = ref<string | null>(null);
   const activeRunId = ref<string | null>(null);
   // Her WORDS for a slow pause (audit G-02): a status line under her name, not
@@ -1381,13 +1410,21 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // error into the message), so the sentence survives a restart. Without it a
       // failed turn showed a bare「未完成」after a reload, right after explaining
       // itself in the session.
-      messages.value = ((p.messages as ChatMessage[]) || []).map((m) => {
+      // P-193: a paging read (看更早的) prepends to what the panel already holds. The
+      // flag is Core's: a plain history read carries no `before`, so it still replaces.
+      const older = p.before === true;
+      const incoming = ((p.messages as ChatMessage[]) || []).map((m) => {
         const created = (m as unknown as { created_at?: string }).created_at;
         const stamped = created ? { ...m, at: created } : m;
         if (stamped.role !== "assistant" || stamped.status !== "error") return stamped;
         const reason = (stamped as unknown as { error?: string }).error;
         return reason ? { ...stamped, errorText: describeRunError(reason) } : stamped;
       });
+      messages.value = older ? [...incoming, ...messages.value] : incoming;
+      // Whether there is more, from what Core actually returned: a full page means the
+      // cursor may still have rows behind it.
+      historyExhausted.value = !older && incoming.length < HISTORY_PAGE;
+      if (older) historyExhausted.value = incoming.length < HISTORY_PAGE;
       conversationId.value = (p.conversation_id as string) || null;
       // Replayed history was never "just said" in this session: never read it aloud.
       markHistorySpoken();
@@ -1939,6 +1976,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
     userFacts, forgetUserFact, refreshUserFacts,
+    historyExhausted, loadingOlder, loadOlder,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

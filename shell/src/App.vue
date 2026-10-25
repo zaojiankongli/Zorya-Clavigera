@@ -65,6 +65,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   awayLine,
   diaryEntries, diaryToday, diaryError, refreshDiary,
     send, request, sendChat, cancel, history, restart, approve, reject, onOmniEvent,
+  loadOlder, historyExhausted,
   userFacts, forgetUserFact, refreshUserFacts,
 } = useCompanion("main");
 // P-162: the call lives beside the chat, not inside the store: it owns browser
@@ -255,7 +256,8 @@ function navigate(id: string) {
           <ChatPane :messages="messages" :authed="authed" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :recording="recording" :transcribing="transcribing" :start-talk="startTalk" :stop-talk-and-send="stopTalkAndSend"
         :omni-configured="omniConfigured" :omni-state="omniState" :omni-line="omniLine"
         :omni-error="omniError" :start-omni-call="startOmniCall"
-        :interrupt-omni-call="interruptOmniCall" :end-omni-call="endOmniCall">
+        :interrupt-omni-call="interruptOmniCall" :end-omni-call="endOmniCall"
+        :load-older="loadOlder" :history-exhausted="historyExhausted">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot
                  in ChatPane) so it cannot push the composer out of reach. -->

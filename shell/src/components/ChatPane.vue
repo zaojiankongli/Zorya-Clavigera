@@ -6,6 +6,10 @@ import type { ChatMessage } from "../composables/useCompanion";
 const props = defineProps<{
   messages: ChatMessage[]; authed: boolean; sending: boolean; activeRunId: string | null;
   sendChat: (text: string) => Promise<boolean>; cancel: () => unknown; history: () => unknown;
+  // P-193: 「看更早的」. Shown only while Core may still have rows behind the oldest
+  // one the panel holds; the flag comes from what Core actually returned.
+  loadOlder?: () => Promise<void>;
+  historyExhausted?: boolean;
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
@@ -283,6 +287,16 @@ async function toggleTalk() {
       <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
       <div class="composer-actions">
         <button class="icon-button ghost" type="button" title="刷新对话" aria-label="刷新对话" :disabled="!authed" @click="history"><RotateCcw :size="17" /></button>
+        <button
+          v-if="loadOlder && !historyExhausted"
+          class="icon-button ghost"
+          type="button"
+          title="看更早的"
+          aria-label="看更早的"
+          data-testid="chat-older"
+          :disabled="!authed"
+          @click="loadOlder"
+        >更早</button>
         <button
           v-if="startTalk"
           type="button"

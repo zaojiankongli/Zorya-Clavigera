@@ -76,7 +76,24 @@ async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
     limit, error = bounded_int(envelope.payload, "limit", default=100)
     if error is not None:
         return error
-    rows = await ctx.conversations.history(cid, limit=limit)
+    # P-193: 看更早的 passes the oldest seq it already holds; Core answers the rows
+    # BEFORE it and says so, so the shell can prepend instead of replacing.
+    #
+    # Only a paging read carries the key: `bounded_int` treats a MISSING key as invalid,
+    # so asking it unconditionally turned every plain history read into an error (the
+    # paging test caught exactly that before this shipped).
+    before = 0
+    if "before_seq" in envelope.payload:
+        before, error = bounded_int(envelope.payload, "before_seq", default=0)
+        if error is not None:
+            return error
+    # A plain read calls exactly the signature it always did: an older store (or a
+    # test double) that does not know the cursor keeps working.
+    rows = (
+        await ctx.conversations.history(cid, limit=limit, before_seq=before)
+        if before
+        else await ctx.conversations.history(cid, limit=limit)
+    )
     messages = [
         {
             "id": m.id,
@@ -98,7 +115,13 @@ async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
     ]
     return make_conversation_event(
         "conversation.history_state",
-        {"conversation_id": cid, "messages": messages},
+        {
+            "conversation_id": cid,
+            "messages": messages,
+            # Only a paging read carries this; a plain history read does not, so an
+            # older shell that ignores it still replaces (which stays correct).
+            "before": bool(before),
+        },
     )
 
 

@@ -476,7 +476,12 @@ class ConversationStore:
         )
 
     async def history(
-        self, conversation_id: str, limit: int = 100, *, for_model: bool = False
+        self,
+        conversation_id: str,
+        limit: int = 100,
+        *,
+        for_model: bool = False,
+        before_seq: int | None = None,
     ) -> list[MessageRow]:
         async with self._engine.connect() as conn:
             rows = (
@@ -489,6 +494,7 @@ class ConversationStore:
                                initiative_expires_at, initiative_wanted_outcome
                         FROM messages
                         WHERE conversation_id = :cid
+                          AND (:before_seq = 0 OR seq < :before_seq)
                           AND (:for_model = 0 OR
                                (status = 'complete' AND memory_revision =
                                    (SELECT revision FROM memory_context_state WHERE id = 1)))
@@ -500,6 +506,9 @@ class ConversationStore:
                         "cid": conversation_id,
                         "lim": max(1, min(limit, 1000)),
                         "for_model": int(for_model),
+                        # P-193: 0 means "no cursor"; a positive seq asks for the rows
+                        # before it, which is what 看更早的 needs.
+                        "before_seq": int(before_seq or 0),
                     },
                 )
             ).all()
