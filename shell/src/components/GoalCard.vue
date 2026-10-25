@@ -89,6 +89,26 @@ const OWNER_SEGMENTS: { value: "all" | "user" | "companion" | "shared"; label: s
 // may not be pretended -- and the shell must not pretend the reason is optional).
 const abandoningGoalId = ref<string | null>(null);
 const abandonReason = ref("");
+// P-180: the 最近做完 line used to be every finished title joined by 、 -- unbounded,
+// and with no dates, so recent was unreadable. Show the three newest with their day
+// and say how many more there are (the same discipline as the other truncated lists).
+const COMPLETED_SHOWN = 3;
+const completedShown = computed(() => (props.completed ?? []).slice(0, COMPLETED_SHOWN));
+const completedMore = computed(() =>
+  Math.max(0, (props.completed?.length ?? 0) - COMPLETED_SHOWN),
+);
+const completedTitle = computed(() => (props.completed ?? []).map((g) => g.title).join("、"));
+
+function doneDay(goal: { updated_at?: string }): string {
+  const stamp = goal.updated_at;
+  if (!stamp) return "";
+  // Core stamps are ISO; slicing keeps this free of a date library and cannot
+  // be wrong about the local zone the way a Date() conversion could be.
+  const day = stamp.slice(5, 10);
+  return day ? "（" + day + "）" : "";
+}
+
+
 function toggleAbandon(goalId: string) {
   abandoningGoalId.value = abandoningGoalId.value === goalId ? null : goalId;
   abandonReason.value = "";
@@ -305,7 +325,13 @@ function submitCreate() {
     <!-- Finished goals leave the working list, but they must not vanish: a click on
          做完了 that empties the screen reads as "the app swallowed it". -->
     <p v-if="completed.length" class="goal-done" data-testid="goal-completed">
-      最近做完：{{ completed.map((g) => g.title).join("、") }}
+      <span :title="completedTitle">
+        最近做完：<span
+          v-for="(goal, index) in completedShown"
+          :key="goal.goal_id"
+        >{{ index ? "、" : "" }}{{ goal.title }}<span class="goal-done-day">{{ doneDay(goal) }}</span></span>
+        <span v-if="completedMore"> 等 {{ completedMore }} 件</span>
+      </span>
     </p>
 
     <!-- The same for the ones given up on -- and the reason travels with them,
@@ -344,6 +370,7 @@ function submitCreate() {
 .goal-item.proposal { border-color: var(--accent); }
 .goal-item-title { margin: 0; font-size: 13px; line-height: 1.6; }
 .goal-owner { margin-left: 6px; font-size: 11px; color: var(--muted); }
+.goal-done-day { color: var(--muted); font-size: 11px; }
 .goal-state { margin-left: 6px; font-size: 11px; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; padding: 0 6px; }
 .goal-criterion { margin: 4px 0 0; font-size: 12px; color: var(--muted); }
 .goal-accept { margin-top: 8px; font-size: 12px; padding: 4px 12px; border-radius: 999px; border: 1px solid var(--accent); background: transparent; color: var(--accent-strong); cursor: pointer; }

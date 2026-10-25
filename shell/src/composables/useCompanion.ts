@@ -65,6 +65,10 @@ export type GoalRow = {
   // cannot disagree with each other; 0/0 means "no plan", not "finished".
   steps_total?: number;
   steps_done?: number;
+  // P-180: Core sends this on every goal row (list_goals / get_goal). The
+  // 最近做完 line was a run-on list of titles with no dates -- recent with no
+  // clock is a memory test.
+  updated_at?: string;
   // Why a goal failed or was abandoned, when it was recorded that way (Core
   // refuses both without a reason). Absent for a goal still moving: no reason
   // is not a claim, it is just nothing to report yet.

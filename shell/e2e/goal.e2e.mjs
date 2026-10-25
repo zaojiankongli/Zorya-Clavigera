@@ -345,6 +345,11 @@ try {
     { timeout: 20000 },
   );
   const doneText = await page.locator('[data-testid="goal-completed"]').innerText();
+  // P-180: 「最近做完」 now carries the day it finished. Without a stamp the line reads
+  // as "recent" with nothing to measure it against.
+  if (!/（\d{2}-\d{2}）/.test(doneText)) {
+    throw new Error("the 最近做完 line has no date: " + doneText);
+  }
   assert.ok(doneText.includes("一起把阳台的花都换一遍"), doneText);
   passed("做完了 moves the goal out of the working list and keeps a record of it");
 
