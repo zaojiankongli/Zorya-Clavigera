@@ -66,6 +66,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   diaryEntries, diaryToday, diaryError, refreshDiary,
     send, request, sendChat, cancel, history, restart, approve, reject, onOmniEvent,
   loadOlder, historyExhausted, loadAround,
+  focusMessageId, jumpToMessage, clearFocusMessage,
   userFacts, forgetUserFact, refreshUserFacts,
 } = useCompanion("main");
 // P-162: the call lives beside the chat, not inside the store: it owns browser
@@ -84,6 +85,13 @@ const { active, error: bodyError, switchTo } = useBodySurface("main");
 // WebView2 profile (local state) because the default location was unwritable.
 const webviewNoticeDismissed = ref(false);
 const view = ref("chat");
+
+/// P-196: a search hit can take the person back to the line it found: switch to the
+/// conversation, load the window that ends at it, and mark it.
+async function onJumpToMessage(seq: number): Promise<void> {
+  view.value = "chat";
+  await jumpToMessage(seq);
+}
 const focusChat = ref(false);
 
 // W1/W2 (measured 2026-10-19, U1 -- docs/compose/spec/sealed-window-u1-measured-20261019.md):
@@ -257,7 +265,8 @@ function navigate(id: string) {
         :omni-configured="omniConfigured" :omni-state="omniState" :omni-line="omniLine"
         :omni-error="omniError" :start-omni-call="startOmniCall"
         :interrupt-omni-call="interruptOmniCall" :end-omni-call="endOmniCall"
-        :load-older="loadOlder" :history-exhausted="historyExhausted">
+        :load-older="loadOlder" :history-exhausted="historyExhausted"
+        :focus-id="focusMessageId" :clear-focus="clearFocusMessage">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot
                  in ChatPane) so it cannot push the composer out of reach. -->
@@ -342,7 +351,7 @@ function navigate(id: string) {
                warns at runtime and does not apply (ui.e2e treats that warning
                as a page error), so the directive lives on this wrapper. -->
           <div v-if="systemMounted" v-show="systemShown">
-            <SettingsPanel :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" :user-facts="userFacts" :forget-fact="forgetUserFact" :refresh-facts="refreshUserFacts" :load-around="loadAround" />
+            <SettingsPanel :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" :user-facts="userFacts" :forget-fact="forgetUserFact" :refresh-facts="refreshUserFacts" :load-around="loadAround" :jump-to-message="onJumpToMessage" />
           </div>
           <section v-if="view === 'settings' && settingsTab === 'system'" class="settings-section"><div class="section-heading"><h2>本机连接</h2><button :disabled="!status" @click="restart"><RotateCw :size="15" />重新启动</button></div><p class="muted">{{ status?.ready?.version || '尚未启动' }} · {{ connectionLabel }}</p><p class="muted">{{ status?.ready?.data_dir }}</p><p v-if="status?.error" class="error">{{ status.error }}</p></section>
         </div>

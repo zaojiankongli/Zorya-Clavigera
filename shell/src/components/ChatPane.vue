@@ -10,6 +10,9 @@ const props = defineProps<{
   // one the panel holds; the flag comes from what Core actually returned.
   loadOlder?: () => Promise<void>;
   historyExhausted?: boolean;
+  // P-196: the message to scroll to and mark (a search hit the person jumped to).
+  focusId?: string | null;
+  clearFocus?: () => void;
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
@@ -166,7 +169,28 @@ const logKey = computed(() => {
 watch(logKey, async () => {
   await nextTick();
   if (follow.value && log.value) log.value.scrollTop = log.value.scrollHeight;
+  await landOnFocus();
 }, { immediate: true });
+
+// P-196: a message the person jumped to is scrolled to and marked, once. Two things
+// can arrive in either order -- the focus id and the rows that contain it (the view
+// switch and the window load are separate steps), so the landing is attempted from
+// both watchers. The mark is cleared ONLY once the row was actually found: clearing
+// on a miss left the highlight nowhere and the jump silently did nothing.
+async function landOnFocus(): Promise<void> {
+  const id = props.focusId;
+  if (!id) return;
+  await nextTick();
+  const row = log.value?.querySelector(`[data-message-id="${id}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: "center" });
+  // Measured on the journey: clearing the mark immediately after scrolling removed the
+  // class before the browser ever painted it, so the jump looked like a no-op. It is a
+  // highlight to be SEEN, so it stays for a few seconds.
+  window.setTimeout(() => props.clearFocus?.(), 4000);
+}
+
+watch(() => props.focusId, landOnFocus, { immediate: true });
 // Click to start recording; click again to stop, transcribe, and send.
 const talkBusy = ref(false);
 async function toggleTalk() {
@@ -219,7 +243,11 @@ async function toggleTalk() {
       <template v-for="row in displayRows" :key="row.message.id">
         <!-- A date separator, like a real chat: without it, "昨天那条" is a guess. -->
         <p v-if="row.day" class="chat-day" data-testid="chat-day">{{ row.day }}</p>
-      <article class="chat-row" :class="row.message.role">
+      <article
+        class="chat-row"
+        :class="[row.message.role, { focused: focusId === row.message.id }]"
+        :data-message-id="row.message.id"
+      >
         <!-- QQ-style avatar. Measured 2026-07-20: once the name label above every
              bubble was gone, the SIDE and the COLOUR were the only cues for who
              spoke -- and a real chat anchors each message on a face. Her side gets
@@ -334,6 +362,8 @@ async function toggleTalk() {
 .starter-hint { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; display: flex; gap: 8px; align-items: flex-start; }
 .chat-row.user { flex-direction: row-reverse; margin-left: auto; }
+/* P-196: the line a search hit jumped to. */
+.chat-row.focused { outline: 2px solid var(--accent, #38634e); outline-offset: 4px; border-radius: 12px; }
 .chat-column { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .chat-row.user .chat-column { align-items: flex-end; }
 .chat-avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }

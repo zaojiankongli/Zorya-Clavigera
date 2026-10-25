@@ -634,6 +634,15 @@ browser = await chromium.launch({ headless: true });
       throw new Error("the context shows the window but not which line was found");
     }
     passed("a hit can be opened with the lines around it");
+    // P-196: 跳到对话 takes the person back to that line, marked.
+    await chatSearch.getByTestId("chat-search-jump").first().click();
+    const focused = page.locator(".chat-row.focused");
+    await focused.first().waitFor({ timeout: 20000 });
+    const focusedText = await focused.first().innerText();
+    if (!focusedText.includes("换盆")) {
+      throw new Error("the jumped-to line is not the one that was found: " + focusedText);
+    }
+    passed("a hit can take the person back to the conversation, on that line");
   }
   // Back to the shared view: the steps after this one live there.
   await goTo("相伴");

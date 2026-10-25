@@ -432,9 +432,30 @@ export function useCompanion(surface: "main" | "float" = "main") {
   // P-193: how many rows a history page asks for, and whether the oldest page has been
 // reached. The panel shows 看更早的 only while there may be more.
 const HISTORY_PAGE = 100;
+// P-196: the message the chat should scroll to and mark. Set by a search hit's
+// 「跳到对话」; cleared by the panel after it has scrolled once.
+const focusMessageId = ref<string | null>(null);
 const historyExhausted = ref(true);
 const loadingOlder = ref(false);
 const messages = ref<ChatMessage[]>([]);
+
+/// P-196: bring one message into view. If the panel already holds it, only mark it;
+/// otherwise load the window that ends at it (the same read as P-194) and mark the
+/// row it landed on. Cleared afterwards so a re-render does not keep the highlight.
+async function jumpToMessage(seq: number): Promise<void> {
+  if (!seq) return;
+  const held = messages.value.find((m) => (m as { seq?: number }).seq === seq);
+  if (!held) {
+    const window = await loadAround(seq, 9);
+    if (window.length) messages.value = window;
+  }
+  const target = messages.value.find((m) => (m as { seq?: number }).seq === seq);
+  if (target) focusMessageId.value = target.id;
+}
+
+function clearFocusMessage(): void {
+  focusMessageId.value = null;
+}
 
 /// P-194: the lines around one message (a search hit). Asks for the page that ENDS at
 /// that message -- `before_seq` is exclusive, so +1 includes the hit itself -- and
@@ -1990,6 +2011,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     onOmniEvent,
     userFacts, forgetUserFact, refreshUserFacts,
     historyExhausted, loadingOlder, loadOlder, loadAround,
+    focusMessageId, jumpToMessage, clearFocusMessage,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

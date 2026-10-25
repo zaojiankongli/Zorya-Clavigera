@@ -25,6 +25,8 @@ const props = defineProps<{
   refreshFacts?: () => Promise<void>;
   // P-194: fetch the lines around a search hit (the chat store owns the read).
   loadAround?: (seq: number, size?: number) => Promise<{ id: string; role: string; content: string; seq?: number }[]>;
+  // P-196: take me to that line in the conversation.
+  jumpToMessage?: (seq: number) => void;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
   lastToolResult: Record<string, unknown> | null;
@@ -319,7 +321,9 @@ watch(
 // escape character handled there); the panel only presents the hits, and an empty
 // answer is a sentence rather than a spinner.
 const searchQuery = ref("");
-const searchHits = ref<{ id: string; role: string; snippet: string; created_at: string }[]>([]);
+const searchHits = ref<
+  { id: string; role: string; snippet: string; created_at: string; seq?: number }[]
+>([]);
 const searchAsked = ref(false);
 const searchBusy = ref(false);
 const searchError = ref("");
@@ -334,7 +338,10 @@ async function runSearch() {
   searchBusy.value = true;
   try {
     const reply = await props.send("conversation.search", { query }, ["conversation.search_state"]);
-    searchHits.value = (reply.payload.hits as { id: string; role: string; snippet: string; created_at: string }[]) ?? [];
+    searchHits.value =
+      (reply.payload.hits as
+        | { id: string; role: string; snippet: string; created_at: string; seq?: number }[]
+        | undefined) ?? [];
     searchAsked.value = true;
   } catch (cause) {
     searchError.value = String(cause);
@@ -1021,6 +1028,12 @@ function fmtTime(iso: string): string {
             :disabled="contextBusy"
             @click="showContext(hit)"
           >看上下文</button>
+          <button
+            type="button"
+            class="small"
+            data-testid="chat-search-jump"
+            @click="props.jumpToMessage?.(hit.seq ?? 0)"
+          >跳到对话</button>
           <ol v-if="contextFor === hit.id && contextLines.length" class="chat-context" data-testid="chat-search-context-lines">
             <li
               v-for="line in contextLines"
