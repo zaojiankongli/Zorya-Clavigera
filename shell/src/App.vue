@@ -218,6 +218,7 @@ function navigate(id: string) {
                honest ("she has not written"), never a spinner. -->
           <DiaryCard
             v-if="authed"
+            :send="send"
             :entries="diaryEntries"
             :today="diaryToday"
             :error="diaryError"

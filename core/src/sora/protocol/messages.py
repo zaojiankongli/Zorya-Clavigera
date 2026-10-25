@@ -67,6 +67,7 @@ class CommandType(StrEnum):
     # surface reads it here.
     DIARY_TODAY = "diary.today"
     DIARY_RECENT = "diary.recent"
+    DIARY_GET = "diary.get"
     LIFE_OVERRIDE_SET = "life.override.set"
     LIFE_OVERRIDE_CLEAR = "life.override.clear"
     LIFE_WORKDAY_SET = "life.workday.set"

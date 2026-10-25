@@ -580,6 +580,19 @@ browser = await chromium.launch({ headless: true });
     .getByText("她记着", { exact: false })
     .waitFor({ timeout: 20000 });
   passed("her private space can be closed and reopened by the person");
+  // P-191: the diary can be asked for one particular day. A day she did not write
+  // must answer so -- an empty page and a missing page are different facts.
+  await goTo("相伴");
+  const diaryCard = page.getByTestId("diary-card");
+  await diaryCard.getByTestId("diary-summary").click();
+  await diaryCard.getByTestId("diary-get-day").fill("1999-01-01");
+  await diaryCard.getByTestId("diary-get-submit").click();
+  const missing = diaryCard.getByTestId("diary-get-empty");
+  await missing.waitFor({ timeout: 20000 });
+  if (!(await missing.innerText()).includes("那天她没写")) {
+    throw new Error("a day without a page must say so: " + (await missing.innerText()));
+  }
+  passed("the diary can be asked for one day, and an unwritten day says so");
 
   // --- the drawer can be emptied (P-63) ---
   //

@@ -29,6 +29,7 @@ export const CORE_ERROR_TEXT: Record<string, string> = {
   consent_required: "需要先取得同意",
   conversation_error: "对话处理失败",
   copresence_error: "共处状态更新失败",
+  diary_error: "日记操作失败",
   entity_error: "这条记忆条目的操作失败",
   goal_error: "目标操作失败",
   identity_error: "身份信息操作失败",

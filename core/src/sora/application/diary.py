@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -101,6 +102,10 @@ def _utc_iso(moment: datetime) -> str:
     return moment.astimezone(UTC).isoformat()
 
 
+#: The local-date key a diary row is stored under (``YYYY-MM-DD``).
+_DAY_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
 class DiaryStore:
     """Read/write surface for her diary, one row per local day."""
 
@@ -138,6 +143,38 @@ class DiaryStore:
                 .first()
             )
         return _entry(row) if row is not None else None
+
+    async def entry_for(self, day: str) -> dict[str, Any] | None:
+        """Read ONE day, by its local-date key.
+
+        P-191: the card could only ever show 今天 plus the recent list -- a person who
+        wanted to re-read a particular day had no way to ask for it. The day key is the
+        one the writer stores (YYYY-MM-DD in local time); an unknown day answers None,
+        because "she did not write that day" is a fact rather than a blank page.
+        """
+
+        key = (day or "").strip()
+        if not _DAY_RE.match(key):
+            raise ValueError("day must be a YYYY-MM-DD date")
+        async with self._engine.connect() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT id, day, stage, mood, activity, anchors_json,
+                                   content, source, created_at
+                            FROM diary_entries WHERE day = :day
+                            """
+                        ),
+                        {"day": key},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+        return _entry(row) if row is not None else None
+
 
     async def recent(self, limit: int = 10) -> list[dict[str, Any]]:
         bounded = max(1, min(int(limit), 30))

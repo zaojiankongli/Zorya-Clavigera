@@ -32,7 +32,20 @@ async def diary_recent(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("diary.state", {"entries": entries})
 
 
+async def diary_get(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-191: one day, by its date, so a person can re-read a particular page."""
+
+    if ctx.diary is None:
+        return make_error("unavailable", "diary not initialized")
+    try:
+        entry = await ctx.diary.entry_for(str(envelope.payload.get("day", "")))
+    except ValueError as exc:
+        return make_error("diary_error", str(exc))
+    return make_conversation_event("diary.state", {"entry": entry})
+
+
 HANDLERS: dict[Any, Any] = {
     CommandType.DIARY_TODAY: diary_today,
     CommandType.DIARY_RECENT: diary_recent,
+    CommandType.DIARY_GET: diary_get,
 }

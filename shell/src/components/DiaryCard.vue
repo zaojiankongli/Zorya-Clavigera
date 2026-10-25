@@ -2,6 +2,7 @@
 import { computed, ref } from "vue";
 import { ChevronDown, ChevronUp, NotebookPen } from "@lucide/vue";
 import type { DiaryEntry } from "../composables/useCompanion";
+import type { SendFn } from "./SettingsPanel.vue";
 
 // P-111 / audit G-09: the diary's surface in the main window.
 //
@@ -13,6 +14,9 @@ import type { DiaryEntry } from "../composables/useCompanion";
 // The card starts folded. A diary is not a news feed; it is there for the
 // person who wants to read it.
 const props = defineProps<{
+  // P-191: the card could only show 今天 plus the recent list; asking for one particular
+  // day needs a read of that day, so the card gets the sender.
+  send: SendFn;
   entries: DiaryEntry[];
   today: DiaryEntry | null;
   error?: string;
@@ -21,6 +25,32 @@ const props = defineProps<{
 
 const expanded = ref(false);
 const busy = ref(false);
+
+// P-191: reading one particular day. The answer is Core's, never a local guess: an
+// unknown day answers entry: null, which is the honest "she did not write it".
+const dayQuery = ref("");
+const dayEntry = ref<DiaryEntry | null>(null);
+const dayAsked = ref(false);
+const dayError = ref("");
+
+async function loadDay() {
+  const day = dayQuery.value.trim();
+  dayError.value = "";
+  if (!day) {
+    dayError.value = "先选一个日期。";
+    return;
+  }
+  busy.value = true;
+  try {
+    const reply = await props.send("diary.get", { day }, ["diary.state"]);
+    dayEntry.value = (reply.payload.entry as DiaryEntry | null) ?? null;
+    dayAsked.value = true;
+  } catch (cause) {
+    dayError.value = String(cause);
+  } finally {
+    busy.value = false;
+  }
+}
 
 const summary = computed(() => {
   if (props.today) return `她今天写了日记（${props.today.day}）`;
@@ -96,6 +126,23 @@ async function reload() {
         </article>
       </section>
 
+      <div class="diary-day" data-testid="diary-get">
+        <input
+          v-model="dayQuery"
+          type="date"
+          class="diary-day-input"
+          aria-label="看哪一天"
+          data-testid="diary-get-day"
+        />
+        <button class="diary-action" data-testid="diary-get-submit" :disabled="busy" @click="loadDay">看那天</button>
+      </div>
+      <p v-if="dayError" class="diary-error" role="alert" data-testid="diary-get-error">{{ dayError }}</p>
+      <article v-if="dayAsked && dayEntry" class="diary-entry past" data-testid="diary-get-entry">
+        <p class="diary-head">{{ dayEntry.day }} · {{ dayEntry.stage }} · {{ dayEntry.mood }}</p>
+        <p v-for="(para, i) in paragraphs(dayEntry.content)" :key="i" class="diary-text">{{ para }}</p>
+      </article>
+      <p v-else-if="dayAsked" class="muted" data-testid="diary-get-empty">那天她没写。</p>
+
       <button class="diary-action" data-testid="diary-refresh" :disabled="busy" @click="reload">
         再看看
       </button>
@@ -104,6 +151,8 @@ async function reload() {
 </template>
 
 <style scoped>
+.diary-day { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
+.diary-day-input { font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
 .diary-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); }
 .diary-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
 .diary-summary-text { flex: 1; min-width: 0; font-size: 12px; }

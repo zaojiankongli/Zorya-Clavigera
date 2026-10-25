@@ -24,6 +24,7 @@ DOC = ROOT / "docs" / "compose" / "spec" / "shell-testid-inventory-20261025.md"
 #: fault injected, and the journeys that do inject faults assert the sentence instead.
 FAULT_ONLY = frozenset({
     "agreement-error",
+    "diary-get-error",
     "life-interest-error",
     "life-workday-error",
     "omni-error",
@@ -122,7 +123,9 @@ ASSERTED_ELSEWHERE = frozenset({
 #: Only STATIC gates cover these: the branch needs a data shape no journey reaches (a
 #: day with more needs/lines than the card shows). Said out loud rather than folded
 #: into ASSERTED_ELSEWHERE, which claims a journey looked at it.
-STATIC_ONLY = frozenset({"life-needs-more", "life-needs-less"})
+STATIC_ONLY = frozenset(
+    {"life-needs-more", "life-needs-less", "diary-get-entry"}
+)
 
 UNCOVERED = frozenset({"step-cancel-confirm"})
 
