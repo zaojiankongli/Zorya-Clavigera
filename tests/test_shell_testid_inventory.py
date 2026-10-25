@@ -1,0 +1,189 @@
+"""每个钩子要么被旅程用到，要么说清为什么没有（P-184）。
+
+P-183 清点出 **82 个从未被任何旅程引用的 `data-testid`**，只处理了 5 个。
+剩下的 77 个里，混着**五种完全
+不同**的东西：注入故障才出现的错误行、空态、没有 provider 就不可能到的分支、
+**其实测过但断言写的是文案**、
+以及**真的没人测**。把它们混在一起，等于让「没法测的」替「没测的」挡枪。
+
+这一片是一本**账**（形状同 P-155 的命令账本）：每个未被引用的钩子必须落在下面某个桶里，
+且每个桶都要写清**为什么可以没有浏览器覆盖**。新增一个钩子却不落桶 → 红。
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SHELL = ROOT / "shell" / "src"
+E2E = ROOT / "shell" / "e2e"
+DOC = ROOT / "docs" / "compose" / "spec" / "shell-testid-inventory-20261025.md"
+
+#: Rendered only when Core answers with an error: reaching them in a journey needs a
+#: fault injected, and the journeys that do inject faults assert the sentence instead.
+FAULT_ONLY = frozenset({
+    "agreement-error",
+    "life-interest-error",
+    "life-workday-error",
+    "omni-error",
+    "presentation-reset-error",
+    "temporal-landmark-error",
+    "temporal-ritual-error",
+    "vault-rekey-error",
+    "vault-convert-failed-reason",
+})
+
+#: Rendered only when the list behind it is empty. A journey can reach these only if it
+#: runs against a data root that has nothing in that list -- which most of them do not.
+EMPTY_STATE = frozenset({
+    "agreement-empty",
+    "identity-history-empty",
+})
+
+#: The realtime voice surface: with no Omni provider the only reachable state is the
+#: disabled button, so the in-call hooks cannot appear in any journey here.
+NO_PROVIDER = frozenset({
+    "omni-end",
+    "omni-interrupt",
+    "omni-line",
+    "omni-state",
+})
+
+#: Needs a capability a headless journey cannot provide (a microphone, a privacy vault
+#: being rekeyed, a diary page written by a real model).
+NO_HARDWARE_OR_PROFILE = frozenset({
+    "talk-button",
+    "vault-rekey",
+    "vault-rekey-open",
+    "vault-rekey-new",
+    "vault-rekey-current",
+    "vault-rekey-confirm",
+    "vault-rekey-submit",
+    "vault-rekey-notice",
+    "diary-entry",
+    "diary-refresh",
+    "diary-today",
+})
+
+#: The behaviour IS exercised by a journey, but through the parent hook or through
+#: visible text. These are candidates for a later hook-based rewrite (P-183 did five).
+ASSERTED_ELSEWHERE = frozenset({
+    "agreement-card",
+    "autonomy-blocked",
+    "autonomy-last-event",
+    "autonomy-save-budget",
+    "autonomy-save-hours",
+    "chat-status",
+    "contribute-source",
+    "copresence-active",
+    "copresence-exit",
+    "culture-meme-ours",
+    "culture-meme-yours",
+    "goal-criterion",
+    "identity-show-older",
+    "identity-window-full",
+    "initiative-bubble",
+    "initiative-decided",
+    "initiative-follow-up",
+    "inner-forget-cancel",
+    "inner-hide",
+    "inner-share",
+    "inner-shared",
+    "life-interests-add",
+    "life-interests-less",
+    "life-interests-more",
+    "life-needs",
+    "life-stage",
+    "life-today",
+    "life-today-less",
+    "life-today-more",
+    "next-step-source",
+    "presentation-reset-section",
+    "project-consent",
+    "project-contribute",
+    "project-owner-filter",
+    "reflection-basis",
+    "retention-policy-window",
+    "shared-activity",
+    "step-kind-hint",
+    "temporal-landmark-list",
+    "temporal-ritual-confirm",
+    "temporal-ritual-due",
+    "temporal-ritual-edit-form",
+    "temporal-ritual-edit-hint",
+    "temporal-ritual-edit-time",
+    "temporal-ritual-hint",
+    "temporal-ritual-list",
+    "temporal-ritual-missed",
+    "temporal-ritual-time",
+    "vault-db-key-source-note",
+    "vault-lock",
+})
+
+#: Declared gaps: reachable, user-facing, and genuinely not covered. Kept small and
+#: explicit so the next round has a work list instead of a wall of names.
+UNCOVERED = frozenset({"step-cancel-confirm"})
+
+BUCKETS = {
+    "FAULT_ONLY": FAULT_ONLY,
+    "EMPTY_STATE": EMPTY_STATE,
+    "NO_PROVIDER": NO_PROVIDER,
+    "NO_HARDWARE_OR_PROFILE": NO_HARDWARE_OR_PROFILE,
+    "ASSERTED_ELSEWHERE": ASSERTED_ELSEWHERE,
+    "UNCOVERED": UNCOVERED,
+}
+
+
+def _shell_hooks() -> set[str]:
+    hooks: set[str] = set()
+    for path in list(SHELL.rglob("*.vue")) + list(SHELL.rglob("*.ts")):
+        text = path.read_text(encoding="utf-8")
+        hooks.update(re.findall(r'data-testid="([A-Za-z0-9_-]+)"', text))
+    return hooks
+
+
+def _referenced() -> set[str]:
+    text = "".join(p.read_text(encoding="utf-8") for p in E2E.glob("*.mjs"))
+    return {hook for hook in _shell_hooks() if hook in text}
+
+
+def test_every_hook_is_referenced_or_classified() -> None:
+    unclassified = _shell_hooks() - _referenced() - set().union(*BUCKETS.values())
+    assert not unclassified, (
+        "these hooks are in no journey and in no bucket -- either a person cannot reach"
+        f" them, or nobody decided: {sorted(unclassified)}"
+    )
+
+
+def test_the_buckets_do_not_overlap_and_do_not_contain_dead_entries() -> None:
+    seen: dict[str, str] = {}
+    for name, bucket in BUCKETS.items():
+        for hook in bucket:
+            assert hook not in seen, f"{hook} is in both {seen[hook]} and {name}"
+            seen[hook] = name
+    stale = sorted(hook for hook in seen if hook in _referenced())
+    assert not stale, (
+        "these hooks ARE referenced by a journey now -- the bucket entry is stale:"
+        f" {stale}"
+    )
+    gone = sorted(hook for hook in seen if hook not in _shell_hooks())
+    assert not gone, f"the shell no longer ships these hooks: {gone}"
+
+
+def test_the_document_quotes_these_numbers() -> None:
+    doc = DOC.read_text(encoding="utf-8")
+    assert f"钩子总数：{len(_shell_hooks())} 条" in doc
+    assert f"被旅程引用：{len(_referenced())} 条" in doc
+    for name, bucket in BUCKETS.items():
+        assert f"{name}：{len(bucket)} 条" in doc, name
+    assert f"待覆盖（真正的缺口）：{len(UNCOVERED)} 条" in doc
+
+
+def test_the_scanner_can_red_on_an_unclassified_hook() -> None:
+    """Self-check: a hook outside every bucket must be visible, not silently allowed."""
+
+    hooks = {"a-hook-in-no-journey"}
+    referenced: set[str] = set()
+    unclassified = hooks - referenced - set().union(*BUCKETS.values())
+    assert unclassified == {"a-hook-in-no-journey"}
