@@ -18,6 +18,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -43,8 +44,37 @@ def _newest_source_mtime() -> float:
     return newest
 
 
+def _scratch_outside_repo() -> str | None:
+    """P-200: a writable temp root that is NOT inside the worktree.
+
+    `pin_scratch_root` cannot always fix this from a shell-launched child (the
+    documented PermissionError case): the probe fails, the pin returns None, and the
+    run then warns and spills temporary data into the repository. Rather than warn,
+    create a directory the parent KNOWS is outside the repo and hand it to the
+    children as TMP/TEMP/TMPDIR -- the pin then has nothing left to do.
+    """
+
+    repo = str(ROOT.resolve())
+    base = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Sora" / "e2e-tmp"
+    try:
+        base.mkdir(parents=True, exist_ok=True)
+    except OSError:
+        return None
+    if str(base.resolve()).startswith(repo):
+        return None
+    return str(base.resolve())
+
+
 def main() -> int:
     pin_scratch_root(ROOT)
+    forked = _scratch_outside_repo()
+    if forked:
+        os.environ["TMP"] = forked
+        os.environ["TEMP"] = forked
+        os.environ["TMPDIR"] = forked
+        # tempfile caches the value on first use; reset it so the pin above cannot
+        # leave the stale in-repo root behind.
+        tempfile.tempdir = forked
     if scratch_root_is_worktree(ROOT):
         print(
             "WARNING scratch root is still inside the worktree; this run writes"
