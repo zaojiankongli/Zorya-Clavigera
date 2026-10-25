@@ -27,6 +27,12 @@ const props = defineProps<{
   loadAround?: (seq: number, size?: number) => Promise<{ id: string; role: string; content: string; seq?: number }[]>;
   // P-196: take me to that line in the conversation.
   jumpToMessage?: (seq: number) => void;
+  // P-203: 她想知道的事. The person can say "ask it" or "not now"; nobody else writes it.
+  curiosities?: { id: string; text: string; source: string; created_at: string }[];
+  curiosityTotal?: number;
+  curiosityError?: string;
+  refreshCuriosities?: () => Promise<void>;
+  decideCuriosity?: (id: string, ask: boolean) => Promise<void>;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
   lastToolResult: Record<string, unknown> | null;
@@ -313,6 +319,8 @@ watch(
   () => props.mode,
   (mode) => {
     if (mode !== "settings") void props.refreshFacts?.();
+    // P-203: questions are read when the panel opens, like the facts above.
+    if (mode !== "settings") void props.refreshCuriosities?.();
   },
   { immediate: true },
 );
@@ -996,6 +1004,33 @@ function fmtTime(iso: string): string {
         data-testid="user-facts-less"
         @click="showAllFacts = false"
       >收起</button>
+    </div>
+    <div v-if="curiosities" class="curiosity" data-testid="curiosity">
+      <p class="small">她想知道的事</p>
+      <p v-if="curiosityError" class="muted small" role="alert" data-testid="curiosity-error">
+        {{ curiosityError }}
+      </p>
+      <ul v-if="curiosities.length">
+        <li v-for="question in curiosities" :key="question.id" data-testid="curiosity-item">
+          <span>{{ question.text }}</span>
+          <button
+            type="button"
+            class="small"
+            :data-testid="'curiosity-ask-' + question.id"
+            @click="decideCuriosity?.(question.id, true)"
+          >问过了</button>
+          <button
+            type="button"
+            class="small"
+            :data-testid="'curiosity-drop-' + question.id"
+            @click="decideCuriosity?.(question.id, false)"
+          >先不问</button>
+        </li>
+      </ul>
+      <p v-else class="muted small" data-testid="curiosity-empty">她眼下没有攒着的问题。</p>
+      <p v-if="(curiosityTotal ?? 0) > curiosities.length" class="muted small" data-testid="curiosity-more">
+        还有 {{ (curiosityTotal ?? 0) - curiosities.length }} 条没显示。
+      </p>
     </div>
     <div class="chat-search" data-testid="chat-search">
       <!-- P-194: 看上下文 opens the lines around a hit in place. -->

@@ -683,6 +683,37 @@ browser = await chromium.launch({ headless: true });
     .first()
     .waitFor({ timeout: 20000 });
   passed("an old conversation can be returned to from the list");
+  // P-203: 她想知道的事 -- seeded through the IPC door (no UI invents a question),
+  // then read and decided in the panel.
+  // P-203: seeded through the IPC door from inside the page (no UI invents a question).
+  const seeded = await page.evaluate(async () => {
+    const reply = await window.soraTestRpc("curiosity.add", {
+      text: "窗台上的薄荷要不要换盆？",
+      source: "journey",
+    });
+    return reply.question ? reply.question.id : "";
+  });
+  if (!seeded) throw new Error("curiosity.add did not queue a question");
+  await goTo("记忆");
+  const curiosityCard = page.getByTestId("curiosity");
+  await curiosityCard.waitFor({ timeout: 20000 });
+  const question = curiosityCard
+    .getByTestId("curiosity-item")
+    .filter({ hasText: "换盆" })
+    .first();
+  await question.waitFor({ timeout: 20000 });
+  const askButton = question.locator("button").first();
+  await askButton.click();
+  await page.waitForFunction(
+    () => {
+      const card = document.querySelector('[data-testid="curiosity"]');
+      if (!card) return false;
+      return !card.innerText.includes("换盆");
+    },
+    { timeout: 20000 },
+  );
+  passed("a question she holds can be read and marked as asked");
+  await goTo("相伴");
   await goTo("相伴");
   }
   // Back to the shared view: the steps after this one live there.

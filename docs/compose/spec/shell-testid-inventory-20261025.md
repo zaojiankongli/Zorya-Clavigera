@@ -19,20 +19,20 @@ P-183 清点出 82 个从未被任何旅程引用的钩子，只处理了 5 个�
 
 | 桶 | 含义 | 条数 |
 |---|---|---|
-| FAULT_ONLY | 只有 Core 回错误时才渲染（要有故障注入才到得了） | 12 |
-| EMPTY_STATE | 只有背后那张表为空时才渲染 | 2 |
+| FAULT_ONLY | 只有 Core 回错误时才渲染（要有故障注入才到得了） | 13 |
+| EMPTY_STATE | 只有背后那张表为空时才渲染 | 4 |
 | NO_PROVIDER | 实时语音在途状态：没有 Omni provider 就不可达 | 4 |
 | NO_HARDWARE_OR_PROFILE | 需要麦克风 / privacy 保险库换密码 / 真模型写日记 | 11 |
 | ASSERTED_ELSEWHERE | 行为**被测过**，但断言走的是父钩子或可见文案（P-183 转过 5 个，P-185 又转 2 个，P-186 再转 2 个） | 46 |
 | STATIC_ONLY | 只有静态门覆盖：那个分支需要旅程够不到的数据形状 | 5 |
 | UNCOVERED | 真正没人测、且人真的到得了 | 1 |
 
-**钩子总数：258 条 · 被旅程引用：177 条 · 待覆盖（真正的缺口）：1 条。**
+**钩子总数：263 条 · 被旅程引用：179 条 · 待覆盖（真正的缺口）：1 条。**
 
 按桶（与测试里同一份数字）：
 
-- FAULT_ONLY：12 条
-- EMPTY_STATE：2 条
+- FAULT_ONLY：13 条
+- EMPTY_STATE：4 条
 - NO_PROVIDER：4 条
 - NO_HARDWARE_OR_PROFILE：11 条
 - ASSERTED_ELSEWHERE：46 条

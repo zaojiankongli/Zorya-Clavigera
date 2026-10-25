@@ -5828,8 +5828,8 @@ STALE CLAIMS (1):
 新增 `0054_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
 她的半截稿要能被忘掉（P-42），读面得知道它来自哪一步。
 
-当前迁移计划包含 **58 个迁移项**（本节即当前计数的声明处，迁移清单
-以补丁同步进 MIGRATION_IDS + 顺序注册表）。58 migrations in the plan。
+当前迁移计划包含 **59 个迁移项**（本节即当前计数的声明处，迁移清单
+以补丁同步进 MIGRATION_IDS + 顺序注册表）。59 migrations in the plan。
 （2026-10-22：0055_diary 把计数从 53 推到 54；补上它的同时，`MIGRATION_IDS`
 与 `_numbered_migrations` **两份声明都要改**——只改后者会让老库拒开，
 见 §6.307。2026-10-23：0058_initiative_relates_text 把计数从 56 推到 57。）
@@ -14101,3 +14101,29 @@ None ✓，脚本只打印一句 WARNING 就继续 ✓。**那一句走 stderr**
 **边界**：**摘要可能截断在句子中间** ✓（取前 90 字 ✓——索引是**指针**，不是叙述 ✓）；**「门文件名」只来自行文里出现的
 `test_*.py` / `scripts/*.py`** ✓：一条规矩的门如果没在那一行被点名 ✓，索引里就是 `—` ✓（**不是「没有门」** ✓）；**没有按域分组的
 语义索引** ✗（跨域检索仍靠关键词搜索 ✗）；**门只保证「与账本同步」** ✓，不保证摘要如实 ✗（它只是截断 ✓）；移动端与视觉没做 ✗。
+## 6.400 她想知道的事（2026-10-26，P-203 —— **新能力**）
+
+产品规格 §2 从第一天就写着「她想知道的事」这张队列 ✓，**而从来没有地方存过一条** ✗。这一片把它落成真实的 ✓：一张表、三种状态、
+三条命令、一个读面 ✓。
+
+**这一片** ✓：**表** `companion_curiosity` ✓（id / text / source / status / created_at / decided_at ✓）——DDL **只写一次** ✓：
+迁移 `0060_curiosity` 与 `CuriosityStore.ensure_schema` 共用 `ensure_curiosity_tables` ✓（P-019 的单源规矩 ✓）；**三种状态** ✓
+`open` / `asked` / `dropped` ✓——只有 `open` 会被列出来 ✓；**已经决定过的行不能再次决定** ✓，第二次返回 None（`not_found` ✓），
+因为「假装状态变了」比「说没有」更坏 ✓；**IPC** ✓ `curiosity.list` ✓（**总数来自 store，不数切片** ✓，守 P-187/P-188 的规矩 ✓）、
+`curiosity.add` ✓（空问题被拒 ✓）、`curiosity.decide` ✓；**壳** ✓ 记忆视图里「她想知道的事」一块 ✓，每条两个动作（**问过了** / **先不问** ✓），
+空态是一句话 ✓；**生产者**是她自己的步进路径 ✓——这一片**不编造**任何问题 ✓，旅程是**从页面的 IPC 口**塞进去的 ✓。
+
+**被门拦下四处（都是新表必然牵动的）** ✓：① **`ctx.curiosity` 没在 `CoreContext` 里声明** ✗ → `test_core_context_contract` 当场红 ✓
+（它扫 `self.X =` 赋值 ✓）；② **新表不在 ADR 的表组里** ✗ → `test_adr_tables` 红 ✓，补进「她一天」那一组 ✓；③ **三条新命令没有归宿** ✗ →
+命令账本红 ✓：`list`/`decide` 由面板引用 ✓，**`add` 进 `NO_UI_MODEL_FACING`** ✓；④ **三个新钩子没有归宿** ✗ → 钩子账本红 ✓：
+`curiosity-empty`/`-more` 进 `EMPTY_STATE` ✓、`curiosity-error` 进 `FAULT_ONLY` ✓。再加两处数字 ✓：**迁移计划 58→59** ✓、
+**命令账本 173→176 / 壳引用 132→134 / 无界面 41→42** ✓、**钩子 258→263 / 被引用 177→179** ✓。
+
+**读数**：`test_curiosity_queue` **6 passed** ✓；五个结构门 **13 passed** ✓；`e2e_inner_space` **41 → 42 步** ✓（`INNER_SPACE_E2E_OK` ✓：
+「a question she holds can be read and marked as asked」✓）；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围
+**All checks passed** ✓；`shell_lint` / `shell_build` 绿 ✓；账本/命令/钩子门 **36 passed** ✓；全量 pytest **3853 passed, 9 skipped**（首跑 3853 passed / 1 红：`test_goal_types` 的迁移位置钉仍指 0059，已更新到 0060；修正后该门 1 passed，未重跑整套）。
+
+**边界**：**没有生产者在跑** ✗——真正「她会想问什么」的那条路径仍未实现 ✓，今天只有 IPC 门与人的决定 ✓，**这是本片最大的洞，而且是
+产品性的，不是测试性的** ✓；**`asked` / `dropped` 之后没有历史读面** ✗（只有 `open` 能看到 ✓）；**没有去重** ✗（同一句话可以排进去两次 ✗）；
+**`curiosity.add` 没有 UI** ✓（归到「模型面」✓，这是设计不是遗漏 ✓）；**旅程只证明「读 + 标为问过」** ✓，`dropped` 分支只有 pytest 证据 ✗；
+移动端与视觉没做 ✗；没有真机目视 ✗。

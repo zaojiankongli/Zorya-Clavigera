@@ -123,6 +123,8 @@ class CoreContext:
         life_day: Any | None = None,
         # her diary (audit G-09): one entry per local day, Core-owned.
         diary: Any | None = None,
+        # P-203: 她想知道的事 (product spec §2).
+        curiosity: Any | None = None,
         # clock-change slice (temporal-rituals §5 step 2): the machine's own
         # clock and timezone. The diagnostic surface quotes it, so the zone the
         # machine is in is a fact somebody can look at.
@@ -205,6 +207,8 @@ class CoreContext:
         # her-day slice: 「她的一天」 -- read by life.status for the card.
         self.life_day = life_day
         self.diary = diary
+        # P-203: 她想知道的事 -- the queue of questions she has not asked yet.
+        self.curiosity = curiosity
         # clock-change slice: the machine's own clock and timezone.
         self.clock_watch = clock_watch
         # retention §4/§13: the capacity read.

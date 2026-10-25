@@ -439,6 +439,30 @@ const historyExhausted = ref(true);
 const loadingOlder = ref(false);
 const messages = ref<ChatMessage[]>([]);
 
+/// P-203: 她想知道的事 -- the questions she holds and has not asked yet. The count is
+/// Core's own total (never the slice), so the panel can say how many more there are.
+const curiosities = ref<{ id: string; text: string; source: string; created_at: string }[]>([]);
+const curiosityTotal = ref(0);
+const curiosityError = ref("");
+
+async function refreshCuriosities(): Promise<void> {
+  try {
+    const reply = await send("curiosity.list", { limit: 50 }, ["curiosity.state"]);
+    curiosities.value =
+      (reply.payload.questions as { id: string; text: string; source: string; created_at: string }[]) ?? [];
+    curiosityTotal.value = Number(reply.payload.total ?? 0);
+    curiosityError.value = "";
+  } catch (cause) {
+    // The card is a reading; a failed read must not look like "she wonders nothing".
+    curiosityError.value = String(cause);
+  }
+}
+
+async function decideCuriosity(id: string, ask: boolean): Promise<void> {
+  await send("curiosity.decide", { curiosity_id: id, ask }, ["curiosity.state"]);
+  await refreshCuriosities();
+}
+
 /// P-198: the threads a person can go back to, newest first.
 const conversations = ref<{ id: string; title: string; updated_at: string }[]>([]);
 async function refreshConversations(): Promise<void> {
@@ -2044,6 +2068,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     historyExhausted, loadingOlder, loadOlder, loadAround,
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     conversations, refreshConversations, switchConversation,
+    curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,

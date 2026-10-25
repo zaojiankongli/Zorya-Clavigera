@@ -68,6 +68,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   loadOlder, historyExhausted, loadAround,
   focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
   conversations, refreshConversations, switchConversation,
+  curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
   userFacts, forgetUserFact, refreshUserFacts,
 } = useCompanion("main");
 // P-162: the call lives beside the chat, not inside the store: it owns browser
@@ -358,7 +359,10 @@ function navigate(id: string) {
                warns at runtime and does not apply (ui.e2e treats that warning
                as a page error), so the directive lives on this wrapper. -->
           <div v-if="systemMounted" v-show="systemShown">
-            <SettingsPanel :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" :user-facts="userFacts" :forget-fact="forgetUserFact" :refresh-facts="refreshUserFacts" :load-around="loadAround" :jump-to-message="onJumpToMessage" />
+            <SettingsPanel :mode="view === 'memory' ? 'memory' : 'settings'" :send="send" :authed="authed" :pending-approvals="pendingApprovals" :last-tool-result="lastToolResult" :last-open-url="lastOpenUrl" :approve="approve" :reject="reject" :user-facts="userFacts" :forget-fact="forgetUserFact" :refresh-facts="refreshUserFacts" :load-around="loadAround" :jump-to-message="onJumpToMessage"
+            :curiosities="curiosities" :curiosity-total="curiosityTotal"
+            :curiosity-error="curiosityError" :refresh-curiosities="refreshCuriosities"
+            :decide-curiosity="decideCuriosity" />
           </div>
           <section v-if="view === 'settings' && settingsTab === 'system'" class="settings-section"><div class="section-heading"><h2>本机连接</h2><button :disabled="!status" @click="restart"><RotateCw :size="15" />重新启动</button></div><p class="muted">{{ status?.ready?.version || '尚未启动' }} · {{ connectionLabel }}</p><p class="muted">{{ status?.ready?.data_dir }}</p><p v-if="status?.error" class="error">{{ status.error }}</p></section>
         </div>

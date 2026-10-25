@@ -35,6 +35,8 @@ FAULT_ONLY = frozenset({
     "temporal-ritual-error",
     "vault-rekey-error",
     "vault-convert-failed-reason",
+
+    "curiosity-error",
 })
 
 #: Rendered only when the list behind it is empty. A journey can reach these only if it
@@ -42,6 +44,9 @@ FAULT_ONLY = frozenset({
 EMPTY_STATE = frozenset({
     "agreement-empty",
     "identity-history-empty",
+
+    "curiosity-empty",
+    "curiosity-more",
 })
 
 #: The realtime voice surface: with no Omni provider the only reachable state is the

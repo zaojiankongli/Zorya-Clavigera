@@ -86,6 +86,7 @@ from sora.ports.voice import list_voice_profiles, voice_profile_from_env
 from sora.presence.agenda import AgendaStore
 from sora.presence.clock_watch import ClockWatch
 from sora.presence.companion_life import CompanionLifeStore
+from sora.presence.curiosity import CuriosityStore
 from sora.presence.energy import EnergyStore
 from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
@@ -736,6 +737,10 @@ async def assemble_runtime(
     # finished step's artifact, a recorded schedule exception).
     life_day = LifeDayStore(engine)
     await life_day.ensure_schema()
+    # P-203: 她想知道的事 (product spec §2) -- a queue of questions she has not asked
+    # yet. Nothing is invented here: her own step path writes rows through the IPC door.
+    curiosity = CuriosityStore(engine)
+    await curiosity.ensure_schema()
     # her diary (audit G-09): one page per local day, written from rows that
     # already exist. The writer runs inside the heartbeat, so it is opt-in with
     # autonomy; with no provider (offline profile) it writes nothing at all.
@@ -923,6 +928,7 @@ async def assemble_runtime(
         presence=presence,
         life_day=life_day,
         diary=diary_store,
+        curiosity=curiosity,
         clock_watch=clock_watch,
         capacity=capacity,
         recognizer=recognizer,

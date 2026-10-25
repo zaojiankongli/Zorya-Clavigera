@@ -10,6 +10,7 @@ from __future__ import annotations
 import logging
 from typing import Any
 
+from sora.ipc.handlers.payload import bounded_int
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -293,7 +294,53 @@ async def presence_status(ctx: Any, _envelope: Envelope) -> Envelope:
     )
 
 
+async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-203: the questions she is holding, oldest first."""
+
+    if ctx.curiosity is None:
+        return make_error("unavailable", "curiosity not initialized")
+    limit, error = bounded_int(envelope.payload, "limit", default=20)
+    if error is not None:
+        return error
+    rows = await ctx.curiosity.list_open(limit=limit)
+    total = await ctx.curiosity.count_open()
+    # P-187/P-188 discipline: the count comes from the store, never from the slice.
+    return make_conversation_event("curiosity.state", {"questions": rows, "total": total})
+
+
+async def curiosity_add(ctx: Any, envelope: Envelope) -> Envelope:
+    """Queue one question. The producer is her own step path; this is the door it uses."""
+
+    if ctx.curiosity is None:
+        return make_error("unavailable", "curiosity not initialized")
+    try:
+        row = await ctx.curiosity.add(
+            text_=str(envelope.payload.get("text", "")),
+            source=str(envelope.payload.get("source", "")),
+        )
+    except ValueError as exc:
+        return make_error("invalid_request", str(exc))
+    return make_conversation_event("curiosity.state", {"question": row})
+
+
+async def curiosity_decide(ctx: Any, envelope: Envelope) -> Envelope:
+    """She asked it, or the person said not now. Only an OPEN row can be decided."""
+
+    if ctx.curiosity is None:
+        return make_error("unavailable", "curiosity not initialized")
+    cid = str(envelope.payload.get("curiosity_id", ""))
+    if not cid:
+        return make_error("invalid_request", "curiosity_id is required")
+    row = await ctx.curiosity.decide(cid, ask=bool(envelope.payload.get("ask", True)))
+    if row is None:
+        return make_error("not_found", "no open question with that id")
+    return make_conversation_event("curiosity.state", {"question": row})
+
+
 HANDLERS = {
+    CommandType.CURIOSITY_LIST: curiosity_list,
+    CommandType.CURIOSITY_ADD: curiosity_add,
+    CommandType.CURIOSITY_DECIDE: curiosity_decide,
     CommandType.LIFE_STATUS: life_status,
     CommandType.PRESENCE_REPORT: presence_report,
     CommandType.PRESENCE_STATUS: presence_status,

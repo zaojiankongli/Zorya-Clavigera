@@ -151,6 +151,7 @@ INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
 DIARY_MIGRATION_ID = "0055_diary"
 INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
 MESSAGE_SEQ_MIGRATION_ID = "0059_message_seq"
+CURIOSITY_MIGRATION_ID = "0060_curiosity"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -217,6 +218,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID,
     INITIATIVE_RELATES_TEXT_MIGRATION_ID,
     MESSAGE_SEQ_MIGRATION_ID,
+    CURIOSITY_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -680,6 +682,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
             _apply_0058_initiative_relates_text,
         ),
         (MESSAGE_SEQ_MIGRATION_ID, _apply_0059_message_seq),
+        (CURIOSITY_MIGRATION_ID, _apply_0060_curiosity),
     )
 
 
@@ -2971,6 +2974,12 @@ async def _apply_0055_diary(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_diary_tables(conn)
 
 
+async def _apply_0060_curiosity(conn) -> None:  # type: ignore[no-untyped-def]
+    """她想知道的事 (product spec §2). See `ensure_curiosity_tables`."""
+
+    await ensure_curiosity_tables(conn)
+
+
 async def _apply_0059_message_seq(conn) -> None:  # type: ignore[no-untyped-def]
     """Number the messages that were written before anything numbered them (P-195).
 
@@ -3047,6 +3056,31 @@ async def _apply_0058_initiative_relates_text(conn) -> None:  # type: ignore[no-
     """
 
     await _ensure_column(conn, "messages", "initiative_relates_to_text", "TEXT")
+
+
+async def ensure_curiosity_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """The curiosity DDL, declared once (migration 0060 AND the store's schema).
+
+    P-203: 她想知道的事. The product spec (§2) has promised a queue of questions she
+    wants to ask later since the beginning; until now nothing stored one. A question is
+    a row, not a memory: it may be asked (status `asked`) or dropped (`dropped`), and
+    only `open` rows are offered to her.
+    """
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS companion_curiosity (
+                id TEXT PRIMARY KEY,
+                text TEXT NOT NULL,
+                source TEXT NOT NULL DEFAULT '',
+                status TEXT NOT NULL DEFAULT 'open',
+                created_at TEXT NOT NULL,
+                decided_at TEXT
+            )
+            """
+        )
+    )
 
 
 async def ensure_diary_tables(conn) -> None:  # type: ignore[no-untyped-def]
