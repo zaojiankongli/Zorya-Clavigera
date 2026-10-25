@@ -704,15 +704,51 @@ browser = await chromium.launch({ headless: true });
   await question.waitFor({ timeout: 20000 });
   const askButton = question.locator("button").first();
   await askButton.click();
+  // P-213 moved the decided question into the decided list, so "the text is gone" is no
+  // longer the right shape: it must leave the OPEN list and appear under 问过了.
   await page.waitForFunction(
     () => {
       const card = document.querySelector('[data-testid="curiosity"]');
       if (!card) return false;
-      return !card.innerText.includes("换盆");
+      const open = Array.from(card.querySelectorAll('[data-testid="curiosity-item"]'));
+      const decided = Array.from(
+        card.querySelectorAll('[data-testid="curiosity-decided-item"]'),
+      );
+      const stillOpen = open.some((row) => (row.textContent || "").includes("换盆")
+      );
+      const nowDecided = decided.some((row) => (row.textContent || "").includes("换盆"));
+      return !stillOpen && nowDecided;
     },
     { timeout: 20000 },
   );
   passed("a question she holds can be read and marked as asked");
+  // P-214: the decided half has its own cap -- seed eleven and check the count.
+  await page.evaluate(async () => {
+    for (let index = 0; index < 11; index += 1) {
+      const added = await window.soraTestRpc("curiosity.add", {
+        text: "批量问过的话 " + index,
+        source: "journey",
+      });
+      await window.soraTestRpc("curiosity.decide", {
+        curiosity_id: added.question.id,
+        ask: true,
+      });
+    }
+  });
+  await goTo("相伴");
+  await goTo("记忆");
+  const moreDecided = page.getByTestId("curiosity-decided-more");
+  await moreDecided.waitFor({ timeout: 20000 });
+  const moreText = await moreDecided.innerText();
+  if (!/还有 \d+ 条/.test(moreText)) {
+    throw new Error("the decided list must say how many it is not showing: " + moreText);
+  }
+  const listed = await curiosityCard.getByTestId("curiosity-decided-item").count();
+  if (listed !== 10) {
+    throw new Error("the decided list should show exactly ten rows, saw " + listed);
+  }
+  passed("the decided list caps at ten and says how many more exist");
+  await goTo("相伴");
   await goTo("相伴");
   await goTo("相伴");
   }

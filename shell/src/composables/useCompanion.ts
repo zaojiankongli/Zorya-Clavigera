@@ -454,6 +454,8 @@ const curiosities = ref<{ id: string; text: string; source: string; created_at: 
 const curiosityDecided = ref<
   { id: string; text: string; status: string; decided_at: string | null }[]
 >([]);
+// P-214: the TRUE count of decided rows, so the list can say how many it is not showing.
+const curiosityDecidedTotal = ref(0);
 const curiosityTotal = ref(0);
 // P-207: when the sweep last ran (Core's answer, null = never). Without this the panel
 // cannot tell "she has nothing to ask" from "she never got to look".
@@ -472,6 +474,7 @@ async function refreshCuriosities(): Promise<void> {
       (reply.payload.decided as
         | { id: string; text: string; status: string; decided_at: string | null }[]
         | undefined) ?? [];
+    curiosityDecidedTotal.value = Number(reply.payload.decided_total ?? 0);
     curiositySweepAt.value = sweep.at ?? null;
     curiositySweepAdded.value = Number(sweep.added ?? 0);
     curiosityError.value = "";
@@ -2092,7 +2095,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     conversations, refreshConversations, switchConversation,
     curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
-    curiosityDecided,
+    curiosityDecided, curiosityDecidedTotal,
     curiositySweepAt, curiositySweepAdded,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,

@@ -35,6 +35,7 @@ const props = defineProps<{
   curiositySweepAdded?: number;
   // P-213: the questions already decided (asked / set aside), newest first.
   curiosityDecided?: { id: string; text: string; status: string; decided_at: string | null }[];
+  curiosityDecidedTotal?: number;
   curiosityError?: string;
   refreshCuriosities?: () => Promise<void>;
   decideCuriosity?: (id: string, ask: boolean) => Promise<void>;
@@ -1042,6 +1043,13 @@ function fmtTime(iso: string): string {
           </span>
         </li>
       </ul>
+      <p
+        v-if="(curiosityDecidedTotal ?? 0) > (curiosityDecided?.length ?? 0)"
+        class="muted small"
+        data-testid="curiosity-decided-more"
+      >
+        还有 {{ (curiosityDecidedTotal ?? 0) - (curiosityDecided?.length ?? 0) }} 条更早的没列出。
+      </p>
       <p v-if="curiositySweepAt" class="muted small" data-testid="curiosity-sweep">
         最近一次整理：{{ curiositySweepAt.replace("T", " ").slice(5, 16) }}
         <span v-if="(curiositySweepAdded ?? 0) > 0"> · 新增 {{ curiositySweepAdded }} 条</span>

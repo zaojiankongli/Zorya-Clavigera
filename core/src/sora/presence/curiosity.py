@@ -121,6 +121,21 @@ class CuriosityStore:
             ).mappings().all()
         return [dict(row) for row in rows]
 
+    async def count_decided(self) -> int:
+        """How many rows were decided, regardless of how many the read returned.
+
+        P-214: the panel lists ten; 「还有 N 条」 has to be measured against this, not
+        against the slice (P-187/P-188/P-189 discipline, one more list).
+        """
+
+        async with self._engine.connect() as conn:
+            total = (
+                await conn.execute(
+                    text("SELECT COUNT(*) FROM companion_curiosity WHERE status != 'open'")
+                )
+            ).scalar_one()
+        return int(total)
+
     async def decide(self, curiosity_id: str, *, ask: bool) -> dict[str, Any] | None:
         """Mark one asked (she said it out loud) or dropped (the person said not now).
 

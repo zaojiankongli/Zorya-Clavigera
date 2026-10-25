@@ -69,7 +69,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
   focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
   conversations, refreshConversations, switchConversation,
   curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
-  curiositySweepAt, curiositySweepAdded, curiosityDecided,
+  curiositySweepAt, curiositySweepAdded, curiosityDecided, curiosityDecidedTotal,
   userFacts, forgetUserFact, refreshUserFacts,
 } = useCompanion("main");
 // P-162: the call lives beside the chat, not inside the store: it owns browser
@@ -365,7 +365,7 @@ function navigate(id: string) {
             :curiosity-error="curiosityError" :refresh-curiosities="refreshCuriosities"
             :decide-curiosity="decideCuriosity"
             :curiosity-sweep-at="curiositySweepAt" :curiosity-sweep-added="curiositySweepAdded"
-            :curiosity-decided="curiosityDecided" />
+            :curiosity-decided="curiosityDecided" :curiosity-decided-total="curiosityDecidedTotal" />
           </div>
           <section v-if="view === 'settings' && settingsTab === 'system'" class="settings-section"><div class="section-heading"><h2>本机连接</h2><button :disabled="!status" @click="restart"><RotateCw :size="15" />重新启动</button></div><p class="muted">{{ status?.ready?.version || '尚未启动' }} · {{ connectionLabel }}</p><p class="muted">{{ status?.ready?.data_dir }}</p><p v-if="status?.error" class="error">{{ status.error }}</p></section>
         </div>
