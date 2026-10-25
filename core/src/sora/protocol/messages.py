@@ -31,6 +31,7 @@ class CommandType(StrEnum):
     CURIOSITY_LIST = "curiosity.list"
     CURIOSITY_ADD = "curiosity.add"
     CURIOSITY_DECIDE = "curiosity.decide"
+    CURIOSITY_SWEEP = "curiosity.sweep"
     TOOL_SAVE_NOTE = "tool.save_note"
     TOOL_PROPOSE = "tool.propose"
     TOOL_APPROVE = "tool.approve"

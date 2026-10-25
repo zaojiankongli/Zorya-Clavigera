@@ -87,6 +87,7 @@ from sora.presence.agenda import AgendaStore
 from sora.presence.clock_watch import ClockWatch
 from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.curiosity import CuriosityStore
+from sora.presence.curiosity_producer import CuriosityProducer
 from sora.presence.energy import EnergyStore
 from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
@@ -741,6 +742,11 @@ async def assemble_runtime(
     # yet. Nothing is invented here: her own step path writes rows through the IPC door.
     curiosity = CuriosityStore(engine)
     await curiosity.ensure_schema()
+    # P-204: the producer derives her questions from rows that already exist (a paused
+    # goal, a missed ritual). No model and no invention: a template over a real row.
+    curiosity_producer = CuriosityProducer(
+        curiosity, goals=goals, rituals=temporal, clock=clock
+    )
     # her diary (audit G-09): one page per local day, written from rows that
     # already exist. The writer runs inside the heartbeat, so it is opt-in with
     # autonomy; with no provider (offline profile) it writes nothing at all.
@@ -929,6 +935,7 @@ async def assemble_runtime(
         life_day=life_day,
         diary=diary_store,
         curiosity=curiosity,
+        curiosity_producer=curiosity_producer,
         clock_watch=clock_watch,
         capacity=capacity,
         recognizer=recognizer,

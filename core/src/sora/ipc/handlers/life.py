@@ -337,8 +337,25 @@ async def curiosity_decide(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("curiosity.state", {"question": row})
 
 
+async def curiosity_sweep(ctx: Any, _envelope: Envelope) -> Envelope:
+    """P-204: let the producer derive the questions this moment justifies.
+
+    Idempotent: a sweep that finds nothing new adds nothing. The reply says how many
+    were added and what they are, so a caller can tell "nothing to ask" from "did not
+    run".
+    """
+
+    if ctx.curiosity is None or ctx.curiosity_producer is None:
+        return make_error("unavailable", "curiosity not initialized")
+    added = await ctx.curiosity_producer.sweep()
+    return make_conversation_event(
+        "curiosity.state", {"added": len(added), "questions": added}
+    )
+
+
 HANDLERS = {
     CommandType.CURIOSITY_LIST: curiosity_list,
+    CommandType.CURIOSITY_SWEEP: curiosity_sweep,
     CommandType.CURIOSITY_ADD: curiosity_add,
     CommandType.CURIOSITY_DECIDE: curiosity_decide,
     CommandType.LIFE_STATUS: life_status,
