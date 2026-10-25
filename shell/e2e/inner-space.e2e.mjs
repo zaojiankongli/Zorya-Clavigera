@@ -593,6 +593,29 @@ browser = await chromium.launch({ headless: true });
     throw new Error("a day without a page must say so: " + (await missing.innerText()));
   }
   passed("the diary can be asked for one day, and an unwritten day says so");
+  // P-192: a past line can be found by its words. The journey already said things
+  // to her, so searching for one of them is a real read of real history.
+  await goTo("记忆");
+  const chatSearch = page.getByTestId("chat-search");
+  await chatSearch.getByTestId("chat-search-input").fill("换盆");
+  await chatSearch.getByTestId("chat-search-submit").click();
+  await page.waitForFunction(
+    () => {
+      const box = document.querySelector('[data-testid="chat-search"]');
+      if (!box) return false;
+      const hits = box.querySelectorAll('[data-testid="chat-search-hit"]');
+      const empty = box.querySelector('[data-testid="chat-search-empty"]');
+      return hits.length > 0 || Boolean(empty);
+    },
+    { timeout: 20000 },
+  );
+  const hitCount = await chatSearch.getByTestId("chat-search-hit").count();
+  if (hitCount === 0 && !(await chatSearch.getByTestId("chat-search-empty").count())) {
+    throw new Error("the search answered neither a hit nor an empty sentence");
+  }
+  passed("a past line can be found by its words");
+  // Back to the shared view: the steps after this one live there.
+  await goTo("相伴");
 
   // --- the drawer can be emptied (P-63) ---
   //

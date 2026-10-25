@@ -149,10 +149,26 @@ async def tool_manifest(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("tool.result", {"manifest": list_tool_manifest()})
 
 
+async def conversation_search(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-192: find a past line. Bounded LIKE over the messages she and the person wrote."""
+
+    query = str(envelope.payload.get("query", "")).strip()
+    if not query:
+        return make_error("invalid_request", "query is required")
+    limit = int(envelope.payload.get("limit", 20) or 20)
+    if ctx.conversations is None:
+        return make_error("unavailable", "conversation not initialized")
+    hits = await ctx.conversations.search_messages(query, limit=limit)
+    return make_conversation_event(
+        "conversation.search_state", {"query": query, "hits": hits}
+    )
+
+
 HANDLERS = {
     CommandType.CONVERSATION_SEND: conversation_send,
     CommandType.CONVERSATION_CANCEL: conversation_cancel,
     CommandType.CONVERSATION_HISTORY: conversation_history,
+    CommandType.CONVERSATION_SEARCH: conversation_search,
     CommandType.TOOL_SAVE_NOTE: tool_save_note,
     CommandType.TOOL_PROPOSE: tool_propose,
     CommandType.TOOL_APPROVE: tool_approve,

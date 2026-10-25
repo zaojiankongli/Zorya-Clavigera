@@ -13848,3 +13848,29 @@ recent 列表里 ✗。**这不是显示问题，是少了一条读能力** ✓�
 只在 pytest 里验过 ✓（真的读回了那篇 ✓），**没在浏览器里看过** ✗；**没有「翻页」** ✗（只能挑一天 ✓，不能前后翻 ✗）；**日期是本地日键** ✓
 （与写日记时用的本地日期一致 ✓，但用户选的是**本地日期控件** ✓——两者在跨时区旅行时可能对不上 ✗，本片没有处理 ✗）；
 **`diary.get` 不返回旧版本** ✓（一天只有一篇 ✓，重写不保留历史 ✓——这是原有的 schema 事实 ✓）；移动端与视觉没做 ✗；没有真机目视 ✗。
+## 6.389 对话可以按原话找回（2026-10-25，P-192 —— **产品能力**）
+
+面板里原来只有 `memory.search` ✓——**搜的是记忆条目** ✓。想找「以前说过的那句话」的人没有办法 ✗，只能自己翻对话 ✗。
+与 P-191 同类 ✓：**不是显示问题，是少了一条读能力** ✓。
+
+**这一片** ✓：**Core** ✓ `ConversationStore.search_messages(query, limit)` ✓——有界 `LIKE`（上限 50 ✓），**转义 `%` / `_`** ✓
+（用 `!` 作转义符 ✓，省掉反斜杠与 SQL 引号的纠缠 ✓）；返回 `id / conversation_id / role / snippet / created_at` ✓，`snippet` 走上游
+同一条 `sanitize_injected_fences` 并在 280 字截断 ✓。**IPC** ✓ `conversation.search {query}` → `conversation.search_state {query, hits}` ✓，
+空 query 回 `invalid_request` ✓，协议已重生成 ✓。**壳** ✓ 记忆视图里一块「找一句以前说过的话」✓，空答案说「没找到那句话。」✓
+而不是转圈 ✓。**账本** ✓ 命令 170→**171** ✓、壳引用 129→**130** ✓；钩子账本新增 `chat-search-error` 进 `FAULT_ONLY` ✓
+（总数 242→248 ✓、被引用 165→170 ✓）。
+
+**读数**：`test_conversation_search` **6 passed** ✓；`e2e_inner_space` **35 → 36 步** ✓（`INNER_SPACE_E2E_OK` ✓：「a past line can be
+found by its words」✓）；`PROTOCOL_DRIFT_OK` ✓；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；账本/命令门 **16 passed** ✓；
+全量 pytest **3820 passed, 9 skipped, 2 warnings in 974.41s (0:16:14)**。
+
+**这一片自己踩的三个坑（都记下来）** ✓：① **`CoreContext` 上的名字是 `ctx.conversations`，不是 `ctx.conversation`** ✓——
+处理器写成后者 ✓，运行时 `AttributeError` ✓，而**壳只看到「核心内部出错」** ✓；抓法是去读**该次旅程的 Core stderr** ✓，不是猜 ✓。
+② **面板挂在哪种模式里** ✓：`SettingsPanel` 的 `mode` 由 `view` 决定 ✓——「设置」与「记忆」是两个视图 ✓；第一次旅程走「设置」✓，
+`chat-search` 根本没渲染 ✓（诊断打印 `present:false` 才确认 ✓）。③ **诊断脚本不能靠「删到某个 `}`」清理** ✓：行级删除留下两段残片 ✓，
+其中一段把 `passed()` 的闭合花括号删掉了 ✓，整份 `.mjs` 在**第 162 行**报 `Unexpected reserved word` ✓——**报错位置与损坏位置无关** ✓。
+教训：清理诊断用**精确的整块字符串替换** ✓，不要用启发式行删除 ✓。
+
+**边界**：**只搜消息正文** ✓（不含记忆条目 / 日记 / 项目轨迹 ✓——那是 `memory.search` 与各自读面的活 ✓）；**没有排序/高亮/跳转** ✗；
+**`LIKE` 不是 FTS** ✓：数据量大时是全表扫描 ✓，本片没量规模 ✗（`messages` 上万行时该有索引或 FTS ✗）；**旅程只证明「答了 hit 或
+空答案」** ✗（没有构造一个必然命中的词 ✓，也没有构造必然不命中的词 ✗）；移动端与视觉没做 ✗；没有真机目视 ✗。

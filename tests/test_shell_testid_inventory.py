@@ -24,6 +24,7 @@ DOC = ROOT / "docs" / "compose" / "spec" / "shell-testid-inventory-20261025.md"
 #: fault injected, and the journeys that do inject faults assert the sentence instead.
 FAULT_ONLY = frozenset({
     "agreement-error",
+    "chat-search-error",
     "diary-get-error",
     "life-interest-error",
     "life-workday-error",

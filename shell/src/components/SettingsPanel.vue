@@ -312,6 +312,37 @@ watch(
   },
   { immediate: true },
 );
+
+// P-192: 「找一句以前说过的话」. The read is Core's (bounded LIKE over messages with the
+// escape character handled there); the panel only presents the hits, and an empty
+// answer is a sentence rather than a spinner.
+const searchQuery = ref("");
+const searchHits = ref<{ id: string; role: string; snippet: string; created_at: string }[]>([]);
+const searchAsked = ref(false);
+const searchBusy = ref(false);
+const searchError = ref("");
+
+async function runSearch() {
+  const query = searchQuery.value.trim();
+  searchError.value = "";
+  if (!query) {
+    searchError.value = "先写点要找回的话。";
+    return;
+  }
+  searchBusy.value = true;
+  try {
+    const reply = await props.send("conversation.search", { query }, ["conversation.search_state"]);
+    searchHits.value = (reply.payload.hits as { id: string; role: string; snippet: string; created_at: string }[]) ?? [];
+    searchAsked.value = true;
+  } catch (cause) {
+    searchError.value = String(cause);
+  } finally {
+    searchBusy.value = false;
+  }
+}
+
+const hitWhen = (iso: string) => (iso || "").replace("T", " ").slice(5, 16);
+
 const showAllFacts = ref(false);
 const factsShown = computed(() =>
   showAllFacts.value ? (props.userFacts ?? []) : (props.userFacts ?? []).slice(0, FACT_PAGE),
@@ -930,6 +961,33 @@ function fmtTime(iso: string): string {
         data-testid="user-facts-less"
         @click="showAllFacts = false"
       >收起</button>
+    </div>
+    <div class="chat-search" data-testid="chat-search">
+      <p class="small">找一句以前说过的话</p>
+      <label class="fork-row">
+        原话
+        <input
+          v-model="searchQuery"
+          type="text"
+          placeholder="记得的几个字…"
+          data-testid="chat-search-input"
+          @keyup.enter="runSearch"
+        />
+      </label>
+      <button
+        type="button"
+        :disabled="!canOperate || !searchQuery.trim() || searchBusy"
+        data-testid="chat-search-submit"
+        @click="runSearch"
+      >找</button>
+      <p v-if="searchError" class="muted small" role="alert" data-testid="chat-search-error">{{ searchError }}</p>
+      <ul v-if="searchHits.length">
+        <li v-for="hit in searchHits" :key="hit.id" data-testid="chat-search-hit">
+          <span class="muted small">{{ hitWhen(hit.created_at) }} · {{ hit.role === "user" ? "你说的" : "她说的" }}</span>
+          <span>{{ hit.snippet }}</span>
+        </li>
+      </ul>
+      <p v-else-if="searchAsked" class="muted small" data-testid="chat-search-empty">没找到那句话。</p>
     </div>
     <label class="fork-row">
       搜索

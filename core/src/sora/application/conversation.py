@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from enum import StrEnum
+from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
@@ -529,6 +530,51 @@ class ConversationStore:
             )
             for r in reversed(rows)
         ]
+
+    async def search_messages(
+        self, query: str, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        """P-192: find a past line, so a person can look for something they remember.
+
+        Bounded LIKE over the messages table -- no FTS index, no ranking, and the
+        query is escaped so a "%" in it is a character rather than a wildcard. The
+        shell shows the snippet only; the row ids are there so a later slice can open
+        the conversation it belongs to.
+        """
+
+        needle = (query or "").strip()
+        if not needle:
+            return []
+        bounded = max(1, min(int(limit), 50))
+        # "!" is the escape character: no backslashes to confuse with SQL quoting.
+        # "!" is the escape character: no backslashes to confuse with SQL quoting.
+        escaped = needle.replace("!", "!!").replace("%", "!%").replace("_", "!_")
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT id, conversation_id, role, content, created_at
+                        FROM messages
+                        WHERE content LIKE :q ESCAPE '!'
+                        ORDER BY created_at DESC, rowid DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"q": "%" + escaped + "%", "lim": bounded},
+                )
+            ).all()
+        return [
+            {
+                "id": row[0],
+                "conversation_id": row[1],
+                "role": row[2],
+                "snippet": sanitize_injected_fences(row[3])[:280],
+                "created_at": row[4],
+            }
+            for row in rows
+        ]
+
 
     async def create_run(self, *, conversation_id: str, provider_profile: str) -> str:
         rid = str(uuid.uuid4())
