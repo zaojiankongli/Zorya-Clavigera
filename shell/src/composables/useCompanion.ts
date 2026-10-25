@@ -52,6 +52,18 @@ type CoreStatus = {
 };
 type Health = { status: string; db_ok: boolean; providers: Record<string, string>; core_version: string };
 /** One goal row as Core returns it (goal.list / goal.state). */
+// P-190: the store truncates two collections, and a bare number there is invisible to
+// every consumer -- the reader of a component has no way to see that the list they are
+// handed is a slice. Named here, with the reason, so a future reader can find them and
+// so tests can check no NEW bare cap sneaks in.
+//
+// RECENT_STEPS_MAX: the activity card only ever needs the newest steps (its summary is
+// "what she just did" + "what is next"), and the list is prepended to, so 8 is plenty.
+const RECENT_STEPS_MAX = 8;
+// INITIATIVE_CANDIDATES_MAX: the initiative surface is a nudge, not an inbox; keeping
+// more than 20 pending suggestions would turn her voice into a backlog.
+const INITIATIVE_CANDIDATES_MAX = 20;
+
 export type GoalRow = {
   goal_id: string;
   title: string;
@@ -483,7 +495,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   function absorbStep(step: StepEvent | null | undefined) {
     if (!step?.step_id) return;
     const rest = recentSteps.value.filter((item) => item.step_id !== step.step_id);
-    recentSteps.value = [step, ...rest].slice(0, 8);
+    recentSteps.value = [step, ...rest].slice(0, RECENT_STEPS_MAX);
     // A succeeded step is what a reflection candidate is made from (C3.2), so the
     // review surface re-reads here — from the same authoritative query, not from
     // the broadcast body, which carries no reflections.
@@ -1151,7 +1163,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   async function refreshRecentSteps() {
     try {
       const reply = await send("project.step.list", { latest: 8 }, ["project.step.list"]);
-      recentSteps.value = ((reply.payload.steps as StepEvent[]) ?? []).slice(0, 8);
+      recentSteps.value = ((reply.payload.steps as StepEvent[]) ?? []).slice(0, RECENT_STEPS_MAX);
     } catch { /* display-only; the projects view remains the full record */ }
   }
 
@@ -1551,7 +1563,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       const incoming = (p.candidates as InitiativeCandidate[] | undefined) ?? [];
       const fresh = incoming.filter((c) => !initiativeVerdicts.value[c.candidate_id]);
       if (fresh.length) {
-        initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, 20);
+        initiativeCandidates.value = [...fresh, ...initiativeCandidates.value].slice(0, INITIATIVE_CANDIDATES_MAX);
         void arbitrateInitiatives(fresh);
       }
     } else if ((reply.type === "culture.state" || reply.type === "culture.updated") && !reply.reply_to) {
