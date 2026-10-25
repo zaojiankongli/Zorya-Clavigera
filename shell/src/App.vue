@@ -67,6 +67,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
     send, request, sendChat, cancel, history, restart, approve, reject, onOmniEvent,
   loadOlder, historyExhausted, loadAround,
   focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
+  conversations, refreshConversations, switchConversation,
   userFacts, forgetUserFact, refreshUserFacts,
 } = useCompanion("main");
 // P-162: the call lives beside the chat, not inside the store: it owns browser
@@ -173,6 +174,9 @@ function navigate(id: string) {
   // Coming back to the conversation: what she is busy with may have moved
   // (a step finished, a project advanced) while the user was elsewhere.
   if (id === "chat") void refreshHerFocus();
+  // P-198: coming back to the conversation also refreshes the list of threads -- a new
+  // one may have been started elsewhere (another window), and the select must show it.
+  if (id === "chat" && authed.value) void refreshConversations();
   if (id === "settings" && authed.value) void request("model.profiles");
   if (id === "skills" && authed.value) void refreshSkills();
 }
@@ -267,7 +271,9 @@ function navigate(id: string) {
         :interrupt-omni-call="interruptOmniCall" :end-omni-call="endOmniCall"
         :load-older="loadOlder" :history-exhausted="historyExhausted"
         :focus-id="focusMessageId" :clear-focus="clearFocusMessage"
-        :start-new-conversation="startNewConversation">
+        :start-new-conversation="startNewConversation"
+        :conversation-id="conversationId" :conversations="conversations"
+        :switch-conversation="switchConversation">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot
                  in ChatPane) so it cannot push the composer out of reach. -->

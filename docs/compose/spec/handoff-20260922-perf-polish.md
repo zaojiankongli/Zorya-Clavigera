@@ -13985,3 +13985,25 @@ line」✓）；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；全量 pytest **38
 **边界**：**没有对话列表/切换** ✗——能**开**新的 ✓，不能**回到**旧的那一段 ✗（要靠搜索跳行 P-196 ✓）；**标题只由 Core 的默认值
 决定** ✓（壳的「新对话」不带标题 ✓，`conversation.new` 的 `title` 参数没有 UI ✗）；**旧线程的标题不会被自动改写** ✓（`touch_conversation`
 只更新时间 ✓，标题一直是建时的那个 ✗）；**没有「删掉这一段」** ✗（本片只开不删 ✓）；移动端与视觉没做 ✗；没有真机目视 ✗。
+## 6.395 旧的对话可以回去（2026-10-25，P-198 —— **产品能力**）
+
+P-197 让「开一段新对话」成为可能 ✓，但那之后**回不到旧的那一段** ✗：`list_conversations` 在 store 里躺了很久 ✓，
+**没有任何调用者** ✗。能开不能回，等于**把历史锁进抽屉** ✓。
+
+**这一片** ✓：**IPC** ✓ `conversation.list {limit?}` → `conversation.list_state {conversations}` ✓（`bounded_int` 守上限 ✓，协议已重生成 ✓）；
+**壳** ✓ store 的 `conversations` + `refreshConversations()` + `switchConversation(id)` ✓——**普通**历史读取（不带 `before`）会**替换**面板 ✓，
+这正是切换语义 ✓（与 P-193 的前插语义靠 `before:true` 不冲突 ✓）；**面板** ✓ **多于一段时**才出现下拉 ✓（标题 + 更新时间 ✓），
+选中即切换 ✓；回到对话视图时刷新列表 ✓（另一个窗口可能开了新的一段 ✓）。
+
+**读数**：`test_conversation_list` **4 passed** ✓；`e2e_inner_space` **40 → 41 步** ✓（`INNER_SPACE_E2E_OK` ✓：
+「an old conversation can be returned to from the list」✓）；`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；`DOC_CLAIMS_OK` ✓；
+ruff 全范围 **All checks passed** ✓；`shell_lint` / `shell_build` 绿 ✓；账本/命令门 **34 passed** ✓；全量 pytest **3838 passed,
+9 skipped**（17m32s）✓。**账本** ✓：登记命令 172→**173** ✓、壳引用 131→**132** ✓；钩子账本 254→255 ✓（`chat-thread` 被旅程引用 ✓）。
+
+**这一片踩的一处（值得记）** ✓：清理测试里的多行断言时，我用「整行字符串拼接」改写了它 ✓，留下一个**孤立的 `)`** ✗，
+于是 `ruff` 报 `invalid-syntax: Expected a statement` ✓、pytest 直接 **collection error** ✗。教训与 P-192 那次相同 ✓：
+**改文件用精确的块替换，不要用逐行启发式** ✓。
+
+**边界**：**没有删除或改名** ✗（列表只能用来切换 ✓，标题与条目数都不能在壳里改 ✗，改名要新命令 ✓）；**没有条数/未读** ✗（下拉只显示标题
+与更新时间 ✓）；**列表上限 20** ✓（更多的对话在壳里看不到 ✗）；**切换不校验权限** ✓（任何 `conversation_id` 都会被 `conversation.history`
+读 ✓，单用户单机的前提 ✓）；移动端与视觉没做 ✗；没有真机目视 ✗。

@@ -665,6 +665,24 @@ browser = await chromium.launch({ headless: true });
     { timeout: 20000 },
   );
   passed("the old conversation is still searchable after starting a new one");
+  // P-198: and it can be returned to, not just searched.
+  await goTo("相伴");
+  const thread = page.getByTestId("chat-thread");
+  await thread.waitFor({ timeout: 20000 });
+  const options = await thread.locator("option").evaluateAll((nodes) =>
+    nodes.map((node) => ({ value: node.value, text: node.textContent || "" })),
+  );
+  const back = options.find((option) => option.text.includes("对话") && option.value);
+  if (!back) {
+    throw new Error("no other thread to go back to: " + JSON.stringify(options));
+  }
+  await thread.selectOption(back.value);
+  await page
+    .locator(".chat-row.user")
+    .filter({ hasText: "换盆" })
+    .first()
+    .waitFor({ timeout: 20000 });
+  passed("an old conversation can be returned to from the list");
   await goTo("相伴");
   }
   // Back to the shared view: the steps after this one live there.

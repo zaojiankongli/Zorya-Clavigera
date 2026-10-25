@@ -15,6 +15,10 @@ const props = defineProps<{
   clearFocus?: () => void;
   // P-197: begin a new conversation.
   startNewConversation?: () => Promise<void>;
+  // P-198: go back to an existing one.
+  conversationId?: string | null;
+  conversations?: { id: string; title: string; updated_at: string }[];
+  switchConversation?: (id: string) => Promise<void>;
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
@@ -317,6 +321,19 @@ async function toggleTalk() {
       <textarea ref="input" v-model="text" :aria-describedby="composerHintId" class="composer-input" aria-label="发送给早空" placeholder="想和早空说些什么？" rows="2" maxlength="12000" @keydown="keydown" />
       <div class="composer-actions">
         <button class="icon-button ghost" type="button" title="刷新对话" aria-label="刷新对话" :disabled="!authed" @click="history"><RotateCcw :size="17" /></button>
+        <select
+          v-if="conversations && conversations.length > 1 && switchConversation"
+          class="chat-thread"
+          aria-label="以前的对话"
+          data-testid="chat-thread"
+          :value="conversationId ?? ''"
+          :disabled="!authed"
+          @change="switchConversation(($event.target as HTMLSelectElement).value)"
+        >
+          <option v-for="thread in conversations" :key="thread.id" :value="thread.id">
+            {{ thread.title }} · {{ thread.updated_at.replace("T", " ").slice(5, 16) }}
+          </option>
+        </select>
         <button
           v-if="startNewConversation"
           class="icon-button ghost"
@@ -373,6 +390,7 @@ async function toggleTalk() {
 .starter-button:hover { border-color: var(--accent); background: var(--accent-soft); }
 .starter-hint { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
 .chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; display: flex; gap: 8px; align-items: flex-start; }
+.chat-thread { font: inherit; font-size: 11px; max-width: 150px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
 .chat-row.user { flex-direction: row-reverse; margin-left: auto; }
 /* P-196: the line a search hit jumped to. */
 .chat-row.focused { outline: 2px solid var(--accent, #38634e); outline-offset: 4px; border-radius: 12px; }

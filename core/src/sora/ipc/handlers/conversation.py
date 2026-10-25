@@ -187,6 +187,23 @@ async def conversation_search(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def conversation_list(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-198: the threads that exist, newest first, so a person can go back to one.
+
+    `list_conversations` has been on the store since the beginning and nothing called
+    it: after P-197 could START a new conversation, there was still no way to RETURN
+    to an old one.
+    """
+
+    if ctx.conversations is None:
+        return make_error("unavailable", "conversation not initialized")
+    limit, error = bounded_int(envelope.payload, "limit", default=20)
+    if error is not None:
+        return error
+    rows = await ctx.conversations.list_conversations(limit=limit)
+    return make_conversation_event("conversation.list_state", {"conversations": rows})
+
+
 async def conversation_new(ctx: Any, envelope: Envelope) -> Envelope:
     """P-197: start a new conversation instead of growing one thread forever.
 
@@ -210,6 +227,7 @@ HANDLERS = {
     CommandType.CONVERSATION_HISTORY: conversation_history,
     CommandType.CONVERSATION_SEARCH: conversation_search,
     CommandType.CONVERSATION_NEW: conversation_new,
+    CommandType.CONVERSATION_LIST: conversation_list,
     CommandType.TOOL_SAVE_NOTE: tool_save_note,
     CommandType.TOOL_PROPOSE: tool_propose,
     CommandType.TOOL_APPROVE: tool_approve,

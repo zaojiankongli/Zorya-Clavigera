@@ -439,6 +439,23 @@ const historyExhausted = ref(true);
 const loadingOlder = ref(false);
 const messages = ref<ChatMessage[]>([]);
 
+/// P-198: the threads a person can go back to, newest first.
+const conversations = ref<{ id: string; title: string; updated_at: string }[]>([]);
+async function refreshConversations(): Promise<void> {
+  const reply = await send("conversation.list", { limit: 20 }, ["conversation.list_state"]);
+  conversations.value =
+    (reply.payload.conversations as { id: string; title: string; updated_at: string }[]) ?? [];
+}
+
+/// P-198: switch to one of them. A plain history read REPLACES the panel (the paging
+/// flag is absent), which is exactly right: this window now shows another thread.
+async function switchConversation(id: string): Promise<void> {
+  if (!id || id === conversationId.value) return;
+  conversationId.value = id;
+  focusMessageId.value = null;
+  await send("conversation.history", { conversation_id: id }, ["conversation.history_state"]);
+}
+
 /// P-197: begin a new conversation. Core creates it and answers with its id; the panel
 /// empties because this window now belongs to a different thread, not because anything
 /// was deleted. The old thread stays readable (search still finds it).
@@ -2026,6 +2043,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     userFacts, forgetUserFact, refreshUserFacts,
     historyExhausted, loadingOlder, loadOlder, loadAround,
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
+    conversations, refreshConversations, switchConversation,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
