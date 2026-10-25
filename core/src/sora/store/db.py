@@ -150,6 +150,7 @@ LIFE_DAY_MIGRATION_ID = "0050_life_day"
 INNER_THOUGHT_SOURCE_MIGRATION_ID = "0054_inner_thought_source"
 DIARY_MIGRATION_ID = "0055_diary"
 INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
+MESSAGE_SEQ_MIGRATION_ID = "0059_message_seq"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -215,6 +216,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     INITIATIVE_REASON_MIGRATION_ID,
     INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID,
     INITIATIVE_RELATES_TEXT_MIGRATION_ID,
+    MESSAGE_SEQ_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -677,6 +679,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
             INITIATIVE_RELATES_TEXT_MIGRATION_ID,
             _apply_0058_initiative_relates_text,
         ),
+        (MESSAGE_SEQ_MIGRATION_ID, _apply_0059_message_seq),
     )
 
 
@@ -2966,6 +2969,38 @@ async def _apply_0055_diary(conn) -> None:  # type: ignore[no-untyped-def]
     """
 
     await ensure_diary_tables(conn)
+
+
+async def _apply_0059_message_seq(conn) -> None:  # type: ignore[no-untyped-def]
+    """Number the messages that were written before anything numbered them (P-195).
+
+    `messages.seq` has always been a column with a default of 0 and no caller that
+    set it, so every historical row reads 0. That made the paging cursor useless:
+    「看更早的」 could never find a page, and 「看上下文」 could not locate the lines
+    around a hit (found by running the browser, not by the tests -- the tests seeded
+    their own seqs).
+
+    The backfill renumbers each conversation by the order the rows were written,
+    which is `created_at` then `rowid`: the same order `history()` already reads in.
+    Rows that already carry a positive seq are left alone, so a database that has
+    been running since the insert-side fix keeps what it has.
+    """
+
+    await conn.execute(
+        text(
+            """
+            UPDATE messages
+            SET seq = (
+                SELECT COUNT(*) FROM messages AS earlier
+                WHERE earlier.conversation_id = messages.conversation_id
+                  AND (earlier.created_at < messages.created_at
+                       OR (earlier.created_at = messages.created_at
+                           AND earlier.rowid <= messages.rowid))
+            )
+            WHERE seq = 0
+            """
+        )
+    )
 
 
 async def _apply_0056_initiative_reason(conn) -> None:  # type: ignore[no-untyped-def]
