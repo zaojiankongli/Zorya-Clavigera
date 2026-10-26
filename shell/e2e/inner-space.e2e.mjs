@@ -1177,6 +1177,29 @@ browser = await chromium.launch({ headless: true });
     );
   }
   // P-275: the same two checks at tablet width -- measured for the first time.
+  // P-277: the width between tablet and desktop (P-275 left it unmeasured). Desktop
+  // keeps compact controls on purpose, so only overflow is asserted here.
+  await page.setViewportSize({ width: 1100, height: 800 });
+  await page.waitForTimeout(400);
+  const midwidth = await page.evaluate(() => {
+    let total = 0;
+    let small = 0;
+    for (const el of document.querySelectorAll('button, [role="button"]')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      total += 1;
+      if (r.width < 44 || r.height < 44) small += 1;
+    }
+    return {
+      total,
+      small,
+      over: document.documentElement.scrollWidth > window.innerWidth + 1,
+    };
+  });
+  passed('diag midwidth: ' + JSON.stringify(midwidth));
+  if (midwidth.over) {
+    throw new Error('horizontal overflow at 1100px: ' + JSON.stringify(midwidth));
+  }
   await page.setViewportSize({ width: 768, height: 1024 });
   await page.waitForTimeout(600);
   const tablet = await page.evaluate(() => {
