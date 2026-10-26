@@ -683,6 +683,14 @@ browser = await chromium.launch({ headless: true });
     .first()
     .waitFor({ timeout: 20000 });
   passed("an old conversation can be returned to from the list");
+  // P-233: the thread picker says how many threads it offers, and whether that is all.
+  const threadShown = page.getByTestId("thread-shown");
+  await threadShown.first().waitFor({ timeout: 20000 });
+  const threadShownText = await threadShown.first().innerText();
+  if (!/显示 \d+ 个对话/.test(threadShownText)) {
+    throw new Error("the thread picker must say how many it shows: " + threadShownText);
+  }
+  passed("the thread picker says how many conversations it is showing");
   // P-203: 她想知道的事 -- seeded through the IPC door (no UI invents a question),
   // then read and decided in the panel.
   // P-203: seeded through the IPC door from inside the page (no UI invents a question).

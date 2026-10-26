@@ -19,6 +19,8 @@ const props = defineProps<{
   conversationId?: string | null;
   conversations?: { id: string; title: string; updated_at: string }[];
   switchConversation?: (id: string) => Promise<void>;
+  // P-233: whether the picker is showing every thread or only the newest slice.
+  conversationsMore?: boolean;
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
   startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
@@ -334,6 +336,15 @@ async function toggleTalk() {
             {{ thread.title }} · {{ thread.updated_at.replace("T", " ").slice(5, 16) }}
           </option>
         </select>
+        <p
+          v-if="conversations && conversations.length && conversations.length > 1"
+          class="muted small"
+          data-testid="thread-shown"
+        >
+          显示 {{ conversations.length }} 个对话
+          <span v-if="conversationsMore">，更早的没列出</span>
+          <span v-else data-testid="thread-complete">，已经是最早的一个</span>。
+        </p>
         <button
           v-if="startNewConversation"
           class="icon-button ghost"

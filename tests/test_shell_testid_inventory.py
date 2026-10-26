@@ -142,6 +142,7 @@ STATIC_ONLY = frozenset(
     "step-complete",    "evidence-complete",
     "evidence-no-scope",
     "evidence-empty",
+    "thread-complete",
 }
 )
 

@@ -503,8 +503,13 @@ async function decideCuriosity(id: string, ask: boolean): Promise<void> {
 
 /// P-198: the threads a person can go back to, newest first.
 const conversations = ref<{ id: string; title: string; updated_at: string }[]>([]);
+// P-233: whether the thread picker is showing a slice.
+const conversationsMore = ref(false);
 async function refreshConversations(): Promise<void> {
   const reply = await send("conversation.list", { limit: SHELL_LIMITS.threads }, ["conversation.list_state"]);
+  // P-233: Core answers from a limit+1 read, so the picker can say whether the list
+  // it offers is every thread.
+  conversationsMore.value = Boolean(reply.payload.more);
   conversations.value =
     (reply.payload.conversations as { id: string; title: string; updated_at: string }[]) ?? [];
 }
@@ -2105,7 +2110,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     userFacts, forgetUserFact, refreshUserFacts,
     historyExhausted, loadingOlder, loadOlder, loadAround,
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
-    conversations, refreshConversations, switchConversation,
+    conversations, conversationsMore, refreshConversations, switchConversation,
     curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
     curiosityDecided, curiosityDecidedTotal,
     curiositySweepAt, curiositySweepAdded,

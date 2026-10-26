@@ -200,8 +200,14 @@ async def conversation_list(ctx: Any, envelope: Envelope) -> Envelope:
     limit, error = bounded_int(envelope.payload, "limit", default=20)
     if error is not None:
         return error
-    rows = await ctx.conversations.list_conversations(limit=limit)
-    return make_conversation_event("conversation.list_state", {"conversations": rows})
+    # P-233: one extra row, so the thread picker can say whether it is showing all of
+    # them. There is no cursor here: the picker is a shortcut, not an archive.
+    rows = await ctx.conversations.list_conversations(limit=limit + 1)
+    more = len(rows) > limit
+    rows = rows[:limit]
+    return make_conversation_event(
+        "conversation.list_state", {"conversations": rows, "more": more, "shown": len(rows)}
+    )
 
 
 async def conversation_new(ctx: Any, envelope: Envelope) -> Envelope:

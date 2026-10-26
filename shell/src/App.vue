@@ -67,7 +67,7 @@ const { status, webviewNotice, health, onboarding, presentation, error, messages
     send, request, sendChat, cancel, history, restart, approve, reject, onOmniEvent,
   loadOlder, historyExhausted, loadAround,
   focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
-  conversations, refreshConversations, switchConversation,
+  conversations, conversationsMore, refreshConversations, switchConversation,
   curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
   curiositySweepAt, curiositySweepAdded, curiosityDecided, curiosityDecidedTotal,
   userFacts, forgetUserFact, refreshUserFacts,
@@ -275,6 +275,7 @@ function navigate(id: string) {
         :focus-id="focusMessageId" :clear-focus="clearFocusMessage"
         :start-new-conversation="startNewConversation"
         :conversation-id="conversationId" :conversations="conversations"
+            :conversations-more="conversationsMore"
         :switch-conversation="switchConversation">
             <!-- Goals (11.5): her proposals and her reasons were invisible until this
                  card existed. It renders INSIDE the conversation log (see the slot
