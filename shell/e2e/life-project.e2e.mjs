@@ -186,6 +186,20 @@ browser = await chromium.launch({ headless: true });
   }
 
   // --- consent: the user opens the pen through the UI, and Core confirms ---
+  // P-230: nine user turns make nine citable rows. The picker shows eight and must
+  // admit there is one more -- the half of P-228 that no journey ever reached.
+  for (let index = 0; index < 9; index += 1) {
+    const line = "第" + (index + 1) + "件事：今天把薄荷挪到窗边。";
+    await goTo("相伴");
+    await page.locator("textarea.composer-input").fill(line);
+    await page.locator("button.send-button").click();
+    await page
+      .locator(".chat-row.user")
+      .filter({ hasText: line })
+      .first()
+      .waitFor({ timeout: 30000 });
+  }
+
   await goTo("项目");
   const projects = page.getByTestId("project-panel");
   await projects.getByTestId("consent-grant").click();
@@ -285,16 +299,18 @@ browser = await chromium.launch({ headless: true });
   // the picker now says out loud (it used to say nothing at all).
   // The picker lives inside the detail card, not under the panel root -- scope the
   // lookup to the page.
-  // P-229: three states, each with its own hook. This journey lands in the middle
-  // one (a conversation with nothing citable yet) -- which used to be the only state
-  // that said nothing at all to a test.
-  const emptyPicker = page.getByTestId("evidence-empty");
-  await emptyPicker.first().waitFor({ timeout: 20000 });
-  const emptyPickerText = await emptyPicker.first().innerText();
-  if (!emptyPickerText.includes("还没有可引用的来源")) {
-    throw new Error("the picker must say why it is empty: " + emptyPickerText);
+  // P-230: nine turns were said above, so the picker now shows eight and says there
+  // is more. P-229 proved the empty state; this is the OTHER half.
+  const picker = page.getByTestId("evidence-shown");
+  await picker.first().waitFor({ timeout: 20000 });
+  const pickerText = await picker.first().innerText();
+  if (!/显示 \d+ 条可选来源/.test(pickerText)) {
+    throw new Error("the source picker must say how many it shows: " + pickerText);
   }
-  passed("the source picker says when a conversation has nothing citable");
+  if (!pickerText.includes("更早的没列出")) {
+    throw new Error("nine sources but eight shown: the picker must say so: " + pickerText);
+  }
+  passed("the source picker caps at eight and says there is more");
   await stepHistory.getByText("整理已有内容", { exact: true }).first().waitFor();
   assert.equal(
     await stepHistory.getByText("memory_curation", { exact: true }).count(),

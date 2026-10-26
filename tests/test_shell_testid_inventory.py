@@ -139,9 +139,9 @@ STATIC_ONLY = frozenset(
         "goal-done-criterion",
         "diary-record-note",
     
-    "step-complete",    "evidence-shown",
-    "evidence-complete",
+    "step-complete",    "evidence-complete",
     "evidence-no-scope",
+    "evidence-empty",
 }
 )
 
