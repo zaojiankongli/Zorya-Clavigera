@@ -138,7 +138,8 @@ STATIC_ONLY = frozenset(
         "chat-older",
         "goal-done-criterion",
         "diary-record-note",
-    }
+    
+    "step-complete",}
 )
 
 UNCOVERED = frozenset({"step-cancel-confirm"})

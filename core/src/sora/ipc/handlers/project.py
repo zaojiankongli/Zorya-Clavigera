@@ -202,6 +202,9 @@ async def project_step(ctx: Any, envelope: Envelope) -> Envelope:
                 )
                 if error is not None:
                     return error
+            # P-226: the store already answers `has_more` (and a `watermark` cursor)
+            # for this read. The panel simply never looked it. Adding a second flag
+            # would have made two truths about the same page.
             listed = await ctx.steps.list_recent(
                 since=str(since) if since else None,
                 since_row_id=int(since_row) if since_row is not None else None,

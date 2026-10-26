@@ -272,6 +272,14 @@ browser = await chromium.launch({ headless: true });
   // the label is present and the identifier is not, without pinning the exact
   // wording so copy can still change.
   const stepHistory = projects.getByTestId("step-history");
+  // P-226: the steps list says how many it is showing, and whether that is all.
+  const stepShown = projects.getByTestId("step-shown");
+  await stepShown.first().waitFor({ timeout: 20000 });
+  const stepShownText = await stepShown.first().innerText();
+  if (!/显示 \d+ 步/.test(stepShownText)) {
+    throw new Error("the steps list must say how many it shows: " + stepShownText);
+  }
+  passed("the steps list says how many it is showing");
   await stepHistory.getByText("整理已有内容", { exact: true }).first().waitFor();
   assert.equal(
     await stepHistory.getByText("memory_curation", { exact: true }).count(),

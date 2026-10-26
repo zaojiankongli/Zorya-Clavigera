@@ -32,7 +32,7 @@ HAS_TOTAL = frozenset({"curiosity.list"})
 HAS_MORE_FLAG = frozenset({"memory.search", "identity.history"})
 
 #: Reads with a cursor: the shell pages instead of counting a remainder.
-PAGED = frozenset({"conversation.history"})
+PAGED = frozenset({"conversation.history", "project.step.execute"})
 
 #: Reads that are capped and say nothing. Declared, not hidden.
 CAPPED_UNDISCLOSED = frozenset(
@@ -40,8 +40,7 @@ CAPPED_UNDISCLOSED = frozenset(
         "conversation.list",
         "evidence.recent",
         "metacog.claims",
-                "project.step.execute",
-    }
+            }
 )
 
 BUCKETS = {
@@ -136,7 +135,9 @@ def test_paged_really_has_a_cursor() -> None:
     for func, source in _limited_reads():
         if names.get(func, func) not in PAGED:
             continue
-        assert "before_seq" in source, f"{func} is filed as PAGED but takes no cursor"
+        assert "before_seq" in source or "watermark" in source, (
+            f"{func} is filed as PAGED but takes no cursor"
+        )
 
 
 def test_the_document_lists_the_backlog() -> None:

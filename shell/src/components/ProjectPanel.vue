@@ -35,6 +35,10 @@ const PROJECT_LIMITS = {
   evidence: 8,
 } as const;
 
+// P-226: whether the steps list is a slice. The flag was already in the payload
+// (the store computes it from the page it read) -- the panel just never looked.
+const stepMore = ref(false);
+
 type ProjectSummary = {
   project_id: string;
   title: string;
@@ -320,6 +324,9 @@ async function loadStepHistory(projectId: string) {
       { project_id: projectId, limit: PROJECT_LIMITS.steps },
       ["project.step.list"],
     );
+    // P-226: Core answers from a limit+1 read, so the panel can say whether the
+    // history below is everything.
+    stepMore.value = Boolean(reply.payload.has_more);
     stepHistory.value = (reply.payload.steps as StepRecord[] | undefined) ?? [];
   } catch {
     // History is additive: a failure to list it must not hide the project.
@@ -821,7 +828,13 @@ onMounted(() => {
             @click="runStep"
           ><Sparkles :size="14" />{{ stepBusy ? "她正在做…" : "做一步" }}</button>
           <p v-if="stepNotice" class="step-notice" role="status" data-testid="step-notice">{{ stepNotice }}</p>
+          <p v-if="stepHistory.length" class="muted small" data-testid="step-shown">
+            显示 {{ stepHistory.length }} 步
+            <span v-if="stepMore">，更早的没列出</span>
+            <span v-else data-testid="step-complete">，已经是最早的一步</span>。
+          </p>
           <ul v-if="stepHistory.length" class="step-history" data-testid="step-history">
+
             <li v-for="record in stepHistory" :key="record.step_id" :data-phase="record.phase">
               <span>{{ phaseLabel(record.phase) }}</span>
               <span>{{ kindLabel(record.activity_kind) }}</span>

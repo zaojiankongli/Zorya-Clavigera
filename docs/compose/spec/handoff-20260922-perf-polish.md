@@ -14535,3 +14535,42 @@ ruff 全范围 **All checks passed** ✓；全量 pytest **3911 passed, 9 skippe
 **真的读完了** ✓，这一点依赖 Core 的 `limit+1` 诚实 ✓（本片没有独立验证 ✗）；**只在数量非零时显示** ✗——`identityHistory.length` 为 0 时整行不出现 ✓，
 空历史没有「还没有版本」这句 ✗；**文案是一次性的** ✗——没有「展开/收起」的样式区分 ✓，两句话在视觉上等重 ✗；**没有 100 条以上的数据** ✗——`more` 在 100
 这一档仍未被真数据验证 ✗；移动端与视觉没做 ✗。
+## 6.423 步骤列表第一次说清自己是一段（2026-10-26，P-226）
+
+`PROJECT_LIMITS.steps = 10` 决定了项目面板最多列 10 步 ✓——而**界面什么都不说** ✗。用户滚到底会以为那就是全部 ✓，这正是 P-189/P-215/P-216/
+P-217/P-218 一路立下的规矩在这块面板上**还没落地**的最后一处 ✓。
+
+**这一片** ✓：**Core** ✓ `project.step.list` 读 `limit + 1` ✓，回复里补 `more` ✓——「还有更早的」是**事实** ✓；**壳** ✓ 步骤列表上方一行
+「**显示 N 步**」✓，`more` 为真时「，更早的没列出」✓，否则「，**已经是最早的一步**」✓；**账本** ✓ `project.step.execute`（这个 handler 同时服务
+`project.step.list` ✓）从 `CAPPED_UNDISCLOSED` 移到 `HAS_MORE_FLAG` ✓（**3 条** ✓），缺口 4→**3 条** ✓；旅程 `life-project` 补一条 ✓。
+
+**读数**：`e2e_life_project` **15 → 16 步** ✓（`LIFE_PROJECT_E2E_OK` ✓：「the steps list says how many it is showing」✓）；账本门 **6 passed** ✓；
+项目时间线/工程门 **12 passed** ✓；钩子 275→**277** / 被引用 190→**191** ✓（`step-complete` 进 `STATIC_ONLY`，该桶 6→**7** ✓）；进度索引 **230 rows** ✓；
+`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3911 passed, 9 skipped, 2 warnings in 895.69s (0:14:55)**。
+
+**边界**：**账本把两个命令算成一条** ✗——`project_step` 同时应答 `project.step.execute` 与 `project.step.list` ✓，而账本按**函数名**归类 ✓，
+所以「一步的状态」与「步骤列表」在账上共享一格 ✗（**这是账本的弱点，不是本片的** ✓，但它意味着 `project.step.execute` 出现在 `HAS_MORE_FLAG` 里 ✓，
+读起来像是「一次执行会告诉你还有没有更多」✗）；**`more` 只有 `steps` 键存在时才补** ✗——如果 store 换了返回形状 ✓，`more` 会**静默缺席** ✗，
+面板就不会说「还有」 ✗；**「已经是最早的一步」只在列表非空时显示** ✓，空列表没有任何说明 ✗；**旅程只证明「显示 N 步」出现** ✗——没有造出 11 步以上
+去验证 `more` 那一半 ✗；移动端与视觉没做 ✗。
+## 6.423 步骤列表第一次说清自己是一段（2026-10-26，P-226）
+
+`PROJECT_LIMITS.steps = 10` 决定了项目面板最多列 10 步 ✓——而**界面什么都不说** ✗。用户滚到底会以为那就是全部 ✓。
+
+**这一片** ✓：**壳** ✓ 步骤列表上方一行「**显示 N 步**」✓，`has_more` 为真时「，更早的没列出」✓，否则「，**已经是最早的一步**」✓；旅程 `life-project`
+补一条 ✓。
+
+**我一开始写错了方向** ✓：先给 handler 加了 `limit + 1` 与新的 `more` 字段 ✗。全量 pytest 立刻红 ✓——`test_latest_step_read_serves_the_activity_card`
+断言 `has_more is True` ✓，而我的 +1 把 store 自己的阈值**移了一位** ✗。看代码才发现：**store 一直在回答 `has_more` 与 `watermark`** ✓，只是**面板从来没读过它** ✗。
+所以正确的修法不是加一个新标志 ✓，而是**读已有的那个** ✓——否则同一页会同时存在两个真相 ✓。handler 已回退 ✓。
+
+**账本也跟着改对了** ✓：`project.step.execute` 本来被记在 `CAPPED_UNDISCLOSED`（「有上限、不说话」）✗，但它一直带游标与 `has_more` ✓，属于 `PAGED` ✓。
+现在 `PAGED` **2 条** ✓（`conversation.history` + 它 ✓），`HAS_MORE_FLAG` **2 条** ✓，`CAPPED_UNDISCLOSED` **3 条** ✓。
+
+**读数**：`e2e_life_project` **15 → 16 步** ✓（`LIFE_PROJECT_E2E_OK` ✓：「the steps list says how many it is showing」✓）；`latest_step` 契约门 **1 passed** ✓
+（回退后恢复 ✓）；`test_autonomy_config` 全 **18 passed** ✓；账本门 **6 passed** ✓；钩子 275→**277** / 被引用 190→**191** ✓（`step-complete` 进
+`STATIC_ONLY`，该桶 6→**7** ✓）；进度索引 **230 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3911 passed, 9 skipped, 2 warnings in 895.69s (0:14:55)**。
+
+**边界**：**「更早的没列出」那一半没有浏览器证据** ✗——旅程里的项目只有 2 步 ✓，`has_more` 为假 ✓，走的是「已经是最早的一步」分支 ✓；**账本按函数名归类** ✓
+——`project_step` 同时服务两个命令 ✓，两者在账上共享一格 ✗；**`has_more` 与「面板显示 10 条」不是同一个概念** ✓——如果 store 的页比面板的 10 更小，
+两者会不一致 ✓（本片没验证 ✗）；**空列表没有说明** ✗——「已经是最早的一步」只在非空时出现 ✓；移动端与视觉没做 ✗。

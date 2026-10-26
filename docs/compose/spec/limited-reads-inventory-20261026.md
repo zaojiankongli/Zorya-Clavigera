@@ -19,17 +19,16 @@ P-215 把「截断要说」钉进了**模板**。可是截断的另一半在 **C
 **有上限的读：8 条**
 
 - **HAS_TOTAL：1 条**——回复里带真总数，壳因此可以说「还有 N」；
-- **PAGED：1 条**——有游标（`before_seq`），壳用「往前翻」而不是「还有 N」；
+- **PAGED：2 条**（P-226 起 `project.step.execute` 也在这里：它一直带 `has_more` 与 `watermark`）——有游标（`before_seq`），壳用「往前翻」而不是「还有 N」；
 - **HAS_MORE_FLAG：2 条**（P-217 `memory.search`、P-218 `identity.history`：读 `limit + 1`，只回答「还有没有更多」）
-- **CAPPED_UNDISCLOSED：4 条**——既没有总数也没有游标，**登记在案的缺口**。
+- **CAPPED_UNDISCLOSED：3 条**——既没有总数也没有游标，**登记在案的缺口**。
 
 六个缺口（每一项都写在账上，下一片挑人真的能碰到的那条）：
 
 - `conversation.list`——线程选择器，20 条是面板自己的上限；
 - `evidence.recent`——引用选择器，作用域是单个对话；
 - `metacog.claims`——诊断读数，不是要翻页的列表；
-- - `project.step.execute`——一步的状态，不是列表；
-
+- 
 ## 3. 门禁（实跑）
 
     $ cd core && uv run pytest -c pytest.ini ../tests/test_limited_reads_inventory.py -q
