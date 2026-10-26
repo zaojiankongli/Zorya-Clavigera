@@ -39,6 +39,8 @@ const props = defineProps<{
   curiosityError?: string;
   refreshCuriosities?: () => Promise<void>;
   decideCuriosity?: (id: string, ask: boolean) => Promise<void>;
+  // P-238: hand her a question of your own.
+  addCuriosity?: (text: string) => Promise<void>;
   authed: boolean;
   pendingApprovals: ToolApprovalItem[];
   lastToolResult: Record<string, unknown> | null;
@@ -495,6 +497,16 @@ const migrationResult = ref<{
   handoff_token: string;
 } | null>(null);
 const migrationCopied = ref(false);
+const curiosityDraft = ref("");
+
+async function submitCuriosity() {
+  const text = curiosityDraft.value.trim();
+  if (!text) return;
+  await props.addCuriosity?.(text);
+  // Clear only after the queue took it: a failed add must not eat the words.
+  curiosityDraft.value = "";
+}
+
 const memoryQuery = ref("");
 const memoryHits = ref<MemoryHit[]>([]);
 // P-217: Core answers from a limit+1 read, so "there were more" is a fact. A capped search
@@ -1023,6 +1035,23 @@ function fmtTime(iso: string): string {
     </div>
     <div v-if="curiosities" class="curiosity" data-testid="curiosity">
       <p class="small">她想知道的事</p>
+      <!-- P-238: the queue had no way IN from the person: questions could only
+           come from the producer sweep. Handing her one is a sentence, not a
+           configuration.
+      -->
+      <div class="curiosity-add">
+        <input
+          v-model="curiosityDraft"
+          class="small"
+          maxlength="200"
+          placeholder="有件事你也可以问她…"
+          aria-label="你也可以问她的事"
+          data-testid="curiosity-draft"
+          @keyup.enter="submitCuriosity()"
+        />
+        <button type="button" class="small" :disabled="!curiosityDraft.trim()"
+          data-testid="curiosity-add" @click="submitCuriosity()">记下来</button>
+      </div>
       <p v-if="curiosityError" class="muted small" role="alert" data-testid="curiosity-error">
         {{ curiosityError }}
       </p>

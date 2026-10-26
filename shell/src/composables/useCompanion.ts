@@ -475,6 +475,12 @@ const curiositySweepAt = ref<string | null>(null);
 const curiositySweepAdded = ref(0);
 const curiosityError = ref("");
 
+/// P-238: the queue had no way IN from the person; this is that door.
+async function addCuriosity(text: string): Promise<void> {
+  await send("curiosity.add", { text, source: "person" }, ["curiosity.state"]);
+  await refreshCuriosities();
+}
+
 async function refreshCuriosities(): Promise<void> {
   try {
     const reply = await send("curiosity.list", { limit: SHELL_LIMITS.curiosity }, ["curiosity.state"]);
@@ -2113,6 +2119,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     conversations, conversationsMore, refreshConversations, switchConversation,
     curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
     curiosityDecided, curiosityDecidedTotal,
+  addCuriosity,
     curiositySweepAt, curiositySweepAdded,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     diaryEntries, diaryToday, diaryError, refreshDiary,

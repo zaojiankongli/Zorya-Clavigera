@@ -730,6 +730,18 @@ browser = await chromium.launch({ headless: true });
     { timeout: 20000 },
   );
   passed("a question she holds can be read and marked as asked");
+  // P-238: the queue had no way IN from the person. Hand her one and watch it land.
+  const draft = page.getByTestId("curiosity-draft");
+  await draft.first().fill("你还没问过我周末的安排");
+  await page.getByTestId("curiosity-add").first().click();
+  await page.waitForFunction(
+    () => {
+      const card = document.querySelector('[data-testid="curiosity"]');
+      return Boolean(card && card.innerText.includes("你还没问过我周末的安排"));
+    },
+    { timeout: 20000 },
+  );
+  passed("a question the person hands her joins the queue");
   // P-214: the decided half has its own cap -- seed eleven and check the count.
   await page.evaluate(async () => {
     for (let index = 0; index < 11; index += 1) {

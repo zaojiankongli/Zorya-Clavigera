@@ -14789,3 +14789,22 @@ P-235 立了门并登记了 **3 条已知缺口** ✓（`runs.py::_send` 里的�
 **边界**：**还没有跑全量确认** ✗——本片只做了单跑 + 负载对照 ✓，全量的证据在**下一片** ✓；**`timeout=20` 是新的猜测** ✓——如果模型 20 秒还没 park，测试会以超时
 失败 ✓（这是**想要**的 loud 失败 ✓，不是静默 ✓）；**只有这一条用了 `parked` 信号** ✓——其它 **60+ 处** `asyncio.sleep(<数字>)` 仍在 ✓，本片没有动它们 ✗；
 **没有把「测试里的裸 sleep」做成门** ✗——那需要一份 60 多条的清单 ✓，本片没做 ✗；移动端与视觉没做 ✗。
+## 6.435 你可以亲手把一个问题交给她（2026-10-27，P-238）
+
+`curiosity.add` 从 P-205 起就在 IPC 里 ✓，账本把它记成 `NO_UI_MODEL_FACING`（「模型/内部用，人点不到」）✓。结果是**队列只能单向流入** ✗：她想知道的事
+只来自 producer sweep ✓，**人没有办法把一件想问的事交给她** ✗。
+
+**这一片** ✓：「她想知道的事」下面多了输入框 + 「**记下来**」按钮 ✓（`curiosity-draft` / `curiosity-add` ✓）；`useCompanion` 新增 `addCuriosity(text)` ✓
+→ `curiosity.add`（`source: "person"` ✓）→ 立刻重读队列 ✓；**失败不吃字** ✓——只有写成功才清空输入框 ✓（注释写在代码里 ✓）；**账本反着改** ✓：
+`curiosity.add` 从 no-UI 桶移除 ✓、命令账本 `壳引用 135→136` ✓、`没有界面 42→41` ✓。
+
+**读数**：`e2e_inner_space` **45 → 46 步** ✓（`INNER_SPACE_E2E_OK` ✓：「a question the person hands her joins the queue」✓）；两本账门 **7 passed** ✓；
+索引门 + 两本账 **11 passed** ✓；钩子 **285** / 被引用 **195** ✓；进度索引 **242 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；
+`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；全量 pytest **3919 passed, 9 skipped, 2 warnings in 894.17s (0:14:54)**。
+
+**这一片撞出的一处低级错误（记下来）** ✓：`<script setup>` 里的本地函数原来也叫 `addCuriosity` ✓，与 **prop 同名** → `vue/no-dupe-keys` 红 ✓。
+改成 `submitCuriosity` ✓。**同一块面板同时用 prop 与本地函数时，名字必须有意区分** ✓。
+
+**边界**：**只有 3 个钩子被旅程引用** ✓（输入、按钮、列表项 ✓）；**「记下来」在 Core 拒绝时**的界面反应**没有旅程覆盖** ✗（只有 `maxlength=200` 与
+`!draft.trim()` 两道前端闸 ✓）；**重复的问题不会被拦** ✗——同一句话可以进两次 ✓（Core 没有去重 ✓，本片也没加 ✗）；**提交后没有提示** ✗——成功只是列表多一行 ✓，
+没有「已记下」的确认文案 ✓；**`source: "person"` 在界面上不可见** ✗——人看不出哪条是自己提的、哪条是她想到的 ✓；移动端与视觉没做 ✗。

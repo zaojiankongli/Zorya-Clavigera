@@ -70,7 +70,6 @@ NO_UI_BY_PUSH: frozenset[str] = frozenset(
 #: 模型 / 运行时自己发起的写：人没有理由直接点。
 NO_UI_MODEL_FACING: frozenset[str] = frozenset(
     {
-        "curiosity.add",
         "agenda.view",
         "entity.resolve",
         "goal.advance",
