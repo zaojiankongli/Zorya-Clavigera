@@ -686,9 +686,12 @@ const searchMemory = () =>
     memoryNotice.value = null;
     memoryDetails.value = {};
     forgetTarget.value = null;
+    // P-220: no invented page size. Core's default governs the read, and the `more` flag
+    // (P-217) is what tells the panel it is showing a slice -- so "12" (which nothing ever
+    // justified, and which disagreed with Core's own 8) is gone.
     const msg = await props.send(
       "memory.search",
-      { query: memoryQuery.value, limit: 12 },
+      { query: memoryQuery.value },
       ["memory.state"],
     );
     memoryHits.value = (msg.payload.hits as MemoryHit[]) ?? [];

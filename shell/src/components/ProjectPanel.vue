@@ -27,6 +27,14 @@ const props = defineProps<{
   supersedeAgreement: (agreementId: string, text: string) => void;
 }>();
 
+// P-220: named, with a reason, so a page size is a decision rather than a magic number.
+const PROJECT_LIMITS = {
+  // Steps shown under a project: enough to see the shape of the work.
+  steps: 10,
+  // Candidate evidence rows for one step: a picker, not a ledger.
+  evidence: 8,
+} as const;
+
 type ProjectSummary = {
   project_id: string;
   title: string;
@@ -309,7 +317,7 @@ async function loadStepHistory(projectId: string) {
     // The authoritative query (not an event replay): what finished, oldest first.
     const reply = await props.send(
       "project.step.list",
-      { project_id: projectId, limit: 10 },
+      { project_id: projectId, limit: PROJECT_LIMITS.steps },
       ["project.step.list"],
     );
     stepHistory.value = (reply.payload.steps as StepRecord[] | undefined) ?? [];
@@ -587,7 +595,7 @@ async function loadCitableSources() {
   try {
     const reply = await props.send(
       "evidence.recent",
-      { conversation_id: props.conversationId, limit: 8 },
+      { conversation_id: props.conversationId, limit: PROJECT_LIMITS.evidence },
       ["evidence.recent"],
     );
     citableSources.value = (reply.payload.items as CitableEvidence[]) ?? [];

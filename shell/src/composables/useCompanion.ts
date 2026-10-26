@@ -223,6 +223,18 @@ export type InnerThought = {
 
 // One diary page as Core stores it (audit G-09): one row per local day, and
 // the tags are the readings it was written under, not the shell's guesses.
+// P-220: every limit this file sends is a named constant with a reason. A bare number
+// in a payload is a decision nobody wrote down -- and the panel once asked for 12
+// memory hits when Core's own default was 8, with nothing anywhere saying why.
+export const SHELL_LIMITS = {
+  // The queue is a nudge, not an inbox: 50 is far more than she ever holds.
+  curiosity: 50,
+  // Threads a person actually returns to; the picker is a shortcut, not an archive.
+  threads: 20,
+  // The diary list on the main window: recent pages, newest first.
+  diary: 10,
+} as const;
+
 // P-211/P-212: the kind Core stores (CHECK-constrained on its side). `source` is the
 // profile that wrote a page, so nothing compares it against a word any more.
 export const DIARY_KIND_RECORD = "record";
@@ -465,7 +477,7 @@ const curiosityError = ref("");
 
 async function refreshCuriosities(): Promise<void> {
   try {
-    const reply = await send("curiosity.list", { limit: 50 }, ["curiosity.state"]);
+    const reply = await send("curiosity.list", { limit: SHELL_LIMITS.curiosity }, ["curiosity.state"]);
     curiosities.value =
       (reply.payload.questions as { id: string; text: string; source: string; created_at: string }[]) ?? [];
     curiosityTotal.value = Number(reply.payload.total ?? 0);
@@ -492,7 +504,7 @@ async function decideCuriosity(id: string, ask: boolean): Promise<void> {
 /// P-198: the threads a person can go back to, newest first.
 const conversations = ref<{ id: string; title: string; updated_at: string }[]>([]);
 async function refreshConversations(): Promise<void> {
-  const reply = await send("conversation.list", { limit: 20 }, ["conversation.list_state"]);
+  const reply = await send("conversation.list", { limit: SHELL_LIMITS.threads }, ["conversation.list_state"]);
   conversations.value =
     (reply.payload.conversations as { id: string; title: string; updated_at: string }[]) ?? [];
 }
@@ -860,7 +872,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     try {
       const [todayReply, recentReply] = await Promise.all([
         request("diary.today", {}),
-        request("diary.recent", { limit: 10 }),
+        request("diary.recent", { limit: SHELL_LIMITS.diary }),
       ]);
       if (todayReply) {
         diaryToday.value = (todayReply.payload.entry as DiaryEntry | null | undefined) ?? null;
