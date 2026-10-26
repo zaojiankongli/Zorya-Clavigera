@@ -1078,6 +1078,7 @@ browser = await chromium.launch({ headless: true });
   // P-262: the assertion P-209 never had. Measured first (P-261): Core DOES reply, it
   // just takes longer than a fixed sleep -- so wait for the answer, not a duration.
   await goTo("相伴");
+  const diaryClickedAt = Date.now();
   await page.evaluate(async () => {
     const q = (s) => document.querySelector(s);
     const summary = q('[data-testid="diary-summary"]');
@@ -1107,6 +1108,8 @@ browser = await chromium.launch({ headless: true });
     null,
     { timeout: 60000 },
   );
+  // P-271: earlier rounds kept saying the reply is slow. This is the measurement.
+  passed("diag write latency ms: " + String(Date.now() - diaryClickedAt));
   const card = await page.evaluate(() => {
     const el = document.querySelector('[data-testid="diary-card"]');
     return {
