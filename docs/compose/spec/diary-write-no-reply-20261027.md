@@ -51,3 +51,13 @@ updated: 2026-10-27
 **下一个要量的东西** ✓：Core 的 stderr（`dist/journey.log` 里没有 diary 行 ✓，说明请求可能根本没到 handler ✓，或者到了但静默失败 ✗）。
 
 **边界**：仍然没有记录页的浏览器证据 ✗；仍然不知道 `props.send` 为什么不 settle ✗。
+
+## 6. 第二层也排除了（P-258）：命令确实在派发表里
+
+在源码 Core 上直接读运行时派发表：cmd: diary.write / registered: True / handler: diary_write。
+
+所以 Core 认识这条命令，旅程跑的也是这份源码。被量掉的三层假设：按钮不可点（P-254）、处理器没跑（P-256）、测的是旧产物（P-257）、
+Core 不认识命令（本片）。剩下的怀疑只剩一处：壳的 props.send("diary.write", ...) —— 请求可能根本没发出去
+（dist/journey.log 里没有 diary 行，正是这一侧的迹象）。
+
+边界：仍无记录页证据；没有量「壳到底发没发」——需要在 send 里计数或打日志，下一片第一件事。
