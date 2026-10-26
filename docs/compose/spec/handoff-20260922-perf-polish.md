@@ -14469,3 +14469,19 @@ P-218 给版本历史加了「显示 N 版，还有更早的没列出」✓，P-
 **边界**：**只证明了「显示 N 版」存在** ✗——没有断言 `more` 那一半（「还有更早的」）出现 ✓（旅程里版本数远不到窗口上限 ✗）；**没有断言数字是多少** ✗
 （正则只要求 `显示 \d+ 版` ✓）；**`ASSERTED_ELSEWHERE` 45 条仍是人工判断** ✓（这一条转成了真旅程断言 ✓，其余没有 ✗）；
 **`identity-show-older`（看更早的版本）仍然没被点过** ✗（它需要 20 版以上 ✓）；移动端与视觉没做 ✗。
+## 6.419 「看更早的版本」第一次真的被点开（2026-10-26，P-222 —— 浏览器证据）
+
+版本历史有**两个窗口** ✓：默认 20 ✓，点「看更早的版本」换成 100 ✓。第一条路径刚刚有了浏览器证据（P-221）✓，**第二条从来没有** ✗——
+`identity-show-older` 一直在 `ASSERTED_ELSEWHERE` ✓（「行为被测过，但断言走的是别处」✓），而它需要的条件（**20 版以上**）旅程里从来没造出来过 ✗。
+
+**这一片** ✓：旅程在身份步骤里**连推 20 次 `identity.drift`** ✓，把版本数推过窗口上限 ✓；点 `identity-refresh` 后断言列表**恰好 20 行** ✓（窗口满 ✓）；
+点 `identity-show-older`，断言列表**超过 20 行** ✓，且「显示 N 版」里的 **N 跟着变** ✓（加宽后那句话仍说真话 ✓）；钩子账本里 `identity-show-older` 从
+`ASSERTED_ELSEWHERE` **移除** ✓：被引用 187→**188** ✓、`ASSERTED_ELSEWHERE` 45→**44** ✓。
+
+**读数**：`e2e_ui` **UI_E2E_OK** ✓（两条 PASS：「the identity history says how many versions it is showing」✓ +「the identity window can read older
+versions on request」✓）；钩子账本门 **4 passed** ✓（钩子 273 / 被引用 **188** / `STATIC_ONLY` 6 / `ASSERTED_ELSEWHERE` **44**）✓；进度索引
+**226 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3910 passed, 9 skipped, 2 warnings in 783.06s (0:13:03)**。
+
+**边界**：**只到 21 版** ✗——100 的上限本身没有被碰到 ✓（要造 101 版，旅程会慢很多 ✗）；**没有断言列表内容** ✗（只数了行数 ✓，没核对最老那版是哪一条 ✗）；
+**加宽后没有回退到默认窗口** ✗——`identityShowOlder` 一旦为真就一直是 100 ✓，界面没有「收起」✗；**`identity.drift` 连推 20 次**是测试手段 ✓，
+不是产品行为（真实漂移是低频的 ✓）；移动端与视觉没做 ✗。

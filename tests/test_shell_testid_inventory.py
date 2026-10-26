@@ -89,7 +89,6 @@ ASSERTED_ELSEWHERE = frozenset({
     "copresence-exit",
     "culture-meme-ours",
     "culture-meme-yours",
-    "identity-show-older",
     "initiative-bubble",
     "initiative-decided",
     "initiative-follow-up",

@@ -662,6 +662,34 @@ async function main() {
     if (versions < 2) {
       throw new Error("the history is missing versions: " + versions);
     }
+
+    // P-222: the window has a second, wider page. Push past 20 versions so the
+    // show-older button appears, then prove it actually reads more.
+    for (let index = 0; index < 20; index += 1) {
+      await callCore("127.0.0.1", core.port, core.token, "identity.drift", {
+        stance: "第 " + (index + 3) + " 次说法：她今天更喜欢安静。",
+      });
+    }
+    await page.locator('[data-testid="identity-refresh"]').click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="identity-version"]').length === 20,
+      { timeout: 20000 },
+    );
+    const showOlder = page.getByTestId("identity-show-older");
+    await showOlder.first().waitFor({ timeout: 20000 });
+    await showOlder.first().click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="identity-version"]').length > 20,
+      { timeout: 20000 },
+    );
+    const widened = await page.locator('[data-testid="identity-version"]').count();
+    const widenedText = await page.getByTestId("identity-shown").first().innerText();
+    if (!widenedText.includes(String(widened))) {
+      throw new Error(
+        "the shown line must follow the widened window: " + widenedText,
+      );
+    }
+    step("the identity window can read older versions on request", true);
     // Revert to the OLDEST listed version (lowest number, last row).
     const oldest = page.locator('[data-testid="identity-version"]').last();
     await oldest.getByTestId("identity-revert").click();
