@@ -14574,3 +14574,23 @@ P-217/P-218 一路立下的规矩在这块面板上**还没落地**的最后一�
 **边界**：**「更早的没列出」那一半没有浏览器证据** ✗——旅程里的项目只有 2 步 ✓，`has_more` 为假 ✓，走的是「已经是最早的一步」分支 ✓；**账本按函数名归类** ✓
 ——`project_step` 同时服务两个命令 ✓，两者在账上共享一格 ✗；**`has_more` 与「面板显示 10 条」不是同一个概念** ✓——如果 store 的页比面板的 10 更小，
 两者会不一致 ✓（本片没验证 ✗）；**空列表没有说明** ✗——「已经是最早的一步」只在非空时出现 ✓；移动端与视觉没做 ✗。
+## 6.424 把「有上限、不说话」从判断变成核实（2026-10-26，P-227）
+
+P-216 的账本把六条读记成 `CAPPED_UNDISCLOSED` ✓（「有上限、不说话」✓），而**桶的归属只是人的判断** ✗——门只核实「它们被点名了」✗。
+P-226 当场证明了这不安全 ✓：`project.step.execute` 一直被记在这个桶里 ✓，而它**一直带着 `has_more` 与 `watermark`** ✗。
+
+**这一片** ✓：**逐条读代码核对剩下的三条** ✓——`conversation.list` → `list_conversations(limit=…)`，**没有游标、没有更多标志** ✓；`evidence.recent` →
+`recent_citable_evidence(limit=…)`，作用域是单个对话，**没有游标** ✓；`metacog.claims` → `last_claims(limit=…)`，**没有游标** ✓。**三条都核实为真** ✓
+——账本在这一项上没有新错误 ✓。
+
+但「核对过」不能只写在文档里 ✓，所以加门 ✓：`test_capped_reads_really_disclose_nothing` ✓——凡是记在 `CAPPED_UNDISCLOSED` 的读，其 handler 源文本里
+**不许**出现 `before_seq` / `watermark` / `has_more` / `more` / `_total` ✓；出现了就说明它其实会说话 ✓，记账就是错的 ✓。
+
+**读数**：账本门 **7 passed** ✓；进度索引 **231 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3912 passed, 9 skipped, 2 warnings in 819.44s (0:13:39)**。
+**负对照** ✓：把 `project.step.execute` 放回 `CAPPED_UNDISCLOSED` → 门当场红 ✓（`['project_step: ['watermark', 'has_more']']`✓）；还原后 7 passed ✓——
+**P-216 的那个错误，现在会被门拦住** ✓。
+
+**边界**：**只在「有限上限」的读上生效** ✗——`LIMIT` 写成字面量 ✓、或先算后传的读根本不进 `_limited_reads()` ✗；**只看关键词** ✗——handler 里出现
+`more` 这个词（哪怕在注释里）就会被判为「会说话」✓，反向也可能漏 ✓；**三条仍然是沉默的** ✓——本片只核实了它们**没有**披露 ✓，**没有让它们披露** ✓，
+要不要补 `has_more` 是产品决定 ✓，不是账本能决定的 ✓；**没有量过这三条的上限会不会被真人碰到** ✗——`conversation.list` 默认 20 个线程 ✓、
+`evidence.recent` 8 条 ✓、`metacog.claims` 10 条 ✓，本片没有任何「用户撞到了」的证据 ✗；移动端与视觉没做 ✗。

@@ -149,3 +149,34 @@ def test_the_document_lists_the_backlog() -> None:
     assert f"CAPPED_UNDISCLOSED：{len(CAPPED_UNDISCLOSED)} 条" in doc
     for command in sorted(CAPPED_UNDISCLOSED):
         assert command in doc, f"the backlog must name {command}"
+
+#: The markers that make a read NOT silent: a cursor, a more-flag, a total.
+DISCLOSURE_MARKERS = (
+    "before_seq",
+    "watermark",
+    "has_more",
+    "more",
+    "_total",
+)
+
+
+def test_capped_reads_really_disclose_nothing() -> None:
+    """P-227: the bucket is a claim, so check the claim.
+
+    A CAPPED entry says "capped and silent". If the handler actually carries a
+    cursor, a more-flag or a total, the entry is a lie -- and P-226 showed the
+    ledger can be wrong: project.step.execute sat here while carrying has_more.
+    """
+
+    names = _command_names()
+    offenders: list[str] = []
+    for func, source in _limited_reads():
+        if names.get(func, func) not in CAPPED_UNDISCLOSED:
+            continue
+        found = [marker for marker in DISCLOSURE_MARKERS if marker in source]
+        if found:
+            offenders.append(f"{func}: {found}")
+    assert not offenders, (
+        "these are filed as capped-and-silent but do carry a disclosure: "
+        f"{offenders}"
+    )
