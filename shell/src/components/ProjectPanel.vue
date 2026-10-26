@@ -889,12 +889,22 @@ onMounted(() => {
                 {{ item.snippet || item.kind }} · {{ item.occurred_at.slice(5, 16) }}
               </option>
             </select>
-            <p v-if="citableSources.length" class="muted small" data-testid="evidence-shown">
+            <!-- P-229: three states, not two. With no conversation scope the picker used
+             to say NOTHING at all -- and "there is no scope" is a different fact
+             from "this conversation has no citable sources". -->
+        <p v-if="!conversationId" class="muted small" data-testid="evidence-no-scope">
+          还没有打开任何对话，所以选不到来源。
+        </p>
+        <p v-if="citableSources.length" class="muted small" data-testid="evidence-shown">
               显示 {{ citableSources.length }} 条可选来源
               <span v-if="citableMore">，更早的没列出</span>
               <span v-else data-testid="evidence-complete">，已经是这段对话的全部</span>。
             </p>
-            <p v-if="conversationId && !citableSources.length" class="muted">
+            <p
+              v-if="conversationId && !citableSources.length"
+              class="muted"
+              data-testid="evidence-empty"
+            >
               这段对话里还没有可引用的来源；没有来源她就只能空着手。
             </p>
             <button type="button" :disabled="busy || !nextStepText.trim()" @click="saveNextStep">保存</button>

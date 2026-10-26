@@ -255,6 +255,7 @@ browser = await chromium.launch({ headless: true });
   passed("her project appears under the companion filter with Core data");
 
   // --- one manual step: the user presses the button, she does the work ---
+
   const stepCard = projects.getByTestId("companion-step-card");
   // Offline Core has exactly one executor: the kind selector must not offer
   // story/reading it cannot run (the honest ceiling, not a disabled lie).
@@ -280,6 +281,20 @@ browser = await chromium.launch({ headless: true });
     throw new Error("the steps list must say how many it shows: " + stepShownText);
   }
   passed("the steps list says how many it is showing");
+  // P-229: this view has no conversation scope in this journey, and that is a FACT
+  // the picker now says out loud (it used to say nothing at all).
+  // The picker lives inside the detail card, not under the panel root -- scope the
+  // lookup to the page.
+  // P-229: three states, each with its own hook. This journey lands in the middle
+  // one (a conversation with nothing citable yet) -- which used to be the only state
+  // that said nothing at all to a test.
+  const emptyPicker = page.getByTestId("evidence-empty");
+  await emptyPicker.first().waitFor({ timeout: 20000 });
+  const emptyPickerText = await emptyPicker.first().innerText();
+  if (!emptyPickerText.includes("还没有可引用的来源")) {
+    throw new Error("the picker must say why it is empty: " + emptyPickerText);
+  }
+  passed("the source picker says when a conversation has nothing citable");
   await stepHistory.getByText("整理已有内容", { exact: true }).first().waitFor();
   assert.equal(
     await stepHistory.getByText("memory_curation", { exact: true }).count(),
