@@ -18,14 +18,10 @@ SOURCE = ROOT / "core" / "src" / "sora"
 
 #: Sites that still emit a message without Core's stamp. Keyed by file::function so a
 #: moved line does not silently drop the entry. Every entry needs a reason.
-KNOWN_GAPS = {
-    # The two user-message echoes in `_send`: the row id exists, the stamp is not read
-    # yet. Both are the same fix; they are counted separately so the ledger cannot
-    # silently lose one of them.
-    "runs.py::_send": "user-message echo: stamp not read yet",
-    "runs.py::_send#2": "the deferred echo: same gap, same fix",
-    "runs.py::_send#3": "the parked-message echo: same gap, same fix",
-}
+KNOWN_GAPS: dict[str, str] = {}
+    # P-236: empty. The last three (the user-message echoes in `_send`) now carry
+    # the row stamp too, so every message event has one clock.
+#
 
 
 def _enclosing(tree: ast.AST, line: int) -> str:

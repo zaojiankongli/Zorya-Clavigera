@@ -883,11 +883,13 @@ class RunController:
             if self._pacing.parks(hold=hold, seed=seed):
                 reason = hold[0] if hold is not None else DAWDLE_REASON
                 hold_until = hold[1] if hold is not None else None
+                _parked_stamp: dict[str, str] = {}
                 parked = await self._store.insert_message(
                     conversation_id=conversation_id,
                     role="user",
                     content=content,
                     status=MessageStatus.DEFERRED.value,
+                    stamp=_parked_stamp,
                 )
                 await self._emit(
                     "conversation.message",
@@ -898,6 +900,7 @@ class RunController:
                         "content": content,
                         "status": MessageStatus.DEFERRED.value,
                         "reason": reason,
+                        "created_at": _parked_stamp.get("created_at"),
                     },
                 )
                 # chat.user_interrupt (P-131): the person wrote WHILE she is busy.
@@ -1024,12 +1027,14 @@ class RunController:
                     # new-row insert (delivery adds no message of its own).
                     user_msg = deferred_batch[0]["id"]
                 else:
+                    _user_stamp: dict[str, str] = {}
                     user_msg = await self._store.insert_message(
                         conversation_id=conversation_id,
                         role="user",
                         content=content,
                         status=MessageStatus.COMPLETE.value,
                         run_id=run_id,
+                        stamp=_user_stamp,
                     )
                 # Reverse mechanism (audit G-03): a turn that arrives after a
                 # long silence cools the relationship ONCE. The gap is measured
@@ -1094,6 +1099,7 @@ class RunController:
                             "role": "user",
                             "content": content,
                             "status": MessageStatus.COMPLETE.value,
+                            "created_at": _user_stamp.get("created_at"),
                         },
                     )
                 if pending:
@@ -1112,6 +1118,7 @@ class RunController:
                                 "content": row["content"],
                                 "status": MessageStatus.COMPLETE.value,
                                 "run_id": run_id,
+                                "created_at": row.get("created_at"),
                             },
                         )
                 await self._emit(

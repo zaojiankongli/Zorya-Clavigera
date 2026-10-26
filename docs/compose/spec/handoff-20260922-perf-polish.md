@@ -14749,3 +14749,22 @@ ruff 全范围 **All checks passed** ✓；全量 pytest **3918 passed, 9 skippe
 **边界**：**三条用户消息回声仍是缺口** ✗——它们是同一种修法 ✓，本片只登记未修 ✗；**门只认字面量字典** ✗——payload 先存进变量再发送的写法**扫不到** ✓
 （当前没有这种写法 ✓，但没人拦着 ✗）；**没有验证「事件带戳」之后浏览器里真的不变** ✗——这是修「一个事实一个来源」✓，不是修渲染 ✗；**没有审计非
 `conversation.message` 的事件**（`conversation.delta` 等）✗；移动端与视觉没做 ✗。
+## 6.433 缺口名单清零（2026-10-26，P-236）
+
+P-235 立了门并登记了 **3 条已知缺口** ✓（`runs.py::_send` 里的用户消息回声 ✓、延迟回声 ✓、停放回声 ✓）：它们发 `conversation.message` 时**不带
+`created_at`** ✗，于是活气泡用到达时间、刷新后的历史用行时间 ✗——和 P-234 修掉的是同一个病 ✓。
+
+**这一片** ✓：三处都让 `insert_message` 拿 `stamp` 出参 ✓、事件带 `created_at` ✓；**用户消息回声** ✓、**延迟回声** ✓、**停放回声** ✓ 全部补齐 ✓；
+**缺口名单清空** ✓——`KNOWN_GAPS` 变成 `{}` ✓，门仍然守着「名单里每条都必须仍然存在」✓，所以现在它守着**零条** ✓：**任何新的无戳发送点都会当场红** ✓。
+
+**门替我做了一次决策** ✓：修完两处后它报 `these gaps are fixed or moved` ✓，逼我把名单里剩下的两条删掉 ✓——**登记不是修，修完必须回来销账** ✓。
+
+**一次失败的尝试（记下来）** ✓：我本想顺手修 `test_chat_budget.py::test_cancelled_request_holds_reservation_as_unknown` 的顺序依赖红 ✓，把固定的
+`asyncio.sleep(0.2)` 换成「等账本出现 reservation」✗——结果是**它变成确定性失败** ✓（读到 `reserved` 而不是 `unknown` ✓），因为那条断言要的是
+**第一个分片已经到达之后**再取消 ✓，而「账本有行」比那更早 ✓；换成「等出现 streaming 消息」也不对 ✓。**整段改动已 `git checkout` 还原** ✓（该文件 7 passed ✓）。
+
+**读数**：门 **3 passed** ✓；五个相关文件一起 **28 passed** ✓；索引门 + 本片门 **7 passed** ✓；进度索引 **240 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围
+**All checks passed** ✓；全量 pytest **3918 passed, 9 skipped, 1 红**（`test_chat_budget.py::test_cancelled_request_holds_reservation_as_unknown`——**连续两次全量都红、单跑该文件 7 passed**：它不是随机，而是**负载相关**（固定 `sleep(0.2)` 在 3900+ 用例的机器上不够长）；本片只修了 stamp，未修它，详见 P-236 的边界）。
+
+**边界**：**那条顺序依赖红仍然存在** ✗——`test_chat_budget` 全量里偶发红、单跑绿 ✓，本片**没有修它** ✗，也没有解释它 ✗；**没有验证浏览器里时间不变** ✗
+——修的是数据一致性 ✓，渲染未验 ✗；`conversation.delta` 等其它事件没有审计 ✗；移动端与视觉没做 ✗。
