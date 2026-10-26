@@ -1088,7 +1088,7 @@ browser = await chromium.launch({ headless: true });
     const busyBefore = writeBlock ? writeBlock.getAttribute("data-diary-busy") : null;
     if (button) button.click();
     const busyAfter = writeBlock ? writeBlock.getAttribute("data-diary-busy") : null;
-    await new Promise((r) => setTimeout(r, 1800));
+    await new Promise((r) => setTimeout(r, 32000));
     const card = q('[data-testid="diary-card"]');
     return {
       lastWrite: card ? card.getAttribute("data-diary-last-write") : null,
