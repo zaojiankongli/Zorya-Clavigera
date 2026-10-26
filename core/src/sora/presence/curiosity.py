@@ -25,6 +25,21 @@ def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
 
+CURIOSITY_ORIGINS = ("her", "person")
+
+
+def _kind(value: str) -> str:
+    """P-240: the only two answers to whose idea it was.
+
+    The database has a CHECK; this keeps the code honest before the insert so a
+    typo fails here rather than as a constraint error with no context.
+    """
+    text = (value or "").strip().lower()
+    if text not in CURIOSITY_ORIGINS:
+        raise ValueError("unknown curiosity origin: " + repr(value))
+    return text
+
+
 class CuriosityStore:
     """Open questions, the two decisions a person can make on one, and a count."""
 
@@ -41,7 +56,9 @@ class CuriosityStore:
             return self._clock.now().isoformat()
         return _utc_now()
 
-    async def add(self, *, text_: str, source: str = "") -> dict[str, Any]:
+    async def add(
+        self, *, text_: str, source: str = "", origin_kind: str = "her"
+    ) -> dict[str, Any]:
         """Queue one question. Empty text is refused: a blank curiosity is not a thought."""
 
         line = (text_ or "").strip()
@@ -51,6 +68,7 @@ class CuriosityStore:
             "id": str(uuid.uuid4()),
             "text": line,
             "source": (source or "").strip(),
+            "origin_kind": _kind(origin_kind),
             "status": "open",
             "created_at": self._now(),
             "decided_at": None,
@@ -60,8 +78,9 @@ class CuriosityStore:
                 text(
                     """
                     INSERT INTO companion_curiosity
-                        (id, text, source, status, created_at, decided_at)
-                    VALUES (:id, :text, :source, :status, :created_at, :decided_at)
+                        (id, text, source, origin_kind, status, created_at, decided_at)
+                    VALUES (:id, :text, :source, :origin_kind, :status, :created_at,
+                            :decided_at)
                     """
                 ),
                 row,
@@ -75,7 +94,7 @@ class CuriosityStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, text, source, status, created_at, decided_at
+                        SELECT id, text, source, origin_kind, status, created_at, decided_at
                         FROM companion_curiosity
                         WHERE status = 'open'
                         ORDER BY created_at, rowid
@@ -109,7 +128,7 @@ class CuriosityStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, text, source, status, created_at, decided_at
+                        SELECT id, text, source, origin_kind, status, created_at, decided_at
                         FROM companion_curiosity
                         WHERE status != 'open'
                         ORDER BY decided_at DESC, rowid DESC
@@ -162,7 +181,7 @@ class CuriosityStore:
                 await conn.execute(
                     text(
                         """
-                        SELECT id, text, source, status, created_at, decided_at
+                        SELECT id, text, source, origin_kind, status, created_at, decided_at
                         FROM companion_curiosity WHERE id = :id
                         """
                     ),

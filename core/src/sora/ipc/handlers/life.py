@@ -300,6 +300,11 @@ def _curiosity_origin(row: dict[str, Any]) -> str:
     A queue that cannot say whose idea a question was reads like one voice.
     """
     source = str(row.get("source") or "")
+    # P-240: the stored kind wins; the source text is only a fallback for rows
+    # written before the column existed.
+    kind = str(row.get("origin_kind") or "")
+    if kind in ("her", "person"):
+        return kind
     return "person" if source == "person" else "her"
 
 
@@ -350,9 +355,12 @@ async def curiosity_add(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.curiosity is None:
         return make_error("unavailable", "curiosity not initialized")
     try:
+        # P-240: the KIND is a parameter, not something the caller can forget:
+        # a question arriving through this door came from the person.
         row = await ctx.curiosity.add(
             text_=str(envelope.payload.get("text", "")),
             source=str(envelope.payload.get("source", "")),
+            origin_kind=str(envelope.payload.get("origin_kind") or "person"),
         )
     except ValueError as exc:
         return make_error("invalid_request", str(exc))

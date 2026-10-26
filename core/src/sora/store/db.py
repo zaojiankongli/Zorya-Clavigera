@@ -153,6 +153,7 @@ INITIATIVE_REASON_MIGRATION_ID = "0056_initiative_reason"
 MESSAGE_SEQ_MIGRATION_ID = "0059_message_seq"
 CURIOSITY_MIGRATION_ID = "0060_curiosity"
 DIARY_SOURCE_KIND_MIGRATION_ID = "0061_diary_source_kind"
+CURIOSITY_ORIGIN_MIGRATION_ID = "0062_curiosity_origin"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -221,6 +222,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     MESSAGE_SEQ_MIGRATION_ID,
     CURIOSITY_MIGRATION_ID,
     DIARY_SOURCE_KIND_MIGRATION_ID,
+    CURIOSITY_ORIGIN_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -686,6 +688,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (MESSAGE_SEQ_MIGRATION_ID, _apply_0059_message_seq),
         (CURIOSITY_MIGRATION_ID, _apply_0060_curiosity),
         (DIARY_SOURCE_KIND_MIGRATION_ID, _apply_0061_diary_source_kind),
+        (CURIOSITY_ORIGIN_MIGRATION_ID, _apply_0062_curiosity_origin),
     )
 
 
@@ -2977,6 +2980,30 @@ async def _apply_0055_diary(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_diary_tables(conn)
 
 
+async def _apply_0062_curiosity_origin(conn) -> None:  # type: ignore[no-untyped-def]
+    """P-240: whose idea a question was becomes a column, not a string compare.
+
+    source stays free text (a producer rule id, or the literal person). The new
+    column says the ORIGIN itself, with a CHECK keeping it to two values, so the
+    shell cannot read a typo as hers.
+
+    Historical rows are labelled by the TEXT their source already carried, never
+    by the column being empty: adding a column gives existing rows its default,
+    so a NULL test would find nothing (the lesson from 0061).
+    """
+
+    await _ensure_column(conn, "companion_curiosity", "origin_kind", "TEXT")
+    await conn.execute(
+        text(
+            '''
+            UPDATE companion_curiosity
+            SET origin_kind = 'person'
+            WHERE source = 'person'
+              AND (origin_kind IS NULL OR origin_kind != 'person')
+            '''
+        )
+    )
+
 async def _apply_0061_diary_source_kind(conn) -> None:  # type: ignore[no-untyped-def]
     """P-211: "this page is a record, not her writing" becomes a column, not a convention.
 
@@ -3103,6 +3130,10 @@ async def ensure_curiosity_tables(conn) -> None:  # type: ignore[no-untyped-def]
                 id TEXT PRIMARY KEY,
                 text TEXT NOT NULL,
                 source TEXT NOT NULL DEFAULT '',
+                -- P-240: whose idea it was, as a CONSTRAINT rather than a string
+                -- comparison in the shell. Two values, or the insert fails.
+                origin_kind TEXT NOT NULL DEFAULT 'her'
+                    CHECK (origin_kind IN ('her', 'person')),
                 status TEXT NOT NULL DEFAULT 'open',
                 created_at TEXT NOT NULL,
                 decided_at TEXT
