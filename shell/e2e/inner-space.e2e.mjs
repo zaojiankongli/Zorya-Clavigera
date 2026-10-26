@@ -1176,6 +1176,34 @@ browser = await chromium.launch({ headless: true });
       'a phone control is under 44px: ' + targets.small.length + ': ' + JSON.stringify(targets.small.slice(0, 8)),
     );
   }
+  // P-275: the same two checks at tablet width -- measured for the first time.
+  await page.setViewportSize({ width: 768, height: 1024 });
+  await page.waitForTimeout(600);
+  const tablet = await page.evaluate(() => {
+    const small = [];
+    let total = 0;
+    for (const el of document.querySelectorAll('button, [role="button"]')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      total += 1;
+      if (r.width < 44 || r.height < 44) small.push({ w: Math.round(r.width), h: Math.round(r.height) });
+    }
+    return {
+      total,
+      small,
+      doc: document.documentElement.scrollWidth,
+      win: window.innerWidth,
+    };
+  });
+  await page.screenshot({ path: path.join(artifacts, 'inner-space-tablet.png') });
+  passed('diag tablet: ' + JSON.stringify({ total: tablet.total, small: tablet.small.length, over: tablet.doc > tablet.win + 1 }));
+  if (tablet.doc > tablet.win + 1) {
+    throw new Error('horizontal overflow at 768px: ' + JSON.stringify(tablet));
+  }
+  if (tablet.small.length !== 0) {
+    throw new Error('a tablet control is under 44px: ' + JSON.stringify(tablet.small.slice(0, 8)));
+  }
+
   await page.setViewportSize({ width: 1280, height: 800 });
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
