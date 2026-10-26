@@ -1253,6 +1253,17 @@ function fmtTime(iso: string): string {
           @click="identityShowOlder = true; loadIdentityHistory()"
         >看更早的版本</button>
       </p>
+      <!-- P-223: widening used to be one-way -- once a person asked for older versions
+           the panel stayed at the wide window forever, with no way back. A control
+           that can only ever grow is not a choice. -->
+      <p v-if="identityShowOlder" class="muted">
+        <button
+          type="button"
+          :disabled="!canOperate"
+          data-testid="identity-show-recent"
+          @click="identityShowOlder = false; loadIdentityHistory()"
+>只看最近 {{ IDENTITY_WINDOW }} 版</button>
+      </p>
       <div v-if="comparison" class="identity-comparison" data-testid="identity-comparison">
         <p class="muted small">
           第 {{ comparison.from_version }} 版 → 第 {{ comparison.to_version }} 版

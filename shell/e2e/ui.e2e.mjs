@@ -690,6 +690,17 @@ async function main() {
       );
     }
     step("the identity window can read older versions on request", true);
+
+    // P-223: and back again -- a window that can only ever grow is not a choice.
+    await page.getByTestId("identity-show-recent").first().click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="identity-version"]').length === 20,
+      { timeout: 20000 },
+    );
+    if ((await page.getByTestId("identity-show-recent").count()) !== 0) {
+      throw new Error("the collapse control must disappear once the window is narrow again");
+    }
+    step("the identity window can go back to the recent versions", true);
     // Revert to the OLDEST listed version (lowest number, last row).
     const oldest = page.locator('[data-testid="identity-version"]').last();
     await oldest.getByTestId("identity-revert").click();
