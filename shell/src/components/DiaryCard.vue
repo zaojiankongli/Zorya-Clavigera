@@ -32,6 +32,9 @@ const expanded = ref(false);
 const lastWrite = ref<string | null>(null);
 
 async function writeNow() {
+  // P-256: a marker set BEFORE any await: if this never appears, the handler
+  // did not run at all -- which is a different bug from a request that failed.
+  lastWrite.value = JSON.stringify({ started: true });
   busy.value = true;
   try {
     const reply = await props.send("diary.write", {}, ["diary.state"]);
@@ -42,6 +45,10 @@ async function writeNow() {
       kind: (reply.payload as { kind?: string | null }).kind ?? null,
     });
     await props.refresh();
+  } catch (cause) {
+    // P-255: a rejected request must be readable too. Without this the
+    // promise rejected into nothing and the card looked simply inert.
+    lastWrite.value = JSON.stringify({ error: String(cause) });
   } finally {
     busy.value = false;
   }
@@ -136,7 +143,7 @@ async function reload() {
       <!-- The empty state says WHY there is no page: an empty day is honestly
            empty (the writer refuses to invent one), so "not written yet" is the
            truthful sentence -- not "loading" and not a made-up entry. -->
-      <p v-if="!today" class="diary-write">
+      <p v-if="!today" class="diary-write" :data-diary-busy="busy ? 'true' : 'false'">
         <button type="button" class="small" :disabled="busy"
           data-testid="diary-write-now" @click="writeNow">写今天这一页</button>
         <span class="muted small">离线时这一页只是记录，不是她写的。</span>

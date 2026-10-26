@@ -1,0 +1,39 @@
+---
+feature: diary-write-no-reply
+status: 定位到根因候选（P-256：处理器跑了，请求没有回音）
+updated: 2026-10-27
+---
+
+# P-256：处理器跑了，请求没有回音
+
+## 1. 一步一步量出来的
+
+| 问题 | 测量 | 结论 |
+|---|---|---|
+| 按钮在不在？ | `button:true` | 在 |
+| 能不能点？ | `busyBefore/After:"false"` | 没被禁用，点得到 |
+| 处理器跑了吗？ | `lastWrite:{"started":true}` | **跑了** |
+| 请求回来了吗？ | 之后既无 `written` 也无 `error` | **没有回音** |
+
+在 `writeNow()` 的**第一个 await 之前**写一个 `{started:true}` 标记，标记出现了 —— 这一条否证了 P-254 的猜测（处理器没跑）。
+真正卡住的是下一行：`await props.send("diary.write" ...)` —— 这个 promise **既不 resolve 也不 reject**。
+
+## 2. 一个可以解释全部现象的假设
+
+旅程用的是冻结的 Core 产物；`diary.write` 是 P-244 才加的命令。若那个产物早于 P-244，Core 根本没有这条命令，
+**不回任何报文**（既不成功也不报错）—— 于是请求永远悬着（本片量到的），`soraTestRpc` 也返回 `undefined`（P-252 量到的）。
+**这条假设还没验证**：要重建冻结产物再跑一次。
+
+## 3. 这一片做成的（永久改进）
+
+- 卡片暴露 `data-diary-busy`（按钮是否在忙）；
+- 卡片暴露 `data-diary-last-write`（Core 的回话或错误）；
+- `writeNow()` 有 catch（失败也可读），以及第一个 await 之前的 started 标记。
+
+三层合起来，让「点了没反应」第一次可以在 DOM 上**分段定位**。
+
+## 4. 边界
+
+- **根因只是候选**：没有重建产物验证；
+- **记录页仍无浏览器证据**；
+- `started` 标记留在生产代码里（诊断用，很小、无副作用）。

@@ -1084,11 +1084,16 @@ browser = await chromium.launch({ headless: true });
     if (summary && before !== "true") summary.click();
     await new Promise((r) => setTimeout(r, 900));
     const button = q('[data-testid="diary-write-now"]');
+    const writeBlock = q('[data-testid="diary-write-now"]')?.parentElement;
+    const busyBefore = writeBlock ? writeBlock.getAttribute("data-diary-busy") : null;
     if (button) button.click();
+    const busyAfter = writeBlock ? writeBlock.getAttribute("data-diary-busy") : null;
     await new Promise((r) => setTimeout(r, 1800));
     const card = q('[data-testid="diary-card"]');
     return {
       lastWrite: card ? card.getAttribute("data-diary-last-write") : null,
+      busyBefore,
+      busyAfter,
       before,
       button: Boolean(button),
       note: Boolean(q('[data-testid="diary-record-note"]')),
