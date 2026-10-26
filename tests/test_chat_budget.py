@@ -256,12 +256,18 @@ async def test_tool_loop_opens_one_attempt_per_request(engine: AsyncEngine) -> N
 async def test_cancelled_request_holds_reservation_as_unknown(engine: AsyncEngine) -> None:
     """A cancel mid-flight may have been billed: hold, never refund."""
 
+    parked = asyncio.Event()
+
     class HangingModel:
         profile_id = "openai-compatible-default"
         supports_tools = False
 
         async def stream(self, *, system, history, user_text, tools=None):  # noqa: ANN001
             yield ModelChunk(text="开", done=False)
+            # P-237: tell the test the loop is parked HERE, mid-stream.
+            # A cancel at this moment is a cancel of a dispatched call; a
+            # cancel earlier is a cancel of a guess.
+            parked.set()
             await asyncio.sleep(30)
             yield ModelChunk(text="", done=True)
 
@@ -271,7 +277,12 @@ async def test_cancelled_request_holds_reservation_as_unknown(engine: AsyncEngin
     )
     cid = await controller._store.create_conversation()
     result = await controller.send(conversation_id=cid, text="讲个长故事")
-    await asyncio.sleep(0.2)
+    # P-237: the 0.2 s here was a guess about prompt-assembly time. Under a
+    # loaded full-suite run the cancel landed BEFORE the stream loop started,
+    # so the row settled instead of holding as unknown (measured: red in two
+    # consecutive full runs, green alone). Wait for the model to say it is
+    # parked mid-stream; that is a fact.
+    await asyncio.wait_for(parked.wait(), timeout=20)
     await controller.cancel(result["run_id"])
     await _wait_terminal(controller._store, result["run_id"])
 
