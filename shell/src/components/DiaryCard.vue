@@ -148,7 +148,7 @@ async function reload() {
           data-testid="diary-write-now" @click="writeNow">写今天这一页</button>
         <span class="muted small">离线时这一页只是记录，不是她写的。</span>
       </p>
-      <p v-else-if="!entries.length" class="muted" data-testid="diary-empty">
+      <p v-if="!today && !entries.length" class="muted" data-testid="diary-empty">
         她还没写过日记。今天没有值得写下来的事，她就不写。
       </p>
 
