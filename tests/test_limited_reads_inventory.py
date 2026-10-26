@@ -180,3 +180,28 @@ def test_capped_reads_really_disclose_nothing() -> None:
         "these are filed as capped-and-silent but do carry a disclosure: "
         f"{offenders}"
     )
+
+DISCLOSURE_KEYS = ("total", "has_more", "cursor", "next_cursor")
+
+
+def _discloses(source: str) -> bool:
+    """P-267: does this handler tell the person the list was capped?"""
+
+    return any(key in source for key in DISCLOSURE_KEYS)
+
+
+def test_a_declared_gap_must_still_be_a_gap() -> None:
+    """The registry must be emptied as fixes land, or it becomes decoration."""
+
+    sources = dict(_limited_reads())
+    names = {name for name, _ in _limited_reads()}
+    fixed = sorted(n for n in CAPPED_UNDISCLOSED if n in names and _discloses(sources[n]))
+    assert not fixed, (
+        "these reads disclose now, so the entry is stale -- delete it: " + repr(fixed)
+    )
+
+def test_the_disclosure_probe_sees_both_shapes() -> None:
+    """A negative control: the probe must say yes and no."""
+
+    assert _discloses('{"total": n}') is True
+    assert _discloses("claims = await ctx.metacog.last_claims(limit=limit)") is False

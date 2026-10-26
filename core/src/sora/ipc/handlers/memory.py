@@ -116,7 +116,16 @@ async def metacog_claims(ctx: Any, envelope: Envelope) -> Envelope:
     if error is not None:
         return error
     claims = await ctx.metacog.last_claims(limit=limit)
-    return make_conversation_event("cognition.state", {"claims": claims})
+    # P-267: a capped list must say what it left out (P-189).
+    total = await ctx.metacog.count_claims()
+    return make_conversation_event(
+        "cognition.state",
+        {
+            "claims": claims,
+            "total": total,
+            "capped": len(claims) < total,
+        },
+    )
 
 
 async def evidence_recent(ctx: Any, envelope: Envelope) -> Envelope:

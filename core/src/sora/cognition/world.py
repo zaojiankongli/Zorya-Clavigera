@@ -203,6 +203,14 @@ class Metacognition:
             "decided_action": action,
         }
 
+    async def count_claims(self) -> int:
+        """P-267: how many exist, so a capped read can say what it left out."""
+
+        async with self._engine.connect() as conn:
+            total = await conn.execute(text("SELECT COUNT(*) FROM confidence_claims"))
+        return int(total.scalar_one() or 0)
+
+
     async def last_claims(self, limit: int = 10) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (
