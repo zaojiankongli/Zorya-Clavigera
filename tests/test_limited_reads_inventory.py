@@ -1,0 +1,139 @@
+"""每一条「有上限的读」都必须说清上限（P-216）。
+
+P-215 把「截断要说」钉进了**模板**。可是截断的另一半在 **Core**：
+handler 里的 `bounded_int(...,"limit")`
+决定了壳最多能拿到几条。一条这样的读如果没有**总数**，
+壳就永远不知道该说「还有多少」——**截断在跨层处重新变得不可见**。
+**截断在跨层处重新变得不可见**。
+
+这一片是一本账：**每条有上限的读必须落在三个桶之一**——
+
+- `HAS_TOTAL`：回复里带真总数（壳因此可以说「还有 N」）；
+- `PAGED`：有游标（`before_seq`/offset），壳可以用「往前翻」而不是「还有 N」；
+- `CAPPED_UNDISCLOSED`：**既没有总数也没有游标**——
+  这是**登记在案的缺口**，每一项都要能说出为什么今天不算账。
+"""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+HANDLERS = ROOT / "core" / "src" / "sora" / "ipc" / "handlers"
+DOC = ROOT / "docs" / "compose" / "spec" / "limited-reads-inventory-20261026.md"
+
+#: Reads whose reply carries a true total. The shell can say 「还有 N 条」.
+HAS_TOTAL = frozenset({"curiosity.list"})
+
+#: Reads with a cursor: the shell pages instead of counting a remainder.
+PAGED = frozenset({"conversation.history"})
+
+#: Reads that are capped and say nothing. Declared, not hidden.
+CAPPED_UNDISCLOSED = frozenset(
+    {
+        "conversation.list",
+        "evidence.recent",
+        "metacog.claims",
+        "memory.search",
+                "project.step.execute",
+        "identity.history",
+    }
+)
+
+BUCKETS = {
+    "HAS_TOTAL": HAS_TOTAL,
+    "PAGED": PAGED,
+    "CAPPED_UNDISCLOSED": CAPPED_UNDISCLOSED,
+}
+
+
+def _limited_reads() -> list[tuple[str, str]]:
+    """(handler function name, source) for every read bounded by a `limit`."""
+
+    found: list[tuple[str, str]] = []
+    for path in sorted(HANDLERS.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        tree = ast.parse(text)
+        for node in ast.walk(tree):
+            if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            limited = False
+            for call in ast.walk(node):
+                if not isinstance(call, ast.Call) or not isinstance(call.func, ast.Name):
+                    continue
+                if call.func.id != "bounded_int" or len(call.args) < 2:
+                    continue
+                key = call.args[1]
+                if isinstance(key, ast.Constant) and key.value == "limit":
+                    limited = True
+            if limited:
+                found.append((node.name, ast.get_source_segment(text, node) or ""))
+    return found
+
+
+def _command_names() -> dict[str, str]:
+    """handler function -> the command string it answers (from HANDLERS tables)."""
+
+    mapping: dict[str, str] = {}
+    for path in sorted(HANDLERS.glob("*.py")):
+        text = path.read_text(encoding="utf-8")
+        for match in re.finditer(r"CommandType\.([A-Z_]+):\s*([a-z_]+),", text):
+            mapping.setdefault(match.group(2), match.group(1))
+    protocol = (ROOT / "core" / "src" / "sora" / "protocol" / "messages.py").read_text(
+        encoding="utf-8"
+    )
+    values = dict(re.findall(r'^    ([A-Z_]+) = "([a-z0-9_.]+)"', protocol, re.M))
+    return {func: values.get(const, const).lower() for func, const in mapping.items()}
+
+
+def test_every_limited_read_is_in_a_bucket() -> None:
+    names = _command_names()
+    read_names = {func for func, _source in _limited_reads()}
+    commands = {names.get(func, func) for func in read_names}
+    classified = set().union(*BUCKETS.values())
+    unclassified = sorted(commands - classified)
+    assert not unclassified, (
+        "these reads are capped and nobody said whether the cap is disclosed:"
+        f" {unclassified}"
+    )
+
+
+def test_the_buckets_do_not_overlap_and_hold_no_stale_entries() -> None:
+    seen: dict[str, str] = {}
+    for name, bucket in BUCKETS.items():
+        for command in bucket:
+            assert command not in seen, f"{command} in both {seen[command]} and {name}"
+            seen[command] = name
+    names = _command_names()
+    commands = {names.get(func, func) for func, _source in _limited_reads()}
+    gone = sorted(command for command in seen if command not in commands)
+    assert not gone, f"these reads no longer exist: {gone}"
+
+
+def test_has_total_really_carries_a_total() -> None:
+    names = _command_names()
+    for func, source in _limited_reads():
+        if names.get(func, func) not in HAS_TOTAL:
+            continue
+        assert "_total" in source, f"{func} is filed as HAS_TOTAL but has no total"
+
+
+def test_paged_really_has_a_cursor() -> None:
+    names = _command_names()
+    for func, source in _limited_reads():
+        if names.get(func, func) not in PAGED:
+            continue
+        assert "before_seq" in source, f"{func} is filed as PAGED but takes no cursor"
+
+
+def test_the_document_lists_the_backlog() -> None:
+    doc = DOC.read_text(encoding="utf-8")
+    total = len(HAS_TOTAL) + len(PAGED) + len(CAPPED_UNDISCLOSED)
+    assert f"有上限的读：{total} 条" in doc
+    assert f"HAS_TOTAL：{len(HAS_TOTAL)} 条" in doc
+    assert f"PAGED：{len(PAGED)} 条" in doc
+    assert f"CAPPED_UNDISCLOSED：{len(CAPPED_UNDISCLOSED)} 条" in doc
+    for command in sorted(CAPPED_UNDISCLOSED):
+        assert command in doc, f"the backlog must name {command}"
