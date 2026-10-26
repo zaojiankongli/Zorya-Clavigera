@@ -16,9 +16,35 @@ import os
 import tempfile
 from pathlib import Path
 
+import pytest
+
 from sora.scratch import force_scratch_outside
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+@pytest.fixture(autouse=True)
+def _restore_scratch_env():
+    """P-231: `force_scratch_outside` installs TMP/TEMP/TMPDIR for real.
+
+    It is meant for scripts, where the process ends right after. In a TEST process the
+    side effect outlives the test: `test_temp_root` then runs with TMPDIR pointing at the
+    profile scratch root, its child pytest picks that up (CPython checks TMPDIR before
+    TEMP on Windows), and the fence test goes red -- in full-suite order only.
+
+    Measured 2026-10-26: green alone, red after this file. Restore instead of leaking.
+    """
+    saved_env = {name: os.environ.get(name) for name in ("TMP", "TEMP", "TMPDIR")}
+    saved_tempdir = tempfile.tempdir
+    try:
+        yield
+    finally:
+        for name, value in saved_env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
+        tempfile.tempdir = saved_tempdir
 
 
 def test_it_never_returns_a_path_inside_the_repository() -> None:
