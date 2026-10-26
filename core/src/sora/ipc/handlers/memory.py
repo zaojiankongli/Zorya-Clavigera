@@ -136,8 +136,14 @@ async def evidence_recent(ctx: Any, envelope: Envelope) -> Envelope:
         return error
     # Citable only: evidence the user forgot stays in the raw ledger for
     # management but must not be pickable as the ground for new work.
-    items = await ctx.cognition.recent_citable_evidence(conversation_id=cid, limit=limit)
-    return make_conversation_event("evidence.recent", {"items": items})
+    # P-228: ask for one more than we show, so the picker can say whether the list
+    # it offers is everything. Same shape as memory.search (P-217).
+    items = await ctx.cognition.recent_citable_evidence(conversation_id=cid, limit=limit + 1)
+    more = len(items) > limit
+    items = items[:limit]
+    return make_conversation_event(
+        "evidence.recent", {"items": items, "more": more, "shown": len(items)}
+    )
 
 
 async def agreement_list(ctx: Any, envelope: Envelope) -> Envelope:

@@ -183,6 +183,8 @@ type CitableEvidence = {
 };
 const nextStepSource = ref("");
 const citableSources = ref<CitableEvidence[]>([]);
+// P-228: whether the picker is showing a slice.
+const citableMore = ref(false);
 const busy = ref(false);
 const error = ref("");
 // D2.1: "共同项目" and "她的作品" are different lists to a user, so the filter
@@ -605,6 +607,9 @@ async function loadCitableSources() {
       { conversation_id: props.conversationId, limit: PROJECT_LIMITS.evidence },
       ["evidence.recent"],
     );
+    // P-228: Core answers from a limit+1 read, so the picker can say whether the
+    // list it offers is everything.
+    citableMore.value = Boolean(reply.payload.more);
     citableSources.value = (reply.payload.items as CitableEvidence[]) ?? [];
   } catch {
     // The picker being empty is the honest state, not an error banner: with no
@@ -884,6 +889,11 @@ onMounted(() => {
                 {{ item.snippet || item.kind }} · {{ item.occurred_at.slice(5, 16) }}
               </option>
             </select>
+            <p v-if="citableSources.length" class="muted small" data-testid="evidence-shown">
+              显示 {{ citableSources.length }} 条可选来源
+              <span v-if="citableMore">，更早的没列出</span>
+              <span v-else data-testid="evidence-complete">，已经是这段对话的全部</span>。
+            </p>
             <p v-if="conversationId && !citableSources.length" class="muted">
               这段对话里还没有可引用的来源；没有来源她就只能空着手。
             </p>

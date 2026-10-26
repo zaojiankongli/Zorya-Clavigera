@@ -29,7 +29,7 @@ HAS_TOTAL = frozenset({"curiosity.list"})
 
 #: Reads that answer "were there more than you showed?" without pretending to know the
 #: exact total (P-217): the store is asked for one more than the display cap.
-HAS_MORE_FLAG = frozenset({"memory.search", "identity.history"})
+HAS_MORE_FLAG = frozenset({"memory.search", "identity.history", "evidence.recent"})
 
 #: Reads with a cursor: the shell pages instead of counting a remainder.
 PAGED = frozenset({"conversation.history", "project.step.execute"})
@@ -38,7 +38,6 @@ PAGED = frozenset({"conversation.history", "project.step.execute"})
 CAPPED_UNDISCLOSED = frozenset(
     {
         "conversation.list",
-        "evidence.recent",
         "metacog.claims",
             }
 )

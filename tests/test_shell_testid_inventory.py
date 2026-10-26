@@ -139,7 +139,9 @@ STATIC_ONLY = frozenset(
         "goal-done-criterion",
         "diary-record-note",
     
-    "step-complete",}
+    "step-complete",    "evidence-shown",
+    "evidence-complete",
+}
 )
 
 UNCOVERED = frozenset({"step-cancel-confirm"})
