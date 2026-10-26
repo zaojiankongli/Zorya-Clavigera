@@ -76,3 +76,18 @@ options 在第三位。我把 { timeout: 20000 } 放在第二位，于是它被�
 
 又一次撤掉，旅程回到 48 步全绿。下一片的第一件事：**在点完之后把 diary.state 的 payload 打出来**
 （或读卡片 innerText 判断它说的是「还没写过」还是「已有页」），再决定往哪边修。
+
+## 9. 第七次尝试（P-252）：`soraTestRpc("diary.write")` 返回 undefined
+
+按上一轮的计划，唯一要回答的问题是「点完之后 Core 回了什么」。于是改成直接问 RPC：
+`window.soraTestRpc("diary.write", {})`。
+
+**结果是 `undefined`**——旅程当场以 `diary.write answered undefined` 失败。
+
+这说明**测试用的 RPC 钩子不代理这条命令**（或它对未列入的命令不返回报文），
+而不是命令本身坏了（P-245 的单测仍证明它能写记录页）。
+
+又一次撤掉，旅程回到 48 步全绿。
+
+**下一片的正确通道**：不要用 `soraTestRpc` 问这条命令，而是**监听壳自己的 `diary.state` 事件**
+（或直接读卡片 innerText，看它说「还没写过」还是「已有页」）。
