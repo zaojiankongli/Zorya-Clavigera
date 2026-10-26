@@ -649,6 +649,15 @@ async function main() {
     await history.waitFor({ timeout: 20000 });
     await page.locator('[data-testid="identity-refresh"]').click();
     await page.locator('[data-testid="identity-version"]').first().waitFor({ timeout: 20000 });
+    // P-221: the panel says how many versions it is showing, and whether Core
+    // said there were more. The old sentence guessed from the list length.
+    const shownVersions = page.getByTestId("identity-shown");
+    await shownVersions.waitFor({ timeout: 20000 });
+    const shownText = await shownVersions.innerText();
+    if (!/显示 \d+ 版/.test(shownText)) {
+      throw new Error("the identity panel must say how many versions it shows: " + shownText);
+    }
+    step("the identity history says how many versions it is showing", true);
     const versions = await page.locator('[data-testid="identity-version"]').count();
     if (versions < 2) {
       throw new Error("the history is missing versions: " + versions);
