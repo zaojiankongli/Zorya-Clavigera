@@ -115,9 +115,9 @@ async def metacog_claims(ctx: Any, envelope: Envelope) -> Envelope:
     limit, error = bounded_int(envelope.payload, "limit", default=DEFAULT_LIMIT)
     if error is not None:
         return error
-    claims = await ctx.metacog.last_claims(limit=limit)
     # P-267: a capped list must say what it left out (P-189).
-    total = await ctx.metacog.count_claims()
+    # P-268: rows and total come from ONE transaction, so they cannot disagree.
+    claims, total = await ctx.metacog.claims_page(limit=limit)
     return make_conversation_event(
         "cognition.state",
         {

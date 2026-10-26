@@ -203,13 +203,35 @@ class Metacognition:
             "decided_action": action,
         }
 
-    async def count_claims(self) -> int:
-        """P-267: how many exist, so a capped read can say what it left out."""
+    async def claims_page(self, limit: int = 10) -> tuple[list[dict[str, Any]], int]:
+        """
+        P-268: the rows AND the total, read in one transaction.
 
-        async with self._engine.connect() as conn:
-            total = await conn.execute(text("SELECT COUNT(*) FROM confidence_claims"))
-        return int(total.scalar_one() or 0)
+        P-267 counted separately, so a write between the two statements could make
+        the disclosed total disagree with the list it describes. One transaction
+        removes that window.
+        """
 
+        async with self._engine.begin() as conn:
+            total = int(
+                (await conn.execute(text("SELECT COUNT(*) FROM confidence_claims"))).scalar_one()
+                or 0
+            )
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT claim_id, probability_band, evidence_quality,
+                               decided_action, target_ref, created_at
+                        FROM confidence_claims
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": limit},
+                )
+            ).all()
+        return [dict(row._mapping) for row in rows], total
 
     async def last_claims(self, limit: int = 10) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
