@@ -114,6 +114,14 @@ const env = {
   TMPDIR: scratch,
 };
 delete env.SORA_MIMO_API_KEY;
+// P-265: with no model at all her diary can only be a RECORD. The flag switches
+// this journey into that profile, so the record note can be proven in a browser.
+if ((process.env.SORA_E2E_ZERO_MODEL || '').trim() === '1') {
+  env.SORA_MODEL_PROFILE = 'offline-v1';
+  delete env.SORA_OPENAI_API_KEY;
+  delete env.SORA_OPENAI_MODEL;
+  delete env.SORA_OPENAI_BASE_URL;
+}
 const processes = [];
 let browser;
 let page;
@@ -1129,7 +1137,19 @@ browser = await chromium.launch({ headless: true });
   // P-262: the page is there (asserted above), but NOT labelled a record yet. That is a
   // fact about the page Core wrote, so it is printed rather than asserted: P-209 s record
   // note is still unproven in the browser.
-  passed("diag page: isRecord=" + card.isRecord + " kind=" + card.kind + " answer=" + card.raw);
+  const zeroModel = (process.env.SORA_E2E_ZERO_MODEL || '').trim() === '1';
+  if (zeroModel) {
+    // P-209: with no model the page is a RECORD, and the card must say so.
+    if (card.kind !== 'record') {
+      throw new Error('with no model the page must be a record, got ' + card.kind);
+    }
+    if (!card.isRecord) {
+      throw new Error('a record page must say so on the card');
+    }
+    passed('with no model at all, the page is a labelled record');
+  } else {
+    passed('diag page: isRecord=' + card.isRecord + ' kind=' + card.kind);
+  }
   passed("asking for today's page answers and shows today's page, in the browser");
 
 
