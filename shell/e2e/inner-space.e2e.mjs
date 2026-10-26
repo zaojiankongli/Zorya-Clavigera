@@ -1169,11 +1169,11 @@ browser = await chromium.launch({ headless: true });
     return { total, small };
   });
   passed('diag touch: ' + JSON.stringify({ total: targets.total, small: targets.small.length }) + ' ' + JSON.stringify(targets.small.slice(0, 6)));
-  // P-273 keeps it from growing: 15 of 19 controls are under 44px today. That is a
-  // registered gap, not a fixed one -- but the number may not get worse.
-  if (targets.small.length > 15) {
+  // P-274: 15 went to 0. The pin is now a floor, not a ceiling: any control under
+  // 44px at phone width turns this red.
+  if (targets.small.length !== 0) {
     throw new Error(
-      'touch targets under 44px grew to ' + targets.small.length + ': ' + JSON.stringify(targets.small.slice(0, 8)),
+      'a phone control is under 44px: ' + targets.small.length + ': ' + JSON.stringify(targets.small.slice(0, 8)),
     );
   }
   await page.setViewportSize({ width: 1280, height: 800 });
