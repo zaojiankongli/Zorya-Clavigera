@@ -1113,6 +1113,7 @@ browser = await chromium.launch({ headless: true });
       raw: el ? el.getAttribute('data-diary-last-write') : null,
       hasPage: Boolean(document.querySelector('[data-testid="diary-today"]')),
       isRecord: Boolean(document.querySelector('[data-testid="diary-record-note"]')),
+      kind: (document.querySelector('[data-testid="diary-today"]') || {}).getAttribute?.("data-source-kind") ?? null,
     };
   });
   const answer = JSON.parse(card.raw);
@@ -1128,7 +1129,7 @@ browser = await chromium.launch({ headless: true });
   // P-262: the page is there (asserted above), but NOT labelled a record yet. That is a
   // fact about the page Core wrote, so it is printed rather than asserted: P-209 s record
   // note is still unproven in the browser.
-  passed("diag page: isRecord=" + card.isRecord + " answer=" + card.raw);
+  passed("diag page: isRecord=" + card.isRecord + " kind=" + card.kind + " answer=" + card.raw);
   passed("asking for today's page answers and shows today's page, in the browser");
 
 

@@ -132,7 +132,7 @@ async function reload() {
       <p v-if="today && today.source_kind === DIARY_KIND_RECORD" class="diary-record-note" data-testid="diary-record-note">
         这一页只是记录：今天没有可用的模型，她没有写，是她今天做过的事。
       </p>
-      <article v-if="today" class="diary-entry" data-testid="diary-today">
+      <article v-if="today" class="diary-entry" data-testid="diary-today" :data-source-kind="today.source_kind">
         <p class="diary-head">
           {{ today.day }} · {{ today.stage }} · {{ today.mood }}
           <span v-if="today.activity && today.activity !== '—'"> · {{ today.activity }}</span>
