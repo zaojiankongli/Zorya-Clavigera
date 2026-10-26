@@ -205,3 +205,33 @@ def test_the_disclosure_probe_sees_both_shapes() -> None:
 
     assert _discloses('{"total": n}') is True
     assert _discloses("claims = await ctx.metacog.last_claims(limit=limit)") is False
+
+
+def _overshoots(source: str) -> bool:
+    """P-269: does this read ask for one more than it shows, then decide from that?"""
+
+    asks_more = "limit + 1" in source or "limit+1" in source
+    decides = "has_more" in source or "more = len(" in source or "capped" in source
+    return asks_more and decides
+
+
+def test_a_more_flag_reads_one_more_than_it_shows() -> None:
+    """P-269: `has_more` must come from the SAME read as the list (P-217/P-268)."""
+
+    sources = dict(_limited_reads())
+    names = {name for name, _ in _limited_reads()}
+    missing = sorted(n for n in HAS_MORE_FLAG if n in names and not _overshoots(sources[n]))
+    assert not missing, (
+        "these read their list and their truth in two reads: " + repr(missing)
+    )
+    """A negative control: a two-read list must be rejected by the probe."""
+
+    assert _overshoots("rows = await s.list(limit=limit + 1)\nmore = len(rows) > limit") is True
+    assert _overshoots("rows = await s.list(limit=limit)\nmore = len(rows) > limit") is False
+
+
+def test_the_overshoot_probe_sees_both_shapes() -> None:
+    """A negative control: a two-read list must be rejected by the probe."""
+
+    assert _overshoots("rows = await s.list(limit=limit + 1)\nmore = len(rows) > limit") is True
+    assert _overshoots("rows = await s.list(limit=limit)\nmore = len(rows) > limit") is False
