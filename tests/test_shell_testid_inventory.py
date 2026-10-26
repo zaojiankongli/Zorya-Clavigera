@@ -73,8 +73,7 @@ NO_HARDWARE_OR_PROFILE = frozenset({
     "vault-rekey-notice",
     "diary-entry",
     "diary-refresh",
-    "diary-today",
-})
+    })
 
 #: The behaviour IS exercised by a journey, but through the parent hook or through
 #: visible text. These are candidates for a later hook-based rewrite (P-183 did five).
@@ -137,14 +136,12 @@ STATIC_ONLY = frozenset(
         "diary-get-entry",
         "chat-older",
         "goal-done-criterion",
-        "diary-record-note",
-    
+            
     "step-complete",    "evidence-complete",
     "evidence-no-scope",
     "evidence-empty",
     "thread-complete",
-    "diary-write-now",
-    "diary-detail",
+        "diary-detail",
 }
 )
 
