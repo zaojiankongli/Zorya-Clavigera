@@ -14728,3 +14728,24 @@ P-57 让「一条消息的时间在刷新前后不变」✓，但**只覆盖了�
 验证** ✗——修的是「两个来源」这层 ✓，旅程那条断言仍然只是**比较分钟字符串** ✓，它现在应当恒定成立 ✓，但本片**没有跑足够多次**来证明抖动消失 ✗；
 **`stamp` 是出参**（可变字典）✓，不是返回值 ✓——调用方忘了传就静默拿不到戳 ✗；**时区**两边都是 Core 的 UTC ISO 字符串 ✓（渲染层的本地化没有变 ✓）；
 移动端与视觉没做 ✗。
+## 6.432 每条消息事件都要带 Core 的时间戳（2026-10-26，P-235 —— 把家族查成门）
+
+P-57 让「消息时间在刷新前后不变」✓，P-234 补上了**主动开口**那条线 ✓——但那次是**逐条修的** ✗。同一个缺陷族里还有别处没修 ✓，而且**谁写新的发送点谁就
+可能再漏一次** ✗，没有任何东西会提醒 ✗。
+
+**这一片** ✓：**AST 审计**扫出全仓 **9 处** `emit*("conversation.message", {...})` ✓，其中 **5 处不带 `created_at`** ✓——
+`initiative_speaker.py::_write` ✓（P-234 已修 ✓）、**`inner.py::_speak_the_line`** ✓（她心里的那句话 ✓）、**`runs.py::commit_external_exchange`** ✓（omni 通话的助手行 ✓）、
+**`runs.py::_emit_bubble_text`** ✓（分气泡首行 ✓）——**后三处本片修好** ✓；**`runs.py::_send` × 3** ✓（用户消息/延迟/停放的**回声** ✓）**登记为已知缺口** ✓
+（同一个修法 ✓，留到下一片 ✓）。
+
+**门** ✓ `tests/test_conversation_message_stamp.py` ✓：每处以**字面量字典**发送的 `conversation.message` **必须带 `created_at`** ✓；仍缺的登记在 `KNOWN_GAPS` ✓
+（**文件::函数** + 理由 ✓，同一函数多处用 `#2`/`#3` 计数 ✓）；**名单里的每一条都必须仍然存在** ✓——修好了或代码搬走了都会红一次 ✓，逼人回来更新账 ✓；
+外加一条自检 ✓（能识别缺 `created_at` 的字面量 ✓）。
+
+**读数**：门 **3 passed** ✓；与 P-234 的门 + inner 门一起 **10 passed** ✓；索引门 + 本片门 **7 passed** ✓；进度索引 **239 rows** ✓；`DOC_CLAIMS_OK` ✓；
+ruff 全范围 **All checks passed** ✓；全量 pytest **3918 passed, 9 skipped, 1 红**（`test_chat_budget.py::test_cancelled_request_holds_reservation_as_unknown`，**顺序依赖**：单跑该文件 7 passed、单跑该用例 1 passed，全量才红——`test_chat_budget.py` 本身不在本片改动范围内）。**负对照** ✓：把 `inner.py` 那行的 `created_at` 删掉 → 门当场红 ✓
+（`['inner.py::_speak_the_line']`✓）；还原后 10 passed ✓。
+
+**边界**：**三条用户消息回声仍是缺口** ✗——它们是同一种修法 ✓，本片只登记未修 ✗；**门只认字面量字典** ✗——payload 先存进变量再发送的写法**扫不到** ✓
+（当前没有这种写法 ✓，但没人拦着 ✗）；**没有验证「事件带戳」之后浏览器里真的不变** ✗——这是修「一个事实一个来源」✓，不是修渲染 ✗；**没有审计非
+`conversation.message` 的事件**（`conversation.delta` 等）✗；移动端与视觉没做 ✗。

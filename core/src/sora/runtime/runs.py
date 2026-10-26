@@ -694,6 +694,7 @@ class RunController:
                 modality="call",
                 produced_by="human-input",
             )
+            _omni_stamp: dict[str, str] = {}
             assistant_msg = await self._store.insert_message(
                 conversation_id=conversation_id,
                 role="assistant",
@@ -701,6 +702,7 @@ class RunController:
                 status=MessageStatus.COMPLETE.value,
                 modality="call",
                 produced_by="omni-realtime",
+                stamp=_omni_stamp,
             )
             committed = await self._commit_user_turn(
                 conversation_id=conversation_id,
@@ -717,6 +719,7 @@ class RunController:
                     "content": assistant_content,
                     "status": MessageStatus.COMPLETE.value,
                     "source": "omni_realtime",
+                    "created_at": _omni_stamp.get("created_at"),
                 },
             )
             return {
@@ -1605,12 +1608,14 @@ class RunController:
             if not burst["open"]:
                 # First text after a separator: the follow-up bubble is born
                 # here (typing indicator, then her beat before it fills in).
+                _burst_stamp: dict[str, str] = {}
                 row = await self._store.insert_message(
                     conversation_id=conversation_id,
                     role="assistant",
                     content="",
                     status=MessageStatus.STREAMING.value,
                     run_id=run_id,
+                    stamp=_burst_stamp,
                 )
                 burst["id"] = row
                 burst["text"] = ""
@@ -1630,6 +1635,7 @@ class RunController:
                         "content": "",
                         "status": MessageStatus.STREAMING.value,
                         "run_id": run_id,
+                        "created_at": _burst_stamp.get("created_at"),
                     },
                 )
             gap = burst["next_at"] - time.monotonic()

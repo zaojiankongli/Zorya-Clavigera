@@ -146,12 +146,16 @@ async def _speak_the_line(ctx: Any, envelope: Envelope, thought_id: str) -> None
         line = str(thought.get("content") or "")
         if not line:
             return
+        # P-235: the row stamp rides along, so the live bubble and the reloaded
+        # history read the same minute (P-57/P-234 class).
+        stamp: dict[str, str] = {}
         message_id = await ctx.conversations.insert_message(
             conversation_id=conversation_id,
             role="assistant",
             content=line,
             status="complete",
             produced_by="inner",
+            stamp=stamp,
         )
         await ctx.emit(
             "conversation.message",
@@ -161,6 +165,7 @@ async def _speak_the_line(ctx: Any, envelope: Envelope, thought_id: str) -> None
                 "role": "assistant",
                 "content": line,
                 "status": "complete",
+                "created_at": stamp.get("created_at"),
             },
         )
     except Exception:  # noqa: BLE001 - a gesture must not fail on the speech
