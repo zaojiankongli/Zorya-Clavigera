@@ -28,7 +28,7 @@ const props = defineProps<{
   // P-196: take me to that line in the conversation.
   jumpToMessage?: (seq: number) => void;
   // P-203: 她想知道的事. The person can say "ask it" or "not now"; nobody else writes it.
-  curiosities?: { id: string; text: string; source: string; created_at: string }[];
+  curiosities?: { id: string; text: string; source: string; created_at: string; origin?: string }[];
   curiosityTotal?: number;
   // P-207: the last sweep, or null when she has never looked.
   curiositySweepAt?: string | null;
@@ -1058,6 +1058,12 @@ function fmtTime(iso: string): string {
       <ul v-if="curiosities.length">
         <li v-for="question in curiosities" :key="question.id" data-testid="curiosity-item">
           <span>{{ question.text }}</span>
+          <!-- P-239: whose idea it was. Core decides the origin; the panel only
+               renders it. A queue that cannot say this reads like one voice.
+          -->
+          <span class="muted small" :data-testid="'curiosity-origin-' + question.id">
+            {{ question.origin === "person" ? "你提的" : "她想到的" }}
+          </span>
           <button
             type="button"
             class="small"

@@ -294,6 +294,15 @@ async def presence_status(ctx: Any, _envelope: Envelope) -> Envelope:
     )
 
 
+def _curiosity_origin(row: dict[str, Any]) -> str:
+    """P-239: person when the question came from the person, else her.
+
+    A queue that cannot say whose idea a question was reads like one voice.
+    """
+    source = str(row.get("source") or "")
+    return "person" if source == "person" else "her"
+
+
 async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
     """P-203: the questions she is holding, oldest first."""
 
@@ -303,6 +312,10 @@ async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
     if error is not None:
         return error
     rows = await ctx.curiosity.list_open(limit=limit)
+    # P-239: whose idea was it. The row carries `source` (a producer rule id or
+    # "person"); the panel should not have to parse that string, so the ORIGIN
+    # is decided here, once.
+    rows = [{**row, "origin": _curiosity_origin(row)} for row in rows]
     total = await ctx.curiosity.count_open()
     # P-213: the OTHER half. A queue that only shows what is still open hides the two
     # decisions the person already made -- "she asked it" and "I said not now" are the

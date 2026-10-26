@@ -742,6 +742,14 @@ browser = await chromium.launch({ headless: true });
     { timeout: 20000 },
   );
   passed("a question the person hands her joins the queue");
+  // P-239: and it says WHOSE idea it was -- the person's own addition, not hers.
+  const originChip = page.getByTestId("curiosity").locator('[data-testid^="curiosity-origin-"]');
+  await originChip.first().waitFor({ timeout: 20000 });
+  const origins = await originChip.allInnerTexts();
+  if (!origins.some((text) => text.trim() === "你提的")) {
+    throw new Error("the queue must say which questions came from the person: " + origins.join(","));
+  }
+  passed("a question the person added is marked as theirs");
   // P-214: the decided half has its own cap -- seed eleven and check the count.
   await page.evaluate(async () => {
     for (let index = 0; index < 11; index += 1) {
