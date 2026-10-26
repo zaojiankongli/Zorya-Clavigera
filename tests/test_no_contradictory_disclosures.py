@@ -35,3 +35,12 @@ def test_the_fact_based_line_survives() -> None:
     assert '<span v-if="identityMore">' in panel, (
         "the \"more\" half must come from Core, not from the list length"
     )
+
+def test_the_offer_to_read_more_follows_the_fact() -> None:
+    """P-224: the button used to appear whenever the list looked full."""
+
+    panel = PANEL.read_text(encoding="utf-8")
+    assert '<p v-if="identityMore && !identityShowOlder"' in panel
+    assert "identityHistory.length >= IDENTITY_WINDOW && !identityShowOlder" not in panel, (
+        "list length is a guess, not a fact about whether Core has more"
+    )

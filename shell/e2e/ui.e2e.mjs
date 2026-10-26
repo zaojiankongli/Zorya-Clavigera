@@ -700,7 +700,22 @@ async function main() {
     if ((await page.getByTestId("identity-show-recent").count()) !== 0) {
       throw new Error("the collapse control must disappear once the window is narrow again");
     }
-    step("the identity window can go back to the recent versions", true);
+    // P-224: with every version already read, the fact says there is no more -- so the
+    // button that offers more must be gone (it used to appear whenever the list looked full).
+    await page.getByTestId("identity-show-older").first().click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="identity-version"]').length > 20,
+      { timeout: 20000 },
+    );
+    if ((await page.getByTestId("identity-show-older").count()) !== 0) {
+      throw new Error("the offer to read more must disappear once nothing is left");
+    }
+    step("the offer to read more disappears when there is no more", true);
+    await page.getByTestId("identity-show-recent").first().click();
+    await page.waitForFunction(
+      () => document.querySelectorAll('[data-testid="identity-version"]').length === 20,
+      { timeout: 20000 },
+    );
     // Revert to the OLDEST listed version (lowest number, last row).
     const oldest = page.locator('[data-testid="identity-version"]').last();
     await oldest.getByTestId("identity-revert").click();

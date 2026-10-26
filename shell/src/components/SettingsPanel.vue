@@ -1245,7 +1245,9 @@ function fmtTime(iso: string): string {
         显示 {{ identityHistory.length }} 版
         <span v-if="identityMore">，还有更早的没列出</span>。
       </p>
-      <p v-if="identityHistory.length >= IDENTITY_WINDOW && !identityShowOlder" class="muted">
+      <!-- P-224: the button appears because Core SAID there is more (the same limit+1
+           read that feeds the shown line), not because the list looks full. -->
+      <p v-if="identityMore && !identityShowOlder" class="muted">
         <button
           type="button"
           :disabled="!canOperate"
