@@ -1243,7 +1243,10 @@ function fmtTime(iso: string): string {
       </ul>
       <p v-if="identityHistory.length" class="muted small" data-testid="identity-shown">
         显示 {{ identityHistory.length }} 版
-        <span v-if="identityMore">，还有更早的没列出</span>。
+        <span v-if="identityMore">，还有更早的没列出</span>
+        <!-- P-225: the OTHER half. Until now "no button" was the only way to know the
+             list was complete -- silence meant both "no more" and "not read yet". -->
+        <span v-else data-testid="identity-complete">，已经是最早的一版了</span>。
       </p>
       <!-- P-224: the button appears because Core SAID there is more (the same limit+1
            read that feeds the shown line), not because the list looks full. -->

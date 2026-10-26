@@ -711,6 +711,14 @@ async function main() {
       throw new Error("the offer to read more must disappear once nothing is left");
     }
     step("the offer to read more disappears when there is no more", true);
+    // P-225: and it SAYS so -- silence used to mean both "no more" and "not read yet".
+    const complete = page.getByTestId("identity-complete");
+    await complete.first().waitFor({ timeout: 20000 });
+    const completeText = await complete.first().innerText();
+    if (!completeText.includes("已经是最早的一版了")) {
+      throw new Error("the panel must say the history is complete: " + completeText);
+    }
+    step("the panel says when the history is complete", true);
     await page.getByTestId("identity-show-recent").first().click();
     await page.waitForFunction(
       () => document.querySelectorAll('[data-testid="identity-version"]').length === 20,
