@@ -62,7 +62,7 @@ async def _setup(tmp_path, *, decided_ago_days: float | None, ask: bool, paused_
     )
     question = "「给阳台做一份换盆计划」要不要接着做？"
     if decided_ago_days is not None:
-        row = await store.add(text_=question, source="derived:goal_paused")
+        row = await store.add(text_=question, source="derived:goal_paused", origin_kind="her")
         assert await store.decide(row["id"], ask=ask) is not None
         # Rewrite decided_at so the test controls the age of the decision.
         from sqlalchemy import text as sql_text

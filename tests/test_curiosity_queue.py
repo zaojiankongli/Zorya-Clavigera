@@ -36,7 +36,7 @@ class _Ctx:
 
 async def test_a_question_is_queued_and_listed(tmp_path) -> None:
     store, engine = await _store(tmp_path)
-    row = await store.add(text_="窗台上的薄荷要不要换盆？", source="life_day")
+    row = await store.add(text_="窗台上的薄荷要不要换盆？", source="life_day", origin_kind="her")
     assert row["status"] == "open"
     listed = await store.list_open()
     assert [item["id"] for item in listed] == [row["id"]]
@@ -47,7 +47,7 @@ async def test_a_question_is_queued_and_listed(tmp_path) -> None:
 async def test_a_blank_question_is_refused(tmp_path) -> None:
     store, engine = await _store(tmp_path)
     with pytest.raises(ValueError):
-        await store.add(text_="   ")
+        await store.add(text_="   ", origin_kind="her")
     reply = await curiosity_add(
         _Ctx(store), Envelope(type="curiosity.add", payload={"text": "  "})
     )
@@ -60,7 +60,7 @@ async def test_a_decided_question_leaves_the_list_and_cannot_decide_again(
     tmp_path,
 ) -> None:
     store, engine = await _store(tmp_path)
-    row = await store.add(text_="要不要问问他周末的安排？")
+    row = await store.add(text_="要不要问问他周末的安排？", origin_kind="her")
     asked = await store.decide(row["id"], ask=True)
     assert asked is not None and asked["status"] == "asked"
     assert await store.list_open() == []
@@ -74,7 +74,7 @@ async def test_a_decided_question_leaves_the_list_and_cannot_decide_again(
 async def test_the_list_carries_the_true_total_not_the_slice(tmp_path) -> None:
     store, engine = await _store(tmp_path)
     for index in range(5):
-        await store.add(text_=f"第 {index} 个问题")
+        await store.add(text_=f"第 {index} 个问题", origin_kind="her")
     reply = await curiosity_list(
         _Ctx(store), Envelope(type="curiosity.list", payload={"limit": 2})
     )

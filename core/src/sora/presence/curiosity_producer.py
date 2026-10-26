@@ -87,7 +87,9 @@ class CuriosityProducer:
             asked_when = asked_at.get(text)
             if asked_when is not None and self._now() - asked_when < timedelta(days=REASK_DAYS):
                 continue
-            row = await self._curiosity.add(text_=text, source=source)
+            row = await self._curiosity.add(
+            text_=text, source=source, origin_kind="her"
+        )
             seen.add(text)
             added.append(row)
         return added

@@ -27,8 +27,8 @@ async def _store(tmp_path):
 
 async def test_the_read_carries_the_decided_rows(tmp_path) -> None:
     store, engine = await _store(tmp_path)
-    asked = await store.add(text_="窗台的薄荷要不要换盆？")
-    dropped = await store.add(text_="今天想不想出门？")
+    asked = await store.add(text_="窗台的薄荷要不要换盆？", origin_kind="her")
+    dropped = await store.add(text_="今天想不想出门？", origin_kind="her")
     assert await store.decide(asked["id"], ask=True) is not None
     assert await store.decide(dropped["id"], ask=False) is not None
 
@@ -47,7 +47,7 @@ async def test_the_read_carries_the_decided_rows(tmp_path) -> None:
 
 async def test_the_decision_is_what_moves_it_across(tmp_path) -> None:
     store, engine = await _store(tmp_path)
-    row = await store.add(text_="要不要问问他周末的安排？")
+    row = await store.add(text_="要不要问问他周末的安排？", origin_kind="her")
 
     class _Ctx:
         curiosity = store

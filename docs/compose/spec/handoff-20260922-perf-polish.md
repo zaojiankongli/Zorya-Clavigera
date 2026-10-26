@@ -14844,3 +14844,19 @@ P-239 让队列说出「你提的／她想到的」✓，但那条判断靠 **`s
 **边界**：**旧库不会有 CHECK** ✗——`_ensure_column` 加的是裸列 ✓（SQLite 不能给已有表加约束 ✓），所以**新库有约束、老库只有回填** ✓（与 P-211 同型 ✓）；
 **`source` 仍是自由文本** ✓（继续存 producer 规则 id 或 `person` ✓，两种含义并存 ✗）；**`her` 是默认值** ✓——任何忘了传 `origin_kind` 的新调用方都会得到
 「她想到的」✓（**默认值选错方向不会报错** ✗）；**没有浏览器证据** ✗（本片只动了数据层与读面 ✓，P-239 的旅程断言仍然覆盖显示 ✓）；移动端与视觉没做 ✗。
+
+## 6.438 `origin_kind` 没有默认值，忘不掉（2026-10-27，P-241 —— 默认值的方向）
+
+P-240 给了列与 CHECK ✓，但参数**有默认值 `her`** ✗——任何忘了传的新调用方都会得到「她想到的」✗。而「她想到的」正是**默认值绝不能去的那个方向** ✓：
+把人的问题记成她的，比反过来更糟 ✓。
+
+**这一片** ✓：`CuriosityStore.add(*, text_, origin_kind, source="")` ✓——**关键字参数、无默认值** ✓，忘传就是 `TypeError` ✓，在**构造期**而不是在使用中暴露 ✓；
+两个生产调用点各自**显式**说出答案 ✓（`curiosity_add` → `person` ✓、producer sweep → `her` ✓）；**门** `test_the_origin_cannot_be_forgotten` ✓ 用 `inspect.signature`
+断言该参数**没有默认值** ✓——有人以后加回默认值，门会红 ✓。
+
+**读数**：本片门 **8 passed** ✓；curiosity 五个文件一起 **26 passed** ✓；索引门 + 本片门 **12 passed** ✓；进度索引 **245 rows** ✓；`DOC_CLAIMS_OK` ✓；
+ruff 全范围 **All checks passed** ✓；全量 pytest **3930 passed, 9 skipped, 2 warnings in 978.41s (0:16:18)**。**负对照** ✓：把默认值 `her` 加回签名 → 门当场红 ✓（「a default here means a caller can silently
+answer the wrong question」✓）；还原后 8 passed ✓。
+
+**边界**：**只守住了这个函数** ✗——其它写库路径（迁移、测试里直接 INSERT）不经过它 ✗；**测试里被批量改了 9 处调用** ✓——都是机械补 `origin_kind="her"` ✓，
+没有逐条核对语义 ✗（它们原本就是「她想到的」✓）；**`source` 仍是自由文本** ✓（P-240 的边界没变 ✓）；**没有浏览器证据** ✗——纯数据层 ✓。

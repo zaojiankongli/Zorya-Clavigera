@@ -39,7 +39,7 @@ def test_there_are_exactly_two_origins() -> None:
 
 async def test_a_question_defaults_to_hers(tmp_path) -> None:
     store, engine = await _store(tmp_path)
-    row = await store.add(text_="要不要换个话题？")
+    row = await store.add(text_="要不要换个话题？", origin_kind="her")
     assert row["origin_kind"] == "her"
     await dispose_engine(engine)
 
@@ -132,3 +132,19 @@ def test_the_read_prefers_the_column() -> None:
     assert _curiosity_origin({"source": "person"}) == "person"
     assert _curiosity_origin({"source": "derived:ritual_missed"}) == "her"
     assert _curiosity_origin({}) == "her"
+
+
+def test_the_origin_cannot_be_forgotten() -> None:
+    """P-241: the parameter has no default, so a caller cannot omit it.
+
+    The default used to be her, which is the one direction a wrong default must
+    not take: forgetting it would attribute the person's own question to her.
+    """
+
+    import inspect
+
+    params = inspect.signature(CuriosityStore.add).parameters
+    assert "origin_kind" in params
+    assert params["origin_kind"].default is inspect.Parameter.empty, (
+        "a default here means a caller can silently answer the wrong question"
+    )

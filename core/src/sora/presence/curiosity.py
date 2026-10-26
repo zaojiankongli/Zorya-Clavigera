@@ -57,9 +57,14 @@ class CuriosityStore:
         return _utc_now()
 
     async def add(
-        self, *, text_: str, source: str = "", origin_kind: str = "her"
+        self, *, text_: str, origin_kind: str, source: str = ""
     ) -> dict[str, Any]:
-        """Queue one question. Empty text is refused: a blank curiosity is not a thought."""
+        """Queue one question. Empty text is refused: a blank curiosity is not a thought.
+
+        P-241: `origin_kind` has NO default. It used to default to "her", which meant
+        a caller could forget it and the queue would quietly attribute the question to
+        her -- the one direction a wrong default must never take.
+        """
 
         line = (text_ or "").strip()
         if not line:
