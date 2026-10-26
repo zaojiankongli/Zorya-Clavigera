@@ -1075,6 +1075,28 @@ browser = await chromium.launch({ headless: true });
   passed("the step she was interrupted in can run again");
   await goTo("相伴");
 
+  // P-253: one measurement, no assertion: what does the card say AFTER a write?
+  await goTo("相伴");
+  const cardDiag = await page.evaluate(async () => {
+    const q = (s) => document.querySelector(s);
+    const summary = q('[data-testid="diary-summary"]');
+    const before = summary ? summary.getAttribute('aria-expanded') : null;
+    if (summary && before !== "true") summary.click();
+    await new Promise((r) => setTimeout(r, 900));
+    const button = q('[data-testid="diary-write-now"]');
+    if (button) button.click();
+    await new Promise((r) => setTimeout(r, 1800));
+    const card = q('[data-testid="diary-card"]');
+    return {
+      before,
+      button: Boolean(button),
+      note: Boolean(q('[data-testid="diary-record-note"]')),
+      today: Boolean(q('[data-testid="diary-today"]')),
+      text: card ? card.innerText.slice(0, 180) : null,
+    };
+  });
+  passed("diag card2: " + JSON.stringify(cardDiag));
+
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
   console.log(`INNER_SPACE_E2E_OK ${report.steps.length} step(s)`);
