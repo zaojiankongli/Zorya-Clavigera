@@ -27,6 +27,10 @@ DOC = ROOT / "docs" / "compose" / "spec" / "limited-reads-inventory-20261026.md"
 #: Reads whose reply carries a true total. The shell can say 「还有 N 条」.
 HAS_TOTAL = frozenset({"curiosity.list"})
 
+#: Reads that answer "were there more than you showed?" without pretending to know the
+#: exact total (P-217): the store is asked for one more than the display cap.
+HAS_MORE_FLAG = frozenset({"memory.search"})
+
 #: Reads with a cursor: the shell pages instead of counting a remainder.
 PAGED = frozenset({"conversation.history"})
 
@@ -36,7 +40,6 @@ CAPPED_UNDISCLOSED = frozenset(
         "conversation.list",
         "evidence.recent",
         "metacog.claims",
-        "memory.search",
                 "project.step.execute",
         "identity.history",
     }
@@ -45,6 +48,7 @@ CAPPED_UNDISCLOSED = frozenset(
 BUCKETS = {
     "HAS_TOTAL": HAS_TOTAL,
     "PAGED": PAGED,
+    "HAS_MORE_FLAG": HAS_MORE_FLAG,
     "CAPPED_UNDISCLOSED": CAPPED_UNDISCLOSED,
 }
 
@@ -120,6 +124,14 @@ def test_has_total_really_carries_a_total() -> None:
         assert "_total" in source, f"{func} is filed as HAS_TOTAL but has no total"
 
 
+def test_a_more_flag_really_asks_for_one_extra() -> None:
+    names = _command_names()
+    for func, source in _limited_reads():
+        if names.get(func, func) not in HAS_MORE_FLAG:
+            continue
+        assert "limit + 1" in source, f"{func} is filed as HAS_MORE_FLAG but reads only limit"
+
+
 def test_paged_really_has_a_cursor() -> None:
     names = _command_names()
     for func, source in _limited_reads():
@@ -130,7 +142,7 @@ def test_paged_really_has_a_cursor() -> None:
 
 def test_the_document_lists_the_backlog() -> None:
     doc = DOC.read_text(encoding="utf-8")
-    total = len(HAS_TOTAL) + len(PAGED) + len(CAPPED_UNDISCLOSED)
+    total = len(HAS_TOTAL) + len(PAGED) + len(HAS_MORE_FLAG) + len(CAPPED_UNDISCLOSED)
     assert f"有上限的读：{total} 条" in doc
     assert f"HAS_TOTAL：{len(HAS_TOTAL)} 条" in doc
     assert f"PAGED：{len(PAGED)} 条" in doc

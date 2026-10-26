@@ -175,6 +175,7 @@ try {
       : text;
     assert.equal(await page.locator(".chat-row.user .chat-body").last().innerText(), expected);
   }
+  let shownChecked = false;
   const memory = page.locator("section").filter({ has: page.getByRole("heading", { name: "设置 · 记忆查看与遗忘" }) });
   // The memory panel is v-show-hidden unless the shell's "记忆" view is selected:
   // driving it from the chat view made every fill() wait for visibility forever.
@@ -187,6 +188,18 @@ try {
     await goTo("记忆");
     await memory.getByPlaceholder("她记得的关于你的事实…").fill(query);
     await memory.getByRole("button", { name: "搜索", exact: true }).click();
+  // P-217: a capped search says how many it showed (and whether there were more).
+  // Only once: the journey searches several times, and one fact needs one step.
+  if (!shownChecked) {
+    shownChecked = true;
+    const shownLine = page.getByTestId("memory-shown");
+    await shownLine.first().waitFor({ timeout: 20000 });
+    const shownText = await shownLine.first().innerText();
+    if (!/显示 \d+ 条/.test(shownText)) {
+      throw new Error("the search must say how many it shows: " + shownText);
+    }
+    passed("a memory search says how many it is showing");
+  }
     await page.waitForFunction(({ expected }) => document.body.innerText.includes(expected), { expected });
   }
   await send("我叫阿策，我喜欢咖啡。");

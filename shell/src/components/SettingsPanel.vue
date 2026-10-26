@@ -494,6 +494,9 @@ const migrationResult = ref<{
 const migrationCopied = ref(false);
 const memoryQuery = ref("");
 const memoryHits = ref<MemoryHit[]>([]);
+// P-217: Core answers from a limit+1 read, so "there were more" is a fact. A capped search
+// that says nothing is the one form of truncation a person hits without any warning.
+const memoryMore = ref(false);
 const memoryNotice = ref<string | null>(null);
 const memoryDetails = ref<Record<string, MemoryExplanation | null>>({});
 const forgetTarget = ref<string | null>(null);
@@ -686,6 +689,7 @@ const searchMemory = () =>
       ["memory.state"],
     );
     memoryHits.value = (msg.payload.hits as MemoryHit[]) ?? [];
+    memoryMore.value = Boolean(msg.payload.more);
   });
 
 function forgetMemory(hit: MemoryHit) {
@@ -1123,6 +1127,9 @@ function fmtTime(iso: string): string {
     <button type="button" :disabled="!canOperate || !memoryQuery.trim()" @click="searchMemory">
       搜索
     </button>
+    <p v-if="memoryHits.length" class="muted small" data-testid="memory-shown">
+      显示 {{ memoryHits.length }} 条<span v-if="memoryMore">，还有更多匹配没列出</span>。
+    </p>
     <ul class="memory-list">
       <li v-for="h in memoryHits" :key="h.id">
         <span class="memory-text">{{ memoryLabel(h) }}</span>

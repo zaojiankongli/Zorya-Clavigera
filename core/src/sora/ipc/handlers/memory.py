@@ -29,11 +29,19 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     limit, error = bounded_int(envelope.payload, "limit", default=8)
     if error is not None:
         return error
-    hits = await ctx.cognition.search_active(q, limit=limit)
+    # P-217: ask for one more than we intend to show. "There were more" is then a FACT
+    # rather than a guess, and a capped search stops being silent -- the rule P-189/P-215/
+    # P-216 kept applying everywhere except here, on the one list a person actually
+    # reaches the cap of.
+    hits = await ctx.cognition.search_active(q, limit=limit + 1)
+    more = len(hits) > limit
+    hits = hits[:limit]
     return make_conversation_event(
         "memory.state",
         {
             "query": q,
+            "more": more,
+            "shown": len(hits),
             "hits": [
                 {
                     "id": a.id,
