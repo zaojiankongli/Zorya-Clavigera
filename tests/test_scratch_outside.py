@@ -31,8 +31,6 @@ def _restore_scratch_env():
     side effect outlives the test: `test_temp_root` then runs with TMPDIR pointing at the
     profile scratch root, its child pytest picks that up (CPython checks TMPDIR before
     TEMP on Windows), and the fence test goes red -- in full-suite order only.
-
-    Measured 2026-10-26: green alone, red after this file. Restore instead of leaking.
     """
     saved_env = {name: os.environ.get(name) for name in ("TMP", "TEMP", "TMPDIR")}
     saved_tempdir = tempfile.tempdir
@@ -45,6 +43,9 @@ def _restore_scratch_env():
             else:
                 os.environ[name] = value
         tempfile.tempdir = saved_tempdir
+
+
+
 
 
 def test_it_never_returns_a_path_inside_the_repository() -> None:

@@ -14673,3 +14673,20 @@ P-229 证明了「空」那一支 ✓，`n > 0` 那一支仍然只有静态门 �
 **边界**：**只修了这一个泄漏点** ✗——没有写门去扫「测试里调用会改进程环境的函数」✗；**`force_scratch_outside` 本身没有恢复选项** ✓——它在脚本里是对的 ✓，
 在测试里靠调用方自律 ✗；**没有定位到「哪些变量会被 CPython 优先读」的完整清单** ✗——本片只按 `scratch.py` 实际设置的五个变量恢复 ✓；**完整环境还不干净** ✗
 ——`tempfile.tempdir` 之外，`SORA_DATA_ROOT` 之类仍由各自 fixture 管 ✓；移动端与视觉没做 ✗。
+## 6.429 改了进程环境的测试，必须能改回去（2026-10-26，P-232 —— 门禁）
+
+P-231 是一次真实的教训 ✓：`test_scratch_outside.py` 调用 `force_scratch_outside()` 把 `TMP`/`TEMP`/`TMPDIR` 与 `tempfile.tempdir` 指到仓库外
+**且没有恢复** ✗——于是 `test_temp_root.py` 在**全量**里红、**单跑**却绿 ✓。那一次是**靠人发现**的 ✗，不是靠门 ✗。
+
+**这一片** ✓：`tests/test_env_mutation_is_restored.py` ✓ 扫描 `tests/*.py` 里的三种**会活过测试**的改动 ✓：裸写 `os.environ[...] = ...` ✓、裸写
+`tempfile.tempdir = ...` ✓、调用 `force_scratch_outside(...)` ✓；同一个文件里必须有**恢复证据** ✓（`monkeypatch.` / `finally:` / `_ENV_SNAPSHOT` /
+带 `yield` 的 autouse fixture ✓）；`monkeypatch.setenv` **不算违规** ✓（pytest 自动还原 ✓），所以 30 个用它改环境的文件不会被误伤 ✓；`conftest.py` 是唯一例外，
+**写清理由** ✓（围栏在导入时跑一次 ✓）；另有两条门 ✓：**扫描器自检** ✓ 与一条**回归守卫** ✓（`test_scratch_outside.py` 必须保留那个 fixture ✓）。
+
+**读数**：门 **3 passed** ✓；同一时刻三个文件一起跑 **26 passed** ✓；索引门 + 本片门 + `test_temp_root` **27 passed** ✓；进度索引 **236 rows** ✓；
+`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3915 passed, 9 skipped, 2 warnings in 707.68s (0:11:47)**。**负对照** ✓：把那个 autouse fixture 删掉 → 门当场红两条 ✓
+（「no way back」✓ +「上一次那个犯人必须还在恢复」✓）；恢复后 3 passed ✓。
+
+**边界**：**只看文本，不看语义** ✗——一个文件里只要出现 `finally:` 就算「有恢复」✓，哪怕那个 `finally` 恢复的是别的东西 ✗；**不覆盖写文件/改 cwd/改 sys.path** ✗
+——这类同样会污染后续测试 ✓，本片没扫 ✗；**`monkeypatch` 之外的第三方恢复库**（如 `pytest-env`）不会被识别成恢复证据 ✗；**没有一个测试去真的「跑两次不同顺序」** ✗
+——门只看静态文本 ✓，顺序依赖本身仍靠全量跑发现 ✗；移动端与视觉没做 ✗。
