@@ -14860,3 +14860,22 @@ answer the wrong question」✓）；还原后 8 passed ✓。
 
 **边界**：**只守住了这个函数** ✗——其它写库路径（迁移、测试里直接 INSERT）不经过它 ✗；**测试里被批量改了 9 处调用** ✓——都是机械补 `origin_kind="her"` ✓，
 没有逐条核对语义 ✗（它们原本就是「她想到的」✓）；**`source` 仍是自由文本** ✓（P-240 的边界没变 ✓）；**没有浏览器证据** ✗——纯数据层 ✓。
+
+## 6.439 每个问题都有来由（2026-10-27，P-242）
+
+`origin` 是**二元的**（`person` / `her`）✓：界面上「她想到的」把 `derived:goal_paused` 与 `derived:ritual_missed` 混成一类 ✗——**人看不出她为什么在这时候想到这个** ✗。
+
+**这一片** ✓：**Core 决定一次** ✓——`curiosity.list` 每条多一个 `origin_reason` ✓：`derived:goal_paused` →「因为那个目标搁了几天」✓、
+`derived:ritual_missed` →「因为那个仪式错过了」✓、**人提的或没有规则 → `None`** ✓（**不发明不存在的来由** ✓）；**壳只负责显示** ✓——小字优先显示
+`origin_reason` ✓，没有时退回「你提的／她想到的」✓；单测钉住三种情形 ✓，旅程钉住「规则产生的那个问题说出了规则」✓。
+
+**一次旅程失败与它的真因** ✓：第一次跑旅程时，**我的新步骤通过** ✓，但后面「刷新后消息时间不变」那条红了 ✗。原因不是时间 ✗——我的步骤**结束时停在
+「记忆」视图** ✓，而后续步骤假定在「相伴」✗，**同一页面的状态被上一步留在别处** ✓。加回 `goTo("相伴")` 后 **48 步全绿** ✓。**旅程步骤必须把它打开的视图关掉** ✓
+（这不是第一次由我本人犯 ✓）。
+
+**读数**：`test_curiosity_origin` **5 passed** ✓；`e2e_inner_space` **47 → 48 步** ✓（`INNER_SPACE_E2E_OK` ✓：「a derived question says which rule produced it」✓）；
+`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；进度索引 **246 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3932 passed, 9 skipped, 2 warnings in 1087.75s (0:18:07)**。
+
+**边界**：**只有两条规则有文案** ✗——将来新增 `derived:*` 规则时，文案表不更新就**静默退回**「她想到的」✗，**没有门检查「每个 producer 规则都有文案」** ✗；
+**文案是中文常量** ✓——与 `persona/initiatives` 的 `TRIGGER_REASONS` 是**两套** ✓，没有共用同一份 ✗；**已决定的那半没有 `origin_reason`** ✗（同 P-239 的边界 ✓）；
+**只有一条旅程断言** ✓——『因为那个目标搁了几天』✓，另一条规则（仪式错过）只有单测覆盖 ✓；移动端与视觉没做 ✗。

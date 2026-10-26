@@ -28,7 +28,15 @@ const props = defineProps<{
   // P-196: take me to that line in the conversation.
   jumpToMessage?: (seq: number) => void;
   // P-203: 她想知道的事. The person can say "ask it" or "not now"; nobody else writes it.
-  curiosities?: { id: string; text: string; source: string; created_at: string; origin?: string }[];
+  curiosities?: {
+    id: string;
+    text: string;
+    source: string;
+    created_at: string;
+    origin?: string;
+    // P-242: why the rule fired, in words -- decided in Core, printed here.
+    origin_reason?: string | null;
+  }[];
   curiosityTotal?: number;
   // P-207: the last sweep, or null when she has never looked.
   curiositySweepAt?: string | null;
@@ -1062,7 +1070,7 @@ function fmtTime(iso: string): string {
                renders it. A queue that cannot say this reads like one voice.
           -->
           <span class="muted small" :data-testid="'curiosity-origin-' + question.id">
-            {{ question.origin === "person" ? "你提的" : "她想到的" }}
+            {{ question.origin_reason || (question.origin === "person" ? "你提的" : "她想到的") }}
           </span>
           <button
             type="button"

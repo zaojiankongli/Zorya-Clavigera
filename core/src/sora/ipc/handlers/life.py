@@ -308,6 +308,25 @@ def _curiosity_origin(row: dict[str, Any]) -> str:
     return "person" if source == "person" else "her"
 
 
+#: P-242: which rule produced a question, in words the panel can print.
+CURIOSITY_REASONS = {
+    "derived:goal_paused": "因为那个目标搁了几天",
+    "derived:ritual_missed": "因为那个仪式错过了",
+}
+
+
+def _curiosity_reason(row: dict[str, Any]) -> str | None:
+    """P-242: the rule behind the question, or None when there was no rule.
+
+    P-240 made whose idea it was a fact; this is the next question a person
+    asks: why then. Only rules are named -- a question the person typed has
+    no rule, and inventing one would be a lie about their own thought.
+    """
+    if _curiosity_origin(row) == "person":
+        return None
+    return CURIOSITY_REASONS.get(str(row.get("source") or ""))
+
+
 async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
     """P-203: the questions she is holding, oldest first."""
 
@@ -320,7 +339,14 @@ async def curiosity_list(ctx: Any, envelope: Envelope) -> Envelope:
     # P-239: whose idea was it. The row carries `source` (a producer rule id or
     # "person"); the panel should not have to parse that string, so the ORIGIN
     # is decided here, once.
-    rows = [{**row, "origin": _curiosity_origin(row)} for row in rows]
+    rows = [
+        {
+            **row,
+            "origin": _curiosity_origin(row),
+            "origin_reason": _curiosity_reason(row),
+        }
+        for row in rows
+    ]
     total = await ctx.curiosity.count_open()
     # P-213: the OTHER half. A queue that only shows what is still open hides the two
     # decisions the person already made -- "she asked it" and "I said not now" are the

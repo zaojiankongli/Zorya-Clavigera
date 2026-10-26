@@ -750,6 +750,27 @@ browser = await chromium.launch({ headless: true });
     throw new Error("the queue must say which questions came from the person: " + origins.join(","));
   }
   passed("a question the person added is marked as theirs");
+  // P-242: a question a RULE produced must say which rule, not just hers.
+  await page.evaluate(async () => {
+    await window.soraTestRpc("curiosity.add", {
+      text: "那个搁着的故事还写吗？",
+      source: "derived:goal_paused",
+      origin_kind: "her",
+    });
+  });
+  await goTo("相伴");
+  await goTo("记忆");
+  await page.waitForFunction(
+    () => {
+      const card = document.querySelector('[data-testid="curiosity"]');
+      return Boolean(card && card.innerText.includes("因为那个目标搁了几天"));
+    },
+    { timeout: 20000 },
+  );
+  passed("a derived question says which rule produced it");
+  // Leave the app where the next steps expect it: the memory view is a detour.
+  await goTo("相伴");
+
   // P-214: the decided half has its own cap -- seed eleven and check the count.
   await page.evaluate(async () => {
     for (let index = 0; index < 11; index += 1) {
