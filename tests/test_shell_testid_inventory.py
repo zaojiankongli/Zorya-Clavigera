@@ -143,6 +143,8 @@ STATIC_ONLY = frozenset(
     "evidence-no-scope",
     "evidence-empty",
     "thread-complete",
+    "diary-write-now",
+    "diary-detail",
 }
 )
 

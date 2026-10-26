@@ -24,6 +24,18 @@ const props = defineProps<{
 }>();
 
 const expanded = ref(false);
+
+// P-244: write today's page on request. Offline this is the RECORD page (P-209),
+// which says so itself -- asking for a page must not pretend she found the words.
+async function writeNow() {
+  busy.value = true;
+  try {
+    await props.send("diary.write", {}, ["diary.state"]);
+    await props.refresh();
+  } finally {
+    busy.value = false;
+  }
+}
 const busy = ref(false);
 
 // P-191: reading one particular day. The answer is Core's, never a local guess: an
@@ -95,7 +107,7 @@ async function reload() {
       <component :is="expanded ? ChevronUp : ChevronDown" :size="14" />
     </button>
 
-    <div v-if="expanded" class="diary-detail">
+    <div v-if="expanded" class="diary-detail" data-testid="diary-detail">
       <p v-if="error" class="diary-error" role="alert">{{ error }}</p>
 
       <!-- P-209: a page written without a model is a RECORD, and says so. Letting it pass
@@ -114,6 +126,11 @@ async function reload() {
       <!-- The empty state says WHY there is no page: an empty day is honestly
            empty (the writer refuses to invent one), so "not written yet" is the
            truthful sentence -- not "loading" and not a made-up entry. -->
+      <p v-if="!today" class="diary-write">
+        <button type="button" class="small" :disabled="busy"
+          data-testid="diary-write-now" @click="writeNow">写今天这一页</button>
+        <span class="muted small">离线时这一页只是记录，不是她写的。</span>
+      </p>
       <p v-else-if="!entries.length" class="muted" data-testid="diary-empty">
         她还没写过日记。今天没有值得写下来的事，她就不写。
       </p>

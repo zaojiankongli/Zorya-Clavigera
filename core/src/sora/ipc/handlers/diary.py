@@ -44,8 +44,35 @@ async def diary_get(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("diary.state", {"entry": entry})
 
 
+async def diary_write(ctx: Any, envelope: Envelope) -> Envelope:
+    """P-244: write today's page now, on the person's request.
+
+    The heartbeat writes it on its own clock; this is the door for I want it now.
+    Offline that page is the day as a record (P-209) -- not her prose, and it says so.
+    """
+
+    writer = getattr(ctx, "diary_writer", None)
+    if writer is None:
+        return make_error("unavailable", "diary writer not initialized")
+    try:
+        entry = await writer.maybe_write()
+    except Exception as exc:  # noqa: BLE001 - a page nobody asked for is not a failure
+        return make_error("diary_error", str(exc))
+    return make_conversation_event(
+        "diary.state",
+        {
+            "written": entry is not None,
+            "entry": entry,
+            "kind": (entry or {}).get("source_kind"),
+        },
+    )
+
+
 HANDLERS: dict[Any, Any] = {
     CommandType.DIARY_TODAY: diary_today,
     CommandType.DIARY_RECENT: diary_recent,
     CommandType.DIARY_GET: diary_get,
+    CommandType.DIARY_WRITE_NOW: diary_write,
 }
+
+

@@ -587,6 +587,7 @@ browser = await chromium.launch({ headless: true });
   await diaryCard.getByTestId("diary-summary").click();
   await diaryCard.getByTestId("diary-get-day").fill("1999-01-01");
   await diaryCard.getByTestId("diary-get-submit").click();
+
   const missing = diaryCard.getByTestId("diary-get-empty");
   await missing.waitFor({ timeout: 20000 });
   if (!(await missing.innerText()).includes("那天她没写")) {

@@ -937,6 +937,8 @@ async def assemble_runtime(
         presence=presence,
         life_day=life_day,
         diary=diary_store,
+        # P-244: the door behind `diary.write` -- the same writer the heartbeat uses.
+        diary_writer=diary_writer,
         curiosity=curiosity,
         curiosity_producer=curiosity_producer,
         curiosity_sweep=curiosity_sweep,

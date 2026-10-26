@@ -75,6 +75,8 @@ class CommandType(StrEnum):
     DIARY_TODAY = "diary.today"
     DIARY_RECENT = "diary.recent"
     DIARY_GET = "diary.get"
+    # P-244: write today's page on request. Offline this is the RECORD page.
+    DIARY_WRITE_NOW = "diary.write"
     LIFE_OVERRIDE_SET = "life.override.set"
     LIFE_OVERRIDE_CLEAR = "life.override.clear"
     LIFE_WORKDAY_SET = "life.workday.set"

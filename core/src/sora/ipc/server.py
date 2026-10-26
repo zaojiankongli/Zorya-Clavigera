@@ -123,6 +123,7 @@ class CoreContext:
         life_day: Any | None = None,
         # her diary (audit G-09): one entry per local day, Core-owned.
         diary: Any | None = None,
+        diary_writer: Any | None = None,
         # P-203: 她想知道的事 (product spec §2).
         curiosity: Any | None = None,
         curiosity_producer: Any | None = None,
@@ -209,6 +210,7 @@ class CoreContext:
         # her-day slice: 「她的一天」 -- read by life.status for the card.
         self.life_day = life_day
         self.diary = diary
+        self.diary_writer = diary_writer
         # P-203: 她想知道的事 -- the queue of questions she has not asked yet.
         self.curiosity = curiosity
         # P-204: the producer that derives questions from rows that already exist.
