@@ -1136,6 +1136,22 @@ browser = await chromium.launch({ headless: true });
   passed("asking for today's page answers and shows today's page, in the browser");
 
 
+  // P-272: a phone-width pass. The repo has said mobile-not-done for sixty slices;
+  // this is the smallest honest start: no horizontal overflow at 390px, captured.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await goTo('相伴');
+  await page.waitForTimeout(600);
+  const overflow = await page.evaluate(() => ({
+    doc: document.documentElement.scrollWidth,
+    win: window.innerWidth,
+  }));
+  await page.screenshot({ path: path.join(artifacts, 'inner-space-mobile.png') });
+  if (overflow.doc > overflow.win + 1) {
+    throw new Error('horizontal overflow at 390px: ' + JSON.stringify(overflow));
+  }
+  passed('at phone width the window does not scroll sideways');
+  await page.setViewportSize({ width: 1280, height: 800 });
+
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
   console.log(`INNER_SPACE_E2E_OK ${report.steps.length} step(s)`);
