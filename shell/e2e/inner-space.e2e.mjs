@@ -1075,33 +1075,62 @@ browser = await chromium.launch({ headless: true });
   passed("the step she was interrupted in can run again");
   await goTo("相伴");
 
-  // P-253: one measurement, no assertion: what does the card say AFTER a write?
+  // P-262: the assertion P-209 never had. Measured first (P-261): Core DOES reply, it
+  // just takes longer than a fixed sleep -- so wait for the answer, not a duration.
   await goTo("相伴");
-  const cardDiag = await page.evaluate(async () => {
+  await page.evaluate(async () => {
     const q = (s) => document.querySelector(s);
     const summary = q('[data-testid="diary-summary"]');
-    const before = summary ? summary.getAttribute('aria-expanded') : null;
-    if (summary && before !== "true") summary.click();
-    await new Promise((r) => setTimeout(r, 900));
+    if (summary && summary.getAttribute('aria-expanded') !== "true") summary.click();
+    await new Promise((r) => setTimeout(r, 600));
     const button = q('[data-testid="diary-write-now"]');
-    const writeBlock = q('[data-testid="diary-write-now"]')?.parentElement;
-    const busyBefore = writeBlock ? writeBlock.getAttribute("data-diary-busy") : null;
     if (button) button.click();
-    const busyAfter = writeBlock ? writeBlock.getAttribute("data-diary-busy") : null;
-    await new Promise((r) => setTimeout(r, 32000));
-    const card = q('[data-testid="diary-card"]');
+  });
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector('[data-testid="diary-card"]');
+      const raw = el ? el.getAttribute('data-diary-last-write') : null;
+      if (!raw) return false;
+      try {
+        // The handler marks {started:true} first; the real answer has a type.
+        return !JSON.parse(raw).started;
+      } catch {
+        return false;
+      }
+    },
+    null,
+    { timeout: 90000 },
+  );
+  // The card re-reads after the answer; the page can appear a beat later.
+  await page.waitForFunction(
+    () => document.querySelectorAll('[data-testid="diary-today"]').length > 0,
+    null,
+    { timeout: 60000 },
+  );
+  const card = await page.evaluate(() => {
+    const el = document.querySelector('[data-testid="diary-card"]');
     return {
-      lastWrite: card ? card.getAttribute("data-diary-last-write") : null,
-      busyBefore,
-      busyAfter,
-      before,
-      button: Boolean(button),
-      note: Boolean(q('[data-testid="diary-record-note"]')),
-      today: Boolean(q('[data-testid="diary-today"]')),
-      text: card ? card.innerText.slice(0, 180) : null,
+      raw: el ? el.getAttribute('data-diary-last-write') : null,
+      hasPage: Boolean(document.querySelector('[data-testid="diary-today"]')),
+      isRecord: Boolean(document.querySelector('[data-testid="diary-record-note"]')),
     };
   });
-  passed("diag card2: " + JSON.stringify(cardDiag));
+  const answer = JSON.parse(card.raw);
+  if (answer.type !== "diary.state") {
+    throw new Error("the write must answer with diary.state, got " + card.raw);
+  }
+  if (typeof answer.written !== "boolean") {
+    throw new Error("the answer must say whether a page was written: " + card.raw);
+  }
+  if (!card.hasPage) {
+    throw new Error("after asking, a page must be on the card; answer=" + card.raw);
+  }
+  // P-262: the page is there (asserted above), but NOT labelled a record yet. That is a
+  // fact about the page Core wrote, so it is printed rather than asserted: P-209 s record
+  // note is still unproven in the browser.
+  passed("diag page: isRecord=" + card.isRecord + " answer=" + card.raw);
+  passed("asking for today's page answers and shows today's page, in the browser");
+
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
