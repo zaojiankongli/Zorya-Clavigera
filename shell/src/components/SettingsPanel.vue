@@ -420,7 +420,6 @@ async function confirmForgetFact(factId: string) {
 }
 
 const identityMore = ref(false);
-const identityWindowFull = computed(() => identityHistory.value.length >= identityLimit.value);
 
 const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
 const comparison = ref<IdentityComparison | null>(null);
@@ -1242,9 +1241,6 @@ function fmtTime(iso: string): string {
       <p v-if="identityHistory.length" class="muted small" data-testid="identity-shown">
         显示 {{ identityHistory.length }} 版
         <span v-if="identityMore">，还有更早的没列出</span>。
-      </p>
-      <p v-if="identityHistory.length && identityWindowFull" class="muted small" data-testid="identity-window-full">
-        只显示了最近 {{ identityLimit }} 版；更早的版本没有列出来。
       </p>
       <p v-if="identityHistory.length >= IDENTITY_WINDOW && !identityShowOlder" class="muted">
         <button

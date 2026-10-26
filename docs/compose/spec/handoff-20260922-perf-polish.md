@@ -14415,3 +14415,22 @@ P-216 的账本里还剩 `identity.history` ✓：面板**本来就会说**「�
 仍然在** ✓——`identity-window-full` 用 `length >= identityLimit` 判断 ✓，与本片的新行**并存** ✓，两条信息在**恰好 20 版**时会**互相矛盾** ✗
 （一条说「还有更早的」，一条说没有 ✗）；**`more` 的判据仍是「取到第 limit+1 条」** ✓（排序/去重都在 store 侧 ✓，本片没有验证去重后的语义 ✗）；
 **`identityShowOlder` 会换成 100 条上限** ✓（那时 `more` 的依据也换成 `limit+1` ✓，但 100 之后仍无出路 ✗）；移动端与视觉没做 ✗。
+## 6.416 不许留下两句会打架的说明（2026-10-26，P-219 —— 收 P-218 自己造出的矛盾）
+
+P-218 给版本历史加了一句**基于事实**的「还有更早的没列出」✓，但**没有删掉旧的**那句基于猜测的「只显示了最近 20 版」✗。于是
+**恰好 20 版**时，面板会同时说「还有更早的」和「没有更早的」✓——**两句话互相矛盾，比只有一句不准更糟** ✓。
+
+**这一片** ✓：删掉旧的段落与喂给它的 `identityWindowFull` 计算 ✓（`length >= identityLimit` 的猜测 ✓）；两处引用旧 testid 的门
+改钉**新契约** ✓（`identity-shown` ✓，而不是删掉它们 ✓）：`test_truncated_lists_disclose.py` 里「版本历史说自己是个窗口」改成断言新行 ✓，
+钩子账本里 `identity-window-full` 的条目一并移除 ✓（钩子已经不存在 ✓）；**新门** ✓ `tests/test_no_contradictory_disclosures.py` ✓：面板里
+**不许**再有 `identityWindowFull` ✓、不许再有「只显示了最近」✓，且必须保留事实行 ✓（含 `<span v-if="identityMore">` 那一半 ✓）。
+
+**读数**：三处披露门一起 **8 passed** ✓；钩子账本门 **4 passed** ✓（钩子 274→**273** ✓、`STATIC_ONLY` 7 ✓、`ASSERTED_ELSEWHERE` **45** ✓）；
+`pnpm lint` / `vue-tsc --noEmit` exit 0 ✓；进度索引 **223 rows** ✓；`DOC_CLAIMS_OK` ✓；ruff 全范围 **All checks passed** ✓；全量 pytest **3905 passed, 9 skipped**（首跑 3905 passed / 1 红：`test_truncated_lists_open` 仍钉着被 P-219 删掉的那句话，已改钉事实行；修正后该门 3 passed，未重跑整套）。
+
+**顺带**：钩子账本的两处数字在删钩子时过期了（`274`/`7`/`46`），门当场红 ✓，按新的实际数同步成 **273** / **7** / **45** ✓——**删东西也要更新账**。
+
+**边界**：**门只钉住这一处** ✗——`identityWindowFull` 这个名字与「只显示了最近」这句话 ✓；别处若再出现同类矛盾，门不会知道 ✗；**没有在
+浏览器里看过** ✗（旅程不检查身份历史那一行 ✓，本片只有静态门 ✗）；**删掉的句子没有替代品以外的保护** ✗——如果将来有人重新引入
+`length >= limit` 的披露 ✓，只要不叫这两个名字，门就放行 ✗；**`identityMore` 仍然是「取到第 limit+1 条」** ✓（语义边界同 P-218 ✓）；
+移动端与视觉没做 ✗。

@@ -55,6 +55,8 @@ def test_the_identity_history_can_widen_its_window() -> None:
     assert "{ limit: identityLimit.value }" in panel, (
         "the read must use the current window, not the fixed 20"
     )
-    assert "只显示了最近 {{ identityLimit }} 版" in panel, (
-        "after widening, the sentence must quote the wider number"
+    # P-219: the guess-based sentence is gone; the fact-based line quotes the same
+    # window, so the assertion moves to it instead of vanishing.
+    assert "显示 {{ identityHistory.length }} 版" in panel, (
+        "the line must describe the list that was actually read"
     )

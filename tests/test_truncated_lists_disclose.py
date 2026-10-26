@@ -45,8 +45,9 @@ def test_the_identity_window_says_it_is_a_window() -> None:
     panel = PANEL.read_text(encoding="utf-8")
     assert "const IDENTITY_WINDOW = 20;" in panel
     assert "const IDENTITY_WINDOW_WIDE = 100;" in panel
-    assert 'data-testid="identity-window-full"' in panel
-    assert "只显示了最近 {{ identityLimit }} 版" in panel
-    assert "只显示了最近 {{ IDENTITY_WINDOW }} 版" not in panel, (
-        "the sentence must follow the widened window, not the original 20"
+    # P-219: the guess-based line is gone; the disclosure is the
+    # shown-N line, whose "more" half comes from Core.
+    assert 'data-testid="identity-shown"' in panel
+    assert "只显示了最近" not in panel, (
+        "P-219: the guess-based sentence is gone -- the shown-N line replaced it"
     )
