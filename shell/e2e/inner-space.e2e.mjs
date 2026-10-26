@@ -1150,6 +1150,32 @@ browser = await chromium.launch({ headless: true });
     throw new Error('horizontal overflow at 390px: ' + JSON.stringify(overflow));
   }
   passed('at phone width the window does not scroll sideways');
+  // P-273: measure touch targets instead of guessing at them.
+  const targets = await page.evaluate(() => {
+    const small = [];
+    let total = 0;
+    for (const el of document.querySelectorAll('button, [role="button"]')) {
+      const r = el.getBoundingClientRect();
+      if (r.width === 0 && r.height === 0) continue;
+      total += 1;
+      if (r.width < 44 || r.height < 44) {
+        small.push({
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          label: (el.innerText || el.getAttribute('data-testid') || '').slice(0, 24),
+        });
+      }
+    }
+    return { total, small };
+  });
+  passed('diag touch: ' + JSON.stringify({ total: targets.total, small: targets.small.length }) + ' ' + JSON.stringify(targets.small.slice(0, 6)));
+  // P-273 keeps it from growing: 15 of 19 controls are under 44px today. That is a
+  // registered gap, not a fixed one -- but the number may not get worse.
+  if (targets.small.length > 15) {
+    throw new Error(
+      'touch targets under 44px grew to ' + targets.small.length + ': ' + JSON.stringify(targets.small.slice(0, 8)),
+    );
+  }
   await page.setViewportSize({ width: 1280, height: 800 });
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
