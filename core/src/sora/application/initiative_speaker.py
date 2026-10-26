@@ -382,6 +382,9 @@ class InitiativeSpeaker:
         reason = reason_for_initiative(item)
         outcome = wanted_outcome_for(item)
         spoken_line, rewritten = await self._compose(item, line, now)
+        # P-234: the row's own stamp, so the live bubble and the reloaded
+        # history cannot disagree about which minute she said it.
+        stamp: dict[str, str] = {}
         message_id = await self._conversations.insert_message(
             conversation_id=conversation_id,
             role="assistant",
@@ -393,6 +396,7 @@ class InitiativeSpeaker:
             initiative_relates_to_text=relates_to_text,
             initiative_expires_at=expires_at,
             initiative_wanted_outcome=outcome,
+            stamp=stamp,
         )
         await self._save(
             {
@@ -411,6 +415,9 @@ class InitiativeSpeaker:
                     "role": "assistant",
                     "content": spoken_line,
                     "status": "complete",
+                    "created_at": stamp.get("created_at"),
+
+
                     "initiative_reason": reason,
                     "initiative_relates_to": relates_to,
                     "initiative_relates_to_text": relates_to_text,

@@ -197,6 +197,7 @@ class ConversationStore:
         initiative_relates_to_text: str | None = None,
         initiative_expires_at: str | None = None,
         initiative_wanted_outcome: str | None = None,
+        stamp: dict[str, str] | None = None,
     ) -> str:
         """Insert one message row (utterance ledger, migration 0041).
 
@@ -206,6 +207,11 @@ class ConversationStore:
         assistant utterance ("human-input" equivalents stay None for user
         rows unless a voice path marks them). Defaults keep every existing
         caller byte-identical: pre-0041 messages were text messages.
+
+        P-234: `stamp` is an out-parameter. A caller that also EMITS the message as an
+        event needs the row's own `created_at`; without it the live bubble stamps the
+        arrival time and the reloaded history shows a different minute (P-57, which
+        survived on initiative lines because nobody passed a stamp).
         """
         mid = message_id or str(uuid.uuid4())
         now = _utc_now()
@@ -270,6 +276,8 @@ class ConversationStore:
                 },
             )
             await self._touch_conversation_on(conn, conversation_id, now)
+        if stamp is not None:
+            stamp["created_at"] = now
         return mid
 
     async def deferred_messages(
