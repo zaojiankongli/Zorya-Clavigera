@@ -27,10 +27,20 @@ const expanded = ref(false);
 
 // P-244: write today's page on request. Offline this is the RECORD page (P-209),
 // which says so itself -- asking for a page must not pretend she found the words.
+// P-254: what Core answered, readable from the DOM. A button that does nothing must be
+// distinguishable from one whose answer was "nothing to write".
+const lastWrite = ref<string | null>(null);
+
 async function writeNow() {
   busy.value = true;
   try {
-    await props.send("diary.write", {}, ["diary.state"]);
+    const reply = await props.send("diary.write", {}, ["diary.state"]);
+    // Keep it small and factual: whether a page was written, and what kind it was.
+    lastWrite.value = JSON.stringify({
+      type: reply.type,
+      written: (reply.payload as { written?: boolean }).written ?? null,
+      kind: (reply.payload as { kind?: string | null }).kind ?? null,
+    });
     await props.refresh();
   } finally {
     busy.value = false;
@@ -95,7 +105,7 @@ async function reload() {
 </script>
 
 <template>
-  <section class="diary-card" data-testid="diary-card">
+  <section class="diary-card" data-testid="diary-card" :data-diary-last-write="lastWrite">
     <button
       class="diary-toggle"
       data-testid="diary-summary"

@@ -1088,6 +1088,7 @@ browser = await chromium.launch({ headless: true });
     await new Promise((r) => setTimeout(r, 1800));
     const card = q('[data-testid="diary-card"]');
     return {
+      lastWrite: card ? card.getAttribute("data-diary-last-write") : null,
       before,
       button: Boolean(button),
       note: Boolean(q('[data-testid="diary-record-note"]')),
