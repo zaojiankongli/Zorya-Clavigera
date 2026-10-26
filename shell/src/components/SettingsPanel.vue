@@ -268,6 +268,9 @@ async function loadIdentityHistory() {
   try {
     const reply = await props.send("identity.history", { limit: identityLimit.value }, ["identity.state"]);
     identityHistory.value = (reply.payload.history as IdentityVersionRow[] | undefined) ?? [];
+    // P-218: Core answers from a limit+1 read, so this is a fact rather than "the list
+    // looks full".
+    identityMore.value = Boolean(reply.payload.more);
     identityLoaded.value = true;
   } catch (cause) {
     identityError.value = String(cause);
@@ -416,6 +419,7 @@ async function confirmForgetFact(factId: string) {
   await props.forgetFact?.(factId);
 }
 
+const identityMore = ref(false);
 const identityWindowFull = computed(() => identityHistory.value.length >= identityLimit.value);
 
 const identityCurrent = computed(() => identityHistory.value[0]?.version ?? 0);
@@ -1235,6 +1239,10 @@ function fmtTime(iso: string): string {
           </template>
         </li>
       </ul>
+      <p v-if="identityHistory.length" class="muted small" data-testid="identity-shown">
+        显示 {{ identityHistory.length }} 版
+        <span v-if="identityMore">，还有更早的没列出</span>。
+      </p>
       <p v-if="identityHistory.length && identityWindowFull" class="muted small" data-testid="identity-window-full">
         只显示了最近 {{ identityLimit }} 版；更早的版本没有列出来。
       </p>

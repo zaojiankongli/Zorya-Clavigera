@@ -20,8 +20,8 @@ P-215 把「截断要说」钉进了**模板**。可是截断的另一半在 **C
 
 - **HAS_TOTAL：1 条**——回复里带真总数，壳因此可以说「还有 N」；
 - **PAGED：1 条**——有游标（`before_seq`），壳用「往前翻」而不是「还有 N」；
-- **HAS_MORE_FLAG：1 条**（P-217：`memory.search` 读 `limit + 1`，只回答「还有没有更多」）
-- **CAPPED_UNDISCLOSED：5 条**——既没有总数也没有游标，**登记在案的缺口**。
+- **HAS_MORE_FLAG：2 条**（P-217 `memory.search`、P-218 `identity.history`：读 `limit + 1`，只回答「还有没有更多」）
+- **CAPPED_UNDISCLOSED：4 条**——既没有总数也没有游标，**登记在案的缺口**。
 
 六个缺口（每一项都写在账上，下一片挑人真的能碰到的那条）：
 
@@ -29,7 +29,6 @@ P-215 把「截断要说」钉进了**模板**。可是截断的另一半在 **C
 - `evidence.recent`——引用选择器，作用域是单个对话；
 - `metacog.claims`——诊断读数，不是要翻页的列表；
 - - `project.step.execute`——一步的状态，不是列表；
-- `identity.history`——版本历史面板，上限 20。
 
 ## 3. 门禁（实跑）
 

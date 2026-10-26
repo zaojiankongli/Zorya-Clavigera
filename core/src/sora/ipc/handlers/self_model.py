@@ -153,8 +153,16 @@ async def identity_history(ctx: Any, envelope: Envelope) -> Envelope:
             limit, error = bounded_int(envelope.payload, "limit", default=20)
             if error is not None:
                 return error
-            res = await ctx.identity.history(limit=limit)
-            return make_conversation_event("identity.state", {"history": res})
+            # P-218: ask for one more than we show, so "there were more" is a fact.
+            # Same shape as memory.search (P-217): a capped list that says nothing is the
+            # one kind of truncation a person hits without warning.
+            res = await ctx.identity.history(limit=limit + 1)
+            more = len(res) > limit
+            res = res[:limit]
+            return make_conversation_event(
+                "identity.state",
+                {"history": res, "more": more, "shown": len(res)},
+            )
         if envelope.type == CommandType.IDENTITY_COMPARE:
             # Version numbers: validated for message quality, not for scan size
             # (a version is a primary-key lookup, so there is nothing to bound
