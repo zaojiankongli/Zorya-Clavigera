@@ -46,6 +46,7 @@ PERF: list[tuple[str, list[str]]] = [
 
 def main() -> int:
     failed: list[str] = []
+    partial: list[str] = []
     selected = list(GATES)
     if "--fast" not in sys.argv:
         selected += JOURNEYS
@@ -56,11 +57,22 @@ def main() -> int:
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
         tail = (result.stdout or result.stderr or "").strip().splitlines()[-1:]
         print("   " + (tail[0] if tail else ""), flush=True)
+        # P-284: a gate that skipped work did not pass. perf_all reports skips on
+        # its last line; calling that OK is how a quarter of the tree went unmeasured.
+        last = tail[0] if tail else ""
+        skips_work = "partial:" in last or "step(s) skipped" in last
+        if skips_work and "--allow-skips" not in sys.argv:
+            partial.append(name)
         if result.returncode != 0:
             failed.append(name)
     print()
+    if partial:
+        print("VERIFY_TREE_PARTIAL " + ", ".join(partial) + " (skipped work is not a pass)")
     if failed:
         print("VERIFY_TREE_FAIL " + ", ".join(failed))
+        return 1
+    if partial:
+        return 1
         return 1
     # P-281: the count must come from what actually ran, not from the static list.
     print(f"VERIFY_TREE_OK {len(selected)} gate(s)")
