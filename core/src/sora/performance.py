@@ -573,11 +573,11 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
         PerformanceSpec(
             "staged-conversion-boot",
             "verify_staged_conversion_boot.py",
-            "a staged conversion lands after the privacy-vault unlock, not before it",
+            "a staged conversion survives a wrong password and lands on the correct one",
             "vault",
             True,
             False,
-            timeout_s=900,
+            timeout_s=1200,
         ),
         # P-297: U9 had TWO key sources (the vault resolver and SORA_DB_KEY) and a
         # script that measured what happened when both were present. That script was

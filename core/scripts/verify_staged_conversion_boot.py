@@ -145,7 +145,10 @@ async def _create_privacy_vault(data_dir: pathlib.Path, password: str) -> dict:
             )
             payload = made.get("payload") or {}
             found["set_vault_error"] = payload.get("error")
-            found["set_vault_mode"] = payload.get("mode")
+            # The snapshot carries vault_mode / vault_exists, not mode: the first
+            # version guessed the field name and printed None for a vault that existed.
+            found["set_vault_mode"] = payload.get("vault_mode")
+            found["set_vault_exists"] = payload.get("vault_exists")
             return found
 
     try:
@@ -337,7 +340,77 @@ def main() -> int:
     )
     print(f"  privacy_chain_landed={privacy_ok}")
 
-    ok = ready1 and ready2 and db2 == "CIPHERTEXT" and consumed and ready3 and privacy_ok
+    # P-299: the WRONG-PASSWORD path. This is the branch a privacy-vault user is most
+    # likely to actually walk, and it was never measured. Three things must hold:
+    #   1. a wrong password is refused and SAID SO (not a crash, not a silent no-op);
+    #   2. the staged conversion does NOT land -- no key exists, so converting would
+    #      mean writing ciphertext the user cannot open;
+    #   3. the marker is still there and the database is still plaintext, i.e. a later
+    #      correct unlock can still do the conversion. A wrong password must not
+    #      destroy the pending request.
+    print()
+    print("[boot 5] privacy vault + WRONG password: refuse, do not convert, keep the marker")
+    # A FRESH data dir on purpose: boot 4 already converted its database to ciphertext,
+    # and re-staging a marker on an already-encrypted file would make "did it convert?"
+    # unanswerable -- the first version did exactly that and reported CIPHERTEXT, which
+    # says nothing about the wrong-password branch.
+    wrong_dir = ROOT / "privacy-wrong"
+    wrong_dir.mkdir(parents=True, exist_ok=True)
+    wrong_paths = resolve_paths(data_dir=wrong_dir, cache_dir=ROOT / "wrong-cache")
+    boot(wrong_dir, {})
+    RUN(_create_privacy_vault(wrong_dir, PRIVACY_PASSWORD))
+    wrong_paths.backups.mkdir(parents=True, exist_ok=True)
+    wrong_marker = wrong_paths.backups / "pending-conversion.json"
+    wrong_marker.write_text(
+        json.dumps(
+            {"staged_at": time.strftime("%Y-%m-%dT%H:%M:%S+00:00", time.gmtime()),
+             "confirm_plaintext_expiry": True},
+            indent=2,
+        ) + "\n",
+        encoding="utf-8",
+    )
+    wrong_db_before = header(wrong_paths.db_path)
+    wrong = RUN(_privacy_boot_and_unlock(wrong_dir, "definitely-not-the-password"))
+    wrong_db_after = header(wrong_paths.db_path)
+    print(f"  ready={wrong.get('ready')} unlock_error={wrong.get('unlock_error')}")
+    print(
+        f"  state={wrong.get('vault_state')} "
+        f"db_before={wrong_db_before} db_after={wrong_db_after}"
+    )
+    print(f"  marker_left={wrong_marker.exists()}")
+    # A wrong password does NOT come back as an error frame: vault.unlock replies with
+    # the resulting VaultStatus, which stays `sealed`. Measured 2026-10-28 -- the first
+    # version asserted `unlock_error is not None` and failed for that reason alone,
+    # which is a wrong assertion, not a product defect. The honest rule is "the vault
+    # did not open, nothing was converted, and the pending request survived".
+    wrong_ok = (
+        bool(wrong.get("ready"))
+        and wrong.get("vault_state") != "unlocked"   # stayed sealed: not opened
+        and wrong_db_after == "PLAINTEXT"            # did NOT convert
+        and wrong_marker.exists()                    # pending request survived
+    )
+    print(f"  wrong_password_refused_cleanly={wrong_ok}")
+
+    # And the request must still be serviceable afterwards: the correct password on the
+    # very same data dir must land the conversion. Without this, "the marker survived"
+    # could be true of a marker that nothing will ever pick up.
+    print()
+    print("[boot 6] same data dir + CORRECT password: the surviving request still lands")
+    recover = RUN(_privacy_boot_and_unlock(wrong_dir, PRIVACY_PASSWORD))
+    recover_db_after = header(wrong_paths.db_path)
+    recover_ok = (
+        bool(recover.get("ready"))
+        and not recover.get("unlock_error")
+        and recover_db_after == "CIPHERTEXT"
+    )
+    print(f"  unlock_error={recover.get('unlock_error')} state={recover.get('vault_state')}")
+    print(f"  db_after={recover_db_after} marker_left={wrong_marker.exists()}")
+    print(f"  deferred_request_recovered={recover_ok}")
+
+    ok = (
+        ready1 and ready2 and db2 == "CIPHERTEXT" and consumed and ready3
+        and privacy_ok and wrong_ok and recover_ok
+    )
     print()
     print("BOOT_CONVERSION_OK" if ok else "BOOT_CONVERSION_FAILED")
     shutil.rmtree(ROOT, ignore_errors=True)
