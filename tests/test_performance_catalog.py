@@ -41,7 +41,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # 44 + the goal-card journey and the vault/privacy journey (P-305): both existed
     # and neither was ever registered, so the "every browser journey is a member"
     # claim below was false for exactly two of fourteen.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 44
+    # 45 + acceptance_smoke.py (P-306): it appeared in the roadmap as evidence over and
+    # over, and every one of those readings came from somebody remembering to run it.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 45
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer

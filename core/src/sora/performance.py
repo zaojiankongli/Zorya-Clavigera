@@ -561,6 +561,21 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             False,
             timeout_s=300,
         ),
+        # P-306: acceptance_smoke.py appeared in the roadmap repeatedly as EVIDENCE
+        # ("ACCEPT_SMOKE_OK") but was never a member -- every reading of it in the plan
+        # came from somebody remembering to run it. It boots a real Core, exercises the
+        # stdio-isolation rule (Core must not write to stdout before READY) and the auth
+        # rejection path, and exits non-zero on its own verdict. 4.0s measured 2026-10-28,
+        # so it belongs in the default (quick) profile rather than a memory of a run.
+        PerformanceSpec(
+            "acceptance-smoke",
+            "acceptance_smoke.py",
+            "a real Core answers, stdio stays isolated before READY, and bad auth is refused",
+            "startup",
+            True,
+            False,
+            timeout_s=300,
+        ),
         # P-305: two browser journeys existed and were never registered, so an agent could
         # change the goal card or the vault/privacy panel and no machine gate would notice.
         # e2e_vault_privacy is the ONLY end-to-end proof of the privacy-plaintext story:
