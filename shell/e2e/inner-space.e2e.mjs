@@ -1685,6 +1685,172 @@ browser = await chromium.launch({ headless: true });
 
   await page.screenshot({ path: path.join(artifacts, "inner-space.png") });
   assert.equal(errors.length, 0, `browser runtime errors: ${errors.join("; ")}`);
+  // --- P-291: P-158 made the life card's slices openable and recorded, as a boundary,
+  // that the EXPANDED height at phone width was never measured. Read-only on purpose:
+  // driving the opener left an open draft behind and made a later diary step time out,
+  // which is a test-side side effect, not a product finding.
+  //
+  // What is actually promised at this width (CompanionLifeCard.vue, the <=700px rule):
+  // the card is capped at 56px and scrolls INSIDE itself so it can never push the
+  // composer out of the viewport. The claim worth checking is therefore not "the card
+  // is tall enough" but "everything in it is reachable by scrolling within 56px".
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  const drawerBefore = await page.evaluate(() => {
+    const toggle = document.querySelector("#shared-things-toggle");
+    const cards = document.querySelector(".chat-cards");
+    return {
+      hasToggle: Boolean(toggle),
+      checked: toggle ? toggle.checked : null,
+      cardsDisplay: cards ? getComputedStyle(cards).display : null,
+    };
+  });
+  appendFileSync(path.join(artifacts, "diag-life-drawer.json"), JSON.stringify(drawerBefore) + "\n");
+  passed("diag shared-things drawer before opening: " + JSON.stringify(drawerBefore));
+  if (drawerBefore.checked === false) {
+    await page.locator(".shared-things-label").click();
+    await page.waitForTimeout(400);
+  }
+  const lifeMetrics = await page.evaluate(() => {
+    const card = document.querySelector('[data-testid="life-card"]');
+    if (!card) return { present: false };
+    const c = card.getBoundingClientRect();
+    const cs = getComputedStyle(card);
+    const controls = [...card.querySelectorAll("button")].map((el) => {
+      const r = el.getBoundingClientRect();
+      const offsetTop = r.top - c.top + card.scrollTop;
+      return {
+        label: (el.textContent || "").trim().slice(0, 10),
+        h: Math.round(r.height),
+        offsetTop: Math.round(offsetTop),
+        // Inside the scrollable content means a person can scroll to it.
+        reachable: offsetTop + r.height <= card.scrollHeight + 1,
+      };
+    });
+    return {
+      present: true,
+      w: Math.round(c.width),
+      h: Math.round(c.height),
+      maxHeight: cs.maxHeight,
+      overflowY: cs.overflowY,
+      scrollHeight: Math.round(card.scrollHeight),
+      clientHeight: Math.round(card.clientHeight),
+      scrollable: card.scrollHeight > card.clientHeight,
+      controls,
+      unreachable: controls.filter((x) => !x.reachable),
+      // The card must not have swallowed the viewport: it sits in the conversation area.
+      insideConversation: Boolean(card.closest(".conversation-area")),
+    };
+  });
+  appendFileSync(path.join(artifacts, "diag-life-metrics.json"), JSON.stringify(lifeMetrics) + "\n");
+  passed("diag life card at 390px: " + JSON.stringify(lifeMetrics));
+  if (!lifeMetrics.present) {
+    throw new Error("the life card is not rendered at 390px with the drawer open");
+  }
+  if (lifeMetrics.maxHeight !== "56px") {
+    throw new Error("the phone cap on the life card changed without this test knowing: "
+      + JSON.stringify({ maxHeight: lifeMetrics.maxHeight, h: lifeMetrics.h }));
+  }
+  if (lifeMetrics.scrollHeight > lifeMetrics.clientHeight && lifeMetrics.overflowY !== "auto") {
+    throw new Error("the card has more content than its box but cannot scroll: "
+      + JSON.stringify(lifeMetrics));
+  }
+  if (lifeMetrics.unreachable.length) {
+    throw new Error("a life-card control is outside its own scrollable area at 390px: "
+      + JSON.stringify(lifeMetrics.unreachable));
+  }
+  if (!lifeMetrics.insideConversation) {
+    throw new Error("the life card is outside the conversation area at 390px: "
+      + JSON.stringify(lifeMetrics));
+  }
+  // Scroll to the last control and prove it can actually be brought into view. This is
+  // the measurement P-158 wrote down as missing.
+  // Walk EVERY control, bring it into the card's box with scrollIntoView({block:'nearest'}),
+  // and record whether it actually ended up inside. Setting card.scrollTop and comparing
+  // rects afterwards measured the wrong thing: several controls share an offset because
+  // the card reflows as it scrolls.
+  // Reachability must be proven with THE CARD'S OWN scroll, not scrollIntoView:
+  // scrollIntoView scrolls every ancestor too, so it reports "reachable" for an element
+  // the user could never bring into view by scrolling the card. The negative control
+  // proved exactly that — an injected element 400px below was reported reachable.
+  const probeReachable = async () => page.evaluate(async () => {
+    const card = document.querySelector('[data-testid="life-card"]');
+    const results = [];
+    for (const el of [...card.querySelectorAll("button")]) {
+      let found = false;
+      for (let top = 0; top <= card.scrollHeight; top += 8) {
+        card.scrollTop = top;
+        // eslint-disable-next-line no-await-in-loop - each step needs a layout pass
+        await new Promise((r) => requestAnimationFrame(() => r()));
+        const c = card.getBoundingClientRect();
+        const r = el.getBoundingClientRect();
+        if (r.top >= c.top - 1 && r.bottom <= c.bottom + 1) {
+          found = true;
+          break;
+        }
+      }
+      results.push({
+        label: (el.textContent || "").trim().slice(0, 10),
+        probe: Boolean(el.dataset.probe),
+        inView: found,
+      });
+    }
+    card.scrollTop = 0;
+    return { total: results.length, unreachable: results.filter((x) => !x.inView) };
+  });
+  const scrollProof = await probeReachable();
+  appendFileSync(path.join(artifacts, "diag-life-scroll.json"), JSON.stringify(scrollProof) + "\n");
+  passed("diag life card scrolled to its last control: " + JSON.stringify(scrollProof));
+  if (scrollProof.unreachable.length) {
+    throw new Error("life-card controls cannot be scrolled into view at 390px: "
+      + JSON.stringify(scrollProof.unreachable));
+  }
+  await page.screenshot({ path: path.join(artifacts, "life-card-390.png") });
+  // Negative control: a check that has only ever been green is not evidence. Paint a
+  // control OUTSIDE the card's scrollable area and prove the same detection catches it.
+  await page.evaluate(() => {
+    const card = document.querySelector('[data-testid="life-card"]');
+    const probe = document.createElement("button");
+    probe.textContent = "对照";
+    probe.dataset.probe = "1";
+    // ABOVE the scroll origin. An absolutely-positioned child grows scrollHeight when it
+    // sits below the content, so the card could still scroll to it — the probe has to be
+    // where scrollTop=0 is already past it, i.e. negative offset, which no scroll reaches.
+    probe.style.cssText = "position:absolute;left:0;top:-400px;width:40px;height:18px";
+    card.style.position = "relative";
+    card.appendChild(probe);
+  });
+  const controlProbe = await probeReachable();
+  const control = {
+    caught: controlProbe.unreachable.some((x) => x.probe),
+    unreachable: controlProbe.unreachable,
+  };
+  await page.evaluate(() => {
+    const card = document.querySelector('[data-testid="life-card"]');
+    const probe = card.querySelector('[data-probe="1"]');
+    if (probe) probe.remove();
+    card.style.position = "";
+  });
+  appendFileSync(path.join(artifacts, "diag-life-control.json"), JSON.stringify(control) + "\n");
+  passed("negative control: a control outside the card scroll area is caught: "
+    + JSON.stringify({ caught: control.caught, n: control.unreachable.length }));
+  if (!control.caught) {
+    throw new Error("the life-card reachability check cannot see an unreachable control: "
+      + JSON.stringify(control));
+  }
+  await page.evaluate(() => {
+    const card = document.querySelector('[data-testid="life-card"]');
+    if (card) card.scrollTop = 0;
+    const toggle = document.querySelector("#shared-things-toggle");
+    if (toggle && toggle.checked) toggle.checked = false;
+  });
+  await page.waitForTimeout(200);
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(300);
+  await goTo("相伴");
+
+
+
   console.log(`INNER_SPACE_E2E_OK ${report.steps.length} step(s)`);
 } catch (error) {
   console.error("INNER_SPACE_E2E_FAIL", error);
