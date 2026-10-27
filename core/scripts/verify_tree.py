@@ -1,0 +1,47 @@
+"""一条命令跑完整棵树（P-280）。
+
+P-244 把 `e2e_ui` 弄红了三十多片，因为「整棵树还绿吗」这件事只在我想起来的时候才做。
+这个脚本把它变成一条命令：每一道门都跑，逐条打印 OK/FAIL，最后给一个总数与退出码。
+
+它**不替代** `perf_all.py`（那个带性能与冻结产物）；它覆盖的是更便宜、
+但更容易被忘记的那一半：lint、全量 pytest、文档账目、壳的 lint 与构建。
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+#: P-280: python-script gates run through sys.executable -- a bare `python` landed on a
+#: different interpreter without `sora`, so three gates failed for the wrong reason.
+GATES: list[tuple[str, list[str]]] = [
+    ("ruff", ["ruff", "check", "src", "../tests", "scripts", "../scripts"]),
+    ("pytest", ["pytest", "-q"]),
+    ("doc_claims", [sys.executable, "scripts/doc_claims.py"]),
+    ("shell_lint", [sys.executable, "scripts/shell_lint.py"]),
+    ("shell_build", [sys.executable, "scripts/shell_build.py"]),
+]
+
+
+def main() -> int:
+    failed: list[str] = []
+    for name, argv in GATES:
+        print(f"== {name}", flush=True)
+        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
+        tail = (result.stdout or result.stderr or "").strip().splitlines()[-1:]
+        print("   " + (tail[0] if tail else ""), flush=True)
+        if result.returncode != 0:
+            failed.append(name)
+    print()
+    if failed:
+        print("VERIFY_TREE_FAIL " + ", ".join(failed))
+        return 1
+    print(f"VERIFY_TREE_OK {len(GATES)} gate(s)")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
