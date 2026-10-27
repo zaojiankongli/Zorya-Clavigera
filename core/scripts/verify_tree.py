@@ -37,9 +37,20 @@ JOURNEYS: list[tuple[str, list[str]]] = [
 ]
 
 
+#: P-283: the performance/冻结 artefact gates live in perf_all.py. They are the slowest and
+#: the least-run, so they get their own opt-in group: --perf runs the quick profile.
+PERF: list[tuple[str, list[str]]] = [
+    ("perf_all_quick", [sys.executable, "scripts/perf_all.py", "--quick"]),
+]
+
+
 def main() -> int:
     failed: list[str] = []
-    selected = list(GATES) if "--fast" in sys.argv else GATES + JOURNEYS
+    selected = list(GATES)
+    if "--fast" not in sys.argv:
+        selected += JOURNEYS
+    if "--perf" in sys.argv:
+        selected += PERF
     for name, argv in selected:
         print(f"== {name}", flush=True)
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
