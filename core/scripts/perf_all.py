@@ -103,6 +103,10 @@ def main() -> int:
     # Members that passed but flagged their own result as not describing the
     # current source (currently: a frozen build older than core/src/sora).
     stale: list[str] = []
+    # P-307: members that ARE expected to fail. They are reported on every run and
+    # never allowed to go quiet, but they do not turn the gate red -- otherwise the
+    # only two options would be "leave the proof unrun" or "lie about the defect".
+    known_failures: list[tuple[str, str]] = []
     run_results: list[PerformanceRunResult] = []
     started_all = time.perf_counter()
 
@@ -165,7 +169,11 @@ def main() -> int:
             tail = (result.stdout or "").strip().splitlines()[-6:]
             for line in tail:
                 print(f"         | {line}")
-            if spec.gates:
+            if spec.known_failure:
+                # Expected to fail. Named, explained, never silent, never red.
+                known_failures.append((spec.id, spec.known_failure))
+                print(f"         KNOWN FAILURE: {spec.known_failure}")
+            elif spec.gates:
                 failures.append(spec.id)
             else:
                 print("         (measurement, does not gate)")
@@ -216,6 +224,12 @@ def main() -> int:
             f"STALE ARTIFACTS: {', '.join(stale)} -- a member passed against an"
             " artifact older than the source it packages"
         )
+    if known_failures:
+        # Printed BEFORE the OK marker and echoed on it: a run that says only
+        # "PERF_ALL_OK" while a member is knowingly red would be the reassuring
+        # half-truth this file exists to prevent.
+        rendered = "; ".join(f"{name}: {reason}" for name, reason in known_failures)
+        print(f"KNOWN FAILURES ({len(known_failures)}): {rendered}")
     if failures:
         print(f"GATING FAILURES: {', '.join(failures)}")
         print("PERF_ALL_FAILED")
@@ -232,7 +246,12 @@ def main() -> int:
         )
         print("PERF_ALL_NOTHING_RAN")
         return 1
-    print("PERF_ALL_OK")
+    if known_failures:
+        # The marker itself must carry the debt, or "(partial)"-style readers and
+        # humans alike read it as a clean pass.
+        print(f"PERF_ALL_OK ({len(known_failures)} known failure(s), see above)")
+    else:
+        print("PERF_ALL_OK")
     if skipped:
         # P-286: the reasons have to be on THIS line. They used to be printed only in
         # the "skipped: ..." summary 26 lines earlier, while this line said just

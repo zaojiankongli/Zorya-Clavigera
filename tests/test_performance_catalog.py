@@ -43,7 +43,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # claim below was false for exactly two of fourteen.
     # 45 + acceptance_smoke.py (P-306): it appeared in the roadmap as evidence over and
     # over, and every one of those readings came from somebody remembering to run it.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 45
+    # 46 + privacy_restore_drill.py (P-307): it is the honest proof of a defect we have
+    # not fixed, so it runs as a KNOWN FAILURE -- reported every run, never red.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 46
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -105,6 +107,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "sealed-boot",
         "vault-boot-matrix",
         "conversion-crash-windows",
+        # P-307: the only member that is EXPECTED to fail (see known_failure on the
+        # spec). Its presence here is the point: an honest red proof now runs every
+        # time instead of sitting unrun.
+        "privacy-restore-drill",
         # The browser proof of the privacy-plaintext story (P-305): the warning
         # renders, the user stages a conversion, and the block disappears once the
         # database is encrypted. It existed and no gate ran it.
@@ -518,3 +524,23 @@ def test_the_stale_warning_reaches_stdout_not_just_the_member_line(tmp_path) -> 
     assert "STALE ARTIFACTS: frozen-smoke" in proc.stdout, (
         "staleness never reached the summary, which is the line people quote"
     )
+
+def test_every_known_failure_names_the_wrong_behaviour() -> None:
+    """P-307: a known failure is a debt, and a debt must say what would end it.
+
+    The field deliberately does NOT expire on its own: if the defect is fixed and then
+    regresses, the member stays "known" and the gate stays green -- which is exactly the
+    reassuring half-truth this repository keeps removing. A test cannot read a calendar,
+    so it checks the thing a reader actually needs: the reason must name the observable
+    wrong behaviour, not a mood, so the next person can judge whether it still applies.
+    """
+
+    shape_words = ("does not", "is not", "never", "while", "cannot")
+    for spec in DEFAULT_PERFORMANCE_REGISTRY.specs:
+        if spec.known_failure is None:
+            continue
+        reason = spec.known_failure.lower()
+        assert any(word in reason for word in shape_words), (
+            f"{spec.id} declares a known failure without naming the wrong behaviour: "
+            f"{spec.known_failure!r} -- say what the code does that it should not"
+        )

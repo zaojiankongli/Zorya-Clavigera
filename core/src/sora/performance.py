@@ -30,6 +30,13 @@ class PerformanceSpec:
     gates: bool
     long_running: bool
     timeout_s: int = DEFAULT_SPEC_TIMEOUT_S
+    #: P-307: this member is EXPECTED to fail, for a stated reason, and the gate must
+    #: not go red on it -- but it must also never go quiet. Without this, the only
+    #: options were "leave the proof unrun" (privacy_restore_drill.py, red and nobody
+    #: looking) or "turn the proof green" (which would be lying about the defect).
+    #: A known failure is reported on every run, counted separately, and echoed on the
+    #: summary line; it is a debt with an owner, not a pass.
+    known_failure: str | None = None
 
     def __post_init__(self) -> None:
         if self.timeout_s <= 0:
@@ -56,6 +63,13 @@ class PerformanceSpec:
             raise ValueError("performance spec components must be non-empty")
         if not isinstance(self.gates, bool) or not isinstance(self.long_running, bool):
             raise ValueError("performance spec flags must be booleans")
+        if self.known_failure is not None:
+            if not self.known_failure.strip():
+                raise ValueError("a known failure needs a stated reason")
+            if not self.gates:
+                # A non-gating measurement cannot "fail the gate" anyway; marking it
+                # as a known failure would only blur the two categories together.
+                raise ValueError("known failures must be gating members")
 
 
 def validate_performance_specs(
@@ -560,6 +574,26 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
             False,
             timeout_s=300,
+        ),
+        # P-307: this drill reports PRIVACY_RESTORE_DRILL_FAIL today, and the failure is
+        # REAL (privacy-vault-does-not-encrypt-20261017.md): a privacy vault does not
+        # encrypt state.db, and a staged restore is consumed while the vault is sealed.
+        # Until now the only options were "leave it unrun" (nobody looked) or "make it
+        # green" (a lie). It runs as a KNOWN FAILURE instead: reported on every run,
+        # never red, never quiet. When the conversion lands at set_vault time, this
+        # member turns green by itself.
+        PerformanceSpec(
+            "privacy-restore-drill",
+            "privacy_restore_drill.py",
+            "set password -> backup -> restore under a privacy vault",
+            "vault",
+            True,
+            False,
+            timeout_s=600,
+            known_failure=(
+                "privacy mode does not encrypt state.db, and a staged restore is"
+                " consumed while the vault is sealed"
+            ),
         ),
         # P-306: acceptance_smoke.py appeared in the roadmap repeatedly as EVIDENCE
         # ("ACCEPT_SMOKE_OK") but was never a member -- every reading of it in the plan
