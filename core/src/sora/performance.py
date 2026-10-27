@@ -561,6 +561,24 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             False,
             timeout_s=300,
         ),
+        # P-298: the design promised a FOURTH boot in verify_staged_conversion_boot.py
+        # (privacy vault + password) and it was never written -- the script had no
+        # `privacy` line at all. That gap mattered: the boot matrix only showed
+        # "privacy / conversion staged -> waits for unlock", and NOTHING showed whether
+        # the staged conversion actually lands AFTER the user unlocks. Measured
+        # 2026-10-27 through the real WS contract: a plaintext db + privacy vault +
+        # staged marker, then unlock -> db becomes CIPHERTEXT, marker consumed,
+        # privacy_chain_landed=True. Negative-controlled by skipping the unlock, which
+        # leaves the db PLAINTEXT and the marker in place.
+        PerformanceSpec(
+            "staged-conversion-boot",
+            "verify_staged_conversion_boot.py",
+            "a staged conversion lands after the privacy-vault unlock, not before it",
+            "vault",
+            True,
+            False,
+            timeout_s=900,
+        ),
         # P-297: U9 had TWO key sources (the vault resolver and SORA_DB_KEY) and a
         # script that measured what happened when both were present. That script was
         # evidence only: it printed its findings and ALWAYS exited 0, so it could
