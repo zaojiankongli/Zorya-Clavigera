@@ -1414,6 +1414,32 @@ function fmtTime(iso: string): string {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+/* P-288: .user-facts had no rule at all -- the only list in this panel rendered as a
+   browser-default <ul> (disc bullets, default padding, default item layout) while the
+   list three sections down is styled. Measured in the journey: listStyleType "disc"
+   against .memory-list's "none". Same contract as every other row list here: no
+   marker, the text takes the room, the button keeps its 44px target beside it, and a
+   long fact wraps instead of pushing the button off the row. */
+.user-facts > ul {
+  margin: 8px 0;
+  padding-left: 0;
+  list-style: none;
+  font-size: 13px;
+}
+.user-facts > ul > li {
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.user-facts > ul > li > span {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
 .memory-list {
   max-height: none;
 }

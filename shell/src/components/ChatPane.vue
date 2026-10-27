@@ -519,14 +519,42 @@ async function toggleTalk() {
     align-items: center;
     gap: 6px;
   }
-  .composer-actions [data-testid="thread-shown"] {
-    grid-row: 2; grid-column: 1 / -1; margin: 0; min-width: 0;
-  }
-  .composer-actions .send-button, .composer-actions .stop {
-    grid-row: 2; grid-column: 4; margin-left: 0;
-  }
+  /* min-width: 0 on EVERY child also cancelled the 44px touch floor: measured
+     w:36 on all four controls right after this rule was added. Only the two
+     text-shaped children need permission to shrink. */
+  .composer-actions .send-button, .composer-actions .stop { margin-left: 0; }
+  .composer-actions .composer-status { grid-column: 2 / span 2; }
   .chat-thread { max-width: none; width: 100%; min-width: 0; }
-  .composer-actions .composer-status { grid-column: 2 / span 3; }
+  /* The second row exists ONLY when the thread picker's caption does. Forcing the
+     send key onto row 2 unconditionally left it stranded under a half-empty row in
+     the one-conversation case — visible in anna-mobile.png after the first version
+     of this fix. With no caption there are four controls and four columns, so
+     auto-placement already puts the send key top-right where it belongs. */
+  @supports selector(:has(*)) {
+    .composer-actions:has([data-testid="thread-shown"]) .send-button,
+    .composer-actions:has([data-testid="thread-shown"]) .stop {
+      grid-row: 2; grid-column: 4;
+    }
+    .composer-actions [data-testid="thread-shown"] {
+      grid-row: 2; grid-column: 1 / 4; margin: 0;
+    }
+    /* With no thread picker there are only three controls (refresh, 新对话, 语音) plus
+       the send key, and a fixed 44px column would force 「新对话」 to wrap (measured in
+       anna-mobile.png: the label broke across two lines). Let the row keep its columns
+       only when the select is there; otherwise size to content. */
+    /* auto + 1fr + 44 rather than auto auto auto minmax(44px,1fr) 44: measured with
+       the spacer column in place the send key still ended at x=238 in a 302px row,
+       because five tracks for four children let the grid's auto-placement put the
+       send key in track 4 and leave track 5 empty. The spacer has to be its own
+       explicit track with the send key pinned to the last one. */
+    .composer-actions:not(:has([data-testid="chat-thread"])) {
+      grid-template-columns: auto auto auto 1fr 44px;
+    }
+    .composer-actions:not(:has([data-testid="chat-thread"])) .send-button,
+    .composer-actions:not(:has([data-testid="chat-thread"])) .stop {
+      grid-column: 5;
+    }
+  }
   /* P-287, third measurement in the same place: even with the row wrapped, the pane's
      definite 314px row could not hold its children. The log has min-height: 0 but a
      24px top padding plus 8px bottom (so a 32px floor nothing could shrink), the omni

@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import path from "node:path";
@@ -271,6 +271,63 @@ try {
   const sendBox = await page.locator('button.send-button').boundingBox();
   const navBox = await page.locator('.nav-rail').boundingBox();
   assert.ok(sendBox && navBox && sendBox.y + sendBox.height <= navBox.y, 'mobile send button must be above navigation without scrolling');
+  // P-288: the send button being ABOVE the nav is not the same as the row being
+  // usable. Reading anna-mobile.png after the first version of P-287's fix showed the
+  // send key stranded on a second row under a half-empty line, and (once that was
+  // fixed) 「新对话」 broken across two lines. Neither moved the page's scrollWidth.
+  // Measure the row the same way the inner-space journey does.
+  const mobileRow = await page.evaluate(() => {
+    const row = document.querySelector('.composer-actions');
+    if (!row) return null;
+    const box = row.getBoundingClientRect();
+    return {
+      overflowX: row.scrollWidth - Math.ceil(box.width),
+      hasPicker: Boolean(row.querySelector('[data-testid="chat-thread"]')),
+      kids: [...row.children].map((el) => {
+        const r = el.getBoundingClientRect();
+        return {
+          label: (el.getAttribute('data-testid') || el.className || el.tagName).slice(0, 20),
+          top: Math.round(r.top),
+          right: Math.round(r.right),
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+        };
+      }),
+    };
+  });
+  appendFileSync(path.join(artifacts, 'diag-mobile-row.json'), JSON.stringify(mobileRow) + '\n');
+  passed('diag mobile composer row: ' + JSON.stringify(mobileRow));
+  if (!mobileRow) throw new Error('no composer actions row at 390px');
+  if (mobileRow.overflowX > 1) {
+    throw new Error('the composer row overflows at 390px: ' + JSON.stringify(mobileRow));
+  }
+  // Without a thread picker there are four controls and they must share ONE line:
+  // a wrapped label is the failure the screenshot showed.
+  if (!mobileRow.hasPicker) {
+    const tops = mobileRow.kids.map((k) => k.top);
+    if (Math.max(...tops) - Math.min(...tops) > 8) {
+      throw new Error('composer controls are not on one line at 390px: '
+        + JSON.stringify(mobileRow.kids));
+    }
+    const tall = mobileRow.kids.filter((k) => k.h > 60);
+    if (tall.length) {
+      throw new Error('a composer control wrapped to two lines at 390px: ' + JSON.stringify(tall));
+    }
+    // And the send key belongs at the RIGHT edge. Measured right after the first
+    // version of this rule: all four controls sat at 44px intervals ending at x=238
+    // in a 302px row, because the spacer column collapsed and grid packed them left.
+    // The eye reads that as "the send button is in the middle", which it was.
+    const rowBox = await page.evaluate(() => {
+      const r = document.querySelector('.composer-actions').getBoundingClientRect();
+      return { left: Math.round(r.left), right: Math.round(r.right) };
+    });
+    const send = mobileRow.kids.find((k) => k.label.startsWith('icon-button primary'));
+    if (!send) throw new Error('no send key in the composer row: ' + JSON.stringify(mobileRow.kids));
+    if (rowBox.right - send.right > 12) {
+      throw new Error('the send key is not at the row\'s right edge at 390px: '
+        + JSON.stringify({ rowBox, send }));
+    }
+  }
   await page.screenshot({ path: path.join(artifacts, 'anna-mobile.png'), fullPage: true });
   await nav.getByRole('button', { name: '更多', exact: true }).click();
   await page.locator('.mobile-more').getByRole('button', { name: '项目', exact: true }).click();

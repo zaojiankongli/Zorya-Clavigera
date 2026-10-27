@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { coreArgs, coreExe } from "./coreTarget.mjs";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdirSync, writeFileSync } from "node:fs";
+import { appendFileSync, mkdirSync, writeFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
 import { createServer } from "node:net";
 import path from "node:path";
@@ -373,6 +373,88 @@ try {
   await forgetButton.click();
   if (!(await forgetButton.innerText()).includes("确定忘掉")) {
     throw new Error("the first click must arm the forget confirm, not forget");
+  }
+  // P-288: this screenshot is a PHONE screenshot -- the journey switched to 390x844
+  // at line 251 for the narrow-forget check and never switched back, so every capture
+  // after it has been at phone width with no phone assertion attached. Reading the
+  // image showed why that matters: the 「忘掉」 button sits ON the fact text, because
+  // .user-facts has no layout rule at all (the li is a default block, the button a
+  // default inline-block that overflows across the text above it). Measure the row.
+  const factRowBoxes = await factsBox.evaluate((root) => {
+    const rows = [...root.querySelectorAll('li[data-testid^="user-fact-"]')];
+    return rows.map((li) => {
+      const r = li.getBoundingClientRect();
+      const text = li.querySelector('span');
+      const button = li.querySelector('button');
+      const tb = text ? text.getBoundingClientRect() : null;
+      const bb = button ? button.getBoundingClientRect() : null;
+      const overlaps = Boolean(tb && bb && tb.top < bb.bottom && bb.top < tb.bottom
+        && tb.left < bb.right && bb.left < tb.right);
+      return {
+        row: Math.round(r.width) + 'x' + Math.round(r.height),
+        // P-288: .user-facts has NO css rule at all -- a grep for it finds only the
+        // markup. So the list is a browser-default <ul> with bullets and a text
+        // indent, and the button is a default button at 44px. Report the evidence
+        // instead of only the verdict: what is the row's own styling, and does the
+        // text sit at the same left edge as the bullets' content box?
+        listStyle: getComputedStyle(li.parentElement).listStyleType,
+        textLeft: tb ? Math.round(tb.left) : 0,
+        rowLeft: Math.round(r.left),
+        text: tb ? Math.round(tb.width) + 'x' + Math.round(tb.height) : null,
+        button: bb ? Math.round(bb.width) + 'x' + Math.round(bb.height) : null,
+        overlaps,
+        // The box is not the text. A span whose content is wider than its box still
+        // paints over whatever comes next, and a bounding-box comparison calls that
+        // "no overlap" -- which is exactly how the first version of this check passed
+        // while 「三花」's last character sat under the button.
+        // Range, not scrollWidth: scrollWidth on an uncut inline element is 0 and
+        // tells you nothing, which is how the second version of this check also
+        // passed while the glyphs were under the button. Range.getClientRects()
+        // returns where the TEXT actually is painted.
+        textRight: text ? Math.round(
+          Math.max(...[...(() => {
+            const range = document.createRange();
+            range.selectNodeContents(text);
+            return [...range.getClientRects()].map((b) => b.right);
+          })()], tb ? tb.right : 0),
+        ) : 0,
+        buttonLeft: bb ? Math.round(bb.left) : 0,
+        label: (text?.textContent || '').trim().slice(0, 18),
+      };
+    });
+  });
+  appendFileSync(path.join(artifacts, "diag-facts-row.json"),
+    JSON.stringify({ width: page.viewportSize().width, factRowBoxes }) + "\n");
+  passed('diag fact rows: ' + JSON.stringify(factRowBoxes));
+  const overlappingFacts = factRowBoxes.filter(
+    (row) => row.overlaps || row.textRight > row.buttonLeft,
+  );
+  if (overlappingFacts.length) {
+    throw new Error('the forget button is painted on top of the fact text: '
+      + JSON.stringify(overlappingFacts));
+  }
+  // P-288: the real defect, measured rather than eyeballed. .user-facts is the only
+  // list in this panel with NO css rule at all -- a grep for the selector finds the
+  // markup and nothing else -- so it renders as a browser-default <ul>: disc bullets,
+  // default padding, default item layout. The sibling .memory-list three sections
+  // down sets list-style: none. Screenshot shows the bullets.
+  const bulleted = factRowBoxes.filter((row) => row.listStyle !== 'none');
+  if (bulleted.length) {
+    throw new Error('the fact list keeps default bullets while the memory list has none: '
+      + JSON.stringify(bulleted.slice(0, 2)));
+  }
+  // The row should be ONE line at phone width: a fact such as 「宠物：三花」 and its
+  // 44px-tall confirm button both fit in 358px. A row taller than the button plus
+  // its own padding means the two were stacked -- which is what the screenshot shows
+  // (the button hanging below the text, over the row underneath).
+  const stackedFacts = factRowBoxes.filter((row) => {
+    const height = Number(row.row.split('x')[1]);
+    const buttonHeight = row.button ? Number(row.button.split('x')[1]) : 0;
+    return height > buttonHeight + 24;
+  });
+  if (stackedFacts.length) {
+    throw new Error('a fact row stacked its button below the text at phone width: '
+      + JSON.stringify(stackedFacts));
   }
   await page.screenshot({ path: path.join(artifacts, "memory-facts.png") });
   passed("she lists what she believes about the person, and forgetting asks twice");
