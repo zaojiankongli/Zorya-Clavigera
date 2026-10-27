@@ -984,6 +984,152 @@ browser = await chromium.launch({ headless: true });
     return sub && sub.textContent.includes("运行中");
   });
   passed("autonomy switch turns on and the heartbeat actually starts");
+  // P-289: this panel has been opened by two journeys for thirty slices and has never
+  // been measured below desktop width. Reading probe-autonomy.png (1280px) shows the
+  // 允许时段 row is fine there -- two 76px inputs and a sentence on one line -- which is
+  // exactly why nothing caught it: the same line has 1146px of room at that size and
+  // ~300px at phone width. Measure it at 390 before fixing anything.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(500);
+  const autonomyRows = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="autonomy-panel"]');
+    if (!panel) return null;
+    const describe = (label) => {
+      const inputs = panel.querySelector('.autonomy-field-inputs');
+      if (!inputs) return null;
+      const box = inputs.getBoundingClientRect();
+      const kids = [...inputs.children].map((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          tag: el.tagName.toLowerCase(),
+          text: (el.textContent || '').trim().slice(0, 14),
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          lines: Math.round(r.height / Math.max(1, parseFloat(cs.lineHeight) || 1)),
+        };
+      });
+      return { label, overflowX: inputs.scrollWidth - Math.ceil(box.width), kids };
+    };
+    const hints = [...panel.querySelectorAll('.autonomy-field-inputs > span:not(:empty)')].map((el) => {
+      const cs = getComputedStyle(el);
+      const r = el.getBoundingClientRect();
+      const lineHeight = parseFloat(cs.lineHeight) || 1;
+      return {
+        text: (el.textContent || '').trim().slice(0, 20),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        lines: Math.round(r.height / lineHeight),
+      };
+    });
+    return { hours: describe('允许时段'), hints };
+  });
+  appendFileSync(path.join(artifacts, 'diag-autonomy-390.json'), JSON.stringify(autonomyRows) + '\n');
+  passed('diag autonomy rows at 390px: ' + JSON.stringify(autonomyRows));
+  // The panel itself, not just the row. The screenshot shows prose running off the
+  // right edge ("这期", "可以有一", "点开" all sliced) — the row measurement above
+  // would never see that because every element involved is inside different boxes.
+  const switchRow = await page.evaluate(() => {
+    const row = document.querySelector('.autonomy-switch-row');
+    if (!row) return null;
+    const box = row.getBoundingClientRect();
+    const kids = [...row.children].map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        cls: (el.className || '').toString().slice(0, 24),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        right: Math.round(r.right),
+      };
+    });
+    const title = row.querySelector('.autonomy-switch-title');
+    const tr = title ? title.getBoundingClientRect() : null;
+    const cs = title ? getComputedStyle(title) : null;
+    return {
+      rowW: Math.round(box.width),
+      rowH: Math.round(box.height),
+      kids,
+      title: tr ? {
+        w: Math.round(tr.width),
+        h: Math.round(tr.height),
+        lines: Math.round(tr.height / (parseFloat(cs.lineHeight) || 16)),
+        // The box is not the question — how wide would the text BE on one line?
+        textW: (() => {
+          const range = document.createRange();
+          range.selectNodeContents(title);
+          const rects = [...range.getClientRects()];
+          return Math.round(rects.reduce((max, r) => Math.max(max, r.width), 0));
+        })(),
+        whiteSpace: cs.whiteSpace,
+        parentW: Math.round(title.parentElement.getBoundingClientRect().width),
+        rowW: Math.round(row.getBoundingClientRect().width),
+      } : null,
+    };
+  });
+  appendFileSync(path.join(artifacts, 'diag-autonomy-switch.json'), JSON.stringify(switchRow) + '\n');
+  passed('diag autonomy switch row: ' + JSON.stringify(switchRow));
+  if (switchRow?.title && switchRow.title.lines > 1) {
+    throw new Error('the switch title wraps at 390px; give it the room: '
+      + JSON.stringify(switchRow));
+  }
+  const panelOverflow = await page.evaluate(() => {
+    const panel = document.querySelector('[data-testid="autonomy-panel"]');
+    if (!panel) return null;
+    const box = panel.getBoundingClientRect();
+    const widest = [];
+    panel.querySelectorAll('*').forEach((el) => {
+      const r = el.getBoundingClientRect();
+      if (r.width > 0 && r.right > box.right + 1) {
+        widest.push({
+          tag: el.tagName.toLowerCase(),
+          cls: (el.className || '').toString().slice(0, 30),
+          right: Math.round(r.right),
+          text: (el.textContent || '').trim().slice(0, 16),
+        });
+      }
+    });
+    return {
+      panelRight: Math.round(box.right),
+      viewport: window.innerWidth,
+      docScrollWidth: document.documentElement.scrollWidth,
+      overflowX: panel.scrollWidth - Math.ceil(box.width),
+      outside: widest.slice(0, 6),
+    };
+  });
+  appendFileSync(path.join(artifacts, 'diag-autonomy-panel.json'), JSON.stringify(panelOverflow) + '\n');
+  passed('diag autonomy panel: ' + JSON.stringify(panelOverflow));
+  if (!panelOverflow || panelOverflow.outside.length) {
+    throw new Error('autonomy panel content runs past its own right edge at 390px: '
+      + JSON.stringify(panelOverflow));
+  }
+  if (panelOverflow.overflowX > 1) {
+    throw new Error('the autonomy panel overflows horizontally at 390px: '
+      + JSON.stringify(panelOverflow));
+  }
+  if (!autonomyRows?.hours) throw new Error('the 允许时段 row is missing at 390px');
+  if (autonomyRows.hours.overflowX > 1) {
+    throw new Error('the 允许时段 row overflows at 390px: ' + JSON.stringify(autonomyRows.hours));
+  }
+  // The threshold is not "narrower than 40px". Measured: the hint 「点（本机时间，
+  // 不含结束点）」 sits at w:47 h:80 — five stacked lines — and a 40px threshold
+  // called that fine. State what the row must LOOK like: each hint is a short
+  // sentence, so it either fits on one line or takes the full row width; anything
+  // under 80px wide is a column of characters.
+  // 「至」 is a separator and is meant to be 12px wide; only sentences count. The
+  // distinguishing property is length, not width: the separator holds one character.
+  const sentences = autonomyRows.hints.filter((h) => h.text.length > 2);
+  const squeezed = sentences.filter((h) => h.w > 0 && h.w < 80);
+  if (squeezed.length) {
+    throw new Error('a hint in the 允许时段 row is squeezed into a column: '
+      + JSON.stringify(squeezed));
+  }
+  const stacked = sentences.filter((h) => h.w > 0 && h.h > 34);
+  if (stacked.length) {
+    throw new Error('a hint in the 允许时段 row wraps past two lines: ' + JSON.stringify(stacked));
+  }
+  await page.screenshot({ path: path.join(artifacts, 'autonomy-390.png') });
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(300);
 
   // The chat-budget ceiling belongs to the OFFLINE profile, and this journey
   // runs against a provider (the local stub). The offline branch is asserted in

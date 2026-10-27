@@ -323,12 +323,34 @@ onMounted(() => void refresh());
 </template>
 
 <style scoped>
-.autonomy-panel { border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; background: #fff; display: grid; gap: 6px; margin-top: 18px; }
+/* P-289: this grid had no minimum on its own tracks, so it sized to its widest
+   child instead of the column it sits in. Measured at 390px: panel right edge 370,
+   children painted out to 413, document scrollWidth 413 — 43px of prose outside the
+   card, sliced mid-character in the screenshot. A grid item's default min-width is
+   auto, which means "as wide as my content wants"; the panel needs the opposite. */
+.autonomy-panel { border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; background: #fff; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 18px; min-width: 0; }
+.autonomy-panel > * { min-width: 0; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; }
 .section-heading h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 550; }
 .autonomy-intro { margin: 4px 0 8px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .autonomy-intro strong { color: inherit; }
-.autonomy-switch-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid #edf1ee; }
+.autonomy-switch-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid #edf1ee; flex-wrap: wrap; }
+/* Measured at 390px: the row is 312px wide, the toggle wants 119px plus a 14px gap,
+   and the title needs ~234px on one line — 179px is not enough, so 「允许她在允许时段内
+   自主推进一步」 broke in half and read like two sentences. The title is a sentence and
+   the toggle is a state label: give each its own line at this width. */
+/* Measured at 390px with flex-direction: column: the text block stayed 195px wide in a
+   312px row and the title broke into THREE lines. The parent .autonomy-panel is a grid,
+   and .autonomy-switch-row is one of its items — a column-direction flex container still
+   resolves its cross size from its own content unless it is told to fill. align-self
+   does that. */
+.autonomy-switch-text { min-width: 0; display: grid; gap: 2px; }
+.autonomy-switch-row .autonomy-toggle { flex: 0 0 auto; }
+@media (max-width: 700px) {
+  .autonomy-switch-row { flex-direction: column; align-items: stretch; gap: 8px; }
+  .autonomy-switch-text { align-self: stretch; width: 100%; }
+  .autonomy-switch-row .autonomy-toggle { align-self: flex-start; }
+}
 .autonomy-switch-text { display: grid; gap: 3px; }
 .autonomy-switch-title { font-size: 13px; }
 .autonomy-switch-sub { color: var(--muted); font-size: 11px; }
@@ -340,9 +362,15 @@ onMounted(() => void refresh());
 .autonomy-chat-budget > :last-child { text-align: right; }
 .autonomy-chat-budget-today { color: var(--muted); }
 .autonomy-hint { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
-.autonomy-form { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 0 4px; border-top: 1px solid #edf1ee; font-size: 12px; }
+.autonomy-form { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 0 4px; border-top: 1px solid #edf1ee; font-size: 12px; flex-wrap: wrap; }
+.autonomy-form > .autonomy-field { flex: 1 1 200px; }
 .autonomy-field { display: grid; gap: 5px; min-width: 0; }
-.autonomy-field-inputs { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+/* P-289: 「点（本机时间，不含结束点）」 measured w:47 h:80 — five stacked characters —
+   because this was an unbreakable inline-flex row that ran out of width and gave the
+   trailing sentence whatever was left. Let it wrap, and let the sentence take a whole
+   line of its own instead of a column. */
+.autonomy-field-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
+.autonomy-field-inputs > span:last-child { flex: 1 1 100%; }
 .autonomy-field input { width: 76px; border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; background: white; color: inherit; font: inherit; font-size: 12px; }
 .autonomy-budget-grid { display: grid; grid-template-columns: repeat(3, minmax(90px, auto)); gap: 8px; }
 .autonomy-budget-grid label { display: grid; gap: 3px; color: var(--muted); }
