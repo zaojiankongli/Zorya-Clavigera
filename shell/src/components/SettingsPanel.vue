@@ -495,6 +495,8 @@ const backups = ref<BackupItem[]>([]);
 const lastVerify = ref<Record<string, unknown> | null>(null);
 const restoreConfirm = ref(false);
 const restoreResult = ref<Record<string, unknown> | null>(null);
+const lastInspect = ref<Record<string, unknown> | null>(null);
+const lastInspectFor = ref<string | null>(null);
 const lineage = ref<LineageManifest | null>(null);
 const lineageDigest = ref<string | null>(null);
 const forkReason = ref("");
@@ -636,6 +638,30 @@ function verifyBackup(bid: string) {
   return run(async () => {
     const msg = await props.send("backup.verify", { backup_id: bid }, ["backup.state"]);
     lastVerify.value = (msg.payload.verify as Record<string, unknown>) ?? null;
+  });
+}
+
+// Reading a backup summary means the message payload is only partly known, so these
+// narrow it once here instead of casting at every interpolation in the template.
+type BackupCounts = { messages: number; events: number; episodes: number; assertions: number };
+function backupCounts(row: Record<string, unknown>): BackupCounts {
+  const raw = (row.counts ?? {}) as Partial<BackupCounts>;
+  return { messages: raw.messages ?? 0, events: raw.events ?? 0, episodes: raw.episodes ?? 0, assertions: raw.assertions ?? 0 };
+}
+function backupMigrations(row: Record<string, unknown>): number {
+  return Array.isArray(row.migrations) ? row.migrations.length : 0;
+}
+
+// P-293: backup.inspect has been implemented in Core all along (it opens the backup
+// db read-only and reports counts, migrations and lineage identity), but the shell
+// never called it -- so a user could create a backup, VERIFY ITS HASH, and still have
+// no way to see what was inside it. Verify answers "is it intact"; this answers
+// "what would I get back", which is what a person asks before restoring.
+function inspectBackup(bid: string) {
+  return run(async () => {
+    const msg = await props.send("backup.inspect", { backup_id: bid }, ["backup.state"]);
+    lastInspect.value = (msg.payload.inspect as Record<string, unknown>) ?? null;
+    lastInspectFor.value = bid;
   });
 }
 
@@ -921,6 +947,9 @@ function fmtTime(iso: string): string {
           <button type="button" class="ghost" :disabled="!canOperate" @click="verifyBackup(b.backup_id)">
             校验
           </button>
+          <button type="button" class="ghost" :disabled="!canOperate" data-testid="backup-inspect" @click="inspectBackup(b.backup_id)">
+            看看里面有什么
+          </button>
           <button type="button" class="danger" :disabled="!canOperate" @click="restoreBackup(b.backup_id)">
             恢复此备份
           </button>
@@ -939,6 +968,23 @@ function fmtTime(iso: string): string {
       校验：ok={{ lastVerify.ok }}
       <span v-if="lastVerify.expected">期望 {{ String(lastVerify.expected).slice(0, 8) }}</span>
     </p>
+    <div v-if="lastInspect && lastInspectFor" class="backup-inspect" data-testid="backup-inspect-result">
+      <p v-if="!lastInspect.ok" class="error">读不出这个备份：{{ lastInspect.error }}</p>
+      <template v-else>
+        <p class="muted">
+          <code>{{ lastInspectFor }}</code> 里现在有：
+          消息 {{ backupCounts(lastInspect).messages }} 条、事件
+          {{ backupCounts(lastInspect).events }} 条、片段
+          {{ backupCounts(lastInspect).episodes }} 个、记忆
+          {{ backupCounts(lastInspect).assertions }} 条；迁移版本
+          {{ backupMigrations(lastInspect) }} 步。
+        </p>
+        <p v-if="lastInspect.hash_ok === false" class="error">
+          这个备份的哈希对不上清单——先别恢复，它可能已经损坏。
+        </p>
+        <p v-else class="muted">哈希与清单一致；读的是只读副本，没有改动任何数据。</p>
+      </template>
+    </div>
     <p v-if="restoreResult" :class="restoreResult.staged ? 'muted' : 'error'">
       恢复请求：
       <template v-if="restoreResult.staged">

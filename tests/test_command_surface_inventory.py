@@ -28,12 +28,21 @@ DOC = ROOT / "docs" / "compose" / "spec" / "command-surface-inventory-20261024.m
 DESIGN_DOC = ROOT / "docs" / "compose" / "spec" / "voice-omni-design-20261024.md"
 
 #: 运维 / CLI / 索引 / 迁移 / 诊断：不该有界面。
+# P-293 MOVED ONE ENTRY OUT OF THIS BUCKET: `backup.inspect` used to sit here as
+# "maintenance, no UI needed". That classification was wrong, and the shell proves it:
+# a user can create a backup and VERIFY ITS HASH but had no way to see what was inside
+# -- "is it intact" and "what would I get back" are different questions, and only the
+# first was answerable. It is now rendered by SettingsPanel.vue (data-testid
+# backup-inspect), so listing it as no-UI would be a stale entry and this test says so.
+#
+# The lesson is about the bucket itself, not the one entry: "maintenance" was used to
+# mean "nobody needs to click this", but `backup.inspect` is a READ ABOUT THE USER'S OWN
+# DATA. That is the same shape as backup.verify, which always had a button.
 NO_UI_MAINTENANCE: frozenset[str] = frozenset(
     {
         "activity.outcome.get",
         "agenda.sweep",
         "autonomy.reconcile",
-        "backup.inspect",
         "capabilities.list",
         "fork.detect",
         "index.drain",

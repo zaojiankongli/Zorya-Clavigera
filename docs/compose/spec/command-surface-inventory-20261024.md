@@ -23,7 +23,7 @@ P-152 / P-153 / P-154），每一片都是**先发现、再补**。可是**发�
 | NO_UI_MODEL_FACING | 模型或运行时自己发起的写：人没有理由直接点 | 12 |
 | NO_UI_BY_CONVERSATION | 通过**对话**声明的：Core 从聊天里读，没有按钮也不需要按钮 | 1 |
 
-**总共：登记命令 178 条 · 壳里引用 137 条 · 故意没有界面：41 条 · 没有入口的能力：0 条。**
+**总共：登记命令 178 条 · 壳里引用 138 条 · 故意没有界面：40 条 · 没有入口的能力：0 条。**
 
 `USER_FACING_GAP` 现在是空的 ✓，**`BLOCKED_ON_DESIGN` 也已经折掉** ✓：语音那四条在 P-162 拿到了
 界面（未配置时置灰并说明缺什么 ✓），所以「有没有入口」这件事对它们不再成立 ✓。设计文档仍在 ✓
@@ -114,3 +114,23 @@ memory.working 本来就带着 user_facts，于是壳开始读它——它离开
 - 生成方式：sora.ipc.server._REGISTERED_HANDLERS（168）对照 shell/src 的文本
 - 存根：tests/test_command_surface_inventory.py；设计：docs/compose/spec/voice-omni-design-20261024.md
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-155 / P-156 / P-159
+
+## P-293：`backup.inspect` 从「运维」桶里搬了出来
+
+这条命令一直登记在 `NO_UI_MAINTENANCE`（运维/CLI/诊断，本来不该有界面）。**那个分类是错的。**
+界面上用户能创建备份、能**校验哈希**（「校验：ok=true」）、能恢复，却没有任何地方回答
+「**里面有什么**」。`校验` 回答「它完整吗」；恢复前用户真正问的是「我会拿回什么」。
+
+Core 侧早就实现好了（`ipc/handlers/continuity.py:273` → `store/backup.py:905` 的
+`open_backup_read_only`，只读 URI，回报 counts / migrations / lineage / hash_ok），
+docstring 自己写着「for **review UIs**」——那个 review UI 从来没被写出来。
+
+现在 `SettingsPanel.vue` 每行备份有「看看里面有什么」，渲染成人话：
+
+    20261027T125059Z 里现在有：消息 3 条、事件 0 条、片段 0 个、记忆 1 条；迁移版本 61 步。
+    哈希与清单一致；读的是只读副本，没有改动任何数据。
+
+所以：壳引用 137→**138**、没有界面 41→**40**、`USER_FACING_GAP` 保持空。
+
+**教训是关于桶本身，不是那一条**：「运维」被当成「没人需要点这个」的同义词，但
+`backup.inspect` 是**读用户自己的数据**——和一直有按钮的 `backup.verify` 同一个形状。

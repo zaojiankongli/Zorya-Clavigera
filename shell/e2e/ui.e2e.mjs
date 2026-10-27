@@ -6,7 +6,7 @@
 // Requires: core/.venv (python), pnpm dev (vite :1420), playwright chromium.
 import { spawn } from "node:child_process";
 import { coreArgs, coreExe } from "./coreTarget.mjs";
-import { rmSync, mkdirSync, writeFileSync } from "node:fs";
+import { rmSync, mkdirSync, writeFileSync, appendFileSync } from "node:fs";
 import { createServer } from "node:net";
 import { once } from "node:events";
 import { randomUUID } from "node:crypto";
@@ -495,6 +495,43 @@ async function main() {
     await page.getByText("校验：ok=true").waitFor({ timeout: 15000 });
     step("settings: backup create + verify", true);
     await page.screenshot({ path: path.join(artifacts, "04-settings-backup.png"), fullPage: true });
+
+    // P-293: backup.inspect existed in Core but no shell code ever called it, so a
+    // user could create a backup, verify its hash, and still not know what was in it.
+    // The button is only useful if the SUMMARY renders: assert numbers, not a class.
+    await page.getByTestId("backup-inspect").first().click();
+    const inspectBox = page.getByTestId("backup-inspect-result");
+    await inspectBox.waitFor({ timeout: 20000 });
+    const inspectText = (await inspectBox.innerText()).replace(/\s+/g, " ");
+    appendFileSync(path.join(artifacts, "diag-backup-inspect.txt"), inspectText + "\n");
+    // A sentence, not a placeholder: it must name the counts and the schema depth.
+    const countMatch = inspectText.match(/消息 (\d+) 条/);
+    if (!countMatch) {
+      throw new Error("the backup summary did not name its message count: " + inspectText);
+    }
+    if (Number(countMatch[1]) < 1) {
+      throw new Error("the inspected backup claims no messages, but it was taken just now: " + inspectText);
+    }
+    if (!/迁移版本 \d+ 步/.test(inspectText)) {
+      throw new Error("the backup summary did not report its schema depth: " + inspectText);
+    }
+    // The hash verdict must be stated in words, not left to the raw boolean.
+    if (!/哈希与清单一致/.test(inspectText) && !/哈希对不上/.test(inspectText)) {
+      throw new Error("the backup summary did not say whether the hash matches: " + inspectText);
+    }
+    // The id must be shown whole. A first version sliced it to 12 characters, which
+    // cut the timestamp in half ("20261027T124") and read as a broken identifier
+    // while the row above printed the full one -- measured by looking at the render.
+    const shownId = (await page.locator(".backup-list li code").first().innerText()).trim();
+    if (!shownId || !inspectText.includes(shownId)) {
+      throw new Error("the summary does not quote the full backup id (" + shownId + "): " + inspectText);
+    }
+    // Same word the rest of the shell uses for an episode (ProjectPanel.vue: 片段).
+    if (inspectText.includes("片断")) {
+      throw new Error("the summary invented a second word for 片段: " + inspectText);
+    }
+    step("settings: backup inspect shows what is inside", true);
+    await page.screenshot({ path: path.join(artifacts, "04b-settings-backup-inspect.png"), fullPage: true });
 
     // 7. settings: lineage identity.
     // The panel renders "lineage <id> · branch <id> · epoch <n> · 状态 <state>"; the old
