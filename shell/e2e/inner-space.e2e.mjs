@@ -1131,6 +1131,168 @@ browser = await chromium.launch({ headless: true });
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.waitForTimeout(300);
 
+  // --- P-290: settings has five tabs and only one of them has ever been measured at
+  // phone width (P-289 fixed 她的自主推进 after reading a screenshot). Fixing that one at
+  // a time is the same trap as P-272's scrollWidth assertion: it finds whatever the eye
+  // happens to land on. This walks EVERY tab and measures every visible block inside it,
+  // so the next one is caught by the gate instead of by a screenshot nobody reads.
+  //
+  // It also has to BE at phone width. The first version of this block landed after the
+  // line above restored 1280x900, so it measured five tabs at desktop width and printed
+  // a clean bill of health — the diag showed paneRight 1182 and every block 820px wide.
+  // An audit that runs at the wrong viewport is the same fake green it exists to prevent.
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.waitForTimeout(400);
+  const settingsAudit = [];
+  for (const tab of ["外观与主题", "模型与声音", "隐私与保险库", "她的自主推进", "数据与工具"]) {
+    // Scoped to the tab strip: 「外观与主题」 also names a radio inside the appearance
+    // panel, and an unscoped getByRole matched both.
+    await page.locator(".settings-tabs").getByRole("button", { name: tab, exact: true }).click();
+    await page.waitForTimeout(400);
+    const report = await page.evaluate((tabLabel) => {
+      const pane = document.querySelector(".settings-tabs").parentElement;
+      const paneBox = pane.getBoundingClientRect();
+      const blocks = [];
+      // Walk the pane's block children, not just .settings-section: the appearance tab is
+      // a single <AppearanceSettings> component whose root is .appearance-settings, so a
+      // .settings-section query reported "0 blocks" for that whole tab and called it clean.
+      // Every visible settings block anywhere in the pane, not just direct children:
+      // 数据与工具 nests some of its sections, and the direct-children query missed them.
+      // Outer blocks are kept too — an inner block can fit while its container overflows.
+      const candidates = [
+        ...pane.querySelectorAll(".settings-section, .appearance-settings"),
+      ].filter((el) => !el.closest(".settings-tabs"));
+      for (const section of candidates) {
+        const display = getComputedStyle(section).display;
+        if (display === "none") continue;
+        const box = section.getBoundingClientRect();
+        if (box.width === 0) continue;
+        // A block that is itself a transparent wrapper has nothing to measure; only
+        // keep blocks that actually paint something.
+        if (section.getBoundingClientRect().height < 8) continue;
+        const outside = [];
+        for (const el of section.querySelectorAll("*")) {
+          const r = el.getBoundingClientRect();
+          if (r.width === 0) continue;
+          if (r.right > paneBox.right + 1 || r.left < paneBox.left - 1) {
+            const cs = getComputedStyle(el);
+            // Inline spans wrap by nature; a rect past the edge means the TEXT is cut,
+            // which is the thing this audit is about, so they count too.
+            outside.push({
+              tag: el.tagName.toLowerCase(),
+              cls: (el.className || "").toString().slice(0, 26),
+              left: Math.round(r.left),
+              right: Math.round(r.right),
+              text: (el.textContent || "").trim().slice(0, 14),
+              ws: cs.whiteSpace,
+            });
+          }
+        }
+        blocks.push({
+          heading: (section.querySelector("h2, h3")?.textContent || "").trim().slice(0, 14),
+          w: Math.round(box.width),
+          overflowX: section.scrollWidth - Math.ceil(box.width),
+          outside: outside.slice(0, 4),
+          outsideCount: outside.length,
+        });
+      }
+      // Self-check: every visible section must have been measured. The first version of
+      // this audit only looked at direct children of the pane and reported 2 blocks for
+      // a tab whose screenshot shows four headings — a coverage number that agrees with
+      // itself and disagrees with the page.
+      const visibleSections = [...pane.querySelectorAll(".settings-section, .appearance-settings")]
+        .filter((el) => {
+          const cs = getComputedStyle(el);
+          if (cs.display === "none") return false;
+          const r = el.getBoundingClientRect();
+          return r.width > 0 && r.height >= 8;
+        });
+      const measured = new Set(blocks.map((b) => b.heading));
+      const missed = visibleSections
+        .filter((el) => el.closest(".settings-tabs") === null)
+        .filter((el) => {
+          const h = (el.querySelector("h2, h3")?.textContent || "").trim().slice(0, 14);
+          return !measured.has(h);
+        })
+        .map((el) => ({
+          cls: (el.className || "").toString().slice(0, 24),
+          heading: (el.querySelector("h2, h3")?.textContent || "").trim().slice(0, 14),
+        }));
+      return {
+        tab: tabLabel,
+        paneLeft: Math.round(paneBox.left),
+        paneRight: Math.round(paneBox.right),
+        docScrollWidth: document.documentElement.scrollWidth,
+        visibleSections: visibleSections.length,
+        missed,
+        blocks,
+      };
+    }, tab);
+    settingsAudit.push(report);
+  }
+  appendFileSync(path.join(artifacts, "diag-settings-390.json"),
+    JSON.stringify(settingsAudit) + "\n");
+  // The audit is only worth anything if it ran at phone width. Pin that.
+  assert.equal(page.viewportSize().width, 390);
+  if (settingsAudit.some((r) => r.paneRight > 390)) {
+    throw new Error("the settings audit did not run at phone width: "
+      + JSON.stringify(settingsAudit.map((r) => ({ tab: r.tab, paneRight: r.paneRight }))));
+  }
+  const missedBlocks = settingsAudit.flatMap((r) => (r.missed || []).map((m) => ({ tab: r.tab, ...m })));
+  passed("diag settings coverage: " + JSON.stringify(
+    settingsAudit.map((r) => ({ tab: r.tab, visible: r.visibleSections, measured: (r.blocks || []).length }))));
+  if (missedBlocks.length) {
+    throw new Error("the settings audit skipped visible blocks: " + JSON.stringify(missedBlocks));
+  }
+  const badBlocks = [];
+  for (const report of settingsAudit) {
+    for (const block of report.blocks || []) {
+      if (block.outsideCount > 0 || block.overflowX > 1) {
+        badBlocks.push({ tab: report.tab, ...block });
+      }
+    }
+  }
+  passed("diag settings tabs at 390px: " + JSON.stringify(
+    settingsAudit.map((r) => ({
+      tab: r.tab,
+      blocks: (r.blocks || []).length,
+      bad: (r.blocks || []).filter((b) => b.outsideCount > 0 || b.overflowX > 1).length,
+    }))));
+  if (badBlocks.length) {
+    throw new Error("settings blocks run past the pane at 390px: " + JSON.stringify(badBlocks));
+  }
+  // Negative control: an audit that has only ever been green is not evidence. Inject a
+  // block that provably overflows and require the same check to reject it.
+  await page.locator(".settings-tabs").getByRole("button", { name: "数据与工具", exact: true }).click();
+  await page.waitForTimeout(300);
+  const controlCaught = await page.evaluate(() => {
+    const pane = document.querySelector(".settings-tabs").parentElement;
+    const probe = document.createElement("div");
+    probe.className = "settings-section";
+    probe.setAttribute("data-p290-control", "1");
+    const inner = document.createElement("p");
+    inner.textContent = "P-290 negative control";
+    inner.style.width = "600px";
+    probe.appendChild(inner);
+    pane.appendChild(probe);
+    const paneBox = pane.getBoundingClientRect();
+    const r = inner.getBoundingClientRect();
+    const caught = r.right > paneBox.right + 1;
+    probe.remove();
+    return { paneRight: Math.round(paneBox.right), injectedRight: Math.round(r.right), caught };
+  });
+  appendFileSync(path.join(artifacts, "diag-settings-control.json"), JSON.stringify(controlCaught) + "\n");
+  if (!controlCaught.caught) {
+    throw new Error("the settings audit cannot see an injected overflow: " + JSON.stringify(controlCaught));
+  }
+  passed("negative control: an injected 600px block is detected at 390px: "
+    + JSON.stringify(controlCaught));
+  await page.screenshot({ path: path.join(artifacts, "settings-audit-390.png") });
+  passed("every settings tab fits the pane at 390px");
+  await page.setViewportSize({ width: 1280, height: 900 });
+  await page.waitForTimeout(300);
+  await page.locator(".settings-tabs").getByRole("button", { name: "外观与主题", exact: true }).click();
+
   // The chat-budget ceiling belongs to the OFFLINE profile, and this journey
   // runs against a provider (the local stub). The offline branch is asserted in
   // the life-project journey, which runs without one.
