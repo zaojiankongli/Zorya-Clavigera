@@ -205,3 +205,55 @@ async def test_a_row_from_a_core_that_never_registered_the_executor(engine) -> N
     )
     assert snapshot.to_dict()["mode"] is None
     assert snapshot.to_dict()["cost"] is None
+
+def test_no_shipped_executor_declares_a_rest_step() -> None:
+    """P-295: the `virtual` read face is complete, but nothing in production
+    ever produces a rest step.
+
+    Measured 2026-10-27: every `produces_nothing` in `sora.application` returns
+    False -- the Protocol default, `LocalCurationExecutor` (it always writes one
+    summary contribution) and `ModelStepExecutor` (an empty draft is a fault).
+    `True` exists only on test doubles such as `_Rest` above.
+
+    THIS TEST EXISTS TO EXPIRE, not to bless the gap. If someone ships a rest
+    executor, this turns red and forces the writer to answer the product
+    questions the slice spec records (where it shows, what triggers it, whether
+    it joins the autonomy rotation) instead of quietly enabling a new kind of
+    observable life. A gap nobody re-measures becomes a gap nobody knows about.
+    """
+
+    import inspect
+
+    from sora.application import activity_execution, activity_model_step
+
+    declared_true: list[str] = []
+    for module in (activity_execution, activity_model_step):
+        for name, obj in inspect.getmembers(module, inspect.isclass):
+            if obj.__module__ != module.__name__:
+                continue  # imported, not defined here
+            fn = getattr(obj, "produces_nothing", None)
+            if fn is None or not callable(fn):
+                continue
+            try:
+                instance = obj()
+            except TypeError:
+                # ModelStepExecutor needs a model: read its source rather than
+                # instantiating, so "unprobeable" cannot become a silent skip.
+                returns = [
+                    line.strip()
+                    for line in inspect.getsource(fn).splitlines()
+                    if line.strip().startswith("return")
+                ]
+                if returns and returns[-1] == "return True":
+                    declared_true.append(name)
+                continue
+            if instance.produces_nothing():
+                declared_true.append(name)
+
+    assert not declared_true, (
+        "a shipped executor now produces rest steps (" + str(declared_true) + "); "
+        "the virtual read face was a scaffold waiting for a product decision -- "
+        "record that decision in docs/compose/spec/virtual-rest-measured-20261027.md "
+        "and answer where the rest shows, what triggers it, and whether it joins "
+        "the autonomy rotation, before this becomes observable life."
+    )
