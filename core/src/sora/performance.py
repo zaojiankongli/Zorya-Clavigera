@@ -561,6 +561,28 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             False,
             timeout_s=300,
         ),
+        # P-305: two browser journeys existed and were never registered, so an agent could
+        # change the goal card or the vault/privacy panel and no machine gate would notice.
+        # e2e_vault_privacy is the ONLY end-to-end proof of the privacy-plaintext story:
+        # the warning renders, the user stages a conversion, and the block disappears once
+        # the database is encrypted (measured 10.7s / 24s on 2026-10-28).
+        PerformanceSpec(
+            "shell-goal-e2e",
+            "e2e_goal.py",
+            "the goal card: accept a proposal, set one, finish it, and put one aside",
+            "shell",
+            True,
+            True,
+        ),
+        PerformanceSpec(
+            "shell-vault-privacy-e2e",
+            "e2e_vault_privacy.py",
+            "the plaintext-database warning, the staged conversion, and the block going away",
+            "vault",
+            True,
+            True,
+            timeout_s=900,
+        ),
         # P-298: the design promised a FOURTH boot in verify_staged_conversion_boot.py
         # (privacy vault + password) and it was never written -- the script had no
         # `privacy` line at all. That gap mattered: the boot matrix only showed

@@ -38,7 +38,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # registered -- "nobody runs it" meant "nobody verifies it", which is exactly
     # the failure mode its own docstring describes.
     # had no member of its own -- only a hand-run script.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 42
+    # 44 + the goal-card journey and the vault/privacy journey (P-305): both existed
+    # and neither was ever registered, so the "every browser journey is a member"
+    # claim below was false for exactly two of fourteen.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 44
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -80,6 +83,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "shell-inner-space-e2e",
         "shell-model-failure-e2e",
         "shell-copresence-shared-e2e",
+        # The goal card journey (P-305): accept a proposal, set one, finish it, put
+        # one aside. It has existed since the goal-surface slice and nothing ran it.
+        "shell-goal-e2e",
         # The real-launch visibility probe: the ONLY check that would catch the shell
         # starting with no window at all, which every unit test and browser journey
         # misses. Skips honestly without a staged data root.
@@ -97,6 +103,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "sealed-boot",
         "vault-boot-matrix",
         "conversion-crash-windows",
+        # The browser proof of the privacy-plaintext story (P-305): the warning
+        # renders, the user stages a conversion, and the block disappears once the
+        # database is encrypted. It existed and no gate ran it.
+        "shell-vault-privacy-e2e",
         "staged-conversion-boot",
         "converted-db-serves",
     ]
