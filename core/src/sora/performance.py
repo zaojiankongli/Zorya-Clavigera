@@ -561,6 +561,24 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             False,
             timeout_s=300,
         ),
+        # P-297: U9 had TWO key sources (the vault resolver and SORA_DB_KEY) and a
+        # script that measured what happened when both were present. That script was
+        # evidence only: it printed its findings and ALWAYS exited 0, so it could
+        # never fail and never gated anything. The rules it measured are decisions
+        # this repository made, and each can regress silently, so they are asserted
+        # now: vault beats env, a wrong key must not reach READY, and the refusal
+        # must be a readable sentence rather than a traceback. 5.9s measured
+        # 2026-10-27; the assertions were negative-controlled by inverting the
+        # precedence in _db_key (the script named the regression and exited 1).
+        PerformanceSpec(
+            "key-source-conflict",
+            "probe_key_source_conflict.py",
+            "vault key beats SORA_DB_KEY, a wrong key cannot boot, and the refusal is readable",
+            "startup",
+            True,
+            False,
+            timeout_s=300,
+        ),
         # P-296: Core refuses to start for several ordinary reasons (a key with a
         # plaintext db, an encrypted db with no key, a db from a future schema, a
         # port already taken). The shell never reads the log -- it renders only the

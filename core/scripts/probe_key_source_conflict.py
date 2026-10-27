@@ -264,6 +264,34 @@ def main() -> int:
         "operator_output_tail": lines[-3:],
     }
     print(f"KEY_SOURCE_CONFLICT_MEASURED {findings}")
+
+    # P-297: this script was EVIDENCE ONLY -- it printed and always exited 0, so it
+    # could never fail and therefore never gated anything. The rules it measured are
+    # now asserted, because each one is a decision this repository made and could
+    # regress silently:
+    #
+    #   1. the vault resolver wins over SORA_DB_KEY when both are present (U9,
+    #      engineering half -- the priority itself is still a product question);
+    #   2. a WRONG key must not open the database (no SORA_CORE_READY);
+    #   3. the refusal must reach the operator as a sentence inside the shell tail
+    #      window, not as a traceback.
+    failures: list[str] = []
+    if not findings["vault_wins_over_env"]:
+        failures.append("the vault key no longer wins over SORA_DB_KEY")
+    if findings["boot_ready_with_wrong_key"]:
+        failures.append("Core reached READY with the wrong page key")
+    if not findings["operator_output_has_readable_sentence"]:
+        failures.append("the wrong-key refusal shows no readable sentence")
+    if findings["operator_output_has_traceback"]:
+        failures.append("the wrong-key refusal still prints a traceback")
+    if findings["operator_output_lines"] == 0:
+        failures.append("the wrong-key boot produced no operator output at all")
+    if failures:
+        for reason in failures:
+            print(f"  FAIL {reason}")
+        print("KEY_SOURCE_CONFLICT_REGRESSED")
+        return 1
+    print("KEY_SOURCE_CONFLICT_OK")
     return 0
 
 

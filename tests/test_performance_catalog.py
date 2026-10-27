@@ -27,12 +27,15 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # 37 + the busy-park journey (P-139): every other browser journey runs with
     # SORA_PACING=off, so the busy notice had no end-to-end proof at all.
     # 38 + the packaged-Core journey (P-167): the artifact a person installs
+    # 40 + key-source-conflict (P-297): the U9 probe printed its findings and always
+    # exited 0, so it was evidence that could not fail. Its measured rules (vault key
+    # beats env, wrong key cannot boot, refusal stays readable) are asserted now.
     # 39 + the startup-refusal verifier (P-296): the script that proves a refusal's
     # sentence survives the shell's log window was written and then never
     # registered -- "nobody runs it" meant "nobody verifies it", which is exactly
     # the failure mode its own docstring describes.
     # had no member of its own -- only a hand-run script.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 40
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 41
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
