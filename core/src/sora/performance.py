@@ -561,6 +561,26 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             False,
             timeout_s=300,
         ),
+        # P-296: Core refuses to start for several ordinary reasons (a key with a
+        # plaintext db, an encrypted db with no key, a db from a future schema, a
+        # port already taken). The shell never reads the log -- it renders only the
+        # last CORE_TAIL_LINES lines as core_status.error -- so a refusal whose
+        # explanation is buried under a traceback shows the operator stack frames
+        # instead of a sentence. Measured 2026-10-18: 10/12 lines were stack frames
+        # for the plaintext case and the schema case lost its sentence entirely.
+        # That evidence lived in deleted one-off probes TWICE, and the script that
+        # kept it runnable was itself never registered -- nobody ran it, so it
+        # guarded nothing. 36.7s measured 2026-10-27; it exits non-zero on its own
+        # reading, so it belongs in the default gate rather than a memory of one.
+        PerformanceSpec(
+            "refusals-reach-the-operator",
+            "verify_refusals_reach_the_operator.py",
+            "every startup refusal puts a readable sentence inside the shell error window",
+            "startup",
+            True,
+            False,
+            timeout_s=300,
+        ),
         PerformanceSpec(
             "shell-visibility",
             "verify_shell_visibility.py",

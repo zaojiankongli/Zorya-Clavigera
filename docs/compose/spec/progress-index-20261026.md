@@ -27,8 +27,8 @@ updated: 2026-10-26
 | P-100 – P-149 | 50 |
 | P-150 – P-199 | 50 |
 | P-200 – P-249 | 50 |
-| P-250 – P-299 | 42 |
-| **合计** | **295** |
+| P-250 – P-299 | 43 |
+| **合计** | **296** |
 
 ## P-0 – P-49
 
@@ -354,3 +354,4 @@ updated: 2026-10-26
 | P-293 | **换了问法找到的** ✓：不是「文档说没做什么」✓，而是「**Core 实现了什么、壳从没调用过什么**」✓——把 `protocol/messages.py` 的 **251  | `test_command_surface_inventory.py`、`test_shell_testid_inventory.py` | 2026-10-27 |
 | P-294 | **起点是上一片自己写的边界** ✓：P-293 写着「**不显示 lineage 差异** ✗（`open_backup_read_only` 也返回 `lineage` 但没渲 | `test_shell_testid_inventory.py` | 2026-10-27 |
 | P-295 | **上一轮说要去验证「是真缺产品决定，还是 Core 已有可用触发点」，这一片是验证结果** ✓。**量出来的事实（不是推断）** ✓：§6 的 `virtual`（休息/发呆 ✓ | `test_empty_draft_outcome.py`、`test_virtual_mode.py` | 2026-10-27 |
+| P-296 | **路线图里反复出现的话** ✓：「脚本**不入常规门禁**（十余次真实启动，按需）✓——**按需运行，没人跑就等于没人验** ✓」；这次不猜 ✓，直接对撞两份清单 ✓：`sora | `test_performance_catalog.py` | 2026-10-27 |
