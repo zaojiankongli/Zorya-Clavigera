@@ -1,4 +1,4 @@
-"""One command for the whole tree (P-280, P-285).
+"""One command for the whole tree (P-280, P-285, P-286).
 
 Why this exists: P-244 turned `e2e_ui` red and it stayed red for thirty slices,
 because "is the whole tree still green?" was something a person had to remember.
@@ -7,13 +7,22 @@ What it is NOT: a replacement for `perf_all.py`. It covers the cheap half (lint,
 full pytest run, the document ledgers, the shell lint/build, the browser journeys) and
 optionally the perf group.
 
-P-285 built two lessons in:
+Three lessons are built in, each measured rather than assumed:
 
-- A gate that SKIPPED work did not pass. `perf_all --quick` skips long scenarios on
-  purpose, so those skips are named "(quick profile)" and are not counted as unmeasured;
-  any other skip is PARTIAL and the run exits non-zero.
+- A gate that SKIPPED work did not pass. Any skip whose reason is not "(quick profile)"
+  is PARTIAL and the run exits non-zero (P-284).
+- `--quick` skips long scenarios on purpose, so those are not "unmeasured work" (P-285)
+  -- but they ARE work this run did not do. P-286 made that visible instead of silent:
+  the run names how many selected steps it skipped and how many of them gate.
 - A STALE frozen artifact is a failing gate even though the member reports PASS: the
-  phrase `STALE ARTIFACTS` on stdout is treated as failure.
+  phrase `STALE ARTIFACTS` on stdout is treated as failure (P-285).
+
+P-286 also measured a hole that no amount of watching the output would show: the
+staleness rung sat AFTER the return-code rung in a `continue` chain, so a gate that
+both ran against a stale artifact and exited non-zero was reported as a plain failure
+-- the artifact was never named, and the reader could not tell "the check found a
+defect" from "the check checked the wrong bytes". The verdict is now a pure function
+of (return code, stdout), staleness first, pinned by `tests/test_verify_tree_gate.py`.
 
 Flags: --light (lint only), --fast (no journeys), --perf (add perf_all --quick),
 --allow-skips (accept skipped work).
@@ -21,8 +30,10 @@ Flags: --light (lint only), --fast (no journeys), --perf (add perf_all --quick),
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -45,11 +56,130 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     ("e2e_appearance", [sys.executable, "scripts/e2e_appearance.py"]),
 ]
 
+#: The perf report is written fresh on every run (P-286): the "how much did this run
+#: actually exercise" line is only worth printing if it describes THIS run.
+REPORT = ROOT / "dist" / "perf-suite-quick.json"
+
 PERF: list[tuple[str, list[str]]] = [
-    ("perf_all_quick", [sys.executable, "scripts/perf_all.py", "--quick"]),
+    (
+        "perf_all_quick",
+        [
+            sys.executable,
+            "scripts/perf_all.py",
+            "--quick",
+            "--json-out",
+            "dist/perf-suite-quick.json",
+        ],
+    ),
 ]
 
 LIGHT: list[tuple[str, list[str]]] = [GATES[0]]
+
+
+def last_line(stdout: str) -> str:
+    """The line a verdict is read from: the member's own last word."""
+
+    tail = (stdout or "").strip().splitlines()[-1:]
+    return tail[0] if tail else ""
+
+
+def quick_skips(stdout: str) -> bool:
+    """Did this gate skip work *because the quick profile says so*?
+
+    The answer has to come from the gate's OWN decision, on the line it ends with:
+    `perf_all.py` appends "(quick profile)" to its "(partial: N step(s) skipped)"
+    line only when every skipped step was skipped by the profile (P-286). Reading
+    "did any line mention the profile" instead would call a mixed run (3 by design,
+    1 because node was missing) a by-design run -- the exact false green this file
+    exists to prevent.
+
+    P-285: those skips are by design and must not be read as "work nobody did".
+    P-286: that is true about the RUN and false about the TREE -- measured on a real
+    run, 13 steps ran and 26 were skipped, 21 of the 26 gating members. `count_unverified`
+    is what keeps the second half of that from going unsaid.
+    """
+
+    return "(quick profile)" in last_line(stdout)
+
+
+def classify(name: str, returncode: int, stdout: str) -> tuple[str, str]:
+    """Decide what one finished gate means. Returns (verdict, detail).
+
+    Verdicts: "pass", "fail", "partial".
+
+    The ORDER is load-bearing and was measured (P-286). Staleness used to be checked
+    only after the return code had already sent the gate down the failure path, so
+    "stale artifact that also exited non-zero" lost the word "stale" entirely. A
+    failing gate that ran against an older artifact is two facts, not one, and the
+    artifact fact is the one that invalidates the reading.
+    """
+
+    stale = "STALE ARTIFACTS" in stdout
+    if returncode != 0:
+        return ("fail", name + ":stale-artifact" if stale else name)
+    if stale:
+        return ("fail", name + ":stale-artifact")
+    # The skip summary is near the end, not reliably THE end (a member may print a
+    # trailing marker after it), so the last few lines are scanned. What must NOT be
+    # widened is `quick_skips`: that one reads the last line only, because that is
+    # where perf_all states its decision (see quick_skips' docstring).
+    tail = (stdout or "").strip().splitlines()[-4:]
+    skipped_work = any("partial:" in line for line in tail) or any(
+        "step(s) skipped" in line for line in tail
+    )
+    if skipped_work and not quick_skips(stdout):
+        return ("partial", name)
+    return ("pass", name)
+
+
+def failure_detail(stdout: str, limit: int = 6) -> list[str]:
+    """The lines a reader needs after a FAILED verdict.
+
+    P-286 measured the gap on itself: pytest exited non-zero and the run printed
+    "1 failed, 3963 passed, 9 skipped" -- a count with no name. The detail was in
+    `stdout` the whole time; this script printed exactly one line of it and threw the
+    rest away. Reproducing which test failed then costs another 16-minute run, which
+    is how a red gate teaches people to stop reading it.
+
+    pytest's short summary lines start with "FAILED"; ruff's with the file path; every
+    member of this repo ends with a marker. Anything that is not the verdict line and
+    looks like a diagnosis is taken, up to `limit`, in order.
+    """
+
+    picked: list[str] = []
+    for line in (stdout or "").splitlines():
+        text = line.strip()
+        if not text:
+            continue
+        if text.startswith(("FAILED", "ERROR", "E   ", "AssertionError")):
+            picked.append(text)
+            if len(picked) == limit:
+                break
+    return picked
+
+
+def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
+    """(skipped, gating) for the perf group of THIS run; (0, 0) if unknown.
+
+    Measured on a real `--quick` run (P-286): {PASS: 13, SKIP: 26}, and 21 of those 26
+    are catalog members with `gates=True` -- the five that do not gate are pure
+    measurements (first-token, turn-cost, db-growth, startup, turn-baseline). So the
+    honest headline is "31 gate(s) green" *plus* "21 gating members not exercised".
+
+    A report older than this run is not evidence about this run: the stale file from an
+    earlier session would have printed a number that was true once. It is ignored.
+    """
+
+    try:
+        if report_path.stat().st_mtime < started_at:
+            return (0, 0)
+        report = json.loads(report_path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return (0, 0)
+    rows = report.get("results") or []
+    skipped = [row for row in rows if row.get("status") == "SKIP"]
+    gating = [row for row in skipped if row.get("gates")]
+    return (len(skipped), len(gating))
 
 
 def main() -> int:
@@ -66,31 +196,40 @@ def main() -> int:
 
     failed: list[str] = []
     partial: list[str] = []
+    unverified = (0, 0)
 
     for name, argv in selected:
         print(f"== {name}", flush=True)
+        started_at = time.time()
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
         stdout = result.stdout or ""
-        tail = (stdout or result.stderr or "").strip().splitlines()[-1:]
-        print("   " + (tail[0] if tail else ""), flush=True)
-
-        if result.returncode != 0:
-            failed.append(name)
-            continue
-        if "STALE ARTIFACTS" in stdout:
-            failed.append(name + ":stale-artifact")
-            continue
-        last = tail[0] if tail else ""
-        quick_skips = "(quick profile)" in last
-        skipped_work = ("partial:" in last or "step(s) skipped" in last) and not quick_skips
-        if skipped_work and "--allow-skips" not in sys.argv:
-            partial.append(name)
+        print("   " + last_line(stdout or result.stderr or ""), flush=True)
+        verdict, detail = classify(name, result.returncode, stdout)
+        if verdict == "fail":
+            failed.append(detail)
+            for line in failure_detail(stdout):
+                print("   ! " + line, flush=True)
+        elif verdict == "partial" and "--allow-skips" not in sys.argv:
+            partial.append(detail)
+        elif name == "perf_all_quick":
+            unverified = count_unverified(REPORT, started_at)
 
     print()
-    if partial:
-        print("VERIFY_TREE_PARTIAL " + ", ".join(partial) + " (skipped work is not a pass)")
+    if unverified[0]:
+        # P-286: printed BEFORE the verdict, not after. A line under "OK" reads as a
+        # footnote; the same line above the verdict reads as a condition of it. And
+        # when the run is red (P-286's own run: pytest failed on a timing ratio that
+        # passes 5/5 on its own), the footer never printed at all -- the most useful
+        # number in the output was conditional on the one thing that was not true.
+        gating = unverified[1]
+        print(
+            f"unverified: {unverified[0]} perf step(s) skipped by the quick profile,"
+            f" {gating} of them gating -- this run did not exercise them"
+        )
     if failed:
         print("VERIFY_TREE_FAIL " + ", ".join(failed))
+    if partial:
+        print("VERIFY_TREE_PARTIAL " + ", ".join(partial) + " (skipped work is not a pass)")
     if failed or partial:
         return 1
     print(f"VERIFY_TREE_OK {len(selected)} gate(s)")

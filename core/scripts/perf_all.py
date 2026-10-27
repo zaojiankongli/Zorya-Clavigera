@@ -234,7 +234,21 @@ def main() -> int:
         return 1
     print("PERF_ALL_OK")
     if skipped:
-        print(f"(partial: {len(skipped)} step(s) skipped)")
+        # P-286: the reasons have to be on THIS line. They used to be printed only in
+        # the "skipped: ..." summary 26 lines earlier, while this line said just
+        # "(partial: 26 step(s) skipped)" -- indistinguishable from 26 steps that were
+        # skipped for a bad reason. The gate downstream decided "by design?" by
+        # looking for "(quick profile)" in its last line, so with the reasons missing
+        # it could never see one. Measured: verify_tree --perf printed
+        # "VERIFY_TREE_PARTIAL perf_all_quick" on a run where every skip was the
+        # profile's own doing, and 21 of the 26 were gating members.
+        by_design = all(skip_reasons.get(name) == "quick profile" for name in skipped)
+        reason = "(quick profile)" if by_design else ""
+        print(f"(partial: {len(skipped)} step(s) skipped){reason}")
+        if not by_design:
+            for name in skipped:
+                print(f"         skipped for a reason that is not the profile:"
+                      f" {name} ({skip_reasons.get(name, 'skipped')})")
     return 0
 
 

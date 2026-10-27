@@ -27,8 +27,8 @@ updated: 2026-10-26
 | P-100 – P-149 | 50 |
 | P-150 – P-199 | 50 |
 | P-200 – P-249 | 50 |
-| P-250 – P-299 | 32 |
-| **合计** | **285** |
+| P-250 – P-299 | 33 |
+| **合计** | **286** |
 
 ## P-0 – P-49
 
@@ -344,3 +344,4 @@ updated: 2026-10-26
 | P-283 | **perf 组已接上，但整组还没跑** ✓：`verify_tree.py` 多了 opt-in 组 `PERF` ✓——`--perf` 时追加 `perf_all.py -- | — | 2026-10-27 |
 | P-284 | **抓到一个假绿** ✓：第一次跑 `verify_tree.py --perf` ✓——`(partial: 26 step(s) skipped)` ✓ 却打印 `VERIFY | — | 2026-10-27 |
 | P-285 | **那 26 个跳过是按设计的** ✓：翻 JSON ✓——`{PASS: 13, SKIP: 26}` ✓，26 个的 `skip_reason` 全是 **`quick pro | — | 2026-10-27 |
+| P-286 | **它误报红，还少报没做到的** ✓：一次真实的 `verify_tree.py --perf` ✓——`VERIFY_TREE_PARTIAL perf_all_quick` ✓ | `test_verify_tree_gate.py` | 2026-10-27 |

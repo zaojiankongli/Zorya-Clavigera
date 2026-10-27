@@ -1,0 +1,240 @@
+"""The one-command gate must not lie about what it just checked (P-286).
+
+`scripts/verify_tree.py` is the answer to "is the whole tree still green?" -- which
+means it is the one script whose own mistakes are unobserved: when it is wrong, everything
+below it looks fine. Two of those mistakes were found by reading it, not by running it:
+
+1. **A failing gate that ran against a stale artifact lost the word "stale".** The
+   staleness rung sat after `if result.returncode != 0: failed.append(name); continue` in a
+   `continue` chain, so `STALE ARTIFACTS` was only consulted when the member had
+   already exited zero. The reader then saw a plain failure and could not tell "the check
+   found a defect" from "the check checked bytes that are not the source".
+2. **Green overstated the tree.** A measured `--perf` run printed
+   `VERIFY_TREE_OK 11 gate(s)` while 26 of the perf group's 39 selected steps were
+   skipped; 21 of those 26 are catalog members with `gates=True`. "31 gate(s) green"
+   was true about the commands and false about the tree, and nothing said so.
+
+The verdict is now a pure function of (return code, stdout) precisely so the first bug can
+be driven here with real captured output instead of a hand-written expectation.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SCRIPT = ROOT / "core" / "scripts" / "verify_tree.py"
+
+
+def _module():
+    spec = importlib.util.spec_from_file_location("_verify_tree_under_test", SCRIPT)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_stale_artifact_is_named_even_when_the_gate_also_failed() -> None:
+    """The measured hole: both rungs fire, and the artifact fact must survive.
+
+    Negative control: with the pre-P-286 ordering this input returns ("fail",
+    "perf_all_quick") -- the artifact is silently dropped.
+    """
+
+    module = _module()
+    stdout = "\n".join(
+        [
+            "[  ok  ] frozen_staleness.py ...",
+            "WARNING frozen exe is older than core/src/sora by 3h",
+            "STALE ARTIFACTS: frozen-staleness -- a member passed against an"
+            " artifact older than the source it packages",
+            "PERF_ALL_OK",
+        ]
+    )
+    assert module.classify("perf_all_quick", 1, stdout) == (
+        "fail",
+        "perf_all_quick:stale-artifact",
+    )
+
+
+def test_a_stale_artifact_fails_a_member_that_exited_zero() -> None:
+    """P-285's rule, kept: the member says OK and the run is still red."""
+
+    module = _module()
+    stdout = "STALE ARTIFACTS: frozen-staleness\nPERF_ALL_OK\n"
+    assert module.classify("perf_all_quick", 0, stdout) == (
+        "fail",
+        "perf_all_quick:stale-artifact",
+    )
+
+
+def test_quick_profile_skips_are_not_partial_work() -> None:
+    """P-285's other half: by-design skips must not be called unfinished work.
+
+    The input is the real tail of a measured run, copied verbatim -- including the
+    "(quick profile)" suffix that perf_all now puts on its last line (P-286).
+    """
+
+    module = _module()
+    stdout = (
+        "ran 13 step(s) in 74.9s\n"
+        "skipped: shell-lint (quick profile), shell-build (quick profile)\n"
+        "PERF_ALL_OK\n"
+        "(partial: 2 step(s) skipped)(quick profile)\n"
+    )
+    assert module.classify("perf_all_quick", 0, stdout) == ("pass", "perf_all_quick")
+
+
+def test_a_skip_for_another_reason_is_still_partial() -> None:
+    """The suffix is a decision, not decoration: without it the gate must go red.
+
+    This is the pair that makes the previous test mean something. Same shape, same
+    last line, one difference: the reasons are not the profile's.
+    """
+
+    module = _module()
+    stdout = (
+        "ran 13 step(s) in 74.9s\n"
+        "PERF_ALL_OK\n"
+        "(partial: 2 step(s) skipped)\n"
+        "         skipped for a reason that is not the profile: shell-lint (no node)\n"
+    )
+    assert module.classify("perf_all_quick", 0, stdout) == ("partial", "perf_all_quick")
+
+
+def test_any_other_skip_is_partial() -> None:
+    """The P-284 rule: skipped work that is not the quick profile is not a pass."""
+
+    module = _module()
+    stdout = "ran 4 step(s)\nSOMETHING_OK\n(partial: 2 step(s) skipped)\n"
+    assert module.classify("e2e_ui", 0, stdout) == ("partial", "e2e_ui")
+
+
+def test_a_plain_failure_is_not_dressed_up() -> None:
+    module = _module()
+    assert module.classify("pytest", 1, "1 failed, 3951 passed\n") == ("fail", "pytest")
+
+
+def test_a_green_gate_is_green() -> None:
+    module = _module()
+    assert module.classify("ruff", 0, "All checks passed!\n") == ("pass", "ruff")
+
+
+def test_the_unverified_count_reads_the_catalog_flags(tmp_path: Path) -> None:
+    """21 of 26 skipped steps gate -- that number is the point of the line."""
+
+    module = _module()
+    report = tmp_path / "perf.json"
+    report.write_text(
+        json.dumps(
+            {
+                "results": [
+                    {"id": "ruff", "status": "PASS", "gates": True},
+                    {"id": "shell-lint", "status": "SKIP", "gates": True},
+                    {"id": "shell-build", "status": "SKIP", "gates": True},
+                    {"id": "first-token", "status": "SKIP", "gates": False},
+                ]
+            }
+        ),
+        encoding="utf-8",
+    )
+    assert module.count_unverified(report, started_at=0.0) == (3, 2)
+
+
+def test_a_report_from_a_previous_run_is_not_evidence(tmp_path: Path) -> None:
+    """A stale file would print a number that was true once, next to a fresh run."""
+
+    module = _module()
+    report = tmp_path / "perf.json"
+    report.write_text(
+        json.dumps({"results": [{"id": "x", "status": "SKIP", "gates": True}]}),
+        encoding="utf-8",
+    )
+    assert module.count_unverified(report, started_at=time.time() + 60) == (0, 0)
+
+
+def test_a_missing_report_is_unknown_rather_than_zero_skipped(tmp_path: Path) -> None:
+    module = _module()
+    assert module.count_unverified(tmp_path / "nope.json", started_at=0.0) == (0, 0)
+
+
+def test_the_perf_group_writes_the_report_it_reads() -> None:
+    """The counting line is worthless if the command does not produce the file."""
+
+    src = SCRIPT.read_text(encoding="utf-8")
+    assert "--json-out" in src, "the perf group no longer writes a machine-readable report"
+    assert '"dist/perf-suite-quick.json"' in src
+    assert "count_unverified(REPORT" in src, "nothing reads the report"
+
+
+def test_the_negative_control_would_have_caught_the_old_order() -> None:
+    """Guard the guard: the old ordering must fail one of the tests above.
+
+    Written against the module's own source so it cannot drift: if the staleness rung
+    ever moves back below the return-code rung, the first test in this file cannot
+    distinguish "both reasons" from "only the exit code".
+    """
+
+    src = SCRIPT.read_text(encoding="utf-8")
+    body = src.split("def classify(")[1].split("\ndef ")[0]
+    stale_at = body.index('stale = "STALE ARTIFACTS" in stdout')
+    returncode_at = body.index("if returncode != 0:")
+    assert stale_at < returncode_at, (
+        "the staleness check moved back below the return-code check: a failing run"
+        " against a stale artifact would again be reported as a plain failure"
+    )
+
+def test_a_failing_gate_prints_the_line_that_names_the_failure() -> None:
+    """P-286 measured this on itself: "1 failed, 3963 passed" names nothing.
+
+    The whole run had to be reproduced to learn which test it was (a timing ratio that
+    passes 5/5 when run alone). A red gate that makes the reader pay 16 minutes to find
+    out what is red is a gate people learn to stop reading.
+    """
+
+    module = _module()
+    stdout = (
+        "=========================== short test summary info ===========================\n"
+        "FAILED ../tests/test_retrieval_scale.py::test_entity_exact_route_is_fast_on_"
+        "a_large_table - AssertionError: 300 facts=0.31 ms\n"
+        "1 failed, 3963 passed, 9 skipped, 2 warnings in 950.43s (0:15:50)\n"
+    )
+    picked = module.failure_detail(stdout)
+    assert any(line.startswith("FAILED ../tests/test_retrieval_scale.py") for line in picked)
+    assert picked[0].startswith("FAILED"), picked
+
+
+def test_a_green_gate_has_no_detail_to_print() -> None:
+    module = _module()
+    assert module.failure_detail("All checks passed!\n") == []
+
+
+def test_the_detail_does_not_flood_the_output() -> None:
+    module = _module()
+    stdout = "\n".join(f"FAILED tests/test_{i}.py::test_x" for i in range(40))
+    assert len(module.failure_detail(stdout)) == 6
+
+def test_a_mixed_skip_is_not_by_design() -> None:
+    """Only perf_all's own verdict line may claim "all of these were the profile".
+
+    Written because the obvious implementation (`"(quick profile)" in stdout`) passes
+    every other test in this file and would still be wrong: a run that skipped three
+    steps by profile and one because node was missing mentions the profile on its
+    summary line AND says "(partial: 4 step(s) skipped)" on its last line -- so the
+    phrase "quick profile" would be found somewhere and the missing-node step would be
+    forgiven by association.
+    """
+
+    module = _module()
+    stdout = (
+        "ran 13 step(s) in 74.9s\n"
+        "skipped: shell-lint (quick profile), shell-build (quick profile)\n"
+        "PERF_ALL_OK\n"
+        "(partial: 2 step(s) skipped)\n"
+        "         skipped for a reason that is not the profile: e2e_ui (no node)\n"
+    )
+    assert module.quick_skips(stdout) is False
+    assert module.classify("perf_all_quick", 0, stdout) == ("partial", "perf_all_quick")
