@@ -1150,6 +1150,152 @@ browser = await chromium.launch({ headless: true });
     throw new Error('horizontal overflow at 390px: ' + JSON.stringify(overflow));
   }
   passed('at phone width the window does not scroll sideways');
+  // P-287: the window not scrolling sideways was never the whole claim. Reading
+  // the 390px screenshot -- the first time any of these artifacts was actually
+  // LOOKED at -- showed the row inside the composer overflowing instead: the
+  // thread caption was squeezed into a column about two characters wide, the
+  // thread select was clipped to 「对话」, and 「新话题」 broke across two lines.
+  // The page-level scrollWidth could not see it because .composer clips its own
+  // overflow. So measure the row, not the page: every child of it must keep a
+  // readable width, and the caption must stay on ONE line.
+  const composerRow = await page.evaluate(() => {
+    const row = document.querySelector('.composer-actions');
+    if (!row) return null;
+    const box = row.getBoundingClientRect();
+    const caption = row.querySelector('[data-testid="thread-shown"]');
+    const select = row.querySelector('[data-testid="chat-thread"]');
+    const children = [...row.children].map((el) => {
+      const r = el.getBoundingClientRect();
+      return {
+        label: (el.getAttribute('data-testid') || el.className || el.tagName).slice(0, 28),
+        w: Math.round(r.width),
+        h: Math.round(r.height),
+        lines: Math.round(r.height / Math.max(1, parseFloat(getComputedStyle(el).lineHeight) || 1)),
+      };
+    });
+    const captionStyle = caption ? getComputedStyle(caption) : null;
+    return {
+      rowWidth: Math.round(box.width),
+      rowHeight: Math.round(box.height),
+      overflowX: row.scrollWidth - Math.ceil(box.width),
+      captionWidth: caption ? Math.round(caption.getBoundingClientRect().width) : 0,
+      captionHeight: caption ? Math.round(caption.getBoundingClientRect().height) : 0,
+      captionLineHeight: captionStyle ? parseFloat(captionStyle.lineHeight) || 0 : 0,
+      selectWidth: select ? Math.round(select.getBoundingClientRect().width) : 0,
+      children,
+    };
+  });
+  passed('diag composer row at 390px: ' + JSON.stringify(composerRow));
+  if (!composerRow) throw new Error('the composer has no actions row at 390px');
+  if (composerRow.overflowX > 1) {
+    throw new Error('the composer actions row overflows at 390px: ' + JSON.stringify(composerRow));
+  }
+  // A caption narrower than one Chinese character's worth of text is not a
+  // caption: it is the column the row squeezed it into. 8em of its own 11px
+  // font is ~88px, which fits 「显示 5 个对话」 on one line.
+  if (composerRow.captionWidth > 0 && composerRow.captionWidth < 88) {
+    throw new Error(
+      'the thread caption is squeezed narrower than a line of text: '
+      + JSON.stringify(composerRow),
+    );
+  }
+  if (composerRow.captionLineHeight > 0
+      && composerRow.captionHeight > composerRow.captionLineHeight * 1.8) {
+    throw new Error(
+      'the thread caption wraps onto more than one line at 390px: '
+      + JSON.stringify(composerRow),
+    );
+  }
+  // A control whose label wrapped is taller than the 44px floor it is supposed to
+  // be. 60px leaves room for the 44px target plus padding and still catches the
+  // two-line 「新话题」 that the screenshot showed.
+  const tall = composerRow.children.filter((child) => child.h > 60);
+  if (tall.length) {
+    throw new Error('a composer control grew taller than one line at 390px: ' + JSON.stringify(tall));
+  }
+  // P-287, second defect in the same place: after the row wrapped, the footer
+  // (阿策与早空 / 本机保存) was painted ON TOP of the caption. Measured, not guessed:
+  // the composer's bottom was 828px inside a conversation area ending at 763px, so
+  // its last line landed where the footer sits. The page still did not scroll.
+  const layout = await page.evaluate(() => {
+    const box = (sel) => {
+      const el = document.querySelector(sel);
+      if (!el) return null;
+      const r = el.getBoundingClientRect();
+      return {
+        sel,
+        top: Math.round(r.top),
+        bottom: Math.round(r.bottom),
+        left: Math.round(r.left),
+        right: Math.round(r.right),
+      };
+    };
+    return {
+      area: box('.conversation-area'),
+      pane: box('.chat-pane'),
+      composer: box('.composer'),
+      footer: box('.conversation-footer'),
+      caption: box('[data-testid="thread-shown"]'),
+      viewport: { h: window.innerHeight },
+      // The heights that decide whether the composer fits: the pane's row is a
+      // definite 314px, the omni row and the log floor are what actually eat it.
+      paneKids: [...(document.querySelector('.chat-pane')?.children ?? [])].map((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          k: (el.className || el.tagName).toString().slice(0, 20),
+          top: Math.round(r.top),
+          h: Math.round(r.height),
+          minH: cs.minHeight,
+          flex: cs.flex,
+        };
+      }),
+      logHasEmpty: Boolean(document.querySelector('.chat-log .chat-empty')),
+      // Where the extra 88px between the pane's 314px row and its children's wants
+      // comes from: the omni row alone is 86px at this width because its hint
+      // sentence wraps to three lines.
+      omniKids: [...(document.querySelector('.omni-row')?.children ?? [])].map((el) => {
+        const r = el.getBoundingClientRect();
+        return { k: (el.getAttribute('data-testid') || el.className).slice(0, 22),
+          top: Math.round(r.top), w: Math.round(r.width), h: Math.round(r.height) };
+      }),
+      areaRowHeights: getComputedStyle(document.querySelector('.conversation-area')).gridTemplateRows,
+      rowKids: [...(document.querySelector('.composer-actions')?.children ?? [])].map((el) => {
+        const r = el.getBoundingClientRect();
+        const cs = getComputedStyle(el);
+        return {
+          k: (el.getAttribute('data-testid') || el.className || el.tagName).toString().slice(0, 18),
+          top: Math.round(r.top),
+          left: Math.round(r.left),
+          w: Math.round(r.width),
+          h: Math.round(r.height),
+          order: cs.order,
+          marginLeft: cs.marginLeft,
+        };
+      }),
+    };
+  });
+  // The console line is the human-facing summary; the file is the durable one.
+  // PowerShell's Tee-Object truncates long lines at the console width, so a
+  // diagnostic that exists only as a printed line can be unreadable exactly when
+  // it is being used to explain a failure (measured this run).
+  appendFileSync(path.join(artifacts, "diag-390-layout.json"), JSON.stringify(layout) + "\n");
+  passed('diag layout at 390px: ' + JSON.stringify(layout));
+  const overlaps = (a, b) => Boolean(a && b && a.top < b.bottom && b.top < a.bottom
+    && a.left < b.right && b.left < a.right);
+  if (overlaps(layout.composer, layout.footer)) {
+    throw new Error('the footer is painted over the composer at 390px: ' + JSON.stringify(layout));
+  }
+  if (layout.caption && overlaps(layout.caption, layout.footer)) {
+    throw new Error('the footer covers the thread caption at 390px: ' + JSON.stringify(layout));
+  }
+  if (layout.area && layout.composer && layout.composer.bottom > layout.area.bottom + 1) {
+    throw new Error('the composer sticks out of the conversation area at 390px: '
+      + JSON.stringify(layout));
+  }
+  if (layout.composer && layout.composer.bottom > layout.viewport.h + 1) {
+    throw new Error('the composer is below the fold at 390px: ' + JSON.stringify(layout));
+  }
   // P-273: measure touch targets instead of guessing at them.
   const targets = await page.evaluate(() => {
     const small = [];

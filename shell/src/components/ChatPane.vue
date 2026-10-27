@@ -489,6 +489,56 @@ async function toggleTalk() {
   @supports selector(:has(*)) {
     .chat-log:not(:has(.chat-empty)) { min-height: 0; }
   }
+  /* P-287: the composer's action row has no room to wrap, so at 390px every
+     child was squeezed at once. Measured in the browser (the journey now pins
+     these numbers): the caption 显示 N 个对话 was 29px wide and 173px TALL --
+     eight lines of text in a column two characters wide -- the thread select was
+     clipped to 57px (「对话」, with its own title cut off), and 「新话题」 broke
+     across two lines. The page-level scrollWidth never saw it because .composer
+     clips its own overflow, which is why P-272's check passed for fifteen slices.
+     The fix is to let the row wrap and give the caption its own line; the
+     controls keep the 44px floor that P-274 established. */
+  /* A grid, not a wrapping flex, because wrapping could not be aimed. Measured
+     with flex-wrap + order: the controls alone fill row 1 (44 + 44 + 146 + 44 + 44
+     + five 6px gaps = 302px of the row's own 302px), so the caption is forced to a
+     new line -- and the send key followed it to a THIRD line, because
+     `.send-button{margin-left:auto}` takes whatever space is left and leaves none
+     for the caption beside it. Composer measured 182px inside a 314px grid row whose
+     other children already need 324px, which is how it ended up painted over the
+     footer.
+     Two rows, assigned explicitly:
+       row 1 = refresh | thread select | 新对话 | 语音   (the four that must be reachable)
+       row 2 = caption (spanning the controls) | send    (the caption is prose,
+                                                            the send key needs a corner)
+     That is 44 + 6 + 44 = 94px instead of 182, and nothing can be pushed to a
+     third row because there is no third row. */
+  .composer-actions {
+    display: grid;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+    grid-auto-rows: minmax(44px, auto);
+    align-items: center;
+    gap: 6px;
+  }
+  .composer-actions [data-testid="thread-shown"] {
+    grid-row: 2; grid-column: 1 / -1; margin: 0; min-width: 0;
+  }
+  .composer-actions .send-button, .composer-actions .stop {
+    grid-row: 2; grid-column: 4; margin-left: 0;
+  }
+  .chat-thread { max-width: none; width: 100%; min-width: 0; }
+  .composer-actions .composer-status { grid-column: 2 / span 3; }
+  /* P-287, third measurement in the same place: even with the row wrapped, the pane's
+     definite 314px row could not hold its children. The log has min-height: 0 but a
+     24px top padding plus 8px bottom (so a 32px floor nothing could shrink), the omni
+     row is 86px (a 44px touch button plus a three-line hint), and the composer was
+     182px -- 324px of want in a 314px row, and the composer is the child that cannot
+     shrink, so it was painted 10px over the footer. Two phone-sized numbers bring it
+     back under: the log's generous desktop padding is not needed at 390px, and a
+     56px-tall input box is a desktop height (the `.compact` class that was written
+     for exactly this never applies at this width -- it is a prop, not a media query,
+     so the phone kept every desktop metric). */
+  .chat-log { padding: 8px 2px; }
+  .composer-input { min-height: 36px; }
   /* The keyboard-shortcut hint costs a full composer row (~26px) on a screen
      where the chat log is the thing being squeezed — the 近况 card (D2.2)
      already took ~50px above it. Keyboard hints are meaningless on touch. */
