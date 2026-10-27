@@ -530,6 +530,28 @@ async function main() {
     if (inspectText.includes("片断")) {
       throw new Error("the summary invented a second word for 片段: " + inspectText);
     }
+    // P-294: inspect also returns the backup lineage identity. The hash and the
+    // content both answered "is it intact / what is in it"; the question left before
+    // restoring is "is this MY branch". Core already has the rule
+    // (continuity/lineage.py:compare_states); the shell now states the verdict.
+    const relationBox = page.getByTestId("backup-relation");
+    await relationBox.waitFor({ timeout: 20000 });
+    const relationText = (await relationBox.innerText()).replace(/\s+/g, " ");
+    appendFileSync(path.join(artifacts, "diag-backup-relation.txt"), relationText + "\n");
+    if (!/血缘：/.test(relationText)) {
+      throw new Error("the backup summary has no lineage verdict: " + relationText);
+    }
+    const verdicts = ["就是这条分支", "另一条分支", "别的实例", "同分支、不同 epoch"];
+    if (!verdicts.some((v) => relationText.includes(v))) {
+      throw new Error("the lineage line states no known verdict: " + relationText);
+    }
+    // This backup was taken from THIS instance moments ago, so any other verdict
+    // would mean the comparison is wrong, not that data moved.
+    if (!relationText.includes("就是这条分支")) {
+      throw new Error("a backup taken from this very instance is not its own branch: " + relationText);
+    }
+    step("settings: backup inspect says whose branch it is", true);
+
     step("settings: backup inspect shows what is inside", true);
     await page.screenshot({ path: path.join(artifacts, "04b-settings-backup-inspect.png"), fullPage: true });
 

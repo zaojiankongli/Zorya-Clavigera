@@ -648,6 +648,29 @@ function backupCounts(row: Record<string, unknown>): BackupCounts {
   const raw = (row.counts ?? {}) as Partial<BackupCounts>;
   return { messages: raw.messages ?? 0, events: raw.events ?? 0, episodes: raw.episodes ?? 0, assertions: raw.assertions ?? 0 };
 }
+// P-294: backup.inspect also returns the backup's lineage identity, and that is the
+// question a person asks before restoring: is this MY branch, or somebody else's /
+// an older fork? Core has the rule already (continuity/lineage.py:compare_states);
+// this reproduces the same three-way verdict from the two identity records rather
+// than re-deriving state digests in the shell.
+type BackupRelation = { verdict: string; detail: string; worry: boolean };
+function backupRelation(row: Record<string, unknown>): BackupRelation | null {
+  const id = row.lineage as Record<string, string> | undefined;
+  const live = lineage.value;
+  if (!id || !live) return null;
+  if (!id.lineage_id || id.lineage_id !== live.lineage_id) {
+    return { verdict: "别的实例", detail: "这个备份来自另一条 lineage，恢复等于把别人的历史搬进来", worry: true };
+  }
+  if (id.branch_id && id.branch_id !== live.branch_id) {
+    return { verdict: "另一条分支", detail: "同 lineage、不同分支：恢复会让两条分支的历史混在一起", worry: true };
+  }
+  const epoch = Number(id.writer_epoch ?? 0);
+  if (epoch && epoch !== live.writer_epoch) {
+    return { verdict: "同分支、不同 epoch", detail: "同一分支但写入世代不同，恢复前确认它是你要的那份", worry: true };
+  }
+  return { verdict: "就是这条分支", detail: "lineage 与分支都对得上，epoch 也一致", worry: false };
+}
+
 function backupMigrations(row: Record<string, unknown>): number {
   return Array.isArray(row.migrations) ? row.migrations.length : 0;
 }
@@ -662,6 +685,11 @@ function inspectBackup(bid: string) {
     const msg = await props.send("backup.inspect", { backup_id: bid }, ["backup.state"]);
     lastInspect.value = (msg.payload.inspect as Record<string, unknown>) ?? null;
     lastInspectFor.value = bid;
+    // The lineage verdict compares the backup against THIS instance, so the live
+    // identity has to be in hand. Reading it here instead of telling the user to
+    // press 读取身份 first: a summary that silently omits the one line you asked for
+    // is the same shape as a check that measures nothing.
+    if (!lineage.value) await loadLineage();
   });
 }
 
@@ -983,6 +1011,7 @@ function fmtTime(iso: string): string {
           这个备份的哈希对不上清单——先别恢复，它可能已经损坏。
         </p>
         <p v-else class="muted">哈希与清单一致；读的是只读副本，没有改动任何数据。</p>
+        <p v-if="backupRelation(lastInspect)"           :class="backupRelation(lastInspect)?.worry ? 'error' : 'muted'"           data-testid="backup-relation">          血缘：{{ backupRelation(lastInspect)?.verdict }}——{{ backupRelation(lastInspect)?.detail }}        </p>
       </template>
     </div>
     <p v-if="restoreResult" :class="restoreResult.staged ? 'muted' : 'error'">
