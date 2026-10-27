@@ -208,6 +208,14 @@ def build_performance_run_report(
             "status": result_by_id[spec.id].status,
             "return_code": result_by_id[spec.id].return_code,
             "skip_reason": result_by_id[spec.id].skip_reason,
+            # P-308: a known failure is a FAIL row, and a machine reader that only
+            # counts "failed" would report a broken suite. The row therefore carries
+            # the stated reason, so the distinction survives leaving stdout.
+            "known_failure": spec.known_failure,
+            "known_failure_active": (
+                spec.known_failure is not None
+                and result_by_id[spec.id].status == "FAIL"
+            ),
         }
         for spec in selected
     ]
@@ -215,7 +223,16 @@ def build_performance_run_report(
         row["id"]
         for row in result_rows
         if row["status"] == "MISSING"
-        or (row["status"] == "FAIL" and row["gates"])
+        or (
+            row["status"] == "FAIL"
+            and row["gates"]
+            and not row["known_failure_active"]
+        )
+    ]
+    known_failures = [
+        {"id": row["id"], "reason": row["known_failure"]}
+        for row in result_rows
+        if row["known_failure_active"]
     ]
     return {
         "schema_version": 1,
@@ -231,8 +248,12 @@ def build_performance_run_report(
             "skipped": sum(row["status"] == "SKIP" for row in result_rows),
             "missing": sum(row["status"] == "MISSING" for row in result_rows),
             "gating_failures": len(gating_failures),
+            # Counted separately from "failed": the row IS red, but the suite is not
+            # broken. Collapsing the two would either hide the debt or fail the gate.
+            "known_failures": len(known_failures),
         },
         "gating_failures": gating_failures,
+        "known_failures": known_failures,
         "results": result_rows,
     }
 

@@ -256,8 +256,53 @@ def test_performance_run_report_preserves_quick_skip_and_gate_summary() -> None:
         "skipped": 1,
         "missing": 0,
         "gating_failures": 1,
+        # P-308: counted, and reported zero here -- no member in this selection is a
+        # known failure. The key must still exist so a machine reader can tell
+        # "none" from "this report predates the distinction".
+        "known_failures": 0,
     }
     assert report["gating_failures"] == ["cancel-latency"]
+    assert report["known_failures"] == []
+
+
+def test_a_known_failure_reports_red_without_breaking_the_suite() -> None:
+    """P-308: the JSON report must carry the debt, not just stdout.
+
+    privacy-restore-drill is a real FAIL row: the drill honestly reports that a
+    privacy vault does not encrypt the database. If a machine reader counted it as a
+    gating failure, every consumer of this report would see a broken suite; if the
+    report dropped it, the debt would only exist in a human scrollback.
+    """
+
+    specs = DEFAULT_PERFORMANCE_REGISTRY.select(
+        ("privacy-restore-drill", "cancel-latency")
+    )
+    report = build_performance_run_report(
+        specs,
+        (
+            PerformanceRunResult("privacy-restore-drill", "FAIL", return_code=1),
+            PerformanceRunResult("cancel-latency", "PASS", return_code=0),
+        ),
+        quick=False,
+    )
+
+    # The row stays red and keeps its reason ...
+    row = next(r for r in report["results"] if r["id"] == "privacy-restore-drill")
+    assert row["status"] == "FAIL"
+    assert row["known_failure_active"] is True
+    assert "does not encrypt" in row["known_failure"]
+    # ... the suite is not reported as broken ...
+    assert report["summary"]["failed"] == 1
+    assert report["summary"]["gating_failures"] == 0
+    assert report["gating_failures"] == []
+    # ... and the debt is named, with its reason, in the report itself.
+    assert report["summary"]["known_failures"] == 1
+    assert report["known_failures"] == [
+        {
+            "id": "privacy-restore-drill",
+            "reason": row["known_failure"],
+        }
+    ]
 
 
 def test_performance_run_result_rejects_inconsistent_status_codes() -> None:
