@@ -407,9 +407,41 @@ def main() -> int:
     print(f"  db_after={recover_db_after} marker_left={wrong_marker.exists()}")
     print(f"  deferred_request_recovered={recover_ok}")
 
+    # P-300: repeated wrong passwords must not ACCUMULATE damage. The product spec says
+    # a wrong password "does not destroy the original vault" (roadmap 11-series:557) and
+    # that the vault meta is byte-identical after a failed unlock (handoff 4160). There
+    # is deliberately NO attempt counter or lockout in Vault.unlock -- this is a local
+    # offline file, not a remote login -- so what must be proven is precisely that the
+    # absence of a lockout is still fail-closed: N refusals, then the right password
+    # opens it and the vault meta never changed.
+    print()
+    print("[boot 7] three consecutive wrong passwords, then the right one")
+    repeat_dir = ROOT / "privacy-repeat"
+    repeat_dir.mkdir(parents=True, exist_ok=True)
+    repeat_paths = resolve_paths(data_dir=repeat_dir, cache_dir=ROOT / "repeat-cache")
+    boot(repeat_dir, {})
+    RUN(_create_privacy_vault(repeat_dir, PRIVACY_PASSWORD))
+    meta_before = repeat_paths.vault_path.read_bytes()
+    attempts: list[dict] = []
+    for index in range(3):
+        attempt = RUN(_privacy_boot_and_unlock(repeat_dir, f"wrong-password-{index}"))
+        attempts.append(attempt)
+        print(f"  attempt {index + 1}: state={attempt.get('vault_state')}")
+    meta_after_refusals = repeat_paths.vault_path.read_bytes()
+    final = RUN(_privacy_boot_and_unlock(repeat_dir, PRIVACY_PASSWORD))
+    print(f"  final: state={final.get('vault_state')} unlock_error={final.get('unlock_error')}")
+    print(f"  meta_unchanged={meta_after_refusals == meta_before}")
+    repeat_ok = (
+        all(a.get("vault_state") != "unlocked" for a in attempts)  # every refusal refused
+        and meta_after_refusals == meta_before                     # nothing was rewritten
+        and final.get("vault_state") == "unlocked"                  # right one still opens
+        and not final.get("unlock_error")
+    )
+    print(f"  repeated_refusals_fail_closed={repeat_ok}")
+
     ok = (
         ready1 and ready2 and db2 == "CIPHERTEXT" and consumed and ready3
-        and privacy_ok and wrong_ok and recover_ok
+        and privacy_ok and wrong_ok and recover_ok and repeat_ok
     )
     print()
     print("BOOT_CONVERSION_OK" if ok else "BOOT_CONVERSION_FAILED")
