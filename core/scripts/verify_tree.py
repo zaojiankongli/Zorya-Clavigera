@@ -26,9 +26,21 @@ GATES: list[tuple[str, list[str]]] = [
 ]
 
 
+#: P-281: the browser journeys were the half this script did not cover -- and the half
+#: where P-244 hid a regression for thirty slices. Slower, so --fast skips them.
+JOURNEYS: list[tuple[str, list[str]]] = [
+    ("e2e_inner_space", [sys.executable, "scripts/e2e_inner_space.py"]),
+    ("e2e_memory", [sys.executable, "scripts/e2e_memory.py"]),
+    ("e2e_ui", [sys.executable, "scripts/e2e_ui.py"]),
+    ("e2e_life_project", [sys.executable, "scripts/e2e_life_project.py"]),
+    ("e2e_appearance", [sys.executable, "scripts/e2e_appearance.py"]),
+]
+
+
 def main() -> int:
     failed: list[str] = []
-    for name, argv in GATES:
+    selected = list(GATES) if "--fast" in sys.argv else GATES + JOURNEYS
+    for name, argv in selected:
         print(f"== {name}", flush=True)
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
         tail = (result.stdout or result.stderr or "").strip().splitlines()[-1:]
@@ -39,7 +51,8 @@ def main() -> int:
     if failed:
         print("VERIFY_TREE_FAIL " + ", ".join(failed))
         return 1
-    print(f"VERIFY_TREE_OK {len(GATES)} gate(s)")
+    # P-281: the count must come from what actually ran, not from the static list.
+    print(f"VERIFY_TREE_OK {len(selected)} gate(s)")
     return 0
 
 
