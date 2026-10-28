@@ -287,3 +287,61 @@ async def test_the_ipc_surface_reads_today_and_recent(rig) -> None:
 
     unavailable = await diary_today(_Ctx(None), Envelope(type=CommandType.DIARY_TODAY))
     assert unavailable.payload["code"] == "unavailable"
+
+async def test_the_stored_mood_word_is_not_taken_from_a_stale_row(tmp_path: Path) -> None:
+    """P-340: the diary STORES a mood word, and the card shows it. A stale row must not.
+
+    The other "now"-shaped mood surfaces (the face, the TTS style, suggested_presentation)
+    were fixed in P-337/P-338 and are transient: they answer on every read. This one is
+    not -- mood_label(mood) is written into the row, UNIQUE(day) makes it permanent, and
+    DiaryCard.vue prints it. Measured 2026-10-29: with a mood row three days old the
+    offline record path stored the same word as with a fresh row.
+
+    The em dash is the honest answer then: mood_label(None) already returns it, so a day
+    whose mood reading is not current simply has no word instead of borrowing an old one.
+    """
+
+    from sqlalchemy import text
+
+    from sora.application.diary import DiaryStore, DiaryWriter
+    from sora.cognition.emotion import AppraisalEmotionStore
+    from sora.presence.life_day import LifeDayStore
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    try:
+        emotion = AppraisalEmotionStore(engine)
+        life_day = LifeDayStore(engine)
+        store = DiaryStore(engine)
+        # No model: the offline RECORD path, the one a zero-provider install writes.
+        writer = DiaryWriter(store, None, life_day=life_day, emotion=emotion)
+
+        await life_day.append(
+            kind="step_completed",
+            summary="我把一件事往前推了一步",
+            origin="companion",
+        )
+        await emotion.update_mood(valence=0.6, arousal=0.4)
+        live = await writer.maybe_write()
+        assert live is not None
+        assert live["mood"] != "\u2014", "a fresh reading does reach the page"
+
+        # A later day, with the mood row no longer current.
+        await life_day.append(
+            kind="step_completed",
+            summary="我又把一件事往前推了一步",
+            origin="companion",
+        )
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE mood_state SET updated_at = :t WHERE id = 1"),
+                {"t": "2020-01-01T00:00:00+00:00"},
+            )
+            await conn.execute(text("DELETE FROM diary_entries"))
+
+        aged = await writer.maybe_write()
+        assert aged is not None
+        assert aged["mood"] == "\u2014", "a stale row must not become a word on the day"
+    finally:
+        await dispose_engine(engine)

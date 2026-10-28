@@ -388,7 +388,15 @@ class DiaryWriter:
         mood: dict[str, Any] | None = None
         if self._emotion is not None:
             try:
-                mood = await self._emotion.current_mood()
+                # P-340: the page is written for TODAY at the moment it is written,
+                # and the mood word is STORED in the row (`mood_label`), then shown on
+                # the diary card. A 12 h-old mood row is not "now" (mood_vocab owns that
+                # rule), so a stale one must not become a permanent label on the day.
+                # Measured 2026-10-29: with a row three days old the offline record path
+                # stored 「不错」 -- the same word as with a fresh row.
+                from sora.presence.mood_vocab import mood_if_current
+
+                mood = mood_if_current(await self._emotion.current_mood())
             except Exception:  # noqa: BLE001 - mood is a tag, not the entry
                 mood = None
         lines = [f"今天真实发生的事一共 {len(events)} 件，按顺序在下面。"]
