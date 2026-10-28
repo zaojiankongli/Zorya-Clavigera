@@ -200,6 +200,18 @@ def failure_detail(stdout: str, limit: int = 6) -> list[str]:
     return picked
 
 
+def verdict_marker(*, count: int, structure_only: bool) -> str:
+    """The line that names what this run established (P-330).
+
+    Pure on purpose, and pinned by `tests/test_verify_tree_gate.py`: a tier that did
+    not run pytest must not print the full-green marker. Making it a string the test
+    can compute keeps the guarantee out of "somebody remembers the branch".
+    """
+
+    if structure_only:
+        return f"VERIFY_TREE_STRUCTURE_OK {count} gate(s)"
+    return f"VERIFY_TREE_OK {count} gate(s)"
+
 def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
     """(skipped, gating) for the perf group of THIS run; (0, 0) if unknown.
 
@@ -227,8 +239,16 @@ def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
 def main() -> int:
     """Run the selected gates and say plainly what happened."""
 
+    structure_only = "--structure" in sys.argv
     if "--light" in sys.argv:
         selected = list(LIGHT)
+    elif structure_only:
+        # P-330: everything except pytest. Measured 2026-10-28: a full run is
+        # ~1374-1791 s and pytest alone is ~95% of it, so the cheap tier is "the
+        # structural half" rather than "the gate list minus the journeys" (`--fast`,
+        # which still pays for pytest). The four boot/gateway/vault gates added in
+        # P-328/P-329 cost ~19 s together -- they were never what made this slow.
+        selected = [gate for gate in GATES if gate[0] != "pytest"]
     elif "--fast" in sys.argv:
         selected = list(GATES)
     else:
@@ -274,7 +294,10 @@ def main() -> int:
         print("VERIFY_TREE_PARTIAL " + ", ".join(partial) + " (skipped work is not a pass)")
     if failed or partial:
         return 1
-    print(f"VERIFY_TREE_OK {len(selected)} gate(s)")
+    print(verdict_marker(count=len(selected), structure_only=structure_only))
+    if structure_only:
+        print("NOT a full green: pytest and the browser journeys were NOT run.")
+        print("This run checked lint, docs, the shell build, and the boot/gateway/vault paths.")
     return 0
 
 

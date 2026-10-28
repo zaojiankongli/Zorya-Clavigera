@@ -285,3 +285,24 @@ def test_a_green_marker_is_still_green() -> None:
     for stdout in ("SHELL_BUILD_OK", "SHELL_LINT_OK", "INNER_SPACE_E2E_OK", "3 skipped"):
         verdict, _ = module.classify("g", 0, stdout)
         assert verdict == "pass", f"{stdout!r} was read as {verdict}"
+
+def test_the_structure_tier_can_never_claim_a_full_green() -> None:
+    """P-330: `--structure` skips pytest and the journeys, so its marker must differ.
+
+    A marker that says `VERIFY_TREE_OK` after skipping 95% of the wall clock (measured
+    2026-10-28: a full run is 1374-1791 s and pytest alone is nearly all of it) is the
+    same fake-green shape this whole file exists to prevent. The verdict is a pure
+    function so the guarantee lives in a test instead of in a branch somebody has to
+    remember.
+    """
+
+    module = _module()
+
+    full = module.verdict_marker(count=8, structure_only=False)
+    partial_tier = module.verdict_marker(count=8, structure_only=True)
+
+    assert full == "VERIFY_TREE_OK 8 gate(s)"
+    assert partial_tier == "VERIFY_TREE_STRUCTURE_OK 8 gate(s)"
+    assert "VERIFY_TREE_OK" not in partial_tier, (
+        "a tier that did not run pytest must not print the full-green marker"
+    )
