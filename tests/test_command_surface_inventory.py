@@ -81,6 +81,13 @@ NO_UI_MODEL_FACING: frozenset[str] = frozenset(
     {
         "agenda.view",
         "entity.resolve",
+        # P-319: this was never classified at all -- it only looked like it had a
+        # surface because a COMMENT in GoalCard.vue spelled the command name, and
+        # the old scan was a raw text search. The shell has never sent it.
+        # It belongs here: a proposal enters at CANDIDATE and the person accepts it
+        # with goal.accept (or makes their own with goal.create), while the runtime
+        # originates proposals through life.propose_goal. Nobody clicks propose.
+        "goal.propose",
         "goal.advance",
         "health.get",
         "identity.drift",
@@ -102,12 +109,30 @@ USER_FACING_GAP: dict[str, str] = {}
 
 
 def _referenced() -> set[str]:
+    """Commands the shell actually names, in CODE -- not in prose.
+
+    P-319: this used to search the raw text, so a command name mentioned in a
+    comment counted as "the shell has a surface for it". Adding a comment that
+    explained `presentation.set` was enough to make this gate declare the -
+    NO_UI_BY_PUSH entry stale, even though the shell has never sent that command.
+    Measuring "does the shell name this key" means looking where names live:
+    string literals. Everything the shell sends or compares against is a literal
+    (send("x"), request("x"), reply.type === "x"), so literals are the surface.
+    """
+    import re
+
+    literal = re.compile(r"[\"'`]([^\"'`\n]*)[\"'`]")
+    names: set[str] = set()
     sources = [
         p.read_text(encoding="utf-8")
         for p in list(SHELL.rglob("*.ts")) + list(SHELL.rglob("*.vue"))
     ]
-    return {name for name in _REGISTERED_HANDLERS if any(name in s for s in sources)}
-
+    for source in sources:
+        for literal_text in literal.findall(source):
+            for name in _REGISTERED_HANDLERS:
+                if name in literal_text:
+                    names.add(name)
+    return names
 
 def test_every_command_is_either_reachable_or_classified() -> None:
     referenced = _referenced()

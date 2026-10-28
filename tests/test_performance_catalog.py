@@ -45,7 +45,7 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # over, and every one of those readings came from somebody remembering to run it.
     # 46 + privacy_restore_drill.py (P-307): it is the honest proof of a defect we have
     # not fixed, so it runs as a KNOWN FAILURE -- reported every run, never red.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 46
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 47
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -87,6 +87,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "shell-inner-space-e2e",
         "shell-model-failure-e2e",
         "shell-copresence-shared-e2e",
+        # P-319: both avatar renderers must draw the same feeling, so the rule lives
+        # in one place (avatar/moodFace.ts) and this checks it with the shell's own
+        # TypeScript. Cheap (1.6 s), so it stays out of long_running.
+        "shell-face-shape",
         # The goal card journey (P-305): accept a proposal, set one, finish it, put
         # one aside. It has existed since the goal-surface slice and nothing ran it.
         "shell-goal-e2e",
@@ -395,9 +399,13 @@ def test_a_hanging_component_is_cut_off_and_reported_red(tmp_path) -> None:
 def test_a_run_that_executes_nothing_does_not_report_ok() -> None:
     """A gate that skipped everything has checked nothing and must not say OK.
 
-    ``--quick --component shell`` is exactly this shape: every shell spec is
-    ``long_running``, so the run selects the whole shell group, executes 0, and
-    used to print the same ``PERF_ALL_OK`` as a full pass, exiting 0. Reading
+    ``--quick --component storage`` is exactly this shape: every storage spec is
+    ``long_running``, so the run selects the whole storage group, executes 0, and
+    used to print the same ``PERF_ALL_OK`` as a full pass, exiting 0. (This used
+    the ``shell`` group until P-319 added ``shell-face-shape``, a 1.6 s member that
+    ``--quick`` should run -- marking it ``long_running`` to keep this test's old
+    shape would have been a lie about its cost, so the test moved to the group
+    that is genuinely all-long.) Reading
     that as a green shell gate is how round 9's shell work went ungated for a
     whole round.
 
@@ -413,7 +421,7 @@ def test_a_run_that_executes_nothing_does_not_report_ok() -> None:
     perf_all = core / "scripts" / "perf_all.py"
 
     vacuous = subprocess.run(
-        [sys.executable, str(perf_all), "--quick", "--component", "shell"],
+        [sys.executable, str(perf_all), "--quick", "--component", "storage"],
         cwd=core,
         capture_output=True,
         text=True,

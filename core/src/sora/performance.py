@@ -616,6 +616,19 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
                 " consumed while the vault is sealed"
             ),
         ),
+        # P-319: the two avatars must draw the same feeling. This is not a
+        # performance measurement -- it is here because `perf_all` is the only gate
+        # that knows about the shell toolchain (node + TypeScript, the same pair
+        # `shell_build` needs), and the rule it protects spans two renderers.
+        PerformanceSpec(
+            "shell-face-shape",
+            "verify_face_shape.py",
+            "both avatar renderers map her mood to the same face",
+            "shell",
+            True,
+            False,
+            timeout_s=180,
+        ),
         # P-306: acceptance_smoke.py appeared in the roadmap repeatedly as EVIDENCE
         # ("ACCEPT_SMOKE_OK") but was never a member -- every reading of it in the plan
         # came from somebody remembering to run it. It boots a real Core, exercises the

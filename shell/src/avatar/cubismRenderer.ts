@@ -5,6 +5,8 @@ import { CubismShaderManager_WebGL } from "../../vendor/cubism/dist/rendering/cu
 import { ACubismMotion } from "../../vendor/cubism/dist/motion/acubismmotion";
 import type { CubismMotion } from "../../vendor/cubism/dist/motion/cubismmotion";
 import type { AvatarRenderer, PresentationState } from "./types";
+
+import { faceShape } from "./moodFace";
 import { loadCubismCore } from "./cubismCore";
 
 const base = "/live2d/dujiaoshou_4/";
@@ -57,7 +59,14 @@ class CompanionModel extends CubismUserModel {
     const blink = blinkPhase < 0.18 ? Math.abs(blinkPhase - 0.09) / 0.09 : 1;
     this.parameter("ParamEyeLOpen", blink);
     this.parameter("ParamEyeROpen", blink);
-    if (this.state?.expression === "smile") this.parameter("ParamMouthForm", 0.7, 0.7);
+    // P-319: the same rule the canvas avatar uses (avatar/moodFace.ts).
+    // This line used to read `expression` only -- and nothing in production ever
+    // ever sends the presentation set command, so expression is always "neutral" and
+    // the Live2D
+    // face stayed still while her mood moved.
+    const face = faceShape(this.state);
+    if (face === "smile") this.parameter("ParamMouthForm", 0.7, 0.7);
+    else if (face === "frown") this.parameter("ParamMouthForm", -0.7, 0.7);
     this._physics?.evaluate(this._model, dt);
     // Motions may include mouth curves. The mouth opens only while speech is
     // happening: the playback layer (E8) drives this.lip from the audio

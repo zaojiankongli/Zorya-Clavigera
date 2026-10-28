@@ -1,5 +1,7 @@
 import type { AvatarRenderer, PresentationState } from "./types";
 
+import { faceShape } from "./moodFace";
+
 const COLOR: Record<string, string> = {
   neutral: "#f2d0b0",
   happy: "#f7c6a0",
@@ -134,8 +136,12 @@ export class StubAvatarRenderer implements AvatarRenderer {
     // both sources are silent.
     const semantic = s.lip_sync.active ? s.lip_sync.level : 0;
     const lip = Math.max(this.lipLevel, semantic);
-    const smile = s.expression === "smile" || s.emotion === "happy" ? 1 : 0;
-    const frown = s.expression === "frown" || s.emotion === "sad" ? 1 : 0;
+    // P-319: one rule for both renderers (see avatar/moodFace.ts). It used to be
+    // inline here and absent in cubism, so the canvas smiled and the Live2D model
+    // did not.
+    const face = faceShape(s);
+    const smile = face === "smile" ? 1 : 0;
+    const frown = face === "frown" ? 1 : 0;
     ctx.strokeStyle = "#6b3a2e";
     ctx.lineWidth = 3;
     ctx.beginPath();
