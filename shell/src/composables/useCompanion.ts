@@ -1582,8 +1582,27 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         // as the first delta arrived, making a running reply impossible to cancel.
         const runId = (p.run_id as string) || undefined;
         const id = p.assistant_message_id as string;
+        // P-312: NO browser-clock stamp here. This used to be
+        //   at: new Date().toISOString()
+        // and it made the time on a bubble CHANGE across a page reload: measured
+        // 2026-10-28, a message that arrived at 08:51:59 showed "08:51" from this
+        // clock, while Core's own created_at for the same row said 08:52 -- so the
+        // reloaded history printed "08:52". The e2e assertion caught the truth
+        // ("the time on a message must not change when the page reloads") and was
+        // repeatedly re-run as a flake instead of being read.
+        //
+        // Leaving `at` undefined is the honest state: the bubble simply has no
+        // time until Core says one. `timeLabel("")` is "" and the template already
+        // guards on it, so nothing renders in that window -- which is right,
+        // because at that instant we genuinely do not know when the row was made.
         if (id && !messages.value.some((m) => m.id === id))
-          messages.value.push({ id, role: "assistant", content: "", status: "streaming", run_id: runId, at: new Date().toISOString() });
+          messages.value.push({
+            id,
+            role: "assistant",
+            content: "",
+            status: "streaming",
+            run_id: runId,
+          });
         // A deferred (parked) ack carries no run_id: it must not blank the stop
         // button of a turn that parking deliberately leaves running.
         if (runId) activeRunId.value = runId;
@@ -1595,7 +1614,18 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         awayLine.value = null;
         const id = p.message_id as string;
         let message = messageById(id);
-        if (!message) { message = { id, role: "assistant", content: "", status: "streaming", run_id: (p.run_id as string) || undefined, at: new Date().toISOString() }; messages.value.push(message); }
+        // Same rule as the ack path above (P-312): no browser-clock stamp. A delta
+        // that arrives before the terminal one must not invent a time either.
+        if (!message) {
+          message = {
+            id,
+            role: "assistant",
+            content: "",
+            status: "streaming",
+            run_id: (p.run_id as string) || undefined,
+          };
+          messages.value.push(message);
+        }
         // H3: the rendered face is defended independently of Core — a fence-
         // shaped marker in a delta never accumulates into visible content.
         message.content += stripInjectedFences((p.text as string) || "");
