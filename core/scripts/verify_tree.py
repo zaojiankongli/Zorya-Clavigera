@@ -47,6 +47,18 @@ GATES: list[tuple[str, list[str]]] = [
     ("doc_claims", [sys.executable, "scripts/doc_claims.py"]),
     ("shell_lint", [sys.executable, "scripts/shell_lint.py"]),
     ("shell_build", [sys.executable, "scripts/shell_build.py"]),
+    # P-328: these two were only ever run by hand (or by `perf_all`), and both are
+    # cheap. `acceptance_smoke` is the only gate that BUILDS THE REAL APP and talks
+    # to it (READY / HEALTH / AUTH / BAD_AUTH / stdio isolation) -- exactly the
+    # assembly `app.py` performs, the file P-315 changed while this gate list had no
+    # boot gate at all. Measured 2026-10-28: 2 s each.
+    #
+    # `verify_qq_channel` drives an inbound message through the real gateway router
+    # to a reply; P-315 also touched that path (`gateway/store.py`). It is the cheap
+    # half of the gateway surface -- the expensive vault/boot matrix stays in
+    # `perf_all`, where a 160 s component belongs.
+    ("acceptance_smoke", [sys.executable, "scripts/acceptance_smoke.py"]),
+    ("gateway_qq_channel", [sys.executable, "scripts/verify_qq_channel.py"]),
 ]
 
 JOURNEYS: list[tuple[str, list[str]]] = [
