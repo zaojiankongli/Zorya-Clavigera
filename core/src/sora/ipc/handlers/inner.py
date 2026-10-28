@@ -131,7 +131,7 @@ async def _speak_the_line(ctx: Any, envelope: Envelope, thought_id: str) -> None
     the same broadcast every other message arrives with.
 
     The content comes from the ONE gate the inner layer owns (reached through
-    the store's shared_line reader), so a sealed thought never reaches the
+    the store's shared_thought reader), so a sealed thought never reaches the
     conversation. Best-effort: if the conversation is missing or the write
     fails, the decision still stands and the card still shows it.
 
