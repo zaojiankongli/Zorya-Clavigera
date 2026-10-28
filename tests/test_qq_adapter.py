@@ -1820,3 +1820,56 @@ async def _wait_for(predicate, timeout: float) -> None:
         if loop.time() >= deadline:
             raise AssertionError("condition not met before the deadline")
         await asyncio.sleep(0.02)
+
+async def test_a_parked_reply_reaches_the_person_when_the_event_is_pushed_again(
+    setup, monkeypatch
+) -> None:
+    """P-331: does the line she said while parked ever reach the person?
+
+    Before P-315 the gateway row stayed `deferred` with `run_id=None` forever, so
+    every resubmit answered 202 and this adapter's window always expired: the late
+    reply was unreachable, and a QQ user simply never got the answer to a message she
+    had deliberately kept (`deferred-reply-20261015.md` §known-limits).
+
+    P-315 closed the link. Its store-level test and the HTTP test added in P-327 prove
+    that the row becomes collectable; THIS is the user-visible half, on the only real
+    channel -- and it has two beats, both of which matter:
+
+      1. parked: the adapter runs out of patience, sends nothing, and records
+         `unanswered_messages` (it must NOT remember the key -- remembering a reply
+         nobody saw is how the message would be lost for good);
+      2. the platform re-pushes the same event: this time Core has the answer, so the
+         bubble goes out.
+
+    Step 2 is the one nobody had tested. "QQ re-pushes it" was asserted in prose in
+    `test_backpressure_that_outlasts_the_deadline_is_not_a_failure`, never measured.
+    """
+
+    s = setup
+    # A FLAG, not a call count: the adapter retries every 0.05 s inside a 0.2 s
+    # window, so "answer on the second call" would answer the first push rather than
+    # modelling a park at all (measured: that version fails with zero unanswered).
+    # The park lasts until SHE answers, which is what the flag models.
+    answered = {"now": False}
+
+    async def parked_then_answered(message, account_id):
+        if not answered["now"]:
+            return ({"status": "pending", "duplicate": False}, 202)
+        # She is around again: the same request now carries the reply it produced.
+        return ({"status": "completed", "duplicate": True, "reply_text": "我在"}, 200)
+
+    monkeypatch.setattr(s.gateway, "submit", parked_then_answered)
+    async with QqFakeServer() as fake:
+        await _attach_live(s, fake, resend_interval_s=0.05, reply_timeout_s=0.2)
+        event = c2c_event(message_id="qq-parked-1", openid=OPENID, content="在吗")
+        await fake.push(event, seq=1)
+
+        # Beat 1: parked, patience ran out, nothing sent.
+        await _wait_for(lambda: s.adapter.status()["unanswered_messages"] == 1, 5)
+        assert fake.sent == [], "a parked message has no answer to send yet"
+
+        # Beat 2: she answered, and the platform re-pushes the same event.
+        answered["now"] = True
+        await fake.push(event, seq=1)
+        sends = await fake.wait_for_sends(1, timeout=10)
+        assert sends[0]["content"] == "我在"
