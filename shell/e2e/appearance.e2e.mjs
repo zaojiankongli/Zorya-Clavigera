@@ -448,6 +448,37 @@ try {
     'stub draw() must keep the max merge of playback and semantic lip');
   passed('lip merge rule pinned: playback and semantic levels combine with max');
 
+
+  // P-325: her mood reaches her face. Core and the shell both had this rule
+  // (P-317 derives `emotion` from `mood`; P-324 makes `faceShape` the one answer),
+  // and both were only unit-tested -- nothing ever checked that a real mood change
+  // got as far as the avatar. The affect detector is rule-based
+  // (cognition/emotion.py `_POS`), so short turns containing 「开心」 move
+  // `mood.valence` without any Provider.
+  //
+  // `data-emotion` reports what the renderer is TOLD, not the canvas: a pixel
+  // assertion needs the real Live2D model and is GPU-unstable, which is why the
+  // lip checks above pin served source instead of frames.
+  const stageEmotion = () => page.locator(".avatar-stage").getAttribute("data-emotion");
+  assert.equal(await stageEmotion(), "neutral", "a fresh mood must not invent a face");
+  // valence is an EMA (alpha = 0.25) and the smile band starts at 0.35, so one
+  // turn is not enough: 0.175 -> 0.306 -> 0.405. Three is the measurement, not a
+  // round number.
+  for (let turn = 1; turn <= 3; turn += 1) {
+    const before = await page.locator(".chat-row.assistant").count();
+    await input.fill(`今天特别开心，第 ${turn} 次说`);
+    await page.locator("button.send-button").click();
+    const reply = page.locator(".chat-row.assistant").nth(before);
+    await reply.waitFor({ timeout: 30000 });
+    await reply.locator(".chat-st").waitFor({ state: "detached", timeout: 30000 });
+  }
+  await page.waitForFunction(
+    () => document.querySelector('.avatar-stage')?.getAttribute("data-emotion") === "smile",
+    undefined,
+    { timeout: 20000 },
+  );
+  passed("her mood reaches her face: three fond turns turn it into a smile");
+
   assert.deepEqual(errors, []);
   passed('reduced motion and no browser runtime errors');
   writeFileSync(path.join(artifacts, 'report.json'), JSON.stringify(report, null, 2));

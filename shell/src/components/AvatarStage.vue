@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
 import { RotateCw } from "@lucide/vue";
 import type { CubismAvatarRenderer } from "../avatar/cubismRenderer";
 import type { PresentationState } from "../avatar/types";
+import { faceShape } from "../avatar/moodFace";
 import { onLipLevel, onSpeakingChange } from "../audio/speak";
 import { describeTechnicalFailure } from "../lib/userFacingError";
 
@@ -87,7 +88,12 @@ onUnmounted(() => { unmounted = true; detachLip?.(); detachSpeaking?.(); rendere
 </script>
 
 <template>
-  <div class="avatar-stage" :data-ready="!loading && !error">
+  <!-- P-325: `data-emotion` reports the shape the renderer is being TOLD
+       (avatar/moodFace.ts), not canvas pixels. It exists so a journey can
+       observe that her mood actually reached her face; pixel assertions need
+       the real Live2D model and are GPU-unstable (same reason the lip checks
+       in the appearance journey pin served source instead of frames). -->
+  <div class="avatar-stage" :data-ready="!loading && !error" :data-emotion="faceShape(state)">
     <canvas :key="generation" ref="canvas" width="420" height="600" aria-label="早空 Live2D 形象"
       @pointermove="gaze" @pointerleave="clearFocus" @click="touch" />
     <div v-if="loading || error" class="avatar-feedback" role="status">
