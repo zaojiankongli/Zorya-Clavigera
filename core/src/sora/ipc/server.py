@@ -159,6 +159,12 @@ class CoreContext:
         self.providers = dict(providers if providers is not None else PROVIDER_STATUS)
         self.onboarding = onboarding
         self.presentation = presentation or default_presentation()
+        # P-317: whether the person pinned her face themselves. Until they do,
+        # her mood drives it (presentation.get applies presentation_from_mood).
+        # Measured 2026-10-28: nothing in production ever set the face at all --
+        # the shell only ever called reset/get, so emotion stayed "neutral"
+        # forever while Core computed a real mood every turn.
+        self.presentation_emotion_pinned = False
         self.conversations = conversations
         self.runs = runs
         self.tools = tools

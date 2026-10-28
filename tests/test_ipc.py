@@ -358,3 +358,87 @@ def test_ws_copresence_start_end_and_focus_gate(ctx: CoreContext) -> None:
         bad = ws.receive_json()
         assert bad["type"] == "error"
         assert bad["payload"]["code"] == "copresence_error"
+
+# --- P-317: her face follows her mood unless the person pinned it -----------
+
+
+class _FakeEmotion:
+    def __init__(self, mood: dict[str, float] | None) -> None:
+        self._mood = mood
+
+    async def current_mood(self):  # noqa: ANN201 - the shape is Core's dict
+        return self._mood
+
+
+def _ctx_with(mood: dict[str, float] | None):
+    from sora.ipc.server import CoreContext
+
+    async def _healthy() -> bool:
+        return True
+
+    ctx = CoreContext(token="t", data_dir=".", health_fn=_healthy)
+    ctx.emotion = _FakeEmotion(mood)
+    return ctx
+
+
+async def test_the_face_follows_her_mood_by_default() -> None:
+    """Measured 2026-10-28: it never did.
+
+    Nothing in production called `presentation.set`, so `presentation.get`
+    answered "neutral" for the whole life of the app while Core computed a real
+    mood every turn. The mapping existed (`presentation_from_mood`) and was used
+    for the diary -- the face just never asked.
+    """
+    from sora.ipc.handlers.presentation import presentation_get
+    from sora.protocol import Envelope
+
+    ctx = _ctx_with({"valence": 0.6, "arousal": 0.3})
+
+    reply = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+
+    assert reply.payload["emotion"] == "happy"
+
+
+async def test_an_explicit_emotion_is_not_overwritten_by_her_mood() -> None:
+    """`presentation_from_mood` says it is "not a replacement for user set"."""
+    from sora.ipc.handlers.presentation import presentation_get, presentation_set
+    from sora.protocol import Envelope
+
+    ctx = _ctx_with({"valence": -0.6, "arousal": 0.3})
+
+    await presentation_set(
+        ctx, Envelope(type="presentation.set", payload={"emotion": "happy"})
+    )
+    reply = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+
+    assert reply.payload["emotion"] == "happy"
+
+
+async def test_resetting_hands_the_face_back_to_her_mood() -> None:
+    """Reset means "back to how she is", not "back to a blank slate"."""
+    from sora.ipc.handlers.presentation import (
+        presentation_get,
+        presentation_reset,
+        presentation_set,
+    )
+    from sora.protocol import Envelope
+
+    ctx = _ctx_with({"valence": 0.6, "arousal": 0.3})
+    await presentation_set(
+        ctx, Envelope(type="presentation.set", payload={"emotion": "sad"})
+    )
+    await presentation_reset(ctx, Envelope(type="presentation.reset", payload={}))
+    reply = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+
+    assert reply.payload["emotion"] == "happy"
+
+
+async def test_a_mood_that_says_nothing_leaves_the_face_alone() -> None:
+    """No mood (a fresh install) must not invent an emotion."""
+    from sora.ipc.handlers.presentation import presentation_get
+    from sora.protocol import Envelope
+
+    ctx = _ctx_with(None)
+    reply = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+
+    assert reply.payload["emotion"] == "neutral"

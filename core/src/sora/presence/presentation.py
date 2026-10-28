@@ -74,5 +74,28 @@ class PresentationState:
         )
 
 
+    def driven_by_mood(self, emotion: str | None) -> PresentationState:
+        """This state with a mood-derived emotion applied (P-317).
+
+        Measured 2026-10-28: nothing in production ever changed her face. The
+        shell calls `presentation.reset`/`presentation.get` but never
+        `presentation.set`, and the only writer of ``ctx.presentation`` is its
+        initialization -- so ``emotion`` stayed "neutral" for the whole life of
+        the app while Core computed a real mood every turn.
+
+        `presentation_from_mood` already existed and says what it is for
+        ("limited mapping to semantic presentation emotion, **not a replacement
+        for user set**"). This is the missing application of it: the caller owns
+        the "did the user pin it" question (see the pinned flag in the IPC
+        layer), and this only knows how to apply an emotion safely.
+
+        Returns ``self`` unchanged when the mood says nothing, names an emotion
+        the renderer does not know, or agrees with what is already showing --
+        so a caller can compare identity to decide whether to push an update.
+        """
+        if emotion is None or emotion not in EMOTIONS or emotion == self.emotion:
+            return self
+        return replace(self, emotion=emotion)
+
 def default_presentation(*, renderer: str = "stub") -> PresentationState:
     return PresentationState(renderer=renderer)

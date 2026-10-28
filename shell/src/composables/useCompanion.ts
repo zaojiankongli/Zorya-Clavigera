@@ -1797,6 +1797,17 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // Realtime session events: audio frames, transcripts, VAD, usage, errors.
       // Every one of them is a broadcast; the handler decides what to do with it.
       for (const handler of omniHandlers) handler(p as Record<string, unknown>);
+    } else if (reply.type === "emotion.updated" && !reply.reply_to) {
+      // P-317: her mood moved, so her face should follow it. Core owns the
+      // mapping (`presentation_from_mood`) and answers it from
+      // `presentation.get`; this only asks again. Measured 2026-10-28: nothing
+      // in production ever asked -- the face stayed "neutral" for the life of
+      // the app while the mood changed every turn.
+      //
+      // A request, not a local guess: the shell must never derive emotion
+      // itself (memory/emotion/relationship belong to Core). Asking also keeps
+      // "the person pinned an emotion" the one rule, on the side that owns it.
+      void request("presentation.get");
     } else if (reply.type === "life.snapshot_changed") {
       // §A3: pushed only on change; never a command reply.
       lifeSnapshot.value = p as typeof lifeSnapshot.value;

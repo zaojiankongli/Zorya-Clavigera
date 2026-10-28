@@ -46,6 +46,11 @@ LATE_BOUND = {
 # Session state handlers own and mutate; each is the single home of that fact.
 SESSION_STATE = {
     "presentation": "presentation.set/reset replace the current presentation",
+    # P-317: one fact with one owner -- when the person pinned her face, her mood
+    # stops moving it. Kept beside `presentation` because it qualifies that state.
+    "presentation_emotion_pinned": (
+        "presentation.set with an explicit emotion pins the face; reset unpins it"
+    ),
     "autonomy_policy": "autonomy.configure applies the effective policy",
     "autonomy_budget": "autonomy.configure applies the effective budget",
     "autonomy_last_reason": "life tick records why it did nothing (autonomy.status)",
