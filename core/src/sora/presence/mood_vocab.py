@@ -98,3 +98,24 @@ def is_fresh(
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
     return (moment - stamp).total_seconds() <= minutes * 60
+
+def mood_if_current(view: dict | None, *, now: datetime | None = None) -> dict | None:
+    """The stored mood, or None when the row no longer counts as "now" (P-338).
+
+    Exactly two kinds of consumer read a mood row:
+
+    * a surface that presents her state AS NOW -- the face (`presentation.get`), the
+      TTS style line, `emotion.get`'s `suggested_presentation`. Those must call this,
+      or a row from three days ago keeps speaking in the present tense;
+    * a record of what happened -- the diary entry for a day, a diagnostics snapshot.
+      Those must NOT call this: dropping the value would erase history, and the
+      honest reading of a record is the row itself.
+
+    P-337 fixed the face; P-338 found the same hole in the other two "now" surfaces.
+    The rule lives here so the next consumer has one thing to call instead of
+    re-deciding what "current" means.
+    """
+
+    if not isinstance(view, dict):
+        return None
+    return view if is_fresh(view.get("updated_at"), now=now) else None

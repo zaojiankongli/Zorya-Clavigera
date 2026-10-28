@@ -99,18 +99,31 @@ async def test_entity_exact_route_uses_an_index(big_engine: AsyncEngine) -> None
     assert "IDX_ASSERTIONS_LOWER_SUBJECT" in rendered
 
 
-async def test_entity_exact_route_does_not_degrade_between_sizes(tmp_path: Path) -> None:
-    """The route's cost must not grow with the number of stored facts.
+async def test_entity_exact_route_keeps_its_index_plan_at_a_larger_size(
+    tmp_path: Path,
+) -> None:
+    """The route's PLAN must not change with the number of stored facts.
 
-    Compares the same statement on a small and a large table in one process and
-    asserts the ratio stays bounded, which is the property that actually matters.
-    A loose bound is used on purpose: the point is to catch an O(n) regression,
-    not to pin a millisecond figure on a shared machine.
+    P-339: this test used to compare wall-clock medians and assert the ratio stayed
+    under 2.8x. Measured 2026-10-29 with the query IMPORTED from this module (not
+    retyped), three rounds each at 300 vs 6000 rows:
+
+        indexes present -> 0.67x, 2.30x, 3.53x     (max 3.53)
+        indexes dropped -> 7.52x, 14.17x, 5.74x    (min 5.74)
+
+    The pass side reaches 3.53x -- ABOVE the 2.8x bound -- so the assertion failed on
+    noise: 2 of 5 consecutive runs that night went red (3.24x, 3.55x) with nothing
+    wrong. The two populations are only ~1.6x apart and the pass side is driven by
+    sub-millisecond jitter, so no threshold separates them robustly.
+
+    This module's own docstring already said so: "Timing is deliberately NOT
+    asserted ... A wall-clock assertion on a shared desktop is a flaky test, not a
+    regression guard." The file had drifted from its own policy. The plan is the
+    load-independent evidence, so the guard now lives there -- and it is checked at
+    BOTH sizes, which the timing version never did at the small end.
     """
-    import statistics
-    import time
 
-    async def measure(rows: int) -> float:
+    async def plan_at(rows: int) -> str:
         eng = await create_engine(tmp_path / f"size-{rows}.db")
         try:
             await apply_migrations(eng)
@@ -126,39 +139,22 @@ async def test_entity_exact_route_does_not_degrade_between_sizes(tmp_path: Path)
                         {"id": f"a{i}", "o": f"item{i}"},
                     )
             async with eng.connect() as conn:
-                for _ in range(5):
-                    await conn.execute(text(ENTITY_EXACT))
-                samples = []
-                for _ in range(30):
-                    started = time.perf_counter()
-                    await conn.execute(text(ENTITY_EXACT))
-                    samples.append(time.perf_counter() - started)
-            return statistics.median(samples)
+                plan = (
+                    await conn.execute(text("EXPLAIN QUERY PLAN " + ENTITY_EXACT))
+                ).all()
+            return " | ".join(str(row[-1]) for row in plan).upper()
         finally:
             await dispose_engine(eng)
 
-    small = await measure(300)
-    large = await measure(6000)
-    # Threshold, and the negative control that justifies it.
-    #
-    # Originally recorded here: "indexes present -> 2.38x, indexes dropped ->
-    # 3.99x", from which 2.8x was chosen. Re-measured 2026-10-18 against this
-    # test's own query (imported, not retyped, so there is no drift), four rounds
-    # each:
-    #     indexes present -> 0.86, 0.96, 0.94, 0.90   (max 0.96)
-    #     indexes dropped -> 5.27, 7.34, 6.89, 6.90   (min 5.27)
-    # The stale 2.38x is what misled a review of this file into thinking the
-    # bound was tight; it is not. The claim is still true and holds with room to
-    # spare, on both sides:
-    #     pass side: 0.96 vs 2.8  -> ~2.9x headroom before noise could fail it
-    #     fail side: 5.27 vs 2.8  -> ~1.9x margin, so a lost index cannot slip by
-    # Only the recorded numbers were wrong, not the guard. Left as a dated pair
-    # rather than replacing the old figure outright: the old one may have been
-    # true for an earlier query shape, and erasing it would hide that the
-    # measurement has moved.
-    assert large < small * 2.8, (
-        f"300 facts={small * 1000:.3f} ms, 6000 facts={large * 1000:.3f} ms "
-        f"(ratio {large / small:.2f}x; expected well under 2.8x when indexed)"
+    small = await plan_at(300)
+    large = await plan_at(6000)
+
+    assert "SCAN A " not in small and "SCAN ASSERTIONS" not in small, small
+    assert "IDX_ASSERTIONS_LOWER_OBJECT" in small, small
+    assert "IDX_ASSERTIONS_LOWER_SUBJECT" in small, small
+    assert small == large, (
+        "the plan changed with the table size, which is what this test is for:"
+        f"\n  300 rows: {small}\n 6000 rows: {large}"
     )
 
 

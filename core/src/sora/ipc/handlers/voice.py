@@ -31,7 +31,12 @@ async def _tts_style_line(ctx) -> str | None:
     relationship = None
     try:
         if ctx.emotion is not None:
-            mood = await ctx.emotion.current_mood()
+            # The style line describes how she sounds RIGHT NOW, so an old row must
+            # not colour it (P-338): three days away and the first sentence would be
+            # spoken in a tone from three days ago.
+            from sora.presence.mood_vocab import mood_if_current
+
+            mood = mood_if_current(await ctx.emotion.current_mood())
     except Exception:  # noqa: BLE001
         mood = None
     try:

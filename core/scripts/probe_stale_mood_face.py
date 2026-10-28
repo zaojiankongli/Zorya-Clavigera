@@ -4,7 +4,7 @@ import shutil
 import sys
 
 REPO = pathlib.Path(r"C:\Users\饶策\Desktop\me\ai计划_new")
-ROOT = REPO / "dist" / "_p337"
+ROOT = REPO / "dist" / "_p338"
 
 
 async def main():
@@ -15,8 +15,9 @@ async def main():
 
     from sora.cognition.emotion import AppraisalEmotionStore
     from sora.ipc.handlers.presentation import presentation_get
+    from sora.ipc.handlers.self_model import emotion_get
+    from sora.ipc.handlers.voice import _tts_style_line
     from sora.ipc.server import CoreContext
-    from sora.presence.mood_vocab import is_fresh
     from sora.protocol import Envelope
     from sora.store import apply_migrations, create_engine, dispose_engine
 
@@ -31,26 +32,23 @@ async def main():
     ctx.emotion = emotion
     ask = Envelope(type="presentation.get", payload={})
 
-    await emotion.update_mood(valence=0.6, arousal=0.3)
-    mood = await emotion.current_mood()
-    fresh = await presentation_get(ctx, ask)
-    mood_fresh = is_fresh(mood.get("updated_at"))
-    print("fresh:    face=", fresh.payload["emotion"], "is_fresh=", mood_fresh)
+    async def report(tag):
+        face = (await presentation_get(ctx, ask)).payload["emotion"]
+        state = (await emotion_get(ctx, ask)).payload
+        style = await _tts_style_line(ctx)
+        print(tag, "face=", face, "| suggested=", state["suggested_presentation"])
+        print("      mood_row_present=", state["mood"] is not None, "| style=", style)
+
+    await emotion.update_mood(valence=0.6, arousal=0.4)
+    await report("fresh:  ")
 
     async with engine.begin() as conn:
         await conn.execute(
             text("UPDATE mood_state SET updated_at = :t WHERE id = 1"),
             {"t": "2026-10-26T09:00:00+00:00"},
         )
-    aged = await emotion.current_mood()
-    stale = await presentation_get(ctx, ask)
-    aged_fresh = is_fresh(aged.get("updated_at"))
-    print("13h+ old: face=", stale.payload["emotion"], "is_fresh=", aged_fresh)
+    await report("3d old: ")
 
-    stale_face = stale.payload["emotion"]
-    verdict = "FACE_IGNORES_FRESHNESS" if stale_face == "happy" else "FACE_RESPECTS_FRESHNESS"
-    print()
-    print("VERDICT:", verdict)
     await dispose_engine(engine)
 
 

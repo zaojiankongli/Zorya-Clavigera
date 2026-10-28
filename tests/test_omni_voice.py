@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -570,7 +571,16 @@ async def test_tts_style_line_composes_from_mood_and_relationship() -> None:
 
     class _Emotion:
         async def current_mood(self):
-            return {"valence": 0.6, "arousal": 0.5, "updated_at": "now"}
+            # P-338: this used to say "now" -- a stamp-shaped string that
+            # `datetime.fromisoformat` rejects. It was never valid (the real store
+            # always writes ISO) and nothing parsed it until the TTS style line
+            # started honouring mood freshness. Third time in this repo that a fake
+            # was easier than the real thing and stopped measuring it (P-318, P-337).
+            return {
+                "valence": 0.6,
+                "arousal": 0.5,
+                "updated_at": datetime.now(UTC).isoformat(),
+            }
 
     class _Rel:
         async def relationship(self):

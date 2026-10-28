@@ -567,3 +567,80 @@ async def test_stale_mood_does_not_keep_driving_the_face(tmp_path: Path) -> None
         assert (await presentation_get(ctx2, ask)).payload["emotion"] == "neutral"
     finally:
         await dispose_engine(engine)
+
+def test_mood_if_current_is_the_one_place_that_answers_does_the_row_count() -> None:
+    """P-338: the freshness rule was being re-decided at every call site."""
+
+    from datetime import UTC, datetime, timedelta
+
+    from sora.presence.mood_vocab import MOOD_FRESH_MINUTES, mood_if_current
+
+    now = datetime(2026, 10, 29, 12, 0, tzinfo=UTC)
+    fresh = {"valence": 0.6, "arousal": 0.3, "updated_at": now.isoformat()}
+    edge = {
+        "valence": 0.6,
+        "arousal": 0.3,
+        "updated_at": (now - timedelta(minutes=MOOD_FRESH_MINUTES)).isoformat(),
+    }
+    stale = {
+        "valence": 0.6,
+        "arousal": 0.3,
+        "updated_at": (now - timedelta(minutes=MOOD_FRESH_MINUTES + 1)).isoformat(),
+    }
+
+    assert mood_if_current(fresh, now=now) == fresh
+    assert mood_if_current(edge, now=now) == edge, "the window is inclusive at its edge"
+    assert mood_if_current(stale, now=now) is None
+    assert mood_if_current(None, now=now) is None
+    assert mood_if_current({}, now=now) is None, "a row with no stamp is not current"
+
+
+async def test_every_now_shaped_mood_surface_goes_quiet_together(tmp_path: Path) -> None:
+    """P-338: the face stopped lying in P-337; two more surfaces still did.
+
+    `emotion.get`'s `suggested_presentation` and the TTS style line both describe her
+    state AS NOW. Measured 2026-10-28 with a row 3 days old: the face said neutral,
+    the suggestion still said happy, and the style line still flavoured the voice.
+
+    The raw row stays visible in `emotion.get` (`mood`): that is the stored fact, and a
+    historical record must not be erased to make the present tense comfortable.
+    """
+
+    from sqlalchemy import text
+
+    from sora.cognition.emotion import AppraisalEmotionStore
+    from sora.ipc.handlers.self_model import emotion_get
+    from sora.ipc.handlers.voice import _tts_style_line
+    from sora.ipc.server import CoreContext
+    from sora.protocol import Envelope
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    try:
+        emotion = AppraisalEmotionStore(engine)
+
+        async def _healthy() -> bool:
+            return True
+
+        ctx = CoreContext(token="t", data_dir=".", health_fn=_healthy)
+        ctx.emotion = emotion
+        ask = Envelope(type="emotion.get", payload={})
+
+        await emotion.update_mood(valence=0.6, arousal=0.4)
+        live = (await emotion_get(ctx, ask)).payload
+        assert live["suggested_presentation"] == "happy"
+        assert await _tts_style_line(ctx) is not None
+
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE mood_state SET updated_at = :t WHERE id = 1"),
+                {"t": "2020-01-01T00:00:00+00:00"},
+            )
+
+        aged = (await emotion_get(ctx, ask)).payload
+        assert aged["suggested_presentation"] is None, "a stale row must not suggest a face"
+        assert aged["mood"] is not None, "the stored fact stays readable"
+        assert await _tts_style_line(ctx) is None, "a stale row must not colour her voice"
+    finally:
+        await dispose_engine(engine)

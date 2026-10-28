@@ -57,9 +57,9 @@ async def presentation_get(ctx: Any, envelope: Envelope) -> Envelope:
     if not getattr(ctx, "presentation_emotion_pinned", False) and ctx.emotion is not None:
         try:
             from sora.cognition.emotion import presentation_from_mood
-            from sora.presence.mood_vocab import is_fresh
+            from sora.presence.mood_vocab import mood_if_current
 
-            mood = await ctx.emotion.current_mood()
+            mood = mood_if_current(await ctx.emotion.current_mood())
             # P-337: a stale mood is not "now" -- `mood_vocab` owns that rule
             # (MOOD_FRESH_MINUTES, "mood_state has no decay path") and the prompt
             # contributor already honours it. The face did NOT, so after a long
@@ -71,7 +71,10 @@ async def presentation_get(ctx: Any, envelope: Envelope) -> Envelope:
             # state is written back below, so a face derived while the mood was fresh
             # would otherwise be worn forever. Passing "neutral" through the same pure
             # function lets the face let go (and keeps one code path).
-            if is_fresh((mood or {}).get("updated_at")):
+            #
+            # P-338: `mood_if_current` already answered "does the row count as now",
+            # so this branch is about the mood, not about the clock.
+            if mood is not None:
                 state = state.driven_by_mood(presentation_from_mood(mood))
             else:
                 state = state.driven_by_mood("neutral")
