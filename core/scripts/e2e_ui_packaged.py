@@ -45,6 +45,13 @@ JOURNEYS = (
     # without that it would have run against the source tree and this entry would be a
     # silent no-op.
     ("appearance", ROOT / "core" / "scripts" / "e2e_appearance.py"),
+    # P-346: the remaining two, so every browser journey the tree runs is also run
+    # against the artifact a person installs. Both were checked to import
+    # `coreTarget.mjs` (inner-space:19, life-project:13) -- the switch is only real for
+    # a journey that launches Core through that helper, and a journey that does not
+    # would run against the source tree while this member still said ok.
+    ("inner_space", ROOT / "core" / "scripts" / "e2e_inner_space.py"),
+    ("life_project", ROOT / "core" / "scripts" / "e2e_life_project.py"),
 )
 
 

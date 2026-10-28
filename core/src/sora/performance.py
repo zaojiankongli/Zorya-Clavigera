@@ -556,7 +556,7 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
         PerformanceSpec(
             "shell-packaged-journey",
             "e2e_ui_packaged.py",
-            "three journeys (settings, memory, appearance) run against the packaged Core",
+            "every browser journey runs against the packaged Core, not the source tree",
             "shell",
             True,
             True,
