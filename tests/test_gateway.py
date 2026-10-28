@@ -7,6 +7,7 @@ import os
 import socket
 import subprocess
 import sys
+import time
 from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
@@ -949,4 +950,103 @@ async def test_a_parked_gateway_claim_learns_the_run_that_answers_it(tmp_path: P
         assert outcome is not None
         assert outcome["reply_text"] == "我在"
     finally:
+        await dispose_engine(engine)
+
+async def test_a_parked_bridge_request_can_collect_the_late_reply(tmp_path) -> None:
+    """P-327: the P-315 fix, over the HTTP surface a bridge actually uses.
+
+    P-315 closed the link in the store (`deliver_by_user_message`) and pinned it with a
+    store-level test. What it never showed is the product claim end to end: after the
+    hold lifts and her answer exists, does the bridge get it back? Before P-315 the
+    `gateway_requests` row stayed `deferred` with `run_id=None` forever, so every poll
+    answered 202 and the late reply was unreachable (`deferred-reply-20261015.md`
+    §known-limits).
+
+    Driven through the real HTTP app, the real `LocalChannelGateway` and the real
+    `RunController`, including P-315's late bind exactly as `app.py` performs it --
+    without that call a gateway test can pass while the production wiring is absent.
+    """
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    cognition = CognitionStore(engine)
+    life = CompanionLifeStore(engine)
+    await life.ensure_schema()
+    await life.set_override(kind="busy", note="见客户")
+
+    async def health():
+        return True
+
+    ctx = CoreContext(
+        token=SHELL_TOKEN,
+        data_dir=str(tmp_path),
+        health_fn=health,
+        conversations=store,
+        cognition=cognition,
+    )
+    model = EchoModel()
+    runs = RunController(
+        store,
+        model,
+        ctx.emit,
+        cognition=cognition,
+        companion_life=life,
+        pacing=ReplyPacing(),
+    )
+    ctx.runs = runs
+    gateway = LocalChannelGateway(
+        ctx,
+        engine,
+        GatewayConfig(
+            enabled=True,
+            token=TOKEN,
+            bindings=BINDINGS,
+            port=0,
+            timeout_s=5,
+            response_wait_s=2,
+        ),
+    )
+    ctx.gateway = gateway
+    # P-315's late bind, exactly as app.py does it: without this the row never
+    # learns which run answered it, and this test would pass while production
+    # stayed broken (the gateway is assembled after the RunController).
+    runs.attach_gateway_store(gateway.store)
+    await gateway.start()
+    transport = httpx.ASGITransport(app=create_gateway_app(gateway), client=("127.0.0.1", 34567))
+    try:
+        async with httpx.AsyncClient(
+            transport=transport, base_url="http://127.0.0.1", headers=HEADERS
+        ) as client:
+            parked = await client.post("/v1/messages", json=envelope())
+            assert parked.status_code == 202
+            assert "reply_text" not in parked.json(), "a parked message has no answer yet"
+
+            # She is around again: the hold lifts and the turn answers the park.
+            await life.clear_override()
+            delivered = await runs.flush_deferred()
+            assert delivered, "the park must be delivered once the hold lifts"
+
+            # The delivery STARTS a turn; it does not block until the reply exists.
+            # Collecting before the run settles answers `reply_unavailable` (410) --
+            # measured 2026-10-28, and that reading was this test's own timing bug,
+            # not a product defect: `memory_context_state.revision` was 0 and the
+            # assistant row carried 0, so `outcome()` would have returned the text.
+            cid = delivered[0]["conversation_id"]
+            deadline = time.monotonic() + 20
+            while runs.active_run_for(cid) is not None and time.monotonic() < deadline:
+                await asyncio.sleep(0.02)
+            assert runs.active_run_for(cid) is None, "the answering turn never settled"
+
+            # The bridge collects it by re-sending the same message (that is the
+            # only read the gateway exposes: POST /v1/messages has no GET sibling).
+            collected = await client.post("/v1/messages", json=envelope())
+            assert collected.status_code == 200, collected.text
+            body = collected.json()
+            assert body["status"] == "completed", body
+            assert body["reply_text"].strip(), "the late reply must be readable"
+    finally:
+        await gateway.close()
+        for rid in list(runs._active):
+            await runs.cancel(rid)
         await dispose_engine(engine)
