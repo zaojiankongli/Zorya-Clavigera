@@ -38,6 +38,13 @@ SOURCE = ROOT / "core" / "src" / "sora"
 JOURNEYS = (
     ("ui", ROOT / "core" / "scripts" / "e2e_ui.py"),
     ("memory", ROOT / "core" / "scripts" / "e2e_memory.py"),
+    # P-345: the appearance journey is the only one that proves mood reaches her face.
+    # Every mood fix since P-337 was verified on the SOURCE tree only, so the packaged
+    # product -- the thing a person actually installs -- was never shown to wear her
+    # mood. `appearance.e2e.mjs` imports `coreTarget.mjs`, so it honours the switch;
+    # without that it would have run against the source tree and this entry would be a
+    # silent no-op.
+    ("appearance", ROOT / "core" / "scripts" / "e2e_appearance.py"),
 )
 
 
