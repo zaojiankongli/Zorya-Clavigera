@@ -425,6 +425,22 @@ async function main() {
     }
     step("her diary answers empty over the real websocket, and the surface says so", true);
 
+    // P-344: pressing 「写今天这一页」 on a day with nothing recorded must ANSWER.
+    // Core replies {written:false} and the card used to record that only in a data
+    // attribute, so from the person's side the button looked inert -- the exact
+    // confusion P-254 named while fixing it for the DOM only.
+    await page.locator('[data-testid="diary-write-now"]').click();
+    const writeAnswer = page.locator('[data-testid="diary-write-answer"]');
+    await writeAnswer.waitFor({ timeout: 30000 });
+    const writeText = (await writeAnswer.innerText()).trim();
+    if (!writeText.includes("没有值得写")) {
+      throw new Error("an empty day must say why the button wrote nothing: " + writeText);
+    }
+    if ((await page.locator('[data-testid="diary-today"]').count()) !== 0) {
+      throw new Error("a page must not be invented for a day with nothing recorded");
+    }
+    step("pressing 写今天这一页 on an empty day answers in words and invents no page", true);
+
     // 4g. The person can set how she calls them (audit G-03's last piece). The
     // card writes a REAL name fact through Core -- so the check is Core's own
     // resolver, not the card's local state.

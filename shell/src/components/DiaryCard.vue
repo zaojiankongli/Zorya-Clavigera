@@ -31,20 +31,34 @@ const expanded = ref(false);
 // distinguishable from one whose answer was "nothing to write".
 const lastWrite = ref<string | null>(null);
 
+// P-344: and readable by the PERSON, not only by the DOM. Measured 2026-10-29: with
+// nothing recorded today, pressing the button leaves the card exactly as it was --
+// Core answers `written: false`, the data attribute records it, and the person is left
+// looking at a button that appears to do nothing. The card already had the honest
+// sentence for it (the empty state below); this makes the answer use the same words
+// instead of silently keeping them to itself.
+const writeNote = ref<string | null>(null);
+
 async function writeNow() {
   // P-256: a marker set BEFORE any await: if this never appears, the handler
   // did not run at all -- which is a different bug from a request that failed.
   lastWrite.value = JSON.stringify({ started: true });
+  writeNote.value = null;
   busy.value = true;
   try {
     const reply = await props.send("diary.write", {}, ["diary.state"]);
     // Keep it small and factual: whether a page was written, and what kind it was.
+    const written = (reply.payload as { written?: boolean }).written ?? null;
     lastWrite.value = JSON.stringify({
       type: reply.type,
-      written: (reply.payload as { written?: boolean }).written ?? null,
+      written,
       kind: (reply.payload as { kind?: string | null }).kind ?? null,
     });
     await props.refresh();
+    if (written === false) {
+      // Not an error and not a page: the day had nothing she would write about.
+      writeNote.value = "今天没有值得写下来的事，她没有写。";
+    }
   } catch (cause) {
     // P-255: a rejected request must be readable too. Without this the
     // promise rejected into nothing and the card looked simply inert.
@@ -147,6 +161,12 @@ async function reload() {
         <button type="button" class="small" :disabled="busy"
           data-testid="diary-write-now" @click="writeNow">写今天这一页</button>
         <span class="muted small">离线时这一页只是记录，不是她写的。</span>
+      </p>
+      <!-- P-344: the answer to the button, in words. Without this an answer of
+           "nothing to write today" changed nothing on the card, so the person had no
+           way to tell a working button from a broken one. -->
+      <p v-if="!today && writeNote" class="muted small" data-testid="diary-write-answer">
+        {{ writeNote }}
       </p>
       <p v-if="!today && !entries.length" class="muted" data-testid="diary-empty">
         她还没写过日记。今天没有值得写下来的事，她就不写。
