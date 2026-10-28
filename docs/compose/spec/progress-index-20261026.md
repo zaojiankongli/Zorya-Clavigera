@@ -28,8 +28,8 @@ updated: 2026-10-26
 | P-150 – P-199 | 50 |
 | P-200 – P-249 | 50 |
 | P-250 – P-299 | 46 |
-| P-300 – P-349 | 37 |
-| **合计** | **336** |
+| P-300 – P-349 | 38 |
+| **合计** | **337** |
 
 ## P-0 – P-49
 
@@ -401,3 +401,4 @@ updated: 2026-10-26
 | P-334 | **怎么发现的** ✓：P-333 收尾跑整棵树时 `pytest` 报了一支失败 ✓——**不是 P-333 改的东西** ✓：`FAILED test_gateway.py:: | `test_gateway.py`、`test_reply_hold.py` | 2026-10-28 |
 | P-335 | **上一轮那句边界** ✓：P-334「**我没有审计其它测试是否也依赖真实时钟** ✓——全仓有多少测试在 `09:00–18:00` 之外会失败 ✓，**不知道**」✓。**第 | `test_deferred_reply.py`、`test_gateway.py`、`test_initiative_arbitration.py`、`test_no_wall_clock_dependence.py`、`test_prompt_stability.py`、`test_reply_hold.py`、`test_reply_pacing.py`、`test_verify_tree_gate.py` | 2026-10-28 |
 | P-336 | **起点** ✓：P-335 边界「**只审计了测试** ✓——`core/scripts/` 与 `src/` 里读环境时钟的地方没有做同样的审计」✓。**读数：75 处 / 4 | `test_curiosity_sweep.py` | 2026-10-29 |
+| P-337 | **我是怎么找到它的** ✓：这一轮没有找新功能 ✓，而是回头看**自己 P-317 那个功能**有没有埋问题 ✓；查 `mood_vocab.py` 时读到「a stale ro | `scripts/probe_stale_mood_face.py` | 2026-10-29 |

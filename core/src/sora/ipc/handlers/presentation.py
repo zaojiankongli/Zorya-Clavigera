@@ -57,9 +57,24 @@ async def presentation_get(ctx: Any, envelope: Envelope) -> Envelope:
     if not getattr(ctx, "presentation_emotion_pinned", False) and ctx.emotion is not None:
         try:
             from sora.cognition.emotion import presentation_from_mood
+            from sora.presence.mood_vocab import is_fresh
 
             mood = await ctx.emotion.current_mood()
-            state = state.driven_by_mood(presentation_from_mood(mood))
+            # P-337: a stale mood is not "now" -- `mood_vocab` owns that rule
+            # (MOOD_FRESH_MINUTES, "mood_state has no decay path") and the prompt
+            # contributor already honours it. The face did NOT, so after a long
+            # absence the prompt stayed correctly silent while the avatar kept
+            # smiling a feeling from days ago: one fact, two surfaces, one of them
+            # wrong. Measured 2026-10-28: a row aged past 12 h still answered "happy".
+            #
+            # The else branch is not redundant with "skip the derivation": the whole
+            # state is written back below, so a face derived while the mood was fresh
+            # would otherwise be worn forever. Passing "neutral" through the same pure
+            # function lets the face let go (and keeps one code path).
+            if is_fresh((mood or {}).get("updated_at")):
+                state = state.driven_by_mood(presentation_from_mood(mood))
+            else:
+                state = state.driven_by_mood("neutral")
         except Exception:  # noqa: BLE001 - a mood read never fails the face
             # WARNING, not debug: the catch-all is for robustness (a broken mood
             # read must not fail a get), but swallowing it silently is how this

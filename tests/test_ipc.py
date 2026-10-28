@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from uuid import uuid4
 
@@ -363,8 +364,21 @@ def test_ws_copresence_start_end_and_focus_gate(ctx: CoreContext) -> None:
 
 
 class _FakeEmotion:
-    def __init__(self, mood: dict[str, float] | None) -> None:
-        self._mood = mood
+    """A mood source that answers the REAL shape, stamp included.
+
+    P-337: it used to return only `{valence, arousal}`. The real store also carries
+    `updated_at`, and once the face started honouring mood freshness (a stale row is
+    not "now" -- mood_vocab owns that rule) the missing stamp made every mood read as
+    stale. P-318 was the same class of mistake: a fake that is easier than the real
+    thing stops measuring it.
+    """
+
+    def __init__(self, mood: dict[str, float] | None, *, fresh: bool = True) -> None:
+        if mood is None:
+            self._mood = None
+            return
+        stamp = datetime.now(UTC) if fresh else datetime(2020, 1, 1, tzinfo=UTC)
+        self._mood = {**mood, "updated_at": stamp.isoformat()}
 
     async def current_mood(self):  # noqa: ANN201 - the shape is Core's dict
         return self._mood
@@ -496,5 +510,60 @@ async def test_the_face_follows_the_REAL_emotion_store(tmp_path: Path) -> None:
             await emotion.update_mood(valence=-1.0, arousal=0.3)
         third = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
         assert third.payload["emotion"] == "sad"
+    finally:
+        await dispose_engine(engine)
+
+async def test_stale_mood_does_not_keep_driving_the_face(tmp_path: Path) -> None:
+    """P-337: a stale mood is not "now", and the face has to agree with the prompt.
+
+    `presence/mood_vocab.py` owns this rule and says it plainly: MOOD_FRESH_MINUTES is
+    12 h because "mood_state has no decay path", so an old row is not a current state.
+    The prompt contributor honours it; the face did not. Measured 2026-10-28: a row aged
+    past the window still answered "happy", so after a few days away the prompt stayed
+    correctly silent while the avatar kept smiling a feeling from days ago.
+
+    Two things are pinned here, and the second is the one that is easy to miss:
+      1. a stale row does not START the face smiling;
+      2. a face derived while the mood WAS fresh lets go once it goes stale -- the
+         handler writes its answer back into `ctx.presentation`, so skipping the
+         derivation alone would wear the old smile forever.
+    """
+
+    from sqlalchemy import text
+
+    from sora.cognition.emotion import AppraisalEmotionStore
+    from sora.ipc.handlers.presentation import presentation_get
+    from sora.ipc.server import CoreContext
+    from sora.protocol import Envelope
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    try:
+        emotion = AppraisalEmotionStore(engine)
+
+        async def _healthy() -> bool:
+            return True
+
+        ctx = CoreContext(token="t", data_dir=".", health_fn=_healthy)
+        ctx.emotion = emotion
+        ask = Envelope(type="presentation.get", payload={})
+
+        # A fresh row moves the face ...
+        await emotion.update_mood(valence=0.6, arousal=0.3)
+        assert (await presentation_get(ctx, ask)).payload["emotion"] == "happy"
+
+        # ... and once the SAME row ages past the window, the face lets go.
+        async with engine.begin() as conn:
+            await conn.execute(
+                text("UPDATE mood_state SET updated_at = :t WHERE id = 1"),
+                {"t": "2020-01-01T00:00:00+00:00"},
+            )
+        assert (await presentation_get(ctx, ask)).payload["emotion"] == "neutral"
+
+        # A row that was never fresh must not start a smile either.
+        ctx2 = CoreContext(token="t", data_dir=".", health_fn=_healthy)
+        ctx2.emotion = emotion
+        assert (await presentation_get(ctx2, ask)).payload["emotion"] == "neutral"
     finally:
         await dispose_engine(engine)
