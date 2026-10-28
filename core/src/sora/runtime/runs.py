@@ -281,8 +281,12 @@ class RunController:
         # Audit G-02: seconds of silence before she says "wait a moment".
         # None = the configured default (SORA_SLOW_NOTICE_S, 10 s); 0 disables.
         slow_notice_s: float | None = None,
+        # P-315: the gateway's own store, so a parked claim can learn which run
+        # finally answered it. Optional: a Core without a gateway passes nothing.
+        gateway_store: Any | None = None,
     ) -> None:
         self._store = store
+        self._gateway_store = gateway_store
         self._model = model
         self._emit = emit
         # Life paths read injected time (B1); default is the wall clock.
@@ -594,19 +598,39 @@ class RunController:
                 if self.active_run_for(cid) is not None:
                     continue
                 try:
-                    delivered.append(
-                        await self._send(
-                            conversation_id=cid,
-                            text=_deferred_prompt_text(batch),
-                            nickname=None,
-                            offline=None,
-                            deferred_batch=batch,
-                        )
+                    started = await self._send(
+                        conversation_id=cid,
+                        text=_deferred_prompt_text(batch),
+                        nickname=None,
+                        offline=None,
+                        deferred_batch=batch,
                     )
+                    delivered.append(started)
+                    # P-315: close the other half of the link. A parked claim has
+                    # no run to attach, so without this the gateway row stayed
+                    # `deferred` forever and the bridge could never collect the
+                    # reply that was just produced. Best-effort: a gateway
+                    # bookkeeping failure must not fail a delivered turn.
+                    if self._gateway_store is not None:
+                        await self._gateway_store.deliver_by_user_message(
+                            [row["id"] for row in batch],
+                            str(started.get("run_id") or ""),
+                            str(started.get("assistant_message_id") or ""),
+                        )
                 except ValueError as exc:  # budget gate: stays parked
                     logger.warning("deferred delivery skipped: %s", exc)
         return delivered
 
+    def attach_gateway_store(self, gateway_store: Any | None) -> None:
+        """Late-bind the gateway store (P-315).
+
+        `RunController` is assembled before the gateway exists (the gateway needs
+        `ctx`, and `ctx.runs` is built first), so the store cannot be a constructor
+        argument in the real assembly even though it is one for tests. Setting it
+        afterwards keeps the ordering untouched -- reordering the whole assembly to
+        satisfy one bookkeeping link would be a much larger risk than this line.
+        """
+        self._gateway_store = gateway_store
     async def _store_utterance_asset(self, audio_b64: str) -> dict[str, Any] | None:
         """Persist utterance audio to the object store; None = degrade.
 

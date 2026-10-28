@@ -1459,6 +1459,12 @@ async def assemble_runtime(
         qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
     )
     ctx.gateway = gateway
+    # P-315: the gateway store is created INSIDE that constructor, and the run
+    # controller was assembled 400 lines earlier (the gateway needs ctx, and
+    # ctx.runs is built first). Hand it over now so a parked gateway claim can
+    # learn which run finally answered it -- otherwise the bridge sees deferred
+    # forever and can never collect the late reply.
+    runs.attach_gateway_store(gateway.store)
     # The boot's line: best-effort by design -- a companion who cannot find a
     # line must still start the app, and the line is hers to choose, not the
     # boot's.

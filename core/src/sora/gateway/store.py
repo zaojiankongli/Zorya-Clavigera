@@ -6,7 +6,7 @@ from datetime import UTC, datetime
 from typing import Any
 from uuid import uuid4
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.gateway.config import MessageKey
@@ -76,6 +76,19 @@ class GatewayStore:
             if "reply_sent_at" not in columns:
                 await conn.execute(
                     text("ALTER TABLE gateway_requests ADD COLUMN reply_sent_at TEXT")
+                )
+            # P-315: which user MESSAGE this claim parked.
+            #
+            # A parked (deferred) claim has no run to attach: `runs.send` answers
+            # with `user_message_id` and no `run_id`. Without storing that id the
+            # row can never be linked back to the turn that finally answers it, so
+            # the bridge saw `deferred` forever and could not collect the late
+            # reply (deferred-reply-20261015.md §known-limits). This column is the
+            # missing half of that link; `deliver_by_user_message()` closes the
+            # other half when the turn actually runs.
+            if "user_message_id" not in columns:
+                await conn.execute(
+                    text("ALTER TABLE gateway_requests ADD COLUMN user_message_id TEXT")
                 )
 
     async def recover(self) -> None:
@@ -197,7 +210,12 @@ class GatewayStore:
             # as failed. Record the park instead, and keep run_id NULL: nothing
             # is running, and restart recovery must not treat it as a
             # half-finished dispatch.
-            await self.park(route, message_id)
+            # P-315: remember WHICH user message this claim parked. The turn that
+            # finally answers it publishes that id, and `deliver_by_user_message()`
+            # is how this row learns its run/assistant reply later.
+            await self.park(
+                route, message_id, str(started.get("user_message_id") or "") or None
+            )
             return
         async with self.engine.begin() as conn:
             await conn.execute(
@@ -215,7 +233,9 @@ class GatewayStore:
                 },
             )
 
-    async def park(self, route: str, message_id: str) -> None:
+    async def park(
+        self, route: str, message_id: str, user_message_id: str | None = None
+    ) -> None:
         """Mark a claim ``deferred``: accepted and queued, not failed.
 
         The status column *is* the queue (`conversation.deferred_messages`
@@ -228,12 +248,69 @@ class GatewayStore:
             await conn.execute(
                 text("""
                 UPDATE gateway_requests SET status = 'deferred', run_id = NULL,
-                    updated_at = :now
+                    user_message_id = :umid, updated_at = :now
                 WHERE route_key = :route AND message_id = :mid
             """),
-                {"route": route, "mid": message_id, "now": datetime.now(UTC).isoformat()},
+                {
+                    "route": route,
+                    "mid": message_id,
+                    "umid": user_message_id,
+                    "now": datetime.now(UTC).isoformat(),
+                },
             )
 
+
+    async def deliver_by_user_message(
+        self, user_message_ids: list[str], run_id: str, assistant_message_id: str
+    ) -> list[str]:
+        """Link parked claims to the turn that finally answers them (P-315).
+
+        A deferred claim has no run to attach, so when the turn actually runs there is
+        nothing that says "this reply belongs to THAT parked request". This is the
+        other half of the link: the delivery names the user messages it answered, and
+        every parked claim pointing at one of them flips to `completed` with the run
+        and assistant message ids filled in.
+
+        Why it matters: `_response()` already knows how to read a reply back
+        (`store.outcome()`), but it only does so for `status == "completed"`, and that
+        query joins on `run_id` + `assistant_message_id` -- both NULL for a parked row.
+        So the bridge saw 202 forever and could never collect the late reply
+        (deferred-reply-20261015.md §known-limits, measured 2026-10-28).
+
+        Returns the (route, message_id) keys it relinked, so the caller can report it.
+        """
+        ids = [i for i in user_message_ids if i]
+        if not ids:
+            return []
+        now = datetime.now(UTC).isoformat()
+        async with self.engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT route_key, message_id FROM gateway_requests "
+                        "WHERE status = 'deferred' AND user_message_id IN :ids"
+                    ).bindparams(bindparam("ids", expanding=True)),
+                    {"ids": ids},
+                )
+            ).fetchall()
+            if not rows:
+                return []
+            for route_key, message_id in rows:
+                await conn.execute(
+                    text(
+                        "UPDATE gateway_requests SET status = 'completed', "
+                        "run_id = :rid, assistant_message_id = :aid, updated_at = :now "
+                        "WHERE route_key = :route AND message_id = :mid"
+                    ),
+                    {
+                        "rid": run_id,
+                        "aid": assistant_message_id,
+                        "route": route_key,
+                        "mid": message_id,
+                        "now": now,
+                    },
+                )
+        return [f"{route_key}:{message_id}" for route_key, message_id in rows]
     async def finish(
         self, route: str, message_id: str, status: str, error_code: str | None = None
     ) -> None:

@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 from dataclasses import replace
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
@@ -24,7 +25,7 @@ from sora.cognition.store import CognitionStore
 from sora.gateway import GatewayConfig, LocalChannelGateway
 from sora.gateway.config import MAX_BODY_BYTES, Binding, IncomingMessage, disabled_status
 from sora.gateway.http import create_gateway_app
-from sora.gateway.store import route_key
+from sora.gateway.store import GatewayStore, route_key
 from sora.ipc import CoreContext, create_ipc_app
 from sora.ipc.server import handle_command
 from sora.ports.model import ModelChunk
@@ -887,3 +888,65 @@ async def test_shutdown_waits_for_admission_before_collecting_jobs(setup, monkey
     response = await request
     assert response.json()["status"] == "interrupted"
     assert not s.gateway._jobs and s.gateway.state == "stopped"
+
+async def test_a_parked_gateway_claim_learns_the_run_that_answers_it(tmp_path: Path) -> None:
+    """P-315: the bridge must be able to collect a reply that was deferred.
+
+    `deferred-reply-20261015.md` §known-limits: once Core delivers the park, the
+    `gateway_requests` row still sits at `deferred`/`run_id=None`, so the bridge can
+    only ever see 202 and can never collect the late reply.
+
+    Measured 2026-10-28 (probe_deferred_reply_link.py): park -> deliver, and the row
+    was byte-identical before and after -- status, run_id and assistant_message_id all
+    unchanged, `bridge_can_find_reply: false`.
+
+    The fix is the missing link: the claim records WHICH user message it parked, and
+    delivery names the messages it answered, so the row can flip to completed with the
+    run/assistant ids filled in. `_response()` already knew how to read a reply back;
+    it only ever did so for `status == "completed"`.
+    """
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    conversations = ConversationStore(engine)
+    await conversations.ensure_schema()
+    gateway = GatewayStore(engine)
+    await gateway.ensure_schema()
+    try:
+        route, mid = "qq:user-1", "msg-1"
+        cid = await gateway.conversation(route, "qq")
+        await gateway.claim(route, mid, "digest-1", cid)
+
+        user_msg = await conversations.insert_message(
+            conversation_id=cid, role="user", content="你在吗", status="deferred"
+        )
+        # What run dispatch passes when the reply hold parks the message.
+        await gateway.attach(route, mid, {"deferred": True, "user_message_id": user_msg})
+        parked = await gateway.get(route, mid)
+        assert parked["status"] == "deferred"
+        assert parked["user_message_id"] == user_msg
+
+        # She is around again: the turn answers the parked message.
+        run_id = await conversations.create_run(conversation_id=cid, provider_profile="test")
+        await conversations.mark_messages_delivered([user_msg], run_id)
+        assistant_id = await conversations.insert_message(
+            conversation_id=cid,
+            role="assistant",
+            content="我在",
+            status="complete",
+            run_id=run_id,
+        )
+        linked = await gateway.deliver_by_user_message([user_msg], run_id, assistant_id)
+
+        assert linked == [f"{route}:{mid}"]
+        after = await gateway.get(route, mid)
+        assert after["status"] == "completed"
+        assert after["run_id"] == run_id
+        assert after["assistant_message_id"] == assistant_id
+
+        # And the reply is now readable through the path the bridge uses.
+        outcome = await gateway.outcome(after)
+        assert outcome is not None
+        assert outcome["reply_text"] == "我在"
+    finally:
+        await dispose_engine(engine)
