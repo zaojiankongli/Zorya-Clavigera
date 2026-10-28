@@ -357,6 +357,47 @@ async def test_flush_waits_while_still_busy(rig, events) -> None:
     assert await _rows(engine) == [("user", DEFERRED, None)]
 
 
+class _RestingClock:
+    """23:00 local: outside her 09:00-18:00 workday, so `reply_hold` says resting."""
+
+    def now(self):
+        return datetime.now().astimezone().replace(hour=23, minute=0, second=0, microsecond=0)
+
+
+async def test_flush_stays_parked_while_she_is_resting(rig, events) -> None:
+    """`flush_deferred` reads the WALL clock, and outside her workday it delivers nothing.
+
+    This is the rule that made a gateway test of mine green at 19:00 and red at 23:26
+    (P-334): the flush asks `reply_hold` about the CURRENT phase, and outside
+    09:00-18:00 the answer is "resting", so the park stays parked. The neighbouring
+    test covers the busy override; this covers the schedule half, which had no test of
+    the flush path at all (`test_reply_hold.py` tests the pure phase function, not its
+    use here).
+
+    Pinned with a fixed clock so neither side of the rule depends on when the suite runs.
+    """
+
+    conversations, life, engine = rig
+    out, emit = events
+    # The rig pins a 24-hour workday (00:00-23:59) so no test ever rests by
+    # accident -- that is exactly why the rest of this file is clock-independent.
+    # This test wants the opposite, so it puts a real window back.
+    await life.set_workday(start="09:00", end="18:00")
+    runs = RunController(
+        conversations,
+        OfflineModel(),
+        emit=emit,
+        companion_life=life,
+        clock=_RestingClock(),
+    )
+    await life.set_override(kind="busy")
+    await runs.send(conversation_id=None, text="晚上说的这句")
+    await life.clear_override()
+
+    assert await runs.flush_deferred() == []
+    assert await _rows(engine) == [("user", DEFERRED, None)]
+
+
 async def test_flush_skips_a_conversation_with_a_turn_in_flight(rig, events) -> None:
     conversations, life, engine = rig
     out, emit = events

@@ -28,8 +28,8 @@ updated: 2026-10-26
 | P-150 – P-199 | 50 |
 | P-200 – P-249 | 50 |
 | P-250 – P-299 | 46 |
-| P-300 – P-349 | 35 |
-| **合计** | **334** |
+| P-300 – P-349 | 36 |
+| **合计** | **335** |
 
 ## P-0 – P-49
 
@@ -399,3 +399,4 @@ updated: 2026-10-26
 | P-332 | **这是我自己造的问题** ✓：P-307/P-308 给 `perf_all` 加了 KNOWN FAILURE 机制 ✓——一个成员**明知是红的** ✓，但把理由写进目录 ✓ | — | 2026-10-28 |
 | P-333 | **起点：一条我记过两次、三遍没做的边界** ✓：P-308 边界「**`schema_version` 仍是 1** 却加了字段 ✓，**JSON 消费者（`compose_of | — | 2026-10-28 |
 | P-334 | **怎么发现的** ✓：P-333 收尾跑整棵树时 `pytest` 报了一支失败 ✓——**不是 P-333 改的东西** ✓：`FAILED test_gateway.py:: | `test_gateway.py`、`test_reply_hold.py` | 2026-10-28 |
+| P-335 | **上一轮那句边界** ✓：P-334「**我没有审计其它测试是否也依赖真实时钟** ✓——全仓有多少测试在 `09:00–18:00` 之外会失败 ✓，**不知道**」✓。**第 | `test_deferred_reply.py`、`test_gateway.py`、`test_initiative_arbitration.py`、`test_no_wall_clock_dependence.py`、`test_prompt_stability.py`、`test_reply_hold.py`、`test_reply_pacing.py`、`test_verify_tree_gate.py` | 2026-10-28 |
