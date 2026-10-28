@@ -87,9 +87,18 @@ async def inner_forget(ctx: Any, envelope: Envelope) -> Envelope:
     forgotten = await ctx.inner.forget_private_item(
         str(envelope.payload.get("thought_id", ""))
     )
-    return make_conversation_event(
-        "inner.state", {**await _inner_state(ctx), "forgotten": forgotten}
-    )
+    state = await _inner_state(ctx)
+    # P-313: broadcast like its two siblings (share/hide above) do. This handler
+    # was the ONLY one of the three that never emitted, so deleting a thought in
+    # window A left window B still listing it -- the card showed a thought that
+    # no longer exists. Same reason as the comments up there: her private space is
+    # not visible to only one window. The broadcast carries the two LISTS, never
+    # the text (the text only leaves through the gate).
+    try:
+        await ctx.emit("inner.state", state)
+    except Exception:  # noqa: BLE001 - a broadcast never fails the decision
+        logger.debug("inner.state broadcast skipped", exc_info=True)
+    return make_conversation_event("inner.state", {**state, "forgotten": forgotten})
 
 
 async def inner_space_set(ctx: Any, envelope: Envelope) -> Envelope:

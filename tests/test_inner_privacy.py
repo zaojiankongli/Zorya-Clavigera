@@ -358,3 +358,48 @@ def test_the_scan_predicate_actually_recognises_a_defeating_site() -> None:
     assert not finds_assembled_name('sql = f"SELECT * FROM messages WHERE id={i}"')
     assert not finds_assembled_name('sql = "value={}".format(x)')
     assert not finds_assembled_name('variable = "inner_state"')
+
+def test_every_inner_mutation_broadcasts_to_other_windows() -> None:
+    """P-313: share / hide / forget must ALL broadcast `inner.state`.
+
+    Measured 2026-10-28: `inner_forget` was the only one of the three that never
+    called `ctx.emit`. Deleting a thought in window A therefore left window B still
+    listing it -- the card showed a thought that no longer existed. Both siblings
+    carry a comment saying why the broadcast matters ("her private space is not
+    visible to only one window"); forget simply did not have it.
+
+    A static check on purpose: the rule is "these handlers emit", a property of the
+    code rather than of one run. A runtime test would need two windows.
+    """
+
+    import ast
+
+    inner_py = Path(__file__).resolve().parents[1] / (
+        "core/src/sora/ipc/handlers/inner.py"
+    )
+    tree = ast.parse(inner_py.read_text(encoding="utf-8"))
+
+    mutations = {"inner_forget", "inner_share", "inner_hide"}
+    emits: dict[str, bool] = {}
+    for node in tree.body:
+        if not isinstance(node, ast.AsyncFunctionDef) or node.name not in mutations:
+            continue
+        found = False
+        for call in ast.walk(node):
+            if not isinstance(call, ast.Call):
+                continue
+            func = call.func
+            if isinstance(func, ast.Attribute) and func.attr == "emit":
+                first = call.args[0] if call.args else None
+                if isinstance(first, ast.Constant) and first.value == "inner.state":
+                    found = True
+                    break
+        emits[node.name] = found
+
+    missing = sorted(mutations - set(emits))
+    assert not missing, f"these inner mutations are gone from inner.py: {missing}"
+    silent = sorted(name for name, ok in emits.items() if not ok)
+    assert not silent, (
+        "these inner mutations never broadcast `inner.state`, so another window"
+        f" keeps showing a state that is no longer true: {silent}"
+    )
