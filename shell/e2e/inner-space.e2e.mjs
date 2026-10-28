@@ -242,6 +242,7 @@ browser = await chromium.launch({ headless: true });
   passed("onboarding and authenticated Core");
 
   const navRail = page.locator('nav[aria-label="主要导航"]');
+
   async function goTo(label) {
     await navRail.getByRole("button", { name: label }).click();
   }
@@ -1855,6 +1856,24 @@ browser = await chromium.launch({ headless: true });
 } catch (error) {
   console.error("INNER_SPACE_E2E_FAIL", error);
   report.error = String(error);
+  // P-309: this journey only ever wrote failure.png, so a flaky failure left NOTHING
+  // to analyse -- measured 2026-10-28: two failures in fifteen runs, and the second
+  // one could not be explained at all because the error text lived only in a
+  // scrollback that was already gone. The screenshot shows the UI, not which step
+  // broke. Persist the durable facts: how far it got, and what actually failed.
+  try {
+    const lastSteps = report.steps.slice(-8);
+    appendFileSync(
+      path.join(artifacts, "failure.txt"),
+      [
+        `steps_completed: ${report.steps.length}`,
+        `last_steps: ${JSON.stringify(lastSteps)}`,
+        `error_name: ${error?.name ?? "unknown"}`,
+        `error_message: ${String(error?.message ?? error)}`,
+        `error_stack: ${String(error?.stack ?? "")}`.replace(/\n/g, " | "),
+      ].join("\n") + "\n",
+    );
+  } catch { /* a failed journey must not fail on its own logging */ }
   try { await page.screenshot({ path: path.join(artifacts, "failure.png"), fullPage: true }); } catch { /* page may be gone */ }
   process.exitCode = 1;
 } finally {
