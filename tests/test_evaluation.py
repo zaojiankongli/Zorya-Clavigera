@@ -2695,3 +2695,39 @@ def test_a_leftover_eval_directory_is_removed_or_named(tmp_path: Path) -> None:
     )
     assert "SCRATCH_LEFTOVER_DIR" in reported, reported
     assert str(locked) in reported, reported
+
+def test_eval_all_refuses_to_say_ok_when_every_evaluation_skipped(tmp_path: Path) -> None:
+    """P-322: "nothing ran" and "everything passed" used to print the same word.
+
+    Measured 2026-10-28, before the fix:
+
+        eval_all.py --only mimo-tts-chinese-provider   (no --include-provider)
+          SKIP mimo-tts-chinese-provider: 0 passed, 0 failed, 1 skipped
+          SUMMARY {"total": 1, "passed": 0, "failed": 0, "skipped": 1, ...}
+          EVAL_ALL_OK        exit 0
+
+    The only field that file looked at was `failed`, so a run where every selected
+    evaluation skipped reported OK -- the same fake-green shape `perf_all.py` already
+    refuses with `PERF_ALL_NOTHING_RAN`.
+    """
+
+    completed = subprocess.run(
+        [
+            sys.executable,
+            str(CORE_ROOT / "scripts" / "eval_all.py"),
+            "--only",
+            "mimo-tts-chinese-provider",
+            "--json-out",
+            str(tmp_path / "report.json"),
+        ],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        timeout=600,
+        cwd=CORE_ROOT,
+    )
+
+    assert "EVAL_ALL_NOTHING_RAN" in completed.stdout, completed.stdout[-2000:]
+    assert "EVAL_ALL_OK" not in completed.stdout
+    assert completed.returncode != 0, "a run that checked nothing exited 0"

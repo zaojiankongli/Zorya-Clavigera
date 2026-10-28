@@ -130,8 +130,29 @@ def main() -> int:
             print(f"     detail: {_brief_failure(str(evaluation['failure_detail']))}")
     print("SUMMARY " + json.dumps(report["summary"], ensure_ascii=False))
     print(f"JSON {args.json_out.resolve()}")
-    print("EVAL_ALL_FAILED" if report["summary"]["failed"] else "EVAL_ALL_OK")
-    return 1 if report["summary"]["failed"] else 0
+    # P-322: a run where every selected evaluation skipped checked nothing and must not
+    # say OK. Measured 2026-10-28:
+    #   eval_all.py --only mimo-tts-chinese-provider   (no provider opt-in)
+    #     SKIP mimo-tts-chinese-provider: 0 passed, 0 failed, 1 skipped
+    #     SUMMARY {"total": 1, "passed": 0, "failed": 0, "skipped": 1, ...}
+    #     EVAL_ALL_OK      exit 0
+    # The only thing this file looked at was `failed`, so "every evaluation skipped" and
+    # "every evaluation passed" printed the same word. perf_all.py already refuses this
+    # shape (PERF_ALL_NOTHING_RAN); this is the same rule for the other gate. A
+    # DIAGNOSTIC result still counts as having run: it produced measurements, not a
+    # verdict, but it did run.
+    summary = report["summary"]
+    total = summary["total"]
+    nothing_ran = total == 0 or summary["skipped"] == total
+    if nothing_ran:
+        print(
+            f"every one of the {total} selected evaluation(s) was skipped "
+            "-- nothing was checked"
+        )
+        print("EVAL_ALL_NOTHING_RAN")
+        return 1
+    print("EVAL_ALL_FAILED" if summary["failed"] else "EVAL_ALL_OK")
+    return 1 if summary["failed"] else 0
 
 
 if __name__ == "__main__":
