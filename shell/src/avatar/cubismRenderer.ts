@@ -59,11 +59,15 @@ class CompanionModel extends CubismUserModel {
     const blink = blinkPhase < 0.18 ? Math.abs(blinkPhase - 0.09) / 0.09 : 1;
     this.parameter("ParamEyeLOpen", blink);
     this.parameter("ParamEyeROpen", blink);
-    // P-319: the same rule the canvas avatar uses (avatar/moodFace.ts).
-    // This line used to read `expression` only -- and nothing in production ever
-    // ever sends the presentation set command, so expression is always "neutral" and
-    // the Live2D
-    // face stayed still while her mood moved.
+    // P-319/P-324: the same rule the canvas avatar uses (avatar/moodFace.ts).
+    // Before it, this line read `expression` only, and nothing in production ever
+    // sends the presentation set command -- so expression stays "neutral" and the
+    // Live2D face stayed still while her mood moved.
+    //
+    // NOTE the honest scope: `faceShape` answers six shapes, but only `smile` and
+    // `frown` are drawn here. `surprised` / `thinking` / `blink` have no verified
+    // parameter on this model (blink is driven by `blink` above, not by mood), and
+    // inventing parameters for a model I cannot run would be a guess, not a fix.
     const face = faceShape(this.state);
     if (face === "smile") this.parameter("ParamMouthForm", 0.7, 0.7);
     else if (face === "frown") this.parameter("ParamMouthForm", -0.7, 0.7);

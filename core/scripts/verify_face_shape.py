@@ -39,13 +39,17 @@ const cases = [
   // Production shape: `expression` stays "neutral" and `emotion` moves.
   [{ expression: "neutral", emotion: "happy" }, "smile"],
   [{ expression: "neutral", emotion: "sad" }, "frown"],
-  [{ expression: "neutral", emotion: "neutral" }, "neutral"],
-  [{ expression: "neutral", emotion: "surprised" }, "neutral"],
-  [{ expression: "neutral", emotion: "thinking" }, "neutral"],
+  [{ expression: "neutral", emotion: "surprised" }, "surprised"],
+  [{ expression: "neutral", emotion: "thinking" }, "thinking"],
   [{ expression: "neutral", emotion: "listening" }, "neutral"],
+  [{ expression: "neutral", emotion: "neutral" }, "neutral"],
   // The explicit channel still wins when it is set.
   [{ expression: "smile", emotion: "sad" }, "smile"],
   [{ expression: "frown", emotion: "happy" }, "frown"],
+  [{ expression: "wide_eyes", emotion: "neutral" }, "surprised"],
+  [{ expression: "blink", emotion: "happy" }, "blink"],
+  [{ expression: "neutral", emotion: "neutral" }, "neutral"],
+  // Nothing to say.
   [null, "neutral"],
 ];
 

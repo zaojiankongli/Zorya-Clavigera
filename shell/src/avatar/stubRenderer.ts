@@ -70,6 +70,8 @@ export class StubAvatarRenderer implements AvatarRenderer {
 
     const t = (performance.now() - this.t0) / 1000;
     const s = this.state;
+    // P-324: one answer for "what is her face doing", used by every branch below.
+    const face = faceShape(s);
     let bob = 0;
     let tilt = 0;
     if (s.motion === "nod") bob = Math.sin(t * 8) * 6;
@@ -101,10 +103,11 @@ export class StubAvatarRenderer implements AvatarRenderer {
     const eyeDX = r * 0.32;
     const gazeX = s.gaze.x * 4;
     const gazeY = s.gaze.y * 3;
+    // P-324: these are all the shared rule now (avatar/moodFace.ts). It used to be
+    // four separate reads of `expression`/`emotion` in this function.
     let eyeOpen = 1;
-    if (s.expression === "blink") eyeOpen = 0.15;
-    if (s.expression === "wide_eyes") eyeOpen = 1.35;
-    if (s.emotion === "surprised") eyeOpen = 1.3;
+    if (face === "blink") eyeOpen = 0.15;
+    else if (face === "surprised") eyeOpen = 1.3;
 
     ctx.fillStyle = "#2a221c";
     for (const sign of [-1, 1]) {
@@ -121,9 +124,8 @@ export class StubAvatarRenderer implements AvatarRenderer {
     ctx.strokeStyle = "#3d2e24";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    const browLift =
-      s.expression === "wide_eyes" || s.emotion === "surprised" ? -6 : 0;
-    const browFrown = s.expression === "frown" || s.emotion === "sad" ? 4 : 0;
+    const browLift = face === "surprised" ? -6 : 0;
+    const browFrown = face === "frown" ? 4 : 0;
     ctx.moveTo(-eyeDX - 12, eyeY - 18 + browLift + browFrown);
     ctx.lineTo(-eyeDX + 12, eyeY - 20 + browLift);
     ctx.moveTo(eyeDX - 12, eyeY - 20 + browLift);
@@ -136,10 +138,8 @@ export class StubAvatarRenderer implements AvatarRenderer {
     // both sources are silent.
     const semantic = s.lip_sync.active ? s.lip_sync.level : 0;
     const lip = Math.max(this.lipLevel, semantic);
-    // P-319: one rule for both renderers (see avatar/moodFace.ts). It used to be
-    // inline here and absent in cubism, so the canvas smiled and the Live2D model
-    // did not.
-    const face = faceShape(s);
+    // P-319/P-324: `face` is computed once at the top of draw() from the shared rule,
+    // so the mouth, eyes, brows and dots can never disagree about what she feels.
     const smile = face === "smile" ? 1 : 0;
     const frown = face === "frown" ? 1 : 0;
     ctx.strokeStyle = "#6b3a2e";
@@ -174,7 +174,7 @@ export class StubAvatarRenderer implements AvatarRenderer {
     }
 
     // thinking dots
-    if (s.emotion === "thinking") {
+    if (face === "thinking") {
       ctx.fillStyle = "#8a5a2b";
       for (let i = 0; i < 3; i++) {
         const a = t * 2 + i * 0.7;

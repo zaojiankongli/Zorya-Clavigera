@@ -1,28 +1,58 @@
 import type { PresentationState } from "./types";
 
-/** What her face is doing, from Core's semantic presentation (P-319).
+/** What her face is doing, from Core's semantic presentation (P-319/P-324).
  *
  * Two renderers draw the same state: `stubRenderer` (canvas, the e2e default) and
  * `cubismRenderer` (the real Live2D model). Measured 2026-10-28: they disagreed.
- * stub already answered `expression === "smile" || emotion === "happy"`, while
- * cubism only looked at `expression` -- and since nothing in production ever calls
- * nothing in production ever sends the presentation `set` command, `expression` is
- * always "neutral". So once Core started
- * deriving `emotion` from her mood (P-317), the canvas avatar smiled and the
- * Live2D model did not: the fix was invisible in the product people actually run.
+ * stub answered `expression === "smile" || emotion === "happy"`, while cubism only
+ * looked at `expression` -- and since nothing in production ever sends the
+ * presentation `set` command, `expression` is always "neutral". So once Core started
+ * deriving `emotion` from her mood (P-317), the canvas avatar smiled and the Live2D
+ * model did not: the fix was invisible in the product people actually run.
  *
- * One rule, one place. A face cannot smile and frown at once, so this answers a
- * single shape instead of two independent booleans (the old code could return both
- * when `expression` and `emotion` disagreed). `expression` is the explicit channel
- * and wins; `emotion` is what she actually feels, and is what moves the face by
- * default.
+ * P-324 finished the job: `stubRenderer` still read `emotion` in four more places
+ * (surprised -> wide eyes and raised brows, sad -> frown brows, thinking -> the three
+ * dots), so the rule lived in two places. Everything that answers "what is her face
+ * doing" now comes from here.
+ *
+ * Precedence: `expression` is the explicit channel and wins; `emotion` is what she
+ * actually feels and is what moves the face by default. A face can only do one of
+ * these at a time, which is why this returns one shape instead of several booleans
+ * (the old code could answer both smile and frown when the two channels disagreed).
  */
-export type FaceShape = "smile" | "frown" | "neutral";
+export type FaceShape =
+  | "smile"
+  | "frown"
+  | "surprised"
+  | "blink"
+  | "thinking"
+  | "neutral";
 
 export function faceShape(state: PresentationState | null): FaceShape {
-  if (state?.expression === "smile") return "smile";
-  if (state?.expression === "frown") return "frown";
-  if (state?.emotion === "happy") return "smile";
-  if (state?.emotion === "sad") return "frown";
-  return "neutral";
+  // The explicit channel first.
+  switch (state?.expression) {
+    case "smile":
+      return "smile";
+    case "frown":
+      return "frown";
+    case "wide_eyes":
+      return "surprised";
+    case "blink":
+      return "blink";
+    default:
+      break;
+  }
+  // Then what she actually feels.
+  switch (state?.emotion) {
+    case "happy":
+      return "smile";
+    case "sad":
+      return "frown";
+    case "surprised":
+      return "surprised";
+    case "thinking":
+      return "thinking";
+    default:
+      return "neutral";
+  }
 }
