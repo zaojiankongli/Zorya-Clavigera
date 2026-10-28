@@ -73,6 +73,31 @@ def run_script(script: Path, python: Path, cwd: Path, timeout_s: int) -> Bounded
     return run_bounded([str(python), str(script)], cwd=cwd, timeout_s=timeout_s)
 
 
+def marker_line(*, known_failures: int, stale: int) -> str:
+    """The last line of a run, carrying every caveat the run earned (P-342).
+
+    The marker is what a reader (human or script) sees last, so a caveat printed five
+    lines above it is a caveat nobody reads. Known failures established the pattern
+    (P-308); stale artifacts had the same problem in the same file -- its own comment
+    said "PERF_ALL_OK alone would be read as 'the current code was checked', and for
+    these members it was not", while the marker still said it plainly.
+
+    The exit code is a separate question and stays 0 on purpose (P-285): a developer
+    without a freshly built frozen artifact must not be reddened, and the aggregate gate
+    `verify_tree --perf` is what turns `STALE ARTIFACTS` into a failure.
+    """
+
+    caveats: list[str] = []
+    if known_failures:
+        caveats.append(f"{known_failures} known failure(s)")
+    if stale:
+        caveats.append(f"{stale} stale-artifact member(s)")
+    if not caveats:
+        return "PERF_ALL_OK"
+    joined = ", ".join(caveats)
+    return f"PERF_ALL_OK ({joined}, see above)"
+
+
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--quick", action="store_true", help="skip the long scenarios")
@@ -270,12 +295,9 @@ def main() -> int:
         )
         print("PERF_ALL_NOTHING_RAN")
         return 1
-    if known_failures:
-        # The marker itself must carry the debt, or "(partial)"-style readers and
-        # humans alike read it as a clean pass.
-        print(f"PERF_ALL_OK ({len(known_failures)} known failure(s), see above)")
-    else:
-        print("PERF_ALL_OK")
+    # The marker carries every caveat the run earned: see marker_line above for why a
+    # caveat printed above the line is a caveat nobody reads.
+    print(marker_line(known_failures=len(known_failures), stale=len(stale)))
     if skipped:
         # P-286: the reasons have to be on THIS line. They used to be printed only in
         # the "skipped: ..." summary 26 lines earlier, while this line said just

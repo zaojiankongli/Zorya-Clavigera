@@ -698,3 +698,45 @@ def test_a_known_failure_needs_a_reason_and_an_expiry() -> None:
         PerformanceSpec("x", "x.py", "d", "c", True, False, known_failure="it is broken")
     with pytest.raises(ValueError, match="only meaningful with known_failure"):
         PerformanceSpec("x", "x.py", "d", "c", True, False, known_failure_until=date(2027, 1, 1))
+
+def _perf_all_module():
+    import importlib.util
+    import sys
+    from pathlib import Path
+
+    path = Path(__file__).resolve().parents[1] / "core" / "scripts" / "perf_all.py"
+    name = "_sora_perf_all_marker_test"
+    spec_def = importlib.util.spec_from_file_location(name, path)
+    assert spec_def is not None and spec_def.loader is not None
+    module = importlib.util.module_from_spec(spec_def)
+    sys.modules[name] = module
+    spec_def.loader.exec_module(module)
+    return module
+
+
+def test_the_ok_marker_carries_every_caveat_the_run_earned() -> None:
+    """P-342: the last line is the one readers see, so caveats must be ON it.
+
+    Measured 2026-10-29 on a real full run: three members (frozen-smoke,
+    frozen-staleness, shell-packaged-journey) passed against a frozen artifact 37.4 h
+    older than the source it packages, and the last line was a bare `PERF_ALL_OK`. The
+    warning existed -- four lines above it. This file already argued why that is not
+    enough, for known failures, in the same block.
+    """
+
+    marker = _perf_all_module().marker_line
+
+    assert marker(known_failures=0, stale=0) == "PERF_ALL_OK"
+
+    only_known = marker(known_failures=1, stale=0)
+    assert only_known == "PERF_ALL_OK (1 known failure(s), see above)"
+
+    only_stale = marker(known_failures=0, stale=3)
+    assert only_stale == "PERF_ALL_OK (3 stale-artifact member(s), see above)"
+    assert "3 stale-artifact" in only_stale
+
+    both = marker(known_failures=1, stale=2)
+    assert "1 known failure(s)" in both and "2 stale-artifact member(s)" in both
+
+    # The regression itself: a run with stale artifacts must never print the bare marker.
+    assert marker(known_failures=0, stale=1) != "PERF_ALL_OK"
