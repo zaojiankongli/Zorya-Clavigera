@@ -442,3 +442,59 @@ async def test_a_mood_that_says_nothing_leaves_the_face_alone() -> None:
     reply = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
 
     assert reply.payload["emotion"] == "neutral"
+
+async def test_the_face_follows_the_REAL_emotion_store(tmp_path: Path) -> None:
+    """P-318: the four tests above use a fake mood source.
+
+    That is a real weakness: `presentation_from_mood` does `mood["valence"]`, so if
+    the real `current_mood()` ever returned a different shape, the KeyError would be
+    swallowed by the handler's fail-soft catch and her face would quietly stay
+    "neutral" -- the exact defect P-317 fixed -- while every fake-based test stayed
+    green. Measured 2026-10-28 against the real store: mood ->
+    {"valence": 0.6, "arousal": 0.3, "updated_at": ...}, face -> "happy".
+
+    This test pins that with the REAL store, so a shape change breaks here instead
+    of silently stilling her face.
+    """
+    from sora.cognition.emotion import AppraisalEmotionStore
+    from sora.ipc.handlers.presentation import presentation_get
+    from sora.ipc.server import CoreContext
+    from sora.protocol import Envelope
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    try:
+        emotion = AppraisalEmotionStore(engine)
+
+        async def _healthy() -> bool:
+            return True
+
+        ctx = CoreContext(token="t", data_dir=".", health_fn=_healthy)
+        ctx.emotion = emotion
+
+        # No mood yet: the face must not invent one.
+        first = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+        assert first.payload["emotion"] == "neutral"
+
+        # A clearly positive mood, written the way production writes it.
+        await emotion.update_mood(valence=0.6, arousal=0.3)
+        second = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+        assert second.payload["emotion"] == "happy"
+
+        # Mood moves by an EMA (alpha=0.25), so it does NOT jump: from 0.6 one
+        # -0.6 step lands on 0.3, which is still the neutral band. Measured here
+        # 2026-10-28 -- the first version of this test asserted "sad" after one
+        # step and was simply wrong about the store. Her face therefore changes
+        # gradually, and the test says so instead of pretending otherwise.
+        await emotion.update_mood(valence=-0.6, arousal=0.3)
+        gradual = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+        assert gradual.payload["emotion"] == "neutral"
+
+        # Repeated bad news does reach the sad band.
+        for _ in range(6):
+            await emotion.update_mood(valence=-1.0, arousal=0.3)
+        third = await presentation_get(ctx, Envelope(type="presentation.get", payload={}))
+        assert third.payload["emotion"] == "sad"
+    finally:
+        await dispose_engine(engine)

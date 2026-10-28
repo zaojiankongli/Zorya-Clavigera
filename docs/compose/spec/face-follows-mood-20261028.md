@@ -84,10 +84,15 @@ FAILED ::test_resetting_hands_the_face_back_to_her_mood
 
 ## 6. 边界
 
-- **只覆盖「她说一句话之后」。** 心情若在**没有对话**的情况下自行漂移（时间流逝、日常事件），
-  不会触发 `emotion.updated`，脸也不会更新，直到下一次对话或重连。**我没有做定时刷新。**
-- **`driven_by_mood` 只动 `emotion`，不动 `expression`/`motion`。** 渲染器里 `expression` 也会影响表情
-  （`stubRenderer` 里 `smile`/`frown` 权重更高），所以嘴角可能仍与 emotion 不同步。**未处理。**
+- ~~**只覆盖「她说一句话之后」**：心情若在没有对话的情况下自行漂移，脸也不会更新~~
+  **（P-318 更正：这条不成立）** `presence/mood_vocab.py:13` 写着「mood_state has no decay
+  path」，而 `update_mood_on` 的全部调用点都在 `record_user_affect_statement_on` 里，只由
+  `runs.py:2689/2886` 驱动。**心情只随对话变化，没有衰减路径**，所以本片已经覆盖心情的每一次
+  变化；「需要定时刷新」是我凭空担心的，不是缺口。
+- ~~**`driven_by_mood` 只动 `emotion`，嘴角可能仍不同步**~~ **（P-318 更正：这条过重了）**
+  `stubRenderer.ts:137-138` 是 `s.expression === "smile" || s.emotion === "happy"`，
+  **`emotion` 本身就驱动嘴角**，所以本片在 stub 渲染器上是看得见的变化。
+  （`motion` 仍未同步，那是另一件事。）
 - **没有真机目视**：我验证的是 IPC 载荷里的 `emotion` 字段，**没有看那 56px 的头像真的变了脸**。
 - **没有跑 `e2e_*` 里的视觉断言**：现有 e2e 只碰 `presentation.reset`，不检查 emotion 值，
   所以「e2e 全绿」**不能证明**脸变了。

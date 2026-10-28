@@ -28,8 +28,8 @@ updated: 2026-10-26
 | P-150 – P-199 | 50 |
 | P-200 – P-249 | 50 |
 | P-250 – P-299 | 46 |
-| P-300 – P-349 | 18 |
-| **合计** | **317** |
+| P-300 – P-349 | 19 |
+| **合计** | **318** |
 
 ## P-0 – P-49
 
@@ -382,3 +382,4 @@ updated: 2026-10-26
 | P-315 | **上一轮我判断错了** ✓：P-310 量出延迟回复交付后 `gateway_requests` 行仍停在 `deferred`/`run_id=None` ✓，网桥只能一直看到 | `test_deferred_reply.py`、`test_gateway.py` | 2026-10-28 |
 | P-316 | **方法** ✓：P-315 的教训是 `runs.send()` 早就返回 `user_message_id` 只是没人存它 ✓，所以这一轮扫**「有实现、没有生产调用方」**的 | `test_inner_her_voice.py`、`test_inner_life.py`、`test_inner_privacy.py` | 2026-10-28 |
 | P-317 | **怎么找到的** ✓：P-314 量出一条怪事 ✓——Core 每轮把 `mood`/`emotions` 填进 `core.snapshot` ✓，壳收下却不用 ✓；顺着这条线 | `test_ipc.py` | 2026-10-28 |
+| P-318 | **起因：上一轮的测试用的是假情绪源** ✓：P-317 的四支测试都注入 `_FakeEmotion` ✓，返回 `{"valence": 0.6, "arousal": 0.3 | `scripts/probe_mood_driven_face.py` | 2026-10-28 |

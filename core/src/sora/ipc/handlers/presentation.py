@@ -61,7 +61,14 @@ async def presentation_get(ctx: Any, envelope: Envelope) -> Envelope:
             mood = await ctx.emotion.current_mood()
             state = state.driven_by_mood(presentation_from_mood(mood))
         except Exception:  # noqa: BLE001 - a mood read never fails the face
-            logger.debug("mood-driven presentation skipped", exc_info=True)
+            # WARNING, not debug: the catch-all is for robustness (a broken mood
+            # read must not fail a get), but swallowing it silently is how this
+            # class of bug hides. If `current_mood()` ever changes shape,
+            # `presentation_from_mood` raises KeyError and her face would quietly
+            # fall back to "neutral" forever -- the exact defect P-317 fixed. A
+            # warning puts that in the log instead of leaving a still face to
+            # explain itself.
+            logger.warning("mood-driven presentation skipped", exc_info=True)
     if state is not ctx.presentation:
         ctx.presentation = state
     return make_presentation_state(state.to_payload())
