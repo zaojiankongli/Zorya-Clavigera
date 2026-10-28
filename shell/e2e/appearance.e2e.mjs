@@ -478,6 +478,30 @@ try {
     { timeout: 20000 },
   );
   passed("her mood reaches her face: three fond turns turn it into a smile");
+  // P-326: the other direction. Mood is one number, so a smile must be able to
+  // become a frown -- otherwise the rule could be "only positive news moves her
+  // face" and every assertion above would still pass.
+  //
+  // The arithmetic is the measurement: from 0.405, each bad turn drives valence
+  // toward -0.7 with the same EMA (v -> 0.75v - 0.175), and the frown band starts
+  // at -0.35:
+  //   0.129, -0.078, -0.234, -0.350 (on the boundary), -0.4375
+  // Four lands exactly ON -0.35, which is not reliably inside the band, so the
+  // assertion uses five.
+  for (let turn = 1; turn <= 5; turn += 1) {
+    const before = await page.locator(".chat-row.assistant").count();
+    await input.fill(`今天有点难过，第 ${turn} 次说`);
+    await page.locator("button.send-button").click();
+    const reply = page.locator(".chat-row.assistant").nth(before);
+    await reply.waitFor({ timeout: 30000 });
+    await reply.locator(".chat-st").waitFor({ state: "detached", timeout: 30000 });
+  }
+  await page.waitForFunction(
+    () => document.querySelector('.avatar-stage')?.getAttribute("data-emotion") === "frown",
+    undefined,
+    { timeout: 20000 },
+  );
+  passed("and the same rule runs the other way: a smile becomes a frown");
 
   assert.deepEqual(errors, []);
   passed('reduced motion and no browser runtime errors');
