@@ -28,6 +28,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import sys
 import time
 from pathlib import Path
@@ -47,6 +48,16 @@ if not PY.exists():
     PY = Path(sys.executable)
 
 PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
+
+#: A member that did no work says so on its own line, and exit 0 alone must NOT be
+#: read as a pass. Measured 2026-10-28 (P-321): 22 of the 47 members print their own
+#: marker (`SHELL_BUILD_SKIPPED`, `INNER_SPACE_E2E_SKIPPED`, `SEALED_BOOT_VERIFY_SKIPPED:`
+#: ...), and this file only recognised `PERF_MEMBER_SKIPPED`. With pnpm taken off PATH,
+#: `shell_build.py` printed SHELL_BUILD_SKIPPED and exited 0 -- and the run printed
+#: `[  ok  ] shell_build.py  the shell still compiles` plus `PERF_ALL_OK`. The shell had
+#: not compiled. The marker shape is therefore "an ALL-CAPS token ending in _SKIPPED at
+#: the start of a line", which covers PERF_MEMBER_SKIPPED and every other one.
+SKIP_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_SKIPPED\b")
 
 
 def run_script(script: Path, python: Path, cwd: Path, timeout_s: int) -> BoundedRun:
@@ -136,7 +147,7 @@ def main() -> int:
             (
                 line.strip()
                 for line in (result.stdout or "").splitlines()
-                if line.strip().startswith("PERF_MEMBER_SKIPPED")
+                if SKIP_MARKER.match(line.strip())
             ),
             None,
         )

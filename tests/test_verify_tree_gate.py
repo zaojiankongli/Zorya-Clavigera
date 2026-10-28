@@ -238,3 +238,50 @@ def test_a_mixed_skip_is_not_by_design() -> None:
     )
     assert module.quick_skips(stdout) is False
     assert module.classify("perf_all_quick", 0, stdout) == ("partial", "perf_all_quick")
+
+def test_a_gate_that_printed_its_own_skip_marker_is_not_green() -> None:
+    """P-321: 22 gate scripts print their own skip marker; only one was understood.
+
+    Measured 2026-10-28: with pnpm off PATH, `shell_build.py` printed
+    ``SHELL_BUILD_SKIPPED`` and exited 0, and `classify` answered "pass". The gate
+    whose whole job is "the shell still compiles" passed having compiled nothing --
+    and the docstring of this module already promised the opposite ("A gate that
+    SKIPPED work did not pass"). Only perf_all's own summary line was ever consulted,
+    so a gate that skipped without going through perf_all skipped into a green.
+    """
+
+    module = _module()
+
+    for stdout in (
+        "building...\nSHELL_BUILD_SKIPPED",
+        "prep\nINNER_SPACE_E2E_SKIPPED",
+        "SEALED_BOOT_VERIFY_SKIPPED: sqlcipher3 is not installed",
+        "PERF_MEMBER_SKIPPED: no packaged Core at dist/sora-core.exe",
+    ):
+        verdict, detail = module.classify("g", 0, stdout)
+        assert verdict == "partial", f"exit 0 + {stdout!r} was read as {verdict}"
+        assert detail == "g"
+
+
+def test_a_skip_marker_does_not_swallow_a_real_failure() -> None:
+    """A non-zero exit stays a failure even when the gate also said it skipped."""
+
+    module = _module()
+
+    verdict, _ = module.classify("g", 3, "SHELL_BUILD_SKIPPED")
+
+    assert verdict == "fail"
+
+
+def test_a_green_marker_is_still_green() -> None:
+    """The negative control for the test above: an OK line must not look like a skip.
+
+    Without this, the regex in `SKIP_MARKER` could be wrong in the permissive
+    direction and every gate would go partial -- which would be a different lie.
+    """
+
+    module = _module()
+
+    for stdout in ("SHELL_BUILD_OK", "SHELL_LINT_OK", "INNER_SPACE_E2E_OK", "3 skipped"):
+        verdict, _ = module.classify("g", 0, stdout)
+        assert verdict == "pass", f"{stdout!r} was read as {verdict}"

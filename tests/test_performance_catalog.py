@@ -597,3 +597,53 @@ def test_every_known_failure_names_the_wrong_behaviour() -> None:
             f"{spec.id} declares a known failure without naming the wrong behaviour: "
             f"{spec.known_failure!r} -- say what the code does that it should not"
         )
+
+def test_the_skip_marker_covers_every_member_that_prints_one() -> None:
+    """P-321: `perf_all` used to recognise only PERF_MEMBER_SKIPPED.
+
+    Measured 2026-10-28: 22 of the 47 members print their own marker
+    (SHELL_BUILD_SKIPPED, INNER_SPACE_E2E_SKIPPED, SEALED_BOOT_VERIFY_SKIPPED: ...).
+    With pnpm off PATH, `shell_build.py` printed SHELL_BUILD_SKIPPED and exited 0, and
+    the run printed `[  ok  ] shell_build.py  the shell still compiles` plus
+    PERF_ALL_OK -- the shell had not compiled. The markers are read from the real
+    scripts below, so a new one that does not fit the shape fails here instead of
+    turning into another green.
+    """
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "_perf_all_under_test",
+        Path(__file__).resolve().parents[1] / "core" / "scripts" / "perf_all.py",
+    )
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    marker = module.SKIP_MARKER
+
+    # The exact lines the real scripts print (grep "_SKIPPED" core/scripts).
+    printed = [
+        "SHELL_BUILD_SKIPPED",
+        "SHELL_LINT_SKIPPED",
+        "CARGO_TEST_SKIPPED",
+        "INNER_SPACE_E2E_SKIPPED",
+        "APPEARANCE_E2E_SKIPPED",
+        "GOAL_UI_E2E_SKIPPED",
+        "FROZEN_SMOKE_SKIPPED",
+        "PERF_MEMBER_SKIPPED no packaged Core at dist/sora-core.exe",
+        "SHELL_VISIBILITY_SKIPPED: no debug binary at dist/sora.exe (run: cargo build)",
+        "SEALED_BOOT_VERIFY_SKIPPED: sqlcipher3 is not installed",
+    ]
+    for line in printed:
+        assert marker.match(line), f"a real skip line is not recognised: {line!r}"
+
+    # Negative control: the green markers and pytest summaries must NOT match, or a
+    # passing gate would be counted as skipped work.
+    for line in (
+        "SHELL_BUILD_OK",
+        "SHELL_LINT_OK",
+        "PERF_ALL_OK",
+        "3 skipped",
+        "3978 passed, 9 skipped",
+    ):
+        assert not marker.match(line), f"a green line looks like a skip: {line!r}"

@@ -82,7 +82,14 @@ def main() -> int:
         print(f"MOOD_FACE_MISSING {HELPER.relative_to(REPO)}")
         return 1
     if not TSC.is_file():
-        print("MOOD_FACE_SKIPPED no TypeScript in shell/node_modules")
+        # P-320: this has to be the member-skip line, not a bare 0. Exit 0 alone
+        # is recorded as a PASS, and a gate that could not measure saying "ok" is the
+        # exact fake-green shape perf_all exists to prevent (its own comment at
+        # perf_all.py:131 says so). PERF_MEMBER_SKIPPED + exit 0 is recorded as SKIP.
+        print(
+            "PERF_MEMBER_SKIPPED no TypeScript in shell/node_modules "
+            "(run `pnpm install` in shell/; shell_build needs it too)"
+        )
         return 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         out = Path(tmp)

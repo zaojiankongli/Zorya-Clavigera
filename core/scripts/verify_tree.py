@@ -31,6 +31,7 @@ Flags: --light (lint only), --fast (no journeys), --perf (add perf_all --quick),
 from __future__ import annotations
 
 import json
+import re
 import subprocess
 import sys
 import time
@@ -102,6 +103,12 @@ def quick_skips(stdout: str) -> bool:
     return "(quick profile)" in last_line(stdout)
 
 
+#: The same marker shape `perf_all.py` recognises (P-321): an ALL-CAPS token ending in
+#: _SKIPPED at the start of a line. 22 gate scripts print their own; only the one
+#: spelled PERF_MEMBER_SKIPPED used to be understood, so the other 21 skipped into a
+#: green verdict.
+SKIP_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_SKIPPED\b", re.MULTILINE)
+
 def classify(name: str, returncode: int, stdout: str) -> tuple[str, str]:
     """Decide what one finished gate means. Returns (verdict, detail).
 
@@ -128,6 +135,17 @@ def classify(name: str, returncode: int, stdout: str) -> tuple[str, str]:
         "step(s) skipped" in line for line in tail
     )
     if skipped_work and not quick_skips(stdout):
+        return ("partial", name)
+    # P-321: a gate that printed its own skip marker did no work, whatever its exit
+    # code says. Measured 2026-10-28: with pnpm off PATH, `shell_build.py` printed
+    # SHELL_BUILD_SKIPPED and exited 0, and this function answered "pass" -- the gate
+    # whose whole job is "the shell still compiles" passed having compiled nothing.
+    # The docstring above already promised this ("A gate that SKIPPED work did not
+    # pass"); only perf_all's summary line was ever consulted, so a gate that skipped
+    # without going through perf_all was invisible here. Scanned over the whole stdout,
+    # not the tail: the marker is printed where the skip decision is made.
+    marker = SKIP_MARKER.search(stdout or "")
+    if marker is not None:
         return ("partial", name)
     return ("pass", name)
 
