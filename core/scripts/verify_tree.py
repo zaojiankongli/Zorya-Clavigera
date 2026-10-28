@@ -59,6 +59,18 @@ GATES: list[tuple[str, list[str]]] = [
     # `perf_all`, where a 160 s component belongs.
     ("acceptance_smoke", [sys.executable, "scripts/acceptance_smoke.py"]),
     ("gateway_qq_channel", [sys.executable, "scripts/verify_qq_channel.py"]),
+    # P-329: the sealed-boot path, for 3 s. This is `app.py`'s MINIMAL context --
+    # paths + vault, no stores -- served until the unlock lands, and it is the other
+    # half of the assembly P-315 touched. Measured 2026-10-28: 3 s.
+    ("sealed_boot", [sys.executable, "scripts/verify_sealed_boot.py"]),
+    # 12 s, and it really produces `db=ENCRYPTED` (so it needs sqlcipher3, which the
+    # shell-build/host already carries here). Covers the staged-conversion crash
+    # windows -- the file swap is the riskiest moment of the privacy path and it is
+    # driven by the same boot assembly.
+    (
+        "vault_conversion_crash_windows",
+        [sys.executable, "scripts/verify_vault_conversion_crash_windows.py"],
+    ),
 ]
 
 JOURNEYS: list[tuple[str, list[str]]] = [
