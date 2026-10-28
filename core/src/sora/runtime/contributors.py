@@ -109,9 +109,14 @@ async def mood(emotion: Any, _user_text: str) -> str | None:
         return None
     if not view:
         return None
-    from sora.presence.mood_vocab import is_fresh, mood_line
+    from sora.presence.mood_vocab import mood_if_current, mood_line
 
-    if not is_fresh(view.get("updated_at")):
+    # P-341: the same rule the face, the voice style, the self model and the diary
+    # use -- one implementation, so a change to "what counts as now" cannot reach
+    # four consumers and miss the fifth (P-337 found the face, P-338 two more, P-340
+    # the diary). This was the last hand-rolled copy.
+    view = mood_if_current(view)
+    if view is None:
         return None
     try:
         return mood_line(float(view["valence"]), float(view["arousal"]))
