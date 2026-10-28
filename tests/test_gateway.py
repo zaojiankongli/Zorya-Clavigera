@@ -9,6 +9,7 @@ import subprocess
 import sys
 import time
 from dataclasses import replace
+from datetime import datetime
 from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
@@ -986,6 +987,21 @@ async def test_a_parked_bridge_request_can_collect_the_late_reply(tmp_path) -> N
         cognition=cognition,
     )
     model = EchoModel()
+
+    class _WorkdayClock:
+        """A clock at 14:00 local: inside her 09:00-18:00 workday window.
+
+        P-334: `flush_deferred` refuses while `reply_hold` says she is resting, and that
+        reads this clock. The first version of this test used the real one, so it passed
+        at 19:00 and failed at 23:26 -- the same "depends on when you ran it" defect this
+        session keeps flagging in other people's tests, this time in mine.
+        """
+
+        def now(self):
+            return datetime.now().astimezone().replace(
+                hour=14, minute=0, second=0, microsecond=0
+            )
+
     runs = RunController(
         store,
         model,
@@ -993,6 +1009,7 @@ async def test_a_parked_bridge_request_can_collect_the_late_reply(tmp_path) -> N
         cognition=cognition,
         companion_life=life,
         pacing=ReplyPacing(),
+        clock=_WorkdayClock(),
     )
     ctx.runs = runs
     gateway = LocalChannelGateway(

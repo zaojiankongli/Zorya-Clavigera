@@ -1,7 +1,10 @@
 from __future__ import annotations
 
+from datetime import date
+
 import pytest
 
+from sora.performance import DEFAULT_PERFORMANCE_REGISTRY
 from sora.reporting import compose_offline_profile
 
 
@@ -44,7 +47,7 @@ def _performance_report() -> dict[str, object]:
 
 def _performance_suite() -> dict[str, object]:
     return {
-        "schema_version": 1,
+        "schema_version": 2,
         "report_type": "performance-suite",
         "profile": {"quick": True, "selected_ids": ["prompt-assembly"]},
         "summary": {
@@ -141,3 +144,58 @@ def test_offline_profile_rejects_invalid_quality_artifacts(
 ) -> None:
     with pytest.raises(ValueError):
         compose_offline_profile(bad_report)
+
+def test_a_performance_suite_carrying_a_known_failure_is_readable() -> None:
+    """P-333: the consumer used to REJECT every report that carried a known failure.
+
+    Measured 2026-10-28: `_validate_performance_suite` recomputed `gating_failures` as
+    "FAIL and gates", while the producer (P-307) excludes known failures from that list
+    on purpose. So `compose_offline_report.py --performance-suite <a quick run>` raised
+    `performance suite gating_failures mismatch` for every run -- a quick run always
+    contains `privacy-restore-drill`, which is red by design.
+
+    The report below is built by the real producer, so this pins the two sides together
+    rather than restating the shape by hand.
+    """
+
+    from sora.performance import (
+        DEFAULT_PERFORMANCE_REGISTRY,
+        PerformanceRunResult,
+        build_performance_run_report,
+    )
+
+    specs = DEFAULT_PERFORMANCE_REGISTRY.select(("privacy-restore-drill",))
+    suite = build_performance_run_report(
+        specs,
+        (PerformanceRunResult("privacy-restore-drill", "FAIL", return_code=1),),
+        quick=False,
+        today=date(2026, 10, 28),
+    )
+    assert suite["gating_failures"] == []
+
+    from sora.reporting import _validate_performance_suite
+
+    _validate_performance_suite(suite, DEFAULT_PERFORMANCE_REGISTRY)
+
+
+def test_a_performance_suite_must_declare_the_current_contract() -> None:
+    """P-333: `schema_version` 2, because 1.x changed meaning without saying so."""
+
+    from sora.reporting import _validate_performance_suite
+
+    stale = _performance_suite()
+    stale["schema_version"] = 1
+    with pytest.raises(ValueError, match="schema_version must be 2"):
+        _validate_performance_suite(stale, DEFAULT_PERFORMANCE_REGISTRY)
+
+
+def test_a_known_failure_row_must_match_the_catalog() -> None:
+    """The verdict is the report's, but the contract text is the catalog's."""
+
+    from sora.reporting import _validate_performance_suite
+
+    tampered = _performance_suite()
+    row = tampered["results"][0]
+    row["known_failure"] = "something the catalog does not say"
+    with pytest.raises(ValueError, match="known_failure mismatch"):
+        _validate_performance_suite(tampered, DEFAULT_PERFORMANCE_REGISTRY)

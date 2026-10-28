@@ -184,8 +184,13 @@ def _validate_performance_suite(
     report: Mapping[str, Any],
     registry: PerformanceRegistry,
 ) -> None:
-    if report.get("schema_version") != 1:
-        raise ValueError("performance suite schema_version must be 1")
+    # P-333: bumped from 1. The 1.x reports gained `known_failure`, then
+    # `known_failure_until` / `known_failure_expired` / `expired_known_failures`, and
+    # P-307 changed what `gating_failures` MEANS (known failures are excluded) without
+    # a version bump -- which is exactly how this validator drifted from the producer.
+    # A reader can now tell which contract it is holding.
+    if report.get("schema_version") != 2:
+        raise ValueError("performance suite schema_version must be 2")
     if report.get("report_type") != "performance-suite":
         raise ValueError("performance report is not a performance suite")
     profile = report.get("profile")
@@ -218,6 +223,26 @@ def _validate_performance_suite(
             raise ValueError(f"performance suite catalog mismatch: {result_id}")
         if row.get("status") not in {"PASS", "FAIL", "SKIP", "MISSING"}:
             raise ValueError(f"invalid performance suite status: {result_id}")
+        # P-333: the known-failure contract is a catalog fact, so it is checked here
+        # like the other catalog facts. The VERDICT (active or expired) is the
+        # report's, because it depends on the day the run happened -- a validator that
+        # recomputed it from today's date would reject a report built yesterday across
+        # a contract boundary.
+        catalog_until = (
+            spec.known_failure_until.isoformat()
+            if spec.known_failure_until is not None
+            else None
+        )
+        if row.get("known_failure") != spec.known_failure:
+            raise ValueError(f"performance suite known_failure mismatch: {result_id}")
+        if row.get("known_failure_until") != catalog_until:
+            raise ValueError(
+                f"performance suite known_failure_until mismatch: {result_id}"
+            )
+        if row.get("known_failure_active") and row["status"] != "FAIL":
+            raise ValueError(
+                f"a known failure must be a failing row: {result_id}"
+            )
     if list(selected_ids) != result_ids:
         raise ValueError("performance suite selected_ids do not match results")
     expected_summary = {
@@ -231,11 +256,21 @@ def _validate_performance_suite(
         if summary.get(field) != value:
             raise ValueError(f"performance suite summary mismatch: {field}")
     gating_failures = report.get("gating_failures")
+    # P-333: a KNOWN failure is red but not a gating failure -- that is the whole
+    # point of the mechanism (P-307). This list used to be recomputed as "FAIL and
+    # gates", so every report carrying a known failure was REJECTED here and
+    # `compose_offline_report.py --performance-suite` could not read a quick run at
+    # all (measured 2026-10-28). The row's own verdict decides, and the catalog
+    # fields are cross-checked above.
     expected_gating_failures = [
         row["id"]
         for row in results
         if row["status"] == "MISSING"
-        or (row["status"] == "FAIL" and row["gates"])
+        or (
+            row["status"] == "FAIL"
+            and row["gates"]
+            and not row.get("known_failure_active")
+        )
     ]
     if gating_failures != expected_gating_failures:
         raise ValueError("performance suite gating_failures mismatch")

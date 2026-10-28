@@ -286,7 +286,13 @@ def build_performance_run_report(
         if row["known_failure_active"]
     ]
     return {
-        "schema_version": 1,
+        # P-333: 1 -> 2. The 1.x reports gained `known_failure`, then
+        # `known_failure_until` / `known_failure_expired` / `expired_known_failures`,
+        # and P-307 changed what `gating_failures` MEANS (known failures are
+        # excluded) without a bump -- which is how `reporting.py` drifted into
+        # rejecting every report that carried one. (`performance-metric` below keeps
+        # its own 1: it is a different report type with a different contract.)
+        "schema_version": 2,
         "report_type": "performance-suite",
         "profile": {
             "quick": quick,
