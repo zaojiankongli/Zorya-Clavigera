@@ -9,6 +9,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import date
 from typing import Literal
 
 SQL_ATTRIBUTION_OTHER = "OTHER"
@@ -37,6 +38,12 @@ class PerformanceSpec:
     #: A known failure is reported on every run, counted separately, and echoed on the
     #: summary line; it is a debt with an owner, not a pass.
     known_failure: str | None = None
+    #: P-332: and it EXPIRES. A suppression without a date is a suppression
+    #: forever: a member that regressed after being fixed would stay green, and
+    #: nobody would ever be asked about the reason again. Past this date the
+    #: member is judged normally -- a still-failing one goes red, so the debt is
+    #: re-examined (fixed) or explicitly renewed with a new date.
+    known_failure_until: date | None = None
 
     def __post_init__(self) -> None:
         if self.timeout_s <= 0:
@@ -70,7 +77,28 @@ class PerformanceSpec:
                 # A non-gating measurement cannot "fail the gate" anyway; marking it
                 # as a known failure would only blur the two categories together.
                 raise ValueError("known failures must be gating members")
+            # P-332: no expiry, no suppression. The date is what makes this a debt
+            # with a deadline rather than a permanent green.
+            if self.known_failure_until is None:
+                raise ValueError(
+                    "a known failure needs known_failure_until: a suppression without"
+                    " an expiry never gets re-examined"
+                )
+        elif self.known_failure_until is not None:
+            raise ValueError("known_failure_until is only meaningful with known_failure")
 
+
+    def known_failure_is_active(self, today: date) -> bool:
+        """Whether the known-failure contract still covers a run on ``today``.
+
+        One answer, two consumers (`perf_all.py` decides the exit code, the report
+        builder decides the machine-readable row). Pure and date-injected so a test can
+        pin both sides of the boundary without waiting for a calendar.
+        """
+
+        if self.known_failure is None or self.known_failure_until is None:
+            return False
+        return today <= self.known_failure_until
 
 def validate_performance_specs(
     specs: Iterable[PerformanceSpec],
@@ -181,8 +209,15 @@ def build_performance_run_report(
     results: Iterable[PerformanceRunResult],
     *,
     quick: bool,
+    today: date | None = None,
 ) -> dict[str, object]:
-    """Build a machine-readable suite report from catalog results."""
+    """Build a machine-readable suite report from catalog results.
+
+    ``today`` is injected so a known-failure contract can be tested on both sides of
+    its expiry date without waiting for a calendar (P-332).
+    """
+
+    today = today or date.today()
 
     selected = tuple(specs)
     normalized_results = tuple(results)
@@ -212,9 +247,25 @@ def build_performance_run_report(
             # counts "failed" would report a broken suite. The row therefore carries
             # the stated reason, so the distinction survives leaving stdout.
             "known_failure": spec.known_failure,
+            # P-332: the contract expires. `known_failure_active` used to mean "the
+            # reason is written down", so a member fixed and then regressed stayed
+            # green for as long as the sentence was there. Now it also has to be
+            # within its date, and an EXPIRED contract is a plain failure -- with its
+            # own field so a reader can tell "this debt has been going on too long"
+            # from "this is a new break".
+            "known_failure_until": (
+                spec.known_failure_until.isoformat()
+                if spec.known_failure_until is not None
+                else None
+            ),
             "known_failure_active": (
-                spec.known_failure is not None
-                and result_by_id[spec.id].status == "FAIL"
+                result_by_id[spec.id].status == "FAIL"
+                and spec.known_failure_is_active(today)
+            ),
+            "known_failure_expired": (
+                result_by_id[spec.id].status == "FAIL"
+                and spec.known_failure is not None
+                and not spec.known_failure_is_active(today)
             ),
         }
         for spec in selected
@@ -254,6 +305,11 @@ def build_performance_run_report(
         },
         "gating_failures": gating_failures,
         "known_failures": known_failures,
+        "expired_known_failures": [
+            {"id": row["id"], "reason": row["known_failure"], "until": row["known_failure_until"]}
+            for row in result_rows
+            if row["known_failure_expired"]
+        ],
         "results": result_rows,
     }
 
@@ -615,6 +671,10 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
                 "privacy mode does not encrypt state.db, and a staged restore is"
                 " consumed while the vault is sealed"
             ),
+            # P-332: the debt carries a deadline. Past it this member goes red like any
+            # other -- the whole reason it is allowed to be green today is that somebody
+            # is expected to come back to it.
+            known_failure_until=date(2027, 1, 31),
         ),
         # P-319: the two avatars must draw the same feeling. This is not a
         # performance measurement -- it is here because `perf_all` is the only gate

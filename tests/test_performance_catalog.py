@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -288,6 +289,9 @@ def test_a_known_failure_reports_red_without_breaking_the_suite() -> None:
             PerformanceRunResult("cancel-latency", "PASS", return_code=0),
         ),
         quick=False,
+        # P-332: pinned inside the contract window -- a test that reads today() would
+        # turn red on a calendar date, which is a time bomb, not a check.
+        today=date(2026, 10, 28),
     )
 
     # The row stays red and keeps its reason ...
@@ -647,3 +651,50 @@ def test_the_skip_marker_covers_every_member_that_prints_one() -> None:
         "3978 passed, 9 skipped",
     ):
         assert not marker.match(line), f"a green line looks like a skip: {line!r}"
+
+def test_a_known_failure_contract_expires() -> None:
+    """P-332: the suppression is a debt with a date, not a permanent green.
+
+    Measured 2026-10-28 (the mechanism before this test): `known_failure_active` meant
+    "a reason is written down", so a member that was fixed and then regressed would
+    stay green for as long as the sentence survived in the catalog. The same date the
+    member carries is applied here, one day past its contract.
+    """
+
+    specs = DEFAULT_PERFORMANCE_REGISTRY.select(("privacy-restore-drill",))
+    until = next(iter(specs)).known_failure_until
+    assert until is not None
+
+    active = build_performance_run_report(
+        specs,
+        (PerformanceRunResult("privacy-restore-drill", "FAIL", return_code=1),),
+        quick=False,
+        today=until,
+    )
+    assert active["summary"]["gating_failures"] == 0
+    assert active["expired_known_failures"] == []
+
+    expired = build_performance_run_report(
+        specs,
+        (PerformanceRunResult("privacy-restore-drill", "FAIL", return_code=1),),
+        quick=False,
+        today=until.fromordinal(until.toordinal() + 1),
+    )
+    row = next(r for r in expired["results"] if r["id"] == "privacy-restore-drill")
+    assert row["known_failure_active"] is False
+    assert row["known_failure_expired"] is True
+    assert expired["gating_failures"] == ["privacy-restore-drill"]
+    assert expired["summary"]["failed"] == 1
+    assert expired["summary"]["gating_failures"] == 1
+    assert [item["id"] for item in expired["expired_known_failures"]] == [
+        "privacy-restore-drill"
+    ]
+
+
+def test_a_known_failure_needs_a_reason_and_an_expiry() -> None:
+    """The date is not optional: a suppression without one never gets re-examined."""
+
+    with pytest.raises(ValueError, match="known_failure_until"):
+        PerformanceSpec("x", "x.py", "d", "c", True, False, known_failure="it is broken")
+    with pytest.raises(ValueError, match="only meaningful with known_failure"):
+        PerformanceSpec("x", "x.py", "d", "c", True, False, known_failure_until=date(2027, 1, 1))

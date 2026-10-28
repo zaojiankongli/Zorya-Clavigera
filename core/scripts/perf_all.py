@@ -31,6 +31,7 @@ import json
 import re
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
 from sora.performance import (
@@ -180,10 +181,22 @@ def main() -> int:
             tail = (result.stdout or "").strip().splitlines()[-6:]
             for line in tail:
                 print(f"         | {line}")
-            if spec.known_failure:
+            if spec.known_failure_is_active(date.today()):
                 # Expected to fail. Named, explained, never silent, never red.
                 known_failures.append((spec.id, spec.known_failure))
                 print(f"         KNOWN FAILURE: {spec.known_failure}")
+                print(f"         (contract until {spec.known_failure_until})")
+            elif spec.known_failure is not None:
+                # P-332: the contract EXPIRED and the member still fails. This is the
+                # whole point of the date: a suppression nobody re-examined would
+                # otherwise keep a real defect green forever. Named differently so the
+                # reader sees "this debt is overdue", not "a new break".
+                failures.append(spec.id)
+                print(
+                    f"         KNOWN FAILURE EXPIRED {spec.known_failure_until}:"
+                    f" {spec.known_failure}"
+                )
+                print("         (still failing past its contract -- fix it or renew the date)")
             elif spec.gates:
                 failures.append(spec.id)
             else:
