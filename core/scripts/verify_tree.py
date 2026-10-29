@@ -321,13 +321,26 @@ def verdict_lines(*, tier: str, steps: int, perf_ran: int) -> list[str]:
             " run is the gates half only."
         )
     if tier == "light":
+        # P-374: this sentence used to name four things by hand ("pytest, the shell build,
+        # the boot/gateway/vault gates and every journey") and carry no number at all, so
+        # nothing could go stale and nothing could be checked. The count is derived from
+        # the two lists now: add a gate and this line changes by itself.
+        skipped = [step for step in GATES if step not in LIGHT]
         lines.append(
-            "NOT a green: this tier runs ruff ONLY -- pytest, the shell build, the"
-            " boot/gateway/vault gates and every journey were NOT run."
+            f"NOT a green: this tier runs ruff ONLY -- the other {len(skipped)} gate(s)"
+            f" and the {len(JOURNEYS)} journeys were NOT run."
         )
     if tier == "structure":
+        # P-374: this one said only what it CHECKED ("lint, docs, the shell build, and the
+        # boot/gateway/vault paths") and never said that two gates and all 13 journeys were
+        # not run -- the structure tier's marker plus that sentence was the last place a
+        # reader could mistake "the structure half passed" for "the tree is green".
+        excluded = [step for step in GATES if step[0] in STRUCTURE_EXCLUDED]
+        names = ", ".join(name for name, _ in excluded)
         lines.append(
-            "This run checked lint, docs, the shell build, and the boot/gateway/vault paths."
+            f"NOT a full green: {len(excluded)} gate(s) ({names}) and the"
+            f" {len(JOURNEYS)} journeys were NOT run; lint, docs, the shell build and the"
+            " boot/gateway/vault paths were checked."
         )
     if perf_ran:
         lines.append(

@@ -489,10 +489,14 @@ def test_the_light_tier_cannot_borrow_the_full_green_marker() -> None:
     assert light != full, "a lint-only run must not print the full-green marker"
     assert structure != full
     assert "LINT" in light and "OK" in light
-    source = SCRIPT.read_text(encoding="utf-8")
-    assert "NOT a green: this tier runs ruff ONLY" in source, (
-        "the tier must also say in words what it did not run"
-    )
+    # P-374: asserted on the RENDERED line, not on the source text. The old check was
+    # `"NOT a green: this tier runs ruff ONLY" in source`, which is true of any sentence
+    # that starts that way -- it could not see whether the sentence still counted
+    # anything. Both numbers must be there, and both must come from the lists.
+    notes = module.verdict_lines(tier="light", steps=1, perf_ran=0)
+    assert notes[1].startswith("NOT a green: this tier runs ruff ONLY"), notes
+    assert f"the other {len(module.GATES) - len(module.LIGHT)} gate(s)" in notes[1], notes[1]
+    assert f"the {len(module.JOURNEYS)} journeys" in notes[1], notes[1]
 
 
 def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
@@ -521,10 +525,13 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
     assert "LINT_OK" in markers["light"]
     assert "STRUCTURE_OK" in markers["structure"]
 
-    source = SCRIPT.read_text(encoding="utf-8")
-    assert "NOT a full green: the {len(JOURNEYS)} journeys were NOT run" in source, (
-        "the gates tier must say which journeys it skipped, in words"
+    # P-374: rendered, not source text -- the sentence has to carry the number, and the
+    # number has to be the one `JOURNEYS` has today.
+    notes = module.verdict_lines(tier="gates", steps=len(module.GATES), perf_ran=0)
+    assert any(f"the {len(module.JOURNEYS)} journeys were NOT run" in line for line in notes), (
+        f"the gates tier must say how many journeys it skipped: {notes}"
     )
+    source = SCRIPT.read_text(encoding="utf-8")
     assert 'tier = "gates"' in source, "--fast must select the gates tier"
     assert len(module.GATES) == 10, (
         "the tier counts in this docstring must match the lists; a stale number here"
@@ -587,6 +594,63 @@ def test_main_reports_the_perf_group_without_counting_it(monkeypatch, capsys) ->
     assert "plus the perf group: 1 step(s)" in out, (
         "the run must say that the perf group ran"
     )
+
+def test_the_not_run_numbers_follow_the_lists(monkeypatch) -> None:
+    """P-374: every partial tier's "what was NOT run" line must carry a derived number.
+
+    The numbers used to be prose. `--light` named four things by hand and counted
+    nothing, and `--structure` named only what it CHECKED -- so its marker plus that
+    sentence was the last place "the structure half passed" could be read as "the tree is
+    green". A hand-written number is a number that can go stale, so this test does not
+    compare against a literal: it GROWS the lists and requires the rendered line to move.
+    A hard-coded count cannot move.
+    """
+
+    module = _module()
+
+    # --gates: the journey count follows JOURNEYS
+    before = " ".join(module.verdict_lines(tier="gates", steps=1, perf_ran=0))
+    monkeypatch.setattr(module, "JOURNEYS", [*module.JOURNEYS, ("probe_journey", ["x"])])
+    after = " ".join(module.verdict_lines(tier="gates", steps=1, perf_ran=0))
+    assert before != after, "a hard-coded journey count would not move when JOURNEYS grows"
+    assert f"the {len(module.JOURNEYS)} journeys" in after
+
+    # --light: the "other N gate(s)" count follows GATES
+    monkeypatch.undo()
+    before = " ".join(module.verdict_lines(tier="light", steps=1, perf_ran=0))
+    monkeypatch.setattr(module, "GATES", [*module.GATES, ("probe_gate", ["x"])])
+    after = " ".join(module.verdict_lines(tier="light", steps=1, perf_ran=0))
+    assert before != after, "a hard-coded gate count would not move when GATES grows"
+    assert f"the other {len(module.GATES) - len(module.LIGHT)} gate(s)" in after
+
+    # --structure: names the excluded gates AND counts the journeys it did not run
+    monkeypatch.undo()
+    joined = " ".join(module.verdict_lines(tier="structure", steps=1, perf_ran=0))
+    assert any(name in joined for name in module.STRUCTURE_EXCLUDED), joined
+    assert f"the {len(module.JOURNEYS)} journeys were NOT run" in joined, joined
+    assert "were checked" in joined, (
+        "the structure note must say both what it ran and what it did not"
+    )
+
+def test_only_the_partial_tiers_print_a_disclaimer() -> None:
+    """P-374, the other direction: a FULL green must not carry a "not a full green" line.
+
+    Every existing assertion pushed toward "the partial tiers must say what they skipped".
+    Nothing said the full tier is silent, so one generic note printed for every tier would
+    have passed all of them.
+    """
+
+    module = _module()
+    full = module.verdict_lines(
+        tier="full", steps=len(module.GATES) + len(module.JOURNEYS), perf_ran=0
+    )
+    assert len(full) == 1, f"a full green says exactly one thing: {full}"
+    for tier in ("light", "structure", "gates"):
+        assert len(module.verdict_lines(tier=tier, steps=1, perf_ran=0)) > 1, (
+            f"{tier} is partial and must say what it did not run"
+        )
+
+
 
 
 def test_the_marker_counts_the_tier_and_the_perf_group_is_named_separately() -> None:
