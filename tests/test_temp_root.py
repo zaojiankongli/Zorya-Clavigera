@@ -350,6 +350,28 @@ def test_run_bounded_names_a_capture_directory_it_cannot_remove(
     assert tmp_path in named.parents, f"the named directory is not the capture one: {named}"
 
 
+def test_a_hostile_ambient_root_also_overrides_tmpdir() -> None:
+    """P-385: CPython checks TMPDIR before TEMP, and `run_bounded` sets it for its child.
+
+    Measured 2026-10-30: the two negative controls in this file passed under a plain
+    `uv run pytest` and FAILED inside `verify_tree`, which runs pytest through
+    `run_bounded` -- the capture directory was the ambient root, so neither control was
+    measuring the guard any more. Both now override TEMP, TMP and TMPDIR; this asserts
+    it, because the failure is invisible from a normal pytest run.
+    """
+
+    source = (REPO_ROOT / "tests" / "test_temp_root.py").read_text(encoding="utf-8")
+    for name in (
+        "test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree",
+        "test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out",
+    ):
+        body = source.split(f"def {name}")[1].split("\ndef ")[0]
+        assert "TMPDIR" in body, (
+            f"{name} builds a hostile ambient root without overriding TMPDIR; inside"
+            " verify_tree the inherited TMPDIR is the capture directory run_bounded"
+            " gave pytest, so the control stops measuring anything"
+        )
+
 def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -376,6 +398,12 @@ def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree
     outside = Path(tempfile.mkdtemp(prefix="sora-scratch-probe-"))
     monkeypatch.setenv("TEMP", str(REPO_ROOT / "core"))
     monkeypatch.setenv("TMP", str(REPO_ROOT / "core"))
+    # TMPDIR too, and not for completeness: CPython checks TMPDIR *before* TEMP, and
+    # `run_bounded` sets it for its child -- so when pytest itself is run by
+    # `verify_tree` (which routes every step through `run_bounded`), the ambient root
+    # is the capture directory and this negative control silently measures nothing.
+    # Measured 2026-10-30: passed standalone, failed inside `verify_tree`.
+    monkeypatch.setenv("TMPDIR", str(REPO_ROOT / "core"))
     monkeypatch.setattr(tempfile, "tempdir", None)
 
     # Negative control first: the hostile root really does put a plain
@@ -702,7 +730,11 @@ def test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out(tmp_path: Path) 
     # `core/pytest-of-*`; it does not make the worktree clean when the ambient
     # temp root is already the worktree. The real fix for that condition is on
     # the machine, not in this file.
-    hostile = {"TEMP": str(core), "TMP": str(core)}
+    # TMPDIR is part of the hostile root, and CPython checks it first (see the note in
+    # the run_bounded control above): without it the child inherits the capture
+    # directory `run_bounded` gave pytest, finds it writable and outside the repo, and
+    # this control stops measuring the guard.
+    hostile = {"TEMP": str(core), "TMP": str(core), "TMPDIR": str(core)}
     target = "test_tmp_path_lands_outside_the_repository"
 
     clean()
