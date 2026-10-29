@@ -52,6 +52,12 @@ JOURNEYS = (
     # would run against the source tree while this member still said ok.
     ("inner_space", ROOT / "core" / "scripts" / "e2e_inner_space.py"),
     ("life_project", ROOT / "core" / "scripts" / "e2e_life_project.py"),
+    # P-347: the last one. It is `long_running` in the perf catalog, so it only runs in
+    # a FULL `perf_all` -- the packaged artifact had no version of it at all, and the
+    # recovery surface it covers (what the shell shows when the model fails) is exactly
+    # the kind of thing that rots unnoticed: its own docstring records a heading the
+    # shell had stopped rendering for weeks while `ui.e2e.mjs` stayed green.
+    ("model_failure", ROOT / "core" / "scripts" / "e2e_model_failure.py"),
 )
 
 
