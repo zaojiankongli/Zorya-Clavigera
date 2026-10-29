@@ -250,15 +250,22 @@ def failure_detail(stdout: str, limit: int = 6) -> list[str]:
     return picked
 
 
-def verdict_marker(*, count: int, structure_only: bool) -> str:
-    """The line that names what this run established (P-330).
+def verdict_marker(*, count: int, tier: str = "full") -> str:
+    """The line that names what this run established (P-330, P-370).
 
     Pure on purpose, and pinned by `tests/test_verify_tree_gate.py`: a tier that did
     not run pytest must not print the full-green marker. Making it a string the test
     can compute keeps the guarantee out of "somebody remembers the branch".
+
+    Measured 2026-10-29: `--light` printed `VERIFY_TREE_OK 1 gate(s)` -- the same words
+    as a full green, for a run that only ran ruff. The structure tier had been fixed
+    (P-330/P-353) and the light tier had not, so the marker now names the tier it
+    actually established.
     """
 
-    if structure_only:
+    if tier == "light":
+        return f"VERIFY_TREE_LINT_OK {count} gate(s)"
+    if tier == "structure":
         return f"VERIFY_TREE_STRUCTURE_OK {count} gate(s)"
     return f"VERIFY_TREE_OK {count} gate(s)"
 
@@ -302,8 +309,10 @@ def main() -> int:
     """Run the selected gates and say plainly what happened."""
 
     structure_only = "--structure" in sys.argv
+    tier = "full"
     if "--light" in sys.argv:
         selected = list(LIGHT)
+        tier = "light"
     elif structure_only:
         # P-330: everything except pytest. Measured 2026-10-28: a full run is
         # ~1374-1791 s and pytest alone is ~95% of it, so the cheap tier is "the
@@ -311,6 +320,7 @@ def main() -> int:
         # which still pays for pytest). The four boot/gateway/vault gates added in
         # P-328/P-329 cost ~19 s together -- they were never what made this slow.
         selected = structure_gates()
+        tier = "structure"
     elif "--fast" in sys.argv:
         selected = list(GATES)
     else:
@@ -321,11 +331,19 @@ def main() -> int:
     failed: list[str] = []
     partial: list[str] = []
     unverified = (0, 0)
+    # P-370: the tree never said how long it took, so every claim about its cost was a
+    # memory ("~25 min", "this adds ~29 s"). A gate that decides whether a change is
+    # affordable has to price itself: the total is printed above the verdict, and each
+    # failing gate records its own seconds in the failure log header.
+    tree_started = time.perf_counter()
+    gate_seconds: list[tuple[str, float]] = []
 
     for name, argv in selected:
         print(f"== {name}", flush=True)
-        started_at = time.time()
+        started_at = time.time()  # wall clock: count_unverified compares it to an mtime
+        gate_started = time.perf_counter()  # monotonic: never mix the two clocks
         result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
+        gate_seconds.append((name, time.perf_counter() - gate_started))
         stdout = result.stdout or ""
         print("   " + last_line(stdout or result.stderr or ""), flush=True)
         verdict, detail = classify(name, result.returncode, stdout)
@@ -339,7 +357,8 @@ def main() -> int:
             log = FAILURE_DIR / f"{name}.log"
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text(
-                f"gate: {name}\nargv: {argv}\nreturncode: {result.returncode}\n\n"
+                f"gate: {name}\nargv: {argv}\nreturncode: {result.returncode}\n"
+                f"gate_seconds: {gate_seconds[-1][1]:.1f}\n\n"
                 f"--- stdout ---\n{stdout}\n--- stderr ---\n{result.stderr or ''}\n",
                 encoding="utf-8",
             )
@@ -352,6 +371,11 @@ def main() -> int:
             unverified = count_unverified(REPORT, started_at)
 
     print()
+    slowest = sorted(gate_seconds, key=lambda row: row[1], reverse=True)[:5]
+    print(
+        f"tree time: {time.perf_counter() - tree_started:.1f}s for {len(selected)} step(s);"
+        " slowest: " + ", ".join(f"{name} {seconds:.1f}s" for name, seconds in slowest)
+    )
     if unverified[0]:
         # P-286: printed BEFORE the verdict, not after. A line under "OK" reads as a
         # footnote; the same line above the verdict reads as a condition of it. And
@@ -369,9 +393,11 @@ def main() -> int:
         print("VERIFY_TREE_PARTIAL " + ", ".join(partial) + " (skipped work is not a pass)")
     if failed or partial:
         return 1
-    print(verdict_marker(count=len(selected), structure_only=structure_only))
+    print(verdict_marker(count=len(selected), tier=tier))
+    if tier == "light":
+        print("NOT a green: this tier runs ruff ONLY -- pytest, the shell build, the"
+              " boot/gateway/vault gates and every journey were NOT run.")
     if structure_only:
-        print("NOT a full green: pytest, eval_all, and the browser journeys were NOT run.")
         print("This run checked lint, docs, the shell build, and the boot/gateway/vault paths.")
     return 0
 

@@ -298,8 +298,8 @@ def test_the_structure_tier_can_never_claim_a_full_green() -> None:
 
     module = _module()
 
-    full = module.verdict_marker(count=8, structure_only=False)
-    partial_tier = module.verdict_marker(count=8, structure_only=True)
+    full = module.verdict_marker(count=8, tier="full")
+    partial_tier = module.verdict_marker(count=8, tier="structure")
 
     assert full == "VERIFY_TREE_OK 8 gate(s)"
     assert partial_tier == "VERIFY_TREE_STRUCTURE_OK 8 gate(s)"
@@ -439,4 +439,53 @@ def test_two_perf_only_reasons_are_checked_not_just_written() -> None:
     assert "_skills-panel.e2e.mjs" in packaging_gate, (
         "the packaging gate must still classify the panel journey as front-end only;"
         " that classification is the other half of this reason"
+    )
+
+def test_the_tree_prices_itself() -> None:
+    """P-370: every claim about the tree's cost used to be a memory.
+
+    Measured 2026-10-29: the summary printed the verdict and nothing else, so "the full
+    tree is ~25 min" and "this change adds ~29 s" were quotes from my own earlier notes --
+    and the round that added six journeys ASSERTED "+29 s" by summing six numbers, not by
+    timing the run. A gate that decides whether a change is affordable must say what it
+    cost, or nobody can check the price.
+
+    This pins the shape (a `tree time:` line above the verdict, with the slowest steps),
+    not the numbers: seconds are machine-specific and must not be asserted.
+    """
+
+    module = _module()
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert '"tree time: ' in source, "the tree must print how long it took"
+    assert "gate_seconds.append" in source, (
+        "per-gate seconds must be collected, or \"slowest\" is a guess"
+    )
+    assert "gate_seconds: {" in source, (
+        "a failing gate's log should record its own duration; the log is"
+        " evidence left when the run is red"
+    )
+    assert "tree_started = time.perf_counter()" in source
+    # the verdict marker must NOT absorb the timing: scripts and tests match it exactly
+    assert "VERIFY_TREE_OK {count} gate(s) in" not in source
+    assert module.verdict_marker(count=3, tier="full") == "VERIFY_TREE_OK 3 gate(s)"
+
+
+def test_the_light_tier_cannot_borrow_the_full_green_marker() -> None:
+    """P-370: measured 2026-10-29 -- `--light` printed `VERIFY_TREE_OK 1 gate(s)`.
+
+    One gate (ruff) had run, and the words were the words of a full green. The structure
+    tier had already been given its own marker (P-330/P-353); the light tier had not, so
+    `--light` was the last way to print a tree-is-green line without checking the tree.
+    """
+
+    module = _module()
+    light = module.verdict_marker(count=1, tier="light")
+    full = module.verdict_marker(count=1, tier="full")
+    structure = module.verdict_marker(count=1, tier="structure")
+    assert light != full, "a lint-only run must not print the full-green marker"
+    assert structure != full
+    assert "LINT" in light and "OK" in light
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "NOT a green: this tier runs ruff ONLY" in source, (
+        "the tier must also say in words what it did not run"
     )
