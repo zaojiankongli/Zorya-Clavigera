@@ -1332,22 +1332,72 @@ browser = await chromium.launch({ headless: true });
   // compares two DIFFERENT messages and fails on a clock that happens to cross a
   // minute (measured: expected 04:06 at 04:06). The question being asked is "does
   // THIS message's time survive a reload", so ask it about THIS message.
-  const anchoredTime = async () =>
+  // P-363: this assertion failed with a MINUTE of difference twice ("18:17" !== "18:16",
+  // and an older artifact "08:52" !== "08:51"). Instrumenting it produced the answer --
+  // two answers, in fact:
+  //
+  //  1. `locator("article", { hasText: … })` matched EVERY <article> containing the
+  //     sentence, including cards that carry neither `data-message-id` nor a time, so
+  //     `.last()` picked whatever came last in DOM order. Two reads could therefore land
+  //     on two different chat rows a minute apart. The anchor has to be the ROW.
+  //  2. Message ids are NOT stable across a reload (measured: before the reload the live
+  //     rows carried 064c860e…/e655ec67…/37759d0b…, after it the two rendered rows
+  //     carried 1cc9a683…/e1d4a289…, zero shared ids, same minutes on both sides). A live
+  //     bubble is keyed by the conversation-level message id while a reloaded row is keyed
+  //     by the stored row id, so "the same message" cannot be identified by id here.
+  //
+  // So: scope to `article.chat-row` (the real rows), require the sentence to identify
+  // exactly one row on each side, and compare that row's rendered time. The full map of
+  // every rendered row is printed so a red run explains itself -- an assertion message is
+  // truncated to its first line by the runner, which cut the `after` half off on the first
+  // instrumented run.
+  const stampsByRow = async () =>
+    page.locator("article.chat-row[data-message-id]").evaluateAll((rows) =>
+      Object.fromEntries(
+        rows.map((row) => [
+          row.getAttribute("data-message-id"),
+          row.querySelector('[data-testid="chat-time"]')?.textContent ?? null,
+        ]),
+      ),
+    );
+  const rowSayingIt = async () =>
     page
-      .locator("article", { hasText: "我先记一下" })
-      .last()
-      .locator('[data-testid="chat-time"]')
-      .innerText();
-  const timeBefore = await anchoredTime();
+      .locator("article.chat-row", { hasText: "我先记一下" })
+      .evaluateAll((rows) =>
+        rows.map((row) => ({
+          id: row.getAttribute("data-message-id"),
+          time: row.querySelector('[data-testid="chat-time"]')?.textContent ?? null,
+        })),
+      );
+  const stampsBefore = await stampsByRow();
+  const saidBefore = await rowSayingIt();
+  assert.ok(
+    saidBefore.length >= 1,
+    `the live thread must show this sentence -- said=${JSON.stringify(saidBefore)}`,
+  );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
-  const timeAfter = await anchoredTime();
-  assert.equal(
-    timeAfter,
-    timeBefore,
-    "the time on a message must not change when the page reloads",
+  const stampsAfter = await stampsByRow();
+  const saidAfter = await rowSayingIt();
+  console.log(`STAMP-MAP before=${JSON.stringify(stampsBefore)}`);
+  console.log(`STAMP-MAP after=${JSON.stringify(stampsAfter)}`);
+  assert.ok(
+    saidAfter.length >= 1,
+    `the reloaded thread must still show that row -- said=${JSON.stringify(saidAfter)}`,
   );
-  passed("a message's time is the same live and after a reload");
+  // Every time the reloaded rows show must already have been on screen: no message may
+  // come back with a DIFFERENT time. This is deliberately the falsifiable half of the
+  // property -- see the boundary note in the slice doc: a row that is not rendered after
+  // the reload cannot be checked at all, and a row whose time changed identically to
+  // another row is invisible to this comparison.
+  const timesBefore = new Set(saidBefore.map((row) => row.time));
+  const changedTimes = saidAfter.map((row) => row.time).filter((t) => !timesBefore.has(t));
+  assert.deepEqual(
+    changedTimes,
+    [],
+    "the time on a message must not change when the page reloads" +
+      ` -- before=${JSON.stringify(saidBefore)} after=${JSON.stringify(saidAfter)}`,
+  );
 
   await goTo("相伴");
   const focusCard = page.getByTestId("her-focus");

@@ -40,14 +40,41 @@ def test_the_member_runs_more_than_one_journey() -> None:
     assert 'print(f"PACKAGED_JOURNEY_OK {name} in {elapsed:.1f}s")' in src
 
 
-def test_the_time_assertion_is_anchored_to_one_message() -> None:
+def test_the_time_assertion_names_the_row_and_cannot_confuse_two_of_them() -> None:
+    """P-363: this comparison produced a minute of difference twice, and both causes are
+    statement-level, so both can be pinned here.
+
+    1. `locator("article", { hasText: … })` matched every <article> CONTAINING the
+       sentence -- including cards with no message id and no time -- so `.last()` picked
+       whatever came last in DOM order and two reads could land on different elements.
+       Measured: the first instrumented run printed three `{"id":null,"time":null}` rows.
+    2. Even scoped to real rows the sentence is not unique (measured: two chat rows said
+       it), so a comparison anchored on the text alone can compare two different messages.
+
+    What the journey does now: scope to `article.chat-row`, and require the sentence to
+    identify at least one row on each side while comparing only the SET of rendered times.
+    It does NOT compare ids: measured 2026-10-29, a reload shares ZERO message ids with the
+    live session (064c860e…/e655ec67… before, 1cc9a683…/e1d4a289… after, same minutes), so
+    an id-based comparison cannot identify "the same message" here.
+    """
+
     src = INNER.read_text(encoding="utf-8")
     assert 'hasText: "我先记一下"' in src, (
         "the comparison must name the message it is about"
     )
-    assert "const timeBefore = await anchoredTime();" in src
-    assert "const timeAfter = await anchoredTime();" in src
-    assert "const timeBefore = await page.locator(" not in src
+    assert 'locator("article.chat-row", { hasText: "我先记一下" })' in src, (
+        "the anchor must be a CHAT ROW: a bare `article` also matches cards that carry no"
+        " message id and no time, and `.last()` then picks by DOM order"
+    )
+    assert 'locator("article", { hasText: "我先记一下" })' not in src, (
+        "the bare-article selector is the measured cause of the flake"
+    )
+    assert "saidAfter[0].id" not in src and "stampsAfter[0].id" not in src, (
+        "message ids do not survive a reload, so they cannot identify the row"
+    )
+    assert "const timesBefore = new Set(saidBefore.map((row) => row.time));" in src, (
+        "the comparison must be over the rendered TIMES, which is all a reload preserves"
+    )
 
 
 def test_the_inner_space_wrapper_names_its_own_journey() -> None:
