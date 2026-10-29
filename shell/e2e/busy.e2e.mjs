@@ -213,7 +213,15 @@ try {
     async () => {
       const row = page.locator('[data-testid="life-interests"]');
       if ((await row.count()) === 0) return true;
-      return !(await row.first().innerText()).includes("手冲咖啡");
+      // P-355: the comment above says what this line has to do, and it did not do
+      // it. `innerText()` with no options waits Playwright's 30 s default, so when
+      // the row is detached between `count()` and this call the whole predicate
+      // HANGS for 30 s instead of failing fast and being retried -- and the outer
+      // 15 s budget never gets a second look. Measured 2026-10-29: reproducible
+      // 1/2 runs under concurrent load, 0/9 runs when the machine is idle; the
+      // failure text is "locator.innerText: Timeout 30000ms exceeded", which looks
+      // like a product defect and is not one.
+      return !(await row.first().innerText({ timeout: 1000 })).includes("手冲咖啡");
     },
     15000,
     "the interest to disappear from the card",
