@@ -802,6 +802,101 @@ def test_an_uncounted_perf_group_is_reported_as_unknown(monkeypatch, capsys, tmp
     assert module.main() == 0
     assert "unverified" not in capsys.readouterr().out
 
+def test_a_hung_gate_is_cut_off_and_named_a_timeout(monkeypatch, capsys) -> None:
+    """P-377: the gate that runs every gate had no deadline of its own.
+
+    Measured 2026-10-30: `verify_tree.py` was the ONE gate entry still calling
+    `subprocess.run` without `timeout=` (twenty others go through `run_bounded`), so
+    "never returns" was a failure mode of the tree itself -- and "still running" and
+    "already over" look identical from outside. The stub sleeps far longer than the
+    deadline, so the deadline has to be what ends the step.
+    """
+
+    module = _module()
+    monkeypatch.setattr(module, "STEP_TIMEOUT_S", 2)
+    monkeypatch.setattr(
+        module,
+        "LIGHT",
+        [("probe_hanging_gate", [sys.executable, "-c", "import time; time.sleep(60)"])],
+    )
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light"])
+
+    started = time.perf_counter()
+    assert module.main() == 1
+    elapsed = time.perf_counter() - started
+    out = capsys.readouterr().out
+    assert "probe_hanging_gate:timeout" in out, out
+    assert "no output for 2s" in out, out
+    assert elapsed < 30, (
+        f"the deadline must decide when the run ends, not the child: {elapsed:.1f}s"
+    )
+
+
+def test_a_grandchild_holding_stdout_cannot_hold_the_gate_open(monkeypatch, capsys) -> None:
+    """P-377, the pipe half: output goes to a file, not to a pipe.
+
+    `capture_output=True` gives the child a pipe whose read end is inherited by ITS
+    children, so `subprocess.run` waits for EOF -- which belongs to the grandchild, not
+    to the gate. `sora/subproc.py` measured this at 120 s for a 120 s grandchild while
+    the code claimed a 20 s drain bound. Here the parent exits at once and the grandchild
+    sleeps 8 s: with the old call this test takes 8 s; with the file redirect it takes
+    about as long as spawning python.
+    """
+
+    module = _module()
+    monkeypatch.setattr(module, "STEP_TIMEOUT_S", 30)
+    grandchild = "import time; time.sleep(8)"
+    # f-string, not %-formatting: the tree's own ruff gate caught the %-version as UP031
+    # (and the P-349 failure log named this exact line -- see the slice doc).
+    holder = (
+        f"import subprocess, sys; subprocess.Popen([sys.executable, '-c', {grandchild!r}]);"
+        " print('PARENT_DONE', flush=True)"
+    )
+    monkeypatch.setattr(
+        module, "LIGHT", [("probe_pipe_holder", [sys.executable, "-c", holder])]
+    )
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light"])
+
+    started = time.perf_counter()
+    assert module.main() == 0
+    elapsed = time.perf_counter() - started
+    assert "PARENT_DONE" in capsys.readouterr().out
+    assert elapsed < 4, (
+        f"the run waited for the grandchild that owned the pipe: {elapsed:.1f}s"
+    )
+
+
+def test_a_timeout_outranks_every_other_failure_reading() -> None:
+    """P-377: same rule as staleness (P-286) -- the fact that invalidates the reading first.
+
+    A killed gate was cut off mid-sentence, so its stdout cannot also be saying "the
+    artifact was stale": the timeout is what makes the rest unreadable.
+    """
+
+    module = _module()
+    assert module.classify("pytest", -1, "", timed_out=True) == ("fail", "pytest:timeout")
+    assert module.classify("pytest", 1, "STALE ARTIFACTS: frozen-staleness", True) == (
+        "fail",
+        "pytest:timeout",
+    )
+    # and the default keeps every existing call site honest
+    assert module.classify("ruff", 0, "All checks passed!\n") == ("pass", "ruff")
+
+
+def test_the_tree_runs_its_children_with_a_deadline() -> None:
+    """P-377: the source must not go back to an unbounded `subprocess.run`."""
+
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "import subprocess" not in source, (
+        "the tree must run its children through sora.subproc.run_bounded"
+    )
+    assert "subprocess.run(" not in source
+    assert "from sora.subproc import run_bounded" in source
+    assert "run_bounded(argv, cwd=ROOT, timeout_s=STEP_TIMEOUT_S)" in source
+    module = _module()
+    assert isinstance(module.STEP_TIMEOUT_S, int) and module.STEP_TIMEOUT_S > 0
+
+
 
 
 

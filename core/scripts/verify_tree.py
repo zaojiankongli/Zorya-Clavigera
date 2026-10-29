@@ -32,12 +32,24 @@ from __future__ import annotations
 
 import json
 import re
-import subprocess
 import sys
 import time
 from pathlib import Path
 
+from sora.subproc import run_bounded
+
 ROOT = Path(__file__).resolve().parents[1]
+
+#: Per-step deadline (P-377). Every OTHER gate script in this repository already runs its
+#: children through `run_bounded` -- this one, the gate that runs all of them, did not,
+#: so "never returns" was a failure mode of the tree itself: `subprocess.run` without
+#: `timeout=` waits forever, and `capture_output=True` adds the pipe trap the subproc
+#: docstring measured (a descendant inherits the read end, so `communicate()` can be held
+#: open for the descendant's whole lifetime). Measured 2026-10-30: the full tree is
+#: 1374-1791 s and pytest alone 903-1195 s, so 1800 s is above the slowest single step and
+#: is the same default `perf_all` uses. A step that reaches it is reported as
+#: `<name>:timeout`, not as a plain failure.
+STEP_TIMEOUT_S = 1800
 
 #: Python-script gates run through sys.executable: a bare `python` once landed on a
 #: different interpreter without `sora`, so three gates failed for the wrong reason.
@@ -196,7 +208,9 @@ def quick_skips(stdout: str) -> bool:
 #: green verdict.
 SKIP_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_SKIPPED\b", re.MULTILINE)
 
-def classify(name: str, returncode: int, stdout: str) -> tuple[str, str]:
+def classify(
+    name: str, returncode: int, stdout: str, timed_out: bool = False
+) -> tuple[str, str]:
     """Decide what one finished gate means. Returns (verdict, detail).
 
     Verdicts: "pass", "fail", "partial".
@@ -206,8 +220,14 @@ def classify(name: str, returncode: int, stdout: str) -> tuple[str, str]:
     "stale artifact that also exited non-zero" lost the word "stale" entirely. A
     failing gate that ran against an older artifact is two facts, not one, and the
     artifact fact is the one that invalidates the reading.
+
+    P-377 puts the deadline first, for the same reason: a gate that never finished was
+    killed mid-sentence, so nothing in its truncated stdout can be read as evidence
+    either way. It is not a plain failure -- "it hung" is the fact that invalidates it.
     """
 
+    if timed_out:
+        return ("fail", name + ":timeout")
     stale = "STALE ARTIFACTS" in stdout
     if returncode != 0:
         return ("fail", name + ":stale-artifact" if stale else name)
@@ -440,11 +460,20 @@ def main() -> int:
         print(f"== {name}", flush=True)
         started_at = time.time()  # wall clock: count_unverified compares it to an mtime
         gate_started = time.perf_counter()  # monotonic: never mix the two clocks
-        result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)  # noqa: S603
+        # P-377: `run_bounded`, not `subprocess.run`. Two failure modes are gone with it:
+        # there is a deadline, and the output goes to a file instead of a pipe (a
+        # descendant that inherits the read end can hold `communicate()` open long past
+        # the deadline -- measured in `sora/subproc.py`: 120 s for a 120 s grandchild).
+        result = run_bounded(argv, cwd=ROOT, timeout_s=STEP_TIMEOUT_S)
         gate_seconds.append((name, time.perf_counter() - gate_started))
         stdout = result.stdout or ""
+        if result.timed_out:
+            print(
+                f"   ! no output for {STEP_TIMEOUT_S}s -- the whole process tree was killed",
+                flush=True,
+            )
         print("   " + last_line(stdout or result.stderr or ""), flush=True)
-        verdict, detail = classify(name, result.returncode, stdout)
+        verdict, detail = classify(name, result.returncode, stdout, result.timed_out)
         if verdict == "fail":
             failed.append(detail)
             # P-349: keep the WHOLE output. Measured 2026-10-29: `e2e_inner_space` pass
@@ -456,6 +485,7 @@ def main() -> int:
             log.parent.mkdir(parents=True, exist_ok=True)
             log.write_text(
                 f"gate: {name}\nargv: {argv}\nreturncode: {result.returncode}\n"
+                f"timed_out: {result.timed_out}\n"
                 f"gate_seconds: {gate_seconds[-1][1]:.1f}\n\n"
                 f"--- stdout ---\n{stdout}\n--- stderr ---\n{result.stderr or ''}\n",
                 encoding="utf-8",
