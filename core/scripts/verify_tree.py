@@ -265,6 +265,8 @@ def verdict_marker(*, count: int, tier: str = "full") -> str:
 
     if tier == "light":
         return f"VERIFY_TREE_LINT_OK {count} gate(s)"
+    if tier == "gates":
+        return f"VERIFY_TREE_GATES_OK {count} gate(s)"
     if tier == "structure":
         return f"VERIFY_TREE_STRUCTURE_OK {count} gate(s)"
     return f"VERIFY_TREE_OK {count} gate(s)"
@@ -322,7 +324,11 @@ def main() -> int:
         selected = structure_gates()
         tier = "structure"
     elif "--fast" in sys.argv:
+        # P-371: `--fast` runs every GATE and no JOURNEY, and it used to print the
+        # full-green marker -- the last tier able to say "the tree is green" without
+        # checking any of the journeys.
         selected = list(GATES)
+        tier = "gates"
     else:
         selected = GATES + JOURNEYS
     if "--perf" in sys.argv:
@@ -394,6 +400,9 @@ def main() -> int:
     if failed or partial:
         return 1
     print(verdict_marker(count=len(selected), tier=tier))
+    if tier == "gates":
+        print(f"NOT a full green: the {len(JOURNEYS)} journeys were NOT run -- this"
+              " run is the gates half only.")
     if tier == "light":
         print("NOT a green: this tier runs ruff ONLY -- pytest, the shell build, the"
               " boot/gateway/vault gates and every journey were NOT run.")

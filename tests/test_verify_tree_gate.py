@@ -489,3 +489,41 @@ def test_the_light_tier_cannot_borrow_the_full_green_marker() -> None:
     assert "NOT a green: this tier runs ruff ONLY" in source, (
         "the tier must also say in words what it did not run"
     )
+
+
+def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
+    """P-371: `--fast` runs every GATE and no JOURNEY, and it printed the full-green mark.
+
+    Measured 2026-10-29: after the light tier was fixed, `--fast` was the last tier that
+    could say "the tree is green" without checking the tree -- it runs all 10 GATES and
+    skips all 13 journeys, and it printed `VERIFY_TREE_OK 10 gate(s)`.
+
+    (10, not 15: GATES holds ten commands; the 15 of older runs was ten gates plus the
+    five journeys the tree had then. Writing 15 here first was my own arithmetic slip, so
+    the numbers are asserted below instead of remembered.)
+
+    Four tiers now have four markers, and the two partial ones say in words what they did
+    not run.
+    """
+
+    module = _module()
+    markers = {
+        tier: module.verdict_marker(count=10, tier=tier)
+        for tier in ("light", "structure", "gates", "full")
+    }
+    assert len(set(markers.values())) == 4, f"each tier needs its own marker: {markers}"
+    assert markers["full"] == "VERIFY_TREE_OK 10 gate(s)"
+    assert "GATES_OK" in markers["gates"]
+    assert "LINT_OK" in markers["light"]
+    assert "STRUCTURE_OK" in markers["structure"]
+
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "NOT a full green: the {len(JOURNEYS)} journeys were NOT run" in source, (
+        "the gates tier must say which journeys it skipped, in words"
+    )
+    assert 'tier = "gates"' in source, "--fast must select the gates tier"
+    assert len(module.GATES) == 10, (
+        "the tier counts in this docstring must match the lists; a stale number here"
+        " is how the 15/10 slip happened"
+    )
+    assert len(module.JOURNEYS) == 13
