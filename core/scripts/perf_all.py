@@ -188,11 +188,20 @@ def main() -> int:
             continue
         elapsed = time.perf_counter() - started
         ok = result.returncode == 0 and not result.timed_out
+        # P-354: staleness is known HERE, from the member own output, and it has to
+        # reach the report -- not just the stdout marker. A consumer of the JSON saw a
+        # clean PASS for a member that measured an older artifact (same gap P-308 closed
+        # for known failures, in this same file).
+        ok_but_stale = ok and any(
+            marker in (result.stdout or "")
+            for marker in ("FROZEN_SMOKE_STALE", "PACKAGED_JOURNEY_STALE")
+        )
         run_results.append(
             PerformanceRunResult(
                 spec.id,
                 "PASS" if ok else "FAIL",
                 return_code=result.returncode,
+                stale=ok_but_stale,
             )
         )
         status = "  ok  " if ok else " FAIL "
@@ -237,10 +246,6 @@ def main() -> int:
             for line in (result.stdout or "").splitlines():
                 if line.lstrip().startswith("WARNING"):
                     print(f"         ! {line.strip()}")
-            ok_but_stale = any(
-                marker in (result.stdout or "")
-                for marker in ("FROZEN_SMOKE_STALE", "PACKAGED_JOURNEY_STALE")
-            )
             if ok_but_stale:
                 stale.append(spec.id)
 

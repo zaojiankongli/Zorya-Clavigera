@@ -189,8 +189,8 @@ def _validate_performance_suite(
     # P-307 changed what `gating_failures` MEANS (known failures are excluded) without
     # a version bump -- which is exactly how this validator drifted from the producer.
     # A reader can now tell which contract it is holding.
-    if report.get("schema_version") != 2:
-        raise ValueError("performance suite schema_version must be 2")
+    if report.get("schema_version") != 3:
+        raise ValueError("performance suite schema_version must be 3")
     if report.get("report_type") != "performance-suite":
         raise ValueError("performance report is not a performance suite")
     profile = report.get("profile")
@@ -243,6 +243,14 @@ def _validate_performance_suite(
             raise ValueError(
                 f"a known failure must be a failing row: {result_id}"
             )
+        # P-354: a stale verdict is a PASS measured on an older artifact. It must be
+        # stated, and it cannot be attached to a failure (the marker is only read from
+        # a member that exited 0).
+        stale = row.get("stale")
+        if not isinstance(stale, bool):
+            raise ValueError(f"performance suite stale must be a boolean: {result_id}")
+        if stale and row["status"] != "PASS":
+            raise ValueError(f"only a passing row can be stale: {result_id}")
     if list(selected_ids) != result_ids:
         raise ValueError("performance suite selected_ids do not match results")
     expected_summary = {
@@ -276,3 +284,8 @@ def _validate_performance_suite(
         raise ValueError("performance suite gating_failures mismatch")
     if summary.get("gating_failures") != len(expected_gating_failures):
         raise ValueError("performance suite gating failure count mismatch")
+    expected_stale = [row["id"] for row in results if row.get("stale")]
+    if report.get("stale_artifacts") != expected_stale:
+        raise ValueError("performance suite stale_artifacts mismatch")
+    if summary.get("stale_artifacts") != len(expected_stale):
+        raise ValueError("performance suite stale count mismatch")

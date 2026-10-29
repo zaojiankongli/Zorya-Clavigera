@@ -184,6 +184,11 @@ class PerformanceRunResult:
     status: PerformanceRunStatus
     return_code: int | None = None
     skip_reason: str | None = None
+    #: P-354: the member passed, but against an artifact older than the source
+    #: it packages. perf_all said so on stdout (and on its marker since P-342) yet
+    #: the JSON report showed a clean PASS -- the same gap P-308 closed for known
+    #: failures, in the same file.
+    stale: bool = False
 
     def __post_init__(self) -> None:
         if not self.id.strip():
@@ -200,6 +205,8 @@ class PerformanceRunResult:
             raise ValueError("skipped/missing performance results have no return code")
         if self.status == "SKIP" and not self.skip_reason:
             raise ValueError("skipped performance results require a reason")
+        if self.stale and self.status != "PASS":
+            raise ValueError("only a passing result can be stale")
         if self.status != "SKIP" and self.skip_reason is not None:
             raise ValueError("only skipped performance results may have a reason")
 
@@ -243,6 +250,7 @@ def build_performance_run_report(
             "status": result_by_id[spec.id].status,
             "return_code": result_by_id[spec.id].return_code,
             "skip_reason": result_by_id[spec.id].skip_reason,
+            "stale": bool(result_by_id[spec.id].stale),
             # P-308: a known failure is a FAIL row, and a machine reader that only
             # counts "failed" would report a broken suite. The row therefore carries
             # the stated reason, so the distinction survives leaving stdout.
@@ -292,7 +300,11 @@ def build_performance_run_report(
         # excluded) without a bump -- which is how `reporting.py` drifted into
         # rejecting every report that carried one. (`performance-metric` below keeps
         # its own 1: it is a different report type with a different contract.)
-        "schema_version": 2,
+        # P-354: 2 -> 3. A report now states whether each verdict was measured on the
+        # CURRENT source; a reader must be able to REQUIRE that answer rather than
+        # infer it from a field that may be absent. (P-333 bumped 1 -> 2 for the same
+        # reason: 1.x changed what the report meant without saying so.)
+        "schema_version": 3,
         "report_type": "performance-suite",
         "profile": {
             "quick": quick,
@@ -308,9 +320,13 @@ def build_performance_run_report(
             # Counted separately from "failed": the row IS red, but the suite is not
             # broken. Collapsing the two would either hide the debt or fail the gate.
             "known_failures": len(known_failures),
+            "stale_artifacts": sum(row["stale"] for row in result_rows),
         },
         "gating_failures": gating_failures,
         "known_failures": known_failures,
+        "stale_artifacts": [
+            row["id"] for row in result_rows if row["stale"]
+],
         "expired_known_failures": [
             {"id": row["id"], "reason": row["known_failure"], "until": row["known_failure_until"]}
             for row in result_rows

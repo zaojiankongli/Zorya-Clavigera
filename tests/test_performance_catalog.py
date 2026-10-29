@@ -265,6 +265,8 @@ def test_performance_run_report_preserves_quick_skip_and_gate_summary() -> None:
         # known failure. The key must still exist so a machine reader can tell
         # "none" from "this report predates the distinction".
         "known_failures": 0,
+        # P-354: same rule for "was this verdict measured on the current source".
+        "stale_artifacts": 0,
     }
     assert report["gating_failures"] == ["cancel-latency"]
     assert report["known_failures"] == []

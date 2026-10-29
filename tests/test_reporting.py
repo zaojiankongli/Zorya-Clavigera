@@ -47,7 +47,7 @@ def _performance_report() -> dict[str, object]:
 
 def _performance_suite() -> dict[str, object]:
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "report_type": "performance-suite",
         "profile": {"quick": True, "selected_ids": ["prompt-assembly"]},
         "summary": {
@@ -57,8 +57,10 @@ def _performance_suite() -> dict[str, object]:
             "skipped": 0,
             "missing": 0,
             "gating_failures": 0,
+            "stale_artifacts": 0,
         },
         "gating_failures": [],
+        "stale_artifacts": [],
         "results": [
             {
                 "id": "prompt-assembly",
@@ -67,6 +69,7 @@ def _performance_suite() -> dict[str, object]:
                 "gates": False,
                 "long_running": False,
                 "status": "PASS",
+                "stale": False,
             }
         ],
     }
@@ -179,13 +182,13 @@ def test_a_performance_suite_carrying_a_known_failure_is_readable() -> None:
 
 
 def test_a_performance_suite_must_declare_the_current_contract() -> None:
-    """P-333: `schema_version` 2, because 1.x changed meaning without saying so."""
+    """P-333: `schema_version` 3, because 1.x changed meaning without saying so."""
 
     from sora.reporting import _validate_performance_suite
 
     stale = _performance_suite()
     stale["schema_version"] = 1
-    with pytest.raises(ValueError, match="schema_version must be 2"):
+    with pytest.raises(ValueError, match="schema_version must be 3"):
         _validate_performance_suite(stale, DEFAULT_PERFORMANCE_REGISTRY)
 
 
@@ -199,3 +202,61 @@ def test_a_known_failure_row_must_match_the_catalog() -> None:
     row["known_failure"] = "something the catalog does not say"
     with pytest.raises(ValueError, match="known_failure mismatch"):
         _validate_performance_suite(tampered, DEFAULT_PERFORMANCE_REGISTRY)
+
+def test_a_stale_verdict_reaches_the_machine_readable_report() -> None:
+    """P-354: "passed, but against an older artifact" must survive into the JSON.
+
+    Measured 2026-10-29 on a real report: `perf_all` printed
+    `STALE ARTIFACTS: shell-packaged-journey` and its marker carried the count, while the
+    suite JSON showed that member as a clean `PASS` with no field mentioning staleness.
+    Anything reading the report (the composed offline profile, trend tooling, CI) could
+    not tell a verdict measured on the current source from one measured on a 37-hour-old
+    build -- which is exactly the gap P-308 closed for known failures in the same file.
+    """
+
+    from datetime import date
+
+    from sora.performance import (
+        DEFAULT_PERFORMANCE_REGISTRY,
+        PerformanceRunResult,
+        build_performance_run_report,
+    )
+
+    specs = DEFAULT_PERFORMANCE_REGISTRY.select(("cancel-latency",))
+    report = build_performance_run_report(
+        specs,
+        (
+            PerformanceRunResult(
+                "cancel-latency", "PASS", return_code=0, stale=True
+            ),
+        ),
+        quick=False,
+        today=date(2026, 10, 29),
+    )
+
+    row = report["results"][0]
+    assert row["stale"] is True
+    assert report["stale_artifacts"] == ["cancel-latency"]
+    assert report["summary"]["stale_artifacts"] == 1
+
+    from sora.reporting import _validate_performance_suite
+
+    _validate_performance_suite(report, DEFAULT_PERFORMANCE_REGISTRY)
+
+
+def test_a_report_must_say_whether_each_verdict_was_current() -> None:
+    """P-354: the field is required, so a reader cannot infer a missing answer as "yes"."""
+
+    from sora.reporting import _validate_performance_suite
+
+    tampered = _performance_suite()
+    del tampered["results"][0]["stale"]
+    with pytest.raises(ValueError, match="stale must be a boolean"):
+        _validate_performance_suite(tampered, DEFAULT_PERFORMANCE_REGISTRY)
+
+
+def test_a_stale_flag_cannot_be_attached_to_a_failure() -> None:
+    from sora.performance import PerformanceRunResult
+
+    with pytest.raises(ValueError, match="only a passing result can be stale"):
+        PerformanceRunResult("x", "FAIL", return_code=1, stale=True)
