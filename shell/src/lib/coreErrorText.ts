@@ -83,6 +83,31 @@ export const RUN_ERROR_TEXT: Record<string, string> = {
 export const RUN_ERROR_FALLBACK = "这次回应没有完成。可以再发一次，或改用离线模型。";
 
 /**
+ * `model_provider_http_error` is not one failure, it is a class. The adapter puts the
+ * status in the reason (`model_provider_http_error (HTTP 503)`) and this file used to
+ * throw it away, so every status got the same sentence:
+ *
+ *   模型服务返回了错误（检查 API Key、模型名和额度）。
+ *
+ * Measured 2026-10-29 against the configured provider: a real completion answered HTTP
+ * 503 with `ServiceUnavailableError: The request queue is full.` -- the key and the model
+ * were fine, and the sentence sent the user to inspect exactly the two things that were
+ * not broken. P-365 splits the class by status: a busy provider says so and asks for
+ * patience, an auth failure keeps the key advice.
+ */
+export const RUN_ERROR_HTTP_TEXT = {
+  auth: "模型服务拒绝了这次请求（API Key 或权限）。到设置里核对密钥与模型名。",
+  busy: "模型服务现在很忙（排队已满或过载）。稍后再发一次；也可以先用离线模型。",
+} as const;
+
+/** Which of the two special sentences an HTTP status deserves, if any. */
+export function runErrorHttpKind(status: number): keyof typeof RUN_ERROR_HTTP_TEXT | null {
+  if (status === 401 || status === 403) return "auth";
+  if (status === 429 || status >= 500) return "busy";
+  return null;
+}
+
+/**
  * Chinese text for a run failure. Accepts the identifier with or without the
  * HTTP suffix the adapter appends (e.g. `model_provider_http_error (HTTP 401)`).
  */
@@ -90,6 +115,11 @@ export function describeRunError(reason: string | null | undefined): string {
   const raw = (reason ?? "").trim();
   if (!raw) return RUN_ERROR_FALLBACK;
   const base = raw.split(" ")[0];
+  const status = Number((/HTTP (\d{3})/.exec(raw) ?? [])[1] ?? 0);
+  if (base === "model_provider_http_error" && status) {
+    const kind = runErrorHttpKind(status);
+    if (kind) return RUN_ERROR_HTTP_TEXT[kind];
+  }
   return RUN_ERROR_TEXT[base] ?? RUN_ERROR_FALLBACK;
 }
 
