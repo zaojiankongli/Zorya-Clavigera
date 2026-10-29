@@ -370,6 +370,16 @@ def test_every_journey_is_either_in_the_tree_or_explained() -> None:
         " only by the opt-in perf group for months."
     )
 
+    double_booked = [
+        member
+        for member, script in journey_members.items()
+        if script in journey_scripts and member in perf_only
+    ]
+    assert not double_booked, (
+        f"these journeys run every round AND are explained away as perf-only: {double_booked}."
+        " A member in both places means the reason is stale."
+    )
+
     stale = [member for member in perf_only if member not in journey_members]
     assert not stale, (
         f"JOURNEYS_PERF_ONLY names members that are not journey members: {stale}."
@@ -403,7 +413,10 @@ def test_two_perf_only_reasons_are_checked_not_just_written() -> None:
     module = _module()
     perf_only = module.JOURNEYS_PERF_ONLY
     assert "shell-packaged-journey" in perf_only
-    assert "shell-skills-e2e" in perf_only
+    assert "shell-skills-e2e" not in perf_only, (
+        "the panel journey is cheap (4.6 s) and grades a surface, so P-369 moved it INTO"
+        " the tree; a cost reason for keeping it out would be a guess, not a measurement"
+    )
 
     packaged = (ROOT / "core" / "scripts" / "e2e_ui_packaged.py").read_text(encoding="utf-8")
     assert "SORA_E2E_CORE_EXE" in packaged, (

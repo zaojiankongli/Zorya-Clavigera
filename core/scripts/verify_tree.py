@@ -105,6 +105,16 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     # P-367: 6 s, no browser, and the ONLY integration test of `skill.list` /
     # `skill.explain` / `skill.competence` / enable+disable against a running Core (the
     # skills PANEL journey stubs the bridge, so it never reaches the handlers).
+    # P-369: these five were kept out of the tree for COST, and the cost was a guess.
+    # Measured 2026-10-29 with `perf_all --component shell`: busy 8.3 s, float 5.1 s,
+    # copresence 4.3 s, goal 6.3 s, skills 4.6 s -- 28.6 s in total, i.e. cheaper than the
+    # 40 s failure journey added in P-367 that was never in question.
+    ("e2e_busy", [sys.executable, "scripts/e2e_busy.py"]),
+    ("e2e_float", [sys.executable, "scripts/e2e_float.py"]),
+    ("e2e_goal", [sys.executable, "scripts/e2e_goal.py"]),
+    ("e2e_copresence_shared", [sys.executable, "scripts/e2e_copresence_shared.py"]),
+    ("e2e_skills", [sys.executable, "scripts/e2e_skills.py"]),
+    ("e2e_qq_pairing", [sys.executable, "scripts/e2e_qq_pairing.py"]),
     ("e2e_core_skills", [sys.executable, "scripts/e2e_core_skills.py"]),
 ]
 
@@ -115,30 +125,7 @@ JOURNEYS_PERF_ONLY: dict[str, str] = {
     "shell-packaged-journey": (
         "measures the packaged artifact, not the source tree, and the artifact is not"
         " rebuilt every round; it belongs to the perf group where a stale run is readable"
-    ),
-    "shell-busy-e2e": (
-        "waits for a real paced reply (the park/clear path), which alone can take two"
-        " minutes; the tree keeps to the ordinary path"
-    ),
-    "shell-float-e2e": (
-        "the separate always-on-top window: it measures native window geometry, which no"
-        " page-based journey can check"
-    ),
-    "shell-qq-pairing-e2e": (
-        "adopting an openid restarts Core (the allowlist is read once at boot), and a"
-        " restart per round is too much for the tree"
-    ),
-    "shell-skills-e2e": (
-        "front-end only: it stubs the Tauri bridge, so it grades the panel and never the"
-        " handlers -- e2e_core_skills does that, and that one IS in the tree"
-    ),
-    "shell-copresence-shared-e2e": (
-        "two clients sharing progress; the tree already spends most of its wall clock on"
-        " journeys and this one is the most interaction-heavy"
-    ),
-    "shell-goal-e2e": (
-        "the goal card over a second WebSocket; its decisions are covered by unit tests"
-        " and its journey is long"
+        " as stale instead of as a defect (209 s, the most expensive member here)"
     ),
 }
 
