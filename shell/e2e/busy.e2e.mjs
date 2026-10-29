@@ -177,7 +177,7 @@ try {
   await page.locator('[data-testid="life-workday-end"]').fill("23:59");
   await page.locator('[data-testid="life-workday-save"]').click();
   await waitUntil(
-    async () => (await page.locator('[data-testid="life-workday"]').innerText()).includes("00:00–23:59"),
+    async () => (await page.locator('[data-testid="life-workday"]').innerText({ timeout: 1000 })).includes("00:00–23:59"),
     15000,
     "the workday to be saved and shown",
   );
@@ -191,7 +191,7 @@ try {
   await page.locator('[data-testid="life-interest-kind"]').selectOption("taste");
   await page.locator('[data-testid="life-interest-add"]').click();
   await waitUntil(
-    async () => (await page.locator('[data-testid="life-interests"]').innerText()).includes("手冲咖啡"),
+    async () => (await page.locator('[data-testid="life-interests"]').innerText({ timeout: 1000 })).includes("手冲咖啡"),
     15000,
     "the new interest to appear on the card",
   );
@@ -203,7 +203,7 @@ try {
   const removeButton = page.getByTestId(/^life-interest-remove-/).first();
   await removeButton.waitFor({ timeout: 10000 });
   await removeButton.click();
-  if (!(await removeButton.innerText()).includes("确定删")) {
+  if (!(await removeButton.innerText({ timeout: 1000 })).includes("确定删")) {
     throw new Error("the first click must arm the confirm, not delete");
   }
   await removeButton.click();
@@ -260,7 +260,7 @@ try {
   // Wait for the reply to land: the chip answers over the socket, so the card
   // updates a beat after the click.
   const phaseText = await waitUntil(async () => {
-    const text = await page.locator('[data-testid="life-phase"]').innerText();
+    const text = await page.locator('[data-testid="life-phase"]').innerText({ timeout: 1000 });
     return text.includes("在忙") ? text : null;
   }, 15000, "the life card to follow the override");
   if (!phaseText.includes("没有结束时间")) {
@@ -276,11 +276,11 @@ try {
   await composer.fill("在吗");
   await page.locator("button.send-button").click();
   await statusLine.waitFor({ timeout: 20000 });
-  const parkedText = await statusLine.innerText();
+  const parkedText = await statusLine.innerText({ timeout: 1000 });
   if (!parkedText.includes("等一下")) {
     throw new Error(`the parked message was not explained: ${parkedText}`);
   }
-  const lineText = await statusLine.innerText();
+  const lineText = await statusLine.innerText({ timeout: 1000 });
   console.log(`PASS  the parked message is explained with her own words (${lineText})`);
 
   // 3. Clearing the hold delivers the parked message; the line goes away...
@@ -297,7 +297,7 @@ try {
   await waitUntil(async () => (await page.locator(".chat-row.assistant").count()) > before, 120000, "the deferred reply");
   // 3b. And once the hold lifts, the card stops claiming she is busy.
   await waitUntil(
-    async () => !(await page.locator('[data-testid="life-phase"]').innerText()).includes("在忙"),
+    async () => !(await page.locator('[data-testid="life-phase"]').innerText({ timeout: 1000 })).includes("在忙"),
     20000,
     "the life card to drop the cleared override",
   );
