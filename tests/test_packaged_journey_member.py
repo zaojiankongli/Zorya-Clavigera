@@ -141,3 +141,68 @@ def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
     )
     assert not unknown, f"JOURNEYS names scripts with no matching journey file: {unknown}"
     assert FRONT_END_ONLY, "the front-end-only list must stay non-empty or say why"
+
+#: Every `shell`-component member that is NOT run against the artifact, with the reason.
+#: P-352: the same trap as the journeys, one level up -- "should this member also run on
+#: the artifact?" was answered by hand every time, and an unanswered member reads exactly
+#: like an answered one. A reason here is a decision; a missing entry is now a red test.
+SHELL_MEMBERS_NOT_ON_THE_ARTIFACT: dict[str, str] = {
+    "shell-lint": "static ESLint over shell sources; nothing runs, so nothing to measure",
+    "shell-build": (
+        "builds the web bundle; it produces input for the app rather than talking to Core"
+    ),
+    "shell-cargo-test": (
+        "the Rust whitelist/DPAPI gates; the packaged Core is not involved"
+    ),
+    "shell-face-shape": (
+        "transpiles one TS function and asserts on it; no Core, no window"
+    ),
+    "shell-skills-e2e": (
+        "front-end only: vite + a stubbed bridge, measured still OK with a bogus"
+        " SORA_E2E_CORE_EXE, so pointing it at the artifact would prove nothing"
+    ),
+    "shell-visibility": (
+        "measures the native float window, and pins the SOURCE Core on purpose"
+        " (verify_shell_visibility.py sets SORA_CORE_CMD); the Core is not its subject"
+    ),
+}
+
+
+def test_every_shell_member_is_classified_for_the_artifact() -> None:
+    """P-352: a new shell member must decide whether the artifact is its subject.
+
+    The packaged member answers "does the artifact serve the shell?" for every journey
+    that launches Core. The rest are lint/build/cargo/one-function checks or the native
+    window, and none of them say whether they belong on the artifact -- so the answer
+    lives in the dict above, and a member missing from it fails here.
+    """
+
+    from sora.performance import DEFAULT_PERFORMANCE_REGISTRY
+
+    specs = {
+        spec.id: spec.script
+        for spec in DEFAULT_PERFORMANCE_REGISTRY.specs
+        if spec.component == "shell"
+    }
+    # A member is classified if its journey script is one the packaged member runs.
+    on_the_artifact = set(_packaged_journeys().values()) | {"e2e_ui_packaged.py"}
+    classified = {
+        member
+        for member, script in specs.items()
+        if script in on_the_artifact or member in SHELL_MEMBERS_NOT_ON_THE_ARTIFACT
+    }
+
+    unclassified = sorted(set(specs) - classified)
+    assert not unclassified, (
+        f"these shell members are not classified for the artifact: {unclassified}."
+        " Either run them against it, or add them to"
+        " SHELL_MEMBERS_NOT_ON_THE_ARTIFACT with the reason they cannot be."
+    )
+
+    gone = sorted(set(SHELL_MEMBERS_NOT_ON_THE_ARTIFACT) - set(specs))
+    assert not gone, f"these members no longer exist, drop them: {gone}"
+
+    empty = sorted(
+        name for name, reason in SHELL_MEMBERS_NOT_ON_THE_ARTIFACT.items() if not reason.strip()
+    )
+    assert not empty, f"an exclusion needs a stated reason: {empty}"
