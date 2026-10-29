@@ -560,10 +560,11 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             # copresence and vault_privacy are not here. Enumerating is longer but it is
             # the only form that cannot quietly become a lie; adding a journey now shows
             # up as a one-line diff in the description.
-            (
-                "settings/memory/appearance/inner-space/projects/model-failure/busy/QQ"
-                " journeys run against the packaged Core"
-            ),
+            # P-351: "every" is only honest when something enforces it -- and now
+            # `tests/test_packaged_journey_member.py` does: every journey that imports
+            # `coreTarget.mjs` (i.e. launches Core) must be in JOURNEYS. The enumeration
+            # this replaces was already wrong at 8 of 12 and would have drifted again.
+            "every journey that launches Core runs against the packaged Core",
             "shell",
             True,
             True,

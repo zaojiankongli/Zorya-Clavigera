@@ -57,3 +57,87 @@ def test_the_runner_treats_the_marker_as_a_skip() -> None:
     assert "skipped by --quick: " not in src, (
         "a member skip is not a --quick skip"
     )
+
+#: Journeys that never start Core (they stub the bridge), so "run it against the
+#: packaged Core" is not a meaningful sentence for them. Stated here so adding one to
+#: JOURNEYS fails instead of quietly producing an -OK that proves nothing.
+FRONT_END_ONLY: dict[str, str] = {
+    "_skills-panel.e2e.mjs": (
+        "vite + a stubbed bridge (ready.port = 1, unsupported calls throw); it never"
+        " launches Core, and measured 2026-10-29 it still printed SKILLS_PANEL_E2E_OK"
+        " with SORA_E2E_CORE_EXE pointing at a path that does not exist"
+    ),
+}
+
+
+def _key(name: str) -> str:
+    """Compare a wrapper (e2e_inner_space.py) with its journey (inner-space.e2e.mjs).
+
+    Strip the prefixes, then treat - and _ as the same: the two sides name the same
+    thing in two conventions (P-351).
+    """
+
+    stem = name.removeprefix("e2e_").removesuffix(".py")
+    stem = stem.removesuffix(".e2e.mjs")
+    return stem.replace("-", "_").lower()
+
+
+def _packaged_journeys() -> dict[str, str]:
+    """journey name -> script name, read from the member itself."""
+
+    import importlib.util
+    import sys
+
+    path = ROOT / "core" / "scripts" / "e2e_ui_packaged.py"
+    name = "_sora_e2e_ui_packaged_test"
+    spec_def = importlib.util.spec_from_file_location(name, path)
+    assert spec_def is not None and spec_def.loader is not None
+    module = importlib.util.module_from_spec(spec_def)
+    sys.modules[name] = module
+    spec_def.loader.exec_module(module)
+    return {journey: script.name for journey, script in module.JOURNEYS}
+
+
+def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
+    """P-351: the packaged member coverage is a rule now, not a hand-written list.
+
+    Twice in a row the answer to "which journeys are missing?" was produced by hand and
+    was wrong: P-346 said three when it was five, and its replacement said "every" when
+    four were absent. The mechanical rule is: a journey is packagable IF AND ONLY IF it
+    imports coreTarget.mjs -- that helper is the only thing that reads
+    SORA_E2E_CORE_EXE, so a journey without it would run against the source tree while
+    the member said otherwise. Measured by pointing the switch at a nonexistent path:
+    every such journey fails except _skills-panel, which never starts Core at all.
+    """
+
+    packaged = _packaged_journeys()
+    packaged_scripts = set(packaged.values())
+    packaged_keys = {_key(name) for name in packaged_scripts}
+
+    launched: dict[str, str] = {}
+    for e2e in sorted((ROOT / "shell" / "e2e").glob("*.e2e.mjs")):
+        text = e2e.read_text(encoding="utf-8")
+        if "coreTarget.mjs" in text:
+            launched[e2e.name] = e2e.name
+        elif e2e.name in FRONT_END_ONLY:
+            assert e2e.name not in packaged_scripts, (
+                f"{e2e.name} does not launch Core, so running it against the artifact"
+                " would prove nothing -- it must not be in JOURNEYS"
+            )
+
+
+    missing = sorted(name for name in launched if _key(name) not in packaged_keys)
+    assert not missing, (
+        "these journeys launch Core but are NOT run against the packaged artifact:"
+        f" {missing}. Add them to JOURNEYS in core/scripts/e2e_ui_packaged.py, or"
+        " record why they are excluded."
+    )
+
+    launched_keys = {_key(name) for name in launched}
+    unknown = sorted(
+        name
+        for name in packaged_scripts
+        if _key(name) not in launched_keys and name not in FRONT_END_ONLY
+    )
+    assert not unknown, f"JOURNEYS names scripts with no matching journey file: {unknown}"
+    assert FRONT_END_ONLY, "the front-end-only list must stay non-empty or say why"

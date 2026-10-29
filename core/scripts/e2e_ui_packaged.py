@@ -66,6 +66,16 @@ JOURNEYS = (
     # gates could never show -- which is the whole reason this member exists.
     ("busy", ROOT / "core" / "scripts" / "e2e_busy.py"),
     ("qq_pairing", ROOT / "core" / "scripts" / "e2e_qq_pairing.py"),
+    # P-351: the rest of the journeys that LAUNCH Core. The rule is mechanical now: a
+    # journey is packagable iff it imports `coreTarget.mjs`, and every such journey must
+    # be here or carry a stated exclusion (tests/test_packaged_journey_member.py).
+    # `_skills-panel.e2e.mjs` is deliberately NOT here: it stubs the bridge and never
+    # starts Core, so pointing it at the artifact would prove nothing -- and a "-OK" from
+    # it with a bogus SORA_E2E_CORE_EXE is how that was measured.
+    ("goal", ROOT / "core" / "scripts" / "e2e_goal.py"),
+    ("float", ROOT / "core" / "scripts" / "e2e_float.py"),
+    ("copresence_shared", ROOT / "core" / "scripts" / "e2e_copresence_shared.py"),
+    ("vault_privacy", ROOT / "core" / "scripts" / "e2e_vault_privacy.py"),
 )
 
 
