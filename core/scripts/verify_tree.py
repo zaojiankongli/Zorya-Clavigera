@@ -350,8 +350,8 @@ def verdict_lines(*, tier: str, steps: int, perf_ran: int) -> list[str]:
     return lines
 
 
-def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
-    """(skipped, gating) for the perf group of THIS run; (0, 0) if unknown.
+def count_unverified(report_path: Path, started_at: float) -> tuple[int, int] | None:
+    """(skipped, gating) for the perf group of THIS run; `None` when that is not known.
 
     Measured on a real `--quick` run (P-286): {PASS: 13, SKIP: 26}, and 21 of those 26
     are catalog members with `gates=True` -- the five that do not gate are pure
@@ -360,14 +360,20 @@ def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
 
     A report older than this run is not evidence about this run: the stale file from an
     earlier session would have printed a number that was true once. It is ignored.
+
+    P-376: "ignored" used to mean `(0, 0)` -- the same answer as "the report says nothing
+    was skipped". main() printed a line only for a non-zero first element, so a `--perf`
+    run with no readable report from this run ended on the tier's green marker with no
+    line at all, and a reader cannot tell "the perf group skipped nothing" from "nobody
+    counted". `None` is the unknown, and it is now printed as unknown.
     """
 
     try:
         if report_path.stat().st_mtime < started_at:
-            return (0, 0)
+            return None
         report = json.loads(report_path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        return (0, 0)
+        return None
     rows = report.get("results") or []
     skipped = [row for row in rows if row.get("status") == "SKIP"]
     gating = [row for row in skipped if row.get("gates")]
@@ -419,7 +425,10 @@ def main() -> int:
     failed: list[str] = []
     partial: list[str] = []
     accepted: list[str] = []  # P-375: skipped work the operator's flag let through
-    unverified = (0, 0)
+    # P-376: None means "not counted" -- not "counted as zero". The two used to be the
+    # same value, so an uncountable perf group printed nothing at all.
+    unverified: tuple[int, int] | None = None
+    perf_report_expected = False  # the perf step ran green: a report for THIS run was due
     # P-370: the tree never said how long it took, so every claim about its cost was a
     # memory ("~25 min", "this adds ~29 s"). A gate that decides whether a change is
     # affordable has to price itself: the total is printed above the verdict, and each
@@ -471,6 +480,7 @@ def main() -> int:
         # precisely because a red run needs it most.
         if name == "perf_all_quick" and verdict != "fail":
             unverified = count_unverified(REPORT, started_at)
+            perf_report_expected = True
 
     print()
     slowest = sorted(gate_seconds, key=lambda row: row[1], reverse=True)[:5]
@@ -478,7 +488,16 @@ def main() -> int:
         f"tree time: {time.perf_counter() - tree_started:.1f}s for {len(selected)} step(s);"
         " slowest: " + ", ".join(f"{name} {seconds:.1f}s" for name, seconds in slowest)
     )
-    if unverified[0]:
+    if perf_report_expected and unverified is None:
+        # P-376: the same placement rule (P-286). "Not counted" is a fact about this run
+        # and belongs above the green, not nowhere. Only printed when the perf step
+        # actually came back green: after a FAILED perf step the run is already red and
+        # naming the file would be a claim about it that nobody checked.
+        print(
+            f"unverified: unknown -- {REPORT.name} carries nothing from THIS run, so the"
+            " perf group's skipped steps were not counted"
+        )
+    elif unverified is not None and unverified[0]:
         # P-286: printed BEFORE the verdict, not after. A line under "OK" reads as a
         # footnote; the same line above the verdict reads as a condition of it. And
         # when the run is red (P-286's own run: pytest failed on a timing ratio that

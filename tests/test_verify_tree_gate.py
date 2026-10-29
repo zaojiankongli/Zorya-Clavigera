@@ -149,7 +149,11 @@ def test_the_unverified_count_reads_the_catalog_flags(tmp_path: Path) -> None:
 
 
 def test_a_report_from_a_previous_run_is_not_evidence(tmp_path: Path) -> None:
-    """A stale file would print a number that was true once, next to a fresh run."""
+    """A stale file would print a number that was true once, next to a fresh run.
+
+    P-376: "not evidence" is `None`, not `(0, 0)`. This assertion used to demand
+    `(0, 0)` -- i.e. the test pinned the very conflation it is named after.
+    """
 
     module = _module()
     report = tmp_path / "perf.json"
@@ -157,12 +161,36 @@ def test_a_report_from_a_previous_run_is_not_evidence(tmp_path: Path) -> None:
         json.dumps({"results": [{"id": "x", "status": "SKIP", "gates": True}]}),
         encoding="utf-8",
     )
-    assert module.count_unverified(report, started_at=time.time() + 60) == (0, 0)
+    assert module.count_unverified(report, started_at=time.time() + 60) is None
 
 
 def test_a_missing_report_is_unknown_rather_than_zero_skipped(tmp_path: Path) -> None:
+    """P-376: the name said this all along; the body asserted `(0, 0)`.
+
+    A test whose name and whose assertion disagree is worse than either alone: the name
+    is what a reader trusts, and the assertion is what the code obeys. The body was the
+    one that decided -- `count_unverified` returned the same value for "no report" and
+    for "a report with no skips", so main() could not tell a reader which had happened.
+    """
+
     module = _module()
-    assert module.count_unverified(tmp_path / "nope.json", started_at=0.0) == (0, 0)
+    assert module.count_unverified(tmp_path / "nope.json", started_at=0.0) is None
+
+
+def test_a_fresh_report_with_no_skips_is_a_zero_and_not_an_unknown(tmp_path: Path) -> None:
+    """P-376, the other half: the two cases must stay distinguishable.
+
+    Making the unknown `None` is only worth anything if the known zero is still a zero --
+    otherwise every clean `--perf` run would print "unknown" as well.
+    """
+
+    module = _module()
+    report = tmp_path / "perf.json"
+    report.write_text(
+        json.dumps({"results": [{"id": "x", "status": "PASS", "gates": True}]}),
+        encoding="utf-8",
+    )
+    assert module.count_unverified(report, started_at=0.0) == (0, 0)
 
 
 def test_the_perf_group_writes_the_report_it_reads() -> None:
@@ -737,6 +765,43 @@ def test_light_is_a_subset_of_gates() -> None:
         "LIGHT is not a subset of GATES, so 'the other N gate(s)' in the --light note"
         f" counts something that is not in GATES: {sorted(light_names - gate_names)}"
     )
+
+def test_an_uncounted_perf_group_is_reported_as_unknown(monkeypatch, capsys, tmp_path) -> None:
+    """P-376: a `--perf` run whose report could not be read printed NOTHING at all.
+
+    `count_unverified` answered `(0, 0)` for "no report from this run", and main() printed
+    its line only for a non-zero first element -- so the run ended on the tier's green
+    marker with no indication that the perf group's coverage had never been counted. The
+    only conclusion available to a reader was "nothing was skipped", which is the answer
+    the code had invented.
+
+    Measured 2026-10-30 with both steps stubbed and REPORT pointed at a path that does not
+    exist.
+    """
+
+    module = _module()
+    monkeypatch.setattr(module, "REPORT", tmp_path / "missing.json")
+    monkeypatch.setattr(
+        module, "LIGHT", [("probe_gate", [sys.executable, "-c", "print('PROBE_GATE_OK')"])]
+    )
+    monkeypatch.setattr(
+        module, "PERF", [("perf_all_quick", [sys.executable, "-c", "print('PERF_ALL_OK')"])]
+    )
+
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light", "--perf"])
+    assert module.main() == 0
+    out = capsys.readouterr().out
+    assert "unverified: unknown" in out, out
+    assert "missing.json" in out, "the line must name the file it could not read"
+    assert out.index("unverified:") < out.index("VERIFY_TREE_LINT_OK"), (
+        "P-286's rule: above the verdict, not under it"
+    )
+
+    # without --perf nothing was claimed, so nothing is said
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light"])
+    assert module.main() == 0
+    assert "unverified" not in capsys.readouterr().out
+
 
 
 
