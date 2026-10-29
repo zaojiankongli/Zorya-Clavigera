@@ -76,6 +76,7 @@ JOURNEYS = (
     ("float", ROOT / "core" / "scripts" / "e2e_float.py"),
     ("copresence_shared", ROOT / "core" / "scripts" / "e2e_copresence_shared.py"),
     ("vault_privacy", ROOT / "core" / "scripts" / "e2e_vault_privacy.py"),
+    ("core_skills", ROOT / "core" / "scripts" / "e2e_core_skills.py"),
 )
 
 

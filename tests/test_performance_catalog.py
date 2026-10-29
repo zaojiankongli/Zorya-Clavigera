@@ -46,7 +46,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # over, and every one of those readings came from somebody remembering to run it.
     # 46 + privacy_restore_drill.py (P-307): it is the honest proof of a defect we have
     # not fixed, so it runs as a KNOWN FAILURE -- reported every run, never red.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 47
+    # 47 + e2e_core_skills.py (P-358): Core's skills contract had unit tests and nothing
+    # else -- the only browser coverage of the skills panel stubs the bridge. It speaks
+    # the protocol against a real Core with no page at all.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 48
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -91,6 +94,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         # P-319: both avatar renderers must draw the same feeling, so the rule lives
         # in one place (avatar/moodFace.ts) and this checks it with the shell's own
         # TypeScript. Cheap (1.6 s), so it stays out of long_running.
+        # Core's skills half, spoken to a real Core with NO page (P-358): the skills
+        # panel journey above stubs the bridge, so `skill.list` / `skill.explain` /
+        # `skill.competence` had unit tests and nothing else.
+        "shell-core-skills-e2e",
         "shell-face-shape",
         # The goal card journey (P-305): accept a proposal, set one, finish it, put
         # one aside. It has existed since the goal-surface slice and nothing ran it.

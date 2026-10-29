@@ -711,6 +711,14 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
         # that knows about the shell toolchain (node + TypeScript, the same pair
         # `shell_build` needs), and the rule it protects spans two renderers.
         PerformanceSpec(
+            "shell-core-skills-e2e",
+            "e2e_core_skills.py",
+            "core's skills contract over the real websocket, no browser",
+            "shell",
+            True,
+            False,
+        ),
+        PerformanceSpec(
             "shell-face-shape",
             "verify_face_shape.py",
             "both avatar renderers map her mood to the same face",

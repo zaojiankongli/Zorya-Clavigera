@@ -425,25 +425,6 @@ async function main() {
     }
     step("her diary answers empty over the real websocket, and the surface says so", true);
 
-    // 4f-bis. Core's skills half, through the REAL Core. The only browser coverage of the
-    // skills panel stubs the bridge (`_skills-panel.e2e.mjs`), so `skill.list` and
-    // `skill.explain` had no integration test at all until this block (measured
-    // 2026-10-29: zero journeys named a `skills.` command).
-    //
-    // Two properties, both worth having: an empty data dir answers with an EMPTY list
-    // (not an error), and an unknown skill is ANSWERED rather than rejected -- "没有登记过"
-    // is the most useful thing to say and is not an input error.
-    const skillList = await callCore("127.0.0.1", core.port, core.token, "skill.list", {});
-    if (skillList.type !== "skill.state" || !Array.isArray(skillList.payload.capabilities)) {
-      throw new Error(`skill.list must answer skill.state with capabilities: ${JSON.stringify(skillList).slice(0, 300)}`);
-    }
-    const skillExplain = await callCore("127.0.0.1", core.port, core.token, "skill.explain", {
-      skill_id: "not-a-real-skill",
-    });
-    if (!skillExplain.type || String(skillExplain.type) === "error") {
-      throw new Error(`an unknown skill must be answered, not refused: ${JSON.stringify(skillExplain).slice(0, 300)}`);
-    }
-    step("the skills half answers over the real websocket: an empty list and a reply for an unknown skill", true);
 
     // P-344: pressing 「写今天这一页」 on a day with nothing recorded must ANSWER.
     // Core replies {written:false} and the card used to record that only in a data
