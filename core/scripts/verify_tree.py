@@ -250,26 +250,42 @@ def failure_detail(stdout: str, limit: int = 6) -> list[str]:
     return picked
 
 
+#: Which marker each tier may print. A dict, not an if-chain, because the if-chain is how
+#: three tiers borrowed the full-green words one after another (P-330/P-353/P-370/P-371):
+#: every branch defaulted to the full marker, so a tier added later inherited "the tree is
+#: green" silently. A lookup cannot default -- an unknown tier raises KeyError instead of
+#: claiming the tree is green.
+TIER_MARKERS: dict[str, str] = {
+    "light": "VERIFY_TREE_LINT_OK {count} gate(s)",
+    "gates": "VERIFY_TREE_GATES_OK {count} gate(s)",
+    "structure": "VERIFY_TREE_STRUCTURE_OK {count} gate(s)",
+    "full": "VERIFY_TREE_OK {count} gate(s)",
+}
+
+
 def verdict_marker(*, count: int, tier: str = "full") -> str:
-    """The line that names what this run established (P-330, P-370).
+    """The line that names what this run established (P-330, P-370, P-372).
 
     Pure on purpose, and pinned by `tests/test_verify_tree_gate.py`: a tier that did
-    not run pytest must not print the full-green marker. Making it a string the test
-    can compute keeps the guarantee out of "somebody remembers the branch".
+    not run pytest must not print the full-green marker. Making it a lookup in
+    `TIER_MARKERS` keeps the guarantee out of "somebody remembers the branch" -- and out
+    of "somebody remembers to ADD a branch".
 
-    Measured 2026-10-29: `--light` printed `VERIFY_TREE_OK 1 gate(s)` -- the same words
-    as a full green, for a run that only ran ruff. The structure tier had been fixed
-    (P-330/P-353) and the light tier had not, so the marker now names the tier it
-    actually established.
+    Measured 2026-10-29: `--light` printed `VERIFY_TREE_OK 1 gate(s)` and `--fast` printed
+    `VERIFY_TREE_OK 10 gate(s)`. Both had been written as if-chains whose last line was
+    the full marker, so each new tier silently inherited it. Measured twice more, fixed
+    twice more, and this is the shape that stops the third time: an unknown tier raises.
     """
 
-    if tier == "light":
-        return f"VERIFY_TREE_LINT_OK {count} gate(s)"
-    if tier == "gates":
-        return f"VERIFY_TREE_GATES_OK {count} gate(s)"
-    if tier == "structure":
-        return f"VERIFY_TREE_STRUCTURE_OK {count} gate(s)"
-    return f"VERIFY_TREE_OK {count} gate(s)"
+    try:
+        template = TIER_MARKERS[tier]
+    except KeyError:
+        raise KeyError(
+            f"unknown tier {tier!r}: add it to TIER_MARKERS with a marker that names what"
+            " it actually ran. A missing entry must not fall through to the full marker."
+        ) from None
+    return template.format(count=count)
+
 
 def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
     """(skipped, gating) for the perf group of THIS run; (0, 0) if unknown.

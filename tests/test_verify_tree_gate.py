@@ -22,8 +22,11 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import re
 import time
 from pathlib import Path
+
+import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "core" / "scripts" / "verify_tree.py"
@@ -527,3 +530,29 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
         " is how the 15/10 slip happened"
     )
     assert len(module.JOURNEYS) == 13
+
+
+def test_an_unknown_tier_cannot_fall_through_to_the_full_marker() -> None:
+    """P-372: the if-chain is WHY four tiers borrowed the green, one after another.
+
+    Each of `--light`, `--structure` and `--fast` was added as another `if` in front of a
+    final `return f"VERIFY_TREE_OK …"`, so a new tier inherited the full-green words by
+    defaulting rather than by deciding. The marker is a lookup table now: the third fix
+    stops the third occurrence because a missing entry raises instead of defaulting.
+    """
+
+    module = _module()
+    with pytest.raises(KeyError, match="unknown tier"):
+        module.verdict_marker(count=3, tier="tier_nobody_declared")
+    assert set(module.TIER_MARKERS) == {"light", "structure", "gates", "full"}, (
+        f"every tier the script can select needs a marker: {sorted(module.TIER_MARKERS)}"
+    )
+    markers = {module.verdict_marker(count=1, tier=tier) for tier in module.TIER_MARKERS}
+    assert len(markers) == len(module.TIER_MARKERS), "two tiers share a marker"
+    # the tiers main() actually assigns must all be declared
+    source = SCRIPT.read_text(encoding="utf-8")
+    assigned = set(re.findall(r'tier = "([a-z]+)"', source))
+    assert assigned, "main() must assign a tier explicitly"
+    assert assigned <= set(module.TIER_MARKERS), (
+        f"main() selects tiers with no marker: {sorted(assigned - set(module.TIER_MARKERS))}"
+    )
