@@ -152,3 +152,72 @@ def test_the_spawner_fence_accepts_the_composed_route() -> None:
     assert "pin_scratch_root_or_force(" in source, (
         "the spawner fence does not accept the composed pin route"
     )
+
+def test_force_gives_up_when_the_profile_directory_cannot_be_used(monkeypatch, tmp_path) -> None:
+    """P-382: the None branch of `force_scratch_outside` had only ever run in a stub.
+
+    Its docstring says None means "the profile directory is unusable -- the caller may
+    report that, never ignore it". No test drove that path: the two tests above return
+    early when it happens, and the composed route's own tests stub the function out.
+
+    Two ways of being unusable are exercised, because they are different code paths --
+    a base that already sits inside the repository (`continue` on the inside-check) and
+    a base that cannot hold a directory at all (`continue` on OSError).
+    """
+
+    import shutil
+
+    # (a) the base is inside the worktree: the candidate is built, then refused.
+    # `core/dist` is inside the repository and ignored by git, so a failed cleanup here
+    # cannot leave a tracked artefact behind.
+    inside = ROOT / "core" / "dist"
+    inside.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("LOCALAPPDATA", str(inside))
+    monkeypatch.setenv("USERPROFILE", str(inside))
+    monkeypatch.setenv("HOME", str(inside))
+    try:
+        assert force_scratch_outside(ROOT) is None, (
+            "a base inside the worktree must never be used as the redirect"
+        )
+        assert (inside / "Sora" / "scratch").is_dir(), (
+            "the candidate was never built, so this is not measuring the refusal"
+        )
+    finally:
+        shutil.rmtree(inside / "Sora", ignore_errors=True)
+
+    # (b) the base cannot hold a directory: mkdir raises OSError and the candidate is
+    # skipped. A file standing in for the directory is deterministic, where "the
+    # profile is not writable" depends on the machine.
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", str(blocker))
+    monkeypatch.setenv("USERPROFILE", str(blocker))
+    monkeypatch.setenv("HOME", str(blocker))
+    assert force_scratch_outside(ROOT) is None
+    assert not (tmp_path / "Sora").exists(), (
+        "a candidate was created next to a base that cannot hold one"
+    )
+
+
+def test_the_composed_route_speaks_when_force_really_fails(monkeypatch, capsys, tmp_path) -> None:
+    """P-382: the one line, driven against a force that really failed.
+
+    P-379 asserts the same line with all three functions stubbed, so the branch that
+    decides to speak had never run next to a failure it did not choose. Only the pin is
+    stubbed away here (that half is P-379's subject); `force_scratch_outside` fails for
+    real and the message is the last thing between a broken machine and a silent leak,
+    so it is asserted word for word.
+    """
+
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory", encoding="utf-8")
+    monkeypatch.setenv("LOCALAPPDATA", str(blocker))
+    monkeypatch.setenv("USERPROFILE", str(blocker))
+    monkeypatch.setenv("HOME", str(blocker))
+    monkeypatch.setattr(scratch_mod, "pin_scratch_root", lambda *_a, **_k: None)
+    monkeypatch.setattr(scratch_mod, "scratch_root_is_worktree", lambda *_a, **_k: True)
+
+    assert scratch_mod.pin_scratch_root_or_force(ROOT) is None
+    err = capsys.readouterr().err
+    assert err.count("SCRATCH_ROOT_IN_WORKTREE") == 1, err
+    assert "no temp base outside the repository accepts writes" in err, err
