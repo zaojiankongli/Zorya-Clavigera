@@ -227,7 +227,13 @@ try {
     '.chat-row.assistant:has([data-testid="chat-run-error"])',
   );
   assert.equal(await failedRow.locator(".chat-body").count(), 0);
-  assert.ok((await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").first().innerText()).length > 0);
+  // P-366: this used to assert only that SOME text appeared, and that is how the shell
+  // spent months telling a rate-limited user to "check API Key, model name and quota" —
+  // the one thing that was not wrong. HTTP 429 is the provider being busy, so the
+  // sentence must say so, and must not send anyone to the key.
+  const rateLimitLine = (await failedRow.locator('[data-testid="chat-run-error"]').innerText()).trim();
+  assert.match(rateLimitLine, /忙|稍后|排队|过载/, `HTTP 429 must be explained as busy: ${rateLimitLine}`);
+  assert.doesNotMatch(rateLimitLine, /API Key|密钥/, `HTTP 429 must not blame the key: ${rateLimitLine}`);
   assert.equal(events.some(e => e.type === "conversation.run_state" && e.payload.status === "error"), true);
   passed("HTTP 429 is an error, no gateway body leaks, composer unlocks");
   await page.screenshot({ path: path.join(artifacts, "rate-limit.png"), fullPage: true });
@@ -257,6 +263,15 @@ try {
   const failureLines = await page.locator(".chat-row.assistant [data-testid=\"chat-run-error\"]").allInnerTexts();
   assert.equal(failureLines.length, 2, "each failed turn states its reason");
   assert.ok(failureLines.every((line) => line.trim().length > 0));
+  // P-366: neither of these two failures is an auth failure, so neither sentence may
+  // point at the key — and the rate-limited one must still read as "busy" AFTER a reload,
+  // i.e. the stored reason round-trips through Core and back into the same sentence.
+  assert.equal(
+    failureLines.every((line) => !/API Key|密钥/.test(line)),
+    true,
+    `no failure here is an auth failure, so none may blame the key: ${JSON.stringify(failureLines)}`,
+  );
+  assert.match(failureLines[0], /忙|稍后|排队|过载/, `the reloaded rate-limit sentence must still say busy: ${failureLines[0]}`);
   assert.equal(requestCount, 4);
   assert.equal(JSON.stringify(events).includes(syntheticSecret), false);
   assert.deepEqual(errors, []);
