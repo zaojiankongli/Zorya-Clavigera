@@ -151,6 +151,19 @@ PERF: list[tuple[str, list[str]]] = [
 LIGHT: list[tuple[str, list[str]]] = [GATES[0]]
 
 
+def perf_steps(argv: list[str]) -> list[tuple[str, list[str]]]:
+    """The steps `--perf` appends, SEPARATE from the tier's own steps (P-373).
+
+    `--perf` used to be appended to `selected` before the marker was printed, so
+    `--fast --perf` printed `VERIFY_TREE_GATES_OK 11 gate(s)` for ten gates plus one
+    perf step: the perf step was counted as a gate. Which steps a tier runs is the
+    tier's business; the perf group is the operator's addition, so it is counted --
+    and named -- on its own line.
+    """
+
+    return list(PERF) if "--perf" in argv else []
+
+
 def last_line(stdout: str) -> str:
     """The line a verdict is read from: the member's own last word."""
 
@@ -287,6 +300,43 @@ def verdict_marker(*, count: int, tier: str = "full") -> str:
     return template.format(count=count)
 
 
+def verdict_lines(*, tier: str, steps: int, perf_ran: int) -> list[str]:
+    """Every line a green run ends with, in order (P-373).
+
+    Pure so the notes can be driven from a test instead of only read off a real run --
+    the same reason `classify` and `verdict_marker` are pure.
+
+    `steps` is the TIER's own step count. The `--perf` group is appended by the operator,
+    not by the tier, so it is never added into that number: measured 2026-10-30,
+    `--fast --perf` printed `VERIFY_TREE_GATES_OK 11 gate(s)` for ten gates plus one perf
+    step, and nothing anywhere said the perf group had run. A number that counts a perf
+    step as a gate is the same defect as P-286's `VERIFY_TREE_OK 31 gate(s)` over 26
+    skipped members: true about the commands, false about what was established.
+    """
+
+    lines = [verdict_marker(count=steps, tier=tier)]
+    if tier == "gates":
+        lines.append(
+            f"NOT a full green: the {len(JOURNEYS)} journeys were NOT run -- this"
+            " run is the gates half only."
+        )
+    if tier == "light":
+        lines.append(
+            "NOT a green: this tier runs ruff ONLY -- pytest, the shell build, the"
+            " boot/gateway/vault gates and every journey were NOT run."
+        )
+    if tier == "structure":
+        lines.append(
+            "This run checked lint, docs, the shell build, and the boot/gateway/vault paths."
+        )
+    if perf_ran:
+        lines.append(
+            f"plus the perf group: {perf_ran} step(s) -- perf steps are NOT part of the"
+            f" {steps} counted above"
+        )
+    return lines
+
+
 def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
     """(skipped, gating) for the perf group of THIS run; (0, 0) if unknown.
 
@@ -347,8 +397,11 @@ def main() -> int:
         tier = "gates"
     else:
         selected = GATES + JOURNEYS
-    if "--perf" in sys.argv:
-        selected = list(selected) + PERF
+    # P-373: the tier's own steps are counted BEFORE --perf is appended. The marker names
+    # the tier, so a perf step must not be counted -- or named -- as one of its gates.
+    tier_steps = len(selected)
+    extra_perf = perf_steps(sys.argv)
+    selected = list(selected) + extra_perf
 
     failed: list[str] = []
     partial: list[str] = []
@@ -415,15 +468,10 @@ def main() -> int:
         print("VERIFY_TREE_PARTIAL " + ", ".join(partial) + " (skipped work is not a pass)")
     if failed or partial:
         return 1
-    print(verdict_marker(count=len(selected), tier=tier))
-    if tier == "gates":
-        print(f"NOT a full green: the {len(JOURNEYS)} journeys were NOT run -- this"
-              " run is the gates half only.")
-    if tier == "light":
-        print("NOT a green: this tier runs ruff ONLY -- pytest, the shell build, the"
-              " boot/gateway/vault gates and every journey were NOT run.")
-    if structure_only:
-        print("This run checked lint, docs, the shell build, and the boot/gateway/vault paths.")
+    # P-373: the marker counts the tier's steps, and the perf group -- which the tier did
+    # not select -- is named on its own line instead of being folded into that number.
+    for line in verdict_lines(tier=tier, steps=tier_steps, perf_ran=len(extra_perf)):
+        print(line)
     return 0
 
 

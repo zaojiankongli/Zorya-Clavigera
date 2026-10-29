@@ -23,6 +23,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import re
+import sys
 import time
 from pathlib import Path
 
@@ -556,3 +557,93 @@ def test_an_unknown_tier_cannot_fall_through_to_the_full_marker() -> None:
     assert assigned <= set(module.TIER_MARKERS), (
         f"main() selects tiers with no marker: {sorted(assigned - set(module.TIER_MARKERS))}"
     )
+
+def test_main_reports_the_perf_group_without_counting_it(monkeypatch, capsys) -> None:
+    """The P-373 fix, driven through the REAL `main()` with both steps stubbed.
+
+    The pure function is asserted above; this runs the actual wiring -- selection,
+    `--perf` append, classification, the verdict lines -- because "main() calls the
+    pure function" is not something a source-text assertion can prove. Both lists are
+    replaced with a step that prints and exits 0, so this costs ~0.2 s and runs none of
+    the tree's real gates.
+    """
+
+    module = _module()
+    monkeypatch.setattr(
+        module, "LIGHT", [("probe_gate", [sys.executable, "-c", "print('PROBE_GATE_OK')"])]
+    )
+    monkeypatch.setattr(
+        module, "PERF", [("probe_perf", [sys.executable, "-c", "print('PROBE_PERF_OK')"])]
+    )
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light", "--perf"])
+
+    assert module.main() == 0
+    out = capsys.readouterr().out
+    assert "probe_perf" in out, "--perf must actually have been selected and run"
+    assert "VERIFY_TREE_LINT_OK 1 gate(s)" in out, (
+        "the marker counts the tier's own step, not the tier plus the perf group"
+    )
+    assert "VERIFY_TREE_LINT_OK 2 gate(s)" not in out, "the pre-P-373 lie"
+    assert "plus the perf group: 1 step(s)" in out, (
+        "the run must say that the perf group ran"
+    )
+
+
+def test_the_marker_counts_the_tier_and_the_perf_group_is_named_separately() -> None:
+    """P-373: `--perf` was appended BEFORE the marker counted, so the number was wrong.
+
+    Measured 2026-10-30 by reading the code path rather than a 20-minute run:
+    `--fast --perf` printed `VERIFY_TREE_GATES_OK 11 gate(s)` for ten gates plus one
+    perf step -- a perf step counted as a gate, and no line anywhere saying the perf
+    group had run at all. That is the same defect the module docstring records as
+    P-286's `VERIFY_TREE_OK 31 gate(s)` over 26 skipped members: true about the
+    commands, false about what the run established.
+
+    Both halves are asserted: the number equals the TIER's step count, and a run that
+    did exercise the perf group says so on its own line.
+    """
+
+    module = _module()
+    # --perf is the operator's addition, so it is a separate list, not a filter on the tier
+    assert module.perf_steps(["--fast", "--perf"]) == module.PERF
+    assert module.perf_steps(["--perf"]) == module.PERF
+    assert module.perf_steps(["--fast"]) == []
+
+    total_with_perf = len(module.GATES) + len(module.PERF)
+    lines = module.verdict_lines(tier="gates", steps=len(module.GATES), perf_ran=1)
+    assert lines[0] == f"VERIFY_TREE_GATES_OK {len(module.GATES)} gate(s)"
+    assert lines[0] != module.verdict_marker(count=total_with_perf, tier="gates"), (
+        "the perf step must not be counted as one of the tier's gates"
+    )
+    assert any("perf group" in line for line in lines), (
+        "a run that exercised the perf group must say so"
+    )
+
+    # without --perf there is no perf line, and the marker is unchanged
+    quiet = module.verdict_lines(tier="gates", steps=len(module.GATES), perf_ran=0)
+    assert not any("perf group" in line for line in quiet)
+    assert quiet[0] == lines[0]
+
+    full = module.verdict_lines(
+        tier="full", steps=len(module.GATES) + len(module.JOURNEYS), perf_ran=1
+    )
+    assert full[0] == f"VERIFY_TREE_OK {len(module.GATES) + len(module.JOURNEYS)} gate(s)"
+    assert any("perf group" in line for line in full)
+
+    # every partial tier still names what it did not run, now from the pure function
+    for tier in ("light", "gates"):
+        notes = module.verdict_lines(tier=tier, steps=1, perf_ran=0)
+        assert len(notes) > 1, f"{tier} must say in words what it did not run"
+
+    source = SCRIPT.read_text(encoding="utf-8")
+    assert "verdict_marker(count=len(selected)" not in source, (
+        "`selected` includes the --perf steps; counting them in the marker is the P-373 lie"
+    )
+    assert "tier_steps = len(selected)" in source, (
+        "the tier's own step count must be taken before --perf is appended"
+    )
+    # the structure note is now tied to the TIER, not to the raw flag: with
+    # `--light --structure` the old `if structure_only` printed a claim about the
+    # structure tier at the end of a lint-only run.
+    assert 'if tier == "structure":' in source
+
