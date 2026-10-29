@@ -247,6 +247,12 @@ async def _privacy_boot_and_unlock(data_dir: pathlib.Path, password: str) -> dic
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     shutil.rmtree(ROOT, ignore_errors=True)
     data_dir = ROOT / "data"
     data_dir.mkdir(parents=True, exist_ok=True)

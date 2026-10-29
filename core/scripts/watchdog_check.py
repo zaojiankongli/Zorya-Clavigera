@@ -46,6 +46,12 @@ def test_this_hangs_on_purpose() -> None:
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     output_dir = ROOT / "output"
     output_dir.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(

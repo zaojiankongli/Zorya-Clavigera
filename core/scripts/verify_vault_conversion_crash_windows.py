@@ -304,6 +304,12 @@ def run_window(name: str) -> None:
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     try:
         import sqlcipher3  # noqa: F401
     except Exception:  # noqa: BLE001 - any import failure means "not available"

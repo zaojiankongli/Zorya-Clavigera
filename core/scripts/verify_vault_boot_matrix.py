@@ -218,6 +218,12 @@ def run_cases() -> list[tuple[str, bool, str]]:
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     # Encrypted-database cases cannot run without the optional driver; skip honestly
     # rather than turning a perf_all member red on a machine that never had it.
     try:

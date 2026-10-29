@@ -173,6 +173,12 @@ def prepare(data_dir: pathlib.Path) -> object:
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     # A perf_all member must not go red on a machine where the optional driver is
     # absent (AGENTS.md: `uv sync` removes sqlcipher3). Say "skipped" instead of
     # pretending an encrypted-database check ran.

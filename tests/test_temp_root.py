@@ -76,7 +76,6 @@ def test_sqlite_can_create_files_in_its_temp_directory() -> None:
             probe.unlink()
 
 
-GATE_ENTRIES = ("perf_all.py", "eval_all.py", "acceptance_smoke.py", "shell_cargo_test.py")
 SCRIPTS = REPO_ROOT / "core" / "scripts"
 # Two script roots exist (AGENTS.md layout lists a top-level scripts/ as well), and
 # scripts/eval_memory_quality.py was registered as an evaluation entry while its pin
@@ -132,6 +131,50 @@ def _scratch_scan() -> tuple[list[str], list[str]]:
     return offenders, pinned
 
 
+def _spawns_child(tree) -> bool:
+    """Does this entry start a child process? (P-378)"""
+
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        func = node.func
+        if isinstance(func, ast.Name) and func.id == "run_bounded":
+            return True
+        if not isinstance(func, ast.Attribute):
+            continue
+        if func.attr in {"create_subprocess_exec", "create_subprocess_shell"}:
+            return True
+        if (
+            isinstance(func.value, ast.Name)
+            and func.value.id == "subprocess"
+            and func.attr in {"run", "Popen", "call", "check_call", "check_output"}
+        ):
+            return True
+    return False
+
+
+def _spawner_scan() -> list[str]:
+    """Entry scripts that start a child -- the population ``_scratch_scan`` cannot see.
+
+    ``_scratch_scan`` keys on an ambient ``TemporaryDirectory`` inside a file, and a
+    script that only *spawns* has none: its children inherit the temp root instead, so the
+    redirect has to be set before the spawn. P-378 measured that population at 45 entries
+    while the list covering it held four names.
+    """
+
+    spawners: list[str] = []
+    for root in SCRIPT_ROOTS:
+        for script in sorted(root.glob("*.py")):
+            source = script.read_text(encoding="utf-8")
+            try:
+                tree = ast.parse(source)
+            except SyntaxError:
+                raise AssertionError(f"${script.name} does not parse") from None
+            if _is_entry(tree, source) and _spawns_child(tree):
+                spawners.append(script.name)
+    return spawners
+
+
 def test_no_directly_runnable_script_builds_scratch_unpinned() -> None:
     """Nothing in core/scripts may create temp data on the ambient root without pinning.
 
@@ -157,7 +200,7 @@ def test_no_directly_runnable_script_builds_scratch_unpinned() -> None:
         assert name in pinned, f"{name} is outside the population the fence covers"
 
 
-def test_the_orchestrating_gates_pin_before_they_spawn() -> None:
+def test_every_entry_that_spawns_a_child_redirects_the_temp_root_first() -> None:
     """The entries that spawn other scripts pin the root for the whole tree.
 
     perf_all.py and eval_all.py create no scratch of their own, so the scan above cannot
@@ -173,13 +216,39 @@ def test_the_orchestrating_gates_pin_before_they_spawn() -> None:
     a scratch-root problem. Run from a normal shell, the same ``cargo test`` succeeded.
 
     The scan above could not catch it because that script creates no temporary root
-    itself; it delegates to ``run_bounded``. Any script that only *spawns* belongs on
-    this list, so the list is the place to look when a new gate appears.
+    itself; it delegates to ``run_bounded``. That sentence -- "any script that only
+    *spawns* belongs on this list" -- was true, and the list held four of forty-five.
+
+    P-378: the population now comes from the files, the way the other scan in this module
+    already does it. ``run_bounded`` pins the root internally (proved by
+    ``test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree``), so an
+    entry satisfies this by pinning itself OR by delegating. Measured 2026-10-30: the
+    ambient temp root resolved to ``core/`` and thirteen entries did neither.
     """
 
-    for name in GATE_ENTRIES:
-        source = (SCRIPTS / name).read_text(encoding="utf-8")
-        assert "pin_scratch_root(" in source, f"{name} spawns children unpinned"
+    spawners = _spawner_scan()
+    unpinned: list[str] = []
+    for name in spawners:
+        path = next(root / name for root in SCRIPT_ROOTS if (root / name).exists())
+        source = path.read_text(encoding="utf-8")
+        if "pin_scratch_root(" in source or "run_bounded(" in source:
+            continue
+        unpinned.append(name)
+    assert not unpinned, f"entries spawn children without pinning the temp root: {unpinned}"
+
+    # Non-vacuity: a population that shrank to nothing would pass the line above, and the
+    # entry every earlier version of this fence could not see must be on it.
+    assert len(spawners) >= 35, f"the scan only found {len(spawners)}: {sorted(spawners)}"
+    for name in ("shell_cargo_test.py", "verify_tree.py", "perf_all.py"):
+        assert name in spawners, f"{name} spawns children directly and must be in the population"
+    # `eval_all.py` is the entry this predicate CANNOT see, and saying so is the point:
+    # it runs its evaluations through `sora.evaluation`'s own runner, so it has no spawn
+    # call site of its own. It is named explicitly, with the reason, and it still pins --
+    # the list is exceptions-with-reasons now, not the population.
+    eval_all = (SCRIPTS / "eval_all.py").read_text(encoding="utf-8")
+    assert "pin_scratch_root(" in eval_all, (
+        "eval_all.py spawns through the evaluation runner, so the scan cannot see it"
+    )
     assert (SCRIPTS / "_scratch_root.py").exists() is False, (
         "the pin has one home: sora.scratch, not a second copy inside core/scripts"
     )

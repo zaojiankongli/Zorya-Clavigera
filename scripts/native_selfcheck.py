@@ -653,6 +653,12 @@ def kill_tree(pid: int) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     _require_windows()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(

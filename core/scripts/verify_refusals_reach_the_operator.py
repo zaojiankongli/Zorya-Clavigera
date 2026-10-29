@@ -217,6 +217,12 @@ REQUIRED = {
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     tail = tail_lines()
     print(f"CORE_TAIL_LINES = {tail} (read from core_process.rs)\n")
     shutil.rmtree(ROOT, ignore_errors=True)

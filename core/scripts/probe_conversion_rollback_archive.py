@@ -124,6 +124,12 @@ def open_plaintext(path: pathlib.Path) -> int | None:
 
 
 def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     sys.path.insert(0, str(REPO / "core" / "src"))
     shutil.rmtree(ROOT, ignore_errors=True)
     data_dir = ROOT / "data"

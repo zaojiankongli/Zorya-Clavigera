@@ -73,6 +73,12 @@ def _env(api_base: str, token_base: str) -> dict[str, str]:
 
 
 async def main() -> int:
+    # P-378: this script spawns children, and on this machine
+    # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
+    # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
+    from sora.scratch import pin_scratch_root
+
+    pin_scratch_root()
     sys.path.insert(0, str(REPO / "tests"))
     sys.path.insert(0, str(REPO / "core" / "src"))
     from qq_fake_server import QqFakeServer, c2c_event
