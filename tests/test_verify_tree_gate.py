@@ -650,6 +650,95 @@ def test_only_the_partial_tiers_print_a_disclaimer() -> None:
             f"{tier} is partial and must say what it did not run"
         )
 
+def test_allow_skips_says_what_it_accepted(monkeypatch, capsys) -> None:
+    """P-375: `--allow-skips` dropped the partial verdict instead of recording it.
+
+    `classify` already answers "partial" when a gate prints its own skip marker (P-321).
+    main() then read `verdict == "partial" and "--allow-skips" not in sys.argv`, so with
+    the flag the verdict went nowhere: no name, no count, no line. The run ended on
+    `VERIFY_TREE_LINT_OK` and the skipped work was recorded only in the operator's
+    memory of having typed the flag. Measured 2026-10-30 with a stub gate that prints
+    `PROBE_GATE_SKIPPED` and exits 0.
+    """
+
+    module = _module()
+    stub = [("probe_skipping_gate", [sys.executable, "-c", "print('PROBE_GATE_SKIPPED')"])]
+    monkeypatch.setattr(module, "LIGHT", stub)
+
+    # without the flag a partial gate is fatal, and says so -- no green marker
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light"])
+    assert module.main() == 1
+    out = capsys.readouterr().out
+    assert "VERIFY_TREE_PARTIAL" in out, out
+    assert "VERIFY_TREE_LINT_OK" not in out, "a partial run must not print the tier's green"
+
+    # with the flag it is accepted -- but NAMED, counted, and printed above the verdict
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light", "--allow-skips"])
+    assert module.main() == 0
+    out = capsys.readouterr().out
+    assert "accepted: 1 gate(s) skipped work under --allow-skips" in out, out
+    assert "probe_skipping_gate" in out, "the accepted skip must name the gate"
+    assert out.index("accepted:") < out.index("VERIFY_TREE_LINT_OK"), (
+        "P-286's rule: a condition printed under the green reads as a footnote"
+    )
+
+
+def test_a_red_run_still_reports_the_unverified_perf_steps(monkeypatch, capsys) -> None:
+    """P-375: the perf accounting was the THIRD rung of an elif chain, so it was skipped.
+
+    With a `--perf` step that classified as "partial" and no `--allow-skips`, the second
+    rung matched and `count_unverified` was never called -- the run went red without the
+    "N perf step(s) skipped" line. P-286 moved that line ABOVE the verdict precisely
+    because "when the run is red ... the most useful number in the output was conditional
+    on the one thing that was not true". This is that condition, back again.
+
+    Negative control: with the old chain, `counted` stays empty and the line is absent.
+    """
+
+    module = _module()
+    counted: list[str] = []
+
+    def fake_count_unverified(report_path, started_at):  # noqa: ANN001, ARG001
+        counted.append("counted")
+        return (2, 1)
+
+    monkeypatch.setattr(module, "count_unverified", fake_count_unverified)
+    monkeypatch.setattr(
+        module, "LIGHT", [("probe_gate", [sys.executable, "-c", "print('PROBE_GATE_OK')"])]
+    )
+    monkeypatch.setattr(
+        module,
+        "PERF",
+        [("perf_all_quick", [sys.executable, "-c", "print('PERF_MEMBER_SKIPPED')"])],
+    )
+    monkeypatch.setattr(sys, "argv", ["verify_tree.py", "--light", "--perf"])
+
+    assert module.main() == 1, "a partial perf step without --allow-skips is fatal"
+    out = capsys.readouterr().out
+    assert counted, "the perf accounting must still be reached on a red run"
+    assert "unverified: 2 perf step(s) skipped by the quick profile, 1 of them gating" in out, out
+    assert "VERIFY_TREE_LINT_OK" not in out
+
+
+def test_light_is_a_subset_of_gates() -> None:
+    """P-374 §7 left this open: the `--light` note counts `GATES` minus `LIGHT`.
+
+    That sentence is only true if `LIGHT` is a subset of `GATES`, and nothing asserted it.
+    `LIGHT = [GATES[0]]` makes it true today by position -- but the note would keep
+    printing a confident number if that stopped being the case (a step added to LIGHT that
+    is not a gate is invisible to "the other N gate(s)").
+    """
+
+    module = _module()
+    gate_names = {name for name, _argv in module.GATES}
+    light_names = {name for name, _argv in module.LIGHT}
+    assert light_names, "the light tier must run at least one step"
+    assert light_names <= gate_names, (
+        "LIGHT is not a subset of GATES, so 'the other N gate(s)' in the --light note"
+        f" counts something that is not in GATES: {sorted(light_names - gate_names)}"
+    )
+
+
 
 
 

@@ -418,6 +418,7 @@ def main() -> int:
 
     failed: list[str] = []
     partial: list[str] = []
+    accepted: list[str] = []  # P-375: skipped work the operator's flag let through
     unverified = (0, 0)
     # P-370: the tree never said how long it took, so every claim about its cost was a
     # memory ("~25 min", "this adds ~29 s"). A gate that decides whether a change is
@@ -453,9 +454,22 @@ def main() -> int:
             print(f"   ! full output: {log}", flush=True)
             for line in failure_detail(stdout):
                 print("   ! " + line, flush=True)
-        elif verdict == "partial" and "--allow-skips" not in sys.argv:
-            partial.append(detail)
-        elif name == "perf_all_quick":
+        elif verdict == "partial":
+            # P-375: this was `verdict == "partial" and "--allow-skips" not in sys.argv`,
+            # so the flag did not ACCEPT the skip -- it DROPPED the verdict. Nothing
+            # recorded the gate, nothing counted it, and the run ended on the tier's
+            # green marker: the only trace of work nobody did was the operator's
+            # memory of passing the flag. The perf group has had a named line for this
+            # since P-286 ("unverified: ... this run did not exercise them"); the
+            # operator's own flag had none.
+            (accepted if "--allow-skips" in sys.argv else partial).append(detail)
+
+        # P-375: pulled out of the elif chain, where it was the third rung. With a
+        # `--perf` step that came back "partial" and no --allow-skips, the second rung
+        # matched and this one was never reached, so the run went red WITHOUT the
+        # "N perf step(s) skipped" count -- the one line P-286 moved above the verdict
+        # precisely because a red run needs it most.
+        if name == "perf_all_quick" and verdict != "fail":
             unverified = count_unverified(REPORT, started_at)
 
     print()
@@ -474,6 +488,13 @@ def main() -> int:
         print(
             f"unverified: {unverified[0]} perf step(s) skipped by the quick profile,"
             f" {gating} of them gating -- this run did not exercise them"
+        )
+    if accepted:
+        # P-375: same placement rule as the line above (P-286) -- above the verdict, so
+        # it reads as a condition of the green rather than a footnote under it.
+        print(
+            f"accepted: {len(accepted)} gate(s) skipped work under --allow-skips"
+            f" ({', '.join(accepted)}) -- this run did not exercise them"
         )
     if failed:
         print("VERIFY_TREE_FAIL " + ", ".join(failed))
