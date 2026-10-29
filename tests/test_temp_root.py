@@ -124,11 +124,21 @@ def _scratch_scan() -> tuple[list[str], list[str]]:
         ]
         if not ambient:
             continue
-        if "pin_scratch_root(" in source:
+        if any(route in source for route in PIN_ROUTES):
             pinned.append(script.name)
         else:
             offenders.append(script.name)
     return offenders, pinned
+
+
+#: Routes that pin THIS process before it creates anything (P-379: the composed route is
+#: strictly stronger than the bare call, and leaving it out read thirteen upgraded
+#: entries as unpinned).
+PIN_ROUTES = ("pin_scratch_root_or_force(", "pin_scratch_root(")
+#: The spawner fence also accepts `run_bounded`, which pins -- but only for its own
+#: child, and only after this process may already have created scratch. That is enough
+#: there (the child inherits the root) and not enough for `_scratch_scan`.
+CHILD_PIN_ROUTES = PIN_ROUTES + ("run_bounded(",)
 
 
 def _spawns_child(tree) -> bool:
@@ -231,7 +241,7 @@ def test_every_entry_that_spawns_a_child_redirects_the_temp_root_first() -> None
     for name in spawners:
         path = next(root / name for root in SCRIPT_ROOTS if (root / name).exists())
         source = path.read_text(encoding="utf-8")
-        if "pin_scratch_root(" in source or "run_bounded(" in source:
+        if any(route in source for route in CHILD_PIN_ROUTES):
             continue
         unpinned.append(name)
     assert not unpinned, f"entries spawn children without pinning the temp root: {unpinned}"

@@ -211,3 +211,37 @@ def force_scratch_outside(repo_root: Path | None = None) -> Path | None:
         tempfile.tempdir = str(resolved)
         return resolved
     return None
+
+def pin_scratch_root_or_force(repo_root: Path | None = None) -> Path | None:
+    """Pin, fall back to the no-probe root, and speak only if BOTH gave up (P-379).
+
+    `pin_scratch_root` probes every candidate base, so it can give up -- its own docstring
+    records a shell-launched child where every candidate answered PermissionError -- and
+    its `None` means "nothing changed", which every caller read as "proceed". The child
+    then inherits a temp root inside the worktree and nothing anywhere says so. Only three
+    of the forty-odd entries ever asked `scratch_root_is_worktree` afterwards.
+
+    `acceptance_smoke.py` had the working sequence written out by hand -- pin, force,
+    check -- and this is that sequence, once, for the entries that only need the outcome.
+    Unlike that copy it does not force when the pin already worked, so a healthy machine
+    keeps the probed root instead of being moved a second time.
+
+    `None` is returned only when the profile directory is unusable too -- and then one
+    line is printed, because that is the case the caller must not ignore. It stays quiet
+    on a healthy run: P-201 measured that a warning on a run whose own checks had passed
+    turned the script into exit 1 under PowerShell, which is how a guard breaks a runner.
+    """
+
+    root = pin_scratch_root(repo_root)
+    if not scratch_root_is_worktree(repo_root):
+        return root
+    forced = force_scratch_outside(repo_root)
+    if not scratch_root_is_worktree(repo_root):
+        return forced
+    print(
+        "SCRATCH_ROOT_IN_WORKTREE: no temp base outside the repository accepts writes,"
+        " not even the profile directory -- this run's temporary files land in the"
+        " worktree and are only removed if its cleanup succeeds",
+        file=sys.stderr,
+    )
+    return None

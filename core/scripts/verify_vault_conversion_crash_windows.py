@@ -307,9 +307,12 @@ def main() -> int:
     # P-378: this script spawns children, and on this machine
     # `tempfile.gettempdir()` resolves to `core/` (measured) -- the child inherits
     # TEMP/TMP, so the redirect has to happen before anything is created or spawned.
-    from sora.scratch import pin_scratch_root
+    # P-379: `or_force` also covers the case the probing pin cannot -- it returns None
+    # when every candidate base refuses the probe write, and that used to be read here
+    # as "proceed".
+    from sora.scratch import pin_scratch_root_or_force
 
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     try:
         import sqlcipher3  # noqa: F401
     except Exception:  # noqa: BLE001 - any import failure means "not available"

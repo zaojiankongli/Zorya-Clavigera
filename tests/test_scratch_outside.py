@@ -6,7 +6,7 @@
 
 WARNING 走 stderr，而 PowerShell 把子进程的 stderr 当成失败的原生命令——于是
 **两个自身检查都通过的脚本以 exit 1 结束**（`acceptance_smoke.py`、`e2e_ui_packaged.py`）。
-exit 1 结束**（`acceptance_smoke.py`、`e2e_ui_packaged.py`）。这一片加 `force_scratch_outside()`：
+这一片加 `force_scratch_outside()`：
 **不探测**，直接在用户目录下建一个仓库外的目录并装进 TMP/TEMP/TMPDIR + `tempfile.tempdir`。
 """
 
@@ -18,6 +18,7 @@ from pathlib import Path
 
 import pytest
 
+import sora.scratch as scratch_mod
 from sora.scratch import force_scratch_outside
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -77,3 +78,77 @@ def test_both_entries_call_it_before_warning() -> None:
         warn = source.find("scratch_root_is_worktree(ROOT)")
         if warn != -1:
             assert call < warn, f"{name} warns before trying the redirect"
+
+def _stub_routes(monkeypatch, *, pin_works: bool, force_works: bool):
+    """Drive the composed pin without touching this machine's real temp root."""
+
+    calls: list[str] = []
+    state = {"in_worktree": True}
+
+    def fake_pin(repo_root=None):
+        calls.append("pin")
+        state["in_worktree"] = not pin_works
+        return Path("pinned")
+
+    def fake_force(repo_root=None):
+        calls.append("force")
+        state["in_worktree"] = not force_works
+        return Path("forced")
+
+    monkeypatch.setattr(scratch_mod, "pin_scratch_root", fake_pin)
+    monkeypatch.setattr(scratch_mod, "force_scratch_outside", fake_force)
+    monkeypatch.setattr(
+        scratch_mod, "scratch_root_is_worktree", lambda repo_root=None: state["in_worktree"]
+    )
+    return calls
+
+
+def test_a_pin_that_worked_is_not_moved_again(monkeypatch, capsys) -> None:
+    """P-379: the composed route stops at the first success, and says nothing."""
+
+    calls = _stub_routes(monkeypatch, pin_works=True, force_works=True)
+    assert scratch_mod.pin_scratch_root_or_force(ROOT) == Path("pinned")
+    assert calls == ["pin"], "a healthy pin must not be redirected a second time"
+    assert capsys.readouterr().err == ""
+
+
+def test_when_the_probing_pin_gives_up_the_forced_root_is_used(monkeypatch, capsys) -> None:
+    """P-379: `pin_scratch_root` returns None when every candidate refuses the probe.
+
+    Its docstring records that case, and None used to be the end of the story: the entry
+    proceeded and its children inherited a temp root inside the worktree.
+    """
+
+    calls = _stub_routes(monkeypatch, pin_works=False, force_works=True)
+    assert scratch_mod.pin_scratch_root_or_force(ROOT) == Path("forced")
+    assert calls == ["pin", "force"]
+    assert capsys.readouterr().err == "", "a successful fallback is not a warning"
+
+
+def test_only_a_total_failure_speaks(monkeypatch, capsys) -> None:
+    """P-379: one line, once, and only when both routes failed.
+
+    P-201 is why it is one line and not a warning on every run: stderr from a native
+    command is a failure to PowerShell, and that turned two passing scripts into exit 1.
+    """
+
+    calls = _stub_routes(monkeypatch, pin_works=False, force_works=False)
+    assert scratch_mod.pin_scratch_root_or_force(ROOT) is None
+    assert calls == ["pin", "force"]
+    err = capsys.readouterr().err
+    assert err.count("SCRATCH_ROOT_IN_WORKTREE") == 1, err
+
+
+def test_the_spawner_fence_accepts_the_composed_route() -> None:
+    """The two fences must agree about what "pinned" means (P-379).
+
+    The spawner fence in tests/test_temp_root.py accepts a source that pins. The composed
+    call is written pin_scratch_root_or_force(, which does NOT contain the substring
+    pin_scratch_root( -- so introducing it without teaching the fence read thirteen
+    entries as unpinned, which is what happened when this slice first ran.
+    """
+
+    source = (ROOT / "tests" / "test_temp_root.py").read_text(encoding="utf-8")
+    assert "pin_scratch_root_or_force(" in source, (
+        "the spawner fence does not accept the composed pin route"
+    )
