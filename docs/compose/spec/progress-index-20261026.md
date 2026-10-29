@@ -29,8 +29,8 @@ updated: 2026-10-26
 | P-200 – P-249 | 50 |
 | P-250 – P-299 | 46 |
 | P-300 – P-349 | 50 |
-| P-350 – P-399 | 31 |
-| **合计** | **380** |
+| P-350 – P-399 | 32 |
+| **合计** | **381** |
 
 ## P-0 – P-49
 
@@ -451,3 +451,4 @@ updated: 2026-10-26
 | P-378 | **上一片的边界** ✓：P-377 把门改走 `run_bounded` 之后我写下「temp-root 栅栏应该能看到它了」✓；去核对时 ✓，看到 `tests/test_te | `test_temp_root.py` | 2026-10-30 |
 | P-379 | **上一片的边界** ✓：P-378 §6「**`pin_scratch_root()` 可能放弃** ✓：返回 `None` 既可能「本来就没事」✓ 也可能「没有可用候选目录」✓ | `test_scratch_outside.py`、`test_temp_root.py` | 2026-10-30 |
 | P-380 | **出发点是上一片自己写下的边界** ✓：P-379 §6「**只改了 13 个入口** ✓：另外约 30 个 pin 的入口仍是裸 `pin_scratch_root()` ✓、 | `test_scratch_outside.py`、`test_temp_root.py` | 2026-10-30 |
+| P-381 | **为什么要这一片** ✓：P-372…P-380 改了**库**（`sora/scratch.py` ✓、`sora/subproc.py` ✓）、**48 个脚本** ✓、** | `scripts/verify_tree.py` | 2026-10-30 |
