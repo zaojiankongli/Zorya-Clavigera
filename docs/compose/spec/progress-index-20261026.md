@@ -29,8 +29,8 @@ updated: 2026-10-26
 | P-200 – P-249 | 50 |
 | P-250 – P-299 | 46 |
 | P-300 – P-349 | 50 |
-| P-350 – P-399 | 34 |
-| **合计** | **383** |
+| P-350 – P-399 | 35 |
+| **合计** | **384** |
 
 ## P-0 – P-49
 
@@ -454,3 +454,4 @@ updated: 2026-10-26
 | P-381 | **为什么要这一片** ✓：P-372…P-380 改了**库**（`sora/scratch.py` ✓、`sora/subproc.py` ✓）、**48 个脚本** ✓、** | `scripts/verify_tree.py` | 2026-10-30 |
 | P-382 | **边界** ✓：P-379 §6「**`force_scratch_outside` 的失败分支（profile 目录不可用）仍然只在测试的 stub 里出现过**」✓；它的 d | `test_env_mutation_is_restored.py`、`test_scratch_outside.py`、`test_temp_root.py` | 2026-10-30 |
 | P-383 | **边界** ✓：P-381 §4「**没跑 `verify_tree` 的全档**（23 步、实测 1374-1791 s）……**其余 11 条旅程与 `--perf` 组没跑 | — | 2026-10-30 |
+| P-384 | **出发点** ✓：P-382 §5「**`~` 下的 `sora-perf-scratch` / `Sora/scratch`：这一片没有量它们的生命周期**」✓。**量出来的东 | `test_temp_root.py` | 2026-10-30 |

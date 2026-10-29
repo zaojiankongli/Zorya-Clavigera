@@ -117,7 +117,7 @@ def run_bounded(
     # read the second as the first. Doing it here rather than in each caller is
     # deliberate: the gate scripts that forgot to pin are exactly the ones that could
     # not be relied on to remember.
-    from sora.scratch import pin_scratch_root_or_force
+    from sora.scratch import pin_scratch_root_or_force, remove_leftover
 
     scratch_root = pin_scratch_root_or_force()
 
@@ -151,31 +151,42 @@ def run_bounded(
             "TMPDIR": raw,
         }
 
-        with open(out_path, "w+b") as out_file, open(err_path, "w+b") as err_file:
-            proc = subprocess.Popen(
-                list(argv),
-                cwd=str(cwd),
-                stdout=out_file,
-                stderr=err_file,
-                env=child_env,
-                **popen_kwargs,
-            )
-            timed_out = False
-            try:
-                proc.wait(timeout=timeout_s)
-            except subprocess.TimeoutExpired:
-                timed_out = True
-                kill_tree(proc.pid)
+        try:
+            with open(out_path, "w+b") as out_file, open(err_path, "w+b") as err_file:
+                proc = subprocess.Popen(
+                    list(argv),
+                    cwd=str(cwd),
+                    stdout=out_file,
+                    stderr=err_file,
+                    env=child_env,
+                    **popen_kwargs,
+                )
+                timed_out = False
                 try:
-                    proc.wait(timeout=_DRAIN_TIMEOUT_S)
-                except subprocess.TimeoutExpired:  # pragma: no cover - OS refused the kill
-                    proc.kill()
-                    proc.wait()
-            out_file.flush()
-            err_file.flush()
-            stdout = out_path.read_bytes().decode("utf-8", errors="replace")
-            stderr = err_path.read_bytes().decode("utf-8", errors="replace")
-            returncode = proc.returncode
-        if timed_out:
-            return BoundedRun(-1, stdout, stderr, True)
-        return BoundedRun(returncode if returncode is not None else -1, stdout, stderr, False)
+                    proc.wait(timeout=timeout_s)
+                except subprocess.TimeoutExpired:
+                    timed_out = True
+                    kill_tree(proc.pid)
+                    try:
+                        proc.wait(timeout=_DRAIN_TIMEOUT_S)
+                    except subprocess.TimeoutExpired:  # pragma: no cover - OS refused the kill
+                        proc.kill()
+                        proc.wait()
+                out_file.flush()
+                err_file.flush()
+                stdout = out_path.read_bytes().decode("utf-8", errors="replace")
+                stderr = err_path.read_bytes().decode("utf-8", errors="replace")
+                returncode = proc.returncode
+            if timed_out:
+                return BoundedRun(-1, stdout, stderr, True)
+            return BoundedRun(returncode if returncode is not None else -1, stdout, stderr, False)
+        finally:
+            # P-384: `ignore_cleanup_errors=True` is required (AGENTS.md: a still-open
+            # handle made a passing run fail 30% of the time on Windows), but "ignored"
+            # is not "removed" -- `remove_leftover`'s own docstring says so. Measured
+            # 2026-10-30: this directory held 10 `sora-run-*` leftovers and 126 MB from a
+            # week of runs, because the context manager's one silent rmtree was the only
+            # thing that ever tried. The helper retries with backoff and NAMES a
+            # directory it cannot remove (SCRATCH_LEFTOVER_DIR), which is how the next
+            # accumulation stops being invisible.
+            remove_leftover(Path(raw))

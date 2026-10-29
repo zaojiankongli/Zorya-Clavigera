@@ -314,6 +314,42 @@ def test_every_entry_that_pins_also_asks_whether_the_pin_worked() -> None:
         assert name in population, f"{name} pins and must stay in the population"
 
 
+
+
+def test_run_bounded_names_a_capture_directory_it_cannot_remove(
+    monkeypatch, capsys, tmp_path
+) -> None:
+    """P-384: `ignore_cleanup_errors=True` is required, and it is not a removal.
+
+    AGENTS.md requires the flag (a still-open handle made a passing run fail 30 % of
+    the time on Windows). `remove_leftover`'s docstring adds the other half: "ignored"
+    is not "removed". Measured 2026-10-30: the profile scratch root held 10
+    `sora-run-*` leftovers and 126 MB from a week of runs -- every one of them a
+    cleanup that failed silently, because the context manager's single rmtree was the
+    only thing that ever tried.
+
+    The failure is driven by making rmtree a no-op, so the retry loop runs out and the
+    directory is named. The capture root is a tmp_path, so the leftover this test
+    creates lands inside pytest's own temporary tree.
+    """
+    import sora.scratch as scratch_mod
+    import sora.subproc as subproc
+
+    # `run_bounded` imports the pin inside its body, so the name has to be patched where
+    # it resolves -- `sora.scratch` (P-380 measured the same trap with a bare pin).
+    monkeypatch.setattr(scratch_mod, "pin_scratch_root_or_force", lambda *_a, **_k: tmp_path)
+    monkeypatch.setattr(scratch_mod.shutil, "rmtree", lambda *_a, **_k: None)
+
+    result = subproc.run_bounded(
+        [sys.executable, "-c", "print('ok')"], cwd=tmp_path, timeout_s=60
+    )
+    assert result.returncode == 0
+    err = capsys.readouterr().err
+    assert "SCRATCH_LEFTOVER_DIR" in err, err
+    named = Path(err.split("SCRATCH_LEFTOVER_DIR", 1)[1].strip())
+    assert tmp_path in named.parents, f"the named directory is not the capture one: {named}"
+
+
 def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
