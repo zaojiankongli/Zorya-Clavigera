@@ -164,6 +164,42 @@ async function main() {
       JSON.stringify(competence).slice(0, 300),
     );
 
+    // 6. The WRITE half, for the one case that needs no seeded skill: enabling something
+    //    never registered is a NO-OP, and the reply has to say so. The handler states the
+    //    rule itself -- "a no-op must stay visible: enabling something never registered is
+    //    not a success, and saying ok would make a dead control invisible" -- so `applied`
+    //    is the field that keeps a dead toggle from looking alive.
+    const enableUnknown = await call("skill.enable", { skill_id: "tea" });
+    check(
+      "skill.enable on an unknown skill is a visible no-op (applied=false, cannot claim)",
+      enableUnknown.type === "skill.state" &&
+        enableUnknown.payload?.applied === false &&
+        enableUnknown.payload?.can_claim === false &&
+        enableUnknown.payload?.needs_practice === true,
+      JSON.stringify(enableUnknown).slice(0, 400),
+    );
+
+    // 7. And disabling it is the same no-op -- not an error, and not a success.
+    const disableUnknown = await call("skill.disable", { skill_id: "tea" });
+    check(
+      "skill.disable on an unknown skill is a visible no-op too",
+      disableUnknown.type === "skill.state" &&
+        disableUnknown.payload?.applied === false &&
+        disableUnknown.payload?.can_claim === false,
+      JSON.stringify(disableUnknown).slice(0, 400),
+    );
+
+    // 8. Neither write invented a capability: the list is still empty. A no-op that
+    //    leaves a row behind would be the same lie in the database instead of the reply.
+    const afterWrites = await call("skill.list", {});
+    const before = Array.isArray(list.payload?.capabilities) ? list.payload.capabilities.length : -1;
+    const now = Array.isArray(afterWrites.payload?.capabilities) ? afterWrites.payload.capabilities.length : -2;
+    check(
+      "the no-op writes created no capability (the list did not grow)",
+      before === now && before >= 0,
+      `before=${before} now=${now}`,
+    );
+
     console.log("CORE_SKILLS_E2E_OK");
   } finally {
     proc.kill();
