@@ -382,3 +382,48 @@ def test_every_journey_is_either_in_the_tree_or_explained() -> None:
 
     in_tree_and_explained = journey_scripts & set()
     assert in_tree_and_explained == set(), "sanity"
+
+def test_two_perf_only_reasons_are_checked_not_just_written() -> None:
+    """P-368: the other reasons in JOURNEYS_PERF_ONLY are prose, and prose rots silently.
+
+    Two of them name a fact that CAN be checked, so they are:
+
+    1. `shell-packaged-journey` claims it "measures the packaged artifact, not the source
+       tree" -- so its script must actually hand Core to the journey through
+       SORA_E2E_CORE_EXE, the only channel that makes an artifact be measured.
+    2. `shell-skills-e2e` claims it "stubs the Tauri bridge ... never the handlers" -- so
+       its .mjs must NOT import coreTarget (the artifact/source switch) and must be listed
+       by the packaging gate as front-end only. If it ever learns to launch a real Core,
+       this reason is a lie and the journey belongs in the tree.
+
+    The remaining five reasons stay prose, and that gap is written down rather than
+    papered over: a reason that cannot be checked is a note, not a guard.
+    """
+
+    module = _module()
+    perf_only = module.JOURNEYS_PERF_ONLY
+    assert "shell-packaged-journey" in perf_only
+    assert "shell-skills-e2e" in perf_only
+
+    packaged = (ROOT / "core" / "scripts" / "e2e_ui_packaged.py").read_text(encoding="utf-8")
+    assert "SORA_E2E_CORE_EXE" in packaged, (
+        "the packaged member must pass the artifact to the journeys through"
+        " SORA_E2E_CORE_EXE; without it it measures the source tree and the reason for"
+        " keeping it out of the tree is false"
+    )
+
+    panel = ROOT / "shell" / "e2e" / "_skills-panel.e2e.mjs"
+    assert panel.exists(), "the skills panel journey is the subject of the second reason"
+    panel_src = panel.read_text(encoding="utf-8")
+    assert "coreTarget.mjs" not in panel_src, (
+        "the skills panel journey now launches a real Core, so \"it stubs the bridge\" is no"
+        " longer true and it belongs in JOURNEYS"
+    )
+
+    packaging_gate = (ROOT / "tests" / "test_packaged_journey_member.py").read_text(
+        encoding="utf-8"
+    )
+    assert "_skills-panel.e2e.mjs" in packaging_gate, (
+        "the packaging gate must still classify the panel journey as front-end only;"
+        " that classification is the other half of this reason"
+    )
