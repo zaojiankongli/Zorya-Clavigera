@@ -19,6 +19,17 @@ calls all close on a line that is just `);`, which is checkable by eye and does 
 depend on understanding JavaScript. If a future call does not follow that shape the
 scan sees a block that never closes and reports nothing -- the failure direction is
 "missed check", not "false red".
+
+WHY ONLY THESE TWO METHODS (P-357): `.innerText()` and `.textContent()` with empty
+parentheses can only be Playwright locator calls -- the browser-context forms are
+properties, written without parens. That is what makes a text scan safe here.
+`.getAttribute(` does NOT have that property: it is spelled identically inside
+`page.waitForFunction(() => document.querySelector(...)?.getAttribute("data-emotion"))`
+and for a locator. Measured 2026-10-29: 7 `getAttribute` calls sit inside predicates and
+**all of them are browser-context DOM reads** -- synchronous, no 30 s default, no hazard.
+Adding `.getAttribute(` to this tuple would therefore report 7 false positives and teach
+everyone to ignore the gate. A type-aware check is what that would need, and this gate is
+deliberately not that.
 """
 
 from __future__ import annotations
