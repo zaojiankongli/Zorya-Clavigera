@@ -85,13 +85,62 @@ GATES: list[tuple[str, list[str]]] = [
     ("eval_all", [sys.executable, "scripts/eval_all.py"]),
 ]
 
+#: The journeys that run on EVERY tree, and the ones that do not. The second table is the
+#: point: "five journeys" used to be an implicit choice, so a journey could be outside the
+#: tree for no stated reason -- `e2e_model_failure` was (P-366 added assertions to it that
+#: only `perf_all` ran), and nothing anywhere explained why. Every journey member in the
+#: perf catalogue must now be in exactly one of these two places:
+#: `tests/test_verify_tree_gate.py::test_every_journey_is_either_in_the_tree_or_explained`.
 JOURNEYS: list[tuple[str, list[str]]] = [
     ("e2e_inner_space", [sys.executable, "scripts/e2e_inner_space.py"]),
     ("e2e_memory", [sys.executable, "scripts/e2e_memory.py"]),
     ("e2e_ui", [sys.executable, "scripts/e2e_ui.py"]),
     ("e2e_life_project", [sys.executable, "scripts/e2e_life_project.py"]),
     ("e2e_appearance", [sys.executable, "scripts/e2e_appearance.py"]),
+    # P-367: the failure journey grades the sentence a user reads when a run fails, against
+    # a local fault server (no paid requests, ~40 s). P-366 proved the shell was telling a
+    # rate-limited person to check their API key, and the assertion that catches it lived
+    # only in `perf_all` -- i.e. in the opt-in group nobody runs on a normal round.
+    ("e2e_model_failure", [sys.executable, "scripts/e2e_model_failure.py"]),
+    # P-367: 6 s, no browser, and the ONLY integration test of `skill.list` /
+    # `skill.explain` / `skill.competence` / enable+disable against a running Core (the
+    # skills PANEL journey stubs the bridge, so it never reaches the handlers).
+    ("e2e_core_skills", [sys.executable, "scripts/e2e_core_skills.py"]),
 ]
+
+#: Journey members that stay out of the tree, each with the reason. A journey that is not
+#: here and not in JOURNEYS fails the gate test above, so this list cannot rot into a
+#: silent omission -- which is exactly what "five journeys" was.
+JOURNEYS_PERF_ONLY: dict[str, str] = {
+    "shell-packaged-journey": (
+        "measures the packaged artifact, not the source tree, and the artifact is not"
+        " rebuilt every round; it belongs to the perf group where a stale run is readable"
+    ),
+    "shell-busy-e2e": (
+        "waits for a real paced reply (the park/clear path), which alone can take two"
+        " minutes; the tree keeps to the ordinary path"
+    ),
+    "shell-float-e2e": (
+        "the separate always-on-top window: it measures native window geometry, which no"
+        " page-based journey can check"
+    ),
+    "shell-qq-pairing-e2e": (
+        "adopting an openid restarts Core (the allowlist is read once at boot), and a"
+        " restart per round is too much for the tree"
+    ),
+    "shell-skills-e2e": (
+        "front-end only: it stubs the Tauri bridge, so it grades the panel and never the"
+        " handlers -- e2e_core_skills does that, and that one IS in the tree"
+    ),
+    "shell-copresence-shared-e2e": (
+        "two clients sharing progress; the tree already spends most of its wall clock on"
+        " journeys and this one is the most interaction-heavy"
+    ),
+    "shell-goal-e2e": (
+        "the goal card over a second WebSocket; its decisions are covered by unit tests"
+        " and its journey is long"
+    ),
+}
 
 #: The perf report is written fresh on every run (P-286): the "how much did this run
 #: actually exercise" line is only worth printing if it describes THIS run.

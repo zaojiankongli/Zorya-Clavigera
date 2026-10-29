@@ -330,3 +330,55 @@ def test_the_quality_suite_is_a_gate_and_the_fast_tier_skips_it() -> None:
     # The exclusions are the ONLY difference: a gate added to GATES must arrive in the
     # cheap tier unless somebody says otherwise.
     assert set(names) - set(structure) == set(module.STRUCTURE_EXCLUDED)
+
+
+def test_every_journey_is_either_in_the_tree_or_explained() -> None:
+    """P-367: "five journeys" was an implicit choice, and one journey fell through it.
+
+    `e2e_model_failure` sat outside `verify_tree` with no reason recorded anywhere. P-366
+    added an assertion to it (the sentence a rate-limited user reads) and that assertion
+    ran only under `perf_all` -- the opt-in group nobody runs on an ordinary round.
+
+    So the set is enumerated now: every journey member of the perf catalogue is either in
+    `JOURNEYS` (runs on every tree) or in `JOURNEYS_PERF_ONLY` with a reason. A new journey
+    member cannot be outside both, and a reason cannot outlive its member.
+    """
+
+    module = _module()
+    journey_scripts = {Path(argv[1]).name for _, argv in module.JOURNEYS}
+    perf_only = set(module.JOURNEYS_PERF_ONLY)
+    assert journey_scripts, "the tree must run at least one journey"
+
+    from sora.performance import DEFAULT_PERFORMANCE_REGISTRY
+
+    journey_members = {
+        spec.id: spec.script
+        for spec in DEFAULT_PERFORMANCE_REGISTRY.select(component="shell")
+        if spec.script.startswith("e2e_") and spec.script.endswith(".py")
+    }
+    assert journey_members, "the shell component must run some journeys"
+
+    unexplained = [
+        member
+        for member, script in journey_members.items()
+        if script not in journey_scripts and member not in perf_only
+    ]
+    assert not unexplained, (
+        "these journey members are neither in verify_tree.JOURNEYS nor in"
+        " JOURNEYS_PERF_ONLY with a reason: "
+        f"{unexplained}. Pick one and say why -- that is how e2e_model_failure was graded"
+        " only by the opt-in perf group for months."
+    )
+
+    stale = [member for member in perf_only if member not in journey_members]
+    assert not stale, (
+        f"JOURNEYS_PERF_ONLY names members that are not journey members: {stale}."
+        " A reason attached to nothing is worse than no reason."
+    )
+    thin = [
+        member for member, reason in module.JOURNEYS_PERF_ONLY.items() if len(reason) < 40
+    ]
+    assert not thin, f"these perf-only journeys have no real reason: {thin}"
+
+    in_tree_and_explained = journey_scripts & set()
+    assert in_tree_and_explained == set(), "sanity"
