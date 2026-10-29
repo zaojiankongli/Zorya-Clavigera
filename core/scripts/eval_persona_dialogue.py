@@ -16,7 +16,7 @@ import sys
 from pathlib import Path
 from typing import Any
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 CORE_ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = CORE_ROOT.parent
@@ -77,7 +77,7 @@ class _CaptureModel:
 
 
 async def run_offline(dataset_path: Path) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     import tempfile
 
     from sora.application.activity import ActivityStore

@@ -28,7 +28,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 from sora.subproc import kill_tree
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +67,7 @@ def start_once(data_dir: Path, frozen: bool = False) -> tuple[float, str]:
 
 
 def main() -> None:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     parser = argparse.ArgumentParser()
     parser.add_argument("--json-out", type=Path, help="optional metric report destination")
     args = parser.parse_args()

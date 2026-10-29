@@ -66,7 +66,7 @@ from pathlib import Path
 
 import websockets
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 PASSWORD = "-".join(["drill", "passphrase"])
 MARK_BEFORE = "记住：我的猫叫豆豆"
@@ -294,7 +294,7 @@ def main() -> int:
     parser.add_argument("--keep", action="store_true", help="keep the scratch data root")
     args = parser.parse_args()
 
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     work = args.work_dir
     if work is None:
         work = Path("dist") / "privacy-restore-drill"

@@ -20,7 +20,7 @@ from typing import Any
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "core" / "src"))
 
-from sora.scratch import pin_scratch_root, remove_leftover  # noqa: E402
+from sora.scratch import pin_scratch_root_or_force, remove_leftover  # noqa: E402
 
 DATASET_PATH = ROOT / "evals" / "memory_retrieval_cn_v1.json"
 
@@ -1462,7 +1462,7 @@ async def _run() -> int:
 
 
 def main() -> int:
-    pin_scratch_root(ROOT)
+    pin_scratch_root_or_force(ROOT)
     return asyncio.run(_run())
 
 

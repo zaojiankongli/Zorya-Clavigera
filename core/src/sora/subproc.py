@@ -110,13 +110,16 @@ def run_bounded(
     # link: without it `link.exe` fails with LNK1104 trying to create
     # `lnk{...}.tmp`, which reads like a Rust build error and is not one.
     #
-    # `pin_scratch_root()` is idempotent and returns None when the ambient root is
-    # already fine, so this is a no-op on a healthy machine. Doing it here rather
-    # than in each caller is deliberate: the gate scripts that forgot to pin are
-    # exactly the ones that could not be relied on to remember.
-    from sora.scratch import pin_scratch_root
+    # `pin_scratch_root_or_force` is idempotent, and it returns None only when there
+    # is no usable base anywhere. P-379/P-380: the bare `pin_scratch_root` can give up
+    # (a shell child where every candidate answers PermissionError), and its `None`
+    # means both "nothing to do" and "no candidate worked" -- this caller used to
+    # read the second as the first. Doing it here rather than in each caller is
+    # deliberate: the gate scripts that forgot to pin are exactly the ones that could
+    # not be relied on to remember.
+    from sora.scratch import pin_scratch_root_or_force
 
-    scratch_root = pin_scratch_root()
+    scratch_root = pin_scratch_root_or_force()
 
     with tempfile.TemporaryDirectory(
         prefix="sora-run-",

@@ -18,7 +18,7 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 from sora.subproc import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,7 +32,7 @@ MARKER = "CORE_SKILLS_E2E_OK"
 
 
 def main() -> int:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     if not E2E.exists():
         print(f"{E2E} not found; nothing to run")
         print("CORE_SKILLS_E2E_SKIPPED")

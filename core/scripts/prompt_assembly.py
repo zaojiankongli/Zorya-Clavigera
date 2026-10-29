@@ -27,7 +27,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -120,7 +120,7 @@ def measure_context_builder() -> dict[str, object]:
 
 
 async def main() -> int:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     parser = argparse.ArgumentParser()
     parser.add_argument(
         "--json-out",

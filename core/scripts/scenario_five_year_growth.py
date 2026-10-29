@@ -88,9 +88,9 @@ from sqlalchemy import text
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
 
-from sora.scratch import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root_or_force  # noqa: E402
 
-pin_scratch_root(ROOT.parent)
+pin_scratch_root_or_force(ROOT.parent)
 
 from sora.cognition.encoding import (  # noqa: E402
     extract_user_assertions,

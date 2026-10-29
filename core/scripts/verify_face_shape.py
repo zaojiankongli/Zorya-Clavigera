@@ -25,7 +25,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 REPO = Path(__file__).resolve().parents[2]
 SHELL = REPO / "shell"
@@ -81,7 +81,7 @@ def main() -> int:
     # This script builds its scratch inside the worktree unless the fence is pinned
     # first (tests/test_temp_root.py). Pinned here rather than at module import so
     # importing it from a test cannot move that test's TEMP.
-    pin_scratch_root(REPO)
+    pin_scratch_root_or_force(REPO)
     if not HELPER.is_file():
         print(f"MOOD_FACE_MISSING {HELPER.relative_to(REPO)}")
         return 1

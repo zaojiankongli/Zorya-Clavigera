@@ -9,7 +9,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 from sora.subproc import kill_tree
 
 # Superseded by `frozen_smoke.py` -- `living-companion-execution-plan-20260929.md`
@@ -24,7 +24,7 @@ EXE = ROOT / "core" / "dist" / "sora-core" / "sora-core.exe"
 
 
 def main() -> int:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     if not EXE.exists():
         print(f"FAIL missing {EXE}", file=sys.stderr)
         return 1

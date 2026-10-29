@@ -14,7 +14,7 @@ from sora.cognition.store import CognitionStore, extract_user_assertions
 from sora.cognition.world import Metacognition
 from sora.ports.model import OfflineModel
 from sora.runtime.runs import RunController
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 from sora.store import apply_migrations, create_engine, dispose_engine
 
 
@@ -33,7 +33,7 @@ async def run_all() -> int:
     here for the same reason it did in `loop_lag.py` (round 43): leaving it inside
     the body meant an early abort skipped it and the engine kept the file handle.
     """
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     tmp = Path(tempfile.mkdtemp(prefix="sora-c0-eval-"))
     engine = None
     try:

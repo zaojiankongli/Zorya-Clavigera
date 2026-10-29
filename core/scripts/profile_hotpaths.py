@@ -19,7 +19,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -108,7 +108,7 @@ def report(profile: cProfile.Profile, label: str, top: int) -> None:
 
 
 async def main() -> int:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     parser = argparse.ArgumentParser()
     parser.add_argument("--top", type=int, default=18)
     args = parser.parse_args()

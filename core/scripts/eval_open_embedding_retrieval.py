@@ -22,7 +22,7 @@ import tempfile
 from pathlib import Path
 from urllib.parse import urlsplit
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
@@ -78,7 +78,7 @@ def _score_bucket(value: float | None) -> str:
 async def _run_provider(
     dataset_path: Path,
 ) -> tuple[dict[str, object], tuple[OpenRetrievalResult, ...]] | None:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     settings = embedding_settings_from_env()
     if settings is None:
         return None

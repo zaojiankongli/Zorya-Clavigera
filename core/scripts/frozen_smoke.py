@@ -25,7 +25,7 @@ from pathlib import Path
 from urllib.parse import quote
 
 from sora.ports.status import resolve_provider_status
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 from sora.subproc import kill_tree
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -88,7 +88,7 @@ def _report_staleness() -> bool:
 
 
 def main() -> int:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
 
     # `--staleness-only`: report whether the artifact contains the current
     # source, WITHOUT starting it. Fast (one directory walk), so a quick gate can

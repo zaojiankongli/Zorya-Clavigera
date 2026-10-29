@@ -20,7 +20,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 REPO_ROOT = ROOT.parent
@@ -45,7 +45,7 @@ DATASET_PATH = REPO_ROOT / "evals" / "memory_retrieval_open_cn_v1.json"
 
 
 async def run_offline(dataset: OpenMemoryRetrievalDataset) -> dict[str, object]:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     with tempfile.TemporaryDirectory(
         prefix="sora-open-retrieval-", ignore_cleanup_errors=True
     ) as raw_directory:

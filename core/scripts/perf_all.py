@@ -42,7 +42,7 @@ from sora.performance import (
 from sora.subproc import BoundedRun, run_bounded
 
 ROOT = Path(__file__).resolve().parents[1]
-from sora.scratch import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root_or_force  # noqa: E402
 
 PY = ROOT / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
@@ -130,7 +130,7 @@ def main() -> int:
     if not selected_specs:
         parser.error("the selected performance profile contains no measurements")
 
-    pinned_scratch = pin_scratch_root(ROOT.parent)
+    pinned_scratch = pin_scratch_root_or_force(ROOT.parent)
     if pinned_scratch is not None:
         print(f"scratch root redirected out of the worktree: {pinned_scratch}", flush=True)
 

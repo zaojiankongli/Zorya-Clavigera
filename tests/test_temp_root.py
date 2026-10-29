@@ -256,12 +256,62 @@ def test_every_entry_that_spawns_a_child_redirects_the_temp_root_first() -> None
     # call site of its own. It is named explicitly, with the reason, and it still pins --
     # the list is exceptions-with-reasons now, not the population.
     eval_all = (SCRIPTS / "eval_all.py").read_text(encoding="utf-8")
-    assert "pin_scratch_root(" in eval_all, (
+    assert "pin_scratch_root_or_force(" in eval_all, (
         "eval_all.py spawns through the evaluation runner, so the scan cannot see it"
     )
     assert (SCRIPTS / "_scratch_root.py").exists() is False, (
         "the pin has one home: sora.scratch, not a second copy inside core/scripts"
     )
+
+
+def _calls_named(tree, name: str) -> bool:
+    """Does this file CALL `name`? AST, so prose, comments and imports do not count."""
+
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call) and isinstance(node.func, ast.Name):
+            if node.func.id == name:
+                return True
+    return False
+
+
+#: The library is in here too: `sora.subproc.run_bounded` pins before it captures a
+#: child's output, and it is the one pin that covers every bounded gate.
+PIN_SCAN_ROOTS = (*SCRIPT_ROOTS, REPO_ROOT / "core" / "src" / "sora")
+
+
+def test_every_entry_that_pins_also_asks_whether_the_pin_worked() -> None:
+    """P-380: `pin_scratch_root` returns None for two different situations, by design.
+
+    Its docstring says so: None means both "nothing to do" and "no candidate could be
+    used", and a caller that must know asks `scratch_root_is_worktree` afterwards. Before
+    this fence, 36 of the 39 files that pin never asked -- they read None as "proceed",
+    which is exactly the reading the docstring warns about, and the scratch then lands
+    in the worktree with nothing saying so.
+
+    Two routes satisfy it: the composed `pin_scratch_root_or_force` (falls back to the
+    no-probe root, and speaks only when both fail), or asking the question yourself.
+    """
+
+    population: list[str] = []
+    silent: list[str] = []
+    for root in PIN_SCAN_ROOTS:
+        for script in sorted(root.glob("*.py")):
+            tree = ast.parse(script.read_text(encoding="utf-8"))
+            pins_bare = _calls_named(tree, "pin_scratch_root")
+            pins_composed = _calls_named(tree, "pin_scratch_root_or_force")
+            if not (pins_bare or pins_composed):
+                continue
+            population.append(script.name)
+            if pins_composed or _calls_named(tree, "scratch_root_is_worktree"):
+                continue
+            silent.append(script.name)
+    assert not silent, f"these entries pin and never ask whether it worked: {silent}"
+
+    # Non-vacuity: the population is the whole point, and the entries that were silent
+    # before this slice must be on it.
+    assert len(population) >= 45, f"the scan only found {len(population)}: {population}"
+    for name in ("perf_all.py", "first_token.py", "eval_all.py", "verify_qq_channel.py"):
+        assert name in population, f"{name} pins and must stay in the population"
 
 
 def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree(
@@ -303,14 +353,30 @@ def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree
     # Redirect the pin at the writable directory so this test never writes into
     # the worktree itself -- otherwise cleaning up is the same problem again.
     #
-    # `run_bounded` imports `pin_scratch_root` inside the function body, so the
-    # module attribute does not exist on `sora.subproc`; the import resolves from
-    # `sora.scratch`, which is what has to be patched.
+    # `run_bounded` imports the pin inside the function body, so the module attribute
+    # does not exist on `sora.subproc`; the import resolves from `sora.scratch`, which
+    # is what has to be patched.
+    #
+    # P-380: patching the BARE name stopped having any effect the moment `run_bounded`
+    # moved to the composed route, and the failure was not a red stub -- it was the real
+    # pin running: TEMP/TMP/TMPDIR were left pointing at the profile scratch root for
+    # every later test in this process, and four tests further down the guard test's
+    # negative control found nothing left to leak. Both names are stubbed, and the
+    # assertion below fails if the call site is renamed again.
     pinned = outside / "pinned"
     pinned.mkdir(parents=True, exist_ok=True)
     import sora.scratch as scratch_mod
 
-    monkeypatch.setattr(scratch_mod, "pin_scratch_root", lambda *_a, **_k: pinned)
+    stub = lambda *_a, **_k: pinned  # noqa: E731
+    monkeypatch.setattr(scratch_mod, "pin_scratch_root", stub)
+    monkeypatch.setattr(scratch_mod, "pin_scratch_root_or_force", stub)
+    subproc_source = (REPO_ROOT / "core" / "src" / "sora" / "subproc.py").read_text(
+        encoding="utf-8"
+    )
+    assert "from sora.scratch import pin_scratch_root_or_force" in subproc_source, (
+        "the pin call in run_bounded was renamed again: the stub above is a silent"
+        " no-op, and the real call pollutes this process's temp root"
+    )
 
     captured: list[str | None] = []
     real_tempdir = tempfile.TemporaryDirectory

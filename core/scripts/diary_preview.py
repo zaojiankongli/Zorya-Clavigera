@@ -27,7 +27,7 @@ from pathlib import Path
 from typing import Any
 
 # The preview builds its own databases; keep temp files out of the repo.
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 #: Three facts a real day could produce. They are ordinary on purpose: the
 #: ruler's examples are small, specific moments, not achievements.
@@ -136,7 +136,7 @@ def _render(drafts: list[dict[str, Any]], out: Path) -> None:
 
 
 def main() -> int:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--count", type=int, default=3, help="how many drafts (requests)")
     parser.add_argument(

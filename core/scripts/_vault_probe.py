@@ -14,7 +14,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -29,7 +29,7 @@ async def main() -> None:
     either path -- measured 2026-10-18, this probe left `sora-vault-*` behind
     every time it ran.
     """
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     tmp = Path(tempfile.mkdtemp(prefix="sora-vault-"))
     try:
         await _measure(tmp)

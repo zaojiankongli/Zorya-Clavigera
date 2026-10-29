@@ -18,7 +18,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -85,7 +85,7 @@ async def main() -> None:
     # the guard reported "usable" and never fired. It was a guard that could not
     # fail, which is worse than no guard. The real failure this script hits is
     # documented at the 20000-row insert below, where it actually happens.
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     from sora.config import resolve_paths
     from sora.continuity.lineage import LineageRegistry
     from sora.continuity.migration import prepare_migration

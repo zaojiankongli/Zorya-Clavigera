@@ -34,7 +34,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from sora.scratch import pin_scratch_root
+from sora.scratch import pin_scratch_root_or_force
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "src"))
@@ -64,7 +64,7 @@ def _facts_sqlite_runtime() -> dict[str, object]:
 
 
 def _facts_pysqlcipher3() -> dict[str, object]:
-    pin_scratch_root()
+    pin_scratch_root_or_force()
     try:
         import pysqlcipher3.dbapi2 as scp3  # type: ignore[import-not-found]
     except ImportError:

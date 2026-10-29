@@ -14,7 +14,7 @@ from sora.evaluation import (  # noqa: E402
     EVALUATION_REGISTRY,
     run_evaluations,
 )
-from sora.scratch import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root_or_force  # noqa: E402
 
 
 def _console_safe(value: str) -> str:
@@ -30,7 +30,7 @@ def _brief_failure(value: str) -> str:
 
 
 def main() -> int:
-    pinned_scratch = pin_scratch_root(ROOT.parent)
+    pinned_scratch = pin_scratch_root_or_force(ROOT.parent)
     if pinned_scratch is not None:
         print(f"scratch root redirected out of the worktree: {pinned_scratch}", flush=True)
 

@@ -39,9 +39,9 @@ _RESULT = re.compile(r"test result: \w+\. (\d+) passed; (\d+) failed")
 # `tests/test_temp_root.py`'s predicate gate did not catch this script because it
 # only looks for a script that creates a temporary root *itself*; this one
 # delegates that to `run_bounded`, which the predicate does not follow.
-from sora.scratch import pin_scratch_root  # noqa: E402
+from sora.scratch import pin_scratch_root_or_force  # noqa: E402
 
-pin_scratch_root()
+pin_scratch_root_or_force()
 
 
 
