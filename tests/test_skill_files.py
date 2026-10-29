@@ -926,6 +926,13 @@ async def test_enable_reports_a_no_op_instead_of_a_false_success(
     out = await ledger.set_skill_enabled("never-learned", enabled=True)
     assert out["applied"] is False and out["updated"] == 0
     assert out["can_claim"] is False
+    # P-360: `needs_practice` is TRUE here, and that is ambiguous rather than wrong:
+    # there is no capability row at all, so "she needs to practise it" reads oddly next
+    # to "nothing was registered". Nothing in the product renders this field yet (the
+    # shell does not read it), so this assertion PINS the current behaviour instead of
+    # endorsing it -- the person who builds the surface that shows it should decide what
+    # the combination means. See docs/compose/spec/skills-reachability-20261029.md.
+    assert out["needs_practice"] is True
 
 
 async def test_skill_enable_and_disable_are_symmetric_ipc_commands(

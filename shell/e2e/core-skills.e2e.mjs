@@ -9,6 +9,15 @@
 // No browser, no vite, no page: these are protocol contracts, and a page would only add
 // ways for the check to fail for a reason that is not the contract.
 //
+// WHY THERE IS NO "enabled skill" CASE HERE (measured 2026-10-29): the only production
+// writer of a capability is the `skill_write` MODEL TOOL (capability/tools.py:438 ->
+// skill_files.py:280 -> upsert_skill_capability). No IPC command creates one, and with
+// zero Provider no model ever calls that tool, so over the wire the ONLY reachable
+// answer is the no-op below. The success branch is covered one layer down, by unit
+// tests that drive the tool and then enable it (test_skill_files.py: skill_write
+// registers the skill so competence can ever be earned). Writing that case here would
+// mean faking a capability through a command that does not exist.
+//
 // Usage: node e2e/core-skills.e2e.mjs   (needs core/.venv or a packaged Core via
 // SORA_E2E_CORE_EXE and coreTarget.mjs)
 import { spawn } from "node:child_process";
