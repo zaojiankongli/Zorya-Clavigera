@@ -84,6 +84,8 @@ JOURNEYS: list[tuple[str, list[str]]] = [
 #: The perf report is written fresh on every run (P-286): the "how much did this run
 #: actually exercise" line is only worth printing if it describes THIS run.
 REPORT = ROOT / "dist" / "perf-suite-quick.json"
+#: Where a failing gate's full output is kept (P-349).
+FAILURE_DIR = ROOT / "dist" / "verify-failures"
 
 PERF: list[tuple[str, list[str]]] = [
     (
@@ -269,6 +271,19 @@ def main() -> int:
         verdict, detail = classify(name, result.returncode, stdout)
         if verdict == "fail":
             failed.append(detail)
+            # P-349: keep the WHOLE output. Measured 2026-10-29: `e2e_inner_space` pass
+            # 5/5 on its own and fail 2/5 inside this script, and every time the only
+            # evidence left on screen was its final marker -- so the next run could only
+            # be repeated blindly. A red gate that cannot be diagnosed is not worth
+            # running twice.
+            log = FAILURE_DIR / f"{name}.log"
+            log.parent.mkdir(parents=True, exist_ok=True)
+            log.write_text(
+                f"gate: {name}\nargv: {argv}\nreturncode: {result.returncode}\n\n"
+                f"--- stdout ---\n{stdout}\n--- stderr ---\n{result.stderr or ''}\n",
+                encoding="utf-8",
+            )
+            print(f"   ! full output: {log}", flush=True)
             for line in failure_detail(stdout):
                 print("   ! " + line, flush=True)
         elif verdict == "partial" and "--allow-skips" not in sys.argv:

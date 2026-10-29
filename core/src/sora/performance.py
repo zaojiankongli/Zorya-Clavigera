@@ -556,7 +556,14 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
         PerformanceSpec(
             "shell-packaged-journey",
             "e2e_ui_packaged.py",
-            "every browser journey runs against the packaged Core, not the source tree",
+            # P-348: "every browser journey" was FALSE when P-346 wrote it -- goal, float,
+            # copresence and vault_privacy are not here. Enumerating is longer but it is
+            # the only form that cannot quietly become a lie; adding a journey now shows
+            # up as a one-line diff in the description.
+            (
+                "settings/memory/appearance/inner-space/projects/model-failure/busy/QQ"
+                " journeys run against the packaged Core"
+            ),
             "shell",
             True,
             True,

@@ -58,6 +58,14 @@ JOURNEYS = (
     # the kind of thing that rots unnoticed: its own docstring records a heading the
     # shell had stopped rendering for weeks while `ui.e2e.mjs` stayed green.
     ("model_failure", ROOT / "core" / "scripts" / "e2e_model_failure.py"),
+    # P-348: two more that exercise CORE behaviour rather than shell layout, measured to
+    # pass against the artifact by hand before being wired in here:
+    #   busy         -> the deferred/busy path (what P-315/P-331 fixed)
+    #   qq_pairing   -> the gateway claim/pairing/restart path
+    # A packaged Core that behaved differently on these would be a defect the source-tree
+    # gates could never show -- which is the whole reason this member exists.
+    ("busy", ROOT / "core" / "scripts" / "e2e_busy.py"),
+    ("qq_pairing", ROOT / "core" / "scripts" / "e2e_qq_pairing.py"),
 )
 
 
