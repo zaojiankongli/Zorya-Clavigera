@@ -306,3 +306,27 @@ def test_the_structure_tier_can_never_claim_a_full_green() -> None:
     assert "VERIFY_TREE_OK" not in partial_tier, (
         "a tier that did not run pytest must not print the full-green marker"
     )
+
+def test_the_quality_suite_is_a_gate_and_the_fast_tier_skips_it() -> None:
+    """P-353: 835 quality cases had no gate at all until this one.
+
+    Measured 2026-10-29: `eval_all.py` appeared in neither `verify_tree` nor `perf_all`,
+    so the entire offline quality axis (C0 Chinese, C1 retrieval/memory quality, C2-C5
+    contracts, M1 persona dialogue) ran only when somebody remembered. Running it takes
+    152 s, which is why it is a full-tree gate and not part of the ~100 s tier -- but
+    that exclusion has to be a named decision, not a side effect.
+    """
+
+    module = _module()
+
+    names = [name for name, _argv in module.GATES]
+    assert "eval_all" in names, "the quality suite must be a gate"
+    assert "pytest" in names
+
+    structure = [name for name, _argv in module.structure_gates()]
+    assert "eval_all" not in structure, "the structural tier promises ~100 s"
+    assert "pytest" not in structure
+    assert len(structure) < len(module.GATES)
+    # The exclusions are the ONLY difference: a gate added to GATES must arrive in the
+    # cheap tier unless somebody says otherwise.
+    assert set(names) - set(structure) == set(module.STRUCTURE_EXCLUDED)

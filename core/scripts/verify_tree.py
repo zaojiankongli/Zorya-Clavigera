@@ -71,6 +71,18 @@ GATES: list[tuple[str, list[str]]] = [
         "vault_conversion_crash_windows",
         [sys.executable, "scripts/verify_vault_conversion_crash_windows.py"],
     ),
+    # P-353: 152 s, and until this line the 835 quality cases it runs had NO gate at
+    # all -- `eval_all.py` appeared in neither `verify_tree` nor `perf_all`, so the
+    # whole offline quality axis (C0 Chinese, C1 retrieval/memory quality, C2-C5
+    # contracts, M1 persona dialogue) was measured only when somebody remembered.
+    # Measured 2026-10-29: 17 evaluations, 13 pass, 4 skipped for provider opt-in,
+    # 835 cases passed, 0 failed, 152.3 s.
+    #
+    # The provider evaluations stay skipped here on purpose: they need real keys, and
+    # a gate that silently needs a secret is a gate that reddens every machine that
+    # does not have one. `EVAL_ALL_NOTHING_RAN` (exit 1) is what keeps "all skipped"
+    # from reading as a pass.
+    ("eval_all", [sys.executable, "scripts/eval_all.py"]),
 ]
 
 JOURNEYS: list[tuple[str, list[str]]] = [
@@ -238,6 +250,18 @@ def count_unverified(report_path: Path, started_at: float) -> tuple[int, int]:
     return (len(skipped), len(gating))
 
 
+#: Gates too slow to belong in the ~100 s structural tier. P-353: `eval_all` joined this
+#: set the moment it became a gate (152 s) -- the tier promises ~100 s, and a gate added
+#: to GATES must not silently break a promise printed in its own verdict.
+STRUCTURE_EXCLUDED = frozenset({"pytest", "eval_all"})
+
+
+def structure_gates() -> list[tuple[str, list[str]]]:
+    """The gates the `--structure` tier runs: everything fast enough to be worth it."""
+
+    return [gate for gate in GATES if gate[0] not in STRUCTURE_EXCLUDED]
+
+
 def main() -> int:
     """Run the selected gates and say plainly what happened."""
 
@@ -250,7 +274,7 @@ def main() -> int:
         # structural half" rather than "the gate list minus the journeys" (`--fast`,
         # which still pays for pytest). The four boot/gateway/vault gates added in
         # P-328/P-329 cost ~19 s together -- they were never what made this slow.
-        selected = [gate for gate in GATES if gate[0] != "pytest"]
+        selected = structure_gates()
     elif "--fast" in sys.argv:
         selected = list(GATES)
     else:
@@ -311,7 +335,7 @@ def main() -> int:
         return 1
     print(verdict_marker(count=len(selected), structure_only=structure_only))
     if structure_only:
-        print("NOT a full green: pytest and the browser journeys were NOT run.")
+        print("NOT a full green: pytest, eval_all, and the browser journeys were NOT run.")
         print("This run checked lint, docs, the shell build, and the boot/gateway/vault paths.")
     return 0
 
