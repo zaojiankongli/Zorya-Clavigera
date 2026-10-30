@@ -350,6 +350,70 @@ def test_run_bounded_names_a_capture_directory_it_cannot_remove(
     assert tmp_path in named.parents, f"the named directory is not the capture one: {named}"
 
 
+def _env_keys(value, local_dicts: dict):
+    """The environment names this expression sets, or None when it cannot be told.
+
+    Resolves `**name` spreads against dict literals assigned in the same function,
+    because the hostile environment is written that way:
+    `env={**os.environ, **hostile, "SORA_TEST_SCRATCH_GUARD": "off"}`. A `**os.environ`
+    spread adds nothing (the child inherits it anyway) and is skipped.
+    """
+
+    if isinstance(value, ast.Dict):
+        keys: set[str] = set()
+        for key, spread in zip(value.keys, value.values, strict=True):
+            if key is None:
+                inner = _env_keys(spread, local_dicts)
+                if inner is not None:
+                    keys |= inner
+            elif isinstance(key, ast.Constant) and isinstance(key.value, str):
+                keys.add(key.value)
+        return keys
+    if isinstance(value, ast.Name) and value.id in local_dicts:
+        return _env_keys(local_dicts[value.id], local_dicts)
+    return None
+
+
+def _hostile_child_envs() -> tuple[list[str], list[str]]:
+    """(population, offenders) for env dicts handed to a child process.
+
+    P-386: the population is derived from the files. A test belongs to it when a call
+    passes `env=` a mapping that sets TEMP or TMP -- i.e. when it is deciding a CHILD's
+    ambient temp root.
+    """
+
+    # A test can hand a hostile env to more than one child, so both lists are keyed to
+    # name each test once -- the message is read by a person.
+    population: dict[str, None] = {}
+    offenders: dict[str, None] = {}
+    for path in sorted((REPO_ROOT / "tests").rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        for fn in ast.walk(tree):
+            if not isinstance(fn, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                continue
+            local_dicts = {
+                stmt.targets[0].id: stmt.value
+                for stmt in ast.walk(fn)
+                if isinstance(stmt, ast.Assign)
+                and len(stmt.targets) == 1
+                and isinstance(stmt.targets[0], ast.Name)
+                and isinstance(stmt.value, ast.Dict)
+            }
+            for node in ast.walk(fn):
+                if not isinstance(node, ast.Call):
+                    continue
+                for keyword in node.keywords:
+                    if keyword.arg != "env":
+                        continue
+                    keys = _env_keys(keyword.value, local_dicts)
+                    if keys is None or not ({"TEMP", "TMP"} & keys):
+                        continue
+                    where = f"{path.name}::{fn.name}"
+                    population[where] = None
+                    if "TMPDIR" not in keys:
+                        offenders[where] = None
+    return list(population), list(offenders)
+
 def test_a_hostile_ambient_root_also_overrides_tmpdir() -> None:
     """P-385: CPython checks TMPDIR before TEMP, and `run_bounded` sets it for its child.
 
@@ -371,6 +435,45 @@ def test_a_hostile_ambient_root_also_overrides_tmpdir() -> None:
             " verify_tree the inherited TMPDIR is the capture directory run_bounded"
             " gave pytest, so the control stops measuring anything"
         )
+
+def test_a_child_gets_the_hostile_root_only_if_tmpdir_is_in_it() -> None:
+    """P-386: the rule behind P-385, stated where it is actually true.
+
+    Measured across the whole test tree (2026-10-30): four places build a hostile temp
+    root. Three override TMPDIR already. The fourth --
+    `test_the_pin_never_redirects_into_the_worktree` -- does not, and does NOT need to:
+    it monkeypatches `tempfile.tempdir` in-process, which is the right lever when no
+    child is involved and cannot cross a process boundary. So the rule is about the env
+    a test hands to a CHILD:
+
+      a child's ambient root comes from TMPDIR/TEMP/TMP alone (CPython checks TMPDIR
+      first) and `run_bounded` sets all three -- so an env dict that makes the temp root
+      hostile for a child must override all three, or the child resolves to the capture
+      directory `run_bounded` gave pytest instead.
+
+    That is what P-385 measured: two controls passed standalone and stopped measuring
+    anything inside `verify_tree`. A blanket "every test that sets TEMP must set TMPDIR"
+    would fail `test_the_pin_never_redirects_into_the_worktree`, which is complete
+    without it.
+    """
+
+    # Positive control for the resolver: the spread is where the hostile names live, and
+    # an env dict without TMPDIR is exactly what the scan has to catch.
+    sample = ast.parse('run(env={**os.environ, **hostile, "OTHER": "1"})')
+    spread = ast.parse('hostile = {"TEMP": "x", "TMP": "x"}').body[0].value
+    keys = _env_keys(sample.body[0].value.keywords[0].value, {"hostile": spread})
+    assert keys == {"TEMP", "TMP", "OTHER"}, keys
+    assert "TMPDIR" not in keys
+
+    population, offenders = _hostile_child_envs()
+    assert not offenders, (
+        f"these tests give a child a hostile temp root without TMPDIR: {offenders}"
+    )
+    assert population, "the scan found no hostile child environment at all"
+    control = "test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out"
+    assert any(name.endswith(control) for name in population), (
+        f"the control P-385 fixed is not in the population: {population}"
+    )
 
 def test_run_bounded_passes_an_explicit_dir_so_capture_stays_out_of_the_worktree(
     monkeypatch: pytest.MonkeyPatch,
