@@ -29,8 +29,8 @@ updated: 2026-10-26
 | P-200 – P-249 | 50 |
 | P-250 – P-299 | 46 |
 | P-300 – P-349 | 50 |
-| P-350 – P-399 | 37 |
-| **合计** | **386** |
+| P-350 – P-399 | 38 |
+| **合计** | **387** |
 
 ## P-0 – P-49
 
@@ -457,3 +457,4 @@ updated: 2026-10-26
 | P-384 | **出发点** ✓：P-382 §5「**`~` 下的 `sora-perf-scratch` / `Sora/scratch`：这一片没有量它们的生命周期**」✓。**量出来的东 | `test_temp_root.py` | 2026-10-30 |
 | P-385 | **全档第一次作为一次调用跑，它红了** ✓：`tree time: 1264.0s for 24 step(s)` ✓（slowest: pytest 772.0s ✓、perf | `test_temp_root.py` | 2026-10-30 |
 | P-386 | **边界** ✓：P-385 §5「**同类风险没有穷尽** ✓——只钉了两条负对照 ✓，**没有扫「所有把 ambient root 做成 hostile 的测试」**」✓。** | `test_temp_root.py` | 2026-10-30 |
+| P-387 | **边界** ✓：P-378 §6「**没实跑的四个** ✓：`test_flakiness.py` ✓、`probe_conversion_rollback_archive.py | `scripts/package_portable.py`、`test_flakiness.py` | 2026-10-30 |
