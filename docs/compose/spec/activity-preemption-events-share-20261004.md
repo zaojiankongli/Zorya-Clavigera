@@ -10,7 +10,7 @@
 见 [activity-preemption-20261004.md](activity-preemption-20261004.md)（独立切片记录）。
 
 一句话：`StepCoordinator` 提升取消代次，授权戳携带代次，
-派发前与提交前各查一次；被抢占的付费调用**不落库但保留费用**，
+派发前与提交前各查一次；被抢占的付费调用**不写入数据库但保留费用**，
 项目**仍 active**，相位是 `interrupted` 而非 `failed`。
 
 ---
@@ -112,7 +112,7 @@ TTL 一天：用户离开一天回来还找得到，两周前的"她做完了"�
 
    修复：补 `self.steps` 与 `self.step_coordinator` 赋值，
    并新增 `test_activity_step_ipc.py` 走**真实 WebSocket 通道**，
-   把"不可达的命令不算接线"钉死。
+   把"不可达的命令不算接线"固定住。
 
    **教训：声称"已接线"必须有走真实传输的测试，否则那只是看起来像接线。**
 

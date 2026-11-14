@@ -76,7 +76,7 @@ frozenset 里，等于告诉下一个开发者「接个消费者就行」，而�
 
 ### 3.1 把两种「还不能判」分开
 
-`activity_outcome.py` 把 `PENDING_CONSUMER_KINDS` 拆成两组：
+`activity_outcome.py` 把 `PENDING_CONSUMER_KINDS` 分成两组：
 
 - `UNLINKED_KINDS = {question_opened, goal_progress, goal_completed}`
   —— **结构上判不出**：账上没有连线，要先有桥；
@@ -96,7 +96,7 @@ frozenset 里，等于告诉下一个开发者「接个消费者就行」，而�
 - 现有 goal 与 project 是**两套并行体系**，路线图未写它们如何合并；
   先加一列会把两套体系的缝固化进 schema。
 
-因此本片**只把事实钉出来**：一组用例读真 schema，断言
+因此本片**只把事实固定出来**：一组用例读真 schema，断言
 `activity_steps` **没有** goal/question 连线，且 `life_activities` 无人
 读写。**把「缺桥」从注释里的一句猜测变成 CI 里会红的事实**，让下一片
 （或下一次讨论）拿到的是证据而不是需要重跑的探针。
@@ -116,8 +116,8 @@ frozenset 里，等于告诉下一个开发者「接个消费者就行」，而�
    - **`life_activities` 零读写**：断言源码中除建表外无引用
      （防止下一片悄悄把它接上而没人发现这条记录过期——或在接上时
      主动把本用例改成正向断言）；
-   - 拆分后的两组**并集仍等于** `PENDING_CONSUMER_KINDS`，
-     **交集为空**（拆分不能悄悄改变覆盖范围）。
+   - 切分后的两组**并集仍等于** `PENDING_CONSUMER_KINDS`，
+     **交集为空**（切分不能悄悄改变覆盖范围）。
 2. 既有回归：`test_activity_outcome`、`test_reading_progress`、
    `test_retry_adaptation`、`test_shared_project_lifecycle`、
    `test_architecture_layers`。
@@ -138,14 +138,14 @@ frozenset 里，等于告诉下一个开发者「接个消费者就行」，而�
 
 | 件 | 位置 |
 |---|---|
-| 拆分两组 | `activity_outcome.py`：`UNLINKED_KINDS` / `PENDING_CONSUMER_KINDS` |
+| 切分两组 | `activity_outcome.py`：`UNLINKED_KINDS` / `PENDING_CONSUMER_KINDS` |
 | 读面分别下发 | `classify_attempt` 返回 `unlinked`（原来只有 `pending_consumer`） |
 | schema 事实入 CI | `tests/test_outcome_decidability.py`（6） |
 | 上一片用例跟进 | `test_activity_outcome.py` 断言三组并集/互斥 |
 
 ### 6.2 三处实现时的判断
 
-1. **拆分不能改变覆盖范围**：新增一条断言——三组
+1. **切分不能改变覆盖范围**：新增一条断言——三组
    （`UNLINKED_KINDS` / `PENDING_CONSUMER_KINDS` / `UNCLASSIFIED_SUPPORTED`）
    的并集仍等于 `OUTCOME_KINDS`，两两不交。否则「重新分类」很容易悄悄
    变成「少覆盖几项还看不出来」。

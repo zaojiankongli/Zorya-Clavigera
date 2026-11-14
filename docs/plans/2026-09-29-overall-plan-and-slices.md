@@ -419,7 +419,7 @@ git diff --check
 - 不做逐句正则补丁；用声明元组 + `predicates.alternation()`；词表对着负例长。
 - 夹具不抄测试答案；数据集不改标签来「变绿」；失败用例保留。
 - 性能报告写 SQL 条数与 EXPLAIN 计划，不写跨机毫秒。
-- Provider 一律 opt-in，先 dry-run 预算；报告不含内容；key 只从环境/DPAPI 读，不落盘、不进日志。
+- Provider 一律 opt-in，先 dry-run 预算；报告不含内容；key 只从环境/DPAPI 读，不写磁盘、不进日志。
 - 每项交付都在对应 `docs/compose/spec/*.md` 写 Verification，并用同一套证据词汇，
   写明「未验收」清单；设计/端口/本地检查不写成「已验收」。
 

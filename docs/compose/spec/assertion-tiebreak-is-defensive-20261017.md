@@ -85,7 +85,7 @@ step 3: re-write the same fact -> total 1, active 0（撤回后不许重新学�
 
 ## 5. 留下 4 项测试，而且**第一版是假的**
 
-我要把"平局时行为确定"钉住。**第一版写了 4 项，然后变异验证 3/3 全部幸存**：
+我要把"平局时行为确定"固定。**第一版写了 4 项，然后变异验证 3/3 全部幸存**：
 
 ```text
 MUT1 tiebreak 改 id ASC -> id DESC   : SURVIVED

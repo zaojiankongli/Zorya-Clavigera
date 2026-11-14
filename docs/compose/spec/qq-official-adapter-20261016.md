@@ -104,7 +104,7 @@ QQ 的 WS 收事件、再用 REST 发回复。因此适配器**不经过本地 H
 
 没有凭据 → 适配器不建立任何出站连接、`native_adapters` 里不出现 `qq`。
 有凭据但鉴权/连接失败 → 状态诚实上报 `error`，**不假装已连接**。
-凭据经既有的 DPAPI 路径落盘（`config.encode_provider_secret`，与 Provider 密钥同一格式），
+凭据经既有的 DPAPI 路径加密写入（`config.encode_provider_secret`，与 Provider 密钥同一格式），
 并加入 `core_process.rs` 的 `PROVIDER_ENV_ALLOWLIST`；**密钥不进日志、不进 IPC 载荷**。
 
 ### 2.6 状态上报
@@ -116,7 +116,8 @@ QQ 的 WS 收事件、再用 REST 发回复。因此适配器**不经过本地 H
 
 - **不做个人微信**：用户已同意搁置；个人微信无官方 API，hook 方案会封号，本片不碰。
 - **不做群聊全员回复**：只回 @ 机器人的群消息（避免在群里刷屏）。
-- **不做媒体**（图片/语音/文件）：本片只做文本，媒体留后续切片。
+- **入站图片**已接（`qq-inbound-media-20261103.md`）：事件里的 `attachments`
+  取回字节、落进对象仓、随消息带给 Core；出站仍是纯文本，语音与文件入站未做。
 - **不做主动推送**：QQ 官方主动消息需审核配额；本片只做被动回复。
 - **不新增运行依赖、不新增表**：路由与请求复用 `gateway_routes` / `gateway_requests`。
 
@@ -166,7 +167,7 @@ QQ 的 WS 收事件、再用 REST 发回复。因此适配器**不经过本地 H
 ### 4.4 真机验证（2026-10-16，用户提供真实凭据后）
 
 用户提供了真实机器人凭据，Lead 用它做了一次**只读**真机验证（**不发任何消息**，
-只调 token + `/gateway` + WS 握手）。凭据只走进程环境变量，**从未落盘**（验证后扫描
+只调 token + `/gateway` + WS 握手）。凭据只走进程环境变量，**从未写入**（验证后扫描
 工作区与 `dist/`，无任何文件含该密钥；探针脚本已删）。
 
 | 验证项 | 结果 | 意义 |
@@ -192,7 +193,7 @@ QQ 的 WS 收事件、再用 REST 发回复。因此适配器**不经过本地 H
 
 ## 5. R-list
 
-| # | 要求 | 落点 |
+| # | 要求 | 位置 |
 |---|---|---|
 | R1 | 纯编解码：WS 帧 opcode 解析/构造，未知 opcode 明确拒绝 | `tests/test_qq_protocol.py` |
 | R2 | 心跳间隔来自 hello，`op=1` 带 `d=last_seq` | 同上 |
@@ -267,7 +268,7 @@ NATIVE ADAPTERS     : ['qq']
 SECRET IN STATUS    : False
 ```
 
-**R13（用户要的语义）已双向钉住**：同一 owner 在 `qq` 与 `wechat` 是两个 `route_key`
+**R13（用户要的语义）已双向固定**：同一 owner 在 `qq` 与 `wechat` 是两个 `route_key`
 → 两个 conversation，各自 history 只含自己的话；但 `cognition.search_active("咖啡")`
 能取到 QQ 回合写入的事实，且 wechat 回合的模型 history 不含 QQ 那条。
 用例：`test_r13_cognition_is_shared_but_history_stays_per_route`、
@@ -335,10 +336,10 @@ SECRET IN STATUS   : False
 
 **一处已裁决的取舍（不是缺陷）**：`SORA_QQ_TOKEN_BASE_URL` 含 `TOKEN` 子串，因而命中
 共享的密钥命名启发式（`is_provider_secret_name`），设置页写入时会被 DPAPI 包裹。Lead
-实测**两种落盘形式都能用**：明文 `"https://token.example"` 与 DPAPI 包裹形式都能被
+实测**两种写入形式都能用**：明文 `"https://token.example"` 与 DPAPI 包裹形式都能被
 `provider_env_file_settings()` 正确解出、适配器都 `enabled=True`。该键没有 UI 入口
 （用户手改 `provider-env.json`），所以明文路径也必须通——**已实测通**。不改那条共享
-启发式（为单个键放宽它会削弱它本来的用途），行为已钉在 Rust 断言里。
+启发式（为单个键放宽它会削弱它本来的用途），行为已固定在 Rust 断言里。
 
 ### 6.7 配对（openid 的鸡生蛋，2026-10-16）
 
@@ -373,7 +374,7 @@ STRANGER CONTAINED  : True
 采纳后同一个人再发消息 → `model.calls == 1` 且回复发回，闭环打通。
 
 **不做的边界**：不自动信任第一个来消息的人（必须用户点一下）；不做超时自动关窗；
-候选不落盘（关掉的窗口不记得谁来过）；不做多候选批量采纳。
+候选不写磁盘（关掉的窗口不记得谁来过）；不做多候选批量采纳。
 
 ### 6.84 发送被拒后重放被静默吞掉：`completed` ≠ 气泡已送达（2026-10-17）
 
@@ -412,8 +413,8 @@ reply_sent_at 非空 = 气泡真的交到平台手上了
 
 1. **不能拿 `completed` 当「已送达」**——那正是让补发失效的原因（见上）。
 2. **测试与实现之间有竞态**：气泡对平台可见（`wait_for_sends` 返回）和 `reply_sent_at`
-   落盘是两步。第一版测试在两步之间就"重启"了，于是断言的是**半完成的首次投递**，
-   而不是重放行为，表现为「重放仍重复」。改成先等发送记录落盘再重启。
+   写盘是两步。第一版测试在两步之间就"重启"了，于是断言的是**半完成的首次投递**，
+   而不是重放行为，表现为「重放仍重复」。改成先等发送记录写入再重启。
    实现侧这个窗口是**有意的**：中间崩溃最多多发一次气泡，比丢消息好。
 
 **不做的**：没有为「已消费 id 重放」改 Core 侧语义；没有让适配器自动重试发送
@@ -422,7 +423,7 @@ reply_sent_at 非空 = 气泡真的交到平台手上了
 **验证**：`test_a_rejected_send_does_not_mark_the_message_as_answered`（拒收 → 重推必须送达）
 与 `test_r9_a_replay_after_core_restart_does_not_duplicate_the_bubble`（重启重放不得重复）
 **互为对照**，两者都必须绿。**MUT1**（去掉 `_record_sent`）只让后者转红（另 70 个不受影响），
-证明落盘的发送记录对第三片的修复是**承重**的、不是装饰。
+证明写盘的发送记录对第三片的修复是**承重**的、不是装饰。
 
 
 
@@ -450,13 +451,13 @@ reply_sent_at 非空 = 气泡真的交到平台手上了
 2. **预算必须按 UTF-16 码元算，不能按 Python 码点切。** 用 `text[:n]` 按码点截断，
    每个非 BMP 字符（emoji 是 1 个码点但 2 个码元）都会多算一格，于是又多出一片、
    说明再次被静默取消。emoji 用例是唯一在"合法但没留痕"这个状态下**静默通过**的，
-   所以 `test_split_reply_capped_budgets_in_utf16_units_not_code_points` 专门钉它。
+   所以 `test_split_reply_capped_budgets_in_utf16_units_not_code_points` 专门固定它。
 
 `notice` 恰好等于 `limit` 时它独占最后一片（正文用前 `max_parts - 1` 片）；
 装不下则退化为只截断，绝不产生超过单条上限的分片。默认文案 `…（内容过长，后略）`
 （20 个码元以内）用第三人称陈述事实，不冒充她说话的语气。
 
-**验证**：`tests/test_qq_protocol.py` 新增 9 个（含 6 组参数化）钉住"短回复逐字节不变 /
+**验证**：`tests/test_qq_protocol.py` 新增 9 个（含 6 组参数化）固定"短回复逐字节不变 /
 留痕只出现在最后一片 / 不超单条上限 / UTF-16 预算 / 分片数与代理对合法"；
 `tests/test_qq_adapter.py` 新增"收信人看得见"与"没丢就不许留痕"正负对照。
 两处变异各自验证：**M3** 把 `notice=""` → 只有 `test_a_truncated_reply_tells_the_reader_it_was_cut_off`
@@ -480,16 +481,17 @@ ruff **All checks passed**；`doc_claims.py` **DOC_CLAIMS_OK**。
 - **两项仍是可配推断**：`GATEWAY_PATH`（官方以完整 URL 给出，本片存为路径常量）与
   `MAX_QQ_TEXT_CHARS = 1500`（官方只在错误码 `40054007/40054018` 说"长度超限"，无明确数字）。
 - **微信**：用户已决定搁置。个人微信无官方 API，hook 有封号风险，本片不碰。
-- **不做媒体**（图片/语音/文件）与**主动推送**（QQ 官方主动消息需审核配额）。
+- **入站图片**已接（`qq-inbound-media-20261103.md`）；**语音与文件入站**、
+  **主动推送**（QQ 官方主动消息需审核配额）仍未做。
 - 群聊只回 @ 机器人的消息；`ChannelsPanel.vue` 的视觉效果只过了 `vue-tsc` +
   `vite build` + `e2e_ui`，**未经人眼确认**。
 - ~~**采纳后不自动重启 Core**（只提示"重启后生效"）：`ChannelsPanel` 没有 `restart` prop，
   接上它要动 `App.vue`，不在本片写作用域。~~
   **已于 2026-10-17 关闭**：`App.vue` 传入 `:restart`，`adopt()` 写完配置后
   `await props.restart()`，文案改为"Core 已重启生效"。新增 `shell-qq-pairing-e2e`
-  （真实 Core + 真实 WS + 真实浏览器）钉住"采纳必然触发重启"，并已验证把 `adopt()` 回退成
+  （真实 Core + 真实 WS + 真实浏览器）固定"采纳必然触发重启"，并已验证把 `adopt()` 回退成
   改动前形态会让该旅程变红。见 `qq-pairing-adopt-restart-20261017.md`。
-- **配对候选只在内存**（Core 重启即清）：有意为之——落盘会需要新表，且会让"已关闭的窗口
+- **配对候选只在内存**（Core 重启即清）：有意为之——写盘会需要新表，且会让"已关闭的窗口
   仍记得谁来过"。
 - `perf_all.py` 完整步数、`cargo test` 全量未跑（cargo 已跑并证明 2 条失败是 `%TEMP%`
   环境缺陷、与 QQ 无关）。注：2026-10-17 新增 `shell-qq-pairing-e2e` 后目录为 **26 步**，

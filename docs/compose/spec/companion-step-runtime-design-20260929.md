@@ -45,7 +45,7 @@ execution-packages: B2/B3/B4/C4/D2/E1/E2
 | `core/src/sora/store/db.py` | runs、events、project_*、consent ledger、资产引用 | 追加最小step/attempt/预算结构；不迁移全部文本到对象仓 |
 
 建议新增 `core/src/sora/application/activity_execution.py`，容纳StepService与状态检查；
-较大的持久化/预算实现可拆 `activity_execution_store.py` / `activity_budget.py`（均为建议文件，当前不宣称存在）。
+较大的持久化/预算实现可分出 `activity_execution_store.py` / `activity_budget.py`（均为建议文件，当前不宣称存在）。
 不是新进程、通用工作流引擎、外部队列或新的事实数据库。TaskRunner仍为现有架构的可替换执行边界。
 
 ## 3. 组件责任和数据流
@@ -231,7 +231,7 @@ queued认领使用条件更新及唯一约束，不只是进程内队列去重�
 
 点击锁定即设置`closing`闸门拒绝新派发，然后排入短临界区，失效运行会话并取消handle，最后卸载密钥。
 不能持gate等待网络取消完成；取消是尽力的，结果提交防线必须独立有效。
-若锁库导致中断状态暂时无法落盘，下次解锁按旧runtime/privacy session恢复为interrupted，仍不得提交迟到结果。
+若锁库导致中断状态暂时无法写入，下次解锁按旧runtime/privacy session恢复为interrupted，仍不得提交迟到结果。
 Core退出重启不复用进程内任务；跨进程互斥继续遵守单Core实例约定。
 
 Core生成随隐私会话变化的`privacy_view_epoch`，主窗/浮窗只记录它与本地连接世代用于投影防旧；锁定立即清正文/作品/待播队列并阻止旧事件覆盖。

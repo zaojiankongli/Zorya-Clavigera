@@ -84,7 +84,7 @@ sender kept alive (matches core_process.rs:566/570) -> exited early=200
 ## 5. 留下的是**测试**，不是猜测
 
 新增 `a_refusal_written_only_to_stderr_still_reports_the_exit_code`
-（Rust，第 29 项），把真 Core 的形状钉住：
+（Rust，第 29 项），把真 Core 的形状固定住：
 
 - 子进程**只往 stderr 写**（`1>&2`），stdout 一个字节都没有；
 - 断言解释**必须到达**（不管走的是哪个流）；

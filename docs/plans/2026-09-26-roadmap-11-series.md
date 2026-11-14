@@ -2,7 +2,7 @@
 
 > **For Claude:** REQUIRED SUB-SKILL: Use superpowers:executing-plans to implement this plan task-by-task.
 
-**Goal:** 把路线图第 11 节的 11.1—11.10 全部拆成可执行的实现、评测、性能和发布计划，按依赖逐片完成，不把局部探针或旧报告误写成产品验收。
+**Goal:** 把路线图第 11 节的 11.1—11.10 全部分成可执行的实现、评测、性能和发布计划，按依赖逐片完成，不把局部探针或旧报告误写成产品验收。
 
 **Architecture:** Sora 继续采用本地模块化单体：SQLite 是唯一事实库，Core 拥有记忆/情绪/关系/项目状态，Shell 只渲染语义 Presentation，Provider 只通过端口接入。扩展使用静态、不可变、allow-listed registry/manifest；内容包与程序插件分离，不扫描用户目录，不在热路径执行动态代码。
 
@@ -225,7 +225,7 @@ uv run python scripts/tool_reliability.py --runs 2
 ### 评测与验收
 
 - 任一 owner 失败，evidence/计数/trace 全部回滚；
-- 并发新输入、forget 或权限收紧使旧 proposal 不落库；
+- 并发新输入、forget 或权限收紧使旧 proposal 不写入数据库；
 - 重试不重复工具副作用；
 - 每个状态变化都有 evidence、owner、revision 和 commit trace；
 - offline/provider 模式共用同一状态协议；

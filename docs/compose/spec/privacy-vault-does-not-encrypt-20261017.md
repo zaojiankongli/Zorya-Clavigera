@@ -176,7 +176,7 @@ mut1 : boot2 marker still present = False,  boot2 rows = [已恢复内容]
 1. **读 WS 的"下一帧"当回复**。Core 会**主动推**帧
    （`conversation.delta`、`conversation.run_state`、`conversation.ack`），
    于是"下一帧"常常是无关推送——读数在每一步都是 `messages: 0`，
-   看起来**完全像**"数据没落库"。真正的关联字段是 **`reply_to`**：
+   看起来**完全像**"数据没写入数据库"。真正的关联字段是 **`reply_to`**：
    回复带自己的新 `id`，把请求的 id 放在 `reply_to`。
    用 `id` 匹配则永远不中，只会挂到超时。
 2. **向 `conversation.history` 要"当前会话"**。它按

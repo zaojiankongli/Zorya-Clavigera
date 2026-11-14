@@ -19,7 +19,7 @@ runs:  status=error  provider_profile=openai-compatible-default  error=model_pro
 messages: user "你好" (2 字节)  →  assistant 内容长度 0、status=error
 ```
 
-结论：**不是连不上，也不是消息没发出去**——用户消息已落库、run 已开始；模型调用在 **30.87 s** 后超时
+结论：**不是连不上，也不是消息没发出去**——用户消息已写入数据库、run 已开始；模型调用在 **30.87 s** 后超时
 （适配器的 30 s 读超时），助手消息被持久化成**空内容 + error**，而聊天界面只把状态写成一个小小的
 「未完成」，正文是空气泡。从用户视角看，与「程序不理我」完全一样。
 

@@ -13,14 +13,14 @@ implementation-state: verified
 [schema-generation-guard-20261015.md](schema-generation-guard-20261015.md)
 （同一条验收的「拒写」半边，已落）。
 
-## 1. 先核实现状：两条半边一条有钉，一条没有
+## 1. 先核实现状：两条半边一条有固定，一条没有
 
 11.10 这一句含三件事，逐件核：
 
 | 半句 | 现状 |
 |---|---|
 | 覆盖中断 | 迁移跑在一个事务里，中断即整体回滚 |
-| **失败回滚** | **已有厚钉**：`test_memory_continuity.py:982` 注入 `CREATE TABLE memory_retrieval_traces` 失败，断言 schema 前后逐字一致、数据不动、迁移 id 未记录 |
+| **失败回滚** | **已有厚实的固定**：`test_memory_continuity.py:982` 注入 `CREATE TABLE memory_retrieval_traces` 失败，断言 schema 前后逐字一致、数据不动、迁移 id 未记录 |
 | **旧二进制拒写新库** | 上一片已落（`SchemaTooNewError`） |
 | **旧版真实数据经新 schema** | **0020 里有数据回填，但边界行为零用例** |
 
@@ -53,7 +53,7 @@ backfilled rows: 3
 
 五条边界全对。但 `grep assertion_sources tests/test_memory_continuity.py`
 的 5 处命中全是**别的话题**（表存在性、forget 传播、失败回滚的「不在」）——
-**回填本身的边界一条都没钉**。
+**回填本身的边界一条都没固定**。
 
 这不是「测试覆盖率不足」的形式问题：那条 `JOIN` 的跳过行为是**副作用**
 （`JOIN` 天然过滤掉悬空引用与 NULL），不是谁写下来的决定。于是：
@@ -65,11 +65,11 @@ backfilled rows: 3
   一个来源」→ 同一 evidence 被多条断言引用的真实数据直接迁移失败；
 - 这两处都是**数据迁移**的典型改法，而本仓的迁移是 append-only 的
   （历史迁移不改写），所以它们只可能以「新迁移」的形式出现——
-  那就更该有一条钉说明旧行为是什么。
+  那就更该有一条固定说明旧行为是什么。
 
 ## 3. 契约
 
-把探针读数钉成一组用例（`tests/test_migration_backfill_edges.py`）：
+把探针读数固定成一组用例（`tests/test_migration_backfill_edges.py`）：
 
 1. **正常引用被回填**：assertion 引用真实 evidence → `assertion_sources`
    出现该行，且 `created_at` 取自**断言自己的** `created_at`（不是迁移
@@ -79,7 +79,7 @@ backfilled rows: 3
 3. **NULL 来源被跳过**：`source_evidence_id IS NULL` 不产生行。
 4. **同一 evidence 被多条断言引用 → 全部回填**：`assertion_sources` 的
    主键是 `(assertion_id, evidence_id)`，**不是** `evidence_id`——
-   钉住这一点，挡住「加 UNIQUE(assertion_id)」这类改动。
+   固定这一点，挡住「加 UNIQUE(assertion_id)」这类改动。
 5. **`memory_context_state` 恰好一行**（`id=1, revision=0`）：它是单行
    状态表，重复种子会破坏 `CHECK (id = 1)` 的意图。
 
@@ -89,14 +89,14 @@ backfilled rows: 3
 
 ### 3.1 不做
 
-- **不改 0020 本身**：行为已经对了，本片是**补钉**不是修缺陷。
+- **不改 0020 本身**：行为已经对了，本片是**补充固定**不是修缺陷。
 - **不加新迁移**：迁移计数仍 48。
 - **不横扫其他数据回填**：`grep` 过 `store/db.py`，**从既有表搬数据的
   只有 0020 这一处迁移**，但它有**两条**数据路径——除
   `assertion_sources` 回填外，还有 `legacy_deleted`（把迁移前就存在的
-  tombstone 传播成 invalidate）。本片钉第一条（有真实边界可言），
+  tombstone 传播成 invalidate）。本片固定第一条（有真实边界可言），
   第二条是规则驱动的全集扫描、边界即「迁移前就忘过的也要作废」，
-  由 `test_memory_continuity` 的 forget 传播用例覆盖，不重复钉。
+  由 `test_memory_continuity` 的 forget 传播用例覆盖，不重复固定。
   若将来新增数据回填，本文件的方法可照抄。
 
 ## 4. 验证计划（预注册数字）
@@ -130,7 +130,7 @@ backfilled rows: 3
 | 回滚助手 | `tests/test_migration_backfill_edges.py::_roll_back_to_pre_0020`（删 id + DROP 0020 的四触发器三表） |
 | 用例 | 同文件 6 条 |
 
-**不动任何生产源码**——本片是补钉，0020 的行为已经对了。
+**不动任何生产源码**——本片是补充固定，0020 的行为已经对了。
 
 ### 6.2 两处实现时的判断
 
@@ -165,7 +165,7 @@ sqlite3.IntegrityError: NOT NULL constraint failed: assertion_sources.evidence_i
   NULL 来源被跳过；**同一 evidence 被多条断言引用时全部回填**
   （主键是 `(assertion_id, evidence_id)` 而非 `evidence_id`）；
   `memory_context_state` 恰好一行 `(1, 0)`；**重放迁移不重复产行**。
-- 定向 **57 passed**：上表 + `test_memory_continuity`（含既有失败回滚厚钉）、
+- 定向 **57 passed**：上表 + `test_memory_continuity`（含既有失败回滚厚实的固定）、
   `test_schema_generation_guard`、`test_migration`、`test_migration_blocking`、
   `test_adr_tables`、`test_ddl_single_source`、`test_backup`。
 - **负对照**：`JOIN → LEFT JOIN` → **2 条转红**（NOT NULL 约束失败）。
@@ -174,11 +174,11 @@ sqlite3.IntegrityError: NOT NULL constraint failed: assertion_sources.evidence_i
 
 ### 6.5 未做（明确不冒充）
 
-- **不改 0020**：行为已对，本片补钉不修缺陷。
+- **不改 0020**：行为已对，本片补充固定不修缺陷。
 - **不加迁移**：计数仍 48。
-- **0020 的第二条数据路径不钉**：`legacy_deleted`（把迁移前就存在的
+- **0020 的第二条数据路径不固定**：`legacy_deleted`（把迁移前就存在的
   tombstone 传播）是规则驱动的全集扫描，边界即「迁移前就忘过的也要
-  作废」，由 `test_memory_continuity` 的 forget 传播覆盖，不重复钉。
+  作废」，由 `test_memory_continuity` 的 forget 传播覆盖，不重复固定。
 - **真实旧安装包的端到端仍未做**（H1）：本片是「同一 schema 内重放
   回填路径」，不是「拿 11.1 时代的冻结包迁到 48 项」——后者需外部
   资产，11.10 原文即要求「非同 schema 回放」。

@@ -61,7 +61,7 @@ watermark 无意义，不得用于续传。既有 catch-up 测试语义逐条保
 「SQL 注入」拦截（候选代码为纯 Python 测试、无任何 SQL，行号随内容漂移，
 判为对测试形态的误报）。按既有约定未绕过钩子、未改配置；用例改为经
 真实 WS 传输驱动（`project.step.execute`/`project.step.list` 载荷），落在
-`test_autonomy_config.py`——顺带把 handler 的 `latest` 透传也钉住了。
+`test_autonomy_config.py`——顺带把 handler 的 `latest` 透传也固定住了。
 
 ## [S4] Limitations / not accepted
 

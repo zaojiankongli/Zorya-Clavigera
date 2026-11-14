@@ -59,10 +59,10 @@ CONTROL_OK both branches distinguish
 
 ## 5. 一个既有测试被我改了（有意，且理由写在断言里）
 
-`test_performance_run_report_preserves_quick_skip_and_gate_summary` 用 `==` 钉住整个
+`test_performance_run_report_preserves_quick_skip_and_gate_summary` 用 `==` 固定整个
 `summary` 字典——我加键它就会红。**这是好测试**（报告格式变了就该有人看见），所以我不是
 删掉它，而是**在断言里写清新增的键为什么存在**，并补了一条新测试
-`test_a_known_failure_reports_red_without_breaking_the_suite` 同时钉住两头：
+`test_a_known_failure_reports_red_without_breaking_the_suite` 同时固定两头：
 
 - 行**仍然红**（`status == FAIL`、`known_failure_active`、理由含 "does not encrypt"）；
 - 套件**不算坏**（`gating_failures == []`），**债务被点名**（`known_failures` 带 reason）。

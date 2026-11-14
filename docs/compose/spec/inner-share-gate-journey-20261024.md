@@ -31,7 +31,7 @@ updated: 2026-10-24
 - `run_inner_share_producer(..., min_age_hours=None)` ✓：None 时用 `INNER_SHARE_MIN_AGE_HOURS` ✓，
   于是**所有既有调用者行为不变** ✓；
 - `app.py` 的 producer 包装把它传进去 ✓（它本来就是「装配处决定策略」的那一层 ✓）；
-- 旅程把 `SORA_INNER_SHARE_MIN_AGE_HOURS` 钉成 `0` ✓——理由与 `SORA_PACING=off` 一样 ✓：
+- 旅程把 `SORA_INNER_SHARE_MIN_AGE_HOURS` 固定成 `0` ✓——理由与 `SORA_PACING=off` 一样 ✓：
   **一条要等六小时才能跑到的接受路径，永远不会在 CI 里跑** ✓。
 
 ## 3. 门禁（实跑）

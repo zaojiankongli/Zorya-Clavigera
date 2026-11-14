@@ -28,7 +28,7 @@ baseline: HEAD e74a9b5 + 本片改动
 
 关键实现细节：`_session()` **先从环境里剥掉任何 `SORA_DB_KEY`**，再按 case 显式注入。
 否则 vault-key case 在外层环境有该变量时会静默退化成 env-key case——测了等于没测。
-`tests/test_converted_db_serves_coverage.py` 把这条与「两个 case 都在」都钉住。
+`tests/test_converted_db_serves_coverage.py` 把这条与「两个 case 都在」都固定。
 
 ## 3. 真跑读数
 

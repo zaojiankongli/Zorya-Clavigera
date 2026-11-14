@@ -19,7 +19,7 @@ implementation-state: code landed 2026-10-16 (D/E/F + §2.2 site-2 补全；§5 
 成立；`index_progress.confirmed_cursor` 记的是 `now`（一个时间戳），读起来像水位，
 其实没有下界语义。
 
-本片把 revision 从「装饰性字段」变成**索引正确性的抓手**：事实侧每条 assertion 有
+本片把 revision 从「装饰性字段」变成**索引正确性的依据**：事实侧每条 assertion 有
 自己的 `revision`，缓存侧记下向量**是从哪个 revision 算出来的**，读路径则把
 「缓存版本 ≠ 当前版本」的行**排除在候选之外**。条数是结果，不是证据；证据是逐行的
 版本一致性。
@@ -58,7 +58,7 @@ implementation-state: code landed 2026-10-16 (D/E/F + §2.2 site-2 补全；§5 
 
 | # | 站点 | 触发 | 语义 |
 |---|---|---|---|
-| 1 | `cognition/store.py` 的 `INSERT INTO assertions` | 新事实落库 | 新生行 **born at revision 1**（不是 0） |
+| 1 | `cognition/store.py` 的 `INSERT INTO assertions` | 新事实写入数据库 | 新生行 **born at revision 1**（不是 0） |
 | 2 | `cognition/store.py` 的 `UPDATE`（`source_evidence_id` / `confidence` 列） | 同一事实的证据或置信度被修正 | 事实的**支撑**变了，旧向量不再代表它 |
 | 3 | `cognition/store.py::_retire_assertion` | supersede / retract | 事实**退出**当前状态，缓存必须跟上 |
 | 4 | `cognition/lifecycle.py` 的 forget / delete 路径 | 遗忘 / 删除 | 同上；遗忘来源后派生向量不得继续命中 |

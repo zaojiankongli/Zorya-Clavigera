@@ -11,12 +11,12 @@ updated: 2026-10-27
 `conversation.delta` 的载荷是 `{run_id, conversation_id, message_id, seq, text, done}`——**没有 `created_at`**；
 时间由收尾的 `conversation.message` 给出（`completed.message_created_at`）。这不是遗漏，是分工。
 
-## 2. 这一片钉住它
+## 2. 这一片固定它
 
 `tests/test_delta_carries_no_stamp.py`：扫描所有 `conversation.delta` 的 emit，**任何一条载荷里出现
 `created_at` 就红**；另有一条自检（扫描必须真的扫到东西）。
 
-为什么值得钉：如果哪天有人给片段加一个 `now()`，气泡上就会出现**两个时间**，刷新后不一致——
+为什么值得固定：如果哪天有人给片段加一个 `now()`，气泡上就会出现**两个时间**，刷新后不一致——
 正是 P-234 修过的那类缺陷。
 
 ## 3. 门禁（实跑）

@@ -427,7 +427,7 @@ SDK 已提供几个可用的性能控制：
 真实 Provider、Sora IPC 或干净机器安装已经验收。
 
 项目版本为 `0.2.0-beta.1`。正式接入应固定 commit/lockfile，并把公开 API
-与关键行为用 Sora 自己的 contract test 再钉一次，不能把 beta 包的内部
+与关键行为用 Sora 自己的 contract test 再固定一次，不能把 beta 包的内部
 行为当成长期兼容承诺。
 
 ## 9. 对 Sora 的接入判断
@@ -867,7 +867,7 @@ useCompanion.ts (presentation ref)
    lease epoch/mute/新回合联动；迟到 TTS 丢弃已有 queueToken，补 lease 检查。
    这步零 SDK 依赖，直接服务 11.7/11.8 验收。
 2. **P1**：vendoring engine dist + 最小 contract test（第 8 节清单里挑
-   speech performance 边界三条钉住）；生成并人工校准独角兽模型 Profile。
+   speech performance 边界三条固定住）；生成并人工校准独角兽模型 Profile。
 3. **P2**：`SoullinkPresentationAdapter` 仅接 `SpeechPerformancePlanner`，
    用 P0 的真实播放时钟采样；CubismRenderer 加参数 owner 表（mouth/眨眼/
    呼吸归 Sora 手写逻辑，head/body/gaze accent 归 engine）。

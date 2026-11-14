@@ -72,7 +72,7 @@ implementation-state: verified-full-suite
 
 ## 4. 验收对照（R-list）
 
-| # | 断言 | 落点 |
+| # | 断言 | 位置 |
 |---|---|---|
 | R1 | `workday` 覆盖下走时钟：周日 12:00 → `working` + 摘要「今天照常上班」+ `override == "workday"` + 无 hold | `tests/test_life_schedule.py::test_a_rest_day_worked_through_uses_the_clock` |
 | R2 | `workday` 覆盖 + 周六 03:00 → `resting` + hold `resting` 到当天 09:00，摘要不变 | 同上 |
@@ -115,15 +115,15 @@ implementation-state: verified-full-suite
 ## 7. Verification（2026-10-16 补跑）与一处真缺陷
 
 本片原先停在「code-complete; local gate run pending」（写入时环境没有 shell）。补跑时
-抓出**一个真缺陷**，已修并钉住：
+抓出**一个真缺陷**，已修并固定：
 
 - **`00:00` 的上班起点被静默换成 09:00。** `derive_life_state` 用
   `_parse_hhmm(row["workday_start"]) or 540`——`_parse_hhmm("00:00")` 返回 `0`，
   而 `0` 是假值，于是「午夜开始」被 `or` 吞成默认 09:00。测试夹具恰恰用
-  `set_workday("00:00","23:59")` 钉一个自由窗口（`test_deferred_reply` /
+  `set_workday("00:00","23:59")` 固定一个自由窗口（`test_deferred_reply` /
   `test_reply_hold` / 本片都这么用），夜里跑时窗口根本没生效。修法是显式判
   `is not None`（`start_raw if start_raw is not None else 540`），并新增
-  `test_a_midnight_start_is_honored` 钉住。这是「真值假值」类缺陷：`0` 与「缺失」
+  `test_a_midnight_start_is_honored` 固定。这是「真值假值」类缺陷：`0` 与「缺失」
   被 `or` 混为一谈。
 
 | 门 | 命令（`core/` 下） | 读数 |

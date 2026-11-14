@@ -35,7 +35,7 @@ P-125 把四要素放进了消息行 ✓（`initiative_relates_to` 三个字段 
 **不能**借这次解析把一行私密笔记送进聊天气泡 ✓。现有的念头候选本来也只说「她最近在想一件事」、
 不读回正文 ✓；所以这一列对念头只写通用短语 ✓，**不写 `row["text"]`** ✓。
 
-负对照就钉在这里：`tests/test_initiative_relates_text.py` 往库里写一条正文为
+负对照就固定在这里：`tests/test_initiative_relates_text.py` 往库里写一条正文为
 「我其实有点怕被丢下」的念头 ✓，断言 `relates_to_text` 是通用短语、**该字符串不出现在**
 返回值 / 广播 / 历史行 ✓。把实现改成 `str(row.get("text") or "")` 会让这三条断言全红 ✓。
 

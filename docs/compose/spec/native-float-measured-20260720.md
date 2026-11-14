@@ -24,7 +24,7 @@ P-06（浮窗）从打包那天起就分两半：**应用层**（浮窗这个界
 - scripts/native_float_drive.mjs —— 让浮窗**从应用自己的网页里**出来：WebView2 的
   DevTools 协议（WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS）→ 在页面里调 Tauri 命令
   toggle_float_window。不用鼠标、不用向导、不用合成点击。（它还负责记录指针事件、
-  读拖动柄位置、直接调 start_dragging —— 用来把「拖动」这件事拆成几段分别验。）
+  读拖动柄位置、直接调 start_dragging —— 用来把「拖动」这件事分成几段分别验。）
 
 「像无边框」不是读数；**读数是扩展样式那一位**。
 

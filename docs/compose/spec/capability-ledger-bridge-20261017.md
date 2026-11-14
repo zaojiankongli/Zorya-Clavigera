@@ -26,7 +26,7 @@ baseline: 7d22e07 (未提交工作树)
    于是她学过的技能对 `claim_can_do` 永远返回 False。
    **她对一个自己刚学会的流程，永远没有资格说「我会」。**
 3. **§10 的漂移检测零实现。** spec §10 把「工具 schema 变化」列为必须使技能
-   进入 degraded/suspended 的条件，§4 要求每个 expanded_step 钉
+   进入 degraded/suspended 的条件，§4 要求每个 expanded_step 固定
    `capability_manifest_hash`。而 `capabilities.version` 是**手写字符串，
    没有任何东西拿它跟真实工具声明比对**——工具参数变了，旧的 competence
    判决原样有效，继续可被声称。
@@ -50,7 +50,7 @@ def skill_capability_name(skill_id: str) -> str:  # "skill:morning-brief"
   不同能力。
 - **新技能落 `disabled`**：知道步骤不等于做得到。注册即 `enabled` 会让
   「学会」等于「会做」，正是 spec §2「Knowledge 不代表有权限或实际能力」禁止的。
-- `skill_write` 落盘后调它；**账本桥失败不静默**：文件已在盘上（技能可用），
+- `skill_write` 写入后调它；**账本桥失败不静默**：文件已在磁盘上（技能可用），
   只在返回值里如实带 `capability_error`，而不是返回一个掩盖半成事的成功。
 
 `ToolRuntime._run_tool` 把账本按与 `skill_store` **同一条边界**注入运行时
@@ -122,7 +122,7 @@ def capability_drift(*, recorded, current) -> bool
 1/3 概率她还是回答了。
 
 `test_gateway.py::test_parked_message_is_accepted_deferred_not_interrupted`
-依赖 `RunController` 的默认 `ReplyPacing()`（`peek_busy=0`，必停）而**没有显式钉住**。
+依赖 `RunController` 的默认 `ReplyPacing()`（`peek_busy=0`，必停）而**没有显式固定**。
 它的兄弟用例 `test_actual_core_startup_and_persistent_gateway_replay` 已因**同一原因**
 被修过（`test_gateway.py:674-682` 注释原文 "used to be green at noon and a 409 at 03:00"），
 停车这条被漏掉。
@@ -132,8 +132,8 @@ def capability_drift(*, recorded, current) -> bool
 「我改坏了」与「今天掷币掷反了」。
 
 **负对照（实测）**：用 `human()` 的 60 天掷币序列为 `PPPPP...PP.PP..P..P...PPP.PPPPPPPPPPP...PP.PP......P.PPPPPPP`
-——**37/60 停、23/60 不停**；用钉住的默认 `ReplyPacing()` 为 60/60 全停。
-即这个测试如果不钉，会在约 38% 的日子上变红。
+——**37/60 停、23/60 不停**；用固定的默认 `ReplyPacing()` 为 60/60 全停。
+即这个测试如果不固定，会在约 38% 的日子上变红。
 
 ## 4. 不做
 
@@ -184,11 +184,11 @@ def capability_drift(*, recorded, current) -> bool
   （ruff 0.16.8，与 `uv.lock` 一致，已核对）。
 - `uv run pytest -q` → **2728 passed / 9 skipped / 3 xfailed / 0 failed**
   （854.22s）。对照基线 **2716 passed**：+12 = 本片 11 条新用例
-  （A-1 四条 + A-2 三条 + A-3 四条）与 `test_gateway` 的一条显式钉住，
+  （A-1 四条 + A-2 三条 + A-3 四条）与 `test_gateway` 的一条显式固定，
   对得上。
 - 两次全量在迁移注册修好之前分别读作 `1 failed / 2715 passed` 与
   `2716 passed`（同一份代码）——这正是 §3 那个日历炸弹的现场；
-  它已在本片钉死。
+  它已在本片固定住。
 
 **本片改动的文件（8 改 1 新增）**
 
@@ -200,7 +200,7 @@ def capability_drift(*, recorded, current) -> bool
 | `core/src/sora/store/db.py` | 迁移 `0052` + `MIGRATION_IDS` 注册 |
 | `tests/test_skill_files.py` | +268：11 条新用例 |
 | `tests/test_gateway.py` | 显式 `pacing=ReplyPacing()` + 理由 |
-| `tests/test_goal_types.py` | 位置钉随 0052 前移 |
+| `tests/test_goal_types.py` | 位置固定随 0052 前移 |
 | `tests/test_assertion_revision.py` | 「是不是队尾」改为位置断言 |
 | `docs/compose/spec/capability-ledger-bridge-20261017.md` | 本文 |
 
@@ -220,7 +220,7 @@ def capability_drift(*, recorded, current) -> bool
 `test_upgrade_drill`（2 条）、`test_sqlcipher_encryption` 全部转绿，
 确认 32 条失败是**同一个根因**的级联，而非 32 个独立问题。
 
-随后剩 2 条红，都是**位置钉**（「新迁移必须出现在队尾」）：
+随后剩 2 条红，都是**位置固定**（「新迁移必须出现在队尾」）：
 `test_goal_types.py` 那条的注释本就写明它随每片前移（0051 已经在列），
 按既有约定前移到 0052；`test_assertion_revision.py` 那条的实质断言是
 「0051 被记录且列默认 0」，`MIGRATION_IDS[-1]` 只是顺带的队尾检查，

@@ -1,0 +1,315 @@
+# 真实浏览器验收与四个修复（2026-11-14）
+
+- 状态：真实 Chromium、真实 Tauri 壳、真实 Core 全部跑通；外观 e2e 22 步通过。
+- 上游：`docs/compose/spec/admin-split-20261113.md`、
+  `docs/compose/spec/admin-shared-config-20261113.md`。
+
+## 1. 做了什么
+
+新增 `shell/e2e/admin.e2e.mjs`：连一个真实运行的桌面端会话，用 Playwright 打开
+`http://127.0.0.1:<port>/admin`，全程不替换任何桥接、不启动替身 Core。
+覆盖页面挂载、取令牌连 WS、八个分区、概览真实数据、hash 定位、外观分区的主题与
+场景切换、姿态重置、Provider 表单读到本机配置、渠道面板可用、浏览器点保存写入磁盘、
+保存触发 Core 重启后页面自动恢复、重启后的新 Core 能读到保存的值。
+
+`shell/e2e/appearance.e2e.mjs` 按分离后的界面重新适配：外观按钮改为断言打开
+`/admin#appearance`、主窗不再渲染设置面板、移动端导航只有两项、主题选项仍由
+storage 事件驱动。情绪到表情的断言改成接受 G8 扩展后的形状集合，实测读到
+`grin` 与 `puzzled`。
+
+## 2. 真实浏览器抓出的四个缺陷
+
+### 2.1 页面资源路径
+
+Vite 产出的 `admin.html` 引用根路径 `/assets/...` 与 `/themes/anna/*.svg`。
+Core 之前只挂了 `/admin/assets/*`，浏览器打开页面时 JS 与主题装饰全部 404，
+页面停在空白。此前用 Python 只请求了 `/admin/assets/<js>`，没有请求页面真正用的路径。
+修复：`gateway/admin.py` 增加 `/assets/{path:path}`，以及 `/themes`、`/live2d`、
+`/vendor` 三个静态目录路由；目录名限定白名单，路径用 `resolve_asset` 锁在各自目录内。
+`tests/test_admin_session.py` 补了根路径与静态目录的正向和越界用例。
+
+### 2.2 Core 重启后端口变化
+
+壳的 `build_command` 固定传 `--port 0`，Core 每次重启都换端口（实测 59748 →
+56114 → 57702）。管理端页面由 Core 自己托管，地址就是 Core 的地址，重启后旧 URL
+失效；浏览器日志出现 `ERR_CONNECTION_REFUSED`、`获取本地会话失败：Failed to fetch`。
+修复：`CoreSupervisor` 记录上次 READY 报告的端口，重启时复用；
+`adminBridge.ts` 把单次 900ms 重连改成有限次（12 次）重试。
+实测重启后仍是同一个端口，页面 `authed` 自行恢复为 true，无连接错误。
+Rust 侧 `cargo check` 与 `cargo test`（69 passed）通过。
+
+### 2.3 天气档位漏掉新情绪
+
+G8 把语义情绪扩到十个，`presentation_from_mood` 会返回 `excited` / `amused` /
+`confused` / `embarrassed`，而 `_MOOD_WEATHER` 只有四个旧词，生活卡片的天气读数
+静默变空。修复：按愉悦度把十个情绪全部补进天气表，
+`tests/test_mood_weather.py` 新增一条词表与天气表逐项相等的断言。
+
+### 2.4 管理端在窄屏下横向破版
+
+把设置面板的 390px 溢出审计迁到管理端后，实测八个分区内容溢出 60–218px，
+侧栏固定 248px 占掉大半行宽。修复：`AdminSidebar.vue` 在 700px 以下改成顶部
+横条，`AdminApp.vue` 让主内容区可横向滚动。重跑后八个分区的溢出全部为 0，
+页面级溢出为 0；注入 600px 的负对照仍能被审计发现。
+
+### 2.5 保存后的自动恢复
+
+前三项修完后，`ProviderConfig.save()` 的真实点击链路才完整：写入磁盘 → Core 优雅
+退出 → 壳拉起新 Core → 页面自动重连 → 新 Core 读到同一份配置。
+重启期间仍有两条 `ERR_CONNECTION_REFUSED`，属于进程空窗期的请求，页面恢复后无错误。
+
+## 3. Verification
+
+```text
+uv run python core/scripts/e2e_desktop_windows.py
+                                           DESKTOP_WINDOWS_GATE_OK（便携包，7 步）
+node e2e/admin.e2e.mjs                     16 条读数全绿（15 步 + 1 条恢复读数）
+node e2e/desktopWindows.e2e.mjs            7 步全绿（真实 WebView2，含负对照）
+uv run python scripts/e2e_appearance.py    APPEARANCE_UI_E2E_OK，22 步
+八份 node 行为门                           35 passed，0 skipped
+uv run pytest -q                           5042 passed, 9 skipped, EXIT=0
+uv run python scripts/shell_lint.py        SHELL_LINT_OK（默认 PATH，不再跳过）
+uv run python scripts/shell_build.py       SHELL_BUILD_OK
+cargo test                                 69 passed
+```
+
+真实 WebView2 的七步读数：
+
+```text
+PASS 接管真实主窗 | http://localhost:1420/
+PASS 走完真实用户引导
+PASS 负对照：真实 WebView 里 window.open 返回 null
+PASS 点「管理」开出管理端窗口并鉴权 | http://127.0.0.1:51942/admin
+PASS 重复点击后仍只有一扇管理端窗口，且重新鉴权
+PASS 点外观直接开在 appearance 分区 | http://127.0.0.1:51942/admin#appearance
+PASS 推流层窗口打开 | http://localhost:1420/overlay.html
+```
+
+冻结 Core 的管理端（`build_core_exe.ps1` 重新构建）：
+
+```text
+有 admin-dist： GET /admin -> 200, text/html, 834 字节
+无 admin-dist： GET /admin -> 404, admin_not_built
+```
+
+## 4. 全量回归抓出的七个失败
+
+第一次全量 `uv run pytest -q` 的读数是 `7 failed, 5019 passed, 18 skipped`。
+逐个查清后都修掉了，没有通过删除断言让它们变绿；复跑读数是
+`5026 passed, 18 skipped`，退出码 0：
+
+| 失败 | 原因与修复 |
+|---|---|
+| `test_command_surface_inventory.py` | 管理端概览页发 `health.get`，它不再属于「故意没有界面」的桶；从桶里移出，同步文档数字 40→39、壳引用 142→143 |
+| `test_core_error_is_readable.py` 两条 | 分离时误删了 `status.error` 的渲染与 `.error` 样式；在 `App.vue` 恢复多行错误显示（`white-space: pre-wrap` 与 `overflow-wrap`） |
+| `test_motion_lease.py` | 情绪名混进了 `motionMap`，而门要求它的键只来自动作词表；分成 `motionMap`（六个）与 `emotionMotionMap`（八个），装载时合并 |
+| `test_shell_technical_error_text.py` | 技术错误的浏览器旅程随设置面板移到了管理端；在 `admin.e2e.mjs` 里用真实请求拦截注入英文拒绝，断言渲染出「Provider 配置读取失败（技术原因：…）」 |
+| `test_temp_root.py` | 诊断脚本遗留 `core/tmpr00nughn`；已删除并复跑通过 |
+| `test_vision_attachment.py` | 看图读数搬到管理端概览页，从 `health.get` 的 `providers` 逐项渲染；断言迁移到 `AdminOverview.vue` |
+| 上一轮已记的天气档位 | `_MOOD_WEATHER` 补全十个情绪，见 §2.3 |
+
+技术错误旅程还顺带抓出一个真实缺陷：页面重载后 `ProviderConfig` 在会话令牌
+回来之前就发起读配置，报的是「本地会话尚未就绪」这种误导性错误。修复是
+`adminFetch` 等待 `sessionReady` 完成后再发请求，令牌没到时不会立刻报错。
+
+## 5. 独立审查发现与修复
+
+三个互不共享上下文的审查方向（Core 与测试、前端与壳、架构与文档）加我自己逐文件核对，
+抓出以下缺陷。每条都给出了位置与证据，改完复跑了对应的门。
+
+### 5.1 桌面端「管理」按钮在真实窗口里打不开（严重）
+
+`App.vue` 的 `openAdmin()` 直接调用 `window.open(..., "_blank")`。Tauri 2 的 WebView
+不实现它：wry 0.55.1 的 `src/webview2/mod.rs` 里，只有注册了 `new_window_req_handler`
+才会把 WebView2 的 `NewWindowRequested` 交给应用，否则走 `else { args.SetHandled(true) }`
+直接拒绝。项目里没有 `on_new_window` 处理器。
+
+它一直没被发现，是因为 `appearance.e2e.mjs` 用桩替换了 `window.open`，只证明了
+「按钮调用了 window.open」，没有证明浏览器会打开。
+
+**验证过程**（WebView2 通过 `--remote-debugging-port=9333` 接管，点的是真实按钮）：
+
+| 方式 | 结果 |
+|---|---|
+| 真实 WebView 里 `window.open("about:blank")` | 返回 `null`，负对照成立 |
+| `tauri-plugin-opener` 的 `open_url` | 返回成功，没有启动任何进程 |
+| 壳进程里直接调 `ShellExecuteW` | 返回 42（成功值），没有启动任何进程 |
+| 壳进程里 `cmd /c start "" <url>` | 退出码 0，没有启动任何进程 |
+| 壳进程里 `explorer.exe <url>` | `0xC0000142` |
+| 同样的命令从普通 PowerShell | 拉起 Edge，本地标记服务器收到请求 |
+
+所以从壳进程派生系统浏览器在这台机器上三种方式都不成立；地址本身没有问题。
+
+**修复**：改用壳自己开一扇窗口，与推流层同一路径。`shell/src/lib/systemBrowser.ts`
+在 Tauri 里 `new WebviewWindow("admin", { url })`，浏览器里仍然 `window.open`。
+`App.vue` 只传端口与分区名，地址由 `adminPageUrl` 拼。窗口已存在时先关掉再按当前
+端口重开（Core 重启后端口会变）。
+
+这条路径还缺两个权限，都在真实窗口里点出来才发现的：
+
+- `core:webview:allow-create-webview-window`：缺了报
+  `webview.create_webview_window not allowed`。**推流层窗口用的是同一条路径，
+  之前一样打不开**，这份权限一并修好了它。
+- `core:window:allow-close`：缺了重复点「管理」时报
+  `window.close not allowed`。
+
+### 5.1b 真实窗口验收
+
+`shell/e2e/desktopWindows.e2e.mjs` 接管真实 WebView2，七步全过：
+
+```text
+PASS 接管真实主窗 | http://localhost:1420/
+PASS 走完真实用户引导
+PASS 负对照：真实 WebView 里 window.open 返回 null
+PASS 点「管理」开出管理端窗口并鉴权 | http://127.0.0.1:51300/admin
+PASS 重复点击后仍只有一扇管理端窗口，且重新鉴权
+PASS 点外观直接开在 appearance 分区 | http://127.0.0.1:51300/admin#appearance
+PASS 推流层窗口打开 | http://localhost:1420/overlay.html
+```
+
+`DESKTOP_WINDOWS_RESULT` 六项 `ok:true`。管理端窗口自己取到令牌（`[data-admin-authed]`
+为 `true`）、八个分区都在、主窗没有错误行。
+
+### 5.1c 打包壳里的窗口
+
+`cargo build --release` 产出的 `sora-shell.exe` 仍然指向 `http://localhost:1420`，
+说明前端没有被嵌进去（那是 `pnpm tauri build` 做的事）。用它拼出来的便携包在
+开发服务器关掉时是一扇空白窗。真正嵌好前端的壳要用 `pnpm tauri build` 构建。
+`core/scripts/e2e_desktop_windows.py` 现在会把这个情形报成
+`DESKTOP_WINDOWS_GATE_NOT_MEASURED`（退出码 2），不报通过。
+
+用 `pnpm tauri build` 重建壳、重新打包之后，在便携包里跑同一套验收：
+
+```text
+PASS 接管真实主窗 | http://tauri.localhost/
+PASS 走完真实用户引导
+PASS 负对照：真实 WebView 里 window.open 返回 null
+PASS 点「管理」开出管理端窗口并鉴权 | http://127.0.0.1:64538/admin
+PASS 重复点击后仍只有一扇管理端窗口，且重新鉴权
+PASS 点外观直接开在 appearance 分区 | http://127.0.0.1:64538/admin#appearance
+PASS 推流层窗口打开 | http://tauri.localhost/overlay.html
+DESKTOP_WINDOWS_GATE_OK
+```
+
+主窗地址是 `http://tauri.localhost/`（前端已在二进制里），管理端是**冻结的
+Core** 从 `sora-core/admin-dist` 提供的 `http://127.0.0.1:<port>/admin`，
+页面自己取令牌、鉴权通过。这条链路上没有任何开发服务器参与。
+
+### 5.1d 冻结产物下的管理端
+
+`core/scripts/build_core_exe.ps1` 重新构建了冻结 Core，把 `shell/dist` 复制到
+`core/dist/sora-core/admin-dist` 之后启动：
+
+| 场景 | 读数 |
+|---|---|
+| 有 `admin-dist`：`GET /admin` | 200，`text/html`，834 字节 |
+| 移走 `admin-dist`：`GET /admin` | 404，`admin_not_built` |
+
+负对照证明解析确实用的是 exe 旁边的目录，没有回退到仓库路径。
+
+### 5.2 打包后管理端页面不存在（严重）
+
+`admin_dist_dir()` 默认解析到仓库内的 `shell/dist`。冻结成 onedir 之后
+`__file__` 位于 `_internal` 目录里，仓库路径并不存在；`scripts/package_portable.py`
+只复制 `core/dist/sora-core`，`tauri.conf.json` 把前端打进二进制，全仓库也没有任何
+地方给壳设置 `SORA_ADMIN_DIST`。结果：便携包点「管理」得到 404 `admin_not_built`。
+
+修复：`admin_dist_dir()` 在冻结时优先取 exe 旁边的 `admin-dist`；
+`package_portable.py` 复制 `shell/dist` 到 `sora-core/admin-dist`，缺少
+`admin.html` 时直接拒绝打包。冻结产物的正反两向读数见 §5.1c，
+`tests/test_admin_session.py::test_frozen_core_finds_the_packaged_admin_page`
+固定解析这一条。
+
+### 5.3 管理端页面可被别的页面嵌进 iframe（中）
+
+页面在同源下自己拿得到令牌，被嵌进 iframe 就能诱导用户点「保存」或「重启」。
+修复：`/admin` 返回 `X-Frame-Options: DENY`、`Content-Security-Policy:
+frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-cache`。
+真实响应已核对，`test_admin_page_forbids_framing` 固定这一条。
+
+### 5.4 配置写入的临时文件名固定（中）
+
+`write_config_values` 用 `provider-env.json.tmp` 这个固定名字，而壳的
+`write_provider_env` 用 `std::fs::write` 直接写同一份文件。两边同时写会互相覆盖，
+`os.replace` 可能拿到对方写了一半的内容。修复：改用 `tempfile.mkstemp` 每次唯一，
+写入后 `fsync` 再替换，异常时清理。
+
+### 5.5 测试里有两处断言并没有测标题声称的行为
+
+- `test_restart_needs_a_callback_and_invokes_it` 收集了 `called` 却从未断言，
+  「invokes it」永远为真。改成在 `TestClient` 的上下文里等过 `call_later(0.2)` 的延迟，
+  断言回调真的被调用。
+- `test_write_is_atomic_without_a_bom` 标题说 atomic，只查了 BOM。补上「不留临时文件」。
+
+### 5.6 一批安全边界没有用例
+
+补了：`/admin/restart` 未鉴权 401 且不触发重启、跨源判定先于令牌判定、
+非 JSON body 得 400 `invalid_json`、GET 丢掉非白名单键、仅空白字符串删除键、
+非白名单键带空值不删除已有条目、`asset_not_found` 404、`/live2d` 与 `/vendor`
+各自的穿越用例、401 响应的 `no-store` 与错误码。
+
+### 5.7 node 行为门在没有 node 的 PATH 下被整组跳过（验证漏洞）
+
+`tests/` 里八份测试用 `shutil.which("node")`，找不到就 `pytest.skip`。这台机器的
+`node` 不在 PATH 上（只在 `D:\nvm\v26.13.0`），于是字幕判定、情绪手势、推流层打开、
+系统浏览器分支四条真实行为检查一直处于 skipped。门禁报告里只有一个 `s`，
+看起来是通过。
+
+修复：新增 `tests/node_runtime.py`，依次读 `SORA_NODE`、PATH、`NVM_SYMLINK`、
+`NVM_HOME` 下的各版本目录、`%ProgramFiles%\nodejs`。八份测试改用它之后，
+这四条从 skipped 变成真正执行并通过（`35 passed`，0 skipped）。
+
+## 6. 诚实清单
+
+- 管理端窗口由壳自己创建（`WebviewWindow`）。在这台机器上，从壳进程派生系统浏览器的
+  四条路都不成立，读数见 §5.1。用户仍然可以在自己的浏览器里打开
+  `http://127.0.0.1:<port>/admin`，管理端页面本身没有变化。
+- 打包态的窗口验收要 `pnpm tauri build` 产出的壳：`cargo build --release` 的产物
+  仍指向开发服务器，用它打包出来的是空白窗。`core/scripts/e2e_desktop_windows.py`
+  会把这个情形报成「没量到」。
+- 外观设置仍存浏览器 localStorage。管理端窗口与主窗是两个 WebView 档案，
+  在管理端改主题与场景，主窗不会跟着变。配置共用这条链路验证的是
+  `provider-env.json`，不含外观设置。
+- 浏览器保存 `ProviderConfig` 会把表单里所有声明键一起写盘（空字符串删除），
+  实测一次保存后配置文件里有 10 个键。这是组件既有语义，与 Rust 的
+  `provider_config_set` 一致。
+- 真实会话用 `SORA_DATA_ROOT` 指向新建目录、venv python 源码启动，
+  没有碰 `%LOCALAPPDATA%\Sora` 下的真实配置与数据库。
+- 重启期间的两条 `ERR_CONNECTION_REFUSED` 没有消除，页面恢复后控制台无残留错误。
+- 一批历史 e2e 旅程依赖主窗的项目、记忆、提议等视图，分离后主窗只留聊天，
+  这些脚本会在导航处失败：`inner-space.e2e.mjs` 的 `goTo("项目")`、
+  `memory.e2e.mjs`、`life-project.e2e.mjs`、`goal.e2e.mjs`、
+  `model-failure.e2e.mjs`、`vault-privacy.e2e.mjs`。管理端目前对 `ProjectPanel`、
+  `InitiativesPanel`、`SkillsPanel`、`SettingsPanel` 只做只读摘要并留接入入口，
+  完整交互尚未接入。把这些面板完整接入管理端、再把旅程迁移过去，是下一片工作。
+- `desktopWindows.e2e.mjs` 会真的开出三扇窗口并写一份本地数据根，跑完不自动关窗；
+  门禁脚本会结束它启动的那个进程，之前手工开的窗口要自己关。
+- `shell_lint.py` 与 `shell_build.py` 原先用 `shutil.which("pnpm")` 找 pnpm，
+  找不到就打印「pnpm not found on PATH」并**静默跳过**。这台机器的 pnpm 只存在于
+  corepack 目录里，所以这两个门在补 PATH 之前一直是跳过状态（跟 node 那八份门
+  是同一类问题）。现在定位收在 `sora/toolchain.py`：`SORA_PNPM` > PATH > corepack，
+  并且 `pnpm_environment()` 把 node 目录与一份 `pnpm.cmd` 转发脚本放进子进程 PATH，
+  因为 `pnpm build` 的脚本里又调用 `pnpm cubism:build` 与 `node`。
+  默认 PATH（不额外加任何东西）下实测：
+
+  ```text
+  uv run python scripts/shell_lint.py  -> SHELL_LINT_OK
+  uv run python scripts/shell_build.py -> shell built; 18 js bundles; SHELL_BUILD_OK
+  ```
+
+  负对照：把 PATH 缩到只有 System32、并清掉 NVM_HOME/NVM_SYMLINK 之后，
+  `find_node()` 与 `find_pnpm()` 都返回 None，两道门打印新的说明并跳过。
+- `acceptance_smoke.py` 等 Core 的 READY 用的是没有超时的 `readline()`，于是这道门
+  有「永不返回」这种失败方式。实测：`pin_scratch_root` 把临时根钉到
+  `%LOCALAPPDATA%\Sora\scratch` 之后，Python 在该目录下建不出目录（同一个目录用
+  PowerShell 建是瞬时的），Core 起不来也不报 READY，烟测就一直挂着——没有读数、
+  没有错误、也没有超时。已改成有期限的读取（120 秒），超时后打印 Core 的 stderr
+  尾部再判定失败；把那个门禁自建的空目录删掉之后烟测恢复通过：
+
+  ```text
+  READY host=127.0.0.1 port=49308 token=[redacted]
+  HEALTH {"status":"ok",...,"db_ok":true}
+  AUTH hello.ack / HEALTH_TYPE health.state / BAD_AUTH error unauthorized
+  STDIO_ISOLATION_OK
+  ACCEPT_SMOKE_OK
+  ```

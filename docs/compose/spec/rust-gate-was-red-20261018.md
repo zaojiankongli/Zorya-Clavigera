@@ -62,7 +62,7 @@ DIAG C:\Windows\Temp -> Err(os error 5)
 修法：加 `test_scratch_root(tag)`，优先用 `target/test-scratch/`（CWD 下、
 已被 gitignore），失败再回退 `temp_dir()`。4 个调用点全部换掉。
 
-## 3. 缺陷二（更值钱）：门脚本自己没有钉临时根，导致**链接器**失败
+## 3. 缺陷二（更值钱）：门脚本自己没有固定临时根，导致**链接器**失败
 
 改完 4 个用例，`cargo test` 直接跑是 **29 passed**。但**门本身**还是红的：
 
@@ -92,7 +92,7 @@ PowerShell 里跑同一条命令                  → Finished，成功
 ### 为什么谓词门没拦住它
 
 `tests/test_temp_root.py` 有两条门：
-- 扫「自己建临时根又没钉」的脚本；
+- 扫「自己建临时根又没固定」的脚本；
 - `GATE_ENTRIES` 名单，列「自己**不建**临时根、但会 spawn 子进程」的编排脚本。
 
 **`shell_cargo_test.py` 从来没进过第二个名单。** 它自己不建临时根（交给

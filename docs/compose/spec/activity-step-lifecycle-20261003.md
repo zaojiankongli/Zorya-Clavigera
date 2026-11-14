@@ -43,7 +43,7 @@ recovered_steps = await steps.recover_interrupted()
    不是重新执行）；**cancelled 永不复活**——用户说了停，新授权不能撤销这个决定。
 2. **输入冻结。** 重试沿用 step 行里已存的 `input_refs_json` 与
    `expected_project_revision`。要改输入就是新 step、新成本，不是重试。
-   测试用 `evidence-1` 是否仍在库里钉住这一点。
+   测试用 `evidence-1` 是否仍在库里固定这一点。
 3. **必须指名所见的 attempt。** `expected_attempt_id` 与库里的最新 attempt
    不符 → `stale_attempt`（retryable）。这让并发重试里**后到的那一个必然失败**，
    而不是一个开新 attempt、一个开旧 attempt。
@@ -66,7 +66,7 @@ recovered_steps = await steps.recover_interrupted()
 **不做**：前台抢占接线（`runs.has_active_run` 与 step 派发的协调器顺序，
 见 design §6.2，仍属 R3 未完成部分）、`project.step.state` **事件推送**
 （当前仍是请求/响应式快照）、UI、锁库期间的投影清理。
-`recover_interrupted()` 仍未处理"锁库导致状态无法落盘"的场景。
+`recover_interrupted()` 仍未处理"锁库导致状态无法写入"的场景。
 
 ## [S4] Files
 
@@ -123,7 +123,7 @@ retry 若在提交之后才到达，按 RT-02 **应该**返回已提交回执，
   发言争用模型的场景尚未处理。
 - **不宣称投影已收敛**：`project.step.state` 仍是请求/响应快照，
   **不是事件推送**。丢事件后靠 get 重查的语义是成立的，但 seq/重连契约未做。
-- **锁库期间的中断分类未处理**：若锁库导致 attempt 状态无法落盘，
+- **锁库期间的中断分类未处理**：若锁库导致 attempt 状态无法写入，
   下次解锁需要按旧 runtime session 恢复为 interrupted——本片未覆盖。
 - **不宣称 exactly-once**：本地最多一次成功可验证；远端计费最多一次
   **不能**由客户端保证。

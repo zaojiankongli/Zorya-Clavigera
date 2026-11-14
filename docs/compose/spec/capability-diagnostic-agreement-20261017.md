@@ -89,7 +89,7 @@ def healthy_count(self) -> int:
 
 `app.py` 在装配后 `await tool_runtime.refresh_visibility()`。
 不发布的话，第一轮之前的读数是「还没算」——而「还没算」看起来和
-「没有东西被隐藏」一模一样，面板会先给一个偏高的数再回落。这条也有用例钉住
+「没有东西被隐藏」一模一样，面板会先给一个偏高的数再回落。这条也有用例固定
 （`test_stale_snapshot_is_why_the_adapter_must_be_read_after_a_turn`）。
 
 ## 4. 一个真实的读数
@@ -126,13 +126,13 @@ def healthy_count(self) -> int:
   - `test_catalog_diagnostics_agree_with_the_model_schema`
     —— `healthy_count()` 必须等于 `len(visible_openai_tool_defs())`，
     且 `diagnostics()` 逐行给出 `{free_tool: True, web_fetch: False}`；
-    同时钉 `entries() == 2`（**存在**是另一个问题，不受门影响）。
+    同时固定 `entries() == 2`（**存在**是另一个问题，不受门影响）。
   - `test_catalog_diagnostics_follow_the_capability_turning_on`
     —— `enabled` 后 schema 与计数**同时**动。
   - `test_adapter_without_runtime_does_not_invent_a_gate`
     —— 无 runtime 时不假装有门。
   - `test_stale_snapshot_is_why_the_adapter_must_be_read_after_a_turn`
-    —— 钉住「先读计数还是先读 schema」的次序契约。
+    —— 固定「先读计数还是先读 schema」的次序契约。
   - `test_hidden_names_are_empty_before_the_first_visibility_read`
     —— 「还没算」不等于「没东西被藏」。
 

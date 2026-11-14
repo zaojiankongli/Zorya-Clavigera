@@ -69,7 +69,7 @@
 
 改前读数**不是**抄 lead 的描述：用 `git archive HEAD shell` 把 HEAD（`6f2bd46`）解到仓库外 `%TEMP%\sora-verify-20261019\baseline`，用 NTFS junction 接上 `shell/node_modules`，跑 `tsc -p vendor/cubism/tsconfig.json` + `vite build`（退出 0），再用 `vite preview` 起这份 dist 跑同一套探针。**没有** `git stash`、没有碰共享工作树。
 
-口径说明：HEAD 同时早于 Slice A，但本片对比的三个行为（`InitiativesPanel` 是否自建实例、`PresenceScene` 的 active/visible 拆分、`ProviderConfig` 的加载时机）在 Slice A 里都没被碰过，所以 before→after 的差异归因于 Slice B 是成立的。文件体积部分则会同时反映两片（§3 里分开列）。
+口径说明：HEAD 同时早于 Slice A，但本片对比的三个行为（`InitiativesPanel` 是否自建实例、`PresenceScene` 的 active/visible 切分、`ProviderConfig` 的加载时机）在 Slice A 里都没被碰过，所以 before→after 的差异归因于 Slice B 是成立的。文件体积部分则会同时反映两片（§3 里分开列）。
 
 ### 测量卫生
 
@@ -213,7 +213,7 @@ image               themes/anna/sakura-parasol.svg
 | 进设置期间 canvas 是否还在 | **不在**（`querySelector` 返回 null） | 在，且 `identity="probe"` |
 | 设置→回相伴之后 | 模型 **21**、shader **39**（又重建一次） | 模型 7、shader 13（全程未变） |
 
-改前每次「专心聊天」来回或进出设置，`PresenceScene` 都用 `v-if` 把 `AvatarStage` 整个销毁重建，于是重新拉 `dujiaoshou_4.moc3` 429,078 B + `texture_00.png` 1,169,633 B，重新编译 13 个 shader。改后 `active`（身体表面 = 是否挂载）与 `visible`（场景是否在屏 = 是否跑渲染循环）拆开，`AvatarStage` 常驻，只调用 `setVisible()`。
+改前每次「专心聊天」来回或进出设置，`PresenceScene` 都用 `v-if` 把 `AvatarStage` 整个销毁重建，于是重新拉 `dujiaoshou_4.moc3` 429,078 B + `texture_00.png` 1,169,633 B，重新编译 13 个 shader。改后 `active`（身体表面 = 是否挂载）与 `visible`（场景是否在屏 = 是否跑渲染循环）分开，`AvatarStage` 常驻，只调用 `setVisible()`。
 
 ---
 
@@ -272,7 +272,7 @@ PASS existing Live2D renderer pauses and resumes behind themed decorations witho
 2. **没有跑 Tauri 真机窗口 / 打包产物**：所有运行时读数都是 `vite preview`（或 e2e 的 `vite dev`）+ 无头 Chromium + Tauri 桥 mock。mock 的 `core_status` 返回固定值，因此不覆盖真实的 Core 重启 / 进程监督路径。
 3. **没有测浮窗（float.html）的运行时**：`float.html` 只做了静态体积解析；浮窗自己的 `useCompanion` 实例、它连不连第二条 WS、共享外观同步之外的行为都没有实测。
 4. **没有做视觉回归**：只有 1440×900 的截图（`B-after_frozen-initiatives.png` 等），没有跟新基线做像素对比，也没有重新检查 1080p/移动端。暂停/恢复期间画面是否有肉眼可见的「冻结帧」没有评。
-5. **`setVisible` 的边界没有专项测试**：例如「先 mount 后 visible=false」与「visible=false 时 mount」两种顺序都覆盖到了（探针走的是前者的变体：先在可见态挂载再隐藏；代码里有 `instance.setVisible(props.visible)` 在 `mount()` 之前），但没有单测钉住 `setVisible(true/false)` 对 rAF 的幂等性（连续两次 true 是否会启两个循环）。
+5. **`setVisible` 的边界没有专项测试**：例如「先 mount 后 visible=false」与「visible=false 时 mount」两种顺序都覆盖到了（探针走的是前者的变体：先在可见态挂载再隐藏；代码里有 `instance.setVisible(props.visible)` 在 `mount()` 之前），但没有单测固定 `setVisible(true/false)` 对 rAF 的幂等性（连续两次 true 是否会启两个循环）。
 6. **canvas 隐藏时 WebGL 上下文长期存活的内存代价没有测**：本片用「不销毁」换「不重取」，代价（显存/纹理常驻）没有量化。
 7. **`cubismRenderer` 的矩阵/IDENTITY 复用与 viewport 复用没有独立读数**：只做了代码阅读，没有为它们单独做 before/after 的分配计数或 GC 测量；它们混在本片的构建体积变化里。
 8. **没有跑 core 侧的 pytest / ruff / perf_all**（不属于本片范围）。
@@ -291,7 +291,7 @@ PASS existing Live2D renderer pauses and resumes behind themed decorations witho
 
 ---
 
-## 11. 原始读数落盘位置（仓库外）
+## 11. 原始读数写出位置（仓库外）
 
 - 构建：`C:\Windows\Temp\sora-verify-b\build.log`
 - 主探针（改前/改后双目标）：`probeB.mjs` + `probeB-run3.json`（`run1/run2` 是两次失败的中途记录：run1 = Core 无法在 %TEMP% 建库，run2 = onboarding 背板拦截点击）

@@ -3,7 +3,7 @@
 状态：[S1]–[S3] 设计与实现；[S4] 验证见 §5
 上游调研：`hermes-borrowing-survey-20261010.md` §H1（SP 稳定前缀与缓存不变量，
 F1 前置）；既有基础：`hermes-inspired-tool-registry-20261010.md` §6.1 已把
-函数级确定性 / 无时间戳 / base 前缀结构 / 预算不侵 base 四条钉进
+函数级确定性 / 无时间戳 / base 前缀结构 / 预算不侵 base 四条固定进
 `tests/test_prompt_stability.py`（5 用例）。
 本片补 H1 验收剩下的两件：**真实回合路径上的跨轮字节稳定**、**失效事件
 枚举有测试**。
@@ -16,7 +16,7 @@ F1 前置）；既有基础：`hermes-inspired-tool-registry-20261010.md` §6.1 
    chat SP 的 base 是 `assemble_system_prompt(nickname, offline)`
    （runs.py:117）→ `build_persona` → `PersonaSlots.to_prompt`：静态
    registry 块（conversation-v1 profile）+ 可选 nickname 行 + offline/
-   online 行。所有 section/context items 全部在 base 之后追加（§6.1 已钉）。
+   online 行。所有 section/context items 全部在 base 之后追加（§6.1 已固定）。
    base 是 `(nickname 值, offline 位, profile 版本)` 的**纯函数**——值不变
    则字节不变。
 2. **「vault 状态变」是失效事件——不成立。** vault 状态不进 chat SP
@@ -28,21 +28,21 @@ F1 前置）；既有基础：`hermes-inspired-tool-registry-20261010.md` §6.1 
    成本；Sora 的 base 是纯函数，逐轮重算只是一次字符串 join，成本可忽略，
    且**重算本身就是失效**——不存在「枚举漏一个失效事件就陈旧」的正确性
    风险（与 H2「每轮重读即失效」同一哲学，见 memory-frozen-baseline §2）。
-   provider 侧 prompt 缓存匹配的是**发出的字节**：只要不变量被测试钉住，
+   provider 侧 prompt 缓存匹配的是**发出的字节**：只要不变量被测试固定，
    F1 的缓存命中不需要任何本地冻结机制。每轮唯一昂贵输入是
    `prompt_nickname` 检索（~6.7ms，已挪出首 token 路径与 TTFT 重叠）——
    它是语义特性（称呼修正必须下一轮生效），不是缓存缺陷，不该缓存。
 
 ## 2. 设计决定（S1）
 
-本片**零运行时改动**，把 H1 验收钉进测试，并对调研「学什么」的四条缓存
+本片**零运行时改动**，把 H1 验收固定进测试，并对调研「学什么」的四条缓存
 不变量逐条盘点：
 
 | Hermes 不变量 | 盘点结果 |
 |---|---|
-| SP 字节稳定 | 本片钉：真实回合路径跨轮哈希一致 + 每轮 base 等于纯函数值 |
-| 工具 schema 稳定 | 本片钉：`visible_openai_tool_defs()` 跨调用与跨轮逐字节相等（注册序即输出序，registry `generation` 语义已有测试） |
-| 历史 api_content 可重放 | F1 工具循环落地时钉——现在没有 api_content 历史，无物可钉 |
+| SP 字节稳定 | 本片固定：真实回合路径跨轮哈希一致 + 每轮 base 等于纯函数值 |
+| 工具 schema 稳定 | 本片固定：`visible_openai_tool_defs()` 跨调用与跨轮逐字节相等（注册序即输出序，registry `generation` 语义已有测试） |
+| 历史 api_content 可重放 | F1 工具循环落地时固定——现在没有 api_content 历史，无物可固定 |
 | 工具调用 id 确定 | `call_id` 现取 provider 返回值（runs.py:1494，provider 未给则退工具名）；F1 立项时决定是否确定性派生，现在不预建 |
 
 失效事件枚举（base 字节变更的**全部**合法原因）：
@@ -55,7 +55,7 @@ F1 前置）；既有基础：`hermes-inspired-tool-registry-20261010.md` §6.1 
    判定，注释已声明「offline 是实际在用模型的属性」）；位变只改 base
    最后一行的模式行。
 
-枚举的**执行化**：`inspect.signature(assemble_system_prompt)` 参数集钉为
+枚举的**执行化**：`inspect.signature(assemble_system_prompt)` 参数集固定为
 `{nickname, offline}`——未来给它加任何参数都是新增失效事件，必须同时新增
 对应的失效测试，否则该测试红。
 
@@ -78,7 +78,7 @@ CognitionStore + RunController）：
    外）逐字节相同——分歧精确到易变槽。
 3. `test_offline_flip_changes_only_the_mode_line`：`base(True)` 与
    `base(False)` 的行序列除最后一行外逐字节相同。
-4. `test_assembly_signature_pins_the_enumeration`：签名钉
+4. `test_assembly_signature_pins_the_enumeration`：签名固定
    `{nickname, offline}`（§2 的执行化枚举）。
 5. `test_tool_schema_stable_across_turns`：`ToolRuntime.
    visible_openai_tool_defs()` 两次调用与一轮真实 send 前后逐字节相等

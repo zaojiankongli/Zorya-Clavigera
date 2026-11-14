@@ -66,7 +66,7 @@ Out: 自主执行循环与计费步骤、quiet-hours 主动推进、ProjectPanel
 
 `sora-shared-project-lifecycle-v1` v4 新增三场景：
 
-- **SP-10 companion_consent_gate**：默认拒绝创建→grant 后可建→owner 落库→
+- **SP-10 companion_consent_gate**：默认拒绝创建→grant 后可建→owner 写入数据库→
   owner 过滤把共同/她独有的项目分开（过滤检查配了双项目，不做空真断言）；
 - **SP-11 companion_revoke_stops_writes**：撤销后她的写被拒、用户写不受影响、
   项目仍可读；
@@ -95,7 +95,7 @@ Out: 自主执行循环与计费步骤、quiet-hours 主动推进、ProjectPanel
 | 全量 `uv run pytest -q` | **1480 passed / 9 skipped / 3 xfailed / 0 failed**（含上述同树修复） |
 
 **全量与同树修复补记**：全量首跑 6 failed——2 条 `test_shared_project_lifecycle_eval.py`
-数据集版本钉（本片 v3→v4 引入，按 v4/12 例更新）；3 条 `test_open_retrieval_provider.py`
+数据集版本固定（本片 v3→v4 引入，按 v4/12 例更新）；3 条 `test_open_retrieval_provider.py`
 与 1 条 `test_episode_shared_history.py` 原型批测试属**工作区既有未提交谓语工作**的
 过时假设（possession/team 原型使 embedding 输入达 37 > 32 批大小；预算夹具算出 0 条
 查询被解析器拒绝），已按多批现实修绿且测试意图不变（划分不变式/预算 2/夹具

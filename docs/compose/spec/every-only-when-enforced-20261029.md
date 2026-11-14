@@ -42,7 +42,7 @@ const browser = await chromium.launch();
 
 因为 `coreTarget.mjs` 是唯一读 `SORA_E2E_CORE_EXE` 的地方——不 import 它，就永远跑源码树。
 
-## 3. 按判据补齐，然后把它钉住
+## 3. 按判据补齐，然后把它固定
 
 `JOURNEYS` 补到 **12 条**（新增 `goal`、`float`、`copresence_shared`、`vault_privacy`）：
 

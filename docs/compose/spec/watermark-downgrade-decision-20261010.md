@@ -9,10 +9,10 @@
 
 「接线或降级」二选一悬置。事实基线（2026-10-10 逐条核实）：
 
-1. **Core 侧契约完整在位且有测试钉住**：`list_recent` 的补发模式
+1. **Core 侧契约完整在位且有测试固定**：`list_recent` 的补发模式
    （oldest-first + `(ended_at, rowid)` 双半水位 + `has_more` 显式截断 +
    空页回显游标 + 无广播窗口可查 + 项目域过滤 + failed/preempted 可补）
-   由 `tests/test_activity_step_catchup.py` 8 条测试钉住；IPC 透传
+   由 `tests/test_activity_step_catchup.py` 8 条测试固定；IPC 透传
    （`project.step.list` + watermark 对，`server.py:741-762`）有
    「命令经真实 WS 可达」测试（:293-335）与 `tests/test_autonomy_config.py`
    的 latest/catch-up 契约复验。
@@ -50,7 +50,7 @@
 
 降级落地（防复活栅栏，非纯文档）：
 
-- **Pin 测试**：新增一条测试钉住「壳侧恢复路径 = latest 重读」的
+- **Pin 测试**：新增一条测试固定「壳侧恢复路径 = latest 重读」的
   边界——断言 `useCompanion` 的 `refreshRecentSteps` 只发
   `{latest: N}` 不带 since/watermark（形态 pin，防止未来有人
   「顺手接线」时无声改变恢复语义）。落地形式：在

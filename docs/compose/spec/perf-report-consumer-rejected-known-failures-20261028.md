@@ -68,7 +68,7 @@ if row.get("known_failure_active") and row["status"] != "FAIL": raise ...
 
 ## 4. 验证
 
-### 4.1 单元层（回归钉住）
+### 4.1 单元层（回归固定）
 
 ```python
 def test_a_performance_suite_carrying_a_known_failure_is_readable():

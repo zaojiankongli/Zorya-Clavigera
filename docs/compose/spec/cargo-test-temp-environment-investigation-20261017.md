@@ -51,7 +51,7 @@ test result: FAILED. 19 passed; 2 failed
 
 - 改 `core_process.rs` 去用别的临时目录，等于**为我的沙箱环境改产品代码**，
   在正常开发机/CI 上是无意义改动，且会让测试不再覆盖它本该覆盖的路径。
-- 这两项测试**本身是对的**（写 provider 配置并要求 DPAPI 加密落盘），
+- 这两项测试**本身是对的**（写 provider 配置并要求 DPAPI 加密后写入磁盘），
   它们失败的调用链（`create_dir_all` → `os error 5`）是环境拒绝，不是逻辑错误。
 
 ## 为什么**不改 gate**

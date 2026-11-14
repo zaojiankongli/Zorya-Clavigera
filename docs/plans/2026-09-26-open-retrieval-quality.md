@@ -4,7 +4,7 @@
 
 **Goal:** 在 Persona 对话质量切片之后，完成路线图 11.4 的开放域语义检索与重要度评测闭环；只有真实 Provider、held-out 数据、拒答/时序安全和可解释 trace 同时达到门槛，才关闭 11.4。
 
-**Architecture:** SQLite 继续是事实唯一来源，Embedding 只负责候选解释/语义重排，不能绕过 active、tombstone、evidence、时间和 predicate policy。把“查询理解”“事实资格过滤”“重要度排序”“最终选择”拆成 typed stages，并复用现有 `PredicatePrototype`、`CandidatePrefetchRegistry`、`RankingSignalRegistry`、`EvaluationRegistry`，不增加动态插件或用户目录代码执行。
+**Architecture:** SQLite 继续是事实唯一来源，Embedding 只负责候选解释/语义重排，不能绕过 active、tombstone、evidence、时间和 predicate policy。把“查询理解”“事实资格过滤”“重要度排序”“最终选择”分成 typed stages，并复用现有 `PredicatePrototype`、`CandidatePrefetchRegistry`、`RankingSignalRegistry`、`EvaluationRegistry`，不增加动态插件或用户目录代码执行。
 
 **Tech Stack:** Python 3.12、SQLite、SQLAlchemy、FTS5、可选 sqlite-vec、EmbeddingProvider、现有 `CognitionStore`/`RunController`、pytest、ruff、版本化 JSON dataset、Provider dry-run budget guard。
 

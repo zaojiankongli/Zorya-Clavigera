@@ -38,7 +38,7 @@ C3（2026-09-17）把 landmark **存下来了** ✓（迁移 `0012_temporal_ritu
   安静时不添一行 ✓、空名字不添一行 ✓；IPC 那条路能记也能读 ✓、记下来的就是她接得到的 ✓；
   装配登记了这一步 ✓；它比开放的事**先**被丢 ✓；预算紧了丢的是它、不是那一段的事 ✓）。
 - `tests/test_prompt_registry.py::test_prompt_assembly_registry_is_ordered_and_immutable`
-  **重新钉**过：新增的这一步**进单子** ✓——不是把栅栏放宽 ✓（与 `4dfaeb8` 同一处道理 ✓：
+  **重新固定**过：新增的这一步**进单子** ✓——不是把栅栏放宽 ✓（与 `4dfaeb8` 同一处道理 ✓：
   「新贡献者要进单子，不是把栅栏放宽」✓）。
 - ruff：`uv run ruff check src ../tests scripts ../scripts` → **All checks passed** ✓
   （版本 0.16.8 ✓，与 `uv.lock` 一致 ✓——版本对不上时任何读数都不算证据 ✓）。

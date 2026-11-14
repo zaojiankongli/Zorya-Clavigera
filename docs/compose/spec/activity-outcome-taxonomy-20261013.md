@@ -69,7 +69,7 @@ async def classify_attempt(conn, *, attempt_id: str) -> dict[str, Any]
   `no_meaningful_progress`——**分类不允许返回 None**。
   「不知道」不是一个合法的结果类别，§17「一个目标失败后能记录原因
   而非伪装成功」要求失败也要有名字。
-- 判据全部来自**已落盘的事实**，禁止从 prose 猜：
+- 判据全部来自**已写入的事实**，禁止从 prose 猜：
   - `phase='succeeded'` 且有 `result_ref` → `artifact_created`
   - `phase in {failed, interrupted}` 且 `reason_code` 属于
     「预算/隐私/授权/前台抢占」族 → `blocked`（**不是** failed 的
@@ -105,9 +105,9 @@ async def classify_attempt(conn, *, attempt_id: str) -> dict[str, Any]
 
 1. `tests/test_activity_outcome.py`：七项闭集自检、**任一终局都有分类**
    （参数化覆盖 succeeded/failed/cancelled/interrupted 四相 × 代表性
-   `reason_code`）、`blocked` 与 `failed` 的判据分别被正例钉住、
+   `reason_code`）、`blocked` 与 `failed` 的判据分别被正例固定、
    **分类是纯读**（跑完前后三张表的行数与内容逐字一致）、
-   未落盘的事实不编造分类。
+   未写入的事实不编造分类。
 2. **负对照**：把 `blocked` 的 reason 族删一个 → 对应用例红；
    让 `classify_attempt` 在未知 phase 上返回 `None` → 闭集用例红。
 3. 既有回归：`test_activity_step_runtime`、`test_shared_project_lifecycle`、
@@ -158,7 +158,7 @@ async def classify_attempt(conn, *, attempt_id: str) -> dict[str, Any]
 预注册的判据里 `phase='succeeded'` 直接给 `artifact_created`。实现时补了
 一条：`succeeded` 但 `result_ref IS NULL` 时**不**给 `artifact_created`，
 而是 `no_meaningful_progress`。INV-01 说 succeeded 必有真产物；万一两者
-不一致，说「产出了产物」就是断言了一件假事。有用例钉住（改 `result_ref`
+不一致，说「产出了产物」就是断言了一件假事。有用例固定（改 `result_ref`
 为 NULL 后分类回落）。
 
 ### 6.4 Verification

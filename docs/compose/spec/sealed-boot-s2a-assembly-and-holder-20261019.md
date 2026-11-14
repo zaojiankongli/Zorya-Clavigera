@@ -9,7 +9,7 @@ baseline: HEAD b6d8e09（S1）+ 并发切片的工作树改动
 
 ## 1. 这一片在链条上的位置
 
-S1（`sealed-boot-s1-store-preflight-20261019.md`）把"开店"拆成判定与完成。
+S1（`sealed-boot-s1-store-preflight-20261019.md`）把"开店"分成判定与完成。
 **S2（sealed boot）要在"解锁后"再走一次"完成"，并在同一个进程里把完整运行时装上**，
 所以它需要两件基础设施，本片就是把它们做出来（**行为零变化**）：
 
@@ -83,7 +83,7 @@ doc_claims.py                                      -> DOC_CLAIMS_OK
 - **S2b（sealed boot 本体）**：`sealed_context(pre, auth_token)`、`complete()`（在
   `finish_store` 之后装配并 `holder.current = ...`）、`vault.unlock` 成功后的触发点、
   以及 `run_forever` 在 sealed 分支下"先服务解锁、后起 pumps/gateway"的次序重排。
-  **只有 S2b 完成才能宣称"隐私库的转换能落盘"**——本片只是把它的地基铺好。
+  **只有 S2b 完成才能宣称"隐私库的转换能写入"**——本片只是把它的地基铺好。
 - **U1/U3 必须先量**：设计 §3.D 自己写了证伪条件——**如果壳在"Core READY 但没有 engine"
   的状态下给不出可用的解锁屏，这套 UX 代价评估就失效，应退回 §3.A**。
   S2b 落地前必须先渲染一次 sealed 窗口（现有旅程没有这种注入）。

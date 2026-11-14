@@ -25,7 +25,7 @@
 | SessionDB | SQLite+FTS5+WAL、多进程写入耐心重试（专题 09） | SQLite 单机事实库 + 自有迁移纪律；单进程 Core 无多进程写 | **已等价** |
 | 上下文压缩 | 四阶段（剪旧工具结果/头尾保护/中段摘要/反抖）+ per-session 持久锁 + CommitFence（专题 12） | 无历史压缩（对话历史经 bounded 窗口 + memory section 预算）；长对话靠检索不是靠摘要 | **暂不搬**（见 H5：观察项，触发条件写明） |
 | 技能自我改进 | `/learn` → skill_manage 写 SKILL.md；SP 只放索引正文按需读（专题 11） | Reflection/C3 有证据成长已闭；无模型自写技能面（安全边界不同：伴侣不该自改行为） | **不搬**（产品语义拒绝：她的成长走 reflection 证据链，不走自写技能文件） |
-| 预算四层闸门 | 循环圈数/单工具输出/落盘阈值/provider token（专题 20） | ActivityBudgetStore 已管自主步骤预算（request/tokens）；无循环圈数概念（无 agent while 循环） | **部分学**（见 H6） |
+| 预算四层闸门 | 循环圈数/单工具输出/写出阈值/provider token（专题 20） | ActivityBudgetStore 已管自主步骤预算（request/tokens）；无循环圈数概念（无 agent while 循环） | **部分学**（见 H6） |
 | Cron | tick 先推进后执行、at-most-once（专题 14） | LifeLoop 心跳 + intentions 到期已闭，语义等价 | **已等价** |
 
 ## 借题清单（按优先序，每条一个未来切片）
@@ -39,7 +39,7 @@
 延迟；Sora 现在**每轮重建 SP**（persona + nickname + 各 section 逐轮
 选择），前缀必然逐轮漂移——.nickname 已在每轮解析（runs.py:770），哪怕
 值不变，拼接顺序与 section 选择逐轮可变。
-**落地面**：persona 基座（含 nickname）做成会话级冻结快照（首轮构建、
+**实现位置**：persona 基座（含 nickname）做成会话级冻结快照（首轮构建、
 显式失效事件才重建：nickname 变更/vault 状态变/offline 位变）；各
 section 项从 SP 挪到 user 侧注入或维持 context items（本就每轮变）。
 **不搬**：Context Files 的 first-match-wins（Sora 无 workspace 概念）。
@@ -67,8 +67,8 @@ section 项从 SP 挪到 user 侧注入或维持 context items（本就每轮变
 了，输出侧无人防守。用户原话里可以合法包含 `<memory-context>` 字样
 （用户就是在讨论这个话题），今天的 Sora 会把它原样存进证据库并在
 未来轮次作为 q 回流——围栏清洗让注入标签成为**系统保留字**。
-**落地面**：runs.py 持久化路径 + shell 渲染路径各一道清洗；e2e 用
-「用户消息含伪造围栏」用例钉住。
+**实现位置**：runs.py 持久化路径 + shell 渲染路径各一道清洗；e2e 用
+「用户消息含伪造围栏」用例固定。
 **不搬**：「围栏=安全证明」的错觉——文档自己都说这是提醒不是强制。
 
 ### H4 · 工具注册细节三件（优先级低，顺手做）
@@ -90,7 +90,7 @@ Sora 的长对话策略是「检索代替摘要」：历史经 bounded 窗口，
 ### H6 · 预算分层命名（优先级低）
 
 Sora 的 ActivityBudgetStore 已覆盖自主步骤预算；Hermes 的「四层闸门」
-分类学（圈数/单工具输出/落盘/ provider token）可作 F1 立项时的检查
+分类学（圈数/单工具输出/写盘/ provider token）可作 F1 立项时的检查
 清单，不单独动工。
 
 ## 明确不学清单（防走偏）
@@ -109,6 +109,6 @@ Sora 的 ActivityBudgetStore 已覆盖自主步骤预算；Hermes 的「四层�
 H1（SP 稳定前缀）随后作为 F1 前置。~~ 两者均已落地：H3（a7c55d1）、
 H2（5f5dba6）、H1（d734306，`sp-stable-prefix-invariants-20261011.md`
 ——代码侧核实推翻「拼接顺序可变」与「vault 进 SP」两个预设，判定
-不预建会话级冻结快照，只钉跨轮字节不变量与失效事件枚举）。
+不预建会话级冻结快照，只固定跨轮字节不变量与失效事件枚举）。
 借题清单到此闭项；下一站 F1（真模型 + prompt 缓存 + 工具循环），
 各片的「F1 留钩」即届时入口。

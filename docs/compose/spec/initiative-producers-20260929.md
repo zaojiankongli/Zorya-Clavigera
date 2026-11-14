@@ -35,7 +35,7 @@ cancelled 候选的 payload——proposed/surfaced/accepted/rejected 都算「�
 
 **遗忘联动**：候选带来源 → forget 证据时 A1 取消候选（`state='cancelled'`）且
 `forget_assertion` 的既有路径把约定置 `forgotten`——生产者从此看不见它。
-SP-13 把这条链钉进统一评测。
+SP-13 把这条链固定进统一评测。
 
 **ritual 生产者（设计评审 ③）有意缺席**：`rituals`/`ritual_occurrences` 没有
 来源列，无 lineage 的候选落在 A1 边界之外。两条出路（迁移补列，或声明 ritual
@@ -79,7 +79,7 @@ Out: ritual 候选（上述设计决策）、B4 自主一步、候选「发出�
 | `uv run python scripts/eval_shared_project_lifecycle.py` | **13/13 PASS**（SP-13 首跑即绿——A1 联动无需调试即成立） |
 | `eval_all.py --only c3-shared-project-lifecycle` | `EVAL_ALL_OK`（13/13） |
 | `ruff check src ../tests scripts ../scripts` | All checks passed |
-| 全量 `uv run pytest -q` | **1513 passed / 9 skipped / 3 xfailed / 0 failed**（首跑 1 failed 为版本钉未跟上 v5，按 v5/13 更新后全绿） |
+| 全量 `uv run pytest -q` | **1513 passed / 9 skipped / 3 xfailed / 0 failed**（首跑 1 failed 为版本固定未跟上 v5，按 v5/13 更新后全绿） |
 
 测试数据教训（记入自评）：首版把 `due_at=NOW+30min` 当「已到期」跑——生产者
 不产是对的（到期时刻未到），错的是测试；四条用例的 due_at 改为过去 30 分钟

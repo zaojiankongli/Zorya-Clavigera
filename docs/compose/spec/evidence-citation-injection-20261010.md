@@ -132,12 +132,12 @@ quote 长度 = min(60, budget)。剩余不足以容纳任何引文时该 fact �
   两遍装配（probe 无引文定入选集 + policy 预占席位 → `_quote_for` 按
   headroom 截断/放弃引文 → 最终 build）。probe 预占 policy 是第二个实测
   发现：不预占时 persona 项在 probe 里虚占 headroom（210 档事实有空间
-  却无 q），M4 变异钉住。
+  却无 q），M4 变异固定。
 - 端到端实测（真实 RunController + 真实 SQLite + CapturingModel）：
   「我叫阿策，我喜欢猫」→ 下一轮「我喜欢猫吗」的 system prompt 中
   `{"s":"user","p":"likes","o":"猫",...,"q":"我叫阿策，我喜欢猫"}`；
   无来源事实（`src:"unsourced"`）保持老形状无 q；policy 的 q 说明仅当
-  至少一条 q 出场（蜥蜴用例钉住）。
+  至少一条 q 出场（蜥蜴用例固定）。
 - 预算单调性实测（175/185/190/200/210/4096 六档）：fact 全档入选；
   q 在 175 无（空间不足，fact 保留）、185+ 有、4096 全长。
 - 变异反打（4 个，全部先红后复原，`git diff | grep -c MUTATION` = 0）：

@@ -1,5 +1,5 @@
 ---
-feature: 我改了一个门，然后发现它「永远不会失败」是被测试钉住的设计决定——已回退
+feature: 我改了一个门，然后发现它「永远不会失败」是被测试固定的设计决定——已回退
 status: 已回退（无代码变更）；发现与理由如实记录
 updated: 2026-10-28
 ---
@@ -27,7 +27,7 @@ AST 扫 `perf_all` 成员脚本的 `main()`：找「早退 0」的分支，检�
 | 位置 | 判 |
 |---|---|
 | `frozen_smoke.py:105/106/110` | 只在 `--staleness-only` 分支，`perf_all` 不走它 |
-| `frozen_staleness.py:42/46` | **看起来是真缺陷** → 见 §4，**其实是被钉住的决定** |
+| `frozen_staleness.py:42/46` | **看起来是真缺陷** → 见 §4，**其实是被固定的决定** |
 | `startup_time.py:117` | 见 §6 |
 | `watchdog_check.py:129` | 成功路径 |
 
@@ -52,7 +52,7 @@ print("FROZEN_STALE" if stale else "FROZEN_CURRENT"); return 0
 > exit would redden every developer who has not re-frozen and **they would learn to
 > ignore the member**.
 
-而且它钉住了四个标记名（`FROZEN_CURRENT` / `FROZEN_STALE` / `FROZEN_ABSENT` /
+而且它固定了四个标记名（`FROZEN_CURRENT` / `FROZEN_STALE` / `FROZEN_ABSENT` /
 `FROZEN_INCOMPLETE`）与 `"return 0" in src and "return 1" not in src`。**我三处都违反了。**
 
 **已回退**：`git checkout -- core/scripts/frozen_staleness.py tests/test_performance_catalog.py`，
@@ -79,7 +79,7 @@ STALE ARTIFACTS: frozen-staleness -- a member passed against an artifact older t
 **看不见**。
 
 这与 `stale` 不同：`stale` 有信号，`absent` 没有。**但要让 absent 有信号，就得让成员不绿、
-或者让 `verify_tree` 把某个标记当 partial——两者都会被那条钉住的设计判为「教人忽略门」。**
+或者让 `verify_tree` 把某个标记当 partial——两者都会被那条固定的设计判为「教人忽略门」。**
 
 所以这一条我**留成一个需要决定的问题**，而不是自己拍：
 
@@ -93,7 +93,7 @@ STALE ARTIFACTS: frozen-staleness -- a member passed against an artifact older t
 3. **一次自我纠正**：我改完、负对照做完、准备提交时被仓库自己的测试拦下——**那条测试是对的**。
 
 **教训**：本会话我一直在修「假绿」，这次差点制造一个「真红」——为了让人看见一个空洞，
-去让一个刻意不失败的门失败，代价是开发者学会忽略它。**被测试钉住的反面意见，先读再改。**
+去让一个刻意不失败的门失败，代价是开发者学会忽略它。**被测试固定的反面意见，先读再改。**
 
 ## 8. 边界
 

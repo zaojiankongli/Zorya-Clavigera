@@ -17,7 +17,7 @@ P-211 加了 `source_kind` 列，但记录页**仍然把 `record` 写进 `source
 - **删掉 `DIARY_SOURCE_RECORD`**（Core 与壳都删）；
 - **门 `test_diary_kind_single_home`**：记录页 `source` 为空且 kind 为 record、写页仍带 profile、两侧旧常量都不存在、
   **运行时代码里不许再出现「`source` 与 `record` 比」**（迁移除外，`_apply_*` 函数体要看旧文本回填）；
-- 顺带把 P-209 / P-210 的门改成钉**新契约**（读 `source_kind`），而不是删掉它们。
+- 顺带把 P-209 / P-210 的门改成固定**新契约**（读 `source_kind`），而不是删掉它们。
 
 ## 3. 门禁（实跑）
 
@@ -36,7 +36,7 @@ P-211 加了 `source_kind` 列，但记录页**仍然把 `record` 写进 `source
 ## 4. 边界（这一片**没有**证明的）
 
 - **老库里的 `source = record` 还在**：本片只改写入侧，没有迁移把历史行的 `source` 清空；
-- **没有门钉住「记录的 `source` 一定要空」在库层**：只能靠写入侧与门，没有 CHECK；
+- **没有门固定「记录的 `source` 一定要空」在库层**：只能靠写入侧与门，没有 CHECK；
 - **扫描门只认两种写法**（`source = record` / `source == record`）：`casefold()`、`in (...)` 之类绕得过去；
 - **`source` 仍然可能同时是 profile 与空串**：读面没有区分「写过但没记 profile」，本片没有补这个语义；
 - 移动端与视觉没做。

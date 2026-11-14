@@ -75,7 +75,7 @@ Needs（§2）已由 needs-signal-slice-20261012.md 落地；本片做 §7。
 ### G2 没有计划视图
 
 §7 的 `agenda_item` 字段（`earliest_start` / `latest_finish` /
-`estimated_duration` / `preconditions` / `interruptibility`）在库里没有落点。
+`estimated_duration` / `preconditions` / `interruptibility`）在库里没有对应字段。
 **但不是新建第二张权威表**：§7 原文「Agenda 不是 Goal 的第二份权威，只是
 计划视图」。设计决定：**视图 = 对 `prospective_intentions`（open）+
 `project_next_steps`（active 项目下的未决步骤）的只读投影**，
@@ -206,7 +206,7 @@ class AgendaStore:
 
 - **G1 改变存量行为**：`propose()` 仍会清过期（保留），`expire_overdue()`
   新增一条不依赖用户开口的路径。既有测试若断言「40 天后仍 open」会红——
-  那是测试把缺陷钉住了，按 AGENTS.md「变异纪律」处理：先确认断言意图，
+  那是测试把缺陷固定了，按 AGENTS.md「变异纪律」处理：先确认断言意图，
   再改测试并在切片文档记录。
 - **next_steps 投影不改既有查询**：`stalled_next_steps()` 的 idle 语义与
   `LIMIT 50` 都不动；视图自己写 SQL 取 active 项目下的未决步骤
@@ -293,7 +293,7 @@ class AgendaStore:
 - **壳侧没有「计划」卡**：两条命令已可达、协议 TS 已生成，但 UI 未接——
   按 AGENTS.md「新能力必须进 IPC/运行时」，IPC 与生产者已进运行时，
   壳面属 D2 另一片。
-- **`project_next_steps` 的 `earliest_start`/`latest_finish` 仍无落点**：
+- **`project_next_steps` 的 `earliest_start`/`latest_finish` 仍无对应字段**：
   库里没有这两列，如实缺省，不加迁移、不写死常量。
 
 ### 7.6 本片自己抓到的缺陷：一条没有任何单测能看见的接线错误
@@ -305,7 +305,7 @@ kwargs。后果：**19 条单测全绿**（它们各自构造 controller，不�
 （`assert ready.startswith("SORA_CORE_READY")` 红）。
 
 对照实验确认了因果：`git stash` 掉本片改动后那两条**绿**，恢复后**红**；
-再用真实子进程取到 traceback，落点精确到 `RunController` 构造。
+再用真实子进程取到 traceback，位置精确到 `RunController` 构造。
 
 修法三件，缺一不可：
 

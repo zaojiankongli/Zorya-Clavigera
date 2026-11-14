@@ -112,7 +112,7 @@ SELECT capability_id, parameters_fingerprint FROM capabilities ...
 | `core/src/sora/capability/skills.py` | 新增 `fingerprint_skill_body()`；`upsert_skill_capability` 增 `body_fingerprint` 参数 + 撤销逻辑 |
 | `core/src/sora/capability/skill_files.py` | `_skill_write_tool` 传步骤指纹并上报 `evidence_withdrawn` |
 | `tests/test_skill_files.py` | +3 条用例（41 → 44） |
-| `tests/test_goal_types.py` | 位置钉 `0052` → `0053`（该测试自己的约定） |
+| `tests/test_goal_types.py` | 位置固定 `0052` → `0053`（该测试自己的约定） |
 | `tests/test_assertion_revision.py` | 把「尾部窗口」改成只断言顺序（见下） |
 
 ### 迁移的两处登记（第一回合踩过的坑）
@@ -122,9 +122,9 @@ SELECT capability_id, parameters_fingerprint FROM capabilities ...
 `SchemaTooNewError: db is at 0053..., this build knows up to 0052`，
 级联到每个开库的测试。这次一次到位：`MIGRATION_IDS` 长度 52、尾部 `0053`。
 
-### 为什么放宽了 `test_assertion_revision` 的钉
+### 为什么放宽了 `test_assertion_revision` 的固定
 
-那条测试断言的是「0051 被追加并记录了列默认值 0」，原实现却钉成
+那条测试断言的是「0051 被追加并记录了列默认值 0」，原实现却固定成
 `MIGRATION_IDS.index(0051) >= len - 2`。上一片我把它从 `[-1]` 放宽到「尾部 2 个」，
 **这一片它照样红了**——因为窗口大小本身就是错的抽象：任何窗口都会在下几片失效。
 
@@ -150,7 +150,7 @@ SELECT capability_id, parameters_fingerprint FROM capabilities ...
 
 - `test_resaving_identical_steps_keeps_the_earned_evidence`
   —— 相同步骤不动战绩，且**首尾空白规范化后也不算变化**。
-  这条正是用来钉住我上面那个「读错列」的 bug。
+  这条正是用来固定我上面那个「读错列」的 bug。
 - `test_resaving_different_steps_withdraws_the_old_evidence`
   —— 变化时 `evidence_withdrawn`、`status` 关闭、`confidence is None`
   （不是 `0.0`）、trials 清空；**行与正文都还在**（撤销 ≠ 删除）；
@@ -190,7 +190,7 @@ SELECT capability_id, parameters_fingerprint FROM capabilities ...
 - `pytest ../tests/test_skill_files.py` → **44 passed**
 - `test_skill_files` + `test_goal_types` + `test_assertion_revision` → **65 passed**
 - 迁移相关（`-k migration or goal_types or assertion_revision or adr_tables or ddl_single`）
-  → 修完两个位置钉后全绿
+  → 修完两个位置固定后全绿
 - **全量 `uv run pytest -q` → 2777 passed / 9 skipped / 3 xfailed / 0 failed**，
   退出码 0（537.66s）。上一回合为 2774，本片 +3 用例，恰好对上。
 

@@ -78,7 +78,7 @@ baseline: 未提交工作树（HEAD 6f2bd46 之后）
 
 新增 `shell/src/lib/gatewayErrorText.ts`：**33 个码 → 一句中文**，加兜底
 `GATEWAY_ERROR_FALLBACK = "平台连接出现异常"`，以及 `describeGatewayError(code)`
-→ `"<中文句>（技术原因：<code>）"`。**码一个都不丢**：它是用户能报给支持的唯一抓手，
+→ `"<中文句>（技术原因：<code>）"`。**码一个都不丢**：它是用户能报给支持的唯一凭据，
 而"连接失败"三个字说不清是令牌、名单还是端口。
 
 接在**三处渲染点**（行详情 / 逐适配器聚合 / `role="alert"`），外加采纳失败那条
@@ -185,8 +185,8 @@ MUT12b 改一个从不被收集的码              -> SURVIVED（**这是无操�
 - **与另一个写入者共享工作树**：本轮期间有第二个切片（`frontend-perf-slice-20261019`）
   在同一棵树上改 `useCompanion.ts` 等文件。它的 `syncActiveRun` 改法让
   `tests/test_active_run_protocol.py` 的一条**源码形状断言**失效（新实现行为等价：
-  仍是"最后一条 streaming 消息的 run_id"）。我把那条断言改成**钉语义**（必须来自
-  `status === "streaming"`、且不得读 `run_state`），不再钉 `.find(...)` 的写法。
+  仍是"最后一条 streaming 消息的 run_id"）。我把那条断言改成**固定语义**（必须来自
+  `status === "streaming"`、且不得读 `run_state`），不再固定 `.find(...)` 的写法。
   **这不是我的切片，但它是全量套件唯一的红**，故一并收口。
 
 ## 9. 复现

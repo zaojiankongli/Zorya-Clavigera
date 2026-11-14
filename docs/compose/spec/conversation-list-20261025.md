@@ -30,7 +30,7 @@ P-197 让「开一段新对话」成为可能，但那之后**回不到旧的那
     $ cd shell && pnpm lint && vue-tsc --noEmit
     exit=0
 
-**负对照（靠断言本身钉住）**：`test_the_pane_offers_the_list_only_when_there_is_more_than_one` 直接断言
+**负对照（靠断言本身固定）**：`test_the_pane_offers_the_list_only_when_there_is_more_than_one` 直接断言
 `conversations.length > 1` 在那段模板里——把条件删掉就红；`test_a_switched_conversation_reads_its_own_rows`
 断言普通读取只返回那一段的行——把切换改成不换 `conversation_id` 就红。
 

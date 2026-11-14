@@ -24,7 +24,7 @@ S4 之后 `sealed_boot_enabled()` **默认 ON**，也就是说「无钥匙启动
 
 | id | script | gates | long_running | timeout | 说明 |
 | --- | --- | --- | --- | ---: | --- |
-| `sealed-boot` | `verify_sealed_boot.py` | True | False | 300s | 无钥匙 boot 等待、解锁后同一 socket 被装配运行时接管、转换落盘 |
+| `sealed-boot` | `verify_sealed_boot.py` | True | False | 300s | 无钥匙 boot 等待、解锁后同一 socket 被装配运行时接管、转换写入 |
 | `vault-boot-matrix` | `verify_vault_boot_matrix.py` | True | True | 600s | 七例启动矩阵；每例声明期望，未声明判 FAIL |
 
 - `sealed-boot` 进 `--quick`（实测 5.8s），所以默认路径每次快跑都过一遍；

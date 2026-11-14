@@ -51,7 +51,7 @@ P-287 的切片文档最后一行写着：同类缺陷在 `anna-mobile.png`（�
 `flex; justify-content: space-between`。**两个列表，一个写了样式，一个没写**。
 
 修法是给 `.user-facts` 补上与兄弟列表一致的契约（无标记、文字占满、按钮保 44px、
-长事实换行而不是把按钮挤走），并在旅程里钉住 `listStyleType !== "none"` 就红。
+长事实换行而不是把按钮挤走），并在旅程里固定 `listStyleType !== "none"` 就红。
 
 ## 5. 390px 的输入区：P-287 的修法自己造了两个新缺陷
 
@@ -72,7 +72,7 @@ P-287 的切片文档最后一行写着：同类缺陷在 `anna-mobile.png`（�
 @supports selector(:has(*)) {
   .composer-actions:has([data-testid="thread-shown"]) .send-button { grid-row: 2; grid-column: 4; }
   .composer-actions [data-testid="thread-shown"] { grid-row: 2; grid-column: 1 / 4; }
-  /* 没有 picker 时：三控件 + 弹性空列 + 44px 发送键，且发送键钉在最后一列 */
+  /* 没有 picker 时：三控件 + 弹性空列 + 44px 发送键，且发送键固定在最后一列 */
   .composer-actions:not(:has([data-testid="chat-thread"])) {
     grid-template-columns: auto auto auto 1fr 44px;
   }

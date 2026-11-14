@@ -1,11 +1,11 @@
 ---
 feature: sealed-boot-s2b-conversion-lands
-status: S2b 落地（开关默认关）；隐私库的暂存转换**首次真的落盘**（真 Core 端到端 8/8）
+status: S2b 落地（开关默认关）；隐私库的暂存转换**首次真的写入**（真 Core 端到端 8/8）
 updated: 2026-10-19
 baseline: HEAD 2ced4c4（S2a）
 ---
 
-# 隐私库转换 S2b：引擎在解锁之后才建，转换因此真的落盘
+# 隐私库转换 S2b：引擎在解锁之后才建，转换因此真的写入
 
 ## 1. 这条遗留有多长寿
 
@@ -14,7 +14,7 @@ baseline: HEAD 2ced4c4（S2a）
 key 只在解锁之后存在，而**引擎早就按明文库建好了**——于是标记每启动一次就被重新延后一次
 （boot matrix 至今记着 `privacy / conversion staged → db=PLAINTEXT marker_left=True`）。
 
-S1 拆出了"判定"与"完成"（`preflight_store`/`finish_store`），S2a 抽出了装配并让 IPC 能换上下文，
+S1 分出了"判定"与"完成"（`preflight_store`/`finish_store`），S2a 抽出了装配并让 IPC 能换上下文，
 **S2b 就是把两者接起来**：需要 key、没有 key、但有 key 来源时，**先不建任何东西**，
 等用户解锁后在同一个进程里完成。
 
@@ -79,7 +79,7 @@ SEALED_BOOT_VERIFY_OK
 ### 4.2 单测（`test_sealed_boot_s2b.py`，4 项）
 
 开关默认 off / `sealed_context` 只提供保险库 / **错误密码不触发完成、正确密码触发**
-（走真实 IPC + WS，不是读源码）/ **解锁先于引擎时转换落盘**（不启 uvicorn 的端到端）。
+（走真实 IPC + WS，不是读源码）/ **解锁先于引擎时转换写入**（不启 uvicorn 的端到端）。
 
 ### 4.3 变异与负对照
 
@@ -97,7 +97,7 @@ MUT4 去掉"解锁成功"判断                    -> SURVIVED（见下，**不�
 
 ### 4.4 一个我自己造的假阴性
 
-第一版"转换落盘"测试用的是**手搓的玩具表**，结果报 `converted file unreadable; removed`。
+第一版"转换写入"测试用的是**手搓的玩具表**，结果报 `converted file unreadable; removed`。
 追下去：adoption 的证明是**用 key 真读一次 `app_meta`**（`backup.py:511-516`），
 而我的库里没有那张表。**是夹具不真实，不是产品缺陷**——改成真跑迁移建库后一次通过。
 （这条写进测试的 docstring，因为它是"夹具必须先像真的"的又一个实例。）
@@ -117,7 +117,7 @@ ruff 0.16.8 / doc_claims      -> All checks passed / DOC_CLAIMS_OK
 **被既有门禁抓到两处结构性回归**（都已修，且是"改判据不如改回结构"的正面例子）：
 `test_companion_life.py` 的锚点 `logger.info("starting core providers=` 被我改成了多行调用 →
 把日志调用改回单行（值先算出来），**只动形状不动语义**；
-`test_life_loop.py` 钉的是 A5 停机次序与心跳门控，抽取后名字变成 `runtime.*`/`rt.*` →
+`test_life_loop.py` 固定的是 A5 停机次序与心跳门控，抽取后名字变成 `runtime.*`/`rt.*` →
 按新名字更新判据，断言本身（次序、门控条件）一字未改。
 
 ## 6. 未做

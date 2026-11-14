@@ -72,7 +72,7 @@ status）。**闭包键应是「派生它的事实证据」而非 trace 变更 i
 
 `forget_assertion` 的闭包序列里、`invalidate_projections` 之后加
 `_close_derived_entities(conn, evidence_ids, reason, now)`：
-- 集中一处 SQL（别名删除 + 孤儿关闭 + 两组 tombstone），不拆进
+- 集中一处 SQL（别名删除 + 孤儿关闭 + 两组 tombstone），不分进
   `invalidate_projections`（那是 episode/reflection 的引用图扫描，
   语义不同）；
 - 与 prospective_intentions 的内联 UPDATE 同层（forget 事务内）。
@@ -88,7 +88,7 @@ status）。**闭包键应是「派生它的事实证据」而非 trace 变更 i
 
 | 检查 | 覆盖 |
 | --- | --- | 
-| `tests/test_entity_source_propagation.py`（新增）：提交回合派生实体（带 evidence_id）→ forget 该证据 → 别名删除、实体 forgotten、`candidates_for` 不再命中、tombstones 两类落账；多别名负对照（第二个别名来自另一证据 → 遗忘第一个证据实体仍活）；IPC 显式解析（无来源）→ 遗忘不闭（钉住边界） | 行为 |
+| `tests/test_entity_source_propagation.py`（新增）：提交回合派生实体（带 evidence_id）→ forget 该证据 → 别名删除、实体 forgotten、`candidates_for` 不再命中、tombstones 两类落账；多别名负对照（第二个别名来自另一证据 → 遗忘第一个证据实体仍活）；IPC 显式解析（无来源）→ 遗忘不闭（固定边界） | 行为 |
 | `tests/test_forget_propagation.py` 完备性用例：KNOWN_UNCOVERED 变空后，注册表仍对全部 `_KIND_TABLES` kind 覆盖（既有断言自动变严） | 注册表 |
 | 迁移：MIGRATION_IDS + `_apply_0038` 登记与顺序；`test_schema_upgrade` 派生断言自动覆盖 | schema |
 | `eval_all.py` / `ruff` / 全量 pytest / `doc_claims.py` | 常规门 |
@@ -128,4 +128,4 @@ status）。**闭包键应是「派生它的事实证据」而非 trace 变更 i
 - `doc_claims.py`：DOC_CLAIMS_OK（37 migrations）。
 - 读面审计：`candidates_for` 与 `resolve_or_create` 的 alias 查询都带
   `lifecycle_status='active'`，forgotten 实体自然被滤——本片无需读面改动，
-  由测试 1 的 candidates 断言钉住。
+  由测试 1 的 candidates 断言固定。

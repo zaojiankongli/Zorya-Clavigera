@@ -18,7 +18,7 @@ roadmap: 11.6
 - 「错误密钥不创建空库覆盖旧库」的验收没有可执行证据。
 
 本片完成 11.6 的首个 Core 纵向：把 VaultState 接进运行时与 IPC，并把
-fail-closed 验收钉成测试。页级 SQLite 加密、备份恢复演练、跨设备恢复、
+fail-closed 验收固定成测试。页级 SQLite 加密、备份恢复演练、跨设备恢复、
 Windows Hello 仍在后续范围。
 
 ## [S2] Design

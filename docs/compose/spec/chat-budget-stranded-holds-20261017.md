@@ -103,7 +103,7 @@ if scope == "chat" and ctx.chat_budget is not None:
 所以这个分支选来选去是同一个账本，它对任何测试都不可区分。
 
 **处理方式是删掉它，而不是补一个把假区分当真的测试。** 顺手把
-"两个属性是同一个对象"这个真实不变量钉成测试
+"两个属性是同一个对象"这个真实不变量固定成测试
 （`test_both_scopes_live_in_one_ledger`），并另加
 `test_reconcile_scopes_do_not_interfere` 证明清 chat 不动 autonomy。
 
@@ -129,7 +129,7 @@ MUT4 chat 占用不上报）。
 **一个探针自身的错误值得记**：第一版端到端探针在**离线档**下断言 `chat_budget`
 非空，结果读到 `null` 判 FAIL。核实后确认是**设计如此**——`app.py:355` 只在
 非 offline profile 建聊天账本，离线档不发可计费请求，本就不该有这份预算。
-改的是探针（补上 gateway profile），不是产品；并把这条行为钉成测试。
+改的是探针（补上 gateway profile），不是产品；并把这条行为固定成测试。
 
 全量 pytest：见交接 §6.140。
 

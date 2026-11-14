@@ -75,7 +75,7 @@ result = subprocess.run(argv, cwd=ROOT, capture_output=True, text=True)
 
 - **只加了两个门**：vault / staged-conversion / privacy-restore 仍然只在 `perf_all` 里；
   **如果下次改的是那几条路径，门仍然不会替我记得。**
-- **门的清单没有测试钉住**：`LIGHT = [GATES[0]]` 只取 ruff，没有测试断言 `GATES` 的长度或内容，
+- **门的清单没有测试固定**：`LIGHT = [GATES[0]]` 只取 ruff，没有测试断言 `GATES` 的长度或内容，
   所以我加两个门不需要改任何测试——**这既是好事（好加）也是坏事（好被无意识地删掉）**。
 - **`verify_tree` 调度器仍无超时**（§5）。
 - **无真机**：`acceptance_smoke` 与 `verify_qq_channel` 都是本机子进程与 loopback。

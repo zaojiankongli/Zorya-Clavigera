@@ -23,7 +23,7 @@ FROZEN_SMOKE_OK (stale: this verified a build older than the source)
 
 **6.9 小时**——本会话前面所有改动都不在冻结构建里。
 
-## 2. 修法：拆出一个便宜的那一半
+## 2. 修法：分出一个便宜的那一半
 
 `frozen-smoke` 之所以是 `long_running`，是因为它**要启动**冻结构建、等 READY、
 校验 token 不进日志。那一步慢，所以 `--quick` 跳过它。
@@ -80,7 +80,7 @@ than the source it packages
 
 ### 用例
 
-`tests/test_frozen_smoke_gate.py` 新增一条，钉住两件事：
+`tests/test_frozen_smoke_gate.py` 新增一条，固定两件事：
 目录成员存在且 `long_running is False`（否则 `--quick` 又跳过它）、
 脚本**任何分支都不返回非零**。
 

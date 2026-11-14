@@ -64,7 +64,7 @@ run() 顶部（Builder 之前）
   选 `SHGetFolderPathW` 而不是 `SHGetKnownFolderPath` 是为了免掉 `CoTaskMemFree`
   —— 前者由调用方提供缓冲区。
 - **判定是纯函数** `webview_data_dir_plan(existing, default, fallback, writable)`：
-  环境变量、文件系统、默认位置的来源全部注入。于是每条分支都能被单测钉住，
+  环境变量、文件系统、默认位置的来源全部注入。于是每条分支都能被单测固定，
   测试**不会**去改进程级环境变量（那会让测试互相污染）。
 - **顺序硬约束**：先问默认位置。默认可写就**立即返回**（有测试断言此时只探测了 1 次）。
   反过来先问回退目录，会把**正常机器**也切走 —— 换档案目录等于用户丢掉
@@ -77,7 +77,7 @@ run() 顶部（Builder 之前）
 
 | 测试 | 断言 |
 |---|---|
-| `a_writable_default_is_never_replaced_by_the_fallback` | 默认可写 → `KeepDefault`；默认不可写+回退可写 → `UseFallback`（两个方向都钉住） |
+| `a_writable_default_is_never_replaced_by_the_fallback` | 默认可写 → `KeepDefault`；默认不可写+回退可写 → `UseFallback`（两个方向都固定） |
 | `the_default_directory_is_probed_before_the_fallback` | 探测顺序 = [默认, 回退]，**顺序反了会转红** |
 | `both_unwritable_is_reported_and_never_guessed` | 两者皆不可写 → `Unavailable`，并断言它**绝不**是 `UseFallback` |
 | `an_explicit_environment_value_is_respected` | 显式值 → `RespectExisting`（即使默认不可写也不覆盖）；空白值等于没设 |
@@ -153,7 +153,7 @@ uv run --project core --directory core python scripts/shell_cargo_test.py
 ## 6. 未做 / 限制（如实）
 
 - **正常用户机器上本片不改变行为**：默认档案目录可写时返回 `KeepDefault`，
-  `set_var` 根本不被调用。这一点由单测钉住，但**没有**在一台"默认可写"的真机上跑过
+  `set_var` 根本不被调用。这一点由单测固定，但**没有**在一台"默认可写"的真机上跑过
   端到端（本机默认位置对壳进程不可写，无法构造那一格）。
 - **受限环境是本机唯一的实测环境**：没有在无沙箱上下文复跑；没有跑冻结产物
   （`core/dist/sora-core`）或 `pnpm tauri dev` 的真实路径 —— 用的是

@@ -9,13 +9,13 @@ H3 落了静态清洗（fence.py），接入四点：用户 content 入口、ass
 持久化、history/snapshot 读侧、壳渲染面。但 [S4].2 承认的窗口至今
 未闭：**`conversation.delta` 广播的是清洗前的 `chunk.text`**
 （runs.py `_consume` 的 emit），清洗挂在持久化出口（`_persist_content`
-的 512 字符缓冲）。模型把围栏标签拆进相邻 delta 时：
+的 512 字符缓冲）。模型把围栏标签散进相邻 delta 时：
 
 - 单个 delta 事件短暂携带未清洗文本（壳防御兜底，但 Core 侧不应
   发脏数据）；
 - 更糟的是**持久化侧同样漏**：`<memory-context a>` 和 `</memory-
   context>` 落在两个 512 字符缓冲里时，每段单独过
-  `sanitize_injected_fences` 都匹配不上成对块正则，标签原样落盘。
+  `sanitize_injected_fences` 都匹配不上成对块正则，标签原样保留。
   残缺标签剥离只对「单个标签完整出现在一段里」有效。
 
 这不是理论威胁：流式 delta 是任意切分的，512 字符边界与标签边界
@@ -89,14 +89,14 @@ RunController + 输出围栏的 fake model）实测发现 H3 [S5] 声称的
 「持久化出口已清洗」在**终态路径上是假的**：
 
 - `complete_run(content=assembled)` 用 `SET content = :content`
-  **覆盖**已清洗的部分落盘内容，而 `assembled` 累积的是原始
+  **覆盖**已清洗的部分写出内容，而 `assembled` 累积的是原始
   `chunk.text`；
 - 于是模型输出里的 `<memory-context>…</memory-context>` **整块原样
   入库**，并在 `conversation.delta` 与 `conversation.message` 两个
   广播面上原样回显。
 
 H3 的集成测试只直接调用了 `sanitize_injected_fences`（见
-test_cognitive_commit.py:631-636），没有驱动真实的模型落盘路径，
+test_cognitive_commit.py:631-636），没有驱动真实的模型写盘路径，
 所以这个缺口从未被测到。本片把它补上：清洗前移到唯一入口
 （scrubber 输出即 `assembled` 的来源），三条出口共用。
 
@@ -109,7 +109,7 @@ test_cognitive_commit.py:631-636），没有驱动真实的模型落盘路径，
 
 ## 2. 验收
 
-1. 单元：跨 delta 拆分（前缀滞留、下一片拼合、成对块剥离、残缺
+1. 单元：跨 delta 切分（前缀滞留、下一片拼合、成对块剥离、残缺
    标签剥离、System note 跨片）全绿；无标记路径零开销（同对象/
    零拷贝语义不变）。
 2. runs 集成：fake model 按 3 字符分片输出围栏 → 广播 delta 与
@@ -121,7 +121,7 @@ test_cognitive_commit.py:631-636），没有驱动真实的模型落盘路径，
 ## 3. 测试计划
 
 - `tests/test_stream_scrubber.py`（新）：
-  - 状态机单元：拆分成对块（`<memory-context>` 在 delta1、
+  - 状态机单元：切分成对块（`<memory-context>` 在 delta1、
     `</memory-context>` 在 delta2）、残缺尾滞留（`<memory-` 结尾
     的 delta 滞留、拼合后剥离）、无标记直通、flush 释放、嵌套、
     System note 同形跨片。
@@ -134,7 +134,7 @@ test_cognitive_commit.py:631-636），没有驱动真实的模型落盘路径，
 ## 4. Verification
 
 - 状态：已实现并收口（2026-10-12）。零迁移、零协议改动、零新依赖。
-- 实现落点：`core/src/sora/cognition/fence.py` 新增
+- 实现位置：`core/src/sora/cognition/fence.py` 新增
   `StreamingScrubber`（`feed`/`flush`/`held_chars`）、增长头正则
   生成器 `_growing_head_pattern` 及其产物 `_TAG_HEAD_PREFIX_RE`/
   `_NOTE_HEAD_PREFIX_RE`、潜在头定位 `_potential_head_start`/
@@ -143,15 +143,15 @@ test_cognitive_commit.py:631-636），没有驱动真实的模型落盘路径，
   （广播 text / `assembled` 同源）、新增 `_drain_scrubber()` 并在
   **四条出口**调用（正常收尾、超时、取消、异常）。
 - 测试：
-  - `tests/test_stream_scrubber.py` **12 项**：成对块跨 delta 拆分、
-    标签名内部拆分（大小写/空格变体）、单独闭合标签拆分、属性变体
-    在 `>` 处拆分、System note 跨片；干净文本逐字节直通、`<`/`[`
+  - `tests/test_stream_scrubber.py` **12 项**：成对块跨 delta 切分、
+    标签名内部切分（大小写/空格变体）、单独闭合标签切分、属性变体
+    在 `>` 处切分、System note 跨片；干净文本逐字节直通、`<`/`[`
     普通文本不被吞、未完成片段（`<memo`/`<`/`[`）在 flush 时归还、
     滞留有界（400 字符 `<xxx` 立即放行且 held ≤256）、空 delta 惰性、
     flush 幂等与用后 feed 抛错、流式结果不脏于静态清洗。
   - `tests/test_stream_persistence_fence.py` **6 项**（真实
-    RunController + 分片 fake model）：跨 delta 拆分标签后**存库行与
-    广播增量均为占位、围栏正文不残留**；标签名内部拆分同样干净；
+    RunController + 分片 fake model）：跨 delta 切分标签后**存库行与
+    广播增量均为占位、围栏正文不残留**；标签名内部切分同样干净；
     干净回复逐字节一致；未闭合 `<` 归还而不被吞；`conversation.message`
     终态载荷干净；**取消时滞留片段不丢**（`结尾 <memo` 取消后仍在
     存库行里）。

@@ -76,7 +76,7 @@ MUT2 stop withdrawing the key for a plaintext db: killed
 `refused=True` 说明**§6.23 那个"开不了机"的风险是真实的**，
 而这条规则**正是挡住它的东西**——不是理论上需要，是**实测需要**。
 
-**顺手把这条教训钉成测试**：`test_the_exposure_rule_has_exactly_one_authority`
+**顺手把这条教训固定成测试**：`test_the_exposure_rule_has_exactly_one_authority`
 断言 `set_db_key_resolver(None)` 在 `app.py` 里**只出现一次**且早于 engine——
 否则再加一份副本，又会把坏掉的那份藏起来，**变异测试就不再说明真相**。
 

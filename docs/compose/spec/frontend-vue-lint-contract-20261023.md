@@ -55,9 +55,14 @@ reformat（且与现有代码风格相反）。README 里写明这一点，避�
 ### 3. 门：`core/scripts/shell_lint.py` + `perf_all` 成员 `shell-lint`
 
 `pnpm build` 抓不到上面任何一条，所以 lint 必须自己进门。新脚本沿用 `shell_build.py` 的
-形态：`shutil.which("pnpm")` 直接 exec（Windows 上是 `.cmd`，不套 shell —— 套了 shell 时
+形态：解析出 pnpm 的全路径直接 exec（Windows 上是 `.cmd`，不套 shell —— 套了 shell 时
 直接子进程是 `cmd.exe`，到期只会杀掉包装层，pnpm 的 node 还在跑）、`run_bounded` 带硬期限、
 缺 `node_modules` 时**明说**跳过而不是报假红。
+
+解析由 `sora.toolchain.find_pnpm()` 负责：先看 `SORA_PNPM`，再看 PATH，最后看 corepack
+留下的安装。只认 PATH 时，本机这种「pnpm 只在 corepack 里」的机器会把整道门静默跳过，
+报告里只留一个 `SHELL_LINT_SKIPPED`。同一个模块的 `pnpm_environment()` 把 node 目录与一份
+转发脚本放进子进程的 PATH：`pnpm build` 的脚本里又会调用 `pnpm cubism:build` 与 `node`。
 
 `sora.performance.DEFAULT_PERFORMANCE_REGISTRY` 新增：
 

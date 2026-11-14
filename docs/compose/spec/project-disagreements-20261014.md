@@ -6,7 +6,7 @@ implementation-baseline: 142cd72
 implementation-state: verified-full-suite
 ---
 
-# §10 disagreements：分歧与决策分家，「不替用户决定」有了落点
+# §10 disagreements：分歧与决策分家，「不替用户决定」有了承载
 
 归宿[路线图 11.5](../../spec/sora-overall-plan.md#115-共同项目关系约定与跨日生活进行中首个-core-vertical-已验证)，
 [goals-life §10](../../spec/goals-life-v1.md)。

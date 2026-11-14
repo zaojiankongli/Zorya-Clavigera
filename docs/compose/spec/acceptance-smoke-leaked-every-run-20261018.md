@@ -1,4 +1,4 @@
-# `acceptance_smoke.py` 每次运行都往仓库里扔一个目录 —— 而它自称会钉 scratch 根
+# `acceptance_smoke.py` 每次运行都往仓库里扔一个目录 —— 而它自称会固定 scratch 根
 
 日期：2026-10-18（本目标第 71 回合）
 本片性质：追查工作区里来历不明的 scratch 目录，定位到一个真实的泄漏
@@ -86,8 +86,8 @@ drive anchor   False         False             NO (PermissionError)
 用 `ignore_errors` 是因为**泄漏的目录不该让一次通过的烟测变成失败** ——
 工作区门会报告残留。
 
-**（二）把「钉不住」变成可见**：新增 `sora.scratch.scratch_root_is_worktree()`，
-`pin_scratch_root` 复用它；`acceptance_smoke.py` 在钉不住时往 stderr 打一行
+**（二）把「固定不住」变成可见**：新增 `sora.scratch.scratch_root_is_worktree()`，
+`pin_scratch_root` 复用它；`acceptance_smoke.py` 在固定不住时往 stderr 打一行
 WARNING。**不是致命错误** —— 烟测的职责是验证二进制，临时根是环境的问题 ——
 但操作者能看见「这次会往仓库里写」。
 
@@ -132,7 +132,7 @@ rmtree 指向别的变量 -> RED   <- 文本搜索会漏掉这一臂
 
 ## 未做（写明）
 
-- **没有让脚本在钉不住时失败**。这是有意的：在该沙箱里「仓库外不可写」是环境的
+- **没有让脚本在固定不住时失败**。这是有意的：在该沙箱里「仓库外不可写」是环境的
   事实，不是这次运行的缺陷；让它失败会把每个脚本都变成红的。泄漏由**清理**消除，
   可见性由**警告**提供。
 - `conftest.py` 里 `_scratch_root_is_worktree()` 是**同一逻辑的第二份拷贝**，

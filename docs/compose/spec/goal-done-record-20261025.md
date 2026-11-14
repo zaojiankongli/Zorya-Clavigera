@@ -24,7 +24,7 @@ updated: 2026-10-25
 那个展开块里也有 `.goal-done-day` 这类元素，而**后面 P-182 那一步要数「做完那一行里有几个日期」**。
 我的新步骤把它打开后没关，于是 P-182 读到 **5 !== 3**。
 
-修法：新步骤在断言后**再点一次收起**，并等 `goal-done-record` **detached**；这条也钉进了门
+修法：新步骤在断言后**再点一次收起**，并等 `goal-done-record` **detached**；这条也固定进了门
 （`test_the_journey_closes_the_record_again`）。**共享页面的 e2e 步骤，打开的东西要负责关上**。
 
 ## 4. 门禁（实跑）

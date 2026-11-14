@@ -70,7 +70,7 @@ APPEARANCE_E2E_FAILED
 - **画布像素仍未被断言**：`data-emotion` 是 `faceShape(state)` 的返回值。**这一条从 P-325 起就
   没变，我也没有在这片里改善它。**
 - **`e2e_appearance` 又长了 5 个离线回合**（现在共 8 个回合）。整条旅程仍在上限内，但**它正在
-  变成一条慢旅程**——如果以后再加情绪方向，应当考虑拆成独立 journey 而不是继续堆。
+  变成一条慢旅程**——如果以后再加情绪方向，应当考虑分成独立 journey 而不是继续堆。
 - **仍然没有验「用户固定后心情不再改脸」**：`presentation.set` 在生产里没有入口（`AppearanceSettings`
   的注释说得很清楚：「reset is a **recovery**, not a style」），所以那条规则对用户不可达，
   端到端验它等于验一条没有用户会走的路。

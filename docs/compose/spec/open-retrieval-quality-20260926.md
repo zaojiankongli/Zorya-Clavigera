@@ -520,7 +520,7 @@ uv run python scripts/stmt_attribution.py --turns 10
 
 ### Provider 预算同步下降
 
-`tests/test_open_retrieval_provider.py` 钉住（前值取 `git show :tests/test_open_retrieval_provider.py`
+`tests/test_open_retrieval_provider.py` 固定（前值取 `git show :tests/test_open_retrieval_provider.py`
 的索引版本，后值取当前工作树实测）：semantic query **24 → 4**、prototype text
 **18 → 18（不变）**、embedding inputs **42 → 22**、batch `(32, 10)` → `(22,)`、
 request upper bound **2 → 1**。本节早先写的「32 → 4 / 50 → 22 / (32, 18)」是把
@@ -535,7 +535,7 @@ request upper bound **2 → 1**。本节早先写的「32 → 4 / 50 → 22 / (3
 （`喜爱` 与 `爱喝` 共享 `爱`）先后相减会留下不同残字，于是「这个问句能不能读」
 取决于 set 的迭代顺序，也就是 `PYTHONHASHSEED`。
 
-实测（`%TEMP%\sora-probe\seed_before_after.py`，16 个子进程各钉一个 seed，
+实测（`%TEMP%\sora-probe\seed_before_after.py`，16 个子进程各固定一个 seed，
 旧算法在进程内重建，不改仓库文件）：
 
 ```text
@@ -553,7 +553,7 @@ CURRENT (span coverage) distinct=1
 `她不爱吃啥` 现在离线就读成 `dislikes`，不花 Provider 预算。
 
 重叠词是加 `喜爱` 时引入的，但**顺序依赖本身是既有缺陷**，不是本片新增。
-`tests/test_query_interpretation.py` 用 6 种词序排列 × 7 个重叠问法钉住
+`tests/test_query_interpretation.py` 用 6 种词序排列 × 7 个重叠问法固定
 「残字、覆盖度、最终读数都与 `RETRIEVAL_LEXICON` 基线一致」。
 
 ### 拒答安全：更正一处说过了头的表述
@@ -584,7 +584,7 @@ CURRENT (span coverage) distinct=1
 （纯内存，**不加 SQL**：`stmt_attribution.py` 复测仍是 68.3 条/轮、retrieval owner
 仍是 5.0）。
 
-并且它现在**可被变异检出**。只看今天的行为是钉不住的：今天三条分类问句本来就一条也
+并且它现在**可被变异检出**。只看今天的行为是固定不住的：今天三条分类问句本来就一条也
 解析不出 predicate（实测摘掉 `safety_gate` 后三条都退化成 `_Query(整句)`，仍选空）。
 所以测试按注册表自己的扩展机制构造反例——把 `SafetyGateInterpreter` 从注册表摘掉，
 再 `register()` 一个把「她父母是做什么的」读成 `works_as` 的第三方解释器：
@@ -594,7 +594,7 @@ CURRENT (span coverage) distinct=1
 | 去掉 | 全部 `['job']`（**泄漏**，探针实测） |
 | 保留 | 全部 `[]` |
 
-钉这个的是 `test_the_direct_fact_path_still_refuses_if_the_gate_leaves_the_registry`
+固定这个的是 `test_the_direct_fact_path_still_refuses_if_the_gate_leaves_the_registry`
 （含一条对照断言：同一补丁下普通问句仍选中 `likes-coffee`，证明桩是活的）。
 变异 M12（删掉这两行）被它单独检出：`1 failed, 18 passed`，源文件字节级还原。
 
@@ -686,7 +686,7 @@ on 模式**逐位复现**了文档记录的基线，其它分量与 top-5 完全
 - **未做**：解释器名/放弃原因写进 retrieval trace（设计第 2 条后半）。当前 trace 只有
   `filter_reason`，看不出是哪一层拒的。要做需先定 content-free 口径（只记解释器名与
   桶，不记原句），别把用户原句多写一份进库。
-- **已知粗糙（故意不钉成「正确」）**：`她住哪个小区` 会解析成 `lives_in`，而库里只有
+- **已知粗糙（故意不固定成「正确」）**：`她住哪个小区` 会解析成 `lives_in`，而库里只有
   城市级事实，于是用城市答小区。该问法**没有**写进 `tests/`，避免把一次粗粒度匹配
   固化成契约。要修需要 object scope 的层级概念（小区 ⊂ 城市），不是加词能解决的。
 - **已知粗糙（同族里差一个疑问词就翻转）**：`OPEN-P04` 的 `她喜欢什么颜色` 走的是
@@ -696,7 +696,7 @@ on 模式**逐位复现**了文档记录的基线，其它分量与 top-5 完全
   → 空召回。也就是说这个 case 的正确性依赖解释链里**靠前的一层**先命中，
   不是词表自己能扛的。同族形式 `她喜欢颜色`/`她偏爱颜色`/`喜欢颜色吗` 都由
   `tests/test_query_interpretation.py::test_equal_coverage_across_object_scopes_refuses`
-  钉成「拒读」而不是「答对」——记的是当前形状，不是承诺。要真修得给 object scope
+  固定成「拒读」而不是「答对」——记的是当前形状，不是承诺。要真修得给 object scope
   加层级（颜色 ⊂ 偏好），与上一条是同一个修法。
   **这一族还会计费**：`query_needs_semantic_rewrite` 对 `她喜欢颜色` /
   `她偏爱颜色` / `喜欢颜色吗` 都是 `True`，所以在配了 Provider 的机器上，
@@ -721,7 +721,7 @@ on 模式**逐位复现**了文档记录的基线，其它分量与 top-5 完全
 - 覆盖度**打平**一律拒读（`她平日不喜爱喝什么`：`不喜爱` 与 `喜爱`+`爱喝`+`喝`
   各解释 3 个字符）。这是刻意的：极性猜错就是错答，比拒答贵。
 - `人家平时怎么叫她`、`她以前别人怎么叫` 仍打不过离线注册表，仍走 prototype 余弦
-  （Provider 路径），已由 `tests/test_episode_shared_history.py` 钉住。
+  （Provider 路径），已由 `tests/test_episode_shared_history.py` 固定。
 - 未做：干净 Windows 机、代码签名、真实 Provider 的 36/36 复跑、`perf_all.py` 全量。
 
 ### 下一片候选
@@ -895,13 +895,13 @@ key = (prototype.predicate, prototype.object_scope)
 ### 性能：认知提交栅栏两次写同一行，合并成一次
 
 `stmt_attribution.py` 的 owner 表里 `commit_many` 是 6.0 条/轮。探针
-（`sql-owners.txt`）把它拆成 **3 条语句 × 2 次调用**，其中两条写的是**同一个
+（`sql-owners.txt`）把它分成 **3 条语句 × 2 次调用**，其中两条写的是**同一个
 `cognitive_state` 行、在同一个事务里**：
 
 ```sql
 -- (1) 纯当写锁栅栏用，不改任何值
 UPDATE cognitive_state SET revision = revision WHERE id = 1 RETURNING revision;
--- (2) 真正落盘
+-- (2) 真正写入
 UPDATE cognitive_state SET revision = :revision, updated_at = :ts WHERE id = 1;
 ```
 
@@ -920,11 +920,11 @@ CAS 判定与冲突文案的语义逐字不变。
 1. **自增现在发生在 `expected_revision` 检查之前。** 安全：`commit_many` 整体在
    `async with self._engine.begin()` 里，抛异常即回滚；而且检查仍在**任何 `apply`
    回调之前**，所以「回滚撤不掉的事」一件都还没发生。新增测试
-   `test_stale_revision_never_runs_the_owner_callback` 钉的就是这个顺序：
+   `test_stale_revision_never_runs_the_owner_callback` 固定的就是这个顺序：
    先把库推到 `stale + 1`，再用 `expected_revision=stale` 提交，断言
    (a) `apply` **一次都没跑**（`ran == []`）、(b) 回滚后重读库仍是 `stale + 1`
    ——即栅栏那次自增**没有**留下痕迹。
-   回滚能保证库干净，但保证不了「回调已经做过的库外事」，所以要钉的是顺序而不是回滚。
+   回滚能保证库干净，但保证不了「回调已经做过的库外事」，所以要固定的是顺序而不是回滚。
 2. **`updated_at` 现在盖在拿锁那一刻，而不是 apply 之后。** 核对过
    `core/src` 全树**没有任何地方读 `cognitive_state.updated_at`**（只有
    `tests/test_perf_hotpaths.py:429` 读 `revision`）。仍然补了一条 SQL 形状断言
@@ -939,7 +939,7 @@ CAS 判定与冲突文案的语义逐字不变。
 - **CAS 路径目前没有生产调用方。** `runs.py` 的三处 `commit_many`/`commit`
   （:1448、:1506、:2007）都不传 `expected_revision`，全树也没有任何地方 catch
   `CommitConflictError`；`grep -rn expected_revision core` 只命中 `commit.py` 自己。
-  所以上面钉住的是**栅栏本身的语义**（顺序、回滚、文案），不是一个已经在线上
+  所以上面固定的是**栅栏本身的语义**（顺序、回滚、文案），不是一个已经在线上
   发生过的竞态被关掉了。等第一个真实调用方接上时，这里的顺序保证才产生外部价值。
 - **`int(row[0])` 在种子行被删时抛的是裸 `TypeError`。** 评审用探针
   （`DELETE FROM cognitive_state` 后 `commit()`）证实：抛
@@ -970,7 +970,7 @@ CAS 判定与冲突文案的语义逐字不变。
 M13 那一行是本轮最该记住的：**972 条测试里没有任何一条能看见这个 bug**，
 抓住它的是本轮新写的两条。这正是「全绿不等于对」的具体案例。
 
-M16/M18 各只有一条守卫，说明这两个属性此前**完全没有被钉过**——不是本轮把网织密了，
+M16/M18 各只有一条守卫，说明这两个属性此前**完全没有被固定过**——不是本轮把网织密了，
 是本来就没有网。
 
 ### 评审意见处置（8 条）
@@ -1062,10 +1062,10 @@ Ruff、`doc_claims`、`explain_hotpaths`、`stmt_attribution` 66.3、
 |---|---|---|
 | 1 | SHOULD-FIX | **已闭合，但闭合方式不是评审预期的**：它指出 `salience.py`（mtime 01:57，`+88/-27`）晚于本轮所有验证产物、且 `grep -rl` 在 `tests/*.py` 里找不到任何新 cue 字符串（`重中之重`/`马虎不得`/`红线`/`禁区`/`别往心里去`/`看重`/`随便啦`/`牢记`）——「一个记忆重要度的行为变更，零测试覆盖、零切片文档」。这条完全成立。它现在有了 `tests/test_salience_cues.py`（71 passed + 1 strict xfail，7/7 变异被检出）与 `memory-salience-ranking-20260923.md` 的独立小节。**教训是流程性的**：改行为的源码必须和它的守卫、它的文档在**同一轮**里落地，否则独立评审看到的就是一个无声的行为变更。 |
 | 2 | SHOULD-FIX | **已修**：`test_query_interpretation.py` 此前不在任何 `EvaluationSpec` 里，所以 M13 这个 bug 类对 `eval_all.py` 是隐形的。已把它连同 `test_memory_encoding.py`、`test_salience_cues.py` 一起注册进 `c1-memory-retrieval-contract`。见下节。 |
-| 3 | NIT | **已改文档**：CAS 路径**目前没有生产调用方**（`runs.py:1448/1506/2007` 都不传 `expected_revision`，全树无人 catch `CommitConflictError`）。原文读起来像「关掉了一个线上竞态」，现在明确写成「钉住的是栅栏语义本身」。 |
+| 3 | NIT | **已改文档**：CAS 路径**目前没有生产调用方**（`runs.py:1448/1506/2007` 都不传 `expected_revision`，全树无人 catch `CommitConflictError`）。原文读起来像「关掉了一个线上竞态」，现在明确写成「固定的是栅栏语义本身」。 |
 | 4 | NIT | **已改文档**：`她喜欢颜色` 同族的 `query_needs_semantic_rewrite` 为 `True`，配了 Provider 时「拒读 → 空召回」是**先发一次 embedding 请求再空手回来**。离线默认不发，所以本轮数字不含这笔开销，但这条得写出来。 |
 | 5 | NIT | **已记不修**：`commit.py:152` 的 `int(row[0])` 在种子行被删时抛裸 `TypeError`（评审用 `DELETE FROM cognitive_state` 探针证实），且此时 `current_revision()`/`snapshot()` 仍返回 0，写读两条路径说法不一致。fail-loud 优于被删掉的 `if row else 0`；不是可达的生产状态，加友好报错等于为不会发生的情况加处理。 |
-| 6 | NIT | **已改**：`test_commit_many_writes_cognitive_state_exactly_once` 的 docstring 原说「钉写入次数而不是 SQL 文本」，却又断言三条 SQL 子串，自相矛盾。改成说清为什么**两者都要**：只数次数不够，`SELECT` 计数再写 Python 算好的 `SET revision = :new` 也是一条 UPDATE；`REVISION = REVISION + 1` 才是把自增钉在 SQL 里。断言未削弱（比较前已做空白归一，所以断的是 token 变化而不是缩进）。 |
+| 6 | NIT | **已改**：`test_commit_many_writes_cognitive_state_exactly_once` 的 docstring 原说「固定写入次数而不是 SQL 文本」，却又断言三条 SQL 子串，自相矛盾。改成说清为什么**两者都要**：只数次数不够，`SELECT` 计数再写 Python 算好的 `SET revision = :new` 也是一条 UPDATE；`REVISION = REVISION + 1` 才是把自增固定在 SQL 里。断言未削弱（比较前已做空白归一，所以断的是 token 变化而不是缩进）。 |
 | 7 | NIT | **已改**：「三个消费方（含 `EllipticalObjectInterpreter`）」是错的。实测 `_match_predicates` 只有**两个类、三个调用点**：`FocusCategoryInterpreter`（`interpretation.py:437`、`:452`）与 `PredicateLexiconInterpreter`（`:480`）；`EllipticalObjectInterpreter` 根本不调用它。同一处还把「`_unique` 函数体一行没改」降级为**不可复核的记忆**（该文件未跟踪，没有基线 diff），改记评审实际核过的事：当前函数体符合文档描述的规则。 |
 | 8 | PRAISE | 无需处置。评审另外主动说明了两处它**无法验证**的：`965 → 972` 那 1 条测试的缺口（round-1 版本没有 git 对象、没有 `.mimosa` 快照、pytest 缓存已被它自己覆盖），以及「`_unique` 函数体一行没改」（同上，无基线）。它给出的是**假设**并标注未证实，没有当成结论——这正是本项目要的口径。 |
 

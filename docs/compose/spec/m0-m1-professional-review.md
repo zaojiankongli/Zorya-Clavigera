@@ -26,7 +26,7 @@ commits:
 | M1 | 可用（对话权威/取消/profile/persona/工具批准/证据/snapshot） | 缺真实云模型联调、独立浮窗壳 |
 
 **Journey log**
-1. 审查不能只看测试绿：工具状态与 emitter 拓扑属于验收契约，测试原先没钉死。
+1. 审查不能只看测试绿：工具状态与 emitter 拓扑属于验收契约，测试原先没固定住。
 2. 多窗口一致性应通过广播 + `core.snapshot`，不能靠单连接“碰巧是最新”。
 
 ## [S1] Problem

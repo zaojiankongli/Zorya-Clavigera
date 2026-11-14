@@ -84,7 +84,7 @@ xfail 的 reason 说这需要「an aspect guard, which is a different mechanism�
 held-out 用例 `test_held_out_importance_forms` 当场抓住。
 
 修法：只对 `记住/牢记/谨记` 加守卫，`别忘` 家族（本来就是祈使）不加。
-拆成 `_RETENTION_COMPLETABLE` 与 `_RETENTION_IMPERATIVE_ALTS` 两个分支，
+分成 `_RETENTION_COMPLETABLE` 与 `_RETENTION_IMPERATIVE_ALTS` 两个分支，
 顺序上守卫组在前，否则不带守卫的裸分支会先匹配 `记住` 而把 `了` 留在原地。
 
 ## Verification

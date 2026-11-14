@@ -12,7 +12,7 @@ baseline: 未提交工作树
 前几轮一直记着 **"「转换中途断电」序列仍无覆盖"**。本轮把它量掉，
 **并且量出一个真 bug**。
 
-## 2. 时序拆解
+## 2. 时序理解
 
 `apply_pending_conversion` 的顺序是：
 
@@ -59,7 +59,7 @@ FALSE FAILURE
 **这就是负对照的价值**：假失败与假成功是同一枚硬币的两面。
 收窄为 **"不是明文 **且** 用钥匙真的能读出 `sqlite_master`"**——
 与 `adopt_converted_database` 要求的"证据"是同一条标准。
-并补 `test_a_corrupt_database_is_not_mistaken_for_already_encrypted` 把这条钉住。
+并补 `test_a_corrupt_database_is_not_mistaken_for_already_encrypted` 把这条固定。
 
 ## 5. W2：本来就对，但以前没验证过
 
@@ -76,7 +76,7 @@ STALE_CANDIDATE_RETRY_OK
 原因：`apply_pending_conversion` 开头就调 `sweep_converted_leftovers` 清残留候选
 （§6.162 建的），否则 `convert_plaintext_to_encrypted` 会以
 "refusing to export into an existing file" **每次都失败**——一个瞬时崩溃变成永久故障。
-**这条以前没测过，现在钉住了。**
+**这条以前没测过，现在固定了。**
 
 ## 6. 3 项新测试，变异 3/3 全杀
 

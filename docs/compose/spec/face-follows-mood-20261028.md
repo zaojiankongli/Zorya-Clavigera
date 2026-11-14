@@ -60,7 +60,7 @@ def presentation_from_mood(mood: dict[str, float] | None) -> str | None:
 
 ## 5. 验证
 
-四支测试钉住四种行为（`tests/test_ipc.py`）：
+四支测试固定四种行为（`tests/test_ipc.py`）：
 
 ```
 test_the_face_follows_her_mood_by_default                 心情 happy -> 脸 happy

@@ -86,7 +86,7 @@ memory_revision 失效——栅栏已存在，不需要新机制。
 stress 端到端事实幸存（frame 可让位）；上限 8 最新优先；无 CRITICAL
 无块。
 
-钉住值更新（行为变化均为设计使然，逐条注明原因）：
+固定值更新（行为变化均为设计使然，逐条注明原因）：
 - `test_prompt_registry.py` 顺序表 +1 项（新 prompt source）。
 - `test_runtime_context_trace.py` fake 补 `critical_baseline_assertions`
   （fail-soft 吞点教训：缺方法时整段记忆上下文静默消失，见 AGENTS.md）。

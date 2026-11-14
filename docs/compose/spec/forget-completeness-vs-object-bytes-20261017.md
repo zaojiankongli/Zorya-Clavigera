@@ -33,7 +33,7 @@ baseline: 未提交工作树
 ```text
 runs.py:537  _utterance_assets.store(base64 语音)
   -> app.py:113 AppObjectStore.store()          <- 唯一调用者
-     -> LocalObjectStore.put_bytes()            <- 落盘 + INSERT asset_references
+     -> LocalObjectStore.put_bytes()            <- 写入 + INSERT asset_references
 ```
 
 而 `asset_references` 全仓**只被 INSERT 过一处**（`objects.py:167`），
@@ -117,7 +117,7 @@ table kinds     : ['assertion','episode','evidence','initiative','project_artifa
 
 ## 6. 验证
 
-- 真库 + 真保险库写入对象：字节落盘、`asset_references.deleted_at IS NULL`、
+- 真库 + 真保险库写入对象：字节写入、`asset_references.deleted_at IS NULL`、
   `assets.status='active'`（§2 读数）。
 - 覆盖率检查实跑：9 个 covered owner、`KNOWN_UNCOVERED_PROPAGATION` 为空、
   三个相关 kind 均不在 `_KIND_TABLES`（§4 读数）。
@@ -136,4 +136,4 @@ table kinds     : ['assertion','episode','evidence','initiative','project_artifa
   属 §11.7 手动清单）。因此本轮**不声称**它大到值得优先处理，只声称它不会消失。
 - `Vault.rekey_password` 零调用者**另案**：改密码没有入口是产品缺口，
   但与本次的"字节不回收"不是同一个洞，没有合并处理。
-- 没有检查 `objects/` 目录之外是否还有别的字节落点（如导出、缓存）。
+- 没有检查 `objects/` 目录之外是否还有别的字节存放处（如导出、缓存）。

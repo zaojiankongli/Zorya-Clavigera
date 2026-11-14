@@ -55,7 +55,7 @@ F1 真模型已接入（glm-4-flash），但花钱主路径**不受任何护栏�
 
 ### 1.3 超额行为：发送前拒绝，可操作错误
 
-- reserve 失败（budget_exhausted）→ 用户消息不落库、run 不创建，
+- reserve 失败（budget_exhausted）→ 用户消息不写入数据库、run 不创建，
   IPC 返回 error，消息含「今日聊天预算已用尽（维度明细），
   可在设置调整 SORA_CHAT_BUDGET_* 或明日恢复」。
 - **不静默降级到离线模型**（契约 §6.1：「不能靠让角色突然冷淡来
@@ -111,7 +111,7 @@ F1 真模型已接入（glm-4-flash），但花钱主路径**不受任何护栏�
    「choice 事件携带 usage 也读走」后，真实 usage 才落到终末 chunk。
 
 **接线**：`_send` 发送前预留 round-0（超额 ValueError → IPC
-`conversation_error`，零落库零扣减）；准备阶段失败 release；流循环每轮
+`conversation_error`，零写入数据库零扣减）；准备阶段失败 release；流循环每轮
 reserve → 终末 settle（有 usage 精确、无 usage 保守留预留）；流超时/
 取消/流错误 mark_unknown（占住不退）；工具轮超额在轮前拒绝、回合以
 error 收尾。offline profile 装配时 budget=None，全路径 inert。
@@ -119,7 +119,7 @@ error 收尾。offline profile 装配时 budget=None，全路径 inert。
 **Verification**：
 
 - 新测试 `tests/test_chat_budget.py` 7 条：精确结算/无 usage 保守/超额
-  拒绝零落库/无预算零行/工具循环逐请求开账/取消占 unknown/探针
+  拒绝零写入数据库/无预算零行/工具循环逐请求开账/取消占 unknown/探针
   （支持适配器+预算才发 want_usage）。
 - 全量 **1961 passed / 10 skipped / 3 xfailed**（1954→1961）；ruff 全范围绿。
 - 真模型三跑 `REALMODEL_SMOKE_OK`；持久数据目录查账：**6/6 成功请求
@@ -163,8 +163,8 @@ output 200,000 tokens/日——按 glm-4-flash 免费档量级留足日常余量
 2000000 · 输出 180（今日还可发起约 188 轮）`，无限额度无分母。
 `shell_build` 绿。
 
-**e2e 未跑（如实记）**：本机沙箱对 Python 子进程拒发 `%TEMP%` 文件创建
+**e2e 未跑（如实记）→ 已被后续旅程补全**：`chat-budget-inert` 断言落在 life-project 旅程（离线 profile 渲染 inert 分支、不渲染零值预算条），该旅程 17 步全绿；当时的沙箱 `%TEMP%` 限制已由 scratch 栅栏修复。以下为当时的记录：本机沙箱对 Python 子进程拒发 `%TEMP%` 文件创建
 （`PermissionError: WinError 5`，`policy/config.py` 的 `path.mkdir`），
 四条浏览器旅程（含本片要加的 `chat-budget-inert` 断言）都在 Core 数据根
-落盘处起不来。已在**未改动的 HEAD** 上复现同一失败，确认是环境限制而非
+写出处起不来。已在**未改动的 HEAD** 上复现同一失败，确认是环境限制而非
 本片回归——不据此声称 e2e 通过。

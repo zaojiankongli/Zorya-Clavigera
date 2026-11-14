@@ -28,7 +28,7 @@ P-351 的边界：
 | `shell-cargo-test` | Rust 侧白名单/DPAPI 门 | 打包的 Core 不参与 |
 | `shell-face-shape` | 转译一个 TS 函数并断言 | 没有 Core，没有窗口 |
 | `shell-skills-e2e` | vite + 打桩桥 | **实测**：假 `SORA_E2E_CORE_EXE` 下仍然 `SKILLS_PANEL_E2E_OK` |
-| `shell-visibility` | 量**原生浮窗** | **它自己把 Core 钉在源码树上**（见下） |
+| `shell-visibility` | 量**原生浮窗** | **它自己把 Core 固定在源码树上**（见下） |
 
 `shell-visibility` 值得单独说：
 

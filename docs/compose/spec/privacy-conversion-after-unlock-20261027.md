@@ -96,7 +96,7 @@ $ uv run python scripts/perf_all.py --only staged-conversion-boot
 PERF_ALL_OK
 ```
 
-`test_performance_catalog.py`：41→**42** 成员；vault 组件成员列表也钉住了顺序。
+`test_performance_catalog.py`：41→**42** 成员；vault 组件成员列表也固定了顺序。
 
 ## 7. 诚实的边界
 

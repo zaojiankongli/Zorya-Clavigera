@@ -149,7 +149,7 @@ trust≥0.45 → 朋友；否则新识）。初始值 0.5/0.1 → 朋友，符�
   拼进 summary，persona 围栏当场拦下（`reply_claims_lived_experience`
   匹配「感冒」）——note 是设置者写给自己看的 UI 字段，她转述就会变成
   身体状态声明。修正：summary 只用词表（availability vocabulary），
-  note 独立字段返回。测试双向钉住：summary 过围栏、note 不在 summary 里。
+  note 独立字段返回。测试双向固定：summary 过围栏、note 不在 summary 里。
 - **高信任 ≠ 挚友**：初版测试断言 `stage(0.9, 0.2) == 挚友`，与实现
   （朋友）冲突后想清楚：挚友需要信任**和**共同经历积累，只信不熟是
   朋友。测试按此语义修正——这正是「慢慢发展」的产品意图。

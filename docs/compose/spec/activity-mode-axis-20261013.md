@@ -45,7 +45,7 @@ vault（convenience/privacy）、copresence（focus/…）、Pydantic
 - 加一列 → 会**立刻腐坏**：把 `model_step` 标成 `cognitive` 之后，
   任何人改一行代码让它不调模型，这一列仍然说 `cognitive`。**一个能被
   说谎的字段不如没有**——这正是 §12 那七项分类反复强调的（判据必须
-  来自已落盘的事实，不能靠人填）。
+  来自已写入的事实，不能靠人填）。
 - 派生 → 模式**永远等于执行器当前的行为**，改代码就跟着改。
 
 ## 3. 契约
@@ -142,7 +142,7 @@ def mode_for(activity_kind: str) -> str:
 
 这不是「测试太严」：该用例的注释写着「The stamp is a runtime guard; a
 client must not be able to hold it」，精确键集正是它的手段。因此我把
-`mode` **显式加进键集**而不是放宽断言——放宽就等于拆掉这道 pin。
+`mode` **显式加进键集**而不是放宽断言——放宽就等于移除这道 pin。
 同时确认 `mode` 不携带任何权限：它由 kind 派生，而 kind 已在 payload 里。
 
 ### 6.3 两处实现时的判断

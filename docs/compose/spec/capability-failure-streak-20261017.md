@@ -61,7 +61,7 @@
 `KeyError: 'suspended'`。
 
 修法是把两个键**提到所有分支之前**，并加一条用例
-`test_every_trial_outcome_returns_the_same_reading_shape` 钉住「三种 outcome
+`test_every_trial_outcome_returns_the_same_reading_shape` 固定「三种 outcome
 返回同一组键，且报出的连败数恒等于表里真实值」。
 
 教训：**返回值形状是契约，不是实现细节。** 按分支加键会让调用方必须知道

@@ -115,7 +115,7 @@
 - 状态：已实现并收口（2026-10-10）。零 Core 改动（协议、
   PresentationState、presentation.set 全部未动——播放事实的 owner 在
   壳播放层，符合「Core 只发语义 Presentation」约束）。
-- 实现落点：`speak.ts`（AudioContext + AnalyserNode RMS 包络 +
+- 实现位置：`speak.ts`（AudioContext + AnalyserNode RMS 包络 +
   `computeLipLevel` 纯函数 + `onSpeakingChange/onLipLevel/isSpeaking`
   生命周期源；`stopSpeaking/clearUtterances/段结束` 三处 fall 触发）；
   `AvatarStage.vue`（挂渲染器后订阅两源，卸载退订）；两渲染器

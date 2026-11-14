@@ -40,7 +40,7 @@ E5 行是陈旧登记——但同一 bug 类在**下一层**仍有一个真实�
 描述的存在理由（"Each family is declared once and BOTH polarities are built
 from it"），守卫漏掉了 regard 族的这个极性面。
 
-`不得不重视` 无任何测试/数据集钉住现行为（grep 全仓零命中），修复后改为
+`不得不重视` 无任何测试/数据集固定现行为（grep 全仓零命中），修复后改为
 abstain，无回归面。
 
 ## [S2] Design

@@ -1,6 +1,6 @@
 ---
 feature: 「学会一个技能」这条路只能由模型工具触发——所以线上的技能开关只可能 no-op
-status: done；一处歧义被钉住而非被改
+status: done；一处歧义被固定而非被改
 updated: 2026-10-29
 ---
 
@@ -43,7 +43,7 @@ test_skill_files.py  给两次真实成功 -> claim_can_do True；再 disable ->
 **链路（工具写入 → 账本 → 启用 → 可声称）在单测层面是覆盖的**；缺的只是「通过 IPC 走一遍」，而那一步在
 零 Provider 下**不存在可走的路**。**要在这里补，只能伪造一个不存在的命令——那不是覆盖，那是编。**
 
-## 4. 顺手发现的一个歧义（钉住，没有改）
+## 4. 顺手发现的一个歧义（固定，没有改）
 
 no-op 的返回体里同时出现：
 
@@ -60,7 +60,7 @@ no-op 的返回体里同时出现：
 2. 现有单测只对**已登记**的情况断言 `needs_practice: true`（那里是对的）；**从未登记的情况没人断言过**；
 3. **改它等于替一个还不存在的界面猜意图**。
 
-所以这一轮做的是**把当前行为钉住**，并在测试里写明「pin 而非 endorse」：
+所以这一轮做的是**把当前行为固定**，并在测试里写明「pin 而非 endorse」：
 
 ```python
 # P-360: `needs_practice` is TRUE here, and that is ambiguous rather than wrong …
@@ -84,7 +84,7 @@ CORE_SKILLS_E2E_OK / core skills e2e passed 8 step(s)
 
 - **with a real model 也未必可达**：`skill_write` 是 approval-gated 工具（`test_skill_files.py:9`：「skill_write
   requires approval」），所以即使有模型，**它还得真的决定写、且被批准**。这条链**没有真模型就无法验证**。
-- **`needs_practice` 的语义仍然悬着**：我钉住的是**现状**，不是**正确**。谁做那个界面，谁决定。
+- **`needs_practice` 的语义仍然悬着**：我固定的是**现状**，不是**正确**。谁做那个界面，谁决定。
 - **面板与真实 Core 之间的桥仍无端到端证明**（真 Tauri 才有）。
 - **`ui.e2e` 仍然是那条「什么都验一点」的旅程**——连续两片提到，**一直没动它**。
 - 没有安装包/签名/干净机/真模型。

@@ -188,7 +188,7 @@ PERF_ALL_OK
 |---|---|
 | 第 1 次（改 `--component` 之前） | **2830 passed / 0 failed**，exit 0（718.55s） |
 | 第 2 次（当前树） | 1 failed / 2842 passed，exit 1（837.34s） |
-| 第 3 次（当前树，带 `--durations=0` 并把输出落盘） | **2843 passed / 9 skipped / 3 xfailed / 0 failed**，exit 0（1049.31s） |
+| 第 3 次（当前树，带 `--durations=0` 并把输出写出） | **2843 passed / 9 skipped / 3 xfailed / 0 failed**，exit 0（1049.31s） |
 
 第 2 次唯一的红点：`tests/test_wire_care_backup.py::test_migration_prepare_verify_retire_ws`。
 **第 3 次没有复现，`FAILED` 行为零。**
@@ -229,7 +229,7 @@ PERF_ALL_OK
 3. 机器上**还有另一个 pytest 在跑**（PID 25340，12:08 启动、CPU 784s），
    与我这次无父子关系，它在抢 CPU。第 3 次全量因此从 12 分钟变成 **17.5 分钟**。
 
-我做的临时对策（不是修复）：把 `-q` 输出 `Tee-Object` 落盘，
+我做的临时对策（不是修复）：把 `-q` 输出 `Tee-Object` 写出，
 并**按百分比轮询**，这样「跑到哪了」可观测。
 第 3 次据此看到 12%→22%→…→100% 稳步推进，确认**这次没挂**。
 

@@ -57,7 +57,7 @@ Day 3（保留与遗忘）：
 - 断言失败输出「步骤号 + 语义名 + 实际读数」，退出 1。
 - 场景注册进 perf_all？**不进**（它是正确性场景不是性能测量；单独
   命令 + 文档记录）。但它进 `tests/test_temp_root.py` 的栅栏谓词
-  范围（建临时根必须钉 scratch root——脚本入口调
+  范围（建临时根必须固定 scratch root——脚本入口调
   `pin_scratch_root()`）。
 
 ### 测试（预注册）
@@ -94,7 +94,7 @@ Day 3（保留与遗忘）：
 ## [S5] Verification（实际执行结果）
 
 - 状态：已实现并收口（2026-10-10）。零产品代码改动（纯场景脚本 +
-  烟测；`pin_scratch_root` 入口钉根，过 `test_temp_root.py` 谓词门）。
+  烟测；`pin_scratch_root` 入口固定根，过 `test_temp_root.py` 谓词门）。
 - 场景 `core/scripts/scenario_cross_day.py`：14 步全绿
   （SCENARIO_CROSS_DAY_OK），覆盖 Day1 建立（事实/边界/约定/共同
   经历/情绪）→ Day2 演化（重启检索/修正 supersede/重读不强化/

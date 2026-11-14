@@ -320,7 +320,7 @@ matcher 里加一个分支**；matcher 只按 `signal.basis` 决定抑制关系�
 
 第 3 条不是探针抓到的，是**写守卫测试时**为 `POLARITY_PAIRS` 逐条核对语义才暴露的。
 它已经在工作树里存在了一段时间，期间跑过的 7 个 salience 相关测试文件都是绿的——因为
-没有一条测试同时钉住「肯定式读 IMPORTANT」和「否定式读 DEEMPHASIS」。
+没有一条测试同时固定「肯定式读 IMPORTANT」和「否定式读 DEEMPHASIS」。
 
 `^` 与 `pos` 的坑：`_INTERROGATIVE_TAIL` 第一次写成 `r"^\s*(?:吗|么|呢|\?|？)"`，
 配 `pattern.match(text, match.end())` 使用。`re` 的 `^` 只锚定**整个字符串**的开头，
@@ -339,7 +339,7 @@ XPASS 并把测试套弄红，从而被迫同步删掉 marker，不会静悄悄�
 
 ### 守卫：71 passed + 1 xfailed，并用变异反打
 
-`tests/test_salience_cues.py` 钉住：
+`tests/test_salience_cues.py` 固定：
 
 - 35 条 held-out 说法（10 重要 / 4 边界 / 5 降级 / 13 无立场 / 2 双重否定 / 1 转述）
   与 3 条**已在 dataset 里**的说法分开存放——后者是回归守卫，不能拿来当泛化证据。
@@ -375,7 +375,7 @@ M5 是「全绿盖住整条功能失效」的对照：抽取器一旦变惰性�
 
 顺带修掉一处 seam 谎言：`_importance_matches` 原来用 `next(...)` 只取**第一条**
 DEEMPHASIS 行做抑制，于是「加一行就行」对最可能被扩展的那一类行恰好不成立。改成
-收集所有降级行的 span。M2 钉住这一点。
+收集所有降级行的 span。M2 固定这一点。
 
 ### 本轮的边界
 
@@ -385,7 +385,7 @@ DEEMPHASIS 行做抑制，于是「加一行就行」对最可能被扩展的那
   `规模降级偏好N` / 英文 `matrix …`），不经抽取。
 - 仍只认**显式**语言。`我很喜欢茶`、`我特别喜欢徒步！` 依旧弃答——从偏好强度或情绪
   强度推断 salience 仍在模块 docstring 划定的范围外，这一点由
-  `DATASET_NO_SALIENCE` 三条守卫钉住。
+  `DATASET_NO_SALIENCE` 三条守卫固定。
 - 疑问句守卫会漏掉小句末尾当语气词用的 `呢`（`这件事很重要呢`）。这是**故意**的：
   漏答比替用户断言一个他没说的优先级便宜。`吧` 不在守卫里，因为 `请记一下吧`
   是祈使句。
@@ -511,7 +511,7 @@ _CLAUSE_OPERATOR = re.compile(
 
 - **必须要求第三人称主语**。`(?:说|讲|觉得|认为|承认)` 单独作为算子会把
   `我认为这很重要` `我觉得这是我的底线` 一起吞掉——那是用户本人的表态，必须继续
-  触发。变异 M12 专门钉这一条。
+  触发。变异 M12 专门固定这一条。
 - **算子只在自己那一句里有效**。`_governed_by_clause_operator` 要求算子结束位置
   不晚于 cue 起点，且两者之间**没有** `_CLAUSE_DELIMITER`。`就算明天下雨，这事很重要`
   里算子管的是「下雨」，不是「重要」。这条边界由
@@ -557,9 +557,9 @@ _CLAUSE_OPERATOR = re.compile(
 
 ### 守卫：172 passed + 9 skipped + 1 xfailed，变异 15/15
 
-`tests/test_salience_cues.py` 现有 182 个用例，本轮新增的几类各自钉住一件事：
+`tests/test_salience_cues.py` 现有 182 个用例，本轮新增的几类各自固定一件事：
 
-| 栅栏 | 钉住的东西 |
+| 栅栏 | 固定的东西 |
 |---|---|
 | `FAMILY_POLARITY` 派生双向 | 往族里加一个词，必须两侧同时可读 |
 | `test_no_bare_family_word_reads_as_a_deemphasis` | `_alts` 的 `(?:)` 分组 |
@@ -613,7 +613,7 @@ uv run python scripts/stmt_attribution.py --json-out dist/stmt-attribution.json
   `test_negatable_adjectives_are_the_declared_set` 本轮已被
   `test_the_polarity_pairs_cover_every_negatable_word` 取代（前者断言一段隐式拼接
   的字面量出现在源码里，而该字面量已随族重构删掉；对运行期值做源码子串断言本来
-  就站不住）。历史表保留原样，此处说明落点。
+  就站不住）。历史表保留原样，此处说明位置。
 - `eval_all.py --json-out dist/eval-report-r4.json`：`EVAL_ALL_OK`，16 total /
   **12 PASS / 0 failed / 4 Provider-SKIP** / 0 DIAGNOSTIC，**636 cases passed /
   0 failed / 14 cases skipped**。抽取端这一串正则改动**没有扰动任何一条评测用例**。
@@ -775,7 +775,7 @@ _DOUBLE_NEGATION = re.compile(
     rf"{_NEGATION_PREFIX}\s*{_alts(_DOUBLE_NEGATION_FILLERS)}?\s*不{_ADJECTIVE_ALTS}")
 ```
 
-词头原先是 `不(?:太|怎么|再)?`，现在拆成 `不太`/`不怎么`/`不再`/`不` 四个条目，
+词头原先是 `不(?:太|怎么|再)?`，现在分成 `不太`/`不怎么`/`不再`/`不` 四个条目，
 语义不变，但变成**可枚举**的——测试能从它派生，而不是再抄一份清单。
 副词槽复用 `_INTENSITY`：往强化词表里加一个词，双重否定守卫自动跟着放宽。
 这一侧放宽只会多弃答，是便宜方向。
@@ -806,7 +806,7 @@ assert {"未必", "不见得", "算不上", "没那么"} <= set(salience._NEGATI
 一条要说清的**局限**：`_IMPORTANCE_ADJECTIVES` 目前恰好就是旧字面量里那三个形容词，
 所以形容词这一侧「派生」与「硬写但刚好一致」**在行为上无法区分**，变异也测不出来。
 形容词侧靠的是结构（只剩一个定义点）与派生测试将来会自动覆盖新词，
-不是靠本轮某条测试跑红。别把这件事说成「两侧都已用变异钉住」。
+不是靠本轮某条测试跑红。别把这件事说成「两侧都已用变异固定」。
 
 ### 反向验证（变异）
 
@@ -851,7 +851,7 @@ assert {"未必", "不见得", "算不上", "没那么"} <= set(salience._NEGATI
 ```
 
 驱动方式是先说 `我对花粉敏感。`，**隔一轮**再说 `这事很重要。` —— 重要度没有挂上去。
-再用直接调用把边界钉死：
+再用直接调用把边界固定住：
 
 | 输入 | 结果 |
 |---|---|

@@ -77,7 +77,7 @@ e2e 的自治开关步骤超时，Core stderr 指向 `int(<coroutine>)`。追下
 - `LifeLoop` 的 Gate 契约升级为 `bool | Awaitable[bool]`，`_resolve_gate`
   统一解析——真实装配的门本来就是异步 DB 读，这是把契约改诚实，不是绕过。
 - tick 内显式 `await`；status 载荷显式 `await`。
-- 回归钉：`test_life_loop` 新增异步门用例 + 源码形状钉（两处错误形状回潮即红）；
+- 回归固定：`test_life_loop` 新增异步门用例 + 源码形状固定（两处错误形状回潮即红）；
   `test_autonomy_config` 新增**真实 ConversationStore** 下的 status 用例
   （修复前必崩，即反证）。
 
@@ -92,7 +92,7 @@ e2e 的自治开关步骤超时，Core stderr 指向 `int(<coroutine>)`。追下
 - 壳：`components/AutonomyPanel.vue`（新）、`components/ProjectPanel.vue`
   （归属筛选/徽章、同意开关、手动一步、执行历史）、`App.vue`（新 tab）。
 - 测试：`tests/test_companion_project.py`（owner 过滤真实化 + 只读 consent）、
-  `tests/test_life_loop.py`（异步门 + 源码钉）、`tests/test_autonomy_config.py`
+  `tests/test_life_loop.py`（异步门 + 源码固定）、`tests/test_autonomy_config.py`
   （真实 store 的 status）。
 - e2e：`shell/e2e/life-project.e2e.mjs`（新，6 步）。
 

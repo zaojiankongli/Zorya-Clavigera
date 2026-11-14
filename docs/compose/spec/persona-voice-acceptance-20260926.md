@@ -18,7 +18,7 @@ commits: working tree (uncommitted at time of writing)
 | Provider 三态（disabled / needs_profile / configured） | `tests/test_provider_status.py`（含"只设 Key 未开档位"用例） | ✅ |
 | `voice.speak` 契约字段（`audio_base64`/`encoding`/`sample_rate`/`bytes`） | `tests/test_voice_ports.py::test_speak_success_returns_audio_for_shell_playback` | ✅ |
 | disabled 不假装出声（speak 拒绝路径） | `tests/test_voice_ports.py::test_speak_disabled_does_not_fake_audio`、`test_ws_voice_speak_declines` | ✅ |
-| DPAPI 加密落盘 / 坏 blob fail-closed | `tests/test_persona_env_file.py`、Rust `secrets_are_encrypted_at_rest_and_roundtrip` | ✅ |
+| DPAPI 加密后写入磁盘 / 坏 blob fail-closed | `tests/test_persona_env_file.py`、Rust `secrets_are_encrypted_at_rest_and_roundtrip` | ✅ |
 | 真实 MiMo 适配器请求/错误分层（MockTransport） | `tests/test_mimo_tts.py` | ✅ |
 
 ## 2. 壳层播放行为（代码级保护，无浏览器单测设施）

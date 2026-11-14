@@ -73,7 +73,7 @@ Core 侧的 C4 门本来就有（`initiative.arbitrate` / `list` / `decide`）�
 跑通的链：自治完成一步 → 变成 `proposed` 候选 → shell `initiative.list` 看得到
 → `initiative.arbitrate` 给决定（既能给准也能否决）。
 
-被钉住的性质仍是 B4.7 那句：**创建候选 ≠ 呈现给用户。**
+被固定的性质仍是 B4.7 那句：**创建候选 ≠ 呈现给用户。**
 全程没有任何东西自己弹出来；用户是因为自己问才知道她做了事。
 
 ## [S3] Scope / Out of Scope

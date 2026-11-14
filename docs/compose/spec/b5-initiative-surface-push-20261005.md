@@ -56,7 +56,7 @@ B3 的生产者在心跳里把到期约定与停滞下一步写成了候选，�
 ### 近况类别投影：只有已提交的贡献标「已发生」
 
 `RecentActivityCard` 的条目加类别小签：完成步（`phase === "succeeded"`）标
-**已发生**——succeeded 由 INV-05 保证产物与修订同事务落库，是这张卡上唯一
+**已发生**——succeeded 由 INV-05 保证产物与修订同事务写入数据库，是这张卡上唯一
 配得上「已发生」的东西；下一步标**计划**。失败/取消的尝试不标已发生也不标
 计划（它们发生过，但不是"她的事有了进展"）。声明/假设两类在这张卡的数据里
 没有对应行，不制造占位——类别词表落在有事实的项上，不为凑齐四类而升格。
@@ -94,7 +94,7 @@ B3 的生产者在心跳里把到期约定与停滞下一步写成了候选，�
 | 检查 | 结果 |
 | --- | --- |
 | `tests/test_initiative_producers.py`（+1：报告携带 propose 同形候选、带 source_evidence_id、零候选为空元组） | 8 passed |
-| `tests/test_life_loop.py`（+4：装配钉 `surface_new_candidates(ctx.emit, produced)`、广播载荷形状、无候选/无 emit 静默、emit 抛错不失败 tick） | 14 passed |
+| `tests/test_life_loop.py`（+4：装配固定 `surface_new_candidates(ctx.emit, produced)`、广播载荷形状、无候选/无 emit 静默、emit 抛错不失败 tick） | 14 passed |
 | `scripts/generate_protocol.py` + `protocol_drift.py` | 生成物一致，`PROTOCOL_DRIFT_OK` |
 | `scripts/shell_build.py`（面板重构/气泡/包装 div 后复跑） | `SHELL_BUILD_OK` |
 | `shell/e2e/life-project.e2e.mjs` | `LIFE_PROJECT_E2E_OK 9 step(s)` |

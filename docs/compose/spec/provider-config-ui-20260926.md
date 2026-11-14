@@ -33,7 +33,7 @@ commits: working tree (uncommitted at time of writing)
      **配置文件 > 壳进程继承环境 > 注册表最新值**；被进程环境或文件覆盖的键
      不注入，让继承值自然透传。Windows 外为空实现。
 3. **Tauri 命令**：`provider_config_get` / `provider_config_set`（写盘前后都过
-   白名单净化，返回实际落盘的键）。
+   白名单净化，返回实际写入的键）。
 4. **设置页表单**（`shell/src/components/ProviderConfig.vue`）：
    - 对话模型（档位选择 + 网关地址/模型名/Key）、语音（关闭 / MiMo + Key + 音色）、
      Embedding（可选项，三项全填才启用）。
@@ -46,19 +46,19 @@ commits: working tree (uncommitted at time of writing)
 
 **安全属性（诚实边界）** —
 
-- **2026-09-26 二次增量：密钥 DPAPI 加密落盘。** 配置文件中名字含
+- **2026-09-26 二次增量：密钥 DPAPI 加密后写入磁盘。** 配置文件中名字含
   KEY/TOKEN/SECRET/PASSWORD 的值以 `{"dpapi": "<base64>"}` 形式存储——原始
   CryptProtectData（当前用户作用域，`CRYPTPROTECT_UI_FORBIDDEN`），与项目
   Vault 便捷模式同一系统 API；Python 侧导出 `dpapi_protect/unprotect_current_user`
   公共 seam（`continuity/vault.py`），Rust 侧 windows-sys FFI 同语义实现，
   密文互通（描述串只是标签不是熵）。非敏感值（地址/模型名/档位）保持明文可读。
-  - 写入 fail-closed：加密失败整个保存报错，**绝不静默落盘明文**；写前先
+  - 写入 fail-closed：加密失败整个保存报错，**绝不静默写入明文**；写前先
     解密回读校验（round-trip lost values 拒写）。读取 fail-closed：坏 blob
     （换用户/损坏）丢弃该值不崩溃，其余值不受影响。
   - 敏感名判定与评测报告脱敏同模式（KEY/TOKEN/SECRET/PASSWORD 子串）。
 - 未加密的历史遗留：仍支持读旧格式明文值（向后兼容），本机文件已重加密；
   修复过程中发现并修掉一个实现错误（曾把解密后的 `sanitized` 而非密文
-  `raw` 落盘——被"落盘不含明文"的测试当场抓住）。
+  `raw` 写入——被"写出不含明文"的测试当场抓住）。
 - 白名单是唯一注入通道：Core 永远只可能看到这批变量来自壳层注入。
 - Vault（密码 KEK 隐私模式）继续用于原有用途，两者不混用；跨用户迁移
   provider-env.json 时加密值会失效（需在设置页重填），这是 DPAPI 的语义。
@@ -92,19 +92,19 @@ commits: working tree (uncommitted at time of writing)
   cargo 单测 + 构建 + e2e（e2e 不进设置页）。
 - Omni/ASR 档位仍无 UI（本来也未实现）。
 - 配置文件的**导入/导出**仍开放。（订正：同一条里原本还写着"DPAPI 加密留待后续"，
-  这句已经过期——密钥类名字现在以 DPAPI 当前用户加密落盘，实现是
+  这句已经过期——密钥类名字现在以 DPAPI 当前用户加密后写入磁盘，实现是
   `sora.config.encode_provider_secret`（坏 blob 丢弃、写入 fail-closed），
   由 `tests/test_provider_env_file.py::test_secret_values_are_dpapi_encrypted_at_rest`
-  钉住"密文里读不出明文"。）
+  固定"密文里读不出明文"。）
 
 ## Verification
 
 - `cargo test`（shell/src-tauri）：**18 passed**（白名单净化/写读回环/缺失文件
-  空表/合并优先级；新增：敏感名模式判定、**密钥落盘加密且文件不含明文**、
+  空表/合并优先级；新增：敏感名模式判定、**密钥写入磁盘加密且文件不含明文**、
   坏 blob 丢弃其余值保留、round-trip lost values 拒写）
 - 新增 `tests/test_provider_env_file.py` 6 项：缺失/损坏文件返回空表；文件值
   喂满全部 Provider 设置函数；环境变量覆盖文件；部分条目 fail-closed；
-  **DPAPI 加密值落盘不含明文且可解密回读**；坏 blob 丢弃其余值保留。
+  **DPAPI 加密值写入不含明文且可解密回读**；坏 blob 丢弃其余值保留。
 - `pnpm build`：通过（含 vue-tsc）；`uv run ruff check src ../tests scripts`：PASS
 - `uv run python scripts/e2e_memory.py`：SHELL_E2E_OK（6 步，mock 含新命令）
 - **端到端（加密后实机）**：注册表无 SORA 值、`env -u` 清空 4 变量启动应用，
@@ -126,5 +126,5 @@ commits: working tree (uncommitted at time of writing)
 
 ## [S3] Out of Scope
 
-- 密钥 DPAPI 加密落盘、多套 Provider 方案切换、连接测试按钮（"测试网关连通性"）。
+- 密钥 DPAPI 加密后写入磁盘、多套 Provider 方案切换、连接测试按钮（"测试网关连通性"）。
 - Omni / ASR 配置。

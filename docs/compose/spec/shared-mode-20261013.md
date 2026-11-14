@@ -39,7 +39,7 @@ project owner=shared
 按 §6 它至少也该带上 `shared` 的意思——UI 与日记需要据此知道
 「这一步有用户的贡献在里面」。
 
-**`shared_projects.owner` 就是那条已落盘的事实**：探针的 JOIN 证明
+**`shared_projects.owner` 就是那条已写入的事实**：探针的 JOIN 证明
 `activity_steps.project_id → shared_projects.owner` 可达，
 不需要新列（与上一片「mode 必须是派生的、不是人填的」同一纪律）。
 
@@ -101,7 +101,7 @@ owner == 'companion' -> 既有按执行器判定
 
 - **`shared` 会盖住 `tool_backed`**：这是有意的（正交轴取其一展示），
   但**因此绝不能把执行器信息丢掉**——这就是 `cost` 字段存在的理由。
-  用例专门钉住「两轴都在」。
+  用例专门固定住「两轴都在」。
 - **旧客户端读到新值**：协议 TS 会多一个枚举值；壳目前不消费 `mode`
   （上一轮只做了 kind/reason 的标签），所以无 UI 影响。
 

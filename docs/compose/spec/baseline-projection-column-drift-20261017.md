@@ -35,7 +35,7 @@ SELECT a.id, a.subject, a.predicate, a.object, a.confidence,
 Verification 表里被记为 `2710 passed / 9 skipped / 3 xfailed / 0 failed`
 （`assertion-revision-index-20261016.md` §4 V3），但当前工作树实跑到的是
 **9 failed / 2701 passed**。两条读数不可能同时为真，所以本片的第一件事是
-把差异钉死，而不是继续往上叠功能。
+把差异固定住，而不是继续往上叠功能。
 
 修后全量为 **2716 passed / 0 failed**：2710（上一片声称的绿）+ 6（本片新增的
 用例：`test_critical_baseline` 1 条 + `test_assertion_row_projection` 5 条）
@@ -102,7 +102,7 @@ M2 落在**另一个**函数上，用来证明这道门不是只对 M1 那一行
 `test_the_guard_rejects_the_original_bug` 直接喂进原缺陷的投影+读，必须报错；
 `test_the_guard_accepts_the_shipped_projection` 喂修好的那一对，必须干净。
 另有 `test_binding_names_follow_the_alias_not_the_source_column` 与
-`test_projection_splitting_ignores_commas_inside_calls` 钉住解析器本身
+`test_projection_splitting_ignores_commas_inside_calls` 固定解析器本身
 （别名优先、括号内逗号不算分列）——否则「门绿」可能只是解析器把投影切错了。
 
 **边界（诚实记录）**：这道门只看 `store.py` 里**同时**满足「函数内有下标读」

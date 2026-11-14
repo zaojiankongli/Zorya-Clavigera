@@ -15,7 +15,7 @@ commits: e7a9d4eaf149b8c824a197973bd78e092a39a47a..4abc4b868d9ebaa02ef8e95a6e1e1
 **Verification** — `uv run pytest -q` PASS **40**；`pnpm build` PASS；`uv run ruff check` PASS。
 
 **Journey log**
-1. 不先实现 Cubism 兼容或自研变形网格；先钉死语义契约与可替换渲染端口。
+1. 不先实现 Cubism 兼容或自研变形网格；先固定住语义契约与可替换渲染端口。
 2. ADR-08 默认 Cubism SDK；自研网格/物理是同一端口下的合法替代实现，选用时需记架构 amendment。
 
 ## [S1] Problem

@@ -882,7 +882,7 @@ error 仍保留显式 partial flush。
 这不是把 evidence 移出 SQLite，也不是把终态事件提前发出：done delta 和 complete
 message event 仍在 transaction 成功后发布。短成功回复的
 `stream.persistence` stage 因没有中途 append 会标记 `not_run`，terminal write
-由 `run.finalization` 记录；长回复仍走原有有界中途落盘。
+由 `run.finalization` 记录；长回复仍走原有有界中途写盘。
 
 结构性验证：
 

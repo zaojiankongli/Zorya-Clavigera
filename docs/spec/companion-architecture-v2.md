@@ -11,7 +11,7 @@ platform: windows-x64-first
 
 [设计总入口](../README.md)定义文档层级与冲突处理规则。
 
-## 0. v2.2 实现对齐（2026-10-12）
+## 0. v2.2 实现核对（2026-10-12）
 
 v2 写于实现之前（2026-09-17）。一个月的实现后，有几条选型被代码事实替代了，
 但文档还写着"采用"，后来的作者会照着去引入根本没在用的包。v2.2 只做一件事：
@@ -25,7 +25,7 @@ v2 写于实现之前（2026-09-17）。一个月的实现后，有几条选型�
 | 迁移 | Alembic | 手写有序迁移：`store/db.py` 的 `MIGRATION_IDS` + `apply_migrations`（单事务、`BEGIN IMMEDIATE`、`schema_migrations` 表），新表经 `register_tables` 声明 | 只有一个 SQLite 文件、只升不降（回滚 = 恢复备份，见 ADR-09）；Alembic 的分支/降级能力用不上。需要多后端或自动差异生成时重评 |
 | 调度 | APScheduler 3.x + 内存 job store | `asyncio` 任务循环（`app.py` 的 `_pump_forever` 心跳/快照泵）+ `ProducerRegistry`（`application/producers.py`）；业务日程仍在 SQLite | 当前只有固定周期 tick；没有 cron 表达式或大量独立日程。出现按日历时刻触发的业务日程（提醒、仪式）且需要错过补偿时重评，并保持"业务表是唯一权威" |
 | 配置 | pydantic-settings + tomllib/tomlkit | 环境变量 + `<数据根>/config/provider-env.json`（`sora.config`），优先级 环境变量 > 配置文件 > 注册表 | 配置项少且由壳白名单注入；无 TOML 文件 |
-| 机密 | keyring | DPAPI current-user 加密落盘（`{"dpapi": "<b64>"}`，Python/Rust 共用格式，`continuity/vault.py`）；Vault 另用 `cryptography`（AES-GCM/scrypt），可选 `sqlcipher3` | 需要壳（Rust）与 Core（Python）读同一份密钥；DPAPI blob 两侧都能解 |
+| 机密 | keyring | DPAPI current-user 加密后写入磁盘（`{"dpapi": "<b64>"}`，Python/Rust 共用格式，`continuity/vault.py`）；Vault 另用 `cryptography`（AES-GCM/scrypt），可选 `sqlcipher3` | 需要壳（Rust）与 Core（Python）读同一份密钥；DPAPI blob 两侧都能解 |
 | OpenAI SDK | `openai` 由适配层使用 | 不依赖 `openai` 包（仅随可选 `pydantic-ai-slim[openai]` 间接安装） | 同 ADR-02 |
 | 中文 FTS | jieba 预分词 | 逐字切分：`cognition/store.py::preprocess_chinese` 在每个 CJK 字后插空格，FTS5 `unicode61`；预处理带版本号 | 零依赖、索引与查询两侧天然一致；召回质量由向量与查询改写补。词级短语精度成为评测瓶颈时重评 jieba |
 | 前端状态/UI | Pinia + Naive UI | 无 Pinia、无组件库：Vue 组合式函数（`shell/src/composables/useCompanion.ts`）+ 手写组件 + `@lucide/vue` | UI 快照少，组合式函数够用；"UI 不拥有角色状态"的约束不变 |
@@ -111,7 +111,7 @@ LangGraph 的 checkpoint 与跨线程 store 是另一层能力，不能把两者
 ### ADR-03：本地模块化单体，而不是首版分布式服务
 
 核心进程内用 `asyncio`，模块通过明确的命令与事件协作。
-第一版不安装 Redis、Kafka、Celery、Temporal，不拆独立“情绪服务”或“关系服务”。
+第一版不安装 Redis、Kafka、Celery、Temporal，不单设独立“情绪服务”或“关系服务”。
 需要本地重模型时，才启动可回收的 worker 进程；需要远端服务时，替换 adapter。
 SQLite 不放在共享盘供多个机器共同写入。
 
@@ -142,7 +142,7 @@ v2.2：本表只列真实依赖；"状态"列以 **采用** / **可选** / **未
 | 迁移 | `alembic` | 未采用。手写有序迁移（见 §0） |
 | 调度 | `apscheduler` | 未采用。asyncio 任务循环 + ProducerRegistry（见 §0） |
 | 配置 | `pydantic-settings`、`tomlkit` | 未采用。环境变量 + provider-env.json（见 §0） |
-| 机密 | `keyring` | 未采用。DPAPI 落盘（见 §0） |
+| 机密 | `keyring` | 未采用。DPAPI 加密后写入磁盘（见 §0） |
 | 路径 | `platformdirs` | 采用 |
 | 应用 HTTP | `httpx` | 采用 |
 | 时区 | `tzdata` | 采用。配合标准库 `zoneinfo`；保存 UTC 与用户时区 |
@@ -174,6 +174,24 @@ v2 原定的 `jieba` 未采用（见 §0）。正规化和别名规则要版本�
 
 不根据文档表格直接生成互不兼容的 semver 范围；M0 用实际安装/构建生成锁文件。
 本次探针的 `requirements.lock` 只证明一组 Python 依赖，不冒充产品完整锁文件。
+#### 3.2.1 壳的 Rust 依赖
+
+Rust 侧的依赖以 `shell/src-tauri/Cargo.toml` 为唯一声明，`Cargo.lock` 锁版本。
+下表只列与架构判断有关的那几条；新增依赖时同步改这里。
+
+| 用途 | 选择 | 决定与边界 |
+|---|---|---|
+| 桌面壳 | `tauri` 2 | 窗口、托盘、进程监督；不做业务逻辑 |
+| 序列化 | `serde`、`serde_json` | 与 Core 的 IPC 帧形状逐字对应 |
+| 注册表读取 | `winreg` | Provider 环境变量的兜底来源（仅 Windows） |
+| 凭据与摘要 | `base64` | Provider 密钥文件的 DPAPI 包装与既有传输格式 |
+| 系统调用 | `windows-sys` | 电源、远程桌面、窗口消息、GDI、键盘鼠标输入 |
+| 影像编码 | `image`（`png` 特性） | 屏幕抓取按 PNG 编码；只用编码，不用解码 |
+| 执行器通道 | `tokio-tungstenite`、`futures-util`、`tokio` | 原生执行器作为客户端连到 Core 的 `/desktop/ws`。手写 WebSocket 握手与帧解析是禁止的做法，因此引入成熟实现；`tokio` 只开 `time` 与 `rt` 两个特性 |
+
+G1 的原生执行器（`shell/src-tauri/src/desktop_executor.rs` 与
+`desktop_native.rs`）是引入后三条依赖的唯一消费者。它们不改变 §4.2 的进程分布：
+执行器跑在 Tauri 主进程里，仍不保存第二份角色状态，也不运行模型循环。
 
 ### 3.3 按需能力包
 
@@ -287,8 +305,8 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | 原建议表组 | 目的 | 实际 |
 |---|---|---|
 | messages, events | 原始 Evidence，事件时间/写入时间、来源、证据范围、可靠性 | `conversations`, `messages`, `events`, `evidence_events`, `interaction_evidence` |
-| companion_state, state_changes | 当前状态版本、有来源的增量 | 按域拆开：`cognitive_state`（全局修订号）+ `commit_traces`、`mood_state`、`emotion_episodes`、`relationship_state`/`relationship_events`、`self_identity`/`self_narrative_events`、`identity_versions`/`identity_drifts` |
-| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces` |
+| companion_state, state_changes | 当前状态版本、有来源的增量 | 按域分开：`cognitive_state`（全局修订号）+ `commit_traces`、`mood_state`、`emotion_episodes`、`relationship_state`/`relationship_events`、`self_identity`/`self_narrative_events`、`identity_versions`/`identity_drifts` |
+| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces`, `assertion_retrieval_stats` |
 | commitments, relationship_agreements | 约定内容、触发情境、是否完成、协商历史 | `relationship_agreements`；承诺并入 `prospective_intentions` |
 | activities, shared_projects, artifacts | 目标、进度、双方贡献、产物、未决问题、分歧 | `shared_projects`, `project_artifacts`, `project_contributions`, `project_questions`, `project_decisions`, `project_disagreements`, `project_next_steps`, `companion_project_consents`, `activity_steps`, `activity_attempts`, `activity_budget_entries`, `shared_activities`, `shared_activity_contributions`, `goals`, `goal_steps`, `initiative_candidates`, `autonomy_config_events` |
 | body_state, joint_sessions, copresence_sessions | 唯一身体状态、共同注意与共处会话 | `companion_life_state`（作息/可用性）, `life_day_events`（她一天的事实记录）, `companion_curiosity`（她想知道的事，队列）, `life_activities`, `companion_needs`, `joint_attention_sessions`, `joint_ack_evidence`, `copresence_sessions` |
@@ -302,6 +320,8 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | embedding_spaces, embedding_cache | 模型修订、维度、距离度量、预处理版本、标准 float32 BLOB | `embedding_spaces`, `embedding_cache` |
 | index_outbox, index_progress, deletion_tombstones | 派生索引同步、迁移与删除收敛 | `index_outbox`, `index_progress`, `memory_tombstones`（§5.2 的墓碑；索引入队与重建都查它） |
 | assets, asset_references, object_operations | 本地对象元数据、所有者引用和跨文件/DB恢复状态 | `assets`, `asset_references`, `asset_variants`, `object_operations` |
+| （ADR 未预见） | 观众识别：来过几次、怎么称呼，不含任何一条留言内容 | `audience_identities`（G7；默认关，只存计数与显示名） |
+| （ADR 未预见） | 曲库：歌词时间轴与伴奏引用（伴奏字节在对象仓） | `songs`（G4） |
 | （ADR 未预见） | 关怀与保留策略 | `care_preferences`, `care_resources`, `retention_policies`, `retention_actions` |
 | （基础设施） | 迁移账本与键值元数据 | `schema_migrations`, `app_meta` |
 
@@ -479,6 +499,14 @@ stdio 只用于启动握手或 worker 控制，日志单独输出，避免协议
 `reply_to` 是可选兼容字段，新壳与同包 Core 一起升级；当前不承诺新壳与缺少该字段的旧 Core 混用。
 
 持久事件有可恢复游标；文本 delta 的序号按 run 排序，不假装所有 token 都是永久领域事件。
+
+原生通道（QQ 官方机器人、SnowLuma/OneBot v11）与这条壳—Core 的 WS 是
+**两个不同的接入面**：前者在网关 HTTP 服务上另开 `/onebot/ws`，由
+SnowLuma 的 wsClient 主动连入；鉴权沿用 OneBot 标准的
+`Authorization: Bearer <token>` 头，令牌同样不进 URL/日志/IPC，只接受
+loopback 来源，默认不启用。壳—Core 的首条 `auth` 消息与 `reply_to` 关联
+规则不变；OneBot 事件进入同一个 Core 的 claim/运行时，不另建记忆或
+情绪状态。QQ 协议实现由 SnowLuma 承担，Core 不复制第二套 QQ 协议。
 断连后先拿权威快照和已完成消息，再恢复支持的事件游标；
 无法续传的生成标记 interrupted，不能把缺失 token 拼成完整回复。
 `cancel`、批准、快照同步、二进制音频各有协议；不把 PCM 大块音频塞进 JSON 文本事件。
@@ -502,6 +530,19 @@ v2.2：调度是 `asyncio` 任务循环，没有 APScheduler。`app.py` 启动�
 两个域声明同一命令时启动即失败。新命令 = 在所属域的表里加一项；
 `tests/test_ipc_dispatch.py` 要求每个 `CommandType` 都有处理器，且 `handle_command`
 里不再出现按类型分支。
+
+### ADR-06a：管理端由 Core 在 loopback 托管
+
+管理端是浏览器打开的独立网页，与 Tauri 交互端分开部署。Core 在同一 loopback HTTP
+服务上托管 `admin.html` 与 `assets/`，并以同源、回环来源为条件提供 `GET /admin/session`；
+ws 鉴权令牌经该端点的响应体交付，带 `Cache-Control: no-store`，不进 URL、不进日志，
+不建公网网关。页面从 `window.location` 自取主机名与端口，用同一令牌按 ADR-06 的首条
+`auth` 消息接入 WS。交互端只留聊天，靠 `core_status` 的 `ready.port` 打开 `/admin`；
+管理端产物来自 `pnpm build` 生成的 `shell/dist`，产物缺失时返回 `admin_not_built`。
+Provider 配置经同源 `/admin/provider-config` 读写数据根下同一份 `provider-env.json`：
+密钥以当前用户 DPAPI 加密，形状与 Tauri 壳的 `write_provider_env` 一致；保存后
+`/admin/restart` 让 Core 优雅退出，壳重新拉起并按白名单注入新配置。交互端与
+管理端因此共用一份本机配置，浏览器里写入的值在桌面端生效。
 
 ## 8. 语音与角色表现
 
@@ -587,7 +628,7 @@ Tauri updater 签名和 Windows 程序/安装器签名是两套流程，不互�
 - 认知提交的来源校验缓存以**单个写事务**为寿命边界：成员级、失败不缓存、
   事务结束必弃；跨事务的遗忘语义永远由下一事务的重验保证，缓存不得跨事务
   存活（`validation_scope` 契约，2026-10-10）。
-- 被打断步骤的痕迹（被拒草稿、超时截断的半截生成）与终态**同事务**落库，
+- 被打断步骤的痕迹（被拒草稿、超时截断的半截生成）与终态**同事务**写入数据库，
   读面对失效来源 fail-closed：只返回种类、不返回内容；痕迹不是续跑点，
   也不得喂回模型当成功产物（step checkpoint 契约，2026-10-10）。
 - 检索粒度错配在**表现层**诚实标注：事实照常返回、限定语进模型上下文，
@@ -634,7 +675,7 @@ Milvus 的真实服务器与契约测试属于 **X1**，不作为 M0 门槛；
 
 AI runtime 的本地阶段通过 `RuntimeStageRegistry` 和可选
 `RuntimeTimingSink` 记录：prompt 来源、改写/词法/向量检索、上下文选择、history、
-首个模型 delta、流式落盘和 finalization。trace 使用单调时钟相对区间，只用于拆分
+首个模型 delta、流式写盘和 finalization。trace 使用单调时钟相对区间，只用于切分
 本地工作与 Provider 等待；它不写 SQLite，不包含 prompt、history、用户消息或模型
 输出。新增阶段必须通过静态 registry 接入，不能把动态插件或用户目录带入热路径。
 

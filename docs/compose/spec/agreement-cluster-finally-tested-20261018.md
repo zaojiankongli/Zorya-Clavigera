@@ -17,9 +17,9 @@
 - 表是 `relationship_agreements`，有 memory_revision 触发器；
 - 壳的 agreement 卡片消费 `.state` 事件。
 
-## 2. 三条用例，钉的是三个不同的性质
+## 2. 三条用例，固定的是三个不同的性质
 
-| 用例 | 钉什么 | 为什么别的用例盖不住 |
+| 用例 | 固定什么 | 为什么别的用例盖不住 |
 |---|---|---|
 | add → list 回环 | **持久化** | handler 级 stub 测试看不见「写进去的行还在不在」 |
 | 空白 text → `agreement_error` | **域错误，不是 crash** | 兄弟命令曾把格式错误报成 internal_error |
@@ -77,7 +77,7 @@
 
 补上了两条：
 
-| 用例 | 钉什么 |
+| 用例 | 固定什么 |
 |---|---|
 | 未知 id（不存在 / 空串 / 加后缀）→ `agreement_error`，**且真实 id 仍能成功**（negative control） | store 在 `rowcount == 0` 时 raise，handler 映射成域错误 —— 这让壳里一张过期的卡片不会变成 internal_error |
 | 带 `text` 的 supersede → **新建一行替代行**，旧行的 `superseded_by` 指向新行 | 这是 supersede 的另一半：**「被什么取代了」的审计线索**。`agreement.list` 看不见它 —— 旧行恰恰是 list 现在藏起来的那一行 |
@@ -100,7 +100,7 @@
 ## 6. 补记（第 53 片）：`normalize_actor` 的闭环
 
 上一片「未做」写明 `source`/`actor` 字段（`normalize_actor`）没有直接用例。
-补上了一条，钉三个独立性质（读的是 `shared_project.py:60` 的实现，不是猜的）：
+补上了一条，固定三个独立性质（读的是 `shared_project.py:60` 的实现，不是猜的）：
 
 | 性质 | 为什么重要 |
 |---|---|

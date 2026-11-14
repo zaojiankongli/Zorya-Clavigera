@@ -105,12 +105,12 @@ shared_progress），把它接出来是「能力进 IPC/运行时」的完成定
 ## [S5] Verification（实际执行结果）
 
 - 状态：已实现并收口（2026-10-10）。
-- 实现落点：协议 +5 命令（`shared.activity.start/contribute/status/
+- 实现位置：协议 +5 命令（`shared.activity.start/contribute/status/
   pause/resume`，TS/Py 双侧 + generate_protocol 重跑 + protocol-drift
   门绿）；`CoreContext.shared_activity` 槽 + app.py 装配（此前 store 有
   6 条测试却零调用方——「能力进 IPC/运行时」的完成定义缺口本片补上）；
   store 扩展两处：`set_status` 允许 paused→active 的 resume（终态仍
-  fail-closed，既有 fail-closed 测试同步改钉新错误面）+ `list_active`
+  fail-closed，既有 fail-closed 测试同步改固定新错误面）+ `list_active`
   （active/paused newest-first）；壳 `CoPresencePanel` 增共同注意高亮条
   （`jointly_attending` 才渲染）与「一起做的事」区（发起/记一步/暂停
   waiting_on/继续）。

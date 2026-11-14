@@ -517,7 +517,7 @@ pytest evaluation 不会被伪造出空指标。
 `--component` 可以组合，空 profile、重复 ID 和未知 ID fail-closed。
 
 质量 JSON 新增 `selection.selected_ids` 与 `selection.components`，因此后续把
-C1 检索/记忆、C2–C5 认知模块拆开跑时，报告仍能追溯实际执行 profile，不把
+C1 检索/记忆、C2–C5 认知模块分开跑时，报告仍能追溯实际执行 profile，不把
 “未运行”误当成通过。Provider 默认 skip 规则不变。
 
 Verification：`test_evaluation_catalog.py` **3 passed**；
@@ -682,7 +682,7 @@ Verification：profile registry 与 runtime profile 绑定定向回归 **13 pass
 的静态目录；`RunController` 通过 `RuntimeTimingSink` 发布每轮 content-free
 `runtime-timing` trace。当前阶段覆盖昵称解析、prompt 来源装配、改写/词法/向量
 检索、实体/episode 辅助候选、上下文预选/最终选择、history load、模型首个 delta、
-流式落盘和 finalization。
+流式写盘和 finalization。
 
 trace 只使用单调时钟的相对 stage 区间，并保留 outcome、model/context profile、
 stage status/count、delta/tool/持久化写入等有限计数器；不写 SQLite，不带 prompt、
@@ -705,7 +705,7 @@ conversation 回归通过，两个 stage artifact 脚本均输出可解析 JSON 
 
 ## Prompt source read consolidation（2026-09-26）
 
-runtime stage breakdown 将 `prompt.source_assembly` 进一步拆到每个静态
+runtime stage breakdown 将 `prompt.source_assembly` 进一步分到每个静态
 `PromptAssemblyRegistry` step 后，确认最值得先优化的是 relationship prompt 与
 committer snapshot 的重复 singleton reads。实现没有引入通用缓存：关系边界带有
 memory revision 过滤，直接缓存容易破坏 forget/reset 语义。

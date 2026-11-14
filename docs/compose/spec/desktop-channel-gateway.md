@@ -105,6 +105,37 @@ body limit is 32768 bytes, including chunked bodies, with a five-second read
 deadline. Final reply text is limited to 16384 characters; oversized replies fail
 with `reply_too_large` and are not silently truncated.
 
+An optional `attachments` array carries up to 4 references to bytes already in
+the object store (see `POST /v1/assets`). Each entry is
+`{"asset_id", "object_key", "media_type", "alt"}`; `alt` is optional and bounded
+to 200 characters. A message with attachments records `modality="image"` and the
+references on the user row. Unknown fields anywhere in the envelope or an entry
+are rejected (`invalid_envelope`, 422).
+
+`POST http://127.0.0.1:<port>/v1/assets`
+
+Same authentication headers as `/v1/messages`, but the body is the raw bytes and
+`Content-Type` is the media type (a JSON content type is refused with
+`media_type_required`, 415). The ceiling is 8 MiB (`asset_too_large`, 413); an
+empty body is `asset_empty` (400). Response `201`,
+`Cache-Control: no-store`:
+
+```json
+{
+  "asset": {
+    "asset_id": "…",
+    "object_key": "sha256e:…",
+    "media_type": "image/png"
+  }
+}
+```
+
+The bytes are stored through the same object store and encryption as every
+other asset. The bridge is expected to upload first, then send the message that
+references the returned `asset_id` / `object_key`. If no object store is
+available the endpoint answers `asset_storage_unavailable` (503) rather than
+pretending the upload succeeded.
+
 Successful final response (`200`, `Cache-Control: no-store`):
 
 ```json

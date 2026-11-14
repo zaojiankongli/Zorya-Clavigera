@@ -16,12 +16,12 @@ R1 之前，「完成一步」这件事只能靠 `ActivityStore.append_contribut
 在代码里没有对应物。
 
 更关键的是**授权时序**。`append_contribution` 在自己的事务开头检查一次同意；
-如果检查通过之后、提交之前用户撤权，这次写入照样落库。
+如果检查通过之后、提交之前用户撤权，这次写入照样写入数据库。
 B2 的同意门是"每次写入检查一次"，但它防不住"检查之后才撤权"这个窗口。
 
 ## [S2] Design
 
-新增 `core/src/sora/application/activity_execution.py`，把"一步"拆成三层：
+新增 `core/src/sora/application/activity_execution.py`，把"一步"分成三层：
 
 ```text
 StepCommand（校验后的请求，规范化 + digest）
@@ -61,7 +61,7 @@ StepCommand（校验后的请求，规范化 + digest）
 5. attempt 已终态 → 终态不可被拖回 running。
 
 第 5 条的 `UPDATE ... WHERE phase = 'dispatched'` 是"迟到 chunk 不能把终态改回
-running"的落点；第 3 条的项目 revision 用 `UPDATE ... WHERE state_revision =
+running"的实现位置；第 3 条的项目 revision 用 `UPDATE ... WHERE state_revision =
 :expected` 并断言影响 1 行，竞争者赢时整个事务回滚，不覆盖对方工作。
 
 ### 为什么默认执行器是本地的
@@ -75,7 +75,7 @@ running"的落点；第 3 条的项目 revision 用 `UPDATE ... WHERE state_revi
 ### 快照不泄漏授权戳
 
 `StepSnapshot` 不含 stamp 与任何 provider 细节：stamp 是运行期守卫，
-UI 持有它没有意义（测试钉住了字段集合）。
+UI 持有它没有意义（测试固定了字段集合）。
 
 ## [S3] Scope / Out of Scope
 
@@ -110,7 +110,7 @@ UI 持有它没有意义（测试钉住了字段集合）。
 未做独立性能测量。诚实说明：本片新增的每步提交是**一次事务内的固定语句数**
 （3 条读 + 4 条写 + 2 条 UPDATE），与项目历史长度无关，因此没有随时间增长的
 热路径；`activity_steps` 的查询索引是 `(project_id, created_at)`。
-按仓库约定此处不写毫秒断言——若后续要钉住，用 SQL 条数与查询计划。
+按仓库约定此处不写毫秒断言——若后续要固定，用 SQL 条数与查询计划。
 
 ## [S7] Verification（实际执行结果）
 
@@ -150,7 +150,7 @@ UI 持有它没有意义（测试钉住了字段集合）。
    修正后改为**以 step 行为准**重建（attempt 可能被后续进程接手，
    内存里的对象不是权威）。
 3. **同意"变了"和"项目动了"原本共用一次检查**，导致撤权后重授被报成
-   `invalid_request` 而非 `consent_required`。拆成 `_current_consent_id`
+   `invalid_request` 而非 `consent_required`。分成 `_current_consent_id`
    单独前置比较后才拿到正确原因码——原因码是给调用方决定能否重试用的，
    报错等于把决策依据藏起来。
 

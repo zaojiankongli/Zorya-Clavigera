@@ -22,7 +22,7 @@ Core 命令存在了 8 个回合，`shell/` 一次都没发过。
 ## 2. 界面：只问「不能」的行
 
 `can_claim` 为真的行**不显示**「为什么」——「为什么她**能**做这件事」不是问题。
-测试把这条钉住了（`only un-claimable rows offer 为什么` = 2 个按钮，
+测试把这条固定住了（`only un-claimable rows offer 为什么` = 2 个按钮，
 `a claimable row offers no 为什么`）。
 
 点开之后，面板渲染的是 **Core 的 `detail` 原文**：
@@ -86,7 +86,7 @@ FAIL  harness ran to completion — page.waitForSelector: Timeout 5000ms exceede
 **第二次：目录计数。** 注册进 `perf_all.py` 后
 `test_default_performance_registry_is_complete_and_selectable` 报
 `assert 27 == 26`。改计数**并**把 `shell-skills-e2e` 加进固定的顺序列表里
-（顺序也是被钉住的，不是只改个数字）。
+（顺序也是被固定住的，不是只改个数字）。
 
 ## Verification
 

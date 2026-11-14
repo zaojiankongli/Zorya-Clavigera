@@ -30,7 +30,7 @@ updated: 2026-10-24
 
 第一版把「这一行在问」和「回退正在发送」用**同一个 `revertingVersion`** ✓。于是第一次点击把它的值设成该行版本 ✓，
 第二次点击（确认）走进 `revertIdentity` 的第一行守卫 `revertingVersion !== null` ✓ → **直接 return，什么都没发** ✗。
-界面看起来毫无反应 ✓，没有错误 ✓——**只有真浏览器 e2e 能看见** ✗（静态测试当时是绿的 ✓）。修法 ✓：拆成
+界面看起来毫无反应 ✓，没有错误 ✓——**只有真浏览器 e2e 能看见** ✗（静态测试当时是绿的 ✓）。修法 ✓：分成
 `confirmingVersion`（在问 ✓）与 `revertingVersion`（在发 ✓）两个状态 ✓；确认时先清「在问」再发 ✓。
 
 **第二个 bug** ✓：回执里的版本号读的是 `payload.version` ✓，而 Core 的载荷是 `{reverted: {...}}` ✓——

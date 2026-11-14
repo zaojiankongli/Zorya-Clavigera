@@ -22,7 +22,7 @@ lives_in 谓词读法（predicate_only）。资格门对 predicate_only 直接�
 （retrieval.py:923-924），于是**城市级事实原样通过**：问「哪个小区」得到
 「北京」。这不是编造（事实为真）但是**粒度谎言**——回答没有承认所问层级
 细于记录层级。路线图明令该问法不进测试（「把粗粒度匹配写进测试会把限制
-固化成契约」），所以现状既没被钉住也没被修掉。
+固化成契约」），所以现状既没被固定也没被修掉。
 
 **(b) 同谓词打平（「她喜欢颜色」）**：`_match_predicates` 命中两个读数——
 (likes, None)（likes-now 覆盖「喜欢」）与 (likes, "color")（color prototype
@@ -157,7 +157,7 @@ shell build 免跑（理由记录）。dataset 不新增 case（粒度问法明�
    诚实限定，不产生错误答案）。
 3. 破平只处理「同谓词、恰一个显式 scope」的最小类；两个 scope 同现
    （「她喜欢什么颜色的饮料」）维持拒读——那是解释歧义，不是本片债务。
-4. E4 的 0.85 阈值是标定的工程值：正例对照钉住「一字之差必抓」，
+4. E4 的 0.85 阈值是标定的工程值：正例对照固定「一字之差必抓」，
    阈值本身的泛化误差如实记录，不当准确率指标。
 5. 36/36 与 false_answer_rate 0.0 是既有 dataset 上的门；粒度类新语义的
    开放域质量仍未验收（与 11.4 总口径一致），真人多日试用不在本片。
@@ -178,13 +178,13 @@ shell build 免跑（理由记录）。dataset 不新增 case（粒度问法明�
    读数（focus 抽取后残余「家」是内容词，判拒）；强行读通需要为特定问法加
    正则，被 [S2]「不要为户口本加正则」明令禁止——**规则优先于示例**，探针
    换为「她一般住在哪个社区」（走已声明的 `住在哪` 模式 + 社区 marker）。
-3. **保守类描述与实况不符，负对照重钉**：「她喜欢什么（多读数打平）」实为
+3. **保守类描述与实况不符，负对照重固定**：「她喜欢什么（多读数打平）」实为
    单读数 (likes, None) 解析，并非打平；「她喜欢什么颜色的饮料」实际由
    legacy_pattern 的 `喜欢什么颜色` 子串命中解析为 (likes, color)，并非 S4.3
-   说的拒读。破平不扩大的负对照因此重钉为三层：合成 tie 无 marker 命中仍拒
+   说的拒读。破平不扩大的负对照因此重固定为三层：合成 tie 无 marker 命中仍拒
    （单元级，含跨谓词/多 scope/错误 predicate_ids/带残余四个变体）、无标记
    类目问句不附 scope（集成级 3 条探针）、`_match_predicates` 裸 tie 在无
-   问句文本时仍拒（既有顺序无关测试继续钉住）。现状行为如实 pin，不美化。
+   问句文本时仍拒（既有顺序无关测试继续固定）。现状行为如实 pin，不美化。
 4. **新增必要机制——声明域补齐**：`_parse_query` 对 `predicate_only=True` 且
    `object_scope=None` 的读数补 `infer_object_scope(query, predicate)`（与
    `QueryIntent.from_prototype` 在语义原型路径上的既有行为同构；`infer` 在多
@@ -218,7 +218,7 @@ shell build 免跑（理由记录）。dataset 不新增 case（粒度问法明�
 - **零 SQL 承诺实证**：`dist/stmt-attribution-sc.json` 与 S-B 的 sb.json
   **逐字节一致**（809/80.9、validate_refs 2.0/轮不变）。
 - ruff 0.16.8 全范围绿；HOTPATH_PLAN_OK；DOC_CLAIMS_OK；`perf_all.py --quick`
-  PERF_ALL_OK。dataset 未新增 case（36 条原样）；栅栏钉住小区级 marker
+  PERF_ALL_OK。dataset 未新增 case（36 条原样）；栅栏固定小区级 marker
   （小区/片区/社区）永不进 dataset 文本。壳零改动 → shell build 免跑。
 - 变异反打：M1（摘掉 city 级声明→3 条粒度探针红）、M2（带 scope 无条件
   优先→3 条保守对照红）、M3（标注不进出格式化→KeyError 'g' 红）、

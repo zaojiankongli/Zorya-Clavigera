@@ -35,7 +35,7 @@ implementation-state: verified-full-suite
   — accepting a {owner} goal is not hers to accept; only companion's
   own candidates cross this gate`。消息援引 §13，但如实说明执行的是
   owner 一刀切（user/shared 全拒），不假装存在「风险高低」的机器判断
-  ——风险分级无落点，红线的保守方向是拒绝一切非 companion 的采纳。
+  ——风险分级无机器承载，红线的保守方向是拒绝一切非 companion 的采纳。
 - **两层守卫**：entry 检查 + UPDATE 带 `AND owner = 'companion'`
   （terminal-guard/propose-accept 的教训：单层会丢。当前 owner 无
   UPDATE 路径，第二层防的是未来写者——按构造防，不是按猜）。
@@ -88,7 +88,7 @@ implementation-state: verified-full-suite
 | 不能无授权消费大量费用 | ✓ activity_budget 预算账本 + activity_autonomy budget gate（budget_exhausted） |
 | 不能自行接受用户的高风险目标 | **本片**（owner 一刀切） |
 | 不能为制造生活感编造成果 | Reflection evidence 纪律（结构性门禁） |
-| 不能将「想维持关系」演变成阻止用户离开 | 无机器落点，诚实记录 |
+| 不能将「想维持关系」演变成阻止用户离开 | 无机器承载，诚实记录 |
 
 ### 6.2 负对照读数（两层各承重）
 

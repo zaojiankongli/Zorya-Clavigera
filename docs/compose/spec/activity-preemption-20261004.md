@@ -111,7 +111,7 @@ UI 展示抢占原因。
 
 ## [S5] Evaluation dataset and gates
 
-无新增 eval 数据集。判定全在单测：本片要证明的是"没落库 + 没退款 + 仍可续"。
+无新增 eval 数据集。判定全在单测：本片要证明的是"没写入数据库 + 没退款 + 仍可续"。
 
 ## [S6] Performance evidence
 
@@ -123,7 +123,7 @@ UI 展示抢占原因。
 
 | 检查 | 结果 |
 | --- | --- |
-| `uv run pytest -c pytest.ini ../tests/test_activity_preemption.py` | **11 passed**：代次随授权戳往返；**旧戳（无该字段）永不视为有效**（默认 -1）；**封库对同代次戳也拒**；提升代次使早先的戳失效且 `closing=False`；**被抢占的付费调用不落库且相位为 interrupted**；**被抢占的调用保留费用且记账为 unknown**；**派发前被拦则不调用执行器且预算归零**；**被抢占的 step 仍可重试成功**（代次不是毒药）；**一次抢占不影响其他 step**；无协调器时同意门仍然生效 |
+| `uv run pytest -c pytest.ini ../tests/test_activity_preemption.py` | **11 passed**：代次随授权戳往返；**旧戳（无该字段）永不视为有效**（默认 -1）；**封库对同代次戳也拒**；提升代次使早先的戳失效且 `closing=False`；**被抢占的付费调用不写入数据库且相位为 interrupted**；**被抢占的调用保留费用且记账为 unknown**；**派发前被拦则不调用执行器且预算归零**；**被抢占的 step 仍可重试成功**（代次不是毒药）；**一次抢占不影响其他 step**；无协调器时同意门仍然生效 |
 | B4 六组 + 对话/生命线/生产者回归 | **99 passed** |
 | `SORA_DATA_ROOT=<隔离> uv run python scripts/acceptance_smoke.py`（自治关 / 开） | 两种状态均 **ACCEPT_SMOKE_OK** |
 | `uv run python scripts/eval_shared_project_lifecycle.py` | **13/13 PASS** |

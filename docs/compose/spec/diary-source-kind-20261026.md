@@ -30,13 +30,13 @@ P-209/P-210 用 `source = "record"` 表示记录页——**自由文本里的一
     6 passed          # 只有两种 kind / 写面默认 written / CHECK 拒第三个值 / 迁移按旧文本回填 / 记录页声明 kind / 卡片读 kind
 
     $ cd core && uv run pytest -c pytest.ini ../tests/test_diary_record_polish.py ../tests/test_goal_types.py ../tests/test_diary_source_kind.py -q
-    17 passed          # P-210 的门已改成钉「读 kind」，迁移位置钉到 0061
+    17 passed          # P-210 的门已改成固定「读 kind」，迁移位置固定到 0061
 
 ## 5. 边界（这一片**没有**证明的）
 
 - **CHECK 只在新建/迁移后的库上有效**：`_ensure_column` 加的是裸列，**旧库不会获得 CHECK**（SQLite 不能直接给已有表加约束）——
   也就是说：**新库有约束，老库只有回填**；
 - **本机没有跑过迁移的真实旧库**：回填只在测试构造的「旧形状」库上验过；
-- **`source` 仍然是自由文本**：它继续存 profile id 或 `record`，两种含义并存，本片没有把它拆开；
+- **`source` 仍然是自由文本**：它继续存 profile id 或 `record`，两种含义并存，本片没有把它分开；
 - **壳仍保留 `DIARY_SOURCE_RECORD` 常量**：现在没人读它了，但也没删（删是下一片的事）；
 - 移动端与视觉没做。

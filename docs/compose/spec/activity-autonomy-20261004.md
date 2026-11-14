@@ -80,7 +80,7 @@ enabled → allowed hours → vault → busy (用户回合) → pending tools
 
 ## [S3] Scope / Out of Scope
 
-**做**：自治策略与门禁、候选选择与确定性排序、前台优先、proposal_id 落库、
+**做**：自治策略与门禁、候选选择与确定性排序、前台优先、proposal_id 写入数据库、
 `list_proposed` 补 `created_at`、app 装配、15 条测试。
 
 **不做**：UI/设置页暴露自治开关（环境变量，启动级决定）、
@@ -95,7 +95,7 @@ enabled → allowed hours → vault → busy (用户回合) → pending tools
 - `core/src/sora/config.py`：`autonomy_policy_from_env()`
   （`SORA_AUTONOMY_START_HOUR` / `_END_HOUR`）；
 - `core/src/sora/application/activity_execution.py`：`StepCommand.proposal_id`
-  落库、`available_kinds()`；
+  写入数据库、`available_kinds()`；
 - `core/src/sora/application/life.py`：`list_proposed` 返回 `created_at`；
 - `tests/test_activity_autonomy.py`（新，15 条）。
 

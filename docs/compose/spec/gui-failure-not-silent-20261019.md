@@ -69,7 +69,7 @@ API 拉主窗、**再**写报告 + 弹提示（报告里要写「兜底显示成
 **`epoch` 的语义一个字没改**（它继续是「客户端要重同步」的信号），既有的
 `failed_transfer_still_publishes_a_successful_click_through_reset` 里那条
 `assert_eq!(state.epoch, epoch + 1)` 也**原样保留**（它断言的正是「失败动作后 epoch 仍 +1」，
-与本片一致，没有被放宽或删除）。新判据由三条反证测试钉住，变异 M7/M8 证明改回旧写法会转红。
+与本片一致，没有被放宽或删除）。新判据由三条反证测试固定，变异 M7/M8 证明改回旧写法会转红。
 
 **同一个判据也管报告正文**（Lead 复核后追加）：`FailureContext` 带 `granted` 字段（由
 `AppState.body_visible_ever` 填充），`render_failure_report` 的【结论】改读它。第一版的结论写的
@@ -78,7 +78,7 @@ API 拉主窗、**再**写报告 + 弹提示（报告里要写「兜底显示成
 `epoch=0` 括号已删掉。直测见 §4 的 `the_report_conclusion_uses_the_same_criterion_as_the_watchdog`，
 变异 M11 证明判据改回去会转红。
 
-### 3.2 诊断报告（落盘 + stderr 一行）
+### 3.2 诊断报告（写出 + stderr 一行）
 
 ```text
 候选顺序：<data_root>/logs/gui-failure-<原因>.log  →  <std::env::temp_dir()>/gui-failure-<原因>.log
@@ -88,7 +88,7 @@ API 拉主窗、**再**写报告 + 弹提示（报告里要写「兜底显示成
   `%LOCALAPPDATA%\Sora\logs` 就是「目录在、写文件被拒」（见 §6），只建目录的探针会在这里
   乐观放行，于是报告「落到」一个写不进去的地方、用户拿不到任何文件。
 - **真实落地路径必须进 stderr**：`[shell] gui-failure reason=<原因> report=<绝对路径>`；
-  两个候选都不可写时这一行说的是 `report=(未落盘：候选目录都不可写)`，紧接着把**报告全文**
+  两个候选都不可写时这一行说的是 `report=(未写出：候选目录都不可写)`，紧接着把**报告全文**
   打到 stderr —— 降级要说实话，不假装写了。
 - 报告内容：【结论】（与看门狗同源，读 `granted` 标志）/ 失败错误原文 / `data_root` / core 目录 /
   `SORA_CORE_CMD` / core 监督状态
@@ -143,12 +143,12 @@ Tauri 全部注入或隔离在薄胶水里，所以报告与判定都能在**不
 | `the_epoch_moves_without_any_visible_owner_even_from_a_fresh_start` | 从**全新状态**出发，`AlwaysOnTop(false)` 就把 epoch 变成 1，而 primary 仍是 Hidden → 必须告警 |
 | `the_report_conclusion_uses_the_same_criterion_as_the_watchdog` | 直测报告【结论】：`granted=false` + `epoch=1` + `primary=Hidden` → 必须走「从来没有」那句；对照断言旧判据（`epoch==0`）在这组输入下会挑错句；反向 `granted=true` 走另一句 |
 | `the_wait_can_be_overridden_and_zero_turns_the_watchdog_off` | 默认 20s；覆盖值生效；`"0"` 关闭；`""/"abc/"-1"/"20s"/"1.5"` 退回默认不 panic |
-| `the_report_prefers_the_data_root_and_falls_back_to_temp` | 候选顺序被钉住；首选可写就写首选；data_root 不可写 → TEMP；**都不可写 → None**（不假装写了） |
+| `the_report_prefers_the_data_root_and_falls_back_to_temp` | 候选顺序被固定；首选可写就写首选；data_root 不可写 → TEMP；**都不可写 → None**（不假装写了） |
 | `writability_is_proven_by_a_real_write_not_by_making_the_directory` | 真建目录 + 真写探针 + 不留垃圾；负对照 1：路径被同名**文件**占着；**负对照 2**：目录能建、探针文件名被同名**目录**占着 → 仍须回答 false（杀掉「只建目录」的变异） |
-| `both_candidates_being_unwritable_degrades_to_stderr_not_to_a_lie` | 两个候选都写不进时：路径为 None、stderr 行说「未落盘」、正文不写「全文就在 <路径>」、错误原文与「窗口不存在」都还在 |
+| `both_candidates_being_unwritable_degrades_to_stderr_not_to_a_lie` | 两个候选都写不进时：路径为 None、stderr 行说「未写出」、正文不写「全文就在 <路径>」、错误原文与「窗口不存在」都还在 |
 | `report_file_names_are_safe_stable_and_per_reason` | 中文/符号原因 → 合法文件名；空原因兜底；同原因同名；分隔符与空格不进文件名 |
 | `the_report_carries_every_fact_a_support_call_needs` | 错误原文一字不改 + data_root、core 目录/命令/状态、body 快照、逐窗口读回、兜底结果、报告路径、建议全在；负对照：无错误原文时结论不同且不得残留错误字符串 |
-| `the_stderr_line_names_the_real_report_path` | 结构化前缀 + 路径结尾；未落盘时不含 `.log` |
+| `the_stderr_line_names_the_real_report_path` | 结构化前缀 + 路径结尾；未写出时不含 `.log` |
 | `the_alert_fires_once_per_process_and_the_report_once_per_reason` | 报告按原因各一次、弹窗**整进程一次**（第三次仍为 false）；**故意毒化锁**后两个判定都照常回答 |
 | `the_native_prompt_points_at_the_report_or_says_it_could_not_be_written` | 弹窗正文含中文主句 + 报告路径 + 错误原文；无路径时指向终端且不出现 `.log` |
 | `the_timestamp_is_a_readable_utc_stamp` | epoch 0 / 已知值 / 闰日 2024-02-29 / 23:59:59→次日 |
@@ -160,7 +160,7 @@ Tauri 全部注入或隔离在薄胶水里，所以报告与判定都能在**不
 | M1 报告目录候选顺序反过来 | `the_report_prefers_the_data_root_and_falls_back_to_temp` |
 | M2 可写判定只看建目录（丢掉真写探针） | `writability_is_proven_by_a_real_write_not_by_making_the_directory` |
 | M3 文件名直接用原因原文（不做 slug） | `report_file_names_are_safe_stable_and_per_reason` |
-| M4 未落盘时假装有路径 | `the_stderr_line_names_the_real_report_path`（+`both_candidates...`） |
+| M4 未写出时假装有路径 | `the_stderr_line_names_the_real_report_path`（+`both_candidates...`） |
 | M5 `"0"` 不再关闭看门狗 | `the_wait_can_be_overridden_and_zero_turns_the_watchdog_off` |
 | M6 报告吞掉错误原文 | `the_report_carries_every_fact_a_support_call_needs`（+`both_candidates...`） |
 | M7 **判据改回 `epoch > 0`**（就是本片要否掉的写法） | `a_failed_apply...`、`the_confirmed_false_negative_shape_now_alerts`、`the_epoch_moves...`、`the_watchdog_alerts...`（4 条同时转红） |
@@ -232,8 +232,8 @@ lib.rs SHA-256 = `ED53AD06…9C89CA1`，验证结束时复测同值）。它的 
 
 | 判据 | T3 读数 |
 | --- | --- |
-| stderr 结构化行 | 5 次启动全有 `report=<绝对路径>`；不可写时 `report=(未落盘：候选目录都不可写)` 且紧跟全文 |
-| 报告真落盘 | 4 个场景共 **6 份**（data_root / SORA_DATA_ROOT / TEMP 三处各验到），内容是真读数不是占位 |
+| stderr 结构化行 | 5 次启动全有 `report=<绝对路径>`；不可写时 `report=(未写出：候选目录都不可写)` 且紧跟全文 |
+| 报告真写出 | 4 个场景共 **6 份**（data_root / SORA_DATA_ROOT / TEMP 三处各验到），内容是真读数不是占位 |
 | 原生对话框 | **5/5 次**抓到可见 `#32770`（标题「早空 Sora 启动异常」，rect 623,309-1096,664） |
 | 主窗有没有假绿 | 稳态仍是 `MAIN=ABSENT`，报告如实写 `ShowWindow 失败: the underlying handle is not available` |
 | 回退链真的可用 | Run E：data_root 不可写 + TEMP 指向可写目录 → 两份报告落到 TEMP |
@@ -267,15 +267,15 @@ is_visible() 读取失败」来自 Tauri 自己的窗口注册表，与原生 En
 **但这不能推广成「两个候选永远都不可写」**（gui-verifier 的 T3 实测修正，以它的读数为准）：
 
 1. **`LOCALAPPDATA` 指向仓库内时 data_root 候选是可写的**：Run A 走 `run-app-sandbox-safe.ps1`
-   的做法（`LOCALAPPDATA=<repo>\output\appdata`），**不设** `SORA_DATA_ROOT` 也照样落盘两份报告。
-   所以「不设 SORA_DATA_ROOT 就不落盘」只对「`LOCALAPPDATA` 指向真正被拒的位置」成立。
+   的做法（`LOCALAPPDATA=<repo>\output\appdata`），**不设** `SORA_DATA_ROOT` 也照样写出两份报告。
+   所以「不设 SORA_DATA_ROOT 就不写磁盘」只对「`LOCALAPPDATA` 指向真正被拒的位置」成立。
 2. **真实 `%TEMP%` 对壳进程写不进去**：Run C 把 data_root 候选设成一个普通文件、TEMP 指向真实
-   `%TEMP%`，结果两份报告都报「未落盘」；Run E 把 TEMP 换成仓库内可写目录就落盘了。而验证者自己的
+   `%TEMP%`，结果两份报告都报「未写出」；Run E 把 TEMP 换成仓库内可写目录就写出了。而验证者自己的
    pwsh 探针**能**往真实 `%TEMP%` 写重定向日志 —— 所以这是**按进程**的写入拒绝，机制未定位，只报读数。
 
-**对验收的含义**：要稳定拿到「报告文件真落盘」，把 `SORA_DATA_ROOT` 指到仓库内可写路径（例如
+**对验收的含义**：要稳定拿到「报告文件真写出」，把 `SORA_DATA_ROOT` 指到仓库内可写路径（例如
 `<repo>\dist\gui-failure-probe`），或把 `LOCALAPPDATA` 指到仓库内。两处都不可写时按设计降级为
-stderr 结构化行（`report=(未落盘：候选目录都不可写)`）+ 报告全文 + `MessageBoxW` —— Run C/D 实测
+stderr 结构化行（`report=(未写出：候选目录都不可写)`）+ 报告全文 + `MessageBoxW` —— Run C/D 实测
 对话框照弹、全文照打。
 
 ## 7. 未做 / 限制（如实）
@@ -298,7 +298,7 @@ stderr 结构化行（`report=(未落盘：候选目录都不可写)`）+ 报告
   **实测**：T3 的 Run A 里第一条原因是 `body-action:Switch(Main)`（+2.8s 弹窗），20 秒后的
   `startup-watchdog` 只写了第二份报告，stderr 明说「本进程已弹过一次原生提示，本次不再弹」——
   没有第二只弹窗。第一版文档写的「最坏弹两次」是错的，已删。
-- **报告与弹窗都在后台线程**：托盘立刻「退出」时可能来不及落盘（这是换取「不阻塞主线程」的
+- **报告与弹窗都在后台线程**：托盘立刻「退出」时可能来不及写出（这是换取「不阻塞主线程」的
   代价；启动失败场景下进程本来会继续活着）。
 - **两个候选都不可写时没有第三个出口**（按 task-1 只要求 temp_dir 回退）；此时只剩 stderr 全文 +
   弹窗。§6 说明这条降级是真的会走到（Run C/D），但也别把「两个候选都不可写」当成常态 —— 见 §6 的两处修正。

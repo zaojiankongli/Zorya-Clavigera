@@ -73,7 +73,7 @@
 修正后同一数据集：**capture 23/24 = 96%，abstain 10/10 干净**。唯一剩下的失败是
 `我家有只狗叫豆豆。`（嵌套小句给出名字，需要语义）。它标了 `"gating": false`，
 评测器给它单独的 `KNOWN` 状态并计入 `known_limitation_open`：**仍然报告，不再算成通过**，
-也不把门禁长期钉红 —— 这是仓里既有的「诊断/非门禁」做法，不是把失败抹成绿色。
+也不把门禁长期固定红 —— 这是仓里既有的「诊断/非门禁」做法，不是把失败抹成绿色。
 
 Verification（真实输出）：`uv run python scripts/eval_all.py --only c0-extractor-generality`
 → `PASS c0-extractor-generality: 41 passed, 0 failed, 0 skipped`、`EVAL_ALL_OK`；
@@ -99,7 +99,7 @@ Windows 时钟粒度让相邻两次 `decide_share` 落在同一 tick 时，谁�
 变异读数：把并列键换回 `decision_id DESC` → 8 次里 4 failed / 4 passed；
 换回 `rowid DESC` → 8 次全过。
 
-教训记进 auto-memory：**修一个 bug 类别时要把整类扫源码钉住**。我 9-23 已经在
+教训记进 auto-memory：**修一个 bug 类别时要把整类扫源码固定**。我 9-23 已经在
 memory 写入路径上承认过这条，`share_decisions` 那条读路径却没进当时的扫描面。
 
 ## 7. 实机（真实浏览器）验收：呈现层的词表落后于存储词表
@@ -113,7 +113,7 @@ memory 写入路径上承认过这条，`share_decisions` 那条读路径却没�
 这一步的价值不在「抽取到了」，而在**界面根本没有这些谓语的名字**：
 `shell/src/components/SettingsPanel.vue` 的 `memoryLabel()` 只写了 5 个谓语（name、
 name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名。（这也是发现时的读数；同日补齐后 `memoryLabel` 覆盖全部 12 个声明谓语，并由
-`test_predicate_labels.py` 钉住，见第 12 节。）也就是说上 §5 让
+`test_predicate_labels.py` 固定，见第 12 节。）也就是说上 §5 让
 `works_as`、`likes_season`、`sensitive_to`、`has_pet` 可抽取之后，用户看到的会是
 「sensitive_to：花粉」。**抽取与存储都动了，表现层的词表没动** —— 单元测试与 Python
 侧评测都不可能看见，只有真实浏览器能看见。
@@ -175,9 +175,9 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
   置信度 `RULE_CONFIDENCE=1.0`；后续策略**只看规则弃权的子句**，这些子句由
   `encoding.unclaimed_clauses()` 给出——它复用同一趟切分与同一批抑制守卫（引文、角色扮演、
   转述、假设、疑问），所以语义路**不可能重新打开一道已被关上的闸门**。
-  为此 `encoding.py` 把主循环拆成 `_claimable_sentences()` / `_match_rule()`（单一真源，
-  两处共用），拆分后**全量套件结果不变**。
-- 三条硬护栏，都由用例钉住：只允许产品已声明的谓语；**单值谓语（name/lives_in）永远不许
+  为此 `encoding.py` 把主循环分成 `_claimable_sentences()` / `_match_rule()`（单一真源，
+  两处共用），切分后**全量套件结果不变**。
+- 三条硬护栏，都由用例固定：只允许产品已声明的谓语；**单值谓语（name/lives_in）永远不许
   语义填充**；种子表出现未声明谓语直接 `ValueError`。并列同分**弃权**（不靠排序取名）。
 - 运行时已经走这条缝：`RunController` 构造 `ExtractionPipeline`，三处写路径
   （`_commit_user_turn` / `_ingest_user_memory` / 实体派生）不再直连规则函数，
@@ -204,7 +204,7 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
   原因不在词表而在 `extract_user_assertions` 把 `sentence_keys`/`pending_signal` 声明在
   逐句循环内部 —— 而"两句写法"才是人真正会敲的形式。把两个变量提到消息作用域即可，
   继承仍由 `importance_signal_refers_to_previous_fact()` 把关，所以新的普通事实句不会被
-  上一条提示词染上重要度（用例显式钉住 `我住在杭州` 不许带 importance 字段）。
+  上一条提示词染上重要度（用例显式固定 `我住在杭州` 不许带 importance 字段）。
   变异读数：还原成逐句重置 → `test_anaphoric_importance_crosses_a_sentence_boundary_in_one_message`
   红在 `KeyError: 'importance_level'`；改回来 → 绿。
   剩下的回合之间那一半需要存一份"最后提到的事实"，是产品决策不是正则改动。
@@ -217,7 +217,7 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
   真实浏览器 `scripts/e2e_memory.py`（写入路径已经走 `ExtractionPipeline`）→ 10 步全绿
   `SHELL_E2E_OK`；`ruff check src scripts ../tests` 全过；
   全量 `uv run pytest -q` → **1248 passed, 9 skipped, 3 xfailed, 0 failed**（上一片是 1236，
-  多出的 12 条就是 `test_extraction_seam.py`），所以 `encoding` 主循环的拆分是行为等价的。
+  多出的 12 条就是 `test_extraction_seam.py`），所以 `encoding` 主循环的切分是行为等价的。
 - 这条用例是**先红后绿**的：`test_an_unconfigured_embedding_never_scores_a_clause` 第一次跑就
   失败（种子向量全拿不到时 `propose` 仍去给子句打分），修完才通过；不是写来凑数的绿。
 
@@ -258,7 +258,7 @@ name_avoid、lives_in、likes、dislikes），其余全部回落到英文原名�
   GEN-G05/G07 由 gap 改判 capture；
 - cleft 帧（`encoding.py` 的 cleft 名词槽，排在通用 likes 之前，由帧自己消费
   `的` 与名词头），`tests/test_extraction_seam.py::test_a_cleft_sentence_is_claimed_rather_than_vetoed`
-  钉住 claimed 而非 vetoed；
+  固定 claimed 而非 vetoed；
 - 数据集升 v3（46 例，含 3 条 possession abstain 负例）。
 
 复核实测（本会话重跑）：`uv run python scripts/eval_extractor_generality.py` →

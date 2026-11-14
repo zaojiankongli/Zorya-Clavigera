@@ -109,7 +109,7 @@ T=546ms  top=1 tauriWin=0/vis0 tray=0/vis0 console=1/vis1 err=0    wv=0
 T=1667ms top=1 tauriWin=0/vis0 tray=0/vis0 console=1/vis1 err=313  wv=0
 T=2057ms top=4 tauriWin=1/vis1 tray=0/vis0 console=1/vis1 err=915  wv=0   ← 主窗可见
 T=2465ms top=9 tauriWin=1/vis1 tray=0/vis0 console=1/vis1 err=1151 wv=0
-T=2799ms top=9 tauriWin=0/vis0 tray=1/vis0 console=1/vis1 err=1325 wv=0   ← 主窗消失，错误行落盘
+T=2799ms top=9 tauriWin=0/vis0 tray=1/vis0 console=1/vis1 err=1325 wv=0   ← 主窗消失，错误行写出
 T=20014ms anchor1 top=9 tauriWin=0/vis0 tray=1/vis0 console=1/vis1
 T=30018ms anchor2 top=9 tauriWin=0/vis0 tray=1/vis0 console=1/vis1
 ~~~
@@ -259,5 +259,5 @@ Get-FileHash <repo>\shell\src-tauri\target\debug\sora-shell.exe -Algorithm SHA25
 ## 8. 给 T3 的口径建议（基于本组读数）
 
 1. 「主窗可见」判据用 **EnumWindows 里 class = Tauri Window 的窗口存在且 IsWindowVisible=True**，不要用 MainWindowHandle（会被 debug 控制台污染，BEFORE 也非 0）。
-2. 对照项固定为：稳态（≥20 s）时 Tauri Window 是否存在/可见、stderr 是否出现结构化失败行、报告文件是否真的落盘且内容含真实错误与落地路径、EBWebView 是否被创建、本应用 msedgewebview2 子进程数、以及「终态到达时间」。
+2. 对照项固定为：稳态（≥20 s）时 Tauri Window 是否存在/可见、stderr 是否出现结构化失败行、报告文件是否真的写入且内容含真实错误与落地路径、EBWebView 是否被创建、本应用 msedgewebview2 子进程数、以及「终态到达时间」。
 3. 用 T1 提供的看门狗超时环境变量把等待缩短到可测范围，同时记录默认值下的读数差异——否则 AFTER 的「报告在 20 s 后出现」与 BEFORE 的「3 s 后静默」不可比。

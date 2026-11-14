@@ -74,7 +74,7 @@ sqlcipher3.dbapi2.DatabaseError: file is not a database
 `_is_encrypted_connection(conn)` 读 `PRAGMA cipher_version`。这样两件事同时成立：
 
 - 明文源 → 明文备份（否则备份与源加密方式不同，恢复不回去）
-- 加密源 → **备份仍然加密**（不把保险库数据泄成明文副本，这是第 6 轮钉过的性质）
+- 加密源 → **备份仍然加密**（不把保险库数据泄成明文副本，这是第 6 轮固定过的性质）
 
 ## 5. 验证
 

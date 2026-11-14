@@ -28,7 +28,7 @@
   `PROVIDER_STATUS`/`model_profiles`；
 - 第二层雏形 = `messages` 表（role/content/status/run_id）+ 对象仓
   （`AssetRef`：asset_id/object_key/media_type/sensitivity/加密态）；
-- 第零层 = RunController 装配管线（H1/H2 已钉）。
+- 第零层 = RunController 装配管线（H1/H2 已固定）。
 缺的是把「**发言**」从「文本消息」升级为「**带模态与资产引用的发言**」，
 并把「谁产生的」从硬编码 if 链变成注册表数据。
 
@@ -110,7 +110,7 @@ ALTER TABLE messages ADD COLUMN produced_by TEXT;   -- ModelFaceSpec.id（她这
   |---|---|
   | 文本回合（chat/omni chat） | `modality=text`（现状即默认）；omni chat 的音频资产**追加引用**（P1 的 audio_base64 顺手落对象仓——今天它只活在 delta 里，进程重启即丢，这是真缺口） |
   | chained TTS（voice.speak） | 音频资产落仓；**同 message 行追加引用**（她是「把这句台词念了出来」，不是新发言） |
-  | Realtime 通话（P2） | `commit_external_exchange` 已落两条消息；补 `modality=call` + 双方音频资产引用（assistant 侧音频 delta 当前只广播不落盘——同 P1 的缺口） |
+  | Realtime 通话（P2） | `commit_external_exchange` 已落两条消息；补 `modality=call` + 双方音频资产引用（assistant 侧音频 delta 当前只广播不写磁盘——同 P1 的缺口） |
   | 用户语音输入（ASR 后） | `modality=voice`（转写文本照旧进 content；原始音频可选落仓） |
   | 她发图片（未来 vision） | `modality=image`，content=她的图片说明文字，资产=图片——枚举已备，不预建生成器 |
 

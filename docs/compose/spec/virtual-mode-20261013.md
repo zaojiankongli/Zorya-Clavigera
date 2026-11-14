@@ -75,13 +75,13 @@ mode_for(activity_kind, *, project_owner=None, produces_nothing=False)
 即按老规则判。**不猜**：一个认不出的 kind 本来就会因 `mode_for_activity`
 抛错而被读成 `None`，这里只是不让它更糟。
 
-### 3.3 三个判据的顺序必须被钉住
+### 3.3 三个判据的顺序必须被固定
 
 这是本片最容易被将来改坏的地方：三个 if 的先后看起来可以随便排，
 但**排错了不会报错，只会静默给出错误答案**（共同项目的休息步读成
 `shared`，日志就会声称一次不存在的贡献）。
 
-因此测试逐条钉住**两两组合**的优先级，而不是只测单个输入。
+因此测试逐条固定**两两组合**的优先级，而不是只测单个输入。
 
 ### 3.4 不做
 
@@ -114,7 +114,7 @@ mode_for(activity_kind, *, project_owner=None, produces_nothing=False)
 ## 5. 风险
 
 - **`virtual` 会盖住 `shared`**：这是有意的（更具体的判据先判），但必须
-  有 `cost` 在，否则「怎么做」这一轴就丢了。用例钉住两轴并存。
+  有 `cost` 在，否则「怎么做」这一轴就丢了。用例固定两轴并存。
 - **`SUPPORTED_MODES` 变成四值全覆盖**：这是本片的目的，但也意味着
   「§6 首版四模式」这条交付项**第一次真的齐了**。spec 里要写清楚它齐的是
   **模式命名**，不是「休息活动」这个产品形态（§3.4）。
@@ -136,7 +136,7 @@ mode_for(activity_kind, *, project_owner=None, produces_nothing=False)
    没有产出任何东西，若先判 shared 就会**把一次不存在的贡献记到用户
    头上**。§6 对 virtual 的定义（不声称外部成果）比 shared 的定义更
    具体。这条优先级**错了不报错、只静默给出貌似合理的错误答案**，
-   所以测试按**决策树全部六个叶子**逐格钉住，而不是只测单输入。
+   所以测试按**决策树全部六个叶子**逐格固定，而不是只测单输入。
 2. **声明从执行器注册表读，不从行里读**：`produces_nothing` 是「会跑的
    代码」的性质，不是行的性质，所以 `_get_on` 直接查
    `self._executors`（与 `available_kinds()` 同形状），**不加列**。
@@ -147,7 +147,7 @@ mode_for(activity_kind, *, project_owner=None, produces_nothing=False)
 模型切换打断了我一次编辑，恢复后核对发现 `SUPPORTED_MODES` 仍是三值
 （注释改了、集合没改）——由 `test_all_four_modes_are_decidable_now`
 与 `test_the_vocabulary_is_complete` **两条旧断言**当场抓住。
-这正是「断言钉住的是集合本身」的价值：**漏改一处集合就会红**，
+这正是「断言固定的是集合本身」的价值：**漏改一处集合就会红**，
 不依赖我记得改完。
 
 ### 6.4 Verification

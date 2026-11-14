@@ -53,7 +53,7 @@ OwnerChange 记录 apply 合并结果与 validate 后的证据引用）。缺的
 
 | 检查 | 覆盖 |
 | --- | --- |
-| `tests/test_care_source_propagation.py`（新增）：认知提交写入敏感偏好 → forget 证据 → 行 status='forgotten' 且文本已清空、不在 list_preferences（两种口径）、tombstone 落账；trace 不存在时（回退写入）偏好照旧存活（负对照，钉住边界而非美化） | 行为 |
+| `tests/test_care_source_propagation.py`（新增）：认知提交写入敏感偏好 → forget 证据 → 行 status='forgotten' 且文本已清空、不在 list_preferences（两种口径）、tombstone 落账；trace 不存在时（回退写入）偏好照旧存活（负对照，固定边界而非美化） | 行为 |
 | `tests/test_forget_propagation.py` 既有的反证/清点用例自动变严（care 从未覆盖清单摘除后，规则必须存在） | 注册表 |
 | 迁移：MIGRATION_IDS + `_apply_0037` 登记与顺序 | schema |
 | `eval_all.py` / `ruff` / 全量 pytest / `doc_claims.py` | 常规门 |
@@ -75,7 +75,7 @@ OwnerChange 记录 apply 合并结果与 validate 后的证据引用）。缺的
   **15 passed**。初跑带一条 PytestWarning（模块级 `pytestmark = asyncio` 套在
   同步注册表测试上）——改为逐测试装饰器（与本仓其他测试文件同款）后消掉，
   单文件复跑 3 passed 无警告。
-- 迁移计数钉派生自 `MIGRATION_IDS`：`test_schema_upgrade.py` 的
+- 迁移计数固定派生自 `MIGRATION_IDS`：`test_schema_upgrade.py` 的
   `recorded == set(MIGRATION_IDS)` 自动覆盖 0037，无需手改。handoff 的
   迁移计数段初跑 doc_claims 报红（文档仍写 35 个，计划已是 36）——按数字纪律
   （数字取自脚本本轮输出，不取自「旧总数+新增个数」）订正为 36 后 DOC_CLAIMS_OK。

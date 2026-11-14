@@ -1,4 +1,4 @@
-# 栅栏自己也没守住：`pin_scratch_root` 会把临时根钉回仓库里
+# 栅栏自己也没守住：`pin_scratch_root` 会把临时根固定回仓库里
 
 日期：2026-10-18（本目标第 41 回合）
 本片性质：审计「其它 tempfile 用法」时，抓到**栅栏实现本身的缺陷**
@@ -32,7 +32,7 @@ inside repo? True
 
 修法同 `run_bounded`：先 `pin_scratch_root()`，再显式传 `dir=`。
 
-## 3. 缺陷二（更严重）：栅栏自己会把根钉回仓库
+## 3. 缺陷二（更严重）：栅栏自己会把根固定回仓库
 
 修完 `soak.py` 后验证，得到的读数是：
 
@@ -41,7 +41,7 @@ pinned root : C:\...\core\sora-perf-scratch
 inside repo?: True          ← 「修好了」的东西仍然在仓库里
 ```
 
-**栅栏把自己钉进了它要保护的地方。** 原因是最初的实现直接信任环境变量：
+**栅栏把自己固定进了它要保护的地方。** 原因是最初的实现直接信任环境变量：
 
 ```python
 base = Path(os.environ.get("TEMP") or os.environ.get("TMP") or anchor)
@@ -82,7 +82,7 @@ base = Path(os.environ.get("TEMP") or os.environ.get("TMP") or anchor)
 | lint | `All checks passed!` |
 
 新增两条：
-- `test_the_pin_never_redirects_into_the_worktree` —— 钉出来的路径不许在仓库内；
+- `test_the_pin_never_redirects_into_the_worktree` —— 固定出来的路径不许在仓库内；
 - `test_library_code_does_not_create_an_ambient_temp_root` —— AST 扫描 `src/sora`，
   评估模块（AGENTS.md 明确排除生产可达性）按**模块名**豁免并写明理由。
 

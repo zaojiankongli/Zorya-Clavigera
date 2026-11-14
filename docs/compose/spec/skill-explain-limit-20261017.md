@@ -68,7 +68,7 @@ can_claim = await self.claim_can_do(capability_id)   # 门自己给的答案
 
 六个分支返回**同一组 10 个 key**，调用方不用按 key 分支。
 （测试 `test_an_unknown_skill_is_answered_not_rejected` 用
-`set(out) == set(...)` 钉住这一点。）
+`set(out) == set(...)` 固定住这一点。）
 
 ## 4. 进 IPC
 
@@ -94,7 +94,7 @@ AssertionError: emitted but undeclared events: ['skill.limit']
 
 **单元（`tests/test_skill_explain.py`，5 passed）**：
 
-| 用例 | 钉住什么 |
+| 用例 | 固定住什么 |
 |---|---|
 | `test_an_unknown_skill_is_answered_not_rejected` | 未知是答案；六个分支 key 集合相同 |
 | `test_each_blocking_state_reports_itself` | 四种「不能」是**四个**不同 reason；`measured` 非 `>0` |

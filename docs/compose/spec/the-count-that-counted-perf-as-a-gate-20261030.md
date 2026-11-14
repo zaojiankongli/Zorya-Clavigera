@@ -95,7 +95,7 @@ $ uv run ruff check scripts/verify_tree.py ../tests/test_verify_tree_gate.py
 All checks passed!                                  # ruff 0.16.8
 ```
 
-新增的断言把两半都钉住：标记的数**等于档位步数**、**不等于** `GATES + PERF`，
+新增的断言把两半都固定住：标记的数**等于档位步数**、**不等于** `GATES + PERF`，
 跑了 perf 组时**必须**多出一行；另有一条源码断言禁止
 `verdict_marker(count=len(selected)` 回来，此时 `selected` 里已经含 perf 步。
 

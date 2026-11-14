@@ -71,7 +71,7 @@ VERDICT: DIARY_RESPECTS_FRESHNESS
 `test_the_stored_mood_word_is_not_taken_from_a_stale_row`（真库、离线记录页、两支断言）：
 新鲜页的 `mood` 不是「—」；**同一批数据把心情行改到 2020 之后**重写，`mood` 必须是「—」。
 
-**负对照（实跑）**：把闸门拆掉 →
+**负对照（实跑）**：把闸门移除 →
 
 ```
 AssertionError: a stale row must not become a word on the day
@@ -82,7 +82,7 @@ FAILED ::test_the_stored_mood_word_is_not_taken_from_a_stale_row
 ## 6. 边界
 
 - **日记页的「早写」问题不属于本片**：`maybe_write` 在心跳里会被反复调用，**当天出现第一条
-  `life_day` 行之后的那个 tick 就会写**（`UNIQUE(day)` 把它钉住）。这是既有设计（「当天已有 → 不写」），
+  `life_day` 行之后的那个 tick 就会写**（`UNIQUE(day)` 把它固定）。这是既有设计（「当天已有 → 不写」），
   而且用户有 `diary.write`「写今天这一页」按钮。**我没有判断这是否是想要的行为**，只记录。
 - **12 小时窗口没有为「日记」单独评估**：一篇日记贴一个词，也许比一张脸更该谨慎或多给一点宽容。
   我沿用同一窗口。

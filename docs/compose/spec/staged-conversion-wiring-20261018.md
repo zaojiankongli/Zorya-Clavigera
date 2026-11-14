@@ -180,7 +180,7 @@ BOOT_CONVERSION_OK
 
 **固化成可重复脚本** `core/scripts/verify_staged_conversion_boot.py`
 （起真进程、真数据库、三次启动，输出 `BOOT_CONVERSION_OK`/`_FAILED`），
-并补一项测试**钉住标记的位置**：
+并补一项测试**固定住标记的位置**：
 
 ```text
 test_the_marker_lives_in_the_backups_dir_not_under_data
@@ -265,7 +265,7 @@ CONVERTED_DB_SERVES_OK
 
 **关键点**：
 - `marker_read_back: True` —— **不是只看 ack**，而是把刚才那句话从
-  `core.snapshot` 里**读回来了**，证明它真的落盘并可读；
+  `core.snapshot` 里**读回来了**，证明它真的写入并可读；
 - **第 4 步在同一个加密文件上重启再跑一遍**——**第二次打开**才是密码学不匹配或
   陈旧 WAL 会暴露的地方，第一次打开正常并不说明问题；
 - 两轮都是 `messages: 2`（一问一答），**schema 完整、FTS/WAL 都还能用**。

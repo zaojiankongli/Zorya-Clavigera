@@ -38,7 +38,7 @@
 apply 的产物（`cycle_evidence` 读的是 memory apply 刚创建的 evidence id，
 runs.py:1527-1528；commit.py:43-48 的 `validate_after` 契约就是为此存在）。
 把校验前置到 apply 之前，被引用的行还不存在，fail-closed 会拒绝合法提交。
-该反例已由 `test_send_commits_evidence_assertions_and_owners_together` 钉住。
+该反例已由 `test_send_commits_evidence_assertions_and_owners_together` 固定。
 
 **跨事务为什么不能缓存**：#1（主提交）与 #2/#3（故事提交）是两个事务；
 两者之间同一事件循环里可以插入别的 IPC 任务（例如 forget）。事务 A 里证明
@@ -88,7 +88,7 @@ since」。成员缓存把同一假设从「集合级」细化到「成员级」
 - 事务持有写锁期间，forget/tombstone 路径（lifecycle.py，独立事务）写不进来；
 - 批内 apply 回调只写 owner 行（evidence/assertion/appraisal/episode/项目族），
   **没有任何 apply 写 memory_tombstones 或删被引用行**——这一条从「读代码可知」
-  升格为「测试钉住」：新增 AST/grep 栅栏（先例 `tests/test_logging_api.py`），
+  升格为「测试固定」：新增 AST/grep 栅栏（先例 `tests/test_logging_api.py`），
   扫描 commit 事务内可达的写路径不得出现 `memory_tombstones` INSERT/DELETE
   与被引用表的 DELETE。栅栏带正例对照（往扫描范围里注入一个违规样本必须被
   检出），防止扫描器空转。
@@ -117,7 +117,7 @@ plain 回合形态（无故事提交）：只有 #1，读数不变——本片�
 
 新增 `tests/test_validate_refs_scope.py`：
 
-| # | 用例 | 钉住什么 |
+| # | 用例 | 固定什么 |
 |---|---|---|
 | T1 | scope 内同成员二次验证 → 语句计数 0（用 SQLAlchemy event 计数器数 execute） | 成员缓存生效 |
 | T2 | 两个顺序 scope → 第二个 scope 对同成员重新发语句 | **跨事务不缓存**（隔离） |

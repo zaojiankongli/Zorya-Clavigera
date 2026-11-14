@@ -9,7 +9,7 @@ updated: 2026-10-27
 ## 1. 上一轮留下的那句话
 
 P-263 量到 `inner-space` 里的页永远是 `written`。这一片读代码找到了原因：那条旅程把
-`SORA_MODEL_PROFILE` **钉成** `openai-compatible-default`（`inner-space.e2e.mjs:100`，配本地 fixture 网关），
+`SORA_MODEL_PROFILE` **固定成** `openai-compatible-default`（`inner-space.e2e.mjs:100`，配本地 fixture 网关），
 所以 Core 永远有一个能写散文的模型——**那条旅程里不可能出现记录页**，与产品无关。
 
 ## 2. 记录页的判定（现在是断言）

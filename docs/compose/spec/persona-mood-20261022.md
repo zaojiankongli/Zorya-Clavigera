@@ -91,7 +91,7 @@ updated: 2026-10-22
 
 - 规格：`docs/persona/system-prompt.md`（**你现在的状态** ✓、**组装顺序第 2 段** ✓）
 - 审计：`docs/compose/spec/persona-gap-review-20261022.md` **G-01** ✓
-  （**逐条证据** ✓、**建议落点** ✓、**归人看的边界** ✓）
+  （**逐条证据** ✓、**建议位置** ✓、**归人看的边界** ✓）
 - 存根：`core/src/sora/presence/mood_vocab.py`（新 ✓）、
   `core/src/sora/runtime/contributors.py`（**`mood`** ✓）、
   `core/src/sora/runtime/prompt.py`（**`persona.mood`** ✓）、

@@ -23,14 +23,14 @@
    但它不能成为她生活里的事实」）、授权/基线失败（`:1381-1384`）、项目非活跃
    （`:1395-1398`）、来源已被遗忘（`:1405-1408`）。`_fail_in_conn` 的契约就是
    「No artifact, no revision, no experience」（`:1527`），连 prose message 都
-   刻意不落库（`:1561`）。
+   刻意不写入数据库（`:1561`）。
 2. **墙钟 deadline（部分输出存在但被丢）**：`ModelStepExecutor.run` 在流式循环里
    累积 `parts`（`activity_model_step.py:124,154-155`），`asyncio.timeout` 触发时
    抛 `ModelProviderError("timeout")` **不带已收到的部分文本**（`:159-165`）；
    步骤侧翻译成 `deadline_exceeded`（`activity_execution.py:1171-1172`）。
    已付费的部分生成物在抛错瞬间蒸发。
 3. **抢占于派发前**（`:1118-1127`）：草稿从未存在——**无 checkpoint 是正确行为**，
-   不是缺口（负对照钉住）。
+   不是缺口（负对照固定）。
 4. **进程死亡**（`recover_interrupted`，`:1820-1830`）：内存里什么都没有，
    「deliberately does not resume anything」——同样无 checkpoint 可写（负对照）。
 
@@ -123,11 +123,11 @@ artifact 化；历史尝试 checkpoint 列表 IPC（无调用方，不造）；
 新增 `tests/test_activity_step_checkpoint.py`（真实 SQLite，模式对齐
 `tests/test_activity_step*.py` 既有夹具）：
 
-| # | 用例 | 钉住什么 |
+| # | 用例 | 固定什么 |
 |---|---|---|
 | T1 | 提交时抢占（stamp 世代推进）且 draft 完整 → 终态 interrupted + reason foreground_preempted + checkpoint(kind=rejected_draft, content==draft) | 主路径 |
 | T2 | 同意变更拒绝 → checkpoint 存在，reason consent_required | 拒绝族覆盖 |
-| T3 | 运行中遗忘 input_refs 证据 → checkpoint 落库但 `get` 返回 redacted（无 content） | 读面 fail-closed |
+| T3 | 运行中遗忘 input_refs 证据 → checkpoint 写入数据库但 `get` 返回 redacted（无 content） | 读面 fail-closed |
 | T4 | 派发前抢占 → 无 checkpoint | 负对照（缺口≠处处有） |
 | T5 | executor 抛错：无 partial_output 属性 → 无 checkpoint；带属性（假 executor）→ kind=partial_output | 端口契约 fail-closed |
 | T6 | ModelStepExecutor 流式中途 timeout（假 model 慢流）→ 抛错带 partial_output，内容为已收到前缀 | 真 executor 接线 |
@@ -175,10 +175,10 @@ checkpoint → T4 红；M5 timeout 分支不附 partial → T6 红。
   改用应用层子类 `ModelStepTimeout(ModelProviderError)`（`activity_model_step.py`，
   `__init__(*, partial_output: str = "")`，`super().__init__("timeout")`）。
   `_run_attempt` 用 `getattr(exc, "partial_output", None)` 通用读取：任何异常
-  类型都可以携带半截输出，端口面零改动（T5 的假 executor 就是按这个语义钉的）。
+  类型都可以携带半截输出，端口面零改动（T5 的假 executor 就是按这个语义固定的）。
 - **测试**：`tests/test_activity_step_checkpoint.py` 13 条全绿，覆盖 T1–T11 与
-  「成功路径无 checkpoint」负对照；`test_activity_step_runtime.py` 的快照钉住
-  键集合加入 `"checkpoint"`。读面遮蔽按 T3 钉住：声明来源失效后 `get` 返回
+  「成功路径无 checkpoint」负对照；`test_activity_step_runtime.py` 的快照固定
+  键集合加入 `"checkpoint"`。读面遮蔽按 T3 固定：声明来源失效后 `get` 返回
   `{"kind", "redacted": "source_invalidated"}`，无 content。
 - **集成期修正**：预算 entries 是 per-attempt 三条（request_count/input/output
   各一行，`accounting_state=UNKNOWN`），T7 初稿断言「一条 UNKNOWN」失败——

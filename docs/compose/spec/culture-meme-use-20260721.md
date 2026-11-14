@@ -31,7 +31,7 @@ P-65 补了**看得见**那一半；这一片补**用得上**那一半——因�
   不添一行 ✓；装配登记了这一步 ✓）。
 - 真浏览器：inner-space 旅程 **25 步** ✓（多出的那一步：「她**也**用过之后，它就是我们的了」✓
   ——旅程里的本地模型替身会**接住**你声明的那个梗 ✓）。
-- `tests/test_culture_memes_surface.py` **重新钉**过（P-65 那一版断言「卡上不许出现『我们的
+- `tests/test_culture_memes_surface.py` **重新固定**过（P-65 那一版断言「卡上不许出现『我们的
   梗』」——那时的世界还没有 shared 这个状态 ✓；现在这条断言更强了 ✓：OURS 那一组里**只**
   可能是 Core 判为 shared 的 ✓）。
 - ruff 全范围 All checks passed；`pnpm build` ok。

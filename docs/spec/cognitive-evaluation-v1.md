@@ -161,7 +161,7 @@ importance_recall_at_k
 explicit_salience_precision
 ```
 
-`importance_recall_at_k` 与 `explicit_salience_precision` 先作为诊断；样本覆盖用户显式重要度、边界、降级、无 cue、跨时效和遗忘后，才讨论提升为门禁。2026-09-23 的 C1 离线 evaluator v10 将 query trace 拆为 FTS route、candidate pool、policy eligibility、baseline、逐个注册 RankingSignal 的前缀阶段、完整业务 rerank、final selection 与 abstain；报告各阶段 Recall、baseline-vs-reranked MRR、false answer / false abstain 与错误样例。importance 专属 gain 比较 baseline 与 `explicit_importance` 前缀阶段，不混入后续 rank signal。另有三个 >64 overflow fixture 覆盖 user-predicate、entity-exact、FTS；候选入池与 route rank 分 route 统计，selected 指标标明为整查询结果，不将重叠路由归因到单一路由。FTS 另验证 70 个 projection 的 BM25 相同并包含 tombstoned decoy。它们是结构性回归门禁，不构成开放域重要度评测。evaluator v10 另以数据集托管的 16 个 salience contract 覆盖高/边界/无 cue/deemphasis/double-negation/重复 cue/修订/contradiction isolation/遗忘；下一步扩展更广的冲突与跨时序 probes。
+`importance_recall_at_k` 与 `explicit_salience_precision` 先作为诊断；样本覆盖用户显式重要度、边界、降级、无 cue、跨时效和遗忘后，才讨论提升为门禁。2026-09-23 的 C1 离线 evaluator v10 将 query trace 分为 FTS route、candidate pool、policy eligibility、baseline、逐个注册 RankingSignal 的前缀阶段、完整业务 rerank、final selection 与 abstain；报告各阶段 Recall、baseline-vs-reranked MRR、false answer / false abstain 与错误样例。importance 专属 gain 比较 baseline 与 `explicit_importance` 前缀阶段，不混入后续 rank signal。另有三个 >64 overflow fixture 覆盖 user-predicate、entity-exact、FTS；候选入池与 route rank 分 route 统计，selected 指标标明为整查询结果，不将重叠路由归因到单一路由。FTS 另验证 70 个 projection 的 BM25 相同并包含 tombstoned decoy。它们是结构性回归门禁，不构成开放域重要度评测。evaluator v10 另以数据集托管的 16 个 salience contract 覆盖高/边界/无 cue/deemphasis/double-negation/重复 cue/修订/contradiction isolation/遗忘；下一步扩展更广的冲突与跨时序 probes。
 
 2026-09-24，C1 JSON 由 `sora.evaluation_data.load_memory_retrieval_dataset()` 解析为版本化
 `MemoryRetrievalDataset`；在创建 fixture DB 前验证 schema/version、case/probe 唯一性、

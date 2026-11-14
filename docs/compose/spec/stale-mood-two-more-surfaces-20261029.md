@@ -76,7 +76,7 @@ fresh:   face= happy   | suggested= happy | mood_row_present= True | style= 平�
 - `test_every_now_shaped_mood_surface_goes_quiet_together`：真情绪库，三支断言（建议变 None、
   **原始行仍在**、风格行变 None）。
 
-**负对照（实跑）**：把两处闸门拆掉 →
+**负对照（实跑）**：把两处闸门移除 →
 
 ```
 AssertionError: a stale row must not suggest a face

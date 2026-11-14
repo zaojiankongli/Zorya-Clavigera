@@ -65,7 +65,7 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 ### H2 记忆注入用冻结快照 + 显式失效点
 
 状态：**纪律已落（12afd0d）**——会话内基线字节稳定（除非 revision 变）
-由 test_prompt_stability.py 钉住；快照机制本身按立项修正不需要
+由 test_prompt_stability.py 固定；快照机制本身按立项修正不需要
 （revision 绑定已覆盖，api_content 双列无收益）。
 
 - **Hermes**：内置记忆在会话开始生成 SP 快照，会话中 memory 写入只改
@@ -109,7 +109,7 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 工具批准门；正文写盘前过 `sanitize_injected_fences`（与 H4 同一道 fence）。
 
 - **Hermes**：SP 只放技能索引（名称/描述），正文经显式读取按需注入；
-  `/learn` 让模型当作者采集素材落盘，受目录白名单约束。
+  `/learn` 让模型当作者采集素材写入，受目录白名单约束。
 - **Sora 现状：技能系统未做**（capability/skills.py 有壳）。
 - **Sora 化设计**：技能 = 她的「日常流程」——晨间简报、睡前总结、
   周末回顾。文件放 `<数据根>/skills/<id>/SKILL.md`（数据不是代码，
@@ -123,7 +123,7 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 
 ## 2. 中优先级（规则级加固，随子系统迭代带入）
 
-| # | 借鉴点 | Sora 落点 | 时机 |
+| # | 借鉴点 | Sora 侧位置 | 时机 |
 |---|---|---|---|
 | H4 | 流式清洗状态机 + 输出回扫（防模型复述注入围栏污染 UI/历史） | runs.py 流式路径加 StreamingScrubber；持久化前回扫（现有 sanitize_injected_fences 是静态版，补流式分片态） | **已落（2026-10-12，stream-scrubber-20261012.md）**：StreamingScrubber 跨 delta 滞留 + 四条出口（正常/超时/取消/异常）统一 drain；探针当场抓出 H3 终态缺口——`complete_run` 用未清洗 `assembled` 覆盖已清洗内容，围栏整块入库存库/广播 |
 | H6 | 预算触顶=正常终止：降级交付（体面收尾）+ 无人值守场景计失败信号接熔断 | runs.py 触顶分支（现在直接拒/静默）；生产者注册表加连续失败计数 | 下一预算片 |
@@ -146,7 +146,7 @@ survey-20261010.md`、`hermes-inspired-tool-registry-20261010.md`（§6.1
 
 （覆盖核对，2026-10-12）专题 17（配置加载/Profile 隔离）与 21（意图
 识别/输入路由）在两波清单中无借题行——Sora 已有自有等价或更强形态，
-无需借题：17 = provider-env.json + DPAPI 密钥落盘 + SORA_MODEL_PROFILE
+无需借题：17 = provider-env.json + DPAPI 密钥写入磁盘 + SORA_MODEL_PROFILE
 + 数据根隔离（data-root-isolation-20260104.md）；21 = System One 分类器
 （system-one-classifier-20261011.md）。至此 24 篇专题全部有显式处置
 （采纳已落/排期/已等价/不搬带理由）。

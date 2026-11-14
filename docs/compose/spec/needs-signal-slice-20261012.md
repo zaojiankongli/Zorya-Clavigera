@@ -159,7 +159,7 @@ F2 类漂移（发了没声明）从此有门。
 而留下一片。复查发现判断错在位置：**arbitrate 只决定「能不能浮出」，
 `decide` 才是唯一写终态的持久点**（`InitiativeStore.decide` 的 UPDATE），
 壳侧聚合只影响展示。钩子因此落在 `ipc/handlers/autonomy.py` 的
-`initiative_decide` 内，一个真实事件的落点。
+`initiative_decide` 内，一个真实事件的发生位置。
 
 实现约束（三条，都是纪律不是偏好）：
 
@@ -169,7 +169,7 @@ F2 类漂移（发了没声明）从此有门。
 2. **方向不对称**：接受动 `connection +0.06 / order +0.06`，拒绝只动
    `autonomy −0.02`。拒绝不是冷落用户（不动 connection），是她自己的提议
    被否；把两种方向压成「发生了一次决定」会丢掉信号存在的全部意义。
-3. **best-effort**：决定已落库、应答已成形，信号写失败不得把已记录的决定
+3. **best-effort**：决定已写入数据库、应答已成形，信号写失败不得把已记录的决定
    变成 IPC 错误（与 app.py 的 step 钩同一规则）。
 
 非 care 候选（ask/act/wait/silence）一律静默：ask 被拒不是关于她主动性
@@ -220,7 +220,7 @@ test_life_loop` 49 passed；ruff 全范围绿；协议零漂移；`doc_claims` O
 
 **测试**（`tests/test_needs_signals.py`，新增 3 条，共 15 条）：
 
-- `test_workday_load_drift_phases`：七种非工作相位各自判 False——边界逐条钉。
+- `test_workday_load_drift_phases`：七种非工作相位各自判 False——边界逐条固定。
 - `test_pump_feeds_workday_drift_to_decay`：**装配 pin**（读 app.py 泵体
   断言三处文本：派生、漂移项、传进 decay）。负对照：把 `extra` 改回
   `None`，本条转红；恢复后复绿。这是 R5/F1 失败模式的标准护栏。

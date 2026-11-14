@@ -41,7 +41,7 @@ exit=0            # vue-tsc --noEmit 过
 ```
 
 **负对照**：把卡片里的命令名改成 `life.workday_SET` ✓ → 两条红 ✓：`test_saving_sends_the_declared_command`
-（钉错了名字 ✓）与 `test_every_shell_command_literal_is_dispatched_by_core`（命令不存在 ✓）；改回 7 passed ✓。
+（固定错了名字 ✓）与 `test_every_shell_command_literal_is_dispatched_by_core`（命令不存在 ✓）；改回 7 passed ✓。
 
 ## 4. 边界（这一片**没有**证明的）
 

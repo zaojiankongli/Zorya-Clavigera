@@ -22,10 +22,10 @@ P-239 让队列说出「你提的／她想到的」，但那条判断靠 **`sour
 ## 3. 门禁（实跑）
 
     $ cd core && uv run pytest -c pytest.ini ../tests/test_curiosity_origin_kind.py -q
-    7 passed          # 只有两种 origin / 默认 her / person 会落库 / store 拒第三个值 / CHECK 拒第三个值 / 迁移按旧文本回填 / 读面优先用列
+    7 passed          # 只有两种 origin / 默认 her / person 会写入数据库 / store 拒第三个值 / CHECK 拒第三个值 / 迁移按旧文本回填 / 读面优先用列
 
     $ cd core && uv run pytest -c pytest.ini ../tests/test_ddl_single_source.py ../tests/test_adr_tables.py ../tests/test_goal_types.py ../tests/test_curiosity_origin.py ../tests/test_curiosity_origin_kind.py -q
-    21 passed          # 建表单源 / ADR 表组 / 迁移位置钉到 0062 / P-239 的 origin 判断 / 本片
+    21 passed          # 建表单源 / ADR 表组 / 迁移位置固定到 0062 / P-239 的 origin 判断 / 本片
 
     $ cd core && uv run python scripts/doc_claims.py
     DOC_CLAIMS_OK      # 交接文档的迁移数 60 -> 61 同步了

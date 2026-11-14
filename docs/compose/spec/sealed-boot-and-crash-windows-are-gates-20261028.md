@@ -62,10 +62,10 @@ JOURNEYS = e2e_inner_space, e2e_memory, e2e_ui, e2e_life_project, e2e_appearance
 ## 6. 边界
 
 - **`verify_tree` 跑一轮要 ~20-25 分钟，我又加了 15 秒**：代价可接受，但**这条命令的「便宜」正在
-  被一轮一轮地侵蚀**（P-328 +4 s，本片 +15 s）。下一轮如果还想加门，应当先问「是不是该拆分
+  被一轮一轮地侵蚀**（P-328 +4 s，本片 +15 s）。下一轮如果还想加门，应当先问「是不是该切分
   `verify_tree` 更快的一档」，而不是继续堆。
 - **`privacy_restore_drill` 那个真实缺陷仍然只有 `perf_all` 会报**（而且是以 KNOWN FAILURE 的形式）：
   隐私模式不加密 `state.db`。**门不会替我记得它，因为它注定是红的。**
-- **门清单仍无测试钉住**（P-328 记过）：`LIGHT = [GATES[0]]` 只取 ruff。
+- **门清单仍无测试固定住**（P-328 记过）：`LIGHT = [GATES[0]]` 只取 ruff。
 - **`verify_tree` 调度器仍无超时**（P-328 记过，本片未改）。
 - **无真机**：五道门都是本机子进程。

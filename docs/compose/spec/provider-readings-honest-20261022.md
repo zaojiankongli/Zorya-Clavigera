@@ -43,7 +43,7 @@ provider A/B（`m1-persona-dialogue-provider` ✓）的「读数」只有**一�
 
 ## 3. 门禁
 
-- `tests/test_persona_provider_readings.py` **7 项** ✓（**第 7 项钉住"报告那一层也跟着改"** ✓——
+- `tests/test_persona_provider_readings.py` **7 项** ✓（**第 7 项固定"报告那一层也跟着改"** ✓——
   它按旧字段读 ✓，**同一种 KeyError 真的在请求花完之后又出现了一次** ✓）：
   **同一套检查** ✓（**契约型那两项不在里面** ✓）、**表情单独计数** ✓
   （**命中时 `emoji_hits`=1、禁句=0** ✓，反之亦然 ✓）、**身体围栏与形状进读数** ✓、
@@ -83,7 +83,7 @@ provider A/B（`m1-persona-dialogue-provider` ✓）的「读数」只有**一�
 
 ## 5. 来源
 
-- 审计：`docs/compose/spec/persona-gap-review-20261022.md` **G-07** ✓（**证据与落点** ✓）、
+- 审计：`docs/compose/spec/persona-gap-review-20261022.md` **G-07** ✓（**证据与位置** ✓）、
   **G-08** ✓（**两个名字骗人的指标** ✓）
 - 存根：`core/src/sora/persona/dialogue_eval.py`（**三项新函数** ✓）、
   `core/scripts/eval_persona_dialogue.py`（**provider 臂** ✓）

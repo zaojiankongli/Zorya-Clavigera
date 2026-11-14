@@ -24,8 +24,8 @@ P-334：
 
 | 位置 | 形态 |
 |---|---|
-| `test_gateway.py`（我上一轮加的） | 钉住 `hour=14`，真实读取只用来取时区 |
-| `test_initiative_arbitration.py` | `_at_local(hour, minute)`，同样钉住 |
+| `test_gateway.py`（我上一轮加的） | 固定 `hour=14`，真实读取只用来取时区 |
+| `test_initiative_arbitration.py` | `_at_local(hour, minute)`，同样固定 |
 | `test_reply_hold.py` ×2 / `test_reply_pacing.py` ×2 | `_window_outside(now)`：把窗口**移开 10 小时**，
   任何时候都不包含 now —— **自适应** |
 | `test_prompt_stability.py` | 用今天的日期当**针**，断言它**不在** persona 里（反过来才对）|

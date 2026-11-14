@@ -101,7 +101,7 @@ reasonLabel(code):
 1. `shell/e2e/life-project.e2e.mjs` 增两步断言：
    - 步骤历史里**不出现** `memory_curation` 字面量，且**出现**其本地化标签；
    - **失败路径的提示里不出现** `source_invalidated` 等 reason 标识符。
-   （现有那条「已完成」断言保留——防回归要连同既有行为一起钉。）
+   （现有那条「已完成」断言保留——防回归要连同既有行为一起固定。）
 2. 负对照：把 `kindLabel` 换回 `identity`（`k => k`）→ 第一条转红。
 3. 门：`shell_build.py`（改过 shell 必须能构建）→ 全量 pytest →
    ruff 全范围 → `doc_claims.py` → `perf_all.py --quick`
@@ -112,7 +112,7 @@ reasonLabel(code):
 - **e2e 依赖真 Core**：断言跑在 `life-project.e2e.mjs` 的既有旅程里，
   不新增启动成本。
 - **文案定稿可能变化**：这些是产品文案，与 `phaseLabel` 同样可改；
-  测试只钉「不是标识符」与「有本地化标签」，**不钉具体措辞**，
+  测试只固定「不是标识符」与「有本地化标签」，**不固定具体措辞**，
   免得文案微调就要改测试。
 
 ## 7. 实现记录
@@ -205,7 +205,7 @@ copresence-shared / model-failure / ui）：
 - `e2e_life_project.py` **LIFE_PROJECT_E2E_OK 12 步**（含新增 2 步）：
   「step history distinguishes the activity kind instead of printing it」、
   「the rendered history row is words, with the enum absent」。
-  原有那条「已完成」断言**保留**，防回归连同既有行为一起钉。
+  原有那条「已完成」断言**保留**，防回归连同既有行为一起固定。
 - **负对照**：把模板改回 `{{ record.activity_kind }}` → e2e **转红**
   （`整理已有内容` 定位超时）。改回后 12 步全绿。
 - 全量 pytest：见 §7.6。

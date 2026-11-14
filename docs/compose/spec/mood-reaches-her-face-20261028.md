@@ -51,7 +51,7 @@ _NEG = re.compile(r"(?:难过|伤心|生气|讨厌|烦|失望|累|疼)")
 ```
 
 **它报的是「渲染器被告知了什么」，不是画布像素。** 这一点写进了注释——像素断言需要真的 Live2D
-模型且 GPU 不稳定，这正是同一条旅程里 lip 检查选择「钉住下单源码」而不是「比对帧」的原因。
+模型且 GPU 不稳定，这正是同一条旅程里 lip 检查选择「固定下单源码」而不是「比对帧」的原因。
 
 ## 5. 断言
 
@@ -71,7 +71,7 @@ PASS her mood reaches her face: three fond turns turn it into a smile
 APPEARANCE_UI_E2E_OK
 ```
 
-## 6. 负对照：把壳的接线拆掉
+## 6. 负对照：把壳的接线移除
 
 P-317 加的那行是 `emotion.updated` → `request("presentation.get")`。把它注掉：
 

@@ -46,7 +46,7 @@ Core 所有、表现层可替换。借鉴 Hermes 不是为了变成通用 agent 
   - `dispatch(name, args, **runtime)`：unknown 抛 `ValueError("unknown tool ...")`
     保持既有失败记录形状。
 - `_AvailabilityCache`：30s TTL + 60s 失败宽限两张表（生命周期不同）；探针异常
-  等同 False；宽限期内失败**不入缓存**（下次重探，不钉死乐观判决）；每次真失败
+  等同 False；宽限期内失败**不入缓存**（下次重探，不固定住乐观判决）；每次真失败
   必打 warning（静默消失最难查）。时钟可注入（测试用 FakeClock）。
 - `ToolRuntime` 增加 `registry` 参数（默认 `DEFAULT_TOOL_REGISTRY`），`_run_tool`
   改为 `registry.dispatch(name, args, data_dir=..., emit=...)`。审批流、幂等、
@@ -63,7 +63,7 @@ Core 所有、表现层可替换。借鉴 Hermes 不是为了变成通用 agent 
 同 toolset 刷新；generation 只在变更时 bump；deregister 释放名字；check_fn
 TTL+宽限+异常+共享探针 memo（FakeClock 推进）；toolset 环与菱形；按 toolset 过滤
 可见性；dispatch args/runtime 隔离与 unknown 报错；自定义 registry 走完整审批流
-（proposed→approve→落盘）；auto 工具立即执行；unknown 工具 fail-closed。
+（proposed→approve→写入）；auto 工具立即执行；unknown 工具 fail-closed。
 
 ## 5. Verification
 
@@ -90,7 +90,7 @@ TTL+宽限+异常+共享探针 memo（FakeClock 推进）；toolset 环与菱形
    并在 `tests/test_subproc_bounds.py` 加 CJK 往返回归测试。这是 AGENTS.md
    「引用代码属性而非机器属性」的编码版：解码契约不该随机器码页漂移。
 2. **`test_install_hooks.py::test_hook_script_passes_bash_syntax_check`**（上一
-   会话遗留的未跟踪 E12 WIP）：钉死的 `Git\usr\bin\bash.exe` 在本机环境下
+   会话遗留的未跟踪 E12 WIP）：固定住的 `Git\usr\bin\bash.exe` 在本机环境下
    启动即 0xC0000142（DLL init failed），而 `Git\bin\bash.exe`（launcher
    wrapper）正常且 hook 语法检查通过。修法：候选表加入 `bin\bash.exe` 且优先，
    逐个用 `--version` 探活，取第一个真能跑的；全部不可用才 skip。意图不变
@@ -105,12 +105,12 @@ TTL+宽限+异常+共享探针 memo（FakeClock 推进）；toolset 环与菱形
 2. **capability×tool 可见性**（Hermes 11 + Sora skill-growth）：✅ 已完成
    （见 §6.2）。
 3. **external_content 流式清洗**（Hermes 10）：任何外部内容源接入时，流式输出侧
-   加状态机 scrubber（正则会被 chunk 边界拆开）。
+   加状态机 scrubber（正则会被 chunk 边界分开）。
 4. **工具执行升级**（Hermes 06）：出现每回合多工具需求时再引入分段调度。
 
 ### 6.2 capability×tool 可见性（已完成，2026-10-10）
 
-落点与 §6 预告不同但更准确：门不在 `visible_names()`（那是注册表层的同步
+位置与 §6 预告不同但更准确：门不在 `visible_names()`（那是注册表层的同步
 探针世界），而在 **ToolRuntime**（它持有 SkillGrowthStore）。`ToolSpec` 增加
 `capability: str | None` 字段；`ToolRuntime._capability_hidden_names()` 逐工具查
 `SkillGrowthStore.capability_enabled(name)`，`visible_manifest()` /
@@ -122,7 +122,7 @@ fail-closed 三路（对齐 spec capability-skill-growth-v1「能力来自注册
 不由 LLM 自报」）：未注册的能力藏工具；注册但未 enabled 藏工具；能力状态
 读不出（异常）也藏。版本化重注册（同名多行）取「任一行 enabled」语义。
 
-**存在 ≠ 可见**（Hermes 注册窄腰的哲学延伸，用测试钉住）：被门控藏起来的
+**存在 ≠ 可见**（Hermes 注册窄腰的哲学延伸，用测试固定）：被门控藏起来的
 工具只是不进模型 schema；IPC 直接 propose（用户发起）仍按注册解析放行——
 藏是「模型不能自主伸手拿」，不是「能力被删除」。IPC `tool.manifest`
 （server.py:453）因此**有意**用未门控的 `list_tool_manifest()`：manifest 是
@@ -153,13 +153,13 @@ RunController 端到端只发可见工具/存在≠可见）。定向
 现状核查：`persona/assembly.py` 的 base = 静态 profile 文本 + nickname/offline
 运行时后缀，无时间戳；`PromptContextBuildResult.rendered = base + "\n" + items`
 （动态项只追加在后）。即 Sora **已经满足** Hermes 三层 SP 的稳定前缀形态——
-缺的不是实现，是把它钉成不变量，防止未来贡献者把易变字节塞进稳定层
+缺的不是实现，是把它固定成不变量，防止未来贡献者把易变字节塞进稳定层
 （Hermes 的 prompt 缓存不变量：稳定前缀每变一个字节，全轮缓存全 miss）。
 
 新增 `tests/test_prompt_stability.py`（5 个用例）：
 - persona base 对相同输入逐字节确定（离线/在线两模式）；
 - base 不含当前日期/时间的任何常见渲染（`datetime.now()` 进 persona 会先红在这里）；
-- rendered 以完整 base 字节开头，尾部恰好是选中项按序换行拼接（结构钉）；
+- rendered 以完整 base 字节开头，尾部恰好是选中项按序换行拼接（结构固定）；
 - 两个动态内容完全不同的回合，其公共前缀长度 ≥ len(base)（分歧点永不早于
   稳定层末尾）；
 - 预算把全部可选项挤掉时 base 原样存活。

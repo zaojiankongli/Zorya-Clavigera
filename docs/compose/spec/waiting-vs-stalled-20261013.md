@@ -129,7 +129,7 @@ AND ns.status IN ('proposed', 'ready', 'waiting')
    我第一版各写一遍判据，随即改掉——**规则被复制两次，就会有一次被漏改**，
    而漏改的后果是「这一步算不算 stalled」取决于**哪个调用方在问**。
    现在两条都 `+ _NOT_WAITING_ON_USER`，规则只有一份，并且有一条用例数
-   组合次数为 2、规则文本出现 1 次，把这件事钉住。
+   组合次数为 2、规则文本出现 1 次，把这件事固定住。
 2. **只排除 `'user'`，不排除整个 waiting**：§10 说的是「不替用户决定」。
    等小林、等外部条件同样是停着不动，但那不是她被禁止代替的对象。
    因此判据是**等待方**而不是状态——把 waiting 一刀切掉会顺手关掉
@@ -153,7 +153,7 @@ AND ns.status IN ('proposed', 'ready', 'waiting')
 
 - `tests/test_waiting_vs_stalled.py` **9 passed**：
   **核心回归**——`waiting_on='user'` 的步两周后仍在 stall 集合外，
-  且**状态仍是 `waiting`/`user`**（§17 字面要求与本片要求同时钉住）；
+  且**状态仍是 `waiting`/`user`**（§17 字面要求与本片要求同时固定住）；
   **14 个心跳日端到端零候选**（自主触发器从未上膛）；
   等第三方仍算 stalled；`ready` 步仍算 stalled；新步不算 stalled；
   **两条查询分支对同一场景结论一致**；

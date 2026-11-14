@@ -37,7 +37,7 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
 命名成 `MEMORY_FACT_PRIORITY = 70`（原先是 `runs.py` 里两处裸写的 70）。
 窗口紧的时候先丢我的爱好，不丢你的事实。
 `test_self_life_is_a_droppable_contributor_below_memory_facts` 与
-`test_self_life_is_not_baked_into_the_static_persona_prompt` 钉住这两点，
+`test_self_life_is_not_baked_into_the_static_persona_prompt` 固定这两点，
 `_prompt_handlers["persona.self_life"]` 由 `test_the_runtime_handler_actually_contributes_it`
 用真实 `RunController` 跑通（新能力必须进运行时，不能只活在测试里）。
 
@@ -65,7 +65,7 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
    我第一版写得太宽——「任何更确定的 prior 都拒绝」把**改名**这类正常修订也冻住了
    （`scripts/eval_memory_quality.py` 立刻报 `fixture fact was rejected: name-middle`）。
    收窄成**只拒绝"相反谓语且对方更确定"**：矛盾要讲确定性，修订仍按时间走。
-   两条用例分别钉住：0.7 的 dislikes 挡不住 1.0 的 likes；等置信度的 likes→dislikes 仍生效。
+   两条用例分别固定：0.7 的 dislikes 挡不住 1.0 的 likes；等置信度的 likes→dislikes 仍生效。
 3. **两个种子谓语是装饰。** `works_as`/`likes_season` 不在 `MULTI_VALUED_PREDICATES`，
    而 pipeline 拒绝填单值槽 ⇒ 这两组种子永远产不出东西。删掉，并加常驻断言
    `set(_SEMANTIC_SEEDS) <= MULTI_VALUED_PREDICATES`。
@@ -109,7 +109,7 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
 
 实测（贪心策略下）：上述 8 条不该记住的句子 **0 条产出**；而
 `我周末一般去跑步` 这类应当作为候选交出去的仍然交出去（召回机会没被闸门吃掉），
-只是必须以合法残串（`去跑步`）的形式落库。
+只是必须以合法残串（`去跑步`）的形式写入数据库。
 两条负对照同步进用例：`_THIRD_PARTY_HEAD.search("爬山")` 必须为 False ——
 因为我在写这条正则时**当场犯了自己刚记进记忆的那个错**：多行字符串拼接中插注释，
 `…谁|` 接上 `|(?:女儿…` 形成空选言 `||`，于是任何文本都匹配、所有残串都被拒。
@@ -120,9 +120,9 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
 `shell/e2e/memory.e2e.mjs` 最终 **11 步全绿 / SHELL_E2E_OK**，新增一步落定职业修订、
 自我更正与省略主语缺口。它是被我写错三次才对的：
 
-1. **缺席断言只能用整场没出现过的词。** 我先写 `searchAbsent("三花")` 去钉"省略主语的子句
+1. **缺席断言只能用整场没出现过的词。** 我先写 `searchAbsent("三花")` 去固定"省略主语的子句
    什么都不产"，面板如实返回 `宠物：三花` —— 那是前面 persona 那一步
-   「我家里养了一只三花。」合法存进去的。整场 e2e 共用一个数据目录，所以缺口改钉在
+   「我家里养了一只三花。」合法存进去的。整场 e2e 共用一个数据目录，所以缺口改固定在
    别处没用过的 `爬山` 上。
 2. **presence 用 body 文本、absence 却用 section + exact**，后者超时而失败快照里 body
    明明已有「没有匹配的记忆」。同一份状态，两种断言必须用同一个原语，否则失败看起来像
@@ -131,17 +131,17 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
    （表现是 `element is not visible` 超时）。手工在每次 send 前补导航是治症。
 
 省略主语这条现在是**会翻转红灯的用例**，不再只是文档里的一句话：
-`我住在杭州，平时喜欢爬山。` 只有 `居住地：杭州` 落库，后半句因小句内没有 `我` 而整体弃权
+`我住在杭州，平时喜欢爬山。` 只有 `居住地：杭州` 写入数据库，后半句因小句内没有 `我` 而整体弃权
 （task #18 量过之后决定不改的那条）。
 
 顺带把「一句三事实」的期望改成事实：`我住在杭州，平时喜欢爬山。` 只有 `居住地：杭州`
-落库，后半句因小句内没有 `我` 而整体弃权
+写入数据库，后半句因小句内没有 `我` 而整体弃权
 （task #18 量过之后决定不改的那条）。
 
 4. 强化那条拒绝清单时又抓到一个我自己埋的洞：`_FRAME_HEAD` 的习惯/程度副词分支**没锚定**，
    `re.sub` 于是在整串里删第一处副词 —— `我家猫很可爱` 被改写成 `家猫可爱`，
    而下游闸门正好在找 `很`：**清洗器删掉了守卫要查的证据**，闸门如实放行。
-   现在每个分支各自 `^`，并配一条同时钉"该删的删（周末一般去跑步 → 去跑步）"与
+   现在每个分支各自 `^`，并配一条同时固定"该删的删（周末一般去跑步 → 去跑步）"与
    "该留的留（中间的程度词不许被删，整条判 None）"的用例
    `test_the_frame_stripper_only_acts_at_the_left_edge`。
    这条错误的表征是"清洗太狠"，不是"守卫失效"，所以比失效更难看出来。
@@ -185,7 +185,7 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
    把跨句继承做成"整条消息内可回溯"，评审指出这会让一句"很重要"一路盖到消息开头 ——
    一个信号给整段话打了高分。改成**只跨过紧邻的一句**
    （`if not produced_in_sentence: sentence_keys.clear()`），
-   钉住的用例是 `test_an_importance_cue_reaches_back_one_sentence_and_no_further`
+   固定的用例是 `test_an_importance_cue_reaches_back_one_sentence_and_no_further`
    （一句之内跨句号有效，再多一句就失效）。
    跨**回合**仍未做，那是 task #19 剩下的那一半：要把"上一轮提及的事实"持久化，
    而且这是个产品决定（一条旧事实该不该被本轮的一句"很重要"抬起来），不是纯工程。
@@ -239,7 +239,7 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
    context_drop_count 因此把两遍的丢弃都计入。同时给
    `DEFAULT_CONTEXT_BUDGET_REGISTRY` 补 `persona` 段预算（256）：自述表再长，
    也是被自己段的 `section_budget` 淘汰（可归因），而不是从全局窗口挤用户记忆。
-   钉子三层：`test_prompt_context.py` 单元（折叠语义 + 空淘汰恒等）；
+   固定点三层：`test_prompt_context.py` 单元（折叠语义 + 空淘汰恒等）；
    `test_runtime_context_trace.py` 端到端（真实回合里 `persona.self_life` 出现在
    发布 trace、原因 `preselection`、不在 `included_ids`）。
 2. **「不进静态 prompt」的契约可证伪了。** `persona_own_life_contract_ok()` 原来
@@ -259,7 +259,7 @@ system prompt，全量门禁当场红：`runtime_context_budget` 的 stress 档 
    游过/跑过 各出现两次，且正是第 9 节第 4 条教训的成因。改为六个按语义分组的元组
    （完成体动作/进行中动作/感知结果/离开键盘的生活/摄入习惯/身体状态，共 61 个
    token，逐 token 平移）经 `cognition/predicates.alternation()` 编译。
-   两条新钉子：编译模式必须等于元组的构造结果（谁再手改正则谁红）；61 个 token
+   两条新固定点：编译模式必须等于元组的构造结果（谁再手改正则谁红）；61 个 token
    逐个参数化断言被原样检出（alternation 最长优先，子含词报告更具体的那个）。
 
 ### Verification
@@ -290,7 +290,7 @@ A2/C2 同义对象召回仍开放；语义策略两个阈值仍为 `None`（未�
 - 裸字面量：prompt 优先级已命名（`MEMORY_POLICY_PRIORITY`/`EPISODE_QUERY_MATCH_PRIORITY`/
   `RESPONSE_POLICY_PRIORITY`/`TOOL_INSTRUCTIONS_PRIORITY`/`IMPORTANCE_PRIORITY_STEP`）；
 - `_BODILY_CLAIM` 已改声明元组 `_BODILY_CLAIM_TOKENS` + `alternation()` 派生，
-  `test_the_bodily_fence_pattern_is_derived_from_the_declared_tokens` 钉住。
+  `test_the_bodily_fence_pattern_is_derived_from_the_declared_tokens` 固定。
 
 仍开口径不变：跨回合重要度（task #19 另一半）是产品决定；语义阈值未校准不启用。
 第 9 节记的「文档陈旧数字（memoryLabel 写 5 个谓语）」指向本文姊妹片

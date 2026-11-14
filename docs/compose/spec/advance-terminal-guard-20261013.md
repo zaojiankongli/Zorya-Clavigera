@@ -6,7 +6,7 @@ implementation-baseline: b438b09
 implementation-state: verified-full-suite
 ---
 
-# advance_goal 会把 failed 复活成 done：上一片刚立的纪律被一条漏掉的 WHERE 拆掉
+# advance_goal 会把 failed 复活成 done：上一片刚立的纪律被一条漏掉的 WHERE 移除
 
 归属[路线图 11.5](../../spec/sora-overall-plan.md#115-共同项目关系约定与跨日生活进行中首个-core-vertical-已验证)，
 [goals-life §4](../../spec/goals-life-v1.md)。
@@ -89,7 +89,7 @@ reason 留下**——于是这一行同时声称「做成了」和「做不成�
 - **不实现 `success_criteria` 验收门**（§4 四条）：需要真模型评估，属 F1。
 - **不改 goal_steps 的状态机**。
 - **不新增迁移**：本片不改 schema。
-- **不动 `set_goal_status`**（上一片已钉）。
+- **不动 `set_goal_status`**（上一片已固定）。
 
 ## 4. 验证计划（预注册数字）
 

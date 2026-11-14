@@ -112,7 +112,7 @@ ARTIFACT_KIND_FOR_ACTIVITY: dict[str, str] = {
 - **改动 `_material_for` 的返回值会影响 story 步**：story 也用它取上下文。
   因此改为「返回 `None` 仅当**调用方按 kind 决定是否可空**」，story 保持
   现有行为（空项目也给占位文本），只有 reading 把空材料当阻断。
-  **这条不写清楚就会把 story 一起改坏**——测试要同时钉住两边。
+  **这条不写清楚就会把 story 一起改坏**——测试要同时固定两边。
 - **fail-closed 可能挡住新 kind**：这是有意的（§3.1），但注册表必须
   好找，否则下一个开发者会以为系统坏了。写进 docstring 与 spec。
 
@@ -142,7 +142,7 @@ ARTIFACT_KIND_FOR_ACTIVITY: dict[str, str] = {
    `self._model.stream(...)` **之前**抛出。测试因此可以断言
    `model.calls == 0`——既不花钱，也不可能留下一个后人当成「她读过」的
    产物。若放到调用后，就变成「读了空气并留下读后感」，正是 §17 要禁的。
-3. **story 不受牵连，且这一点单独钉住**：`_material_for` 改成返回
+3. **story 不受牵连，且这一点单独固定**：`_material_for` 改成返回
    `None`，但只有 reading 把它当阻断；story 仍拿占位文本从空白起笔。
    有一条用例专门断言 story 能在空项目上成功——没有它，一次「顺手收紧」
    就会静悄悄地砍掉「她能从零写起」这个真实能力。
@@ -153,7 +153,7 @@ ARTIFACT_KIND_FOR_ACTIVITY: dict[str, str] = {
 **3 条用例转红**（`test_every_model_kind_has_a_declared_artifact_kind`、
 `..._reading_step_and_a_story_step_are_no_longer_the_same_row`、
 `..._story_step_may_still_open_from_an_empty_project`），移除后恢复。
-这三条因此是真的在钉映射表，不是在复述实现。
+这三条因此是真的在固定映射表，不是在复述实现。
 
 ### 6.4 Verification
 

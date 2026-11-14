@@ -67,7 +67,7 @@ sealed = not result.get("restored") and _live_db_needs_a_key_we_do_not_have(path
 所以 `restore_deferred_while_sealed` 是**依赖**于 `live_db_is_encrypted` 的断言，
 不是独立缺陷。**两个假设都不成立，产品代码没有 bug。** 本轮没有改任何产品代码。
 
-## 5. 但这里有一个值得钉住的**耦合**
+## 5. 但这里有一个值得固定的**耦合**
 
 延迟分支要能触发，前提是**应用失败**。而它区分"封存/稍后重试"与"备份坏了"的依据，
 是**活库的文件头**。于是第 22 轮那个缺陷有一个没人写下来的副作用：
@@ -80,7 +80,7 @@ sealed = not result.get("restored") and _live_db_needs_a_key_we_do_not_have(path
 
 ## 6. 新增 6 项测试（`tests/test_pending_restore_deferral.py`）
 
-把两条分支**都**钉住——它们此前都没有被直接测过：
+把两条分支**都**固定——它们此前都没有被直接测过：
 
 | 场景 | 期望 |
 |---|---|

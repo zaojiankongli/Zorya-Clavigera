@@ -160,7 +160,7 @@ tmp files before=2  after=3      # 一条裸的 `uv run python -c "tempfile.mkst
 
 **新增 3 条用例**（`tests/test_temp_root.py` 9 → 12）：
 - `test_the_gate_checks_files_as_well_as_directories` —— 两种形状都建出来，断言都被看见
-- `test_a_tmp_file_names_cpython_as_the_cause_not_a_script` —— 钉住归因，防止再写回 Node
+- `test_a_tmp_file_names_cpython_as_the_cause_not_a_script` —— 固定住归因，防止再写回 Node
 - `test_the_tmp_ignore_rules_match_files_because_a_trailing_slash_does_not`
 
 **`.gitignore` 的坑**：我一开始写 `core/tmp*/`——**结尾的斜杠只匹配目录**。

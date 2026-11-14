@@ -45,7 +45,7 @@ implementation-state: verified-full-suite
 **前半句至今没有任何消费者**：全仓没有任何代码读负荷来改变表达长度
 （`grep max_tokens` 只有 context budget 的硬上界，与负荷无关）。
 
-所以本片的落点是一处**读面 + 一个贡献者**：
+所以本片的承载是一处**读面 + 一个贡献者**：
 
 1. `presence/energy.py::EnergyStore.load_view()` —— 把上面四项投影成
    一个 content-free 读数：`{"interaction_load": band, "social_energy": band,

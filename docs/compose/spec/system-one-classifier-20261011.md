@@ -6,7 +6,7 @@
 触发来源：用户方向指示（2026-10-11）——「分类或意图识别可以优化，支持
 引入像 JEFF 这种 System One 模型；Cloudflare 也发布了三款」。
 
-## 0. 事实更正（调研先行，命名必须钉准）
+## 0. 事实更正（调研先行，命名必须固定准）
 
 - **没有叫 "JEFF" 的模型**。用户所指是 **Jev**——Typesafe AI 于
   2026-10-09 发布，自称**第一款 "System One Model"**（命名出自 Kahneman
@@ -91,7 +91,7 @@ class ClefDecision: ...       # Workers AI REST：state+questions→probs
 ```
 
 - 配置：`SORA_DECISION_PROFILE` = `disabled`（默认）/`clef-flash` …，
-  走既有 provider-env 白名单注入（DPAPI 落盘同 SORA_OPENAI_API_KEY）。
+  走既有 provider-env 白名单注入（DPAPI 加密后写入磁盘同 SORA_OPENAI_API_KEY）。
 - **密钥纪律沿用**：token 不进 URL/日志；provider-env.json 白名单加
   `SORA_CLEF_*`。
 - `decide` 的调用点都包在「规则已给高置信答案就跳过」的外层里——
@@ -152,7 +152,7 @@ class ClefDecision: ...       # Workers AI REST：state+questions→probs
   纯数据分组。Sora 内置三工具（notify/open_link/save_note）粒度核对：
   每个工具=一个动词+最小参数面，无复合工具——粒度纪律已对齐。
 - **最小颗粒度的判据**（从 Hermes 07 篇提炼，供未来加工具时自查）：
-  ①一个工具只做一件事（拆开都不独立才合并）；②参数面=模型必须
+  ①一个工具只做一件事（分开都不独立才合并）；②参数面=模型必须
   提供的全部、runtime 注入的零暴露；③后果分级（IDEMPOTENT vs
   MUTATING）显式声明——Sora 的 risk: low/medium/high +
   requires_approval 已同构。
@@ -189,5 +189,5 @@ class ClefDecision: ...       # Workers AI REST：state+questions→probs
   缺 token 不启用/请求形状+token 不进 URL/响应两形态+解不出不猜/HTTP
   失败回落/规则命中零调用/缺位与现状逐字节一致=rewrite None/低概率拒绝/
   provider intent 产生且 canonical 为原型文本/none 选项阻断/time_scope
-  公开复用）；test_provider_status 钉住值更新；定向 55 passed；全量
+  公开复用）；test_provider_status 固定住值更新；定向 55 passed；全量
   **1910/10/3** exit 0；ruff 全绿；`cargo check` 过（白名单 18 项）。

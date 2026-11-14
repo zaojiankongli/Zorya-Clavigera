@@ -85,7 +85,7 @@ HANDLERS: Handlers = {
 `life.snapshot_changed {snapshot}`。壳的 CompanionLifeCard 收到即刷新，
 其余卡片不动。变更检测在 Core（单一事实源侧），壳保持无脑渲染。
 
-### S4 runs.py 2895 行（生活叙述要挂它，先拆）
+### S4 runs.py 2895 行（生活叙述要挂它，先分）
 
 RunController 混着四件事：回合编排、prompt 贡献者方法、认知提交
 编排、预算闸。生活片的 prompt 挂钩（`_prompt_self_life` 等私有方法）
@@ -94,7 +94,7 @@ RunController 混着四件事：回合编排、prompt 贡献者方法、认知�
 **提案 A4：prompt 贡献者出走到自己的模块。** `_prompt_*` 方法群搬去
 `runtime/contributors.py`（纯函数 + 显式依赖参数），RunController 持
 handler 映射表（它已有 `_prompt_handlers` 机制，搬完反而更贴既有设
-计）。**不拆回合编排本身**——那是热点路径，稳定性优先，等有第二个
+计）。**不动回合编排本身**——那是热点路径，稳定性优先，等有第二个
 消费者再谈。
 
 ### S5 store 层建表散（迁移 42 个但 ensure_schema 各自为政）
@@ -110,7 +110,7 @@ IF NOT EXISTS` + 迁移双轨。新表（needs 读数、agenda 条目）每加�
 
 ## 2. 将来要加的东西落在哪（对照回答「方便扩展」）
 
-| 计划中的能力（来源） | 落点 | 需要的新缝？ |
+| 计划中的能力（来源） | 位置 | 需要的新缝？ |
 |---|---|---|
 | Needs 八信号（goals-life §2） | 新表 + **ProducerRegistry** 注册 `need_decay` 生产者 + prompt 贡献者（低优先级段） | 否——A1/A4 覆盖 |
 | Agenda 提醒（§7） | prospective 模式扩 + `agenda_due` 生产者 + `agreement` 类候选 | 否 |
@@ -131,7 +131,7 @@ IF NOT EXISTS` + 迁移双轨。新表（needs 读数、agenda 条目）每加�
   事件溯源 ADR §4.3 已明确不做。
 - **不做插件运行时**：ADR §6.3 明言不扫描用户目录执行 Python；
   生产者/命令注册表都是**编译期**注册，不是运行时插件。
-- **不拆 RunController 回合编排**、不引入 LangGraph（ADR 已留
+- **不动 RunController 回合编排**、不引入 LangGraph（ADR 已留
   TaskRunner 端口，等真实需要）。
 - **不建 Repository/ORM 层**：SQL 手写在仓库里是被认可的风格。
 - **不动协议版本**：所有提案向后兼容（命令集只增、事件只增）。
@@ -177,13 +177,13 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
 
 ## 7. 反思与第二批修正（2026-10-12，同日晚）
 
-首批落地后带着怀疑重读了一遍，四个实锤（全部已修 + 钉测试）：
+首批落地后带着怀疑重读了一遍，四个实锤（全部已修 + 加测试固定）：
 
 | # | 缺陷 | 为什么第一轮没抓住 | 修法 |
 |---|---|---|---|
 | F1 | **R2 requires 空转**：生产者用闭包注册，声明式依赖机制建成即死代码 | 测试测了 registry 单元行为，没测「真实装配是否用声明式」 | 两生产者改 `requires=("initiatives",...)` 声明式注册；`ctx` 补 `intentions` 属性；源码 pin 测试防回退 |
 | F2 | **协议漂移**：`life.snapshot_changed` Core 在发，EventType 枚举没有它 | pytest 只测 Core 侧；协议 TS 只查 CommandType 不查事件面（见 S7） | 枚举补 `LIFE_SNAPSHOT_CHANGED`；测试直接断言枚举可解析该事件 |
-| F3 | **快照泵被 autonomy 绑架**：泵住在 `_life_tick` 里，而心跳默认关（`AutonomyPolicy.enabled=False`）——默认安装下生活卡永远收不到推送 | e2e 走拉取路径（挂载时 load），推送路径无测试 | 泵拆独立 asyncio 任务（90s，`_pump_forever`），无条件启动、随 finally 取消；源码 pin：tick 体内无 snapshot 字样 + startup 有独立任务 + 心跳仍条件启动 |
+| F3 | **快照泵被 autonomy 绑架**：泵住在 `_life_tick` 里，而心跳默认关（`AutonomyPolicy.enabled=False`）——默认安装下生活卡永远收不到推送 | e2e 走拉取路径（挂载时 load），推送路径无测试 | 泵分独立 asyncio 任务（90s，`_pump_forever`），无条件启动、随 finally 取消；源码 pin：tick 体内无 snapshot 字样 + startup 有独立任务 + 心跳仍条件启动 |
 | F4 | **handlers 反向 import**：`handlers/life.py` import `server._now_local` 私有函数——表分发引入反向边，特定 import 序下成环 | 纯搬运纪律盯了逻辑没盯依赖方向 | `now_local()` 落 `handlers/__init__`，server 反向委托；测试扫全部 handler 模块断言无 `from sora.ipc.server import` |
 
 ### 7.1 反思的方法论沉淀
@@ -199,7 +199,7 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
   intentions/companion_life/selected_faces）。它现在是「依赖包 + 半事件
   总线」双角色。方向的选项：a) 接受（显式优于魔法，成本是构造签名长）；
   b) 按域分组（ctx.life / ctx.voice...）。倾向 a + R1 渐进迁移自然收缩
-  server.py 后再评估——现在拆是审美驱动，不是痛驱动。
+  server.py 后再评估——现在分是审美驱动，不是痛驱动。
 - **S7 事件面无清单**：F2 的根因之一。CommandType 有枚举+TS 生成，
   **emit 的事件没有等价门**。轻修：generate_protocol.py 的 TS 生成已含
   EventType（F2 修后 TS 会更新）；再进一步可在 protocol 包加「Core 实际
@@ -218,7 +218,7 @@ server.py 预计 ~400 行、app.py ~450 行、runs.py ~2400 行，
 | R1 剩余迁移 | §6 的"渐进迁移"改为一次性完成：剩余 101 个分支搬入 13 个域模块（`ipc/handlers/{system,presentation,conversation,memory,project,self_model,autonomy,continuity,copresence,inner,voice,care,onboarding}.py`）；`server.py` 2124 → 394 行，`handle_command` 只剩版本检查 + 查表 | 每个搬出的函数体与原分支 AST 逐一比对相同；唯一丢弃的是不可达的重复 `identity.get` 分支（第二个永远不会执行）。`tests/test_ipc_dispatch.py`：每个 `CommandType` 必须有处理器、`handle_command` 不得再出现按类型分支。`identity.snapshot` 在协议里声明但从来没有处理器，列为已知缺口 |
 | 分层门禁 | `tests/test_architecture_layers.py`：L0 基础 → L6 组合根七层，只许向下 import（含函数内延迟 import）；三条现存上行例外写明理由（config→application 类型、config→vault DPAPI、store.db→cognition.lifecycle 历史迁移） | 三个负对照：在 runtime/__init__ 重导出 eval、在 cognition 加延迟 import runtime、在 handler 里 `from sora import evaluation`，三者都被拦下 |
 | 评测代码隔离 | `runtime/__init__` 删除对 `lifecycle_eval` 的重导出（无人使用），这是评测代码进入生产 import 路径的唯一入口；同一测试要求所有评测/测量模块从 `sora.__main__` 不可达 | 没有挪动文件：PyInstaller 只收集可达模块，所以"不可达"才是真正要守的性质，移目录只是形式 |
-| 回合编排分段 | `_run_stream_body` 913 → 514 行：检索/元认知/记忆事实段落抽成 `_build_memory_context`，工具定义抽成 `_tool_context`，检索 trace 回写抽成 `_record_context_trace`；流式循环未动（闭包共享可变状态，拆它等于重新设计） | 三段 AST 与原文相同（含 SQL 字面量字节）。fail-soft 的 `try/except` 随段落一起进入方法内，保证部分构建失败时已赋值的 trace_id 仍会回写，与原语义一致。`test_lock_reentrancy` 的 `_memory_lock` 结构检查扩到这三个新方法（原检查实际只覆盖 `_run_stream`） |
+| 回合编排分段 | `_run_stream_body` 913 → 514 行：检索/元认知/记忆事实段落抽成 `_build_memory_context`，工具定义抽成 `_tool_context`，检索 trace 回写抽成 `_record_context_trace`；流式循环未动（闭包共享可变状态，动它等于重新设计） | 三段 AST 与原文相同（含 SQL 字面量字节）。fail-soft 的 `try/except` 随段落一起进入方法内，保证部分构建失败时已赋值的 trace_id 仍会回写，与原语义一致。`test_lock_reentrancy` 的 `_memory_lock` 结构检查扩到这三个新方法（原检查实际只覆盖 `_run_stream`） |
 
 ADR 同步修订为 v2.2（`companion-architecture-v2.md` §0）：把 Alembic / APScheduler /
 keyring / pydantic-settings / jieba / Pinia / Naive UI / Vitest 等从"采用"改为如实记录，

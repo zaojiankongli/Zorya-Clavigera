@@ -10,7 +10,7 @@ updated: 2026-10-27
 
 四家 `HAS_MORE_FLAG` 都已经是「多取一条再判断」：`memory.search`（`limit + 1` → `more = len(hits) > limit`）、
 `evidence.recent`、`conversation.list`、`identity.history` 同型。也就是说 **P-268 那个病在这里不存在**——
-但**没有任何门拦着未来有人把它拆成两次读**。
+但**没有任何门拦着未来有人把它分成两次读**。
 
 ## 2. 这一片做了什么
 

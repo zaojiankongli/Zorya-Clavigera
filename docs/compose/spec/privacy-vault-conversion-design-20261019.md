@@ -253,7 +253,7 @@ Core 在 `apply_pending_conversion` **之前** `Vault.unlock(password)`，于是
 - **B1 与仓库的既有边界直接冲突**。壳只注入白名单里的 43 个变量
   （【读码】`shell/src-tauri/src/core_process.rs:17` `PROVIDER_ENV_ALLOWLIST`），
   且 AGENTS.md 的硬约束是"token 不进 URL/日志"。当前白名单里的密钥类是
-  **DPAPI 落盘、只在该机该用户可解**的第三方凭据；**保险库主密码不是那一类**——
+  **DPAPI 加密后写入磁盘、只在该机该用户可解**的第三方凭据；**保险库主密码不是那一类**——
   它是解开**全部本地数据**的那把钥匙。把主密码放进子进程环境，等于让同用户下的
   任何进程都能读到它（Windows 上 env 可被同用户进程读取）。
 - **B2 避开了 env，但没避开"跨进程传递主密码"这件事本身**：还得由壳驱动一次
@@ -264,7 +264,7 @@ Core 在 `apply_pending_conversion` **之前** `Vault.unlock(password)`，于是
 - **它会诱使人顺手打开隐私库的 DPAPI 包**（`vault.py:222-229` 已经有了），
   那会把隐私库变成便利库。必须明文禁止。
 
-**证伪条件**：如果能证明"主密码跨进程不构成新的暴露面"（例如壳从不落盘、
+**证伪条件**：如果能证明"主密码跨进程不构成新的暴露面"（例如壳从不写磁盘、
 Core 读完即擦、并有测试证明它不出现在 env/argv/日志/崩溃转储里），
 B2 的代价评估会显著下降。**即便那样，它仍然要求一次进程重启**，
 而推荐方案不需要。
@@ -295,7 +295,7 @@ B2 的代价评估会显著下降。**即便那样，它仍然要求一次进程
 
 ### 3.D（推荐）「sealed boot / 延迟进库」：解锁之前不建 engine，也不装配 store
 
-**机制**：把 `open_store` 拆成"**判定**"与"**完成**"两半。
+**机制**：把 `open_store` 分成"**判定**"与"**完成**"两半。
 当且仅当**需要钥匙而现在没有**时，Core 进入 sealed boot：**打印 READY、只服务
 极少命令（`vault.status`/`vault.unlock`）**，等用户在界面上解锁；
 解锁成功后**在同一次启动里**完成转换 → 建 engine → 装配运行时 → 开始完整服务。
@@ -516,10 +516,10 @@ complete():
 | R4 | **adopt 中途失败后的自动回拷不是原子的** | `sqlcipher_driver.py:301-311` 的 `copy2(archived, live_path)` 中途被杀 → 活库可能不完整 | 已记录为未测情形；建议加"回拷失败"分支的显式上报（现在是 `pass`，`:308-309`） |
 | R5 | **回滚归档是明文，且只保留最近一份** | 归档路径 `backups/conversion-rollback/<db 名>`（`backup.py:516`），内容是 checkpoint 后的**明文整库**（`sqlcipher_driver.py:266-293`）。用户以为"数据已经加密了"，而磁盘上留着一份**未加密的整库副本**，且**回滚归档不受保险库保护**。同时它**每次转换覆盖同名文件**，更早的回退点不存在 | **这是产品语义问题，不该由实现单方面决定**：至少要（a）在 UI 上说明存在明文归档，或（b）转换成功后按用户确认删除/加密归档。**本设计只记录，不擅自改** |
 | R6 | **DPAPI 换用户/换机** | 便利库换用户 → `_dpapi_unprotect` 失败（`continuity/vault.py:89-105`）→ `startup_unlock` 记 `last_error` 并保持 sealed → 此时**加密库必须可读地拒绝**（§4.5）；**明文库 + 无标记仍照常启动**（不变） | `conversion_supported` 改用"本次是否真的解锁了"（§4.3 第 2 条），消掉 §6.180 记下的乐观偏差 |
-| R7 | **隐私库的 DPAPI 包是个诱惑** | `create_privacy` 会写 `wrapped_vmk_dpapi`（`continuity/vault.py:222-229`），但不用于解锁。任何"启动自解锁"的实现都会把隐私库降级为便利库 | 在 `startup_unlock` 上钉一条测试：privacy 模式在**有可用 DPAPI 包**时也**必须**保持 sealed |
+| R7 | **隐私库的 DPAPI 包是个诱惑** | `create_privacy` 会写 `wrapped_vmk_dpapi`（`continuity/vault.py:222-229`），但不用于解锁。任何"启动自解锁"的实现都会把隐私库降级为便利库 | 在 `startup_unlock` 上固定一条测试：privacy 模式在**有可用 DPAPI 包**时也**必须**保持 sealed |
 | R8 | **两个 VaultService 实例** | `open_store`（旧路径）+ `run_forever`（`app.py:407`）各一个；resolver 是单槽（`db.py:350-360`），后者覆盖前者。`open_store` 的实例**从不 `close()`**（它的 docstring 说关掉会撤 resolver，【读码】`vault_service.py:126-143`）。`open_store` 返回后该实例被 GC，注册的闭包却**可能仍指向它**——今天因为紧接着又被覆盖所以无害 | 推荐设计里干脆**只保留一个实例**：`preflight_store` 建的实例一路带到 `assemble_runtime`，把 `app.py:403-408` 的重复构造删掉。**这条是本设计顺带能收掉的技术债** |
 | R9 | **`open_store` 的 14 处调用点** | 包括 `core/scripts/perf_baseline.py:352`、`profile_hotpaths.py:92`、多个测试。三元组返回值不能变 | 用 `sealed_policy="refuse"` 默认值（§4.2），并对该参数加一条"默认值必须保持 refuse"的测试 |
-| R10 | **启动期改动影响启动性能门** | `startup.open_store_cold` 是 perf 指标（【实测·文档】handoff 第 183 行 = 167 条语句）。`preflight`+`finish` 拆分后指标口径会变 | 改脚本前先读回断言（AGENTS.md 的测量纪律），并保持"冷启动语句数"口径可比 |
+| R10 | **启动期改动影响启动性能门** | `startup.open_store_cold` 是 perf 指标（【实测·文档】handoff 第 183 行 = 167 条语句）。`preflight`+`finish` 切分后指标口径会变 | 改脚本前先读回断言（AGENTS.md 的测量纪律），并保持"冷启动语句数"口径可比 |
 | R11 | **sealed boot 让"响亮拒绝"变安静** | 本仓库专门做过"所有启动拒绝都要到达操作者"的门（`verify_refusals_reach_the_operator.py`）。隐私库 + 加密库从 `exit=1` 变成"READY 但阻塞" | 必须：(a) 启动时 `logger.error` 一行点明原因与出路；(b) 屏幕上必须可见；(c) 用 **Tauri 的前 12 行 tail 窗口**（`core_process.rs:382`）能读到那句话来验证——**但只对被拒绝的进程有意义**，sealed boot 退出码是 0，所以真正的防线是屏幕 |
 | R12 | **`confirm_plaintext_expiry` 的用户告知仍不完整** | 现在只要求调用方确认（`backup.py:350-388`），没有在 UI 上把那句话写给用户看（【实测·文档】`staged-conversion-wiring-20261018.md` 第 11 节）。加进 sealed boot 后，**用户会在"下次启动要输密码"和"便利库免密可开"之间混淆** | UI 文案必须分开讲：**谁需要密码解锁** 与 **转换后的文件在什么威胁模型下才算加密**（R5 同源） |
 
@@ -527,7 +527,7 @@ complete():
 
 ## 6. 验收方案：怎样才算证明它落了盘
 
-**"落盘"的定义**（必须是可判定的，不是"日志说成功"）：
+**"写出"的定义**（必须是可判定的，不是"日志说成功"）：
 
 ```text
 LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqlite == False）
@@ -542,10 +542,10 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 | 文件 | 内容 | 为什么这条测试是必要的 |
 |---|---|---|
 | `tests/test_vault_boot_wait.py`（**新**） | 单测 `preflight_store`：四种出口（不需要钥匙 / 已有钥匙 / 需要且可解锁 / 需要且无路可走）**各一条**；断言 sealed 分支**不调用 `create_engine`**（用 monkeypatch 计数） | 这是本设计的核心不变量。没有它，"sealed 就是不建 engine"只是注释 |
-| `tests/test_vault_conversion_lands_after_unlock.py`（**新**） | 真建隐私库 → 暂存标记 → 走 sealed boot → `Vault.unlock(password)` → 断言 §6 的 `LANDED` 五条**全部**；再断言 `last_conversion` 里 `converted=True, deferred=False` | 直接对着本缺陷：**"永远不落"必须被一个会在旧代码上红的测试钉死** |
+| `tests/test_vault_conversion_lands_after_unlock.py`（**新**） | 真建隐私库 → 暂存标记 → 走 sealed boot → `Vault.unlock(password)` → 断言 §6 的 `LANDED` 五条**全部**；再断言 `last_conversion` 里 `converted=True, deferred=False` | 直接对着本缺陷：**"永远不落"必须被一个会在旧代码上红的测试固定住** |
 | `tests/test_sealed_boot_never_autounlocks_privacy.py`（**新**） | privacy 模式在 **Windows 上确实存在可用 DPAPI 包**时，`startup_unlock()` 仍必须留在 sealed | 防 R7（把隐私库静默降级） |
 | `tests/test_staged_conversion.py`（改） | 新增"钥匙来自**保险库**而不是显式参数"的用例（现有用例传的是 key 字符串） | 现有 8 项的钥匙都是显式给的，正好是这个缺陷能藏这么久的原因 |
-| `tests/test_conversion_boot_ordering.py`（改） | 保留 `vault < conversion < engine`；**新增**断言"sealed 路径下 `finish_store` 里 `apply_pending_conversion` 早于 `create_engine`"，以及"撤回点仍只有一处" | 拆函数后最容易发生的回归就是两处撤回 / 顺序颠倒 |
+| `tests/test_conversion_boot_ordering.py`（改） | 保留 `vault < conversion < engine`；**新增**断言"sealed 路径下 `finish_store` 里 `apply_pending_conversion` 早于 `create_engine`"，以及"撤回点仍只有一处" | 分函数后最容易发生的回归就是两处撤回 / 顺序颠倒 |
 | `tests/test_vault_before_engine_ordering.py`（改） | `open_store` 默认 `sealed_policy="refuse"` 不变；新增 `"wait"` 下的行为断言 | 保护 14 处调用点 |
 | `tests/test_encrypted_db_without_key.py`（改） | 保留现有 3 条（直接 `create_engine` 的语义不变）；**新增**：sealed_policy="refuse" 时隐私库 + 加密库仍拒绝，且新文案**不得**再声称"两种保险库模式都一样" | 旧文案在修好之后对隐私库是假的（§4.5） |
 | `tests/test_conversion_entrance_ui.py`（改） | 隐私库分支从"不给按钮"翻成"给按钮 + 说明下次启动要解锁"；保留"不得说两种模式都做不到"的负对照 | 反向复发（功能可用、界面说不可用）是本仓库已经犯过一次的错 |
@@ -661,7 +661,7 @@ LANDED := 主文件头不再是 "SQLite format 3"    （header_is_plaintext_sqli
 **U7. 两个 VaultService 实例的状态不一致情形未知。** §6.178 遗留，本文只建议合并，
 **没有测量**"第一个实例解锁后第二个实例再解锁"是否会出错。
 
-**U8. 启动性能影响未测。** `preflight`/`finish` 拆分后
+**U8. 启动性能影响未测。** `preflight`/`finish` 切分后
 `startup.open_store_cold`（【实测·文档】handoff 第 183 行）的口径与数值都会变；
 sealed boot 多一次 IPC 往返。
 
@@ -732,11 +732,11 @@ R6/§4.5 的那一格结论来自读码（`_dpapi_unprotect` 的异常路径）�
 
 | 片 | 内容 | 完成判据 |
 |---|---|---|
-| **S1** | 拆 `preflight_store` / `finish_store`，`open_store` 加 `sealed_policy`（默认 `refuse`）。**行为零变化** | 全套件绿；`verify_vault_boot_matrix.py` 七行读数与今天**逐字相同** |
+| **S1** | 分出 `preflight_store` / `finish_store`，`open_store` 加 `sealed_policy`（默认 `refuse`）。**行为零变化** | 全套件绿；`verify_vault_boot_matrix.py` 七行读数与今天**逐字相同** |
 | **S2** | 实现 sealed boot + `CoreContextHolder` + `complete()`；只覆盖 `conversion_pending` 这一条谓词 | 新增 `test_vault_conversion_lands_after_unlock` 绿；矩阵新增"privacy/标记+解锁 → ENCRYPTED"行绿 |
 | **S3** | 扩展谓词到 `live_database_is_encrypted` 与 `restore_pending`；重写 §4.5 的拒绝文案与 `conversion_supported` 语义 | 矩阵"privacy/已加密+解锁"行绿；`verify_refusals_reach_the_operator.py` 场景重划后绿 |
 | **S4** | 壳侧：阻塞式解锁屏 + 面板文案 + e2e PHASE | `e2e_vault_privacy` 真渲染绿；`test_conversion_entrance_ui` 按新语义绿 |
 | **S5**（可选） | 合并两个 VaultService（R8）；崩溃窗口注入测试（U4/R3/R4） | `CONVERSION_CRASH_WINDOWS_OK` |
 
-**S2 结束即可宣称"隐私库的转换能落盘"**；S4 之前**不能**宣称"用户能用"——
+**S2 结束即可宣称"隐私库的转换能写入"**；S4 之前**不能**宣称"用户能用"——
 这正是本仓库反复区分的那两件事。

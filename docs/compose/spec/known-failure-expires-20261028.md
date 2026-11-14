@@ -74,7 +74,7 @@ PERF_ALL_FAILED    exit=1
 
 **同一个成员，只因为契约日期不同，一个是 `PERF_ALL_OK`、一个是 `PERF_ALL_FAILED`。**
 
-## 4. 测试（含一条时间炸弹的拆除）
+## 4. 测试（含一条时间炸弹的移除）
 
 新加两支：
 
@@ -82,7 +82,7 @@ PERF_ALL_FAILED    exit=1
   `known_failure_active` 为假、进 `gating_failures`、并出现在新的 `expired_known_failures` 里；
 - `test_a_known_failure_needs_a_reason_and_an_expiry`：两条校验错误。
 
-**顺手拆掉一颗时间炸弹**：既有的 `test_a_known_failure_reports_red_without_breaking_the_suite`
+**顺手移除一颗时间炸弹**：既有的 `test_a_known_failure_reports_red_without_breaking_the_suite`
 用的是 `today=date.today()`——**它会在 2027-02-01 当天自己变红**。那不是检查，是日历。现在显式
 传入契约窗口内的日期。
 

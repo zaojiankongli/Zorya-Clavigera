@@ -32,8 +32,8 @@
 是 `evidence_events` 的一行（审计发现 F-4），而反思写入要求引用存在且未遗忘
 （`sources.py:validate_refs`）。采信它的后果不是报错而是**静默**——评审面永远空着，
 `life-project.e2e.mjs` 正是用 `"evidence:e2e-opening-request"` 这个假 id 把这条撞出来的。
-产物行是 INV-05 与修订同事务写进去的，它是这条观察唯一站得住的落点；来源链经
-artifact 行传递，项目族关闭时由同一条多跳扫描一起关掉（新增用例钉住）。
+产物行是 INV-05 与修订同事务写进去的，它是这条观察唯一站得住的来源位置；来源链经
+artifact 行传递，项目族关闭时由同一条多跳扫描一起关掉（新增用例固定）。
 
 ### 幂等由主键保证，不由扫描保证
 
@@ -47,7 +47,7 @@ artifact 行传递，项目族关闭时由同一条多跳扫描一起关掉（�
 `apply_retention()` 的 `archive` 模式：overflow 计数与候选查询都限定
 `status = 'active'`。这样 `archived` 只可能是「活着时被容量归档」，
 于是 `restore_archived()` 不需要第二道来源校验——不变量「遗忘会连 archived 一起置
-invalidated」由用例钉住（`lifecycle` 的扫描选择条件是 `status != 'invalidated'`）。
+invalidated」由用例固定（`lifecycle` 的扫描选择条件是 `status != 'invalidated'`）。
 `promote()` 同理：候选的来源被遗忘后行已不是 active，确认自然失败。
 
 ### 标记面：两条命令 + 一处壳入口
@@ -83,7 +83,7 @@ invalidated」由用例钉住（`lifecycle` 的扫描选择条件是 `status != 
 
 | 检查 | 结果 |
 | --- | --- |
-| `tests/test_reflection_evidence_wiring.py`（新增 13 例：观察者接线/引用形状/重放幂等/失败零产出/坏观察者不拖垮步骤/装配形状钉/归档限定/遗忘连 archived/确认与拒绝确认/产物关闭带动候选关闭/IPC 可达/无 store 时 unavailable） | **13 passed** |
+| `tests/test_reflection_evidence_wiring.py`（新增 13 例：观察者接线/引用形状/重放幂等/失败零产出/坏观察者不拖垮步骤/装配形状固定/归档限定/遗忘连 archived/确认与拒绝确认/产物关闭带动候选关闭/IPC 可达/无 store 时 unavailable） | **13 passed** |
 | `tests/test_logging_api.py`（新增栅栏 + 正例对照） | 与 autonomy 合跑 **19 passed** |
 | 变异反打（四轮，如实记归属干净程度）：①「观察者 + 归档限定」同时变异 → 4 例红（归属不干净，故重跑③④）；②`record_candidate_once` 改 `provisional=False` → 3 例红；③只删 `_announce` 里的 observe → 恰好 4 例观察者相关红；④只去掉归档的 `status='active'` 限定 → 恰好 1 例红，且 `test_reflection.py`/`test_rekey_and_restore.py` 不变（说明没有既有测试依赖"归档死行"）。四轮均已复原，`grep MUTATION-PROBE core/src` 为空 | 见本行左侧 |
 | `shell/e2e/life-project.e2e.mjs`（8 步，第 6 步为新增：真实浏览器里一步完成 → 评审面出现 → 点确认 → 队列消失） | `LIFE_PROJECT_E2E_OK 8 step(s)` |
@@ -116,7 +116,7 @@ invalidated」由用例钉住（`lifecycle` 的扫描选择条件是 `status != 
 | `apply_retention()` 一次跑掉的 SQL 条数 | **33,147**（归档分支逐行 UPDATE） | **77** |
 | `COUNT(*) WHERE status='active'` | `SCAN reflections` | `SCAN reflections USING COVERING INDEX idx_reflections_active_created` |
 | 归档候选查询 | `SCAN reflections` + `USE TEMP B-TREE FOR ORDER BY` | `... USING INDEX idx_reflections_active_created`（无 temp b-tree） |
-| 落点不变式 | — | 活行正好 100；16,667 条 invalidated 状态未动 |
+| 位置不变式 | — | 活行正好 100；16,667 条 invalidated 状态未动 |
 
 改动：迁移 `0036_reflection_archive_index`（部分索引，只索引 `status='active'`，
 因为容量归档永远只看活行，死行进索引只是让索引跟着积压长）；归档分支改成
@@ -128,7 +128,7 @@ invalidated」由用例钉住（`lifecycle` 的扫描选择条件是 `status != 
    `UPDATE ... WHERE id IN (SELECT ... WHERE status='active' LIMIT n)`，看到"还剩 200 条活行、
    归档数比溢出少 100"，就写成是同语句内读写同表的求值漂移。真相是探针里
    `UPDATE retention_policies SET max_rows=100` 在策略行还不存在时**匹配 0 行**，
-   生效的是默认 200。新用例先把门读回来 `assert max_rows == 100`，再断言落点。
+   生效的是默认 200。新用例先把门读回来 `assert max_rows == 100`，再断言位置。
 2. **解释性检查要挑能得到真读数的地方。** `explain_hotpaths.py` 用的是空库，
    `COUNT(*) WHERE status='active'` 在空库上无论有没有索引都会选扫描，所以那条断言放在
    它这里是噪声——已从热路径脚本移除，改在 33k 真实积压的用例里断言计划；
@@ -136,7 +136,7 @@ invalidated」由用例钉住（`lifecycle` 的扫描选择条件是 `status != 
 
 工具链漂移（与本切片无关但影响门禁可信度，如实记）：本机 `uv run ruff` 落到了 PATH 上的
 ruff **0.12.4**（`AppData\Local\Programs\Python\Python311\Scripts\ruff`），而 venv 里根本没有
-ruff 可执行文件、`uv.lock` 钉的是 **0.16.8**。0.12.4 仍会跑已在 0.16 移除的 UP038，于是
+ruff 可执行文件、`uv.lock` 固定的是 **0.16.8**。0.12.4 仍会跑已在 0.16 移除的 UP038，于是
 在 40 个我没碰过的历史文件上报错——那不是回归，是版本错配。本批以
 `uvx ruff@0.16.8 check src ../tests scripts ../scripts` 作为门禁读数（**All checks passed**），
 并修掉我自己上一批提交里的 1 处 E501（`tests/test_logging_api.py:74`）。
@@ -152,7 +152,7 @@ ruff 可执行文件、`uv.lock` 钉的是 **0.16.8**。0.12.4 仍会跑已在 0
 
 | 检查 | 结果 |
 | --- | --- |
-| `tests/test_perf_hotpaths.py::test_capacity_archival_costs_statements_per_chunk_not_per_row`（新增：≤200 条语句预算 + 落点 + 计划断言） | 与 reflection/rekey/logging 合跑 **48 passed** |
+| `tests/test_perf_hotpaths.py::test_capacity_archival_costs_statements_per_chunk_not_per_row`（新增：≤200 条语句预算 + 位置 + 计划断言） | 与 reflection/rekey/logging 合跑 **48 passed** |
 | `scripts/explain_hotpaths.py` | `HOTPATH_PLAN_OK`（新增 `retention.reflection_archive_candidates` 一条） |
 | `scripts/doc_claims.py`（迁移计数 35） | `DOC_CLAIMS_OK` |
 | `uvx ruff@0.16.8 check src ../tests scripts ../scripts` | All checks passed |

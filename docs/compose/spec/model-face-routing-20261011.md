@@ -102,7 +102,7 @@ face**，由 `build_recognizer()` 直读 env——注册声明「统一六面」
   但运行时永远不会路由到它。诊断面会说谎。
 - **D2 设置页保存抹键**。`write_provider_env` 用传入 payload 重建整个
   文件（core_process.rs:185，不读旧文件），`provider_config_set` 直接
-  落盘；Vue 表单只回传 10 个字段。手编的
+  写入；Vue 表单只回传 10 个字段。手编的
   `SORA_OPENAI_DISABLE_THINKING`（allowlist 注释声称「hand-edited
   config file survives settings-page saves」，与现实不符）、
   `SORA_MIMO_BASE_URL`、`SORA_MIMO_TTS_MODEL`、Realtime/ASR 全部键，
@@ -173,7 +173,7 @@ def resolve_face(slot: str) -> Any | None:
 
 1. **保存改 read-modify-write**：`provider_config_set` 先
    `read_provider_env` 取旧键集合，payload 覆盖同名键、保留未提及键，
-   整体走既有 sanitize/DPAPI 通道后落盘。清空某键需要显式空串语义
+   整体走既有 sanitize/DPAPI 通道后写入。清空某键需要显式空串语义
   （payload 里的空串=删除该键；未提及=保留）。
 2. **allowlist 补全**（22→约 31 项）：上列 D3 全部键名；`_API_KEY`/
    `_TOKEN` 后缀自动进 DPAPI 通道（`is_provider_secret_name` 已覆盖）。
@@ -194,7 +194,7 @@ def resolve_face(slot: str) -> Any | None:
   "turn_in_progress"`（或等 run 终态再启动，取拒绝——与 cancel 语义
   一致、实现最薄）。
 - 壳侧已有一、二级优先序不动；Core 闸门兜住 IPC 直连与未来第三客户端。
-- 各配一条测试钉住（服务器级，仿 `test_active_run_protocol.py`）。
+- 各配一条测试固定（服务器级，仿 `test_active_run_protocol.py`）。
 
 ### 4.5 语音面入账（修 D6）
 
@@ -250,7 +250,7 @@ ledger_modality=`text` + 新字段 `direction="in"` 表达，实现时二选一�
   `capabilities.list` 直接引用。
 - **D2** 壳 `provider_config_set` 改 read-modify-write：新
   `merge_provider_config()`（payload 覆盖同名、空串删除、未提及保留），
-  lib.rs 调用收敛到该助手；cargo test 钉住合并语义。
+  lib.rs 调用收敛到该助手；cargo test 固定合并语义。
 - **D3** `PROVIDER_ENV_ALLOWLIST` 22→36 项：Realtime 五键、ASR 四键、
   chat 预算三键、`SORA_OMNI_FORMAT`、`SORA_MIMO_TTS_FORMAT`；缺键
   有专项断言测试。

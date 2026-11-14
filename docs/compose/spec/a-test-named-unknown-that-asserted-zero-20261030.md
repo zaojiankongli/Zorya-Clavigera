@@ -83,7 +83,7 @@ NEW count_unverified(missing) = None
 ## 5. 四条断言（两条改了，改的是断言）
 
 - `test_a_report_from_a_previous_run_is_not_evidence`：`== (0, 0)` → `is None`
-  ——**它本来就把自己名字里的那个混淆钉死了**；
+  ——**它本来就把自己名字里的那个混淆固定住了**；
 - `test_a_missing_report_is_unknown_rather_than_zero_skipped`：`== (0, 0)` → `is None`
   ——**名字终于和身体一致**；
 - 新增 `test_a_fresh_report_with_no_skips_is_a_zero_and_not_an_unknown`：

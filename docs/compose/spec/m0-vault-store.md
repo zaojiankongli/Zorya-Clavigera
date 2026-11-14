@@ -19,13 +19,13 @@ commits: ed8577afed2640a76f22f1771c0a9238d0dfcc28..5411644ef9b732a159db7ce168878
 
 **Journey log**
 1. 初版 GC 只看单资产引用，会误删共享 CAS 字节 → 改为检查同 key 的其他 active 资产。
-2. 初版同内容 public/sensitive 共用一条明文路径 → 拆成 `plain/` 与 `enc/` 两棵树 + 不同 object_key 前缀。
+2. 初版同内容 public/sensitive 共用一条明文路径 → 分成 `plain/` 与 `enc/` 两棵树 + 不同 object_key 前缀。
 3. `sha256e:` 必须先于 `sha256:` 判断，否则前缀被误匹配。
 4. Privacy Lock 的「同时 DPAPI wrap」按架构应双包装，本片仅 password wrap；记为后续增强。
 
 ## [S1] Problem
 
-M0 要求建立隐私保险库与本地对象仓。当前骨架只有普通 SQLite 与空目录约定，没有 VMK 包装、锁定状态，也没有可恢复的对象写入协议。缺这两块，后续敏感资产、导出和加密缓存都没有落点。
+M0 要求建立隐私保险库与本地对象仓。当前骨架只有普通 SQLite 与空目录约定，没有 VMK 包装、锁定状态，也没有可恢复的对象写入协议。缺这两块，后续敏感资产、导出和加密缓存都没有承载。
 
 ## [S2] Design
 

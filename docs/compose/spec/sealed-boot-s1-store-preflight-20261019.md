@@ -1,22 +1,22 @@
 ---
 feature: sealed-boot-s1-store-preflight
-status: S1 落地（纯拆分 + 单实例 VaultService）；8 项测试；变异 8/8；boot matrix 七例不变
+status: S1 落地（纯切分 + 单实例 VaultService）；8 项测试；变异 8/8；boot matrix 七例不变
 updated: 2026-10-19
 baseline: HEAD 0ad238c（工作树含并发切片的改动）
 ---
 
-# 隐私库转换（S1）：把"开店"拆成"判定"与"完成"
+# 隐私库转换（S1）：把"开店"分成"判定"与"完成"
 
 ## 1. 为什么先做这一片
 
-`docs/compose/spec/privacy-vault-conversion-design-20261019.md` 把"**隐私保险库下暂存的转换永远不落盘**"
-这条长期遗留拆成 S1–S5。S1 的定义是：**拆 ``preflight_store`` / ``finish_store``，
+`docs/compose/spec/privacy-vault-conversion-design-20261019.md` 把"**隐私保险库下暂存的转换永远不写磁盘**"
+这条长期遗留分成 S1–S5。S1 的定义是：**分出 ``preflight_store`` / ``finish_store``，
 ``open_store`` 加判定，行为零变化**——设计要的下一步（S2 sealed boot）必须建立在
 "engine 还没建之前有一个可以停的地方"之上。
 
 **这一片不是"什么都没改"的重构**，它顺手修掉一条被记了多轮的遗留（见 §3）。
 
-## 2. 拆分：`master 之前的 `open_store`` 不再是唯一入口
+## 2. 切分：`master 之前的 `open_store`` 不再是唯一入口
 
 ```text
 open_store(...)                      # 契约不变：仍然是 (paths, engine, applied)
@@ -54,7 +54,7 @@ open_store(...)                      # 契约不变：仍然是 (paths, engine, 
 执行的**撤回**（`set_db_key_resolver(None)`，防的是 §6.23 那次"开不了机"）**悄悄恢复**。
 现在 `run_forever` 复用 preflight 那一对：一个 vault、一个 service、一次解锁、一个权威。
 只有"**根本没有 vault 文件**"时才在 `run_forever` 里建（保持
-`test_open_store_does_not_create_a_vault_when_none_exists` 钉住的契约：不隐式造 vault）。
+`test_open_store_does_not_create_a_vault_when_none_exists` 固定住的契约：不隐式造 vault）。
 
 ## 4. 测试（`tests/test_sealed_boot_preflight.py`，8 项）
 
@@ -82,7 +82,7 @@ verify_vault_boot_matrix.py        -> VAULT_BOOT_MATRIX_OK，七例与设计记�
                                       （含 privacy/转换 staged：db=PLAINTEXT、marker_left=True
                                        —— 这条**仍然延后**，正是 S2 要修的那一条）
 e2e_ui.py                          -> UI_E2E_OK（12 步，真 Core + 真浏览器）
-e2e_vault_privacy.py               -> VAULT_PRIVACY_E2E_OK（11 步；deferred=1 与拆分前一致）
+e2e_vault_privacy.py               -> VAULT_PRIVACY_E2E_OK（11 步；deferred=1 与切分前一致）
 ruff 0.16.8（app.py + 新测试）      -> All checks passed
 ```
 
@@ -91,7 +91,7 @@ ruff 0.16.8（app.py + 新测试）      -> All checks passed
 - **S2（sealed boot 本体，未做）**：`CoreContextHolder` / `create_ipc_app(holder)` /
   `sealed_context` / `complete()` / 把 `run_forever` 的装配体（`app.py` 约 640 行）
   抽成 `assemble_runtime`，以及 `adopt_emitters` 迁移已连接的 WS。
-  **只有做到 S2 才能宣称"隐私库的转换能落盘"**——本片**不能**这么宣称。
+  **只有做到 S2 才能宣称"隐私库的转换能写入"**——本片**不能**这么宣称。
 - **S3（未做）**：谓词扩展到 `live_database_is_encrypted` 与 `restore_pending` 的完整语义、
   重写"两种保险库模式都一样"那句现在已不准确的拒绝文案、`conversion_supported` 语义。
 - **S4/S5（未做）**：壳侧的解锁屏（设计 U1：**sealed 窗口里壳渲染成什么样完全未验证**）

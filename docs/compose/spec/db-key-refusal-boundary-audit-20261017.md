@@ -108,7 +108,7 @@ control (main NOT truncated)  -> files=['m2.db(4096B)','m2.db-shm(32768B)','m2.d
 ## 8. 留下的是两把锁，不是一段叙述
 
 新增 2 项测试（`tests/test_db_key_on_plaintext.py`，现 **10 项**），
-把第 7 节那个"良性放行"的边界钉住：
+把第 7 节那个"良性放行"的边界固定：
 
 - `test_a_zero_length_file_is_adopted_rather_than_refused`：
   0 字节 + 密钥 → 应**建出加密库**而不是拒绝（否则崩溃恢复被挡）；

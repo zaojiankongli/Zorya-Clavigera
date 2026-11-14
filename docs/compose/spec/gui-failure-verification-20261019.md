@@ -11,8 +11,8 @@
 
 | # | 判据（lead 口径） | 判定 | 关键读数 |
 |---|---|---|---|
-| 1 | stderr 出现结构化失败行（含真实报告路径 / 或不落盘时说实话） | PASS | 5 次启动都出现 [shell] gui-failure reason=... report=<绝对路径>；不可写时 report=(未落盘：候选目录都不可写) 且随后打全文 |
-| 2 | 报告文件真的落盘，内容含真实错误原文与各项读数（非模板占位） | PASS | 4 个场景共 6 份报告落盘（1717/1667/1726/1676/1694/1644 B），含错误原文、data_root、core 状态、逐窗口读回、兜底结果 |
+| 1 | stderr 出现结构化失败行（含真实报告路径 / 或不写磁盘时说实话） | PASS | 5 次启动都出现 [shell] gui-failure reason=... report=<绝对路径>；不可写时 report=(未写出：候选目录都不可写) 且随后打全文 |
+| 2 | 报告文件真的写入，内容含真实错误原文与各项读数（非模板占位） | PASS | 4 个场景共 6 份报告写出（1717/1667/1726/1676/1694/1644 B），含错误原文、data_root、core 状态、逐窗口读回、兜底结果 |
 | 3 | 告警对话框 class=#32770 存在 | PASS | 5 次运行 5 次抓到可见 #32770（标题「早空 Sora 启动异常」，rect 623,309-1096,664） |
 | 4 | cargo test 原文 + core/scripts/shell_cargo_test.py 原文 | PASS | 43 passed / 0 failed；CARGO_TEST_OK（43 passed, 2 empty target(s)） |
 | 4b | 同一 harness 重跑 S2，期望 SilentFailure | PASS | 旧修订 S2=Healthy（假阴性复现），冻结修订 S2=SilentFailure（FIX-CONFIRMED，6/6） |
@@ -21,7 +21,7 @@
 | 7 | git status 越界核对 | PASS（有限口径，见 §7） | T1 自己的改动只在 lib.rs + 它的文档；我自己的改动只在本文件、T2 文档、gitignored 的 dist/ 与仓库外目录 |
 | 8 | 诚实边界 | 见 §8 | 弹窗是否被人看见、根因、无沙箱环境、冻结产物均未验证 |
 
-**一句话**：修复把「启动静默失败」变成了「stderr 结构化行 + 落盘报告 + 可见原生对话框」，同时**没有**假装主窗修好（稳态仍是 MAIN=ABSENT，报告如实写「ShowWindow 失败: the underlying handle is not available」）；我在验证过程中用它自己的判据做了变异，4 条测试当场转红。
+**一句话**：修复把「启动静默失败」变成了「stderr 结构化行 + 写出的报告 + 可见原生对话框」，同时**没有**假装主窗修好（稳态仍是 MAIN=ABSENT，报告如实写「ShowWindow 失败: the underlying handle is not available」）；我在验证过程中用它自己的判据做了变异，4 条测试当场转红。
 
 ## 1. 冻结修订绑定（哈希在验证结束时复测）
 
@@ -39,7 +39,7 @@
 2. 5 次 AFTER 启动的运行尾部都打印 LIBRS_SHA256_AT_END=ED53AD06…，即整个测量期间 lib.rs 没有再被任何人改动。
 3. 我重建的 debug 产物确实包含新代码（在 exe 里直接搜到字符串）：SORA_SHELL_VISIBILITY_WATCHDOG_MS、gui-failure reason=、早空 Sora 启动异常、候选目录都不可写、原生兜底显示失败、过了等待时限仍然没有任何窗口拿到过可见 owner —— 全部 present=true。
 
-## 2. 独立 harness：先把反例钉死，再验修复
+## 2. 独立 harness：先把反例固定住，再验修复
 
 仓库外、**不改任何产品代码**的 harness：%TEMP%\gui-verify-20261019\epoch-harness-fixed\main.rs（旧修订版在 epoch-harness\main.rs）。
 它从 lib.rs 做**字节级抽取**（不是重打一遍逻辑），再用 rustc 独立编译（无第三方依赖）：
@@ -147,7 +147,7 @@ git diff -- shell/src-tauri/src/lib.rs 的 SHA-256 = 355B7F3D4AE372B0AFAFECFEA32
 - 环境：LOCALAPPDATA = <repo>\output\appdata，SORA_CORE_CMD = <repo>\core\.venv\Scripts\python.exe -m sora；直接起 shell/src-tauri/target/debug/sora-shell.exe；stdout/stderr 重定向到仓库外文件。
 - 探针：%TEMP%\gui-verify-20261019\t3-probe.ps1，每 500ms 用 EnumWindows 对 shell pid 的全量顶层窗口快照，按 class 计数并区分三态：
   MAIN=VISIBLE（存在 class='Tauri Window' 且 IsWindowVisible=True）/ HIDDEN（该类窗口存在但不可见）/ ABSENT（该类窗口根本不在枚举结果里 —— 同一次快照里 vis=hid 的隐藏窗口仍会被列出，所以 ABSENT ≠ HIDDEN）；
-  同时统计 #32770（MessageBox 对话框类）、tray_icon_app、ConsoleWindowClass 的 exists/visible，以及 wv 子进程数、stderr 增量、落盘文件、stderr 里的真实路径。
+  同时统计 #32770（MessageBox 对话框类）、tray_icon_app、ConsoleWindowClass 的 exists/visible，以及 wv 子进程数、stderr 增量、写出的文件、stderr 里的真实路径。
 
 ### 5.1 Run A：默认配置（不设 SORA_DATA_ROOT，看门狗默认 20000），观察 30s
 
@@ -164,7 +164,7 @@ stderr 里属于壳的行：
   [shell] 原生兜底显示失败: the underlying handle is not available
   [shell] gui-failure reason=startup-watchdog report=...output\appdata\Sora\logs\gui-failure-startup-watchdog.log
   [shell] gui-failure 本进程已弹过一次原生提示，本次不再弹（只留报告与上面这行）
-落盘：output\appdata\Sora\logs\gui-failure-body-action-switch-main.log（1717 B，03:22:52.789）
+写出：output\appdata\Sora\logs\gui-failure-body-action-switch-main.log（1717 B，03:22:52.789）
       output\appdata\Sora\logs\gui-failure-startup-watchdog.log（1667 B，03:23:12.790 = +20.001s）
 ~~~
 
@@ -178,7 +178,7 @@ T=2676ms dlg32770=1 MAIN=ABSENT   DLG: #32770|3608970|vis|623,309,1096,664|早�
 T=5232ms errBytes=1516（startup-watchdog 报告 = +3.0s）
 stderr: ... report=C:\Users\...\dist\gui-failure-probe\logs\gui-failure-body-action-switch-main.log
         ... report=C:\Users\...\dist\gui-failure-probe\logs\gui-failure-startup-watchdog.log
-落盘：dist\gui-failure-probe\logs\ 下两份（1726 B / 1676 B）
+写出：dist\gui-failure-probe\logs\ 下两份（1726 B / 1676 B）
 终态：STEADY_STATE_MAIN_WINDOW=ABSENT
 ~~~
 
@@ -192,11 +192,11 @@ SORA_DATA_ROOT 的优先级高于 LOCALAPPDATA：报告确实落在 SORA_DATA_RO
 两次都得到同一形状：
 
 ~~~
-[shell] gui-failure reason=body-action:Switch(Main) report=(未落盘：候选目录都不可写)
+[shell] gui-failure reason=body-action:Switch(Main) report=(未写出：候选目录都不可写)
    <紧接着是报告全文，含【现场事实】data_root: ...\dist\gf-blocked2 / core 状态 / 逐窗口读回 / 建议>
-[shell] gui-failure reason=startup-watchdog report=(未落盘：候选目录都不可写)
+[shell] gui-failure reason=startup-watchdog report=(未写出：候选目录都不可写)
    <报告全文>
-dlg32770=1（对话框仍然弹了，它不依赖报告落盘）
+dlg32770=1（对话框仍然弹了，它不依赖报告写出）
 STEADY_STATE_MAIN_WINDOW=ABSENT；TEMP 与 data_root 下都没有 gui-failure-*.log
 ~~~
 
@@ -209,7 +209,7 @@ STEADY_STATE_MAIN_WINDOW=ABSENT；TEMP 与 data_root 下都没有 gui-failure-*.
 ~~~
 [shell] gui-failure reason=body-action:Switch(Main) report=...\dist\gf-temp\gui-failure-body-action-switch-main.log
 [shell] gui-failure reason=startup-watchdog  report=...\dist\gf-temp\gui-failure-startup-watchdog.log
-落盘：dist\gf-temp\gui-failure-body-action-switch-main.log（1694 B，03:25:16.389）
+写出：dist\gf-temp\gui-failure-body-action-switch-main.log（1694 B，03:25:16.389）
       dist\gf-temp\gui-failure-startup-watchdog.log（1644 B，03:25:18.891 = +2.5s）
 ~~~
 
@@ -246,18 +246,18 @@ run A 的 body-action 报告同形，区别是「原生兜底显示: 未尝试�
 | 稳态主窗（class='Tauri Window'） | ABSENT（先可见 0.7-2s 后被销毁） | **仍然 ABSENT**（没有假绿；Run A/B 均如此） |
 | 本应用 msedgewebview2 子进程 | 稳态 0（最多 <1s） | 稳态 0；Run B 在 T=2026ms 曾抓到 1 个 |
 | 壳自己的 stderr | 只有 1 行 body lease revoked | 4~5 行：失败原文 + 结构化 gui-failure 行（含真实路径）+ 原生兜底结果 + 节流说明 |
-| 报告文件 | 0 个（logs 目录零写入，TEMP 0 个） | **6 份落盘**（data_root / SORA_DATA_ROOT / TEMP 三处各验到）；不可写时 stderr 打全文 |
+| 报告文件 | 0 个（logs 目录零写入，TEMP 0 个） | **6 份写出**（data_root / SORA_DATA_ROOT / TEMP 三处各验到）；不可写时 stderr 打全文 |
 | 对话框 #32770 | 0 个 | **1 个，可见，标题「早空 Sora 启动异常」** |
 | 终态到达 | ~2.8-6.3s，之后 24-51s 无变化 | Run A：body 报告 +2.8s、watchdog 报告 +20.0s；Run B/E：+3.0s/+2.5s（缩短后） |
 
 对 T1 文档 §6 的两处**修正（我的读数优先）**：
 
-1. T1 文档说「SORA_DATA_ROOT 不设时两个候选都写不进去 → 报告不会落盘」。**在 T2 那套启动环境里不成立**：LOCALAPPDATA 被指向仓库内（run-app-sandbox-safe.ps1 的做法）后，data_root=<repo>\output\appdata\Sora 是可写的，Run A **不设** SORA_DATA_ROOT 也照样落盘两份报告。T1 的 §6 结论只对「LOCALAPPDATA 指向真实（被拒的）位置」成立。
-2. 真实 %TEMP% 对**壳进程**确实写不进去：Run C 里 data_root 候选不可写、TEMP 指向真实 %TEMP%，结果两份报告都报「未落盘」；把 TEMP 换成仓库内可写目录（Run E）就落盘了。注意这与「pwsh 自己往 %TEMP% 写文件」不矛盾 —— 我的探针能在 %TEMP% 写重定向日志，壳不能，所以这是**按进程**的写入拒绝（机制我没有独立定位，只报读数）。
+1. T1 文档说「SORA_DATA_ROOT 不设时两个候选都写不进去 → 报告不会写出」。**在 T2 那套启动环境里不成立**：LOCALAPPDATA 被指向仓库内（run-app-sandbox-safe.ps1 的做法）后，data_root=<repo>\output\appdata\Sora 是可写的，Run A **不设** SORA_DATA_ROOT 也照样写出两份报告。T1 的 §6 结论只对「LOCALAPPDATA 指向真实（被拒的）位置」成立。
+2. 真实 %TEMP% 对**壳进程**确实写不进去：Run C 里 data_root 候选不可写、TEMP 指向真实 %TEMP%，结果两份报告都报「未写出」；把 TEMP 换成仓库内可写目录（Run E）就写出了。注意这与「pwsh 自己往 %TEMP% 写文件」不矛盾 —— 我的探针能在 %TEMP% 写重定向日志，壳不能，所以这是**按进程**的写入拒绝（机制我没有独立定位，只报读数）。
 
 ## 6. 超时环境变量的读数（默认 vs 缩短）
 
-| 场景 | SORA_SHELL_VISIBILITY_WATCHDOG_MS | startup-watchdog 报告落盘时刻（相对） |
+| 场景 | SORA_SHELL_VISIBILITY_WATCHDOG_MS | startup-watchdog 报告写出时刻（相对） |
 |---|---|---|
 | Run A 默认 | 未设（默认 20000） | +20.001s（03:22:52.789 → 03:23:12.790） |
 | Run B | 3000 | +3.0s |
@@ -409,7 +409,7 @@ watchdog_verdict(new::) 在同一输入下告警: true
 | 6 | @@ -2047,6 +2062,7 @@ | gui_failure_tests 既有上下文补 granted: false |
 | 7 | @@ -2085,11 +2101,68 @@ | 一条既有断言由「body 状态机还有 owner」改为「有可见 owner 或曾经发布过」；新增 the_report_conclusion_uses_the_same_criterion_as_the_watchdog（含旧判据对照 + 与 watchdog_verdict 的一致性 + granted=true 反向对照） |
 
-范围结论：T4 只落在 **FailureContext / 结论渲染 / granted 填充点 / 相关测试**；**状态机、看门狗判据、窗口探测三片字节级未变**（上表哈希相同），节流（AlertThrottle）、探针（probe_windows/WindowProbe 渲染）、兜底显示、报告落盘/回退逻辑都不在 T4 的 diff 里。hunk 5/6 是既有测试为编译而补字段，断言未被放宽；hunk 7 的那条断言改写是文案变更的必然伴随，其原意（无错误原文 + 未落盘）两条断言都还在。
+范围结论：T4 只落在 **FailureContext / 结论渲染 / granted 填充点 / 相关测试**；**状态机、看门狗判据、窗口探测三片字节级未变**（上表哈希相同），节流（AlertThrottle）、探针（probe_windows/WindowProbe 渲染）、兜底显示、报告写出/回退逻辑都不在 T4 的 diff 里。hunk 5/6 是既有测试为编译而补字段，断言未被放宽；hunk 7 的那条断言改写是文案变更的必然伴随，其原意（无错误原文 + 未写出）两条断言都还在。
 
 ## 10.5 一次真启动 AFTER（SORA_SHELL_VISIBILITY_WATCHDOG_MS=3000 + SORA_DATA_ROOT=仓库内可写）
 
@@ -421,7 +421,7 @@ T=3125ms dlg32770=1  MAIN=ABSENT   DLG: #32770|6033786|vis|623,309,1096,664|早�
 稳态（T=6427ms 起）STEADY_STATE_MAIN_WINDOW=ABSENT（**没有假绿**）
 stderr：[shell] gui-failure reason=body-action:Switch(Main) report=<...>\dist\t5-gui-failure-probe\logs\gui-failure-body-action-switch-main.log
        [shell] gui-failure reason=startup-watchdog report=<...>\dist\t5-gui-failure-probe\logs\gui-failure-startup-watchdog.log
-落盘：1709 B（03:34:27）/ 1659 B（03:34:30，= +3.0s）
+写出：1709 B（03:34:27）/ 1659 B（03:34:30，= +3.0s）
 报告【结论】：从进程启动至今没有任何窗口成功发布过可见 owner：…（与看门狗一致）
 kill 后：POST_KILL_SHELL_ALIVE=0 / python -m sora 残留 0 / webview2 残留 0
 ~~~

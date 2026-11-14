@@ -15,7 +15,7 @@ P-218 给版本历史加了一句**基于事实**的「还有更早的没列出�
 ## 2. 这一片做了什么
 
 - 删掉旧的段落与喂给它的 `identityWindowFull` 计算（`length >= identityLimit` 的猜测）；
-- 两处引用旧 testid 的门改钉**新契约**（`identity-shown`），而不是删掉它们：
+- 两处引用旧 testid 的门改固定**新契约**（`identity-shown`），而不是删掉它们：
   - `test_truncated_lists_disclose.py` 里「版本历史说自己是个窗口」改成断言新行；
   - 钩子账本里 `identity-window-full` 的条目一并移除（钩子已经不存在）；
 - 新门 `tests/test_no_contradictory_disclosures.py`：面板里**不许**再有 `identityWindowFull`、
@@ -34,7 +34,7 @@ P-218 给版本历史加了一句**基于事实**的「还有更早的没列出�
 
 ## 4. 边界（这一片**没有**证明的）
 
-- **门只钉住这一处**：`identityWindowFull` 这个名字与「只显示了最近」这句话；别处若再出现同类矛盾，
+- **门只固定这一处**：`identityWindowFull` 这个名字与「只显示了最近」这句话；别处若再出现同类矛盾，
   门不会知道；
 - **没有在浏览器里看过**：旅程不检查身份历史那一行，本片只有静态门；
 - **删掉的句子没有替代品以外的保护**：如果将来有人重新引入 `length >= limit` 的披露，只要不叫这两个名字，

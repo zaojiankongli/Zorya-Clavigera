@@ -19,7 +19,7 @@ CAS revision 冲突检查，并把解释链写入 `commit_traces`。
 | 11.2 验收项 | 已接通行为与实现入口 |
 |---|---|
 | 注入模块失败不留下半次状态变化 | [commit.py](../../../core/src/sora/cognition/commit.py) `commit_many`：所有 owner 写入共享一个事务和一次 revision，任一步失败整体回滚；测试断言回滚后无 evidence 行、无 revision 递增、无 trace |
-| 并发遗忘、权限收紧或新用户输入使旧 proposal 丢弃或重算 | `commit(expected_revision=...)` CAS：revision 不匹配抛 `CommitConflictError`，旧 proposal 不落库；已有串行化 send/forget 锁仍生效 |
+| 并发遗忘、权限收紧或新用户输入使旧 proposal 丢弃或重算 | `commit(expected_revision=...)` CAS：revision 不匹配抛 `CommitConflictError`，旧 proposal 不写入数据库；已有串行化 send/forget 锁仍生效 |
 | 重试不重复工具副作用 | 工具结果进入认知账本作为证据；`tool_operations` 幂等 key 继续防止重复副作用（有回归测试） |
 | 解释链能说明每项变化的证据、owner 和 revision | `commit_traces` 表每条记录 `(owner, evidence[], change, revision)`；`committer.traces()` 可查询；snapshot 暴露 `cognitive_revision` |
 | 离线与已配置模型走同一状态协议 | 提交逻辑与模型 profile 无关，`_send` 在生成前提交；`offline` 只影响 persona 说明 |

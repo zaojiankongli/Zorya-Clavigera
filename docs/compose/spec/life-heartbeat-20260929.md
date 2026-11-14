@@ -57,7 +57,7 @@ Out: tick 内容（B3 候选生产者 / B4 自主一步）、`soak_run --days`�
 
 | 检查 | 结果 |
 | --- | --- |
-| `uv run pytest -c pytest.ini ../tests/test_life_loop.py` | **9 passed**：开关默认关/严格拼法；tick 在注入时刻执行；8 小时跳变 = 1 次回调 + merged 479；三门各自零执行且恢复后折叠（含「从未执行则 merged=0」的诚实语义）；reason 固定求值序；start/stop 即时取消且 stop 后无 tick；app.py 关停顺序结构钉（stop < gateway.close < dispose_engine） |
+| `uv run pytest -c pytest.ini ../tests/test_life_loop.py` | **9 passed**：开关默认关/严格拼法；tick 在注入时刻执行；8 小时跳变 = 1 次回调 + merged 479；三门各自零执行且恢复后折叠（含「从未执行则 merged=0」的诚实语义）；reason 固定求值序；start/stop 即时取消且 stop 后无 tick；app.py 关停顺序结构固定（stop < gateway.close < dispose_engine） |
 | `uv run python scripts/soak_run.py --messages 12 --interval 0.1 --restart-after 6` | `SOAK_OK`（重启恢复演练，真实 Core 进程 + WS） |
 | `uv run ruff check src ../tests scripts ../scripts` | All checks passed |
 | `eval_all.py --only c3-shared-project-lifecycle` | `EVAL_ALL_OK` |
@@ -66,7 +66,7 @@ Out: tick 内容（B3 候选生产者 / B4 自主一步）、`soak_run --days`�
 测试首版自身两处红：`"on "` 被我写进 falsy 清单而实现按 strip 后判真（决定保留
 strip 宽容、修测试）；8 小时跳变用例把「两次 wake 两次回调」误断成一次（修正为
 断言每次 wake 恰一次回调 + merged 计数）。门禁语义的「从未执行则 merged=0」
-由 gated 用例第一段钉住。
+由 gated 用例第一段固定。
 
 ## [S8] Limitations / not accepted
 
@@ -74,6 +74,6 @@ strip 宽容、修测试）；8 小时跳变用例把「两次 wake 两次回调
   B4 接自主一步）。
 - `SORA_AUTONOMY_ENABLED` 未做 IPC/设置页暴露（等 B4 的产品口径一起做）；
   开关是启动级决定，运行中改环境变量不生效（有意为之）。
-- 关停顺序为结构钉（源码顺序断言），非真实进程注入故障演练；A5 的
+- 关停顺序为结构固定（源码顺序断言），非真实进程注入故障演练；A5 的
   SQLAlchemy CancelledError 清理仍开放（Claude 计划 G10，属 A5 剩余）。
 - 干净机/签名/真模型照旧未验收，本片不改这些边界。

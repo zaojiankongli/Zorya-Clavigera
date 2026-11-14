@@ -23,7 +23,7 @@ updated: 2026-10-22
 
 ## 2. 这一片做了什么
 
-1. **揭盲落盘** ✓：composer 新增 --mapping-out ✓（默认就在表旁边：
+1. **揭盲写入** ✓：composer 新增 --mapping-out ✓（默认就在表旁边：
    <表名>.mapping.json ✓），写 {seed, dataset, profile_ids, mapping{case: {A/B: profile}}} ✓。
    **表里不印答案** ✓——**印了就不算盲评** ✓（审计建议里「表末自动填」那一半**没有做** ✓，
    因为一页纸的距离不算盲 ✓；表末只写**去哪个文件看** ✓）。
@@ -75,7 +75,7 @@ updated: 2026-10-22
   （**证据与三条建议** ✓）
 - 规格：docs/compose/spec/persona-ab-live-20261022.md（**盲评表** ✓）、
   docs/compose/spec/persona-dialogue-quality-20260926.md（**评分表五项** ✓）
-- 存根：core/scripts/compose_persona_review.py（**揭盲落盘 + 表头差量** ✓）、
+- 存根：core/scripts/compose_persona_review.py（**揭盲写入 + 表头差量** ✓）、
   core/scripts/eval_persona_dialogue.py（**_PromptCapture** ✓）、
   core/src/sora/persona/dialogue_eval.py（**summarize_arm_presence** ✓）
 - 汇总：docs/compose/spec/progress-consolidation-20261019.md P-102

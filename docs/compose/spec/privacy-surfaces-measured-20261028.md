@@ -81,6 +81,6 @@ out = _connect(dest, encrypted=_is_encrypted_connection(src))
 - **备份包已补跑加密源那一格**：`uv run pytest ../tests/test_backup_encrypted.py` → **11 passed**，含 `test_the_backup_file_stays_encrypted` 与 `test_an_encrypted_backup_restores_readable_content`。所以「加密源 → 加密备份」本片**亲自跑过**，不再只是引用既有覆盖。~~备份包只在「明文源」上测过~~（下面这条原边界作废）
   与变异覆盖，但**我没有亲自跑**）。
 - **没有测 `config/provider-env.json`**：密钥类走 DPAPI 是有代码依据的，但不是本片读数。
-- **没有测对象仓的读取路径**（能不能解密回来）：只验了落盘无明文。
+- **没有测对象仓的读取路径**（能不能解密回来）：只验了写入无明文。
 - **探针没进门禁**：它依赖手动建库，且写盘行为不幂等，接门需要先设计场景。
 - **无真机**：全部进程内，不涉及界面。

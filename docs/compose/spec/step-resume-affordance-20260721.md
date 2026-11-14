@@ -41,7 +41,7 @@ Core 的重试是**输入冻结的同一步重跑**，**不是**从半截稿接�
 - 真浏览器：inner-space 旅程 **21 步** ✓（多出的那一步：被打断的那一步能再跑一次，而且**不是**
   又没完成）。
 - Core 那一侧本来就有的测试（`tests/test_activity_step_lifecycle.py`、
-  `tests/test_activity_preemption.py`）继续钉着那三条规矩 ✓；`pnpm build` ok ✓。
+  `tests/test_activity_preemption.py`）继续固定着那三条规矩 ✓；`pnpm build` ok ✓。
 
 ## 5. 边界（这一片**没有**证明的）
 

@@ -110,10 +110,10 @@ test_command_surface_inventory: these have a surface AND are classified as no-UI
 test_temp_root: entries create scratch inside the worktree: ['verify_face_shape.py']
 ```
 
-### 7.1 `verify_face_shape.py` 没钉 scratch 根
+### 7.1 `verify_face_shape.py` 没固定 scratch 根
 
 AGENTS 里写明：新增此类脚本要调 `pin_scratch_root()`，否则 `TemporaryDirectory()` 会落进仓库。
-**我漏了。** 已在 `main()` 入口钉上（而不是模块导入时——那样会改掉导入它的测试的 TEMP）。
+**我漏了。** 已在 `main()` 入口固定上（而不是模块导入时——那样会改掉导入它的测试的 TEMP）。
 
 ### 7.2 清单门把「注释里提到命令名」当成了「有界面」
 

@@ -83,7 +83,7 @@ if not new_password:
 同时保住了 IPC 那一层的同类检查，并**给出它存在的理由**：
 `invalid_request`（调用方把字段漏了）和 `vault_error`（保险库拒绝）是**两个不同的答案**，
 调用方能据此分别处理。所以**该检查属于线边界，不属于服务层**——
-新增的 `test_the_ipc_guard_is_distinguishable_from_the_vault_guard` 就是钉这一点。
+新增的 `test_the_ipc_guard_is_distinguishable_from_the_vault_guard` 就是固定这一点。
 
 ## 5. 验证
 

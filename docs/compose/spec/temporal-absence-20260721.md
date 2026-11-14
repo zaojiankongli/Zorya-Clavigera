@@ -30,7 +30,7 @@ temporal-rituals §5（离线与恢复）：「**计算 operational gap**」✓�
 - `tests/test_temporal_absence.py`：**7 项** ✓（**第一次运行没有缺席** ✓；**空隙量得准** ✓；
   **长缺席被说出来** ✓、**短缺席不说** ✓；**那一行不施压也不声称** ✓、**不倾倒** ✓；
   **说过的不会一直说** ✓；装配**登记了这一步** ✓）。
-- `tests/test_prompt_registry.py` **重新钉**过 ✓：新增的这一步**进单子** ✓（不是把栅栏放宽 ✓）。
+- `tests/test_prompt_registry.py` **重新固定**过 ✓：新增的这一步**进单子** ✓（不是把栅栏放宽 ✓）。
 - ruff 全范围 **All checks passed** ✓（0.16.8 ✓，与 `uv.lock` 一致 ✓）；协议**零漂移** ✓。
 - 全量 pytest：**3360 passed, 9 skipped, 2 warnings in 1089.14s (0:18:09)** ✓（exit 0 ✓，在 core/ 下跑 uv run pytest -q，不带路径参数 ✓；总数 3362 → 3369 → 3369 ✓，**没有一项倒退** ✓）。
 

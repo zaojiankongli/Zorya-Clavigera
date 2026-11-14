@@ -54,7 +54,7 @@ UNPINNED e2e_appearance.py / e2e_copresence_shared.py / e2e_life_project.py
          e2e_ui.py / lint_scripts.py / protocol_drift.py / shell_build.py
 ```
 
-**10 个没钉。** 上一回合我给 `shell_cargo_test.py` 补了 pin，但那只是补了
+**10 个没固定。** 上一回合我给 `shell_cargo_test.py` 补了 pin，但那只是补了
 **当时遇到的那一个**。真正的问题是这条路径上的每个调用者都得自己记得，
 而**记不住正是它们的共同特征**。
 
@@ -164,7 +164,7 @@ UUID，**碰巧**没有排成坏顺序。拿它去跑旧代码，**也是绿的*
 所以那条用例什么也没证明。
 
 改成**直接按真实 schema 插入指定的对抗性 id**（`b9f2, 0a17, e4c8`），
-让「按字典序倒排」必然把第一次的 fail 排到第二次，才真正钉住这个 bug。
+让「按字典序倒排」必然把第一次的 fail 排到第二次，才真正固定住这个 bug。
 用例里还加了一条**前提断言**：三行的 `created_at` 必须只有 1 个不同值，
 否则 tiebreak 根本不会触发，用例会因为别的原因通过。
 

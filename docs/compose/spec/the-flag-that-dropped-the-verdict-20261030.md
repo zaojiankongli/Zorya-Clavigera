@@ -61,7 +61,7 @@ if name == "perf_all_quick" and verdict != "fail":
     unverified = count_unverified(REPORT, started_at)
 ```
 
-账目从控制流里拆出来。结论之上多一行（位置规则同 P-286）：
+账目从控制流里分出来。结论之上多一行（位置规则同 P-286）：
 
 ```
 accepted: 1 gate(s) skipped work under --allow-skips (probe_skipping_gate) -- this run did not exercise them
@@ -92,7 +92,7 @@ NEW --allow-skips: exit 0
 ## 6. 回到出发点：`LIGHT ⊆ GATES`
 
 `--light` 那句数的是 `GATES` 减 `LIGHT`，所以 `LIGHT` 必须是 `GATES` 的子集。
-今天靠 `LIGHT = [GATES[0]]` 的位置关系为真，**没有任何断言**。新门把它钉住，并要求 `LIGHT` 非空。
+今天靠 `LIGHT = [GATES[0]]` 的位置关系为真，**没有任何断言**。新门把它固定住，并要求 `LIGHT` 非空。
 
 ## 7. 门
 

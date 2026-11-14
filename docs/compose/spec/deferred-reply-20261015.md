@@ -222,12 +222,12 @@ pending 行 ∧ 该会话没有在跑的回合」时，按会话交付一轮：
    就已被 `mark_messages_delivered` 翻成 `complete`——于是同一条留言既在
    组合 `user_text` 里、又作为裸历史行再出现一次。修法：`_send` 把 pending
    行 id 集合作为 `history_exclude_ids` 传进 `_run_stream` →
-   `_run_stream_body`，构造历史视图时排除；钉在
+   `_run_stream_body`，构造历史视图时排除；固定在
    `test_delivered_rows_go_into_the_turn_not_the_history`。
 2. **壳的停止按钮被停车 ack 擦掉**：`conversation.ack` 分支原来无条件
    `activeRunId.value = runId ?? null`；停车 ack 不带 run_id、而停车刻意
    不取消在跑的回合——正在流式的那一轮会因此失去「停止回应」。修法：
-   `if (runId) activeRunId.value = runId;`；钉在
+   `if (runId) activeRunId.value = runId;`；固定在
    `test_shell_keeps_the_stop_button_and_labels_the_parked_row`。
 
 另有一处规格笔误：重启恢复的真实方法名是
@@ -247,7 +247,7 @@ deferred 行，重启安全的前提成立）。
 - 另加：`test_flush_waits_while_still_busy`、
   `test_flush_skips_a_conversation_with_a_turn_in_flight`（防重入）、
   `test_flush_delivers_each_conversation_once`（多会话 FIFO）、
-  `test_delivered_rows_go_into_the_turn_not_the_history`（缺陷 1 的回归钉）
+  `test_delivered_rows_go_into_the_turn_not_the_history`（缺陷 1 的回归固定）
 
 **本地验收命令（待跑，读数贴回本片）**
 
@@ -263,7 +263,7 @@ uv run python scripts/e2e_ui.py        # 协议/壳改过
 ## 7. Verification（2026-10-16 补跑）与两处真缺陷
 
 本片原先停在「code-complete; local gate run pending」。补跑时抓出**两处真缺陷**，
-均已修并钉住：
+均已修并固定：
 
 ### 7.1 夜间停车走网桥被报成 `interrupted`（409）——生产缺陷
 
@@ -274,7 +274,7 @@ fail-soft `except Exception` 吞成 `stop_reason="interrupted"` → HTTP **409**
 修法（网关侧适配，`runs.py` 未动）：判 `started.get("deferred")` → 持久化 `deferred`、
 线上映射成 `202 pending`。持久化写 `deferred` 而非 `pending` 是**防呆关键**：它不在
 `gateway/store.py` 的 `recover()` 重标集合 `('pending','running','cancelling')` 里，
-所以重启不会把它改回 interrupted。钉在
+所以重启不会把它改回 interrupted。固定在
 `test_gateway.py::test_parked_message_is_accepted_deferred_not_interrupted`（用显式 `busy`
 override，不读墙上时钟）。
 
@@ -283,7 +283,7 @@ override，不读墙上时钟）。
 `deferred_messages` 用 `ORDER BY created_at, id` 排队，而 `created_at` 微秒并列时
 次级键 `id` 是**随机 UUID4** → 用户在同一微秒发出的两条留言，**交付顺序可能颠倒**。
 改为 `ORDER BY created_at, rowid`（`rowid` 是插入序的准确表达），并新增
-`test_same_microsecond_parked_rows_keep_arrival_order`（把两行 `created_at` 钉成相同、
+`test_same_microsecond_parked_rows_keep_arrival_order`（把两行 `created_at` 固定成相同、
 并故意让 id 序与到达序相反，负对照 `assert second < first` 写进用例本身）。
 
 ### 7.3 门

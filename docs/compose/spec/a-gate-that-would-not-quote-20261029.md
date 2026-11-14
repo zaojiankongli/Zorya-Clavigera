@@ -64,7 +64,7 @@ and every journey were NOT run.
 ```
 
 `verdict_marker` 从 `structure_only: bool` 改成 `tier: str`（`light` / `structure` / `full`），
-**三档三个标记**，并有三条断言钉住「谁都不许借全绿的字」。
+**三档三个标记**，并有三条断言固定「谁都不许借全绿的字」。
 
 ## 4. 上一轮那六条旅程的稳定性（补测）
 
@@ -83,5 +83,5 @@ $ for i in 1..3; for s in busy float goal copresence_shared skills qq_pairing; r
   「lint 通过」这件事。
 - **`--fast`（只跑 GATES、不跑旅程）仍然打全绿标记**：**我没有改它**——它跑的是 15 道门，不是 lint；
   **但它同样不跑 13 条旅程**，这一点**仍然是「全绿」这个词的边界**。
-- **失败的门的 `gate_seconds` 只在写日志时记录**：跑成功的门不落盘，**所以历史耗时无法回看**。
+- **失败的门的 `gate_seconds` 只在写日志时记录**：跑成功的门不写磁盘，**所以历史耗时无法回看**。
 - **agnes 生成仍 503 队列满**；**音频路线仍等你的决定**。

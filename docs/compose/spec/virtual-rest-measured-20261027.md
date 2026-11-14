@@ -85,7 +85,7 @@ activity_model_step.py: return False    # ModelStepExecutor（欠一份草稿，
 ## 7. 让这个事实不会过时：一道「会过期」的测试
 
 一份「我量过了，生产里没有执行器声明不产出」的文档，**明天就可能变成假的**。
-所以把它钉成 `tests/test_virtual_mode.py::test_no_shipped_executor_declares_a_rest_step`：
+所以把它固定成 `tests/test_virtual_mode.py::test_no_shipped_executor_declares_a_rest_step`：
 扫描 `sora.application` 里所有定义了 `produces_nothing` 的类，任何一个返回 True 就红。
 
 这道测试**存在的目的就是有一天变红**，而不是给缺口盖章。谁真的做了休息执行器，

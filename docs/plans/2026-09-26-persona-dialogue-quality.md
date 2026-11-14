@@ -142,7 +142,7 @@ class PersonaProfileRegistry:
 **Step 3: 重构现有装配**
 
 - 将目前 `identity/style/agreements/current_state` 的文本迁入 `conversation-v1`；
-- `offline` 仍是运行模式，不拆成另一个人格；
+- `offline` 仍是运行模式，不分成另一个人格；
 - `PersonaSlots.to_prompt()` 按 registry 的稳定 order 渲染；
 - `persona_summary()` 增加 `profile_id`/`profile_version`；
 - 当前人格硬约束原样保留：未配置能力明说没有、不把离线说成云模型、不伪造 Shared Episode；
@@ -359,7 +359,7 @@ uv run python scripts/e2e_memory.py
 
 - [ ] `run.preparation` 已接入真实运行时并有回归测试；
 - [ ] Persona registry、dataset parser、evaluator 和 diagnostic registry 均为静态 allow-list；
-- [ ] 简单回复不被强制拆段，多点问题有独立质量指标；
+- [ ] 简单回复不被强制分段，多点问题有独立质量指标；
 - [ ] 离线 contract evaluator 全绿；
 - [ ] Provider 评测只有显式 opt-in，且请求预算先于网络；
 - [ ] 盲评 artifact 已生成，人工自然度结论单独记录；

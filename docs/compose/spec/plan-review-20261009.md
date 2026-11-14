@@ -121,7 +121,7 @@ IPC+UI）；E10 场景驱动器 + 防化石烟测；E12 本地 pre-push 门（�
 CI）；E13 轻量快照整理。集成长尾如实记录：① pytest rootdir 陷阱在
 定向回归复现一次（`-c pyproject.toml` 修）；② E11 批量替换曾弄坏
 import 尾逗号（3 收集错误当场修）；③ E12 裸 bash 在 pytest subprocess
-解析到 WSL 启动器（测试钉 Git Bash 路径）。全量 pytest 最终轮
+解析到 WSL 启动器（测试固定 Git Bash 路径）。全量 pytest 最终轮
 **1879 passed / 10 skipped / 3 xfailed**（波次一基线 1809 + 70，含 E12
 hook 测试与 1 个 Git-Bash 路径 skip），eval_all 827 cases 0 failed，
 perf_all 完整档 25 步 OK、quick 档收尾复跑 OK。H 类（D4/F1/F2/H5）一项未动，不以 mock

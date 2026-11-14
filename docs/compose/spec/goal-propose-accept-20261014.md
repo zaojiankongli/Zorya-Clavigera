@@ -53,7 +53,7 @@ outcome-states 切片起记录在案：candidate/accepted 在 `GOAL_STATUSES`
 
 ## 4. 不做
 
-- **四条件只装可检查的一条**：允许范围/有资源/不冲突无机器落点，不
+- **四条件只装可检查的一条**：允许范围/有资源/不冲突无机器承载，不
   假装。
 - **create_goal 快路径不动**：直建 active 仍是 §16 首版口径，
   criteria=NULL 诚实表示「从未问过」。
@@ -125,8 +125,8 @@ outcome-states 切片起记录在案：candidate/accepted 在 `GOAL_STATUSES`
 - **CommandType 手滑 title-case**：`GOAL_PROPose_*` 写了两次才改对，
   grep 验证后收工——协议常量改完要回读一遍。
 - **shape pin 迁入共享 helper**：test_goal_tree/test_goal_owner 两处
-  结构 pin 原钉在 create_goal 源码上，校验收进 `_check_goal_shape` 后
-  自然转红——pin 跟着承重代码走，两处都改为钉 helper 并断言两入口
+  结构 pin 原固定在 create_goal 源码上，校验收进 `_check_goal_shape` 后
+  自然转红——pin 跟着承重代码走，两处都改为固定 helper 并断言两入口
   都调它。
 
 ### 6.5 末道门

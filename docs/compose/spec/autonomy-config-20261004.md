@@ -98,7 +98,7 @@ tick 还用旧对象——R10 的「诊断面撒谎」换一种方式复活）�
 
 ## [S5] Evaluation dataset and gates
 
-无新数据集。行为由 `tests/test_autonomy_config.py` 钉住：折叠/继承/重启持久、
+无新数据集。行为由 `tests/test_autonomy_config.py` 固定：折叠/继承/重启持久、
 非法值 fail-closed（含 start==end 的空窗拒绝）、WS 往返 + 状态一致、
 env 变更后 status 不动（R10 反证模式）、启用恰好启动一次心跳、
 禁用抢占在飞步骤（interrupted + 预算 unknown + 项目 active）、
@@ -125,7 +125,7 @@ env 变更后 status 不动（R10 反证模式）、启用恰好启动一次心�
 
 全量 pytest 见当日工作日志。
 
-| 全量 `uv run pytest -q` | **1680 passed / 0 failed / 9 skipped / 3 xfailed**（首跑 1 failed 为 `test_life_loop` 结构钉子的旧启动条件字面量，随语义更新后复跑全绿） |
+| 全量 `uv run pytest -q` | **1680 passed / 0 failed / 9 skipped / 3 xfailed**（首跑 1 failed 为 `test_life_loop` 结构固定点的旧启动条件字面量，随语义更新后复跑全绿） |
 | `shell_build.py` / `e2e_memory.py`（协议变更约定） | `SHELL_BUILD_OK` / `SHELL_E2E_OK`（真实 Core + WS，11 步） |
 
 ## [S8] Limitations / not accepted

@@ -84,7 +84,7 @@ N. vault = Vault(...); VaultService(vault); startup_unlock()   <- 密钥在这�
 - `test_a_deferral_is_recorded_as_deferred_not_as_failed`（staged_conversion）：
   无钥匙时 `deferred is True`、记录里 `deferred is True`、`converted is False`、
   有原因、**标记仍在**（请求没丢）。
-- `tests/test_conversion_boot_ordering.py` 3 项：**把根因钉进测试**——
+- `tests/test_conversion_boot_ordering.py` 3 项：**把根因固定进测试**——
   `apply_pending_conversion` 必须早于 `VaultService(...)`（这正是隐私限制的来源）
   且早于 `create_engine`；deferral 原因必须点名"at startup"。
   **若将来有人重排、让隐私转换变得可行，这些测试会告诉他要重新测量**，

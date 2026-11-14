@@ -153,7 +153,7 @@ build_omni()：settings 缺一即 Disabled
 ## 7. 细化实现计划（[S2]，逐文件；2026-10-11 用户确认「都做」后定稿）
 
 模型来源决策（用户口径）：**一切由配置决定**——`SORA_MODEL_PROFILE=omni-compatible`
-+ `SORA_OMNI_BASE_URL/MODEL/API_KEY/VOICE`（env>provider-env.json，DPAPI 落盘，
++ `SORA_OMNI_BASE_URL/MODEL/API_KEY/VOICE`（env>provider-env.json，DPAPI 加密后写入磁盘，
 Rust 白名单注入）。指向 DashScope/OpenAI/任意兼容网关都可以，切换=换配置不改代码。
 决策模型（Clef/Jev 类）已在 ports/decision.py 独立端口，与本片互不占用。
 
@@ -206,7 +206,7 @@ Disabled 不连接；编排测试（RecordingModel 双形状）断言 delta done
    - `OmniRealtimeConnector`：工厂+健康（连接失败→不可用，不伪装）
 2. IPC：`voice.omni.start/send_audio/interrupt/close`（CommandType+
    protocol envelope.ts 同步；事件经既有 emit 广播 `voice.state`）；
-   transcript 确认后走**既有** conversation.send 落库（Omni 不直接写库
+   transcript 确认后走**既有** conversation.send 写入数据库（Omni 不直接写库
    ——Core 像消费键盘输入一样消费确认的 transcript）。
 3. 工具提议（规格事件面有 tool proposal）：阶段二先**不开**——WS 会话里
    出现工具调用事件时记 usage/日志并跳过，不冒充支持（诚实边界写进
@@ -224,14 +224,14 @@ P1 全绿（含全量）→ 提交 → P2 全绿（含全量+pnpm build）→ �
 ## 8. 实现记录与验证（[S3]/[S4]，2026-10-11）
 
 P1（chat 形态）与 P2（Realtime WS）同批完成，§7 的文件清单全部落地，
-外加实现中发现并修掉的一个真缺陷与两处钉子更新：
+外加实现中发现并修掉的一个真缺陷与两处固定点更新：
 
 - **壳侧双重包装缺陷（实现中发现）**：首版直接复用 `playPcmAudio`，
   它会把字节当裸 PCM 再包一层 WAV 头——omni 返回的已是完整 WAV，
   双重包装必然损坏。新增 `appendEncodedUtterance`/`playEncodedAudio`
   （与既有生命周期完全一致：analyser 口型、playback generation、
   barge-in），omni 路径播编码字节不再包头。
-- **钉子更新两处**：`test_active_run_protocol` 壳侧 done 分支形状钉
+- **固定点更新两处**：`test_active_run_protocol` 壳侧 done 分支形状固定
   （`if (p.done)` 由单行改块形式，语义不变）；协议 envelope 由
   `scripts/generate_protocol.py` 重新生成（voice.omni.* 四命令）。
 - **P2 实现细节**（§7 之外的自由度记录）：`update_context` 用
@@ -255,7 +255,7 @@ P1（chat 形态）与 P2（Realtime WS）同批完成，§7 的文件清单全�
   统一认知抽取（_commit_user_turn）+ H3 围栏清洗 + conversation.message
   广播，但**绝不启动模型流**；session 暴露 `_assistant_done`/
   `_assistant_transcript` 交换边界（response.created 复位、transcript
-  done 置位）。新增测试 4 条（落库+抽取+零模型调用/空输入拒绝/围栏
+  done 置位）。新增测试 4 条（写入数据库+抽取+零模型调用/空输入拒绝/围栏
   清洗/done 边界），全量 **1931/10/3**。
 - **未做实测（如实）**：真实 DashScope/OpenAI/GLM 端点冒烟——等用户配
   key；[S7] 人工清单模式（同 11.7 ASR）。fixture 调试中发现并修正过

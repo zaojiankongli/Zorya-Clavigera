@@ -10,7 +10,7 @@ implementation-state: verified-full-suite
 
 使用者在 2026-10-15 对「感觉还是差点意思」给出的答案是四个字：
 **「就是按照人来做 能明白吗？」**——她要的不是更多功能，而是**一个有自己时间线
-的人**：你发的消息进入的是她的生活，不是触发一次接口调用。当面把它拆成四块
+的人**：你发的消息进入的是她的生活，不是触发一次接口调用。当面把它分成四块
 行为（永远秒回 / 每条必回每次一大段 / 没有「过后自己想起来」 / 回复零延迟），
 使用者选择 **D：A→B→C 全做**——A 作息慢回、B 打字节奏 + 分条、C 不必每条都秒回。
 
@@ -27,7 +27,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 
 - 「就是按照人来做 能明白吗？」（2026-10-15）
 - 选项 D 原文：A 作息慢回（睡觉/休息时段不秒回，按她的作息在醒来后交付；白天回复
-  也带自然停顿）、B 打字节奏 + 分条（先显示「正在输入…」，回复拆成 1–3 条短句、
+  也带自然停顿）、B 打字节奏 + 分条（先显示「正在输入…」，回复分成 1–3 条短句、
   间隔几秒依次出现，长度随她的状态变化）、C 不必每条都秒回（她可以晚一点再回、
   可以只回一句、可以当时没回过后自己想起来）。
 
@@ -39,7 +39,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
   `busy` override：凌晨三点她照样秒回，周末也一样。
 - `runtime/runs.py::_run_stream_body` 一条流 → 一条 assistant 行 → 一个气泡；
   从第一个 delta 到 `done` 中间没有停顿，也没有「她在打第二句」的中间态。
-- `persona/registry.py::STYLE_TEXT` 只说「想说的不止一件事时拆成 2~3 个自然段，
+- `persona/registry.py::STYLE_TEXT` 只说「想说的不止一件事时分成 2~3 个自然段，
   段与段之间空一行」——本质还是一封信，而不是几条消息。
 
 ## 3. 契约
@@ -62,7 +62,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 - 交付触发不变：清理 override、30 秒 pump、启动一次、下一次自由发送。
 - **词汇纪律**：不发明身体（不写「睡 / 醒」），只写「不在 / 回来看到」——
   与 SELF_LIFE 的「我不一直在」同一套语言。`tests/test_reply_hold.py` 用源码
-  fence 把这条钉住。
+  fence 把这条固定。
 
 ### 3.2 B 打字节奏 + 分条
 
@@ -75,7 +75,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 - **运行时**：`RunController` 新增 `burst_pause_s=1.2`、`burst_long_pause_s=8.0`；
   模型文本先过 `_burst_feed`：`_BURST_SPLIT_RE` 切出 `§` / `§§`，
   分隔符可能是跨 chunk 的（半截尾巴用 `_BURST_HOLD_RE` 扣住，形状像标记的
-  残片在收尾时被丢弃，**标记本身从不落盘、不进气泡**）。
+  残片在收尾时被丢弃，**标记本身从不写磁盘、不进气泡**）。
 - 每条气泡是**一行 assistant 消息**：下一条先插一条空内容的 `streaming` 行并
   发 `conversation.message`（壳显示「正在输入…」），等完她的节拍
   （`§§` 用长停顿；节拍从气泡出生起算）才开始填字。壳的 delta/message 处理
@@ -108,7 +108,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
   仍是一条一条列）。
 - 不改 `conversation_send` 的公开形状；ack 仍只多一个 `reason`（壳不再记住或显示它）。
 - 不新增事件类型、不新增表、不新增迁移。
-- 不给提示词注入任何实时时钟（`test_prompt_stability.py` 钉住）。
+- 不给提示词注入任何实时时钟（`test_prompt_stability.py` 固定）。
 
 ## 4. 需求 → 用例
 
@@ -120,7 +120,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 | R4 | busy override 仍是 hold 且不发明结束时间；其它 override 不是 hold | `::test_busy_override_holds_without_inventing_an_end`、`::test_other_overrides_are_not_holds` |
 | R5 | 词汇纪律（不发明身体）与壳文案 | `::test_hold_vocabulary_stays_about_presence` |
 | R6 | `§` 分条：两条消息、两个气泡、一条证据 | `test_reply_burst.py::test_a_separator_splits_the_reply_into_bubbles` |
-| R7 | 分隔符跨 chunk 也切得开、标记不落盘 | `::test_a_separator_split_across_chunks_still_splits` |
+| R7 | 分隔符跨 chunk 也切得开、标记不写磁盘 | `::test_a_separator_split_across_chunks_still_splits` |
 | R8 | 节拍：下一条要等（`§` 短、`§§` 长） | `::test_the_next_bubble_waits_her_beat`、`::test_the_long_marker_takes_a_wider_pause` |
 | R9 | 单条回复逐字节不变；尾随分隔符不留空气泡 | `::test_a_reply_without_separators_is_one_message`、`::test_a_trailing_separator_does_not_leave_an_empty_bubble` |
 | R10 | 壳：正在输入… / 语音按顺序排队 | `::test_the_shell_labels_a_reply_that_is_still_being_typed`、`::test_the_shell_plays_bubbles_of_one_run_in_order` |
@@ -159,7 +159,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 ## 7. Verification（2026-10-16 补跑）与两处真缺陷
 
 本片原先停在「code-complete; local gate run pending」（写入时环境没有 shell）。补跑时抓出
-**两处真缺陷**，均已修并钉住：
+**两处真缺陷**，均已修并固定：
 
 ### 7.1 提示词变长把用户记忆挤出了窗口（本片引入的回归）
 
@@ -200,7 +200,7 @@ LIFE-04 转红——**她多说了几句，就记不住用户说过的事**。�
 
 **未跑（如实记录，不冒充）**：`perf_all.py` 完整 25 步、`eval_all.py`、`cargo test`、
 真机/真模型/签名/冻结。产品默认仍是 `ReplyPacing.human()`（`holds=True`）；e2e/soak/gateway
-里钉 `SORA_PACING=off` 只为**时间无关性**，停车路径另有三处专门覆盖
+里固定 `SORA_PACING=off` 只为**时间无关性**，停车路径另有三处专门覆盖
 （`test_reply_hold.py` / `test_deferred_reply.py` /
 `test_gateway.py::test_parked_message_is_accepted_deferred_not_interrupted`），不是把产品行为关掉。
 
@@ -215,7 +215,7 @@ LIFE-04 转红——**她多说了几句，就记不住用户说过的事**。�
 例外按钮排）临时换回 HEAD 版本 → `e2e_memory` **13/13 全绿**；换回工作区版本立刻复现。
 实测关键数字：`send 底部 = 724 + 卡高`，`nav 顶部 = 783` → 卡必须 ≤59px，而
 **HEAD 的卡是 58px，旧绿只赢了 1px**。根因是上一片为「空态开场建议」加的
-`.chat-log { min-height: 176px }` **无条件**生效，把 composer 钉在 log 末尾。
+`.chat-log { min-height: 176px }` **无条件**生效，把 composer 固定在 log 末尾。
 
 修法两处协同（见 `mobile-390-starter-clipping-20261013.md` 的既有教训——落在持有元素的组件里）：
 卡片 ≤700px `max-height:56px` + 内部滚动（卡从此不能移动 composer），并把 176px 下限用

@@ -1,6 +1,6 @@
 ---
 feature: verify-tree-stops-lying
-status: 已修复并复测（P-286：两处「看着绿」已钉住；视觉审查第一次真的做了）
+status: 已修复并复测（P-286：两处「看着绿」已固定住；视觉审查第一次真的做了）
 updated: 2026-10-27
 ---
 
@@ -83,7 +83,7 @@ if "STALE ARTIFACTS" in stdout:          # ← 永远到不了
 「检查查的是过期的字节」在输出里**长得一样**——而后者会让整份读数作废。
 
 判读现在是 (returncode, stdout) 的纯函数，**过期那一级放最前**，
-由 `tests/test_verify_tree_gate.py` 的负对照钉住（旧顺序下那条断言必然红）。
+由 `tests/test_verify_tree_gate.py` 的负对照固定住（旧顺序下那条断言必然红）。
 
 ## 4. 首次真的做了视觉审查（历次切片的边界在此收掉一部分）
 

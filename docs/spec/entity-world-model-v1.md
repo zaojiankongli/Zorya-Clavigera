@@ -12,7 +12,7 @@ Entity Registry 只回答：
 
 > 当前文本、事件和记忆里提到的东西，是否是同一个实体？
 
-它拥有实体 ID、别名、合并、拆分和提及解析。
+它拥有实体 ID、别名、合并、切分和提及解析。
 它不拥有关于实体的事实；事实、信念和关系仍由 Memory 等模块拥有。
 
 ## 2. Entity
@@ -154,7 +154,7 @@ EventEntity 只提供稳定引用，不保存另一份自由文本“真相”�
 ## 8. Memory Assertion 的时间视图
 
 Entity Registry 不创建或写入独立 Claim。下列结构是 Memory Assertion 的统一领域结构；
-本模块只负责其中实体引用的解析、合并和拆分，并生成只读 WorldView projection。
+本模块只负责其中实体引用的解析、合并和切分，并生成只读 WorldView projection。
 
 ```text
 claim_id
@@ -262,7 +262,7 @@ explain_entity(entity_id)
 ## 14. 失败模式
 
 - 同名人物经历串联。
-- 错误合并后无法拆分。
+- 错误合并后无法切分。
 - 将私人信念当公共事实。
 - 创作人物和现实人物共用 ID。
 - 把事件摘要当第二份事实权威。

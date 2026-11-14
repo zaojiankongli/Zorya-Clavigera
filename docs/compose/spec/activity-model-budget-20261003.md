@@ -91,7 +91,7 @@ if provider_status["chat"] == "configured":
 ```
 
 没配 Provider 时 `story`/`reading` **压根没有注册**，`normalize` 直接
-`unknown activity kind`。测试通过数 `model.calls` 而不是信任一个标志来钉这一点。
+`unknown activity kind`。测试通过数 `model.calls` 而不是信任一个标志来固定这一点。
 
 ### 配置
 

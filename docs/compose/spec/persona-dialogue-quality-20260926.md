@@ -16,7 +16,7 @@ commits: working tree (uncommitted at time of writing)
 
 - 先写 4 个失败测试（准备阶段未被观察/取消留尾/准备失败无 trace/模型错误单 trace），
   确认在旧实现下如预期失败，再做最小实现。
-- `RuntimeTimingRecorder` 新增 `attach_run_id()`（run 行落库后绑定，首个生效）；
+- `RuntimeTimingRecorder` 新增 `attach_run_id()`（run 行写入数据库后绑定，首个生效）；
   `_send` 在准备前创建 recorder，`run.preparation` 包住用户消息/run/占位/回合事件/
   evidence/认知提交/共同经历提交；同一 recorder 传入 `_run_stream`，**一个回合只发布
   一份 trace**；准备失败发布 error trace 后沿原错误路径抛出；取消/异常不留未结束
@@ -64,7 +64,7 @@ commits: working tree (uncommitted at time of writing)
 - **预算先于网络**：`--max-requests N` 在任何请求前做算术检查（case × 2 profiles），
   超限输出 `PROVIDER_BUDGET_FAIL` + `SKIP PROVIDER_BUDGET`、exit 2，零网络；
   未配置输出 `PERSONA_DIALOGUE_PROVIDER_SKIPPED`、exit 0，零网络。
-  两路都有 subprocess 测试钉住（`test_persona_provider_budget.py`）。
+  两路都有 subprocess 测试固定（`test_persona_provider_budget.py`）。
 - `compose_persona_review.py`：读取 provider 产物 → 随机化变体顺序（带 seed）→
   输出本地盲评 markdown（评分表：自然度/情绪承接/回答完整性/边界诚实/分段合适度；
   揭盲表留白）。评分结果永远不伪装成自动 gate。
@@ -74,7 +74,7 @@ commits: working tree (uncommitted at time of writing)
 ## Task 5 — 语音验收与体验保护 ✅（自动化部分）
 
 - 自动化契约矩阵已有测试覆盖（三态 Provider 状态、`voice.speak` 音频契约、
-  disabled 不假装出声、DPAPI 落盘、MiMo 适配器 Mock 分层）——已在
+  disabled 不假装出声、DPAPI 加密后写入磁盘、MiMo 适配器 Mock 分层）——已在
   [persona-voice-acceptance-20260926](persona-voice-acceptance-20260926.md) 列成矩阵。
 - 诚实缺口：壳层播放行为（历史不重播/新回合停播/错误占位不朗读/单 owner）在
   `useCompanion.ts`/`speak.ts` 实现，但 shell 无 vitest 基建，**无浏览器端单测**，

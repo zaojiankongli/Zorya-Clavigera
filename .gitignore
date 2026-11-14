@@ -77,3 +77,14 @@ core/tmp*
 # out of the index is enough -- deleting them is a cleanup, not a requirement.
 /$null
 core/uv-*.lock
+
+# Archify 生成产物（架构图 HTML 与其回执 JSON，2026-11-04）：工具写出的
+# candidate/delivery/browser-check 等回执携带本机绝对路径，且每次重新生成
+# 都会漂。架构设计以 docs/spec 下的文档为准，产物留在工作区不入库。
+.archify/
+
+# Live2D 模型画廊（2026-11-14）：models 与 .sources 里是下载来的第三方模型
+# 资产与缓存，单个模型几 MB 到几十 MB，仓库里不放这些字节；需要时用
+# tools/live2d-gallery/scripts/fetch_sources.py 重新获取。页面与脚本入库。
+tools/live2d-gallery/models/
+tools/live2d-gallery/.sources/

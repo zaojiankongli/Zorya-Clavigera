@@ -22,7 +22,7 @@ baseline: HEAD 0570312 + 本片改动
 - 三个挂点：`before-swap`（候选已写、活库未动）、`after-swap`（已替换、sidecar 未删）、
   `after-adopt`（adopt 成功、marker 未消费）；
 - **生产不可触发**：变量不在 shell 的 `PROVIDER_ENV_ALLOWLIST` 里，用户配置注入不进来；
-  `tests/test_conversion_crash_hooks.py` 同时钉住「不在白名单」「三个调用点顺序正确」
+  `tests/test_conversion_crash_hooks.py` 同时固定「不在白名单」「三个调用点顺序正确」
   （`after-swap` 必须在 replace 之后、sidecar 删除之前）。
 
 ## 3. 验证脚本与读数

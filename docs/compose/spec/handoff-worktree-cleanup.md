@@ -136,9 +136,9 @@
   这是兜底，不是修复：真正的修复要么让 `%TEMP%` 根允许子进程建文件，
   要么让测试与测量入口显式指定临时根。
 
-## 那条一直红的门：落点订正
+## 那条一直红的门：位置订正
 
-旧写法「保留策略在 50k 积压下失败」把落点写错了。抛 `SQLITE_CANTOPEN` 的语句
+旧写法「保留策略在 50k 积压下失败」把位置写错了。抛 `SQLITE_CANTOPEN` 的语句
 `UPDATE reflections SET status = 'invalidated' WHERE rowid > :first` 是**测试自己的夹具行**
 （`tests/test_perf_hotpaths.py:693`，用来把 16,667 行标成被遗忘的行），
 此时 `RetentionStore.apply_retention()` 还没被调用——被测代码一行都没跑。
@@ -211,7 +211,7 @@
 
 写第三条断言时先错过一次：最初的版本用 `:memory:` 连接 + `PRAGMA temp_store=FILE` +
 临时表，负对照下**照样绿**——`PRAGMA database_list` 显示这种连接的 temp 槽位文件名为空，
-根本没落盘，于是那条守卫是装饰。改成直接在被拒目录里建文件才会红。
+根本没写出，于是那条守卫是装饰。改成直接在被拒目录里建文件才会红。
 
 `ruff check src ../tests scripts ../scripts` 通过（改完 E501 两次超标也一并修掉）。
 
@@ -229,7 +229,7 @@
 
 仍未覆盖的：`scripts/loop_lag.py` 不在 `perf_all.py` 的 registry 里（上一节就记着这条），
 所以单独裸跑它时仍会撞上同一个临时根问题；栅栏只装在了两个门禁入口（`tests/conftest.py`
-与 `perf_all.py`）。给它加门要动 registry 与钉 registry 计数的测试，不该在收尾这一轮顺手做。
+与 `perf_all.py`）。给它加门要动 registry 与固定 registry 计数的测试，不该在收尾这一轮顺手做。
 
 
 

@@ -56,12 +56,12 @@ perf_all 已是 25 成员的门，但它只在人记得时手动跑。ui.e2e 在
   AGENTS.md 开发命令首行安装约定。
 - 测试 `tests/test_install_hooks.py` 2 项：安装器幂等（两遍运行第二遍
   "already up to date"、字节一致）；hook 脚本 bash 语法检查。
-- 过程坑（如实记录，测试注释已钉）：裸 `bash` 在 pytest subprocess 里
+- 过程坑（如实记录，测试注释已固定）：裸 `bash` 在 pytest subprocess 里
   解析到 `C:\Windows\System32\bash.exe`（WSL 启动器，拒收 Windows 路径
   → returncode 1），而终端里 `which bash` 给 Git Bash——PATH 顺序因
-  调用环境而异。修法：测试显式钉 Git Bash 已知路径，找不到则 skip
+  调用环境而异。修法：测试显式固定 Git Bash 已知路径，找不到则 skip
   （诚实降级，不假装覆盖没装 Git 的机器）。
-- 门（实际执行）：定向 1 passed / 1 skipped（skip 即上述路径钉的
+- 门（实际执行）：定向 1 passed / 1 skipped（skip 即上述路径固定的
   语义）；ruff 全绿（install_hooks.py 进 scripts lint 范围）；
   `bash -n` 直跑 exit 0。全量 pytest 见波次二收尾轮（+2 测试）。
 - 边界重申（[S4]）：本仓库当前无远端，hook 的实际触发频率取决于

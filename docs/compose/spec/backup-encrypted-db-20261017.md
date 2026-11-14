@@ -81,7 +81,7 @@ def _connect(db_path: Path) -> sqlite3.Connection:
 
 新增 `tests/test_backup_encrypted.py`（6 项，`SORA_DB_KEY` + 真 SQLCipher 库）：
 
-| 测试 | 钉住的事实 |
+| 测试 | 固定的事实 |
 |---|---|
 | `test_create_backup_works_on_an_encrypted_database` | 备份按钮在 vault 下不是死的 |
 | `test_the_backup_file_stays_encrypted` | 备份**仍是密文**，且无 key 读不出 |
@@ -139,9 +139,9 @@ unlocked: ...`），让「还没做」不再看起来像「功能坏了」。
 
 ### 5.2 验证
 
-`tests/test_backup_encrypted.py` 增到 **9 项**，其中 3 项钉这条：
+`tests/test_backup_encrypted.py` 增到 **9 项**，其中 3 项固定这条：
 
-| 测试 | 钉住的事实 |
+| 测试 | 固定的事实 |
 |---|---|
 | `test_a_staged_restore_defers_while_the_vault_is_sealed` | sealed 时**不消费** marker |
 | `test_the_deferred_restore_lands_once_the_key_is_available` | 下次启动**真的补上**（另一半，缺了就是"永远不做"换了种说法） |

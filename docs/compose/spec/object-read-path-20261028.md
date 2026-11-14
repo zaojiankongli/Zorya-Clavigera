@@ -8,7 +8,7 @@ updated: 2026-10-28
 
 ## 1. 起点
 
-P-302 量到敏感对象落盘是 AES-GCM 密文（`plaintext_on_disk: false`），但**没量读路径**。
+P-302 量到敏感对象写入是 AES-GCM 密文（`plaintext_on_disk: false`），但**没量读路径**。
 三件事因此悬着：
 
 1. `open_bytes` 真能解密回原字节吗？

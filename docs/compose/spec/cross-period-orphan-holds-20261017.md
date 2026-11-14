@@ -116,7 +116,7 @@ attempt id 不按天命名空间（是 uuid 或 `chat:{turn}:{round}`），同�
 于是补 `test_stranding_spans_periods_are_reported_separately`，
 并发现两件事：
 - `reconcile(attempt_id=...)` 的查询**不带 period 过滤**，所以一次调用就清掉
-  该 id 的**所有**周期——这条也值得钉住；
+  该 id 的**所有**周期——这条也值得固定；
 - 写测试时第一次调用直接撞了 `reservation_id` 主键，因为我的 helper 用
   `attempt_id + dimension` 造 id；**跨周期重复 attempt 必须把 period 也放进 id**。
   这个报错本身反过来证明了"同一个 attempt 跨周期"是真实可构造的。

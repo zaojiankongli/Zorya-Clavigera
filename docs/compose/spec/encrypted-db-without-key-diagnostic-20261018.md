@@ -58,7 +58,7 @@ CONVERTING_BRICKS_KEYLESS_BOOT
 
 ## 4. 三个相邻状态都必须是对的（5 项测试）
 
-守卫**放错位置比原来的 traceback 更糟**——所以三面都钉住：
+守卫**放错位置比原来的 traceback 更糟**——所以三面都固定：
 
 | 状态 | 期望 |
 |---|---|
@@ -105,7 +105,7 @@ automatically). Nothing was modified.
 **真实启动验证**（不是只读代码）：`exit=1`、**`refusing to start` 这行在日志里**、
 异常仍具名 → `KEYLESS_BOOT_EXPLAINS_ITSELF`。
 
-并加一项静态测试钉住这段处理：断言既有 `logger.error(`、又有 `raise`、
+并加一项静态测试固定这段处理：断言既有 `logger.error(`、又有 `raise`、
 又有"Nothing was modified"——**将来谁删掉这个 except，测试会红**，
 而不是让解释悄悄消失。
 
@@ -146,7 +146,7 @@ traceback 只增加噪声，不提供诊断价值（它的孪生兄弟保留 tra
   exit=1
 ```
 
-**并且把这条依赖关系钉成测试**：新增
+**并且把这条依赖关系固定成测试**：新增
 `test_the_supervisor_tail_is_what_makes_the_clean_exit_matter`——
 读 `core_process.rs` 的 `CORE_TAIL_LINES`，断言它在 4..40 之间，
 注释说明**为什么这个数字决定了"干净退出"是否合理**
@@ -165,7 +165,7 @@ MUT3 去掉"不是明文"判断          -> 第一次 SURVIVED，补测试后 ki
 但当时**没有任何测试构造"启动前就存在的明文库"**——
 新建库在 check 时还不存在，空文件 size=0，两个测试都绕过去了。
 补 `test_an_existing_plaintext_database_without_a_key_still_opens`
-（**先落盘一个真明文库再 create_engine**）后 MUT3 被杀死。
+（**先写出一个真明文库再 create_engine**）后 MUT3 被杀死。
 
 另外：**MUT1 第一次报 `<error>`**——我删掉整个 `if` 块却留下孤立的 `raise`，
 **模块无法解析**，那是 collection error 不是行为学杀死。

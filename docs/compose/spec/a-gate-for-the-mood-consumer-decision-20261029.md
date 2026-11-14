@@ -54,7 +54,7 @@ DECISIONS = {
 
 ### 4.1 第一个：查的是名字，不是调用
 
-第一版检查「函数体里出现 `mood_if_current` 字样」。负对照把日记的调用拆掉后——**测试仍然通过**，
+第一版检查「函数体里出现 `mood_if_current` 字样」。负对照把日记的调用移除后——**测试仍然通过**，
 因为 `from sora.presence.mood_vocab import mood_if_current` 这行**还在**。
 
 **我犯的正是自己一直在批评的错误：检查文本，不检查语义。** 改成沿 AST 父链判断「调用是否包在里面」。
@@ -81,7 +81,7 @@ record: [('ipc/handlers/_probe_mood_consumer.py', 'probe')]. Add a DECISIONS ent
 FAILED
 ```
 
-**B. 把日记的闸门拆掉**（保留那行 import）：
+**B. 把日记的闸门移除**（保留那行 import）：
 
 ```
 AssertionError: application/diary.py::_material presents her state as now but its

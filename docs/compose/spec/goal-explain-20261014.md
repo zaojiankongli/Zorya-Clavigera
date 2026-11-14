@@ -35,7 +35,7 @@ implementation-state: verified-full-suite
   `len(GOAL_TYPE_LADDER)=4`）、`next_step`（首个 pending step 或
   None）、`active_goal_count`（选择诚实性：无参数时用户能看到「这是
   三选一里的头名」而不是误以为唯一）。
-- **纯读**：源码无任何 INSERT/UPDATE/DELETE（结构 pin 钉住）。
+- **纯读**：源码无任何 INSERT/UPDATE/DELETE（结构 pin 固定）。
 - 协议：CommandType 与 EventType 同名 `goal.explain`（command/event
   同名有先例 project.step.list）。
 
@@ -110,7 +110,7 @@ implementation-state: verified-full-suite
   priority（`UPDATE goals SET priority = 0.9`），不能赌插入顺序。
 - **结构 pin 会撞 docstring**：pin 断言 source 无 `UPDATE` 字样，
   docstring 里写了「manual UPDATE」直接撞死——已改「hand-edited
-  row」。写 pin 时被钉的函数里连注释/docstring 都不能提禁词。
+  row」。写 pin 时被固定的函数里连注释/docstring 都不能提禁词。
 
 ### 6.5 末道门
 

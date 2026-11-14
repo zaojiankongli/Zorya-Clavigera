@@ -90,7 +90,7 @@ IPC 层把 ValueError 转成 `goal_error`，壳收到的是明确的拒绝而不
 - **不强制完整转移边**（active→candidate 仍可写）；
 - **不实现 success_criteria 验收门**（§4 四条，属 F1）;
 - **不改 schema、不新增迁移**（迁移数仍 44）；
-- **不碰 advance 的两条守卫**（上一片已钉）。
+- **不碰 advance 的两条守卫**（上一片已固定）。
 
 ## 4. 验证计划（预注册）
 
@@ -137,7 +137,7 @@ IPC 层把 ValueError 转成 `goal_error`，壳收到的是明确的拒绝而不
 改为断言**合并片段** `status NOT IN ({terminal_sql})` 后，同一负对照
 转红（AssertionError 指明 UPDATE 丢了守卫）。教训与上一片
 「按 `UPDATE goals` 计数避免把 goal_steps 的 done 写算进来」同族：
-**pin 要断言不可拆的整体，不是可以被旁路各自满足的部件**。
+**pin 要断言不可分的整体，不是可以被旁路各自满足的部件**。
 
 ### 6.3 负对照读数
 

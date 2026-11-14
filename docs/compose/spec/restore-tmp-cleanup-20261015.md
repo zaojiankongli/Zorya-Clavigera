@@ -100,7 +100,7 @@ tmp files after: []                                     ← 新的 replace 覆�
   那是设计级改动。本片做的是**可预期的收尾**，不是原子性——spec §2 的
   读数已证明当前实现没有数据风险，缺的只是清理。
 - **不删 rollback pack**：那是用户唯一的退路，`test_rollback_packs.py`
-  专门钉住它必须留着。
+  专门固定它必须留着。
 - **不加 marker 到第 2 步之前**：那会把「构建中」也变成可恢复状态，
   而构建中的 tmp 没有语义（不知道用户还要不要它）。
 
@@ -135,7 +135,7 @@ tmp files after: []                                     ← 新的 replace 覆�
   不解析字段——但 `test_migration_blocking` 等可能断言返回形状，
   先 grep 再改。
 - **误删**：glob 写成 `state.db*` 就会连 `-wal` 一起删。模式必须
-  **精确**到 `state.db.restore-*.tmp`，并有一条用例钉住「不碰别的」。
+  **精确**到 `state.db.restore-*.tmp`，并有一条用例固定「不碰别的」。
 
 ## 6. 实现记录
 
@@ -167,7 +167,7 @@ tmp files after: []                                     ← 新的 replace 覆�
 5. **glob 精确到 `state.db.restore-*.tmp`**：注释里写明**刻意不写**
    `state.db*`——那会把活库本体和 -wal/-shm 一起匹配进来；spec §5 的
    「误删」风险由 `test_sweep_leaves_everything_else_alone` 的六个诱饵
-   钉住。
+   固定。
 6. **`app.py` 不改**：`open_store` 只把整个 dict 交给
    `logger.warning("applied pending restore: %s", pending)`，`cleaned`
    自然随日志出现；改前 grep 过全部调用方，唯一解析字段的既有断言
@@ -205,7 +205,7 @@ tmp files after: []                                     ← 新的 replace 覆�
   一步的窗口不在本片射程；本片只保证「不在数据目录留一份无人认领的
   整库副本」。
 - **不删 rollback pack、不给构建中的 tmp 加 marker**：前者是用户唯一
-  退路（`test_rollback_packs.py` 钉住），后者会把「构建中」变成有语义
+  退路（`test_rollback_packs.py` 固定），后者会把「构建中」变成有语义
   的可恢复状态。
 - **物理断电/kill 注入未做**：核心回归 2 用「手工放孤儿 + 无 marker」
   模拟 kill 窗口（与 spec §2 探针同一手法）。

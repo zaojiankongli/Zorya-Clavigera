@@ -45,7 +45,7 @@ B4/B5 之后，"她完成了什么"第一次有了可信的记录（succeeded �
 
 | 检查 | 覆盖 |
 | --- | --- |
-| `tests/test_life_recent_contribution.py`（新增）：recent_completions 的排序/author 过滤/active 过滤/摘要；handler 无产物 None、有产物带标题与版本；注册钉（priority 38 < 40 < 70、not required、section persona） | 单元 |
+| `tests/test_life_recent_contribution.py`（新增）：recent_completions 的排序/author 过滤/active 过滤/摘要；handler 无产物 None、有产物带标题与版本；注册固定（priority 38 < 40 < 70、not required、section persona） | 单元 |
 | `persona/dialogue_eval.py` 增补 `life_recent_contract_ok()`：贡献存在、optional、低于记忆事实且低于 self_life | 契约 |
 | `scripts/eval_persona_dialogue.py` 增补「无产物/有产物」对照：捕获 system，无产物时不含标记、种子产物后含标题与版本；own_life_accuracy 保持 1.0 | 离线评测 |
 | `scripts/eval_all.py` / ruff / 全量 pytest | 常规门 |
@@ -53,9 +53,9 @@ B4/B5 之后，"她完成了什么"第一次有了可信的记录（succeeded �
 ## [S4] Limitations / not accepted
 
 1. 离线捕获的是 prompt（贡献到达了模型），"回复可引用产物版本"的措辞质量
-   归 F1 真模型；本片只钉「模型看见了真实产物」与诚实边界。
+   归 F1 真模型；本片只固定「模型看见了真实产物」与诚实边界。
 2. 摘要 80 字、条数 2 是起步值，未做调参；真模型反馈后归 F1 再调。
-3. 挤出顺序（38 < 40 < 70）由注册钉住，但 stress 档的真实挤出轨迹依赖 A3①
+3. 挤出顺序（38 < 40 < 70）由注册固定住，但 stress 档的真实挤出轨迹依赖 A3①
    的 trace，本片不新增 trace 断言。
 
 ## [S5] Verification（实际执行结果）
@@ -69,7 +69,7 @@ B4/B5 之后，"她完成了什么"第一次有了可信的记录（succeeded �
   一旦跑到那一行就是 `KeyError`，`eval_persona_dialogue.py` 当场是坏的。改为
   `current_version`，并加一条前置断言把「返回的是项目行」写成明面前提，否则下次
   换 API 又会静默误用。
-- `tests/test_prompt_registry.py` 的注册表 id 顺序钉没有 `life.recent`（本片红过
+- `tests/test_prompt_registry.py` 的注册表 id 顺序固定没有 `life.recent`（本片红过
   一次）；补进去之后又暴露同一文件把自定义步骤写在 `order=90`，与 B6 的新 spec
   撞 `orders must be unique`——`register()` 也走 `__post_init__` 的唯一性校验。
   生产侧 order 保持 90（它就是要在末尾），测试侧的 `custom.context` 改 100。
@@ -79,7 +79,7 @@ B4/B5 之后，"她完成了什么"第一次有了可信的记录（succeeded �
 覆盖数据面（companion 署名过滤、项目转 `done` 后不再计数、最新一版在前、
 摘要 ≤80 字、空库返回空）、运行时面（`_prompt_handlers["life.recent"]` 可达：
 无产物 → `None`；有产物 → 带项目标题与版本号且带「不得外推」框定语；
-未注入 activity store → `None`）、注册钉（`required is False`、`section == persona`、
+未注入 activity store → `None`）、注册固定（`required is False`、`section == persona`、
 `instruction_class == historical_quote`、`38 < self_life(40) < memory(70)`），
 以及契约检查的两条负对照（把标记折进静态 persona 文本、把 spec 摘掉都要变红）。
 
@@ -109,4 +109,4 @@ activity store** 的那条数据集路径（第一组变异之下它依然 PASS�
   13 profiles passed / 0 failed / 4 provider skipped，`cases_passed 790`。
 
 **未做**：壳与 IPC 不需要改（贡献在 Core 侧进 prompt）；真模型下的措辞质量仍归 F1，
-本片只钉「模型看见了真实产物」与诚实边界，与 [S4] 一致。
+本片只固定「模型看见了真实产物」与诚实边界，与 [S4] 一致。

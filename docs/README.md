@@ -10,7 +10,7 @@
 [统一认知提交](compose/spec/c2-cognitive-commit.md)、
 [11.3 共同历史](compose/spec/c3-episode-shared-history.md)。
 	11.4 的索引重建、检索 trace、固定中文 FTS 已接通；显式承诺已进回合提交、遗忘关闭和线索提出。时序、矛盾和拒绝臆造由 `facts_for_query` 约束检索和向量融合。查询/事实 embedding 走 `status-predicate-v3`，无约束最近邻另加余弦下限 0.78。配置后 outbox 用编码后的事实文本回填空向量。词法解析不到谓词时，运行时可对封闭谓词原型做余弦分类再走 `interpreted_as`。likes/dislikes 用口语示例句；职业、宠物、季节是未记录原型。时序词含「从前」；「什么/啥」后的类别字必须出现在原型文本里。2026-09-22 复跑：`FUSED_GATE pass`，六问 `VECTOR_RAW_GATE pass`，策略门 `VECTOR_GATE pass`，`VECTOR_REWRITE_GATE pass`，`VECTOR_OPEN_REWRITE_GATE fail`（7 句 1 失败：户口本），`VECTOR_LIBRARY_RAW_GATE pass`。这些过关都不是开放域验收，也不进入 11.5。记录见 [c4-retrieval-index](compose/spec/c4-retrieval-index.md)，交接见 [handoff-20260922-after-11.3](compose/spec/handoff-20260922-after-11.3.md)。
-	2026-09-22 晚另有一片本地热路径性能打磨（迁移执行器、连接 pragma、`0024_hotpath_indexes`、中文预处理、检索资格判定、trace 合并），全量为 547 passed（新增 7 个测试文件）。性能与规模测量用 `uv run python scripts/perf_all.py` 一次跑完；工程约定见 `AGENTS.md` 的「性能与规模约定」。按[保留规格](spec/retention-capacity-v1.md) §6/§8 补了 trace 有限保留与 WAL checkpoint，按 §15 修掉了检索随事实数线性退化的问题，流式落盘改为有界合并并写明耐久性边界，嵌入 drain 改为批量请求。报告与交接见 [handoff-20260922-perf-polish](compose/spec/handoff-20260922-perf-polish.md)；测量口径见该文件第 2 节——报告里引用 SQL 语句条数而不是毫秒。
+	2026-09-22 晚另有一片本地热路径性能打磨（迁移执行器、连接 pragma、`0024_hotpath_indexes`、中文预处理、检索资格判定、trace 合并），全量为 547 passed（新增 7 个测试文件）。性能与规模测量用 `uv run python scripts/perf_all.py` 一次跑完；工程约定见 `AGENTS.md` 的「性能与规模约定」。按[保留规格](spec/retention-capacity-v1.md) §6/§8 补了 trace 有限保留与 WAL checkpoint，按 §15 修掉了检索随事实数线性退化的问题，流式写盘改为有界合并并写明耐久性边界，嵌入 drain 改为批量请求。报告与交接见 [handoff-20260922-perf-polish](compose/spec/handoff-20260922-perf-polish.md)；测量口径见该文件第 2 节——报告里引用 SQL 语句条数而不是毫秒。
 M0-C5 的规则实现、接口与局部接线不等于完整产品验收。
 
 ## 1. 先读这三份
@@ -18,7 +18,7 @@ M0-C5 的规则实现、接口与局部接线不等于完整产品验收。
 | 顺序 | 文件 | 负责回答的问题 |
 |---:|---|---|
 | 1 | [产品规格 v2](spec/desktop-companion-revival.md) | 早空是什么、如何相处、哪些行为不允许 |
-| 2 | [架构与技术选型 v2](spec/companion-architecture-v2.md) | 系统怎么拆、选哪些框架和包、如何扩展 |
+| 2 | [架构与技术选型 v2](spec/companion-architecture-v2.md) | 系统怎么分层、选哪些框架和包、如何扩展 |
 | 3 | [实施与分发计划 v2](spec/sora-overall-plan.md) | 先做什么、每阶段交付什么、怎样验收 |
 
 冲突时按产品规格 > 架构契约 > 路线图 > 专题 v1 > compose 切片报告处理。

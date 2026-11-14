@@ -33,7 +33,7 @@ R10 修完"诊断面撒谎"，这一轮又发现**它漏报了一种状态**。
 "coroutine was never awaited"。那不只是测试问题，而是**分层问题**：
 一个职责是"解释世界"的函数不该自己做 I/O。
 
-所以拆开：
+所以分开：
 
 - `work_is_pending(initiatives)` —— 持有 store 的一侧做**有界存在性查询**
   （`list_proposed(limit=1)`，不是计数：问题是"队列空不空"，
@@ -73,7 +73,7 @@ AssertionError: assert 7 < 6
 # ['disabled', ..., 'no_executor', 'no_work_pending']  ← 实际顺序与文档相反
 ```
 
-如果只写文档不钉住顺序，这句话会一直假下去。
+如果只写文档不固定顺序，这句话会一直假下去。
 
 ## [S4] Files
 

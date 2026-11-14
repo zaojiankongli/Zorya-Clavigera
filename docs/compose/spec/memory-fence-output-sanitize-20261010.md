@@ -8,7 +8,7 @@
 - 不做：围栏标签真进注入（Sora 的记忆走 JSON 行 + policy 行，不是
   `<memory-context>` 包裹块——本片只做**输出侧清洗**，不改注入形态）；
   流式分段状态机（Sora 的 delta 持久化有 512 字符缓冲与回合边界，
-  围栏跨 delta 拆分的窗口极小，见 [S4].2）
+  围栏跨 delta 切分的窗口极小，见 [S4].2）
 
 ## [S1] Problem
 
@@ -47,8 +47,8 @@ E6 之后，用户原话作为 `q` 引文进入 system prompt。攻击面与现�
      静默会让调试者看不见发生过什么；占位让剥离可观察且本身无害）。
 2. **三个 Core 接入点**：
    - `_persist_content`（runs.py:1232）：assistant 流持久化前清洗。
-     注意 delta 是流式分片——**成对块可能跨 delta 拆分**。Sora 的
-     持久化是 append 型（`append_message_content`），无法回扫已落盘
+     注意 delta 是流式分片——**成对块可能跨 delta 切分**。Sora 的
+     持久化是 append 型（`append_message_content`），无法回扫已写入
      字节。修法：清洗挂在**回合终态的完整文本**上——`conversation.
      message` 事件的 content 与 history 回读（`core.snapshot`）来自
      持久化累积。因此实际接入点改为：a) `_commit_tool_results` 与
@@ -60,7 +60,7 @@ E6 之后，用户原话作为 `q` 引文进入 system prompt。攻击面与现�
      实现时以实际代码形态微调接入点，原则不变：**写入侧清洗用户
      证据 + 读取侧防御清洗历史**。
    - 广播侧（`conversation.delta` 的 text）：与持久化同源，若接入
-     点在持久化入口则广播自动干净（同一 buffer 落盘与广播）；
+     点在持久化入口则广播自动干净（同一 buffer 写盘与广播）；
      若时序上广播先于清洗，则在 `_consume` 的广播处补一道。
    - **不清洗**：模型 API 请求侧的 system prompt（那是注入侧，本片
      不动）；`memory.policy` 行（系统自己的内容）。
@@ -110,7 +110,7 @@ E6 之后，用户原话作为 `q` 引文进入 system prompt。攻击面与现�
 
 1. 清洗不是安全证明（Hermes 文档自认）：剥离标签防止**格式伪造**，
    不防止围栏外文本的语义影响。围栏是保留字纪律，不是防线本身。
-2. 流式 delta 的跨片拆分窗口：Core 侧清洗挂在写入/终态路径而非
+2. 流式 delta 的跨片切分窗口：Core 侧清洗挂在写入/终态路径而非
    每 delta，广播侧若存在「先广播后清洗」的时序差，单个 delta
    事件可能短暂携带未清洗文本（壳防御兜底）；回合终态与持久化
    是干净的。Hermes 的 StreamingContextScrubber 是为逐 delta UI
@@ -123,7 +123,7 @@ E6 之后，用户原话作为 `q` 引文进入 system prompt。攻击面与现�
 ## [S5] Verification（实际执行结果）
 
 - 状态：已实现并收口（2026-10-10）。零迁移、零协议改动。
-- 实现落点：`core/src/sora/cognition/fence.py`（`sanitize_injected_fences`
+- 实现位置：`core/src/sora/cognition/fence.py`（`sanitize_injected_fences`
   ：成对块/残缺开闭标签/Hermes 同形 System note 三类剥离，可见占位
   `[已移除的注入样式标签]`；`_MARKER_HINT_RE` 预检使无标记路径同对象
   返回——热路径每写一次预检扫描而非四遍正则）。接入四点：

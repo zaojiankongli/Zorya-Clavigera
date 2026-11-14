@@ -9,7 +9,7 @@ implementation-baseline: 1242d86
 # Sora / 早空：实施与分发计划 v2
 
 [设计总入口](../README.md)定义文档层级与冲突处理规则。
-本路线图落实用户要求：技术栈可重选，SQLite 是基础，
+本路线图落实用户要求：使用的技术可重选，SQLite 是基础，
 本地向量按复杂度启用，Milvus 与其他能力保留真正可替换的接口。
 不以一次性建齐所有基础设施为目标，也不把伴侣体验简化成聊天加提醒。
 
@@ -81,8 +81,8 @@ Provider 复跑仍开放。当前任务直接进入[第 11 节剩余切片](#exe
 ## 0.3 目标驱动交付导航（2026-09-29）
 
 **总体目标**：把早空打磨成一个有持续自我、真实活动与作品、可延续共同经历的桌面伴侣。
-不是让她口头声称“有生活”，而是让她的选择有状态依据、工作有可查看产物、记忆可纠正、
-相处有边界，重启后仍然成立；用户能轻松使用、暂停、撤回授权并带走自己的数据。
+她的选择有状态依据、工作有可查看产物、记忆可纠正、相处有边界，重启后仍然成立；
+用户能轻松使用、暂停、撤回授权并带走自己的数据。
 
 本节是原有 §11 的目标导航，不建立第二套里程碑。详细功能包见
 [目标—功能—实现执行计划](../compose/spec/living-companion-execution-plan-20260929.md)。
@@ -148,7 +148,7 @@ S-A step checkpoint（E1）/ S-B validate_refs 合并（E2）/ S-C object scope
 S-A→S-B→S-C 串行合入，各自 [S5] 已回填实现记录与全部偏差。
 **S-A step checkpoint（`93e0f47`）**：迁移 `0039_step_checkpoint`，被拒提交
 草稿与超时截断半截生成同事务落 `activity_attempts` 四列，读面对失效来源
-遮蔽（`redacted: source_invalidated`）；13 条 CP 测试 + 快照键钉住；端口
+遮蔽（`redacted: source_invalidated`）；13 条 CP 测试 + 快照键固定；端口
 契约不动（应用层 `ModelStepTimeout` 子类携带 `partial_output`）。
 **S-B validate_refs 事务内合并（`f9c1c0c`）**：`validation_scope()` 成员级
 缓存随 `commit_many` 事务生灭，`validate_refs` **3.0→2.0 条/轮**（30→20，
@@ -426,7 +426,7 @@ Omni 配置通过能力测试后才能启用，工具仍走 Core 授权。
 
 ## 8. M4：自主生活与关系连续性
 
-**目标**：她有持续做的事，而不是每隔一段时间随机说一句。
+**目标**：她有持续在做的事，这些事跨天接续，能看见进展与产物。
 
 **工作包**
 
@@ -556,7 +556,7 @@ IPC 增加 UUID `reply_to` 关联，修复壳命令 ID 不合法、同类型请�
 `entity` 亦于 2026-10-09 闭掉——别名行补 `source_evidence_id`（0038）走
 source_column 关闭，孤儿实体置 forgotten（`entity-source-propagation-20261009.md`），
 `KNOWN_UNCOVERED_PROPAGATION` 现为空；完整性由
-`tests/test_forget_propagation.py` 的反证测试钉住——删掉任一条规则声明必须报出该 kind。）
+`tests/test_forget_propagation.py` 的反证测试固定——删掉任一条规则声明必须报出该 kind。）
 本片也不证明全域 CognitiveRuntime、物理擦除、Vault 加密或实际音频取消已完成。
 
 ### 11.2 统一认知提交：本地切片已验证
@@ -583,7 +583,7 @@ fail-closed 存在性与墓碑校验）；`CognitiveCommitter.commit_many` 单�
 最终通过 458 tests、ruff、协议生成、中文 8/8 与零 Provider 烟测。
 
 **验收**：注入模块失败不留下半次状态变化（回滚测试覆盖 evidence/计数/trace 三处）；
-并发遗忘、权限收紧或新用户输入使旧 proposal 丢弃或重算（CAS 冲突抛错，旧 proposal 不落库）；
+并发遗忘、权限收紧或新用户输入使旧 proposal 丢弃或重算（CAS 冲突抛错，旧 proposal 不写入数据库）；
 重试不重复工具副作用（`tool_operations` 幂等 key 回归保留）；解释链能说明每项变化的
 证据、owner 和 revision（`commit_traces` + `committer.traces()`）。
 离线与已配置模型走同一状态协议，模式说明与能力一致；未配置任何 Provider 时零外连。
@@ -618,12 +618,15 @@ Memory 保存引用和检索投影，情绪/关系经统一提交使用结果。
 按配置接入 embedding 与向量候选融合；把承诺保存为 Prospective Intention 并由到期/情境线索
 提出候选。完成缓存回填、outbox 追平、影子 generation 校验/切换及回退，不能只递增计数。
 
-**状态快照（2026-10-10）**：离线零 Provider 词法路径 open cn v1 **36/36**；
+**状态快照（2026-11-08）**：离线零 Provider 词法路径 open cn v1 **36/36**；
 `validate_refs` 已收口至 **2.0 条/轮**（基线 809/80.9），粗粒度/打平两类质量债
-已闭（S-B/S-C，见本节末尾 2026-10-10 增量）。仍开放：E5（`_DOUBLE_NEGATION`
-硬写残余）、真实 Provider 复跑与开放域语义质量（11.4 不据此关闭）。本节正文
-为 append-only 历史记录且存在早于校准段的乱序追加，**顺读以本快照与节末
-最新增量为准**（结构性整理已立项，见 plan-review §2.1 E13）。
+已闭（S-B/S-C，见本节末尾 2026-10-10 增量）。E5 的双重否定守卫已由声明族
+生成并覆盖形容词与 regard 动词两个族（`cognition/salience.py` 的
+`_DOUBLE_NEGATION`；`test_salience_cues.py` 与 `test_memory_encoding.py`
+合跑 468 passed / 9 skipped）。仍开放：真实 Provider 复跑与开放域语义质量
+（11.4 不据此关闭）。本节正文为 append-only 历史记录且存在早于校准段的
+乱序追加，**顺读以本快照与节末最新增量为准**（结构性整理已立项，见
+plan-review §2.1 E13）。
 
 **后续增量（2026-10-17；修掉上一片带进来的既有红，11.4 状态不变）**：
 `0051_assertion_revision` 片落地后，`critical_baseline_assertions()` 的
@@ -1138,7 +1141,7 @@ temporal 0/5、importance eligible pair 0/5、拒答 false-answer 0.0）。用�
 **7/24=29%**、误抓 2 条，补声明词槽与新框架后 **23/24=96%、误抓 0**；顺带查出
 `works_as`/`likes_season` 检索侧注册齐但**没有任何抽取规则能产出**，而评测集是直接
 `upsert_assertion` 注入的，于是整条链路一直全绿；真实浏览器又查出面板标签表只有 5 个
-谓语，新谓语会露出英文原名（已做成跨语言栅栏）。**（两处都是发现时的读数，同日已修、不是现状：`works_as`/`likes_season` 现有规则框架可产出，面板标签覆盖全部 12 个声明谓语，由 `test_predicate_labels.py` 跨语言钉住。）**写入侧新增规则/语义双路的 seam
+谓语，新谓语会露出英文原名（已做成跨语言栅栏）。**（两处都是发现时的读数，同日已修、不是现状：`works_as`/`likes_season` 现有规则框架可产出，面板标签覆盖全部 12 个声明谓语，由 `test_predicate_labels.py` 跨语言固定。）**写入侧新增规则/语义双路的 seam
 （`cognition/extractors.py`，四处调用点改走 pipeline，默认仍是纯规则、零 Provider）；
 本地哈希 n-gram 语义路被实测否决（`我平时喝美式` 以 0.577+margin 0.577 判成 `has_pet`，
 第三方陈述与有用区间重叠 ⇒ 无阈值可分），两个阈值保持 `None` 即"未校准不许启用"。
@@ -1269,11 +1272,11 @@ diff，所以「一行没改」是记忆而非可复核事实；复评改为直�
 
 性能（本片主轴）：`commit_many` 原来在一个事务里**两次写同一行 `cognitive_state`**
 ——一次是纯当写锁栅栏的 `UPDATE … SET revision = revision … RETURNING revision`，
-一次是真正落盘的 `UPDATE … SET revision = :revision, updated_at = :ts`。合并为
+一次是真正写入的 `UPDATE … SET revision = :revision, updated_at = :ts`。合并为
 `UPDATE … SET revision = revision + 1, updated_at = :ts … RETURNING revision`，
 旧值由 `RETURNING` 结果减一反推，CAS 判定与冲突文案语义逐字不变。三处风险已逐一想过：
 自增提前到检查之前（安全：整体在 `engine.begin()` 里、检查仍在任何 `apply` 回调之前，
-新增测试钉 `ran == []` 且回滚后库仍是原值）；`updated_at` 改在拿锁时盖
+新增测试固定 `ran == []` 且回滚后库仍是原值）；`updated_at` 改在拿锁时盖
 （核过 `core/src` 全树无人读该列，仍补 SQL 形状断言防止它静默冻结，**不写时间戳比较**）；
 `row is None` 不可能（迁移 0021 无条件播种），原来的 `if row else 0` 兜底一旦触发会算出
 **错的** revision，故删除而非保留错误语义。结果 AI 回合 SQL **68.3 → 66.3 条/轮**、
@@ -1283,7 +1286,7 @@ diff，所以「一行没改」是记忆而非可复核事实；复评改为直�
 变异 **6/6 CAUGHT / 0 SURVIVED**。其中 M13（键退回「只按 predicate」）**只有本轮新写的
 两条测试能检出**（2 failed / 30 passed），即当时 **972 条测试里没有任何一条看得见这个
 bug**；M16（冲突文案 off-by-one）与 M18（栅栏不再写 `updated_at`）各**只有 1 条守卫**，
-说明这两个属性此前完全没被钉过。全量 pytest **972 passed**（`--collect-only` 同为 972，
+说明这两个属性此前完全没被固定过。全量 pytest **972 passed**（`--collect-only` 同为 972，
 收/跑一致；与上一轮记的 965 相差 7，可归因 6 条为
 `test_query_interpretation.py` **29 → 32** 与 `test_cognitive_commit.py` **10 → 13**，
 **剩下 1 条未追到来源，不写成「全部来自本轮」**）。Ruff（含 `scripts/`）通过。
@@ -1324,7 +1327,7 @@ matcher 里加分支**；13 个程度副词收进一份 `_INTENSITY` 供三个�
 以后加的行自动继承）；以及 `看重` 只加进了重要 cue、没同步加进降级 cue 的形容词集合，
 于是 **`我并不看重` 被读成 IMPORTANT——否读成肯定，正是最贵的方向**。第三条不是探针
 抓到的，是写守卫测试时逐条核对 `POLARITY_PAIRS` 语义才暴露，而它存在期间跑过的 7 个
-salience 相关测试文件都是绿的：没有一条测试同时钉住「肯定式读 IMPORTANT」与
+salience 相关测试文件都是绿的：没有一条测试同时固定「肯定式读 IMPORTANT」与
 「否定式读 DEEMPHASIS」。
 
 `_INTERROGATIVE_TAIL` 第一次写成 `r"^\s*(?:吗|么|呢|\?|？)"` 配
@@ -1346,7 +1349,7 @@ salience 相关测试文件都是绿的：没有一条测试同时钉住「肯�
 
 顺带修掉一处 seam 谎言：`_importance_matches` 原用 `next(...)` 只取**第一条**
 DEEMPHASIS 行做抑制，于是「加一行就行」对最可能被扩展的那类行恰好不成立；改为收集
-所有降级行的 span，M2 钉住。
+所有降级行的 span，M2 固定。
 
 转述句 `他说这件事不重要` 仍误读成 DEEMPHASIS（索引基线证明是既有行为），记为
 **strict xfail** 而不是掩盖：谁修好就会 XPASS 并把测试套弄红，从而被迫同步删 marker。
@@ -1381,7 +1384,7 @@ object scope 层级化、反过拟合自查升级为 `(subject, predicate, objec
 **转述句说话人归属**（strict xfail 记着）、
 **重要度抽取的开放域泛化仍未验收**——0.960 是 25 条自撰样本上的诊断值，不是准确率指标，
 且仍只认显式语言（从偏好强度或情绪强度推断 salience 依旧在范围外，由
-`DATASET_NO_SALIENCE` 三条守卫钉住）。
+`DATASET_NO_SALIENCE` 三条守卫固定）。
 详见 `memory-salience-ranking-20260923.md` 的
 「开放域显式重要度 cue 表（dataset v11 / salience contract v3 未变，2026-09-28）」节。
 
@@ -1445,7 +1448,7 @@ embedding 向量面、资格门与 dataset（36 条）零改动；
 **入口**：从聊天和项目视图共同写完一段故事，保存双方贡献、版本、取舍、未决问题和 next_step；
 形成有共同注意证据的经历，暂停/重启后继续；关系约定影响后续倾听、建议、主动候选与沉默。
 
-**验收**：恢复的是原产物和下一步；助手贡献确实落盘，未执行活动不报完成；离线不编造经历，
+**验收**：恢复的是原产物和下一步；助手贡献确实写入，未执行活动不报完成；离线不编造经历，
 缺席/错过仪式不惩罚关系；用户回合抢占后台主动候选，忙碌、冷却和预算限制有效。
 脚本场景与跨日实际使用共同验证同一事件对记忆、情绪、关系和活动的影响一致。
 
@@ -1531,7 +1534,7 @@ activity→产物 kind 映射（reading→note、story→story、memory_curation
 提交期查表、**未登记的 kind fail-closed 拒绝而非兜底**（原缺陷就是一个
 兜底）；**②** `_material_for` 改为空项目返回 `None`，`reading` 步在
 **调用模型之前**就抛 `NoMaterialToWorkOn`——既不花钱也**不可能**留下一个
-后人当成「她读过」的产物；story 仍可从空白起笔（单独钉住，防止一次「顺手
+后人当成「她读过」的产物；story 仍可从空白起笔（单独固定，防止一次「顺手
 收紧」静悄悄砍掉这个真实能力）。`no_material` 进 `STEP_REASONS`，映到
 `cancelled`（与 `privacy_locked` 同为「未尝试」的承诺）——**`blocked`
 不是合法 phase**，schema CHECK 与在途 partial unique index 都不允许，
@@ -1555,7 +1558,7 @@ Provider 下 reading 的理解质量（F1）、壳侧不呈现产物种类（D2�
 上层把它当又一次可重试拒绝，「有界」重新变成「无界」。不新增 phase
 （`blocked` 非合法值，见上一条）。两道闸不是同一件事：首次负对照把
 `MAX_STEP_ATTEMPTS` 改成 99 时**用例没有转红**——同因闸先触发、两闸互相
-掩护，于是补了「每次失败原因都不同」的用例把计数闸单独钉住，再做对照
+掩护，于是补了「每次失败原因都不同」的用例把计数闸单独固定，再做对照
 才转红。**未做且如实标注**：重放路径的 `reason_code='retry:<key>'` 标记会被
 `_transition` 覆盖（pre-existing），彻底修需持久列，属另一片；
 不自动改输入重试（三条理由见切片 §4）。累计全量 pytest **2180 passed /
@@ -1596,7 +1599,7 @@ reason 是「她的下一步已等待约 3 天」——而真相是**用户**在
 ADR §5 与 `c3-goals-decision.md` 都记过它，而实现从未跟上。
 因此 `question_opened`/`goal_progress`/`goal_completed` 是**结构上判不出**
 （缺的是桥，不是消费者），只有 `knowledge_candidate` 真的只缺消费者。
-本片（`outcome-decidability-20261013.md`）把两组拆开、读面分别下发
+本片（`outcome-decidability-20261013.md`）把两组分开、读面分别下发
 `unlinked` 与 `pending_consumer`，并**把「缺桥」从注释里的猜测变成 CI 里
 会红的事实**：schema 断言打在真库上（而不是常量上），`life_activities`
 的零引用用 **AST 判定**以区分「执行代码引用」与「注释里说明缺口」。
@@ -1722,7 +1725,7 @@ trace、SQLite `open`）——**这条轴整条没建**。而 §16 把「四种 
 `LocalCurationExecutor.run` 不触达 `_model`/`.stream(`，
 `ModelStepExecutor.run` 都触达——**这是代码的事实，不是标签**。
 加一列会立刻腐坏：给执行器改一行代码而不改列，那一列仍说 `cognitive`，
-**一个能说谎的字段不如没有**（与 §12「判据必须来自已落盘事实」同一论证）。
+**一个能说谎的字段不如没有**（与 §12「判据必须来自已写入事实」同一论证）。
 因此改为**派生**：`activity_modes.py::mode_for` 查显式登记表，读面由
 `StepSnapshot.to_dict()` 下发。**结构 pin**：逐个已注册 executor，用 AST
 核对 `run` 是否触达模型端口，与 `mode_for` 返回值必须一致——**给
@@ -1732,7 +1735,7 @@ trace、SQLite `open`）——**这条轴整条没建**。而 §16 把「四种 
 （它不调模型也不调工具），不擅自改名。**一处真回归被安全 pin 当场抓住**：
 加 `mode` 键后 `test_the_snapshot_never_leaks_the_authority_stamp` 转红——
 它断言**精确键集**正是为了拦住 stamp 下发，因此把 `mode` **显式加进键集**
-而非放宽断言（放宽等于拆掉这道 pin）。累计全量 pytest **2249 passed /
+而非放宽断言（放宽等于移除这道 pin）。累计全量 pytest **2249 passed /
 10 skipped / 3 xfailed**，迁移仍 **43**（不建表），完整 25 步 `perf_all`
 **PERF_ALL_OK**。诚实记录：§6 其余四列（`resume_token`/`last_progress_at`/
 `blockers`/`next_actions`）未实现；**mode 不是数据**，随代码变，无法回答
@@ -1752,14 +1755,14 @@ config.py:25-27），所以「大量」不成立；**但顺序是反的**——
 「每 tick 优先花钱」。改为 `('memory_curation','story','reading')`，
 **全部改动是一个元组**。**不是禁止付费自治**——§9 明确要她有自己的创作，
 定为**默认值**：能免费做就免费做，需要花钱时仍允许，预算/时段/开关/同意/
-companion-only 全部原样。顺序被钉成可验证的契约而非口味：
+companion-only 全部原样。顺序被固定成可验证的契约而非口味：
 **四格注册表逐格断言**（离线→本地；配模型→**仍本地**；无本地→付费；
 空→None），每格**用 `mode_for` 断言花费**而不复述期望，外加**结构
 pin**——领头执行器的 `run` 不触达模型端口（沿用上上片 `activity_modes`
 的 AST 判据），**给本地执行器接上模型而忘改顺序，套件会红**。
 负对照改回旧顺序 → 3 条转红。累计全量 pytest **2258 passed / 10 skipped /
 3 xfailed**，迁移仍 **43**，完整 25 步 `perf_all` **PERF_ALL_OK**。
-诚实记录：未测真实 Provider 下的花费差（属 F1）——本片钉的是
+诚实记录：未测真实 Provider 下的花费差（属 F1）——本片固定的是
 「选了不花钱的那个」，不是「省了多少钱」。
 
 **当前增量（2026-10-13；§6 shared mode：共同项目是事实，不是标签）**：
@@ -1771,14 +1774,14 @@ pin**——领头执行器的 `run` 不触达模型端口（沿用上上片 `act
 而且已有可派生的真事实。探针读数（真步 + 真 JOIN）：
 共同项目上的用户步，`joined row: ('shared','user','memory_curation')`
 而 `step.mode today: 'tool_backed'` ——按 §6 它至少也该带上 `shared`。
-**`shared_projects.owner` 就是那条已落盘的事实**，经
+**`shared_projects.owner` 就是那条已写入的事实**，经
 `activity_steps.project_id` 可达，**不需要新列**（与上一片同一纪律）。
 修复（`shared-mode-20261013.md`）：`mode_for(activity_kind,
 project_owner=...)` 先由 owner 判 `shared`，否则回落执行器判据；
 读面**同时下发 `mode`（谁参与）与 `cost`（怎么做的）**——
 这两个轴回答的不是同一个问题，**只留一个字段会让新值悄悄吞掉旧值**
 （共同项目上的 story 步既是 `shared` 又是 `cognitive`），
-用例专门钉住「两轴都在」。**一处由我自己的用例抓出的设计漏洞**：
+用例专门固定「两轴都在」。**一处由我自己的用例抓出的设计漏洞**：
 第一版 `mode_for` 在 owner=shared 时短路返回，没校验 kind，
 导致**从未登记的 kind 在共同项目上会读成一个再正常不过的共同步**——
 那正是本模块存在的理由要拒绝的**静默兜底**，只是换了个好看的值。
@@ -1830,7 +1833,7 @@ reason）；不改 phase 值域、不加列、不迁移。累计全量 pytest **
 how**，理由是「更具体先判」：共同项目上的休息步没产出任何东西，
 若先判 shared 会**把一次不存在的贡献记到用户头上**。这条优先级
 **错了不报错、只静默给出貌似合理的错误答案**，因此测试按
-**决策树全部六个叶子逐格钉住**（外加三条 pairwise），负对照把
+**决策树全部六个叶子逐格固定**（外加三条 pairwise），负对照把
 shared 挪到 virtual 之前 → **恰好 2 条转红**、报错即
 `assert 'shared' == 'virtual'`。`SUPPORTED_MODES` 变为**四值全齐**
 ——**「§6 首版四种 Activity mode」这条交付项第一次真的齐了**，
@@ -1838,7 +1841,7 @@ shared 挪到 virtual 之前 → **恰好 2 条转红**、报错即
 要不要进自治轮换——属另一片）；`rest` kind 未新增（判据在执行器
 不在 kind，复用 `memory_curation` + 声明）。另：一次模型切换打断编辑后，
 `SUPPORTED_MODES` **注释改了集合没改**，被两条旧断言当场抓住——
-断言钉住集合本身的价值正在于此。累计全量 pytest **2283 passed /
+断言固定集合本身的价值正在于此。累计全量 pytest **2283 passed /
 10 skipped / 3 xfailed**，迁移仍 **43**，完整 25 步 `perf_all`
 **PERF_ALL_OK**。
 
@@ -1887,7 +1890,7 @@ tiebreak**，SQLite 按扫描顺序返回，于是「哪 50 条被返回」是�
 一处**被自己的用例纠正的期望**：我断言「cap 丢掉 n50..n59」，实际丢掉
 `n5..n9`——**id 是 TEXT，`ORDER BY id` 是字典序**（`n1 < n10 < n19 < n2`）。
 **这不是缺陷是我的期望错了**（字典序确定且可复现，正是本片要的），
-改为断言 `shown == sorted(shown)[:LIMIT]`——**钉住规则本身而不是脑中的
+改为断言 `shown == sorted(shown)[:LIMIT]`——**固定规则本身而不是脑中的
 数字序**。负对照摘掉 tiebreak → 稳定性用例转红（报错正是
 `At index 2 diff: 'n2' != 'n10'`），休眠用例**不受影响**（证明独立）。
 诚实记录：LIMIT 不取消（它是防线，本片修的是上限要诚实）；壳侧不显示
@@ -1914,7 +1917,7 @@ UPDATE `AND status NOT IN ({terminal_sql})` **由常量运行时派生**（不�
 清单防漂移）。**结构 pin 的一次教训**：初版断言 `"NOT IN"` 与
 `"terminal_sql"` 两个松散子串，被负对照 B（删子句+留提及 NOT IN 的注释+
 未动定义行）骗过——23 全绿；改为断言**合并片段**
-`status NOT IN ({terminal_sql})` 后同一负对照转红。pin 要断言不可拆的
+`status NOT IN ({terminal_sql})` 后同一负对照转红。pin 要断言不可分的整体之一部分，不可分的
 整体，不是可被旁路各自满足的部件。负对照 A（删 entry 检查）→ 19 行为
 用例转红。两层各自独立承重。诚实记录：candidate/accepted 仍是死状态
 （本片只堵终态出口不接入口）；转移边未完整强制（active→candidate 仍可写）；
@@ -1969,7 +1972,7 @@ ValueError 不入桶——自由文本 owner 有三种拼法，三份清单会�
 读路径 `list_goals(owner=)` 一次只要一份清单（未知过滤值是**错误不是
 空结果**，「她没有 user 目标」是一个断言）。默认/回填 companion：到此
 为止唯一写入方是她自己的 goal 路径，按构造不是按猜；回填只碰 NULL，
-迁移直调测试钉了不覆盖已设值。落地（`goal-owner-20261014.md`）：迁移
+迁移直调测试固定了不覆盖已设值。落地（`goal-owner-20261014.md`）：迁移
 0047_goal_owner（`_ensure_column` + NULL 回填）+ create 校验 +
 get/list 行带 owner + IPC goal.create/goal_list 透传（两处 ValueError →
 goal_error）+ `test_goal_owner.py` 10 个。负对照 A（删写路径校验）→
@@ -1986,7 +1989,7 @@ goal_error）+ `test_goal_owner.py` 10 个。负对照 A（删写路径校验）
 **当前增量（2026-10-14；§4 propose/accept 入口——candidate 不再是死状态，
 成功条件在出生和采纳两处被检查）**：§4 状态机的 candidate→accepted
 从 outcome-states 切片起无任何写入者，进入 accepted 四条件中的「成功
-条件可理解」也无落点——本片一次补上。契约：propose_goal 出生即要求
+条件可理解」也无机器承载——本片一次补上。契约：propose_goal 出生即要求
 success_criteria 非空（没有 criteria 编辑路径，模糊 candidate 会被困死
 在没有出口的一步）；accept_goal 三层守卫（入口状态检查 + criteria 复查
 防掏空 + UPDATE 带 `AND status = 'candidate'`——terminal-guard 的教训
@@ -1994,7 +1997,7 @@ success_criteria 非空（没有 criteria 编辑路径，模糊 candidate 会被
 资源/不冲突）存在；accepted→active 复用 set_goal_status，完整链
 propose→accept→set。落地（`goal-propose-accept-20261014.md`）：迁移
 0048_goal_success_criteria（`_ensure_column`，存量 NULL 是诚实的——快
-路径从未问过，不编造回填）+ create_goal 校验/插入拆共享
+路径从未问过，不编造回填）+ create_goal 校验/插入分共享
 `_check_goal_shape`/`_insert_goal_row` + 协议 GOAL_PROPOSE/GOAL_ACCEPT
 重生成 + IPC goal_propose/goal_accept + `test_goal_propose_accept.py`
 13 个。负对照**四层各承重**：A 废出生检查 → 2 红（DID NOT RAISE + WS
@@ -2020,7 +2023,7 @@ producer 同行的选择，不是另一套排序）；无 active/不存在 → N
 纪律）。返回四段：goal 完整行 + lineage（root-first 祖先链，走
 parent_id；seen 集合防手改行造环 + ladder 长度上限双保险）+ next_step
 （首个 pending step）+ active_goal_count（选择诚实性——「三选一的头名」
-而不是唯一）。**纯读**：结构 pin 钉 source 无 INSERT/UPDATE/DELETE。
+而不是唯一）。**纯读**：结构 pin 固定 source 无 INSERT/UPDATE/DELETE。
 协议 GOAL_EXPLAIN command/event 同名（先例 project.step.list）+ IPC
 goal_explain（静默 None → `{"explanation": null}`）+ `test_goal_
 explain.py` 10 个（`goal-explain-20261014.md`）。负对照两层各承重：A 禁
@@ -2028,7 +2031,7 @@ lineage 走链 → 2 红（store 层 `[] vs [value,development]` + WS 层）；B
 无 active 时 raise 代替 None → 2 红（静默纪律 DID RAISE + WS server
 fault EndOfStream）；恢复后零残留。教训：FakeClock 下多行同 priority
 同时间戳并列顺序不定，测试必须显式抬 priority 造确定赢家；结构 pin 撞
-docstring 里的「manual UPDATE」字样（改「hand-edited row」——pin 被钉
+docstring 里的「manual UPDATE」字样（改「hand-edited row」——pin 被固定
 函数里连注释都不能提禁词）。累计全量 pytest **2368 passed / 10 skipped /
 3 xfailed**（上一切片 2358 + 新增 10，对账吻合），**无迁移**
 （纯读面，迁移数仍 47），ruff 全范围绿。诚实记录：explain 不解释
@@ -2046,7 +2049,7 @@ owner→criteria，「不是 candidate」是更基础的事实）+ UPDATE 带
 `AND owner = 'companion'`（当前 owner 无 UPDATE 路径，第二层防未来
 写者——本仓写侧教训）。附带产出 §13 八条盘点表（`goal-accept-owner-
 gate-20261014.md` §6.1：五条有实现、本片装第六条、「自己的」目标的
-归属未机器化与「阻止用户离开」无落点诚实记录）。负对照两层各承重：A
+归属未机器化与「阻止用户离开」无机器承载诚实记录）。负对照两层各承重：A
 废 entry 检查 → 4 红（三条 DID NOT RAISE + WS 收 goal.state 而非
 error）；B 删 UPDATE 守卫 → 1 红（结构 pin）；恢复后零残留。教训：
 UPDATE 守卫会在 entry 失守时静默空转——accept 返回 get_goal 不查
@@ -2059,7 +2062,7 @@ pause/abandon 是否越权）与 user/shared 候选的正门确认路径不做�
 全范围绿。
 
 **当前增量（2026-10-14；§10 disagreements 落地——分歧与决策分家，
-「不替用户决定」有了落点）**：§10 字段块九项里 decisions 与
+「不替用户决定」有了承载）**：§10 字段块九项里 decisions 与
 unresolved_questions 都有表，唯独 disagreements 零实现——line 224
 「需要用户选择时进入 waiting，不替用户决定」没有可核对的承载物。
 契约：分歧（仍站着的立场，open/settled/invalidated）与决策（已做出
@@ -2095,7 +2098,7 @@ companion-architecture-v2.md line 293（表名+用途列），重跑回填；
 记录：invalidated 无正门（真实触发条件未在产品出现，不发明）；壳侧
 无分歧 UI。
 
-**当前增量（2026-10-14；末道门抓出一条历法炸弹——假时钟的 idle 钉挂在
+**当前增量（2026-10-14；末道门抓出一条历法炸弹——假时钟的 idle 固定点挂在
 墙上）**：验收审计片跑全量门时 1 红：`test_waiting_vs_stalled.py::test_the_
 stall_candidate_carries_the_waiting_party`（§17-2 的承重测试，与审计片
 无关），而上一片记录的全量读数是绿的——两次运行之间**没有一行代码改动**，
@@ -2105,16 +2108,16 @@ stall_candidate_carries_the_waiting_party`（§17-2 的承重测试，与审计�
 `START = 2026-10-13T04:00Z` 再 `advance(idle+1d)`）——于是真实条件是
 `START + 1d ≥ 墙钟`，**引信恰好一天**。探针读数：row.updated_at =
 `2026-10-14T04:04:37Z` vs cutoff `2026-10-14T04:00:00Z`，差 4 分钟，
-「等小林」被判成没空闲；同文件另两条同形钉引信 11 天与 2 天，所以最先炸的
+「等小林」被判成没空闲；同文件另两条同形固定引信 11 天与 2 天，所以最先炸的
 是引信最短的那条。修法照抄仓库已有手法（`test_activity_autonomy._
 seed_stalled_candidate` 对同一张表做同一件事）：`_step` 把行回拨到假时钟
-纪元，`START` 保持硬编码（本文件钉的全是**时长**不是日历），再加一条直接
-读回 `updated_at` 的护栏钉——删掉回拨当场红，而不是几个月后由一条行为断言
+纪元，`START` 保持硬编码（本文件固定的全是**时长**不是日历），再加一条直接
+读回 `updated_at` 的护栏固定——删掉回拨当场红，而不是几个月后由一条行为断言
 红。不做：不给 `ActivityStore` 加 `now` 注入（生产写路径的时钟注入属 ADR
 级改动；`life.py` 的 `GoalStore`/`InitiativeStore` 已有 `clock:` 形，但本片
 不为尚不存在的需求铺路）；不横扫所有 `FakeClock` 文件——注入 `now` 的生产
 入口只有三处，喂 `project_next_steps` 的只有这一个文件未回拨（排查读数见
-spec §6.3）。教训：**钉「时长」的测试不能把假时钟放在墙上**；最小推进量
+spec §6.3）。教训：**固定「时长」的测试不能把假时钟放在墙上**；最小推进量
 （`idle+1d`）是最短的引信；全量门红要先分辨「被改动弄红」与「被日历弄红」。
 累计全量 pytest **2401 passed / 9 skipped / 3 xfailed**，ruff 全范围绿，
 DOC_CLAIMS_OK。诚实记录：上一片的 10 skipped 在本机不可复现（现仅
@@ -2124,21 +2127,21 @@ sqlcipher3 / Git Bash 三处条件 skip 本次全未触发），历史读数不�
 +1（10 passed）。
 
 **当前增量（2026-10-14；§16/§17 验收审计——十条从「有覆盖」变成可
-核对的钉）**：§16 首版五条与 §17 验收五条在十余份切片文档里被反复
+核对的固定点）**：§16 首版五条与 §17 验收五条在十余份切片文档里被反复
 声明「有覆盖」，但没有任何一处可被机器核对——本片逐条探察后把十条
-各钉成一条可执行断言或一条引用钉，并给出诚实缺口清单。§16 五钉：
+各固定成一条可执行断言或一条引用固定，并给出诚实缺口清单。§16 五条：
 Need 五种 ⊆ NEED_IDS 八信号；{project, activity} ⊆ GOAL_TYPES +
 fresh schema 有 goal_steps（Action）；ACTIVITY_MODES == 四型（等值
 不是子集，挡第五种 mode 混入）；"project" in GOAL_TYPES + shared_
 projects 表在（能力级覆盖非特定实例）；AgendaStore.view 可调用
-（「休眠恢复」无可钉专词——作息状态机与 life.status 是两个概念，
+（「休眠恢复」无可固定专词——作息状态机与 life.status 是两个概念，
 探察曾误记 872dbee 用 sleep/wake，tests/ 零命中，如实记录不发明）。
-§17 五引用钉读专用测试文件源文本防条款标记被静默删除（不 import
+§17 五条引用固定读专用测试文件源文本防条款标记被静默删除（不 import
 不执行，零回归面）：criterion 1→reading_progress、2→waiting_vs_
 stalled、3→goal_status_terminal_guard、4→needs_signals（「不责备」
-是结构性的：needs 只产候选不产文本责备，钉产生候选的闸）、5→
+是结构性的：needs 只产候选不产文本责备，固定产生候选的闸）、5→
 activity_outcome+retry_adaptation。诚实缺口进模块 docstring：H1 需
-真人实测、F1/F2 外部条件项、三条都不装钉（装了就是假的机器可核对
+真人实测、F1/F2 外部条件项、三条都不装固定（装了就是假的机器可核对
 性）。选型时评估过 candidate 生命周期（过期政策是发明）、set_goal_
 status 操作者身份（她没有任何能完成目标的生产入口，YAGNI）、§5
 arbitration 接入 explain（initiative_candidates 是 0029 另一套体系，
@@ -2150,8 +2153,8 @@ reason 已有）——都不是缺口，本片是当下唯一零发明的收口�
 上一条增量的护栏 1 = 2400；实际多 1 是上一切片记为 skipped 的环境条件
 测试本机已满足而转绿，对账见上一条增量），**无迁移**（仍 48）、无协议、
 无 IPC、不动生产源码，ruff 全范围绿。诚实记录：H1/F1/F2 三条非机器
-可核对项不装钉；§17-4 不断言「无责备文本」（弱断言典范）；引用钉钉住
-「文件还在」不等于钉住「文件还绿」——本片末道门红的正是 §17-2 引用钉
+可核对项不装固定；§17-4 不断言「无责备文本」（弱断言典范）；引用固定住
+「文件还在」不等于固定「文件还绿」——本片末道门红的正是 §17-2 引用固定
 指向的那份文件（见上一条增量）。
 
 **当前增量（2026-10-15；11.10「旧二进制拒写新库」——探针发现它不但不拒，
@@ -2171,7 +2174,7 @@ reason 已有）——都不是缺口，本片是当下唯一零发明的收口�
 `raise` 给调用方，**静默降级会让「拒写」变成「劝写」**。
 **四处判断**：① 世代按 `MIGRATION_IDS` **下标**比而非 id 字符串比
 （`0001_initial` 这类带名前缀的文本，字典序与序号只是靠零填充碰巧一致，
-任何重编号都会反过来）——专测用 `0009`/`0010` 陷阱钉住；② **无法定位的
+任何重编号都会反过来）——专测用 `0009`/`0010` 陷阱固定；② **无法定位的
 id 视为更新而非猜它旧**（「猜它大概是老的」正是这条要防的事）；
 ③ 不加 `PRAGMA user_version`（`schema_migrations` 已是事实库，再加就是
 第二处真相）；④ 不做降级/不删库。**两处被读数纠正**：迁移是 48 项但编号
@@ -2185,7 +2188,7 @@ ruff 全范围绿，完整 25 步 `perf_all` 见切片。诚实记录：**干净
 
 **当前增量（2026-10-15；11.10 数据回填的边界：行为是对的，但没用例在守）**：
 接上一片「拒写」。11.10 那句「旧版真实数据经新的 schema 迁移，覆盖中断、
-失败回滚、旧二进制拒写新库」逐件核：**失败回滚已有厚钉**
+失败回滚、旧二进制拒写新库」逐件核：**失败回滚已有厚实的固定**
 （`test_memory_continuity.py` 注入 `CREATE TABLE memory_retrieval_traces`
 失败，断言 schema 前后逐字一致、数据不动、id 未记录）、**拒写上一片已落**；
 剩下「旧版真实数据经新 schema」这一件——0020 里确实有数据回填
@@ -2200,8 +2203,8 @@ pre-0020 形状 → 灌 5 条断言 → 迁移 → 读回）：五条边界全�
 `evidence_id NOT NULL` 的表，**没有任何用例会红**；有人给
 `assertion_sources` 加 `UNIQUE(assertion_id)`，同一 evidence 被多条断言
 引用的真实数据直接迁移失败。修复
-（`migration-backfill-edges-20261015.md`）：把探针读数钉成 6 条用例，
-**不动任何生产源码**（补钉不修缺陷）。回滚手法与「失败回滚」测试**刻意
+（`migration-backfill-edges-20261015.md`）：把探针读数固定成 6 条用例，
+**不动任何生产源码**（补充固定不修缺陷）。回滚手法与「失败回滚」测试**刻意
 不同**（那个注入失败证「不留痕迹」，本片制造旧库好观察回填），docstring
 写明以免下一个人当成重复代码；只 DROP 0020 新建的表与触发器、
 **不碰它加的列**（`ALTER TABLE DROP COLUMN` 不是所有 SQLite 都支持，
@@ -2210,7 +2213,7 @@ pre-0020 形状 → 灌 5 条断言 → 迁移 → 读回）：五条边界全�
 assertion_sources.evidence_id`——**迁移直接失败**而非静默写脏行
 （spec §2 预测「撞外键或写脏行」，实际撞 NOT NULL，已修正记录）。
 诚实记录：0020 的第二条数据路径 `legacy_deleted`（迁移前就存在的
-tombstone 传播）**不重复钉**（规则驱动全集扫描，forget 传播已有覆盖）；
+tombstone 传播）**不重复固定**（规则驱动全集扫描，forget 传播已有覆盖）；
 **真实旧安装包端到端仍未做**（H1）——本片是同 schema 内重放回填路径，
 不是「拿 11.1 时代的冻结包迁到 48 项」。累计全量 pytest **2415 passed /
 9 skipped / 3 xfailed**，迁移仍 **48**，ruff 全范围绿，完整 25 步
@@ -2244,7 +2247,7 @@ glob **精确**到这一形状而刻意不写 `state.db*`——那会连活库�
 清扫时也返回 dict（仅当 `cleaned` 非空）——`None` 已有约定含义
 「无暂存还原」，不能拿它吞掉「清掉了 N 个」；③ 只删自己建的路径 + 只
 匹配精确 glob，活库/WAL/rollback pack 一概不碰
-（`test_sweep_leaves_everything_else_alone` 的六个诱饵钉住）。
+（`test_sweep_leaves_everything_else_alone` 的六个诱饵固定）。
 负对照两条：去掉 finally → 「失败即清」恰红在孤儿仍在；去掉清扫 →
 3 条恰红在「没返回清扫结果」；两处还原后复绿、零残留。7 条新用例。
 累计全量 pytest **2422 passed / 9 skipped / 3 xfailed**（2415+7），
@@ -2296,12 +2299,12 @@ A 把上一片的停车条件从「用户显式说她忙」扩展到**她自己�
 当天 phase 是 resting 还是 off_duty）→ `resting`，交付时刻 = 下一个工作日开始
 （她自己的 `HH:MM`）。停车/交付/触发三条全部复用上一片，组合文本的引导句改为
 不指定原因（「下面几条是刚才发来的消息…」），因为慢回现在有作息与 busy 两个
-来源；词汇纪律由源码 fence 钉住（不写「睡/醒」，只说「不在 / 回来看到」，
+来源；词汇纪律由源码 fence 固定（不写「睡/醒」，只说「不在 / 回来看到」，
 与 SELF_LIFE「我不一直在」同一套语言）。B 是**流式分条**：`STYLE_TEXT` 教她
 用单独一行的「§」把 1~3 条短消息分开、「§§」表示隔一会儿再补一句；
 `runs.py` 的 `_run_stream_body` 里新增分条器（`_burst_feed`/`_emit_bubble_text`/
 `_close_bubble`/`_burst_flush_tail`/`_final_bubble`，分隔符可跨 chunk、半截
-标记被扣住且**从不落盘**），每条气泡是**一行 assistant 消息**，下一条先插空
+标记被扣住且**从不写入**），每条气泡是**一行 assistant 消息**，下一条先插空
 内容的 streaming 行并发 `conversation.message`（壳显示「正在输入…」），等完
 节拍（`burst_pause_s=1.2` / `§§` 用 `burst_long_pause_s=8.0`，从气泡出生起算）
 再填字；超时/取消/错误四条终端路径都落在当前气泡，`run_state.message_id` 用它；
@@ -2353,14 +2356,14 @@ pytest / ruff / `shell_build.py` / e2e / `perf_all` 均未跑，与前面几片�
 成功（`activity_execution._commit_success`，仅 `actor == companion`，摘要「把「标题」
 往前推了一步：…」），（b）被记录的作息例外（`CompanionLifeStore.set_override` 新增
 `origin` 参数：用户在卡片按的记 `user`，她自己记的记 `companion`）。没有行就没有说法：
-心情、缺席、计划都不写行，摘要 200 字封顶，空白行不落库。读取侧三处：prompt 新增
+心情、缺席、计划都不写行，摘要 200 字封顶，空白行不写入数据库。读取侧三处：prompt 新增
 `life.today`（priority 38，`historical_quote`，逐行 `- …`、单行 72 字截断，空日不贡献
 任何文字）、`life.status` 载荷多一个 `today` 数组、设置页「她的日常」卡片新增一排「她今
 天：」（最多三条，本地时钟 + 摘要，`data-testid="life-today"`）。ADR-04 §5 表组同步补
 `life_day_events`（她一天的事实记录）。刻意不做：不做日记 UI、不放开「今天/昨天」的
 dated 自我指称（`_FABRICATED_HISTORY` 一字未动）、用户驱动的步骤不算她的一天、不写任何
 凭空的活动。新增 `tests/test_life_day.py`（14 条：词表、单行边界与 200 字截断、空行不
-落库、本地日界、顺序、未知 kind/origin 拒绝、两类写入的 origin、prompt 行、注册表、运
+写入数据库、本地日界、顺序、未知 kind/origin 拒绝、两类写入的 origin、prompt 行、注册表、运
 行时签名、`life.status`、卡片与执行路径 fence）。诚实记录：**本次写入环境同样没有 shell
 工具**，pytest / ruff / `shell_build.py` / e2e / `perf_all` 均未跑，与前面几片共享同一
 次待补跑的 `perf_all`；都尚未提交。
@@ -2383,7 +2386,7 @@ dated 自我指称（`_FABRICATED_HISTORY` 一字未动）、用户驱动的步�
    持久化 `deferred`、线上映射 `202 pending`（`deferred` 不在 `recover()` 的重标集合里，
    重启不会退回 interrupted）。
 3. **`00:00` 上班起点被静默换成 09:00**（life-schedule 真缺陷）：`_parse_hhmm("00:00")`
-   返回 `0`，而 `0` 是假值，被 `or 540` 吞掉——测试夹具恰恰用 `00:00–23:59` 钉自由窗口，
+   返回 `0`，而 `0` 是假值，被 `or 540` 吞掉——测试夹具恰恰用 `00:00–23:59` 固定自由窗口，
    夜里根本没生效。改为显式 `is not None` 判定并加回归用例。
 4. **停车交付队列/四个分条测试的到达序随机**：`ORDER BY created_at, id` 在微秒并列时按
    **随机 UUID4** 排序。四个新测试文件因此 flaky（`test_reply_burst` 约 7/10 失败），而
@@ -2404,7 +2407,7 @@ dated 自我指称（`_FABRICATED_HISTORY` 一字未动）、用户驱动的步�
 `e2e_memory` / `e2e_appearance` 当场红。因果隔离证实：把该卡换回 HEAD 版本即 13/13 全绿。
 实测关键数字：`send 底部 = 724 + 卡高`、`nav 顶部 = 783`，**HEAD 的卡 58px 只赢了 1px**——
 即上一片给 `.chat-log` 加的 `min-height:176px` 是**无条件**生效的，它才是把 composer
-钉在 log 末尾的原因。修法两处协同：卡片 ≤700px `max-height:56px` + 内部滚动（卡再也不能
+留在 log 末尾的原因。修法两处协同：卡片 ≤700px `max-height:56px` + 内部滚动（卡再也不能
 移动 composer），并把 176px 下限用 `@supports selector(:has(*))` 限定到它真正保护的
 **空态**。② **`test_backup_concurrency` 是既有 flaky（非本轮引入）**：它要求每个并发备份
 的 `messages` 行数 > 0，但 `create_backup` 在工作线程与回合并发跑，**可能先于第一轮提交
@@ -2423,7 +2426,7 @@ dated 自我指称（`_FABRICATED_HISTORY` 一字未动）、用户驱动的步�
 切片。② 网桥侧「停车消息被真正交付后取不回那句迟到回复」的关联缺口（见
 `deferred-reply-20261015.md` §7.3）未修。③ `390×700`（比 e2e 档矮 144px）仍不成立，
 是 `App.vue` 既有高度公式 `max(420px, 100dvh-360px)` 的问题（HEAD 同样不成立），超出本轮
-写作用域。④ e2e/soak/gateway 里钉 `SORA_PACING=off` 只为**时间无关性**（产品默认 `human`
+写作用域。④ e2e/soak/gateway 里固定 `SORA_PACING=off` 只为**时间无关性**（产品默认 `human`
 未动），停车路径由 `test_reply_hold` / `test_deferred_reply` /
 `test_parked_message_is_accepted_deferred_not_interrupted` 专门覆盖。
 **仍未跑**：`perf_all.py` 完整 25 步、`eval_all.py`、`cargo test`、真机/真模型/签名/冻结；
@@ -2446,7 +2449,7 @@ UTF-16 码元分片且**不切断代理对**、发送端点分流）与**传输�
 loopback HTTP 监听器**，而是**进程内直接调 `LocalChannelGateway.submit()`**，复用既有的
 claim 去重/准入上限/停车语义——「记忆共享 + 历史按 route 隔离」由既有
 `route_key(channel, account_id, sender_id, conversation_key)` 天然保证。凭据
-（`SORA_QQ_APP_ID/SECRET`）走既有 DPAPI 落盘并进 Rust 白名单（36→42，含
+（`SORA_QQ_APP_ID/SECRET`）走既有 DPAPI 加密写入并进 Rust 白名单（36→42，含
 `SORA_QQ_TOKEN_BASE_URL`）；**零凭据即禁用**（不开出站连接、`native_adapters` 为空）；
 状态不含密钥/openid 明文；明文 `http://` 基址只允许 loopback。**用户随后提供了官方文档
 链接**，Lead 抓取六页逐条核对（`bot.q.qq.com/wiki`）：**多数常量正确**（`QQBot` 鉴权前缀、
@@ -2464,9 +2467,9 @@ fail-closed；修法是把解析纳入 `try`，补两条回归用例。**验证�
 **全量 pytest 2678 passed / 9 skipped / 3 xfailed / 0 failed**；ruff 0.16.8 全范围绿；
 `shell_build.py` `SHELL_BUILD_OK`；`e2e_ui` 9/9；`doc_claims.py` `DOC_CLAIMS_OK`。
 **凭据可从设置页填写**（AppID / AppSecret / 允许的发送者三字段走既有的
-read-modify-write + DPAPI 落盘，并用源码 fence 钉住「表单必须真的写这三个键」）。
+read-modify-write + DPAPI 加密写入，并用源码 fence 固定「表单必须真的写这三个键」）。
 **用户随后提供了真实凭据**，Lead 用它做了一次**只读**真机验证（不发消息；凭据只走进程
-环境变量、**从未落盘**，验证后扫描工作区零命中）：token 打 `api.bot.qq.com` → **200**
+环境变量、**从未写入**，验证后扫描工作区零命中）：token 打 `api.bot.qq.com` → **200**
 （79 字符 / `expires_in 7200`），而**修正前的错主机 `api.sgroup.qq.com/app/getAppAccessToken`
 真机返回 404**（第 1 处修正的因果链就此闭合）；`/gateway` 沙箱+正式均返回 WS 地址；
 WS Hello `op=10`（心跳 41250ms）、identify `intents=1<<25` + `shard=[0,1]` **被接受并收到
@@ -2537,7 +2540,7 @@ B4 剩余：壳侧呈现（开关/预算/分享的 UI）属 D2；被抢占/超�
 **e2e 抓到生产级真 bug：`count_proposed_tools` 是 async，却在心跳门/tick/
 status 载荷三处被当同步用——协程恒真值使生产环境心跳自 B2 起从未真正
 tick 过（测试全用同步假值所以全绿）**。修法：`LifeLoop` Gate 契约升级为
-`bool | Awaitable[bool]`，app.py/status 显式 await，源码形状钉 + 真实
+`bool | Awaitable[bool]`，app.py/status 显式 await，源码形状固定 + 真实
 ConversationStore 回归。详见 `life-project-ui-20261004.md`。D2 剩余：
 近况卡片、`project.step.state` 推送消费、watermark 续传、原生两窗一致性。
 
@@ -2578,7 +2581,7 @@ story/reading 出现并注明消耗自主预算；e2e 离线断言恰好一项�
 8000 字符截断记 `truncated`。读面 fail-closed：`StepSnapshot.checkpoint`
 在声明来源失效后只返回 `{kind, redacted: source_invalidated}`，无 content；
 retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 UNKNOWN 不
-双扣。13 条 CP 测试（T1–T11 + 成功路径无 checkpoint 负对照）+ 快照钉住键
+双扣。13 条 CP 测试（T1–T11 + 成功路径无 checkpoint 负对照）+ 快照固定键
 集合扩展 + 变异 M1–M5 全部 CAUGHT；commit `93e0f47`。本片是数据与读面收口，
 不新增 UI 呈现；D4 原生实测与 F1 真模型路径的验收状态不变。详见
 [step-checkpoint-design](../compose/spec/step-checkpoint-design-20261009.md) [S5]。
@@ -2629,7 +2632,7 @@ S2b 默认关的唯一理由是设计 §3.D 的**证伪条件**（壳若在"Core
 + 真浏览器（新探针 `core/scripts/probe_sealed_window.py` + `shell/e2e/sealed-window.probe.mjs`），
 **12 项机器观测 + 5 张截图**。**正面结论**：sealed 启动不是死路——用户走
 **设置 → 隐私与保险库 → 输入密码 → 解锁**，同一条 socket 随后被装配好的运行时接管、
-**聊天真的来回**（离线模型回了话）、**暂存的转换在这次启动里就落盘**（`PLAINTEXT → ENCRYPTED`，
+**聊天真的来回**（离线模型回了话）、**暂存的转换在这次启动里就写入**（`PLAINTEXT → ENCRYPTED`，
 `marker_left=False`）；**§3.A 备选不需要**。**四个已量到的呈现缺陷 = S4 工作清单**：
 W1 sealed 窗口被渲染成**应用级错误**（红条 `Error: 该能力当前不可用（技术原因：conversation not initialized）`），
 落地页也不提示"保险库需要解锁"；W2 那条错误条**过期**（解锁成功后仍在，直到下一次成功命令才消失）；
@@ -2641,7 +2644,7 @@ W4 面板那句"**已记录：将在下次启动时把数据库转为加密文�
 代价"没人跑就等于没人验"已知并写进文档）。见
 `docs/compose/spec/sealed-window-u1-measured-20261019.md`。
 
-**同日增量（隐私库转换 S2b：引擎在解锁之后才建 —— 转换首次真的落盘）**：
+**同日增量（隐私库转换 S2b：引擎在解锁之后才建 —— 转换首次真的写入）**：
 从 §6.173 起十几轮交接反复写着"**核心缺陷仍未修：隐私库的转换依然永远不落**"。
 S2b 把它接上：需要 key、没有 key、但有 key 来源时，**先不建任何东西**——
 `sealed_context`（只有 token/paths/vault_service，`db_ok()` 恒 False）由 IPC 服务，
@@ -2656,7 +2659,7 @@ LATE_BOUND 登记）：**先 `finish_store`（转换在这里，engine 仍未存
 **证据**：新脚本 `core/scripts/verify_sealed_boot.py` 对**真 Core**跑 8 项全绿——
 sealed 启动照样 READY、**它确实在等**（库仍 PLAINTEXT、标记仍在）、sealed 期内要 store 的命令答
 `unavailable`、解锁回复 `conversion_pending=false`、**同一条 socket**随后由装配好的运行时服务、
-**`db=ENCRYPTED marker=False`（转换落盘）**；单测 4 项（含"错误密码不触发、正确密码触发"走真实 WS）；
+**`db=ENCRYPTED marker=False`（转换已写入）**；单测 4 项（含"错误密码不触发、正确密码触发"走真实 WS）；
 变异：**NEG1（开关恒 False = 产品默认）与 NEG2（sealed 恒 False）都让脚本红**（负对照证明脚本量的
 是开关的效果），MUT3 让 2 项单测红，**MUT4 幸存且合理**（失败走异常路径，判断之后的代码不执行——
 它是防御性的，不是测试缺口）。门禁：e2e_ui 12 步、vault privacy 11 步、**矩阵七例逐字不变**
@@ -2690,10 +2693,10 @@ finally 没跑），**不是产品泄漏**，删掉即绿。**未做**：S2b（`
 壳若给不出可用的解锁屏，应退回 §3.A）、S3/S4/S5。见
 `docs/compose/spec/sealed-boot-s2a-assembly-and-holder-20261019.md`。
 
-**同日增量（隐私库转换 S1：把"开店"拆成判定与完成 + 单实例 VaultService）**：
-最长寿的那条遗留（隐私库下暂存的转换**永远不落盘**）按设计
-（`privacy-vault-conversion-design-20261019.md`）开工，本轮是 **S1 = 纯拆分**：
-`open_store` 拆成 `preflight_store`（建 engine 之前的全部步骤 + **判定**
+**同日增量（隐私库转换 S1：把"开店"分成判定与完成 + 单实例 VaultService）**：
+最长寿的那条遗留（隐私库下暂存的转换**永远不写入**）按设计
+（`privacy-vault-conversion-design-20261019.md`）开工，本轮是 **S1 = 纯切分**：
+`open_store` 分成 `preflight_store`（建 engine 之前的全部步骤 + **判定**
 `sealed = needs_key_now and not has_key_now and key_path_exists`，**只算不用**）与
 `finish_store`（转换 → 撤回钥匙 → `create_engine` → 迁移 → app_meta），
 `open_store` 保持三元组契约，14 个非启动调用点一行不改。
@@ -2707,12 +2710,12 @@ page-key 解析器，于是 `run_forever` 的第二个实例把 `finish_store` �
 **当场演示**第二个实例如何把它翻回去、`run_forever` 的构造点必须在 guard 之后），
 **变异 8/8 杀死**。门禁全部实跑：**`verify_vault_boot_matrix.py` 七例逐字不变**
 （含 `privacy/转换 staged → db=PLAINTEXT marker_left=True`——**它仍然延后，正是 S2 要修的**）、
-`e2e_ui` 12 步、`e2e_vault_privacy` 11 步（`deferred=1` 与拆分前一致）、全量套件绿。
+`e2e_ui` 12 步、`e2e_vault_privacy` 11 步（`deferred=1` 与切分前一致）、全量套件绿。
 **未做**：S2（`CoreContextHolder`/`create_ipc_app(holder)`/`sealed_context`/`complete()`/
 把 `run_forever` 约 640 行装配体抽成 `assemble_runtime`/WS emitter 迁移）、
 S3（谓词扩展 + 重写已不准确的"两种保险库模式都一样"文案）、S4（壳侧解锁屏，
 设计 U1 明确"sealed 窗口壳渲染成什么样完全未验证"）、S5（崩溃注入）。
-**S2 之前不能宣称"隐私库的转换能落盘"。** 见
+**S2 之前不能宣称"隐私库的转换能写入"。** 见
 `docs/compose/spec/sealed-boot-s1-store-preflight-20261019.md`。
 
 **同日增量（ChannelsPanel 的适配器/网关错误：§6.183 写"未量"，本轮量掉并修在边界）**：
@@ -2745,7 +2748,7 @@ Core，第 9 步进"渠道"页断言"主句中文 + **诊断仍带 invalid_token
 **共享工作树的插曲（如实记）**：本轮与另一切片（`frontend-perf-slice-20261019`）**同树并行写入**。
 它的 `syncActiveRun` 倒序化让 `tests/test_active_run_protocol.py` 的一条**源码形状断言**失效
 （行为等价：仍是"最后一条 streaming 消息的 run_id"）——那是全量套件唯一的红，我把断言改成
-**钉语义**（必须来自 `status === "streaming"`、不得读 `run_state`）而非钉 `.find(...)` 的写法。
+**固定语义**（必须来自 `status === "streaming"`、不得读 `run_state`）而非固定 `.find(...)` 的写法。
 
 **同日增量（167 条英文错误消息：上一轮修的是其中一个例子）**：§11.6 上一段留了
 "**Core 侧其他英文文案未审查、是否到 UI 面上没查**"。本轮量掉，**结论是系统性的**：
@@ -2822,7 +2825,7 @@ Core，第 9 步进"渠道"页断言"主句中文 + **诊断仍带 invalid_token
 `docs/compose/spec/privacy-vault-render-verified-20261018.md`。
 
 **同日增量（我修好了功能，却让 UI 继续声称它不可用）**：§11.6 上一段修好顺序后，
-便利保险库能在启动阶段提供密钥、转换真能落盘；但更早给面板加的开关没跟着改
+便利保险库能在启动阶段提供密钥、转换真能写入；但更早给面板加的开关没跟着改
 （`conversion_supported = bool(SORA_DB_KEY)`）——它问的是"这次暂存能否在下次启动跑成"，
 却只认环境变量，于是**恰恰是本轮修复让它能用的那批便利保险库安装会被藏起按钮**：
 **功能可用、界面说不可用**（§6.171/§6.173/§6.177 那类"说的与做的不符"的反方向）。
@@ -2834,7 +2837,7 @@ Core，第 9 步进"渠道"页断言"主句中文 + **诊断仍带 invalid_token
 改回 env-only 被 convenience 测试杀死（**正是我引入的回归**），
 写死 True 被 privacy 与双向测试同时杀死。
 **e2e 现走"能工作"分支**（旅程本就点"便捷模式"）：`conversion staged from the vault panel`
-+ 11 步——**真实便利保险库 → 按钮出现 → 暂存成功**，落盘由启动矩阵证明；
++ 11 步——**真实便利保险库 → 按钮出现 → 暂存成功**，写入由启动矩阵证明；
 **代价是该 e2e 不再覆盖"不支持"分支**（只剩单测）。
 **未做**：**隐私模式仍永远不落**（只让告知正确，修法未设计未实现）；
 隐私分支文案**无真实浏览器验证**；**隐私模式下面板提示仍未验证**；
@@ -2859,7 +2862,7 @@ Core，第 9 步进"渠道"页断言"主句中文 + **诊断仍带 invalid_token
 新增记账测试 3 项（不启动 Core）：期望值白名单（防 `ENCRYPTED` 笔误）、
 **隐私三例必须在表且结论写对**（最易被"整理表格"删掉）、
 **负对照只允许一例期望拒绝**。**变异 3/3 杀死**。
-**未做**：**隐私+已加密仍起不来**（只量准并钉住，**未修**，修法未设计）；
+**未做**：**隐私+已加密仍起不来**（只量准并固定，**未修**，修法未设计）；
 **隐私+转换标记仍永不落**（§6.173 的面板提示在隐私模式下实际会显示，
 **但未验证**）；脚本**已于 2026-10-27 进入常规门禁**（P-296：`perf_all` 成员 `refusals-reach-the-operator`，`long_running=False` 故进 `--quick`，57.5s；负对照把 `CORE_TAIL_LINES` 改成 1 后精确点名 `port-already-in-use` 缺哪一句）；
 两个 VaultService 实例状态不一致未测；`startup_unlock()` 提前后是否依赖 engine 未审查。见
@@ -2882,7 +2885,7 @@ Core，第 9 步进"渠道"页断言"主句中文 + **诊断仍带 invalid_token
 真因是我写了**两个撤回点**、MUT2 只关掉前一个，故它测的是"前一个是否多余"
 （**答案是多余**）；**删掉前一个、单点化权威**后两者皆死，MUT2 的失败正是
 `ready=False refused=True`——**§6.23 的砖是真风险，此规则正是挡它的东西**；
-教训钉成测试 `test_the_exposure_rule_has_exactly_one_authority`（撤回点只许一处且早于 engine）。
+教训固定成测试 `test_the_exposure_rule_has_exactly_one_authority`（撤回点只许一处且早于 engine）。
 **上一轮那条限制记录已作废**：`test_conversion_boot_ordering.py` 里"转换早于保险库"
 那条断言**被反转**（其 docstring 原就写着"若翻转需先重新测量"，我照做了）。
 **未做**：**隐私保险库+加密库仍未修也没测**；**隐私库+转换标记未单独跑**
@@ -2975,7 +2978,7 @@ deadline 轮不到检查、**脚本挂死而非报告超时**——改守护线�
 `raise SystemExit(1) from None`，不打 traceback）——**理由是这个条件完全已知、
 那句话就是全部信息**，traceback 只加噪声（孪生兄弟保留 traceback 是指向 codec 内部、
 需要诊断）；改后 **`stack-ish 0/12`、四个关键短语全 YES、exit 仍 1**。
-**并把依赖钉成测试**：新增用例读 `core_process.rs` 的 `CORE_TAIL_LINES`
+**并把依赖固定成测试**：新增用例读 `core_process.rs` 的 `CORE_TAIL_LINES`
 断言 4..40 并写明"太小装不下句子、太大又会把栈装回来"；
 原静态断言从"必须有 `raise`"改为"必须 `raise SystemExit(1)`"。
 **未做**：结构问题仍未修；便利保险库+已加密库启动仍未直接实测；
@@ -2993,7 +2996,7 @@ boot1 `PLAINTEXT` → boot2（staged+key）`ENCRYPTED` → **boot3（无 key）
 新增 `EncryptedDatabaseWithoutKeyError`，在**构建 engine 之前**抛出，
 点名文件、点名原因、并明确 **"Nothing was modified"**；**仍是拒绝不是回退**
 （当明文打开要么照样失败，要么**看起来像空库**、诱导覆盖式恢复）。
-**5 项测试钉住三个相邻状态**（守卫放错比原 traceback 更糟）：
+**5 项测试固定三个相邻状态**（守卫放错比原 traceback 更糟）：
 加密+无钥匙→具名异常、**已存在明文库+无钥匙→正常打开**、加密+有钥匙→可读、
 空文件→**当明文采纳**、新建明文→正常。**变异 3/3 杀死**，其中 MUT3 第一次幸存是
 **真缺口**——没有测试构造"启动前就存在的明文库"（新建库 check 时不存在、
@@ -3009,7 +3012,7 @@ boot1 `PLAINTEXT` → boot2（staged+key）`ENCRYPTED` → **boot3（无 key）
 其孪生兄弟 `PlaintextDatabaseWithKeyError` 早有**先 `logger.error` 再 `raise`** 的待遇。
 本轮补上同样的 `except EncryptedDatabaseWithoutKeyError`，**真实启动验证**：
 `exit=1` + 日志含 `refusing to start: …Nothing was modified.` + 异常仍具名
-→ **KEYLESS_BOOT_EXPLAINS_ITSELF**；并加静态测试钉住（含 `logger.error(`、`raise`、
+→ **KEYLESS_BOOT_EXPLAINS_ITSELF**；并加静态测试固定（含 `logger.error(`、`raise`、
 "Nothing was modified"——**删掉该 except 测试会红**）。
 另**改了**一个已有测试的失败点：`test_sealed_vault_blocks_new_engine_on_encrypted_file`
 原期望失败落在 `apply_migrations`（`raises(Exception)`），加守卫后**提前到
@@ -3050,7 +3053,7 @@ boot1 `PLAINTEXT` → boot2（staged+key）`ENCRYPTED` → **boot3（无 key）
 **本轮让承诺变成实话**：deferral **记进 outcome**（以前不记，`last_conversion` 为 null）、
 `error` 点名 `at startup`、记录新增 `deferred`（**deferred ≠ failed**）、
 面板据 `deferred` 显示"上次启动时无法完成…请先解锁保险库"而非重复"下次启动"。
-**4 项测试 + 变异 3/3 杀死**；新增 `test_conversion_boot_ordering.py` **把根因钉进测试**
+**4 项测试 + 变异 3/3 杀死**；新增 `test_conversion_boot_ordering.py` **把根因固定进测试**
 （conversion 必须早于 VaultService 与 create_engine）——**将来若有人重排让它可行，
 测试会要求重新测量**。**未做**：**限制本身没修**（真正的解法是产品决策、未立项）；
 **便利模式没实测**（按同一推理它也应 defer）；**没测解锁后在会话内转换**；
@@ -3086,7 +3089,7 @@ round 67 那条**故意写坏库头**的测试立刻红：**损坏的头也不�
 故收窄为**"非明文 且 用钥匙真能读出 `sqlite_master`"**并补负对照。
 **W2（写候选后换前）**重跑成功（靠 §6.162 的 `sweep_converted_leftovers` 清残留，
 否则 convert 每次都以 "refusing to export into an existing file" 失败——
-**瞬时崩溃变永久故障**），**以前没测过，现已钉住**。
+**瞬时崩溃变永久故障**），**以前没测过，现已固定**。
 **变异 3/3 全杀**，其中"削弱成只看文件头"**被负对照 + round 67 旧测试同时杀死**
 （说明收窄守卫一放宽就推翻旧结论）。新增 3 项（共 15 项）。
 **未做**：**"重建窗口"不是"真断电"**（没在转换中真杀进程）；
@@ -3136,7 +3139,7 @@ refresh 被自己的调用者静默短路，状态从未刷新**；修法是**�
 **那句话是重点**：只说"加密"不说"挡不住本机上的其他程序"，
 就是把 §6.157 起在消除的半真话又造一次。**e2e 11 步（原 10）两个分支都测**
 （明文→点击→接受→断言暂存状态行；已加密→**断言按钮不存在**）；
-**截图人工审过**。shell 无组件测试设施，故**静态测试钉文案**（e2e 只断言 testid，
+**截图人工审过**。shell 无组件测试设施，故**静态测试固定文案**（e2e 只断言 testid，
 **那句话删掉 e2e 依然绿**）3 项，含**顺序断言**（先弹确认再发命令）。
 **变异第一轮 1/3 幸存——断言作用域错了**：MUT3（删确认框里"下次启动"）幸存，
 因为我查的是**整个文件**而**按钮文案和状态行里也有这四个字**；
@@ -3175,7 +3178,7 @@ handler 注册进 `HANDLERS`（**不是** if 分支，dispatch 门会拦）、�
 `[1] PLAINTEXT` → `[2] ENCRYPTED 标记消费` → `[3] 转换后的库上跑一轮：
 send_ok/conversation.ack/messages=2/**marker_read_back=True**` →
 `[4] 同一加密文件**重启**后再跑一遍，结果相同、仍是 ENCRYPTED` → **`CONVERTED_DB_SERVES_OK`**。
-**关键点**：`marker_read_back` 证明**真的落盘并可读回来**（不是只看 ack）；
+**关键点**：`marker_read_back` 证明**真的写入并可读回来**（不是只看 ack）；
 **第二次打开**才是密码学不匹配或陈旧 WAL 会暴露的地方；两轮 `messages: 2`
 说明 schema 完整、WAL/FTS 仍可用。固化成 `core/scripts/verify_converted_db_serves.py`。
 **未做**：**仍无 IPC/UI 入口**（转换路径与产物都验证过，但**用户还点不到**）；
@@ -3194,7 +3197,7 @@ send_ok/conversation.ack/messages=2/**marker_read_back=True**` →
 说明转换确实在 `create_engine` **之前**发生（不是"转完 engine 起不来"，
 那正是上一片记录的故障形态）。**固化成可重复脚本**
 `core/scripts/verify_staged_conversion_boot.py`，并补测试
-**钉住标记位置**（断言 `marker.parent == paths.backups` 且 `paths.data` 不在其祖先里），
+**固定标记位置**（断言 `marker.parent == paths.backups` 且 `paths.data` 不在其祖先里），
 **把踩过的坑变成会红的规矩**。
 **未做**：**仍无 IPC/UI 入口**（真实启动路径已验证，但**用户还点不到**）；
 **convenience 语义边界没产品化**；回滚归档无上限/轮转；
@@ -3303,7 +3306,7 @@ send_ok/conversation.ack/messages=2/**marker_read_back=True**` →
 WAL 下**最坏场景也不丢**（保持活连接不关闭直接转换：连接见 300 行、产物也 300 行），
 但把**主库文件单独复制**再读得到 **`no such table`**——**schema 全在 WAL 里**，
 故"调用方是否已 checkpoint"是**依赖却未写明的隐藏前提**；
-它能工作是因为**打开连接**（SQLite 合并 WAL）**而非复制文件**——**已写进 docstring 并钉成测试**。
+它能工作是因为**打开连接**（SQLite 合并 WAL）**而非复制文件**——**已写进 docstring 并固定成测试**。
 **产物自包含**（不生成 sidecar，删掉后仍读全），故**只替换主库文件是安全的**；
 **≥50000 行实测**（`thoughts=50000+evidence=5000`，6.6 MiB）行数全对**并抽查内容** → `SCALE_OK`；
 **截断产物被可读性探针判 False** → `INTERRUPTION_DETECTABLE`。
@@ -3564,7 +3567,7 @@ append-only、trace 仍 trim），不新增删除语义。两个要点：**时�
 而非另造：`autonomy.reconcile` 增加 `scope`（默认 `autonomy` 不变），
 `autonomy.status.chat_budget` 增加 `stranded`。过程中一次**变异存活**（删掉
 `ctx.chat_budget` 分支）暴露出那是**死代码**——`app.py:355` 里两个属性指向同一对象，
-对任何测试都不可区分——于是**删掉它**并把真实不变量钉成测试，而不是补一个把假区分
+对任何测试都不可区分——于是**删掉它**并把真实不变量固定成测试，而不是补一个把假区分
 当真的测试。端到端四项全过，**变异 4/4 全杀**，全量 pytest **2821 passed**。见
 `docs/compose/spec/chat-budget-stranded-holds-20261017.md`。
 
@@ -3589,7 +3592,7 @@ append-only、trace 仍 trim），不新增删除语义。两个要点：**时�
 "有方法没入口"做成扫描（137 候选，多为假阳性），三个连成同一洞：
 `LocalObjectStore.delete_reference`／`try_collect_garbage`／`Vault.rekey_password`
 **生产调用者均为 0**。追链路：`runs.py:537` 语音 → `app.py:113`（唯一调用者）→
-`put_bytes()` 落盘 + INSERT `asset_references`；而该表全仓**只有一处 INSERT、
+`put_bytes()` 写入 + INSERT `asset_references`；而该表全仓**只有一处 INSERT、
 一处 UPDATE（在没人调的 `delete_reference` 里）、没有 DELETE**。实测真库：
 `deleted_at=NULL`、`status='active'`，**此后没有任何路径能让字节离开磁盘**。
 `try_collect_garbage` 其实写得完整（含内容寻址去重的兄弟资产保留），
@@ -3617,7 +3620,7 @@ fail-closed 机制本身。**本轮零代码改动**，无新测试/变异，全
 而 `public_export` 直接调用能读出内容、**调用点只有定义行**；
 壳里 `inner.*` 零命中。**诚实定级**：§6.83（2026-09-27）**早已**把它记为遗留 flag
 （「当真实的 `public_export` 消费者落地时补断言」），master plan 第 2929 行
-"已钉死"**也是真的**（隐私方向确实封死）。本轮补记的是**此前没写下的后果**：
+"已由测试固定"**也是真的**（隐私方向确实封死）。本轮补记的是**此前没写下的后果**：
 记录同意的链路是通的、**读的一侧不存在**，于是"分享"是**只写不读**的动作，
 用户决定被忠实记录却不改变任何行为，且分享后内容从他唯一视图里消失。
 **"门锁着"和"门锁着、而且屋里没人"是两件事。** 见
@@ -3652,11 +3655,11 @@ while sealed）——后者看起来像**另一个**问题（用户排队恢复�
 instead of deferring"，26–31 行说前提不成立时宁可报红也不报空洞 OK——
 **两项红是同一个根因；`restore_deferred_while_sealed` 是依赖断言，不是独立缺陷；
 产品代码无 bug，本轮未改任何产品代码。**
-**但由此发现一个值得钉住的耦合**：延迟分支的触发前提是**应用失败**，而它区分"封存/稍后重试"
+**但由此发现一个值得固定的耦合**：延迟分支的触发前提是**应用失败**，而它区分"封存/稍后重试"
 与"备份坏了"的依据是**活库文件头**——故本缺陷有个没人写下的副作用：**只要活库是明文，
 "延后"就变成"已应用"**；若该次应用**失败**，marker 会被直接丢掉，
 `restart_required: true` 的承诺（"重启后生效"）落空——**一个加密缺陷同时削弱了一个数据安全机制**。
-新增 **6 项**（`tests/test_pending_restore_deferral.py`）把两条分支都钉住（此前均未被直接测过）：
+新增 **6 项**（`tests/test_pending_restore_deferral.py`）把两条分支都固定（此前均未被直接测过）：
 封存形状→**保留** marker 且 `deferred=true`；明文库→**消费**（真坏了不能每次启动重试）；
 成功→消费且 `deferred=false`；**已有密钥+失败→不延后**；`deferred` 在顶层且是 `bool`
 （`app.py` 依赖该形状）；载荷含 backup_id 与 confirm_overwrite。**变异 4/4 全杀**；
@@ -4016,7 +4019,7 @@ tests/test_inner_draft_forgotten.py（3 项）。详见
 新增一个 producer（心跳的**登记表**里加一条）：读她的私密空间、挑**她压得最久**的那条、提
 一条 inner_share 提议（**载荷只有 id，理由只有「我有一句想跟你说」**——正文仍只从那道闸
 出来）；壳侧「接受」时**先分享、再落定**，于是她在对话里说出口。六道检查（relevance /
-timing / share_policy / privacy / user_burden / truthfulness）拆给各处已有的闸。门禁
+timing / share_policy / privacy / user_burden / truthfulness）分给各处已有的闸。门禁
 tests/test_inner_share_proposal.py（5 项）。**未做**：没有「她压了多久」的时间闸；被拒的
 那件事不会再提（产品决定）；这条提议是给用户的——她的私密内容仍进不了她的提示。详见
 [she-wants-to-say](../compose/spec/she-wants-to-say-20260720.md)。
@@ -4184,7 +4187,7 @@ M1/M2/M3 全红证。全量 pytest 1887/10/3、eval_all OK。详见
 （bad payload 返回 `identity_error` 不杀连接），协议 TS 已生成。Skill 边界回归：
 disabled/deprecated 能力与置信度低于阈值（失败 trial 0.65→0.45→0.25）都停止
 `claim_can_do`。WS 级测试 + store 测试 9 项见
-`tests/test_identity_evolution.py`。**private inner 出站门已钉死**：
+`tests/test_identity_evolution.py`。**private inner 出站门已由测试固定**：
 `public_export()` 是 inner 内容离开 inner 层的唯一路径，要求 visibility=shared
 且**最新** share decision 为 share（share→hide 后旧的同意不会复活；直接改列
 无 decision 也出不去）；`tests/test_inner_privacy.py` 6 项含 stale-consent
@@ -4236,7 +4239,7 @@ prompt 只注入正文不带引用；D4/F1/F2 照旧。
 **引文永远不能挤掉自己的事实**（不变式有测试）。第一版固定 60 上限当场
 被 LIFE-04 抓出预算回归（stress 175 下关键边界事实被挤出）， stash 对照
 证明 HEAD 绿后改预算感知方案；probe 不预占 policy 时 persona 虚占 headroom
-的第二个实测缺陷一并修掉（M4 变异钉住）。policy 的 q 说明随字段走（无 q
+的第二个实测缺陷一并修掉（M4 变异固定）。policy 的 q 说明随字段走（无 q
 出场不解释 q，LIFE-04 纪律）。端到端实测：用户原话作为锚点出现在下一轮
 system prompt。全量 pytest 1849/9/3、eval_all 827 cases 0 failed、
 ruff/doc_claims/perf_all --quick 绿。真实模型是否善用 q 引用归 F1（本片
@@ -4245,8 +4248,8 @@ ruff/doc_claims/perf_all --quick 绿。真实模型是否善用 q 引用归 F1�
 **同批补的保留策略账（2026-10-04 C3-b 第二批）**：按仓规把保留改动开到 50k 行量语句条数与
 查询计划，量到归档分支逐行 UPDATE 一次跑 **33,147 条 SQL**、`COUNT WHERE status='active'`
 全表扫描、候选查询带 temp B-tree。加迁移 `0036_reflection_archive_index`（只索引活行的部分
-索引）并改为「先取目标 id、再按 500 行分块写」→ 77 条，落点不变式（活行正好停在上限、
-被遗忘的行状态不动）由 `tests/test_perf_hotpaths.py` 新用例钉住。详见该切片 [S6]。
+索引）并改为「先取目标 id、再按 500 行分块写」→ 77 条，位置不变式（活行正好停在上限、
+被遗忘的行状态不动）由 `tests/test_perf_hotpaths.py` 新用例固定。详见该切片 [S6]。
 
 **同日晚：数据根隔离缺陷（归属 §11.6/E2，由 D4 前提检查撞出）**：`--data-dir` 只搬数据库，
 Provider 配置（含 DPAPI 密钥文件）仍按 `SORA_DATA_ROOT` 解析，而 `resolve_paths()` 的回退分支
@@ -4654,7 +4657,7 @@ runner 一次跑两个模式、要求两个机器标记，并新增静态栅栏�
 守住它的只有按需探针（`verify_sealed_boot.py` 5.6s / `verify_vault_boot_matrix.py` 87s），
 而"没人跑就等于没人验"。本轮把两者注册进 `perf_all` 的 **vault** 组件：
 `sealed-boot`（gates、非 long_running，进 `--quick`）与 `vault-boot-matrix`（gates、long_running），
-各带硬期限；脚本补 sqlcipher3 缺失时的诚实跳过；catalog 测试同步（28→30，并钉住 vault 组件顺序）。
+各带硬期限；脚本补 sqlcipher3 缺失时的诚实跳过；catalog 测试同步（28→30，并固定 vault 组件顺序）。
 真跑：`perf_all --quick` 10 步 `PERF_ALL_OK`（含 sealed-boot 5.8s）；`perf_all --component vault`
 两成员全过（5.8s + 86.5s）。见 `docs/compose/spec/vault-boot-gate-members-20261019.md`。
 
@@ -4708,7 +4711,7 @@ converted-db-serves，109.7s 全过）。R8 的「两个 VaultService」经复�
 非 Windows 时打印 `SHELL_VISIBILITY_SKIPPED: <原因>` 并退 0（跳过不被误读成通过）。
 真跑：`perf_all --only shell-visibility` **PERF_ALL_OK（21.6s）**；直跑
 **SHELL_VISIBILITY_OK**（31/40 可见、0 弹窗、1 个 webview、回退目录 254 文件）。
-静态栅栏 `tests/test_shell_visibility_gate.py` 钉住四种跳过、二值判据与 `long_running`。
+静态栅栏 `tests/test_shell_visibility_gate.py` 固定四种跳过、二值判据与 `long_running`。
 **剩余**：真人关掉本沙箱复跑一次壳，确认根因是环境还是代码（P-01 本体）。
 见 `docs/compose/spec/real-launch-visibility-gate-member-20261019.md`。
 

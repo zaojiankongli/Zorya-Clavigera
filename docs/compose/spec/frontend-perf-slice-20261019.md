@@ -200,7 +200,7 @@ dist/assets/live2d--g5tzLs0.js                     188.76 kB │ gzip: 37.83 kB
 | 首屏 JS | 636,944 B / 180,249 gzip | 135,963 B / 52,963 gzip | **−500,981 B（−78.7%）/ −127,286 gzip（−70.6%）** |
 | 首屏 CSS | 54,709 B / 10,952 gzip | 28,004 B / 6,457 gzip | −26,705 B（−48.8%）/ −4,495 gzip |
 | 首屏合计 | 691,653 B / 191,201 gzip | 163,967 B / 59,420 gzip | **−527,686 B / −131,781 gzip（−68.9%）** |
-| 请求数 | 5 | 6 | +1（拆包多两个 preload） |
+| 请求数 | 5 | 6 | +1（分包多两个 preload） |
 
 `float.html` 同步收益：首屏 JS 537,526 / 147,961 gzip → 118,903 / 45,404 gzip；CSS 12,062 / 3,431 → 12,062 / 3,430。
 
@@ -443,8 +443,8 @@ APPEARANCE_UI_E2E_OK
 
 1. **没有跑 Tauri 真机窗口**：没有 `pnpm tauri dev`、没有打包产物（PyInstaller onedir / NSIS）下的窗口验证。所有运行时读数来自 `vite preview` + 无头 Chromium，走的是 web 路径；`body_status` 驱动的真窗口、浮窗（float window）的真实行为未验。
 2. **没有做 1080p / 移动端视觉对比**：只有 1440×900 桌面截图（外加 appearance e2e 自带的 390px 断言），没有与新基线做像素/视觉回归对比。
-3. **watch key 的语义没有单元测试**：`ChatPane` 的 `logKey`（尾条 + 长度）与 `useCompanion` 的 `nextSpeakableId` 都没有专项测试。代码里明说了「非尾条消息变化且长度不变」这一情形**故意不响应**（日志底部不会动，所以不重钉滚动），但没有测试钉住这个语义。
-4. **ChatPane 滚动跟随只做了行为等价性阅读 + e2e 覆盖**：`ui.e2e` / `appearance.e2e` 都没有断言"流式输出时是否保持钉在底部"，也没有构造 50 条消息的滚轮场景。省下的那笔"每个 token 拼全表字符串"的成本**没有任何计时**，只是结构上不做了（属于静态论证，不是测量）。
+3. **watch key 的语义没有单元测试**：`ChatPane` 的 `logKey`（尾条 + 长度）与 `useCompanion` 的 `nextSpeakableId` 都没有专项测试。代码里明说了「非尾条消息变化且长度不变」这一情形**故意不响应**（日志底部不会动，所以不重固定滚动），但没有测试固定这个语义。
+4. **ChatPane 滚动跟随只做了行为等价性阅读 + e2e 覆盖**：`ui.e2e` / `appearance.e2e` 都没有断言"流式输出时是否保持固定在底部"，也没有构造 50 条消息的滚轮场景。省下的那笔"每个 token 拼全表字符串"的成本**没有任何计时**，只是结构上不做了（属于静态论证，不是测量）。
 5. **TTS key 改动同样只有阅读 + e2e 覆盖**：`appearance.e2e` 的 lip/speaking 步骤验证的是口型与队列，不验证"同一条消息不会被重复朗读"。`spoken` 集合的语义没有专项测试。
 6. **`syncActiveRun` / `messageById` 的倒序扫描只有等价性论证**：论据是「id 唯一（`conversation.ack` 拒绝重复）+ `status === "streaming"` 的互斥性」，没有测试。若将来出现重复 id 或同时两条 streaming，这两个倒序查找的语义可能与正向查找不同（正向取第一条，倒序取最后一条）。
 7. **`RecentActivityCard` 的「满 8 条后不再刷新」修复没有测试**：没有 e2e 步骤造出 >8 条 step，也没有单测断言 `steps[0]` 变化会触发 `loadProject`。
@@ -459,12 +459,12 @@ APPEARANCE_UI_E2E_OK
 
 1. **插画外观的首屏图片是最大的一块**：`themes/anna/iridescent-character.png` = **869,376 B**，单张比首屏 JS+CSS 合计（163,967 B）还大 5 倍。默认插画外观下它才是首屏传输的大头；本片只瘦了 JS/CSS。后续切片可考虑图片压缩/格式（未验证其是否可压）。
 2. **Live2D 模型自身的体积没变**：选定 Live2D 后要拉 `texture_00.png` 1,169,933 B + `dujiaoshou_4.moc3` 429,378 B + 3 个 motion + 12 个 shader fetch，约 1.7 MB，全部发生在挂载之后。按需化没有、也不可能缩小模型本身。
-3. **首屏请求数从 5 变 6**：拆包多了两个 `modulepreload`。本地 `tauri://`/`file` 场景开销可忽略，但这是本次"字节换请求"的取舍。
+3. **首屏请求数从 5 变 6**：分包多了两个 `modulepreload`。本地 `tauri://`/`file` 场景开销可忽略，但这是本次"字节换请求"的取舍。
 4. **工作区并发写入**：本会话内 HEAD 从 `fffc4fd` 前进到 `6f2bd46`，且 `useCompanion.ts` 的 diff 混合了另一主题（core 错误文案）的改动。任何在别的会话里引用"本片 diff"的地方，都应重新确认 hash，而不是按文件粒度相信 `git diff`。
 
 ---
 
-## 10. 原始读数落盘位置（仓库外）
+## 10. 原始读数写出位置（仓库外）
 
 - 构建：`C:\Windows\Temp\sora-verify-20261019\build.log`、`baseline-build.log`
 - 探针：`probe.mjs` / `probe2.mjs` / `probe3.mjs` 与 `probe-run1.json` / `probe2-run1.json` / `probe3-run1.json`
