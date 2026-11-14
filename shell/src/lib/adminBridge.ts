@@ -6,7 +6,6 @@ export interface AdminBridge {
   authed: Ref<boolean>;
   error: Ref<string | null>;
   request(type: string, payload?: Record<string, unknown>): Promise<Record<string, unknown>>;
-  send(type: string, payload?: Record<string, unknown>): void;
   providerConfigGet(): Promise<Record<string, string>>;
   providerConfigSet(values: Record<string, string>): Promise<string[]>;
   restartCore(): Promise<void>;
@@ -197,12 +196,6 @@ export function createAdminBridge(): AdminBridge {
     });
   }
 
-  function send(type: string, payload: Record<string, unknown> = {}): void {
-    if (closed) return;
-    nextId += 1;
-    dispatch({ id: makeRequestId(nextId), type, payload });
-  }
-
   function close(): void {
     if (closed) return;
     closed = true;
@@ -326,5 +319,5 @@ export function createAdminBridge(): AdminBridge {
 
   sessionReady = connect();
 
-  return { authed, error, request, send, providerConfigGet, providerConfigSet, restartCore, close };
+  return { authed, error, request, providerConfigGet, providerConfigSet, restartCore, close };
 }

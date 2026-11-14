@@ -48,7 +48,7 @@
 ## 5. 文档账
 
 - 交付状态收进 `docs/spec/sora-overall-plan.md` §11.11：实时在场 R0–R8 与十项差距 G1–G10 的状态与逐片链接只在这里维护；`docs/plans/2026-11-12-live-presence-plan.md` 与 `gap-implementation-overview-20261112.md` 只留范围与索引。
-- `AGENTS.md` 换成项目级精简稿：去掉与全局 `~/.dsh/AGENTS.md` 逐字重复的前 76 行，保留项目独有内容；补「Provider 配置与生成物」一节，因为 `test_provider_env_schema.py` 钉住它要写出 `generate_provider_env.py` 与 `provider_env.py`。
+- `AGENTS.md` 换成项目级精简稿：去掉与全局 `~/.dsh/AGENTS.md` 逐字重复的前 76 行，保留项目独有内容；补「Provider 配置与生成物」一节，因为 `test_provider_env_schema.py` 要求它写出 `generate_provider_env.py` 与 `provider_env.py`。
 
 ## 6. 验证读数
 
@@ -63,4 +63,4 @@
 
 - **6 处 catch-all 与 3 处静默退回默认**（`pulse.py`、`audience_speaker.py`、`broadcast_alerts.py`、`broadcast_sync.py`、`cadence.py`、`gateway/audience.py`、`user_presence.py`）：与仓库自身「运行时 fail-soft」的既有做法冲突，改哪一边是产品决定。
 - **7 个新文件的模块 docstring**：仓库 209 个模块里 126 个同样如此；只改这 7 个会制造新的不一致。
-- **两处无人使用的导出**（`closeOverlayWindow`、`adminBridge.send`）：前者有 `tests/test_stream_overlay.py` 钉住，删它要同时改测试。
+- **一处无人使用的导出**（`closeOverlayWindow`）：`tests/test_stream_overlay.py` 的字符串断言依赖它，删它要同时改测试。`adminBridge.send` 已删除：没有调用者，接口成员与实现一并去掉（`useAdminSession` 走的是 `bridge.request`）。
