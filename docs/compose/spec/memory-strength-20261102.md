@@ -47,11 +47,11 @@
 | `core/src/sora/cognition/ranking.py` | `MemoryStrengthRanker` + 默认注册 |
 | `core/src/sora/cognition/lifecycle.py` | 遗忘闭包删除计数 |
 | `core/src/sora/cognition/sources.py` | 闭包注释同步 |
-| `tests/test_memory_strength.py` | 12 条测试 |
+| `tests/test_memory_strength.py` | 16 条测试 |
 
 ## 4. Verification
 
-- `tests/test_memory_strength.py`：**12 passed**。覆盖：同事务计数与
+- `tests/test_memory_strength.py`：**16 passed**。覆盖：同事务计数与
   二次递增；ephemeral 不加固；只有被选中的断言计数；**负对照**——
   无强度信号时新事件在前，加固旧事实后旧事实在前（证明信号真的改变
   排序）；`get_assertions` 带统计；遗忘删除计数；固定时钟下的衰减、

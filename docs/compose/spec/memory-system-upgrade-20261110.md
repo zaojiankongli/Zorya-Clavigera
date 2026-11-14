@@ -91,13 +91,15 @@
 `VectorCandidateScope.active_space()` 是唯一一个不带词面窗口的构造：它让向量通道
 自己找候选，词面窗口为空时也有一手。
 
-边界写在两处：
+边界写在三处：
 
 - SQL 带与词面路由完全相同的 `_ANSWERABLE`（活动状态、来源存活、墓碑）；
-- **只在问句没有点名声明的类别时才启用**（`_parse_query().predicate is None` 且
-  `classify_query_safety` 通过）。问句点了类别，那条问题就由词面路由拥有，词面没
-  找到就是「不知道」，不该由向量补一条别的槽。这样这条路径不可能回答一个词面路由
-  会拒绝的问题，只可能找到一条措辞不同的事实。
+- `classify_query_safety` 先过：任何向量命中都不得绕开安全检查；
+- 问了具体对象的问题由词面路由拥有（相等性余弦证明不了）。问句只点了类别、没有点
+  具体对象时（`predicate_only`），向量通道在**该类别与主体内**收窄后参与排序：
+  「我喜欢什么」与事实没有一个共同字时仍能靠措辞不同的事实答上，同时不会扩到
+  别的槽。`tests/test_memory_system_upgrade.py::test_vector_recall_reaches_a_paraphrase_inside_a_known_slot`
+  钉住这一条。
 
 `fuse_ranked_assertions` 增加 `allow_secondary_only`（默认 False）：默认语义不变
 （secondary 不能加事实），只有这个已经自己过完资格门的调用方传 True。

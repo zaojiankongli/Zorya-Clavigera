@@ -27,16 +27,18 @@
   - `_vision_note(media_assets)`：只挑 `image/*`；未配置时说「你看不到图片内容，
     不要猜测，也不要假装看见了」；读不到字节、看图失败各有一句实话；
     成功时是「（对方发来 N 张图片，内容：…）」。
-  - 看图失败/成功一并报给健康看板的 `models` 部件。
+  - 看图失败/成功一并报给健康看板的 `vision` 部件（`health.PARTS` 里 `models`
+    与 `vision` 是两个部件）。
 - `core/src/sora/app.py`：`resolve_face("see")` 装配视觉端口，未配置时落到
   `DisabledVision`（与朗读、识别同一套兜底形状）。
 - `core/src/sora/capability/faces/registry.py` + `builtin_faces.py` +
   `capability/assembly.py`：新增 `see` 槽与 `vision-openai` 面（家族
   `openai_vision`），所以 `capabilities.list` 里看得到它，档位开关
   （`SORA_VISION_PROFILE=openai-compatible`）与必需键也由面声明。
-- `shell/src/App.vue`：设置页「模型与声音」增「看图 / Vision」一行，读
-  `health.providers.vision`（与 TTS、Omni 同一套「读数要读不要猜」纪律）。
-- `tests/test_vision_attachment.py`（新增 12 条）：disabled 档位明说看不见且
+- 管理端概览页（`shell/src/admin/AdminOverview.vue`）：把 `health.get` 的
+  `providers` 逐项渲染，看图这一格在其中，不再单独硬编码一行（与 TTS、Omni
+  同一套「读数要读不要猜」纪律）。
+- `tests/test_vision_attachment.py`（新增 19 条）：disabled 档位明说看不见且
   **不去读字节**、配置档位把描述放进提示、纯文本回合没有注记、看图失败仍然
   结束回合且提示说实话、字节读不出来说实话、`build_vision` 的三种配置形态、
   `providers.vision` 三态、设置页那一行绑真读数、`see` 槽装着视觉面、
