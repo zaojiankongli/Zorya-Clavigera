@@ -1,19 +1,7 @@
 # 实时在场与表演形态实施计划（2026-11-12）
 
-- 状态：**R0–R8 全部完成**。R0 已完成（`docs/compose/spec/live-baseline-20261112.md`），
-  R1 已完成（`docs/compose/spec/streaming-voice-20261112.md`），
-  R2a 已完成（`docs/compose/spec/realtime-voice-r2-20261112.md`），
-  R2b 已完成（`docs/compose/spec/voice-vad-r2b-20261112.md`），
-  R3 已完成（`docs/compose/spec/cadence-policies-20261112.md`，含 R3a 节奏层与 R3b 高频循环），
-  R4 已完成（`docs/compose/spec/audience-pool-20261112.md`，含 R4a 消息池与 R4b 回答观众），
-  R5a 已完成（`docs/compose/spec/desktop-actions-20261112.md`），
-  R5b 已完成（`docs/compose/spec/desktop-tools-20261112.md`），
-  R6a 已完成（`docs/compose/spec/presentation-vocabulary-20261112.md`），
-  R6b 已完成（`docs/compose/spec/stream-overlay-20261112.md`），
-  R7a 已完成（`docs/compose/spec/programme-20261112.md`），
-  R7b 已完成（`docs/compose/spec/programme-20261112.md` §6），
-  R8 已完成（`docs/compose/spec/soak-20261112.md`）。路线上的 R0–R8 全部完成，
-  代码审查汇总见 `docs/compose/spec/code-review-log-20261112.md`（18 个文件、53 条发现）。
+- 状态：R0–R8 已交付。交付状态与逐片链接只在
+  `docs/spec/sora-overall-plan.md` §11.11 维护，本文只保留范围与依赖顺序。
 - 上游：`docs/spec/desktop-companion-revival.md`（产品行为）、
   `docs/spec/companion-architecture-v2.md`（架构分层与 ADR）、
   `docs/spec/sora-overall-plan.md`（交付路线图）、

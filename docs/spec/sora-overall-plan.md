@@ -4372,6 +4372,23 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 有证书/资产/环境需求的项注明外部条件，同时继续完成本地代码与验证。
 自签名流程、隔离安装和分钟级 soak 作为准备证据保留，均不能直接关闭发布门槛。
 
+### 11.11 实时在场与十项差距：本地切片已交付（2026-11-12）
+
+两条并行能力轴的交付状态只在这里维护；两份 forward-plan 只保留范围与依赖顺序。
+
+- **实时在场与表演形态（R0–R8）**：R0 基线 `live-baseline-20261112.md`、R1 流式语音
+  `streaming-voice-20261112.md`、R2a `realtime-voice-r2-20261112.md`、R2b
+  `voice-vad-r2b-20261112.md`、R3 节奏 `cadence-policies-20261112.md`、R4 观众池
+  `audience-pool-20261112.md`、R5a `desktop-actions-20261112.md`、R5b
+  `desktop-tools-20261112.md`、R6a `presentation-vocabulary-20261112.md`、R6b
+  `stream-overlay-20261112.md`、R7 `programme-20261112.md`、R8 `soak-20261112.md`。
+  代码审查汇总见 `code-review-log-20261112.md`（18 个文件、53 条发现）。
+- **十项差距（G1–G10）**：逐片的切片文档与门禁读数见
+  `gap-implementation-overview-20261112.md` 第 1 节的表。
+
+两条轴的未验与未做项分别写在各自切片文档的诚实清单里；真实 Provider 与安装包验收仍属
+§11.10。
+
 ## 12. 验证与状态回填
 
 每片以“用户入口 -> Core/IPC -> 持久化/失效 -> 用户可见结果”验收，
