@@ -1,5 +1,7 @@
 import { ref, type Ref } from "vue";
 
+import { technicalDetail } from "./userFacingError";
+
 export interface AdminBridge {
   authed: Ref<boolean>;
   error: Ref<string | null>;
@@ -78,7 +80,10 @@ function describeError(payload: Record<string, unknown>): string {
 }
 
 function errorText(cause: unknown): string {
-  return cause instanceof Error ? cause.message : String(cause);
+  // 非 Error 抛出物走与 userFacingError 同一条渲染（JSON，再退类型名）：
+  // String() 会把一个抛出的对象打成 "[object Object]"，诊断信息全丢。
+  if (cause instanceof Error) return cause.message;
+  return technicalDetail(cause) || `未知错误（${typeof cause}）`;
 }
 
 export function createAdminBridge(): AdminBridge {

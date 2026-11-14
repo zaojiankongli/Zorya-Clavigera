@@ -100,6 +100,12 @@ def test_every_direct_boundary_goes_through_the_helper() -> None:
         "the adopt failure must keep using the shared shape, not re-inline the label"
     )
 
+    bridge = _read("src/lib/adminBridge.ts")
+    assert "String(cause)" not in bridge, (
+        "a non-Error throw would render as [object Object] in the admin error line"
+    )
+    assert "technicalDetail" in bridge, "adminBridge must reuse the shared renderer"
+
 
 def test_the_journey_renders_the_mapped_sentence() -> None:
     """The static half alone would pass with a helper nobody calls with real data."""
