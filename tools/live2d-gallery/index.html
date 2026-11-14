@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Live2D 模型画廊</title>
+<link rel="stylesheet" href="assets/style.css">
+</head>
+<body>
+<header class="topbar">
+  <div class="brand">
+    <h1>Live2D 模型画廊</h1>
+    <p id="summary">正在读取清单…</p>
+  </div>
+  <div class="filters" id="filters">
+    <button type="button" data-type="all" class="active">全部</button>
+    <button type="button" data-type="cubism2">Cubism 2（.moc）</button>
+    <button type="button" data-type="cubism3">Cubism 3 及以上（.moc3）</button>
+    <button type="button" data-only="favorite">只看收藏</button>
+    <button type="button" data-only="broken">隐藏加载失败的</button>
+  </div>
+  <input id="search" type="search" placeholder="按名称、来源、动作搜索" autocomplete="off">
+</header>
+
+<main class="layout">
+  <aside class="sidebar">
+    <div id="list" class="list"></div>
+  </aside>
+
+  <section class="stage">
+    <div class="frame-wrap">
+      <iframe id="frame" title="模型预览" allow="autoplay"></iframe>
+      <div id="stage-error" class="stage-error" hidden></div>
+    </div>
+    <div class="panel" id="panel">
+      <h2 id="model-name">还没有选择模型</h2>
+      <dl class="facts" id="facts"></dl>
+      <div class="controls" id="controls"></div>
+      <p class="hint">方向键上下切换模型，回车播放一个动作，F 键收藏。模型只在本地读取，不会上传任何内容。</p>
+    </div>
+  </section>
+</main>
+
+<script type="module" src="assets/app.js"></script>
+</body>
+</html>

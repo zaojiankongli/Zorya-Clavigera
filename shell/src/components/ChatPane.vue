@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, ref, useId, useTemplateRef, watch } from "vue";
+import { computed, nextTick, ref, useId, useTemplateRef, watch , shallowRef } from "vue";
 import { ArrowUp, Mic, RotateCcw, Square, User } from "@lucide/vue";
 import { useAppearance } from "../composables/useAppearance";
 import type { ChatMessage } from "../composables/useCompanion";
@@ -23,7 +23,9 @@ const props = defineProps<{
   conversationsMore?: boolean;
   compact?: boolean;
   recording?: boolean; transcribing?: boolean;
-  startTalk?: () => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
+  startTalk?: (providedStream?: MediaStream) => Promise<boolean>; stopTalkAndSend?: () => Promise<boolean>;
+  // R2b：免按键。停口就自动发送；开关状态存在壳本地，麦克风长开由用户显式打开。
+  handsFree?: boolean; setHandsFree?: (on: boolean) => Promise<void>;
   // Her own status words when there is no run to show them in (P-133): the
   // float window has no heading, so 「她在忙 / 等下回你」 would otherwise be
   // invisible there. Empty/undefined means "say nothing".
@@ -39,6 +41,15 @@ const props = defineProps<{
   startOmniCall?: () => Promise<void>;
   interruptOmniCall?: () => Promise<void>;
   endOmniCall?: () => Promise<void>;
+  // 对象仓读口（asset.get）：气泡上有语音/图片引用时，这条按钮把它取回来播放。
+  // 没有它，历史里的一条语音只有引用、永远打不开。
+  readAsset?: (objectKey: string) => Promise<{ data: string; mediaType: string }>;
+  // 语音播放所有权（R2）：两扇窗各有一份 ChatPane，各点一次就会各播一份。
+  // 与自动朗读同一道门：只有当前 primary 窗口出声。
+  isVoiceOwner?: boolean;
+  // R2b：转写档位没配置时，录音与免按键都不能点。undefined 表示调用方没有声明
+  // 这件事（浮窗），保持原有行为。
+  asrReady?: boolean;
 }>();
 // The goal card renders through this slot (see App.vue): it has to live INSIDE
 // the log, or it steals the column's height and pushes the composer out of
@@ -117,6 +128,139 @@ function timeLabel(iso?: string): string {
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return "";
   return date.toLocaleTimeString("zh-CN", { hour: "2-digit", minute: "2-digit" });
+}
+// 话语台账（0041）：只标出与打字不同的到达方式。text 是常态，返回空串。
+function modalityLabel(message: ChatMessage): string {
+  if (message.modality === "voice") return "语音";
+  if (message.modality === "call") return "通话";
+  if (message.modality === "image") return "图片";
+  return "";
+}
+// 这条消息引用的第一段可以播放的资产（语音）。图片不在这里播。
+function playableAsset(message: ChatMessage): { object_key?: string; media_type?: string } | null {
+  const assets = message.media_assets ?? [];
+  for (const asset of assets) {
+    if (asset?.object_key && (asset.media_type ?? "").startsWith("audio/")) return asset;
+  }
+  return null;
+}
+const playingAsset = ref("");
+// 播放与图片的失败提示都按 message.id 分维：提示渲染在每条消息自己的
+// 气泡里，全局单例会让一条图/语音的失败在每条消息下面都喊一遍。
+const playError = ref<Record<string, string>>({});
+// 图片按需取回：一张图可能有几 MB，历史里每条都自动加载会把窗口拖垮。
+// 点一次取一次，再点一次收起。进行中的请求也按 id 分维（单例会让先完成
+// 的一条把另一条的按钮提前解锁）。
+// shallowRef：值是几 MB 的 data URL，深度响应式代理只花内存不改行为——
+// 这里的更新全部是整体替换。
+const shownImage = shallowRef<Record<string, string>>({});
+const imageBusy = ref<Record<string, boolean>>({});
+const imageError = ref<Record<string, string>>({});
+// 会话切换/历史重载后，旧消息的已展开图片（几 MB 的 data URL）没有存在
+// 的理由：消息集合变化时把不再存在的键清掉，内存不随使用时长线性增长。
+watch(
+  () => new Set(props.messages.map((m) => m.id)),
+  (ids) => {
+    const drop = (record: Record<string, unknown>) => {
+      const next: Record<string, unknown> = {};
+      for (const [key, value] of Object.entries(record)) {
+        if (ids.has(key)) next[key] = value;
+      }
+      return next;
+    };
+    shownImage.value = drop(shownImage.value) as Record<string, string>;
+    imageError.value = drop(imageError.value) as Record<string, string>;
+    playError.value = drop(playError.value) as Record<string, string>;
+    imageBusy.value = drop(imageBusy.value) as Record<string, boolean>;
+  },
+);
+function imageAsset(message: ChatMessage): { object_key?: string; media_type?: string } | null {
+  const assets = message.media_assets ?? [];
+  for (const asset of assets) {
+    if (asset?.object_key && (asset.media_type ?? "").startsWith("image/")) return asset;
+  }
+  return null;
+}
+async function toggleImage(message: ChatMessage): Promise<void> {
+  if (shownImage.value[message.id]) {
+    const next = { ...shownImage.value };
+    delete next[message.id];
+    shownImage.value = next;
+    return;
+  }
+  const asset = imageAsset(message);
+  if (!asset?.object_key || !props.readAsset) return;
+  if (imageBusy.value[message.id]) return;
+  imageBusy.value = { ...imageBusy.value, [message.id]: true };
+  const nextErrors = { ...imageError.value };
+  delete nextErrors[message.id];
+  imageError.value = nextErrors;
+  try {
+    const { data, mediaType } = await props.readAsset(asset.object_key);
+    // 飞行期间会话可能已切换：只写仍然存在的消息，几 MB 的 data URL 不在
+    // 旧会话里滞留到下一次消息集合变化。
+    if (![...props.messages].some((m) => m.id === message.id)) return;
+    // Core 在消息行没记录 media_type 时回落 octet-stream：那种 data URL
+    // 浏览器渲染不出图，只会静默空白——按类型校验，非图片走失败提示。
+    const effectiveType = mediaType.startsWith("image/") ? mediaType : asset.media_type;
+    shownImage.value = {
+      ...shownImage.value,
+      [message.id]: `data:${effectiveType};base64,${data}`,
+    };
+  } catch {
+    // 取不回来就说一句，按钮回到可点状态；不假装图片已经显示。
+    imageError.value = { ...imageError.value, [message.id]: "这张图打不开了" };
+  } finally {
+    const nextBusy = { ...imageBusy.value };
+    delete nextBusy[message.id];
+    imageBusy.value = nextBusy;
+    // 图片插在按钮下方：视图停在底部时它长在视口外。与 logKey 的滚动
+    // 同一纪律——只有跟随模式才滚。
+    await nextTick();
+    if (follow.value && log.value) log.value.scrollTop = log.value.scrollHeight;
+  }
+}
+async function playMessageAsset(message: ChatMessage): Promise<void> {
+  const asset = playableAsset(message);
+  if (!asset?.object_key || !props.readAsset) return;
+  if (props.isVoiceOwner === false) {
+    playError.value = { ...playError.value, [message.id]: "语音在另一个窗口播放" };
+    return;
+  }
+  if (playingAsset.value) {
+    // 单一播放是设计（barge-in 语义在 speak 层）：但静默无操作不可读，
+    // 给一句按消息分维的提示。
+    playError.value = { ...playError.value, [message.id]: "她正在读另一条" };
+    return;
+  }
+  playingAsset.value = message.id;
+  const nextErrors = { ...playError.value };
+  delete nextErrors[message.id];
+  playError.value = nextErrors;
+  try {
+    const { data, mediaType } = await props.readAsset(asset.object_key);
+    const { playEncodedAudio } = await import("../audio/speak");
+    // mime 归一与图片路径同规：octet-stream 回落时用消息行记录的类型，
+    // 都没有才交给 speak 层的默认值。
+    const effectiveType = mediaType.startsWith("audio/") ? mediaType : asset.media_type;
+    try {
+      await playEncodedAudio(data, effectiveType || "audio/wav", {
+        // 解码/加载失败是异步的（media 元素 error，不经过上面的 catch）：
+        // 不上报的话用户点播放后什么都不会发生。
+        onError: () => {
+          playError.value = { ...playError.value, [message.id]: "这条语音取回来了，但播放失败" };
+        },
+      });
+    } catch {
+      // 取回来了但放不出：与「取不回来」是两种失败，排查方向不同。
+      playError.value = { ...playError.value, [message.id]: "这条语音取回来了，但播放失败" };
+    }
+  } catch {
+    // 取不回来不静默：按钮回到可点状态，并给出与图文路径一致的提示。
+    playError.value = { ...playError.value, [message.id]: "这条语音打不开了" };
+  } finally {
+    playingAsset.value = "";
+  }
 }
 function dayKey(iso?: string): string {
   if (!iso) return "";
@@ -287,6 +431,36 @@ async function toggleTalk() {
         <!-- When a run failed we already render the reason above; 「未完成」on top of it
              would be a second, vaguer sentence for the same event. -->
         <span v-if="row.message.role === 'assistant' && row.message.status !== 'complete' && !row.message.errorText" class="chat-st">{{ row.message.status === 'cancelled' ? '已停止' : '未完成' }}</span>
+        <!-- 话语台账（0041）：通话里说的话与说出来的语音回合，重载后要和打字
+             区分得开。text 是常态，不画任何东西。 -->
+        <span v-if="modalityLabel(row.message)" class="chat-modality" data-testid="chat-modality">{{ modalityLabel(row.message) }}</span>
+        <!-- 一条语音气泡自己就能播：字节在对象仓，气泡上只有引用。 -->
+        <button
+          v-if="playableAsset(row.message) && readAsset"
+          class="chat-asset-play"
+          type="button"
+          data-testid="chat-asset-play"
+          :disabled="playingAsset === row.message.id"
+          :aria-label="playingAsset === row.message.id ? '正在播放' : '播放这条语音'"
+          @click="playMessageAsset(row.message)"
+        >{{ playingAsset === row.message.id ? "播放中" : "播放" }}</button>
+        <p v-if="playError[row.message.id]" class="chat-error" role="status">{{ playError[row.message.id] }}</p>
+        <!-- 图片同样按需取回：引用在壳手上，字节在 Core 手上（asset.get）。 -->
+        <button
+          v-if="imageAsset(row.message) && readAsset"
+          class="chat-asset-play"
+          type="button"
+          data-testid="chat-image-open"
+          :disabled="imageBusy[row.message.id] === true"
+          @click="toggleImage(row.message)"
+        >{{ shownImage[row.message.id] ? "收起图片" : "查看图片" }}</button>
+        <img
+          v-if="shownImage[row.message.id]"
+          class="chat-image"
+          :src="shownImage[row.message.id]"
+          alt="对方发来的图片"
+        />
+        <p v-if="imageError[row.message.id]" class="chat-error" data-testid="chat-image-error" role="status">{{ imageError[row.message.id] }}</p>
         <!-- The time, like a real chat. Small and quiet, under the bubble. -->
         <span v-if="timeLabel(row.message.at)" class="chat-time" data-testid="chat-time">{{ timeLabel(row.message.at) }}</span>
         </div>
@@ -374,11 +548,23 @@ async function toggleTalk() {
           :title="recording ? '结束录音，点击发送' : '点击开始录音'"
           :aria-pressed="Boolean(recording)"
           :aria-label="recording ? '结束录音并发送' : '开始录音'"
-          :disabled="!authed || sending || transcribing"
+          :disabled="!authed || sending || transcribing || asrReady === false"
           @click="toggleTalk"
         ><Mic :size="17" /><span v-if="recording" class="talk-dot" /></button>
+        <button
+          v-if="setHandsFree"
+          type="button"
+          class="icon-button hands-free-button"
+          :class="{ active: handsFree }"
+          data-testid="hands-free-button"
+          :title="handsFree ? '关闭免按键' : '开启免按键：停下来就自动发送'"
+          :aria-pressed="Boolean(handsFree)"
+          :disabled="!authed || sending || transcribing || asrReady === false"
+          @click="setHandsFree(!handsFree)"
+        >免按键</button>
         <span v-if="transcribing" class="composer-status">正在识别…</span>
         <span v-else-if="!authed" class="composer-status">等待连接</span>
+        <span v-else-if="asrReady === false" class="composer-status">未配置语音识别</span>
         <button v-if="activeRunId" class="icon-button stop" type="button" title="停止回应" aria-label="停止回应" @click="cancel"><Square :size="16" /></button>
         <button v-else type="submit" class="icon-button primary send-button" title="发送" aria-label="发送" :disabled="!authed || sending || !text.trim()"><ArrowUp :size="20" /></button>
       </div>
@@ -389,62 +575,80 @@ async function toggleTalk() {
 <style scoped>
 .chat-pane { display: flex; flex-direction: column; gap: 12px; min-width: 0; min-height: 0; height: 100%; color: var(--ink); }
 .chat-log { flex: 1; min-height: 0; overflow: auto; padding: 24px 8px 8px; overscroll-behavior: contain; scrollbar-gutter: stable; }
-.chat-empty { display: flex; flex-direction: column; align-items: center; padding: 32px 12px 24px; text-align: center; }
-.empty-badge, .empty-monogram { flex: none; width: 64px; height: 64px; margin-bottom: 16px; border: 1px solid var(--line); border-radius: 20px; background: var(--surface-soft); color: var(--accent); }
+.chat-empty { display: flex; flex-direction: column; align-items: center; padding: 32px 12px 24px; text-align: center; animation: fade-in var(--dur-slow) var(--ease-out) both; }
+.empty-badge, .empty-monogram { flex: none; width: 64px; height: 64px; margin-bottom: 16px; border: 1px solid var(--line-soft); border-radius: 20px; background: var(--surface-raised); color: var(--accent); box-shadow: var(--shadow-0); }
 .empty-badge { object-fit: contain; padding: 8px; }
-.empty-monogram { display: grid; place-items: center; font-size: 24px; }
-.tiny-label { color: var(--accent); font-size: 10px; font-weight: 600; letter-spacing: .16em; }
-.chat-empty h2 { margin: 12px 0 8px; font-size: clamp(18px, 2.5vw, 23px); font-weight: 600; line-height: 1.5; }
+.empty-monogram { display: grid; place-items: center; font-size: 24px; font-family: var(--font-display); border: 0; background: linear-gradient(145deg, var(--accent), var(--accent-strong)); color: #fff; box-shadow: 0 6px 18px var(--accent-glow); }
+.tiny-label { color: var(--accent-strong); font-size: 10px; font-weight: 600; letter-spacing: .2em; }
+.chat-empty h2 { margin: 12px 0 8px; font-family: var(--font-display); font-size: clamp(18px, 2.5vw, 23px); font-weight: 500; letter-spacing: 1px; line-height: 1.5; }
 .chat-empty p { margin: 0; color: var(--muted); font-size: 13px; line-height: 1.8; }
 .chat-starters { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; margin-top: 24px; max-width: 100%; }
-.starter-button { max-width: 100%; min-height: 36px; padding: 8px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); color: var(--ink); font-size: 12px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; transition: border-color .15s ease, background-color .15s ease; }
-.starter-button:hover { border-color: var(--accent); background: var(--accent-soft); }
+.starter-button { max-width: 100%; min-height: 36px; padding: 8px 14px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--surface-raised); color: var(--ink); font-size: 12px; line-height: 1.6; white-space: normal; overflow-wrap: anywhere; box-shadow: var(--shadow-0); transition: border-color var(--dur-fast) var(--ease-out), background-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
+.starter-button:hover { border-color: var(--accent-line); background: var(--accent-faint); box-shadow: var(--shadow-1); transform: translateY(-1px); }
 .starter-hint { margin-top: 12px; color: var(--muted); font-size: 11px; line-height: 1.6; }
-.chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; display: flex; gap: 8px; align-items: flex-start; }
-.chat-thread { font: inherit; font-size: 11px; max-width: 150px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.chat-row { margin: 0 0 22px; max-width: 90%; width: fit-content; min-width: 64px; display: flex; gap: 8px; align-items: flex-start; animation: rise-in var(--dur-med) var(--ease-out) both; }
+.chat-thread { font: inherit; font-size: 11px; max-width: 150px; padding: 2px 6px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: var(--muted); }
 .chat-row.user { flex-direction: row-reverse; margin-left: auto; }
 /* P-196: the line a search hit jumped to. */
-.chat-row.focused { outline: 2px solid var(--accent, #38634e); outline-offset: 4px; border-radius: 12px; }
+.chat-row.focused { outline: 2px solid var(--accent); outline-offset: 4px; border-radius: 12px; }
 .chat-column { display: flex; flex-direction: column; align-items: flex-start; min-width: 0; }
 .chat-row.user .chat-column { align-items: flex-end; }
 .chat-avatar { flex: none; width: 28px; height: 28px; border-radius: 50%; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; }
-.chat-avatar.assistant { background: var(--accent-soft); color: var(--accent-strong); }
-.chat-avatar.user { background: var(--surface-soft, var(--surface)); color: var(--muted); border: 1px solid var(--line); }
-.chat-body { padding: 11px 15px; border: 0; border-radius: 4px 16px 16px 16px; background: var(--surface-soft); font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
+.chat-avatar.assistant { background: linear-gradient(145deg, var(--accent), var(--accent-strong)); color: #fff; font-family: var(--font-display); box-shadow: 0 2px 8px var(--accent-glow); }
+.chat-avatar.user { background: var(--surface-soft); color: var(--muted); border: 1px solid var(--line-soft); }
+.chat-body { padding: 11px 15px; border: 0; border-radius: 4px 16px 16px 16px; background: var(--surface-raised); box-shadow: inset 0 0 0 1px var(--line-soft), var(--shadow-0); font-size: 14px; line-height: 1.8; white-space: pre-wrap; overflow-wrap: anywhere; }
 .user { margin-left: auto; }
-.user .chat-body { border-radius: 16px 4px 16px 16px; background: var(--accent-soft); }
+.user .chat-body { border-radius: 16px 4px 16px 16px; background: var(--accent-soft); box-shadow: inset 0 0 0 1px var(--accent-line), 0 1px 3px var(--accent-glow); }
 .chat-st { display: block; color: var(--muted); font-size: 11px; margin: 6px 4px 0; }
 .chat-why { margin: 4px 0 0; font-size: 11px; color: var(--muted); }
 .chat-time { display: block; color: var(--muted); font-size: 10px; margin: 4px 4px 0; }
-.chat-day { margin: 14px 4px 8px; text-align: center; color: var(--muted); font-size: 11px; }
-.chat-error { margin: 8px 4px 0; color: #b3261e; font-size: 12px; line-height: 1.6; }
+.chat-modality { display: inline-block; color: var(--muted); font-size: 10px; margin: 4px 6px 0 4px; padding: 0 6px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--surface-raised); }
+.chat-asset-play { font-size: 10px; margin: 4px 0 0 4px; padding: 0 8px; border: 1px solid var(--accent-line); border-radius: 999px; background: var(--surface-raised); color: var(--accent-strong); cursor: pointer; }
+.chat-asset-play:hover:not(:disabled) { background: var(--accent-soft); }
+.chat-asset-play:disabled { opacity: .6; cursor: default; }
+.chat-image { display: block; max-width: min(320px, 100%); max-height: 280px; margin: 6px 4px 0; border: 1px solid var(--line-soft); border-radius: 12px; box-shadow: var(--shadow-0); }
+.chat-day { display: flex; align-items: center; gap: 10px; margin: 18px 4px 10px; color: var(--muted); font-size: 10px; letter-spacing: .12em; }
+.chat-day::before, .chat-day::after { content: ""; flex: 1; height: 1px; background: var(--line-soft); }
+.chat-error { margin: 8px 4px 0; color: var(--danger); font-size: 12px; line-height: 1.6; }
 /* Her status words sit above the composer, never in the log: they are not
    messages and must not join the history when the pane reloads (P-133). */
 .chat-status { flex: none; margin: 0; padding: 0 4px; color: var(--muted); font-size: 11px; line-height: 1.6; overflow-wrap: anywhere; }
 .omni-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 0 2px 4px; font-size: 11px; }
-.omni-action { font-size: 11px; padding: 2px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
+.omni-action { font-size: 11px; padding: 2px 10px; border: 1px solid var(--line-soft); border-radius: 999px; background: var(--surface-raised); color: inherit; }
+.omni-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); }
 .omni-action:disabled { opacity: 0.55; cursor: default; }
-.omni-state { color: var(--accent, #38634e); font-weight: 600; }
+.omni-state { display: inline-flex; align-items: center; gap: 6px; color: var(--mint-strong); font-weight: 600; }
+.omni-state::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--mint); flex: none; animation: omni-breathe 1.8s ease-in-out infinite; }
+@keyframes omni-breathe { 0%, 100% { box-shadow: 0 0 0 2px var(--mint-glow); } 50% { box-shadow: 0 0 0 5px var(--mint-glow); } }
 .omni-line { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .omni-hint { color: var(--muted); }
-.omni-error { color: var(--danger, #a33); }
-.composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface); padding: 12px 14px 10px; transition: border-color .15s ease, box-shadow .15s ease; }
-.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+.omni-error { color: var(--danger); }
+.composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-raised); padding: 12px 14px 10px; box-shadow: var(--shadow-1); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
+.composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-1); }
 .composer-input { display: block; width: 100%; resize: none; box-sizing: border-box; border: 0; outline: 0; padding: 2px 0; min-height: 56px; max-height: 150px; background: transparent; color: var(--ink); font: inherit; font-size: 14px; line-height: 1.7; }
 .composer-input::placeholder { color: var(--muted); opacity: 1; }
 .composer-actions { display: flex; align-items: center; padding-top: 8px; gap: 8px; }
 .composer-actions .icon-button { flex: none; border-radius: 10px; }
-.composer-actions .icon-button:not(.primary) { background: var(--surface-soft); border-color: transparent; color: var(--accent); }
+.composer-actions .icon-button:not(.primary) { background: var(--surface-soft); border-color: transparent; color: var(--accent-strong); }
 .composer-actions .icon-button:not(.primary):hover:not(:disabled) { background: var(--accent-soft); }
-.composer-actions .send-button { background: var(--accent); border-color: var(--accent); color: var(--surface); }
-.composer-actions .send-button:hover:not(:disabled) { background: var(--accent-strong); border-color: var(--accent-strong); }
+.composer-actions .send-button { background: linear-gradient(140deg, var(--accent), var(--accent-strong)); border-color: var(--accent-strong); color: #fff; box-shadow: 0 2px 10px var(--accent-glow); }
+.composer-actions .send-button:hover:not(:disabled) { background: linear-gradient(140deg, var(--accent-strong), var(--accent-deep)); border-color: var(--accent-deep); box-shadow: 0 4px 16px var(--accent-glow); transform: translateY(-1px); }
+.composer-actions .send-button:active:not(:disabled) { transform: scale(.94); box-shadow: 0 1px 5px var(--accent-glow); }
+/* 有草稿时，发送键轻轻发亮，提示它可以按了 */
+@supports selector(:has(*)) {
+  .composer:has(.composer-input:not(:placeholder-shown)) .send-button:not(:disabled) { box-shadow: 0 2px 16px var(--accent-glow); }
+}
+/* 停止回应：玫瑰色的安静提醒 */
+.composer-actions .icon-button.stop { background: var(--rose-soft); border-color: var(--rose-line); color: var(--rose-strong); }
+.composer-actions .icon-button.stop:hover:not(:disabled) { background: var(--rose-soft); border-color: var(--rose); }
+.composer-actions .hands-free-button.active { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-strong); }
 .starter-button:focus-visible, .composer-actions .icon-button:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
 .send-button, .stop { margin-left: auto; }
 .composer-status { min-width: 0; color: var(--muted); font-size: 11px; overflow-wrap: anywhere; }
 .composer-hint { margin: 8px 0 0; color: var(--muted); font-size: 10px; line-height: 1.5; text-align: right; }
 .composer-hint kbd { font: inherit; }
 .composer-signature { display: inline-block; width: 16px; height: 16px; object-fit: contain; vertical-align: middle; margin-right: 6px; }
-.composer-actions .talk-button.recording { color: var(--accent-strong); background: var(--accent-soft); }
+.composer-actions .talk-button.recording { color: var(--rose-strong); background: var(--rose-soft); }
 .talk-button { position: relative; }
 .talk-dot { position: absolute; top: 6px; right: 6px; width: 7px; height: 7px; border-radius: 50%; background: currentColor; animation: talk-pulse 1.1s ease-in-out infinite; }
 @keyframes talk-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .25; } }
@@ -512,9 +716,11 @@ async function toggleTalk() {
                                                             the send key needs a corner)
      That is 44 + 6 + 44 = 94px instead of 182, and nothing can be pushed to a
      third row because there is no third row. */
+  /* 五列：刷新 | 对话选择 | 新对话 | 语音 | 免按键，发送键与说明行在第二行。
+     免按键加入后四列会把第三行挤出来，输入区随之画到页脚上（390px 实测）。 */
   .composer-actions {
     display: grid;
-    grid-template-columns: 44px minmax(0, 1fr) 44px 44px;
+    grid-template-columns: 44px minmax(0, 1fr) 44px 44px 44px;
     grid-auto-rows: minmax(44px, auto);
     align-items: center;
     gap: 6px;
@@ -533,10 +739,10 @@ async function toggleTalk() {
   @supports selector(:has(*)) {
     .composer-actions:has([data-testid="thread-shown"]) .send-button,
     .composer-actions:has([data-testid="thread-shown"]) .stop {
-      grid-row: 2; grid-column: 4;
+      grid-row: 2; grid-column: 5;
     }
     .composer-actions [data-testid="thread-shown"] {
-      grid-row: 2; grid-column: 1 / 4; margin: 0;
+      grid-row: 2; grid-column: 1 / 5; margin: 0;
     }
     /* With no thread picker there are only three controls (refresh, 新对话, 语音) plus
        the send key, and a fixed 44px column would force 「新对话」 to wrap (measured in

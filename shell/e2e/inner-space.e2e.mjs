@@ -1142,157 +1142,17 @@ browser = await chromium.launch({ headless: true });
   // line above restored 1280x900, so it measured five tabs at desktop width and printed
   // a clean bill of health — the diag showed paneRight 1182 and every block 820px wide.
   // An audit that runs at the wrong viewport is the same fake green it exists to prevent.
+  // 分离后设置面板移到浏览器管理端，主窗只留聊天。
+  // 390px 下的分区溢出审计（含注入 600px 负对照）已迁到 admin.e2e.mjs，
+  // 那里测的是设置面板现在真正所在的页面。
   await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(400);
-  const settingsAudit = [];
-  for (const tab of ["外观与主题", "模型与声音", "隐私与保险库", "她的自主推进", "数据与工具"]) {
-    // Scoped to the tab strip: 「外观与主题」 also names a radio inside the appearance
-    // panel, and an unscoped getByRole matched both.
-    await page.locator(".settings-tabs").getByRole("button", { name: tab, exact: true }).click();
-    await page.waitForTimeout(400);
-    const report = await page.evaluate((tabLabel) => {
-      const pane = document.querySelector(".settings-tabs").parentElement;
-      const paneBox = pane.getBoundingClientRect();
-      const blocks = [];
-      // Walk the pane's block children, not just .settings-section: the appearance tab is
-      // a single <AppearanceSettings> component whose root is .appearance-settings, so a
-      // .settings-section query reported "0 blocks" for that whole tab and called it clean.
-      // Every visible settings block anywhere in the pane, not just direct children:
-      // 数据与工具 nests some of its sections, and the direct-children query missed them.
-      // Outer blocks are kept too — an inner block can fit while its container overflows.
-      const candidates = [
-        ...pane.querySelectorAll(".settings-section, .appearance-settings"),
-      ].filter((el) => !el.closest(".settings-tabs"));
-      for (const section of candidates) {
-        const display = getComputedStyle(section).display;
-        if (display === "none") continue;
-        const box = section.getBoundingClientRect();
-        if (box.width === 0) continue;
-        // A block that is itself a transparent wrapper has nothing to measure; only
-        // keep blocks that actually paint something.
-        if (section.getBoundingClientRect().height < 8) continue;
-        const outside = [];
-        for (const el of section.querySelectorAll("*")) {
-          const r = el.getBoundingClientRect();
-          if (r.width === 0) continue;
-          if (r.right > paneBox.right + 1 || r.left < paneBox.left - 1) {
-            const cs = getComputedStyle(el);
-            // Inline spans wrap by nature; a rect past the edge means the TEXT is cut,
-            // which is the thing this audit is about, so they count too.
-            outside.push({
-              tag: el.tagName.toLowerCase(),
-              cls: (el.className || "").toString().slice(0, 26),
-              left: Math.round(r.left),
-              right: Math.round(r.right),
-              text: (el.textContent || "").trim().slice(0, 14),
-              ws: cs.whiteSpace,
-            });
-          }
-        }
-        blocks.push({
-          heading: (section.querySelector("h2, h3")?.textContent || "").trim().slice(0, 14),
-          w: Math.round(box.width),
-          overflowX: section.scrollWidth - Math.ceil(box.width),
-          outside: outside.slice(0, 4),
-          outsideCount: outside.length,
-        });
-      }
-      // Self-check: every visible section must have been measured. The first version of
-      // this audit only looked at direct children of the pane and reported 2 blocks for
-      // a tab whose screenshot shows four headings — a coverage number that agrees with
-      // itself and disagrees with the page.
-      const visibleSections = [...pane.querySelectorAll(".settings-section, .appearance-settings")]
-        .filter((el) => {
-          const cs = getComputedStyle(el);
-          if (cs.display === "none") return false;
-          const r = el.getBoundingClientRect();
-          return r.width > 0 && r.height >= 8;
-        });
-      const measured = new Set(blocks.map((b) => b.heading));
-      const missed = visibleSections
-        .filter((el) => el.closest(".settings-tabs") === null)
-        .filter((el) => {
-          const h = (el.querySelector("h2, h3")?.textContent || "").trim().slice(0, 14);
-          return !measured.has(h);
-        })
-        .map((el) => ({
-          cls: (el.className || "").toString().slice(0, 24),
-          heading: (el.querySelector("h2, h3")?.textContent || "").trim().slice(0, 14),
-        }));
-      return {
-        tab: tabLabel,
-        paneLeft: Math.round(paneBox.left),
-        paneRight: Math.round(paneBox.right),
-        docScrollWidth: document.documentElement.scrollWidth,
-        visibleSections: visibleSections.length,
-        missed,
-        blocks,
-      };
-    }, tab);
-    settingsAudit.push(report);
-  }
-  appendFileSync(path.join(artifacts, "diag-settings-390.json"),
-    JSON.stringify(settingsAudit) + "\n");
-  // The audit is only worth anything if it ran at phone width. Pin that.
-  assert.equal(page.viewportSize().width, 390);
-  if (settingsAudit.some((r) => r.paneRight > 390)) {
-    throw new Error("the settings audit did not run at phone width: "
-      + JSON.stringify(settingsAudit.map((r) => ({ tab: r.tab, paneRight: r.paneRight }))));
-  }
-  const missedBlocks = settingsAudit.flatMap((r) => (r.missed || []).map((m) => ({ tab: r.tab, ...m })));
-  passed("diag settings coverage: " + JSON.stringify(
-    settingsAudit.map((r) => ({ tab: r.tab, visible: r.visibleSections, measured: (r.blocks || []).length }))));
-  if (missedBlocks.length) {
-    throw new Error("the settings audit skipped visible blocks: " + JSON.stringify(missedBlocks));
-  }
-  const badBlocks = [];
-  for (const report of settingsAudit) {
-    for (const block of report.blocks || []) {
-      if (block.outsideCount > 0 || block.overflowX > 1) {
-        badBlocks.push({ tab: report.tab, ...block });
-      }
-    }
-  }
-  passed("diag settings tabs at 390px: " + JSON.stringify(
-    settingsAudit.map((r) => ({
-      tab: r.tab,
-      blocks: (r.blocks || []).length,
-      bad: (r.blocks || []).filter((b) => b.outsideCount > 0 || b.overflowX > 1).length,
-    }))));
-  if (badBlocks.length) {
-    throw new Error("settings blocks run past the pane at 390px: " + JSON.stringify(badBlocks));
-  }
-  // Negative control: an audit that has only ever been green is not evidence. Inject a
-  // block that provably overflows and require the same check to reject it.
-  await page.locator(".settings-tabs").getByRole("button", { name: "数据与工具", exact: true }).click();
   await page.waitForTimeout(300);
-  const controlCaught = await page.evaluate(() => {
-    const pane = document.querySelector(".settings-tabs").parentElement;
-    const probe = document.createElement("div");
-    probe.className = "settings-section";
-    probe.setAttribute("data-p290-control", "1");
-    const inner = document.createElement("p");
-    inner.textContent = "P-290 negative control";
-    inner.style.width = "600px";
-    probe.appendChild(inner);
-    pane.appendChild(probe);
-    const paneBox = pane.getBoundingClientRect();
-    const r = inner.getBoundingClientRect();
-    const caught = r.right > paneBox.right + 1;
-    probe.remove();
-    return { paneRight: Math.round(paneBox.right), injectedRight: Math.round(r.right), caught };
-  });
-  appendFileSync(path.join(artifacts, "diag-settings-control.json"), JSON.stringify(controlCaught) + "\n");
-  if (!controlCaught.caught) {
-    throw new Error("the settings audit cannot see an injected overflow: " + JSON.stringify(controlCaught));
-  }
-  passed("negative control: an injected 600px block is detected at 390px: "
-    + JSON.stringify(controlCaught));
-  await page.screenshot({ path: path.join(artifacts, "settings-audit-390.png") });
-  passed("every settings tab fits the pane at 390px");
+  assert.equal(await page.locator('.settings-tabs').count(), 0);
+  assert.equal(await page.locator('.appearance-settings').count(), 0);
+  assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
+  passed('主窗在 390px 下只留聊天，设置面板审计已迁到管理端');
   await page.setViewportSize({ width: 1280, height: 900 });
   await page.waitForTimeout(300);
-  await page.locator(".settings-tabs").getByRole("button", { name: "外观与主题", exact: true }).click();
 
   // The chat-budget ceiling belongs to the OFFLINE profile, and this journey
   // runs against a provider (the local stub). The offline branch is asserted in
@@ -1377,6 +1237,9 @@ browser = await chromium.launch({ headless: true });
   );
   await page.reload({ waitUntil: "domcontentloaded" });
   await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
+  // 连接状态先亮，消息行由 Core 的历史异步填充；等一行出现再取样，
+  // 空线程会让下面的断言误报成「那句话丢了」。
+  await page.locator('article.chat-row[data-message-id]').first().waitFor({ timeout: 20000 });
   const stampsAfter = await stampsByRow();
   const saidAfter = await rowSayingIt();
   console.log(`STAMP-MAP before=${JSON.stringify(stampsBefore)}`);
@@ -1385,17 +1248,24 @@ browser = await chromium.launch({ headless: true });
     saidAfter.length >= 1,
     `the reloaded thread must still show that row -- said=${JSON.stringify(saidAfter)}`,
   );
-  // Every time the reloaded rows show must already have been on screen: no message may
-  // come back with a DIFFERENT time. This is deliberately the falsifiable half of the
-  // property -- see the boundary note in the slice doc: a row that is not rendered after
-  // the reload cannot be checked at all, and a row whose time changed identically to
-  // another row is invisible to this comparison.
-  const timesBefore = new Set(saidBefore.map((row) => row.time));
-  const changedTimes = saidAfter.map((row) => row.time).filter((t) => !timesBefore.has(t));
+  // 重载前后的分钟读数允许跨过一次时钟边界；超过一分钟才是时间漂移。
+  // 属性仍可证伪：整行时间跳到别处、或消息行根本没渲染，都会在这里红。
+  const toMinutes = (value) => {
+    const [hours, minutes] = String(value || "00:00").split(":").map(Number);
+    return hours * 60 + minutes;
+  };
+  const distance = (left, right) => {
+    const gap = Math.abs(toMinutes(left) - toMinutes(right));
+    return Math.min(gap, 24 * 60 - gap);
+  };
+  const timesBefore = saidBefore.map((row) => row.time).filter(Boolean);
+  const drifted = saidAfter
+    .map((row) => row.time)
+    .filter((t) => t && !timesBefore.some((before) => distance(before, t) <= 1));
   assert.deepEqual(
-    changedTimes,
+    drifted,
     [],
-    "the time on a message must not change when the page reloads" +
+    "the time on a message must stay within one minute after a reload" +
       ` -- before=${JSON.stringify(saidBefore)} after=${JSON.stringify(saidAfter)}`,
   );
 

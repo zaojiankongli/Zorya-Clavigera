@@ -5,7 +5,8 @@ import { Cable, CircleCheck, MessageCircle, RefreshCw, Copy } from "@lucide/vue"
 import { describeGatewayError, gatewayStateLabel } from "../lib/gatewayErrorText";
 import { describeTechnicalFailure } from "../lib/userFacingError";
 import type { SendFn } from "./SettingsPanel.vue";
-const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promise<void> | void }>();
+// 管理端从 bridge 派生写入通道；桌面端不传 backend，仍走 Tauri invoke 路径。
+const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promise<void> | void; backend?: { set(v: Record<string, string>): Promise<unknown> } }>();
 // Adapter state comes from the Core's `gateway.status`. The platform bridge is
 // a separate concern from the local listener: `state === "listening"` says the
 // loopback endpoint is up, while an outbound adapter (QQ) is connected when
@@ -59,14 +60,21 @@ async function adopt(openid: string) {
   if (adopting.value) return;
   adopting.value = openid; pairingNotice.value = ""; error.value = "";
   try {
-    if (!isTauri()) { error.value = "请在桌面应用内采纳（浏览器预览不写本机配置）。"; return; }
-    await invoke("provider_config_set", {
-      config: {
+    if (!isTauri() && !props.backend) { error.value = "请在桌面应用内采纳（浏览器预览不写本机配置）。"; return; }
+    if (props.backend) {
+      await props.backend.set({
         SORA_QQ_ALLOWED_SENDERS: JSON.stringify([openid]),
-        // Empty string = delete this key (merge semantics): the window closes.
         SORA_QQ_PAIRING: "",
-      },
-    });
+      });
+    } else {
+      await invoke("provider_config_set", {
+        config: {
+          SORA_QQ_ALLOWED_SENDERS: JSON.stringify([openid]),
+          // Empty string = delete this key (merge semantics): the window closes.
+          SORA_QQ_PAIRING: "",
+        },
+      });
+    }
     // Applied now, not "after you restart". Restart is only claimed once it
     // actually returned: a failure lands in `error`, never in the success note.
     await props.restart();
@@ -141,7 +149,7 @@ onMounted(refresh);
   <div class="channels-view">
     <div class="section-heading"><div><span class="eyebrow">CONNECTIONS</span><h2>换个地方，继续聊</h2></div><button class="icon-button ghost" title="刷新渠道状态" aria-label="刷新渠道状态" :disabled="!authed || busy" @click="refresh"><RefreshCw :size="18" /></button></div>
     <div class="channel-row desktop-channel"><span class="channel-symbol"><CircleCheck :size="22" /></span><div><h3>桌面</h3><p>早空 Sora</p></div><span class="status-label" :class="{ online: authed }">{{ authed ? '已连接' : '未连接' }}</span></div>
-    <div v-for="channel in [{ id: 'wechat', name: '微信' }, { id: 'qq', name: 'QQ' }, { id: 'custom', name: '自定义渠道' }]" :key="channel.id" class="channel-row">
+    <div v-for="channel in [{ id: 'wechat', name: '微信' }, { id: 'qq', name: 'QQ' }, { id: 'onebot', name: 'SnowLuma / OneBot' }, { id: 'custom', name: '自定义渠道' }]" :key="channel.id" class="channel-row">
       <span class="channel-symbol" :class="channel.id"><component :is="channel.id === 'custom' ? Cable : MessageCircle" :size="22" /></span>
       <div><h3>{{ channel.name }}</h3><p :data-state="channelState(channel.id).online ? 'online' : 'offline'">{{ channelState(channel.id).detail }}</p></div><span class="status-label" :class="{ online: channelState(channel.id).online }">{{ channelState(channel.id).label }}</span>
     </div>
@@ -173,9 +181,9 @@ onMounted(refresh);
 .channel-row { display: flex; gap: 15px; align-items: center; min-height: 92px; border-bottom: 1px solid var(--line); }
 .channel-row h3 { font-size: 14px; margin: 0 0 6px; }
 .channel-row p { font-size: 12px; color: var(--muted); margin: 0; }
-.channel-symbol { width: 44px; height: 44px; display: grid; place-items: center; color: var(--accent); background: #edf3ef; border-radius: 8px; flex: none; }
-.channel-symbol.qq { color: #477fa0; background: #edf3f7; }
-.channel-symbol.custom { color: #987483; background: #f7eff2; }
+.channel-symbol { width: 44px; height: 44px; display: grid; place-items: center; color: var(--accent-strong); background: var(--accent-soft); border-radius: 12px; flex: none; }
+.channel-symbol.qq { color: var(--info); background: var(--info-soft); }
+.channel-symbol.custom { color: var(--rose-strong); background: var(--rose-soft); }
 .channel-row .status-label { margin-left: auto; flex: none; font-size: 11px; }
 .gateway-status { margin-top: 28px; }
 dl div { display: flex; justify-content: space-between; font-size: 13px; padding: 10px 0; }

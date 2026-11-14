@@ -14,19 +14,30 @@ tauri-build = { version = "2", features = [] }
 
 [dependencies]
 tauri = { version = "2", features = ["tray-icon", "image-png"] }
-tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# 原生执行器通道（G1）：Core 在网关上监听 /desktop/ws，执行器作为客户端连过去。
+# 手写 WebSocket 握手与帧解析是明确禁止的做法，因此引入一个成熟的客户端实现。
+# 屏幕抓取走 tauri 已启用的 image-png 编码，不额外引入图像库。
+tokio-tungstenite = "0.24"
+futures-util = "0.3"
+tokio = { version = "1", features = ["time", "rt"] }
 
 [target.'cfg(windows)'.dependencies]
 winreg = "0.52"
 base64 = "0.22"
+# 屏幕抓取按 PNG 编码；tauri 的 image-png 只覆盖它自己的图标解码路径，
+# 这里要一个能写 PNG 的编码器。与 tauri 已有的 image 不冲突（同一系列）。
+image = { version = "0.25", default-features = false, features = ["png"] }
 windows-sys = { version = "0.59", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Gdi",
     "Win32_Security_Cryptography",
     "Win32_System_Power",
     "Win32_System_RemoteDesktop",
     "Win32_System_LibraryLoader",
+    "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_WindowsAndMessaging",
     "Win32_UI_Shell",
 ] }

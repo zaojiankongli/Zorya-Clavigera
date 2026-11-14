@@ -328,13 +328,13 @@ onMounted(() => void refresh());
    children painted out to 413, document scrollWidth 413 — 43px of prose outside the
    card, sliced mid-character in the screenshot. A grid item's default min-width is
    auto, which means "as wide as my content wants"; the panel needs the opposite. */
-.autonomy-panel { border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; background: #fff; display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 18px; min-width: 0; }
+.autonomy-panel { border: 1px solid var(--line-soft); border-radius: 12px; padding: 15px 18px; background: var(--surface-raised); box-shadow: var(--shadow-0); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; margin-top: 18px; min-width: 0; }
 .autonomy-panel > * { min-width: 0; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; }
 .section-heading h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 550; }
 .autonomy-intro { margin: 4px 0 8px; color: var(--muted); font-size: 12px; line-height: 1.8; }
 .autonomy-intro strong { color: inherit; }
-.autonomy-switch-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid #edf1ee; flex-wrap: wrap; }
+.autonomy-switch-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 11px 0; border-top: 1px solid var(--line-soft); flex-wrap: wrap; }
 /* Measured at 390px: the row is 312px wide, the toggle wants 119px plus a 14px gap,
    and the title needs ~234px on one line — 179px is not enough, so 「允许她在允许时段内
    自主推进一步」 broke in half and read like two sentences. The title is a sentence and
@@ -354,15 +354,15 @@ onMounted(() => void refresh());
 .autonomy-switch-text { display: grid; gap: 3px; }
 .autonomy-switch-title { font-size: 13px; }
 .autonomy-switch-sub { color: var(--muted); font-size: 11px; }
-.autonomy-toggle { border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; white-space: nowrap; }
-.autonomy-toggle[data-state="on"] { border-color: #d8b0b6; background: #f7eced; color: #7d4550; }
-.autonomy-blocked { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid #edf1ee; }
+.autonomy-toggle { border: 1px solid var(--accent-line); border-radius: 8px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; white-space: nowrap; }
+.autonomy-toggle[data-state="on"] { border-color: var(--rose-line); background: var(--rose-soft); color: var(--rose-strong); }
+.autonomy-blocked { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid var(--line-soft); }
 .autonomy-blocked > :last-child { text-align: right; }
-.autonomy-chat-budget { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid #edf1ee; }
+.autonomy-chat-budget { display: flex; justify-content: space-between; gap: 14px; padding: 9px 0; font-size: 12px; border-top: 1px solid var(--line-soft); }
 .autonomy-chat-budget > :last-child { text-align: right; }
 .autonomy-chat-budget-today { color: var(--muted); }
 .autonomy-hint { color: var(--muted); font-size: 11px; margin: 4px 0 0; }
-.autonomy-form { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 0 4px; border-top: 1px solid #edf1ee; font-size: 12px; flex-wrap: wrap; }
+.autonomy-form { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; padding: 11px 0 4px; border-top: 1px solid var(--line-soft); font-size: 12px; flex-wrap: wrap; }
 .autonomy-form > .autonomy-field { flex: 1 1 200px; }
 .autonomy-field { display: grid; gap: 5px; min-width: 0; }
 /* P-289: 「点（本机时间，不含结束点）」 measured w:47 h:80 — five stacked characters —
@@ -375,7 +375,7 @@ onMounted(() => void refresh());
 .autonomy-budget-grid { display: grid; grid-template-columns: repeat(3, minmax(90px, auto)); gap: 8px; }
 .autonomy-budget-grid label { display: grid; gap: 3px; color: var(--muted); }
 .autonomy-budget-grid input { width: 100%; }
-.autonomy-form button { align-self: center; border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; white-space: nowrap; }
-.autonomy-error { color: #a2535f; font-size: 12px; margin: 0; }
+.autonomy-form button { align-self: center; border: 1px solid var(--accent-line); border-radius: 8px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; white-space: nowrap; }
+.autonomy-error { color: var(--danger); font-size: 12px; margin: 0; }
 .muted { color: var(--muted); font-size: 12px; }
 </style>

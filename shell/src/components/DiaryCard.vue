@@ -212,9 +212,10 @@ async function reload() {
 <style scoped>
 .diary-record-note { margin: 6px 0 2px; font-size: 11px; color: var(--muted); }
 .diary-day { display: flex; gap: 6px; align-items: center; margin: 6px 0; }
-.diary-day-input { font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
-.diary-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); }
-.diary-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.diary-day-input { font: inherit; font-size: 12px; padding: 2px 6px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: inherit; }
+.diary-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-raised); overflow: hidden; box-shadow: var(--shadow-0); }
+.diary-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 8px 10px; border: 0; border-radius: 0; background: none; color: inherit; text-align: left; cursor: pointer; }
+.diary-toggle:hover { background: var(--accent-faint); }
 .diary-summary-text { flex: 1; min-width: 0; font-size: 12px; }
 .diary-detail { display: grid; gap: 10px; padding: 0 10px 10px; }
 .diary-entry { display: grid; gap: 6px; }
@@ -225,7 +226,8 @@ async function reload() {
 .diary-group-title { margin: 0; font-size: 11px; color: var(--muted); }
 .diary-entry.past .diary-text { font-size: 11px; opacity: 0.9; }
 .diary-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
-.diary-action { justify-self: start; font-size: 11px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); }
+.diary-action { justify-self: start; font-size: 11px; padding: 3px 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); }
+.diary-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); }
 .diary-action:disabled { opacity: 0.6; cursor: default; }
 .muted { color: var(--muted); font-size: 12px; margin: 0; }
 </style>

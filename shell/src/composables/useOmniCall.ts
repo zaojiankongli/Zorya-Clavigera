@@ -29,7 +29,11 @@ function fromBase64(text: string): Uint8Array {
   return bytes;
 }
 
-export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Record<string, unknown>) => void) => () => void) {
+export function useOmniCall(
+  send: SendFn,
+  onOmniEvent: (handler: (payload: Record<string, unknown>) => void) => () => void,
+  currentConversationId?: () => string | null,
+) {
   const state = ref<OmniState>("idle");
   const line = ref("");
   const error = ref("");
@@ -39,6 +43,9 @@ export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Recor
   let processor: ScriptProcessorNode | null = null;
   let playCtx: AudioContext | null = null;
   let playHead = 0;
+  // 已排进 AudioContext 的源：打断要真的让它们闭嘴。只把 playHead 归零，已经
+  // start() 的 BufferSource 照旧出声——这就是「点了打断她还在说」的根因。
+  const scheduled = new Set<AudioBufferSourceNode>();
   let unsubscribe: (() => void) | null = null;
 
   function stopCapture() {
@@ -65,6 +72,8 @@ export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Recor
     source.connect(playCtx.destination);
     const now = playCtx.currentTime;
     playHead = Math.max(now, playHead);
+    scheduled.add(source);
+    source.onended = () => scheduled.delete(source);
     source.start(playHead);
     playHead += buffer.duration;
   }
@@ -86,8 +95,18 @@ export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Recor
     }
   }
 
+  function stopPlayback() {
+    for (const source of scheduled) {
+      // 已自然播完的源 stop() 会抛 InvalidStateError；那一条没有声音要停。
+      try { source.stop(); } catch { /* already stopped */ }
+    }
+    scheduled.clear();
+    playHead = 0;
+  }
+
   function cleanup() {
     stopCapture();
+    stopPlayback();
     unsubscribe?.();
     unsubscribe = null;
     playHead = 0;
@@ -103,7 +122,11 @@ export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Recor
     try {
       // Ask for the microphone FIRST: a refused permission must not open a
       // session that then has nothing to send.
-      stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      // 回声消除三件套：她自己说话时扬声器声会被麦克风收回去，VAD 与转写都会
+      // 把它当成「对方在说话」。浏览器自带的能力先用上，软件层的门限留给 R2b。
+      stream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
       captureCtx = new AudioContext({ sampleRate: SAMPLE_RATE });
       const source = captureCtx.createMediaStreamSource(stream);
       processor = captureCtx.createScriptProcessor(FRAME_SAMPLES, 1, 1);
@@ -127,7 +150,12 @@ export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Recor
       mute.connect(captureCtx.destination);
 
       unsubscribe = onOmniEvent(handleEvent);
-      await send("voice.omni.start", {}, ["voice.state"]);
+      const conversationId = currentConversationId?.() ?? null;
+      await send(
+        "voice.omni.start",
+        conversationId ? { conversation_id: conversationId } : {},
+        ["voice.state"],
+      );
       state.value = "active";
     } catch (cause) {
       cleanup();
@@ -142,6 +170,8 @@ export function useOmniCall(send: SendFn, onOmniEvent: (handler: (payload: Recor
   async function interrupt() {
     if (state.value !== "active") return;
     line.value = "";
+    // 本地先静音，再告诉 Core：网络往返期间她已经不该出声了。
+    stopPlayback();
     try { await send("voice.omni.interrupt", {}, ["voice.state"]); } catch (cause) {
       error.value = cause instanceof Error ? cause.message : String(cause);
     }

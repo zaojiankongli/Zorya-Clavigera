@@ -26,6 +26,11 @@ export type FaceShape =
   | "surprised"
   | "blink"
   | "thinking"
+  // R6 的四个新情绪各自有形状（G8）：共用 smile/frown 时观众看到的是同一张脸。
+  | "grin"
+  | "laugh"
+  | "puzzled"
+  | "bashful"
   | "neutral";
 
 export function faceShape(state: PresentationState | null): FaceShape {
@@ -52,6 +57,16 @@ export function faceShape(state: PresentationState | null): FaceShape {
       return "surprised";
     case "thinking":
       return "thinking";
+    // 四个新情绪不再共用旧形状：兴奋是张嘴的笑，好笑是闭眼笑，困惑是歪着的眉，
+    // 窘迫是低头避开视线。
+    case "excited":
+      return "grin";
+    case "amused":
+      return "laugh";
+    case "confused":
+      return "puzzled";
+    case "embarrassed":
+      return "bashful";
     default:
       return "neutral";
   }

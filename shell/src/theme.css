@@ -1,45 +1,215 @@
-:root { font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif; font-synthesis: none; color: var(--ink); background: var(--page); --font-display: "Palatino Linotype", "STKaiti", "KaiTi", "Microsoft YaHei", serif; --ink: #293b34; --muted: #65796d; --accent: #42735d; --accent-strong: #355f4c; --accent-soft: #e9f0eb; --line: #dfe8e2; --rose: #ac778a; --surface: #fdfefd; --surface-soft: #f1f6f2; --page: #f4f7f4; --secondary: #ae9870; letter-spacing: 0; }
-:root[data-theme="anna"] { --ink: #233d62; --muted: #64758c; --accent: #476faa; --accent-strong: #355786; --accent-soft: #eaf0fa; --line: #dce4f0; --rose: #b07a96; --surface: #ffffff; --surface-soft: #f2f5fc; --page: #f6f8fc; --secondary: #c9a4bd; }
+/* 早空 · 清晨窗边：全局色板、字体节奏与基础控件。唯一全局样式表。 */
+:root {
+  font-family: "Segoe UI", "Microsoft YaHei UI", "PingFang SC", sans-serif;
+  font-synthesis: none;
+  color: var(--ink);
+  background: var(--page);
+  letter-spacing: 0;
+  --font-display: "Palatino Linotype", "Book Antiqua", Palatino, "STKaiti", "KaiTi", "Microsoft YaHei", serif;
+
+  /* 字号阶梯 */
+  --text-2xs: 10px;
+  --text-xs: 11px;
+  --text-sm: 12px;
+  --text-base: 13px;
+  --text-md: 14px;
+  --text-lg: 16px;
+  --text-xl: 19px;
+  --text-2xl: 23px;
+  --text-3xl: 29px;
+
+  /* 动效节奏 */
+  --ease-out: cubic-bezier(.22, .61, .36, 1);
+  --ease-spring: cubic-bezier(.34, 1.35, .44, 1);
+  --dur-fast: 140ms;
+  --dur-med: 260ms;
+  --dur-slow: 520ms;
+
+  /* 圆角 */
+  --radius-s: 8px;
+  --radius-m: 12px;
+  --radius-l: 16px;
+  --radius-xl: 20px;
+
+  /* 早空主题：晨光、纸白与鼠尾草绿，琥珀表示回应，玫瑰表示情绪 */
+  --ink: #24352d;
+  --muted: #5d7268;
+  --faint: #8a9a91;
+  --accent: #3e7a5c;
+  --accent-strong: #2f6249;
+  --accent-deep: #244d39;
+  --accent-soft: #e3efe6;
+  --accent-faint: #f0f6f1;
+  --accent-line: #bcd4c4;
+  --accent-glow: rgba(62, 122, 92, .18);
+  --amber: #cf9433;
+  --amber-strong: #8f5c14;
+  --amber-soft: #faf0dc;
+  --amber-line: #e6cf9f;
+  --amber-glow: rgba(207, 148, 51, .22);
+  --rose: #c47d92;
+  --rose-strong: #9c4f63;
+  --rose-soft: #f9edf0;
+  --rose-line: #e5c3cd;
+  --rose-glow: rgba(196, 125, 146, .2);
+  --mint: #5fa389;
+  --mint-strong: #3d7f6b;
+  --mint-soft: #e4f2ec;
+  --mint-line: #bcdccd;
+  --mint-glow: rgba(95, 163, 137, .18);
+  --secondary: #ad9468;
+  --success: #2b705a;
+  --success-soft: #e5f2ea;
+  --success-line: #b9d8c5;
+  --warning: #8f5c14;
+  --warning-soft: #faf0dc;
+  --warning-line: #e6cf9f;
+  --danger: #ab4a52;
+  --danger-soft: #faecec;
+  --danger-line: #e8c2c6;
+  --info: #3d6ea8;
+  --info-soft: #e9f0f9;
+  --info-line: #c0d3ea;
+  --page: #f2f5f0;
+  --page-deep: #e9eee7;
+  --surface: #fdfefc;
+  --surface-soft: #f4f8f3;
+  --surface-raised: #ffffff;
+  --overlay: rgba(253, 254, 252, .88);
+  --scrim: rgba(30, 44, 37, .48);
+  --line: #dde6dd;
+  --line-soft: #e8efe7;
+  --line-strong: #c8d5c9;
+  --border: var(--line);
+  --shadow-0: 0 1px 3px rgba(36, 53, 45, .05);
+  --shadow-1: 0 1px 2px rgba(36, 53, 45, .05), 0 4px 14px rgba(36, 53, 45, .06);
+  --shadow-2: 0 2px 6px rgba(36, 53, 45, .06), 0 12px 32px rgba(36, 53, 45, .09);
+  --shadow-3: 0 6px 18px rgba(36, 53, 45, .1), 0 24px 60px rgba(36, 53, 45, .14);
+  --aurora-a: rgba(122, 168, 138, .17);
+  --aurora-b: rgba(232, 190, 120, .15);
+  --aurora-c: rgba(196, 145, 160, .11);
+  --scene-vignette: rgba(36, 53, 45, .12);
+  --grain-opacity: .03;
+}
+
+/* 八奈见主题：虹彩蓝紫为主，樱粉与薄荷作强调 */
+:root[data-theme="anna"] {
+  --ink: #253a5e;
+  --muted: #5e7089;
+  --faint: #8b98ad;
+  --accent: #4a6cb3;
+  --accent-strong: #3a5896;
+  --accent-deep: #2c4477;
+  --accent-soft: #e8eefb;
+  --accent-faint: #f2f5fd;
+  --accent-line: #c2cfe9;
+  --accent-glow: rgba(74, 108, 179, .18);
+  --amber: #cf9433;
+  --amber-strong: #8f5c14;
+  --amber-soft: #faf0dc;
+  --amber-line: #e6cf9f;
+  --amber-glow: rgba(207, 148, 51, .22);
+  --rose: #cf87a0;
+  --rose-strong: #9c4f63;
+  --rose-soft: #fbeef2;
+  --rose-line: #ecc9d5;
+  --rose-glow: rgba(207, 135, 160, .2);
+  --mint: #58a08c;
+  --mint-strong: #3d7f6b;
+  --mint-soft: #e4f2ec;
+  --mint-line: #bcdccd;
+  --mint-glow: rgba(88, 160, 140, .18);
+  --secondary: #bd9fc4;
+  --success: #28705c;
+  --success-soft: #e3f2ec;
+  --success-line: #b7d9cb;
+  --warning: #8f5c14;
+  --warning-soft: #faf0dc;
+  --warning-line: #e6cf9f;
+  --danger: #b04a5e;
+  --danger-soft: #faebef;
+  --danger-line: #eac3cc;
+  --info: #3d6ea8;
+  --info-soft: #e9f0f9;
+  --info-line: #c0d3ea;
+  --page: #f4f6fc;
+  --page-deep: #ebeef8;
+  --surface: #ffffff;
+  --surface-soft: #f4f6fd;
+  --surface-raised: #ffffff;
+  --overlay: rgba(255, 255, 255, .88);
+  --scrim: rgba(30, 42, 66, .48);
+  --line: #dee4f2;
+  --line-soft: #e9edf8;
+  --line-strong: #c9d2e8;
+  --border: var(--line);
+  --shadow-0: 0 1px 3px rgba(37, 58, 94, .05);
+  --shadow-1: 0 1px 2px rgba(37, 58, 94, .05), 0 4px 14px rgba(37, 58, 94, .06);
+  --shadow-2: 0 2px 6px rgba(37, 58, 94, .06), 0 12px 32px rgba(37, 58, 94, .09);
+  --shadow-3: 0 6px 18px rgba(37, 58, 94, .1), 0 24px 60px rgba(37, 58, 94, .14);
+  --aurora-a: rgba(122, 146, 214, .17);
+  --aurora-b: rgba(226, 168, 190, .14);
+  --aurora-c: rgba(140, 200, 178, .13);
+  --scene-vignette: rgba(37, 58, 94, .12);
+  --grain-opacity: .03;
+}
+
 * { box-sizing: border-box; }
 body { margin: 0; }
 button, input, select, textarea { font: inherit; color: inherit; letter-spacing: 0; }
-button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; padding: 9px 14px; min-height: 36px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface-soft); cursor: pointer; font-size: 13px; flex-shrink: 0; }
+
+button { display: inline-flex; justify-content: center; align-items: center; gap: 7px; padding: 9px 14px; min-height: 36px; border: 1px solid var(--line); border-radius: var(--radius-s); background: var(--surface-soft); cursor: pointer; font-size: 13px; flex-shrink: 0; transition: background-color var(--dur-fast) var(--ease-out), border-color var(--dur-fast) var(--ease-out), color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out), transform var(--dur-fast) var(--ease-out); }
 button:hover { background: var(--accent-soft); }
-button:disabled { opacity: 0.42; cursor: not-allowed; }
+button:not(:disabled):hover { border-color: var(--accent-line); box-shadow: var(--shadow-0); }
+button:not(:disabled):active { transform: translateY(1px); box-shadow: none; }
+button:disabled { opacity: .42; cursor: not-allowed; }
 button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 3px; }
-button.primary { background: var(--accent); border-color: var(--accent); color: white; }
-button.primary:hover { background: var(--accent-strong); }
+button.primary { background: linear-gradient(140deg, var(--accent), var(--accent-strong)); border-color: var(--accent-strong); color: #fff; box-shadow: 0 2px 10px var(--accent-glow); }
+button.primary:hover { background: linear-gradient(140deg, var(--accent-strong), var(--accent-deep)); border-color: var(--accent-deep); box-shadow: 0 4px 16px var(--accent-glow); }
 button.ghost { border-color: transparent; background: transparent; }
 button.ghost:hover { background: var(--accent-soft); }
-.icon-button { width: 36px; height: 36px; padding: 0; }
-input:not([type="radio"]):not([type="checkbox"]):not([type="range"]), select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface); border-radius: 8px; font-size: 13px; }
+button.ghost:not(:disabled):hover { border-color: transparent; box-shadow: none; }
+.icon-button { width: 36px; height: 36px; padding: 0; border-radius: 10px; }
+
+input:not([type="radio"]):not([type="checkbox"]):not([type="range"]), select { width: 100%; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); background: var(--surface-raised); border-radius: var(--radius-s); font-size: 13px; transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
 input:focus, select:focus { outline: 2px solid var(--accent-soft); border-color: var(--accent); }
 input[type="checkbox"], input[type="radio"], input[type="range"] { accent-color: var(--accent); }
 textarea { background: transparent; }
+textarea::placeholder, input::placeholder { color: var(--muted); opacity: .85; }
+
 .row { display: flex; gap: 8px; flex-wrap: wrap; }
 .muted { color: var(--muted); font-size: 12px; line-height: 1.8; }
-.error { color: #ad4e5b; font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
-.eyebrow { font-size: 10px; color: var(--muted); font-weight: 600; }
+.error { color: var(--danger); font-size: 12px; line-height: 1.65; overflow-wrap: anywhere; }
+.eyebrow { font-size: 10px; color: var(--accent-strong); font-weight: 600; letter-spacing: .18em; }
 .section-heading { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
 .section-heading h3 { font-size: 14px; margin: 0; }
 .status-label { color: var(--muted); font-size: 12px; }
-.status-label.online { color: var(--accent); }
-.status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: #a5aba8; flex: none; }
-.status-dot.online { background: var(--accent); }
-.settings-section { padding: 24px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.status-label.online { color: var(--accent-strong); }
+.status-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--line-strong); flex: none; }
+.status-dot.online { background: var(--accent); animation: dot-breathe 3.2s ease-in-out infinite; }
+.settings-section { padding: 24px 0; border-bottom: 1px solid var(--line-soft); overflow-wrap: anywhere; }
 .settings-section h2 { font-size: 15px; margin: 0 0 15px; }
 .settings-section h3 { font-size: 14px; }
 .choice { display: flex; gap: 10px; align-items: flex-start; margin: 16px 0; font-size: 13px; line-height: 1.6; }
 .choice small { display: block; color: var(--muted); font-size: 12px; margin-top: 4px; }
 code { font-family: Consolas, monospace; font-size: 12px; }
-a { color: var(--accent); }
-::selection { background: var(--accent-soft); }
-::-webkit-scrollbar { width: 5px; height: 5px; }
-::-webkit-scrollbar-thumb { background: var(--line); border-radius: 3px; }
+a { color: var(--accent-strong); }
+::selection { background: var(--accent-soft); color: var(--ink); }
 
-button { transition: background-color 140ms ease, border-color 140ms ease; }
-button:not(:disabled):hover { border-color: var(--accent); }
-textarea::placeholder, input::placeholder { color: var(--muted); opacity: .85; }
+/* 滚动条：从色板借色，悬停时显出主色 */
+::-webkit-scrollbar { width: 8px; height: 8px; }
+::-webkit-scrollbar-track { background: transparent; }
+::-webkit-scrollbar-thumb { background: var(--line-strong); border-radius: 8px; border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-thumb:hover { background: var(--accent); border: 2px solid transparent; background-clip: padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+
+/* 环境动效：缓慢漂移的光、呼吸的状态点、消息到达 */
+@keyframes ambient-drift { from { transform: translate3d(-1.5%, -1%, 0) scale(1.05); } to { transform: translate3d(1.5%, 1.5%, 0) scale(1.09); } }
+@keyframes dot-breathe { 0%, 100% { box-shadow: 0 0 0 2px var(--accent-glow); } 50% { box-shadow: 0 0 0 4px var(--accent-glow); } }
+@keyframes rise-in { from { opacity: 0; transform: translateY(7px); } to { opacity: 1; transform: none; } }
+@keyframes fade-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes light-breathe { 0%, 100% { opacity: .55; } 50% { opacity: .95; } }
+
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; } }
 
 /* P-274/P-275: measured at 390px, 15 of 19 controls were under 44px (P-273); at 768px,

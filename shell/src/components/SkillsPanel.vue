@@ -222,16 +222,16 @@ const limitsLabel = (c: SkillCompetence) =>
 
 <style scoped>
 .skills-card {
-  background: var(--surface, #fff);
-  border: 1px solid var(--border, #e6e2dc);
+  background: var(--surface);
+  border: 1px solid var(--border);
   border-radius: 14px;
   padding: 16px 18px;
   margin-bottom: 12px;
 }
 .skills-head h3 { margin: 0 0 2px; font-size: 15px; }
-.skills-sub { margin: 0; font-size: 12px; color: var(--muted, #8a8580); }
-.skills-empty, .skills-error { margin: 10px 0 0; font-size: 13px; color: var(--muted, #8a8580); }
-.skills-error { color: #b4453c; }
+.skills-sub { margin: 0; font-size: 12px; color: var(--muted); }
+.skills-empty, .skills-error { margin: 10px 0 0; font-size: 13px; color: var(--muted); }
+.skills-error { color: var(--danger); }
 .skills-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 10px; }
 .skills-row {
   display: flex;
@@ -239,36 +239,36 @@ const limitsLabel = (c: SkillCompetence) =>
   align-items: center;
   gap: 8px 12px;
   padding: 10px 12px;
-  border: 1px solid var(--border, #e6e2dc);
+  border: 1px solid var(--border);
   border-radius: 10px;
 }
 .skills-main { display: flex; align-items: center; gap: 8px; flex: 1 1 160px; }
 .skills-name { font-size: 14px; font-weight: 600; }
 .skills-state { font-size: 12px; padding: 1px 8px; border-radius: 999px; }
-.skills-state.ready { background: #e6f4ea; color: #2b6b3f; }
-.skills-state.learning { background: #fdf3e2; color: #8a6320; }
-.skills-state.off { background: #f0eeea; color: #7c7770; }
-.skills-meta { display: flex; gap: 12px; font-size: 12px; color: var(--muted, #8a8580); }
+.skills-state.ready { background: var(--success-soft); color: var(--success); }
+.skills-state.learning { background: var(--warning-soft); color: var(--warning); }
+.skills-state.off { background: var(--surface-soft); color: var(--muted); }
+.skills-meta { display: flex; gap: 12px; font-size: 12px; color: var(--muted); }
 .skills-actions { display: flex; gap: 6px; }
 .skills-button {
   font-size: 12px;
   padding: 4px 10px;
-  border: 1px solid var(--border, #e6e2dc);
+  border: 1px solid var(--border);
   background: transparent;
   border-radius: 8px;
   cursor: pointer;
 }
-.skills-button:hover { background: #f6f4f1; }
-.skills-button.danger { color: #b4453c; }
+.skills-button:hover { background: var(--accent-faint); }
+.skills-button.danger { color: var(--danger); }
 /* Full-width second line inside the row, so the reason reads as part of the
    skill rather than as a floating message about the whole panel. */
 .skills-why {
   flex: 1 1 100%;
   margin: 0;
   padding-top: 6px;
-  border-top: 1px dashed var(--border, #e6e2dc);
+  border-top: 1px dashed var(--border);
   font-size: 12px;
-  color: var(--muted, #8a8580);
+  color: var(--muted);
 }
 /* The record block: counts, not a verdict. Kept visually distinct from
    `.skills-why` (dashed top border) because one is Core's sentence and the other
@@ -276,21 +276,21 @@ const limitsLabel = (c: SkillCompetence) =>
 .skills-record {
   flex: 1 1 100%;
   padding-top: 6px;
-  border-top: 1px solid var(--border, #e6e2dc);
+  border-top: 1px solid var(--border);
   font-size: 12px;
-  color: var(--muted, #8a8580);
+  color: var(--muted);
 }
 .skills-record-line { margin: 0; }
 /* "No limit applies" is good news and must LOOK different from a list of limits.
    Same colour as a healthy row, so the two readings cannot be confused by a
    glance at an unstyled line. */
-.skills-record-clear { color: #2b6b3f; }
+.skills-record-clear { color: var(--success); }
 /* The unmeasurable fields. Deliberately not styled as a warning: it is a
    limitation of this build, not a problem with this skill. */
 .skills-record-gap {
   margin: 2px 0 0;
   font-size: 11px;
-  color: #9a958e;
+  color: var(--muted);
 }
 /* The consequence of confirming a delete. Coloured like the danger button so the
    sentence and the button read as one action, and placed under the row rather
@@ -299,8 +299,8 @@ const limitsLabel = (c: SkillCompetence) =>
   flex: 1 1 100%;
   margin: 0;
   padding-top: 6px;
-  border-top: 1px dashed #e4c9c6;
+  border-top: 1px dashed var(--danger-line);
   font-size: 12px;
-  color: #b4453c;
+  color: var(--danger);
 }
 </style>

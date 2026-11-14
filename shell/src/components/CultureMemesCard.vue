@@ -56,13 +56,14 @@ const yours = computed(() => props.memes.filter((meme) => meme.status !== "share
 </template>
 
 <style scoped>
-.meme-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; flex: none; }
+.meme-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; padding: 9px 13px; flex: none; box-shadow: var(--shadow-0); }
 .meme-title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .meme-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .meme-item { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.6; }
 .meme-text { min-width: 0; overflow-wrap: anywhere; }
 .meme-title-second { margin-top: 6px; }
 .meme-count { flex: none; font-size: 10px; color: var(--muted); }
-.meme-action { flex: none; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.meme-action { flex: none; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: var(--muted); }
+.meme-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-strong); }
 .meme-action:disabled { opacity: 0.6; cursor: default; }
 </style>

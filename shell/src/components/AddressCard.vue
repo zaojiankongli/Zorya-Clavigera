@@ -88,14 +88,15 @@ onMounted(load);
 </template>
 
 <style scoped>
-.address-card { border: 1px solid var(--line); border-radius: 12px; background: var(--surface, #fff); padding: 8px 10px; display: grid; gap: 6px; }
+.address-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-raised); padding: 8px 10px; display: grid; gap: 6px; margin-bottom: 12px; box-shadow: var(--shadow-0); }
 .address-head { display: flex; align-items: center; gap: 8px; }
 .address-title { flex: 1; min-width: 0; font-size: 12px; }
 .address-current { font-size: 12px; color: var(--muted); }
 .address-note { margin: 0; font-size: 11px; color: var(--muted); line-height: 1.6; }
 .address-form { display: flex; gap: 6px; }
-.address-input { flex: 1; min-width: 0; font-size: 12px; padding: 4px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
-.address-save { font-size: 11px; padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
+.address-input { flex: 1; min-width: 0; font-size: 12px; padding: 4px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: inherit; }
+.address-save { font-size: 11px; padding: 3px 10px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: inherit; }
+.address-save:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); }
 .address-save:disabled { opacity: 0.6; cursor: default; }
 .address-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
 .address-saved { margin: 0; font-size: 11px; color: var(--muted); }

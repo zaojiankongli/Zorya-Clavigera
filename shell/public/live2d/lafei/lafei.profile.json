@@ -1,0 +1,375 @@
+{
+ "modelId": "lafei_027730bd",
+ "displayName": "拉菲（碧蓝航线提取）",
+ "version": "1.0.0",
+ "modelPath": "/live2d/lafei/lafei.model3.json",
+ "sourceSignature": {
+  "modelDir": "lafei",
+  "model3File": "lafei.model3.json",
+  "hash": "027730bd78bd2fb8af39e560c776c364a684d99409f9b46bcd23ce493d002ec0",
+  "generatedAt": "2026-11-14T11:05:00.000Z"
+ },
+ "autoProfile": {
+  "provider": "manual",
+  "promptVersion": "soullink-profile-autogen-v3",
+  "generatedAt": "2026-11-14T11:05:00.000Z",
+  "notes": [
+   "参数清单来自真实 moc3：用 CubismModel.getParameterId 逐个读出，parameterMap 的目标只写确实存在的参数。",
+   "模型没有 .cdi3.json，也没有 EyeSmile、BrowAngle、BrowForm、MouthPucker、Tear、Sweat 参数；对应能力置 false，相关 FACS 键保持未映射。",
+   "模型与 profile 都提取自碧蓝航线（Azue Lane）客户端资源，仓库里只作开发期测试资产；对外分发前必须先解决授权。",
+   "motionMap 与 emotionMotionMap 沿用同一批 14 个动作文件，语义名到手势的对应关系由曲线摆幅量出，见 docs/compose/spec/live2d-motion-mapping-20261112.md。"
+  ]
+ },
+ "schemaVersion": 2,
+ "capabilities": {
+  "headControl": true,
+  "bodyControl": true,
+  "eyeBlink": true,
+  "eyeSmile": false,
+  "gazeControl": true,
+  "mouthOpen": true,
+  "mouthSmile": true,
+  "browControl": true,
+  "blush": true,
+  "tear": false,
+  "sweat": false,
+  "breath": true
+ },
+ "parameterMap": {
+  "browInnerUp": {
+   "targets": [
+    "ParamBrowLY",
+    "ParamBrowRY"
+   ],
+   "mode": "set",
+   "scale": 1,
+   "min": -1,
+   "max": 1
+  },
+  "eyeOpen": {
+   "targets": [
+    "ParamEyeLOpen",
+    "ParamEyeROpen"
+   ],
+   "mode": "set",
+   "scale": 1,
+   "min": 0,
+   "max": 1.2
+  },
+  "eyeSquint": {
+   "targets": [
+    "ParamEyeLOpen",
+    "ParamEyeROpen"
+   ],
+   "mode": "subtract",
+   "scale": 0.22,
+   "min": 0,
+   "max": 1.2
+  },
+  "eyeBlinkL": {
+   "target": "ParamEyeLOpen",
+   "mode": "subtract",
+   "scale": 1,
+   "min": 0,
+   "max": 1.2
+  },
+  "eyeBlinkR": {
+   "target": "ParamEyeROpen",
+   "mode": "subtract",
+   "scale": 1,
+   "min": 0,
+   "max": 1.2
+  },
+  "mouthSmile": {
+   "target": "ParamMouthForm",
+   "mode": "set",
+   "scale": 1,
+   "min": -1,
+   "max": 1
+  },
+  "mouthFrown": {
+   "target": "ParamMouthForm",
+   "mode": "subtract",
+   "scale": 1,
+   "min": -1,
+   "max": 1
+  },
+  "mouthOpen": {
+   "target": "ParamMouthOpenY",
+   "mode": "set",
+   "scale": 1,
+   "min": 0,
+   "max": 1
+  },
+  "gazeX": {
+   "target": "ParamEyeBallX",
+   "mode": "set",
+   "scale": 1,
+   "min": -1,
+   "max": 1
+  },
+  "gazeY": {
+   "target": "ParamEyeBallY",
+   "mode": "set",
+   "scale": 1,
+   "min": -1,
+   "max": 1
+  },
+  "headX": {
+   "target": "ParamAngleX",
+   "mode": "set",
+   "scale": 30,
+   "min": -30,
+   "max": 30
+  },
+  "headY": {
+   "target": "ParamAngleY",
+   "mode": "set",
+   "scale": 30,
+   "min": -30,
+   "max": 30
+  },
+  "headZ": {
+   "target": "ParamAngleZ",
+   "mode": "set",
+   "scale": 30,
+   "min": -30,
+   "max": 30
+  },
+  "bodyX": {
+   "target": "ParamBodyAngleX",
+   "mode": "set",
+   "scale": 12,
+   "min": -12,
+   "max": 12
+  },
+  "bodyZ": {
+   "target": "ParamBodyAngleZ",
+   "mode": "set",
+   "scale": 12,
+   "min": -12,
+   "max": 12
+  },
+  "blush": {
+   "target": "ParamCheek",
+   "mode": "set",
+   "scale": 1,
+   "min": 0,
+   "max": 1
+  },
+  "breath": {
+   "target": "ParamBreath",
+   "mode": "set",
+   "scale": 1,
+   "min": 0,
+   "max": 1
+  }
+ },
+ "idleConfig": {
+  "gazeX": [
+   -0.12,
+   0.12
+  ],
+  "gazeY": [
+   -0.06,
+   0.08
+  ],
+  "headX": [
+   -0.08,
+   0.08
+  ],
+  "headY": [
+   -0.04,
+   0.04
+  ],
+  "headZ": [
+   -0.05,
+   0.05
+  ],
+  "bodyX": [
+   -0.045,
+   0.045
+  ],
+  "bodyZ": [
+   -0.055,
+   0.055
+  ],
+  "mouthSmile": [
+   0.02,
+   0.1
+  ],
+  "browInnerUp": [
+   0,
+   0.06
+  ],
+  "eyeOpen": [
+   0.9,
+   1
+  ]
+ },
+ "reactionBias": {
+  "shy": {
+   "blushMultiplier": 1.1,
+   "gazeAwayMultiplier": 1.05
+  },
+  "happy": {
+   "mouthSmileMultiplier": 1,
+   "eyeSmileMultiplier": 1
+  }
+ },
+ "neutralParams": {
+  "ParamBrowLY": 0,
+  "ParamBrowRY": 0,
+  "ParamEyeLOpen": 1,
+  "ParamEyeROpen": 1,
+  "ParamMouthForm": 0,
+  "ParamMouthOpenY": 0,
+  "ParamEyeBallX": 0,
+  "ParamEyeBallY": 0,
+  "ParamAngleX": 0,
+  "ParamAngleY": 0,
+  "ParamAngleZ": 0,
+  "ParamBodyAngleX": 0,
+  "ParamBodyAngleZ": 0,
+  "ParamCheek": 0,
+  "ParamBreath": 0.5
+ },
+ "parameterSmoothing": {
+  "ParamBrowLY": 12,
+  "ParamBrowRY": 12,
+  "ParamEyeLOpen": 26,
+  "ParamEyeROpen": 26,
+  "ParamMouthForm": 12,
+  "ParamMouthOpenY": 24,
+  "ParamEyeBallX": 11,
+  "ParamEyeBallY": 11,
+  "ParamAngleX": 8,
+  "ParamAngleY": 8,
+  "ParamAngleZ": 8,
+  "ParamBodyAngleX": 6,
+  "ParamBodyAngleZ": 6,
+  "ParamCheek": 4,
+  "ParamBreath": 5
+ },
+ "nativeAnimations": {
+  "motions": [
+   {
+    "group": "",
+    "index": 0,
+    "file": "motions/complete.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 1,
+    "file": "motions/home.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 2,
+    "file": "motions/idle.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 3,
+    "file": "motions/login.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 4,
+    "file": "motions/mail.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 5,
+    "file": "motions/main_1.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 6,
+    "file": "motions/main_2.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 7,
+    "file": "motions/main_3.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 8,
+    "file": "motions/mission_complete.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 9,
+    "file": "motions/mission.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 10,
+    "file": "motions/touch_body.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 11,
+    "file": "motions/touch_head.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 12,
+    "file": "motions/touch_special.motion3.json"
+   },
+   {
+    "group": "",
+    "index": 13,
+    "file": "motions/wedding.motion3.json"
+   }
+  ]
+ },
+ "motionMap": {
+  "idle": {
+   "file": "motions/idle.motion3.json",
+   "loop": true
+  },
+  "nod": {
+   "file": "motions/touch_head.motion3.json"
+  },
+  "shake": {
+   "file": "motions/main_1.motion3.json"
+  },
+  "wave": {
+   "file": "motions/login.motion3.json"
+  },
+  "tilt": {
+   "file": "motions/mission_complete.motion3.json"
+  },
+  "shrug": {
+   "file": "motions/touch_body.motion3.json"
+  }
+ },
+ "emotionMotionMap": {
+  "happy": {
+   "file": "motions/mission.motion3.json"
+  },
+  "sad": {
+   "file": "motions/complete.motion3.json"
+  },
+  "surprised": {
+   "file": "motions/main_2.motion3.json"
+  },
+  "thinking": {
+   "file": "motions/main_3.motion3.json"
+  },
+  "excited": {
+   "file": "motions/wedding.motion3.json"
+  },
+  "amused": {
+   "file": "motions/touch_special.motion3.json"
+  },
+  "confused": {
+   "file": "motions/home.motion3.json"
+  },
+  "embarrassed": {
+   "file": "motions/mail.motion3.json"
+  }
+ }
+}

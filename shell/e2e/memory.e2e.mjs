@@ -234,6 +234,36 @@ try {
   // structural rather than user-facing copy that gets rewritten.
   await initiatives.getByTestId("initiatives-empty").waitFor();
   passed("initiatives panel reflects empty proposed view through the gate");
+  // P-244: the empty state used to be the whole answer, so "she had nothing to
+  // say", "you have not spoken yet" and "she said nothing all day" read the
+  // same. The silence block says WHY, from Core's own ledger.
+  const silence = initiatives.getByTestId("initiative-silence");
+  await silence.waitFor();
+  const silenceLine = initiatives.getByTestId("initiative-silence-last");
+  await silenceLine.waitFor();
+  // Core must have answered: the panel's v-else fallback renders whenever
+  // silence.last is null and spoken_today is 0, so a non-blank check alone
+  // would pass on a ledger that said nothing. The Core-derived branches carry
+  // data-source="core" (structural signal, not user copy): assert on that.
+  const silenceSource = await silenceLine.getAttribute("data-source");
+  if (silenceSource !== "core") {
+    throw new Error(
+      "the silence block shows only the fallback (no data-source=core): " +
+        (await silenceLine.innerText()),
+    );
+  }
+  passed(`initiatives panel says why she stayed quiet: ${(await silenceLine.innerText()).trim()}`);
+  // 开口模式（Super-agent record-only 借题）：选择器读回 Core 的持久化声明。
+  await initiatives.getByTestId("initiative-mode").waitFor();
+  await initiatives.getByTestId("initiative-mode-record_only").click();
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="initiative-mode-record_only"]')?.getAttribute("aria-pressed") === "true",
+  );
+  await initiatives.getByTestId("initiative-mode-speak").click();
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="initiative-mode-speak"]')?.getAttribute("aria-pressed") === "true",
+  );
+  passed("initiative mode: record-only and speak round-trip through Core");
   await goTo("相伴");
   await search("我叫什么名字", "称呼：阿策");
   // A query can legitimately return more than one row (a superseded name and the new

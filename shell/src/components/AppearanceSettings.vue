@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { ref, useId } from "vue";
 import { useAppearance } from "../composables/useAppearance";
+import { LIVE2D_MODELS } from "../avatar/soullinkProfile";
 import type { SendFn } from "./SettingsPanel.vue";
 
 // P-152: her emotion / expression / motion come from Core (ADR: the shell only
@@ -31,7 +32,7 @@ async function resetPresentation() {
   }
 }
 
-const { theme, scene, portrait, setTheme, setScene, setPortrait } = useAppearance();
+const { theme, scene, portrait, live2dModel, setTheme, setScene, setPortrait, setLive2dModel } = useAppearance();
 const id = useId();
 </script>
 
@@ -100,7 +101,7 @@ const id = useId();
     <p class="appearance-preview-note">预览使用正式 SVG 素材，呈现主题配色与装饰。</p>
 
     <p :id="`${id}-identity-note`" class="appearance-note">
-      <strong>换的是外观，不是她。</strong>皮肤不会改变角色人格、记忆、情绪或关系状态。
+      皮肤仅改变界面色彩与装饰，角色的记忆、情绪与关系记录保持不变。
     </p>
 
     <div v-if="theme === 'anna'" class="appearance-anna-options">
@@ -152,15 +153,37 @@ const id = useId();
             />
             <span class="appearance-card-copy">
               <span class="appearance-card-heading">原有 Live2D</span>
-              <span class="appearance-description">沿用已有模型，不替换为八奈见模型</span>
+              <span class="appearance-description">沿用已有模型</span>
             </span>
           </label>
         </div>
       </fieldset>
       <p :id="`${id}-portrait-note`" class="appearance-note appearance-model-note">
         <strong>关于角色画面</strong>
-        八奈见插画是静态主题插画，非动态模型，也不是八奈见 Live2D。
-        此选项仅控制主窗口画面；浮窗保留已有 Live2D。
+        八奈见插画为静态主题插画。此选项控制主窗口画面，浮窗使用 Live2D 模型。
+      </p>
+
+      <fieldset v-if="portrait === 'live2d'" class="appearance-fieldset" :aria-describedby="`${id}-model-note`">
+        <legend class="appearance-legend">Live2D 模型</legend>
+        <div class="appearance-grid">
+          <label
+            v-for="model in LIVE2D_MODELS" :key="model.id"
+            class="appearance-card appearance-portrait" :class="{ 'is-selected': live2dModel === model.id }"
+          >
+            <input
+              class="appearance-radio" type="radio" :name="`${id}-model`" :value="model.id"
+              :aria-label="model.displayName" :checked="live2dModel === model.id" @change="setLive2dModel(model.id)"
+            />
+            <span class="appearance-card-copy">
+              <span class="appearance-card-heading">{{ model.displayName }}</span>
+              <span class="appearance-description">仓库自带测试模型 · {{ model.id }}</span>
+            </span>
+          </label>
+        </div>
+      </fieldset>
+      <p v-if="portrait === 'live2d'" :id="`${id}-model-note`" class="appearance-note appearance-model-note">
+        <strong>关于 Live2D 模型</strong>
+        模型文件、动作清单与参数映射都在模型目录的 profile.json 里声明；切换模型会重新加载形象。
       </p>
     </div>
 

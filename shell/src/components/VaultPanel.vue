@@ -508,29 +508,29 @@ onMounted(() => void refresh());
 </template>
 
 <style scoped>
-.vault-panel { border: 1px solid var(--line); border-radius: 10px; padding: 15px 18px; background: #fff; display: grid; gap: 4px; margin-top: 18px; }
+.vault-panel { border: 1px solid var(--line-soft); border-radius: 12px; padding: 15px 18px; background: var(--surface-raised); display: grid; gap: 4px; margin-top: 18px; box-shadow: var(--shadow-0); }
 .section-heading { display: flex; justify-content: space-between; align-items: center; }
 .section-heading h2 { display: inline-flex; align-items: center; gap: 6px; margin: 0; font-size: 13px; font-weight: 550; }
-.vault-row { display: flex; justify-content: space-between; gap: 15px; padding: 9px 0; font-size: 13px; border-top: 1px solid #edf1ee; }
+.vault-row { display: flex; justify-content: space-between; gap: 15px; padding: 9px 0; font-size: 13px; border-top: 1px solid var(--line-soft); }
 .vault-row:first-of-type { border-top: 0; }
-.vault-state[data-state="unlocked"] { color: #4c8063; }
-.vault-state[data-state="sealed"] { color: #a2535f; }
+.vault-state[data-state="unlocked"] { color: var(--success); }
+.vault-state[data-state="sealed"] { color: var(--danger); }
 .vault-actions { display: flex; gap: 7px; align-items: center; margin-top: 8px; }
-.vault-actions input { min-width: 0; flex: 1; border: 1px solid var(--line); border-radius: 7px; padding: 8px 10px; background: white; color: inherit; font: inherit; font-size: 12px; }
-.vault-actions button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px; background: #eaf3ed; color: #38634e; font-size: 12px; }
-.vault-lock-button { border-color: #d8b0b6; background: #f7eced; color: #7d4550; }
-.vault-error { color: #a2535f; font-size: 12px; margin: 0; }
-.vault-db-warning { color: #a2535f; font-size: 13px; }
-.vault-db-note { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: #a2535f; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vault-actions input { min-width: 0; flex: 1; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface-raised); color: inherit; font: inherit; font-size: 12px; }
+.vault-actions button { display: inline-flex; align-items: center; gap: 5px; border: 1px solid var(--accent-line); border-radius: 8px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; }
+.vault-lock-button { border-color: var(--rose-line); background: var(--rose-soft); color: var(--rose-strong); }
+.vault-error { color: var(--danger); font-size: 12px; margin: 0; }
+.vault-db-warning { color: var(--danger); font-size: 13px; }
+.vault-db-note { margin: 6px 0 0; font-size: 12px; line-height: 1.6; color: var(--danger); white-space: pre-wrap; overflow-wrap: anywhere; }
 /* The technical reason sits below its Chinese sentence, muted rather than alarming:
    it is diagnostic material, not the message. `overflow-wrap: anywhere` matters here
    because the value is an exception string that can contain a long path. */
-.vault-db-detail { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: #7a7f88; white-space: pre-wrap; overflow-wrap: anywhere; }
+.vault-db-detail { margin: 2px 0 0; font-size: 11px; line-height: 1.5; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
 .vault-convert { margin-top: 8px; display: flex; flex-direction: column; gap: 6px; }
 .vault-convert button {
   display: inline-flex; align-items: center; gap: 6px; justify-content: center;
-  border: 1px solid #a6c3b2; border-radius: 7px; padding: 8px 12px;
-  background: #eaf3ed; color: #38634e; font-size: 12px;
+  border: 1px solid var(--accent-line); border-radius: 8px; padding: 8px 12px;
+  background: var(--accent-soft); color: var(--accent-strong); font-size: 12px;
 }
 .muted { color: var(--muted); font-size: 12px; }
 </style>

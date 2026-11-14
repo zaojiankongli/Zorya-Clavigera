@@ -1,20 +1,34 @@
 <script setup lang="ts">
-import { computed, ref, watch } from "vue";
+import { computed, reactive, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Save } from "@lucide/vue";
 import { describeTechnicalFailure } from "../lib/userFacingError";
+import {
+  PROVIDER_ENV_GROUPS,
+  PROVIDER_ENV_KEYS,
+  PROVIDER_ENV_SWITCH_FALSE,
+  PROVIDER_ENV_SWITCH_TRUTHY,
+  type ProviderEnvField,
+} from "../composables/providerEnvSchema.generated";
 
 // Provider settings the user fills in the app. They are persisted to a local
 // JSON file under the data root and injected as env vars into Core at spawn —
 // the same trust level as the user exporting the variables themselves. Keys
 // never enter SQLite or IPC payloads.
 //
-// Save is MERGE semantics (model-face-routing D2): the payload below
-// overwrites same-name keys and never deletes anything, so hand-edited keys
-// (realtime/ASR/budget) survive a settings-page save untouched.
+// THE FORM IS GENERATED (B1). It used to be hand-written: every visible field
+// needed a ``ref``, a line in ``fill()`` and a line in ``save()``, so a field
+// added to one and not the others was not an error — the field simply was not
+// there, or did not persist. The shape (which fields exist, their labels,
+// hints, options and page groups) now comes from
+// ``providerEnvSchema.generated.ts``, whose single source is
+// ``core/src/sora/provider_env.py``. What stays hand-written is only what a
+// declaration cannot know: the slot-dependent hints and the prose.
 const props = defineProps<{
   restart: () => Promise<void> | void;
   visible: boolean;
+  // 管理端从 bridge 派生读写通道；桌面端不传 backend，仍走 Tauri invoke 路径。
+  backend?: { get(): Promise<Record<string, string>>; set(v: Record<string, string>): Promise<unknown> };
 }>();
 
 const loading = ref(true);
@@ -23,134 +37,161 @@ const saving = ref(false);
 const notice = ref("");
 const error = ref("");
 const showKeys = ref(false);
+// 读取成功之前禁止保存：values 只在 load() 成功时被填充。读取失败时表单
+// 是全空的，一次保存会把全部声明键写成 ""（合并层读作删除），抹掉手工
+// 编辑的配置与密钥。
+const loadedOk = ref(false);
 
-// --- 发言权槽（speaker）：profile 一挑一，互斥替换 ---
-const modelProfile = ref("offline-v1");
-const openaiBaseUrl = ref("");
-const openaiModel = ref("");
-const openaiKey = ref("");
-const omniBaseUrl = ref("");
-const omniModel = ref("");
-const omniKey = ref("");
-const omniVoice = ref("");
+/**
+ * Every value, keyed by env name. One flat record instead of one ``ref`` per
+ * field: a generated form cannot declare named refs at compile time, and a
+ * single record also makes the save payload trivially provable as "exactly the
+ * keys the declaration lists".
+ */
+const values = reactive<Record<string, string>>({});
 
-// --- 语音出口槽（voice_out）：链式 TTS ---
-const voiceProfile = ref("disabled");
-const mimoKey = ref("");
-const mimoVoice = ref("");
+for (const key of PROVIDER_ENV_KEYS) values[key] = "";
 
-// --- 通话槽（call）：Omni Realtime（本页只展示状态，键由文件/env 管理） ---
+const groups = PROVIDER_ENV_GROUPS;
 
-// --- 感知槽（perceive）：ASR（同上） ---
+// 槽提示挂在「某个键所在分组」上：分组名由声明单一拥有，这里按字段归属
+// 派生，不写字面量——声明里改组名/拆组时提示跟着走，而不是静默消失。
+const groupOf = (key: string): string | undefined =>
+  groups.find((group) => group.fields.some((field) => field.key === key))?.name;
 
-// --- 外部渠道（qq-official-adapter）：QQ 官方机器人凭据 ---
-const qqAppId = ref("");
-const qqAppSecret = ref("");
-const qqAllowedSenders = ref("");
-// One-time openid discovery window. Off by default; only ever meaningful with an
-// EMPTY allowed-senders list, and the Core ignores it if that list is filled in.
-const qqPairing = ref(false);
-
-// --- 记忆向量（embedding，独立） ---
-const embeddingBaseUrl = ref("");
-const embeddingModel = ref("");
-const embeddingApiKey = ref("");
-
-function fill(config: Record<string, string>) {
-  modelProfile.value = config.SORA_MODEL_PROFILE || "offline-v1";
-  openaiBaseUrl.value = config.SORA_OPENAI_BASE_URL || "";
-  openaiModel.value = config.SORA_OPENAI_MODEL || "";
-  openaiKey.value = config.SORA_OPENAI_API_KEY || "";
-  omniBaseUrl.value = config.SORA_OMNI_BASE_URL || "";
-  omniModel.value = config.SORA_OMNI_MODEL || "";
-  omniKey.value = config.SORA_OMNI_API_KEY || "";
-  omniVoice.value = config.SORA_OMNI_VOICE || "";
-  voiceProfile.value = config.SORA_VOICE_PROFILE || "disabled";
-  mimoKey.value = config.SORA_MIMO_API_KEY || "";
-  mimoVoice.value = config.SORA_MIMO_TTS_VOICE || "";
-  embeddingBaseUrl.value = config.SORA_EMBEDDING_BASE_URL || "";
-  embeddingModel.value = config.SORA_EMBEDDING_MODEL || "";
-  embeddingApiKey.value = config.SORA_EMBEDDING_API_KEY || "";
-  qqAppId.value = config.SORA_QQ_APP_ID || "";
-  qqAppSecret.value = config.SORA_QQ_APP_SECRET || "";
-  qqAllowedSenders.value = config.SORA_QQ_ALLOWED_SENDERS || "";
-  qqPairing.value = ["1", "true", "yes", "on"].includes((config.SORA_QQ_PAIRING || "").trim().toLowerCase());
+/**
+ * Whether a field's row should be shown, given the values currently on screen.
+ *
+ * Two properties matter here and both are easy to get wrong:
+ *
+ *  1. Hiding is PRESENTATION ONLY. ``save()`` iterates every declared field, so
+ *     a hidden row still sends its value; switching from the OpenAI profile to
+ *     the Omni one and back must not have emptied the gateway keys. The
+ *     hand-written form behaved the same way (v-if hid the row, the ref kept
+ *     the value, set() still sent it).
+ *  2. An unknown/empty value for the controlling field hides the row. That is
+ *     the safe direction: a field whose condition names a value the select can
+ *     never produce would otherwise be shown forever, or never, with no way to
+ *     tell which.
+ */
+function isVisible(field: ProviderEnvField): boolean {
+  const condition = field.visibleWhen;
+  if (!condition) return true;
+  return condition.values.includes(values[condition.key] ?? "");
 }
 
+function visibleFields(group: { fields: ProviderEnvField[] }): ProviderEnvField[] {
+  return group.fields.filter(isVisible);
+}
+
+function inputType(field: ProviderEnvField): string {
+  // The mask is a UI convenience ONLY; the value is DPAPI-encrypted at rest by
+  // the Rust side regardless of what this returns.
+  if (field.widget === "number") return "number";
+  return field.secret && !showKeys.value ? "password" : "text";
+}
+
+const SWITCH_TRUTHY = new Set<string>(PROVIDER_ENV_SWITCH_TRUTHY);
+// 开关的「关」是写进配置文件的一个值，不是空串：合并层把空串读作删除该键，而缺键时
+// Core 回落到字段自己的默认值——默认开的开关关掉再保存，重启后自己又亮着。
+const SWITCH_FALSE = PROVIDER_ENV_SWITCH_FALSE;
+
+function fill(config: Record<string, string>) {
+  for (const field of allFields()) {
+    const raw = config[field.key] || field.defaultValue || "";
+    // Core 的开关解析器接受 1/true/yes/on，checkbox 的 true-value 是 "1"：
+    // 手工编辑的存量拼写不归一，页面会显示「关」而 Core 读作「开」。
+    values[field.key] = field.widget === "switch"
+      ? (SWITCH_TRUTHY.has(raw.trim().toLowerCase()) ? "1" : SWITCH_FALSE)
+      : raw;
+  }
+}
+
+function allFields(): ProviderEnvField[] {
+  return groups.flatMap((group) => group.fields);
+}
+
+let loadInFlight = false;
+
 async function load() {
-  if (!isTauri()) { unavailable.value = true; loading.value = false; return; }
+  if (!isTauri() && !props.backend) { unavailable.value = true; loading.value = false; return; }
+  // 在途门：首次读取没回来时切走再切回会并发第二次 get（重复解密全部
+  // 密钥），而且较晚返回的那份会把用户刚输入的草稿 fill 掉。
+  if (loadInFlight) return;
+  loadInFlight = true;
+  loadedOk.value = false;
+  error.value = "";
   try {
-    fill(await invoke<Record<string, string>>("provider_config_get"));
+    if (props.backend) {
+      fill(await props.backend.get());
+    } else {
+      fill(await invoke<Record<string, string>>("provider_config_get"));
+    }
+    loadedOk.value = true;
   } catch (e) {
     error.value = describeTechnicalFailure("Provider 配置读取失败", e);
   } finally {
+    loadInFlight = false;
     loading.value = false;
   }
 }
 
-// Speaker-slot hint: the switch decides which keyed face actually routes;
-// the other side's keys sit idle this boot — say so instead of leaving the
-// user to discover it from silence (model-face-routing §2.5).
+// Slot hints: which keyed face actually routes is a property of the profile
+// choice, and the idle side should say so instead of leaving the user to
+// discover it from silence (model-face-routing §2.5).
 const speakerHint = computed(() => {
-  if (modelProfile.value === "openai-compatible-default") {
-    return omniKey.value ? "Omni 语音对话已配置但当前档位不使用（发言权属于文本网关）。" : "";
+  if (values.SORA_MODEL_PROFILE === "openai-compatible-default") {
+    return values.SORA_OMNI_API_KEY
+      ? "Omni 语音对话已配置但当前档位不使用（发言权属于文本网关）。"
+      : "";
   }
-  if (modelProfile.value === "omni-compatible") {
+  if (values.SORA_MODEL_PROFILE === "omni-compatible") {
     return "本档位由 Omni 语音模型接管回复：回复自带语音；文本网关配置闲置，链式朗读不会触发。";
   }
   return "";
 });
 
 const ttsHint = computed(() => {
-  if (voiceProfile.value !== "mimo-tts-template") return "";
-  return modelProfile.value === "omni-compatible"
+  if (values.SORA_VOICE_PROFILE !== "mimo-tts-template") return "";
+  return values.SORA_MODEL_PROFILE === "omni-compatible"
     ? "当前对话档位回复自带语音，链式朗读只在手动播放时用到。"
     : "";
 });
 
 async function save() {
-  if (saving.value) return;
+  if (saving.value || !loadedOk.value) return;
   saving.value = true; error.value = ""; notice.value = "";
   try {
     // Owned fields send an EXPLICIT empty string to delete (the merge layer
     // treats "" as remove): without this, clearing a field and saving would
     // silently resurrect the old value on the next load -- merge semantics
     // must not turn "visible field, empty input" into "keep forever".
-    // Switches (profiles) always send their real value; empty never applies.
+    //
+    // The payload covers EXACTLY the declared keys. A key that is not declared
+    // has no form row, so writing it from here would be the code inventing a
+    // field the declaration does not have.
     const payload: Record<string, string> = {};
-    const set = (key: string, value: string) => {
-      const trimmed = value.trim();
-      if (trimmed) payload[key] = trimmed;
-      else payload[key] = "";
-    };
-    set("SORA_MODEL_PROFILE", modelProfile.value);
-    set("SORA_OPENAI_BASE_URL", openaiBaseUrl.value);
-    set("SORA_OPENAI_MODEL", openaiModel.value);
-    set("SORA_OPENAI_API_KEY", openaiKey.value);
-    set("SORA_OMNI_BASE_URL", omniBaseUrl.value);
-    set("SORA_OMNI_MODEL", omniModel.value);
-    set("SORA_OMNI_API_KEY", omniKey.value);
-    set("SORA_OMNI_VOICE", omniVoice.value);
-    set("SORA_VOICE_PROFILE", voiceProfile.value);
-    set("SORA_MIMO_API_KEY", mimoKey.value);
-    set("SORA_MIMO_TTS_VOICE", mimoVoice.value);
-    set("SORA_EMBEDDING_BASE_URL", embeddingBaseUrl.value);
-    set("SORA_EMBEDDING_MODEL", embeddingModel.value);
-    set("SORA_EMBEDDING_API_KEY", embeddingApiKey.value);
-    // QQ official-bot adapter. Empty app id/secret means "not configured": the
-    // adapter opens no outbound connection at all, so clearing these is a
-    // supported way to turn the channel off, not a broken half-config.
-    set("SORA_QQ_APP_ID", qqAppId.value);
-    set("SORA_QQ_APP_SECRET", qqAppSecret.value);
-    set("SORA_QQ_ALLOWED_SENDERS", qqAllowedSenders.value);
-    // The pairing switch always sends its real value: "" is the explicit
-    // "delete this key" that the merge layer treats as remove, which is exactly
-    // what "window closed" means on disk.
-    set("SORA_QQ_PAIRING", qqPairing.value ? "1" : "");
-    await invoke("provider_config_set", { config: payload });
+    for (const field of allFields()) {
+      // String() 先归一：type="number" 的输入经 v-model 已是 number，
+      // 直接 .trim 会在用户填了数值的那一刻抛 TypeError，整个表单存不了。
+      const raw = String(values[field.key] ?? "").trim();
+      payload[field.key] = raw;
+    }
+    // Switches always send their real value: "" is the explicit "delete this
+    // key" that the merge layer treats as remove, which is exactly what "this
+    // switch is off" means on disk. A switch's ``defaultValue`` is what was
+    // shipped; ``fill()`` shows it, so an untouched switch round-trips as the
+    // user's actual choice rather than as a missing key.
+    if (props.backend) {
+      await props.backend.set(payload);
+    } else {
+      await invoke("provider_config_set", { config: payload });
+    }
     await props.restart();
     await load();
-    notice.value = "已保存并重启 Core，新配置已生效。";
+    // 保存成功但随后的重读失败（重启刚起来、IPC 未就绪）时，不能同时
+    // 挂绿色成功提示与红色读取错误——成功与否由重读结果说话。
+    if (loadedOk.value) notice.value = "已保存并重启 Core，新配置已生效。";
   } catch (e) {
     error.value = describeTechnicalFailure("Provider 配置没能保存", e);
   } finally {
@@ -158,17 +199,17 @@ async function save() {
   }
 }
 
-// This component mounts with the settings view, but the "模型与声音" block sits
-// behind v-show — so loading on mount would invoke provider_config_get (and
+// This component mounts with the settings view, but the block sits behind
+// v-show -- so loading on mount would invoke provider_config_get (and
 // DPAPI-decrypt every key) as soon as Settings was opened, even while the user
-// stayed on the appearance tab. Load on the first reveal instead, and exactly
-// once: re-loading on a later tab switch would discard unsaved drafts.
-let loaded = false;
+// stayed on the appearance tab. Load on the first reveal instead; a reveal
+// after a FAILED load retries (the form is empty and save is disabled until a
+// read succeeds), while a successful load is never repeated on a tab switch,
+// so unsaved drafts survive.
 watch(
   () => props.visible,
   (visible) => {
-    if (!visible || loaded) return;
-    loaded = true;
+    if (!visible || loadedOk.value) return;
     void load();
   },
   { immediate: true },
@@ -183,78 +224,58 @@ watch(
     <p class="muted">
       配置只保存在本机（数据目录下 <code>config/provider-env.json</code>），保存后重启 Core
       时作为环境变量注入。密钥以 Windows DPAPI（当前用户）加密存储，不进数据库、不进日志、
-      不再放注册表。本页字段清空后保存即删除该键；不在本页编辑的键（如通话/转写/预算）
-      不会被改动。
+      不再放注册表。本页字段清空后保存即删除该键。
     </p>
     <template v-if="unavailable">
       <p class="muted">请在桌面应用内配置（浏览器预览不加载本机配置）。</p>
     </template>
     <template v-else-if="!loading">
-      <div class="provider-block">
-        <h4>对话模型（发言权 · 三选一）</h4>
-        <p class="muted slot-note">同一时间只有一个模型回复；换档位即换模型，其他两个自动闲置。</p>
-        <label class="field"><span>档位</span>
-          <select v-model="modelProfile" aria-label="对话模型档位">
-            <option value="offline-v1">离线（不联网，零 Provider）</option>
-            <option value="openai-compatible-default">文本 · OpenAI 兼容网关</option>
-            <option value="omni-compatible">语音 · Omni 语音对话（回复自带语音）</option>
+      <!-- Generated from core/src/sora/provider_env.py. The declaration owns the
+           page order, the labels, the widget and the options; this template owns
+           only how a widget looks. A field added to the declaration appears here
+           with no edit to this file. -->
+      <div v-for="group in groups" :key="group.name" class="provider-block">
+        <h4>{{ group.name }}</h4>
+        <label v-for="field in visibleFields(group)" :key="field.key" class="field">
+          <span>{{ field.label }}</span>
+          <select
+            v-if="field.widget === 'select'"
+            v-model="values[field.key]"
+            :aria-label="field.label"
+          >
+            <option
+              v-if="!field.options.some((o) => o.value === (values[field.key] ?? ''))"
+              value=""
+            >未设置（当前值不在可选列表内）</option>
+            <option v-for="option in field.options" :key="option.value" :value="option.value">
+              {{ option.label }}
+            </option>
           </select>
+          <input
+            v-else-if="field.widget === 'switch'"
+            v-model="values[field.key]"
+            type="checkbox"
+            :true-value="'1'"
+            :false-value="SWITCH_FALSE"
+            :aria-label="field.label"
+          />
+          <input
+            v-else
+            v-model="values[field.key]"
+            :type="inputType(field)"
+            :placeholder="field.placeholder"
+            :aria-label="field.label"
+            autocomplete="off"
+          />
         </label>
-        <template v-if="modelProfile === 'openai-compatible-default'">
-          <label class="field"><span>网关地址</span><input v-model="openaiBaseUrl" type="text" placeholder="https://api.openai.com/v1（或任意兼容网关）" autocomplete="off" /></label>
-          <label class="field"><span>模型名</span><input v-model="openaiModel" type="text" placeholder="gpt-4o-mini / 网关上的模型名" autocomplete="off" /></label>
-          <label class="field"><span>API Key</span><input v-model="openaiKey" :type="showKeys ? 'text' : 'password'" placeholder="网关密钥" autocomplete="off" /></label>
-        </template>
-        <template v-else-if="modelProfile === 'omni-compatible'">
-          <label class="field"><span>网关地址</span><input v-model="omniBaseUrl" type="text" placeholder="https://dashscope.aliyuncs.com/compatible-mode/v1" autocomplete="off" /></label>
-          <label class="field"><span>模型名</span><input v-model="omniModel" type="text" placeholder="qwen-omni-turbo / 网关上的模型名" autocomplete="off" /></label>
-          <label class="field"><span>API Key</span><input v-model="omniKey" :type="showKeys ? 'text' : 'password'" placeholder="网关密钥" autocomplete="off" /></label>
-          <label class="field"><span>音色（可选）</span><input v-model="omniVoice" type="text" placeholder="默认：alloy" autocomplete="off" /></label>
-        </template>
-        <p v-if="speakerHint" class="muted hint">{{ speakerHint }}</p>
-      </div>
-      <div class="provider-block">
-        <h4>链式朗读（TTS · 可与文本档位叠加）</h4>
-        <label class="field"><span>档位</span>
-          <select v-model="voiceProfile" aria-label="语音档位">
-            <option value="disabled">关闭朗读</option>
-            <option value="mimo-tts-template">MiMo TTS（回复后自动朗读）</option>
-          </select>
-        </label>
-        <template v-if="voiceProfile === 'mimo-tts-template'">
-          <label class="field"><span>MiMo API Key</span><input v-model="mimoKey" :type="showKeys ? 'text' : 'password'" placeholder="MiMo 平台密钥" autocomplete="off" /></label>
-          <label class="field"><span>音色（可选）</span><input v-model="mimoVoice" type="text" placeholder="默认：冰糖" autocomplete="off" /></label>
-        </template>
-        <p v-if="ttsHint" class="muted hint">{{ ttsHint }}</p>
-      </div>
-      <div class="provider-block">
-        <h4>实时通话 / 语音转写（进阶）</h4>
-        <p class="muted">
-          Omni Realtime 通话（WS 全双工）与按键说话转写（ASR）不在本页编辑：
-          在 <code>config/provider-env.json</code> 配 <code>SORA_OMNI_REALTIME_*</code> /
-          <code>SORA_ASR_*</code>（密钥建议经 DPAPI 加密），保存本页设置不会动它们。
+        <p v-if="group.name === groupOf('SORA_MODEL_PROFILE') && speakerHint" class="muted hint">{{ speakerHint }}</p>
+        <p v-if="group.name === groupOf('SORA_VOICE_PROFILE') && ttsHint" class="muted hint">{{ ttsHint }}</p>
+        <p v-for="field in visibleFields(group).filter((f) => f.hint)" :key="`${field.key}-hint`" class="muted hint">
+          <strong>{{ field.label }}：</strong>{{ field.hint }}
         </p>
-      </div>
-      <div class="provider-block">
-        <h4>外部渠道：QQ 官方机器人（可选）</h4>
-        <p class="muted">
-          留空即关闭：不建立任何出站连接，<code>native_adapters</code> 也不会列出
-          <code>qq</code>。凭据按 DPAPI 加密落盘，不进日志与状态载荷。
-          保存后重启 Core 生效。<strong>真实 QQ 收发尚未验收</strong>，需用你自己的机器人凭据联调。
-        </p>
-        <label class="field"><span>机器人 AppID</span><input v-model="qqAppId" type="text" placeholder="QQ 开放平台机器人 AppID" autocomplete="off" /></label>
-        <label class="field"><span>AppSecret</span><input v-model="qqAppSecret" :type="showKeys ? 'text' : 'password'" placeholder="机器人 AppSecret" autocomplete="off" /></label>
-        <label class="field"><span>允许的发送者</span><input v-model="qqAllowedSenders" type="text" placeholder='JSON 数组，如 ["openid"]；留空则用本地网关的 qq 绑定' autocomplete="off" /></label>
-      </div>
-      <div class="provider-block">
-        <h4>记忆向量检索（可选）</h4>
-        <p class="muted">三项都填写才启用；留空即保持关闭。</p>
-        <label class="field"><span>Embedding 地址</span><input v-model="embeddingBaseUrl" type="text" placeholder="https://api.example.com/v1" autocomplete="off" /></label>
-        <label class="field"><span>Embedding 模型</span><input v-model="embeddingModel" type="text" placeholder="embedding 模型名" autocomplete="off" /></label>
-        <label class="field"><span>API Key</span><input v-model="embeddingApiKey" :type="showKeys ? 'text' : 'password'" placeholder="embedding 密钥" autocomplete="off" /></label>
       </div>
       <div class="row save-row">
-        <button type="button" class="save-button" :disabled="saving" @click="save"><Save :size="15" /> {{ saving ? "保存并重启中…" : "保存并重启 Core" }}</button>
+        <button type="button" class="save-button" :disabled="saving || !loadedOk" @click="save"><Save :size="15" /> {{ saving ? "保存并重启中…" : "保存并重启 Core" }}</button>
         <span v-if="notice" class="muted">{{ notice }}</span>
       </div>
       <p v-if="error" class="error">{{ error }}</p>
@@ -264,13 +285,14 @@ watch(
 </template>
 <style scoped>
 .provider-block { margin: 14px 0 4px; }
-.provider-block h4 { font-size: 13px; margin: 0 0 8px; color: #406e59; }
+.provider-block h4 { font-size: 13px; margin: 0 0 8px; color: var(--accent-strong); }
 .field { display: grid; grid-template-columns: 110px minmax(0, 1fr); gap: 10px; align-items: center; margin: 8px 0; font-size: 13px; }
 .field span { color: var(--muted); }
-.show-keys { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
-.show-keys input { width: auto; }
+.field input[type="text"], .field input[type="password"], .field input[type="number"], .field select { width: 100%; box-sizing: border-box; }
+.field input[type="checkbox"] { justify-self: start; }
+.hint { font-size: 11px; line-height: 1.6; margin: 6px 0 0; }
+.show-keys { display: inline-flex; gap: 6px; align-items: center; font-size: 12px; }
+.save-row { margin-top: 18px; display: flex; gap: 12px; align-items: center; }
 .save-button { display: inline-flex; align-items: center; gap: 6px; }
-.error { color: #9b515e; font-size: 12px; }
-.slot-note { margin: 0 0 6px; font-size: 12px; }
-.hint { margin: 6px 0 0; font-size: 12px; }
+.error { color: var(--danger); font-size: 12px; }
 </style>

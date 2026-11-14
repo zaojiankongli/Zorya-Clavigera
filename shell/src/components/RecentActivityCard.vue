@@ -107,11 +107,12 @@ onMounted(() => void loadProject());
 </template>
 
 <style scoped>
-.recent-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; flex: none; }
-.recent-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.recent-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; flex: none; overflow: hidden; box-shadow: var(--shadow-0); }
+.recent-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; border: 0; border-radius: 0; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.recent-toggle:hover { background: var(--accent-faint); }
 .recent-summary-text { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .recent-project { color: var(--muted); font-size: 11px; white-space: nowrap; }
-.recent-cat { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
+.recent-cat { flex: none; border: 1px solid var(--line-soft); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent-strong); background: var(--surface-raised); }
 .recent-detail { padding: 2px 13px 10px; display: grid; gap: 5px; font-size: 12px; color: var(--muted); }
 .recent-detail p { margin: 0; line-height: 1.6; overflow-wrap: anywhere; }
 .muted { color: var(--muted); }

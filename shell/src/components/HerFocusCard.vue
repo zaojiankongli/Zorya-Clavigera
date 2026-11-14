@@ -66,12 +66,14 @@ const empty = computed(
 </template>
 
 <style scoped>
-.focus-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; flex: none; }
+.focus-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; padding: 9px 13px; flex: none; box-shadow: var(--shadow-0); }
 .focus-title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .focus-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }
 .focus-item { display: flex; align-items: baseline; gap: 6px; font-size: 12px; line-height: 1.6; }
-.focus-label { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; }
+.focus-label { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line-soft); border-radius: 6px; padding: 0 5px; background: var(--surface-raised); }
+/* 等你回话：琥珀色标出需要用户回应的那一行 */
+.focus-label[data-waiting="user"] { color: var(--amber-strong); border-color: var(--amber-line); background: var(--amber-soft); }
 .focus-text { min-width: 0; overflow-wrap: anywhere; }
-.focus-questions { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
-.focus-impulses { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line); }
+.focus-questions { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-strong); }
+.focus-impulses { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-strong); }
 </style>

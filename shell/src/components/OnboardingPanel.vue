@@ -45,11 +45,11 @@ async function next(skip = false) {
   </div>
 </template>
 <style scoped>
-.onboarding-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: #1d302b55; backdrop-filter: blur(5px); }
-.onboarding-dialog { width: min(390px, 100%); box-sizing: border-box; background: white; border-radius: 8px; padding: 30px; box-shadow: 0 16px 70px #162b2633; }
-h2 { font-size: 22px; margin: 22px 0; line-height: 1.5; }
+.onboarding-backdrop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; padding: 20px; background: var(--scrim); backdrop-filter: blur(6px); }
+.onboarding-dialog { width: min(390px, 100%); box-sizing: border-box; background: var(--surface-raised); border: 1px solid var(--line-soft); border-radius: 18px; padding: 30px; box-shadow: var(--shadow-3); animation: rise-in var(--dur-slow) var(--ease-out) both; }
+h2 { font-family: var(--font-display); font-size: 22px; font-weight: 500; letter-spacing: 1px; margin: 22px 0; line-height: 1.5; }
 .onboarding-symbol { display: block; color: var(--accent); margin-top: 22px; }
 .primary { margin-top: 20px; }
-.setup-facts div { display: flex; justify-content: space-between; font-size: 13px; padding: 12px 0; border-bottom: 1px solid var(--line); }
+.setup-facts div { display: flex; justify-content: space-between; font-size: 13px; padding: 12px 0; border-bottom: 1px solid var(--line-soft); }
 dd { margin: 0; }
 </style>

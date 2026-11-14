@@ -31,25 +31,47 @@ env.TMP = scratch;
 env.TMPDIR = scratch;
 const syntheticSecret = "sk-local-fault-test-not-a-real-key";
 let requestCount = 0;
+let rateLimitCount = 0;
+let cutCount = 0;
 const sockets = new Set();
+function lastUserText(body) {
+  try {
+    const parsed = JSON.parse(Buffer.concat(body).toString("utf8"));
+    const messages = Array.isArray(parsed.messages) ? parsed.messages : [];
+    for (let i = messages.length - 1; i >= 0; i--) {
+      if (messages[i].role === "user") return String(messages[i].content ?? "");
+    }
+  } catch { /* a body without user text cannot carry a turn */ }
+  return "";
+}
 const gateway = createHttpServer(async (req, res) => {
   if (req.method !== "POST" || req.url !== "/v1/chat/completions") {
     res.writeHead(404); res.end(); return;
   }
-  for await (const chunk of req) { void chunk; }
+  const body = [];
+  for await (const chunk of req) body.push(chunk);
   requestCount++;
-  if (requestCount === 1) {
+  // Faults are keyed to the USER TURN, not to request order: Core also calls
+  // the model while composing her own opening line at boot (P-117). Counting
+  // requests let that boot call consume the 429 and the first turn succeeded.
+  const userText = lastUserText(body);
+  if (userText.includes("这是合成限流测试")) {
+    rateLimitCount++;
     res.writeHead(429, { "Content-Type": "application/json" });
     res.end(JSON.stringify({ error: { message: `Rejected ${syntheticSecret}` } })); return;
   }
   res.writeHead(200, { "Content-Type": "text/event-stream", "Cache-Control": "no-cache" });
-  const piece = requestCount === 3 ? "这是中断前保存的片段" : `恢复回复 ${requestCount}`;
-  res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: piece }, finish_reason: null }] })}\n\n`);
-  if (requestCount === 3) {
+  if (userText.includes("这是合成中断测试")) {
+    cutCount++;
+    res.write(`data: ${JSON.stringify({ choices: [{ delta: { content: "这是中断前保存的片段" }, finish_reason: null }] })}\n\n`);
     // Real HTTP midstream termination, not a mocked model or Core message.
     setTimeout(() => res.destroy(), 150); return;
   }
-  res.end(`data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
+  const piece = userText.includes("限流后再次发送") ? "恢复回复 2"
+    : userText.includes("中断后再次发送") ? "恢复回复 4"
+      : `改写回复 ${requestCount}`;
+  res.end(`data: ${JSON.stringify({ choices: [{ delta: { content: piece }, finish_reason: null }] })}\n\n`
+    + `data: ${JSON.stringify({ choices: [{ delta: {}, finish_reason: "stop" }] })}\n\ndata: [DONE]\n\n`);
 });
 gateway.on("connection", (socket) => { sockets.add(socket); socket.on("close", () => sockets.delete(socket)); });
 gateway.listen(0, "127.0.0.1");
@@ -272,7 +294,8 @@ try {
     `no failure here is an auth failure, so none may blame the key: ${JSON.stringify(failureLines)}`,
   );
   assert.match(failureLines[0], /忙|稍后|排队|过载/, `the reloaded rate-limit sentence must still say busy: ${failureLines[0]}`);
-  assert.equal(requestCount, 4);
+  assert.equal(rateLimitCount, 1, "the rate-limit fault must hit the user turn once");
+  assert.equal(cutCount, 1, "the midstream cut must hit the user turn once");
   assert.equal(JSON.stringify(events).includes(syntheticSecret), false);
   assert.deepEqual(errors, []);
   passed("reload preserves error/complete states and does not retry requests");

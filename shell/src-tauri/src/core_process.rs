@@ -9,93 +9,17 @@ use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
 
-/// The only env vars the shell will ever inject into the Core process. Users
-/// edit them in the app's settings page; they are persisted to a local JSON
-/// file under the data root and passed to the child at spawn time. Keys stay
-/// out of SQLite, IPC payloads and logs — same trust level as the user setting
-/// the variable themselves.
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 44] = [
-    "SORA_MODEL_PROFILE",
-    "SORA_OPENAI_BASE_URL",
-    "SORA_OPENAI_MODEL",
-    "SORA_OPENAI_API_KEY",
-    // Thinking providers bill their chain of thought inside completion_tokens and
-    // do not bound it with max_tokens; this opt-in switches it off for controlled
-    // calls. Allowlisted so a hand-edited config file survives settings-page saves.
-    "SORA_OPENAI_DISABLE_THINKING",
-    // Streaming read timeout for one chat call. Measured 2026-10-19: the configured
-    // gateway sometimes sends nothing for over 30 s (a packaged run failed at 30.87 s
-    // with the old 30 s default). Optional; the adapter falls back to 60 s.
-    "SORA_OPENAI_TIMEOUT_S",
-    "SORA_VOICE_PROFILE",
-    "SORA_MIMO_API_KEY",
-    "SORA_MIMO_BASE_URL",
-    "SORA_MIMO_TTS_MODEL",
-    "SORA_MIMO_TTS_VOICE",
-    "SORA_MIMO_TTS_FORMAT",
-    "SORA_EMBEDDING_BASE_URL",
-    "SORA_EMBEDDING_MODEL",
-    "SORA_EMBEDDING_API_KEY",
-    // Eval-script-only today (rerank model for the provider retrieval eval);
-    // allowlisted so a hand-edited config file survives settings-page saves.
-    "SORA_RERANK_MODEL",
-    // System One decision model (spec: system-one-classifier-20261011).
-    // Strictly optional; unset/disabled keeps the zero-provider default.
-    "SORA_DECISION_PROFILE",
-    "SORA_CLEF_ACCOUNT_ID",
-    "SORA_CLEF_MODEL",
-    "SORA_CLEF_API_TOKEN",
-    // Omni voice model, stage 1 chat-audio (spec: omni-voice-plan-20261011).
-    // Unconfigured -> profile unavailable, no connection ever attempted.
-    "SORA_OMNI_BASE_URL",
-    "SORA_OMNI_MODEL",
-    "SORA_OMNI_API_KEY",
-    "SORA_OMNI_VOICE",
-    "SORA_OMNI_FORMAT",
-    // Omni realtime session (stage 2). Without these in the allowlist a
-    // hand-edited config worked only when Core was launched directly — the
-    // shell silently dropped the keys at spawn, which is the worst failure
-    // shape: same file, different behavior per launch path (D3).
-    "SORA_OMNI_REALTIME_BASE_URL",
-    "SORA_OMNI_REALTIME_MODEL",
-    "SORA_OMNI_REALTIME_API_KEY",
-    "SORA_OMNI_REALTIME_VOICE",
-    "SORA_OMNI_REALTIME_INSTRUCTIONS",
-    // Push-to-talk ASR (OpenAI-compatible /audio/transcriptions).
-    "SORA_ASR_BASE_URL",
-    "SORA_ASR_MODEL",
-    "SORA_ASR_API_KEY",
-    "SORA_ASR_LANGUAGE",
-    // Chat-scope budget ceilings (F1); the Python resolver reads env >
-    // this file, so the file arm only exists if the shell re-injects it.
-    "SORA_CHAT_BUDGET_REQUESTS",
-    "SORA_CHAT_BUDGET_INPUT_TOKENS",
-    "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
-    // QQ official-bot adapter (slice: qq-official-adapter-20261016). Absent
-    // credentials keep the adapter disabled -- it opens no outbound connection
-    // and never appears in `native_adapters`. The secret is DPAPI-encrypted in
-    // this same file (see is_provider_secret_name); the allowed-senders list is
-    // not a secret, so it stays readable on disk like a base URL.
-    "SORA_QQ_APP_ID",
-    "SORA_QQ_APP_SECRET",
-    "SORA_QQ_API_BASE",
-    // The access-token endpoint is a separate official host (api.bot.qq.com)
-    // from the business OpenAPI base, and the two doc pages disagree on it, so
-    // the override has to survive a settings-page save.
-    //
-    // Note: `is_provider_secret_name` matches the TOKEN substring, so this base
-    // URL gets DPAPI-wrapped on write like a secret. That is fail-safe (it
-    // round-trips through both readers) and deliberately left alone: rewriting
-    // the shared redaction heuristic to exempt one key would weaken it for the
-    // keys it exists for.
-    "SORA_QQ_TOKEN_BASE_URL",
-    "SORA_QQ_SANDBOX",
-    "SORA_QQ_ALLOWED_SENDERS",
-    // Opt-in openid discovery window (empty allowlist only). Persistable so the
-    // "adopt this openid" flow can set the allowlist and clear this flag in one
-    // save; it is a switch, not a secret, so it stays readable on disk.
-    "SORA_QQ_PAIRING",
-];
+// The ONLY env vars the shell will ever inject into the Core process. Users
+// edit them in the app's settings page; they are persisted to a local JSON
+// file under the data root and passed to the child at spawn time. Keys stay
+// out of SQLite, IPC payloads and logs — same trust level as the user setting
+// the variable themselves.
+//
+// The list and its length come from the generated file, so the two can no
+// longer disagree with each other -- a hand count once said 44 while the
+// array held 43 during a bump. Source of truth: core/src/sora/provider_env.py
+// (see scripts/generate_provider_env.py; the generated file is checked in).
+include!("provider_env_generated.rs");
 
 pub fn provider_config_path(data_root: &Path) -> PathBuf {
     data_root.join("config").join("provider-env.json")
@@ -400,6 +324,9 @@ pub struct CoreSupervisor {
     max_restarts: u32,
     data_root: PathBuf,
     core_dir: PathBuf,
+    // 管理端页面由 Core 自己在 loopback 托管，地址就是 Core 的地址。重启时复用
+    // 上次 READY 报告的端口，页面刷新与 WS 重连才能落在同一个地址上。
+    last_port: Option<u16>,
 }
 
 /// Keep the last few Core output lines. Bounded on purpose: a runaway Core must
@@ -533,6 +460,7 @@ impl CoreSupervisor {
             max_restarts: 3,
             data_root,
             core_dir,
+            last_port: None,
         }
     }
 
@@ -618,6 +546,7 @@ impl CoreSupervisor {
             match rx.recv_timeout(Duration::from_millis(200)) {
                 Ok(line) => {
                     if let Some(info) = parse_ready_line(&line) {
+                        self.last_port = Some(info.port);
                         self.status.ready = Some(info);
                         self.status.phase = CorePhase::Ready;
                         self.child = Some(child);
@@ -673,6 +602,11 @@ impl CoreSupervisor {
         let data = data_dir.to_string_lossy().to_string();
         let cache = cache_dir.to_string_lossy().to_string();
         let logs = logs_dir.to_string_lossy().to_string();
+        // 首次启动交给系统分配（0）；重启时复用上次端口，让 /admin 页面地址不变。
+        let port = self
+            .last_port
+            .map(|value| value.to_string())
+            .unwrap_or_else(|| "0".to_string());
         let cli_flags: Vec<String> = vec![
             "--data-dir".into(),
             data,
@@ -683,7 +617,7 @@ impl CoreSupervisor {
             "--host".into(),
             "127.0.0.1".into(),
             "--port".into(),
-            "0".into(),
+            port,
         ];
 
         if let Ok(cmd) = std::env::var("SORA_CORE_CMD") {

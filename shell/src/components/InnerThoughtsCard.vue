@@ -200,8 +200,9 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 </template>
 
 <style scoped>
-.inner-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; flex: none; }
-.inner-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.inner-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; flex: none; overflow: hidden; box-shadow: var(--shadow-0); }
+.inner-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; border: 0; border-radius: 0; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.inner-toggle:hover { background: var(--accent-faint); }
 .inner-summary-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .inner-detail { padding: 2px 13px 10px; display: grid; gap: 8px; }
 .inner-group { display: grid; gap: 6px; }
@@ -212,8 +213,9 @@ async function act(thoughtId: string, action: (id: string) => Promise<void>) {
 .inner-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
 .inner-switch-row { display: flex; align-items: center; gap: 8px; }
 .inner-switch-label { flex: 1; min-width: 0; font-size: 12px; }
-.inner-note { font-size: 10px; color: var(--muted); border: 1px dashed var(--line); border-radius: 8px; padding: 2px 7px; }
-.inner-action { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); }
+.inner-note { font-size: 10px; color: var(--muted); border: 1px dashed var(--line-strong); border-radius: 8px; padding: 2px 7px; }
+.inner-action { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); }
+.inner-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); }
 .inner-action.muted { color: var(--muted); }
 .inner-action:disabled { opacity: 0.6; cursor: default; }
 .muted { color: var(--muted); }

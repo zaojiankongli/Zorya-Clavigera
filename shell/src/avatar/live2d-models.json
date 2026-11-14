@@ -1,0 +1,17 @@
+{
+  "default": "lafei",
+  "models": [
+    {
+      "id": "lafei",
+      "displayName": "拉菲",
+      "directory": "/live2d/lafei/",
+      "profile": "lafei.profile.json"
+    },
+    {
+      "id": "xuefeng",
+      "displayName": "雪风",
+      "directory": "/live2d/xuefeng/",
+      "profile": "xuefeng.profile.json"
+    }
+  ]
+}

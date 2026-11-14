@@ -1,0 +1,19 @@
+{
+  "upstream": "https://github.com/nanlingyin/soullink-emotion-sdk",
+  "commit": "02cd75ac0a085a87d84d1a885f1b33eca8742d53",
+  "package": "@soullink-emotion/engine",
+  "packageVersion": "0.2.0-beta.1",
+  "license": "Apache-2.0",
+  "files": {
+    "LICENSE": "9838629be61bce3130144bc684e0579f687a3cddd024f67de5340a4f25cc5626",
+    "dist/chunk-426G5MGT.js": "745b7c5c3ee42b66c4a2b3528cdab682b676d679adfa902a2315cf19d8721a48",
+    "dist/chunk-426G5MGT.js.map": "f25c721d3aab94fd290d41d32ca95eefce610efa5b58a1256e2b23bd5cf75cf9",
+    "dist/index-C2v8HDos.d.ts": "35f5c8d22078717c92b0423f96a0e909095c6037ac852c34691957ab6e8868f1",
+    "dist/index.d.ts": "293f19c882864eec45441f2d28f11277260fa2c98661f0810f3a9523f3319e38",
+    "dist/index.js": "9b1129decf8a358822333a7080809bf42ad1736e689d6952d2c37e67ea7f66ad",
+    "dist/index.js.map": "cba81f7ad4d5b1b629bf43823f1082e73a10d0c3114c937515e7f8c1047629b3",
+    "dist/internal.d.ts": "957f40b91dbf8c59cf86f64a6e7887a9bf8786088767461af29f8e746029590f",
+    "dist/internal.js": "ca8611380b71c2f3e0c1459bd89d20a1210a361931ce666f6275531dd97740eb",
+    "dist/internal.js.map": "cba81f7ad4d5b1b629bf43823f1082e73a10d0c3114c937515e7f8c1047629b3"
+  }
+}

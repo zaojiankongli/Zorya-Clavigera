@@ -320,6 +320,12 @@ async function main() {
     // already landed, so the entire conversion block disappears (the panel shows that block
     // only while the database is plaintext).
     const unlockScreen = page.locator('[data-testid="vault-unlock-screen"]');
+    // The screen appears when vault.status comes back (一次 hello.ack 之后的
+    // 往返), not synchronously with the first render: a fresh packaged Core's
+    // first start is one beat slower than the source tree, and an immediate
+    // count reads the moment the main view had already rendered. Wait for the
+    // screen -- a timeout leaves the page frozen in its real state.
+    await unlockScreen.waitFor({ timeout: 20000 });
     step("the sealed window opens on the exclusive unlock screen", (await unlockScreen.count()) === 1);
     // W1: the screen and the app-level banner describe the same window; showing both was the
     // defect, so this asserts the ABSENCE of the banner while the screen is up.

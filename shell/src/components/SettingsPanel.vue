@@ -69,11 +69,161 @@ type DiagState = {
   // Screen presence (P-145): null when Core has no store (sealed boot), so the
   // row can say "not measured" instead of "0 minutes".
   presence?: { windows: string[]; continuous_minutes: number } | null;
+  // B3: the last few turns as Core's observation bus saw them. Optional because
+  // an older Core does not send it, and a missing field must read as "not
+  // measured" rather than as "no turns happened".
+  turns?: {
+    turns: {
+      run_id: string;
+      at_ms: number;
+      outcome: string | null;
+      stages: number;
+      counters: Record<string, number>;
+      // P0-1: sha256 of the stable prefix the turn sent; absent on an older
+      // Core. A digest, so the page can compare turns without ever holding
+      // the prompt text.
+      prefix_digest?: string;
+    }[];
+    turns_seen: number;
+    moments: Record<string, number>;
+    window: number;
+  } | null;
+  // B4: content packs mounted from the packs directory. "0 packs" and
+  // "3 packs, 1 refused" are different facts, and only the second explains
+  // why a pack someone dropped in did nothing.
+  packs?: {
+    installed: { id: string; kind: string; name: string }[];
+    refused: { directory: string; reasons: { code: string; detail: string }[] }[];
+    unusable?: { id: string; reason: string }[];
+  } | null;
+  // B4 收口：请求的人格与生效的人格。fallback_reason 非空时用户必须能看到
+  // 「装了人格但声音没变」的原因，而不是翻代码。
+  persona?: { profile_id: string; fallback_reason: string | null } | null;
+  // 健康看板（Super-agent 借题）：健康不占空间，只列非健康部件。
+  health?: {
+    failing: Record<string, { consecutive_failures: number; last_error: string | null }>;
+    degraded: Record<string, { consecutive_failures: number; last_error: string | null }>;
+    healthy: string[];
+  } | null;
+};
+
+// The refusal codes are Core's; the phrasing is the page's. Core reports WHY in
+// a closed vocabulary, the shell decides how to say it -- chinese copy belongs
+// at the edge, not inside the validator.
+const PACK_REFUSAL_TEXT: Record<string, string> = {
+  resource_digest_mismatch: "文件被改过（哈希不符）",
+  resource_missing: "清单里声明的文件不存在",
+  resource_size_mismatch: "文件大小与清单不符",
+  pack_carries_code: "包里带了可执行文件（内容包只能是数据）",
+  id_directory_mismatch: "清单里的 id 与目录名不一致",
+  api_version_unsupported: "这个包要求的版本本机读不了",
+  kind_unknown: "未知的内容包类型",
+  manifest_missing: "缺少 manifest.json",
+  manifest_unreadable: "manifest.json 读不出来",
+  resource_path_escapes: "清单指向了包外的文件",
+  resource_duplicate: "同一文件被声明了两次",
+  resource_digest_malformed: "清单里的哈希格式不对",
+  resource_bytes_invalid: "清单里的字节数不合法",
+  directory_id_invalid: "目录名不是合法的包 id",
+  pack_escapes_packs_root: "包指向了 packs 目录之外",
+  id_invalid: "清单里的 id 不合法",
+  manifest_not_an_object: "manifest.json 不是一个对象",
+  resource_not_an_object: "资源条目不是一个对象",
+  resource_unreadable: "资源文件读不出来",
+  resources_not_a_list: "清单里的 resources 不是数组",
+};
+
+// field_{key}_missing / field_{key}_empty / field_{key}_not_strings 是验证器
+// 按清单字段名动态生成的码：字段名编码在码里，翻译时要把它带回文案，否则
+// 「entry 缺了」和「name 缺了」在页面上是同一句话，用户不知道该改哪里。
+const FIELD_REFUSAL_TEXT: Record<string, (key: string) => string> = {
+  missing: (key) => `清单缺少必需字段「${key}」`,
+  empty: (key) => `清单里的字段「${key}」为空`,
+  not_strings: (key) => `清单里的字段「${key}」必须是字符串数组`,
+};
+
+const refusalText = (code: string): string => {
+  const exact = PACK_REFUSAL_TEXT[code];
+  if (exact) return exact;
+  const field = /^field_(.+)_(missing|empty|not_strings)$/.exec(code);
+  if (field) return FIELD_REFUSAL_TEXT[field[2]]?.(field[1]) ?? code;
+  return code;
+};
+
+// 健康看板（Super-agent 借题）：只把非健康部件变成文字，健康部件不占空间。
+const healthIssues = (health: DiagState["health"]) => {
+  if (!health) return [];
+  const rows: { part: string; state: string; failures: number; error: string | null }[] = [];
+  for (const [part, row] of Object.entries(health.failing ?? {})) {
+    rows.push({ part, state: "故障", failures: row.consecutive_failures, error: row.last_error });
+  }
+  for (const [part, row] of Object.entries(health.degraded ?? {})) {
+    rows.push({ part, state: "不稳", failures: row.consecutive_failures, error: row.last_error });
+  }
+  return rows;
+};
+
+const packsLine = (packs: DiagState["packs"]): string => {
+  if (packs === null || packs === undefined) return "还没读到";
+  // 缺字段按「没有」处理：与本页其它诊断行同一纪律，异常回包不许打白整页。
+  const installed = packs.installed ?? [];
+  const refused = packs.refused ?? [];
+  const unusable = packs.unusable ?? [];
+  // 用户放了包但转换失败时不能报「没有内容包」：那不是「没读到」也不是
+  // 「读到零」，而是读到了却用不了，下面专门有一行列出原因。
+  if (installed.length === 0 && refused.length === 0 && unusable.length === 0) {
+    return "没有内容包（把包放进数据目录的 packs/ 下即可）";
+  }
+  const parts = [`已装入 ${installed.length} 个`];
+  if (refused.length) parts.push(`拒收 ${refused.length} 个`);
+  if (unusable.length) parts.push(`不可用 ${unusable.length} 个`);
+  return parts.join(" · ");
+};
+
+// One finished turn as one short line. Deliberately not a table: the window is
+// the last few turns, and the question it answers is "did they finish?", not
+// "chart them".
+// P0-1 runtime evidence: the stable prefix must be byte-identical across turns of
+// one conversation, or every provider-cached token is re-billed. CI proves the
+// assembly function is pure; this is the LIVE reading. "还没读到" / "只有一回合，
+// 无法比较" / "N 个回合，前缀一致" / "前缀变了" are four different facts.
+const prefixLine = (turns: NonNullable<DiagState["turns"]>["turns"]): string => {
+  const digests = turns
+    .map((turn) => turn.prefix_digest)
+    .filter((digest): digest is string => Boolean(digest));
+  if (digests.length === 0) return "这些回合没有记录前缀";
+  const unique = new Set(digests);
+  if (unique.size > 1) {
+    // 只陈述观测到的事实：这个窗口是跨会话的环形缓冲，前缀不同也可能只是
+    // 两条不同会话的回合，归因（称呼修正等）属于猜测。
+    return `窗口内有 ${unique.size} 种前缀——其中至少一次前缀变化，缓存需重建`;
+  }
+  if (digests.length === 1) return "只有 1 个回合记录了前缀，还不能比较";
+  return `最近 ${digests.length} 个回合前缀一致（sha256 相同）`;
+};
+const turnLine = (turn: NonNullable<DiagState["turns"]>["turns"][number]): string => {
+  const outcome = turn.outcome ?? "unknown";
+  const counters = Object.entries(turn.counters ?? {})
+    .filter(([key]) => key !== "stages")
+    .map(([key, value]) => `${key}=${value}`)
+    .join(" ");
+  return `${outcome} · ${turn.stages} 阶段${counters ? " · " + counters : ""}`;
 };
 
 // The windows Core is holding a live stretch for, named the way the person sees
 // them. A window Core has never heard of is shown verbatim -- the surface does
 // not invent a name for it.
+// "not measured" and "measured zero" are different facts, and conflating them
+// is how a diagnostic page lies. A Core that never sent `turns` says so.
+const turnSummaryLine = (turns: DiagState["turns"]): string => {
+  if (turns === null || turns === undefined) return "还没读到";
+  if (turns.turns_seen === 0) return `窗口内 0 个回合（保留最近 ${turns.window} 个）`;
+  const moments = Object.entries(turns.moments ?? {})
+    .map(([name, count]) => `${name}=${count}`)
+    .join("，");
+  return `${turns.turns_seen} 个回合（窗口）${moments ? " · 自启动累计 " + moments : ""}`;
+};
+
 const presenceLine = (presence: DiagState["presence"]): string => {
   if (!presence) return "还没读到";
   const windows = presence.windows.length
@@ -806,6 +956,8 @@ function memoryLabel(hit: { predicate: string; object: string }): string {
     name: "称呼", name_avoid: "避免的称呼", lives_in: "居住地", likes: "喜欢", dislikes: "不喜欢",
     sensitive_to: "敏感", has_pet: "宠物", works_as: "职业", likes_season: "喜欢的季节",
     routine: "作息", origin: "老家", skill: "技能", possession: "所有物", team: "团队",
+    relation_person: "家人", pet_name: "宠物名字", upcoming_plan: "近期计划",
+    health_state: "身体状态", recent_event: "最近经历", milestone: "人生节点",
   };
   return `${labels[hit.predicate] ?? hit.predicate}：${hit.object}`;
 }
@@ -869,6 +1021,74 @@ function fmtTime(iso: string): string {
       </p>
       <p class="muted" data-testid="diag-presence">
         屏幕在场：{{ presenceLine(diag.presence) }}
+      </p>
+      <!-- B3: before this the last turns were readable only by reading runs.py,
+           and the observation bus had no consumer at all. -->
+      <p class="muted" data-testid="diag-turns">
+        最近回合：{{ turnSummaryLine(diag.turns) }}
+      </p>
+      <ul v-if="diag.turns?.turns?.length" class="muted diag-turns" data-testid="diag-turn-list">
+        <li v-for="turn in diag.turns?.turns ?? []" :key="turn.run_id">
+          {{ (turn.run_id ?? "").slice(0, 8) }} · {{ turnLine(turn) }}
+        </li>
+      </ul>
+      <!-- B4: a refused pack must SAY why. Silently skipping it is how "I put
+           the pack there and nothing happened" becomes unexplainable. -->
+      <p class="muted" data-testid="diag-packs">
+        内容包：{{ packsLine(diag.packs) }}
+      </p>
+      <p v-if="diag.turns?.turns?.length" class="muted" data-testid="diag-prefix">
+        前缀稳定：{{ prefixLine(diag.turns?.turns ?? []) }}
+      </p>
+      <ul
+        v-if="diag.packs?.refused?.length"
+        class="muted diag-packs-refused"
+        data-testid="diag-packs-refused"
+      >
+        <li v-for="bad in diag.packs?.refused ?? []" :key="bad.directory">
+          {{ bad.directory }}：{{
+            bad.reasons
+              .map((r) => (r.detail ? `${refusalText(r.code)}（${r.detail}）` : refusalText(r.code)))
+              .join("；")
+          }}
+        </li>
+      </ul>
+      <!-- 校验通过但转换失败的人格包：装上了却用不了，原因随包走。 -->
+      <ul
+        v-if="diag.packs?.unusable?.length"
+        class="muted diag-packs-refused"
+        data-testid="diag-packs-unusable"
+      >
+        <li v-for="bad in diag.packs?.unusable ?? []" :key="bad.id">
+          {{ bad.id }}：{{ bad.reason }}
+        </li>
+      </ul>
+      <!-- 健康看板：只列非健康部件；全部健康时不占空间。
+           「还没读到」与「全部健康」是两回事（旧 Core 不发 health 字段），
+           与本页对 packs 的「未读到 ≠ 读到零」同一纪律。 -->
+      <p v-if="!diag.health" class="muted" data-testid="diag-health">
+        健康：还没读到
+      </p>
+      <p v-else-if="!healthIssues(diag.health).length" class="muted" data-testid="diag-health">
+        健康：全部部件正常
+      </p>
+      <ul
+        v-else
+        class="muted diag-health"
+        data-testid="diag-health"
+      >
+        <li v-for="row in healthIssues(diag.health)" :key="row.part">
+          {{ row.part }}：{{ row.state }}（连续失败 {{ row.failures }} 次）{{ row.error ? " · " + row.error : "" }}
+        </li>
+      </ul>
+      <!-- 请求的人格与生效的人格不一致时，Core 埋了这个事实；这里给出
+           用户可见的出口，别让它成为只看代码才能看到的字段。 -->
+      <p
+        v-if="diag.persona?.fallback_reason"
+        class="muted"
+        data-testid="diag-persona"
+      >
+        人格：请求的「{{ diag.persona.profile_id }}」没有生效（{{ diag.persona.fallback_reason }}），已回退到默认人格。
       </p>
     </template>
   </section>
@@ -1521,7 +1741,7 @@ function fmtTime(iso: string): string {
 .memory-detail blockquote {
   margin: 8px 0;
   padding-left: 12px;
-  border-left: 2px solid #8a9b96;
+  border-left: 2px solid var(--line-strong);
 }
 .mono {
   font-family: Consolas, monospace;
@@ -1546,8 +1766,8 @@ function fmtTime(iso: string): string {
   font-size: 13px;
 }
 button.danger {
-  border-color: #d3a3a3;
-  background: #f6e8e8;
-  color: #7c2d2d;
+  border-color: var(--danger-line);
+  background: var(--danger-soft);
+  color: var(--danger);
 }
 </style>

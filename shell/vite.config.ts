@@ -13,6 +13,8 @@ export default defineConfig(() => ({
       input: {
         main: "index.html",
         float: "float.html",
+        overlay: "overlay.html",
+        admin: "admin.html",
       },
       output: {
         // Name the on-demand Live2D chunk so the build output (and any gate that

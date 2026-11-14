@@ -38,6 +38,26 @@ const env = {
 };
 delete env.SORA_OPENAI_API_KEY;
 delete env.SORA_MIMO_API_KEY;
+
+// 测试音频（说话 3s / idle 2s）共用的正弦 PCM：采样率、频率、振幅与
+// 裸 PCM(base64) 编码只写这一处，两段 page.evaluate 直接拿 base64（无 RIFF 头）。
+const TEST_SAMPLE_RATE = 24000;
+const TEST_TONE_HZ = 440;
+const TEST_TONE_AMPLITUDE = 12000;
+function makeSinePcmB64(seconds, sampleRate = TEST_SAMPLE_RATE) {
+  const samples = Math.floor(seconds * sampleRate);
+  const pcm = new Uint8Array(samples * 2);
+  const view = new DataView(pcm.buffer);
+  for (let i = 0; i < samples; i++) {
+    view.setInt16(
+      i * 2,
+      Math.round(Math.sin((i / sampleRate) * 2 * Math.PI * TEST_TONE_HZ) * TEST_TONE_AMPLITUDE),
+      true,
+    );
+  }
+  return Buffer.from(pcm).toString("base64");
+}
+
 const processes = [];
 let browser;
 let page;
@@ -117,7 +137,17 @@ try {
     window.isTauri = true;
     window.__TAURI_INTERNALS__ = {
       transformCallback: (callback) => callback,
-      invoke: async (command) => {
+      invoke: async (command, args) => {
+        // 这条旅程模拟 Tauri 运行时，管理端因此开一扇壳的窗口。真实 WebView 里
+        // window.open 会被 wry 丢弃，所以记录窗口创建才是有效的断言。
+        if (command === "plugin:webview|create_webview_window") {
+          const options = args?.options ?? {};
+          (window.__adminOpens ||= []).push(String(options.url ?? ""));
+          return null;
+        }
+        // @tauri-apps/api 的 WebviewWindow.getByLabel 先问 plugin:window|get_all_windows。
+        // 替身要答「一扇窗口都还没有」，创建才会走到上面那条被记录的命令。
+        if (command === "plugin:window|get_all_windows") return [];
         if (command === "core_status" || command === "core_restart") {
           // P-07: Rust reports the structured fact only when the profile dir moved;
           // the shell maps it to a dismissible notice. The flag lets the journey
@@ -200,59 +230,28 @@ try {
   await page.getByRole('button', { name: '专心聊天', exact: true }).click();
   assert.equal(await page.locator('.presence-area').isVisible(), false);
   await page.getByRole('button', { name: '显示陪伴场景', exact: true }).click();
+  // 分离后外观与设置搬到浏览器管理端：主窗按钮只负责打开 /admin#appearance。
+  // 主题/场景切换、姿态重置与 Provider 错误文案的旅程已迁移到 admin.e2e.mjs。
+  await page.evaluate(() => {
+    window.__adminOpens = [];
+    window.__browserOpens = [];
+    window.open = (url) => { window.__browserOpens.push(String(url)); return { closed: false }; };
+  });
   await page.getByRole('button', { name: '外观与主题', exact: true }).click();
-  await page.getByRole('radio', { name: '樱花小憩场景', exact: true }).check();
-  await nav.getByRole('button', { name: '相伴', exact: true }).click();
-  assert.match(await page.locator('.anna-figure').getAttribute('src'), /sakura-character/);
-  assert.equal(await input.inputValue(), '保留这份未发送的草稿');
-  await checkImages();
-  await page.screenshot({ path: path.join(artifacts, 'anna-sakura.png') });
-  await page.reload({ waitUntil: 'domcontentloaded' });
-  await page.locator('.connection-state[data-state="authed"]').waitFor();
-  assert.match(await page.locator('.anna-figure').getAttribute('src'), /sakura-character/);
-  passed('focus mode, scene selection and preference persistence');
-  await page.getByRole('button', { name: '外观与主题', exact: true }).click();
-  await page.getByRole('radio', { name: 'Sora 原有皮肤', exact: true }).check();
-  assert.equal(await page.locator('html').getAttribute('data-theme'), 'sora');
-  await page.getByRole('radio', { name: '八奈见皮肤', exact: true }).check();
-  await page.getByRole('radio', { name: '虹彩日常场景', exact: true }).check();
-  await page.getByRole('radio', { name: '主题插画', exact: true }).check();
-  await page.screenshot({ path: path.join(artifacts, 'appearance-settings.png'), fullPage: true });
-  // A Tauri rejection must read as a Chinese sentence with the raw cause kept as
-  // labelled detail -- never as the whole message (the family measured 2026-10-19:
-  // direct invoke rejections bypass the IPC code boundary). The mock throws the same
-  // shape production does; the assertion is on the RENDERED text.
-  // P-152: her posture can be reset without restarting Core. The appearance tab
-  // is already open here; the button is the only caller of presentation.reset, so
-  // the click is what proves the wiring (and the panel must still be mounted --
-  // a later step asserts it unmounts when the tab changes).
-  const resetButton = page.locator('[data-testid="presentation-reset"]');
-  await resetButton.waitFor({ timeout: 20000 });
-  await resetButton.click();
-  const resetNotice = page.locator('[data-testid="presentation-reset-notice"]');
-  await resetNotice.waitFor({ timeout: 20000 });
-  const resetText = await resetNotice.innerText();
-  if (!resetText.includes("默认姿态")) {
-    throw new Error("the reset did not report back: " + resetText);
-  }
-  passed("her posture can be reset without restarting Core");
-
-  await page.evaluate(() => { window.__providerConfigFail = true; });
-  await page.locator('.settings-tabs').getByRole('button', { name: '模型与声音', exact: true }).click();
-  const providerError = page.locator('.provider-section .error');
-  await providerError.waitFor({ timeout: 20000 });
-  const providerErrorText = (await providerError.innerText()).replace(/\s+/g, " ").trim();
-  assert.ok(providerErrorText.startsWith("Provider 配置读取失败"), providerErrorText);
-  assert.ok(providerErrorText.includes("技术原因") && providerErrorText.includes("read provider env failed"), providerErrorText);
-  await page.screenshot({ path: path.join(artifacts, 'technical-error-detail.png'), fullPage: true });
-  passed("a Tauri rejection renders as a Chinese sentence with labelled technical detail");
-
-  await page.evaluate(() => { window.__providerConfigFail = false; });
-  assert.equal(await page.locator('.provider-section').isVisible(), true);
+  // 打开动作走 opener 插件，按钮里是异步调用，读完再断言。
+  await page.waitForFunction(() => window.__adminOpens.length === 1, undefined, { timeout: 10000 });
+  const adminOpens = await page.evaluate(() => window.__adminOpens);
+  assert.equal(adminOpens.length, 1, '外观按钮应只打开一个管理端地址');
+  assert.match(adminOpens[0], /\/admin#appearance$/, adminOpens[0]);
+  // Tauri 里不许回退到 window.open：那条路在真实 WebView 里被静默丢弃。
+  assert.deepEqual(await page.evaluate(() => window.__browserOpens), []);
+  assert.equal(await page.locator('.error').count(), 0, '打开成功时不该报错');
+  passed('外观按钮经 opener 插件打开管理端的 appearance 分区');
+  // 主窗只留聊天：这些设置面板选择器必须都不存在。
+  assert.equal(await page.locator('.settings-tabs').count(), 0);
   assert.equal(await page.locator('.appearance-settings').count(), 0);
-  await page.locator('.settings-tabs').getByRole('button', { name: '数据与工具', exact: true }).click();
-  await page.getByRole('heading', { name: '设置 · 备份与恢复', exact: true }).waitFor();
-  passed('theme switch and separated settings keep management features reachable');
+  assert.equal(await page.locator('.provider-section').count(), 0);
+  passed('主窗只留聊天，设置面板已移到管理端');
   const sibling = await page.context().newPage();
   await sibling.goto('http://127.0.0.1:' + vitePort + '/themes/anna/manifest.json');
   await sibling.evaluate(() => localStorage.setItem('sora.appearance.v1', JSON.stringify({ theme: 'sora', scene: 'sakura', portrait: 'illustration' })));
@@ -329,26 +328,34 @@ try {
     }
   }
   await page.screenshot({ path: path.join(artifacts, 'anna-mobile.png'), fullPage: true });
-  await nav.getByRole('button', { name: '更多', exact: true }).click();
-  await page.locator('.mobile-more').getByRole('button', { name: '项目', exact: true }).click();
-  await page.getByTestId('project-panel').waitFor();
-  await nav.getByRole('button', { name: '更多', exact: true }).click();
-  await page.locator('.mobile-more').getByRole('button', { name: '设置', exact: true }).click();
-  await page.locator('.settings-tabs').getByRole('button', { name: '外观与主题', exact: true }).click();
-  await page.getByRole('radio', { name: '八奈见皮肤', exact: true }).waitFor();
+  // 分离后移动端导航只有「相伴」与「管理」两项；「更多」展开和设置分类都随
+  // 设置面板移到了浏览器管理端。
+  const mobileNavButtons = await nav.getByRole('button').allInnerTexts();
+  assert.ok(mobileNavButtons.some((t) => t.includes('相伴')), '移动端应保留相伴入口');
+  assert.ok(mobileNavButtons.some((t) => t.includes('管理')), '移动端应保留管理入口');
+  assert.ok(!mobileNavButtons.some((t) => t.includes('更多')), '更多展开已随设置面板移走');
+  assert.equal(await page.locator('.settings-tabs').count(), 0);
   assert.equal(await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth), false);
-  passed('390px layout and mobile secondary navigation');
-  await page.emulateMedia({ reducedMotion: 'reduce' });
-  assert.equal(await page.locator('.settings-tabs button').first().evaluate(el => getComputedStyle(el).transitionDuration), '0s');
+  passed('390px layout and the two-item mobile navigation');
   await page.setViewportSize({ width: 1280, height: 900 });
-  await page.getByRole('radio', { name: '原有 Live2D', exact: true }).check();
+  // 外观偏好走 localStorage：合成 storage 事件只把形象切到 Live2D，保留
+  // 前面旅程已经设好的主题与场景，等价于在管理端点了一次形象单选。
+  await page.evaluate(() => {
+    const key = 'sora.appearance.v1';
+    const raw = localStorage.getItem(key);
+    let current = {};
+    try { current = raw ? JSON.parse(raw) : {}; } catch { current = {}; }
+    const next = JSON.stringify({ ...current, theme: current.theme || 'anna', scene: current.scene || 'iridescent', portrait: 'live2d' });
+    localStorage.setItem(key, next);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: next }));
+  });
   await nav.getByRole('button', { name: '相伴', exact: true }).click();
   await page.waitForFunction(() => document.querySelector('.avatar-stage[data-ready="true"]') || document.querySelector('.avatar-feedback button'), { timeout: 60000 });
   assert.equal(await page.locator('.avatar-stage').getAttribute('data-ready'), 'true', await page.locator('.avatar-stage').innerText());
   assert.equal(await page.locator('.anna-figure').count(), 0);
   // The canvas must SURVIVE the focus toggle. The presence scene is hidden with
   // v-show, so the renderer is paused and resumed, not destroyed and rebuilt --
-  // a rebuild re-fetches the 429 kB moc + 1.17 MB texture and recompiles shaders.
+  // a rebuild re-fetches the moc + texture and recompiles the shaders.
   await page.evaluate(() => { document.querySelector('.avatar-stage canvas').dataset.identity = 'kept'; });
   await page.getByRole('button', { name: '专心聊天', exact: true }).click();
   await page.getByRole('button', { name: '显示陪伴场景', exact: true }).click();
@@ -356,6 +363,39 @@ try {
   assert.equal(await page.locator('.avatar-stage canvas').getAttribute('data-identity'), 'kept', 'the Live2D canvas must survive the focus toggle');
   await page.screenshot({ path: path.join(artifacts, 'live2d-compatibility.png') });
   passed('existing Live2D renderer pauses and resumes behind themed decorations without a rebuild');
+
+  // 换模型：外观里选清单里的另一个模型后，舞台必须重新挂载，并且真的去取那个
+  // 模型的 model3——渲染器的模型路径来自被选中模型的 profile，只有真发请求才
+  // 证明「换模型」不是只换了一个字符串。
+  const modelRequests = [];
+  const onModelRequest = (request) => {
+    if (request.url().includes('/live2d/')) modelRequests.push(request.url());
+  };
+  page.on('request', onModelRequest);
+  const switchedTo = await page.evaluate(async () => {
+    const { LIVE2D_MODELS, DEFAULT_LIVE2D_MODEL_ID } = await import('/src/avatar/soullinkProfile.ts');
+    const other = LIVE2D_MODELS.find((model) => model.id !== DEFAULT_LIVE2D_MODEL_ID);
+    const key = 'sora.appearance.v1';
+    const raw = localStorage.getItem(key);
+    let current = {};
+    try { current = raw ? JSON.parse(raw) : {}; } catch { current = {}; }
+    const next = JSON.stringify({ ...current, live2dModel: other.id });
+    localStorage.setItem(key, next);
+    window.dispatchEvent(new StorageEvent('storage', { key, newValue: next }));
+    return other.id;
+  });
+  await page.waitForFunction(() => {
+    const stage = document.querySelector('.avatar-stage');
+    const canvas = stage && stage.querySelector('canvas');
+    return stage && stage.getAttribute('data-ready') === 'true' && canvas && !canvas.dataset.identity;
+  }, { timeout: 60000 });
+  page.off('request', onModelRequest);
+  assert.ok(
+    modelRequests.some((url) => url.includes('/live2d/' + switchedTo + '/')),
+    '换模型后必须真的去取新模型的文件，实际请求: ' + modelRequests.join(', '),
+  );
+  await page.screenshot({ path: path.join(artifacts, 'live2d-model-switch.png') });
+  passed('switching the Live2D model in appearance remounts the stage and fetches the chosen model');
 
   // E8 lip-sync & speaking lifecycle (design: lip-sync-speaking-lifecycle-
   // 20261010). The speak module is importable from the dev server, so drive
@@ -387,23 +427,36 @@ try {
   assert.equal(lip.speakingBefore, false, 'nothing has played: not speaking');
   passed('lip envelope math: silence closed, sine opens, decay closes');
 
+  // Decode failure reaches the caller: a media element whose bytes cannot be
+  // decoded fires its error event ASYNC (play() has already resolved), so the
+  // failure must surface through the segment's onError notification, never
+  // silently.
+  const decodeFailure = await page.evaluate(async () => {
+    const m = await import('/src/audio/speak.ts');
+    const notAudio = btoa('this is not an audio file');
+    let errorSeen = false;
+    let rejected = null;
+    try {
+      await m.appendEncodedUtterance(notAudio, 'audio/wav', {
+        onError: () => { errorSeen = true; },
+      });
+    } catch (e) {
+      rejected = String(e && e.name || e);
+    }
+    return { rejected, errorSeen };
+  });
+  assert.ok(decodeFailure.rejected, 'undecodable bytes must reject the play promise');
+  assert.ok(decodeFailure.errorSeen, 'the element error must also reach the onError notification');
+  passed('undecodable bytes surface through the play rejection (and the async error event)');
+
   // Lifecycle with real audio: one short sine segment, real playback. The
   // headless browser allows AudioContext here (no user-gesture policy in
   // this context), so speaking must rise and fall with the queue.
-  const spoke = await page.evaluate(async () => {
+  const spoke = await page.evaluate(async ({ pcmB64, sampleRate }) => {
     const m = await import('/src/audio/speak.ts');
-    // 0.4 s of 440 Hz at 24 kHz, 16-bit mono, base64.
-    const samples = Math.floor(0.4 * 24000);
-    const pcm = new Uint8Array(samples * 2);
-    const view = new DataView(pcm.buffer);
-    for (let i = 0; i < samples; i++) {
-      view.setInt16(i * 2, Math.round(Math.sin((i / 24000) * 2 * Math.PI * 440) * 12000), true);
-    }
-    let binary = '';
-    for (let i = 0; i < pcm.length; i++) binary += String.fromCharCode(pcm[i]);
     const states = [];
     const stop = m.onSpeakingChange((s) => states.push(s));
-    const started = m.appendUtterance(btoa(binary), 24000);
+    const started = m.appendUtterance(pcmB64, sampleRate);
     // Give playback a moment to start before asserting the rise. 150 ms used
     // to be plenty for a 400 ms segment; on a loaded machine the audio thread
     // can take longer, and a fixed sleep here is a flaky assertion wearing a
@@ -423,12 +476,216 @@ try {
     const after = m.isSpeaking();
     stop();
     return { during, after, states };
-  });
+  }, { pcmB64: makeSinePcmB64(0.4), sampleRate: TEST_SAMPLE_RATE });
   assert.equal(spoke.during, true, 'a playing segment means speaking');
   assert.equal(spoke.after, false, 'queue drained means not speaking');
   assert.ok(spoke.states.includes(true), `rise event missing: ${JSON.stringify(spoke.states)}`);
   assert.ok(spoke.states.includes(false), `fall event missing: ${JSON.stringify(spoke.states)}`);
   passed('speaking lifecycle: rises with playback, falls when the queue drains');
+
+  // P2 speech performance (soullink-speech-performance-20261102): a real 3 s
+  // segment through appendUtterance; the stage must plan with the semantic
+  // emotion, sample with the real playback clock and feed the renderer
+  // (canvas[data-speech]). Head movement is proven by sampling the same
+  // deterministic plan (same profile + emotion + duration -> same engine seed)
+  // at the real currentTime; pixel assertions stay absent (GPU variance, the
+  // E8 precedent). When the queue drains the projection must be returned.
+  const speech = await page.evaluate(async ({ pcmB64, sampleRate }) => {
+    const m = await import('/src/audio/speak.ts');
+    const { SoullinkSpeechAdapter } = await import('/src/avatar/soullinkAdapter.ts');
+    // 适配器按当前选中的模型加载 profile：没有默认模型，只有清单里选中的那一个。
+    const { findLive2DModel, modelProfileUrl } = await import('/src/avatar/soullinkProfile.ts');
+    const { useAppearance } = await import('/src/composables/useAppearance.ts');
+    const adapter = await SoullinkSpeechAdapter.load(
+      modelProfileUrl(findLive2DModel(useAppearance().live2dModel.value)),
+    );
+    const canvas = document.querySelector('.avatar-stage canvas');
+    const generationBefore = m.getPlaybackGeneration();
+    // 播放失败（AudioContext 被拒、PCM 非法）不能被吞成后面断言的不相关
+    // 失败：appendUtterance 在 play() 启动时就 resolve，await 它即可浮出错误。
+    await m.appendUtterance(pcmB64, sampleRate).catch((e) => {
+      throw new Error("appendUtterance failed: " + e);
+    });
+    let sawActive = false;
+    let headPeak = 0;
+    let accentSeen = false;
+    let clockAdvanced = false;
+    let previousTime = null;
+    let planned = false;
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline) {
+      const progress = m.getPlaybackProgress();
+      if (m.isSpeaking() && progress.duration > 0) {
+        if (!planned) { adapter.begin('neutral', progress.duration * 1000); planned = true; }
+        const deltas = adapter.sample(progress.ended ? progress.duration * 1000 : progress.currentTime * 1000);
+        for (const [name, value] of Object.entries(deltas)) {
+          if (name === 'ParamAngleX' || name === 'ParamAngleY' || name === 'ParamAngleZ') {
+            headPeak = Math.max(headPeak, Math.abs(value));
+          }
+          if (name === 'ParamMouthForm' || name === 'ParamEyeLSmile' || name === 'ParamBrowLAngle') accentSeen = true;
+        }
+        // 首帧没有比较基准：null 哨兵跳过它，只比相邻两次采样，否则
+        // 「时钟在推进」对任何一帧都恒真，什么都证明不了。
+        if (previousTime !== null && progress.currentTime > previousTime + 0.01) clockAdvanced = true;
+        previousTime = progress.currentTime;
+        if (canvas.dataset.speech === 'active') sawActive = true;
+      }
+      if (!m.isSpeaking() && sawActive) break;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const drained = !m.isSpeaking();
+    const activeAfter = canvas.dataset.speech === 'active';
+    m.stopSpeaking();
+    const fenceBumped = m.getPlaybackGeneration() > generationBefore;
+    const rendererSrc = await fetch('/src/avatar/cubismRenderer.ts').then((r) => r.text());
+    return {
+      sawActive, headPeak, accentSeen, clockAdvanced, drained, activeAfter, fenceBumped,
+      ownerGuardPinned: rendererSrc.includes('SORA_OWNED_SPEECH_PARAMS.has(name)'),
+    };
+  }, { pcmB64: makeSinePcmB64(3), sampleRate: TEST_SAMPLE_RATE });
+  assert.equal(speech.sawActive, true, 'the engine projection must reach the renderer while speaking');
+  assert.ok(speech.headPeak > 0, `head parameters must move with the playback clock, peak ${speech.headPeak}`);
+  assert.equal(speech.accentSeen, true, 'expression accent must accompany the gestures');
+  assert.equal(speech.clockAdvanced, true, 'the playback clock must advance during playback');
+  assert.equal(speech.drained, true, 'the 3 s segment must drain inside the deadline');
+  assert.equal(speech.activeAfter, false, 'the projection must be returned when playback drains');
+  assert.equal(speech.fenceBumped, true, 'stopSpeaking must bump the playback generation');
+  assert.equal(speech.ownerGuardPinned, true, 'the renderer must reject Sora-owned parameters at the projection entry');
+  passed('speech performance: head moves with the real clock, projection returns on drain');
+
+  // P3 idle life (soullink-idle-emotion-20261102): the real IdleActionScheduler
+  // must reach the renderer through the stage's idle loop — canvas[data-idle]
+  // flips to active whenever a projection is non-empty. The default interval
+  // is 4.8-11.5 s, so the observation window is 16 s. A fresh utterance then
+  // proves the yield contract: while speaking, the idle loop is stopped and
+  // the projection returned; after the queue drains the schedule resumes.
+  const idle = await page.evaluate(async ({ pcmB64, sampleRate }) => {
+    const m = await import('/src/audio/speak.ts');
+    const canvas = document.querySelector('.avatar-stage canvas');
+    const idleActive = () => canvas.dataset.idle === 'active';
+    const waitFor = async (predicate, timeoutMs) => {
+      const deadline = Date.now() + timeoutMs;
+      while (Date.now() < deadline) {
+        if (predicate()) return true;
+        await new Promise((r) => setTimeout(r, 50));
+      }
+      return predicate();
+    };
+    const sawIdle = await waitFor(idleActive, 16000);
+    if (!sawIdle) {
+      // idle 调度器没起来时，后面的回放/退让/恢复断言全部无从谈起：
+      // 提前返回，失败归因停在 sawIdle，也省掉 16s×2 的空转。
+      return { sawIdle, speechStarted: false, idleWhileSpeaking: false, drained: false, resumed: false, early: true, emotionWired: false, yieldWired: false };
+    }
+    await m.appendUtterance(pcmB64, sampleRate).catch((e) => {
+      throw new Error("appendUtterance failed: " + e);
+    });
+    // appendUtterance 是异步的：紧跟其后的 isSpeaking() 仍是 false，直接进
+    // while 会让循环一次都不跑，退让断言空转通过。先等真实回放起来。
+    const speakDeadline = Date.now() + 6000;
+    while (!m.isSpeaking() && Date.now() < speakDeadline) {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const speechStarted = m.isSpeaking();
+    let idleWhileSpeaking = false;
+    while (Date.now() < speakDeadline && m.isSpeaking()) {
+      // dataset.speech 由说话分支的第一帧投影设置；该分支先停 idle 循环，
+      // 以此排除 appendUtterance 与监听器之间的竞态窗口。
+      if (canvas.dataset.speech === 'active' && idleActive()) idleWhileSpeaking = true;
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const drained = !m.isSpeaking();
+    m.stopSpeaking();
+    const resumed = await waitFor(idleActive, 16000);
+    const stageSrc = await fetch('/src/components/AvatarStage.vue').then((r) => r.text());
+    return {
+      sawIdle, speechStarted, idleWhileSpeaking, drained, resumed,
+      emotionWired: stageSrc.includes('idleAdapter?.setEmotion(emotion)'),
+      yieldWired: stageSrc.includes('idleAdapter?.setSpeaking(true)') && stageSrc.includes('stopIdleLoop()'),
+    };
+  }, { pcmB64: makeSinePcmB64(2), sampleRate: TEST_SAMPLE_RATE });
+  assert.equal(idle.sawIdle, true, 'the idle scheduler must produce a visible projection within 16 s');
+  assert.equal(idle.speechStarted, true, 'the 2 s segment must actually start speaking before the yield check');
+  assert.equal(idle.idleWhileSpeaking, false, 'idle projection must yield while speech owns the body');
+  assert.equal(idle.drained, true, 'the 2 s segment must drain inside the deadline');
+  assert.equal(idle.resumed, true, 'the idle schedule must resume after playback drains');
+  assert.equal(idle.emotionWired, true, 'Core emotion events must reach the idle adapter');
+  assert.equal(idle.yieldWired, true, 'the speaking branch must stop the idle loop');
+  passed('idle life: scheduler reaches the renderer, yields to speech, resumes after drain');
+
+  // ProjectionViolationError 的行为门（2026-11-05 复审 #24）：违约必须
+  // fail-fast 到可见错误。两步：
+  // 1. 渲染器入口对所有权参数抛 ProjectionViolationError——所有权检查在
+  //    model 挂载之前就执行，无 GL 依赖；
+  // 2. 经真实帧循环的违约（把挂载中 speech adapter 的采样替换成所有权
+  //    参数）上行到 data-ready=false，且停止是粘性的（不会靠下一次
+  //    speaking 边沿复活），直到用户点重载。
+  // 本块之后舞台进入报错态：后续步骤只断言 wrapper 属性与源码文本，
+  // 不再依赖画布。
+  const violation = await page.evaluate(async ({ pcmB64, sampleRate }) => {
+    const m = await import('/src/audio/speak.ts');
+    const rendererModule = await import('/src/avatar/cubismRenderer.ts');
+    const { ProjectionViolationError, SORA_OWNED_SPEECH_PARAMS } = await import(
+      '/src/avatar/speechOwnership.ts'
+    );
+    const { SoullinkSpeechAdapter } = await import('/src/avatar/soullinkAdapter.ts');
+    const { findLive2DModel, DEFAULT_LIVE2D_MODEL_ID } = await import('/src/avatar/soullinkProfile.ts');
+    const stage = document.querySelector('.avatar-stage');
+
+    // 1. 入口直抛：所有权参数在 setSpeechProjection 边界被拒。
+    const probe = new rendererModule.CubismAvatarRenderer(findLive2DModel(DEFAULT_LIVE2D_MODEL_ID));
+    let entryThrew = false;
+    let entryViolation = false;
+    try {
+      probe.setSpeechProjection({ ParamMouthOpenY: 0.5 });
+    } catch (e) {
+      entryThrew = true;
+      entryViolation = e instanceof ProjectionViolationError;
+    }
+
+    // 2. 帧循环违约：替换挂载中 adapter 的采样，让说话投影带上所有权
+    //    参数；speechTick 的捕获上行 error 并停止循环（粘性）。
+    const original = SoullinkSpeechAdapter.prototype.sample;
+    SoullinkSpeechAdapter.prototype.sample = function () {
+      return { ParamMouthOpenY: 0.5 };
+    };
+    await m.appendUtterance(pcmB64, sampleRate).catch((e) => {
+      throw new Error('appendUtterance failed: ' + e);
+    });
+    const ready = () => stage.getAttribute('data-ready');
+    const deadline = Date.now() + 8000;
+    while (Date.now() < deadline && ready() !== 'false') {
+      await new Promise((r) => setTimeout(r, 40));
+    }
+    const readyAfter = ready();
+    // 粘性：等 400ms 再读一次——违约后的停止不应靠 speaking 边沿复活。
+    await new Promise((r) => setTimeout(r, 400));
+    const stillDown = ready() === 'false';
+    SoullinkSpeechAdapter.prototype.sample = original;
+    m.stopSpeaking();
+    return {
+      entryThrew,
+      entryViolation,
+      ownedSanity: SORA_OWNED_SPEECH_PARAMS.has('ParamMouthOpenY'),
+      readyAfter,
+      stillDown,
+    };
+  }, { pcmB64: makeSinePcmB64(1), sampleRate: TEST_SAMPLE_RATE });
+  assert.equal(violation.entryThrew, true, 'setSpeechProjection must reject Sora-owned params');
+  assert.equal(
+    violation.entryViolation, true,
+    'the entry rejection must be a ProjectionViolationError',
+  );
+  assert.equal(violation.ownedSanity, true, 'sanity: ParamMouthOpenY is Sora-owned');
+  assert.equal(
+    violation.readyAfter, 'false',
+    'a frame-loop violation must surface as data-ready=false on the stage',
+  );
+  assert.equal(
+    violation.stillDown, true,
+    'the violation stop must be sticky: no speaking edge may revive the loop',
+  );
+  passed('projection violations fail fast: entry throws, the stage surfaces the error');
 
   // E8 merge rule pin (weak, text-level): the renderer must merge the
   // semantic lip level with the playback level via max, so neither source
@@ -446,6 +703,13 @@ try {
     'cubism update() must keep the max merge of semantic and playback lip');
   assert.ok(mergePins.stubSrc.includes('Math.max(this.lipLevel, semantic)'),
     'stub draw() must keep the max merge of playback and semantic lip');
+  // 投影必须真的叠加进模型参数：overlay 调用被删（投影存下来但从不写）
+  // 时，上面 headPeak/accentSeen 断言用的自建 adapter 实例依然全绿——
+  // 这条文本门把「投影到达渲染器」的接线钉住。
+  assert.ok(
+    mergePins.cubismSrc.includes('this.overlay(this.speechProjection') &&
+    mergePins.cubismSrc.includes('this.overlay(this.idleProjection'),
+    'cubism update() must overlay speech and idle projections into the model');
   passed('lip merge rule pinned: playback and semantic levels combine with max');
 
 
@@ -472,12 +736,16 @@ try {
     await reply.waitFor({ timeout: 30000 });
     await reply.locator(".chat-st").waitFor({ state: "detached", timeout: 30000 });
   }
+  // G8 把情绪扩成十个词，高兴的脸可以是 smile / grin / laugh 三种形状。契约是
+  // 「心情进到脸上」，不是某一个硬编码的形状名；实际值在下面读出来一起断言。
   await page.waitForFunction(
-    () => document.querySelector('.avatar-stage')?.getAttribute("data-emotion") === "smile",
+    () => ["smile", "grin", "laugh"].includes(
+      document.querySelector('.avatar-stage')?.getAttribute("data-emotion") || ""),
     undefined,
     { timeout: 20000 },
   );
-  passed("her mood reaches her face: three fond turns turn it into a smile");
+  const fondShape = await page.locator('.avatar-stage').getAttribute("data-emotion");
+  passed("her mood reaches her face: three fond turns turn it into " + fondShape);
   // P-326: the other direction. Mood is one number, so a smile must be able to
   // become a frown -- otherwise the rule could be "only positive news moves her
   // face" and every assertion above would still pass.
@@ -497,11 +765,33 @@ try {
     await reply.locator(".chat-st").waitFor({ state: "detached", timeout: 30000 });
   }
   await page.waitForFunction(
-    () => document.querySelector('.avatar-stage')?.getAttribute("data-emotion") === "frown",
+    () => ["frown", "puzzled", "bashful"].includes(
+      document.querySelector('.avatar-stage')?.getAttribute("data-emotion") || ""),
     undefined,
     { timeout: 20000 },
   );
-  passed("and the same rule runs the other way: a smile becomes a frown");
+  const lowShape = await page.locator('.avatar-stage').getAttribute("data-emotion");
+  passed("and the same rule runs the other way: " + fondShape + " becomes " + lowShape);
+
+  // 三档天气（Starlit 借题）：低落的情绪在生活卡片上读成「雨」，档位由 Core
+  // 的 emotion.get 给出，壳只渲染。面容与天气同一个情绪来源。
+  await page.waitForFunction(
+    () => document.querySelector('[data-testid="life-mood-weather"]')?.getAttribute("data-band") === "rainy",
+    undefined,
+    { timeout: 20000 },
+  );
+  passed("mood weather: a frown reads as rain on the life card");
+
+  // 手动在场（Starlit 借题）：用户声明状态，控件读回 Core 的持久化声明。
+  for (const status of ["busy", "away", "available"]) {
+    await page.locator(`[data-testid="user-presence-${status}"]`).click();
+    await page.waitForFunction(
+      (s) => document.querySelector(`[data-testid="user-presence-${s}"]`)?.getAttribute("aria-pressed") === "true",
+      status,
+      { timeout: 10000 },
+    );
+  }
+  passed("user presence: the declared state round-trips through Core");
 
   assert.deepEqual(errors, []);
   passed('reduced motion and no browser runtime errors');

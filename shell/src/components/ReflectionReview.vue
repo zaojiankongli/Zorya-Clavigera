@@ -124,17 +124,20 @@ const declineOne = (id: string) =>
 </template>
 
 <style scoped>
-.reflection-review { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; flex: none; }
-.reflection-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.reflection-review { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; flex: none; overflow: hidden; box-shadow: var(--shadow-0); }
+.reflection-toggle { width: 100%; display: flex; align-items: center; gap: 8px; padding: 9px 13px; border: 0; border-radius: 0; background: transparent; color: inherit; font-size: 12px; text-align: left; }
+.reflection-toggle:hover { background: var(--accent-faint); }
 .reflection-summary { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .reflection-list { padding: 2px 13px 10px; display: grid; gap: 8px; }
 .reflection-item { display: grid; gap: 3px; justify-items: start; }
 .reflection-text { margin: 0; font-size: 12px; line-height: 1.6; overflow-wrap: anywhere; }
 .reflection-source { margin: 0; font-size: 11px; color: var(--muted); }
 .reflection-error { margin: 0; font-size: 11px; color: var(--danger, #a33); }
-.promote-reflection { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); }
+.promote-reflection { font-size: 11px; padding: 3px 9px; border: 1px solid var(--accent-line); border-radius: 8px; background: var(--surface-raised); color: var(--accent-strong); }
+.promote-reflection:hover:not(:disabled) { background: var(--accent-soft); }
 .promote-reflection:disabled { color: var(--muted); }
 .reflection-actions { display: flex; gap: 6px; }
-.reject-reflection { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.reject-reflection { font-size: 11px; padding: 3px 9px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: var(--muted); }
+.reject-reflection:hover:not(:disabled) { background: var(--surface-soft); }
 .reject-reflection:disabled { color: var(--muted); opacity: 0.6; }
 </style>

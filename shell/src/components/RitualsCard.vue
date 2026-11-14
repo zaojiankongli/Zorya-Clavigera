@@ -224,19 +224,20 @@ function cadence(hint: string | null) {
 </template>
 
 <style scoped>
-.ritual-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; flex: none; }
+.ritual-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; padding: 9px 13px; flex: none; box-shadow: var(--shadow-0); }
 .ritual-title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .ritual-list { margin: 0 0 6px; padding: 0; list-style: none; display: grid; gap: 4px; }
 .ritual-item { display: flex; align-items: baseline; gap: 7px; font-size: 12px; line-height: 1.6; flex-wrap: wrap; }
 .ritual-text { min-width: 0; overflow-wrap: anywhere; }
 .ritual-when { flex: none; font-size: 10px; color: var(--muted); }
-.ritual-flag { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line); border-radius: 8px; padding: 0 6px; }
+.ritual-flag { flex: none; font-size: 10px; color: var(--muted); border: 1px solid var(--line-soft); border-radius: 8px; padding: 0 6px; background: var(--surface-raised); }
 .ritual-actions { flex: none; display: inline-flex; gap: 4px; margin-left: auto; }
 .ritual-empty { margin: 0 0 6px; font-size: 11px; color: var(--muted); }
 .ritual-form { display: flex; gap: 6px; flex-wrap: wrap; }
-.ritual-input { flex: 1 1 60px; min-width: 0; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: inherit; }
-.ritual-hint { flex: none; font-size: 11px; padding: 2px 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
-.ritual-action { flex: none; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface, #fff); color: var(--muted); }
+.ritual-input { flex: 1 1 60px; min-width: 0; font-size: 12px; padding: 3px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: inherit; }
+.ritual-hint { flex: none; font-size: 11px; padding: 2px 4px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: var(--muted); }
+.ritual-action { flex: none; font-size: 11px; padding: 2px 8px; border: 1px solid var(--line-soft); border-radius: 8px; background: var(--surface-raised); color: var(--muted); }
+.ritual-action:hover:not(:disabled) { background: var(--accent-soft); border-color: var(--accent-line); color: var(--accent-strong); }
 .ritual-action:disabled { opacity: 0.6; cursor: default; }
 .ritual-error { margin: 6px 0 0; font-size: 11px; color: var(--danger, #b3261e); }
 </style>

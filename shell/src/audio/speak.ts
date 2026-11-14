@@ -11,6 +11,52 @@
 
 let current: HTMLAudioElement | null = null;
 const pending: Array<() => void> = [];
+// 串行队列的结算链：每段 commitSegment 等前一段的结算 Promise 之后才
+// 接管 current（见 commitSegment 的串行注释）。空 Promise 让第一段直接走。
+let currentSettled: Promise<void> = Promise.resolve();
+// 当前段在共享 AudioContext 里的媒体源；cleanup 时断开，音频图不随段数累积。
+let detachAnalyserSource: (() => void) | null = null;
+
+// --- P2: 播放时钟与 generation fence（研究文档 §17.2 / §20.5 P0） -----------
+// stopSpeaking 递增 generation；attach/play 期间发生的 stop 使迟到的段作废，
+// 队列调用方（useCompanion）在 voice.speak 返回后核对 generation 丢弃旧响应。
+let playbackGeneration = 0;
+let segmentCounter = 0;
+// 正在播放的段号（current 属于哪一段）：commitSegment 追加时自增的
+// segmentCounter 是「已入队」计数，串行队列下会在第一段播放期间提前
+// 跳到下一段；消费方（AvatarStage）拿它当换段信号会提早用上一段的
+// 时长重新规划。段间空隙为 0，progress.duration > 0 的门会自然跳过。
+let currentSegmentId = 0;
+
+export function getPlaybackGeneration(): number {
+  return playbackGeneration;
+}
+
+export interface PlaybackProgress {
+  /** 每次 stopSpeaking 递增；采样方用它丢弃旧计划。 */
+  generation: number;
+  /** 每个追加的音频段递增；段切换时重新规划。 */
+  segmentId: number;
+  /** 当前段的播放位置（秒）；无活跃段时为 0。 */
+  currentTime: number;
+  /** 当前段时长（秒）；metadata 未知时为 0。 */
+  duration: number;
+  /** 无活跃段或当前段已播完（段间空隙也视为 ended）。 */
+  ended: boolean;
+}
+
+/** 只读播放进度访问器：speech performance 适配器按真实音频时钟采样。 */
+export function getPlaybackProgress(): PlaybackProgress {
+  const audio = current;
+  const duration = audio?.duration ?? 0;
+  return {
+    generation: playbackGeneration,
+    segmentId: currentSegmentId,
+    currentTime: audio?.currentTime ?? 0,
+    duration: Number.isFinite(duration) ? duration : 0,
+    ended: audio === null || audio.ended,
+  };
+}
 
 // --- E8: lip level + speaking lifecycle -------------------------------------
 type LevelListener = (level: number) => void;
@@ -98,17 +144,18 @@ function runEnvelopeLoop(): void {
 }
 
 export function stopSpeaking(): void {
+  playbackGeneration += 1;
+  // 只推进「取消 pending 里的段」这一件事：正在播放那一段的 pause、置空
+  // current / currentSegmentId、断开 analyser 都在它自己的 cleanup 里，
+  // 这里再写一遍就是两条互相覆盖的停止路径，将来删掉哪一条都会漏停。
   pending.splice(0).forEach((cancel) => cancel());
-  if (current) {
-    current.pause();
-    current = null;
-  }
   stopEnvelopeLoop();
   setSpeaking(false);
 }
 
+/** 尚未结算的段数：含正在播放的一段，扣掉它才是「待播」队列长度。 */
 export function utteranceQueueLength(): number {
-  return pending.length;
+  return Math.max(0, pending.length - (current ? 1 : 0));
 }
 
 function wavFromPcm(pcm: Uint8Array, sampleRate: number): Blob {
@@ -136,8 +183,22 @@ function wavFromPcm(pcm: Uint8Array, sampleRate: number): Blob {
 
 export async function playPcmAudio(base64: string, sampleRate: number): Promise<void> {
   stopSpeaking();
-  await appendUtterance(base64, sampleRate);
-  return new Promise((resolve) => pending.push(resolve));
+  let settle!: () => void;
+  // 播放完成的信号：自然播完（onended/onerror）、被 stopSpeaking 取代、
+  // generation fence 作废，三条路都在 cleanup 里结算。调用方（如语音气泡
+  // 的播放按钮）靠它复位「播放中」，缺了自然播完这一条按钮会永久卡住。
+  // append* 本身 reject（atob 失败等在注册 onSettled 之前）时也要结算，
+  // 否则 finished 悬空。
+  const finished = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  try {
+    await appendUtterance(base64, sampleRate, { onSettled: settle });
+  } catch (e) {
+    settle();
+    throw e;
+  }
+  return finished;
 }
 
 /**
@@ -146,17 +207,110 @@ export async function playPcmAudio(base64: string, sampleRate: number): Promise<
  * Play the encoded bytes as-is through the same element/lifecycle path so
  * barge-in and the speaking envelope keep working.
  */
-export async function playEncodedAudio(base64: string, mimeType = "audio/wav"): Promise<void> {
+export async function playEncodedAudio(
+  base64: string,
+  mimeType = "audio/wav",
+  options: { onSettled?: () => void; onError?: () => void } = {},
+): Promise<void> {
   stopSpeaking();
-  await appendEncodedUtterance(base64, mimeType);
-  return new Promise((resolve) => pending.push(resolve));
+  let settle!: () => void;
+  const finished = new Promise<void>((resolve) => {
+    settle = resolve;
+  });
+  try {
+    await appendEncodedUtterance(base64, mimeType, { onSettled: settle, onError: options.onError });
+  } catch (e) {
+    settle();
+    options.onError?.();
+    throw e;
+  }
+  return finished;
 }
 
 /**
- * Queue one segment without cutting the currently playing one (11.7). The
- * returned promise resolves when this segment finishes; the last segment's
- * promise doubles as the queue-drain signal. stopSpeaking() both stops
- * playback and cancels every queued resolve.
+ * 两个 append* 共享的段生命周期（注册/自移除/结算/fence 校验一体）。
+ * 上一段还在播时追加下一段会把 current 换成自己，因此任何取消路径都要
+ * 让本段静音（pause + revoke），否则显式停止后旧音频仍在响。
+ * 返回的 Promise 在 play() 启动时 resolve；播放结束只能靠 options.onSettled
+ * （自然播完 / onerror / 被 stopSpeaking 取代 / generation fence 作废，
+ * 四种结果都会调用且只用于通知）。
+ */
+async function commitSegment(
+  audio: HTMLAudioElement,
+  url: string,
+  options: { onSettled?: () => void; onError?: () => void } = {},
+): Promise<void> {
+  segmentCounter += 1;
+  const generation = playbackGeneration;
+  // 幂等结算：onended / onerror / stopSpeaking / fence 四条路径都可能到达
+  // cleanup，pause/revoke/onSettled 只允许发生一次。
+  let settled = false;
+  let settleSegment: () => void = () => {};
+  // 串行队列：本段必须等上一段完全结算（自然播完/被停）才接管 current——
+  // 否则 play() 启动即 resolve 的契约会让调用方立刻追加下一段，多段叠音、
+  // 口型采样错位。等待期间被 stopSpeaking 停掉 → generation 变化 → 本段
+  // 整体作废（cleanup 在 fence 检查处执行）。
+  const previousSettled = currentSettled;
+  const segmentSettled = new Promise<void>((resolve) => {
+    settleSegment = resolve;
+  });
+  currentSettled = segmentSettled;
+  const cleanup = () => {
+    if (settled) return;
+    settled = true;
+    audio.pause();
+    detachAnalyserSource?.();
+    URL.revokeObjectURL(url);
+    if (current === audio) { current = null; currentSegmentId = 0; }
+    const index = pending.indexOf(done);
+    if (index >= 0) pending.splice(index, 1);
+    if (!pending.length && !current) {
+      stopEnvelopeLoop();
+      setSpeaking(false);
+    }
+    settleSegment();
+    options.onSettled?.();
+  };
+  const done = () => {
+    cleanup();
+  };
+  audio.onended = done;
+  // media 元素的 error 事件有两种结局：play() 之前的加载失败让 play() 本身
+  // reject（调用方的 catch 接得住）；play() 成功启动之后的异步解码失败
+  // （流式后段损坏等）已经错过了 reject 的时机——onError 是那一种失败的
+  // 唯一上报面。stopSpeaking / generation fence 走 done，不算错误。
+  audio.onerror = () => {
+    cleanup();
+    options.onError?.();
+  };
+  pending.push(done);
+  await previousSettled;
+  if (generation !== playbackGeneration) {
+    cleanup();
+    return;
+  }
+  current = audio;
+  currentSegmentId = segmentCounter;
+  try {
+    attachAnalyser(audio);
+    // generation fence：attach/play 期间发生的 stopSpeaking 使本段作废，
+    // 迟到的音频不得在静音/新回合之后启动播放。
+    if (generation !== playbackGeneration) { cleanup(); return; }
+    await audio.play();
+    if (generation !== playbackGeneration) { cleanup(); return; }
+    setSpeaking(true);
+    runEnvelopeLoop();
+  } catch (e) {
+    cleanup();
+    throw e;
+  }
+}
+
+/**
+ * Play one already-encoded audio segment (Omni turns deliver complete WAV
+ * files — no second container header; the chat bubble's 播放 button uses this
+ * too). The returned promise resolves when `play()` STARTS, not when playback
+ * ends; `options.onSettled` is the only completion signal.
  *
  * E8: the element is routed through a shared AudioContext + AnalyserNode so
  * the RMS envelope can drive the lip level. If the context cannot start
@@ -166,88 +320,58 @@ export async function playEncodedAudio(base64: string, mimeType = "audio/wav"): 
 export async function appendEncodedUtterance(
   base64: string,
   mimeType: string,
+  options: { onSettled?: () => void; onError?: () => void } = {},
 ): Promise<void> {
-  // Identical lifecycle to appendUtterance; only the container differs —
-  // these bytes are already a complete audio file, no WAV header to add.
   const binary = atob(base64);
   const bytes = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
   const url = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
   const audio = new Audio(url);
-  current = audio;
-  const cleanup = () => {
-    URL.revokeObjectURL(url);
-    if (current === audio) current = null;
-    const index = pending.indexOf(done);
-    if (index >= 0) pending.splice(index, 1);
-    if (!pending.length && !current) {
-      stopEnvelopeLoop();
-      setSpeaking(false);
-    }
-  };
-  const done = () => {
-    cleanup();
-  };
-  audio.onended = done;
-  audio.onerror = done;
-  pending.push(done);
-  try {
-    await attachAnalyser(audio);
-    await audio.play();
-    setSpeaking(true);
-    runEnvelopeLoop();
-  } catch (e) {
-    cleanup();
-    throw e;
-  }
+  return commitSegment(audio, url, options);
 }
 
-export async function appendUtterance(base64: string, sampleRate: number): Promise<void> {
+/**
+ * Queue one PCM segment (16-bit mono), wrapped into a WAV container here.
+ * The returned promise resolves when `play()` STARTS, not when playback ends;
+ * `options.onSettled` is the only completion signal.
+ */
+export async function appendUtterance(
+  base64: string,
+  sampleRate: number,
+  options: { onSettled?: () => void; onError?: () => void } = {},
+): Promise<void> {
   const binary = atob(base64);
   const pcm = new Uint8Array(binary.length);
   for (let i = 0; i < binary.length; i++) pcm[i] = binary.charCodeAt(i);
   const url = URL.createObjectURL(wavFromPcm(pcm, sampleRate > 0 ? sampleRate : 24000));
   const audio = new Audio(url);
-  current = audio;
-  const cleanup = () => {
-    URL.revokeObjectURL(url);
-    if (current === audio) current = null;
-    const index = pending.indexOf(done);
-    if (index >= 0) pending.splice(index, 1);
-    if (!pending.length && !current) {
-      stopEnvelopeLoop();
-      setSpeaking(false);
-    }
-  };
-  const done = () => {
-    cleanup();
-  };
-  audio.onended = done;
-  audio.onerror = done;
-  pending.push(done);
-  try {
-    await attachAnalyser(audio);
-    await audio.play();
-    setSpeaking(true);
-    runEnvelopeLoop();
-  } catch (e) {
-    cleanup();
-    throw e;
-  }
+  return commitSegment(audio, url, options);
 }
 
-async function attachAnalyser(audio: HTMLAudioElement): Promise<void> {
+function attachAnalyser(audio: HTMLAudioElement): void {
   try {
     if (!audioCtx) audioCtx = new AudioContext();
-    if (audioCtx.state === "suspended") await audioCtx.resume();
+    // 自动播放策略下 resume() 可能长期 pending（直到用户手势）：不能阻塞
+    // 播放与结算——触发后立刻降级，元素单独出声（fail-open，口型先缺着）。
+    if (audioCtx.state === "suspended") {
+      void audioCtx.resume().catch(() => {});
+    }
     if (audioCtx.state !== "running") return; // autoplay policy: play without lips
     if (!analyser) {
       analyser = audioCtx.createAnalyser();
       analyser.fftSize = 1024;
       analyser.connect(audioCtx.destination);
     }
+    // 上一段的清理若因异常路径没走到（stop 之后又 attach 新段），旧的
+    // MediaElementSource 会一直挂在共享 AnalyserNode 上与新段同时出声。
+    detachAnalyserSource?.();
     const source = audioCtx.createMediaElementSource(audio);
     source.connect(analyser);
+    // 音频图节点随段数累积会让长通话内存/节点膨胀：cleanup 断开本段的源。
+    detachAnalyserSource = () => {
+      try { source.disconnect(); } catch { /* already disconnected */ }
+      detachAnalyserSource = null;
+    };
   } catch {
     // Routing failure must not silence her: the element still plays alone.
   }

@@ -2,13 +2,18 @@ import type { AvatarRenderer, PresentationState } from "./types";
 
 import { faceShape } from "./moodFace";
 
+// 占位渲染器按面形上色（G8）。四个新形状各有自己的颜色，否则 canvas 上它们
+// 与 smile/frown 完全一样——那正是「新情绪没有视觉区分」这一条本身。
 const COLOR: Record<string, string> = {
   neutral: "#f2d0b0",
-  happy: "#f7c6a0",
-  sad: "#d8c4b8",
+  smile: "#f7c6a0",
+  frown: "#d8c4b8",
   surprised: "#f0c8b4",
   thinking: "#e8d4c0",
-  listening: "#f4d2b8",
+  grin: "#ffbf8a",
+  laugh: "#f9b489",
+  puzzled: "#d9cfe0",
+  bashful: "#f0c4c8",
 };
 
 /**
@@ -87,7 +92,7 @@ export class StubAvatarRenderer implements AvatarRenderer {
     ctx.rotate(tilt);
 
     // face
-    ctx.fillStyle = COLOR[s.emotion] ?? COLOR.neutral;
+    ctx.fillStyle = COLOR[face] ?? COLOR.neutral;
     ctx.beginPath();
     ctx.ellipse(0, 0, r * 0.9, r, 0, 0, Math.PI * 2);
     ctx.fill();
@@ -124,12 +129,16 @@ export class StubAvatarRenderer implements AvatarRenderer {
     ctx.strokeStyle = "#3d2e24";
     ctx.lineWidth = 3;
     ctx.beginPath();
-    const browLift = face === "surprised" ? -6 : 0;
+    // G8: 眉毛也按形状分开。困惑是一边抬一边压（不对称才是困惑的样子），
+    // 窘迫是两边一起压低。
+    const browLift = face === "surprised" || face === "puzzled" || face === "grin" ? -6 : 0;
     const browFrown = face === "frown" ? 4 : 0;
-    ctx.moveTo(-eyeDX - 12, eyeY - 18 + browLift + browFrown);
-    ctx.lineTo(-eyeDX + 12, eyeY - 20 + browLift);
-    ctx.moveTo(eyeDX - 12, eyeY - 20 + browLift);
-    ctx.lineTo(eyeDX + 12, eyeY - 18 + browLift + browFrown);
+    const browAsym = face === "puzzled" ? 5 : 0;
+    const browDown = face === "bashful" ? 5 : 0;
+    ctx.moveTo(-eyeDX - 12, eyeY - 18 + browLift + browFrown + browAsym + browDown);
+    ctx.lineTo(-eyeDX + 12, eyeY - 20 + browLift + browDown);
+    ctx.moveTo(eyeDX - 12, eyeY - 20 + browLift + browDown);
+    ctx.lineTo(eyeDX + 12, eyeY - 18 + browLift + browFrown + browDown);
     ctx.stroke();
 
     // mouth — E8 merge rule: playback level (this.lipLevel, driven by the
@@ -140,18 +149,31 @@ export class StubAvatarRenderer implements AvatarRenderer {
     const lip = Math.max(this.lipLevel, semantic);
     // P-319/P-324: `face` is computed once at the top of draw() from the shared rule,
     // so the mouth, eyes, brows and dots can never disagree about what she feels.
-    const smile = face === "smile" ? 1 : 0;
-    const frown = face === "frown" ? 1 : 0;
+    // G8: 四个新形状不再共用 smile/frown 的嘴形。嘴角弧度与张口程度各自不同，
+    // 否则 canvas 上「兴奋」与「高兴」画出来一模一样。
+    const smile = face === "smile" || face === "grin" || face === "laugh" ? 1 : 0;
+    const frown = face === "frown" || face === "puzzled" ? 1 : 0;
+    const wide = face === "grin" || face === "laugh" ? 1 : 0;
     ctx.strokeStyle = "#6b3a2e";
     ctx.lineWidth = 3;
     ctx.beginPath();
     const my = r * 0.35;
-    if (lip > 0.05) {
+    if (wide && lip <= 0.05) {
+      // 兴奋与好笑：张着的嘴（不说话时也张着）。
+      ctx.fillStyle = "#6b3a2e";
+      ctx.ellipse(0, my, r * 0.2, r * 0.16, 0, 0, Math.PI * 2);
+      ctx.fill();
+    } else if (lip > 0.05) {
       ctx.fillStyle = "#6b3a2e";
       ctx.ellipse(0, my, r * 0.18, r * 0.12 * (0.3 + lip), 0, 0, Math.PI * 2);
       ctx.fill();
     } else if (smile) {
       ctx.arc(0, my - 8, r * 0.22, 0.15 * Math.PI, 0.85 * Math.PI);
+      ctx.stroke();
+    } else if (face === "bashful") {
+      // 窘迫：一条很短很紧的嘴，配合下方压低的眉毛。
+      ctx.moveTo(-r * 0.07, my + 2);
+      ctx.lineTo(r * 0.07, my + 2);
       ctx.stroke();
     } else if (frown) {
       ctx.arc(0, my + 16, r * 0.2, 1.15 * Math.PI, 1.85 * Math.PI);

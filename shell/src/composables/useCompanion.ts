@@ -1,6 +1,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { computed, onMounted, onUnmounted, ref, watch } from "vue";
-import { appendUtterance, clearUtterances, playEncodedAudio, stopSpeaking } from "../audio/speak";
+import { appendUtterance, clearUtterances, getPlaybackGeneration, isSpeaking, playEncodedAudio, stopSpeaking } from "../audio/speak";
+import { VadGate, computeRms } from "../audio/vad";
 import { stripInjectedFences } from "../security/fence";
 import { describeCoreError, describeRunError } from "../lib/coreErrorText";
 import { describeTechnicalFailure } from "../lib/userFacingError";
@@ -124,6 +125,11 @@ export type ChatMessage = {
   initiative_relates_to_text?: string | null;
   initiative_expires_at?: string | null;
   initiative_wanted_outcome?: string | null;
+  // 话语台账（0041）：这句话是怎么到达人的。text 是打字；voice 是她这一回合
+  // 带回了语音（omni 终帧），call 是语音通话里说的话。缺省当 text。
+  modality?: string | null;
+  // 这条消息引用的对象仓资产（字节不在消息行里）。有它才画得出「说了什么」。
+  media_assets?: { asset_id?: string; object_key?: string; media_type?: string }[] | null;
 };
 type Reply = { type: string; payload: Record<string, unknown>; reply_to?: string; seq?: number };
 export type StepEvent = {
@@ -171,6 +177,28 @@ export type InitiativeCandidate = {
 // The gate's word per candidate, decided by Core (initiative.arbitrate):
 // cooldown / quiet hours / daily budget live there, never here.
 export type InitiativeVerdict = { allowed: boolean; reason: string };
+
+/**
+ * Why she has not spoken today (P-244), decided by Core.
+ *
+ * The panel could only ever show what she SAID, so "she said nothing" had no
+ * surface: an empty candidate list means everything and therefore nothing.
+ * ``last`` is null when she has not declined yet today.
+ */
+export type InitiativeSilence = {
+  day: string;
+  recorded_day: string | null;
+  reasons: { reason: string; count: number }[];
+  last: { reason: string; at: string; since?: string; trigger?: string | null } | null;
+  spoken_today: number;
+};
+
+/** 只记录模式下「她本会说什么」的一条（Super-agent record-only 借题）。 */
+export type InitiativeWould = {
+  at: string;
+  initiative_id: string;
+  line: string;
+};
 
 /** One line of her own words from the private space (P-33). */
 // One of our memes (shared-culture §2). The person declares one with
@@ -364,6 +392,44 @@ export const initiativeReasonText = (reason: string) =>
     state: "时机还没到",
   })[reason] ?? "时机还没到";
 
+/**
+ * Why she has not said anything today (P-244), in a person's words.
+ *
+ * A SEPARATE table from ``initiativeReasonText`` on purpose: that one explains a
+ * verdict about a candidate that EXISTS, this one explains why none was picked
+ * at all. They share only the word "cooldown", and merging them would let the
+ * one's fallback quietly answer for the other -- exactly why the fallback here
+ * says the honest generic thing rather than an invented specific one.
+ *
+ * Keys mirror sora.application.initiative_speaker.InitiativeSpeaker
+ * .SILENCE_REASONS; a missing key must not crash a panel, hence the fallback.
+ */
+export const initiativeSilenceText = (reason: string) =>
+  ({
+    daily_cap: "今天说得已经够多",
+    cooldown: "刚说过，先缓一缓",
+    no_entry: "这个时候她没有想说的话",
+    signal_window: "时机不对",
+    hour_window: "这个点她不开口",
+    empty_variant: "这句话还没备好",
+    episode_spoken: "这件事已经说过了",
+    no_user_message: "你还没开过口",
+    busy: "她正忙着",
+    no_stage: "你们还没熟到这个份上",
+    no_trigger: "这一刻没有理由开口",
+    repeat: "这句话最近说过了",
+    user_valley: "这个点你在休息",
+    user_busy: "你说你在忙",
+    user_away: "你说你离开了",
+    record_only: "只记录，没有开口",
+    off: "她把主动开口关上了",
+    rejudged_out: "这句话这会儿不合适",
+    cap_recheck: "今天说得已经够多",
+    programme_break: "这一段在休息",
+    filtered: "这句话不该被听见，她收回了",
+    hour_cap: "这一小时的额度用完了",
+  })[reason] ?? "她选择先安静";
+
 export interface UserFact {
   id: string;
   predicate: string;
@@ -372,7 +438,13 @@ export interface UserFact {
   updated_at: string;
 }
 
-export function useCompanion(surface: "main" | "float" = "main") {
+export function useCompanion(
+  surface: "main" | "float" | "overlay" = "main",
+  // 自动朗读的所有权。默认归主窗；桌面陪伴模式下原生 body primary 切到浮窗，
+  // 调用方把「这个窗口当前可见」作为所有权交进来。
+  options: { isVoiceOwner?: () => boolean } = {},
+) {
+  const isVoiceOwner = options.isVoiceOwner ?? (() => surface === "main");
   const status = ref<CoreStatus | null>(null);
   // P-07 (measured 2026-10-19): when the default WebView2 profile dir is not writable
   // the shell points WebView2 at <data_root>/webview so a window exists at all. That
@@ -398,6 +470,8 @@ export function useCompanion(surface: "main" | "float" = "main") {
   const health = ref<Health | null>(null);
   const onboarding = ref<Onboarding | null>(null);
   const presentation = ref<PresentationState | null>(null);
+  // 三档天气（Starlit 借题）：Core 的 emotion.get 给出档位，壳只渲染，不自行推导。
+  const moodWeather = ref<{ band: string; label: string } | null>(null);
   const wsState = ref("idle");
   const error = ref("");
   // Goals (11.5): Core has had propose -> accept -> explain over IPC for a long
@@ -871,6 +945,25 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     }
   }
 
+  /// 对象仓里的一段字节（asset.get）。历史里的一条语音/图片只有引用，
+  /// 没有这个读口就永远打不开。返回 base64 与 mime，由调用方决定怎么用。
+  async function readAsset(objectKey: string): Promise<{ data: string; mediaType: string }> {
+    const reply = await send("asset.get", { object_key: objectKey }, ["asset.state"]);
+    const data = String(reply.payload.data_base64 ?? "");
+    if (!data) {
+      // Core 在取不到时回 error envelope（asset_error / not_found），走到
+      // 这里的空 data 是载荷形状异常——fail-fast 让气泡显示失败提示，
+      // 不许渲染成静默的坏图或静音。
+      throw new Error("这份内容已经取不回来了");
+    }
+    return {
+      data,
+      // Core 恒定回传 media_type（未记录时回落 octet-stream）；缺字段时的
+      // 兜底用中性值，猜成 audio/wav 会把图片标成音频。
+      mediaType: String(reply.payload.media_type ?? "application/octet-stream"),
+    };
+  }
+
   // Her diary (audit G-09). Core owns the once-a-day rule; the shell mirrors
   // what it answers. Two reads because "today" and "before" are two questions:
   // today's page may not exist while older pages do, and an empty day is
@@ -959,10 +1052,22 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // nothing afterwards, so the person who answered it had no trace -- the same
   // defect class as a goal that disappears when it is finished.
   const initiativeDecided = ref<InitiativeCandidate[]>([]);
+  // Why she stayed quiet today (P-244): a pure projection Core computes from
+  // the same row that counts what she said.
+  const initiativeSilence = ref<InitiativeSilence | null>(null);
+  // 开口模式与「本会说什么」：模式归 Core（app_meta 持久化），壳只读写。
+  const initiativeMode = ref<string>("speak");
+  const initiativeWould = ref<InitiativeWould[]>([]);
   const initiativeVerdicts = ref<Record<string, InitiativeVerdict>>({});
-  const initiativeBusy = ref(false);
+  // 两把小锁替代一把大锁：模式切换（mode.set + 重读）与候选采纳
+// （shareThought + decide + 重读）是两条互不冲突的写路径——共用一把锁
+// 会让用户在切模式时点「采纳」被静默忽略（反之亦然）。refreshInitiatives
+// 由两条路径各自 await，靠一个只增的 token 让最新那次读取写回：并发重读
+// 不会互相覆盖，较早发出、携带旧口径的回包也不会盖住新模式。
+const modeBusy = ref(false);
+const decideBusy = ref(false);
+const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
   const initiativeError = ref("");
-  let initiativeRefreshing = false;
 
   // §A3 life snapshot pump: Core pushes the life-state cluster when it
   // CHANGES (phase flip, stage move, interests digest); a stable state emits
@@ -1020,30 +1125,59 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     initiativeVerdicts.value = next;
   }
 
+  // 与 refreshGoals 同一条纪律：只让最新一次读取写回。切换开口模式会连发两次
+  // 读（命令回包与广播），较早那次携带的是切换前的口径，先发后到就会把界面
+  // 高亮改回旧模式，而 Core 里存的已经是新模式。
+  let initiativesRefreshToken = 0;
+
   async function refreshInitiatives() {
-    if (!authed.value || initiativeRefreshing) return;
-    initiativeRefreshing = true;
-    initiativeBusy.value = true;
+    if (!authed.value) return;
+    const token = ++initiativesRefreshToken;
     initiativeError.value = "";
     try {
       const reply = await send("initiative.list", {}, ["initiative.state"]);
+      if (token !== initiativesRefreshToken) return;
       initiativeCandidates.value =
         (reply.payload.candidates as InitiativeCandidate[] | undefined) ?? [];
       initiativeDecided.value =
         (reply.payload.decided as InitiativeCandidate[] | undefined) ?? [];
+      initiativeSilence.value =
+        (reply.payload.silence as InitiativeSilence | undefined) ?? null;
+      initiativeMode.value = (reply.payload.mode as string | undefined) ?? "speak";
+      initiativeWould.value = (reply.payload.would as InitiativeWould[] | undefined) ?? [];
       await arbitrateInitiatives(initiativeCandidates.value);
     } catch (cause) {
       // The decision surface says its failures out loud: a stale list is not
       // an honest answer when the user is about to accept or dismiss.
+      if (token === initiativesRefreshToken) initiativeError.value = String(cause);
+    }
+  }
+
+  async function setInitiativeMode(mode: string) {
+    // 重入门：请求飞行期间连点会让多次 mode.set 并发写 app_meta，后发
+    // 先落库时界面高亮会与持久化值相反。只拦模式切换自身，不拦采纳。
+    if (modeBusy.value) return;
+    modeBusy.value = true;
+    try {
+      const reply = await send("initiative.mode.set", { mode }, ["initiative.state"]);
+      initiativeMode.value = (reply.payload.mode as string | undefined) ?? mode;
+      initiativeWould.value =
+        (reply.payload.would as InitiativeWould[] | undefined) ?? initiativeWould.value;
+      initiativeError.value = "";
+      // 模式变了，沉默原因/候选由 Core 按新模式重算：不重读就会停留在
+      // 旧模式的话（例如仍写着「只记录，没有开口」）。
+      await refreshInitiatives();
+    } catch (cause) {
       initiativeError.value = String(cause);
     } finally {
-      initiativeRefreshing = false;
-      initiativeBusy.value = false;
+      modeBusy.value = false;
     }
   }
 
   async function decideInitiative(candidateId: string, accept: boolean) {
-    initiativeBusy.value = true;
+    // 采纳重入门：同一条候选的连点会让 decide 并发写；只拦采纳自身。
+    if (decideBusy.value) return;
+    decideBusy.value = true;
     initiativeError.value = "";
     try {
       // She proposed to tell you something: accepting it IS what lets the line
@@ -1069,7 +1203,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // the store disagrees with.
       void refreshInitiatives();
     } finally {
-      initiativeBusy.value = false;
+      decideBusy.value = false;
     }
   }
 
@@ -1363,6 +1497,9 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   const voiceMuted = ref(localStorage.getItem("sora.voice.muted") === "1");
   const ttsState = computed(() => health.value?.providers.tts ?? "");
   const voiceReady = computed(() => ttsState.value === "configured");
+  // 免按键要的是转写档位，与朗读档位是两件事：只配了 TTS 的机器能听她说，
+  // 但听不见你说话。
+  const asrReady = computed(() => (health.value?.providers.asr ?? "") === "configured");
   function setVoiceMuted(muted: boolean) {
     voiceMuted.value = muted;
     localStorage.setItem("sora.voice.muted", muted ? "1" : "0");
@@ -1375,8 +1512,15 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // The run whose last spoken bubble is still queued: bubbles of the same
   // turn append instead of clearing (a turn may arrive as several messages).
   let lastSpokenRunId: string | null = null;
+  // Core-driven streaming speech (R1): frames arrive per sentence, in order, and
+  // all belong to one run. A new run supersedes whatever is left of the old queue.
+  let audioRunId: string | null = null;
   function markHistorySpoken() {
-    for (const m of messages.value) if (m.role === "assistant") spoken.add(m.id);
+    // 只标已完成的那几条：把还在 streaming 的回复也标上，等于替另一扇窗决定
+    // 「这条已经读过了」——交接发生时它还没有文本，完成后两个实例都不会再读。
+    for (const m of messages.value) {
+      if (m.role === "assistant" && m.status === "complete") spoken.add(m.id);
+    }
   }
   // 11.6: vault lifecycle. Status comes from Core; locking is a Core decision
   // (lock screen/sleep also lock it from the Rust side), never a local flag.
@@ -1437,8 +1581,28 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     (m) => m.role === "assistant" && m.status === "complete" && !spoken.has(m.id),
   )?.id ?? "");
   watch(
-    () => `${ttsState.value}|${voiceMuted.value}|${nextSpeakableId.value}`,
-    () => {
+    () =>
+      // 所有权在键里：isVoiceOwner 读的是 useBodySurface 的 active ref，
+      // 放进 watch 源里 Vue 会把它一并追踪。否则两个窗口都隐藏时完成的
+      // 一条消息，两边的所有权门都直接 return，之后用户再打开任一窗口，
+      // 其余依赖都没变、这条消息永远不会被朗读（静默漏读）。
+      `${ttsState.value}|${voiceMuted.value}|${nextSpeakableId.value}|${
+        isVoiceOwner() ? "owner" : "guest"
+      }`,
+    (key, previousKey) => {
+      // 语音所有权：主窗与浮窗各有一个 useCompanion 实例，两者都会收到同一条
+      // 完成广播；两个实例同时朗读会让同一句话被合成并播放两次。所有权跟随
+      // 原生 body primary：当前可见的那个窗口朗读，两个窗口都隐藏时没有声音。
+      // 手动语音输入由用户自己发起，不受此门。
+      //
+      // 所有权交接（guest → owner）：两个实例的 spoken 互不共享，另一扇窗
+      // 可能已经朗读过当前待读的那条——先把手头历史标成已读，避免切换
+      // 窗口时同一句话被重新合成播放。代价是两窗都隐藏时完成的消息不再
+      // 被补读，与「都隐藏时没有声音」是同一口径。
+      const becameOwner =
+        key.endsWith("|owner") && !(previousKey ?? "").endsWith("|owner");
+      if (becameOwner) markHistorySpoken();
+      if (!isVoiceOwner()) return;
       if (!voiceReady.value || voiceMuted.value || !authed.value) return;
       const done = messages.value.find(
         (m) => m.role === "assistant" && m.status === "complete" && !spoken.has(m.id),
@@ -1543,6 +1707,10 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     if (typeof reply.seq === "number" && reply.seq > lastSeq) lastSeq = reply.seq;
     if (reply.type === "onboarding.state") onboarding.value = p as unknown as Onboarding;
     else if (reply.type === "presentation.state") presentation.value = p as unknown as PresentationState;
+    else if (reply.type === "emotion.state") {
+      const weather = (p as { weather?: { band: string; label: string } | null }).weather;
+      moodWeather.value = weather ?? null;
+    }
     else if (reply.type === "core.snapshot_state" || reply.type === "conversation.history_state") {
       // A reloaded history carries the failed turn's reason (Core joins the run's
       // error into the message), so the sentence survives a restart. Without it a
@@ -1633,6 +1801,11 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         // success-path end of the run, so the message stops streaming here.
         if (p.done) {
           message.status = "complete";
+          // Core already owns this turn's voice (speech: "core"): the frames come
+          // through voice.audio, so the chained watcher must not synthesize the
+          // same sentence a second time. The flag rides the terminal delta because
+          // a bubble can complete BEFORE its audio finishes synthesizing.
+          if (p.speech === "core") spoken.add(message.id);
           // Core's own stamp for this message (P-57). Without it the bubble
           // kept the moment the event ARRIVED, while the reloaded history
           // showed the row's created_at -- so the time on a message changed
@@ -1642,12 +1815,16 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
           // Omni turn (stage 1): speech already exists — play it directly and
           // mark the message spoken so the chained-TTS watcher never fires
           // (voice-architecture §2.2: one speech authority per turn).
+          // conversation.delta 是广播给每个已认证窗口的：这里必须同过所有权
+          // 门，否则自动朗读被门住了、omni 终帧却仍然两窗齐播。
           const audio = p.audio_base64 as string | undefined;
           if (typeof audio === "string" && audio) {
             spoken.add(message.id);
             // The bytes are already a complete WAV file (the request asked for
             // wav) — play them as-is, no second container header.
-            void playEncodedAudio(audio, "audio/wav").catch(() => { /* audio is best-effort */ });
+            if (isVoiceOwner()) {
+              void playEncodedAudio(audio, "audio/wav").catch(() => { /* audio is best-effort */ });
+            }
           }
         }
         syncActiveRun();
@@ -1677,6 +1854,12 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         // ``deferred`` rows are waiting, not an event: the shell renders a
         // parked user message exactly like a sent one.
         const stamped = (p as unknown as { created_at?: string }).created_at;
+        // The assistant bubble announces its run before any of that run's audio is
+        // synthesized; recording it here is what lets voice.audio reject frames
+        // from an older, already-superseded turn.
+        if (p.role === "assistant" && p.status === "streaming" && typeof p.run_id === "string") {
+          audioRunId = p.run_id;
+        }
         if (message) {
           Object.assign(message, { content: incoming ?? message.content, status: p.status ?? message.status });
           // Core's stamp wins over the arrival time (P-57): the same source the
@@ -1689,6 +1872,12 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         // her private space in the same breath, so the card is there when she
         // has said it -- and the read is Core's answer, not a guess.
         if (p.status === "complete" || message?.status === "complete") {
+          // Same rule as the terminal delta above: a bubble Core will speak
+          // through voice.audio is marked here, so the watcher never re-synthesizes it.
+          if (p.speech === "core") {
+            const spokenId = (p.id as string) || message?.id;
+            if (spokenId) spoken.add(spokenId);
+          }
           void refreshInnerThoughts();
         }
       } else if (reply.type === "conversation.run_state") {
@@ -1793,6 +1982,27 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // text of a thought: the text only leaves through the gate. ONLY the
       // broadcast counts (same reason as the goal.state branch above).
       void refreshInnerThoughts();
+    } else if (reply.type === "voice.audio") {
+      // Core streamed one sentence of her reply (R1). Frames are ordered by Core's
+      // serial synthesizer, so appending is enough -- the player keeps its own
+      // generation token, and a barge-in drops the whole queue.
+      if (!isVoiceOwner() || voiceMuted.value) return;
+      const audio = typeof p.audio_base64 === "string" ? p.audio_base64 : "";
+      if (!audio) return;
+      const runId = typeof p.run_id === "string" ? p.run_id : "";
+      const messageId = typeof p.message_id === "string" ? p.message_id : "";
+      // A superseded turn's leftover frames must not open the queue again: once a
+      // newer run has announced itself, only its frames are accepted.
+      if (audioRunId && runId && runId !== audioRunId) return;
+      if (messageId) spoken.add(messageId);
+      if (runId !== audioRunId) {
+        audioRunId = runId;
+        queueToken = {};
+        lastSpokenRunId = runId || null;
+        clearUtterances();
+      }
+      const rate = typeof p.sample_rate === "number" ? p.sample_rate : 24000;
+      void appendUtterance(audio, rate);
     } else if (reply.type === "voice.state" && !reply.reply_to && (p as Record<string, unknown>).omni) {
       // Realtime session events: audio frames, transcripts, VAD, usage, errors.
       // Every one of them is a broadcast; the handler decides what to do with it.
@@ -1808,6 +2018,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // itself (memory/emotion/relationship belong to Core). Asking also keeps
       // "the person pinned an emotion" the one rule, on the side that owns it.
       void request("presentation.get");
+      void request("emotion.get");
     } else if (reply.type === "life.snapshot_changed") {
       // §A3: pushed only on change; never a command reply.
       lifeSnapshot.value = p as typeof lifeSnapshot.value;
@@ -1853,6 +2064,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
             void refreshLandmarks();
             void refreshRituals();
             void request("presentation.get");
+            void request("emotion.get");
             void request("core.snapshot", conversationId.value ? { conversation_id: conversationId.value } : {});
             void refreshVault();
             void refreshGoals();
@@ -1905,11 +2117,14 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   let mediaRecorder: MediaRecorder | null = null;
   let recordedChunks: BlobPart[] = [];
   let recordedMime = "audio/webm";
+  // 免按键模式下麦克风是长开的：录音器借用那一条流，收尾时不能把它关掉。
+  let mediaStreamOwned = true;
 
-  async function startTalk(): Promise<boolean> {
+  async function startTalk(providedStream?: MediaStream): Promise<boolean> {
     if (recording.value || transcribing.value || !authed.value) return false;
     try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStream = providedStream ?? await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamOwned = providedStream === undefined;
       recordedChunks = [];
       mediaRecorder = new MediaRecorder(mediaStream);
       mediaRecorder.ondataavailable = (event) => {
@@ -1938,8 +2153,10 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       recorder.onstop = () => resolve(new Blob(recordedChunks, { type: recordedMime }));
       recorder.stop();
     });
-    mediaStream?.getTracks().forEach((track) => track.stop());
+    // 只关自己打开的那条流：免按键时这条是长开的监听流，关掉它整段免按键就哑了。
+    if (mediaStreamOwned) mediaStream?.getTracks().forEach((track) => track.stop());
     mediaStream = null;
+    mediaStreamOwned = true;
     mediaRecorder = null;
     recording.value = false;
     if (clip.size === 0) return false;
@@ -1981,6 +2198,96 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     transcribing.value = false;
   }
 
+
+  // --- R2b: 免按键（本地断句，自动一轮） ---
+  //
+  // 麦克风长开，本地把电平判成「一句开始 / 一句结束」，结束就自动停录、转写、
+  // 当成一次普通文本回合发出去。录音与转写复用 startTalk/stopTalkAndSend，
+  // 所以按键与免按键走的是同一条链路，不会出现只有一条路被修过的情况。
+  const handsFree = ref(localStorage.getItem("sora.voice.handsFree") === "1");
+  let vadStream: MediaStream | null = null;
+  let vadCtx: AudioContext | null = null;
+  let vadNode: ScriptProcessorNode | null = null;
+  let vadGate: VadGate | null = null;
+
+  function stopHandsFree(flush = false): void {
+    const gate = vadGate;
+    const stream = vadStream;
+    const ctx = vadCtx;
+    const node = vadNode;
+    vadGate = null;
+    vadStream = null;
+    vadCtx = null;
+    vadNode = null;
+    node?.disconnect();
+    const teardown = () => {
+      stream?.getTracks().forEach((track) => track.stop());
+      void ctx?.close().catch(() => {});
+    };
+    // 用户亲手关掉时，先把还没闭合的那一句交出去再关设备；进程退出或出错
+    // 时没有收尾的必要，直接关。
+    if (flush && gate?.finish() === "speech_stopped" && recording.value) {
+      void stopTalkAndSend().finally(teardown);
+      return;
+    }
+    teardown();
+  }
+
+  async function startHandsFree(): Promise<boolean> {
+    if (vadCtx) return true;
+    if (!authed.value || !asrReady.value) return false;
+    try {
+      vadStream = await navigator.mediaDevices.getUserMedia({
+        audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+      vadCtx = new AudioContext();
+      const source = vadCtx.createMediaStreamSource(vadStream);
+      vadNode = vadCtx.createScriptProcessor(1024, 1, 1);
+      vadGate = new VadGate();
+      vadNode.onaudioprocess = (event) => {
+        const gate = vadGate;
+        const stream = vadStream;
+        if (!gate || !stream) return;
+        const edge = gate.update(computeRms(event.inputBuffer.getChannelData(0)), isSpeaking());
+        if (edge === "speech_started") {
+          if (!recording.value && !transcribing.value) void startTalk(stream);
+        } else if (edge === "speech_stopped") {
+          if (recording.value) void stopTalkAndSend();
+        }
+      };
+      // ScriptProcessor 只有接上 destination 才会跑；静音增益节点让它跑起来又不回声。
+      const mute = vadCtx.createGain();
+      mute.gain.value = 0;
+      source.connect(vadNode);
+      vadNode.connect(mute);
+      mute.connect(vadCtx.destination);
+      return true;
+    } catch (e) {
+      error.value = describeTechnicalFailure("无法打开麦克风", e);
+      stopHandsFree();
+      return false;
+    }
+  }
+
+  async function setHandsFree(on: boolean): Promise<void> {
+    if (!on) {
+      handsFree.value = false;
+      localStorage.setItem("sora.voice.handsFree", "0");
+      stopHandsFree(true);
+      return;
+    }
+    // 没配识别就明说，不要把开关留在「开」的假状态上：那会让人以为她在听。
+    if (!asrReady.value) {
+      handsFree.value = false;
+      localStorage.setItem("sora.voice.handsFree", "0");
+      error.value = "还没有配置语音识别，免按键用不了。";
+      return;
+    }
+    handsFree.value = true;
+    localStorage.setItem("sora.voice.handsFree", "1");
+    await startHandsFree();
+  }
+
   /**
    * One utterance queue per assistant message: clear then play in order.
    * Bubbles of the same run pass append=true so the queue keeps going (it is
@@ -1997,6 +2304,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     append = false,
   ): Promise<void> {
     const myToken = queueToken;
+    const startGeneration = getPlaybackGeneration();
     try {
       const reply = await send(
         "voice.speak",
@@ -2006,11 +2314,15 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       const payload = reply.payload as Record<string, unknown>;
       const segments = (payload.segments as Array<Record<string, unknown>>) ?? [];
       if (!segments.length) return;
-      // A newer queue supersedes this one (a fresh turn began mid-synthesis).
-      if (myToken !== queueToken) return;
+      // A newer queue supersedes this one (a fresh turn began mid-synthesis);
+      // a stop/mute during synthesis bumps the playback generation, so the
+      // late response is dropped here as well (P2, §17.2).
+      if (myToken !== queueToken || startGeneration !== getPlaybackGeneration()) return;
       if (!append) clearUtterances();
+      // clearUtterances 自身递增 generation；队列从这一刻重新计数。
+      const myGeneration = getPlaybackGeneration();
       for (const segment of segments) {
-        if (myToken !== queueToken) return;
+        if (myToken !== queueToken || myGeneration !== getPlaybackGeneration()) return;
         if (typeof segment.audio_base64 !== "string") continue;
         await appendUtterance(
           segment.audio_base64,
@@ -2122,6 +2434,9 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // does not notice how long the screen has been on.
   async function reportPresence() {
     if (!authed.value) return;
+    // 叠加层是抓取面，不是人面对的窗口：它不参与屏幕在场测量，否则同一段
+    // 时间会被两扇窗各记一次（Core 的 store 只认 main/float，未知名字会被拒）。
+    if (surface === "overlay") return;
     try { await request("presence.report", { window: surface, visible: document.visibilityState === "visible" }); }
     catch { /* presence is best-effort; it must never disturb a turn */ }
   }
@@ -2140,17 +2455,19 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   });
   onUnmounted(() => {
     disposed = true;
+    stopHandsFree();
     clearInterval(timer);
     clearInterval(presenceTimer);
     document.removeEventListener("visibilitychange", onVisibility);
     socket?.close();
     stopSpeaking();
   });
-  return { status, webviewNotice, health, onboarding, presentation, wsState, error, messages, conversationId, activeRunId, typingLine, awayLine,
+  return { status, webviewNotice, health, onboarding, presentation, moodWeather, wsState, error, messages, conversationId, activeRunId, typingLine, awayLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
     voiceMuted, voiceReady, ttsState, setVoiceMuted,
     vault, refreshVault, lockVault, unlockVault, startupBlocked, startupBlockReason,
     recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
+    handsFree, setHandsFree, asrReady,
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
@@ -2163,6 +2480,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   addCuriosity,
     curiositySweepAt, curiositySweepAdded,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
+    readAsset,
     diaryEntries, diaryToday, diaryError, refreshDiary,
     innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
     landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
@@ -2171,7 +2489,8 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
     skillLimits, skillLimitError, explainSkill,
     skillCompetence, skillCompetenceError, readSkillCompetence,
-    initiativeCandidates, initiativeDecided, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
+    initiativeCandidates, initiativeDecided, initiativeSilence, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
+    initiativeMode, initiativeWould, setInitiativeMode,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal,
     abandonGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,

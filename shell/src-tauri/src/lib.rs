@@ -8,6 +8,10 @@ use tauri::{
 };
 
 mod core_process;
+// 原生执行器通道（G1）：Core 监听 /desktop/ws，壳作为客户端连过去并执行动作。
+mod desktop_executor;
+#[cfg(windows)]
+mod desktop_native;
 
 use core_process::{CoreStatus, CoreSupervisor, WebviewDataDirNotice};
 
@@ -1623,9 +1627,12 @@ pub fn run() {
     }
     let supervisor = std::sync::Arc::new(Mutex::new(supervisor));
     spawn_session_watch(supervisor.clone());
+    // 原生执行器通道（G1）：Core 起来之后把这条连接建起来，断线自行退避重连。
+    // 通道没连上时 Core 侧的桌面动作整体不可见，工具面因此不会出现
+    // 「看得见但永远失败」的工具。
+    desktop_executor::spawn_channel(supervisor.clone());
 
     tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
         .manage(AppState {
             supervisor: Mutex::new(supervisor),
             body: Mutex::new(BodySurfaceState::default()),

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { CalendarClock, Heart } from "@lucide/vue";
+import { CalendarClock, Cloud, CloudRain, Heart, Sun } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 
 // companion-life-slice §1/§2: one quiet card for HER side of the
@@ -9,7 +9,43 @@ import type { SendFn } from "./SettingsPanel.vue";
 // It stays display-first; the only controls are the exception buttons below:
 // recording a fact (a leave, a late finish) is not an editor, and the card
 // still answers "她现在在干嘛、我们是什么关系".
-const props = defineProps<{ send: SendFn; authed: boolean; snapshot?: { life?: LifeStatus; stage?: string | null; needs?: NeedsView | null } | null }>();
+const props = defineProps<{ send: SendFn; authed: boolean; snapshot?: { life?: LifeStatus; stage?: string | null; needs?: NeedsView | null } | null; weather?: { band: string; label: string } | null }>();
+
+// 三档天气（Starlit 借题）：Core 给档位，这里只选图标与文案，不推导情绪。
+const weatherIcon = computed(() => {
+  if (props.weather?.band === "sunny") return Sun;
+  if (props.weather?.band === "rainy") return CloudRain;
+  return Cloud;
+});
+
+// 手动在场（Starlit 借题）：用户显式声明自己的状态，Core 持久化并据此让
+// 主动性退让。壳只读写声明，不猜测用户在不在电脑前。
+// 「还不知道」与「有空」是两件事：available/busy/away 是用户显式声明并
+// 持久化在 Core 的值，读取失败时假装「有空」等于替用户改声明——三档都
+// 不选中，等下一次读回。
+const userStatus = ref<string | null>(null);
+const userStatusBusy = ref(false);
+const userStatusError = ref("");
+const userStatusChoices: { status: string; label: string }[] = [
+  { status: "available", label: "有空" },
+  { status: "busy", label: "在忙" },
+  { status: "away", label: "离开" },
+];
+
+async function setUserStatus(status: string) {
+  if (!props.authed || userStatusBusy.value) return;
+  userStatusBusy.value = true;
+  try {
+    const reply = await props.send("user_presence.set", { status }, ["user_presence.state"]);
+    userStatus.value = (reply.payload.status as string | undefined) ?? status;
+    userStatusError.value = "";
+  } catch {
+    // 写失败要可见：否则用户以为「在忙」已生效，Core 仍按旧状态退让。
+    userStatusError.value = "状态没有保存成功";
+  } finally {
+    userStatusBusy.value = false;
+  }
+}
 
 type LifeStatus = {
   phase: string;
@@ -294,6 +330,10 @@ async function load() {
     const rel = await props.send("relationship.get", {}, ["relationship.state"]);
     stage.value = (rel.payload.relationship as Relationship | undefined)?.stage ?? null;
   } catch { stage.value = null; }
+  try {
+    const pres = await props.send("user_presence.get", {}, ["user_presence.state"]);
+    userStatus.value = (pres.payload.status as string | undefined) ?? null;
+  } catch { userStatus.value = null; }
 }
 
 watch(() => props.authed, (authed) => { if (authed) void load(); });
@@ -306,6 +346,27 @@ onMounted(() => void load());
       <CalendarClock :size="14" />
       <span class="life-phase">{{ life.override ?? phaseLabel(life.phase) }}</span>
       <span class="life-summary">{{ life.summary }}{{ untilSuffix }}</span>
+    </div>
+    <div v-if="weather" class="life-row" data-testid="life-mood-weather" :data-band="weather.band">
+      <component :is="weatherIcon" :size="14" />
+      <span class="muted">她此刻：</span>
+      <span>{{ weather.label }}</span>
+    </div>
+    <div class="life-row" data-testid="user-presence">
+      <span class="muted">你的状态：</span>
+      <button
+        v-for="choice in userStatusChoices"
+        :key="choice.status"
+        type="button"
+        class="life-chip life-action"
+        :class="{ 'life-chip-active': userStatus === choice.status }"
+        :data-testid="'user-presence-' + choice.status"
+        :aria-pressed="userStatus === choice.status"
+        :disabled="userStatusBusy"
+        @click="setUserStatus(choice.status)"
+      >{{ choice.label }}</button>
+      <span v-if="userStatusError" role="alert" data-testid="user-presence-error">{{ userStatusError }}</span>
+      <span v-else-if="userStatus === null" class="muted" data-testid="user-presence-unknown">还没读到</span>
     </div>
     <div class="life-row" data-testid="life-workday">
       <span class="muted">作息：</span>
@@ -471,9 +532,9 @@ onMounted(() => void load());
 </template>
 
 <style scoped>
-.life-card { border: 1px solid var(--line); border-radius: 10px; background: var(--surface-soft, #f7faf7); margin-bottom: 12px; padding: 9px 13px; display: grid; gap: 6px; font-size: 12px; flex: none; }
+.life-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; padding: 9px 13px; display: grid; gap: 6px; font-size: 12px; flex: none; box-shadow: var(--shadow-0); }
 .life-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
-.life-phase { flex: none; border: 1px solid var(--line); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent, #38634e); background: var(--surface, #fff); }
+.life-phase { flex: none; border: 1px solid var(--line-soft); border-radius: 6px; padding: 0 5px; font-size: 10px; color: var(--accent-strong); background: var(--surface-raised); }
 .life-chip-x { border: 0; background: none; color: var(--danger, #a33); font: inherit; padding: 0 0 0 3px; cursor: pointer; }
 .life-interest-input { font: inherit; font-size: 11px; padding: 1px 4px; width: 7.5em; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
 .life-interest-kind { font: inherit; font-size: 11px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface, #fff); color: inherit; }
@@ -483,10 +544,12 @@ onMounted(() => void load());
 .life-summary { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .interests { flex-wrap: wrap; row-gap: 4px; }
 .today { flex-wrap: wrap; row-gap: 4px; }
-.life-day-item { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
-.life-chip { border: 1px solid var(--line); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface, #fff); }
-.life-line { color: var(--accent, #38634e); overflow-wrap: anywhere; }
+.life-day-item { border: 1px solid var(--line-soft); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface-raised); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
+.life-chip { border: 1px solid var(--line-soft); border-radius: 6px; padding: 0 6px; font-size: 10px; color: var(--muted); background: var(--surface-raised); }
+.life-line { color: var(--accent-strong); overflow-wrap: anywhere; }
 .life-action { cursor: pointer; font-family: inherit; }
+/* 选中态用独立类：life-action 是「可点」的形状（字体/指针），不是状态。 */
+.life-chip-active { border-color: var(--accent-line); color: var(--accent-strong); background: var(--accent-soft); }
 .life-action:disabled { opacity: 0.5; cursor: default; }
 .muted { color: var(--muted); }
 @media (max-width: 700px) {

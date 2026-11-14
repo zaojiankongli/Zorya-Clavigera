@@ -14,6 +14,8 @@ Framework uses the Live2D Open Software License. Core uses Live2D's proprietary
 redistribution terms. See the preserved LICENSE, NOTICE and Core license files;
 check the applicable Live2D publication/business terms before distribution.
 
-The separate `dujiaoshou_4` model was supplied by the workspace owner from their
-old frontend's public/live2d folder. Its files are copied unchanged. No model
-ownership or redistribution license is asserted by this integration.
+The models under `shell/public/live2d` (lafei, xuefeng; declared in
+`shell/src/avatar/live2d-models.json`) were selected by the workspace owner from
+game-extracted collections and are copied unchanged. No model ownership or
+redistribution license is asserted by this integration; they are development-time
+test assets and must not ship until the licensing question is settled.

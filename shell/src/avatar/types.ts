@@ -5,10 +5,22 @@ export type Emotion =
   | "sad"
   | "surprised"
   | "thinking"
-  | "listening";
+  | "listening"
+  | "excited"
+  | "amused"
+  | "confused"
+  | "embarrassed";
 
-export type Expression = "neutral" | "smile" | "blink" | "frown" | "wide_eyes";
-export type Motion = "idle" | "nod" | "shake" | "wave";
+export type Expression =
+  | "neutral"
+  | "smile"
+  | "blink"
+  | "frown"
+  | "wide_eyes"
+  | "laugh"
+  | "pout"
+  | "blush";
+export type Motion = "idle" | "nod" | "shake" | "wave" | "tilt" | "shrug";
 
 export type PresentationState = {
   emotion: Emotion;

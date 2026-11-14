@@ -1,0 +1,187 @@
+<script setup lang="ts">
+import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import AdminSidebar from "./admin/AdminSidebar.vue";
+import AdminSection from "./admin/AdminSection.vue";
+import AdminOverview from "./admin/AdminOverview.vue";
+import AdminReadonlySummary from "./admin/AdminReadonlySummary.vue";
+import {
+  ADMIN_NAV_GROUPS,
+  ADMIN_DEFAULT_SECTION,
+  adminSectionMeta,
+  isAdminSectionId,
+  type AdminSectionId,
+} from "./admin/sections";
+import { useAdminSession } from "./admin/useAdminSession";
+import ChannelsPanel from "./components/ChannelsPanel.vue";
+import ProviderConfig from "./components/ProviderConfig.vue";
+import AudioSettings from "./components/AudioSettings.vue";
+import VaultPanel from "./components/VaultPanel.vue";
+import AutonomyPanel from "./components/AutonomyPanel.vue";
+import AppearanceSettings from "./components/AppearanceSettings.vue";
+import CoPresencePanel from "./components/CoPresencePanel.vue";
+
+const session = useAdminSession();
+const { authed, error, coreVersion, versionError, send, request, reload } = session;
+
+const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
+
+function readHash(): AdminSectionId {
+  const raw = window.location.hash.replace(/^#/, "");
+  return isAdminSectionId(raw) ? raw : ADMIN_DEFAULT_SECTION;
+}
+
+function select(id: AdminSectionId): void {
+  active.value = id;
+  window.location.hash = id;
+}
+
+function onHashChange(): void {
+  active.value = readHash();
+}
+
+onMounted(() => {
+  active.value = readHash();
+  window.addEventListener("hashchange", onHashChange);
+});
+onBeforeUnmount(() => window.removeEventListener("hashchange", onHashChange));
+
+const meta = computed(() => adminSectionMeta(active.value));
+</script>
+
+<template>
+  <div class="admin-app" data-admin-app>
+    <AdminSidebar :groups="ADMIN_NAV_GROUPS" :active="active" :authed="authed" @select="select" />
+
+    <div class="admin-workspace" data-admin-workspace>
+      <header class="admin-topbar" data-admin-topbar>
+        <div class="admin-topbar-title">
+          <span class="eyebrow">早空 · 管理端</span>
+          <span class="admin-topbar-current" data-admin-current-section>{{ meta.label }}</span>
+        </div>
+        <div class="admin-topbar-status">
+          <span class="admin-auth-badge" :class="{ online: authed }" :data-admin-authed="authed ? 'true' : 'false'">
+            <span class="status-dot" :class="{ online: authed }"></span>
+            {{ authed ? "已鉴权" : "未鉴权" }}
+          </span>
+          <span class="admin-topbar-version" data-admin-core-version>Core {{ coreVersion ?? "版本未读到" }}</span>
+          <button type="button" class="ghost" data-admin-reload @click="reload">重新载入</button>
+        </div>
+      </header>
+
+      <div class="admin-alerts" data-admin-alerts>
+        <p v-if="error" class="error" role="alert" data-admin-error>连接错误：{{ error }}</p>
+        <p v-if="versionError" class="error" role="alert" data-admin-version-error>{{ versionError }}</p>
+      </div>
+
+      <main class="admin-main" data-admin-main>
+        <AdminSection :id="active" :label="meta.label" :hint="meta.hint">
+          <AdminOverview v-if="active === 'overview'" :request="request" :authed="authed" />
+
+          <div v-else-if="active === 'channels'" class="admin-panel-block" data-admin-panel="ChannelsPanel">
+            <ChannelsPanel :send="send" :authed="authed" :restart="session.restart" :backend="session.configBackend" />
+          </div>
+
+          <template v-else-if="active === 'models'">
+            <div class="admin-panel-block" data-admin-panel="ProviderConfig">
+              <ProviderConfig :restart="session.restart" :visible="true" :backend="session.configBackend" />
+            </div>
+            <div class="admin-panel-block" data-admin-panel="AudioSettings">
+              <AudioSettings />
+            </div>
+          </template>
+
+          <template v-else-if="active === 'memory'">
+            <div class="admin-panel-block" data-admin-panel="VaultPanel">
+              <VaultPanel :send="send" :authed="authed" />
+            </div>
+            <AdminReadonlySummary
+              summary-id="memory-capacity"
+              title="容量与备份"
+              command-type="capacity.get"
+              pending-panel="SettingsPanel"
+              :request="request"
+              :authed="authed"
+            />
+          </template>
+
+          <template v-else-if="active === 'autonomy'">
+            <div class="admin-panel-block" data-admin-panel="AutonomyPanel">
+              <AutonomyPanel :send="send" :authed="authed" />
+            </div>
+            <AdminReadonlySummary
+              summary-id="autonomy-initiatives"
+              title="主动开口候选"
+              command-type="initiative.list"
+              pending-panel="InitiativesPanel"
+              :request="request"
+              :authed="authed"
+            />
+            <AdminReadonlySummary
+              summary-id="autonomy-projects"
+              title="共同的项目"
+              command-type="project.list"
+              pending-panel="ProjectPanel"
+              :request="request"
+              :authed="authed"
+            />
+            <AdminReadonlySummary
+              summary-id="autonomy-skills"
+              title="技能与熟练度"
+              command-type="skill.list"
+              pending-panel="SkillsPanel"
+              :request="request"
+              :authed="authed"
+            />
+          </template>
+
+          <template v-else-if="active === 'broadcast'">
+            <div class="admin-panel-block" data-admin-panel="CoPresencePanel">
+              <CoPresencePanel :send="send" :authed="authed" />
+            </div>
+          </template>
+
+          <div v-else-if="active === 'appearance'" class="admin-panel-block" data-admin-panel="AppearanceSettings">
+            <AppearanceSettings :send="send" :authed="authed" />
+          </div>
+
+          <template v-else>
+            <AdminReadonlySummary
+              summary-id="system-diag"
+              title="诊断与实例"
+              command-type="diag.get"
+              pending-panel="SettingsPanel"
+              :request="request"
+              :authed="authed"
+            />
+            <AdminReadonlySummary
+              summary-id="system-lineage"
+              title="实例身份"
+              command-type="lineage.get"
+              pending-panel="SettingsPanel"
+              :request="request"
+              :authed="authed"
+            />
+          </template>
+        </AdminSection>
+      </main>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.admin-app { display: flex; min-height: 100vh; background: var(--page); color: var(--ink); }
+@media (max-width: 700px) { .admin-app { flex-direction: column; } }
+.admin-workspace { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.admin-topbar { position: sticky; top: 0; z-index: 2; display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; padding: 14px 28px; background: var(--overlay); backdrop-filter: blur(12px); border-bottom: 1px solid var(--line); }
+.admin-topbar-title { display: flex; align-items: baseline; gap: 14px; }
+.admin-topbar-current { font-family: var(--font-display); font-size: var(--text-lg); color: var(--ink); }
+.admin-topbar-status { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.admin-auth-badge { display: inline-flex; align-items: center; gap: 8px; padding: 5px 11px; border: 1px solid var(--line-strong); border-radius: 999px; font-size: var(--text-sm); color: var(--muted); }
+.admin-auth-badge.online { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-strong); }
+.admin-topbar-version { font-size: var(--text-sm); color: var(--muted); }
+.admin-alerts { padding: 0 28px; }
+.admin-alerts .error { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--danger-line); border-radius: var(--radius-s); background: var(--danger-soft); }
+.admin-main { flex: 1; min-width: 0; overflow-x: auto; }
+.admin-panel-block { padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow-1); }
+.error { color: var(--danger); font-size: var(--text-sm); }
+</style>

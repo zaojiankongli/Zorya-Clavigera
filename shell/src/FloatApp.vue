@@ -1,19 +1,24 @@
 <script setup lang="ts">
-import { computed, ref } from "vue";
+import { computed, ref, watch } from "vue";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { Grip, MessageCircle, Maximize2, Pin, PinOff, MousePointer2, Minus } from "@lucide/vue";
 import AvatarStage from "./components/AvatarStage.vue";
 import ChatPane from "./components/ChatPane.vue";
 import { useCompanion, initiativeKindLabel } from "./composables/useCompanion";
 import { useBodySurface } from "./composables/useBodySurface";
+import { stopSpeaking } from "./audio/speak";
 
+const { state, active, switchTo, clickThrough, pin, error: bodyError } = useBodySurface("float");
 const { presentation, messages, authed, sending, activeRunId, sendChat, cancel, history, error, needsWizard,
-  allowedInitiatives, typingLine, awayLine } = useCompanion("float");
+  allowedInitiatives, typingLine, awayLine, readAsset } = useCompanion("float", { isVoiceOwner: () => active.value });
+// 所有权交接的另一半（与 App.vue 同规）：失去所有权即停本地播放。
+watch(active, (isActive) => {
+  if (!isActive) stopSpeaking();
+});
 // P-133: the float window has no heading line, so her own status words
 // ("wait, I am in the middle of something" / a slow pause) were invisible here
 // -- the one surface where the person most needs to know she heard them.
 const statusLine = computed(() => awayLine.value || typingLine.value || "");
-const { state, active, switchTo, clickThrough, pin, error: bodyError } = useBodySurface("float");
 const expanded = ref(false);
 async function drag(event: PointerEvent) {
   if (event.button !== 0) return;
@@ -51,7 +56,7 @@ const bubbleVisible = computed(() =>
       <span class="bubble-kind">{{ initiativeKindLabel(bubble.kind) }}</span>
       <span class="bubble-reason">{{ bubble.reason }}</span>
     </button>
-    <section v-if="expanded" class="float-conversation" aria-label="桌面对话"><ChatPane :messages="messages" :authed="authed && !needsWizard" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :status-line="statusLine" compact /></section>
+    <section v-if="expanded" class="float-conversation" aria-label="桌面对话"><ChatPane :messages="messages" :authed="authed && !needsWizard" :sending="sending" :active-run-id="activeRunId" :send-chat="sendChat" :cancel="cancel" :history="history" :status-line="statusLine" :read-asset="readAsset" :is-voice-owner="active" compact /></section>
     <button v-else-if="needsWizard" class="float-notice" @click="switchTo('main')">初次见面，去主窗吧</button>
     <p v-else-if="messages.length" class="speech-line" @click="expanded = true">{{ messages[messages.length - 1].content }}</p>
     <p v-if="error || bodyError" class="float-error" role="alert">{{ error || bodyError }}</p>
@@ -60,16 +65,16 @@ const bubbleVisible = computed(() =>
 
 <style scoped>
 .float-root { position: relative; width: 100%; height: 100%; padding: 6px; }
-.float-toolbar { position: relative; z-index: 5; display: flex; align-items: center; width: 100%; min-height: 38px; background: #ffffffeb; border: 1px solid #e4ebe5; border-radius: 7px; box-shadow: 0 3px 16px #233b2610; padding: 0 2px; }
+.float-toolbar { position: relative; z-index: 5; display: flex; align-items: center; width: 100%; min-height: 38px; background: var(--overlay); border: 1px solid var(--line-soft); border-radius: 10px; box-shadow: var(--shadow-1); backdrop-filter: blur(10px); padding: 0 2px; }
 .float-toolbar .icon-button { width: 30px; height: 32px; min-height: 32px; flex-shrink: 1; }
-.float-name { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 36px; font-size: 11px; white-space: nowrap; }
+.float-name { display: inline-flex; align-items: center; gap: 5px; flex: 1; min-width: 36px; font-family: var(--font-display); font-size: 11px; letter-spacing: .5px; color: var(--ink); white-space: nowrap; }
 .drag-handle { cursor: move; touch-action: none; }
 .float-model { position: absolute; inset: 45px 0 20px; }
-.float-conversation { position: absolute; z-index: 4; bottom: 10px; left: 10px; right: 10px; height: min(260px, 49%); background: #ffffffed; border: 1px solid #dfe7e1; border-radius: 8px; padding: 12px; box-shadow: 0 6px 25px #25342b18; backdrop-filter: blur(8px); }
-.initiative-bubble { position: absolute; z-index: 4; bottom: 92px; left: 12px; right: 12px; display: grid; gap: 2px; justify-items: start; text-align: left; background: #fffffff2; border: 1px solid #cfe0d4; border-radius: 9px; padding: 9px 12px; box-shadow: 0 5px 18px #233b2614; cursor: pointer; }
-.bubble-kind { color: #38634e; font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
+.float-conversation { position: absolute; z-index: 4; bottom: 10px; left: 10px; right: 10px; height: min(260px, 49%); background: var(--overlay); border: 1px solid var(--line-soft); border-radius: 12px; padding: 12px; box-shadow: var(--shadow-2); backdrop-filter: blur(10px); }
+.initiative-bubble { position: absolute; z-index: 4; bottom: 92px; left: 12px; right: 12px; display: grid; gap: 2px; justify-items: start; text-align: left; background: var(--overlay); border: 1px solid var(--accent-line); border-radius: 12px; padding: 9px 12px; box-shadow: var(--shadow-2); backdrop-filter: blur(10px); cursor: pointer; animation: rise-in var(--dur-med) var(--ease-out) both; }
+.bubble-kind { color: var(--accent-strong); font-size: 10px; text-transform: uppercase; letter-spacing: .08em; }
 .bubble-reason { font-size: 12px; line-height: 1.6; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow-wrap: anywhere; }
-.speech-line { position: absolute; bottom: 12px; left: 18px; right: 18px; max-height: 65px; overflow: auto; margin: 0; padding: 10px 12px; font-size: 12px; line-height: 1.7; background: #fffffff0; border: 1px solid #e4ebe5; border-radius: 7px; cursor: pointer; overflow-wrap: anywhere; }
-.float-error { position: absolute; z-index: 6; top: 50px; left: 12px; right: 12px; padding: 10px; background: #fff2f4f5; border-radius: 6px; color: #aa5260; font-size: 12px; overflow-wrap: anywhere; }
-.float-notice { position: absolute; bottom: 18px; left: 20px; right: 20px; background: #fff; }
+.speech-line { position: absolute; bottom: 12px; left: 18px; right: 18px; max-height: 65px; overflow: auto; margin: 0; padding: 10px 12px; font-size: 12px; line-height: 1.7; background: var(--overlay); border: 1px solid var(--line-soft); border-radius: 10px; box-shadow: var(--shadow-1); backdrop-filter: blur(10px); cursor: pointer; overflow-wrap: anywhere; }
+.float-error { position: absolute; z-index: 6; top: 50px; left: 12px; right: 12px; padding: 10px; background: var(--danger-soft); border: 1px solid var(--danger-line); border-radius: 8px; color: var(--danger); font-size: 12px; overflow-wrap: anywhere; }
+.float-notice { position: absolute; bottom: 18px; left: 20px; right: 20px; background: var(--surface-raised); border: 1px solid var(--line-soft); box-shadow: var(--shadow-1); }
 </style>

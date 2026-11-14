@@ -24,6 +24,7 @@
 /** Every code Core emits via a literal `make_error("code", ...)`, with its Chinese sentence. */
 export const CORE_ERROR_TEXT: Record<string, string> = {
   agreement_error: "约定操作失败",
+  asset_error: "这段语音或图片打不开了",
   bad_request: "请求格式不合法",
   confirmation_required: "需要先确认才能继续",
   consent_required: "需要先取得同意",

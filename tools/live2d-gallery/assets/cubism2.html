@@ -1,0 +1,25 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="icon" href="data:,">
+<title>Cubism 2 预览</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0f1116; overflow: hidden; }
+  canvas#live2d { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
+  #message {
+    position: absolute; left: 16px; top: 16px; max-width: 70%;
+    padding: 10px 12px; border: 1px solid #ff8a7a; border-radius: 8px;
+    background: rgba(30, 16, 16, 0.92); color: #ff8a7a;
+    font: 13px/1.5 "Microsoft YaHei", sans-serif; white-space: pre-wrap;
+  }
+</style>
+</head>
+<body>
+<canvas id="live2d"></canvas>
+<div id="message" hidden></div>
+<script src="runtime/live2d.js"></script>
+<script src="cubism2.js"></script>
+</body>
+</html>
