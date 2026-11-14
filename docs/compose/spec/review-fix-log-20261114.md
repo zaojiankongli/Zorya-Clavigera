@@ -57,7 +57,7 @@
 - `uv run python scripts/shell_build.py` → SHELL_BUILD_OK（17 个 bundle）。
 - `uv run python scripts/shell_lint.py` → SHELL_LINT_OK。
 - `uv run python scripts/doc_claims.py` → DOC_CLAIMS_OK。
-- 全量 `uv run pytest -q` 读数在跑完后补进本节。
+- 全量 `uv run pytest -q` → **5047 passed, 9 skipped, 3 xfailed**（21 分 31 秒，EXIT=0；3 条 xfailed 就是三处面板待接的显式记录）。
 
 ## 7. 有意不改的条目
 
