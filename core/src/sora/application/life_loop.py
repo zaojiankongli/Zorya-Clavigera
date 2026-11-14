@@ -601,6 +601,82 @@ async def run_goal_wait_producer(*, now: datetime, goals: Any, initiatives: Any)
     )
 
 
+MEMORY_ECHO_KIND = "memory_echo"
+#: 「很久以前」的默认门槛与候选存活时长。两个数值都是声明的默认值，未经标定。
+DEFAULT_MEMORY_ECHO_MIN_AGE = timedelta(days=14)
+MEMORY_ECHO_TTL = timedelta(days=7)
+
+
+async def run_memory_echo_producer(
+    *,
+    now: datetime,
+    initiatives: Any,
+    episodes: Any,
+    min_age: timedelta = DEFAULT_MEMORY_ECHO_MIN_AGE,
+) -> ProducerReport:
+    """主动回响（市场调研 §3.5，Replika 形态）：很久以前开始、至今没有聊完的话题。
+
+    纯数据库读加 ``InitiativeStore.propose``，这条路径上不存在 model port，
+    Provider 无法从这里被计费。候选携带该经历最早一条 evidence 的 id 作谱系
+    （``get_episode`` 的 evidence 列表按 recorded_at 排序），A1 遗忘传播会随
+    来源退休候选；``candidate_payloads`` 按 episode_id 去重，同一经历不会
+    每一拍重复提出。候选只是提出，是否开口仍由 InitiativeSpeaker 的配额、
+    冷却与时段门决定。
+    """
+    threshold = now - min_age
+    seen = {
+        payload.get("episode_id")
+        for payload in await initiatives.candidate_payloads(MEMORY_ECHO_KIND)
+    }
+    proposed: list[dict[str, Any]] = []
+    skipped_existing = skipped_no_source = 0
+    # 显式放大扫描窗口：list_echoable 的默认 limit 是 10（按 started_at 取
+    # 最近 10 条）——成熟库里最近 10 条几乎必然有近 14 天内开始的，「很久以前」
+    # 的 episode 永远进不了年龄门槛，producer 静默永不产出（与
+    # curiosity_producer 显式传 limit=50 同一纪律）。放大只是让年龄门槛内的
+    # 旧经历能进入扫描窗口。
+    for item in await episodes.list_echoable(limit=200):
+        # 一条缺键的脏行只损失一条候选，不掀翻整拍 producer（与上面 started_at
+        # 用 .get() 同一纪律）。
+        raw_id = item.get("episode_id")
+        if not raw_id:
+            continue
+        episode_id = str(raw_id)
+        started = _parsed_instant(item.get("started_at"))
+        if started is None or started >= threshold:
+            # 太年轻（或开始时间无法度量）：还不够「很久以前」，之后的拍再看。
+            continue
+        if episode_id in seen:
+            skipped_existing += 1
+            continue
+        source_evidence_id = str(item.get("first_evidence_id") or "")
+        if not source_evidence_id:
+            # 没有证据的经历没有谱系可携带，跳过。
+            skipped_no_source += 1
+            continue
+        title = str(item.get("title") or "")
+        candidate = await initiatives.propose(
+            kind=MEMORY_ECHO_KIND,
+            reason=f"很久没聊完的话题：{title[:40]}",
+            payload={
+                "episode_id": episode_id,
+                "title": title,
+                "started_at": str(item.get("started_at") or ""),
+            },
+            source_evidence_id=source_evidence_id,
+            now=now,
+            expires_in=MEMORY_ECHO_TTL,
+        )
+        proposed.append(candidate)
+    return ProducerReport(
+        proposed=len(proposed),
+        skipped_existing=skipped_existing,
+        skipped_no_source=skipped_no_source,
+        kinds=(MEMORY_ECHO_KIND,) if proposed else (),
+        candidates=tuple(proposed),
+    )
+
+
 SCHEDULE_EXCEPTION_KIND = "schedule_exception"
 
 

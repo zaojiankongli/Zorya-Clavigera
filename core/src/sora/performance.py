@@ -51,15 +51,16 @@ class PerformanceSpec:
         if not self.id.strip():
             raise ValueError("performance spec ids must be non-empty")
         normalized_script = self.script.replace("\\", "/")
-        is_drive_absolute = (
-            len(normalized_script) >= 3
-            and normalized_script[1] == ":"
-            and normalized_script[2] == "/"
-        )
+        # 任何盘符前缀（含 `C:evil` 这类盘符相对路径）整体拒绝：盘符相对路径
+        # 在 Windows 上按该盘的当前目录解析，可以落到 scripts 目录之外。归一化
+        # 之后 `C:evil` 与 `C:/evil` 都以 `X:` 开头，二者分不开，所以判据就是
+        # 「有盘符前缀即拒绝」；下面那条 `..` 段检查管的是另一件事——不带盘符
+        # 的相对路径往上跳出 scripts 目录。
+        has_drive_prefix = len(normalized_script) >= 2 and normalized_script[1] == ":"
         if (
             not self.script.strip()
             or normalized_script.startswith("/")
-            or is_drive_absolute
+            or has_drive_prefix
         ):
             raise ValueError("performance spec scripts must be relative paths")
         if ".." in normalized_script.split("/"):
@@ -152,7 +153,10 @@ class PerformanceRegistry:
             unknown = [spec_id for spec_id in requested if spec_id not in by_id]
             if unknown:
                 raise ValueError(f"unknown performance spec: {unknown[0]}")
-            selected = tuple(by_id[spec_id] for spec_id in requested)
+            # 按目录顺序取，顺序与请求无关：调用方（perf_all 的门）按目录
+            # 顺序执行并对账，报告行的顺序不能随 CLI 参数顺序漂。
+            requested_set = set(requested)
+            selected = tuple(spec for spec in self.specs if spec.id in requested_set)
         if component is None:
             return selected
         wanted = (component,) if isinstance(component, str) else tuple(component)
@@ -195,10 +199,13 @@ class PerformanceRunResult:
             raise ValueError("performance result ids must be non-empty")
         if self.status not in {"PASS", "FAIL", "SKIP", "MISSING"}:
             raise ValueError(f"unknown performance result status: {self.status}")
-        if self.status == "PASS" and self.return_code != 0:
+        # 严格 int：bool 是 int 子类，True 会冒充返回码 1；0.0 会冒充成功。
+        if self.status == "PASS" and (
+            type(self.return_code) is not int or self.return_code != 0
+        ):
             raise ValueError("passing performance results must have return code 0")
         if self.status == "FAIL" and (
-            not isinstance(self.return_code, int) or self.return_code == 0
+            type(self.return_code) is not int or self.return_code == 0
         ):
             raise ValueError("failed performance results must have a non-zero return code")
         if self.status in {"SKIP", "MISSING"} and self.return_code is not None:
@@ -226,7 +233,9 @@ def build_performance_run_report(
 
     today = today or date.today()
 
-    selected = tuple(specs)
+    # 入参 specs 的 id 唯一性先验：by_id 会静默折叠重复项，而明细行按
+    # selected 原样重复输出，统计与明细就会对不上。
+    selected = validate_performance_specs(tuple(specs))
     normalized_results = tuple(results)
     by_id = {spec.id: spec for spec in selected}
     result_ids = [result.id for result in normalized_results]
@@ -559,6 +568,21 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             "shell-ui-e2e",
             "e2e_ui.py",
             "the settings journey: diag, backup verify, lineage, memory search",
+            "shell",
+            True,
+            True,
+        ),
+        # B1: the Provider settings form is GENERATED from
+        # core/src/sora/provider_env.py. Build and lint prove the types line up;
+        # neither proves a field round-trips, and the pre-B1 failure mode was
+        # silent (a field missing from fill()/save() simply was not there).
+        # This journey types into a text field, picks a select option and
+        # toggles a switch on and back off, asserting each lands in the
+        # provider_config_set payload as the merge layer expects.
+        PerformanceSpec(
+            "shell-settings-form-e2e",
+            "e2e_settings_form.py",
+            "the generated settings form round-trips its fields",
             "shell",
             True,
             True,
@@ -926,6 +950,21 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             "ai-runtime",
             False,
             True,
+        ),
+        # R0 of the live-presence plan (docs/compose/spec/live-baseline-*.md):
+        # the number every later latency change is judged against. It measures
+        # STRUCTURE -- how long the shell waits for a COMPLETE bubble before a
+        # synthesis request can even start -- with the synthesis latency injected
+        # from the recorded MiMo readings, so no Provider is contacted. Gate is
+        # True on the script's own premises (every case produced a delta, a
+        # bubble and an audio segment), never on milliseconds.
+        PerformanceSpec(
+            "first-audio",
+            "first_audio.py",
+            "first-audio latency breakdown (text delta -> bubble -> audio)",
+            "ai-runtime",
+            True,
+            False,
         ),
         PerformanceSpec(
             "cancel-latency",

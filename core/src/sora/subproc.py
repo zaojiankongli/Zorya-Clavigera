@@ -23,7 +23,7 @@ import signal
 import subprocess
 import sys
 import tempfile
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -66,6 +66,7 @@ def run_bounded(
     *,
     cwd: Path | str,
     timeout_s: int,
+    env: Mapping[str, str] | None = None,
 ) -> BoundedRun:
     """Run ``argv`` to completion or cut the whole tree off at ``timeout_s``.
 
@@ -95,6 +96,10 @@ def run_bounded(
         # Own process group, so kill_tree takes the children with it.
         popen_kwargs["start_new_session"] = True
     child_env = {**os.environ, "PYTHONIOENCODING": "utf-8", "PYTHONUTF8": "1"}
+    if env:
+        # Caller-supplied overrides: a toolchain that lives outside PATH needs its own
+        # directory added for the child AND for the scripts the child runs.
+        child_env.update(env)
 
     # Explicit `dir=`, not the ambient temp root.
     #

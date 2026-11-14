@@ -95,23 +95,52 @@ class ProspectiveStore:
                 source_evidence_id=source_evidence_id,
                 now=now or self._now_iso(),
             )
-        return await self.get(saved["intention_id"])
+        stored = await self.get(saved["intention_id"])
+        if stored is None:
+            raise LookupError("intention vanished right after insert")
+        return stored
 
-    async def get(self, intention_id: str) -> dict[str, Any]:
+    async def get(self, intention_id: str) -> dict[str, Any] | None:
+        """Read one intention, or None when no such row exists.
+
+        one() raised NoResultFound for an unknown id, which made an ordinary miss
+        (the row was forgotten or never existed) look like a driver failure at
+        every caller.
+        """
+
         async with self._engine.connect() as conn:
             row = (
                 await conn.execute(
                     text("SELECT * FROM prospective_intentions WHERE intention_id = :id"),
                     {"id": intention_id},
                 )
-            ).mappings().one()
-        return dict(row)
+            ).mappings().one_or_none()
+        return dict(row) if row is not None else None
 
     async def complete(self, intention_id: str) -> None:
         await self._close(intention_id, "completed")
 
     async def forget(self, intention_id: str) -> None:
         await self._close(intention_id, "forgotten")
+
+    async def mark_followed_up(self, intention_id: str) -> None:
+        """她确实跟进过这条承诺：只写一次，仅对 open 且未跟进的行。
+
+        跟进与完成不同——承诺仍 open（用户还没做），只是不再被主动提醒。
+        幂等：第二次调用不改写已有的 followed_up_at。
+        """
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    UPDATE prospective_intentions
+                    SET followed_up_at = :ts, updated_at = :ts
+                    WHERE intention_id = :id AND status = 'open'
+                      AND followed_up_at IS NULL
+                    """
+                ),
+                {"ts": self._now_iso(), "id": intention_id},
+            )
 
     async def _close(self, intention_id: str, status: str) -> None:
         async with self._engine.begin() as conn:
@@ -144,8 +173,18 @@ class ProspectiveStore:
                         SELECT intention_id, cue, action, due_at, source_evidence_id
                         FROM prospective_intentions
                         WHERE status = 'open' AND due_at IS NOT NULL
-                          AND due_at <= :now AND due_at >= :cutoff
-                        ORDER BY due_at
+                          AND followed_up_at IS NULL
+                          AND julianday(due_at) <= julianday(:now)
+                          AND julianday(due_at) >= julianday(:cutoff)
+                          AND (
+                            source_evidence_id IS NULL
+                            OR NOT EXISTS (
+                              SELECT 1 FROM memory_tombstones t
+                              WHERE t.target_id = source_evidence_id
+                                AND t.target_type IN ('evidence', 'evidence_event')
+                            )
+                          )
+                        ORDER BY julianday(due_at)
                         """
                     ),
                     {"now": now, "cutoff": cutoff},
@@ -162,7 +201,8 @@ class ProspectiveStore:
                     """
                     UPDATE prospective_intentions
                     SET status = 'expired', updated_at = :now
-                    WHERE status = 'open' AND due_at IS NOT NULL AND due_at < :now
+                    WHERE status = 'open' AND due_at IS NOT NULL
+                      AND julianday(due_at) < julianday(:now)
                     """
                 ),
                 {"now": now},
@@ -174,8 +214,9 @@ class ProspectiveStore:
                         SELECT intention_id, cue, action, due_at, source_evidence_id
                         FROM prospective_intentions
                         WHERE status = 'open'
-                          AND (cue = :cue OR instr(:cue, cue) > 0)
-                          AND (due_at IS NULL OR due_at >= :now)
+                          AND instr(:cue, cue) > 0
+                          AND followed_up_at IS NULL
+                          AND (due_at IS NULL OR julianday(due_at) >= julianday(:now))
                           AND (
                             source_evidence_id IS NULL
                             OR NOT EXISTS (
@@ -191,3 +232,54 @@ class ProspectiveStore:
                 )
             ).mappings().all()
         return [dict(row) for row in rows]
+
+    async def cancel_matching(self, *, action: str, now: str | None = None) -> int:
+        """Cancel open intentions whose action mentions this phrase.
+
+        The counterpart of a plan withdrawal: see cancel_by_action_on.
+        """
+
+        async with self._engine.begin() as conn:
+            return await cancel_by_action_on(
+                conn, action=action, now=now or self._now_iso()
+            )
+
+
+async def cancel_by_action_on(
+    conn: AsyncConnection,
+    *,
+    action: str,
+    now: str | None = None,
+) -> int:
+    """Close the open intentions a withdrawn plan leaves behind.
+
+    「我明天不去面试了」 retires two records of one thing: the upcoming_plan
+    assertion, and the prospective intention that would have reminded the person at
+    that moment. Retiring only the assertion lets the life loop propose a follow-up
+    for a plan the user cancelled -- the expensive direction, because she then asks
+    about something they already called off.
+
+    A new closed status ('cancelled') is used instead of 'forgotten': forgetting is
+    a privacy action that also tombstones sources, while this is the user saying the
+    plan no longer exists. Every reader filters status = 'open', so a cancelled row
+    leaves every surface at once and stays as the record of what was called off.
+
+    The phrase is the withdrawn plan object, which the rule table only produces for
+    a plan frame (我明天不去面试了 -> 面试). A one-character phrase would match nearly
+    every action, so anything shorter than two characters is refused outright.
+    """
+
+    phrase = action.strip()
+    if len(phrase) < 2:
+        return 0
+    result = await conn.execute(
+        text(
+            """
+            UPDATE prospective_intentions
+            SET status = 'cancelled', updated_at = :ts
+            WHERE status = 'open' AND instr(action, :phrase) > 0
+            """
+        ),
+        {"ts": now or _utc_now(), "phrase": phrase},
+    )
+    return int(result.rowcount or 0)

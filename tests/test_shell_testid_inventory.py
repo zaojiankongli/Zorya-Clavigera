@@ -37,6 +37,12 @@ FAULT_ONLY = frozenset({
     "vault-convert-failed-reason",
 
     "curiosity-error",
+    # 图片读取失败才出现的提示：旅程里没有图片资产，也注入不了读取失败。
+    "chat-image-error",
+    # 用户状态写入失败才出现的提示：旅程正常写状态，注入不了存储失败。
+    "user-presence-error",
+    # 请求的人格没有生效（回退）时才出现：旅程不装人格包，到不了这一支。
+    "diag-persona",
 })
 
 #: Rendered only when the list behind it is empty. A journey can reach these only if it
@@ -73,6 +79,13 @@ NO_HARDWARE_OR_PROFILE = frozenset({
     "vault-rekey-notice",
     "diary-entry",
     "diary-refresh",
+    # R2b：免按键要真实麦克风与识别档位；叠图层里的提示只在那扇窗出现，
+    # 无头旅程都到不了。推流层开关本身已由 desktopWindows 旅程在真实窗口里点过，
+    # 不再留在桶里。
+    "hands-free-button",
+    "stream-overlay-waiting",
+    # G5 字幕：叠图层是一扇无头旅程到不了的窗，字幕也只在那里出现。
+    "stream-overlay-subtitle",
     })
 
 #: The behaviour IS exercised by a journey, but through the parent hook or through
@@ -142,6 +155,23 @@ STATIC_ONLY = frozenset(
     "evidence-empty",
     "thread-complete",
         "diary-detail",
+        # 只记录模式的「本会说什么」需要一次空闲 pump 在 record_only 模式下
+        # 真的评估通过；旅程不等后台 pump，所以走静态门。
+        "initiative-would",
+        # 话语台账的到达方式标记只在 voice/call 行出现；浏览器旅程全程打字，
+        # 到不了这一支。
+        "chat-modality",
+        # 播放按钮只在消息带音频资产引用时出现；旅程里的回合是文本模型产出，
+        # 没有语音资产。
+        "chat-asset-play",
+        # 查看图片按钮只在消息带图片资产引用时出现；同一原因。
+        "chat-image-open",
+        # 健康看板随 diag.state 常显（还没读到 / 非健康列表两支之一）；
+        # 旅程没有健康故障注入，静态门即可。
+        "diag-health",
+        # 用户状态的「还没读到」只在读取失败或首帧未回时渲染；旅程的读取
+        # 都成功。
+        "user-presence-unknown",
 }
 )
 

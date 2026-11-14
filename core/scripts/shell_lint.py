@@ -18,10 +18,10 @@ reporting a false failure on a machine that has not installed them.
 
 from __future__ import annotations
 
-import shutil
 from pathlib import Path
 
 from sora.subproc import run_bounded
+from sora.toolchain import find_pnpm, pnpm_environment
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -44,19 +44,22 @@ def main() -> int:
 
     # pnpm on Windows is a .cmd and cannot be exec'd directly; resolve it instead
     # of wrapping it in a shell (with a shell the direct child is cmd.exe, so a
-    # deadline kills the wrapper and leaves pnpm's node running).
-    pnpm = shutil.which("pnpm")
+    # deadline kills the wrapper and leaves pnpm's node running). PATH alone is not
+    # enough: a corepack install lives outside it, and missing that made this whole
+    # gate skip silently.
+    pnpm = find_pnpm()
     if pnpm is None:
-        print("pnpm not found on PATH; install it in shell/ first")
+        print("pnpm not found in PATH, SORA_PNPM or the corepack install; run pnpm install")
         print("SHELL_LINT_SKIPPED")
         return 0
     # `--max-warnings 0`: without it a run that prints warnings still exits 0, and
     # "0 errors, 12 warnings" reads as clean in a gate log. The contract is
     # "no findings", so warnings count.
     result = run_bounded(
-        [pnpm, "exec", "eslint", ".", "--max-warnings", "0"],
+        [*pnpm, "exec", "eslint", ".", "--max-warnings", "0"],
         cwd=SHELL,
         timeout_s=TIMEOUT_S,
+        env=pnpm_environment(ROOT),
     )
     if result.timed_out:
         print(f"eslint hit its {TIMEOUT_S}s deadline; the tree was stopped")

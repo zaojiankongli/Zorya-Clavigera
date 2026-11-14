@@ -72,8 +72,12 @@ def test_the_call_controls_exist_while_active() -> None:
 
 def test_the_app_wires_the_socket_and_the_event_source() -> None:
     app = APP.read_text(encoding="utf-8")
-    assert "useOmniCall(send, onOmniEvent)" in app, (
-        "without the socket AND the broadcast registry the call can neither send nor hear"
+    # R2: the third argument is where the call finds the conversation it must
+    # commit its confirmed exchanges into. Dropping it puts every turn in a new
+    # conversation, silently.
+    assert "useOmniCall(send, onOmniEvent, () => conversationId.value)" in app, (
+        "without the socket, the broadcast registry and the conversation id the "
+        "call can neither send, hear, nor stay in one thread"
     )
     assert ':start-omni-call="startOmniCall"' in app
     assert ':omni-configured="omniConfigured"' in app

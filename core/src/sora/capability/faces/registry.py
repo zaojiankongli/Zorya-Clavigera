@@ -51,6 +51,8 @@ SLOTS: dict[str, tuple[str, ...]] = {
     "voice_out": ("tts-mimo",),
     "call": ("omni-realtime",),
     "perceive": ("asr-openai",),
+    # 看：对方发来的图片由这一槽的端口转成一句话（入站消息链的读侧）。
+    "see": ("vision-openai",),
     "decide": ("decision-clef",),
 }
 

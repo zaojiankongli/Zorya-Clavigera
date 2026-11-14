@@ -36,6 +36,7 @@ VoiceEventKind = Literal[
     "input_transcript",
     "assistant_transcript",
     "audio",
+    "function_call",
     "usage",
     "error",
     "session_ended",
@@ -63,6 +64,60 @@ class VoiceEvent:
     # a compact dict as reported by response.done.
     data: str = ""
     payload: dict[str, Any] = field(default_factory=dict)
+
+
+def _function_call_event(obj: dict[str, Any]) -> VoiceEvent | None:
+    """把一次工具调用解析成事件；参数不是合法 JSON 时按错误事件上报。
+
+    provider 把名字放在 item 或顶层，参数以 JSON 字符串给出。名称为空的一次调用
+    无法执行，也不能被当成正常调用来对待——它按 error 事件上报，泵会把原因写进
+    voice.state，读的人能看见「这一次没有执行」。
+    """
+
+    item = obj.get("item")
+    item = item if isinstance(item, dict) else {}
+    name = obj.get("name") or item.get("name")
+    call_id = obj.get("call_id") or item.get("call_id") or obj.get("item_id") or ""
+    raw_arguments = obj.get("arguments")
+    if raw_arguments is None:
+        raw_arguments = item.get("arguments")
+    if not isinstance(name, str) or not name.strip():
+        return VoiceEvent(
+            kind="error",
+            payload={"message": "function_call_without_name", "call_id": str(call_id)},
+        )
+    arguments: dict[str, Any] = {}
+    if isinstance(raw_arguments, str) and raw_arguments.strip():
+        try:
+            parsed = json.loads(raw_arguments)
+        except (TypeError, ValueError):
+            return VoiceEvent(
+                kind="error",
+                payload={
+                    "message": "function_call_arguments_not_json",
+                    "call_id": str(call_id),
+                    "name": name.strip(),
+                },
+            )
+        if isinstance(parsed, dict):
+            arguments = parsed
+        else:
+            return VoiceEvent(
+                kind="error",
+                payload={
+                    "message": "function_call_arguments_not_object",
+                    "call_id": str(call_id),
+                    "name": name.strip(),
+                },
+            )
+    return VoiceEvent(
+        kind="function_call",
+        payload={
+            "name": name.strip(),
+            "arguments": arguments,
+            "call_id": str(call_id),
+        },
+    )
 
 
 def realtime_settings_from_env() -> dict[str, str] | None:
@@ -97,17 +152,18 @@ class OmniRealtimeSession:
     logic here is fully covered offline.
     """
 
-    audio_encoding = "pcm_s16le"
-    audio_sample_rate = 24000
-
     def __init__(
         self,
         settings: dict[str, str],
         *,
         connect: Any | None = None,
+        tool_defs: list[dict[str, Any]] | None = None,
     ) -> None:
         self._settings = settings
         self._connect = connect
+        # OpenAI Realtime 形状的工具声明；装配层按工具运行时的可见性给出。
+        # 空列表与不声明同义：provider 不会发出任何 function_call。
+        self._tool_defs = list(tool_defs or ())
         self._ws: Any = None
         self._events: asyncio.Queue[VoiceEvent] = asyncio.Queue()
         self._reader_task: asyncio.Task[None] | None = None
@@ -119,6 +175,10 @@ class OmniRealtimeSession:
         # done event (reset when the next response begins). The pump pairs the
         # completed assistant utterance with the confirmed input before it.
         self._assistant_done = False
+
+    @property
+    def tool_defs(self) -> list[dict[str, Any]]:
+        return list(self._tool_defs)
 
     @property
     def profile_id(self) -> str:
@@ -173,6 +233,11 @@ class OmniRealtimeSession:
             merged = (merged + "\n" + env_extra.strip()).strip()
         if merged:
             session_config["session"]["instructions"] = merged
+        # 工具声明（G2）：不声明时 provider 不会发出任何 function_call，语音回合
+        # 就永远只能说话、不能动手。列表由装配层按工具运行时的可见性给出。
+        if self._tool_defs:
+            session_config["session"]["tools"] = list(self._tool_defs)
+            session_config["session"]["tool_choice"] = "auto"
         await self._ws.send(json.dumps(session_config))
         self._reader_task = asyncio.create_task(
             self._read_loop(), name="omni-realtime-reader"
@@ -228,13 +293,18 @@ class OmniRealtimeSession:
             "response.audio_transcript.done",
             "response.output_audio_transcript.done",
         ):
-            # Final transcript: the completed utterance text. _assistant_done
-            # marks the exchange boundary the IPC pump commits on.
+            # Final transcript: the completed utterance text. The boundary RIDES
+            # THE EVENT (payload.final). Reading it back from the session object
+            # was a cross-task race: the pump may run only after a later
+            # response.created has already reset the flags, and then a confirmed
+            # exchange was silently dropped -- or paired with the NEXT reply.
             final = obj.get("transcript")
             if isinstance(final, str) and final:
                 self._assistant_transcript = final
                 self._assistant_done = True
-                return VoiceEvent(kind="assistant_transcript", data=final)
+                return VoiceEvent(
+                    kind="assistant_transcript", data=final, payload={"final": True}
+                )
             return None
         if etype in _AUDIO_DELTA_EVENTS:
             delta = obj.get("delta")
@@ -242,7 +312,11 @@ class OmniRealtimeSession:
                 return VoiceEvent(kind="audio", data=delta)
             return None
         if etype == "response.done":
-            usage = (obj.get("response") or {}).get("usage")
+            # A malformed "response" value must not kill the reader task: an
+            # AttributeError here ends the whole call through _read_loop's
+            # except, which turns one odd frame into session_ended.
+            response = obj.get("response")
+            usage = response.get("usage") if isinstance(response, dict) else None
             if isinstance(usage, dict):
                 return VoiceEvent(kind="usage", payload=usage)
             return None
@@ -250,15 +324,31 @@ class OmniRealtimeSession:
             message = obj.get("error")
             detail = message.get("message") if isinstance(message, dict) else str(message)
             return VoiceEvent(kind="error", payload={"message": str(detail)})
+        if etype == "response.function_call_arguments.done":
+            # 工具调用在这里变成一条事件交给泵：解析与执行都属于 Core 的
+            # 工具面，端口只负责把 provider 的三段（名字、参数、完成）拼成一条。
+            return _function_call_event(obj)
+        if etype in (
+            "response.function_call_arguments.delta",
+            "response.function_call.arguments.delta",
+        ):
+            return None
         if etype.startswith("response.function_call"):
-            # Stage-3 boundary: realtime-side tool calls are observed, not
-            # honored -- half-executing a tool call is worse than skipping it.
-            logger.info("omni realtime function call event skipped (stage 3): %s", etype)
+            logger.debug("omni realtime function call frame: %s", etype)
             return None
         return None
 
     async def send_audio(self, audio: bytes) -> None:
-        """Append raw PCM16 bytes to the input buffer and commit a turn."""
+        """Append raw PCM16 bytes to the input buffer.
+
+        The session declares ``turn_detection: server_vad``, so the provider
+        decides where a turn ends. Committing every 85 ms frame HERE (the shape
+        this method shipped with) forced one turn per frame: a single sentence
+        arrived as a dozen fragments and the model answered fragments. The
+        append is the whole job; ``commit_audio()` exists for profiles whose
+        turn detection is off.
+        """
+
         if self._ws is None or self._closed:
             raise RuntimeError("omni_realtime_not_started")
         await self._ws.send(
@@ -269,6 +359,12 @@ class OmniRealtimeSession:
                 }
             )
         )
+
+    async def commit_audio(self) -> None:
+        """Close the current input turn by hand (turn detection off only)."""
+
+        if self._ws is None or self._closed:
+            raise RuntimeError("omni_realtime_not_started")
         await self._ws.send(json.dumps({"type": "input_audio_buffer.commit"}))
 
     async def update_context(self, delta_text: str) -> None:
@@ -287,6 +383,28 @@ class OmniRealtimeSession:
                 }
             )
         )
+
+    async def send_tool_result(self, *, call_id: str, output: str) -> None:
+        """把一次工具调用的结果回给会话，让它接着说下去。
+
+        不回复结果的工具调用会让会话停在那一次响应上：provider 等一个
+        function_call_output，等不到就不再产出音频。"""
+
+        if self._ws is None or self._closed:
+            raise RuntimeError("omni_realtime_not_started")
+        await self._ws.send(
+            json.dumps(
+                {
+                    "type": "conversation.item.create",
+                    "item": {
+                        "type": "function_call_output",
+                        "call_id": call_id,
+                        "output": output,
+                    },
+                }
+            )
+        )
+        await self._ws.send(json.dumps({"type": "response.create"}))
 
     async def interrupt(self) -> None:
         if self._ws is None or self._closed:

@@ -88,9 +88,23 @@ def test_the_chat_renders_the_error_line_and_drops_the_vague_status() -> None:
 
 
 def test_the_timeout_is_configurable_from_the_shell_environment() -> None:
-    """The shell injects allowlisted provider vars; an unlisted one never arrives."""
-    rust = RUST.read_text(encoding="utf-8")
-    assert '"SORA_OPENAI_TIMEOUT_S"' in rust
+    """The shell injects allowlisted provider vars; an unlisted one never arrives.
+
+    The allowlist is generated now (B1), so the assertions split along the same
+    seam the generator does: the DECLARATION must contain the key, and the
+    generated Rust file must be what the shell actually compiles. Checking the
+    .rs source for the literal would pass for a key declared nowhere.
+    """
+    from sora.provider_env import allowlisted_keys
+
+    assert "SORA_OPENAI_TIMEOUT_S" in allowlisted_keys(), "the timeout key is not declared"
+    rust = (RUST.parent / "provider_env_generated.rs").read_text(encoding="utf-8")
+    assert '"SORA_OPENAI_TIMEOUT_S"' in rust, "declared but not generated into the allowlist"
+    # The hand-written file must not carry a second copy of the list.
+    hand = RUST.read_text(encoding="utf-8")
+    assert "PROVIDER_ENV_ALLOWLIST: [&str;" not in hand, (
+        "the allowlist is hand-written again; it must stay generated"
+    )
     match = re.search(r"PROVIDER_ENV_ALLOWLIST: \[&str; (\d+)\]", rust)
     assert match is not None
     count = int(match.group(1))

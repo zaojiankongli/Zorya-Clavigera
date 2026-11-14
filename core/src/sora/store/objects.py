@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -11,11 +12,19 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.config import AppPaths
-from sora.continuity.vault import Vault, VaultLockedError, decrypt_aead, encrypt_aead
+from sora.continuity.vault import NONCE_BYTES, Vault, VaultLockedError, decrypt_aead, encrypt_aead
 
 OBJECT_MAGIC = b"SORAOBJ1"
 PLAIN_PREFIX = "sha256:"
 ENC_PREFIX = "sha256e:"
+#: 加密对象在磁盘上的固定开销：magic + nonce + 认证标签。`size_of` 把它扣掉，
+#: 报的是明文长度——唯一调用方拿它与 `MAX_ASSET_BYTES` 比，而那个数是上传口按
+#: 明文 content-length 判的上限，两者必须是同一个口径。
+ENCRYPTED_ENVELOPE_BYTES = len(OBJECT_MAGIC) + NONCE_BYTES + 16
+#: 对象键的完整形状：前缀 + 64 位十六进制内容哈希。消息行里的引用（入站
+#: 附件、media_assets）都可能是对端给的字符串，路径由这个键拼接——形状
+#: 不合法的键在这里就地拒绝，穿越与任意读取在存储边界关住。
+OBJECT_KEY_RE = re.compile(r"sha256e?:[0-9a-f]{64}")
 
 
 class ObjectOpState(StrEnum):
@@ -50,13 +59,13 @@ def _utc_now() -> str:
 
 
 def object_path_for(objects_root: Path, object_key: str) -> Path:
+    if not OBJECT_KEY_RE.fullmatch(object_key):
+        raise ObjectStoreError(f"unsupported object key {object_key}")
     if object_key.startswith(ENC_PREFIX):
         content_hash = object_key[len(ENC_PREFIX) :]
         return objects_root / "enc" / "sha256" / content_hash[:2] / content_hash
-    if object_key.startswith(PLAIN_PREFIX):
-        content_hash = object_key[len(PLAIN_PREFIX) :]
-        return objects_root / "plain" / "sha256" / content_hash[:2] / content_hash
-    raise ObjectStoreError(f"unsupported object key {object_key}")
+    content_hash = object_key[len(PLAIN_PREFIX) :]
+    return objects_root / "plain" / "sha256" / content_hash[:2] / content_hash
 
 
 class LocalObjectStore:
@@ -146,30 +155,77 @@ class LocalObjectStore:
         asset_id = str(uuid.uuid4())
         now = _utc_now()
         async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    """
-                    INSERT INTO assets
-                        (asset_id, object_key, storage_profile, media_type, byte_size,
-                         content_hash, created_at, source_kind, source_ref, sensitivity,
-                         encryption_state, retention_policy, status)
-                    VALUES
-                        (:asset_id, :object_key, 'local', :media_type, :byte_size,
-                         :content_hash, :created_at, 'put_bytes', NULL, :sensitivity,
-                         :encryption_state, 'default', 'active')
-                    """
-                ),
-                {
-                    "asset_id": asset_id,
-                    "object_key": object_key,
-                    "media_type": media_type,
-                    "byte_size": plain_size,
-                    "content_hash": content_hash,
-                    "created_at": now,
-                    "sensitivity": sensitivity,
-                    "encryption_state": encryption_state,
-                },
+            # 内容去重：同一内容哈希 + 同一媒体类型 + 同一加密档位的活跃资产
+            # 只保留一行，重复落仓（平台重推、多窗粘贴同图）复用已有行。
+            # 对象字节本就按内容寻址（dest.exists() 已跳过重写），这里补齐
+            # 元数据层：不新增 assets 行，只登记新 owner 的引用。引用簿记
+            # 保持真实——新 owner 确实引用这份内容；GC 与「按引用计数回收」
+            # 的语义不因去重而改变。
+            #
+            # 这是一次「先查再插」，两次并发的落仓可以在各自的事务里都读到空结果，
+            # 于是同一份内容出现两行活跃元数据。数据库层面没有唯一约束兜住它，
+            # 所以这里只承诺尽力去重：重复行不影响字节与引用（GC 按 object_key
+            # 判兄弟），只是多一行元数据。
+            existing = (
+                (
+                    await conn.execute(
+                        text(
+                            """
+                            SELECT asset_id, object_key, byte_size, content_hash,
+                                   sensitivity, encryption_state
+                            FROM assets
+                            WHERE content_hash = :content_hash
+                              AND media_type = :media_type
+                              AND sensitivity = :sensitivity
+                              AND encryption_state = :encryption_state
+                              AND status = 'active'
+                            ORDER BY created_at DESC
+                            LIMIT 1
+                            """
+                        ),
+                        {
+                            "content_hash": content_hash,
+                            "media_type": media_type,
+                            "sensitivity": sensitivity,
+                            "encryption_state": encryption_state,
+                        },
+                    )
+                )
+                .mappings()
+                .first()
             )
+            if existing is not None and existing["object_key"] == object_key:
+                # 不变式：同一 content_hash + 同一加密档位导出的 object_key
+                # 必然相同——但那只在加密参数（OBJECT_MAGIC 版本、DEK）不
+                # 变的前提下成立。显式校验一次：将来加密参数版本化后，
+                # 旧行可能指向另一份字节，复用它会把新 owner 的引用挂到
+                # 旧字节上；不一致就走下面的新行分支。
+                asset_id = str(existing["asset_id"])
+            else:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO assets
+                            (asset_id, object_key, storage_profile, media_type, byte_size,
+                             content_hash, created_at, source_kind, source_ref, sensitivity,
+                             encryption_state, retention_policy, status)
+                        VALUES
+                            (:asset_id, :object_key, 'local', :media_type, :byte_size,
+                             :content_hash, :created_at, 'put_bytes', NULL, :sensitivity,
+                             :encryption_state, 'default', 'active')
+                        """
+                    ),
+                    {
+                        "asset_id": asset_id,
+                        "object_key": object_key,
+                        "media_type": media_type,
+                        "byte_size": plain_size,
+                        "content_hash": content_hash,
+                        "created_at": now,
+                        "sensitivity": sensitivity,
+                        "encryption_state": encryption_state,
+                    },
+                )
             await conn.execute(
                 text(
                     """
@@ -206,6 +262,19 @@ class LocalObjectStore:
             sensitivity=sensitivity,
             encryption_state=encryption_state,
         )
+
+    def size_of(self, object_key: str) -> int:
+        """这段对象的明文字节数；文件缺失按缺失报。
+
+        加密对象的磁盘文件比明文长一个固定外皮，调用方拿这个数与上传口的上限比，
+        所以报明文长度：报磁盘字节会把明文刚好在上限内的对象判成超限。
+        """
+
+        path = object_path_for(self._paths.objects, object_key)
+        if not path.exists():
+            raise ObjectStoreError(f"object missing: {object_key}")
+        stored = path.stat().st_size
+        return stored - ENCRYPTED_ENVELOPE_BYTES if object_key.startswith(ENC_PREFIX) else stored
 
     def open_bytes(self, object_key: str) -> bytes:
         path = object_path_for(self._paths.objects, object_key)

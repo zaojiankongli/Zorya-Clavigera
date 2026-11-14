@@ -8,15 +8,30 @@ from dataclasses import dataclass, field
 from typing import Annotated, Literal
 from urllib.parse import urlsplit
 
-from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    ValidationError,
+    field_validator,
+    model_validator,
+)
 
 from sora.config import provider_env_file_settings
+from sora.gateway.audience import empty_status
+from sora.store.objects import OBJECT_KEY_RE
 
-Channel = Literal["qq", "wechat", "custom"]
+Channel = Literal["qq", "wechat", "custom", "onebot"]
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 MAX_TEXT_CHARS = 4096
 MAX_BODY_BYTES = 32768
 MAX_REPLY_CHARS = 16384
+#: 一段附件字节的上限（`POST /v1/assets`）。比消息体大得多：消息体是 JSON，
+#: 附件是原始字节，两者不该共用一个数字。
+MAX_ASSET_BYTES = 8 * 1024 * 1024
+#: 一条入站消息最多带几个附件。字节不进请求体（只给对象仓引用），
+#: 所以这个上限约束的是「一条消息能有几段内容」，不是带宽。
+MAX_ATTACHMENTS = 4
 
 # QQ official-bot API bases. Note there are **two different hosts** (confirmed
 # against the official docs): business OpenAPI calls (send a message, open the
@@ -62,17 +77,87 @@ class MessageKey(BaseModel):
     _identifiers = field_validator("sender_id", "conversation_key", "message_id")(valid_identifier)
 
 
+class Attachment(BaseModel):
+    """入站消息链里的一段附件（AstrBot 借题 §2.2）。
+
+    只带对象仓引用，不带字节：`asset_id` / `object_key` / `media_type` 与
+    `messages.media_assets` 的条目同一形状。`alt` 是发送方给的一句话说明，
+    模型读得懂，壳可以当占位文案。
+
+    `object_key` 必须是对象仓键的完整形状（前缀 + 内容哈希）：这条引用由
+    对端给出，形状不对的键拼出仓外路径，读取就成任意文件读取。
+    """
+
+    model_config = ConfigDict(extra="forbid", strict=True, frozen=True)
+
+    asset_id: Identifier
+    object_key: Identifier
+    media_type: Annotated[str, Field(min_length=1, max_length=128)]
+    alt: Annotated[str, Field(max_length=200)] = ""
+
+    @field_validator("object_key")
+    @classmethod
+    def _full_object_key(cls, value: str) -> str:
+        # pydantic 的 pattern 是 search 语义：`../x#sha256:<64hex>` 也能带出
+        # 合法子串混过校验。键必须是完整形状，用 fullmatch 锚住。
+        if not OBJECT_KEY_RE.fullmatch(value):
+            raise ValueError("object_key is not an object-store key")
+        return value
+
+
 class IncomingMessage(MessageKey):
-    text: Annotated[str, Field(min_length=1, max_length=MAX_TEXT_CHARS)]
+    #: 文本可以为空——**仅当**带附件时：只有图片没有配文是常见的一条消息，
+    #: 此时往内容里塞一句「（图片）」等于替对方说话。空文本 + 有附件由
+    #: `content_required` 放行；两者都空仍是无效信封。
+    text: Annotated[str, Field(max_length=MAX_TEXT_CHARS)] = ""
+    #: 入站消息链（AstrBot 借题 §2.2）：一段文本 + 0..N 个附件。
+    #: 附件只带**引用**，字节由 Core 从对象仓取——与 `messages.media_assets`
+    #: 同一形状，所以下游不需要第二套多模态表达。空列表是常态（纯文本消息）。
+    attachments: list[Attachment] = Field(default_factory=list)
 
     @field_validator("text")
     @classmethod
-    def nonempty_text(cls, value: str) -> str:
-        if not value.strip() or "\x00" in value:
+    def clean_text(cls, value: str) -> str:
+        if "\x00" in value:
             raise ValueError("invalid text")
         # Reject unpaired JSON surrogates before hashing or SQLite storage.
         value.encode("utf-8")
         return value
+
+    @field_validator("attachments")
+    @classmethod
+    def bounded_attachments(cls, value: list[Attachment]) -> list[Attachment]:
+        if len(value) > MAX_ATTACHMENTS:
+            raise ValueError("too many attachments")
+        kinds = [item.asset_id for item in value]
+        if len(set(kinds)) != len(kinds):
+            raise ValueError("duplicate attachment")
+        return value
+
+    @model_validator(mode="after")
+    def content_required(self) -> IncomingMessage:
+        if not self.text.strip() and not self.attachments:
+            raise ValueError("invalid text")
+        return self
+
+    @property
+    def modality(self) -> str:
+        """这条入站消息怎么到达 Core：按附件类型取 `messages.modality` 的词。
+
+        图片附件 → image，音频附件 → voice，纯文本与未识别的媒体 → text。
+        只按媒体类型前缀判定，编码格式与转写结果由后续能力补上。
+        """
+
+        if not self.attachments:
+            return "text"
+        prefixes = set()
+        for asset in self.attachments:
+            prefixes.add(str(asset.media_type or "").split("/", 1)[0])
+        if "audio" in prefixes:
+            return "voice"
+        if "image" in prefixes:
+            return "image"
+        return "text"
 
 
 @dataclass(frozen=True)
@@ -136,6 +221,8 @@ class GatewayConfig:
 
 
 _QQ_SANDBOX_TRUTHY = {"1", "true", "yes", "on"}
+#: 默认打开的开关认的「关」拼写，与 sora.provider_env.SWITCH_FALSY_VALUES 同一份。
+_QQ_SANDBOX_FALSY = {"0", "false", "no", "off"}
 _QQ_LOOPBACK_HOSTS = {"127.0.0.1", "localhost", "::1"}
 
 
@@ -183,6 +270,84 @@ def _qq_valid_api_base(value: str) -> bool:
     return host in _QQ_LOOPBACK_HOSTS
 
 
+@dataclass(frozen=True)
+class OneBotConfig:
+    """SnowLuma / OneBot v11 反向 WebSocket 通道的设置。
+
+    QQ 协议实现交给 SnowLuma：Core 只在网关上监听 ``/onebot/ws``，由
+    SnowLuma 的 wsClient 主动连进来。默认关（``SORA_ONEBOT_ENABLED``
+    明确打开才监听）；显式启用却没有 token 是**可见错误**，不是半接通。
+    token 不进 repr、不进 URL、不进状态读数。
+    """
+
+    enabled: bool = False
+    token: str = field(default="", repr=False)
+    account_id: str = "onebot"
+    #: 空表示接受这条已鉴权连接上的所有发送者；连接本身由 token 把关。
+    allowed_senders: tuple[str, ...] = ()
+    #: 群里没 @ 到她（self_id）的事件只计数、不进 Core；默认开。
+    group_require_at: bool = True
+    #: 她主动开口时把那句话发给最近一次私聊的 QQ 号；默认关。
+    proactive: bool = False
+    #: 非空时同一句主动消息额外发到这个 QQ 群；空表示只发私聊。
+    proactive_group_id: str = ""
+    error: str | None = None
+
+    @property
+    def configured(self) -> bool:
+        return bool(self.enabled or self.error)
+
+    @property
+    def listening(self) -> bool:
+        """只有凭据完整的启用态才打开 WS 监听。"""
+
+        return self.enabled and self.error is None and bool(self.token)
+
+    @classmethod
+    def from_env(cls, *, environ: Mapping[str, str] | None = None) -> OneBotConfig:
+        env = os.environ if environ is None else environ
+        file_settings = provider_env_file_settings()
+
+        def pick(name: str) -> str:
+            return (env.get(name, "") or file_settings.get(name, "")).strip()
+
+        # 与 SORA_QQ_SANDBOX 同一个 truthy 集合，两个通道开关不会各读一套拼写。
+        enabled = pick("SORA_ONEBOT_ENABLED").lower() in _QQ_SANDBOX_TRUTHY
+        if not enabled:
+            return cls()
+        token = pick("SORA_ONEBOT_TOKEN")
+        if not token or not _qq_valid_text(token, limit=256):
+            return cls(enabled=True, error="invalid_token")
+        account_id = pick("SORA_ONEBOT_ACCOUNT_ID") or "onebot"
+        if not _qq_valid_text(account_id, limit=128):
+            return cls(enabled=True, error="invalid_account_id")
+        senders = tuple(
+            part.strip()
+            for part in pick("SORA_ONEBOT_ALLOWED_SENDERS").split(",")
+            if part.strip()
+        )
+        for sender in senders:
+            if not _qq_valid_text(sender, limit=128):
+                return cls(enabled=True, error="invalid_allowlist")
+        # 默认开的开关只有落到显式假值才关：漏键、空串、写错的拼写都保持默认。
+        # 反过来判（不在 truthy 集合即关）会把一个错字读成「关掉这道过滤」，群里的
+        # 每一条消息都进入对话、进台账，而用户在设置页看到的仍是「开」。
+        at_raw = pick("SORA_ONEBOT_GROUP_REQUIRE_AT")
+        group_require_at = at_raw.lower() not in _QQ_SANDBOX_FALSY
+        proactive = pick("SORA_ONEBOT_PROACTIVE").lower() in _QQ_SANDBOX_TRUTHY
+        group_id = pick("SORA_ONEBOT_PROACTIVE_GROUP_ID")
+        if group_id and (not group_id.isdigit() or not _qq_valid_text(group_id, limit=128)):
+            # 显式填了群号却写错：给出可见错误，不静默忽略。
+            return cls(enabled=True, error="invalid_proactive_group")
+        return cls(
+            enabled=True,
+            token=token,
+            account_id=account_id,
+            allowed_senders=senders,
+            group_require_at=group_require_at,
+            proactive=proactive,
+            proactive_group_id=group_id,
+        )
 @dataclass(frozen=True)
 class QqBotConfig:
     """QQ official-bot adapter settings. **Credentials absent means disabled.**
@@ -380,4 +545,7 @@ def disabled_status() -> dict:
         "error": None,
         "native_adapters": [],
         "adapters": {},
+        # 与 LocalChannelGateway.status() 的同一节：一个从没收到过观众消息的
+        # 网关和一个空池子，键必须一样，读的人不必分辨拿到的是哪一个。
+        "audience": empty_status(),
     }

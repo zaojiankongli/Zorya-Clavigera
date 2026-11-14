@@ -59,6 +59,7 @@ from sora.application.shared_project import (
     validate_contribution,
 )
 from sora.cognition.sources import SourceValidationError, validate_refs
+from sora.health import HealthBoard
 from sora.ports.clock import Clock, SystemClock
 from sora.presence.life_day import insert_life_day_event_on
 
@@ -147,6 +148,13 @@ STEP_REASONS = frozenset(
         "completed",
     }
 )
+
+# 服务层 dispatch 期限（Super-agent 借题「进度看门」的确定性一半）：项目
+# 读取与非模型执行器没有内层期限，一个挂起的执行器会让 attempt 永远停在
+# dispatched、预算永远占用。内层 ModelStepExecutor 自带 60s 单请求期限，
+# 这个服务层上界必须高于任何合法的内部期限；到点按 deadline_exceeded
+# 终止（与内层超时同一出口），预算按 unknown 结算。
+STEP_DISPATCH_DEADLINE_S = 300.0
 
 # Which terminal phase a refusal reason produces (design §5's trigger table).
 # The distinction is load-bearing: `interrupted` means "the work may have been
@@ -576,6 +584,8 @@ class ActivityStepService:
         budget_limits: BudgetLimits | None = None,
         coordinator: StepCoordinator | None = None,
         emit: Any | None = None,
+        health: HealthBoard | None = None,
+        dispatch_deadline_s: float = STEP_DISPATCH_DEADLINE_S,
     ) -> None:
         self._engine = engine
         self._activity = activity
@@ -602,6 +612,12 @@ class ActivityStepService:
         # service built without a listener (tests, the local-only assembly) must
         # report "nobody asked to be told" rather than raise AttributeError.
         self._success_observer = None
+        # 健康看板（进度看门）：步骤成败上报，拒绝路径不上报（拒绝是设计内
+        # 的暂停，部件没有坏）。诊断面由此区分「安静的步骤」与「连续失败的
+        # 步骤」。
+        self._health = health
+        # 服务层 dispatch 期限；0 或负值显式关闭（测试用）。
+        self._dispatch_deadline_s = dispatch_deadline_s
         self._executors: dict[str, ActivityStepExecutor] = {
             LOCAL_CURATION_KIND: executor or LocalCurationExecutor()
         }
@@ -1376,12 +1392,38 @@ class ActivityStepService:
             return await self.get(command.project_id, step_id)
 
         try:
-            project = await self._activity.get_project(command.project_id)
-            if project is None:
-                return await self._fail(attempt_id, step_id, "invalid_request", "project not found")
-            draft = await executor.run(command=command, project=project)
+            # 服务层 dispatch 期限：None（deadline ≤ 0，显式关闭）或正秒数。
+            # 内层 ModelStepTimeout 走不到下面的 TimeoutError 分支——它带
+            # code="timeout"，由 except Exception 映射成 deadline_exceeded；
+            # 能到这里的是没有内层期限的环节（非模型执行器、项目读取）
+            # 真的停滞了。
+            deadline_s = self._dispatch_deadline_s if self._dispatch_deadline_s > 0 else None
+            async with asyncio.timeout(deadline_s):
+                project = await self._activity.get_project(command.project_id)
+                if project is None:
+                    return await self._fail(
+                        attempt_id, step_id, "invalid_request", "project not found"
+                    )
+                draft = await executor.run(command=command, project=project)
         except StepError:
             raise
+        except TimeoutError:
+            # 停滞的步骤必须终止，且必须被看见：预算按 unknown 结算（请求
+            # 可能已经计费），健康看板记一次步骤失败——连续三次进入 failing，
+            # 诊断面就不再把「安静的停滞」说成健康。
+            #
+            # 只有本次真的设了期限，这个分支才证明是服务层停滞。期限关掉时
+            # 进来的裸 TimeoutError 来自内层，把它记成 dispatch 停滞会把执行器
+            # 故障说成另一种原因，诊断面据此指向错误的位置。
+            if self._budget is not None:
+                await self._budget.mark_unknown(attempt_id=attempt_id)
+            if deadline_s is not None:
+                self._report_steps_health(ok=False, error="dispatch deadline exceeded")
+                return await self._fail(
+                    attempt_id, step_id, "deadline_exceeded", "dispatch deadline exceeded"
+                )
+            self._report_steps_health(ok=False, error="step timeout")
+            return await self._fail(attempt_id, step_id, "deadline_exceeded", "step timeout")
         except Exception as exc:
             # A failing executor is a failed attempt, not a failed request, and
             # it must not look like a success with no artifact. The request may
@@ -1404,6 +1446,10 @@ class ActivityStepService:
                 reason = code
             else:
                 reason = "provider_failed"
+            # 步骤的健康上报只认真故障（执行器崩溃、期限到点）：no_material
+            # 等拒绝是设计内的暂停，部件没有坏，报上去只会把看板变成账本。
+            if reason in ("deadline_exceeded", "provider_failed"):
+                self._report_steps_health(ok=False, error=f"executor: {reason}")
             # A deadline-cut generation may carry the text it already produced
             # (ModelStepTimeout.partial_output); an error without it fails with
             # no checkpoint rather than inventing one.
@@ -1453,7 +1499,20 @@ class ActivityStepService:
                 )
             else:
                 await self._budget.mark_unknown(attempt_id=attempt_id)
+        # 一次成功清零连续失败计数（任一成功部件即健康）。
+        if snapshot.phase == "succeeded":
+            self._report_steps_health(ok=True)
         return snapshot
+
+    def _report_steps_health(self, *, ok: bool, error: str = "") -> None:
+        """步骤管线的健康上报；未装配看板时是空操作。"""
+
+        if self._health is None:
+            return
+        if ok:
+            self._health.report_ok("steps")
+        else:
+            self._health.report_failure("steps", error)
 
     def _budget_scope(self, command: StepCommand) -> str:
         """Whose budget a step spends from.

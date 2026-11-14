@@ -445,3 +445,156 @@ def test_reasoning_tokens_are_a_subset_of_output_not_an_extra_dimension() -> Non
     )
     assert liar is not None and liar.reasoning_tokens is None, "bool 不是计数"
 
+
+def test_cached_input_tokens_are_a_subset_of_input_not_an_extra_dimension() -> None:
+    """Prompt-cache hits are reported for observability, never for billing.
+
+    Two provider shapes are in use and both mean "this many input tokens came
+    from cache": OpenAI puts them under ``prompt_tokens_details.cached_tokens``,
+    DeepSeek puts them at the top level as ``prompt_cache_hit_tokens``. Both are
+    *subsets* of prompt_tokens, so reading one must not move ``encumbers()`` --
+    the ledger already charged for those tokens once.
+    """
+
+    from sora.ports.model import _usage_from_payload
+
+    openai_shaped = _usage_from_payload(
+        {
+            "prompt_tokens": 1000,
+            "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 900},
+        }
+    )
+    assert openai_shaped is not None
+    assert openai_shaped.input_tokens == 1000
+    assert openai_shaped.cached_input_tokens == 900
+    assert openai_shaped.encumbers() == 1050
+
+    deepseek_shaped = _usage_from_payload(
+        {
+            "prompt_tokens": 1000,
+            "completion_tokens": 50,
+            "prompt_cache_hit_tokens": 900,
+        }
+    )
+    assert deepseek_shaped is not None
+    assert deepseek_shaped.cached_input_tokens == 900
+    assert deepseek_shaped.encumbers() == 1050
+
+
+def test_absent_cache_count_is_not_a_reported_miss() -> None:
+    """None and 0 are different facts, and only 0 licenses a "miss" reading.
+
+    A gateway with no prompt cache and a gateway that missed on every byte of
+    this turn both bill the same, so nothing in the ledger separates them. If
+    "absent" collapsed into 0, a hit-rate gate would report a total miss for
+    every provider that simply does not do caching -- a measurement of nothing.
+    """
+
+    from sora.ports.model import _usage_from_payload
+
+    absent = _usage_from_payload({"prompt_tokens": 1000, "completion_tokens": 50})
+    assert absent is not None and absent.cached_input_tokens is None
+
+    reported_miss = _usage_from_payload(
+        {
+            "prompt_tokens": 1000,
+            "completion_tokens": 50,
+            "prompt_tokens_details": {"cached_tokens": 0},
+        }
+    )
+    assert reported_miss is not None
+    assert reported_miss.cached_input_tokens == 0, "0 是「报了且没命中」，不是「没报」"
+
+    for junk in (True, -1, "900", 1.5, None):
+        for raw in (
+            {"prompt_tokens": 1, "completion_tokens": 2,
+             "prompt_tokens_details": {"cached_tokens": junk}},
+            {"prompt_tokens": 1, "completion_tokens": 2, "prompt_cache_hit_tokens": junk},
+        ):
+            usage = _usage_from_payload(raw)
+            assert usage is not None
+            assert usage.cached_input_tokens is None, f"{junk!r} 不能被读成计数"
+
+
+@pytest.mark.asyncio
+async def test_a_cache_hit_survives_the_real_stream_path() -> None:
+    """The parser being right is not the same as the number arriving.
+
+    `test_cached_input_tokens_are_a_subset_of_input_not_an_extra_dimension`
+    calls `_usage_from_payload` directly, so it proves the *parser*. The
+    terminal chunk is built by the streaming loop, which has TWO places that
+    read `usage` (a usage-only trailer, and Zhipu-style final-choice events).
+    A field can parse perfectly and still be dropped by the loop -- that is the
+    gap these tests close, and it is why they drive SSE bytes through
+    `OpenAICompatibleModel.stream` rather than calling the parser.
+    """
+
+    transport, _seen = recorder(
+        content("好的"),
+        sse(
+            {
+                "choices": [],
+                "usage": {
+                    "prompt_tokens": 1200,
+                    "completion_tokens": 30,
+                    "prompt_tokens_details": {"cached_tokens": 1024},
+                },
+            }
+        ),
+        done(),
+    )
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    _text, usage = await _collect(model, limits=ModelRequestLimits(max_output_tokens=100))
+    assert isinstance(usage, ModelUsage)
+    assert usage.cached_input_tokens == 1024, "trailer 里的缓存数在流式循环里被丢了"
+    assert usage.input_tokens == 1200
+    # The subset rule, end to end: the ledger is unchanged by a cache hit.
+    assert usage.encumbers() == 1230
+
+
+@pytest.mark.asyncio
+async def test_a_cache_hit_on_the_final_choice_event_also_survives() -> None:
+    """Zhipu (measured) attaches usage to the LAST choice event, not a trailer.
+
+    That is the second read site in the loop. Testing only the trailer would
+    leave the more common shape for this gateway family unverified.
+    """
+
+    transport, _seen = recorder(
+        content("嗯"),
+        sse(
+            {
+                "choices": [{"delta": {}, "finish_reason": "stop"}],
+                "usage": {
+                    "prompt_tokens": 800,
+                    "completion_tokens": 12,
+                    "prompt_cache_hit_tokens": 768,
+                },
+            }
+        ),
+    )
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    _text, usage = await _collect(model, limits=ModelRequestLimits(max_output_tokens=64))
+    assert isinstance(usage, ModelUsage)
+    assert usage.cached_input_tokens == 768, "挂在 final choice 上的缓存数被丢了"
+    assert usage.encumbers() == 812
+
+
+@pytest.mark.asyncio
+async def test_a_stream_without_any_cache_field_reports_absent_not_zero() -> None:
+    """The end-to-end half of "absent is not a miss".
+
+    A provider with no prompt cache must leave the field None all the way
+    through the loop, not be normalised to 0 by anything on the way.
+    """
+
+    transport, _seen = recorder(
+        content("在"),
+        sse({"choices": [], "usage": {"prompt_tokens": 640, "completion_tokens": 8}}),
+        done(),
+    )
+    model = OpenAICompatibleModel(SETTINGS, transport=transport)
+    _text, usage = await _collect(model, limits=ModelRequestLimits(max_output_tokens=32))
+    assert isinstance(usage, ModelUsage)
+    assert usage.cached_input_tokens is None, "没报缓存被读成了 0 次命中"

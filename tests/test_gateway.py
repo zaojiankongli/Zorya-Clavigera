@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import asyncio
-import hashlib
 import json
 import os
 import socket
@@ -25,8 +24,15 @@ from sora.application.conversation import ConversationStore
 from sora.capability.tools import ToolRuntime
 from sora.cognition.store import CognitionStore
 from sora.gateway import GatewayConfig, LocalChannelGateway
-from sora.gateway.config import MAX_BODY_BYTES, Binding, IncomingMessage, disabled_status
+from sora.gateway.config import (
+    MAX_BODY_BYTES,
+    Attachment,
+    Binding,
+    IncomingMessage,
+    disabled_status,
+)
 from sora.gateway.http import create_gateway_app
+from sora.gateway.service import request_digest
 from sora.gateway.store import GatewayStore, route_key
 from sora.ipc import CoreContext, create_ipc_app
 from sora.ipc.server import handle_command
@@ -504,8 +510,14 @@ async def test_restart_preserves_mapping_dedupe_and_interrupted_claims(setup):
     row = await s.gateway.store.get(route, key.message_id)
     # A process may stop after Core commits completion but before gateway settlement.
     await s.gateway.store.finish(route, key.message_id, "running")
+    # 植入的摘要用与 submit 同一公式（request_digest）：「interrupted」语义
+    # 是同一消息的中断重推，摘要不同会走 idempotency_conflict 而不是这里
+    # 要钉的恢复路径。
     await s.gateway.store.claim(
-        route, "interrupted", hashlib.sha256(b"hello").hexdigest(), row["conversation_id"]
+        route,
+        "interrupted",
+        request_digest(IncomingMessage(**envelope(message_id="interrupted"))),
+        row["conversation_id"],
     )
     await s.gateway.close()
     await s.store.recover_incomplete_after_restart()
@@ -861,11 +873,55 @@ async def test_disconnect_after_claim_does_not_leave_retry_pending_forever(setup
     key = IncomingMessage(**envelope())
     route = route_key(key, "bot-a")
     cid = await s.gateway.store.conversation(route, key.channel)
-    await s.gateway.store.claim(route, key.message_id, hashlib.sha256(b"hello").hexdigest(), cid)
+    # 与 submit 同一摘要公式：这条测试钉的是「中断 claim 的重推按
+    # interrupted 处理」，摘要不同会走 idempotency_conflict 分支。
+    await s.gateway.store.claim(route, key.message_id, request_digest(key), cid)
     response = await s.client.post("/v1/messages", json=envelope())
     assert response.status_code == 409
     assert response.json()["status"] == "interrupted" and response.json()["duplicate"]
     assert s.model.calls == []
+
+
+async def test_a_repush_with_dropped_attachments_is_a_duplicate_not_a_conflict(setup):
+    """附件缺席退让（P-390 延后 #1 收口）。
+
+    附件是**按投递时刻的网络结果**构造的：首次投递下载成功，重推时
+    下载失败会把带图消息退化成纯文本。完整摘要因此不同——按旧语义这
+    命中 idempotency_conflict（409 终局），切断「首次回复没发出去、靠
+    重推补发」的路径。claim 行现在同时记 text_digest；text 相同的重推
+    按重复处理。text 变了的重推仍然 409（负对照）。
+    """
+
+    s = setup
+    attachment = {
+        "asset_id": "asset-1",
+        "object_key": "sha256e:" + "a" * 64,
+        "media_type": "image/png",
+        "alt": "",
+    }
+    first = IncomingMessage(
+        **envelope(message_id="repush-1"), attachments=[Attachment(**attachment)]
+    )
+    submitted = await s.gateway.submit(first, "bot-a")
+    assert submitted[1] == 200
+
+    # 同一条消息重推：图片这次没下载到（缺席），text 没变。
+    repushed = IncomingMessage(**envelope(message_id="repush-1"))
+    duplicate = await s.gateway.submit(repushed, "bot-a")
+    assert duplicate[1] == 200 and duplicate[0]["duplicate"] is True, (
+        "附件缺席的重推必须按重复处理，不许报 409"
+    )
+
+    # 负对照：text 变了的重推是另一条消息，仍然冲突。
+    changed = IncomingMessage(
+        **envelope(message_id="repush-1", text="changed"),
+    )
+    import pytest as _pytest
+
+    from sora.gateway.http import GatewayError
+
+    with _pytest.raises(GatewayError, match="idempotency_conflict"):
+        await s.gateway.submit(changed, "bot-a")
 
 
 async def test_shutdown_waits_for_admission_before_collecting_jobs(setup, monkeypatch):
@@ -874,10 +930,10 @@ async def test_shutdown_waits_for_admission_before_collecting_jobs(setup, monkey
     release_claim = asyncio.Event()
     claim = s.gateway.store.claim
 
-    async def blocked_claim(*args):
+    async def blocked_claim(*args, **kwargs):
         claiming.set()
         await release_claim.wait()
-        await claim(*args)
+        await claim(*args, **kwargs)
 
     monkeypatch.setattr(s.gateway.store, "claim", blocked_claim)
     s.model.release.clear()

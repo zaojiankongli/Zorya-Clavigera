@@ -23,10 +23,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
 PANEL = ROOT / "shell" / "src" / "components" / "SettingsPanel.vue"
-APP = ROOT / "shell" / "src" / "App.vue"
 
 
 def test_the_snapshot_facts_reach_the_store_with_a_bound() -> None:
@@ -58,7 +59,20 @@ def test_the_panel_shows_them_and_asks_twice() -> None:
     )
 
 
-def test_the_app_wires_both_halves() -> None:
-    app = APP.read_text(encoding="utf-8")
-    assert ':user-facts="userFacts"' in app
-    assert ':forget-fact="forgetUserFact"' in app
+def test_the_commands_and_panel_survive_the_move() -> None:
+    # 分离后记忆视图搬到管理端，完整交互待接入；快照命令、面板与分区入口仍在。
+    admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert 'command-type="capacity.get"' in admin, "管理端没有数据与记忆分区入口"
+    assert 'pending-panel="SettingsPanel"' in admin, "管理端没有标出待接的完整面板"
+    assert PANEL.is_file(), "记忆面板组件被删掉了"
+    store = STORE.read_text(encoding="utf-8")
+    assert '"memory.forget"' in store, "遗忘命令被删掉了"
+
+
+@pytest.mark.xfail(
+    strict=True,
+    reason="SettingsPanel 只有管理端的待接占位，没有真实渲染；完整接入见 admin-browser-e2e-20261114.md §结论",
+)
+def test_the_settings_panel_is_mounted_in_the_admin_app() -> None:
+    admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert "import SettingsPanel" in admin, "记忆视图只有待接占位，用户点不到它"

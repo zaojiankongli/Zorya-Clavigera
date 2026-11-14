@@ -464,5 +464,44 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             instruction_class="subjective_interpretation",
                     stability="volatile",
         ),
+        PromptAssemblySpec(
+            # 话题线（live-presence G9）：直播里一个话题要跨好几轮延续。历史是逐字
+            # 回放，不是「我讲到哪儿了」；这一项让她知道这一段在讲什么、讲过哪些
+            # 要点、还有什么没问完。只在 stage 下由她的工具写入，没有值时不占预算。
+            "topic.thread",
+            98,
+            kind="topic_thread",
+            section="persona",
+            priority=35,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
+            # 画面感知（G1）：她刚才在屏幕上看到的东西。只在 SORA_PERCEPTION 打开、
+            # 视觉也配好、并且真的抓到并描述过一帧时才有值。压在所有主观行之下：
+            # 屏幕内容是最容易被误当成事实的一类输入。
+            "perception.screen",
+            99,
+            kind="perception_screen",
+            section="vision",
+            priority=33,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+        ),
+        PromptAssemblySpec(
+            # 节目单（live-presence R7 -> G9）。render() 此前没有任何生产
+            # 消费者：stage 回合不知道自己在哪一段，规则只对主动开口生效。
+            # 这里让它进提示词，于是「这一段一次最多几句」「这一段不说话」
+            # 对每一句回复也成立。只在 stage 节奏下存在值，companion 下
+            # 贡献 None，不占预算。优先级压在所有主观行之下：节目单讲的是
+            # 怎么说，用户的事实讲的是说什么。
+            "programme.segment",
+            97,
+            kind="programme_segment",
+            section="persona",
+            priority=34,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+        ),
     )
 )

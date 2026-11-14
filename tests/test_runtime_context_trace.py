@@ -48,6 +48,12 @@ class _FakeCognition:
         del interpreted_as
         return self.assertions[:limit], None
 
+    async def triggered_by_context(
+        self, _context_text: str, *, exclude_ids: set[str] | None = None, limit: int = 2
+    ) -> list[Assertion]:
+        # 这个 fixture 的事实只来自查询检索；触发通道没有可匹配的行。
+        return []
+
 
 @pytest_asyncio.fixture
 async def runtime_context(tmp_path: Path):

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import asyncio
+import tempfile
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
 from sora.application.conversation import ConversationStore
-from sora.ports.model import ModelChunk
+from sora.ports.model import ModelChunk, ModelUsage
 from sora.runtime.runs import RunController
 from sora.runtime.timing import (
     DEFAULT_RUNTIME_STAGE_REGISTRY,
@@ -268,6 +269,34 @@ async def test_run_controller_publishes_runtime_stage_trace(runtime_timing_fixtu
 
 
 @pytest.mark.asyncio
+async def test_the_observation_window_reads_the_turns_elapsed_ms(
+    runtime_timing_fixture,
+) -> None:
+    """观测窗口的 at_ms 就是 timing trace 已经量好的 elapsed_ms。
+
+    窗口回答「这一回合花了多久」；发布点不带这个数时，每一回合都以 0.0
+    进窗口，诊断页读到的是一个恒定的假读数。
+    """
+
+    from sora.runtime.turn_diagnostics import TurnDiagnosticsWindow
+    from sora.runtime.turn_observation import DEFAULT_TURN_OBSERVATIONS
+
+    controller, traces = runtime_timing_fixture
+    window = TurnDiagnosticsWindow()
+    window.subscribe_to(DEFAULT_TURN_OBSERVATIONS)
+    started = await controller.send(conversation_id=None, text="回合耗时要进观测窗口")
+    await controller._active[started["run_id"]].task
+
+    assert len(traces) == 1
+    snapshot = window.snapshot()
+    assert snapshot["turns_seen"] == 1
+    turn = snapshot["turns"][0]
+    assert turn["run_id"] == started["run_id"]
+    assert turn["at_ms"] == traces[0]["elapsed_ms"]
+    assert turn["at_ms"] > 0
+
+
+@pytest.mark.asyncio
 async def test_runtime_timing_sink_failure_does_not_fail_turn(runtime_timing_fixture) -> None:
     controller, _traces = runtime_timing_fixture
     controller._runtime_timing_sink = lambda _trace: (_ for _ in ()).throw(
@@ -280,3 +309,84 @@ async def test_runtime_timing_sink_failure_does_not_fail_turn(runtime_timing_fix
     run = await controller._store.get_run(started["run_id"])
     assert run is not None
     assert run.status == "complete"
+
+class _UsageModel:
+    """Terminal chunk carries usage; the cached count is what we watch."""
+
+    profile_id = "runtime-timing-test"
+    supports_tools = False
+
+    def __init__(self, cached: int | None) -> None:
+        self._cached = cached
+
+    async def stream(self, **kwargs):  # type: ignore[no-untyped-def]
+        del kwargs
+        yield ModelChunk(text="收到。", done=False)
+        yield ModelChunk(
+            text="",
+            done=True,
+            usage=ModelUsage(
+                input_tokens=1200,
+                output_tokens=40,
+                tokens_are_exact=True,
+                cached_input_tokens=self._cached,
+            ),
+        )
+
+
+async def _timing_trace_for(cached: int | None) -> dict[str, object]:
+    engine = await create_engine(
+        Path(tempfile.mkdtemp(prefix="sora-timing-cache-")) / "timing.db"
+    )
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    traces: list[dict[str, object]] = []
+    controller = RunController(
+        store,
+        _UsageModel(cached),
+        emit=lambda _kind, _payload: asyncio.sleep(0),
+        runtime_timing_sink=traces.append,
+    )
+    try:
+        started = await controller.send(conversation_id=None, text="缓存计数要进 trace")
+        await controller._active[started["run_id"]].task
+        assert len(traces) == 1
+        return traces[0]
+    finally:
+        await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_prompt_cache_hit_count_reaches_the_timing_trace() -> None:
+    """A provider that reports cache hits publishes them, and only as counters."""
+
+    trace = await _timing_trace_for(cached=1000)
+    counters = trace["counters"]
+    assert isinstance(counters, dict)
+    assert counters["prompt_cache_reported"] == 1
+    assert counters["prompt_cache_hit_tokens"] == 1000
+    assert counters["prompt_cache_hit_rounds"] == 1
+
+
+@pytest.mark.asyncio
+async def test_reported_miss_is_not_the_same_trace_as_no_report() -> None:
+    """The distinction that keeps a hit-rate gate honest.
+
+    ``prompt_cache_reported`` is the denominator: it counts the rounds whose
+    provider actually told us a cached-token number. A reported miss raises the
+    denominator with no numerator; an unreporting provider raises neither, so
+    "no cache to hit" can never be read as "cache missed every time".
+    """
+
+    miss = await _timing_trace_for(cached=0)
+    miss_counters = miss["counters"]
+    assert isinstance(miss_counters, dict)
+    assert miss_counters["prompt_cache_reported"] == 1
+    assert "prompt_cache_hit_tokens" not in miss_counters
+    assert "prompt_cache_hit_rounds" not in miss_counters
+
+    silent = await _timing_trace_for(cached=None)
+    silent_counters = silent["counters"]
+    assert isinstance(silent_counters, dict)
+    assert "prompt_cache_reported" not in silent_counters
+    assert "prompt_cache_hit_tokens" not in silent_counters

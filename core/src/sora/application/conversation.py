@@ -567,6 +567,147 @@ class ConversationStore:
             for r in reversed(rows)
         ]
 
+    async def object_key_is_referenced(self, object_key: str) -> bool:
+        """这条 object_key 是否被某条消息行真实引用过（`asset.get` 的门）。
+
+        读口只服务消息行里出现过的对象：`media_assets` 是 JSON 数组，用 LIKE
+        做一次包含判断足够。键本身是内容哈希（`sha256:` / `sha256e:`），不含
+        通配符，但 LIKE 的 `%` 与 `_` 在 SQLite 下没有默认转义字符——先把它们
+        转义掉并显式声明 ESCAPE，才算真的按字面量匹配。
+        """
+
+        if not object_key:
+            return False
+        literal = object_key.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        async with self._engine.connect() as conn:
+            found = await conn.scalar(
+                text(
+                    "SELECT 1 FROM messages WHERE media_assets LIKE :needle ESCAPE '\\' "
+                    "LIMIT 1"
+                ),
+                {"needle": f'%"{literal}"%'},
+            )
+        return found is not None
+
+    async def media_type_for_object_key(self, object_key: str) -> str | None:
+        """这条 object_key 在消息行里记的 media_type（`asset.get` 回给壳用）。"""
+
+        if not object_key:
+            return None
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT media_assets FROM messages "
+                        "WHERE media_assets LIKE :needle ORDER BY rowid DESC LIMIT 20"
+                    ),
+                    {"needle": f'%"{object_key}"%'},
+                )
+            ).all()
+        for (raw,) in rows:
+            if not isinstance(raw, str) or not raw:
+                continue
+            # media_assets 是自由文本列：历史脏行（非 JSON、JSON 标量）在
+            # 这里跳过，与 asset_seen / set_asset_seen 同一容错等级——
+            # asset.get 的处理器对这个调用没有 try 包裹。
+            try:
+                assets = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(assets, list):
+                continue
+            for asset in assets:
+                if isinstance(asset, dict) and asset.get("object_key") == object_key:
+                    media_type = asset.get("media_type")
+                    return str(media_type) if media_type else None
+        return None
+
+    async def asset_seen(self, object_key: str) -> str | None:
+        """这张图**已经被看过**时记下的那句话；没有返回 ``None``。
+
+        键是内容哈希，所以同一张图在另一条消息里被再次引用时也命中——
+        这就是「不重复付费看图」的缓存。空串与缺失同义：没看过。
+
+        读的是 ``seen`` 而不是 ``alt``：``alt`` 是**发送方**给的说明
+        （文件名、对方写的一句话），把它当成观察会让每一张带说明的图
+        都被判定为「已经看过」，于是永远不去看图。
+        """
+
+        if not object_key:
+            return None
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT media_assets FROM messages "
+                        "WHERE media_assets LIKE :needle ORDER BY rowid DESC LIMIT 50"
+                    ),
+                    {"needle": f'%"{object_key}"%'},
+                )
+            ).all()
+        for (raw,) in rows:
+            if not isinstance(raw, str) or not raw:
+                continue
+            # 与 set_asset_seen 的写回同一容错等级：一条历史脏行（非 JSON
+            # 文本、JSON 标量）不能在回合热路径上掀翻整轮对话。
+            try:
+                assets = json.loads(raw)
+            except ValueError:
+                continue
+            if not isinstance(assets, list):
+                continue
+            for asset in assets:
+                if not isinstance(asset, dict):
+                    continue
+                if asset.get("object_key") != object_key:
+                    continue
+                seen = asset.get("seen")
+                if isinstance(seen, str) and seen.strip():
+                    return seen.strip()
+        return None
+
+    async def set_asset_seen(self, message_id: str, object_key: str, seen: str) -> bool:
+        """把「她看到了什么」写回那条消息行里的资产条目。
+
+        只改 `seen`，不动 `asset_id` / `object_key` / `media_type` / `alt`：
+        字节与引用是事实，`alt` 是发送方的说明，`seen` 是这次观察的结果。
+        返回是否命中一行。
+        """
+
+        if not message_id or not object_key:
+            return False
+        async with self._engine.begin() as conn:
+            row = (
+                (
+                    await conn.execute(
+                        text("SELECT media_assets FROM messages WHERE id = :id"),
+                        {"id": message_id},
+                    )
+                )
+                .mappings()
+                .first()
+            )
+            if row is None or not isinstance(row["media_assets"], str):
+                return False
+            try:
+                assets = json.loads(row["media_assets"])
+            except ValueError:
+                return False
+            if not isinstance(assets, list):
+                return False
+            changed = False
+            for asset in assets:
+                if isinstance(asset, dict) and asset.get("object_key") == object_key:
+                    asset["seen"] = seen
+                    changed = True
+            if not changed:
+                return False
+            await conn.execute(
+                text("UPDATE messages SET media_assets = :assets WHERE id = :id"),
+                {"assets": json.dumps(assets, ensure_ascii=False), "id": message_id},
+            )
+        return True
+
     async def search_messages(
         self, query: str, limit: int = 20
     ) -> list[dict[str, Any]]:

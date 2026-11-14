@@ -24,8 +24,6 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PANEL = ROOT / "shell" / "src" / "components" / "AppearanceSettings.vue"
-APP = ROOT / "shell" / "src" / "App.vue"
-JOURNEY = ROOT / "shell" / "e2e" / "appearance.e2e.mjs"
 
 
 def test_the_reset_exists_and_sends_the_declared_command() -> None:
@@ -43,13 +41,15 @@ def test_it_says_what_it_does_not_change() -> None:
 
 
 def test_the_app_passes_the_socket_in() -> None:
-    app = APP.read_text(encoding="utf-8")
-    assert ':send="send" :authed="authed" />' in app, (
-        "the panel has no socket otherwise, and the button would be dead"
+    # 分离后外观设置搬到管理端；按钮要拿到 send 与 authed 才是活的。
+    admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert ":send=\"send\" :authed=\"authed\"" in admin, (
+        "管理端没有把连接状态传给外观设置，复位按钮会是死的"
     )
 
 
 def test_the_journey_clicks_it_and_reads_the_receipt() -> None:
-    journey = JOURNEY.read_text(encoding="utf-8")
+    # 真实浏览器点击已迁到管理端旅程（admin.e2e.mjs），主窗旅程只保留聊天。
+    journey = (ROOT / "shell" / "e2e" / "admin.e2e.mjs").read_text(encoding="utf-8")
     assert '[data-testid="presentation-reset"]' in journey
     assert "默认姿态" in journey

@@ -585,3 +585,40 @@ async def skills_index(skill_store: Any, _user_text: str) -> str | None:
 
     entries = await skill_store.index()
     return render_index_lines(entries)
+
+async def programme_segment(
+    programme: Any, clock: Any, _user_text: str
+) -> str | None:
+    """节目单的当前分段，作为这一回合的输出形状约束（G9）。
+
+    R7 交付了 ``ProgrammeRunner.render()`` 而没有生产消费者：分段规则当时只对
+    主动开口生效，对回复本身不生效，于是「这一段一次最多几句」只约束了她主动
+    开口的那一句。接进提示词之后，stage 下每个回合都知道自己在哪一段。
+
+    companion 没有节目单（``programme is None``），贡献 None，不占预算。
+    """
+    if programme is None:
+        return None
+    return programme.render(clock.now())
+
+async def topic_thread(
+    thread: Any, clock: Any, _user_text: str
+) -> str | None:
+    """她这一段在讲什么（G9）。
+
+    回合历史能给出逐字记录，但「我讲到哪儿了、哪些要点已经讲过、还有什么没问完」
+    只在话题线里。写入面是她的 topic_note 工具，读取面只有这里。
+    """
+    if thread is None:
+        return None
+    return thread.render(clock.now())
+
+async def perception_screen(perception: Any, clock: Any, _user_text: str) -> str | None:
+    """她刚才在屏幕上看到的（G1）。
+
+    与文本回合看图是两件事：那张图是对方发来的，这里的画面是她自己抓的。
+    没有值时不占预算，也不必说「没看到」。
+    """
+    if perception is None:
+        return None
+    return perception.render(clock.now())

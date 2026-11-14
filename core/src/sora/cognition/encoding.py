@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 
 from sora.cognition.predicates import (
     MULTI_VALUED_PREDICATES,
@@ -124,6 +124,50 @@ _DEGREE_ALT = alternation(_DEGREE) + "?"
 _HABIT_ALT = alternation(_HABIT) + "?"
 # A duration sits on either side of the skill (做了五年数据清洗 / 写 Python 五年了).
 _DURATION = r"[一两三四五六七八九十几\d]+(?:年|个月)"
+# 亲属称谓是封闭表，而「我有一个问题」里的问题不是一个人：关系槽必须封闭，
+# 否则每一个「我有一个…」都会被记成一段人际关系。
+_KINSHIP = (
+    "爸爸", "妈妈", "父亲", "母亲", "爸妈", "父母", "哥哥", "姐姐", "弟弟", "妹妹",
+    "儿子", "女儿", "孩子", "宝宝", "爷爷", "奶奶", "外公", "外婆", "姥姥", "姥爷",
+    "老公", "老婆", "爱人", "丈夫", "妻子", "男朋友", "女朋友", "对象", "伴侣",
+    "双胞胎", "兄弟姐妹",
+)
+# 未来时间词只服务于计划槽，并且后面必须跟一个意图或朝向动词；只写时间不写
+# 动词的「我明天很忙」是状态，不是计划。
+_FUTURE_TIME = (
+    "明天早上", "明天上午", "明天下午", "明天晚上", "明天", "明晚",
+    "后天", "大后天", "今晚", "今天晚上",
+    "下周", "下星期", "下个月", "下周一", "下周二", "下周三", "下周四", "下周五",
+    "下周六", "下周日", "这个周末", "这周末", "周末",
+)
+_INTENT_VERBS = ("要去一趟", "要去", "要", "会", "得", "准备", "打算", "计划", "约了", "预约了")
+# 身体状态是一份策展词表，只收常见的自述症状。累、烦、心情不好故意不在表里：
+# 它们是状态而不是症状，收进来会让每一句抱怨变成一条病历。
+_HEALTH_TERMS = (
+    "感冒", "发烧", "发热", "低烧", "头疼", "头痛", "嗓子疼", "嗓子痛", "喉咙痛",
+    "咳嗽", "胃疼", "胃痛", "肚子疼", "腰疼", "牙疼", "失眠", "睡不着", "落枕",
+    "中暑", "拉肚子", "浑身疼", "不舒服",
+)
+_HEALTH_TIME = ("这几天一直", "这几天", "这两天", "最近", "今天", "昨天", "前天")
+# 近期经历用封闭动词表，而不是「过去时间词 + 任意残串」：后者会把
+# 「我昨天在书里看到」记成经历。表里每一项都是一个人真的会报告的自述动作。
+_EVENT_VERBS = (
+    "通宵加班", "加班", "出差", "搬家", "旅行", "旅游", "开会", "面试", "考试",
+    "值班", "通宵", "去医院", "看病", "体检", "健身", "跑步", "游泳", "爬山",
+    "聚会", "聚餐", "交了稿", "交稿", "答辩", "汇报", "读完", "看完",
+    "换了工作", "辞职", "入职",
+)
+_EVENT_TIME = (
+    "昨天下午", "昨天上午", "昨天晚上", "昨天", "昨晚", "前天",
+    "今天下午", "今天上午", "今天", "刚刚", "刚才",
+    "上周", "上星期", "上个月", "前几天",
+)
+# 人生节点：不可重复发生的那一类。与近期经历分开，因为「我什么时候毕业的」
+# 需要一个只装里程碑的槽，而不是在一堆日常动作里翻。
+_MILESTONES = (
+    "毕业", "结婚", "订婚", "离婚", "当了爸爸", "当了妈妈", "升职", "转正",
+    "考上", "通过答辩", "搬了新家", "买了房", "买了车", "创业", "退休",
+)
 _RULES = (
     (
         "name_avoid",
@@ -245,6 +289,19 @@ _RULES = (
         "likes",
         re.compile(rf"我(?:最大)?(?:的)?爱好(?:是|为)\s*(?P<value>{_VALUE}{{1,24}})"),
     ),
+    # 关系：亲属称谓封闭表 + 有。「我有一个弟弟」在 possession 那里因为 个 不是具体
+    # 量词而弃权，这里才是它的家；「我有一个问题」仍旧弃权，因为问题不在表里。
+    (
+        "relation_person",
+        re.compile(
+            rf"我(?:家)?(?:里)?(?:也|还)?有(?:一个|一位|个|两个)?"
+            rf"(?P<value>{alternation(_KINSHIP)})"
+        ),
+    ),
+    # 宠物帧排在关系帧之后：它的「我家…」分支把量词写成可选，先跑会把
+    # 「我家有弟弟」「我家里有两个孩子」吃成 has_pet=弟弟 / has_pet=孩子，
+    # 关系帧对「我家…」这种说法永远不可达。关系值只来自亲属封闭表，
+    # 不匹配时自然回落到下面这两条。
     (
         "has_pet",
         re.compile(rf"我(?:家里|家中|家)?(?:也)?养(?:了|着|过)?\s*(?P<value>{_VALUE}{{1,16}})"),
@@ -288,6 +345,48 @@ _RULES = (
             rf"(?:有|是|一共)?\s*(?P<value>{_VALUE}{{1,20}})"
         ),
     ),
+    # 宠物名字。真正带嵌套小句的「我家有只狗叫豆豆」由 has_pet 帧的嵌套切分处理，
+    # 这一帧管的是「我家猫叫咪咪」这类直接陈述。
+    (
+        "pet_name",
+        re.compile(
+            rf"我(?:的)?(?:家)?(?:猫|狗|仓鼠|兔子|鹦鹉|乌龟|宠物)"
+            rf"(?:的名字)?(?:叫|名字是|名叫)\s*(?P<value>{_VALUE}{{1,12}})"
+        ),
+    ),
+    # 计划摆在作息之前：「我周末要去爬山」在作息帧里会被读成 routine=要去爬山
+    # （周末属于作息副词），而计划槽才是它能回答「我周末要干嘛」的地方。
+    (
+        "upcoming_plan",
+        re.compile(
+            rf"我(?:{alternation(_FUTURE_TIME)})(?:{alternation(_INTENT_VERBS)})"
+            rf"\s*(?P<value>{_VALUE}{{2,24}})"
+        ),
+    ),
+    # 身体状态：时间词与程度词都可选，症状只来自策展表。
+    (
+        "health_state",
+        re.compile(
+            rf"我(?:{alternation(_HEALTH_TIME)})?(?:有点|有些|总是|一直)?"
+            rf"(?P<value>{alternation(_HEALTH_TERMS)})(?:了|得厉害|得难受)?"
+        ),
+    ),
+    # 近期经历：过去时间词 + 封闭动词表。「我昨天很开心」不在表里，所以弃权。
+    (
+        "recent_event",
+        re.compile(
+            rf"我(?:{alternation(_EVENT_TIME)})(?:去|在)?(?:又)?"
+            rf"(?P<value>{alternation(_EVENT_VERBS)})(?:了|过)?"
+        ),
+    ),
+    # 人生节点：不可重复发生的那一类，单独一个槽。
+    (
+        "milestone",
+        re.compile(
+            rf"我(?:今年|去年|前年|已经|刚刚|终于)?"
+            rf"(?P<value>{alternation(_MILESTONES)})了?"
+        ),
+    ),
     # Habitual adverbs only. 现在/最近 are deliberately excluded: 「我现在有点累」 is a
     # transient state, and storing it as a routine would be the expensive direction.
     (
@@ -313,6 +412,38 @@ _REMIND_THEN_TIME = re.compile(
     r"(?:请)?提醒我(?P<when>明天|后天|今晚)(?P<action>.+)$"
 )
 _NEXT_REMIND = re.compile(r"(?:请)?(?:记得)?(?P<when>下次|以后)提醒我(?P<action>.+)$")
+# 双方约定：「明晚我们继续写故事」是在许一个未来的约，不是一条提醒。它与提醒帧
+# 分开，因为 cue 是人自己会再提起的那个话题词，而不是「提醒我」后面那句话。
+_AGREEMENT = re.compile(
+    rf"(?P<when>{alternation(_FUTURE_TIME)}|下次)(?:我们|咱们)?(?:再|继续)"
+    rf"(?P<action>{_VALUE}{{2,24}})"
+)
+# 近期日程：「我明天下午去面试」。到期后由 life_loop 的 intention_due 生产者
+# 转成跟进候选，与提醒同一条链。
+_SCHEDULE = re.compile(
+    rf"我(?P<when>{alternation(_FUTURE_TIME)})"
+    rf"(?:{alternation(_INTENT_VERBS)}|去|参加)(?P<action>{_VALUE}{{2,24}})"
+)
+#: 时间词 -> 天数偏移。最长优先：大后天 必须排在 后天 之前被读到。
+#: 与 `_FUTURE_TIME` 逐项对齐：词表里能抽出来的每个时间词都必须能算出到期
+#: 时刻，否则 `due_at` 为 None，`due_intentions` 的 `due_at IS NOT NULL` 把
+#: 这条计划整条挡在到期生产者之外，用户设的提醒静默消失。
+_WHEN_OFFSET_DAYS: tuple[tuple[str, int], ...] = (
+    ("大后天", 3), ("后天", 2), ("明天", 1), ("今天", 0), ("今晚", 0),
+)
+#: 「明晚」不是一个独立的偏移量：它同时给出日期（明天）与时段（晚上）。
+#: 按前缀拆成两半分别走日期与时段两条表，才不会退化成「当天结束」。
+_WHEN_REWRITES: tuple[tuple[str, str, str], ...] = (("明晚", "明天", "晚上"),)
+#: 「下周X」按星期几算：星期名 -> date.weekday() 的序号。它不能进上面的偏移表
+#: （那是个固定天数，而「下周一」离今天多远取决于今天是星期几）。
+_WEEKDAY_NAMES: tuple[tuple[str, int], ...] = (
+    ("一", 0), ("二", 1), ("三", 2), ("四", 3), ("五", 4), ("六", 5), ("日", 6), ("天", 6),
+)
+#: 时段后缀 -> 该时段的起始小时。没有后缀时沿用「当天结束」这一既有约定。
+_DAY_PART_HOURS: tuple[tuple[str, int], ...] = (
+    ("早上", 9), ("上午", 9), ("中午", 12), ("下午", 15), ("晚上", 20),
+)
+_WEEKEND_WORDS = ("周末", "这周末", "这个周末")
 _TRAILING_PUNCT = re.compile(r"[。.!！?？，,、；;]+$")
 # A sentence-final 了 is the verb's change-of-state marker, never part of the object:
 # under 不喜欢 and 养 it turned 「我不喜欢咖啡了」 into dislikes/咖啡了, which then failed to
@@ -333,6 +464,29 @@ _WITHDRAWAL_FRAMES: tuple[tuple[str, re.Pattern[str]], ...] = (
             rf"我(?:已经|早就|早|现在|目前|以后|今后|将来)?(?:就)?(?:没有|没|不再|不)(?:再)?"
             rf"养(?:了|着|过)?\s*(?P<value>{_VALUE}{{1,16}}?)(?:了)?"
         ),
+    ),
+    # 「我没有弟弟了」撤回的是关系本身。关系撤回收窄到亲属表，
+    # 所以「我没有养猫」仍旧由 has_pet 那一帧处理，不会因为新增表项而改变归属。
+    (
+        "relation_person",
+        re.compile(
+            rf"我(?:已经|早就|现在|目前)?(?:没有|没)(?:了)?"
+            rf"(?P<value>{alternation(_KINSHIP)})(?:了)?"
+        ),
+    ),
+    # 「我明天不去面试了」撤回的是计划。它必须带上当初那个未来时间词，否则
+    # 任意一句「我不去了」都会去删一条已经不存在的计划。
+    (
+        "upcoming_plan",
+        re.compile(
+            rf"我(?:{alternation(_FUTURE_TIME)})(?:不|不再)(?:要|去|会|打算|准备)?"
+            rf"\s*(?P<value>{_VALUE}{{2,24}}?)(?:了)?"
+        ),
+    ),
+    # 「我感冒好了」是一条撤回，不是一条新的 health_state。
+    (
+        "health_state",
+        re.compile(rf"我(?:的)?(?P<value>{alternation(_HEALTH_TERMS)})(?:已经)?好了"),
     ),
 )
 
@@ -409,6 +563,40 @@ class RuleOutcome:
     vetoed: bool = False
     predicate: str = ""
     value: str = ""
+    #: 一个子句可以同时陈述两件事（我家有只狗叫豆豆 = 有狗 + 狗叫豆豆）。副元组只
+    #: 在主元组通过全部守卫之后才产出，所以它继承主元组那一套精确性。
+    secondary: tuple[str, str] | None = None
+
+    def facts(self) -> tuple[tuple[str, str], ...]:
+        """Every triple this clause asserts, primary first."""
+        if not self.claimed:
+            return ()
+        if self.secondary is None:
+            return ((self.predicate, self.value),)
+        return ((self.predicate, self.value), self.secondary)
+
+
+#: 嵌套小句：宠物 + 叫 + 名字。名字与宠物两半各自过与主值相同的守卫。
+_NESTED_NAME = re.compile(rf"(?P<pet>{_VALUE}{{1,12}}?)叫(?P<name>{_VALUE}{{1,12}})")
+
+
+def _split_nested_pet_name(value: str) -> tuple[str, str] | None:
+    """Split 狗叫豆豆 into the pet and the name it was given.
+
+    「我家有只狗叫豆豆」 used to abstain whole: 叫 marks a second predication, the
+    noun-phrase guard vetoed the object, and the pet itself was lost with it. The
+    clause states two durable facts and both are recoverable without semantics, so
+    the split happens here rather than by relaxing the guard.
+    """
+
+    matched = _NESTED_NAME.fullmatch(value)
+    if matched is None:
+        return None
+    pet = matched.group("pet").strip()
+    name = matched.group("name").strip()
+    if not pet or not name:
+        return None
+    return pet, name
 
 
 def _match_rule(clause: str) -> RuleOutcome:
@@ -425,6 +613,27 @@ def _match_rule(clause: str) -> RuleOutcome:
         value = candidate.group("value")
         if _DEPENDENT_VALUE.search(value) or _VALUE_HEAD.search(value):
             return RuleOutcome(vetoed=True)
+        # A pet named inside the object clause states two facts. Split before the
+        # noun-phrase guard so the 叫 that used to veto the whole clause names the
+        # second fact instead of destroying the first.
+        if predicate == "has_pet":
+            split = _split_nested_pet_name(value)
+            if split is not None:
+                pet, name = split
+                if (
+                    not _DEPENDENT_VALUE.search(pet)
+                    and not _VALUE_HEAD.search(pet)
+                    and not _NOT_A_NOUN_PHRASE.search(pet)
+                    and not _NOT_A_NAME.search(name)
+                ):
+                    pet = _QUANTIFIER_HEAD.sub("", pet).strip()
+                    if pet:
+                        return RuleOutcome(
+                            claimed=True,
+                            predicate=predicate,
+                            value=pet,
+                            secondary=("pet_name", name),
+                        )
         # The further-predication guard encodes "an object is a noun phrase". That is
         # right for 喜欢/养 and wrong for 作息/技能, where the value is a verb phrase and
         # 都/很 belong to it (我平时十二点以后都睡不着).
@@ -446,6 +655,13 @@ def _match_rule(clause: str) -> RuleOutcome:
         # already edited. 作息 is exempt: its value is a verb phrase and carries its own
         # aspect tail (我平时十二点以后都睡不着).
         if predicate not in VERB_PHRASE_PREDICATES:
+            value = _TRAILING_CHANGE_OF_STATE.sub("", value).strip()
+            if not value:
+                return RuleOutcome(vetoed=True)
+        elif predicate == "upcoming_plan":
+            # 计划的值是一个动作短语，句尾「了」是变化标记而不是动作的一部分：
+            # 「我明天要去面试了」存成 面试了，而撤回帧「我明天不去面试了」
+            # 抽到的是 面试，多值键按值区分，这条计划就永远撤不掉。
             value = _TRAILING_CHANGE_OF_STATE.sub("", value).strip()
             if not value:
                 return RuleOutcome(vetoed=True)
@@ -557,14 +773,22 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
     # Inheriting is still gated by importance_signal_refers_to_previous_fact(), so a plain
     # new fact sentence never picks up an earlier cue.
     sentence_keys: list[tuple[str, str]] = []
+    # 后置的重要性线索属于「这个子句说的是哪条事实」，也就是主元组。一个子句
+    # 同时产出主元组与嵌套名字（我家有只狗叫豆豆 → has_pet/狗 + pet_name/豆豆）
+    # 时，`sentence_keys[-1]` 是嵌套名字，线索会落错位置。
+    sentence_primary_keys: list[tuple[str, str]] = []
     pending_signal: ImportanceSignal | None = None
     for sentence in _claimable_sentences(message):
         produced_in_sentence = False
         for clause, signal in sentence:
             matched = _match_rule(clause)
             matched_fact = matched.claimed
-            if matched.claimed:
-                predicate, value = matched.predicate, matched.value
+            # One clause may assert more than one triple; the secondary triple rides
+            # on the same clause signal only for ordering, never for importance --
+            # an explicit cue marked the fact the clause is ABOUT, and handing it to
+            # the nested name too would invent a second "this matters" the user
+            # never said.
+            for position, (predicate, value) in enumerate(matched.facts()):
                 key = (
                     predicate,
                     value if predicate in MULTI_VALUED_PREDICATES else "",
@@ -578,25 +802,29 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
                     "predicate": predicate,
                     "object": value,
                 }
-                fact_signal = signal or pending_signal
+                fact_signal = (signal or pending_signal) if position == 0 else None
                 if fact_signal is not None:
                     assertion["importance_level"] = int(fact_signal.level)
                     assertion["importance_basis"] = fact_signal.basis.value
                 assertions.pop(key, None)
                 assertions[key] = assertion
                 sentence_keys.append(key)
+                if position == 0:
+                    sentence_primary_keys.append(key)
                 produced_in_sentence = True
+            if matched_fact:
                 pending_signal = None
             if signal is not None and not matched_fact:
-                if not clause and sentence_keys:
-                    prior = assertions.get(sentence_keys[-1])
+                primary = sentence_primary_keys or sentence_keys
+                if not clause and primary:
+                    prior = assertions.get(primary[-1])
                     if prior is not None:
                         prior["importance_level"] = int(signal.level)
                         prior["importance_basis"] = signal.basis.value
                 elif not clause:
                     pending_signal = signal
-                elif sentence_keys and importance_signal_refers_to_previous_fact(clause):
-                    prior = assertions.get(sentence_keys[-1])
+                elif primary and importance_signal_refers_to_previous_fact(clause):
+                    prior = assertions.get(primary[-1])
                     if prior is not None:
                         prior["importance_level"] = int(signal.level)
                         prior["importance_basis"] = signal.basis.value
@@ -613,6 +841,7 @@ def extract_user_assertions(message: str) -> list[dict[str, str | int]]:
             # asserts nothing closes the antecedent, so inheritance crosses one boundary
             # and no further: wrong importance is the expensive direction.
             sentence_keys.clear()
+            sentence_primary_keys.clear()
     return list(assertions.values())
 
 
@@ -656,14 +885,68 @@ def _clean_span(value: str) -> str:
 
 
 def _due_at(when: str, now: datetime) -> str | None:
-    day = now.astimezone(UTC).date()
-    if when == "明天":
-        day = day + timedelta(days=1)
-    elif when == "后天":
-        day = day + timedelta(days=2)
-    elif when != "今晚":
+    """When the named moment arrives, as an absolute UTC instant.
+
+    Calendar arithmetic runs in the zone the caller handed in -- 「明天下午」 means
+    the afternoon of the user's tomorrow, and at 00:30 Beijing time the UTC date is
+    still the previous afternoon. The result is normalised back to UTC because
+    every other timestamp in the database is UTC and the SQL comparisons against
+    them are ordered strings.
+
+    Table-driven so a new time word is one tuple entry instead of a new branch. A
+    time word with no recognised day prefix returns None -- an unrecognised moment
+    must not become "sometime today".
+    """
+
+    day = now.date()
+    word = when.strip()
+    for prefix, day_word, part_word in _WHEN_REWRITES:
+        if word == prefix:
+            word = day_word + part_word
+            break
+    base: date | None = None
+    for prefix, days in _WHEN_OFFSET_DAYS:
+        if word.startswith(prefix):
+            base = day + timedelta(days=days)
+            word = word[len(prefix) :]
+            break
+    if base is None and word.startswith(("下周", "下星期")):
+        remainder = word[2:]
+        weekday = next((index for name, index in _WEEKDAY_NAMES if remainder == name), None)
+        if weekday is None:
+            base, word = day + timedelta(days=7), ""
+        else:
+            # 「下周一」= 下一个自然周里的周一：先跳到下周一，再补足到目标星期几。
+            monday = day + timedelta(days=(7 - day.weekday()))
+            base, word = monday + timedelta(days=weekday), ""
+    if base is None and word == "下个月":
+        base, word = day + timedelta(days=30), ""
+    if base is None and word in _WEEKEND_WORDS:
+        # 周六：weekday() 里周六是 5。今天就是周六时约定的是下一个周六。
+        saturday = day + timedelta(days=(5 - day.weekday()) % 7)
+        base = saturday if saturday > day else saturday + timedelta(days=7)
+        word = ""
+    if base is None:
         return None
-    return datetime(day.year, day.month, day.day, 23, 59, 59, tzinfo=UTC).isoformat()
+    hour, minute, second = 23, 59, 59
+    if word:
+        for suffix, start_hour in _DAY_PART_HOURS:
+            if word == suffix:
+                hour, minute, second = start_hour, 0, 0
+                break
+        else:
+            return None
+    return (
+        datetime(base.year, base.month, base.day, hour, minute, second, tzinfo=now.tzinfo)
+        .astimezone(UTC)
+        .isoformat()
+    )
+
+
+#: 新抽取帧（约定与日程）的动作短语不能以状态词开头：「我明天会很忙」不是计划，
+#: 它是一条状态。提醒帧不受这条守卫约束，那是既有行为，收窄它会让真实的
+#: 「下次提醒我别忘带伞」消失。
+_NOT_AN_ACTION_HEAD = re.compile(r"^(?:很|都|也|太|在)")
 
 
 def _parse_intention(sentence: str, now: datetime) -> dict[str, str | None] | None:
@@ -671,6 +954,7 @@ def _parse_intention(sentence: str, now: datetime) -> dict[str, str | None] | No
     cue = ""
     action = ""
     due: str | None = None
+    strict_action = False
     matched = _CONTINUE_INTENTION.fullmatch(sentence)
     if matched:
         cue = _clean_span(matched.group("cue"))
@@ -683,11 +967,29 @@ def _parse_intention(sentence: str, now: datetime) -> dict[str, str | None] | No
             due = _due_at(matched.group("when"), now)
         else:
             matched = _NEXT_REMIND.fullmatch(sentence)
-            if matched is None:
-                return None
-            action = _clean_span(matched.group("action"))
-            cue = action
+            if matched is not None:
+                action = _clean_span(matched.group("action"))
+                cue = action
+            else:
+                # 约定与日程共用同一条抽取缝，先约定后日程。cue 取动作本身：「写故事」
+                # 是用户下次真的会再说出来的那个词。
+                matched = _AGREEMENT.fullmatch(sentence)
+                if matched is not None:
+                    action = _clean_span(matched.group("action"))
+                    cue = action
+                    due = _due_at(matched.group("when"), now)
+                    strict_action = True
+                else:
+                    matched = _SCHEDULE.fullmatch(sentence)
+                    if matched is None:
+                        return None
+                    action = _clean_span(matched.group("action"))
+                    cue = action
+                    due = _due_at(matched.group("when"), now)
+                    strict_action = True
     if len(cue) < 2 or len(action) < 2:
+        return None
+    if strict_action and (_NOT_AN_ACTION_HEAD.search(action) or _VALUE_HEAD.search(action)):
         return None
     return {"cue": cue[:24], "action": action[:48], "due_at": due}
 
@@ -696,11 +998,10 @@ def extract_user_intentions(
     message: str, *, now: datetime | None = None
 ) -> list[dict[str, str | None]]:
     """Extract explicit reminder promises. Questions and reported speech abstain."""
-    moment = now or datetime.now(UTC)
+    # 保留调用方时区：'明天' 指的是用户那个时区的明天。
+    moment = now or datetime.now().astimezone()
     if moment.tzinfo is None:
         moment = moment.replace(tzinfo=UTC)
-    else:
-        moment = moment.astimezone(UTC)
     text = _mask_quotes(message.strip())
     if not text or _FICTION.search(text) or _OPEN_FRAME.search(text):
         return []

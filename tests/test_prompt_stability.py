@@ -289,7 +289,56 @@ def test_assembly_signature_pins_the_invalidation_enumeration() -> None:
     event -- the corresponding event test must land in the same change.
     """
     params = inspect.signature(assemble_system_prompt).parameters
-    assert set(params) == {"nickname", "offline", "profile_id"}
+    assert set(params) == {"nickname", "offline", "profile_id", "persona_registry"}
+
+
+def test_the_persona_registry_parameter_is_an_invalidation_event() -> None:
+    """换注册表（内置 + 人格包）且选中包人格，提示词必须不一样；
+    同一注册表同一档案重复装配，字节必须一致；传 None 与传内置注册表
+    选默认档案，字节必须一致（否则每次装配都是一次伪失效）。"""
+
+    from sora.persona.registry import (
+        DEFAULT_PERSONA_PROFILE_REGISTRY,
+        PersonaBlockSpec,
+        PersonaProfile,
+    )
+
+    pack_profile = PersonaProfile(
+        id="pack-test-persona",
+        version="1",
+        blocks=(
+            PersonaBlockSpec(
+                id="identity",
+                version="1",
+                order=0,
+                section="identity",
+                text="你是来自测试包的人格。",
+            ),
+        ),
+    )
+    merged = DEFAULT_PERSONA_PROFILE_REGISTRY.register(pack_profile)
+    shipped = assemble_system_prompt(nickname=None, offline=True)
+    packed = assemble_system_prompt(
+        nickname=None,
+        offline=True,
+        profile_id="pack-test-persona",
+        persona_registry=merged,
+    )
+    assert packed != shipped
+    assert "你是来自测试包的人格。" in packed
+    again = assemble_system_prompt(
+        nickname=None,
+        offline=True,
+        profile_id="pack-test-persona",
+        persona_registry=merged,
+    )
+    assert again == packed
+    explicit_default = assemble_system_prompt(
+        nickname=None,
+        offline=True,
+        persona_registry=DEFAULT_PERSONA_PROFILE_REGISTRY,
+    )
+    assert explicit_default == shipped
 
 
 def test_the_profile_parameter_is_an_invalidation_event() -> None:
@@ -386,3 +435,126 @@ def test_window_clamp_never_inflates_profile() -> None:
     assert profile.build().max_tokens == 8000
     with pytest.raises(ValueError):
         profile.build(window_tokens=0)
+
+# --- runtime evidence: the stable prefix is recorded every turn -------------
+# H1's tests prove the ASSEMBLY FUNCTION is a pure function. Nothing recorded
+# the prefix of a REAL turn, so a future contributor that breaks stability only
+# in production (an environment-dependent section, a locale string) would pass
+# every test here and silently tax every provider-cached turn. These tests pin
+# the RUNTIME half: each turn records a content-free digest of the prefix it
+# actually sent, and the diagnostic window can answer "was it stable?".
+
+
+class _RecordingModel(_SilentModel):
+    """_SilentModel plus the usage shape the offline path reports."""
+
+    pass
+
+
+def _prefix_digests(window) -> list[str]:
+    return [str(entry.prefix_digest) for entry in window]
+
+
+async def test_every_turn_records_its_prefix_digest(
+    store: Any, cog: CognitionStore
+) -> None:
+    """Each real turn publishes the digest of the base prefix it sent.
+
+    The digest must equal the pure-function value for the resolved inputs --
+    the runtime fact and the assembly fact are then the same fact, checked
+    every turn instead of only in CI.
+    """
+
+    import hashlib as _hashlib
+
+    from sora.runtime.turn_diagnostics import TurnDiagnosticsWindow
+    from sora.runtime.turn_observation import DEFAULT_TURN_OBSERVATIONS
+
+    window = TurnDiagnosticsWindow()
+    window.subscribe_to(DEFAULT_TURN_OBSERVATIONS)
+    model = _SilentModel()
+    runs = RunController(store, model, emit=_noop_emit, cognition=cog)
+    started = await runs.send(conversation_id=None, text="你好")
+    await runs._active[started["run_id"]].task
+
+    base = assemble_system_prompt(
+        nickname=await cog.prompt_nickname(None), offline=True
+    )
+    expected = _hashlib.sha256(base.encode("utf-8")).hexdigest()
+    snaps = window.snapshot()
+    assert snaps["turns_seen"] == 1, snaps
+    recorded = snaps["turns"][0]["prefix_digest"]
+    assert recorded == expected, (
+        "the recorded prefix digest is not the pure-function base value"
+    )
+
+
+async def test_the_digest_is_content_free(
+    store: Any, cog: CognitionStore
+) -> None:
+    """The observation must not carry prompt bytes -- only their digest.
+
+    The bus is content-free by type; a digest that included the persona text
+    (or the nickname) in any readable form would break that boundary.
+    """
+
+    from sora.runtime.turn_diagnostics import TurnDiagnosticsWindow
+    from sora.runtime.turn_observation import DEFAULT_TURN_OBSERVATIONS
+
+    window = TurnDiagnosticsWindow()
+    window.subscribe_to(DEFAULT_TURN_OBSERVATIONS)
+    model = _SilentModel()
+    runs = RunController(store, model, emit=_noop_emit, cognition=cog)
+    started = await runs.send(conversation_id=None, text="叫我小策")
+    await runs._active[started["run_id"]].task
+
+    snaps = window.snapshot()
+    entry = snaps["turns"][0]
+    joined = json.dumps(entry, ensure_ascii=False)
+    assert "小策" not in joined, "the observation leaks prompt text"
+    assert len(str(entry["prefix_digest"])) == 64
+
+
+async def test_a_prefix_change_is_visible_in_the_window(
+    store: Any, cog: CognitionStore
+) -> None:
+    """The enumerated invalidation event must show up as a different digest.
+
+    A nickname change is the ONE legitimate base change (the design doc
+    enumerates it). If the window kept reporting one digest across it, the
+    evidence would be lying by omission -- reading "stable" when the prefix
+    moved.
+    """
+
+    from sora.runtime.turn_diagnostics import TurnDiagnosticsWindow
+    from sora.runtime.turn_observation import DEFAULT_TURN_OBSERVATIONS
+
+    window = TurnDiagnosticsWindow()
+    window.subscribe_to(DEFAULT_TURN_OBSERVATIONS)
+    model = _SilentModel()
+    runs = RunController(store, model, emit=_noop_emit, cognition=cog)
+
+    started = await runs.send(conversation_id=None, text="你好")
+    await runs._active[started["run_id"]].task
+
+    ev = await cog.append_evidence(content="叫我阿策", source="test")
+    await cog.upsert_assertion(
+        subject="user",
+        predicate="name",
+        object="阿策",
+        source_evidence_id=ev,
+        confidence=0.99,
+    )
+
+    second = await runs.send(conversation_id=started["conversation_id"], text="再聊")
+    await runs._active[second["run_id"]].task
+
+    snaps = window.snapshot()
+    digests = [
+        entry["prefix_digest"] for entry in snaps["turns"]
+    ]
+    assert len(digests) == 2
+    # The two turns genuinely disagree: the invalidation is VISIBLE, not averaged away.
+    assert digests[0] != digests[1], (
+        "the window reports one digest across a nickname change; the evidence is lying"
+    )

@@ -39,6 +39,31 @@ def test_apply_patch_rejects_unknown() -> None:
         s.apply_patch({"motion": "backflip"})
 
 
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"gaze": "center"},
+        {"gaze": {"x": None}},
+        {"gaze": {"x": "abc"}},
+        {"gaze": {"y": True}},
+        {"lip_sync": "loud"},
+        {"lip_sync": {"level": None}},
+        {"lip_sync": {"level": "high"}},
+        {"listen": "yes"},
+    ],
+)
+def test_malformed_payloads_raise_value_error(patch: dict) -> None:
+    """畸形载荷必须落进 ValueError：调用方只捕这一种。
+
+    TypeError/AttributeError 冒到 IPC 层会变成未处理错误，而不是一条
+    presentation_error —— 一个坏客户端能借此把错误处理绕过去。
+    """
+
+    s = default_presentation()
+    with pytest.raises(ValueError):
+        s.apply_patch(patch)
+
+
 def test_reset_payload_shape() -> None:
     p = default_presentation(renderer="stub").to_payload()
     assert set(p) >= {"emotion", "expression", "motion", "gaze", "lip_sync", "listen", "renderer"}

@@ -33,6 +33,16 @@ class ModelUsage:
     # additive, so budget dimensions stay request_count/input/output. Its only
     # job is to make an over-ceilied call explainable instead of mysterious.
     reasoning_tokens: int | None = None
+    # A *subset* of input_tokens that the provider served from its prompt
+    # cache (OpenAI-shaped: prompt_tokens_details.cached_tokens; DeepSeek:
+    # prompt_cache_hit_tokens). Like reasoning_tokens it is not additive, so it
+    # never enters a budget dimension -- its only job is to make the cache
+    # prefix observable. None means "the provider did not report it", which is
+    # NOT the same as zero cache hits: an adapter whose provider has no cache
+    # and one that hit nothing on this turn are different facts, and the
+    # difference is what decides whether a hit-rate gate would be measuring
+    # anything at all.
+    cached_input_tokens: int | None = None
 
     def encumbers(self) -> int:
         """Units to hold for this call when nothing better is known.
@@ -342,7 +352,9 @@ class OpenAICompatibleModel:
             timeout = max(0.1, float(limits.deadline_s))
         usage: ModelUsage | None = None
         try:
-            client_kwargs: dict[str, Any] = {"timeout": timeout}
+            # trust_env=False：网关地址由用户显式配置，环境代理不该截走它
+            #（P-388 在 media_fetch 建立的同一纪律）。
+            client_kwargs: dict[str, Any] = {"timeout": timeout, "trust_env": False}
             if self._transport is not None:
                 client_kwargs["transport"] = self._transport
             async with httpx.AsyncClient(**client_kwargs) as client:
@@ -489,7 +501,37 @@ def _usage_from_payload(raw: Any) -> ModelUsage | None:
         # not be reported as exact.
         tokens_are_exact=isinstance(prompt, int) and isinstance(completion, int),
         reasoning_tokens=counted_reasoning,
+        cached_input_tokens=_cached_input_tokens(raw),
     )
+
+
+def _cached_input_tokens(raw: dict[str, Any]) -> int | None:
+    """Read a provider's prompt-cache hit count, or None when it reported none.
+
+    Two shapes are in use and both are read, because "which field a gateway
+    fills" is a property of the gateway, not of the caller:
+
+    * OpenAI-shaped ``prompt_tokens_details.cached_tokens`` -- served from an
+      automatic prefix cache;
+    * DeepSeek-shaped ``prompt_cache_hit_tokens`` -- a top-level sibling of
+      ``prompt_tokens`` that *is* already included in it.
+
+    Both are reported as a subset of input tokens, so the result is never
+    added to anything: it exists to be compared against input_tokens.
+
+    A negative or non-integer reading is discarded rather than clamped, for the
+    same reason a partial usage block is kept: an unusable number and a missing
+    number are both "not reported", and neither may be mistaken for a miss.
+    """
+
+    candidates: list[Any] = [raw.get("prompt_cache_hit_tokens")]
+    details = raw.get("prompt_tokens_details")
+    if isinstance(details, dict):
+        candidates.append(details.get("cached_tokens"))
+    for candidate in candidates:
+        if isinstance(candidate, int) and not isinstance(candidate, bool) and candidate >= 0:
+            return candidate
+    return None
 
 
 def build_model(profile: str | None = None) -> ConversationModel:

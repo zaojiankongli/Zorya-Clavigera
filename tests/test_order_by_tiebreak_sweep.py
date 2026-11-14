@@ -105,7 +105,24 @@ KNOWN_SAFE = {
     # reading the consumer loop -- the ordering cannot change which rows come back
     # or what any of them reports, so a tie has nothing to decide.
     "core/src/sora/capability/skills.py:809": "full list, no limit, no single pick",
-    "core/src/sora/cognition/store.py:825": "upserts in place",
+    # Renumbered 825 -> 829 on 2026-10-31: P0-3 added superseded_by to the
+    # Assertion dataclass (4 lines), shifting the string node below it.
+    # Renumbered 829 -> 837 on 2026-10-31: P0-3 second half added time_since/
+    # time_until parameters to search_active / search_active_with_trace
+    # (8 lines above). The site itself did not change: still the assertion
+    # retract flow's single-row pick, same clause, same LIMIT 1.
+    # Renumbered 837 -> 848 on 2026-11-02: the memory-strength slice added
+    # retrieval-stats methods above it (11 lines). Same retract pick, same
+    # clause, same LIMIT 1.
+    # Renumbered 848 -> 862 on 2026-11-02: triggered_by_context added above
+    # it (14 lines). Same retract pick, same clause, same LIMIT 1.
+    # Renumbered 862 -> 869 on 2026-11-05: the memory-expand slice added a
+    # trace_mode parameter to search_active / search_active_with_trace above
+    # it. Same retract pick, same clause, same LIMIT 1.
+    # Renumbered 869 -> 892, then 892 -> 914 on 2026-11-10: get_assertions grew
+    # its docstring and reinforce_assertions gained an existence filter above it.
+    # Same retract pick, same clause, same LIMIT 1.
+    "core/src/sora/cognition/store.py:914": "upserts in place",
     # Renumbered 131 -> 132 on 2026-10-23: P-128 added `created_at` to this
     # SELECT (the age of an undated promise), which shifted the string node's
     # line by one. The site itself did not change: still a bounded LIST whose

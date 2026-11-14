@@ -2583,8 +2583,11 @@ def test_eval_all_memory_quality_reports_stable_temporal_case_and_metrics(tmp_pa
     assert stages["final_selection"]["relevant_recall"] == 1.0
     # The temporal case intentionally lets explicit importance rank the Jan 2
     # fact ahead of the Jan 1 fact; final temporal selection must still choose Jan 1.
+    # MemoryStrengthRanker 的真实时间衰减把 RET-02 的 name-middle（更近为真）
+    # 排在 name-old 之前：通用重排阶段 name-old 居第 3，时间问题的最终选择
+    # 仍命中 name-old（final_selection recall 1.0、RET-02 PASS）。
     assert stages["ranker"]["reranked_hit_at_1"] == 0.9
-    assert stages["ranker"]["reranked_mrr"] == 0.95
+    assert stages["ranker"]["reranked_mrr"] == 0.9333
     assert stages["importance"]["baseline_recall_at_limit"] == 0.6
     assert stages["importance"]["reranked_recall_at_limit"] == 1.0
     assert stages["importance"]["business_recall_at_limit"] == 1.0

@@ -309,7 +309,13 @@ async def test_realtime_event_translation_and_transcript_flow() -> None:
     await session.send_audio(b"\x01\x00")
     sent_types = [json.loads(item)["type"] for item in ws.sent[1:]]
     assert "input_audio_buffer.append" in sent_types
-    assert "input_audio_buffer.commit" in sent_types
+    # R2: the session runs with turn_detection=server_vad, so the provider decides
+    # where a turn ends. Committing each 85 ms frame here used to cut one sentence
+    # into a dozen turns; the append is the whole job.
+    assert "input_audio_buffer.commit" not in sent_types
+    # The manual close exists for profiles whose turn detection is off.
+    await session.commit_audio()
+    assert json.loads(ws.sent[-1])["type"] == "input_audio_buffer.commit"
 
     kinds: list[str] = []
     async for event in session.events():
@@ -337,14 +343,112 @@ async def test_realtime_interrupt_sends_cancel() -> None:
     await session.close()
 
 
-async def test_realtime_function_call_events_are_skipped() -> None:
+async def test_realtime_function_call_deltas_do_not_surface() -> None:
+    """参数增量是噪声：一次调用只报一次，报在 done 那一步。
+
+    流式参数会被拆成几十帧，逐帧上报会让泵对同一次调用执行几十次。这里断言
+    增量不产生事件，只有 done 那一步产生一条 function_call。
+    """
+
     ws = _FakeWS(
-        [json.dumps({"type": "response.function_call_arguments.delta", "delta": "{}"})]
+        [
+            json.dumps({"type": "response.function_call_arguments.delta", "delta": "{}"}),
+            json.dumps(
+                {
+                    "type": "response.function_call_arguments.done",
+                    "name": "notify",
+                    "arguments": '{"title": "a", "body": "b"}',
+                    "call_id": "call-1",
+                }
+            ),
+        ]
     )
     session = _session_with(ws)
     await session.start()
     event = await asyncio.wait_for(session._events.get(), timeout=2)
-    assert event.kind == "session_ended", "function-call events must not surface"
+    assert event.kind == "function_call"
+    assert event.payload["name"] == "notify"
+    assert event.payload["arguments"] == {"title": "a", "body": "b"}
+    assert event.payload["call_id"] == "call-1"
+    assert (await asyncio.wait_for(session._events.get(), timeout=2)).kind == "session_ended"
+
+
+async def test_a_function_call_without_a_name_is_an_error_event() -> None:
+    """名称为空的调用无法执行，也不能被当成正常调用：按错误上报。"""
+
+    ws = _FakeWS(
+        [json.dumps({"type": "response.function_call_arguments.done", "arguments": "{}"})]
+    )
+    session = _session_with(ws)
+    await session.start()
+    event = await asyncio.wait_for(session._events.get(), timeout=2)
+    assert event.kind == "error"
+    assert event.payload["message"] == "function_call_without_name"
+
+
+async def test_malformed_arguments_are_reported_as_an_error() -> None:
+    ws = _FakeWS(
+        [
+            json.dumps(
+                {
+                    "type": "response.function_call_arguments.done",
+                    "name": "notify",
+                    "arguments": "not-json",
+                }
+            )
+        ]
+    )
+    session = _session_with(ws)
+    await session.start()
+    event = await asyncio.wait_for(session._events.get(), timeout=2)
+    assert event.kind == "error"
+    assert event.payload["message"] == "function_call_arguments_not_json"
+
+
+async def test_the_session_declares_its_tools_at_connect() -> None:
+    """没有声明时 provider 不会发出任何 function_call。"""
+
+    defs = [
+        {
+            "type": "function",
+            "function": {"name": "notify", "description": "写通知", "parameters": {}},
+        }
+    ]
+    ws = _FakeWS([])
+
+    async def connect(_url: str, _headers: dict) -> _FakeWS:
+        return ws
+
+    session = OmniRealtimeSession(
+        {
+            "api_key": _RT_KEY,
+            "base_url": "wss://rt.example/v1",
+            "model": "gpt-realtime",
+            "voice": "alloy",
+            "instructions": "",
+        },
+        connect=connect,
+        tool_defs=defs,
+    )
+    await session.start()
+    update = json.loads(ws.sent[0])
+    assert update["session"]["tools"] == defs
+    assert update["session"]["tool_choice"] == "auto"
+    assert session.tool_defs == defs
+
+
+async def test_a_tool_result_goes_back_and_asks_for_the_next_response() -> None:
+    ws = _FakeWS([])
+    session = _session_with(ws)
+    await session.start()
+    sent_before = len(ws.sent)
+    await session.send_tool_result(call_id="call-1", output='{"ok": true}')
+    frames = [json.loads(raw) for raw in ws.sent[sent_before:]]
+    assert frames[0]["type"] == "conversation.item.create"
+    assert frames[0]["item"]["type"] == "function_call_output"
+    assert frames[0]["item"]["call_id"] == "call-1"
+    assert frames[0]["item"]["output"] == '{"ok": true}'
+    assert frames[1] == {"type": "response.create"}
 
 
 def test_realtime_settings_gate(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -584,7 +688,10 @@ async def test_tts_style_line_composes_from_mood_and_relationship() -> None:
 
     class _Rel:
         async def relationship(self):
-            return {"temperature": 0.8}
+            # 真实 relationship() 的形状（trust / familiarity / stage / ...）；
+            # 曾经这里返回一个生产路径上不存在的 temperature 键，于是这条测试
+            # 让「关系」那半句看起来是好的。
+            return {"trust": 0.7, "familiarity": 0.8, "stage": "亲密"}
 
     class _Ctx:
         emotion = _Emotion()
@@ -594,6 +701,27 @@ async def test_tts_style_line_composes_from_mood_and_relationship() -> None:
     assert line is not None
     assert "偏愉快" in line and "亲近" in line
     assert "不改动台词" in line
+
+
+async def test_tts_style_line_survives_broken_mood_values() -> None:
+    from sora.ipc.handlers.voice import _tts_style_line
+
+    class _Emotion:
+        async def current_mood(self):
+            return {"valence": None, "arousal": "abc", "updated_at": datetime.now(UTC).isoformat()}
+
+    class _Rel:
+        async def relationship(self):
+            return {"familiarity": "unknown"}
+
+    class _Ctx:
+        emotion = _Emotion()
+        relationship = _Rel()
+
+    line = await _tts_style_line(_Ctx())
+    assert line is not None
+    assert "平静" in line, "坏数值应当退到平静，而不是让 voice.speak 失败"
+    assert "关系" not in line
 
 
 async def test_tts_style_line_none_without_states() -> None:
@@ -649,3 +777,42 @@ async def test_mimo_styled_synthesis_rides_user_slot() -> None:
     roles = [m["role"] for m in body["messages"]]
     assert roles == ["user", "assistant"], "style must ride the user slot, text untouched"
     assert body["messages"][-1]["content"] == "早上好。"
+
+
+# ---------------------------------------------------------------------------
+# Exchange boundary and malformed frames (R2, OCR findings)
+# ---------------------------------------------------------------------------
+
+
+def test_the_final_transcript_carries_its_own_exchange_boundary() -> None:
+    """The commit boundary travels with the event, not in session state.
+
+    Measured shape: the IPC pump reads the event queue LATER than _translate runs,
+    and a barge-in's response.created resets the session mirrors in between. A pump
+    that read `_assistant_done` there dropped a confirmed exchange entirely (or
+    paired the stale input with the NEXT reply).
+    """
+
+    session = _session_with(_FakeWS([]))
+    final = session._translate(
+        json.dumps(
+            {"type": "response.audio_transcript.done", "transcript": "我说完了。"}
+        )
+    )
+    assert final is not None
+    assert final.kind == "assistant_transcript"
+    assert final.data == "我说完了。"
+    assert final.payload.get("final") is True
+
+    # A newer response begins: the session mirror resets, the queued event does not.
+    session._translate(json.dumps({"type": "response.created"}))
+    assert session._assistant_done is False
+    assert final.payload.get("final") is True
+
+
+def test_a_malformed_response_done_does_not_kill_the_reader() -> None:
+    """One odd frame must not end the call through _read_loop's except branch."""
+
+    session = _session_with(_FakeWS([]))
+    assert session._translate(json.dumps({"type": "response.done", "response": "oops"})) is None
+

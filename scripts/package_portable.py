@@ -27,6 +27,9 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SHELL_EXE = REPO / "shell" / "src-tauri" / "target" / "release" / "sora-shell.exe"
 CORE_DIR = REPO / "core" / "dist" / "sora-core"
+#: 管理端是 Core 托管的网页，产物必须跟着 Core 走：冻结后 __file__ 在 _internal 里，
+#: Core 找不到仓库内的 shell/dist，会把 /admin 报成 admin_not_built。
+SHELL_DIST = REPO / "shell" / "dist"
 DEFAULT_OUT = REPO / "dist" / "sora-portable"
 #: The native self-check (P-54). It launches the PACKAGED app and reads its real
 #: window styles, so a broken native layer cannot ship as "ready".
@@ -226,6 +229,16 @@ def main(argv: list[str] | None = None) -> int:
 
     shutil.copy2(SHELL_EXE, out / "Sora.exe")
     shutil.copytree(CORE_DIR, out / "core" / "dist" / "sora-core")
+    if not (SHELL_DIST / "admin.html").is_file():
+        raise SystemExit(
+            "shell/dist/admin.html is missing; run pnpm build in shell/ before packaging"
+        )
+    # dirs_exist_ok：重复打包时目标可能已经有上一轮的 admin-dist。
+    shutil.copytree(
+        SHELL_DIST,
+        out / "core" / "dist" / "sora-core" / "admin-dist",
+        dirs_exist_ok=True,
+    )
 
     (out / "1-推荐-干净数据+真实模型.cmd").write_text(
         LAUNCHER_CLEAN_WITH_MODEL, encoding="ascii", errors="strict"

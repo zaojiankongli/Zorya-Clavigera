@@ -52,6 +52,14 @@ def _build_mimo_tts(settings: dict[str, str]) -> Any:
     return MiMoTTSTemplate(settings)
 
 
+def _build_vision_face(settings: dict[str, str]) -> Any:
+    from sora.ports.vision import OpenAICompatibleVision
+
+    # settings arrives from vision_settings(): adapter-shaped
+    # (api_key/base_url/model, defaults applied).
+    return OpenAICompatibleVision(settings)
+
+
 def _build_clef(settings: dict[str, str]) -> Any:
     from sora.ports.decision import ClefDecision
 
@@ -95,6 +103,7 @@ def assemble_catalog(
     register_family("mimo_tts", _build_mimo_tts)
     register_family("clef", _build_clef)
     register_family("openai_asr", _build_openai_asr)
+    register_family("openai_vision", _build_vision_face)
     register_family("offline", _build_offline)
 
     from sora.capability.faces.registry import faces as face_registry

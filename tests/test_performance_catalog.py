@@ -49,7 +49,12 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # 47 + e2e_core_skills.py (P-358): Core's skills contract had unit tests and nothing
     # else -- the only browser coverage of the skills panel stubs the bridge. It speaks
     # the protocol against a real Core with no page at all.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 48
+    # 48 + e2e_settings_form.py (B1): the Provider settings form became generated, and
+    # build/lint cannot prove a field round-trips. The pre-B1 failure mode was silent.
+    # 49 + first_audio.py (live-presence R0): the first-audio number did not
+    # exist. first_token measures text only, so "she starts talking" had no
+    # reading at all -- exactly the shape P-306 recorded for acceptance_smoke.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 50
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -69,6 +74,11 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         # unreachable -- so the panel is now measured against the box, not the DOM.
         "shell-float-e2e",
         "shell-ui-e2e",
+        # B1: the Provider settings form is GENERATED. Build and lint prove the
+        # types line up; neither proves a field round-trips, and the pre-B1
+        # failure mode was silent (a field missing from fill()/save() simply was
+        # not there, or did not persist).
+        "shell-settings-form-e2e",
         # The same journey against the PACKAGED Core (P-167). It skips honestly
         # (PERF_MEMBER_SKIPPED) when there is no artifact, and marks itself stale
         # when the artifact is older than the source.
@@ -150,6 +160,7 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         "prompt-assembly",
         "turn-baseline",
         "first-token",
+        "first-audio",
         "cancel-latency",
         "turn-cost",
         "startup",

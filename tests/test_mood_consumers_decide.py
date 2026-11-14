@@ -52,9 +52,12 @@ DECISIONS: dict[tuple[str, str], tuple[str, str]] = {
         "record",
         "a diagnostics snapshot: it reports what is stored, not how she feels now",
     ),
-    ("ipc/handlers/voice.py", "_tts_style_line"): (
+    # P-338 established the rule at the IPC handler; live-presence R1 moved the
+    # body into one shared function because the runtime now speaks the same
+    # sentences without an IPC round trip. Same claim, one site.
+    ("presence/voice_style.py", "tts_style_line"): (
         "current",
-        "colours the tone of the sentence spoken right now (P-338)",
+        "colours the tone of the sentence spoken right now (P-338, moved in R1)",
     ),
     ("runtime/contributors.py", "mood"): (
         "current",

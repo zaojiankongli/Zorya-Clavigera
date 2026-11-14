@@ -23,7 +23,11 @@ from sora.application.activity_model_step import (
     ControlledCallPolicy,
     ModelStepExecutor,
 )
+from sora.application.audience_speaker import AudienceSpeaker, audience_policy_from_env
 from sora.application.autonomy_config import AutonomyConfigStore, heartbeat_should_run
+from sora.application.broadcast_alerts import BroadcastAlerts
+from sora.application.broadcast_sync import BroadcastSync
+from sora.application.cadence import policy_from_env
 from sora.application.capacity import CapacityStore
 from sora.application.clock_recovery import ClockRecovery
 from sora.application.conversation import ConversationStore
@@ -37,13 +41,29 @@ from sora.application.life_loop import (
     run_goal_wait_producer,
     run_inner_share_producer,
     run_life_producers,
+    run_memory_echo_producer,
     run_schedule_exception_producer,
     surface_new_candidates,
 )
+from sora.application.live_story import LiveStory
 from sora.application.onboarding import OnboardingService
+from sora.application.perception import PerceptionLoop, perception_enabled
+from sora.application.programme import ProgrammeRunner
+from sora.application.pulse import PresencePulse
+from sora.application.songbook import Songbook
+from sora.application.topic_thread import TopicThread
 from sora.application.vault_service import VaultService
+from sora.capability.broadcast import ObsConfig, ObsController
+from sora.capability.chess_agent import build_game_agent
+from sora.capability.content_pack import (
+    PACKS_DIRNAME,
+    persona_registry_from_pack_selection,
+    persona_registry_from_scan,
+    scan_packs,
+)
+from sora.capability.desktop_actions import DesktopActionGate
 from sora.capability.skills import SkillGrowthStore
-from sora.capability.tools import ToolRuntime
+from sora.capability.tools import ToolRuntime, ToolsetSpec
 from sora.cognition.care_identity import CareStore, IdentityEvolutionStore
 from sora.cognition.commit import CognitiveCommitter
 from sora.cognition.emotion import AppraisalEmotionStore
@@ -71,18 +91,33 @@ from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
 from sora.continuity.vault import Vault
 from sora.gateway import GatewayConfig, LocalChannelGateway
+from sora.gateway.adapters.desktop_executor import (
+    DesktopExecutorAdapter,
+    DesktopExecutorConfig,
+)
+from sora.gateway.adapters.link_peer import LinkBridge, LinkConfig
 from sora.gateway.config import QqBotConfig
+from sora.gateway.viewers import ViewerRegistry, audience_memory_enabled
+from sora.health import HealthBoard
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, generate_token
 from sora.ipc.server import CoreContextHolder, create_ipc_app_over
+from sora.persona.assembly import DEFAULT_PROFILE_ID
+from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
 from sora.ports.clock import SystemClock
 from sora.ports.decision import build_decision
+from sora.ports.desktop import ChannelDesktopPort, DisabledDesktopPort
 from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
 from sora.ports.status import resolve_provider_status
-from sora.ports.voice import list_voice_profiles, voice_profile_from_env
+from sora.ports.vision import DisabledVision
+from sora.ports.voice import (
+    close_voice_adapters,
+    list_voice_profiles,
+    voice_profile_from_env,
+)
 from sora.presence.agenda import AgendaStore
 from sora.presence.clock_watch import ClockWatch
 from sora.presence.companion_life import CompanionLifeStore
@@ -92,9 +127,13 @@ from sora.presence.curiosity_sweep import CuriositySweepRunner
 from sora.presence.energy import EnergyStore
 from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
+from sora.presence.rhythm import UserRhythm, consolidation_due
 from sora.presence.screen import ScreenPresenceStore
 from sora.presence.temporal import TemporalRitualStore
+from sora.presence.user_presence import UserPresenceStore
 from sora.runtime.runs import RunController
+from sora.runtime.turn_diagnostics import TurnDiagnosticsWindow
+from sora.runtime.turn_observation import DEFAULT_TURN_OBSERVATIONS
 from sora.store import (
     DatabaseKeyRejectedError,
     EncryptedDatabaseWithoutKeyError,
@@ -128,18 +167,31 @@ class _UtteranceAssetSink:
         self._vault = vault
         self._store = None
 
-    async def store(self, data: bytes, *, media_type: str) -> dict | None:
-        from sora.store.objects import LocalObjectStore, ObjectStoreError
+    def _local(self) -> Any:
+        from sora.store.objects import LocalObjectStore
 
         if self._store is None:
             self._store = LocalObjectStore(self._paths, self._engine, self._vault)
+        return self._store
+
+    async def store(self, data: bytes, *, media_type: str) -> dict | None:
+        return await self._put(data, media_type=media_type, purpose="utterance")
+
+    async def store_attachment(self, data: bytes, *, media_type: str) -> dict | None:
+        """入站附件字节（网关 `POST /v1/assets` 用同一套对象仓与引用记录）。"""
+
+        return await self._put(data, media_type=media_type, purpose="inbound_attachment")
+
+    async def _put(self, data: bytes, *, media_type: str, purpose: str) -> dict | None:
+        from sora.store.objects import ObjectStoreError
+
         try:
-            ref = await self._store.put_bytes(
+            ref = await self._local().put_bytes(
                 data,
                 media_type=media_type,
                 owner_type="message",
                 owner_id="utterance",
-                purpose="utterance",
+                purpose=purpose,
             )
         except ObjectStoreError:
             return None
@@ -148,6 +200,24 @@ class _UtteranceAssetSink:
             "object_key": ref.object_key,
             "media_type": ref.media_type,
         }
+
+    def read(self, object_key: str) -> bytes:
+        """取回一段字节（`asset.get` 用）。
+
+        与 `store` 不同，读失败**就地抛出**：一条历史语音打不开时，
+        调用方需要知道是哪一步坏了，而不是拿到一段空音频。
+        """
+
+        return self._local().open_bytes(object_key)
+
+    def size_of(self, object_key: str) -> int:
+        """这段对象的明文字节数（`asset.get` 在读取之前用它判上限）。
+
+        没有这个方法时那道预检恒被跳过：一个 8 MiB 的对象会被整个读进内存、
+        解密一次，之后才发现装不下。
+        """
+
+        return self._local().size_of(object_key)
 
 
 _capability_catalog = None
@@ -189,6 +259,25 @@ def _realtime_factory():
     from sora.capability.faces.registry import resolve_face
 
     return resolve_face("call")
+
+
+def _realtime_factory_with_tools(tools: Any):
+    """会话工厂 + 工具声明（G2）。
+
+    工具列表在每次建会话时按需要重新取：它随能力门与技能成长变化，会话却是
+    一次性的。None 的工具运行时不声明任何工具，语音回合照旧只能说话。
+    """
+
+    def _factory():
+        session = _realtime_factory()
+        if session is None or tools is None:
+            return session
+        defs = tools.openai_tool_defs_sync()
+        if not defs:
+            return session
+        return type(session)(session._settings, tool_defs=defs)
+
+    return _factory
 
 
 logger = logging.getLogger("sora")
@@ -537,6 +626,8 @@ class AssembledRuntime:
     embedding: Any | None
     provider_status: dict[str, str]
     life_snapshot_tick: Any
+    presence_pulse: Any
+    audience_speaker: Any
 
 
 async def assemble_runtime(
@@ -685,6 +776,9 @@ async def assemble_runtime(
     # exactly as they were.
     effective_autonomy = await autonomy_config.effective(env_policy, env_budget)
     autonomy_budget = effective_autonomy.budget
+    # 健康看板在步骤服务之前构造：steps 的成败上报从第一条 attempt 就要
+    # 有地方去（进度看门，Super-agent 借题）。
+    health = HealthBoard()
     steps = ActivityStepService(
         engine,
         activity=activity,
@@ -692,6 +786,9 @@ async def assemble_runtime(
         budget=budget,
         budget_limits=autonomy_budget,
         coordinator=step_coordinator,
+        # 进度看门：步骤成败上报健康看板，诊断面由此区分「安静的停滞」
+        # 与「连续失败的步骤」（Super-agent 借题，目标闭环架构 v3.2）。
+        health=health,
     )
     if provider_status["chat"] == "configured":
         for kind in (STORY_KIND, READING_KIND):
@@ -726,6 +823,41 @@ async def assemble_runtime(
     from sora.capability.skill_files import SkillFileStore
 
     skill_store = SkillFileStore(paths.data / "skills")
+    # B4: content packs are mounted read-only from their own directory, beside
+    # skills and for the same reason -- the directory IS the installation. The
+    # scan verifies each manifest and its resource digests, and a refused pack
+    # is reported rather than silently skipped (a person seeing "my pack is
+    # missing" deserves the reason).
+    pack_scan = scan_packs(paths.data / PACKS_DIRNAME)
+    # B4 closure: verified persona packs become selectable profiles. The
+    # selection is an env request (same shape as SORA_MODEL_PROFILE); an
+    # unknown id falls back to the shipped persona AND is reported via diag
+    # -- silently ignoring it is how "I installed a persona and she sounds
+    # the same" becomes unexplainable.
+    # 合并从内置注册表开始：包人格是追加，默认人格永远在，选择才有回退对象。
+    persona_registry = DEFAULT_PERSONA_PROFILE_REGISTRY
+    persona_pack_profiles, persona_pack_failures = persona_registry_from_scan(pack_scan)
+    pack_failures: list[tuple[str, str]] = list(persona_pack_failures)
+    for pack_profile in persona_pack_profiles:
+        try:
+            persona_registry = persona_registry.register(pack_profile)
+        except ValueError as exc:
+            # 一个坏包不能把装配带崩（与 scan/转换层同一原则）：id 冲突进
+            # failures 清单，诊断面照样能区分「没装」与「装了用不了」。
+            logger.warning(
+                "persona pack %s conflicts with an existing profile and is skipped: %s",
+                pack_profile.id,
+                exc,
+            )
+            pack_failures.append((pack_profile.id, str(exc)))
+    persona_pack_failures = tuple(pack_failures)
+    persona_selection = persona_registry_from_pack_selection(
+        persona_registry,
+        os.environ.get("SORA_PERSONA_PROFILE"),
+        default_profile_id=DEFAULT_PROFILE_ID,
+    )
+    if persona_selection.fallback_reason is not None:
+        logger.warning("persona selection fell back: %s", persona_selection.fallback_reason)
     simulation = SimulationStore(engine)
     reflection = ReflectionStore(engine)
     retention = RetentionStore(engine)
@@ -763,9 +895,14 @@ async def assemble_runtime(
         life_day=life_day,
         emotion=emotion,
         relationship=relationship,
+        reflection=reflection,
     )
     # One diary generation at a time, and never on the tick (P-115).
     _diary_task: dict[str, bool] = {"running": False}
+    # 生活快照泵的进程内记忆（seq/digest/induct_day）：定义在两个 tick 闭包
+    # 之前——闭包在运行期才解析自由变量，把定义留在闭包后面是靠启动顺序
+    # 恰好成立，不是靠结构。重启即清空，与「关机不推进」同一语义。
+    _life_snapshot_pump: dict[str, Any] = {}
     # agenda-reminder (goals-life §7): the plan view over commitments she
     # already holds, plus the sweep that closes the ones that missed their
     # window. No table of its own -- it projects intentions and next steps.
@@ -877,6 +1014,20 @@ async def assemble_runtime(
     # handler answers them, the speaker reads the stretch, and nothing persists
     # it -- presence is a live signal, not a record about the person.
     presence = ScreenPresenceStore()
+    # 学习式作息：从用户自己的交互时间戳学活跃相位（无表读取投影）。
+    rhythm = UserRhythm(engine, clock=clock)
+    # 手动在场：用户显式声明 available/busy/away（持久化）。
+    user_presence = UserPresenceStore(engine)
+    # Utterance-asset sink wrapping the object store (utterance-ledger §3):
+    # sealed vault or store failure returns None -- the turn degrades to a
+    # text-only ledger record, never fails. Built before ctx: `asset.get`
+    # reads through the same object store.
+    utterance_sink = _UtteranceAssetSink(paths, engine, vault)
+    # 视觉端口（ports/vision.py）：未配置时返回 DisabledVision，带图片的回合
+    # 会在提示里明说「你看不到内容」。零 Provider 默认下不建立任何连接。
+    vision = resolve_face("see")
+    if vision is None:
+        vision = DisabledVision()
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),
@@ -895,6 +1046,15 @@ async def assemble_runtime(
         activity=activity,
         steps=steps,
         step_coordinator=step_coordinator,
+        # B4: what the packs directory mounted, and what it refused. Passed at
+        # construction (not late-bound) because the scan happens before ctx
+        # exists -- there is nothing here that needs ctx to build.
+        content_packs=pack_scan,
+        # B4 收口：生效的人格与回退原因进 diag，「装了包但声音没变」可查。
+        persona_selection=persona_selection,
+        # 通过校验但转换失败的人格包：scan 把它们报成 installed，
+        # 只有这份清单能区分「没装人格包」与「装了但用不了」。
+        persona_pack_failures=persona_pack_failures,
         # The configuration actually in force, so `autonomy.status` reports the
         # running policy rather than re-reading the environment at request time.
         # R12: this is the folded effective config (env base + ledger), the one
@@ -913,6 +1073,7 @@ async def assemble_runtime(
         goals=goals,
         initiatives=initiatives,
         intentions=intentions,
+        episodes=episodes,
         vault_service=vault_service,
         joint_attention=joint_attention,
         shared_activity=shared_activity,
@@ -935,6 +1096,12 @@ async def assemble_runtime(
         energy=energy,
         # screen presence (P-134): answers presence.report.
         presence=presence,
+        # 手动在场：answers user_presence.*。
+        user_presence=user_presence,
+        # 健康看板：diag.get 读取。
+        health=health,
+        # 对象仓读口：asset.get 用它把一段字节取回给壳。
+        utterance_assets=utterance_sink,
         life_day=life_day,
         diary=diary_store,
         # P-244: the door behind `diary.write` -- the same writer the heartbeat uses.
@@ -984,13 +1151,76 @@ async def assemble_runtime(
     steps.set_success_observer(make_step_success_observer(engine, reflection))
     # skills gates capability-bound tool visibility (capability-skill-growth-v1:
     # Tool Runtime owns real availability; the model never self-reports it).
-    tool_runtime = ToolRuntime(
-        conversations, ctx.emit, data_dir=paths.data, skills=skills, skill_store=skill_store
+    # R5: 桌面动作的中枢。端口决定能不能真的动手；审计与幂等在门里，
+    # 所以即使端口缺席，每一次尝试也留下痕迹。
+    # G1：原生执行器通道。执行器是壳的一个进程，它主动连到 /desktop/ws；没有
+    # 它的时候端口停在 DisabledDesktopPort，桌面动作整体不可见——与 Zero-Provider
+    # 同一条纪律。通道一旦连上，available 变真，两个工具随第一次可见性刷新出现。
+    desktop_executor_config = DesktopExecutorConfig.from_env()
+    desktop_executor = (
+        DesktopExecutorAdapter(desktop_executor_config)
+        if desktop_executor_config.configured
+        else None
     )
-    # Utterance-asset sink wrapping the object store (utterance-ledger §3):
-    # sealed vault or store failure returns None -- the turn degrades to a
-    # text-only ledger record, never fails.
-    utterance_sink = _UtteranceAssetSink(paths, engine, vault)
+    ctx.desktop_gate = DesktopActionGate(
+        ChannelDesktopPort(desktop_executor) if desktop_executor else DisabledDesktopPort(),
+        clock=clock,
+    )
+    # 游戏代理（G1）：没有配引擎时给禁用实现，端口本身就拒绝——与零 Provider
+    # 同一条纪律，不假装想出了一步。它只决定「动什么手」，动作仍然走动作门。
+    game_agent = build_game_agent()
+    # 画面感知（G1）：默认关。打开它才抓屏；没打开时这一项整体不存在，提示词里
+    # 也不会多一行「没看到」的噪声。
+    perception = (
+        PerceptionLoop(ctx.desktop_gate, vision=vision, clock=clock)
+        if perception_enabled()
+        else None
+    )
+    tool_runtime = ToolRuntime(
+        conversations,
+        ctx.emit,
+        data_dir=paths.data,
+        skills=skills,
+        skill_store=skill_store,
+        memory=cognition,
+    )
+    # 节奏档在这里就要定下来：工具面要按它决定哪些工具可见（话题线只在 stage
+    # 下有意义）。它只读环境变量，没有外部依赖，提前到这里不改变任何时序。
+    speaker_cadence = policy_from_env()
+    # R7/G9: 节目单与话题线只在 stage 节奏下存在；companion 没有这两件事。
+    programme = ProgrammeRunner(clock=clock) if speaker_cadence.name == "stage" else None
+    topic_thread = TopicThread(clock=clock) if speaker_cadence.name == "stage" else None
+    # R5b: 桌面动作进工具面。没有原生执行器时 check_fn 把两个工具整体隐藏，
+    # 模型看不到一组永远失败的动作；端口接上之后它们自动出现并要求批准。
+    from sora.capability.desktop_actions import desktop_tool_specs as _desktop_specs
+
+    tool_runtime.registry.register_toolset(
+        ToolsetSpec(
+            name="desktop",
+            description="操作桌面与看屏幕（需要批准）",
+            tools=("desktop_act", "desktop_look"),
+        )
+    )
+    for _spec in _desktop_specs(ctx.desktop_gate):
+        tool_runtime.registry.register(_spec)
+    # G2: 实时会话要声明工具，而工具运行时在上下文之后才建，所以工厂在这里补上。
+    # 语音回合与文本回合共用同一份工具面与同一条批准链。
+    ctx._realtime_factory = _realtime_factory_with_tools(tool_runtime)
+    # G9: 话题线的写入面。陪伴节奏下整体隐藏：没有「这一段在讲什么」这回事。
+    from sora.capability.topic_tool import topic_tool_specs as _topic_specs
+
+    tool_runtime.registry.register_toolset(
+        ToolsetSpec(
+            name="topic",
+            description="记下这一段在讲什么（直播节奏）",
+            tools=("topic_note",),
+        )
+    )
+    for _spec in _topic_specs(
+        topic_thread, enabled=speaker_cadence.name == "stage" and topic_thread is not None
+    ):
+        tool_runtime.registry.register(_spec)
+
     # Two-level capability registration (utterance-ledger plan §7-§8):
     # mount the tool domain now that its registry exists; face discovery
     # already happened before ctx construction.
@@ -1043,9 +1273,19 @@ async def assemble_runtime(
         # How long a window has been visible (P-134): the only honest source for
         # "you have been at this screen a while".
         presence=presence,
+        # 学习式作息：用户的休息谷里自主 tick 不开口。
+        rhythm=rhythm,
+        # 约定跟进：承诺候选说出口后标记 followed_up。
+        intentions=intentions,
+        # 手动在场：用户声明在忙/离开时自主 tick 退让。
+        user_presence=user_presence,
         # The optional rewrite (P-117). The speaker itself checks the profile:
         # offline never calls a provider; the literal corpus line is the fallback.
         model=model,
+        # 节奏档（R3）：companion 是默认，stage 由 SORA_CADENCE 选择。两档共用
+        # 同一份人格与抑制链，只换每日上限与冷却；未识别的值退回 companion。
+        cadence=speaker_cadence,
+        programme=programme,
     )
     runs = RunController(
         conversations,
@@ -1086,10 +1326,92 @@ async def assemble_runtime(
         budget=chat_budget,
         chat_budget_limits=chat_budget_limits,
         step_coordinator=step_coordinator,
+        persona_profile_id=persona_selection.selected.id,
+        persona_registry=persona_registry,
+        # 健康看板：模型流与索引补作业的结果报到同一块看板上。
+        health=health,
+        # 视觉端口：带图片的回合靠它把字节变成一句话。
+        vision=vision,
+        # 流式语音（live-presence R1）：Core 在文本边到边到达时切句合成，壳按
+        # 帧播放。零 Provider 时必须传 None：传 DisabledSynthesizer 会让每一句都
+        # 触发一次必然失败的合成，日志与开销都白花——「未配置就不连接」这条纪律
+        # 在语音这里同样成立。
+        synthesizer=(
+            None if getattr(synthesizer, "profile_id", "disabled") == "disabled" else synthesizer
+        ),
+        # 节目单（G9）：stage 才有，提示词据此约束这一回合的输出形状。
+        programme=programme,
+        # 话题线（G9）：写入面是 topic_note 工具，读取面是提示词贡献者。
+        topic_thread=topic_thread,
+        # 画面感知（G1）：只有打开时才存在。
+        perception=perception,
     )
     ctx.runs = runs
+    # 高频决策循环（R3b）：只决定「什么时候去问一次」。内容、候选与抑制链
+    # 仍然只有 speaker 一份，所以两档节奏不会长出第二套判断。
+    async def _pulse_ready() -> dict[str, Any] | None:
+        return await speaker.maybe_speak_on_tick(
+            last_user_message_at=await conversations.last_user_message_at(),
+            busy=runs.has_active_run(),
+            emit=ctx.emit,
+        )
+
+    presence_pulse = PresencePulse(
+        runs=runs, on_ready=_pulse_ready, policy=speaker_cadence, clock=clock
+    )
+    ctx.presence_pulse = presence_pulse
+    ctx.programme = programme
+    ctx.topic_thread = topic_thread
+    ctx.perception = perception
+    ctx.game_agent = game_agent
+    # G7: 观众识别。默认关；关着时这张表一行都不写，读也是空的。
+    viewers = ViewerRegistry(engine, enabled=audience_memory_enabled())
+    await viewers.ensure_schema()
+    ctx.viewers = viewers
+    # G7: 直播情节。只在 stage 节奏下写：陪伴没有「一场直播」这个概念。
+    live_story = LiveStory(episodes, cognition, enabled=speaker_cadence.name == "stage")
+    ctx.live_story = live_story
+    # G4: 曲库。只存歌词时间轴与伴奏的键；伴奏字节在对象仓。
+    songbook = Songbook(engine)
+    await songbook.ensure_schema()
+    ctx.songbook = songbook
+    # G10: 联动说话者。默认关；连麦的每一句话经网关进来，走同一条回合链路。
+    link_bridge = LinkBridge(LinkConfig.from_env())
+    ctx.link_bridge = link_bridge
+    # G5: 播出控制。没有配 obs-websocket 口令时这一项整体不存在——不连、不猜。
+    obs_config = ObsConfig.from_env()
+    obs_controller = ObsController(obs_config) if obs_config.configured else None
+    if obs_controller is not None:
+        # 建连放在这里：控制器建好之后不连，播出推进与警报的每一步都会读到
+        # connected=False 并静默跳过，两片功能看起来在、实际从不工作。
+        # OBS 没开是常态，连接失败只降级，不影响启动。
+        connected = await obs_controller.connect()
+        if not connected:
+            logger.info("OBS configured but not reachable; broadcast stays idle")
+    ctx.broadcast = obs_controller
+    # G5: 播出推进。节目单与 OBS 之间唯一的连接点；只在 stage 且配了 OBS 时存在。
+    broadcast_sync = (
+        BroadcastSync(programme, obs_controller)
+        if obs_controller is not None and programme is not None
+        else None
+    )
+    ctx.broadcast_sync = broadcast_sync
     ctx.tools = tool_runtime
+    # B3 follow-up: subscribe the first real consumer. Until now the observation
+    # bus had ZERO subscribers in production -- a shape with no capability, and
+    # the turn's own timing trace was computed every turn and thrown away
+    # (_runtime_timing_sink is never injected). The window makes the last few
+    # turns readable on the diagnostic page instead of only in runs.py.
+    turn_diagnostics = TurnDiagnosticsWindow()
+    turn_diagnostics.subscribe_to(DEFAULT_TURN_OBSERVATIONS)
+    ctx.turn_diagnostics = turn_diagnostics
     ctx.committer = committer
+    # P-244: the speaker is built after ctx (it needs the model profile and the
+    # presence/energy stores), so the panel's silence report reaches it through a
+    # post-construction write. Without this line the handler reads None and the
+    # panel silently shows nothing -- the same defect the slice is closing,
+    # reintroduced one layer up.
+    ctx.initiative_speaker = speaker
     # Producer registry (architecture-evolution §A1): the two B3-era
     # producers migrate as the first entries; M4's remaining packages
     # (needs/agenda/ritual/energy) register alongside without touching the
@@ -1151,10 +1473,37 @@ async def assemble_runtime(
             return ProducerReport()
         return await run_goal_wait_producer(now=now, goals=goals, initiatives=initiatives)
 
+    # 主动回响（市场调研 §3.5）：很久以前开始、至今没有聊完的话题变成候选。
+    # 纯数据库读加 propose，谱系随来源 evidence 退休。
+    async def _run_memory_echo(now, initiatives, episodes):  # type: ignore[no-untyped-def]
+        return await run_memory_echo_producer(
+            now=now,
+            initiatives=initiatives,
+            episodes=episodes,
+        )
+
     # life-schedule slice: her own schedule exception. A rest day on which she
     # still has unfinished companion-owned work becomes a recorded ``workday``
     # -- silent (no candidate), bounded to one decision per day by the override
     # it writes, and skipped entirely whenever any override is already set.
+    async def _run_perception(now, perception):  # type: ignore[no-untyped-def]
+        """画面感知（G1）的周期驱动。
+
+        心跳比感知间隔密得多（60 秒一次 tick 对 2 秒一次抓取），所以这里按
+        perception.interval_s 自己节流：到点才抓一帧。没到点返回空报告，心跳
+        照常继续——一个没抓东西的 tick 不该在报告里留下痕迹。
+
+        抓取失败只记在感知自己的计数里，不进候选：屏幕抓不到是能力问题，
+        不是「她有事要说」。
+        """
+        if not perception.available:
+            return ProducerReport()
+        last = _perception_state.get("last_at")
+        if last is not None and (now - last).total_seconds() < perception.interval_s:
+            return ProducerReport()
+        _perception_state["last_at"] = now
+        await perception.capture_once()
+        return ProducerReport()
     async def _run_schedule_exception(now, companion_life, activity):  # type: ignore[no-untyped-def]
         return await run_schedule_exception_producer(
             now=now,
@@ -1166,6 +1515,8 @@ async def assemble_runtime(
     # other producers produced. A dict rather than a nonlocal because the
     # handler is built here and read in the tick loop.
     _tick_state: dict[str, int] = {"others_proposed": 0}
+    #: 感知自己节流的时点。心跳密、抓取疏，节流状态放在 tick 之外。
+    _perception_state: dict[str, datetime] = {}
 
     from sora.application.life_loop import ProducerReport
     from sora.application.producers import ProducerRegistry, ProducerSpec
@@ -1207,6 +1558,36 @@ async def assemble_runtime(
             producer_id="inner_share",
             handler=_run_inner_share,
             requires=("initiatives", "inner"),
+        )
+    )
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="memory_echo",
+            handler=_run_memory_echo,
+            requires=("initiatives", "episodes"),
+        )
+    )
+    # G5 播出推进：副作用型生产者。节目单的分段变成 OBS 的场景，失败只让场景没切。
+    async def _run_broadcast(now, broadcast_sync):  # type: ignore[no-untyped-def]
+        result = await broadcast_sync.step(now=now)
+        if result.get("reason") not in {"unchanged", "not_connected"}:
+            logger.info("broadcast sync: %s", result.get("reason"))
+        return ProducerReport()
+
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="broadcast_scene",
+            handler=_run_broadcast,
+            requires=("broadcast_sync",),
+        )
+    )
+    # G1 画面感知：副作用型生产者。它不产出候选（把屏幕内容变成一次主动开口属于
+    # 内容工作，另立项），只负责按间隔抓一帧并让观察可读。没有执行器时整条跳过。
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="perception_capture",
+            handler=_run_perception,
+            requires=("perception",),
         )
     )
     # The schedule exception is a side effect, not a candidate: the tick loop
@@ -1420,10 +1801,31 @@ async def assemble_runtime(
                     logger.info("she spoke first on time: %s", spoken["initiative_id"])
             except Exception:  # noqa: BLE001 - a failed line never fails the pump
                 logger.debug("time initiative skipped", exc_info=True)
-        except Exception:  # noqa: BLE001 - the pump never fails anything
+            # 空闲谷巩固（学习式作息）：用户的休息谷里每天最多一次归纳，
+            # 零 Provider、幂等键。关机期间不推进，重启后按当前相位现算。
+            try:
+                now_rhythm = clock.now()
+                today = now_rhythm.astimezone().date().isoformat()
+                phase = await rhythm.phase(now_rhythm)
+                if consolidation_due(phase, _life_snapshot_pump.get("induct_day"), today):
+                    # 尝试过就记日：phase() 背后是 28 天窗口的聚合读，
+                    # 一次持续的归纳异常若不记日，谷里的每个 tick（60s）
+                    # 都会重付一次读加一次异常。失败与成功同日都不再来，
+                    # 下一个本地日再试。
+                    _life_snapshot_pump["induct_day"] = today
+                    # 先把静置的经历收成 idle：它们不再吸收新证据，但仍旧留给
+                    # memory_echo 当「没聊完的话题」，而不是被当成已关闭。
+                    await episodes.close_idle(now=now_rhythm)
+                    await reflection.maybe_induct_from_assertions()
+                    await reflection.induct_from_episodes()
+            except Exception:  # noqa: BLE001 - 巩固失败不拖垮 pump
+                logger.debug("valley consolidation skipped", exc_info=True)
+            # 健康看板：泵自己跑完一圈就是 runtime 健康。子步骤的失败
+            # 各自被吞掉、不计入 runtime——它们有自己的日志与降级路径。
+            health.report_ok("runtime")
+        except Exception as exc:  # noqa: BLE001 - the pump never fails anything
             logger.debug("life snapshot pump skipped", exc_info=True)
-
-    _life_snapshot_pump: dict[str, Any] = {}
+            health.report_failure("runtime", str(exc))
 
     life_loop = LifeLoop(
         clock=clock,
@@ -1457,8 +1859,82 @@ async def assemble_runtime(
         engine,
         gateway_config,
         qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
+        desktop_executor=desktop_executor,
+        # G3: 池的规模随节奏档（直播的弹幕量与群聊不是一个量级）。
+        cadence_name=speaker_cadence.name,
     )
     ctx.gateway = gateway
+    # G5: 播出警报。观众池住在网关里，所以它在网关之后才建；没有 OBS 时不存在。
+    broadcast_alerts = (
+        BroadcastAlerts(gateway.audience, obs_controller)
+        if obs_controller is not None
+        else None
+    )
+    ctx.broadcast_alerts = broadcast_alerts
+    # G5 播出警报：副作用型生产者。观众池里的新事件触发 OBS 警报源，到期自己收。
+    # 注册放在这里，因为观众池住在网关里，警报只能在网关之后建。
+    async def _run_broadcast_alerts(now, alerts):  # type: ignore[no-untyped-def]
+        result = await alerts.step(now=now.timestamp())
+        if result.get("reason") == "fired":
+            logger.info("broadcast alert fired: %s", result.get("events"))
+        return ProducerReport()
+
+    if broadcast_alerts is not None:
+        _producer_registry = _producer_registry.register(
+            ProducerSpec(
+                producer_id="broadcast_alert",
+                handler=_run_broadcast_alerts,
+                requires=("broadcast_alerts",),
+            )
+        )
+    # 观众回答（R4b）：默认关，SORA_AUDIENCE=answer 才打开。回答走 runs.send，
+    # 与用户发一条消息是同一条链路；这一层只决定「现在答不答」。
+    # G7: 回头观众的同步判定。池不查库，所以答案由这里缓存后喂进去。
+    _known_viewers: set[tuple[str, str]] = set()
+
+    async def _refresh_known_viewers() -> None:
+        """把最近来过的观众读进内存。关着识别时清空。"""
+
+        _known_viewers.clear()
+        if not viewers.enabled:
+            return
+        try:
+            recent = await viewers.recent(platform="twitch")
+        except Exception:  # noqa: BLE001 - 识别坏了不影响回答
+            logger.warning("viewer refresh failed", exc_info=True)
+            return
+        for item in recent:
+            _known_viewers.add((item.platform, item.sender))
+
+    def _returning_viewer(platform: str, sender: str) -> bool:
+        return (platform, sender) in _known_viewers
+
+    await _refresh_known_viewers()
+    audience_reply_policy = audience_policy_from_env()
+    audience_speaker: AudienceSpeaker | None = None
+    if audience_reply_policy is not None:
+
+        async def _answer_audience(candidate: Any) -> bool:
+            started = await runs.send(
+                conversation_id=None,
+                text=candidate.text,
+                nickname=candidate.sender,
+            )
+            return bool(started.get("run_id"))
+
+        audience_speaker = AudienceSpeaker(
+            pool=gateway.audience,
+            answer=_answer_audience,
+            runs=runs,
+            policy=audience_reply_policy,
+            clock=clock,
+            # G7: 回头观众提权。池的候选判定是同步的，而查库是异步的，所以这里
+            # 只读装配时那一次答案（上文 await _refresh_known_viewers()）：进程
+            # 运行期间不再刷新，新观众要等下一次 Core 启动才被认出来。这个延迟
+            # 可以接受——「欢迎回来」晚些说，与说错人的区别远大于这点延迟。
+            returning=_returning_viewer,
+        )
+    ctx.audience_speaker = audience_speaker
     # P-315: the gateway store is created INSIDE that constructor, and the run
     # controller was assembled 400 lines earlier (the gateway needs ctx, and
     # ctx.runs is built first). Hand it over now so a parked gateway claim can
@@ -1482,6 +1958,8 @@ async def assemble_runtime(
         embedding=embedding,
         provider_status=provider_status,
         life_snapshot_tick=_life_snapshot_tick,
+        presence_pulse=presence_pulse,
+        audience_speaker=audience_speaker,
     )
 
 
@@ -1632,7 +2110,16 @@ async def run_forever(
         # already open during the sealed window (see ipc/server.py).
         holder = CoreContextHolder(runtime.ctx)
 
-    app = create_ipc_app_over(holder)
+    # 管理端保存配置后可请求重启：让 uvicorn 优雅退出，壳的 maybe_restart()
+    # 会重新拉起 Core，新进程按白名单重读同一份配置文件。容器延后填入 server，
+    # 因为 create_ipc_app_over 需要在 server 构造之前拿到这个回调。
+    _server_box: list[uvicorn.Server] = []
+
+    def _stop_core_server() -> None:
+        if _server_box:
+            _server_box[0].should_exit = True
+
+    app = create_ipc_app_over(holder, restart_fn=_stop_core_server)
     # The shell reserves stdout for READY and may close its reader after startup.
     log_config = deepcopy(uvicorn.config.LOGGING_CONFIG)
     log_config["handlers"]["access"]["stream"] = "ext://sys.stderr"
@@ -1640,6 +2127,7 @@ async def run_forever(
         app, host=host, port=port, log_level="info", log_config=log_config, ws="websockets"
     )
     server = uvicorn.Server(config)
+    _server_box.append(server)
     original_startup = server.startup
 
     async def _startup(sockets=None):  # type: ignore[no-untyped-def]
@@ -1700,6 +2188,16 @@ async def run_forever(
                 name="life-snapshot-pump",
             )
         )
+        # R3b: the fast watchdog. It asks the speaker at most once per policy
+        # gap; the 90 s pump above still refreshes what the speaker reads.
+        _pump_tasks.append(
+            asyncio.create_task(rt.presence_pulse.run(), name="presence-pulse")
+        )
+        # R4b: 只在 SORA_AUDIENCE=answer 时存在；没有观众回答就没有这个循环。
+        if rt.audience_speaker is not None:
+            _pump_tasks.append(
+                asyncio.create_task(rt.audience_speaker.run(), name="audience-speaker")
+            )
         await rt.gateway.start()
 
     async def complete_after_unlock() -> None:
@@ -1736,6 +2234,15 @@ async def run_forever(
         if runtime is not None:
             await runtime.gateway.close()
             await close_embedding(runtime.embedding)
+            # 语音适配器持有的连接池与 embedding 同一条纪律：谁建谁关。
+            # 合成器在 ctx 上（R1 起由 Core 直接驱动），识别器同样。
+            await close_voice_adapters(
+                runtime.ctx.synthesizer, getattr(runtime.ctx, "recognizer", None)
+            )
+            # G5: 播出控制自己开着一条 WebSocket，与语音适配器同一条纪律：谁建谁关。
+            broadcast = getattr(runtime.ctx, "broadcast", None)
+            if broadcast is not None:
+                await broadcast.close()
         if engine is not None:
             # Close the session before the engine goes: the next boot measures
             # the gap from here (temporal-rituals §5), and an unclosed row

@@ -177,7 +177,8 @@ SOURCE_PROPAGATION_RULES: tuple[SourcePropagationRule, ...] = (
         source_kind="assertion",
         action="direct",
         target_table="assertions",
-        note="invalidate_assertions 关闭断言本体、FTS、embedding_cache、index_outbox 与 salience。",
+        note="invalidate_assertions 关闭断言本体、FTS、embedding_cache、index_outbox、"
+        "salience 与 retrieval_stats。",
     ),
     SourcePropagationRule(
         source_kind="episode",

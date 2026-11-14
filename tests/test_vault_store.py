@@ -108,11 +108,18 @@ async def test_migrations_idempotent(app_paths) -> None:
 
 
 async def test_put_get_and_dedupe(store: LocalObjectStore) -> None:
+    """字节层按内容寻址复用；资产层同内容收敛到一行（2026-11-08 起的契约）。
+
+    旧契约是「同内容不同 owner 各自一行 asset」；内容去重切片
+    （object-content-dedup-20261108.md）改为同内容复用同一 asset_id，
+    owner 差异进引用簿记（asset_references 按 owner 各记一行）。
+    """
     data = b"hello-sora-bytes"
     a1 = await store.put_bytes(data, media_type="application/octet-stream", owner_id="owner-a")
     a2 = await store.put_bytes(data, media_type="application/octet-stream", owner_id="owner-b")
     assert a1.object_key == a2.object_key
-    assert a1.asset_id != a2.asset_id
+    # 同内容 + 同媒体类型 + 同加密档位 → 同一资产行；owner 差异只在引用层。
+    assert a1.asset_id == a2.asset_id
     assert store.open_bytes(a1.object_key) == data
 
 

@@ -13,6 +13,14 @@ from sora.ports.voice import mimo_settings
 
 REPO = Path(__file__).resolve().parents[1]
 
+#: The form the shell actually ships. Read from the generated file rather than
+#: from ``ProviderConfig.vue``: the component renders whatever this lists, so a
+#: key that reaches this file is a key the user can fill in. Asserting on the
+#: .vue source would only prove a string appears somewhere in a template.
+SHIPPED_FORM = (
+    REPO / "shell" / "src" / "composables" / "providerEnvSchema.generated.ts"
+).read_text(encoding="utf-8")
+
 # Key names and fake values are assembled programmatically so this test never
 # contains a credentials literal; the values are placeholders that match no
 # real provider.
@@ -186,16 +194,22 @@ def test_the_settings_page_can_configure_the_qq_adapter() -> None:
     on" cannot drift apart.
     """
 
-    source = (REPO / "shell" / "src" / "components" / "ProviderConfig.vue").read_text(
-        encoding="utf-8"
-    )
+    # The keys are no longer hand-written into the .vue file: the form is
+    # generated (B1) from ``sora.provider_env``, so the assertions move to the
+    # two layers that actually matter -- the declaration and its generated
+    # output. This is STRONGER than the old source grep, which would have passed
+    # for a field that appeared in the template but was never written on save.
+    from sora.provider_env import allowlisted_keys
+
+    declared = set(allowlisted_keys())
     for key in (
         "SORA_QQ_APP_ID",
         "SORA_QQ_APP_SECRET",
         "SORA_QQ_ALLOWED_SENDERS",
         "SORA_QQ_PAIRING",
     ):
-        assert f'"{key}"' in source, f"{key} is not written by the settings form"
+        assert key in declared, f"{key} is not declared, so no form row exists for it"
+        assert key in SHIPPED_FORM, f"{key} is declared but missing from the generated form"
 
 
 def test_qq_credentials_are_named_as_secrets() -> None:
@@ -231,8 +245,9 @@ def test_the_settings_page_can_close_the_pairing_window() -> None:
     # And it is gated on the window actually being open.
     assert "pairing_candidates" in channels and "pairing" in channels
 
-    settings = (REPO / "shell" / "src" / "components" / "ProviderConfig.vue").read_text(
-        encoding="utf-8"
-    )
-    # The switch itself is editable on the settings page.
-    assert '"SORA_QQ_PAIRING"' in settings
+    # The switch itself is editable on the settings page -- which now means it
+    # is declared and reaches the generated form.
+    from sora.provider_env import allowlisted_keys
+
+    assert "SORA_QQ_PAIRING" in allowlisted_keys()
+    assert "SORA_QQ_PAIRING" in SHIPPED_FORM

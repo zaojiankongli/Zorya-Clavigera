@@ -20,6 +20,12 @@ def ts_type(name: str, schema: dict) -> str:
     lines = [f"export interface {name} {{"]
     for key, prop in props.items():
         opt = "" if key in required else "?"
+        if key == "type" and name == "Envelope":
+            # type 字段是 CommandType | EventType 的并集（枚举成员 264 个，
+            # 即 CommandType 182 + EventType 82，
+            # 内联展开会把接口行撑到不可读）：引用下方导出的同名别名。
+            lines.append("  type: CommandType | EventType;")
+            continue
         lines.append(f"  {key}{opt}: {ts_value(prop)};")
     lines.append("}")
     return "\n".join(lines)

@@ -90,6 +90,15 @@ class GatewayStore:
                 await conn.execute(
                     text("ALTER TABLE gateway_requests ADD COLUMN user_message_id TEXT")
                 )
+            # 附件缺席退让（幂等判定的第三层）：claim 行同时记**去掉附件的**
+            # 摘要。附件是按投递时刻的网络结果构造的——重推时下载失败会把
+            # 带图消息退化成纯文本，完整摘要因此不同、命中 409、切断「首次
+            # 回复没发出去、靠重推补发」的路径。text_hash 相同 = 用户发的东西
+            # 没有变，按重复处理。
+            if "text_hash" not in columns:
+                await conn.execute(
+                    text("ALTER TABLE gateway_requests ADD COLUMN text_hash TEXT")
+                )
 
     async def recover(self) -> None:
         # Core recovery runs first. A dispatch interrupted before its IDs were saved
@@ -182,14 +191,17 @@ class GatewayStore:
             )
         return dict(row) if row else None
 
-    async def claim(self, route: str, message_id: str, digest: str, cid: str) -> None:
+    async def claim(
+        self, route: str, message_id: str, digest: str, cid: str,
+        *, text_hash: str = "",
+    ) -> None:
         async with self.engine.begin() as conn:
             await conn.execute(
                 text("""
                 INSERT INTO gateway_requests (
                     route_key, message_id, request_hash, conversation_id,
-                    status, created_at, updated_at
-                ) VALUES (:route, :mid, :digest, :cid, 'pending', :now, :now)
+                    status, created_at, updated_at, text_hash
+                ) VALUES (:route, :mid, :digest, :cid, 'pending', :now, :now, :thash)
             """),
                 {
                     "route": route,
@@ -197,6 +209,7 @@ class GatewayStore:
                     "digest": digest,
                     "cid": cid,
                     "now": datetime.now(UTC).isoformat(),
+                    "thash": text_hash,
                 },
             )
 
@@ -376,7 +389,8 @@ class GatewayStore:
                 SELECT r.status AS run_status, r.provider_profile, m.status AS message_status,
                     CASE WHEN m.memory_revision = (
                         SELECT revision FROM memory_context_state WHERE id = 1
-                    ) THEN m.content ELSE NULL END AS reply_text
+                    ) THEN m.content ELSE NULL END AS reply_text,
+                    m.media_assets AS reply_media_assets
                 FROM runs r JOIN messages m ON m.run_id = r.id
                 WHERE r.id = :rid AND r.conversation_id = :cid
                     AND m.id = :aid AND m.conversation_id = :cid AND m.role = 'assistant'

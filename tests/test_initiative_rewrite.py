@@ -147,7 +147,9 @@ async def test_the_rewritten_line_is_what_she_says(rig) -> None:
     assert spoken is not None
     assert spoken["initiative_id"] == "anniversary.shared"
     assert spoken["initiative_rewritten"] is True
-    assert model.calls == 1
+    # 两次调用：一次改写、一次送出前复核（复核只否决、不改写）。
+    assert model.calls == 2
+    assert "复核" in str(model.prompts[1]["system"])
     prompt = model.prompts[0]
     assert prompt["tools"] is None
     # The measured floor: a short ceiling comes back EMPTY on a reasoning
@@ -203,8 +205,8 @@ async def test_a_contract_breaking_rewrite_is_rejected(rig, bad: str) -> None:
     assert spoken["initiative_rewritten"] is False, bad
 
 
-async def test_a_literal_line_does_not_call_the_model(rig) -> None:
-    """**不需要改写的句子不调模型**（llm_rewrite=False）。"""
+async def test_a_literal_line_is_not_rewritten(rig) -> None:
+    """**不需要改写的句子不走改写**（llm_rewrite=False）；唯一一次调用是送出前复核。"""
 
     model = _FakeModel()
     # silence 60 -> idle.poke (好友/亲密 stage, llm_rewrite=False).
@@ -212,4 +214,6 @@ async def test_a_literal_line_does_not_call_the_model(rig) -> None:
     assert spoken is not None
     assert spoken["initiative_id"] == "idle.poke"
     assert spoken["initiative_rewritten"] is False
-    assert model.calls == 0
+    assert model.calls == 1
+    assert "复核" in str(model.prompts[0]["system"])
+    assert "原句" not in str(model.prompts[0]["user_text"])

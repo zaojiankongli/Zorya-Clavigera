@@ -15,6 +15,7 @@ from sora import __version__
 from sora.application.conversation import ConversationStore
 from sora.application.onboarding import OnboardingService
 from sora.config import PROTOCOL_V, PROVIDER_STATUS
+from sora.gateway.admin import admin_dist_dir, register_admin_routes
 from sora.ipc.auth import tokens_match
 from sora.presence.presentation import PresentationState, default_presentation
 from sora.protocol import (
@@ -55,6 +56,14 @@ class CoreContext:
         # minimal context (tools, tests) still constructs; the handlers check
         # for None rather than assuming presence.
         steps: Any | None = None,
+        # B4: the mounted content packs (a PackScan) or None when nothing was
+        # scanned. `diag.get` reports what verified and what was refused.
+        content_packs: Any | None = None,
+        # B4 收口：生效的人格选择（PersonaSelection），diag 报告回退原因。
+        persona_selection: Any | None = None,
+        # 通过校验但转换失败的人格包 ((pack_id, reason), ...)；diag 用它区分
+        # 「没装人格包」与「装了但用不了」。`diag.get` 读取。
+        persona_pack_failures: Any | None = None,
         step_coordinator: Any | None = None,
         autonomy_policy: Any | None = None,
         # `autonomy_budget` is the **caps** (a BudgetLimits); `autonomy_ledger`
@@ -75,7 +84,20 @@ class CoreContext:
         relationship: Any | None = None,
         goals: Any | None = None,
         initiatives: Any | None = None,
+        # The PROACTIVE SPEAKER (P-244). It was already assembled in app.py and
+        # handed to RunController (for the "welcome back" line), but never held
+        # on the context -- so no handler could read why it stayed quiet, and the
+        # only remaining evidence was the absence of a message. Declared here
+        # because ``initiative.list`` reads it; a handler must not reach a
+        # service the context does not name (test_core_context_contract).
+        initiative_speaker: Any | None = None,
+        # B3 follow-up: the consumer of the turn observation bus. Held on the
+        # context because `diag.get` reads it -- a handler must not reach a
+        # service the context does not name (test_core_context_contract).
+        turn_diagnostics: Any | None = None,
         intentions: Any | None = None,
+        # 主动回响生产者（memory_echo）通过 requires 读取经历库。
+        episodes: Any | None = None,
         vault_service: Any | None = None,
         # Sealed boot (S2b): what to do once the user unlocks a vault that had no
         # key at startup. Installed after construction (LATE_BOUND) by
@@ -118,6 +140,15 @@ class CoreContext:
         # state, never a record about the person -- the handler answers the
         # heartbeat, the initiative speaker reads the minutes.
         presence: Any | None = None,
+        # 手动在场状态（Starlit 借题）：用户显式声明，持久化；user_presence.*
+        # 处理器与主动性 speaker 读取。
+        user_presence: Any | None = None,
+        # 健康看板（Super-agent 借题）：每个后台部件的连续失败计数；
+        # diag.get 只投影非健康部分。
+        health: Any | None = None,
+        # 对象仓读口（utterance-ledger §3）：消息行只带引用，`asset.get` 用
+        # 它把一段字节取回给壳。None = 没有对象仓（最小上下文）。
+        utterance_assets: Any | None = None,
         # her-day slice: the factual record of what she did today; the
         # life.status handler reads it into the card payload.
         life_day: Any | None = None,
@@ -184,7 +215,13 @@ class CoreContext:
         self.relationship = relationship
         self.goals = goals
         self.initiatives = initiatives
+        self.initiative_speaker = initiative_speaker
+        self.turn_diagnostics = turn_diagnostics
+        self.content_packs = content_packs
+        self.persona_selection = persona_selection
+        self.persona_pack_failures = persona_pack_failures
         self.intentions = intentions
+        self.episodes = episodes
         self.vault_service = vault_service
         self.on_vault_unlocked = on_vault_unlocked
         self.startup_blocked = startup_blocked
@@ -213,6 +250,9 @@ class CoreContext:
         self.energy = energy
         # screen presence (P-134): live window-visibility stretches.
         self.presence = presence
+        self.user_presence = user_presence
+        self.health = health
+        self.utterance_assets = utterance_assets
         # her-day slice: 「她的一天」 -- read by life.status for the card.
         self.life_day = life_day
         self.diary = diary
@@ -234,6 +274,39 @@ class CoreContext:
         self._realtime_factory = realtime_factory
         self._realtime: Any | None = None
         self._realtime_pump: asyncio.Task[None] | None = None
+        # 这一通电话属于哪个会话（R2）：每一对确认过的问答都要落回同一个会话，
+        # 以前固定传 None，历史被拆成一串两行会话。
+        self._realtime_conversation_id: str | None = None
+        # R3b: the fast watchdog. Installed after construction (LATE_BOUND) --
+        # it asks the speaker and reads runs.has_active_run().
+        self.presence_pulse: Any | None = None
+        # R4b: 只有 SORA_AUDIENCE=answer 时才存在；autonomy.status 报它的计数。
+        self.audience_speaker: Any | None = None
+        # R5: 桌面动作的唯一入口。没有原生执行器时端口是 DisabledDesktopPort，
+        # 每一次尝试仍然进审计；autonomy.status 报它的计数与最近一条。
+        self.desktop_gate: Any | None = None
+        # R7: 节目单只在 stage 节奏下存在；autonomy.status 报当前段落与剩余时间。
+        self.programme: Any | None = None
+        # G9: 话题线只在 stage 节奏下写入；autonomy.status 报它是否有值。
+        self.topic_thread: Any | None = None
+        # G1: 画面感知只在 SORA_PERCEPTION 打开时存在；autonomy.status 报它的计数。
+        self.perception: Any | None = None
+        # G1: 游戏代理。没有配引擎时是 DisabledGameAgent，端口本身拒绝。
+        self.game_agent: Any | None = None
+        # G7: 观众识别。默认关；关着时只读不写，读到的是空。
+        self.viewers: Any | None = None
+        # G7: 直播情节。只在 stage 节奏下写。
+        self.live_story: Any | None = None
+        # G4: 曲库。歌词时间轴与伴奏的键。
+        self.songbook: Any | None = None
+        # G10: 联动说话者。默认关；关着时任何联动消息都不进回合。
+        self.link_bridge: Any | None = None
+        # G5: 播出控制。没有配 obs-websocket 时是 None。
+        self.broadcast: Any | None = None
+        # G5: 播出推进。节目单与 OBS 之间的连接点；只在 stage 且配了 OBS 时存在。
+        self.broadcast_sync: Any | None = None
+        # G5: 播出警报。观众池的事件触发 OBS 警报源；只在配了 OBS 时存在。
+        self.broadcast_alerts: Any | None = None
         # Top-level capability catalog (two-level registration, plan §7):
         # read-only diagnostic surface; None keeps the command unavailable.
         self.capability_catalog = capability_catalog
@@ -326,6 +399,21 @@ class CoreContext:
 
     async def db_ok(self) -> bool:
         return await self._health_fn()
+
+
+def _salvage_id(raw: Any) -> uuid.UUID | None:
+    """Best-effort 从解析失败的载荷里救回请求 id。
+
+    type 字段校验失败时，同一载荷里的 id 往往是合法的——回显它，客户端
+    才能把这条错误对上自己的请求（onboarding 流的 WS 用例钉住这一行为）。
+    救不回（载荷不是 dict、id 缺失或不是合法 UUID）就返回 None。
+    """
+    if not isinstance(raw, dict):
+        return None
+    try:
+        return uuid.UUID(str(raw.get("id")))
+    except (ValueError, TypeError, AttributeError):
+        return None
 
 
 def _merged_command_handlers() -> dict[str, Any]:
@@ -450,17 +538,18 @@ class CoreContextHolder:
         previous._emitters.clear()
 
 
-def create_ipc_app(ctx: CoreContext) -> FastAPI:
+def create_ipc_app(ctx: CoreContext, restart_fn: Any = None) -> FastAPI:
     """A fixed context: the long-standing entry point (tests, single-context runs)."""
-    return create_ipc_app_over(CoreContextHolder(ctx))
+    return create_ipc_app_over(CoreContextHolder(ctx), restart_fn)
 
 
-def create_ipc_app_over(holder: CoreContextHolder) -> FastAPI:
+def create_ipc_app_over(holder: CoreContextHolder, restart_fn: Any = None) -> FastAPI:
     """The same app, but every request and command reads ``holder.current``.
 
     See CoreContextHolder for why the swap must be visible per-message.
     """
     app = FastAPI(title="sora-core", version=__version__, docs_url=None, redoc_url=None)
+    register_admin_routes(app, holder, admin_dist_dir(), restart_fn)
 
     @app.get("/health")
     async def http_health() -> dict[str, Any]:
@@ -498,7 +587,9 @@ def create_ipc_app_over(holder: CoreContextHolder) -> FastAPI:
             envelope = parse_envelope(raw)
         except ValidationError:
             await ws.send_json(
-                make_error("bad_request", "invalid envelope").model_dump(mode="json")
+                make_error("bad_request", "invalid envelope", reply_to=_salvage_id(raw)).model_dump(
+                    mode="json"
+                )
             )
             await ws.close(code=4401)
             return
@@ -535,7 +626,9 @@ def create_ipc_app_over(holder: CoreContextHolder) -> FastAPI:
                 except ValidationError as exc:
                     await ws.send_json(
                         make_error(
-                            "bad_request", f"invalid envelope: {exc.error_count()} errors"
+                            "bad_request",
+                            f"invalid envelope: {exc.error_count()} errors",
+                            reply_to=_salvage_id(raw),
                         ).model_dump(mode="json")
                     )
                     continue

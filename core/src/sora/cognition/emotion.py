@@ -601,14 +601,36 @@ async def add_episode_appraisal_on(
 
 
 def presentation_from_mood(mood: dict[str, float] | None) -> str | None:
-    """Limited mapping to semantic presentation emotion (not a replacement for user set)."""
+    """把此刻的心情换成语义情绪（G8）。
+
+    情绪是两个维度的产物，不是一条从高到低的线：愉悦度说好不好，唤醒度说激不激动。
+    只看愉悦度会让「兴奋」与「满足」都变成 happy，让「窘迫」与「难过」都变成 sad——
+    而 R6 加的那四个词正是为了把这些区分开。
+
+    | 愉悦度 | 唤醒度 | 语义情绪 |
+    |---|---|---|
+    | 高 | 高 | excited |
+    | 高 | 低 | happy |
+    | 中 | 高 | amused |
+    | 中 | 中 | neutral |
+    | 低 | 高 | confused |
+    | 低 | 中 | embarrassed |
+    | 低 | 低 | sad |
+
+    返回 None 表示没有心情可读，调用方保持当前表现。
+    """
+
     if mood is None:
         return None
-    v = mood["valence"]
+    v = float(mood["valence"])
+    arousal = float(mood.get("arousal", 0.0))
     if v >= 0.35:
-        return "happy"
+        return "excited" if arousal >= 0.62 else "happy"
     if v <= -0.35:
-        return "sad"
-    if mood.get("arousal", 0) >= 0.7:
-        return "surprised"
+        if arousal >= 0.62:
+            # 不高兴又激动：这是困惑，不是难过。两者在脸上差得很远。
+            return "confused"
+        return "embarrassed" if v > -0.6 else "sad"
+    if arousal >= 0.62:
+        return "amused"
     return "neutral"

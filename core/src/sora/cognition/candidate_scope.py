@@ -75,6 +75,28 @@ class VectorCandidateScope:
             input_count=len(unique),
         )
 
+    @classmethod
+    def active_space(cls, *, limit: int = VECTOR_RERANK_LIMIT) -> VectorCandidateScope:
+        """A scope with no lexical window: the reranker may read the whole space.
+
+        This is the one constructor that lets a vector search contribute a fact the
+        lexical route never saw. It exists because a paraphrase shares no characters
+        with the stored sentence -- 「那个喝的东西」 can never be recalled from 咖啡 by
+        FTS -- and a scope built from the lexical top-k would hand the reranker an
+        empty window forever. Eligibility does not move here: the hits still pass
+        the same answerability and predicate rules before they are returned.
+        """
+
+        if isinstance(limit, bool) or not isinstance(limit, int) or limit < 1:
+            raise ValueError("vector candidate limit must be a positive integer")
+        effective_limit = min(limit, VECTOR_RERANK_LIMIT)
+        return cls(
+            source="active_space",
+            candidate_ids=(),
+            limit=effective_limit,
+            input_count=0,
+        )
+
     def as_trace(self) -> dict[str, object]:
         """Return JSON-safe provenance for ``memory_retrieval_traces``."""
 

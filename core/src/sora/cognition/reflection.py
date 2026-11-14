@@ -11,7 +11,6 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
 
 from sora.cognition.sources import validate_refs
-from sora.cognition.store import AssertionStatus
 
 # Namespace for deterministic candidate ids: the same dedupe key always maps to
 # the same reflection_id, so "one observation per fact" is a primary-key fact
@@ -271,61 +270,76 @@ class ReflectionStore:
         return {"reflection_id": reflection_id, "status": "rejected"}
 
     async def maybe_induct_from_assertions(self) -> list[dict[str, Any]]:
-        """Evidence-backed insight when user repeats the same predicate.
+        """Evidence-backed insight over the facts a person actually stated.
 
-        ONE row per (predicate, source set) -- retention §14: every derived
-        node has an idempotency key (\"source_set_hash\"), and \"the same source
-        and the same version are not generated twice\".
+        ONE row per (predicate, source set) -- retention §14: every derived node
+        has an idempotency key ("source_set_hash"), and "the same source and the
+        same version are not generated twice". The five-year simulation (P-94)
+        measured 23,631 reflection rows for a couple of dozen distinct insights
+        because the old version minted a random id per call; the key here is the
+        predicate plus the hash of the backing assertion ids.
 
-        The previous version wrote a NEW row with a random id every time this
-        was called, so one insight was rewritten over and over. The five-year
-        simulation (P-94) measured 23,631 reflection rows for a couple of
-        dozen distinct insights -- two thirds of the whole derived layer, and
-        the live set the prompt reads was mostly copies of the same few
-        insights. The key here is the predicate plus the hash of the source set
-        (the first five backing assertions), so the same insight is written
-        once and the prompt reads one of each.
+        The text names the facts themselves. The previous text was
+        「用户多次提及与「likes」相关的事」, which carries no information for a
+        reader and none for the prompt: an insight that neither answers a
+        question nor reminds anybody of anything is a row that costs storage and
+        teaches nothing.
+
+        Two shapes are inducted. A multi-valued slot with at least two current
+        objects is a pattern (咖啡 and 茶 are both liked). A single-valued slot
+        that was revised is a history (the name used to be 阿策 and is now 小策),
+        and it is written with the old value marked as such rather than dropped:
+        the revision is the interesting part there.
         """
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
                     text(
                         """
-                        SELECT predicate, COUNT(*), GROUP_CONCAT(id)
-                        FROM assertions
-                        WHERE subject = 'user' AND status = :st
-                        GROUP BY predicate
-                        HAVING COUNT(*) >= 2
-                        """
-                    ),
-                    {"st": AssertionStatus.ACTIVE.value},
-                )
-            ).all()
-        # Include historical revisions, but never derive again from forgotten sources.
-        async with self._engine.connect() as conn:
-            hist = (
-                await conn.execute(
-                    text(
-                        """
-                        SELECT predicate, COUNT(*), GROUP_CONCAT(id)
+                        SELECT predicate, object, id, status
                         FROM assertions
                         WHERE subject = 'user' AND status IN ('active', 'superseded')
                           AND NOT EXISTS (SELECT 1 FROM memory_tombstones t
                                           WHERE t.target_id = assertions.id)
-                        GROUP BY predicate
-                        HAVING COUNT(*) >= 2
+                        ORDER BY predicate, created_at, id
                         """
                     )
                 )
-            ).all()
-        created = []
-        for pred, _n, ids in hist or rows:
-            assertion_ids = [x for x in str(ids or "").split(",") if x][:5]
-            if len(assertion_ids) < 2:
+            ).mappings().all()
+        grouped: dict[str, list[dict[str, Any]]] = {}
+        for row in rows:
+            grouped.setdefault(str(row["predicate"]), []).append(dict(row))
+        labels = _predicate_labels()
+        created: list[dict[str, Any]] = []
+        for predicate, items in grouped.items():
+            # 先挑出要引用的那几条断言，正文再照着它们写：正文点名一个对象、
+            # 证据里却没有它，那条断言被遗忘时这段归纳不会连带失效；幂等键也只
+            # 认证据，正文里多出来的对象既进不了键、也留不住快照。
+            cited = (
+                [item for item in items if item["status"] == "active"]
+                + [item for item in items if item["status"] != "active"]
+            )[:5]
+            if len(cited) < 2:
                 continue
-            evidence = [f"assertion:{a}" for a in assertion_ids]
-            text_content = f"用户多次提及与「{pred}」相关的事（归纳自断言，非新事实）"
-            rid = str(uuid.uuid5(_CANDIDATE_NAMESPACE, _induction_key(pred, evidence)))
+            evidence = [f"assertion:{item['id']}" for item in cited]
+            current = list(
+                dict.fromkeys(
+                    str(item["object"]) for item in cited if item["status"] == "active"
+                )
+            )
+            previous = [
+                obj
+                for obj in dict.fromkeys(str(item["object"]) for item in cited)
+                if obj not in current
+            ]
+            if not current or (len(current) < 2 and not previous):
+                continue
+            label = labels.get(predicate, predicate)
+            head = f"用户说过的{label}：{'、'.join(current)}"
+            if previous:
+                head += f"（以前的：{'、'.join(previous)}）"
+            text_content = f"{head}（归纳自断言，非新事实）"
+            rid = str(uuid.uuid5(_CANDIDATE_NAMESPACE, _induction_key(predicate, evidence)))
             async with self._engine.begin() as conn:
                 written = await self._insert(
                     conn,
@@ -350,6 +364,114 @@ class ReflectionStore:
                 }
             )
         return created
+
+    async def induct_from_episodes(self, *, limit: int = 5) -> list[dict[str, Any]]:
+        """Reflections over stretches of shared experience that have settled.
+
+        Only idle or closed episodes are read: a conversation still in progress is
+        not something to look back on yet. `close_episode_on` writes
+        `status='closed'` in the same UPDATE as `closure_state='closed'`, so the
+        predicate names both shapes instead of filtering on status alone. Every row
+        cites the episode's evidence, so forgetting a source invalidates this
+        reflection with the rest of the derived layer instead of leaving a memory
+        nobody can trace.
+        """
+        async with self._engine.connect() as conn:
+            episodes = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT id, title, subjective_summary
+                        FROM episodes
+                        WHERE (status = 'active' AND closure_state IN ('idle', 'closed'))
+                           OR (status = 'closed' AND closure_state = 'closed')
+                        ORDER BY started_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": max(1, int(limit))},
+                )
+            ).mappings().all()
+            gathered: list[tuple[str, str, str, list[str]]] = []
+            for episode in episodes:
+                evidence = [
+                    f"evidence:{item}"
+                    for item in (
+                        await conn.execute(
+                            text(
+                                "SELECT evidence_id FROM episode_evidence "
+                                "WHERE episode_id = :id ORDER BY evidence_id"
+                            ),
+                            {"id": str(episode["id"])},
+                        )
+                    ).scalars().all()
+                    if item
+                ]
+                if not evidence:
+                    continue
+                gathered.append(
+                    (
+                        str(episode["id"]),
+                        str(episode["title"]),
+                        str(episode["subjective_summary"] or "").strip(),
+                        evidence,
+                    )
+                )
+        created: list[dict[str, Any]] = []
+        for episode_id, title, summary, evidence in gathered:
+            detail = f"，其中记下：{summary}" if summary else ""
+            text_content = f"一段停下来的对话：「{title}」{detail}"
+            rid = str(
+                uuid.uuid5(
+                    _CANDIDATE_NAMESPACE,
+                    _episode_induction_key(episode_id, evidence),
+                )
+            )
+            # 每条归纳自己开一个写事务：读连接上写的行永远不会提交，而一条
+            # 「写成功」却不落盘的归纳会让下一次调用再写一遍。
+            async with self._engine.begin() as conn:
+                written = await self._insert(
+                    conn,
+                    reflection_id=rid,
+                    kind="episode_insight",
+                    text_content=text_content,
+                    evidence=evidence,
+                    confidence=0.55,
+                    provisional=False,
+                    skip_duplicate_id=True,
+                )
+            if not written:
+                continue
+            created.append(
+                {
+                    "reflection_id": rid,
+                    "kind": "episode_insight",
+                    "text": text_content.strip(),
+                    "evidence": evidence,
+                    "provisional": False,
+                }
+            )
+        return created
+
+
+def _predicate_labels() -> dict[str, str]:
+    """The declared Chinese label per predicate, for writing an insight readably.
+
+    Read from the retrieval inventory instead of keeping a second copy: a predicate
+    added there must not turn into an insight that prints its English identifier to
+    the user or to the prompt.
+    """
+
+    from sora.cognition.retrieval import _PREDICATE_EMBED  # noqa: SLF001
+
+    return dict(_PREDICATE_EMBED)
+
+
+def _episode_induction_key(episode_id: str, evidence: list[str]) -> str:
+    """The idempotency key of one episode insight: same episode, same sources."""
+
+    source_set_hash = hashlib.sha256("|".join(sorted(evidence)).encode()).hexdigest()[:16]
+    return f"episode_insight:{episode_id}:{source_set_hash}"
 
 
 def _induction_key(predicate: str, evidence: list[str]) -> str:

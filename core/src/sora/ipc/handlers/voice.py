@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import json
 import logging
 from itertools import count
 from typing import Any
@@ -22,50 +23,44 @@ logger = logging.getLogger(__name__)
 
 
 async def _tts_style_line(ctx) -> str | None:
-    """Mood + relationship temperature, one compact line; None = no opinion.
+    """The one style line both speech paths use (live-presence R1).
 
-    Reads are best-effort: any failure yields None and synthesis proceeds
-    exactly as before -- style is an enrichment, never a dependency.
+    The body lives in sora.presence.voice_style: the runtime's streaming
+    pipeline speaks the same sentences, and two copies of "how she sounds now"
+    would drift into two voices.
     """
-    mood = None
-    relationship = None
-    try:
-        if ctx.emotion is not None:
-            # The style line describes how she sounds RIGHT NOW, so an old row must
-            # not colour it (P-338): three days away and the first sentence would be
-            # spoken in a tone from three days ago.
-            from sora.presence.mood_vocab import mood_if_current
 
-            mood = mood_if_current(await ctx.emotion.current_mood())
-    except Exception:  # noqa: BLE001
-        mood = None
-    try:
-        if ctx.relationship is not None:
-            relationship = await ctx.relationship.relationship()
-    except Exception:  # noqa: BLE001
-        relationship = None
-    parts: list[str] = []
-    if isinstance(mood, dict):
-        valence = float(mood.get("valence", 0.0))
-        arousal = float(mood.get("arousal", 0.0))
-        tone = "平静"
-        if valence > 0.2:
-            tone = "偏愉快"
-        elif valence < -0.2:
-            tone = "偏低落"
-        if arousal > 0.4:
-            tone += "、有活力"
-        elif arousal < -0.4:
-            tone += "、放松"
-        parts.append(f"此刻情绪：{tone}")
-    if isinstance(relationship, dict):
-        temperature = relationship.get("temperature")
-        if isinstance(temperature, (int, float)):
-            warmth = "亲近" if float(temperature) >= 0.5 else "自然"
-            parts.append(f"关系：{warmth}")
-    if not parts:
-        return None
-    return "语音风格参考（不改动台词本身）：" + "；".join(parts)
+    from sora.presence.voice_style import tts_style_line
+
+    return await tts_style_line(ctx.emotion, ctx.relationship)
+
+
+#: 请求侧的空载荷错误码：文本为空、音频为空。它们是调用方给错了东西，
+#: 不是 TTS/ASR 部件故障——连续三次空请求不该让看板把语音报成 failing。
+_REQUEST_SIDE_VOICE_ERRORS = frozenset({"tts_empty_text", "asr_empty_audio"})
+
+
+async def _voice_health(
+    ctx: Any, ok: bool, error: str | None = None, *, profile_id: str = ""
+) -> None:
+    """把一次语音调用结果报给健康看板。
+
+    语音失败以前只出现在那一条 `voice.state` 里：用户没点朗读就永远看不到
+    「TTS 已经连续失败三次」。未配置语音是配置状态，不是部件故障，所以
+    `disabled` 档位不进入看板；看板不存在时同样是空操作。空载荷同样不进入
+    计数：请求给错了东西不是部件坏了。
+    """
+
+    board = getattr(ctx, "health", None)
+    if board is None or profile_id == "disabled":
+        return
+    if ok:
+        board.report_ok("voice")
+        return
+    reason = error or "voice_failed"
+    if reason in _REQUEST_SIDE_VOICE_ERRORS:
+        return
+    board.report_failure("voice", reason)
 
 
 # Distinct ledger attempt ids per realtime call session (the pump has no
@@ -100,12 +95,31 @@ async def voice_speak(ctx: Any, envelope: Envelope) -> Envelope:
             style_instruction=style,
         )
         res = {"utterance_id": uid, "queued": True, "segments": segments}
+        if segments:
+            # 空队列是请求侧的空载荷（split_into_utterances 只对空文本返回
+            # 空表），不是 TTS 部件故障：不进连续失败计数。
+            await _voice_health(
+                ctx,
+                all(bool(segment.get("ok")) for segment in segments),
+                "; ".join(
+                    str(segment.get("error"))
+                    for segment in segments
+                    if segment.get("error")
+                ),
+                profile_id=ctx.synthesizer.profile_id,
+            )
     else:
         res = await speak_or_decline(
             ctx.synthesizer,
             text=text,
             utterance_id=uid,
             style_instruction=style,
+        )
+        await _voice_health(
+            ctx,
+            bool(res.get("ok")),
+            str(res.get("error") or ""),
+            profile_id=ctx.synthesizer.profile_id,
         )
     return make_conversation_event("voice.state", res)
 
@@ -123,7 +137,38 @@ async def voice_transcribe(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("voice_error", "invalid audio encoding")
     mime = str(envelope.payload.get("mime_type", "audio/webm"))
     res = await transcribe_or_decline(ctx.recognizer, audio=audio, mime_type=mime)
+    await _voice_health(
+        ctx,
+        bool(res.get("ok")),
+        str(res.get("error") or ""),
+        profile_id=ctx.recognizer.profile_id,
+    )
     return make_conversation_event("voice.state", res)
+
+
+async def _run_realtime_tool(
+    ctx: Any, *, name: str, arguments: dict[str, Any]
+) -> tuple[str, bool]:
+    """执行一次通话里的工具调用，返回 (给模型看的输出, 是否成功)。
+
+    工具面只有一份：语音回合与文本回合走同一个 ToolRuntime，批准链、幂等与
+    证据纪律一条不减。运行时的批准在 dispatch 之前已经问过人；这里传与文本回合
+    相同的 tool_approval 标记。
+
+    输出永远是可解析的 JSON 字符串：provider 会把它当成一次函数返回。
+    """
+
+    if ctx.tools is None:
+        return (
+            json.dumps({"ok": False, "error": "tool_runtime_unavailable"}, ensure_ascii=False),
+            False,
+        )
+    try:
+        result = await ctx.tools.dispatch(name, dict(arguments), tool_approval="granted")
+    except Exception as exc:  # noqa: BLE001 - 一次工具失败不该结束通话
+        logger.warning("realtime tool call failed: %s", type(exc).__name__)
+        return json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False), False
+    return json.dumps({"ok": True, "result": result}, ensure_ascii=False, default=str), True
 
 
 async def voice_omni_start(ctx: Any, envelope: Envelope) -> Envelope:
@@ -168,6 +213,11 @@ async def voice_omni_start(ctx: Any, envelope: Envelope) -> Envelope:
         logger.warning("omni realtime start failed: %s", type(exc).__name__)
         return make_error("voice_error", "omni realtime start failed")
     ctx._realtime = session
+    # 会话归属（R2）：每次成对提交以前固定传 None，于是每一问一答都落进一个
+    # 新会话——历史被打散成一串只有两行的会话。壳启动通话时把当前会话 id 带
+    # 上来；没带（旧客户端）就退回原来的建新会话行为。
+    requested = envelope.payload.get("conversation_id")
+    ctx._realtime_conversation_id = str(requested) if requested else None
 
     async def _account_realtime_usage(payload: dict) -> None:
         # Realtime usage enters the SAME chat-scope ledger as text turns
@@ -252,15 +302,17 @@ async def voice_omni_start(ctx: Any, envelope: Envelope) -> Envelope:
                     "voice.state",
                     {"omni": True, "event": "assistant_transcript", "text": event.data},
                 )
-                # The terminal done event closes the exchange pair; commit
-                # only when an input transcript was confirmed before it.
-                if session._assistant_done and pending_input and ctx.runs is not None:
+                # The terminal event closes the exchange pair; commit only when
+                # an input transcript was confirmed before it. The boundary comes
+                # from the event itself -- reading session._assistant_done here
+                # lost the exchange whenever a newer response had already reset it.
+                if event.payload.get("final") and pending_input and ctx.runs is not None:
                     user_text = pending_input.pop(0)
                     with contextlib.suppress(Exception):
                         result = await ctx.runs.commit_external_exchange(
-                            conversation_id=None,
+                            conversation_id=ctx._realtime_conversation_id,
                             user_text=user_text,
-                            assistant_text=session._assistant_transcript,
+                            assistant_text=event.data,
                         )
                         # Context invalidation (context-unification §2.2):
                         # the cognitive commit bumped the revision; the
@@ -285,11 +337,40 @@ async def voice_omni_start(ctx: Any, envelope: Envelope) -> Envelope:
                                     "认知状态已更新到 revision "
                                     f"{committed_rev}；如相关请自然使用。）"
                                 )
+                        # 检索类记忆（R2）：通话开始时还没有用户文本，快照里的
+                        # 记忆因此只有常驻基线。每次确认过的一问一答之后，用同一
+                        # 个检索问句取一遍，经会话自己的上下文通道补进去。
+                        with contextlib.suppress(Exception):
+                            memory_note = await ctx.runs.realtime_turn_context(user_text)
+                            if memory_note:
+                                await session.update_context(memory_note)
             elif event.kind in ("input_speech_started", "input_speech_stopped"):
                 await _broadcast(
                     "voice.state",
                     {"omni": True, "event": event.kind},
                 )
+            elif event.kind == "function_call":
+                # 实时会话的工具调用（G2）：与文本回合走同一个工具面、同一条
+                # 批准链、同一份证据。执行结果回给会话，让它接着说下去——
+                # 不回结果会让 provider 停在那一次响应上等 function_call_output。
+                name = str(event.payload.get("name") or "")
+                arguments = event.payload.get("arguments") or {}
+                call_id = str(event.payload.get("call_id") or "")
+                output, ok = await _run_realtime_tool(
+                    ctx, name=name, arguments=arguments
+                )
+                await _broadcast(
+                    "voice.state",
+                    {
+                        "omni": True,
+                        "event": "tool_call",
+                        "name": name,
+                        "ok": ok,
+                        "call_id": call_id,
+                    },
+                )
+                with contextlib.suppress(Exception):
+                    await session.send_tool_result(call_id=call_id, output=output)
             elif event.kind == "usage":
                 await _account_realtime_usage(event.payload)
                 await _broadcast("voice.state", {"omni": True, "usage": event.payload})
@@ -340,6 +421,8 @@ async def voice_omni_close(ctx: Any, envelope: Envelope) -> Envelope:
     pump = ctx._realtime_pump
     ctx._realtime = None
     ctx._realtime_pump = None
+    # 会话归属跟着通话一起结束：下一通电话属于哪个会话由那一次的 start 重新声明。
+    ctx._realtime_conversation_id = None
     if session is not None:
         await session.close()
     if pump is not None:

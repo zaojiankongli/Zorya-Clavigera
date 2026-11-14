@@ -60,7 +60,9 @@ from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal
 
-from sora.gateway.config import MAX_TEXT_CHARS, IncomingMessage
+from pydantic import ValidationError
+
+from sora.gateway.config import MAX_ATTACHMENTS, MAX_TEXT_CHARS, IncomingMessage
 
 # ---------------------------------------------------------------------------
 # WS opcode —— 已按官方文档确认（websocket.html），见模块 docstring。
@@ -254,7 +256,157 @@ def heartbeat_frame(*, last_seq: int | None) -> dict[str, Any]:
     return {"op": OP_HEARTBEAT, "d": last_seq}
 
 
-def event_to_message(event: Mapping[str, Any], *, account_id: str) -> IncomingMessage | None:
+@dataclass(frozen=True, slots=True)
+class MediaSource:
+    """一条入站附件的**来源**（还没下载）。
+
+    ``url`` 由对端给出，所以它只是候选：真正取字节时要过
+    :mod:`sora.gateway.adapters.media_fetch` 的那道门。
+    """
+
+    url: str
+    media_type: str
+
+
+#: 事件里单条 URL 的长度上限。平台的地址是短链，长到这个量级说明是脏数据。
+MAX_MEDIA_URL_CHARS = 2048
+
+
+def event_media_sources(event: Mapping[str, Any]) -> tuple[MediaSource, ...]:
+    """挑出这条事件里可用的图片来源；不是图片或形状不对就跳过。
+
+    只认 ``image/*``：QQ 的 ``attachments`` 还可能是文件、视频、语音，
+    它们各自的处理方式不同（语音要走识别、文件要走存储），一次只做一类。
+
+    脏数据一律跳过而不是抛异常——一条脏事件不该掀翻接收循环。
+    """
+
+    if not isinstance(event, Mapping):
+        return ()
+    data = event.get("d")
+    if not isinstance(data, Mapping):
+        return ()
+    raw = data.get("attachments")
+    if not isinstance(raw, list):
+        return ()
+    sources: list[MediaSource] = []
+    for item in raw:
+        if len(sources) >= MAX_ATTACHMENTS:
+            break
+        if not isinstance(item, Mapping):
+            continue
+        url = item.get("url")
+        media_type = item.get("content_type")
+        if not isinstance(url, str) or not isinstance(media_type, str):
+            continue
+        if not media_type.startswith("image/"):
+            continue
+        # media_type 进 IncomingMessage 后受 max_length=128 约束；这里先
+        # 拦住超长的，否则一条脏事件会在构造处抛 ValidationError，掀翻
+        # 整条接收会话（与 URL 的长度上限同一纪律）。
+        if len(media_type) > 128:
+            continue
+        if len(url) > MAX_MEDIA_URL_CHARS or "\x00" in url or any(ord(c) < 32 for c in url):
+            continue
+        try:
+            url.encode("utf-8")
+        except UnicodeEncodeError:
+            continue
+        sources.append(MediaSource(url=url, media_type=media_type))
+    return tuple(sources)
+
+
+def _event_identity(
+    event: Mapping[str, Any],
+) -> tuple[str, str, str, str] | None:
+    """事件里与「谁发的、哪条」有关的那几个字段；形状不对返回 ``None``。
+
+    单独抽出来是因为**校验发送者必须先于下载图片**：未授权的 openid 不该
+    让我们去取它的图片。``event_to_message`` 与 ``event_sender`` 共用这一处。
+    """
+
+    event_type = event.get("t")
+    if event_type not in (EVENT_C2C, EVENT_GROUP_AT):
+        return None
+    data = event.get("d")
+    if not isinstance(data, Mapping):
+        return None
+    message_id = data.get("id")
+    author = data.get("author")
+    if not isinstance(message_id, str) or not isinstance(author, Mapping):
+        return None
+    if event_type == EVENT_C2C:
+        sender = author.get("user_openid")
+        conversation = sender
+    else:
+        sender = author.get("member_openid")
+        conversation = data.get("group_openid")
+    if not isinstance(sender, str) or not isinstance(conversation, str):
+        return None
+    if not _is_identifier(sender) or not _is_identifier(conversation):
+        return None
+    if not _is_identifier(message_id):
+        return None
+    return str(event_type), sender, conversation, message_id
+
+
+def event_sender(event: Mapping[str, Any]) -> str | None:
+    """这条事件的发送者 openid；形状不对返回 ``None``。
+
+    给「先校验再下载」用：适配器拿它在取字节之前过白名单。
+    """
+
+    if not isinstance(event, Mapping):
+        return None
+    identity = _event_identity(event)
+    return None if identity is None else identity[1]
+
+
+def event_delivery_key(event: Mapping[str, Any]) -> tuple[str, str] | None:
+    """这条事件的投递去重键 ``(conversation_key, message_id)``；形状不对返回 ``None``。
+
+    与 ``IncomingMessage`` 上的同名键同值。给「先判重再下载」用：平台会
+    重推旧事件，重复的那条连一次图片下载都不该触发。
+    """
+
+    if not isinstance(event, Mapping):
+        return None
+    identity = _event_identity(event)
+    return None if identity is None else (identity[2], identity[3])
+
+
+def event_text(event: Mapping[str, Any]) -> str | None:
+    """事件里去掉 @ 前缀后的文本侧校验，供「先校验再下载」分两步走。
+
+    文本**非法**（不是字符串、超长、含 NUL、未配对 surrogate）→ ``None``，
+    这条消息无论如何都会被拒收，调用方不必去下载它的图片；
+    合法但为空 → ``""``（纯图片消息的常态），是否有效取决于附件。
+
+    与 :func:`event_to_message` 共用同一份规则，不另立第二份。
+    """
+    if not isinstance(event, Mapping):
+        return None
+    data = event.get("d")
+    if not isinstance(data, Mapping):
+        return None
+    content = data.get("content")
+    if not isinstance(content, str):
+        return None
+    text = _AT_PREFIX.sub("", content).strip()
+    if len(text) > MAX_TEXT_CHARS:
+        return None
+    if "\x00" in text:  # IncomingMessage.clean_text 直接拒绝 NUL
+        return None
+    try:
+        text.encode("utf-8")  # 未配对的 JSON surrogate 在这里就丢掉
+    except UnicodeEncodeError:
+        return None
+    return text
+
+
+def event_to_message(
+    event: Mapping[str, Any], *, account_id: str, attachments: Sequence[Any] = ()
+) -> IncomingMessage | None:
     """把一条 QQ 事件映射成 :class:`IncomingMessage`；不该处理的一律 ``None``。
 
     映射（切片文档 §2.3）：
@@ -273,51 +425,31 @@ def event_to_message(event: Mapping[str, Any], *, account_id: str) -> IncomingMe
     """
     if not isinstance(event, Mapping):
         return None
-    event_type = event.get("t")
-    if event_type not in (EVENT_C2C, EVENT_GROUP_AT):
+    identity = _event_identity(event)
+    if identity is None:
         return None
-    data = event.get("d")
-    if not isinstance(data, Mapping):
+    _event_type, sender, conversation, message_id = identity
+    text = event_text(event)
+    if text is None:
         return None
-
-    message_id = data.get("id")
-    content = data.get("content")
-    author = data.get("author")
-    if not isinstance(message_id, str) or not isinstance(content, str):
-        return None
-    if not isinstance(author, Mapping):
+    if not text and not attachments:
+        # 只有图片没有配文是合法的一条消息；两者都空才是无效信封。
         return None
 
-    if event_type == EVENT_C2C:
-        sender = author.get("user_openid")
-        conversation = sender
-    else:
-        sender = author.get("member_openid")
-        conversation = data.get("group_openid")
-    if not isinstance(sender, str) or not isinstance(conversation, str):
-        return None
-    if not _is_identifier(sender) or not _is_identifier(conversation):
-        return None
-    if not _is_identifier(message_id):
-        return None
-
-    text = _AT_PREFIX.sub("", content).strip()
-    if not text or len(text) > MAX_TEXT_CHARS:
-        return None
-    if "\x00" in text:  # IncomingMessage.nonempty_text 直接拒绝 NUL
-        return None
     try:
-        text.encode("utf-8")  # 未配对的 JSON surrogate 在这里就丢掉
-    except UnicodeEncodeError:
+        return IncomingMessage(
+            channel="qq",
+            sender_id=sender,
+            conversation_key=conversation,
+            message_id=message_id,
+            text=text,
+            attachments=list(attachments),
+        )
+    except ValidationError:
+        # docstring 承诺「绝不抛异常」：字段约束的最后一道网（对端控制的
+        # 附件字段形状在上面已各自拦过，这里是兜底）。脏事件返回 None，
+        # 由调用方按拒绝计数。
         return None
-
-    return IncomingMessage(
-        channel="qq",
-        sender_id=sender,
-        conversation_key=conversation,
-        message_id=message_id,
-        text=text,
-    )
 
 
 def split_reply(text: str, *, limit: int = MAX_QQ_TEXT_CHARS) -> list[str]:

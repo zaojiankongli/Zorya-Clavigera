@@ -86,10 +86,12 @@ async def test_pump_starts_with_snapshot_and_commits_pair() -> None:
     session = _ScriptedSession(
         [
             VoiceEvent(kind="input_transcript", data="今天怎么样"),
-            VoiceEvent(kind="assistant_transcript", data="还不错。"),
+            # 交换边界随事件走（R2）：终态事件自己带 final 标记。
+            VoiceEvent(
+                kind="assistant_transcript", data="还不错。", payload={"final": True}
+            ),
         ]
     )
-    session._assistant_done = True  # done event already carried the text
     session._assistant_transcript = "还不错。"
     runs = _RecordingRuns()
     ctx = make_ctx_for_test(session, runs)
@@ -129,10 +131,11 @@ async def test_invalidation_fires_when_revision_advances() -> None:
     session = _ScriptedSession(
         [
             VoiceEvent(kind="input_transcript", data="记一下我喜欢薄荷"),
-            VoiceEvent(kind="assistant_transcript", data="记住了。"),
+            VoiceEvent(
+                kind="assistant_transcript", data="记住了。", payload={"final": True}
+            ),
         ]
     )
-    session._assistant_done = True
     session._assistant_transcript = "记住了。"
     runs = _RecordingRuns()
     ctx = make_ctx_for_test(session, runs)

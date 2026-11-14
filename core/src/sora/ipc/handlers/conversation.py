@@ -5,6 +5,7 @@ Moved verbatim from server.py's if-chain (architecture-evolution §A2, R1).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from typing import Any
 
@@ -103,6 +104,11 @@ async def conversation_history(ctx: Any, envelope: Envelope) -> Envelope:
             "run_id": m.run_id,
             "seq": m.seq,
             "created_at": m.created_at,
+            # 话语台账（0041）：这句话是怎么到达人的。通话里的 user 行是 call、
+            # omni 回合的 assistant 行是 voice；不给出这一列，重载后的历史
+            # 会把它们显示成和打字一样的文字气泡。
+            "modality": m.modality,
+            "media_assets": m.media_assets,
             # The ruler's four candidate elements (audit G-11). Only proactive
             # lines have them; a reply's reason is the message it answers.
             "initiative_reason": m.initiative_reason,
@@ -227,6 +233,72 @@ async def conversation_new(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def asset_get(ctx: Any, envelope: Envelope) -> Envelope:
+    """把对象仓里的一段字节取回给壳（utterance-ledger §3）。
+
+    消息行只带引用（`media_assets`），字节在对象仓。没有这条读命令，历史里的
+    一条语音或图片就永远打不开——引用在壳手上，字节在 Core 手上。
+
+    只接受**消息行里真实引用过的** object_key：这是一条读口，不是任意文件读取。
+    上限跟上传口同一个数（`MAX_ASSET_BYTES`，8 MiB）：桥接方能传上来的附件，
+    桌面就该能取回去。用消息体上限（32768）会把绝大多数图片挡在门外。
+    """
+
+    import base64 as _b64
+
+    from sora.gateway.config import MAX_ASSET_BYTES
+    from sora.store.objects import OBJECT_KEY_RE
+
+    sink = getattr(ctx, "utterance_assets", None)
+    if sink is None:
+        return make_error("unavailable", "object store not initialized")
+    key = str(envelope.payload.get("object_key", "")).strip()
+    if not key:
+        return make_error("invalid_request", "object_key is required")
+    if not OBJECT_KEY_RE.fullmatch(key):
+        # 消息行里的引用可能来自对端，读取前先验形状：键必须是对象仓自己的
+        # 「前缀 + 内容哈希」，别的字符串到不了文件路径。
+        return make_error("invalid_request", "object_key is not an object-store key")
+    if ctx.conversations is None:
+        return make_error("unavailable", "conversation not initialized")
+    if not await ctx.conversations.object_key_is_referenced(key):
+        return make_error("not_found", "no message references this object")
+    # 上限在读之前判：文件字节（加密后含 AEAD 外皮）超限直接拒绝，
+    # 不把一个大对象整个读进内存才发现装不下。读进来的长度再核一次，
+    # 两道门用同一个数（MAX_ASSET_BYTES）。
+    size_check = getattr(sink, "size_of", None)
+    if callable(size_check):
+        try:
+            stored = await asyncio.to_thread(size_check, key)
+        except Exception as exc:  # noqa: BLE001 - 存储错误变成可读的失败
+            logger.warning("asset.get failed: %s", type(exc).__name__)
+            return make_error("asset_error", "object could not be read")
+        if stored > MAX_ASSET_BYTES:
+            return make_error("asset_error", "object too large for the IPC channel")
+    try:
+        # 同步文件读 + AEAD 解密（上限 8 MiB）：放线程池，取图期间别的
+        # IPC 命令与 life/voice 泵照常走。
+        data = await asyncio.to_thread(sink.read, key)
+    except Exception as exc:  # noqa: BLE001 - 存储错误变成可读的失败
+        logger.warning("asset.get failed: %s", type(exc).__name__)
+        return make_error("asset_error", "object could not be read")
+    if len(data) > MAX_ASSET_BYTES:
+        return make_error("asset_error", "object too large for the IPC channel")
+    try:
+        media_type = await ctx.conversations.media_type_for_object_key(key)
+    except Exception:  # noqa: BLE001 - 元数据读不出时按通用字节流回，不掀翻已读成功的图
+        media_type = None
+    return make_conversation_event(
+        "asset.state",
+        {
+            "object_key": key,
+            "media_type": media_type or "application/octet-stream",
+            "bytes": len(data),
+            "data_base64": _b64.b64encode(data).decode("ascii"),
+        },
+    )
+
+
 HANDLERS = {
     CommandType.CONVERSATION_SEND: conversation_send,
     CommandType.CONVERSATION_CANCEL: conversation_cancel,
@@ -234,6 +306,7 @@ HANDLERS = {
     CommandType.CONVERSATION_SEARCH: conversation_search,
     CommandType.CONVERSATION_NEW: conversation_new,
     CommandType.CONVERSATION_LIST: conversation_list,
+    CommandType.ASSET_GET: asset_get,
     CommandType.TOOL_SAVE_NOTE: tool_save_note,
     CommandType.TOOL_PROPOSE: tool_propose,
     CommandType.TOOL_APPROVE: tool_approve,

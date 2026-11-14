@@ -71,6 +71,10 @@ GATES: list[tuple[str, list[str]]] = [
     # `perf_all`, where a 160 s component belongs.
     ("acceptance_smoke", [sys.executable, "scripts/acceptance_smoke.py"]),
     ("gateway_qq_channel", [sys.executable, "scripts/verify_qq_channel.py"]),
+    # P-397 follow-up: a real Core process (env -> GatewayConfig -> uvicorn WS)
+    # with a OneBot client of SnowLuma's shape. In-process tests cannot see this
+    # wiring; measured ~6 s.
+    ("gateway_onebot_channel", [sys.executable, "scripts/verify_onebot_channel.py"]),
     # P-329: the sealed-boot path, for 3 s. This is `app.py`'s MINIMAL context --
     # paths + vault, no stores -- served until the unlock lands, and it is the other
     # half of the assembly P-315 touched. Measured 2026-10-28: 3 s.
@@ -128,6 +132,12 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     ("e2e_skills", [sys.executable, "scripts/e2e_skills.py"]),
     ("e2e_qq_pairing", [sys.executable, "scripts/e2e_qq_pairing.py"]),
     ("e2e_core_skills", [sys.executable, "scripts/e2e_core_skills.py"]),
+    # B1: the Provider settings form is GENERATED from core/src/sora/provider_env.py.
+    # Build and lint prove the types line up; neither proves a field round-trips, and
+    # the pre-B1 failure mode was silent -- a field missing from the form's fill() or
+    # save() was not an error, the field simply was not there, or did not persist.
+    # Measured ~25 s (real Core + vite + one browser page, 12 assertions).
+    ("e2e_settings_form", [sys.executable, "scripts/e2e_settings_form.py"]),
 ]
 
 #: Journey members that stay out of the tree, each with the reason. A journey that is not

@@ -531,12 +531,12 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
     """P-371: `--fast` runs every GATE and no JOURNEY, and it printed the full-green mark.
 
     Measured 2026-10-29: after the light tier was fixed, `--fast` was the last tier that
-    could say "the tree is green" without checking the tree -- it runs all 10 GATES and
-    skips all 13 journeys, and it printed `VERIFY_TREE_OK 10 gate(s)`.
+    could say "the tree is green" without checking the tree -- it runs all 11 GATES and
+    skips all 14 journeys, and it printed `VERIFY_TREE_OK 11 gate(s)`.
 
-    (10, not 15: GATES holds ten commands; the 15 of older runs was ten gates plus the
-    five journeys the tree had then. Writing 15 here first was my own arithmetic slip, so
-    the numbers are asserted below instead of remembered.)
+    (11, not 15: GATES holds eleven commands; the 15 of older runs was ten gates plus
+    the five journeys the tree had then. Writing 15 here first was my own arithmetic
+    slip, so the numbers are asserted below instead of remembered.)
 
     Four tiers now have four markers, and the two partial ones say in words what they did
     not run.
@@ -544,11 +544,11 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
 
     module = _module()
     markers = {
-        tier: module.verdict_marker(count=10, tier=tier)
+        tier: module.verdict_marker(count=11, tier=tier)
         for tier in ("light", "structure", "gates", "full")
     }
     assert len(set(markers.values())) == 4, f"each tier needs its own marker: {markers}"
-    assert markers["full"] == "VERIFY_TREE_OK 10 gate(s)"
+    assert markers["full"] == "VERIFY_TREE_OK 11 gate(s)"
     assert "GATES_OK" in markers["gates"]
     assert "LINT_OK" in markers["light"]
     assert "STRUCTURE_OK" in markers["structure"]
@@ -561,11 +561,12 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
     )
     source = SCRIPT.read_text(encoding="utf-8")
     assert 'tier = "gates"' in source, "--fast must select the gates tier"
-    assert len(module.GATES) == 10, (
+    assert len(module.GATES) == 11, (
         "the tier counts in this docstring must match the lists; a stale number here"
         " is how the 15/10 slip happened"
     )
-    assert len(module.JOURNEYS) == 13
+    # 13 -> 14: + e2e_settings_form.py (B1), the generated Provider settings form.
+    assert len(module.JOURNEYS) == 14
 
 
 def test_an_unknown_tier_cannot_fall_through_to_the_full_marker() -> None:

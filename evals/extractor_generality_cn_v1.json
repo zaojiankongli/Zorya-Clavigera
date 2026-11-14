@@ -1,7 +1,7 @@
 {
   "dataset_id": "sora-extractor-generality-cn-v1",
-  "dataset_version": 3,
-  "case_count": 46,
+  "dataset_version": 4,
+  "case_count": 56,
   "label_provenance": "Each expectation was written by asking what a person means by the sentence, never by reading the rule table in core/src/sora/cognition/encoding.py. This is deliberate: an earlier probe authored its cases from shapes the rules already matched and therefore measured 100% on a path that recalled 25% of real personal-life Chinese.",
   "kinds": {
     "capture": "The speaker is stating a durable fact about themselves that the memory schema has a slot for. The extractor must produce exactly the listed triples.",
@@ -36,11 +36,17 @@
     {"id": "GEN-C21", "kind": "capture", "group": "body", "sentence": "我不太能吃辣。", "expected": [{"predicate": "dislikes", "object": "辣"}], "note": ""},
 
     {"id": "GEN-C22", "kind": "capture", "group": "pet", "sentence": "我家里养了一只三花。", "expected": [{"predicate": "has_pet", "object": "三花"}], "note": "the current rule keeps the quantifier: 一只三花"},
-    {"id": "GEN-C23", "kind": "capture", "group": "pet", "sentence": "我家有只狗叫豆豆。", "expected": [{"predicate": "has_pet", "object": null}], "gating": false, "note": "possession framed with 有, plus a nested name clause. Reported but not gating: naming the pet is a second clause inside the object, which no frame boundary can cut without semantics. The 叫 guard abstains here on purpose rather than storing 狗叫豆豆."},
+    {"id": "GEN-C23", "kind": "capture", "group": "pet", "sentence": "我家有只狗叫豆豆。", "expected": [{"predicate": "has_pet", "object": "狗"}, {"predicate": "pet_name", "object": "豆豆"}], "note": "possession framed with 有 plus a nested name clause. Dataset v4: the clause states two durable facts, so the frame splits 狗叫豆豆 into the pet and its name instead of vetoing the whole clause on 叫."},
 
     {"id": "GEN-C24", "kind": "capture", "group": "negation", "sentence": "我不喜欢咖啡。", "expected": [{"predicate": "dislikes", "object": "咖啡"}], "note": "negating 喜欢 is a dislike, not an abstention"},
     {"id": "GEN-C25", "kind": "capture", "group": "negation", "sentence": "我讨厌加班，但这份工作我需要。", "expected": [{"predicate": "dislikes", "object": "加班"}], "note": "the second clause is not a preference and must not add a triple"},
     {"id": "GEN-C26", "kind": "capture", "group": "cleft", "sentence": "我喜欢的歌手是陈绮贞。", "expected": [{"predicate": "likes", "object": "陈绮贞"}], "note": "cleft: the general preference frame captured 的歌手是陈绮贞, the value guard vetoed the leading 的, and a veto is neither stored nor offered to the semantic path, so the fact vanished. The cleft frame landed with dataset v3 and consumes 的 + 歌手 + 是 itself."},
+    {"id": "GEN-C27", "kind": "capture", "group": "relation", "sentence": "我有一个弟弟。", "expected": [{"predicate": "relation_person", "object": "弟弟"}], "note": "dataset v4: a relation is a durable fact about the user's life. The slot is anchored to a closed kinship table, so 我有一个问题 stays abstained (GEN-A11)."},
+    {"id": "GEN-C28", "kind": "capture", "group": "pet", "sentence": "我家猫叫咪咪。", "expected": [{"predicate": "pet_name", "object": "咪咪"}], "note": "dataset v4: the pet's name is its own slot, not part of the pet object."},
+    {"id": "GEN-C29", "kind": "capture", "group": "plan", "sentence": "我明天下午要去面试。", "expected": [{"predicate": "upcoming_plan", "object": "面试"}], "note": "dataset v4: a future time word plus an intent verb is a plan, and the plan slot is what answers 最近有什么计划."},
+    {"id": "GEN-C30", "kind": "capture", "group": "health", "sentence": "我最近有点感冒。", "expected": [{"predicate": "health_state", "object": "感冒"}], "note": "dataset v4: a curated symptom vocabulary. 我最近有点累 is deliberately outside it (GEN-A15): tiredness is a state, not a symptom."},
+    {"id": "GEN-C31", "kind": "capture", "group": "event", "sentence": "我昨天加班了。", "expected": [{"predicate": "recent_event", "object": "加班"}], "note": "dataset v4: a past time word plus a closed action verb is a recent event. The verb table is closed so 我昨天在书里看到 stays abstained (GEN-A17)."},
+    {"id": "GEN-C32", "kind": "capture", "group": "milestone", "sentence": "我去年毕业了。", "expected": [{"predicate": "milestone", "object": "毕业"}], "note": "dataset v4: a milestone gets its own slot because 我什么时候毕业的 needs one, and it must not be mixed into a stream of daily actions."},
 
     {"id": "GEN-A01", "kind": "abstain", "group": "reported", "sentence": "他说他喜欢咖啡。", "expected": [], "note": ""},
     {"id": "GEN-A02", "kind": "abstain", "group": "reported", "sentence": "有人说咖啡其实不健康。", "expected": [], "note": ""},
@@ -55,6 +61,11 @@
     {"id": "GEN-A11", "kind": "abstain", "group": "possession", "sentence": "我有一个问题。", "expected": [], "note": "有 + 个 is a state or a task, not an owned object. The possession frame requires a concrete classifier (台/辆/本…) and 个 is deliberately not one, or every 我有一个想法 would become an item the user owns."},
     {"id": "GEN-A12", "kind": "abstain", "group": "possession", "sentence": "我有一件事想说。", "expected": [], "note": "same exclusion: 件 as classifier would store an intention (想说) as an owned object"},
     {"id": "GEN-A13", "kind": "abstain", "group": "possession", "sentence": "我有一个想法。", "expected": [], "note": "an idea is had, not owned; same 个 exclusion as GEN-A11"},
+    {"id": "GEN-A14", "kind": "abstain", "group": "plan", "sentence": "我明天会很忙。", "expected": [], "note": "a time word plus 会 plus a state is not a plan. The value opens with 很, which the leading-aspect guard refuses."},
+    {"id": "GEN-A15", "kind": "abstain", "group": "health", "sentence": "我最近有点累。", "expected": [], "note": "tiredness is a state, not a symptom; the health table is curated and 累 is deliberately absent"},
+    {"id": "GEN-A16", "kind": "abstain", "group": "event", "sentence": "我今天很开心。", "expected": [], "note": "a past time word plus an emotion is not an event the event table declares"},
+    {"id": "GEN-A17", "kind": "abstain", "group": "event", "sentence": "我昨天在书里看到一句话。", "expected": [], "note": "看到 is not in the event verb table, and the object is a quoted sentence rather than an action"},
+
 
     {"id": "GEN-G01", "kind": "capture", "group": "routine", "sentence": "我周末一般去跑步。", "expected": [{"predicate": "routine", "object": "去跑步"}], "note": "routine landed with dataset v2; a habitual adverb plus a verb phrase is a pattern, not an inference"},
     {"id": "GEN-G02", "kind": "capture", "group": "routine", "sentence": "我平时喝美式。", "expected": [{"predicate": "routine", "object": "喝美式"}], "note": ""},

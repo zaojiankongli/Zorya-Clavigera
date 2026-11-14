@@ -21,6 +21,7 @@ Nothing here runs a Provider.
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -42,6 +43,11 @@ async def store(tmp_path: Path):
     await dispose_engine(eng)
 
 
+def _recent_stamp() -> str:
+    # 证据时间取当前时刻前一天，造出来的行处于保留窗口内。
+    return (datetime.now(UTC) - timedelta(days=1)).isoformat()
+
+
 async def _seed_traces(engine, count: int) -> None:
     async with engine.begin() as conn:
         for index in range(count):
@@ -51,7 +57,7 @@ async def _seed_traces(engine, count: int) -> None:
                     "(id, query, purpose, candidates_json, selected_json, created_at) "
                     "VALUES (:id, :q, 'answer', '[]', '[]', :ts)"
                 ),
-                {"id": f"t{index}", "q": f"q{index}", "ts": "2026-10-09T00:00:00+00:00"},
+                {"id": f"t{index}", "q": f"q{index}", "ts": _recent_stamp()},
             )
 
 
@@ -106,7 +112,7 @@ async def test_an_observe_only_policy_says_it_removes_nothing(store) -> None:
                     "kind, source, content, occurred_at, recorded_at) "
                     "VALUES (:id, NULL, NULL, 'turn', 'user', 'hi', :ts, :ts)"
                 ),
-                {"id": f"e{index}", "ts": "2026-10-09T00:00:00+00:00"},
+                {"id": f"e{index}", "ts": _recent_stamp()},
             )
     await capacity.set_retention_policy("evidence", max_rows=1)
     policies = {row["policy"]: row for row in await capacity.retention_policies()}

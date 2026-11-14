@@ -206,7 +206,10 @@ async def test_configured_embedding_reorders_only_fts_selection(env) -> None:
         await _send(env, "现在怎么称呼")
         await _send(env, "这个人落脚在哪")
         await _send(env, "这个人喜欢什么颜色")
-        assert embedder.calls == [encode_query_for_embedding("现在怎么称呼")]
+        # 向量通道对「词面一个候选都没有」的问句也会自己找（独立召回），所以三句话
+        # 各自付一次 embedding。有词面候选的那一次仍旧只重排词面那一窗。
+        assert len(embedder.calls) == 3
+        assert embedder.calls[0] == encode_query_for_embedding("现在怎么称呼")
     finally:
         PROVIDER_STATUS["embedding"] = "disabled"
     async with engine.connect() as conn:
@@ -223,6 +226,8 @@ async def test_configured_embedding_reorders_only_fts_selection(env) -> None:
     assert context["vector"] == "configured"
     assert context["vector_ids"] == [current.id]
     assert old.id not in context["vector_ids"]
+    # 有词面候选时向量仍在同一个有界窗口里重排，没有变成全库检索。
+    assert context["vector_scope"]["source"] == "lexical_top_k"
 
 
 async def test_vector_rank_fuses_before_explicit_salience(env) -> None:

@@ -62,7 +62,6 @@ NO_UI_BY_PUSH: frozenset[str] = frozenset(
         "attention.get",
         "care.pref.list",
         "care.resource.list",
-        "emotion.get",
         "energy.get",
         "identity.get",
         "identity.snapshot",
@@ -89,7 +88,6 @@ NO_UI_MODEL_FACING: frozenset[str] = frozenset(
         # originates proposals through life.propose_goal. Nobody clicks propose.
         "goal.propose",
         "goal.advance",
-        "health.get",
         "identity.drift",
         "life.interest.touch",
         "project.append",

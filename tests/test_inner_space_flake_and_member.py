@@ -52,7 +52,8 @@ def test_the_time_assertion_names_the_row_and_cannot_confuse_two_of_them() -> No
        it), so a comparison anchored on the text alone can compare two different messages.
 
     What the journey does now: scope to `article.chat-row`, and require the sentence to
-    identify at least one row on each side while comparing only the SET of rendered times.
+    identify at least one row on each side while comparing the rendered times
+    with a one-minute allowance for the clock boundary.
     It does NOT compare ids: measured 2026-10-29, a reload shares ZERO message ids with the
     live session (064c860e…/e655ec67… before, 1cc9a683…/e1d4a289… after, same minutes), so
     an id-based comparison cannot identify "the same message" here.
@@ -72,8 +73,14 @@ def test_the_time_assertion_names_the_row_and_cannot_confuse_two_of_them() -> No
     assert "saidAfter[0].id" not in src and "stampsAfter[0].id" not in src, (
         "message ids do not survive a reload, so they cannot identify the row"
     )
-    assert "const timesBefore = new Set(saidBefore.map((row) => row.time));" in src, (
-        "the comparison must be over the rendered TIMES, which is all a reload preserves"
+    assert "const timesBefore = saidBefore.map((row) => row.time)" in src, (
+        "the comparison must read the rendered TIMES, which is all a reload preserves"
+    )
+    assert "distance(before, t) <= 1" in src, (
+        "a reload may cross one clock-minute boundary; larger drift must still fail"
+    )
+    assert "assert.deepEqual(\n    drifted," in src, (
+        "the drift result must be asserted, not just computed"
     )
 
 

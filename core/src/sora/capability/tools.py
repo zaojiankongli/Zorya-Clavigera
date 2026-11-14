@@ -373,6 +373,111 @@ def _skill_write_tool(args: dict[str, Any], **runtime: Any) -> Any:
     return _write(args, **runtime)
 
 
+# 链式召回（super-agent borrowings §Inline & Spill）：上下文只内联短引文与
+# assertion:{id}，完整内容、出处与修正链留在库里，模型按 ID 逐跳展开。
+# 单次只展开一个 ID，每一跳的体量有界；超预算的截断由 P0-2 的工具结果预算
+# 在提示层兜底，这里不再重复一套尺寸计算。
+_MEMORY_EXPAND_SOURCE_CONTENT_CHARS = 400
+_MEMORY_EXPAND_MAX_SOURCES = 6
+_MEMORY_EXPAND_MAX_PREVIOUS = 8
+_MEMORY_EXPAND_QUERY_LIMIT = 3
+_MEMORY_EXPAND_ASSERTION_FIELDS = (
+    "id",
+    "subject",
+    "predicate",
+    "object",
+    "status",
+    "confidence",
+    "created_at",
+    "updated_at",
+    "superseded_by",
+)
+
+
+async def _memory_expand_tool(args: dict[str, Any], **runtime: Any) -> Any:
+    memory = runtime.get("memory")
+    if memory is None:
+        raise RuntimeError("memory read is not wired into the tool runtime")
+    # `or ""` 同时覆盖键缺失与显式 null：str(None) 会变成字面量 "None"，
+    # 让一次合法的发现式调用被参数门误判。
+    fact_id = str(args.get("fact_id") or "").strip().removeprefix("assertion:").strip()
+    query = str(args.get("query") or "").strip()
+    if bool(fact_id) == bool(query):
+        raise ValueError("provide exactly one of fact_id or query")
+
+    async def _expansion(target_id: str) -> dict[str, Any]:
+        detail = await memory.explain(target_id)
+        if detail is None:
+            # 库里没有这个 ID（不存在、已被删除或已遗忘）是一次正常的空读，
+            # 交给模型在对话里如实回应，不当作工具错误。
+            return {"found": False, "fact_id": target_id}
+        row = detail["assertion"]
+        importance = detail["importance"]
+        sources = detail["sources"][:_MEMORY_EXPAND_MAX_SOURCES]
+        previous = detail["previous_versions"][:_MEMORY_EXPAND_MAX_PREVIOUS]
+        rendered_sources = []
+        for source in sources:
+            content = str(source.get("content") or "")
+            rendered_sources.append(
+                {
+                    # 不与 assertion 的 `id` 同名：这个值只能用来读证据，
+                    # 传回 fact_id 只会得到 found=false。
+                    "evidence_id": source.get("id"),
+                    "kind": source.get("kind"),
+                    "source": source.get("source"),
+                    "occurred_at": source.get("occurred_at"),
+                    "content": content[:_MEMORY_EXPAND_SOURCE_CONTENT_CHARS],
+                    "content_truncated": len(content) > _MEMORY_EXPAND_SOURCE_CONTENT_CHARS,
+                }
+            )
+        return {
+            "found": True,
+            "assertion": {field: row.get(field) for field in _MEMORY_EXPAND_ASSERTION_FIELDS},
+            "importance": (
+                {"level": importance["level"], "basis": importance["basis"]}
+                if importance is not None
+                else None
+            ),
+            "epistemic_kind": detail["epistemic_kind"],
+            "sources": rendered_sources,
+            "sources_hidden": max(0, len(detail["sources"]) - _MEMORY_EXPAND_MAX_SOURCES),
+            # previous_versions 是本条取代掉的旧版本（superseded_by 指向本行），
+            # 不含「取代本条的新版本」——后者在同一条 assertion 的 superseded_by
+            # 字段里。描述照这个语义写，否则模型会把它当成时间上更晚的一代。
+            "previous_versions": [
+                {
+                    "id": revision.get("id"),
+                    "predicate": revision.get("predicate"),
+                    "object": revision.get("object"),
+                    "status": revision.get("status"),
+                    "created_at": revision.get("created_at"),
+                }
+                for revision in previous
+            ],
+            "previous_versions_hidden": max(
+                0, len(detail["previous_versions"]) - _MEMORY_EXPAND_MAX_PREVIOUS
+            ),
+        }
+
+    if fact_id:
+        return await _expansion(fact_id)
+    # 发现入口：模型上下文里只有短引文，完整记录从这里按查询词取出。
+    # 结果里的 assertion.id / superseded_by / previous_versions[].id 就是
+    # 下一跳的输入，因此提示词不需要携带任何 id。
+    # ephemeral：工具是只读消费者，不写 trace 行、不递增检索强度——
+    # 否则「模型展开得越多，这条记忆排得越高」会成为一个自强化回路。
+    matches = await memory.search_active(
+        query, limit=_MEMORY_EXPAND_QUERY_LIMIT, trace_mode="ephemeral"
+    )
+    if not matches:
+        return {"found": False, "query": query}
+    # 每个 _expansion 内部是 1 次主表 + 3 次从表查询，串行展开 3 条就是约 12 次
+    # 往返，全部挤在 ToolRuntime 的 timeout_s 里。用 gather 让这几条并发走完：
+    # 它们是互不依赖的只读查询，串行只是白等。
+    results = await asyncio.gather(*[_expansion(match.id) for match in matches])
+    return {"found": True, "query": query, "results": list(results)}
+
+
 _BUILTIN_SPECS: tuple[ToolSpec, ...] = (
     ToolSpec(
         name="notify",
@@ -420,6 +525,36 @@ _BUILTIN_SPECS: tuple[ToolSpec, ...] = (
         handler=_save_note_tool,
     ),
     ToolSpec(
+        name="memory_expand",
+        toolset="core",
+        risk="low",
+        requires_approval=False,
+        description=(
+            "深挖一条记忆的完整记录：出处证据、被本条取代的旧版本（previous_versions），"
+            "以及本条被哪一条取代（assertion.superseded_by）。给 query 时按查询词找最"
+            "相关的事实；给 fact_id（形如 assertion:xxx，也可只写 xxx）时展开指定的一代；"
+            "结果里的 assertion.id / superseded_by / previous_versions[].id 可以继续按"
+            "fact_id 逐跳追查。找不到时 found=false。只读，无副作用"
+        ),
+        parameters={
+            "type": "object",
+            "properties": {
+                "query": {"type": "string", "description": "查询词，例如话题或对象名"},
+                "fact_id": {
+                    "type": "string",
+                    "description": (
+                        "记忆标识，取自上一跳结果的 assertion.id、superseded_by 或 "
+                        "previous_versions[].id（证据的 evidence_id 不能用在这里）"
+                    ),
+                },
+            },
+            # 两者必须给且只给一个：schema 里不表达这条约束时，模型会发出空参数
+            # 或两个都给，handler 抛 ValueError，整次调用变成一次工具失败。
+            "anyOf": [{"required": ["query"]}, {"required": ["fact_id"]}],
+        },
+        handler=_memory_expand_tool,
+    ),
+    ToolSpec(
         name="skill_view",
         toolset="skills",
         risk="low",
@@ -460,8 +595,8 @@ _BUILTIN_SPECS: tuple[ToolSpec, ...] = (
 _BUILTIN_TOOLSETS: tuple[ToolsetSpec, ...] = (
     ToolsetSpec(
         name="core",
-        description="桌面陪伴核心工具：通知、开链接、笔记",
-        tools=("notify", "open_link", "save_note"),
+        description="桌面陪伴核心工具：通知、开链接、笔记、记忆展开",
+        tools=("notify", "open_link", "save_note", "memory_expand"),
     ),
     # H5 skills: her operational knowledge (SKILL.md files under the data
     # root). Progressive disclosure -- the prompt carries only the index;
@@ -520,6 +655,7 @@ class ToolRuntime:
         registry: ToolRegistry | None = None,
         skills: Any | None = None,
         skill_store: Any | None = None,
+        memory: Any | None = None,
     ) -> None:
         self._store = store
         self._emit = emit
@@ -537,6 +673,9 @@ class ToolRuntime:
         # runtime context for skill_view/skill_write -- the model never holds
         # the store itself, only validated ids.
         self._skill_store = skill_store
+        # CognitionStore（链式召回）：memory_expand 的只读后端。与 skill_store
+        # 同一注入纪律——模型只带 id，不持有 store，读什么由 store 决定。
+        self._memory = memory
         self._pending: dict[str, PendingApproval] = {}
         self._operation_lock = asyncio.Lock()
         # Last capability-gate reading, published for the SYNCHRONOUS diagnostic
@@ -602,6 +741,21 @@ class ToolRuntime:
         return [
             d for d in self._registry.openai_tool_defs() if d["function"]["name"] not in hidden
         ]
+
+    def openai_tool_defs_sync(self) -> list[dict[str, Any]]:
+        """可见工具定义，按最近一次可见性读数过滤（同步）。
+
+        provider 会话在建连那一刻就要一份声明，那时没有 await 的机会。这里读的是
+        ｜``refresh_visibility`` 发布的读数：装配期与每个回合都会刷新，所以它描述
+        的是当前的可见性，不是构造时的快照。读数为空表示「还没算过」，此时返回未
+        过滤的清单——把「没算过」当成「全都隐藏」会让语音回合一个工具都看不到。
+        """
+
+        hidden = self._hidden_by_capability
+        defs = self._registry.openai_tool_defs()
+        if not hidden:
+            return defs
+        return [item for item in defs if item["function"]["name"] not in hidden]
 
     @contextlib.asynccontextmanager
     async def memory_boundary(self):
@@ -820,6 +974,11 @@ class ToolRuntime:
         runtime: dict[str, Any] = {
             "data_dir": self._data_dir,
             "emit": self._emit,
+            # 批准状态属于运行时，不属于模型参数：一个需要批准的工具只有在
+            # propose/approve 走完之后才会执行到这里，所以这里能声明 "granted"。
+            # 直接 registry.dispatch 的调用方拿不到这个键，需要批准的动作因此
+            # 不会被静默执行。
+            "tool_approval": "granted" if self._requires_approval(name) else "not_required",
         }
         if self._skill_store is not None:
             # Skill tools read the store through the runtime namespace, not
@@ -834,6 +993,8 @@ class ToolRuntime:
             # runtime actually owns one, so a caller that wired no ledger keeps
             # the old argument shape instead of seeing a phantom key.
             runtime["skills"] = self._skills
+        if self._memory is not None:
+            runtime["memory"] = self._memory
         return await self._registry.dispatch(name, args, **runtime)
 
 

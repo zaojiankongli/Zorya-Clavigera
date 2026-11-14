@@ -137,7 +137,8 @@ class ClefDecision:
 
     async def _get_client(self) -> httpx.AsyncClient:
         if self._client is None:
-            kwargs: dict[str, Any] = {"timeout": self._timeout_s}
+            # trust_env=False：与 media_fetch/recognizer 同一纪律。
+            kwargs: dict[str, Any] = {"timeout": self._timeout_s, "trust_env": False}
             if self._transport is not None:
                 kwargs["transport"] = self._transport
             self._client = httpx.AsyncClient(**kwargs)

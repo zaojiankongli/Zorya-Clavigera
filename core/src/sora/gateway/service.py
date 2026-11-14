@@ -2,6 +2,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import json
+import logging
 import socket
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
@@ -10,13 +12,17 @@ from typing import Any
 import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.gateway.adapters.onebot_bot import OneBotAdapter
 from sora.gateway.adapters.qq_bot import QqBotAdapter
+from sora.gateway.adapters.twitch_chat import TwitchChatAdapter, TwitchChatConfig
+from sora.gateway.audience import pool_for_cadence
 from sora.gateway.config import (
     MAX_REPLY_CHARS,
     MAX_TEXT_CHARS,
     GatewayConfig,
     IncomingMessage,
     MessageKey,
+    OneBotConfig,
     QqBotConfig,
 )
 from sora.gateway.http import GatewayError, create_gateway_app
@@ -39,6 +45,74 @@ class _Job:
     reason: str = "cancelled"
     task: asyncio.Task | None = None
     run_id: str | None = None
+    #: 入站消息链（AstrBot 借题 §2.2）：附件引用与到达方式。默认值让纯文本
+    #: 消息的投递路径与从前逐字节一致。
+    modality: str = "text"
+    media_assets: list[dict[str, Any]] | None = None
+
+
+def request_digest(message: IncomingMessage) -> str:
+    """幂等摘要，覆盖完整信封。
+
+    只摘 text 会让所有纯图片消息共享同一个摘要（文本为空是合法消息），
+    附件不同的重推被误判成重复、两条不同的纯图片消息在摘要层无法区分。
+
+    三个稳定性约束：
+
+    - **不含 asset_id**：它是 put_bytes 每次调用新生成的 uuid4，重推重新
+      下载后必然变化——放进去会让带附件消息的重推命中
+      idempotency_conflict，补发路径被切断。内容寻址的稳定标识是
+      object_key。
+    - **兼容旧公式**：历史 claim 行持久化的是旧公式 ``sha256(text)`` 且
+      从不迁移；平台按惯例重推旧事件，升级后的新公式与之比对会误报
+      idempotency_conflict、切断回填。旧公式命中时同样视为重复。
+    - **配套 `:func:`text_digest``**：附件是**按投递时刻的网络结果**构造的
+      （首次投递下载成功、重推时下载失败 → attachments 退化成纯文本），
+      完整摘要会因此不同、命中 409、切断「首次回复没发出去、靠重推
+      补发」的路径。冲突判定对「一侧附件缺席」退到 text_digest：缺席是
+      网络结果，用户发的东西没有变。
+    """
+
+    payload = json.dumps(
+        {
+            "text": message.text,
+            "modality": message.modality,
+            "attachments": [
+                [a.object_key, a.media_type, a.alt] for a in message.attachments
+            ],
+        },
+        ensure_ascii=False,
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode("utf-8")).hexdigest()
+
+
+def text_digest(message: IncomingMessage) -> str:
+    """去掉附件的幂等摘要：冲突判定的退让层。
+
+    附件缺席（重推时下载失败）不构成「不同的消息」。完整摘要不同但
+    text_digest 相同的重推按重复处理，不报 409。
+
+    只摘 **text**：modality 是 attachments 的派生量（有附件即 image），
+    同一次缺席会同时改掉两者，把它摘进去会让退让层对纯图片重推失效。
+    「同一 identity 下两条不同的纯图片消息」的区分由主键
+    (route_key, message_id) 完成——摘要只在同一 identity 的重推上比较，
+    此时 text 相同就是同一条用户消息。text-only 消息的 text_digest 与
+    legacy 公式同值：两个退让层对纯文本重推命中同一个数，无歧义。
+    """
+
+    return hashlib.sha256(message.text.encode("utf-8")).hexdigest()
+
+
+def legacy_request_digest(message: IncomingMessage) -> str:
+    """旧版幂等摘要，只用于识别升级前持久化的 claim 行。
+
+    它必须与 `request_digest` 对纯文本消息算出同一个值（升级前的行就是那么写的），
+    所以这里直接调用它：两处各写一份 sha256，将来给其中一个加归一化时另一个不
+    会跟着变，旧 claim 行的识别与附件缺席退让就会得出不同的数。
+    """
+
+    return request_digest(message)
 
 
 class LocalChannelGateway:
@@ -49,6 +123,10 @@ class LocalChannelGateway:
         config: GatewayConfig,
         *,
         qq_config: QqBotConfig | None = None,
+        onebot_config: OneBotConfig | None = None,
+        desktop_executor: Any | None = None,
+        twitch_config: TwitchChatConfig | None = None,
+        cadence_name: str = "companion",
     ) -> None:
         self.ctx = ctx
         self.config = config
@@ -64,8 +142,27 @@ class LocalChannelGateway:
         # (rather than on CoreContext) keeps their lifecycle in one place:
         # start()/close() below. See adapters/qq_bot.py.
         self.adapters: dict[str, Any] = {}
+        # 观众消息池（R4）：有界、内存、从不写库。群聊里没有提到她的消息进这里，
+        # 用来决定「现在值不值得回应一句」；它不是关于用户的事实，也不该是。
+        # 池的规模随节奏档（G3）：直播的弹幕量与群聊不是一个量级，用同一组数
+        # 会让其中一边要么塞满要么空着。未知档位退回陪伴档。
+        self.audience = pool_for_cadence(cadence_name)
         if qq_config is not None and qq_config.configured:
             self.adapters[QqBotAdapter.name] = QqBotAdapter(self, qq_config)
+        # SnowLuma / OneBot v11：QQ 协议实现交给 SnowLuma，Core 只在网关上
+        # 监听 /onebot/ws。默认配置从 env/provider-env 文件读（默认关），
+        # 测试可以注入构造好的配置。
+        self.onebot_config = onebot_config or OneBotConfig.from_env()
+        if self.onebot_config.configured:
+            self.adapters[OneBotAdapter.name] = OneBotAdapter(self, self.onebot_config)
+        # 原生执行器通道（G1）：由装配层建好传进来，因为桌面动作门的端口要在
+        # 网关存在之前就成型（工具面第一次统计就看得见它）。None 表示没有执行器，
+        # /desktop/ws 以 1008 拒绝，桌面动作停在 unavailable。
+        self.desktop_executor = desktop_executor
+        # Twitch 弹幕（G3）：只读、无凭据、默认关。它只往观众池里放消息，不开回合。
+        self.twitch_config = twitch_config or TwitchChatConfig.from_env()
+        if self.twitch_config.configured:
+            self.adapters[TwitchChatAdapter.name] = TwitchChatAdapter(self, self.twitch_config)
         # True once the claim tables exist and stale claims are recovered. The
         # HTTP path additionally needs the listener; a native adapter does not,
         # so an unrelated port conflict must not take the QQ path down with it.
@@ -73,6 +170,10 @@ class LocalChannelGateway:
         self._started = False
         self._admission = asyncio.Lock()
         self._jobs: dict[tuple[str, str], _Job] = {}
+        # 幂等判定的第三层（附件缺席退让）判为重复的 submit 计数：
+        # 完整摘要不同但 text_hash 相同的重推。与适配器侧的
+        # duplicate_messages（事件投递判重）是两个不同层的读数。
+        self.duplicate_submissions = 0
         self._server: _EmbeddedServer | None = None
         self._server_task: asyncio.Task | None = None
         self._socket: socket.socket | None = None
@@ -98,6 +199,9 @@ class LocalChannelGateway:
             # Only adapters that are actually enabled (credentials present, or a
             # credential error worth surfacing). Zero config lists nothing.
             "native_adapters": sorted(self.adapters),
+            # 观众池的读数（R4）：只报数量与计数器，不报消息内容——内容留在内存里，
+            # 不经过 IPC、不进日志，也不该出现在渠道页上。
+            "audience": self.audience.stats(),
             "adapters": {
                 name: adapter.status() for name, adapter in sorted(self.adapters.items())
             },
@@ -172,7 +276,9 @@ class LocalChannelGateway:
             log_config=None,
             access_log=False,
             proxy_headers=False,
-            ws="none",
+            # OneBot 反向 WS 需要 uvicorn 的 websockets 实现；没有启用时
+            # 保持 "none"，监听面不因加通道而变大。
+            ws="auto" if self.onebot_config.listening else "none",
             lifespan="off",
             limit_concurrency=32,
             timeout_keep_alive=2,
@@ -230,10 +336,32 @@ class LocalChannelGateway:
             self._socket.close()
         self.port, self.state = None, "stopped"
 
+    async def store_asset(self, data: bytes, *, media_type: str) -> dict[str, Any] | None:
+        """把一段入站附件字节写进对象仓，返回引用（失败返回 None）。
+
+        与 `_UtteranceAssetSink.store` 同一个对象仓、同一套加密与引用记录；
+        区别只在 `purpose`：这是入站附件，不是她说过的话。
+        """
+
+        sink = getattr(self.ctx, "utterance_assets", None)
+        if sink is None:
+            return None
+        store = getattr(sink, "store_attachment", None)
+        if store is None:
+            return None
+        try:
+            return await store(data, media_type=media_type)
+        except Exception:  # noqa: BLE001 - 写不进去是一次可计数的失败
+            # 对象仓抖动（SQLite 单写者竞争、加密失败）以 None 出边界：
+            # 调用方按 dropped_attachments 计数，而不是把一条附件的失败
+            # 变成 500 或掀翻适配器接收循环。
+            logging.getLogger(__name__).warning("store_attachment failed", exc_info=True)
+            return None
+
     async def submit(self, message: IncomingMessage, account_id: str) -> tuple[dict, int]:
         route = route_key(message, account_id)
         identity = (route, message.message_id)
-        digest = hashlib.sha256(message.text.encode("utf-8")).hexdigest()
+        digest = request_digest(message)
         async with self._admission:
             # Gate on storage readiness, not on the loopback listener's state.
             # A native adapter (QQ pushes events to us) reaches submit() without
@@ -248,8 +376,23 @@ class LocalChannelGateway:
                 raise GatewayError("unavailable", 503)
             row = await self.store.get(*identity)
             duplicate = row is not None
-            if row is not None and row["request_hash"] != digest:
-                raise GatewayError("idempotency_conflict", 409)
+            # 旧公式（sha256(text)）命中的历史 claim 行同样视为重复：
+            # request_hash 持久化且从不迁移，升级后平台重推旧事件时若只认
+            # 新公式，会把已正确回答过的重推误报成 idempotency_conflict、
+            # 切断「气泡没发出去靠重推补发」的路径。
+            if row is not None and row["request_hash"] not in (
+                digest,
+                legacy_request_digest(message),
+            ):
+                # 完整摘要不同 → 可能只是附件这次没下载到（附件是按投递时刻
+                # 的网络结果构造的，缺席不等于用户发了别的东西）：claim 行
+                # 记下的 text_hash（去掉附件的摘要）相同就按重复处理，不报
+                # 409——409 是终局，会切断「首次回复没发出去、靠重推补发」
+                # 的路径。旧行没有 text_hash 列（NULL）时保持原 409 语义。
+                if row["text_hash"] and row["text_hash"] == text_digest(message):
+                    self.duplicate_submissions += 1
+                else:
+                    raise GatewayError("idempotency_conflict", 409)
             job = self._jobs.get(identity)
             if row and not job and row["status"] in {"pending", "running", "cancelling"}:
                 # A disconnected caller can lose control immediately after claim
@@ -263,8 +406,28 @@ class LocalChannelGateway:
                 cid = await self.store.conversation(route, message.channel)
                 if self.ctx.runs.active_run_for(cid):
                     raise GatewayError("conversation_busy", 409, retry=True)
-                await self.store.claim(route, message.message_id, digest, cid)
-                job = _Job(route, message.message_id, cid)
+                await self.store.claim(
+                    route, message.message_id, digest, cid,
+                    text_hash=text_digest(message),
+                )
+                job = _Job(
+                    route,
+                    message.message_id,
+                    cid,
+                    modality=message.modality,
+                    media_assets=(
+                        [
+                            {
+                                "asset_id": item.asset_id,
+                                "object_key": item.object_key,
+                                "media_type": item.media_type,
+                                "alt": item.alt,
+                            }
+                            for item in message.attachments
+                        ]
+                        or None
+                    ),
+                )
                 self._jobs[identity] = job
                 job.task = asyncio.create_task(self._execute(job, message.text))
         if job and job.task:
@@ -325,6 +488,23 @@ class LocalChannelGateway:
         }
         if reply is not None:
             payload["reply_text"] = reply
+            # 助手消息行的媒体资产随回复一起出边界：桥接方（OneBot 等）
+            # 据此把音频/图片发回去，而不是只发一段丢了媒体的文本。
+            media = outcome.get("reply_media_assets") if outcome else None
+            if media:
+                # media_assets 是自由文本列：一行历史脏数据不该让一条已经
+                # 完成的回复变成 500——桥接方只认 200，那条回复会被整条丢掉。
+                assets = media
+                if isinstance(media, str):
+                    try:
+                        assets = json.loads(media)
+                    except ValueError:
+                        logging.getLogger(__name__).warning(
+                            "reply_media_assets is not JSON; sending text only"
+                        )
+                        assets = None
+                if isinstance(assets, list) and assets:
+                    payload["reply_media_assets"] = assets
         if code:
             payload["error"] = {"code": code}
         http_status = {
@@ -358,28 +538,38 @@ class LocalChannelGateway:
             )
         )
 
-    async def _settle(self, job: _Job) -> bool:
+    async def _settle(self, job: _Job) -> str:
+        """终局化一条投递并说出它的结算结果。
+
+        返回 "ok" / "failed" / "cancelled"；"" 表示回合还在跑。
+        健康看板按这个结果上报：失败的投递不许被记成健康。
+        """
+
         row = await self.store.get(job.route, job.message_id)
         outcome = await self.store.outcome(row) if row and row["run_id"] else None
         if outcome is None:
-            return False
+            return ""
         status = outcome["run_status"]
         if status == "complete" and outcome["message_status"] == "complete":
             if self._provider_error(outcome):
                 await self.store.finish(job.route, job.message_id, "failed", "run_failed")
-            else:
-                await self.store.finish(job.route, job.message_id, "completed")
-        elif status == "cancelled":
+                return "failed"
+            await self.store.finish(job.route, job.message_id, "completed")
+            return "ok"
+        if status == "cancelled":
             await self.store.finish(job.route, job.message_id, "cancelled")
-        elif status == "error":
+            return "cancelled"
+        if status == "error":
             await self.store.finish(job.route, job.message_id, "failed", "run_failed")
-        else:
-            return False
-        return True
+            return "failed"
+        return ""
 
     async def _execute(self, job: _Job, text: str) -> None:
         stop_reason = None
         stop_error = None
+        # 健康看板读数：一次投递的结果。None = 既没成功也没失败（被用户停掉）。
+        health_ok: bool | None = None
+        health_error = ""
         try:
             async with asyncio.timeout(self.config.timeout_s):
                 if job.stop.is_set():
@@ -392,7 +582,11 @@ class LocalChannelGateway:
                     except Exception:
                         pass
                 started = await self.ctx.runs.send(
-                    conversation_id=job.conversation_id, text=text, nickname=nickname
+                    conversation_id=job.conversation_id,
+                    text=text,
+                    nickname=nickname,
+                    modality=job.modality,
+                    media_assets=job.media_assets,
                 )
                 if started.get("deferred"):
                     # The reply hold parked this message: "kept and answered
@@ -404,11 +598,21 @@ class LocalChannelGateway:
                     # failed. Record the park and return without dispatching:
                     # there is no run to settle.
                     await self.store.attach(job.route, job.message_id, started)
+                    health_ok = True
                     return
                 job.run_id = started["run_id"]
                 await self.store.attach(job.route, job.message_id, started)
                 while True:
-                    if await self._settle(job):
+                    settled = await self._settle(job)
+                    if settled == "ok":
+                        health_ok = True
+                        return
+                    if settled == "failed":
+                        health_ok = False
+                        health_error = "run_failed"
+                        return
+                    if settled == "cancelled":
+                        # 用户停掉的投递既不是成功也不是故障。
                         return
                     if job.stop.is_set():
                         await self._stop_run(job, job.reason)
@@ -421,11 +625,15 @@ class LocalChannelGateway:
             # Before send returns, a turn may have been persisted without its run
             # identity. Stop dispatch and retain the claim; never guess a latest run.
             stop_reason = "timed_out" if job.run_id else "interrupted"
+            health_ok = False
+            health_error = "delivery_timeout"
         except asyncio.CancelledError:
             stop_reason = "interrupted"
-        except Exception:
+        except Exception as exc:  # noqa: BLE001 - 一次投递失败不掀翻适配器
             stop_reason = "failed" if job.run_id else "interrupted"
             stop_error = "run_failed"
+            health_ok = False
+            health_error = f"{type(exc).__name__}: {exc}"
         finally:
             if stop_reason:
                 try:
@@ -434,9 +642,16 @@ class LocalChannelGateway:
                     # A durable pending claim prevents replay even if storage is down.
                     self.state, self.error = "unavailable", "storage_unavailable"
             self._jobs.pop((job.route, job.message_id), None)
+            board = getattr(self.ctx, "health", None)
+            if board is not None and health_ok is not None:
+                if health_ok:
+                    board.report_ok("gateway")
+                else:
+                    board.report_failure("gateway", health_error or "delivery_failed")
 
     async def _stop_run(self, job: _Job, reason: str, error: str | None = None) -> None:
         if job.run_id:
+            # 任何终局结果（成功/失败/取消）都算已结算；空串才继续走取消路径。
             if await self._settle(job):
                 return
             await self.store.finish(job.route, job.message_id, "cancelling")

@@ -95,6 +95,9 @@ class CommandType(StrEnum):
     # Without it the new signal is write-only -- the shell and the e2e journeys
     # could not prove a heartbeat ever landed.
     PRESENCE_STATUS = "presence.status"
+    # 手动在场状态（Starlit 借题）：用户显式声明 available/busy/away。
+    USER_PRESENCE_GET = "user_presence.get"
+    USER_PRESENCE_SET = "user_presence.set"
     AGREEMENT_LIST = "agreement.list"
     AGREEMENT_ADD = "agreement.add"
     AGREEMENT_SUPERSEDE = "agreement.supersede"
@@ -120,6 +123,9 @@ class CommandType(StrEnum):
     INITIATIVE_LIST = "initiative.list"
     INITIATIVE_DECIDE = "initiative.decide"
     INITIATIVE_ARBITRATE = "initiative.arbitrate"
+    # 开口模式（Super-agent record-only 借题）：读取随 initiative.list 的
+    # payload 一起下发，写只有 set。
+    INITIATIVE_MODE_SET = "initiative.mode.set"
     AUTONOMY_STATUS = "autonomy.status"
     AUTONOMY_CONFIGURE = "autonomy.configure"
     AUTONOMY_RECONCILE = "autonomy.reconcile"
@@ -183,6 +189,9 @@ class CommandType(StrEnum):
     VOICE_PROFILES = "voice.profiles"
     VOICE_SPEAK = "voice.speak"
     VOICE_TRANSCRIBE = "voice.transcribe"
+    # 对象仓里那一段字节（消息行只带引用）。历史里的一条语音/图片没有这条
+    # 读命令就永远打不开——引用在壳手上，字节在 Core 手上。
+    ASSET_GET = "asset.get"
     VOICE_OMNI_START = "voice.omni.start"
     VOICE_OMNI_AUDIO = "voice.omni.send_audio"
     VOICE_OMNI_INTERRUPT = "voice.omni.interrupt"
@@ -254,6 +263,8 @@ class EventType(StrEnum):
     ENERGY_STATE = "energy.state"
     # Answer to presence.report: the continuous visible minutes Core measured.
     PRESENCE_STATE = "presence.state"
+    # Answer to user_presence.get/set: the user's declared available/busy/away.
+    USER_PRESENCE_STATE = "user_presence.state"
     #: retention §4/§13: the capacity read -- what the machine is storing, how
     #: fast that grows, and what a retention policy would shed. A READ.
     CAPACITY_STATE = "capacity.state"
@@ -288,6 +299,11 @@ class EventType(StrEnum):
     TEMPORAL_STATE = "temporal.state"
     REFLECTION_STATE = "reflection.state"
     VOICE_STATE = "voice.state"
+    #: 流式语音下行的一帧（live-presence R1）：Core 在文本边到边到达时切句合成，
+    #: 每帧带 utterance_id 与全局 sequence，壳按 sequence 顺序播放。
+    VOICE_AUDIO = "voice.audio"
+    # 对象仓一段字节的读取结果（asset.get 的答复）。
+    ASSET_STATE = "asset.state"
     CARE_STATE = "care.state"
     IDENTITY_STATE = "identity.state"
     BACKUP_STATE = "backup.state"
@@ -321,7 +337,10 @@ class EventType(StrEnum):
 class Envelope(BaseModel):
     v: Literal[1] = PROTOCOL_V
     revision: int = PROTOCOL_REVISION
-    type: str
+    # type 收紧为两枚举的并集：拼错的类型在信封边界（parse_envelope /
+    # model_validate）就被 ValidationError 拒绝并映射成 bad_request，而不是
+    # 穿过边界后在 dispatch 表里查空。StrEnum 按值校验，线上仍是纯字符串。
+    type: CommandType | EventType
     id: UUID = Field(default_factory=uuid4)
     reply_to: UUID | None = None
     conversation_id: UUID | None = None
@@ -403,10 +422,15 @@ def make_health_state(
     return Envelope(type=EventType.HEALTH_STATE, payload=payload.model_dump())
 
 
-def make_error(code: str, message: str) -> Envelope:
-    return Envelope(
+def make_error(
+    code: str, message: str, reply_to: UUID | None = None
+) -> Envelope:
+    error = Envelope(
         type=EventType.ERROR, payload=ErrorPayload(code=code, message=message).model_dump()
     )
+    if reply_to is not None:
+        error.reply_to = reply_to
+    return error
 
 
 def make_onboarding_state(payload: dict[str, Any]) -> Envelope:
@@ -417,11 +441,15 @@ def make_presentation_state(payload: dict[str, Any]) -> Envelope:
     return Envelope(type=EventType.PRESENTATION_STATE, payload=payload)
 
 
-def make_conversation_event(type_: str, payload: dict[str, Any]) -> Envelope:
+def make_conversation_event(type_: CommandType | EventType, payload: dict[str, Any]) -> Envelope:
     return Envelope(type=type_, payload=payload)
 
 
-def parse_envelope(raw: dict[str, Any] | str | bytes) -> Envelope:
-    if isinstance(raw, str | bytes | bytearray):
+def parse_envelope(raw: dict[str, Any] | str | bytes | bytearray) -> Envelope:
+    # bytearray 先归一成 bytes：model_validate_json 对它抛 TypeError，
+    # 不是 ValidationError，ipc/server 的捕获面接不住。
+    if isinstance(raw, bytearray):
+        raw = bytes(raw)
+    if isinstance(raw, str | bytes):
         return Envelope.model_validate_json(raw)
     return Envelope.model_validate(raw)

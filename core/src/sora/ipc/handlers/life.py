@@ -294,6 +294,26 @@ async def presence_status(ctx: Any, _envelope: Envelope) -> Envelope:
     )
 
 
+async def user_presence_get(ctx: Any, _envelope: Envelope) -> Envelope:
+    """用户显式声明的在场状态（Starlit 借题）。"""
+    store = getattr(ctx, "user_presence", None)
+    if store is None:
+        return make_error("unavailable", "user presence not initialized")
+    return make_conversation_event("user_presence.state", {"status": await store.get()})
+
+
+async def user_presence_set(ctx: Any, envelope: Envelope) -> Envelope:
+    store = getattr(ctx, "user_presence", None)
+    if store is None:
+        return make_error("unavailable", "user presence not initialized")
+    status = str(envelope.payload.get("status", "")).strip()
+    try:
+        saved = await store.set(status)
+    except ValueError as exc:
+        return make_error("invalid_request", str(exc))
+    return make_conversation_event("user_presence.state", {"status": saved})
+
+
 def _curiosity_origin(row: dict[str, Any]) -> str:
     """P-239: person when the question came from the person, else her.
 
@@ -431,6 +451,8 @@ HANDLERS = {
     CommandType.LIFE_STATUS: life_status,
     CommandType.PRESENCE_REPORT: presence_report,
     CommandType.PRESENCE_STATUS: presence_status,
+    CommandType.USER_PRESENCE_GET: user_presence_get,
+    CommandType.USER_PRESENCE_SET: user_presence_set,
     CommandType.LIFE_OVERRIDE_SET: life_override_set,
     CommandType.LIFE_OVERRIDE_CLEAR: life_override_clear,
     CommandType.LIFE_WORKDAY_SET: life_workday_set,

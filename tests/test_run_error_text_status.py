@@ -16,18 +16,18 @@ is checked as BEHAVIOUR by `shell/e2e/core-error-text.test.mjs` rather than as s
 
 from __future__ import annotations
 
-import shutil
 import subprocess
 from pathlib import Path
 
 import pytest
+from node_runtime import find_node
 
 SHELL = Path(__file__).resolve().parent.parent / "shell"
 SCRIPT = SHELL / "e2e" / "core-error-text.test.mjs"
 
 
 def test_run_error_sentences_follow_the_http_status() -> None:
-    node = shutil.which("node")
+    node = find_node()
     if node is None:
         pytest.skip("node is not on PATH; the sentence check needs it")
     assert SCRIPT.exists(), f"{SCRIPT} is the check itself"

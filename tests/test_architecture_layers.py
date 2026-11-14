@@ -22,7 +22,17 @@ from pathlib import Path
 SRC = Path(__file__).resolve().parents[1] / "core" / "src" / "sora"
 
 LAYERS: tuple[tuple[str, ...], ...] = (
-    ("__init__", "config", "protocol", "vector_math", "scratch", "subproc"),  # 0 foundation
+    # provider_env is pure declaration data (dataclasses + stdlib only): the one
+    # place the provider config surface is defined, consumed by codegen and by
+    # Core. It imports nothing, so it belongs with the foundation.
+    # health is stdlib-only bookkeeping every layer may report into; it imports
+    # nothing from sora, so it belongs with the foundation.
+    # toolchain is stdlib-only lookup of node/pnpm for the gates and the node
+    # behaviour checks; it imports nothing from sora, so it belongs with the foundation.
+    (
+        "__init__", "config", "protocol", "vector_math", "scratch", "subproc", "provider_env",
+        "health", "toolchain",
+    ),  # 0 foundation
     ("ports", "store", "continuity"),  # 1 infrastructure
     ("cognition", "presence", "inner", "persona", "gateway"),  # 2 domain
     ("capability", "application"),  # 3 services

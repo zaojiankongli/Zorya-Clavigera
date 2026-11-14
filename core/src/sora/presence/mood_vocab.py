@@ -119,3 +119,36 @@ def mood_if_current(view: dict | None, *, now: datetime | None = None) -> dict |
     if not isinstance(view, dict):
         return None
     return view if is_fresh(view.get("updated_at"), now=now) else None
+
+
+#: 语义情绪 -> 三档天气（Starlit 借题：UI 只给三档，不给数值）。
+#: 晴雨多云是用户一眼能读的档位；惊讶与平常都归多云（心里有点起伏或平静）。
+_MOOD_WEATHER: dict[str, tuple[str, str]] = {
+    "happy": ("sunny", "晴"),
+    "sad": ("rainy", "雨"),
+    "surprised": ("cloudy", "多云"),
+    "neutral": ("cloudy", "多云"),
+    # G8 把语义情绪扩到十个。天气只说心情好不好，唤醒度由脸与动作表达，
+    # 因此四个新情绪按愉悦度归到同一组档位；低愉悦度依旧读作雨。
+    "excited": ("sunny", "晴"),
+    "amused": ("cloudy", "多云"),
+    "confused": ("rainy", "雨"),
+    "embarrassed": ("rainy", "雨"),
+    "thinking": ("cloudy", "多云"),
+    "listening": ("cloudy", "多云"),
+}
+
+
+def mood_weather(presentation: str | None) -> dict[str, str] | None:
+    """三档天气读数，或 None（没有当前情绪时不声称）。
+
+    输入是 presentation_from_mood 的语义情绪；调用方负责先用 mood_if_current
+    判定「现在」，陈旧行传 None 进来，这里就不给天气。
+    """
+
+    if presentation is None:
+        return None
+    band = _MOOD_WEATHER.get(presentation)
+    if band is None:
+        return None
+    return {"band": band[0], "label": band[1]}

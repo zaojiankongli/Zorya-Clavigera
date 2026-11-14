@@ -103,7 +103,7 @@ def test_every_direct_boundary_goes_through_the_helper() -> None:
 
 def test_the_journey_renders_the_mapped_sentence() -> None:
     """The static half alone would pass with a helper nobody calls with real data."""
-    journey = (SHELL / "e2e" / "appearance.e2e.mjs").read_text(encoding="utf-8")
+    journey = (SHELL / "e2e" / "admin.e2e.mjs").read_text(encoding="utf-8")
     assert "read provider env failed" in journey, (
         "the journey must inject a production-shaped English rejection"
     )

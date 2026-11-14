@@ -35,12 +35,92 @@ LATE_BOUND = {
     "runs": "RunController needs ctx.emit, so it is built after ctx",
     "tools": "ToolRuntime is built alongside RunController",
     "committer": "built alongside RunController",
+    "initiative_speaker": (
+        "the proactive speaker needs the model profile + presence/energy stores, "
+        "all built after ctx; initiative.list reports its silence ledger (P-244)"
+    ),
     "gateway": "LocalChannelGateway takes ctx itself",
     "autonomy_start_heartbeat": "LifeLoop needs runs.has_active_run",
     "autonomy_heartbeat_running": "LifeLoop needs runs.has_active_run",
     "on_vault_unlocked": (
         "the sealed-boot completion callback closes over the holder, which only "
         "exists inside run_forever (S2b)"
+    ),
+    "programme": (
+        "R7: built at assembly only when SORA_CADENCE=stage; autonomy.status reports "
+        "the current segment and the time left in it"
+    ),
+    "topic_thread": (
+        "G9: same lifetime as the programme -- it exists only in the stage rhythm "
+        "because that rhythm is what gives her a thread to keep; her topic_note "
+        "tool writes it and autonomy.status reports whether it is live"
+    ),
+    "broadcast_alerts": (
+        "G5: alerts read the gateway's audience pool, which only exists after the gateway "
+        "is built; None unless an OBS password is configured, and autonomy.status reports "
+        "how many events fired the alert source"
+    ),
+    "broadcast_sync": (
+        "G5: the only bridge between the programme and the OBS controller; built after "
+        "both exist, None unless the stage rhythm AND a configured OBS are present, and "
+        "autonomy.status reports the last scene kind it switched to"
+    ),
+    "broadcast": (
+        "G5: built from the optional obs-websocket settings; None unless a password is "
+        "configured, and autonomy.status reports whether it is connected and on which scene"
+    ),
+    "link_bridge": (
+        "G10: the bridge only decides whether a linked speaker's line may enter a turn, "
+        "so it needs nothing but its own config; disabled unless SORA_LINK_PEER is set, "
+        "and autonomy.status reports the peer and the turn budget"
+    ),
+    "songbook": (
+        "G4: needs the engine after migration so the songs table exists; there is no "
+        "rhythm gate because a song can be prepared in either, and autonomy.status only "
+        "reports that the songbook is wired"
+    ),
+    "live_story": (
+        "G7: writes live-segment episodes through the same EpisodeStore the turn path "
+        "uses, so it is built after both stores; enabled only in the stage rhythm, and "
+        "autonomy.status reports its write counters"
+    ),
+    "viewers": (
+        "G7: built with the engine after migration, so the identity table exists before "
+        "any gateway adapter can write it; disabled unless SORA_AUDIENCE_MEMORY is set, "
+        "and autonomy.status reports whether it is on"
+    ),
+    "game_agent": (
+        "G1: built from the optional engine path; DisabledGameAgent unless one is "
+        "configured, and autonomy.status reports which agent (if any) is in force"
+    ),
+    "perception": (
+        "G1: built after the desktop gate exists (it captures through the same "
+        "approved action path); None unless SORA_PERCEPTION is set, and "
+        "autonomy.status reports its counters and last error"
+    ),
+    "_realtime_factory": (
+        "G2: the session factory must declare the model's tool face at connect time, "
+        "and the tool runtime is built after ctx; rebinding here keeps one tool face "
+        "for both the voice and the text turn instead of a second registry"
+    ),
+    "desktop_gate": (
+        "R5: built with the tool runtime so the action audit outlives a single tool "
+        "call; autonomy.status reports its counters and the last attempt"
+    ),
+    "audience_speaker": (
+        "R4b: built after the gateway exists (it answers from the gateway's audience "
+        "pool through runs.send); None unless SORA_AUDIENCE=answer, and "
+        "autonomy.status reports its counters"
+    ),
+    "presence_pulse": (
+        "R3b: built after the speaker and the run controller exist, because it "
+        "asks the speaker and reads runs.has_active_run(); autonomy.status reports "
+        "its tick/skip counters"
+    ),
+    "turn_diagnostics": (
+        "B3: the window subscribes to the process-wide observation bus, which is "
+        "the same reason gateway takes ctx itself -- the bus is not a per-context "
+        "object, and diag.get reads the window (zero subscribers before this)"
     ),
 }
 # Session state handlers own and mutate; each is the single home of that fact.
@@ -56,6 +136,10 @@ SESSION_STATE = {
     "autonomy_last_reason": "life tick records why it did nothing (autonomy.status)",
     "_realtime": "the one live omni voice session",
     "_realtime_pump": "its receive pump task",
+    "_realtime_conversation_id": (
+        "which conversation the live call belongs to; set at voice.omni.start and "
+        "read by the pump when it commits a confirmed exchange (R2)"
+    ),
     # Sealed boot (S4): the window ends when the unlock lands, and the very reply
     # that ends it must stop saying "blocked" -- otherwise the shell keeps its
     # unlock screen up over a Core that is fully assembled.
@@ -164,3 +248,31 @@ def test_every_declared_attribute_has_a_reader() -> None:
     reads, _ = _accesses()
     dead = sorted(n for n in _declared() if n not in reads)
     assert not dead, f"CoreContext attributes nobody reads: {dead}"
+
+
+def test_a_late_bound_attribute_is_actually_assigned_in_app() -> None:
+    """Declared + read + assigned are THREE facts; the gate only checked two.
+
+    P-244 shipped green through every unit test while ``ctx.initiative_speaker``
+    was never assigned: the handler read it (so "is it declared?" passed), it WAS
+    in LATE_BOUND (so "is the write declared?" passed), and the value was still
+    ``None`` at runtime because ``app.py`` passed the speaker to
+    ``RunController``` and never to the context. The panel showed nothing, and
+    only the real-Core e2e noticed.
+
+    This closes the class: anything in LATE_BOUND must have a matching
+    ``ctx.<name> = ...`` assignment in app.py, or it is a declaration pretending
+    to be a wiring.
+    """
+
+    import re
+
+    source = SERVER.parents[1].joinpath("app.py").read_text(encoding="utf-8")
+    assigned = set(re.findall(r"^\s*ctx\.([a-z_][a-z0-9_]*) = ", source, re.MULTILINE))
+    # ``on_vault_unlocked`` is installed inside run_forever, not app.py's assembly.
+    allowed_elsewhere = {"on_vault_unlocked"}
+    missing = sorted(set(LATE_BOUND) - assigned - allowed_elsewhere)
+    assert not missing, (
+        "declared late-bound but never assigned in app.py -- the handler will "
+        f"read None: {missing}"
+    )

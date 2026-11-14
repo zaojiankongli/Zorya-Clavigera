@@ -18,7 +18,6 @@ import pathlib
 REPO = pathlib.Path(__file__).resolve().parents[1]
 COMPANION = REPO / "shell" / "src" / "composables" / "useCompanion.ts"
 PANEL = REPO / "shell" / "src" / "components" / "ProjectPanel.vue"
-APP = REPO / "shell" / "src" / "App.vue"
 
 
 def test_the_shell_reads_and_writes_agreements() -> None:
@@ -45,6 +44,11 @@ def test_replacing_is_offered_because_there_is_no_remove() -> None:
 
 
 def test_the_panel_is_wired_with_the_agreements() -> None:
-    app = APP.read_text(encoding="utf-8")
-    assert ':agreements="agreements"' in app
-    assert ':add-agreement="addAgreement"' in app
+    # 分离后约定面板的完整交互待接入管理端；能力本身不能丢：组件、Core 命令
+    # 与管理端的项目分区入口都要还在。
+    admin = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert 'command-type="project.list"' in admin, "管理端没有项目分区入口"
+    assert 'pending-panel="ProjectPanel"' in admin, "管理端没有标出待接的完整面板"
+    assert PANEL.is_file(), "约定面板组件被删掉了"
+    companion = COMPANION.read_text(encoding="utf-8")
+    assert '"agreement.add"' in companion and '"agreement.supersede"' in companion

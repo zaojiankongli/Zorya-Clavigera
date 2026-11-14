@@ -55,6 +55,10 @@ async def test_tool_outcome_and_no_invent_without_words(engine) -> None:
 
 def test_presentation_mapping() -> None:
     assert presentation_from_mood({"valence": 0.6, "arousal": 0.3}) == "happy"
-    assert presentation_from_mood({"valence": -0.6, "arousal": 0.3}) == "sad"
-    assert presentation_from_mood({"valence": 0.0, "arousal": 0.8}) == "surprised"
+    assert presentation_from_mood({"valence": 0.6, "arousal": 0.9}) == "excited"
+    assert presentation_from_mood({"valence": -0.5, "arousal": 0.3}) == "embarrassed"
+    assert presentation_from_mood({"valence": -0.7, "arousal": 0.3}) == "sad"
+    assert presentation_from_mood({"valence": -0.9, "arousal": 0.1}) == "sad"
+    # 唤醒度高而愉悦度中性：觉得好笑、兴味被勾起来的那个区域。
+    assert presentation_from_mood({"valence": 0.0, "arousal": 0.8}) == "amused"
     assert presentation_from_mood(None) is None

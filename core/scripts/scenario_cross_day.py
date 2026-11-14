@@ -155,19 +155,23 @@ async def main(db_path: Path) -> int:
     )
     check("7", "day2 修正成为当前事实", revised is not None and revised.status == "active")
 
-    # Re-reading a day1 emotional episode must not auto-reinforce (11.3).
-    replay = await episodes.candidates_for("第一次一起读 夜航船")
+    # Re-reading a day1 emotional episode must not auto-reinforce (11.3). The read
+    # is the whole action: the appraisal writer rejects an empty batch, so probing
+    # the rule by calling it with nothing would assert that argument validation
+    # instead of the no-reinforcement rule.
+    #
+    # 基线必须取在读取之前：两次 recent_emotions 之间没有任何写入时，先读后读
+    # 得到的长度必然相等，这条断言就恒真，强化真的发生了也照样 PASS。
     emotions_before = await emotion.recent_emotions(10)
-    if replay:
-        await emotion.add_episode_appraisals(
-            episode_id=episode["episode_id"], entries=[]
-        )
+    # 用完整标题问：这条经历刚建好还是 open，四字连续段那条路按设计只对已
+    # 静置的经历开放，整标题命名这条路才认得出它。
+    replay = await episodes.candidates_for("第一次一起读《夜航船》还记得吗")
     emotions_after = await emotion.recent_emotions(10)
     check(
         "8",
         "day2 重读不自动强化情绪",
-        len(emotions_after) == len(emotions_before),
-        f"{len(emotions_before)} -> {len(emotions_after)}",
+        bool(replay) and len(emotions_after) == len(emotions_before),
+        f"{len(emotions_before)} -> {len(emotions_after)}; recalled={bool(replay)}",
     )
 
     # The agreement gates initiative in quiet hours. The arbiter evaluates the

@@ -29,6 +29,7 @@ their windows tell them apart.
 
 from __future__ import annotations
 
+import hashlib
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
@@ -116,6 +117,31 @@ STAGE_ALIASES: dict[str, str] = {
 # was a claim the engine never made true. Deleted rather than left as a comment.
 DAILY_INITIATIVE_CAP = 5
 COOLDOWN_MIN_DEFAULT = 45
+
+#: 冷却的抖动幅度：实际冷却在基准值的 0.7 到 1.3 倍之间。
+#:
+#: 固定 45 分钟会让她的开口节奏像节拍器：每隔同样的时间一句。人对「上次说完
+#: 隔多久才又说」没有这么整齐。抖动是**按 (日子, 触发, 当天第几句) 确定的**，
+#: 所以同一天内反复评估得到同一个门（不会忽松忽紧），换一天才换一个档。
+COOLDOWN_JITTER_LOW = 0.7
+COOLDOWN_JITTER_HIGH = 1.3
+
+
+def jittered_cooldown(
+    *, day: str, trigger: str, used_today: int, base_minutes: int = COOLDOWN_MIN_DEFAULT
+) -> int:
+    """这次开口之后要等多少分钟才允许下一次（同一输入永远同一答案）。
+
+    ``used_today`` 参与种子：同一天里她说得越多，门就越换一档，而不是一直卡在
+    同一个数上。返回值不小于 1 分钟。
+    """
+
+    seed = f"{day}|{trigger}|{int(used_today)}".encode()
+    digest = hashlib.sha256(seed).digest()
+    span = COOLDOWN_JITTER_HIGH - COOLDOWN_JITTER_LOW
+    factor = COOLDOWN_JITTER_LOW + (digest[0] / 255.0) * span
+    return max(1, int(round(base_minutes * factor)))
+
 
 #: How often she may open a conversation at each relationship stage
 #: (character.md's 主动性 column): 陌生 极少 / 熟悉 一天 1–2 次 /
@@ -565,27 +591,103 @@ def pick_initiative(
     contains it. The ruler's cost policy is the cap ✓; the variants are
     chosen in declaration order, so a repeat of the same trigger moves on
     rather than saying the same line twice.
+
+    Callers that need to say WHY nothing fired use :func:`explain_pick`
+    instead of guessing from the same inputs twice -- two copies of this
+    decision would be the parallel mechanism that drifts.
+    """
+
+    item, line, _reason = explain_pick(
+        trigger,
+        stage,
+        used_today=used_today,
+        last_spoken_at=last_spoken_at,
+        now=now,
+        cooldown_minutes=cooldown_minutes,
+        current_hour=current_hour,
+        signal=signal,
+        daily_cap=daily_cap,
+    )
+    if item is None or line is None:
+        return None
+    return item, line
+
+
+#: Why the picker declined. Every branch of :func:`explain_pick` returns exactly
+#: one of these, so "she said nothing today" always has an answer that can be
+#: read back instead of inferred from the absence of a row.
+SUPPRESSION_REASONS: tuple[str, ...] = (
+    "daily_cap",  # the day's allowance for this stage is spent
+    "cooldown",  # she spoke too recently
+    "no_entry",  # the corpus has nothing for this trigger at this stage
+    "signal_window",  # an entry exists but no ``when`` window contains the measured signal
+    "hour_window",  # an entry exists but not for this hour
+    "empty_variant",  # the chosen entry declares no wording
+)
+
+
+def explain_pick(
+    trigger: str,
+    stage: str,
+    *,
+    used_today: int = 0,
+    last_spoken_at: datetime | None = None,
+    now: datetime | None = None,
+    cooldown_minutes: int = COOLDOWN_MIN_DEFAULT,
+    current_hour: int | None = None,
+    signal: tuple[str, int] | None = None,
+    daily_cap: int | None = None,
+) -> tuple[Initiative | None, str | None, str | None]:
+    """Pick like :func:`pick_initiative`, but name the reason for silence.
+
+    Returns ``(item, line, None)`` when a line may fire, and
+    ``(None, None, reason)`` otherwise, where ``reason`` is one of
+    :data:`SUPPRESSION_REASONS`. The pick itself is byte-for-byte the old
+    behaviour: this is the same function with its early returns replaced by
+    labelled ones, and ``pick_initiative`` now delegates here so there is
+    exactly one decision.
+
+    The reason is deliberately a closed vocabulary and carries no free text:
+    it is written on a row that outlives this turn, and a reason string is a
+    thing a reader will group by.
     """
 
     cap = DAILY_INITIATIVE_CAP if daily_cap is None else daily_cap
     if used_today >= cap:
-        return None
+        return None, None, "daily_cap"
     moment = now or datetime.now()
     if last_spoken_at is not None:
         if moment - last_spoken_at < timedelta(minutes=cooldown_minutes):
-            return None
+            return None, None, "cooldown"
     candidates = tuple(
         entry for entry in initiatives_for(trigger, stage) if _window_contains(entry, signal)
     )
     if not candidates:
-        return None
+        # Distinguishing "the trigger declares nothing here" from "it declares
+        # something but no window fitted" needs a second look WITHOUT the
+        # signal: the two point at different repairs (corpus vs measurement).
+        # An absent signal fails every declared window too -- _window_contains
+        # returns False when an entry requires a signal and none was measured
+        # -- so it belongs on the same side as a measured signal that fell
+        # outside: the entries exist, the moment did not fit.
+        #
+        # 反方向不算「时机不对」：调用方给了测量、语料的条目却全都不带
+        # 窗口（例如 presence.continuous_work 传 ("minutes", n) 而语料没有
+        # 声明任何窗口），这没有任何窗口可匹配，修复方向在语料侧——归入
+        # no_entry，而不是把它误报成「没落进窗口」。
+        entries = tuple(initiatives_for(trigger, stage))
+        if not entries:
+            return None, None, "no_entry"
+        if any(entry.windows for entry in entries):
+            return None, None, "signal_window"
+        return None, None, "no_entry"
     if current_hour is not None:
         in_window = [c for c in candidates if not c.hours or current_hour in c.hours]
         if not in_window:
-            return None
+            return None, None, "hour_window"
         candidates = tuple(in_window)
     item = candidates[used_today % len(candidates)]
     if not item.variants:
-        return None
+        return None, None, "empty_variant"
     line = item.variants[used_today % len(item.variants)]
-    return item, line
+    return item, line, None

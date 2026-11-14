@@ -56,6 +56,7 @@ def render_memory_fact(
     granularity_gap: str | None = None,
     evidence_quote: str | None = None,
     baseline: bool = False,
+    superseded_by_display: str | None = None,
 ) -> str:
     """Render a compact, data-only memory fact for model context.
 
@@ -103,6 +104,10 @@ def render_memory_fact(
     if granularity_gap is not None:
         label = granularity_label(granularity_gap) or granularity_gap
         payload["g"] = f"记录粒度粗于所问：未记录到『{label}』级，如实说明，不要假装精确"
+    if superseded_by_display:
+        # P0-3: a superseded fact travels with what replaced it, so a time
+        # question ("后来呢") is answerable from the fact already in context.
+        payload["sup"] = superseded_by_display
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
 
 

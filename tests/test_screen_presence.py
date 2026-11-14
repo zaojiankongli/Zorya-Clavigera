@@ -171,9 +171,9 @@ def test_the_shell_reports_its_own_window() -> None:
     assert "surface: \"main\" | \"float\"" in companion
     assert "document.visibilityState" in companion
     app = (SHELL / "App.vue").read_text(encoding="utf-8")
-    assert 'useCompanion("main")' in app
+    assert 'useCompanion("main"' in app
     float_app = (SHELL / "FloatApp.vue").read_text(encoding="utf-8")
-    assert 'useCompanion("float")' in float_app
+    assert 'useCompanion("float"' in float_app
 
 def test_the_read_command_answers_what_core_measures() -> None:
     """Write-only would be a signal no surface or journey could prove."""

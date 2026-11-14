@@ -78,15 +78,36 @@ def _pin_scratch_root() -> Path | None:
         or str(Path.home())
     )
     root = base / SCRATCH_DIR_NAME
-    root.mkdir(parents=True, exist_ok=True)
-    probe = root / "probe"
-    probe.write_bytes(b"")
-    probe.unlink()
+    try:
+        root.mkdir(parents=True, exist_ok=True)
+        # 探针名按进程唯一：探针路径跨进程共享，并发 pytest 会话共用同一
+        # TEMP 时，A 先 unlink、B 的 unlink 撞 FileNotFoundError（OSError
+        # 子类）会把 B 的「守卫失效」伪装成「目标不可写」——静默放弃重定向
+        # 后 tmp_path 与 SQLite spill 全部落回仓库，表现为 CANTOPEN 且没有
+        # 任何信息指向这里。
+        probe = root / f"probe-{os.getpid()}"
+        probe.write_bytes(b"")
+        probe.unlink()
+    except OSError as exc:
+        # 无法证明重定向目标可写：保持 temp 处理原样。探测失败不能让
+        # conftest 的导入期崩溃——那会让整个测试会话一个用例都收不起来。
+        # 但失效必须是**可读的**：后续 tmp_path / SQLite 失败时无从判断
+        # 守卫为何没有生效。导入期的 print 在默认捕获下会被丢弃（只在收集
+        # 阶段出错时才回显），所以原因先记下来，到 unconfigure 再一起说。
+        global _SCRATCH_SKIP_REASON
+        _SCRATCH_SKIP_REASON = f"{root}: {type(exc).__name__}: {exc}"
+        return None
     os.environ["TEMP"] = os.environ["TMP"] = str(root)
     tempfile.tempdir = str(root)
     return root
 
 
+# 会话结束时的还原基线：必须在 `_pin_scratch_root()` 改写之前取，否则
+# 记下的是重定向后的值，unconfigure 里的还原只是把同一个值再写一遍。
+_ORIGINAL_TEMP_ENV = {name: os.environ.get(name) for name in ("TEMP", "TMP")}
+_ORIGINAL_TEMPDIR = tempfile.tempdir
+# 重定向没生效时的原因，留给 unconfigure 报告（导入期的 print 会被捕获丢弃）。
+_SCRATCH_SKIP_REASON: str | None = None
 PINNED_SCRATCH_ROOT = _pin_scratch_root()
 
 
@@ -109,11 +130,6 @@ def _watchdog_seconds() -> float:
         return DEFAULT_WATCHDOG_S
 
 
-@pytest.fixture
-def anyio_backend() -> str:
-    return "asyncio"
-
-
 def pytest_configure(config: pytest.Config) -> None:
     seconds = _watchdog_seconds()
     if seconds <= 0:
@@ -129,7 +145,16 @@ def pytest_unconfigure(config: pytest.Config) -> None:
     if handle is not None:
         faulthandler.cancel_dump_traceback_later()
         handle.close()
+    if _SCRATCH_SKIP_REASON is not None:
+        print(f"SCRATCH_REDIRECT_SKIPPED: {_SCRATCH_SKIP_REASON}")
     _check_for_surviving_temp_probes()
+    # 探针重定向随会话结束还原；tempfile.tempdir 恢复到导入前的值。
+    for name, original in _ORIGINAL_TEMP_ENV.items():
+        if original is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = original
+    tempfile.tempdir = _ORIGINAL_TEMPDIR
 
 
 def _check_for_surviving_temp_probes() -> None:
@@ -252,12 +277,29 @@ def pytest_runtest_protocol(item, nextitem):  # noqa: ANN001, ANN201
         faulthandler.dump_traceback_later(seconds, repeat=True, file=handle)
 
         def _deadline() -> None:
+            # 先停掉 repeat dump，再写任何东西。repeat 的内部线程与本定时器在
+            # 同一时刻（2 x seconds）被调度：一个不带 GIL 直接写 fd，一个带着
+            # GIL 走 TextIOWrapper 写同一份文件，两条线程并发写同一个文件
+            # 在 Windows 上实测以 0xC0000005 访问冲突收场（全量套件负载下
+            # 两次、单跑十二次零失败）。cancel 会等内部线程退完，写者只剩
+            # 本定时器一个；4 秒那次 dump 不受影响，照常留下证据。
+            #
+            # 这一步与下面三段同一条纪律：它通往 os._exit，抛出去或卡住都会让
+            # 本门以「永不返回」的方式失败，而这是本模块明确排除的失败方式。
+            try:
+                faulthandler.cancel_dump_traceback_later()
+            except Exception:  # noqa: BLE001 - 下面三段照走
+                pass
             # Runs on the timer thread, after pytest has redirected both
             # `sys.stderr` and fd 2 to its capture files -- measured: writing to
             # either produces nothing the caller can see, because `os._exit`
             # skips the flush. So the FILE is the report, and it is the one
             # channel that survives a killed run (the reason this module writes
             # dumps to a file in the first place).
+            #
+            # 三段各自兜底：marker 写不进也要 dump，dump 崩了也要在 fd 2 上
+            # 留一句——不能因为第一段失败就把后面「为什么没有 dump」的说明
+            # 全部跳掉。
             try:
                 handle.write(
                     f"\n# HARD DEADLINE after {seconds * 2:g}s in {item.nodeid}\n"
@@ -265,9 +307,12 @@ def pytest_runtest_protocol(item, nextitem):  # noqa: ANN001, ANN201
                     f"# exit code: {EXIT_WATCHDOG}\n"
                 )
                 handle.flush()
+            except Exception:  # noqa: BLE001 - 下一段照走
+                pass
+            try:
                 faulthandler.dump_traceback(file=handle)
                 handle.flush()
-            except Exception:  # noqa: BLE001 - the exit below is the point
+            except Exception:  # noqa: BLE001 - 下一段照走
                 pass
             # Best effort: reach the real terminal if this process still owns one.
             # Harmless when it does not (captured runs), which is the common case.
@@ -283,6 +328,9 @@ def pytest_runtest_protocol(item, nextitem):  # noqa: ANN001, ANN201
                     break
                 except OSError:
                     continue
+            # os._exit 跳过 pytest_unconfigure：硬退出的这次运行不做残留探针
+            # 报告，也不关 handle。这是有意为之——超时进程的当务之急是终止，
+            # 证据（dump 文件）已经在上面写完。
             os._exit(EXIT_WATCHDOG)
 
         timer = threading.Timer(seconds * 2, _deadline)

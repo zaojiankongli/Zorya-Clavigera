@@ -84,7 +84,7 @@ async def test_seq_starts_at_one_and_is_monotonic(engine) -> None:
     assert ctx.event_seq == 0, "还没发过事件时是 0"
     seen: list[int] = []
     for _ in range(3):
-        await ctx.emit("test.ping", {})
+        await ctx.emit("voice.state", {})
         seen.append(ctx.event_seq)
     assert seen == [1, 2, 3]
     assert seen[0] != 0, "第一个事件的 seq 不能是 0——那正是修复前的取值"
@@ -95,8 +95,8 @@ async def test_seq_advances_even_with_no_listeners(engine) -> None:
     """A number that only moves when watched gives the same event two numbers."""
 
     ctx = _ctx(engine)
-    await ctx.emit("test.ping", {})
-    await ctx.emit("test.ping", {})
+    await ctx.emit("voice.state", {})
+    await ctx.emit("voice.state", {})
     assert ctx.event_seq == 2
 
 
@@ -110,12 +110,12 @@ async def test_every_window_sees_the_same_seq_for_the_same_event(engine) -> None
         first_ctx, first_ws, _ = _open(client)
         second_ctx, second_ws, _ = _open(client)
         try:
-            await ctx.emit("test.shared", {"n": 1})
+            await ctx.emit("voice.state", {"n": 1})
             a = first_ws.receive_json()
             b = second_ws.receive_json()
             assert a["seq"] == b["seq"] != 0
             assert a["seq"] == 1, "第一个事件对所有窗口都是 1"
-            await ctx.emit("test.shared", {"n": 2})
+            await ctx.emit("voice.state", {"n": 2})
             assert first_ws.receive_json()["seq"] == 2
             assert second_ws.receive_json()["seq"] == 2
         finally:
@@ -132,14 +132,14 @@ async def test_a_window_that_missed_an_event_can_see_the_gap(engine) -> None:
     with client:
         early_ctx, early_ws, _ = _open(client)
         try:
-            await ctx.emit("test.e", {"n": 1})
+            await ctx.emit("voice.state", {"n": 1})
             assert early_ws.receive_json()["seq"] == 1
         finally:
             early_ctx.__exit__(None, None, None)
 
         # Nobody is connected while these happen.
-        await ctx.emit("test.e", {"n": 2})
-        await ctx.emit("test.e", {"n": 3})
+        await ctx.emit("voice.state", {"n": 2})
+        await ctx.emit("voice.state", {"n": 3})
 
         late_ctx, late_ws, ack = _open(client)
         try:
@@ -147,7 +147,7 @@ async def test_a_window_that_missed_an_event_can_see_the_gap(engine) -> None:
             assert ack["payload"]["event_seq"] == 3
             # ...and the next event it receives is 4, so 2 and 3 are visibly
             # absent rather than silently skipped.
-            await ctx.emit("test.e", {"n": 4})
+            await ctx.emit("voice.state", {"n": 4})
             assert late_ws.receive_json()["seq"] == 4
         finally:
             late_ctx.__exit__(None, None, None)
@@ -162,7 +162,7 @@ async def test_seq_is_on_the_envelope_not_duplicated_in_the_payload(engine) -> N
     with client:
         ws_ctx, ws, _ = _open(client)
         try:
-            await ctx.emit("test.payload", {"value": 7})
+            await ctx.emit("voice.state", {"value": 7})
             event = ws.receive_json()
             assert event["seq"] == 1
             assert "seq" not in event["payload"], "payload 里不该有第二份 seq"
@@ -177,7 +177,7 @@ async def test_seq_is_on_the_envelope_not_duplicated_in_the_payload(engine) -> N
 @pytest.mark.asyncio
 async def test_hello_carries_boot_id_and_the_counter_position(engine) -> None:
     ctx = _ctx(engine)
-    await ctx.emit("test.before_connect", {})
+    await ctx.emit("voice.state", {})
     client = TestClient(create_ipc_app(ctx))
     with client:
         ws_ctx, ws, ack = _open(client)
@@ -196,7 +196,7 @@ async def test_two_cores_have_different_boot_ids_and_counters(engine) -> None:
     first = _ctx(engine)
     second = _ctx(engine)
     assert first.boot_id != second.boot_id
-    await first.emit("test.ping", {})
+    await first.emit("voice.state", {})
     assert first.event_seq == 1
     assert second.event_seq == 0, "新进程从 0 开始，所以旧的高 seq 意味着重启"
 
@@ -230,7 +230,7 @@ async def test_the_hello_command_also_reports_it(engine) -> None:
     from sora.ipc.server import handle_command
     from sora.protocol.messages import CommandType, Envelope
 
-    await ctx.emit("test.ping", {})
+    await ctx.emit("voice.state", {})
     reply = await handle_command(ctx, Envelope(type=CommandType.HELLO, payload={}))
     assert reply.payload["event_seq"] == 1
     assert reply.payload["boot_id"] == ctx.boot_id
@@ -253,7 +253,7 @@ async def test_a_command_reply_is_not_a_broadcast_and_does_not_consume_a_seq(
     before = ctx.event_seq
     await handle_command(ctx, Envelope(type=CommandType.HEALTH_GET, payload={}))
     assert ctx.event_seq == before, "命令回复不推进广播计数"
-    await ctx.emit("test.ping", {})
+    await ctx.emit("voice.state", {})
     assert ctx.event_seq == before + 1
 
 

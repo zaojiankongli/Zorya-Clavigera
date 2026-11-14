@@ -139,6 +139,12 @@ DEFAULT_RUNTIME_STAGE_REGISTRY = RuntimeStageRegistry.from_specs(
             "embed, rank, and fuse the bounded vector candidate scope",
         ),
         RuntimeStageSpec(
+            "retrieval.triggers",
+            55,
+            "retrieval",
+            "match recent dialogue keywords against active facts",
+        ),
+        RuntimeStageSpec(
             "context.auxiliary",
             60,
             "context",
@@ -266,6 +272,7 @@ class RuntimeTimingRecorder:
         self._run_id = run_id
         self._model_profile = model_profile
         self._context_profile_id: str | None = None
+        self._sp_base_digest: str = ""
         self._closed = False
         self._cached_trace: dict[str, Any] | None = None
 
@@ -316,6 +323,24 @@ class RuntimeTimingRecorder:
         if profile_id is not None and not profile_id.strip():
             raise ValueError("runtime context profile ids must be non-empty")
         self._context_profile_id = profile_id
+
+    def set_stable_prefix_digest(self, digest: str) -> None:
+        """Record the sha256 of the stable prefix this turn sent.
+
+        A digest, never the prefix: traces are published content-free and the
+        persona text must not become recoverable from one. Read back through
+        the ``sp_base_digest`` attribute by the turn-end publisher, so the
+        observation bus can compare two turns' prefixes without either of the
+        prefixes itself travelling anywhere.
+        """
+
+        if not digest.strip():
+            raise ValueError("a stable prefix digest must be non-empty")
+        self._sp_base_digest = digest
+
+    @property
+    def sp_base_digest(self) -> str:
+        return self._sp_base_digest
 
     def bind_run_id(self, run_id: str) -> None:
         """Bind the database run after the preparation stage creates it."""

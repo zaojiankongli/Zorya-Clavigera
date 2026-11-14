@@ -297,9 +297,15 @@ async def invalidate_projections(
     for episode_id, evidence_id in episodes:
         if evidence_id in invalid_refs:
             invalid_refs.add(episode_id)
+            # 与项目经历那条失效路径（_invalidate_shared_project_projections）
+            # 保持同一形状：派生文本与闭包状态一起清空，否则被遗忘的证据摘要
+            # 仍留在 subjective_summary 列里。
             await conn.execute(
                 text("""
-                UPDATE episodes SET status = 'invalidated', summary = '' WHERE id = :id
+                UPDATE episodes
+                SET status = 'invalidated', summary = '',
+                    subjective_summary = '', closure_state = 'invalidated'
+                WHERE id = :id
             """),
                 {"id": episode_id},
             )
@@ -547,6 +553,24 @@ async def invalidate_assertions(
             text("""
                 UPDATE assertion_salience SET status = 'invalidated'
                 WHERE assertion_id IN :ids AND status = 'active'
+            """).bindparams(bindparam("ids", expanding=True)),
+            {"ids": sorted(affected)},
+        )
+
+    # 加固计数是纯派生行：断言被遗忘即删除，重新学习从新的计数开始。
+    stats_table = (
+        await conn.execute(
+            text(
+                "SELECT 1 FROM sqlite_master WHERE type = 'table'"
+                " AND name = 'assertion_retrieval_stats'"
+            )
+        )
+    ).first()
+    if stats_table and affected:
+        await conn.execute(
+            text("""
+                DELETE FROM assertion_retrieval_stats
+                WHERE assertion_id IN :ids
             """).bindparams(bindparam("ids", expanding=True)),
             {"ids": sorted(affected)},
         )

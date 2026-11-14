@@ -14,7 +14,16 @@ from sora.cognition.candidate_scope import (
     VectorCandidateHit,
     VectorCandidateScope,
 )
-from sora.cognition.retrieval import encode_fact_for_embedding, facts_for_query
+from sora.cognition.query_safety import classify_query_safety
+from sora.cognition.retrieval import (  # noqa: SLF001 - the shared eligibility filters
+    _ANSWERABLE,
+    _HISTORICAL,
+    VECTOR_ABSTAIN_MIN_COSINE,
+    _parse_query,
+    _time_scope,
+    encode_fact_for_embedding,
+    facts_for_query,
+)
 from sora.cognition.store import CognitionStore
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.vector_math import cosine_similarity as _cosine
@@ -35,6 +44,37 @@ def _unpack_f32(blob: bytes) -> list[float]:
 
 
 QueryVectorFactory = Callable[[], Awaitable[list[float] | None]]
+
+#: 一次嵌入失败后的退避：attempts=1/2/3/4/5 依次等 ``BASE``、``2*BASE``、
+#: ``4*BASE``、``8*BASE``、``16*BASE``，attempts ≥ 6 直接触顶 ``CEILING``
+#: （SQL 里的 CASE 与此处必须同改）。没有退避时，一个坏网关会让每一轮
+#: 都重新去撞同一个失败——每回合一次网络往返，而 outbox 行的
+#: ``attempts`` 永远停在 0。
+RETRY_BASE_SECONDS = 30.0
+RETRY_CEILING_SECONDS = 3600.0
+
+#: 独立向量召回一次最多扫描多少条活跃缓存。上限存在的意义是内存与延迟：一次
+#: 余弦计算是纯 Python，没有上限时一个用了两年的库会在每一轮把全部缓存扫一遍。
+ACTIVE_SPACE_SCAN_LIMIT = 400
+
+#: 一次 cache hole 扫描最多排队多少条。这个查询在每次 catch_up 顶部执行；首次
+#: 接上 provider（或宽度变化把全部向量置空）时缓存可能整片是洞，逐条入队会把
+#: 单个回合拖成 N 次小事务。剩下的洞由下一轮接上。
+_CACHE_HOLE_BATCH = 200
+
+
+class _CachedFact:
+    """The six fields facts_for_query reads, projected from one cache row."""
+
+    __slots__ = ("id", "subject", "predicate", "object", "status", "created_at")
+
+    def __init__(self, row: Any) -> None:
+        self.id = row[0]
+        self.subject = row[1]
+        self.predicate = row[2]
+        self.object = row[3]
+        self.status = row[4]
+        self.created_at = row[5]
 
 
 class EmbeddingIndexStore:
@@ -97,8 +137,10 @@ class EmbeddingIndexStore:
         dim = await self._provider_vector_dim()
         if dim is None:
             return
-        self._dim_probed = True
+        # 先写库再置位：写在失败时下一次回合还会再试一次。置位在前的话，一次
+        # 写失败就把本进程的校正机会用掉，宽度停在占位值、余弦恒为 0。
         changed = await self._sync_space_dim(space_id=space_id, dim=dim)
+        self._dim_probed = True
         if changed:
             # Null before the drain so its null-cache-hole pass re-queues these
             # rows: it runs at the top of the drain, so nulling afterwards would
@@ -159,11 +201,13 @@ class EmbeddingIndexStore:
                 gen = 1
             else:
                 gen = int(row[3])
+        # 行已存在时报库里的值：调用方传的 model_id/dim 可能还是启动时的占位
+        # 默认（dim=8），真实宽度由 _sync_space_dim 之后才写进去。
         return {
             "space_id": space_id,
-            "model_id": model_id,
-            "dim": dim,
-            "distance": distance,
+            "model_id": str(row[0]) if row is not None else model_id,
+            "dim": int(row[1]) if row is not None else dim,
+            "distance": str(row[2]) if row is not None else distance,
             "generation": gen,
         }
 
@@ -317,6 +361,12 @@ class EmbeddingIndexStore:
         assertion revision. Without the revision arm a fact that changed after
         its vector was written kept that vector forever: nothing else re-queues
         a row whose vector is non-null.
+
+        One batch per call, capped at ``_CACHE_HOLE_BATCH``. This runs at the top
+        of every ``catch_up``, and a first provider handshake (or a width change
+        that nulls every vector) can leave the whole cache holed -- queueing it
+        row by row would pay one write transaction per fact on a single turn. The
+        next turn picks up where this one stopped.
         """
         async with self._engine.connect() as conn:
             space = (
@@ -343,9 +393,10 @@ class EmbeddingIndexStore:
                             WHERE o.space_id = :sid AND o.target_id = c.target_id
                               AND o.state = 'pending' AND o.op = 'upsert'
                           )
+                        LIMIT :lim
                         """
                     ),
-                    {"sid": space_id, "g": int(space[0])},
+                    {"sid": space_id, "g": int(space[0]), "lim": _CACHE_HOLE_BATCH},
                 )
             ).all()
         for row in rows:
@@ -365,7 +416,8 @@ class EmbeddingIndexStore:
         """
         need: list[str] = []
         seen: set[str] = set()
-        for _oid, _gen, op, tt, tid, payload in rows:
+        for row in rows:
+            _oid, _gen, op, tt, tid, payload, _attempts = row
             if op != "upsert" or payload or tt != "assertion" or tid in seen:
                 continue
             seen.add(tid)
@@ -415,6 +467,7 @@ class EmbeddingIndexStore:
         space_id: str = "assertions-v1",
         limit: int = 50,
         _ops: tuple[str, ...] | None = None,
+        _ignore_backoff: bool = False,
     ) -> dict[str, Any]:
         """Process pending ops into embedding_cache (local derived index).
 
@@ -424,19 +477,40 @@ class EmbeddingIndexStore:
 
         ``_ops`` restricts the batch to specific outbox ops; ``rebuild_index`` uses
         it so its 追平 drain settles upserts without consuming pending deletes,
-        which the switch transaction owns. The return keys stay exactly
-        ``processed / skipped / failed``.
+        which the switch transaction owns. ``_ignore_backoff``（也是给
+        ``rebuild_index`` 的）：追平只有 20 轮机会，退避窗口会让首轮失败的行
+        整轮跳过、以 NULL 占位进影子代；重建期间强制重试，失败仍按原路记账。
+        The return keys stay exactly ``processed / skipped / failed``.
         """
         processed = 0
         skipped = 0
         failed = 0
         if self._embedding_enabled():
             await self._enqueue_null_cache_rows(space_id)
+        # 退避（Super-agent Effects 借题）：一次嵌入失败的行不是立刻重试，
+        # 而是按 30s、1m、2m… 退到 1 小时。没有退避时，一个挂掉的网关会让
+        # 每一回合都重新撞同一个失败，而 outbox 行的 attempts 永远停在 0。
+        # 退避窗口随 attempts 增长；成功写回时 attempts 归零。
         query = (
-            "SELECT outbox_id, generation, op, target_type, target_id, payload "
+            "SELECT outbox_id, generation, op, target_type, target_id, payload, attempts "
             "FROM index_outbox WHERE space_id = :sid AND state = 'pending' "
+            "AND (attempts = 0 OR :ignore_backoff OR"
+            "     (julianday(:now) - julianday(updated_at)) * 86400.0 "
+            "  >= CASE WHEN attempts <= 1 THEN :base"
+            "          WHEN attempts = 2 THEN :base * 2"
+            "          WHEN attempts = 3 THEN :base * 4"
+            "          WHEN attempts = 4 THEN :base * 8"
+            "          WHEN attempts = 5 THEN :base * 16"
+            "          ELSE :ceiling END) "
         )
-        params: dict[str, Any] = {"sid": space_id, "lim": limit}
+        params: dict[str, Any] = {
+            "sid": space_id,
+            "lim": limit,
+            "now": _utc_now(),
+            "base": RETRY_BASE_SECONDS,
+            "ceiling": RETRY_CEILING_SECONDS,
+            "ignore_backoff": _ignore_backoff,
+        }
         if _ops:
             query += "AND op IN :ops "
             params["ops"] = list(_ops)
@@ -467,8 +541,10 @@ class EmbeddingIndexStore:
                     {"id": space_id},
                 )
             ).scalar_one_or_none()
+            # 这一批里没拿到向量的行：留 pending，attempts+1，退避窗口随之增长。
+            retry_ids: list[str] = []
             for row in rows:
-                oid, gen, op, tt, tid, payload = row
+                oid, gen, op, tt, tid, payload, _attempts = row
                 if space_gen is None or int(space_gen) != int(gen):
                     await conn.execute(
                         text(
@@ -532,6 +608,10 @@ class EmbeddingIndexStore:
                     elif self._embedding_enabled():
                         vector = vectors.get(tid)
                         if not vector:
+                            # 向量没拿到：留 pending 并记一次失败，下一轮在退避
+                            # 窗口之后再试。以前这里直接 continue，行永远停在
+                            # pending、attempts 永远是 0。
+                            retry_ids.append(str(oid))
                             continue
                         blob = pack_f32(vector)
                         # The vector was computed outside this transaction. If the
@@ -569,12 +649,25 @@ class EmbeddingIndexStore:
                     )
                 await conn.execute(
                     text(
-                        "UPDATE index_outbox SET state = 'done', updated_at = :ts "
-                        "WHERE outbox_id = :id"
+                        "UPDATE index_outbox SET state = 'done', attempts = 0, "
+                        "last_error = NULL, updated_at = :ts "
+                        "WHERE outbox_id = :id AND state = 'pending'"
                     ),
                     {"id": oid, "ts": _utc_now()},
                 )
                 processed += 1
+            for oid in retry_ids:
+                # AND state = 'pending'：另一条 drain（IPC 的 rebuild 追平与回合
+                # catch_up 可以同时进来）已经把行置为 done 时，这一条不该再累加
+                # attempts 并刷新 updated_at——那会让退避档位莫名跳变。
+                await conn.execute(
+                    text(
+                        "UPDATE index_outbox SET attempts = attempts + 1, "
+                        "last_error = :err, updated_at = :ts "
+                        "WHERE outbox_id = :id AND state = 'pending'"
+                    ),
+                    {"id": oid, "err": "embedding_unavailable", "ts": _utc_now()},
+                )
             # Water-level: the confirmed cursor is the highest rowid this space's
             # done outbox rows reach, not a timestamp. A timestamp cannot say
             # "everything up to here is settled"; a rowid can. Only move the
@@ -638,7 +731,9 @@ class EmbeddingIndexStore:
         drained = 0
         if self._embedding_enabled():
             for _round in range(20):
-                settle = await self.drain_outbox(space_id=space_id, _ops=("upsert",))
+                settle = await self.drain_outbox(
+                    space_id=space_id, _ops=("upsert",), _ignore_backoff=True
+                )
                 drained += int(settle["processed"])
                 if not settle["processed"]:
                     break
@@ -822,6 +917,13 @@ class EmbeddingIndexStore:
                 ),
                 {"ts": now, "sid": space_id, "old": old_gen},
             )
+            # 旧代缓存整体作废：切换后没有任何读面会再看它（向量召回只读当前
+            # generation），留着只会随每次重建线性增长一份。切换与删除在同一个
+            # 事务里，所以不存在「已切换但旧代还在」的中间态。
+            await conn.execute(
+                text("DELETE FROM embedding_cache WHERE space_id = :sid AND generation = :old"),
+                {"sid": space_id, "old": old_gen},
+            )
             await conn.execute(
                 text(
                     "UPDATE embedding_spaces SET generation = :g, status = 'active' "
@@ -902,15 +1004,18 @@ class EmbeddingIndexStore:
         query_vector: list[float] | None = None,
         query_vector_factory: QueryVectorFactory | None = None,
     ) -> tuple[VectorCandidateHit, ...]:
-        """Order cached vectors inside an explicit primary-candidate scope.
+        """Order cached vectors inside an explicit scope, or over the active space.
 
-        Embedding may reorder those facts. It cannot add a superseded row to a
-        current question, answer "earliest" with the newest fact, or fill an
-        empty abstain. This reads stored vectors only and does not call a provider.
-        Ranking uses ``query_vector``; the query text still applies time and
-        predicate rules. ``allowed_ids`` is retained for compatibility, but is
-        converted to the same bounded scope and can never widen the lexical
-        top-k boundary.
+        Embedding may reorder the facts a lexical route already approved. It cannot
+        add a superseded row to a current question, answer "earliest" with the newest
+        fact, or fill an empty abstain. This reads stored vectors only and does not
+        call a provider. Ranking uses ``query_vector``; the query text still applies
+        time and predicate rules. ``allowed_ids`` is retained for compatibility, but
+        is converted to the same bounded scope and can never widen the lexical top-k
+        boundary. An active_space scope is the declared exception: it owns no lexical
+        window, so its own SQL carries the answerability filter and narrows the
+        predicate and subject the question named. No Python-side eligibility pass
+        runs after this statement: the SQL is the whole gate.
         """
         from sora.config import PROVIDER_STATUS
 
@@ -920,6 +1025,13 @@ class EmbeddingIndexStore:
             raise ValueError("pass query_vector or query_vector_factory, not both")
         if candidate_scope is not None and allowed_ids is not None:
             raise ValueError("pass candidate_scope or allowed_ids, not both")
+        if candidate_scope is not None and candidate_scope.source == "active_space":
+            return await self._active_space_hits(
+                query,
+                candidate_scope,
+                query_vector=query_vector,
+                query_vector_factory=query_vector_factory,
+            )
         if candidate_scope is None:
             candidate_scope = VectorCandidateScope.lexical_top_k(
                 allowed_ids or (), limit=limit
@@ -956,17 +1068,6 @@ class EmbeddingIndexStore:
                     {"g": int(space[0]), "ids": allowed},
                 )
             ).all()
-        class _CachedFact:
-            __slots__ = ("id", "subject", "predicate", "object", "status", "created_at")
-
-            def __init__(self, row: Any) -> None:
-                self.id = row[0]
-                self.subject = row[1]
-                self.predicate = row[2]
-                self.object = row[3]
-                self.status = row[4]
-                self.created_at = row[5]
-
         permitted = facts_for_query(query, [_CachedFact(row) for row in rows])
         if not permitted:
             return ()
@@ -994,6 +1095,95 @@ class EmbeddingIndexStore:
             for index, (row, score) in enumerate(
                 ranked_with_scores[: candidate_scope.limit], start=1
             )
+        )
+
+    async def _active_space_hits(
+        self,
+        query: str,
+        scope: VectorCandidateScope,
+        *,
+        query_vector: list[float] | None,
+        query_vector_factory: QueryVectorFactory | None,
+    ) -> tuple[VectorCandidateHit, ...]:
+        """Rank the active cache for a question the lexical route could not answer.
+
+        Eligibility stays where it lives. The SQL carries the same answerability
+        filter the lexical routes use (live source, no tombstone, no deleted key),
+        and an earliest-value question may also read superseded rows -- the exact
+        pair _ANSWERABLE and _HISTORICAL define. A question that names a declared
+        category is narrowed to that predicate (and subject) inside the same
+        statement, so a paraphrase inside a known slot is reachable without
+        widening the slot itself.
+
+        Only the ORDER inside that permitted set comes from cosine. One shape is
+        refused: a question that names a concrete object ("我喜欢猫吗"). Its answer
+        depends on object equality, which a similarity score cannot establish, so
+        the lexical route keeps owning it.
+        """
+
+        if classify_query_safety(query) is not None:
+            return ()
+        parsed = _parse_query(query)
+        if parsed.predicate is not None and not parsed.predicate_only:
+            return ()
+        time_scope = _time_scope(query)
+        answerable = _HISTORICAL if time_scope.earliest else _ANSWERABLE
+        params: dict[str, object] = {"scan": ACTIVE_SPACE_SCAN_LIMIT}
+        narrowing = ""
+        if parsed.predicate is not None:
+            narrowing = " AND a.predicate = :predicate"
+            params["predicate"] = parsed.predicate
+            if parsed.subject is not None:
+                narrowing += " AND a.subject = :subject"
+                params["subject"] = parsed.subject
+
+        async with self._engine.connect() as conn:
+            space = (
+                await conn.execute(
+                    text(
+                        "SELECT generation FROM embedding_spaces "
+                        "WHERE space_id = 'assertions-v1' AND status = 'active'"
+                    )
+                )
+            ).first()
+            if space is None:
+                return ()
+            rows = (
+                await conn.execute(
+                    text(
+                        f"""
+                        SELECT a.id, a.subject, a.predicate, a.object, a.status,
+                               a.created_at, c.vector, c.source_revision
+                        FROM embedding_cache c
+                        JOIN assertions a ON a.id = c.target_id
+                        WHERE c.space_id = 'assertions-v1' AND c.generation = :g
+                          AND c.target_type = 'assertion' AND c.vector IS NOT NULL
+                          AND c.source_revision = a.revision
+                          AND {answerable}{narrowing}
+                        ORDER BY a.rowid {"ASC" if time_scope.earliest else "DESC"}
+                        LIMIT :scan
+                        """
+                    ),
+                    {"g": int(space[0]), **params},
+                )
+            ).all()
+        permitted_rows = rows
+        if query_vector is None and query_vector_factory is not None:
+            query_vector = await query_vector_factory()
+        if query_vector is None:
+            # 没有查询向量就没有排序依据；这里没有词面名次可以退回，所以空读。
+            return ()
+        scored = [
+            (row, _cosine(_unpack_f32(row[6]), query_vector))
+            for row in permitted_rows
+        ]
+        scored = [item for item in scored if item[1] >= VECTOR_ABSTAIN_MIN_COSINE]
+        scored.sort(key=lambda item: (-item[1], item[0][0]))
+        return tuple(
+            VectorCandidateHit(
+                row[0], rank=index, score=score, source_revision=int(row[7])
+            )
+            for index, (row, score) in enumerate(scored[: scope.limit], start=1)
         )
 
     async def enqueue_from_assertion(self, assertion_id: str) -> str | None:
@@ -1126,6 +1316,27 @@ class EmbeddingIndexStore:
                     {"id": space_id},
                 )
             ).first()
+            # 退避读数：失败过的行有几条、最久等了多少次、最近一次的错误。
+            # 没有这两列时，「卡在 pending」与「正在退避」从外面看一样。
+            retrying = (
+                await conn.execute(
+                    text(
+                        "SELECT COUNT(*), COALESCE(MAX(attempts), 0) FROM index_outbox "
+                        "WHERE space_id = :id AND state = 'pending' AND attempts > 0"
+                    ),
+                    {"id": space_id},
+                )
+            ).first()
+            last_error = (
+                await conn.execute(
+                    text(
+                        "SELECT last_error FROM index_outbox "
+                        "WHERE space_id = :id AND state = 'pending' AND last_error IS NOT NULL "
+                        "ORDER BY attempts DESC, updated_at DESC LIMIT 1"
+                    ),
+                    {"id": space_id},
+                )
+            ).scalar_one_or_none()
         return {
             "space_id": space_id,
             "generation": int(space[0]) if space else None,
@@ -1137,4 +1348,7 @@ class EmbeddingIndexStore:
             # drain or rebuild has ever settled a row for this space.
             "confirmed_generation": int(progress[0]) if progress else None,
             "confirmed_cursor": None if not progress else progress[1],
+            "retrying_outbox": int(retrying[0]) if retrying else 0,
+            "max_attempts": int(retrying[1]) if retrying else 0,
+            "last_outbox_error": last_error,
         }

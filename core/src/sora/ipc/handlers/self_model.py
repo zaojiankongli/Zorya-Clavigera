@@ -25,8 +25,9 @@ async def emotion_get(ctx: Any, envelope: Envelope) -> Envelope:
     episodes = await ctx.emotion.recent_emotions()
     mood = await ctx.emotion.current_mood()
     from sora.cognition.emotion import presentation_from_mood
-    from sora.presence.mood_vocab import mood_if_current
+    from sora.presence.mood_vocab import mood_if_current, mood_weather
 
+    suggested = presentation_from_mood(mood_if_current(mood))
     return make_conversation_event(
         "emotion.state",
         {
@@ -35,7 +36,10 @@ async def emotion_get(ctx: Any, envelope: Envelope) -> Envelope:
             # see it as stored. The suggestion below is the "now"-shaped half, so it
             # is the one that must go quiet when the row is old (P-338).
             "mood": mood,
-            "suggested_presentation": presentation_from_mood(mood_if_current(mood)),
+            "suggested_presentation": suggested,
+            # 三档天气（Starlit 借题）：与 suggested_presentation 同一个「现在」
+            # 判定，陈旧行两者一起安静。
+            "weather": mood_weather(suggested),
         },
     )
 

@@ -3,25 +3,48 @@ from __future__ import annotations
 from dataclasses import asdict, dataclass, field, replace
 from typing import Any
 
-from pydantic import BaseModel
+#: 语义表情词表。这是 Core 说的话，渲染层负责翻译成具体模型参数；词表比任何
+#: 一个渲染器支持的项更多，缺项由渲染层退到中性，不允许静默变成空值。
+EMOTIONS = frozenset(
+    {
+        "neutral",
+        "happy",
+        "sad",
+        "surprised",
+        "thinking",
+        "listening",
+        # R6：直播里最常出现、旧词表说不出来的四种状态。
+        "excited",
+        "amused",
+        "confused",
+        "embarrassed",
+    }
+)
+EXPRESSIONS = frozenset(
+    {"neutral", "smile", "blink", "frown", "wide_eyes", "laugh", "pout", "blush"}
+)
+MOTIONS = frozenset({"idle", "nod", "shake", "wave", "tilt", "shrug"})
 
-EMOTIONS = frozenset({"neutral", "happy", "sad", "surprised", "thinking", "listening"})
-EXPRESSIONS = frozenset({"neutral", "smile", "blink", "frown", "wide_eyes"})
-MOTIONS = frozenset({"idle", "nod", "shake", "wave"})
+
+def _number(value: Any, name: str) -> float:
+    """把一个载荷值变成数字，或用 ValueError 说清楚哪里不对。
+
+    调用方（presentation.set）只捕 ValueError；让 TypeError/AttributeError 冒出去
+    会变成未处理错误，而不是一条 presentation_error。
+    """
+
+    if isinstance(value, bool) or not isinstance(value, (int, float, str)):
+        raise ValueError(f"{name} must be a number")
+    try:
+        return float(value)
+    except (TypeError, ValueError) as exc:
+        raise ValueError(f"{name} must be a number") from exc
 
 
-class Gaze(BaseModel):
-    x: float = 0.0
-    y: float = 0.0
-
-
-class LipSync(BaseModel):
-    active: bool = False
-    level: float = 0.0
-
-
-class ListenState(BaseModel):
-    active: bool = False
+def _object(value: Any, name: str) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise ValueError(f"{name} must be an object")
+    return value
 
 
 @dataclass(slots=True)
@@ -49,20 +72,21 @@ class PresentationState:
             raise ValueError(f"unknown motion {motion}")
         gaze = dict(self.gaze)
         if "gaze" in patch and patch["gaze"] is not None:
-            g = patch["gaze"]
-            gaze["x"] = float(g.get("x", gaze["x"]))
-            gaze["y"] = float(g.get("y", gaze["y"]))
+            g = _object(patch["gaze"], "gaze")
+            gaze["x"] = _number(g.get("x", gaze["x"]), "gaze.x")
+            gaze["y"] = _number(g.get("y", gaze["y"]), "gaze.y")
             gaze["x"] = max(-1.0, min(1.0, gaze["x"]))
             gaze["y"] = max(-1.0, min(1.0, gaze["y"]))
         lip = dict(self.lip_sync)
         if "lip_sync" in patch and patch["lip_sync"] is not None:
-            ls = patch["lip_sync"]
+            ls = _object(patch["lip_sync"], "lip_sync")
             lip["active"] = bool(ls.get("active", lip["active"]))
-            level = float(ls.get("level", lip["level"]))
+            level = _number(ls.get("level", lip["level"]), "lip_sync.level")
             lip["level"] = max(0.0, min(1.0, level))
         listen = dict(self.listen)
         if "listen" in patch and patch["listen"] is not None:
-            listen["active"] = bool(patch["listen"].get("active", listen["active"]))
+            ls_state = _object(patch["listen"], "listen")
+            listen["active"] = bool(ls_state.get("active", listen["active"]))
         return replace(
             self,
             emotion=emotion,

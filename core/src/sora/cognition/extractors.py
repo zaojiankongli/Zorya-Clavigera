@@ -32,7 +32,7 @@ from sora.cognition.encoding import (
     residual_span,
     unclaimed_clauses,
 )
-from sora.cognition.predicates import MULTI_VALUED_PREDICATES
+from sora.cognition.predicates import MULTI_VALUED_PREDICATES, VERB_PHRASE_PREDICATES
 from sora.cognition.retrieval import _PREDICATE_EMBED  # noqa: SLF001 - the declared inventory
 from sora.cognition.salience import extract_importance_signal
 from sora.ports.embedding import EmbeddingClient
@@ -195,6 +195,143 @@ class SemanticClauseStrategy:
             )
         return proposals
 
+#: 决策模型给出谓语概率的下限。与查询改写的门槛同值：低于它说明模型自己在几个
+#: 谓语之间犹豫，而记错一条事实比少记一条贵。
+STRUCTURED_MIN_PROBABILITY = 0.6
+#: 结构化抽取的置信度上限。低于规则表的 1.0，所以规则事实永远排在它前面。
+STRUCTURED_CONFIDENCE_CEILING = 0.85
+
+
+class StructuredModelClauseStrategy:
+    """Ask the configured decision model which declared predicate a clause states.
+
+    Same seam and same guards as the semantic strategy: it only sees clauses the
+    rule table abstained on (already screened for reports, questions, hypotheses and
+    fiction), it may only name a declared multi-valued predicate, and its proposal
+    sits below the rule table's confidence. A single-valued slot is never filled from
+    here -- name and lives_in are claims only the user's own words may set.
+
+    Zero Provider is structural: no decision model means the factory returns None and
+    this class is never constructed, so an unconfigured install cannot call anything.
+    """
+
+    name = "structured_model"
+    requires_provider = True
+
+    def __init__(
+        self,
+        decision: Any,
+        *,
+        min_probability: float = STRUCTURED_MIN_PROBABILITY,
+        confidence_ceiling: float = STRUCTURED_CONFIDENCE_CEILING,
+    ) -> None:
+        if not 0 < min_probability <= 1:
+            raise ValueError("min_probability must be in (0, 1]")
+        self._decision = decision
+        self._min_probability = min_probability
+        self._ceiling = confidence_ceiling
+
+    async def propose(self, clauses: Sequence[str]) -> list[ExtractionProposal]:
+        residuals = [(clause, residual_span(clause)) for clause in clauses]
+        usable = [(clause, text) for clause, text in residuals if text]
+        if not usable:
+            return []
+        predicates = sorted(MULTI_VALUED_PREDICATES)
+        options = [*predicates, "none"]
+        description = predicate_description(predicates)
+        questions = [
+            {
+                "kind": "choice",
+                "question": f"这句话陈述了用户的哪一类事实？不是一条事实就选 none：{text}",
+                "options": options,
+                "description": description,
+            }
+            for _clause, text in usable
+        ]
+        answers = await self._decision.decide("记忆抽取：只判断类别，不补充内容", questions)
+        if not answers or len(answers) != len(usable):
+            return []
+        proposals: list[ExtractionProposal] = []
+        for (clause, text), probabilities in zip(usable, answers, strict=True):
+            if len(probabilities) != len(options):
+                continue
+            best = max(range(len(probabilities)), key=probabilities.__getitem__)
+            if probabilities[best] < self._min_probability:
+                continue
+            predicate = options[best]
+            if predicate == "none":
+                continue
+            proposals.append(
+                ExtractionProposal(
+                    predicate=predicate,
+                    # 频度副词不是事实内容，是事实发生的频率：名词型槽位要与规则表
+                    # 对同一句话产出的对象同形（都是 喝咖啡），否则
+                    # 「我不喜欢咖啡了」按对象相等找不到它。动词短语型槽位反过来，
+                    # 「每天跑步」里的 每天 就是那条作息本身，必须留着。
+                    object=(
+                        text
+                        if predicate in VERB_PHRASE_PREDICATES
+                        else _without_leading_frequency(text)
+                    ),
+                    strategy=self.name,
+                    confidence=min(self._ceiling, float(probabilities[best])),
+                    clause=clause,
+                )
+            )
+        return proposals
+
+
+#: 结构化通道再剥一层的频度副词。residual_span 已经剥掉主语、习惯副词与程度副词，
+#: 但「偶尔」「经常」不在那张表里，于是「我偶尔喝咖啡」会变成 object=偶尔喝咖啡。
+#: 最长优先：偶尔会 必须排在 偶尔 之前被读到。
+_LEADING_FREQUENCY = (
+    "偶尔会", "时不时", "有时候", "经常", "常常", "总是", "一直",
+    "每天", "每周", "每月", "每年", "偶尔", "有时",
+)
+
+
+def _without_leading_frequency(text: str) -> str:
+    """Drop leading frequency adverbs; keep the text when nothing else is left."""
+
+    trimmed = text
+    changed = True
+    while changed and trimmed:
+        changed = False
+        for word in _LEADING_FREQUENCY:
+            if trimmed.startswith(word):
+                trimmed = trimmed[len(word) :].lstrip("，,、的 ")
+                changed = True
+                break
+    return trimmed if len(trimmed) >= 2 else text
+
+
+def predicate_description(predicates: Sequence[str]) -> str:
+    """One closed-option menu: declared predicate id plus its Chinese meaning.
+
+    Read from the retrieval inventory instead of a second hand-written list. The
+    query rewrite asks the same decider the same kind of question, and a menu that
+    was copy-edited there once already dropped six predicates the model could have
+    chosen.
+    """
+
+    parts = [f"{name}={_PREDICATE_EMBED[name]}" for name in predicates]
+    parts.append("none=不是一条事实")
+    return "；".join(parts)
+
+
+def structured_strategy_from_env(decision: Any | None) -> ClauseStrategy | None:
+    """Build the structured strategy only when a decision model is configured.
+
+    The rule table stays first: this strategy is handed only the clauses the table
+    abstained on, and it can never replace or contradict a rule hit.
+    """
+
+    if decision is None:
+        return None
+    if getattr(decision, "profile_id", "") in {"", "disabled"}:
+        return None
+    return StructuredModelClauseStrategy(decision)
+
 
 class ExtractionPipeline:
     """Rule facts first, then each registered strategy over the clauses left over.
@@ -316,8 +453,13 @@ __all__ = [
     "SEMANTIC_CONFIDENCE_CEILING",
     "SEMANTIC_MIN_COSINE",
     "SEMANTIC_MIN_MARGIN",
+    "STRUCTURED_CONFIDENCE_CEILING",
+    "STRUCTURED_MIN_PROBABILITY",
     "ExtractionPipeline",
     "ExtractionProposal",
     "SemanticClauseStrategy",
+    "StructuredModelClauseStrategy",
+    "predicate_description",
     "semantic_strategy_from_env",
+    "structured_strategy_from_env",
 ]

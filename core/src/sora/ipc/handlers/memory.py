@@ -6,6 +6,7 @@ Moved verbatim from server.py's if-chain (architecture-evolution §A2, R1).
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
 from sora.ipc.handlers.payload import DEFAULT_LIMIT, bounded_int
@@ -29,11 +30,38 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     limit, error = bounded_int(envelope.payload, "limit", default=8)
     if error is not None:
         return error
+    # P0-3 second half: the optional event-time window. Validated here so a
+    # malformed date is a REQUEST error, not a silently-ignored filter that
+    # answers "2024年的事" with every era.
+    window: dict[str, str] = {}
+    for key, param in (("since", "time_since"), ("until", "time_until")):
+        raw = envelope.payload.get(key)
+        if raw is None:
+            continue
+        try:
+            datetime.fromisoformat(str(raw))
+        except ValueError:
+            return make_error(
+                "invalid_request",
+                f"{key} must be an ISO 8601 datetime, got {raw!r}",
+            )
+        window[param] = str(raw)
+    # 倒置的窗口不是空结果：窗口片段对「没有事件时间」的事实是留在窗口内，
+    # 所以 since > until 得到的只剩无来源事实，看着像一次正常的答案。检索侧在
+    # 边界上就地抛出，这里把它变成一次可读的请求错误。
+    if "time_since" in window and "time_until" in window:
+        if datetime.fromisoformat(window["time_since"]) > datetime.fromisoformat(
+            window["time_until"]
+        ):
+            return make_error(
+                "invalid_request",
+                "since must not be later than until",
+            )
     # P-217: ask for one more than we intend to show. "There were more" is then a FACT
     # rather than a guess, and a capped search stops being silent -- the rule P-189/P-215/
     # P-216 kept applying everywhere except here, on the one list a person actually
     # reaches the cap of.
-    hits = await ctx.cognition.search_active(q, limit=limit + 1)
+    hits = await ctx.cognition.search_active(q, limit=limit + 1, **window)
     more = len(hits) > limit
     hits = hits[:limit]
     return make_conversation_event(

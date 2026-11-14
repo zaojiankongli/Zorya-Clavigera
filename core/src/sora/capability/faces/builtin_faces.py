@@ -33,6 +33,7 @@ itself embeds the switch (decision), which then owns the whole question.
 from __future__ import annotations
 
 from sora.capability.faces.registry import FaceSpec, faces
+from sora.provider_env import VISION_PROFILE_ENABLED
 
 faces.register(
     FaceSpec(
@@ -190,5 +191,28 @@ faces.register(
         # rule keeps the app alive either way. Sitting LAST in SLOTS means a
         # keyed+selected gateway always wins.
         settings_keys=(),
+    )
+)
+
+faces.register(
+    FaceSpec(
+        face_id="vision-openai",
+        family="openai_vision",
+        description="看图（OpenAI 兼容视觉模型，把图片变成一句话）",
+        modalities_out=("text",),
+        capabilities={"describe": True},
+        # 图片描述是输入侧的观察，不是人格风格：没有风格投影。
+        context_projection="none",
+        ledger_modality="text",
+        slot="see",
+        profile_key="SORA_VISION_PROFILE",
+        profile_values=VISION_PROFILE_ENABLED,
+        settings_keys=(
+            "SORA_VISION_PROFILE",
+            "SORA_VISION_API_KEY",
+            "SORA_VISION_BASE_URL",
+            "SORA_VISION_MODEL",
+        ),
+        settings_resolver="sora.ports.vision.vision_settings",
     )
 )

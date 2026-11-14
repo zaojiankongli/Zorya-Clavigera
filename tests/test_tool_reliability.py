@@ -68,6 +68,10 @@ def test_watchdog_checks_are_isolated_when_run_concurrently() -> None:
         python = Path(sys.executable)
     command = [str(python), str(SCRIPTS / "watchdog_check.py")]
 
+    # 外层 timeout 只兜负载下的启动与收集，不参与契约：子进程自己的硬期限
+    # 是 2 x 4s = 8s 墙钟，探针脚本在最坏路径（watchdog 没响）也自带
+    # 18s + wait(30) 的上界。全量套件并发时单是 Python/pytest 启动就能吃掉
+    # 半分钟，45s 会把「负载下变慢」误报成「隔离失败」。
     with ThreadPoolExecutor(max_workers=2) as pool:
         futures = [
             pool.submit(
@@ -78,7 +82,7 @@ def test_watchdog_checks_are_isolated_when_run_concurrently() -> None:
                 text=True,
                 encoding="utf-8",
                 errors="replace",
-                timeout=45,
+                timeout=120,
             )
             for _ in range(2)
         ]

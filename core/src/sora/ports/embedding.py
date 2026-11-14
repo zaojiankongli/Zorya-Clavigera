@@ -227,7 +227,8 @@ class OpenAICompatibleEmbedding:
             if self._closed:
                 raise RuntimeError("embedding client is closed")
             if self._client is None:
-                client_kwargs: dict[str, Any] = {"timeout": 30.0}
+                # trust_env=False：与 media_fetch/recognizer 同一纪律。
+                client_kwargs: dict[str, Any] = {"timeout": 30.0, "trust_env": False}
                 if self._transport is not None:
                     client_kwargs["transport"] = self._transport
                 self._client = httpx.AsyncClient(**client_kwargs)

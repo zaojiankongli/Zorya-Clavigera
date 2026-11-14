@@ -68,6 +68,15 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "life.today",
         "inner.questions",
         "skills.index",
+        # 节目单（G9）：stage 下每个回合都要知道自己处在哪一段，于是
+        # 「这一段一次最多几句」对回复本身也成立。companion 下贡献 None。
+        "programme.segment",
+        # 话题线（G9）：她这一段在讲什么、讲过哪些要点、还有什么没问完。
+        # 写入面是 topic_note 工具，读取面只有这一项。
+        "topic.thread",
+        # 画面感知（G1）：她自己抓到的屏幕观察。只在打开感知并真的描述过一帧
+        # 时才有值；屏幕内容是最容易被误当成事实的一类输入。
+        "perception.screen",
     ]
     extra = PromptAssemblySpec("custom.context", 100)
     extended = DEFAULT_PROMPT_ASSEMBLY_REGISTRY.register(extra)

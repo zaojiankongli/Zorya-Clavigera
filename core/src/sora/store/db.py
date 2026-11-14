@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import Callable
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
@@ -154,6 +156,12 @@ MESSAGE_SEQ_MIGRATION_ID = "0059_message_seq"
 CURIOSITY_MIGRATION_ID = "0060_curiosity"
 DIARY_SOURCE_KIND_MIGRATION_ID = "0061_diary_source_kind"
 CURIOSITY_ORIGIN_MIGRATION_ID = "0062_curiosity_origin"
+ASSERTION_RETRIEVAL_STATS_MIGRATION_ID = "0063_assertion_retrieval_stats"
+INTENTION_FOLLOWED_UP_MIGRATION_ID = "0064_intention_followed_up"
+#: 观众识别（G7）：只存计数与显示名，不存任何一条留言内容。
+AUDIENCE_IDENTITY_MIGRATION_ID = "0065_audience_identity"
+#: 曲库（G4）：歌词时间轴与伴奏引用。伴奏字节在对象仓，这里只存键。
+SONGS_MIGRATION_ID = "0066_songs"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -223,6 +231,10 @@ MIGRATION_IDS: tuple[str, ...] = (
     CURIOSITY_MIGRATION_ID,
     DIARY_SOURCE_KIND_MIGRATION_ID,
     CURIOSITY_ORIGIN_MIGRATION_ID,
+    ASSERTION_RETRIEVAL_STATS_MIGRATION_ID,
+    INTENTION_FOLLOWED_UP_MIGRATION_ID,
+    AUDIENCE_IDENTITY_MIGRATION_ID,
+    SONGS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -473,6 +485,109 @@ def _warn_if_env_key_is_shadowed(vault_key: str, env_key: str | None) -> None:
     )
 
 
+@dataclass(frozen=True, slots=True)
+class _EnginePlan:
+    """引导探测的结论：连接参数（None = 明文引擎）与密钥来源读数。"""
+
+    connect_kwargs: dict[str, Any] | None
+    key_source: str | None
+
+
+def _bootstrap_plan(db_path: Path) -> _EnginePlan:
+    """密钥与文件形状的全部探测与决策；同步阻塞，只在 to_thread 里跑。
+
+    两个分支里的每一项都是阻塞调用：`header_is_plaintext_sqlite` 读文件首页、
+    `verify_page_key` 每个候选做一次约 150ms 的 PBKDF2 页钥验证、`stat` 是
+    同步系统调用——多密钥候选时串行数百毫秒，直接跑在事件循环里会把启动期
+    的其它协程（IPC 握手、生命泵）全部卡住。异常原样抛出，由 to_thread 传回。
+    """
+
+    key = _db_key()
+    if key is None:
+        # No key at all: the database is plaintext (or not there yet). If the
+        # file on disk is encrypted, opening it as plaintext fails inside the
+        # codec with "file is not a database" -- an unactionable traceback for
+        # a user whose vault is fine but is constructed later in startup
+        # (measured 2026-10-18: after a conversion, a keyless boot exits 1 with
+        # exactly that message). Name the condition instead.
+        from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
+
+        if (
+            db_path.exists()
+            and db_path.stat().st_size > 0
+            and not header_is_plaintext_sqlite(db_path)
+        ):
+            raise EncryptedDatabaseWithoutKeyError(
+                f"{db_path.name} is an encrypted database, but no page key is "
+                "available at this point in startup. This is a known ordering "
+                "limitation, not a damaged file: the engine is built before the "
+                "vault is loaded, so the key cannot exist yet -- for either vault "
+                "mode, including a convenience vault that would unlock without a "
+                "password. Nothing was modified."
+            )
+        return _EnginePlan(connect_kwargs=None, key_source=None)
+
+    from sora.store.sqlcipher_driver import (
+        build_connect_kwargs,
+        driver_available,
+        header_is_plaintext_sqlite,
+        verify_page_key,
+    )
+
+    if not driver_available():
+        raise RuntimeError(
+            "SORA_DB_KEY is set but the sqlcipher3 driver is not installed"
+        )
+    if db_path.exists() and header_is_plaintext_sqlite(db_path):
+        raise PlaintextDatabaseWithKeyError(
+            f"a page key is configured but {db_path.name} is an unencrypted "
+            "database. SQLCipher cannot read a plaintext file, and encrypting "
+            "an existing database is a conversion that would have to rewrite "
+            "every page (including the -wal) -- it is not done automatically, "
+            "because an interrupted conversion leaves the database unusable. "
+            "Unset SORA_DB_KEY/clear the vault to keep using this data."
+        )
+    # P-16 decision (2026-07-20): when two sources can supply a key and they
+    # differ, the one that actually OPENS this file wins -- and the loser is
+    # named. The old rule was "the vault wins", which turned the ordinary
+    # sequence (convert with SORA_DB_KEY, later create a vault, restart) into a
+    # refusal to start, with the reason two layers away from the cause. A
+    # preference is not a fact about the file; the file is.
+    candidates = _db_key_candidates()
+    winning_source = candidates[0][0] if candidates else None
+    if db_path.exists() and db_path.stat().st_size > 0:
+        source_name = {"vault": "the open vault", "env": "SORA_DB_KEY"}
+        if not verify_page_key(db_path, key):
+            for other_source, other_key in candidates[1:]:
+                if not verify_page_key(db_path, other_key):
+                    continue
+                logging.getLogger(__name__).warning(
+                    "%s does not open %s, but %s does: using the latter. The "
+                    "database is encrypted with the OTHER key, so the vault "
+                    "does not protect it -- convert it again (设置 → 隐私与保险库)"
+                    " if you want the vault to be the one that holds it.",
+                    source_name.get(candidates[0][0], candidates[0][0]),
+                    db_path.name,
+                    source_name.get(other_source, other_source),
+                )
+                key = other_key
+                winning_source = other_source
+                break
+            else:
+                raise DatabaseKeyRejectedError(
+                    f"{db_path.name} is an encrypted database, but none of the "
+                    "configured page keys opens it ("
+                    + ", ".join(
+                        source_name.get(s, s) for s, _ in candidates
+                    )
+                    + "). Either the key is not the key this file was encrypted "
+                    "with, or page 1 of the file is damaged. Nothing was "
+                    "modified. Start with the key this database was encrypted "
+                    "with, or restore a backup.",
+                )
+    return _EnginePlan(connect_kwargs=build_connect_kwargs(db_path, key), key_source=winning_source)
+
+
 async def create_engine(db_path: Path) -> AsyncEngine:
     """Create the single local SQLite engine.
 
@@ -500,71 +615,19 @@ async def create_engine(db_path: Path) -> AsyncEngine:
     not.
     """
     global _DB_KEY_SOURCE
+    # 先清空再选路：中途抛错（明文库带键、密钥被拒、驱动缺失）时不能把
+    # 上一次 create_engine 的来源残留在读数里。
+    _DB_KEY_SOURCE = None
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    key = _db_key()
-    if key is not None:
+    # 探测与决策全部阻塞（PBKDF2/文件读/stat）：放线程池，事件循环不被
+    # 启动引导卡住。异常（PlaintextDatabaseWithKeyError 等）由 to_thread
+    # 原样传回。
+    plan = await asyncio.to_thread(_bootstrap_plan, db_path)
+    _DB_KEY_SOURCE = plan.key_source
+    if plan.connect_kwargs is not None:
         import aiosqlite
 
-        from sora.store.sqlcipher_driver import (
-            build_connect_kwargs,
-            driver_available,
-            header_is_plaintext_sqlite,
-            verify_page_key,
-        )
-
-        if not driver_available():
-            raise RuntimeError(
-                "SORA_DB_KEY is set but the sqlcipher3 driver is not installed"
-            )
-        if db_path.exists() and header_is_plaintext_sqlite(db_path):
-            raise PlaintextDatabaseWithKeyError(
-                f"a page key is configured but {db_path.name} is an unencrypted "
-                "database. SQLCipher cannot read a plaintext file, and encrypting "
-                "an existing database is a conversion that would have to rewrite "
-                "every page (including the -wal) -- it is not done automatically, "
-                "because an interrupted conversion leaves the database unusable. "
-                "Unset SORA_DB_KEY/clear the vault to keep using this data."
-            )
-        # P-16 decision (2026-07-20): when two sources can supply a key and they
-        # differ, the one that actually OPENS this file wins -- and the loser is
-        # named. The old rule was "the vault wins", which turned the ordinary
-        # sequence (convert with SORA_DB_KEY, later create a vault, restart) into a
-        # refusal to start, with the reason two layers away from the cause. A
-        # preference is not a fact about the file; the file is.
-        candidates = _db_key_candidates()
-        winning_source = candidates[0][0] if candidates else None
-        if db_path.exists() and db_path.stat().st_size > 0:
-            source_name = {"vault": "the open vault", "env": "SORA_DB_KEY"}
-            if not verify_page_key(db_path, key):
-                for other_source, other_key in candidates[1:]:
-                    if not verify_page_key(db_path, other_key):
-                        continue
-                    logging.getLogger(__name__).warning(
-                        "%s does not open %s, but %s does: using the latter. The "
-                        "database is encrypted with the OTHER key, so the vault "
-                        "does not protect it -- convert it again (设置 → 隐私与保险库)"
-                        " if you want the vault to be the one that holds it.",
-                        source_name.get(candidates[0][0], candidates[0][0]),
-                        db_path.name,
-                        source_name.get(other_source, other_source),
-                    )
-                    key = other_key
-                    winning_source = other_source
-                    break
-                else:
-                    raise DatabaseKeyRejectedError(
-                        f"{db_path.name} is an encrypted database, but none of the "
-                        "configured page keys opens it ("
-                        + ", ".join(
-                            source_name.get(s, s) for s, _ in candidates
-                        )
-                        + "). Either the key is not the key this file was encrypted "
-                        "with, or page 1 of the file is damaged. Nothing was "
-                        "modified. Start with the key this database was encrypted "
-                        "with, or restore a backup.",
-                    )
-        _DB_KEY_SOURCE = winning_source
-        kwargs = build_connect_kwargs(db_path, key)
+        kwargs = plan.connect_kwargs
 
         def _aiosqlite_encrypted_creator(*_a: object, **_k: object) -> object:
             # The dialect forwards its default kwargs; we discard them and open
@@ -577,29 +640,6 @@ async def create_engine(db_path: Path) -> AsyncEngine:
             connect_args={"async_creator_fn": _aiosqlite_encrypted_creator},
         )
     else:
-        # No key at all: the database is plaintext (or not there yet). The source
-        # stays None -- there is no key to attribute.
-        _DB_KEY_SOURCE = None
-        # No key available yet. If the file on disk is encrypted, opening it as
-        # plaintext fails inside the codec with "file is not a database" -- an
-        # unactionable traceback for a user whose vault is fine but is constructed
-        # later in startup (measured 2026-10-18: after a conversion, a keyless boot
-        # exits 1 with exactly that message). Name the condition instead.
-        from sora.store.sqlcipher_driver import header_is_plaintext_sqlite
-
-        if (
-            db_path.exists()
-            and db_path.stat().st_size > 0
-            and not header_is_plaintext_sqlite(db_path)
-        ):
-            raise EncryptedDatabaseWithoutKeyError(
-                f"{db_path.name} is an encrypted database, but no page key is "
-                "available at this point in startup. This is a known ordering "
-                "limitation, not a damaged file: the engine is built before the "
-                "vault is loaded, so the key cannot exist yet -- for either vault "
-                "mode, including a convenience vault that would unlock without a "
-                "password. Nothing was modified."
-            )
         engine = create_async_engine(_sqlite_url(db_path))
 
     @event.listens_for(engine.sync_engine, "connect")
@@ -689,6 +729,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (CURIOSITY_MIGRATION_ID, _apply_0060_curiosity),
         (DIARY_SOURCE_KIND_MIGRATION_ID, _apply_0061_diary_source_kind),
         (CURIOSITY_ORIGIN_MIGRATION_ID, _apply_0062_curiosity_origin),
+        (ASSERTION_RETRIEVAL_STATS_MIGRATION_ID, _apply_0063_assertion_retrieval_stats),
+        (INTENTION_FOLLOWED_UP_MIGRATION_ID, _apply_0064_intention_followed_up),
+        (AUDIENCE_IDENTITY_MIGRATION_ID, _apply_0065_audience_identity),
+        (SONGS_MIGRATION_ID, _apply_0066_songs),
     )
 
 
@@ -734,8 +778,6 @@ async def ensure_companion_life_tables(conn) -> None:  # type: ignore[no-untyped
     ensure_needs_tables. (0042 was first written as two inlined copies plus a
     registry nobody read; the seed timestamp had already drifted between them.)
     """
-    from datetime import datetime
-
     await conn.execute(
         text(
             """
@@ -774,7 +816,7 @@ async def ensure_companion_life_tables(conn) -> None:  # type: ignore[no-untyped
             ON CONFLICT(id) DO NOTHING
             """
         ),
-        {"ts": datetime.now().isoformat()},
+        {"ts": _utc_now()},
     )
 
 
@@ -785,8 +827,6 @@ async def ensure_needs_tables(conn) -> None:  # type: ignore[no-untyped-def]
     databases) -- same single-source discipline as 0042, expressed as a
     callable so both tracks share not just the text but the execution.
     """
-    from datetime import datetime
-
     await conn.execute(
         text(
             """
@@ -800,7 +840,7 @@ async def ensure_needs_tables(conn) -> None:  # type: ignore[no-untyped-def]
             """
         )
     )
-    now = datetime.now().isoformat()
+    now = _utc_now()
     for need_id in (
         "coherence",
         "connection",
@@ -1872,6 +1912,36 @@ async def _apply_0019_care_id(conn) -> None:  # type: ignore[no-untyped-def]
     )
 
 
+#: 0020 的四条 memory_revision 触发器：表名与主键列。脚本由
+#: _memory_revision_trigger_script() 统一拼成，交给 _split_statements 切分执行。
+_MEMORY_REVISION_TRIGGER_TARGETS = (
+    ("messages", "id"),
+    ("interaction_evidence", "id"),
+    ("care_preferences", "pref_id"),
+    ("relationship_agreements", "agreement_id"),
+)
+
+
+def _memory_revision_trigger_script() -> str:
+    """返回 0020 的四条 CREATE TRIGGER 脚本，供 _split_statements 切分。
+
+    每条 BEGIN...END 体内都有分号；状态机按触发器体边界切分，裸
+    str.split(";") 会把体切开。四条拼在同一个脚本里，与 0020 其余
+    DDL 共用一条执行路径。
+    """
+    return ";\n".join(
+        f"""
+            CREATE TRIGGER {table}_memory_revision AFTER INSERT ON {table}
+            BEGIN
+                UPDATE {table} SET memory_revision =
+                    (SELECT revision FROM memory_context_state WHERE id = 1)
+                WHERE {key} = NEW.{key};
+            END
+        """
+        for table, key in _MEMORY_REVISION_TRIGGER_TARGETS
+    ) + ";"
+
+
 async def _apply_0020_memory_continuity(conn) -> None:  # type: ignore[no-untyped-def]
     await _ensure_column(conn, "evidence_events", "message_id", "TEXT")
     await _ensure_column(conn, "messages", "memory_revision", "INTEGER NOT NULL DEFAULT 0")
@@ -1911,31 +1981,10 @@ async def _apply_0020_memory_continuity(conn) -> None:  # type: ignore[no-untype
     """):
         await conn.execute(text(statement))
     # Revision fences survive clock changes and SQLite rowid reuse/VACUUM.
-    for table in ("messages", "interaction_evidence"):
-        await conn.execute(
-            text(f"""
-            CREATE TRIGGER {table}_memory_revision AFTER INSERT ON {table}
-            BEGIN
-                UPDATE {table} SET memory_revision =
-                    (SELECT revision FROM memory_context_state WHERE id = 1)
-                WHERE id = NEW.id;
-            END
-        """)
-        )
-    for table, key in (
-        ("care_preferences", "pref_id"),
-        ("relationship_agreements", "agreement_id"),
-    ):
-        await conn.execute(
-            text(f"""
-            CREATE TRIGGER {table}_memory_revision AFTER INSERT ON {table}
-            BEGIN
-                UPDATE {table} SET memory_revision =
-                    (SELECT revision FROM memory_context_state WHERE id = 1)
-                WHERE {key} = NEW.{key};
-            END
-        """)
-        )
+    # 四条 CREATE TRIGGER 与上面的 DDL 走同一条路径：BEGIN...END 体内的
+    # 分号由 _split_statements 按触发器体边界判定。
+    for statement in _split_statements(_memory_revision_trigger_script()):
+        await conn.execute(text(statement))
     from sora.cognition.lifecycle import (
         clear_forgotten_nickname,
         invalidate_assertions,
@@ -3004,6 +3053,44 @@ async def _apply_0062_curiosity_origin(conn) -> None:  # type: ignore[no-untyped
         )
     )
 
+
+async def _apply_0063_assertion_retrieval_stats(conn) -> None:  # type: ignore[no-untyped-def]
+    """断言的提取加固计数（市场调研 20261102 §3.1）。见 ensure_assertion_retrieval_stats_tables。"""
+
+    await ensure_assertion_retrieval_stats_tables(conn)
+
+
+async def ensure_assertion_retrieval_stats_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """每条断言被选入上下文的次数与最近一次时间，只声明一次。
+
+    强度 = log1p(次数) - 0.5 * log1p(距最近一次的小时数)，在排序时现算，
+    不需要后台任务。计数与检索痕迹同事务写入；痕迹本身只供审计，
+    聚合行才是排序依据，这样痕迹清理不会抹掉加固历史。
+    """
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS assertion_retrieval_stats (
+                assertion_id TEXT PRIMARY KEY REFERENCES assertions(id),
+                selected_count INTEGER NOT NULL DEFAULT 0 CHECK(selected_count >= 0),
+                last_selected_at TEXT
+            )
+            """
+        )
+    )
+
+
+async def _apply_0064_intention_followed_up(conn) -> None:  # type: ignore[no-untyped-def]
+    """约定跟进审计（Starlit 借题）：她确实跟进过的承诺留下时间标记。
+
+    跟进（她问了一句）与完成（用户做了）不同：标记后承诺仍 open，仍在
+    计划视图里，只是不再被主动提醒。可空，历史行没有跟进记录。
+    """
+
+    await _ensure_column(conn, "prospective_intentions", "followed_up_at", "TEXT")
+
+
 async def _apply_0061_diary_source_kind(conn) -> None:  # type: ignore[no-untyped-def]
     """P-211: "this page is a record, not her writing" becomes a column, not a convention.
 
@@ -3049,19 +3136,25 @@ async def _apply_0059_message_seq(conn) -> None:  # type: ignore[no-untyped-def]
     which is `created_at` then `rowid`: the same order `history()` already reads in.
     Rows that already carry a positive seq are left alone, so a database that has
     been running since the insert-side fix keeps what it has.
+
+    一次窗口函数（ROW_NUMBER OVER PARTITION BY conversation_id）完成全部
+    编号，语义与「数一遍每行之前的行数」逐位相同（含自身，所以从 1 起；
+    conversation_id 为 NULL 的行同属一个分区，编号照常成立）。逐行相关
+    子查询是 O(n²)：两万条消息的存量库会把一次启动迁移拖到分钟级。
     """
 
     await conn.execute(
         text(
             """
-            UPDATE messages
-            SET seq = (
-                SELECT COUNT(*) FROM messages AS earlier
-                WHERE earlier.conversation_id = messages.conversation_id
-                  AND (earlier.created_at < messages.created_at
-                       OR (earlier.created_at = messages.created_at
-                           AND earlier.rowid <= messages.rowid))
+            WITH ranked AS (
+                SELECT id, ROW_NUMBER() OVER (
+                    PARTITION BY conversation_id
+                    ORDER BY created_at, rowid
+                ) AS new_seq
+                FROM messages
             )
+            UPDATE messages
+            SET seq = (SELECT new_seq FROM ranked WHERE ranked.id = messages.id)
             WHERE seq = 0
             """
         )
@@ -3193,6 +3286,64 @@ async def ensure_life_day_tables(conn) -> None:  # type: ignore[no-untyped-def]
         await conn.execute(text(statement))
 
 
+async def ensure_audience_identity_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """观众识别的 DDL；它在这里只声明一次。
+
+    这张表刻意只有计数与显示名：观众说过的话留在内存池里随进程消失，这里记的是
+    「这个人来过几次」——足够让她说「欢迎回来」，不足以复原任何一条留言。
+    """
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS audience_identities (
+            platform TEXT NOT NULL,
+            sender TEXT NOT NULL,
+            display_name TEXT NOT NULL DEFAULT '',
+            first_seen_at TEXT NOT NULL,
+            last_seen_at TEXT NOT NULL,
+            seen_count INTEGER NOT NULL DEFAULT 1,
+            PRIMARY KEY (platform, sender)
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_audience_identities_recent
+            ON audience_identities (platform, last_seen_at)
+        """
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0065_audience_identity(conn) -> None:  # type: ignore[no-untyped-def]
+    """观众识别（G7）：默认关，只在用户打开之后才会有行。"""
+
+    await ensure_audience_identity_tables(conn)
+
+async def ensure_song_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """曲库的 DDL；它在这里只声明一次。
+
+    歌词时间轴与伴奏同住一行：一首歌是一个整体，拆成两张表只会让「这一行的歌词
+    配的是哪一段伴奏」变成一个需要 join 才能回答的问题。
+    """
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS songs (
+            song_id TEXT PRIMARY KEY,
+            title TEXT NOT NULL,
+            lines_json TEXT NOT NULL,
+            accompaniment_key TEXT NOT NULL DEFAULT '',
+            license_note TEXT NOT NULL DEFAULT '',
+            created_at TEXT NOT NULL
+        )
+        """
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0066_songs(conn) -> None:  # type: ignore[no-untyped-def]
+    """曲库（G4）：她唱过的与准备唱的。"""
+
+    await ensure_song_tables(conn)
+
 async def _apply_0051_assertion_revision(conn) -> None:  # type: ignore[no-untyped-def]
     """Per-fact revision so a cached vector can be judged against its source (11.4).
 
@@ -3298,8 +3449,6 @@ async def maintain_database(engine: AsyncEngine) -> dict[str, int]:
     Both are maintenance, not correctness: a failure here must not stop the
     application, so callers treat an exception as "maintenance skipped".
     """
-    from sqlalchemy import text
-
     result: dict[str, int] = {"checkpointed_pages": 0, "optimize": 0, "skipped": 0}
     async with engine.connect() as conn:
         try:
@@ -3318,7 +3467,7 @@ async def maintain_database(engine: AsyncEngine) -> dict[str, int]:
                 try:
                     row = (await conn.execute(text(statement))).first()
                     if key == "checkpointed_pages":
-                        result[key] = int(row[1] or 0) if row is not None else 0
+                        result[key] = int(row[2] or 0) if row is not None else 0
                     else:
                         result[key] = 1
                 except Exception:
@@ -3342,8 +3491,137 @@ def session_factory(engine: AsyncEngine) -> async_sessionmaker:
 
 
 def _split_statements(sql: str) -> list[str]:
-    parts = [p.strip() for p in sql.split(";")]
-    return [p for p in parts if p]
+    """Split a migration script on statement-boundary semicolons.
+
+    分号只在**语句边界**切分；出现在以下位置的分号不是边界：
+
+    - 字符串字面量（``'...'`` / ``"..."``，含 SQL 的 ``''`` 转义）——含
+      ``';'`` 的 DEFAULT 字面量不再被切坏；
+    - 注释（``--`` 行注释、``/* */`` 块注释）；
+    - CREATE TRIGGER 的 BEGIN...END 体——触发器体内的语句分隔分号属于
+      触发器，只有跟随体结束后 END 的分号才结束语句（migration 0020 的
+      触发器体为此曾被迫绕开本函数手工逐条执行）。体里的 CASE...END
+      用嵌套层数区分：CASE 的 END 属于表达式，层数归零后的 END 才结束
+      触发器体。
+
+    语句按原顺序返回，去掉首尾空白，空片段丢弃。
+    """
+    statements: list[str] = []
+    buf: list[str] = []
+    tokens: list[str] = []
+    # CREATE [TEMP|TEMPORARY] TRIGGER 之后为真；触发器体内的分号不切分，
+    # 体结束后（END 之后）的第一个分号正常结束语句。
+    in_trigger = False
+    trigger_body_ended = False
+    # 体 BEGIN 已出现：WHEN 子句里的 CASE...END 在 BEGIN 之前，不该参与
+    # 体内分号的判定。
+    body_started = False
+    # 体里的 CASE...END 嵌套层数：每个 CASE 开一层，END 先闭 CASE；CASE
+    # 层数归零后的 END 才结束触发器体。含 CASE 的脚本因此少切，不含 CASE
+    # 的脚本切分点与旧行为逐字一致。
+    case_depth = 0
+    i = 0
+    n = len(sql)
+    while i < n:
+        ch = sql[i]
+        if ch.isspace():
+            buf.append(ch)
+            i += 1
+            continue
+        if ch.isalnum() or ch == "_":
+            start = i
+            while i < n and (sql[i].isalnum() or sql[i] == "_"):
+                i += 1
+            word = sql[start:i]
+            upper = word.upper()
+            if upper == "TRIGGER" and _tokens_declare_trigger(tokens):
+                in_trigger = True
+            elif in_trigger and not body_started and upper == "BEGIN":
+                body_started = True
+            elif in_trigger and body_started and upper == "CASE":
+                case_depth += 1
+            elif in_trigger and body_started and upper == "END":
+                if case_depth:
+                    case_depth -= 1
+                else:
+                    trigger_body_ended = True
+            elif in_trigger and trigger_body_ended:
+                # END 之后还有词（畸形输入）：按触发器仍在继续处理。
+                trigger_body_ended = False
+            buf.append(word)
+            tokens.append(upper)
+            continue
+        if ch == "'" or ch == '"':
+            quote = ch
+            start = i
+            i += 1
+            while i < n:
+                if sql[i] == quote:
+                    # SQL 的引号转义是翻倍（''）；成对出现时字面量未结束。
+                    if i + 1 < n and sql[i + 1] == quote:
+                        i += 2
+                        continue
+                    i += 1
+                    break
+                i += 1
+            buf.append(sql[start:i])
+            continue
+        if ch == "-" and sql[i : i + 2] == "--":
+            end = sql.find("\n", i)
+            end = n if end == -1 else end
+            buf.append(sql[i:end])
+            i = end
+            continue
+        if ch == "/" and sql[i : i + 2] == "/*":
+            end = sql.find("*/", i + 2)
+            if end == -1:
+                # 未闭合的块注释是损坏的脚本：静默吞掉会把后续语句
+                # 一起吞进注释里，报错定位在几条语句之外。
+                raise ValueError("unterminated block comment in migration script")
+            buf.append(sql[i : end + 2])
+            i = end + 2
+            continue
+        if ch == ";":
+            if in_trigger and not trigger_body_ended:
+                # 触发器体内的分号：属于触发器，不是语句边界。
+                buf.append(ch)
+                i += 1
+                continue
+            statement = "".join(buf).strip()
+            if statement:
+                statements.append(statement)
+            buf = []
+            tokens = []
+            in_trigger = False
+            trigger_body_ended = False
+            body_started = False
+            case_depth = 0
+            i += 1
+            continue
+        buf.append(ch)
+        # 其他标点（括号、点、逗号…）不清空 tokens：`CREATE /* comment */`
+        # 或 `CREATE TEMPORARY TRIGGER` 的词序要活着走到 TRIGGER 的判定；
+        # 只有语句分隔分号（上面那个分支）才重置。
+        i += 1
+        continue
+    tail = "".join(buf).strip()
+    if tail:
+        statements.append(tail)
+    return statements
+
+
+def _tokens_declare_trigger(tokens: list[str]) -> bool:
+    """CREATE [TEMP|TEMPORARY] TRIGGER 的词序判定。
+
+    在当前词（TRIGGER）入列**之前**调用：tokens 的最后一个词是 TRIGGER
+    的前一个词。CREATE 情形 len≥1，TEMP/TEMPORARY 情形 len≥2。
+    """
+
+    if len(tokens) >= 1 and tokens[-1] == "CREATE":
+        return True
+    if len(tokens) >= 2 and tokens[-2] == "CREATE" and tokens[-1] in {"TEMP", "TEMPORARY"}:
+        return True
+    return False
 
 
 def _utc_now() -> str:

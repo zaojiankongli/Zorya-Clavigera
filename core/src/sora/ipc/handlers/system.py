@@ -163,6 +163,69 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
             }
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
             presence = None
+    # Turns seen by the observation bus. Fail-soft like every other read here:
+    # a broken window must not turn the whole diagnostic into an error.
+    turn_state = None
+    window = getattr(ctx, "turn_diagnostics", None)
+    if window is not None:
+        try:
+            turn_state = window.snapshot()
+        except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            turn_state = None
+    # B4: what the packs directory mounted, and what it refused. Both halves
+    # matter: "0 packs" and "3 packs, 1 refused" are different facts, and only
+    # the second tells a person why the pack they dropped in did nothing.
+    packs_state = None
+    packs = getattr(ctx, "content_packs", None)
+    if packs is not None:
+        try:
+            packs_state = {
+                "installed": [
+                    {
+                        "id": item.manifest.pack_id,
+                        "kind": item.manifest.kind,
+                        "name": item.manifest.name,
+                    }
+                    for item in packs.installed
+                ],
+                "refused": [
+                    {
+                        "directory": name,
+                        "reasons": [
+                            {"code": refusal.code, "detail": refusal.detail}
+                            for refusal in refusals
+                        ],
+                    }
+                    for name, refusals in packs.refused
+                ],
+                # 通过校验但转换失败的人格包：installed 里有它，人格注册表
+                # 里没有它，只有这一栏说出第二件事。
+                "unusable": [
+                    {"id": pack_id, "reason": reason}
+                    for pack_id, reason in (getattr(ctx, "persona_pack_failures", None) or [])
+                ],
+            }
+        except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            packs_state = None
+    # B4 收口：哪个人格在说话、请求的人格为什么没有生效。
+    persona_state = None
+    selection = getattr(ctx, "persona_selection", None)
+    if selection is not None:
+        try:
+            persona_state = {
+                "profile_id": selection.selected.id,
+                "fallback_reason": selection.fallback_reason,
+            }
+        except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            persona_state = None
+    # 健康看板（Super-agent 借题）：非健康部件逐条列出，健康部件只有名字。
+    health_state = None
+    board = getattr(ctx, "health", None)
+    if board is not None:
+        try:
+            health_state = board.snapshot()
+        except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            health_state = None
     return make_conversation_event(
         "diag.state",
         {
@@ -176,6 +239,13 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
             "uptime_ms": ctx.uptime_ms,
             "clock": clock_state,
             "presence": presence,
+            # B3: the last few turns as the observation bus saw them. Before
+            # this, "what did the last turn do?" was answerable only by reading
+            # runs.py -- the bus existed and nothing consumed it.
+            "turns": turn_state,
+            "packs": packs_state,
+            "persona": persona_state,
+            "health": health_state,
         },
     )
 

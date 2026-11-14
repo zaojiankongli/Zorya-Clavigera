@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import os
 from dataclasses import dataclass
 from pathlib import Path
@@ -14,6 +15,8 @@ if TYPE_CHECKING:
     # would make config depend on the code it configures.
     from sora.application.activity_autonomy import AutonomyPolicy
     from sora.application.activity_budget import BudgetLimits
+
+logger = logging.getLogger(__name__)
 
 APP_NAME = "Sora"
 PROTOCOL_V = 1
@@ -230,11 +233,26 @@ def provider_env_file_settings() -> dict[str, str]:
     embedded runs resolve the same values without a registry entry. Missing or
     malformed file yields {} — callers fail closed to disabled.
     """
+    path = provider_env_file()
     try:
-        raw = json.loads(provider_env_file().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
+        # utf-8-sig 而不是 utf-8：PowerShell 的 Set-Content -Encoding UTF8 会写 BOM，
+        # 而 json.loads 见到 BOM 直接抛错。表现是文件里明明有密钥、Core 却退回离线，
+        # 且没有任何提示——一次真实事故，配置整个被静默忽略。
+        raw = json.loads(path.read_text(encoding="utf-8-sig"))
+    except OSError:
+        return {}
+    except ValueError:
+        # 文件在但解析不了：说清楚，否则用户看到的只是「我配了密钥却还是离线」。
+        logger.warning(
+            "provider config %s is not valid JSON; every provider setting is ignored",
+            path,
+        )
         return {}
     if not isinstance(raw, dict):
+        logger.warning(
+            "provider config %s is not a JSON object; every provider setting is ignored",
+            path,
+        )
         return {}
     out: dict[str, str] = {}
     for key, value in raw.items():

@@ -184,7 +184,12 @@ def retrieval_checks() -> tuple[tuple[str, str], ...]:
         _EVENT_JOIN,
         _HISTORICAL,
         _SALIENCE_JOIN,
+        _STATS_JOIN,
     )
+
+    # 与运行时路由相同的 join 组合；_COLUMNS 引用这些别名，缺一个就是
+    # 「no such column」而不是计划读数。
+    joins = f"{_EVENT_JOIN} {_SALIENCE_JOIN} {_STATS_JOIN}"
 
     policies = tuple(
         (policy.name, policy) for policy in EVALUATION_PREFETCH_REGISTRY.policies
@@ -204,13 +209,13 @@ def retrieval_checks() -> tuple[tuple[str, str], ...]:
             (
                 (
                     f"retrieval.predicate.active.{name}",
-                    f"SELECT {_COLUMNS} FROM assertions a {_EVENT_JOIN} {_SALIENCE_JOIN} "
+                    f"SELECT {_COLUMNS} FROM assertions a {joins} "
                     f"WHERE {_ANSWERABLE} AND a.subject = 'user' AND a.predicate = 'likes' "
                     f"ORDER BY {predicate_order} LIMIT 64",
                 ),
                 (
                     f"retrieval.entity_exact.active.{name}",
-                    f"SELECT {_COLUMNS} FROM assertions a {_EVENT_JOIN} {_SALIENCE_JOIN} "
+                    f"SELECT {_COLUMNS} FROM assertions a {joins} "
                     f"WHERE {_ANSWERABLE} "
                     "AND (lower(a.object) = '咖啡' OR lower(a.subject) = '咖啡') "
                     f"ORDER BY {entity_order} LIMIT 64",
@@ -219,7 +224,7 @@ def retrieval_checks() -> tuple[tuple[str, str], ...]:
                     f"retrieval.fts_literal.active.{name}",
                     f"SELECT {_COLUMNS}, bm25(assertion_search) AS fts_rank "
                     "FROM assertion_search s JOIN assertions a ON a.id = s.assertion_id "
-                    f"{_EVENT_JOIN} {_SALIENCE_JOIN} "
+                    f"{joins} "
                     "WHERE assertion_search MATCH '\"咖\" OR \"啡\"' "
                     f"AND {_ANSWERABLE} "
                     f"ORDER BY {fts_order} LIMIT 64",
@@ -235,7 +240,7 @@ def retrieval_checks() -> tuple[tuple[str, str], ...]:
     checks.append(
         (
             "retrieval.predicate.historical_tombstone_safety",
-            f"SELECT {_COLUMNS} FROM assertions a {_EVENT_JOIN} {_SALIENCE_JOIN} "
+            f"SELECT {_COLUMNS} FROM assertions a {joins} "
             f"WHERE {_HISTORICAL} AND a.subject = 'user' AND a.predicate = 'name' "
             f"ORDER BY {historical_order} LIMIT 64",
         )
@@ -249,9 +254,26 @@ def retrieval_checks() -> tuple[tuple[str, str], ...]:
     checks.append(
         (
             "retrieval.nickname.current",
-            f"SELECT {_COLUMNS} FROM assertions a {_EVENT_JOIN} {_SALIENCE_JOIN} "
+            f"SELECT {_COLUMNS} FROM assertions a {joins} "
             f"WHERE {_ANSWERABLE} AND a.subject = 'user' AND a.predicate = 'name' "
             f"ORDER BY {nickname_order} LIMIT 64",
+        )
+    )
+    # 触发式记忆通道（cognition/triggers.py）的每轮查询，同一 join 组合；
+    # 排序子句从运行时模块导入（TRIGGER_ORDER）：运行时改排序时这条探针
+    # 跟着改，不会量一个已经不存在的查询。
+    from sora.cognition.triggers import TRIGGER_ORDER
+
+    checks.append(
+        (
+            "retrieval.triggers.context",
+            f"SELECT {_COLUMNS} "
+            "FROM assertion_search s JOIN assertions a ON a.id = s.assertion_id "
+            f"{joins} "
+            "WHERE assertion_search MATCH '\"咖\" OR \"啡\"' "
+            f"AND {_ANSWERABLE} "
+            f"{TRIGGER_ORDER} "
+            "LIMIT 8",
         )
     )
     return tuple(checks)
@@ -282,7 +304,7 @@ async def main() -> int:
                 and "SCAN CONSTANT ROW" not in detail.upper()
                 and "USING INDEX" not in detail.upper()
                 and not (
-                    label.startswith("retrieval.fts_literal.")
+                    label.startswith(("retrieval.fts_literal.", "retrieval.triggers."))
                     and "VIRTUAL TABLE INDEX" in detail.upper()
                 )
             ]
@@ -309,12 +331,19 @@ async def main() -> int:
                 ):
                     print("         missing indexed exact object/subject lookup", flush=True)
                     failures += 1
-            if label.startswith("retrieval.fts_literal.") and not scans:
+            if label.startswith(
+                ("retrieval.fts_literal.", "retrieval.triggers.")
+            ) and not scans:
                 if "VIRTUAL TABLE INDEX" not in normalized_plan:
                     print("         missing FTS virtual-table search", flush=True)
                     failures += 1
             if label.startswith(
-                ("retrieval.predicate.", "retrieval.entity_exact.", "retrieval.fts_literal.")
+                (
+                    "retrieval.predicate.",
+                    "retrieval.entity_exact.",
+                    "retrieval.fts_literal.",
+                    "retrieval.triggers.",
+                )
             ) and not scans:
                 if "IDX_ASSERTION_SALIENCE_ACTIVE" not in normalized_plan:
                     print("         missing indexed active-salience join", flush=True)

@@ -295,6 +295,7 @@ class DiaryWriter:
         life_day: Any | None = None,
         emotion: Any | None = None,
         relationship: Any | None = None,
+        reflection: Any | None = None,
         # 2000, not 800: measured on the configured gateway (agnes-3.0-flash,
         # 2026-10-23) an 800-token ceiling was spent ENTIRELY on the hidden
         # reasoning chain (output_tokens 800, reasoning_tokens 800) and the page
@@ -310,6 +311,7 @@ class DiaryWriter:
         self._life_day = life_day
         self._emotion = emotion
         self._relationship = relationship
+        self._reflection = reflection
         self._max_output_tokens = max_output_tokens
         self._deadline_s = deadline_s
 
@@ -329,7 +331,7 @@ class DiaryWriter:
         material = await self._material(now)
         if material is None:
             return None
-        _prompt, plan = material
+        _prompt, plan, reflections = material
         events: list[dict[str, Any]] = []
         if self._life_day is not None:
             try:
@@ -341,15 +343,27 @@ class DiaryWriter:
             for event in events
             if str(event.get("summary") or "").strip()
         ]
+        # 今天形成的权威想法也是当天记下的事；事件优先，想法填满剩余的展示位。
+        # 复用 _material 已取到的同一份读数：两次独立查询之间若恰好写入新想法，
+        # 摘要与素材/锚点会引用不同的行。
+        for row in reflections:
+            if len(summary) >= 8:
+                break
+            text_content = str(row.get("text") or "").strip()
+            if text_content:
+                summary.append(text_content)
         if not summary:
             return None
         # P-210: the record shows at most eight rows; if the day had more, SAY so.
         # A record that silently stops is the same lie as a diary that pretends the day
         # was empty -- the count comes from the store (P-187/P-188), never from the slice.
+        # 分母含想法行：`count_today` 只数 life_day_events，而 summary 里也放了
+        # 当天形成的想法。只用事件数当总数时，一个「只有想法、没有事件」的日子
+        # 会算出 total < len(summary)，那句「还有 N 件没写进来」就成了负数。
         total = len(summary)
         if self._life_day is not None:
             try:
-                total = await self._life_day.count_today(now)
+                total = await self._life_day.count_today(now) + len(reflections)
             except Exception:  # noqa: BLE001 - an unknown total is reported as unknown
                 total = len(summary)
         content = "今天记下的事：\n" + "\n".join(f"· {line[:120]}" for line in summary)
@@ -369,14 +383,49 @@ class DiaryWriter:
             now=now,
         )
 
-    async def _material(self, now: datetime) -> tuple[str, dict[str, Any]] | None:
+    async def _reflections_today(self, now: datetime) -> list[dict[str, Any]]:
+        """今天形成的权威想法（带 evidence、非 provisional）。
+
+        provisional 候选由 list_active 默认排除：未经确认的观点不进日记。
+        按本地日过滤 created_at，与日记的 day 键同一个时区口径。
+        读取失败按无素材处理：想法是附加素材，事件才是日记的主体。
+        """
+
+        if self._reflection is None:
+            return []
+        try:
+            rows = await self._reflection.list_active(limit=8)
+        except Exception:  # noqa: BLE001 -附加素材读不到就不引用
+            return []
+        day = self._store.day_of(now)
+        today_rows: list[dict[str, Any]] = []
+        for row in rows:
+            raw_created = row.get("created_at")
+            try:
+                created = datetime.fromisoformat(str(raw_created))
+            except (TypeError, ValueError):
+                # 一条脏行只损失一条素材，不掀翻当天整篇日记。
+                continue
+            if _local_day(created) == day:
+                today_rows.append(row)
+        return today_rows
+
+    async def _material(
+        self, now: datetime
+    ) -> tuple[str, dict[str, Any], list[dict[str, Any]]] | None:
+        """取今天的日记素材：散文与计划，连同已取到的想法行一起返回。
+
+        想法行随素材一并交还（_write_record 复用同一份读数），同一次写日记
+        只查一次 list_active。
+        """
         events: list[dict[str, Any]] = []
         if self._life_day is not None:
             try:
                 events = await self._life_day.today(now, limit=8)
             except Exception:  # noqa: BLE001 - a broken read means no diary today
                 return None
-        if not events:
+        reflections = await self._reflections_today(now)
+        if not events and not reflections:
             return None
         stage = "—"
         if self._relationship is not None:
@@ -399,7 +448,11 @@ class DiaryWriter:
                 mood = mood_if_current(await self._emotion.current_mood())
             except Exception:  # noqa: BLE001 - mood is a tag, not the entry
                 mood = None
-        lines = [f"今天真实发生的事一共 {len(events)} 件，按顺序在下面。"]
+        lines = []
+        if events:
+            lines.append(f"今天真实发生的事一共 {len(events)} 件，按顺序在下面。")
+        else:
+            lines.append("今天没有记下外部的事。")
         lines.append(f"关系阶段：{stage}。")
         if mood:
             lines.append(
@@ -407,24 +460,35 @@ class DiaryWriter:
                 f"愉悦 {float(mood.get('valence', 0.0)):+.2f}／"
                 f"兴奋 {float(mood.get('arousal', 0.0)):+.2f}。"
             )
-        lines.append("今天真实发生的事（只能引用这些，不能补充）：")
-        for index, event in enumerate(events, start=1):
-            summary = str(event.get("summary") or "").strip()
-            if summary:
-                lines.append(f"{index}. {summary[:120]}")
+        if events:
+            lines.append("今天真实发生的事（只能引用这些，不能补充）：")
+            for index, event in enumerate(events, start=1):
+                summary = str(event.get("summary") or "").strip()
+                if summary:
+                    lines.append(f"{index}. {summary[:120]}")
+        if reflections:
+            lines.append("今天她心里形成的想法（归纳自证据，只能引用这些，不能补充）：")
+            for index, row in enumerate(reflections, start=1):
+                lines.append(f"{index}. {str(row.get('text') or '').strip()[:120]}")
         anchors = [
             _anchor_text(str(event.get("summary") or ""))
             for event in events
             if str(event.get("summary") or "").strip()
         ][:3]
+        if not anchors:
+            anchors = [
+                _anchor_text(str(row.get("text") or ""))
+                for row in reflections
+                if str(row.get("text") or "").strip()
+            ][:3]
         scheduled = any(str(e.get("kind")) == "schedule" for e in events)
         plan = {
             "stage": stage,
             "mood": mood_label(mood),
-            "activity": "按安排" if scheduled else "做事",
+            "activity": "按安排" if scheduled else ("做事" if events else "想了些事"),
             "anchors": anchors,
         }
-        return "\n".join(lines), plan
+        return "\n".join(lines), plan, reflections
 
     async def maybe_write(self, now: datetime | None = None) -> dict[str, Any] | None:
         moment = now or datetime.now(UTC)
@@ -439,7 +503,7 @@ class DiaryWriter:
         material = await self._material(moment)
         if material is None:
             return None
-        text_material, plan = material
+        text_material, plan, _reflections = material
         from sora.ports.model import ModelRequestLimits
 
         limits = ModelRequestLimits(

@@ -103,6 +103,12 @@ _ATTRIBUTE_QUESTIONS = (
     (re.compile(r"喜欢的东西|的爱好|有什么爱好|的口味|的偏好|的兴趣"), "likes"),
     (re.compile(r"对(?:什么|哪些)(?:东西)?敏感|敏感的(?:东西|事物)"), "sensitive_to"),
     (re.compile(r"住在哪|住哪|落脚在哪|落脚|的住址"), "lives_in"),
+    (re.compile(r"家里(?:有谁|都有谁)|有哪些家人|家人有谁|有什么亲人"), "relation_person"),
+    (re.compile(r"宠物(?:叫|的名字)|猫(?:叫|的名字)|狗(?:叫|的名字)"), "pet_name"),
+    (re.compile(r"近期(?:的)?计划|最近(?:要|打算)|接下来(?:要|打算)"), "upcoming_plan"),
+    (re.compile(r"身体(?:怎么样|还好吗|状态)|最近身体"), "health_state"),
+    (re.compile(r"近况|最近(?:在)?忙什么|最近做了什么"), "recent_event"),
+    (re.compile(r"人生(?:大事|节点)|有什么里程碑"), "milestone"),
 )
 _SCOPED_ATTRIBUTE_QUESTIONS = (
     (re.compile(r"喜欢什么颜色"), "likes", "color"),
@@ -148,6 +154,12 @@ _PREDICATE_EMBED = {
     "skill": "会的技能",
     "possession": "拥有的物品",
     "team": "所在的团队或带的人",
+    "relation_person": "家人或亲近的人",
+    "pet_name": "宠物的名字",
+    "upcoming_plan": "近期计划",
+    "health_state": "身体状态",
+    "recent_event": "最近的经历",
+    "milestone": "人生节点",
 }
 _UNRECORDED_EMBED = (
     (re.compile(r"年龄|几岁|多大|岁数"), "年龄"),
@@ -157,20 +169,31 @@ EMBED_TEXT_VERSION = "status-predicate-v3"
 VECTOR_ABSTAIN_MIN_COSINE = 0.78
 PROTOTYPE_REWRITE_MIN_COSINE = 0.5
 PROTOTYPE_REWRITE_MARGIN = 0.04
-_COLUMNS = """
-    a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
-    a.source_evidence_id, a.created_at, a.updated_at,
-    COALESCE(sal.level, 0) AS importance_level,
-    COALESCE(source_event.occurred_at, source_event.recorded_at, a.created_at) AS event_time,
+_EVENT_TIME_ORDER = """
     COALESCE(
         julianday(source_event.occurred_at),
         julianday(source_event.recorded_at),
         julianday(a.created_at)
-    ) AS event_time_order,
+    )
+"""
+#: 窗口绑定用的事件时间：只认来源事件的时间（occurred_at 优先，
+#: recorded_at 兜底），**不带**行创建时间兜底——它为 NULL 就表示这条
+#: 事实没有事件时间，时间窗对它不生效（无来源事实不被窗口删除）。
+_EVENT_TIME_BINDING = (
+    "COALESCE(julianday(source_event.occurred_at), julianday(source_event.recorded_at))"
+)
+_COLUMNS = f"""
+    a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
+    a.source_evidence_id, a.created_at, a.updated_at, a.superseded_by,
+    COALESCE(sal.level, 0) AS importance_level,
+    COALESCE(source_event.occurred_at, source_event.recorded_at, a.created_at) AS event_time,
+    {_EVENT_TIME_ORDER} AS event_time_order,
     a.revision,
     CASE WHEN sal.assertion_id IS NULL THEN 0 ELSE 1 END AS salience_present,
     sal.basis AS salience_basis,
-    sal.status AS salience_status
+    sal.status AS salience_status,
+    COALESCE(stats.selected_count, 0) AS selected_count,
+    stats.last_selected_at AS last_selected_at
 """
 _EVENT_JOIN = """
     LEFT JOIN evidence_events source_event
@@ -179,6 +202,10 @@ _EVENT_JOIN = """
 _SALIENCE_JOIN = """
     LEFT JOIN assertion_salience sal
       ON sal.assertion_id = a.id AND sal.status = 'active'
+"""
+_STATS_JOIN = """
+    LEFT JOIN assertion_retrieval_stats stats
+      ON stats.assertion_id = a.id
 """
 _ANSWERABILITY_FILTERS = """
     AND NOT EXISTS (
@@ -219,6 +246,88 @@ _HISTORICAL = f"""
 _SCOPE = """
     AND (:subject IS NULL OR (a.subject = :subject AND a.predicate = :predicate))
 """
+
+
+def _julian_of(value: str, name: str) -> float:
+    """Parse an ISO datetime into a julianday float, or raise naming the param.
+
+    Offset-less input is read as UTC, the same convention SQLite's
+    ``julianday()`` applies to the stored event timestamps: a date-only bound
+    like ``2024-01-01`` must land on the same instant on every host, while
+    ``astimezone()`` on a naive value would shift it by the machine's zone.
+    The fraction keeps microseconds so a sub-second bound is not rounded down.
+    """
+
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as exc:
+        raise ValueError(f"{name} must be an ISO 8601 datetime, got {value!r}") from exc
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=UTC)
+    aware = parsed.astimezone(UTC)
+    proleptic = aware.toordinal() + 1721424.5
+    fraction = (
+        aware.hour * 3600 + aware.minute * 60 + aware.second + aware.microsecond / 1_000_000
+    ) / 86400
+    return proleptic + fraction
+
+
+def _time_window_sql(
+    *, time_since: str | None, time_until: str | None
+) -> dict[str, float]:
+    """Validated window bounds, or {} for no window.
+
+    Validated HERE, at the boundary, so every caller gets the same
+    fail-closed behavior: a malformed date raises instead of silently
+    widening the read (a quietly-ignored filter is a filter that lies).
+    Bounds are julianday floats comparable with the projection's
+    event_time_order.
+    """
+
+    bounds: dict[str, float] = {}
+    if time_since is not None:
+        bounds["since_jd"] = _julian_of(time_since, "time_since")
+    if time_until is not None:
+        bounds["until_jd"] = _julian_of(time_until, "time_until")
+    # 倒置的窗口在这里就地失败：窗口片段对「没有事件时间」的事实是留在窗口内，
+    # 于是 since > until 不会得到空结果，而是只剩无来源事实的一个看似正常的答案。
+    if "since_jd" in bounds and "until_jd" in bounds:
+        if bounds["since_jd"] > bounds["until_jd"]:
+            raise ValueError("time_since must not be later than time_until")
+    return bounds
+
+
+def _time_window_clause(time_window: dict[str, float] | None) -> tuple[str, dict[str, object]]:
+    """The window as a shared WHERE fragment for every prefetch route.
+
+    Pushed into the route SQL so ``LIMIT`` counts only in-window rows: a
+    post-filter on the collected pool would let a route whose top-64 by
+    salience all fall outside the window return nothing while in-window
+    facts exist. Facts without a time stay IN -- excluding unsourced facts
+    would make the window delete history the window was never about.
+
+    「没有时间」指的是**没有事件时间**（无来源证据行）：窗口绑定
+    ``_EVENT_TIME_BINDING``（occurred_at / recorded_at，都来自来源事件），
+    而排序用的 ``_EVENT_TIME_ORDER`` 以断言行创建时间兜底、永远非 NULL——
+    拿它判空会让「无来源事实不受窗口约束」变成死分支，窗口实际按行
+    创建时间过滤，恰好是这里声明要避免的行为。
+    """
+
+    if not time_window:
+        return "", {}
+    parts: list[str] = []
+    params: dict[str, object] = {}
+    for bound, operator in (("since_jd", ">="), ("until_jd", "<=")):
+        value = time_window.get(bound)
+        if value is None:
+            continue
+        parts.append(
+            f"({_EVENT_TIME_BINDING} IS NULL OR {_EVENT_TIME_BINDING} {operator} :{bound})"
+        )
+        params[bound] = value
+    if not parts:
+        return "", {}
+    return "AND " + " AND ".join(parts), params
 
 
 @dataclass(frozen=True, slots=True)
@@ -383,6 +492,53 @@ PREDICATE_PROTOTYPES = (
         "team",
         exemplars=("带多少人", "团队多大"),
         focus_terms=("团队", "带队", "带人", "管理", "规模", "人手"),
+    ),
+    PredicatePrototype(
+        "relation-person",
+        "家里有谁",
+        "relation_person",
+        exemplars=("有哪些家人",),
+        # 不收「家里」：它是 has_pet 的既有术语（家里养什么），收进来会把
+        # 「家里养什么」读成一条关于家人的问题。
+        focus_terms=("家人", "亲人"),
+    ),
+    PredicatePrototype(
+        "pet-name",
+        "猫叫什么",
+        "pet_name",
+        exemplars=("狗叫什么",),
+        # 术语必须是完整的问法。裸「猫」「狗」会把「有猫吗」读成在问猫的名字，
+        # 而那是在问有没有猫；「宠物」在 has_pet 里已经是一个术语，两边同覆盖
+        # 会让「养什么宠物」变成跨谓词平局而整句弃权。
+        focus_terms=("猫叫什么", "狗叫什么"),
+    ),
+    PredicatePrototype(
+        "upcoming-plan",
+        "最近有什么计划",
+        "upcoming_plan",
+        exemplars=("接下来要做什么",),
+        focus_terms=("计划", "打算", "接下来"),
+    ),
+    PredicatePrototype(
+        "health-state",
+        "身体怎么样",
+        "health_state",
+        exemplars=("最近身体如何",),
+        focus_terms=("身体", "健康", "症状"),
+    ),
+    PredicatePrototype(
+        "recent-event",
+        "最近做了什么",
+        "recent_event",
+        exemplars=("近况怎么样",),
+        focus_terms=("近况", "忙什么"),
+    ),
+    PredicatePrototype(
+        "milestone",
+        "有什么人生大事",
+        "milestone",
+        exemplars=("经历过什么重要的事",),
+        focus_terms=("人生", "里程碑", "大事"),
     ),
 )
 
@@ -1264,6 +1420,8 @@ async def retrieve_assertions(
     object_scope: str | None = None,
     ranking_signals: tuple[RankingSignal, ...] | None = None,
     trace_mode: RetrievalTraceMode = "persist",
+    time_since: str | None = None,
+    time_until: str | None = None,
 ) -> tuple[list[Assertion], str | None]:
     """Retrieve policy-eligible answers through bounded lexical routes.
 
@@ -1271,7 +1429,13 @@ async def retrieve_assertions(
     SQL prefetch. Hard answerability and query-policy filters remain independent
     of the later RankingSignal ordering. The returned trace id identifies the
     exact trace row written by this call.
+
+    time_since/time_until bound the fact's EVENT time (occurred_at /
+    recorded_at -- when it was true or said), NOT the assertion row's
+    revision timestamps (P0-3 second half). A malformed value raises:
+    a silently ignored filter would turn "2024年的事" into "任何年代的事".
     """
+    window = _time_window_sql(time_since=time_since, time_until=time_until)
     return await _retrieve_assertions_with_prefetch_policy(
         engine,
         query,
@@ -1283,6 +1447,7 @@ async def retrieve_assertions(
         trace_mode=trace_mode,
         prefetch_policy=SALIENCE_AWARE_PREFETCH_POLICY,
         prefetch_registry=DEFAULT_PREFETCH_REGISTRY,
+        time_window=window,
     )
 
 
@@ -1325,6 +1490,7 @@ async def resolve_current_nickname(
                         SELECT {_COLUMNS} FROM assertions a
                         {_EVENT_JOIN}
                         {_SALIENCE_JOIN}
+                        {_STATS_JOIN}
                         WHERE {_ANSWERABLE}
                           AND a.subject = 'user'
                           AND a.predicate = 'name'
@@ -1401,6 +1567,7 @@ async def _retrieve_assertions_with_prefetch_policy(
     trace_mode: RetrievalTraceMode = "persist",
     prefetch_policy: CandidatePrefetchPolicy,
     prefetch_registry: CandidatePrefetchRegistry | None = None,
+    time_window: dict[str, float] | None = None,
 ) -> tuple[list[Assertion], str | None]:
     """Run a registered candidate-prefetch policy for offline comparison.
 
@@ -1522,6 +1689,7 @@ async def _retrieve_assertions_with_prefetch_policy(
         # Serialize candidate reads and trace writes with the forget transaction.
         await conn.execute(text("UPDATE memory_context_state SET revision=revision WHERE id=1"))
         routes: list[tuple[str, str, dict[str, object]]] = []
+        window_clause, window_params = _time_window_clause(time_window)
         if parsed.anchor:
             routes.append(
                 (
@@ -1530,8 +1698,10 @@ async def _retrieve_assertions_with_prefetch_policy(
                     SELECT {_COLUMNS} FROM assertions a
                     {_EVENT_JOIN}
                     {_SALIENCE_JOIN}
+                    {_STATS_JOIN}
                     WHERE {_ANSWERABLE} {_SCOPE}
                       AND (lower(a.object) = :anchor OR lower(a.subject) = :anchor)
+                      {window_clause}
                     ORDER BY {order_for_route("entity_exact")}
                     LIMIT :lim
                     """,
@@ -1540,6 +1710,7 @@ async def _retrieve_assertions_with_prefetch_policy(
                         "subject": parsed.subject,
                         "predicate": parsed.predicate,
                         "lim": _ROUTE_LIMIT,
+                        **window_params,
                     },
                 )
             )
@@ -1554,7 +1725,9 @@ async def _retrieve_assertions_with_prefetch_policy(
                     FROM assertion_search s JOIN assertions a ON a.id = s.assertion_id
                     {_EVENT_JOIN}
                     {_SALIENCE_JOIN}
+                    {_STATS_JOIN}
                     WHERE assertion_search MATCH :q AND {_ANSWERABLE} {_SCOPE}
+                      {window_clause}
                     ORDER BY {order_for_route("fts_literal")}
                     LIMIT :lim
                     """,
@@ -1563,6 +1736,7 @@ async def _retrieve_assertions_with_prefetch_policy(
                         "subject": parsed.subject,
                         "predicate": parsed.predicate,
                         "lim": _ROUTE_LIMIT,
+                        **window_params,
                     },
                 )
             )
@@ -1577,11 +1751,13 @@ async def _retrieve_assertions_with_prefetch_policy(
                     SELECT {_COLUMNS} FROM assertions a
                     {_EVENT_JOIN}
                     {_SALIENCE_JOIN}
+                    {_STATS_JOIN}
                     WHERE {status_filter} AND a.subject = 'user' AND a.predicate = :predicate
+                      {window_clause}
                     ORDER BY {order_for_route("user_predicate")}
                     LIMIT :lim
                     """,
-                    {"predicate": parsed.predicate, "lim": _ROUTE_LIMIT},
+                    {"predicate": parsed.predicate, "lim": _ROUTE_LIMIT, **window_params},
                 )
             )
         for route, statement, params in routes:
@@ -1712,6 +1888,7 @@ async def _retrieve_assertions_with_prefetch_policy(
         trace_id: str | None = None
         if trace_mode == "persist":
             trace_id = str(uuid.uuid4())
+            selected_at = datetime.now(UTC).isoformat()
             await conn.execute(
                 text(
                     """
@@ -1726,9 +1903,25 @@ async def _retrieve_assertions_with_prefetch_policy(
                     "query": query[:_MAX_QUERY_CHARS],
                     "candidates": json.dumps(trace, ensure_ascii=False),
                     "selected": json.dumps([a.id for a in selected]),
-                    "created_at": datetime.now(UTC).isoformat(),
+                    "created_at": selected_at,
                 },
             )
+            # 提取加固与痕迹同事务：只有真正选入上下文的断言计数，
+            # 预览/评测（trace_mode 非 persist）不产生加固。
+            for assertion in selected:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO assertion_retrieval_stats
+                            (assertion_id, selected_count, last_selected_at)
+                        VALUES (:id, 1, :at)
+                        ON CONFLICT(assertion_id) DO UPDATE SET
+                            selected_count = selected_count + 1,
+                            last_selected_at = excluded.last_selected_at
+                        """
+                    ),
+                    {"id": assertion.id, "at": selected_at},
+                )
     # The runtime merges its context-candidate block into the trace this call
     # just wrote. Returning the id keeps that merge targeted instead of making
     # the caller re-discover "the newest trace" with an extra read-modify-write.

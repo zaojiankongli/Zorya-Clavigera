@@ -21,9 +21,9 @@
 - app_secret / access_token 只出现在**请求体/请求头**里，绝不进日志、绝不进
   IPC 载荷、绝不进 ``status()``。``status()`` 只报计数与**错误码**（不是异常文本，
   异常文本可能带上 URL 或响应体）。
-- ``app_id`` 与 openid 一样属于身份而不是密码，但状态里依然**不出现明文**：
+- ``app_id`` 与 openid 同属身份标识，状态里依然**不出现明文**：
   ``status()`` 只报授权发件人**个数**，不报是谁。这样 R12 的结构性保证就是
-  「适配器状态里根本没有承载密钥/openid 的字段」，而不是「记得打码」。
+  「适配器状态里根本没有承载密钥/openid 的字段」。
 
 协议事实的来源（2026-10-16 更新，勿删）
 ---------------------------------------
@@ -61,6 +61,7 @@ import httpx
 from websockets.asyncio.client import connect
 from websockets.exceptions import WebSocketException
 
+from sora.gateway.adapters.media_fetch import AttachmentFetcher, MediaFetchError
 from sora.gateway.adapters.qq_protocol import (
     EVENT_C2C,
     INTENTS_DEFAULT,
@@ -73,6 +74,10 @@ from sora.gateway.adapters.qq_protocol import (
     OP_RECONNECT,
     Hello,
     ProtocolError,
+    event_delivery_key,
+    event_media_sources,
+    event_sender,
+    event_text,
     event_to_message,
     heartbeat_frame,
     identify_frame,
@@ -151,6 +156,7 @@ class QqBotAdapter:
         reply_timeout_s: float = REPLY_TIMEOUT_S,
         reconnect_initial_s: float = RECONNECT_INITIAL_S,
         reconnect_max_s: float = RECONNECT_MAX_S,
+        media_fetcher: AttachmentFetcher | None = None,
     ) -> None:
         self.gateway = gateway
         self.config = config
@@ -188,6 +194,8 @@ class QqBotAdapter:
         # person sent vanished. The ACK is the only evidence the peer is alive.
         self._heartbeat_ack = asyncio.Event()
         self._inflight: dict[tuple[str, str], IncomingMessage] = {}
+        # 媒体在途集：同一条事件的两次投递都还在跑时，第二次不再下载。
+        self._media_inflight: set[tuple[str, str]] = set()
         # (conversation_key, message_id) already delivered to QQ. QQ re-pushes
         # events after a gateway resume, and the platform message id is the
         # stable identity: a replay must not produce a second chat bubble even
@@ -196,6 +204,11 @@ class QqBotAdapter:
         self._delivered: OrderedDict[tuple[str, str], None] = OrderedDict()
         self._delivered_limit = 4096
         self.duplicate_messages = 0
+        # 入站图片的下载口。默认就是带防护的那一个（只允许 https + 全局可路由
+        # 地址）；测试注入 `allow_private_hosts=True` 的实例去打本机假服务。
+        self._media_fetcher = media_fetcher or AttachmentFetcher()
+        # 取回来的图片字节没能变成引用的条数（下载失败、存储不可用）。
+        self.dropped_attachments = 0
 
     # -- 生命周期 ---------------------------------------------------------
 
@@ -229,6 +242,8 @@ class QqBotAdapter:
             "sent_messages": self.sent_messages,
             "unanswered_messages": self.unanswered_messages,
             "truncated_messages": self.truncated_messages,
+            # 取不到或存不下的入站图片条数。计数而已，不做内容留存。
+            "dropped_attachments": self.dropped_attachments,
         }
 
     @property
@@ -283,7 +298,7 @@ class QqBotAdapter:
     async def _cancel_inflight(self) -> None:
         """把还在 Core 里跑的回合停掉——复用网关既有的 ``cancel()``。
 
-        适配器退出时不留下无人认领的 run：用户看到的是「这次没答完」，而不是
+        适配器退出时不留下无人认领的 run：用户看到的是「这次没答完」；
         一个后台默默跑完却永远发不出去的回合（缓存/进程都可能是最后一眼）。
         """
         inflight, self._inflight = list(self._inflight.values()), {}
@@ -340,8 +355,13 @@ class QqBotAdapter:
         """一次 WS 会话：取 token → 取网关地址 → 连 → 心跳 → 收事件。"""
         self._phase = "connecting"
         if self._client is None:
+            # trust_env=False：token 与网关地址的请求不该被环境代理
+            # 截走——api_base 由用户显式配置（测试里是本机假平台），
+            # 凭据也不该经过系统代理。
             self._client = httpx.AsyncClient(
-                base_url=self.config.api_base, timeout=httpx.Timeout(10.0)
+                base_url=self.config.api_base,
+                timeout=httpx.Timeout(10.0),
+                trust_env=False,
             )
         token = await self._access_token()
         url = await self._gateway_url(token)
@@ -526,21 +546,98 @@ class QqBotAdapter:
             return "c2c", message.conversation_key
         return "group", message.conversation_key
 
+    async def _collect_attachments(self, event: dict[str, Any]) -> list[dict[str, Any]]:
+        """把事件里的图片取回来、写进对象仓，返回可挂在消息上的引用。
+
+        取不到的那一条只计数、不中断：一张图下载失败不该让整条消息消失。
+        全部取不到且没有文本时，调用方会因为「既没文本也没附件」把事件判为
+        无效——诚实的结果如此，不给对方编一句话。
+        """
+
+        refs: list[dict[str, Any]] = []
+        for source in event_media_sources(event):
+            try:
+                data = await self._media_fetcher.fetch(source.url)
+            except MediaFetchError as exc:
+                self.dropped_attachments += 1
+                logger.debug("qq adapter could not fetch an attachment: %s", exc.code)
+                continue
+            except Exception as exc:  # noqa: BLE001 - 一张图的意外不该掀翻会话
+                # fetch 的异常面已收口到 MediaFetchError；这里是最后一道网
+                # （对端内容触发的任何意外形状），承诺「取不到只计数不中断」。
+                self.dropped_attachments += 1
+                logger.debug(
+                    "qq adapter could not fetch an attachment: %s", type(exc).__name__
+                )
+                continue
+            ref = await self.gateway.store_asset(data, media_type=source.media_type)
+            if ref is None:
+                self.dropped_attachments += 1
+                logger.debug("qq adapter could not store an attachment")
+                continue
+            refs.append({**ref, "alt": ""})
+        return refs
+
     async def _handle_event(self, event: dict[str, Any], token: str) -> None:
-        message = event_to_message(event, account_id=self.config.app_id)
-        if message is None:
-            # 脏事件 / 未知类型 / strip 后为空：不产生空信封，也不进 Core。
+        # 顺序是安全要求：先认出发件人，再决定要不要去取它的图片。未授权的
+        # openid 连一次下载都不该触发。
+        sender = event_sender(event)
+        if sender is None:
             self.rejected_messages += 1
             return
-        if not self.config.allows(message.sender_id):
+        if not self.config.allows(sender):
             # 未授权 openid 不进 Core（R10）：不 submit、不写库、不落记忆。
             # 日志里也不写 openid 明文。
             self.rejected_messages += 1
             if self.config.pairing:
                 # 配对窗口：把这个 openid 记成**候选**，好让用户在桌面上一键采纳。
                 # 仍然只是候选——绝不自动信任（本片的安全核心）。
-                self._remember_pairing_candidate(message.sender_id)
+                self._remember_pairing_candidate(sender)
             logger.debug("qq adapter rejected an unauthorized sender")
+            return
+        # 先判重再下载：重放后平台会重推旧事件，重复的那条连一次图片下载
+        # 都不该触发——否则每次重推都会白取一段字节、在对象仓里留下一条
+        # 没有任何消息行引用的活跃资产。判重靠进程内的 `_delivered`：同进程
+        # 重放完整覆盖；跨重启的重推由 submit 的 duplicate 分支拦下回复，
+        # 但字节仍会取一次（对象仓按内容寻址，重复的只是引用行）——彻底
+        # 免下载需要持久化的媒体级判重，见 triage 延后清单。
+        delivery_key = event_delivery_key(event)
+        if delivery_key is not None and delivery_key in self._delivered:
+            self.duplicate_messages += 1
+            self._delivered.move_to_end(delivery_key)
+            return
+        # 先做文本侧校验（event_text 与 event_to_message 共用同一份规则）：
+        # 文本非法的事件无论如何都会被拒收，不让「必然被拒收的消息」先把
+        # 图片写进对象仓再变成无引用资产；空文本是纯图片消息的常态，放行
+        # 去下载，有效性由第二轮带附件的构造判定。
+        if event_text(event) is None:
+            self.rejected_messages += 1
+            return
+        if delivery_key is not None:
+            # 在途去重：同一条事件上一次投递还在跑（或投递失败未 remember）
+            # 时又被重推，两次各自下载会写出两份相同资产。
+            # 边界：当前接收循环是单会话单任务串行（_receive_loop 的唯一
+            # await 点串过 _handle_event，_media_inflight 在同一函数的 finally
+            # 里摘除），所以这条分支在线档上不可达；它守的是**将来接收改成
+            # 并发**（或出现第二个调用点）时的形状——命中时按重复投递处理：
+            # 不下载、不 submit、也不写 _delivered，平台对未确认的事件会
+            # 重推，消息不会被丢，只是这一次不重复付下载与回合的成本。
+            if delivery_key in self._media_inflight:
+                self.duplicate_messages += 1
+                return
+            self._media_inflight.add(delivery_key)
+        try:
+            attachments = await self._collect_attachments(event)
+            message = event_to_message(
+                event, account_id=self.config.app_id, attachments=attachments
+            )
+        finally:
+            if delivery_key is not None:
+                self._media_inflight.discard(delivery_key)
+        if message is None:
+            # 未知类型 / 既没文本也没取到图片：不产生空信封。（文本侧脏数据
+            # 已在上面拦下，这里只剩附件全取不到的组合。）
+            self.rejected_messages += 1
             return
         self.accepted_messages += 1
         kind, target = self._reply_route(event, message)

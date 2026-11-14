@@ -182,11 +182,17 @@ def test_visibility_filtered_by_toolset_membership() -> None:
     reg.register_toolset(
         ToolsetSpec(name="life", description="background life tools", tools=("save_note",))
     )
-    assert reg.visible_names(toolsets=("core",)) == ("notify", "open_link", "save_note")
+    assert reg.visible_names(toolsets=("core",)) == (
+        "memory_expand",
+        "notify",
+        "open_link",
+        "save_note",
+    )
     assert reg.visible_names(toolsets=("life",)) == ("save_note",)
     # Full visibility now includes the H5 skills toolset (skill_view +
     # skill_write): the manifest grew on purpose (skill-system §1.2).
     assert reg.visible_names() == (
+        "memory_expand",
         "notify",
         "open_link",
         "save_note",
@@ -225,7 +231,14 @@ async def test_dispatch_unknown_tool_raises_value_error() -> None:
 def test_default_registry_matches_legacy_manifest_shape() -> None:
     manifest = list_tool_manifest()
     names = {t["name"] for t in manifest}
-    assert names == {"notify", "open_link", "save_note", "skill_view", "skill_write"}
+    assert names == {
+        "notify",
+        "open_link",
+        "save_note",
+        "memory_expand",
+        "skill_view",
+        "skill_write",
+    }
     for entry in manifest:
         assert set(entry) >= {
             "name",

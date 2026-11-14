@@ -184,7 +184,14 @@ async def test_risky_tool_stops_turn_without_fake_success(store, events, tmp_pat
 def test_openai_tool_defs_format() -> None:
     defs = openai_tool_defs()
     names = {d["function"]["name"] for d in defs}
-    assert names == {"notify", "open_link", "save_note", "skill_view", "skill_write"}
+    assert names == {
+        "notify",
+        "open_link",
+        "save_note",
+        "memory_expand",
+        "skill_view",
+        "skill_write",
+    }
     for d in defs:
         assert d["type"] == "function"
         assert d["function"]["parameters"]["type"] == "object"
@@ -283,7 +290,8 @@ async def test_openai_adapter_tool_call_parsing() -> None:
 
     # request carried tools + verbatim tool exchange
     p = captured["payload"]
-    assert p["tools"] and p["tools"][0]["function"]["name"] == "notify"
+    tool_names = [d["function"]["name"] for d in p["tools"]]
+    assert "notify" in tool_names
     roles = [m["role"] for m in p["messages"]]
     assert roles == ["system", "user", "assistant", "tool", "user"]
     assert p["messages"][2]["tool_calls"][0]["function"]["name"] == "notify"

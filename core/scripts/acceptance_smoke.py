@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import urllib.request
 from pathlib import Path
 
@@ -25,6 +26,29 @@ from sora.scratch import (  # noqa: E402
 PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 if not PY.exists():
     PY = Path(sys.executable)
+
+#: 等 Core 报 READY 的期限。不给期限时这道门有「永不返回」这种失败方式：
+#: 2026-11-14 实测，临时根被钉到 %LOCALAPPDATA%\Sora\scratch 之后，
+#: 该目录下建不出目录，Core 起不来也不报 READY，readline() 一直挂着，
+#: 整道门既没有读数也没有错误。
+READY_TIMEOUT_S = 120
+
+
+def read_ready_line(proc: subprocess.Popen[str]) -> str:
+    """读 Core 的第一行 READY；超过期限返回空串。"""
+
+    lines: list[str] = []
+
+    def reader() -> None:
+        assert proc.stdout is not None
+        lines.append(proc.stdout.readline())
+
+    thread = threading.Thread(target=reader, daemon=True)
+    thread.start()
+    thread.join(READY_TIMEOUT_S)
+    if thread.is_alive():
+        return ""
+    return lines[0] if lines else ""
 
 
 def argv_for(*, override: str, data: Path, py: Path) -> list[str]:
@@ -83,10 +107,19 @@ def main() -> int:
     )
     try:
         assert proc.stdout is not None
-        ready = proc.stdout.readline()
+        ready = read_ready_line(proc)
         m = re.search(r"token=(\S+).*host=(\S+).*port=(\d+)", ready)
         if not m:
-            print("FAIL ready parse", file=sys.stderr)
+            if not ready:
+                print(
+                    f"FAIL no READY within {READY_TIMEOUT_S}s; the core never started",
+                    file=sys.stderr,
+                )
+                if stderr is not None:
+                    stderr.seek(0)
+                    print(stderr.read()[-2000:], file=sys.stderr)
+            else:
+                print("FAIL ready parse", file=sys.stderr)
             return 1
         token, host, port = m.group(1), m.group(2), int(m.group(3))
         print(f"READY host={host} port={port} token=[redacted]")

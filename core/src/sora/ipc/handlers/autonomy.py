@@ -67,6 +67,66 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
         else None
     )
     status["heartbeat_running"] = heartbeat_running
+    # R3b: the fast watchdog has its own counters. "Running but never fired"
+    # and "not running at all" look identical from the heartbeat flag alone.
+    pulse = ctx.presence_pulse
+    status["pulse"] = (
+        {
+            "policy": pulse.policy.name,
+            "ticks": pulse.state.ticks,
+            "skipped_busy": pulse.state.skipped_busy,
+            "skipped_gap": pulse.state.skipped_gap,
+            "fired": pulse.state.fired,
+        }
+        if pulse is not None
+        else None
+    )
+    # R4b: 观众回答的计数。None 表示这一项没开，与「开着但一条没答」是两件事。
+    speaker = ctx.audience_speaker
+    status["audience"] = speaker.stats() if speaker is not None else None
+    # R5: 桌面动作的审计面。available=False 表示没有原生执行器，与「有执行器
+    # 但还没动过」是两件事。
+    desktop = ctx.desktop_gate
+    status["desktop"] = desktop.stats() if desktop is not None else None
+    # R7: 节目单只在 stage 节奏下存在。None 表示这一段没排节目单。
+    programme = ctx.programme
+    status["programme"] = programme.status() if programme is not None else None
+    # G9: 话题线同样只在 stage 下存在。active=False 与「没有话题线」是两件事：
+    # 前者是直播中途还没起话题，后者是陪伴节奏没有这个概念。
+    topic = ctx.topic_thread
+    status["topic"] = topic.status() if topic is not None else None
+    # G1: 画面感知。None 表示这一项没打开（SORA_PERCEPTION 未设）；available
+    # 为假表示打开了但没有执行器可抓屏——两件事分开报。
+    perception = ctx.perception
+    status["perception"] = perception.status() if perception is not None else None
+    # G1: 游戏代理。available=False 表示没有配引擎——与「配了但这一局还没开始」
+    # 是两件事，读的人需要能分辨。
+    agent = ctx.game_agent
+    status["game_agent"] = (
+        {"game_id": agent.game_id, "available": bool(agent.available)}
+        if agent is not None
+        else None
+    )
+    # G7: 观众识别。只说开没开：人数要查库，不该出现在每次状态读取里。
+    viewers = ctx.viewers
+    status["viewers"] = viewers.status() if viewers is not None else None
+    # G7: 直播情节的写入计数。None 表示陪伴节奏，没有这场直播。
+    live_story = ctx.live_story
+    status["live_story"] = live_story.status() if live_story is not None else None
+    # G4: 曲库只报有没有接上；曲目数量要查库，不该出现在每次状态读取里。
+    status["songbook"] = {"available": ctx.songbook is not None}
+    # G10: 联动。None 表示这一项还没接上；enabled 为假表示没有配对方。
+    link = ctx.link_bridge
+    status["link"] = link.status() if link is not None else None
+    # G5: 播出控制。None 表示没配 obs-websocket；connected 为假表示配了但没连上。
+    broadcast = ctx.broadcast
+    status["broadcast"] = broadcast.status() if broadcast is not None else None
+    # G5: 播出推进。None 表示没有节目单或没有配 OBS。
+    sync = ctx.broadcast_sync
+    status["broadcast_sync"] = sync.status() if sync is not None else None
+    # G5: 播出警报的触发计数。None 表示没有配 OBS。
+    alerts = ctx.broadcast_alerts
+    status["broadcast_alerts"] = alerts.status() if alerts is not None else None
     # The latest recorded decision, so both the status view and the configure
     # receipt can show the evidence behind the current switch position. A store
     # that cannot answer reports None rather than pretending no decision exists.
@@ -114,6 +174,7 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
         # long replies watches the number shrink with no explanation and no way
         # to act -- and unlike autonomy, nothing else in the product surfaces it.
         status["chat_budget"]["stranded"] = None
+        status["chat_budget"]["stranded_periods"] = None
         try:
             status["chat_budget"]["stranded"] = await ctx.chat_budget.stranded(
                 scope="chat"
@@ -216,6 +277,7 @@ async def _broadcast_goal(ctx: Any, goal: dict[str, Any]) -> None:
     try:
         await ctx.emit("goal.state", {"goal": goal})
     except Exception:  # noqa: BLE001 - a failed push must not fail the command
+        logger.debug("goal.state broadcast failed", exc_info=True)
         return
 
 async def goal_advance(ctx: Any, envelope: Envelope) -> Envelope:
@@ -443,6 +505,12 @@ async def autonomy_reconcile(ctx: Any, envelope: Envelope) -> Envelope:
     ledger = ctx.autonomy_ledger
     if ledger is None:
         return make_error("unavailable", "autonomy budget ledger not initialized")
+    # 写成功之后要用 policy 构造状态载荷：先挡住，免得用户看到「命令失败」而
+    # 核对其实已经写进账本。
+    if ctx.steps is None or ctx.autonomy_policy is None:
+        return make_error(
+            "unavailable", "autonomy policy not captured; run through the app factory"
+        )
 
     # Which budget. One ledger holds both scopes (app.py: `chat_budget = budget`),
     # so this selects the scope key, not a different store. A look-up through
@@ -470,12 +538,13 @@ async def autonomy_reconcile(ctx: Any, envelope: Envelope) -> Envelope:
             return make_error(
                 "invalid_request", f"unknown budget dimension {dimension!r}"
             )
-        try:
-            amount = int(value)
-        except (TypeError, ValueError):
+        # bool 是 int 的子类、float 会被静默截断、"12" 也能通过 int()：这些都是
+        # 直接写账本的入口，少记或多记真实费用不能靠类型宽松来兜。
+        if isinstance(value, bool) or not isinstance(value, int):
             return make_error(
                 "invalid_request", f"charged_units[{dimension}] must be an integer"
             )
+        amount = value
         if amount < 0:
             return make_error(
                 "invalid_request", "charged_units cannot be negative"
@@ -526,7 +595,7 @@ async def autonomy_reconcile(ctx: Any, envelope: Envelope) -> Envelope:
             await ledger.reconcile(
                 attempt_id=target,
                 charged_units=charged,
-                note=str(envelope.payload.get("note", "")) or "user reconciled",
+                note=str(envelope.payload.get("note") or "") or "user reconciled",
             )
     except Exception:  # noqa: BLE001 - reported as a command failure, with context
         logger.exception("autonomy.reconcile failed")
@@ -587,9 +656,30 @@ async def initiative_list(ctx: Any, envelope: Envelope) -> Envelope:
     # handled must not vanish from the surface (it is still in the store, but the
     # panel had nothing to show for it).
     decided = await ctx.initiatives.list_decided()
-    return make_conversation_event(
-        "initiative.state", {"candidates": items, "decided": decided}
-    )
+    payload: dict[str, Any] = {"candidates": items, "decided": decided}
+    # P-244: why she stayed quiet rides the same answer. Without it the panel
+    # could only show what she said, so "she said nothing today" had no
+    # surface at all -- the empty list meant everything and therefore nothing.
+    speaker = ctx.initiative_speaker
+    if speaker is not None and hasattr(speaker, "silence_report"):
+        try:
+            payload["silence"] = await speaker.silence_report()
+        except Exception:  # noqa: BLE001 - an absent report must not break the list
+            logger.debug("initiative silence report skipped", exc_info=True)
+    # 开口模式与「本会说什么」（Super-agent record-only 借题）。与
+    # initiative_mode_set 同规：只搬读数键。整份并入会让 would_report 将来
+    # 新增的、与 candidates / decided / silence 同名的键静默覆盖列表主载荷。
+    if speaker is not None and hasattr(speaker, "would_report"):
+        try:
+            would = await speaker.would_report()
+            if isinstance(would, dict):
+                if "mode" in would:
+                    payload["mode"] = would["mode"]
+                if "would" in would:
+                    payload["would"] = would["would"]
+        except Exception:  # noqa: BLE001 - an absent report must not break the list
+            logger.debug("initiative would report skipped", exc_info=True)
+    return make_conversation_event("initiative.state", payload)
 
 
 async def initiative_arbitrate(ctx: Any, envelope: Envelope) -> Envelope:
@@ -642,6 +732,29 @@ async def initiative_decide(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("initiative.state", res)
 
 
+async def initiative_mode_set(ctx: Any, envelope: Envelope) -> Envelope:
+    speaker = ctx.initiative_speaker
+    if speaker is None:
+        return make_error("unavailable", "initiative speaker not initialized")
+    try:
+        mode = await speaker.set_mode(str(envelope.payload.get("mode", "")))
+    except ValueError as exc:
+        return make_error("invalid_request", str(exc))
+    # fail-soft 与 initiative_list 同规：模式已经落库，可见面读不出来时不该
+    # 把这次写报成失败（否则壳的 catch 不刷新，面板停在旧模式上）。
+    report: dict[str, Any] = {"mode": mode, "would": []}
+    if hasattr(speaker, "would_report"):
+        try:
+            would = await speaker.would_report()
+            # 只取读数键：将来 would_report 多出的键不许悄悄混进
+            # initiative.mode.set 的回包（那是 initiative.list 的形状）。
+            if isinstance(would, dict) and "would" in would:
+                report["would"] = would["would"]
+        except Exception:  # noqa: BLE001 - 写已生效，读不出来的面板下次 snapshot 再来
+            logger.debug("initiative would report skipped", exc_info=True)
+    return make_conversation_event("initiative.state", report)
+
+
 HANDLERS = {
     CommandType.GOAL_CREATE: goal_create,
     CommandType.GOAL_LIST: goal_list,
@@ -656,4 +769,5 @@ HANDLERS = {
     CommandType.INITIATIVE_LIST: initiative_list,
     CommandType.INITIATIVE_ARBITRATE: initiative_arbitrate,
     CommandType.INITIATIVE_DECIDE: initiative_decide,
+    CommandType.INITIATIVE_MODE_SET: initiative_mode_set,
 }

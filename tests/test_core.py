@@ -13,6 +13,7 @@ from sora.protocol import (
     Envelope,
     make_error,
     make_health_get_command,
+    make_health_state,
     make_hello_command,
     parse_envelope,
 )
@@ -66,11 +67,28 @@ async def test_health_zero_providers(tmp_engine) -> None:
 
 
 async def test_unknown_command(tmp_engine) -> None:
+    """拼错的类型在信封边界就被 ValidationError 拒绝（Envelope.type 收紧）。
+
+    线上路径：parse_envelope 抛 ValidationError、ipc/server 映射成
+    bad_request。handle_command 的 unknown_command 兜底分支对程序化调用方
+    仍然成立——用一个合法的 EventType（health.state 不在命令表）绕过边界。
+    """
+    from pydantic import ValidationError
+
+    from sora.protocol import parse_envelope
+
     async def health() -> bool:
         return True
 
     ctx = CoreContext(token="secret", data_dir="x", health_fn=health)
-    reply = await handle_command(ctx, Envelope(type="nope", payload={}))
+    with pytest.raises(ValidationError):
+        parse_envelope({"v": 1, "revision": 0, "type": "nope", "payload": {}})
+    with pytest.raises(ValidationError):
+        Envelope(type="nope", payload={})
+    health_state = make_health_state(
+        core_version="x", db_ok=True, providers={}, uptime_ms=0
+    )
+    reply = await handle_command(ctx, health_state)
     assert reply.type == "error"
     assert reply.payload["code"] == "unknown_command"
 

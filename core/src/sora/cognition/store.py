@@ -5,10 +5,10 @@ import json
 import math
 import uuid
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from enum import StrEnum
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
@@ -23,6 +23,9 @@ from sora.cognition.ranking import (
     validate_ranking_signals,
 )
 from sora.cognition.salience import ImportanceBasis, ImportanceLevel, ImportanceSignal
+
+if TYPE_CHECKING:
+    from sora.cognition.retrieval import RetrievalTraceMode
 
 
 class AssertionStatus(StrEnum):
@@ -91,6 +94,15 @@ class Assertion:
     event_time: str | None = None
     event_time_order: float | None = None
     revision: int = 0
+    #: The assertion that replaced this one, when status is 'superseded'.
+    #: P0-3: recorded since the schema existed but never projected, so a
+    #: historical answer could not say "后来改成了X". None for active facts.
+    superseded_by: str | None = None
+    #: 提取加固（0063）：被选入上下文的次数与最近一次时间。
+    #: 只有检索路径会带上它们；其余读取方拿到默认值，语义是「未观测」。
+    #: compare=False：使用统计不是事实内容，同一事实两次检索必须仍然相等。
+    selected_count: int = field(default=0, compare=False)
+    last_selected_at: str | None = field(default=None, compare=False)
 
     def display(self) -> str:
         return f"{self.subject}:{self.predicate}={self.object}"
@@ -602,12 +614,18 @@ class CognitionStore:
         interpreted_as: str | None = None,
         object_hint: str | None = None,
         object_scope: str | None = None,
+        time_since: str | None = None,
+        time_until: str | None = None,
+        trace_mode: RetrievalTraceMode = "persist",
     ) -> list[Assertion]:
         """Selected facts for a query.
 
         Callers that also need the retrieval trace id use
         ``search_active_with_trace``; this wrapper keeps the common call site
-        free of an unused second return value.
+        free of an unused second return value. ``trace_mode="ephemeral"``
+        skips the trace row AND the retrieval-strength reinforcement — a
+        read-only consumer (the memory_expand tool) must not make「查得越多
+        排得越高」的回路成立。
         """
         selected, _trace_id = await self.search_active_with_trace(
             query,
@@ -615,6 +633,9 @@ class CognitionStore:
             interpreted_as=interpreted_as,
             object_hint=object_hint,
             object_scope=object_scope,
+            time_since=time_since,
+            time_until=time_until,
+            trace_mode=trace_mode,
         )
         return selected
 
@@ -626,6 +647,9 @@ class CognitionStore:
         interpreted_as: str | None = None,
         object_hint: str | None = None,
         object_scope: str | None = None,
+        time_since: str | None = None,
+        time_until: str | None = None,
+        trace_mode: RetrievalTraceMode = "persist",
     ) -> tuple[list[Assertion], str | None]:
         """Selected facts plus the id of the retrieval trace row just written."""
         from sora.cognition.retrieval import retrieve_assertions
@@ -638,59 +662,124 @@ class CognitionStore:
             object_hint=object_hint,
             object_scope=object_scope,
             ranking_signals=self._ranking_signals,
+            trace_mode=trace_mode,
+            time_since=time_since,
+            time_until=time_until,
+        )
+
+    async def triggered_by_context(
+        self,
+        context_text: str,
+        *,
+        exclude_ids: set[str] | None = None,
+        limit: int = 2,
+    ) -> list[Assertion]:
+        """最近对话内容被动触发的活动断言（触发式记忆通道）。"""
+        from sora.cognition.triggers import triggered_assertions
+
+        return await triggered_assertions(
+            self._engine, context_text, exclude_ids=exclude_ids or set(), limit=limit
         )
 
     def fuse_ranked_candidates(
-        self, primary: list[Assertion], secondary: list[Assertion]
+        self,
+        primary: list[Assertion],
+        secondary: list[Assertion],
+        *,
+        allow_secondary_only: bool = False,
     ) -> list[Assertion]:
         """Fuse a policy-approved list with a secondary ranker, e.g. local vectors."""
         return fuse_ranked_assertions(
             primary,
             secondary,
             ranking_signals=self._ranking_signals,
+            allow_secondary_only=allow_secondary_only,
         )
 
     async def get_assertions(self, ids: list[str]) -> list[Assertion]:
+        """Read assertions by id through the same projection the routes select with.
+
+        One projection rather than a second hand-written column list: the vector
+        fusion path reads through here, and the narrower list it used to have left
+        those facts without event_time, without superseded_by and without strength
+        counters -- fields the renderer and the ranking both read.
+
+        The return value keeps the caller's order and repeats: one row per requested
+        id, so a duplicated id yields the same assertion twice. A caller that wants
+        distinct facts deduplicates its own list first.
+        """
+
         if not ids:
             return []
+        from sora.cognition.retrieval import (  # noqa: SLF001 - the shared projection
+            _COLUMNS,
+            _EVENT_JOIN,
+            _SALIENCE_JOIN,
+            _STATS_JOIN,
+        )
+
         async with self._engine.connect() as conn:
             rows = (
-                (
-                    await conn.execute(
-                        text(
-                            """
-                            SELECT a.id, a.subject, a.predicate, a.object, a.confidence, a.status,
-                                   a.source_evidence_id, a.created_at, a.updated_at,
-                                   COALESCE(sal.level, 0) AS importance_level, a.revision
-                            FROM assertions a
-                            LEFT JOIN assertion_salience sal
-                              ON sal.assertion_id = a.id AND sal.status = 'active'
-                            WHERE a.id IN :ids
-                            """
-                        ).bindparams(bindparam("ids", expanding=True)),
-                        {"ids": list(dict.fromkeys(ids))},
-                    )
+                await conn.execute(
+                    text(
+                        f"""
+                        SELECT {_COLUMNS}
+                        FROM assertions a
+                        {_EVENT_JOIN}
+                        {_SALIENCE_JOIN}
+                        {_STATS_JOIN}
+                        WHERE a.id IN :ids
+                        """
+                    ).bindparams(bindparam("ids", expanding=True)),
+                    {"ids": list(dict.fromkeys(ids))},
                 )
-                .mappings()
-                .all()
-            )
-        found = {
-            row["id"]: Assertion(
-                id=row["id"],
-                subject=row["subject"],
-                predicate=row["predicate"],
-                object=row["object"],
-                confidence=float(row["confidence"]),
-                status=row["status"],
-                source_evidence_id=row["source_evidence_id"],
-                created_at=row["created_at"],
-                updated_at=row["updated_at"],
-                importance_level=int(row["importance_level"]),
-                revision=int(row["revision"]),
-            )
-            for row in rows
-        }
+            ).mappings().all()
+        found = {str(row["id"]): _assertion_from_row(row) for row in rows}
         return [found[item] for item in ids if item in found]
+
+    async def reinforce_assertions(self, ids: list[str], *, at: str | None = None) -> int:
+        """Count facts that reached the prompt through a channel outside the trace.
+
+        The lexical route records its own selection inside the trace transaction.
+        A fact the independent vector channel added was not part of that write, so
+        without this it never gains strength and that channel can never teach the
+        ranker anything. Only facts that actually shipped are passed here.
+        """
+
+        requested = [item for item in dict.fromkeys(ids) if item]
+        if not requested:
+            return 0
+        stamp = at or _utc_now()
+        async with self._engine.begin() as conn:
+            # 只写库里真有的行：`assertion_id` 上有外键，一个已删除的 id 会让整批
+            # INSERT 失败并抛错，而计数是强化排序的旁路记账，不该中断一轮回复。
+            unique = [
+                str(row[0])
+                for row in (
+                    await conn.execute(
+                        text("SELECT id FROM assertions WHERE id IN :ids").bindparams(
+                            bindparam("ids", expanding=True)
+                        ),
+                        {"ids": requested},
+                    )
+                ).all()
+            ]
+            if not unique:
+                return 0
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO assertion_retrieval_stats
+                        (assertion_id, selected_count, last_selected_at)
+                    VALUES (:id, 1, :at)
+                    ON CONFLICT(assertion_id) DO UPDATE SET
+                        selected_count = selected_count + 1,
+                        last_selected_at = excluded.last_selected_at
+                    """
+                ),
+                [{"id": item, "at": stamp} for item in unique],
+            )
+        return len(unique)
 
     async def prompt_nickname(self, fallback: str | None) -> str | None:
         """Explicit name corrections outrank onboarding, including stale callers."""
