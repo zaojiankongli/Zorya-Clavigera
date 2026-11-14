@@ -93,10 +93,8 @@ def test_the_skill_commands_keep_a_caller_while_the_panel_awaits_admin_wiring() 
         assert f'"{command}"' in companion, f"Core 命令 {command} 的调用者消失了"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SkillsPanel 只有管理端的待接占位，没有真实渲染；完整接入见 admin-browser-e2e-20261114.md §结论",
-)
+# 完整接入见 admin-browser-e2e-20261114.md §结论。
+@pytest.mark.xfail(strict=True, reason="面板只有管理端的待接占位，没有真实渲染")
 def test_the_skills_panel_is_mounted_in_the_admin_app() -> None:
     admin = _read(SHELL_SRC / "AdminApp.vue")
     assert "import SkillsPanel" in admin, "面板没有在管理端挂载，用户点不到它"

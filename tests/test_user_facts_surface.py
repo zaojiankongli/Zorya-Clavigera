@@ -69,10 +69,8 @@ def test_the_commands_and_panel_survive_the_move() -> None:
     assert '"memory.forget"' in store, "遗忘命令被删掉了"
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="SettingsPanel 只有管理端的待接占位，没有真实渲染；完整接入见 admin-browser-e2e-20261114.md §结论",
-)
+# 完整接入见 admin-browser-e2e-20261114.md §结论。
+@pytest.mark.xfail(strict=True, reason="面板只有管理端的待接占位，没有真实渲染")
 def test_the_settings_panel_is_mounted_in_the_admin_app() -> None:
     admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
     assert "import SettingsPanel" in admin, "记忆视图只有待接占位，用户点不到它"

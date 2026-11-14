@@ -10,6 +10,7 @@ from datetime import UTC, datetime, timedelta
 import pytest
 
 from sora.application.programme import (
+    SEGMENT_RULES,
     STAGE_PROGRAMME,
     Programme,
     ProgrammeRunner,
@@ -42,6 +43,47 @@ def test_the_declared_stage_programme_is_one_full_round() -> None:
         "talk",
         "break",
     ]
+
+
+def test_the_break_segment_silences_every_entry_point() -> None:
+    """休息段的 0 句是硬规则：启动问候与归来问候也要读节目单。
+
+    只有 tick 路径读它时，直播里进入休息段之后，她一启动或一回来就开口，
+    规则对这两条路失效。
+    """
+
+    from pathlib import Path
+
+    source = (
+        Path(__file__).resolve().parents[1]
+        / "core"
+        / "src"
+        / "sora"
+        / "application"
+        / "initiative_speaker.py"
+    ).read_text(encoding="utf-8")
+    for entry in ("maybe_speak", "maybe_speak_return", "maybe_speak_on_tick"):
+        block = source.split(f"async def {entry}(", 1)[1].split("\n    async def ", 1)[0]
+        # maybe_speak 的后半截会被下一个方法截断，_in_programme_break 必须在它自己的块里
+        assert "_in_programme_break" in block, f"{entry} 不读节目单的休息段"
+    assert 'reason="programme_break"' in source
+
+
+def test_a_song_segment_allows_no_sentences() -> None:
+    """唱歌段与休息段同样不说话：0 句是声明值，也是说话门读的那个键。
+
+    G4 的 song 分段声明了 max_sentences: 0——说话与唱歌同时出声会互相盖住。
+    这条断言钉住声明本身，以及 runner 把这份声明原样交给调用方。
+    """
+
+    assert SEGMENT_RULES["song"]["max_sentences"] == 0
+    assert SEGMENT_RULES["song"]["may_raise_topic"] is False
+    assert SEGMENT_RULES["song"]["takes_audience"] is False
+    programme = Programme(
+        segments=(Segment(segment_id="song-1", title="唱一首", goal="", minutes=10, kind="song"),)
+    )
+    runner, clock = _runner(programme)
+    assert runner.current(clock.now()).segment.rules["max_sentences"] == 0
 
 
 def test_segments_refuse_impossible_values() -> None:

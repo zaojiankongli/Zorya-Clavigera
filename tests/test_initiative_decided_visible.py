@@ -54,10 +54,8 @@ def test_the_panel_component_and_its_reader_survive_the_move() -> None:
     assert "initiativeDecided" in COMPANION.read_text(encoding="utf-8")
 
 
-@pytest.mark.xfail(
-    strict=True,
-    reason="InitiativesPanel 只有管理端的待接占位，没有真实渲染；完整接入见 admin-browser-e2e-20261114.md §结论",
-)
+# 完整接入见 admin-browser-e2e-20261114.md §结论。
+@pytest.mark.xfail(strict=True, reason="面板只有管理端的待接占位，没有真实渲染")
 def test_the_initiatives_panel_is_mounted_in_the_admin_app() -> None:
     admin = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
     assert "import InitiativesPanel" in admin, "面板没有在管理端挂载，用户点不到它"

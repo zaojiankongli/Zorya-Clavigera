@@ -246,6 +246,30 @@ async def test_the_cooldown_is_the_reason_not_the_cap(rig) -> None:
     assert state["silence_last"]["reason"] == "cooldown", state.get("silence_last")
 
 
+async def test_a_blocked_line_writes_neither_a_conversation_nor_a_message(rig) -> None:
+    """播出前过滤拦下的主动开口：会话与消息都不写，只留一条 filtered。
+
+    「不入会话、不入记忆」是过滤这一层的承诺；只断言理由表里有 filtered 的话，
+    一个仍然把句子写进会话的实现照样全绿。
+    """
+
+    speaker, conversations, clock = rig
+    now = clock.now()
+    result = await speaker._send_or_record(
+        item=None,
+        line="你不需要别人，有我就够了。",
+        record_only=False,
+        now=now,
+        day=now.date().isoformat(),
+        relates_to=None,
+        expires_at=now,
+    )
+    assert result is None
+    assert await conversations.list_conversations(limit=5) == []
+    report = await speaker.silence_report(now)
+    assert {"reason": "filtered", "count": 1} in report["reasons"]
+
+
 async def test_repeating_the_same_silence_is_not_counted_again(rig) -> None:
     """The pump ticks every 60 s; a standing condition is not 480 decisions.
 

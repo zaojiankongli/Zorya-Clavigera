@@ -943,6 +943,25 @@ class InitiativeSpeaker:
             "content": line,
         }
 
+    async def _in_programme_break(
+        self, now: datetime, *, day: str, note: bool
+    ) -> bool:
+        """节目单说这一段一句都不说时返回 True。
+
+        休息段的 0 句是硬规则（`docs/compose/spec/programme-20261112.md`）：
+        tick、启动问候、归来问候三条入口都要读它。只有 tick 读时，直播里进入
+        休息段之后，她一启动或一回来就开口，规则只对其中一条路生效。
+        """
+
+        if self._programme is None:
+            return False
+        view = self._programme.current(now)
+        if view.segment.rules["max_sentences"] != 0:
+            return False
+        if note:
+            await self._note_silence(reason="programme_break", day=day, now=now)
+        return True
+
     async def maybe_speak(self, *, emit: Any = None) -> dict[str, Any] | None:
         """Open with a line if the ruler says one may fire right now.
 
@@ -956,6 +975,9 @@ class InitiativeSpeaker:
         mode = await self.get_mode()
         if mode == "off":
             await self._note_silence(reason="off", day=day, now=now)
+            return None
+        # 节目单的休息段对启动问候同样有效：规则说这一段不说话。
+        if await self._in_programme_break(now, day=day, note=True):
             return None
         state = await self._state()
         used_today = int(state.get("count") or 0) if str(state.get("day") or "") == day else 0
@@ -1044,6 +1066,9 @@ class InitiativeSpeaker:
         if not stage:
             return None
         day = moment.date().isoformat()
+        # 休息段里不问候：与 tick 同一条硬规则，归来不因用户在场而例外。
+        if await self._in_programme_break(moment, day=day, note=False):
+            return None
         state = await self._state()
         used_today = int(state.get("count") or 0) if str(state.get("day") or "") == day else 0
         # 小时窗（G9）：额度用满时这次归来不问候，与「一天只问一次」同一条纪律。
@@ -1443,11 +1468,8 @@ class InitiativeSpeaker:
             return None
         record_only = mode == "record_only"
         # 节目单的休息段：规则说这一段不说话，就在进入候选之前停下。
-        if self._programme is not None:
-            view = self._programme.current(now)
-            if view.segment.rules["max_sentences"] == 0:
-                await self._note_silence(reason="programme_break", day=day, now=now)
-                return None
+        if await self._in_programme_break(now, day=day, note=True):
+            return None
         silence_minutes = max(0, int((now - last_user).total_seconds() // 60))
         stage = await self._stage()
         if not stage:
