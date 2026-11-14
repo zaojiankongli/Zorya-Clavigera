@@ -27,9 +27,9 @@ unknown_command——注释里「nothing could tell it apart from a typo」的�
 - `tests/test_core.py`：test_unknown_command 改写——拼错类型断言
   ValidationError（边界拒绝）；unknown_command 兜底分支用合法
   EventType（health.state 不在命令表）经 handle_command 验证仍成立。
-- 全测试面的 `Envelope(type="...")` 字面量扫描（探针
-  `output/qoder_chat/scan_envelope_literals.py`）：除 "nope" 外全部
-  落在两枚举的值域内，无其它受影响构造点。
+- 全测试面的 `Envelope(type="...")` 字面量扫描：探针当时放在 `output/qoder_chat/`，
+  而 `output/` 被 gitignore，脚本与读数都不在仓库里，无法从仓库复核。它能说明的只是
+  「写这一片时扫过一遍」；后续要复核只能在仓库内重写这个扫描。
 
 ## Verification（真实跑过的命令与读数）
 
@@ -39,7 +39,8 @@ unknown_command——注释里「nothing could tell it apart from a typo」的�
   编译通过：壳发送的是裸 JSON，不 import Envelope 接口）。
 - `generate_protocol.py` 重生成：envelope.ts 的 type 字段变为
   `CommandType | EventType`，fixtures round-trip 通过。
-- 全量读数见 `output/suite-20261109.log`。
+- 全量读数当时写在 `output/suite-20261109.log`（`output/` 被 gitignore，仓库里没有
+  这份日志）。
 
 ## 连带修复：解析失败回显 reply_to（全量第一轮暴露）
 

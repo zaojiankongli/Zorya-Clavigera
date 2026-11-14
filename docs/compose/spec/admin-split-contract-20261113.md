@@ -28,12 +28,19 @@
 `GET /admin` 与 `GET /admin/`
 
 - 返回管理端 HTML（`admin.html`）。
-- 产物目录由 `SORA_ADMIN_DIST` 指定；未设置时取仓库内 `shell/dist`。
+- 产物目录优先级：`SORA_ADMIN_DIST` > 打包态 exe 旁边的 `admin-dist` > 仓库内
+  `shell/dist`。冻结成 onedir 之后 `__file__` 落在 `_internal` 里，仓库内那份
+  并不存在；少了第二条，安装版点「管理」只会拿到 404。
 - 产物不存在时返回 404 `{"status": "rejected", "error": {"code": "admin_not_built"}}`。
 
 `GET /admin/assets/{path}`
 
 - 服务同一目录下的 `assets/` 静态文件，路径必须限制在该目录内。
+
+`GET /themes/{path}`、`GET /live2d/{path}`、`GET /vendor/{path}`
+
+- 管理端页面之外另挂的三个静态目录：主题素材、Live2D 模型、vendored core。目录名限定在
+  白名单 `_STATIC_DIRS`，路径同样锁在各自目录内，越界回 `asset_out_of_scope`。
 
 ### 2.2 前端 bridge
 
