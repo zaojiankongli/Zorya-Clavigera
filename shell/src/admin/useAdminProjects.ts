@@ -17,6 +17,8 @@ export interface AdminProjects {
   conversations: Ref<{ id: string; title: string; updated_at: string }[]>;
   conversationsError: Ref<string>;
   conversationId: Ref<string>;
+  // 每次收到 project.updated 就加一；ProjectPanel 拿它当重新读取的信号。
+  projectRevision: Ref<number>;
   addAgreement: (text: string) => Promise<void>;
   supersedeAgreement: (agreementId: string, text: string) => Promise<void>;
 }
@@ -26,6 +28,7 @@ const CONVERSATION_LIMIT = 20;
 export function useAdminProjects(
   request: AdminRequest,
   authed: Ref<boolean>,
+  onEvent?: (handler: (type: string) => void) => () => void,
 ): AdminProjects {
   const agreements = ref<Agreement[]>([]);
   const agreementBusy = ref(false);
@@ -35,6 +38,7 @@ export function useAdminProjects(
   const conversationsError = ref("");
   // 默认选最近一段会话：多数时候它就是要引用的那一段，用户仍可改。
   const conversationId = ref("");
+  const projectRevision = ref(0);
 
   async function refreshAgreements(): Promise<void> {
     if (!authed.value) return;
@@ -120,6 +124,12 @@ export function useAdminProjects(
     },
   );
 
+  // 她的自主步骤写进项目之后 Core 会广播 project.updated；这条推送不来自任何一次
+  // 请求。不订阅的话，这一页停在打开时读到的那一份，用户得点一次刷新才看得见。
+  onEvent?.((type) => {
+    if (type === "project.updated") projectRevision.value += 1;
+  });
+
   return {
     agreements,
     agreementBusy,
@@ -128,6 +138,7 @@ export function useAdminProjects(
     chatConfigured,
     conversations,
     conversationId,
+    projectRevision,
     addAgreement,
     supersedeAgreement,
   };

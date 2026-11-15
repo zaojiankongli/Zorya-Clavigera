@@ -28,7 +28,6 @@ DECLARED_WITHOUT_SHELL_READER = frozenset(
         "memory.updated",
         "needs.state",
         "presence.state",
-        "project.updated",
         "reflection.state",
         "relationship.updated",
         "sim.state",

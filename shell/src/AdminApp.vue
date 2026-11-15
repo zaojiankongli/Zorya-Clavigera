@@ -72,9 +72,10 @@ const {
   chatConfigured,
   conversations: projectConversations,
   conversationId: projectConversationId,
+  projectRevision,
   addAgreement: addProjectAgreement,
   supersedeAgreement: supersedeProjectAgreement,
-} = useAdminProjects(request, authed);
+} = useAdminProjects(request, authed, (handler) => session.bridge.onEvent(handler));
 
 // 记忆半块：用户事实与好奇心都走请求。设置半块（工具批准、身份历史）依赖 WS
 // 事件，管理端的 bridge 还没有事件通道，留到补上订阅之后。
@@ -295,6 +296,7 @@ const meta = computed(() => adminSectionMeta(active.value));
                 :authed="authed"
                 :chat-configured="chatConfigured"
                 :conversation-id="projectConversationId"
+                :revision="projectRevision"
                 :agreements="projectAgreements"
                 :agreement-busy="projectAgreementBusy"
                 :agreement-error="projectAgreementError"

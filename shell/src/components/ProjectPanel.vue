@@ -21,6 +21,8 @@ const props = defineProps<{
   authed: boolean;
   chatConfigured: boolean;
   conversationId: string;
+  // 管理窗收到 project.updated 时递增；面板据此重新读取，不必等人点刷新。
+  revision?: number;
   agreements: Agreement[];
   agreementBusy: boolean;
   agreementError: string;
@@ -647,6 +649,8 @@ async function saveNextStep() {
 // 会话变了就重取可引用的证据：管理端的「证据来源会话」可以随时改，主窗切
 // 会话时同样适用——否则挑到的证据仍来自上一段会话。
 watch(() => props.conversationId, () => { void loadCitableSources(); });
+// 管理窗收到 project.updated 时 revision 加一；重新读取，让人不必点刷新。
+watch(() => props.revision, () => { void refresh(); });
 
 watch(() => props.authed, (authed) => {
   if (authed) {
