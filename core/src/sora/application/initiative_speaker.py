@@ -355,6 +355,7 @@ class InitiativeSpeaker:
         try:
             snapshot = await self._relationship.relationship()
         except Exception:  # noqa: BLE001 - no relationship row yet is not a failure
+            logger.warning("speaker: relationship stage read failed", exc_info=True)
             return ""
         return str((snapshot or {}).get("stage") or "")
 
@@ -1120,6 +1121,7 @@ class InitiativeSpeaker:
         try:
             landmarks = await self._temporal.list_landmarks(limit=20)
         except Exception:  # noqa: BLE001 - no landmarks is quiet, not a failure
+            logger.warning("speaker: landmark read failed", exc_info=True)
             return None
         for item in landmarks or []:
             when = _parse_instant(item.get("occurred_at"))
@@ -1156,6 +1158,7 @@ class InitiativeSpeaker:
         try:
             view = await self._agenda.view(now=now)
         except Exception:  # noqa: BLE001 - a broken read means no candidate
+            logger.warning("speaker: agenda read failed", exc_info=True)
             return None
         for item in view.get("items") or []:
             if str(item.get("kind") or "") != "intention":
@@ -1243,6 +1246,7 @@ class InitiativeSpeaker:
         try:
             rows = await self._reflection.list_active(limit=5)
         except Exception:  # noqa: BLE001 - no reflections is quiet, not a failure
+            logger.warning("speaker: reflection read failed", exc_info=True)
             return None
         for row in rows or []:
             recorded = _parse_instant(row.get("created_at"))
@@ -1283,6 +1287,7 @@ class InitiativeSpeaker:
         try:
             view = await self._energy.load_view(now=now)
         except Exception:  # noqa: BLE001 - an unreadable load means no candidate
+            logger.warning("speaker: energy read failed", exc_info=True)
             return None
         spent = str(view.get("social_energy") or "") == "low" or (
             str(view.get("cognitive_load") or "") == "low"
@@ -1326,12 +1331,14 @@ class InitiativeSpeaker:
                 since=now - timedelta(hours=MOOD_LOOKBACK_HOURS)
             )
         except Exception:  # noqa: BLE001 - an unreadable affect log is quiet
+            logger.warning("speaker: user affect read failed", exc_info=True)
             return None
         if not rows:
             return None
         try:
             view = await self._energy.load_view(now=now)
         except Exception:  # noqa: BLE001 - no load read means no honesty check
+            logger.warning("speaker: energy read failed (honesty check)", exc_info=True)
             return None
         quiet_day = str(view.get("interaction_load") or "") == "low"
         if not quiet_day:
