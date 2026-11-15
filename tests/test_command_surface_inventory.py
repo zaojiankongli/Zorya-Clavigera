@@ -105,6 +105,10 @@ NO_UI_BY_CONVERSATION: frozenset[str] = frozenset({"culture.meme.add"})
 #: 用户能力、今天点不到、也没在设计里：每条要说清缺什么。
 USER_FACING_GAP: dict[str, str] = {}
 
+#: 没有入口的能力本来是一条要还的账。账已经还清，所以上限是零：
+#: 要记一条新的，必须先在文档里写清为什么今天接不上，再把这个数改大。
+USER_FACING_GAP_CAP = 0
+
 
 def _referenced() -> set[str]:
     """Commands the shell actually names, in CODE -- not in prose.
@@ -172,6 +176,16 @@ def test_the_voice_design_survives_its_own_bucket() -> None:
     assert "**不是**验收通过" in design
     for name, note in USER_FACING_GAP.items():
         assert note.strip(), f"{name} is a gap with no note"
+        assert len(note) >= 30, f"{name} 的说明太短：{note!r}"
+
+
+def test_the_gaps_do_not_grow_without_a_decision() -> None:
+    """没有入口的能力只能变少：记账已经还清，涨一条要先说明理由。"""
+
+    assert len(USER_FACING_GAP) <= USER_FACING_GAP_CAP, (
+        f"没有入口的能力从 {USER_FACING_GAP_CAP} 条涨到 {len(USER_FACING_GAP)} 条："
+        f"{sorted(USER_FACING_GAP)}；补上入口或把上限与文档一起改"
+    )
 
 
 def test_the_document_quotes_these_numbers() -> None:
