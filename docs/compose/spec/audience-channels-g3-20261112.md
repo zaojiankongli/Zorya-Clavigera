@@ -47,7 +47,8 @@ Twitch 的只读接口不需要凭据，所以整条链路（连接、解析、�
 
 `cd core` 下执行：
 
-- `uv run pytest -q -c pyproject.toml ../tests/test_twitch_chat.py` → **16 passed**。
+- `uv run pytest -q -c pyproject.toml ../tests/test_twitch_chat.py` → **22 passed**（2026-11-15 复核；
+  原记录为 16，该文件后来有用例增加）。
   覆盖：默认关、频道名归一化、非法频道是可见错误、`PRIVMSG` 解析（含空正文与
   非消息行）、匿名昵称形状、退避增长与封顶；连接侧：消息真的进池（platform、
   sender、正文逐项核对）、NICK 与 JOIN 发出去、PING 回 PONG、噪声不进池、
@@ -55,6 +56,17 @@ Twitch 的只读接口不需要凭据，所以整条链路（连接、解析、�
   未知档位退回陪伴档、两档都声明过。
 - 与本片相关的全部文件合跑（Twitch、观众池、入站、回答观众、网关、OneBot、
   分层、CoreContext）→ **184 passed**。
+
+### 4.1 复核（2026-11-15）
+
+- 池形状：`POOL_SHAPES` 为 companion `(POOL_SIZE, WINDOW_S)` = 200 / 120 秒、stage
+  `(2000, 60.0)`；未知档位经 `pool_for_cadence` 退回 companion。
+- 事件分层：`EVENT_KINDS` 恰为 `subscription` / `cheer` / `follow` / `raid`，未声明的种类
+  记 `unknown_event`；事件基准分 `2.0 + …`，普通问题封顶 `1.0`，两者同一条时间衰减。
+- Twitch 通道：匿名昵称 `justinfan{10000..99999}`；频道名 `[a-z0-9_]{1,25}`；
+  退避 `min(60, 2 * 2**min(attempt, 5))`；`CAP REQ :twitch.tv/tags twitch.tv/commands`
+  发在 JOIN 之前；`submysterygift` 与 `giftpaidupgrade` 都归并成 `subscription`。
+
 - `uv run ruff check src ../tests` → `All checks passed!`。
 - `uv run python scripts/acceptance_smoke.py` → **ACCEPT_SMOKE_OK**。
 
