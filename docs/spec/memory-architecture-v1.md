@@ -866,11 +866,15 @@ M2 不需要一次实现全部高级机制，但数据契约从一开始兼容�
 「普通聊天禁止主动召回、只有用户主动询问才可访问」这层中间状态没有实现——现在要么还在
 （写进提示词与边界记录），要么已经遗忘。
 
-**§10.2 的多路候选与 knowledge_space**：落地的候选通道是**词面**（`assertion_search` 与
-FTS）、**向量**（`embedding_cache`，余弦下限 `VECTOR_ABSTAIN_MIN_COSINE = 0.78`）、
-**对象域**（`object_scope`，作为硬过滤在事实层执行）与**时间窗**（`time_since`／`time_until`）。
+**§10.2 的多路候选与 knowledge_space**：落地的候选通道是**词面**（`assertion_search`，
+FTS5 虚拟表，查询用 `bm25()` 排序）、**向量**（`embedding_cache`，余弦下限
+`VECTOR_ABSTAIN_MIN_COSINE = 0.78`）、**对象域**（`object_scope`，作为硬过滤在事实层执行）
+与**时间窗**（`time_since`／`time_until`）。
 规格列出的实体关系图、Episode 邻接与联想扩散三条**没有独立的候选通道**；必选槽位（身份、约定、
 到期意图）走的是提示词贡献者而不是检索通道。
+
+另有一张 `assertion_fts`（普通表，与 FTS5 那张同名不同物）建了但**没有任何读写**：只在
+遗忘路径被 `DELETE`。它是历史遗留，不参与检索。
 
 `knowledge_space` 这个字段名没有出现。最接近的是 `embedding_spaces`（按模型与维度分的向量
 空间）与 `object_scope`（谓词的对象域），两者都不是规格里那六种内容空间
