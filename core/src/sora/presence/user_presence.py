@@ -7,9 +7,12 @@
 from __future__ import annotations
 
 import json
+import logging
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+logger = logging.getLogger(__name__)
 
 #: 闭词汇：未知状态是调用方 bug，就地拒绝。
 USER_PRESENCE_STATES: tuple[str, ...] = ("available", "busy", "away")
@@ -42,6 +45,14 @@ class UserPresenceStore:
         try:
             data = json.loads(str(row[0]))
         except ValueError:
+            # 存下来的声明读不出来，只能退回「有空」——那等于替用户改声明，
+            # 所以原值要留在日志里，别让「有空」看起来像他刚说过的话。
+            logger.warning(
+                "user presence: stored declaration is unreadable (%r); reporting %r",
+                row[0],
+                DEFAULT_STATE,
+                exc_info=True,
+            )
             return DEFAULT_STATE
         status = data.get("status") if isinstance(data, dict) else None
         return status if status in USER_PRESENCE_STATES else DEFAULT_STATE

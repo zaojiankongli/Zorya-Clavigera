@@ -24,6 +24,7 @@ Discipline:
 
 from __future__ import annotations
 
+import logging
 import uuid
 from datetime import UTC, datetime
 from typing import Any
@@ -32,6 +33,8 @@ from sqlalchemy import text
 
 from sora.presence.temporal import LocalClock
 from sora.store.db import ensure_life_day_tables
+
+logger = logging.getLogger(__name__)
 
 #: Facts a day row may describe. ``step_completed`` is a finished step whose
 #: artifact is committed in the same transaction; ``schedule`` is a recorded
@@ -265,6 +268,14 @@ class LifeDayStore:
             for event_id, created_at, day in rows:
                 moment = _as_aware(str(created_at))
                 if moment is None:
+                    # 这一行的时间戳读不出来，它的 day 标签就停在旧时区上：
+                    # 「她今天」会按旧日界算它。留下事件 id 才追得到。
+                    logger.warning(
+                        "life day: event %s has an unreadable created_at (%r); "
+                        "its day label was left as-is",
+                        event_id,
+                        created_at,
+                    )
                     continue
                 new_day = _day_of(moment, self._local_clock)
                 if new_day == day:
