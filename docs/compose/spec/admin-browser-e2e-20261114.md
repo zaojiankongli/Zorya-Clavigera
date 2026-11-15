@@ -64,7 +64,10 @@ G8 把语义情绪扩到十个，`presentation_from_mood` 会返回 `excited` / 
 uv run python core/scripts/e2e_desktop_windows.py
                                            DESKTOP_WINDOWS_GATE_OK（便携包，7 步）
 node e2e/admin.e2e.mjs                     16 条读数全绿（15 步 + 1 条恢复读数，2026-11-14 那次）
-                                           新增的技能、主动提议、项目、记忆面板四步尚未真跑，需要一次带 Core 的浏览器会话
+                                           2026-11-15 本机真跑一次：新增的技能、主动提议、项目、记忆面板
+                                           四步全部通过（真实 Core + 真实 Chromium）。整趟旅程仍会停在后半段
+                                           的时序（概览页健康读数、OBS 字段渲染）与重启恢复（需要带监督
+                                           进程的启动方式）上；这两处是既有旅程的问题，与面板接入无关
 node e2e/desktopWindows.e2e.mjs            7 步全绿（真实 WebView2，含负对照）
 uv run python scripts/e2e_appearance.py    APPEARANCE_UI_E2E_OK，22 步
 八份 node 行为门                           35 passed，0 skipped
