@@ -14,7 +14,7 @@ import {
 } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 import type { Agreement } from "../composables/useCompanion";
-import { describeTechnicalFailure } from "../lib/userFacingError";
+import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
 
 const props = defineProps<{
   send: SendFn;
@@ -270,7 +270,7 @@ async function refresh() {
     if (first) await loadProject(first.project_id);
     else selected.value = null;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -284,7 +284,7 @@ async function refreshConsent() {
     const reply = await props.send("project.companion.consent", {}, ["project.consent"]);
     consent.value = reply.payload as unknown as NonNullable<typeof consent.value>;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
 }
 
@@ -299,7 +299,7 @@ async function setConsent(grant: boolean) {
     );
     consent.value = reply.payload as unknown as NonNullable<typeof consent.value>;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     consentBusy.value = false;
   }
@@ -392,7 +392,7 @@ async function retryStep(record: StepRecord) {
   } catch (cause) {
     // A refusal (the attempts are used up, the step was cancelled, the attempt
     // moved on) is a message, not a silent retry: the user decides what next.
-    stepNotice.value = String(cause);
+    stepNotice.value = errorSentence(cause);
   } finally {
     stepBusy.value = false;
   }
@@ -461,7 +461,7 @@ async function contribute() {
     contributeSource.value = "";
     await loadProject(selected.value.project_id);
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
 }
 
@@ -478,7 +478,7 @@ async function settleDisagreement(row: TimelineRow) {
     );
     await loadProject(selected.value.project_id);
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
 }
 
@@ -511,7 +511,7 @@ async function cancelStep(record: StepRecord) {
       : "这一步先不做了。";
     await loadProject(selected.value.project_id);
   } catch (cause) {
-    stepNotice.value = String(cause);
+    stepNotice.value = errorSentence(cause);
   } finally {
     stepBusy.value = false;
     cancellingStepId.value = "";
@@ -546,7 +546,7 @@ async function runStep() {
   } catch (cause) {
     // A refused step (consent revoked mid-click, revision moved) is a message,
     // not a silent retry: the user decides what happens next.
-    stepNotice.value = String(cause);
+    stepNotice.value = errorSentence(cause);
   } finally {
     stepBusy.value = false;
   }
@@ -569,7 +569,7 @@ async function createProject() {
     selected.value = project;
     await refreshListOnly();
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -592,7 +592,7 @@ async function setStatus(status: "active" | "paused") {
     selected.value = reply.payload.project as ProjectDetail;
     await refreshListOnly();
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -638,7 +638,7 @@ async function saveNextStep() {
     selected.value = reply.payload.project as ProjectDetail;
     await refreshListOnly();
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }

@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { CalendarClock, Cloud, CloudRain, Heart, Sun } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // companion-life-slice §1/§2: one quiet card for HER side of the
 // relationship -- what her day looks like (phase from her own workday /
@@ -208,7 +209,7 @@ async function saveWorkday() {
     life.value = (reply.payload.life as LifeStatus | undefined) ?? life.value;
     editingWorkday.value = false;
   } catch (cause) {
-    workdayError.value = String(cause);
+    workdayError.value = errorSentence(cause);
   } finally {
     saving.value = false;
   }
@@ -257,7 +258,7 @@ async function removeInterest(id: string) {
     }
     removingInterestId.value = "";
   } catch (cause) {
-    interestError.value = String(cause);
+    interestError.value = errorSentence(cause);
   } finally {
     saving.value = false;
   }
@@ -284,7 +285,7 @@ async function addInterest() {
   } catch (cause) {
     // Core refuses an empty label and an unknown kind; its sentence is the one to
     // show, and the input keeps what the person typed.
-    interestError.value = String(cause);
+    interestError.value = errorSentence(cause);
   } finally {
     saving.value = false;
   }

@@ -3,7 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Cable, CircleCheck, MessageCircle, RefreshCw, Copy } from "@lucide/vue";
 import { describeGatewayError, gatewayStateLabel } from "../lib/gatewayErrorText";
-import { describeTechnicalFailure } from "../lib/userFacingError";
+import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
 import type { SendFn } from "./SettingsPanel.vue";
 // 管理端从 bridge 派生写入通道；桌面端不传 backend，仍走 Tauri invoke 路径。
 const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promise<void> | void; backend?: { set(v: Record<string, string>): Promise<unknown> } }>();
@@ -28,7 +28,7 @@ async function refresh() {
   if (!props.authed || busy.value) return;
   busy.value = true; error.value = "";
   try { gateway.value = (await props.send("gateway.status")).payload as unknown as Gateway; }
-  catch (e) { error.value = String(e); }
+  catch (e) { error.value = errorSentence(e); }
   finally { busy.value = false; }
 }
 async function copyEndpoint() {

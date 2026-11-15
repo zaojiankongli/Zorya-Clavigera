@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, ref, watch } from "vue";
-import { describeTechnicalFailure } from "../lib/userFacingError";
+import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
 
 export type SendFn = (
   type: string,
@@ -441,7 +441,7 @@ async function loadIdentityHistory() {
     identityMore.value = Boolean(reply.payload.more);
     identityLoaded.value = true;
   } catch (cause) {
-    identityError.value = String(cause);
+    identityError.value = errorSentence(cause);
   }
 }
 
@@ -463,7 +463,7 @@ async function revertIdentity(version: number) {
       "。旧的版本都还在。";
     await loadIdentityHistory();
   } catch (cause) {
-    identityError.value = String(cause);
+    identityError.value = errorSentence(cause);
   } finally {
     revertingVersion.value = null;
   }
@@ -529,7 +529,7 @@ async function runSearch() {
         | undefined) ?? [];
     searchAsked.value = true;
   } catch (cause) {
-    searchError.value = String(cause);
+    searchError.value = errorSentence(cause);
   } finally {
     searchBusy.value = false;
   }
@@ -561,7 +561,7 @@ async function showContext(hit: { id: string; seq?: number; conversation_id?: st
       hit.conversation_id,
     )) as { id: string; role: string; content: string; seq?: number }[];
   } catch (cause) {
-    contextError.value = String(cause);
+    contextError.value = errorSentence(cause);
   } finally {
     contextBusy.value = false;
   }
@@ -612,7 +612,7 @@ async function compareIdentity(version: number) {
     );
     comparison.value = (reply.payload.comparison as IdentityComparison | undefined) ?? null;
   } catch (cause) {
-    identityError.value = String(cause);
+    identityError.value = errorSentence(cause);
   } finally {
     comparingVersion.value = null;
   }
@@ -637,7 +637,7 @@ async function loadWorld() {
     worldClaims.value = (claims.payload.claims as WorldClaim[] | undefined) ?? [];
     worldLoaded.value = true;
   } catch (cause) {
-    worldError.value = String(cause);
+    worldError.value = errorSentence(cause);
   }
 }
 
@@ -697,7 +697,7 @@ async function run(fn: () => Promise<void>) {
   try {
     await fn();
   } catch (e) {
-    error.value = String(e);
+    error.value = errorSentence(e);
   } finally {
     busy.value = false;
   }
@@ -979,7 +979,7 @@ async function doApprove(item: ToolApprovalItem): Promise<void> {
   try {
     await props.approve(item.operation_id);
   } catch (e) {
-    toolError.value = String(e);
+    toolError.value = errorSentence(e);
   }
 }
 
@@ -988,7 +988,7 @@ async function doReject(item: ToolApprovalItem): Promise<void> {
   try {
     await props.reject(item.operation_id);
   } catch (e) {
-    toolError.value = String(e);
+    toolError.value = errorSentence(e);
   }
 }
 

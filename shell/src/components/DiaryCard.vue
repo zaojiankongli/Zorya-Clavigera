@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { ChevronDown, ChevronUp, NotebookPen } from "@lucide/vue";
 import { DIARY_KIND_RECORD, type DiaryEntry } from "../composables/useCompanion";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // P-111 / audit G-09: the diary's surface in the main window.
 //
@@ -62,7 +63,7 @@ async function writeNow() {
   } catch (cause) {
     // P-255: a rejected request must be readable too. Without this the
     // promise rejected into nothing and the card looked simply inert.
-    lastWrite.value = JSON.stringify({ error: String(cause) });
+    lastWrite.value = JSON.stringify({ error: errorSentence(cause) });
   } finally {
     busy.value = false;
   }
@@ -89,7 +90,7 @@ async function loadDay() {
     dayEntry.value = (reply.payload.entry as DiaryEntry | null) ?? null;
     dayAsked.value = true;
   } catch (cause) {
-    dayError.value = String(cause);
+    dayError.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }

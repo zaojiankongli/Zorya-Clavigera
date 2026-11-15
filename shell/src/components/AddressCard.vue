@@ -2,6 +2,7 @@
 import { onMounted, ref } from "vue";
 import { AtSign } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // P-119 / audit G-03: the last piece of "the address follows the relationship"
 // is the person's own choice. Chat already works (saying 「叫我小策」 writes a
@@ -26,7 +27,7 @@ async function load() {
     current.value = (reply.payload.name as string | null) ?? null;
     draft.value = current.value ?? "";
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
 }
 
@@ -45,7 +46,7 @@ async function save() {
     draft.value = current.value ?? "";
     saved.value = "记住了。";
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }

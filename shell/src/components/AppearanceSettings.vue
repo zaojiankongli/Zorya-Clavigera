@@ -3,6 +3,7 @@ import { ref, useId } from "vue";
 import { useAppearance } from "../composables/useAppearance";
 import { LIVE2D_MODELS } from "../avatar/soullinkProfile";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // P-152: her emotion / expression / motion come from Core (ADR: the shell only
 // renders the semantic Presentation). Nothing in the shell ever reset them, so an
@@ -26,7 +27,7 @@ async function resetPresentation() {
     resetNotice.value = "她回到默认姿态了。";
   } catch (cause) {
     // Core's refusal is the sentence the person needs; nothing is retried here.
-    resetError.value = String(cause);
+    resetError.value = errorSentence(cause);
   } finally {
     resetBusy.value = false;
   }

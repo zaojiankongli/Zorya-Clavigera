@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { Bot, RefreshCw } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // B4 R12 / D2.4: the shell's view of "may she act on her own". Every value here
 // is a Core answer (`autonomy.status` / `autonomy.configure`); the page keeps
@@ -31,7 +32,7 @@ async function sweepOnce() {
         ? `这次整理出 ${added} 个想问的问题（在「记忆」里能看到）。`
         : "这次没什么可整理的：没有搁置太久的目标，也没有错过的仪式。";
   } catch (cause) {
-    sweepNote.value = String(cause);
+    sweepNote.value = errorSentence(cause);
   } finally {
     sweepBusy.value = false;
   }
@@ -132,7 +133,7 @@ async function refresh() {
     status.value = reply.payload as unknown as AutonomyStatus;
     fillEditors(status.value);
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -148,7 +149,7 @@ async function configure(payload: Record<string, unknown>) {
     status.value = reply.payload as unknown as AutonomyStatus;
     fillEditors(status.value);
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
     // A refused configure must not leave the editors claiming the change took.
     if (status.value) fillEditors(status.value);
   } finally {
