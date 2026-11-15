@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -26,6 +27,8 @@ from sora.application.shared_project import (
     validate_project_status,
     validate_question_status,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> str:
@@ -614,11 +617,15 @@ class ActivityStore:
         try:
             projects = await self.list_projects(owner=owner)
         except Exception:  # noqa: BLE001 - a broken read means no questions
+            logger.warning("activity: project list read failed; no questions", exc_info=True)
             return []
         for project in projects:
             try:
                 detail = await self.get_project(str(project["project_id"]))
             except Exception:  # noqa: BLE001 - one unreadable project is not a failure
+                logger.warning(
+                    "activity: project detail read failed; project skipped", exc_info=True
+                )
                 continue
             if not detail:
                 continue

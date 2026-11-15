@@ -1533,6 +1533,7 @@ class RunController:
         try:
             quotes = await self._cognition.evidence_quotes_for([assertion])
         except Exception:  # noqa: BLE001 - decoration must not fail the turn
+            logger.warning("retrieval: evidence quote read failed; quote dropped", exc_info=True)
             return None
         raw = quotes.get(assertion.id)
         if not raw:
@@ -1586,7 +1587,7 @@ class RunController:
                 self._runtime_timing_sink(trace)
             except Exception:
                 # Observability must never change the turn outcome.
-                pass
+                logger.warning("timing trace sink failed", exc_info=True)
         # B3: the same moment reaches the read-only observation bus. It is
         # built from the trace that already exists rather than from new
         # instrumentation, so the two can never disagree about what happened.
@@ -1762,7 +1763,7 @@ class RunController:
             except Exception:
                 # Observability must never turn a successful model turn into an
                 # application failure.
-                pass
+                logger.warning("context trace sink failed", exc_info=True)
         if context_candidates is not None and trace_id is not None:
             await self._record_context_trace(trace_id, context_candidates, prompt_context)
         with timing.measure("history.load"):

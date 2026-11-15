@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -8,6 +9,8 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+logger = logging.getLogger(__name__)
 
 #: Cues that SHE is holding something back. They are first-person phrases, so
 #: they belong to what SHE said -- never to what the user said (see
@@ -299,6 +302,9 @@ class InnerLifeStore:
                 row["content"] = ""
                 row["redacted"] = "source_invalidated"
             except Exception:  # noqa: BLE001 - a broken check must not blank her words
+                logger.warning(
+                    "inner life: source check failed; row kept unvalidated", exc_info=True
+                )
                 continue
         return rows
 
