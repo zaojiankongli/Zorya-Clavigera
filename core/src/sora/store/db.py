@@ -10,6 +10,8 @@ from typing import Any
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async_engine
 
+logger = logging.getLogger(__name__)
+
 
 class PlaintextDatabaseWithKeyError(RuntimeError):
     """A page key is configured, but the database on disk is unencrypted.
@@ -3435,6 +3437,9 @@ async def health_probe(engine: AsyncEngine) -> bool:
             row = (await conn.execute(text("SELECT COUNT(*) FROM schema_migrations"))).scalar_one()
             return int(row) >= 1
     except Exception:
+        # False 会出现在 /health 与升级演练的读数里：只说「不健康」而不说为什么，
+        # 拿到的是一个没有线索的结论。
+        logger.warning("health probe failed", exc_info=True)
         return False
 
 
@@ -3472,6 +3477,11 @@ async def maintain_database(engine: AsyncEngine) -> dict[str, int]:
                         result[key] = 1
                 except Exception:
                     result["skipped"] += 1
+                    # 计数只说「跳过了一次」，不说跳的是哪条；维护是可选的，
+                    # 但跳过的原因要能追。
+                    logger.warning(
+                        "database maintenance step skipped: %s", statement, exc_info=True
+                    )
         finally:
             # busy_timeout is per connection; restore it before the connection
             # goes back to the pool so ordinary writes keep their 5 s budget.
