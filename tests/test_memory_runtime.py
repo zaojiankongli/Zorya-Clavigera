@@ -96,6 +96,48 @@ async def test_ipc_send_search_explain_and_forget_are_connected(setup):
     assert await store.history(started.payload["conversation_id"], for_model=True) == []
 
 
+
+
+async def test_a_search_hit_can_always_point_at_its_source(setup):
+    """规格 §7：换一种说法提起旧事，能找到相关经历并能指出来源；没记住就不乱答。"""
+
+    engine, store, cog, tools, model, runs, events, _ = setup
+
+    async def health():
+        return True
+
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=health,
+        cognition=cog,
+        conversations=store,
+        runs=runs,
+        tools=tools,
+    )
+
+    async def command(kind, **payload):
+        return await handle_command(ctx, Envelope(type=kind, payload=payload))
+
+    started = await command("conversation.send", text="我叫阿策，我喜欢咖啡。")
+    await finish(runs, started.payload)
+
+    hits = (await command("memory.search", query="我喜欢什么")).payload["hits"]
+    assert hits, "存过的偏好应当搜得到"
+    for hit in hits:
+        explanation = (
+            await command("memory.explain", assertion_id=hit["id"])
+        ).payload["explanation"]
+        assert explanation is not None
+        sources = explanation["sources"]
+        assert sources, f"命中项 {hit['id']} 指不出来源"
+        assert all(source["message_id"] and source["content"] for source in sources)
+
+    # 没记住的就不乱答：库里没有这件事，检索不得凭相似造一条。
+    missing = (await command("memory.search", query="我养了一只叫豆豆的猫")).payload["hits"]
+    assert missing == []
+
+
 async def test_forget_stops_stream_and_revokes_pending_tools(setup, tmp_path):
     _, store, cog, tools, _, _, events, emit = setup
     ready = asyncio.Event()
