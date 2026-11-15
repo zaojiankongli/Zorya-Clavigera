@@ -857,6 +857,18 @@ M2 不需要一次实现全部高级机制，但数据契约从一开始兼容�
 后者把相关事实从检索与上下文里排掉。规格里「普通聊天禁止主动召回、只有用户主动询问才可访问」
 这层中间状态没有实现——现在要么还在（只写进提示词），要么已经遗忘。
 
+**§10.2 的多路候选与 knowledge_space**：落地的候选通道是**词面**（`assertion_search` 与
+FTS）、**向量**（`embedding_cache`，余弦下限 `VECTOR_ABSTAIN_MIN_COSINE = 0.78`）、
+**对象域**（`object_scope`，作为硬过滤在事实层执行）与**时间窗**（`time_since`／`time_until`）。
+规格列出的实体关系图、Episode 邻接与联想扩散三条**没有独立的候选通道**；必选槽位（身份、约定、
+到期意图）走的是提示词贡献者而不是检索通道。
+
+`knowledge_space` 这个字段名没有出现。最接近的是 `embedding_spaces`（按模型与维度分的向量
+空间）与 `object_scope`（谓词的对象域），两者都不是规格里那六种内容空间
+（public_world / user_private / shared_private / companion_private / hypothetical / creative）。
+「空间过滤在候选生成前后各做一次」这层保护因此没有对应实现；私密内容的隔离靠的是
+`inner_thoughts.visibility`、`share_decisions` 与遗忘路径。
+
 **§13 前瞻记忆的四种触发**：落地的是事件／对话触发（`prospective_intentions.cue` 与
 `propose(cue=...)` 的线索匹配）与时间到期（`due_at`，错过记为过期）。「工作结束且不忙时」
 这类情境触发与「回答完当前问题后补充」这类对话内触发没有独立实现，靠主动性的抑制链与
