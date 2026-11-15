@@ -20,6 +20,7 @@ from pathlib import Path
 
 SHELL_SRC = Path(__file__).resolve().parents[1] / "shell" / "src"
 COMPANION = SHELL_SRC / "composables" / "useCompanion.ts"
+ADMIN_DATA = SHELL_SRC / "admin" / "useAdminSkills.ts"
 PANEL = SHELL_SRC / "components" / "SkillsPanel.vue"
 
 
@@ -34,32 +35,29 @@ def test_shell_sends_every_skill_command() -> None:
     `skill.list` existed since round 1 and was consumed by nobody; this pins all
     five so the next one cannot quietly join it.
     """
-    source = _read(COMPANION)
+    source = _read(ADMIN_DATA)
     for command in (
         "skill.list",
         "skill.enable",
         "skill.disable",
         "skill.delete",
         "skill.explain",
+        "skill.competence",
     ):
-        assert f'"{command}"' in source, f"the shell never sends {command}"
+        assert f'"{command}"' in source, f"the admin window never sends {command}"
 
 
-def test_the_explanation_waits_for_its_own_event() -> None:
-    """`skill.explain` answers with `skill.limit`, not `skill.state`.
+def test_the_explanation_is_read_as_a_limit_not_a_state() -> None:
+    """`skill.explain` 的回答是 `skill.limit`，不是 `skill.state`。
 
-    Every other skill command replies with a fresh `skill.state`; this one does
-    not. Waiting on the wrong event leaves the request unresolved forever, and
-    the panel would sit on a button that never produces an answer -- a hang
-    rather than an error, which is the failure shape this codebase treats as
-    the dangerous one.
+    管理端的 bridge 按回包 id 配对，所以这里没有「等错事件就永远挂住」那种
+    写法；能钉住的是形状：拿到的 payload 按 `SkillLimit` 用，别被当成
+    一张技能清单。
     """
-    source = _read(COMPANION)
-    marker = source.index('"skill.explain"')
-    # The awaited event list is part of the same call, so it is nearby.
-    nearby = source[marker : marker + 200]
-    assert '"skill.limit"' in nearby, (
-        "skill.explain must await skill.limit; awaiting skill.state hangs"
+    source = _read(ADMIN_DATA)
+    assert '"skill.explain"' in source
+    assert "as unknown as SkillLimit" in source, (
+        "解释的 payload 必须按 SkillLimit 用，不是 capabilities 清单"
     )
 
 
@@ -92,9 +90,13 @@ def test_the_skills_panel_is_mounted_and_wired_in_the_admin_app() -> None:
     assert '"skill.explain"' in data and '"skill.competence"' in data
     sections = _read(SHELL_SRC / "admin" / "sections.ts")
     assert "autonomy" in sections, "管理端没有承载技能的分区"
+    # 技能状态只在一个地方：两处各持一份会让「谁在读 skill.list」变成两说，
+    # 而且主窗那扇已经不渲染它了。
     companion = _read(COMPANION)
     for command in ("skill.list", "skill.enable", "skill.disable", "skill.delete"):
-        assert f'"{command}"' in companion, f"Core 命令 {command} 的调用者消失了"
+        assert f'"{command}"' not in companion, (
+            f"主窗组合式还在调用 {command}：技能面板的读写应该只在管理端"
+        )
 
 
 def test_the_two_core_gates_stay_two_words_in_the_ui() -> None:

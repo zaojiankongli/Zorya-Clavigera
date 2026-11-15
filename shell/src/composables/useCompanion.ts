@@ -2336,94 +2336,6 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     socket?.close(); socket = null; wsState.value = "idle";
     try { await invoke("core_restart"); await refresh(); } catch (e) { error.value = describeTechnicalFailure("重启 Core 失败", e); }
   }
-  // C4/H5: the skills she has learned, and the two things a person can decide
-  // about one. `status` and `can_claim` are Core's two separate gates and the
-  // panel must not collapse them: a skill can be enabled and still not
-  // claimable, which reads as "她学会了这套做法，但还没证明能做". Core owns both
-  // verdicts (capabilities come from the registry, never from this surface);
-  // this mirrors them.
-  //
-  // `confidence === null` means "never measured", which is NOT the same as 0
-  // and must not be rendered as a score.
-  const skills = ref<SkillCapability[]>([]);
-  const skillsError = ref("");
-
-  async function refreshSkills() {
-    try {
-      const reply = await send("skill.list", {}, ["skill.state"]);
-      skills.value = (reply.payload.capabilities as SkillCapability[]) ?? [];
-      skillsError.value = "";
-    } catch (e) { skillsError.value = String(e); }
-  }
-
-  // Core answers every one of these with a fresh `skill.state`, so the list is
-  // re-read from Core rather than patched locally -- one fact source, and a
-  // no-op (`applied: false`) stays visible instead of looking like success.
-  async function setSkillEnabled(skillId: string, enabled: boolean) {
-    const reply = await send(
-      enabled ? "skill.enable" : "skill.disable",
-      { skill_id: skillId },
-      ["skill.state"],
-    );
-    skills.value = (reply.payload.capabilities as SkillCapability[]) ?? [];
-    return reply.payload;
-  }
-
-  async function deleteSkill(skillId: string) {
-    const reply = await send("skill.delete", { skill_id: skillId }, ["skill.state"]);
-    skills.value = (reply.payload.capabilities as SkillCapability[]) ?? [];
-    return reply.payload;
-  }
-
-  // "Why can't she do this?" -- on demand, not on every refresh.
-  //
-  // Deliberately NOT cached into the skills list: the answer is composed from
-  // the ledger at the moment of asking (trials, streaks and status all move),
-  // and a stale explanation is exactly the wrong thing to show next to a live
-  // verdict. It is keyed by skill id so two open rows don't overwrite each other.
-  const skillLimits = ref<Record<string, SkillLimit | undefined>>({});
-  const skillLimitError = ref("");
-
-  async function explainSkill(skillId: string) {
-    try {
-      const reply = await send("skill.explain", { skill_id: skillId }, ["skill.limit"]);
-      const limit = reply.payload as unknown as SkillLimit;
-      skillLimits.value = { ...skillLimits.value, [skillId]: limit };
-      skillLimitError.value = "";
-      return limit;
-    } catch (e) {
-      skillLimitError.value = String(e);
-      return null;
-    }
-  }
-
-  // "What does the record actually show?" -- the numbers behind `skill.explain`.
-  //
-  // Separate from the explanation on purpose: Core returns prose there and
-  // counts here, and the panel shows both rather than parsing a sentence back
-  // into numbers. Keyed by skill id like `skillLimits`, and not cached into the
-  // list for the same reason -- trials move, and stale counts next to a live
-  // verdict are worse than no counts.
-  const skillCompetence = ref<Record<string, SkillCompetence | undefined>>({});
-  const skillCompetenceError = ref("");
-
-  async function readSkillCompetence(skillId: string) {
-    try {
-      const reply = await send(
-        "skill.competence",
-        { skill_id: skillId },
-        ["skill.competence.state"],
-      );
-      const competence = reply.payload as unknown as SkillCompetence;
-      skillCompetence.value = { ...skillCompetence.value, [skillId]: competence };
-      skillCompetenceError.value = "";
-      return competence;
-    } catch (e) {
-      skillCompetenceError.value = String(e);
-      return null;
-    }
-  }
-
   // setInterval calls its callback for its return value never; an async function
   // there is a promise nobody can await, and a rejection inside it would be an
   // unhandled rejection instead of the connection banner `refresh` already sets.
@@ -2486,9 +2398,8 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
     rituals, ritualError, refreshRituals, addRitual,
     confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
-    skills, skillsError, refreshSkills, setSkillEnabled, deleteSkill,
-    skillLimits, skillLimitError, explainSkill,
-    skillCompetence, skillCompetenceError, readSkillCompetence,
+    // 技能面板的读写归管理端（`admin/useAdminSkills.ts`）；这扇窗不再渲染它，
+    // 组件与命令的形状由那一边持有。
     initiativeCandidates, initiativeDecided, initiativeSilence, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     initiativeMode, initiativeWould, setInitiativeMode,
     lifeSnapshot,
