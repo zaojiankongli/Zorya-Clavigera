@@ -25,6 +25,7 @@ The one thing §8 asks that nothing did yet: "Energy 影响活动和表达长度
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime
 from typing import Any
 
@@ -33,6 +34,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.ports.clock import Clock, SystemClock
 from sora.presence.temporal import LocalClock
+
+logger = logging.getLogger(__name__)
 
 # Interaction-intensity bands, pre-registered so the thresholds are a
 # property of the code rather than a number a later reader has to guess:
@@ -164,6 +167,7 @@ class EnergyStore:
         try:
             snapshot = await ledger.snapshot(scope="autonomy")
         except Exception:  # noqa: BLE001 - a read failure is "unknown", not a crash
+            logger.warning("energy: budget ledger read failed", exc_info=True)
             return None
         held = snapshot.get("held") or {}
         remaining: dict[str, int] = {}

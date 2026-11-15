@@ -21,8 +21,11 @@ Two rules keep it honest:
 
 from __future__ import annotations
 
+import logging
 from datetime import UTC, datetime, timedelta
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 #: How long a pause has to stand before she asks about it. A pause in the last hour is
 #: still "we talked about this"; a pause from three days ago is a loose end.
@@ -104,6 +107,7 @@ class CuriosityProducer:
         try:
             rows = await self._curiosity.list_decided(limit=200)
         except Exception:  # noqa: BLE001 - see the docstring: silence beats repetition
+            logger.warning("curiosity: decided-history read failed", exc_info=True)
             return None
         dropped: set[str] = set()
         asked: dict[str, datetime] = {}
@@ -126,6 +130,7 @@ class CuriosityProducer:
         try:
             rows = await self._goals.list_goals(status="paused")
         except Exception:  # noqa: BLE001 - a read failure means "nothing to ask"
+            logger.warning("curiosity: paused goal read failed", exc_info=True)
             return []
         cutoff = self._now() - timedelta(days=PAUSE_DAYS)
         out: list[tuple[str, str]] = []
@@ -145,6 +150,7 @@ class CuriosityProducer:
         try:
             rows = await self._rituals.ritual_overview()
         except Exception:  # noqa: BLE001 - same rule: a failed read asks nothing
+            logger.warning("curiosity: ritual overview read failed", exc_info=True)
             return []
         out: list[tuple[str, str]] = []
         for row in rows:
