@@ -107,6 +107,18 @@ try {
   assert.ok(!channelsText.includes("请在桌面应用内采纳"), "浏览器里不该出现采纳停用提示");
   passed("渠道面板可用", channelsText.replace(/\s+/g, " ").slice(0, 80));
 
+  // 技能面板接进管理端：真实渲染列表或空态，只读摘要与待接占位都不该再出现。
+  await page.locator('[data-admin-nav-item="autonomy"]').click();
+  const skillsPanel = page.locator("[data-admin-panel='SkillsPanel']");
+  await skillsPanel.waitFor({ timeout: 15000 });
+  await skillsPanel.locator(".skills-empty, .skills-row").first().waitFor({ timeout: 15000 });
+  const skillsPending = await page
+    .locator("[data-admin-summary-pending]")
+    .filter({ hasText: "SkillsPanel" })
+    .count();
+  assert.equal(skillsPending, 0, "技能面板仍有待接占位");
+  passed("管理端技能面板可交互", "列表或空态已渲染");
+
   // 设置面板搬到管理端后，窄屏分区溢出审计也跟着搬过来。含一个注入 600px
   // 的负对照，证明这个审计本身能看见溢出，而不是永远报绿。
   await page.setViewportSize({ width: 390, height: 844 });

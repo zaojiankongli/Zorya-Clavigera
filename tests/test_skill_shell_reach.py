@@ -18,8 +18,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 SHELL_SRC = Path(__file__).resolve().parents[1] / "shell" / "src"
 COMPANION = SHELL_SRC / "composables" / "useCompanion.ts"
 PANEL = SHELL_SRC / "components" / "SkillsPanel.vue"
@@ -80,24 +78,23 @@ def test_the_shell_prints_cores_sentence_instead_of_inventing_one() -> None:
     assert "can_claim" in panel
 
 
-def test_the_skill_commands_keep_a_caller_while_the_panel_awaits_admin_wiring() -> None:
-    # 分离后技能面板的完整交互待接入管理端；Core 命令、组件与管理端分区入口仍在。
+def test_the_skills_panel_is_mounted_and_wired_in_the_admin_app() -> None:
+    """技能面板在管理端真实挂载，数据走同一条 bridge，占位不再回来。"""
+
     admin = _read(SHELL_SRC / "AdminApp.vue")
-    assert 'command-type="skill.list"' in admin, "管理端没有技能分区入口"
-    assert 'pending-panel="SkillsPanel"' in admin, "管理端没有标出待接的完整面板"
-    assert PANEL.is_file(), "技能面板组件被删掉了"
+    assert "import SkillsPanel" in admin, "面板没有在管理端挂载，用户点不到它"
+    assert 'data-admin-panel="SkillsPanel"' in admin, "管理端没有技能面板的内容块"
+    assert 'pending-panel="SkillsPanel"' not in admin, "待接占位又回来了"
+    assert "useAdminSkills" in admin, "面板的数据层没有接上"
+    data = _read(SHELL_SRC / "admin" / "useAdminSkills.ts")
+    for command in ("skill.list", "skill.enable", "skill.disable", "skill.delete"):
+        assert f'"{command}"' in data, f"管理端没有调用 {command}"
+    assert '"skill.explain"' in data and '"skill.competence"' in data
     sections = _read(SHELL_SRC / "admin" / "sections.ts")
-    assert "autonomy" in sections, "管理端没有承载技能摘要的分区"
+    assert "autonomy" in sections, "管理端没有承载技能的分区"
     companion = _read(COMPANION)
     for command in ("skill.list", "skill.enable", "skill.disable", "skill.delete"):
         assert f'"{command}"' in companion, f"Core 命令 {command} 的调用者消失了"
-
-
-# 完整接入见 admin-browser-e2e-20261114.md §结论。
-@pytest.mark.xfail(strict=True, reason="面板只有管理端的待接占位，没有真实渲染")
-def test_the_skills_panel_is_mounted_in_the_admin_app() -> None:
-    admin = _read(SHELL_SRC / "AdminApp.vue")
-    assert "import SkillsPanel" in admin, "面板没有在管理端挂载，用户点不到它"
 
 
 def test_the_two_core_gates_stay_two_words_in_the_ui() -> None:

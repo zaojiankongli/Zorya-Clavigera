@@ -63,7 +63,7 @@ G8 把语义情绪扩到十个，`presentation_from_mood` 会返回 `excited` / 
 ```text
 uv run python core/scripts/e2e_desktop_windows.py
                                            DESKTOP_WINDOWS_GATE_OK（便携包，7 步）
-node e2e/admin.e2e.mjs                     16 条读数全绿（15 步 + 1 条恢复读数）
+node e2e/admin.e2e.mjs                     17 条读数全绿（16 步 + 1 条恢复读数）
 node e2e/desktopWindows.e2e.mjs            7 步全绿（真实 WebView2，含负对照）
 uv run python scripts/e2e_appearance.py    APPEARANCE_UI_E2E_OK，22 步
 八份 node 行为门                           35 passed，0 skipped
@@ -279,9 +279,11 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
 - 一批历史 e2e 旅程依赖主窗的项目、记忆、提议等视图，分离后主窗只留聊天，
   这些脚本会在导航处失败：`inner-space.e2e.mjs` 的 `goTo("项目")`、
   `memory.e2e.mjs`、`life-project.e2e.mjs`、`goal.e2e.mjs`、
-  `model-failure.e2e.mjs`、`vault-privacy.e2e.mjs`。管理端目前对 `ProjectPanel`、
-  `InitiativesPanel`、`SkillsPanel`、`SettingsPanel` 只做只读摘要并留接入入口，
-  完整交互尚未接入。把这些面板完整接入管理端、再把旅程迁移过去，是下一片工作。
+  `model-failure.e2e.mjs`、`vault-privacy.e2e.mjs`。`SkillsPanel` 已接入管理端：
+  `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
+  bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。`ProjectPanel`、
+  `InitiativesPanel`、`SettingsPanel` 仍只有只读摘要与接入入口；把这三个接进来、
+  再把旅程迁移过去，是下一片工作。
 - `desktopWindows.e2e.mjs` 会真的开出三扇窗口并写一份本地数据根，跑完不自动关窗；
   门禁脚本会结束它启动的那个进程，之前手工开的窗口要自己关。
 - `shell_lint.py` 与 `shell_build.py` 原先用 `shutil.which("pnpm")` 找 pnpm，

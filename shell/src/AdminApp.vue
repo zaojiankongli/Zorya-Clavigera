@@ -12,6 +12,7 @@ import {
   type AdminSectionId,
 } from "./admin/sections";
 import { useAdminSession } from "./admin/useAdminSession";
+import { useAdminSkills } from "./admin/useAdminSkills";
 import ChannelsPanel from "./components/ChannelsPanel.vue";
 import ProviderConfig from "./components/ProviderConfig.vue";
 import AudioSettings from "./components/AudioSettings.vue";
@@ -19,9 +20,24 @@ import VaultPanel from "./components/VaultPanel.vue";
 import AutonomyPanel from "./components/AutonomyPanel.vue";
 import AppearanceSettings from "./components/AppearanceSettings.vue";
 import CoPresencePanel from "./components/CoPresencePanel.vue";
+import SkillsPanel from "./components/SkillsPanel.vue";
 
 const session = useAdminSession();
 const { authed, error, coreVersion, versionError, send, request, reload } = session;
+
+// 技能面板的数据走同一条 bridge：管理窗只开一条 WS，面板本身原样复用。
+const {
+  skills: skillRows,
+  error: skillError,
+  limits: skillLimits,
+  limitError: skillLimitError,
+  competences: skillCompetences,
+  competenceError: skillCompetenceError,
+  setEnabled: setSkillEnabled,
+  remove: removeSkill,
+  explain: explainSkill,
+  readCompetence: readSkillCompetence,
+} = useAdminSkills(request, authed);
 
 const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 
@@ -124,14 +140,20 @@ const meta = computed(() => adminSectionMeta(active.value));
               :request="request"
               :authed="authed"
             />
-            <AdminReadonlySummary
-              summary-id="autonomy-skills"
-              title="技能与熟练度"
-              command-type="skill.list"
-              pending-panel="SkillsPanel"
-              :request="request"
-              :authed="authed"
-            />
+            <div class="admin-panel-block" data-admin-panel="SkillsPanel">
+              <SkillsPanel
+                :skills="skillRows"
+                :error="skillError"
+                :set-enabled="setSkillEnabled"
+                :remove="removeSkill"
+                :explain="explainSkill"
+                :limits="skillLimits"
+                :limit-error="skillLimitError"
+                :read-competence="readSkillCompetence"
+                :competences="skillCompetences"
+                :competence-error="skillCompetenceError"
+              />
+            </div>
           </template>
 
           <template v-else-if="active === 'broadcast'">
