@@ -28,6 +28,8 @@ from sora.gateway.config import (
 from sora.gateway.http import GatewayError, create_gateway_app
 from sora.gateway.store import GatewayStore, route_key
 
+logger = logging.getLogger(__name__)
+
 
 class _EmbeddedServer(uvicorn.Server):
     @contextmanager
@@ -254,6 +256,8 @@ class LocalChannelGateway:
             await self.store.ensure_schema()
             await self.store.recover()
         except Exception:
+            # 状态码只说「存储不可用」；是受损、被锁还是没权限，要看日志。
+            logger.warning("gateway: storage preparation failed", exc_info=True)
             return "storage_unavailable"
         self._dispatch_ready = True
         return None
@@ -265,6 +269,10 @@ class LocalChannelGateway:
             sock.listen(32)
             sock.setblocking(False)
         except OSError:
+            # 端口被占、地址不可用或权限不足都会走到这里；状态码一样，原因不同。
+            logger.warning(
+                "gateway: listener bind failed on port %s", self.config.port, exc_info=True
+            )
             sock.close()
             self.state, self.error = "unavailable", "bind_failed"
             return
@@ -303,6 +311,7 @@ class LocalChannelGateway:
         try:
             await self._server.serve(sockets=[sock])
         except Exception:
+            logger.warning("gateway: listener server failed", exc_info=True)
             self.error = "listener_failed"
         finally:
             if self.state not in {"stopping", "stopped"}:
@@ -640,6 +649,7 @@ class LocalChannelGateway:
                     await self._stop_run(job, stop_reason, stop_error)
                 except Exception:
                     # A durable pending claim prevents replay even if storage is down.
+                    logger.warning("gateway: could not stop the run cleanly", exc_info=True)
                     self.state, self.error = "unavailable", "storage_unavailable"
             self._jobs.pop((job.route, job.message_id), None)
             board = getattr(self.ctx, "health", None)
