@@ -45,6 +45,26 @@ def _python() -> Path:
     return candidate if candidate.is_file() else Path(sys.executable)
 
 
+def _run_pytest(probe: Path, env: dict[str, str]) -> subprocess.CompletedProcess[str]:
+    """跑一个探针 pytest 子进程，输出按 UTF-8 解码。
+
+    本机进程代码页是 gbk：子进程一吐中文，读取线程就抛 UnicodeDecodeError，
+    `stdout` 变成 None，测试构造断言消息时再抛 TypeError，真实原因被盖住。
+    子进程自身也说 UTF-8（PYTHONUTF8），否则父进程按 UTF-8 读到的会是乱码。
+    """
+
+    return subprocess.run(
+        [str(_python()), "-m", "pytest", "-q", "-c", "pyproject.toml", f"../tests/{probe.name}"],
+        cwd=CORE,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**env, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        timeout=120,
+    )
+
+
 def _run_probe(tmp_path: Path, budget_s: str) -> tuple[subprocess.CompletedProcess, Path, float]:
     probe = REPO_ROOT / "tests" / "test_zz_watchdog_probe_tmp.py"
     dump = tmp_path / "watchdog.txt"
@@ -56,11 +76,7 @@ def _run_probe(tmp_path: Path, budget_s: str) -> tuple[subprocess.CompletedProce
     )
     started = time.perf_counter()
     try:
-        proc = subprocess.run(
-            [str(_python()), "-m", "pytest", "-q", "-c", "pyproject.toml",
-             "../tests/test_zz_watchdog_probe_tmp.py"],
-            cwd=CORE, capture_output=True, text=True, env=env, timeout=120,
-        )
+        proc = _run_pytest(probe, env)
     finally:
         probe.unlink(missing_ok=True)
     return proc, dump, time.perf_counter() - started
@@ -144,11 +160,7 @@ def test_a_normal_test_leaves_no_deadline_behind(tmp_path: Path) -> None:
         SORA_TEST_WATCHDOG_PATH=str(dump),
     )
     try:
-        proc = subprocess.run(
-            [str(_python()), "-m", "pytest", "-q", "-c", "pyproject.toml",
-             "../tests/test_zz_watchdog_probe_fast.py"],
-            cwd=CORE, capture_output=True, text=True, env=env, timeout=120,
-        )
+        proc = _run_pytest(probe, env)
     finally:
         probe.unlink(missing_ok=True)
 
@@ -176,11 +188,7 @@ def test_the_watchdog_can_be_disabled(tmp_path: Path) -> None:
         SORA_TEST_WATCHDOG_PATH=str(dump),
     )
     try:
-        proc = subprocess.run(
-            [str(_python()), "-m", "pytest", "-q", "-c", "pyproject.toml",
-             "../tests/test_zz_watchdog_probe_off.py"],
-            cwd=CORE, capture_output=True, text=True, env=env, timeout=120,
-        )
+        proc = _run_pytest(probe, env)
     finally:
         probe.unlink(missing_ok=True)
 

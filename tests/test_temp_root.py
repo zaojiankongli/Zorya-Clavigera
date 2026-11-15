@@ -846,7 +846,8 @@ def test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out(tmp_path: Path) 
             [str(py), "-m", "pytest", "-q", "-c", "pyproject.toml",
              f"../tests/test_temp_root.py::{target}"],
             cwd=core, capture_output=True, text=True,
-            env={**os.environ, **hostile},
+            encoding="utf-8", errors="replace",
+            env={**os.environ, **hostile, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         )
         assert leaked() == [], (
             "the guard is on but pytest's tmp_path root landed in the worktree:"
@@ -858,7 +859,14 @@ def test_the_guard_is_the_only_reason_pytest_tmp_path_stays_out(tmp_path: Path) 
             [str(py), "-m", "pytest", "-q", "-c", "pyproject.toml",
              f"../tests/test_temp_root.py::{target}"],
             cwd=core, capture_output=True, text=True,
-            env={**os.environ, **hostile, "SORA_TEST_SCRATCH_GUARD": "off"},
+            encoding="utf-8", errors="replace",
+            env={
+                **os.environ,
+                **hostile,
+                "SORA_TEST_SCRATCH_GUARD": "off",
+                "PYTHONUTF8": "1",
+                "PYTHONIOENCODING": "utf-8",
+            },
         )
         assert leaked(), (
             "with the guard off and TEMP inside the worktree, pytest's tmp_path"

@@ -143,6 +143,52 @@ def test_node_checks_go_through_the_shared_runner() -> None:
     )
 
 
+def _call_blocks(source: str, opener: str) -> list[str]:
+    """从 `opener` 起按括号配对切出每一次调用。"""
+
+    blocks: list[str] = []
+    start = 0
+    while True:
+        at = source.find(opener, start)
+        if at < 0:
+            return blocks
+        depth = 0
+        for index in range(at + len(opener) - 1, len(source)):
+            character = source[index]
+            if character == "(":
+                depth += 1
+            elif character == ")":
+                depth -= 1
+                if depth == 0:
+                    blocks.append(source[at : index + 1])
+                    start = index + 1
+                    break
+        else:
+            return blocks
+
+
+def test_pytest_children_decode_as_utf8() -> None:
+    """起 pytest 子进程的测试必须显式按 UTF-8 解码。
+
+    子进程的断言消息里有中文时，本机代码页（gbk）会在读取线程抛
+    UnicodeDecodeError，`stdout` 变成 None，测试自己构造消息时再抛 TypeError——
+    真正的原因被盖住。子进程也要说 UTF-8（PYTHONUTF8），否则父进程读到的是乱码。
+    """
+
+    offenders = []
+    for path in sorted(TESTS.glob("test_*.py")):
+        source = path.read_text(encoding="utf-8")
+        for call in _call_blocks(source, "subprocess.run("):
+            if '"-m", "pytest"' not in call:
+                continue
+            if 'encoding="utf-8"' not in call or "PYTHONUTF8" not in call:
+                offenders.append(path.name)
+                break
+    assert not offenders, (
+        f"these tests spawn pytest children without UTF-8 decoding: {offenders}"
+    )
+
+
 def test_journeys_do_not_spawn_bare_tool_names() -> None:
     offenders = [
         path.name
