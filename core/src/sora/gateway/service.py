@@ -577,10 +577,10 @@ class LocalChannelGateway:
                     return
                 nickname = None
                 if self.ctx.onboarding is not None:
-                    try:
-                        nickname = (await self.ctx.onboarding.snapshot()).nickname
-                    except Exception:
-                        pass
+                    # 读坏了就让这次投递失败（下面那条 catch 会把这条认领记成
+                    # interrupted）：静默换成 None 会让这条消息换个称呼，而外面
+                    # 看不出这是读故障。
+                    nickname = (await self.ctx.onboarding.snapshot()).nickname
                 started = await self.ctx.runs.send(
                     conversation_id=job.conversation_id,
                     text=text,

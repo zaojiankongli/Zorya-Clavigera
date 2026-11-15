@@ -1123,3 +1123,20 @@ async def test_a_parked_bridge_request_can_collect_the_late_reply(tmp_path) -> N
         for rid in list(runs._active):
             await runs.cancel(rid)
         await dispose_engine(engine)
+
+async def test_a_broken_nickname_read_fails_the_delivery(setup):
+    """投递路径里昵称读坏了要算失败：静默少一个昵称会让那一条悄悄换称呼。"""
+
+    s = setup
+
+    class _Broken:
+        async def snapshot(self):
+            raise RuntimeError("onboarding snapshot unreadable")
+
+    s.ctx.onboarding = _Broken()
+    response = await s.client.post("/v1/messages", json=envelope())
+    assert response.status_code != 200, "读坏了不能当成功投递"
+    key = IncomingMessage(**envelope())
+    row = await s.gateway.store.get(route_key(key, "bot-a"), key.message_id)
+    assert row is not None and row["status"] in {"interrupted", "failed"}
+    assert s.model.calls == [], "昵称读坏了还启动了回合"
