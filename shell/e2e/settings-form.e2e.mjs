@@ -30,12 +30,14 @@
 // 个入口打不开它，于是后面所有设置页步骤都到不了。它仍被 verify_tree 点名
 // （e2e_settings_form），所以这是一笔明账，不是静默跳过。
 //
-// 试过的第一步（导航到 /admin）能到设置页，但门后还有第二层：这一页的读与写走
-// /admin/provider-config 与 Core 同源（ADR-06a），既不经过壳的桥，也就绕开了本
-// 文件的记录桥与故障注入（window.__e2e.failGet 对它无效，表单的保存也不会进
-// __e2e.configWrites）。因此修法不是换一条导航，而是把这些断言改成读回 Core 真正
-// 写入的配置：表单仍由真人点击驱动，验证那一端改读 /admin/provider-config 或数据
-// 根下的 config/provider-env.json（密钥是 DPAPI 包着的，只断言非密钥键）。
+// 两处不匹配，缺一不可：
+//   1. 入口：管理端是另一扇窗口，主窗里点入口在 dev-server 页面上打不开它；
+//   2. 验证：那一页与 Core 同源，读与写走 /admin 的端点（ADR-06a），既不经过壳的
+//      桥，本文件的记录桥与故障注入对它就不成立——注入的读取失败不会被读到，表单
+//      的保存也不会进 __e2e.configWrites。
+// 因此修法不是换一条导航，而是把断言改成读回 Core 真正写入的配置：表单仍由真人
+// 点击驱动，验证那一端读数据根下的 config/provider-env.json（密钥是 DPAPI 包着
+// 的，只断言非密钥键与形状）；保存会重启 Core，所以启动器要像管理端旅程那样受监督。
 // 这一步做完之前，它留在 perf 组（JOURNEYS_PERF_ONLY 写了理由），不进每一轮的树。
 //
 // Usage: node e2e/settings-form.e2e.mjs
