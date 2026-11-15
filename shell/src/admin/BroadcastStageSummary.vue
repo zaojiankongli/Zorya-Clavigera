@@ -18,6 +18,15 @@ type Stage = {
   topic: { active: boolean; points: number } | null;
   live_story: { enabled: boolean } | null;
   viewers: { enabled: boolean } | null;
+  broadcast_sync: {
+    kind: string | null;
+    counters: { checks: number; switched: number; failed: number };
+  } | null;
+  broadcast_alerts: {
+    source: string;
+    visible_until: number | null;
+    counters: { seen: number; fired: number; hidden: number; failed: number };
+  } | null;
 };
 
 const stage = ref<Stage | null>(null);
@@ -52,6 +61,17 @@ onMounted(refresh);
       </p>
       <p v-if="stage.live_story" class="stage-line" data-testid="stage-live-story">直播情节：{{ stage.live_story.enabled ? "在记" : "未开启" }}</p>
       <p v-if="stage.viewers" class="stage-line" data-testid="stage-viewers">观众识别：{{ stage.viewers.enabled ? "开" : "关" }}</p>
+      <p class="stage-line" data-testid="stage-alerts">
+        <template v-if="!stage.broadcast_alerts">警报：没接 OBS</template>
+        <template v-else-if="stage.broadcast_alerts.visible_until !== null">警报：正在显示，累计触发 {{ stage.broadcast_alerts.counters.fired }} 次</template>
+        <template v-else>警报：累计触发 {{ stage.broadcast_alerts.counters.fired }} 次，收起 {{ stage.broadcast_alerts.counters.hidden }} 次<template v-if="stage.broadcast_alerts.counters.failed">，失败 {{ stage.broadcast_alerts.counters.failed }} 次</template></template>
+      </p>
+      <p class="stage-line" data-testid="stage-scene-switch">
+        <template v-if="!stage.broadcast_sync">场景切换：没接 OBS</template>
+        <template v-else-if="stage.broadcast_sync.counters.failed">场景切换：已切 {{ stage.broadcast_sync.counters.switched }} 次，失败 {{ stage.broadcast_sync.counters.failed }} 次</template>
+        <template v-else>场景切换：已切 {{ stage.broadcast_sync.counters.switched }} 次</template>
+      </p>
+
     </template>
   </section>
 </template>

@@ -31,6 +31,11 @@ def test_the_stage_summary_separates_the_three_topic_states() -> None:
     assert "进行中" in summary
     assert 'data-testid="stage-live-story"' in summary
     assert 'data-testid="stage-viewers"' in summary
+    assert 'data-testid="stage-scene-switch"' in summary
+    assert "场景切换：没接 OBS" in summary
+    assert 'data-testid="stage-alerts"' in summary
+    assert "警报：没接 OBS" in summary
+    assert "正在显示" in summary
 
 
 def test_a_failed_read_is_reported_not_rendered_as_empty() -> None:
