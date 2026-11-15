@@ -377,6 +377,9 @@ class ObsController:
         return {
             "configured": self.config.configured,
             "usable": self.config.usable,
+            # 配置层的问题（例如地址不是本机）要能被读到：它只在这里出现。
+            "error": self.config.error,
+
             "connected": self.connected,
             "scene": self._current_scene,
             "scenes": dict(self._scenes),

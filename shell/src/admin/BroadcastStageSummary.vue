@@ -18,6 +18,13 @@ type Stage = {
   topic: { active: boolean; points: number } | null;
   live_story: { enabled: boolean } | null;
   viewers: { enabled: boolean } | null;
+  broadcast: {
+    configured: boolean;
+    usable: boolean;
+    connected: boolean;
+    scene: string | null;
+    error: string | null;
+  } | null;
   broadcast_sync: {
     kind: string | null;
     counters: { checks: number; switched: number; failed: number };
@@ -28,6 +35,9 @@ type Stage = {
     counters: { seen: number; fired: number; hidden: number; failed: number };
   } | null;
 };
+
+const obsLabel = (code: string) =>
+  ({ non_loopback_url: "地址不是本机" })[code] ?? `未知原因（${code}）`;
 
 const stage = ref<Stage | null>(null);
 const error = ref("");
@@ -65,6 +75,13 @@ onMounted(refresh);
         <template v-if="!stage.broadcast_alerts">警报：没接 OBS</template>
         <template v-else-if="stage.broadcast_alerts.visible_until !== null">警报：正在显示，累计触发 {{ stage.broadcast_alerts.counters.fired }} 次</template>
         <template v-else>警报：累计触发 {{ stage.broadcast_alerts.counters.fired }} 次，收起 {{ stage.broadcast_alerts.counters.hidden }} 次<template v-if="stage.broadcast_alerts.counters.failed">，失败 {{ stage.broadcast_alerts.counters.failed }} 次</template></template>
+      </p>
+
+      <p class="stage-line" data-testid="stage-obs">
+        <template v-if="!stage.broadcast">OBS：没配置（不连播出软件）</template>
+        <template v-else-if="stage.broadcast.error">OBS：配置有问题（{{ obsLabel(stage.broadcast.error) }}）</template>
+        <template v-else-if="stage.broadcast.connected">OBS：已连上，当前场景 {{ stage.broadcast.scene ?? "还没切过" }}</template>
+        <template v-else>OBS：没连上</template>
       </p>
       <p class="stage-line" data-testid="stage-scene-switch">
         <template v-if="!stage.broadcast_sync">场景切换：没接 OBS</template>

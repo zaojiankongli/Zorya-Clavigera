@@ -336,3 +336,13 @@ async def test_a_send_failure_is_reported_not_raised() -> None:
     assert controller.counters["failed"] == 1
     assert controller._pending == {}
     await controller.close()
+
+def test_status_carries_the_configuration_error() -> None:
+    """地址不是本机是可见错误，而 status() 是它唯一能出现的地方。"""
+
+    config = ObsConfig.from_env(environ={"SORA_OBS_PASSWORD": "pw", "SORA_OBS_URL": "ws://10.0.0.5:4455"})
+    assert config.error == "non_loopback_url"
+    status = ObsController(config).status()
+    assert status["configured"] is True
+    assert status["usable"] is False
+    assert status["error"] == "non_loopback_url"
