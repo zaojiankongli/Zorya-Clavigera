@@ -10,7 +10,7 @@ import { spawn } from "node:child_process";
 import { once } from "node:events";
 import { mkdirSync, appendFileSync } from "node:fs";
 import { randomUUID } from "node:crypto";
-import { createServer } from "node:net";
+
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { chromium } from "playwright";
@@ -78,66 +78,27 @@ function passed(name) {
 }
 
 try {
-  const portProbe = createServer();
-  portProbe.listen(0, "127.0.0.1");
-  await once(portProbe, "listening");
-  const vitePort = portProbe.address().port;
-  await new Promise((resolve) => portProbe.close(resolve));
   const core = launch(
     coreExe(root),
     coreArgs(["--data-dir", data, "--host", "127.0.0.1", "--port", "0"]),
     path.join(root, "core"));
   teeStderr(core, "core");
   const ready = await matchOutput(core, /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/);
-  const [, token, host, portText] = ready;
+  const [, , host, portText] = ready;
   const port = Number(portText);
-  const vite = launch(process.execPath, [path.join(shell, "node_modules", "vite", "bin", "vite.js"),
-    "--host", "127.0.0.1", "--port", String(vitePort), "--strictPort"], shell);
-  await matchOutput(vite, /http:\/\/127\.0\.0\.1:\d+\//);
-  // Playwright resolves its artifact temp from THIS process's environment, so
-  // the redirect must be on process.env, not only in the child `env` above.
+  // 共处面板在管理端的「推流与播出」分区：页面由 Core 托管构建产物，不替换桥接，
+  // 取令牌、连 WS 都走生产路径（与 admin.e2e.mjs 同一条路）。
   process.env.TEMP = scratch;
   process.env.TMP = scratch;
   process.env.TMPDIR = scratch;
   browser = await chromium.launch({ headless: true });
   page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   page.on("pageerror", (error) => errors.push(String(error)));
-  await page.exposeFunction("soraTestHealth", async () => {
-    const response = await fetch(`http://${host}:${port}/health`);
-    assert.equal(response.ok, true);
-    return response.json();
-  });
-  await page.addInitScript(({ host, port, token, data }) => {
-    const state = { phase: "ready", ready: { version: "e2e", protocol_v: 1, host, port, token, data_dir: data },
-      error: null, restarts: 0 };
-    window.isTauri = true;
-    window.__TAURI_INTERNALS__ = {
-      transformCallback: (callback) => callback,
-      invoke: async (command) => {
-        if (command === "core_status" || command === "core_restart") return state;
-        if (command === "core_health") return window.soraTestHealth();
-        if (command === "toggle_float_window") return true;
-        if (command === "provider_config_get") return {};
-        if (command === "provider_config_set") return [];
-        if (command === "body_status") return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
-        if (command.startsWith("body_")) return { primary: "main", epoch: 1, click_through: false, always_on_top: true };
-        throw new Error(`unsupported bridge call: ${command}`);
-      },
-    };
-  }, { host, port, token, data });
-  await page.goto(`http://127.0.0.1:${vitePort}/`, { waitUntil: "domcontentloaded" });
-  await page.locator('.connection-state[data-state="authed"]').waitFor();
-  await page.getByText("便捷模式").click();
-  await page.getByRole("button", { name: "创建保险库" }).click();
-  await page.getByPlaceholder("例如：阿策").fill("阿策");
-  await page.getByRole("button", { name: "保存", exact: true }).click();
-  await page.getByRole("button", { name: "完成引导" }).click();
-  await page.locator("button.send-button").waitFor();
-  passed("onboarding and authenticated Core");
-
-  const nav = page.locator('nav[aria-label="主要导航"]');
-  await nav.getByRole("button", { name: "共处", exact: true }).click();
-  await page.locator('[data-testid="copresence-panel"]').waitFor();
+  await page.goto(`http://${host}:${port}/admin#broadcast`, { waitUntil: "domcontentloaded" });
+  await page.locator("[data-admin-app]").waitFor({ timeout: 15000 });
+  await page.locator('[data-admin-authed="true"]').waitFor({ timeout: 20000 });
+  await page.locator("[data-admin-panel='CoPresencePanel']").waitFor({ timeout: 15000 });
+  passed("admin page reaches the copresence panel");
 
   // Negative pin first: no jointly_attending session → no highlight bar.
   assert.equal(await page.locator('[data-testid="joint-highlight"]').count(), 0,
