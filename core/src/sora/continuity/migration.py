@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import os
 import secrets
 import shutil
 import sqlite3
@@ -220,10 +221,10 @@ def accept_migration(
     if not check.get("ok"):
         return {"accepted": False, "error": "package verification failed", "verify": check}
 
-    shutil.copy2(package_dir / PACKAGE_STATE_DB, paths.db_path)
-    objects_src = package_dir / PACKAGE_OBJECTS
-    if objects_src.exists():
-        shutil.copytree(objects_src, paths.objects, dirs_exist_ok=True)
+    # 包里有没有 lineage 身份，先在包上只读地确认：没有就什么都不装——
+    # 装了再发现，目标位置就多出一个库，「只接受全新安装」的守卫会把重试挡掉。
+    if not _packaged_has_lineage(package_dir / PACKAGE_STATE_DB):
+        return {"accepted": False, "error": "packaged db has no lineage identity"}
 
     # step 6: new device becomes the active writer (epoch rotation) and records
     # the handoff receipt in the lineage history it inherited.
@@ -233,13 +234,57 @@ def accept_migration(
         "device_note": device_note,
         "package_root_hash": check.get("state_root_hash"),
     }
-    conn = _connect(paths.db_path)
+    # 先装到同目录的暂存名，epoch 改完才换到正式位置：中途出错（写 epoch 失败、
+    # 磁盘满）不能在目标位置留下半装好的数据库。
+    staging = paths.db_path.with_name(paths.db_path.name + ".accepting")
+    staging.unlink(missing_ok=True)
+    shutil.copy2(package_dir / PACKAGE_STATE_DB, staging)
+    try:
+        epoch = _activate_accepted_db(staging, receipt)
+        os.replace(staging, paths.db_path)
+    finally:
+        staging.unlink(missing_ok=True)
+    objects_src = package_dir / PACKAGE_OBJECTS
+    if objects_src.exists():
+        shutil.copytree(objects_src, paths.objects, dirs_exist_ok=True)
+
+    return {
+        "accepted": True,
+        "new_writer_epoch": epoch,
+        "lineage": check.get("lineage"),
+        "receipt": receipt,
+    }
+
+
+def _packaged_has_lineage(db_path: Path) -> bool:
+    """包里到底有没有 lineage 身份：读一下就关，什么都不改。"""
+
+    try:
+        conn = _connect(db_path)
+    except sqlite3.Error:
+        return False
+    try:
+        try:
+            row = conn.execute(
+                "SELECT value FROM app_meta WHERE key = 'lineage.writer_epoch'"
+            ).fetchone()
+        except sqlite3.Error:
+            return False
+    finally:
+        conn.close()
+    return row is not None
+
+
+def _activate_accepted_db(db_path: Path, receipt: dict[str, Any]) -> int:
+    """把这台机器变成活跃写入者（epoch 轮换）并记下交接回执。"""
+
+    conn = _connect(db_path)
     try:
         row = conn.execute(
             "SELECT value FROM app_meta WHERE key = 'lineage.writer_epoch'"
         ).fetchone()
         if row is None:
-            return {"accepted": False, "error": "packaged db has no lineage identity"}
+            raise RuntimeError("packaged db has no lineage identity")
         epoch = int(row[0] or "0") + 1
         conn.execute(
             "UPDATE app_meta SET value = :v WHERE key = 'lineage.writer_epoch'",
@@ -265,15 +310,9 @@ def accept_migration(
             {"v": json.dumps(history, ensure_ascii=False)},
         )
         conn.commit()
+        return epoch
     finally:
         conn.close()
-
-    return {
-        "accepted": True,
-        "new_writer_epoch": epoch,
-        "lineage": check.get("lineage"),
-        "receipt": receipt,
-    }
 
 
 def migration_states() -> tuple[str, ...]:
