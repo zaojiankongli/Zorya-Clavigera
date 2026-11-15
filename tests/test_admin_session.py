@@ -165,6 +165,49 @@ def test_admin_page_forbids_framing(tmp_path: Path) -> None:
     assert response.headers["referrer-policy"] == "no-referrer"
 
 
+WRITE_ENDPOINTS = (
+    ("get", "/admin/provider-config"),
+    ("post", "/admin/provider-config"),
+    ("post", "/admin/restart"),
+)
+
+
+@pytest.mark.parametrize("method,path", WRITE_ENDPOINTS)
+def test_write_endpoints_require_the_session_token(
+    tmp_path: Path, method: str, path: str
+) -> None:
+    """三个写入端点都要带 /admin/session 发下的令牌。
+
+    缺这道门，本机任何进程都能改 Provider 配置、重启 Core：回环地址只说明来源在
+    本机，不说明请求来自那一页。缺令牌与错令牌都要被拦住。
+    """
+
+    client = _client(_app(tmp_path))
+    missing = getattr(client, method)(path)
+    assert missing.status_code == 401
+    assert missing.json() == {"status": "rejected", "error": {"code": "unauthorized"}}
+
+    wrong = getattr(client, method)(path, headers={"X-Sora-Admin-Token": "not-the-token"})
+    assert wrong.status_code == 401
+    assert wrong.json() == {"status": "rejected", "error": {"code": "unauthorized"}}
+
+
+def test_restart_reports_unavailable_without_a_callback(tmp_path: Path) -> None:
+    # register_admin_routes(app, holder, dist_dir) 不带 restart_fn：命令到达了，没人接。
+    client = _client(_app(tmp_path))
+    response = client.post("/admin/restart", headers={"X-Sora-Admin-Token": TOKEN})
+    assert response.status_code == 503
+    assert response.json() == {"status": "rejected", "error": {"code": "restart_unavailable"}}
+
+
+def test_provider_config_read_returns_values_with_a_valid_token(tmp_path: Path) -> None:
+    client = _client(_app(tmp_path))
+    response = client.get("/admin/provider-config", headers={"X-Sora-Admin-Token": TOKEN})
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert isinstance(response.json()["values"], dict)
+
+
 def test_pure_guards() -> None:
     assert is_loopback_host("127.0.0.1") is True
     assert is_loopback_host("::1") is True
