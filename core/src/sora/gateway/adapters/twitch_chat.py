@@ -19,6 +19,7 @@ import os
 import random
 import re
 from collections.abc import Mapping
+from contextlib import suppress
 from dataclasses import dataclass
 from typing import Any
 
@@ -194,10 +195,20 @@ class TwitchChatAdapter:
 
         attempt = 0
         while not self._stopped:
+            lines_before = self.counters["lines"]
             try:
                 reader, writer = await self._open()
-                attempt = 0
-                await self._serve(reader, writer)
+                try:
+                    await self._serve(reader, writer)
+                finally:
+                    # 每次会话结束都关掉这半条连接：异常路径不留 socket 给回收。
+                    writer.close()
+                    with suppress(Exception):
+                        await writer.wait_closed()
+                if self.counters["lines"] > lines_before:
+                    # 只有真的跑过一段才算「连上了」：刚连上就被断开的循环不该把
+                    # 退避重置成固定两秒，否则对平台是一场稳定的重连风暴。
+                    attempt = 0
             except asyncio.CancelledError:
                 raise
             except Exception as exc:  # noqa: BLE001 - 断线是常态，不是错误

@@ -27,11 +27,18 @@ class _Gateway:
 class _FakeWriter:
     def __init__(self) -> None:
         self.sent: list[str] = []
+        self.closed = False
 
     def write(self, data: bytes) -> None:
         self.sent.append(data.decode())
 
     async def drain(self) -> None:
+        return None
+
+    def close(self) -> None:
+        self.closed = True
+
+    async def wait_closed(self) -> None:
         return None
 
 
@@ -233,3 +240,30 @@ def test_both_shapes_are_declared() -> None:
     assert set(POOL_SHAPES) == {"companion", "stage"}
     for size, window_s in POOL_SHAPES.values():
         assert size > 0 and window_s > 0
+
+async def test_an_instant_disconnect_does_not_reset_the_backoff(monkeypatch) -> None:
+    """连上就被断开的循环要退避着来：固定两秒重试等于对平台的一场稳定风暴。"""
+
+    from sora.gateway.adapters import twitch_chat as module
+
+    gateway = _Gateway()
+    delays: list[int] = []
+    writers: list[_FakeWriter] = []
+
+    async def connect():
+        writer = _FakeWriter()
+        writers.append(writer)
+        return _FakeReader([]), writer
+
+    adapter = TwitchChatAdapter(gateway, TwitchChatConfig(channel="sora"), connect=connect)
+
+    def record(attempt: int) -> float:
+        delays.append(attempt)
+        if len(delays) >= 3:
+            adapter._stopped = True
+        return 0.0
+
+    monkeypatch.setattr(module, "backoff_seconds", record)
+    await adapter.run()
+    assert delays == [0, 1, 2]
+    assert all(writer.closed for writer in writers), "每次会话结束都要关掉这条连接"
