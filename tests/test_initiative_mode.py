@@ -13,7 +13,10 @@ from sqlalchemy import text
 
 from sora.application.conversation import ConversationStore
 from sora.application.initiative_speaker import InitiativeSpeaker
+from sora.application.life import InitiativeStore
 from sora.cognition.relationship import SelfRelationshipStore
+from sora.ipc.server import CoreContext, handle_command
+from sora.protocol.messages import Envelope
 from sora.store import apply_migrations, create_engine, dispose_engine
 
 REPO = Path(__file__).resolve().parents[1]
@@ -68,6 +71,37 @@ def test_the_admin_layer_does_not_invent_a_mode_the_reply_did_not_carry() -> Non
     assert 'ref<string | null>(null)' in source, (
         "第一次读取之前没有模式可显示：不许先点亮一个猜出来的芯片"
     )
+
+
+class _UnreadableSpeaker:
+    """只有读数的测试替身：would_report 抛，模拟存储真的读不出来。"""
+
+    async def would_report(self) -> dict[str, object]:
+        raise RuntimeError("app_meta unreadable")
+
+
+async def test_the_list_fails_when_the_mode_cannot_be_read(rig, tmp_path: Path) -> None:
+    """开口模式读不出来时，这次读取要失败，不要悄悄少一个 mode 键。
+
+    少一个键之后面板显示一排没有选中的芯片，看起来与「还没读到」一样，而服务端
+    其实知道读失败了。方法本身可选（hasattr）；方法抛出就是真故障。
+    """
+
+    engine, _conversations, _speaker, _clock = rig
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(
+        token="t",
+        data_dir=str(tmp_path),
+        health_fn=health,
+        initiatives=InitiativeStore(engine),
+        initiative_speaker=_UnreadableSpeaker(),
+    )
+    reply = await handle_command(ctx, Envelope(type="initiative.list", payload={}))
+    assert reply.type == "error"
+    assert reply.payload["code"] == "internal_error"
 
 
 async def test_default_mode_is_speak(rig) -> None:

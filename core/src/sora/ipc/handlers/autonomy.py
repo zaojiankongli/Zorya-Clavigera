@@ -661,24 +661,21 @@ async def initiative_list(ctx: Any, envelope: Envelope) -> Envelope:
     # could only show what she said, so "she said nothing today" had no
     # surface at all -- the empty list meant everything and therefore nothing.
     speaker = ctx.initiative_speaker
+    # 读不出来就让这次读取失败：把「她为什么没开口」或「开口模式」静默省掉，
+    # 面板只会显示一张空的沉默卡或一排没有选中的模式芯片，看起来像正常的空态。
+    # 方法本身可选（hasattr），方法抛出说明真出了问题，不在这里吞掉。
     if speaker is not None and hasattr(speaker, "silence_report"):
-        try:
-            payload["silence"] = await speaker.silence_report()
-        except Exception:  # noqa: BLE001 - an absent report must not break the list
-            logger.debug("initiative silence report skipped", exc_info=True)
-    # 开口模式与「本会说什么」（Super-agent record-only 借题）。与
-    # initiative_mode_set 同规：只搬读数键。整份并入会让 would_report 将来
-    # 新增的、与 candidates / decided / silence 同名的键静默覆盖列表主载荷。
+        payload["silence"] = await speaker.silence_report()
+    # 开口模式与「本会说什么」（Super-agent record-only 借题）。只搬读数键：
+    # 整份并入会让 would_report 将来新增的、与 candidates / decided / silence
+    # 同名的键静默覆盖列表主载荷。
     if speaker is not None and hasattr(speaker, "would_report"):
-        try:
-            would = await speaker.would_report()
-            if isinstance(would, dict):
-                if "mode" in would:
-                    payload["mode"] = would["mode"]
-                if "would" in would:
-                    payload["would"] = would["would"]
-        except Exception:  # noqa: BLE001 - an absent report must not break the list
-            logger.debug("initiative would report skipped", exc_info=True)
+        would = await speaker.would_report()
+        if isinstance(would, dict):
+            if "mode" in would:
+                payload["mode"] = would["mode"]
+            if "would" in would:
+                payload["would"] = would["would"]
     return make_conversation_event("initiative.state", payload)
 
 
