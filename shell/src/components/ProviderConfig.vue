@@ -285,7 +285,7 @@ watch(
         <button type="button" class="save-button" :disabled="saving || !loadedOk" @click="save"><Save :size="15" /> {{ saving ? "保存并重启中…" : "保存并重启 Core" }}</button>
         <span v-if="notice" class="muted">{{ notice }}</span>
       </div>
-      <p v-if="error" class="error">{{ error }}</p>
+      <p v-if="error" class="error" role="alert">{{ error }}</p>
     </template>
     <p v-else class="muted">读取本机配置中…</p>
   </section>
