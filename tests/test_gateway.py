@@ -264,6 +264,40 @@ async def test_unallowed_bindings_and_browser_requests_rejected(setup, payload, 
     assert setup.model.calls == []
 
 
+
+
+@pytest.mark.parametrize(
+    "kwargs,code,expected_status",
+    [
+        ({"headers": {"Content-Type": "text/plain"}}, "json_required", 415),
+        ({"headers": {"Content-Encoding": "gzip"}}, "encoding_not_supported", 415),
+        ({"params": {"x": "1"}}, "query_not_supported", 400),
+    ],
+)
+async def test_request_shape_refusals_are_named(setup, kwargs, code, expected_status):
+    """请求形状的拒绝要各自有名字：形状不对时一次模型都不该被调用。"""
+
+    response = await setup.client.post("/v1/messages", json=envelope(), **kwargs)
+    assert response.status_code == expected_status
+    assert response.json()["error"]["code"] == code
+    assert setup.model.calls == []
+
+
+async def test_a_body_over_the_ceiling_is_refused_before_parsing(setup):
+    """声明的长度超过上限就地 413，不进解析、不碰模型。"""
+
+    from sora.gateway.config import MAX_BODY_BYTES
+
+    response = await setup.client.post(
+        "/v1/messages",
+        content=b"x" * (MAX_BODY_BYTES + 1),
+        headers={**HEADERS, "Content-Type": "application/json"},
+    )
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "body_too_large"
+    assert setup.model.calls == []
+
+
 async def test_remote_peer_cannot_spoof_loopback_with_forwarded_header(setup):
     transport = httpx.ASGITransport(
         app=create_gateway_app(setup.gateway), client=("192.0.2.10", 54321)
