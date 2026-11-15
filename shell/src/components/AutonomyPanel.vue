@@ -75,6 +75,20 @@ type AutonomyStatus = {
       output_tokens: number;
     } | null;
   } | null;
+  // G1 画面感知：null 表示这一项没打开（SORA_PERCEPTION 未设），与「打开了但
+  // 没有执行器可抓屏」（available 假）是两件事。
+  perception: {
+    available: boolean;
+    interval_s: number;
+    observations: number;
+    counters: {
+      captures: number;
+      described: number;
+      duplicates: number;
+      failures: number;
+    };
+    last_error: string | null;
+  } | null;
   last_event: {
     event_id: string;
     enabled: boolean;
@@ -108,6 +122,17 @@ const gateLabel = (gate: string) =>
     no_work_pending: "没有待推进的事",
     no_executor: "没有可用的执行器",
   })[gate] ?? gate;
+
+const perceptionLabel = (code: string) =>
+  ({
+    no_desktop_executor: "没有可抓屏的执行器",
+    no_image_in_result: "执行器的回包里没有图像",
+    image_not_base64: "抓到的图像无法解码",
+    executor_timeout: "等执行器超时",
+    executor_disconnected: "执行器断开了",
+    unavailable: "执行器还没接上",
+    channel_busy: "通道上同时在等的请求太多",
+  })[code] ?? (code.startsWith("vision:") ? `描述画面失败（${code.slice(7)}）` : `未知原因（${code}）`);
 
 const reasonLabel = (reason: string | null) => {
   if (!reason) return "—";
@@ -273,6 +298,13 @@ onMounted(() => void refresh());
       </div>
       <p v-if="status.blocked_by" class="autonomy-hint">
         首要待解：{{ gateLabel(status.blocked_by) }}<template v-if="status.blocked_by_all.length > 1">（共 {{ status.blocked_by_all.length }} 项待解）</template>
+      </p>
+      <p v-if="status.perception" class="autonomy-hint" data-testid="autonomy-perception">
+        <template v-if="!status.perception.available">画面感知：打开了，但没有可抓屏的执行器</template>
+        <template v-else>
+          画面感知：已抓 {{ status.perception.counters.captures }} 帧，手上有 {{ status.perception.observations }} 条观察
+          <template v-if="status.perception.last_error">；最近一次问题：{{ perceptionLabel(status.perception.last_error) }}</template>
+        </template>
       </p>
 
       <div class="autonomy-form">

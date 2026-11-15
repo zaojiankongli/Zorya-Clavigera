@@ -1155,5 +1155,55 @@ async def test_reconcile_scopes_do_not_interfere(engine) -> None:
         await ledger.snapshot(scope="autonomy")
     )["held"]["request_count"] == 1, "reconciling chat must not clear autonomy holds"
 
+#: 面板类型里声明的画面感知读数键。
+PERCEPTION_TYPE_KEYS = (
+    "no_desktop_executor",
+    "no_image_in_result",
+    "image_not_base64",
+    "executor_timeout",
+    "executor_disconnected",
+    "unavailable",
+    "channel_busy",
+)
 
 
+@pytest.mark.asyncio
+async def test_the_perception_reading_separates_off_from_on_without_an_executor(
+    engine,
+) -> None:
+    """画面感知：没打开是 null；打开了但没有可抓屏的执行器是 available=False。"""
+
+    service = _service(engine)
+
+    async def health() -> bool:
+        return True
+
+    def client_for(perception):
+        ctx = CoreContext(
+            token=TOKEN,
+            data_dir=str(Path(engine.url.database or ".")),
+            health_fn=health,
+            steps=service,
+            autonomy_policy=AutonomyPolicy(enabled=False),
+        )
+        if perception is not None:
+            ctx.perception = perception
+        return TestClient(create_ipc_app(ctx))
+
+    with client_for(None) as client:
+        assert _call(client, "autonomy.status", {})["payload"]["perception"] is None
+
+    class _Loop:
+        def status(self):
+            return {
+                "available": False,
+                "interval_s": 2.0,
+                "observations": 0,
+                "counters": {"captures": 0, "described": 0, "duplicates": 0, "failures": 3},
+                "last_error": "no_desktop_executor",
+            }
+
+    with client_for(_Loop()) as client:
+        reading = _call(client, "autonomy.status", {})["payload"]["perception"]
+    assert reading["available"] is False
+    assert reading["last_error"] == "no_desktop_executor"
