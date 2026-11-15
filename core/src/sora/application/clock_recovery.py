@@ -41,12 +41,15 @@ and what it does NOT touch, on purpose:
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
 
 from sora.presence.clock_watch import CHANGE_ZONE, ClockChange, ClockWatch
 from sora.presence.temporal import LocalClock
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -173,6 +176,7 @@ class ClockRecovery:
         try:
             changed = await self._temporal.normalise_pending_stamps()
         except Exception:  # noqa: BLE001 - a failed repair must not stop boot
+            logger.warning("clock recovery: stamp normalise failed", exc_info=True)
             return ()
         return tuple(dict(row) for row in (changed or []))
 
@@ -184,6 +188,7 @@ class ClockRecovery:
         try:
             moved = await self._temporal.reanchor_pending()
         except Exception:  # noqa: BLE001 - a failed re-anchor must not stop boot
+            logger.warning("clock recovery: ritual re-anchor failed", exc_info=True)
             return ()
         return tuple(dict(row) for row in (moved or []))
 
@@ -195,6 +200,7 @@ class ClockRecovery:
         try:
             return int(await self._life_day.recompute_days())
         except Exception:  # noqa: BLE001 - a failed recompute must not stop boot
+            logger.warning("clock recovery: calendar recompute failed", exc_info=True)
             return 0
 
     def _local_now(self, now: datetime) -> datetime:
@@ -215,6 +221,7 @@ class ClockRecovery:
         try:
             phase = await self._companion_life.derive_life_state(self._local_now(now))
         except Exception:  # noqa: BLE001 - a broken read is "unknown", not a crash
+            logger.warning("clock recovery: schedule phase read failed", exc_info=True)
             return None
         return phase.phase
 
@@ -226,4 +233,5 @@ class ClockRecovery:
         try:
             return await self._energy.load_view(now=self._local_now(now))
         except Exception:  # noqa: BLE001 - a broken read is "unknown", not a crash
+            logger.warning("clock recovery: energy read failed", exc_info=True)
             return None
