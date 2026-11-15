@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -9,6 +10,8 @@ from typing import Any
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+logger = logging.getLogger(__name__)
 
 _THANKS = re.compile(r"(?:谢谢|感谢|多谢)")
 _COMPLAIN = re.compile(r"(?:你很烦|别这样|我很失望|你让我生气)")
@@ -314,6 +317,12 @@ class SelfRelationshipStore:
             try:
                 started = datetime.fromisoformat(first_at)
             except ValueError:
+                # 首条消息的时间戳读不出来，相处天数会算成 0：界面上像「刚认识」。
+                # 数字照旧给 0（stage 的读数不因此崩），但这里要留一条警告。
+                logger.warning(
+                    "relationship: first message timestamp unreadable; days_known reported as 0",
+                    exc_info=True,
+                )
                 started = None
             if started is not None:
                 if started.tzinfo is None:

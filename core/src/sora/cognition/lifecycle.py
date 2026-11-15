@@ -1,10 +1,13 @@
 from __future__ import annotations
 
 import json
+import logging
 from datetime import UTC, datetime
 
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine
+
+logger = logging.getLogger(__name__)
 
 
 async def _project_source_lineage_available(conn: AsyncConnection) -> bool:
@@ -668,6 +671,12 @@ async def _invalidate_trace_derived_rows(
         try:
             change = json.loads(change_json)
         except (TypeError, ValueError):
+            # 一条变化的载荷读不出来，它的目标 id 就不进传播闭包：派生行会留下。
+            # 闭包本身继续算，但这处丢了一条必须能在日志里看到。
+            logger.warning(
+                "lifecycle: change payload unreadable; its target id is not propagated",
+                exc_info=True,
+            )
             continue
         target = change.get(rule.change_id_key) if isinstance(change, dict) else None
         if isinstance(target, str) and target:
