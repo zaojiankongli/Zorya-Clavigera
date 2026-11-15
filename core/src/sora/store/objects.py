@@ -359,6 +359,53 @@ class LocalObjectStore:
             removed.append(object_key)
         return removed
 
+    async def recover_stale_operations(self) -> list[str]:
+        """收尾上次没走到元数据提交的落仓，返回被删掉的对象键。
+
+        `staged` 是「字节还没落到对象目录」（进程在替换之前退出）：没有文件要删。
+        `object_committed` 是「字节已经就位、元数据没提交」——那是一份没有资产行
+        认领的字节，`try_collect_garbage` 永远看不见它。两者都标成 failed，
+        没人认领的字节一并删掉。
+        """
+
+        removed: list[str] = []
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT operation_id, object_key, state
+                        FROM object_operations
+                        WHERE state IN (:staged, :committed)
+                        """
+                    ),
+                    {
+                        "staged": ObjectOpState.STAGED.value,
+                        "committed": ObjectOpState.OBJECT_COMMITTED.value,
+                    },
+                )
+            ).all()
+            for operation_id, object_key, state in rows:
+                key = str(object_key)
+                if state == ObjectOpState.OBJECT_COMMITTED.value and OBJECT_KEY_RE.fullmatch(
+                    key
+                ):
+                    claimed = await conn.scalar(
+                        text("SELECT 1 FROM assets WHERE object_key = :key LIMIT 1"),
+                        {"key": key},
+                    )
+                    if claimed is None:
+                        object_path_for(self._paths.objects, key).unlink(missing_ok=True)
+                        removed.append(key)
+                await conn.execute(
+                    text(
+                        "UPDATE object_operations SET state = :state "
+                        "WHERE operation_id = :id"
+                    ),
+                    {"state": ObjectOpState.FAILED.value, "id": operation_id},
+                )
+        return removed
+
     async def operation_state(self, operation_id: str) -> str | None:
         async with self._engine.connect() as conn:
             row = (

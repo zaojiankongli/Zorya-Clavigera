@@ -174,6 +174,14 @@ class _UtteranceAssetSink:
             self._store = LocalObjectStore(self._paths, self._engine, self._vault)
         return self._store
 
+    async def maintain(self) -> dict[str, int]:
+        """启动收尾：修上次没提交的落仓，再回收没有活跃引用的资产。"""
+
+        store = self._local()
+        recovered = await store.recover_stale_operations()
+        collected = await store.try_collect_garbage()
+        return {"recovered": len(recovered), "collected": len(collected)}
+
     async def store(self, data: bytes, *, media_type: str) -> dict | None:
         return await self._put(data, media_type=media_type, purpose="utterance")
 
@@ -1023,6 +1031,15 @@ async def assemble_runtime(
     # text-only ledger record, never fails. Built before ctx: `asset.get`
     # reads through the same object store.
     utterance_sink = _UtteranceAssetSink(paths, engine, vault)
+    # 对象仓维护：修上次没走到元数据提交的落仓（那种字节没有资产行认领，回收
+    # 永远看不见它），再回收没有活跃引用的资产。与数据库维护同一条纪律——
+    # 失败只记警告，不影响启动。
+    try:
+        object_maintenance = await utterance_sink.maintain()
+        if object_maintenance["recovered"] or object_maintenance["collected"]:
+            logger.info("object store maintenance: %s", object_maintenance)
+    except Exception:
+        logger.warning("object store maintenance skipped", exc_info=True)
     # 视觉端口（ports/vision.py）：未配置时返回 DisabledVision，带图片的回合
     # 会在提示里明说「你看不到内容」。零 Provider 默认下不建立任何连接。
     vision = resolve_face("see")
