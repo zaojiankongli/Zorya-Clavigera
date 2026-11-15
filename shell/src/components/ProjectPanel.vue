@@ -189,6 +189,9 @@ const citableSources = ref<CitableEvidence[]>([]);
 // P-228: whether the picker is showing a slice.
 const citableMore = ref(false);
 const busy = ref(false);
+// 一次读取还没回来时又来了推送：记下还要再读一次，等这次结束就补上。
+// 直接丢弃会让面板停在那次读取开始之前的状态上，看上去却是新的。
+const refreshPending = ref(false);
 const error = ref("");
 // D2.1: "共同项目" and "她的作品" are different lists to a user, so the filter
 // rides on the request instead of being a local re-sort of one blended list.
@@ -257,7 +260,11 @@ const canRunStep = computed(
 );
 
 async function refresh() {
-  if (!props.authed || busy.value) return;
+  if (!props.authed) return;
+  if (busy.value) {
+    refreshPending.value = true;
+    return;
+  }
   busy.value = true;
   error.value = "";
   try {
@@ -275,6 +282,10 @@ async function refresh() {
     error.value = errorSentence(cause);
   } finally {
     busy.value = false;
+    if (refreshPending.value) {
+      refreshPending.value = false;
+      void refresh();
+    }
   }
 }
 
