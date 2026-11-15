@@ -137,3 +137,12 @@ def test_a_failed_restart_in_the_channels_panel_is_not_a_failed_setting() -> Non
     restart_at = source.index("await props.restart();")
     catch_at = source.index("渠道设置已保存，但重启 Core 失败")
     assert restart_at < catch_at, "重启失败要落在重启那一句之后"
+
+def test_the_save_notice_is_only_claimed_after_a_successful_reread() -> None:
+    """成功提示由重读结果决定：读不回来就不能同时挂「已保存并生效」。"""
+
+    source = _read("src/components/ProviderConfig.vue")
+    load_at = source.index("await load();", source.index("await props.restart();"))
+    notice_at = source.index("已保存并重启 Core，新配置已生效")
+    assert load_at < notice_at, "先重读，再决定是否报成功"
+    assert "if (loadedOk.value) notice.value" in source
