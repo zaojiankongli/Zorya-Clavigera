@@ -391,8 +391,11 @@ class CoreContext:
         for emit in list(self._emitters):
             try:
                 await emit(type_, payload, seq)
-            except Exception:
-                continue
+            except Exception:  # noqa: BLE001 - 一个窗口断了不能拖掉别的窗口
+                # 这条事件对这个订阅者没送到。静默跳过会让「某个窗口再也收不到
+                # 事件」没有任何痕迹：留一条 WARNING，带上事件名，不带载荷
+                # （载荷里有用户的话）。
+                logger.warning("broadcast emitter failed for %s", type_, exc_info=True)
 
     @property
     def uptime_ms(self) -> int:
