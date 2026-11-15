@@ -77,8 +77,10 @@ async def vault(ctx: Any, envelope: Envelope) -> Envelope:
         # accepted at all. A bump would only refuse *results*.
         try:
             await ctx.step_coordinator.invalidate(reason="vault_lock", close=True)
-        except Exception:  # noqa: BLE001 - locking must not fail on this
-            pass
+        except Exception:  # noqa: BLE001 - 上锁本身不能被这一步拖垮
+            # 顺序已经保证了 fail-closed（先关门再上锁），所以这次不否决上锁；
+            # 但协调器在这一刻抛了异常，一句日志都不留会让它以后无声地复发。
+            logger.warning("上锁时步骤闸门没能作废", exc_info=True)
     try:
         if envelope.type == CommandType.VAULT_STATUS:
             status = ctx.vault_service.status()

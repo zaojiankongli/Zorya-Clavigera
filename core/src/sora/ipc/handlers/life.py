@@ -163,8 +163,10 @@ async def life_interest_touch(ctx: Any, envelope: Envelope) -> Envelope:
                 source="interest_touched",
                 now_iso=now_local().isoformat(),
             )
-        except Exception:  # noqa: BLE001
-            pass
+        except Exception:  # noqa: BLE001 - 增量失败不该反过来否掉这次触碰
+            # 触碰本身已经落库、卡片显示的是它；但增量写丢了一句话都不留，
+            # 她的好奇心就会长期少算而没人知道。留一条 WARNING。
+            logger.warning("life_interest_touch 的 needs 增量没有写进去", exc_info=True)
     return make_conversation_event("life.state", {"touched": touched})
 
 
