@@ -15,6 +15,7 @@ import {
 import type { SendFn } from "./SettingsPanel.vue";
 import type { Agreement } from "../composables/useCompanion";
 import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
+import { createCoalescingQueue } from "../lib/refreshQueue";
 
 const props = defineProps<{
   send: SendFn;
@@ -189,9 +190,6 @@ const citableSources = ref<CitableEvidence[]>([]);
 // P-228: whether the picker is showing a slice.
 const citableMore = ref(false);
 const busy = ref(false);
-// 一次读取还没回来时又来了推送：记下还要再读一次，等这次结束就补上。
-// 直接丢弃会让面板停在那次读取开始之前的状态上，看上去却是新的。
-const refreshPending = ref(false);
 const error = ref("");
 // D2.1: "共同项目" and "她的作品" are different lists to a user, so the filter
 // rides on the request instead of being a local re-sort of one blended list.
@@ -259,13 +257,8 @@ const canRunStep = computed(
     !!selected.value.next_step?.source_evidence_id,
 );
 
-async function refresh() {
+async function loadProjects() {
   if (!props.authed) return;
-  if (busy.value) {
-    refreshPending.value = true;
-    return;
-  }
-  busy.value = true;
   error.value = "";
   try {
     const reply = await props.send(
@@ -280,14 +273,19 @@ async function refresh() {
     else selected.value = null;
   } catch (cause) {
     error.value = errorSentence(cause);
-  } finally {
-    busy.value = false;
-    if (refreshPending.value) {
-      refreshPending.value = false;
-      void refresh();
-    }
   }
 }
+
+// 推送可能在一次读取还没回来时到达：合流成一次补读，而不是丢弃那次更新。
+// 队列只负责「不并发、不丢弃」，busy 仍在这里，供模板停用按钮。
+const refresh = createCoalescingQueue(async () => {
+  busy.value = true;
+  try {
+    await loadProjects();
+  } finally {
+    busy.value = false;
+  }
+});
 
 async function refreshConsent() {
   if (!props.authed) return;
