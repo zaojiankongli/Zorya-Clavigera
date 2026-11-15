@@ -24,7 +24,12 @@ const props = defineProps<{
   forgetFact?: (assertionId: string) => Promise<void>;
   refreshFacts?: () => Promise<void>;
   // P-194: fetch the lines around a search hit (the chat store owns the read).
-  loadAround?: (seq: number, size?: number) => Promise<{ id: string; role: string; content: string; seq?: number }[]>;
+  // 第三个参数是命中所在的那段对话：管理端没有「当前对话」，只能由命中自己带着走。
+  loadAround?: (
+    seq: number,
+    size?: number,
+    conversationId?: string,
+  ) => Promise<{ id: string; role: string; content: string; seq?: number }[]>;
   // P-196: take me to that line in the conversation.
   jumpToMessage?: (seq: number) => void;
   // P-203: 她想知道的事. The person can say "ask it" or "not now"; nobody else writes it.
@@ -540,7 +545,7 @@ const contextLines = ref<{ id: string; role: string; content: string; seq?: numb
 const contextBusy = ref(false);
 const contextError = ref("");
 
-async function showContext(hit: { id: string; seq?: number }) {
+async function showContext(hit: { id: string; seq?: number; conversation_id?: string }) {
   contextFor.value = hit.id;
   contextError.value = "";
   contextLines.value = [];
@@ -550,7 +555,11 @@ async function showContext(hit: { id: string; seq?: number }) {
   }
   contextBusy.value = true;
   try {
-    contextLines.value = (await props.loadAround(hit.seq ?? 0)) as { id: string; role: string; content: string; seq?: number }[];
+    contextLines.value = (await props.loadAround(
+      hit.seq ?? 0,
+      undefined,
+      hit.conversation_id,
+    )) as { id: string; role: string; content: string; seq?: number }[];
   } catch (cause) {
     contextError.value = String(cause);
   } finally {
@@ -1444,10 +1453,11 @@ function fmtTime(iso: string): string {
             @click="showContext(hit)"
           >看上下文</button>
           <button
+            v-if="props.jumpToMessage"
             type="button"
             class="small"
             data-testid="chat-search-jump"
-            @click="props.jumpToMessage?.(hit.seq ?? 0)"
+            @click="props.jumpToMessage(hit.seq ?? 0)"
           >跳到对话</button>
           <ol v-if="contextFor === hit.id && contextLines.length" class="chat-context" data-testid="chat-search-context-lines">
             <li

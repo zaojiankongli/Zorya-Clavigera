@@ -60,7 +60,7 @@ const {
   refresh: refreshInitiatives,
   decide: decideInitiative,
   setMode: setInitiativeMode,
-} = useAdminInitiatives(request, authed);
+} = useAdminInitiatives(request, authed, (handler) => session.bridge.onEvent(handler));
 
 // 项目面板自己读取项目本身；这里补约定、对话模型状态与「证据来源会话」。
 const {
@@ -93,6 +93,21 @@ const {
   addCuriosity: addAdminCuriosity,
 } = useAdminMemory(request, authed);
 
+// 管理端没有「当前对话」：检索命中自带 conversation_id，按它取命中前后的几行。
+const loadAround = async (
+  seq: number,
+  size = 7,
+  conversationId?: string,
+): Promise<{ id: string; role: string; content: string; seq?: number }[]> => {
+  if (!seq || !conversationId) return [];
+  const payload = await request("conversation.history", {
+    conversation_id: conversationId,
+    before_seq: seq + 1,
+    limit: size,
+  });
+  return (payload.messages as { id: string; role: string; content: string; seq?: number }[]) ?? [];
+};
+
 // 工具批准：待批准清单问 Core 要（`tool.approvals`），回答后重读。管理窗看不到
 // 连接内的「最近工具结果 / 最近打开的链接」，挂载时那两行不显示。
 const {
@@ -110,11 +125,17 @@ const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 // 记忆面板的事实清单在页面加载时读一次，而她中途学到的东西不会自己出现——
 // 主窗当初为此专门加了「进入视图时重读」（P-172）。管理端是一扇常驻的窗，
 // 没有这一步，人事后写进去的事实永远是旧的。待批准清单同理。
+const panelEpoch = ref(0);
+
 function refreshSection(section: AdminSectionId): void {
+  // 自己读数据的面板（项目面板读项目与时间线）靠重新挂载来重读；数据层持有的
+  // 几块在这里显式重读。再点一次当前分区就是「重读这一页」。
+  panelEpoch.value += 1;
   if (section === "memory") {
     void refreshAdminFacts();
     void refreshAdminCuriosities();
   }
+  if (section === "autonomy") void refreshInitiatives();
   if (section === "system") void refreshAdminApprovals();
 }
 
@@ -201,6 +222,7 @@ const meta = computed(() => adminSectionMeta(active.value));
                 :refresh-facts="refreshAdminFacts"
                 :curiosities="adminCuriosities"
                 :curiosity-total="adminCuriosityTotal"
+                :load-around="loadAround"
                 :curiosity-sweep-at="adminCuriositySweepAt"
                 :curiosity-sweep-added="adminCuriositySweepAdded"
                 :curiosity-decided="adminCuriosityDecided"
@@ -261,6 +283,7 @@ const meta = computed(() => adminSectionMeta(active.value));
                 </select>
               </label>
               <ProjectPanel
+                :key="'project-' + panelEpoch"
                 :send="send"
                 :authed="authed"
                 :chat-configured="chatConfigured"
@@ -308,6 +331,7 @@ const meta = computed(() => adminSectionMeta(active.value));
             >刷新待批准</button>
             <SettingsPanel
               mode="settings"
+              :load-around="loadAround"
               :send="send"
               :authed="authed"
               :pending-approvals="adminPendingApprovals"

@@ -172,12 +172,9 @@ STATIC_ONLY = frozenset(
         # 用户状态的「还没读到」只在读取失败或首帧未回时渲染；旅程的读取
         # 都成功。
         "user-presence-unknown",
-        # 搁置的仪式那一段：inner-space 旅程按过「先不做了」，但没有核对
-        # 「继续」把仪式收回来的那一步；Core 与卡片形状由
-        # test_temporal_ritual_surface.py 静态覆盖。
-        "temporal-ritual-paused",
+        # 搁置清单这个容器本身没有单独断言：inner-space 旅程核对的是清单里的
+        # 「已搁置」行与「继续」按钮（那两个钩子已由旅程引用）。
         "temporal-ritual-paused-list",
-        "temporal-ritual-resume",
 }
 )
 

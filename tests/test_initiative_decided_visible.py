@@ -32,6 +32,24 @@ def test_the_decided_list_is_read_from_core() -> None:
     )
 
 
+def test_the_admin_page_hears_the_surface_broadcast() -> None:
+    """心跳提出的候选是一条广播，不是任何一次请求的应答。
+
+    管理端不订阅的话，这一页永远停在加载时的那份：人在这扇窗里看不见她刚提出的
+    那件事。
+    """
+
+    bridge = (REPO / "shell" / "src" / "lib" / "adminBridge.ts").read_text(encoding="utf-8")
+    assert "onEvent(handler" in bridge, "bridge 没有事件的入口"
+    assert "eventHandlers" in bridge and "if (!id) {" in bridge, (
+        "没有 reply_to 的推定事件要分给订阅者"
+    )
+    source = ADMIN_DATA.read_text(encoding="utf-8")
+    assert '"initiative.surface"' in source, "数据层没有订阅那条广播"
+    admin = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert "session.bridge.onEvent" in admin, "页面没有把事件的入口交给数据层"
+
+
 def test_deciding_re_reads_instead_of_only_deleting_the_row() -> None:
     source = ADMIN_DATA.read_text(encoding="utf-8")
     decide = source.split("async function decide", 1)[1].split("\n  }", 1)[0]

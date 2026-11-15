@@ -6,6 +6,9 @@ export interface AdminBridge {
   authed: Ref<boolean>;
   error: Ref<string | null>;
   request(type: string, payload?: Record<string, unknown>): Promise<Record<string, unknown>>;
+  // 没有 reply_to 的推定事件（Core 的广播）。管理端的数据层靠它知道
+  // 「刚刚有事发生」，再按需重读——不订阅的话，那一页永远停在加载时的那份。
+  onEvent(handler: (type: string, payload: Record<string, unknown>) => void): () => void;
   providerConfigGet(): Promise<Record<string, string>>;
   providerConfigSet(values: Record<string, string>): Promise<string[]>;
   restartCore(): Promise<void>;
@@ -106,6 +109,12 @@ export function createAdminBridge(): AdminBridge {
 
   const pending = new Map<string, Pending>();
   const queue: Outgoing[] = [];
+  const eventHandlers = new Set<(type: string, payload: Record<string, unknown>) => void>();
+
+  function onEvent(handler: (type: string, payload: Record<string, unknown>) => void): () => void {
+    eventHandlers.add(handler);
+    return () => { eventHandlers.delete(handler); };
+  }
 
   function setError(message: string): void {
     error.value = message;
@@ -163,7 +172,12 @@ export function createAdminBridge(): AdminBridge {
     }
     if (reply.type === "error") setError(describeError(reply.payload));
     const id = reply.reply_to;
-    if (!id) return;
+    if (!id) {
+      if (reply.type !== "error") {
+        for (const handler of eventHandlers) handler(reply.type, reply.payload);
+      }
+      return;
+    }
     const entry = pending.get(id);
     if (!entry) return;
     pending.delete(id);
@@ -319,5 +333,5 @@ export function createAdminBridge(): AdminBridge {
 
   sessionReady = connect();
 
-  return { authed, error, request, providerConfigGet, providerConfigSet, restartCore, close };
+  return { authed, error, request, onEvent, providerConfigGet, providerConfigSet, restartCore, close };
 }

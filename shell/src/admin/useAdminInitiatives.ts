@@ -36,6 +36,7 @@ const RECENT_STEPS_MAX = 8;
 export function useAdminInitiatives(
   request: AdminRequest,
   authed: Ref<boolean>,
+  onEvent?: (handler: (type: string) => void) => () => void,
 ): AdminInitiatives {
   const candidates = ref<InitiativeCandidate[]>([]);
   const decided = ref<InitiativeCandidate[]>([]);
@@ -150,6 +151,13 @@ export function useAdminInitiatives(
       if (ready) void refresh();
     },
   );
+
+  // 心跳提出一条候选时 Core 会广播 `initiative.surface`（不是任何一次请求的应答）。
+  // 管理端不订阅的话，这一页永远停在加载时的那份：人在这扇窗里看不见她刚提出的
+  // 那件事。订阅在页面存活期间不做退订，与 bridge 同一生命周期。
+  onEvent?.((type) => {
+    if (type === "initiative.surface") void refresh();
+  });
 
   return {
     candidates,

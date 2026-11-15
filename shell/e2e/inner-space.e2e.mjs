@@ -247,9 +247,21 @@ browser = await chromium.launch({ headless: true });
     await navRail.getByRole("button", { name: label }).click();
   }
 
+  // 分离之后「项目」「记忆」「提议」「设置」在管理端那一页（Core 自己托管的 /admin）。
+  // 主窗仍走 Vite 开发服务器（它要 Tauri 桥的替身）；管理端页面不需要桥。
+  // 再点一次当前分区会触发管理端的分区重读，等价于主窗当初的「进入视图时重读」。
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  admin.on("pageerror", (error) => errors.push("[admin] " + String(error)));
+  await admin.goto(`http://${host}:${port}/admin`, { waitUntil: "domcontentloaded" });
+  await admin.locator("[data-admin-app]").waitFor({ timeout: 20000 });
+  await admin.locator('[data-admin-authed="true"]').waitFor({ timeout: 30000 });
+  async function goToAdmin(section) {
+    await admin.locator(`[data-admin-nav-item="${section}"]`).click();
+  }
+
   // --- consent: the user opens the pen through the UI, and Core confirms ---
-  await goTo("项目");
-  const projects = page.getByTestId("project-panel");
+  await goToAdmin("autonomy");
+  const projects = admin.getByTestId("project-panel");
   await projects.getByTestId("consent-grant").click();
   await projects.getByTestId("consent-revoke").waitFor();
   passed("consent granted through the panel with a Core receipt");
@@ -271,7 +283,7 @@ browser = await chromium.launch({ headless: true });
   await projects.getByRole("button", { name: "换一句" }).first().click();
   await projects.getByTestId("agreement-input").fill("改：每周三晚上一起复盘，周五不打扰");
   await projects.getByTestId("agreement-submit").click();
-  await page.waitForFunction(
+  await admin.waitForFunction(
     () => (document.querySelector('[data-testid="agreement-list"]')?.textContent || "").includes("周五不打扰"),
     undefined,
     { timeout: 20000 },
@@ -398,9 +410,9 @@ browser = await chromium.launch({ headless: true });
       source_evidence_id: evidenceId,
     });
   }, { projectId, evidenceId });
-  // The panel re-reads the project when it mounts, so come back to it.
-  await goTo("相伴");
-  await goTo("项目");
+  // 再点一次当前分区就是管理端的「重读」动作：面板不挂载也不卸载。
+  await goToAdmin("autonomy");
+  await goToAdmin("autonomy");
   const trail = projects.getByTestId("project-timeline");
   await trail.waitFor({ timeout: 20000 });
   await trail.getByText("走到这一步的经过", { exact: false }).waitFor();
@@ -607,11 +619,11 @@ browser = await chromium.launch({ headless: true });
     .filter({ hasText: "阳台的薄荷该换盆了" })
     .first()
     .waitFor({ timeout: 30000 });
-  await goTo("记忆");
-  const chatSearch = page.getByTestId("chat-search");
+  await goToAdmin("memory");
+  const chatSearch = admin.getByTestId("chat-search");
   await chatSearch.getByTestId("chat-search-input").fill("换盆");
   await chatSearch.getByTestId("chat-search-submit").click();
-  await page.waitForFunction(
+  await admin.waitForFunction(
     () => {
       const box = document.querySelector('[data-testid="chat-search"]');
       if (!box) return false;
@@ -636,15 +648,14 @@ browser = await chromium.launch({ headless: true });
       throw new Error("the context shows the window but not which line was found");
     }
     passed("a hit can be opened with the lines around it");
-    // P-196: 跳到对话 takes the person back to that line, marked.
-    await chatSearch.getByTestId("chat-search-jump").first().click();
-    const focused = page.locator(".chat-row.focused");
-    await focused.first().waitFor({ timeout: 20000 });
-    const focusedText = await focused.first().innerText();
-    if (!focusedText.includes("换盆")) {
-      throw new Error("the jumped-to line is not the one that was found: " + focusedText);
-    }
-    passed("a hit can take the person back to the conversation, on that line");
+    // P-196 的「跳到对话」要挪的是主窗的聊天视图，而管理端与主窗是两个页面：
+    // 按钮只在拿得到 jumpToMessage 的界面出现，这里应当没有它（有就是空点）。
+    assert.equal(
+      await chatSearch.getByTestId("chat-search-jump").count(),
+      0,
+      "管理端不应出现一个点了没反应的「跳到对话」",
+    );
+    passed("the admin page shows a hit's context and does not promise a cross-window jump");
   // P-197: a new conversation starts empty, and the old one does not disappear.
   await page.getByTestId("chat-new").first().click();
   await page.waitForFunction(
@@ -659,10 +670,10 @@ browser = await chromium.launch({ headless: true });
     .first()
     .waitFor({ timeout: 30000 });
   passed("a new conversation starts empty and takes the next line");
-  await goTo("记忆");
-  await page.getByTestId("chat-search-input").fill("换盆");
-  await page.getByTestId("chat-search-submit").click();
-  await page.waitForFunction(
+  await goToAdmin("memory");
+  await admin.getByTestId("chat-search-input").fill("换盆");
+  await admin.getByTestId("chat-search-submit").click();
+  await admin.waitForFunction(
     () => document.querySelectorAll('[data-testid="chat-search-hit"]').length > 0,
     { timeout: 20000 },
   );
@@ -704,8 +715,8 @@ browser = await chromium.launch({ headless: true });
     return reply.question ? reply.question.id : "";
   });
   if (!seeded) throw new Error("curiosity.add did not queue a question");
-  await goTo("记忆");
-  const curiosityCard = page.getByTestId("curiosity");
+  await goToAdmin("memory");
+  const curiosityCard = admin.getByTestId("curiosity");
   await curiosityCard.waitFor({ timeout: 20000 });
   const question = curiosityCard
     .getByTestId("curiosity-item")
@@ -716,7 +727,7 @@ browser = await chromium.launch({ headless: true });
   await askButton.click();
   // P-213 moved the decided question into the decided list, so "the text is gone" is no
   // longer the right shape: it must leave the OPEN list and appear under 问过了.
-  await page.waitForFunction(
+  await admin.waitForFunction(
     () => {
       const card = document.querySelector('[data-testid="curiosity"]');
       if (!card) return false;
@@ -733,10 +744,10 @@ browser = await chromium.launch({ headless: true });
   );
   passed("a question she holds can be read and marked as asked");
   // P-238: the queue had no way IN from the person. Hand her one and watch it land.
-  const draft = page.getByTestId("curiosity-draft");
+  const draft = admin.getByTestId("curiosity-draft");
   await draft.first().fill("你还没问过我周末的安排");
-  await page.getByTestId("curiosity-add").first().click();
-  await page.waitForFunction(
+  await admin.getByTestId("curiosity-add").first().click();
+  await admin.waitForFunction(
     () => {
       const card = document.querySelector('[data-testid="curiosity"]');
       return Boolean(card && card.innerText.includes("你还没问过我周末的安排"));
@@ -745,7 +756,7 @@ browser = await chromium.launch({ headless: true });
   );
   passed("a question the person hands her joins the queue");
   // P-239: and it says WHOSE idea it was -- the person's own addition, not hers.
-  const originChip = page.getByTestId("curiosity").locator('[data-testid^="curiosity-origin-"]');
+  const originChip = admin.getByTestId("curiosity").locator('[data-testid^="curiosity-origin-"]');
   await originChip.first().waitFor({ timeout: 20000 });
   const origins = await originChip.allInnerTexts();
   if (!origins.some((text) => text.trim() === "你提的")) {
@@ -760,9 +771,9 @@ browser = await chromium.launch({ headless: true });
       origin_kind: "her",
     });
   });
-  await goTo("相伴");
-  await goTo("记忆");
-  await page.waitForFunction(
+  await goToAdmin("memory");
+  await goToAdmin("memory");
+  await admin.waitForFunction(
     () => {
       const card = document.querySelector('[data-testid="curiosity"]');
       return Boolean(card && card.innerText.includes("因为那个目标搁了几天"));
@@ -786,9 +797,9 @@ browser = await chromium.launch({ headless: true });
       });
     }
   });
-  await goTo("相伴");
-  await goTo("记忆");
-  const moreDecided = page.getByTestId("curiosity-decided-more");
+  await goToAdmin("memory");
+  await goToAdmin("memory");
+  const moreDecided = admin.getByTestId("curiosity-decided-more");
   await moreDecided.waitFor({ timeout: 20000 });
   const moreText = await moreDecided.innerText();
   if (!/还有 \d+ 条/.test(moreText)) {
@@ -903,8 +914,16 @@ browser = await chromium.launch({ headless: true });
   passed("and a ritual you agreed on can be changed");
   await ritualCard.getByTestId("temporal-ritual-skip").first().click();
   await ritualCard.getByTestId("temporal-ritual-pause").first().click();
-  await ritualCard.getByText("每天早上说早安", { exact: false }).waitFor({ state: "detached", timeout: 20000 });
-  passed("and it can be skipped, and set down");
+  // 搁置不是消失：它离开「还在进行」那一份，出现在「已搁置」里，并且能捡回来。
+  const pausedRow = ritualCard.getByTestId("temporal-ritual-paused").first();
+  await pausedRow.waitFor({ timeout: 20000 });
+  assert.equal(
+    await ritualCard.getByTestId("temporal-ritual-resume").count(),
+    1,
+    "搁置的那一件要带一个「继续」",
+  );
+  assert.equal(await ritualRows.count(), 0, "搁置后它不该还留在进行中的清单里");
+  passed("and it can be skipped, set down, and picked up again");
   // The 近况 card reads the same fact from the authoritative latest query and
   // from the live broadcast (the manual step publishes one terminal event) —
   // two windows stay consistent because both paths carry the same step id.
@@ -937,7 +956,7 @@ browser = await chromium.launch({ headless: true });
   // --- the other judgement: 驳回 (C3-c). A second finished step arrives as a
   // candidate again; this time the person declines it, and it must leave the
   // queue the same way without ever reaching the authoritative surface.
-  await goTo("项目");
+  await goToAdmin("autonomy");
   await stepCard.getByTestId("step-run").click();
   await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
   await goTo("相伴");
@@ -951,16 +970,15 @@ browser = await chromium.launch({ headless: true });
   passed("a declined observation leaves the review queue via 驳回");
 
   // --- revoke: new work stops, existing work stays ---
-  await goTo("项目");
+  await goToAdmin("autonomy");
   await projects.getByTestId("consent-revoke").click();
   await projects.getByTestId("consent-grant").waitFor();
   assert.equal(await stepCard.getByTestId("step-run").isDisabled(), true, "step button must be disabled after revoke");
   passed("revoke disables further companion steps while artifacts remain");
 
   // --- autonomy switch: the runtime write entrance from the settings page ---
-  await goTo("设置");
-  await page.getByRole("button", { name: "她的自主推进", exact: true }).click();
-  const autonomy = page.getByTestId("autonomy-panel");
+  await goToAdmin("autonomy");
+  const autonomy = admin.getByTestId("autonomy-panel");
   await autonomy.getByTestId("autonomy-toggle").waitFor();
   assert.equal(await autonomy.getByTestId("autonomy-toggle").getAttribute("data-state"), "off");
   // P-208: the one producer that needs no model can be run by hand -- so a person
@@ -974,13 +992,13 @@ browser = await chromium.launch({ headless: true });
   }
   passed("the no-model sweep can be run by hand, and says what it did");
   await autonomy.getByTestId("autonomy-toggle").click();
-  await page.waitForFunction(() => {
+  await admin.waitForFunction(() => {
     const toggle = document.querySelector('[data-testid="autonomy-toggle"]');
     return toggle && toggle.getAttribute("data-state") === "on";
   });
   // R12: enabling at runtime must actually start the heartbeat, or the switch
   // is a flag nothing reads. The receipt echoes the live running state.
-  await page.waitForFunction(() => {
+  await admin.waitForFunction(() => {
     const sub = document.querySelector('[data-testid="autonomy-heartbeat"]');
     return sub && sub.textContent.includes("运行中");
   });
@@ -990,9 +1008,9 @@ browser = await chromium.launch({ headless: true });
   // 允许时段 row is fine there -- two 76px inputs and a sentence on one line -- which is
   // exactly why nothing caught it: the same line has 1146px of room at that size and
   // ~300px at phone width. Measure it at 390 before fixing anything.
-  await page.setViewportSize({ width: 390, height: 844 });
-  await page.waitForTimeout(500);
-  const autonomyRows = await page.evaluate(() => {
+  await admin.setViewportSize({ width: 390, height: 844 });
+  await admin.waitForTimeout(500);
+  const autonomyRows = await admin.evaluate(() => {
     const panel = document.querySelector('[data-testid="autonomy-panel"]');
     if (!panel) return null;
     const describe = (label) => {
@@ -1030,7 +1048,7 @@ browser = await chromium.launch({ headless: true });
   // The panel itself, not just the row. The screenshot shows prose running off the
   // right edge ("这期", "可以有一", "点开" all sliced) — the row measurement above
   // would never see that because every element involved is inside different boxes.
-  const switchRow = await page.evaluate(() => {
+  const switchRow = await admin.evaluate(() => {
     const row = document.querySelector('.autonomy-switch-row');
     if (!row) return null;
     const box = row.getBoundingClientRect();
@@ -1073,7 +1091,7 @@ browser = await chromium.launch({ headless: true });
     throw new Error('the switch title wraps at 390px; give it the room: '
       + JSON.stringify(switchRow));
   }
-  const panelOverflow = await page.evaluate(() => {
+  const panelOverflow = await admin.evaluate(() => {
     const panel = document.querySelector('[data-testid="autonomy-panel"]');
     if (!panel) return null;
     const box = panel.getBoundingClientRect();
@@ -1128,9 +1146,9 @@ browser = await chromium.launch({ headless: true });
   if (stacked.length) {
     throw new Error('a hint in the 允许时段 row wraps past two lines: ' + JSON.stringify(stacked));
   }
-  await page.screenshot({ path: path.join(artifacts, 'autonomy-390.png') });
-  await page.setViewportSize({ width: 1280, height: 900 });
-  await page.waitForTimeout(300);
+  await admin.screenshot({ path: path.join(artifacts, 'autonomy-390.png') });
+  await admin.setViewportSize({ width: 1280, height: 900 });
+  await admin.waitForTimeout(300);
 
   // --- P-290: settings has five tabs and only one of them has ever been measured at
   // phone width (P-289 fixed 她的自主推进 after reading a screenshot). Fixing that one at
@@ -1165,8 +1183,8 @@ browser = await chromium.launch({ headless: true });
   // user said). The heartbeat turns that into a proposal -- with no text in
   // it -- and accepting it lets the line out: she says it in the
   // conversation.
-  await goTo("提议");
-  const proposals = page.getByTestId("initiative-candidates");
+  await goToAdmin("autonomy");
+  const proposals = admin.getByTestId("initiative-candidates");
   await proposals
     .getByText("我有一句想跟你说", { exact: false })
     .waitFor({ timeout: 90000 });
@@ -1287,7 +1305,7 @@ browser = await chromium.launch({ headless: true });
   // retry", "a cancelled step is never revived", "the inputs are frozen") --
   // but the shell had no way to use it, so goals-life §17's 「再恢复原步骤」 was
   // half-built: the machine could, the person could not.
-  await goTo("项目");
+  await goToAdmin("autonomy");
   const retryButton = projects.getByTestId("step-retry").first();
   await retryButton.waitFor({ timeout: 20000 });
   // P-147: the same row also offers "stop asking". Asserted structurally here

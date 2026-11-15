@@ -372,9 +372,11 @@ onMounted(() => void refresh());
 .autonomy-field-inputs { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); }
 .autonomy-field-inputs > span:last-child { flex: 1 1 100%; }
 .autonomy-field input { width: 76px; border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; background: white; color: inherit; font: inherit; font-size: 12px; }
-.autonomy-budget-grid { display: grid; grid-template-columns: repeat(3, minmax(90px, auto)); gap: 8px; }
-.autonomy-budget-grid label { display: grid; gap: 3px; color: var(--muted); }
-.autonomy-budget-grid input { width: 100%; }
+/* 三列下限 90px 加上标签文字的宽度会在窄屏（390px 下的内容区约 335px）顶出面板：
+   改为按可用宽度自动换列，并允许列被压缩（min-width: 0 才让 1fr 小于内容宽度）。 */
+.autonomy-budget-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(90px, 1fr)); gap: 8px; }
+.autonomy-budget-grid label { display: grid; gap: 3px; min-width: 0; color: var(--muted); }
+.autonomy-budget-grid input { width: 100%; min-width: 0; }
 .autonomy-form button { align-self: center; border: 1px solid var(--accent-line); border-radius: 8px; padding: 8px 12px; background: var(--accent-soft); color: var(--accent-strong); font-size: 12px; white-space: nowrap; }
 .autonomy-error { color: var(--danger); font-size: 12px; margin: 0; }
 .muted { color: var(--muted); font-size: 12px; }
