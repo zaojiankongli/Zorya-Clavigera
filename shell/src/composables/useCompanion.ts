@@ -703,14 +703,16 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // The memes the person established (shared-culture §2). They are kept by
   // Core; the shell only mirrors the list.
   const cultureMemes = ref<CultureMeme[]>([]);
+  const memesError = ref("");
 
   async function refreshCultureMemes() {
     try {
       const reply = await send("culture.meme.list", {}, ["culture.state"]);
       cultureMemes.value = (reply.payload.memes as CultureMeme[] | undefined) ?? [];
-    } catch {
-      // The memes are a side surface: a failed read must not break the chat.
-      cultureMemes.value = [];
+      memesError.value = "";
+    } catch (cause) {
+      // 读失败留着上一份并说出来：清空会让「你记下的梗」看起来一条都没有。
+      memesError.value = describeTechnicalFailure("你记下的梗没能读出来", cause);
     }
   }
 
@@ -720,7 +722,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       await send("culture.meme.retire", { item_id: itemId }, ["culture.state"]);
       await refreshCultureMemes();
     } catch (cause) {
-      innerError.value = errorSentence(cause);
+      memesError.value = errorSentence(cause);
     }
   }
 
@@ -2155,7 +2157,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
     readAsset,
     diaryEntries, diaryToday, diaryError, refreshDiary,
-    innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
+    innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, memesError, retireMeme,
     landmarks, landmarkError, addLandmark, removeLandmark,
     rituals, ritualError, pausedRituals, addRitual,
     confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,

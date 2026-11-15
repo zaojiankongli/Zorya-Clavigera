@@ -84,3 +84,17 @@ def test_the_card_does_not_claim_them_as_ours_yet() -> None:
     composable = COMPOSABLE.read_text(encoding="utf-8")
     assert "culture.meme.list" in composable
     assert "culture.meme.retire" in composable
+
+def test_a_failed_meme_read_keeps_the_list_and_says_so() -> None:
+    """梗清单读失败要保留上一份，并把失败交给卡片上的错误位（`memesError`）。"""
+
+    composable = COMPOSABLE.read_text(encoding="utf-8")
+    start = composable.index("async function refreshCultureMemes")
+    end = composable.index("async function ", start + 1)
+    block = composable[start:end]
+    assert "cultureMemes.value = []" not in block, "读失败把梗清单清空了"
+    assert "你记下的梗没能读出来" in block, "读失败没有任何提示"
+    card = CARD.read_text(encoding="utf-8")
+    assert 'data-testid="culture-memes-error"' in card
+    app = (REPO / "shell" / "src" / "App.vue").read_text(encoding="utf-8")
+    assert ':error="memesError"' in app, "卡片没有接收错误的位置"

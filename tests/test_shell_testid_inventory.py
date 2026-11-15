@@ -43,6 +43,8 @@ FAULT_ONLY = frozenset({
     "user-presence-error",
     # 请求的人格没有生效（回退）时才出现：旅程不装人格包，到不了这一支。
     "diag-persona",
+    # 梗清单读取失败才出现的提示：旅程的读取都成功，注入不了存储失败。
+    "culture-memes-error",
 })
 
 #: Rendered only when the list behind it is empty. A journey can reach these only if it

@@ -12,6 +12,7 @@ import type { CultureMeme } from "../composables/useCompanion";
 const props = defineProps<{
   memes: CultureMeme[];
   busy?: boolean;
+  error?: string;
   retire: (itemId: string) => void;
 }>();
 
@@ -23,7 +24,8 @@ const yours = computed(() => props.memes.filter((meme) => meme.status !== "share
 </script>
 
 <template>
-  <section v-if="memes.length" class="meme-card" data-testid="culture-memes">
+  <section v-if="memes.length || error" class="meme-card" data-testid="culture-memes">
+    <p v-if="error" class="meme-error" data-testid="culture-memes-error">{{ error }}</p>
     <p v-if="ours.length" class="meme-title"><Laugh :size="14" /> 我们的梗</p>
     <ul v-if="ours.length" class="meme-list" data-testid="culture-meme-ours">
       <li v-for="meme in ours" :key="meme.item_id" class="meme-item" data-testid="culture-meme">
@@ -56,6 +58,7 @@ const yours = computed(() => props.memes.filter((meme) => meme.status !== "share
 </template>
 
 <style scoped>
+.meme-error { margin: 0 0 6px; font-size: 11px; color: var(--danger, #b3261e); }
 .meme-card { border: 1px solid var(--line-soft); border-radius: 12px; background: var(--surface-soft); margin-bottom: 12px; padding: 9px 13px; flex: none; box-shadow: var(--shadow-0); }
 .meme-title { display: flex; align-items: center; gap: 6px; margin: 0 0 6px; font-size: 12px; color: var(--muted); }
 .meme-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 4px; }

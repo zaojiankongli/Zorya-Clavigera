@@ -43,7 +43,7 @@ const { status, webviewNotice, health, onboarding, presentation, moodWeather, er
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
-  innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
+  innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, memesError, retireMeme,
   landmarks, addLandmark, removeLandmark, landmarkError,
   rituals, ritualError, pausedRituals, addRitual, confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
   herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
@@ -222,7 +222,7 @@ function navigate(id: string) {
           <!-- The memes the person established (shared-culture §2). They are
                kept by Core; until she uses one too they are not yet "ours",
                and the card says so by saying "你记下的". -->
-          <CultureMemesCard v-if="authed" :memes="cultureMemes" :retire="retireMeme" />
+          <CultureMemesCard v-if="authed" :memes="cultureMemes" :error="memesError" :retire="retireMeme" />
           <!-- The moments the person recorded as shared history (temporal-rituals
                §7). Core keeps them and she can reach them (P-68); the form here
                is how one gets recorded in the first place. -->
