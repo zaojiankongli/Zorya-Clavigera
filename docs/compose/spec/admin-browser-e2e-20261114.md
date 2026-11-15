@@ -330,6 +330,11 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   负对照（改回裸名 → 变红）。实测不带任何 PATH 附加：`e2e_busy.py` →
   `SHELL_BUSY_E2E_OK`（11 步）、`probe_sealed_window.py` → `SEALED_WINDOW_PROBE_OK`
   / `VERDICT: USABLE`、`verify_face_shape.py` → `MOOD_FACE_OK`。
+- 读这些标记的两处也跟着改了，否则「没量到」会被记错：`perf_all.py` 认得
+  `*_NOT_MEASURED` 加退出码 2（记 SKIP，不是通过，也不是失败），分类逻辑收进
+  `classify()`；`e2e_ui_packaged.py` 把 `*_SKIPPED` / `*_NOT_MEASURED` 单列成
+  `PACKAGED_JOURNEY_SKIPPED`，并且当所有旅程都没量到时以 `PACKAGED_JOURNEY_NOTHING_MEASURED`
+  退 1——包在一个都没有检查过的产物上不能以 0 收场。
 - `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。

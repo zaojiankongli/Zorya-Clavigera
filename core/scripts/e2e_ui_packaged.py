@@ -16,6 +16,7 @@ honest about the two ways it cannot:
 from __future__ import annotations
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -146,6 +147,12 @@ def main() -> int:
     env["SORA_E2E_CORE_EXE"] = str(EXE)
     stale = EXE.stat().st_mtime < _newest_source_mtime()
     failures: list[str] = []
+    skipped: list[str] = []
+    # A wrapper says on its own line when it could not measure: an ALL-CAPS token
+    # ending in _SKIPPED (nothing to run) or _NOT_MEASURED (a tool or artifact was
+    # missing, exit 2). Neither may be counted as a journey that passed, and
+    # "not measured" is not a failure of the product either.
+    unmeasured = re.compile(r"^[A-Z][A-Z0-9_]*_(?:SKIPPED|NOT_MEASURED)\b")
     for name, script in JOURNEYS:
         started = time.perf_counter()
         result = subprocess.run(
@@ -165,6 +172,18 @@ def main() -> int:
         ]
         for line in target:
             print(line.strip())
+        mark = next(
+            (
+                line.strip()
+                for line in (result.stdout or "").splitlines()
+                if unmeasured.match(line.strip())
+            ),
+            None,
+        )
+        if mark is not None and result.returncode in (0, 2):
+            print(f"PACKAGED_JOURNEY_SKIPPED {name}: {mark} after {elapsed:.1f}s")
+            skipped.append(name)
+            continue
         if result.returncode != 0:
             print(f"PACKAGED_JOURNEY_FAILED {name} after {elapsed:.1f}s")
             for line in (result.stdout or "").strip().splitlines()[-8:]:
@@ -177,6 +196,14 @@ def main() -> int:
         print(f"PACKAGED_JOURNEY_OK {name} in {elapsed:.1f}s")
     if failures:
         print(f"PACKAGED_JOURNEY_FAILED: {', '.join(failures)}")
+        return 1
+    if skipped:
+        print(f"PACKAGED_JOURNEY_SKIPPED: {', '.join(skipped)}")
+    if len(skipped) == len(JOURNEYS):
+        # Every journey wanted to run and none of them measured anything: that is
+        # neither a pass nor a plain skip, and exit 0 would let a run with no
+        # packaged Core (or no node) read as "the artifact was checked".
+        print("PACKAGED_JOURNEY_NOTHING_MEASURED")
         return 1
     if stale:
         print("PACKAGED_JOURNEY_STALE")

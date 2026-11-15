@@ -6,6 +6,7 @@
 # 本机的 pnpm 只以 corepack 形式存在，那样起 Vite 也永远等不到。
 from __future__ import annotations
 
+import importlib.util
 import re
 from pathlib import Path
 
@@ -31,6 +32,46 @@ def test_python_wrappers_resolve_node_through_the_toolchain() -> None:
         "these scripts name node/pnpm themselves instead of asking sora.toolchain: "
         f"{offenders}"
     )
+
+
+PERF_ALL = SCRIPTS / "perf_all.py"
+PACKAGED = SCRIPTS / "e2e_ui_packaged.py"
+
+
+def _load(path: Path, name: str):
+    spec = importlib.util.spec_from_file_location(name, path)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_member_that_could_not_measure_is_not_a_pass() -> None:
+    """成员自己会报「没量到」；读它的 perf_all 必须记成 SKIP，不能算通过。"""
+
+    module = _load(PERF_ALL, "perf_all_under_test")
+    from sora.subproc import BoundedRun
+
+    def run(returncode: int, stdout: str) -> BoundedRun:
+        return BoundedRun(returncode=returncode, stdout=stdout, stderr="", timed_out=False)
+
+    assert module.classify(run(2, "SHELL_UI_E2E_NOT_MEASURED\n")) == (
+        "SKIP",
+        "SHELL_UI_E2E_NOT_MEASURED",
+    )
+    assert module.classify(run(0, "SHELL_E2E_SKIPPED\n"))[0] == "SKIP"
+    assert module.classify(run(0, "SHELL_UI_E2E_OK\n")) == ("PASS", None)
+    # 报着「没量到」却退出 1 的，不能借这句话蒙过去。
+    assert module.classify(run(1, "SHELL_UI_E2E_NOT_MEASURED\n"))[0] == "FAIL"
+
+
+def test_the_packaged_member_separates_unmeasured_from_failed() -> None:
+    text = PACKAGED.read_text(encoding="utf-8")
+    assert "PACKAGED_JOURNEY_SKIPPED" in text, "没量到的旅程要单列，不算失败"
+    assert "PACKAGED_JOURNEY_NOTHING_MEASURED" in text, (
+        "全部没量到时不能以 0 退出：那会让「产物被检查过」变成一句空话"
+    )
+    assert "_NOT_MEASURED" in text, "退出码 2 加 _NOT_MEASURED 要认出来"
 
 
 def test_journeys_do_not_spawn_bare_tool_names() -> None:

@@ -60,6 +60,33 @@ PERFORMANCE_SPECS = DEFAULT_PERFORMANCE_REGISTRY.specs
 #: the start of a line", which covers PERF_MEMBER_SKIPPED and every other one.
 SKIP_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_SKIPPED\b")
 
+#: A member that could not run at all says so on its own line and exits 2 (no node,
+#: no artifact). Same rule as the skip marker with a different word: "could not
+#: measure" must not be recorded as a passing measurement, and it is not a failure
+#: of the tree either.
+NOT_MEASURED_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_NOT_MEASURED\b")
+
+
+def classify(result: BoundedRun) -> tuple[str, str | None]:
+    """Pass, skip, or fail -- decided by the member's own output and exit code.
+
+    Two skip shapes are deliberate: a marker ending in _SKIPPED with exit 0
+    (nothing to run) and one ending in _NOT_MEASURED with exit 2 (a tool or an
+    artifact was missing). Both say nothing about the tree, so neither may read
+    as a pass.
+    """
+
+    lines = [line.strip() for line in (result.stdout or "").splitlines()]
+    not_measured = next((line for line in lines if NOT_MEASURED_MARKER.match(line)), None)
+    if not_measured is not None and result.returncode in (0, 2):
+        return "SKIP", not_measured
+    skipped = next((line for line in lines if SKIP_MARKER.match(line)), None)
+    if result.returncode == 0 and skipped is not None:
+        return "SKIP", skipped
+    if result.returncode == 0 and not result.timed_out:
+        return "PASS", None
+    return "FAIL", None
+
 
 def run_script(script: Path, python: Path, cwd: Path, timeout_s: int) -> BoundedRun:
     """Run one catalog script under a hard deadline.
@@ -169,25 +196,19 @@ def main() -> int:
         # Exit 0 alone would be recorded as a pass, which is exactly the fake-green
         # shape this file has been fighting: the member says "skipped", the run says
         # "skipped", and a run where every selected step skipped still fails below.
-        skip_line = next(
-            (
-                line.strip()
-                for line in (result.stdout or "").splitlines()
-                if SKIP_MARKER.match(line.strip())
-            ),
-            None,
-        )
-        if result.returncode == 0 and skip_line is not None:
+        verdict, skip_line = classify(result)
+        if verdict == "SKIP":
             skipped.append(spec.id)
-            skip_reasons[spec.id] = skip_line
+            skip_reasons[spec.id] = skip_line or ""
             run_results.append(
-                PerformanceRunResult(spec.id, "SKIP", skip_reason=skip_line)
+                PerformanceRunResult(spec.id, "SKIP", skip_reason=skip_line or "")
             )
             print(f"[ SKIP ] {spec.script:<24} {spec.description}", flush=True)
-            print(f"         {skip_line}", flush=True)
+            if skip_line:
+                print(f"         {skip_line}", flush=True)
             continue
         elapsed = time.perf_counter() - started
-        ok = result.returncode == 0 and not result.timed_out
+        ok = verdict == "PASS"
         # P-354: staleness is known HERE, from the member own output, and it has to
         # reach the report -- not just the stdout marker. A consumer of the JSON saw a
         # clean PASS for a member that measured an older artifact (same gap P-308 closed
