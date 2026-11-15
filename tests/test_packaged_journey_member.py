@@ -70,6 +70,24 @@ FRONT_END_ONLY: dict[str, str] = {
 }
 
 
+#: Journeys whose Core comes from an EXTERNAL driver, so the packaged member's switch
+#: cannot reach them: they need a window or a supervisor that the switch does not
+#: create. Written down so a new journey cannot dodge the packaged rule just by not
+#: importing coreTarget.mjs -- admin.e2e.mjs and desktopWindows.e2e.mjs both sat in
+#: that hole.
+EXTERNALLY_DRIVEN: dict[str, str] = {
+    "admin.e2e.mjs": (
+        "connects to an already-running Core (ADMIN_URL); core/scripts/e2e_admin.py"
+        " starts a supervised Core and serves the built admin page, so"
+        " SORA_E2E_CORE_EXE has nothing to point at"
+    ),
+    "desktopWindows.e2e.mjs": (
+        "needs a real WebView2 window; core/scripts/e2e_desktop_windows.py launches"
+        " the packaged app and drives it over CDP"
+    ),
+}
+
+
 def _key(name: str) -> str:
     """Compare a wrapper (e2e_inner_space.py) with its journey (inner-space.e2e.mjs).
 
@@ -141,6 +159,30 @@ def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
     )
     assert not unknown, f"JOURNEYS names scripts with no matching journey file: {unknown}"
     assert FRONT_END_ONLY, "the front-end-only list must stay non-empty or say why"
+
+def test_every_journey_file_has_a_disposition() -> None:
+    """不 import coreTarget.mjs 的旅程，也要写明谁给它 Core。
+
+    P-351 的机械规则只覆盖「用 coreTarget.mjs 起 Core」的旅程；不 import 的会静默
+    豁免，admin.e2e.mjs 与 desktopWindows.e2e.mjs 此前正是如此。这一条把洞补上：
+    每一份 *.e2e.mjs 要么走那条规则，要么在前端替身表里，要么在外驱表里。
+    """
+
+    unclassified = []
+    for e2e in sorted((ROOT / "shell" / "e2e").glob("*.e2e.mjs")):
+        if "coreTarget.mjs" in e2e.read_text(encoding="utf-8"):
+            continue
+        if e2e.name in FRONT_END_ONLY or e2e.name in EXTERNALLY_DRIVEN:
+            continue
+        unclassified.append(e2e.name)
+    assert not unclassified, (
+        "these journeys are in no category: they do not launch Core through"
+        f" coreTarget.mjs and nobody wrote down who provides it: {unclassified}"
+    )
+    for name, reason in EXTERNALLY_DRIVEN.items():
+        assert (ROOT / "shell" / "e2e" / name).is_file(), f"{name} 已经不存在了"
+        assert reason.strip(), f"{name} 的排除要写明理由"
+
 
 #: Every `shell`-component member that is NOT run against the artifact, with the reason.
 #: P-352: the same trap as the journeys, one level up -- "should this member also run on

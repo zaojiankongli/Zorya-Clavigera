@@ -338,6 +338,15 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   `PACKAGED_JOURNEY_NOTHING_MEASURED` 退 1——包在一个都没有检查过的产物上不能以 0 收场。
   `tests/test_e2e_spawn_lookup.py` 还钉了生产者一侧：22 处「没量到」的记号都必须是整行的
   全大写记号、且紧跟退出码 2，读法读不出来或退出码不对都变红。
+- 分类完整性：`tests/test_packaged_journey_member.py` 里那条机械规则（「旅程是否
+  import `coreTarget.mjs`」）此前对不 import 的旅程是静默豁免——`admin.e2e.mjs` 与
+  `desktopWindows.e2e.mjs` 都落在这个洞里。现在多一张「外驱」表，写明它们的 Core 由谁
+  提供：前者由 `core/scripts/e2e_admin.py` 的监督进程起一个受管的 Core 并托管已构建的
+  管理端页面，后者要一个真 WebView2 窗口由 `e2e_desktop_windows.py` 用 CDP 驱动。
+  每一份 `*.e2e.mjs` 必须落在三类之一（走 `coreTarget.mjs`、前端替身、外驱），落不进
+  就变红；负对照做过（把 `admin.e2e.mjs` 从那句表里删掉，新门如实变红）。
+  当前登记状况如实记下：18 个包装脚本里 16 个在性能目录中，`e2e_admin.py` 与
+  `e2e_desktop_windows.py` 只在手册里；要不要把前者登记进去仍是一个待决的产品决定。
 - `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。
