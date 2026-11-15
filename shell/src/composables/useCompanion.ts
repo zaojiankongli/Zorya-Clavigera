@@ -483,6 +483,7 @@ export function useCompanion(
   // 文字（不是系统替她总结的句子），所以这一面只是把散在三个面板里的事实收到一处，
   // 不新增任何关于她的断言。
   const herGoals = ref<GoalRow[]>([]);
+const herFocusError = ref("");
   const herQuestions = ref<
     { project_id: string; project_title: string; question: string }[]
   >([]);
@@ -1129,6 +1130,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
           ?.impulses ?? []
       );
       herGoals.value = (goalReply.payload.goals as GoalRow[] | undefined) ?? [];
+      herFocusError.value = "";
       herNextSteps.value = (
         (projectReply.payload.projects as
           | { project_id: string; title: string; next_step?: unknown }[]
@@ -1149,11 +1151,11 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
           };
         })
         .filter((item) => item.text !== "");
-    } catch {
-      // A half-read glance card is worse than an empty one: both lists stay
-      // cleared and the next refresh is the recovery path.
-      herGoals.value = [];
-      herNextSteps.value = [];
+    } catch (cause) {
+      // 三读是一起失败的：这一次什么都不改，卡片停在上一份完整的样子，并把
+      // 这一次没读出来说出来。清空四块会同时犯两个错——半新半旧的卡片，和
+      // 「她没在忙任何事」这句假话。
+      herFocusError.value = describeTechnicalFailure("她这边这一眼没能读出来", cause);
     }
   }
 
@@ -2167,7 +2169,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal,
     abandonGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
-    herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
+    herGoals, herNextSteps, herQuestions, herImpulses, herFocusError, refreshHerFocus,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

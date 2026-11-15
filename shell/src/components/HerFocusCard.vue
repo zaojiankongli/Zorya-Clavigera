@@ -17,6 +17,7 @@ const props = defineProps<{
   // hers; a draft that can no longer be read says so, because a blank line
   // would read as "she wrote nothing" (the P-43 lesson).
   impulses?: { thought_id: string; content: string; readable: boolean }[];
+  error?: string;
 }>();
 
 const empty = computed(
@@ -29,7 +30,8 @@ const empty = computed(
 </script>
 
 <template>
-  <section v-if="!empty" class="focus-card" data-testid="her-focus">
+  <section v-if="!empty || error" class="focus-card" data-testid="her-focus">
+    <p v-if="error" class="focus-error" data-testid="her-focus-error">{{ error }}</p>
     <p class="focus-title"><Compass :size="14" /> 她现在在忙这些</p>
     <ul class="focus-list">
       <li v-for="goal in goals" :key="goal.goal_id" class="focus-item">
@@ -76,4 +78,5 @@ const empty = computed(
 .focus-text { min-width: 0; overflow-wrap: anywhere; }
 .focus-questions { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-strong); }
 .focus-impulses { margin-top: 6px; padding-top: 6px; border-top: 1px dashed var(--line-strong); }
+.focus-error { margin: 0 0 6px; font-size: 11px; color: var(--danger, #b3261e); }
 </style>

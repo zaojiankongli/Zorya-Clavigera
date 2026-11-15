@@ -46,7 +46,7 @@ const { status, webviewNotice, health, onboarding, presentation, moodWeather, er
   innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, memesError, retireMeme,
   landmarks, addLandmark, removeLandmark, landmarkError,
   rituals, ritualError, pausedRituals, addRitual, confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
-  herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
+  herGoals, herNextSteps, herQuestions, herImpulses, herFocusError, refreshHerFocus,
   goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, abandonGoal, goalOwnerFilter, setGoalOwnerFilter,
   lifeSnapshot,
   typingLine,
@@ -218,7 +218,7 @@ function navigate(id: string) {
           <AddressCard v-if="authed" :send="send" :authed="authed" />
           <!-- Her own world, in one glance: the goals she wrote and the next
                step of her own project. Every word on it is hers. -->
-          <HerFocusCard v-if="authed" :goals="herGoals" :next-steps="herNextSteps" :questions="herQuestions" :impulses="herImpulses" />
+          <HerFocusCard v-if="authed" :error="herFocusError" :goals="herGoals" :next-steps="herNextSteps" :questions="herQuestions" :impulses="herImpulses" />
           <!-- The memes the person established (shared-culture §2). They are
                kept by Core; until she uses one too they are not yet "ours",
                and the card says so by saying "你记下的". -->

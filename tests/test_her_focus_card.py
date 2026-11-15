@@ -40,9 +40,9 @@ def test_the_card_shows_her_own_words() -> None:
     assert "step.text" in shown, "her own next step, not a summary of it"
 
 
-def test_the_card_is_silent_when_she_has_nothing() -> None:
+def test_the_card_is_silent_when_she_has_nothing_and_nothing_to_report() -> None:
     shown = _template(CARD)
-    assert 'v-if="!empty"' in shown
+    assert 'v-if="!empty || error"' in shown
 
 
 def test_the_questions_reach_the_card() -> None:
@@ -79,3 +79,17 @@ def test_the_app_wires_it() -> None:
     # Coming back to the conversation re-reads it: what she is busy with may
     # have moved while the user was elsewhere.
     assert "refreshHerFocus" in app
+
+def test_a_failed_focus_read_keeps_the_snapshot_and_says_so() -> None:
+    """这一读失败时保留上一份完整的样子，并把失败交给卡片上的错误位。"""
+
+    composable = COMPOSABLE.read_text(encoding="utf-8")
+    start = composable.index("async function refreshHerFocus")
+    end = composable.index("async function ", start + 1)
+    block = composable[start:end]
+    assert "herGoals.value = []" not in block, "读失败把她这一页清空了"
+    assert "herNextSteps.value = []" not in block, "读失败把下一步清空了"
+    assert "她这边这一眼没能读出来" in block, "读失败没有任何提示"
+    assert 'data-testid="her-focus-error"' in _template(CARD)
+    app = APP.read_text(encoding="utf-8")
+    assert ':error="herFocusError"' in app, "卡片没有接收错误的位置"

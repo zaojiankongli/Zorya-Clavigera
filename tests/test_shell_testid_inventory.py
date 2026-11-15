@@ -45,6 +45,8 @@ FAULT_ONLY = frozenset({
     "diag-persona",
     # 梗清单读取失败才出现的提示：旅程的读取都成功，注入不了存储失败。
     "culture-memes-error",
+    # 「她现在在忙这些」那一读失败才出现：旅程的读取都成功。
+    "her-focus-error",
 })
 
 #: Rendered only when the list behind it is empty. A journey can reach these only if it
