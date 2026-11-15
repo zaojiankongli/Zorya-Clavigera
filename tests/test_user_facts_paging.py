@@ -34,6 +34,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PANEL = ROOT / "shell" / "src" / "components" / "SettingsPanel.vue"
 STORE = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
+ADMIN_DATA = ROOT / "shell" / "src" / "admin" / "useAdminMemory.ts"
 
 
 def test_the_page_size_is_one_number() -> None:
@@ -58,9 +59,9 @@ def test_the_order_is_stated() -> None:
     assert "最近记下的在前。" in panel
 
 
-def test_the_store_keeps_what_core_sent() -> None:
-    store = STORE.read_text(encoding="utf-8")
-    assert "userFacts.value = (p.user_facts as UserFact[] | null) ?? [];" in store, (
-        "the panel decides how much to show; the store must not pre-truncate"
+def test_the_admin_layer_keeps_what_core_sent() -> None:
+    data = ADMIN_DATA.read_text(encoding="utf-8")
+    assert "userFacts.value = (payload.user_facts as UserFact[] | null) ?? [];" in data, (
+        "the panel decides how much to show; the data layer must not pre-truncate"
     )
-    assert "userFacts.value = ((p.user_facts as UserFact[] | null) ?? []).slice" not in store
+    assert "userFacts.value = ((payload.user_facts as UserFact[] | null) ?? []).slice" not in data

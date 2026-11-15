@@ -525,55 +525,6 @@ const historyExhausted = ref(true);
 const loadingOlder = ref(false);
 const messages = ref<ChatMessage[]>([]);
 
-/// P-203: 她想知道的事 -- the questions she holds and has not asked yet. The count is
-/// Core's own total (never the slice), so the panel can say how many more there are.
-const curiosities = ref<{ id: string; text: string; source: string; created_at: string }[]>([]);
-// P-213: what she already asked, and what the person set aside. Both are part of the
-// record -- a queue that only shows open questions hides the conversation.
-const curiosityDecided = ref<
-  { id: string; text: string; status: string; decided_at: string | null }[]
->([]);
-// P-214: the TRUE count of decided rows, so the list can say how many it is not showing.
-const curiosityDecidedTotal = ref(0);
-const curiosityTotal = ref(0);
-// P-207: when the sweep last ran (Core's answer, null = never). Without this the panel
-// cannot tell "she has nothing to ask" from "she never got to look".
-const curiositySweepAt = ref<string | null>(null);
-const curiositySweepAdded = ref(0);
-const curiosityError = ref("");
-
-/// P-238: the queue had no way IN from the person; this is that door.
-async function addCuriosity(text: string): Promise<void> {
-  await send("curiosity.add", { text, source: "person" }, ["curiosity.state"]);
-  await refreshCuriosities();
-}
-
-async function refreshCuriosities(): Promise<void> {
-  try {
-    const reply = await send("curiosity.list", { limit: SHELL_LIMITS.curiosity }, ["curiosity.state"]);
-    curiosities.value =
-      (reply.payload.questions as { id: string; text: string; source: string; created_at: string }[]) ?? [];
-    curiosityTotal.value = Number(reply.payload.total ?? 0);
-    const sweep = (reply.payload.sweep ?? {}) as { at?: string | null; added?: number };
-    curiosityDecided.value =
-      (reply.payload.decided as
-        | { id: string; text: string; status: string; decided_at: string | null }[]
-        | undefined) ?? [];
-    curiosityDecidedTotal.value = Number(reply.payload.decided_total ?? 0);
-    curiositySweepAt.value = sweep.at ?? null;
-    curiositySweepAdded.value = Number(sweep.added ?? 0);
-    curiosityError.value = "";
-  } catch (cause) {
-    // The card is a reading; a failed read must not look like "she wonders nothing".
-    curiosityError.value = String(cause);
-  }
-}
-
-async function decideCuriosity(id: string, ask: boolean): Promise<void> {
-  await send("curiosity.decide", { curiosity_id: id, ask }, ["curiosity.state"]);
-  await refreshCuriosities();
-}
-
 /// P-198: the threads a person can go back to, newest first.
 const conversations = ref<{ id: string; title: string; updated_at: string }[]>([]);
 // P-233: whether the thread picker is showing a slice.
@@ -677,37 +628,6 @@ async function loadOlder(): Promise<void> {
 // P-162: realtime voice events (voice.state with omni: true) are BROADCASTS, not
 // replies, so a caller that wants them has no request to point at. This is a tiny
 // listener registry: the call composable subscribes, the socket dispatches.
-// P-171: Core already pushes the facts it holds about the PERSON (user-subject
-// assertions, bounded) in every snapshot -- and the shell read none of them, so the
-// only way to find out what she believes about you was to guess a search query.
-// These are facts about the person, not her inner state: showing them is the
-// "memory is auditable" half of the forget path that already existed.
-const userFacts = ref<UserFact[]>([]);
-
-// P-172: the snapshot is read once per connection, so the list went stale the moment
-// she learned something new (measured: nine facts written, one row on screen). The
-// narrow read is memory.working, which already carries user_facts -- re-reading it
-// when the memory view is opened makes the list describe the store, not the boot.
-// A read that was issued BEFORE a write must never land after it: the view-open
-// refresh and the post-forget refresh can overlap, and last-write-wins put a forgotten
-// fact back on screen (measured: "1 !== 0" right after a confirmed forget). Each read
-// takes a ticket; only the newest ticket may replace the list.
-let factsTicket = 0;
-async function refreshUserFacts() {
-  const mine = ++factsTicket;
-  const reply = await request("memory.working", {});
-  // request() swallows a failure and returns null: keep the last good list then, so
-  // a transient error does not read as "she forgot everything about you".
-  if (!reply || mine !== factsTicket) return;
-  userFacts.value = (reply.payload.user_facts as UserFact[] | null) ?? [];
-}
-
-// Forgetting asks Core, then re-reads: the list is never patched ahead of the answer.
-async function forgetUserFact(assertionId: string) {
-  await send("memory.forget", { assertion_id: assertionId }, ["memory.state"]);
-  await refreshUserFacts();
-}
-
 const omniHandlers = new Set<(payload: Record<string, unknown>) => void>();
 function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () => void {
   omniHandlers.add(handler);
@@ -1677,10 +1597,6 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
       markHistorySpoken();
       syncActiveRun();
       if (p.presentation) presentation.value = p.presentation as PresentationState;
-      // P-171: the facts about the person, straight from Core's user-model view.
-      // P-172: keep what Core sent (it is already bounded at 200); the panel
-      // decides how many to show and says when it is showing a slice.
-      userFacts.value = (p.user_facts as UserFact[] | null) ?? [];
     } else if (reply.type.startsWith("conversation.")) {
       const cid = p.conversation_id as string | undefined;
       if (cid && conversationId.value && cid !== conversationId.value) return;
@@ -2321,14 +2237,10 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     recentSteps, refreshRecentSteps,
     reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
-    userFacts, forgetUserFact, refreshUserFacts,
+    // 用户事实与好奇心都归管理端（`admin/useAdminMemory.ts`）：这两块面板在那边。
     historyExhausted, loadingOlder, loadOlder, loadAround,
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     conversations, conversationsMore, refreshConversations, switchConversation,
-    curiosities, curiosityTotal, curiosityError, refreshCuriosities, decideCuriosity,
-    curiosityDecided, curiosityDecidedTotal,
-  addCuriosity,
-    curiositySweepAt, curiositySweepAdded,
     innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
     readAsset,
     diaryEntries, diaryToday, diaryError, refreshDiary,

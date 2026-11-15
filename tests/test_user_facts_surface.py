@@ -26,23 +26,24 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
 PANEL = ROOT / "shell" / "src" / "components" / "SettingsPanel.vue"
+ADMIN_DATA = ROOT / "shell" / "src" / "admin" / "useAdminMemory.ts"
 
 
-def test_the_snapshot_facts_reach_the_store_with_a_bound() -> None:
+def test_the_facts_reach_the_admin_layer_untruncated() -> None:
     store = STORE.read_text(encoding="utf-8")
-    assert "export interface UserFact {" in store
-    assert "const userFacts = ref<UserFact[]>([]);" in store
-    # P-172 moved the truncation to the panel: the store keeps what Core sent (Core
-    # already bounds it at 200) so the panel can say "还有 N 条" and offer to open it.
-    assert "userFacts.value = (p.user_facts as UserFact[] | null) ?? [];" in store
+    assert "export interface UserFact {" in store, "共享的 UserFact 形状被删掉了"
+    data = ADMIN_DATA.read_text(encoding="utf-8")
+    assert "const userFacts = ref<UserFact[]>([]);" in data
+    # 截断在面板：数据层保留 Core 送来的整份（Core 自己已经限制到 200），
+    # 面板才能说「还有 N 条」并提供展开。
+    assert "userFacts.value = (payload.user_facts as UserFact[] | null) ?? [];" in data
 
 
-def test_forgetting_uses_the_declared_command_and_drops_the_row() -> None:
-    store = STORE.read_text(encoding="utf-8")
-    assert '"memory.forget"' in store
-    # P-172: forgetting re-reads instead of patching locally -- the list must be what
-    # the store holds, not what this window guessed.
-    assert "await refreshUserFacts();" in store
+def test_forgetting_uses_the_declared_command_and_reads_back() -> None:
+    data = ADMIN_DATA.read_text(encoding="utf-8")
+    assert '"memory.forget"' in data
+    # 遗忘之后重读，不在本地先改：列表说的是 Core 记录的内容。
+    assert "await refreshFacts();" in data
 
 
 def test_the_panel_shows_them_and_asks_twice() -> None:
@@ -71,8 +72,12 @@ def test_the_memory_half_is_mounted_and_wired_in_the_admin_app() -> None:
     for command in ("memory.working", "memory.forget", "curiosity.list"):
         assert f'"{command}"' in data, f"管理端没有调用 {command}"
     assert PANEL.is_file(), "记忆面板组件被删掉了"
+    # 事实与好奇心只在一个地方：主窗组合式已经把这套读写交给管理端了。
     store = STORE.read_text(encoding="utf-8")
-    assert '"memory.forget"' in store, "遗忘命令被删掉了"
+    for command in ("memory.working", "memory.forget", "curiosity.list", "curiosity.add"):
+        assert f'"{command}"' not in store, (
+            f"主窗组合式还在调用 {command}：记忆面板的数据层应该只在管理端"
+        )
 
 
 def test_the_settings_half_is_mounted_and_wired_in_the_admin_app() -> None:

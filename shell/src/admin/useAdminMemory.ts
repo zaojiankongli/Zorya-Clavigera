@@ -1,6 +1,6 @@
 import { ref, watch, type Ref } from "vue";
 import type { AdminRequest } from "./useAdminSession";
-import type { UserFact } from "../composables/useCompanion";
+import { SHELL_LIMITS, type UserFact } from "../composables/useCompanion";
 import { errorText } from "./format";
 
 // 管理端「记忆」半块：她记得的关于你的事，以及她想知道的事。
@@ -26,9 +26,6 @@ export interface AdminMemory {
   decideCuriosity: (id: string, ask: boolean) => Promise<void>;
   addCuriosity: (text: string) => Promise<void>;
 }
-
-// 与主窗同一个数：队列是轻推，不是收件箱。
-const CURIOSITY_LIMIT = 50;
 
 export function useAdminMemory(
   request: AdminRequest,
@@ -76,7 +73,7 @@ export function useAdminMemory(
   async function refreshCuriosities(): Promise<void> {
     if (!authed.value) return;
     try {
-      const payload = await request("curiosity.list", { limit: CURIOSITY_LIMIT });
+      const payload = await request("curiosity.list", { limit: SHELL_LIMITS.curiosity });
       curiosities.value =
         (payload.questions as { id: string; text: string; source: string; created_at: string }[]) ??
         [];
