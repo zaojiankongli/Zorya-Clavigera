@@ -3,6 +3,7 @@ import { computed, onMounted, ref, watch } from "vue";
 import { ChevronDown, ChevronUp, Sparkles } from "@lucide/vue";
 import type { StepEvent } from "../composables/useCompanion";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // D2.2: one light card for "what has she actually been doing". Not a feed of
 // everything Core knows — the projects view keeps the full record; this card
@@ -20,6 +21,8 @@ type CompanionProject = {
 
 const expanded = ref(false);
 const companionProject = ref<CompanionProject | null>(null);
+// 读失败与「她还没有自己的事」是两件事：把前者说成后者等于替她编一个事实。
+const projectError = ref("");
 
 const latestDone = computed(() => props.steps.find((step) => step.phase === "succeeded") ?? null);
 const latestAny = computed(() => props.steps[0] ?? null);
@@ -34,6 +37,7 @@ const summary = computed(() => {
   }
   if (latestAny.value) return `她手头的事：${stepState(latestAny.value.phase)}`;
   if (companionProject.value) return "事情定了，她还没动手";
+  if (projectError.value) return "她的事没读出来";
   return "她还没开始";
 });
 
@@ -58,7 +62,8 @@ async function loadProject() {
     );
     const rows = (reply.payload.projects as CompanionProject[] | undefined) ?? [];
     companionProject.value = rows[0] ?? null;
-  } catch { /* the card is display-only; never noisy about its own failures */ }
+    projectError.value = "";
+  } catch (cause) { projectError.value = errorSentence(cause); }
 }
 
 watch(
@@ -94,7 +99,8 @@ onMounted(() => void loadProject());
       <component :is="expanded ? ChevronUp : ChevronDown" :size="14" />
     </button>
     <div v-if="expanded" class="recent-detail">
-      <template v-if="latestAny">
+      <p v-if="projectError" class="muted" role="alert" data-testid="recent-project-error">{{ projectError }}</p>
+      <template v-else-if="latestAny">
         <p>她刚做完的<span v-if="category(latestDone)" class="recent-cat">{{ category(latestDone) }}</span>：{{ stepState(latestAny.phase) }}</p>
         <p v-if="companionProject?.next_step" data-testid="recent-next">她接下来想做<span class="recent-cat">计划</span>：{{ companionProject.next_step }}</p>
         <p v-else-if="companionProject">她还没写下接下来要做什么。</p>

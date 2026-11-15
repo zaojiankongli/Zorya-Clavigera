@@ -51,6 +51,8 @@ FAULT_ONLY = frozenset({
     "broadcast-stage-error",
     # 生活卡读取失败才出现的错误行：旅程里的 life.status 都成功，注入不了失败。
     "life-card-error",
+    # 「她最近在做什么」的项目读取失败才出现；旅程里 project.list 都成功。
+    "recent-project-error",
 
 })
 
