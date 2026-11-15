@@ -43,12 +43,19 @@ def test_replacing_is_offered_because_there_is_no_remove() -> None:
     assert "agreement-remove" not in panel, "there is no remove command to call"
 
 
-def test_the_panel_is_wired_with_the_agreements() -> None:
-    # 分离后约定面板的完整交互待接入管理端；能力本身不能丢：组件、Core 命令
-    # 与管理端的项目分区入口都要还在。
+def test_the_panel_is_mounted_and_wired_in_the_admin_app() -> None:
+    """约定面板在管理端真实挂载；约定命令与「证据来源会话」都接上了。"""
+
     admin = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
-    assert 'command-type="project.list"' in admin, "管理端没有项目分区入口"
-    assert 'pending-panel="ProjectPanel"' in admin, "管理端没有标出待接的完整面板"
+    assert "import ProjectPanel" in admin, "约定面板没有在管理端挂载"
+    assert 'data-admin-panel="ProjectPanel"' in admin, "管理端没有项目面板的内容块"
+    assert 'pending-panel="ProjectPanel"' not in admin, "待接占位又回来了"
+    assert 'data-admin-evidence-conversation' in admin, "管理端没有证据来源会话选择器"
+    assert "useAdminProjects" in admin, "面板的数据层没有接上"
+    data = (REPO / "shell" / "src" / "admin" / "useAdminProjects.ts").read_text(encoding="utf-8")
+    for command in ("agreement.list", "agreement.add", "agreement.supersede"):
+        assert f'"{command}"' in data, f"管理端没有调用 {command}"
+    assert '"conversation.list"' in data
     assert PANEL.is_file(), "约定面板组件被删掉了"
     companion = COMPANION.read_text(encoding="utf-8")
     assert '"agreement.add"' in companion and '"agreement.supersede"' in companion

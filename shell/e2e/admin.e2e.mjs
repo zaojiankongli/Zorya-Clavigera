@@ -129,6 +129,17 @@ try {
   assert.equal(pressedModes, 1, "开口模式没有唯一选中项");
   passed("管理端主动提议面板可交互", "开口模式已从 Core 读回");
 
+  // 项目面板接进来：内容块渲染，且有一只「证据来源会话」选择器（管理端没有
+  // 聊天上下文，跑步骤要显式挑一段会话）。
+  const projectPanel = page.locator("[data-admin-panel='ProjectPanel']");
+  await projectPanel.waitFor({ timeout: 15000 });
+  const evidenceSelect = page.locator("[data-admin-evidence-conversation]");
+  await evidenceSelect.waitFor({ timeout: 15000 });
+  passed(
+    "管理端项目面板可交互",
+    "会话选择器 " + (await evidenceSelect.locator("option").count()) + " 项",
+  );
+
   // 设置面板搬到管理端后，窄屏分区溢出审计也跟着搬过来。含一个注入 600px
   // 的负对照，证明这个审计本身能看见溢出，而不是永远报绿。
   await page.setViewportSize({ width: 390, height: 844 });

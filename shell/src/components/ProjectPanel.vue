@@ -642,6 +642,10 @@ async function saveNextStep() {
   }
 }
 
+// 会话变了就重取可引用的证据：管理端的「证据来源会话」可以随时改，主窗切
+// 会话时同样适用——否则挑到的证据仍来自上一段会话。
+watch(() => props.conversationId, () => { void loadCitableSources(); });
+
 watch(() => props.authed, (authed) => {
   if (authed) {
     void refresh();

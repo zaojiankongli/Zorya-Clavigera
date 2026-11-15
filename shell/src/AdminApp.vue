@@ -13,6 +13,7 @@ import {
 } from "./admin/sections";
 import { useAdminSession } from "./admin/useAdminSession";
 import { useAdminInitiatives } from "./admin/useAdminInitiatives";
+import { useAdminProjects } from "./admin/useAdminProjects";
 import { useAdminSkills } from "./admin/useAdminSkills";
 import ChannelsPanel from "./components/ChannelsPanel.vue";
 import ProviderConfig from "./components/ProviderConfig.vue";
@@ -22,6 +23,7 @@ import AutonomyPanel from "./components/AutonomyPanel.vue";
 import AppearanceSettings from "./components/AppearanceSettings.vue";
 import CoPresencePanel from "./components/CoPresencePanel.vue";
 import InitiativesPanel from "./components/InitiativesPanel.vue";
+import ProjectPanel from "./components/ProjectPanel.vue";
 import SkillsPanel from "./components/SkillsPanel.vue";
 
 const session = useAdminSession();
@@ -56,6 +58,18 @@ const {
   decide: decideInitiative,
   setMode: setInitiativeMode,
 } = useAdminInitiatives(request, authed);
+
+// 项目面板自己读取项目本身；这里补约定、对话模型状态与「证据来源会话」。
+const {
+  agreements: projectAgreements,
+  agreementBusy: projectAgreementBusy,
+  agreementError: projectAgreementError,
+  chatConfigured,
+  conversations: projectConversations,
+  conversationId: projectConversationId,
+  addAgreement: addProjectAgreement,
+  supersedeAgreement: supersedeProjectAgreement,
+} = useAdminProjects(request, authed);
 
 const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 
@@ -159,14 +173,28 @@ const meta = computed(() => adminSectionMeta(active.value));
                 :set-mode="setInitiativeMode"
               />
             </div>
-            <AdminReadonlySummary
-              summary-id="autonomy-projects"
-              title="共同的项目"
-              command-type="project.list"
-              pending-panel="ProjectPanel"
-              :request="request"
-              :authed="authed"
-            />
+            <div class="admin-panel-block" data-admin-panel="ProjectPanel">
+              <label class="admin-field">
+                证据来源会话
+                <select v-model="projectConversationId" data-admin-evidence-conversation>
+                  <option value="">不选：只能管理项目，不能跑步骤</option>
+                  <option v-for="thread in projectConversations" :key="thread.id" :value="thread.id">
+                    {{ thread.title || thread.id }}
+                  </option>
+                </select>
+              </label>
+              <ProjectPanel
+                :send="send"
+                :authed="authed"
+                :chat-configured="chatConfigured"
+                :conversation-id="projectConversationId"
+                :agreements="projectAgreements"
+                :agreement-busy="projectAgreementBusy"
+                :agreement-error="projectAgreementError"
+                :add-agreement="addProjectAgreement"
+                :supersede-agreement="supersedeProjectAgreement"
+              />
+            </div>
             <div class="admin-panel-block" data-admin-panel="SkillsPanel">
               <SkillsPanel
                 :skills="skillRows"
@@ -232,5 +260,7 @@ const meta = computed(() => adminSectionMeta(active.value));
 .admin-alerts .error { margin: 12px 0 0; padding: 10px 14px; border: 1px solid var(--danger-line); border-radius: var(--radius-s); background: var(--danger-soft); }
 .admin-main { flex: 1; min-width: 0; overflow-x: auto; }
 .admin-panel-block { padding: 20px 22px; border: 1px solid var(--line); border-radius: var(--radius-l); background: var(--surface); box-shadow: var(--shadow-1); }
+.admin-field { display: grid; gap: 6px; margin-bottom: 14px; font-size: var(--text-sm); color: var(--muted); }
+.admin-field select { max-width: 420px; padding: 6px 10px; border: 1px solid var(--line-strong); border-radius: var(--radius-s); background: var(--surface); color: var(--ink); }
 .error { color: var(--danger); font-size: var(--text-sm); }
 </style>
