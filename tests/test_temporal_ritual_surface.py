@@ -178,6 +178,25 @@ async def test_confirming_the_same_occurrence_twice_queues_one_next(
     after_second = await temporal.ritual_overview()
     assert after_second[0]["occurrence_id"] == next_once, "第二次点击又排了一条"
 
+async def test_a_long_absence_marks_one_missed_and_queues_one_next(
+    temporal: TemporalRitualStore,
+) -> None:
+    """离开几天回来：只记一次错过、只排下一次；再扫一遍什么都不变。"""
+
+    long_ago = (temporal._clock.now() - timedelta(days=5)).isoformat()
+    await temporal.create_ritual(title="每天早安", first_at=long_ago)
+
+    first = await temporal.reconcile_missed()
+    assert len(first) == 1
+    overview = await temporal.ritual_overview()
+    assert len(overview) == 1
+    assert overview[0]["state"] == "pending"
+    assert overview[0]["due"] is False, "排的下一次要在将来，否则下次开机又记一次"
+
+    again = await temporal.reconcile_missed()
+    assert again == [], "第二遍不该再记一次错过"
+    assert len(await temporal.ritual_overview()) == 1, "第二遍不该再排一条"
+
 def test_the_card_offers_them() -> None:
     """A card you can only do is a card you can only break."""
     card = CARD.read_text(encoding="utf-8")
