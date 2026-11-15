@@ -19,18 +19,26 @@ const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promis
 // and the value rides the authenticated loopback WS, never a log.
 type Adapter = { state: string; connected: boolean; error: string | null; accepted_messages: number; sent_messages: number; configured: boolean; authorized_senders: number; pairing: boolean; pairing_candidates: string[] };
 type Gateway = { enabled: boolean; state: string; platforms: string[]; binding_count: number; endpoint: string | null; inflight: number; error: string | null; native_adapters: string[]; adapters?: Record<string, Adapter> };
+import { createCoalescingQueue } from "../lib/refreshQueue";
+
 const gateway = ref<Gateway | null>(null), error = ref("");
 const copied = ref(false), busy = ref(false);
 // Adoption result, shown next to the button. Kept separate from `error` so a
 // successful adopt cannot be rendered as a failure (and vice versa).
 const pairingNotice = ref(""), adopting = ref("");
-async function refresh() {
-  if (!props.authed || busy.value) return;
-  busy.value = true; error.value = "";
+async function loadGateway() {
+  if (!props.authed) return;
+  error.value = "";
   try { gateway.value = (await props.send("gateway.status")).payload as unknown as Gateway; }
   catch (e) { error.value = errorSentence(e); }
-  finally { busy.value = false; }
 }
+
+// 采纳身份之后要立刻重读一次。若那一刻正好有一轮读取在跑，直接丢弃会让面板停
+// 在采纳之前的状态上；合流队列把这一次记下来，等那轮结束补读。
+const refresh = createCoalescingQueue(async () => {
+  busy.value = true;
+  try { await loadGateway(); } finally { busy.value = false; }
+});
 async function copyEndpoint() {
   try { await navigator.clipboard.writeText(gateway.value?.endpoint || ""); copied.value = true; }
   catch { error.value = "复制失败"; }

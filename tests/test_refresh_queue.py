@@ -42,3 +42,18 @@ def test_the_project_panel_uses_the_queue_instead_of_its_own_flag() -> None:
     assert 'from "../lib/refreshQueue"' in source
     assert "createCoalescingQueue(" in source
     assert "refreshPending" not in source, "手写的补读标记已经由队列取代"
+
+
+def test_a_refresh_after_a_state_change_goes_through_the_queue() -> None:
+    """采纳身份之后的那次重读不能落在「忙就丢弃」的分支上。
+
+    它是状态变更的结果，被丢掉就意味着面板停在采纳之前的状态上。
+    """
+
+    source = (SHELL / "src" / "components" / "ChannelsPanel.vue").read_text(
+        encoding="utf-8"
+    )
+    assert 'from "../lib/refreshQueue"' in source
+    assert "createCoalescingQueue(" in source
+    assert "await refresh();" in source, "采纳之后仍要重读"
+    assert "busy.value) return;" not in source, "忙就丢弃的分支不许再出现"
