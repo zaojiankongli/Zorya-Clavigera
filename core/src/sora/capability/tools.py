@@ -804,7 +804,7 @@ class ToolRuntime:
         args_hash = _hash_args(args)
         needs_approval = self._requires_approval(name)
         initial = ToolOpState.PROPOSED.value if needs_approval else ToolOpState.RUNNING.value
-        state, is_new = await self._store.claim_tool_operation(
+        claimed_id, state, is_new = await self._store.claim_tool_operation(
             operation_id=op_id,
             run_id=run_id,
             name=name,
@@ -813,8 +813,9 @@ class ToolRuntime:
             initial_state=initial,
         )
         if not is_new:
+            # 重放要指回真正执行过的那一条：给一个新 uuid 会让 approve 打空。
             return {
-                "operation_id": op_id,
+                "operation_id": claimed_id,
                 "name": name,
                 "state": state,
                 "duplicate": True,

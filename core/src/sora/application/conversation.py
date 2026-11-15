@@ -837,8 +837,13 @@ class ConversationStore:
         args_hash: str,
         idempotency_key: str | None,
         initial_state: str = ToolOpState.RUNNING.value,
-    ) -> tuple[str, bool]:
-        """Return (state, is_new). Existing idempotency_key returns prior state, is_new=False."""
+    ) -> tuple[str, str, bool]:
+        """返回 (operation_id, state, is_new)。
+
+        同一个 idempotency_key 已经认领过时，返回的是**那一条**的 operation_id 与状态、
+        is_new=False：重放要能指回真正执行过的那条操作，给一个新 uuid 会让调用方
+        approve 一个不存在的 id。
+        """
         now = _utc_now()
         async with self._engine.begin() as conn:
             if idempotency_key:
@@ -852,7 +857,7 @@ class ConversationStore:
                     )
                 ).first()
                 if prior is not None:
-                    return str(prior[1]), False
+                    return str(prior[0]), str(prior[1]), False
             await conn.execute(
                 text(
                     """
@@ -872,7 +877,7 @@ class ConversationStore:
                     "ts": now,
                 },
             )
-        return initial_state, True
+        return operation_id, initial_state, True
 
     async def finish_tool_operation(
         self, operation_id: str, *, state: str, error: str | None = None

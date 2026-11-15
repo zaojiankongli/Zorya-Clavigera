@@ -4216,7 +4216,7 @@ class RunController:
         """Legacy helper — prefer ToolRuntime.propose/approve for M1 tools."""
         op_id = str(uuid4())
         args_hash = hashlib.sha256(text.encode("utf-8")).hexdigest()
-        state, is_new = await self._store.claim_tool_operation(
+        claimed_id, state, is_new = await self._store.claim_tool_operation(
             operation_id=op_id,
             run_id=run_id,
             name="save_note",
@@ -4225,7 +4225,7 @@ class RunController:
             initial_state=ToolOpState.RUNNING.value,
         )
         if not is_new:
-            return {"operation_id": op_id, "state": state, "duplicate": True}
+            return {"operation_id": claimed_id, "state": state, "duplicate": True}
         path = notes_dir / f"{idempotency_key}.json"
         notes_dir.mkdir(parents=True, exist_ok=True)
         path.write_text(

@@ -58,6 +58,10 @@ async def test_tool_approval_and_reject(store, events, tmp_path: Path) -> None:
         name="save_note", args={"text": "hi", "idempotency_key": "k1"}, idempotency_key="k1"
     )
     assert dup["duplicate"] is True
+    # 重放要指回真正执行过的那一条：给新 uuid 会让 approve 打空。
+    assert dup["operation_id"] == prop["operation_id"], (
+        "duplicate 返回了一个没有落库的 operation_id"
+    )
 
 
 async def test_tool_approve_executes_once(store, events, tmp_path: Path) -> None:
@@ -104,6 +108,35 @@ async def test_a_pending_approval_expires_out_of_the_list(store, events, tmp_pat
     )
     await asyncio.sleep(0.05)
     assert tools.pending_approvals() == []
+
+
+async def test_concurrent_proposals_with_one_key_claim_once(
+    store, events, tmp_path: Path
+) -> None:
+    """同一个幂等键并发提交时只落一条操作，其余的重放都指回它。
+
+    propose 的锁与存储层的幂等判定合起来保证这一点；少了任何一半，「一次请求执行
+    两次」或「重放指向不存在的 id」都会从这条测试红出来。
+    """
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=60)
+    results = await asyncio.gather(
+        *[
+            tools.propose(
+                name="save_note",
+                args={"text": "same", "idempotency_key": "k-race"},
+                idempotency_key="k-race",
+            )
+            for _ in range(6)
+        ]
+    )
+    fresh = [row for row in results if not row["duplicate"]]
+    assert len(fresh) == 1, f"同一次请求被认领了 {len(fresh)} 次"
+    assert {row["operation_id"] for row in results} == {fresh[0]["operation_id"]}, (
+        "重放没有指回认领成功的那一条"
+    )
+    assert await tools.approve(fresh[0]["operation_id"]) is not None
 
 
 async def test_an_expired_approval_is_retired_by_the_read(
