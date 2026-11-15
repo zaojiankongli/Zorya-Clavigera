@@ -86,6 +86,18 @@ EXTERNALLY_DRIVEN: dict[str, str] = {
 }
 
 
+#: 起 Core 但今天验不了的旅程。它们不是因为打包成员够不到，而是验证机制已经不成立：
+#: 表单住在管理端那一页，页面与 Core 同源、读写走 /admin 的端点，不经过壳的桥，
+#: 这条旅程的记录桥与故障注入因此无效。修法是把断言改成读回 Core 真正写入的配置。
+CANNOT_RUN_TODAY: dict[str, str] = {
+    "settings-form.e2e.mjs": (
+        "the form lives in the admin page, which talks to Core over /admin endpoints on"
+        " the same origin -- the recording bridge and the injected read failure this"
+        " journey relies on never apply; the assertions have to read Core's own config back"
+    ),
+}
+
+
 def _key(name: str) -> str:
     """Compare a wrapper (e2e_inner_space.py) with its journey (inner-space.e2e.mjs).
 
@@ -142,7 +154,11 @@ def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
             )
 
 
-    missing = sorted(name for name in launched if _key(name) not in packaged_keys)
+    missing = sorted(
+        name
+        for name in launched
+        if _key(name) not in packaged_keys and name not in CANNOT_RUN_TODAY
+    )
     assert not missing, (
         "these journeys launch Core but are NOT run against the packaged artifact:"
         f" {missing}. Add them to JOURNEYS in core/scripts/e2e_ui_packaged.py, or"
@@ -157,6 +173,13 @@ def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
     )
     assert not unknown, f"JOURNEYS names scripts with no matching journey file: {unknown}"
     assert FRONT_END_ONLY, "the front-end-only list must stay non-empty or say why"
+
+    stale = sorted(
+        name
+        for name in CANNOT_RUN_TODAY
+        if (ROOT / "shell" / "e2e" / name).exists() is False
+    )
+    assert not stale, f"these journeys are gone, drop them from the list: {stale}"
 
 def test_every_journey_file_has_a_disposition() -> None:
     """不 import coreTarget.mjs 的旅程，也要写明谁给它 Core。
@@ -206,6 +229,7 @@ SHELL_MEMBERS_NOT_ON_THE_ARTIFACT: dict[str, str] = {
         " journey ADMIN_URL; SORA_E2E_CORE_EXE only reaches journeys that launch Core"
         " themselves through coreTarget.mjs, so pointing it at the artifact is not wired"
     ),
+
     "shell-visibility": (
         "measures the native float window, and pins the SOURCE Core on purpose"
         " (verify_shell_visibility.py sets SORA_CORE_CMD); the Core is not its subject"
@@ -229,12 +253,17 @@ def test_every_shell_member_is_classified_for_the_artifact() -> None:
         for spec in DEFAULT_PERFORMANCE_REGISTRY.specs
         if spec.component == "shell"
     }
-    # A member is classified if its journey script is one the packaged member runs.
+    # A member is classified if its journey script is one the packaged member runs, or
+    # if that journey is listed in CANNOT_RUN_TODAY. That list is keyed by file name and
+    # this one by member id; both point at the same fact, and the reason has one home.
+    cannot_run_keys = {_key(name) for name in CANNOT_RUN_TODAY}
     on_the_artifact = set(_packaged_journeys().values()) | {"e2e_ui_packaged.py"}
     classified = {
         member
         for member, script in specs.items()
-        if script in on_the_artifact or member in SHELL_MEMBERS_NOT_ON_THE_ARTIFACT
+        if script in on_the_artifact
+        or member in SHELL_MEMBERS_NOT_ON_THE_ARTIFACT
+        or _key(script) in cannot_run_keys
     }
 
     unclassified = sorted(set(specs) - classified)

@@ -78,12 +78,6 @@ JOURNEYS = (
     ("copresence_shared", ROOT / "core" / "scripts" / "e2e_copresence_shared.py"),
     ("vault_privacy", ROOT / "core" / "scripts" / "e2e_vault_privacy.py"),
     ("core_skills", ROOT / "core" / "scripts" / "e2e_core_skills.py"),
-    # B1: settings-form.e2e.mjs imports coreTarget.mjs, so the mechanical rule in
-    # tests/test_packaged_journey_member.py requires it here. It is also the right
-    # classification on the merits: the form talks to the shipped product, and a
-    # packaged Core whose config surface behaved differently is exactly the kind of
-    # defect the source-tree gates could never show.
-    ("settings_form", ROOT / "core" / "scripts" / "e2e_settings_form.py"),
 )
 
 
