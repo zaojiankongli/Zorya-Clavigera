@@ -104,7 +104,11 @@ export function createAdminBridge(): AdminBridge {
   function scheduleReconnect(): void {
     if (closed || reconnectAttempts >= RECONNECT_ATTEMPTS) return;
     reconnectAttempts += 1;
-    window.setTimeout(() => { sessionReady = connect(); }, RECONNECT_DELAY_MS);
+    window.setTimeout(() => {
+      // 定时器可能排在关闭之后：那时再去取会话只会在已经拆掉的页面上写一条错误。
+      if (closed) return;
+      sessionReady = connect();
+    }, RECONNECT_DELAY_MS);
   }
 
   const pending = new Map<string, Pending>();
@@ -263,7 +267,12 @@ export function createAdminBridge(): AdminBridge {
     }
     const result: Record<string, string> = {};
     for (const [key, value] of Object.entries(values)) {
-      if (typeof key === "string" && typeof value === "string") result[key] = value;
+      // 键的形状由 Core 的写入口校验（write_config_values 只收字符串），读回来
+      // 却不是字符串说明本机配置文件被改坏了；静默丢掉那个键会把问题藏起来。
+      if (typeof value !== "string") {
+        throw new Error(`配置响应里的 ${key} 不是字符串`);
+      }
+      result[key] = value;
     }
     return result;
   }
