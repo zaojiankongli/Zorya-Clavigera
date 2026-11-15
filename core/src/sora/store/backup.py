@@ -583,6 +583,10 @@ def sweep_conversion_rollback_archive(paths: AppPaths, key: str | None) -> list[
         try:
             leftover.unlink()
         except OSError:
+            # 这份残留是明文库的一份拷贝：删不掉是隐私问题，不能只是跳过。
+            logger.warning(
+                "plaintext rollback archive leftover not removed: %s", leftover.name, exc_info=True
+            )
             continue
         removed.append(leftover.name)
     if removed:
@@ -614,7 +618,9 @@ def _record_conversion_outcome(paths: AppPaths, result: dict[str, Any]) -> None:
             json.dumps(outcome, indent=2) + "\n", encoding="utf-8"
         )
     except OSError:
-        pass
+        # 这份文件是「上次转换到底怎么了」的唯一说明；写不进去，用户就只剩
+        # 「点了按钮、重启、什么都没发生」。启动不因此失败，但这条要留痕。
+        logger.warning("conversion outcome not recorded", exc_info=True)
 
 
 def last_conversion_outcome(paths: AppPaths) -> dict[str, Any] | None:
@@ -829,6 +835,9 @@ def sweep_restore_tmp(paths: AppPaths) -> list[str]:
         try:
             leftover.unlink()
         except OSError:
+            logger.warning(
+                "restore temp leftover not removed: %s", leftover.name, exc_info=True
+            )
             continue
         swept.append(leftover.name)
     return swept

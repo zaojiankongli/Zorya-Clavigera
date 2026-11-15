@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
 import uuid
 from dataclasses import dataclass
@@ -13,6 +14,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.config import AppPaths
 from sora.continuity.vault import NONCE_BYTES, Vault, VaultLockedError, decrypt_aead, encrypt_aead
+
+logger = logging.getLogger(__name__)
 
 OBJECT_MAGIC = b"SORAOBJ1"
 PLAIN_PREFIX = "sha256:"
@@ -374,6 +377,10 @@ class LocalObjectStore:
             try:
                 entry.unlink()
             except OSError:
+                # 删不掉的暂存文件会一直留在容量读数里；名字要留下来才追得到。
+                logger.warning(
+                    "object staging sweep could not remove %s", entry.name, exc_info=True
+                )
                 continue
             removed.append(entry.name)
         return removed
