@@ -1672,12 +1672,8 @@ async def assemble_runtime(
             except Exception:  # noqa: BLE001
                 logger.debug("needs step hook skipped", exc_info=True)
         # Remembered so `autonomy.status` can answer "why is she not doing
-        # anything" with a fact rather than an absence. Best-effort: losing
-        # the observation must never fail the tick.
-        try:
-            ctx.autonomy_last_reason = report.reason
-        except Exception:  # noqa: BLE001 - never fail a tick over bookkeeping
-            pass
+        # anything" with a fact rather than an absence.
+        ctx.autonomy_last_reason = report.reason
         # Her diary (audit G-09): at most one page per local day, composed from
         # rows that already exist. It runs OFF the tick now (P-115): a real
         # generation measured ~20 s, and awaiting it froze every producer behind
