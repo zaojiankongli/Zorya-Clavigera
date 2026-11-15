@@ -75,18 +75,20 @@ async function adopt(openid: string) {
         },
       });
     }
-    // Applied now, not "after you restart". Restart is only claimed once it
-    // actually returned: a failure lands in `error`, never in the success note.
-    await props.restart();
+    // 设置已经写进本机配置：重启那一步单独处理。把它说成「设置没能生效」
+    // 会让用户重做一遍采纳，而他真正要处理的是 Core 没起来。
+    try {
+      await props.restart();
+    } catch (cause) {
+      error.value = describeTechnicalFailure("渠道设置已保存，但重启 Core 失败", cause);
+      return;
+    }
     pairingNotice.value = "已采纳为你的身份，配对窗口已关闭，Core 已重启生效。";
     await refresh();
   } catch (e) {
-    // Tauri commands reject with a plain ENGLISH sentence (core_process.rs:
-    // "CryptProtectData failed"), and this ref is the alert text -- without a
-    // Chinese sentence in front, that sentence is the whole message.
-    // Tauri commands reject with a plain ENGLISH sentence (core_process.rs:
-    // "CryptProtectData failed"); this helper keeps that as labelled detail behind a
-    // Chinese sentence -- one shape for every technical boundary in the shell.
+    // Tauri 命令以纯英文句子拒绝（core_process.rs: "CryptProtectData failed"），
+    // 而这个 ref 就是提示文本；这个 helper 把技术原因放在中文句子后面，与壳里
+    // 其它技术边界同一种形状。
     error.value = describeTechnicalFailure("渠道设置没能生效", e);
   } finally { adopting.value = ""; }
 }
