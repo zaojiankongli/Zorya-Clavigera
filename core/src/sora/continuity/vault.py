@@ -371,8 +371,18 @@ class Vault:
         )
 
     def _require_absent(self) -> None:
-        if self.exists():
-            raise VaultAlreadyExistsError(f"vault already exists: {self._path}")
+        # Path.exists() 会把「读不出来」也报成不存在（它内部吞掉 OSError），而创建
+        # 会覆盖元数据——覆盖掉的就是打开这个库的唯一凭据。所以创建前用 stat 再确认，
+        # 读不动的路径按故障处理，不按「可以创建」处理。
+        try:
+            self._path.stat()
+        except FileNotFoundError:
+            return
+        except OSError as exc:
+            raise VaultError(
+                f"cannot read the vault path: {type(exc).__name__}"
+            ) from exc
+        raise VaultAlreadyExistsError(f"vault already exists: {self._path}")
 
     def _write_meta(self, meta: VaultMeta) -> None:
         self._path.parent.mkdir(parents=True, exist_ok=True)

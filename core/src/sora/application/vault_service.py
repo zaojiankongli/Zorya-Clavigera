@@ -17,6 +17,7 @@ available: no vault, no resolver.
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -26,6 +27,8 @@ from sora.continuity.vault import (
     VaultState,
     VaultUnlockError,
 )
+
+logger = logging.getLogger(__name__)
 
 # Reasons a vault may be locked at runtime; closed vocabulary for diagnostics.
 LOCK_REASONS = frozenset({"manual", "lock_screen", "sleep", "idle_timeout", "startup"})
@@ -276,6 +279,9 @@ class VaultService:
         try:
             mode = self._vault.mode
         except (VaultError, ValueError, KeyError):
+            # 元数据文件读不出来时，面板会显示「有保险库、但不知道是哪种模式」；
+            # 那是一个没有解释的样子，所以原因要进日志（答案照旧给 None）。
+            logger.warning("vault status: metadata could not be read", exc_info=True)
             mode = None
         state_value = str(state.value if isinstance(state, VaultState) else state)
         return VaultStatus(True, state_value, mode, self._last_error, encrypted)
