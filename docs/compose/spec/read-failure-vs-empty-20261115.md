@@ -81,6 +81,26 @@ rejected / gave up 的行，凡不在放行名单里的都红。放行名单只�
 路径（计数与 `last_error` 已进 `status()`）与只影响一次计数或缓存命中的情形，
 每条都写明理由；名单里若留着源码中已不存在的行，第二条断言同样会红。
 
+## 收口（第 145 轮重扫）
+
+同一套扫描在收口时给出的数字，作为这片工作的终点：
+
+- **静默捕获候选**：13 处（第一遍约 50 处）。剩下的都在下面「判断为无害」里，
+  或已经有计数、可见错误、或由调用方重建。
+- **只有 `pass` 的 except**：2 处 `except Exception`（向量加载的回滚、`busy_timeout`
+  的恢复），都登记在 `tests/test_no_silent_pass.py` 的放行名单里；另有七处是
+  `CancelledError`、连接关闭、50 毫秒轮询等待这类正常路径，同样登记。
+- **debug 级失败日志**：10 行（9 条放行规则），全部是逐条消息的高频路径或只影响
+  一次计数的事项，登记在 `tests/test_failure_log_levels.py`。
+
+三道门禁把这条纪律固定下来，任何一侧松动都会红：
+
+| 门禁 | 钉住的事 |
+| --- | --- |
+| `tests/test_failure_log_levels.py` | 失败日志不许只留在 debug；放行名单要写理由且不许有名无实 |
+| `tests/test_no_silent_pass.py` | 裸 `except: pass` 必须登记；名单不许替已删除的块长期放行 |
+| `tests/test_event_consumer_ledger.py` + `tests/test_shell_error_code_coverage.py` | 事件与错误码的「没人读 / 没人说」各自记账 |
+
 ## 判断为无害（不改）
 
 - 配置解析的 `ValueError` 回退：回退值本身就是答案（默认端口、默认阈值）。
