@@ -8,11 +8,14 @@ that claim was never checked mechanically - and the generated files are checked 
 a source change that was not regenerated leaves the shell compiling against a stale
 envelope.
 
-This regenerates into a temporary directory and compares byte-for-byte with what is
-checked in. Exit code is non-zero when they differ.
+The generator writes to a fixed path relative to the repository root, so this
+regenerates in place and compares the before/after digests; a --out flag would change
+the generator's interface, which is more than a checker should do. Exit code is
+non-zero when they differ. Nothing is repaired: the comparison happens after the run,
+so a drifted file is reported rather than silently rewritten into agreement.
 
-It does not write into packages/protocol: a checker that fixes the thing it is checking
-cannot report on it.
+Every file under packages/protocol is tracked except package.json, which is written by
+hand. A generated file nobody tracks is drift nobody can see.
 """
 
 from __future__ import annotations
@@ -30,7 +33,24 @@ if not PY.exists():
 
 GENERATOR = ROOT / "core" / "scripts" / "generate_protocol.py"
 PACKAGE = ROOT / "packages" / "protocol"
-TRACKED = ("schemas/envelope.schema.json", "src/envelope.ts")
+#: Hand-written, so it is not part of the regeneration comparison.
+HAND_WRITTEN = frozenset({"package.json"})
+
+
+def tracked_files() -> tuple[str, ...]:
+    """Every generated file, as a path relative to the package.
+
+    Discovered rather than listed: a generator change that adds an output used to be
+    invisible to this checker unless somebody remembered to extend the tuple.
+    """
+
+    return tuple(
+        sorted(
+            path.relative_to(PACKAGE).as_posix()
+            for path in PACKAGE.rglob("*")
+            if path.is_file() and path.relative_to(PACKAGE).as_posix() not in HAND_WRITTEN
+        )
+    )
 
 
 def digest(path: Path) -> str:
@@ -42,10 +62,7 @@ def main() -> int:
     # comparison is done by regenerating in place and comparing before/after. The
     # alternative - a --out flag - would change the generator's interface, which is
     # more than a checker should do.
-    before = {name: digest(PACKAGE / name) for name in TRACKED}
-    before_fixtures = {
-        p.name: digest(p) for p in sorted((PACKAGE / "fixtures").glob("*.json"))
-    }
+    before = {name: digest(PACKAGE / name) for name in tracked_files()}
 
     # Bounded: this ran the generator with no deadline at all, so a generator that
     # stalled would leave the whole gate waiting rather than reporting red.
@@ -67,25 +84,20 @@ def main() -> int:
         print("PROTOCOL_DRIFT_FAILED")
         return 1
 
-    after = {name: digest(PACKAGE / name) for name in TRACKED}
-    after_fixtures = {
-        p.name: digest(p) for p in sorted((PACKAGE / "fixtures").glob("*.json"))
-    }
+    after = {name: digest(PACKAGE / name) for name in tracked_files()}
 
-    drifted = [name for name in TRACKED if before[name] != after[name]]
-    fixture_drift = [
-        name for name in set(before_fixtures) | set(after_fixtures)
-        if before_fixtures.get(name) != after_fixtures.get(name)
-    ]
+    drifted = sorted(
+        name
+        for name in set(before) | set(after)
+        if before.get(name) != after.get(name)
+    )
 
-    print(f"generated files checked: {len(TRACKED)} + {len(after_fixtures)} fixtures")
-    if drifted or fixture_drift:
+    print(f"generated files checked: {len(after)}")
+    if drifted:
         print()
         print("DRIFT: the checked-in protocol did not match its source")
         for name in drifted:
             print(f"   packages/protocol/{name}")
-        for name in fixture_drift:
-            print(f"   packages/protocol/fixtures/{name}")
         print()
         print("This means either the source changed without regenerating, or the")
         print("generator is not deterministic. Both are worth knowing.")
