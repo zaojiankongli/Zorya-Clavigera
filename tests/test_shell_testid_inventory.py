@@ -53,6 +53,9 @@ FAULT_ONLY = frozenset({
     "life-card-error",
     # 「她最近在做什么」的项目读取失败才出现；旅程里 project.list 都成功。
     "recent-project-error",
+    # 联合关注与共享活动的读取失败才出现：共处旅程的两次读取都成功。
+    "joint-read-error",
+    "shared-read-error",
 
 })
 

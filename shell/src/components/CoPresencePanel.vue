@@ -100,6 +100,9 @@ const shared = ref<SharedActivity | null>( null);
 const sharedList = ref<SharedActivity[]>([]);
 const sharedBusy = ref(false);
 const sharedError = ref("");
+// 两块读取各自留痕：读不到与「没有正在进行的事」不能都表现为一块空地。
+const jointReadError = ref("");
+const sharedReadError = ref("");
 const stepDraft = ref("");
 const attentionDraft = ref("");
 
@@ -109,7 +112,8 @@ async function refreshJoint() {
     const state = reply.payload.session as { sessions?: JointSession[] } | undefined;
     const sessions = state?.sessions ?? [];
     joint.value = sessions.find((s) => s.status === "jointly_attending") ?? null;
-  } catch { /* best-effort display read */ }
+    jointReadError.value = "";
+  } catch (cause) { jointReadError.value = errorSentence(cause); }
 }
 
 async function proposeJoint() {
@@ -144,7 +148,8 @@ async function refreshShared() {
     const reply = await props.send("shared.activity.status", {}, ["shared.activity.state"]);
     sharedList.value = (reply.payload.activities ?? []) as SharedActivity[];
     shared.value = sharedList.value.find((a) => a.status === "active") ?? sharedList.value[0] ?? null;
-  } catch { /* best-effort display read */ }
+    sharedReadError.value = "";
+  } catch (cause) { sharedReadError.value = errorSentence(cause); }
 }
 
 async function startShared() {
@@ -240,6 +245,8 @@ onMounted(() => { void refresh(); void refreshJoint(); void refreshShared(); });
 
     <p v-if="error" class="error" role="alert">{{ error }}</p>
     <p v-if="sharedError" class="error" role="alert">{{ sharedError }}</p>
+    <p v-if="jointReadError" class="error" role="alert" data-testid="joint-read-error">{{ jointReadError }}</p>
+    <p v-if="sharedReadError" class="error" role="alert" data-testid="shared-read-error">{{ sharedReadError }}</p>
 
     <!-- E9: joint-attention highlight — the referential surface. Rendered
          only while a jointly_attending session exists; no session, no bar. -->
@@ -272,7 +279,7 @@ onMounted(() => { void refresh(); void refreshJoint(); void refreshShared(); });
         <p class="shared-hint">已在一起注意，可以开始一件轮流推进的小事。</p>
         <button class="exit-button" data-testid="shared-start" :disabled="sharedBusy" @click="startShared">开始共同事项</button>
       </template>
-      <template v-else>
+      <template v-else-if="!jointReadError && !sharedReadError">
         <p class="shared-hint">先指一个你们都在看的东西，共同事项从共同注意开始。</p>
         <div class="shared-actions">
           <input v-model="attentionDraft" class="shared-input" data-testid="joint-ref-input"
