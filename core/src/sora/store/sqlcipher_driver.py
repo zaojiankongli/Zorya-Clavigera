@@ -354,7 +354,12 @@ def adopt_converted_database(
             try:
                 _shutil.copy2(archived, live_path)
             except OSError:
-                pass
+                # 防御性回拷失败：调用方拿到的是「换库被拒」，但归档没能放回去
+                # 这件事它看不到，所以要留痕。
+                logger.warning(
+                    "sqlcipher: could not restore the archive after a refused swap",
+                    exc_info=True,
+                )
         result["reason"] = f"swap failed: {type(exc).__name__}"
         return result
 

@@ -19,6 +19,7 @@ store/db.py (ensure_needs_tables) and is shared with migration 0043.
 from __future__ import annotations
 
 import json
+import logging
 from typing import Any
 
 from sqlalchemy import text
@@ -31,6 +32,8 @@ from sora.presence.needs_vocab import (
     SIGNIFICANT_HIGH,
     SIGNIFICANT_LOW,
 )
+
+logger = logging.getLogger(__name__)
 
 
 def band_of(level: float) -> str:
@@ -112,7 +115,13 @@ class NeedsStore:
             if isinstance(ledger, list):
                 return ledger
         except ValueError:
-            pass
+            # 贡献账本读不出来时，下一次写入会从空账本重新开始：那段贡献史
+            # 静默消失，而趋势会凭新旧电平差照常算出来。
+            logger.warning(
+                "needs: contributor ledger for %r is unreadable; restarting it",
+                need_id,
+                exc_info=True,
+            )
         return []
 
     async def apply_event(
