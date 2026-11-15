@@ -73,6 +73,20 @@ def test_every_declared_activity_kind_has_a_mode() -> None:
     assert set(MODE_FOR_ACTIVITY) == set(ARTIFACT_KIND_FOR_ACTIVITY)
 
 
+
+
+def test_every_activity_kind_maps_to_a_registered_artifact_kind() -> None:
+    """规格 §4.1：活动要有真实产物，产物种类必须是登记过的那几种。"""
+
+    from sora.application.shared_project import DEFAULT_PROJECT_ARTIFACT_REGISTRY
+
+    assert set(ARTIFACT_KIND_FOR_ACTIVITY) == {"reading", "story", "memory_curation"}
+    for activity_kind, artifact_kind in ARTIFACT_KIND_FOR_ACTIVITY.items():
+        assert DEFAULT_PROJECT_ARTIFACT_REGISTRY.contains(artifact_kind), (
+            f"{activity_kind} 产出 {artifact_kind}，而它并不在产物种类登记里"
+        )
+
+
 def test_an_unregistered_kind_refuses_instead_of_defaulting() -> None:
     """A default is the lie this module exists to avoid."""
     with pytest.raises(UnknownActivityModeError):
