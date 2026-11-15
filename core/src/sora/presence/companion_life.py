@@ -36,6 +36,7 @@ already has.
 
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -46,6 +47,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.presence.life_day import insert_life_day_event_on
 from sora.store.db import ensure_companion_life_tables
+
+logger = logging.getLogger(__name__)
 
 OVERRIDE_KINDS: tuple[str, ...] = (
     "vacation",
@@ -208,6 +211,15 @@ class CompanionLifeStore:
         # a window that starts at 00:00 must not silently become 09:00.
         start_raw = _parse_hhmm(row["workday_start"])
         end_raw = _parse_hhmm(row["workday_end"])
+        if start_raw is None or end_raw is None:
+            # 存的作息读不出来时会退回 09:00–18:00：界面显示的是库里的原值，
+            # 她实际按默认窗口行事，两者不一致，必须说出来。
+            logger.warning(
+                "companion life: stored workday did not parse (%r - %r); "
+                "using the 09:00-18:00 default",
+                row["workday_start"],
+                row["workday_end"],
+            )
         start = start_raw if start_raw is not None else 540
         end = end_raw if end_raw is not None else 1080
         minute = now.hour * 60 + now.minute
@@ -221,6 +233,14 @@ class CompanionLifeStore:
         workday_exception = False
         if override in OVERRIDE_KINDS:
             until = _parse_iso(str(until_raw)) if until_raw else None
+            if until_raw and until is None:
+                # 截止时间读不出来会被当成「没有截止」：这个 override 于是永远
+                # 有效，而界面显示的是那段看不出来的原文。
+                logger.warning(
+                    "companion life: stored override deadline did not parse (%r); "
+                    "treating the override as open-ended",
+                    until_raw,
+                )
             if until is not None and until.tzinfo is None and now.tzinfo is not None:
                 # A naive stored until (hand-written file) compared against
                 # an aware probe: align sides so calendar comparison is true.
