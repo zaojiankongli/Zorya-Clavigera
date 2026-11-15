@@ -42,7 +42,13 @@ P-203 建了队列、三种状态、三条命令与一个读面，**但生产者
 - **只有两条规则**：她的一天、未完成的约定、被搁置的项目都还没有推导规则；
 - **没有「问过就不再问」的长期记忆**：`asked`/`dropped` 的行不会被 sweep 看到，所以同一件事**过一段时间会被再问一次**
   （去重只在 `open` 里生效）；
+  *（后续切片已补：`curiosity-reask-20261026.md`——已问过的行按 `REASK_DAYS = 7` 放弃重复，见
+  `presence/curiosity_producer.py`）*
 - **没有节流**：sweep 什么时候被调用、多久一次，本片没有定；`PAUSE_DAYS = 2` 是判断，不是量出来的；
+  *（后续切片已补：`curiosity-sweep-throttle-20261026.md`——`MIN_INTERVAL_MINUTES = 30`，
+  见 `presence/curiosity_sweep.py`）*
 - **`derived:*` 来源没有 UI 展示**：面板显示问题文本，不显示它从哪来；
+  *（后续切片已补：`curiosity-reason-20261027.md`——`curiosity.list` 每条带
+  `origin_reason`，`SettingsPanel.vue` 优先显示它，无来源时退回「你提的／她想到的」）*
 - **没有在真实运行的应用里看到一条被产出的问题**：旅程与 pytest 都是直接调 store/生产者；
 - 移动端与视觉没做。
