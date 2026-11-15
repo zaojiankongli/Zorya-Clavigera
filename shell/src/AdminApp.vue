@@ -22,6 +22,7 @@ import ProviderConfig from "./components/ProviderConfig.vue";
 import AudioSettings from "./components/AudioSettings.vue";
 import VaultPanel from "./components/VaultPanel.vue";
 import AutonomyPanel from "./components/AutonomyPanel.vue";
+import BroadcastStageSummary from "./admin/BroadcastStageSummary.vue";
 import AppearanceSettings from "./components/AppearanceSettings.vue";
 import CoPresencePanel from "./components/CoPresencePanel.vue";
 import InitiativesPanel from "./components/InitiativesPanel.vue";
@@ -321,6 +322,7 @@ const meta = computed(() => adminSectionMeta(active.value));
             <div class="admin-panel-block" data-admin-panel="CoPresencePanel">
               <CoPresencePanel :send="send" :authed="authed" />
             </div>
+            <BroadcastStageSummary :send="send" :authed="authed" />
           </template>
 
           <div v-else-if="active === 'appearance'" class="admin-panel-block" data-admin-panel="AppearanceSettings">
