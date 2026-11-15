@@ -345,8 +345,13 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   管理端页面，后者要一个真 WebView2 窗口由 `e2e_desktop_windows.py` 用 CDP 驱动。
   每一份 `*.e2e.mjs` 必须落在三类之一（走 `coreTarget.mjs`、前端替身、外驱），落不进
   就变红；负对照做过（把 `admin.e2e.mjs` 从那句表里删掉，新门如实变红）。
-  当前登记状况如实记下：18 个包装脚本里 16 个在性能目录中，`e2e_admin.py` 与
-  `e2e_desktop_windows.py` 只在手册里；要不要把前者登记进去仍是一个待决的产品决定。
+  登记状况：`e2e_admin.py` 已进性能目录（成员 `shell-admin-e2e`，`gates=True`、
+  `long_running=True`、期限 900s）并进 `verify_tree.JOURNEYS`——两次实测 8.0 s 与
+  8.3 s（21 条读数，含一次保存配置触发的 Core 重启与页面重连），与 busy 同一量级，
+  因此每次树验收都跑；`e2e_desktop_windows.py` 仍只在手册里（要真窗口与便携包）。
+  管理端面板那一批断言此前只在 opt-in 的性能组里，是这次分离最容易悄悄坏掉的一面。
+  项目 `AGENTS.md` 里「每个脚本都写了运行方式」的说法改成了实际被钉住的那句：
+  `verify_tree.py` 点名的脚本每份都写了运行方式，由 `tests/test_script_run_lines.py` 检查。
 - `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。

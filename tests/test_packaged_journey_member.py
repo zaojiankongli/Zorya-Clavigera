@@ -203,6 +203,11 @@ SHELL_MEMBERS_NOT_ON_THE_ARTIFACT: dict[str, str] = {
         "front-end only: vite + a stubbed bridge, measured still OK with a bogus"
         " SORA_E2E_CORE_EXE, so pointing it at the artifact would prove nothing"
     ),
+    "shell-admin-e2e": (
+        "its launcher starts Core from the source tree (python -m sora) and hands the"
+        " journey ADMIN_URL; SORA_E2E_CORE_EXE only reaches journeys that launch Core"
+        " themselves through coreTarget.mjs, so pointing it at the artifact is not wired"
+    ),
     "shell-visibility": (
         "measures the native float window, and pins the SOURCE Core on purpose"
         " (verify_shell_visibility.py sets SORA_CORE_CMD); the Core is not its subject"

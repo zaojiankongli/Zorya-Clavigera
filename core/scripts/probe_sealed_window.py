@@ -24,7 +24,6 @@ Run with: uv run python scripts/probe_sealed_window.py
 from __future__ import annotations
 
 import json
-import os
 import pathlib
 import shutil
 import sys
@@ -209,13 +208,12 @@ def main() -> int:
         db, marker = paths.db_path, paths.backups / PENDING_CONVERSION_FILE  # type: ignore[attr-defined]
         before = header(db)
 
-        # The probe's node child needs the password, and run_bounded derives the
-        # child environment from this process (it takes no env= argument).
-        os.environ["PROBE_PASSWORD"] = PASSWORD
+        # 密码经 env 传给 node 子进程：run_bounded 会把它叠加在本进程环境之上。
         result = run_bounded(
             [node, "e2e/sealed-window.probe.mjs", str(data_dir)],
             cwd=REPO / "shell",
             timeout_s=TIMEOUT_S,
+            env={"PROBE_PASSWORD": PASSWORD},
         )
         output = (result.stdout + result.stderr).strip()
         for line in output.splitlines():

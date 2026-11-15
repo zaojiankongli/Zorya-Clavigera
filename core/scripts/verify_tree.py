@@ -138,6 +138,12 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     # save() was not an error, the field simply was not there, or did not persist.
     # Measured ~25 s (real Core + vite + one browser page, 12 assertions).
     ("e2e_settings_form", [sys.executable, "scripts/e2e_settings_form.py"]),
+    # 分离之后管理端是单独的一页，由 Core 自己托管（/admin），所以这条旅程不需要
+    # Vite：Core 起好就能读。两次实测 8.0 s 与 8.3 s（21 条读数，含一次配置保存
+    # 触发的 Core 重启与页面重连），与 busy（8.3 s）同一量级，因此放进常规树验收
+    # 而不是 opt-in 组。管理端面板那一批断言此前只在 perf 目录里，是分离改造最
+    # 容易悄悄坏掉的一面。
+    ("e2e_admin", [sys.executable, "scripts/e2e_admin.py"]),
 ]
 
 #: Journey members that stay out of the tree, each with the reason. A journey that is not

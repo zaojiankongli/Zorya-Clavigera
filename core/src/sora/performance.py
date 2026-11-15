@@ -588,6 +588,20 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             True,
         ),
 
+        # 分离之后管理端是单独的一页（Core 托管 /admin），主窗只留聊天。这条旅程
+        # 覆盖那一页的真实读取：会话与八个分区、渠道/模型/记忆/自主的读数，以及
+        # 「保存配置 → Core 重启 → 页面自行重连」。Core 由 scripts/e2e_admin.py 监督，
+        # 因为它中途会被重启；浏览器与已构建的管理端包都是它的前置条件。
+        PerformanceSpec(
+            "shell-admin-e2e",
+            "e2e_admin.py",
+            "the admin page reads every section and reconnects after a config restart",
+            "shell",
+            True,
+            True,
+            timeout_s=900,
+        ),
+
         # P-167: the same journey, driven against the PACKAGED Core. P-166 gave every
         # journey one switch; nothing in the regular gate ever set it, so the binary a
         # person installs was exercised only by hand. Honest in both directions: with

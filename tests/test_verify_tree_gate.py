@@ -566,7 +566,9 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
         " is how the 15/10 slip happened"
     )
     # 13 -> 14: + e2e_settings_form.py (B1), the generated Provider settings form.
-    assert len(module.JOURNEYS) == 14
+    # 14 -> 15: + e2e_admin.py, the admin page Core serves at /admin. It was measured
+    # twice at 8.0 s and 8.3 s -- the same order as busy -- so it runs every round.
+    assert len(module.JOURNEYS) == 15
 
 
 def test_an_unknown_tier_cannot_fall_through_to_the_full_marker() -> None:

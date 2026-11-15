@@ -54,7 +54,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # 49 + first_audio.py (live-presence R0): the first-audio number did not
     # exist. first_token measures text only, so "she starts talking" had no
     # reading at all -- exactly the shape P-306 recorded for acceptance_smoke.
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 50
+    # 50 + e2e_admin.py: the admin page became its own page (Core serves /admin) and
+    # nothing in the catalogue read it. Two runs measured 8.0 s and 8.3 s, so it is
+    # also in verify_tree.JOURNEYS rather than only here.
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 51
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -79,6 +82,10 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         # failure mode was silent (a field missing from fill()/save() simply was
         # not there, or did not persist).
         "shell-settings-form-e2e",
+        # The admin page: eight sections read over the real Core, and a config save
+        # that restarts Core while the page reconnects. Core is supervised by its own
+        # launcher because the journey kills it on purpose mid-run.
+        "shell-admin-e2e",
         # The same journey against the PACKAGED Core (P-167). It skips honestly
         # (PERF_MEMBER_SKIPPED) when there is no artifact, and marks itself stale
         # when the artifact is older than the source.

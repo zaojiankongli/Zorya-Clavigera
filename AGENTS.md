@@ -44,7 +44,7 @@
 - `docs/`：设计与 compose 规格
 - `installer/`：NSIS 骨架
 
-命令写在脚本自己的文件头里：`core/scripts/*.py` 与 `scripts/*.py` 每个文件都写了运行方式，照那里跑。改壳或协议时至少跑 `scripts/shell_build.py`、`scripts/shell_lint.py`，以及对应的 `scripts/e2e_*.py`。
+命令写在脚本自己的文件头里：`verify_tree.py` 点名的那批脚本每份都写了运行方式（`tests/test_script_run_lines.py` 钉住），照那里跑。改壳或协议时至少跑 `scripts/shell_build.py`、`scripts/shell_lint.py`，以及对应的 `scripts/e2e_*.py`。
 
 ## 环境注意
 

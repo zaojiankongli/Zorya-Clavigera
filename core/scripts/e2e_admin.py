@@ -160,9 +160,11 @@ def main() -> int:
 
     print(result.stdout[-6000:])
     if result.timed_out:
+        # 超时是「跑了并且卡住了」，不是「没量到」：把它记成未量到会让一次挂起
+        # 在门列表里读成跳过。真实原因是那句挂起，报出来。
         print(f"旅程在 {JOURNEY_S}s 内没有结束；整棵进程树已停掉")
-        print("ADMIN_E2E_GATE_NOT_MEASURED")
-        return 2
+        print("ADMIN_E2E_GATE_FAILED")
+        return 1
     if result.stderr.strip():
         print(result.stderr[-2000:], file=sys.stderr)
     if result.returncode != 0:
