@@ -511,3 +511,29 @@ async def test_shell_keeps_the_stop_button_and_says_nothing_about_the_park() -> 
         "row.message.role === 'assistant' && row.message.status !== 'complete'"
         in chat_pane
     )
+
+async def test_a_bookkeeping_failure_does_not_fail_the_delivered_turn(
+    rig, events, caplog
+) -> None:
+    """网关簿记失败只记一条警告：回合已经投出去了，不能反过来把它报成失败。"""
+
+    import logging
+
+    conversations, life, engine = rig
+    out, emit = events
+    runs = RunController(conversations, OfflineModel(), emit=emit, companion_life=life)
+
+    class _BrokenGateway:
+        async def deliver_by_user_message(self, *args, **kwargs):  # noqa: ANN002, ANN003
+            raise RuntimeError("gateway storage down")
+
+    runs.attach_gateway_store(_BrokenGateway())
+    await life.set_override(kind="busy")
+    await runs.send(conversation_id=None, text="晚点再说")
+    await life.clear_override()
+
+    with caplog.at_level(logging.WARNING):
+        delivered = await runs.flush_deferred()
+    assert len(delivered) == 1, "簿记失败不该让这次投递消失"
+    await _settle(runs, delivered[0]["run_id"])
+    assert "bookkeeping failed" in caplog.text

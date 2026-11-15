@@ -652,8 +652,10 @@ class RunController:
         ``companion_life.reply_hold`` -- unless pacing turned the gate off
         (the e2e instant mode). Best-effort by design -- a full budget or a
         conversation whose turn is still in flight leaves its rows parked for
-        the next trigger. The delivery flip is transactional, so a row is
-        never answered twice.
+        the next trigger. The delivery flip is transactional *when it lands*, so
+        a flipped row is never answered twice; a bookkeeping failure after the
+        turn was sent leaves the rows parked and they can be answered again --
+        that is logged rather than failing the delivered turn.
         """
         if self._companion_life is None:
             return []
@@ -687,11 +689,20 @@ class RunController:
                     # reply that was just produced. Best-effort: a gateway
                     # bookkeeping failure must not fail a delivered turn.
                     if self._gateway_store is not None:
-                        await self._gateway_store.deliver_by_user_message(
-                            [row["id"] for row in batch],
-                            str(started.get("run_id") or ""),
-                            str(started.get("assistant_message_id") or ""),
-                        )
+                        try:
+                            await self._gateway_store.deliver_by_user_message(
+                                [row["id"] for row in batch],
+                                str(started.get("run_id") or ""),
+                                str(started.get("assistant_message_id") or ""),
+                            )
+                        except Exception:  # noqa: BLE001 - 簿记失败不能反过来否掉已投出的回合
+                            # 代价要写明：这些行仍是 deferred，下一次触发会再答一次。
+                            # 宁可重复一条、并留下警告，也不把一次真的投递报成失败。
+                            logger.warning(
+                                "deferred delivery bookkeeping failed; these rows stay "
+                                "deferred and may be answered again",
+                                exc_info=True,
+                            )
                 except ValueError as exc:  # budget gate: stays parked
                     logger.warning("deferred delivery skipped: %s", exc)
         return delivered
