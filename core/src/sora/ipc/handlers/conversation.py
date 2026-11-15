@@ -298,6 +298,8 @@ async def asset_get(ctx: Any, envelope: Envelope) -> Envelope:
     try:
         media_type = await ctx.conversations.media_type_for_object_key(key)
     except Exception:  # noqa: BLE001 - 元数据读不出时按通用字节流回，不掀翻已读成功的图
+        # 字节已经读到了，但类型丢了：壳拿到 octet-stream 时很多平台上渲染不出图片。
+        logger.warning("asset.get: media type read failed; serving as octet-stream", exc_info=True)
         media_type = None
     return make_conversation_event(
         "asset.state",

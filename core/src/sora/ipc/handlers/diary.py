@@ -8,9 +8,12 @@ the UI asks for.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
 
 from sora.protocol import CommandType, Envelope, make_conversation_event, make_error
+
+logger = logging.getLogger(__name__)
 
 
 async def diary_today(ctx: Any, envelope: Envelope) -> Envelope:
@@ -57,6 +60,9 @@ async def diary_write(ctx: Any, envelope: Envelope) -> Envelope:
     try:
         entry = await writer.maybe_write()
     except Exception as exc:  # noqa: BLE001 - a page nobody asked for is not a failure
+        # 这一条是用户刚刚点的「现在写」，失败要能追；返回的错误码让壳说中文，
+        # 原文留作技术细节。
+        logger.warning("diary: requested page write failed", exc_info=True)
         return make_error("diary_error", str(exc))
     return make_conversation_event(
         "diary.state",
