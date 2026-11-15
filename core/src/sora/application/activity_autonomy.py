@@ -286,6 +286,7 @@ async def work_is_pending(initiatives: Any | None) -> bool | None:
     try:
         return len(await initiatives.list_proposed(limit=1)) > 0
     except Exception:  # noqa: BLE001 - a diagnostic must not raise
+        logger.warning("autonomy: proposed-offer probe failed", exc_info=True)
         return None
 
 

@@ -869,6 +869,11 @@ class ActivityStepService:
                 {"step": snapshot.to_dict(), "terminal": True},
             )
         except Exception:  # noqa: BLE001 - a broken listener must not fail the step
+            logger.warning(
+                "step state broadcast failed",
+                extra={"step_id": snapshot.step_id},
+                exc_info=True,
+            )
             return
 
     async def _announce(self, snapshot: StepSnapshot) -> None:
