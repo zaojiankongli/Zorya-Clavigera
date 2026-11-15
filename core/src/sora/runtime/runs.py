@@ -990,7 +990,7 @@ class RunController:
         try:
             await self._budget.settle(attempt_id=attempt_id, usage=settle_usage)
         except Exception:  # noqa: BLE001 - ledger failure must not fail a delivered turn
-            pass
+            logger.warning("budget: settle failed; ledger row stays reserved", exc_info=True)
 
     async def _mark_chat_request_unknown(self, attempt_id: str | None) -> None:
         """Hold the reservation when a dispatched call's outcome is unknown."""
@@ -1000,7 +1000,7 @@ class RunController:
         try:
             await self._budget.mark_unknown(attempt_id=attempt_id)
         except Exception:  # noqa: BLE001
-            pass
+            logger.warning("budget: mark-unknown failed; ledger row stays reserved", exc_info=True)
 
     async def _release_chat_request(self, attempt_id: str | None) -> None:
         """Give the reservation back when nothing was dispatched."""
@@ -1010,7 +1010,7 @@ class RunController:
         try:
             await self._budget.release(attempt_id=attempt_id)
         except Exception:  # noqa: BLE001
-            pass
+            logger.warning("budget: release failed; ledger row stays reserved", exc_info=True)
 
     async def _send(
         self,
@@ -1352,7 +1352,9 @@ class RunController:
                     try:
                         await self._initiatives.preempt_pending()
                     except Exception:
-                        pass
+                        logger.warning(
+                            "initiatives: preempt pending failed", exc_info=True
+                        )
                 if self._step_coordinator is not None:
                     # B4.3: the same event withdraws permission for work already
                     # in flight. Bumping the epoch does not cancel the network
@@ -1362,7 +1364,9 @@ class RunController:
                     try:
                         await self._step_coordinator.invalidate(reason="user_turn")
                     except Exception:
-                        pass
+                        logger.warning(
+                            "steps: invalidate on user turn failed", exc_info=True
+                        )
         except asyncio.CancelledError:
             self._publish_timing_trace(timing, "cancelled")
             await self._release_chat_request(budget_attempt)
@@ -3428,14 +3432,14 @@ class RunController:
                 if result:
                     await self._emit("emotion.updated", result)
             except Exception:
-                pass
+                logger.warning("owner write failed: emotion", exc_info=True)
         if self._relationship is not None:
             try:
                 rel = await self._relationship.ingest_user_signal(content)
                 if rel:
                     await self._emit("relationship.updated", {"trust": rel["trust"]})
             except Exception:
-                pass
+                logger.warning("owner write failed: relationship", exc_info=True)
         if self._culture is not None:
             try:
                 from sora.inner.culture import SharedCultureStore
@@ -3447,7 +3451,7 @@ class RunController:
                     await self._culture.note_use(text_in=content, by_her=False)
                     await self._emit("culture.updated", {"meme": meme})
             except Exception:
-                pass
+                logger.warning("owner write failed: culture", exc_info=True)
         if self._world is not None:
             try:
                 topic = self._world.extract_interest(content, accepted_facts=accepted_facts)
@@ -3455,7 +3459,7 @@ class RunController:
                     await self._world.add_interest(topic)
                     await self._emit("world.updated", {"interest": topic})
             except Exception:
-                pass
+                logger.warning("owner write failed: world", exc_info=True)
         if self._care is not None:
             try:
                 topic = self._care.extract_sensitive(content)
@@ -3463,7 +3467,7 @@ class RunController:
                     await self._care.add_preference(topic=topic, preference=f"用户对{topic}敏感")
                     await self._emit("care.updated", {"topic": topic})
             except Exception:
-                pass
+                logger.warning("owner write failed: care", exc_info=True)
 
     async def _capture_her_private_thought(self, text: str) -> None:
         """Her own words that hold something back become her private space.
