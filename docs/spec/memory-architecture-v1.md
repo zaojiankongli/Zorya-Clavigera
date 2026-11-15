@@ -822,6 +822,7 @@ M2 不需要一次实现全部高级机制，但数据契约从一开始兼容�
 自我叙事、复杂程序学习和长期主题聚类在后续阶段增加，
 但不能用无来源的每日摘要暂时代替它们。
 
+
 ## 21. 参考基础
 
 - [Generative Agents](https://arxiv.org/abs/2304.03442)
@@ -835,3 +836,22 @@ M2 不需要一次实现全部高级机制，但数据契约从一开始兼容�
 - [The Self-Memory System](https://doi.org/10.1037/0033-295X.107.2.261)
 - [Emotional Arousal and Memory Consolidation](https://doi.org/10.1146/annurev.neuro.27.070203.144157)
 - [Memory Reconsolidation](https://doi.org/10.1038/35021052)
+
+## 22. 落地现状与未实现项（2026-11-15 复核）
+
+这一节只记录实现与本文之间的差距，不改动上面的设计。
+
+**§8.3 派生记忆的字段**：落地的是 `supporting_evidence`（`reflections.evidence_json`）、
+`created_at` 与 `confidence`。**没有落地**的是 `opposing_evidence`、`derivation_model/profile`、
+`derivation_prompt_version`、`review_after` 四个——一条派生的稳定偏好记不下「反面的证据是什么」
+「由哪个模型与哪版提示词推出来」「什么时候该重新审视」。
+
+**§9 的七种冲突分类**：落地的是 `SUPERSEDE`（`status='superseded'` + `superseded_by`）、
+`RETRACT`（`retract_assertion`，无替代行）与「同一槽位重述」（`revision` 自增）。
+`REINFORCE`／`REFINE`／`CONTRADICT`／`NOOP` 没有各自的类型：前两者表现为重述，
+`CONTRADICT` 目前落到 `SUPERSEDED`（代码里注释说明「opposite-predicate 才算矛盾」，
+且置信度更高的一方胜出），`NOOP` 表现为不写入。
+
+**§9 的时间有效性示例**（旧事实 `valid_to`、新事实 `valid_from`）：`assertions` 有 `occurred_at`
+与 `updated_at`，但没有成对的 `valid_from`/`valid_to`。当前用「退役 + 新行」表达同一件事，
+问「过去」时靠 `occurred_at` 区分。这层差异需要在使用中确认是否够用。
