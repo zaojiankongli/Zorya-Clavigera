@@ -208,3 +208,45 @@ async def test_inspect_is_read_only(paths) -> None:
 
 async def test_inspect_missing_backup(paths) -> None:
     assert open_backup_read_only(paths, "missing")["ok"] is False
+
+async def _backup_with_unreadable_epoch(paths):
+    """一条读不出数字的 epoch：换库之后账那一步必然转不动。"""
+
+    engine = await create_engine(paths.db_path)
+    try:
+        await LineageRegistry(engine).ensure()
+    finally:
+        await dispose_engine(engine)
+    conn = sqlite3.connect(str(paths.db_path))
+    try:
+        conn.execute(
+            "UPDATE app_meta SET value = 'not-a-number' "
+            "WHERE key = 'lineage.writer_epoch'"
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return create_backup(paths)
+
+
+async def test_an_unrotatable_epoch_does_not_report_the_restore_as_failed(paths) -> None:
+    """换库已经完成时，账面上的 epoch 转不动不该把还原说成失败。"""
+
+    res = await _backup_with_unreadable_epoch(paths)
+    out = restore_backup(paths, res["backup_id"])
+    assert out["restored"] is True, "换库完成了，不能报失败"
+    assert out["epoch_rotated"] is False
+    assert "writer epoch not rotated" in (out["warning"] or "")
+    assert paths.db_path.exists()
+
+
+async def test_pending_restore_with_an_unrotatable_epoch_still_completes(paths) -> None:
+    """开机那条路也不能因为账转不动就崩：还原完成，标记消费掉。"""
+
+    res = await _backup_with_unreadable_epoch(paths)
+    stage_restore(paths, res["backup_id"], confirm_overwrite=True)
+    out = apply_pending_restore(paths)
+    assert out is not None
+    assert out["result"]["restored"] is True
+    assert out["result"]["epoch_rotated"] is False
+    assert not (paths.backups / "pending-restore.json").exists(), "标记没有消费掉"

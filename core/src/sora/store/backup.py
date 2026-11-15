@@ -741,12 +741,21 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
         # any rollback pack are the user's data and stay untouched.
         tmp.unlink(missing_ok=True)
 
-    _rotate_writer_epoch_after_restore(paths, backup_id)
+    # 数据已经换好了：epoch 是账面上的事，它失败不该把「还原成功」说成失败——
+    # 那会让用户重试一个已经完成的还原，而他的旧库已经被归档成 rollback。
+    epoch_note: str | None = None
+    try:
+        _rotate_writer_epoch_after_restore(paths, backup_id)
+    except Exception:  # noqa: BLE001 - 换库已落定，账这一步失败只降级为提示
+        logger.warning("writer epoch could not be rotated after restore", exc_info=True)
+        epoch_note = "writer epoch not rotated; an old copy may still look current"
     return {
         "restored": True,
         "backup_id": backup_id,
         "rollback_dir": str(rollback_dir) if rollback_dir else None,
         "manifest_created_at": manifest.get("created_at"),
+        "epoch_rotated": epoch_note is None,
+        "warning": epoch_note,
     }
 
 
