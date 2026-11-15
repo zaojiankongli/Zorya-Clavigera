@@ -2,6 +2,7 @@
 import { onMounted, ref, watch } from "vue";
 import { Coffee, Eye, Moon, RefreshCw, X } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // 11.8: explicit quiet-coexistence modes. The mode lives in Core; focus mode
 // holds proactive candidates there, so exiting is a Core decision too.
@@ -38,7 +39,7 @@ async function refresh() {
     const reply = await props.send("copresence.status", {}, ["copresence.state"]);
     active.value = (reply.payload.session as CoPresenceSession | null) ?? null;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
 }
 
@@ -53,7 +54,7 @@ async function start(mode: string) {
     );
     active.value = (reply.payload.session as CoPresenceSession) ?? null;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -66,7 +67,7 @@ async function exitMode() {
     await props.send("copresence.end", { reason: "user_exit" }, ["copresence.state"]);
     active.value = null;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -132,7 +133,7 @@ async function proposeJoint() {
     await refreshJoint();
     await refreshShared();
   } catch (cause) {
-    sharedError.value = String(cause);
+    sharedError.value = errorSentence(cause);
   } finally {
     sharedBusy.value = false;
   }
@@ -158,7 +159,7 @@ async function startShared() {
     );
     shared.value = reply.payload.activity as SharedActivity;
   } catch (cause) {
-    sharedError.value = String(cause);
+    sharedError.value = errorSentence(cause);
   } finally {
     sharedBusy.value = false;
   }
@@ -178,7 +179,7 @@ async function contributeStep() {
     shared.value = reply.payload.activity as SharedActivity;
     stepDraft.value = "";
   } catch (cause) {
-    sharedError.value = String(cause);
+    sharedError.value = errorSentence(cause);
   } finally {
     sharedBusy.value = false;
   }
@@ -196,7 +197,7 @@ async function pauseShared() {
     );
     shared.value = reply.payload.activity as SharedActivity;
   } catch (cause) {
-    sharedError.value = String(cause);
+    sharedError.value = errorSentence(cause);
   } finally {
     sharedBusy.value = false;
   }
@@ -214,7 +215,7 @@ async function resumeShared() {
     );
     shared.value = reply.payload.activity as SharedActivity;
   } catch (cause) {
-    sharedError.value = String(cause);
+    sharedError.value = errorSentence(cause);
   } finally {
     sharedBusy.value = false;
   }

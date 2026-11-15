@@ -2,7 +2,7 @@
 import { computed, ref, watch } from "vue";
 import { Monitor, ArrowUpRight, RotateCw, Palette, PanelLeftClose, PanelLeftOpen, LockOpen, Cast, Settings2 } from "@lucide/vue";
 import { toggleOverlayWindow } from "./stream/overlayWindow";
-import { describeTechnicalFailure } from "./lib/userFacingError";
+import { describeTechnicalFailure, errorSentence } from "./lib/userFacingError";
 import { openAdminPage as openAdminPageInBrowser } from "./lib/systemBrowser";
 import PresenceScene from "./components/PresenceScene.vue";
 import GoalCard from "./components/GoalCard.vue";
@@ -117,7 +117,7 @@ async function submitUnlock() {
   } catch (cause) {
     // Wrong credentials fail closed in Core; the vault file is untouched, so the screen
     // stays up and says so in place instead of dropping the user into a half-built app.
-    unlockError.value = String(cause);
+    unlockError.value = errorSentence(cause);
   } finally {
     unlockBusy.value = false;
   }
@@ -148,8 +148,17 @@ const title = "和早空在一起";
 const responding = computed(() => !!activeRunId.value);
 
 function navigate(id: string) {
-  // PresenceScene 仍会发来旧的视图名；交互端只认 chat，其余一律收敛到相伴。
-  view.value = id === "chat" ? id : "chat";
+  // 共处与记忆这两块面板都在管理端：在场页的两个入口把人送到对应分区，
+  // 不再落进「收敛到相伴」而变成点了没反应的按钮。
+  if (id === "copresence") {
+    void openAdminPage("broadcast");
+    return;
+  }
+  if (id === "memory") {
+    void openAdminPage("memory");
+    return;
+  }
+  view.value = "chat";
   void refreshHerFocus();
   if (authed.value) void refreshConversations();
 }

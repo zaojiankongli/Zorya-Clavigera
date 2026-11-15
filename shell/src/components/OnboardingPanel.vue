@@ -3,6 +3,7 @@ import { computed, ref } from "vue";
 import { ArrowRight, LockKeyhole } from "@lucide/vue";
 import type { Onboarding } from "../composables/useCompanion";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 const props = defineProps<{ onboarding: Onboarding; send: SendFn }>();
 const mode = ref("convenience"), password = ref(""), nickname = ref(""), error = ref("");
 const busy = ref(false);
@@ -17,7 +18,7 @@ async function next(skip = false) {
       // 「跳过」看起来什么都没发生。
       await props.send("onboarding.ack_capabilities");
     } else await props.send("onboarding.complete");
-  } catch (e) { error.value = String(e); } finally { busy.value = false; }
+  } catch (e) { error.value = errorSentence(e); } finally { busy.value = false; }
 }
 </script>
 <template>

@@ -25,6 +25,6 @@ def test_the_wizard_shows_failures_and_disables_buttons_while_busy() -> None:
 
     panel = PANEL.read_text(encoding="utf-8")
     assert 'v-if="error" class="error" role="alert"' in panel
-    assert "error.value = String(e)" in panel
+    assert "error.value = errorSentence(e)" in panel
     assert panel.count(':disabled="busy') >= 3
     assert "step.value" in panel, "步骤由快照推出来，不在本地递增"

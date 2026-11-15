@@ -2,6 +2,7 @@
 import { computed, onMounted, ref, watch } from "vue";
 import { Lock, LockOpen, ShieldCheck } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
+import { errorSentence } from "../lib/userFacingError";
 
 // 11.6: the shell's manual lock entry. Lock/unlock are Core decisions
 // (`vault.lock` / `vault.unlock`); the page only shows the returned status.
@@ -110,7 +111,7 @@ async function refresh() {
     const reply = await props.send("vault.status", {}, ["vault.state"]);
     status.value = reply.payload as unknown as VaultStatus;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
 }
 
@@ -121,7 +122,7 @@ async function lock() {
     const reply = await props.send("vault.lock", { reason: "manual" }, ["vault.state"]);
     status.value = reply.payload as unknown as VaultStatus;
   } catch (cause) {
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -141,7 +142,7 @@ async function unlock() {
     password.value = "";
   } catch (cause) {
     // Wrong credentials fail closed in Core; the vault file is untouched.
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }
@@ -188,7 +189,7 @@ function stageConversion() {
       busy.value = false;
       await refresh();
     } catch (cause) {
-      error.value = String(cause);
+      error.value = errorSentence(cause);
     } finally {
       busy.value = false;
     }
@@ -260,7 +261,7 @@ async function rekeyVault() {
   } catch (cause) {
     // A wrong current password, or a rotation Core refused: its sentence is the
     // one the person needs, and the vault file is untouched.
-    rekeyError.value = String(cause);
+    rekeyError.value = errorSentence(cause);
   } finally {
     busy.value = false;
   }

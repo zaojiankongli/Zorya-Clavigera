@@ -303,10 +303,18 @@ try {
   // Without a thread picker there are four controls and they must share ONE line:
   // a wrapped label is the failure the screenshot showed.
   if (!mobileRow.hasPicker) {
-    const tops = mobileRow.kids.map((k) => k.top);
+    // 说明行（composer-status，例如「未配置语音识别」）是声明的第二行：
+    // 「发送键与说明行在第二行」。所以这一行要共线的，是说明行上方的那几个按钮；
+    // 说明行在场时发送键属于第二行，不参与这条比较。
+    const caption = mobileRow.kids.some((k) => k.label.startsWith('composer-status'));
+    const firstLine = mobileRow.kids.filter(
+      (k) => !k.label.startsWith('composer-status')
+        && !(caption && k.label.startsWith('icon-button primary')),
+    );
+    const tops = firstLine.map((k) => k.top);
     if (Math.max(...tops) - Math.min(...tops) > 8) {
       throw new Error('composer controls are not on one line at 390px: '
-        + JSON.stringify(mobileRow.kids));
+        + JSON.stringify(firstLine));
     }
     const tall = mobileRow.kids.filter((k) => k.h > 60);
     if (tall.length) {
