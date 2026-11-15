@@ -6,7 +6,7 @@
 // 用法：ADMIN_URL=http://127.0.0.1:<port> ADMIN_DATA_ROOT=<根目录> node e2e/admin.e2e.mjs
 //
 // ADMIN_DATA_ROOT 是「根目录」，里面同时有 `config/` 与数据目录；它对应 Core 的
-// SORA_DATA_ROOT。把 Core 的数据目录指到 `<根>/data` 启动时，配置落在
+// SORA_DATA_ROOT。把 Core 的数据目录指到 `<根>/data` 启动时，配置写到
 // `<根>/config/`，与数据目录同级——把这里指向 `<根>/data` 会读不到刚保存的文件。
 // 想一次跑完整趟（含「重启后自行重连」）用 `core/scripts/e2e_admin.py`：它负责
 // 起 Core 并在重启后拉起来。
@@ -198,7 +198,7 @@ try {
   // OBS WebSocket 地址（无 visible_when）。找不到就让断言失败，不退回随便一个 input。
   const marker = "ws://127.0.0.1:59999";
   const target = page.locator("[data-admin-panel='ProviderConfig'] input[aria-label='OBS WebSocket 地址']");
-  // 等这一只元素本身出现，而不是先数一次输入框：面板重挂时字段是异步渲染的，
+  // 等这一只元素本身出现，不先数一次输入框：面板重挂时字段是异步渲染的，
   // 瞬时的 count 会把「还没画出来」当成「没有这一行」（实测在这台机器上会闪）。
   await target.waitFor({ timeout: 15000 });
   await target.fill(marker);

@@ -223,7 +223,7 @@ async function main() {
   const vitePort = await pickFreePort();
   // 直接用 node 起 vite，不经 pnpm：这台机器上 pnpm 只以 corepack 形式存在，
   // 裸名 spawn 在某次运行里就是「就绪探测 60 秒后超时」的全部原因。地址写
-  // 127.0.0.1 而不是 localhost：Windows 上 localhost 会先解析到 ::1，而这里
+  // 地址写 127.0.0.1：Windows 上 localhost 会先解析到 ::1，而这里
   // 监听的是 IPv4。
   const vite = spawn(
     process.execPath,

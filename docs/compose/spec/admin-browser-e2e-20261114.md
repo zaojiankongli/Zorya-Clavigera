@@ -288,7 +288,7 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   步骤改在那一页点。`life-project.e2e.mjs` 已按这个形状改完，2026-11-15 真跑全过：
   `LIFE_PROJECT_E2E_OK`，17 步。中途暴露的是一处顺序问题——候选由步骤成功后的
   观察者在广播**之后**写入（`_announce`: `publish` → `_observe_success`），而壳收到
-  广播才读一次 `reflection.candidates`，那一次读会早于候选落库，复查面板于是 30 秒
+  广播才读一次 `reflection.candidates`，那一次读会早于候选写进数据库，复查面板于是 30 秒
   没有候选。现在观察者先写、广播后发（`tests/test_activity_step_checkpoint.py` 的
   CP-12 用负对照钉住：换回旧顺序那道门会红）。
   `memory.e2e.mjs` 同样改完并真跑全过：`MEMORY_UI_E2E_OK`（记忆搜索与来源查看、
@@ -304,7 +304,7 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   请求的应答，不订阅就永远停在加载时的那份）、检索的上下文按命中自带的对话取，
   拿不到 jumpToMessage 的界面不再渲染「跳到对话」。主窗 390px 的「页脚压在输入框上」
   也一并修好：语音行的长句在窄屏换成短句（三行折成一行的代价是 38px），输入框与
-  语音行之间的间隔在窄屏收一半——两者合起来，输入框底边正好落在对话区底边（724），
+  语音行之间的间隔在窄屏收一半——两者合起来，输入框底边正好对齐对话区底边（724），
   页脚回到它下面。
 - 曾被列进上面这份清单、但本次核对没有驱动那些视图的两个旅程，2026-11-15 复跑：
   `goal.e2e.mjs` → `GOAL_UI_E2E_OK`（12 步），`model-failure.e2e.mjs` →
@@ -340,10 +340,10 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   全大写记号、且紧跟退出码 2，读法读不出来或退出码不对都变红。
 - 分类完整性：`tests/test_packaged_journey_member.py` 里那条机械规则（「旅程是否
   import `coreTarget.mjs`」）此前对不 import 的旅程是静默豁免——`admin.e2e.mjs` 与
-  `desktopWindows.e2e.mjs` 都落在这个洞里。现在多一张「外驱」表，写明它们的 Core 由谁
+  `desktopWindows.e2e.mjs` 都属于这一类。现在多一张「外驱」表，写明它们的 Core 由谁
   提供：前者由 `core/scripts/e2e_admin.py` 的监督进程起一个受管的 Core 并托管已构建的
   管理端页面，后者要一个真 WebView2 窗口由 `e2e_desktop_windows.py` 用 CDP 驱动。
-  每一份 `*.e2e.mjs` 必须落在三类之一（走 `coreTarget.mjs`、前端替身、外驱），落不进
+  每一份 `*.e2e.mjs` 必须属于三类之一（走 `coreTarget.mjs`、前端替身、外驱），归不进
   就变红；负对照做过（把 `admin.e2e.mjs` 从那句表里删掉，新门如实变红）。
   登记状况：`e2e_admin.py` 已进性能目录（成员 `shell-admin-e2e`，`gates=True`、
   `long_running=True`、期限 900s）并进 `verify_tree.JOURNEYS`——两次实测 8.0 s 与
@@ -361,7 +361,7 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   来源。`SettingsPanel` 的记忆半块也接进来了（`admin/useAdminMemory.ts`：用户事实与
   好奇心全走请求）。设置半块（工具批准、身份历史、诊断）也接上了：待批准清单改由
   Core 的新命令 `tool.approvals` 读出（回包沿用 `tool.result`，与 `tool.manifest` 同一
-  形状）——审批属于工具运行时而不是某一条连接，所以问清单比补事件通道更直接；
+  形状）——审批归工具运行时管，与某一条连接无关，所以问清单比补事件通道更直接；
   「最近工具结果 / 最近打开的链接」是连接内的观察，管理端挂载时如实不显示
   （`show-tool-observations=false`）。
 - `desktopWindows.e2e.mjs` 会真的开出三扇窗口并写一份本地数据根，跑完不自动关窗；

@@ -24,7 +24,7 @@ def test_neither_data_layer_invents_a_verdict_when_arbitration_fails() -> None:
             f"{path.name} 在裁定读不到时又写了一条编造的判决"
         )
         assert "initiative.arbitrate 的应答缺少裁定" in source, (
-            f"{path.name} 必须校验裁定的两个字段，而不是接受任意形状"
+            f"{path.name} 必须校验裁定的两个字段；接受任意形状就无从判断"
         )
 
 

@@ -86,7 +86,7 @@ def test_every_direct_boundary_goes_through_the_helper() -> None:
     # useCompanion 的 send() 拒绝时带的就是中文句子（describeCoreError），所以那里
     # 用 errorSentence 取 message（String(error) 会带上英文的 "Error: " 前缀）。
     # 直接 invoke 与载荷字段那几条才需要一句自己的中文，因此这里断言那四句在，
-    # 而不是断言某种写法不出现。
+    # 不假设某种写法不出现。
     companion = _read("src/composables/useCompanion.ts")
     for sentence in (
         "读取 Core 状态失败",

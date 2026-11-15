@@ -105,7 +105,7 @@ export function createAdminBridge(): AdminBridge {
     if (closed || reconnectAttempts >= RECONNECT_ATTEMPTS) return;
     reconnectAttempts += 1;
     window.setTimeout(() => {
-      // 定时器可能排在关闭之后：那时再去取会话只会在已经拆掉的页面上写一条错误。
+      // 定时器可能排在关闭之后：那时再去取会话只会在已经关闭的页面上写一条错误。
       if (closed) return;
       sessionReady = connect();
     }, RECONNECT_DELAY_MS);

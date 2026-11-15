@@ -61,7 +61,7 @@ export function useAdminInitiatives(
 
   async function arbitrate(list: InitiativeCandidate[]): Promise<void> {
     // 与主窗同规：裁定的两个字段都由 Core 给，读不到就抛给 refresh 的 catch 报
-    // 「主动提议读取失败」，而不是替 Core 编一条「暂不出现」。
+    // 「主动提议读取失败」；替 Core 编一条「暂不出现」是不允许的。
     const next: Record<string, InitiativeVerdict> = {};
     for (const candidate of list) {
       const payload = await request("initiative.arbitrate", {
@@ -148,7 +148,7 @@ export function useAdminInitiatives(
       const next = { ...verdicts.value };
       delete next[candidateId];
       verdicts.value = next;
-      // 重读而不是本地删一行：决定过的提议来自 Core，本地删掉会让面板对
+      // 重读之后才写回：决定过的提议来自 Core，本地删一行会让面板对
       // 刚做出的决定没有任何痕迹。
       await refresh();
     } catch (cause) {

@@ -177,7 +177,7 @@ async def tool_approvals(ctx: Any, _envelope: Envelope) -> Envelope:
 
     待批准状态属于工具运行时，不属于某一条连接：发起回合的窗口和正在看的
     窗口可能是两扇（管理端就是这种情况）。回包沿用 `tool.result`——与
-    `tool.manifest` 一样，是一次「读出来」而不是一次执行。
+    `tool.manifest` 一样，只做读取，不执行。
     """
 
     if ctx.tools is None:

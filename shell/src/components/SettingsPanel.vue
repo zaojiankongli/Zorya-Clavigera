@@ -61,7 +61,7 @@ const props = defineProps<{
   approve: (operationId: string) => Promise<unknown>;
   reject: (operationId: string) => Promise<unknown>;
   // 「最近一次工具结果」与「最近打开的链接」是连接内的观察：只有跑回合的那扇
-  // 窗看得到。管理端拿不到，就如实不显示，而不是显示一句「还没有」。
+  // 窗看得到。管理端拿不到就如实不显示；显示「还没有」是一句凭空的读数。
   showToolObservations?: boolean;
 }>();
 

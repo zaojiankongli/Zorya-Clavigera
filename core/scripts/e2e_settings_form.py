@@ -48,7 +48,7 @@ def main() -> int:
 
     # `find_node` 返回的是一份确实存在的可执行文件（PATH、SORA_NODE，或本机
     # nvm/Program Files 里的 node.exe），所以这里不再需要捕获 Popen 的
-    # FileNotFoundError：找不到就是「没量到」，如实报出来而不是算失败。
+    # FileNotFoundError：找不到就是「没量到」，如实报出来，不算失败。
     node = find_node()
     if node is None:
         print("node is not available; the settings-form journey needs it")
