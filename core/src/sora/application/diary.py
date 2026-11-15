@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import re
 import uuid
 from datetime import UTC, datetime
@@ -33,6 +34,8 @@ from typing import Any
 from sqlalchemy import text
 
 from sora.store.db import ensure_diary_tables
+
+logger = logging.getLogger(__name__)
 
 #: The ruler's three hard requirements, verbatim in spirit (diary-samples.md).
 DIARY_RULES = (
@@ -337,6 +340,7 @@ class DiaryWriter:
             try:
                 events = await self._life_day.today(now, limit=8)
             except Exception:  # noqa: BLE001 - a broken read means no record today
+                logger.warning("diary: life day read failed; no record today", exc_info=True)
                 return None
         summary = [
             str(event.get("summary") or "").strip()
@@ -365,6 +369,10 @@ class DiaryWriter:
             try:
                 total = await self._life_day.count_today(now) + len(reflections)
             except Exception:  # noqa: BLE001 - an unknown total is reported as unknown
+                logger.warning(
+                    "diary: event count read failed; total shown as the slice",
+                    exc_info=True,
+                )
                 total = len(summary)
         content = "今天记下的事：\n" + "\n".join(f"· {line[:120]}" for line in summary)
         if total > len(summary):
@@ -396,6 +404,9 @@ class DiaryWriter:
         try:
             rows = await self._reflection.list_active(limit=8)
         except Exception:  # noqa: BLE001 -附加素材读不到就不引用
+            logger.warning(
+                "diary: reflection read failed; no material from thoughts", exc_info=True
+            )
             return []
         day = self._store.day_of(now)
         today_rows: list[dict[str, Any]] = []
@@ -423,6 +434,7 @@ class DiaryWriter:
             try:
                 events = await self._life_day.today(now, limit=8)
             except Exception:  # noqa: BLE001 - a broken read means no diary today
+                logger.warning("diary: life day read failed; no diary today", exc_info=True)
                 return None
         reflections = await self._reflections_today(now)
         if not events and not reflections:
@@ -433,6 +445,9 @@ class DiaryWriter:
                 view = await self._relationship.relationship()
                 stage = str(view.get("stage") or "—")
             except Exception:  # noqa: BLE001 - stage is a tag, not the entry
+                logger.warning(
+                    "diary: relationship stage read failed; tag left empty", exc_info=True
+                )
                 stage = "—"
         mood: dict[str, Any] | None = None
         if self._emotion is not None:
@@ -447,6 +462,7 @@ class DiaryWriter:
 
                 mood = mood_if_current(await self._emotion.current_mood())
             except Exception:  # noqa: BLE001 - mood is a tag, not the entry
+                logger.warning("diary: mood read failed; tag left empty", exc_info=True)
                 mood = None
         lines = []
         if events:
@@ -525,6 +541,7 @@ class DiaryWriter:
                     if getattr(chunk, "text", None):
                         parts.append(str(chunk.text))
         except Exception:  # noqa: BLE001 - a failed generation is not a broken day
+            logger.warning("diary: model generation failed; no page today", exc_info=True)
             return None
         content = "".join(parts).strip()
         if not content:
