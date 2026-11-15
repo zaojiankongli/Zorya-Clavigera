@@ -1746,6 +1746,9 @@ async def assemble_runtime(
                             owner="companion"
                         )
                     except Exception:  # noqa: BLE001 - a broken read means no questions
+                        logger.warning(
+                            "snapshot: companion questions read failed", exc_info=True
+                        )
                         snapshot["life"]["questions"] = []
                 # The creations she has not finished (P-56): the same drafts her
                 # private space holds, read back for the card. The snapshot is
@@ -1757,6 +1760,9 @@ async def assemble_runtime(
                     try:
                         snapshot["life"]["impulses"] = await inner.creative_impulses()
                     except Exception:  # noqa: BLE001 - a broken read means no impulses
+                        logger.warning(
+                            "snapshot: companion impulses read failed", exc_info=True
+                        )
                         snapshot["life"]["impulses"] = []
             if ctx.relationship is not None:
                 rel = await ctx.relationship.relationship()

@@ -11,7 +11,10 @@ registry (which spec runs, at what priority) is untouched by this move.
 
 from __future__ import annotations
 
+import logging
 from typing import Any
+
+logger = logging.getLogger(__name__)
 
 
 async def self_life(companion_life: Any, _user_text: str) -> str | None:
@@ -31,6 +34,7 @@ async def self_life(companion_life: Any, _user_text: str) -> str | None:
             phase = await companion_life.derive_life_state(_dt.now().astimezone())
             line = f"当前生活状态：{phase.summary}。"
         except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+            logger.warning("contributor self_life: life state read failed", exc_info=True)
             line = None
     if line is None:
         return SELF_LIFE_TEXT
@@ -69,6 +73,7 @@ async def energy_load(energy: Any, _user_text: str) -> str | None:
     try:
         view = await energy.load_view()
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     line = _load_line(view)
     if line is None:
@@ -106,6 +111,7 @@ async def mood(emotion: Any, _user_text: str) -> str | None:
     try:
         view = await emotion.current_mood()
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     if not view:
         return None
@@ -143,6 +149,7 @@ async def time_context(clock: Any, _user_text: str) -> str | None:
     try:
         moment = clock.now().astimezone()
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     from sora.presence.clock_vocab import time_context_line
 
@@ -185,6 +192,7 @@ async def life_today(life_day: Any, _user_text: str) -> str | None:
     try:
         rows = await life_day.today(limit=4)
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     if not rows:
         return None
@@ -233,6 +241,7 @@ async def relationship_address(relationship: Any, _user_text: str) -> str | None
     try:
         view = await relationship.prompt_view()
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     from sora.cognition.relationship import relationship_stage, stage_address_manner
 
@@ -260,6 +269,7 @@ async def relationship_history(relationship: Any, _user_text: str) -> str | None
     try:
         metrics = await relationship.activity_metrics()
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     turns = int(metrics.get("effective_turns") or 0)
     shared = int(metrics.get("shared_done") or 0)
@@ -291,6 +301,7 @@ async def inner_questions(activity: Any, _user_text: str) -> str | None:
     try:
         questions = await activity.open_questions(owner="companion", limit=2)
     except Exception:  # noqa: BLE001 - one prompt line never breaks a turn
+        logger.warning("prompt contributor read failed; line dropped", exc_info=True)
         return None
     texts = [
         str(item.get("question") or "").strip()
