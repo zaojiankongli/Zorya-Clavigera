@@ -174,3 +174,17 @@ def test_a_failed_ritual_read_keeps_the_lists_and_says_so() -> None:
     assert "rituals.value = []" not in block, "读失败把仪式清单清空了"
     assert "pausedRituals.value = []" not in block, "读失败把放下的清单清空了"
     assert "仪式清单没能读出来" in block, "读失败没有任何提示"
+
+def test_a_failed_landmark_read_keeps_the_list_and_says_so() -> None:
+    """地标清单读失败要保留上一份，并把失败交给卡片上已有的错误位（`landmarkError`）。"""
+
+    source = COMPOSABLE.read_text(encoding="utf-8")
+    start = source.index("async function refreshLandmarks")
+    end = source.index("async function ", start + 1)
+    block = source[start:end]
+    assert "landmarks.value = []" not in block, "读失败把地标清单清空了"
+    assert "一起经过的那些没能读出来" in block, "读失败没有任何提示"
+    app = (REPO / "shell" / "src" / "App.vue").read_text(encoding="utf-8")
+    assert 'LandmarksCard' in app and ':error="landmarkError"' in app, (
+        "这张卡没有接收错误的位置，提示没地方显示"
+    )

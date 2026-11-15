@@ -734,9 +734,10 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     try {
       const reply = await send("temporal.landmark.list", {}, ["temporal.state"]);
       landmarks.value = (reply.payload.landmarks as TemporalLandmark[] | undefined) ?? [];
-    } catch {
-      // A side surface: a failed read must not break the chat.
-      landmarks.value = [];
+      landmarkError.value = "";
+    } catch (cause) {
+      // 读失败留着上一份并说出来：清空会让「一起经过的那些」看起来一片空白。
+      landmarkError.value = describeTechnicalFailure("一起经过的那些没能读出来", cause);
     }
   }
 
