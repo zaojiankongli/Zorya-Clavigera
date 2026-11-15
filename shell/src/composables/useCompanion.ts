@@ -785,10 +785,11 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         (reply.payload.paused as
           | { ritual_id: string; title: string; schedule_hint: string }[]
           | undefined) ?? [];
-    } catch {
-      // A side surface: a failed read must not break the chat.
-      rituals.value = [];
-      pausedRituals.value = [];
+      ritualError.value = "";
+    } catch (cause) {
+      // 读不出来时留着上一份、并把这次失败说出来：清空两张清单看起来就是
+      // 「一个仪式都没有」，比一句读失败更误导。聊天本身不受影响。
+      ritualError.value = describeTechnicalFailure("仪式清单没能读出来", cause);
     }
   }
 

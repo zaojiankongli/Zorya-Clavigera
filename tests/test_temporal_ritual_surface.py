@@ -163,3 +163,14 @@ def test_the_card_offers_them() -> None:
     app = (REPO / "shell" / "src" / "App.vue").read_text(encoding="utf-8")
     assert ':resume="resumeRitual"' in app, "卡片拿到了继续的按钮函数吗"
     assert ':paused="pausedRituals"' in app
+
+def test_a_failed_ritual_read_keeps_the_lists_and_says_so() -> None:
+    """读失败不能把两张清单清空，也不能沉默：清空看起来就是「一个仪式都没有」。"""
+
+    source = COMPOSABLE.read_text(encoding="utf-8")
+    start = source.index("async function refreshRituals")
+    end = source.index("async function ", start + 1)
+    block = source[start:end]
+    assert "rituals.value = []" not in block, "读失败把仪式清单清空了"
+    assert "pausedRituals.value = []" not in block, "读失败把放下的清单清空了"
+    assert "仪式清单没能读出来" in block, "读失败没有任何提示"
