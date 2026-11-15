@@ -91,7 +91,9 @@ async def life_override_clear(ctx: Any, _envelope: Envelope) -> Envelope:
         try:
             await ctx.runs.flush_deferred()
         except Exception:  # noqa: BLE001 - the pump retries what this misses
-            logger.debug("deferred delivery after clear_override failed", exc_info=True)
+            logger.warning(
+                "deferred delivery after clear_override failed", exc_info=True
+            )
     return make_conversation_event("life.state", {"life": status})
 
 

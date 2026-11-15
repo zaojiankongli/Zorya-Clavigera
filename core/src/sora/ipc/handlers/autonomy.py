@@ -282,7 +282,7 @@ async def _broadcast_goal(ctx: Any, goal: dict[str, Any]) -> None:
     try:
         await ctx.emit("goal.state", {"goal": goal})
     except Exception:  # noqa: BLE001 - a failed push must not fail the command
-        logger.debug("goal.state broadcast failed", exc_info=True)
+        logger.warning("goal.state broadcast failed", exc_info=True)
         return
 
 async def goal_advance(ctx: Any, envelope: Envelope) -> Envelope:

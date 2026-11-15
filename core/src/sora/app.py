@@ -260,7 +260,7 @@ async def _pump_forever(tick, *, interval_s: float) -> None:
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001 - the loop outlives any tick
-            logger.debug("presence pump tick failed", exc_info=True)
+            logger.warning("presence pump tick failed", exc_info=True)
 
 
 def _realtime_factory():
@@ -2191,7 +2191,7 @@ async def run_forever(
         try:
             await rt.runs.flush_deferred()
         except Exception:  # noqa: BLE001 - parked rows survive; the pump retries
-            logger.debug("startup deferred delivery failed", exc_info=True)
+            logger.warning("startup deferred delivery failed", exc_info=True)
         _pump_tasks.append(
             asyncio.create_task(
                 _pump_forever(rt.runs.flush_deferred, interval_s=30.0),
