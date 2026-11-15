@@ -696,20 +696,26 @@ class QqBotAdapter:
             route = route_key(message, self.config.app_id)
             return await self.gateway.store.reply_was_sent(route, message.message_id)
         except Exception:
-            logger.debug("qq adapter could not check the send record; assuming not sent")
+            # 读不到发送记录就按「没发过」处理：重启后可能多发一次气泡，
+            # 而重复的成因只能从这条警告里看出来。
+            logger.warning(
+                "qq adapter could not check the send record; assuming not sent",
+                exc_info=True,
+            )
             return False
 
     async def _record_sent(self, message: IncomingMessage) -> None:
         """把「发出去了」落盘，好让**跨重启**的重放也能看出来。
 
-        写失败只记 debug：这条消息在当前进程里已经由 ``_delivered`` 记住了，
+        写失败只留一条警告：这条消息在当前进程里已经由 ``_delivered`` 记住了，
         重启后最多多发一次气泡——比因为存储抖动丢消息好。
         """
         try:
             route = route_key(message, self.config.app_id)
             await self.gateway.store.mark_reply_sent(route, message.message_id)
         except Exception:
-            logger.debug("qq adapter could not record the send; in-memory only")
+            # 写不进去就只留在内存里：重启后最多多发一次气泡，原因留在日志。
+            logger.warning("qq adapter could not record the send; in-memory only", exc_info=True)
 
     async def _already_replied(self, message: IncomingMessage) -> bool:
         """这条消息的回复是否已经处理完**并真的发出去过**。
