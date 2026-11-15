@@ -155,3 +155,31 @@ async def test_restart_reopens_with_same_key(
             assert rows > 0
     finally:
         await dispose_engine(eng)
+
+
+def test_the_header_check_reads_only_the_first_bytes(tmp_path: Path) -> None:
+    """只看开头 15 字节：一份 8 MiB 的库不该被整个读进内存。"""
+
+    import tracemalloc
+
+    big = tmp_path / "big.db"
+    with big.open("wb") as stream:
+        stream.write(b"SQLite format 3\x00")
+        stream.write(b"\x00" * (8 * 1024 * 1024))
+
+    tracemalloc.start()
+    try:
+        assert header_is_plaintext_sqlite(big) is True
+        _current, peak = tracemalloc.get_traced_memory()
+    finally:
+        tracemalloc.stop()
+    assert peak < 1024 * 1024, f"整份读取会把 8 MiB 都算进峰值，实测峰值 {peak} 字节"
+
+
+def test_the_header_check_answers_false_without_the_magic(tmp_path: Path) -> None:
+    odd = tmp_path / "odd.db"
+    odd.write_bytes(b"not-a-database-at-all")
+    assert header_is_plaintext_sqlite(odd) is False
+    empty = tmp_path / "empty.db"
+    empty.write_bytes(b"")
+    assert header_is_plaintext_sqlite(empty) is False

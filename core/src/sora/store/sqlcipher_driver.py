@@ -76,8 +76,13 @@ def backup_encrypted_db(source_path: Path, source_key: str, dest_path: Path,
 
 
 def header_is_plaintext_sqlite(db_path: Path) -> bool:
-    """True when the file starts with the well-known plaintext SQLite magic."""
-    return db_path.read_bytes()[:15] == b"SQLite format 3"
+    """True when the file starts with the well-known plaintext SQLite magic.
+
+    只读文件首页那 15 个字节：这个判断在十六处调用，其中好几处在启动期与每个
+    连接上；把整份数据库读进内存只为看开头，库一大就是每连接一次的全量读取。
+    """
+    with db_path.open("rb") as stream:
+        return stream.read(15) == b"SQLite format 3"
 
 
 def verify_page_key(db_path: Path, key: str) -> bool:
