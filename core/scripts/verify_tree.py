@@ -218,6 +218,12 @@ def quick_skips(stdout: str) -> bool:
 #: green verdict.
 SKIP_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_SKIPPED\b", re.MULTILINE)
 
+#: A gate that could not run at all says so on its own line and exits 2 (no node, no
+#: artifact). That is not a failure of the tree, and it is not a pass either: the gate
+#: did no work. The marker is only honoured with that exit code, so a gate that exits
+#: 1 while claiming it stays a plain failure.
+NOT_MEASURED_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_NOT_MEASURED\b", re.MULTILINE)
+
 def classify(
     name: str, returncode: int, stdout: str, timed_out: bool = False
 ) -> tuple[str, str]:
@@ -238,6 +244,10 @@ def classify(
 
     if timed_out:
         return ("fail", name + ":timeout")
+    # Before the failure branch: a gate that measured nothing has no reading to
+    # invalidate, and "a tool was missing" is not the product failing.
+    if returncode == 2 and NOT_MEASURED_MARKER.search(stdout or "") is not None:
+        return ("partial", name + ":not-measured")
     stale = "STALE ARTIFACTS" in stdout
     if returncode != 0:
         return ("fail", name + ":stale-artifact" if stale else name)
