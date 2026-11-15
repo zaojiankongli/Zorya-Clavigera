@@ -11,6 +11,7 @@
 
 from __future__ import annotations
 
+import logging
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -21,6 +22,8 @@ from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.ports.clock import Clock, SystemClock
 from sora.presence.temporal import LocalClock, _as_datetime
+
+logger = logging.getLogger(__name__)
 
 #: 学习窗口与数据充分性门槛（预先注册，是代码的属性）。
 WINDOW_DAYS = 28
@@ -150,17 +153,27 @@ class UserRhythm:
             ).scalars().all()
         hours = [0] * 24
         days: set[str] = set()
+        skipped = 0
         for stamp in rows:
             # 一条读不出来的时间戳不该让整次聚合失败：`messages` 会跨备份与升级
             # 存活，而两个调用方都用 `except Exception` 兜住，抛出去的结果是休息谷
             # 判定永久静默失效，日志里连原因都没有。
             moment = _as_datetime(str(stamp))
             if moment is None:
+                skipped += 1
                 continue
             local = self._local_clock.to_local(moment)
             hours[local.hour] += 1
             days.add(local.date().isoformat())
         total = len(rows)
+        if skipped:
+            # 这些行仍计入 total（时间戳坏掉是数据问题，不该把消息数也抹掉），
+            # 但它们没进任何时段：休息谷的分布会因此偏，所以要指出来有几条。
+            logger.warning(
+                "rhythm: %d message timestamp(s) unreadable; left out of the hour histogram",
+                skipped,
+            )
+
         sufficient = total >= MIN_MESSAGES and len(days) >= MIN_ACTIVE_DAYS
         valley_start: int | None = None
         valley_end: int | None = None
