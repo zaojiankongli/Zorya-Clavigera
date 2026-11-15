@@ -203,6 +203,17 @@ STATIC_ONLY = frozenset(
 
 UNCOVERED = frozenset({"step-cancel-confirm"})
 
+#: 每个真缺口都要写清为什么现在还补不上，以及补上它的代价在哪里。
+UNCOVERED_REASONS = {
+    "step-cancel-confirm": (
+        "唯一能走到取消确认的旅程会在那条步骤上重试，而被取消的步骤不会复活；"
+        "要先让旅程造出一个可以取消的在跑步骤，代价高于这个按钮本身"
+    ),
+}
+
+#: 真缺口数量的上限。补上一个之后把这里改小；要放宽必须先在文档里写清理由。
+UNCOVERED_CAP = 1
+
 BUCKETS = {
     "FAULT_ONLY": FAULT_ONLY,
     "EMPTY_STATE": EMPTY_STATE,
@@ -257,6 +268,26 @@ def test_the_document_quotes_these_numbers() -> None:
     for name, bucket in BUCKETS.items():
         assert f"{name}：{len(bucket)} 条" in doc, name
     assert f"待覆盖（真正的缺口）：{len(UNCOVERED)} 条" in doc
+
+
+def test_every_real_gap_states_why_it_is_still_open() -> None:
+    """真缺口要写理由，理由不能是一两个字。"""
+
+    assert set(UNCOVERED_REASONS) == set(UNCOVERED), (
+        "理由表与真缺口清单对不上："
+        f"{sorted(set(UNCOVERED_REASONS) ^ set(UNCOVERED))}"
+    )
+    for hook, reason in UNCOVERED_REASONS.items():
+        assert len(reason) >= 30, f"{hook} 的理由太短：{reason!r}"
+
+
+def test_the_real_gaps_do_not_grow_without_a_decision() -> None:
+    """真缺口是一个要还的账：只能变少，不能悄悄变多。"""
+
+    assert len(UNCOVERED) <= UNCOVERED_CAP, (
+        f"真缺口从 {UNCOVERED_CAP} 条涨到 {len(UNCOVERED)} 条："
+        f"{sorted(UNCOVERED - set(UNCOVERED_REASONS))}；补上或写清理由再调上限"
+    )
 
 
 def test_the_scanner_can_red_on_an_unclassified_hook() -> None:
