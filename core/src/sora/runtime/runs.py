@@ -2961,7 +2961,7 @@ class RunController:
                     )
                 )
         except Exception:
-            pass
+            logger.warning("prompt: response policy item failed", exc_info=True)
         return context_candidates, trace_id
 
     async def _tool_context(
@@ -4247,7 +4247,7 @@ class RunController:
                         },
                     )
         except Exception:
-            pass
+            logger.warning("project: shared story update emit failed", exc_info=True)
 
     async def run_save_note(
         self,

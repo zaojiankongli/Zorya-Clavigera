@@ -1205,6 +1205,7 @@ class InitiativeSpeaker:
         try:
             view = await self._agenda.view(now=now)
         except Exception:  # noqa: BLE001 - a broken read means no candidate
+            logger.warning("speaker: agenda read failed (recall)", exc_info=True)
             return None
         threshold = now - timedelta(hours=RECALL_MIN_AGE_HOURS)
         for item in view.get("items") or []:

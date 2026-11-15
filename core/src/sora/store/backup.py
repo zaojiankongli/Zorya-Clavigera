@@ -908,6 +908,9 @@ def _live_db_needs_a_key_we_do_not_have(paths: AppPaths) -> bool:
             return False
         return not header_is_plaintext_sqlite(paths.db_path)
     except Exception:
+        # 探针本身坏了：判定仍是「不需要密钥」（失败的恢复不会一直重试），但那是一个
+        # 有代价的决定——待恢复的标记会被消费掉，所以至少要留一条痕。
+        logger.warning("backup: live database encryption probe failed", exc_info=True)
         return False
 
 

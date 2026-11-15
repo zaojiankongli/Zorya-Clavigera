@@ -139,6 +139,7 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
         try:
             last = await ctx.autonomy_config.last_event()
         except Exception:  # noqa: BLE001 - a status view must not raise
+            logger.warning("autonomy: last decision read failed", exc_info=True)
             last = None
         status["last_event"] = last.to_dict() if last is not None else None
     budget = ctx.autonomy_budget
@@ -161,6 +162,7 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
             snap = await ctx.chat_budget.snapshot(scope="chat")
             today = snap.get("held", {})
         except Exception:  # noqa: BLE001 - a status view must not raise
+            logger.warning("autonomy: chat budget snapshot read failed", exc_info=True)
             today = None
         status["chat_budget"] = {
             "limits": (
