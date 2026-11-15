@@ -124,6 +124,9 @@ const vite = spawn(
   { cwd: SHELL, stdio: "pipe" },
 );
 let browser = null;
+// 分离之后保险库面板在管理端那一页（Core 自己托管的 /admin）：解锁幕布仍在主窗，
+// 所以两页都开着——page 是主窗，panelPage 是管理端。
+let panelPage = null;
 try {
   await waitForHttp("http://127.0.0.1:" + vitePort + "/", 60000);
   browser = await chromium.launch({ headless: true });
@@ -178,6 +181,14 @@ try {
   obs("shell_renders", renders);
   obs("landing_text", (await page.locator("body").innerText()).replace(/\s+/g, " ").slice(0, 400));
 
+  panelPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  await panelPage.goto("http://127.0.0.1:" + core.port + "/admin", {
+    waitUntil: "domcontentloaded",
+    timeout: 60000,
+  });
+  await panelPage.locator("[data-admin-app]").waitFor({ timeout: 30000 });
+  await panelPage.locator('[data-admin-authed="true"]').waitFor({ timeout: 60000 });
+
   // 2. The app-level banner: is the sealed window rendered as "Core is broken"?
   const bannerCount = await page.locator(".connection-error").count();
   obs("app_banner_present", bannerCount > 0);
@@ -208,12 +219,11 @@ try {
   let stagedText = "";
   if (screenPresent) {
     try {
-      await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).dispatchEvent("click");
-      await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).dispatchEvent("click");
-      await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
-      await page.locator(".vault-state").first().waitFor({ timeout: 20000 });
-      obs("vault_state_before_unlock", (await page.locator(".vault-state").first().innerText()).trim());
-      const staged = page.locator('[data-testid="vault-convert-staged"]');
+      await panelPage.locator('[data-admin-nav-item="memory"]').click();
+      await panelPage.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
+      await panelPage.locator(".vault-state").first().waitFor({ timeout: 20000 });
+      obs("vault_state_before_unlock", (await panelPage.locator(".vault-state").first().innerText()).trim());
+      const staged = panelPage.locator('[data-testid="vault-convert-staged"]');
       if (await staged.count()) {
         // The attribute is the stable hook; the text is evidence, not the assertion.
         stagedNeedsUnlock = (await staged.first().getAttribute("data-needs-unlock")) === "true";
@@ -225,8 +235,8 @@ try {
       // component, whose status was the pre-unlock one. The unlock reply can never update
       // it -- VaultPanel has its own copy, fed by vault.status on mount. Switching to a
       // sibling tab is what makes step 3 a real post-unlock read.
-      await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "外观与主题" }).dispatchEvent("click");
-      await page.locator('[data-testid="vault-panel"]').waitFor({ state: "detached", timeout: 10000 });
+      await panelPage.locator('[data-admin-nav-item="overview"]').click();
+      await panelPage.locator('[data-testid="vault-panel"]').waitFor({ state: "detached", timeout: 10000 });
     } catch (e) {
       obs("vault_state_before_unlock", "unreadable: " + String(e).slice(0, 160));
     }
@@ -257,28 +267,27 @@ try {
   // 3. Can the user reach the vault panel (the place the vault is managed)?
   let panel = false;
   try {
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
-    await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
+    await panelPage.locator('[data-admin-nav-item="memory"]').click();
+    await panelPage.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
     panel = true;
   } catch {
     /* recorded below */
   }
   obs("vault_panel_reachable", panel);
-  await page.screenshot({ path: path.join(artifacts, "02-settings-vault.png"), fullPage: true });
+  await panelPage.screenshot({ path: path.join(artifacts, "02-settings-vault.png"), fullPage: true });
 
   if (panel) {
-    const stateRow = page.locator(".vault-state").first();
+    const stateRow = panelPage.locator(".vault-state").first();
     await stateRow.waitFor({ timeout: 20000 });
     obs("vault_state", (await stateRow.innerText()).trim());
     obs("vault_state_attr", await stateRow.getAttribute("data-state"));
-    const unlock = page.locator('[data-testid="vault-unlock"]');
+    const unlock = panelPage.locator('[data-testid="vault-unlock"]');
     const panelUnlockPresent = (await unlock.count()) > 0;
     // An unlock control must exist SOMEWHERE: either the exclusive screen (read in 2b) or
     // the panel's own entry. The panel entry is legitimately absent when the screen already
     // unlocked the vault -- that is the fixed behaviour, not a missing control.
     obs("unlock_control_present", panelUnlockPresent || unlockedFromScreen);
-    obs("panel_text", (await page.locator('[data-testid="vault-panel"]').innerText()).replace(/\s+/g, " ").slice(0, 400));
+    obs("panel_text", (await panelPage.locator('[data-testid="vault-panel"]').innerText()).replace(/\s+/g, " ").slice(0, 400));
 
     // Both routes stay measured in this one file: the screen route runs when Core reports
     // startup_blocked (the sealed window), and the panel route is what a Core that does not
@@ -286,23 +295,23 @@ try {
     if (panelUnlockPresent || unlockedFromScreen) {
       let unlocked = unlockedFromScreen;
       if (panelUnlockPresent && !unlockedFromScreen) {
-        await page.locator('input[type="password"]').first().fill(process.env.PROBE_PASSWORD || "");
+        await panelPage.locator('input[type="password"]').first().fill(process.env.PROBE_PASSWORD || "");
         await unlock.click();
         try {
-          await page.locator('.vault-state[data-state="unlocked"]').waitFor({ timeout: 60000 });
+          await panelPage.locator('.vault-state[data-state="unlocked"]').waitFor({ timeout: 60000 });
           unlocked = true;
         } catch {
           /* recorded */
         }
       }
       obs("unlocked_from_the_ui", unlocked);
-      await page.screenshot({ path: path.join(artifacts, "03-after-unlock.png"), fullPage: true });
+      await panelPage.screenshot({ path: path.join(artifacts, "03-after-unlock.png"), fullPage: true });
       obs("banner_after_unlock", (await page.locator(".connection-error").count())
         ? (await page.locator(".connection-error").innerText()).trim()
         : "");
-      obs("vault_panel_after_unlock", (await page.locator('[data-testid="vault-panel"]').innerText())
+      obs("vault_panel_after_unlock", (await panelPage.locator('[data-testid="vault-panel"]').innerText())
         .replace(/\s+/g, " ").slice(0, 300));
-      const dbRowAfter = page.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
+      const dbRowAfter = panelPage.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
       obs("vault_db_row_after_unlock", (await dbRowAfter.count())
         ? (await dbRowAfter.first().innerText()).replace(/\s+/g, " ").trim()
         : "");
@@ -312,11 +321,11 @@ try {
       // settings tab away and back) so this row comes from a NEW vault.status -- the
       // post-completion answer. Kept as its own observation so the two readings can be
       // compared; merging them would hide exactly the staleness W3 is about.
-      await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "外观与主题" }).click();
-      await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
-      await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
-      await page.locator(".vault-state").first().waitFor({ timeout: 20000 });
-      const dbRowFresh = page.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
+      await panelPage.locator('[data-admin-nav-item="overview"]').click();
+      await panelPage.locator('[data-admin-nav-item="memory"]').click();
+      await panelPage.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
+      await panelPage.locator(".vault-state").first().waitFor({ timeout: 20000 });
+      const dbRowFresh = panelPage.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
       obs("vault_db_row_after_unlock_core", (await dbRowFresh.count())
         ? (await dbRowFresh.first().innerText()).replace(/\s+/g, " ").trim()
         : "");

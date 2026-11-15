@@ -315,8 +315,12 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   起 Vite、地址统一写 `127.0.0.1` 之后（`busy.e2e.mjs` 早就是这个形状），它跑通了
   **16 步**（`VAULT_PRIVACY_E2E_OK`）；保险库面板的步骤同其他旅程一样改到管理端那一页
   （解锁幕布仍留在主窗）。同一形状的 `ui.e2e.mjs` 与 `sealed-window.probe.mjs` 也一起
-  改了：`ui.e2e.mjs` 现在能起 Vite 并跑到 14 步，随后停在第一次点主窗「设置」——那一页
-  已经搬到管理端，它还没迁移。
+  改了。`ui.e2e.mjs` 也迁完了：第 5 步之后驱动的都是设置面板，那一段整体指向管理端
+  页面（`page` 从主窗切到 `/admin`），真跑 `UI_E2E_OK`，32 步。`sealed-window.probe.mjs`
+  同理：保险库面板读管理端那一页，解锁幕布与聊天往返仍读主窗；改完复跑，探针从
+  `VERDICT: NOT-USABLE` 变成 `VERDICT: USABLE`（`unlocked_from_the_ui = true`、
+  `vault_db_row_after_unlock_core = 数据库 已加密`、`chat_round_trip_after_unlock = true`、
+  `page_errors = []`，磁盘上 `PLAINTEXT -> ENCRYPTED`）。
 - `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。

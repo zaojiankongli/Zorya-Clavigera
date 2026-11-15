@@ -168,7 +168,10 @@ async function main() {
     await waitForHttp(`http://127.0.0.1:${vitePort}/`, 60000);
 
     browser = await chromium.launch({ headless: true });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    const mainPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    // 第 5 步之后驱动的都是设置面板，分离后它在管理端那一页，届时 page 指向那一页；
+    // 上面的聊天步骤用 mainPage。
+    let page = mainPage;
     const pageErrors = [];
     page.on("pageerror", (e) => pageErrors.push(String(e)));
     page.on("console", (m) => {
@@ -483,10 +486,19 @@ async function main() {
     // views rather than stacking them -- so clicking its controls from the chat view
     // waits on an invisible element forever (the trap memory.e2e.mjs documents for the
     // memory panel).
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
-    // Settings opens on the 外观与主题 tab; the diag / backup / lineage controls live under
-    // 数据与工具, so the panel has to be switched before any of them is actionable.
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "数据与工具" }).click();
+    // 分离之后设置面板在管理端那一页（Core 自己托管的 /admin）：诊断、备份与
+    // 实例身份都在它的 system 分区。管理端页面不需要 Tauri 桥，直接读 Core 的
+    // 会话端点；从这里起 page 指向那一页。
+    const adminPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    adminPage.on("pageerror", (e) => pageErrors.push("[admin] " + String(e)));
+    await adminPage.goto(`http://127.0.0.1:${core.port}/admin`, {
+      waitUntil: "domcontentloaded",
+      timeout: 60000,
+    });
+    await adminPage.locator("[data-admin-app]").waitFor({ timeout: 30000 });
+    await adminPage.locator('[data-admin-authed="true"]').waitFor({ timeout: 60000 });
+    page = adminPage;
+    await page.locator('[data-admin-nav-item="system"]').click();
     await page.getByRole("button", { name: "读取诊断" }).click();
     await page.waitForFunction(
       () => document.body.innerText.includes("core 0.1.1") || document.body.innerText.includes("core e2e"),
@@ -601,7 +613,7 @@ async function main() {
     // AGENTS.md: copy moves, testids are the contract. Either the plaintext or the
     // encrypted variant must be present once Core has answered -- the point is
     // that the fact is surfaced at all, not which answer this machine gives.
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
+    await page.locator('[data-admin-nav-item="memory"]').click();
     await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 20000 });
     // Wait for Core's vault.status reply to populate the panel (状态 row present).
     await page.locator(".vault-state").first().waitFor({ timeout: 20000 });
@@ -666,7 +678,7 @@ async function main() {
     // The memory search lives in the 记忆 view (SettingsPanel in memory mode), not in the
     // settings tabs -- from the settings view the input is in the DOM but v-show-hidden,
     // so a fill() there waits for visibility forever. Same trap memory.e2e.mjs notes.
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "记忆" }).click();
+    await page.locator('[data-admin-nav-item="memory"]').click();
     await page.getByPlaceholder("她记得的关于你的事实…").fill("早空");
     await page.getByRole("button", { name: "搜索", exact: true }).click();
     const hitRow = page.locator(".memory-list li").first();
@@ -867,7 +879,7 @@ async function main() {
     // `{{ error || gateway?.error || adapterError }}`, so a gateway that failed to
     // bind showed the user exactly "listener_failed". Static tests assert the
     // mapping exists; only a render shows what the user actually reads.
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "渠道" }).click();
+    await page.locator('[data-admin-nav-item="channels"]').click();
     const gatewayAlert = page.locator(".gateway-status [role='alert']");
     await gatewayAlert.waitFor({ timeout: 20000 });
     const alertText = (await gatewayAlert.innerText()).replace(/\s+/g, " ").trim();
