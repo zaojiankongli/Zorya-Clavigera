@@ -15,6 +15,7 @@ import { useAdminSession } from "./admin/useAdminSession";
 import { useAdminInitiatives } from "./admin/useAdminInitiatives";
 import { useAdminMemory } from "./admin/useAdminMemory";
 import { useAdminProjects } from "./admin/useAdminProjects";
+import { useAdminSettings } from "./admin/useAdminSettings";
 import { useAdminSkills } from "./admin/useAdminSkills";
 import ChannelsPanel from "./components/ChannelsPanel.vue";
 import ProviderConfig from "./components/ProviderConfig.vue";
@@ -92,12 +93,15 @@ const {
   addCuriosity: addAdminCuriosity,
 } = useAdminMemory(request, authed);
 
-// 审批命令是真的（不是空函数）：设置半块在记忆模式下由 v-show 隐藏，但这两个
-// 函数指向 Core 的真实命令，将来接上事件通道不需要再改这里。
-const approveTool = (operationId: string) =>
-  request("tool.approve", { operation_id: operationId });
-const rejectTool = (operationId: string) =>
-  request("tool.reject", { operation_id: operationId });
+// 工具批准：待批准清单问 Core 要（`tool.approvals`），回答后重读。管理窗看不到
+// 连接内的「最近工具结果 / 最近打开的链接」，挂载时那两行不显示。
+const {
+  pendingApprovals: adminPendingApprovals,
+  approvalsError: adminApprovalsError,
+  refreshApprovals: refreshAdminApprovals,
+  approve: approveTool,
+  reject: rejectTool,
+} = useAdminSettings(request, authed);
 
 const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 
@@ -170,7 +174,7 @@ const meta = computed(() => adminSectionMeta(active.value));
             <div class="admin-panel-block" data-admin-panel="VaultPanel">
               <VaultPanel :send="send" :authed="authed" />
             </div>
-            <div class="admin-panel-block" data-admin-panel="SettingsPanel">
+            <div class="admin-panel-block" data-admin-panel="SettingsPanel" data-admin-mode="memory">
               <SettingsPanel
                 mode="memory"
                 :send="send"
@@ -188,14 +192,16 @@ const meta = computed(() => adminSectionMeta(active.value));
                 :refresh-curiosities="refreshAdminCuriosities"
                 :decide-curiosity="decideAdminCuriosity"
                 :add-curiosity="addAdminCuriosity"
-                :pending-approvals="[]"
+                :pending-approvals="adminPendingApprovals"
                 :last-tool-result="null"
                 :last-open-url="null"
                 :approve="approveTool"
                 :reject="rejectTool"
+                :show-tool-observations="false"
               />
             </div>
             <p v-if="adminFactsError" class="error" role="alert">{{ adminFactsError }}</p>
+            <p v-if="adminApprovalsError" class="error" role="alert">{{ adminApprovalsError }}</p>
             <AdminReadonlySummary
               summary-id="memory-capacity"
               title="容量与备份"
@@ -275,24 +281,26 @@ const meta = computed(() => adminSectionMeta(active.value));
             <AppearanceSettings :send="send" :authed="authed" />
           </div>
 
-          <template v-else>
-            <AdminReadonlySummary
-              summary-id="system-diag"
-              title="诊断与实例"
-              command-type="diag.get"
-              pending-panel="SettingsPanel"
-              :request="request"
+          <div v-else class="admin-panel-block" data-admin-panel="SettingsPanel" data-admin-mode="settings">
+            <button
+              type="button"
+              class="ghost"
+              data-admin-approvals-refresh
+              :disabled="!authed"
+              @click="refreshAdminApprovals"
+            >刷新待批准</button>
+            <SettingsPanel
+              mode="settings"
+              :send="send"
               :authed="authed"
+              :pending-approvals="adminPendingApprovals"
+              :last-tool-result="null"
+              :last-open-url="null"
+              :approve="approveTool"
+              :reject="rejectTool"
+              :show-tool-observations="false"
             />
-            <AdminReadonlySummary
-              summary-id="system-lineage"
-              title="实例身份"
-              command-type="lineage.get"
-              pending-panel="SettingsPanel"
-              :request="request"
-              :authed="authed"
-            />
-          </template>
+          </div>
         </AdminSection>
       </main>
     </div>

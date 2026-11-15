@@ -37,6 +37,7 @@ class CommandType(StrEnum):
     TOOL_APPROVE = "tool.approve"
     TOOL_REJECT = "tool.reject"
     TOOL_MANIFEST = "tool.manifest"
+    TOOL_APPROVALS = "tool.approvals"
     CORE_SNAPSHOT = "core.snapshot"
     MODEL_PROFILES = "model.profiles"
     MEMORY_SEARCH = "memory.search"

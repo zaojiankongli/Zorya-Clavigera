@@ -65,7 +65,8 @@ uv run python core/scripts/e2e_desktop_windows.py
                                            DESKTOP_WINDOWS_GATE_OK（便携包，7 步）
 node e2e/admin.e2e.mjs                     16 条读数全绿（15 步 + 1 条恢复读数，2026-11-14 那次）
                                            2026-11-15 本机真跑一次：新增的技能、主动提议、项目、记忆面板
-                                           四步全部通过（真实 Core + 真实 Chromium）。整趟旅程仍会停在后半段
+                                           四步全部通过（真实 Core + 真实 Chromium）；设置半块那一步在同类
+                                           环境下按同一套断言运行。整趟旅程仍会停在后半段
                                            的时序（概览页健康读数、OBS 字段渲染）与重启恢复（需要带监督
                                            进程的启动方式）上；这两处是既有旅程的问题，与面板接入无关
 node e2e/desktopWindows.e2e.mjs            7 步全绿（真实 WebView2，含负对照）
@@ -290,9 +291,11 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   读回）。`ProjectPanel` 也接进来了：`admin/useAdminProjects.ts` 提供约定、对话模型状态，
   以及「证据来源会话」选择器——管理端没有聊天上下文，跑步骤要显式挑一段会话作证据
   来源。`SettingsPanel` 的记忆半块也接进来了（`admin/useAdminMemory.ts`：用户事实与
-  好奇心全走请求）；设置半块（工具批准、身份历史、诊断）依赖 WS 事件，而管理端
-  bridge 只处理带回包 id 的应答、不收事件，所以仍是只读摘要。给 bridge 补事件订阅、
-  再接设置半块，是下一片工作。
+  好奇心全走请求）。设置半块（工具批准、身份历史、诊断）也接上了：待批准清单改由
+  Core 的新命令 `tool.approvals` 读出（回包沿用 `tool.result`，与 `tool.manifest` 同一
+  形状）——审批属于工具运行时而不是某一条连接，所以问清单比补事件通道更直接；
+  「最近工具结果 / 最近打开的链接」是连接内的观察，管理端挂载时如实不显示
+  （`show-tool-observations=false`）。
 - `desktopWindows.e2e.mjs` 会真的开出三扇窗口并写一份本地数据根，跑完不自动关窗；
   门禁脚本会结束它启动的那个进程，之前手工开的窗口要自己关。
 - `shell_lint.py` 与 `shell_build.py` 原先用 `shutil.which("pnpm")` 找 pnpm，

@@ -55,6 +55,9 @@ const props = defineProps<{
   lastOpenUrl: string | null;
   approve: (operationId: string) => Promise<unknown>;
   reject: (operationId: string) => Promise<unknown>;
+  // 「最近一次工具结果」与「最近打开的链接」是连接内的观察：只有跑回合的那扇
+  // 窗看得到。管理端拿不到，就如实不显示，而不是显示一句「还没有」。
+  showToolObservations?: boolean;
 }>();
 
 type DiagState = {
@@ -1662,11 +1665,14 @@ function fmtTime(iso: string): string {
       </li>
       <li v-if="!pendingApprovals.length" class="muted">当前没有待批准的工具请求</li>
     </ul>
-    <p v-if="lastToolResult" :class="lastToolResult.state === 'succeeded' ? 'muted' : 'error'">
+    <p
+      v-if="showToolObservations !== false && lastToolResult"
+      :class="lastToolResult.state === 'succeeded' ? 'muted' : 'error'"
+    >
       最近工具结果：{{ lastToolResult.state ?? "unknown" }} · {{ toolSummary(lastToolResult) }}
     </p>
-    <p v-else class="muted">还没有工具执行结果</p>
-    <p class="muted" v-if="lastOpenUrl">
+    <p v-else-if="showToolObservations !== false" class="muted">还没有工具执行结果</p>
+    <p class="muted" v-if="showToolObservations !== false && lastOpenUrl">
       最近请求打开的链接：
       <a :href="lastOpenUrl" target="_blank" rel="noopener noreferrer">{{ lastOpenUrl }}</a>
     </p>

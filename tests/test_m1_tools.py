@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import asyncio
 from pathlib import Path
 
 import pytest
@@ -71,6 +72,38 @@ async def test_tool_approve_executes_once(store, events, tmp_path: Path) -> None
     assert "error" in r2 or r2.get("state") in {"unknown", "failed"}
     files = list((tmp_path / "notes").glob("*.json"))
     assert len(files) == 1
+
+
+async def test_pending_approvals_lists_only_what_still_waits(store, events, tmp_path: Path) -> None:
+    """待批准清单是运行时事实：提案进、回答后出，过期的条目不算。"""
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=60)
+    assert tools.pending_approvals() == []
+    prop = await tools.propose(
+        name="save_note",
+        args={"text": "p", "idempotency_key": "k-pending"},
+        idempotency_key="k-pending",
+    )
+    rows = tools.pending_approvals()
+    assert [row["operation_id"] for row in rows] == [prop["operation_id"]]
+    assert rows[0]["name"] == "save_note"
+    assert rows[0]["args"]["text"] == "p"
+    assert rows[0]["expires_in_s"] > 0
+    await tools.reject(prop["operation_id"])
+    assert tools.pending_approvals() == []
+
+
+async def test_a_pending_approval_expires_out_of_the_list(store, events, tmp_path: Path) -> None:
+    """过期条目不再出现在清单里：回答它也只会得到 expired。"""
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=0.01)
+    await tools.propose(
+        name="save_note", args={"text": "e", "idempotency_key": "k-exp"}, idempotency_key="k-exp"
+    )
+    await asyncio.sleep(0.05)
+    assert tools.pending_approvals() == []
 
 
 async def test_notify_auto_and_open_link_requires_approval(store, events, tmp_path: Path) -> None:

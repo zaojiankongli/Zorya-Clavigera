@@ -73,3 +73,20 @@ def test_the_memory_half_is_mounted_and_wired_in_the_admin_app() -> None:
     assert PANEL.is_file(), "记忆面板组件被删掉了"
     store = STORE.read_text(encoding="utf-8")
     assert '"memory.forget"' in store, "遗忘命令被删掉了"
+
+
+def test_the_settings_half_is_mounted_and_wired_in_the_admin_app() -> None:
+    """设置半块也接上了：待批准清单问 Core 要，连接内的观察如实不显示。"""
+
+    admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert 'data-admin-mode="settings"' in admin, "管理端没有设置模式的记忆面板"
+    assert "useAdminSettings" in admin, "设置半块的数据层没有接上"
+    assert "data-admin-approvals-refresh" in admin, "没有刷新待批准清单的入口"
+    data = (ROOT / "shell" / "src" / "admin" / "useAdminSettings.ts").read_text(
+        encoding="utf-8"
+    )
+    for command in ("tool.approvals", "tool.approve", "tool.reject"):
+        assert f'"{command}"' in data, f"管理端没有调用 {command}"
+    panel = PANEL.read_text(encoding="utf-8")
+    assert "showToolObservations" in panel, "连接内的观察没有可关闭的开关"
+    assert 'data-admin-panel="SettingsPanel"' in admin

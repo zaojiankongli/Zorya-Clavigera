@@ -869,6 +869,26 @@ class ToolRuntime:
             "idempotency_key": key,
         }
 
+    def pending_approvals(self) -> list[dict[str, Any]]:
+        """把还在等人回答的提案读出来。
+
+        这是 `self._pending` 的只读投影：过期的条目已经不是「待批准」，回答它
+        也只会得到 expired，所以不列出来。待批准属于运行时，不属于某一条连接
+        ——发起回合的窗口和正在看的窗口可能是两扇。
+        """
+
+        now = time_mod.time()
+        return [
+            {
+                "operation_id": pend.operation_id,
+                "name": pend.name,
+                "args": pend.args,
+                "expires_in_s": max(0.0, round(pend.expires_at - now, 1)),
+            }
+            for pend in self._pending.values()
+            if pend.expires_at >= now
+        ]
+
     async def approve(self, operation_id: str) -> dict[str, Any]:
         async with self._operation_lock:
             return await self._approve(operation_id)

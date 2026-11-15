@@ -172,6 +172,19 @@ async def tool_reject(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("tool.result", result)
 
 
+async def tool_approvals(ctx: Any, _envelope: Envelope) -> Envelope:
+    """把还在等人回答的工具提案列出来。
+
+    待批准状态属于工具运行时，不属于某一条连接：发起回合的窗口和正在看的
+    窗口可能是两扇（管理端就是这种情况）。回包沿用 `tool.result`——与
+    `tool.manifest` 一样，是一次「读出来」而不是一次执行。
+    """
+
+    if ctx.tools is None:
+        return make_error("unavailable", "tools not initialized")
+    return make_conversation_event("tool.result", {"approvals": ctx.tools.pending_approvals()})
+
+
 async def tool_manifest(ctx: Any, envelope: Envelope) -> Envelope:
     from sora.capability.tools import list_tool_manifest
 
@@ -312,4 +325,5 @@ HANDLERS = {
     CommandType.TOOL_APPROVE: tool_approve,
     CommandType.TOOL_REJECT: tool_reject,
     CommandType.TOOL_MANIFEST: tool_manifest,
+    CommandType.TOOL_APPROVALS: tool_approvals,
 }

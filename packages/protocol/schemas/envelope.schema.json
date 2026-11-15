@@ -29,6 +29,7 @@
         "tool.approve",
         "tool.reject",
         "tool.manifest",
+        "tool.approvals",
         "core.snapshot",
         "model.profiles",
         "memory.search",

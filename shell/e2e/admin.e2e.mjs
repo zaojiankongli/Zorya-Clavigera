@@ -151,6 +151,13 @@ try {
   await memoryPanel.locator("[data-testid='user-facts']").waitFor({ timeout: 15000 });
   passed("管理端记忆面板可交互", "用户事实区块已渲染");
 
+  // 设置半块：待批准清单问 Core 要（tool.approvals），连接内的观察不显示。
+  await page.locator('[data-admin-nav-item="system"]').click();
+  const settingsPanel = page.locator("[data-admin-mode='settings']");
+  await settingsPanel.waitFor({ timeout: 15000 });
+  await settingsPanel.locator("[data-admin-approvals-refresh]").waitFor({ timeout: 15000 });
+  passed("管理端设置面板可交互", "待批准入口已渲染");
+
   // 设置面板搬到管理端后，窄屏分区溢出审计也跟着搬过来。含一个注入 600px
   // 的负对照，证明这个审计本身能看见溢出，而不是永远报绿。
   await page.setViewportSize({ width: 390, height: 844 });

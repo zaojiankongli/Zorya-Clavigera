@@ -19,7 +19,7 @@ unknown_command——注释里「nothing could tell it apart from a typo」的�
     ipc/server 的既有捕获把它映射成 `bad_request`。
   - `make_conversation_event` 的 `type_` 注解同步收紧。
 - `core/scripts/generate_protocol.py`：Envelope 接口的 `type` 字段引用
-  下方导出的 `CommandType | EventType` 别名（264 个成员，即 CommandType 182 +
+  下方导出的 `CommandType | EventType` 别名（265 个成员，即 CommandType 183 +
   EventType 82；内联展开会把
   接口行撑到不可读）；重生成 `packages/protocol/src/envelope.ts` 与
   `schemas/envelope.schema.json`、fixtures（round-trip 校验在生成器内
