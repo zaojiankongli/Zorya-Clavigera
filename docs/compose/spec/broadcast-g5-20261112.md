@@ -47,7 +47,7 @@ RTMP/WHIP 的握手、编码、重连、丢帧补偿都是别人的成熟工作�
 
 `cd core` 下执行：
 
-- `uv run pytest -q -c pyproject.toml ../tests/test_broadcast.py` → **14 passed**（0.29 秒）。
+- `uv run pytest -q -c pyproject.toml ../tests/test_broadcast.py` → **23 passed**（2026-11-15 复核；原记录为 14，真实 OBS 那一轮修出的三个缺陷各补了回归用例）。
   覆盖：没有口令就不连、有口令可用、非 loopback 地址是可见错误、loopback 判定、
   场景映射声明与覆盖；连接后先探活、切场景只发一次请求、同一场景不重复发、休息段切
   自己的场景、未映射的种类不切、被拒绝的请求按结果返回而不抛、源显隐与静音的请求体
@@ -79,7 +79,22 @@ OBS 上会一直超时。
 
 验证：`../tests/test_broadcast_sync.py` → **7 passed**。覆盖：新分段切场景、同一分段
 不重复切、跨段再切、断连时不调用、切换失败可重试、节目单坏掉不抛、状态里的
-上一次分段与计数。播出控制合计 **26 passed**。
+上一次分段与计数。播出控制合计 **26 passed**（当时读数；2026-11-15 复核为
+23 + 7 = **30 passed**）。
+
+### 6.1 复核（2026-11-15）
+
+- 协议形状与代码一致：握手 op 0 / 1 / 2；请求 op 6；响应在 op 7 的 `d` 里
+  （`capability/broadcast.py`：`hello.get("op") != 0`、`identified.get("op") == 2`、
+  请求体 `"op": 6`、`_request` 从 `d` 取 `requestStatus`）。
+- 认证串与 §6 的公式一致：`sha256( base64( sha256(password + salt) ) + challenge )`，
+  Identify 帧只带证明，不带口令。
+- 三种降级原因都在：`non_loopback_url`（配置解析时）、`no_scene_for_kind`
+  （没有映射的种类）、`not_connected`（连接没建起来时请求干净失败）。
+- 警报三常数与表格一致：`MAX_AGE_S = 20.0`、`ALERT_VISIBLE_S = 6.0`、`SEEN_LIMIT = 512`。
+- 字幕：`shell/src/stream/subtitle.ts` 与 `shell/e2e/subtitle.test.mjs` 都在；
+  `tests/test_stream_overlay.py` 里 `test_the_overlay_shows_her_current_sentence` 与
+  `test_the_subtitle_judgement_behaviour_check` 两条门禁都在。
 
 
 ## 8. 播出警报
