@@ -852,6 +852,11 @@ M2 不需要一次实现全部高级机制，但数据契约从一开始兼容�
 `CONTRADICT` 目前落到 `SUPERSEDED`（代码里注释说明「opposite-predicate 才算矛盾」，
 且置信度更高的一方胜出），`NOOP` 表现为不写入。
 
+**§12 主动抑制**（用户说「不想再提这件事」）：没有独立的 suppression 表或开关。落地的是
+边界记录（`relationship_state.boundary_json`）与遗忘（墓碑）。前者进提示词，让模型知道这条界线；
+后者把相关事实从检索与上下文里排掉。规格里「普通聊天禁止主动召回、只有用户主动询问才可访问」
+这层中间状态没有实现——现在要么还在（只写进提示词），要么已经遗忘。
+
 **§9 的时间有效性示例**（旧事实 `valid_to`、新事实 `valid_from`）：`assertions` 有 `occurred_at`
 与 `updated_at`，但没有成对的 `valid_from`/`valid_to`。当前用「退役 + 新行」表达同一件事，
 问「过去」时靠 `occurred_at` 区分。这层差异需要在使用中确认是否够用。
