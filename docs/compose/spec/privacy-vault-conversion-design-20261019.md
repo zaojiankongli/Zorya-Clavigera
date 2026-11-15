@@ -740,3 +740,36 @@ R6/§4.5 的那一格结论来自读码（`_dpapi_unprotect` 的异常路径）�
 
 **S2 结束即可宣称"隐私库的转换能写入"**；S4 之前**不能**宣称"用户能用"——
 这正是本仓库反复区分的那两件事。
+
+---
+
+## 10. 落地情况（2026-11-15 复核）
+
+这一节只记录「设计里的东西后来是怎样落地的」，不改动上面的设计与读数。
+
+**切片**：S1–S4 都已落地——`app.py` 有 `preflight_store`（`:358`）与 `finish_store`（`:484`），
+`open_store` 的 `sealed_policy` 默认 `refuse`；sealed boot 的 S2b 行为、阻塞式解锁屏与
+`e2e_vault_privacy` 的真渲染都在。**S5 只落了 R8 那一半**：`assemble_runtime` 复用
+preflight 造的实例，只有「没有 vault 文件」时才在守卫之后补建一个，`run_forever` 里
+一个都不建（`tests/test_sealed_boot_preflight.py::test_only_one_vault_service_is_built_per_boot`）；
+崩溃窗口注入（R3/R4）仍未做。
+
+**§6.1 拟的测试文件名与落地的不一样**——内容等价，落在这里：
+
+| 设计里拟的 | 实际落地的 |
+|---|---|
+| `test_vault_boot_wait.py`（新） | `tests/test_sealed_boot_preflight.py`（S1：四种出口各一条，含「sealed 不建 engine」） |
+| `test_vault_conversion_lands_after_unlock.py`（新） | `tests/test_sealed_boot_s2b.py`（含 `test_the_conversion_lands_when_the_unlock_precedes_the_engine`） |
+| `test_sealed_boot_never_autounlocks_privacy.py`（新） | `tests/test_vault_lock_service.py::test_privacy_stays_sealed_until_password`（隐私库带 DPAPI 包装时 `startup_unlock()` 仍是 sealed） |
+
+**§5 风险的处置现状**：
+
+| 项 | 现状 |
+|---|---|
+| R1 真渲染验证 | 已做：sealed 模式 16 步含「the sealed window opens on the exclusive unlock screen」，2026-11-15 复跑全过 |
+| R1 命令白名单 / `startup_blocked` 错误码 | 未做逐命令拒绝；`startup_blocked` 是 `vault.state` 上的报告字段（`app.py` 置 true、解锁后清掉），壳据此显示解锁屏（`useCompanion.ts:1330`） |
+| R2 `/health` 不泄露保险库 | 已做：只回 `status` / `core_version` / `db_ok` / `providers` / `uptime_ms` / `sqlite_vec` / `model_profile` / `voice_profile` |
+| R4 回拷失败显式上报 | 已做：`store/sqlcipher_driver.py` 该分支现在记警告，不再是 `pass` |
+| R5 明文回滚归档 | 仍按「只记录、不擅自改」：转换成功后删除、删不掉记警告；「要不要保留明文归档」仍是产品语义决定 |
+| R8 两个 VaultService | 已做（见上） |
+| R3 / R6 / R9–R12 | 没有新读数，保持原文 |
