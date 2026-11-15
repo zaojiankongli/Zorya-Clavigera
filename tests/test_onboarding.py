@@ -151,3 +151,18 @@ async def test_ws_onboarding_flow(service) -> None:
             reply = ws.receive_json()
             assert reply["reply_to"] == request_id
             assert reply["type"] == reply_type
+
+async def test_a_vault_created_outside_the_wizard_recovers_to_vault_ready(service) -> None:
+    """保险柜在向导之外建好（转换、旧版本）时，读快照要把状态补成 vault_ready。
+
+    这一条只补状态，不替人挑模式：vault_mode 仍来自保险柜自己的读数。
+    """
+
+    svc, vault, _ = service
+    vault.create_convenience()
+    snap = await svc.snapshot()
+    assert snap.state == OnboardingState.VAULT_READY.value
+    assert snap.vault_exists is True
+    assert snap.vault_mode == "convenience"
+    # 已写回：再读一次仍是 vault_ready，不需要再补。
+    assert (await svc.snapshot()).state == OnboardingState.VAULT_READY.value
