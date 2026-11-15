@@ -67,6 +67,7 @@ const {
   agreements: projectAgreements,
   agreementBusy: projectAgreementBusy,
   agreementError: projectAgreementError,
+  conversationsError: projectConversationsError,
   chatConfigured,
   conversations: projectConversations,
   conversationId: projectConversationId,
@@ -281,6 +282,12 @@ const meta = computed(() => adminSectionMeta(active.value));
                   </option>
                 </select>
               </label>
+              <p
+                v-if="projectConversationsError"
+                class="error"
+                role="alert"
+                data-admin-conversations-error
+              >{{ projectConversationsError }}</p>
               <ProjectPanel
                 :key="'project-' + panelEpoch"
                 :send="send"

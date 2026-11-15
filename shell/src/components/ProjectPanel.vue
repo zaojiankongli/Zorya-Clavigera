@@ -14,6 +14,7 @@ import {
 } from "@lucide/vue";
 import type { SendFn } from "./SettingsPanel.vue";
 import type { Agreement } from "../composables/useCompanion";
+import { describeTechnicalFailure } from "../lib/userFacingError";
 
 const props = defineProps<{
   send: SendFn;
@@ -330,9 +331,10 @@ async function loadStepHistory(projectId: string) {
     // history below is everything.
     stepMore.value = Boolean(reply.payload.has_more);
     stepHistory.value = (reply.payload.steps as StepRecord[] | undefined) ?? [];
-  } catch {
-    // History is additive: a failure to list it must not hide the project.
+  } catch (cause) {
+    // 清单要清空（上一个项目的步骤不能留着），但「一条都没有」是假话，要说出来。
     stepHistory.value = [];
+    error.value = describeTechnicalFailure("步骤历史没能读出来", cause);
   }
 }
 
@@ -611,10 +613,10 @@ async function loadCitableSources() {
     // list it offers is everything.
     citableMore.value = Boolean(reply.payload.more);
     citableSources.value = (reply.payload.items as CitableEvidence[]) ?? [];
-  } catch {
-    // The picker being empty is the honest state, not an error banner: with no
-    // citable source the step button stays disabled for its own reason.
+  } catch (cause) {
+    // 选不中证据就等于不能引用任何东西：空选择器会被读成「没有可引用的」。
     citableSources.value = [];
+    error.value = describeTechnicalFailure("可引用的证据没能读出来", cause);
   }
 }
 

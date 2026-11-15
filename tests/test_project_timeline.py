@@ -217,3 +217,27 @@ def test_the_panel_shows_the_trail_with_its_clock() -> None:
     assert "走到这一步的经过" in source
     assert "clockOf(row.at)" in source, "the trail must show the time of each row"
     assert "timelineKindLabel" in source, "each row says what kind of event it is"
+
+PANEL = Path(__file__).resolve().parents[1] / "shell" / "src" / "components" / "ProjectPanel.vue"
+
+
+def _function_block(source: str, name: str) -> str:
+    start = source.index("async function " + name)
+    end = source.index("async function ", start + 1)
+    return source[start:end]
+
+
+def test_a_failed_step_history_read_says_so() -> None:
+    """历史是附加的，但「一条都没有」是假话：清空可以，沉默不行。"""
+
+    block = _function_block(PANEL.read_text(encoding="utf-8"), "loadStepHistory")
+    assert "stepHistory.value = []" in block, "换了项目就该清空上一个项目的步骤"
+    assert "步骤历史没能读出来" in block, "读失败没有任何提示"
+
+
+def test_a_failed_citable_source_read_says_so() -> None:
+    """选不中证据等于不能引用任何东西：空选择器会被读成「没有可引用的」。"""
+
+    block = _function_block(PANEL.read_text(encoding="utf-8"), "loadCitableSources")
+    assert "citableSources.value = []" in block
+    assert "可引用的证据没能读出来" in block, "读失败没有任何提示"

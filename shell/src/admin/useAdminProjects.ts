@@ -15,6 +15,7 @@ export interface AdminProjects {
   agreementError: Ref<string>;
   chatConfigured: Ref<boolean>;
   conversations: Ref<{ id: string; title: string; updated_at: string }[]>;
+  conversationsError: Ref<string>;
   conversationId: Ref<string>;
   addAgreement: (text: string) => Promise<void>;
   supersedeAgreement: (agreementId: string, text: string) => Promise<void>;
@@ -31,6 +32,7 @@ export function useAdminProjects(
   const agreementError = ref("");
   const chatConfigured = ref(false);
   const conversations = ref<{ id: string; title: string; updated_at: string }[]>([]);
+  const conversationsError = ref("");
   // 默认选最近一段会话：多数时候它就是要引用的那一段，用户仍可改。
   const conversationId = ref("");
 
@@ -66,8 +68,10 @@ export function useAdminProjects(
       if (!conversationId.value && conversations.value.length) {
         conversationId.value = conversations.value[0].id;
       }
-    } catch {
-      conversations.value = [];
+      conversationsError.value = "";
+    } catch (cause) {
+      // 选不到会话等于跑不了步骤：空清单会让人以为「你没有会话」，把读失败说出来。
+      conversationsError.value = "会话清单读取失败：" + errorText(cause);
     }
   }
 
@@ -120,6 +124,7 @@ export function useAdminProjects(
     agreements,
     agreementBusy,
     agreementError,
+    conversationsError,
     chatConfigured,
     conversations,
     conversationId,

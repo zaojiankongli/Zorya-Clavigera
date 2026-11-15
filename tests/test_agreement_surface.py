@@ -63,3 +63,15 @@ def test_the_panel_is_mounted_and_wired_in_the_admin_app() -> None:
         assert f'"{command}"' not in companion, (
             f"主窗组合式还在调用 {command}：约定面板的数据层应该只在管理端"
         )
+
+def test_a_failed_conversation_read_is_reported_next_to_the_picker() -> None:
+    """选不到会话就跑不了步骤：空选择器会被读成「你没有会话」，读失败要说出来。"""
+
+    source = ADMIN_DATA.read_text(encoding="utf-8")
+    start = source.index("async function refreshConversations")
+    end = source.index("async function ", start + 1)
+    block = source[start:end]
+    assert "conversationsError.value =" in block, "读失败没有写进错误位"
+    assert "会话清单读取失败" in block, "读失败没有提示内容"
+    app = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert "data-admin-conversations-error" in app, "提示没有渲染的位置"
