@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import time
 import uuid
@@ -620,7 +621,16 @@ def create_ipc_app_over(holder: CoreContextHolder, restart_fn: Any = None) -> Fa
         ctx.add_emitter(_push)
         try:
             while True:
-                raw = await ws.receive_json()
+                try:
+                    raw = await ws.receive_json()
+                except (json.JSONDecodeError, KeyError, UnicodeDecodeError):
+                    # 非 JSON 帧与二进制帧：回一条 bad_request 继续读，和 schema 不合法
+                    # 的帧同样处理。让解码异常冒出循环等于一条坏消息点名关掉整条连接，
+                    # 壳只会看到连接断了，不知道是哪一条坏了。
+                    await ws.send_json(
+                        make_error("bad_request", "frame is not json").model_dump(mode="json")
+                    )
+                    continue
                 try:
                     envelope = parse_envelope(raw)
                 except ValidationError as exc:
