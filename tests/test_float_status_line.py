@@ -45,6 +45,25 @@ def test_the_float_window_passes_her_own_words_through() -> None:
     assert ':status-line="statusLine"' in float_app
 
 
+def test_the_bubble_takes_the_first_allowed_candidate_in_core_order() -> None:
+    """气泡取「最新一条允许的候选」，而「最新」完全由 Core 的 `list_proposed` 给出
+    （created_at 降序）；壳这一侧只按判定筛选，不排序。两半各有门：这里钉住壳不改
+    顺序，Core 的顺序由 `tests/test_initiative_arbitration.py` 钉住。"""
+
+    float_app = _read("FloatApp.vue")
+    assert "allowedInitiatives.value[0] ?? null" in float_app, (
+        "气泡不再取「第一条」allowed 候选"
+    )
+    companion = _read("composables/useCompanion.ts")
+    start = companion.index("const allowedInitiatives = computed(")
+    body = companion[start : companion.index(");", start)]
+    assert ".filter(" in body, "allowedInitiatives 必须按判定筛选"
+    assert ".sort(" not in body, "壳若自己排序，Core 的 created_at 顺序就不再是依据"
+    assert ".sort(" not in companion, (
+        "useCompanion 一旦排序，气泡的「最新一条」就换了来源"
+    )
+
+
 def test_an_empty_status_renders_nothing() -> None:
     pane = _read("components/ChatPane.vue")
     assert 'v-if="statusLine"' in pane, "an empty status would leave an empty line"

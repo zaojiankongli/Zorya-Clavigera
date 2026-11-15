@@ -67,6 +67,30 @@ async def test_user_turn_preemption_defers_all_proposed(store: InitiativeStore) 
 
 
 @pytest.mark.asyncio
+async def test_proposed_candidates_come_back_newest_first(store: InitiativeStore) -> None:
+    """浮窗气泡取 `allowedInitiatives[0]`，而那个 computed 只做 filter、不改顺序：
+    「最新一条」靠 Core 的 `list_proposed` 按 created_at 降序返回
+    （docs/compose/spec/b5-initiative-surface-push-20261005.md 把这条顺序写成约定）。
+    顺序一改，气泡就会推一条更旧的提议。"""
+
+    base = _now()
+    oldest = await store.propose(kind="follow_up", reason="最早的一条", now=base)
+    middle = await store.propose(
+        kind="care", reason="中间的一条", now=base + timedelta(minutes=5)
+    )
+    newest = await store.propose(
+        kind="follow_up", reason="最新的一条", now=base + timedelta(minutes=10)
+    )
+
+    listed = await store.list_proposed()
+    assert [item["candidate_id"] for item in listed] == [
+        newest["candidate_id"],
+        middle["candidate_id"],
+        oldest["candidate_id"],
+    ]
+
+
+@pytest.mark.asyncio
 async def test_arbiter_allows_and_records_first_surface(store: InitiativeStore) -> None:
     base = _now()
     candidate = await store.propose(
