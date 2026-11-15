@@ -105,6 +105,22 @@ VISION_PROMPT = (
 logger = logging.getLogger(__name__)
 
 
+def _tool_error_of(result: Mapping[str, Any]) -> Any:
+    """工具回传里的错误文本：顶层有就用，否则看 result 里那一层。
+
+    `propose` 的返回形状是 `{state, result}`；执行端的错误写在 result 这个字典里，
+    而部分调用方（测试替身）直接给一个字符串 result。这里只认字典。
+    """
+
+    error = result.get("error")
+    if error is not None:
+        return error
+    inner = result.get("result")
+    if isinstance(inner, Mapping):
+        return inner.get("error")
+    return None
+
+
 def _deferred_stamp(raw: object) -> str:
     """Local ``MM-DD HH:MM`` for a stored UTC timestamp; empty when unparseable."""
     if not isinstance(raw, str) or not raw:
@@ -2275,7 +2291,11 @@ class RunController:
                                 "call_id": call_id,
                                 "name": str(tc.get("name", "")),
                                 "args": tc.get("arguments") or {},
+                                # 工具自己的终态：succeeded / failed / unknown。
+                                # 全部按成功往回说，正是「为了流畅假装已经完成」。
+                                "state": res.get("state", "succeeded"),
                                 "result": res.get("result"),
+                                "error": _tool_error_of(res),
                             }
                         )
 
@@ -3335,12 +3355,16 @@ class RunController:
         beside the result it duplicates.
         """
 
-        body = json.dumps(
-            {"state": "succeeded", "result": executed.get("result")},
-            ensure_ascii=False,
-        )
+        state = str(executed.get("state") or "succeeded")
+        if state == "succeeded":
+            wire: dict[str, Any] = {"state": state, "result": executed.get("result")}
+        else:
+            # 失败与未知都不带 result：这里的 result 只是执行端回传的错误壳，
+            # 原样塞给模型会变成「成功了，结果是一个错误」的读法。
+            wire = {"state": state, "error": executed.get("error")}
+        body = json.dumps(wire, ensure_ascii=False)
         if nudge and len(body) <= self.TOOL_RESULT_WIRE_BUDGET_CHARS:
-            record = {"state": "succeeded", "result": executed.get("result"), "note": nudge}
+            record = {**wire, "note": nudge}
             body = json.dumps(record, ensure_ascii=False)
         if len(body) <= self.TOOL_RESULT_WIRE_BUDGET_CHARS:
             return body
@@ -3358,7 +3382,8 @@ class RunController:
         return (
             json.dumps(
                 {
-                    "state": "succeeded",
+                    "state": state,
+                    **({"error": executed["error"]} if executed.get("error") is not None else {}),
                     # 预览是可直接阅读的片段：按纯文本截断，不再套一层 JSON
                     # 转义（那会多解一层、浪费 token，还可能切在转义序列中间）。
                     "result_preview": str(executed.get("result", ""))[
@@ -3383,6 +3408,18 @@ class RunController:
         try:
             async def apply(conn: Any) -> dict[str, Any]:
                 for e in executed:
+                    state = str(e.get("state") or "succeeded")
+                    if state != "succeeded":
+                        # 失败与「结果未知」都不写进记忆：一条 state=succeeded 的
+                        # 证据会把没做成的副作用说成发生过，之后每一次检索都会重复它。
+                        if state == "failed":
+                            await record_tool_outcome_on(
+                                conn,
+                                tool_name=e["name"],
+                                ok=False,
+                                error=str(e.get("error") or "failed"),
+                            )
+                        continue
                     ev = await cog.append_evidence(
                         content=json.dumps(
                             {"name": e["name"], "state": "succeeded", "result": e.get("result")},

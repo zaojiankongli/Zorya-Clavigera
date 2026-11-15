@@ -969,13 +969,15 @@ class ToolRuntime:
         try:
             result = await asyncio.wait_for(self._run_tool(name, args), timeout=self._timeout_s)
         except TimeoutError:
+            # 超时不是失败：这次调用可能已经生效，只是我们没等到答复。
+            # 记成 unknown，调用方与模型都不会把「不确定」当成「没做成」。
             await self._store.finish_tool_operation(
-                operation_id, state=ToolOpState.FAILED.value, error="timeout"
+                operation_id, state=ToolOpState.UNKNOWN.value, error="timeout"
             )
-            out = {"state": "failed", "error": "timeout"}
+            out = {"state": "unknown", "error": "timeout"}
             await self._emit("tool.result", {"operation_id": operation_id, **out})
             await self._record(
-                run_id, "tool_result", {"name": name, "state": "failed", "error": "timeout"}
+                run_id, "tool_result", {"name": name, "state": "unknown", "error": "timeout"}
             )
             return out
         except Exception as exc:  # noqa: BLE001
