@@ -216,6 +216,48 @@ MiMo 模板适配与 Omni 可选会话的详细契约见 [语音架构](voice-ar
 本地 TTS、Pipecat 和 LiveKit 的支持范围另见 [S17]；首版不为单机语音引入媒体服务器。
 模型名称、音色与硬件方案在 M3 用统一中文样本实测后锁定，而不是在此凭印象指定“最好”。
 
+### 3.4 直接读环境变量的开关
+
+Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/src/sora/provider_env.py` 声明，
+并生成设置页表单，见项目约定里的「Provider 配置与生成物」。下面这些不在设置页里，
+只能从环境变量或本机配置文件给；`tests/test_documented_switches.py` 两边核对，
+新加一个直接读环境变量的开关而不写进这张表会红。
+
+| 变量 | 取值 | 默认 | 作用 |
+|---|---|---|---|
+| `SORA_DATA_ROOT` | 路径 | 每用户数据目录 | 数据根；测试与多副本靠它隔离 |
+| `SORA_DB_KEY` | 十六进制页面密钥 | 无 | 数据库页面密钥，隐私库与明文库都用它判断是否需要钥匙 |
+| `SORA_SEALED_BOOT` | `1`/`true`/`yes`/`on` 开，其余关 | 开 | 封印启动：没有钥匙时先起服务、把建库推迟到解锁之后 |
+| `SORA_SQLITE_VEC` | `1`/`true`/`yes`/`on` 开 | 关 | 向量扩展开关；关掉之后只有词面与时间窗两条检索通道 |
+| `SORA_CADENCE` | `companion` / `stage` | `companion` | 节奏：陪同还是舞台（决定发言上限、冷却与时段划分） |
+| `SORA_PACING` | `off`/`0`/`false`/`instant`，`park`/`always`/`deterministic` | 规律节奏 | 回复节奏；`off` 关闭等待，舞台与陪同各有自己的取值 |
+| `SORA_AUDIENCE` | 只有 `answer` 算开 | 关 | 她是否回答观众的消息 |
+| `SORA_PERCEPTION` | 真值开关 | 关 | 连续抓屏（经审核的动作路径），关闭时没有任何屏幕内容进入上下文 |
+| `SORA_SEMANTIC_EXTRACTION` | 非空即开 | 关 | 语义抽取；需要 embedding 与标定过的余弦下限，未标定就不启用 |
+| `SORA_PERSONA_PROFILE` | 档案标识 | 默认档案 | 角色档案选择；认不出来时记下降级原因并回到默认 |
+| `SORA_INNER_SHARE_MIN_AGE_HOURS` | 小时数 | 代码常量 | 她自己的念头要放多久才允许分享 |
+| `SORA_SLOW_NOTICE_S` | 秒数 | 10 | 多慢算慢，用于回合中的提示 |
+| `SORA_ADMIN_DIST` | 路径 | 依次探测 | 管理页静态资源目录，开发时指到构建产物 |
+| `SORA_NODE` | 路径 | 从 PATH 找 | node 可执行文件位置，供壳构建与门禁使用 |
+| `SORA_PNPM` | 路径 | PATH 与 corepack | pnpm 入口，同上 |
+
+下面这些读的是**本机配置文件**（键名与环境变量同名，环境变量优先），设置页里同样没有它们：
+
+| 变量 | 取值 | 默认 | 作用 |
+|---|---|---|---|
+| `SORA_GATEWAY_ENABLED` | 真值 | 关 | 是否开本地网关（观众与频道接入的入口） |
+| `SORA_GATEWAY_PORT` | 端口号 | 18791 | 网关监听端口 |
+| `SORA_GATEWAY_TIMEOUT_S` | 秒数 | 60 | 网关等待一次投递的期限 |
+| `SORA_GATEWAY_TOKEN` | 字符串 | 空 | 网关自己的接入口令 |
+| `SORA_GATEWAY_ALLOWLIST` | JSON 数组 | `[]` | 允许接入的来源 |
+| `SORA_AUDIENCE_MEMORY` | 真值 | 关 | 是否记住观众身份（装了群聊适配器之后的一次明确声明） |
+| `SORA_CHESS_ENGINE` | 引擎路径 | 空 | 棋类引擎；没配就没有代理，端口整体拒绝 |
+
+**内部与测试专用**（不进上面两张表）：`SORA_PNPM_SHIM_NODE` 与 `SORA_PNPM_SHIM_CJS` 是转发脚本
+自己读的两个变量；`SORA_CORE_READY`、`SORA_CONVERSION_CRASH_AT` 只在测试与注入场景里设置；
+`SORA_BUDGET_` 是解析预算上限时的前缀；Provider 字段（`SORA_MODEL_PROFILE`、`SORA_VOICE_PROFILE`、
+`SORA_VISION_PROFILE`、`SORA_OPENAI_*`、`SORA_QQ_ALLOWED_SENDERS`、`SORA_MIMO_API_KEY` 等）
+由 `provider_env.py` 声明并进设置页表单。
 ## 4. 模块、进程与状态归属
 
 ### 4.1 模块布局
