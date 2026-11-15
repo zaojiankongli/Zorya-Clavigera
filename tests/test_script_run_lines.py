@@ -17,7 +17,8 @@ REFERENCED = re.compile(r"scripts/([A-Za-z0-9_./-]+\.py)")
 
 
 def test_every_gate_script_states_how_it_is_run() -> None:
-    names = sorted({Path(m.group(1)).name for m in REFERENCED.finditer(VERIFY_TREE.read_text(encoding="utf-8"))})
+    source = VERIFY_TREE.read_text(encoding="utf-8")
+    names = sorted({Path(m.group(1)).name for m in REFERENCED.finditer(source)})
     assert names, "门禁列表没被解析出来，这条门就是空的"
     missing = []
     for name in names:
