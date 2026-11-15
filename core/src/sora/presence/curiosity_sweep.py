@@ -60,7 +60,8 @@ class CuriositySweepRunner:
         try:
             added = await self._producer.sweep()
         except Exception:  # noqa: BLE001 - see the module docstring
-            logger.debug("curiosity sweep skipped", exc_info=True)
+            # 整次清扫被跳过：时间戳已经推进，下一次要等满一个间隔，所以要留痕。
+            logger.warning("curiosity sweep skipped", exc_info=True)
             return 0
         self.last_run_at = moment
         self.last_added = len(added)

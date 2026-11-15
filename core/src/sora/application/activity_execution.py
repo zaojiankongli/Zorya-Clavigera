@@ -1979,7 +1979,8 @@ class ActivityStepService:
                 source_step_id=step_id,
             )
         except Exception:  # noqa: BLE001 - a private note never breaks a verdict
-            logger.debug("unfinished draft not recorded", exc_info=True)
+            # 她的半句草稿没记进私密空间：这是内容丢失，不是可选装饰。
+            logger.warning("unfinished draft not recorded", exc_info=True)
 
     async def _fail_in_conn(
         self,

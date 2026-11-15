@@ -38,13 +38,13 @@ async def tts_style_line(emotion: Any, relationship: Any) -> str | None:
 
             mood = mood_if_current(await emotion.current_mood())
     except Exception:  # noqa: BLE001 - one prompt line never breaks speech
-        logger.debug("voice style: mood unavailable", exc_info=True)
+        logger.warning("voice style: mood unavailable", exc_info=True)
         mood = None
     try:
         if relationship is not None:
             pair = await relationship.relationship()
     except Exception:  # noqa: BLE001 - one prompt line never breaks speech
-        logger.debug("voice style: relationship unavailable", exc_info=True)
+        logger.warning("voice style: relationship unavailable", exc_info=True)
         pair = None
     parts: list[str] = []
     if isinstance(mood, dict):
