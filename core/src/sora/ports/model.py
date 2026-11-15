@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -12,6 +13,8 @@ from sora.ports.model_profiles import (
     controlled_call_disables_thinking,
     openai_settings,
 )
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -469,7 +472,10 @@ class OpenAICompatibleModel:
             raise ModelProviderError("timeout") from None
         except httpx.HTTPError:
             raise ModelProviderError("transport_error") from None
-        except Exception:  # noqa: BLE001 - external errors may contain credentials
+        except Exception as exc:  # noqa: BLE001 - external errors may contain credentials
+            # 只记异常类型：外部错误的正文可能带密钥或 URL，绝不能进日志；
+            # 但「provider_error」这四个字如果没有类型，排查就只剩猜测。
+            logger.warning("model provider call failed: %s", type(exc).__name__)
             raise ModelProviderError("provider_error") from None
 
 
