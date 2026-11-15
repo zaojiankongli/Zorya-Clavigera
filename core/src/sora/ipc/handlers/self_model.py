@@ -75,10 +75,9 @@ async def relationship_call_name_get(ctx: Any, envelope: Envelope) -> Envelope:
         return make_error("unavailable", "cognition not initialized")
     fallback = None
     if ctx.onboarding is not None:
-        try:
-            fallback = (await ctx.onboarding.snapshot()).nickname
-        except Exception:  # noqa: BLE001 - fallback is optional, not required
-            fallback = None
+        # 这部分是可选的来源（没有就退回别的称呼），但读坏了是故障：静默当成
+        # 「没有昵称」会让她换一种叫法，而用户看不出为什么。
+        fallback = (await ctx.onboarding.snapshot()).nickname
     name = await ctx.cognition.prompt_nickname(fallback)
     return make_conversation_event("relationship.call_name", {"name": name})
 

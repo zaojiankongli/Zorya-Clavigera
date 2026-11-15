@@ -39,11 +39,9 @@ async def conversation_send(ctx: Any, envelope: Envelope) -> Envelope:
     cid = envelope.payload.get("conversation_id")
     nickname = None
     if ctx.onboarding is not None:
-        try:
-            snap = await ctx.onboarding.snapshot()
-            nickname = snap.nickname
-        except Exception:
-            nickname = None
+        # 读坏了就让这次发送失败：静默换成 None 会让她这一句突然改用别的称呼，
+        # 而用户看不出这是读故障。
+        nickname = (await ctx.onboarding.snapshot()).nickname
     try:
         started = await ctx.runs.send(
             conversation_id=str(cid) if cid else None,

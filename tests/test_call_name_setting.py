@@ -21,6 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace
 
+import pytest
 import pytest_asyncio
 
 from sora.cognition.store import CognitionStore
@@ -117,3 +118,19 @@ async def test_bad_names_are_refused(rig) -> None:
         reply = await relationship_call_name_set(rig["ctx"], _set_envelope(bad))
         assert reply.type == "error", bad
         assert reply.payload["code"] == "invalid_name"
+
+class _BrokenOnboarding:
+    """快照读不出来：模拟 onboarding 存储真的坏了。"""
+
+    async def snapshot(self) -> SimpleNamespace:
+        raise RuntimeError("onboarding snapshot unreadable")
+
+
+async def test_a_broken_nickname_read_fails_instead_of_calling_her_anything(
+    rig,
+) -> None:
+    """昵称的兜底来源读坏了要失败：静默当成「没有昵称」会让她换一种叫法。"""
+
+    ctx = SimpleNamespace(cognition=rig["cognition"], onboarding=_BrokenOnboarding())
+    with pytest.raises(RuntimeError):
+        await relationship_call_name_get(ctx, _get_envelope())
