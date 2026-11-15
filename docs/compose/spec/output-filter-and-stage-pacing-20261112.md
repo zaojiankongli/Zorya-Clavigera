@@ -133,6 +133,22 @@ await，另一个入口可能在这段窗口里把这一小时用满。用满之
   `tests/test_initiative_speaker.py::test_every_silence_reason_has_words_on_the_page`
   通过，`filtered` 与 `hour_cap` 两个新沉默原因在页面上都有中文文案。
 
+## 5.1 复核（2026-11-15）
+
+逐条对照代码，未发现漂移：
+
+- 过滤器：`capability/output_filter.py` 的 `blocked_reason` 返回三种理由
+  （`secret_shape` / `private_path` / `dependency_language`）；两个消费点都在
+  （`runtime/speech.py` 逐句拦、计数 `filtered`；`initiative_speaker.py` 记沉默原因
+  `filtered`，不入会话与记忆）。
+- 节目单：`programme.segment` 在 `runtime/prompt.py` 为序号 97、优先级 34、volatile。
+- 小时额度：`application/cadence.py` 的 stage 档 `per_hour_cap=10`、companion 为 None，
+  `test_hourly_cap.py` 钉住「严格小于 60 / cooldown_min」。
+- 话题线：`application/topic_thread.py` 的 `MAX_POINTS = 6`、`MAX_AGE = 90 分钟`；
+  `topic.thread` 为序号 98、优先级 35；`autonomy.status` 的 `topic` 一节按「None 表示没有
+  这个概念」区分。
+- 四个文件复跑 **39 passed**（14 / 3 / 6 / 16，与 §5 的读数一致）。
+
 ## 6. 诚实清单
 
 - **文本层没有拦**：过滤在合成之前，被拦的句子不出声；但链式路径的文本仍然进
