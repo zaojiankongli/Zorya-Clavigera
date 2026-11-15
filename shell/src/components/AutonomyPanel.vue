@@ -77,6 +77,13 @@ type AutonomyStatus = {
   } | null;
   // G1 画面感知：null 表示这一项没打开（SORA_PERCEPTION 未设），与「打开了但
   // 没有执行器可抓屏」（available 假）是两件事。
+  // R5 / G1：桌面动作门的读数与游戏代理的开关，两项都在这里给出口。
+  desktop: {
+    available: boolean;
+    counters: Record<string, number>;
+    audit: number;
+  } | null;
+  game_agent: { game_id: string; available: boolean } | null;
   perception: {
     available: boolean;
     interval_s: number;
@@ -298,6 +305,13 @@ onMounted(() => void refresh());
       </div>
       <p v-if="status.blocked_by" class="autonomy-hint">
         首要待解：{{ gateLabel(status.blocked_by) }}<template v-if="status.blocked_by_all.length > 1">（共 {{ status.blocked_by_all.length }} 项待解）</template>
+      </p>
+      <p v-if="status.desktop" class="autonomy-hint" data-testid="autonomy-desktop">
+        桌面动作：{{ status.desktop.available ? "执行器已连接" : "没有执行器" }}；累计执行 {{ status.desktop.counters.applied ?? 0 }} 次，待批准 {{ status.desktop.counters.needs_approval ?? 0 }} 次，失败 {{ status.desktop.counters.failed ?? 0 }} 次
+      </p>
+      <p v-if="status.game_agent" class="autonomy-hint" data-testid="autonomy-game-agent">
+        <template v-if="status.game_agent.available">游戏代理：这一局在跑（{{ status.game_agent.game_id }}）</template>
+        <template v-else>游戏代理：当前没有在跑的一局</template>
       </p>
       <p v-if="status.perception" class="autonomy-hint" data-testid="autonomy-perception">
         <template v-if="!status.perception.available">画面感知：打开了，但没有可抓屏的执行器</template>
