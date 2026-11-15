@@ -54,11 +54,11 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// Kill the whole tree, not just the launcher: `pnpm dev` starts vite as a CHILD, and
-// `proc.kill()` on Windows leaves that grandchild holding the port. Measured: the
-// first version of this journey printed every PASS and then never exited, because the
-// surviving vite kept the event loop alive -- the "gate that never returns" failure
-// mode AGENTS.md warns about.
+// Kill the whole tree, not just the launcher. vite is now a direct child (no pnpm in
+// between), but Core spawns children of its own, and `proc.kill()` on Windows would
+// leave those holding their ports. Measured on the pnpm-based version: the journey
+// printed every PASS and then never exited, because a surviving grandchild kept the
+// event loop alive -- the "gate that never returns" failure mode AGENTS.md warns about.
 function killTree(proc) {
   if (!proc || proc.pid === undefined) return;
   try {
@@ -198,6 +198,9 @@ async function main() {
     if (!ok) throw new Error(`E2E step failed: ${name} ${detail}`);
   };
   let panel = null;
+  // 分离之后保险库面板在管理端那一页（Core 自己托管的 /admin）：主窗只留聊天与
+  // 解锁幕布本身。管理端页面不需要桥，直接读 Core 的会话端点。
+  let adminPage = null;
   const dbRow = (target) => target.locator('[data-testid="vault-db-plaintext"], [data-testid="vault-db-encrypted"]');
 
   // The shell tab switch that makes the panel re-read Core. Measured 2026-10-19: setting
@@ -208,23 +211,35 @@ async function main() {
   // helper defined out here cannot see it -- measured, as "ReferenceError: page is not
   // defined" after every step up to the first panel call had already passed.)
   async function openVaultPanel(target) {
-    await target.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).click();
-    await target.locator('div[aria-label="设置分类"]').getByRole("button", { name: "外观与主题" }).click();
-    await target.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).click();
-    await target.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
-    await target.locator(".vault-state").first().waitFor({ timeout: 20000 });
-    return target.locator('[data-testid="vault-panel"]');
+    // target 保留在签名里：调用处写的是「哪一页的保险库面板」，而现在只有管理端
+    // 那一页有它。分区重挂会把面板重新读一次 vault.status（管理端的重读规矩）。
+    void target;
+    await adminPage.locator('[data-admin-nav-item="memory"]').click();
+    await adminPage.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
+    await adminPage.locator(".vault-state").first().waitFor({ timeout: 20000 });
+    return adminPage.locator('[data-testid="vault-panel"]');
   }
 
   const vitePort = await pickFreePort();
-  const vite = spawn("pnpm", ["dev", "--port", String(vitePort), "--strictPort"], {
-    cwd: SHELL,
-    shell: true,
-    stdio: "pipe",
-  });
+  // 直接用 node 起 vite，不经 pnpm：这台机器上 pnpm 只以 corepack 形式存在，
+  // 裸名 spawn 在某次运行里就是「就绪探测 60 秒后超时」的全部原因。地址写
+  // 127.0.0.1 而不是 localhost：Windows 上 localhost 会先解析到 ::1，而这里
+  // 监听的是 IPv4。
+  const vite = spawn(
+    process.execPath,
+    [
+      path.join(SHELL, "node_modules", "vite", "bin", "vite.js"),
+      "--host",
+      "127.0.0.1",
+      "--port",
+      String(vitePort),
+      "--strictPort",
+    ],
+    { cwd: SHELL, stdio: "pipe" },
+  );
   let browser = null;
   try {
-    await waitForHttp(`http://localhost:${vitePort}/`, 60000);
+    await waitForHttp(`http://127.0.0.1:${vitePort}/`, 60000);
     browser = await chromium.launch({ headless: true });
     const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
     const pageErrors = [];
@@ -261,10 +276,19 @@ async function main() {
       { port: core.port, token: core.token, dataDir },
     );
 
-    await page.goto(`http://localhost:${vitePort}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
+    await page.goto(`http://127.0.0.1:${vitePort}/`, { waitUntil: "domcontentloaded", timeout: 60000 });
     await page.locator("a.brand-mark").waitFor({ timeout: 30000 });
     await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 20000 });
     step("shell renders and authed over a privacy vault", true);
+
+    adminPage = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+    adminPage.on("pageerror", (e) => pageErrors.push("[admin] " + String(e)));
+    await adminPage.goto(`http://127.0.0.1:${core.port}/admin`, {
+      waitUntil: "domcontentloaded",
+      timeout: 60000,
+    });
+    await adminPage.locator("[data-admin-app]").waitFor({ timeout: 30000 });
+    await adminPage.locator('[data-admin-authed="true"]').waitFor({ timeout: 60000 });
 
     if (LEGACY_DEFERRED) {
       // WHY THIS MODE EXISTS (coverage restored 2026-10-19).
@@ -287,10 +311,10 @@ async function main() {
         path: path.join(artifacts, "privacy-vault-legacy-deferred.png"),
         fullPage: true,
       });
-      const deferredNotice = page.locator('[data-testid="vault-convert-deferred"]');
+      const deferredNotice = adminPage.locator('[data-testid="vault-convert-deferred"]');
       await deferredNotice.first().waitFor({ timeout: 20000 });
       const deferredCount = await deferredNotice.count();
-      const failedCount = await page.locator('[data-testid="vault-convert-failed"]').count();
+      const failedCount = await adminPage.locator('[data-testid="vault-convert-failed"]').count();
       step("the legacy start renders the deferred notice", deferredCount === 1, `deferred=${deferredCount}`);
       step(
         "a legacy deferral is not ALSO reported as a failure",
@@ -335,11 +359,10 @@ async function main() {
     // W4, read while the vault is still sealed. The overlay covers the navigation, so the
     // panels are opened with a dispatched click: this is a READ of what the sealed window
     // renders behind the screen, not a simulated journey (the journey is the unlock below).
-    await page.locator('nav[aria-label="主要导航"]').getByRole("button", { name: "设置" }).dispatchEvent("click");
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "隐私与保险库" }).dispatchEvent("click");
-    await page.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
-    await page.locator(".vault-state").first().waitFor({ timeout: 20000 });
-    const sealedStaged = page.locator('[data-testid="vault-convert-staged"]');
+    await adminPage.locator('[data-admin-nav-item="memory"]').click();
+    await adminPage.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
+    await adminPage.locator(".vault-state").first().waitFor({ timeout: 20000 });
+    const sealedStaged = adminPage.locator('[data-testid="vault-convert-staged"]');
     await sealedStaged.waitFor({ timeout: 20000 });
     const stagedText = (await sealedStaged.innerText()).replace(/\s+/g, " ").trim();
     step(
@@ -358,14 +381,14 @@ async function main() {
     );
     step(
       "no rollback notice before any conversion has run",
-      (await page.locator('[data-testid="vault-conversion-rollback-notice"]').count()) === 0,
+      (await adminPage.locator('[data-testid="vault-conversion-rollback-notice"]').count()) === 0,
     );
     // Unmount the panel before unlocking. Measured on this journey’s first rewritten run
     // (and reproduced in the probe): a mounted panel does NOT re-read `vault.status` on its
     // own, so leaving it up would make the post-unlock readings below show the pre-unlock
     // status -- the very staleness W2/W3 are about, reintroduced by the test.
-    await page.locator('div[aria-label="设置分类"]').getByRole("button", { name: "外观与主题" }).dispatchEvent("click");
-    await page.locator('[data-testid="vault-panel"]').waitFor({ state: "detached", timeout: 10000 });
+    await adminPage.locator('[data-admin-nav-item="overview"]').click();
+    await adminPage.locator('[data-testid="vault-panel"]').waitFor({ state: "detached", timeout: 10000 });
 
     await page.locator('[data-testid="vault-unlock-password"]').fill(PASSWORD);
     await page.locator('[data-testid="vault-unlock-submit"]').click();
@@ -379,7 +402,7 @@ async function main() {
     // at all. `vault-panel` is the stable anchor ui.e2e.mjs also uses.
     panel = await openVaultPanel(page);
     await sleep(1000);
-    await page.screenshot({ path: path.join(artifacts, "privacy-vault-panel.png"), fullPage: true });
+    await adminPage.screenshot({ path: path.join(artifacts, "privacy-vault-panel.png"), fullPage: true });
 
     // W3: the panel’s database row must be TRUE after the unlock. Core fixed the source (the
     // unlock reply used to be built before the completion ran); this asserts the render, which
@@ -396,7 +419,7 @@ async function main() {
     // tests/test_conversion_rollback_notice.py, which plants an archive on purpose.
     step(
       "a successful conversion leaves no plaintext rollback notice",
-      (await page.locator('[data-testid="vault-conversion-rollback-notice"]').count()) === 0,
+      (await adminPage.locator('[data-testid="vault-conversion-rollback-notice"]').count()) === 0,
     );
 
     // PHASE B: the session stays unlocked, and the whole notice set collapses.
@@ -415,8 +438,8 @@ async function main() {
     // phase that used to render the deferred notice (deferred === 1, on a still-sealed
     // vault) is no longer reachable -- the staged conversion is consumed in this same
     // start -- and that coverage loss is written down in the slice doc, not papered over.
-    const failedNotices = await page.locator('[data-testid="vault-convert-failed"]').count();
-    const deferredNotices = await page.locator('[data-testid="vault-convert-deferred"]').count();
+    const failedNotices = await adminPage.locator('[data-testid="vault-convert-failed"]').count();
+    const deferredNotices = await adminPage.locator('[data-testid="vault-convert-deferred"]').count();
     step(
       "a deferral is not ALSO reported as a failure",
       failedNotices === 0 && deferredNotices === 0,
@@ -443,9 +466,9 @@ async function main() {
     step("the database stays encrypted after a reload", reloadedPanel.includes("已加密"), reloadedPanel.slice(0, 120));
     step(
       "the conversion block is gone once the database is encrypted",
-      (await page.locator('[data-testid="vault-convert"]').count()) === 0 &&
-        (await page.locator('[data-testid="vault-convert-staged"]').count()) === 0 &&
-        (await page.locator('[data-testid="vault-convert-unsupported"]').count()) === 0,
+      (await adminPage.locator('[data-testid="vault-convert"]').count()) === 0 &&
+        (await adminPage.locator('[data-testid="vault-convert-staged"]').count()) === 0 &&
+        (await adminPage.locator('[data-testid="vault-convert-unsupported"]').count()) === 0,
     );
     step("still no stale banner after the reload", (await page.locator(".connection-error").count()) === 0);
 

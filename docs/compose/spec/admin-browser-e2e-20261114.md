@@ -306,11 +306,17 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   也一并修好：语音行的长句在窄屏换成短句（三行折成一行的代价是 38px），输入框与
   语音行之间的间隔在窄屏收一半——两者合起来，输入框底边正好落在对话区底边（724），
   页脚回到它下面。
-- 曾被列进上面这份清单、但本次核对没有驱动那些视图的三个旅程，2026-11-15 复跑：
+- 曾被列进上面这份清单、但本次核对没有驱动那些视图的两个旅程，2026-11-15 复跑：
   `goal.e2e.mjs` → `GOAL_UI_E2E_OK`（12 步），`model-failure.e2e.mjs` →
-  `MODEL_FAILURE_UI_E2E_OK`（7 步）。`vault-privacy.e2e.mjs` 在自己的
-  `http://localhost:<port>/` 就绪探测处失败（`TypeError: fetch failed`），发生在
-  任何导航之前，与这次分离无关，单独一条待查。
+  `MODEL_FAILURE_UI_E2E_OK`（7 步）。
+- `vault-privacy.e2e.mjs` 原先停在自己的 `http://localhost:<port>/` 就绪探测上。
+  根因在使用 pnpm 的方式而不在地址：那条旅程用 `spawn("pnpm", ..., { shell: true })`
+  起 Vite，而本机的 pnpm 只以 corepack 形式存在，裸名 spawn 找不到。改成直接用 node
+  起 Vite、地址统一写 `127.0.0.1` 之后（`busy.e2e.mjs` 早就是这个形状），它跑通了
+  **16 步**（`VAULT_PRIVACY_E2E_OK`）；保险库面板的步骤同其他旅程一样改到管理端那一页
+  （解锁幕布仍留在主窗）。同一形状的 `ui.e2e.mjs` 与 `sealed-window.probe.mjs` 也一起
+  改了：`ui.e2e.mjs` 现在能起 Vite 并跑到 14 步，随后停在第一次点主窗「设置」——那一页
+  已经搬到管理端，它还没迁移。
 - `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。

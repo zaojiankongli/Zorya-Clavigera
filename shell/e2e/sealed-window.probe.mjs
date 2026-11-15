@@ -108,14 +108,24 @@ console.log("spawning core (sealed)...");
 const core = await spawnCore(dataDir);
 console.log("core ready on :" + core.port);
 const vitePort = await pickFreePort();
-const vite = spawn("pnpm", ["dev", "--port", String(vitePort), "--strictPort"], {
-  cwd: SHELL,
-  shell: true,
-  stdio: "pipe",
-});
+// 直接用 node 起 vite（与 busy.e2e.mjs 同一形状）：这台机器上 pnpm 只以 corepack
+// 形式存在，裸名 spawn 找不到；地址写 127.0.0.1，因为 Windows 的 localhost 会先解析
+// 到 ::1，而这里监听 IPv4。
+const vite = spawn(
+  process.execPath,
+  [
+    path.join(SHELL, "node_modules", "vite", "bin", "vite.js"),
+    "--host",
+    "127.0.0.1",
+    "--port",
+    String(vitePort),
+    "--strictPort",
+  ],
+  { cwd: SHELL, stdio: "pipe" },
+);
 let browser = null;
 try {
-  await waitForHttp("http://localhost:" + vitePort + "/", 60000);
+  await waitForHttp("http://127.0.0.1:" + vitePort + "/", 60000);
   browser = await chromium.launch({ headless: true });
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 } });
   const pageErrors = [];
@@ -155,7 +165,7 @@ try {
     { port: core.port, token: core.token, dir: dataDir }
   );
 
-  await page.goto("http://localhost:" + vitePort + "/", { waitUntil: "domcontentloaded", timeout: 60000 });
+  await page.goto("http://127.0.0.1:" + vitePort + "/", { waitUntil: "domcontentloaded", timeout: 60000 });
   await page.screenshot({ path: path.join(artifacts, "01-landing.png"), fullPage: true });
 
   // 1. Does the shell render at all?
