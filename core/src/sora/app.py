@@ -178,9 +178,14 @@ class _UtteranceAssetSink:
         """启动收尾：修上次没提交的落仓，再回收没有活跃引用的资产。"""
 
         store = self._local()
+        staging = store.sweep_staging()
         recovered = await store.recover_stale_operations()
         collected = await store.try_collect_garbage()
-        return {"recovered": len(recovered), "collected": len(collected)}
+        return {
+            "staging": len(staging),
+            "recovered": len(recovered),
+            "collected": len(collected),
+        }
 
     async def store(self, data: bytes, *, media_type: str) -> dict | None:
         return await self._put(data, media_type=media_type, purpose="utterance")
@@ -1036,7 +1041,7 @@ async def assemble_runtime(
     # 失败只记警告，不影响启动。
     try:
         object_maintenance = await utterance_sink.maintain()
-        if object_maintenance["recovered"] or object_maintenance["collected"]:
+        if any(object_maintenance.values()):
             logger.info("object store maintenance: %s", object_maintenance)
     except Exception:
         logger.warning("object store maintenance skipped", exc_info=True)

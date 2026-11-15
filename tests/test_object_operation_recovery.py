@@ -153,3 +153,24 @@ def test_the_startup_path_calls_the_object_maintenance() -> None:
     text = source.read_text(encoding="utf-8")
     assert "await utterance_sink.maintain()" in text
     assert "object store maintenance skipped" in text
+
+async def test_a_leftover_staging_file_is_swept_at_startup(
+    engine: AsyncEngine, tmp_path: Path
+) -> None:
+    """启动时还留在暂存目录的半成品没有任何资产行认领：删掉，并计入读数。"""
+
+    paths = resolve_paths(tmp_path / "data").ensure()
+    vault = Vault(paths.vault_path)
+    vault.create_privacy("test-pass")
+    sink = _UtteranceAssetSink(paths, engine, vault)
+    paths.staging.mkdir(parents=True, exist_ok=True)
+    leftover = paths.staging / "crashed-mid-put.tmp"
+    leftover.write_bytes(b"half-written" * 1024)
+    keep = paths.staging / "not-a-temp.txt"
+    keep.write_bytes(b"keep me")
+
+    result = await sink.maintain()
+
+    assert result["staging"] == 1
+    assert not leftover.exists()
+    assert keep.exists(), "只清 .tmp 半成品，别动别的文件"

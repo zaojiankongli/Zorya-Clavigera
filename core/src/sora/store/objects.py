@@ -359,6 +359,25 @@ class LocalObjectStore:
             removed.append(object_key)
         return removed
 
+    def sweep_staging(self) -> list[str]:
+        """删掉启动时还留在暂存目录的半成品，返回被删掉的文件名。
+
+        一个 `.tmp` 只存在于一次落仓的过程中；启动时还在，说明那次落仓在替换或
+        提交之前就断了。它既没有资产行认领（回收看不见），又一直被容量读数算进
+        「暂存占用」里。
+        """
+
+        removed: list[str] = []
+        if not self._paths.staging.exists():
+            return removed
+        for entry in self._paths.staging.glob("*.tmp"):
+            try:
+                entry.unlink()
+            except OSError:
+                continue
+            removed.append(entry.name)
+        return removed
+
     async def recover_stale_operations(self) -> list[str]:
         """收尾上次没走到元数据提交的落仓，返回被删掉的对象键。
 
