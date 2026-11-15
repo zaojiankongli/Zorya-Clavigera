@@ -44,6 +44,29 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 pytestmark = pytest.mark.asyncio
 
 
+
+
+async def test_a_corrected_preference_is_what_search_answers_with(cog: CognitionStore) -> None:
+    """规格 §7：纠正偏好后过几天再问，采用新偏好，能区分过去和现在。"""
+
+    old_evidence = await cog.append_evidence(content="我喜欢咖啡", source="test")
+    old = await cog.upsert_assertion(
+        subject="user", predicate="likes", object="咖啡", source_evidence_id=old_evidence
+    )
+    assert old is not None
+
+    new_evidence = await cog.append_evidence(content="我不喜欢咖啡了", source="test")
+    new = await cog.upsert_assertion(
+        subject="user", predicate="dislikes", object="咖啡", source_evidence_id=new_evidence
+    )
+    assert new is not None and new.id != old.id
+
+    hits = await cog.search_active("咖啡")
+    ids = {hit.id for hit in hits}
+    assert new.id in ids, "被纠正后的新说法应当搜得到"
+    assert old.id not in ids, "被纠正的旧说法仍然作为当前事实被检索到"
+
+
 async def test_predicate_prototype_requires_explicit_recorded_or_abstain_contract() -> None:
     with pytest.raises(ValueError, match="recorded prototype must map a predicate"):
         PredicatePrototype("missing-lane", "未知问题", None)
