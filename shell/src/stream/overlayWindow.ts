@@ -100,8 +100,7 @@ export async function closeOverlayWindow(): Promise<void> {
 export async function toggleOverlayWindow(): Promise<void> {
   if (!overlaySupported(window as unknown as Record<string, unknown>)) {
     if (browserWindow !== null && !browserWindow.closed) {
-      browserWindow.close();
-      browserWindow = null;
+      await closeOverlayWindow();
       return;
     }
     await openOverlayWindow();
@@ -114,7 +113,7 @@ export async function toggleOverlayWindow(): Promise<void> {
   const { WebviewWindow } = await import("@tauri-apps/api/webviewWindow");
   const existing = await WebviewWindow.getByLabel(OVERLAY_LABEL);
   if (existing) {
-    await existing.close();
+    await closeOverlayWindow();
     return;
   }
   await openOverlayWindow();

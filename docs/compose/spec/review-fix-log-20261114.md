@@ -23,6 +23,7 @@
 改代码的（规格有理）：
 
 - 节目单休息段的 0 句是硬规则，原先只有 tick 读它。抽出 `_in_programme_break`，启动问候与归来问候也读；门禁 `test_the_break_segment_silences_every_entry_point` 做过负对照。
+- `overlayWindow.ts` 的关闭逻辑只剩一处：`toggleOverlayWindow` 两条分支原先各写了一遍「找同标签窗口并关掉」，`closeOverlayWindow` 因此无人调用。现在开关两条分支都经它关闭，无边框置顶窗口的收尾只有一份实现。
 
 改文档的（实现有理或文档过时）：
 
@@ -63,4 +64,4 @@
 
 - **6 处 catch-all 与 3 处静默退回默认**（`pulse.py`、`audience_speaker.py`、`broadcast_alerts.py`、`broadcast_sync.py`、`cadence.py`、`gateway/audience.py`、`user_presence.py`）：与仓库自身「运行时 fail-soft」的既有做法冲突，改哪一边是产品决定。
 - **7 个新文件的模块 docstring**：仓库 209 个模块里 126 个同样如此；只改这 7 个会制造新的不一致。
-- **一处无人使用的导出**（`closeOverlayWindow`）：`tests/test_stream_overlay.py` 的字符串断言依赖它，删它要同时改测试。`adminBridge.send` 已删除：没有调用者，接口成员与实现一并去掉（`useAdminSession` 走的是 `bridge.request`）。
+- **`adminBridge.send` 已删除**：没有调用者，接口成员与实现一并去掉（`useAdminSession` 走的是 `bridge.request`）。
