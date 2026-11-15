@@ -1011,7 +1011,10 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     // Core 的裁定是一对 (allowed, reason)。读不到就抛给 refreshInitiatives 的那条
     // 纪律（保留上一次的判定、不打扰对话），绝不编一个「不允许」：那会让面板把一次
     // 请求失败说成「她暂时不出现（时机还没到）」，而这句判决 Core 从没下过。
+    // 先把上一轮的判定清掉：这一轮的判定只对下一批提议有效。中途读不到就抛给
+    // refreshInitiatives 的纪律，浮窗因此不会拿一个旧判定去推一条已经不该说的提议。
     const next: Record<string, InitiativeVerdict> = {};
+    initiativeVerdicts.value = {};
     for (const candidate of list) {
       const reply = await send(
         "initiative.arbitrate",

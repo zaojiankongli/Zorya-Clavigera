@@ -228,6 +228,8 @@ def _concurrent_pytest_running() -> bool:
                 ],
                 capture_output=True,
                 text=True,
+                encoding="utf-8",
+                errors="replace",
                 timeout=30,
             )
             return int(out.stdout.strip() or "0") > 1

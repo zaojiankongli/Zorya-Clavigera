@@ -64,6 +64,7 @@ export function useAdminInitiatives(
     // 与主窗同规：裁定的两个字段都由 Core 给，读不到就抛给 refresh 的 catch 报
     // 「主动提议读取失败」；替 Core 编一条「暂不出现」是不允许的。
     const next: Record<string, InitiativeVerdict> = {};
+    verdicts.value = {};
     for (const candidate of list) {
       const payload = await request("initiative.arbitrate", {
         candidate_id: candidate.candidate_id,

@@ -343,7 +343,8 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   「不允许」（那会让面板把一次请求失败显示成「暂不出现（时机还没到）」）。主窗的
   `useCompanion` 与管理端的 `useAdminInitiatives` 共用这一份，读法因此只有一条；
   面板的 `data-state` 把「没有判定」（`unknown`）与「判定为不许」（`held`）分开。
-  门禁 `tests/test_initiative_verdict_not_fabricated.py` 钉住这三件。
+  门禁 `tests/test_initiative_verdict_not_fabricated.py` 钉住这三件。每次重读先清空上一轮
+  的判定：中途读不到时浮窗与面板都不会拿一个旧判定去推一条已经不该说的提议。
 - 分类完整性：`tests/test_packaged_journey_member.py` 里那条机械规则（「旅程是否
   import `coreTarget.mjs`」）此前对不 import 的旅程是静默豁免——`admin.e2e.mjs` 与
   `desktopWindows.e2e.mjs` 都属于这一类。现在多一张「外驱」表，写明它们的 Core 由谁
