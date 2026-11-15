@@ -157,6 +157,27 @@ async def test_pausing_a_ritual_that_is_gone_says_so(
         assert reply.payload["code"] == "invalid_request"
         assert "不在清单里" in reply.payload["message"]
 
+async def test_confirming_the_same_occurrence_twice_queues_one_next(
+    temporal: TemporalRitualStore,
+) -> None:
+    """连点两下「做过了」：第二次是空操作，不能把下一次排成两份。"""
+
+    just_now = (temporal._clock.now() - timedelta(hours=1)).isoformat()
+    await temporal.create_ritual(title="每天早安", first_at=just_now)
+    pending = (await temporal.ritual_overview())[0]["occurrence_id"]
+    assert isinstance(pending, str) and pending
+
+    first = await temporal.confirm_occurrence(pending, note="")
+    assert first["state"] == "completed"
+    after_first = await temporal.ritual_overview()
+    assert [row["state"] for row in after_first] == ["pending"]
+    next_once = after_first[0]["occurrence_id"]
+
+    again = await temporal.confirm_occurrence(pending, note="")
+    assert again["state"] == "not_pending"
+    after_second = await temporal.ritual_overview()
+    assert after_second[0]["occurrence_id"] == next_once, "第二次点击又排了一条"
+
 def test_the_card_offers_them() -> None:
     """A card you can only do is a card you can only break."""
     card = CARD.read_text(encoding="utf-8")

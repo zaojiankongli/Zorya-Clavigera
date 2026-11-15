@@ -383,13 +383,17 @@ class TemporalRitualStore:
 
     async def confirm_occurrence(self, occurrence_id: str, note: str = "") -> dict[str, Any]:
         async with self._engine.begin() as conn:
-            await conn.execute(
+            res = await conn.execute(
                 text(
                     "UPDATE ritual_occurrences SET state = 'completed', note = :n "
                     "WHERE occurrence_id = :id AND state = 'pending'"
                 ),
                 {"n": note, "id": occurrence_id},
             )
+            if not int(res.rowcount or 0):
+                # 这一行已不是 pending（记过、跳过或不存在）：什么都不改。以前照样
+                # 往下走，于是同一行会被再排一次「下一次」，点两下就多出一条。
+                return {"occurrence_id": occurrence_id, "state": "not_pending"}
             row = (
                 await conn.execute(
                     text(
