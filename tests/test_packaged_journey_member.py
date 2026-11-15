@@ -93,7 +93,11 @@ CANNOT_RUN_TODAY: dict[str, str] = {
     "settings-form.e2e.mjs": (
         "the form lives in the admin page, which talks to Core over /admin endpoints on"
         " the same origin -- the recording bridge and the injected read failure this"
-        " journey relies on never apply; the assertions have to read Core's own config back"
+        " journey relies on never apply, so the assertions have to read Core's own config"
+        " back (the data root's config/provider-env.json; secrets are DPAPI blobs, so"
+        " assert the key and its shape, not the plaintext). The save path also restarts"
+        " Core, so the rewrite needs the supervised launcher core/scripts/e2e_admin.py"
+        " already uses -- a self-started Core is not coming back"
     ),
 }
 
