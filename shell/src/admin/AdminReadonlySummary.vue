@@ -9,7 +9,6 @@ const props = defineProps<{
   summaryId: string;
   title: string;
   commandType: string;
-  pendingPanel: string;
 }>();
 
 const rows = ref<StatusRow[]>([]);
@@ -63,10 +62,6 @@ onMounted(() => {
       <p v-if="!rows.length" class="muted">应答里没有可展示的字段。</p>
     </template>
     <p v-else class="muted">等待读取 {{ commandType }}。</p>
-    <div class="admin-summary-pending" data-admin-summary-pending>
-      <span class="muted">{{ pendingPanel }} 需要大量运行时 props，本轮只展示 {{ commandType }} 的只读摘要；完整操作面板留出入口，尚未接入。</span>
-      <button type="button" disabled :data-admin-entry="pendingPanel">完整面板待接入</button>
-    </div>
   </section>
 </template>
 
@@ -80,8 +75,6 @@ onMounted(() => {
 .admin-summary-row { display: flex; justify-content: space-between; gap: 14px; padding: 6px 0; border-bottom: 1px solid var(--line-soft); font-size: var(--text-sm); }
 .admin-summary-row dt { color: var(--muted); overflow-wrap: anywhere; }
 .admin-summary-row dd { margin: 0; text-align: right; overflow-wrap: anywhere; }
-.admin-summary-pending { display: flex; align-items: center; justify-content: space-between; gap: 14px; flex-wrap: wrap; padding-top: 12px; border-top: 1px dashed var(--line-strong); }
-.admin-summary-pending .muted { margin: 0; }
 .muted { color: var(--muted); font-size: var(--text-sm); line-height: 1.7; }
 .error { color: var(--danger); font-size: var(--text-sm); }
 </style>

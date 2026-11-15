@@ -121,11 +121,8 @@ try {
   const skillsPanel = page.locator("[data-admin-panel='SkillsPanel']");
   await skillsPanel.waitFor({ timeout: 15000 });
   await skillsPanel.locator(".skills-empty, .skills-row").first().waitFor({ timeout: 15000 });
-  const skillsPending = await page
-    .locator("[data-admin-summary-pending]")
-    .filter({ hasText: "SkillsPanel" })
-    .count();
-  assert.equal(skillsPending, 0, "技能面板仍有待接占位");
+  const skillsText = await skillsPanel.innerText();
+  assert.ok(!skillsText.includes("待接入"), "技能面板仍有待接占位");
   passed("管理端技能面板可交互", "列表或空态已渲染");
 
   // 主动提议面板也接进来了：开口模式从 Core 读回，不是本地默认值。
@@ -155,6 +152,15 @@ try {
   await memoryPanel.waitFor({ timeout: 15000 });
   await memoryPanel.locator("[data-testid='user-facts']").waitFor({ timeout: 15000 });
   passed("管理端记忆面板可交互", "用户事实区块已渲染");
+  // 只读摘要曾宣称「完整操作面板…尚未接入」，而那个面板就在同一个分区里。
+  const summaryText = await page
+    .locator("[data-admin-summary-id='memory-capacity']")
+    .innerText();
+  assert.ok(
+    !summaryText.includes("待接入") && !summaryText.includes("尚未接入"),
+    "容量摘要仍宣称完整面板待接入: " + summaryText,
+  );
+  passed("管理端容量摘要不再宣称面板待接入", summaryText.replace(/s+/g, " ").slice(0, 60));
 
   // 设置半块：待批准清单问 Core 要（tool.approvals），连接内的观察不显示。
   await page.locator('[data-admin-nav-item="system"]').click();

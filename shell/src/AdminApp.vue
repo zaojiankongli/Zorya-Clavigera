@@ -245,7 +245,6 @@ const meta = computed(() => adminSectionMeta(active.value));
               summary-id="memory-capacity"
               title="容量与备份"
               command-type="capacity.get"
-              pending-panel="SettingsPanel"
               :request="request"
               :authed="authed"
             />
