@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
@@ -69,3 +70,16 @@ def test_a_schema_invalid_frame_answers_bad_request_and_keeps_the_socket(context
         # 连接仍然可用
         ws.send_json({"v": 1, "revision": 0, "type": "presentation.get", "payload": {}})
         assert ws.receive_json()["type"] == "presentation.state"
+
+def test_an_unreadable_handshake_frame_is_logged_before_closing(context, caplog) -> None:
+    """未认证的坏首帧会关掉连接：关之前要留一条日志，否则「刚连上就断」查不到原因。"""
+
+    from starlette.websockets import WebSocketDisconnect
+
+    client = _client(context)
+    with caplog.at_level(logging.WARNING):
+        with client.websocket_connect("/ws") as ws:
+            ws.send_text("not json at all")
+            with pytest.raises(WebSocketDisconnect):
+                ws.receive_json()
+    assert "handshake frame unreadable" in caplog.text

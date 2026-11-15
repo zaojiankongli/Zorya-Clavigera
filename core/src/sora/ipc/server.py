@@ -584,7 +584,12 @@ def create_ipc_app_over(holder: CoreContextHolder, restart_fn: Any = None) -> Fa
         ctx = holder.current
         try:
             raw = await ws.receive_json()
-        except Exception:
+        except WebSocketDisconnect:
+            return
+        except Exception:  # noqa: BLE001 - 未认证的坏首帧
+            # 首帧读不出来就关掉这条连接（还没认证，不回应答）。但要留一条日志：
+            # 否则「连接刚建立就断开」在服务端完全没有线索。
+            logger.warning("websocket handshake frame unreadable; closing", exc_info=True)
             await ws.close(code=4401)
             return
         try:
