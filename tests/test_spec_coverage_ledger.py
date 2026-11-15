@@ -33,11 +33,28 @@ COVERAGE = {
     "§7 情绪不被无限放大": "test_emotion.py",
     "§7 故障明确降级": "test_vector_failure_is_degradation.py",
     "§8 当前不做的边界": "test_section_8_boundaries_hold.py",
+    # 架构约定（companion-architecture-v2.md）里可判定的条目。
+    "ADR-01 分层只能向下引用": "test_architecture_layers.py",
+    "ADR-01 分层门禁自身的判定与放行名单": "test_architecture_gate_itself.py",
+    "ADR-03 一张表只有一份建表语句": "test_ddl_single_source.py",
+    "ADR-03 共用建表函数被两条轨道调用": "test_shared_ddl_is_really_shared.py",
+    "ADR-04 表组与实际库结构两边对得上": "test_adr_tables.py",
+    "ADR-05 向量可以完全关闭": "test_vector_switch_can_be_off.py",
+    "ADR-06 令牌不进 URL 与日志": "test_token_stays_out_of_url_and_log.py",
+    "ADR-09 用户数据不写安装目录": "test_data_root_follows_the_architecture.py",
+    "分层 CoreContext 的属性与可变状态": "test_core_context_contract.py",
+    "分层 CoreContext 两张名单的诚实性": "test_listed_ctx_state_is_honest.py",
+    "分层 IPC 命令只走分发表": "test_ipc_dispatch.py",
+    "分层 分发表自身的形状": "test_ipc_dispatch_shape.py",
     "§12 遗忘不等于删除": "test_forgetting_is_not_deletion.py",
     "§13 前瞻记忆错过即过期": "test_prospective_memory_semantics.py",
     "§8.3 巩固要有证据": "test_consolidation_needs_evidence.py",
     "§12 边界记录是界线不是过滤器": "test_boundary_record_is_a_line_not_a_filter.py",
     "§10.2 词面走 FTS5 那张表": "test_lexical_channel_is_the_fts5_table.py",
+    "实例谱系的分叉要明确标记": "test_lineage_fork_is_marked.py",
+    "备份与迁移都带着谱系": "test_backup_and_migration_carry_lineage.py",
+    "壳里的错误句子读得懂": "test_error_sentences_are_readable.py",
+    "门禁点名的脚本写明怎么运行": "test_script_run_lines.py",
 }
 
 
@@ -57,3 +74,14 @@ def test_the_fences_are_not_all_the_same_file() -> None:
 
     names = list(COVERAGE.values())
     assert len(set(names)) >= 15, f"覆盖清点里只有 {len(set(names))} 个不同文件"
+
+
+def test_every_named_fence_is_a_test_file() -> None:
+    """清单里点的是用例文件，不是随手一个路径。"""
+
+    wrong = [
+        f"{clause} -> {name}"
+        for clause, name in COVERAGE.items()
+        if not (name.startswith("test_") and name.endswith(".py"))
+    ]
+    assert not wrong, f"这些条目点的不是用例文件：{wrong}"
