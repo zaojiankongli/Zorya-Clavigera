@@ -55,6 +55,8 @@ FAULT_ONLY = frozenset({
     "recent-project-error",
     # 联合关注与共享活动的读取失败才出现：共处旅程的两次读取都成功。
     "joint-read-error",
+    # 进展列表读取失败才出现：旅程里 project.step.list 都成功。
+    "recent-steps-error",
     "shared-read-error",
 
 })

@@ -645,6 +645,8 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // which is how a window that missed events heals (R6's rule: the query, not
   // an event log, is the recovery path).
   const recentSteps = ref<StepEvent[]>([]);
+// 进展读取失败与「她还没动手」是两件事：卡片要说得出前者。
+const recentStepsError = ref("");
   let lastBootId = "";
   let lastSeq = 0;
 
@@ -1257,7 +1259,8 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     try {
       const reply = await send("project.step.list", { latest: 8 }, ["project.step.list"]);
       recentSteps.value = ((reply.payload.steps as StepEvent[]) ?? []).slice(0, RECENT_STEPS_MAX);
-    } catch { /* display-only; the projects view remains the full record */ }
+      recentStepsError.value = "";
+    } catch (cause) { recentStepsError.value = errorSentence(cause); }
   }
 
   function reconcileSteps(ack: { boot_id?: string; event_seq?: number }) {
@@ -2150,6 +2153,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     recording, transcribing, startTalk, stopTalkAndSend,
     handsFree, setHandsFree, asrReady,
     recentSteps,
+  recentStepsError,
     reflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
     // 用户事实与好奇心都归管理端（`admin/useAdminMemory.ts`）：这两块面板在那边。

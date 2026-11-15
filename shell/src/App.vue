@@ -40,6 +40,7 @@ const { status, webviewNotice, health, onboarding, presentation, moodWeather, er
   voiceMuted, voiceReady, setVoiceMuted,
   recording, transcribing, startTalk, stopTalkAndSend, handsFree, setHandsFree, asrReady,
   recentSteps,
+  recentStepsError,
   conversationId,
   reflectionCandidates, promoteReflection, rejectReflection,
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
@@ -204,7 +205,13 @@ function navigate(id: string) {
           />
           <label class="shared-things-label" for="shared-things-toggle">你们的事（一起经历过的、一起定下的）</label>
           <div class="chat-cards" id="shared-things">
-          <RecentActivityCard v-if="authed" :send="send" :authed="authed" :steps="recentSteps" />
+          <RecentActivityCard
+        v-if="authed"
+        :send="send"
+        :authed="authed"
+        :steps="recentSteps"
+        :steps-error="recentStepsError"
+      />
           <CompanionLifeCard v-if="authed" :send="send" :authed="authed" :snapshot="lifeSnapshot" :weather="moodWeather" />
           <ReflectionReview v-if="authed" :candidates="reflectionCandidates" :promote="promoteReflection" :reject="rejectReflection" />
           <!-- P-33: what she is holding back, and what she chose to let out.

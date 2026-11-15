@@ -9,7 +9,13 @@ import { errorSentence } from "../lib/userFacingError";
 // everything Core knows — the projects view keeps the full record; this card
 // answers "最近有没有真实进展" in one glance and stays quiet otherwise (§14.5:
 // 安静/无新产物 is a normal state, not a loading spinner).
-const props = defineProps<{ send: SendFn; authed: boolean; steps: StepEvent[] }>();
+const props = defineProps<{
+  send: SendFn;
+  authed: boolean;
+  steps: StepEvent[];
+  // 进展读取失败的说明；空串表示读成功（或还没读过）。
+  stepsError?: string;
+}>();
 
 type CompanionProject = {
   project_id: string;
@@ -36,6 +42,7 @@ const summary = computed(() => {
     return `她刚做完一件事 · ${at}`;
   }
   if (latestAny.value) return `她手头的事：${stepState(latestAny.value.phase)}`;
+  if (props.stepsError) return "她的进展没读出来";
   if (companionProject.value) return "事情定了，她还没动手";
   if (projectError.value) return "她的事没读出来";
   return "她还没开始";
@@ -100,7 +107,8 @@ onMounted(() => void loadProject());
     </button>
     <div v-if="expanded" class="recent-detail">
       <p v-if="projectError" class="muted" role="alert" data-testid="recent-project-error">{{ projectError }}</p>
-      <template v-else-if="latestAny">
+      <p v-if="stepsError" class="muted" role="alert" data-testid="recent-steps-error">{{ stepsError }}</p>
+      <template v-if="latestAny">
         <p>她刚做完的<span v-if="category(latestDone)" class="recent-cat">{{ category(latestDone) }}</span>：{{ stepState(latestAny.phase) }}</p>
         <p v-if="companionProject?.next_step" data-testid="recent-next">她接下来想做<span class="recent-cat">计划</span>：{{ companionProject.next_step }}</p>
         <p v-else-if="companionProject">她还没写下接下来要做什么。</p>
