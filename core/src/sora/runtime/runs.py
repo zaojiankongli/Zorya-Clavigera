@@ -1434,7 +1434,12 @@ class RunController:
                     with timing.measure(prompt_source_stage_id(spec.id)):
                         fragment = await handler(user_text)
             except Exception:
-                # One optional context source must not suppress the whole turn.
+                # One optional context source must not suppress the whole turn, but a
+                # silently missing prompt line is indistinguishable from "this source
+                # had nothing to say" -- name the source so the log does too.
+                logger.warning(
+                    "prompt contributor %s failed; line dropped", spec.id, exc_info=True
+                )
                 continue
             if not fragment:
                 continue
