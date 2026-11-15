@@ -34,6 +34,24 @@ class _StubModel:
             yield chunk
 
 
+def test_the_panel_says_tool_states_in_words() -> None:
+    """壳侧别把 state 原码印出来：unknown 既不是成功也不是失败。"""
+
+    from pathlib import Path as _Path
+
+    panel = (
+        _Path(__file__).resolve().parents[1]
+        / "shell"
+        / "src"
+        / "components"
+        / "SettingsPanel.vue"
+    ).read_text(encoding="utf-8")
+    assert "function toolStateLabel(" in panel
+    for word in ("成功", "失败", "结果未知"):
+        assert word in panel
+    assert '{{ lastToolResult.state ?? "unknown" }}' not in panel
+
+
 async def _assert_no_success_memory(engine) -> None:
     """失败与未知都不许在认知记忆里留下一条 tool_result 证据。"""
 

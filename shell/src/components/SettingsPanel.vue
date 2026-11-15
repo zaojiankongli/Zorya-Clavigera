@@ -998,6 +998,25 @@ function remainingS(item: ToolApprovalItem): string {
   return `${Math.max(0, left)}s`;
 }
 
+// 状态码翻成人话：超时那种「结果未知」既不是成功也不是失败，说成失败同样是无根据的断言。
+const TOOL_STATE_WORDS: Record<string, string> = {
+  succeeded: "成功",
+  failed: "失败",
+  unknown: "结果未知（这次调用可能已经生效）",
+  cancelled: "已取消",
+};
+
+function toolStateLabel(state: unknown): string {
+  const key = typeof state === "string" ? state : "unknown";
+  return TOOL_STATE_WORDS[key] ?? key;
+}
+
+function toolStateClass(state: unknown): string {
+  const key = typeof state === "string" ? state : "unknown";
+  // 只有确认失败才用警示色；未知既没做成也没失败，不该染红。
+  return key === "failed" || key === "cancelled" ? "error" : "muted";
+}
+
 function toolSummary(r: Record<string, unknown>): string {
   const raw = r.error != null ? r.error : r.result;
   if (raw == null) return "—";
@@ -1677,9 +1696,9 @@ function fmtTime(iso: string): string {
     </ul>
     <p
       v-if="showToolObservations !== false && lastToolResult"
-      :class="lastToolResult.state === 'succeeded' ? 'muted' : 'error'"
+      :class="toolStateClass(lastToolResult.state)"
     >
-      最近工具结果：{{ lastToolResult.state ?? "unknown" }} · {{ toolSummary(lastToolResult) }}
+      最近工具结果：{{ toolStateLabel(lastToolResult.state) }} · {{ toolSummary(lastToolResult) }}
     </p>
     <p v-else-if="showToolObservations !== false" class="muted">还没有工具执行结果</p>
     <p class="muted" v-if="showToolObservations !== false && lastOpenUrl">
