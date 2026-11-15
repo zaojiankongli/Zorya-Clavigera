@@ -213,7 +213,7 @@ pending 行 ∧ 该会话没有在跑的回合」时，按会话交付一轮：
 | `core/src/sora/app.py` | 启动一次 `flush_deferred()`；`deferred-reply-pump`（30s，与生命快照 pump 同一写法）；`finally` 里取消 |
 | `shell/src/composables/useCompanion.ts` | ack 分支只在带 `run_id` 时写 `activeRunId`（停车不带 run_id） |
 | `shell/src/components/ChatPane.vue` | 停车行不带标记：状态条只在她的消息上（2026-10-15 改为不显示回执） |
-| `tests/test_deferred_reply.py` | **13 个用例**：R1–R7 + 防重入 + 多会话 + 历史不重复 + 同微秒到达序（见 §7） |
+| `tests/test_deferred_reply.py` | **15 个用例**：R1–R7 + 防重入 + 多会话 + 历史不重复 + 同微秒到达序 + 作息慢回期间保持停车 + 交付轮的记账失败不影响已交付回合（见 §7） |
 
 **静态核对中抓到并修掉的两处缺陷**
 
@@ -228,7 +228,7 @@ pending 行 ∧ 该会话没有在跑的回合」时，按会话交付一轮：
    `activeRunId.value = runId ?? null`；停车 ack 不带 run_id、而停车刻意
    不取消在跑的回合——正在流式的那一轮会因此失去「停止回应」。修法：
    `if (runId) activeRunId.value = runId;`；固定在
-   `test_shell_keeps_the_stop_button_and_labels_the_parked_row`。
+   `test_shell_keeps_the_stop_button_and_says_nothing_about_the_park`。
 
 另有一处规格笔误：重启恢复的真实方法名是
 `recover_incomplete_after_restart()`（§2 与 §3.4(c) 已改正；该方法不碰
@@ -243,11 +243,17 @@ deferred 行，重启安全的前提成立）。
 - R4 `test_parked_rows_survive_restart_and_deliver_on_the_next_controller`
 - R5 `test_expired_override_becomes_deliverable`
 - R6 `test_free_send_merges_the_backlog_into_one_turn`
-- R7 `test_shell_keeps_the_stop_button_and_labels_the_parked_row`
+- R7 `test_shell_keeps_the_stop_button_and_says_nothing_about_the_park`
 - 另加：`test_flush_waits_while_still_busy`、
   `test_flush_skips_a_conversation_with_a_turn_in_flight`（防重入）、
   `test_flush_delivers_each_conversation_once`（多会话 FIFO）、
-  `test_delivered_rows_go_into_the_turn_not_the_history`（缺陷 1 的回归固定）
+  `test_delivered_rows_go_into_the_turn_not_the_history`（缺陷 1 的回归固定）、
+  `test_flush_stays_parked_while_she_is_resting`（作息慢回与显式 busy 走同一条停车判据）、
+  `test_a_bookkeeping_failure_does_not_fail_the_delivered_turn`（翻行失败仍不让已交付的回合失败）
+
+**复核（2026-11-15）**：用例数已按代码更新为 15，两个后加的用例在上表列出；R7 的用例改名与
+`ChatPane`「停车行不显示回执」的现行行为一致。`uv run pytest -q tests/test_deferred_reply.py`
+15 个用例全绿。
 
 **本地验收命令（待跑，读数贴回本片）**
 
