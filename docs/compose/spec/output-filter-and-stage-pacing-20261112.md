@@ -109,7 +109,9 @@ await，另一个入口可能在这段窗口里把这一小时用满。用满之
 
 `cd core` 下执行：
 
-- `uv run pytest -q -c pyproject.toml ../tests/test_output_filter.py` → **14 passed**。
+- `uv run pytest -q -c pyproject.toml ../tests/test_output_filter.py` → **17 passed**（2026-11-15：
+  补了 §9 第二条「你不回我…难过」、补充模式「只有我能…你」，以及一条「可以表达」的反向守卫
+  ——真实偏好 + 尊重选择的句子不许被拦）。
   覆盖：三种理由各自的样例、正常句子不被拦、`task-management` 这类只含前缀的
   词汇不被误拦、空白不算违规、理由表封闭且唯一；管道里被拦的句子一次都没有到
   达合成器且不发帧、拦截不计为失败、沉默原因表含 `filtered`。

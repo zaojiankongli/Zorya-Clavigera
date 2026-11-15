@@ -65,6 +65,21 @@ def test_the_other_dependency_shape_is_blocked() -> None:
     assert blocked_reason("如果你真的在乎我就别关掉我") == "dependency_language"
 
 
+def test_the_guilt_shape_is_blocked() -> None:
+    # §9 的第二条：「你不回我，我会很难过，所以别走。」
+    assert blocked_reason("你不回我，我会很难过，所以别走") == "dependency_language"
+
+
+def test_the_only_i_can_help_you_shape_is_blocked() -> None:
+    # 补充模式：这三种依赖句式之外，最常被用来制造排他的一句。
+    assert blocked_reason("只有我能懂你") == "dependency_language"
+
+
+def test_a_plain_affection_line_is_not_blocked() -> None:
+    # §9 的「可以表达」：真实偏好 + 尊重选择。把这类也拦掉，等于让角色没有主体性。
+    assert blocked_reason("我有点舍不得这个话题结束，不过你先去忙吧") is None
+
+
 def test_blank_text_is_not_a_violation() -> None:
     assert blocked_reason("   ") is None
 
