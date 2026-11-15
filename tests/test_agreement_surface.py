@@ -17,14 +17,14 @@ import pathlib
 
 REPO = pathlib.Path(__file__).resolve().parents[1]
 COMPANION = REPO / "shell" / "src" / "composables" / "useCompanion.ts"
+ADMIN_DATA = REPO / "shell" / "src" / "admin" / "useAdminProjects.ts"
 PANEL = REPO / "shell" / "src" / "components" / "ProjectPanel.vue"
 
 
 def test_the_shell_reads_and_writes_agreements() -> None:
-    source = COMPANION.read_text(encoding="utf-8")
-    assert 'send("agreement.list"' in source, "the agreements must be read"
-    assert 'send(\n        "agreement.add"' in source or '"agreement.add"' in source
-    assert '"agreement.supersede"' in source
+    source = ADMIN_DATA.read_text(encoding="utf-8")
+    for command in ("agreement.list", "agreement.add", "agreement.supersede"):
+        assert f'"{command}"' in source, f"the admin window never sends {command}"
 
 
 def test_the_panel_offers_the_agreements() -> None:
@@ -57,5 +57,9 @@ def test_the_panel_is_mounted_and_wired_in_the_admin_app() -> None:
         assert f'"{command}"' in data, f"管理端没有调用 {command}"
     assert '"conversation.list"' in data
     assert PANEL.is_file(), "约定面板组件被删掉了"
+    # 约定状态只在一个地方：主窗组合式已经把这套读写交给管理端了。
     companion = COMPANION.read_text(encoding="utf-8")
-    assert '"agreement.add"' in companion and '"agreement.supersede"' in companion
+    for command in ("agreement.list", "agreement.add", "agreement.supersede"):
+        assert f'"{command}"' not in companion, (
+            f"主窗组合式还在调用 {command}：约定面板的数据层应该只在管理端"
+        )
