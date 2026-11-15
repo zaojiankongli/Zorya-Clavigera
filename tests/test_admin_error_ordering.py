@@ -10,7 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 ADMIN = ROOT / "shell" / "src" / "admin"
-COMPANION = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
+COMPOSABLES = ROOT / "shell" / "src" / "composables"
 
 
 def _blocks(source: str, opener: str) -> list[tuple[int, str]]:
@@ -66,8 +66,18 @@ def _violations(source: str, clearing: set[str]) -> list[str]:
     return problems
 
 
+def _sources() -> list[Path]:
+    """管理端数据层与全部 composable；生成物按约定跳过。"""
+
+    return [
+        path
+        for path in sorted(ADMIN.glob("*.ts")) + sorted(COMPOSABLES.glob("*.ts"))
+        if not path.name.endswith(".generated.ts")
+    ]
+
+
 def test_a_clearing_reread_happens_before_the_error_is_reported() -> None:
-    files = sorted(ADMIN.glob("*.ts")) + [COMPANION]
+    files = _sources()
     problems: list[str] = []
     for path in files:
         source = path.read_text(encoding="utf-8")
