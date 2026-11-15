@@ -99,6 +99,11 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
     # 为假表示打开了但没有执行器可抓屏——两件事分开报。
     perception = ctx.perception
     status["perception"] = perception.status() if perception is not None else None
+    # R4b: 观众池自己的计数。被挡下的消息（重复、刷屏、噪声）与「没有人说话」
+    # 是两件事，池子的这些计数只有这里读得到。
+    gateway = ctx.gateway
+    pool = getattr(gateway, "audience", None) if gateway is not None else None
+    status["audience_pool"] = pool.stats() if pool is not None else None
     # G1: 游戏代理。available=False 表示没有配引擎——与「配了但这一局还没开始」
     # 是两件事，读的人需要能分辨。
     agent = ctx.game_agent

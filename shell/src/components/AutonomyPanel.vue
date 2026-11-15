@@ -84,6 +84,13 @@ type AutonomyStatus = {
     audit: number;
   } | null;
   game_agent: { game_id: string; available: boolean } | null;
+  // R4b 观众池的计数：手上多少条、累计收下多少、各类挡下多少次。
+  audience_pool: {
+    held: number;
+    recent: number;
+    senders: number;
+    counters: Record<string, number>;
+  } | null;
   perception: {
     available: boolean;
     interval_s: number;
@@ -129,6 +136,25 @@ const gateLabel = (gate: string) =>
     no_work_pending: "没有待推进的事",
     no_executor: "没有可用的执行器",
   })[gate] ?? gate;
+
+// 池子的挡下项只在非零时才写出来：一串「刷屏 0、噪声 0」读起来像噪声本身。
+function poolDrops(counters: Record<string, number>): string {
+  const parts: string[] = [];
+  const labels: Array<[string, string]> = [
+    ["duplicate", "重复"],
+    ["sender_flood", "刷屏"],
+    ["link", "噪声"],
+    ["too_long", "超长"],
+    ["unreadable", "读不懂"],
+    ["too_short", "过短"],
+    ["evicted", "挤出窗口"],
+  ];
+  for (const [key, label] of labels) {
+    const count = Number(counters[key] ?? 0);
+    if (count > 0) parts.push(`${label} ${count} 次`);
+  }
+  return parts.length ? parts.join("、") : "无";
+}
 
 const perceptionLabel = (code: string) =>
   ({
@@ -308,6 +334,9 @@ onMounted(() => void refresh());
       </p>
       <p v-if="status.desktop" class="autonomy-hint" data-testid="autonomy-desktop">
         桌面动作：{{ status.desktop.available ? "执行器已连接" : "没有执行器" }}；累计执行 {{ status.desktop.counters.applied ?? 0 }} 次，待批准 {{ status.desktop.counters.needs_approval ?? 0 }} 次，失败 {{ status.desktop.counters.failed ?? 0 }} 次
+      </p>
+      <p v-if="status.audience_pool" class="autonomy-hint" data-testid="autonomy-audience-pool">
+        观众池：手上 {{ status.audience_pool.held }} 条（最近窗口 {{ status.audience_pool.recent }} 条，{{ status.audience_pool.senders }} 位发送者）；累计收下 {{ status.audience_pool.counters.accepted ?? 0 }} 条，挡下：{{ poolDrops(status.audience_pool.counters) }}
       </p>
       <p v-if="status.game_agent" class="autonomy-hint" data-testid="autonomy-game-agent">
         <template v-if="status.game_agent.available">游戏代理：这一局在跑（{{ status.game_agent.game_id }}）</template>

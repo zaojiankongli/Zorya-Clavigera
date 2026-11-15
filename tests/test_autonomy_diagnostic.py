@@ -1207,3 +1207,49 @@ async def test_the_perception_reading_separates_off_from_on_without_an_executor(
         reading = _call(client, "autonomy.status", {})["payload"]["perception"]
     assert reading["available"] is False
     assert reading["last_error"] == "no_desktop_executor"
+
+@pytest.mark.asyncio
+async def test_the_reading_carries_the_audience_pool_counters(engine) -> None:
+    """池子的挡下项要能读到：被挡下的消息与「没有人说话」是两件事。"""
+
+    from types import SimpleNamespace
+
+    from sora.gateway.audience import AudiencePool
+
+    service = _service(engine)
+
+    async def health() -> bool:
+        return True
+
+    def client_for(gateway):
+        ctx = CoreContext(
+            token=TOKEN,
+            data_dir=str(Path(engine.url.database or ".")),
+            health_fn=health,
+            steps=service,
+            autonomy_policy=AutonomyPolicy(enabled=False),
+        )
+        if gateway is not None:
+            ctx.gateway = gateway
+        return TestClient(create_ipc_app(ctx))
+
+    with client_for(None) as client:
+        assert _call(client, "autonomy.status", {})["payload"]["audience_pool"] is None
+
+    pool = AudiencePool(clock=lambda: 1000.0)
+    assert (
+        pool.ingest(platform="onebot", room="r1", sender="v", text="你好呀", now=1000.0)
+        == "accepted"
+    )
+    for _ in range(7):
+        pool.ingest(platform="onebot", room="r1", sender="spam", text=f"刷屏第{_}句", now=1000.0)
+    assert pool.ingest(
+        platform="onebot", room="r1", sender="v", text="http://spam.example", now=1000.0
+    ) == "link"
+
+    with client_for(SimpleNamespace(audience=pool)) as client:
+        reading = _call(client, "autonomy.status", {})["payload"]["audience_pool"]
+    assert reading["held"] == pool.stats(now=1000.0)["held"]
+    assert reading["counters"]["accepted"] == 7
+    assert reading["counters"]["sender_flood"] >= 1
+    assert reading["counters"]["link"] == 1
