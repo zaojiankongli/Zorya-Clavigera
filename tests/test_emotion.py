@@ -53,6 +53,28 @@ async def test_tool_outcome_and_no_invent_without_words(engine) -> None:
     assert all(e["trigger_appraisal_id"] for e in episodes)
 
 
+
+
+async def test_repeating_the_same_affect_never_pushes_mood_past_one_event(engine) -> None:
+    """规格 §7：反应有延续，但同一情绪不会被无限放大。"""
+
+    em = AppraisalEmotionStore(engine)
+    first = await em.record_user_affect_statement(content="我很生气", event_ref="m1")
+    assert first is not None
+    single_event = abs(first["emotion"]["valence"])
+
+    for index in range(20):
+        await em.record_user_affect_statement(content="我很生气", event_ref=f"m{index + 2}")
+    repeated = await em.current_mood()
+    assert repeated is not None
+    # 心情向单次事件的方向收敛，永远不会比那一次更强。
+    assert abs(repeated["valence"]) <= single_event + 1e-9
+    # 拉回中性时立刻回落，而不是卡在情绪里。
+    await em.update_mood(valence=0.0, arousal=0.0, alpha=1.0)
+    settled = await em.current_mood()
+    assert settled is not None and abs(settled["valence"]) < 1e-9
+
+
 def test_presentation_mapping() -> None:
     assert presentation_from_mood({"valence": 0.6, "arousal": 0.3}) == "happy"
     assert presentation_from_mood({"valence": 0.6, "arousal": 0.9}) == "excited"
