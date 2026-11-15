@@ -797,7 +797,7 @@ class RunController:
                     hits.append(extra)
                     seen.add(extra.id)
         except Exception:  # noqa: BLE001 - a context note never fails a call
-            logger.debug("realtime memory note skipped", exc_info=True)
+            logger.warning("realtime memory note skipped", exc_info=True)
             return None
         lines = [
             render_memory_fact(
@@ -1126,7 +1126,7 @@ class RunController:
                             },
                         )
                     except Exception:  # noqa: BLE001 - a notice never breaks the park
-                        logger.debug("resting notice skipped", exc_info=True)
+                        logger.warning("resting notice skipped", exc_info=True)
                 if reason == HOLD_BUSY:
                     from sora.persona.initiatives import slow_reply_notice
 
@@ -1142,7 +1142,7 @@ class RunController:
                                 },
                             )
                         except Exception:  # noqa: BLE001 - a notice never breaks the park
-                            logger.debug("busy notice skipped", exc_info=True)
+                            logger.warning("busy notice skipped", exc_info=True)
                 return {
                     "conversation_id": conversation_id,
                     "user_message_id": parked,
@@ -1236,7 +1236,7 @@ class RunController:
                                     gap_days=gap_days
                                 )
                     except Exception:  # noqa: BLE001 - a cooling never fails a turn
-                        logger.debug("relationship absence decay skipped", exc_info=True)
+                        logger.warning("relationship absence decay skipped", exc_info=True)
                 # The person came back (P-120 / audit G-11): a short absence gets
                 # one greeting BEFORE the answer, so the turn reads like a
                 # person's chat (「回来了？」 then the reply), not like a bot
@@ -1250,7 +1250,7 @@ class RunController:
                             emit=self._emit,
                         )
                     except Exception:  # noqa: BLE001 - a greeting never fails a turn
-                        logger.debug("return greeting skipped", exc_info=True)
+                        logger.warning("return greeting skipped", exc_info=True)
                 # Growing (audit G-03, step 2): one ordinary turn is one small
                 # step of familiarity, bounded by a ceiling that days/turns/
                 # shared work raise. Trust is untouched -- time together may
@@ -1262,7 +1262,7 @@ class RunController:
                             now=self._clock.now()
                         )
                     except Exception:  # noqa: BLE001 - growth never fails a turn
-                        logger.debug("relationship growth skipped", exc_info=True)
+                        logger.warning("relationship growth skipped", exc_info=True)
                 assistant_msg = await self._store.insert_message(
                     conversation_id=conversation_id,
                     role="assistant",
@@ -2091,7 +2091,7 @@ class RunController:
                     },
                 )
             except Exception:  # noqa: BLE001 - a notice never breaks the turn
-                logger.debug("slow reply notice skipped", exc_info=True)
+                logger.warning("slow reply notice skipped", exc_info=True)
 
         if self._slow_notice_s > 0:
             slow_notice_task = asyncio.get_running_loop().create_task(
@@ -3501,7 +3501,7 @@ class RunController:
                 return
             await self._inner.add_thought(content=thought, kind="thought")
         except Exception:  # noqa: BLE001 - never fail a turn over a private note
-            logger.debug("private thought capture skipped", exc_info=True)
+            logger.warning("private thought capture skipped", exc_info=True)
 
     async def _post_commit_derived(
         self, *, conversation_id: str, content: str, holder: dict[str, Any]

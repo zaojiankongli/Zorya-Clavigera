@@ -227,7 +227,7 @@ class SpeechPipeline:
             try:
                 style = await self._style_provider()
             except Exception:  # noqa: BLE001 - style is an enrichment, never a dependency
-                logger.debug("speech style unavailable", exc_info=True)
+                logger.warning("speech style unavailable", exc_info=True)
                 style = None
         frames: list[Any] = []
         async for frame in stream_synthesis(
