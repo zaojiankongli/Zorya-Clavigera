@@ -486,7 +486,8 @@ async function toggleTalk() {
           @click="startOmniCall?.()"
         >开始语音通话</button>
         <span v-if="!omniConfigured" class="omni-hint" data-testid="omni-unconfigured">
-          还没有配置语音模型（Omni）：在「设置 · 模型与声音」里填好之后才能通话。
+          <span class="omni-hint-long">还没有配置语音模型（Omni）：在「设置 · 模型与声音」里填好之后才能通话。</span>
+          <span class="omni-hint-short">未配置语音模型（Omni）</span>
         </span>
         <span v-else-if="omniState === 'starting'" class="omni-hint">正在接通…</span>
       </template>
@@ -622,6 +623,9 @@ async function toggleTalk() {
 @keyframes omni-breathe { 0%, 100% { box-shadow: 0 0 0 2px var(--mint-glow); } 50% { box-shadow: 0 0 0 5px var(--mint-glow); } }
 .omni-line { color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 100%; }
 .omni-hint { color: var(--muted); }
+/* 窄屏用短句：这两句并排只显示一句。长句在 390px 里折成三行，把输入框挤出
+   对话区（实测：面板底 724、输入框底 767，页脚被压在中间）。 */
+.omni-hint-short { display: none; }
 .omni-error { color: var(--danger); }
 .composer { flex: none; border: 1px solid var(--line); border-radius: 16px; background: var(--surface-raised); padding: 12px 14px 10px; box-shadow: var(--shadow-1); transition: border-color var(--dur-fast) var(--ease-out), box-shadow var(--dur-fast) var(--ease-out); }
 .composer:focus-within { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-glow), var(--shadow-1); }
@@ -663,6 +667,12 @@ async function toggleTalk() {
 .compact .compact-greeting { font-size: 12px; }
 .compact .composer-hint { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (max-width: 700px) {
+  .omni-hint-long { display: none; }
+  .omni-hint-short { display: inline; }
+  /* 五个像素的账：输入框在 390px 下高 228，加上语音行与日志的两个间隔正好超出
+     对话区五像素（实测：面板底 724、输入框底 729，页脚被压在中间）。窄屏把间隔
+     收一半，不去挤按钮的 44px 触控尺寸。 */
+  .chat-pane { gap: 6px; }
   .chat-empty { padding: 8px 4px 12px; }
   .empty-badge, .empty-monogram { display: none; }
   .chat-empty h2 { font-size: 18px; margin-top: 8px; }

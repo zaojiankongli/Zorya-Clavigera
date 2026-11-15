@@ -63,6 +63,20 @@ def test_the_entrance_is_honest_when_nothing_is_configured() -> None:
     )
 
 
+def test_the_hint_shrinks_on_a_phone_instead_of_squeezing_the_composer() -> None:
+    """390px 下长句折成三行，把输入框挤出对话区（实测：面板底 724、输入框底 767）。
+
+    两句话都留在 DOM 里，窄屏用短的那句；按钮的禁用状态不变。
+    """
+
+    pane = PANE.read_text(encoding="utf-8")
+    assert "omni-hint-long" in pane and "omni-hint-short" in pane
+    assert "未配置语音模型（Omni）" in pane
+    assert ".omni-hint-short { display: none; }" in pane
+    assert "  .omni-hint-long { display: none; }" in pane, "窄屏要切到短句"
+    assert "  .omni-hint-short { display: inline; }" in pane
+
+
 def test_the_call_controls_exist_while_active() -> None:
     pane = PANE.read_text(encoding="utf-8")
     assert 'data-testid="omni-interrupt"' in pane
