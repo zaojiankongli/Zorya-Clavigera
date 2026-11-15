@@ -47,7 +47,12 @@ def conversion_rollback_status(paths: Any) -> dict[str, Any]:
     archive = paths.backups / ROLLBACK_ARCHIVE_DIR / paths.db_path.name
     try:
         size = archive.stat().st_size
+    except FileNotFoundError:
+        return {"exists": False, "bytes": None, "relative_path": None}
     except OSError:
+        # 「文件不存在」以外的读失败（目录不可读、路径被同名文件占住）也会让面板
+        # 显示「没有残留」，那与事实相反。答案照旧不报错，但这一条要留痕。
+        logger.warning("vault: rollback archive could not be stat'ed", exc_info=True)
         return {"exists": False, "bytes": None, "relative_path": None}
     return {
         "exists": True,
