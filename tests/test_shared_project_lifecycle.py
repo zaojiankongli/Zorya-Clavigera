@@ -178,3 +178,44 @@ def test_project_registry_is_static_and_composable() -> None:
     )
     assert not DEFAULT_PROJECT_ARTIFACT_REGISTRY.contains("research")
     assert extended.get("research").label == "共同研究摘录"
+
+@pytest.mark.asyncio
+async def test_a_restart_keeps_the_disagreement_and_the_next_step_too(tmp_path: Path) -> None:
+    """规格 §7：共同项目停两周并重启，恢复产物、分歧与下一步，不只记得项目标题。"""
+
+    first = await create_engine(tmp_path / "restart-project.db")
+    await apply_migrations(first)
+    try:
+        activity = ActivityStore(first)
+        project = await activity.create_story(title="长项目", shared_goal="收尾")
+        project_id = project["project_id"]
+        await activity.append_contribution(
+            project_id=project_id, author="user", content="第一稿"
+        )
+        await activity.add_disagreement(
+            project_id,
+            topic="主线方向",
+            position="日常更贴合用户的阅读习惯",
+            actor="companion",
+        )
+        await activity.set_next_step(
+            project_id,
+            text_content="把第一章改完",
+            actor="user",
+            status="ready",
+        )
+    finally:
+        await dispose_engine(first)
+
+    reopened = await create_engine(tmp_path / "restart-project.db")
+    try:
+        await apply_migrations(reopened)
+        restored = await ActivityStore(reopened).get_project(project_id)
+        assert restored
+        assert restored["artifacts"][-1]["content"] == "第一稿"
+        assert restored["disagreements"][0]["topic"] == "主线方向"
+        assert restored["disagreements"][0]["status"] == "open"
+        assert restored["next_step"]["text"] == "把第一章改完"
+        assert restored["next_step"]["status"] == "ready"
+    finally:
+        await dispose_engine(reopened)
