@@ -1140,3 +1140,33 @@ async def test_a_broken_nickname_read_fails_the_delivery(setup):
     row = await s.gateway.store.get(route_key(key, "bot-a"), key.message_id)
     assert row is not None and row["status"] in {"interrupted", "failed"}
     assert s.model.calls == [], "昵称读坏了还启动了回合"
+
+async def test_restart_recovery_settles_a_committed_turn_and_interrupts_the_rest(setup):
+    """重启恢复：回合已经提交的认领记成 completed（重推拿旧回复），其余记成 interrupted。
+
+    认错这一步的代价是用户收到第二遍回答（interrupted 的那条会被重推再跑一次），
+    或她的话永远不出现（completed 的那条被当成失败）。
+    """
+
+    s = setup
+    done_key = IncomingMessage(**envelope(message_id="done"))
+    done_route = route_key(done_key, "bot-a")
+    finished = await s.client.post("/v1/messages", json=envelope(message_id="done"))
+    assert finished.status_code == 200
+    # 进程在结算之前退出：认领还写着 running，而回合与那条助手消息都已提交。
+    await s.gateway.store.finish(done_route, "done", "running")
+
+    hanging = IncomingMessage(**envelope(message_id="hanging"))
+    hanging_route = route_key(hanging, "bot-a")
+    cid = await s.gateway.store.conversation(hanging_route, hanging.channel)
+    await s.gateway.store.claim(hanging_route, "hanging", request_digest(hanging), cid)
+    await s.gateway.store.finish(hanging_route, "hanging", "cancelling", "run_failed")
+
+    await s.gateway.store.recover()
+
+    settled = await s.gateway.store.get(done_route, "done")
+    assert settled["status"] == "completed", "提交过的回合被恢复成别的状态，重推会再答一遍"
+    assert settled["error_code"] is None
+    stuck = await s.gateway.store.get(hanging_route, "hanging")
+    assert stuck["status"] == "interrupted"
+    assert stuck["error_code"] is None, "恢复要把上一次的错误码清掉"
