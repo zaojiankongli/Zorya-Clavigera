@@ -39,6 +39,7 @@ so it is reported but nothing has to be recomputed because of it.
 from __future__ import annotations
 
 import json
+import logging
 import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -48,6 +49,8 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.ports.clock import Clock, SystemClock
+
+logger = logging.getLogger(__name__)
 
 #: app_meta key holding the last observation. app_meta is a key/value table
 #: that already exists (migration 0001), so this adds no table and no DDL.
@@ -105,6 +108,11 @@ class ClockObservation:
         try:
             payload = json.loads(raw)
         except (TypeError, ValueError):
+            logger.warning(
+                "clock watch: stored observation is not readable JSON; "
+                "zone-change detection skipped for this boot",
+                exc_info=True,
+            )
             return None
         if not isinstance(payload, dict):
             return None
@@ -113,6 +121,11 @@ class ClockObservation:
             offset = int(payload["offset_seconds"])
             identity = str(payload["identity"])
         except (KeyError, TypeError, ValueError):
+            logger.warning(
+                "clock watch: stored observation is missing fields; "
+                "zone-change detection skipped for this boot",
+                exc_info=True,
+            )
             return None
         if utc.tzinfo is None:
             utc = utc.replace(tzinfo=UTC)
