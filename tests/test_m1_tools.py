@@ -106,6 +106,42 @@ async def test_a_pending_approval_expires_out_of_the_list(store, events, tmp_pat
     assert tools.pending_approvals() == []
 
 
+async def test_an_expired_approval_is_retired_by_the_read(
+    store, events, tmp_path: Path
+) -> None:
+    """过期条目要在读的时候收走：每一条都攥着提案的参数，长会话里会一直涨。"""
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=0.01)
+    await tools.propose(
+        name="save_note",
+        args={"text": "r", "idempotency_key": "k-retire"},
+        idempotency_key="k-retire",
+    )
+    await asyncio.sleep(0.05)
+    assert tools.pending_approvals() == []
+    assert tools._pending == {}, "过期条目还留在待批准表里"
+
+
+async def test_a_new_proposal_retires_the_expired_ones(store, events, tmp_path: Path) -> None:
+    """没人读清单的会话也要收：新提案进来时先清一遍过期的。"""
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=0.01)
+    first = await tools.propose(
+        name="save_note",
+        args={"text": "1", "idempotency_key": "k-first"},
+        idempotency_key="k-first",
+    )
+    await asyncio.sleep(0.05)
+    await tools.propose(
+        name="save_note",
+        args={"text": "2", "idempotency_key": "k-second"},
+        idempotency_key="k-second",
+    )
+    assert first["operation_id"] not in tools._pending
+
+
 async def test_notify_auto_and_open_link_requires_approval(store, events, tmp_path: Path) -> None:
     out, emit = events
     tools = ToolRuntime(store, emit, data_dir=tmp_path)

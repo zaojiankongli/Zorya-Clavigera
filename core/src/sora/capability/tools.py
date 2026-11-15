@@ -797,6 +797,8 @@ class ToolRuntime:
         idempotency_key: str | None = None,
         run_id: str | None = None,
     ) -> dict[str, Any]:
+        # 新提案进来时先收走过期的那些：没人来读清单的会话里，它们也会一直留着。
+        self._retire_expired(time_mod.time())
         key = idempotency_key or str(uuid4())
         op_id = str(uuid4())
         args_hash = _hash_args(args)
@@ -869,15 +871,22 @@ class ToolRuntime:
             "idempotency_key": key,
         }
 
+    def _retire_expired(self, now: float) -> None:
+        """把过期的提案从待批准表里收走：它们已经不可能被回答，留着只占内存。"""
+
+        for oid in [oid for oid, pend in self._pending.items() if pend.expires_at < now]:
+            self._pending.pop(oid, None)
+
     def pending_approvals(self) -> list[dict[str, Any]]:
         """把还在等人回答的提案读出来。
 
-        这是 `self._pending` 的只读投影：过期的条目已经不是「待批准」，回答它
-        也只会得到 expired，所以不列出来。待批准属于运行时，不属于某一条连接
-        ——发起回合的窗口和正在看的窗口可能是两扇。
+        `self._pending` 的投影：过期的条目已经不是「待批准」，回答它只会得到
+        expired，所以读的时候顺手把它们收走，再列出剩下的。待批准属于运行时，
+        不属于某一条连接——发起回合的窗口和正在看的窗口可能是两扇。
         """
 
         now = time_mod.time()
+        self._retire_expired(now)
         return [
             {
                 "operation_id": pend.operation_id,
