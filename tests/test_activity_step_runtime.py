@@ -20,6 +20,7 @@ no Provider, so these properties are provable offline (zero-Provider rule).
 
 from __future__ import annotations
 
+import asyncio
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -141,6 +142,27 @@ async def test_replaying_the_same_key_returns_the_first_result_without_running_a
     # get() after the "lost response" converges on the same receipt.
     fetched = await service.get(str(project["project_id"]), first.step_id)
     assert fetched.to_dict() == first.to_dict()
+
+
+@pytest.mark.asyncio
+async def test_concurrent_identical_submits_share_one_step(steps) -> None:
+    """同一个请求被并发提交两次：两条都拿到同一条 step，没有人报「找不到」。
+
+    正常路径由预检覆盖；只有「预检没看见、同一刻另一条已经落库」才会走到事务内
+    那一段。这里连跑几轮把它撞出来。
+    """
+
+    activity, service = steps
+    for round_no in range(8):
+        project = await _make_project(activity, title=f"并发 {round_no}")
+        command = _cmd(project, key=f"conc-{round_no}")
+        first, second = await asyncio.gather(
+            service.execute(command), service.execute(command)
+        )
+        assert first.step_id == second.step_id, "两条并发提交落成了两步"
+        after = await activity.get_project(str(project["project_id"]))
+        assert after is not None
+        assert len(after["versions"]) == 1, "同一次请求写了两个版本"
 
 
 @pytest.mark.asyncio

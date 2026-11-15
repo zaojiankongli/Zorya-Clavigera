@@ -1109,7 +1109,7 @@ class ActivityStepService:
             duplicate = (
                 await conn.execute(
                     text(
-                        "SELECT request_digest FROM activity_steps "
+                        "SELECT step_id, request_digest FROM activity_steps "
                         "WHERE project_id = :pid AND actor = :actor AND idempotency_key = :key"
                     ),
                     {
@@ -1120,12 +1120,15 @@ class ActivityStepService:
                 )
             ).first()
             if duplicate is not None:
-                if str(duplicate[0]) != digest:
+                if str(duplicate[1]) != digest:
                     raise StepError(
                         "idempotency_conflict",
                         "idempotency_key was already used with different inputs",
                     )
-                return await self.get(command.project_id, step_id, conn=conn)
+                # 并发里的同一个请求：另一条已经落库。要读回**那一条**——用刚生成、
+                # 从未插入的 step_id 去读，只会得到「step not found」，让一个其实
+                # 已经成功的请求报成失败。
+                return await self.get(command.project_id, str(duplicate[0]), conn=conn)
             authority = await self._capture_authority(conn, command)
             # Then the cited source must exist and must not be forgotten.
             # `normalize` only checked that the field is non-empty, so without
