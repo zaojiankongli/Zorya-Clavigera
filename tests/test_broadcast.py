@@ -292,3 +292,47 @@ async def test_status_reports_the_scene_and_counters() -> None:
     assert status["scene"] == "主段"
     assert status["counters"]["scene_changes"] == 1
     await controller.close()
+
+class _RequestSendRaises(_FakeObs):
+    """握手正常，发请求帧时连接已经断了。"""
+
+    async def send(self, data: str) -> None:
+        if json.loads(data).get("op") == 6:
+            raise RuntimeError("socket gone")
+        await super().send(data)
+
+
+async def test_a_probe_failure_leaves_the_controller_disconnected() -> None:
+    """探活失败必须断开：留一条废连接时 connected 为真，同步与警报会一直对它发请求。"""
+
+    controller, fake = _controller(_FakeObs(accept=False))
+    assert await controller.connect() is False
+    assert controller.connected is False
+    assert fake.closed is True
+    assert controller.status()["connected"] is False
+
+
+async def test_a_handshake_that_blows_up_in_send_just_fails_the_connect() -> None:
+    """建连阶段抛异常只降级：connect 的契约是返回假，不把异常丢给启动流程。"""
+
+    controller, fake = _controller(_RequestSendRaises())
+    assert await controller.connect() is False
+    assert controller.connected is False
+    assert fake.closed is True
+
+
+async def test_a_send_failure_is_reported_not_raised() -> None:
+    """请求发不出去时按契约返回 ok=False，并且不留 pending 条目。"""
+
+    controller, fake = _controller()
+    assert await controller.connect() is True
+
+    async def boom(data: str) -> None:
+        raise RuntimeError("socket gone")
+
+    fake.send = boom  # type: ignore[method-assign]
+    result = await controller.request("GetVersion")
+    assert result == {"ok": False, "error": "disconnected"}
+    assert controller.counters["failed"] == 1
+    assert controller._pending == {}
+    await controller.close()

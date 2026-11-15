@@ -167,16 +167,27 @@ class ObsController:
             return False
         # 握手在读取循环启动之前完成：Hello/Identify 是这条连接上最先的几帧，
         # 让循环去抢会与这里的 __anext__ 争同一个队列。
-        if not await self._handshake():
-            logger.info("obs handshake failed")
+        try:
+            if not await self._handshake():
+                logger.info("obs handshake failed")
+                await self.close()
+                return False
+            # 读取循环必须先在跑，否则第一条请求（探活）的响应会在它启动之前到达，
+            # 落进一个没人收的队列，探活于是永远超时——一个连上了却「连不上」的状态。
+            self._reader = asyncio.create_task(self._read_loop(), name="obs-reader")
+            await asyncio.sleep(0)
+            probe = await self.request("GetVersion")
+        except Exception:  # noqa: BLE001 - 建连阶段任何异常都只降级
+            logger.info("obs connect failed during handshake/probe", exc_info=True)
             await self.close()
             return False
-        # 读取循环必须先在跑，否则第一条请求（探活）的响应会在它启动之前到达，
-        # 落进一个没人收的队列，探活于是永远超时——一个连上了却「连不上」的状态。
-        self._reader = asyncio.create_task(self._read_loop(), name="obs-reader")
-        await asyncio.sleep(0)
-        probe = await self.request("GetVersion")
-        return bool(probe.get("ok"))
+        if not probe.get("ok"):
+            # 探活失败必须断开：留一条废连接会让 connected 为真，同步与警报
+            # 每一步都对着它发请求，而读数上说「连上了」。
+            logger.info("obs version probe failed")
+            await self.close()
+            return False
+        return True
 
     async def _read_loop(self) -> None:
         try:
@@ -301,12 +312,18 @@ class ObsController:
             frame["d"]["requestData"] = data
         self.counters["requests"] += 1
         try:
-            async with self._send_lock:
-                await websocket.send(json.dumps(frame))
-            result = await asyncio.wait_for(future, timeout=REQUEST_TIMEOUT_S)
-        except TimeoutError:
-            self.counters["failed"] += 1
-            return {"ok": False, "error": "timeout"}
+            try:
+                async with self._send_lock:
+                    await websocket.send(json.dumps(frame))
+            except Exception:  # noqa: BLE001 - 发送失败就是断线，按契约返回而不是抛
+                self.counters["failed"] += 1
+                logger.info("obs send failed")
+                return {"ok": False, "error": "disconnected"}
+            try:
+                result = await asyncio.wait_for(future, timeout=REQUEST_TIMEOUT_S)
+            except TimeoutError:
+                self.counters["failed"] += 1
+                return {"ok": False, "error": "timeout"}
         finally:
             self._pending.pop(request_id, None)
         if result.get("ok"):
