@@ -97,7 +97,7 @@ async def inner_forget(ctx: Any, envelope: Envelope) -> Envelope:
     try:
         await ctx.emit("inner.state", state)
     except Exception:  # noqa: BLE001 - a broadcast never fails the decision
-        logger.debug("inner.state broadcast skipped", exc_info=True)
+        logger.warning("inner.state broadcast skipped", exc_info=True)
     return make_conversation_event("inner.state", {**state, "forgotten": forgotten})
 
 
@@ -178,7 +178,7 @@ async def _speak_the_line(ctx: Any, envelope: Envelope, thought_id: str) -> None
             },
         )
     except Exception:  # noqa: BLE001 - a gesture must not fail on the speech
-        logger.debug("inner line not spoken", exc_info=True)
+        logger.warning("inner line not spoken", exc_info=True)
 
 
 async def inner_share(ctx: Any, envelope: Envelope) -> Envelope:
@@ -193,7 +193,7 @@ async def inner_share(ctx: Any, envelope: Envelope) -> Envelope:
     try:
         await ctx.emit("inner.state", state)
     except Exception:  # noqa: BLE001 - a broadcast never fails the decision
-        logger.debug("inner.state broadcast skipped", exc_info=True)
+        logger.warning("inner.state broadcast skipped", exc_info=True)
     return make_conversation_event("inner.state", {**res, **state})
 
 
@@ -207,7 +207,7 @@ async def inner_hide(ctx: Any, envelope: Envelope) -> Envelope:
     try:
         await ctx.emit("inner.state", state)
     except Exception:  # noqa: BLE001 - a broadcast never fails the decision
-        logger.debug("inner.state broadcast skipped", exc_info=True)
+        logger.warning("inner.state broadcast skipped", exc_info=True)
     return make_conversation_event("inner.state", {**res, **state})
 
 

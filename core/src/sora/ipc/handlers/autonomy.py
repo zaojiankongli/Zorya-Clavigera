@@ -652,7 +652,7 @@ async def _care_offer_feedback(
             now_iso=datetime.now(UTC).isoformat(),
         )
     except Exception:  # noqa: BLE001 - never fail the decision over bookkeeping
-        logger.debug("care offer needs feedback skipped", exc_info=True)
+        logger.warning("care offer needs feedback skipped", exc_info=True)
 
 
 async def initiative_list(ctx: Any, envelope: Envelope) -> Envelope:
@@ -755,7 +755,7 @@ async def initiative_mode_set(ctx: Any, envelope: Envelope) -> Envelope:
             if isinstance(would, dict) and "would" in would:
                 report["would"] = would["would"]
         except Exception:  # noqa: BLE001 - 写已生效，读不出来的面板下次 snapshot 再来
-            logger.debug("initiative would report skipped", exc_info=True)
+            logger.warning("initiative would report skipped", exc_info=True)
     return make_conversation_event("initiative.state", report)
 
 
