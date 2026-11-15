@@ -127,12 +127,20 @@ async def test_the_commands_are_on_the_protocol_and_served(
     assert paused.payload["paused"] is True
     assert paused.payload["rituals"] == []
 
+    # 搁置的那一件要能被看见：它不在「还在进行」的那份里（她不再追问它），
+    # 但读命令另给一份，否则「先不做了」就没有回程。
+    listed = await handle_command(ctx, Envelope(type="temporal.ritual.list", payload={}))
+    assert listed.payload["rituals"] == []
+    assert [row["title"] for row in listed.payload["paused"]] == ["每天早安"]
+
     resumed = await handle_command(
         ctx, Envelope(type="temporal.ritual.resume", payload={"ritual_id": ritual_id})
     )
     assert resumed.type == "temporal.state"
     assert resumed.payload["resumed"] is True
     assert [item["title"] for item in resumed.payload["rituals"]] == ["每天早安"]
+    back = await handle_command(ctx, Envelope(type="temporal.ritual.list", payload={}))
+    assert back.payload["paused"] == []
 
 
 def test_the_card_offers_them() -> None:
@@ -142,9 +150,16 @@ def test_the_card_offers_them() -> None:
     assert 'data-testid="temporal-ritual-confirm"' in card
     assert 'data-testid="temporal-ritual-skip"' in card
     assert 'data-testid="temporal-ritual-pause"' in card
+    assert 'data-testid="temporal-ritual-resume"' in card
+    assert 'data-testid="temporal-ritual-paused-list"' in card
     assert "这次跳过" in card
+    assert "已搁置" in card and "继续" in card
     composable = COMPOSABLE.read_text(encoding="utf-8")
     assert "temporal.ritual.create" in composable
     assert "temporal.ritual.skip" in composable
     assert "temporal.ritual.pause" in composable
     assert "temporal.ritual.resume" in composable
+    assert "pausedRituals" in composable, "搁置的那份没有读回来"
+    app = (REPO / "shell" / "src" / "App.vue").read_text(encoding="utf-8")
+    assert ':resume="resumeRitual"' in app, "卡片拿到了继续的按钮函数吗"
+    assert ':paused="pausedRituals"' in app

@@ -771,15 +771,23 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // The rituals you agreed on (temporal-rituals §8). Core keeps them and
   // asks about them (P-71); the shell mirrors the list and can drive them.
   const rituals = ref<TemporalRitual[]>([]);
+  // 搁置的那些单独一份：ritual_overview 只列还在进行的，不然她会继续追问
+  // 一件人已经放下的仪式。有了这一份，人还能看见它并捡回来。
+  const pausedRituals = ref<{ ritual_id: string; title: string; schedule_hint: string }[]>([]);
   const ritualError = ref("");
 
   async function refreshRituals() {
     try {
       const reply = await send("temporal.ritual.list", {}, ["temporal.state"]);
       rituals.value = (reply.payload.rituals as TemporalRitual[] | undefined) ?? [];
+      pausedRituals.value =
+        (reply.payload.paused as
+          | { ritual_id: string; title: string; schedule_hint: string }[]
+          | undefined) ?? [];
     } catch {
       // A side surface: a failed read must not break the chat.
       rituals.value = [];
+      pausedRituals.value = [];
     }
   }
 
@@ -817,7 +825,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     return _ritualCall("temporal.ritual.pause", { ritual_id: ritualId }, "这个仪式没能暂停");
   }
 
-  /** Pick it up again. */
+  /** Pick it up again (§8: setting one down is not throwing it away). */
   async function resumeRitual(ritualId: string) {
     return _ritualCall("temporal.ritual.resume", { ritual_id: ritualId }, "这个仪式没能继续");
   }
@@ -964,7 +972,6 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // from the surface: the decision was recorded in the store, but the panel showed
   // nothing afterwards, so the person who answered it had no trace -- the same
   // defect class as a goal that disappears when it is finished.
-  const initiativeDecided = ref<InitiativeCandidate[]>([]);
   // Why she stayed quiet today (P-244): a pure projection Core computes from
   // the same row that counts what she said.
   const initiativeSilence = ref<InitiativeSilence | null>(null);
@@ -1052,8 +1059,6 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
       if (token !== initiativesRefreshToken) return;
       initiativeCandidates.value =
         (reply.payload.candidates as InitiativeCandidate[] | undefined) ?? [];
-      initiativeDecided.value =
-        (reply.payload.decided as InitiativeCandidate[] | undefined) ?? [];
       initiativeSilence.value =
         (reply.payload.silence as InitiativeSilence | undefined) ?? null;
       initiativeMode.value = (reply.payload.mode as string | undefined) ?? "speak";
@@ -1416,10 +1421,6 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
       const reply = await send("vault.status", {}, ["vault.state"]);
       vault.value = reply.payload as unknown as NonNullable<typeof vault.value>;
     } catch { /* status is best-effort; the connection banner shows failures */ }
-  }
-  async function lockVault() {
-    try { await send("vault.lock", { reason: "manual" }, ["vault.state"]); } catch (e) { error.value = String(e); }
-    await refreshVault();
   }
   async function unlockVault(password: string) {
     const reply = await send("vault.unlock", { password }, ["vault.state"]);
@@ -2041,18 +2042,6 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     }
   }
 
-  function cancelTalk(): void {
-    if (mediaRecorder && recording.value) {
-      try { mediaRecorder.stop(); } catch { /* already stopped */ }
-    }
-    mediaStream?.getTracks().forEach((track) => track.stop());
-    mediaStream = null;
-    mediaRecorder = null;
-    recording.value = false;
-    transcribing.value = false;
-  }
-
-
   // --- R2b: 免按键（本地断句，自动一轮） ---
   //
   // 麦克风长开，本地把电平判成「一句开始 / 一句结束」，结束就自动停录、转写、
@@ -2228,32 +2217,34 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     socket?.close();
     stopSpeaking();
   });
-  return { status, webviewNotice, health, onboarding, presentation, moodWeather, wsState, error, messages, conversationId, activeRunId, typingLine, awayLine,
+  // 对外只留这两扇窗真正解构得到的名字；内部用的读取函数（refreshXxx）继续在文件里
+  // 被调用，但不再出现在返回对象里——空壳出口会让「谁在用这个」看不出答案。
+  return { status, webviewNotice, health, onboarding, presentation, moodWeather, error, messages, conversationId, activeRunId, typingLine, awayLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
-    voiceMuted, voiceReady, ttsState, setVoiceMuted,
-    vault, refreshVault, lockVault, unlockVault, startupBlocked, startupBlockReason,
-    recording, transcribing, startTalk, stopTalkAndSend, cancelTalk, speakUtteranceQueue,
+    voiceMuted, voiceReady, setVoiceMuted,
+    vault, unlockVault, startupBlocked, startupBlockReason,
+    recording, transcribing, startTalk, stopTalkAndSend,
     handsFree, setHandsFree, asrReady,
-    recentSteps, refreshRecentSteps,
-    reflectionCandidates, refreshReflectionCandidates, promoteReflection, rejectReflection,
+    recentSteps,
+    reflectionCandidates, promoteReflection, rejectReflection,
     onOmniEvent,
     // 用户事实与好奇心都归管理端（`admin/useAdminMemory.ts`）：这两块面板在那边。
-    historyExhausted, loadingOlder, loadOlder, loadAround,
+    historyExhausted, loadOlder, loadAround,
     focusMessageId, jumpToMessage, clearFocusMessage, startNewConversation,
     conversations, conversationsMore, refreshConversations, switchConversation,
-    innerThoughts, sharedThoughts, innerError, refreshInnerThoughts, shareThought, hideThought,
+    innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
     readAsset,
     diaryEntries, diaryToday, diaryError, refreshDiary,
-    innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme, refreshCultureMemes,
-    landmarks, landmarkError, refreshLandmarks, addLandmark, removeLandmark,
-    rituals, ritualError, refreshRituals, addRitual,
+    innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
+    landmarks, landmarkError, addLandmark, removeLandmark,
+    rituals, ritualError, pausedRituals, addRitual,
     confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
     // 技能面板的读写归管理端（`admin/useAdminSkills.ts`）；这扇窗不再渲染它，
     // 组件与命令的形状由那一边持有。
-    initiativeCandidates, initiativeDecided, initiativeSilence, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
+    initiativeSilence, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
     initiativeMode, initiativeWould, setInitiativeMode,
     lifeSnapshot,
-    goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, refreshGoals, acceptGoal, explainGoal,
+    goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal,
     abandonGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
     herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
     // 约定的读写归管理端（`admin/useAdminProjects.ts`）：ProjectsPanel 在那边。

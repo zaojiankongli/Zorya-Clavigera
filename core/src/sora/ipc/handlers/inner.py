@@ -428,7 +428,12 @@ async def temporal_ritual_list(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.temporal is None:
         return make_error("unavailable", "temporal not initialized")
     return make_conversation_event(
-        "temporal.state", {"rituals": await ctx.temporal.ritual_overview()}
+        "temporal.state",
+        {
+            "rituals": await ctx.temporal.ritual_overview(),
+            # 搁置的仪式不在上面那份里：她不再问它，但人得能看见它、把它捡回来。
+            "paused": await ctx.temporal.paused_ritual_overview(),
+        },
     )
 
 

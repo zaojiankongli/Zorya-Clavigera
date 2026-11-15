@@ -14,6 +14,9 @@ import type { TemporalRitual } from "../composables/useCompanion";
 // carries on. 「先不做了」 sets it down -- and then she stops asking about it.
 const props = defineProps<{
   rituals: TemporalRitual[];
+  // 搁置的那些（Core 单独读出来的一份）：它们不在 rituals 里，因为一件被放下的
+  // 仪式不该继续驱动她问什么；但没有这一份，「先不做了」就没有回程。
+  paused?: { ritual_id: string; title: string; schedule_hint: string }[];
   busy?: boolean;
   error?: string;
   add: (
@@ -24,6 +27,7 @@ const props = defineProps<{
   confirm: (ritualId: string) => void | Promise<boolean>;
   skip: (ritualId: string) => void | Promise<boolean>;
   pause: (ritualId: string) => void | Promise<boolean>;
+  resume: (ritualId: string) => void | Promise<boolean>;
   update: (
     ritualId: string,
     changes: { title?: string; scheduleHint?: string; nextAt?: string },
@@ -192,6 +196,30 @@ function cadence(hint: string | null) {
       </li>
     </ul>
     <p v-else class="ritual-empty">还没定过什么。定一件你们会一起做的事。</p>
+    <ul
+      v-if="paused?.length"
+      class="ritual-list ritual-paused"
+      data-testid="temporal-ritual-paused-list"
+    >
+      <li
+        v-for="item in paused"
+        :key="item.ritual_id"
+        class="ritual-item"
+        data-testid="temporal-ritual-paused"
+      >
+        <span class="ritual-text">{{ item.title }}</span>
+        <span class="ritual-when">{{ cadence(item.schedule_hint) }} · 已搁置</span>
+        <span class="ritual-actions">
+          <button
+            class="ritual-action"
+            type="button"
+            data-testid="temporal-ritual-resume"
+            :disabled="busy"
+            @click="resume(item.ritual_id)"
+          >继续</button>
+        </span>
+      </li>
+    </ul>
     <div class="ritual-form">
       <input
         v-model="draft"

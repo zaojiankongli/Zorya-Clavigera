@@ -481,6 +481,29 @@ class TemporalRitualStore:
                 )
         return overview
 
+    async def paused_ritual_overview(self) -> list[dict[str, Any]]:
+        """The ones that were set down, so they can be picked up again.
+
+        ritual_overview lists active rituals only, on purpose: one the person set
+        down must stop driving what she asks about (§15). That leaves the row
+        invisible -- and then "set it down" is a one-way door, even though the
+        store can resume it. This is the other half of the read: the rows, with
+        nothing about being due.
+        """
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT ritual_id, title, schedule_hint FROM rituals "
+                        "WHERE status = 'paused' ORDER BY created_at ASC"
+                    )
+                )
+            ).all()
+        return [
+            {"ritual_id": rid, "title": title, "schedule_hint": hint}
+            for rid, title, hint in rows
+        ]
+
     async def skip_occurrence(self, occurrence_id: str, note: str = "") -> dict[str, Any]:
         """This one is skipped (temporal-rituals §8: a ritual must be skippable).
 

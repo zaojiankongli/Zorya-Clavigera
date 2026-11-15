@@ -19,18 +19,23 @@ COMPANION = REPO / "shell" / "src" / "composables" / "useCompanion.ts"
 PANEL = REPO / "shell" / "src" / "components" / "InitiativesPanel.vue"
 
 
+ADMIN_DATA = REPO / "shell" / "src" / "admin" / "useAdminInitiatives.ts"
+
+
 def test_the_decided_list_is_read_from_core() -> None:
-    source = COMPANION.read_text(encoding="utf-8")
-    assert "initiativeDecided" in source, "the shell must hold the decided ones"
-    assert "reply.payload.decided" in source, (
+    source = ADMIN_DATA.read_text(encoding="utf-8")
+    assert "const decided = ref<InitiativeCandidate[]>([]);" in source, (
+        "管理端必须持有已回答的那些"
+    )
+    assert "payload.decided" in source, (
         "they come from Core -- the store is the record, not the window"
     )
 
 
 def test_deciding_re_reads_instead_of_only_deleting_the_row() -> None:
-    source = COMPANION.read_text(encoding="utf-8")
-    decide = source.split("async function decideInitiative", 1)[1].split("\n  }", 1)[0]
-    assert "refreshInitiatives()" in decide, (
+    source = ADMIN_DATA.read_text(encoding="utf-8")
+    decide = source.split("async function decide", 1)[1].split("\n  }", 1)[0]
+    assert "await refresh()" in decide, (
         "after a decision the lists are re-read; deleting the row locally would "
         "leave the panel with no trace of what was answered"
     )
@@ -58,4 +63,9 @@ def test_the_initiatives_panel_is_mounted_and_wired_in_the_admin_app() -> None:
         assert f'"{command}"' in data, f"管理端没有调用 {command}"
     assert '"initiative.mode.set"' in data
     assert PANEL.is_file(), "主动提议面板组件被删掉了"
-    assert "initiativeDecided" in COMPANION.read_text(encoding="utf-8")
+    assert "decided" in data, "管理端没有持有已回答的那些"
+    # 已回答的那份只在管理端持有：主窗组合式里只剩计算浮窗气泡所需的部分。
+    companion = COMPANION.read_text(encoding="utf-8")
+    assert "initiativeDecided" not in companion, (
+        "主窗组合式又长出了已回答列表：它应该只在管理端"
+    )

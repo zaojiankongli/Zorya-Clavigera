@@ -45,7 +45,7 @@ const { status, webviewNotice, health, onboarding, presentation, moodWeather, er
   innerThoughts, sharedThoughts, innerError, shareThought, hideThought,
   innerSpaceEnabled, setInnerSpace, forgetThought, cultureMemes, retireMeme,
   landmarks, addLandmark, removeLandmark, landmarkError,
-  rituals, ritualError, addRitual, confirmRitual, skipRitual, pauseRitual, updateRitual,
+  rituals, ritualError, pausedRituals, addRitual, confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
   herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
   goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal, createGoal, completeGoal, pauseGoal, abandonGoal, goalOwnerFilter, setGoalOwnerFilter,
   lifeSnapshot,
@@ -233,10 +233,12 @@ function navigate(id: string) {
           <RitualsCard
             v-if="authed"
             :rituals="rituals"
+            :paused="pausedRituals"
             :add="addRitual"
             :confirm="confirmRitual"
             :skip="skipRitual"
             :pause="pauseRitual"
+            :resume="resumeRitual"
             :update="updateRitual"
             :error="ritualError"
           />
