@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import ast
 import re
 from pathlib import Path
 
@@ -29,18 +30,39 @@ ALLOWED_DEBUG_FAILURES = {
     ("gateway/adapters/qq_bot.py", "qq adapter rejected an unauthorized sender"),
     ("gateway/adapters/qq_bot.py", "qq adapter gave up waiting"),
     ("gateway/adapters/qq_bot.py", "qq adapter submit rejected"),
+    # 一次会话失败后适配器会重连；失败本身进了 status() 的 state 与 error 字段，
+    # 这里只记异常类名作为每次重试的细节。
+    ("gateway/adapters/qq_bot.py", "qq adapter session failed"),
 }
 
 
 def _debug_failure_lines():
+    """每个 debug 级日志调用，整段取下来看是不是在记失败。
+
+    只看一行会漏掉跨行的调用：``logger.debug(`` 单独占一行、失败的话在后面一行，
+    单行扫描看不到它，一条只在 debug 级留痕的失败就能混过去。
+    """
+
     for path in CORE.rglob("*.py"):
         relative = str(path.relative_to(CORE)).replace("\\", "/")
         if "evaluation" in relative:
             continue
-        for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if "logger.debug(" not in line or not FAILURE_WORDS.search(line):
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source)
+        for node in ast.walk(tree):
+            if not (
+                isinstance(node, ast.Call)
+                and isinstance(node.func, ast.Attribute)
+                and node.func.attr == "debug"
+                and isinstance(node.func.value, ast.Name)
+                and node.func.value.id == "logger"
+            ):
                 continue
-            yield relative, number, line.strip()
+            segment = ast.get_source_segment(source, node) or ""
+            flat = " ".join(segment.split())
+            if not FAILURE_WORDS.search(flat):
+                continue
+            yield relative, node.lineno, flat
 
 
 def test_no_failure_is_logged_only_at_debug() -> None:
