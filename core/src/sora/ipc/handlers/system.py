@@ -86,44 +86,52 @@ async def core_snapshot(ctx: Any, envelope: Envelope) -> Envelope:
                 "updated_at": cognitive.current_time,
             }
         except Exception:
+            logger.warning("core snapshot: cognitive read failed", exc_info=True)
             snap["cognitive"] = None
     if ctx.onboarding is not None:
         try:
             snap["onboarding"] = asdict(await ctx.onboarding.snapshot())
         except Exception:
+            logger.warning("core snapshot: onboarding read failed", exc_info=True)
             snap["onboarding"] = None
     if ctx.cognition is not None:
         try:
             snap["user_facts"] = await ctx.cognition.user_model_facts()
             snap["working_memory"] = await ctx.cognition.load_working_memory()
         except Exception:
+            logger.warning("core snapshot: user facts or working memory read failed", exc_info=True)
             snap["user_facts"] = None
     if ctx.emotion is not None:
         try:
             snap["mood"] = await ctx.emotion.current_mood()
             snap["emotions"] = await ctx.emotion.recent_emotions(limit=3)
         except Exception:
+            logger.warning("core snapshot: mood read failed", exc_info=True)
             snap["mood"] = None
     if ctx.relationship is not None:
         try:
             snap["relationship"] = await ctx.relationship.relationship()
             snap["identity"] = await ctx.relationship.identity()
         except Exception:
+            logger.warning("core snapshot: relationship read failed", exc_info=True)
             snap["relationship"] = None
     if ctx.goals is not None:
         try:
             snap["goals"] = await ctx.goals.list_goals(status="active")
         except Exception:
+            logger.warning("core snapshot: goals read failed", exc_info=True)
             snap["goals"] = None
     if ctx.culture is not None:
         try:
             snap["memes"] = await ctx.culture.list_memes()
         except Exception:
+            logger.warning("core snapshot: memes read failed", exc_info=True)
             snap["memes"] = None
     if ctx.reflection is not None:
         try:
             snap["reflections"] = await ctx.reflection.list_active(limit=3)
         except Exception:
+            logger.warning("core snapshot: reflections read failed", exc_info=True)
             snap["reflections"] = None
     return make_conversation_event("core.snapshot_state", snap)
 
