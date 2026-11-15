@@ -123,9 +123,9 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 | R7 | 分隔符跨 chunk 也切得开、标记不写磁盘 | `::test_a_separator_split_across_chunks_still_splits` |
 | R8 | 节拍：下一条要等（`§` 短、`§§` 长） | `::test_the_next_bubble_waits_her_beat`、`::test_the_long_marker_takes_a_wider_pause` |
 | R9 | 单条回复逐字节不变；尾随分隔符不留空气泡 | `::test_a_reply_without_separators_is_one_message`、`::test_a_trailing_separator_does_not_leave_an_empty_bubble` |
-| R10 | 壳：正在输入… / 语音按顺序排队 | `::test_the_shell_labels_a_reply_that_is_still_being_typed`、`::test_the_shell_plays_bubbles_of_one_run_in_order` |
+| R10 | 壳：等待提示（会话名下一行，不是占位气泡）/ 语音按顺序排队 | `test_reply_burst.py::test_the_shell_shows_no_loading_bubble_while_a_reply_is_still_being_typed`、`::test_the_shell_plays_bubbles_of_one_run_in_order` |
 
-回归面：`tests/test_deferred_reply.py`（12 条，含两处壳字面量）、
+回归面：`tests/test_deferred_reply.py`（15 条，含两处壳字面量）、
 `tests/test_conversation*.py`、`tests/test_life*.py`、`tests/test_copresence*.py`、
 `tests/test_activity_autonomy*.py`、`tests/test_active_run_protocol.py`、
 `tests/test_restart_recovery.py`、`tests/test_model_failure_semantics.py`、
@@ -151,10 +151,10 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 | `core/src/sora/persona/registry.py` | `STYLE_TEXT`：§/§§ 分条规则 + 「不必答全」；**补跑时按预算瘦身回 240 字符**（见 §7） |
 | `core/src/sora/persona/dialogue_eval.py` | `persona_style_contract_ok()` 由「2~3 个自然段」改为按 `STYLE_CONTRACT_MARKERS` 判定新契约（可证伪） |
 | `shell/src/composables/useCompanion.ts` | 停车行与已发出的行同样渲染（`deferred` 不再是显示状态）；同 run 气泡语音排队（`lastSpokenRunId` + `append`） |
-| `shell/src/components/ChatPane.vue` | 状态条只在她的消息上：「正在输入…」/「正在回应」两态 |
+| `shell/src/components/ChatPane.vue` | 状态条只在她的消息上：「正在输入…」/「正在回应」两态；**2026-10-19 起按使用者要求改成 QQ 式**：会话里不再放占位气泡，等待提示移到会话名下的 `conversation-typing` 一行，那两个字符串从面板移除（`test_chat_qq_style_bubble.py`） |
 | `tests/test_reply_hold.py` | 新增 **8 条**（A：作息矩阵 + 夜间停车/晨间交付 + 词汇 fence） |
-| `tests/test_reply_burst.py` | 新增 8 条（B/C：分条、跨 chunk、节拍、长停顿、单条不变、尾随分隔符、壳两处 fence） |
-| `tests/test_reply_pacing.py`（新） | 12 条（`ReplyPacing` 的硬币语义：忙时可回、闲时也可能慢） |
+| `tests/test_reply_burst.py` | 新增 9 条（B/C：分条、跨 chunk、节拍、长停顿、单条不变、尾随分隔符、行内标记不露给读者、壳两处 fence） |
+| `tests/test_reply_pacing.py`（新） | 14 条（`ReplyPacing` 的硬币语义：忙时可回、闲时也可能慢；profile 两侧各一条） |
 
 ## 7. Verification（2026-10-16 补跑）与两处真缺陷
 
@@ -185,11 +185,19 @@ LIFE-04 转红——**她多说了几句，就记不住用户说过的事**。�
 同样的问题会让用户的停车消息**交付顺序随机**——已一并改为 `ORDER BY created_at, rowid`
 （`rowid` 才是「到达顺序」的准确表达）。修后四个文件各连跑 **10 次 = 410 次执行全绿**。
 
-### 7.3 门
+### 7.3 复核（2026-11-15）
+
+三处用例数按代码更新：`test_reply_burst` 8→9（新增「行内标记不露给读者」）、
+`test_reply_pacing` 12→14、`test_deferred_reply` 12→15（后者见该片自己的记录）。
+R10 的壳侧行为在 2026-10-19 由使用者要求改成 QQ 式：会话里不放占位气泡，等待提示是会话名下
+的一行（`App.vue` 的 `data-testid="conversation-typing"`）；用例随行为改名，原字符串
+「正在输入…/正在回应」已从面板移除。四文件复跑 **46 passed**。
+
+### 7.4 门
 
 | 门 | 命令（`core/` 下） | 读数 |
 |---|---|---|
-| 分条/停车四文件 | `uv run python -m pytest -c pyproject.toml -q ../tests/test_reply_burst.py ../tests/test_reply_hold.py ../tests/test_reply_pacing.py ../tests/test_deferred_reply.py` | **41 passed**；各连跑 10 次全绿 |
+| 分条/停车四文件 | `uv run python -m pytest -c pyproject.toml -q ../tests/test_reply_burst.py ../tests/test_reply_hold.py ../tests/test_reply_pacing.py ../tests/test_deferred_reply.py` | **46 passed**（2026-11-15 复核；原记录为 41，三处用例数已按代码更新） |
 | 全量 | `uv run python -m pytest -c pyproject.toml -q` | **2493 passed / 9 skipped / 3 xfailed / 0 failed**（458.19s） |
 | lint | `uv run ruff --version` → `ruff check src ../tests scripts ../scripts` | **0.16.8**（== `uv.lock`）；`All checks passed!` |
 | 壳构建 | `uv run python scripts/shell_build.py` | `SHELL_BUILD_OK`（exit 0） |
