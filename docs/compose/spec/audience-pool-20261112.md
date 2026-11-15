@@ -56,7 +56,8 @@ onebot 群消息（未 @ 她）
 `cd core` 下执行：
 
 - `uv run pytest -q -c pyproject.toml ../tests/test_audience_pool.py` →
-  **10 passed**。覆盖：正常问题被留下并能成为候选；四类噪声全部被拒且池子仍为空；
+  **16 passed**（2026-11-15 复核；原记录为 10，该文件后来有用例增加）。
+  覆盖：正常问题被留下并能成为候选；四类噪声全部被拒且池子仍为空；
   同人同文去重；单发送者第 7 条被拒而换一个人仍能进；容量满时丢最旧的并计数；
   陈述不成为候选；最新问题优先；窗口外的消息不再是候选但仍在环里；非法构造当场
   抛 `ValueError`；源码里没有持久化入口。
@@ -65,7 +66,16 @@ onebot 群消息（未 @ 她）
   （假网关的 `submit` 一旦被调用就 `AssertionError`）、噪声不进池子。
 - 与网关与 OneBot 渠道测试合跑 →
   `test_audience_pool / test_audience_ingest / test_gateway / test_onebot_channel`
-  **147 passed**。
+  **147 passed**（当时读数；池与入站两个文件单独复跑为 **18 passed**）。
+
+### 4.1 复核（2026-11-15）
+
+常量与判定逐条对上：最短 2、最长 200、窗口 120 秒、容量 200（`POOL_SIZE`）、单发送者 60 秒 6 条；
+六个拒收理由（`too_short` / `too_long` / `unreadable` / `link` / `duplicate` / `sender_flood`）
+与 `accepted` 都在 `counters` 里；`_LINK` 用单反斜杠（`www\.` 与 `\bvx\b` 能匹配常见写法）。
+读面：`gateway.status()` 的 `audience` 只报数量与计数器（`held`/ `recent`/ `senders`/ `events`/
+`counters`），`gateway/config.py` 的 `disabled_status()` 用同一个 `empty_status()`。
+回答观众的开关只认 `SORA_AUDIENCE=answer` 一个取值。
 - `uv run ruff check src/sora/gateway/audience.py src/sora/gateway/service.py
   src/sora/gateway/config.py src/sora/gateway/adapters/onebot_bot.py` →
   `All checks passed!`
