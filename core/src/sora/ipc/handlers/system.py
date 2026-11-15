@@ -153,6 +153,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
         try:
             clock_state = await watch.state()
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            logger.warning("diag: clock state read failed", exc_info=True)
             clock_state = None
     # Screen presence (P-145): the signal P-134 added is live-only, and until now
     # nothing in the product READ it -- a read face nobody surfaces is still
@@ -170,6 +171,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
                 "continuous_minutes": store.continuous_minutes(now),
             }
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            logger.warning("diag: presence read failed", exc_info=True)
             presence = None
     # Turns seen by the observation bus. Fail-soft like every other read here:
     # a broken window must not turn the whole diagnostic into an error.
@@ -179,6 +181,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
         try:
             turn_state = window.snapshot()
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            logger.warning("diag: turn window read failed", exc_info=True)
             turn_state = None
     # B4: what the packs directory mounted, and what it refused. Both halves
     # matter: "0 packs" and "3 packs, 1 refused" are different facts, and only
@@ -214,6 +217,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
                 ],
             }
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            logger.warning("diag: packs read failed", exc_info=True)
             packs_state = None
     # B4 收口：哪个人格在说话、请求的人格为什么没有生效。
     persona_state = None
@@ -225,6 +229,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
                 "fallback_reason": selection.fallback_reason,
             }
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            logger.warning("diag: persona selection read failed", exc_info=True)
             persona_state = None
     # 健康看板（Super-agent 借题）：非健康部件逐条列出，健康部件只有名字。
     health_state = None
@@ -233,6 +238,7 @@ async def diag_get(ctx: Any, envelope: Envelope) -> Envelope:
         try:
             health_state = board.snapshot()
         except Exception:  # noqa: BLE001 - a diagnostic read never fails the page
+            logger.warning("diag: health board read failed", exc_info=True)
             health_state = None
     return make_conversation_event(
         "diag.state",
