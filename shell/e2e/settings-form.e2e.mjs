@@ -24,6 +24,17 @@
 // is "what the form sends and what it shows for what it is given", not "does
 // DPAPI work" (cargo tests cover that).
 //
+// 现状（2026-11-16）：这条旅程现在跑不过去，卡在「进入设置页」那一步。
+// 管理端不再是主窗里的一个视图，而是自成一扇窗口（App.vue 的 openAdminPage →
+// lib/systemBrowser 的 window.open / Tauri 窗口），只有 dev-server 的页面里点那
+// 个入口打不开它，于是后面所有设置页步骤都到不了。它仍被 verify_tree 点名
+// （e2e_settings_form），所以这是一笔明账，不是静默跳过。
+//
+// 修法：让这条旅程驱动 Core 自己托管的 /admin 页面（ADR-06a），像 admin.e2e.mjs
+// 那样直接 goto；记录桥与 soraTestHealth 已经装在页面级（addInitScript /
+// exposeFunction），导航之后仍然生效，所以把「点设置」换成「导航到 /admin」即可。
+// 每一份新文档里 __e2e 的记录会重置，跨这一步要用的断言因此要挪到导航之前。
+//
 // Usage: node e2e/settings-form.e2e.mjs
 
 import { spawn } from "node:child_process";
