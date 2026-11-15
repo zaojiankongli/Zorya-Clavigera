@@ -113,3 +113,47 @@ async def test_this_process_own_attempt_is_left_alone(engine) -> None:
     await _attempt(engine, "a-mine", service._runtime_instance_id, "running")
     assert await service.reclaim_interrupted_attempts() == 0
     assert await _phase(engine, "a-mine") == "running"
+
+async def _budget_entry(engine, attempt_id: str) -> None:
+    from sqlalchemy import text
+
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO activity_budget_entries "
+                "(reservation_id, attempt_id, dimension, scope, period_id, "
+                " reserved_units, charged_units, accounting_state, created_at) "
+                "VALUES (:rid, :aid, 'steps', 'global', '2026-10-21', 3, 0, "
+                "        'reserved', :ts)"
+            ),
+            {
+                "rid": "res-" + attempt_id,
+                "aid": attempt_id,
+                "ts": datetime(2026, 10, 21, 9, 0, tzinfo=UTC).isoformat(),
+            },
+        )
+
+
+async def _accounting(engine, attempt_id: str) -> str | None:
+    from sqlalchemy import text
+
+    async with engine.connect() as conn:
+        row = (
+            await conn.execute(
+                text(
+                    "SELECT accounting_state FROM activity_budget_entries "
+                    "WHERE attempt_id = :aid"
+                ),
+                {"aid": attempt_id},
+            )
+        ).first()
+    return str(row[0]) if row else None
+
+
+async def test_a_dispatched_attempts_hold_becomes_unknown_not_freed(engine) -> None:
+    """可能已经花掉的占用不能算成空闲：标成 unknown，不要释放。"""
+
+    await _attempt(engine, "a-billed", "a-previous-process", "dispatched")
+    await _budget_entry(engine, "a-billed")
+    assert await _service(engine).reclaim_interrupted_attempts() == 1
+    assert await _accounting(engine, "a-billed") == "unknown"

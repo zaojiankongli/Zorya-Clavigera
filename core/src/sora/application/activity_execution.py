@@ -1228,9 +1228,17 @@ class ActivityStepService:
                 ),
                 {"ts": self._clock.now().isoformat(), "rid": self._runtime_instance_id},
             )
-        for (attempt_id,) in rows:
-            if self._budget is not None:
-                await self._budget.release(attempt_id=attempt_id)
+            # 已派发过的可能已经花掉了：把那笔占用标成 unknown，不要释放——释放等于
+            # 把可能已经花掉的预算算成没花（与 recover_interrupted 同一条规则）。
+            await conn.execute(
+                text(
+                    "UPDATE activity_budget_entries SET accounting_state = 'unknown' "
+                    "WHERE accounting_state = 'reserved' AND attempt_id IN ("
+                    "  SELECT attempt_id FROM activity_attempts"
+                    "  WHERE runtime_instance_id <> :rid)"
+                ),
+                {"rid": self._runtime_instance_id},
+            )
         return len(rows)
 
     async def _owner_of(self, conn, project_id: str) -> str:  # type: ignore[no-untyped-def]
