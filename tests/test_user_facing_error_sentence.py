@@ -9,11 +9,10 @@
 # 真模块检查（这个壳没有 JS 测试运行器）。
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
-from node_runtime import find_node
+from node_runtime import find_node, run_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "shell"
@@ -27,17 +26,11 @@ def test_the_sentence_check_passes_as_behaviour() -> None:
         pytest.skip("node is not on PATH; the sentence check needs it")
     assert SCRIPT.exists(), f"{SCRIPT} is the check itself"
 
-    result = subprocess.run(
-        [node, str(SCRIPT)],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
+    result = run_node(node, SCRIPT, cwd=SHELL)
 
     assert result.returncode == 0, (
         "技术原因的句子渲染坏了:\n"
-        f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"
+        f"stdout: {(result.stdout or '')[-2000:]}\nstderr: {(result.stderr or '')[-2000:]}"
     )
     assert "USER_FACING_ERROR_OK" in result.stdout, (
         "检查必须打印自己的标记；静默通过不算通过"
