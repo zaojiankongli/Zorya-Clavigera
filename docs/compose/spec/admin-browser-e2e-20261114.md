@@ -280,10 +280,24 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
 - 真实会话用 `SORA_DATA_ROOT` 指向新建目录、venv python 源码启动，
   没有碰 `%LOCALAPPDATA%\Sora` 下的真实配置与数据库。
 - 重启期间的两条 `ERR_CONNECTION_REFUSED` 没有消除，页面恢复后控制台无残留错误。
-- 一批历史 e2e 旅程依赖主窗的项目、记忆、提议等视图，分离后主窗只留聊天，
-  这些脚本会在导航处失败：`inner-space.e2e.mjs` 的 `goTo("项目")`、
-  `memory.e2e.mjs`、`life-project.e2e.mjs`、`goal.e2e.mjs`、
-  `model-failure.e2e.mjs`、`vault-privacy.e2e.mjs`。`SkillsPanel` 已接入管理端：
+- 三个历史旅程驱动的是分离后搬到管理端的视图（项目、记忆、提议、设置），需要
+  改到 Core 自己托管的管理端页面：`inner-space.e2e.mjs`（`goTo("项目")`、
+  `goTo("记忆")`）、`memory.e2e.mjs`（记忆、项目、提议）、
+  `life-project.e2e.mjs`（项目、设置）。迁移的形状是：主窗仍走 Vite 开发服务器
+  （它要 Tauri 桥的替身），另开一页连 `http://<host>:<port>/admin`，项目与设置的
+  步骤改在那一页点。`life-project.e2e.mjs` 已按这个形状改完，2026-11-15 真跑：
+  前 11 步全过（含授权、约定写入与替换、项目筛选、手动跑一步、步骤列表、来源选择器
+  的上限），随后停在「反思复查队列出现候选」这一步——那里等 30 s 没有候选出现。
+  两条线索：候选由步骤成功后的观察者在广播**之后**写入
+  （`_announce`: `publish` → `_observe_success`），而壳收到广播才读一次
+  `reflection.candidates`，这一次读可能早于候选写入；队列只在下一个步骤事件或
+  重连时再读。
+- 曾被列进上面这份清单、但本次核对没有驱动那些视图的三个旅程，2026-11-15 复跑：
+  `goal.e2e.mjs` → `GOAL_UI_E2E_OK`（12 步），`model-failure.e2e.mjs` →
+  `MODEL_FAILURE_UI_E2E_OK`（7 步）。`vault-privacy.e2e.mjs` 在自己的
+  `http://localhost:<port>/` 就绪探测处失败（`TypeError: fetch failed`），发生在
+  任何导航之前，与这次分离无关，单独一条待查。
+- `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。
   `InitiativesPanel` 同样已接入（`admin/useAdminInitiatives.ts`，旅程断言开口模式从 Core

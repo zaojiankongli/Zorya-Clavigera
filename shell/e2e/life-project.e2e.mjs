@@ -185,6 +185,18 @@ browser = await chromium.launch({ headless: true });
     await navRail.getByRole("button", { name: label }).click();
   }
 
+  // 分离之后「项目」「设置」这些视图在管理端那一页，由 Core 自己托管（/admin）。
+  // 主窗仍然走 Vite 开发服务器，因为它要 Tauri 桥的替身；管理端页面只读 Core 的
+  // 会话端点，不需要桥，所以两页可以同时开着。
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  admin.on("pageerror", (error) => errors.push("[admin] " + String(error)));
+  await admin.goto(`http://${host}:${port}/admin`, { waitUntil: "domcontentloaded" });
+  await admin.locator("[data-admin-app]").waitFor({ timeout: 20000 });
+  await admin.locator('[data-admin-authed="true"]').waitFor({ timeout: 30000 });
+  async function goToAdmin(section) {
+    await admin.locator(`[data-admin-nav-item="${section}"]`).click();
+  }
+
   // --- consent: the user opens the pen through the UI, and Core confirms ---
   // P-230: nine user turns make nine citable rows. The picker shows eight and must
   // admit there is one more -- the half of P-228 that no journey ever reached.
@@ -200,8 +212,8 @@ browser = await chromium.launch({ headless: true });
       .waitFor({ timeout: 30000 });
   }
 
-  await goTo("项目");
-  const projects = page.getByTestId("project-panel");
+  await goToAdmin("autonomy");
+  const projects = admin.getByTestId("project-panel");
   await projects.getByTestId("consent-grant").click();
   await projects.getByTestId("consent-revoke").waitFor();
   passed("consent granted through the panel with a Core receipt");
@@ -221,7 +233,7 @@ browser = await chromium.launch({ headless: true });
   await projects.getByRole("button", { name: "换一句" }).first().click();
   await projects.getByTestId("agreement-input").fill("改：每周三晚上一起复盘，周五不打扰");
   await projects.getByTestId("agreement-submit").click();
-  await page.waitForFunction(
+  await admin.waitForFunction(
     () => (document.querySelector('[data-testid="agreement-list"]')?.textContent || "").includes("周五不打扰"),
     undefined,
     { timeout: 20000 },
@@ -301,7 +313,7 @@ browser = await chromium.launch({ headless: true });
   // lookup to the page.
   // P-230: nine turns were said above, so the picker now shows eight and says there
   // is more. P-229 proved the empty state; this is the OTHER half.
-  const picker = page.getByTestId("evidence-shown");
+  const picker = admin.getByTestId("evidence-shown");
   await picker.first().waitFor({ timeout: 20000 });
   const pickerText = await picker.first().innerText();
   if (!/显示 \d+ 条可选来源/.test(pickerText)) {
@@ -422,7 +434,7 @@ browser = await chromium.launch({ headless: true });
   // --- the other judgement: 驳回 (C3-c). A second finished step arrives as a
   // candidate again; this time the person declines it, and it must leave the
   // queue the same way without ever reaching the authoritative surface.
-  await goTo("项目");
+  await goToAdmin("autonomy");
   await stepCard.getByTestId("step-run").click();
   await projects.getByTestId("step-notice").getByText("她刚完成了一步", { exact: false }).waitFor();
   await goTo("相伴");
@@ -436,26 +448,25 @@ browser = await chromium.launch({ headless: true });
   passed("a declined observation leaves the review queue via 驳回");
 
   // --- revoke: new work stops, existing work stays ---
-  await goTo("项目");
+  await goToAdmin("autonomy");
   await projects.getByTestId("consent-revoke").click();
   await projects.getByTestId("consent-grant").waitFor();
   assert.equal(await stepCard.getByTestId("step-run").isDisabled(), true, "step button must be disabled after revoke");
   passed("revoke disables further companion steps while artifacts remain");
 
   // --- autonomy switch: the runtime write entrance from the settings page ---
-  await goTo("设置");
-  await page.getByRole("button", { name: "她的自主推进", exact: true }).click();
-  const autonomy = page.getByTestId("autonomy-panel");
+  await goToAdmin("autonomy");
+  const autonomy = admin.getByTestId("autonomy-panel");
   await autonomy.getByTestId("autonomy-toggle").waitFor();
   assert.equal(await autonomy.getByTestId("autonomy-toggle").getAttribute("data-state"), "off");
   await autonomy.getByTestId("autonomy-toggle").click();
-  await page.waitForFunction(() => {
+  await admin.waitForFunction(() => {
     const toggle = document.querySelector('[data-testid="autonomy-toggle"]');
     return toggle && toggle.getAttribute("data-state") === "on";
   });
   // R12: enabling at runtime must actually start the heartbeat, or the switch
   // is a flag nothing reads. The receipt echoes the live running state.
-  await page.waitForFunction(() => {
+  await admin.waitForFunction(() => {
     const sub = document.querySelector('[data-testid="autonomy-heartbeat"]');
     return sub && sub.textContent.includes("运行中");
   });
