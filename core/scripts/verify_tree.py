@@ -250,10 +250,9 @@ def classify(
 
     if timed_out:
         return ("fail", name + ":timeout")
-    # Before the failure branch: a gate that measured nothing has no reading to
-    # invalidate, and "a tool was missing" is not the product failing. The exit code
-    # is part of the marker: 2 means "not measured", anything else with that line is a
-    # contradiction and stays a failure (the producer gate pins "return 2").
+    # 放在失败分支之前：没量到的门没有需要作废的读数，「缺工具」也不是产品失败。
+    # 退出码是记号的一部分：2 表示「没量到」，这一行配别的退出码是自相矛盾，仍然
+    # 记失败（生产者那道门把「return 2」钉住了）。
     if NOT_MEASURED_MARKER.search(stdout or "") is not None:
         if returncode == 2:
             return ("partial", name + ":not-measured")

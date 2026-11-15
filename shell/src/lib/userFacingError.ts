@@ -73,14 +73,12 @@ export function describeTechnicalFailure(sentence: string, cause: unknown): stri
 export const ERROR_SENTENCE_FALLBACK = "操作失败";
 
 /**
- * The sentence to show for a cause that already IS the sentence (a rejected command
- * carrying Chinese text), with nothing readable falling back to the shared
- * "操作失败".
+ * 原因本身就是那句话时（被拒绝的命令带着中文文本）要显示的句子；没有任何可读
+ * 内容时退回共享的「操作失败」。
  *
- * Bare `String(cause)` reads "Error: 连接已断开" for an Error -- an English prefix in
- * a Chinese interface -- and "[object Object]" for a thrown object. Measured on this
- * shell: the app-level banner (`App.vue` `role="alert"`) and the panel error lines
- * were the last places printing that prefix.
+ * 直接用 `String(cause)`：对 Error 会读出 "Error: 连接已断开"（中文界面里的英文
+ * 前缀），对抛出的对象会读出 "[object Object]"。本机在这套壳里实测过：应用级
+ * 横幅（`App.vue` 的 `role="alert"`）与面板错误行是最后两处打印那个前缀的地方。
  */
 export function errorSentence(cause: unknown): string {
   return technicalDetail(cause) || ERROR_SENTENCE_FALLBACK;

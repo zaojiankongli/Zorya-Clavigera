@@ -148,10 +148,9 @@ def main() -> int:
     stale = EXE.stat().st_mtime < _newest_source_mtime()
     failures: list[str] = []
     skipped: list[str] = []
-    # A wrapper says on its own line when it could not measure: an ALL-CAPS token
-    # ending in _SKIPPED (nothing to run) or _NOT_MEASURED (a tool or artifact was
-    # missing, exit 2). Neither may be counted as a journey that passed, and
-    # "not measured" is not a failure of the product either.
+    # 旅程自己会报「没量到」：整行一个全大写记号，以 _SKIPPED 结尾（没东西可跑），
+    # 或以 _NOT_MEASURED 结尾（缺工具或产物，退出码 2）。两者都不能算成旅程通过，
+    # 而「没量到」也不是产品的失败。
     unmeasured = re.compile(r"^[A-Z][A-Z0-9_]*_(?:SKIPPED|NOT_MEASURED)\b")
     for name, script in JOURNEYS:
         started = time.perf_counter()
@@ -208,9 +207,8 @@ def main() -> int:
     if skipped:
         print(f"PACKAGED_JOURNEY_SKIPPED: {', '.join(skipped)}")
     if len(skipped) == len(JOURNEYS):
-        # Every journey wanted to run and none of them measured anything: that is
-        # neither a pass nor a plain skip, and exit 0 would let a run with no
-        # packaged Core (or no node) read as "the artifact was checked".
+        # 每个旅程都想跑却一个都没量到：既不算通过，也不算单纯的跳过；以 0 退出
+        # 会让「产物被检查过」变成一句空话。
         print("PACKAGED_JOURNEY_NOTHING_MEASURED")
         return 1
     if stale:

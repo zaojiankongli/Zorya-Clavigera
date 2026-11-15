@@ -70,11 +70,9 @@ FRONT_END_ONLY: dict[str, str] = {
 }
 
 
-#: Journeys whose Core comes from an EXTERNAL driver, so the packaged member's switch
-#: cannot reach them: they need a window or a supervisor that the switch does not
-#: create. Written down so a new journey cannot dodge the packaged rule just by not
-#: importing coreTarget.mjs -- admin.e2e.mjs and desktopWindows.e2e.mjs both sat in
-#: that hole.
+#: Core 由外驱提供的旅程：打包成员的开关够不到它们，它们要的是一个开关不会创建的
+#: 窗口或监督进程。写在这里，新的旅程就无法靠「不 import coreTarget.mjs」躲开那条
+#: 打包规矩——admin.e2e.mjs 与 desktopWindows.e2e.mjs 此前都在这个洞里。
 EXTERNALLY_DRIVEN: dict[str, str] = {
     "admin.e2e.mjs": (
         "connects to an already-running Core (ADMIN_URL); core/scripts/e2e_admin.py"

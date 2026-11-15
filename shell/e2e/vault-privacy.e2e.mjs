@@ -54,11 +54,10 @@ function sleep(ms) {
   return new Promise((r) => setTimeout(r, ms));
 }
 
-// Kill the whole tree, not just the launcher. vite is now a direct child (no pnpm in
-// between), but Core spawns children of its own, and `proc.kill()` on Windows would
-// leave those holding their ports. Measured on the pnpm-based version: the journey
-// printed every PASS and then never exited, because a surviving grandchild kept the
-// event loop alive -- the "gate that never returns" failure mode AGENTS.md warns about.
+// 停整棵进程树，不止启动器。vite 现在是直接子进程（中间没有了 pnpm），而 Core 自己
+// 还有子进程，Windows 上 `proc.kill()` 会把它们留在那里占着端口。在经 pnpm 起的那一
+// 版上实测过：旅程打完每一行 PASS 却再也不退出，因为活着的孙进程让事件循环一直转
+// ——正是 AGENTS.md 警告的「永不返回的门」。
 function killTree(proc) {
   if (!proc || proc.pid === undefined) return;
   try {

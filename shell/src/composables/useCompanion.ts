@@ -964,8 +964,8 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     }
   }
 
-  // B5: proactive candidates, one state shared with the float bubble. The gate
-  // verdict is Core-owned (initiative.arbitrate); this surface only mirrors it.
+  // B5：主动提议的状态与浮窗气泡共用一份。裁定归 Core（initiative.arbitrate），
+  // 这一面只做镜像。
   // 面板那边的读写（模式、采纳、已回答）归管理端 `admin/useAdminInitiatives.ts`。
   const initiativeCandidates = ref<InitiativeCandidate[]>([]);
   const initiativeVerdicts = ref<Record<string, InitiativeVerdict>>({});
