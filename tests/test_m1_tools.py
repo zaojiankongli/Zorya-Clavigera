@@ -5,6 +5,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.application.conversation import ConversationStore
 from sora.capability.tools import ToolRuntime, list_tool_manifest
@@ -110,6 +111,56 @@ async def test_a_pending_approval_expires_out_of_the_list(store, events, tmp_pat
     )
     await asyncio.sleep(0.05)
     assert tools.pending_approvals() == []
+
+
+async def test_memory_boundary_cancels_pending_and_writes_it_down(
+    store, events, tmp_path: Path
+) -> None:
+    """记忆被遗忘时，还没回答的提案要一起取消，并且取消要写进存储。
+
+    只从内存表里弹掉是不够的：重启恢复按存储里的状态决定哪些操作算「没做完」，
+    一条留在进行中的幽灵操作会让恢复把它当成需要善后的事。
+    """
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=60)
+    first = await tools.propose(
+        name="save_note", args={"text": "a", "idempotency_key": "k-a"}, idempotency_key="k-a"
+    )
+    second = await tools.propose(
+        name="save_note", args={"text": "b", "idempotency_key": "k-b"}, idempotency_key="k-b"
+    )
+
+    async with tools.memory_boundary():
+        assert tools.pending_approvals() == [], "边界里还有待批准的提案"
+        async with store._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text("SELECT operation_id, state, last_error FROM tool_operations")
+                )
+            ).all()
+        by_id = {row[0]: (row[1], row[2]) for row in rows}
+        for prop in (first, second):
+            state, error = by_id[prop["operation_id"]]
+            assert state == "cancelled", f"存储里还是 {state}"
+            assert "memory context reset" in (error or "")
+
+    cancelled = [
+        p for kind, p in out if kind == "tool.result" and p.get("state") == "cancelled"
+    ]
+    assert {p["operation_id"] for p in cancelled} == {
+        first["operation_id"],
+        second["operation_id"],
+    }
+    assert all(p.get("reason") == "memory_context_reset" for p in cancelled)
+
+    # 边界之后新的提案照常进表、照常可回答。
+    third = await tools.propose(
+        name="save_note", args={"text": "c", "idempotency_key": "k-c"}, idempotency_key="k-c"
+    )
+    assert [row["operation_id"] for row in tools.pending_approvals()] == [
+        third["operation_id"]
+    ]
 
 
 async def test_tool_approvals_replies_in_the_shape_the_admin_reads(
