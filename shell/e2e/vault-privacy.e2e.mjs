@@ -210,10 +210,8 @@ async function main() {
   // closure over the journey's const: that const is declared inside the try block, so a
   // helper defined out here cannot see it -- measured, as "ReferenceError: page is not
   // defined" after every step up to the first panel call had already passed.)
-  async function openVaultPanel(target) {
-    // target 保留在签名里：调用处写的是「哪一页的保险库面板」，而现在只有管理端
-    // 那一页有它。分区重挂会把面板重新读一次 vault.status（管理端的重读规矩）。
-    void target;
+  async function openVaultPanel() {
+    // 面板只有管理端那一页有；点开分区会让它重新读一次 vault.status。
     await adminPage.locator('[data-admin-nav-item="memory"]').click();
     await adminPage.locator('[data-testid="vault-panel"]').waitFor({ timeout: 25000 });
     await adminPage.locator(".vault-state").first().waitFor({ timeout: 20000 });
@@ -305,9 +303,9 @@ async function main() {
         "the legacy path starts without the unlock screen",
         (await page.locator('[data-testid="vault-unlock-screen"]').count()) === 0,
       );
-      panel = await openVaultPanel(page);
+      panel = await openVaultPanel();
       await sleep(500);
-      await page.screenshot({
+      await adminPage.screenshot({
         path: path.join(artifacts, "privacy-vault-legacy-deferred.png"),
         fullPage: true,
       });
@@ -400,7 +398,7 @@ async function main() {
     // The vault panel lives under 隐私与保险库, NOT 数据与工具: an earlier version of this
     // journey took the category from the diag/backup step and then could not find the panel
     // at all. `vault-panel` is the stable anchor ui.e2e.mjs also uses.
-    panel = await openVaultPanel(page);
+    panel = await openVaultPanel();
     await sleep(1000);
     await adminPage.screenshot({ path: path.join(artifacts, "privacy-vault-panel.png"), fullPage: true });
 
@@ -459,9 +457,13 @@ async function main() {
     // The page key lives for the session, so a reload must NOT bring the screen back; a screen
     // over a working app would be the same defect pointing the other way.
     step("the unlock screen does not come back over a working session", (await page.locator('[data-testid="vault-unlock-screen"]').count()) === 0);
-    panel = await openVaultPanel(page);
+    // 面板在管理端那一页：主窗 reload 不会重挂它，读到的是重载之前那份 DOM。要让
+    // 这一步量到「重载之后数据库仍然加密」，就得连那一页一起重新加载再读。
+    await adminPage.reload({ waitUntil: "domcontentloaded", timeout: 60000 });
+    await adminPage.locator('[data-admin-authed="true"]').waitFor({ timeout: 60000 });
+    panel = await openVaultPanel();
     await sleep(500);
-    await page.screenshot({ path: path.join(artifacts, "privacy-vault-after-reload.png"), fullPage: true });
+    await adminPage.screenshot({ path: path.join(artifacts, "privacy-vault-after-reload.png"), fullPage: true });
     const reloadedPanel = (await panel.innerText()).replace(/\s+/g, " ");
     step("the database stays encrypted after a reload", reloadedPanel.includes("已加密"), reloadedPanel.slice(0, 120));
     step(

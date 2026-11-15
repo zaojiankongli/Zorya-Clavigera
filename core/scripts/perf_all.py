@@ -78,8 +78,13 @@ def classify(result: BoundedRun) -> tuple[str, str | None]:
 
     lines = [line.strip() for line in (result.stdout or "").splitlines()]
     not_measured = next((line for line in lines if NOT_MEASURED_MARKER.match(line)), None)
-    if not_measured is not None and result.returncode in (0, 2):
-        return "SKIP", not_measured
+    if not_measured is not None:
+        # 退出码 2 才是「没量到」。报了这句话却退出别的码，是自相矛盾：既不能算通过
+        # （那正是假绿），也不能算跳过。tests/test_e2e_spawn_lookup.py 把生产者钉在
+        # 「记号 + return 2」上，所以这里只会在真出问题时命中。
+        if result.returncode == 2:
+            return "SKIP", not_measured
+        return "FAIL", None
     skipped = next((line for line in lines if SKIP_MARKER.match(line)), None)
     if result.returncode == 0 and skipped is not None:
         return "SKIP", skipped

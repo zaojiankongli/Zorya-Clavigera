@@ -51,7 +51,10 @@ export interface AdminBridge {
   authed: Ref<boolean>;
   error: Ref<string | null>;
   request(type: string, payload?: Record<string, unknown>): Promise<Record<string, unknown>>;
-  send(type: string, payload?: Record<string, unknown>): void;
+  onEvent(handler: (type: string, payload: Record<string, unknown>) => void): () => void;
+  providerConfigGet(): Promise<Record<string, string>>;
+  providerConfigSet(values: Record<string, string>): Promise<string[]>;
+  restartCore(): Promise<void>;
   close(): void;
 }
 export function createAdminBridge(): AdminBridge;

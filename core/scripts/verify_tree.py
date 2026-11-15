@@ -251,9 +251,13 @@ def classify(
     if timed_out:
         return ("fail", name + ":timeout")
     # Before the failure branch: a gate that measured nothing has no reading to
-    # invalidate, and "a tool was missing" is not the product failing.
-    if returncode == 2 and NOT_MEASURED_MARKER.search(stdout or "") is not None:
-        return ("partial", name + ":not-measured")
+    # invalidate, and "a tool was missing" is not the product failing. The exit code
+    # is part of the marker: 2 means "not measured", anything else with that line is a
+    # contradiction and stays a failure (the producer gate pins "return 2").
+    if NOT_MEASURED_MARKER.search(stdout or "") is not None:
+        if returncode == 2:
+            return ("partial", name + ":not-measured")
+        return ("fail", name + ":not-measured-without-code")
     stale = "STALE ARTIFACTS" in stdout
     if returncode != 0:
         return ("fail", name + ":stale-artifact" if stale else name)

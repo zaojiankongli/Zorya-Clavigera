@@ -336,7 +336,7 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   （门没做事，但不是产品失败）；`e2e_ui_packaged.py` 把 `*_SKIPPED` / `*_NOT_MEASURED`
   单列成 `PACKAGED_JOURNEY_SKIPPED`，并且当所有旅程都没量到时以
   `PACKAGED_JOURNEY_NOTHING_MEASURED` 退 1——包在一个都没有检查过的产物上不能以 0 收场。
-  `tests/test_e2e_spawn_lookup.py` 还钉了生产者一侧：22 处「没量到」的记号都必须是整行的
+  `tests/test_e2e_spawn_lookup.py` 还钉了生产者一侧：21 处「没量到」的记号都必须是整行的
   全大写记号、且紧跟退出码 2，读法读不出来或退出码不对都变红。
 - 分类完整性：`tests/test_packaged_journey_member.py` 里那条机械规则（「旅程是否
   import `coreTarget.mjs`」）此前对不 import 的旅程是静默豁免——`admin.e2e.mjs` 与

@@ -62,8 +62,9 @@ def test_a_member_that_could_not_measure_is_not_a_pass() -> None:
     )
     assert module.classify(run(0, "SHELL_E2E_SKIPPED\n"))[0] == "SKIP"
     assert module.classify(run(0, "SHELL_UI_E2E_OK\n")) == ("PASS", None)
-    # 报着「没量到」却退出 1 的，不能借这句话蒙过去。
+    # 报了「没量到」却退出别的码是自相矛盾：退出 1 是失败，退出 0 也不能算通过。
     assert module.classify(run(1, "SHELL_UI_E2E_NOT_MEASURED\n"))[0] == "FAIL"
+    assert module.classify(run(0, "SHELL_UI_E2E_NOT_MEASURED\n"))[0] == "FAIL"
 
 
 MARKER_SHAPE = re.compile(r"^[A-Z][A-Z0-9_]*_NOT_MEASURED$")
@@ -95,8 +96,15 @@ def test_verify_tree_reads_a_not_measured_gate_as_partial() -> None:
         "partial",
         "g:not-measured",
     )
-    # 报着「没量到」却退出 1 的，仍然是失败：这句话只在配套的退出码下才算数。
-    assert module.classify("g", 1, "SHELL_UI_E2E_NOT_MEASURED\n") == ("fail", "g")
+    # 这句话只在配套的退出码下才算数：退出 1 或 0 都记成矛盾，不记成失败以外的名目。
+    assert module.classify("g", 1, "SHELL_UI_E2E_NOT_MEASURED\n") == (
+        "fail",
+        "g:not-measured-without-code",
+    )
+    assert module.classify("g", 0, "SHELL_UI_E2E_NOT_MEASURED\n") == (
+        "fail",
+        "g:not-measured-without-code",
+    )
     assert module.classify("g", 0, "SHELL_E2E_SKIPPED\n")[0] == "partial"
     assert module.classify("g", 0, "SHELL_UI_E2E_OK\n") == ("pass", "g")
     assert module.classify("g", 0, "", timed_out=True) == ("fail", "g:timeout")

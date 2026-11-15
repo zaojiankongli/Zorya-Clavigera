@@ -180,9 +180,17 @@ def main() -> int:
             ),
             None,
         )
-        if mark is not None and result.returncode in (0, 2):
-            print(f"PACKAGED_JOURNEY_SKIPPED {name}: {mark} after {elapsed:.1f}s")
-            skipped.append(name)
+        if mark is not None:
+            if result.returncode == 2:
+                print(f"PACKAGED_JOURNEY_SKIPPED {name}: {mark} after {elapsed:.1f}s")
+                skipped.append(name)
+                continue
+            # 报了「没量到」却退出别的码：既不能算通过（那正是假绿），也不能算跳过。
+            print(
+                f"PACKAGED_JOURNEY_FAILED {name}: {mark} with exit"
+                f" {result.returncode} after {elapsed:.1f}s"
+            )
+            failures.append(name)
             continue
         if result.returncode != 0:
             print(f"PACKAGED_JOURNEY_FAILED {name} after {elapsed:.1f}s")

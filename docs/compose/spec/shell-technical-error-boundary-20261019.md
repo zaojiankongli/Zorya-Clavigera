@@ -54,9 +54,10 @@ export function describeTechnicalFailure(sentence: string, cause: unknown): stri
 | AvatarStage.vue | 形象加载失败 |
 | ChannelsPanel.vue | 渠道设置没能生效（改用共享 helper，行为不变） |
 
-`send()` 的 catch 仍是 `String(e)`：那条路径 rejects 的已经是
-`describeCoreError(...)` 产出的中文句子，**不重复包一层**——静态测试对这一点有注释说明，
-只固定直接边界。
+`send()` 的 catch 走共享渲染器的 `errorSentence`：那条路径 rejects 的已经是
+`describeCoreError(...)` 产出的中文句子，所以只取它的 `message`（`String(error)` 会带上
+英文的 "Error: " 前缀）；`Error` 之外的抛出物把字段编码出来，没有任何可读内容时退回
+共享的「操作失败」。静态测试对这一点有注释说明，只固定直接边界。
 
 ## 3. 真渲染（不是只读源码）
 
@@ -78,7 +79,7 @@ export function describeTechnicalFailure(sentence: string, cause: unknown): stri
 1. helper 必须导出固定标签与函数，空 cause 不得渲染空标签；
 2. 每个直接边界必须用 helper，且保存了对应的中文句子；`ProviderConfig` /
    `useBodySurface` / `AvatarStage` 里不得再有 `error.value = String(`；
-   `useCompanion` 只固定四条直接边界句子（`send()` 的合法 `String(e)` 不误伤）；
+   `useCompanion` 只固定四条直接边界句子（`send()` 那条路径经 `errorSentence` 取原文，不被误伤）；
 3. 旅程仍注入生产同形英文并断言**渲染出的**中文句与技术原因——删掉渲染断言会红。
 
 ## 5. 诚实边界
