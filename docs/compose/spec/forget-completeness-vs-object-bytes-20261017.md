@@ -137,3 +137,17 @@ table kinds     : ['assertion','episode','evidence','initiative','project_artifa
 - `Vault.rekey_password` 零调用者**另案**：改密码没有入口是产品缺口，
   但与本次的"字节不回收"不是同一个洞，没有合并处理。
 - 没有检查 `objects/` 目录之外是否还有别的字节存放处（如导出、缓存）。
+
+## 8. 相关缺口（2026-11-15 复核）：来源消息原文不能被一并删除
+
+产品规格 §3.1 写了两件事：「忘记」默认从后续上下文排除相关历史片段；**用户可另选一并删除来源原文**。
+第一件已实现：`cognition/lifecycle.py::forget_assertion` 把断言墓碑化、清掉 working_memory／attention／
+confidence_claims／retrieval traces，并把 `memory_context_state.revision` 抬一格——之后模型上下文不再取用那批
+证据（该函数的 docstring 明说「raw ledger remains available for management, never for encoding again」）。
+
+第二件**没有入口**：`memory.forget` 只有一个 `assertion_id` 参数，全仓不存在 `delete_source`／`purge_source`
+之类的开关或路径，`messages` 里的原文在遗忘之后仍然原样留着。
+
+按 §5 的同一条理由，本轮**不改**：删除来源原文会让历史不再连续，抹正文还是删整行是产品语义选择，
+不该由实现单方面决定。这里把它记成可审计的未实现项，三个候选做法并列在此：抹掉正文、保留行；删除整行；
+先不做。等隐私面板那一片一起定。
