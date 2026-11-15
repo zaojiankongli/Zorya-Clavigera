@@ -1,6 +1,6 @@
 ---
 feature: read-failure-vs-empty
-status: 已完成（第十四轮至第十九轮，含验证）
+status: 已完成（第十四轮至第四十轮，含验证）
 updated: 2026-11-15
 ---
 
@@ -25,7 +25,7 @@ updated: 2026-11-15
 只读扫描：遍历 `core/src/sora` 的每一个 `except` 块，函数体只包含 `pass`、`continue`
 或裸返回（不含 `logger.`、`self.`、`.report_`、自增）的算作候选，排除 `evaluation*`
 （那批代码从 `sora.__main__` 不可达）。第一遍约 50 处候选，逐条判断后修掉有意义的
-一批，剩下的 31 处各自在下面「判断为无害」里说明理由。
+一批；收尾时还剩 26 处，逐个核对后确认都在下面「判断为无害」里能找到理由。
 
 ## 已修补（按片分组）
 
@@ -42,8 +42,38 @@ updated: 2026-11-15
   谓词判定）与 `indexing.py` 的宽度探针；`runs.py` 里证据引文与两条观测出口。
 - **台账与所有者写入**：预算结算/标未知/释放、抢占提议、步骤失效，以及情绪、关系、
   梗、兴趣、敏感五路写入；`store/backup.py` 的加密探针失败也留痕。
-- **日志级别**：四处只到 `debug` 的失败（在场泵、启动补发、目标推送、清掉忙碌后的
-  补发）提到警告。
+- **日志级别**：几十处只到 `debug` 的失败提到警告，横跨在场泵、启动补发、目标推送、
+  清掉忙碌后的补发、内在空间的三条广播、关怀提议的信号反馈、语音风格、好奇清扫、
+  语音合成风格、实时通话的记忆笔记、休息与忙碌提示、缺席衰减、回来时的招呼、关系增长、
+  慢回复提示、私密想法记录，以及心跳里五处整项被跳过的失败（需求信号、日记、定时主动、
+  谷底归纳、生活快照泵）。
+- **解析失败**：相处天数的首条时间戳、传播闭包里的变化载荷、成就与关系的阶段读数。
+- **存储与清理**：暂存文件、明文回滚残留、还原临时孤儿、转换结果文件、换库留下的
+  临时目标、建隐私库时的 DPAPI 包装。
+- **保险库**：元数据读不出来时的模式未知；创建前用 `stat` 再确认一次，读不动的路径
+  按故障拒绝创建（`Path.exists()` 会把读不动报成不存在，那会覆盖掉唯一凭据）。
+- **网关与适配器**：存储准备、端口绑定（带端口号）、监听器启动、投递收尾的停跑；
+  QQ 回执记录的读与写。
+- **健康与维护**：健康探针失败的原因、库维护每条语句的跳过、向量检索探针失败。
+
+## 两张账本
+
+有些「没有读者」和「没有句子」不是故障，而是没人接的决定。两处各有一份账，避免
+下一次悄悄长出来：
+
+- `tests/test_shell_error_code_coverage.py`：IPC 处理器能返回的每个错误码在壳里都要有
+  中文句子；壳里也不许留没有发送方的句子（模型端口按模板拼出的七个码登记为动态名单）。
+- `tests/test_event_consumer_ledger.py`：已声明的事件分两组登记——壳按 `reply_to` 认领
+  的应答类型，以及真没人订阅的推送（记忆页按需搜索、生活卡读快照、世界页打开时读取、
+  敏感偏好没有页面），每条推送必须写明原因。
+
+## 默认级别
+
+`tests/test_failure_log_levels.py` 把这条规则钉成门禁：扫 `core/src/sora` 里
+`logger.debug` 且文案含 fail / skip / unavailable / could not / lost / dropped /
+rejected / gave up 的行，凡不在放行名单里的都红。放行名单只收两类——逐条消息的高频
+路径（计数与 `last_error` 已进 `status()`）与只影响一次计数或缓存命中的情形，
+每条都写明理由；名单里若留着源码中已不存在的行，第二条断言同样会红。
 
 ## 判断为无害（不改）
 
@@ -67,7 +97,15 @@ uv run pytest -q tests/test_prompt_contributor_failure.py tests/test_contributor
 uv run pytest -q tests/test_diary_read_failures.py tests/test_clock_recovery_read_failures.py
 uv run pytest -q tests/test_activity_read_failures.py tests/test_activity_question_read_failures.py
 uv run pytest -q tests/test_retrieval_read_failures.py tests/test_runs_best_effort_read_failures.py
-uv run pytest -q tests/test_debug_level_failure_logs.py
+uv run pytest -q tests/test_debug_level_failure_logs.py tests/test_failure_log_levels.py
+uv run pytest -q tests/test_event_consumer_ledger.py tests/test_shell_error_code_coverage.py
+uv run pytest -q tests/test_memory_commit_failures.py tests/test_persona_read_failures.py
+uv run pytest -q tests/test_relationship_days_read_failures.py tests/test_store_sweep_failures.py
+uv run pytest -q tests/test_vault_and_conversion_read_failures.py tests/test_vault_metadata_read_failures.py
+uv run pytest -q tests/test_health_probe_read_failures.py tests/test_vector_probe_read_failures.py
+uv run pytest -q tests/test_gateway_service_read_failures.py tests/test_qq_adapter_read_failures.py
+uv run pytest -q tests/test_private_thought_capture_failures.py tests/test_presence_style_and_sweep_failures.py
+uv run pytest -q tests/test_continuity_rollback_status.py tests/test_activity_question_read_failures.py
 uv run ruff check src/sora
 uv run python scripts/doc_claims.py
 ```

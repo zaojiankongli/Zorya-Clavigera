@@ -1692,7 +1692,7 @@ async def assemble_runtime(
                         now_iso=now.isoformat(),
                     )
             except Exception:  # noqa: BLE001
-                logger.debug("needs step hook skipped", exc_info=True)
+                logger.warning("needs step hook skipped", exc_info=True)
         # Remembered so `autonomy.status` can answer "why is she not doing
         # anything" with a fact rather than an absence.
         ctx.autonomy_last_reason = report.reason
@@ -1719,7 +1719,8 @@ async def assemble_runtime(
             if entry is not None:
                 await ctx.emit("diary.state", {"entry": entry})
         except Exception:  # noqa: BLE001 - a diary never fails the heartbeat
-            logger.debug("diary writer skipped", exc_info=True)
+            # 这一天的那一页就没写：她答应过写日记，所以要看得见这次没写。
+            logger.warning("diary writer skipped", exc_info=True)
         finally:
             _diary_task["running"] = False
 
@@ -1824,7 +1825,7 @@ async def assemble_runtime(
                 if spoken is not None:
                     logger.info("she spoke first on time: %s", spoken["initiative_id"])
             except Exception:  # noqa: BLE001 - a failed line never fails the pump
-                logger.debug("time initiative skipped", exc_info=True)
+                logger.warning("time initiative skipped", exc_info=True)
             # 空闲谷巩固（学习式作息）：用户的休息谷里每天最多一次归纳，
             # 零 Provider、幂等键。关机期间不推进，重启后按当前相位现算。
             try:
@@ -1843,12 +1844,14 @@ async def assemble_runtime(
                     await reflection.maybe_induct_from_assertions()
                     await reflection.induct_from_episodes()
             except Exception:  # noqa: BLE001 - 巩固失败不拖垮 pump
-                logger.debug("valley consolidation skipped", exc_info=True)
+                # 这一天已经被记成「试过了」，失败就意味着今天不会有第二次：
+                # 损失是整天的归纳，不是一次可选的重试。
+                logger.warning("valley consolidation skipped", exc_info=True)
             # 健康看板：泵自己跑完一圈就是 runtime 健康。子步骤的失败
             # 各自被吞掉、不计入 runtime——它们有自己的日志与降级路径。
             health.report_ok("runtime")
         except Exception as exc:  # noqa: BLE001 - the pump never fails anything
-            logger.debug("life snapshot pump skipped", exc_info=True)
+            logger.warning("life snapshot pump skipped", exc_info=True)
             health.report_failure("runtime", str(exc))
 
     life_loop = LifeLoop(
