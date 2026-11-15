@@ -23,8 +23,6 @@ from __future__ import annotations
 
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[1]
 STORE = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
 PANEL = ROOT / "shell" / "src" / "components" / "SettingsPanel.vue"
@@ -59,18 +57,19 @@ def test_the_panel_shows_them_and_asks_twice() -> None:
     )
 
 
-def test_the_commands_and_panel_survive_the_move() -> None:
-    # 分离后记忆视图搬到管理端，完整交互待接入；快照命令、面板与分区入口仍在。
+def test_the_memory_half_is_mounted_and_wired_in_the_admin_app() -> None:
+    """记忆半块在管理端真实挂载：用户事实与好奇心走请求，设置半块仍留占位。"""
+
     admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
-    assert 'command-type="capacity.get"' in admin, "管理端没有数据与记忆分区入口"
-    assert 'pending-panel="SettingsPanel"' in admin, "管理端没有标出待接的完整面板"
+    assert "import SettingsPanel" in admin, "记忆视图只有待接占位，用户点不到它"
+    assert 'data-admin-panel="SettingsPanel"' in admin, "管理端没有记忆面板的内容块"
+    assert 'mode="memory"' in admin, "记忆面板没有按记忆模式挂载"
+    assert "useAdminMemory" in admin, "面板的数据层没有接上"
+    data = (ROOT / "shell" / "src" / "admin" / "useAdminMemory.ts").read_text(
+        encoding="utf-8"
+    )
+    for command in ("memory.working", "memory.forget", "curiosity.list"):
+        assert f'"{command}"' in data, f"管理端没有调用 {command}"
     assert PANEL.is_file(), "记忆面板组件被删掉了"
     store = STORE.read_text(encoding="utf-8")
     assert '"memory.forget"' in store, "遗忘命令被删掉了"
-
-
-# 完整接入见 admin-browser-e2e-20261114.md §结论。
-@pytest.mark.xfail(strict=True, reason="面板只有管理端的待接占位，没有真实渲染")
-def test_the_settings_panel_is_mounted_in_the_admin_app() -> None:
-    admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
-    assert "import SettingsPanel" in admin, "记忆视图只有待接占位，用户点不到它"

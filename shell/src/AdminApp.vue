@@ -13,6 +13,7 @@ import {
 } from "./admin/sections";
 import { useAdminSession } from "./admin/useAdminSession";
 import { useAdminInitiatives } from "./admin/useAdminInitiatives";
+import { useAdminMemory } from "./admin/useAdminMemory";
 import { useAdminProjects } from "./admin/useAdminProjects";
 import { useAdminSkills } from "./admin/useAdminSkills";
 import ChannelsPanel from "./components/ChannelsPanel.vue";
@@ -24,6 +25,7 @@ import AppearanceSettings from "./components/AppearanceSettings.vue";
 import CoPresencePanel from "./components/CoPresencePanel.vue";
 import InitiativesPanel from "./components/InitiativesPanel.vue";
 import ProjectPanel from "./components/ProjectPanel.vue";
+import SettingsPanel from "./components/SettingsPanel.vue";
 import SkillsPanel from "./components/SkillsPanel.vue";
 
 const session = useAdminSession();
@@ -70,6 +72,32 @@ const {
   addAgreement: addProjectAgreement,
   supersedeAgreement: supersedeProjectAgreement,
 } = useAdminProjects(request, authed);
+
+// 记忆半块：用户事实与好奇心都走请求。设置半块（工具批准、身份历史）依赖 WS
+// 事件，管理端的 bridge 还没有事件通道，留到补上订阅之后。
+const {
+  userFacts: adminUserFacts,
+  factsError: adminFactsError,
+  refreshFacts: refreshAdminFacts,
+  forgetFact: forgetAdminFact,
+  curiosities: adminCuriosities,
+  curiosityTotal: adminCuriosityTotal,
+  curiositySweepAt: adminCuriositySweepAt,
+  curiositySweepAdded: adminCuriositySweepAdded,
+  curiosityDecided: adminCuriosityDecided,
+  curiosityDecidedTotal: adminCuriosityDecidedTotal,
+  curiosityError: adminCuriosityError,
+  refreshCuriosities: refreshAdminCuriosities,
+  decideCuriosity: decideAdminCuriosity,
+  addCuriosity: addAdminCuriosity,
+} = useAdminMemory(request, authed);
+
+// 审批命令是真的（不是空函数）：设置半块在记忆模式下由 v-show 隐藏，但这两个
+// 函数指向 Core 的真实命令，将来接上事件通道不需要再改这里。
+const approveTool = (operationId: string) =>
+  request("tool.approve", { operation_id: operationId });
+const rejectTool = (operationId: string) =>
+  request("tool.reject", { operation_id: operationId });
 
 const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 
@@ -142,6 +170,32 @@ const meta = computed(() => adminSectionMeta(active.value));
             <div class="admin-panel-block" data-admin-panel="VaultPanel">
               <VaultPanel :send="send" :authed="authed" />
             </div>
+            <div class="admin-panel-block" data-admin-panel="SettingsPanel">
+              <SettingsPanel
+                mode="memory"
+                :send="send"
+                :authed="authed"
+                :user-facts="adminUserFacts"
+                :forget-fact="forgetAdminFact"
+                :refresh-facts="refreshAdminFacts"
+                :curiosities="adminCuriosities"
+                :curiosity-total="adminCuriosityTotal"
+                :curiosity-sweep-at="adminCuriositySweepAt"
+                :curiosity-sweep-added="adminCuriositySweepAdded"
+                :curiosity-decided="adminCuriosityDecided"
+                :curiosity-decided-total="adminCuriosityDecidedTotal"
+                :curiosity-error="adminCuriosityError"
+                :refresh-curiosities="refreshAdminCuriosities"
+                :decide-curiosity="decideAdminCuriosity"
+                :add-curiosity="addAdminCuriosity"
+                :pending-approvals="[]"
+                :last-tool-result="null"
+                :last-open-url="null"
+                :approve="approveTool"
+                :reject="rejectTool"
+              />
+            </div>
+            <p v-if="adminFactsError" class="error" role="alert">{{ adminFactsError }}</p>
             <AdminReadonlySummary
               summary-id="memory-capacity"
               title="容量与备份"

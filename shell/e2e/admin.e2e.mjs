@@ -140,6 +140,13 @@ try {
     "会话选择器 " + (await evidenceSelect.locator("option").count()) + " 项",
   );
 
+  // 记忆半块：用户事实与好奇心按记忆模式渲染，数据经请求读取。
+  await page.locator('[data-admin-nav-item="memory"]').click();
+  const memoryPanel = page.locator("[data-admin-panel='SettingsPanel']");
+  await memoryPanel.waitFor({ timeout: 15000 });
+  await memoryPanel.locator("[data-testid='user-facts']").waitFor({ timeout: 15000 });
+  passed("管理端记忆面板可交互", "用户事实区块已渲染");
+
   // 设置面板搬到管理端后，窄屏分区溢出审计也跟着搬过来。含一个注入 600px
   // 的负对照，证明这个审计本身能看见溢出，而不是永远报绿。
   await page.setViewportSize({ width: 390, height: 844 });

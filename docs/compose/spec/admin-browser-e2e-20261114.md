@@ -64,7 +64,7 @@ G8 把语义情绪扩到十个，`presentation_from_mood` 会返回 `excited` / 
 uv run python core/scripts/e2e_desktop_windows.py
                                            DESKTOP_WINDOWS_GATE_OK（便携包，7 步）
 node e2e/admin.e2e.mjs                     16 条读数全绿（15 步 + 1 条恢复读数，2026-11-14 那次）
-                                           新增的技能、主动提议、项目面板三步尚未真跑，需要一次带 Core 的浏览器会话
+                                           新增的技能、主动提议、项目、记忆面板四步尚未真跑，需要一次带 Core 的浏览器会话
 node e2e/desktopWindows.e2e.mjs            7 步全绿（真实 WebView2，含负对照）
 uv run python scripts/e2e_appearance.py    APPEARANCE_UI_E2E_OK，22 步
 八份 node 行为门                           35 passed，0 skipped
@@ -286,8 +286,10 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   `InitiativesPanel` 同样已接入（`admin/useAdminInitiatives.ts`，旅程断言开口模式从 Core
   读回）。`ProjectPanel` 也接进来了：`admin/useAdminProjects.ts` 提供约定、对话模型状态，
   以及「证据来源会话」选择器——管理端没有聊天上下文，跑步骤要显式挑一段会话作证据
-  来源。只剩 `SettingsPanel` 仍是只读摘要；把它按分区接进来、再把旅程迁移过去，
-  是下一片工作。
+  来源。`SettingsPanel` 的记忆半块也接进来了（`admin/useAdminMemory.ts`：用户事实与
+  好奇心全走请求）；设置半块（工具批准、身份历史、诊断）依赖 WS 事件，而管理端
+  bridge 只处理带回包 id 的应答、不收事件，所以仍是只读摘要。给 bridge 补事件订阅、
+  再接设置半块，是下一片工作。
 - `desktopWindows.e2e.mjs` 会真的开出三扇窗口并写一份本地数据根，跑完不自动关窗；
   门禁脚本会结束它启动的那个进程，之前手工开的窗口要自己关。
 - `shell_lint.py` 与 `shell_build.py` 原先用 `shutil.which("pnpm")` 找 pnpm，
