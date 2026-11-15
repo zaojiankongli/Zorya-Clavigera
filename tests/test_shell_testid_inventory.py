@@ -49,6 +49,9 @@ FAULT_ONLY = frozenset({
     "her-focus-error",
     # 播出摘要的读取失败才出现的错误行：管理端旅程的 autonomy.status 都成功。
     "broadcast-stage-error",
+    # 生活卡读取失败才出现的错误行：旅程里的 life.status 都成功，注入不了失败。
+    "life-card-error",
+
 })
 
 #: Rendered only when the list behind it is empty. A journey can reach these only if it

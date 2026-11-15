@@ -9,7 +9,10 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "core" / "src" / "sora"
 
-FAILURE_WORDS = re.compile(r"fail|skip|unavailable|could not|lost|dropped|rejected|gave up")
+FAILURE_WORDS = re.compile(
+    r"fail|skip|unavailable|could not|lost|dropped|rejected|gave up"
+    r"|失败|跳过|读不到|读不出来|不可用|没写|丢了"
+)
 
 #: 允许留在 debug 的失败日志。两类：逐条消息的高频路径（计数与 last_error 已进 status），
 #: 以及只影响一次计数或一次缓存命中的情形。新增条目必须写明为什么允许它安静。

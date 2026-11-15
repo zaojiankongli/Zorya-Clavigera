@@ -321,12 +321,16 @@ const showAllToday = ref(false);
 const stageLine = (s: string | null) =>
   s === "默契" ? "我们已经很有默契" : s ? `我们是${s}` : "";
 
+// 卡片整个消失与「还没有状态」是两件事：前者要说得出来，否则一块空白没有解释。
+const loadError = ref("");
+
 async function load() {
   if (!props.authed) return;
   try {
     const reply = await props.send("life.status", {}, ["life.state"]);
     life.value = (reply.payload.life as LifeStatus | undefined) ?? null;
-  } catch { /* quiet card; absent data is not an error the user needs */ }
+    loadError.value = "";
+  } catch (cause) { loadError.value = errorSentence(cause); }
   try {
     const rel = await props.send("relationship.get", {}, ["relationship.state"]);
     stage.value = (rel.payload.relationship as Relationship | undefined)?.stage ?? null;
@@ -529,6 +533,9 @@ onMounted(() => void load());
         @click="clearOverride()"
       >清除</button>
     </div>
+  </section>
+  <section v-else-if="loadError" class="life-card" data-testid="life-card-error" role="alert">
+    <p class="error small">{{ loadError }}</p>
   </section>
 </template>
 
