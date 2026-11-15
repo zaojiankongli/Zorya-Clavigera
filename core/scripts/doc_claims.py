@@ -32,6 +32,11 @@ SLICE_DOCS = (
     ROOT / "docs" / "compose" / "spec" / "extractor-generality-20260928.md",
     ROOT / "docs" / "compose" / "spec" / "companion-self-life-20260928.md",
 )
+# The authoritative specs name test files too. They are checked here so a rename
+# cannot leave a spec pointing at a file nobody has. Design records under
+# docs/compose/spec/ are NOT included: they carry proposed file names next to the
+# names that actually shipped, so those are a deliberate comparison, not drift.
+SPEC_DOCS = tuple(sorted((ROOT / "docs" / "spec").glob("*.md")))
 
 
 def main() -> int:
@@ -61,6 +66,12 @@ def main() -> int:
     for script in referenced_scripts:
         if not any((root / script).is_file() for root in script_roots):
             problems.append(f"scripts/{script} is referenced but does not exist")
+
+    for path in SPEC_DOCS:
+        if not path.exists():
+            problems.append(f"spec document missing: {path.name}")
+            continue
+        prose += "\n" + path.read_text(encoding="utf-8")
 
     # Only bare test_*.py names count as test files. A path-qualified mention such as
     # scripts/test_flakiness.py is a script whose name happens to start with "test_";
