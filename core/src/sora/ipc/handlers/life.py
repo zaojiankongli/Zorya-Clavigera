@@ -33,35 +33,25 @@ async def life_status(ctx: Any, _envelope: Envelope) -> Envelope:
     # her-day slice: what she actually did today, from the day record. The
     # card shows it when it exists; a missing record is an empty list rather
     # than an error -- an empty day is honestly empty.
+    # 三块读数都来自同一个库；读坏了就是读坏了，不能回一个空列表——卡片会把
+    # 它当成「今天什么都没做 / 她没有还在想的问题」。读失败让这条命令失败，
+    # 壳那一侧会保留上一份完整快照并把这次没读出来说出来。
     if ctx.life_day is not None:
-        try:
-            status["today"] = await ctx.life_day.today(now, limit=20)
-            # P-187: the TRUE count of today, not the length of the slice above. The
-            # card computes 「还有 N 条」 from this; using len(status["today"]) made a
-            # ten-entry day report "1 more" (measured while reviewing P-157/P-158).
-            status["today_total"] = await ctx.life_day.count_today(now)
-        except Exception:  # noqa: BLE001 - the card answers even if the record hiccups
-            status["today"] = []
-            status["today_total"] = 0
+        status["today"] = await ctx.life_day.today(now, limit=20)
+        # P-187: the TRUE count of today, not the length of the slice above. The
+        # card computes 「还有 N 条」 from this; using len(status["today"]) made a
+        # ten-entry day report "1 more" (measured while reviewing P-157/P-158).
+        status["today_total"] = await ctx.life_day.count_today(now)
     # The questions she is still holding (P-50/P-51): read back from the lines
-    # SHE wrote in her own reading notes. Fail-soft: her state is still worth
-    # showing when the reading side cannot be read.
+    # SHE wrote in her own reading notes.
     activity = getattr(ctx, "activity", None)
     if activity is not None:
-        try:
-            status["questions"] = await activity.open_questions(owner="companion")
-        except Exception:  # noqa: BLE001 - a broken read means no questions
-            status["questions"] = []
+        status["questions"] = await activity.open_questions(owner="companion")
     # The creations she has not finished (P-56): read back from her OWN
-    # half-written drafts, never composed here. Fail-soft like the questions
-    # above: her state is still worth showing when the private space cannot
-    # be read.
+    # half-written drafts, never composed here.
     inner = getattr(ctx, "inner", None)
     if inner is not None:
-        try:
-            status["impulses"] = await inner.creative_impulses()
-        except Exception:  # noqa: BLE001 - a broken read means no impulses
-            status["impulses"] = []
+        status["impulses"] = await inner.creative_impulses()
     return make_conversation_event("life.state", {"life": status})
 
 

@@ -26,6 +26,7 @@ import pytest_asyncio
 
 from sora.application.life_loop import run_schedule_exception_producer
 from sora.ipc.handlers.life import life_status
+from sora.ipc.server import handle_command
 from sora.presence.companion_life import CompanionLifeStore
 from sora.presence.life_day import LIFE_DAY_KINDS, LifeDayStore
 from sora.protocol import CommandType, Envelope
@@ -267,3 +268,24 @@ def test_the_step_path_records_her_completion() -> None:
         'str(author) == "companion"',
     ):
         assert needle in source, needle
+
+class _BrokenDay:
+    """读今天记录时抛：模拟存储真的坏了。"""
+
+    async def today(self, now, limit: int = 20):  # noqa: ANN001, ANN201
+        raise RuntimeError("day store unreadable")
+
+    async def count_today(self, now) -> int:  # noqa: ANN001
+        return 0
+
+
+@pytest.mark.asyncio
+async def test_a_broken_day_read_fails_the_status_instead_of_an_empty_day(stores) -> None:
+    """读坏了不是「今天什么都没做」：空列表会被卡片当成空的一天。"""
+
+    life, _day = stores
+    envelope = await handle_command(
+        _Ctx(life, _BrokenDay()), Envelope(type=CommandType.LIFE_STATUS, payload={})
+    )
+    assert envelope.type == "error"
+    assert envelope.payload["code"] == "internal_error"
