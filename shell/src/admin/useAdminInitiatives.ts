@@ -149,9 +149,10 @@ export function useAdminInitiatives(
       // 刚做出的决定没有任何痕迹。
       await refresh();
     } catch (cause) {
+      // 先重读再报错：refresh 开头会清空 error，先报错会被它抹掉——一次失败的
+      // 采纳于是看起来什么都没发生。重读拿到的是 Core 里可能已经变了的决定。
+      await refresh();
       error.value = "处理提议失败：" + errorText(cause);
-      // Core 里的决定可能已经变了：重读一次，别让面板显示与事实相反的状态。
-      void refresh();
     } finally {
       decideBusy.value = false;
     }

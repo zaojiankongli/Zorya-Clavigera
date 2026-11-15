@@ -60,8 +60,10 @@ export function useAdminSettings(
       await refreshApprovals();
       return payload;
     } catch (cause) {
-      approvalsError.value = "处理工具请求失败：" + errorText(cause);
+      // 先重读再报错：refreshApprovals 成功时会清空 approvalsError，先报错会被
+      // 它抹掉——一次失败的回答于是看起来什么都没发生。
       await refreshApprovals();
+      approvalsError.value = "处理工具请求失败：" + errorText(cause);
       return undefined;
     }
   }

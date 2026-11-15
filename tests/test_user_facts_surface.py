@@ -93,6 +93,30 @@ def test_the_admin_page_re_reads_memory_when_the_section_opens() -> None:
     assert "refreshAdminApprovals()" in admin
 
 
+def test_a_failed_decision_or_answer_is_reported_after_the_reread() -> None:
+    """refresh 开头会清空错误：先报错再重读，会让一次失败的采纳或回答看起来什么都没发生。
+
+    这两个 catch 的读法因此是先重读、后写错误。
+    """
+
+    initiatives = (ROOT / "shell" / "src" / "admin" / "useAdminInitiatives.ts").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        'await refresh();\n      error.value = "处理提议失败：" + errorText(cause);'
+        in initiatives
+    ), "decide 的失败要先重读再报错"
+
+    settings = (ROOT / "shell" / "src" / "admin" / "useAdminSettings.ts").read_text(
+        encoding="utf-8"
+    )
+    assert (
+        'await refreshApprovals();\n      approvalsError.value = "处理工具请求失败："'
+        ' + errorText(cause);'
+        in settings
+    ), "answer 的失败要先重读再报错"
+
+
 def test_the_settings_half_is_mounted_and_wired_in_the_admin_app() -> None:
     """设置半块也接上了：待批准清单问 Core 要，连接内的观察如实不显示。"""
 
