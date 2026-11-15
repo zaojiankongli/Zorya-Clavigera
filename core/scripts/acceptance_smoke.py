@@ -1,3 +1,6 @@
+# 真装一次应用并和它说话：READY / HEALTH / AUTH / BAD_AUTH / stdio 隔离。
+#
+# 运行: cd core && uv run python scripts/acceptance_smoke.py
 from __future__ import annotations
 
 import asyncio

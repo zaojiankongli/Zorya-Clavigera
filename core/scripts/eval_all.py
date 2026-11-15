@@ -1,4 +1,7 @@
-"""Run the registered Sora evaluation suite and emit a JSON report."""
+"""Run the registered Sora evaluation suite and emit a JSON report.
+
+运行: cd core && uv run python scripts/eval_all.py
+"""
 
 from __future__ import annotations
 

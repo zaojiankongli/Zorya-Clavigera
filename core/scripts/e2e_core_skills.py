@@ -12,6 +12,8 @@ only add ways to fail for a reason that is not the contract.
 Skips with a clear message when shell/node_modules is absent, the same convention every
 other journey wrapper follows (a machine that has not run `pnpm install` must not report a
 false failure).
+
+运行: cd core && uv run python scripts/e2e_core_skills.py
 """
 
 from __future__ import annotations
