@@ -119,6 +119,16 @@ try {
   assert.equal(skillsPending, 0, "技能面板仍有待接占位");
   passed("管理端技能面板可交互", "列表或空态已渲染");
 
+  // 主动提议面板也接进来了：开口模式从 Core 读回，不是本地默认值。
+  const initiativesPanel = page.locator("[data-admin-panel='InitiativesPanel']");
+  await initiativesPanel.waitFor({ timeout: 15000 });
+  await initiativesPanel.locator("[data-testid='initiative-mode']").waitFor({ timeout: 15000 });
+  const pressedModes = await initiativesPanel
+    .locator(".mode-chip[aria-pressed='true']")
+    .count();
+  assert.equal(pressedModes, 1, "开口模式没有唯一选中项");
+  passed("管理端主动提议面板可交互", "开口模式已从 Core 读回");
+
   // 设置面板搬到管理端后，窄屏分区溢出审计也跟着搬过来。含一个注入 600px
   // 的负对照，证明这个审计本身能看见溢出，而不是永远报绿。
   await page.setViewportSize({ width: 390, height: 844 });

@@ -12,6 +12,7 @@ import {
   type AdminSectionId,
 } from "./admin/sections";
 import { useAdminSession } from "./admin/useAdminSession";
+import { useAdminInitiatives } from "./admin/useAdminInitiatives";
 import { useAdminSkills } from "./admin/useAdminSkills";
 import ChannelsPanel from "./components/ChannelsPanel.vue";
 import ProviderConfig from "./components/ProviderConfig.vue";
@@ -20,6 +21,7 @@ import VaultPanel from "./components/VaultPanel.vue";
 import AutonomyPanel from "./components/AutonomyPanel.vue";
 import AppearanceSettings from "./components/AppearanceSettings.vue";
 import CoPresencePanel from "./components/CoPresencePanel.vue";
+import InitiativesPanel from "./components/InitiativesPanel.vue";
 import SkillsPanel from "./components/SkillsPanel.vue";
 
 const session = useAdminSession();
@@ -38,6 +40,22 @@ const {
   explain: explainSkill,
   readCompetence: readSkillCompetence,
 } = useAdminSkills(request, authed);
+
+// 主动提议面板同理：命令经同一条 bridge，窗口仍然只有一条 WS。
+const {
+  candidates: initiativeRows,
+  decided: initiativeDecidedRows,
+  steps: initiativeSteps,
+  verdicts: initiativeVerdicts,
+  silence: initiativeSilence,
+  mode: initiativeMode,
+  would: initiativeWould,
+  busy: initiativeBusy,
+  error: initiativeError,
+  refresh: refreshInitiatives,
+  decide: decideInitiative,
+  setMode: setInitiativeMode,
+} = useAdminInitiatives(request, authed);
 
 const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 
@@ -124,14 +142,23 @@ const meta = computed(() => adminSectionMeta(active.value));
             <div class="admin-panel-block" data-admin-panel="AutonomyPanel">
               <AutonomyPanel :send="send" :authed="authed" />
             </div>
-            <AdminReadonlySummary
-              summary-id="autonomy-initiatives"
-              title="主动开口候选"
-              command-type="initiative.list"
-              pending-panel="InitiativesPanel"
-              :request="request"
-              :authed="authed"
-            />
+            <div class="admin-panel-block" data-admin-panel="InitiativesPanel">
+              <InitiativesPanel
+                :authed="authed"
+                :candidates="initiativeRows"
+                :decided="initiativeDecidedRows"
+                :steps="initiativeSteps"
+                :verdicts="initiativeVerdicts"
+                :silence="initiativeSilence"
+                :busy="initiativeBusy"
+                :panel-error="initiativeError"
+                :refresh="refreshInitiatives"
+                :decide="decideInitiative"
+                :mode="initiativeMode"
+                :would="initiativeWould"
+                :set-mode="setInitiativeMode"
+              />
+            </div>
             <AdminReadonlySummary
               summary-id="autonomy-projects"
               title="共同的项目"

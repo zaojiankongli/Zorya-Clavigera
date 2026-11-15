@@ -14,8 +14,6 @@ from __future__ import annotations
 
 import pathlib
 
-import pytest
-
 REPO = pathlib.Path(__file__).resolve().parents[1]
 COMPANION = REPO / "shell" / "src" / "composables" / "useCompanion.ts"
 PANEL = REPO / "shell" / "src" / "components" / "InitiativesPanel.vue"
@@ -45,17 +43,19 @@ def test_the_panel_shows_the_answered_proposals() -> None:
     assert "先不" in panel
 
 
-def test_the_panel_component_and_its_reader_survive_the_move() -> None:
-    # 分离后主动提议面板的完整交互待接入管理端；列表读取与分区入口仍在。
-    admin = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
-    assert 'command-type="initiative.list"' in admin, "管理端没有主动提议入口"
-    assert 'pending-panel="InitiativesPanel"' in admin, "管理端没有标出待接的完整面板"
-    assert PANEL.is_file(), "主动提议面板组件被删掉了"
-    assert "initiativeDecided" in COMPANION.read_text(encoding="utf-8")
+def test_the_initiatives_panel_is_mounted_and_wired_in_the_admin_app() -> None:
+    """主动提议面板在管理端真实挂载，数据走同一条 bridge，占位不再回来。"""
 
-
-# 完整接入见 admin-browser-e2e-20261114.md §结论。
-@pytest.mark.xfail(strict=True, reason="面板只有管理端的待接占位，没有真实渲染")
-def test_the_initiatives_panel_is_mounted_in_the_admin_app() -> None:
     admin = (REPO / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
     assert "import InitiativesPanel" in admin, "面板没有在管理端挂载，用户点不到它"
+    assert 'data-admin-panel="InitiativesPanel"' in admin, "管理端没有主动提议的内容块"
+    assert 'pending-panel="InitiativesPanel"' not in admin, "待接占位又回来了"
+    assert "useAdminInitiatives" in admin, "面板的数据层没有接上"
+    data = (REPO / "shell" / "src" / "admin" / "useAdminInitiatives.ts").read_text(
+        encoding="utf-8"
+    )
+    for command in ("initiative.list", "initiative.arbitrate", "initiative.decide"):
+        assert f'"{command}"' in data, f"管理端没有调用 {command}"
+    assert '"initiative.mode.set"' in data
+    assert PANEL.is_file(), "主动提议面板组件被删掉了"
+    assert "initiativeDecided" in COMPANION.read_text(encoding="utf-8")
