@@ -29,6 +29,10 @@
 | `talk` | 4 | 是 | 否 | 主段 |
 | `respond` | 2 | 否 | 是 | 回应段 |
 | `break` | 0 | 否 | 否 | 休息 |
+| `song` | 0 | 否 | 否 | 歌曲段（G4 加入）：说话静音，这一段有事发生 |
+
+`song` 是规则表里的第五类，`STAGE_PROGRAMME` 目前不用它——它是给唱歌段准备的声明值；
+没有哪份节目单用到它时，它不影响任何现有行为。
 
 `break` 的 0 句是硬规则：休息段落里她不出声，节目单不靠「提示词里说一句轻一点」。
 
@@ -50,7 +54,8 @@ companion 节奏下它是 `None`——陪伴没有节目单，也不需要。`au
 
 `cd core` 下执行：
 
-- `uv run pytest -q -c pyproject.toml ../tests/test_programme.py` → **10 passed**。
+- `uv run pytest -q -c pyproject.toml ../tests/test_programme.py` → **14 passed**（2026-11-15 复核；
+  原记录为 10，`song` 段与两处代码审查回归用例后来加入）。
   覆盖：节目单总时长 140 分钟且段落顺序与类型正确；非法段落（时长为 0、未知类型、
   空节目单、重复 id）当场抛错；开场段剩余 300 秒；跨过 5 分钟后进入主段一且已用
   60 秒；循环节目单在第 141 分钟回到开场并记第 1 轮；不循环的节目单走完之后停在
@@ -73,6 +78,12 @@ companion 节奏下它是 `None`——陪伴没有节目单，也不需要。`au
 
 验证：`tests/test_programme_break.py` **2 passed**（休息段记下 `programme_break`；
 说话段不使用这个原因），与主动性测试合跑 **47 passed**。
+
+### 6.1 复核（2026-11-15）
+
+`test_programme.py` 复跑 **14 passed**、`test_programme_break.py` **2 passed**（两文件共 16）。
+规则表五类（含新增的 `song`）、`MappingProxyType` 只读视图、`STAGE_PROGRAMME` 的 140 分钟
+五段结构、`SILENCE_REASONS` 里的 `programme_break` 都与代码一致。
 
 ## 7. 代码审查
 
