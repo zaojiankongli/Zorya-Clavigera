@@ -879,10 +879,16 @@ class ActivityStepService:
         from rotting: three call sites each used to call ``publish`` on their own,
         so a new outlet would have been wired in one place and silently missing in
         the other two.
+
+        The candidate is written first, on purpose: a window that reacts to the
+        broadcast (the review queue re-reads its candidates when it sees one)
+        must find a state that already matches the news. Publishing first let
+        that read land before the candidate existed, and measured live, the
+        queue then showed nothing until the next step event.
         """
 
-        await self.publish(snapshot)
         await self._observe_success(snapshot)
+        await self.publish(snapshot)
 
     # --- normalization -----------------------------------------------------
 

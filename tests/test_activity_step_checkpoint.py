@@ -682,6 +682,37 @@ async def test_a_refused_commit_is_not_a_success_for_observers(engine, clock) ->
     assert seen == [], "被拒的提交绝不能触发成功观察者（反思候选）"
 
 
+# --- CP-12 广播之前候选已经写进去 -----------------------------------------------------
+
+
+async def test_the_candidate_is_recorded_before_the_step_is_broadcast(engine, clock) -> None:  # type: ignore[no-untyped-def]
+    """收到 `project.step.state` 的窗口会重读一次复查队列。
+
+    那一次读必须已经能看到这一步的候选，否则队列空着等下一个步骤事件（实测：
+    广播先发、候选后写，复查面板 30 秒没有候选）。所以观察者先跑，广播后发。
+    """
+
+    activity, service, _budget, _coordinator = _kit(engine, clock)
+    project = await _companion_project(activity)
+    order: list[str] = []
+
+    async def observer(snapshot: Any) -> None:
+        order.append("candidate")
+
+    async def emitter(type_: str, payload: Any) -> None:
+        assert type_ == "project.step.state"
+        order.append("broadcast")
+
+    service.set_success_observer(observer)
+    service.set_emitter(emitter)
+    _register_story(service, ScriptedModel())
+    await service.execute(_story_command(project, key="cp-order"))
+
+    assert order == ["candidate", "broadcast"], (
+        "广播不能跑到候选前面：收到广播的窗口那一次重读会读不到候选"
+    )
+
+
 # --- CP-10 运行中取消 ----------------------------------------------------------------
 
 

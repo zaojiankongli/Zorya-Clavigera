@@ -285,13 +285,12 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   `goTo("记忆")`）、`memory.e2e.mjs`（记忆、项目、提议）、
   `life-project.e2e.mjs`（项目、设置）。迁移的形状是：主窗仍走 Vite 开发服务器
   （它要 Tauri 桥的替身），另开一页连 `http://<host>:<port>/admin`，项目与设置的
-  步骤改在那一页点。`life-project.e2e.mjs` 已按这个形状改完，2026-11-15 真跑：
-  前 11 步全过（含授权、约定写入与替换、项目筛选、手动跑一步、步骤列表、来源选择器
-  的上限），随后停在「反思复查队列出现候选」这一步——那里等 30 s 没有候选出现。
-  两条线索：候选由步骤成功后的观察者在广播**之后**写入
-  （`_announce`: `publish` → `_observe_success`），而壳收到广播才读一次
-  `reflection.candidates`，这一次读可能早于候选写入；队列只在下一个步骤事件或
-  重连时再读。
+  步骤改在那一页点。`life-project.e2e.mjs` 已按这个形状改完，2026-11-15 真跑全过：
+  `LIFE_PROJECT_E2E_OK`，17 步。中途暴露的是一处顺序问题——候选由步骤成功后的
+  观察者在广播**之后**写入（`_announce`: `publish` → `_observe_success`），而壳收到
+  广播才读一次 `reflection.candidates`，那一次读会早于候选落库，复查面板于是 30 秒
+  没有候选。现在观察者先写、广播后发（`tests/test_activity_step_checkpoint.py` 的
+  CP-12 用负对照钉住：换回旧顺序那道门会红）。
 - 曾被列进上面这份清单、但本次核对没有驱动那些视图的三个旅程，2026-11-15 复跑：
   `goal.e2e.mjs` → `GOAL_UI_E2E_OK`（12 步），`model-failure.e2e.mjs` →
   `MODEL_FAILURE_UI_E2E_OK`（7 步）。`vault-privacy.e2e.mjs` 在自己的
