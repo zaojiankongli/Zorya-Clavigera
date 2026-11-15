@@ -208,7 +208,7 @@ onMounted(() => {
     </ul>
 
     <ul v-if="candidates.length" class="candidate-list" data-testid="initiative-candidates">
-      <li v-for="candidate in candidates" :key="candidate.candidate_id" class="candidate-row" :data-state="verdicts[candidate.candidate_id]?.allowed ? 'allowed' : 'held'">
+      <li v-for="candidate in candidates" :key="candidate.candidate_id" class="candidate-row" :data-state="verdicts[candidate.candidate_id] ? (verdicts[candidate.candidate_id].allowed ? 'allowed' : 'held') : 'unknown'">
         <div class="candidate-main">
           <span class="candidate-kind">{{ kindLabel(candidate.kind) }}</span>
           <p class="candidate-reason">{{ candidate.reason }}</p>

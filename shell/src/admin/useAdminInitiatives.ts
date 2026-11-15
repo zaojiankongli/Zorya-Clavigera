@@ -58,19 +58,19 @@ export function useAdminInitiatives(
   let refreshToken = 0;
 
   async function arbitrate(list: InitiativeCandidate[]): Promise<void> {
-    const next = { ...verdicts.value };
+    // 与主窗同规：裁定的两个字段都由 Core 给，读不到就抛给 refresh 的 catch 报
+    // 「主动提议读取失败」，而不是替 Core 编一条「暂不出现」。
+    const next: Record<string, InitiativeVerdict> = {};
     for (const candidate of list) {
-      try {
-        const payload = await request("initiative.arbitrate", {
-          candidate_id: candidate.candidate_id,
-        });
-        next[candidate.candidate_id] = {
-          allowed: Boolean(payload.allowed),
-          reason: typeof payload.reason === "string" ? payload.reason : "state",
-        };
-      } catch {
-        next[candidate.candidate_id] = { allowed: false, reason: "state" };
+      const payload = await request("initiative.arbitrate", {
+        candidate_id: candidate.candidate_id,
+      });
+      const allowed = payload.allowed;
+      const reason = payload.reason;
+      if (typeof allowed !== "boolean" || typeof reason !== "string" || reason.length === 0) {
+        throw new Error("initiative.arbitrate 的应答缺少裁定");
       }
+      next[candidate.candidate_id] = { allowed, reason };
     }
     verdicts.value = next;
   }

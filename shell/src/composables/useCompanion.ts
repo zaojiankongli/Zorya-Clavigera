@@ -1007,21 +1007,22 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   );
 
   async function arbitrateInitiatives(list: InitiativeCandidate[]) {
-    const next = { ...initiativeVerdicts.value };
+    // Core 的裁定是一对 (allowed, reason)。读不到就抛给 refreshInitiatives 的那条
+    // 纪律（保留上一次的判定、不打扰对话），绝不编一个「不允许」：那会让面板把一次
+    // 请求失败说成「她暂时不出现（时机还没到）」，而这句判决 Core 从没下过。
+    const next: Record<string, InitiativeVerdict> = {};
     for (const candidate of list) {
-      try {
-        const reply = await send(
-          "initiative.arbitrate",
-          { candidate_id: candidate.candidate_id },
-          ["initiative.state"],
-        );
-        next[candidate.candidate_id] = {
-          allowed: Boolean(reply.payload.allowed),
-          reason: String(reply.payload.reason ?? "state"),
-        };
-      } catch {
-        next[candidate.candidate_id] = { allowed: false, reason: "state" };
+      const reply = await send(
+        "initiative.arbitrate",
+        { candidate_id: candidate.candidate_id },
+        ["initiative.state"],
+      );
+      const allowed = reply.payload.allowed;
+      const reason = reply.payload.reason;
+      if (typeof allowed !== "boolean" || typeof reason !== "string" || reason.length === 0) {
+        throw new Error("initiative.arbitrate 的应答缺少裁定");
       }
+      next[candidate.candidate_id] = { allowed, reason };
     }
     initiativeVerdicts.value = next;
   }
