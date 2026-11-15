@@ -74,6 +74,9 @@ def image_event(*, content: str = "", sender: str = OPENID, attachments=None) ->
         ("https://10.1.2.3/pic.png", "host_not_global"),
         ("https://192.168.1.5/pic.png", "host_not_global"),
         ("https://169.254.169.254/latest/meta-data", "host_not_global"),
+        # RFC 6598 共享地址空间：is_private / is_global 都不覆盖它，只有显式
+        # 那一条网段判断能挡住（部分云厂商的元数据服务就在这一段里）。
+        ("https://100.64.0.1/pic.png", "host_not_global"),
         ("https://[::1]/pic.png", "host_not_global"),
         ("https://no-such-host.invalid/pic.png", "host_not_global"),
         ("https:///pic.png", "invalid_url"),
@@ -139,6 +142,29 @@ async def test_an_empty_body_is_refused() -> None:
     with pytest.raises(MediaFetchError) as excinfo:
         await _fetcher(transport=transport).fetch("https://local/pic.png")
     assert excinfo.value.code == "empty_body"
+
+
+def test_rfc6598_and_mapped_v6_are_not_global() -> None:
+    """两个只靠显式规则才挡得住的形状：共享地址空间与映射回 IPv4 的 IPv6。"""
+
+    from sora.gateway.adapters.media_fetch import _addresses_are_global
+
+    assert _addresses_are_global([(2, ("100.64.0.1", 443))]) is False
+    assert _addresses_are_global([(10, ("::ffff:10.0.0.5", 443, 0, 0))]) is False
+    assert _addresses_are_global([(2, ("93.184.216.34", 443))]) is True
+
+
+async def test_a_redirect_is_not_followed() -> None:
+    """3xx 不是内容：不跟随，也不把重定向页当成图片字节存下来。"""
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"location": "https://10.0.0.5/pic.png"})
+
+    with pytest.raises(MediaFetchError) as excinfo:
+        await _fetcher(transport=httpx.MockTransport(handler)).fetch(
+            "https://local/pic.png"
+        )
+    assert excinfo.value.code == "http_error"
 
 
 # --- 事件解析 --------------------------------------------------------------
