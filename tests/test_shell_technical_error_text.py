@@ -120,3 +120,12 @@ def test_the_journey_renders_the_mapped_sentence() -> None:
     assert "技术原因" in journey, (
         "and that the raw cause is still visible, labelled -- dropping it would hide the diagnosis"
     )
+
+def test_a_failed_restart_is_not_reported_as_a_failed_save() -> None:
+    """配置已经写进去了：重启失败单独说，不要报成保存失败。"""
+
+    source = _read("src/components/ProviderConfig.vue")
+    restart_at = source.index("await props.restart();")
+    catch_at = source.index("新配置已保存，但重启 Core 失败")
+    assert restart_at < catch_at, "重启失败要落在重启那一句之后"
+    assert "新配置已保存" in source

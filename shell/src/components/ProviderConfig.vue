@@ -187,7 +187,14 @@ async function save() {
     } else {
       await invoke("provider_config_set", { config: payload });
     }
-    await props.restart();
+    try {
+      await props.restart();
+    } catch (cause) {
+      // 配置已经写进去了：重启失败要单独说。把它说成「保存失败」会让用户
+      // 把同一份配置再存一遍，而他真正要处理的是 Core 没起来。
+      error.value = describeTechnicalFailure("新配置已保存，但重启 Core 失败", cause);
+      return;
+    }
     await load();
     // 保存成功但随后的重读失败（重启刚起来、IPC 未就绪）时，不能同时
     // 挂绿色成功提示与红色读取错误——成功与否由重读结果说话。
