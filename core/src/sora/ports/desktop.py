@@ -109,9 +109,10 @@ class ChannelDesktopPort:
     这就是「没有执行器时模型看不见这些动作」在接上之后的同一条纪律——它读的是
     当下的连接状态，不是启动时的快照。
 
-    ``channel`` 需要两个成员：``connected``（布尔属性）与
-    ``request(action, timeout_s=...)``（异步，返回 DesktopResult）。通道自己决定
-    协议形状；端口只负责把「有没有人接」和「这次动作做成了没有」分开回答。
+    ``channel`` 需要两个成员：``connected``（布尔属性）与 ``request(action)``
+    （异步，返回 DesktopResult）。等待上限由通道自己按动作决定（截屏比普通动作
+    宽），端口不传超时；端口只负责把「有没有人接」和「这次动作做成了没有」
+    分开回答。
     """
 
     def __init__(self, channel: Any) -> None:

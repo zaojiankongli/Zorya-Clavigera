@@ -188,3 +188,34 @@ async def test_a_dropped_connection_fails_every_waiting_request() -> None:
     assert result.detail == "executor_disconnected"
     await asyncio.wait_for(task, timeout=5)
     assert adapter.connected is False
+
+async def test_a_late_result_cannot_answer_a_later_request(monkeypatch) -> None:
+    """超时那一次迟到的回包不能补给下一个请求：request_id 对不上就丢掉。"""
+
+    from sora.gateway.adapters import desktop_executor as module
+
+    monkeypatch.setattr(module, "DEFAULT_REQUEST_TIMEOUT_S", 0.05)
+    adapter, ws, task = await _connected()
+    first = await adapter.request(
+        DesktopAction(action_id="a1", kind="focus_window", payload={"title": "x"})
+    )
+    assert first.detail == "executor_timeout"
+    stale_id = json.loads(ws.sent[-1])["request_id"]
+
+    waiting = asyncio.create_task(
+        adapter.request(DesktopAction(action_id="a2", kind="screenshot"))
+    )
+    await asyncio.sleep(0.01)
+    adapter._on_message(
+        json.dumps({"request_id": stale_id, "ok": True, "detail": "stale", "data": {}})
+    )
+    await asyncio.sleep(0.01)
+    assert not waiting.done(), "迟到的结果替下一个请求答了"
+
+    live_id = json.loads(ws.sent[-1])["request_id"]
+    adapter._on_message(
+        json.dumps({"request_id": live_id, "ok": True, "detail": "done", "data": {}})
+    )
+    result = await asyncio.wait_for(waiting, timeout=5)
+    assert result.ok is True and result.detail == "done"
+    task.cancel()
