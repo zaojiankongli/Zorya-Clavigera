@@ -104,6 +104,77 @@ async def test_the_list_fails_when_the_mode_cannot_be_read(rig, tmp_path: Path) 
     assert reply.payload["code"] == "internal_error"
 
 
+class _WriterWithUnreadableWould:
+    """写能成、附读抛的说话器替身（模拟 app_meta 读不出来）。"""
+
+    def __init__(self, mode: str) -> None:
+        self._mode = mode
+
+    async def set_mode(self, mode: str) -> str:
+        self._mode = mode
+        return mode
+
+    async def would_report(self) -> dict[str, object]:
+        raise RuntimeError("app_meta unreadable")
+
+
+class _SpeakerWithoutOptionalReports:
+    """只有 get/set 模式的说话器：没有 silence_report / would_report。"""
+
+    async def set_mode(self, mode: str) -> str:
+        return mode
+
+
+async def test_the_write_reply_survives_an_unreadable_would(rig, tmp_path: Path) -> None:
+    """写已生效时附读失败只少那一块读数，回包仍成功并带空的 would。
+
+    这条与上一条（读失败就让整次读取失败）是刻意的不同：写进数据库这一步已经落定，
+    把一次成功的写报成失败会让壳以为模式没切过去。
+    """
+
+    engine, _conversations, _speaker, _clock = rig
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(
+        token="t",
+        data_dir=str(tmp_path),
+        health_fn=health,
+        initiatives=InitiativeStore(engine),
+        initiative_speaker=_WriterWithUnreadableWould("speak"),
+    )
+    reply = await handle_command(
+        ctx, Envelope(type="initiative.mode.set", payload={"mode": "record_only"})
+    )
+    assert reply.type == "initiative.state"
+    assert reply.payload["mode"] == "record_only"
+    assert reply.payload["would"] == []
+
+
+async def test_a_speaker_without_the_optional_reports_omits_those_keys(
+    rig, tmp_path: Path
+) -> None:
+    """没有这两个可选读数的说话器仍能列出提议：缺键是能力缺失，不是故障。"""
+
+    engine, _conversations, _speaker, _clock = rig
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(
+        token="t",
+        data_dir=str(tmp_path),
+        health_fn=health,
+        initiatives=InitiativeStore(engine),
+        initiative_speaker=_SpeakerWithoutOptionalReports(),
+    )
+    reply = await handle_command(ctx, Envelope(type="initiative.list", payload={}))
+    assert reply.type == "initiative.state"
+    assert "mode" not in reply.payload and "would" not in reply.payload
+    assert "silence" not in reply.payload
+
+
 async def test_default_mode_is_speak(rig) -> None:
     _engine, _conversations, speaker, _clock = rig
     assert await speaker.get_mode() == "speak"
