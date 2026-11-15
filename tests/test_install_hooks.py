@@ -9,6 +9,7 @@ once installed).
 
 from __future__ import annotations
 
+import os
 import subprocess
 from pathlib import Path
 
@@ -22,14 +23,26 @@ PY = ROOT / "core" / ".venv" / "Scripts" / "python.exe"
 def test_hook_installer_is_idempotent_and_byte_identical() -> None:
     assert SOURCE.is_file(), f"hook source missing: {SOURCE}"
     first = subprocess.run(
-        [str(PY), str(INSTALLER)], capture_output=True, text=True, timeout=60
+        [str(PY), str(INSTALLER)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        timeout=60,
     )
     assert first.returncode == 0, first.stdout + first.stderr
     assert DEST.is_file(), "hook was not installed"
     assert DEST.read_text(encoding="utf-8") == SOURCE.read_text(encoding="utf-8")
 
     second = subprocess.run(
-        [str(PY), str(INSTALLER)], capture_output=True, text=True, timeout=60
+        [str(PY), str(INSTALLER)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        timeout=60,
     )
     assert second.returncode == 0, second.stdout + second.stderr
     assert "already up to date" in (second.stdout + second.stderr)

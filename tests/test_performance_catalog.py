@@ -595,6 +595,9 @@ def test_the_stale_warning_reaches_stdout_not_just_the_member_line(tmp_path) -> 
             cwd=core,
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
+            env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
             timeout=600,
         )
     finally:

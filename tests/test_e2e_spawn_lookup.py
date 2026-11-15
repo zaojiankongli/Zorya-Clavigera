@@ -167,6 +167,35 @@ def _call_blocks(source: str, opener: str) -> list[str]:
             return blocks
 
 
+PYTHON_CHILD = re.compile(r"sys\.executable|_python\(\)|str\(py\)|str\(PY\)|str\(python\)")
+
+
+def test_python_children_decode_as_utf8() -> None:
+    """起 Python 子进程且要读输出（text=True）时，必须显式按 UTF-8 解码。
+
+    本机代码页是 gbk：子进程的断言消息里有中文时，读取线程抛 UnicodeDecodeError，
+    `stdout` 变成 None，测试自己构造消息时再抛 TypeError，真实原因被盖住。
+    """
+
+    offenders = []
+    for path in sorted(TESTS.glob("test_*.py")):
+        source = path.read_text(encoding="utf-8")
+        flagged = False
+        for opener in ("subprocess.run(", "subprocess.Popen("):
+            if flagged:
+                break
+            for call in _call_blocks(source, opener):
+                if "text=True" not in call or PYTHON_CHILD.search(call) is None:
+                    continue
+                if 'encoding="utf-8"' not in call:
+                    offenders.append(path.name)
+                    flagged = True
+                    break
+    assert not offenders, (
+        f"these tests read a Python child's output without UTF-8 decoding: {offenders}"
+    )
+
+
 def test_pytest_children_decode_as_utf8() -> None:
     """起 pytest 子进程的测试必须显式按 UTF-8 解码。
 

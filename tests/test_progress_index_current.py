@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import subprocess
 import sys
@@ -56,6 +57,9 @@ def test_the_index_is_current_for_the_ledger() -> None:
         [sys.executable, str(SCRIPT), "--check"],
         capture_output=True,
         text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         cwd=str(ROOT / "core"),
     )
     assert result.returncode == 0, (

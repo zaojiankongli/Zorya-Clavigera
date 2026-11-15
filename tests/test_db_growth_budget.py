@@ -22,6 +22,7 @@ asserts the reported number is NAMED, not what it equals.
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -43,7 +44,16 @@ def _run(*args: str, json_out: Path | None = None) -> subprocess.CompletedProces
     cmd = [str(PY), "scripts/db_growth.py", *args]
     if json_out is not None:
         cmd += ["--json-out", str(json_out)]
-    return subprocess.run(cmd, cwd=CORE, capture_output=True, text=True, timeout=900)
+    return subprocess.run(
+        cmd,
+        cwd=CORE,
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
+        timeout=900,
+    )
 
 
 def test_the_default_budget_passes_and_says_so() -> None:

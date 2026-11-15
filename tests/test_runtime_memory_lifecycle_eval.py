@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import copy
 import json
+import os
 import subprocess
 import sys
 
@@ -163,6 +164,7 @@ def test_eval_all_runs_real_runtime_memory_lifecycle(tmp_path) -> None:
         text=True,
         encoding="utf-8",
         errors="replace",
+        env={**os.environ, "PYTHONUTF8": "1", "PYTHONIOENCODING": "utf-8"},
         timeout=120,
         check=False,
     )
