@@ -13,18 +13,23 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPANION = ROOT / "shell" / "src" / "composables" / "useCompanion.ts"
 ADMIN = ROOT / "shell" / "src" / "admin" / "useAdminInitiatives.ts"
 PANEL = ROOT / "shell" / "src" / "components" / "InitiativesPanel.vue"
+VERDICT_LIB = ROOT / "shell" / "src" / "lib" / "initiativeVerdict.ts"
 
 FABRICATED = 'allowed: false, reason: "state"'
 
 
 def test_neither_data_layer_invents_a_verdict_when_arbitration_fails() -> None:
+    shared = VERDICT_LIB.read_text(encoding="utf-8")
+    assert "initiative.arbitrate 的应答缺少裁定" in shared, (
+        "裁定的字段校验只有一份实现，放在共享模块里"
+    )
     for path in (COMPANION, ADMIN):
         source = path.read_text(encoding="utf-8")
         assert FABRICATED not in source, (
             f"{path.name} 在裁定读不到时又写了一条编造的判决"
         )
-        assert "initiative.arbitrate 的应答缺少裁定" in source, (
-            f"{path.name} 必须校验裁定的两个字段；接受任意形状就无从判断"
+        assert "initiativeVerdictFrom(" in source, (
+            f"{path.name} 必须经共享实现校验裁定；自己接受任意形状就无从判断"
         )
 
 

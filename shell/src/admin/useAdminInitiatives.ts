@@ -7,6 +7,7 @@ import type {
   InitiativeWould,
   StepEvent,
 } from "../composables/useCompanion";
+import { initiativeVerdictFrom } from "../lib/initiativeVerdict";
 import { errorText } from "./format";
 
 // 管理端的主动提议数据。与 `useAdminSkills` 同一条纪律：管理窗只有一条 WS，
@@ -67,12 +68,7 @@ export function useAdminInitiatives(
       const payload = await request("initiative.arbitrate", {
         candidate_id: candidate.candidate_id,
       });
-      const allowed = payload.allowed;
-      const reason = payload.reason;
-      if (typeof allowed !== "boolean" || typeof reason !== "string" || reason.length === 0) {
-        throw new Error("initiative.arbitrate 的应答缺少裁定");
-      }
-      next[candidate.candidate_id] = { allowed, reason };
+      next[candidate.candidate_id] = initiativeVerdictFrom(payload);
     }
     verdicts.value = next;
   }

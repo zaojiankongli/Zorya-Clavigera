@@ -338,6 +338,12 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   `PACKAGED_JOURNEY_NOTHING_MEASURED` 退 1——包在一个都没有检查过的产物上不能以 0 收场。
   `tests/test_e2e_spawn_lookup.py` 还钉了生产者一侧：21 处「没量到」的记号都必须是整行的
   全大写记号、且紧跟退出码 2，读法读不出来或退出码不对都变红。
+- 主动提议的裁定只在 `shell/src/lib/initiativeVerdict.ts` 一处解析：`allowed` 必须是
+  布尔、`reason` 必须是非空字符串，形状不对就抛——读不到就抛，绝不替 Core 编一条
+  「不允许」（那会让面板把一次请求失败显示成「暂不出现（时机还没到）」）。主窗的
+  `useCompanion` 与管理端的 `useAdminInitiatives` 共用这一份，读法因此只有一条；
+  面板的 `data-state` 把「没有判定」（`unknown`）与「判定为不许」（`held`）分开。
+  门禁 `tests/test_initiative_verdict_not_fabricated.py` 钉住这三件。
 - 分类完整性：`tests/test_packaged_journey_member.py` 里那条机械规则（「旅程是否
   import `coreTarget.mjs`」）此前对不 import 的旅程是静默豁免——`admin.e2e.mjs` 与
   `desktopWindows.e2e.mjs` 都属于这一类。现在多一张「外驱」表，写明它们的 Core 由谁

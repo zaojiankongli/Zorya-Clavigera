@@ -175,8 +175,8 @@ async def tool_reject(ctx: Any, envelope: Envelope) -> Envelope:
 async def tool_approvals(ctx: Any, _envelope: Envelope) -> Envelope:
     """把还在等人回答的工具提案列出来。
 
-    待批准状态属于工具运行时，不属于某一条连接：发起回合的窗口和正在看的
-    窗口可能是两扇（管理端就是这种情况）。回包沿用 `tool.result`——与
+    哪些算「待批准」由 `ToolRuntime.pending_approvals` 判定，那份 docstring 说明了
+    按运行时归集的原因；这里只把它的只读投影搬出去。回包沿用 `tool.result`——与
     `tool.manifest` 一样，只做读取，不执行。
     """
 

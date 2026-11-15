@@ -4,6 +4,7 @@ import { appendUtterance, clearUtterances, getPlaybackGeneration, isSpeaking, pl
 import { VadGate, computeRms } from "../audio/vad";
 import { stripInjectedFences } from "../security/fence";
 import { describeCoreError, describeRunError } from "../lib/coreErrorText";
+import { initiativeVerdictFrom } from "../lib/initiativeVerdict";
 import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
 import { payloadText } from "../lib/payloadText";
 import type { PresentationState } from "../avatar/types";
@@ -1017,12 +1018,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
         { candidate_id: candidate.candidate_id },
         ["initiative.state"],
       );
-      const allowed = reply.payload.allowed;
-      const reason = reply.payload.reason;
-      if (typeof allowed !== "boolean" || typeof reason !== "string" || reason.length === 0) {
-        throw new Error("initiative.arbitrate 的应答缺少裁定");
-      }
-      next[candidate.candidate_id] = { allowed, reason };
+      next[candidate.candidate_id] = initiativeVerdictFrom(reply.payload);
     }
     initiativeVerdicts.value = next;
   }

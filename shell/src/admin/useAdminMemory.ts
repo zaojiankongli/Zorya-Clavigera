@@ -8,18 +8,32 @@ import { errorText } from "./format";
 // 这两块全部走请求，不依赖 WS 事件，所以管理端的 bridge 不需要额外的事件通道。
 // 设置半块（工具批准、身份历史）依赖事件，留给 bridge 补上订阅之后再做。
 
+/** 一条好奇心：她想知道的事。 */
+export interface CuriosityQuestion {
+  id: string;
+  text: string;
+  source: string;
+  created_at: string;
+}
+
+/** 她已经处理过的一条好奇心（问过或没问）。 */
+export interface CuriosityDecision {
+  id: string;
+  text: string;
+  status: string;
+  decided_at: string | null;
+}
+
 export interface AdminMemory {
   userFacts: Ref<UserFact[]>;
   factsError: Ref<string>;
   refreshFacts: () => Promise<void>;
   forgetFact: (assertionId: string) => Promise<void>;
-  curiosities: Ref<{ id: string; text: string; source: string; created_at: string }[]>;
+  curiosities: Ref<CuriosityQuestion[]>;
   curiosityTotal: Ref<number>;
   curiositySweepAt: Ref<string | null>;
   curiositySweepAdded: Ref<number>;
-  curiosityDecided: Ref<
-    { id: string; text: string; status: string; decided_at: string | null }[]
-  >;
+  curiosityDecided: Ref<CuriosityDecision[]>;
   curiosityDecidedTotal: Ref<number>;
   curiosityError: Ref<string>;
   refreshCuriosities: () => Promise<void>;
@@ -33,13 +47,11 @@ export function useAdminMemory(
 ): AdminMemory {
   const userFacts = ref<UserFact[]>([]);
   const factsError = ref("");
-  const curiosities = ref<{ id: string; text: string; source: string; created_at: string }[]>([]);
+  const curiosities = ref<CuriosityQuestion[]>([]);
   const curiosityTotal = ref(0);
   const curiositySweepAt = ref<string | null>(null);
   const curiositySweepAdded = ref(0);
-  const curiosityDecided = ref<
-    { id: string; text: string; status: string; decided_at: string | null }[]
-  >([]);
+  const curiosityDecided = ref<CuriosityDecision[]>([]);
   const curiosityDecidedTotal = ref(0);
   const curiosityError = ref("");
 
@@ -74,17 +86,12 @@ export function useAdminMemory(
     if (!authed.value) return;
     try {
       const payload = await request("curiosity.list", { limit: SHELL_LIMITS.curiosity });
-      curiosities.value =
-        (payload.questions as { id: string; text: string; source: string; created_at: string }[]) ??
-        [];
+      curiosities.value = (payload.questions as CuriosityQuestion[] | undefined) ?? [];
       curiosityTotal.value = Number(payload.total ?? 0);
       const sweep = (payload.sweep ?? {}) as { at?: string | null; added?: number };
       curiositySweepAt.value = sweep.at ?? null;
       curiositySweepAdded.value = Number(sweep.added ?? 0);
-      curiosityDecided.value =
-        (payload.decided as
-          | { id: string; text: string; status: string; decided_at: string | null }[]
-          | undefined) ?? [];
+      curiosityDecided.value = (payload.decided as CuriosityDecision[] | undefined) ?? [];
       curiosityDecidedTotal.value = Number(payload.decided_total ?? 0);
       curiosityError.value = "";
     } catch (cause) {
