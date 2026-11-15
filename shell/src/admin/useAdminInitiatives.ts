@@ -22,7 +22,9 @@ export interface AdminInitiatives {
   steps: Ref<StepEvent[]>;
   verdicts: Ref<Record<string, InitiativeVerdict>>;
   silence: Ref<InitiativeSilence | null>;
-  mode: Ref<string>;
+  // 第一次读取之前没有模式可显示：null 让面板不点亮任何芯片，比先报一个
+  // "speak"（Core 的默认值，但不是这台机器当前的值）诚实。
+  mode: Ref<string | null>;
   would: Ref<InitiativeWould[]>;
   busy: Ref<boolean>;
   error: Ref<string>;
@@ -43,7 +45,7 @@ export function useAdminInitiatives(
   const steps = ref<StepEvent[]>([]);
   const verdicts = ref<Record<string, InitiativeVerdict>>({});
   const silence = ref<InitiativeSilence | null>(null);
-  const mode = ref<string>("speak");
+  const mode = ref<string | null>(null);
   const would = ref<InitiativeWould[]>([]);
   const error = ref("");
 
@@ -85,7 +87,14 @@ export function useAdminInitiatives(
       candidates.value = (payload.candidates as InitiativeCandidate[] | undefined) ?? [];
       decided.value = (payload.decided as InitiativeCandidate[] | undefined) ?? [];
       silence.value = (payload.silence as InitiativeSilence | undefined) ?? null;
-      mode.value = (payload.mode as string | undefined) ?? "speak";
+      // 模式由 Core 的回包给出（successful list 一定有它：说话器只有一份实现，
+      // would_report 无条件存在）。缺字段时退回 "speak" 是替 Core 报一个它没说过的
+      // 模式——面板的模式芯片会因此指错。
+      const modeText = payload.mode;
+      if (typeof modeText !== "string" || modeText.length === 0) {
+        throw new Error("initiative.list 的应答缺少 mode");
+      }
+      mode.value = modeText;
       would.value = (payload.would as InitiativeWould[] | undefined) ?? [];
       await arbitrate(candidates.value);
       // 提议里引用的下一步：面板用它把「已采纳」接到「她已经开始做了」。
@@ -106,7 +115,13 @@ export function useAdminInitiatives(
     modeBusy.value = true;
     try {
       const payload = await request("initiative.mode.set", { mode: next });
-      mode.value = (payload.mode as string | undefined) ?? next;
+      const modeText = payload.mode;
+      if (typeof modeText !== "string" || modeText.length === 0) {
+        throw new Error("initiative.mode.set 的应答缺少 mode");
+      }
+      mode.value = modeText;
+      // would 是写成功之后的附读，Core 明确让它 fail-soft（autonomy.py:743）：
+      // 读不出来不该把已经生效的这次写报成失败，所以这里保留上一份读数。
       would.value = (payload.would as InitiativeWould[] | undefined) ?? would.value;
       error.value = "";
       await refresh();

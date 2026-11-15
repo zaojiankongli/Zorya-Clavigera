@@ -4,7 +4,7 @@ import { appendUtterance, clearUtterances, getPlaybackGeneration, isSpeaking, pl
 import { VadGate, computeRms } from "../audio/vad";
 import { stripInjectedFences } from "../security/fence";
 import { describeCoreError, describeRunError } from "../lib/coreErrorText";
-import { describeTechnicalFailure } from "../lib/userFacingError";
+import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
 import { payloadText } from "../lib/payloadText";
 import type { PresentationState } from "../avatar/types";
 import type { SendFn, ToolApprovalItem } from "../components/SettingsPanel.vue";
@@ -719,7 +719,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       await send("culture.meme.retire", { item_id: itemId }, ["culture.state"]);
       await refreshCultureMemes();
     } catch (cause) {
-      innerError.value = String(cause);
+      innerError.value = errorSentence(cause);
     }
   }
 
@@ -862,7 +862,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       if (typeof reply.payload.enabled === "boolean") innerSpaceEnabled.value = reply.payload.enabled;
       innerError.value = "";
     } catch (cause) {
-      innerError.value = String(cause);
+      innerError.value = errorSentence(cause);
     }
   }
 
@@ -907,7 +907,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       }
       diaryError.value = "";
     } catch (cause) {
-      diaryError.value = String(cause);
+      diaryError.value = errorSentence(cause);
     }
   }
 
@@ -922,7 +922,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       );
       await refreshInnerThoughts();
     } catch (cause) {
-      innerError.value = String(cause);
+      innerError.value = errorSentence(cause);
     }
   }
 
@@ -941,7 +941,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       await send("inner.forget", { thought_id: thoughtId }, ["inner.state"]);
       await refreshInnerThoughts();
     } catch (cause) {
-      innerError.value = String(cause);
+      innerError.value = errorSentence(cause);
     }
   }
 
@@ -950,7 +950,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       await send("inner.space.set", { enabled }, ["inner.state"]);
       await refreshInnerThoughts();
     } catch (cause) {
-      innerError.value = String(cause);
+      innerError.value = errorSentence(cause);
     }
   }
 
@@ -960,7 +960,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       await send("inner.hide", { thought_id: thoughtId }, ["inner.state"]);
       await refreshInnerThoughts();
     } catch (cause) {
-      innerError.value = String(cause);
+      innerError.value = errorSentence(cause);
     }
   }
 
@@ -1102,7 +1102,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // A stale list is not an honest answer while the user is about to accept
       // something, so the failure says so instead of silently showing old rows.
       if (token !== goalsRefreshToken) return;
-      goalError.value = String(cause);
+      goalError.value = errorSentence(cause);
     }
   }
 
@@ -1169,7 +1169,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       // state Core disagrees with.
       await refreshGoals();
     } catch (cause) {
-      goalError.value = String(cause);
+      goalError.value = errorSentence(cause);
       await refreshGoals();
     } finally {
       goalBusy.value = false;
@@ -1192,7 +1192,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       );
       await refreshGoals();
     } catch (cause) {
-      goalError.value = String(cause);
+      goalError.value = errorSentence(cause);
     } finally {
       goalBusy.value = false;
     }
@@ -1220,7 +1220,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       );
       await refreshGoals();
     } catch (cause) {
-      goalError.value = String(cause);
+      goalError.value = errorSentence(cause);
       await refreshGoals();
     } finally {
       goalBusy.value = false;
@@ -1242,7 +1242,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       goalExplanation.value = (reply.payload.explanation as GoalExplanation | undefined) ?? null;
       goalExplained.value = true;
     } catch (cause) {
-      goalError.value = String(cause);
+      goalError.value = errorSentence(cause);
     } finally {
       goalBusy.value = false;
     }
@@ -1334,7 +1334,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
   // The unlock screen says where the app is; this surface stays quiet.
   function noteError(cause: unknown) {
     if (startupBlocked.value) return;
-    error.value = String(cause);
+    error.value = errorSentence(cause);
   }
   async function refreshVault() {
     try {
@@ -1440,9 +1440,8 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     connection.addEventListener("message", onMessage);
     connection.addEventListener("close", onClose);
     try { connection.send(JSON.stringify({ v: 1, revision: 0, id, type, payload })); }
-    // A rejection reason must be an Error: `String(e)` at the call site reads
-    // `.message` and would otherwise render "[object Object]" for a thrown
-    // object. The socket's own failure text is the sentence to keep.
+    // 拒绝的理由必须是 Error：调用方经 errorSentence 取它的 message，非 Error
+    // 会被渲染成 "[object Object]"。socket 自己的失败文本就是要保留的那句话。
     catch (e) { cleanup(); reject(e instanceof Error ? e : new Error(String(e))); }
   });
 
@@ -1873,7 +1872,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     try {
       await send("conversation.send", { conversation_id: conversationId.value, text: text.trim() });
       return true;
-    } catch (e) { error.value = String(e); return false; }
+    } catch (e) { error.value = errorSentence(e); return false; }
     finally { sending.value = false; }
   }
   const cancel = () => {
@@ -1955,7 +1954,7 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
       if (!transcript) return false;
       return await sendChat(transcript);
     } catch (e) {
-      error.value = String(e);
+      error.value = errorSentence(e);
       return false;
     } finally {
       transcribing.value = false;

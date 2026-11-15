@@ -29,7 +29,7 @@ const props = defineProps<{
   // erase the "may be async" contract the caller's promise actually carries.
   decide: (candidateId: string, accept: boolean) => unknown;
   // 开口模式与「本会说什么」（Super-agent record-only 借题）：模式归 Core。
-  mode: string;
+  mode: string | null;
   // 回包字段带兜底：旧版 Core / fail-soft 分支可能不带 would，
 // 模板直接 .length 会把整个面板打白。
 would?: InitiativeWould[];

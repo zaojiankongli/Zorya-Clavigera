@@ -53,6 +53,23 @@ async def _state(speaker: InitiativeSpeaker) -> dict:
     return json.loads(str(row[0])) if row else {}
 
 
+def test_the_admin_layer_does_not_invent_a_mode_the_reply_did_not_carry() -> None:
+    """开口模式由 Core 的回包给出，缺字段时不许退回 "speak"。
+
+    退回会让面板的模式芯片指一个 Core 没说过的模式（读失败与「正常开口」是两件事）。
+    两个回包都带 mode：`initiative.list` 与 `initiative.mode.set`。
+    """
+
+    source = (REPO / "shell" / "src" / "admin" / "useAdminInitiatives.ts").read_text(
+        encoding="utf-8"
+    )
+    assert '?? "speak"' not in source
+    assert source.count("的应答缺少 mode") == 2, "两个回包都要校验"
+    assert 'ref<string | null>(null)' in source, (
+        "第一次读取之前没有模式可显示：不许先点亮一个猜出来的芯片"
+    )
+
+
 async def test_default_mode_is_speak(rig) -> None:
     _engine, _conversations, speaker, _clock = rig
     assert await speaker.get_mode() == "speak"
