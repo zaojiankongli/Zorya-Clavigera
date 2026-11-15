@@ -13,7 +13,9 @@ async function next(skip = false) {
     if (step.value === 1) await props.send("onboarding.set_vault", { mode: mode.value, ...(mode.value === "privacy" ? { password: password.value } : {}) });
     else if (step.value === 2) {
       await props.send(skip ? "onboarding.skip_nickname" : "onboarding.set_nickname", skip ? {} : { nickname: nickname.value });
-      if (!skip) await props.send("onboarding.ack_capabilities");
+      // 跳过昵称也要确认能力：少了这一步状态停在 vault_ready，面板会一直停在第 2 步，
+      // 「跳过」看起来什么都没发生。
+      await props.send("onboarding.ack_capabilities");
     } else await props.send("onboarding.complete");
   } catch (e) { error.value = String(e); } finally { busy.value = false; }
 }
