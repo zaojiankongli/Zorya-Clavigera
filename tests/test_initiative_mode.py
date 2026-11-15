@@ -159,10 +159,10 @@ def test_the_shell_wires_the_mode_control() -> None:
     panel = (
         REPO / "shell" / "src" / "components" / "InitiativesPanel.vue"
     ).read_text(encoding="utf-8")
-    assert "initiative.mode.set" not in panel, "IPC 调用在 composable 里"
-    companion = (
-        REPO / "shell" / "src" / "composables" / "useCompanion.ts"
+    assert "initiative.mode.set" not in panel, "IPC 调用在数据层里"
+    data = (
+        REPO / "shell" / "src" / "admin" / "useAdminInitiatives.ts"
     ).read_text(encoding="utf-8")
-    assert 'send("initiative.mode.set"' in companion
+    assert 'request("initiative.mode.set"' in data
     assert "initiative-mode" in panel
     assert "initiative-would" in panel

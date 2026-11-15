@@ -964,30 +964,11 @@ function onOmniEvent(handler: (payload: Record<string, unknown>) => void): () =>
     }
   }
 
-  // B5: proactive candidates, one state shared by the initiatives panel and
-  // the float bubble. The gate verdict is Core-owned (initiative.arbitrate);
-  // this surface only mirrors it — acceptance/rejection stays a Core decision.
+  // B5: proactive candidates, one state shared with the float bubble. The gate
+  // verdict is Core-owned (initiative.arbitrate); this surface only mirrors it.
+  // 面板那边的读写（模式、采纳、已回答）归管理端 `admin/useAdminInitiatives.ts`。
   const initiativeCandidates = ref<InitiativeCandidate[]>([]);
-  // The proposals the user already answered. A decided proposal used to vanish
-  // from the surface: the decision was recorded in the store, but the panel showed
-  // nothing afterwards, so the person who answered it had no trace -- the same
-  // defect class as a goal that disappears when it is finished.
-  // Why she stayed quiet today (P-244): a pure projection Core computes from
-  // the same row that counts what she said.
-  const initiativeSilence = ref<InitiativeSilence | null>(null);
-  // 开口模式与「本会说什么」：模式归 Core（app_meta 持久化），壳只读写。
-  const initiativeMode = ref<string>("speak");
-  const initiativeWould = ref<InitiativeWould[]>([]);
   const initiativeVerdicts = ref<Record<string, InitiativeVerdict>>({});
-  // 两把小锁替代一把大锁：模式切换（mode.set + 重读）与候选采纳
-// （shareThought + decide + 重读）是两条互不冲突的写路径——共用一把锁
-// 会让用户在切模式时点「采纳」被静默忽略（反之亦然）。refreshInitiatives
-// 由两条路径各自 await，靠一个只增的 token 让最新那次读取写回：并发重读
-// 不会互相覆盖，较早发出、携带旧口径的回包也不会盖住新模式。
-const modeBusy = ref(false);
-const decideBusy = ref(false);
-const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
-  const initiativeError = ref("");
 
   // §A3 life snapshot pump: Core pushes the life-state cluster when it
   // CHANGES (phase flip, stage move, interests digest); a stable state emits
@@ -1045,83 +1026,21 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     initiativeVerdicts.value = next;
   }
 
-  // 与 refreshGoals 同一条纪律：只让最新一次读取写回。切换开口模式会连发两次
-  // 读（命令回包与广播），较早那次携带的是切换前的口径，先发后到就会把界面
-  // 高亮改回旧模式，而 Core 里存的已经是新模式。
+  // 与 refreshGoals 同一条纪律：只让最新一次读取写回。启动补读与
+  // `initiative.surface` 广播可能重叠，先发后到的那份会把气泡指回旧提议。
   let initiativesRefreshToken = 0;
 
   async function refreshInitiatives() {
     if (!authed.value) return;
     const token = ++initiativesRefreshToken;
-    initiativeError.value = "";
     try {
       const reply = await send("initiative.list", {}, ["initiative.state"]);
       if (token !== initiativesRefreshToken) return;
       initiativeCandidates.value =
         (reply.payload.candidates as InitiativeCandidate[] | undefined) ?? [];
-      initiativeSilence.value =
-        (reply.payload.silence as InitiativeSilence | undefined) ?? null;
-      initiativeMode.value = (reply.payload.mode as string | undefined) ?? "speak";
-      initiativeWould.value = (reply.payload.would as InitiativeWould[] | undefined) ?? [];
       await arbitrateInitiatives(initiativeCandidates.value);
-    } catch (cause) {
-      // The decision surface says its failures out loud: a stale list is not
-      // an honest answer when the user is about to accept or dismiss.
-      if (token === initiativesRefreshToken) initiativeError.value = String(cause);
-    }
-  }
-
-  async function setInitiativeMode(mode: string) {
-    // 重入门：请求飞行期间连点会让多次 mode.set 并发写 app_meta，后发
-    // 先落库时界面高亮会与持久化值相反。只拦模式切换自身，不拦采纳。
-    if (modeBusy.value) return;
-    modeBusy.value = true;
-    try {
-      const reply = await send("initiative.mode.set", { mode }, ["initiative.state"]);
-      initiativeMode.value = (reply.payload.mode as string | undefined) ?? mode;
-      initiativeWould.value =
-        (reply.payload.would as InitiativeWould[] | undefined) ?? initiativeWould.value;
-      initiativeError.value = "";
-      // 模式变了，沉默原因/候选由 Core 按新模式重算：不重读就会停留在
-      // 旧模式的话（例如仍写着「只记录，没有开口」）。
-      await refreshInitiatives();
-    } catch (cause) {
-      initiativeError.value = String(cause);
-    } finally {
-      modeBusy.value = false;
-    }
-  }
-
-  async function decideInitiative(candidateId: string, accept: boolean) {
-    // 采纳重入门：同一条候选的连点会让 decide 并发写；只拦采纳自身。
-    if (decideBusy.value) return;
-    decideBusy.value = true;
-    initiativeError.value = "";
-    try {
-      // She proposed to tell you something: accepting it IS what lets the line
-      // leave her private space. So the share comes FIRST -- the line goes out
-      // through the gate and she says it in the conversation -- and the decision
-      // then closes the proposal. A refusal shares nothing.
-      if (accept) {
-        const candidate = initiativeCandidates.value.find((c) => c.candidate_id === candidateId);
-        const thoughtId = (candidate?.payload as { thought_id?: string } | undefined)?.thought_id;
-        if (thoughtId) await shareThought(thoughtId);
-      }
-      await send("initiative.decide", { candidate_id: candidateId, accept }, ["initiative.state"]);
-      const next = { ...initiativeVerdicts.value };
-      delete next[candidateId];
-      initiativeVerdicts.value = next;
-      // Re-read instead of removing the row locally: the decided list comes from
-      // Core (it is the record), and a locally-removed row would leave the panel
-      // with no trace of the decision at all.
-      await refreshInitiatives();
-    } catch (cause) {
-      initiativeError.value = String(cause);
-      // The decide failed in Core: re-read so the panel never shows a state
-      // the store disagrees with.
-      void refreshInitiatives();
-    } finally {
-      decideBusy.value = false;
+    } catch {
+      // 浮窗的气泡是旁路：读失败时留着上一次的判定，不打扰对话。
     }
   }
 
@@ -2241,14 +2160,11 @@ const initiativeBusy = computed(() => modeBusy.value || decideBusy.value);
     confirmRitual, skipRitual, pauseRitual, resumeRitual, updateRitual,
     // 技能面板的读写归管理端（`admin/useAdminSkills.ts`）；这扇窗不再渲染它，
     // 组件与命令的形状由那一边持有。
-    initiativeSilence, initiativeVerdicts, initiativeBusy, initiativeError, allowedInitiatives,
-    initiativeMode, initiativeWould, setInitiativeMode,
+    allowedInitiatives,
     lifeSnapshot,
     goals, goalProposals, goalsCompleted, goalsAbandoned, goalExplanation, goalExplained, goalBusy, goalError, acceptGoal, explainGoal,
     abandonGoal, createGoal, completeGoal, pauseGoal, goalOwnerFilter, setGoalOwnerFilter,
     herGoals, herNextSteps, herQuestions, herImpulses, refreshHerFocus,
-    // 约定的读写归管理端（`admin/useAdminProjects.ts`）：ProjectsPanel 在那边。
-    refreshInitiatives, decideInitiative,
     send, request, sendChat, cancel, history, restart,
     approve: (id: string) => send("tool.approve", { operation_id: id }, ["tool.result"]),
     reject: (id: string) => send("tool.reject", { operation_id: id }, ["tool.result"]) };

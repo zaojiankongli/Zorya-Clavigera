@@ -162,7 +162,11 @@ def test_the_shell_shares_before_it_closes_the_proposal() -> None:
     So the order matters: share first (the line leaves through the gate and
     she says it), then the decision closes the proposal.
     """
-    source = COMPOSABLE.read_text(encoding="utf-8")
-    assert "shareThought(" in source
+    source = (
+        ROOT / "shell" / "src" / "admin" / "useAdminInitiatives.ts"
+    ).read_text(encoding="utf-8")
+    assert 'request("inner.share"' in source
     assert '"initiative.decide"' in source
-    assert "inner_share" in source
+    assert source.index('request("inner.share"') < source.index('"initiative.decide"'), (
+        "share must come first: accepting is what lets the line out"
+    )
