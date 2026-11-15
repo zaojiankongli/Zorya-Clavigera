@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import logging
 import struct
 import uuid
 from collections.abc import Awaitable, Callable
@@ -28,6 +29,8 @@ from sora.cognition.store import CognitionStore
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.vector_math import cosine_similarity as _cosine
 from sora.vector_math import finite_embedding_vector
+
+logger = logging.getLogger(__name__)
 
 
 def _utc_now() -> str:
@@ -119,6 +122,7 @@ class EmbeddingIndexStore:
         try:
             vector = await self._embedding.embed("dim probe")
         except Exception:  # noqa: BLE001 - a probe failure must not stop indexing
+            logger.warning("indexing: embedding dim probe failed", exc_info=True)
             return None
         normalized = finite_embedding_vector(vector)
         return None if normalized is None else len(normalized)

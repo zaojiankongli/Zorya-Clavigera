@@ -2601,6 +2601,10 @@ class RunController:
                                 )
                             )
                         except Exception:
+                            logger.warning(
+                                "retrieval: query embedding failed; lexical only",
+                                exc_info=True,
+                            )
                             query_vector = None
                         query_vector_holder[0] = query_vector
                         return query_vector
@@ -3576,6 +3580,10 @@ class RunController:
                 try:
                     result = await embed_many([text for _proto_id, text in batch])
                 except Exception:
+                    logger.warning(
+                        "retrieval: prototype batch embedding failed; per-item retry",
+                        exc_info=True,
+                    )
                     result = []
                 if isinstance(result, (list, tuple)) and len(result) == len(batch):
                     produced = list(result)
@@ -3586,6 +3594,10 @@ class RunController:
                     try:
                         vector = await self._embedding.embed(exemplar)
                     except Exception:
+                        logger.warning(
+                            "retrieval: prototype embedding failed; exemplar skipped",
+                            exc_info=True,
+                        )
                         vector = None
                     produced.append(vector)
             elif batch_succeeded:
@@ -3600,6 +3612,10 @@ class RunController:
                             await self._embedding.embed(batch[index][1])
                         )
                     except Exception:
+                        logger.warning(
+                            "retrieval: prototype re-embed failed; exemplar skipped",
+                            exc_info=True,
+                        )
                         continue
 
             for (proto_id, _exemplar), raw_vector in zip(batch, produced, strict=True):
@@ -3623,6 +3639,10 @@ class RunController:
                     await self._embedding.embed(user_text.strip())
                 )
             except Exception:
+                logger.warning(
+                    "retrieval: query rewrite embedding failed; no prototype match",
+                    exc_info=True,
+                )
                 query_vector = None
             if query_vector is not None:
                 proto = match_query_prototype(
@@ -3665,6 +3685,9 @@ class RunController:
         try:
             answer = await self._decision.decide(user_text, [question])
         except Exception:
+            logger.warning(
+                "retrieval: predicate decision failed; no rewrite", exc_info=True
+            )
             return None
         if not answer or len(answer[0]) != len(question["options"]):
             return None
