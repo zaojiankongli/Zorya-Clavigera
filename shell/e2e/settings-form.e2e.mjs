@@ -30,10 +30,13 @@
 // 个入口打不开它，于是后面所有设置页步骤都到不了。它仍被 verify_tree 点名
 // （e2e_settings_form），所以这是一笔明账，不是静默跳过。
 //
-// 修法：让这条旅程驱动 Core 自己托管的 /admin 页面（ADR-06a），像 admin.e2e.mjs
-// 那样直接 goto；记录桥与 soraTestHealth 已经装在页面级（addInitScript /
-// exposeFunction），导航之后仍然生效，所以把「点设置」换成「导航到 /admin」即可。
-// 每一份新文档里 __e2e 的记录会重置，跨这一步要用的断言因此要挪到导航之前。
+// 试过的第一步（导航到 /admin）能到设置页，但门后还有第二层：这一页的读与写走
+// /admin/provider-config 与 Core 同源（ADR-06a），既不经过壳的桥，也就绕开了本
+// 文件的记录桥与故障注入（window.__e2e.failGet 对它无效，表单的保存也不会进
+// __e2e.configWrites）。因此修法不是换一条导航，而是把这些断言改成读回 Core 真正
+// 写入的配置：表单仍由真人点击驱动，验证那一端改读 /admin/provider-config 或数据
+// 根下的 config/provider-env.json（密钥是 DPAPI 包着的，只断言非密钥键）。
+// 这一步做完之前，它留在 perf 组（JOURNEYS_PERF_ONLY 写了理由），不进每一轮的树。
 //
 // Usage: node e2e/settings-form.e2e.mjs
 

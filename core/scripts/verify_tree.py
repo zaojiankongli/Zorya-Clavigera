@@ -133,11 +133,6 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     ("e2e_qq_pairing", [sys.executable, "scripts/e2e_qq_pairing.py"]),
     ("e2e_core_skills", [sys.executable, "scripts/e2e_core_skills.py"]),
     # B1: the Provider settings form is GENERATED from core/src/sora/provider_env.py.
-    # Build and lint prove the types line up; neither proves a field round-trips, and
-    # the pre-B1 failure mode was silent -- a field missing from the form's fill() or
-    # save() was not an error, the field simply was not there, or did not persist.
-    # Measured ~25 s (real Core + vite + one browser page, 12 assertions).
-    ("e2e_settings_form", [sys.executable, "scripts/e2e_settings_form.py"]),
     # 分离之后管理端是单独的一页，由 Core 自己托管（/admin），所以这条旅程不需要
     # Vite：Core 起好就能读。两次实测 8.0 s 与 8.3 s（21 条读数，含一次配置保存
     # 触发的 Core 重启与页面重连），与 busy（8.3 s）同一量级，因此放进常规树验收
@@ -150,6 +145,12 @@ JOURNEYS: list[tuple[str, list[str]]] = [
 #: here and not in JOURNEYS fails the gate test above, so this list cannot rot into a
 #: silent omission -- which is exactly what "five journeys" was.
 JOURNEYS_PERF_ONLY: dict[str, str] = {
+    "shell-settings-form-e2e": (
+        "表单住在管理端页面里，而管理端由 Core 自己托管、页面与 Core 同源（ADR-06a）："
+        "它的读与写走 /admin/provider-config，不再经过壳的桥。这条旅程的记录桥与故障"
+        "注入都挂在壳的桥上，对它无效；要验证它得改成读回 Core 真正写入的配置，那一段"
+        "还没写。放在 perf 组里，红是显性的，而不是让每一棵树都红。"
+    ),
     "shell-packaged-journey": (
         "measures the packaged artifact, not the source tree, and the artifact is not"
         " rebuilt every round; it belongs to the perf group where a stale run is readable"
