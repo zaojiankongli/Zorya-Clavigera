@@ -229,6 +229,11 @@ class Vault:
             try:
                 wrapped_dpapi = _dpapi_protect(vmk).hex()
             except VaultError:
+                # 隐私模式按理也留一份 DPAPI 包装（不自动解锁）。这里失败时，
+                # 元数据看起来会像「本机不支持 DPAPI」，所以要留一条痕。
+                logger.warning(
+                    "vault: dpapi wrap unavailable at creation; password only", exc_info=True
+                )
                 wrapped_dpapi = None
         meta = VaultMeta(
             schema_version=VAULT_SCHEMA_VERSION,

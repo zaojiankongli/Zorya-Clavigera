@@ -13,10 +13,13 @@ Connection class inside aiosqlite's worker thread, so the whole stack
 
 from __future__ import annotations
 
+import logging
 from pathlib import Path
 from typing import Any
 
 from sora.store.crash_hook import maybe_crash
+
+logger = logging.getLogger(__name__)
 
 _CONNECTION_PRAGMAS: tuple[str, ...] = (
     "PRAGMA foreign_keys=ON",
@@ -423,6 +426,9 @@ def sweep_converted_leftovers(directory: Path, pattern: str) -> list[str]:
         try:
             leftover.unlink()
         except OSError:
+            logger.warning(
+                "converted leftover not removed: %s", leftover.name, exc_info=True
+            )
             continue
         swept.append(leftover.name)
     return swept
