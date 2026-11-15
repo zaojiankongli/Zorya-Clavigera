@@ -34,8 +34,9 @@ REPLY_TYPES_UNNAMED = frozenset(
 )
 
 PUSH_WITHOUT_LISTENER = {
-    # 记忆页是按需搜索（memory.search），跟着推送重跑会打断用户正在输入的查询。
-    "memory.updated": "记忆页是按需搜索",
+    # 记忆页是按需搜索（memory.search），跟着推送重跑会打断用户正在输入的查询；
+    # 写入失败的 status: unavailable 目前只有日志接手。
+    "memory.updated": "记忆页是按需搜索；失败状态只有日志",
     # 生活卡本来以推送的 core.snapshot_state 为准（snap.stage），这条推送对它是重复的。
     "relationship.updated": "生活卡读快照里的 stage",
     # 世界页在打开与切换时读取，聊天里记下的兴趣在下一次打开时已经在了。

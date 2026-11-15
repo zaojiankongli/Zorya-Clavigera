@@ -3287,6 +3287,9 @@ class RunController:
         except Exception:
 
             # Fail closed: report unavailability, keep desktop conversation usable.
+            logger.warning(
+                "memory: user-turn commit failed; reporting unavailable", exc_info=True
+            )
             await self._emit(
                 "memory.updated", {"conversation_id": conversation_id, "status": "unavailable"}
             )
@@ -3413,6 +3416,9 @@ class RunController:
                 counters={"tool_result_count": len(executed)},
             )
         except Exception:
+            logger.warning(
+                "memory: tool-result commit failed; reporting unavailable", exc_info=True
+            )
             await self._emit(
                 "memory.updated", {"conversation_id": conversation_id, "status": "unavailable"}
             )
@@ -3558,6 +3564,9 @@ class RunController:
                 trace_id=trace_id,
             )
         except Exception:
+            logger.warning(
+                "memory: derived-memory commit failed; reporting unavailable", exc_info=True
+            )
             await self._emit(
                 "memory.updated", {"conversation_id": conversation_id, "status": "unavailable"}
             )
@@ -3982,6 +3991,9 @@ class RunController:
                 accepted_facts,
             )
         except Exception:
+            logger.warning(
+                "memory: user-memory ingest failed; reporting unavailable", exc_info=True
+            )
             await self._emit(
                 "memory.updated", {"conversation_id": conversation_id, "status": "unavailable"}
             )
