@@ -105,6 +105,10 @@ def test_the_settings_half_is_mounted_and_wired_in_the_admin_app() -> None:
     )
     for command in ("tool.approvals", "tool.approve", "tool.reject"):
         assert f'"{command}"' in data, f"管理端没有调用 {command}"
+    # 跨层约定：回包按 approvals 键读，回答时把 operation_id 交回去。产生这一侧的
+    # 形状由 tests/test_m1_tools.py 的 test_tool_approvals_replies_in_the_shape… 钉住。
+    assert "payload.approvals" in data, "管理端没按回包的 approvals 键读"
+    assert "operation_id: operationId" in data, "回答时没有把 operation_id 交给 Core"
     panel = PANEL.read_text(encoding="utf-8")
     assert "showToolObservations" in panel, "连接内的观察没有可关闭的开关"
     assert 'data-admin-panel="SettingsPanel"' in admin

@@ -8,8 +8,10 @@ import pytest_asyncio
 
 from sora.application.conversation import ConversationStore
 from sora.capability.tools import ToolRuntime, list_tool_manifest
+from sora.ipc.server import CoreContext, handle_command
 from sora.ports.model import OfflineModel, build_model
 from sora.ports.model_profiles import list_profiles
+from sora.protocol.messages import Envelope
 from sora.runtime.runs import RunController, assemble_system_prompt
 from sora.store import apply_migrations, create_engine, dispose_engine
 
@@ -108,6 +110,40 @@ async def test_a_pending_approval_expires_out_of_the_list(store, events, tmp_pat
     )
     await asyncio.sleep(0.05)
     assert tools.pending_approvals() == []
+
+
+async def test_tool_approvals_replies_in_the_shape_the_admin_reads(
+    store, events, tmp_path: Path
+) -> None:
+    """tool.approvals 的回包是 tool.result 加一个 approvals 列表，每行带
+    operation_id / name / args / expires_in_s——管理端数据层正是按这几个键读的。
+    这条门把跨层约定钉在产生它的那一侧。
+    """
+
+    out, emit = events
+    tools = ToolRuntime(store, emit, data_dir=tmp_path, approval_ttl_s=60)
+
+    async def health() -> bool:
+        return True
+
+    ctx = CoreContext(token="t", data_dir=str(tmp_path), health_fn=health, tools=tools)
+
+    empty = await handle_command(ctx, Envelope(type="tool.approvals", payload={}))
+    assert empty.type == "tool.result", "回包沿用共享的 tool.result"
+    assert empty.payload == {"approvals": []}
+
+    prop = await tools.propose(
+        name="save_note",
+        args={"text": "s", "idempotency_key": "k-shape"},
+        idempotency_key="k-shape",
+    )
+    reply = await handle_command(ctx, Envelope(type="tool.approvals", payload={}))
+    rows = reply.payload["approvals"]
+    assert [row["operation_id"] for row in rows] == [prop["operation_id"]]
+    assert set(rows[0]) == {"operation_id", "name", "args", "expires_in_s"}
+    assert rows[0]["name"] == "save_note"
+    assert rows[0]["args"]["text"] == "s"
+    assert rows[0]["expires_in_s"] > 0
 
 
 async def test_concurrent_proposals_with_one_key_claim_once(
