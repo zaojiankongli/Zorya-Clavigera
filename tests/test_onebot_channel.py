@@ -25,6 +25,7 @@ from sora.cognition.store import CognitionStore
 from sora.config import resolve_paths
 from sora.continuity.vault import Vault
 from sora.gateway.adapters.media_fetch import AttachmentFetcher
+from sora.gateway.adapters.onebot_bot import OneBotAdapter
 from sora.gateway.adapters.onebot_protocol import (
     decode,
     decode_inline_image,
@@ -2191,6 +2192,28 @@ async def test_expired_image_url_second_failure_does_not_loop(
     assert status["image_retries_attempted"] == 1
     assert status["image_retries_resolved"] == 0
     assert status["dropped_attachments"] == 1
+
+
+def test_a_connection_from_another_host_is_refused_even_with_the_token() -> None:
+    """ADR-06：通道只接本机连接。令牌对、来源不在本机，同样拒绝。"""
+
+    adapter = OneBotAdapter(None, OneBotConfig(enabled=True, token=TOKEN))
+
+    def ws(host: str, token: str = TOKEN):
+        return SimpleNamespace(
+            headers={"authorization": f"Bearer {token}"},
+            client=SimpleNamespace(host=host),
+        )
+
+    assert adapter._authorized(ws("127.0.0.1")) is True
+    assert adapter._authorized(ws("::1")) is True
+    assert adapter._authorized(ws("localhost")) is True
+    assert adapter._authorized(ws("10.0.0.9")) is False, "非本机来源必须拒绝"
+    assert adapter._authorized(ws("127.0.0.1", "wrong")) is False
+    assert adapter._authorized(
+        SimpleNamespace(headers={"authorization": f"Bearer {TOKEN}"}, client=None)
+    ) is False, "拿不到来源的连接按非本机处理"
+
 
 
 
