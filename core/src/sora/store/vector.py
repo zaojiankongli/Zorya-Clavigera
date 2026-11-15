@@ -1,10 +1,13 @@
 from __future__ import annotations
 
+import logging
 import struct
 from collections.abc import Iterable
 
 from sqlalchemy import event, text
 from sqlalchemy.ext.asyncio import AsyncEngine
+
+logger = logging.getLogger(__name__)
 
 VEC_PROBE_SCHEMA = """
 CREATE TABLE IF NOT EXISTS vec_probe_items (
@@ -98,6 +101,9 @@ async def ensure_vec(engine: AsyncEngine) -> tuple[bool, str | None]:
             version = (await conn.execute(text("SELECT vec_version()"))).scalar_one()
             return True, str(version)
     except Exception:
+        # 这一路只在用户明确打开向量检索时才走；失败后健康面只有一句
+        # "unavailable"，原因丢了，所以要留痕。
+        logger.warning("vector search probe failed; reporting unavailable", exc_info=True)
         return False, None
 
 
