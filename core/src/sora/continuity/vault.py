@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import ctypes
 import json
+import logging
 import os
 import secrets
 from dataclasses import dataclass
@@ -14,6 +15,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.hashes import SHA256
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 from cryptography.hazmat.primitives.kdf.scrypt import Scrypt
+
+logger = logging.getLogger(__name__)
 
 VAULT_SCHEMA_VERSION = 1
 VMK_BYTES = 32
@@ -307,7 +310,11 @@ class Vault:
             try:
                 wrapped_dpapi = _dpapi_protect(self._vmk).hex()
             except VaultError:
-                wrapped_dpapi = None
+                # DPAPI 包装绑的是当前账户、保护的是同一个 VMK：重新包装失败时
+                # 保留旧包装，比把它弄丢（此后只能手输密码才能打开）更接近事实。
+                logger.warning(
+                    "vault rekey: dpapi re-protect failed; keeping the previous wrap"
+                )
         new_meta = VaultMeta(
             schema_version=VAULT_SCHEMA_VERSION,
             mode="privacy",

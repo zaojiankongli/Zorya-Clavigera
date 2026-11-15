@@ -65,6 +65,37 @@ async def test_rekey_sealed_vault_fails_closed(app_paths: Path) -> None:
     assert vault.mode == "privacy"
 
 
+
+
+@pytest.mark.asyncio
+async def test_rekey_keeps_the_previous_dpapi_wrap_when_reprotect_fails(
+    app_paths: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """重新包装失败要保留旧包装：DPAPI 绑的是当前账户、保护的是同一个 VMK。"""
+
+    from sora.continuity import vault as module
+
+    if module.os.name != "nt":
+        pytest.skip("DPAPI 只在 Windows 上存在")
+
+    vault = module.Vault(app_paths.vault_path)
+    vault.create_privacy(PASSPHRASE_V1)
+    previous = vault._read_meta().wrapped_vmk_dpapi
+    assert previous, "Windows 上创建隐私库应当同时写一份 DPAPI 包装"
+    new_pass = "-".join(["third", "passphrase"])
+
+    def boom(data: bytes) -> bytes:
+        raise module.VaultError("dpapi unavailable")
+
+    monkeypatch.setattr(module, "_dpapi_protect", boom)
+    meta = vault.rekey_password(new_password=new_pass)
+
+    assert meta.key_version == 2
+    assert meta.wrapped_vmk_dpapi == previous, "重新包装失败不该把可用的旧包装丢掉"
+    fresh = module.Vault(app_paths.vault_path)
+    fresh.unlock(new_pass)
+
+
 # --- 11.9 archived restore ---
 
 
