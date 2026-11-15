@@ -232,3 +232,25 @@ def test_the_switch_is_off_until_it_says_answer() -> None:
 def test_impossible_limits_are_refused(kwargs: dict) -> None:
     with pytest.raises(ValueError):
         AudienceReplyPolicy(**kwargs)
+
+@pytest.mark.asyncio
+async def test_an_answer_that_raises_counts_as_a_failure_and_is_given_up() -> None:
+    """答一次崩了与答不出来同样处理：不折算的话它会按轮询节奏一直重来，计数还看不出来。"""
+
+    clock = FakeClock()
+    pool = _pool(clock)
+    runs = FakeRuns()
+
+    async def answer(candidate) -> bool:
+        raise RuntimeError("model down")
+
+    speaker = _speaker(pool, runs, clock, answer)
+    _ask(pool, clock)
+    assert await speaker.tick_once() == "failed"
+    assert speaker.counters["failed"] == 1
+    assert pool.stats(now=clock.now().timestamp())["held"] == 1
+
+    await speaker.tick_once()
+    assert await speaker.tick_once() == "failed"
+    assert pool.stats(now=clock.now().timestamp())["held"] == 0
+    assert speaker.counters["given_up"] == 1

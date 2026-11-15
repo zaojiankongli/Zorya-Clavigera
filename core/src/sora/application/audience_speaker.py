@@ -123,7 +123,15 @@ class AudienceSpeaker:
         if candidate is None:
             self.counters["no_question"] += 1
             return "no_question"
-        ok = await self._answer(candidate)
+        try:
+            ok = await self._answer(candidate)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001 - 答一次崩了与答不出来同样处理
+            # 不折算成失败的话，这条问题会在 poll_interval_s 的节奏上一直重来，
+            # 而且计数上看不出任何东西。
+            logger.warning("audience answer raised", exc_info=True)
+            ok = False
         if not ok:
             self.counters["failed"] += 1
             self._consecutive_failures += 1
