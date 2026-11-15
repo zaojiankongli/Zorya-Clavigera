@@ -143,6 +143,20 @@ async def test_the_commands_are_on_the_protocol_and_served(
     assert back.payload["paused"] == []
 
 
+async def test_pausing_a_ritual_that_is_gone_says_so(
+    temporal: TemporalRitualStore, tmp_path: Path
+) -> None:
+    """点一条已经不存在的仪式：要回一句「不在清单里」，不能静默当成按下了。"""
+
+    ctx = _ctx(temporal, tmp_path)
+    for command in ("temporal.ritual.pause", "temporal.ritual.resume"):
+        reply = await handle_command(
+            ctx, Envelope(type=command, payload={"ritual_id": "no-such-ritual"})
+        )
+        assert reply.type == "error", command
+        assert reply.payload["code"] == "invalid_request"
+        assert "不在清单里" in reply.payload["message"]
+
 def test_the_card_offers_them() -> None:
     """A card you can only do is a card you can only break."""
     card = CARD.read_text(encoding="utf-8")

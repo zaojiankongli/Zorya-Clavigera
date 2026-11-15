@@ -536,9 +536,12 @@ async def temporal_ritual_pause(ctx: Any, envelope: Envelope) -> Envelope:
     paused = await ctx.temporal.set_ritual_paused(
         str(envelope.payload.get("ritual_id", "")), True
     )
+    if not paused:
+        # 没有这一行：一声不响地什么也不做，卡片会以为按下了。
+        return make_error("invalid_request", "这个仪式已经不在清单里了")
     return make_conversation_event(
         "temporal.state",
-        {"paused": paused, "rituals": await ctx.temporal.ritual_overview()},
+        {"paused": True, "rituals": await ctx.temporal.ritual_overview()},
     )
 
 
@@ -549,9 +552,12 @@ async def temporal_ritual_resume(ctx: Any, envelope: Envelope) -> Envelope:
     resumed = await ctx.temporal.set_ritual_paused(
         str(envelope.payload.get("ritual_id", "")), False
     )
+    if not resumed:
+        # 同上：拿起来的是一行不存在的仪式，要告诉人，不要静默。
+        return make_error("invalid_request", "这个仪式已经不在清单里了")
     return make_conversation_event(
         "temporal.state",
-        {"resumed": resumed, "rituals": await ctx.temporal.ritual_overview()},
+        {"resumed": True, "rituals": await ctx.temporal.ritual_overview()},
     )
 
 
