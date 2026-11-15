@@ -47,6 +47,8 @@ FAULT_ONLY = frozenset({
     "culture-memes-error",
     # 「她现在在忙这些」那一读失败才出现：旅程的读取都成功。
     "her-focus-error",
+    # 播出摘要的读取失败才出现的错误行：管理端旅程的 autonomy.status 都成功。
+    "broadcast-stage-error",
 })
 
 #: Rendered only when the list behind it is empty. A journey can reach these only if it
@@ -90,6 +92,13 @@ NO_HARDWARE_OR_PROFILE = frozenset({
     "stream-overlay-waiting",
     # G5 字幕：叠图层是一扇无头旅程到不了的窗，字幕也只在那里出现。
     "stream-overlay-subtitle",
+    # 画面感知要 SORA_PERCEPTION 打开且接上桌面执行器才渲染；无头旅程两样都没有。
+    "autonomy-perception",
+    # 游戏代理要配了引擎才有这一局；无头旅程没有引擎。
+    "autonomy-game-agent",
+    # 直播情节与观众识别只在 stage 节奏并接了对应适配器时才有读数；无头旅程是陪伴节奏。
+    "stage-live-story",
+    "stage-viewers",
     })
 
 #: The behaviour IS exercised by a journey, but through the parent hook or through

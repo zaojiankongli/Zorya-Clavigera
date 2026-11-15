@@ -147,6 +147,27 @@ try {
   );
 
   // 记忆半块：用户事实与好奇心按记忆模式渲染，数据经请求读取。
+  // P-184 账本：推流与播出、自主页上的只读读数要真的渲染出来，钩子也要被旅程
+  // 引用——没人看的表面与没人验证的表面是同一种问题。
+  await page.locator('[data-admin-nav-item="broadcast"]').click();
+  await page.locator('[data-admin-panel="BroadcastStageSummary"]').waitFor({ timeout: 15000 });
+  for (const hook of [
+    "broadcast-stage",
+    "stage-programme",
+    "stage-topic",
+    "stage-scene-switch",
+    "stage-alerts",
+    "stage-obs",
+  ]) {
+    await page.locator(`[data-testid="${hook}"]`).waitFor({ timeout: 15000 });
+  }
+  passed("推流与播出分区渲染播出摘要", "六个钩子都在");
+  await page.locator('[data-admin-nav-item="autonomy"]').click();
+  for (const hook of ["autonomy-desktop", "autonomy-audience-pool"]) {
+    await page.locator(`[data-testid="${hook}"]`).waitFor({ timeout: 15000 });
+  }
+  passed("自主页渲染桌面动作与观众池读数", "两个钩子都在");
+
   await page.locator('[data-admin-nav-item="memory"]').click();
   const memoryPanel = page.locator("[data-admin-panel='SettingsPanel']");
   await memoryPanel.waitFor({ timeout: 15000 });

@@ -98,6 +98,7 @@ try {
   await page.locator("[data-admin-app]").waitFor({ timeout: 15000 });
   await page.locator('[data-admin-authed="true"]').waitFor({ timeout: 20000 });
   await page.locator("[data-admin-panel='CoPresencePanel']").waitFor({ timeout: 15000 });
+  await page.locator('[data-testid="copresence-panel"]').waitFor({ timeout: 15000 });
   passed("admin page reaches the copresence panel");
 
   // Negative pin first: no jointly_attending session → no highlight bar.
