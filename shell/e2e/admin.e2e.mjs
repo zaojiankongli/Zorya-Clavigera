@@ -6,8 +6,10 @@
 // 用法：ADMIN_URL=http://127.0.0.1:<port> ADMIN_DATA_ROOT=<根目录> node e2e/admin.e2e.mjs
 //
 // ADMIN_DATA_ROOT 是「根目录」，里面同时有 `config/` 与数据目录；它对应 Core 的
-// SORA_DATA_ROOT。用 `--data-dir <根>/data` 启动时，配置落在 `<根>/config/`，
-// 与数据目录同级——把这里指向 `<根>/data` 会读不到刚保存的文件。
+// SORA_DATA_ROOT。把 Core 的数据目录指到 `<根>/data` 启动时，配置落在
+// `<根>/config/`，与数据目录同级——把这里指向 `<根>/data` 会读不到刚保存的文件。
+// 想一次跑完整趟（含「重启后自行重连」）用 `core/scripts/e2e_admin.py`：它负责
+// 起 Core 并在重启后拉起来。
 
 import assert from "node:assert/strict";
 import { chromium } from "playwright";
@@ -64,8 +66,11 @@ try {
   assert.deepEqual(navIds, expected);
   passed("八个分区", navIds.join(", "));
 
-  // 概览页用 health.get 与 autonomy.status 的真实应答渲染。
-  const overviewText = await page.locator("[data-admin-overview-health]").innerText();
+  // 概览页用 health.get 与 autonomy.status 的真实应答渲染。读数是异步到的，
+  // 先等它画出来再断言：直接读会读到「尚未读到服务健康数据」，把渲染时延当成失败。
+  const healthBlock = page.locator("[data-admin-overview-health]");
+  await healthBlock.filter({ hasText: "版本" }).waitFor({ timeout: 20000 });
+  const overviewText = await healthBlock.innerText();
   assert.match(overviewText, /0\.1\.1|版本/);
   const statusCards = await page.locator("[data-admin-status-card]").count();
   assert.ok(statusCards >= 6, "六张自主状态卡片应渲染");

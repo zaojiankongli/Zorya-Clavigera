@@ -63,10 +63,11 @@ G8 把语义情绪扩到十个，`presentation_from_mood` 会返回 `excited` / 
 ```text
 uv run python core/scripts/e2e_desktop_windows.py
                                            DESKTOP_WINDOWS_GATE_OK（便携包，7 步）
-node e2e/admin.e2e.mjs                     17 步读数全绿（2026-11-15 本机，真实 Core + 真实 Chromium；
-                                           含新增的技能、主动提议、项目、记忆、设置五步）+ 1 条恢复读数
-                                           为红：手动起 Core 时重启会让进程退出，没有监督进程把它拉起来
-                                           （带监督进程的启动方式下这一步才有意义）
+uv run python core/scripts/e2e_admin.py     ADMIN_E2E_GATE_OK（2026-11-15 本机，真实 Core + 真实
+                                           Chromium；21 条读数全绿，含新增的技能、主动提议、项目、
+                                           记忆、设置五步，以及「重启后自行重连」与「重启后新 Core
+                                           读到保存的配置」。监督进程负责在重启后把 Core 拉起来，
+                                           这两步单独跑 node 时永远是红的）
 node e2e/desktopWindows.e2e.mjs            7 步全绿（真实 WebView2，含负对照）
 uv run python scripts/e2e_appearance.py    APPEARANCE_UI_E2E_OK，22 步
 八份 node 行为门                           35 passed，0 skipped
