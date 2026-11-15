@@ -291,6 +291,11 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   广播才读一次 `reflection.candidates`，那一次读会早于候选落库，复查面板于是 30 秒
   没有候选。现在观察者先写、广播后发（`tests/test_activity_step_checkpoint.py` 的
   CP-12 用负对照钉住：换回旧顺序那道门会红）。
+  `memory.e2e.mjs` 同样改完并真跑全过：`MEMORY_UI_E2E_OK`（记忆搜索与来源查看、
+  事实清单分页与两段式遗忘、项目与提议在管理端那一页、注入样式标签被剥掉、
+  390px 下的事实行布局诊断）。它顺带暴露了管理端的一处陈旧读取：常驻的窗只在加载时
+  读一次记忆，主窗当初为此专门加了「进入视图时重读」（P-172）。现在打开分区与再点
+  当前分区都会重读（事实、好奇心、待批准），`tests/test_user_facts_surface.py` 钉住。
 - 曾被列进上面这份清单、但本次核对没有驱动那些视图的三个旅程，2026-11-15 复跑：
   `goal.e2e.mjs` → `GOAL_UI_E2E_OK`（12 步），`model-failure.e2e.mjs` →
   `MODEL_FAILURE_UI_E2E_OK`（7 步）。`vault-privacy.e2e.mjs` 在自己的

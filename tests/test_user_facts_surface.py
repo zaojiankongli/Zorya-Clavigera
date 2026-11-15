@@ -80,6 +80,19 @@ def test_the_memory_half_is_mounted_and_wired_in_the_admin_app() -> None:
         )
 
 
+def test_the_admin_page_re_reads_memory_when_the_section_opens() -> None:
+    """管理端是一扇常驻的窗：分区打开（或再点一次）时要重读，否则事实永远是旧的。"""
+
+    admin = (ROOT / "shell" / "src" / "AdminApp.vue").read_text(encoding="utf-8")
+    assert "function refreshSection(" in admin, "没有分区重读的入口"
+    assert "watch(active, refreshSection);" in admin, "换分区时不重读"
+    assert "if (id === active.value) refreshSection(id);" in admin, (
+        "再点当前分区也是一次「再看一眼」，应当重读"
+    )
+    assert "refreshAdminFacts()" in admin and "refreshAdminCuriosities()" in admin
+    assert "refreshAdminApprovals()" in admin
+
+
 def test_the_settings_half_is_mounted_and_wired_in_the_admin_app() -> None:
     """设置半块也接上了：待批准清单问 Core 要，连接内的观察如实不显示。"""
 

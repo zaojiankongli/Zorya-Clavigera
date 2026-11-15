@@ -175,8 +175,22 @@ try {
       : text;
     assert.equal(await page.locator(".chat-row.user .chat-body").last().innerText(), expected);
   }
+  // 分离之后「记忆」「项目」「提议」在管理端那一页（Core 自己托管的 /admin）。
+  // 主窗仍走 Vite 开发服务器（它要 Tauri 桥的替身）；管理端页面不需要桥。
+  const admin = await browser.newPage({ viewport: { width: 1280, height: 900 } });
+  admin.on("pageerror", (error) => errors.push("[admin] " + String(error)));
+  await admin.goto(`http://${host}:${port}/admin`, { waitUntil: "domcontentloaded" });
+  await admin.locator("[data-admin-app]").waitFor({ timeout: 20000 });
+  await admin.locator('[data-admin-authed="true"]').waitFor({ timeout: 30000 });
+  async function goToAdmin(section) {
+    await admin.locator(`[data-admin-nav-item="${section}"]`).click();
+  }
   let shownChecked = false;
-  const memory = page.locator("section").filter({ has: page.getByRole("heading", { name: "设置 · 记忆查看与遗忘" }) });
+  // 最近的祖先 <section>：管理端页面自己也是 <section> 结构，按「包含这个标题的
+  // section」去找会同时匹配到外层分区（strict mode 报两个）。
+  const memory = admin
+    .getByRole("heading", { name: "设置 · 记忆查看与遗忘" })
+    .locator("xpath=ancestor::section[1]");
   // The memory panel is v-show-hidden unless the shell's "记忆" view is selected:
   // driving it from the chat view made every fill() wait for visibility forever.
   // Navigating explicitly is what a user does, and it is what this test omitted.
@@ -185,14 +199,14 @@ try {
     await navRail.getByRole("button", { name: label }).click();
   }
   async function search(query, expected) {
-    await goTo("记忆");
+    await goToAdmin("memory");
     await memory.getByPlaceholder("她记得的关于你的事实…").fill(query);
     await memory.getByRole("button", { name: "搜索", exact: true }).click();
   // P-217: a capped search says how many it showed (and whether there were more).
   // Only once: the journey searches several times, and one fact needs one step.
   if (!shownChecked) {
     shownChecked = true;
-    const shownLine = page.getByTestId("memory-shown");
+    const shownLine = admin.getByTestId("memory-shown");
     await shownLine.first().waitFor({ timeout: 20000 });
     const shownText = await shownLine.first().innerText();
     if (!/显示 \d+ 条/.test(shownText)) {
@@ -200,7 +214,7 @@ try {
     }
     passed("a memory search says how many it is showing");
   }
-    await page.waitForFunction(({ expected }) => document.body.innerText.includes(expected), { expected });
+    await admin.waitForFunction(({ expected }) => document.body.innerText.includes(expected), { expected });
   }
   await send("我叫阿策，我喜欢咖啡。");
   await send("我喜欢音乐。");
@@ -213,8 +227,8 @@ try {
     1,
   );
   passed("independent preferences remain available");
-  await goTo("项目");
-  const projects = page.getByTestId("project-panel");
+  await goToAdmin("autonomy");
+  const projects = admin.getByTestId("project-panel");
   await projects.getByLabel("项目名称").fill("E2E 共同项目");
   await projects.getByLabel("共同目标").fill("完成一章");
   await projects.getByRole("button", { name: "创建", exact: true }).click();
@@ -227,8 +241,8 @@ try {
   // 11.5: proactive candidates surface through the Core-owned gate. This step
   // exercises the live WS path (initiative.list/arbitrate/decide), not the
   // Tauri bridge, so no mock entry is needed here.
-  await goTo("提议");
-  const initiatives = page.getByTestId("initiatives-panel");
+  await goToAdmin("autonomy");
+  const initiatives = admin.getByTestId("initiatives-panel");
   // The stable hook, not the sentence: the empty-state copy is written in her
   // words now ("她想开口时会先挑时机"), and AGENTS.md asks e2e selectors to be
   // structural rather than user-facing copy that gets rewritten.
@@ -256,11 +270,11 @@ try {
   // 开口模式（Super-agent record-only 借题）：选择器读回 Core 的持久化声明。
   await initiatives.getByTestId("initiative-mode").waitFor();
   await initiatives.getByTestId("initiative-mode-record_only").click();
-  await page.waitForFunction(
+  await admin.waitForFunction(
     () => document.querySelector('[data-testid="initiative-mode-record_only"]')?.getAttribute("aria-pressed") === "true",
   );
   await initiatives.getByTestId("initiative-mode-speak").click();
-  await page.waitForFunction(
+  await admin.waitForFunction(
     () => document.querySelector('[data-testid="initiative-mode-speak"]')?.getAttribute("aria-pressed") === "true",
   );
   passed("initiative mode: record-only and speak round-trip through Core");
@@ -274,13 +288,13 @@ try {
   await nameRow.first().getByRole("button", { name: "查看依据" }).click();
   await memory.locator("blockquote").getByText("我叫阿策，我喜欢咖啡。", { exact: true }).waitFor();
   await memory.scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(artifacts, "desktop-source.png") });
+  await admin.screenshot({ path: path.join(artifacts, "desktop-source.png") });
   passed("natural Chinese query and original source inspection");
   await memory.getByRole("button", { name: "遗忘", exact: true }).first().click();
   await memory.getByRole("button", { name: "确认遗忘" }).waitFor();
-  await page.setViewportSize({ width: 390, height: 844 });
+  await admin.setViewportSize({ width: 390, height: 844 });
   await memory.getByRole("button", { name: "确认遗忘" }).scrollIntoViewIfNeeded();
-  await page.screenshot({ path: path.join(artifacts, "narrow-forget.png") });
+  await admin.screenshot({ path: path.join(artifacts, "narrow-forget.png") });
   const overflow = await memory.evaluate((element) => element.scrollWidth > element.clientWidth + 1);
   assert.equal(overflow, false);
   await memory.getByRole("button", { name: "确认遗忘" }).click();
@@ -353,13 +367,13 @@ try {
   // The defect directly: a raw predicate code rendered with the label separator means
   // the panel met a predicate it has no Chinese name for.
   assert.equal(await memory.getByText(/(works_as|likes_season|sensitive_to|has_pet)：/).count(), 0);
-  await page.screenshot({ path: path.join(artifacts, "memory-persona.png") });
+  await admin.screenshot({ path: path.join(artifacts, "memory-persona.png") });
   passed("persona facts (job, season, allergy, taste, pet) reach the panel in Chinese");
 
   // P-171: the SAME facts, as the standing list Core pushes in every snapshot --
   // not as search answers. The search above only finds what you already know how to
   // ask about; this is the list a person can read without guessing a query.
-  const factsBox = page.locator('[data-testid="user-facts"]');
+  const factsBox = admin.locator('[data-testid="user-facts"]');
   await factsBox.waitFor({ timeout: 20000 });
   // P-172: the list pages at 3 and SAYS how many are left (a list that stops without
   // saying so reads as the whole list). Five persona facts are already written above,
@@ -454,7 +468,7 @@ try {
     });
   });
   appendFileSync(path.join(artifacts, "diag-facts-row.json"),
-    JSON.stringify({ width: page.viewportSize().width, factRowBoxes }) + "\n");
+    JSON.stringify({ width: admin.viewportSize().width, factRowBoxes }) + "\n");
   passed('diag fact rows: ' + JSON.stringify(factRowBoxes));
   const overlappingFacts = factRowBoxes.filter(
     (row) => row.overlaps || row.textRight > row.buttonLeft,
@@ -486,7 +500,7 @@ try {
     throw new Error('a fact row stacked its button below the text at phone width: '
       + JSON.stringify(stackedFacts));
   }
-  await page.screenshot({ path: path.join(artifacts, "memory-facts.png") });
+  await admin.screenshot({ path: path.join(artifacts, "memory-facts.png") });
   passed("she lists what she believes about the person, and forgetting asks twice");
 
   await goTo("相伴");
@@ -503,14 +517,14 @@ try {
   // locator count: a count of zero on a half-loaded or stale result set looks exactly
   // like success, which is how several checks in this project passed while blind.
   async function searchAbsent(query) {
-    await goTo("记忆");
+    await goToAdmin("memory");
     await memory.getByPlaceholder("她记得的关于你的事实…").fill(query);
     await memory.getByRole("button", { name: "搜索", exact: true }).click();
     // Waited for the same way search() waits for presence. Scoping this to the panel
     // section with an exact text match timed out while the rendered page text already
     // contained 没有匹配的记忆 -- an absence check that fails for locator reasons reads
     // as a product defect, which is worse than no check.
-    await page.waitForFunction(() => document.body.innerText.includes("没有匹配的记忆"));
+    await admin.waitForFunction(() => document.body.innerText.includes("没有匹配的记忆"));
   }
   await goTo("相伴");
   await send("我以前做客服。");
@@ -535,7 +549,7 @@ try {
   // previous persona turn had legitimately stored. An absence check can only be trusted
   // on a term that is otherwise unused.
   await searchAbsent("爬山");
-  await page.screenshot({ path: path.join(artifacts, "memory-revision.png") });
+  await admin.screenshot({ path: path.join(artifacts, "memory-revision.png") });
   passed("job revision and self-correction apply in the panel; elided subjects stay a known gap");
 
   // H3 (memory-fence-output-sanitize-20261010): a user message quoting the

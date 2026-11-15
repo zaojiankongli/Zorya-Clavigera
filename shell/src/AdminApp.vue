@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref } from "vue";
+import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdminSidebar from "./admin/AdminSidebar.vue";
 import AdminSection from "./admin/AdminSection.vue";
 import AdminOverview from "./admin/AdminOverview.vue";
@@ -105,12 +105,29 @@ const {
 
 const active = ref<AdminSectionId>(ADMIN_DEFAULT_SECTION);
 
+// 打开分区时重读这一页自己的数据。
+//
+// 记忆面板的事实清单在页面加载时读一次，而她中途学到的东西不会自己出现——
+// 主窗当初为此专门加了「进入视图时重读」（P-172）。管理端是一扇常驻的窗，
+// 没有这一步，人事后写进去的事实永远是旧的。待批准清单同理。
+function refreshSection(section: AdminSectionId): void {
+  if (section === "memory") {
+    void refreshAdminFacts();
+    void refreshAdminCuriosities();
+  }
+  if (section === "system") void refreshAdminApprovals();
+}
+
+watch(active, refreshSection);
+
 function readHash(): AdminSectionId {
   const raw = window.location.hash.replace(/^#/, "");
   return isAdminSectionId(raw) ? raw : ADMIN_DEFAULT_SECTION;
 }
 
 function select(id: AdminSectionId): void {
+  // 点当前分区也是一次「再看一眼」：这扇窗常驻，数据不会自己回来。
+  if (id === active.value) refreshSection(id);
   active.value = id;
   window.location.hash = id;
 }
