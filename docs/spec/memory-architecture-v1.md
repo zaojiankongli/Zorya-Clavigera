@@ -892,6 +892,10 @@ FTS5 虚拟表，查询用 `bm25()` 排序）、**向量**（`embedding_cache`�
 指的是抽取方法而不是相处策略。用户明确说过的相处方式走的是约定（`relationship_agreements`）
 与边界（`relationship_state.boundary_json`）两条路；按成功率逐渐增强或减弱的策略学习没有实现。
 
+**覆盖面清单**：产品规格与本文里可判定的条目，逐条点名守着它的用例文件，集中在
+`tests/test_spec_coverage_ledger.py`。文件不在、或条目全靠同一个文件顶掉，那份清单会红。
+未实现项的记录不在这份清单里——它们留在这里的正文，因为「没有实现」本身没有用例可指。
+
 **§9 的时间有效性示例**（旧事实 `valid_to`、新事实 `valid_from`）：`assertions` 有 `occurred_at`
 与 `updated_at`，但没有成对的 `valid_from`/`valid_to`。当前用「退役 + 新行」表达同一件事，
 问「过去」时靠 `occurred_at` 区分。这对字段在本仓库只出现在 `joint_ack_evidence`（共同注意的
