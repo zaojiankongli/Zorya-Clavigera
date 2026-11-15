@@ -482,13 +482,11 @@ class TemporalRitualStore:
         return overview
 
     async def paused_ritual_overview(self) -> list[dict[str, Any]]:
-        """The ones that were set down, so they can be picked up again.
+        """被人放下的那些，好让人再捡回来。
 
-        ritual_overview lists active rituals only, on purpose: one the person set
-        down must stop driving what she asks about (§15). That leaves the row
-        invisible -- and then "set it down" is a one-way door, even though the
-        store can resume it. This is the other half of the read: the rows, with
-        nothing about being due.
+        ritual_overview 只列还在进行的，这一条是有意的：人放下的事必须停止驱动她的
+        追问（temporal-rituals §15）。于是那一行在界面上看不见——「先不做了」成了单向
+        门，尽管存储层能把它恢复。这是读取的另一半：给出那些行，不带任何「到期」信息。
         """
         async with self._engine.connect() as conn:
             rows = (

@@ -68,12 +68,11 @@ NOT_MEASURED_MARKER = re.compile(r"^[A-Z][A-Z0-9_]*_NOT_MEASURED\b")
 
 
 def classify(result: BoundedRun) -> tuple[str, str | None]:
-    """Pass, skip, or fail -- decided by the member's own output and exit code.
+    """判成通过、跳过或失败，依据是成员自己的输出与退出码。
 
-    Two skip shapes are deliberate: a marker ending in _SKIPPED with exit 0
-    (nothing to run) and one ending in _NOT_MEASURED with exit 2 (a tool or an
-    artifact was missing). Both say nothing about the tree, so neither may read
-    as a pass.
+    跳过的两种形状是有意的：以 _SKIPPED 结尾的记号配退出码 0（没有东西要跑），
+    以 _NOT_MEASURED 结尾的记号配退出码 2（缺工具或产物）。两者都没谈及代码树本身，
+    因此都不能读成通过。
     """
 
     lines = [line.strip() for line in (result.stdout or "").splitlines()]

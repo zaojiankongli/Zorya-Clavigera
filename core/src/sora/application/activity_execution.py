@@ -872,19 +872,15 @@ class ActivityStepService:
             return
 
     async def _announce(self, snapshot: StepSnapshot) -> None:
-        """Report one decided terminal state through *every* outlet.
+        """把一个已经定下来的终态经由每一个出口报告出去。
 
-        The broadcast and the reflection candidate are two consumers of the same
-        fact. Routing all terminal paths through here is what keeps the pairing
-        from rotting: three call sites each used to call ``publish`` on their own,
-        so a new outlet would have been wired in one place and silently missing in
-        the other two.
+        广播与反思候选是同一个事实的两个消费者。让所有终态路径都经过这里是保持这一对
+        不腐坏的关键：三个调用点原先各自直接调 ``publish``，新增一个出口时会在其中
+        一处接上、在另外两处静默缺席。
 
-        The candidate is written first, on purpose: a window that reacts to the
-        broadcast (the review queue re-reads its candidates when it sees one)
-        must find a state that already matches the news. Publishing first let
-        that read land before the candidate existed, and measured live, the
-        queue then showed nothing until the next step event.
+        候选先写，这一点是有意的：对广播做出反应的窗口（复查队列看到候选就会重读）
+        必须读到与这条消息一致的状态。先发布曾让那次读发生在候选存在之前，实测下来
+        队列在下一个步事件之前一直是空的。
         """
 
         await self._observe_success(snapshot)

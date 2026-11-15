@@ -1,4 +1,4 @@
-"""Run the registered Sora evaluation suite and emit a JSON report.
+"""运行注册在案的 Sora 评测套件，输出一份 JSON 报告。
 
 运行: cd core && uv run python scripts/eval_all.py
 """
