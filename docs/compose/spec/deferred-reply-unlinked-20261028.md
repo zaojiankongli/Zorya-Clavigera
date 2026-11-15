@@ -1,10 +1,15 @@
 ---
 feature: 延迟回复交付之后，网桥拿不回那句话——量出确切形状
-status: 已确认缺陷（实测）；修复需设计判断（两种方案，改动面不同）
+status: 已确认缺陷（实测）；**已由 P-315 修复**——见 `deferred-reply-linked-20261028.md`
 updated: 2026-10-28
 ---
 
 # P-310 被停车的消息终于被回答了，可网桥拿不到那句回复
+
+> **2026-10-28 已修**：选的是「记录下来的关联」而不是「查询时推断」——加一列
+> `gateway_requests.user_message_id`，交付时由 `deliver_by_user_message()` 翻行并写回
+> `run_id` 与 `assistant_message_id`。实现与负对照见 `deferred-reply-linked-20261028.md`。
+> 本节与 §3、§4 保留为缺陷被发现时的读数与判断过程。
 
 ## 1. 这是产品缺陷，不是测试门
 

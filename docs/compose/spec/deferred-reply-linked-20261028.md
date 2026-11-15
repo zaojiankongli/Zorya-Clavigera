@@ -50,7 +50,9 @@ assistant_message_id)`——按 user message id 找到仍 `deferred` 的行，�
 
 ## 3. 真实装配的顺序问题（这一步才是真正的代价）
 
-`RunController` 在 `app.py:1050` 装配，而 `gateway` 在 `:1455`——**晚 400 行**。
+`RunController` 在启动装配里先建，`gateway` 晚很多（写这一片时是 `app.py:1050` 与 `:1455`；
+2026-11-15 复核时两处已移到 1312 与 1893，`attach_gateway_store` 在 1970——行号会随代码增长漂移，
+稳定的说法是「runs 先建、gateway 后建、挂载在 `ctx.gateway = gateway` 旁边」）。
 原因是 gateway 需要 `ctx`，而 `ctx.runs` 先建。
 
 所以 `gateway_store` 不能只做构造参数。我加了 `runs.attach_gateway_store(...)`，在 gateway
@@ -79,7 +81,8 @@ park -> attach(deferred, user_message_id) -> 交付 -> deliver_by_user_message
 FAILED ::test_a_parked_gateway_claim_learns_the_run_that_answers_it
 ```
 
-恢复后 `69 passed`（`test_gateway.py` + `test_deferred_reply.py`），ruff `All checks passed!`。
+恢复后 `69 passed`（`test_gateway.py` + `test_deferred_reply.py`，当时读数；2026-11-15 复核为
+**79 passed**），ruff `All checks passed!`。
 
 ## 5. 边界
 
