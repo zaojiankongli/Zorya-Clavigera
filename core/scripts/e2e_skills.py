@@ -24,6 +24,7 @@ from pathlib import Path
 
 from sora.scratch import pin_scratch_root_or_force
 from sora.subproc import run_bounded
+from sora.toolchain import find_node
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -47,8 +48,14 @@ def main() -> int:
         print("SKILLS_PANEL_E2E_SKIPPED")
         return 0
 
+    node = find_node()
+    if node is None:
+        print("node is not available; the skills panel journey needs it")
+        print("SKILLS_PANEL_E2E_NOT_MEASURED")
+        return 2
+
     result = run_bounded(
-        ["node", "e2e/_skills-panel.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S
+        [node, "e2e/_skills-panel.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S
     )
     if result.timed_out:
         print(f"skills panel e2e hit its {TIMEOUT_S}s deadline; the tree was stopped")

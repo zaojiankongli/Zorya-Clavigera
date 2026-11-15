@@ -197,6 +197,13 @@ def main() -> int:
     try:
         from sora.store.backup import PENDING_CONVERSION_FILE
         from sora.subproc import run_bounded
+        from sora.toolchain import find_node
+
+        node = find_node()
+        if node is None:
+            print("node is not available; the sealed-window probe needs it")
+            print("SEALED_WINDOW_PROBE_NOT_MEASURED")
+            return 2
 
         paths = prepare(data_dir)
         db, marker = paths.db_path, paths.backups / PENDING_CONVERSION_FILE  # type: ignore[attr-defined]
@@ -206,7 +213,7 @@ def main() -> int:
         # child environment from this process (it takes no env= argument).
         os.environ["PROBE_PASSWORD"] = PASSWORD
         result = run_bounded(
-            ["node", "e2e/sealed-window.probe.mjs", str(data_dir)],
+            [node, "e2e/sealed-window.probe.mjs", str(data_dir)],
             cwd=REPO / "shell",
             timeout_s=TIMEOUT_S,
         )

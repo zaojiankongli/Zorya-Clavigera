@@ -26,6 +26,7 @@ import tempfile
 from pathlib import Path
 
 from sora.scratch import pin_scratch_root_or_force
+from sora.toolchain import find_node
 
 REPO = Path(__file__).resolve().parents[2]
 SHELL = REPO / "shell"
@@ -95,11 +96,15 @@ def main() -> int:
             "(run `pnpm install` in shell/; shell_build needs it too)"
         )
         return 0
+    node = find_node()
+    if node is None:
+        print("PERF_MEMBER_SKIPPED node is not available")
+        return 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         out = Path(tmp)
         built = subprocess.run(
             [
-                "node",
+                node,
                 str(TSC),
                 str(HELPER),
                 "--outDir",
@@ -124,7 +129,7 @@ def main() -> int:
             return 1
         (out / "check.mjs").write_text(CHECKS, encoding="utf-8")
         ran = subprocess.run(
-            ["node", str(out / "check.mjs")],
+            [node, str(out / "check.mjs")],
             capture_output=True,
             text=True,
             check=False,

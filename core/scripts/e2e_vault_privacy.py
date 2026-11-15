@@ -46,6 +46,7 @@ import os
 from pathlib import Path
 
 from sora.subproc import run_bounded
+from sora.toolchain import find_node
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -60,14 +61,14 @@ MODES: tuple[tuple[str, str | None, str], ...] = (
 )
 
 
-def _run_mode(label: str, flag: str | None, marker: str) -> bool:
+def _run_mode(node: str, label: str, flag: str | None, marker: str) -> bool:
     previous = os.environ.get(ENV_FLAG)
     try:
         if flag is None:
             os.environ.pop(ENV_FLAG, None)
         else:
             os.environ[ENV_FLAG] = flag
-        result = run_bounded(["node", "e2e/vault-privacy.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
+        result = run_bounded([node, "e2e/vault-privacy.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
     finally:
         if previous is None:
             os.environ.pop(ENV_FLAG, None)
@@ -106,7 +107,13 @@ def main() -> int:
         print("VAULT_PRIVACY_E2E_SKIPPED")
         return 0
 
-    all_ok = all(_run_mode(label, flag, marker) for label, flag, marker in MODES)
+    node = find_node()
+    if node is None:
+        print("node is not available; the vault journey needs it")
+        print("VAULT_PRIVACY_E2E_NOT_MEASURED")
+        return 2
+
+    all_ok = all(_run_mode(node, label, flag, marker) for label, flag, marker in MODES)
     if not all_ok:
         print("screenshots land in dist/vault-privacy-e2e/")
         print("VAULT_PRIVACY_E2E_FAILED")

@@ -321,6 +321,15 @@ frame-ancestors 'none'`、`Referrer-Policy: no-referrer`、`Cache-Control: no-ca
   `VERDICT: NOT-USABLE` 变成 `VERDICT: USABLE`（`unlocked_from_the_ui = true`、
   `vault_db_row_after_unlock_core = 数据库 已加密`、`chat_round_trip_after_unlock = true`、
   `page_errors = []`，磁盘上 `PLAINTEXT -> ENCRYPTED`）。
+- 顺带把同一类写法收干净：所有 `core/scripts/e2e_*.py` 包装脚本原先都用裸名 `node`
+  起旅程。这台机器上 node 不在 PATH，它们会以 traceback 退出，三种结束标记一个都不打，
+  按标记解析的调用方会误判。现在统一经 `sora.toolchain.find_node()` 解析，找不到就打
+  `..._NOT_MEASURED` 并退 2（`verify_face_shape.py` 按它自己的成员约定打
+  `PERF_MEMBER_SKIPPED`）。`tests/test_e2e_spawn_lookup.py` 钉住这一条，Python 侧的
+  `["node", ...]` 与 shell/e2e 的 `spawn("pnpm"|"node"|"npx")` 都拦，两个方向都做了
+  负对照（改回裸名 → 变红）。实测不带任何 PATH 附加：`e2e_busy.py` →
+  `SHELL_BUSY_E2E_OK`（11 步）、`probe_sealed_window.py` → `SEALED_WINDOW_PROBE_OK`
+  / `VERDICT: USABLE`、`verify_face_shape.py` → `MOOD_FACE_OK`。
 - `SkillsPanel` 已接入管理端：
   `AdminApp` 的 autonomy 分区直接渲染它，数据层是 `admin/useAdminSkills.ts`，走同一条
   bridge（不另开 WS）；浏览器旅程断言列表或空态渲染、待接占位不再出现。

@@ -26,6 +26,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sora.subproc import run_bounded
+from sora.toolchain import find_node
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -45,15 +46,16 @@ def main() -> int:
         print("SHELL_SETTINGS_FORM_E2E_SKIPPED")
         return 0
 
-    try:
-        result = run_bounded(["node", "e2e/settings-form.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
-    except FileNotFoundError:
-        # 前置检查验不了 node 本身：PATH 与装 node_modules 时不同（CI 会话）
-        # 时 Popen 直接抛；没有这里的捕获，脚本以 traceback 退出，三种
-        # 结束标记一个都不打，下游按标记解析的调用方会误判。
-        print("node is not on PATH; cannot run the settings-form journey")
-        print("SHELL_SETTINGS_FORM_E2E_FAILED")
-        return 1
+    # `find_node` 返回的是一份确实存在的可执行文件（PATH、SORA_NODE，或本机
+    # nvm/Program Files 里的 node.exe），所以这里不再需要捕获 Popen 的
+    # FileNotFoundError：找不到就是「没量到」，如实报出来而不是算失败。
+    node = find_node()
+    if node is None:
+        print("node is not available; the settings-form journey needs it")
+        print("SHELL_SETTINGS_FORM_E2E_NOT_MEASURED")
+        return 2
+
+    result = run_bounded([node, "e2e/settings-form.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
     if result.timed_out:
         # 超时是最需要看到「卡在哪一步」的场景：先吐子进程输出再返回。
         output = (result.stdout + result.stderr).strip()

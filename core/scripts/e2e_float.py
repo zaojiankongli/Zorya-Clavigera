@@ -18,6 +18,7 @@ from __future__ import annotations
 from pathlib import Path
 
 from sora.subproc import run_bounded
+from sora.toolchain import find_node
 
 ROOT = Path(__file__).resolve().parents[2]
 SHELL = ROOT / "shell"
@@ -35,7 +36,13 @@ def main() -> int:
         print("SHELL_FLOAT_E2E_SKIPPED")
         return 0
 
-    result = run_bounded(["node", "e2e/float.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
+    node = find_node()
+    if node is None:
+        print("node is not available; the browser journey needs it")
+        print("SHELL_FLOAT_E2E_NOT_MEASURED")
+        return 2
+
+    result = run_bounded([node, "e2e/float.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
     if result.timed_out:
         print(f"float e2e hit its {TIMEOUT_S}s deadline; the whole process tree was stopped")
         print("SHELL_FLOAT_E2E_FAILED")
