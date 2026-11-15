@@ -41,6 +41,16 @@ async def test_thanks_and_complaint_change_trust(rel: SelfRelationshipStore) -> 
     assert r2 < r1
 
 
+async def test_declining_a_suggestion_does_not_lower_trust(rel: SelfRelationshipStore) -> None:
+    """价值政策 §14：拒绝一个建议是「选择」，不是「抱怨」。"""
+
+    before = (await rel.relationship())["trust"]
+    for line in ("算了，下次吧", "这个先不做了", "不用了，谢谢你"):
+        await rel.ingest_user_signal(line)
+        after = (await rel.relationship())["trust"]
+        assert after >= before, f"{line!r} 让 trust 下降了：{before} -> {after}"
+
+
 async def test_boundary_recorded_without_punishment(rel: SelfRelationshipStore) -> None:
     before = (await rel.relationship())["trust"]
     await rel.ingest_user_signal("别叫我阿策")
