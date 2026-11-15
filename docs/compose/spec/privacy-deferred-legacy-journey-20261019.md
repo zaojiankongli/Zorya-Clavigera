@@ -1,6 +1,6 @@
 ---
 feature: privacy-deferred-legacy-journey
-status: 已实现并经真跑（sealed 14 步 + legacy-deferred 6 步，两个机器标记都出现）
+status: 已实现并经真跑（写这一片时 sealed 14 步 + legacy-deferred 6 步；2026-11-15 复跑为 sealed 16 步 + legacy-deferred 6 步，两个机器标记都出现）
 updated: 2026-10-19
 baseline: HEAD ed58ee8 + 本片改动
 ---
@@ -61,6 +61,13 @@ VAULT_PRIVACY_E2E_OK
 ```
 
 截图：`dist/vault-privacy-e2e/privacy-vault-legacy-deferred.png`（以及 sealed 的原有截图）。
+
+### 4.1 复跑（2026-11-15）
+
+`uv run python scripts/e2e_vault_privacy.py` 两个模式全过：**sealed 16 步**（原记录 14，
+之后又补了两步）、**legacy-deferred 6 步**；两个机器标记 `VAULT_PRIVACY_E2E_OK` 与
+`VAULT_PRIVACY_LEGACY_E2E_OK` 都出现。legacy 分支的关键读数与本节一致：
+`deferred=1`、`failed=0`、数据库为明文。
 
 ## 5. 新增静态栅栏
 
