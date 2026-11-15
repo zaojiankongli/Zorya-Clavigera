@@ -164,6 +164,9 @@ def _parse_skill_file(path: Path) -> tuple[str, str] | None:
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError:
+        # 文件读不动时这一项从索引里消失（她自己写坏了也一样）：技能数不多，
+        # 留一条警告才追得到「某个技能为什么不见了」。
+        logger.warning("skill file could not be read: %s", path.name, exc_info=True)
         return None
     name = ""
     description = ""
@@ -193,6 +196,7 @@ def _extract_body(path: Path) -> str:
     try:
         raw = path.read_text(encoding="utf-8")
     except OSError:
+        logger.warning("skill body could not be read: %s", path.name, exc_info=True)
         return ""
     lines = raw.splitlines()
     markers = 0

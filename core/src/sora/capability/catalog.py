@@ -145,6 +145,9 @@ def _module_registers_faces(module_path: Path, registry_attr: str) -> bool:
     try:
         tree = ast.parse(module_path.read_text(encoding="utf-8"))
     except (OSError, SyntaxError):
+        # 读不动或语法坏了，这个模块的面就永远不会注册：工具会像「不存在」一样
+        # 消失，所以这里必须留下文件名。
+        logger.warning("face module could not be parsed: %s", module_path.name, exc_info=True)
         return False
     for node in tree.body:
         if not isinstance(node, ast.Expr) or not isinstance(node.value, ast.Call):
