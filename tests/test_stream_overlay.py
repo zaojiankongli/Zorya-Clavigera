@@ -5,11 +5,10 @@
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
-from node_runtime import find_node
+from node_runtime import find_node, run_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "shell"
@@ -70,13 +69,7 @@ def test_the_subtitle_judgement_behaviour_check() -> None:
     node = find_node()
     if node is None:
         pytest.skip("node is not on PATH; the subtitle check needs it")
-    result = subprocess.run(
-        [node, str(SHELL / "e2e" / "subtitle.test.mjs")],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    result = run_node(node, SHELL / "e2e" / "subtitle.test.mjs", cwd=SHELL, timeout_s=120)
     assert result.returncode == 0, (
         "字幕判定被破坏:\n"
         f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"
@@ -90,13 +83,7 @@ def test_the_emotion_gesture_check() -> None:
     node = find_node()
     if node is None:
         pytest.skip("node is not on PATH; the emotion gesture check needs it")
-    result = subprocess.run(
-        [node, str(SHELL / "e2e" / "emotionMotion.test.mjs")],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    result = run_node(node, SHELL / "e2e" / "emotionMotion.test.mjs", cwd=SHELL, timeout_s=120)
     assert result.returncode == 0, (
         "情绪手势判定被破坏:\n"
         f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"
@@ -128,13 +115,7 @@ def test_the_opener_behaviour_check() -> None:
     node = find_node()
     if node is None:
         pytest.skip("node is not on PATH; the overlay opener check needs it")
-    result = subprocess.run(
-        [node, str(SCRIPT)],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    result = run_node(node, SCRIPT, cwd=SHELL, timeout_s=120)
     assert result.returncode == 0, (
         "推流层窗口判定被破坏:\n"
         f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"

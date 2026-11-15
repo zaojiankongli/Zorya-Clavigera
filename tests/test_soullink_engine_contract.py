@@ -10,11 +10,10 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 from pathlib import Path
 
 import pytest
-from node_runtime import find_node
+from node_runtime import find_node, run_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "shell"
@@ -56,13 +55,7 @@ def test_engine_profile_and_speech_ownership_behaviour() -> None:
         pytest.skip("node is not on PATH; the engine behaviour check needs it")
     assert SCRIPT.exists(), f"{SCRIPT} is the check itself"
 
-    result = subprocess.run(
-        [node, str(SCRIPT)],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
+    result = run_node(node, SCRIPT, cwd=SHELL)
 
     assert result.returncode == 0, (
         "vendored engine 的行为边界被破坏:\n"

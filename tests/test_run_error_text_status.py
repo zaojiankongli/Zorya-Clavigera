@@ -16,11 +16,10 @@ is checked as BEHAVIOUR by `shell/e2e/core-error-text.test.mjs` rather than as s
 
 from __future__ import annotations
 
-import subprocess
 from pathlib import Path
 
 import pytest
-from node_runtime import find_node
+from node_runtime import find_node, run_node
 
 SHELL = Path(__file__).resolve().parent.parent / "shell"
 SCRIPT = SHELL / "e2e" / "core-error-text.test.mjs"
@@ -32,13 +31,7 @@ def test_run_error_sentences_follow_the_http_status() -> None:
         pytest.skip("node is not on PATH; the sentence check needs it")
     assert SCRIPT.exists(), f"{SCRIPT} is the check itself"
 
-    result = subprocess.run(
-        [node, str(SCRIPT)],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=180,
-    )
+    result = run_node(node, SCRIPT, cwd=SHELL)
 
     assert result.returncode == 0, (
         "a run-error sentence sends the user to the wrong place:\n"

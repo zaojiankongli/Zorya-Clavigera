@@ -1,11 +1,10 @@
 from __future__ import annotations
 
 import re
-import subprocess
 from pathlib import Path
 
 import pytest
-from node_runtime import find_node
+from node_runtime import find_node, run_node
 
 ROOT = Path(__file__).resolve().parents[1]
 SHELL = ROOT / "shell"
@@ -114,13 +113,7 @@ def test_the_system_browser_branch_check() -> None:
     node = find_node()
     if node is None:
         pytest.skip("node is not on PATH; the system browser check needs it")
-    result = subprocess.run(
-        [node, str(SHELL / "e2e" / "systemBrowser.test.mjs")],
-        cwd=SHELL,
-        capture_output=True,
-        text=True,
-        timeout=120,
-    )
+    result = run_node(node, SHELL / "e2e" / "systemBrowser.test.mjs", cwd=SHELL, timeout_s=120)
     assert result.returncode == 0, (
         "系统浏览器两条分支被破坏:\n"
         f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"

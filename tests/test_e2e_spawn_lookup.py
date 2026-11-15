@@ -13,6 +13,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "core" / "scripts"
 E2E = ROOT / "shell" / "e2e"
+TESTS = ROOT / "tests"
 
 NODE_LITERAL = re.compile(r"\[\s*[\"']node[\"']\s*,")
 SPAWN_TOOL_LITERAL = re.compile(r"spawn\(\s*[\"'](pnpm|node|npx)[\"']")
@@ -117,6 +118,29 @@ def test_the_packaged_member_separates_unmeasured_from_failed() -> None:
         "全部没量到时不能以 0 退出：那会让「产物被检查过」变成一句空话"
     )
     assert "_NOT_MEASURED" in text, "退出码 2 加 _NOT_MEASURED 要认出来"
+
+
+def test_node_checks_go_through_the_shared_runner() -> None:
+    """跑 node 的测试都经 `run_node`：直接 `subprocess.run(text=True)` 用 gbk 解码。
+
+    这台机器的进程代码页是 gbk，子进程输出里有中文时读取线程抛 UnicodeDecodeError，
+    `stdout` 变成 None，测试自己构造断言消息时再抛 TypeError——真正的原因被盖住。
+    `tests/node_runtime.run_node` 统一按 UTF-8 解码。
+    """
+
+    offenders = []
+    for path in sorted(TESTS.glob("test_*.py")):
+        source = path.read_text(encoding="utf-8")
+        if "subprocess.run(" not in source:
+            continue
+        if not re.search(r"\[\s*node\s*,", source):
+            continue
+        if "run_node(" not in source:
+            offenders.append(path.name)
+    assert not offenders, (
+        "these tests run node without the shared runner (gbk decoding hides the real"
+        f" failure): {offenders}"
+    )
 
 
 def test_journeys_do_not_spawn_bare_tool_names() -> None:
