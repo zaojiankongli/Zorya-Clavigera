@@ -1,6 +1,6 @@
 # R3：两档说话节奏（2026-11-12）
 
-- 状态：**实现完成，验证见 §4 与 §6**。R3 分两片：节奏层（§2–§4）与高频循环（§5–§6）。
+- 状态：**实现完成，验证见 §4 与 §5**。R3 分两片：节奏层（§2–§4）与高频循环（§5–§6）。
 - 上游：`docs/plans/2026-11-12-live-presence-plan.md`（R3）、
   `docs/spec/value-policy-v1.md` §1 与 §10、
   `core/src/sora/persona/initiatives.py` 的阶段上限表。
@@ -47,7 +47,8 @@ stage 的上限退回 5，两档就没有区别。这是一个明确的产品判
 `cd core` 下执行：
 
 - `uv run pytest -q -c pyproject.toml ../tests/test_cadence_policy.py` →
-  **9 passed**。覆盖：companion 在各关系阶段等于阶段表；stage 在同样四个阶段都等于
+  **10 passed**（2026-11-15 复核；六个测试函数，其中「非法构造」按五种情形参数化）。
+  覆盖：companion 在各关系阶段等于阶段表；stage 在同样四个阶段都等于
   自己的上限；stage 的四个数值都大于零且冷却与最小间隔都小于 companion；空值、
   `stagee`、`live` 与全空格都退回 companion；注册表名字唯一；五种非法构造当场
   抛 `ValueError`。
@@ -85,6 +86,14 @@ test_assemble_runtime_ctx_completeness / test_initiative_mode` →
 **68 passed**。CoreContext 契约门要求新属性既被声明又被读取，所以
 `presence_pulse` 一边进 LATE_BOUND 名单，一边在 `autonomy.status` 里读出来。
 
+### 5.1 复核（2026-11-15）
+
+`test_presence_pulse / test_core_context_contract / test_cadence_policy` 复跑 **18 passed**，
+与 §5 的读数一致；`test_cadence_policy.py` 单独复跑为 **10 passed**（§4 已按此更正）。
+`PresencePulse` 的四个判定（`run_in_flight` / `too_soon` / `spoke` / `quiet`）与
+`autonomy.status` 的 `pulse` 一节（档位名 + 四个计数器）都在代码里。§6 原先「高频循环没做」
+那一条已按事实更正。
+
 ### 代码审查
 
 `cadence.py` 走完一轮 `ocr scan`（session `1baf1cbf`）：**0 条评论**。
@@ -100,8 +109,8 @@ test_assemble_runtime_ctx_completeness / test_initiative_mode` →
 - **切换开关只有进程环境变量**：`SORA_CADENCE=stage`。它不在设置页，也不进
   `provider_env` 白名单（那份白名单是 Provider 凭据，不是行为开关）。要让用户在
   界面里切，需要一次设置面板的切片。
-- **高频循环没做**：`poll_interval_s` 与 `min_gap_s` 目前没有任何消费者，它们是给
-  R3b 的循环准备的声明值。这一片只保证两档节奏可被选择、可被断言。
+- **高频循环（R3b）已交付**：`poll_interval_s` 与 `min_gap_s` 由 §5 的 `PresencePulse` 消费；
+  尚未覆盖的部分是「真实 Core 里的长时段读数」，写在下面两条里。
 - **没有真模型读数**：stage 的六十条上限没有在真实长时段里跑过，纯粹是声明值。
 - **R3b 的循环只有单元测试**：`tests/test_presence_pulse.py` 用假时钟与假 runs 验证
   四条判定；它没有在真实 Core 里跑过一整段会话，也没有量过 200 ms 轮询的实际开销。
