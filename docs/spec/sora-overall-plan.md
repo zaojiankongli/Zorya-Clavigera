@@ -4413,6 +4413,17 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-16 收尾（两轴审查与最终树）**：本轮七个提交经 standards/spec 两轴
+平行审查。硬违规全部修复：对比句式、禁用字、单字动词、陈旧声明与失实读数
+（`fb50e92`）；两处重构落地——整曲归档收进 `_put` 的 owner 参数、歌词边界
+归位 `SongPerformance.next_boundary_ms`（补单元测试），壳侧歌曲状态收拢为
+单个对象。适配器识别写入的同形接受为自包含先例。读数：受影响合跑
+**66 passed**、`SHELL_BUILD_OK`（17 bundle）、`SHELL_LINT_OK`；最终完整
+`verify_tree` **VERIFY_TREE_OK 26 gate(s)**（1617.8 s），全量 pytest
+**5459 passed / 9 skipped**。本轮合计九个提交（`5c401f0`…`fb50e92`）。
+仍未做：真模型与首帧时延（外部条件与测量切片）、原生窗口读数（便携包与
+WebView2）、「游戏胜利」情节事件（等对局循环）、感知候选消费点（内容工作）。
+
 **2026-11-16 增量（打包产物上的受监督旅程）**：设置表单与 QQ 配对两条旅程
 接上打包产物。`core_supervisor` 认 `SORA_E2E_CORE_EXE`（`core_exe_from_env`，
 指了却不存在时就地报错，不静默退回源码树），两个启动器打印与 `coreTarget.mjs`
