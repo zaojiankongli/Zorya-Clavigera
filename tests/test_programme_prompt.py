@@ -99,9 +99,9 @@ async def test_the_open_segment_reaches_the_turn_prompt() -> None:
 async def test_the_rest_segment_tells_the_turn_not_to_speak() -> None:
     moment = datetime(2026, 11, 12, 12, 0, tzinfo=UTC)
     clock = FixedClock(moment)
-    # 开场 5 + 主段一 45 + 答疑 20 + 主段二 60 = 130 分钟之后是休息段。
+    # 开场 5 + 主段一 45 + 答疑 20 + 主段二 60 + 歌回 5 = 135 分钟之后是休息段。
     programme = ProgrammeRunner(
-        clock=clock, started_at=moment - timedelta(minutes=131)
+        clock=clock, started_at=moment - timedelta(minutes=136)
     )
 
     system = await _system_prompt_for(programme=programme, clock=clock)

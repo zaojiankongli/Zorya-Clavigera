@@ -330,7 +330,7 @@ class QqBotAdapter:
         SORA_AUDIENCE_MEMORY 明确打开时才写。
         """
 
-        viewers = self.gateway.viewers
+        viewers = getattr(self.gateway, "viewers", None)
         if viewers is None or not getattr(viewers, "enabled", False):
             return
         task = asyncio.create_task(

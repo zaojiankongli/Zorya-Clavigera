@@ -199,7 +199,7 @@ class OneBotAdapter:
         消息走不到这里，「来过几次」与刷了几条无关。
         """
 
-        viewers = self.gateway.viewers
+        viewers = getattr(self.gateway, "viewers", None)
         if viewers is None or not getattr(viewers, "enabled", False):
             return
         task = asyncio.create_task(
