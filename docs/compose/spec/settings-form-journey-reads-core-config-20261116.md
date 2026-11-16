@@ -94,7 +94,19 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
   其余拒收码（`resource_missing` 等）仍只有单测覆盖。
 - **没有量首帧时延**：保存 → 重启 → 新令牌之间只断言「最终换了」，没有断言要多久。
 
-## 5. 顺带修掉的两条红
+## 5. 顺带修掉的三条红
+
+### 5.1 pytest 在树里的期限被自己的运行时间顶穿
+
+第一次跑 `verify_tree.py --fast` 收尾报的是 `VERIFY_TREE_FAIL pytest:timeout`：pytest 在树里
+跑了 **1806 s**，共享期限是 1800 s。这条期限的注释原本按「全树 1374-1791 s、pytest 单项
+903-1195 s」写成 1800 s；套件长到 5400 项之后，pytest 单项已经到了 1806 s。
+
+修法给 pytest 一条自己的期限（`STEP_TIMEOUT_OVERRIDES = {"pytest": 2700}`），
+其余步骤保持更紧的默认——一个真的挂起的门仍然在半小时内报出来。门禁测试跟着补：只允许
+pytest 有这条例外，且它必须比默认大。
+
+### 5.2 两条断言落后于实现
 
 全量 pytest 在接手时是 **2 failed / 5404 passed**，两条都是静态断言落后于实现：
 `tests/test_life_interest_surface.py:63` 与 `tests/test_life_workday_surface.py:51` 仍钉着

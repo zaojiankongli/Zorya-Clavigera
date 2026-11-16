@@ -255,8 +255,7 @@ try {
   // --- 4. 选择器保持它被给的那个选项 -----------------------------------
   const profile = page.locator("select[aria-label='对话档位']").first();
   await profile.selectOption("offline-v1");
-  console.log("DIAG picked=" + JSON.stringify(await profile.inputValue()));
-  console.log("DIAG save-button-disabled=" + JSON.stringify(await page.getByRole("button", { name: /保存并重启/ }).first().isDisabled()));
+  assert.equal(await profile.inputValue(), "offline-v1", "the profile select did not take the choice");
   await saveAndWait(page, async () => readConfig().SORA_MODEL_PROFILE === "offline-v1");
   passed("选择器写的是被选中的那个值", "SORA_MODEL_PROFILE=offline-v1");
 
