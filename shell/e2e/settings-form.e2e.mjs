@@ -41,7 +41,7 @@ if (!DATA_ROOT) {
   console.error("ADMIN_DATA_ROOT is required: the assertions read Core's own config file");
   process.exit(2);
 }
-// SORA_DATA_ROOT=<根> 时 Core 写 <根>/config/provider-env.json；--data-dir 是 <根>/data。
+// SORA_DATA_ROOT=<根> 时 Core 写 <根>/config/provider-env.json；数据目录在 <根>/data。
 const CONFIG_FILE = path.join(DATA_ROOT, "config", "provider-env.json");
 
 const results = [];
@@ -353,6 +353,15 @@ try {
   assert.ok(/个回合/.test(turnsText), "the turns row is not a reading: " + turnsText);
   assert.ok(!turnsText.includes("还没读到"), "diag.get never reported turns: " + turnsText);
   passed("诊断：回合窗口是读数而不是空白", turnsText.slice(0, 80));
+
+  // 汇总行只数个数，清单里才是每个回合的内容。只断汇总行，程序会在一份「页面从未
+  // 渲染过」的载荷上通过。
+  const turnItems = page.locator('[data-testid="diag-turn-list"] li');
+  const turnCount = await turnItems.count();
+  assert.ok(turnCount > 0, "the turn list is empty although the window reports a turn");
+  const firstTurn = (await turnItems.first().innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(firstTurn.includes("阶段"), "a turn line is not a reading: " + firstTurn);
+  passed("诊断：回合清单里是一条可读的回合", firstTurn.slice(0, 90));
 
   const prefixRow = page.locator('[data-testid="diag-prefix"]');
   await prefixRow.waitFor({ timeout: 45000 });

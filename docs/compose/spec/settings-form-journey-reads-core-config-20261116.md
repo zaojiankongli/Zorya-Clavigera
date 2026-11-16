@@ -46,9 +46,9 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
 ## 3. 门禁（实跑）
 
     $ cd core && uv run python scripts/e2e_settings_form.py
-    22 steps
+    23 steps
     SHELL_E2E_OK
-    settings-form e2e passed 22 step(s)
+    settings-form e2e passed 23 step(s)
     SHELL_SETTINGS_FORM_E2E_OK
 
 连跑三次，三次都是 `SHELL_SETTINGS_FORM_E2E_OK`（run1/run2/run3 退出码全 0）。
@@ -79,7 +79,7 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
     Error: the save never reached the config file; see save-failure.json
     SHELL_SETTINGS_FORM_E2E_FAILED
 
-恢复该行、重构建后 22 步全绿。
+恢复该行、重构建后 23 步全绿。
 
 这个负对照第一次**没有变红**，原因是启动器复用 `core/dist/settings-form-e2e` 这个数据根，
 上一趟写下的 `SORA_OPENAI_BASE_URL` 还在文件里，断言被旧值满足。已修：每次运行先

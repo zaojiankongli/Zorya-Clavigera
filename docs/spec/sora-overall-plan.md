@@ -4400,7 +4400,7 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 生成，重启后必变）。诊断那一段（回合窗口、前缀行、坏包与不可用包）搬回同一页的 system 分区，
 内容包在 Core 启动前种下。
 
-读数：`e2e_settings_form.py` **22 步 / SHELL_SETTINGS_FORM_E2E_OK**，连跑三次全过；
+读数：`e2e_settings_form.py` **23 步 / SHELL_SETTINGS_FORM_E2E_OK**，连跑三次全过；
 `e2e_admin.py` 改用共享启动器后 **24 步 / ADMIN_E2E_GATE_OK**；相关静态门禁 84 passed；
 ruff 全范围绿。负对照（`save()` 里丢掉一个字段）第一步保存即红，恢复后全绿。
 `verify_tree.py` 的旅程清单 14 → 15，`CANNOT_RUN_TODAY` 因此清空。
