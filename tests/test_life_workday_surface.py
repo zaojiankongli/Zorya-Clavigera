@@ -43,12 +43,26 @@ def test_saving_sends_the_declared_command() -> None:
     assert "end: draftEnd.value" in card
 
 
-def test_the_shape_check_is_local_but_the_verdict_is_cores() -> None:
+def _save_workday() -> str:
+    """`saveWorkday` 的正文：从签名到下一个 async function。
+
+    断言落在这个函数里，而不是整份卡片：整文件出现一次正确写法时，同一个组件里
+    任何别的错误行都能替这一条作证，于是「Core 的拒绝句子被吞掉」照样绿。
+    """
+
     card = CARD.read_text(encoding="utf-8")
-    assert "draftStart.value >= draftEnd.value" in card, (
+    signature = "async function saveWorkday()"
+    rest = card[card.index(signature) + len(signature) :]
+    following = rest.find("\nasync function ")
+    return rest if following < 0 else rest[:following]
+
+
+def test_the_shape_check_is_local_but_the_verdict_is_cores() -> None:
+    body = _save_workday()
+    assert "draftStart.value >= draftEnd.value" in body, (
         "a reversed workday would be sent to Core for no reason"
     )
-    assert "workdayError.value = String(cause)" in card, (
+    assert "errorSentence(cause)" in body, (
         "Core's own refusal must reach the person, not be swallowed"
     )
 

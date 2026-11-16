@@ -27,6 +27,20 @@ def _card() -> str:
     return CARD.read_text(encoding="utf-8")
 
 
+def _body(card: str, signature: str) -> str:
+    """一个函数的正文：从签名到下一个 async function。
+
+    断言必须落在**这个分支**上。整份文件里出现一次正确写法就通过，会让「另一个
+    函数用了共享句子」替「这个分支也用了」作证——本文件里 `interestError` 有两处
+    写入，旧的整文件断言正是这样被同文件另一处满足的。
+    """
+
+    start = card.index(signature) + len(signature)
+    rest = card[start:]
+    following = rest.find("\nasync function ")
+    return rest if following < 0 else rest[:following]
+
+
 def test_the_card_can_record_an_interest() -> None:
     card = _card()
     assert 'data-testid="life-interest-open"' in card
@@ -58,9 +72,9 @@ def test_the_entrance_is_not_inside_the_conditional_row() -> None:
 
 
 def test_an_empty_label_is_refused_locally_and_cores_words_are_kept() -> None:
-    card = _card()
-    assert "给她记一个具体的词" in card
-    assert "interestError.value = String(cause)" in card, (
+    body = _body(_card(), "async function addInterest()")
+    assert "给她记一个具体的词" in body
+    assert "errorSentence(cause)" in body, (
         "Core refuses an empty label and an unknown kind; its sentence must show"
     )
 

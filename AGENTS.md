@@ -12,6 +12,22 @@
 
 冲突时：产品规格 > 架构约定 > 路线图 > 专题 v1 > 实现切片。
 
+## Agent skills
+
+工程流程按 `C:\Users\饶策\Desktop\matt-skills` 的技能走，三份约定文件在 `docs/agents/`。
+
+### Issue tracker
+
+待办与工单是仓库内的 markdown 文件，位置 `.scratch/<feature>/`。见 `docs/agents/issue-tracker.md`。
+
+### Triage labels
+
+五个默认角色名用作工单文件顶部的 `Status:` 取值。见 `docs/agents/triage-labels.md`。
+
+### Domain docs
+
+单上下文；ADR 在 `docs/spec/companion-architecture-v2.md`，`GLOSSARY.md` 尚未创建。见 `docs/agents/domain.md`。
+
 ## 硬约束
 
 - SQLite 是单机事实库；对象仓只存字节。
