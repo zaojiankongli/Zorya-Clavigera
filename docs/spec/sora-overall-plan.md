@@ -4415,6 +4415,19 @@ SKILLS_PANEL_E2E_OK**；`e2e_qq_pairing.py` **7 步 / restarts=1 / SHELL_E2E_OK*
 详见 [切片记录](../compose/spec/settings-form-journey-reads-core-config-20261116.md)。
 仍未做：打包产物上的设置表单与 QQ 配对旅程、真模型、首帧时延。
 
+**2026-11-16 增量（观众识别接到真实消息入口）**：识别表此前只有 Twitch 一条
+写入路径，且那条路径在生产装配里读不到登记表——网关没有暴露它。本片把
+`LocalChannelGateway.viewers` 做成读 ctx 的属性，三个聊天适配器共用同一条纪律：
+只有真的被接纳才记一次出现（Twitch 与 OneBot 未 @ 群消息看观众池判定，OneBot
+开回合的消息看 `accepted_messages`，官方 QQ 看两层判重之后的接纳点）。OneBot
+入站带上对方自己填的名字（群名片优先），官方 QQ 事件不带昵称则留空。回头观众
+缓存 `returning_pairs` 覆盖 twitch/onebot/qq 三个平台，一个平台读失败只影响
+那个平台；缓存仍只在装配时读一次。读数：`test_viewer_note_wiring.py` **8 passed**、
+`test_viewers.py` **13 passed**、`test_qq_adapter.py` **79 passed**、受影响合跑
+**217 passed**；负对照两条（断掉网关暴露 → 6 条红；绕过入池判定 → 重复消息抬计数）
+恢复后全绿。详见 [切片记录](../compose/spec/viewer-note-production-wiring-20261116.md)。
+仍未做：「欢迎回来」的语料、识别表的保留策略与清理入口、真实平台上的计数读数。
+
 同一轮修掉两条既有红：`test_life_interest_surface.py` 与 `test_life_workday_surface.py`
 仍钉着 `String(cause)`，而 `db27f96` 已把错误行换成 `errorSentence`（前者会打出
 「Error: 」英文前缀）。断言改成钉共享句子，并收紧到出事的那个函数体——原先整份组件里出现

@@ -97,6 +97,14 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+
+def _now_iso() -> str:
+    """当前时刻的 ISO 字符串（带时区）。识别表按它排序与判断「最近」。"""
+
+    from datetime import datetime
+
+    return datetime.now().astimezone().isoformat()
+
 # ---------------------------------------------------------------------------
 # 端点与鉴权方案 —— 已按官方文档确认，见模块 docstring。
 # ``TOKEN_PATH`` 打的是**独立的 token 主机**（``config.token_base``），不是
@@ -196,6 +204,9 @@ class QqBotAdapter:
         self._inflight: dict[tuple[str, str], IncomingMessage] = {}
         # 媒体在途集：同一条事件的两次投递都还在跑时，第二次不再下载。
         self._media_inflight: set[tuple[str, str]] = set()
+        # 写观众识别的后台任务单独一组：收尾时等它们完成而不是取消，
+        # 关闭之后还写一条会让「来过几次」比实际多。
+        self._viewer_tasks: set[asyncio.Task[None]] = set()
         # (conversation_key, message_id) already delivered to QQ. QQ re-pushes
         # events after a gateway resume, and the platform message id is the
         # stable identity: a replay must not produce a second chat bubble even
@@ -287,6 +298,10 @@ class QqBotAdapter:
             task.cancel()
             with suppress(asyncio.CancelledError, Exception):
                 await task
+        pending = list(self._viewer_tasks)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._viewer_tasks.clear()
         client, self._client = self._client, None
         if client is not None:
             with suppress(Exception):
@@ -305,6 +320,32 @@ class QqBotAdapter:
         for message in inflight:
             with suppress(GatewayError, Exception):
                 await self.gateway.cancel(message, self.config.app_id)
+
+    def _spawn_viewer_note(self, *, sender: str) -> None:
+        """观众识别（G7）：只有真的被接纳才记一次出现。
+
+        走到这里的消息已经过了授权、两层判重与形状校验。官方 QQ 的事件
+        不带昵称，display_name 留空——登记表不会用空名抹掉已知的名字。
+        openid 进这张表与进配对候选是同一类身份标识，且同样只在
+        SORA_AUDIENCE_MEMORY 明确打开时才写。
+        """
+
+        viewers = self.gateway.viewers
+        if viewers is None or not getattr(viewers, "enabled", False):
+            return
+        task = asyncio.create_task(
+            self._note_viewer(viewers, sender=sender), name="qq-viewer-note"
+        )
+        self._viewer_tasks.add(task)
+        task.add_done_callback(self._viewer_tasks.discard)
+
+    async def _note_viewer(self, viewers: Any, *, sender: str) -> None:
+        """记一次出现。写库失败只记日志：识别是加分项，不该影响收消息。"""
+
+        try:
+            await viewers.note(platform="qq", sender=sender, now=_now_iso())
+        except Exception:  # noqa: BLE001 - 识别坏了不影响聊天
+            logger.warning("viewer note failed", exc_info=True)
 
     # -- 会话循环 ---------------------------------------------------------
 
@@ -647,6 +688,7 @@ class QqBotAdapter:
             self.duplicate_messages += 1
             self._delivered.move_to_end(key)
             return
+        self._spawn_viewer_note(sender=message.sender_id)
         self._inflight[key] = message
         try:
             answer = await self._answer(message)

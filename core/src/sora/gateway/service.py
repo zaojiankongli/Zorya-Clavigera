@@ -182,6 +182,17 @@ class LocalChannelGateway:
         if config.enabled and not config.error and (not config.token or config.token == ctx.token):
             self.state, self.error = "misconfigured", "invalid_token"
 
+    @property
+    def viewers(self) -> Any:
+        """观众识别（G7）：登记表住在 ctx 上（装配时后绑定），适配器经网关读它。
+
+        用属性而非构造时赋值：sealed boot 一类路径里网关与登记表的先后并不固定，
+        每次读取都拿当下的答案。未装配时返回 None，适配器按「没有识别」处理，
+        一行都不写。
+        """
+
+        return getattr(self.ctx, "viewers", None)
+
     def status(self) -> dict[str, Any]:
         return {
             "enabled": self.config.enabled,

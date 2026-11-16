@@ -118,6 +118,31 @@ def test_a_string_message_is_compatible_with_string_format() -> None:
     assert inbound is not None and inbound.text == "纯文本"
 
 
+def test_the_sender_name_prefers_the_group_card() -> None:
+    inbound = parse_message_event(
+        _event(
+            message_type="group",
+            group_id=999,
+            sender={"user_id": 12345, "card": "群里的小明", "nickname": "小明"},
+        )
+    )
+    assert inbound is not None
+    assert inbound.sender_name == "群里的小明"
+
+
+def test_a_private_sender_name_comes_from_the_nickname() -> None:
+    inbound = parse_message_event(_event(sender={"user_id": 12345, "nickname": " 小明 "}))
+    assert inbound is not None
+    assert inbound.sender_name == "小明"
+
+
+def test_a_dirty_or_absent_sender_name_stays_empty() -> None:
+    for sender in (None, "纯字符串", {"user_id": 12345}, {"nickname": 42}, {"nickname": "   "}):
+        inbound = parse_message_event(_event(sender=sender))
+        assert inbound is not None
+        assert inbound.sender_name == ""
+
+
 def test_dirty_and_empty_events_are_refused_without_raising() -> None:
     assert parse_message_event({}) is None
     assert parse_message_event(_event(post_type="notice")) is None

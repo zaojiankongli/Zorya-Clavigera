@@ -54,6 +54,7 @@ from sora.gateway.config import (
 from sora.gateway.http import GatewayError
 from sora.gateway.service import LocalChannelGateway
 from sora.gateway.store import route_key
+from sora.gateway.viewers import ViewerRegistry
 from sora.ipc import CoreContext
 from sora.ports.model import ModelChunk
 from sora.runtime.runs import RunController
@@ -1873,3 +1874,78 @@ async def test_a_parked_reply_reaches_the_person_when_the_event_is_pushed_again(
         await fake.push(event, seq=1)
         sends = await fake.wait_for_sends(1, timeout=10)
         assert sends[0]["content"] == "我在"
+
+
+# ---------------------------------------------------------------------------
+# G7 -- viewer identification: only a genuinely accepted message is counted.
+# ---------------------------------------------------------------------------
+
+
+async def _settle_viewer_notes(adapter: QqBotAdapter) -> None:
+    pending = list(adapter._viewer_tasks)
+    if pending:
+        await asyncio.gather(*pending, return_exceptions=True)
+
+
+async def test_an_accepted_qq_message_records_the_viewer(setup) -> None:
+    s = setup
+    viewers = ViewerRegistry(s.engine, enabled=True)
+    await viewers.ensure_schema()
+    s.ctx.viewers = viewers
+    async with QqFakeServer() as fake:
+        adapter = await _attach_live(s, fake)
+        event = c2c_event(message_id="qq-viewer-1", openid=OPENID, content="你好")
+        await fake.push(event, seq=1)
+        await fake.wait_for_sends(1)
+        await _settle_viewer_notes(adapter)
+        viewer = await viewers.known(platform="qq", sender=OPENID)
+        assert viewer is not None
+        assert viewer.seen_count == 1
+        # 平台重推同一条事件：判重挡下，「来过几次」不上去。
+        await fake.push(event, seq=1)
+        await _wait_for(lambda: adapter.duplicate_messages >= 1, 10)
+        await _settle_viewer_notes(adapter)
+        viewer = await viewers.known(platform="qq", sender=OPENID)
+        assert viewer is not None
+        assert viewer.seen_count == 1
+
+
+async def test_an_unauthorized_qq_sender_is_not_recorded(setup) -> None:
+    s = setup
+    viewers = ViewerRegistry(s.engine, enabled=True)
+    await viewers.ensure_schema()
+    s.ctx.viewers = viewers
+    async with QqFakeServer() as fake:
+        adapter = await _attach_live(s, fake)
+        await fake.push(
+            c2c_event(message_id="qq-viewer-2", openid="stranger-openid", content="你好"),
+            seq=1,
+        )
+        await _wait_for(lambda: adapter.rejected_messages >= 1, 10)
+        await _settle_viewer_notes(adapter)
+        assert await viewers.known(platform="qq", sender="stranger-openid") is None
+        async with s.engine.connect() as conn:
+            rows = (
+                await conn.execute(text("SELECT COUNT(*) FROM audience_identities"))
+            ).scalar_one()
+        assert rows == 0
+
+
+async def test_a_disabled_registry_writes_nothing_on_qq(setup) -> None:
+    s = setup
+    viewers = ViewerRegistry(s.engine, enabled=False)
+    await viewers.ensure_schema()
+    s.ctx.viewers = viewers
+    async with QqFakeServer() as fake:
+        adapter = await _attach_live(s, fake)
+        await fake.push(
+            c2c_event(message_id="qq-viewer-3", openid=OPENID, content="你好"), seq=1
+        )
+        await fake.wait_for_sends(1)
+        await _settle_viewer_notes(adapter)
+        assert await viewers.count(platform="qq") == 0
+        async with s.engine.connect() as conn:
+            rows = (
+                await conn.execute(text("SELECT COUNT(*) FROM audience_identities"))
+            ).scalar_one()
+        assert rows == 0

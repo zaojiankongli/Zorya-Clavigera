@@ -97,7 +97,11 @@ from sora.gateway.adapters.desktop_executor import (
 )
 from sora.gateway.adapters.link_peer import LinkBridge, LinkConfig
 from sora.gateway.config import QqBotConfig
-from sora.gateway.viewers import ViewerRegistry, audience_memory_enabled
+from sora.gateway.viewers import (
+    ViewerRegistry,
+    audience_memory_enabled,
+    returning_pairs,
+)
 from sora.health import HealthBoard
 from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
@@ -1923,15 +1927,7 @@ async def assemble_runtime(
         """把最近来过的观众读进内存。关着识别时清空。"""
 
         _known_viewers.clear()
-        if not viewers.enabled:
-            return
-        try:
-            recent = await viewers.recent(platform="twitch")
-        except Exception:  # noqa: BLE001 - 识别坏了不影响回答
-            logger.warning("viewer refresh failed", exc_info=True)
-            return
-        for item in recent:
-            _known_viewers.add((item.platform, item.sender))
+        _known_viewers.update(await returning_pairs(viewers))
 
     def _returning_viewer(platform: str, sender: str) -> bool:
         return (platform, sender) in _known_viewers

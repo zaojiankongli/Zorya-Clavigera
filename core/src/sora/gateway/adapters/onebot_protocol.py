@@ -54,6 +54,8 @@ class OneBotInbound:
     kind: Literal["private", "group"]
     #: 群里这条消息是否 @ 到了 self_id（或 @全体）；私聊恒为真。
     at_self: bool
+    #: 对方自己填的名字：群名片优先，其次昵称。观众识别用它回答「怎么称呼」。
+    sender_name: str = ""
     #: 图片 URL 失效时可用于 get_image 重试的 (url, file_token) 关联。
     image_fallbacks: tuple[tuple[str, str], ...] = ()
 
@@ -296,8 +298,25 @@ def parse_message_event(
         media_sources=tuple(media),
         kind=kind,
         at_self=at_self,
+        sender_name=_sender_name(sender_raw, kind),
         image_fallbacks=tuple(fallbacks),
     )
+
+
+def _sender_name(sender_raw: Any, kind: str) -> str:
+    """对方自己填的名字。群里名片优先于昵称；脏形状与缺席一律空串。
+
+    长度与空白的归一由观众登记表做（它有自己的上限），这里只认形状。
+    """
+
+    if not isinstance(sender_raw, Mapping):
+        return ""
+    keys = ("card", "nickname") if kind == "group" else ("nickname",)
+    for key in keys:
+        value = sender_raw.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return ""
 
 
 def is_api_response(payload: Mapping[str, Any]) -> bool:

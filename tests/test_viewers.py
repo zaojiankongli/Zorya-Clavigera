@@ -11,6 +11,7 @@ from sora.gateway.viewers import (
     MAX_DISPLAY_NAME_CHARS,
     ViewerRegistry,
     audience_memory_enabled,
+    returning_pairs,
 )
 from sora.store import apply_migrations, create_engine, dispose_engine
 
@@ -130,3 +131,30 @@ async def test_status_only_reports_whether_it_is_on(engine) -> None:
     on = ViewerRegistry(engine, enabled=True)
     assert off.status() == {"enabled": False}
     assert on.status() == {"enabled": True}
+
+
+async def test_returning_pairs_cover_every_wired_platform(engine) -> None:
+    registry = await _registry(engine, enabled=True)
+    await registry.note(platform="twitch", sender="alice", now="t1")
+    await registry.note(platform="onebot", sender="12345", now="t1")
+    await registry.note(platform="qq", sender="owner-openid", now="t1")
+    pairs = await returning_pairs(registry)
+    assert pairs == {
+        ("twitch", "alice"),
+        ("onebot", "12345"),
+        ("qq", "owner-openid"),
+    }
+
+
+async def test_returning_pairs_are_empty_when_disabled(engine) -> None:
+    registry = await _registry(engine, enabled=False)
+    assert await returning_pairs(registry) == set()
+
+
+async def test_a_broken_read_returns_an_empty_set_without_raising(engine) -> None:
+    registry = await _registry(engine, enabled=True)
+    await registry.note(platform="twitch", sender="alice", now="t1")
+    # 真实的损坏状态：表不在了，读必然抛错。缓存应当空手而归，不掀翻调用方。
+    async with engine.begin() as conn:
+        await conn.execute(text("DROP TABLE audience_identities"))
+    assert await returning_pairs(registry) == set()

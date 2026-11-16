@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 from collections import OrderedDict
 from typing import Any
@@ -47,6 +48,16 @@ DEFAULT_RESEND_INTERVAL_S = 0.15
 DEFAULT_IMAGE_ACTION_TIMEOUT_S = 3.0
 #: 已回复过的事件键有界保留，防平台重推造成第二条气泡。
 DELIVERED_LIMIT = 4096
+
+logger = logging.getLogger(__name__)
+
+
+def _now_iso() -> str:
+    """当前时刻的 ISO 字符串（带时区）。识别表按它排序与判断「最近」。"""
+
+    from datetime import datetime
+
+    return datetime.now().astimezone().isoformat()
 
 
 class OneBotAdapter:
@@ -100,6 +111,9 @@ class OneBotAdapter:
         self._media_inflight: set[tuple[str, str]] = set()
         # 超时/回包后的派发是后台任务，保留强引用直到完成。
         self._background_tasks: set[Any] = set()
+        # 写观众识别的后台任务单独一组：收尾时等它们完成而不是取消，
+        # 关闭之后还写一条会让「来过几次」比实际多。
+        self._viewer_tasks: set[asyncio.Task[None]] = set()
         self._image_action_timeout_s = DEFAULT_IMAGE_ACTION_TIMEOUT_S
         self.image_actions_sent = 0
         self.image_actions_resolved = 0
@@ -167,11 +181,48 @@ class OneBotAdapter:
         for task in self._background_tasks:
             task.cancel()
         self._background_tasks.clear()
+        pending = list(self._viewer_tasks)
+        if pending:
+            await asyncio.gather(*pending, return_exceptions=True)
+        self._viewer_tasks.clear()
         self.state = "stopped"
 
     def mark_unavailable(self, error: str) -> None:
         self.state = "unavailable"
         self.last_error = error
+
+    def _spawn_viewer_note(self, *, sender: str, display_name: str) -> None:
+        """观众识别（G7）：只有真的被接纳才记一次出现。
+
+        两个接纳点共用这一条纪律：进观众池被接纳（群里没提到她的话），
+        或开回合被接纳（私聊与 @ 到她的话）。去重、限速、白名单挡下的
+        消息走不到这里，「来过几次」与刷了几条无关。
+        """
+
+        viewers = self.gateway.viewers
+        if viewers is None or not getattr(viewers, "enabled", False):
+            return
+        task = asyncio.create_task(
+            self._note_viewer(viewers, sender=sender, display_name=display_name),
+            name="onebot-viewer-note",
+        )
+        self._viewer_tasks.add(task)
+        task.add_done_callback(self._viewer_tasks.discard)
+
+    async def _note_viewer(
+        self, viewers: Any, *, sender: str, display_name: str
+    ) -> None:
+        """记一次出现。写库失败只记日志：识别是加分项，不该影响收消息。"""
+
+        try:
+            await viewers.note(
+                platform="onebot",
+                sender=sender,
+                display_name=display_name,
+                now=_now_iso(),
+            )
+        except Exception:  # noqa: BLE001 - 识别坏了不影响聊天
+            logger.warning("viewer note failed", exc_info=True)
 
     # -- 连接 -------------------------------------------------------------
 
@@ -525,12 +576,16 @@ class OneBotAdapter:
             self.rejected_messages += 1
             audience = getattr(self.gateway, "audience", None)
             if audience is not None:
-                audience.ingest(
+                verdict = audience.ingest(
                     platform="onebot",
                     room=inbound.conversation_key,
                     sender=inbound.sender_id,
                     text=inbound.text,
                 )
+                if verdict == "accepted":
+                    self._spawn_viewer_note(
+                        sender=inbound.sender_id, display_name=inbound.sender_name
+                    )
             return
         key = (inbound.conversation_key, inbound.message_id)
         if key in self._delivered:
@@ -597,6 +652,9 @@ class OneBotAdapter:
             self.rejected_messages += 1
             return
         self.accepted_messages += 1
+        self._spawn_viewer_note(
+            sender=inbound.sender_id, display_name=inbound.sender_name
+        )
         # 群消息不覆盖私聊目标：主动开口只找最近跟她私聊过的人。
         if inbound.kind == "private":
             self._sessions[websocket] = inbound.sender_id

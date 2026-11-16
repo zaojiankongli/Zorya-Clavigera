@@ -165,3 +165,29 @@ def _viewer(row: Any) -> KnownViewer | None:
         last_seen_at=str(row["last_seen_at"]),
         seen_count=int(row["seen_count"] or 0),
     )
+
+
+#: 回头观众缓存覆盖的平台。池的候选判定是同步的，答案由装配层读库后喂进去。
+RETURNING_PLATFORMS: tuple[str, ...] = ("twitch", "onebot", "qq")
+
+
+async def returning_pairs(
+    viewers: Any, *, platforms: tuple[str, ...] = RETURNING_PLATFORMS
+) -> set[tuple[str, str]]:
+    """最近来过的观众，读成 (平台, 发送者) 的集合。关着识别时是空集。
+
+    一个平台读失败只影响那个平台：识别是加分项，不该影响回答观众。
+    """
+
+    pairs: set[tuple[str, str]] = set()
+    if not getattr(viewers, "enabled", False):
+        return pairs
+    for platform in platforms:
+        try:
+            recent = await viewers.recent(platform=platform)
+        except Exception:  # noqa: BLE001 - 识别坏了不影响回答
+            logger.warning("viewer refresh failed for %s", platform, exc_info=True)
+            continue
+        for item in recent:
+            pairs.add((item.platform, item.sender))
+    return pairs
