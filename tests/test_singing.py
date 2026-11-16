@@ -158,3 +158,14 @@ def test_the_end_holds_a_grace_after_the_last_line() -> None:
 
     performance = SongPerformance(_song(), started_ms=0)
     assert performance.finished_at() == 8000 + LINE_GRACE_MS
+
+
+def test_the_next_boundary_is_the_next_line_or_the_end() -> None:
+    """驱动问边界，不自己翻歌词表：下一行起点，没有下一行就是整曲结束。"""
+
+    performance = SongPerformance(_song(), started_ms=0)
+    assert performance.next_boundary_ms(0) == 4000
+    assert performance.next_boundary_ms(3999) == 4000
+    assert performance.next_boundary_ms(4000) == 8000
+    assert performance.next_boundary_ms(8000) == 8000 + LINE_GRACE_MS
+    assert performance.next_boundary_ms(99999) == 8000 + LINE_GRACE_MS

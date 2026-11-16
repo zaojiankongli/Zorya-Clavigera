@@ -208,37 +208,35 @@ class _UtteranceAssetSink:
     ) -> dict | None:
         """整曲歌声字节的归档（G4）：引用以歌曲为名登记。
 
-        与话语字节同一套对象仓与加密；所有者是 song 而非 message——
-        引用簿记与按引用回收由此指向正确的主人。
+        与话语字节同一套对象仓与加密；所有者登记为 song，引用簿记与
+        按引用回收由此指向正确的主人。
         """
 
+        return await self._put(
+            data,
+            media_type=media_type,
+            purpose="song_render",
+            owner_type="song",
+            owner_id=song_id,
+        )
+
+    async def _put(
+        self,
+        data: bytes,
+        *,
+        media_type: str,
+        purpose: str,
+        owner_type: str = "message",
+        owner_id: str = "utterance",
+    ) -> dict | None:
         from sora.store.objects import ObjectStoreError
 
         try:
             ref = await self._local().put_bytes(
                 data,
                 media_type=media_type,
-                owner_type="song",
-                owner_id=song_id,
-                purpose="song_render",
-            )
-        except ObjectStoreError:
-            return None
-        return {
-            "asset_id": ref.asset_id,
-            "object_key": ref.object_key,
-            "media_type": ref.media_type,
-        }
-
-    async def _put(self, data: bytes, *, media_type: str, purpose: str) -> dict | None:
-        from sora.store.objects import ObjectStoreError
-
-        try:
-            ref = await self._local().put_bytes(
-                data,
-                media_type=media_type,
-                owner_type="message",
-                owner_id="utterance",
+                owner_type=owner_type,
+                owner_id=owner_id,
                 purpose=purpose,
             )
         except ObjectStoreError:

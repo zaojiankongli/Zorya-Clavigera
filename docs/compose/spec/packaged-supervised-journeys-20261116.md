@@ -58,7 +58,7 @@ admin 旅程的启动器不读开关，它的排除理由保持原样。
 - `SORA_E2E_CORE_EXE=dist/sora-core/sora-core.exe` 下
   `e2e_settings_form.py` → **23 步 / SHELL_SETTINGS_FORM_E2E_OK**；
   `e2e_qq_pairing.py` → **7 步 / restarts=1 / SHELL_E2E_OK**。
-  两条都打印 `E2E_TARGET packaged=True`。
+  两条都打印 `E2E_TARGET packaged=<产物路径>`。
 - 负对照三条：① 开关指向不存在的文件 → 启动器 FileNotFoundError、退出 1，
   不退回源码树；② 启动器去掉 `core_exe_from_env()` 调用 → 成员门禁红；
   ③ 产物不带 `admin-dist` 时 `/admin` 404（修复前的实测，core.log 为证）。

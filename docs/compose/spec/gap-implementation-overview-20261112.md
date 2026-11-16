@@ -15,7 +15,7 @@
 | G1 执行器与感知 | `desktop-executor-channel-20261112.md`、`game-agent-20261112.md` | `test_desktop_executor_channel.py` 11、`test_perception.py` 15、`test_perception_producer.py` 5、`test_game_agent.py` 12 |
 | G3 弹幕接入 | `audience-channels-g3-20261112.md` | `test_twitch_chat.py` 21 |
 | G7 观众记忆 | `viewer-memory-g7-20261112.md`、`viewer-note-production-wiring-20261116.md`、`live-story-driver-20261116.md` | `test_viewers.py` 13、`test_viewer_weighting.py` 6、`test_live_story.py` 9、`test_viewer_note_wiring.py` 8、`test_live_story_driver.py` 9 |
-| G5 推流管线 | `broadcast-g5-20261112.md` | `test_broadcast.py` 19、`test_broadcast_sync.py` 7、`test_broadcast_alerts.py` 10、`test_stream_overlay.py`（含字幕） |
+| G5 推流管线 | `broadcast-g5-20261112.md` | `test_broadcast.py` 23、`test_broadcast_sync.py` 7、`test_broadcast_alerts.py` 12、`test_stream_overlay.py` 12（含字幕与歌词） |
 | G8 形象表现力 | `presentation-g8-20261112.md` | `test_mood_to_emotion.py` 25、`shell/e2e/moodFace.test.mjs` |
 | G4 唱歌 | `singing-g4-20261112.md`、`song-driver-and-lyric-events-20261116.md` | `test_singing.py` 15、`test_song_driver.py` 14 |
 | G10 多角色联动 | `link-peer-g10-20261112.md` | `test_link_peer.py` 12 |
@@ -26,6 +26,8 @@
 cd core; uv run pytest -q
 4975 passed, 10 skipped, 2 warnings in 1141.05s (0:19:01)
 ```
+
+（2026-11-12 当轮读数；当前全量读数在路线图 §12 维护。）
 
 同轮的其余门禁：`ruff check src ../tests scripts` → All checks passed；
 `doc_claims.py` → DOC_CLAIMS_OK（65 个迁移项）；`shell_lint.py` → SHELL_LINT_OK；

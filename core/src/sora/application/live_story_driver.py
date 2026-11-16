@@ -36,7 +36,7 @@ class LiveStoryDriver:
         self._seen: dict[str, None] = {}
 
     async def step(self, *, now: datetime) -> dict[str, Any]:
-        """一次推进。写不进去由 LiveStory 计数，这里不抛。"""
+        """一次推进。写不进去由 LiveStory 计数，这里不抛出异常。"""
 
         view = self._programme.current(now)
         iso = now.astimezone().isoformat()

@@ -1301,12 +1301,9 @@ const recentStepsError = ref("");
   }
   // G4: 歌曲段的歌词行与整曲音频累加器。叠图层字幕优先显示歌词；整曲的
   // base64 文本按 sequence 拼回整段，is_final 后包成单个 WAV 段播放——
-  // 逐帧独立播放会在曲内留下段间空隙。她开口说话时歌曲让位（songInterrupted）。
+  // 逐帧独立播放会在曲内留下段间空隙。她开口说话时歌曲让位（songAudio.interrupted）。
   const songLyric = ref<{ text: string; songId: string; endedAt: number | null } | null>(null);
-  let songAudioSongId = "";
-  let songAudioChunks: string[] = [];
-  let songAudioRate = 24000;
-  let songInterrupted = false;
+  const songAudio = { songId: "", chunks: [] as string[], rate: 24000, interrupted: false };
   const spoken = new Set<string>();
   // Barge-in token: bumped whenever a new queue starts or playback stops;
   // a stale queue checks it between segments and yields (11.7).
@@ -1778,8 +1775,8 @@ const recentStepsError = ref("");
       // generation token, and a barge-in drops the whole queue.
       // 她开口了：歌曲让位。播放在下面清队列，歌词字幕在这里收尾——
       // 所有权门之前判定，叠加层那扇窗同样看得到这次让位。
-      if (!songInterrupted && typeof p.run_id === "string" && p.run_id) {
-        songInterrupted = true;
+      if (!songAudio.interrupted && typeof p.run_id === "string" && p.run_id) {
+        songAudio.interrupted = true;
         if (songLyric.value) songLyric.value = { ...songLyric.value, endedAt: Date.now() };
       }
       if (!isVoiceOwner() || voiceMuted.value) return;
@@ -1802,37 +1799,37 @@ const recentStepsError = ref("");
     } else if (reply.type === "song.start") {
       // G4: 新的一首。清掉上一首的累加器与歌词行；所有者窗清播放队列，
       // 整曲作为单个段播放。
-      songAudioSongId = typeof p.song_id === "string" ? p.song_id : "";
-      songAudioChunks = [];
-      songAudioRate = typeof p.sample_rate === "number" ? p.sample_rate : 24000;
-      songInterrupted = false;
+      songAudio.songId = typeof p.song_id === "string" ? p.song_id : "";
+      songAudio.chunks = [];
+      songAudio.rate = typeof p.sample_rate === "number" ? p.sample_rate : 24000;
+      songAudio.interrupted = false;
       songLyric.value = null;
       if (isVoiceOwner()) clearUtterances();
     } else if (reply.type === "song.audio") {
-      if (songInterrupted) return;
+      if (songAudio.interrupted) return;
       const songId = typeof p.song_id === "string" ? p.song_id : "";
-      if (!songId || songId !== songAudioSongId) return;
+      if (!songId || songId !== songAudio.songId) return;
       const audio = typeof p.audio_base64 === "string" ? p.audio_base64 : "";
-      if (audio) songAudioChunks.push(audio);
+      if (audio) songAudio.chunks.push(audio);
       if (p.is_final === true) {
-        const joined = songAudioChunks.join("");
-        songAudioChunks = [];
-        if (joined && isVoiceOwner() && !voiceMuted.value) void appendUtterance(joined, songAudioRate);
+        const joined = songAudio.chunks.join("");
+        songAudio.chunks = [];
+        if (joined && isVoiceOwner() && !voiceMuted.value) void appendUtterance(joined, songAudio.rate);
       }
     } else if (reply.type === "song.lyric") {
-      if (songInterrupted) return;
+      if (songAudio.interrupted) return;
       const songId = typeof p.song_id === "string" ? p.song_id : "";
       const text = typeof p.text === "string" ? p.text : "";
-      if (!songId || !text || songId !== songAudioSongId) return;
+      if (!songId || !text || songId !== songAudio.songId) return;
       songLyric.value = { text, songId, endedAt: null };
     } else if (reply.type === "song.end") {
       const songId = typeof p.song_id === "string" ? p.song_id : "";
       if (songLyric.value && songLyric.value.songId === songId) {
         songLyric.value = { ...songLyric.value, endedAt: Date.now() };
       }
-      songAudioChunks = [];
+      songAudio.chunks = [];
       if (p.reason !== "finished") {
-        songInterrupted = true;
+        songAudio.interrupted = true;
         if (isVoiceOwner()) stopSpeaking();
       }
     } else if (reply.type === "voice.state" && !reply.reply_to && (p as Record<string, unknown>).omni) {

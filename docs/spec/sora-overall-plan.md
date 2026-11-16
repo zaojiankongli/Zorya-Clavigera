@@ -4439,7 +4439,7 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 加 `song_driver` 卡片。读数：`test_song_driver.py` **14 passed**、
 `test_stream_overlay.py` **12 passed**（含 LYRIC_OK 行为检查）、
 `test_protocol_surface.py` **2 passed**、`PROTOCOL_DRIFT_OK`、节目单与浸透合跑
-**18 passed**、`SHELL_BUILD_OK`（17 bundle）、`SHELL_LINT_OK`；负对照三条
+**20 passed**、`SHELL_BUILD_OK`（17 bundle）、`SHELL_LINT_OK`；负对照三条
 （歌词永不撤、去掉尝试登记、逐帧带补位编码）恢复后全绿。
 详见 [切片记录](../compose/spec/song-driver-and-lyric-events-20261116.md)。
 仍未做：真实歌声合成适配器、伴奏混音、真机音画同步读数、点歌入口；song 段里
@@ -4448,7 +4448,7 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 同日收尾读数：完整 `verify_tree` **VERIFY_TREE_OK 26 gate(s)**（1642.6 s，
 最慢 pytest 1217.6 s），全量 pytest **5454 passed / 9 skipped**。第一趟全量
 暴露四处窄范围未覆盖的失败（网关替身没有 viewers 属性、入池替身缺
-sender_name、节目单提示词测试的休息段偏移落进歌回段），修复见 `b8721da`
+sender_name、节目单提示词测试的休息段偏移进入歌回段），修复见 `b8721da`
 （适配器经 getattr 容忍未接识别的网关，与 Twitch 同形），干净树复跑全绿。
 本轮五个提交：`5c401f0` 观众识别生产接线、`851171e` 播出接线守卫、
 `cf76036` 直播情节驱动与警报时间基准、`b4104f6` 歌曲段驱动与歌词事件、

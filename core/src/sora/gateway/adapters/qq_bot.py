@@ -204,7 +204,7 @@ class QqBotAdapter:
         self._inflight: dict[tuple[str, str], IncomingMessage] = {}
         # 媒体在途集：同一条事件的两次投递都还在跑时，第二次不再下载。
         self._media_inflight: set[tuple[str, str]] = set()
-        # 写观众识别的后台任务单独一组：收尾时等它们完成而不是取消，
+        # 写观众识别的后台任务单独一组：收尾时等它们全部完成，
         # 关闭之后还写一条会让「来过几次」比实际多。
         self._viewer_tasks: set[asyncio.Task[None]] = set()
         # (conversation_key, message_id) already delivered to QQ. QQ re-pushes

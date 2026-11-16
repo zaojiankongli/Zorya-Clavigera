@@ -93,7 +93,7 @@ schema 与 TS 联合；未声明的类型在信封边界被拒）。
 - `uv run pytest -q -c pyproject.toml ../tests/test_protocol_surface.py` →
   **2 passed**（四个新事件名已声明，TS 联合覆盖）。
 - 节目单与浸透合跑（test_programme / test_programme_break /
-  test_soak_invariants）→ **18 passed**；歌声端口与曲库
+  test_soak_invariants）→ **20 passed**；歌声端口与曲库
   `test_singing.py` **15 passed** 不变。
 - `uv run python scripts/shell_build.py` → **SHELL_BUILD_OK**（17 个 bundle）；
   `uv run python scripts/shell_lint.py` → **SHELL_LINT_OK**；

@@ -111,7 +111,7 @@ class OneBotAdapter:
         self._media_inflight: set[tuple[str, str]] = set()
         # 超时/回包后的派发是后台任务，保留强引用直到完成。
         self._background_tasks: set[Any] = set()
-        # 写观众识别的后台任务单独一组：收尾时等它们完成而不是取消，
+        # 写观众识别的后台任务单独一组：收尾时等它们全部完成，
         # 关闭之后还写一条会让「来过几次」比实际多。
         self._viewer_tasks: set[asyncio.Task[None]] = set()
         self._image_action_timeout_s = DEFAULT_IMAGE_ACTION_TIMEOUT_S

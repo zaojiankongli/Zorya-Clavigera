@@ -161,3 +161,14 @@ class SongPerformance:
         """整曲结束的时刻（相对开始）：最后一行起点加一个宽限。"""
 
         return self._song.lines[-1].start_ms + LINE_GRACE_MS
+
+    def next_boundary_ms(self, elapsed_ms: int) -> int:
+        """下一次该换显示的时刻：下一行的起点；没有下一行就是整曲结束。
+
+        时间轴住在这里，驱动只问边界，不自己翻歌词表。
+        """
+
+        for line in self._song.lines:
+            if line.start_ms > elapsed_ms:
+                return line.start_ms
+        return self.finished_at()

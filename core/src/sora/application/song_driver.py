@@ -194,11 +194,7 @@ class SongDriver:
                         "start_ms": line.start_ms,
                     },
                 )
-            next_ms = finish_ms
-            for candidate in song.lines:
-                if candidate.start_ms > elapsed:
-                    next_ms = candidate.start_ms
-                    break
+            next_ms = performance.next_boundary_ms(elapsed)
             delay = (next_ms - elapsed) / 1000.0
             if delay > 0:
                 await self._sleep(delay)

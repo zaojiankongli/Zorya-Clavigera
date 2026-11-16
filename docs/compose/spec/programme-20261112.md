@@ -85,7 +85,7 @@ companion 节奏下它是 `None`——陪伴没有节目单，也不需要。`au
 
 `test_programme.py` 复跑 **14 passed**、`test_programme_break.py` **2 passed**（两文件共 16）。
 规则表五类（含新增的 `song`）、`MappingProxyType` 只读视图、`STAGE_PROGRAMME` 的 140 分钟
-五段结构、`SILENCE_REASONS` 里的 `programme_break` 都与代码一致。
+五段结构、`SILENCE_REASONS` 里的 `programme_break` 都与当时的代码一致。
 
 ### 6.2 歌回段加入默认节目单（2026-11-16）
 
