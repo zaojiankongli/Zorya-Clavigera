@@ -45,6 +45,15 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
 
 ## 3. 门禁（实跑）
 
+完整树：
+
+    $ cd core && uv run python scripts/verify_tree.py
+    ...
+    tree time: 1780.4s for 26 step(s); slowest: pytest 1286.1s, eval_all 137.7s
+    VERIFY_TREE_OK 26 gate(s)
+
+全量：**5406 passed / 9 skipped / 2 warnings**（944 s 与 1452 s 两次）。
+
     $ cd core && uv run python scripts/e2e_settings_form.py
     23 steps
     SHELL_E2E_OK

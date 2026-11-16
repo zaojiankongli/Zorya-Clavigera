@@ -4400,12 +4400,20 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 生成，重启后必变）。诊断那一段（回合窗口、前缀行、坏包与不可用包）搬回同一页的 system 分区，
 内容包在 Core 启动前种下。
 
+同一轮还发现另外两条旅程停在同一个原因上：`d0e0a3b`（2026-11-14）把主窗导航收成两项
+之后，`e2e_skills` 与 `e2e_qq_pairing` 仍在主窗里找「她会的」与「连接|渠道」。两条都改成
+打开管理端那一页（技能：`admin.html` + 「她的自主」分区，替身里补一条 `/admin/session`
+的会话应答；QQ：`/admin#channels`，采纳写下的配置读磁盘核对，「采纳必须重启」由一次真实的
+`POST /admin/restart` 观察），QQ 启动器改用共享的 `core_supervisor` 并从打包成员里移出。
+
 读数：`e2e_settings_form.py` **23 步 / SHELL_SETTINGS_FORM_E2E_OK**，连跑三次全过；
-`e2e_admin.py` 改用共享启动器后 **24 步 / ADMIN_E2E_GATE_OK**；相关静态门禁 84 passed；
-ruff 全范围绿。负对照（`save()` 里丢掉一个字段）第一步保存即红，恢复后全绿。
-`verify_tree.py` 的旅程清单 14 → 15，`CANNOT_RUN_TODAY` 因此清空。
+`e2e_admin.py` 改用共享启动器后 **24 步 / ADMIN_E2E_GATE_OK**；`e2e_skills.py` **40 步 /
+SKILLS_PANEL_E2E_OK**；`e2e_qq_pairing.py` **7 步 / restarts=1 / SHELL_E2E_OK**；
+全量 pytest **5406 passed / 9 skipped**；完整 `verify_tree` **VERIFY_TREE_OK 26 gate(s)**
+（1780 s）；ruff 全范围绿；`doc_claims` OK。负对照（`save()` 里丢掉一个字段）第一步保存即红，
+恢复后全绿。`verify_tree.py` 的旅程清单 14 → 15，`CANNOT_RUN_TODAY` 因此清空。
 详见 [切片记录](../compose/spec/settings-form-journey-reads-core-config-20261116.md)。
-仍未做：打包产物上的这条旅程、真模型、首帧时延。
+仍未做：打包产物上的设置表单与 QQ 配对旅程、真模型、首帧时延。
 
 同一轮修掉两条既有红：`test_life_interest_surface.py` 与 `test_life_workday_surface.py`
 仍钉着 `String(cause)`，而 `db27f96` 已把错误行换成 `errorSentence`（前者会打出
