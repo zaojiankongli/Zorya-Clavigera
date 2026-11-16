@@ -65,10 +65,6 @@ JOURNEYS = (
     # A packaged Core that behaved differently on this would be a defect the source-tree
     # gates could never show -- which is the whole reason this member exists.
     #
-    # qq_pairing 曾经也在这里。它改写后由 core/scripts/e2e_qq_pairing.py 起受监督的
-    # 源码树 Core（采纳会重启 Core，而这个成员只有一个可执行文件，没有监督进程），
-    # 于是 SORA_E2E_CORE_EXE 对它不再成立；理由同时记在
-    # tests/test_packaged_journey_member.py 的 SHELL_MEMBERS_NOT_ON_THE_ARTIFACT 里。
     ("busy", ROOT / "core" / "scripts" / "e2e_busy.py"),
     # P-351: the rest of the journeys that LAUNCH Core. The rule is mechanical now: a
     # journey is packagable iff it imports `coreTarget.mjs`, and every such journey must
@@ -81,6 +77,12 @@ JOURNEYS = (
     ("copresence_shared", ROOT / "core" / "scripts" / "e2e_copresence_shared.py"),
     ("vault_privacy", ROOT / "core" / "scripts" / "e2e_vault_privacy.py"),
     ("core_skills", ROOT / "core" / "scripts" / "e2e_core_skills.py"),
+    # 2026-11-16: 受监督的两条。保存配置与采纳身份都会重启 Core，启动器经
+    # core_supervisor 提供监督；监督器认 SORA_E2E_CORE_EXE（core_exe_from_env，
+    # 指了却不存在时就地报错），开关对它们成立。两条的页面都是 Core 托管的
+    # /admin，产物侧无需壳构建。分类同步在 test_packaged_journey_member.py。
+    ("settings_form", ROOT / "core" / "scripts" / "e2e_settings_form.py"),
+    ("qq_pairing", ROOT / "core" / "scripts" / "e2e_qq_pairing.py"),
 )
 
 

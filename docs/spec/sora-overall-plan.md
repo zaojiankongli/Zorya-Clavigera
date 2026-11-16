@@ -4413,6 +4413,19 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-16 增量（打包产物上的受监督旅程）**：设置表单与 QQ 配对两条旅程
+接上打包产物。`core_supervisor` 认 `SORA_E2E_CORE_EXE`（`core_exe_from_env`，
+指了却不存在时就地报错，不静默退回源码树），两个启动器打印与 `coreTarget.mjs`
+同形的 `E2E_TARGET` 行；打包成员加入两条旅程，成员门禁的机械规则扩成两条入口
+（import coreTarget.mjs，或受监督启动器读开关）。途中量到产物侧一处真缺陷：
+裸 exe 构建不带管理页，`/admin` 在产物上 404——`build_core_exe.ps1` 在交换成功
+后把 `shell/dist` 复制到 exe 旁边的 `admin-dist`，与便携包同形。读数：产物上
+设置表单 **23 步 / SHELL_SETTINGS_FORM_E2E_OK**、QQ 配对 **7 步 / restarts=1**；
+完整打包成员 **14 条旅程全部 OK**（含 vault_privacy）；负对照三条（缺失产物
+就地报错、启动器不读开关门禁红、无 admin-dist 时 404）恢复后全绿。
+详见 [切片记录](../compose/spec/packaged-supervised-journeys-20261116.md)。
+仍未做：真模型、原生窗口读数、首帧时延。
+
 **2026-11-16 增量（歌曲段驱动与歌词事件，G4 收口）**：G4 诚实清单里的两项
 接进运行时。`SongDriver`（副作用型生产者 `song_performance`，只在 stage 存在）
 进入 song 段按轮次轮换选曲、整曲一次合成；拒绝（零 Provider）安静经过，

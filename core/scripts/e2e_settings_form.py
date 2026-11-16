@@ -28,7 +28,12 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "core" / "src"))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from core_supervisor import CoreSupervisor, free_port, wait_for_admin  # noqa: E402
+from core_supervisor import (  # noqa: E402
+    CoreSupervisor,
+    core_exe_from_env,
+    free_port,
+    wait_for_admin,
+)
 
 from sora.scratch import pin_scratch_root_or_force, scratch_root_is_worktree  # noqa: E402
 from sora.subproc import run_bounded  # noqa: E402
@@ -131,13 +136,19 @@ def main() -> int:
         print("SHELL_SETTINGS_FORM_E2E_NOT_MEASURED")
         return 2
 
+    # SORA_E2E_CORE_EXE 指向打包产物时量产物（与 coreTarget.mjs 同一个开关）；
+    # 指了却不存在时 core_exe_from_env 就地报错，不静默退回源码树。
+    exe = core_exe_from_env()
+    if exe is not None:
+        print(f"E2E_TARGET packaged={exe}")
+
     # 每次从空根开始：配置与数据留着上一趟的，断言会被上一趟的值满足——负对照
     # 因此看不出「这个字段根本没被保存」，那正是这条旅程要防的失效形状。
     shutil.rmtree(RUN_ROOT, ignore_errors=True)
     RUN_ROOT.mkdir(parents=True, exist_ok=True)
     _plant_content_packs()
     port = free_port()
-    supervisor = CoreSupervisor(port=port, root=RUN_ROOT, core_dir=CORE_DIR)
+    supervisor = CoreSupervisor(port=port, root=RUN_ROOT, core_dir=CORE_DIR, exe=exe)
     supervisor.start()
     try:
         if not wait_for_admin(port, STARTUP_S):

@@ -8,6 +8,8 @@
 # This builds into a staging directory and swaps only after the result is
 # verified (see `Test-FrozenBuild` and the swap at the end). An interrupted or
 # failed build therefore leaves the previous artifact in place, untouched.
+# After the swap, shell/dist is copied to `admin-dist` beside the exe so the
+# artifact serves /admin in the same shape as the portable package.
 #
 # That was not always true: until 2026-10-17 this script removed `dist/` first,
 # so a failure anywhere cost the machine its working artifact -- and a COLLECT
@@ -146,6 +148,21 @@ if (-not (Test-FrozenBuild $dist)) {
 # Move-Item leaves the now-empty staging root behind; an empty `dist-staging/`
 # next to `dist/` looks like a build directory that failed to fill.
 if (Test-Path $stagingRoot) { Remove-Item -Recurse -Force $stagingRoot }
+
+# The admin page travels with the Core artifact: frozen Core serves /admin from
+# `admin-dist` next to the exe (gateway/admin.py's frozen candidate). The portable
+# package (scripts/package_portable.py) copies shell/dist there; the bare exe build
+# must produce the same shape, or every admin journey against this artifact
+# measures a 404 while the source tree serves the page fine.
+$shellDist = Join-Path (Split-Path -Parent $core) "shell\dist"
+$adminDist = Join-Path $dist "admin-dist"
+if (Test-Path (Join-Path $shellDist "admin.html")) {
+    if (Test-Path $adminDist) { Remove-Item -Recurse -Force $adminDist }
+    Copy-Item -Recurse -LiteralPath $shellDist -Destination $adminDist
+    Write-Host "Admin page copied: $adminDist"
+} else {
+    Write-Host "WARNING shell/dist/admin.html is absent; /admin will answer 404 until the shell is built (pnpm build in shell/) and this script re-run"
+}
 
 Write-Host "Built: $dist"
 Get-ChildItem $dist | Select-Object Name, Length

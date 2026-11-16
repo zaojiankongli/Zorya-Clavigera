@@ -21,6 +21,24 @@ import urllib.request
 from pathlib import Path
 
 
+def core_exe_from_env() -> Path | None:
+    """SORA_E2E_CORE_EXE 指向的打包 Core；空串表示量源码树。
+
+    指了却不存在时就地报错：静默退回源码树会让「打包旅程」悄悄量错对象，
+    而报告仍然说自己在量产物。与 coreTarget.mjs 同一个开关、同一条纪律。
+    """
+
+    raw = os.environ.get("SORA_E2E_CORE_EXE", "").strip()
+    if not raw:
+        return None
+    exe = Path(raw)
+    if not exe.is_file():
+        raise FileNotFoundError(
+            f"SORA_E2E_CORE_EXE points at a missing file: {exe}"
+        )
+    return exe
+
+
 def free_port() -> int:
     with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
         probe.bind(("127.0.0.1", 0))
@@ -52,10 +70,15 @@ class CoreSupervisor:
     决定数据库的位置——把根指到 data 会读不到刚保存的文件。
     """
 
-    def __init__(self, *, port: int, root: Path, core_dir: Path) -> None:
+    def __init__(
+        self, *, port: int, root: Path, core_dir: Path, exe: Path | None = None
+    ) -> None:
         self._port = port
         self._root = root
         self._core_dir = core_dir
+        #: 打包产物路径。None 表示起源码树（sys.executable -m sora）；
+        #: 非 None 时起那个可执行文件，CLI 参数同一套。
+        self._exe = exe
         self._lock = threading.Lock()
         self._proc: subprocess.Popen | None = None
         self._log = None
@@ -71,6 +94,25 @@ class CoreSupervisor:
         self._thread = threading.Thread(target=self._watch, daemon=True)
         self._thread.start()
 
+    def _command(self) -> list[str]:
+        """起 Core 的命令：打包产物与源码树共用同一套 CLI 参数。"""
+
+        lead = (
+            [str(self._exe)]
+            if self._exe is not None
+            else [sys.executable, "-m", "sora"]
+        )
+        return lead + [
+            "--data-dir",
+            str(self._root / "data"),
+            "--cache-dir",
+            str(self._root / "cache"),
+            "--host",
+            "127.0.0.1",
+            "--port",
+            str(self._port),
+        ]
+
     def _spawn(self) -> None:
         log_path = self._root / "core.log"
         self._log = log_path.open("a", encoding="utf-8", errors="replace")
@@ -80,19 +122,7 @@ class CoreSupervisor:
         env["SORA_MODEL_PROFILE"] = "offline-v1"
         env["SORA_VOICE_PROFILE"] = "disabled"
         self._proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "sora",
-                "--data-dir",
-                str(self._root / "data"),
-                "--cache-dir",
-                str(self._root / "cache"),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(self._port),
-            ],
+            self._command(),
             cwd=str(self._core_dir),
             env=env,
             stdout=self._log,

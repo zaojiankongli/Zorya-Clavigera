@@ -86,14 +86,25 @@ EXTERNALLY_DRIVEN: dict[str, str] = {
     "settings-form.e2e.mjs": (
         "connects to an already-running Core (ADMIN_URL) and reads its config file"
         " (ADMIN_DATA_ROOT); core/scripts/e2e_settings_form.py starts a supervised Core"
-        " because saving a config restarts it, so SORA_E2E_CORE_EXE has nothing to"
-        " point at"
+        " because saving a config restarts it; the supervisor honours"
+        " SORA_E2E_CORE_EXE (core_exe_from_env), so the packaged member runs it"
+        " against the artifact"
     ),
     "qq-pairing.e2e.mjs": (
         "connects to an already-running Core (ADMIN_URL); core/scripts/e2e_qq_pairing.py"
-        " starts a supervised Core because adopting a QQ identity restarts it, so"
-        " SORA_E2E_CORE_EXE has nothing to point at"
+        " starts a supervised Core because adopting a QQ identity restarts it; the"
+        " supervisor honours SORA_E2E_CORE_EXE (core_exe_from_env), so the packaged"
+        " member runs it against the artifact"
     ),
+}
+
+
+#: 外驱但开关够得到的旅程：启动器经 core_supervisor 起 Core，监督器认
+#: SORA_E2E_CORE_EXE。这张表让「受监督」也成为打包规矩的一条机械入口：
+#: 列在这里的旅程必须出现在 JOURNEYS 里，且启动器源码必须真的读那个开关。
+SUPERVISED_PACKAGABLE: dict[str, str] = {
+    "settings-form.e2e.mjs": "e2e_settings_form.py",
+    "qq-pairing.e2e.mjs": "e2e_qq_pairing.py",
 }
 
 
@@ -137,11 +148,12 @@ def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
 
     Twice in a row the answer to "which journeys are missing?" was produced by hand and
     was wrong: P-346 said three when it was five, and its replacement said "every" when
-    four were absent. The mechanical rule is: a journey is packagable IF AND ONLY IF it
-    imports coreTarget.mjs -- that helper is the only thing that reads
-    SORA_E2E_CORE_EXE, so a journey without it would run against the source tree while
-    the member said otherwise. Measured by pointing the switch at a nonexistent path:
-    every such journey fails except _skills-panel, which never starts Core at all.
+    four were absent. The mechanical rule has two entries: a journey is packagable if it
+    imports coreTarget.mjs (the helper reads SORA_E2E_CORE_EXE), OR if its supervised
+    launcher reads the same switch through core_exe_from_env (SUPERVISED_PACKAGABLE).
+    A journey with neither would run against the source tree while the member said
+    otherwise. Measured by pointing the switch at a nonexistent path: every such journey
+    fails except _skills-panel, which never starts Core at all.
     """
 
     packaged = _packaged_journeys()
@@ -158,6 +170,17 @@ def test_every_journey_that_launches_core_is_run_against_the_artifact() -> None:
                 f"{e2e.name} does not launch Core, so running it against the artifact"
                 " would prove nothing -- it must not be in JOURNEYS"
             )
+
+    # 受监督的入口：启动器必须真的读开关，旅程必须真的在 JOURNEYS 里。
+    for name, launcher in SUPERVISED_PACKAGABLE.items():
+        source = (ROOT / "core" / "scripts" / launcher).read_text(encoding="utf-8")
+        assert "core_exe_from_env()" in source, (
+            f"{launcher} must read SORA_E2E_CORE_EXE through core_exe_from_env;"
+            " a supervised journey that ignores the switch would measure the source"
+            " tree while the member said otherwise"
+        )
+        assert (ROOT / "shell" / "e2e" / name).is_file(), f"{name} 已经不存在了"
+        launched[name] = name
 
 
     missing = sorted(
@@ -236,16 +259,6 @@ SHELL_MEMBERS_NOT_ON_THE_ARTIFACT: dict[str, str] = {
         " themselves through coreTarget.mjs, so pointing it at the artifact is not wired"
     ),
 
-    "shell-qq-pairing-e2e": (
-        "its launcher starts Core from the source tree (python -m sora) and hands the"
-        " journey ADMIN_URL; the packaged artifact is exercised by the packaged member"
-        " instead, and this one is about the pairing panel, not about the artifact"
-    ),
-    "shell-settings-form-e2e": (
-        "its launcher starts Core from the source tree (python -m sora) and hands the"
-        " journey ADMIN_URL; the packaged artifact is exercised by the packaged member"
-        " instead, and this one is about the form, not about the artifact"
-    ),
     "shell-visibility": (
         "measures the native float window, and pins the SOURCE Core on purpose"
         " (verify_shell_visibility.py sets SORA_CORE_CMD); the Core is not its subject"

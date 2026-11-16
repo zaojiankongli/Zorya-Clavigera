@@ -96,8 +96,9 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
 
 ## 4. 边界（这一片没有证明的）
 
-- **没有在打包产物上跑这条旅程**。它由 `e2e_settings_form.py` 从源码树起 Core，
-  `SORA_E2E_CORE_EXE` 够不到它；产物那一面由 `shell-packaged-journey` 覆盖别的旅程。
+- **打包产物上的运行由另一片证明**：见 `packaged-supervised-journeys-20261116.md`。
+  启动器经 `core_exe_from_env` 认 `SORA_E2E_CORE_EXE`，这条旅程与 QQ 配对都在
+  产物上跑过，也是 `shell-packaged-journey` 的成员。
 - **没有真模型**。整条旅程跑 `SORA_MODEL_PROFILE=offline-v1`，一个 Provider 都没连。
 - **诊断段只覆盖一处形状**：种下的两个包一个是哈希不符、一个是校验通过但缺 `blocks.json`；
   其余拒收码（`resource_missing` 等）仍只有单测覆盖。
