@@ -298,6 +298,8 @@ class CoreContext:
         self.viewers: Any | None = None
         # G7: 直播情节。只在 stage 节奏下写。
         self.live_story: Any | None = None
+        # G7: 直播情节的驱动。分段边界与显著事件由此写入；只在 stage 存在。
+        self.live_story_driver: Any | None = None
         # G4: 曲库。歌词时间轴与伴奏的键。
         self.songbook: Any | None = None
         # G10: 联动说话者。默认关；关着时任何联动消息都不进回合。

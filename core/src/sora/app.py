@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime
@@ -46,6 +47,7 @@ from sora.application.life_loop import (
     surface_new_candidates,
 )
 from sora.application.live_story import LiveStory
+from sora.application.live_story_driver import LiveStoryDriver
 from sora.application.onboarding import OnboardingService
 from sora.application.perception import PerceptionLoop, perception_enabled
 from sora.application.programme import ProgrammeRunner
@@ -1905,7 +1907,10 @@ async def assemble_runtime(
     # G5 播出警报：副作用型生产者。观众池里的新事件触发 OBS 警报源，到期自己收。
     # 注册放在这里，因为观众池住在网关里，警报只能在网关之后建。
     async def _run_broadcast_alerts(now, alerts):  # type: ignore[no-untyped-def]
-        result = await alerts.step(now=now.timestamp())
+        # 观众池按单调时钟记 received_at；step 的 now 必须与它同一时间轴。
+        # 心跳的 now 是墙钟，把它传进去会让窗口与新鲜度判定全体失效。
+        del now
+        result = await alerts.step(now=time.monotonic())
         if result.get("reason") == "fired":
             logger.info("broadcast alert fired: %s", result.get("events"))
         return ProducerReport()
@@ -1916,6 +1921,31 @@ async def assemble_runtime(
                 producer_id="broadcast_alert",
                 handler=_run_broadcast_alerts,
                 requires=("broadcast_alerts",),
+            )
+        )
+    # G7: 直播情节的驱动。观众池住在网关里，所以它在网关之后才建；
+    # 陪伴档没有节目单，驱动整体不存在，心跳自然跳过这一条。
+    live_story_driver = (
+        LiveStoryDriver(programme, gateway.audience, live_story)
+        if programme is not None
+        else None
+    )
+    ctx.live_story_driver = live_story_driver
+
+    # G7 直播情节：副作用型生产者。分段边界与显著事件写进经历表，
+    # 幂等由 LiveStory 的轮次键保证，重复的一拍只读到 skipped。
+    async def _run_live_story(now, live_story_driver):  # type: ignore[no-untyped-def]
+        result = await live_story_driver.step(now=now)
+        if result.get("written"):
+            logger.info("live story wrote: %s", result.get("written"))
+        return ProducerReport()
+
+    if live_story_driver is not None:
+        _producer_registry = _producer_registry.register(
+            ProducerSpec(
+                producer_id="live_story",
+                handler=_run_live_story,
+                requires=("live_story_driver",),
             )
         )
     # 观众回答（R4b）：默认关，SORA_AUDIENCE=answer 才打开。回答走 runs.send，

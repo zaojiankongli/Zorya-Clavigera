@@ -222,6 +222,12 @@ mut1 : boot2 marker still present = False,  boot2 rows = [已恢复内容]
 而且是上一轮的加强版：现在我知道天真修法会把用户的安装变成开不了机，
 也知道正确的那个修法在驱动层是可行的。**
 
+**口径的后续缩窄（2026-10-28）**：缺口已定位到一次调用——
+`OnboardingService.set_vault(mode=privacy)` 从不暂存转换；「暂存 → 重启 → 解锁」
+这条链路本身已实测可行（`privacy-encrypt-gap-narrowed-20261028.md`、
+`sealed-boot-s2b-conversion-lands-20261019.md`）。本节的产品决策（何时转、
+断电窗口、两把钥匙）对那一次调用仍然成立，缺陷状态不变。
+
 ## 9. 验证与门禁
 
 - 新增 `core/scripts/privacy_restore_drill.py`：真 Core + 真 WS + 真两次重启，

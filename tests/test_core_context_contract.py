@@ -84,6 +84,11 @@ LATE_BOUND = {
         "uses, so it is built after both stores; enabled only in the stage rhythm, and "
         "autonomy.status reports its write counters"
     ),
+    "live_story_driver": (
+        "G7: the driver reads the gateway's audience pool, so it is built after the "
+        "gateway; None unless the stage rhythm gives it a programme, and the heartbeat "
+        "resolves it as the live_story producer"
+    ),
     "viewers": (
         "G7: built with the engine after migration, so the identity table exists before "
         "any gateway adapter can write it; disabled unless SORA_AUDIENCE_MEMORY is set, "

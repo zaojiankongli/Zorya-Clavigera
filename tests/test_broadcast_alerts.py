@@ -5,6 +5,8 @@
 
 from __future__ import annotations
 
+import time
+from datetime import UTC, datetime
 from typing import Any
 
 from sora.application.broadcast_alerts import (
@@ -152,3 +154,35 @@ def test_status_reports_the_source_and_counters() -> None:
     assert status["source"] == "警报"
     assert status["visible_until"] is None
     assert status["counters"]["fired"] == 0
+
+
+async def test_a_real_clock_pool_fires_with_a_monotonic_now() -> None:
+    """生产装配的时间轴：池用默认单调时钟，step 传 time.monotonic()。"""
+
+    pool = AudiencePool()
+    controller = FakeController()
+    alerts = _alerts(controller, pool)
+    pool.ingest(
+        platform="twitch", room="s", sender="fan", text="订阅了", event="subscription"
+    )
+    result = await alerts.step(now=time.monotonic())
+    assert result["reason"] == "fired"
+    assert controller.calls == [("", "警报", True)]
+
+
+async def test_a_wall_clock_now_sees_no_events_on_a_monotonic_pool() -> None:
+    """两条时间轴混用的形状：纪元秒减单调秒远超窗口，每条事件都成了历史。
+
+    这条用例钉住装配层必须传单调时刻的理由——它红的时候说明有人把墙钟
+    传进了 step，而生产里的警报会因此永远不触发。
+    """
+
+    pool = AudiencePool()
+    controller = FakeController()
+    alerts = _alerts(controller, pool)
+    pool.ingest(
+        platform="twitch", room="s", sender="fan", text="订阅了", event="subscription"
+    )
+    result = await alerts.step(now=datetime.now(UTC).timestamp())
+    assert result["reason"] == "idle"
+    assert controller.calls == []

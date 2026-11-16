@@ -2599,6 +2599,28 @@ retry 诚实重跑、旧 checkpoint 不喂回模型、预算旧 attempt 保持 U
 
 ### 11.6 Vault 锁定、加密存储与恢复：进行中（首个 Core 纵向已验证）
 
+**现状增量（2026-11-16 审计承接）：转换在哪条路径写入、哪条仍不写入**：
+- **sealed boot 自 S4 起是默认产品路径**（`config.py` 的 `sealed_boot_enabled()` 默认
+  返回真；翻转记录见 §12「sealed boot 的两条真 Core 判据进门禁」与
+  `sealed-window-s4-verification-20261019.md`）。下文 S2b 的「开关默认关」是那个时点
+  的状态，由本条承接。
+- **转换写入限定于「已暂存标记 + 解锁」路径**：`verify_sealed_boot.py` 对真 Core 跑
+  8 项全绿（verify_tree 门成员），矩阵七例的 privacy/staged 行由它负责量；U1、S4、
+  P-02 的加密读数都带这条路径限定。
+- **首次安装设库路径仍不加密**：`onboarding.set_vault` 只做 `create_privacy` 与状态
+  保存，没有 `stage_conversion` 调用（`onboarding.py:153-169`）；缺口已缩窄到这一次
+  调用（`privacy-encrypt-gap-narrowed-20261028.md`）。第十六个缺陷与验收句「privacy
+  必须密码 KEK 解锁」在这条路径上仍未成立。根因修复属产品决策，三个选项：设库时
+  自动暂存（加密在下一次重启发生，界面在此之前不得声称已加密）；设库时同步转换
+  （用户等待，需要进度与失败出路，`-wal` 里的明文页要先处理）；维持现状（用户经
+  面板手动暂存，privacy 承诺在默认安装路径上保持开放）。
+- **演练的红是该缺陷的诚实证明**：`privacy_restore_drill.py` 测量设库路径（从不暂存
+  转换），2026-11-16 实跑仍红两项 `live_db_is_encrypted` 与
+  `restore_deferred_while_sealed`（同一根因；`--keep` 核对 state.db 与备份文件头均为
+  明文，数据根 pending-*.json 计数 0）。它是 perf_all 的 KNOWN FAILURE 成员（约定至
+  2027-01-31），同日实跑 `PERF_ALL_OK (1 known failure(s))`；不进 verify_tree（该树
+  没有已知失败概念，见 P-329 切片）。根因修复后演练自己变绿，不需要改演练。
+
 **同日增量（P-02 闭合：明文回滚副本不再长期存在）**：
 转换成功后磁盘上原本留着一份**明文整库**副本（实测 1,015,808 B、无钥匙可读 237 张表、
 单文件固定名），而转换正是用户要求的「把库加密」——这份副本让隐私承诺在磁盘上不成立。
@@ -2654,7 +2676,7 @@ LATE_BOUND 登记）：**先 `finish_store`（转换在这里，engine 仍未存
 已连接 socket 的 emitter 搬过去）→ 最后才起 pumps 与 gateway**。完成是幂等且可续的
 （先记 engine 再装配，重试不会建第二个）；解锁回复在状态载荷组装**之前**触发完成，
 所以面板收到的 `vault.state` 里 `conversion_pending` 已是 false。
-**开关 `SORA_SEALED_BOOT` 默认关**：设计 §3.D 的证伪条件（壳在"Core 已 READY 但没有 store"
+**开关 `SORA_SEALED_BOOT` 默认关（S2b 时点状态；S4 起已是默认路径，见本节顶部现状增量）**：设计 §3.D 的证伪条件（壳在"Core 已 READY 但没有 store"
 时渲染成什么样 = U1）**还没量过**，在没量之前翻默认就是用已知限制换未知的"看起来坏了"。
 **证据**：新脚本 `core/scripts/verify_sealed_boot.py` 对**真 Core**跑 8 项全绿——
 sealed 启动照样 READY、**它确实在等**（库仍 PLAINTEXT、标记仍在）、sealed 期内要 store 的命令答
@@ -4391,6 +4413,38 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-16 增量（直播情节接上节目单与观众池，警报修正时间基准）**：情节的写入
+此前只有测试在调。本片新增 `LiveStoryDriver`（副作用型生产者 `live_story`，只在
+stage 存在）：每一拍把当前分段写成带证据的经历（轮次键幂等），把观众池里新出现
+的 raid 记成显著事件；「唱完一首歌」「游戏胜利」分别随歌曲驱动与游戏代理接入。
+同片修正警报生产者的时间基准：观众池按单调时钟记事件，处理器改传
+`time.monotonic()`——墙钟纪元秒混进来时每条事件都被当成历史，警报看起来在、
+实际从不触发。两条时间轴的纪律写进 `broadcast_alerts.py` 文件头并由守卫钉住。
+读数：`test_live_story_driver.py` **9 passed**、`test_broadcast_alerts.py`
+**12 passed**、`test_broadcast_wiring.py` **3 passed**、受影响合跑 **48 passed**、
+`acceptance_smoke.py` **ACCEPT_SMOKE_OK**；负对照两条（处理器改回墙钟 → 守卫红；
+驱动读池混用时间轴 → raid 经历缺失）恢复后全绿。
+详见 [切片记录](../compose/spec/live-story-driver-20261116.md)。
+同日审计承接：privacy-restore-drill 的已知失败与 §11.6 的声明无真实矛盾——
+加密声明限定于「已暂存标记 + 解锁」路径，演练测量的是设库路径；§11.6 顶部补
+现状增量（sealed boot 自 S4 默认开、缺口缩窄到 set_vault 缺一次 stage_conversion
+调用、演练的 KNOWN FAILURE 表达与到期日），S2b 的「默认关」表述就地承接。
+演练仍红且应该继续红，根因修复属产品决策。
+仍未做：歌词事件、歌曲段驱动、情节余下两类显著事件、真实平台读数。
+
+**2026-11-16 增量（观众识别接到真实消息入口）**：识别表此前只有 Twitch 一条
+写入路径，且那条路径在生产装配里读不到登记表——网关没有暴露它。本片把
+`LocalChannelGateway.viewers` 做成读 ctx 的属性，三个聊天适配器共用同一条纪律：
+只有真的被接纳才记一次出现（Twitch 与 OneBot 未 @ 群消息看观众池判定，OneBot
+开回合的消息看 `accepted_messages`，官方 QQ 看两层判重之后的接纳点）。OneBot
+入站带上对方自己填的名字（群名片优先），官方 QQ 事件不带昵称则留空。回头观众
+缓存 `returning_pairs` 覆盖 twitch/onebot/qq 三个平台，一个平台读失败只影响
+那个平台；缓存仍只在装配时读一次。读数：`test_viewer_note_wiring.py` **8 passed**、
+`test_viewers.py` **13 passed**、`test_qq_adapter.py` **79 passed**、受影响合跑
+**217 passed**；负对照两条（断掉网关暴露 → 6 条红；绕过入池判定 → 重复消息抬计数）
+恢复后全绿。详见 [切片记录](../compose/spec/viewer-note-production-wiring-20261116.md)。
+仍未做：「欢迎回来」的语料、识别表的保留策略与清理入口、真实平台上的计数读数。
+
 **2026-11-16 增量（设置表单旅程重新成为每棵树的证据）**：这条旅程从 2026-11-15 起
 跑不过去——表单住在 Core 托管的 `/admin`，页面与 Core 同源、读写走 `/admin/provider-config`，
 原来靠的壳记录桥与故障注入对它都不成立，于是被移进 `JOURNEYS_PERF_ONLY` 并写明理由。
@@ -4414,19 +4468,6 @@ SKILLS_PANEL_E2E_OK**；`e2e_qq_pairing.py` **7 步 / restarts=1 / SHELL_E2E_OK*
 恢复后全绿。`verify_tree.py` 的旅程清单 14 → 15，`CANNOT_RUN_TODAY` 因此清空。
 详见 [切片记录](../compose/spec/settings-form-journey-reads-core-config-20261116.md)。
 仍未做：打包产物上的设置表单与 QQ 配对旅程、真模型、首帧时延。
-
-**2026-11-16 增量（观众识别接到真实消息入口）**：识别表此前只有 Twitch 一条
-写入路径，且那条路径在生产装配里读不到登记表——网关没有暴露它。本片把
-`LocalChannelGateway.viewers` 做成读 ctx 的属性，三个聊天适配器共用同一条纪律：
-只有真的被接纳才记一次出现（Twitch 与 OneBot 未 @ 群消息看观众池判定，OneBot
-开回合的消息看 `accepted_messages`，官方 QQ 看两层判重之后的接纳点）。OneBot
-入站带上对方自己填的名字（群名片优先），官方 QQ 事件不带昵称则留空。回头观众
-缓存 `returning_pairs` 覆盖 twitch/onebot/qq 三个平台，一个平台读失败只影响
-那个平台；缓存仍只在装配时读一次。读数：`test_viewer_note_wiring.py` **8 passed**、
-`test_viewers.py` **13 passed**、`test_qq_adapter.py` **79 passed**、受影响合跑
-**217 passed**；负对照两条（断掉网关暴露 → 6 条红；绕过入池判定 → 重复消息抬计数）
-恢复后全绿。详见 [切片记录](../compose/spec/viewer-note-production-wiring-20261116.md)。
-仍未做：「欢迎回来」的语料、识别表的保留策略与清理入口、真实平台上的计数读数。
 
 同一轮修掉两条既有红：`test_life_interest_surface.py` 与 `test_life_workday_surface.py`
 仍钉着 `String(cause)`，而 `db27f96` 已把错误行换成 `errorSentence`（前者会打出

@@ -22,7 +22,8 @@ def test_broadcast_alert_producer_is_registered_with_its_dependency() -> None:
     source = APP.read_text(encoding="utf-8")
     assert 'producer_id="broadcast_alert"' in source
     assert 'requires=("broadcast_alerts",)' in source
-    assert "alerts.step(now=now.timestamp())" in source
+    # 观众池按单调时钟记事件；step 的 now 必须同一时间轴。
+    assert "alerts.step(now=time.monotonic())" in source
 
 
 def test_both_exist_only_when_obs_is_configured() -> None:
