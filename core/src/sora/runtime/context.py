@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 from sora.cognition.object_scope import granularity_label
@@ -45,6 +46,45 @@ def estimate_token_cost(content: str) -> int:
     return max(1, (len(content) + 3) // 4)
 
 
+def relative_time_phrase(event_time: str | None, now: datetime) -> str | None:
+    """把事件时间说成人类的大概距离（「前阵子」「上周左右」），不报精确时刻。
+
+    解析不了就返回 None，渲染退回精确时间字段，绝不编一个距离。
+    """
+    if not event_time:
+        return None
+    try:
+        when = datetime.fromisoformat(event_time)
+    except ValueError:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=UTC)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=UTC)
+    seconds = (now - when).total_seconds()
+    if seconds < 0:
+        return "近期"
+    hours = seconds / 3600
+    days = seconds / 86400
+    if hours < 1:
+        return "刚才"
+    if hours < 24:
+        return "今天"
+    if days < 2:
+        return "昨天"
+    if days < 3:
+        return "前天"
+    if days < 7:
+        return "前几天"
+    if days < 14:
+        return "上周左右"
+    if days < 31:
+        return "前阵子"
+    if days < 90:
+        return "个把月前"
+    return "很久以前"
+
+
 def render_memory_fact(
     *,
     subject: str,
@@ -57,6 +97,8 @@ def render_memory_fact(
     evidence_quote: str | None = None,
     baseline: bool = False,
     superseded_by_display: str | None = None,
+    predicate_label: str | None = None,
+    relative_time: str | None = None,
 ) -> str:
     """Render a compact, data-only memory fact for model context.
 
@@ -91,8 +133,15 @@ def render_memory_fact(
         "o": object_value,
         "c": confidence,
         "src": "user" if source_evidence_id else "unsourced",
-        "t": recorded_at,
     }
+    # 人话化（P0-2）：给了相对时间就用 rt 替代精确 ISO 时刻（更短也更像人回忆）；
+    # 给了中文谓词标签就加 pl，英文谓词 p 保留作追溯编码。默认两者皆无，形状不变。
+    if relative_time:
+        payload["rt"] = relative_time
+    else:
+        payload["t"] = recorded_at
+    if predicate_label:
+        payload["pl"] = predicate_label
     if baseline:
         payload["b"] = 1
     if evidence_quote:

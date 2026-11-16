@@ -464,6 +464,31 @@ async def test_the_memory_policy_line_mentions_q_only_when_a_quote_shipped(env) 
     assert "字段 q" not in prompt, "无 q 出场时 policy 不得解释 q"
 
 
+async def test_the_fact_speaks_chinese_label_and_relative_time(env) -> None:
+    """P0-2：事实行带中文谓词标签 pl 与相对时间 rt，英文谓词只留在追溯编码 p。"""
+
+    engine, store, cog, committer, runs, events, emotion, relationship, reflection = env
+    started = await runs.send(conversation_id=None, text="我叫阿策，我喜欢猫")
+    await runs._active[started["run_id"]].task
+    model: CapturingModel = runs._model  # type: ignore[assignment]
+    model.calls.clear()
+    asked = await runs.send(conversation_id=None, text="我喜欢猫吗")
+    await runs._active[asked["run_id"]].task
+    assert model.calls
+    prompt = str(model.calls[-1].get("system") or model.calls[-1].get("prompt") or "")
+    facts = [line for line in prompt.splitlines() if line.startswith('{"s"')]
+    assert facts, "事实行应在场"
+    cat = [json.loads(line) for line in facts if json.loads(line).get("o") == "猫"]
+    assert cat, "应检索到喜欢猫这条事实"
+    payload = cat[0]
+    assert payload["pl"] == "喜欢的东西"
+    assert payload["p"] == "likes"
+    assert payload.get("rt"), "应带相对时间"
+    assert "t" not in payload
+    assert "pl 是谓词的中文说法" in prompt
+
+
+
 async def test_evidence_quotes_skip_tombstoned_sources(env) -> None:  # type: ignore[no-untyped-def]
     """A forgotten source contributes no quote; the fact itself is already gone."""
 

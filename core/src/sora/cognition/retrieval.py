@@ -161,6 +161,13 @@ _PREDICATE_EMBED = {
     "recent_event": "最近的经历",
     "milestone": "人生节点",
 }
+
+
+def predicate_label(predicate: str) -> str:
+    """谓词的中文说法（呈现用）；未收录的谓词原样返回。"""
+    return _PREDICATE_EMBED.get(predicate, predicate)
+
+
 _UNRECORDED_EMBED = (
     (re.compile(r"年龄|几岁|多大|岁数"), "年龄"),
 )
