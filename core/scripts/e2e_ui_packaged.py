@@ -59,14 +59,17 @@ JOURNEYS = (
     # the kind of thing that rots unnoticed: its own docstring records a heading the
     # shell had stopped rendering for weeks while `ui.e2e.mjs` stayed green.
     ("model_failure", ROOT / "core" / "scripts" / "e2e_model_failure.py"),
-    # P-348: two more that exercise CORE behaviour rather than shell layout, measured to
+    # P-348: one more that exercises CORE behaviour rather than shell layout, measured to
     # pass against the artifact by hand before being wired in here:
-    #   busy         -> the deferred/busy path (what P-315/P-331 fixed)
-    #   qq_pairing   -> the gateway claim/pairing/restart path
-    # A packaged Core that behaved differently on these would be a defect the source-tree
+    #   busy -> the deferred/busy path (what P-315/P-331 fixed)
+    # A packaged Core that behaved differently on this would be a defect the source-tree
     # gates could never show -- which is the whole reason this member exists.
+    #
+    # qq_pairing 曾经也在这里。它改写后由 core/scripts/e2e_qq_pairing.py 起受监督的
+    # 源码树 Core（采纳会重启 Core，而这个成员只有一个可执行文件，没有监督进程），
+    # 于是 SORA_E2E_CORE_EXE 对它不再成立；理由同时记在
+    # tests/test_packaged_journey_member.py 的 SHELL_MEMBERS_NOT_ON_THE_ARTIFACT 里。
     ("busy", ROOT / "core" / "scripts" / "e2e_busy.py"),
-    ("qq_pairing", ROOT / "core" / "scripts" / "e2e_qq_pairing.py"),
     # P-351: the rest of the journeys that LAUNCH Core. The rule is mechanical now: a
     # journey is packagable iff it imports `coreTarget.mjs`, and every such journey must
     # be here or carry a stated exclusion (tests/test_packaged_journey_member.py).

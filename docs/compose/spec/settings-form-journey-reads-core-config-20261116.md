@@ -96,6 +96,28 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
 
 ## 5. 顺带修掉的三条红
 
+### 5.0 两条旅程还停在被收掉的主窗导航上
+
+`verify_tree` 的完整档跑完报 `VERIFY_TREE_FAIL e2e_skills, e2e_qq_pairing`。两条都不是
+这一片带坏的：2026-11-14 的 `d0e0a3b` 把主窗导航收成两项（相伴 / 管理），渠道与技能面板
+搬进管理端，而这两条旅程仍在主窗里找「她会的」与「连接|渠道」两个按钮，于是卡在点击上
+超时。它们与设置表单旅程是同一类：被测的面已经不在了，旅程还指着旧的入口。
+
+两处都改成打开管理端那一页：
+
+- `_skills-panel.e2e.mjs`：改为打开 `admin.html` 并点「她的自主」分区。它原来替身化
+  Tauri 桥与 WebSocket，现在管理端那一页取会话走 HTTP `/admin/session`，所以替身里多给
+  一条会话应答；命令仍走同源的 WebSocket，原来的 FakeSocket 继续有效。顺带把「记录」
+  按钮的计数限定在技能卡内——页面上还有别的面板，页面级计数会多算。
+- `qq-pairing.e2e.mjs`：改为打开 `/admin#channels`，采纳写下的配置读磁盘核对，
+  「采纳必须重启」由一次真实的 `POST /admin/restart` 观察（放行它会让被测 Core 退出，
+  所以只记录并给成功应答，与真实主机在这一刻的行为一致：`core_restart` 也是先记录再回答）。
+  启动器改用共享的 `core_supervisor`，每次从空数据根开始。
+
+读数：`e2e_skills.py` **40 步 / SKILLS_PANEL_E2E_OK**；`e2e_qq_pairing.py`
+**7 步 / restarts=1 / SHELL_E2E_OK**。打包成员里移出 qq_pairing 并写明理由（它现在由
+受监督的源码树 Core 提供，`SORA_E2E_CORE_EXE` 对它不成立），相关门禁 66 passed。
+
 ### 5.1 pytest 在树里的期限被自己的运行时间顶穿
 
 第一次跑 `verify_tree.py --fast` 收尾报的是 `VERIFY_TREE_FAIL pytest:timeout`：pytest 在树里

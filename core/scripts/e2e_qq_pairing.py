@@ -1,49 +1,43 @@
-"""Run the QQ pairing-adoption browser end-to-end test against a real Core.
+"""跑 QQ 配对采纳的浏览器旅程：真实 Core、真实页面、真人会点的那个按钮。
 
 Run: uv run --project core --directory core python scripts/e2e_qq_pairing.py
 
-Same class as ``e2e_memory.py`` / ``e2e_ui.py``: a real uvicorn Core, the real ADR-06
-WebSocket, the real Vue shell in a real browser. What it adds is the one journey no
-Python test could cover.
+采纳写 SORA_QQ_ALLOWED_SENDERS / SORA_QQ_PAIRING，而 QQ 适配器只在 Core 启动时读一次
+配置：写完对正在运行的适配器没有影响，它带着空名单继续拒绝刚刚采纳了自己的那个人。
+当年线上界面写着「重启 Core 后生效」，把重启留给了用户；Python 侧那条测试自己重建了
+适配器，所以一直是绿的。没有被测到的一环在壳里。
 
-The gap it closes
------------------
-``adopt()`` writes ``SORA_QQ_ALLOWED_SENDERS`` and then the user is done -- except that
-``QqBotConfig`` is read exactly once, at Core boot, so the *running* adapter kept the
-empty allowlist it started with and went on rejecting the person who had just adopted
-themselves. The shipped UI papered over it with "重启 Core 后生效" and left the restart to
-the user.
+面板现在住在管理端那一页（Core 自己托管的 /admin，ADR-06a）。这条旅程打开那一页，断言
+采纳写下的配置真的落进了数据根下的 config/provider-env.json，并观察一次真实的
+POST /admin/restart。
 
-``tests/test_qq_adapter.py::test_the_adopted_openid_then_reaches_core`` was green the
-whole time: it closes the pairing adapter and builds a fresh one by hand
-(``_attach_config``), i.e. it performs the restart itself. The untested link was the
-shell, and only a browser driving the real button can see it.
-
-The harness stubs ``window.__TAURI_INTERNALS__.invoke`` and the ``gateway.state`` frame,
-because the defect lived in the shell wiring rather than in the QQ transport -- no live
-QQ account is needed to falsify it. Every other frame (hello.ack, onboarding,
-core.snapshot) passes through to the real Core, so the shell reaches its real
-authenticated state and renders its real markup.
-
-Verified to have teeth: reverting ``ChannelsPanel.adopt`` to its pre-fix form (no
-``props.restart()``) makes this journey fail at step 3, while all 122 Python gateway/QQ
-tests stay green.
-
-It skips with a clear message when shell/node_modules is absent rather than reporting a
-false failure on a machine that has not run ``pnpm install``.
+采纳之后 Core 会被重启，所以 Core 由 core_supervisor 提供（与 e2e_admin /
+e2e_settings_form 共用一份）。shell/node_modules 不在时如实打印跳过记号。
 """
 
 from __future__ import annotations
 
+import shutil
+import sys
 from pathlib import Path
 
-from sora.subproc import run_bounded
-from sora.toolchain import find_node
+REPO = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(REPO / "core" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-ROOT = Path(__file__).resolve().parents[2]
+from core_supervisor import CoreSupervisor, free_port, wait_for_admin  # noqa: E402
+
+from sora.scratch import pin_scratch_root_or_force, scratch_root_is_worktree  # noqa: E402
+from sora.subproc import run_bounded  # noqa: E402
+from sora.toolchain import find_node  # noqa: E402
+
+ROOT = REPO
 SHELL = ROOT / "shell"
 E2E = SHELL / "e2e" / "qq-pairing.e2e.mjs"
-TIMEOUT_S = 600
+RUN_ROOT = ROOT / "core" / "dist" / "qq-pairing-e2e"
+CORE_DIR = ROOT / "core"
+STARTUP_S = 120
+JOURNEY_S = 300
 
 
 def main() -> int:
@@ -56,33 +50,61 @@ def main() -> int:
         print("SHELL_E2E_SKIPPED")
         return 0
 
+    pin_scratch_root_or_force()
+    if scratch_root_is_worktree(REPO):
+        print(
+            "WARNING scratch root is still inside the worktree; this run writes"
+            " temporary data into the repository (the pin could not redirect)",
+            file=sys.stderr,
+        )
+
     node = find_node()
     if node is None:
         print("node is not available; the browser journey needs it")
         print("SHELL_E2E_NOT_MEASURED")
         return 2
 
-    result = run_bounded([node, "e2e/qq-pairing.e2e.mjs"], cwd=SHELL, timeout_s=TIMEOUT_S)
-    if result.timed_out:
-        print(f"qq pairing e2e hit its {TIMEOUT_S}s deadline; the whole process tree was stopped")
-        print("SHELL_E2E_FAILED")
-        return 1
+    # 每次从空根开始：上一趟写下的名单会让「采纳写进了文件」这一步被旧值满足。
+    shutil.rmtree(RUN_ROOT, ignore_errors=True)
+    RUN_ROOT.mkdir(parents=True, exist_ok=True)
+    port = free_port()
+    supervisor = CoreSupervisor(port=port, root=RUN_ROOT, core_dir=CORE_DIR)
+    supervisor.start()
+    try:
+        if not wait_for_admin(port, STARTUP_S):
+            print(f"管理端在 {STARTUP_S}s 内没有起来：http://127.0.0.1:{port}/admin")
+            print("SHELL_E2E_NOT_MEASURED")
+            return 2
+        result = run_bounded(
+            [node, "e2e/qq-pairing.e2e.mjs"],
+            cwd=SHELL,
+            timeout_s=JOURNEY_S,
+            env={
+                "ADMIN_URL": f"http://127.0.0.1:{port}",
+                "ADMIN_DATA_ROOT": str(RUN_ROOT),
+            },
+        )
+    finally:
+        supervisor.stop()
 
     output = (result.stdout + result.stderr).strip()
-    # The console cannot encode every character these logs contain.
+    # 控制台编码装不下这些日志里的全部字符。
     for line in output.splitlines():
         print("   " + line.encode("ascii", "backslashreplace").decode("ascii")[:200])
+
+    if result.timed_out:
+        print(f"qq pairing e2e hit its {JOURNEY_S}s deadline; the whole process tree was stopped")
+        print("SHELL_E2E_FAILED")
+        return 1
 
     if result.returncode == 0 and "QQ_PAIRING_E2E_OK" in output:
         steps = [line for line in output.splitlines() if line.startswith("PASS ")]
         if not steps:
-            # The marker alone is not evidence: a journey that prints its OK line
-            # without reporting a single step checked nothing.
+            # 标记本身不是证据：一条只打印 OK、一个 PASS 都没有的旅程什么也没验。
             print("QQ_PAIRING_E2E_OK appeared with no PASS lines -- refusing to count that")
             print("SHELL_E2E_FAILED")
             return 1
-        # The regression is specifically "adopt forgot to restart", so a run that
-        # did not observe a restart is not a pass even if every step printed OK.
+        # 这条回归具体就是「采纳忘了重启」，所以没观察到重启的运行不算通过。
         if "restarts=1" not in output:
             print("the journey never observed exactly one restart -- the fix is not proven")
             print("SHELL_E2E_FAILED")
@@ -92,9 +114,6 @@ def main() -> int:
         return 0
 
     print(f"e2e failed with exit {result.returncode}")
-    artifacts = SHELL / "dist" / "qq-pairing-e2e"
-    if (artifacts / "report.json").exists():
-        print(f"   see {artifacts / 'report.json'} and 01-pairing.png")
     print("SHELL_E2E_FAILED")
     return 1
 

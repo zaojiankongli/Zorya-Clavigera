@@ -89,6 +89,11 @@ EXTERNALLY_DRIVEN: dict[str, str] = {
         " because saving a config restarts it, so SORA_E2E_CORE_EXE has nothing to"
         " point at"
     ),
+    "qq-pairing.e2e.mjs": (
+        "connects to an already-running Core (ADMIN_URL); core/scripts/e2e_qq_pairing.py"
+        " starts a supervised Core because adopting a QQ identity restarts it, so"
+        " SORA_E2E_CORE_EXE has nothing to point at"
+    ),
 }
 
 
@@ -231,6 +236,11 @@ SHELL_MEMBERS_NOT_ON_THE_ARTIFACT: dict[str, str] = {
         " themselves through coreTarget.mjs, so pointing it at the artifact is not wired"
     ),
 
+    "shell-qq-pairing-e2e": (
+        "its launcher starts Core from the source tree (python -m sora) and hands the"
+        " journey ADMIN_URL; the packaged artifact is exercised by the packaged member"
+        " instead, and this one is about the pairing panel, not about the artifact"
+    ),
     "shell-settings-form-e2e": (
         "its launcher starts Core from the source tree (python -m sora) and hands the"
         " journey ADMIN_URL; the packaged artifact is exercised by the packaged member"

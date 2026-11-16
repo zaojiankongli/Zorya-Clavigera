@@ -100,7 +100,21 @@ page.on("pageerror", (e) => errors.push(String(e)));
 const sent = () => page.evaluate(() => globalThis.__SENT ?? []);
 
 await page.addInitScript(({ rows, limits, competences }) => {
-  globalThis.isTauri = true;
+  // 技能面板现在住在管理端那一页（Core 自己托管的 /admin，ADR-06a）。那一页取会话
+  // 走 HTTP 的 /admin/session，命令仍走同源的 WebSocket——所以既要替换 WebSocket，
+  // 也要给出一个会话应答；缺了后者，页面连「已鉴权」都到不了。
+  const realFetch = globalThis.fetch.bind(globalThis);
+  globalThis.fetch = async (input, init) => {
+    const url = typeof input === "string" ? input : input?.url ?? "";
+    if (url.endsWith("/admin/session")) {
+      return new Response(JSON.stringify({ token: "t" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }
+    return realFetch(input, init);
+  };
+  globalThis.isTauri = false;
   globalThis.__TAURI_INTERNALS__ = {
     invoke: async (command) => {
       if (command === "core_status") {
@@ -207,11 +221,12 @@ const check = (name, ok, detail = "") => {
 };
 
 try {
-  await page.goto(base, { waitUntil: "load" });
-  await page.waitForSelector("nav", { timeout: 20000 });
+  await page.goto(base + "admin.html", { waitUntil: "load" });
+  await page.locator("[data-admin-app]").waitFor({ timeout: 20000 });
+  await page.locator('[data-admin-authed="true"]').waitFor({ timeout: 20000 });
 
   // Open through the real navigation, not a direct mount.
-  await page.getByRole("button", { name: /她会的/ }).first().click();
+  await page.locator('[data-admin-nav-item="autonomy"]').click();
   await page.waitForSelector(".skills-card", { timeout: 10000 });
   check("nav entry opens the skills panel", true);
 
@@ -332,7 +347,8 @@ try {
   // `skill.state`, no `.skills-record` ever appears, and the wait below times
   // out. So a green run here proves the panel really calls Core and renders
   // what comes back.
-  const recordButtons = await page.getByRole("button", { name: "记录" }).count();
+  // 限定在技能卡里数：管理端那一页还有别的面板，页面级的「记录」不只这三个。
+  const recordButtons = await page.locator(".skills-card").getByRole("button", { name: "记录" }).count();
   check("every row offers 记录", recordButtons === 3, `got ${recordButtons}`);
 
   await rows.nth(1).getByRole("button", { name: "记录" }).click();
