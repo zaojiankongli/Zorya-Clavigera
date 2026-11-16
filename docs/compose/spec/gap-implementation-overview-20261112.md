@@ -58,6 +58,9 @@ ACCEPT_SMOKE_OK。
   没有连过真实 IRC；联动通道没有起过两个实例。
 - **没有真实模型资产**：Live2D 的四个新情绪参数名按模型已有名字挑选，幅值是估计值，
   没有在带 GPU 的机器上看过实际画面。
-- **若干生产调用方尚未接**：直播情节的写入、播出警报的周期、歌词事件、感知候选的
-  消费点、歌曲段的驱动。观众识别的写入已接（Twitch、OneBot、官方 QQ 三个入口），
-  见 `viewer-note-production-wiring-20261116.md`。
+- **若干生产调用方尚未接**：直播情节的写入、歌词事件、歌曲段的驱动。感知候选的
+  消费点属内容工作（把屏幕内容变成一次主动开口，见 `app.py` 的 perception_capture
+  生产者注释），另立项。观众识别的写入已接（Twitch、OneBot、官方 QQ 三个入口），
+  见 `viewer-note-production-wiring-20261116.md`；播出推进与警报已注册为生产者，
+  由自主心跳驱动（边界：自主默认关时不运行），见 `broadcast-g5-20261112.md` §13，
+  接线由 `tests/test_broadcast_wiring.py` 钉住。
