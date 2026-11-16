@@ -45,11 +45,17 @@ ROOT = Path(__file__).resolve().parents[1]
 #: so "never returns" was a failure mode of the tree itself: `subprocess.run` without
 #: `timeout=` waits forever, and `capture_output=True` adds the pipe trap the subproc
 #: docstring measured (a descendant inherits the read end, so `communicate()` can be held
-#: open for the descendant's whole lifetime). Measured 2026-10-30: the full tree is
-#: 1374-1791 s and pytest alone 903-1195 s, so 1800 s is above the slowest single step and
-#: is the same default `perf_all` uses. A step that reaches it is reported as
-#: `<name>:timeout`, not as a plain failure.
+#: open for the descendant's whole lifetime). A step that reaches it is reported as
+#: `<name>:timeout`, not as a plain failure. The default is the same one `perf_all` uses.
 STEP_TIMEOUT_S = 1800
+
+#: Steps whose own measured time outgrew that default. Measured 2026-11-16 on this
+#: machine: the full suite alone took 1452 s and 1719 s in two runs and **1806 s inside
+#: the tree**, so the shared 1800 s cut it off exactly once -- a deadline that fires on
+#: healthy work teaches the operator to ignore timeouts. pytest is the only step that
+#: ever reaches this; the others stay on the tighter default so a genuinely hung gate is
+#: still reported within half an hour.
+STEP_TIMEOUT_OVERRIDES: dict[str, int] = {"pytest": 2700}
 
 #: Python-script gates run through sys.executable: a bare `python` once landed on a
 #: different interpreter without `sora`, so three gates failed for the wrong reason.
@@ -492,12 +498,13 @@ def main() -> int:
         # there is a deadline, and the output goes to a file instead of a pipe (a
         # descendant that inherits the read end can hold `communicate()` open long past
         # the deadline -- measured in `sora/subproc.py`: 120 s for a 120 s grandchild).
-        result = run_bounded(argv, cwd=ROOT, timeout_s=STEP_TIMEOUT_S)
+        deadline_s = STEP_TIMEOUT_OVERRIDES.get(name, STEP_TIMEOUT_S)
+        result = run_bounded(argv, cwd=ROOT, timeout_s=deadline_s)
         gate_seconds.append((name, time.perf_counter() - gate_started))
         stdout = result.stdout or ""
         if result.timed_out:
             print(
-                f"   ! no output for {STEP_TIMEOUT_S}s -- the whole process tree was killed",
+                f"   ! no output for {deadline_s}s -- the whole process tree was killed",
                 flush=True,
             )
         print("   " + last_line(stdout or result.stderr or ""), flush=True)

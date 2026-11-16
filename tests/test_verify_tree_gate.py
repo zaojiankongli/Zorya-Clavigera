@@ -897,9 +897,16 @@ def test_the_tree_runs_its_children_with_a_deadline() -> None:
     )
     assert "subprocess.run(" not in source
     assert "from sora.subproc import run_bounded" in source
-    assert "run_bounded(argv, cwd=ROOT, timeout_s=STEP_TIMEOUT_S)" in source
+    assert "run_bounded(argv, cwd=ROOT, timeout_s=deadline_s)" in source
+    assert "STEP_TIMEOUT_OVERRIDES.get(name, STEP_TIMEOUT_S)" in source
     module = _module()
     assert isinstance(module.STEP_TIMEOUT_S, int) and module.STEP_TIMEOUT_S > 0
+    # 只有 pytest 有自己的期限：测出来的事实是它跑到了 1806 s，而其余步骤离 1800 s 很远。
+    # 全员放宽会让一个真的挂起的门半小时之后才开始报。
+    assert set(module.STEP_TIMEOUT_OVERRIDES) == {"pytest"}, (
+        "a per-step deadline needs a measurement; add it here with one in the comment"
+    )
+    assert module.STEP_TIMEOUT_OVERRIDES["pytest"] > module.STEP_TIMEOUT_S
 
 
 
