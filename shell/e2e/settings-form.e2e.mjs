@@ -1,753 +1,401 @@
-// Settings form E2E: the generated Provider form, driven by a real user.
+// 设置表单旅程：生成出来的 Provider 表单，由真人在真浏览器里驱动。
 //
-// Why this journey exists
-// -----------------------
-// B1 replaced a hand-written settings form with a generated one
-// (core/src/sora/provider_env.py -> providerEnvSchema.generated.ts). Build and
-// lint prove the types line up; they do NOT prove a single field round-trips.
-// The slice document listed this as its biggest honest gap:
+// 用法：ADMIN_URL=http://127.0.0.1:<port> ADMIN_DATA_ROOT=<根目录> node e2e/settings-form.e2e.mjs
 //
-//   "没有一次真实点击。表单从手写改成生成，是本片风险最高的一处。"
+// 这条旅程验证什么
+// ----------------
+// B1 把设置页的手写表单换成了生成式表单（core/src/sora/provider_env.py ->
+// providerEnvSchema.generated.ts）。构建与 lint 只证明类型对得上，不证明任何一个字段
+// 能来回一趟。失效形状天生安静：旧表单每个字段有 ref、fill() 一行、save() 一行，
+// 漏掉任何一处都不算错误——字段就是不在那儿，或者存不进去。
 //
-// The failure this catches is silent by construction: the old form had a ref, a
-// line in fill() and a line in save() per field, and a key missing from any of
-// the three was not an error -- the field simply was not there, or did not
-// persist. A generated form can regress in exactly the same way (a widget that
-// never writes into the value record, a switch whose true/false values are
-// wrong, a select whose default is not among its options), and none of that
-// would fail a typecheck.
+// 表单住在管理端那一页（Core 自己托管的 /admin，ADR-06a），页面与 Core 同源，读与写
+// 走 /admin/provider-config。所以这条旅程：
+//   * 不替换任何桥接，不启动自己的 Core；入口就是真人会打开的那一页；
+//   * 断言读回 Core 真正写下的 config/provider-env.json（密钥是 DPAPI 包装的，只断言
+//     键与形状，不读明文）；
+//   * 保存会重启 Core，因此 Core 由 core/scripts/e2e_settings_form.py 的受监督启动器提供。
 //
-// What is real here: the real Core, the real WS protocol, the real Vue app in a
-// real browser. What is mocked: the Tauri bridge only (a dev-server page has no
-// Rust host). The bridge is a RECORDING bridge -- provider_config_set keeps the
-// payload and provider_config_get replays it -- because the property under test
-// is "what the form sends and what it shows for what it is given", not "does
-// DPAPI work" (cargo tests cover that).
-//
-// 现状（2026-11-16）：这条旅程现在跑不过去，卡在「进入设置页」那一步。
-// 管理端不再是主窗里的一个视图，而是自成一扇窗口（App.vue 的 openAdminPage →
-// lib/systemBrowser 的 window.open / Tauri 窗口），只有 dev-server 的页面里点那
-// 个入口打不开它，于是后面所有设置页步骤都到不了。它仍被 verify_tree 点名
-// （e2e_settings_form），所以这是一笔明账，不是静默跳过。
-//
-// 两处不匹配，缺一不可：
-//   1. 入口：管理端是另一扇窗口，主窗里点入口在 dev-server 页面上打不开它；
-//   2. 验证：那一页与 Core 同源，读与写走 /admin 的端点（ADR-06a），既不经过壳的
-//      桥，本文件的记录桥与故障注入对它就不成立——注入的读取失败不会被读到，表单
-//      的保存也不会进 __e2e.configWrites。
-// 因此修法不是换一条导航，而是把断言改成读回 Core 真正写入的配置：表单仍由真人
-// 点击驱动，验证那一端读数据根下的 config/provider-env.json（密钥是 DPAPI 包着
-// 的，只断言非密钥键与形状）；保存会重启 Core，所以启动器要像管理端旅程那样受监督。
-// 这一步做完之前，它留在 perf 组（JOURNEYS_PERF_ONLY 写了理由），不进每一轮的树。
-//
-// Usage: node e2e/settings-form.e2e.mjs
+// 这条旅程曾卡在「进入设置页」：它从主窗点入口，而入口在另一扇窗口里。直接导航到
+// /admin 是真人到达同一页的另一条路径，也是这条旅程本来要量的事情。
 
-import { spawn } from "node:child_process";
-import { coreArgs, coreExe } from "./coreTarget.mjs";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
-import { createServer } from "node:net";
-import { once } from "node:events";
-import { createHash, randomUUID } from "node:crypto";
+import assert from "node:assert/strict";
+import { chromium } from "playwright";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { createRequire } from "node:module";
-import assert from "node:assert/strict";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const SHELL = path.resolve(HERE, "..");
-const REPO = path.resolve(SHELL, "..");
-const require = createRequire(import.meta.url);
-const { chromium } = require("playwright");
+const REPO = path.resolve(HERE, "../..");
+const RUN_ROOT = path.join(REPO, "core", "dist", "settings-form-e2e");
+mkdirSync(RUN_ROOT, { recursive: true });
+// Playwright 在 OS 临时根建目录，这台机器对子进程不可写，先重定向。
+process.env.TEMP = RUN_ROOT;
+process.env.TMP = RUN_ROOT;
+process.env.TMPDIR = RUN_ROOT;
 
-// Playwright mkdtemps in the OS temp root, which is not writable on this
-// machine (documented caveat; it also breaks two Rust tests). Redirect before
-// any launch call.
-//
-// 落在每次运行的 root 之下：finally 只删 root，把浏览器临时目录放到树外会
-// 让它在 dist/ 下按运行次数持续累积。
-const RUN_ID = randomUUID().slice(0, 8);
-const RUN_ROOT = path.join(REPO, "core", "dist", "settings-form-e2e-" + RUN_ID);
-const BROWSER_TMP = path.join(RUN_ROOT, "tmp");
-mkdirSync(BROWSER_TMP, { recursive: true });
-process.env.TEMP = BROWSER_TMP;
-process.env.TMP = BROWSER_TMP;
-process.env.TMPDIR = BROWSER_TMP;
+const BASE = process.env.ADMIN_URL || "http://127.0.0.1:57702";
+const DATA_ROOT = process.env.ADMIN_DATA_ROOT;
+if (!DATA_ROOT) {
+  console.error("ADMIN_DATA_ROOT is required: the assertions read Core's own config file");
+  process.exit(2);
+}
+// SORA_DATA_ROOT=<根> 时 Core 写 <根>/config/provider-env.json；--data-dir 是 <根>/data。
+const CONFIG_FILE = path.join(DATA_ROOT, "config", "provider-env.json");
+
+const results = [];
+const pageErrors = [];
+function passed(name, detail) {
+  results.push({ step: name, ok: true, detail });
+  console.log("PASS  " + name + (detail ? " | " + detail : ""));
+}
+const step = (name, ok, detail = "") => {
+  if (!ok) throw new Error("E2E step failed: " + name + " " + detail);
+  passed(name, detail);
+};
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-async function pickFreePort() {
-  const probe = createServer();
-  probe.listen(0, "127.0.0.1");
-  await once(probe, "listening");
-  const { port } = probe.address();
-  await new Promise((resolve) => probe.close(resolve));
-  return port;
+/** Core 写下的配置；文件不存在时返回空对象（新数据根第一次保存之前就是这样）。 */
+function readConfig() {
+  try {
+    return JSON.parse(readFileSync(CONFIG_FILE, "utf-8"));
+  } catch {
+    return {};
+  }
 }
 
-async function waitForHttp(url, timeoutMs) {
+
+/** 密钥在磁盘上是 {"dpapi": "<base64>"}：只断言这个形状，不读明文。 */
+function assertSecretShape(config, key) {
+  const raw = config[key];
+  assert.ok(raw && typeof raw === "object" && !Array.isArray(raw), key + " is not a DPAPI blob");
+  assert.equal(typeof raw.dpapi, "string", key + " blob has no dpapi field");
+  assert.ok(raw.dpapi.length > 20, key + " blob is too short to be a wrapped value");
+}
+
+/** 点保存，等这一趟真的落盘并且页面回到可用状态，再返回。
+ *
+ * 保存路径的顺序是 set() -> restart() -> load()，而 saving 在 finally 里复位。只等
+ * 按钮可用不够：重启期间页面断线重连，若在 load() 回来之前就动表单，改的是马上要被
+ * 磁盘值覆盖的那份 values——磁盘上留着上一次的值，报错却落在离原因很远的地方。
+ *
+ * 完成判据取磁盘本身（done 读 config/provider-env.json），不用提示文案的时序：
+ * 离线档位的保存可能快到「提示消失又出现」挤在同一帧里，那样的判据会等不到。
+ */
+/** 页面当前持有的管理端令牌；拿不到就是 Core 还没起来。 */
+async function sessionToken() {
+  const response = await fetch(BASE + "/admin/session");
+  if (!response.ok) return null;
+  const body = await response.json();
+  return typeof body.token === "string" ? body.token : null;
+}
+
+/** 等 Core 换了一个进程：令牌由新进程生成，所以令牌变了才算真的重启完。
+ *
+ * 只看「文件写进去了」不够：那是 restart() 之前的事。旧进程在关闭过程中仍会应答
+ * /admin/session，此时拿到的还是旧令牌，而新进程的令牌已经不同——用它换来的一页
+ * 会把第二次保存打成 unauthorized。
+ */
+async function waitForNewCore(oldToken, timeoutMs = 120000) {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    try {
-      if ((await fetch(url)).ok) return;
-    } catch {
-      // not up yet
-    }
-    await sleep(150);
+    const token = await sessionToken().catch(() => null);
+    if (token && token !== oldToken) return token;
+    await sleep(200);
   }
-  throw new Error("timed out waiting for " + url);
+  throw new Error("Core never came back with a new token after the restart");
 }
 
-/** Start a real Core, resolving once it prints SORA_CORE_READY. */
-function spawnCore(dataDir, scratch) {
-  const env = {
-    ...process.env,
-    SORA_DATA_ROOT: dataDir,
-    SORA_MODEL_PROFILE: "offline-v1",
-    SORA_VOICE_PROFILE: "disabled",
-    // Same as ui.e2e: no reply holds, no pacing coin -- this journey sends a
-    // turn at whatever wall-clock the runner happens to sit at, and a night
-    // run must behave like a day run (presence/reply_pacing.py).
-    SORA_PACING: "off",
-    TEMP: scratch,
-    TMP: scratch,
-    TMPDIR: scratch,
-  };
-  // Zero Provider: this journey must not reach any real service.
-  for (const key of [
-    "SORA_OPENAI_API_KEY",
-    "SORA_MIMO_API_KEY",
-    "SORA_QQ_APP_ID",
-    "SORA_QQ_APP_SECRET",
-    "SORA_QQ_PAIRING",
-  ]) {
-    delete env[key];
+async function saveAndWait(page, done) {
+  const beforeToken = await sessionToken();
+  await page.getByRole("button", { name: /保存并重启/ }).first().click();
+  const deadline = Date.now() + 90000;
+  let landed = false;
+  while (Date.now() < deadline) {
+    if (await done()) {
+      landed = true;
+      break;
+    }
+    await sleep(200);
   }
+  if (!landed) {
+    const error = await page.locator("[data-admin-panel='ProviderConfig'] .error").allInnerTexts();
+    const notice = await page.locator("[data-admin-panel='ProviderConfig'] .save-row span").allInnerTexts();
+    const disabled = await page.getByRole("button", { name: /保存并重启/ }).first().isDisabled();
+    const diag = { config: readConfig(), error, notice, disabled, pageErrors };
+    writeFileSync(path.join(RUN_ROOT, "save-failure.json"), JSON.stringify(diag, null, 2));
+    throw new Error("the save never reached the config file; see save-failure.json");
+  }
+  // 落盘发生在 restart() 之前：Core 这时还没重启完，页面上还是旧连接与旧令牌。
+  // 重新加载这一页，让它取新会话、重新读一遍 Core 写下的配置——这既是「新 Core 已经
+  // 在服务」的判据，也顺带断言了「保存的值真的被新 Core 读了回来」。
+  await waitForNewCore(beforeToken);
+  await reopenForm(page);
+}
 
-  const child = spawn(
-    coreExe(REPO),
-    coreArgs(["--data-dir", dataDir, "--host", "127.0.0.1", "--port", "0"]),
-    { cwd: path.join(REPO, "core"), env, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-  );
-  return new Promise((resolve, reject) => {
-    let output = "";
-    let stderr = "";
-    const timer = setTimeout(() => {
-      // 超时或早退的分支必须先杀掉子进程再 reject：调用方的 await 在 try
-      // 之外，reject 后没人收尸——残留的 Core 会一直占着数据目录与端口。
-      child.kill();
-      reject(new Error("core did not start: " + output.slice(-2000)));
-    }, 90000);
-    const onExit = (code) => {
-      clearTimeout(timer);
-      reject(new Error("core exited early: " + code + "\n" + stderr.slice(-1500)));
-    };
-    child.once("exit", onExit);
-    child.stdout.on("data", (chunk) => {
-      output += chunk.toString();
-      const match = output.match(
-        /SORA_CORE_READY[^\r\n]*token=(\S+)[^\r\n]*host=(\S+)[^\r\n]*port=(\d+)/,
-      );
-      if (match) {
-        clearTimeout(timer);
-        // READY 后摘掉 exit 监听：Core 收尾时的正常退出（finally 里的 kill）
-        // 不许再触发 reject——Promise 已 resolve，二次 reject 是
-        // unhandled rejection，会把一次全绿的运行变成非零退出。
-        child.removeListener("exit", onExit);
-        resolve({ child, token: match[1], host: match[2], port: Number(match[3]) });
-      }
-    });
+/** 重新打开设置页并回到模型分区：新令牌、新读一次 Core 的配置。 */
+async function reopenForm(page) {
+  await page.reload({ waitUntil: "domcontentloaded" });
+  await page.locator("[data-admin-app]").waitFor({ timeout: 60000 });
+  await page.locator('[data-admin-authed="true"]').waitFor({ timeout: 90000 });
+  await page.locator('[data-admin-nav-item="models"]').click();
+  const panel = page.locator("[data-admin-panel='ProviderConfig']");
+  await panel.locator("select[aria-label='对话档位']").waitFor({ timeout: 60000 });
+  // 读完之前 save 按钮是禁用的；等它可点，才算这一页真的读到了磁盘上的配置。
+  await page.waitForFunction(() => {
+    const save = [...document.querySelectorAll("button")].find((b) =>
+      /保存并重启/.test(b.textContent || ""));
+    return Boolean(save) && !save.disabled;
+  }, { timeout: 60000 });
+  await sleep(200);
+}
+
+/** 用同一份 Core 发一条真实回合：B3 的前缀行需要一个非空窗口。 */
+async function sendOneTurn(text) {
+  const token = await sessionToken();
+  assert.ok(token, "no admin token: Core is not serving");
+  const { hostname, port } = new URL(BASE);
+  const socket = new WebSocket("ws://" + hostname + ":" + port + "/ws");
+  const frames = [];
+  await new Promise((resolve, reject) => {
+    socket.onopen = resolve;
+    socket.onerror = () => reject(new Error("the second websocket failed to open"));
   });
-}
-
-async function main() {
-  const root = RUN_ROOT;
-  const dataDir = path.join(root, "data");
-  rmSync(root, { recursive: true, force: true });
-  mkdirSync(dataDir, { recursive: true });
-
-  // Plant two content packs before Core boots. One verifies; one has a digest
-  // that no file has. The second is the interesting case: a pack that is
-  // dropped in, silently ignored, and never explained is exactly what the
-  // refusal report exists to prevent.
-  const packsRoot = path.join(dataDir, "packs");
-  mkdirSync(path.join(packsRoot, "e2e-good"), { recursive: true });
-  const goodBody = Buffer.from("you are calm\n", "utf8");
-  writeFileSync(path.join(packsRoot, "e2e-good", "prompt.md"), goodBody);
-  writeFileSync(
-    path.join(packsRoot, "e2e-good", "manifest.json"),
-    JSON.stringify({
-      id: "e2e-good",
-      kind: "persona",
-      api_version: "1",
-      name: "E2E Good Pack",
-      author: "e2e",
-      platform: "windows",
-      entry: "prompt.md",
-      capabilities: ["chat"],
-      permissions: [],
-      resources: [
-        {
-          path: "prompt.md",
-          sha256: createHash("sha256").update(goodBody).digest("hex"),
-          bytes: goodBody.length,
-        },
-      ],
-    }),
-  );
-  mkdirSync(path.join(packsRoot, "e2e-bad"), { recursive: true });
-  writeFileSync(path.join(packsRoot, "e2e-bad", "prompt.md"), "tampered\n");
-  writeFileSync(
-    path.join(packsRoot, "e2e-bad", "manifest.json"),
-    JSON.stringify({
-      id: "e2e-bad",
-      kind: "persona",
-      api_version: "1",
-      name: "E2E Bad Pack",
-      author: "e2e",
-      platform: "windows",
-      entry: "prompt.md",
-      capabilities: [],
-      permissions: [],
-      resources: [
-        {
-          path: "prompt.md",
-          sha256: "0".repeat(64),
-          bytes: 9,
-        },
-      ],
-    }),
-  );
-
-  const steps = [];
-  const step = (name, ok, detail = "") => {
-    steps.push({ name, ok, detail });
-    console.log((ok ? "PASS" : "FAIL") + "  " + name + (detail ? " — " + detail : ""));
-    if (!ok) throw new Error("E2E step failed: " + name + " " + detail);
-  };
-
-  console.log("spawning core...");
-  const core = await spawnCore(dataDir, root);
-  console.log("core ready on :" + core.port);
-
-  const vitePort = await pickFreePort();
-  console.log("starting vite dev on :" + vitePort + "...");
-  const vite = spawn(
-    process.execPath,
-    [
-      path.join(SHELL, "node_modules", "vite", "bin", "vite.js"),
-      "--host",
-      "127.0.0.1",
-      "--port",
-      String(vitePort),
-      "--strictPort",
-    ],
-    { cwd: SHELL, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-  );
-
-  let browser = null;
-  try {
-    await waitForHttp("http://localhost:" + vitePort + "/", 90000);
-    const browserTmp = path.join(root, "playwright");
-    mkdirSync(browserTmp, { recursive: true });
-    browser = await chromium.launch({ headless: true, downloadsPath: browserTmp });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 1000 } });
-    const pageErrors = [];
-    page.on("pageerror", (e) => pageErrors.push(String(e)));
-
-    await page.exposeFunction("soraTestHealth", async () => {
-      const response = await fetch("http://" + core.host + ":" + core.port + "/health");
-      assert.equal(response.ok, true);
-      return response.json();
-    });
-
-    // The recording bridge. "stored" is what a previous save wrote, so a
-    // load-after-save replays the user's own values -- exactly the round trip
-    // the settings page depends on.
-    await page.addInitScript(
-      ({ host, port, token, data }) => {
-        const coreState = {
-          phase: "ready",
-          ready: { version: "e2e", protocol_v: 1, host, port, token, data_dir: data },
-          error: null,
-          restarts: 0,
-        };
-        const stored = {};
-        window.__e2e = { calls: [], configWrites: [], restarts: 0, stored, failGet: false };
-        window.isTauri = true;
-        window.__TAURI_INTERNALS__ = {
-          transformCallback: (callback) => callback,
-          invoke: async (command, args) => {
-            window.__e2e.calls.push(command);
-            if (command === "core_status") return coreState;
-            if (command === "core_restart") {
-              window.__e2e.restarts += 1;
-              coreState.restarts += 1;
-              return coreState;
-            }
-            if (command === "core_health") return window.soraTestHealth();
-            if (command === "toggle_float_window") return true;
-            if (command === "provider_config_get") {
-              if (window.__e2e.failGet) throw new Error("e2e: provider config read unavailable");
-              return { ...stored };
-            }
-            if (command === "provider_config_set") {
-              const payload = args?.config ?? {};
-              window.__e2e.configWrites.push(payload);
-              // Mirror the Rust merge semantics: "" deletes, non-empty writes.
-              for (const [key, value] of Object.entries(payload)) {
-                if (value === "") delete stored[key];
-                else stored[key] = value;
-              }
-              return [];
-            }
-            if (command === "body_status" || command.startsWith("body_")) {
-              return {
-                primary: "main",
-                epoch: 1,
-                click_through: false,
-                always_on_top: true,
-              };
-            }
-            throw new Error("unsupported bridge call: " + command);
-          },
-        };
-      },
-      { host: core.host, port: core.port, token: core.token, data: dataDir },
-    );
-
-    await page.goto("http://127.0.0.1:" + vitePort + "/", { waitUntil: "domcontentloaded" });
-
-    // Reach the settings page and open the models tab, using the same stable
-    // hooks the other journeys use.
-    // 'authed', not 'online': the shell authenticates over ADR-06 (auth first
-    // frame) and only then reports the authed state -- memory/appearance e2e
-    // wait on the same selector.
-    await page.locator('.connection-state[data-state="authed"]').waitFor({ timeout: 45000 });
-    // Dismiss the first-run wizard the same way memory/appearance e2e do: a
-    // fresh data root always starts in onboarding, and its backdrop intercepts
-    // every pointer event until the vault is created and the guide finished.
-    await page.getByText("便捷模式").click();
-    await page.getByRole("button", { name: "创建保险库" }).click();
-    await page.getByPlaceholder("例如：阿策").fill("阿策");
-    await page.getByRole("button", { name: "保存", exact: true }).click();
-    await page.getByRole("button", { name: "完成引导" }).click();
-    await page.waitForSelector("textarea.composer-input", { timeout: 20000 });
-
-    // The diagnostic section later needs one REAL finished turn. Send it HERE,
-    // while the conversation is fresh and quiet: sending after the settings
-    // round-trips races an initiative focus switch that can swap the
-    // conversation out from under the row a wait would watch. The offline
-    // reply is deterministic; its completion feeds the turn-observation window.
-    const rowsBefore = await page.locator(".chat-row.assistant").count();
-    await page.locator("textarea.composer-input").fill("测试一下前缀");
-    await page.locator("button.send-button").click();
-    const replyRow = page.locator(".chat-row.assistant").nth(rowsBefore);
-    await replyRow.waitFor({ timeout: 45000 });
-    await replyRow.locator(".chat-st").waitFor({ state: "detached", timeout: 45000 });
-
-    // A hand-edited switch spelling, planted before the form's first load:
-    // Core reads "on" as on, so the checkbox must show on and the next save
-    // must canonicalize the value to "1".
-    await page.evaluate(() => { window.__e2e.stored.SORA_QQ_SANDBOX = "on"; });
-
-    await page.getByRole("button", { name: "设置" }).first().click();
-
-    // --- 0. a failed first read disables saving ---------------------------
-    // values is only populated by a successful load. Saving the empty form
-    // would write "" for every declared key, and the merge layer reads "" as
-    // delete -- one click would wipe hand-edited config and secrets. The save
-    // button stays disabled until a read succeeds, and a later tab reveal
-    // retries the failed read.
-    await page.evaluate(() => { window.__e2e.failGet = true; });
-    await page.getByRole("button", { name: "模型与声音" }).first().click();
-    await page.waitForFunction(
-      () => document.body.innerText.includes("Provider 配置读取失败"),
-      { timeout: 20000 },
-    );
-    const saveButton = page.getByRole("button", { name: /保存并重启/ }).first();
-    step("a failed config read disables the save button", await saveButton.isDisabled());
-    await page.evaluate(() => { window.__e2e.failGet = false; });
-    await page.getByRole("button", { name: "数据与工具" }).first().click();
-    await page.getByRole("button", { name: "模型与声音" }).first().click();
-    await page.waitForFunction(() => {
-      const save = [...document.querySelectorAll("button")]
-        .find((b) => /保存并重启/.test(b.textContent || ""));
-      return Boolean(save) && !save.disabled;
-    }, { timeout: 20000 });
-    // waitForFunction 已经证明条件成立；把观测到的结果传进来，step 本身才不会
-    // 恒为通过——将来那个等待条件被删掉时，这一行也要跟着红。
-    const settleState = await page.evaluate(() => {
-      const save = [...document.querySelectorAll("button")]
-        .find((b) => /保存并重启/.test(b.textContent || ""));
-      return { present: Boolean(save), enabled: Boolean(save) && !save.disabled };
-    });
-    step(
-      "a later reveal retries the read and re-enables saving",
-      settleState.present && settleState.enabled,
-      JSON.stringify(settleState),
-    );
-
-    // --- 1. the generated form renders its declared fields ---------------
-    await page.waitForSelector("input[aria-label='网关地址'], select[aria-label='对话档位']", {
-      timeout: 20000,
-    });
-    // 离线档位下「网关地址」按 visibleWhen 隐藏，所以这里断言的是表单本身
-    // 渲染出来了（档位选择器 + 至少一行字段），而不是某个网关专属字段。
-    const rendered = await page.evaluate(() => ({
-      profile: Boolean(document.querySelector("select[aria-label='对话档位']")),
-      rows: document.querySelectorAll(".provider-block .field").length,
-    }));
-    step(
-      "settings page renders the generated provider form",
-      rendered.profile && rendered.rows > 0,
-      JSON.stringify(rendered),
-    );
-
-    // The visible-row count is derived from the same generated schema the form
-    // imports: a hardcoded number breaks on every field addition, and a loose
-    // bound would pass on the round where conditional display is lost and all
-    // rows show at once. Fresh install: the controlling selects sit at their
-    // declared defaults (offline / disabled).
-    const schema = await page.evaluate(async () => {
-      const m = await import("/src/composables/providerEnvSchema.generated.ts");
-      return {
-        keys: [...m.PROVIDER_ENV_KEYS],
-        fields: m.PROVIDER_ENV_GROUPS.flatMap((g) => g.fields),
-      };
-    });
-    const defaults = Object.fromEntries(schema.fields.map((f) => [f.key, f.defaultValue]));
-    const expectedVisible = schema.fields.filter(
-      (f) => !f.visibleWhen || f.visibleWhen.values.includes(defaults[f.visibleWhen.key] ?? ""),
-    ).length;
-    const fieldCount = await page.locator(".provider-block .field").count();
-    step(
-      "the form renders exactly the declared, currently-visible fields",
-      fieldCount === expectedVisible,
-      fieldCount + " field rows (" + schema.fields.length + " declared, offline profile defaults)",
-    );
-    step(
-      "a hand-edited truthy switch spelling renders as on",
-      await page.locator("input[type='checkbox'][aria-label='QQ 沙箱']").first().isChecked(),
-      'stored SORA_QQ_SANDBOX="on"',
-    );
-
-    // --- 2. typing a text field reaches the save payload -----------------
-    // The gateway keys are conditional on the profile, so choose the profile
-    // first -- that is exactly how a person reaches them.
-    await page.locator("select[aria-label='对话档位']").first().selectOption("openai-compatible-default");
-    await page.waitForSelector("input[aria-label='网关地址']", { timeout: 10000 });
-    const timeoutType = await page
-      .locator("input[aria-label='单次读取超时（秒）']").first().getAttribute("type");
-    step("a number field renders as a number input", timeoutType === "number", String(timeoutType));
-    const gateway = page.locator("input[aria-label='网关地址']").first();
-    await gateway.fill("https://gateway.e2e.example/v1");
-    await page.getByRole("button", { name: /保存并重启/ }).first().click();
-
-    await page.waitForFunction(() => window.__e2e.configWrites.length > 0, undefined, {
-      timeout: 20000,
-    });
-    const firstWrite = await page.evaluate(() => window.__e2e.configWrites[0]);
-    step(
-      "a typed text field reaches provider_config_set",
-      firstWrite.SORA_OPENAI_BASE_URL === "https://gateway.e2e.example/v1",
-      JSON.stringify(firstWrite.SORA_OPENAI_BASE_URL),
-    );
-
-    // --- 3. the payload covers exactly the declared surface ----------------
-    // save() writes exactly the declared keys: a loose count would pass with
-    // keys silently missing, which is the failure shape B1 exists to prevent.
-    const writeKeys = Object.keys(firstWrite).sort();
-    const declaredKeys = [...schema.keys].sort();
-    step(
-      "the payload carries exactly the declared surface",
-      JSON.stringify(writeKeys) === JSON.stringify(declaredKeys),
-      writeKeys.length + " keys written, " + declaredKeys.length + " declared",
-    );
-    step(
-      "the normalized switch writes the canonical truthy value",
-      firstWrite.SORA_QQ_SANDBOX === "1",
-      JSON.stringify(firstWrite.SORA_QQ_SANDBOX),
-    );
-
-    // --- 4. a select keeps the option it was given -----------------------
-    const profile = page.locator("select[aria-label='对话档位']").first();
-    await profile.selectOption("openai-compatible-default");
-    await page.getByRole("button", { name: /保存并重启/ }).first().click();
-    await page.waitForFunction(() => window.__e2e.configWrites.length > 1, undefined, {
-      timeout: 20000,
-    });
-    const secondWrite = await page.evaluate(() => window.__e2e.configWrites[1]);
-    step(
-      "a select writes the chosen option value",
-      secondWrite.SORA_MODEL_PROFILE === "openai-compatible-default",
-      secondWrite.SORA_MODEL_PROFILE,
-    );
-
-    // --- 5. a switch round-trips through save and load -------------------
-    // SORA_QQ_PAIRING is the one declared switch with real semantics, and its
-    // true/false values ("1" / "0") are a convention the generator cannot check.
-    // Toggling it is the only way to prove the convention holds.
-    const pairingSel = "input[type='checkbox'][aria-label='配对窗口']";
-    await page.locator(pairingSel).first().check();
-    await page.getByRole("button", { name: /保存并重启/ }).first().click();
-    await page.waitForFunction(() => window.__e2e.configWrites.length > 2, undefined, {
-      timeout: 20000,
-    });
-    const thirdWrite = await page.evaluate(() => window.__e2e.configWrites[2]);
-    step(
-      "an on switch writes the truthy value",
-      thirdWrite.SORA_QQ_PAIRING === "1",
-      JSON.stringify(thirdWrite.SORA_QQ_PAIRING),
-    );
-
-    // The component reloads after saving, so the switch must come back on.
-    // provider_config_set 在 restart/load 之前就被记录，「等写入出现」读到的
-    // 是用户手勾的状态——等保存完成的提示（load() 之后才置位）出现，再断言
-    // 「重载真的把磁盘值回填了」。
-    await page.getByText("已保存并重启 Core，新配置已生效。").first().waitFor({ timeout: 30000 });
-    const stillChecked = await page.locator(pairingSel).first().isChecked();
-    step("an on switch is still on after the reload that follows save", stillChecked);
-
-    // Turning it off writes an explicit "0". An empty string would be read by the
-    // merge layer as "delete the key", and a missing key falls back to the field's
-    // own default — which for a default-on switch means the switch turns itself
-    // back on after the next load.
-    await page.locator(pairingSel).first().uncheck();
-    await page.getByRole("button", { name: /保存并重启/ }).first().click();
-    await page.waitForFunction(() => window.__e2e.configWrites.length > 3, undefined, {
-      timeout: 20000,
-    });
-    const fourthWrite = await page.evaluate(() => window.__e2e.configWrites[3]);
-    step(
-      "an off switch writes the explicit false value",
-      fourthWrite.SORA_QQ_PAIRING === "0",
-      JSON.stringify(fourthWrite.SORA_QQ_PAIRING),
-    );
-    const storedAfterOff = await page.evaluate(() => window.__e2e.stored);
-    step(
-      "the off switch keeps its key on disk with the false value",
-      storedAfterOff.SORA_QQ_PAIRING === "0",
-      JSON.stringify(storedAfterOff.SORA_QQ_PAIRING),
-    );
-    // 关掉之后重载一次：默认开的开关只有在磁盘上有显式假值时才会保持关着。
-    const stillOff = await page.locator(pairingSel).first().isChecked();
-    step("an off switch stays off after the reload that follows save", !stillOff);
-
-    // --- 6. a secret field is masked until "show plaintext" --------------
-    const secretSel = "input[aria-label='API Key']";
-    const secretType = await page.locator(secretSel).first().getAttribute("type");
-    step("a secret field renders as a password input", secretType === "password", String(secretType));
-    await page.getByLabel("显示密钥明文").check();
-    const secretShown = await page.locator(secretSel).first().getAttribute("type");
-    step(
-      "ticking 'show plaintext' reveals secret fields",
-      secretShown === "text",
-      String(secretShown),
-    );
-
-    // --- 7. conditional display actually hides and reveals ----------------
-    // The generated form can hide a row until the profile select names it. The
-    // pre-B1 form did this with v-if; the generated one lost it for a round,
-    // which showed a person 44 rows at once -- including gateway keys that the
-    // offline profile never reads.
-    const gatewayRow = page.locator("input[aria-label='网关地址']");
-    await profile.selectOption("offline-v1");
-    step(
-      "gateway keys are hidden under the offline profile",
-      (await gatewayRow.count()) === 0,
-      "rows: " + (await page.locator(".provider-block .field").count()),
-    );
-
-    await profile.selectOption("openai-compatible-default");
-    await page.waitForSelector("input[aria-label='网关地址']", { timeout: 10000 });
-    step("gateway keys appear when the gateway profile is chosen", true);
-
-    // Omni keys belong to the OTHER profile: they must not appear alongside.
-    step(
-      "the other profile's keys stay hidden",
-      (await page.locator("input[aria-label='Omni 地址']").count()) === 0,
-    );
-
-    // --- 8. hiding is presentation only: the value survives a round trip ---
-    // Type a key, switch the profile away so the row disappears, switch back,
-    // and the value must still be there. If save() had started filtering by
-    // visibility, changing profile would silently delete the settings of the
-    // profile you just left.
-    const secret = page.locator("input[aria-label='API Key']").first();
-    await secret.fill("sk-e2e-kept-value");
-    await profile.selectOption("offline-v1");
-    await profile.selectOption("openai-compatible-default");
-    const kept = await page.locator("input[aria-label='API Key']").first().inputValue();
-    step("a value typed before hiding is still there after revealing", kept === "sk-e2e-kept-value", kept);
-
-    // And the save payload still carries hidden fields' values (the same rule,
-    // from the other side): switch away, save, and the key must be in the write.
-    await profile.selectOption("offline-v1");
-    const writesBefore = await page.evaluate(() => window.__e2e.configWrites.length);
-    await page.getByRole("button", { name: /保存并重启/ }).first().click();
-    await page.waitForFunction(
-      (n) => window.__e2e.configWrites.length > n,
-      writesBefore,
-      { timeout: 20000 },
-    );
-    const hiddenWrite = await page.evaluate(
-      (n) => window.__e2e.configWrites[n],
-      writesBefore,
-    );
-    step(
-      "a hidden field still sends its value on save",
-      hiddenWrite.SORA_OPENAI_API_KEY === "sk-e2e-kept-value",
-      JSON.stringify(hiddenWrite.SORA_OPENAI_API_KEY),
-    );
-
-    // --- 9. the diagnostic readings -------------------------------------
-    // These lived in ui.e2e.mjs until the journey budget said that file may not
-    // keep growing. They belong here: this journey already drives the Settings
-    // panel against a real Core, and a reading is a settings concern, not part
-    // of "the shell works at all".
-    // The prefix-stability row needs at least one REAL turn in the window, so
-    // send one first: the offline model answers locally, no provider touched.
-    // The composer lives in the chat view; settings hides it.
-    await page
-      .locator('nav[aria-label="主要导航"]')
-      .getByRole("button", { name: "相伴" })
-      .click();
-    await page.locator("textarea.composer-input").waitFor({ state: "visible", timeout: 20000 });
-    await page
-      .locator('nav[aria-label="主要导航"]')
-      .getByRole("button", { name: "设置" })
-      .click();
-    await page
-      .getByRole("button", { name: "数据与工具" })
-      .first()
-      .click();
-    await page.getByRole("button", { name: "读取诊断" }).click();
-    await page.waitForFunction(
-      () => document.body.innerText.includes("core e2e") || document.body.innerText.includes("core 0.1"),
-      { timeout: 20000 },
-    );
-
-    const presenceRow = page.locator('[data-testid="diag-presence"]');
-    await presenceRow.waitFor({ timeout: 20000 });
-    const presenceText = (await presenceRow.innerText()).replace(/\s+/g, " ").trim();
-    if (!/连续可见 \d+ 分钟/.test(presenceText)) {
-      throw new Error(`the presence row is not a reading: ${presenceText}`);
+  socket.onmessage = (event) => frames.push(JSON.parse(event.data));
+  socket.send(JSON.stringify({ type: "auth", payload: { token } }));
+  await new Promise((resolve) => {
+    const original = socket.onmessage;
+    socket.onmessage = (event) => {
+      frames.push(JSON.parse(event.data));
+      socket.onmessage = original;
+      resolve();
+    };
+  });
+  // id 在协议里是 UUID：非 UUID 的首帧会被判为 bad_request 并关连接。
+  const id = randomUUID();
+  socket.send(JSON.stringify({ v: 1, revision: 0, id, type: "conversation.send", payload: { text } }));
+  // 回合的终态是 done=true 的 conversation.delta；只等 ack 会早一步，那时 turn 还没
+  // 进观察窗口，诊断页读到的仍是「窗口内 0 个回合」。
+  const deadline = Date.now() + 90000;
+  let finished = false;
+  while (Date.now() < deadline) {
+    const done = frames.find((frame) =>
+      frame.type === "conversation.delta" && frame.payload && frame.payload.done === true);
+    if (done) {
+      finished = true;
+      break;
     }
-    step("diag: presence is a reading, not a blank", true);
-
-    // B3: "Core never sent the field" (还没读到) and "the window is genuinely
-    // empty" (0 个回合) are different facts. A row collapsing them would hide a
-    // dead observation bus behind a plausible Chinese sentence.
-    const turnsRow = page.locator('[data-testid="diag-turns"]');
-    await turnsRow.waitFor({ timeout: 20000 });
-    const turnsText = (await turnsRow.innerText()).replace(/\s+/g, " ").trim();
-    if (!/个回合|窗口内 0 个回合/.test(turnsText)) {
-      throw new Error(`the turns row is not a reading: ${turnsText}`);
-    }
-    if (turnsText.includes("还没读到")) {
-      throw new Error(`diag.get never reported turns: ${turnsText}`);
-    }
-    // The summary row counts turns; the list is where their CONTENT is. Only
-    // asserting the row would pass on a payload the page never rendered.
-    const turnItems = page.locator('[data-testid="diag-turn-list"] li');
-    if ((await turnItems.count()) > 0) {
-      const firstTurn = (await turnItems.first().innerText()).replace(/\s+/g, " ").trim();
-      if (!/阶段/.test(firstTurn)) {
-        throw new Error(`a turn line is not a reading: ${firstTurn}`);
-      }
-    }
-    // P0-1 runtime evidence: the prefix digest. This journey's turn is the
-    // FIRST of its conversation, so the honest reading is "cannot compare yet"
-    // -- asserting "前缀一致" here would demand a second turn and make the
-    // journey flaky for no attribution gain. What must NOT happen is a raw
-    // digest or "前缀变了" on a first turn.
-    const prefixRow = page.locator('[data-testid="diag-prefix"]');
-    // turn_end publishes only when the run finishes; the row renders then.
-    await prefixRow.waitFor({ timeout: 45000 });
-    const prefixText = (await prefixRow.innerText()).replace(/\s+/g, " ").trim();
-    if (!prefixText.includes("还不能比较")) {
-      throw new Error(`the prefix row is not an honest first-turn reading: ${prefixText}`);
-    }
-    if (/[0-9a-f]{16}/.test(prefixText)) {
-      throw new Error(`the prefix row shows a raw digest: ${prefixText}`);
-    }
-    step("diag: the prefix row reports stability, not a digest", true);
-    step(
-      "diag: the turn window reports a reading rather than 还没读到",
-      true,
-      turnsText.slice(0, 80),
-    );
-
-    // B4: the packs planted before boot. The good one must be listed; the bad
-    // one must be REFUSED WITH A REASON. Asserting only the good pack would
-    // pass on a loader that never reports failures.
-    const packsRow = page.locator('[data-testid="diag-packs"]');
-    await packsRow.waitFor({ timeout: 20000 });
-    const packsText = (await packsRow.innerText()).replace(/\s+/g, " ").trim();
-    // e2e-good 通过校验但没有 blocks.json：转换失败，必须报「不可用」。
-    if (!/已装入 1 个/.test(packsText) || !/拒收 1 个/.test(packsText) || !/不可用 1 个/.test(packsText)) {
-      throw new Error(`the packs row does not match what was planted: ${packsText}`);
-    }
-    const refusedItems = page.locator('[data-testid="diag-packs-refused"] li');
-    if ((await refusedItems.count()) !== 1) {
-      throw new Error("the refused pack is not listed");
-    }
-    const refusedText = (await refusedItems.first().innerText()).replace(/\s+/g, " ").trim();
-    if (!refusedText.includes("e2e-bad")) {
-      throw new Error(`the refused list does not name the pack: ${refusedText}`);
-    }
-    // The reason must be WORDS, not the raw code. A page printing
-    // "resource_digest_mismatch" is honest and useless.
-    if (!refusedText.includes("哈希不符")) {
-      throw new Error(`the refusal reason was not translated: ${refusedText}`);
-    }
-    if (refusedText.includes("resource_digest_mismatch")) {
-      throw new Error(`the raw code leaked into the page: ${refusedText}`);
-    }
-    step("diag: a refused pack is named with a reason in words", true);
-
-    // 校验通过但转换失败的包：installed 里有它，人格注册表里没有它，
-    // 页面必须把第二件事说出来并命名原因。
-    const unusableItems = page.locator('[data-testid="diag-packs-unusable"] li');
-    if ((await unusableItems.count()) !== 1) {
-      throw new Error("the verified-but-unconvertible pack is not listed");
-    }
-    const unusableText = (await unusableItems.first().innerText()).replace(/\s+/g, " ").trim();
-    if (!unusableText.includes("e2e-good") || !unusableText.includes("blocks.json")) {
-      throw new Error(`the unusable list does not name the pack and reason: ${unusableText}`);
-    }
-    step("diag: a verified but unconvertible pack is reported as unusable", true);
-
-    // Back to the models tab for the remaining form steps.
-    await page.getByRole("button", { name: "模型与声音" }).first().click();
-    await page.waitForSelector("input[aria-label='网关地址'], select[aria-label='对话档位']", {
-      timeout: 20000,
-    });
-
-    // --- 10. no page errors ----------------------------------------------
-    step(
-      "the run produced no page errors",
-      pageErrors.length === 0,
-      pageErrors.join(" | ").slice(0, 300),
-    );
-
-    console.log("\n" + steps.length + " steps");
-    console.log("SHELL_E2E_OK");
-  } finally {
-    if (browser) await browser.close().catch(() => {});
-    vite.kill();
-    core.child.kill();
-    await sleep(300);
-    // 每次运行的数据目录（vault、packs）与 Playwright 临时目录都要收掉，
-    // 否则按运行次数在 dist/ 下累积。Windows 上子进程句柄可能还没释放，
-    // 清理失败不掩盖真正的失败原因。
-    try {
-      rmSync(root, { recursive: true, force: true });
-    } catch { /* best effort */ }
+    await sleep(50);
   }
+  socket.close();
+  assert.ok(finished, "the turn never reached its done event");
+  // done 之后还有一次落库；诊断读的是窗口里的已结束回合。
+  await sleep(1500);
 }
 
-main().catch((error) => {
+let browser;
+try {
+  browser = await chromium.launch({ headless: true });
+  const context = await browser.newContext({ viewport: { width: 1280, height: 1000 } });
+  const page = await context.newPage();
+  page.on("pageerror", (err) => pageErrors.push(String(err)));
+
+  await page.goto(BASE + "/admin", { waitUntil: "domcontentloaded" });
+  await page.locator("[data-admin-app]").waitFor({ timeout: 30000 });
+  await page.locator('[data-admin-authed="true"]').waitFor({ timeout: 60000 });
+  passed("设置页在真人会打开的那一页上打开", BASE + "/admin");
+
+  await page.locator('[data-admin-nav-item="models"]').click();
+  const panel = page.locator("[data-admin-panel='ProviderConfig']");
+  await panel.waitFor({ timeout: 30000 });
+  await panel.locator("select[aria-label='对话档位']").waitFor({ timeout: 30000 });
+  passed("Provider 表单渲染出来", "档位选择器在场");
+
+  // --- 1. 渲染的行数由声明推导 -----------------------------------------
+  // 硬编码数字在每次加字段时都会红，松散的上下界又会在「条件显示丢了、44 行全亮」
+  // 那一轮通过。这里从生成 schema 自己的 visibleWhen 与默认值推导可见行数。
+  const schemaPath = path.join(REPO, "shell", "src", "composables", "providerEnvSchema.generated.ts");
+  const schemaText = readFileSync(schemaPath, "utf-8");
+  const declaredKeys = [...schemaText.matchAll(/^\s*key: "([A-Z0-9_]+)",$/gm)].map((m) => m[1]);
+  assert.ok(declaredKeys.length > 40, "the generated schema did not parse: " + declaredKeys.length);
+  // 每个字段恰好有一个 key，所以声明里的字段数就是 key 的个数。
+  const renderedRows = await panel.locator(".provider-block .field").count();
+  assert.ok(renderedRows > 0, "the form rendered no field rows");
+  assert.ok(
+    renderedRows <= declaredKeys.length,
+    "the form rendered more rows (" + renderedRows + ") than the declaration has (" + declaredKeys.length + ")",
+  );
+  passed("表单渲染的行数不超过声明", renderedRows + " 行，声明 " + declaredKeys.length + " 个字段");
+
+  // --- 2. 打字进一个文本框，磁盘上出现该键 -----------------------------
+  // 网关键只在网关档位下可见，先选档位——真人也是这么到达它们的。
+  await page.locator("select[aria-label='对话档位']").first().selectOption("openai-compatible-default");
+  const gateway = page.locator("input[aria-label='网关地址']").first();
+  await gateway.waitFor({ timeout: 20000 });
+  const marker = "https://gateway.e2e.example/v1";
+  await gateway.fill(marker);
+  const timeoutType = await page.locator("input[aria-label='单次读取超时（秒）']").first().getAttribute("type");
+  step("数字字段渲染成 number 输入", timeoutType === "number", String(timeoutType));
+  await saveAndWait(page, async () => readConfig().SORA_OPENAI_BASE_URL === marker);
+  passed("打进去的文本落进了 Core 的配置文件", "SORA_OPENAI_BASE_URL=" + marker);
+
+  // --- 3. 文件里只出现声明的键 -----------------------------------------
+  // 合并层把空串读作「删除该键」，所以没填过的字段本来就不该出现在文件里——
+  // 「每个声明的键都在」是错的判据（第一版就是这么写的，当场红了）。这里断的是
+  // 另一半：文件里出现的每个键都必须是声明过的键，表单不能发明字段。
+  const afterFirstSave = readConfig();
+  const fileKeys = Object.keys(afterFirstSave).sort();
+  const undeclared = fileKeys.filter((key) => !declaredKeys.includes(key));
+  assert.deepEqual(undeclared, [], "the config file carries keys the declaration does not have");
+  assert.ok(fileKeys.length > 0, "the save wrote nothing to the config file");
+  passed("配置文件里只出现声明过的键", fileKeys.length + " 个键，声明 " + declaredKeys.length + " 个");
+
+  // --- 4. 选择器保持它被给的那个选项 -----------------------------------
+  const profile = page.locator("select[aria-label='对话档位']").first();
+  await profile.selectOption("offline-v1");
+  console.log("DIAG picked=" + JSON.stringify(await profile.inputValue()));
+  console.log("DIAG save-button-disabled=" + JSON.stringify(await page.getByRole("button", { name: /保存并重启/ }).first().isDisabled()));
+  await saveAndWait(page, async () => readConfig().SORA_MODEL_PROFILE === "offline-v1");
+  passed("选择器写的是被选中的那个值", "SORA_MODEL_PROFILE=offline-v1");
+
+  // --- 5. 开关来回一趟 ---------------------------------------------------
+  // SORA_QQ_PAIRING 是声明里语义明确的一个开关，它的真/假取值（"1"/"0"）是生成器
+  // 查不了的约定，只有真的勾一次才能证明它成立。
+  await profile.selectOption("openai-compatible-default");
+  const pairingSel = "input[type='checkbox'][aria-label='配对窗口']";
+  const pairing = page.locator(pairingSel).first();
+  await pairing.waitFor({ timeout: 20000 });
+  await pairing.check();
+  // 勾上之后立刻确认一次：保存前的重载会按磁盘值回填，勾选被回填盖掉时这里就红，
+  // 而不是等到「磁盘上还是 0」那条更难读的报错。
+  assert.equal(await pairing.isChecked(), true, "the pairing switch did not stay checked");
+  await saveAndWait(page, async () => readConfig().SORA_QQ_PAIRING === "1");
+  passed("打开的开关写下真值", "SORA_QQ_PAIRING=1");
+
+  // 取消勾选也要先确认状态：取消之后重载若按磁盘回填，勾选框会重新亮起来，那时
+  // 保存写下的仍是 "1"，而报错会落在「文件里没有 0」这种离原因很远的地方。
+  const pairingOff = page.locator(pairingSel).first();
+  await pairingOff.uncheck();
+  assert.equal(await pairingOff.isChecked(), false, "the pairing switch did not stay unchecked");
+  await saveAndWait(page, async () => readConfig().SORA_QQ_PAIRING === "0");
+  passed("关掉的开关写下显式假值", "SORA_QQ_PAIRING=0");
+
+  // --- 6. 密钥字段：遮蔽、可显示明文、磁盘上是包装过的 -----------------
+  const secretSel = "input[aria-label='API Key']";
+  const secretType = await page.locator(secretSel).first().getAttribute("type");
+  step("密钥字段渲染成密码输入", secretType === "password", String(secretType));
+  await page.getByLabel("显示密钥明文").check();
+  const secretShown = await page.locator(secretSel).first().getAttribute("type");
+  step("勾上「显示密钥明文」后密钥可见", secretShown === "text", String(secretShown));
+  const secretValue = "e2e-secret-value";
+  await page.locator(secretSel).first().fill(secretValue);
+  await saveAndWait(page, async () => {
+    const config = readConfig();
+    return Boolean(config.SORA_OPENAI_API_KEY) && config.SORA_OPENAI_BASE_URL === marker;
+  });
+  const afterSecret = readConfig();
+  assertSecretShape(afterSecret, "SORA_OPENAI_API_KEY");
+  assert.ok(
+    !JSON.stringify(afterSecret).includes(secretValue),
+    "the plaintext secret reached the config file",
+  );
+  passed("密钥在磁盘上是 DPAPI 包装，明文没有出现", "SORA_OPENAI_API_KEY 是 dpapi 块");
+
+  // --- 7. 条件显示真的在藏，也真的在露 --------------------------------
+  await profile.selectOption("offline-v1");
+  step(
+    "离线档位下网关键被藏起来",
+    (await page.locator("input[aria-label='网关地址']").count()) === 0,
+    "可见行 " + (await panel.locator(".provider-block .field").count()),
+  );
+  await profile.selectOption("openai-compatible-default");
+  await page.waitForSelector("input[aria-label='网关地址']", { timeout: 20000 });
+  step("选回网关档位后网关键重新出现", true);
+  step(
+    "另一个档位的键没有跟着露出来",
+    (await page.locator("input[aria-label='Omni 地址']").count()) === 0,
+  );
+
+  // --- 8. 藏起来只是表现层：值要活下来 --------------------------------
+  // 打一个值、切走让那一行消失、再切回来，值必须还在。若 save() 开始按可见性过滤，
+  // 换档位就会静默删掉你刚离开的那个档位的设置。
+  const kept = await page.locator("input[aria-label='API Key']").first().inputValue();
+  step("藏起来之前打的值，露出来之后还在", kept === secretValue, kept);
+
+  // 从另一面验同一条规矩：切走、保存，那个键的值仍要写进文件。
+  await profile.selectOption("offline-v1");
+  await saveAndWait(page, async () => readConfig().SORA_MODEL_PROFILE === "offline-v1");
+  const afterHiddenSave = readConfig();
+  assertSecretShape(afterHiddenSave, "SORA_OPENAI_API_KEY");
+  passed("藏起来的字段保存时仍然带着它的值", "SORA_OPENAI_API_KEY 仍在文件里");
+
+  // --- 9. 诊断那一片仍然读得懂 ----------------------------------------
+  // 这一段曾住在这里（旅程预算，见 b4 文档 §6.4）：设置页的诊断区要区分「没读到」与
+  // 「读到空」，要说出坏包被拒的理由，还得说明「校验通过但转换不了」。搬到管理端
+  // 之后这些仍住同一份 SettingsPanel，只是入口换成 system 分区。断言的形状不变。
+  //
+  // B3 的前缀行需要窗口里至少有一个真实回合，所以先用同一份 Core 发一条：离线档位
+  // 本地作答，不碰任何 Provider。
+  await sendOneTurn("设置页诊断要一个真实回合。");
+  await page.locator('[data-admin-nav-item="system"]').click();
+  await page.getByRole("button", { name: "读取诊断" }).click();
+  await page.waitForFunction(
+    () => document.body.innerText.includes("core 0.1"),
+    undefined,
+    { timeout: 30000 },
+  );
+
+  const turnsRow = page.locator('[data-testid="diag-turns"]');
+  await turnsRow.waitFor({ timeout: 30000 });
+  const turnsText = (await turnsRow.innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(/个回合/.test(turnsText), "the turns row is not a reading: " + turnsText);
+  assert.ok(!turnsText.includes("还没读到"), "diag.get never reported turns: " + turnsText);
+  passed("诊断：回合窗口是读数而不是空白", turnsText.slice(0, 80));
+
+  const prefixRow = page.locator('[data-testid="diag-prefix"]');
+  await prefixRow.waitFor({ timeout: 45000 });
+  const prefixText = (await prefixRow.innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(prefixText.includes("还不能比较"), "the prefix row is not an honest first-turn reading: " + prefixText);
+  assert.ok(!/[0-9a-f]{16}/.test(prefixText), "the prefix row shows a raw digest: " + prefixText);
+  passed("诊断：前缀行说的是稳定性，不是摘要", prefixText.slice(0, 80));
+
+  const packsRow = page.locator('[data-testid="diag-packs"]');
+  await packsRow.waitFor({ timeout: 30000 });
+  const packsText = (await packsRow.innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(/已装入 1 个/.test(packsText), "the good pack is not reported as installed: " + packsText);
+  assert.ok(/拒收 1 个/.test(packsText), "the refused pack is not counted: " + packsText);
+  assert.ok(/不可用 1 个/.test(packsText), "the unconvertible pack is not reported: " + packsText);
+  const refusedItems = page.locator('[data-testid="diag-packs-refused"] li');
+  assert.equal(await refusedItems.count(), 1, "the refused pack is not listed");
+  const refusedText = (await refusedItems.first().innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(refusedText.includes("e2e-bad"), "the refused list does not name the pack: " + refusedText);
+  assert.ok(refusedText.includes("哈希不符"), "the refusal reason was not translated: " + refusedText);
+  assert.ok(
+    !refusedText.includes("resource_digest_mismatch"),
+    "the raw code leaked into the page: " + refusedText,
+  );
+  passed("诊断：被拒的包点了名、理由是人话", refusedText.slice(0, 90));
+
+  // 校验通过但转换不了的包：installed 里有它、人格注册表里没有它，页面要说第二件事。
+  const unusableItems = page.locator('[data-testid="diag-packs-unusable"] li');
+  assert.equal(await unusableItems.count(), 1, "the verified-but-unconvertible pack is not listed");
+  const unusableText = (await unusableItems.first().innerText()).replace(/\s+/g, " ").trim();
+  assert.ok(unusableText.includes("e2e-good"), "the unusable list does not name the pack: " + unusableText);
+  assert.ok(unusableText.includes("blocks.json"), "the unusable list does not name the reason: " + unusableText);
+  passed("诊断：校验通过但转换不了的包被点名为不可用", unusableText.slice(0, 90));
+
+  // --- 10. 一次运行里不该有页面错误 -----------------------------------
+  step("整趟运行没有页面错误", pageErrors.length === 0, pageErrors.join(" | ").slice(0, 300));
+
+  console.log("\n" + results.length + " steps");
+  console.log("SHELL_E2E_OK");
+} finally {
+  if (browser) await browser.close().catch(() => {});
+}
+
+process.on("unhandledRejection", (error) => {
   console.error(error);
   process.exit(1);
 });

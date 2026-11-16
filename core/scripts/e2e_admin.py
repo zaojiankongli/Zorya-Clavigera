@@ -9,21 +9,17 @@
 
 from __future__ import annotations
 
-import os
-import socket
-import subprocess
 import sys
-import threading
-import time
-import urllib.error
-import urllib.request
 from pathlib import Path
 
 REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO / "core" / "src"))
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from core_supervisor import CoreSupervisor, free_port, wait_for_admin  # noqa: E402
 
 from sora.scratch import scratch_root_is_worktree  # noqa: E402
-from sora.subproc import kill_tree, run_bounded  # noqa: E402
+from sora.subproc import run_bounded  # noqa: E402
 from sora.toolchain import find_node  # noqa: E402
 
 RUN_ROOT = REPO / "core" / "dist" / "admin-e2e"
@@ -32,87 +28,6 @@ JOURNEY = SHELL / "e2e" / "admin.e2e.mjs"
 CORE_DIR = REPO / "core"
 STARTUP_S = 120
 JOURNEY_S = 420
-
-
-def _free_port() -> int:
-    with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as probe:
-        probe.bind(("127.0.0.1", 0))
-        return int(probe.getsockname()[1])
-
-
-def _admin_ready(port: int) -> bool:
-    try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/admin", timeout=2) as response:
-            return response.status == 200
-    except (urllib.error.URLError, TimeoutError, OSError):
-        return False
-
-
-class CoreSupervisor:
-    """按需拉起 Core：旅程中途的重启会让进程退出，这里把它再起一次。"""
-
-    def __init__(self, *, port: int, root: Path) -> None:
-        self._port = port
-        self._root = root
-        self._lock = threading.Lock()
-        self._proc: subprocess.Popen | None = None
-        self._log = None
-        self._stopping = False
-        self._thread: threading.Thread | None = None
-
-    def start(self) -> None:
-        self._spawn()
-        self._thread = threading.Thread(target=self._watch, daemon=True)
-        self._thread.start()
-
-    def _spawn(self) -> None:
-        log_path = self._root / "core.log"
-        self._log = log_path.open("a", encoding="utf-8", errors="replace")
-        env = dict(os.environ)
-        env["SORA_DATA_ROOT"] = str(self._root)
-        self._proc = subprocess.Popen(
-            [
-                sys.executable,
-                "-m",
-                "sora",
-                "--data-dir",
-                str(self._root / "data"),
-                "--cache-dir",
-                str(self._root / "cache"),
-                "--host",
-                "127.0.0.1",
-                "--port",
-                str(self._port),
-            ],
-            cwd=str(CORE_DIR),
-            env=env,
-            stdout=self._log,
-            stderr=subprocess.STDOUT,
-        )
-
-    def _watch(self) -> None:
-        while not self._stopping:
-            time.sleep(0.4)
-            with self._lock:
-                proc = self._proc
-                if self._stopping or proc is None:
-                    continue
-                if proc.poll() is None:
-                    continue
-                self._spawn()
-
-    def stop(self) -> None:
-        self._stopping = True
-        with self._lock:
-            proc = self._proc
-        if proc is not None and proc.poll() is None:
-            kill_tree(proc.pid)
-            try:
-                proc.wait(timeout=20)
-            except subprocess.TimeoutExpired:
-                pass
-        if self._log is not None:
-            self._log.close()
 
 
 def main() -> int:
@@ -133,16 +48,11 @@ def main() -> int:
         return 2
 
     RUN_ROOT.mkdir(parents=True, exist_ok=True)
-    port = _free_port()
-    supervisor = CoreSupervisor(port=port, root=RUN_ROOT)
+    port = free_port()
+    supervisor = CoreSupervisor(port=port, root=RUN_ROOT, core_dir=CORE_DIR)
     supervisor.start()
     try:
-        deadline = time.monotonic() + STARTUP_S
-        while time.monotonic() < deadline:
-            if _admin_ready(port):
-                break
-            time.sleep(0.5)
-        else:
+        if not wait_for_admin(port, STARTUP_S):
             print(f"管理端在 {STARTUP_S}s 内没有起来：http://127.0.0.1:{port}/admin")
             print("ADMIN_E2E_GATE_NOT_MEASURED")
             return 2

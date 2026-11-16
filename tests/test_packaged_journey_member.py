@@ -83,23 +83,20 @@ EXTERNALLY_DRIVEN: dict[str, str] = {
         "needs a real WebView2 window; core/scripts/e2e_desktop_windows.py launches"
         " the packaged app and drives it over CDP"
     ),
-}
-
-
-#: 起 Core 但今天验不了的旅程。它们不是因为打包成员够不到，而是验证机制已经不成立：
-#: 表单住在管理端那一页，页面与 Core 同源、读写走 /admin 的端点，不经过壳的桥，
-#: 这条旅程的记录桥与故障注入因此无效。修法是把断言改成读回 Core 真正写入的配置。
-CANNOT_RUN_TODAY: dict[str, str] = {
     "settings-form.e2e.mjs": (
-        "the form lives in the admin page, which talks to Core over /admin endpoints on"
-        " the same origin -- the recording bridge and the injected read failure this"
-        " journey relies on never apply, so the assertions have to read Core's own config"
-        " back (the data root's config/provider-env.json; secrets are DPAPI blobs, so"
-        " assert the key and its shape, not the plaintext). The save path also restarts"
-        " Core, so the rewrite needs the supervised launcher core/scripts/e2e_admin.py"
-        " already uses -- a self-started Core is not coming back"
+        "connects to an already-running Core (ADMIN_URL) and reads its config file"
+        " (ADMIN_DATA_ROOT); core/scripts/e2e_settings_form.py starts a supervised Core"
+        " because saving a config restarts it, so SORA_E2E_CORE_EXE has nothing to"
+        " point at"
     ),
 }
+
+
+#: 起 Core 但今天验不了的旅程。它们不是因为打包成员够不到，而是验证机制已经不成立。
+#: 目前是空的：settings-form.e2e.mjs 曾在这里（断言挂壳的记录桥，而表单住在管理端
+#: 那一页），改写后它读回 Core 自己写下的配置文件，并且由受监督的启动器提供 Core。
+#: 保留这张表，是为了让「验不了」仍然有一个必须写理由的位置。
+CANNOT_RUN_TODAY: dict[str, str] = {}
 
 
 def _key(name: str) -> str:
@@ -234,6 +231,11 @@ SHELL_MEMBERS_NOT_ON_THE_ARTIFACT: dict[str, str] = {
         " themselves through coreTarget.mjs, so pointing it at the artifact is not wired"
     ),
 
+    "shell-settings-form-e2e": (
+        "its launcher starts Core from the source tree (python -m sora) and hands the"
+        " journey ADMIN_URL; the packaged artifact is exercised by the packaged member"
+        " instead, and this one is about the form, not about the artifact"
+    ),
     "shell-visibility": (
         "measures the native float window, and pins the SOURCE Core on purpose"
         " (verify_shell_visibility.py sets SORA_CORE_CMD); the Core is not its subject"

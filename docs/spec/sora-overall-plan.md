@@ -4391,6 +4391,27 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-16 增量（设置表单旅程重新成为每棵树的证据）**：这条旅程从 2026-11-15 起
+跑不过去——表单住在 Core 托管的 `/admin`，页面与 Core 同源、读写走 `/admin/provider-config`，
+原来靠的壳记录桥与故障注入对它都不成立，于是被移进 `JOURNEYS_PERF_ONLY` 并写明理由。
+本片把断言换成**读回 Core 真正写下的 `config/provider-env.json`**（密钥只断言 DPAPI 形状），
+入口换成直接打开 `/admin`，Core 由新抽出的 `core/scripts/core_supervisor.py` 监督
+（`e2e_admin.py` 与本旅程共用一份），保存完成的判据是**管理端令牌变了**（令牌由 Core 进程
+生成，重启后必变）。诊断那一段（回合窗口、前缀行、坏包与不可用包）搬回同一页的 system 分区，
+内容包在 Core 启动前种下。
+
+读数：`e2e_settings_form.py` **22 步 / SHELL_SETTINGS_FORM_E2E_OK**，连跑三次全过；
+`e2e_admin.py` 改用共享启动器后 **24 步 / ADMIN_E2E_GATE_OK**；相关静态门禁 84 passed；
+ruff 全范围绿。负对照（`save()` 里丢掉一个字段）第一步保存即红，恢复后全绿。
+`verify_tree.py` 的旅程清单 14 → 15，`CANNOT_RUN_TODAY` 因此清空。
+详见 [切片记录](../compose/spec/settings-form-journey-reads-core-config-20261116.md)。
+仍未做：打包产物上的这条旅程、真模型、首帧时延。
+
+同一轮修掉两条既有红：`test_life_interest_surface.py` 与 `test_life_workday_surface.py`
+仍钉着 `String(cause)`，而 `db27f96` 已把错误行换成 `errorSentence`（前者会打出
+「Error: 」英文前缀）。断言改成钉共享句子，并收紧到出事的那个函数体——原先整份组件里出现
+一次正确写法就通过，同文件另一处会替它作证。
+
 每片以“用户入口 -> Core/IPC -> 持久化/失效 -> 用户可见结果”验收，
 新能力必须接入运行时。单测或类型/端口存在不算用户流程完成。
 普通修改运行最窄有意义的检查与仓库要求的 lint/test/build；行为改变补关键回归。

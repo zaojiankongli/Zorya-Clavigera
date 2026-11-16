@@ -139,18 +139,16 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     # 不进 opt-in 组。管理端面板那一批断言此前只在 perf 目录里，是分离改造最
     # 容易悄悄坏掉的一面。
     ("e2e_admin", [sys.executable, "scripts/e2e_admin.py"]),
+    # B1 的生成式表单：断言改成读回 Core 真正写下的 config/provider-env.json，
+    # 于是它不再依赖壳的桥。保存会让 Core 重启，所以由 e2e_settings_form.py 里那份
+    # 受监督的启动器提供 Core。实测 18 步、约 40 s。
+    ("e2e_settings_form", [sys.executable, "scripts/e2e_settings_form.py"]),
 ]
 
 #: Journey members that stay out of the tree, each with the reason. A journey that is not
 #: here and not in JOURNEYS fails the gate test above, so this list cannot rot into a
 #: silent omission -- which is exactly what "five journeys" was.
 JOURNEYS_PERF_ONLY: dict[str, str] = {
-    "shell-settings-form-e2e": (
-        "表单住在管理端页面里，而管理端由 Core 自己托管、页面与 Core 同源（ADR-06a）："
-        "它的读与写走 /admin/provider-config，不再经过壳的桥。这条旅程的记录桥与故障"
-        "注入都挂在壳的桥上，对它无效；要验证它得改成读回 Core 真正写入的配置，那一段"
-        "还没写。放在 perf 组里，红是显性的，而不是让每一棵树都红。"
-    ),
     "shell-packaged-journey": (
         "measures the packaged artifact, not the source tree, and the artifact is not"
         " rebuilt every round; it belongs to the perf group where a stale run is readable"

@@ -567,9 +567,10 @@ def test_the_gates_tier_cannot_borrow_the_full_green_either() -> None:
     )
     # 14 -> 15：+ e2e_admin.py，Core 托管在 /admin 的管理端那一页。它实测两次
     # 8.0 s 与 8.3 s，与 busy 同一量级，因此每一轮都跑。
-    # 15 -> 14：− e2e_settings_form.py，它验证的表单住在那一页里，而那一页不经过
-    # 壳的桥，这条旅程的记录桥与故障注入因此无效；理由在 JOURNEYS_PERF_ONLY。
-    assert len(module.JOURNEYS) == 14
+    # 15 -> 14 -> 15：e2e_settings_form.py 曾因「表单住在那一页、记录桥对它无效」被
+    # 移出树；断言改成读回 Core 真正写下的 config/provider-env.json 之后它重新进树，
+    # 与 e2e_admin.py 同一档，同样由受监督的启动器提供 Core。
+    assert len(module.JOURNEYS) == 15
 
 
 def test_an_unknown_tier_cannot_fall_through_to_the_full_marker() -> None:
