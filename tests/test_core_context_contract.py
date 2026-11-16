@@ -79,6 +79,11 @@ LATE_BOUND = {
         "rhythm gate because a song can be prepared in either, and autonomy.status only "
         "reports that the songbook is wired"
     ),
+    "song_driver": (
+        "G4: built after the programme, songbook and live story exist; None unless the "
+        "stage rhythm gives it a programme, and autonomy.status reports its counters "
+        "and the last refusal reason"
+    ),
     "live_story": (
         "G7: writes live-segment episodes through the same EpisodeStore the turn path "
         "uses, so it is built after both stores; enabled only in the stage rhythm, and "

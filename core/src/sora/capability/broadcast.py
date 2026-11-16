@@ -36,6 +36,7 @@ DEFAULT_SCENES: dict[str, str] = {
     "open": "开场",
     "talk": "主段",
     "respond": "答疑",
+    "song": "歌曲",
     "break": "休息",
 }
 

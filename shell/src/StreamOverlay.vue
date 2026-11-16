@@ -4,13 +4,16 @@
 // 它单独开一个窗口跑，直播软件抓这一扇窗即可。与主窗共用同一份 presentation
 // 状态（都从 Core 的 presentation.state 事件来），所以表情与口型跟主窗一致。
 // 字幕从同一份消息列表来，判定在 stream/subtitle.ts 里，那里可以单独测。
+// 唱歌时字幕换成逐行歌词（G4）：判定在 stream/lyric.ts，歌词行由 song.lyric
+// 事件喂进来；歌曲让位给她说话时，歌词收尾，字幕回到说话的那一句。
 import { computed, onBeforeUnmount, ref } from "vue";
 import AvatarStage from "./components/AvatarStage.vue";
 import { useCompanion } from "./composables/useCompanion";
+import { currentLyric } from "./stream/lyric";
 import { currentSubtitle } from "./stream/subtitle";
 
 // 声明自己是叠加层：这扇窗不认领朗读所有权，也不参与屏幕在场测量。
-const { presentation, authed, messages } = useCompanion("overlay");
+const { presentation, authed, messages, songLyric } = useCompanion("overlay");
 
 // 刷新节奏只管「说完之后多久撤」。它不驱动打字效果：字幕的正文来自消息本身，
 // 每秒四次的重算足够让留白的那一秒半按时消失。
@@ -20,9 +23,11 @@ const ticker = window.setInterval(() => {
 }, 250);
 onBeforeUnmount(() => window.clearInterval(ticker));
 
-const subtitle = computed(() =>
-  authed.value ? currentSubtitle(messages.value, nowMs.value) : "",
-);
+const subtitle = computed(() => {
+  if (!authed.value) return "";
+  const lyric = currentLyric(songLyric.value, nowMs.value);
+  return lyric || currentSubtitle(messages.value, nowMs.value);
+});
 </script>
 
 <template>

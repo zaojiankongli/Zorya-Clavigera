@@ -36,7 +36,7 @@ function lastSentence(text: string): string {
   return tail || trimmed;
 }
 
-function clamp(text: string): string {
+export function clampSubtitle(text: string): string {
   if (text.length <= MAX_SUBTITLE_CHARS) return text;
   return `${text.slice(0, MAX_SUBTITLE_CHARS - 1)}…`;
 }
@@ -50,11 +50,11 @@ export function currentSubtitle(messages: SubtitleMessage[], nowMs: number): str
     if (message.role !== "assistant") continue;
     const text = lastSentence(message.content || "");
     if (!text) return "";
-    if (message.status === "streaming") return clamp(text);
+    if (message.status === "streaming") return clampSubtitle(text);
     // 说完了：留一小会儿再撤。没有时刻的旧消息视为已完成很久，直接不显示。
     const stamp = message.at ? Date.parse(message.at) : Number.NaN;
     if (Number.isNaN(stamp)) return "";
-    return nowMs - stamp <= HOLD_AFTER_DONE_MS ? clamp(text) : "";
+    return nowMs - stamp <= HOLD_AFTER_DONE_MS ? clampSubtitle(text) : "";
   }
   return "";
 }

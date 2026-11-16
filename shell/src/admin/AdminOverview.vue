@@ -12,13 +12,14 @@ const healthError = ref<string | null>(null);
 const autonomyError = ref<string | null>(null);
 const loading = ref<boolean>(false);
 
-// 概览要读的六个自主状态字段，顺序固定，便于状态卡片稳定定位。
+// 概览要读的七个自主状态字段，顺序固定，便于状态卡片稳定定位。
 const AUTONOMY_KEYS = [
   "broadcast",
   "broadcast_sync",
   "broadcast_alerts",
   "live_story",
   "songbook",
+  "song_driver",
   "link",
 ] as const;
 

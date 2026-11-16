@@ -120,6 +120,9 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
     status["live_story"] = live_story.status() if live_story is not None else None
     # G4: 曲库只报有没有接上；曲目数量要查库，不该出现在每次状态读取里。
     status["songbook"] = {"available": ctx.songbook is not None}
+    # G4: 歌曲段驱动。None 表示陪伴节奏没有节目单；last_reason 报拒绝原因。
+    song_driver = ctx.song_driver
+    status["song_driver"] = song_driver.status() if song_driver is not None else None
     # G10: 联动。None 表示这一项还没接上；enabled 为假表示没有配对方。
     link = ctx.link_bridge
     status["link"] = link.status() if link is not None else None

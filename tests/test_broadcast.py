@@ -124,8 +124,9 @@ def test_loopback_detection() -> None:
 
 
 def test_scene_mapping_is_declared_and_overridable() -> None:
-    assert set(DEFAULT_SCENES) == {"open", "talk", "respond", "break"}
+    assert set(DEFAULT_SCENES) == {"open", "talk", "respond", "song", "break"}
     assert scene_for("talk") == "主段"
+    assert scene_for("song") == "歌曲"
     assert scene_for("talk", {"talk": "我的主场景"}) == "我的主场景"
     assert scene_for("unknown") is None
 

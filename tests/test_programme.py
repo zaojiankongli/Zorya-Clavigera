@@ -35,12 +35,13 @@ def _runner(programme: Programme | None = None) -> tuple[ProgrammeRunner, FakeCl
 
 
 def test_the_declared_stage_programme_is_one_full_round() -> None:
-    assert STAGE_PROGRAMME.total_minutes == 140
+    assert STAGE_PROGRAMME.total_minutes == 145
     assert [segment.kind for segment in STAGE_PROGRAMME.segments] == [
         "open",
         "talk",
         "respond",
         "talk",
+        "song",
         "break",
     ]
 
@@ -121,7 +122,7 @@ def test_the_boundary_moves_to_the_next_segment() -> None:
 
 def test_a_looping_programme_starts_over_after_one_round() -> None:
     runner, clock = _runner()
-    clock.advance(140 + 1)
+    clock.advance(145 + 1)
     view = runner.current()
     assert view.segment.segment_id == "open"
     assert view.cycles == 1
@@ -157,10 +158,19 @@ def test_the_prompt_block_describes_only_this_segment() -> None:
 
 def test_a_break_segment_says_do_not_speak() -> None:
     runner, clock = _runner()
-    # open 5 + main-1 45 + questions 20 + main-2 60 = 130 分钟之后是休息
-    clock.advance(131)
+    # open 5 + main-1 45 + questions 20 + main-2 60 + song 5 = 135 分钟之后是休息
+    clock.advance(136)
     text = runner.render()
     assert "休息" in text
+    assert "不说话" in text
+
+
+def test_the_song_segment_renders_as_silence_too() -> None:
+    runner, clock = _runner()
+    # 130 分钟进入歌回：说话静音，但这一段有事发生（歌曲驱动唱这一首）。
+    clock.advance(131)
+    text = runner.render()
+    assert "歌回" in text
     assert "不说话" in text
 
 
@@ -200,7 +210,7 @@ def test_status_is_compact_and_named() -> None:
         "title": "开场",
         "kind": "open",
         "index": 0,
-        "total": 5,
+        "total": 6,
         "elapsed_s": 0.0,
         "remaining_s": 300.0,
         "cycles": 0,

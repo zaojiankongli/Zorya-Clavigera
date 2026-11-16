@@ -126,6 +126,13 @@ STAGE_PROGRAMME = Programme(
             kind="talk",
         ),
         Segment(
+            segment_id="song-1",
+            title="歌回",
+            goal="唱一首准备好的歌",
+            minutes=5,
+            kind="song",
+        ),
+        Segment(
             segment_id="rest",
             title="休息",
             goal="喝水，不说话",

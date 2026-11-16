@@ -83,7 +83,7 @@ async def test_the_same_segment_in_the_same_cycle_is_written_once(rig) -> None:
 
 async def test_the_next_cycle_writes_a_new_episode(rig) -> None:
     await rig["driver"].step(now=rig["clock"].now())
-    rig["clock"].advance(minutes=141)
+    rig["clock"].advance(minutes=146)
     result = await rig["driver"].step(now=rig["clock"].now())
     assert result["written"] == ["segment"]
     rows = await _episodes(rig)

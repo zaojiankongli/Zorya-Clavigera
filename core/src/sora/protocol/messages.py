@@ -303,6 +303,13 @@ class EventType(StrEnum):
     #: 流式语音下行的一帧（live-presence R1）：Core 在文本边到边到达时切句合成，
     #: 每帧带 utterance_id 与全局 sequence，壳按 sequence 顺序播放。
     VOICE_AUDIO = "voice.audio"
+    #: 歌曲段的一次演出（live-presence G4）：整曲先合成，按时间轴逐行推进。
+    #: song.start 带曲目与时间轴，song.audio 分块送整曲 PCM（壳拼成单个段播放），
+    #: song.lyric 每换一行一条，song.end 报结束原因（finished/segment_left/stopped）。
+    SONG_START = "song.start"
+    SONG_AUDIO = "song.audio"
+    SONG_LYRIC = "song.lyric"
+    SONG_END = "song.end"
     # 对象仓一段字节的读取结果（asset.get 的答复）。
     ASSET_STATE = "asset.state"
     CARE_STATE = "care.state"

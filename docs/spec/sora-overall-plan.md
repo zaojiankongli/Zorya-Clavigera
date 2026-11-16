@@ -4413,6 +4413,25 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-16 增量（歌曲段驱动与歌词事件，G4 收口）**：G4 诚实清单里的两项
+接进运行时。`SongDriver`（副作用型生产者 `song_performance`，只在 stage 存在）
+进入 song 段按轮次轮换选曲、整曲一次合成；拒绝（零 Provider）安静经过，
+`autonomy.status` 的 `song_driver` 一节报原因。整曲 PCM 一次 base64 编码再切帧
+经 `song.audio` 送出（逐帧独立编码的补位会让拼接失效，负对照量过），壳拼回
+单个 WAV 段进既有播放队列；归档以 `owner_type="song"` 登记。歌词每换一行发
+`song.lyric`，叠图层字幕优先歌词（`stream/lyric.ts` 纯判定，复用现有钩子）；
+她开口说话时歌曲让位。唱完写 `song_finished` 情节（带证据，轮次键幂等）。
+四个事件名声明进 `EventType` 并再生成协议。`STAGE_PROGRAMME` 加入歌回段
+（5 分钟，一轮 145 分钟六段），`DEFAULT_SCENES` 加 `song → 歌曲`，管理端概览
+加 `song_driver` 卡片。读数：`test_song_driver.py` **14 passed**、
+`test_stream_overlay.py` **12 passed**（含 LYRIC_OK 行为检查）、
+`test_protocol_surface.py` **2 passed**、`PROTOCOL_DRIFT_OK`、节目单与浸透合跑
+**18 passed**、`SHELL_BUILD_OK`（17 bundle）、`SHELL_LINT_OK`；负对照三条
+（歌词永不撤、去掉尝试登记、逐帧带补位编码）恢复后全绿。
+详见 [切片记录](../compose/spec/song-driver-and-lyric-events-20261116.md)。
+仍未做：真实歌声合成适配器、伴奏混音、真机音画同步读数、点歌入口；song 段里
+用户回复与观众回答的强制门禁属产品决定，本片未动。
+
 **2026-11-16 增量（直播情节接上节目单与观众池，警报修正时间基准）**：情节的写入
 此前只有测试在调。本片新增 `LiveStoryDriver`（副作用型生产者 `live_story`，只在
 stage 存在）：每一拍把当前分段写成带证据的经历（轮次键幂等），把观众池里新出现

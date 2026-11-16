@@ -77,6 +77,31 @@ def test_the_subtitle_judgement_behaviour_check() -> None:
     assert "SUBTITLE_OK" in result.stdout
 
 
+def test_the_overlay_prefers_the_lyric_while_singing() -> None:
+    """G4：唱歌时字幕是逐行歌词，判定来自可单独测的纯函数。"""
+
+    component = (SHELL / "src" / "StreamOverlay.vue").read_text(encoding="utf-8")
+    assert "currentLyric" in component, "歌词必须来自那个可单独测的判定"
+    assert "songLyric" in component
+    store = (SHELL / "src" / "composables" / "useCompanion.ts").read_text(encoding="utf-8")
+    for event in ("song.start", "song.audio", "song.lyric", "song.end"):
+        assert f'reply.type === "{event}"' in store, f"壳没有接 {event}"
+
+
+def test_the_lyric_judgement_behaviour_check() -> None:
+    """歌词判定用真实模块跑：唱时显示、唱完留白再撤、不猜。"""
+
+    node = find_node()
+    if node is None:
+        pytest.skip("node is not on PATH; the lyric check needs it")
+    result = run_node(node, SHELL / "e2e" / "lyric.test.mjs", cwd=SHELL, timeout_s=120)
+    assert result.returncode == 0, (
+        "歌词判定被破坏:\n"
+        f"stdout: {result.stdout[-2000:]}\nstderr: {result.stderr[-2000:]}"
+    )
+    assert "LYRIC_OK" in result.stdout
+
+
 def test_the_emotion_gesture_check() -> None:
     """情绪手势判定用真实模块跑：启动不动、没变不重播、没配对不播。"""
 

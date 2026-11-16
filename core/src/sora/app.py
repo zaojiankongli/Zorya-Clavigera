@@ -52,6 +52,7 @@ from sora.application.onboarding import OnboardingService
 from sora.application.perception import PerceptionLoop, perception_enabled
 from sora.application.programme import ProgrammeRunner
 from sora.application.pulse import PresencePulse
+from sora.application.song_driver import SongDriver
 from sora.application.songbook import Songbook
 from sora.application.topic_thread import TopicThread
 from sora.application.vault_service import VaultService
@@ -117,6 +118,7 @@ from sora.ports.desktop import ChannelDesktopPort, DisabledDesktopPort
 from sora.ports.embedding import build_embedding, close_embedding
 from sora.ports.model import build_model
 from sora.ports.model_profiles import active_profile_id
+from sora.ports.singing import build_singing_synthesizer
 from sora.ports.status import resolve_provider_status
 from sora.ports.vision import DisabledVision
 from sora.ports.voice import (
@@ -200,6 +202,33 @@ class _UtteranceAssetSink:
         """入站附件字节（网关 `POST /v1/assets` 用同一套对象仓与引用记录）。"""
 
         return await self._put(data, media_type=media_type, purpose="inbound_attachment")
+
+    async def store_song(
+        self, data: bytes, *, media_type: str, song_id: str
+    ) -> dict | None:
+        """整曲歌声字节的归档（G4）：引用以歌曲为名登记。
+
+        与话语字节同一套对象仓与加密；所有者是 song 而非 message——
+        引用簿记与按引用回收由此指向正确的主人。
+        """
+
+        from sora.store.objects import ObjectStoreError
+
+        try:
+            ref = await self._local().put_bytes(
+                data,
+                media_type=media_type,
+                owner_type="song",
+                owner_id=song_id,
+                purpose="song_render",
+            )
+        except ObjectStoreError:
+            return None
+        return {
+            "asset_id": ref.asset_id,
+            "object_key": ref.object_key,
+            "media_type": ref.media_type,
+        }
 
     async def _put(self, data: bytes, *, media_type: str, purpose: str) -> dict | None:
         from sora.store.objects import ObjectStoreError
@@ -1403,6 +1432,23 @@ async def assemble_runtime(
     songbook = Songbook(engine)
     await songbook.ensure_schema()
     ctx.songbook = songbook
+    # G4: 歌曲段驱动。只在有节目单（stage 节奏）时存在；歌声端口对任何
+    # 档位都退回禁用实现，驱动在拒绝时安静经过，诊断面报原因。
+    singing = build_singing_synthesizer()
+    song_driver = (
+        SongDriver(
+            programme,
+            songbook,
+            singing,
+            emit=ctx.emit,
+            clock=clock,
+            live_story=live_story,
+            asset_sink=utterance_sink,
+        )
+        if programme is not None
+        else None
+    )
+    ctx.song_driver = song_driver
     # G10: 联动说话者。默认关；连麦的每一句话经网关进来，走同一条回合链路。
     link_bridge = LinkBridge(LinkConfig.from_env())
     ctx.link_bridge = link_bridge
@@ -1607,6 +1653,21 @@ async def assemble_runtime(
             producer_id="broadcast_scene",
             handler=_run_broadcast,
             requires=("broadcast_sync",),
+        )
+    )
+    # G4 歌曲段：副作用型生产者。进入 song 段启动演出，离开即终止；
+    # 合成拒绝安静经过，autonomy.status 的 song_driver 一节报原因。
+    async def _run_song(now, song_driver):  # type: ignore[no-untyped-def]
+        result = await song_driver.step(now=now)
+        if result.get("reason") not in {"not_song", "already_attempted"}:
+            logger.info("song driver: %s", result.get("reason"))
+        return ProducerReport()
+
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="song_performance",
+            handler=_run_song,
+            requires=("song_driver",),
         )
     )
     # G1 画面感知：副作用型生产者。它不产出候选（把屏幕内容变成一次主动开口属于
@@ -2282,6 +2343,10 @@ async def run_forever(
         # stops with it. A sealed boot that never completed has nothing to stop.
         if runtime is not None:
             await runtime.life_loop.stop()
+            # G4: 在途演出是驱动自己的背景任务，与心跳同时停。
+            song_driver = getattr(runtime.ctx, "song_driver", None)
+            if song_driver is not None:
+                await song_driver.aclose()
         for task in _pump_tasks:
             task.cancel()
         if runtime is not None:

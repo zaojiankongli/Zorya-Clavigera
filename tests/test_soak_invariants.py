@@ -1,7 +1,7 @@
 # R8 的门禁：八小时连播的模拟 soak。
 #
 # 检查的是结构性增长：观众池不超容量、回答不超过当天上限、每一次 tick 都只产生
-# 一个判定（计数与轮次对得上）、节目单按 140 分钟一轮循环。
+# 一个判定（计数与轮次对得上）、节目单按 145 分钟一轮循环。
 
 from __future__ import annotations
 
@@ -25,7 +25,7 @@ def test_eight_hours_of_simulated_presence_stays_bounded() -> None:
     assert data["speaker"]["answered"] <= 120 * 2
     # 每一次 tick 一个判定，计数必须对得上。
     assert sum(data["speaker"]["counters"].values()) == data["steps"]
-    # 节目单 140 分钟一轮，八小时至少走过两轮，五个段落都出现过。
+    # 节目单 145 分钟一轮，八小时至少走过两轮，六个段落都出现过。
     assert data["programme"]["cycles"] >= 2
     assert data["programme"]["segments_seen"] == [
         "main-1",
@@ -33,6 +33,7 @@ def test_eight_hours_of_simulated_presence_stays_bounded() -> None:
         "open",
         "questions-1",
         "rest",
+        "song-1",
     ]
 
 

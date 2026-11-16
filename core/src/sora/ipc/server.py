@@ -302,6 +302,8 @@ class CoreContext:
         self.live_story_driver: Any | None = None
         # G4: 曲库。歌词时间轴与伴奏的键。
         self.songbook: Any | None = None
+        # G4: 歌曲段驱动。只在 stage 节奏存在；autonomy.status 报它的计数。
+        self.song_driver: Any | None = None
         # G10: 联动说话者。默认关；关着时任何联动消息都不进回合。
         self.link_bridge: Any | None = None
         # G5: 播出控制。没有配 obs-websocket 时是 None。

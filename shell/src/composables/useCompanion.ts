@@ -1299,6 +1299,14 @@ const recentStepsError = ref("");
     localStorage.setItem("sora.voice.muted", muted ? "1" : "0");
     if (muted) stopSpeaking();
   }
+  // G4: 歌曲段的歌词行与整曲音频累加器。叠图层字幕优先显示歌词；整曲的
+  // base64 文本按 sequence 拼回整段，is_final 后包成单个 WAV 段播放——
+  // 逐帧独立播放会在曲内留下段间空隙。她开口说话时歌曲让位（songInterrupted）。
+  const songLyric = ref<{ text: string; songId: string; endedAt: number | null } | null>(null);
+  let songAudioSongId = "";
+  let songAudioChunks: string[] = [];
+  let songAudioRate = 24000;
+  let songInterrupted = false;
   const spoken = new Set<string>();
   // Barge-in token: bumped whenever a new queue starts or playback stops;
   // a stale queue checks it between segments and yields (11.7).
@@ -1768,6 +1776,12 @@ const recentStepsError = ref("");
       // Core streamed one sentence of her reply (R1). Frames are ordered by Core's
       // serial synthesizer, so appending is enough -- the player keeps its own
       // generation token, and a barge-in drops the whole queue.
+      // 她开口了：歌曲让位。播放在下面清队列，歌词字幕在这里收尾——
+      // 所有权门之前判定，叠加层那扇窗同样看得到这次让位。
+      if (!songInterrupted && typeof p.run_id === "string" && p.run_id) {
+        songInterrupted = true;
+        if (songLyric.value) songLyric.value = { ...songLyric.value, endedAt: Date.now() };
+      }
       if (!isVoiceOwner() || voiceMuted.value) return;
       const audio = typeof p.audio_base64 === "string" ? p.audio_base64 : "";
       if (!audio) return;
@@ -1785,6 +1799,42 @@ const recentStepsError = ref("");
       }
       const rate = typeof p.sample_rate === "number" ? p.sample_rate : 24000;
       void appendUtterance(audio, rate);
+    } else if (reply.type === "song.start") {
+      // G4: 新的一首。清掉上一首的累加器与歌词行；所有者窗清播放队列，
+      // 整曲作为单个段播放。
+      songAudioSongId = typeof p.song_id === "string" ? p.song_id : "";
+      songAudioChunks = [];
+      songAudioRate = typeof p.sample_rate === "number" ? p.sample_rate : 24000;
+      songInterrupted = false;
+      songLyric.value = null;
+      if (isVoiceOwner()) clearUtterances();
+    } else if (reply.type === "song.audio") {
+      if (songInterrupted) return;
+      const songId = typeof p.song_id === "string" ? p.song_id : "";
+      if (!songId || songId !== songAudioSongId) return;
+      const audio = typeof p.audio_base64 === "string" ? p.audio_base64 : "";
+      if (audio) songAudioChunks.push(audio);
+      if (p.is_final === true) {
+        const joined = songAudioChunks.join("");
+        songAudioChunks = [];
+        if (joined && isVoiceOwner() && !voiceMuted.value) void appendUtterance(joined, songAudioRate);
+      }
+    } else if (reply.type === "song.lyric") {
+      if (songInterrupted) return;
+      const songId = typeof p.song_id === "string" ? p.song_id : "";
+      const text = typeof p.text === "string" ? p.text : "";
+      if (!songId || !text || songId !== songAudioSongId) return;
+      songLyric.value = { text, songId, endedAt: null };
+    } else if (reply.type === "song.end") {
+      const songId = typeof p.song_id === "string" ? p.song_id : "";
+      if (songLyric.value && songLyric.value.songId === songId) {
+        songLyric.value = { ...songLyric.value, endedAt: Date.now() };
+      }
+      songAudioChunks = [];
+      if (p.reason !== "finished") {
+        songInterrupted = true;
+        if (isVoiceOwner()) stopSpeaking();
+      }
     } else if (reply.type === "voice.state" && !reply.reply_to && (p as Record<string, unknown>).omni) {
       // Realtime session events: audio frames, transcripts, VAD, usage, errors.
       // Every one of them is a broadcast; the handler decides what to do with it.
@@ -2148,7 +2198,7 @@ const recentStepsError = ref("");
   // 被调用，但不再出现在返回对象里——空壳出口会让「谁在用这个」看不出答案。
   return { status, webviewNotice, health, onboarding, presentation, moodWeather, error, messages, conversationId, activeRunId, typingLine, awayLine,
     sending, pendingApprovals, lastToolResult, lastOpenUrl, profiles, authed, needsWizard, connectionLabel,
-    voiceMuted, voiceReady, setVoiceMuted,
+    voiceMuted, voiceReady, setVoiceMuted, songLyric,
     vault, unlockVault, startupBlocked, startupBlockReason,
     recording, transcribing, startTalk, stopTalkAndSend,
     handsFree, setHandsFree, asrReady,
