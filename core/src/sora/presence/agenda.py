@@ -106,7 +106,7 @@ class AgendaStore:
                     text(
                         """
                         SELECT intention_id, cue, action, due_at, source_evidence_id,
-                               created_at
+                               created_at, followed_up_at
                         FROM prospective_intentions
                         WHERE status = 'open' AND source_evidence_id IS NOT NULL
                         ORDER BY due_at IS NULL, due_at, intention_id
@@ -171,6 +171,7 @@ class AgendaStore:
                     # something: asking about a plan recorded an hour ago is
                     # not a recollection (P-128).
                     "created_at": row["created_at"],
+                    "followed_up_at": row["followed_up_at"],
                     "source_evidence_id": str(row["source_evidence_id"]),
                     "interruptibility": INTERRUPTIBLE,
                     "timing": TIMING_DUE,

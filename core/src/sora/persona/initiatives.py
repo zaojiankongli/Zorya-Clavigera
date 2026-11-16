@@ -194,8 +194,10 @@ TRIGGER_REASONS: dict[str, str] = {
 REWRITE_SYSTEM_PROMPT = (
     "你是早空。下面是一句你已经想好、准备主动对他说的话。"
     "把它改成此刻更自然的一句，保持原意。\n"
+    "如果给了「这件事的真实内容」，说的就是那件事：把原句里的占位举例换成真实内容，"
+    "不要保留与真实内容不符的说法。\n"
     "只输出这一句：不要解释，不要引号，不要换行，不超过 40 个字。"
-    "不要添加原句里没有的事实。"
+    "除了给出的真实内容，不要添加别的事实。"
 )
 REWRITE_MAX_CHARS = 40
 #: The rewrite's output ceiling. 300 (and even 1200) was measured on the
@@ -478,7 +480,7 @@ INITIATIVES: tuple[Initiative, ...] = (
         stages=("熟悉", "好友", "亲密",),
         llm_rewrite=True,
         variants=(
-            "你上次说想去那家店，后来去了吗？",
+            "你上次提过一件事，我一直记着。后来怎么样了？",
             "有个事我一直记着，想起来问你一下。",
         ),
     ),
@@ -488,8 +490,8 @@ INITIATIVES: tuple[Initiative, ...] = (
         stages=("好友", "亲密",),
         llm_rewrite=True,
         variants=(
-            "你答应过我要整理那个东西的。整理了没？",
-            "我记得你说过这周要干一件事。",
+            "你答应过我的那件事，我还记着呢。",
+            "你说过要做的那件事，做了吗？",
         ),
     ),
     Initiative(
@@ -498,7 +500,7 @@ INITIATIVES: tuple[Initiative, ...] = (
         stages=("好友", "亲密",),
         llm_rewrite=True,
         variants=(
-            "今天是那天。就是那个 bug 改到凌晨三点的那天。",
+            "今天是那个日子。我还记得。",
             "一年前的今天你跟我说过一件事。我还记着。",
         ),
     ),

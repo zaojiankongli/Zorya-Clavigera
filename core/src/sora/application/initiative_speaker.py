@@ -338,7 +338,7 @@ class InitiativeSpeaker:
         self._presence = presence
         # 学习式作息：用户自己的时间戳教她的休息谷，自主 tick 不在谷里开口。
         self._rhythm = rhythm
-        # 约定跟进：承诺候选真的说出口后，在承诺行上留下跟进标记。
+        # 约定跟进：承诺或回忆候选真的说出口后，在意图行上留下跟进标记。
         self._intentions = intentions
         # 手动在场：用户显式声明在忙/离开时，自主 tick 退让。
         self._user_presence = user_presence
@@ -683,7 +683,9 @@ class InitiativeSpeaker:
             return ("idle.long", ("idle_min", silence_minutes), f"{day}:{band}")
         return None
 
-    async def _compose(self, item: Initiative, line: str, now: datetime) -> tuple[str, bool]:
+    async def _compose(
+        self, item: Initiative, line: str, now: datetime, *, relates_to_text: str | None = None
+    ) -> tuple[str, bool]:
         """One line, optionally re-voiced for this moment (audit G-11).
 
         Contract (product spec :132): the corpus is a tone ruler and a fallback,
@@ -705,6 +707,10 @@ class InitiativeSpeaker:
             f"她为什么现在说这句：{reason}\n"
             f"现在时间：{now.strftime('%H:%M')}\n"
         )
+        # 真实内容进改写材料（P0-1）：回忆/约定/纪念日说的是用户真正提过的那件事，
+        # 改写模型拿得到原文，才谈得上把占位举例换成它。
+        if relates_to_text and relates_to_text.strip():
+            material += f"这件事的真实内容：{relates_to_text.strip()}\n"
         limits = ModelRequestLimits(
             max_output_tokens=REWRITE_MAX_OUTPUT_TOKENS,
             deadline_s=self._rewrite_deadline_s,
@@ -805,7 +811,9 @@ class InitiativeSpeaker:
         # instead of showing a sentence that appeared from nowhere.
         reason = reason_for_initiative(item)
         outcome = wanted_outcome_for(item)
-        spoken_line, rewritten = await self._compose(item, line, now)
+        spoken_line, rewritten = await self._compose(
+            item, line, now, relates_to_text=relates_to_text
+        )
         # 送出前复核（Starlit 借题）：改写之后、写入之前，与近期真正说出口的
         # initiative 消息硬比对。比对范围止于最近一条用户消息：用户开口之后
         # 对话已经向前走，新一晚/新一次缺席的同一句话是合法的新 episode；
@@ -1215,6 +1223,9 @@ class InitiativeSpeaker:
                 # Dated rows belong to the commitment nudge, including their
                 # grace window and their "overdue is the sweep's job" rule.
                 continue
+            if item.get("followed_up_at"):
+                # 已经问出口的愿望让位给下一件（P0-1）：跟进标记使它不再占据候选首位。
+                continue
             created = _parse_instant(item.get("created_at"))
             if created is None or created > threshold:
                 continue
@@ -1554,7 +1565,10 @@ class InitiativeSpeaker:
                     if (
                         spoken is not None
                         and self._intentions is not None
-                        and candidate.trigger == "memory.pending_commitment"
+                        and candidate.trigger in (
+                            "memory.pending_commitment",
+                            "memory.recall_pending",
+                        )
                         and candidate.relates_to
                     ):
                         await self._intentions.mark_followed_up(candidate.relates_to)
