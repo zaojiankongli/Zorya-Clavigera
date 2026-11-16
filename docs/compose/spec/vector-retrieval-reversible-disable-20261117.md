@@ -14,8 +14,9 @@ configured（只有 vector_eval 会临时置位），恒为 disabled。与此同
 
 ## 2. 改动（可逆开关）
 
-- `config.py`：新增 `vector_retrieval_enabled()`，当前返回 False，注释写明这是陪伴型
-  记忆的暂时决定，改回 True 即恢复；embedding 配置保留不动。
+- `config.py`：新增 `vector_retrieval_enabled()`，读配置 `SORA_VECTOR_RETRIEVAL`，
+  默认关（`_truthy_env` 纪律，与 `SORA_AUTONOMY_ENABLED` 同款）；仅显式 1/true/yes/on
+  才恢复。embedding 配置保留不动。ADR §4 开关表已登记该开关。
 - `ports/status.py`：`resolve_provider_status()` 里 embedding 置 configured 增加开关
   条件。开关关闭时解析态为 disabled，`app.py` 据此不再构建 embedding 适配器，
   检索/改写/索引各向量路径随之无引擎可用。
@@ -24,8 +25,10 @@ configured（只有 vector_eval 会临时置位），恒为 disabled。与此同
 
 ## 3. Verification
 
-- 新增 `tests/test_vector_retrieval_switch.py` 4 项：默认关、配置在而开关关→disabled、
-  开关开→configured、无配置而开关开→仍 disabled。负对照一条先红后绿（去掉开关条件）。
+- 新增 `tests/test_vector_retrieval_switch.py` 6 项：默认关、env 真值开、env 非真值仍关、
+  配置在而开关关→disabled、开关开→configured、无配置而开关开→仍 disabled。负对照一条
+  先红后绿（去掉开关条件）。端到端：未设 env 解析态 disabled，`SORA_VECTOR_RETRIEVAL=1`
+  解析态 configured。
 - `test_core.py` 零 Provider 断言不受影响；embedding/检索/向量 + 分层/CoreContext/
   provider_env 门禁广域合跑 **244 passed**；改动文件 ruff 全绿。
 - 真实模型：解析态 embedding 由 configured 变 disabled（配置仍在）；纯词面回忆仍可用，
@@ -33,8 +36,9 @@ configured（只有 vector_eval 会临时置位），恒为 disabled。与此同
 
 ## 4. 诚实清单
 
-- 检索向量闸口读的 `PROVIDER_STATUS` 在生产从未被同步（潜在不一致）：把开关拨回 True
-  会重建 embedding 引擎，但要让检索向量通道真正复燃，还需一并处理该闸口，另立切片。
+- 检索向量闸口读的 `PROVIDER_STATUS` 在生产从未被同步（潜在不一致）：设
+  `SORA_VECTOR_RETRIEVAL=1` 会重建 embedding 引擎，但要让检索向量通道真正复燃，还需
+  一并处理该闸口，另立切片。
 - 语义抽取本就关（余弦未标定）、sqlite-vec 默认关，本片未重复处置。
 - 向量表与既有向量数据保留未删（可逆、不丢数据）；开关未注册进 evaluation 目录。
 - 未做干净机、签名；本片为停用而非删除，向量代码与测试原样保留。

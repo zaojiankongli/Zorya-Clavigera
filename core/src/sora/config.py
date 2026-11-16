@@ -421,12 +421,13 @@ def chat_budget_limits() -> BudgetLimits:
 
 
 def vector_retrieval_enabled() -> bool:
-    """陪伴型记忆的向量检索总开关（可逆）。
+    """陪伴型记忆的向量检索总开关（配置默认关闭，可逆）。
 
     2026-11-17 决定：向量化对陪伴型 AI 的召回增益有限，记忆以词面 FTS + 时间窗 +
-    结构化断言为主，故暂时停用向量通道。embedding 配置保留，改回 True 即恢复。
+    结构化断言为主。读 SORA_VECTOR_RETRIEVAL，默认关；仅显式 1/true/yes/on 才恢复
+    向量通道（embedding 配置保留）。与 SORA_AUTONOMY_ENABLED 同一开关纪律。
     """
-    return False
+    return _truthy_env("SORA_VECTOR_RETRIEVAL")
 
 
 # Zero-provider baseline for M0: nothing is configured or connected.

@@ -7,7 +7,18 @@ from sora.ports import status as status_mod
 _SETTINGS = {'api_key': 'k', 'base_url': 'https://example.invalid/v1', 'model': 'm'}
 
 
-def test_switch_defaults_off() -> None:
+def test_switch_defaults_off(monkeypatch) -> None:
+    monkeypatch.delenv('SORA_VECTOR_RETRIEVAL', raising=False)
+    assert vector_retrieval_enabled() is False
+
+
+def test_env_truthy_enables(monkeypatch) -> None:
+    monkeypatch.setenv('SORA_VECTOR_RETRIEVAL', '1')
+    assert vector_retrieval_enabled() is True
+
+
+def test_env_non_truthy_stays_off(monkeypatch) -> None:
+    monkeypatch.setenv('SORA_VECTOR_RETRIEVAL', 'maybe')
     assert vector_retrieval_enabled() is False
 
 
