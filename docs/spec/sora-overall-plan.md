@@ -4413,6 +4413,16 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-16 增量（自然度 P0-3：观察管道入库）**：新增
+`core/scripts/reading_humanlike.py`，多轮场景经真实 RunController 执行，离线臂验证
+管道形状（零 Provider）、`--provider` 臂跑真实对话，每轮捕获回复/提示词事实行/检索
+痕迹并算确定性计数，产出 transcript/counts/盲评表/评分模板，`--collect-scores` 为
+评分回收消费方。读数：temp_root + script_run_lines **27 passed**、分层与评测可达性
+**3 passed**、ruff 全绿；真实臂 11 回合回复非空率 1.0，咖啡回忆回合事实行带
+rt=刚才 pl=喜欢的东西 q=我很喜欢咖啡；管道同时 surfaced 纠正→采用缺口与多数回忆
+问句弃权（供后续切片）。详见 [切片记录](../compose/spec/humanlike-observation-pipeline-20261116.md)。
+仍未做：evaluation 目录注册、turn_begin 发布点、跨日/主动开口场景、检索 breadth。
+
 **2026-11-16 增量（自然度 P0-2：记忆呈现人话化）**：记忆事实此前以英文谓词 +
 ISO 写入时刻的 JSON 呈现给模型。本片为事实加中文谓词标签 `pl`（复用
 `_PREDICATE_EMBED` 单一来源）与相对时间 `rt`（「前阵子／上周左右」等粗距离分档，
