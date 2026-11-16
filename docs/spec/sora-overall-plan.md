@@ -4413,6 +4413,15 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-17 增量（向量检索可逆停用）**：据外部实测与用户决定，陪伴型记忆暂以
+词面 FTS + 时间窗 + 结构化断言为主。核查发现生产向量闸口本就因 `PROVIDER_STATUS`
+未同步而关着、embedding 适配器建而不用；本片新增可逆开关 `vector_retrieval_enabled()`
+（默认 False），`resolve_provider_status` 据此停发 embedding configured，`app.py` 不再
+构建适配器。向量代码/测试/表/配置全保留。读数：开关契约 4 项 + 负对照先红后绿、
+零 Provider 核心不受影响、embedding/检索/向量 + 结构门禁合跑 **244 passed**、ruff 全绿；
+真实模型纯词面回忆仍可用。详见 [切片记录](../compose/spec/vector-retrieval-reversible-disable-20261117.md)。
+仍未做：检索向量闸口 PROVIDER_STATUS 同步（复燃前置）、开关进 evaluation 目录。
+
 **2026-11-16 增量（自然度 P0-3：观察管道入库）**：新增
 `core/scripts/reading_humanlike.py`，多轮场景经真实 RunController 执行，离线臂验证
 管道形状（零 Provider）、`--provider` 臂跑真实对话，每轮捕获回复/提示词事实行/检索

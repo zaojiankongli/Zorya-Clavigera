@@ -420,6 +420,15 @@ def chat_budget_limits() -> BudgetLimits:
     )
 
 
+def vector_retrieval_enabled() -> bool:
+    """陪伴型记忆的向量检索总开关（可逆）。
+
+    2026-11-17 决定：向量化对陪伴型 AI 的召回增益有限，记忆以词面 FTS + 时间窗 +
+    结构化断言为主，故暂时停用向量通道。embedding 配置保留，改回 True 即恢复。
+    """
+    return False
+
+
 # Zero-provider baseline for M0: nothing is configured or connected.
 PROVIDER_STATUS: dict[str, str] = {
     "chat": "disabled",

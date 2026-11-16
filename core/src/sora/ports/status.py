@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sora.config import PROVIDER_STATUS
+from sora.config import PROVIDER_STATUS, vector_retrieval_enabled
 from sora.ports.decision import decision_settings_from_env
 from sora.ports.embedding import embedding_settings_from_env
 from sora.ports.model_profiles import active_profile_id, openai_settings
@@ -25,7 +25,7 @@ def resolve_provider_status() -> dict[str, str]:
         status["tts"] = "needs_profile"
     if asr_settings() is not None:
         status["asr"] = "configured"
-    if embedding_settings_from_env() is not None:
+    if embedding_settings_from_env() is not None and vector_retrieval_enabled():
         status["embedding"] = "configured"
     # 视觉与朗读同构：档位指向它且密钥齐全才算 configured；只有密钥而档位
     # 不到位时给出准确的下一步（needs_profile），而不是含糊的 disabled。
