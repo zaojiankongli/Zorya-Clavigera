@@ -228,6 +228,7 @@ Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/s
 | `SORA_DATA_ROOT` | 路径 | 每用户数据目录 | 数据根；测试与多副本靠它隔离 |
 | `SORA_DB_KEY` | 十六进制页面密钥 | 无 | 数据库页面密钥，隐私库与明文库都用它判断是否需要钥匙 |
 | `SORA_SEALED_BOOT` | `1`/`true`/`yes`/`on` 开，其余关 | 开 | 封印启动：没有钥匙时先起服务、把建库推迟到解锁之后 |
+| `SORA_AUTONOMY_ENABLED` | `1`/`true`/`yes`/`on` 开 | 关 | 生活心跳总开关；关时自主循环整个不存在，她只在被叫到时回应 |
 | `SORA_SQLITE_VEC` | `1`/`true`/`yes`/`on` 开 | 关 | 向量扩展开关；关掉之后只有词面与时间窗两条检索通道 |
 | `SORA_VECTOR_RETRIEVAL` | `1`/`true`/`yes`/`on` 开 | 关 | 向量检索总开关（2026-11-17 陪伴型决定默认关）；关时解析态停发 embedding configured，不构建适配器，记忆走词面+时间窗+结构化断言 |
 | `SORA_CADENCE` | `companion` / `stage` | `companion` | 节奏：陪同还是舞台（决定发言上限、冷却与时段划分） |

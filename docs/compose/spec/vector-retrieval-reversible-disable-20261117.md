@@ -16,7 +16,7 @@ configured（只有 vector_eval 会临时置位），恒为 disabled。与此同
 
 - `config.py`：新增 `vector_retrieval_enabled()`，读配置 `SORA_VECTOR_RETRIEVAL`，
   默认关（`_truthy_env` 纪律，与 `SORA_AUTONOMY_ENABLED` 同款）；仅显式 1/true/yes/on
-  才恢复。embedding 配置保留不动。ADR §4 开关表已登记该开关。
+  才恢复。embedding 配置保留不动。ADR §3.4 开关表已登记该开关。
 - `ports/status.py`：`resolve_provider_status()` 里 embedding 置 configured 增加开关
   条件。开关关闭时解析态为 disabled，`app.py` 据此不再构建 embedding 适配器，
   检索/改写/索引各向量路径随之无引擎可用。
@@ -33,6 +33,11 @@ configured（只有 vector_eval 会临时置位），恒为 disabled。与此同
   provider_env 门禁广域合跑 **244 passed**；改动文件 ruff 全绿。
 - 真实模型：解析态 embedding 由 configured 变 disabled（配置仍在）；纯词面回忆仍可用，
   问「我喜欢咖啡吗」答「嗯……我记得你说过很喜欢咖啡☕」，事实行带 pl/rt/q。
+- 完整树对门面的两处对齐：`tests/test_documented_switches.py` 的「直接读环境变量」
+  形状包含开关助手 `_truthy_env("SORA_...")`（本开关只在这一个调用点出现），
+  ADR §3.4 表登记 `SORA_AUTONOMY_ENABLED` 与 `SORA_VECTOR_RETRIEVAL` 两行；
+  `tests/test_provider_status.py` 的「配置齐全 → configured」映射把总开关置 1。
+  三个文件合跑 **14 passed**。
 
 ## 4. 诚实清单
 

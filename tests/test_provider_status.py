@@ -28,6 +28,11 @@ def test_provider_status_matches_configured_profiles_without_connecting(monkeypa
     monkeypatch.setenv("SORA_EMBEDDING_API_KEY", "test-embedding-key")
     monkeypatch.setenv("SORA_EMBEDDING_BASE_URL", "https://embedding.invalid/v1")
     monkeypatch.setenv("SORA_EMBEDDING_MODEL", "test-embedding-model")
+    # 向量检索总开关（2026-11-17 默认关）：embedding 配置齐全不再等于
+    # configured。这条测的是「配置齐 → 报 configured」的映射，所以把总开关
+    # 打开；关着时 embedding 报 disabled 由 test_vector_retrieval_switch.py
+    # 覆盖。
+    monkeypatch.setenv("SORA_VECTOR_RETRIEVAL", "1")
 
     status = resolve_provider_status()
 

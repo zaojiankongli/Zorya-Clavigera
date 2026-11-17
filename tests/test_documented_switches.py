@@ -30,27 +30,31 @@ def _provider_declared_names() -> set[str]:
 
 
 def _direct_environ_names() -> set[str]:
-    """源码里直接读环境变量的 SORA_ 名字。"""
+    """源码里直接读环境变量的 SORA_ 名字。
+
+    两种读取形状都算：``X.get("SORA_...", 默认)``（接收方可能是形参或三元
+    表达式，所以按形状判断，不要求字面出现 environ），以及开关助手
+    ``_truthy_env("SORA_...")``——它内部读的就是 os.environ，只写这一个
+    调用点同样是对这个开关的直接读取（``SORA_VECTOR_RETRIEVAL`` 就是这种）。
+    """
 
     names: set[str] = set()
     for path in SRC.rglob("*.py"):
         source = path.read_text(encoding="utf-8")
         tree = ast.parse(source)
         for node in ast.walk(tree):
-            if not (
-                isinstance(node, ast.Call)
-                and isinstance(node.func, ast.Attribute)
-                and node.func.attr == "get"
-                and node.args
-                and isinstance(node.args[0], ast.Constant)
-            ):
+            if not (isinstance(node, ast.Call) and node.args):
+                continue
+            if not isinstance(node.args[0], ast.Constant):
+                continue
+            func = node.func
+            direct_get = isinstance(func, ast.Attribute) and func.attr == "get"
+            truthy_helper = isinstance(func, ast.Name) and func.id == "_truthy_env"
+            if not (direct_get or truthy_helper):
                 continue
             value = str(node.args[0].value)
-            if not value.startswith("SORA_"):
-                continue
-            # 接收方可能是形参（`env` 默认取 os.environ）或三元表达式，所以按名字判断：
-            # 形如 `X.get("SORA_...", 默认)` 的读取都算，不再要求字面上出现 environ。
-            names.add(value)
+            if value.startswith("SORA_"):
+                names.add(value)
     return names
 
 
