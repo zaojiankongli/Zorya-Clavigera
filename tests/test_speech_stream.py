@@ -288,3 +288,59 @@ async def test_a_turn_speaks_before_the_bubble_closes() -> None:
     finally:
         await dispose_engine(engine)
         shutil.rmtree(tmp, ignore_errors=True)
+
+
+@pytest.mark.asyncio
+async def test_a_text_only_surface_never_synthesizes() -> None:
+    """桥接通道只送文字：同一个合成器在 speak=False 的回合上不该被调用。
+
+    负对照是上面那条测试：默认的版面（桌面壳）确实发出了 voice.audio。
+    这里少的唯一一件事就是 speak=False。
+    """
+
+    from sora.application.conversation import ConversationStore
+    from sora.cognition.commit import CognitiveCommitter
+    from sora.cognition.emotion import AppraisalEmotionStore
+    from sora.cognition.relationship import SelfRelationshipStore
+    from sora.cognition.store import CognitionStore
+    from sora.runtime.runs import RunController
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    tmp = Path(tempfile.mkdtemp(prefix="sora-speech-stream-"))
+    engine = await create_engine(tmp / "t.db")
+    await apply_migrations(engine)
+    try:
+        store = ConversationStore(engine)
+        events: list[tuple[str, dict]] = []
+
+        async def emit(kind: str, payload: dict) -> None:
+            events.append((kind, payload))
+
+        synth = FakeSynth()
+        controller = RunController(
+            store,
+            TurnModel(),
+            emit=emit,
+            cognition=CognitionStore(engine),
+            emotion=AppraisalEmotionStore(engine),
+            relationship=SelfRelationshipStore(engine),
+            committer=CognitiveCommitter(engine),
+            burst_pause_s=0.0,
+            burst_long_pause_s=0.0,
+            synthesizer=synth,
+        )
+        conversation_id = await store.create_conversation()
+        result = await controller.send(conversation_id=conversation_id, text="你好", speak=False)
+        run_id = result["run_id"]
+        for _ in range(400):
+            run = await store.get_run(run_id)
+            if run is not None and run.status in {"complete", "cancelled", "error"}:
+                break
+            await asyncio.sleep(0.01)
+        assert [p for k, p in events if k == "voice.audio"] == []
+        assert synth.calls == []
+        terminal = [p for k, p in events if k == "conversation.delta" and p.get("done")]
+        assert terminal and terminal[0].get("speech") != "core"
+    finally:
+        await dispose_engine(engine)
+        shutil.rmtree(tmp, ignore_errors=True)

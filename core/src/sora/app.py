@@ -2027,10 +2027,13 @@ async def assemble_runtime(
     if audience_reply_policy is not None:
 
         async def _answer_audience(candidate: Any) -> bool:
+            # 观众回答走的是直播/群聊的文字版面：与桥接通道同一条规则，
+            # 这个回合不合成语音。
             started = await runs.send(
                 conversation_id=None,
                 text=candidate.text,
                 nickname=candidate.sender,
+                speak=False,
             )
             return bool(started.get("run_id"))
 

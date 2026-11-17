@@ -97,6 +97,11 @@ from sora.vector_math import finite_embedding_vector
 # from System One must not narrow the candidate set.
 _DECISION_REWRITE_MIN_PROB = 0.6
 
+#: 只在文字通道上出现的消息在 messages.produced_by 上的标记。它让
+#: flush_deferred 认得出「这条迟到的回复来自一个放不出声音的版面」，于是
+#: 延迟投递的回合同样不合成语音。人类输入与 omni 转写沿用原有取值。
+TEXT_SURFACE_MARKER = "text-surface"
+
 #: 看图时给视觉模型的一句话。要求只描述真的看见的东西：猜内容或编文字
 #: 会让她的回复建立在一个不存在的观察上。
 VISION_PROMPT = (
@@ -650,7 +655,17 @@ class RunController:
         offline: bool | None = None,
         media_assets: list[dict[str, Any]] | None = None,
         modality: str = "text",
+        speak: bool = True,
     ) -> dict[str, Any]:
+        """Start one turn.
+
+        ``speak`` says whether this turn's surface can play audio. The desktop
+        shell receives ``voice.audio`` and plays it, so it keeps the default.
+        A bridge channel only carries text: it passes False and the turn is
+        never synthesized, so a text reply never pays for a TTS call whose
+        frames nobody can hear.
+        """
+
         async with self._memory_lock:
             return await self._send(
                 conversation_id=conversation_id,
@@ -659,6 +674,7 @@ class RunController:
                 offline=offline,
                 media_assets=media_assets,
                 modality=modality,
+                speak=speak,
             )
 
     async def flush_deferred(self, *, conversation_id: str | None = None) -> list[dict[str, Any]]:
@@ -692,6 +708,11 @@ class RunController:
             for cid, batch in batches.items():
                 if self.active_run_for(cid) is not None:
                     continue
+                # 一批里只要有一条来自文字通道，这一批的回复就不出声：迟到
+                # 的回复与它原本的版面一致，桥接通道上的人等的是文字。
+                speak = not any(
+                    row.get("produced_by") == TEXT_SURFACE_MARKER for row in batch
+                )
                 try:
                     started = await self._send(
                         conversation_id=cid,
@@ -699,6 +720,7 @@ class RunController:
                         nickname=None,
                         offline=None,
                         deferred_batch=batch,
+                        speak=speak,
                     )
                     delivered.append(started)
                     # P-315: close the other half of the link. A parked claim has
@@ -1045,6 +1067,7 @@ class RunController:
         deferred_batch: list[dict[str, Any]] | None = None,
         media_assets: list[dict[str, Any]] | None = None,
         modality: str = "text",
+        speak: bool = True,
     ) -> dict[str, Any]:
         content = text.strip()
         if not content and not media_assets:
@@ -1091,6 +1114,7 @@ class RunController:
                     role="user",
                     content=content,
                     status=MessageStatus.DEFERRED.value,
+                    produced_by=None if speak else TEXT_SURFACE_MARKER,
                     stamp=_parked_stamp,
                 )
                 await self._emit(
@@ -1418,6 +1442,7 @@ class RunController:
                 timing=timing,
                 turn_key=turn_key,
                 media_assets=media_assets,
+                speak=speak,
                 history_exclude_ids=(
                     frozenset(row["id"] for row in pending) if pending else None
                 ),
@@ -1660,6 +1685,7 @@ class RunController:
         timing: RuntimeTimingRecorder | None = None,
         turn_key: str | None = None,
         media_assets: list[dict[str, Any]] | None = None,
+        speak: bool = True,
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         if timing is None:
@@ -1682,6 +1708,7 @@ class RunController:
                 timing=timing,
                 turn_key=turn_key,
                 media_assets=media_assets,
+                speak=speak,
                 history_exclude_ids=history_exclude_ids,
             )
         except asyncio.CancelledError:
@@ -1721,6 +1748,7 @@ class RunController:
         timing: RuntimeTimingRecorder,
         turn_key: str | None = None,
         media_assets: list[dict[str, Any]] | None = None,
+        speak: bool = True,
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         # Resolved first so the persona prompt carries it. This used to run in
@@ -1880,9 +1908,11 @@ class RunController:
         # 流式语音（live-presence R1）：有合成器就把切句与合成挂在这个回合上。
         # 文本一有完整句子就送去合成，不等整段回复；壳收到 voice.audio 就播。
         # 合成失败只影响声音，文本、记忆与回合终态都不受影响。
+        # 只有能播放的版面才合成（speak）：桥接通道只送文字，它开的回合不该
+        # 为一段没人听得到的音频付一次付费调用。
         speech: Any | None = None
         speech_state = {"cancelled": False}
-        if self._synthesizer is not None:
+        if self._synthesizer is not None and speak:
             from functools import partial
 
             from sora.presence.voice_style import tts_style_line

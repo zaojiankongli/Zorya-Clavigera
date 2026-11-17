@@ -601,12 +601,16 @@ class LocalChannelGateway:
                     # interrupted）：静默换成 None 会让这条消息换个称呼，而外面
                     # 看不出这是读故障。
                     nickname = (await self.ctx.onboarding.snapshot()).nickname
+                # 桥接通道只送文字：回合不做语音合成（speak=False）。QQ、
+                # Twitch 这些版面上没有播放语音的出口，合成出来的帧没有
+                # 任何地方能播，只会在账单与日志里留下一次看不见的调用。
                 started = await self.ctx.runs.send(
                     conversation_id=job.conversation_id,
                     text=text,
                     nickname=nickname,
                     modality=job.modality,
                     media_assets=job.media_assets,
+                    speak=False,
                 )
                 if started.get("deferred"):
                     # The reply hold parked this message: "kept and answered

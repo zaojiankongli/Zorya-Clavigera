@@ -4413,6 +4413,19 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 
 ## 12. 验证与状态回填
 
+**2026-11-17 增量（看图与文字版面的语音收口）**：QQ 发来的图片此前只得到一句
+「没有配置能看图的模型」。本机两份 provider 配置补上 `SORA_VISION_PROFILE=openai-compatible`
+与同一个 agnes 网关（`agnes-3.0-flash`），密钥按 DPAPI 当前用户加密写入；启动读数里
+`vision` 从 `disabled` 变成 `configured`。代码侧给回合加 `speak`：桥接通道与观众回答
+传 `False`，停放消息用 `messages.produced_by=text-surface` 记住版面，`flush_deferred`
+沿用。读数：真 Core 两条入口实测——HTTP 附件上传红图回复「红色的。」、OneBot WS 内联
+蓝图回送「蓝色的」；两回合日志只有两次 agnes 调用，没有 MiMo TTS 调用（改动前同类
+QQ 回合每次都有）。测试：speech stream **15 passed**、deferred **17 passed**、相邻八套件
+合跑 **291 passed**，改动文件 ruff 全绿；`verify_tree --fast` **VERIFY_TREE_GATES_OK
+11 gate(s)**，全量 **5478 passed / 9 skipped**（旅程档未跑）。详见
+[切片记录](../compose/spec/vision-and-text-surface-20261117.md)。
+仍未做：纯语音隐藏文字的界面形态、真 QQ 客户端发图的人工读数。
+
 **2026-11-17 增量（向量检索可逆停用）**：据外部实测与用户决定，陪伴型记忆暂以
 词面 FTS + 时间窗 + 结构化断言为主。核查发现生产向量闸口本就因 `PROVIDER_STATUS`
 未同步而关着、embedding 适配器建而不用；本片新增配置开关 `SORA_VECTOR_RETRIEVAL`

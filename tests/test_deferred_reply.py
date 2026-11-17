@@ -439,6 +439,78 @@ async def test_parked_rows_survive_restart_and_deliver_on_the_next_controller(
     assert (await _rows(engine))[0][1] == COMPLETE
 
 
+class _ToneSynth:
+    """最小合成器端口：只记下被要求合成的句子，回一段假 PCM。"""
+
+    profile_id = "tone-tts"
+    audio_encoding = "pcm_s16le"
+    audio_sample_rate = 24000
+
+    def __init__(self) -> None:
+        self.calls: list[str] = []
+
+    async def synthesize(self, *, text: str) -> bytes:
+        self.calls.append(text)
+        return b"\x01\x02" * 8
+
+
+async def _park(rig, events, *, speak: bool):
+    conversations, life, engine = rig
+    out, emit = events
+    synth = _ToneSynth()
+    runs = RunController(
+        conversations,
+        OfflineModel(),
+        emit=emit,
+        companion_life=life,
+        synthesizer=synth,
+    )
+    await life.set_override(kind="busy")
+    parked = await runs.send(conversation_id=None, text="看图了吗", speak=speak)
+    await life.clear_override()
+    return runs, synth, parked, out
+
+
+async def test_a_parked_text_surface_stays_silent_after_delivery(rig, events) -> None:
+    """迟到投递的版面跟它进来时一样：文字通道的回合不合成语音。
+
+    负对照是 test_a_parked_desktop_surface_speaks_after_delivery -- 同一条流程、
+    只差 speak=True，那时 voice.audio 与合成调用都真的出现。
+    """
+
+    conversations, life, engine = rig
+    runs, synth, parked, out = await _park(rig, events, speak=False)
+
+    delivered = await runs.flush_deferred()
+    assert len(delivered) == 1
+    await _settle(runs, delivered[0]["run_id"])
+
+    assert [p for t, p in out if t == "voice.audio"] == []
+    assert synth.calls == []
+    async with engine.connect() as conn:
+        produced_by = (
+            await conn.execute(
+                text("SELECT produced_by FROM messages WHERE id = :id"),
+                {"id": parked["user_message_id"]},
+            )
+        ).scalar_one()
+    assert produced_by == "text-surface"
+
+
+async def test_a_parked_desktop_surface_speaks_after_delivery(rig, events) -> None:
+    """负对照：默认版面（桌面壳）上的停放消息，投递时照常出声。"""
+
+    conversations, life, engine = rig
+    runs, synth, parked, out = await _park(rig, events, speak=True)
+
+    delivered = await runs.flush_deferred()
+    assert len(delivered) == 1
+    await _settle(runs, delivered[0]["run_id"])
+
+    assert [p for t, p in out if t == "voice.audio"]
+    assert synth.calls
+
+
 async def test_expired_override_becomes_deliverable(rig, events) -> None:
     conversations, life, engine = rig
     out, emit = events

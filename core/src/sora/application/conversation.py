@@ -291,8 +291,8 @@ class ConversationStore:
         arrival time and content, and delivery flips the status in place.
         """
         query = (
-            "SELECT id, conversation_id, content, created_at FROM messages "
-            "WHERE role = 'user' AND status = :status"
+            "SELECT id, conversation_id, content, created_at, produced_by "
+            "FROM messages WHERE role = 'user' AND status = :status"
         )
         params: dict[str, str] = {"status": MessageStatus.DEFERRED.value}
         if conversation_id is not None:
@@ -313,6 +313,9 @@ class ConversationStore:
                 "conversation_id": row[1],
                 "content": row[2],
                 "created_at": row[3],
+                # 迟到的回复要与它原本的版面一致：文字通道上的消息带着
+                # text-surface 标记进来，flush_deferred 据此不再合成语音。
+                "produced_by": row[4],
             }
             for row in rows
         ]

@@ -242,6 +242,22 @@ class EchoModel:
         yield ModelChunk(text=kwargs["user_text"], done=True)
 
 
+class _RecordingRuns(RunController):
+    """真回合照跑，只把最近一次 send 的参数留下来给断言看。
+
+    它不替换任何行为：网关走的是真正的 submit → _execute → send 链路，
+    这里多出来的一件事是把「这条渠道要了什么版面」记在一处。
+    """
+
+    def __init__(self, *args, **kwargs) -> None:
+        super().__init__(*args, **kwargs)
+        self.last_send: dict = {}
+
+    async def send(self, **kwargs):
+        self.last_send = dict(kwargs)
+        return await super().send(**kwargs)
+
+
 @pytest_asyncio.fixture
 async def onebot_gateway(tmp_path: Path, request):
     # 间接参数化：布尔值只开主动开关；字典还可以指定群号。
@@ -273,7 +289,7 @@ async def onebot_gateway(tmp_path: Path, request):
         utterance_assets=sink,
     )
     model = EchoModel()
-    runs = RunController(conversations, model, ctx.emit, cognition=cognition)
+    runs = _RecordingRuns(conversations, model, ctx.emit, cognition=cognition)
     ctx.runs = runs
     gateway = LocalChannelGateway(
         ctx,
@@ -295,6 +311,7 @@ async def onebot_gateway(tmp_path: Path, request):
             store=LocalObjectStore(paths, engine, vault),
             adapter=gateway.adapters["onebot"],
             ctx=ctx,
+            runs=runs,
         )
     finally:
         await gateway.close()
@@ -323,6 +340,25 @@ async def test_a_real_snowluma_style_connection_gets_a_real_core_reply(onebot_ga
     assert adapter.status()["accepted_messages"] == 1
     assert adapter.status()["sent_messages"] == 1
     assert s.model.calls, "回复必须来自真 Core 的回合"
+
+
+@pytest.mark.asyncio
+async def test_a_bridge_turn_asks_for_no_speech(onebot_gateway) -> None:
+    """QQ 这条渠道只有文字出口：回合必须以 speak=False 开，不合成语音。
+
+    负对照在 test_speech_stream.py：同一个 RunController 在默认版面（桌面壳）
+    上确实发出 voice.audio。这里断言的是网关在开回合时把版面交了下去。
+    """
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(_event(), ensure_ascii=False))
+        raw = await asyncio.wait_for(ws.recv(), timeout=15)
+        action = json.loads(raw)
+
+    assert action["action"] == "send_private_msg"
+    assert s.runs.last_send.get("speak") is False
 
 
 @pytest.mark.asyncio
