@@ -742,12 +742,23 @@ async def test_desktop_implicit_snapshot_excludes_gateway_even_when_disabled(set
         response = await handle_command(s.ctx, Envelope(type="core.snapshot", payload={}))
         assert response.payload["conversation_id"] == desktop
         assert [c["id"] for c in response.payload["conversations"]] == [desktop]
+
         assert [m["content"] for m in response.payload["messages"]] == ["desktop"]
     row = await s.gateway.store.get(route_key(IncomingMessage(**envelope()), "bot-a"), "message-1")
     explicit = await handle_command(
         s.ctx, Envelope(type="core.snapshot", payload={"conversation_id": row["conversation_id"]})
     )
     assert explicit.payload["conversation_id"] == row["conversation_id"]
+
+
+def test_a_group_turn_carries_its_group_memory_scope() -> None:
+    from sora.gateway.config import GROUP_CHATTER_MARKER
+    from sora.gateway.service import _new_job
+
+    message = IncomingMessage(**envelope())
+    group_job = _new_job(message, "route", "cid", turn_origin=GROUP_CHATTER_MARKER)
+    assert group_job.memory_scope == f"group:{message.conversation_key}"
+    assert _new_job(message, "route", "cid").memory_scope == "private"
 
 
 async def test_approval_and_url_events_are_desktop_only(setup, tmp_path):
