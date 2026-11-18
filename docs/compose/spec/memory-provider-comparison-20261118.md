@@ -79,3 +79,12 @@ native 把断言与作用域、情节与作用域各合并为一次 JOIN，召�
 uv run --project core python evals/memory_sql_count_native.py
 uv run --project core python evals/memory_sql_count_independent.py
 ```
+
+## 大规模质量对比（50 条事实、20 个查询）
+
+| 实现 | recall@10 | precision@10 | 平均命中条数 |
+| --- | --- | --- | --- |
+| native | 1.0 | 1.0 | 1.0 |
+| independent | 1.0 | 1.0 | 1.0 |
+
+独立实现最初在 50 条规模下精确率只有 0.0875，原因是单字 token 匹配过宽；后来改为字面包含过滤，精确率与召回都到 1.0。真实长句仍需要语义召回，当前结论只适用于短查询。
