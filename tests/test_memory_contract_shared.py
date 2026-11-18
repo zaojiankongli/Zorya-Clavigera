@@ -7,6 +7,8 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
+from sora.memory.scope import AccessContext
+
 from sora.memory.contract import (
     ForgetRequest,
     MemoryCandidate,
@@ -70,8 +72,15 @@ async def test_shared_contract_scenarios(memory: NativeMemoryProvider) -> None:
         if scenario.get("decay"):
             await memory.decay(datetime.now(UTC))
         for query in scenario["queries"]:
+            access = (
+                AccessContext(**query["access"])
+                if query.get("access")
+                else None
+            )
             result = await memory.recall(
-                MemoryQuery(text=query["text"], scope=query["scope"])
+                MemoryQuery(
+                    text=query["text"], scope=query.get("scope"), access=access
+                )
             )
             texts = [str(hit.item["narrative"]) for hit in result.hits]
             if query.get("expect_hit"):

@@ -1,6 +1,50 @@
 {
   "scenarios": [
     {
+      "name": "scope_access",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "群友喜欢喝茶"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "fact",
+          "scope": "group:1",
+          "privacy": "private",
+          "claim": {
+            "subject": "群友",
+            "predicate": "喜欢",
+            "object": "饮料",
+            "value": "茶"
+          },
+          "narrative": "群友喜欢喝茶",
+          "confidence": 0.9
+        }
+      ],
+      "queries": [
+        {
+          "text": "群友",
+          "access": {
+            "scene": "private"
+          },
+          "expect_hit": false
+        },
+        {
+          "text": "群友",
+          "access": {
+            "scene": "group"
+          },
+          "expect_hit": true,
+          "expect": "群友"
+        }
+      ]
+    },
+    {
       "name": "fact_recall",
       "events": [
         {
