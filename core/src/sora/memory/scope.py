@@ -123,10 +123,15 @@ class AccessEngine:
             return AccessDecision("allow", "original", tuple(reasons))
         if context.scene == "group":
             group_keys = [entry for entry in scope.audience if entry.startswith("group:")]
-            if not group_keys:
+            # 公开知识（audience 含 public）在群里可见；其余非本群受众不可见。
+            public_memory = "public" in scope.audience
+            if not group_keys and not public_memory:
                 return AccessDecision("deny", "deny", ("no_group_audience",))
-            if context.participants and not any(
-                key in context.participants for key in group_keys
+            if (
+                group_keys
+                and context.participants
+                and not any(key in context.participants for key in group_keys)
+                and not public_memory
             ):
                 return AccessDecision("deny", "deny", ("group_mismatch",))
             if "sensitive" in {scope.sensitivity, "taboo"}:

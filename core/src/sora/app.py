@@ -111,6 +111,7 @@ from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, generate_token
 from sora.ipc.server import CoreContextHolder, create_ipc_app_over
 from sora.memory.jobs import JobScheduler
+from sora.memory.world_sync import sync_world_claims
 from sora.memory.runtime import build_memory_provider
 from sora.persona.assembly import DEFAULT_PROFILE_ID
 from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
@@ -1722,8 +1723,16 @@ async def assemble_runtime(
             datetime.fromtimestamp(current, UTC)
         )
 
+    async def _memory_world_job(current: float) -> dict:
+        return {
+            "world_claims": await sync_world_claims(
+                memory_provider, await world.active_claims()
+            )
+        }
+
     _memory_jobs.register("memory.decay", 21600, _memory_decay_job)
     _memory_jobs.register("memory.maintain", 3600, _memory_maintain_job)
+    _memory_jobs.register("memory.world", 3600, _memory_world_job)
     _memory_jobs.register("memory.consolidate", 3600, _memory_consolidate_job)
 
     async def _run_memory(now, memory):  # type: ignore[no-untyped-def]
