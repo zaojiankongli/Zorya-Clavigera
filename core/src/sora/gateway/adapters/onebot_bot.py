@@ -1015,7 +1015,13 @@ class OneBotAdapter:
                     [str(item) for item in bubbles] if bubbles is not None else None,
                 )
             if status != 202:
-                self.last_error = str(payload.get("error", {}).get("code") or "unavailable")
+                code = str(payload.get("error", {}).get("code") or "unavailable")
+                # 回复已写入但结局读取撞上记忆修订号的短暂窗口时，重试一次
+                # 同一请求即可读到稳定后的回复；仍然取不到才按失败处理。
+                if code == "reply_unavailable" and loop.time() < deadline:
+                    await asyncio.sleep(0.2)
+                    continue
+                self.last_error = code
                 return None, [], None
             if loop.time() >= deadline:
                 self.last_error = None
