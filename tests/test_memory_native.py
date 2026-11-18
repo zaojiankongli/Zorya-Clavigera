@@ -106,15 +106,32 @@ async def test_episode_remember_and_recall(memory) -> None:
 
 @pytest.mark.asyncio
 async def test_decay_forgets_expired_items(memory) -> None:
-    item_id = await _remember(memory, "用户喜欢喝咖啡", "咖啡")
+    evidence_id = await memory.observe(
+        MemoryEvent(kind="turn", source="test", payload={"text": "用户喜欢喝咖啡"})
+    )
+    item_id = await memory.remember(
+        MemoryCandidate(
+            type="fact",
+            scope="private",
+            privacy="private",
+            claim={
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "饮料",
+                "value": "咖啡",
+            },
+            narrative="用户喜欢喝咖啡",
+            source=evidence_id,
+        )
+    )
     assert item_id is not None
     async with memory._engine.begin() as conn:
         await conn.execute(
             text(
-                "UPDATE memory_scope_map SET created_at = :ts WHERE item_id = :id"
+                "UPDATE evidence_events SET occurred_at = :ts WHERE id = :id"
             ),
             {
-                "id": item_id,
+                "id": evidence_id,
                 "ts": datetime(2024, 1, 1, tzinfo=UTC).isoformat(),
             },
         )

@@ -102,16 +102,40 @@ class NativeMemoryProvider:
         return assertion.id
 
     async def recall(self, query: MemoryQuery) -> MemoryResult:
-        assertions = await self._cognition.list_active_assertions(limit=10000)
-        text = query.text.strip()
-        if text:
-            assertions = [
-                assertion for assertion in assertions if text in assertion.display()
-            ]
-        scope_map = await self._load_scope([assertion.id for assertion in assertions])
+        needle = query.text.strip()
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT a.id, a.subject, a.predicate, a.object, "
+                        "a.source_evidence_id, m.scope, m.privacy "
+                        "FROM assertions a "
+                        "LEFT JOIN memory_scope_map m ON m.item_id = a.id "
+                        "WHERE a.status = 'active' "
+                        "ORDER BY a.updated_at DESC LIMIT 10000"
+                    )
+                )
+            ).mappings().all()
+            episode_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT e.id, e.title, e.subjective_summary, "
+                        "m.scope, m.privacy "
+                        "FROM episodes e "
+                        "LEFT JOIN memory_scope_map m ON m.item_id = e.id "
+                        "WHERE e.status = 'active' "
+                        "AND e.closure_state = 'open' "
+                        "ORDER BY e.started_at DESC LIMIT 1000"
+                    )
+                )
+            ).mappings().all()
         hits: list[MemoryHit] = []
-        for rank, assertion in enumerate(assertions):
-            scope, privacy = scope_map.get(assertion.id, ("private", "private"))
+        for rank, row in enumerate(rows):
+            display = f"{row['subject']}:{row['predicate']}={row['object']}"
+            if needle and needle not in display:
+                continue
+            scope = str(row["scope"] or "private")
+            privacy = str(row["privacy"] or "private")
             if query.scope is not None and query.scope != scope:
                 continue
             if privacy not in query.privacy_allow:
@@ -119,29 +143,25 @@ class NativeMemoryProvider:
             hits.append(
                 MemoryHit(
                     item={
-                        "id": assertion.id,
+                        "id": row["id"],
                         "type": "fact",
                         "scope": scope,
                         "privacy": privacy,
-                        "narrative": assertion.display(),
-                        "source": assertion.source_evidence_id or "",
+                        "narrative": display,
+                        "source": row["source_evidence_id"] or "",
                     },
                     score=1.0 / (rank + 1),
                     reasons=("semantic",),
-                    source=assertion.source_evidence_id or "",
+                    source=row["source_evidence_id"] or "",
                 )
             )
-        episodes = await self._episodes.list_open(limit=1000)
-        episode_map = await self._load_scope(
-            [str(episode["episode_id"]) for episode in episodes]
-        )
-        for episode in episodes:
-            title = str(episode.get("title") or "")
-            summary = str(episode.get("subjective_summary") or "")
-            if text and text not in title and text not in summary:
+        for row in episode_rows:
+            title = str(row["title"] or "")
+            summary = str(row["subjective_summary"] or "")
+            if needle and needle not in title and needle not in summary:
                 continue
-            item_id = str(episode["episode_id"])
-            scope, privacy = episode_map.get(item_id, ("private", "private"))
+            scope = str(row["scope"] or "private")
+            privacy = str(row["privacy"] or "private")
             if query.scope is not None and query.scope != scope:
                 continue
             if privacy not in query.privacy_allow:
@@ -149,7 +169,7 @@ class NativeMemoryProvider:
             hits.append(
                 MemoryHit(
                     item={
-                        "id": item_id,
+                        "id": row["id"],
                         "type": "episode",
                         "scope": scope,
                         "privacy": privacy,
@@ -164,7 +184,7 @@ class NativeMemoryProvider:
         hits = hits[: max(1, query.budget)]
         return MemoryResult(
             hits=tuple(hits),
-            truncated=len(assertions) >= max(1, query.budget),
+            truncated=len(rows) >= max(1, query.budget),
             trace={},
         )
 
