@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine
+from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from sora.memory.contract import MemoryCandidate, MemoryPort
 
@@ -220,6 +221,50 @@ async def export_native(engine: AsyncEngine) -> list[dict[str, Any]]:
                 ),
                 "source": "",
                 "confidence": 0.8,
+            }
+        )
+    return records
+
+
+NATIVE_TYPES = frozenset(
+    {"fact", "relationship", "plan", "self", "emotion", "skill", "episode"}
+)
+
+
+async def export_independent(db_path: str | Path) -> list[dict[str, Any]]:
+    engine = create_async_engine(f"sqlite+aiosqlite:///{Path(db_path)}")
+    try:
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT type, scope, privacy, subject, predicate, "
+                        "object, value, narrative, source, confidence "
+                        "FROM memory_items WHERE state = 'active'"
+                    )
+                )
+            ).mappings().all()
+    finally:
+        await engine.dispose()
+    records: list[dict[str, Any]] = []
+    for row in rows:
+        item_type = str(row["type"] or "fact")
+        if item_type not in NATIVE_TYPES:
+            item_type = "fact"
+        records.append(
+            {
+                "type": item_type,
+                "scope": str(row["scope"] or "private"),
+                "privacy": str(row["privacy"] or "private"),
+                "claim": {
+                    "subject": str(row["subject"] or ""),
+                    "predicate": str(row["predicate"] or ""),
+                    "object": str(row["object"] or ""),
+                    "value": str(row["value"] or row["object"] or ""),
+                },
+                "narrative": str(row["narrative"] or ""),
+                "source": "",
+                "confidence": float(row["confidence"] or 0.0),
             }
         )
     return records

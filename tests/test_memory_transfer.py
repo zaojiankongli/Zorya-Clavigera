@@ -7,7 +7,7 @@ from sqlalchemy import text
 from sora.memory.contract import MemoryCandidate, MemoryEvent, MemoryQuery
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
 from sora.memory.providers.native.provider import NativeMemoryProvider
-from sora.memory.transfer import export_native, import_records
+from sora.memory.transfer import export_independent, export_native, import_records
 from sora.store import apply_migrations, create_engine
 
 
@@ -86,3 +86,30 @@ async def test_export_native_and_import_independent(providers) -> None:
     assert report["imported"] >= 1
     result = await independent.recall(MemoryQuery(text="咖啡", scope="private"))
     assert result.hits
+
+
+@pytest.mark.asyncio
+async def test_export_independent_and_import_native(providers, tmp_path) -> None:
+    engine, native, independent = providers
+    await independent.remember(
+        MemoryCandidate(
+            type="fact",
+            scope="private",
+            privacy="private",
+            claim={
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "西湖",
+                "value": "西湖",
+            },
+            narrative="用户喜欢西湖",
+            source="test",
+            confidence=0.9,
+        )
+    )
+    records = await export_independent(tmp_path / "memory-independent.db")
+    assert any("西湖" in record["narrative"] for record in records)
+    report = await import_records(native, records)
+    assert report["imported"] >= 1
+    found = await native.recall(MemoryQuery(text="西湖", scope="private"))
+    assert found.hits

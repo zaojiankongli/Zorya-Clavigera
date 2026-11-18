@@ -18,7 +18,7 @@
 
 - native 的记忆在主库 `state.db`；independent 的记忆在独立文件 `memory-independent.db`。
 - 切换只影响新写入与读取路径，两边数据都不会被删除。
-- 从 independent 切回 native 时，独立库中新写入的记忆不会自动回到主库；需要独立到 native 的反向导出，当前尚未实现。
+- 从 independent 切回 native 时，独立库中新写入的记忆需要反向导出：`export_independent` 读取独立库的活动对象，再由 `import_records` 写入 native。
 - 独立表不在迁移清单里，备份时需要同时备份 `memory-independent.db`。
 
 ## 验收清单
