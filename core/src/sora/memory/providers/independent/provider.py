@@ -116,49 +116,65 @@ class IndependentMemoryProvider:
         return ForgetResult(removed=removed, mode="hard" if request.hard else "soft")
 
     async def consolidate(self, scope: str, now: datetime) -> ConsolidateReport:
-        events = await self._require().unconsolidated_events(scope)
-        if not events:
-            return ConsolidateReport(episodes_created=0, items_updated=0, skipped=0)
-        texts: list[str] = []
-        event_ids: list[str] = []
-        for event in events:
-            event_ids.append(str(event["id"]))
-            try:
-                payload = json.loads(str(event.get("payload") or "{}"))
-            except json.JSONDecodeError:
-                payload = {}
-            text = str(payload.get("text") or payload.get("content") or "").strip()
-            if text:
-                texts.append(text)
-        narrative = " / ".join(texts)[:2000] or "未命名情节"
-        candidate = MemoryCandidate(
-            type="episode",
-            scope=scope,
-            privacy="private",
-            claim={
-                "subject": scope,
-                "predicate": "episode",
-                "object": narrative[:200],
-                "value": narrative[:200],
-            },
-            narrative=narrative,
-            occurred_at=now,
-            source=",".join(event_ids),
-            confidence=0.8,
-            strength=1.0,
-            decay_profile="episode",
-            extra={"event_count": len(events)},
+        store = self._require()
+        scopes = (
+            await store.unconsolidated_scopes()
+            if scope in {"*", "all", ""}
+            else [scope]
         )
-        record = build_narrative(scope, texts, event_ids)
-        item_id = await self._require().upsert_item(candidate)
-        await self._require().record_narrative(
-            record.theme, record.summary, list(record.item_ids)
-        )
-        await self._require().mark_consolidated(event_ids)
+        created = 0
+        skipped = 0
+        for current_scope in scopes:
+            events = await store.unconsolidated_events(current_scope)
+            if not events:
+                continue
+            texts: list[str] = []
+            event_ids: list[str] = []
+            for event in events:
+                event_ids.append(str(event["id"]))
+                try:
+                    payload = json.loads(str(event.get("payload") or "{}"))
+                except json.JSONDecodeError as exc:
+                    raise ValueError(
+                        f"invalid event payload for {event['id']}"
+                    ) from exc
+                text = str(
+                    payload.get("text") or payload.get("content") or ""
+                ).strip()
+                if text:
+                    texts.append(text)
+            record = build_narrative(current_scope, texts, event_ids)
+            candidate = MemoryCandidate(
+                type="episode",
+                scope=current_scope,
+                privacy="private",
+                claim={
+                    "subject": current_scope,
+                    "predicate": "episode",
+                    "object": record.summary[:200],
+                    "value": record.summary[:200],
+                },
+                narrative=record.summary,
+                occurred_at=now,
+                source=",".join(event_ids),
+                confidence=0.8,
+                strength=1.0,
+                decay_profile="episode",
+                extra={"event_count": len(events)},
+            )
+            item_id = await store.upsert_item(candidate)
+            await store.record_narrative(
+                record.theme, record.summary, list(record.item_ids)
+            )
+            await store.mark_consolidated(event_ids)
+            if item_id:
+                created += 1
+            else:
+                skipped += 1
         return ConsolidateReport(
-            episodes_created=1 if item_id else 0,
+            episodes_created=created,
             items_updated=0,
-            skipped=0,
+            skipped=skipped,
         )
 
     async def decay(self, now: datetime) -> dict[str, int]:

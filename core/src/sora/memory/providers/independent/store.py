@@ -812,6 +812,18 @@ class IndependentMemoryStore:
                 },
             )
 
+    async def unconsolidated_scopes(self) -> list[str]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT DISTINCT scope FROM memory_events "
+                        "WHERE consolidated = 0 ORDER BY scope"
+                    )
+                )
+            ).all()
+        return [str(row[0]) for row in rows]
+
     async def unconsolidated_events(self, scope: str) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (

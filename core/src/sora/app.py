@@ -1705,7 +1705,7 @@ async def assemble_runtime(
 
     async def _memory_consolidate_job(current: float) -> dict:
         report = await memory_provider.consolidate(
-            "private", datetime.fromtimestamp(current, UTC)
+            "*", datetime.fromtimestamp(current, UTC)
         )
         return {
             "episodes_created": report.episodes_created,

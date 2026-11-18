@@ -144,3 +144,21 @@ async def test_short_term_buffer_and_consolidation_queue(provider) -> None:
             ).scalar_one()
         )
     assert done == 2
+
+@pytest.mark.asyncio
+async def test_consolidate_covers_group_scope(provider) -> None:
+    from sora.memory.contract import MemoryEvent
+
+    await provider.observe(
+        MemoryEvent(
+            kind="turn",
+            source="group_chat",
+            scope="group:1",
+            payload={"text": "群里一起讨论晚饭"},
+        )
+    )
+    report = await provider.consolidate("*", __import__("datetime").datetime.now(__import__("datetime").UTC))
+    assert report.episodes_created == 1
+    stats = await provider.stats()
+    assert stats.by_scope.get("group:1") == 1
+    assert stats.by_type.get("episode") == 1
