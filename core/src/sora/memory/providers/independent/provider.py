@@ -158,7 +158,16 @@ class IndependentMemoryProvider:
                 raise ValueError("suppress forget requires a topic")
             await self._require().add_suppression(topic, request.scope or "private")
             return ForgetResult(removed=0, mode="suppress")
+        queue_ids: list[str] = []
+        for item_id in request.ids:
+            queue_ids.append(
+                await self._require().queue_forget(
+                    str(item_id), "explicit forget"
+                )
+            )
         removed = await self._require().forget(request)
+        for queue_id in queue_ids:
+            await self._require().mark_forget_done(queue_id)
         return ForgetResult(removed=removed, mode="hard" if request.hard else "soft")
 
     async def consolidate(self, scope: str, now: datetime) -> ConsolidateReport:

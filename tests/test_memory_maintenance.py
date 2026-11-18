@@ -100,3 +100,24 @@ async def test_maintenance_consolidates_pending_scopes(provider) -> None:
     stats = await provider.stats()
     assert stats.by_scope.get("group:1") == 1
     assert await _count(provider, "memory_shared_events") == 1
+
+@pytest.mark.asyncio
+async def test_explicit_forget_goes_through_the_queue(provider) -> None:
+    from sora.memory.contract import ForgetRequest
+
+    item_id = await provider.remember(_candidate("普洱"))
+    assert item_id is not None
+    result = await provider.forget(ForgetRequest(ids=(item_id,)))
+    assert result.removed == 1
+
+    async with provider._engine.connect() as conn:
+        rows = (
+            await conn.execute(
+                text(
+                    "SELECT item_id, status FROM memory_forget_queue "
+                    "WHERE item_id = :id"
+                ),
+                {"id": item_id},
+            )
+        ).all()
+    assert [tuple(row) for row in rows] == [(item_id, "done")]
