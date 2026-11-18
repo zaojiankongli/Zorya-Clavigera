@@ -137,3 +137,6 @@ independent 的衰减原先逐条 UPDATE（50001 条 SQL），改为一次批量
 | 50000 | 200 | 2 | 1 |
 
 脚本：`evals/memory_vector_pressure.py`。
+## 多语言语义召回
+
+三条记忆分别为中文、英文、日文；三条对应语言的查询各自命中自己的记忆（top1 全部正确）。脚本：`evals/memory_vector_multilingual.py`。
