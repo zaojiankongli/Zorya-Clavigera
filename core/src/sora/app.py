@@ -1682,6 +1682,26 @@ async def assemble_runtime(
             requires=("song_driver",),
         )
     )
+    # 记忆维护：按保留期归档到期记忆；内部节流六小时，不阻塞心跳。
+    _memory_last: dict[str, float] = {"at": None}
+
+    async def _run_memory(now, memory):  # type: ignore[no-untyped-def]
+        current = now.timestamp() if hasattr(now, "timestamp") else float(now)
+        if _memory_last["at"] is not None and current - _memory_last["at"] < 21600:
+            return ProducerReport()
+        report = await memory.decay(now)
+        _memory_last["at"] = current
+        if report.get("archived"):
+            logger.info("memory decay: %s", report)
+        return ProducerReport()
+
+    _producer_registry = _producer_registry.register(
+        ProducerSpec(
+            producer_id="memory_maintenance",
+            handler=_run_memory,
+            requires=("memory",),
+        )
+    )
     # G1 画面感知：副作用型生产者。它不产出候选（把屏幕内容变成一次主动开口属于
     # 内容工作，另立项），只负责按间隔抓一帧并让观察可读。没有执行器时整条跳过。
     _producer_registry = _producer_registry.register(
