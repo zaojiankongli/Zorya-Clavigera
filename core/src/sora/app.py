@@ -1414,6 +1414,8 @@ async def assemble_runtime(
         topic_thread=topic_thread,
         # 画面感知（G1）：只有打开时才存在。
         perception=perception,
+        memory=memory_provider,
+        memory_inject=os.environ.get("SORA_MEMORY_INJECT") == "1",
     )
     ctx.runs = runs
     # 高频决策循环（R3b）：只决定「什么时候去问一次」。内容、候选与抑制链

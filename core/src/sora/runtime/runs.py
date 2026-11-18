@@ -362,6 +362,9 @@ class RunController:
         topic_thread: Any | None = None,
         # 画面感知（G1）：她自己抓到的屏幕观察。None 表示没有打开感知。
         perception: Any | None = None,
+        # 统一记忆 provider：旁路补充召回，默认关闭（memory_inject 打开才注入）。
+        memory: Any | None = None,
+        memory_inject: bool = False,
     ) -> None:
         self._store = store
         self._synthesizer = synthesizer
@@ -369,6 +372,8 @@ class RunController:
         self._programme = programme
         self._topic_thread = topic_thread
         self._perception = perception
+        self._memory = memory
+        self._memory_inject = memory_inject
         self._speech: dict[str, Any] = {}
         self._gateway_store = gateway_store
         self._health = health
@@ -3148,6 +3153,34 @@ class RunController:
                 )
         except Exception:
             logger.warning("prompt: response policy item failed", exc_info=True)
+        if self._memory is not None and self._memory_inject:
+            try:
+                from sora.memory.contract import MemoryQuery
+
+                provider_result = await self._memory.recall(
+                    MemoryQuery(text=user_text, scope="private", budget=4)
+                )
+                existing_ids = {item.item_id for item in context_items}
+                for hit in provider_result.hits:
+                    item_id = f"memory.provider.{hit.item.get('id')}"
+                    if item_id in existing_ids:
+                        continue
+                    narrative = str(hit.item.get("narrative") or "").strip()
+                    if not narrative:
+                        continue
+                    context_items.append(
+                        ContextItem(
+                            item_id=item_id,
+                            kind="memory_fact",
+                            content=narrative,
+                            source_ref=item_id,
+                            section="memory",
+                            instruction_class="memory_fact",
+                            priority=MEMORY_FACT_PRIORITY,
+                        )
+                    )
+            except Exception:
+                logger.warning("memory provider injection failed", exc_info=True)
         return context_candidates, trace_id
 
     async def _tool_context(
