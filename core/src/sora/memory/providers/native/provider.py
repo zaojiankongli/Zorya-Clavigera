@@ -26,15 +26,8 @@ from sora.memory.scope import (
     Projection,
     scope_from_short,
 )
+from sora.memory.text import bigram_overlap
 from sora.store.db import ensure_memory_scope_map
-
-
-def _chinese_bigrams(value: str) -> set[str]:
-    characters = [ch for ch in value if "\u4e00" <= ch <= "\u9fff"]
-    return {
-        characters[index] + characters[index + 1]
-        for index in range(len(characters) - 1)
-    }
 
 
 def _matches(needle: str, haystack: str) -> bool:
@@ -42,10 +35,7 @@ def _matches(needle: str, haystack: str) -> bool:
         return True
     if needle in haystack:
         return True
-    query_bigrams = _chinese_bigrams(needle)
-    item_bigrams = _chinese_bigrams(haystack)
-    shared = query_bigrams & item_bigrams
-    return len(shared) >= 2 and len(shared) / max(1, len(query_bigrams)) >= 0.5
+    return bigram_overlap(needle, haystack)
 
 
 class NativeMemoryProvider:

@@ -18,7 +18,7 @@ from sora.memory.contract import (
     MemoryQuery,
     MemoryStats,
 )
-from sora.memory.forget import plan_decay
+from sora.memory.forget import age_days, half_life_days, plan_decay
 from sora.memory.meta import record_quality
 from sora.memory.providers.independent.schema import ensure_memory_tables
 from sora.memory.retrieve import classify_intent, mmr, rerank
@@ -28,18 +28,7 @@ from sora.memory.scope import (
     Projection,
     scope_from_short,
 )
-
-_HALF_LIFE_DAYS: dict[str, float] = {
-    "default": 30.0,
-    "fact": 90.0,
-    "episode": 60.0,
-    "relationship": 180.0,
-    "self": 365.0,
-    "plan": 7.0,
-    "skill": 365.0,
-    "emotion": 30.0,
-    "social": 90.0,
-}
+from sora.memory.text import token_set
 
 
 def _utc_now() -> str:
@@ -47,17 +36,7 @@ def _utc_now() -> str:
 
 
 def _tokens(value: str) -> set[str]:
-    lowered = value.lower()
-    result: set[str] = set()
-    for word in lowered.replace("\n", " ").split():
-        if word:
-            result.add(word)
-    chinese = [ch for ch in lowered if "\u4e00" <= ch <= "\u9fff"]
-    for ch in chinese:
-        result.add(ch)
-    for index in range(len(chinese) - 1):
-        result.add(chinese[index] + chinese[index + 1])
-    return result
+    return token_set(value)
 
 
 def _cosine(left: list[float], right: list[float]) -> float:
@@ -80,16 +59,12 @@ def _chinese_bigrams(tokens: set[str]) -> set[str]:
     }
 
 
+def _half_life(profile: str) -> float:
+    return half_life_days(profile)
+
+
 def _age_days(stamp: str | None) -> float:
-    if not stamp:
-        return 0.0
-    try:
-        moment = datetime.fromisoformat(stamp)
-    except ValueError:
-        return 0.0
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return max(0.0, (datetime.now(UTC) - moment).total_seconds() / 86400.0)
+    return age_days(stamp, datetime.now(UTC))
 
 
 class IndependentMemoryStore:
@@ -667,9 +642,7 @@ class IndependentMemoryStore:
                 if len(shared) < 2 or len(shared) / max(1, len(query_bigrams)) < 0.5:
                     continue
             strength = min(float(item.get("strength") or 1.0), 2.0) / 2.0
-            half_life = _HALF_LIFE_DAYS.get(
-                str(item.get("decay_profile") or "default"), 30.0
-            )
+            half_life = _half_life(str(item.get("decay_profile") or "default"))
             recency = math.pow(0.5, _age_days(item.get("occurred_at")) / half_life)
             score = 0.5 * overlap + 0.3 * strength + 0.2 * recency
             reasons: list[str] = []
