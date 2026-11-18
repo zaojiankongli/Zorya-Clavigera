@@ -282,3 +282,51 @@ async def test_backup_and_restore_carry_independent_memory(paths) -> None:
     finally:
         conn.close()
     assert rows == [("用户喜欢茶",)]
+
+async def test_backup_restores_encrypted_memory_file(paths) -> None:
+    from sora.memory.contract import MemoryCandidate
+    from sora.memory.providers.independent.provider import IndependentMemoryProvider
+
+    memory_db = paths.data / "memory-independent.db"
+    memory_enc = Path(str(memory_db) + ".enc")
+    key = b"k" * 32
+    provider = IndependentMemoryProvider(memory_db, vault_key=key)
+    await provider.open()
+    await provider.remember(
+        MemoryCandidate(
+            type="fact",
+            scope="private",
+            privacy="private",
+            claim={
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "茶",
+                "value": "茶",
+            },
+            narrative="用户喜欢茶",
+            source="test",
+            confidence=0.9,
+        )
+    )
+    await provider.close()
+    assert memory_enc.exists()
+    assert not memory_db.exists()
+
+    res = create_backup(paths)
+    manifest = json.loads(
+        (paths.backups / f"state-{res['backup_id']}.manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert str(manifest["memory_database_file"]).endswith(".enc")
+    assert verify_backup(paths, res["backup_id"])["memory_ok"] is True
+
+    memory_enc.unlink()
+    restored = restore_backup(paths, res["backup_id"])
+    assert restored["memory_restored"] is True
+    assert memory_enc.exists()
+
+    reopened = IndependentMemoryProvider(memory_db, vault_key=key)
+    await reopened.open()
+    assert (await reopened.stats()).items == 1
+    await reopened.close()

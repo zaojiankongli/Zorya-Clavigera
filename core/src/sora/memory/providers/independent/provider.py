@@ -1,12 +1,12 @@
 from __future__ import annotations
 
-import json
 from datetime import datetime
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from sora.continuity.vault import decrypt_aead, encrypt_aead
+from sora.memory.consolidate import build_episode
 from sora.memory.contract import (
     MEMORY_PRIVACY,
     MEMORY_SCOPES,
@@ -165,22 +165,16 @@ class IndependentMemoryProvider:
             events = await store.unconsolidated_events(current_scope)
             if not events:
                 continue
-            texts: list[str] = []
-            event_ids: list[str] = []
-            for event in events:
-                event_ids.append(str(event["id"]))
-                try:
-                    payload = json.loads(str(event.get("payload") or "{}"))
-                except json.JSONDecodeError as exc:
-                    raise ValueError(
-                        f"invalid event payload for {event['id']}"
-                    ) from exc
-                text = str(
-                    payload.get("text") or payload.get("content") or ""
-                ).strip()
-                if text:
-                    texts.append(text)
-            record = build_narrative(current_scope, texts, event_ids)
+            draft = build_episode(events, now, current_scope)
+            if draft is None:
+                skipped += len(events)
+                await store.mark_consolidated(
+                    [str(event["id"]) for event in events]
+                )
+                continue
+            record = build_narrative(
+                current_scope, [draft.summary], list(draft.event_ids)
+            )
             candidate = MemoryCandidate(
                 type="episode",
                 scope=current_scope,
@@ -188,22 +182,22 @@ class IndependentMemoryProvider:
                 claim={
                     "subject": current_scope,
                     "predicate": "episode",
-                    "object": record.summary[:200],
-                    "value": record.summary[:200],
+                    "object": draft.summary[:200],
+                    "value": draft.summary[:200],
                 },
-                narrative=record.summary,
+                narrative=draft.summary,
                 occurred_at=now,
-                source=",".join(event_ids),
+                source=",".join(draft.event_ids),
                 confidence=0.8,
                 strength=1.0,
                 decay_profile="episode",
-                extra={"event_count": len(events)},
+                extra={"event_count": draft.event_count},
             )
             item_id = await store.upsert_item(candidate)
             await store.record_narrative(
                 record.theme, record.summary, list(record.item_ids)
             )
-            await store.mark_consolidated(event_ids)
+            await store.mark_consolidated(list(draft.event_ids))
             if item_id:
                 created += 1
             else:
