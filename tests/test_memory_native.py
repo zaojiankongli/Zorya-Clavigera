@@ -1,0 +1,86 @@
+from __future__ import annotations
+
+import pytest
+import pytest_asyncio
+
+from sora.memory.contract import MemoryCandidate, MemoryEvent, MemoryQuery
+from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.store import apply_migrations, create_engine
+
+
+@pytest_asyncio.fixture
+async def memory(tmp_path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    provider = NativeMemoryProvider(engine)
+    await provider.open()
+    yield provider
+    await provider.close()
+
+
+async def _remember(
+    memory: NativeMemoryProvider,
+    narrative: str,
+    value: str,
+    scope: str = "private",
+    subject: str = "用户",
+) -> str | None:
+    evidence_id = await memory.observe(
+        MemoryEvent(kind="turn", source="test", payload={"text": narrative})
+    )
+    return await memory.remember(
+        MemoryCandidate(
+            type="fact",
+            scope=scope,
+            privacy="private",
+            claim={
+                "subject": subject,
+                "predicate": "喜欢",
+                "object": "饮料",
+                "value": value,
+            },
+            narrative=narrative,
+            source=evidence_id,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_remember_and_recall_fact(memory) -> None:
+    item_id = await _remember(memory, "用户喜欢喝咖啡", "咖啡")
+    assert item_id is not None
+    result = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
+    assert result.hits
+    assert "咖啡" in result.hits[0].item["narrative"]
+
+
+@pytest.mark.asyncio
+async def test_scope_isolation(memory) -> None:
+    private_id = await _remember(memory, "用户喜欢喝咖啡", "咖啡", "private")
+    group_id = await _remember(
+        memory, "群友喜欢喝茶", "茶", "group:1", subject="群友"
+    )
+    private_hits = await memory.recall(MemoryQuery(text="喜欢", scope="private"))
+    group_hits = await memory.recall(MemoryQuery(text="喜欢", scope="group:1"))
+    assert [hit.item["id"] for hit in private_hits.hits] == [private_id]
+    assert [hit.item["id"] for hit in group_hits.hits] == [group_id]
+
+
+@pytest.mark.asyncio
+async def test_forget_removes_assertion(memory) -> None:
+    item_id = await _remember(memory, "用户喜欢喝咖啡", "咖啡")
+    assert item_id is not None
+    result = await memory.forget(
+        type("_Request", (), {"ids": (item_id,), "scope": None, "time_range": (None, None), "entity": None, "hard": False})()
+    )
+    assert result.removed == 1
+    hits = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
+    assert not hits.hits
+
+
+@pytest.mark.asyncio
+async def test_stats_count_items(memory) -> None:
+    await _remember(memory, "用户喜欢喝咖啡", "咖啡")
+    stats = await memory.stats()
+    assert stats.items == 1
+    assert stats.by_scope.get("private") == 1

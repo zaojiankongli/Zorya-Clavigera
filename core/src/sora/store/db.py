@@ -164,6 +164,10 @@ INTENTION_FOLLOWED_UP_MIGRATION_ID = "0064_intention_followed_up"
 AUDIENCE_IDENTITY_MIGRATION_ID = "0065_audience_identity"
 #: 曲库（G4）：歌词时间轴与伴奏引用。伴奏字节在对象仓，这里只存键。
 SONGS_MIGRATION_ID = "0066_songs"
+#: 消息来源：区分正常对话与水群回合（只影响记忆与提示词，不改会话历史）。
+TURN_ORIGIN_MIGRATION_ID = "0067_turn_origin"
+#: 记忆作用域映射：断言与记忆对象所属世界。
+MEMORY_SCOPE_MAP_MIGRATION_ID = "0068_memory_scope_map"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -237,6 +241,8 @@ MIGRATION_IDS: tuple[str, ...] = (
     INTENTION_FOLLOWED_UP_MIGRATION_ID,
     AUDIENCE_IDENTITY_MIGRATION_ID,
     SONGS_MIGRATION_ID,
+    TURN_ORIGIN_MIGRATION_ID,
+    MEMORY_SCOPE_MAP_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -735,6 +741,8 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (INTENTION_FOLLOWED_UP_MIGRATION_ID, _apply_0064_intention_followed_up),
         (AUDIENCE_IDENTITY_MIGRATION_ID, _apply_0065_audience_identity),
         (SONGS_MIGRATION_ID, _apply_0066_songs),
+        (TURN_ORIGIN_MIGRATION_ID, _apply_0067_turn_origin),
+        (MEMORY_SCOPE_MAP_MIGRATION_ID, _apply_0068_memory_scope_map),
     )
 
 
@@ -3345,6 +3353,33 @@ async def _apply_0066_songs(conn) -> None:  # type: ignore[no-untyped-def]
     """曲库（G4）：她唱过的与准备唱的。"""
 
     await ensure_song_tables(conn)
+
+
+async def _apply_0067_turn_origin(conn) -> None:  # type: ignore[no-untyped-def]
+    """消息来源标记：水群回合的记忆与提示词守卫按它判断。"""
+
+    await _ensure_column(conn, "messages", "turn_origin", "TEXT")
+
+
+async def ensure_memory_scope_map(conn) -> None:  # type: ignore[no-untyped-def]
+    """记忆作用域映射：断言与记忆对象所属世界。"""
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS memory_scope_map (
+                item_id TEXT PRIMARY KEY,
+                scope TEXT NOT NULL DEFAULT 'private',
+                privacy TEXT NOT NULL DEFAULT 'private',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0068_memory_scope_map(conn) -> None:  # type: ignore[no-untyped-def]
+    await ensure_memory_scope_map(conn)
 
 async def _apply_0051_assertion_revision(conn) -> None:  # type: ignore[no-untyped-def]
     """Per-fact revision so a cached vector can be judged against its source (11.4).

@@ -34,7 +34,7 @@ LAYERS: tuple[tuple[str, ...], ...] = (
         "health", "toolchain",
     ),  # 0 foundation
     ("ports", "store", "continuity"),  # 1 infrastructure
-    ("cognition", "presence", "inner", "persona", "gateway"),  # 2 domain
+    ("cognition", "presence", "inner", "persona", "gateway", "memory"),  # 2 domain
     ("capability", "application"),  # 3 services
     ("runtime",),  # 4 turn orchestration
     ("ipc",),  # 5 transport

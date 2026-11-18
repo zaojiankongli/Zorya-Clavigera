@@ -258,7 +258,7 @@ Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/s
 **内部与测试专用**（不进上面两张表）：`SORA_PNPM_SHIM_NODE` 与 `SORA_PNPM_SHIM_CJS` 是转发脚本
 自己读的两个变量；`SORA_CORE_READY`、`SORA_CONVERSION_CRASH_AT` 只在测试与注入场景里设置；
 `SORA_BUDGET_` 是解析预算上限时的前缀；Provider 字段（`SORA_MODEL_PROFILE`、`SORA_VOICE_PROFILE`、
-`SORA_VISION_PROFILE`、`SORA_OPENAI_*`、`SORA_QQ_ALLOWED_SENDERS`、`SORA_MIMO_API_KEY` 等）
+`SORA_VISION_PROFILE`、`SORA_OPENAI_*`、`SORA_ONEBOT_ALLOWED_SENDERS`、`SORA_MIMO_API_KEY` 等）
 由 `provider_env.py` 声明并进设置页表单。
 ## 4. 模块、进程与状态归属
 
@@ -350,7 +350,7 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 |---|---|---|
 | messages, events | 原始 Evidence，事件时间/写入时间、来源、证据范围、可靠性 | `conversations`, `messages`, `events`, `evidence_events`, `interaction_evidence` |
 | companion_state, state_changes | 当前状态版本、有来源的增量 | 按域分开：`cognitive_state`（全局修订号）+ `commit_traces`、`mood_state`、`emotion_episodes`、`relationship_state`/`relationship_events`、`self_identity`/`self_narrative_events`、`identity_versions`/`identity_drifts` |
-| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces`, `assertion_retrieval_stats` |
+| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces`, `assertion_retrieval_stats`, `memory_scope_map`（记忆作用域映射，2026-11-18 补） |
 | commitments, relationship_agreements | 约定内容、触发情境、是否完成、协商历史 | `relationship_agreements`；承诺并入 `prospective_intentions` |
 | activities, shared_projects, artifacts | 目标、进度、双方贡献、产物、未决问题、分歧 | `shared_projects`, `project_artifacts`, `project_contributions`, `project_questions`, `project_decisions`, `project_disagreements`, `project_next_steps`, `companion_project_consents`, `activity_steps`, `activity_attempts`, `activity_budget_entries`, `shared_activities`, `shared_activity_contributions`, `goals`, `goal_steps`, `initiative_candidates`, `autonomy_config_events` |
 | body_state, joint_sessions, copresence_sessions | 唯一身体状态、共同注意与共处会话 | `companion_life_state`（作息/可用性）, `life_day_events`（她一天的事实记录）, `companion_curiosity`（她想知道的事，队列）, `life_activities`, `companion_needs`, `joint_attention_sessions`, `joint_ack_evidence`, `copresence_sessions` |
@@ -544,7 +544,7 @@ stdio 只用于启动握手或 worker 控制，日志单独输出，避免协议
 
 持久事件有可恢复游标；文本 delta 的序号按 run 排序，不假装所有 token 都是永久领域事件。
 
-原生通道（QQ 官方机器人、SnowLuma/OneBot v11）与这条壳—Core 的 WS 是
+原生通道（SnowLuma/OneBot v11，QQ 官方机器人适配器已于 2026-11-17 移除）与这条壳—Core 的 WS 是
 **两个不同的接入面**：前者在网关 HTTP 服务上另开 `/onebot/ws`，由
 SnowLuma 的 wsClient 主动连入；鉴权沿用 OneBot 标准的
 `Authorization: Bearer <token>` 头，令牌同样不进 URL/日志/IPC，只接受
