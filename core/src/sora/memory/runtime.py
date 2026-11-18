@@ -14,6 +14,7 @@ def build_memory_provider(
     engine: Any | None = None,
     db_path: str | Path | None = None,
     embedding: Any | None = None,
+    vault_key: bytes | None = None,
 ):
     if kind == "native":
         if engine is None:
@@ -22,5 +23,7 @@ def build_memory_provider(
     if kind == "independent":
         if db_path is None:
             raise ValueError("independent memory provider requires db_path")
-        return IndependentMemoryProvider(db_path, embedding=embedding)
+        return IndependentMemoryProvider(
+            db_path, embedding=embedding, vault_key=vault_key
+        )
     raise ValueError(f"unknown memory provider: {kind}")

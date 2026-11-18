@@ -92,7 +92,7 @@ from sora.config import (
 )
 from sora.continuity.lineage import LineageRegistry
 from sora.continuity.migration import prepare_migration, verify_migration_package
-from sora.continuity.vault import Vault
+from sora.continuity.vault import Vault, VaultState
 from sora.gateway import GatewayConfig, LocalChannelGateway
 from sora.gateway.adapters.desktop_executor import (
     DesktopExecutorAdapter,
@@ -1086,11 +1086,15 @@ async def assemble_runtime(
     vision = resolve_face("see")
     if vision is None:
         vision = DisabledVision()
+    vault_key = None
+    if pre.vault is not None and pre.vault.state is VaultState.UNLOCKED:
+        vault_key = pre.vault.object_dek
     memory_provider = build_memory_provider(
         os.environ.get("SORA_MEMORY_PROVIDER", "independent"),
         engine,
         db_path=paths.data / "memory-independent.db",
         embedding=embedding,
+        vault_key=vault_key,
     )
     await memory_provider.open()
     ctx = CoreContext(

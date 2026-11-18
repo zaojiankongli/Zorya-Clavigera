@@ -250,9 +250,15 @@ def create_backup(paths: AppPaths) -> dict[str, Any]:
         src.close()
     digest = _sha256(dest)
     memory_db = paths.data / "memory-independent.db"
+    memory_enc = Path(str(memory_db) + ".enc")
     memory_name = ""
     memory_digest = ""
-    if memory_db.exists():
+    if not memory_db.exists() and memory_enc.exists():
+        memory_name = f"memory-independent-{ts}.db.enc"
+        memory_dest = paths.backups / memory_name
+        shutil.copy2(memory_enc, memory_dest)
+        memory_digest = _sha256(memory_dest)
+    elif memory_db.exists():
         memory_name = f"memory-independent-{ts}.db"
         memory_dest = paths.backups / memory_name
         mem_src = _connect(memory_db)
@@ -780,23 +786,28 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
     if memory_file:
         memory_src = paths.backups / str(memory_file)
         memory_live = paths.data / "memory-independent.db"
+        memory_enc = Path(str(memory_live) + ".enc")
         if memory_live.exists() and rollback_dir is not None:
             shutil.move(str(memory_live), str(rollback_dir / memory_live.name))
         for suffix in ("-wal", "-shm"):
             sidecar = Path(str(memory_live) + suffix)
             if sidecar.exists():
                 sidecar.unlink()
-        mem_conn = _connect(memory_src)
-        try:
-            mem_out = _connect(
-                memory_live, encrypted=_is_encrypted_connection(mem_conn)
-            )
+        if str(memory_file).endswith(".enc"):
+            memory_live.unlink(missing_ok=True)
+            shutil.copy2(memory_src, memory_enc)
+        else:
+            mem_conn = _connect(memory_src)
             try:
-                mem_conn.backup(mem_out)
+                mem_out = _connect(
+                    memory_live, encrypted=_is_encrypted_connection(mem_conn)
+                )
+                try:
+                    mem_conn.backup(mem_out)
+                finally:
+                    mem_out.close()
             finally:
-                mem_out.close()
-        finally:
-            mem_conn.close()
+                mem_conn.close()
 
     # 数据已经换好了：epoch 是账面上的事，它失败不该把「还原成功」说成失败——
     # 那会让用户重试一个已经完成的还原，而他的旧库已经被归档成 rollback。

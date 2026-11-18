@@ -116,7 +116,7 @@ uv run python scripts/doc_claims.py
 
 - 设计文档 §7.2 的八张表都在独立库中并使用：短期缓冲随写入落库并在成功后清除，巩固事件入队并在巩固后标记完成，冲突、人物、共同事件、叙事、质量指标与遗忘队列都有写入路径。`context.py`、`narrative.py`、`social.py`、`meta.py`、`retrieve.py`、`salience.py`、`audit.py`、`buffer.py`、`encode.py`、`jobs.py`、`record.py` 都已进入运行时。群聊回合按 `group:<room>` 写入事实、情绪、关系与情节；巩固任务覆盖全部作用域。剩余：独立库加密与备份。
 - 群聊回合按 `group:<room>` 写入事实、情绪、关系与情节，并注入群作用域记忆；巩固任务覆盖全部作用域。
-- 备份与恢复同时覆盖 `memory-independent.db`；独立库文件仍是明文 SQLite，磁盘加密依赖 Vault 迁移，尚未完成。
+- 备份与恢复同时覆盖 `memory-independent.db`；Vault 解锁时，provider 关闭后把独立库以 AES-GCM 加密为 `memory-independent.db.enc`，再次打开时解密；备份兼容加密文件。Provider 打开期间磁盘上是明文工作副本。
 - `autonomy.status` 尚未包含 memory 字段；召回写回的置信度调整与抑制记录未实现。
 - 真实长句的语义召回依赖 embedding Provider；模型对注入记忆的引用质量仍需观察。
 

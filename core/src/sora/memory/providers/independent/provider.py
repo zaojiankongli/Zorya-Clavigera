@@ -6,6 +6,7 @@ from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
+from sora.continuity.vault import decrypt_aead, encrypt_aead
 from sora.memory.contract import (
     MEMORY_PRIVACY,
     MEMORY_SCOPES,
@@ -26,8 +27,17 @@ from sora.memory.social import person_from_candidate
 
 
 class IndependentMemoryProvider:
-    def __init__(self, db_path: str | Path, *, clock=None, embedding=None) -> None:
+    def __init__(
+        self,
+        db_path: str | Path,
+        *,
+        clock=None,
+        embedding=None,
+        vault_key: bytes | None = None,
+    ) -> None:
         self._db_path = Path(db_path)
+        self._encrypted_path = Path(str(self._db_path) + ".enc")
+        self._vault_key = vault_key
         self._clock = clock
         self._embedding = embedding
         self._engine: AsyncEngine | None = None
@@ -35,15 +45,35 @@ class IndependentMemoryProvider:
 
     async def open(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
+        if self._vault_key is not None and self._encrypted_path.exists():
+            self._db_path.write_bytes(
+                decrypt_aead(
+                    self._vault_key,
+                    self._encrypted_path.read_bytes(),
+                    aad=b"memory-independent",
+                )
+            )
         self._engine = create_async_engine(f"sqlite+aiosqlite:///{self._db_path}")
         self._store = IndependentMemoryStore(self._engine)
         await self._store.ensure_schema()
 
     async def close(self) -> None:
         if self._engine is not None:
+            async with self._engine.connect() as conn:
+                await conn.exec_driver_sql("PRAGMA wal_checkpoint(TRUNCATE)")
             await self._engine.dispose()
             self._engine = None
             self._store = None
+        if self._vault_key is not None and self._db_path.exists():
+            self._encrypted_path.write_bytes(
+                encrypt_aead(
+                    self._vault_key,
+                    self._db_path.read_bytes(),
+                    aad=b"memory-independent",
+                )
+            )
+            for suffix in ("", "-wal", "-shm"):
+                Path(str(self._db_path) + suffix).unlink(missing_ok=True)
 
     def _require(self) -> IndependentMemoryStore:
         if self._store is None:
