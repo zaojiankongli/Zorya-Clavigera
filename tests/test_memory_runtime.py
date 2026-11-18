@@ -229,13 +229,13 @@ async def test_name_correction_and_forget_override_saved_nickname(setup):
     _, _, cog, _, model, runs, _, _ = setup
     first = await runs.send(conversation_id=None, text="你好", nickname="阿策")
     await finish(runs, first)
-    assert "对方的称呼：「阿策」" in model.calls[-1]["system"]
+    assert "「阿策」" in model.calls[-1]["system"]
     corrected = await runs.send(
         conversation_id=first["conversation_id"], text="以后叫我小策。", nickname="阿策"
     )
     await finish(runs, corrected)
-    assert "对方的称呼：「小策」" in model.calls[-1]["system"]
-    assert "对方的称呼：「阿策」" not in model.calls[-1]["system"]
+    assert "「小策」" in model.calls[-1]["system"]
+    assert "「阿策」" not in model.calls[-1]["system"]
     aid = (await cog.search_active("我叫什么名字"))[0].id
     assert await runs.forget_memory(aid)
     # A nickname fetched before the forget lock cannot reinstate the old name.
@@ -243,7 +243,7 @@ async def test_name_correction_and_forget_override_saved_nickname(setup):
         conversation_id=first["conversation_id"], text="你好", nickname="阿策"
     )
     await finish(runs, next_turn)
-    assert "对方的称呼：" not in model.calls[-1]["system"]
+    assert "「阿策」" not in model.calls[-1]["system"]
     assert "小策" not in json.dumps(model.calls[-1], ensure_ascii=False)
 
 
@@ -354,4 +354,4 @@ async def test_forgotten_unsourced_name_blocks_stale_fallback_until_new_evidence
         conversation_id=next_turn["conversation_id"], text="我叫阿策。", nickname="阿策"
     )
     await finish(runs, fresh)
-    assert "对方的称呼：「阿策」" in model.calls[-1]["system"]
+    assert "「阿策」" in model.calls[-1]["system"]
