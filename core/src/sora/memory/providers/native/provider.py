@@ -46,6 +46,11 @@ class NativeMemoryProvider:
             content=content,
             source=event.source,
             kind=event.kind,
+            occurred_at=(
+                event.occurred_at.isoformat()
+                if event.occurred_at is not None
+                else None
+            ),
             message_id=event.event_id,
         )
 
@@ -241,14 +246,19 @@ class NativeMemoryProvider:
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT item_id, privacy, created_at FROM memory_scope_map"
+                        "SELECT m.item_id, m.privacy, "
+                        "COALESCE(e.occurred_at, m.created_at) AS seen_at "
+                        "FROM memory_scope_map m "
+                        "LEFT JOIN assertions a ON a.id = m.item_id "
+                        "LEFT JOIN evidence_events e "
+                        "ON e.id = a.source_evidence_id"
                     )
                 )
             ).mappings().all()
         removed = 0
         for row in rows:
             try:
-                created = datetime.fromisoformat(str(row["created_at"]))
+                created = datetime.fromisoformat(str(row["seen_at"]))
             except ValueError:
                 continue
             age_days = max(

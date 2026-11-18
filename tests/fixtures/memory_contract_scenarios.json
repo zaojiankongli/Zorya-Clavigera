@@ -256,6 +256,45 @@
           ]
         }
       ]
+    },
+    {
+      "name": "decay_archive",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "occurred_at": "2023-01-01T00:00:00+00:00",
+          "payload": {
+            "text": "用户喜欢老电影"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "fact",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "用户",
+            "predicate": "喜欢",
+            "object": "电影",
+            "value": "老电影"
+          },
+          "narrative": "用户喜欢老电影",
+          "confidence": 0.9,
+          "occurred_at": "2023-01-01T00:00:00+00:00"
+        }
+      ],
+      "decay": {
+        "retention_days": 365
+      },
+      "queries": [
+        {
+          "text": "老电影",
+          "scope": "private",
+          "expect_hit": false
+        }
+      ]
     }
   ]
 }

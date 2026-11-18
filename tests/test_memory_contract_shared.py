@@ -38,10 +38,19 @@ async def test_shared_contract_scenarios(memory: NativeMemoryProvider) -> None:
     for scenario in SCENARIOS["scenarios"]:
         evidence_id = ""
         for event in scenario["events"]:
-            evidence_id = await memory.observe(MemoryEvent(**event))
+            payload = dict(event)
+            if isinstance(payload.get("occurred_at"), str):
+                payload["occurred_at"] = datetime.fromisoformat(
+                    payload["occurred_at"]
+                )
+            evidence_id = await memory.observe(MemoryEvent(**payload))
         remembered: list[str] = []
         for item in scenario.get("remember", []):
             payload = dict(item)
+            if isinstance(payload.get("occurred_at"), str):
+                payload["occurred_at"] = datetime.fromisoformat(
+                    payload["occurred_at"]
+                )
             payload.setdefault("source", evidence_id)
             item_id = await memory.remember(MemoryCandidate(**payload))
             if item_id is not None:
@@ -58,6 +67,8 @@ async def test_shared_contract_scenarios(memory: NativeMemoryProvider) -> None:
             await memory.consolidate(
                 scenario["consolidate"]["scope"], datetime.now(UTC)
             )
+        if scenario.get("decay"):
+            await memory.decay(datetime.now(UTC))
         for query in scenario["queries"]:
             result = await memory.recall(
                 MemoryQuery(text=query["text"], scope=query["scope"])
