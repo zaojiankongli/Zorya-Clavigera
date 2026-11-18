@@ -98,6 +98,8 @@ class IncomingMessage(MessageKey):
     #: 此时往内容里塞一句「（图片）」等于替对方说话。空文本 + 有附件由
     #: `content_required` 放行；两者都空仍是无效信封。
     text: Annotated[str, Field(max_length=MAX_TEXT_CHARS)] = ""
+    #: 群聊里这条消息的发送者显示名，用来在提示词与历史里区分不同成员。
+    speaker_name: Annotated[str, Field(max_length=64)] = ""
     #: 入站消息链（AstrBot 借题 §2.2）：一段文本 + 0..N 个附件。
     #: 附件只带**引用**，字节由 Core 从对象仓取——与 `messages.media_assets`
     #: 同一形状，所以下游不需要第二套多模态表达。空列表是常态（纯文本消息）。

@@ -755,6 +755,7 @@ class OneBotAdapter:
                 conversation_key=inbound.conversation_key,
                 message_id=inbound.message_id,
                 text=text,
+                speaker_name=inbound.sender_name,
                 attachments=attachments,
             )
         except Exception:  # noqa: BLE001 - 脏事件只计数，不掀翻连接

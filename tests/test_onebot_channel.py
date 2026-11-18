@@ -766,6 +766,7 @@ async def test_a_mentioned_group_inside_the_allowlist_gets_a_reply(
     s = onebot_gateway
     event = _group_event(
         message_id=93,
+        sender={"user_id": 12345, "card": "群友甲", "nickname": "甲"},
         message=[
             {"type": "at", "data": {"qq": "88888"}},
             {"type": "text", "data": {"text": "在吗"}},
@@ -779,6 +780,7 @@ async def test_a_mentioned_group_inside_the_allowlist_gets_a_reply(
     assert action["action"] == "send_group_msg"
     assert s.adapter.status()["group_not_allowlisted_messages"] == 0
     assert s.runs.last_send["memory_scope"] == "group:999"
+    assert s.runs.last_send["text"].startswith("群友甲：")
 
 
 @pytest.mark.parametrize(

@@ -55,6 +55,8 @@ class _Job:
     turn_origin: str | None = None
     #: 记忆作用域：群聊回合写 `group:<room>`，其它回合写 private。
     memory_scope: str = "private"
+    #: 群聊发送者显示名；群回合会把它加在正文前面，历史里能区分成员。
+    speaker_name: str = ""
 
 
 #: Accepted-and-queued requests kept per process (the bottom line): evicted rows
@@ -101,6 +103,7 @@ def _new_job(
                 else "private"
             )
         ),
+        speaker_name=message.speaker_name,
     )
 
 
@@ -768,6 +771,8 @@ class LocalChannelGateway:
                 logger.debug("parked requests left queued", exc_info=True)
 
     async def _execute(self, job: _Job, text: str) -> None:
+        if job.memory_scope.startswith("group:") and job.speaker_name:
+            text = f"{job.speaker_name}：{text}"
         stop_reason = None
         stop_error = None
         # 健康看板读数：一次投递的结果。None = 既没成功也没失败（被用户停掉）。
