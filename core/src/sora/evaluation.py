@@ -361,6 +361,29 @@ EVALUATIONS: tuple[EvaluationSpec, ...] = (
         diagnostic_metrics=("open_memory_retrieval", "provider_telemetry"),
     ),
     EvaluationSpec(
+        id="c1-memory-subjective-provider",
+        title="C1 real-dialogue memory use with a configured chat provider",
+        script_path="core/scripts/eval_memory_subjective.py",
+        output_parser="memory-subjective-lines",
+        metrics_parser="memory-subjective-metrics-json",
+        required_metrics=(
+            "cases",
+            "passed",
+            "failed",
+            "results",
+        ),
+        version="1",
+        component="C1",
+        external_provider=True,
+        required_env=(
+            "SORA_OPENAI_API_KEY",
+            "SORA_OPENAI_BASE_URL",
+            "SORA_OPENAI_MODEL",
+        ),
+        expected_cases=3,
+        diagnostic_metrics=("memory_subjective",),
+    ),
+    EvaluationSpec(
         id="c2-offline-contracts",
         title="C2 cognitive commit, emotion, and relationship contracts",
         test_files=(
@@ -774,6 +797,42 @@ def _parse_memory_quality_lines(output: str) -> list[dict[str, Any]]:
                 }
             )
     return cases
+
+
+def _parse_memory_subjective_lines(output: str) -> list[dict[str, Any]]:
+    cases: list[dict[str, Any]] = []
+    for line in output.splitlines():
+        match = re.match(r"^(PASS|FAIL)\s+(SUBJ-\d+)$", line.strip())
+        if match is None:
+            continue
+        mark, case_id = match.groups()
+        cases.append({"id": case_id, "status": mark, "name": case_id})
+    return cases
+
+
+def _parse_memory_subjective_metrics_json(
+    output: str,
+) -> dict[str, Any] | None:
+    metrics: dict[str, Any] | None = None
+    for line in output.splitlines():
+        if not line.startswith("MEMORY_SUBJECTIVE_METRICS "):
+            continue
+        try:
+            value = json.loads(line.split(" ", 1)[1])
+        except json.JSONDecodeError:
+            return None
+        if not isinstance(value, dict):
+            return None
+        results = value.get("results")
+        if not isinstance(results, list) or not results:
+            return None
+        counts = (value.get("cases"), value.get("passed"), value.get("failed"))
+        if any(type(count) is not int or count < 0 for count in counts):
+            return None
+        if counts[1] + counts[2] != counts[0] or counts[0] != len(results):
+            return None
+        metrics = value
+    return metrics
 
 
 def _parse_runtime_lifecycle_lines(output: str) -> list[dict[str, Any]]:
@@ -2080,6 +2139,7 @@ _OUTPUT_PARSERS: dict[str, Callable[[str], list[dict[str, Any]]]] = {
     "generality-lines": _parse_generality_lines,
     "embedding-gates": _parse_embedding_gates,
     "memory-quality-lines": _parse_memory_quality_lines,
+    "memory-subjective-lines": _parse_memory_subjective_lines,
     "open-retrieval-lines": _parse_open_retrieval_lines,
     "persona-dialogue-lines": _parse_persona_dialogue_lines,
     "runtime-lifecycle-lines": _parse_runtime_lifecycle_lines,
@@ -2097,6 +2157,7 @@ _METRICS_PARSERS: dict[str, Callable[[str], dict[str, Any] | None]] = {
     "persona-dialogue-provider-metrics-json": (
         _parse_persona_dialogue_provider_metrics_json
     ),
+    "memory-subjective-metrics-json": _parse_memory_subjective_metrics_json,
     "quality-metrics-json": _parse_quality_metrics_json,
     "runtime-lifecycle-metrics-json": _parse_runtime_lifecycle_metrics_json,
     "shared-project-metrics-json": _parse_shared_project_metrics_json,

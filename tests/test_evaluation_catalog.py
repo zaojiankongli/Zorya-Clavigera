@@ -15,6 +15,7 @@ def test_evaluation_registry_selects_c1_profile_without_changing_catalog_order()
         "c1-runtime-memory-lifecycle",
         "c1-vector-rerank-contract",
         "c1-open-memory-retrieval-provider",
+        "c1-memory-subjective-provider",
         "embedding-chinese-provider",
     ]
     assert EVALUATION_REGISTRY.select(("c1-vector-rerank-contract",))[0].component == "C1"
@@ -26,6 +27,9 @@ def test_evaluation_registry_selects_c1_profile_without_changing_catalog_order()
     ]
     provider = EVALUATION_REGISTRY.select(("m1-persona-dialogue-provider",))[0]
     assert provider.external_provider is True
+    subjective = EVALUATION_REGISTRY.select(("c1-memory-subjective-provider",))[0]
+    assert subjective.external_provider is True
+    assert subjective.expected_cases == 3
 
 
 def test_evaluation_registry_is_immutable_and_rejects_empty_profiles() -> None:

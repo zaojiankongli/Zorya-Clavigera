@@ -5050,6 +5050,6 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 **未做**：
 
 - 更大规模向量写入与多语言评测。
-- 真实对话的主观质量评估：模型对注入记忆的引用质量仍需观察。
+- 真实对话的主观质量评估：`eval_memory_subjective` 在 `agnes-3.0-flash` 上三个场景 3/3 通过；更大样本与更多场景仍需补。
 
 **文档**：`memory-architecture-v2.md`（当前实现）、`memory-architecture-v1.md`（历史）、`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。

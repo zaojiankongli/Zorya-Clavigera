@@ -115,6 +115,8 @@ uv run python scripts/eval_all.py
 
 2026-11-18 的全量结果：`../tests` 一次跑完 **5299 passed, 9 skipped**；`eval_all.py` **13 passed / 0 failed / 850 cases**，`EVAL_ALL_OK`；`doc_claims.py` 输出 `DOC_CLAIMS_OK`。
 
+真实对话的主观质量：`scripts/eval_memory_subjective.py` 用本机配置的 `agnes-3.0-flash` 跑三个场景（新会话里靠记忆回答事实、称呼纠正后使用最新称呼、抑制后不再提），**3/3 通过**；`eval_all.py --only c1-memory-subjective-provider --include-provider` 输出 `3 passed, 0 failed`。
+
 ## 12. 已知边界
 
 - 设计文档 §7.2 的八张表都在独立库中并使用：短期缓冲随写入落库并在成功后清除，巩固事件入队并在巩固后标记完成；冲突、人物、共同事件、叙事、质量指标通过 `memory.insights` 读回，遗忘队列由维护作业消费。`context.py`、`narrative.py`、`social.py`、`meta.py`、`retrieve.py`、`salience.py`、`audit.py`、`buffer.py`、`encode.py`、`jobs.py`、`consolidate.py` 都已进入运行时；`record.py` 只在导出路径使用，字段是 `memory_items` 的实际列，不是开发规格 §5.1 的完整投影。群聊回合按 `group:<room>` 写入事实、情绪、关系与情节，并注入群作用域记忆；巩固任务覆盖全部作用域；`memory.provider_status` 返回策略快照与不变量检查结果。
