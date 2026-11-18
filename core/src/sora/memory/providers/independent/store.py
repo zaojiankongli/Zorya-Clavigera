@@ -57,6 +57,17 @@ def _tokens(value: str) -> set[str]:
     return result
 
 
+def _cosine(left: list[float], right: list[float]) -> float:
+    if not left or not right or len(left) != len(right):
+        return 0.0
+    dot = sum(a * b for a, b in zip(left, right, strict=True))
+    left_norm = math.sqrt(sum(value * value for value in left))
+    right_norm = math.sqrt(sum(value * value for value in right))
+    if left_norm == 0 or right_norm == 0:
+        return 0.0
+    return dot / (left_norm * right_norm)
+
+
 def _chinese_bigrams(tokens: set[str]) -> set[str]:
     return {
         token
@@ -116,7 +127,13 @@ class IndependentMemoryStore:
             )
         return eid
 
-    async def upsert_item(self, candidate: MemoryCandidate) -> str | None:
+    async def upsert_item(
+        self,
+        candidate: MemoryCandidate,
+        *,
+        vector: list[float] | None = None,
+        model_name: str = "",
+    ) -> str | None:
         claim = candidate.claim
         subject = claim.get("subject", "")
         predicate = claim.get("predicate", "")
@@ -258,6 +275,18 @@ class IndependentMemoryStore:
                     "extra": json.dumps(extra_payload, ensure_ascii=False),
                 },
             )
+            if vector:
+                await conn.execute(
+                    text(
+                        "INSERT OR REPLACE INTO memory_embeddings "
+                        "(item_id, model, vector) VALUES (:item_id, :model, :vector)"
+                    ),
+                    {
+                        "item_id": item_id,
+                        "model": model_name,
+                        "vector": json.dumps(vector),
+                    },
+                )
             await conn.execute(
                 text(
                     """
@@ -318,7 +347,9 @@ class IndependentMemoryStore:
             )
         return scope_from_short(str(item.get("scope") or "private"))
 
-    async def search(self, query: MemoryQuery) -> list[dict[str, Any]]:
+    async def search(
+        self, query: MemoryQuery, query_vector: list[float] | None = None
+    ) -> list[dict[str, Any]]:
         conditions = ["state = 'active'"]
         params: dict[str, Any] = {}
         if query.scope is not None:
@@ -360,7 +391,7 @@ class IndependentMemoryStore:
                 if entity_text not in haystack:
                     continue
             needle = query.text.strip()
-            if needle and needle not in haystack:
+            if query_vector is None and needle and needle not in haystack:
                 query_bigrams = _chinese_bigrams(query_tokens)
                 item_bigrams = _chinese_bigrams(item_tokens)
                 shared = query_bigrams & item_bigrams
@@ -391,6 +422,37 @@ class IndependentMemoryStore:
                     decision, str(item.get("narrative") or "")
                 )
             scored.append((score, item, tuple(reasons)))
+        if query_vector is not None and scored:
+            ids = [str(item.get("id")) for _score, item, _reasons in scored]
+            id_placeholders = ", ".join(
+                f":v_{index}" for index in range(len(ids))
+            )
+            id_params = {
+                f"v_{index}": item_id for index, item_id in enumerate(ids)
+            }
+            async with self._engine.connect() as conn:
+                vector_rows = (
+                    await conn.execute(
+                        text(
+                            f"SELECT item_id, vector FROM memory_embeddings "
+                            f"WHERE item_id IN ({id_placeholders})"
+                        ),
+                        id_params,
+                    )
+                ).all()
+            vectors = {
+                str(row[0]): json.loads(str(row[1])) for row in vector_rows
+            }
+            reranked: list[tuple[float, dict[str, Any], tuple[str, ...]]] = []
+            for base, item, reasons in scored:
+                vector = vectors.get(str(item.get("id")))
+                cosine = _cosine(query_vector, vector) if vector else 0.0
+                if cosine < 0.3:
+                    continue
+                reranked.append(
+                    (0.4 * base + 0.6 * cosine, item, tuple(reasons) + ("vector",))
+                )
+            scored = reranked
         scored.sort(key=lambda entry: entry[0], reverse=True)
         return [
             {"item": item, "score": score, "reasons": reasons}

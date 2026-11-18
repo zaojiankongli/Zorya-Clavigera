@@ -24,9 +24,10 @@ from sora.memory.providers.independent.store import IndependentMemoryStore
 
 
 class IndependentMemoryProvider:
-    def __init__(self, db_path: str | Path, *, clock=None) -> None:
+    def __init__(self, db_path: str | Path, *, clock=None, embedding=None) -> None:
         self._db_path = Path(db_path)
         self._clock = clock
+        self._embedding = embedding
         self._engine: AsyncEngine | None = None
         self._store: IndependentMemoryStore | None = None
 
@@ -52,10 +53,21 @@ class IndependentMemoryProvider:
 
     async def remember(self, candidate: MemoryCandidate) -> str | None:
         self._validate(candidate)
-        return await self._require().upsert_item(candidate)
+        vector = None
+        model_name = ""
+        if self._embedding is not None:
+            vector = await self._embedding.embed(candidate.narrative)
+            settings = getattr(self._embedding, "_settings", {})
+            model_name = str(settings.get("model") or type(self._embedding).__name__)
+        return await self._require().upsert_item(
+            candidate, vector=vector, model_name=model_name
+        )
 
     async def recall(self, query: MemoryQuery) -> MemoryResult:
-        rows = await self._require().search(query)
+        query_vector = None
+        if self._embedding is not None and query.text.strip():
+            query_vector = await self._embedding.embed(query.text)
+        rows = await self._require().search(query, query_vector=query_vector)
         hits = tuple(
             MemoryHit(
                 item=row["item"],

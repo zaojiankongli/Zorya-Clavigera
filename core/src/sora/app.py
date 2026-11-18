@@ -1089,6 +1089,7 @@ async def assemble_runtime(
         os.environ.get("SORA_MEMORY_PROVIDER", "independent"),
         engine,
         db_path=paths.data / "memory-independent.db",
+        embedding=embedding,
     )
     await memory_provider.open()
     ctx = CoreContext(
