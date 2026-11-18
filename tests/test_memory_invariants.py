@@ -1,7 +1,5 @@
 from __future__ import annotations
 
-import pytest
-
 from sora.memory.graphs import _graphs_from_rows
 from sora.memory.invariants import check_invariants
 
