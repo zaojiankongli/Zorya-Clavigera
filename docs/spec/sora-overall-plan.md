@@ -5031,7 +5031,9 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 - `MemoryPort` v1.0 契约：`observe`、`remember`、`recall`、`forget`、`consolidate`、`decay`、`stats`、`health`，定义在 `core/src/sora/memory/contract.py`。
 - native provider（对照实现）：投影现有 `assertions`、`episodes`，作用域记录在 `memory_scope_map`；支持事实、关系、计划、自我、情绪、技能与情节；衰减按保留期归档；已接入 `CoreContext`、生活循环维护与可选回合注入。
 - independent provider（默认）：迁入主分支，带事件日志、统一记忆对象、七类冲突、情节巩固、半衰期衰减、字面与中文 bigram 检索；独立数据库文件 `memory-independent.db`。
-- 工厂选择 `SORA_MEMORY_PROVIDER=native|independent`；注入开关 `SORA_MEMORY_INJECT` 默认关闭。
+- 工厂选择 `SORA_MEMORY_PROVIDER=native|independent`，默认 independent；注入开关 `SORA_MEMORY_INJECT` 在启动器打开。
+- 向量召回：硅基流动 `BAAI/bge-m3`，independent 写入 `memory_embeddings` 并在检索时按余弦重排。
+- 运行时接入：回合事实镜像写入当前 provider；IPC 提供 `memory.provider_status`、`memory.search`（走当前 provider）与 `memory.import`。
 - 导出与导入：`memory/transfer.py` 与 `evals/memory_export.py`、`evals/memory_import.py`、`evals/memory_transfer_roundtrip.py`。
 - 十维作用域：迁移 `0069_memory_scope_dims` 给 `memory_scope_map` 加十列；native 写入十维标签，independent 写入 `memory_items.extra.scope_tags`；`MemoryCandidate.scope_tags` 与 `MemoryQuery.access` 进入契约；`AccessEngine` 判定 allow/redact/hint/deny/ignorance，`Projection` 渲染原文、概括、模糊、暗示视图。
 
