@@ -97,3 +97,19 @@ async def test_conflict_people_quality_and_forget_queue(provider) -> None:
 
     await provider._store.queue_forget("item-x", "test")
     assert await _count(provider, "memory_forget_queue") == 1
+
+@pytest.mark.asyncio
+async def test_consolidate_writes_narrative(provider) -> None:
+    from sora.memory.contract import MemoryEvent
+
+    for index in range(2):
+        await provider.observe(
+            MemoryEvent(
+                kind="turn",
+                source="test",
+                payload={"text": f"一起散步{index}"},
+            )
+        )
+    report = await provider.consolidate("private", __import__("datetime").datetime.now(__import__("datetime").UTC))
+    assert report.episodes_created == 1
+    assert await _count(provider, "memory_narratives") >= 1

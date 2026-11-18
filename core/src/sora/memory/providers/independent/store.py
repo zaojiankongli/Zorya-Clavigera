@@ -18,6 +18,7 @@ from sora.memory.contract import (
     MemoryStats,
 )
 from sora.memory.forget import plan_decay
+from sora.memory.meta import record_quality
 from sora.memory.providers.independent.schema import ensure_memory_tables
 from sora.memory.scope import (
     AccessEngine,
@@ -717,9 +718,14 @@ class IndependentMemoryStore:
                     )
                 ).all()
             }
-        await self.record_quality_metric("items", float(items))
-        await self.record_quality_metric("events", float(events))
-        await self.record_quality_metric("forgotten", float(forgotten))
+        await record_quality(
+            self,
+            {
+                "items": float(items),
+                "events": float(events),
+                "forgotten": float(forgotten),
+            },
+        )
         return MemoryStats(
             items=items,
             events=events,

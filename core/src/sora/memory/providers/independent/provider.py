@@ -20,7 +20,9 @@ from sora.memory.contract import (
     MemoryResult,
     MemoryStats,
 )
+from sora.memory.narrative import build_narrative
 from sora.memory.providers.independent.store import IndependentMemoryStore
+from sora.memory.social import person_from_candidate
 
 
 class IndependentMemoryProvider:
@@ -62,13 +64,13 @@ class IndependentMemoryProvider:
         item_id = await self._require().upsert_item(
             candidate, vector=vector, model_name=model_name
         )
-        if item_id is not None and candidate.type == "relationship":
-            claim = candidate.claim
+        person = person_from_candidate(candidate)
+        if item_id is not None and person is not None:
             await self._require().remember_person(
-                name=str(claim.get("object") or claim.get("value") or ""),
-                relation=str(claim.get("predicate") or "familiar"),
-                scope=candidate.scope,
-                notes=candidate.narrative,
+                name=person.name,
+                relation=person.relation,
+                scope=person.scope,
+                notes=person.notes,
             )
         return item_id
 
@@ -134,7 +136,11 @@ class IndependentMemoryProvider:
             decay_profile="episode",
             extra={"event_count": len(events)},
         )
+        record = build_narrative(scope, texts, event_ids)
         item_id = await self._require().upsert_item(candidate)
+        await self._require().record_narrative(
+            record.theme, record.summary, list(record.item_ids)
+        )
         await self._require().mark_consolidated(event_ids)
         return ConsolidateReport(
             episodes_created=1 if item_id else 0,

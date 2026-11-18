@@ -2724,6 +2724,7 @@ class RunController:
     ) -> None:
         if self._memory is None or not self._memory_inject:
             return
+        from sora.memory.context import build_context
         from sora.memory.contract import MemoryQuery
         from sora.memory.scope import AccessContext
 
@@ -2743,8 +2744,11 @@ class RunController:
             logger.info(
                 "memory provider injection: %d hits", len(provider_result.hits)
             )
+            memory_context = build_context(
+                memory_scope, (), provider_result.hits
+            )
             existing_ids = {item.item_id for item in context_items}
-            for hit in provider_result.hits:
+            for hit in memory_context.relevant:
                 item_id = f"memory.provider.{hit.item.get('id')}"
                 if item_id in existing_ids:
                     continue
