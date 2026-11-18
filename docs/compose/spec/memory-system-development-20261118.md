@@ -534,11 +534,14 @@ score = match * w_match
 
 ## 20. Verification（2026-11-18）
 
-- 主线记忆与门禁测试：`test_memory_native`、`test_memory_contract_shared`、`test_memory_contract_independent`、`test_memory_provider_factory`、`test_memory_transfer`、`test_memory_injection`、`test_architecture_layers`、`test_ddl_single_source`、`test_adr_tables`、`test_core_context_contract`、`test_assemble_runtime_ctx_completeness`、`test_provider_env_schema`、`test_ipc_dispatch` 共 55 passed；ruff 全部通过。
+- 主线记忆与门禁测试：`test_memory_native`、`test_memory_contract_shared`、`test_memory_contract_independent`、`test_memory_provider_factory`、`test_memory_transfer`、`test_memory_injection`、`test_memory_scope_access`、`test_memory_scope_access_independent`、`test_memory_graphs`、`test_memory_invariants`、`test_memory_policy_matrix`、`test_architecture_layers`、`test_ddl_single_source`、`test_adr_tables`、`test_core_context_contract`、`test_assemble_runtime_ctx_completeness`、`test_provider_env_schema`、`test_ipc_dispatch` 通过；ruff 全部通过。
+- 十维作用域：迁移 `0069_memory_scope_dims`，两套 provider 写入十维标签并用 `AccessEngine` 判定、`Projection` 渲染。
+- 四张图与不变量：`memory/graphs.py` 构建归属、知情、关系、传播图；`memory/invariants.py` 覆盖八条不变量；`memory/policy.py` 输出 `access-v1` 规则快照。
+- 场景矩阵：静态矩阵 48 格与运行时矩阵（4 场景、两套 provider）泄露率均为 0。
 - 真实核心：`SORA_MEMORY_PROVIDER=native` 与 `independent` 都能启动；`SORA_MEMORY_INJECT` 默认关闭，打开后注入测试通过；生活循环的记忆维护生产者每六小时调用一次 `decay`。
 - 质量与开销：短查询 recall 1.0、precision 1.0；每次召回 2 条 SQL；多轮跨轮召回 1.0。详见 `memory-provider-comparison-20261118.md`。
 - 切换与回滚：导出导入命令行可用，往返演练记录合并数量；流程见 `memory-provider-rollback-20261118.md`。
-- 未做：真实长句的语义召回需要 embedding，当前未配置；真实对话的主观质量评估；默认 provider 切换。
+- 未做：真实长句的语义召回需要 embedding，当前未配置；真实对话的主观质量评估；默认 provider 切换；更大规模（50000 行以上）的作用域与保留策略压力测试。
 
 ## 21. 文档索引
 
