@@ -1,0 +1,524 @@
+from __future__ import annotations
+
+import json
+import math
+import uuid
+from datetime import UTC, datetime
+from typing import Any
+
+from sqlalchemy import text
+from sqlalchemy.ext.asyncio import AsyncEngine
+
+from sora.memory.conflict import ConflictKind, classify
+from sora.memory.contract import (
+    ForgetRequest,
+    MemoryCandidate,
+    MemoryEvent,
+    MemoryQuery,
+    MemoryStats,
+)
+from sora.memory.forget import plan_decay
+from sora.memory.providers.independent.schema import ensure_memory_tables
+
+_HALF_LIFE_DAYS: dict[str, float] = {
+    "default": 30.0,
+    "fact": 90.0,
+    "episode": 60.0,
+    "relationship": 180.0,
+    "self": 365.0,
+    "plan": 7.0,
+    "skill": 365.0,
+    "emotion": 30.0,
+    "social": 90.0,
+}
+
+
+def _utc_now() -> str:
+    return datetime.now(UTC).isoformat()
+
+
+def _tokens(value: str) -> set[str]:
+    lowered = value.lower()
+    result: set[str] = set()
+    for word in lowered.replace("\n", " ").split():
+        if word:
+            result.add(word)
+    chinese = [ch for ch in lowered if "\u4e00" <= ch <= "\u9fff"]
+    for ch in chinese:
+        result.add(ch)
+    for index in range(len(chinese) - 1):
+        result.add(chinese[index] + chinese[index + 1])
+    return result
+
+
+def _chinese_bigrams(tokens: set[str]) -> set[str]:
+    return {
+        token
+        for token in tokens
+        if len(token) == 2
+        and all("\u4e00" <= ch <= "\u9fff" for ch in token)
+    }
+
+
+def _age_days(stamp: str | None) -> float:
+    if not stamp:
+        return 0.0
+    try:
+        moment = datetime.fromisoformat(stamp)
+    except ValueError:
+        return 0.0
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    return max(0.0, (datetime.now(UTC) - moment).total_seconds() / 86400.0)
+
+
+class IndependentMemoryStore:
+    def __init__(self, engine: AsyncEngine) -> None:
+        self._engine = engine
+
+    async def ensure_schema(self) -> None:
+        async with self._engine.begin() as conn:
+            await ensure_memory_tables(conn)
+
+    async def add_event(self, event: MemoryEvent, event_id: str | None = None) -> str:
+        eid = event_id or event.event_id or str(uuid.uuid4())
+        occurred = (event.occurred_at or datetime.now(UTC)).isoformat()
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT OR IGNORE INTO memory_events
+                        (id, kind, source, scope, privacy, occurred_at, recorded_at,
+                         payload, consolidated)
+                    VALUES
+                        (:id, :kind, :source, :scope, :privacy, :occurred, :recorded,
+                         :payload, 0)
+                    """
+                ),
+                {
+                    "id": eid,
+                    "kind": event.kind,
+                    "source": event.source,
+                    "scope": event.scope,
+                    "privacy": event.privacy,
+                    "occurred": occurred,
+                    "recorded": _utc_now(),
+                    "payload": json.dumps(event.payload, ensure_ascii=False),
+                },
+            )
+        return eid
+
+    async def upsert_item(self, candidate: MemoryCandidate) -> str | None:
+        claim = candidate.claim
+        subject = claim.get("subject", "")
+        predicate = claim.get("predicate", "")
+        object_value = claim.get("object", "")
+        value = claim.get("value", "")
+        now = _utc_now()
+        occurred = (candidate.occurred_at or datetime.now(UTC)).isoformat()
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT * FROM memory_items
+                        WHERE scope = :scope AND type = :type
+                          AND subject = :subject AND predicate = :predicate
+                          AND object = :object AND state = 'active'
+                        ORDER BY version DESC
+                        LIMIT 1
+                        """
+                    ),
+                    {
+                        "scope": candidate.scope,
+                        "type": candidate.type,
+                        "subject": subject,
+                        "predicate": predicate,
+                        "object": object_value,
+                    },
+                )
+            ).mappings().first()
+            decision = classify(
+                new_value=value,
+                old_value=(str(row["value"]) if row is not None else None),
+                new_confidence=candidate.confidence,
+                old_confidence=(
+                    float(row["confidence"]) if row is not None else 0.0
+                ),
+                new_occurred_at=occurred,
+                old_occurred_at=(
+                    str(row["occurred_at"]) if row is not None else None
+                ),
+            )
+            if decision.kind == ConflictKind.REINFORCE.value and row is not None:
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE memory_items
+                        SET strength = :strength, recorded_at = :now
+                        WHERE id = :id
+                        """
+                    ),
+                    {
+                        "strength": min(2.0, float(row["strength"]) + 0.1),
+                        "now": now,
+                        "id": row["id"],
+                    },
+                )
+                return str(row["id"])
+            if decision.kind == ConflictKind.NOOP.value:
+                return str(row["id"]) if row is not None else None
+            version = 1
+            if row is not None and decision.supersede:
+                await conn.execute(
+                    text(
+                        """
+                        UPDATE memory_items
+                        SET state = 'superseded', valid_to = :now
+                        WHERE id = :id
+                        """
+                    ),
+                    {"now": now, "id": row["id"]},
+                )
+                await conn.execute(
+                    text(
+                        """
+                        INSERT OR IGNORE INTO memory_versions
+                            (item_id, version, snapshot, created_at, reason)
+                        VALUES (:item_id, :version, :snapshot, :created_at, :reason)
+                        """
+                    ),
+                    {
+                        "item_id": row["id"],
+                        "version": int(row["version"]),
+                        "snapshot": json.dumps(dict(row), ensure_ascii=False, default=str),
+                        "created_at": now,
+                        "reason": "superseded",
+                    },
+                )
+                version = int(row["version"]) + 1
+            extra_payload = dict(candidate.extra)
+            if decision.kind == ConflictKind.CONTRADICT.value:
+                extra_payload["conflict"] = True
+            item_id = str(uuid.uuid4())
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO memory_items
+                        (id, type, scope, privacy, subject, predicate, object, value,
+                         narrative, occurred_at, recorded_at, valid_from, valid_to,
+                         source, confidence, strength, version, state, decay_profile,
+                         extra)
+                    VALUES
+                        (:id, :type, :scope, :privacy, :subject, :predicate, :object,
+                         :value, :narrative, :occurred, :recorded, :valid_from, NULL,
+                         :source, :confidence, :strength, :version, 'active',
+                         :decay_profile, :extra)
+                    """
+                ),
+                {
+                    "id": item_id,
+                    "type": candidate.type,
+                    "scope": candidate.scope,
+                    "privacy": candidate.privacy,
+                    "subject": subject,
+                    "predicate": predicate,
+                    "object": object_value,
+                    "value": value,
+                    "narrative": candidate.narrative,
+                    "occurred": occurred,
+                    "recorded": now,
+                    "valid_from": occurred,
+                    "source": candidate.source,
+                    "confidence": candidate.confidence,
+                    "strength": candidate.strength,
+                    "version": version,
+                    "decay_profile": candidate.decay_profile,
+                    "extra": json.dumps(extra_payload, ensure_ascii=False),
+                },
+            )
+            await conn.execute(
+                text(
+                    """
+                    INSERT OR IGNORE INTO memory_versions
+                        (item_id, version, snapshot, created_at, reason)
+                    VALUES (:item_id, :version, :snapshot, :created_at, :reason)
+                    """
+                ),
+                {
+                    "item_id": item_id,
+                    "version": version,
+                    "snapshot": json.dumps(
+                        {
+                            "id": item_id,
+                            "type": candidate.type,
+                            "scope": candidate.scope,
+                            "subject": subject,
+                            "predicate": predicate,
+                            "object": object_value,
+                            "value": value,
+                            "narrative": candidate.narrative,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    "created_at": now,
+                    "reason": "created",
+                },
+            )
+        return item_id
+
+    async def search(self, query: MemoryQuery) -> list[dict[str, Any]]:
+        conditions = ["state = 'active'"]
+        params: dict[str, Any] = {}
+        if query.scope is not None:
+            conditions.append("scope = :scope")
+            params["scope"] = query.scope
+        placeholders = []
+        for index, privacy in enumerate(query.privacy_allow):
+            key = f"privacy_{index}"
+            placeholders.append(f":{key}")
+            params[key] = privacy
+        if placeholders:
+            conditions.append(f"privacy IN ({', '.join(placeholders)})")
+        since, until = query.time_range
+        if since is not None:
+            conditions.append("COALESCE(occurred_at, recorded_at) >= :since")
+            params["since"] = since.isoformat()
+        if until is not None:
+            conditions.append("COALESCE(occurred_at, recorded_at) <= :until")
+            params["until"] = until.isoformat()
+        sql = "SELECT * FROM memory_items WHERE " + " AND ".join(conditions)
+        async with self._engine.connect() as conn:
+            rows = (await conn.execute(text(sql), params)).mappings().all()
+        query_tokens = _tokens(query.text)
+        scored: list[tuple[float, dict[str, Any], tuple[str, ...]]] = []
+        for row in rows:
+            item = dict(row)
+            haystack = " ".join(
+                str(item.get(key) or "")
+                for key in ("narrative", "subject", "predicate", "object", "value")
+            )
+            item_tokens = _tokens(haystack)
+            overlap = (
+                len(query_tokens & item_tokens) / max(1, len(query_tokens))
+                if query_tokens
+                else 0.0
+            )
+            if query.entities:
+                entity_text = " ".join(query.entities)
+                if entity_text not in haystack:
+                    continue
+            needle = query.text.strip()
+            if needle and needle not in haystack:
+                query_bigrams = _chinese_bigrams(query_tokens)
+                item_bigrams = _chinese_bigrams(item_tokens)
+                shared = query_bigrams & item_bigrams
+                if len(shared) < 2 or len(shared) / max(1, len(query_bigrams)) < 0.5:
+                    continue
+            strength = min(float(item.get("strength") or 1.0), 2.0) / 2.0
+            half_life = _HALF_LIFE_DAYS.get(
+                str(item.get("decay_profile") or "default"), 30.0
+            )
+            recency = math.pow(0.5, _age_days(item.get("occurred_at")) / half_life)
+            score = 0.5 * overlap + 0.3 * strength + 0.2 * recency
+            reasons: list[str] = []
+            if overlap > 0:
+                reasons.append("text")
+            reasons.append("strength")
+            reasons.append("recency")
+            extra = item.get("extra")
+            if query.emotion and isinstance(extra, str) and query.emotion in extra:
+                score += 0.1
+                reasons.append("emotion")
+            scored.append((score, item, tuple(reasons)))
+        scored.sort(key=lambda entry: entry[0], reverse=True)
+        return [
+            {"item": item, "score": score, "reasons": reasons}
+            for score, item, reasons in scored[: max(1, query.budget)]
+        ]
+
+    async def forget(self, request: ForgetRequest) -> int:
+        conditions = ["1 = 1"]
+        params: dict[str, Any] = {}
+        if request.ids:
+            placeholders = []
+            for index, item_id in enumerate(request.ids):
+                key = f"id_{index}"
+                placeholders.append(f":{key}")
+                params[key] = item_id
+            conditions.append(f"id IN ({', '.join(placeholders)})")
+        if request.scope is not None:
+            conditions.append("scope = :scope")
+            params["scope"] = request.scope
+        since, until = request.time_range
+        if since is not None:
+            conditions.append("COALESCE(occurred_at, recorded_at) >= :since")
+            params["since"] = since.isoformat()
+        if until is not None:
+            conditions.append("COALESCE(occurred_at, recorded_at) <= :until")
+            params["until"] = until.isoformat()
+        if request.entity:
+            conditions.append(
+                "(subject LIKE :entity OR object LIKE :entity OR narrative LIKE :entity)"
+            )
+            params["entity"] = f"%{request.entity}%"
+        where = " AND ".join(conditions)
+        async with self._engine.begin() as conn:
+            if request.hard:
+                ids = [
+                    row[0]
+                    for row in (
+                        await conn.execute(
+                            text(f"SELECT id FROM memory_items WHERE {where}"), params
+                        )
+                    ).all()
+                ]
+                await conn.execute(
+                    text(f"DELETE FROM memory_items WHERE {where}"), params
+                )
+                for item_id in ids:
+                    await conn.execute(
+                        text("DELETE FROM memory_versions WHERE item_id = :id"),
+                        {"id": item_id},
+                    )
+                    await conn.execute(
+                        text("DELETE FROM memory_embeddings WHERE item_id = :id"),
+                        {"id": item_id},
+                    )
+                return len(ids)
+            result = await conn.execute(
+                text(
+                    f"UPDATE memory_items SET state = 'forgotten', "
+                    f"valid_to = :now WHERE {where}"
+                ),
+                {**params, "now": _utc_now()},
+            )
+            return int(result.rowcount or 0)
+
+    async def decay(self, now) -> dict[str, int]:
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text("SELECT * FROM memory_items WHERE state = 'active'")
+                )
+            ).mappings().all()
+            updates = plan_decay([dict(row) for row in rows], now)
+            for update in updates:
+                await conn.execute(
+                    text(
+                        "UPDATE memory_items SET strength = :strength, "
+                        "state = :state WHERE id = :id"
+                    ),
+                    {
+                        "strength": update.strength,
+                        "state": update.state,
+                        "id": update.id,
+                    },
+                )
+        return {
+            "updated": len(updates),
+            "archived": sum(1 for item in updates if item.state == "archived"),
+        }
+
+    async def stats(self) -> MemoryStats:
+        async with self._engine.connect() as conn:
+            items = int(
+                (
+                    await conn.execute(
+                        text("SELECT COUNT(*) FROM memory_items WHERE state = 'active'")
+                    )
+                ).scalar_one()
+            )
+            events = int(
+                (await conn.execute(text("SELECT COUNT(*) FROM memory_events"))).scalar_one()
+            )
+            forgotten = int(
+                (
+                    await conn.execute(
+                        text("SELECT COUNT(*) FROM memory_items WHERE state = 'forgotten'")
+                    )
+                ).scalar_one()
+            )
+            traces = int(
+                (await conn.execute(text("SELECT COUNT(*) FROM memory_traces"))).scalar_one()
+            )
+            by_scope = {
+                str(row[0]): int(row[1])
+                for row in (
+                    await conn.execute(
+                        text(
+                            "SELECT scope, COUNT(*) FROM memory_items "
+                            "WHERE state = 'active' GROUP BY scope"
+                        )
+                    )
+                ).all()
+            }
+            by_type = {
+                str(row[0]): int(row[1])
+                for row in (
+                    await conn.execute(
+                        text(
+                            "SELECT type, COUNT(*) FROM memory_items "
+                            "WHERE state = 'active' GROUP BY type"
+                        )
+                    )
+                ).all()
+            }
+        return MemoryStats(
+            items=items,
+            events=events,
+            by_scope=by_scope,
+            by_type=by_type,
+            forgotten=forgotten,
+            traces=traces,
+        )
+
+    async def record_trace(self, query: MemoryQuery, hits: list[dict[str, Any]]) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO memory_traces (id, query, hits, created_at)
+                    VALUES (:id, :query, :hits, :created_at)
+                    """
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "query": json.dumps(
+                        {
+                            "text": query.text,
+                            "scope": query.scope,
+                            "budget": query.budget,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    "hits": json.dumps(hits, ensure_ascii=False, default=str),
+                    "created_at": _utc_now(),
+                },
+            )
+
+    async def unconsolidated_events(self, scope: str) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT * FROM memory_events
+                        WHERE scope = :scope AND consolidated = 0
+                        ORDER BY occurred_at, rowid
+                        """
+                    ),
+                    {"scope": scope},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def mark_consolidated(self, event_ids: list[str]) -> None:
+        if not event_ids:
+            return
+        async with self._engine.begin() as conn:
+            for event_id in event_ids:
+                await conn.execute(
+                    text("UPDATE memory_events SET consolidated = 1 WHERE id = :id"),
+                    {"id": event_id},
+                )
