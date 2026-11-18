@@ -31,6 +31,22 @@ async def export_native(engine: AsyncEngine) -> list[dict[str, Any]]:
                 )
             )
         ).mappings().all()
+        agreements = (
+            await conn.execute(
+                text(
+                    "SELECT agreement_id, text FROM relationship_agreements "
+                    "WHERE status = 'active'"
+                )
+            )
+        ).mappings().all()
+        intentions = (
+            await conn.execute(
+                text(
+                    "SELECT intention_id, cue, action FROM prospective_intentions "
+                    "WHERE status = 'open'"
+                )
+            )
+        ).mappings().all()
     records: list[dict[str, Any]] = []
     for row in rows:
         object_value = str(row["object"] or "")
@@ -58,6 +74,43 @@ async def export_native(engine: AsyncEngine) -> list[dict[str, Any]]:
                 "privacy": str(row["privacy"] or "private"),
                 "claim": {},
                 "narrative": str(row["subjective_summary"] or row["title"] or ""),
+                "source": "",
+                "confidence": 0.8,
+            }
+        )
+    for row in agreements:
+        text_value = str(row["text"] or "")
+        records.append(
+            {
+                "type": "relationship",
+                "scope": "private",
+                "privacy": "private",
+                "claim": {
+                    "subject": "关系",
+                    "predicate": "约定",
+                    "object": text_value,
+                    "value": text_value,
+                },
+                "narrative": f"约定：{text_value}",
+                "source": "",
+                "confidence": 0.9,
+            }
+        )
+    for row in intentions:
+        action = str(row["action"] or "")
+        cue = str(row["cue"] or "")
+        records.append(
+            {
+                "type": "plan",
+                "scope": "private",
+                "privacy": "private",
+                "claim": {
+                    "subject": "用户",
+                    "predicate": "计划",
+                    "object": action,
+                    "value": action,
+                },
+                "narrative": f"计划：{action}（线索：{cue}）",
                 "source": "",
                 "confidence": 0.8,
             }

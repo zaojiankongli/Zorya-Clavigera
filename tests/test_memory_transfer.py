@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.memory.contract import MemoryCandidate, MemoryEvent, MemoryQuery
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
@@ -45,8 +46,27 @@ async def test_export_native_and_import_independent(providers) -> None:
             confidence=0.9,
         )
     )
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "INSERT INTO relationship_agreements "
+                "(agreement_id, text, status, source, created_at) "
+                "VALUES ('a1', '一起看日出', 'active', 'user', :ts)"
+            ),
+            {"ts": "2026-01-01T00:00:00+00:00"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO prospective_intentions "
+                "(intention_id, cue, action, status, created_at, updated_at) "
+                "VALUES ('i1', '周末', '去爬山', 'open', :ts, :ts)"
+            ),
+            {"ts": "2026-01-01T00:00:00+00:00"},
+        )
     records = await export_native(engine)
     assert any(record["narrative"].endswith("=咖啡") for record in records)
+    assert any(record["type"] == "relationship" for record in records)
+    assert any(record["type"] == "plan" for record in records)
     report = await import_records(independent, records)
     assert report["imported"] >= 1
     result = await independent.recall(MemoryQuery(text="咖啡", scope="private"))
