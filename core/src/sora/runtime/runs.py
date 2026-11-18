@@ -365,6 +365,7 @@ class RunController:
         # 统一记忆 provider：旁路补充召回，默认关闭（memory_inject 打开才注入）。
         memory: Any | None = None,
         memory_inject: bool = False,
+        memory_write: bool = False,
     ) -> None:
         self._store = store
         self._synthesizer = synthesizer
@@ -374,6 +375,7 @@ class RunController:
         self._perception = perception
         self._memory = memory
         self._memory_inject = memory_inject
+        self._memory_write = memory_write
         self._speech: dict[str, Any] = {}
         self._gateway_store = gateway_store
         self._health = health
@@ -3293,6 +3295,10 @@ class RunController:
             await self._legacy_owner_writes(
                 content, conversation_id, accepted_facts=accepted_facts
             )
+            if self._memory is not None and self._memory_write and accepted_facts:
+                await self._mirror_facts_to_provider(
+                    {"accepted_facts": accepted_facts}
+                )
             return {"turn_memory": turn_memory} if turn_memory is not None else {}
 
         holder: dict[str, Any] = {}
@@ -3540,7 +3546,35 @@ class RunController:
             await self._emit("world.updated", {"interest": holder["world"]})
         if holder.get("care"):
             await self._emit("care.updated", {"topic": holder["care"]["topic"]})
+        if self._memory is not None and self._memory_write:
+            await self._mirror_facts_to_provider(holder)
         return holder
+
+    async def _mirror_facts_to_provider(self, holder: dict[str, Any]) -> None:
+        from sora.memory.contract import MemoryCandidate
+
+        evidence_id = str(holder.get("evidence_id") or "")
+        for fact in holder.get("accepted_facts") or []:
+            narrative = f"{fact['subject']}:{fact['predicate']}={fact['object']}"
+            try:
+                await self._memory.remember(
+                    MemoryCandidate(
+                        type="fact",
+                        scope="private",
+                        privacy="private",
+                        claim={
+                            "subject": fact["subject"],
+                            "predicate": fact["predicate"],
+                            "object": fact["object"],
+                            "value": fact["object"],
+                        },
+                        narrative=narrative,
+                        source=evidence_id,
+                        confidence=0.8,
+                    )
+                )
+            except Exception:
+                logger.warning("memory provider mirror failed", exc_info=True)
 
     #: The largest tool result (JSON-serialized) sent to the model in full.
     #: Survey P0-2: a retrieval tool returning a big payload re-sends those

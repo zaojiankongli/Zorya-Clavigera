@@ -1,0 +1,75 @@
+from __future__ import annotations
+
+import asyncio
+
+import pytest
+import pytest_asyncio
+
+from sora.application.conversation import ConversationStore
+from sora.cognition.store import CognitionStore
+from sora.memory.providers.independent.provider import IndependentMemoryProvider
+from sora.ports.model import ModelChunk
+from sora.runtime.runs import RunController
+from sora.store import apply_migrations, create_engine, dispose_engine
+
+
+class CapturingModel:
+    profile_id = "configured-test-model"
+    supports_tools = False
+
+    def __init__(self) -> None:
+        self.calls = []
+
+    async def stream(self, **kwargs):
+        self.calls.append(kwargs)
+        yield ModelChunk(text="收到。", done=True)
+
+
+@pytest_asyncio.fixture
+async def setup(tmp_path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    store = ConversationStore(engine)
+    cog = CognitionStore(engine)
+    model = CapturingModel()
+
+    async def emit(kind, payload):
+        return None
+
+    provider = IndependentMemoryProvider(tmp_path / "memory.db")
+    await provider.open()
+    runs = RunController(
+        store,
+        model,
+        emit,
+        cognition=cog,
+        memory=provider,
+        memory_write=True,
+    )
+    yield store, provider, runs
+    for rid in list(runs._active):
+        await runs.cancel(rid)
+    await provider.close()
+    await dispose_engine(engine)
+
+
+async def _finish(runs, started) -> None:
+    active = runs._active.get(started["run_id"])
+    if active:
+        await asyncio.wait_for(active.task, timeout=5)
+
+
+@pytest.mark.asyncio
+async def test_user_turn_is_mirrored_to_provider(setup) -> None:
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    started = await runs.send(conversation_id=cid, text="我叫阿策，我喜欢咖啡。")
+    await _finish(runs, started)
+    stats = await provider.stats()
+    assert stats.items >= 1
+    result = await provider.recall(
+        __import__("sora.memory.contract", fromlist=["MemoryQuery"]).MemoryQuery(
+            text="咖啡", scope="private"
+        )
+    )
+    assert result.hits

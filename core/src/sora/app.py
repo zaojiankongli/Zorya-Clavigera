@@ -1419,6 +1419,9 @@ async def assemble_runtime(
         perception=perception,
         memory=memory_provider,
         memory_inject=os.environ.get("SORA_MEMORY_INJECT") == "1",
+        memory_write=(
+            os.environ.get("SORA_MEMORY_PROVIDER", "independent") == "independent"
+        ),
     )
     ctx.runs = runs
     # 高频决策循环（R3b）：只决定「什么时候去问一次」。内容、候选与抑制链
