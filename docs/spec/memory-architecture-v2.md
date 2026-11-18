@@ -115,7 +115,7 @@ uv run python scripts/doc_claims.py
 ## 12. 已知边界
 
 - 设计文档 §7.2 的短期缓冲、冲突记录、质量指标等表与模块尚未实现；`buffer.py`、`encode.py`、`jobs.py`、`record.py`、`retrieve.py`、`salience.py`、`audit.py` 尚未接入运行时。
-- 群聊回合仍整体跳过记忆写入；群聊作用域的写入与读取尚未完成。
+- 群聊回合已按 `group:<room>` 写入事实；群聊作用域的读取注入与其它 owner 写入尚未完成。
 - 独立库是明文 SQLite，未接入 Vault 的密码 KEK；备份默认只覆盖 `state.db`。
 - `autonomy.status` 尚未包含 memory 字段；召回写回的置信度调整与抑制记录未实现。
 - 真实长句的语义召回依赖 embedding Provider；模型对注入记忆的引用质量仍需观察。

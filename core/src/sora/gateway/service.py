@@ -17,6 +17,7 @@ from sora.gateway.adapters.onebot_bot import OneBotAdapter
 from sora.gateway.adapters.twitch_chat import TwitchChatAdapter, TwitchChatConfig
 from sora.gateway.audience import pool_for_cadence
 from sora.gateway.config import (
+    GROUP_CHATTER_MARKER,
     MAX_REPLY_CHARS,
     MAX_TEXT_CHARS,
     GatewayConfig,
@@ -52,6 +53,8 @@ class _Job:
     media_assets: list[dict[str, Any]] | None = None
     #: 回合来源：GROUP_CHATTER_MARKER 表示水群回合（记忆与提示词守卫按它判断）。
     turn_origin: str | None = None
+    #: 记忆作用域：群聊回合写 `group:<room>`，其它回合写 private。
+    memory_scope: str = "private"
 
 
 #: Accepted-and-queued requests kept per process (the bottom line): evicted rows
@@ -85,6 +88,11 @@ def _new_job(
             or None
         ),
         turn_origin=turn_origin,
+        memory_scope=(
+            f"group:{message.conversation_key}"
+            if turn_origin == GROUP_CHATTER_MARKER
+            else "private"
+        ),
     )
 
 
@@ -740,6 +748,7 @@ class LocalChannelGateway:
                     media_assets=job.media_assets,
                     speak=False,
                     turn_origin=job.turn_origin,
+                    memory_scope=job.memory_scope,
                 )
                 if started.get("deferred"):
                     # The reply hold parked this message: "kept and answered

@@ -73,3 +73,19 @@ async def test_user_turn_is_mirrored_to_provider(setup) -> None:
         )
     )
     assert result.hits
+
+@pytest.mark.asyncio
+async def test_group_turn_writes_group_scope(setup) -> None:
+    from sora.gateway.config import GROUP_CHATTER_MARKER
+
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    started = await runs.send(
+        conversation_id=cid,
+        text="我喜欢喝茶。",
+        turn_origin=GROUP_CHATTER_MARKER,
+        memory_scope="group:1",
+    )
+    await _finish(runs, started)
+    stats = await provider.stats()
+    assert stats.by_scope.get("group:1") == 1

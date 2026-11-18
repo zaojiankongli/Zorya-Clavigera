@@ -688,6 +688,7 @@ class RunController:
         modality: str = "text",
         speak: bool = True,
         turn_origin: str | None = None,
+        memory_scope: str = "private",
     ) -> dict[str, Any]:
         """Start one turn.
 
@@ -708,6 +709,7 @@ class RunController:
                 modality=modality,
                 speak=speak,
                 turn_origin=turn_origin,
+                memory_scope=memory_scope,
             )
 
     async def flush_deferred(self, *, conversation_id: str | None = None) -> list[dict[str, Any]]:
@@ -1102,6 +1104,7 @@ class RunController:
         modality: str = "text",
         speak: bool = True,
         turn_origin: str | None = None,
+        memory_scope: str = "private",
     ) -> dict[str, Any]:
         content = text.strip()
         if not content and not media_assets:
@@ -1485,6 +1488,7 @@ class RunController:
                             content=turn_text,
                             message_id=user_msg,
                             turn_origin=turn_origin,
+                            memory_scope=memory_scope,
                         )
                         or {}
                     )
@@ -3281,6 +3285,7 @@ class RunController:
         content: str,
         message_id: str,
         turn_origin: str | None = None,
+        memory_scope: str = "private",
     ) -> dict[str, Any]:
         """Unified cognitive ingest (11.2): evidence + owner proposals commit
         atomically with CAS, typed source validation and explanation traces.
@@ -3291,7 +3296,24 @@ class RunController:
         best-effort owner writes and returns an empty holder.
         """
         if turn_origin == GROUP_CHATTER_MARKER:
-            # 水群回合：不写证据、断言、意图与情节，只保留会话消息行。
+            # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
+            # 提取到的事实按群作用域镜像进当前 provider。
+            if self._memory is not None and self._memory_write:
+                facts = await self._extractor.extract(content)
+                if facts:
+                    await self._mirror_facts_to_provider(
+                        {
+                            "accepted_facts": [
+                                {
+                                    "subject": item["subject"],
+                                    "predicate": item["predicate"],
+                                    "object": item["object"],
+                                }
+                                for item in facts
+                            ]
+                        },
+                        scope=memory_scope,
+                    )
             return {}
         if self._committer is None:
             committed = await self._ingest_user_memory(
@@ -3306,7 +3328,7 @@ class RunController:
             )
             if self._memory is not None and self._memory_write and accepted_facts:
                 await self._mirror_facts_to_provider(
-                    {"accepted_facts": accepted_facts}
+                    {"accepted_facts": accepted_facts}, scope=memory_scope
                 )
             return {"turn_memory": turn_memory} if turn_memory is not None else {}
 
@@ -3556,10 +3578,12 @@ class RunController:
         if holder.get("care"):
             await self._emit("care.updated", {"topic": holder["care"]["topic"]})
         if self._memory is not None and self._memory_write:
-            await self._mirror_facts_to_provider(holder)
+            await self._mirror_facts_to_provider(holder, scope=memory_scope)
         return holder
 
-    async def _mirror_facts_to_provider(self, holder: dict[str, Any]) -> None:
+    async def _mirror_facts_to_provider(
+        self, holder: dict[str, Any], *, scope: str = "private"
+    ) -> None:
         from sora.memory.contract import MemoryCandidate
 
         evidence_id = str(holder.get("evidence_id") or "")
@@ -3571,7 +3595,7 @@ class RunController:
                 await self._memory.remember(
                     MemoryCandidate(
                         type="fact",
-                        scope="private",
+                        scope=scope,
                         privacy="private",
                         claim={
                             "subject": fact["subject"],
