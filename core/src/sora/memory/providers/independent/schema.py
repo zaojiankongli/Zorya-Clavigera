@@ -67,6 +67,75 @@ CREATE TABLE IF NOT EXISTS memory_quality (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS memory_short_term (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    payload TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_consolidation_queue (
+    id TEXT PRIMARY KEY,
+    scope TEXT NOT NULL,
+    event_id TEXT NOT NULL,
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_conflicts (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL,
+    old_value TEXT NOT NULL,
+    new_value TEXT NOT NULL,
+    kind TEXT NOT NULL,
+    resolved INTEGER NOT NULL DEFAULT 0,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_people (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    relation TEXT NOT NULL DEFAULT 'familiar',
+    scope TEXT NOT NULL DEFAULT 'private',
+    notes TEXT NOT NULL DEFAULT '',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_shared_events (
+    id TEXT PRIMARY KEY,
+    title TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    participants_json TEXT NOT NULL DEFAULT '[]',
+    occurred_at TEXT,
+    scope TEXT NOT NULL DEFAULT 'private',
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_narratives (
+    id TEXT PRIMARY KEY,
+    theme TEXT NOT NULL,
+    summary TEXT NOT NULL DEFAULT '',
+    item_ids_json TEXT NOT NULL DEFAULT '[]',
+    version INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_quality_metrics (
+    metric TEXT PRIMARY KEY,
+    value REAL NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS memory_forget_queue (
+    id TEXT PRIMARY KEY,
+    item_id TEXT NOT NULL,
+    reason TEXT NOT NULL DEFAULT '',
+    status TEXT NOT NULL DEFAULT 'pending',
+    created_at TEXT NOT NULL
+);
+
 CREATE INDEX IF NOT EXISTS idx_memory_items_scope_state
 ON memory_items (scope, state);
 

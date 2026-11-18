@@ -127,6 +127,126 @@ class IndependentMemoryStore:
             )
         return eid
 
+    async def record_conflict(
+        self, item_id: str, old_value: str, new_value: str, kind: str
+    ) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_conflicts "
+                    "(id, item_id, old_value, new_value, kind, created_at) "
+                    "VALUES (:id, :item_id, :old_value, :new_value, :kind, :ts)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "item_id": item_id,
+                    "old_value": old_value,
+                    "new_value": new_value,
+                    "kind": kind,
+                    "ts": _utc_now(),
+                },
+            )
+
+    async def record_quality_metric(self, metric: str, value: float) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT OR REPLACE INTO memory_quality_metrics "
+                    "(metric, value, updated_at) VALUES (:metric, :value, :ts)"
+                ),
+                {"metric": metric, "value": value, "ts": _utc_now()},
+            )
+
+    async def queue_forget(self, item_id: str, reason: str = "") -> str:
+        queue_id = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_forget_queue "
+                    "(id, item_id, reason, created_at) "
+                    "VALUES (:id, :item_id, :reason, :ts)"
+                ),
+                {
+                    "id": queue_id,
+                    "item_id": item_id,
+                    "reason": reason,
+                    "ts": _utc_now(),
+                },
+            )
+        return queue_id
+
+    async def remember_person(
+        self, name: str, relation: str, scope: str, notes: str = ""
+    ) -> str:
+        person_id = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_people "
+                    "(id, name, relation, scope, notes, created_at) "
+                    "VALUES (:id, :name, :relation, :scope, :notes, :ts)"
+                ),
+                {
+                    "id": person_id,
+                    "name": name,
+                    "relation": relation,
+                    "scope": scope,
+                    "notes": notes,
+                    "ts": _utc_now(),
+                },
+            )
+        return person_id
+
+    async def record_shared_event(
+        self,
+        title: str,
+        summary: str,
+        participants: list[str],
+        scope: str,
+        occurred_at: str | None = None,
+    ) -> str:
+        event_id = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_shared_events "
+                    "(id, title, summary, participants_json, occurred_at, scope, "
+                    "created_at) VALUES (:id, :title, :summary, :participants, "
+                    ":occurred_at, :scope, :ts)"
+                ),
+                {
+                    "id": event_id,
+                    "title": title,
+                    "summary": summary,
+                    "participants": json.dumps(participants, ensure_ascii=False),
+                    "occurred_at": occurred_at,
+                    "scope": scope,
+                    "ts": _utc_now(),
+                },
+            )
+        return event_id
+
+    async def record_narrative(
+        self, theme: str, summary: str, item_ids: list[str]
+    ) -> str:
+        narrative_id = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_narratives "
+                    "(id, theme, summary, item_ids_json, created_at) "
+                    "VALUES (:id, :theme, :summary, :item_ids, :ts)"
+                ),
+                {
+                    "id": narrative_id,
+                    "theme": theme,
+                    "summary": summary,
+                    "item_ids": json.dumps(item_ids, ensure_ascii=False),
+                    "ts": _utc_now(),
+                },
+            )
+        return narrative_id
+
     async def upsert_item(
         self,
         candidate: MemoryCandidate,
@@ -175,6 +295,25 @@ class IndependentMemoryStore:
                     str(row["occurred_at"]) if row is not None else None
                 ),
             )
+            if row is not None and decision.kind in {
+                ConflictKind.SUPERSEDE.value,
+                ConflictKind.CONTRADICT.value,
+            }:
+                await conn.execute(
+                    text(
+                        "INSERT INTO memory_conflicts "
+                        "(id, item_id, old_value, new_value, kind, created_at) "
+                        "VALUES (:id, :item_id, :old_value, :new_value, :kind, :ts)"
+                    ),
+                    {
+                        "id": str(uuid.uuid4()),
+                        "item_id": str(row["id"]),
+                        "old_value": str(row["value"]),
+                        "new_value": value,
+                        "kind": decision.kind,
+                        "ts": now,
+                    },
+                )
             if decision.kind == ConflictKind.REINFORCE.value and row is not None:
                 await conn.execute(
                     text(
@@ -578,6 +717,9 @@ class IndependentMemoryStore:
                     )
                 ).all()
             }
+        await self.record_quality_metric("items", float(items))
+        await self.record_quality_metric("events", float(events))
+        await self.record_quality_metric("forgotten", float(forgotten))
         return MemoryStats(
             items=items,
             events=events,

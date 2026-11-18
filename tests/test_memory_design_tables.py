@@ -1,0 +1,99 @@
+from __future__ import annotations
+
+import pytest
+import pytest_asyncio
+from sqlalchemy import text
+
+from sora.memory.contract import MemoryCandidate
+from sora.memory.providers.independent.provider import IndependentMemoryProvider
+
+DESIGN_TABLES = (
+    "memory_short_term",
+    "memory_consolidation_queue",
+    "memory_conflicts",
+    "memory_people",
+    "memory_shared_events",
+    "memory_narratives",
+    "memory_quality_metrics",
+    "memory_forget_queue",
+)
+
+
+@pytest_asyncio.fixture
+async def provider(tmp_path):
+    instance = IndependentMemoryProvider(tmp_path / "memory.db")
+    await instance.open()
+    yield instance
+    await instance.close()
+
+
+async def _count(provider, table: str) -> int:
+    async with provider._engine.connect() as conn:
+        return int(
+            (
+                await conn.execute(text(f"SELECT COUNT(*) FROM {table}"))
+            ).scalar_one()
+        )
+
+
+async def _remember(provider, value: str, confidence: float) -> None:
+    await provider.remember(
+        MemoryCandidate(
+            type="fact",
+            scope="private",
+            privacy="private",
+            claim={
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "饮料",
+                "value": value,
+            },
+            narrative=f"用户喜欢{value}",
+            source="test",
+            confidence=confidence,
+        )
+    )
+
+
+@pytest.mark.asyncio
+async def test_design_tables_exist(provider) -> None:
+    async with provider._engine.connect() as conn:
+        names = set(
+            (
+                await conn.execute(
+                    text("SELECT name FROM sqlite_master WHERE type='table'")
+                )
+            ).scalars().all()
+        )
+    for table in DESIGN_TABLES:
+        assert table in names
+
+
+@pytest.mark.asyncio
+async def test_conflict_people_quality_and_forget_queue(provider) -> None:
+    await _remember(provider, "咖啡", 0.5)
+    await _remember(provider, "茶", 0.9)
+    assert await _count(provider, "memory_conflicts") >= 1
+
+    await provider.remember(
+        MemoryCandidate(
+            type="relationship",
+            scope="private",
+            privacy="private",
+            claim={
+                "subject": "关系",
+                "predicate": "约定",
+                "object": "一起看日出",
+                "value": "一起看日出",
+            },
+            narrative="约定一起看日出",
+            source="test",
+        )
+    )
+    assert await _count(provider, "memory_people") >= 1
+
+    await provider.stats()
+    assert await _count(provider, "memory_quality_metrics") >= 1
+
+    await provider._store.queue_forget("item-x", "test")
+    assert await _count(provider, "memory_forget_queue") == 1

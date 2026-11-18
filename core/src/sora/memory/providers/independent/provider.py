@@ -59,9 +59,18 @@ class IndependentMemoryProvider:
             vector = await self._embedding.embed(candidate.narrative)
             settings = getattr(self._embedding, "_settings", {})
             model_name = str(settings.get("model") or type(self._embedding).__name__)
-        return await self._require().upsert_item(
+        item_id = await self._require().upsert_item(
             candidate, vector=vector, model_name=model_name
         )
+        if item_id is not None and candidate.type == "relationship":
+            claim = candidate.claim
+            await self._require().remember_person(
+                name=str(claim.get("object") or claim.get("value") or ""),
+                relation=str(claim.get("predicate") or "familiar"),
+                scope=candidate.scope,
+                notes=candidate.narrative,
+            )
+        return item_id
 
     async def recall(self, query: MemoryQuery) -> MemoryResult:
         query_vector = None

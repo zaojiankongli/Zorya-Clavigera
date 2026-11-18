@@ -114,7 +114,7 @@ uv run python scripts/doc_claims.py
 
 ## 12. 已知边界
 
-- 设计文档 §7.2 的冲突记录、质量指标等表与模块尚未实现；`buffer.py`、`encode.py`、`jobs.py`、`record.py` 已接入运行时，`retrieve.py`、`salience.py`、`audit.py` 尚未接入。
+- 设计文档 §7.2 的八张表已在独立库建好（短期缓冲、巩固队列、冲突、人物、共同事件、叙事、质量指标、遗忘队列），冲突、人物、质量指标与遗忘队列已有写入路径；`context.py`、`narrative.py`、`social.py`、`meta.py` 模块尚未建立。`buffer.py`、`encode.py`、`jobs.py`、`record.py` 已接入运行时，`retrieve.py`、`salience.py`、`audit.py` 尚未接入。
 - 群聊回合已按 `group:<room>` 写入事实并注入群作用域记忆；其它 owner（情绪、关系、情节）的群聊写入尚未完成。
 - 独立库是明文 SQLite，未接入 Vault 的密码 KEK；备份默认只覆盖 `state.db`。
 - `autonomy.status` 尚未包含 memory 字段；召回写回的置信度调整与抑制记录未实现。
