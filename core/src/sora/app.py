@@ -111,8 +111,8 @@ from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, generate_token
 from sora.ipc.server import CoreContextHolder, create_ipc_app_over
 from sora.memory.jobs import JobScheduler
-from sora.memory.world_sync import sync_world_claims
 from sora.memory.runtime import build_memory_provider
+from sora.memory.world_sync import sync_world_claims
 from sora.persona.assembly import DEFAULT_PROFILE_ID
 from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
 from sora.ports.clock import SystemClock
