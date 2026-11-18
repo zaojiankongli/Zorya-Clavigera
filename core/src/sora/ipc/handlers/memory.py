@@ -165,6 +165,22 @@ async def memory_forget(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("memory.state", {"forgotten": ok, "assertion_id": aid})
 
 
+async def memory_insights(ctx: Any, envelope: Envelope) -> Envelope:
+    provider = getattr(ctx, "memory", None)
+    if provider is None:
+        return make_error("unavailable", "memory provider not initialized")
+    limit, error = bounded_int(envelope.payload, "limit", default=20)
+    if error is not None:
+        return error
+    if not hasattr(provider, "insights"):
+        return make_error(
+            "unavailable", "the current memory provider has no insight surface"
+        )
+    return make_conversation_event(
+        "memory.state", {"insights": await provider.insights(limit)}
+    )
+
+
 async def memory_suppressions(ctx: Any, envelope: Envelope) -> Envelope:
     provider = getattr(ctx, "memory", None)
     if provider is None:
@@ -400,6 +416,7 @@ HANDLERS = {
     CommandType.MEMORY_WORKING: memory_working,
     CommandType.MEMORY_PROVIDER_STATUS: memory_provider_status,
     CommandType.MEMORY_SUPPRESSIONS: memory_suppressions,
+    CommandType.MEMORY_INSIGHTS: memory_insights,
     CommandType.MEMORY_IMPORT: memory_import,
     CommandType.ENTITY_RESOLVE: entity_resolve,
     CommandType.ATTENTION_GET: attention_get,

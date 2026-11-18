@@ -3,6 +3,8 @@ from __future__ import annotations
 import math
 from enum import StrEnum
 
+from sora.memory.text import token_set
+
 _HISTORY_MARKERS = ("以前", "上次", "那天", "之前", "过去", "曾经")
 _RELATIONSHIP_MARKERS = ("答应", "约定", "关系", "我们", "别告诉", "秘密")
 _PLAN_MARKERS = ("明天", "后天", "下周", "计划", "打算", "要")
@@ -37,15 +39,7 @@ def classify_intent(text: str) -> str:
 
 
 def _tokens(text: str) -> set[str]:
-    lowered = text.lower()
-    result: set[str] = set()
-    for word in lowered.split():
-        if word:
-            result.add(word)
-    chinese = [ch for ch in lowered if "\u4e00" <= ch <= "\u9fff"]
-    for index in range(len(chinese) - 1):
-        result.add(chinese[index] + chinese[index + 1])
-    return result
+    return token_set(text)
 
 
 def rerank(rows: list[dict], intent: str) -> list[dict]:

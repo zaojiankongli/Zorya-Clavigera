@@ -10,6 +10,7 @@ from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.memory.audit import stats as audit_stats
+from sora.memory.buffer import DEFAULT_TTL_S
 from sora.memory.conflict import ConflictKind, classify
 from sora.memory.contract import (
     ForgetRequest,
@@ -28,7 +29,7 @@ from sora.memory.scope import (
     Projection,
     scope_from_short,
 )
-from sora.memory.text import token_set
+from sora.memory.text import chinese_bigrams, token_set
 
 
 def _utc_now() -> str:
@@ -51,12 +52,7 @@ def _cosine(left: list[float], right: list[float]) -> float:
 
 
 def _chinese_bigrams(tokens: set[str]) -> set[str]:
-    return {
-        token
-        for token in tokens
-        if len(token) == 2
-        and all("\u4e00" <= ch <= "\u9fff" for ch in token)
-    }
+    return chinese_bigrams("".join(sorted(tokens)))
 
 
 def _half_life(profile: str) -> float:
@@ -118,10 +114,12 @@ class IndependentMemoryStore:
             )
         return eid
 
-    async def add_short_term(self, candidate: MemoryCandidate) -> str:
+    async def add_short_term(
+        self, candidate: MemoryCandidate, *, now: datetime | None = None
+    ) -> str:
         short_id = str(uuid.uuid4())
-        now = datetime.now(UTC)
-        expires = (now + timedelta(seconds=1800)).isoformat()
+        now = now or datetime.now(UTC)
+        expires = (now + timedelta(seconds=DEFAULT_TTL_S)).isoformat()
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
@@ -226,25 +224,100 @@ class IndependentMemoryStore:
             ).all()
         return [str(row[0]) for row in rows]
 
-    async def record_conflict(
-        self, item_id: str, old_value: str, new_value: str, kind: str
-    ) -> None:
-        async with self._engine.begin() as conn:
-            await conn.execute(
-                text(
-                    "INSERT INTO memory_conflicts "
-                    "(id, item_id, old_value, new_value, kind, created_at) "
-                    "VALUES (:id, :item_id, :old_value, :new_value, :kind, :ts)"
-                ),
-                {
-                    "id": str(uuid.uuid4()),
-                    "item_id": item_id,
-                    "old_value": old_value,
-                    "new_value": new_value,
-                    "kind": kind,
-                    "ts": _utc_now(),
-                },
-            )
+    async def _insert_conflict(
+        self,
+        conn,
+        *,
+        item_id: str,
+        old_value: str,
+        new_value: str,
+        kind: str,
+        created_at: str,
+    ) -> None:  # type: ignore[no-untyped-def]
+        await conn.execute(
+            text(
+                "INSERT INTO memory_conflicts "
+                "(id, item_id, old_value, new_value, kind, created_at) "
+                "VALUES (:id, :item_id, :old_value, :new_value, :kind, :ts)"
+            ),
+            {
+                "id": str(uuid.uuid4()),
+                "item_id": item_id,
+                "old_value": old_value,
+                "new_value": new_value,
+                "kind": kind,
+                "ts": created_at,
+            },
+        )
+
+    async def list_conflicts(self, limit: int = 50) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, item_id, old_value, new_value, kind, "
+                        "created_at FROM memory_conflicts "
+                        "ORDER BY created_at DESC LIMIT :limit"
+                    ),
+                    {"limit": max(1, limit)},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def list_people(self, limit: int = 50) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, name, relation, scope, notes, created_at "
+                        "FROM memory_people ORDER BY created_at DESC "
+                        "LIMIT :limit"
+                    ),
+                    {"limit": max(1, limit)},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def list_shared_events(self, limit: int = 50) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, title, summary, participants_json, "
+                        "occurred_at, scope, created_at "
+                        "FROM memory_shared_events "
+                        "ORDER BY created_at DESC LIMIT :limit"
+                    ),
+                    {"limit": max(1, limit)},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def list_narratives(self, limit: int = 50) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, theme, summary, item_ids_json, version, "
+                        "created_at FROM memory_narratives "
+                        "ORDER BY created_at DESC LIMIT :limit"
+                    ),
+                    {"limit": max(1, limit)},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def list_quality_metrics(self) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT metric, value, updated_at "
+                        "FROM memory_quality_metrics ORDER BY metric"
+                    )
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
 
     async def record_quality_metric(self, metric: str, value: float) -> None:
         async with self._engine.begin() as conn:
@@ -398,20 +471,13 @@ class IndependentMemoryStore:
                 ConflictKind.SUPERSEDE.value,
                 ConflictKind.CONTRADICT.value,
             }:
-                await conn.execute(
-                    text(
-                        "INSERT INTO memory_conflicts "
-                        "(id, item_id, old_value, new_value, kind, created_at) "
-                        "VALUES (:id, :item_id, :old_value, :new_value, :kind, :ts)"
-                    ),
-                    {
-                        "id": str(uuid.uuid4()),
-                        "item_id": str(row["id"]),
-                        "old_value": str(row["value"]),
-                        "new_value": value,
-                        "kind": decision.kind,
-                        "ts": now,
-                    },
+                await self._insert_conflict(
+                    conn,
+                    item_id=str(row["id"]),
+                    old_value=str(row["value"]),
+                    new_value=value,
+                    kind=decision.kind,
+                    created_at=now,
                 )
             if decision.kind == ConflictKind.REINFORCE.value and row is not None:
                 await conn.execute(

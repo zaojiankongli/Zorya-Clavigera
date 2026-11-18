@@ -80,7 +80,17 @@ async def test_design_tables_exist(provider) -> None:
 async def test_conflict_people_quality_and_forget_queue(provider) -> None:
     await _remember(provider, "咖啡", 0.5)
     await _remember(provider, "茶", 0.9)
-    assert await _count(provider, "memory_conflicts") >= 1
+    async with provider._engine.connect() as conn:
+        conflicts = (
+            await conn.execute(
+                text(
+                    "SELECT kind, old_value, new_value FROM memory_conflicts"
+                )
+            )
+        ).all()
+    assert [row[0] for row in conflicts] == ["supersede"]
+    assert conflicts[0][1] == "咖啡"
+    assert conflicts[0][2] == "茶"
 
     await provider.remember(
         MemoryCandidate(
@@ -97,12 +107,16 @@ async def test_conflict_people_quality_and_forget_queue(provider) -> None:
             source="test",
         )
     )
-    assert await _count(provider, "memory_people") >= 1
+    async with provider._engine.connect() as conn:
+        people = (
+            await conn.execute(text("SELECT name, relation FROM memory_people"))
+        ).all()
+    assert [tuple(row) for row in people] == [("一起看日出", "约定")]
 
     await provider.stats()
     assert await _count(provider, "memory_quality_metrics") >= 1
 
-    await provider._store.queue_forget("item-x", "test")
+    await provider.queue_forget("item-x", "test")
     assert await _count(provider, "memory_forget_queue") == 1
 
 @pytest.mark.asyncio

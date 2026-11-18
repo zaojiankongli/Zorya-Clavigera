@@ -27,7 +27,7 @@ from sora.memory.scope import (
     scope_from_short,
 )
 from sora.memory.text import bigram_overlap
-from sora.store.db import ensure_memory_scope_map, ensure_memory_suppressions
+from sora.store.db import ensure_memory_scope_map, ensure_native_memory_suppressions
 
 
 def _suppressed(
@@ -58,7 +58,7 @@ class NativeMemoryProvider:
     async def open(self) -> None:
         async with self._engine.begin() as conn:
             await ensure_memory_scope_map(conn)
-            await ensure_memory_suppressions(conn)
+            await ensure_native_memory_suppressions(conn)
 
     async def close(self) -> None:
         return None
@@ -254,7 +254,7 @@ class NativeMemoryProvider:
     async def clear_suppression(self, suppression_id: str) -> bool:
         async with self._engine.begin() as conn:
             result = await conn.execute(
-                text("DELETE FROM memory_suppressions WHERE id = :id"),
+                text("DELETE FROM native_memory_suppressions WHERE id = :id"),
                 {"id": suppression_id},
             )
         return bool(result.rowcount)
@@ -264,7 +264,7 @@ class NativeMemoryProvider:
             rows = (
                 await conn.execute(
                     text(
-                        "SELECT id, topic, scope FROM memory_suppressions "
+                        "SELECT id, topic, scope FROM native_memory_suppressions "
                         "ORDER BY created_at"
                     )
                 )
@@ -275,7 +275,7 @@ class NativeMemoryProvider:
         async with self._engine.connect() as conn:
             rows = (
                 await conn.execute(
-                    text("SELECT topic, scope FROM memory_suppressions")
+                    text("SELECT topic, scope FROM native_memory_suppressions")
                 )
             ).all()
         result: dict[str, list[str]] = {}
@@ -291,7 +291,7 @@ class NativeMemoryProvider:
             async with self._engine.begin() as conn:
                 await conn.execute(
                     text(
-                        "INSERT INTO memory_suppressions "
+                        "INSERT INTO native_memory_suppressions "
                         "(id, topic, scope, created_at) "
                         "VALUES (:id, :topic, :scope, :ts)"
                     ),

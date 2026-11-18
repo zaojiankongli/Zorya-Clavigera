@@ -515,12 +515,10 @@ async def test_the_digest_is_content_free(
 async def test_nickname_change_keeps_the_prefix_digest_stable(
     store: Any, cog: CognitionStore
 ) -> None:
-    """The enumerated invalidation event must show up as a different digest.
+    """昵称变化不改变稳定前缀的摘要。
 
-    A nickname change is the ONE legitimate base change (the design doc
-    enumerates it). If the window kept reporting one digest across it, the
-    evidence would be lying by omission -- reading "stable" when the prefix
-    moved.
+    称呼是上下文条目，不在静态人格里，所以换称呼只改那一行条目：前缀摘要
+    保持同一个值，而新称呼照样进入这一回合的提示词。
     """
 
     from sora.runtime.turn_diagnostics import TurnDiagnosticsWindow

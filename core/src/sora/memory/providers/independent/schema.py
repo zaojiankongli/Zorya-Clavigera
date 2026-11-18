@@ -61,12 +61,6 @@ CREATE TABLE IF NOT EXISTS memory_traces (
     created_at TEXT NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS memory_quality (
-    metric TEXT PRIMARY KEY,
-    value REAL NOT NULL,
-    updated_at TEXT NOT NULL
-);
-
 CREATE TABLE IF NOT EXISTS memory_short_term (
     id TEXT PRIMARY KEY,
     scope TEXT NOT NULL,

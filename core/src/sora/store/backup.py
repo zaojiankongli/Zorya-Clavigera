@@ -782,7 +782,6 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
         tmp.unlink(missing_ok=True)
 
     memory_file = manifest.get("memory_database_file")
-    memory_note: str | None = None
     if memory_file:
         memory_src = paths.backups / str(memory_file)
         memory_live = paths.data / "memory-independent.db"
@@ -825,7 +824,6 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
         "manifest_created_at": manifest.get("created_at"),
         "epoch_rotated": epoch_note is None,
         "memory_restored": memory_file is not None,
-        "memory_warning": memory_note,
         "warning": epoch_note,
     }
 

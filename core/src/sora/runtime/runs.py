@@ -73,6 +73,7 @@ from sora.runtime.context import (
 from sora.runtime.prompt import (
     DEFAULT_PROMPT_ASSEMBLY_REGISTRY,
     EPISODE_QUERY_MATCH_PRIORITY,
+    HUMAN_NICKNAME_PRIORITY,
     IMPORTANCE_PRIORITY_STEP,
     MEMORY_FACT_PRIORITY,
     MEMORY_POLICY_PRIORITY,
@@ -1911,7 +1912,7 @@ class RunController:
                     source_ref="nickname",
                     section="human",
                     instruction_class="memory_fact",
-                    priority=1_000_000,
+                    priority=HUMAN_NICKNAME_PRIORITY,
                     required=True,
                 )
             )

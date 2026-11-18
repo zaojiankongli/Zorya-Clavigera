@@ -9,7 +9,7 @@ from sora.memory.suppress import suppression_topic
 
 def test_suppression_topic_extracts_object() -> None:
     assert suppression_topic("不要再提茶") == "茶"
-    assert suppression_topic("别再提那件事了") == "那件事了"
+    assert suppression_topic("别再提那件事了") == "那件事"
     assert suppression_topic("今天天气不错") is None
 
 

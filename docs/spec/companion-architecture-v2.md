@@ -353,7 +353,7 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 |---|---|---|
 | messages, events | 原始 Evidence，事件时间/写入时间、来源、证据范围、可靠性 | `conversations`, `messages`, `events`, `evidence_events`, `interaction_evidence` |
 | companion_state, state_changes | 当前状态版本、有来源的增量 | 按域分开：`cognitive_state`（全局修订号）+ `commit_traces`、`mood_state`、`emotion_episodes`、`relationship_state`/`relationship_events`、`self_identity`/`self_narrative_events`、`identity_versions`/`identity_drifts` |
-| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces`, `assertion_retrieval_stats`, `memory_scope_map`（记忆作用域映射，2026-11-18 补） |
+| memory_* | Episode、Appraisal、Assertion、Intention、Procedure、Link、Access、Trace | `assertions`, `assertion_sources`, `assertion_salience`, `assertion_fts`, `assertion_search`（FTS5）, `confidence_claims`, `episodes`, `episode_evidence`, `appraisals`, `prospective_intentions`, `entities`, `entity_aliases`, `working_memory`, `attention_focus`, `reflections`, `memory_context_state`, `memory_retrieval_traces`, `assertion_retrieval_stats`, `memory_scope_map`（记忆作用域映射，2026-11-18 补）, `native_memory_suppressions`（native provider 的抑制主题，2026-11-18 补） |
 | commitments, relationship_agreements | 约定内容、触发情境、是否完成、协商历史 | `relationship_agreements`；承诺并入 `prospective_intentions` |
 | activities, shared_projects, artifacts | 目标、进度、双方贡献、产物、未决问题、分歧 | `shared_projects`, `project_artifacts`, `project_contributions`, `project_questions`, `project_decisions`, `project_disagreements`, `project_next_steps`, `companion_project_consents`, `activity_steps`, `activity_attempts`, `activity_budget_entries`, `shared_activities`, `shared_activity_contributions`, `goals`, `goal_steps`, `initiative_candidates`, `autonomy_config_events` |
 | body_state, joint_sessions, copresence_sessions | 唯一身体状态、共同注意与共处会话 | `companion_life_state`（作息/可用性）, `life_day_events`（她一天的事实记录）, `companion_curiosity`（她想知道的事，队列）, `life_activities`, `companion_needs`, `joint_attention_sessions`, `joint_ack_evidence`, `copresence_sessions` |
@@ -372,7 +372,7 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | （ADR 未预见） | 关怀与保留策略 | `care_preferences`, `care_resources`, `retention_policies`, `retention_actions` |
 | （基础设施） | 迁移账本与键值元数据 | `schema_migrations`, `app_meta` |
 
-独立记忆 provider（`SORA_MEMORY_PROVIDER=independent`）使用独立数据库 `memory-independent.db`，其表（`memory_events`、`memory_items`、`memory_versions`、`memory_embeddings`、`memory_traces`、`memory_quality`）由 provider 自建，不进入 `state.db` 的迁移清单；备份与恢复需要同时覆盖该文件（2026-11-18）。
+独立记忆 provider（`SORA_MEMORY_PROVIDER=independent`）使用独立数据库 `memory-independent.db`，其表（`memory_events`、`memory_items`、`memory_versions`、`memory_embeddings`、`memory_traces`、`memory_quality_metrics`、`memory_short_term`、`memory_consolidation_queue`、`memory_conflicts`、`memory_people`、`memory_shared_events`、`memory_narratives`、`memory_suppressions`、`memory_forget_queue`）由 provider 自建，不进入 `state.db` 的迁移清单；备份与恢复需要同时覆盖该文件（2026-11-18）。
 
 SQLite 启用 `foreign_keys`、合理 `busy_timeout`，通过测试选择 WAL/checkpoint 策略；
 单写入协调者不等于只允许一个读取连接。备份使用 SQLite backup API 或受控一致性快照，

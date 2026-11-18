@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -82,6 +82,9 @@ class IndependentMemoryProvider:
             for suffix in ("", "-wal", "-shm"):
                 Path(str(self._db_path) + suffix).unlink(missing_ok=True)
 
+    def _now(self) -> datetime:
+        return self._clock() if self._clock is not None else datetime.now(UTC)
+
     def _require(self) -> IndependentMemoryStore:
         if self._store is None:
             raise RuntimeError("independent memory provider is not open")
@@ -91,16 +94,11 @@ class IndependentMemoryProvider:
         return await self._require().add_event(event)
 
     async def remember(self, candidate: MemoryCandidate) -> str | None:
-        from sora.memory.salience import SalienceFactors, bucket, score
+        from sora.memory.salience import bucket, factors_from_candidate, score
 
         self._validate(candidate)
-        factors = SalienceFactors(
-            user_emphasis=1.0,
-            arousal=1.0 if candidate.type == "emotion" else 0.0,
-            relationship=1.0 if candidate.type == "relationship" else 0.0,
-            commitment=1.0 if candidate.type == "plan" else 0.0,
-        )
-        if bucket(score(factors)) == "drop":
+        level = bucket(score(factors_from_candidate(candidate)))
+        if level == "drop":
             return None
         vector = None
         model_name = ""
@@ -108,11 +106,15 @@ class IndependentMemoryProvider:
             vector = await self._embedding.embed(candidate.narrative)
             settings = getattr(self._embedding, "_settings", {})
             model_name = str(settings.get("model") or type(self._embedding).__name__)
-        short_id = await self._require().add_short_term(candidate)
+        short_id = (
+            await self._require().add_short_term(candidate, now=self._now())
+            if level == "buffer"
+            else None
+        )
         item_id = await self._require().upsert_item(
             candidate, vector=vector, model_name=model_name
         )
-        if item_id is not None:
+        if item_id is not None and short_id is not None:
             await self._require().delete_short_term(short_id)
         person = person_from_candidate(candidate)
         if item_id is not None and person is not None:
@@ -230,6 +232,19 @@ class IndependentMemoryProvider:
 
     async def clear_suppression(self, suppression_id: str) -> bool:
         return await self._require().clear_suppression(suppression_id)
+
+    async def queue_forget(self, item_id: str, reason: str = "") -> str:
+        return await self._require().queue_forget(item_id, reason)
+
+    async def insights(self, limit: int = 20) -> dict[str, list[dict]]:
+        store = self._require()
+        return {
+            "conflicts": await store.list_conflicts(limit),
+            "people": await store.list_people(limit),
+            "shared_events": await store.list_shared_events(limit),
+            "narratives": await store.list_narratives(limit),
+            "quality_metrics": await store.list_quality_metrics(),
+        }
 
     async def maintain(self, now: datetime) -> dict[str, int]:
         store = self._require()

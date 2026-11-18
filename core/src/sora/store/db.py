@@ -3389,13 +3389,13 @@ async def _apply_0068_memory_scope_map(conn) -> None:  # type: ignore[no-untyped
     await ensure_memory_scope_map(conn)
 
 
-async def ensure_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-def]
-    """抑制主题：只影响读取，事实本身不动。"""
+async def ensure_native_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-def]
+    """native provider 的抑制主题：只影响读取，事实本身不动。"""
 
     await conn.execute(
         text(
             """
-            CREATE TABLE IF NOT EXISTS memory_suppressions (
+            CREATE TABLE IF NOT EXISTS native_memory_suppressions (
                 id TEXT PRIMARY KEY,
                 topic TEXT NOT NULL,
                 scope TEXT NOT NULL DEFAULT 'private',
@@ -3407,7 +3407,7 @@ async def ensure_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-d
 
 
 async def _apply_0070_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-def]
-    await ensure_memory_suppressions(conn)
+    await ensure_native_memory_suppressions(conn)
 
 
 async def _apply_0069_memory_scope_dims(conn) -> None:  # type: ignore[no-untyped-def]

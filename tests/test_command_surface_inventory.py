@@ -49,6 +49,7 @@ NO_UI_MAINTENANCE: frozenset[str] = frozenset(
         "index.rebuild",
         "index.stats",
         "lineage.retire",
+        "memory.insights",
         "memory.provider_status",
         "memory.suppressions",
         "migration.verify",

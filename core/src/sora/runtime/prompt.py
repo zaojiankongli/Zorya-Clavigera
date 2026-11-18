@@ -148,6 +148,9 @@ EPISODE_QUERY_MATCH_PRIORITY = 65
 # should any of them ever become optional.
 RESPONSE_POLICY_PRIORITY = 100
 TOOL_INSTRUCTIONS_PRIORITY = 100
+# 对方要求的称呼：一个回合里只有这一条，而且写错就是叫错人。它排在所有
+# 可选条目之前，但仍是上下文条目（不是静态提示词），所以换称呼只动这一行。
+HUMAN_NICKNAME_PRIORITY = 120
 # Her real recent completions (B6): below the *declared* self-life (40) so a
 # tight window drops the just-finished work first, the declared hobbies second,
 # and the user's facts last of all.
