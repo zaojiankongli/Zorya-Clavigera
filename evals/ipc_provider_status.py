@@ -11,7 +11,8 @@ LOG = Path("C:/Users/Public/onebot-core6.log")
 
 
 def read_endpoint() -> tuple[str, int, str]:
-    for line in LOG.read_text(encoding="utf-16", errors="ignore").splitlines():
+    lines = LOG.read_text(encoding="utf-16", errors="ignore").splitlines()
+    for line in reversed(lines):
         if "SORA_CORE_READY" not in line:
             continue
         token = re.search(r"token=(\S+)", line)
