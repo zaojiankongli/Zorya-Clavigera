@@ -27,3 +27,9 @@ native 的集成成本最低，已经通过真实核心启动、CoreContext 契�
 2. 用共享契约与质量数据集复跑两套。
 3. 真实长句与多轮对话下比较，再决定是否切换默认值。
 4. 切换前补数据导出与导入，避免用户记忆丢在旧 provider 里。
+
+## 真实启动验证
+
+- `SORA_MEMORY_PROVIDER=independent`：核心启动成功，`%LOCALAPPDATA%\Sora\data\memory-independent.db` 自动创建（65536 字节），18791 监听、SnowLuma 连接正常。
+- 恢复默认 `native` 后核心再次启动成功。
+- 独立 provider 的共享契约测试在主分支通过（`tests/test_memory_contract_independent.py`）。
