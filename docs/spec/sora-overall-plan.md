@@ -5037,7 +5037,7 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 
 **验证**：
 
-- 主线记忆与门禁测试 55 passed，ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在两套 provider 上通过。
+- 主线记忆与门禁测试 55 passed，ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在两套 provider 上通过；运行时作用域矩阵四项场景、两套 provider 泄露率均为 0。
 - 短查询质量两套 recall 1.0、precision 1.0；每次召回 2 条 SQL；10 轮多轮跨轮召回 1.0。
 - 两套 provider 都能在真实核心启动，`native` 为默认。
 
