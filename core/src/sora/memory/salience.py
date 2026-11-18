@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import json
+import os
 from dataclasses import dataclass
 
 from sora.memory.contract import MemoryCandidate
 
-_SALIENCE_WEIGHTS: dict[str, float] = {
+DEFAULT_SALIENCE_WEIGHTS: dict[str, float] = {
     "user_emphasis": 0.22,
     "arousal": 0.18,
     "repetition": 0.16,
@@ -14,6 +16,31 @@ _SALIENCE_WEIGHTS: dict[str, float] = {
     "goal": 0.06,
     "routine": -0.10,
 }
+
+
+def load_weights() -> dict[str, float]:
+    """取当前权重：默认值，或环境变量里覆盖的那几项。
+
+    ``SORA_SALIENCE_WEIGHTS`` 是 JSON 对象，只允许覆盖默认表里已有的键；
+    出现未知键、非数字或非有限值时直接抛错——一份写错的配置不该安静地
+    退回默认值，那会让人以为自己的调整生效了。
+    """
+
+    raw = os.environ.get("SORA_SALIENCE_WEIGHTS", "").strip()
+    if not raw:
+        return dict(DEFAULT_SALIENCE_WEIGHTS)
+    parsed = json.loads(raw)
+    if not isinstance(parsed, dict):
+        raise ValueError("SORA_SALIENCE_WEIGHTS must be a JSON object")
+    unknown = sorted(set(parsed) - set(DEFAULT_SALIENCE_WEIGHTS))
+    if unknown:
+        raise ValueError(f"unknown salience weights: {unknown}")
+    weights = dict(DEFAULT_SALIENCE_WEIGHTS)
+    for name, value in parsed.items():
+        if isinstance(value, bool) or not isinstance(value, (int, float)):
+            raise ValueError(f"salience weight {name} must be numeric")
+        weights[name] = float(value)
+    return weights
 
 REMEMBER_THRESHOLD = 0.65
 BUFFER_THRESHOLD = 0.35
@@ -32,9 +59,11 @@ class SalienceFactors:
     routine: float = 0.0
 
 
-def score(factors: SalienceFactors) -> float:
+def score(
+    factors: SalienceFactors, weights: dict[str, float] | None = None
+) -> float:
     total = 0.0
-    for name, weight in _SALIENCE_WEIGHTS.items():
+    for name, weight in (weights or DEFAULT_SALIENCE_WEIGHTS).items():
         value = float(getattr(factors, name))
         if not 0.0 <= value <= 1.0:
             raise ValueError(f"factor {name} must be between 0 and 1")

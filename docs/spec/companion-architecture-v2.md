@@ -234,6 +234,7 @@ Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/s
 | `SORA_MEMORY_INJECT` | `1`/`true`/`yes`/`on` 开 | 关 | 回合提示词是否注入当前记忆 provider 的召回内容 |
 | `SORA_TEXT_WINDOW_S` | 秒数 | 2.5 | 纯文本回合的开窗秒数；0 关闭 |
 | `SORA_ONEBOT_GROUP_ALLOWLIST` | 逗号分隔的群号 | 空（不限制） | 群聊白名单：非空时只处理这些群的事件，其余群的消息与观众池一律丢弃 |
+| `SORA_SALIENCE_WEIGHTS` | JSON 对象，键必须是默认权重表里的名字 | 空（用默认权重） | 覆盖显著度权重；未知键或非数字直接报错 |
 | `SORA_CADENCE` | `companion` / `stage` | `companion` | 节奏：陪同还是舞台（决定发言上限、冷却与时段划分） |
 | `SORA_PACING` | `off`/`0`/`false`/`instant`，`park`/`always`/`deterministic` | 规律节奏 | 回复节奏；`off` 关闭等待，舞台与陪同各有自己的取值 |
 | `SORA_AUDIENCE` | 只有 `answer` 算开 | 关 | 她是否回答观众的消息 |

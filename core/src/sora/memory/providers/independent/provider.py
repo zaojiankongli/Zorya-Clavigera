@@ -94,10 +94,15 @@ class IndependentMemoryProvider:
         return await self._require().add_event(event)
 
     async def remember(self, candidate: MemoryCandidate) -> str | None:
-        from sora.memory.salience import bucket, factors_from_candidate, score
+        from sora.memory.salience import (
+            bucket,
+            factors_from_candidate,
+            load_weights,
+            score,
+        )
 
         self._validate(candidate)
-        level = bucket(score(factors_from_candidate(candidate)))
+        level = bucket(score(factors_from_candidate(candidate), load_weights()))
         if level == "drop":
             return None
         vector = None

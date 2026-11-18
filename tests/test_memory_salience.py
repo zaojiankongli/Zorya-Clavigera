@@ -1,13 +1,17 @@
 from __future__ import annotations
 
+import pytest
+
 from sora.memory.contract import MemoryCandidate
 from sora.memory.salience import (
     BUFFER_THRESHOLD,
+    DEFAULT_SALIENCE_WEIGHTS,
     EVIDENCE_THRESHOLD,
     REMEMBER_THRESHOLD,
     SalienceFactors,
     bucket,
     factors_from_candidate,
+    load_weights,
     score,
 )
 
@@ -55,4 +59,22 @@ def test_the_drop_level_is_reachable() -> None:
     """低分必须真能落到 drop，否则这条守卫永远不成立。"""
 
     level = bucket(score(SalienceFactors()))
+    assert level == "drop"
+
+def test_weights_load_from_the_environment(monkeypatch) -> None:
+    monkeypatch.setenv("SORA_SALIENCE_WEIGHTS", '{"user_emphasis": 0.0}')
+    weights = load_weights()
+    assert weights["user_emphasis"] == 0.0
+    assert weights["routine"] == DEFAULT_SALIENCE_WEIGHTS["routine"]
+
+
+def test_unknown_weight_names_are_rejected(monkeypatch) -> None:
+    monkeypatch.setenv("SORA_SALIENCE_WEIGHTS", '{"mystery": 1.0}')
+    with pytest.raises(ValueError, match="unknown salience weights"):
+        load_weights()
+
+
+def test_a_zeroed_weight_table_drops_a_plain_fact() -> None:
+    zero = {name: 0.0 for name in DEFAULT_SALIENCE_WEIGHTS}
+    level = bucket(score(factors_from_candidate(_candidate("用户住在这里")), zero))
     assert level == "drop"
