@@ -5036,17 +5036,20 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 - 运行时接入：回合事实镜像写入当前 provider；IPC 提供 `memory.provider_status`、`memory.search`（走当前 provider）与 `memory.import`。
 - 导出与导入：`memory/transfer.py` 与 `evals/memory_export.py`、`evals/memory_import.py`、`evals/memory_transfer_roundtrip.py`。
 - 十维作用域：迁移 `0069_memory_scope_dims` 给 `memory_scope_map` 加十列；native 写入十维标签，independent 写入 `memory_items.extra.scope_tags`；`MemoryCandidate.scope_tags` 与 `MemoryQuery.access` 进入契约；`AccessEngine` 判定 allow/redact/hint/deny/ignorance，`Projection` 渲染原文、概括、模糊、暗示视图。
+- 群聊回合按 `group:<room>` 写入事实、情绪、关系与情节，并按同一作用域注入群回复。
+- 设计文档 §7.2 的八张表在独立库中建好并使用：短期缓冲、巩固队列、冲突、人物、共同事件、叙事、质量指标、遗忘队列；`context`、`narrative`、`social`、`meta`、`retrieve`、`salience`、`audit`、`buffer`、`encode`、`jobs`、`record`、`consolidate` 都进入运行时。
+- 置信度回写、抑制记录、召回强化、策略快照与不变量检查、`autonomy.status` 的 memory 字段已接入。
+- 独立库在 Vault 解锁时关闭后以 AES-GCM 加密为 `memory-independent.db.enc`，打开时解密；备份与恢复覆盖明文与加密两种状态。
 
 **验证**：
 
-- 主线记忆与门禁测试 55 passed，ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在两套 provider 上通过；运行时作用域矩阵四项场景、两套 provider 泄露率均为 0。
+- 记忆、备份、提示稳定性与门禁测试 101 passed，ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在两套 provider 上通过；运行时作用域矩阵四项场景、两套 provider 泄露率均为 0。
 - 短查询质量两套 recall 1.0、precision 1.0；每次召回 2 条 SQL；10 轮多轮跨轮召回 1.0。
 - 两套 provider 都能在真实核心启动，`independent` 为默认。
 
 **未做**：
 
-- 11.12 的四张图已提供只读构建（`memory/graphs.py`），八条不变量都有校验器（`memory/invariants.py`，含传播不可逆与删除彻底）；策略规则清单版本为 `access-v1`（`memory/policy.py`），场景矩阵评测在 `evals/memory_scope_matrix.py`，关键格子有测试。
-- 真实长句的语义召回已接入硅基流动 `BAAI/bge-m3`（`SORA_EMBEDDING_*`、`SORA_VECTOR_RETRIEVAL=1`）；更大规模向量写入与多语言评测待做。
-- 真实对话的主观质量评估与默认 provider 切换决策。
+- 更大规模向量写入与多语言评测。
+- 真实对话的主观质量评估：模型对注入记忆的引用质量仍需观察。
 
 **文档**：`memory-architecture-v2.md`（当前实现）、`memory-architecture-v1.md`（历史）、`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。
