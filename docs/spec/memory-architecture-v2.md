@@ -110,7 +110,10 @@ core/src/sora/memory/
 cd core
 uv run python -m pytest -c pyproject.toml -q ../tests/test_memory_*.py ../tests/test_ipc_dispatch.py
 uv run python scripts/doc_claims.py
+uv run python scripts/eval_all.py
 ```
+
+2026-11-18 的全量结果：`../tests` 一次跑完 **5286 passed, 9 skipped**；`eval_all.py` **13 passed / 0 failed / 850 cases**，`EVAL_ALL_OK`；`doc_claims.py` 输出 `DOC_CLAIMS_OK`。
 
 ## 12. 已知边界
 
