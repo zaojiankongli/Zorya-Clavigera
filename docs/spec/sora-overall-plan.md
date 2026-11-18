@@ -5033,16 +5033,17 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 - independent provider：迁入主分支，带事件日志、统一记忆对象、七类冲突、情节巩固、半衰期衰减、字面与中文 bigram 检索；独立数据库文件 `memory-independent.db`。
 - 工厂选择 `SORA_MEMORY_PROVIDER=native|independent`；注入开关 `SORA_MEMORY_INJECT` 默认关闭。
 - 导出与导入：`memory/transfer.py` 与 `evals/memory_export.py`、`evals/memory_import.py`、`evals/memory_transfer_roundtrip.py`。
+- 十维作用域：迁移 `0069_memory_scope_dims` 给 `memory_scope_map` 加十列；native 写入十维标签，independent 写入 `memory_items.extra.scope_tags`；`MemoryCandidate.scope_tags` 与 `MemoryQuery.access` 进入契约；`AccessEngine` 判定 allow/redact/hint/deny/ignorance，`Projection` 渲染原文、概括、模糊、暗示视图。
 
 **验证**：
 
-- 主线记忆与门禁测试 55 passed，ruff 全部通过。
+- 主线记忆与门禁测试 55 passed，ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在两套 provider 上通过。
 - 短查询质量两套 recall 1.0、precision 1.0；每次召回 2 条 SQL；10 轮多轮跨轮召回 1.0。
 - 两套 provider 都能在真实核心启动，`native` 为默认。
 
 **未做**：
 
-- 11.12 的多维作用域完整体系（十维标签、AccessContext、八条不变量、六种投影、四张图）只在独立设计中部分实现，主分支运行路径仍只有 `scope` 与 `privacy` 两个字段。
+- 11.12 的四张图（归属、知情、关系、传播）、八条不变量的完整校验、策略规则版本化与场景矩阵评测尚未实现。
 - 真实长句的语义召回需要 embedding，当前未配置。
 - 真实对话的主观质量评估与默认 provider 切换决策。
 
