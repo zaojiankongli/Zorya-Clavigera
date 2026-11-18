@@ -268,11 +268,13 @@ async def onebot_gateway(tmp_path: Path, request):
         group_id = str(param.get("group_id", ""))
         group_chatter = bool(param.get("group_chatter", False))
         group_enabled = bool(param.get("group_enabled", True))
+        group_allowlist = tuple(str(item) for item in param.get("group_allowlist", ()))
         group_chatter_level = str(param.get("group_chatter_level", "normal"))
     else:
         proactive, group_id = bool(param), ""
         group_chatter = False
         group_enabled = True
+        group_allowlist = ()
         group_chatter_level = "normal"
     engine = await create_engine(tmp_path / "state.db")
     await apply_migrations(engine)
@@ -311,6 +313,7 @@ async def onebot_gateway(tmp_path: Path, request):
             proactive=proactive,
             proactive_group_id=group_id,
             group_enabled=group_enabled,
+            group_allowlist=group_allowlist,
             group_chatter=group_chatter,
             group_chatter_level=group_chatter_level,
         ),
@@ -749,6 +752,60 @@ async def test_a_mentioned_group_event_gets_a_group_reply(onebot_gateway) -> Non
     assert action["action"] == "send_group_msg"
     assert action["params"]["group_id"] == 999
     assert s.adapter.status()["group_unmentioned"] == 0
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_allowlist": ("999",)}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_a_mentioned_group_inside_the_allowlist_gets_a_reply(
+    onebot_gateway,
+) -> None:
+    s = onebot_gateway
+    event = _group_event(
+        message_id=93,
+        message=[
+            {"type": "at", "data": {"qq": "88888"}},
+            {"type": "text", "data": {"text": "在吗"}},
+        ],
+    )
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_group_msg"
+    assert s.adapter.status()["group_not_allowlisted_messages"] == 0
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_allowlist": ("123456",)}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_a_group_outside_the_allowlist_sends_nothing(onebot_gateway) -> None:
+    s = onebot_gateway
+    event = _group_event(
+        message_id=94,
+        message=[
+            {"type": "at", "data": {"qq": "88888"}},
+            {"type": "text", "data": {"text": "在吗"}},
+        ],
+    )
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        await asyncio.sleep(0.6)
+        status = s.adapter.status()
+
+    assert status["group_not_allowlisted_messages"] == 1
+    assert status["group_unmentioned"] == 0
+    assert not s.model.calls
+
+
 @pytest.mark.parametrize(
     "onebot_gateway",
     [{"group_enabled": False}],
