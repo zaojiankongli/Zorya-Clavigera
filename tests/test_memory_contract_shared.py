@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from sora.memory.scope import AccessContext
-
 from sora.memory.contract import (
     ForgetRequest,
     MemoryCandidate,
@@ -16,6 +14,7 @@ from sora.memory.contract import (
     MemoryQuery,
 )
 from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.memory.scope import AccessContext
 from sora.store import apply_migrations, create_engine
 
 SCENARIOS = json.loads(

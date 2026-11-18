@@ -7,8 +7,6 @@ from pathlib import Path
 import pytest
 import pytest_asyncio
 
-from sora.memory.scope import AccessContext
-
 from sora.memory.contract import (
     ForgetRequest,
     MemoryCandidate,
@@ -16,6 +14,7 @@ from sora.memory.contract import (
     MemoryQuery,
 )
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
+from sora.memory.scope import AccessContext
 
 SCENARIOS = json.loads(
     (Path(__file__).parent / "fixtures" / "memory_contract_scenarios.json").read_text(
