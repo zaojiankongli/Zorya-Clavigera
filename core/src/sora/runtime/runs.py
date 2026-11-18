@@ -1883,10 +1883,12 @@ class RunController:
         memory_scope: str = "private",
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
+        # 群聊回合只带公开侧上下文：昵称与私人记忆不进入群里的提示词。
+        is_group_turn = memory_scope.startswith("group:")
         # Resolved first so the persona prompt carries it. This used to run in
         # _send before the task was created, which delayed the first token; here it
         # overlaps with the provider's time-to-first-token instead.
-        if self._cognition is not None and turn_origin != GROUP_CHATTER_MARKER:
+        if self._cognition is not None and not is_group_turn:
             with timing.measure("prompt.nickname"):
                 nickname = await self._cognition.prompt_nickname(nickname)
         system = assemble_system_prompt(
@@ -1899,11 +1901,9 @@ class RunController:
             prompt_items = await self._collect_prompt_context_items(
                 user_text,
                 timing=timing,
-                audience_scope=(
-                    "public" if turn_origin == GROUP_CHATTER_MARKER else None
-                ),
+                audience_scope="public" if is_group_turn else None,
             )
-        if nickname and turn_origin != GROUP_CHATTER_MARKER:
+        if nickname and not is_group_turn:
             prompt_items.append(
                 ContextItem(
                     item_id="human.nickname",
@@ -1921,7 +1921,7 @@ class RunController:
         context_items = list(preselected.items)
         context_candidates: dict[str, Any] | None = None
         trace_id: str | None = None
-        if self._cognition is not None and turn_origin != GROUP_CHATTER_MARKER:
+        if self._cognition is not None and not is_group_turn:
             context_candidates, trace_id = await self._build_memory_context(
                 user_text=user_text,
                 turn_memory=turn_memory,
