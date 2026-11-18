@@ -38,6 +38,12 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     ) and getattr(ctx, "cognition", None) is None:
         return make_error("unavailable", "cognition not initialized")
     q = str(envelope.payload.get("query", ""))
+    scope = str(envelope.payload.get("scope", "private") or "private")
+    if scope != "private" and scope != "world" and not scope.startswith("group:"):
+        return make_error(
+            "invalid_request",
+            "scope must be private, world, or group:<room>",
+        )
     # Bounded and validated: a bare int() here raised ValueError on
     # {"limit": "abc"}, which the dispatcher turned into `internal_error` -- a
     # malformed request reported as a Core failure, and logged as one.
@@ -85,8 +91,18 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
         provider_result = await provider.recall(
             MemoryQuery(
                 text=q,
+                scope=scope,
                 budget=limit + 1,
-                access=AccessContext(scene="private"),
+                access=AccessContext(
+                    scene=(
+                        "group"
+                        if scope.startswith("group:")
+                        else "public"
+                        if scope == "world"
+                        else "private"
+                    ),
+                    participants=(scope,) if scope.startswith("group:") else (),
+                ),
                 time_range=(
                     datetime.fromisoformat(since) if since else None,
                     datetime.fromisoformat(until) if until else None,

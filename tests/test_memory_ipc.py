@@ -134,3 +134,22 @@ async def test_memory_search_uses_independent_provider(tmp_path) -> None:
         assert "咖啡" in reply.payload["hits"][0]["display"]
     finally:
         await provider.close()
+
+@pytest.mark.asyncio
+async def test_memory_search_rejects_unknown_scope(provider) -> None:
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=_health,
+        memory=provider,
+        cognition=object(),
+    )
+    reply = await handle_command(
+        ctx,
+        Envelope(
+            type=CommandType.MEMORY_SEARCH,
+            payload={"query": "咖啡", "scope": "friends"},
+        ),
+    )
+    assert str(reply.type.value) == "error"
+    assert reply.payload["code"] == "invalid_request"
