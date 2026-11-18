@@ -47,7 +47,7 @@ import 路径上"；`tests/test_adr_packages.py` 要求 §3.1 表中标为采用
 本文件是当前技术契约；[产品规格](desktop-companion-revival.md)定义体验，
 [实施路线图](sora-overall-plan.md)定义顺序。旧版总计划已清理，不再作为技术依据。
 认知模块不再由本文的几行高层描述代替，详见
-[认知架构](cognitive-architecture-v1.md)与[记忆架构](memory-architecture-v1.md)。
+[认知架构](cognitive-architecture-v1.md)与[记忆架构 v2](memory-architecture-v2.md)。
 二进制资源不全部塞入 SQLite，也不默认运行对象存储服务，详见
 [资产存储架构](asset-storage-architecture-v1.md)。
 敏感本地数据、备份、锁定和长期容量分别见

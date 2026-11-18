@@ -237,7 +237,7 @@ CognitiveRuntime 在 proposal 提交时校验 space、kind 和 origin 的合法�
 
 ### 6.1 Memory System
 
-状态：**v1 详细设计完成**，见 [记忆架构](memory-architecture-v1.md)。
+状态：**当前实现见 [记忆架构 v2](memory-architecture-v2.md)**；v1 只保留追溯价值。
 
 职责：证据、情景、语义信念、自我记忆、关系记忆、程序策略、前瞻意图、
 工作记忆、巩固、遗忘、重构和检索。

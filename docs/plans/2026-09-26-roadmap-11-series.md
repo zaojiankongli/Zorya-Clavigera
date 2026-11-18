@@ -122,7 +122,7 @@ uv run python scripts/tool_reliability.py --runs 2
 
 **权威规格：**
 
-- `docs/spec/memory-architecture-v1.md`
+- `docs/spec/memory-architecture-v2.md`
 - `docs/compose/spec/c1-memory-continuity.md`
 
 ### 目标
@@ -245,7 +245,7 @@ uv run python scripts/tool_reliability.py --runs 2
 
 **权威规格：**
 
-- `docs/spec/memory-architecture-v1.md`
+- `docs/spec/memory-architecture-v2.md`
 - `docs/spec/appraisal-emotion-v1.md`
 - `docs/compose/spec/c3-episode-shared-history.md`
 

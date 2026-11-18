@@ -68,7 +68,7 @@ Python Core 3.12 + asyncio
 
 - [认知架构](spec/cognitive-architecture-v1.md)
 - [认知运行时](spec/cognitive-runtime-v1.md)
-- [记忆架构](spec/memory-architecture-v1.md)
+- [记忆架构 v2](spec/memory-architecture-v2.md)
 - [对话上下文](spec/conversation-context-v1.md)
 - [用户心智模型](spec/user-mental-model-v1.md)
 - [自我身份](spec/self-identity-v1.md)

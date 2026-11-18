@@ -302,7 +302,7 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 - 实现 [认知架构](cognitive-architecture-v1.md) 的 EvidenceEvent 与状态协调器。
 - 实现 [认知运行时](cognitive-runtime-v1.md)、[实体世界模型](entity-world-model-v1.md)
   和 [感知注意](perception-attention-v1.md) 的首版。
-- 实现 [记忆架构](memory-architecture-v1.md) 首版范围。
+- 实现 [记忆架构 v2](memory-architecture-v2.md) 的当前范围。
 - 记忆作用域体系：多维标签（所有者、主体、受众、场合、关系、敏感度、可推断性、时效、角色、设备）、AccessContext 与策略引擎、记忆投影（原文/概括/模糊/暗示/否认/延迟）、知情图与传播记录、审计与场景矩阵。
 - 实现 [用户心智模型](user-mental-model-v1.md) 的事实/信念只读视图和 Snapshot 骨架，
   以及 [元认知](metacognition-v1.md) 首版。
@@ -372,7 +372,7 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 - [认知运行时](cognitive-runtime-v1.md)
 - [感知与注意](perception-attention-v1.md)
 - [实体与世界模型](entity-world-model-v1.md)
-- [记忆系统](memory-architecture-v1.md)
+- [记忆系统 v2](memory-architecture-v2.md)
 - [用户心智模型](user-mental-model-v1.md)
 - [元认知](metacognition-v1.md)
 - [评价与情绪](appraisal-emotion-v1.md)
@@ -597,7 +597,7 @@ fail-closed 存在性与墓碑校验）；`CognitiveCommitter.commit_many` 单�
 
 ### 11.3 Episode 与多视角评价形成共同历史：本地切片已验证
 
-**依赖**：11.1-11.2；遵循 [Memory](memory-architecture-v1.md) 与
+**依赖**：11.1-11.2；遵循 [Memory v2](memory-architecture-v2.md) 与
 [Appraisal](appraisal-emotion-v1.md) 的所有权。
 **入口**：一次共同故事创作或具体分歧，从原始 Evidence 建立可继续/关闭的 Episode、
 参与者和时间链接；Appraisal owner 保存对自我、用户、关系的不同评价及后续重评，
