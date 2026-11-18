@@ -11,6 +11,9 @@ from typing import Any
 
 from sora.ipc.handlers.payload import DEFAULT_LIMIT, bounded_int
 from sora.memory.contract import MemoryCandidate
+from sora.memory.graphs import build_independent_graphs, build_native_graphs
+from sora.memory.invariants import check_invariants
+from sora.memory.policy import policy_snapshot
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -182,14 +185,23 @@ async def memory_provider_status(ctx: Any, envelope: Envelope) -> Envelope:
             {"provider": None, "healthy": False, "items": 0, "events": 0},
         )
     stats = await provider.stats()
+    kind = type(provider).__name__
+    if kind == "IndependentMemoryProvider":
+        graphs = await build_independent_graphs(provider._db_path)
+    elif kind == "NativeMemoryProvider":
+        graphs = await build_native_graphs(provider._engine)
+    else:
+        graphs = {}
     return make_conversation_event(
         "memory.state",
         {
-            "provider": type(provider).__name__,
+            "provider": kind,
             "healthy": bool(await provider.health()),
             "items": stats.items,
             "events": stats.events,
             "by_scope": stats.by_scope,
+            "policy": policy_snapshot(),
+            "invariants": check_invariants(graphs) if graphs else [],
         },
     )
 
