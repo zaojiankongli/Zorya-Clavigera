@@ -5828,14 +5828,15 @@ STALE CLAIMS (1):
 新增 `0054_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
 她的半截稿要能被忘掉（P-42），读面得知道它来自哪一步。
 
-当前迁移计划包含 **65 个迁移项**（本节即当前计数的声明处，迁移清单
-以补丁同步进 MIGRATION_IDS + 顺序注册表）。65 migrations in the plan。
+当前迁移计划包含 **67 个迁移项**（本节即当前计数的声明处，迁移清单
+以补丁同步进 MIGRATION_IDS + 顺序注册表）。66 migrations in the plan。
 （2026-10-22：0055_diary 把计数从 53 推到 54；补上它的同时，`MIGRATION_IDS`
 与 `_numbered_migrations` **两份声明都要改**——只改后者会让老库拒开，
 见 §6.307。2026-10-23：0058_initiative_relates_text 把计数从 56 推到 57。
 2026-11-02：0063_assertion_retrieval_stats 把计数从 61 推到 62；
 0064_intention_followed_up 把计数从 62 推到 63；
-2026-11-12：0065_audience_identity 把计数从 63 推到 64；0066_songs 把计数从 64 推到 65。）
+2026-11-12：0065_audience_identity 把计数从 63 推到 64；0066_songs 把计数从 64 推到 65；
+2026-11-18：0067_turn_origin 把计数从 65 推到 66。）
 
 
 ## 6.123 手写下标读行会随追加列静默错位（2026-10-17）
@@ -5914,11 +5915,11 @@ M2（把同文件 `list_active_assertions` 的 `importance_level=int(r[9])`
 ## 6.124 采纳 QQ openid 后自动重启 Core，顺带补齐 deferred 回复（2026-10-17）
 
 **修的是 QQ 官方适配器切片的 §6.8 未做第 2 条**「采纳后不自动重启 Core（只提示"重启后
-生效"）」。配对窗口让用户看到自己的 openid 并一键采纳，但 `QqBotConfig` **只在 Core 启动时
+生效"）」。配对窗口让用户看到自己的 openid 并一键采纳，但 `旧适配器配置` **只在 Core 启动时
 读一次**，所以采纳之后正在跑的适配器仍拿着启动时那份**空允许名单**，继续拒绝刚把自己采纳
 进来的人。UI 用一句"请你自己重启"收尾，而配对窗口的全部卖点就是"一键"。
 
-**为什么测试一直是绿的**：`test_qq_adapter.py::test_the_adopted_openid_then_reaches_core`
+**为什么测试一直是绿的**：QQ 适配器测试的 `test_the_adopted_openid_then_reaches_core`
 在采纳前先关掉配对适配器、再用 `_attach_config()` 手工建一个新的——**它自己完成了那次重启**。
 被绕过的正好是壳这一环。同一类缺口在 `test_performance_catalog.py` 的注释里已经写过一次：
 *"nothing noticed because nothing ran it."*
@@ -5929,7 +5930,7 @@ M2（把同文件 `list_active_assertions` 的 `importance_level=int(r[9])`
 Core 侧那版试验性 `reload_native_adapters()` 已回退——一条配置读取路径，一个重启入口。
 
 **新增门禁** `shell-qq-pairing-e2e`（`shell/e2e/qq-pairing.e2e.mjs` +
-`core/scripts/e2e_qq_pairing.py`，进 `perf_all.py` 的 26 个成员）。真实 Core + 真实 WS +
+`配对旅程脚本`（2026-11-17 已随官方适配器删除），进 `perf_all.py` 的 26 个成员）。真实 Core + 真实 WS +
 真实浏览器；只桩 `invoke` 与 `gateway.state` 一帧，因为缺陷在壳的接线里——证明它不需要
 真的 QQ 账号。**已验证门有牙**：把 `adopt()` 回退成改动前形态，该旅程在第 3 步转红，
 而 122 个 Python 网关/QQ 测试全绿。
@@ -5944,9 +5945,9 @@ Core 侧那版试验性 `reload_native_adapters()` 已回退——一条配置�
 1 failed**，唯一失败是 `test_retrieval_scale.py::test_entity_exact_route_does_not_degrade_between_sizes`
 ——纯墙钟中位数比值断言（0.438ms vs 1.404ms，3.21x > 2.8x），单独跑 `3 passed`，改动不碰
 实体精确检索路径，AGENTS.md 已记录这类"绝对毫秒断言"flaky 过一次；`perf_all.py
---component shell` **9/9 ok**（含新的 `e2e_qq_pairing.py (16.3s)`，`PERF_ALL_OK`）；
+--component shell` **9/9 ok**（`PERF_ALL_OK`）；
 ruff **All checks passed**；`doc_claims.py` **DOC_CLAIMS_OK**；`shell_build.py`
-**SHELL_BUILD_OK**。详见 `qq-pairing-adopt-restart-20261017.md`。
+**SHELL_BUILD_OK**。
 
 **一次必须记下的操作事故**：为回退那处试验代码，对 `core/src/sora/gateway/service.py` 用了
 `git checkout --`。该文件的 QQ 改动**从未提交**，于是连同试验代码一起把整个
@@ -5959,7 +5960,7 @@ ruff **All checks passed**；`doc_claims.py` **DOC_CLAIMS_OK**；`shell_build.py
 ## 6.125 Core 重启后重放同一条 QQ 消息会重复她的回复（2026-10-17）
 
 **6.124 本身造出来的缺陷，也是 6.124 把"未做"写成"未做"时低估了的那一条。**
-6.124 让采纳 openid **自动重启 Core**；Core 一重启，`QqBotAdapter._delivered`
+6.124 让采纳 openid **自动重启 Core**；Core 一重启，`旧适配器类._delivered`
 （进程本地的已发集合）就空了，而 QQ 在 resume 后会重推未确认的事件积压。于是同一个
 `message_id` 再走一遍 `_handle_event`。
 
@@ -5977,7 +5978,7 @@ assert 2 == 1
 ```
 
 **修法**：`_delivered` 之外再问一次**持久 claim**——新增
-`QqBotAdapter._already_replied()`，只认 `status == "completed"` 的行；查询失败返回
+`旧适配器类._already_replied()`，只认 `status == "completed"` 的行；查询失败返回
 `False`（宁可多发一次，不可漏回一条）。
 
 **为什么只认 `completed`，以及这条为什么需要变异验证**：`deferred` 是**有意接受**、
@@ -5998,10 +5999,10 @@ False、对 `completed` 为 True）才既真实又有牙。
 **不做的**：没有为"已消费 id 重放"新增 Core 侧重新投递语义。
 
 **闭环读数（2026-10-17，本机；工作区稳定后重跑）**：全量 pytest **2728 passed /
-9 skipped / 3 xfailed / 0 failed**；`test_qq_adapter.py` 68 passed；ruff
-**All checks passed**；`doc_claims.py` **DOC_CLAIMS_OK**；`e2e_qq_pairing.py`
-**SHELL_E2E_OK**（7 步）；`test_architecture_layers.py` 3 passed（新 import
-`gateway.store` 是 L2→L1，向下，合规）。详见 `qq-pairing-adopt-restart-20261017.md` §9。
+9 skipped / 3 xfailed / 0 failed**；QQ 适配器测试 68 passed；ruff
+**All checks passed**；`doc_claims.py` **DOC_CLAIMS_OK**；
+`test_architecture_layers.py` 3 passed（新 import
+`gateway.store` 是 L2→L1，向下，合规）。
 
 **本轮最值得记的一条：工作区有并发写入者，重叠窗口的读数不算证据。**
 
@@ -6254,9 +6255,7 @@ STALE CLAIMS (1):
 **验证**：新增 `test_backpressure_that_outlasts_the_deadline_is_not_a_failure`
 （修前红：`assert 'conversation_busy' != 'conversation_busy'`），
 **MUT1**（改回 `= exc.code`）只让这一项转红、其余 71 项不受影响；
-`test_qq_adapter.py` 72 项全绿，其中终局拒绝那项仍断言
-`error == "binding_not_allowed"`（真失败仍如实报告，负对照）。见
-`docs/compose/spec/qq-backpressure-timeout-not-a-failure-20261017.md`。
+终局拒绝那项仍断言 `error == "binding_not_allowed"`（真失败仍如实报告，负对照）。
 
 **元教训（第 9 轮）**：**"两个相邻用例各自正确、中间无人拥有"已经第 4 次出现**
 （6.128 接线处、6.129 顺序、6.130 兜底、6.132 retry 的失败形态）。
@@ -6286,9 +6285,7 @@ STALE CLAIMS (1):
 （从不**发** `op=1`/`op=7`/`op=9`；`op=11` 只发不查）。
 
 **验证**：新增测试（修前红：`connections` 停在 1），**MUT1**（不等 ACK）只让这一项
-转红、其余 72 项不受影响；QQ 两套 **214 项全绿**，含 5 项重连/掉线用例，
-证明 `asyncio.wait` 重构没破坏正常掉线与退避。见
-`docs/compose/spec/qq-heartbeat-ack-half-dead-connection-20261017.md`。
+转红、其余用例不受影响；`asyncio.wait` 重构没有破坏正常掉线与退避。
 
 **元教训（第 10 轮）**："枚举出口"法连续第 2 轮命中，且这次命中的是**更严重**的一类：
 前几轮都是"记账/状态说自己不准确"，这轮是**功能整体静默失效**（她在线上但收不到话）。
@@ -6324,9 +6321,7 @@ STALE CLAIMS (1):
 
 **验证**：**MUT1a**（应答改 `pass`）只红"应答"那项；**MUT1b**（应答后加
 `_heartbeat_ack.set()`，即被要求的 ACK 冒充周期 ACK）只红"不算 ACK"那项——
-各自只打红自己、其余 74 项不受影响。MUT1b 证明 §1.2 的绕过路径**真实存在**。
-QQ 文件 75 项连跑 5 次全绿（随机顺序），+ 协议套 216 项全绿。见
-`docs/compose/spec/qq-heartbeat-requested-vs-periodic-ack-20261017.md`。
+各自只打红自己、其余用例不受影响。MUT1b 证明 §1.2 的绕过路径**真实存在**。
 
 **元教训（第 11 轮）**：**"枚举出口"法第三次命中，但这次暴露了方法本身的第一个陷阱**——
 它会把"没走过的正确出口"和"没走过的缺陷出口"一起报出来，所以**必须读代码判定哪一类**，
@@ -7306,20 +7301,17 @@ e2e 自己也修了竞态（等的是容器而不是那句话，断言在重读�
 ## 6.211 QQ 渠道：整条链路第一次被一个真 Core 走过（2026-07-20）
 
 QQ 官方机器人是**出站**的（QQ 推事件到我们的 WS，我们用 REST 回话）。适配器测得很厚
-（`tests/test_qq_adapter.py` 约 1300 行 + 完整的假 QQ 服务，连「token 打错主机」都有哨兵路由），
+（QQ 适配器测试约 1300 行 + 完整的假 QQ 服务，连「token 打错主机」都有哨兵路由；2026-11-17 已随官方适配器删除），
 但那些用例**只驱动适配器本身**——「适配器 → 网关 → 认领 → 对话轮 → 回复 → REST」这条链路
 **没有被任何真 Core 走过**。适配器 docstring 自己写着「真实 QQ 号收发仍未验收」。
 
-本片补上：新脚本 `core/scripts/verify_qq_channel.py`（**已进 perf_all**，成员 `qq-channel`，
+本片补上：新脚本 `渠道验证脚本`（2026-11-17 已随官方适配器删除；当时已进 perf_all，成员 `qq-channel`，
 component `gateway`）——本地替身 + **真 Core**（`python -m sora`，SORA_QQ_* 指向替身）→
 适配器连上并 Identify（intents=33554432）→ 被允许的 openid 推一条 C2C 私聊 → Core 回答 →
 回复经 REST 回到**同一个 openid**（kind=c2c、msg_type=0、61 字），并检查 token 没打到业务主机、
 业务流量没打到 token 主机。实测 `perf_all --only qq-channel` → **ok 2.8s / PERF_ALL_OK**。
 
-真人打开真 QQ 的六步（产品侧早就齐了，缺的是这份说明）写在
-`docs/compose/spec/qq-channel-20261020.md`：注册机器人 → 设置里填 AppID/AppSecret（DPAPI 加密）
-→ 打开配对窗口 → **用自己的 QQ** 发一条私聊（openid 只能这样被学到）→ 渠道页采纳那个 openid
-（会重启 Core，允许名单只在启动读一次）→ 渠道页显示「已连接 · 已收 N 条 · 已回 M 条」。
+真人打开真 QQ 的六步当时写在已删除的 QQ 官方适配器切片里；该适配器于 2026-11-17 删除，QQ 现由 SnowLuma / OneBot 通道承载。
 
 **真实 QQ 收发仍未验收**（要真凭据/真网络/真机器人）；本片只走单聊，群聊路径没跑。
 ## 6.210 目标面：Core 早有目标生命周期，壳一次都没用过（11.5，2026-10-19）
@@ -8017,7 +8009,7 @@ ruff 0.16.8                  -> All checks passed
 面板 `role="alert"` 原本是 `{{ error || gateway?.error || adapterError }}`——
 **网关绑不上端口时用户读到的整句就是 "listener_failed"**。取值集合**封闭**：
 `last_error = exc.code` 存的是**我们自己的** `GatewayError` 码，平台 code 在
-`_access_token`（`qq_bot.py:431-434`）就被映射掉、message 故意不落。
+`_access_token`（`旧官方适配器:431-434`）就被映射掉、message 故意不落。
 
 **修法仍是边界**：新增 `shell/src/lib/gatewayErrorText.ts`——33 个码 → 中文句 +
 兜底 + `describeGatewayError(code)` → `"<句>（技术原因：<code>）"`，接三处渲染点；
@@ -8030,7 +8022,7 @@ ruff 0.16.8                  -> All checks passed
 （`_fail(exc.code)` ← `raise _SessionFailure("token_rejected")`）与**元组赋值**
 （`self.state, self.error = "unavailable", "bind_failed"`）。故测试 = 静态扫描
 ∪ **独立枚举的声明式期望表**，双向核对，外加**五种形状的夹具自检**；
-`test_gateway_error_text_covers_codes.py` **10 项**（含真跑 `GatewayConfig/QqBotConfig`
+`test_gateway_error_text_covers_codes.py` **10 项**（含真跑 `GatewayConfig/旧适配器配置`
 10 条坏输入路径的行为断言，与"期望码必须仍是包里的 AST 常量"的防腐烂检查）。
 
 **变异 18 杀 / 1 无操作，两个幸存者各教一件事**：
@@ -8798,7 +8790,7 @@ Shell 侧删掉本地 `staged` ref，模板改读 `status.conversion_pending`，
 
 ## 6.167 46 个 QQ 测试一起变红——是这台机器的代理，不是代码（2026-10-18）
 
-全套件 `test_qq_adapter.py` **46 failed**、复跑同样 46 个——**可复现**，而
+全套件 QQ 适配器测试 **46 failed**、复跑同样 46 个——**可复现**，而
 **相关文件全部未改动**。**没有归咎环境了事**，十步排查每步一个可证伪读数：
 ①单独跑 46 failed；②loopback bind/connect/HTTP 全 OK（网络栈没坏）；
 ③QqFakeServer 直接启动正常（fake 没坏）；④复现适配器连接先撞
@@ -8818,7 +8810,7 @@ Shell 侧删掉本地 `staged` ref，模板改读 `status.conversion_pending`，
 **验证修复**：`NO_PROXY=127.0.0.1,localhost` → **75 passed / 0 failed（1:36）**。
 
 **定性与边界**：**不是产品缺陷**（向外网发请求走系统代理是正确行为，
-坏在**那台代理不排除 loopback**）；**没有改 `qq_bot.py`**（并发写者地盘）；
+坏在**那台代理不排除 loopback**）；**没有改 `旧官方适配器`**（并发写者地盘）；
 **留产品决策**：适配器 httpx 是否应 `trust_env=False` 或对 loopback 兜底；
 **失败模式值得记**：`token_rejected` 诚实地反映 HTTP 层，却在代理场景下把
 "请求根本没发出去"伪装成"凭证被拒"——联调会找错方向；若改，方向是**区分
