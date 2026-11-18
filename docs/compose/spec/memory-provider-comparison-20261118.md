@@ -123,3 +123,10 @@ native 也补了同样的中文 bigram 回退（`_matches`），两套实现的�
 | independent | 50000 | 2 | 2 | 10 |
 
 independent 的衰减原先逐条 UPDATE（50001 条 SQL），改为一次批量 UPDATE 后降到 2 条。脚本：`evals/memory_scale_pressure.py`。
+## 语义召回（硅基流动 BAAI/bge-m3）
+
+配置：`SORA_EMBEDDING_BASE_URL=https://api.siliconflow.cn/v1`、`SORA_EMBEDDING_MODEL=BAAI/bge-m3`、`SORA_EMBEDDING_API_KEY`、`SORA_VECTOR_RETRIEVAL=1`。
+
+验证：写入「用户喜欢喝咖啡」与「用户每天跑步」，查询「我平时爱喝什么饮品」返回「用户喜欢喝咖啡」，`vector_recall` 为 true。脚本：`evals/memory_vector_recall.py`。
+
+50000 行压力下向量写入与检索尚未复测，下一步补。

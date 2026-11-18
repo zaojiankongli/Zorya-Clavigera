@@ -542,7 +542,8 @@ score = match * w_match
 - 真实核心：默认 `SORA_MEMORY_PROVIDER=independent`，native 仍可切换；两套都能启动；`SORA_MEMORY_INJECT` 默认关闭，打开后注入测试通过；生活循环的记忆维护生产者每六小时调用一次 `decay`。
 - 质量与开销：短查询 recall 1.0、precision 1.0；每次召回 2 条 SQL；多轮跨轮召回 1.0。详见 `memory-provider-comparison-20261118.md`。
 - 切换与回滚：导出导入命令行可用，往返演练记录合并数量；流程见 `memory-provider-rollback-20261118.md`。
-- 未做：真实长句的语义召回需要 embedding，当前未配置；真实对话的主观质量评估；默认 provider 切换；更大规模（50000 行以上）的作用域与保留策略压力测试。
+- 未做：真实对话的主观质量评估；更大规模（50000 行以上）的向量写入与检索压力测试。
+- 向量召回：硅基流动 `BAAI/bge-m3` 已配置（`SORA_EMBEDDING_*`、`SORA_VECTOR_RETRIEVAL=1`），independent 写入向量并在检索时按余弦相似度重排；`evals/memory_vector_recall.py` 验证语义查询命中。
 
 ## 21. 文档索引
 

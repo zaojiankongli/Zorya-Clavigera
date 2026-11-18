@@ -5044,7 +5044,7 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 **未做**：
 
 - 11.12 的四张图已提供只读构建（`memory/graphs.py`），八条不变量都有校验器（`memory/invariants.py`，含传播不可逆与删除彻底）；策略规则清单版本为 `access-v1`（`memory/policy.py`），场景矩阵评测在 `evals/memory_scope_matrix.py`，关键格子有测试。
-- 真实长句的语义召回需要 embedding，当前未配置。
+- 真实长句的语义召回已接入硅基流动 `BAAI/bge-m3`（`SORA_EMBEDDING_*`、`SORA_VECTOR_RETRIEVAL=1`）；更大规模向量写入与多语言评测待做。
 - 真实对话的主观质量评估与默认 provider 切换决策。
 
 **文档**：`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。
