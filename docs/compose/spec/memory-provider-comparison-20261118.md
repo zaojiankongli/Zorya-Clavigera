@@ -47,3 +47,19 @@ uv run --project core python evals/memory_long_horizon.py
 1. native 补 episode 与 consolidate，把 `episodes` 表投影进统一契约。
 2. 两套 provider 用同一份契约测试文件跑，输出统一报告。
 3. 真实对话场景下对比召回质量与延迟，再决定默认 provider。
+
+## 质量对比（20 条事实、10 个查询）
+
+| 实现 | recall@10 | 平均命中条数 |
+| --- | --- | --- |
+| native | 1.0 | 1.0 |
+| independent | 0.8 | 0.8 |
+
+independent 的差距来自 token 化对单字查询与部分短词的覆盖不足；native 的字符串包含召回更宽。这组差异说明检索分词需要统一，后续把独立实现的 token 化补上单字与短词，再复测。
+
+运行命令：
+
+```
+uv run --project core python evals/memory_quality_native.py
+uv run --project core python evals/memory_quality_independent.py
+```
