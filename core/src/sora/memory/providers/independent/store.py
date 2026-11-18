@@ -19,6 +19,12 @@ from sora.memory.contract import (
 )
 from sora.memory.forget import plan_decay
 from sora.memory.providers.independent.schema import ensure_memory_tables
+from sora.memory.scope import (
+    AccessEngine,
+    MemoryScope,
+    Projection,
+    scope_from_short,
+)
 
 _HALF_LIFE_DAYS: dict[str, float] = {
     "default": 30.0,
@@ -75,6 +81,8 @@ def _age_days(stamp: str | None) -> float:
 class IndependentMemoryStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
+        self._access = AccessEngine()
+        self._projection = Projection()
 
     async def ensure_schema(self) -> None:
         async with self._engine.begin() as conn:
@@ -200,6 +208,19 @@ class IndependentMemoryStore:
             extra_payload = dict(candidate.extra)
             if decision.kind == ConflictKind.CONTRADICT.value:
                 extra_payload["conflict"] = True
+            tags = candidate.scope_tags or scope_from_short(candidate.scope)
+            extra_payload["scope_tags"] = {
+                "owner": tags.owner,
+                "subject": tags.subject,
+                "audience": list(tags.audience),
+                "context": tags.context,
+                "relation": tags.relation,
+                "sensitivity": tags.sensitivity,
+                "inference": tags.inference,
+                "retention": tags.retention,
+                "role": tags.role,
+                "device": tags.device,
+            }
             item_id = str(uuid.uuid4())
             await conn.execute(
                 text(
@@ -267,6 +288,36 @@ class IndependentMemoryStore:
             )
         return item_id
 
+    @staticmethod
+    def _scope_tags_from_item(item: dict[str, Any]) -> MemoryScope:
+        extra = item.get("extra")
+        if isinstance(extra, str):
+            try:
+                payload = json.loads(extra)
+            except ValueError:
+                payload = {}
+        elif isinstance(extra, dict):
+            payload = extra
+        else:
+            payload = {}
+        tags = payload.get("scope_tags") if isinstance(payload, dict) else None
+        if isinstance(tags, dict):
+            return MemoryScope(
+                owner=str(tags.get("owner") or "user"),
+                subject=str(tags.get("subject") or "user"),
+                audience=tuple(
+                    str(entry) for entry in tags.get("audience") or ("private",)
+                ),
+                context=str(tags.get("context") or "private"),
+                relation=str(tags.get("relation") or "familiar"),
+                sensitivity=str(tags.get("sensitivity") or "normal"),
+                inference=str(tags.get("inference") or "direct"),
+                retention=str(tags.get("retention") or "long"),
+                role=str(tags.get("role") or "friend"),
+                device=str(tags.get("device") or "desktop"),
+            )
+        return scope_from_short(str(item.get("scope") or "private"))
+
     async def search(self, query: MemoryQuery) -> list[dict[str, Any]]:
         conditions = ["state = 'active'"]
         params: dict[str, Any] = {}
@@ -330,6 +381,15 @@ class IndependentMemoryStore:
             if query.emotion and isinstance(extra, str) and query.emotion in extra:
                 score += 0.1
                 reasons.append("emotion")
+            if query.access is not None:
+                decision = self._access.decide(
+                    self._scope_tags_from_item(item), query.access
+                )
+                if decision.decision in {"deny", "ignorance"}:
+                    continue
+                item["narrative"] = self._projection.render(
+                    decision, str(item.get("narrative") or "")
+                )
             scored.append((score, item, tuple(reasons)))
         scored.sort(key=lambda entry: entry[0], reverse=True)
         return [
