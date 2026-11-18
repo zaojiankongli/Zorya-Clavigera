@@ -29,3 +29,53 @@ def check_invariants(graphs: dict[str, Any]) -> list[str]:
         if not str(owner.get("owner") or "").strip():
             violations.append(f"auditable:{item_id}:missing_owner")
     return violations
+
+def check_spread_monotonic(
+    history: dict[str, list[list[str]]],
+    current: dict[str, list[str]],
+) -> list[str]:
+    violations: list[str] = []
+    for item_id, audiences in history.items():
+        current_set = set(current.get(item_id, []))
+        for previous in audiences:
+            previous_set = set(previous)
+            if current_set < previous_set:
+                violations.append(
+                    f"spread_irreversible:{item_id}:audience_shrank"
+                )
+                break
+    return violations
+
+
+async def check_deletion_completeness(db_path) -> list[str]:  # type: ignore[no-untyped-def]
+    from pathlib import Path
+
+    from sqlalchemy import text
+    from sqlalchemy.ext.asyncio import create_async_engine
+
+    engine = create_async_engine(f"sqlite+aiosqlite:///{Path(db_path)}")
+    try:
+        async with engine.connect() as conn:
+            inactive = set(
+                (
+                    await conn.execute(
+                        text(
+                            "SELECT id FROM memory_items "
+                            "WHERE state <> 'active'"
+                        )
+                    )
+                ).scalars().all()
+            )
+            embedded = set(
+                (
+                    await conn.execute(
+                        text("SELECT item_id FROM memory_embeddings")
+                    )
+                ).scalars().all()
+            )
+    finally:
+        await engine.dispose()
+    return [
+        f"deletion_completeness:{item_id}:embedding_remains"
+        for item_id in sorted(inactive & embedded)
+    ]
