@@ -163,3 +163,51 @@ async def test_suppressed_memory_is_not_injected(setup) -> None:
     assert "普洱茶" not in model.calls[-1]["system"]
     stats = await provider.stats()
     assert stats.items == 1
+
+@pytest.mark.asyncio
+async def test_group_turns_skip_the_bare_text_window(tmp_path) -> None:
+    from sora.application.conversation import ConversationStore
+    from sora.cognition.store import CognitionStore
+    from sora.memory.providers.independent.provider import (
+        IndependentMemoryProvider,
+    )
+    from sora.ports.model import ModelChunk
+    from sora.runtime.runs import RunController
+    from sora.store import apply_migrations, create_engine, dispose_engine
+
+    class Model:
+        profile_id = "configured-test-model"
+        supports_tools = False
+
+        async def stream(self, **kwargs):
+            yield ModelChunk(text="收到。", done=True)
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    provider = IndependentMemoryProvider(tmp_path / "memory.db")
+    await provider.open()
+
+    async def emit(kind, payload):
+        return None
+
+    runs = RunController(
+        ConversationStore(engine),
+        Model(),
+        emit,
+        cognition=CognitionStore(engine),
+        memory=provider,
+        memory_write=True,
+        text_window_s=5.0,
+    )
+    try:
+        started = await runs.send(
+            conversation_id=None,
+            text="在吗",
+            memory_scope="group:999",
+        )
+        assert started.get("deferred") is not True
+    finally:
+        for run_id in list(runs._active):
+            await runs.cancel(run_id)
+        await provider.close()
+        await dispose_engine(engine)

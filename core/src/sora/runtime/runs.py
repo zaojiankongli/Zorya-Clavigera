@@ -1134,6 +1134,7 @@ class RunController:
             self._text_window_s > 0
             and deferred_batch is None
             and not media_assets
+            and not memory_scope.startswith("group:")
             and conversation_id is not None
             and conversation_id not in self._text_windows
             and self.active_run_for(conversation_id) is None
