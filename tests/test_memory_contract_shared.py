@@ -64,8 +64,10 @@ async def test_shared_contract_scenarios(memory: NativeMemoryProvider) -> None:
             )
             texts = [str(hit.item["narrative"]) for hit in result.hits]
             if query.get("expect_hit"):
-                assert any(
-                    query["expect"] in text for text in texts
-                ), f"{scenario['name']}: {texts}"
+                terms = query.get("expect_all") or [query["expect"]]
+                for term in terms:
+                    assert any(
+                        term in text for text in texts
+                    ), f"{scenario['name']}: {texts}"
             else:
                 assert not texts, f"{scenario['name']}: {texts}"

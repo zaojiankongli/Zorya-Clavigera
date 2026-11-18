@@ -198,6 +198,64 @@
           "expect": "日出"
         }
       ]
+    },
+    {
+      "name": "conflict_coexist",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "用户喜欢咖啡"
+          }
+        },
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "用户喜欢茶"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "fact",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "用户",
+            "predicate": "喜欢",
+            "object": "饮料",
+            "value": "咖啡"
+          },
+          "narrative": "用户喜欢咖啡",
+          "confidence": 0.5
+        },
+        {
+          "type": "fact",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "用户",
+            "predicate": "喜欢",
+            "object": "饮料",
+            "value": "茶"
+          },
+          "narrative": "用户喜欢茶",
+          "confidence": 0.5
+        }
+      ],
+      "queries": [
+        {
+          "text": "喜欢",
+          "scope": "private",
+          "expect_hit": true,
+          "expect_all": [
+            "咖啡",
+            "茶"
+          ]
+        }
+      ]
     }
   ]
 }
