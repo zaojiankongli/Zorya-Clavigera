@@ -306,10 +306,11 @@ class OneBotConfig:
         # 每一条消息都进入对话、进台账，而用户在设置页看到的仍是「开」。
         group_raw = pick("SORA_ONEBOT_GROUP_ENABLED")
         group_enabled = group_raw.lower() not in _FALSY_VALUES
+        allow_raw = os.environ.get(
+            "SORA_ONEBOT_GROUP_ALLOWLIST", ""
+        ) or pick("SORA_ONEBOT_GROUP_ALLOWLIST")
         allowlist = tuple(
-            part.strip()
-            for part in pick("SORA_ONEBOT_GROUP_ALLOWLIST").split(",")
-            if part.strip()
+            part.strip() for part in allow_raw.split(",") if part.strip()
         )
         for group_id in allowlist:
             if not group_id.isdigit():
