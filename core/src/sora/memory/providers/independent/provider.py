@@ -54,7 +54,17 @@ class IndependentMemoryProvider:
         return await self._require().add_event(event)
 
     async def remember(self, candidate: MemoryCandidate) -> str | None:
+        from sora.memory.salience import SalienceFactors, bucket, score
+
         self._validate(candidate)
+        factors = SalienceFactors(
+            user_emphasis=1.0,
+            arousal=1.0 if candidate.type == "emotion" else 0.0,
+            relationship=1.0 if candidate.type == "relationship" else 0.0,
+            commitment=1.0 if candidate.type == "plan" else 0.0,
+        )
+        if bucket(score(factors)) == "drop":
+            return None
         vector = None
         model_name = ""
         if self._embedding is not None:

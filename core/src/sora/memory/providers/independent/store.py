@@ -9,6 +9,7 @@ from typing import Any
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.memory.audit import stats as audit_stats
 from sora.memory.conflict import ConflictKind, classify
 from sora.memory.contract import (
     ForgetRequest,
@@ -20,6 +21,7 @@ from sora.memory.contract import (
 from sora.memory.forget import plan_decay
 from sora.memory.meta import record_quality
 from sora.memory.providers.independent.schema import ensure_memory_tables
+from sora.memory.retrieve import classify_intent, mmr, rerank
 from sora.memory.scope import (
     AccessEngine,
     MemoryScope,
@@ -583,10 +585,12 @@ class IndependentMemoryStore:
                 )
             scored = reranked
         scored.sort(key=lambda entry: entry[0], reverse=True)
-        return [
+        rows_out = [
             {"item": item, "score": score, "reasons": reasons}
-            for score, item, reasons in scored[: max(1, query.budget)]
+            for score, item, reasons in scored
         ]
+        ranked = rerank(rows_out, classify_intent(query.text))
+        return mmr(ranked, budget=max(1, query.budget))
 
     async def forget(self, request: ForgetRequest) -> int:
         conditions = ["1 = 1"]
@@ -696,28 +700,17 @@ class IndependentMemoryStore:
             traces = int(
                 (await conn.execute(text("SELECT COUNT(*) FROM memory_traces"))).scalar_one()
             )
-            by_scope = {
-                str(row[0]): int(row[1])
-                for row in (
-                    await conn.execute(
-                        text(
-                            "SELECT scope, COUNT(*) FROM memory_items "
-                            "WHERE state = 'active' GROUP BY scope"
-                        )
+            active_rows = (
+                await conn.execute(
+                    text(
+                        "SELECT scope, type, state FROM memory_items "
+                        "WHERE state = 'active'"
                     )
-                ).all()
-            }
-            by_type = {
-                str(row[0]): int(row[1])
-                for row in (
-                    await conn.execute(
-                        text(
-                            "SELECT type, COUNT(*) FROM memory_items "
-                            "WHERE state = 'active' GROUP BY type"
-                        )
-                    )
-                ).all()
-            }
+                )
+            ).mappings().all()
+            audit_report = audit_stats([dict(row) for row in active_rows], [])
+            by_scope = audit_report["by_scope"]
+            by_type = audit_report["by_type"]
         await record_quality(
             self,
             {
