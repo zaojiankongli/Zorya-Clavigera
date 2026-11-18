@@ -463,17 +463,20 @@ class IndependentMemoryStore:
                 )
             ).mappings().all()
             updates = plan_decay([dict(row) for row in rows], now)
-            for update in updates:
+            if updates:
                 await conn.execute(
                     text(
                         "UPDATE memory_items SET strength = :strength, "
                         "state = :state WHERE id = :id"
                     ),
-                    {
-                        "strength": update.strength,
-                        "state": update.state,
-                        "id": update.id,
-                    },
+                    [
+                        {
+                            "strength": update.strength,
+                            "state": update.state,
+                            "id": update.id,
+                        }
+                        for update in updates
+                    ],
                 )
         return {
             "updated": len(updates),

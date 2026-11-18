@@ -114,3 +114,12 @@ native 仍是字面包含，长句需要语义改写或分词后才能对齐。
 | independent | 4 | 4 | 0 | 0.0 |
 
 脚本：`evals/memory_scope_matrix_runtime.py`。
+
+## 50000 行压力（保留与清理）
+
+| 实现 | 行数 | 召回 SQL | 衰减 SQL | 召回命中 |
+| --- | --- | --- | --- | --- |
+| native | 50000 | 2 | 1 | 10 |
+| independent | 50000 | 2 | 2 | 10 |
+
+independent 的衰减原先逐条 UPDATE（50001 条 SQL），改为一次批量 UPDATE 后降到 2 条。脚本：`evals/memory_scale_pressure.py`。
