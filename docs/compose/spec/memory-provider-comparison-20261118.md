@@ -63,3 +63,19 @@ uv run --project core python evals/memory_long_horizon.py
 uv run --project core python evals/memory_quality_native.py
 uv run --project core python evals/memory_quality_independent.py
 ```
+
+## SQL 语句数对比（20 条事实、10 个查询）
+
+| 实现 | 每次召回平均 SQL 条数 |
+| --- | --- |
+| native | 3.0 |
+| independent | 2.0 |
+
+native 每次召回多一次 `episodes.list_open` 与一次 `memory_scope_map` 查询；independent 是一次记忆检索加一次检索痕迹写入。后续可以把这两次查询合并到主查询里。
+
+运行命令：
+
+```
+uv run --project core python evals/memory_sql_count_native.py
+uv run --project core python evals/memory_sql_count_independent.py
+```
