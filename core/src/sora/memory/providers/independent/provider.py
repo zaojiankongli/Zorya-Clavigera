@@ -23,7 +23,7 @@ from sora.memory.contract import (
 )
 from sora.memory.narrative import build_narrative
 from sora.memory.providers.independent.store import IndependentMemoryStore
-from sora.memory.social import person_from_candidate
+from sora.memory.social import participants_for_scope, person_from_candidate
 
 
 class IndependentMemoryProvider:
@@ -197,6 +197,13 @@ class IndependentMemoryProvider:
             await store.record_narrative(
                 record.theme, record.summary, list(record.item_ids)
             )
+            await store.record_shared_event(
+                title=draft.title,
+                summary=draft.summary,
+                participants=participants_for_scope(current_scope),
+                scope=current_scope,
+                occurred_at=now.isoformat(),
+            )
             await store.mark_consolidated(list(draft.event_ids))
             if item_id:
                 created += 1
@@ -207,6 +214,29 @@ class IndependentMemoryProvider:
             items_updated=0,
             skipped=skipped,
         )
+
+    async def maintain(self, now: datetime) -> dict[str, int]:
+        store = self._require()
+        retried = 0
+        for payload in await store.drain_short_term_candidates():
+            if await self.remember(MemoryCandidate(**payload)) is not None:
+                retried += 1
+        forgot = 0
+        for row in await store.pending_forgets():
+            await store.forget(ForgetRequest(ids=(str(row["item_id"]),)))
+            await store.mark_forget_done(str(row["id"]))
+            forgot += 1
+        consolidated = 0
+        for scope in await store.pending_consolidation_scopes():
+            report = await self.consolidate(scope, now)
+            consolidated += report.episodes_created
+        expired = await store.expire_short_term(now)
+        return {
+            "retried_short_term": retried,
+            "forgot": forgot,
+            "consolidated": consolidated,
+            "expired_short_term": expired,
+        }
 
     async def decay(self, now: datetime) -> dict[str, int]:
         result = await self._require().decay(now)

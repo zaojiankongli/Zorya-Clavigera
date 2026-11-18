@@ -1717,7 +1717,13 @@ async def assemble_runtime(
             "skipped": report.skipped,
         }
 
+    async def _memory_maintain_job(current: float) -> dict:
+        return await memory_provider.maintain(
+            datetime.fromtimestamp(current, UTC)
+        )
+
     _memory_jobs.register("memory.decay", 21600, _memory_decay_job)
+    _memory_jobs.register("memory.maintain", 3600, _memory_maintain_job)
     _memory_jobs.register("memory.consolidate", 3600, _memory_consolidate_job)
 
     async def _run_memory(now, memory):  # type: ignore[no-untyped-def]

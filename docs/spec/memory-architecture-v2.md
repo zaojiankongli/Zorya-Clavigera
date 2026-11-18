@@ -87,7 +87,7 @@ core/src/sora/memory/
 
 - `CoreContext.memory` 保存当前 provider；`app.py` 按 `SORA_MEMORY_PROVIDER` 构造并 `open()`。
 - `RunController` 的 `memory_inject` 把召回结果追加到提示词，`memory_write` 把回合事实镜像到 provider。
-- 生活循环的 `memory_maintenance` 生产者每六小时调用一次 `decay`。
+- 生活循环的 `memory_maintenance` 生产者注册三个幂等作业：`memory.decay`（六小时，归档到期记忆并清理过期短期条目）、`memory.consolidate`（一小时，全部作用域）、`memory.maintain`（一小时，重试短期缓冲里未写入的候选、处理遗忘队列、巩固有排队事件的作用域）。
 - IPC：`memory.provider_status`、`memory.search`、`memory.import`、`memory.forget` 都按当前 provider 分流。
 
 ## 9. 迁移与切换

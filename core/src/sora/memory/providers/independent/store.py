@@ -190,6 +190,67 @@ class IndependentMemoryStore:
             )
         return int(result.rowcount or 0)
 
+    async def drain_short_term_candidates(self) -> list[dict[str, Any]]:
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, payload FROM memory_short_term "
+                        "ORDER BY created_at"
+                    )
+                )
+            ).mappings().all()
+            if rows:
+                await conn.execute(
+                    text(
+                        "DELETE FROM memory_short_term WHERE id IN :ids"
+                    ).bindparams(bindparam("ids", expanding=True)),
+                    {"ids": [str(row["id"]) for row in rows]},
+                )
+        payloads: list[dict[str, Any]] = []
+        for row in rows:
+            payload = json.loads(str(row["payload"]))
+            if not isinstance(payload, dict):
+                raise ValueError(
+                    f"short-term payload is not an object: {row['id']}"
+                )
+            payloads.append(payload)
+        return payloads
+
+    async def pending_forgets(self) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, item_id, reason FROM memory_forget_queue "
+                        "WHERE status = 'pending' ORDER BY created_at"
+                    )
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def mark_forget_done(self, queue_id: str) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "UPDATE memory_forget_queue SET status = 'done' "
+                    "WHERE id = :id"
+                ),
+                {"id": queue_id},
+            )
+
+    async def pending_consolidation_scopes(self) -> list[str]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT DISTINCT scope FROM memory_consolidation_queue "
+                        "WHERE status = 'pending' ORDER BY scope"
+                    )
+                )
+            ).all()
+        return [str(row[0]) for row in rows]
+
     async def record_conflict(
         self, item_id: str, old_value: str, new_value: str, kind: str
     ) -> None:

@@ -13,6 +13,14 @@ class PersonRecord:
     notes: str = ""
 
 
+def participants_for_scope(scope: str) -> list[str]:
+    if scope.startswith("group:"):
+        return [scope.split(":", 1)[1]]
+    if scope == "private":
+        return ["用户", "早空"]
+    return [scope]
+
+
 def person_from_candidate(candidate: MemoryCandidate) -> PersonRecord | None:
     if candidate.type != "relationship":
         return None
