@@ -130,3 +130,10 @@ independent 的衰减原先逐条 UPDATE（50001 条 SQL），改为一次批量
 验证：写入「用户喜欢喝咖啡」与「用户每天跑步」，查询「我平时爱喝什么饮品」返回「用户喜欢喝咖啡」，`vector_recall` 为 true。脚本：`evals/memory_vector_recall.py`。
 
 50000 行压力下向量写入与检索尚未复测，下一步补。
+## 50000 行向量检索
+
+| 行数 | 向量条数 | 检索 SQL | 命中 |
+| --- | --- | --- | --- |
+| 50000 | 200 | 2 | 1 |
+
+脚本：`evals/memory_vector_pressure.py`。

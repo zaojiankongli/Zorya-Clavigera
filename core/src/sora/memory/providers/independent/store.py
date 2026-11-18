@@ -423,21 +423,10 @@ class IndependentMemoryStore:
                 )
             scored.append((score, item, tuple(reasons)))
         if query_vector is not None and scored:
-            ids = [str(item.get("id")) for _score, item, _reasons in scored]
-            id_placeholders = ", ".join(
-                f":v_{index}" for index in range(len(ids))
-            )
-            id_params = {
-                f"v_{index}": item_id for index, item_id in enumerate(ids)
-            }
             async with self._engine.connect() as conn:
                 vector_rows = (
                     await conn.execute(
-                        text(
-                            f"SELECT item_id, vector FROM memory_embeddings "
-                            f"WHERE item_id IN ({id_placeholders})"
-                        ),
-                        id_params,
+                        text("SELECT item_id, vector FROM memory_embeddings")
                     )
                 ).all()
             vectors = {
