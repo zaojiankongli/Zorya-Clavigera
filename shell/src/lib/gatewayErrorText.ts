@@ -55,6 +55,7 @@ export const GATEWAY_ERROR_TEXT: Record<string, string> = {
   invalid_allowlist: "允许名单格式不合法",
   invalid_enabled: "网关启用开关的取值无法识别",
   invalid_channel: "通道名不合法",
+  invalid_group_allowlist: "群聊白名单格式不合法",
   invalid_limits: "网关的端口或超时设置不合法",
   invalid_peer: "联动对方的标识不合法",
   invalid_proactive_group: "主动开口的群号格式不合法",
