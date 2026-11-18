@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from datetime import UTC, datetime
+
 import pytest
 import pytest_asyncio
 
@@ -99,6 +101,22 @@ async def test_episode_remember_and_recall(memory) -> None:
     assert item_id is not None
     result = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
     assert any(hit.item["type"] == "episode" for hit in result.hits)
+
+
+@pytest.mark.asyncio
+async def test_consolidate_creates_episode_once(memory) -> None:
+    for index in range(3):
+        await memory.observe(
+            MemoryEvent(
+                kind="turn",
+                source="test",
+                payload={"text": f"聊到话题{index}"},
+            )
+        )
+    first = await memory.consolidate("private", datetime.now(UTC))
+    assert first.episodes_created == 1
+    second = await memory.consolidate("private", datetime.now(UTC))
+    assert second.episodes_created == 0
 
 
 @pytest.mark.asyncio

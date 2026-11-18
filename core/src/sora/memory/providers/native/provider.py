@@ -176,7 +176,56 @@ class NativeMemoryProvider:
         return ForgetResult(removed=removed, mode="soft")
 
     async def consolidate(self, scope: str, now: datetime) -> ConsolidateReport:
-        return ConsolidateReport(episodes_created=0, items_updated=0, skipped=0)
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, content, recorded_at FROM evidence_events "
+                        "ORDER BY recorded_at DESC LIMIT 50"
+                    )
+                )
+            ).mappings().all()
+        if not rows:
+            return ConsolidateReport(episodes_created=0, items_updated=0, skipped=0)
+        latest = str(rows[0]["recorded_at"])
+        async with self._engine.connect() as conn:
+            existing = (
+                await conn.execute(
+                    text(
+                        "SELECT started_at FROM episodes "
+                        "WHERE status = 'active' ORDER BY started_at DESC LIMIT 1"
+                    )
+                )
+            ).scalar()
+        if existing is not None and str(existing) >= latest:
+            return ConsolidateReport(
+                episodes_created=0, items_updated=0, skipped=len(rows)
+            )
+        texts = [str(row["content"]) for row in reversed(rows)]
+        summary = " / ".join(texts)[:2000]
+        item_id = str(uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO episodes
+                        (id, title, summary, conversation_id, started_at, status,
+                         participants_json, activity_id, subjective_summary,
+                         closure_state)
+                    VALUES
+                        (:id, :title, '', NULL, :ts, 'active', '[]', NULL,
+                         :summary, 'open')
+                    """
+                ),
+                {
+                    "id": item_id,
+                    "title": texts[0][:60],
+                    "ts": datetime.now().astimezone().isoformat(),
+                    "summary": summary,
+                },
+            )
+        await self._write_scope(item_id, scope, "private")
+        return ConsolidateReport(episodes_created=1, items_updated=0, skipped=0)
 
     async def stats(self) -> MemoryStats:
         assertions = await self._cognition.list_active_assertions(limit=10000)
