@@ -168,6 +168,7 @@ SONGS_MIGRATION_ID = "0066_songs"
 TURN_ORIGIN_MIGRATION_ID = "0067_turn_origin"
 #: 记忆作用域映射：断言与记忆对象所属世界。
 MEMORY_SCOPE_MAP_MIGRATION_ID = "0068_memory_scope_map"
+MEMORY_SCOPE_DIMS_MIGRATION_ID = "0069_memory_scope_dims"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -243,6 +244,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     SONGS_MIGRATION_ID,
     TURN_ORIGIN_MIGRATION_ID,
     MEMORY_SCOPE_MAP_MIGRATION_ID,
+    MEMORY_SCOPE_DIMS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -743,6 +745,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (SONGS_MIGRATION_ID, _apply_0066_songs),
         (TURN_ORIGIN_MIGRATION_ID, _apply_0067_turn_origin),
         (MEMORY_SCOPE_MAP_MIGRATION_ID, _apply_0068_memory_scope_map),
+        (MEMORY_SCOPE_DIMS_MIGRATION_ID, _apply_0069_memory_scope_dims),
     )
 
 
@@ -3380,6 +3383,24 @@ async def ensure_memory_scope_map(conn) -> None:  # type: ignore[no-untyped-def]
 
 async def _apply_0068_memory_scope_map(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_memory_scope_map(conn)
+
+
+async def _apply_0069_memory_scope_dims(conn) -> None:  # type: ignore[no-untyped-def]
+    """十维作用域列：写入与判定读同一份标签（11.12）。"""
+
+    for column, decl in (
+        ("owner", "TEXT NOT NULL DEFAULT 'user'"),
+        ("subject", "TEXT NOT NULL DEFAULT 'user'"),
+        ("audience_json", "TEXT NOT NULL DEFAULT '[]'"),
+        ("context", "TEXT NOT NULL DEFAULT 'private'"),
+        ("relation", "TEXT NOT NULL DEFAULT 'familiar'"),
+        ("sensitivity", "TEXT NOT NULL DEFAULT 'normal'"),
+        ("inference", "TEXT NOT NULL DEFAULT 'direct'"),
+        ("retention", "TEXT NOT NULL DEFAULT 'long'"),
+        ("role", "TEXT NOT NULL DEFAULT 'friend'"),
+        ("device", "TEXT NOT NULL DEFAULT 'desktop'"),
+    ):
+        await _ensure_column(conn, "memory_scope_map", column, decl)
 
 async def _apply_0051_assertion_revision(conn) -> None:  # type: ignore[no-untyped-def]
     """Per-fact revision so a cached vector can be judged against its source (11.4).

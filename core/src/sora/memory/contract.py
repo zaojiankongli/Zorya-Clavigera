@@ -4,6 +4,8 @@ from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Protocol, runtime_checkable
 
+from sora.memory.scope import AccessContext, MemoryScope
+
 MEMORY_CONTRACT_VERSION = "1.0"
 
 MEMORY_TYPES: tuple[str, ...] = (
@@ -53,6 +55,7 @@ class MemoryCandidate:
     confidence: float = 1.0
     strength: float = 1.0
     decay_profile: str = "default"
+    scope_tags: MemoryScope | None = None
     extra: dict[str, Any] = field(default_factory=dict)
 
 
@@ -66,6 +69,7 @@ class MemoryQuery:
     privacy_allow: tuple[str, ...] = ("public", "private", "sensitive")
     budget: int = 8
     diversity: int = 1
+    access: AccessContext | None = None
 
 
 @dataclass(frozen=True, slots=True)

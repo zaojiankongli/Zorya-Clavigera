@@ -5828,7 +5828,7 @@ STALE CLAIMS (1):
 新增 `0054_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
 她的半截稿要能被忘掉（P-42），读面得知道它来自哪一步。
 
-当前迁移计划包含 **67 个迁移项**（本节即当前计数的声明处，迁移清单
+当前迁移计划包含 **68 个迁移项**（本节即当前计数的声明处，迁移清单
 以补丁同步进 MIGRATION_IDS + 顺序注册表）。66 migrations in the plan。
 （2026-10-22：0055_diary 把计数从 53 推到 54；补上它的同时，`MIGRATION_IDS`
 与 `_numbered_migrations` **两份声明都要改**——只改后者会让老库拒开，

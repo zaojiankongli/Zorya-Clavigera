@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import json
 from datetime import datetime
 from uuid import uuid4
 
@@ -19,6 +20,12 @@ from sora.memory.contract import (
     MemoryResult,
     MemoryStats,
 )
+from sora.memory.scope import (
+    AccessEngine,
+    MemoryScope,
+    Projection,
+    scope_from_short,
+)
 from sora.store.db import ensure_memory_scope_map
 
 
@@ -28,6 +35,8 @@ class NativeMemoryProvider:
         self._cognition = CognitionStore(engine)
         self._episodes = EpisodeStore(engine)
         self._clock = clock
+        self._access = AccessEngine()
+        self._projection = Projection()
 
     async def open(self) -> None:
         async with self._engine.begin() as conn:
@@ -77,7 +86,9 @@ class NativeMemoryProvider:
                         "summary": candidate.narrative,
                     },
                 )
-            await self._write_scope(item_id, candidate.scope, candidate.privacy)
+            await self._write_scope(
+                item_id, candidate.scope, candidate.privacy, candidate.scope_tags
+            )
             return item_id
         if candidate.type not in {
             "fact",
@@ -98,7 +109,9 @@ class NativeMemoryProvider:
         )
         if assertion is None:
             return None
-        await self._write_scope(assertion.id, candidate.scope, candidate.privacy)
+        await self._write_scope(
+            assertion.id, candidate.scope, candidate.privacy, candidate.scope_tags
+        )
         return assertion.id
 
     async def recall(self, query: MemoryQuery) -> MemoryResult:
@@ -108,7 +121,10 @@ class NativeMemoryProvider:
                 await conn.execute(
                     text(
                         "SELECT a.id, a.subject, a.predicate, a.object, "
-                        "a.source_evidence_id, m.scope, m.privacy "
+                        "a.source_evidence_id, m.scope, m.privacy, "
+                        "m.owner, m.subject AS scope_subject, m.audience_json, "
+                        "m.context, m.relation, m.sensitivity, m.inference, "
+                        "m.retention, m.role, m.device "
                         "FROM assertions a "
                         "LEFT JOIN memory_scope_map m ON m.item_id = a.id "
                         "WHERE a.status = 'active' "
@@ -120,7 +136,10 @@ class NativeMemoryProvider:
                 await conn.execute(
                     text(
                         "SELECT e.id, e.title, e.subjective_summary, "
-                        "m.scope, m.privacy "
+                        "m.scope, m.privacy, "
+                        "m.owner, m.subject AS scope_subject, m.audience_json, "
+                        "m.context, m.relation, m.sensitivity, m.inference, "
+                        "m.retention, m.role, m.device "
                         "FROM episodes e "
                         "LEFT JOIN memory_scope_map m ON m.item_id = e.id "
                         "WHERE e.status = 'active' "
@@ -140,6 +159,14 @@ class NativeMemoryProvider:
                 continue
             if privacy not in query.privacy_allow:
                 continue
+            narrative = display
+            if query.access is not None:
+                decision = self._access.decide(
+                    self._scope_from_row(row), query.access
+                )
+                if decision.decision in {"deny", "ignorance"}:
+                    continue
+                narrative = self._projection.render(decision, narrative)
             hits.append(
                 MemoryHit(
                     item={
@@ -147,7 +174,7 @@ class NativeMemoryProvider:
                         "type": "fact",
                         "scope": scope,
                         "privacy": privacy,
-                        "narrative": display,
+                        "narrative": narrative,
                         "source": row["source_evidence_id"] or "",
                     },
                     score=1.0 / (rank + 1),
@@ -166,6 +193,14 @@ class NativeMemoryProvider:
                 continue
             if privacy not in query.privacy_allow:
                 continue
+            narrative = summary or title
+            if query.access is not None:
+                decision = self._access.decide(
+                    self._scope_from_row(row), query.access
+                )
+                if decision.decision in {"deny", "ignorance"}:
+                    continue
+                narrative = self._projection.render(decision, narrative)
             hits.append(
                 MemoryHit(
                     item={
@@ -173,7 +208,7 @@ class NativeMemoryProvider:
                         "type": "episode",
                         "scope": scope,
                         "privacy": privacy,
-                        "narrative": summary or title,
+                        "narrative": narrative,
                         "source": "",
                     },
                     score=0.5,
@@ -319,14 +354,26 @@ class NativeMemoryProvider:
             return False
         return True
 
-    async def _write_scope(self, item_id: str, scope: str, privacy: str) -> None:
+    async def _write_scope(
+        self,
+        item_id: str,
+        scope: str,
+        privacy: str,
+        tags: MemoryScope | None = None,
+    ) -> None:
+        memory_scope = tags if tags is not None else scope_from_short(scope)
         async with self._engine.begin() as conn:
             await conn.execute(
                 text(
                     """
                     INSERT OR REPLACE INTO memory_scope_map
-                        (item_id, scope, privacy, created_at)
-                    VALUES (:item_id, :scope, :privacy, :created_at)
+                        (item_id, scope, privacy, created_at, owner, subject,
+                         audience_json, context, relation, sensitivity,
+                         inference, retention, role, device)
+                    VALUES
+                        (:item_id, :scope, :privacy, :created_at, :owner,
+                         :subject, :audience_json, :context, :relation,
+                         :sensitivity, :inference, :retention, :role, :device)
                     """
                 ),
                 {
@@ -334,8 +381,41 @@ class NativeMemoryProvider:
                     "scope": scope,
                     "privacy": privacy,
                     "created_at": datetime.now().astimezone().isoformat(),
+                    "owner": memory_scope.owner,
+                    "subject": memory_scope.subject,
+                    "audience_json": json.dumps(
+                        list(memory_scope.audience), ensure_ascii=False
+                    ),
+                    "context": memory_scope.context,
+                    "relation": memory_scope.relation,
+                    "sensitivity": memory_scope.sensitivity,
+                    "inference": memory_scope.inference,
+                    "retention": memory_scope.retention,
+                    "role": memory_scope.role,
+                    "device": memory_scope.device,
                 },
             )
+
+    @staticmethod
+    def _scope_from_row(row) -> MemoryScope:  # type: ignore[no-untyped-def]
+        try:
+            audience = tuple(json.loads(str(row["audience_json"] or "[]")))
+        except (TypeError, ValueError):
+            audience = ()
+        if not audience:
+            audience = ("private",)
+        return MemoryScope(
+            owner=str(row["owner"] or "user"),
+            subject=str(row["scope_subject"] or "user"),
+            audience=audience,
+            context=str(row["context"] or "private"),
+            relation=str(row["relation"] or "familiar"),
+            sensitivity=str(row["sensitivity"] or "normal"),
+            inference=str(row["inference"] or "direct"),
+            retention=str(row["retention"] or "long"),
+            role=str(row["role"] or "friend"),
+            device=str(row["device"] or "desktop"),
+        )
 
     async def _load_scope(self, item_ids: list[str]) -> dict[str, tuple[str, str]]:
         if not item_ids:
