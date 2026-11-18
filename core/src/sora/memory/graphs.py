@@ -31,6 +31,8 @@ def _graphs_from_rows(rows) -> Graphs:  # type: ignore[no-untyped-def]
         spread[item_id] = {
             "context": str(row["context"] or "private"),
             "audience": audience,
+            "sensitivity": str(row["sensitivity"] or "normal"),
+            "role": str(row["role"] or "friend"),
         }
     return {
         "ownership": ownership,
@@ -46,7 +48,7 @@ async def build_native_graphs(engine: AsyncEngine) -> Graphs:
             await conn.execute(
                 text(
                     "SELECT item_id, owner, subject, audience_json, context, "
-                    "relation FROM memory_scope_map"
+                    "relation, sensitivity, role FROM memory_scope_map"
                 )
             )
         ).mappings().all()
@@ -86,6 +88,8 @@ async def build_independent_graphs(db_path: str | Path) -> Graphs:
                 ),
                 "context": str(tags.get("context") or "private"),
                 "relation": str(tags.get("relation") or "familiar"),
+                "sensitivity": str(tags.get("sensitivity") or "normal"),
+                "role": str(tags.get("role") or "friend"),
             }
         )
     return _graphs_from_rows(converted)
