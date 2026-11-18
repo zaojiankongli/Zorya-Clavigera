@@ -38,6 +38,14 @@ async def run(state_db: Path, workdir: Path) -> dict:
         "forward_imported": forward["imported"],
         "backward_imported": backward["imported"],
         "merged_by_conflict_rules": len(records) - len(back_records),
+        "forward_details": [
+            f"{record['type']}|{record['claim'].get('subject')}|{record['claim'].get('predicate')}|{record['claim'].get('value')}"
+            for record in records
+        ],
+        "backward_details": [
+            f"{record['type']}|{record['claim'].get('subject')}|{record['claim'].get('predicate')}|{record['claim'].get('value')}"
+            for record in back_records
+        ],
     }
 
 
