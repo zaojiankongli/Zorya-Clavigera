@@ -71,9 +71,12 @@ class IndependentMemoryProvider:
             vector = await self._embedding.embed(candidate.narrative)
             settings = getattr(self._embedding, "_settings", {})
             model_name = str(settings.get("model") or type(self._embedding).__name__)
+        short_id = await self._require().add_short_term(candidate)
         item_id = await self._require().upsert_item(
             candidate, vector=vector, model_name=model_name
         )
+        if item_id is not None:
+            await self._require().delete_short_term(short_id)
         person = person_from_candidate(candidate)
         if item_id is not None and person is not None:
             await self._require().remember_person(
@@ -159,7 +162,9 @@ class IndependentMemoryProvider:
         )
 
     async def decay(self, now: datetime) -> dict[str, int]:
-        return await self._require().decay(now)
+        result = await self._require().decay(now)
+        result["expired_short_term"] = await self._require().expire_short_term(now)
+        return result
 
     async def stats(self) -> MemoryStats:
         return await self._require().stats()

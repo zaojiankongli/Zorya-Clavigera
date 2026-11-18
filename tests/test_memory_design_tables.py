@@ -113,3 +113,34 @@ async def test_consolidate_writes_narrative(provider) -> None:
     report = await provider.consolidate("private", __import__("datetime").datetime.now(__import__("datetime").UTC))
     assert report.episodes_created == 1
     assert await _count(provider, "memory_narratives") >= 1
+
+@pytest.mark.asyncio
+async def test_short_term_buffer_and_consolidation_queue(provider) -> None:
+    from sora.memory.contract import MemoryEvent
+
+    await _remember(provider, "咖啡", 0.9)
+    assert await _count(provider, "memory_short_term") == 0
+
+    for index in range(2):
+        await provider.observe(
+            MemoryEvent(
+                kind="turn",
+                source="test",
+                payload={"text": f"一起散步{index}"},
+            )
+        )
+    assert await _count(provider, "memory_consolidation_queue") == 2
+
+    await provider.consolidate("private", __import__("datetime").datetime.now(__import__("datetime").UTC))
+    async with provider._engine.connect() as conn:
+        done = int(
+            (
+                await conn.execute(
+                    text(
+                        "SELECT COUNT(*) FROM memory_consolidation_queue "
+                        "WHERE status = 'done'"
+                    )
+                )
+            ).scalar_one()
+        )
+    assert done == 2

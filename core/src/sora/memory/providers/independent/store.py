@@ -3,7 +3,7 @@ from __future__ import annotations
 import json
 import math
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -128,7 +128,67 @@ class IndependentMemoryStore:
                     "payload": json.dumps(event.payload, ensure_ascii=False),
                 },
             )
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_consolidation_queue "
+                    "(id, scope, event_id, created_at, updated_at) "
+                    "VALUES (:id, :scope, :event_id, :ts, :ts)"
+                ),
+                {
+                    "id": str(uuid.uuid4()),
+                    "scope": event.scope,
+                    "event_id": eid,
+                    "ts": _utc_now(),
+                },
+            )
         return eid
+
+    async def add_short_term(self, candidate: MemoryCandidate) -> str:
+        short_id = str(uuid.uuid4())
+        now = datetime.now(UTC)
+        expires = (now + timedelta(seconds=1800)).isoformat()
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_short_term "
+                    "(id, scope, payload, created_at, expires_at) "
+                    "VALUES (:id, :scope, :payload, :created_at, :expires_at)"
+                ),
+                {
+                    "id": short_id,
+                    "scope": candidate.scope,
+                    "payload": json.dumps(
+                        {
+                            "type": candidate.type,
+                            "scope": candidate.scope,
+                            "privacy": candidate.privacy,
+                            "claim": candidate.claim,
+                            "narrative": candidate.narrative,
+                            "source": candidate.source,
+                            "confidence": candidate.confidence,
+                        },
+                        ensure_ascii=False,
+                    ),
+                    "created_at": now.isoformat(),
+                    "expires_at": expires,
+                },
+            )
+        return short_id
+
+    async def delete_short_term(self, short_id: str) -> None:
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text("DELETE FROM memory_short_term WHERE id = :id"),
+                {"id": short_id},
+            )
+
+    async def expire_short_term(self, now: datetime) -> int:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text("DELETE FROM memory_short_term WHERE expires_at <= :now"),
+                {"now": now.isoformat()},
+            )
+        return int(result.rowcount or 0)
 
     async def record_conflict(
         self, item_id: str, old_value: str, new_value: str, kind: str
@@ -777,3 +837,11 @@ class IndependentMemoryStore:
                     text("UPDATE memory_events SET consolidated = 1 WHERE id = :id"),
                     {"id": event_id},
                 )
+            await conn.execute(
+                text(
+                    "UPDATE memory_consolidation_queue "
+                    "SET status = 'done', updated_at = :ts "
+                    "WHERE event_id = :event_id"
+                ),
+                [{"event_id": event_id, "ts": _utc_now()} for event_id in event_ids],
+            )
