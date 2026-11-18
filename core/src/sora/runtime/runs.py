@@ -1889,7 +1889,7 @@ class RunController:
             with timing.measure("prompt.nickname"):
                 nickname = await self._cognition.prompt_nickname(nickname)
         system = assemble_system_prompt(
-            nickname=nickname if turn_origin != GROUP_CHATTER_MARKER else None,
+            nickname=None,
             offline=offline,
             profile_id=self._persona_profile_id,
             persona_registry=self._persona_registry,
@@ -1901,6 +1901,19 @@ class RunController:
                 audience_scope=(
                     "public" if turn_origin == GROUP_CHATTER_MARKER else None
                 ),
+            )
+        if nickname and turn_origin != GROUP_CHATTER_MARKER:
+            prompt_items.append(
+                ContextItem(
+                    item_id="human.nickname",
+                    kind="address",
+                    content=f"对方希望你称呼她为「{nickname}」。",
+                    source_ref="nickname",
+                    section="human",
+                    instruction_class="memory_fact",
+                    priority=1_000_000,
+                    required=True,
+                )
             )
         with timing.measure("context.preselection"):
             preselected = self._context_builder.build(system, prompt_items)

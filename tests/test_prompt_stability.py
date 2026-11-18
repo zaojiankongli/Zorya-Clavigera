@@ -263,14 +263,11 @@ async def test_nickname_change_is_an_enumerated_invalidation_event(
     assert await cog.prompt_nickname(None) == "小策", (
         "correction did not outrank the earlier name"
     )
-    base_first = assemble_system_prompt(nickname="阿策", offline=True)
-    base_second = assemble_system_prompt(nickname="小策", offline=True)
-    assert first.startswith(base_first)
-    assert second.startswith(base_second)
-    assert "对方的称呼：「阿策」" not in second, "stale nickname survived the correction"
-    # Divergence starts at the nickname line (second-to-last of the base):
-    # every byte of the static identity layer before it is shared.
-    assert base_first.splitlines()[:-2] == base_second.splitlines()[:-2]
+    base = assemble_system_prompt(nickname=None, offline=True)
+    assert first.startswith(base)
+    assert second.startswith(base)
+    assert "小策" in second
+    assert "阿策" not in second, "stale nickname survived the correction"
 
 
 def test_offline_flip_changes_only_the_mode_line() -> None:
@@ -515,7 +512,7 @@ async def test_the_digest_is_content_free(
     assert len(str(entry["prefix_digest"])) == 64
 
 
-async def test_a_prefix_change_is_visible_in_the_window(
+async def test_nickname_change_keeps_the_prefix_digest_stable(
     store: Any, cog: CognitionStore
 ) -> None:
     """The enumerated invalidation event must show up as a different digest.
@@ -554,7 +551,5 @@ async def test_a_prefix_change_is_visible_in_the_window(
         entry["prefix_digest"] for entry in snaps["turns"]
     ]
     assert len(digests) == 2
-    # The two turns genuinely disagree: the invalidation is VISIBLE, not averaged away.
-    assert digests[0] != digests[1], (
-        "the window reports one digest across a nickname change; the evidence is lying"
-    )
+    # 昵称在上下文条目里，稳定前缀不随它变化。
+    assert digests[0] == digests[1]
