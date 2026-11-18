@@ -113,7 +113,7 @@ uv run python scripts/doc_claims.py
 uv run python scripts/eval_all.py
 ```
 
-2026-11-18 的全量结果：`../tests` 一次跑完 **5299 passed, 9 skipped**；`eval_all.py` **13 passed / 0 failed / 850 cases**，`EVAL_ALL_OK`；`doc_claims.py` 输出 `DOC_CLAIMS_OK`。
+2026-11-18 的全量结果：`../tests` 一次跑完 **5314 passed, 9 skipped**；`eval_all.py` **13 passed / 0 failed / 850 cases**，`EVAL_ALL_OK`；`doc_claims.py` 输出 `DOC_CLAIMS_OK`。
 
 真实对话的主观质量：`scripts/eval_memory_subjective.py` 用本机配置的 `agnes-3.0-flash` 跑三个场景（新会话里靠记忆回答事实、称呼纠正后使用最新称呼、抑制后不再提），**3/3 通过**；`eval_all.py --only c1-memory-subjective-provider --include-provider` 输出 `3 passed, 0 failed`。
 
