@@ -234,6 +234,38 @@ class NativeMemoryProvider:
         await self._write_scope(item_id, scope, "private")
         return ConsolidateReport(episodes_created=1, items_updated=0, skipped=0)
 
+    async def decay(self, now: datetime) -> dict[str, int]:
+        from sora.memory.forget import retention_days
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT item_id, privacy, created_at FROM memory_scope_map"
+                    )
+                )
+            ).mappings().all()
+        removed = 0
+        for row in rows:
+            try:
+                created = datetime.fromisoformat(str(row["created_at"]))
+            except ValueError:
+                continue
+            age_days = max(
+                0.0, (now - created).total_seconds() / 86400.0
+            )
+            if age_days < retention_days(str(row["privacy"])):
+                continue
+            item_id = str(row["item_id"])
+            if await self._cognition.forget_assertion(item_id):
+                async with self._engine.begin() as conn:
+                    await conn.execute(
+                        text("DELETE FROM memory_scope_map WHERE item_id = :id"),
+                        {"id": item_id},
+                    )
+                removed += 1
+        return {"updated": removed, "archived": removed}
+
     async def stats(self) -> MemoryStats:
         assertions = await self._cognition.list_active_assertions(limit=10000)
         scope_map = await self._load_scope([assertion.id for assertion in assertions])

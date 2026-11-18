@@ -4,6 +4,7 @@ from datetime import UTC, datetime
 
 import pytest
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.memory.contract import (
     ForgetRequest,
@@ -101,6 +102,26 @@ async def test_episode_remember_and_recall(memory) -> None:
     assert item_id is not None
     result = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
     assert any(hit.item["type"] == "episode" for hit in result.hits)
+
+
+@pytest.mark.asyncio
+async def test_decay_forgets_expired_items(memory) -> None:
+    item_id = await _remember(memory, "用户喜欢喝咖啡", "咖啡")
+    assert item_id is not None
+    async with memory._engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE memory_scope_map SET created_at = :ts WHERE item_id = :id"
+            ),
+            {
+                "id": item_id,
+                "ts": datetime(2024, 1, 1, tzinfo=UTC).isoformat(),
+            },
+        )
+    report = await memory.decay(datetime.now(UTC))
+    assert report["archived"] >= 1
+    hits = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
+    assert not hits.hits
 
 
 @pytest.mark.asyncio
