@@ -7,6 +7,7 @@ import pytest_asyncio
 
 from sora.application.conversation import ConversationStore
 from sora.cognition.store import CognitionStore
+from sora.memory.contract import MemoryQuery
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
 from sora.ports.model import ModelChunk
 from sora.runtime.runs import RunController
@@ -69,7 +70,7 @@ async def test_user_turn_is_mirrored_to_provider(setup) -> None:
     stats = await provider.stats()
     assert stats.items >= 1
     result = await provider.recall(
-        __import__("sora.memory.contract", fromlist=["MemoryQuery"]).MemoryQuery(
+        MemoryQuery(
             text="咖啡", scope="private"
         )
     )

@@ -48,7 +48,7 @@ async def _count(provider: IndependentMemoryProvider, table: str) -> int:
 async def test_maintenance_processes_the_forget_queue(provider) -> None:
     item_id = await provider.remember(_candidate())
     assert item_id is not None
-    await provider._store.queue_forget(item_id, "用户要求忘记")
+    await provider.queue_forget(item_id, "用户要求忘记")
 
     report = await provider.maintain(datetime.now(UTC))
 

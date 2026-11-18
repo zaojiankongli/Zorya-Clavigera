@@ -114,7 +114,16 @@ async def test_conflict_people_quality_and_forget_queue(provider) -> None:
     assert [tuple(row) for row in people] == [("一起看日出", "约定")]
 
     await provider.stats()
-    assert await _count(provider, "memory_quality_metrics") >= 1
+    async with provider._engine.connect() as conn:
+        metrics = {
+            str(row[0]): float(row[1])
+            for row in (
+                await conn.execute(
+                    text("SELECT metric, value FROM memory_quality_metrics")
+                )
+            ).all()
+        }
+    assert metrics.get("items") == 2.0
 
     await provider.queue_forget("item-x", "test")
     assert await _count(provider, "memory_forget_queue") == 1
@@ -133,7 +142,15 @@ async def test_consolidate_writes_narrative(provider) -> None:
         )
     report = await provider.consolidate("private", _now())
     assert report.episodes_created == 1
-    assert await _count(provider, "memory_narratives") >= 1
+    async with provider._engine.connect() as conn:
+        narratives = (
+            await conn.execute(
+                text("SELECT theme, summary FROM memory_narratives")
+            )
+        ).all()
+    assert len(narratives) == 1
+    assert narratives[0][0] == "private"
+    assert "一起散步" in narratives[0][1]
 
 @pytest.mark.asyncio
 async def test_short_term_buffer_and_consolidation_queue(provider) -> None:
