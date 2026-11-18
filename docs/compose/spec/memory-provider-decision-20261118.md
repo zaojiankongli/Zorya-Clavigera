@@ -26,7 +26,7 @@ native 的集成成本最低，已经通过真实核心启动、CoreContext 契�
 1. 把 independent 的包迁入主分支，build_memory_provider 支持独立数据库路径。
 2. 用共享契约与质量数据集复跑两套。
 3. 真实长句与多轮对话下比较，再决定是否切换默认值。
-4. 切换前补数据导出与导入，避免用户记忆丢在旧 provider 里。
+4. 数据导出与导入已实现（memory/transfer.py）：native 的活动断言与情节可导出为记录，由 independent 导入；切换前跑一次导出与导入校验。
 
 ## 真实启动验证
 
