@@ -93,7 +93,7 @@ uv run --project core python evals/memory_sql_count_independent.py
 
 独立实现补了中文 bigram 回退：当查询不是字面包含时，若与记忆共享至少两个中文二元组且覆盖查询二元组的一半以上，视为相关。长句「用户喜欢喝什么咖啡」可以召回「用户喜欢喝咖啡」，短查询「食物0」仍然只命中对应条目。
 
-native 仍是字面包含，长句需要语义改写或分词后才能对齐。
+native 也补了同样的中文 bigram 回退（`_matches`），两套实现的长句召回行为一致；语义改写仍需要 embedding。
 
 ## 多轮对话（10 轮）
 

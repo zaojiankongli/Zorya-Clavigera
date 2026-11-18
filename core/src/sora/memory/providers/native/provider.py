@@ -29,6 +29,25 @@ from sora.memory.scope import (
 from sora.store.db import ensure_memory_scope_map
 
 
+def _chinese_bigrams(value: str) -> set[str]:
+    characters = [ch for ch in value if "\u4e00" <= ch <= "\u9fff"]
+    return {
+        characters[index] + characters[index + 1]
+        for index in range(len(characters) - 1)
+    }
+
+
+def _matches(needle: str, haystack: str) -> bool:
+    if not needle:
+        return True
+    if needle in haystack:
+        return True
+    query_bigrams = _chinese_bigrams(needle)
+    item_bigrams = _chinese_bigrams(haystack)
+    shared = query_bigrams & item_bigrams
+    return len(shared) >= 2 and len(shared) / max(1, len(query_bigrams)) >= 0.5
+
+
 class NativeMemoryProvider:
     def __init__(self, engine: AsyncEngine, clock=None) -> None:
         self._engine = engine
@@ -151,7 +170,7 @@ class NativeMemoryProvider:
         hits: list[MemoryHit] = []
         for rank, row in enumerate(rows):
             display = f"{row['subject']}:{row['predicate']}={row['object']}"
-            if needle and needle not in display:
+            if not _matches(needle, display):
                 continue
             scope = str(row["scope"] or "private")
             privacy = str(row["privacy"] or "private")
@@ -185,7 +204,7 @@ class NativeMemoryProvider:
         for row in episode_rows:
             title = str(row["title"] or "")
             summary = str(row["subjective_summary"] or "")
-            if needle and needle not in title and needle not in summary:
+            if not _matches(needle, title) and not _matches(needle, summary):
                 continue
             scope = str(row["scope"] or "private")
             privacy = str(row["privacy"] or "private")
