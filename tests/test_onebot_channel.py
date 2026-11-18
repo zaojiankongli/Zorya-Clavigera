@@ -2491,6 +2491,25 @@ def test_a_connection_from_another_host_is_refused_even_with_the_token() -> None
     ) is False, "拿不到来源的连接按非本机处理"
 
 
+def test_group_allowlist_is_parsed_and_validated() -> None:
+    base = {"SORA_ONEBOT_ENABLED": "1", "SORA_ONEBOT_TOKEN": "t" * 32}
+    allowed = OneBotConfig.from_env(
+        environ={**base, "SORA_ONEBOT_GROUP_ALLOWLIST": "1072103618"}
+    )
+    assert allowed.group_allowlist == ("1072103618",)
+    assert allowed.error is None
+
+    two = OneBotConfig.from_env(
+        environ={**base, "SORA_ONEBOT_GROUP_ALLOWLIST": "1072103618, 123456"}
+    )
+    assert two.group_allowlist == ("1072103618", "123456")
+
+    bad = OneBotConfig.from_env(
+        environ={**base, "SORA_ONEBOT_GROUP_ALLOWLIST": "1072103618,room"}
+    )
+    assert bad.error == "invalid_group_allowlist"
+
+
 
 
 

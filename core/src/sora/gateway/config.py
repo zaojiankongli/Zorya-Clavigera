@@ -244,6 +244,8 @@ class OneBotConfig:
     allowed_senders: tuple[str, ...] = ()
     #: 群聊总开关：关掉后群里任何消息（含 @ 她）都不进入对话；默认开。
     group_enabled: bool = True
+    #: 群聊白名单：非空时只处理这些群号，其余群的任何事件都不进入 Core。
+    group_allowlist: tuple[str, ...] = ()
     #: 群里没 @ 到她（self_id）的事件只计数、不进 Core；默认开。
     group_require_at: bool = True
     #: 她主动开口时把那句话发给最近一次私聊的 QQ 号；默认关。
@@ -304,6 +306,14 @@ class OneBotConfig:
         # 每一条消息都进入对话、进台账，而用户在设置页看到的仍是「开」。
         group_raw = pick("SORA_ONEBOT_GROUP_ENABLED")
         group_enabled = group_raw.lower() not in _FALSY_VALUES
+        allowlist = tuple(
+            part.strip()
+            for part in pick("SORA_ONEBOT_GROUP_ALLOWLIST").split(",")
+            if part.strip()
+        )
+        for group_id in allowlist:
+            if not group_id.isdigit():
+                return cls(enabled=True, error="invalid_group_allowlist")
         at_raw = pick("SORA_ONEBOT_GROUP_REQUIRE_AT")
         group_require_at = at_raw.lower() not in _FALSY_VALUES
         chatter = pick("SORA_ONEBOT_GROUP_CHATTER").lower() in _TRUTHY_VALUES
@@ -350,6 +360,7 @@ class OneBotConfig:
             account_id=account_id,
             allowed_senders=senders,
             group_enabled=group_enabled,
+            group_allowlist=allowlist,
             group_require_at=group_require_at,
             group_chatter=chatter,
             group_chatter_level=chatter_level,

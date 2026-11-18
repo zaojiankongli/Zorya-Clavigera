@@ -37,6 +37,7 @@ def _config() -> SimpleNamespace:
         allowed_senders=frozenset(),
         group_require_at=True,
         group_enabled=True,
+        group_allowlist=(),
         group_wake_words=(),
         token="",
         proactive=False,
@@ -88,3 +89,18 @@ async def test_noise_from_the_group_does_not_land_in_the_pool() -> None:
 
     assert gateway.audience.stats(now=1000.0)["held"] == 0
     assert adapter.group_unmentioned == 1
+
+@pytest.mark.asyncio
+async def test_a_group_outside_the_allowlist_is_dropped() -> None:
+    gateway = _FakeGateway()
+    config = _config()
+    config.group_allowlist = ("1072103618",)
+    adapter = OneBotAdapter(gateway, config)
+    ws = _FakeWS()
+    adapter._session_self[ws] = "self-1"
+
+    await adapter._dispatch(ws, _inbound("今天吃什么"))
+
+    assert gateway.submits == []
+    assert adapter.group_not_allowlisted_messages == 1
+    assert adapter.group_unmentioned == 0

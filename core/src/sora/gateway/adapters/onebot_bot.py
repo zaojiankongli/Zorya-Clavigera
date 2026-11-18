@@ -102,6 +102,7 @@ class OneBotAdapter:
         self.api_errors = 0
         self.group_unmentioned = 0
         self.group_disabled_messages = 0
+        self.group_not_allowlisted_messages = 0
         self.proactive_sent = 0
         self.proactive_group_sent = 0
         self.proactive_skipped = 0
@@ -174,6 +175,7 @@ class OneBotAdapter:
             "api_errors": self.api_errors,
             "group_unmentioned": self.group_unmentioned,
             "group_disabled_messages": self.group_disabled_messages,
+            "group_not_allowlisted_messages": self.group_not_allowlisted_messages,
             "proactive_sent": self.proactive_sent,
             "proactive_group_sent": self.proactive_group_sent,
             "proactive_skipped": self.proactive_skipped,
@@ -653,6 +655,15 @@ class OneBotAdapter:
         if inbound.kind == "group" and not self.config.group_enabled:
             # 群聊总开关关着：群里任何消息（含 @ 她）都不进入对话，私聊照常。
             self.group_disabled_messages += 1
+            self.rejected_messages += 1
+            return
+        if (
+            inbound.kind == "group"
+            and self.config.group_allowlist
+            and inbound.conversation_key not in self.config.group_allowlist
+        ):
+            # 白名单之外群的一条都不处理：不进对话、不进观众池。
+            self.group_not_allowlisted_messages += 1
             self.rejected_messages += 1
             return
         if (
