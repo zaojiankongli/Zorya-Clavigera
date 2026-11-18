@@ -2,9 +2,11 @@
 
 ## 0. 文档定位
 
-本文承接 `docs/spec/memory-architecture-v1.md` 的领域设计，只写开发实施：模块边界、数据模型、写入与检索管线、作用域、作业、观测、测试与里程碑。领域概念与理论依据以 v1 为准，本文不重复。两者冲突时 v1 优先；本文与代码冲突时以代码为准并在实现时修订本文。
+本文承接 `docs/spec/memory-architecture-v2.md` 的当前实现，写开发实施：模块边界、数据模型、写入与检索管线、作用域、作业、观测、测试与里程碑。架构概念以 v2 为准，本文不重复；两者冲突时以 v2 与代码为准。旧版 `memory-architecture-v1.md` 只保留追溯价值。
 
-文档优先级：产品规格 > `docs/spec/companion-architecture-v2.md` > `docs/spec/sora-overall-plan.md` > `docs/spec/memory-architecture-v1.md` > 本文 > 实现切片。
+当前实现状态：默认 provider 是 independent（`memory-independent.db`）；native 保留为对照与回退；向量召回使用 `BAAI/bge-m3`；运行时接入回合镜像、提示词注入、生活循环维护与 IPC（`memory.provider_status`、`memory.search`、`memory.import`、`memory.forget`）。
+
+文档优先级：产品规格 > `docs/spec/companion-architecture-v2.md` > `docs/spec/sora-overall-plan.md` > `docs/spec/memory-architecture-v2.md` > 本文 > 实现切片。
 
 ## 1. 目标
 

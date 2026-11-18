@@ -5049,4 +5049,4 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 - 真实长句的语义召回已接入硅基流动 `BAAI/bge-m3`（`SORA_EMBEDDING_*`、`SORA_VECTOR_RETRIEVAL=1`）；更大规模向量写入与多语言评测待做。
 - 真实对话的主观质量评估与默认 provider 切换决策。
 
-**文档**：`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。
+**文档**：`memory-architecture-v2.md`（当前实现）、`memory-architecture-v1.md`（历史）、`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。

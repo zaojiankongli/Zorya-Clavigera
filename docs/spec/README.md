@@ -7,7 +7,8 @@
 1. [产品规格 v2](desktop-companion-revival.md)：用户能体验到的行为与边界。
 2. [架构与技术选型 v2](companion-architecture-v2.md)：系统边界、默认技术、包、进程和扩展契约。
 3. [实施与分发计划 v2](sora-overall-plan.md)：阶段顺序、交付物和验收门槛。
-4. 其它 `*-v1.md`：对应领域的详细设计，不能推翻前三者。
+4. [记忆架构 v2](memory-architecture-v2.md)：当前记忆系统实现，默认 independent provider；旧版 [v1](memory-architecture-v1.md) 只保留追溯价值。
+5. 其它 `*-v1.md`：对应领域的详细设计，不能推翻前三者。
 5. [技术验证记录](stack-verification-20260916.md)：只证明实际探针覆盖的部分。
 
 ## 重要约束

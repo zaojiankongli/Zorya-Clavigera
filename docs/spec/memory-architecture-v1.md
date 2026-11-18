@@ -4,7 +4,9 @@ status: detailed-design
 updated: 2026-09-23
 ---
 
-# 早空记忆系统 v1
+# 早空记忆系统 v1（历史设计）
+
+> 当前实现以 [memory-architecture-v2.md](memory-architecture-v2.md) 为准；本文只保留追溯价值。
 
 ## 1. 目标
 

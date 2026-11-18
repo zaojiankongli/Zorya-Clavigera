@@ -2,7 +2,7 @@
 
 ## 0. 定位
 
-本文承接 docs/compose/spec/memory-system-development-20261118.md，逐部件展开实现细节。架构与里程碑以主文档为准；本文回答每个部件具体怎么做、边界在哪、怎么验证。字段定义见主文档 5.1，作用域维度见主文档 6.1，本文不重复。
+本文承接 docs/compose/spec/memory-system-development-20261118.md，逐部件展开实现细节。架构与里程碑以主文档与 `docs/spec/memory-architecture-v2.md` 为准；本文回答每个部件具体怎么做、边界在哪、怎么验证。字段定义见主文档 5.1，作用域维度见主文档 6.1，本文不重复。当前实现状态与已知边界以 `memory-architecture-v2.md` 第 12 节为准。
 
 ## 1. 部件总览
 

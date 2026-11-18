@@ -280,7 +280,8 @@ core/src/sora/
   store/        engine/迁移（db.py）、备份、对象仓、向量、sqlcipher 驱动
   continuity/   vault（DPAPI/AES-GCM）、lineage、migration
   # L2 领域
-  cognition/    记忆、检索、情绪、关系、反思、世界学习、模拟
+  cognition/    事实、检索、情绪、关系、反思、世界学习、模拟
+  memory/       MemoryPort、native 与 independent 两套 provider、十维作用域、图与迁移
   presence/     表现、时间仪式、她的生活、needs
   inner/        内在生活、共同文化
   persona/      人格内容包与组装
