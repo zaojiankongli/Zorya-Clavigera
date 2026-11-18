@@ -128,6 +128,13 @@ CREATE TABLE IF NOT EXISTS memory_quality_metrics (
     updated_at TEXT NOT NULL
 );
 
+CREATE TABLE IF NOT EXISTS memory_suppressions (
+    id TEXT PRIMARY KEY,
+    topic TEXT NOT NULL,
+    scope TEXT NOT NULL DEFAULT 'private',
+    created_at TEXT NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS memory_forget_queue (
     id TEXT PRIMARY KEY,
     item_id TEXT NOT NULL,

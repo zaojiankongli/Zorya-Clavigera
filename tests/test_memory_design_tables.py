@@ -16,6 +16,7 @@ DESIGN_TABLES = (
     "memory_narratives",
     "memory_quality_metrics",
     "memory_forget_queue",
+    "memory_suppressions",
 )
 
 

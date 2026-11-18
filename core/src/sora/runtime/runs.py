@@ -3321,6 +3321,17 @@ class RunController:
         (tests or legacy wiring) this falls back to the previous independent
         best-effort owner writes and returns an empty holder.
         """
+        if self._memory is not None:
+            from sora.memory.contract import ForgetRequest
+            from sora.memory.suppress import suppression_topic
+
+            topic = suppression_topic(content)
+            if topic is not None:
+                await self._memory.forget(
+                    ForgetRequest(
+                        suppress=True, topic=topic, scope=memory_scope
+                    )
+                )
         if turn_origin == GROUP_CHATTER_MARKER:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。

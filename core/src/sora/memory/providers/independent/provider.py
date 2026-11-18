@@ -143,6 +143,12 @@ class IndependentMemoryProvider:
         return result
 
     async def forget(self, request: ForgetRequest) -> ForgetResult:
+        if request.suppress:
+            topic = (request.topic or "").strip()
+            if not topic:
+                raise ValueError("suppress forget requires a topic")
+            await self._require().add_suppression(topic, request.scope or "private")
+            return ForgetResult(removed=0, mode="suppress")
         removed = await self._require().forget(request)
         return ForgetResult(removed=removed, mode="hard" if request.hard else "soft")
 

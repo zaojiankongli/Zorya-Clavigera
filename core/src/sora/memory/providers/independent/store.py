@@ -575,6 +575,7 @@ class IndependentMemoryStore:
         async with self._engine.connect() as conn:
             rows = (await conn.execute(text(sql), params)).mappings().all()
         query_tokens = _tokens(query.text)
+        suppression_map = await self.suppression_topics()
         scored: list[tuple[float, dict[str, Any], tuple[str, ...]]] = []
         for row in rows:
             item = dict(row)
@@ -582,6 +583,11 @@ class IndependentMemoryStore:
                 str(item.get(key) or "")
                 for key in ("narrative", "subject", "predicate", "object", "value")
             )
+            if any(
+                topic and topic in haystack
+                for topic in suppression_map.get(str(item.get("scope")), ())
+            ):
+                continue
             item_tokens = _tokens(haystack)
             overlap = (
                 len(query_tokens & item_tokens) / max(1, len(query_tokens))
@@ -787,6 +793,36 @@ class IndependentMemoryStore:
             forgotten=forgotten,
             traces=traces,
         )
+
+    async def add_suppression(self, topic: str, scope: str) -> str:
+        suppression_id = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    "INSERT INTO memory_suppressions "
+                    "(id, topic, scope, created_at) "
+                    "VALUES (:id, :topic, :scope, :ts)"
+                ),
+                {
+                    "id": suppression_id,
+                    "topic": topic,
+                    "scope": scope,
+                    "ts": _utc_now(),
+                },
+            )
+        return suppression_id
+
+    async def suppression_topics(self) -> dict[str, list[str]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text("SELECT topic, scope FROM memory_suppressions")
+                )
+            ).all()
+        result: dict[str, list[str]] = {}
+        for topic, scope in rows:
+            result.setdefault(str(scope), []).append(str(topic))
+        return result
 
     async def reinforce(self, item_ids: list[str]) -> int:
         if not item_ids:

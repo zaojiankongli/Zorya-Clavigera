@@ -94,6 +94,8 @@ class ForgetRequest:
     time_range: tuple[datetime | None, datetime | None] = (None, None)
     entity: str | None = None
     hard: bool = False
+    suppress: bool = False
+    topic: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
