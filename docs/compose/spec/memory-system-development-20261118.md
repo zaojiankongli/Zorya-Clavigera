@@ -555,3 +555,4 @@ score = match * w_match
 - 对比报告 `memory-provider-comparison-20261118.md`
 - 默认选择 `memory-provider-decision-20261118.md`
 - 切换回滚 `memory-provider-rollback-20261118.md`
+- 合并清单 `memory-integration-checklist-20261118.md`
