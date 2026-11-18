@@ -3,7 +3,12 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
-from sora.memory.contract import MemoryCandidate, MemoryEvent, MemoryQuery
+from sora.memory.contract import (
+    ForgetRequest,
+    MemoryCandidate,
+    MemoryEvent,
+    MemoryQuery,
+)
 from sora.memory.providers.native.provider import NativeMemoryProvider
 from sora.store import apply_migrations, create_engine
 
@@ -70,9 +75,7 @@ async def test_scope_isolation(memory) -> None:
 async def test_forget_removes_assertion(memory) -> None:
     item_id = await _remember(memory, "用户喜欢喝咖啡", "咖啡")
     assert item_id is not None
-    result = await memory.forget(
-        type("_Request", (), {"ids": (item_id,), "scope": None, "time_range": (None, None), "entity": None, "hard": False})()
-    )
+    result = await memory.forget(ForgetRequest(ids=(item_id,)))
     assert result.removed == 1
     hits = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
     assert not hits.hits
