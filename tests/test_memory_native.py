@@ -82,6 +82,26 @@ async def test_forget_removes_assertion(memory) -> None:
 
 
 @pytest.mark.asyncio
+async def test_episode_remember_and_recall(memory) -> None:
+    evidence_id = await memory.observe(
+        MemoryEvent(kind="turn", source="test", payload={"text": "那天一起喝咖啡"})
+    )
+    item_id = await memory.remember(
+        MemoryCandidate(
+            type="episode",
+            scope="private",
+            privacy="private",
+            claim={},
+            narrative="一起喝咖啡",
+            source=evidence_id,
+        )
+    )
+    assert item_id is not None
+    result = await memory.recall(MemoryQuery(text="咖啡", scope="private"))
+    assert any(hit.item["type"] == "episode" for hit in result.hits)
+
+
+@pytest.mark.asyncio
 async def test_stats_count_items(memory) -> None:
     await _remember(memory, "用户喜欢喝咖啡", "咖啡")
     stats = await memory.stats()

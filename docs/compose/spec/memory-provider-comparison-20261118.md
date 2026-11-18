@@ -29,7 +29,7 @@ uv run --project core python evals/memory_long_horizon.py
 | --- | --- | --- |
 | 事实写入与召回 | 支持（assertions） | 支持（统一对象） |
 | 关系记忆 | 支持（relationship 映射） | 支持（relationship 类型） |
-| 情节与自传 | 未接入 | 支持（episode 巩固） |
+| 情节与自传 | 支持 episode 写入与召回（episodes 表），自传未接入 | 支持（episode 巩固） |
 | 冲突七类 | 依赖 assertions 既有规则 | 支持 ADD/REINFORCE/REFINE/SUPERSEDE/CONTRADICT/RETRACT/NOOP |
 | 作用域隔离 | 支持（memory_scope_map） | 支持（多维 MemoryScope + AccessEngine） |
 | 遗忘 | 支持（forget_assertion） | 支持（软删、硬删、衰减归档） |

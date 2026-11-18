@@ -1,10 +1,12 @@
 from __future__ import annotations
 
 from datetime import datetime
+from uuid import uuid4
 
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.cognition.episode import EpisodeStore
 from sora.cognition.store import CognitionStore
 from sora.memory.contract import (
     ConsolidateReport,
@@ -24,6 +26,7 @@ class NativeMemoryProvider:
     def __init__(self, engine: AsyncEngine, clock=None) -> None:
         self._engine = engine
         self._cognition = CognitionStore(engine)
+        self._episodes = EpisodeStore(engine)
         self._clock = clock
 
     async def open(self) -> None:
@@ -47,6 +50,30 @@ class NativeMemoryProvider:
         )
 
     async def remember(self, candidate: MemoryCandidate) -> str | None:
+        if candidate.type == "episode":
+            item_id = str(uuid4())
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        """
+                        INSERT INTO episodes
+                            (id, title, summary, conversation_id, started_at,
+                             status, participants_json, activity_id,
+                             subjective_summary, closure_state)
+                        VALUES
+                            (:id, :title, '', NULL, :ts, 'active', '[]', NULL,
+                             :summary, 'open')
+                        """
+                    ),
+                    {
+                        "id": item_id,
+                        "title": candidate.narrative[:60],
+                        "ts": datetime.now().astimezone().isoformat(),
+                        "summary": candidate.narrative,
+                    },
+                )
+            await self._write_scope(item_id, candidate.scope, candidate.privacy)
+            return item_id
         if candidate.type not in {"fact", "relationship"}:
             return None
         claim = candidate.claim
@@ -90,6 +117,36 @@ class NativeMemoryProvider:
                     score=1.0 / (rank + 1),
                     reasons=("semantic",),
                     source=assertion.source_evidence_id or "",
+                )
+            )
+        episodes = await self._episodes.list_open(limit=1000)
+        episode_map = await self._load_scope(
+            [str(episode["episode_id"]) for episode in episodes]
+        )
+        for episode in episodes:
+            title = str(episode.get("title") or "")
+            summary = str(episode.get("subjective_summary") or "")
+            if text and text not in title and text not in summary:
+                continue
+            item_id = str(episode["episode_id"])
+            scope, privacy = episode_map.get(item_id, ("private", "private"))
+            if query.scope is not None and query.scope != scope:
+                continue
+            if privacy not in query.privacy_allow:
+                continue
+            hits.append(
+                MemoryHit(
+                    item={
+                        "id": item_id,
+                        "type": "episode",
+                        "scope": scope,
+                        "privacy": privacy,
+                        "narrative": title or summary,
+                        "source": "",
+                    },
+                    score=0.5,
+                    reasons=("episode",),
+                    source="",
                 )
             )
         hits = hits[: max(1, query.budget)]
