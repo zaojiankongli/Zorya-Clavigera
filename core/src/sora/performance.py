@@ -625,14 +625,6 @@ DEFAULT_PERFORMANCE_REGISTRY = PerformanceRegistry.from_specs(
             timeout_s=900,
         ),
         PerformanceSpec(
-            "shell-qq-pairing-e2e",
-            "e2e_qq_pairing.py",
-            "adopting a QQ openid restarts Core so the new allowlist is read",
-            "shell",
-            True,
-            True,
-        ),
-        PerformanceSpec(
             "shell-skills-e2e",
             "e2e_skills.py",
             "the skills panel: two Core gates as two words, and why she can't claim one",

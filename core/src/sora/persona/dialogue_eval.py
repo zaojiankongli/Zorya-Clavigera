@@ -85,13 +85,14 @@ def paragraph_count(reply: str) -> int:
 
 # The shipped style contract, as substrings of the live ``persona.style`` block.
 # The paragraph half ("2~3 个自然段") was superseded when human pacing replaced
-# one long letter with 1~3 messages (human-pacing-20261015 §3.2 / §3.3): the
+# one long letter with 1~3 then 2~3 messages (human-pacing-20261015
+# §3.2 / §3.3; tightened 2026-11-17 for the QQ channel): the
 # emotion-first half stayed, the burst shape replaced the paragraph shape. Each
 # marker is independently falsifiable -- a style block that keeps only token
 # mentions but loses the placement rule fails on "单独一行", not on "§§".
 STYLE_CONTRACT_MARKERS: tuple[str, ...] = (
     "先接住情绪",  # emotion first, never advice first
-    "1~3 条短消息",  # burst shape: one topic per message, 1~3 messages
+    "2~3 条短消息",  # burst shape: one topic per message, 2~3 messages
     "单独一行",  # placement the runtime's splitter actually requires
     "「§」",  # the short beat (runs.py::_BURST_SPLIT_RE)
     "「§§」",  # the long-beat variant (runs.py::_BURST_LONG_MARK)
@@ -120,7 +121,9 @@ OUTPUT_RULES_MARKER = "输出约束"
 
 #: The short-reply bound, DERIVED from the shipped style contract: one block is
 #: one message (the shell renders each assembled bubble as its own message), and
-#: the style block allows 「1~3 条短消息」. This used to be two, which made the
+#: the style block allows 「2~3 条短消息」 (tightened from 「1~3」 on
+#: 2026-11-17 for the QQ channel; see STYLE_CONTRACT_MARKERS). This used to be
+#: two, which made the
 #: checker stricter than the content it grades -- measured 2026-10-22: four of
 #: twenty provider replies carried exactly three bubbles and were failed by a
 #: bound the style permits. The constant is pinned to the style text by

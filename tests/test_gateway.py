@@ -141,6 +141,16 @@ async def setup(tmp_path):
     await dispose_engine(engine)
 
 
+async def _wait_row_status(store, route: str, message_id: str, status: str) -> dict:
+    """Poll one claim row until it reaches *status* (bounded, fast ticks)."""
+    for _ in range(600):
+        row = await store.get(route, message_id)
+        if row is not None and row["status"] == status:
+            return row
+        await asyncio.sleep(0.01)
+    raise AssertionError(f"claim row {message_id} never reached {status}")
+
+
 def env(**changes):
     return {
         "SORA_GATEWAY_ENABLED": "1",
@@ -370,6 +380,8 @@ async def test_reply_scoped_to_request_and_core_memory_path(setup):
         "status": "completed",
         "duplicate": False,
         "reply_text": "partial:" + payload["text"],
+        # 单条回复：气泡列表恰好一条，newline 连起来与 reply_text 相同。
+        "reply_bubbles": ["partial:" + payload["text"]],
     }
     row = await s.gateway.store.get(route_key(IncomingMessage(**payload), "bot-a"), "message-1")
     assert row["conversation_id"] != desktop
@@ -386,6 +398,25 @@ async def test_reply_scoped_to_request_and_core_memory_path(setup):
         )
     assert "PRIVATE_DESKTOP_REPLY" not in json.dumps(s.model.calls)
     assert "PRIVATE_DESKTOP_REPLY" not in response.text
+
+
+async def test_a_burst_turn_returns_every_bubble_in_order(setup):
+    """A split reply ships as an ORDERED bubble list, not just its first line.
+
+    The bridge sends each entry as its own platform message; newline-joining
+    them gives back exactly the whole turn text (newline-joined equals
+    ``reply_text``); the order is her speaking order.
+    """
+    s = setup
+    s.model.reply = "\u4e00\n\u00a7\n\u4e8c\n\u00a7\n\u4e09"
+    # 分条节拍会把一次 run 拉长几秒：回执等待相应放宽。
+    s.gateway.config = replace(s.config, response_wait_s=8)
+    payload = envelope(text="\u5206\u6761\u770b\u770b")
+    response = await s.client.post("/v1/messages", json=payload)
+    assert response.status_code == 200
+    body = response.json()
+    assert body["reply_bubbles"] == ["partial:\u4e00", "\u4e8c", "\u4e09"]
+    assert body["reply_text"] == "partial:\u4e00\n\u4e8c\n\u4e09"
 
 
 async def test_stable_mapping_and_independent_dedupe_scopes(setup):
@@ -428,19 +459,94 @@ async def test_concurrent_duplicates_and_backpressure(setup):
     assert duplicate.status_code == 202 and duplicate.json()["duplicate"] is True
     assert duplicate.headers["retry-after"] == "1"
     assert "reply_text" not in duplicate.json()
-    busy = await s.client.post("/v1/messages", json=envelope(message_id="next"))
-    assert busy.status_code == 409 and busy.json()["error"]["code"] == "conversation_busy"
+    # The bottom line (2026-11-17): a second message on a route whose turn is
+    # still running is accepted and kept -- a deferred claim row and a 202,
+    # answered by the gateway itself once that turn settles, in arrival order.
+    busy = await s.client.post("/v1/messages", json=envelope(message_id="next", text="next"))
+    assert busy.status_code == 202
+    assert busy.json()["status"] == "pending"
+    assert "reply_text" not in busy.json()
+    row = await s.gateway.store.get(
+        route_key(IncomingMessage(**envelope(message_id="next", text="next")), "bot-a"), "next"
+    )
+    assert row["status"] == "deferred"
+    assert len(s.model.calls) == 1
+    # The global cap still refuses a brand-new conversation while saturated.
     full = await s.client.post("/v1/messages", json=envelope(conversation_key="other"))
     assert full.status_code == 429 and full.json()["error"]["code"] == "gateway_busy"
     assert (await first).status_code == 202
     s.model.release.set()
     s.gateway.config = s.config
+    await _wait_row_status(
+        s.gateway.store,
+        route_key(IncomingMessage(**envelope()), "bot-a"),
+        "message-1",
+        "completed",
+    )
     complete = await s.client.post("/v1/messages", json=envelope())
-    assert complete.status_code == 200 and len(s.model.calls) == 1
-    # Busy requests were not claimed, and may be submitted unchanged later.
-    assert (
-        await s.client.post("/v1/messages", json=envelope(message_id="next"))
-    ).status_code == 200
+    assert complete.status_code == 200
+    assert complete.json()["duplicate"] is True
+    # The gateway handed the parked message to its own turn once the route freed;
+    # the second answer arrives only now.
+    await _wait_row_status(
+        s.gateway.store,
+        route_key(IncomingMessage(**envelope(message_id="next", text="next")), "bot-a"),
+        "next",
+        "completed",
+    )
+    answer = await s.client.post("/v1/messages", json=envelope(message_id="next", text="next"))
+    assert answer.status_code == 200
+    assert answer.json()["reply_text"] == "partial:next"
+    texts = [call["user_text"] for call in s.model.calls]
+    assert texts == ["hello", "next"]
+
+
+async def test_a_parked_request_redispatches_on_resubmission(setup):
+    s = setup
+    s.model.release.clear()
+    s.gateway.config = replace(s.config, response_wait_s=0.05)
+    first = asyncio.create_task(s.client.post("/v1/messages", json=envelope()))
+    await asyncio.wait_for(s.model.ready.wait(), 3)
+    assert (await first).status_code == 202
+    second_envelope = envelope(message_id="second", text="second")
+    identity = route_key(IncomingMessage(**second_envelope), "bot-a")
+    parked = await s.client.post("/v1/messages", json=second_envelope)
+    assert parked.status_code == 202 and parked.json()["status"] == "pending"
+    # The in-memory waiter table dies with the process; the deferred claim row
+    # survives. Losing it here (restart, eviction) must not lose the message:
+    # while the route is still busy the resubmission answers "not yet" again...
+    s.gateway._parked_waiters.clear()
+    resubmitted = await s.client.post("/v1/messages", json=second_envelope)
+    assert resubmitted.status_code == 202
+    assert (await s.gateway.store.get(identity, "second"))["status"] == "deferred"
+    assert (identity, "second") not in s.gateway._jobs
+    # ...and once the route frees, the same resubmission dispatches it itself.
+    s.model.release.set()
+    first_route = route_key(IncomingMessage(**envelope()), "bot-a")
+    for _ in range(600):
+        if (first_route, "message-1") not in s.gateway._jobs:
+            break
+        await asyncio.sleep(0.01)
+    else:
+        raise AssertionError("the first turn never left the gateway")
+    recovered = await s.client.post("/v1/messages", json=second_envelope)
+    # The tiny response wait may read the row a heartbeat past reactivation:
+    # a still-running turn is "not answered yet", never a refusal. A route that
+    # has already drained answers the resubmission itself, so 200 is the same
+    # recovery observed one step later.
+    assert recovered.status_code in {200, 202}
+    if recovered.status_code == 202:
+        assert recovered.json()["status"] in {"pending", "running"}
+        assert (identity, "second") in s.gateway._jobs
+    else:
+        assert recovered.json()["reply_text"] == "partial:second"
+    assert (await s.gateway.store.get(identity, "second"))["status"] != "deferred"
+    s.gateway.config = s.config
+    settled = await s.client.post("/v1/messages", json=envelope(message_id="second", text="second"))
+    assert settled.status_code == 200
+    assert settled.json()["reply_text"] == "partial:second"
+    texts = [call["user_text"] for call in s.model.calls]
+    assert texts == ["hello", "second"]
 
 
 async def test_cancel_is_scoped_terminal_and_never_returns_partial(setup):
@@ -681,6 +787,8 @@ async def test_approval_and_url_events_are_desktop_only(setup, tmp_path):
         "status",
         "duplicate",
         "reply_text",
+        # 分条回执（QQ 渠道拟人出站，2026-11-17）：单条回复是一条气泡的列表。
+        "reply_bubbles",
     }
     assert "https://example.invalid" not in response.text
     proposals = [p for kind, p in events if kind == "tool.approval_required"]
@@ -766,9 +874,23 @@ async def test_actual_core_startup_and_persistent_gateway_replay(tmp_path):
                 assert state["state"] == "listening" and state["enabled"]
                 assert state["platforms"] == ["custom", "qq", "wechat"]
             async with httpx.AsyncClient(trust_env=False, headers=HEADERS) as client:
-                response = await client.post(state["endpoint"], json=envelope())
+                accepted = await client.post(state["endpoint"], json=envelope())
+                # A fresh claim is kept first (202) until its beat ends;
+                # a re-pushed one after the restart replays the persisted
+                # answer (200) -- either way the bridge keeps collecting.
+                assert accepted.status_code in {200, 202}
+                assert accepted.json()["duplicate"] is bool(restart)
+                # The bare-text window (human-pacing §3.5): a kept message
+                # is answered by re-submitting the same request.
+                response = accepted
+                for _ in range(600):
+                    if response.status_code == 200:
+                        break
+                    await asyncio.sleep(0.05)
+                    response = await client.post(
+                        state["endpoint"], json=envelope(message_id="message-1")
+                    )
             assert response.status_code == 200
-            assert response.json()["duplicate"] is bool(restart)
             assert "\u79bb\u7ebf\u6a21\u5f0f" in response.json()["reply_text"]
             if restart:
                 assert response.json()["reply_text"] == first_reply

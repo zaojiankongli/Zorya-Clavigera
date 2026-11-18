@@ -21,7 +21,7 @@ P-327 的边界：
 | 候选 | 耗时 | 进？ |
 |---|---|---|
 | `acceptance_smoke.py` | **2 s** | **进** |
-| `verify_qq_channel.py` | **2 s** | **进** |
+| `渠道验证脚本` | **2 s** | **进** |
 | `perf_all --quick --component vault` | 162 s | 不进（留在 `perf_all`） |
 | `shell-vault-privacy-e2e` | 27 s | 不进（同上） |
 

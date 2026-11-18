@@ -17,7 +17,7 @@
 （退出再起、`kill_tree` 收尾）不变——保存配置与采纳身份触发的重启，
 在产物上由监督器再起同一个 exe。
 
-两个启动器（`e2e_settings_form.py`、`e2e_qq_pairing.py`）在起跑前解析开关，
+两个启动器（`e2e_settings_form.py`、`配对旅程脚本`）在起跑前解析开关，
 产物态打印 `E2E_TARGET packaged=<路径>`（与 `coreTarget.mjs` 同一格式），
 源码树态不打印；打包成员把这一行收进报告。
 
@@ -57,7 +57,7 @@ admin 旅程的启动器不读开关，它的排除理由保持原样。
 
 - `SORA_E2E_CORE_EXE=dist/sora-core/sora-core.exe` 下
   `e2e_settings_form.py` → **23 步 / SHELL_SETTINGS_FORM_E2E_OK**；
-  `e2e_qq_pairing.py` → **7 步 / restarts=1 / SHELL_E2E_OK**。
+  `配对旅程脚本` → **7 步 / restarts=1 / SHELL_E2E_OK**。
   两条都打印 `E2E_TARGET packaged=<产物路径>`。
 - 负对照三条：① 开关指向不存在的文件 → 启动器 FileNotFoundError、退出 1，
   不退回源码树；② 启动器去掉 `core_exe_from_env()` 调用 → 成员门禁红；

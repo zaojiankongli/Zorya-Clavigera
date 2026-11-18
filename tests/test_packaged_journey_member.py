@@ -90,12 +90,6 @@ EXTERNALLY_DRIVEN: dict[str, str] = {
         " SORA_E2E_CORE_EXE (core_exe_from_env), so the packaged member runs it"
         " against the artifact"
     ),
-    "qq-pairing.e2e.mjs": (
-        "connects to an already-running Core (ADMIN_URL); core/scripts/e2e_qq_pairing.py"
-        " starts a supervised Core because adopting a QQ identity restarts it; the"
-        " supervisor honours SORA_E2E_CORE_EXE (core_exe_from_env), so the packaged"
-        " member runs it against the artifact"
-    ),
 }
 
 
@@ -104,7 +98,6 @@ EXTERNALLY_DRIVEN: dict[str, str] = {
 #: 列在这里的旅程必须出现在 JOURNEYS 里，且启动器源码必须真的读那个开关。
 SUPERVISED_PACKAGABLE: dict[str, str] = {
     "settings-form.e2e.mjs": "e2e_settings_form.py",
-    "qq-pairing.e2e.mjs": "e2e_qq_pairing.py",
 }
 
 

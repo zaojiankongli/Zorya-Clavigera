@@ -48,7 +48,7 @@ SHELL_E2E_OK
 
 ```python
 ("busy", ROOT / "core" / "scripts" / "e2e_busy.py"),
-("qq_pairing", ROOT / "core" / "scripts" / "e2e_qq_pairing.py"),
+("qq_pairing", ROOT / "core" / "scripts" / "配对旅程脚本"),
 ```
 
 ```

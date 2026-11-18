@@ -24,7 +24,7 @@ baseline: 未提交工作树（HEAD 6f2bd46 之后）
 - `core/src/sora/ipc/handlers/system.py:60` `gateway.status` → `ctx.gateway.status()`
   （`core/src/sora/gateway/service.py:82-104`）：`"error": self.error`、`"state": self.state`、
   `"adapters": {name: adapter.status()}`；零配置走 `disabled_status()`（`config.py:369-383`，error 恒 None）。
-- 适配器态：`core/src/sora/gateway/adapters/qq_bot.py:202-232`，`"error": self.last_error`。
+- 适配器态：`旧官方适配器:202-232`，`"error": self.last_error`。
 
 **入眼的三处**（`shell/src/components/ChannelsPanel.vue`）：
 
@@ -62,7 +62,7 @@ baseline: 未提交工作树（HEAD 6f2bd46 之后）
 **取值集合是封闭的，不是开放的**（我第一版注释里写反了，已更正）：
 `last_error = exc.code` 存的是**我们自己的** `GatewayError.code`（字面量都在 `service.py`）；
 平台自己的 `code` 在 `_access_token` 里被映射成 `token_rate_limited`/`token_rejected`
-（`qq_bot.py:431-434`），且**故意不落 message**；唯一存进状态的载荷码来自
+（`旧官方适配器:431-434`），且**故意不落 message**；唯一存进状态的载荷码来自
 `row["error_code"]`，写入值只有 `"run_failed"` 或空。兜底句仍然保留：
 将来新增适配器注册进 `LocalChannelGateway.adapters` 时必须还能读。
 
@@ -107,7 +107,7 @@ Tauri 句子前面补一句中文（`渠道设置没能生效（技术原因：�
 | `every_expected_code_still_exists_in_the_package` | **防腐烂**：期望表里每个码必须仍是包里的 **AST 字符串常量** |
 | `every_sentence_is_chinese_and_distinct` | 中文、互不相同、**不得等于 fallback** |
 | `every_gateway_state_has_a_chinese_label` | 状态表覆盖扫描到的状态；多出 `ready` 之外的状态就红；**唯一允许共享标签的是 `listening`/`ready`（同一个事实的两个名字）** |
-| `the_configs_really_produce_the_codes_the_shell_covers` | **行为**：真跑 `GatewayConfig.from_env`/`QqBotConfig.from_env` 的 10 条坏输入路径，断言产出的码与表一致 |
+| `the_configs_really_produce_the_codes_the_shell_covers` | **行为**：真跑 `GatewayConfig.from_env`/`旧适配器配置.from_env` 的 10 条坏输入路径，断言产出的码与表一致 |
 | `the_panel_renders_gateway_errors_through_the_mapping` | 三处接线确实走映射；**负对照**：旧的裸码形状不得回来；采纳失败仍带中文句 |
 | `the_panel_renders_the_gateway_state_through_the_mapping` | 芯片走状态映射；`label: value.state` 不得回来 |
 
@@ -180,7 +180,7 @@ MUT12b 改一个从不被收集的码              -> SURVIVED（**这是无操�
 - **状态扫描只看 `state` 字段的赋值**：`disabled_status()` 里那个 dict 字面量
   （`"state": "disabled"`）**不在扫描范围内**（`disabled` 由 `service.py:56` 的三元表达式覆盖到）。
   若将来某个状态只从 dict 产生，覆盖测试不会拦。
-- **非字符串 `exc.code`**（`qq_bot.py:691` 的 `str()` 兜底）**未被端到端跑过**。
+- **非字符串 `exc.code`**（`旧官方适配器:691` 的 `str()` 兜底）**未被端到端跑过**。
 - **`core_process.rs` 那两句英文仍是英文**——本轮只是把中文句放在它前面，没有改 Rust 侧文案。
 - **与另一个写入者共享工作树**：本轮期间有第二个切片（`frontend-perf-slice-20261019`）
   在同一棵树上改 `useCompanion.ts` 等文件。它的 `syncActiveRun` 改法让

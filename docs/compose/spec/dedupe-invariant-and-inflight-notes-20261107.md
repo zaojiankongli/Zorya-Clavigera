@@ -28,7 +28,6 @@ encryption_state) 匹配活跃资产，命中就复用 `existing` 的 asset_id�
 
 - `test_object_content_dedup` / `test_vault_store` / `test_asset_get` /
   `test_inbound_message_chain` → 34 passed。
-- `test_qq_adapter` / `test_qq_inbound_media` → 106 passed。
 - ruff 全范围 → All checks passed。
 
 ## 诚实清单（未做项）

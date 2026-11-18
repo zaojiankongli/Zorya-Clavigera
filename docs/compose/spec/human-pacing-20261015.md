@@ -1,7 +1,7 @@
 ---
 feature: human-pacing
 status: implemented
-updated: 2026-10-15
+updated: 2026-11-17
 implementation-baseline: 7d22e07
 implementation-state: verified-full-suite
 ---
@@ -73,6 +73,9 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
   `assemble_system_prompt` 的签名不变（`test_prompt_stability.py` 会把加参数
   当作一次提示词失效事件）。
 - **运行时**：`RunController` 新增 `burst_pause_s=1.2`、`burst_long_pause_s=8.0`；
+  分条在 QQ 上也逐条到达（网关出站带 `reply_bubbles`、适配器逐条发出，
+  见 `qq-humanlike-outbound-20261117.md`）；**2026-11-17 起分条目标是
+  「不止一件 → 分成 2~3 条」**（原「1~3 条」，把多件事挤进一条也算没分条）；
   模型文本先过 `_burst_feed`：`_BURST_SPLIT_RE` 切出 `§` / `§§`，
   分隔符可能是跨 chunk 的（半截尾巴用 `_BURST_HOLD_RE` 扣住，形状像标记的
   残片在收尾时被丢弃，**标记本身从不写磁盘、不进气泡**）。
@@ -110,6 +113,27 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 - 不新增事件类型、不新增表、不新增迁移。
 - 不给提示词注入任何实时时钟（`test_prompt_stability.py` 固定）。
 
+### 3.5 文字回合开窗（2026-11-17 使用者决定）
+
+使用者原话：「这个我觉得可以做，但是等待窗口得缩小一点。例如 2-3秒」。
+
+她空闲、收到的是纯文字（无附件）时，这条回合不立刻开跑，先停一小段时间：
+消息照常入库并可见，与停顿同款渲染、不给任何标记；同会话随后到达的消息
+经由既有停车队列折叠进同一个回合一起回答；到点仍无后续，由既有
+`flush_deferred` 的批交付路径自己投出去。
+
+- **长度**：环境变量 `SORA_TEXT_WINDOW_S`，默认 **2.5 秒**（2–3 秒的中值），
+  设为 0 即关闭；非法值按关闭处理，不发明一个延迟。`SORA_PACING=off`
+  时整体跳过（停顿与开窗同属「她有自己的时间线」，两套开关各管各的）。
+- **范围**：只对纯文字消息生效，带附件的消息从来不停；窗口判定的位置在
+  停顿之前，同一次发送里两条规则都命中时只有窗口这条停。
+- **装配**：窗口随网关启用而开，桌面壳默认不开（桌面打字是刻意的一次
+  动作，开窗只会白白变慢）；渠道在装配时仍可显式设 0 关掉。
+- **发言权占用**：窗口期占住会话的发言权，主动开口闸门读到的仍是「有回合
+  在跑」的语义；窗口由一条到点即投的任务收尾，收尾失败只留日志。
+
+用例见 §4 的 R11。
+
 ## 4. 需求 → 用例
 
 | # | 要求 | 用例 |
@@ -124,6 +148,7 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 | R8 | 节拍：下一条要等（`§` 短、`§§` 长） | `::test_the_next_bubble_waits_her_beat`、`::test_the_long_marker_takes_a_wider_pause` |
 | R9 | 单条回复逐字节不变；尾随分隔符不留空气泡 | `::test_a_reply_without_separators_is_one_message`、`::test_a_trailing_separator_does_not_leave_an_empty_bubble` |
 | R10 | 壳：等待提示（会话名下一行，不是占位气泡）/ 语音按顺序排队 | `test_reply_burst.py::test_the_shell_shows_no_loading_bubble_while_a_reply_is_still_being_typed`、`::test_the_shell_plays_bubbles_of_one_run_in_order` |
+| R11 | 开窗：纯文字先停一小段、附件紧随合成一次回答、到点自己投出、off 关闭 | `tests/test_text_window.py::test_a_bare_text_turn_waits_its_window_then_delivers`、`::test_a_later_attachment_folds_into_one_turn`、`::test_the_window_is_off_unless_wired` |
 
 回归面：`tests/test_deferred_reply.py`（15 条，含两处壳字面量）、
 `tests/test_conversation*.py`、`tests/test_life*.py`、`tests/test_copresence*.py`、
@@ -155,6 +180,14 @@ B/C 是新机制：回复可以分成几条先后发出，慢的那几条要等�
 | `tests/test_reply_hold.py` | 新增 **8 条**（A：作息矩阵 + 夜间停车/晨间交付 + 词汇 fence） |
 | `tests/test_reply_burst.py` | 新增 9 条（B/C：分条、跨 chunk、节拍、长停顿、单条不变、尾随分隔符、行内标记不露给读者、壳两处 fence） |
 | `tests/test_reply_pacing.py`（新） | 14 条（`ReplyPacing` 的硬币语义：忙时可回、闲时也可能慢；profile 两侧各一条） |
+| `core/src/sora/presence/reply_pacing.py`（2026-11-17 追加） | `TEXT_WINDOW_REASON`、`DEFAULT_TEXT_WINDOW_S`/`TEXT_WINDOW_MAX_S`、`text_window_s()`（开窗长度解析） |
+| `core/src/sora/runtime/runs.py`（2026-11-17 追加） | 开窗：`text_window_s` 构造参数；`_send` 停车闸门之前的开窗块（纯文字先停一小段、可见 deferred 行、到点任务经 `flush_deferred` 批交付）；折叠交付时释放占用；`WINDOW_OCCUPANCY_MARKER` 让 `active_run_for` 在窗口期报占用 |
+| `core/src/sora/app.py`（2026-11-17 追加） | 随网关启用解析开窗长度并注入（桌面壳网关默认关，不开窗） |
+| `tests/test_text_window.py`（新，2026-11-17） | 3 条（开窗等待自交付 / 附件折进一次回合 / 未接线逐字节不变 + env 解析） |
+| `core/src/sora/presence/reply_pacing.py`（2026-11-17 追加） | `TEXT_WINDOW_REASON`、`DEFAULT_TEXT_WINDOW_S`/`TEXT_WINDOW_MAX_S`、`text_window_s()`（开窗长度解析） |
+| `core/src/sora/runtime/runs.py`（2026-11-17 追加） | 开窗：`text_window_s` 构造参数；`_send` 停车闸门之前的开窗块（纯文字先停一小段、可见 deferred 行、到点任务经 `flush_deferred` 批交付）；折叠交付时释放占用；`WINDOW_OCCUPANCY_MARKER` 让 `active_run_for` 在窗口期报占用 |
+| `core/src/sora/app.py`（2026-11-17 追加） | 随网关启用解析开窗长度并注入（桌面壳网关默认关，不开窗） |
+| `tests/test_text_window.py`（新，2026-11-17） | 3 条（开窗等待自交付 / 附件折进一次回合 / 未接线逐字节不变 + env 解析） |
 
 ## 7. Verification（2026-10-16 补跑）与两处真缺陷
 
@@ -193,7 +226,15 @@ R10 的壳侧行为在 2026-10-19 由使用者要求改成 QQ 式：会话里不
 的一行（`App.vue` 的 `data-testid="conversation-typing"`）；用例随行为改名，原字符串
 「正在输入…/正在回应」已从面板移除。四文件复跑 **46 passed**。
 
-### 7.4 门
+### 7.5 开窗追加验证（2026-11-17）
+
+开窗（§3.5）落地时的读数：`tests/test_text_window.py` **3 passed**；
+`test_reply_burst` + `test_reply_hold` + `test_reply_pacing` + `test_deferred_reply` +
+`test_text_window` 五文件 **51 passed**；ruff 全范围绿。真实装配走
+`verify_onebot_channel.py` 全绿（日志 `text window s=2.5`，渠道默认开、桌面壳
+默认不开）。渠道契约文档同步为 `desktop-channel-gateway.md`。
+
+### 7.6 门
 
 | 门 | 命令（`core/` 下） | 读数 |
 |---|---|---|

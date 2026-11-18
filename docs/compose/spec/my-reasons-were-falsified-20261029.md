@@ -25,7 +25,7 @@ updated: 2026-10-29
 ```
 [ ok ] e2e_busy.py               (8.3s)
 [ ok ] e2e_float.py              (5.1s)
-[ ok ] e2e_qq_pairing.py         (7.0s)
+[ ok ] 配对旅程脚本         (7.0s)
 [ ok ] e2e_skills.py             (4.6s)
 [ ok ] e2e_copresence_shared.py  (4.3s)
 [ ok ] e2e_goal.py               (6.3s)

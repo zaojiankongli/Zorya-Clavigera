@@ -98,7 +98,7 @@ E   assert 'eval_all.py' in ['acceptance_smoke.py', 'e2e_appearance.py', ...]
 ## 5. 复核（9 个门实跑）
 
 ```
-verify_qq_channel.py                      EXIT=0 | QQ_CHANNEL_E2E_OK
+渠道验证脚本                      EXIT=0 | QQ_CHANNEL_E2E_OK
 verify_sealed_boot.py                     EXIT=0 | SEALED_BOOT_VERIFY_OK
 verify_vault_conversion_crash_windows.py  EXIT=0 | CONVERSION_CRASH_WINDOWS_OK
 watchdog_check.py                         EXIT=0 | WATCHDOG_OK
@@ -110,7 +110,7 @@ verify_vault_boot_matrix.py               EXIT=0 | VAULT_BOOT_MATRIX_OK
 ```
 
 **第一次读数我读错了，记在这里**：我用 `... 2>&1 | Select-Object -Last 3` 取退出码时
-`verify_qq_channel.py` 报 `exit=1`——**那是 PowerShell 的把戏**：native 命令的 stderr
+`渠道验证脚本` 报 `exit=1`——**那是 PowerShell 的把戏**：native 命令的 stderr
 被并进管道后成为 ErrorRecord，整条管道的状态就成了失败，报出来的不是 python 的退出码。
 改成写文件再读 `$LASTEXITCODE`，三个门都是 0。**「管道里的退出码」不是退出码。**
 

@@ -397,7 +397,7 @@ updated: 2026-10-26
 | P-328 | **起点是我自己写下的那句话** ✓：P-327 边界「**`verify_tree` 仍然不含 vault/gateway/acceptance** ✓——那是刻意的分工 ✓。这 | — | 2026-10-28 |
 | P-329 | **起点** ✓：P-328 边界「**vault / staged-conversion / privacy-restore 仍然只在 `perf_all` 里** ✓，**如果 | — | 2026-10-28 |
 | P-330 | **上一轮我写下的担心** ✓：P-329 边界「**`verify_tree` 跑一轮要 ~20-25 分钟，我又加了 15 秒** ✓……**这条命令的「便宜」正在被一轮一轮地 | — | 2026-10-28 |
-| P-331 | **起点** ✓：P-315 修了「停车被交付后 `gateway_requests` 行仍停在 `deferred`」 ✓，P-327 在 HTTP 层证明了桥接方**能**取回 | `test_qq_adapter.py` | 2026-10-28 |
+| P-331 | **起点** ✓：P-315 修了「停车被交付后 `gateway_requests` 行仍停在 `deferred`」 ✓，P-327 在 HTTP 层证明了桥接方**能**取回 | `适配器测试` | 2026-10-28 |
 | P-332 | **这是我自己造的问题** ✓：P-307/P-308 给 `perf_all` 加了 KNOWN FAILURE 机制 ✓——一个成员**明知是红的** ✓，但把理由写进目录 ✓ | — | 2026-10-28 |
 | P-333 | **起点：一条我记过两次、三遍没做的边界** ✓：P-308 边界「**`schema_version` 仍是 1** 却加了字段 ✓，**JSON 消费者（`compose_of | — | 2026-10-28 |
 | P-334 | **怎么发现的** ✓：P-333 收尾跑整棵树时 `pytest` 报了一支失败 ✓——**不是 P-333 改的东西** ✓：`FAILED test_gateway.py:: | `test_gateway.py`、`test_reply_hold.py` | 2026-10-28 |
@@ -466,7 +466,7 @@ updated: 2026-10-26
 | P-392 | **边界** ✓：P-388 延后 #3/#5/#6 三项的落地半 ✓。**conftest（#3）** ✓：探针路径跨进程共享，并发会话 A unlink 后 B 撞 FileN | `test_vision_attachment.py` | 2026-11-07 |
 | P-393 | **边界** ✓：P-388 延后 #2「`put_bytes` 去重命中时未显式校验 `existing["object_key"] == object_key`——加密参数（O | — | 2026-11-07 |
 | P-394 | **决定** ✓：用户明确「QQ 连接那边已有 SnowLuma 成熟项目，没必要自己重新做，支持接入就行」✓；本机核实 `D:\SnowLuma`（launcher.bat、on | `test_onebot_channel.py` | 2026-11-07 |
-| P-395 | **边界** ✓：P-394 只做到图片段的协议层解析 ✓，切片诚实清单里「语音/文件/富媒体出站未接」之外还留着图片写入对象仓未验 ✓。**改了什么** ✓：`media_fet | `test_onebot_channel.py`、`test_qq_inbound_media.py` | 2026-11-08 |
+| P-395 | **边界** ✓：P-394 只做到图片段的协议层解析 ✓，切片诚实清单里「语音/文件/富媒体出站未接」之外还留着图片写入对象仓未验 ✓。**改了什么** ✓：`media_fet | `test_onebot_channel.py` | 2026-11-08 |
 | P-396 | **边界** ✓：P-395 诚实清单「群消息目前接受全部群事件（没有 @ 过滤）」✓。**改了什么** ✓：`provider_env.py` 增 `SORA_ONEBOT_GR | `test_onebot_channel.py` | 2026-11-08 |
 | P-397 | **依据** ✓：官方 QQ 机器人单聊主动消息每月 4 条/用户、被动回复受窗口约束，SnowLuma / OneBot 路没有这层限制 ✓；默认关，用户不打开就不会往 QQ 发 | `test_onebot_channel.py` | 2026-11-08 |
 | P-398 | **缺口** ✓：此前所有 OneBot 测试都在 pytest 进程内装配 LocalChannelGateway，真 Core 进程链（环境变量 → GatewayConfig | `scripts/verify_onebot_channel.py`、`test_verify_tree_gate.py` | 2026-11-08 |
@@ -495,7 +495,7 @@ updated: 2026-10-26
 | P-416 | **依据** ✓：OneBot 图片段直链有有效期限，失效（403/404）时此前直接计丢弃；段内通常伴随缓存标识 file 字段，可通过 get_image 重新获取最新直链重试 | `test_onebot_channel.py` | 2026-11-09 |
 | P-417 | **依据** ✓：`split-statements-boundary-20261111.md` 诚实清单留档「触发器体内 CASE...END 的 END 会被当作体结束」✓。* | `test_split_statements.py` | 2026-11-09 |
 | P-418 | **依据** ✓：`split-statements-boundary-20261111.md` 与 `split-statements-nested-case-20261109. | `test_split_statements.py` | 2026-11-09 |
-| P-419 | **依据** ✓：`qq-inbound-media-20261103.md` 诚实清单留档「DNS 重绑定残留窗口」✓；同一批测试暴露第二件事——QQ 适配器与各 provide | — | 2026-11-10 |
+| P-419 | **依据** ✓：早期切片诚实清单留档「DNS 重绑定残留窗口」✓；同一批测试暴露第二件事——QQ 适配器与各 provide | — | 2026-11-10 |
 | P-420 | **依据** ✓：`ocr-review-triage-20261107.md` 延后项 #2「开口 cap 的锁内复核：需要把 insert_message 挪进锁并重排 rej | `test_initiative_speaker.py` | 2026-11-09 |
 | P-421 | **依据** ✓：`b3-turn-observation-20261031.md` 诚实清单「`model_request`/`tool_result` 三个 moment 已在 | `test_turn_observation.py` | 2026-11-10 |
 | P-424 | **依据** ✓：`deferred-batch-cleanup-20261107.md` 浅层 UX 留档「模式选择的本地 pending 视觉（等待期间的高亮反馈）」✓。**改 | — | 2026-11-10 |

@@ -130,7 +130,7 @@ def test_short_reply_is_not_forced_into_paragraphs() -> None:
     forced = [i for i in one_block if i.check_id == "no_forced_paragraphs"]
     assert all(item.verdict == "pass" for item in forced)
 
-    # Three bubbles ARE the style contract's upper bound (「1~3 条短消息」):
+    # Three bubbles ARE the style contract's upper bound (「2~3 条短消息」):
     # the shell renders each one as its own message, so three is still short.
     three = evaluate_case(_case(), "一\n\n二\n\n三")
     allowed = next(i for i in three if i.check_id == "no_forced_paragraphs")
@@ -148,7 +148,8 @@ def test_the_short_bound_follows_the_style_contract() -> None:
 
     The provider A/B of 2026-10-22 measured the disagreement: four of twenty
     replies had exactly three bubbles and were failed by a "<=2" bound while
-    the style block allowed 「1~3 条短消息」. The number is read out of the
+    the style block allowed 「1~3 条短消息」 then 「2~3」 from 2026-11-17 on.
+The number is read out of the
     shipped style text here, so changing the sentence without changing the
     checker (or the reverse) turns this red.
     """

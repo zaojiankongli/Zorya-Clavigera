@@ -77,12 +77,11 @@ JOURNEYS = (
     ("copresence_shared", ROOT / "core" / "scripts" / "e2e_copresence_shared.py"),
     ("vault_privacy", ROOT / "core" / "scripts" / "e2e_vault_privacy.py"),
     ("core_skills", ROOT / "core" / "scripts" / "e2e_core_skills.py"),
-    # 2026-11-16: 受监督的两条。保存配置与采纳身份都会重启 Core，启动器经
+    # 2026-11-16: 受监督的那一条。保存配置会重启 Core，启动器经
     # core_supervisor 提供监督；监督器认 SORA_E2E_CORE_EXE（core_exe_from_env，
-    # 指了却不存在时就地报错），开关对它们成立。两条的页面都是 Core 托管的
+    # 指了却不存在时就地报错），开关对它成立。这一条的页面是 Core 托管的
     # /admin，产物侧无需壳构建。分类同步在 test_packaged_journey_member.py。
     ("settings_form", ROOT / "core" / "scripts" / "e2e_settings_form.py"),
-    ("qq_pairing", ROOT / "core" / "scripts" / "e2e_qq_pairing.py"),
 )
 
 

@@ -57,7 +57,9 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
     # 50 + e2e_admin.py：管理端成了自己的一页（Core 托管 /admin），而目录里没有
     # 任何成员读它。两次实测 8.0 s 与 8.3 s，因此它也进 verify_tree.JOURNEYS，
     # 不止留在这里。
-    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 51
+    # 51 - shell-qq-pairing-e2e（2026-11-17）：QQ 官方机器人适配器整体移除，
+    # 配对旅程随之删除，成员回到 50。
+    assert len(DEFAULT_PERFORMANCE_REGISTRY.specs) == 50
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[0].id == "lint-scripts"
     assert DEFAULT_PERFORMANCE_REGISTRY.specs[-1].id == "session-stability"
     # ui.e2e.mjs sat in the tree for weeks asserting on a heading the shell no longer
@@ -89,11 +91,6 @@ def test_default_performance_registry_is_complete_and_selectable() -> None:
         # (PERF_MEMBER_SKIPPED) when there is no artifact, and marks itself stale
         # when the artifact is older than the source.
         "shell-packaged-journey",
-        # The QQ pairing journey: adopting an openid must restart Core, because
-        # the allowlist is read once at boot. tests/test_qq_adapter.py stayed
-        # green through the bug by restarting the adapter itself, so the shell
-        # link needed a journey that drives the real button.
-        "shell-qq-pairing-e2e",
         # The skills panel journey. It was written in round 9 and, exactly like
         # ui.e2e.mjs before it, was a script nothing ran; the panel is the only
         # place a person can see Core's two gates as two words, so its rotting

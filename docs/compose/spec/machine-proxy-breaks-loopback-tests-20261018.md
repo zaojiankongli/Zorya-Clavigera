@@ -9,9 +9,9 @@ baseline: 未提交工作树
 
 ## 1. 现象与第一反应
 
-跑全套件：`test_qq_adapter.py` **46 failed / 29 passed**，全是 asyncio 超时。
+跑全套件：`适配器测试` **46 failed / 29 passed**，全是 asyncio 超时。
 再跑一次：**同样 46 个**——**可复现，不是偶发**。
-文件**未改动**（`test_qq_adapter.py`、`qq_fake_server.py`、`qq_bot.py` 都是 10-17 的时间戳）。
+文件**未改动**（`适配器测试`、`假平台服务`、`旧官方适配器` 都是 10-17 的时间戳）。
 **第一反应是环境问题——但没有归咎了事，逐层量到了根因。**
 
 ## 2. 十步排查（每步一个可证伪的读数）
@@ -51,7 +51,7 @@ baseline: 未提交工作树
 ```text
 NO_PROXY=127.0.0.1,localhost
   -> 直接 httpx POST: status=200, fake token_requests=1
-  -> 整个 test_qq_adapter.py: 75 passed / 0 failed（1:36）
+  -> 整个 适配器测试: 75 passed / 0 failed（1:36）
 ```
 
 ## 5. 定性与边界
@@ -63,7 +63,7 @@ NO_PROXY=127.0.0.1,localhost
   操作提示保留：若代理再次开启，恢复 `$env:NO_PROXY='127.0.0.1,localhost'` 即可。
 - **这不是产品缺陷**：产品向**外网**（`api.bot.qq.com`）发请求时走系统代理是**正确**行为；
   坏的是**那台代理拦截了 loopback**——它没有把 `127.0.0.1` 排除在外。
-- **本轮没有改 `qq_bot.py`**（并发写者的地盘）。**留给后续产品决策**：
+- **本轮没有改 `旧官方适配器`**（并发写者的地盘）。**留给后续产品决策**：
   适配器的 httpx client 是否应显式 `trust_env=False`（它只与配置给的 base URL 通信，
   环境代理对它没有意义），或至少对 loopback 加兜底——
   **这是产品行为变更，不该由一次环境故障顺手带出来**。

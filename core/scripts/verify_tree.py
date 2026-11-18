@@ -71,12 +71,7 @@ GATES: list[tuple[str, list[str]]] = [
     # assembly `app.py` performs, the file P-315 changed while this gate list had no
     # boot gate at all. Measured 2026-10-28: 2 s each.
     #
-    # `verify_qq_channel` drives an inbound message through the real gateway router
-    # to a reply; P-315 also touched that path (`gateway/store.py`). It is the cheap
-    # half of the gateway surface -- the expensive vault/boot matrix stays in
-    # `perf_all`, where a 160 s component belongs.
     ("acceptance_smoke", [sys.executable, "scripts/acceptance_smoke.py"]),
-    ("gateway_qq_channel", [sys.executable, "scripts/verify_qq_channel.py"]),
     # P-397 follow-up: a real Core process (env -> GatewayConfig -> uvicorn WS)
     # with a OneBot client of SnowLuma's shape. In-process tests cannot see this
     # wiring; measured ~6 s.
@@ -136,7 +131,6 @@ JOURNEYS: list[tuple[str, list[str]]] = [
     ("e2e_goal", [sys.executable, "scripts/e2e_goal.py"]),
     ("e2e_copresence_shared", [sys.executable, "scripts/e2e_copresence_shared.py"]),
     ("e2e_skills", [sys.executable, "scripts/e2e_skills.py"]),
-    ("e2e_qq_pairing", [sys.executable, "scripts/e2e_qq_pairing.py"]),
     ("e2e_core_skills", [sys.executable, "scripts/e2e_core_skills.py"]),
     # B1: the Provider settings form is GENERATED from core/src/sora/provider_env.py.
     # 分离之后管理端是单独的一页，由 Core 自己托管（/admin），所以这条旅程不需要

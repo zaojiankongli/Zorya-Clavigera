@@ -121,7 +121,7 @@ FAIL  a different row gets a different reason                — 没试过就是
 
 ```text
 [  ok  ] shell_build.py           the shell still compiles  (7.4s)
-[  ok  ] e2e_memory.py / e2e_ui.py / e2e_qq_pairing.py     ...
+[  ok  ] e2e_memory.py / e2e_ui.py / 配对旅程脚本     ...
 [  ok  ] e2e_skills.py            the skills panel: two Core gates as two words,
                                   and why she can't claim one  (3.5s)   <<< 新
 [  ok  ] shell_cargo_test.py / e2e_appearance.py / e2e_life_project.py /

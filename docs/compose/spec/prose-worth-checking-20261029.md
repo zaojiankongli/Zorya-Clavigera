@@ -19,7 +19,7 @@ $ uv run python scripts/perf_all.py --component shell
 [ ok ] e2e_busy.py              … (8.3s)
 [ ok ] e2e_float.py             … (5.1s)
 [ ok ] e2e_ui_packaged.py       every journey that launches Core runs against the packaged Core (209.1s)
-[ ok ] e2e_qq_pairing.py        … (7.0s)
+[ ok ] 配对旅程脚本        … (7.0s)
 [ ok ] e2e_skills.py            … (4.6s)
 [ ok ] e2e_copresence_shared.py  … (4.3s)
 [ ok ] e2e_goal.py              … (6.3s)

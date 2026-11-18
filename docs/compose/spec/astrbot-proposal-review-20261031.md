@@ -92,7 +92,7 @@ modality/media_assets 对齐**”。这个区别很重要——前者是新建�
 
 ### 2.3 QQ 适配器是纯文本的，所以“降级链”暂时无处封装
 
-`qq_protocol.py` 的发送体只有一种：`{"content": ..., "msg_type": 0, ...}`
+`旧协议编解码` 的发送体只有一种：`{"content": ..., "msg_type": 0, ...}`
 （:382-397，注释写明 `msg_type` 不匹配是错误码 22006）。没有 markdown 段、
 没有图片/语音段、没有流式。真正已实现的是两件别的事：
 
@@ -167,7 +167,7 @@ CREATE TABLE entity_aliases (
    **用户忘记一条记忆，可能顺手删掉一个身份链接**。这是数据层事故，不是设计洁癖。
 4. **写入口在错误的层。** `EntityRegistry.upsert`（`world.py:27`）属于
    `ctx.entities`（`app.py:58/892`），是认知层；而 QQ 适配器
-   （`gateway/adapters/qq_bot.py`）**没有任何 engine / store 访问**——
+   （`旧官方适配器`）**没有任何 engine / store 访问**——
    它是纯协议适配器。要让它写 alias，等于把网关接到数据库上，
    破坏 gateway → runs.send 这条唯一的边界。
 

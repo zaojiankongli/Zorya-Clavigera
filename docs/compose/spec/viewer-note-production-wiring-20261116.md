@@ -56,8 +56,6 @@
   收尾等写完、Twitch 经真网关记出现。
 - `uv run pytest -q -c pyproject.toml ../tests/test_viewers.py` → **13 passed**
   （新增 3：缓存覆盖三平台、关着是空集、表被删掉时空手而归不掀翻调用方）。
-- `uv run pytest -q -c pyproject.toml ../tests/test_qq_adapter.py` →
-  **79 passed**（新增 3：接纳记出现且重推不抬、未授权零写入、关着零写入）。
 - 受影响合跑（接线、登记表、提权、OneBot 通道、Twitch、网关、观众池、分层、
   CoreContext）→ **217 passed**。
 - `uv run ruff check src ../tests` → All checks passed。

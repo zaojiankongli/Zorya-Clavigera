@@ -42,8 +42,8 @@ P-388 延后清单 #1 收口（`ocr-review-triage-20261107b.md` 留档：
   `test_a_repush_with_dropped_attachments_is_a_duplicate_not_a_conflict`
   → passed。
 - `test_gateway.py` → 100 passed（含关闭等待、parked claim、幂等既有固定）。
-- QQ 家族合跑：test_gateway / test_qq_protocol / test_qq_adapter /
-  test_qq_inbound_media / test_inbound_message_chain / test_asset_get
+- QQ 家族合跑：test_gateway /
+  test_inbound_message_chain / test_asset_get
   → **323 passed**。
 - ruff 全范围 → All checks passed。
 

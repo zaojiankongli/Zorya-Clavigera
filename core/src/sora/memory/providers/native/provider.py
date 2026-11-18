@@ -333,8 +333,10 @@ class NativeMemoryProvider:
         for row in rows:
             try:
                 created = datetime.fromisoformat(str(row["seen_at"]))
-            except ValueError:
-                continue
+            except ValueError as exc:
+                raise ValueError(
+                    f"invalid seen_at for {row['item_id']}: {row['seen_at']!r}"
+                ) from exc
             age_days = max(
                 0.0, (now - created).total_seconds() / 86400.0
             )
@@ -417,10 +419,14 @@ class NativeMemoryProvider:
 
     @staticmethod
     def _scope_from_row(row) -> MemoryScope:  # type: ignore[no-untyped-def]
+        raw_audience = str(row["audience_json"] or "[]")
         try:
-            audience = tuple(json.loads(str(row["audience_json"] or "[]")))
-        except (TypeError, ValueError):
-            audience = ()
+            audience = tuple(json.loads(raw_audience))
+        except (TypeError, ValueError) as exc:
+            raise ValueError(
+                f"invalid audience_json for {row.get('item_id') or row.get('id')}: "
+                f"{raw_audience!r}"
+            ) from exc
         if not audience:
             audience = ("private",)
         return MemoryScope(

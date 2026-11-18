@@ -13,7 +13,7 @@ OneBot 的图片段带有网络下载地址与本地缓存标识。网络地址�
 
 - `tests/test_onebot_channel.py` → **77 passed**（新增 4 条：关联提取、重试恢复写入对象仓、动作失败安全丢弃、二次失效不循环重试；既有 73 条保持绿）。
 - `uv run ruff check src ../tests scripts ../scripts` → All checks passed。
-- 受影响网关套件（`test_qq_inbound_media` / `test_gateway` / `test_inbound_message_chain` / `test_check_onebot_bridge`）→ **115 passed**。
+- 受影响网关套件（`test_gateway` / `test_inbound_message_chain` / `test_check_onebot_bridge`）→ **115 passed**。
 - `scripts/verify_onebot_channel.py` → `ONEBOT_CHANNEL_E2E_OK`（真 Core 进程四段旅程）。
 - `scripts/verify_tree.py --structure` → `VERIFY_TREE_STRUCTURE_OK 9 gate(s)`。
 

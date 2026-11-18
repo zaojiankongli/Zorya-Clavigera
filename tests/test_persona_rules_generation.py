@@ -182,7 +182,7 @@ def test_blank_replies_count_as_complete() -> None:
         results = evaluate_case(case, reply)
         assert all(item.verdict == "pass" for item in results), (reply, results)
     # Negative control: the check can still fail, so the pass above means
-    # something. Four blocks is past the style's 1~3 messages; three is still
+    # something. Four blocks is past the style's 2~3 messages; three is still
     # short, which is why the bound follows the style contract.
     three = evaluate_case(case, "一\n\n二\n\n三")
     assert next(i for i in three if i.check_id == "no_forced_paragraphs").verdict == "pass"

@@ -59,7 +59,7 @@ soullink e2e 各组、ProviderConfig/SettingsPanel 的 grace round 完成），
 - `gateway/service.py`：幂等摘要覆盖完整信封（纯图片消息不再共享
   `sha256("")`）；`store_attachment` 的任何异常收口为 None（可计数的失败）。
 - `gateway/http.py`：上传口 media_type 补 ≤128 与控制字符约束（与信封同规）。
-- `qq_bot.py`：文本侧校验前置（`event_text` 与 event_to_message 共用规则，
+- `旧官方适配器`：文本侧校验前置（`event_text` 与 event_to_message 共用规则，
   必然被拒收的消息不再先写图片进对象仓）；`_media_inflight` 在途去重；
   `_collect_attachments` 最后一道网（任何意外按 dropped 计数）。
 - `conversation.py`：`asset_seen` 的 json.loads 容错（热路径上一条脏行

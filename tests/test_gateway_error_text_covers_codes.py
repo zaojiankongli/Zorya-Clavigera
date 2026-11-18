@@ -10,7 +10,7 @@ family and closed by naming a second family it deliberately did NOT measure:
 
 Measured 2026-10-19: ``gateway.status`` carries ``error`` (the listener/gateway
 state) and ``adapters[*].error`` (each adapter), produced in
-``core/src/sora/gateway/{config,service}.py`` and ``adapters/qq_bot.py``. They
+``core/src/sora/gateway/{config,service}.py``. They
 are English snake_case codes -- ``listener_failed``, ``invalid_credentials``,
 ``send_rejected`` -- and ``ChannelsPanel`` rendered them as the whole message:
 its ``role="alert"`` line was ``{{ error || gateway?.error || adapterError }}``.
@@ -176,8 +176,8 @@ def _exception_codes(tree: ast.AST) -> set[str]:
             continue
         func = node.exc.func
         name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
-        # `retry=True` is backpressure, and qq_bot.py:675-682 deliberately clears
-        # last_error for it: it never reaches the panel as a failure.
+        # `retry=True` is backpressure; the adapters clear last_error for it, so
+        # it never reaches the panel as a failure.
         if name in raised and not any(kw.arg == "retry" for kw in node.exc.keywords):
             if node.exc.args:
                 codes |= _value_constants(node.exc.args[0])
@@ -428,13 +428,9 @@ def codes() -> set[str]:
 # `test_every_expected_code_still_exists_in_the_package`), not a line to delete.
 EXPECTED_CODES = frozenset(
     """
-    bind_failed connection_lost core_unavailable gateway_malformed gateway_rejected
-    gateway_request_failed heartbeat_timeout hello_timeout idempotency_conflict
-    invalid_allowlist invalid_api_base invalid_credentials invalid_enabled invalid_limits
-    invalid_token invalid_token_base_url listener_failed no_authorized_senders not_found
-    protocol_error reply_too_large reply_unavailable run_failed send_failed send_rejected
-    shared_shell_token storage_unavailable token_malformed token_rate_limited token_rejected
-    token_request_failed unexpected_error unavailable
+    bind_failed core_unavailable idempotency_conflict invalid_allowlist invalid_enabled
+    invalid_limits invalid_token listener_failed not_found reply_too_large reply_unavailable
+    run_failed send_failed shared_shell_token storage_unavailable unavailable
     """.split()
 )
 
@@ -567,7 +563,7 @@ def test_the_panel_renders_the_gateway_state_through_the_mapping() -> None:
 
 
 def test_the_configs_really_produce_the_codes_the_shell_covers() -> None:
-    from sora.gateway.config import GatewayConfig, QqBotConfig
+    from sora.gateway.config import GatewayConfig
 
     table = shell_entries()
     shell_token = "S" * 40
@@ -578,7 +574,6 @@ def test_the_configs_really_produce_the_codes_the_shell_covers() -> None:
         "SORA_GATEWAY_TOKEN": token,
         "SORA_GATEWAY_ALLOWLIST": allowlist,
     }
-    credentials = {"SORA_QQ_APP_ID": "1234567890", "SORA_QQ_APP_SECRET": "s" * 32}
 
     produced: dict[str, str] = {}
     for environ, expected in [
@@ -590,19 +585,6 @@ def test_the_configs_really_produce_the_codes_the_shell_covers() -> None:
     ]:
         config = GatewayConfig.from_env(shell_token=shell_token, environ=environ)
         produced[config.error or ""] = f"GatewayConfig{environ}"
-        assert config.error == expected, f"{environ} produced {config.error!r}, not {expected!r}"
-    for environ, expected in [
-        ({"SORA_QQ_APP_SECRET": "s"}, "invalid_credentials"),
-        (credentials | {"SORA_QQ_API_BASE": "http://api.sgroup.qq.com"}, "invalid_api_base"),
-        (
-            credentials | {"SORA_QQ_TOKEN_BASE_URL": "http://api.sgroup.qq.com"},
-            "invalid_token_base_url",
-        ),
-        (credentials | {"SORA_QQ_ALLOWED_SENDERS": "[]"}, "invalid_allowlist"),
-        (credentials, "no_authorized_senders"),
-    ]:
-        config = QqBotConfig.from_env(environ=environ)
-        produced[config.error or ""] = f"QqBotConfig{environ}"
         assert config.error == expected, f"{environ} produced {config.error!r}, not {expected!r}"
 
     uncovered = sorted(code for code in produced if code not in table)
@@ -636,7 +618,3 @@ def test_the_panel_renders_gateway_errors_through_the_mapping() -> None:
     assert "{{ error || gateway?.error || adapterError }}" not in panel, (
         "the raw gateway code is back in the alert; that is the defect this replaced"
     )
-    # The adopt path's ref is filled from a Tauri command, which rejects with a
-    # plain English sentence ("CryptProtectData failed"). It needs a Chinese
-    # sentence in front for the same reason the codes do.
-    assert "渠道设置没能生效" in panel, "the adopt failure no longer carries a Chinese sentence"

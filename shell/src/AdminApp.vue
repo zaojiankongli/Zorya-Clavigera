@@ -199,7 +199,7 @@ const meta = computed(() => adminSectionMeta(active.value));
           <AdminOverview v-if="active === 'overview'" :request="request" :authed="authed" />
 
           <div v-else-if="active === 'channels'" class="admin-panel-block" data-admin-panel="ChannelsPanel">
-            <ChannelsPanel :send="send" :authed="authed" :restart="session.restart" :backend="session.configBackend" />
+            <ChannelsPanel :send="send" :authed="authed" />
           </div>
 
           <template v-else-if="active === 'models'">

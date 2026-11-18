@@ -109,7 +109,7 @@ All checks passed!
 13 个改过调用的入口实跑复核：
 
 ```
-verify_qq_channel.py                      EXIT=0 | QQ_CHANNEL_E2E_OK
+渠道验证脚本                      EXIT=0 | QQ_CHANNEL_E2E_OK
 verify_sealed_boot.py                     EXIT=0 | SEALED_BOOT_VERIFY_OK
 verify_vault_conversion_crash_windows.py  EXIT=0 | CONVERSION_CRASH_WINDOWS_OK
 ```

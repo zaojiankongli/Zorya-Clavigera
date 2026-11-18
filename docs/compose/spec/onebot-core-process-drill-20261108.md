@@ -5,7 +5,7 @@
 此前所有 OneBot 测试都在 pytest 进程内装配 `LocalChannelGateway`，真 Core
 进程的这一整条链没有被驱动过：环境变量 → `GatewayConfig.from_env` →
 uvicorn 的 WS 监听 → `/onebot/ws` 路由 → `OneBotAdapter` →
-`gateway.submit` → `RunController` → OneBot 动作。`verify_qq_channel.py`
+`gateway.submit` → `RunController` → OneBot 动作。`渠道验证脚本`
 为官方机器人路提供了这层证据，OneBot 路需要同等的一层。
 
 ## 脚本形状

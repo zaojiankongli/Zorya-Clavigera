@@ -129,7 +129,7 @@ uv run pytest -q tests/test_memory_commit_failures.py tests/test_persona_read_fa
 uv run pytest -q tests/test_relationship_days_read_failures.py tests/test_store_sweep_failures.py
 uv run pytest -q tests/test_vault_and_conversion_read_failures.py tests/test_vault_metadata_read_failures.py
 uv run pytest -q tests/test_health_probe_read_failures.py tests/test_vector_probe_read_failures.py
-uv run pytest -q tests/test_gateway_service_read_failures.py tests/test_qq_adapter_read_failures.py
+uv run pytest -q tests/test_gateway_service_read_failures.py
 uv run pytest -q tests/test_private_thought_capture_failures.py tests/test_presence_style_and_sweep_failures.py
 uv run pytest -q tests/test_continuity_rollback_status.py tests/test_activity_question_read_failures.py
 uv run ruff check src/sora

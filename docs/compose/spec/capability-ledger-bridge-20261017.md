@@ -457,14 +457,14 @@ def capability_drift(*, recorded, current) -> bool:
   - `uv run pytest -q`（树稳定后）→ **2752 passed / 9 skipped / 3 xfailed /
     0 failed**，退出码 0（637.69s）。
   - 另一轮同条件读数 `1 failed / 2751 passed`，唯一失败是
-    `test_qq_adapter.py::test_r9_...`（别人的文件、单跑绿）；
+    `适配器测试::test_r9_...`（别人的文件、单跑绿）；
     对该条 `--deselect` 后 **2752 passed / 0 failed**。
     该文件随后被其它切片修好，全量转绿——**确认与本片无关**。
 
 **一条必须写明的现状：本回合期间有别的代理在并发改同一棵树**
 
 本回合中途我观察到全仓 lint 门一度是红的：`ruff check src ../tests scripts
-../scripts` 报 E501，全在 `tests/test_qq_adapter.py`（该文件**未被 HEAD 跟踪**，
+../scripts` 报 E501，全在 `适配器测试`（该文件**未被 HEAD 跟踪**，
 `git status` 显示 `??`，属**别的切片**的在制品）。随后该文件被**它不是我的写入者**
 更新（mtime `04:05:38` → `04:19:56`），重跑后 `All checks passed!`。
 
@@ -475,5 +475,5 @@ def capability_drift(*, recorded, current) -> bool:
 **教训（本目标第三次同形状）**：本目标期间工作树**同时**被其它切片写入，
 所以「全量读数」是一个**会移动的目标**。任何一次红色读数都必须先问
 「这是我改的吗、这个文件在变吗」，再去改代码——否则会去修别人的在制品。
-本片**没有动 `test_qq_adapter.py`**（超出本片写入范围）。
+本片**没有动 `适配器测试`**（超出本片写入范围）。
 

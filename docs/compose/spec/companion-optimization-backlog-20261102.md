@@ -41,7 +41,7 @@
 | 内容包 manifest 边界 + 人格包消费者 | 已实现 | `b4-content-pack-manifest-20261031.md`、`b4-persona-pack-consumer-20261031.md`；运行时接线本会话收口（`test_persona_pack_runtime.py`） |
 | prompt 缓存命中可观测 + 沉默可读 | 已实现 | `prompt-cache-and-silence-observability-20261031.md` |
 | 工具结果预算 | 已实现 | `p0-2-tool-result-budget-20261031.md` |
-| 入站模型加宽成消息链 | 已实现（文本 + 附件引用 + 字节上传 + 看图 + QQ 图片入站 + 桌面查看） | `inbound-message-chain-20261103.md`：`IncomingMessage.attachments`（上限 4、只带对象仓引用）、`POST /v1/assets`（8 MiB 上限、与消息同一道鉴权）；`vision-attachment-20261103.md`：`SORA_VISION_PROFILE` 看图档位，未配置时明说看不见；`vision-description-cache-20261103.md`：观察按内容哈希缓存，同一张图只描述一次；`qq-inbound-media-20261103.md`：QQ 事件里的图片取回并落仓（只允许 https + 全局可路由地址）；`desktop-image-viewer-20261103.md`：桌面按需查看图片，读口上限与上传口一致；读数侧 `utterance-modality-surface-20261103.md`，读口 `asset-get-20261103.md`。语音／文件入站与出站媒体未做 |
+| 入站模型加宽成消息链 | 已实现（文本 + 附件引用 + 字节上传 + 看图 + QQ 图片入站 + 桌面查看） | `inbound-message-chain-20261103.md`：`IncomingMessage.attachments`（上限 4、只带对象仓引用）、`POST /v1/assets`（8 MiB 上限、与消息同一道鉴权）；`vision-attachment-20261103.md`：`SORA_VISION_PROFILE` 看图档位，未配置时明说看不见；`vision-description-cache-20261103.md`：观察按内容哈希缓存，同一张图只描述一次；QQ 事件里的图片取回并落仓（只允许 https + 全局可路由地址）；`desktop-image-viewer-20261103.md`：桌面按需查看图片，读口上限与上传口一致；读数侧 `utterance-modality-surface-20261103.md`，读口 `asset-get-20261103.md`。语音／文件入站与出站媒体未做 |
 | 调度触发源扩展（at/cron） | 延后 | 同上 §4.2。核实：周期性 cadence 已有（temporal_rituals daily/weekly + due 计算）；时间点提醒已有（prospective.due_at）。ProducerSpec.schedule 只有 tick/manual，但当前无干净消费者：空闲谷巩固需逐 tick 判谷（已实现），ritual 候选缺 source 列（A1 边界）。加 schedule kind 而无消费者属过度设计，待具体需求出现再立项 |
 
 ## Super-agent 借题（2026-11-03，DeepSeek Harness）

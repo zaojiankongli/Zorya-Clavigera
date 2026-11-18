@@ -34,8 +34,6 @@ ALLOWED = frozenset({
     ("application/life.py", "except (TypeError, ValueError):"),
     # 一份读不动的备份清单不列出来，其余备份照常列出。
     ("store/backup.py", "except json.JSONDecodeError:"),
-    # 附件地址带不可编码字符时跳过这一个地址，其余附件照常。
-    ("gateway/adapters/qq_protocol.py", "except UnicodeEncodeError:"),
 })
 
 

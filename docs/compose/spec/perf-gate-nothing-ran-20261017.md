@@ -160,7 +160,7 @@ parser.add_argument("--component", action="append", choices=..., help="... (may 
 [  ok  ] shell_build.py           the shell still compiles  (6.9s)
 [  ok  ] e2e_memory.py            the shell drives a real Core end to end  (9.2s)
 [  ok  ] e2e_ui.py                the settings journey: diag, backup verify, lineage, memory search  (9.7s)
-[  ok  ] e2e_qq_pairing.py        adopting a QQ openid restarts Core so the new allowlist is read  (5.6s)
+[  ok  ] 配对旅程脚本        adopting a QQ openid restarts Core so the new allowlist is read  (5.6s)
 [  ok  ] shell_cargo_test.py      the Rust shell: env allowlist, DPAPI secrets, Core supervision  (1.2s)
 [  ok  ] e2e_appearance.py        the appearance and theme journey, including the 390px layout claim  (8.2s)
 [  ok  ] e2e_life_project.py      turn -> evidence -> next step -> interrupt -> restart recovery  (5.7s)

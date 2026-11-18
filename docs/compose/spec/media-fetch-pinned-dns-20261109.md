@@ -1,6 +1,6 @@
 # 附件下载门固定地址 + provider 端口直连 — 2026-11-09
 
-qq-inbound-media-20261103.md 的诚实清单留着一条：下载门先解析、再连接，
+附件下载门的诚实清单留着一条：下载门先解析、再连接，
 两次之间 DNS 可能被换掉（DNS 重绑定），恶意主机名能把已通过「全局可路由
 」校验的连接引到内网地址。本片把连接固定在校验过的地址上，窗口关闭。
 
@@ -33,7 +33,7 @@ test_qq_adapter 用例超时、三条 OneBot ASR 用例拿到 502 空体，httpx
   - 既有语义不变：scheme 门、URL 形状门、体量上限、读取期限、
     状态码门、空体拒绝、错误码闭词汇全部保持原样。
 - provider 端口补 trust_env=False（同一纪律，P-388 先例的收尾）：
-  gateway/adapters/qq_bot.py（token 与网关地址请求）、ports/voice.py
+  旧官方适配器（token 与网关地址请求）、ports/voice.py
   （recognizer 的 ASR 上传与 TTS）、ports/model.py（chat 流式）、
   ports/vision.py、ports/omni.py、ports/embedding.py、ports/decision.py。
   网关地址全部由用户显式配置（或测试里的本机假服务），凭据不该经过
@@ -55,8 +55,7 @@ test_qq_adapter 用例超时、三条 OneBot ASR 用例拿到 502 空体，httpx
   → pinned_status: 200 body: pinned-probe-ok；PINNED_BACKEND_OK。
   DNS 解析不出主机名的 URL 拿到了本机服务的响应：连接由地址表决定，
   重绑定窗口不存在。
-- uv run pytest -q -c pyproject.toml ../tests/test_qq_inbound_media.py
-  ../tests/test_vision_attachment.py → 51 passed（门的九种拒绝、
+- uv run pytest -q -c pyproject.toml ../tests/test_vision_attachment.py → 通过（门的九种拒绝、
   四种体量/状态/空体、事件解析、接线全部保持绿）。
 - trust_env=False 补齐后的回归：test_qq_adapter / test_voice_ports /
   test_chained_voice / test_onebot_channel 合跑 → **167 passed**

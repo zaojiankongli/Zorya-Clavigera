@@ -6,14 +6,12 @@ updated: 2026-10-16
 
 # Desktop Channel Gateway (Core)
 
-> **2026-10-16 勘误**：本文下方 §「Delivered Boundary」原文写着本网关
-> 「does not … implement a native platform adapter」，状态表的
-> `native_adapters` 也写作 `[]  // none implemented`。**那条边界已在同日被
-> `qq-official-adapter-20261016.md` 扩展**：新增了第一个原生平台适配器
-> （QQ 官方机器人，出站 WS + REST）。本文其余契约（loopback HTTP 入口、
-> 四字段信封、幂等、202 重发、路由与记忆语义）**全部不变**；
-> `native_adapters` 现在按实际启用情况返回（零配置时仍为空）。
-> 下面 §「Platform Adapter Choices Still Pending」改为记录**已选与未选**。
+> **2026-11-17 更新**：原生平台适配器现为 **SnowLuma / OneBot v11**（反向 WebSocket，
+> 见 `onebot-snowluma-channel-20261107.md`）。此前记录的
+> **QQ 官方机器人适配器已于同日整体移除**（源码 `旧官方适配器` / `旧协议编解码` 已删除，项目
+> 只维持 SnowLuma 一条 QQ 通路）。本文其余契约（loopback HTTP 入口、四字段信封、幂等、202
+> 重发、路由与记忆语义）**全部不变**；`native_adapters` 现在按实际启用情况返回（零配置时仍为空）。
+> 下面 §「Platform Adapter Choices」记录**已选与未选**。
 
 ## Delivered Boundary
 
@@ -146,9 +144,20 @@ Successful final response (`200`, `Cache-Control: no-store`):
   "message_id": "platform-stable-message-id",
   "status": "completed",
   "duplicate": false,
-  "reply_text": "The final assistant reply"
+  "reply_text": "The first message\nThe second\nThe third",
+  "reply_bubbles": ["The first message", "The second", "The third"]
 }
 ```
+
+A completed turn also carries `reply_bubbles`: the assistant messages of that
+run **in the order they were said** — one entry per bubble, newline-joined
+into `reply_text` as well. A bridge that speaks one platform message per entry
+sends them as several messages; a bridge that keeps one long message can send
+`reply_text` unchanged and lose nothing but the separation. The QQ adapters send
+each bubble as its own platform message with a short beat between neighbours,
+capped by the platform's passive-reply allowance per original message (4 private /
+5 group); bubbles beyond it are dropped, counted, and signalled on the last sent
+piece exactly as over-long single replies are today.
 
 The response includes only route identifiers, status, duplicate flag, optional
 fixed error code, and final reply text. It never contains Core conversation/run
@@ -171,12 +180,14 @@ does not undo already recorded user turns, memories or previously approved tools
 | --- | --- |
 | `200` | `completed`; only here is `reply_text` present. A duplicate returns the same persisted assistant message when still available. |
 | `202` | `pending`, `running`, `cancelling`; wait at least one second and repeat the same request. |
-| `409` | `cancelled` or `interrupted` are terminal for that message ID. `idempotency_conflict` rejects different text with the same identity. `conversation_busy` is unaccepted, has `Retry-After: 1`, and may be retried unchanged. |
+| `409` | `cancelled` or `interrupted` are terminal for that message ID. `idempotency_conflict` rejects different text with the same identity. |
 | `429` | `gateway_busy`; unaccepted, retry after at least one second. |
 | `504` | `timed_out`; the known Core run was stopped. Terminal; same ID does not regenerate. |
 | `502` | `failed`, with `run_failed` or `reply_too_large`. Terminal; same ID does not regenerate. |
 | `410` | `unavailable` / `reply_unavailable`; the original message is absent or behind a memory revision boundary. No stale cached text is returned. |
 | `400/401/403/404/408/413/415/422/500/503` | Sanitized rejection such as invalid JSON, unauthorized token, unallowed binding, unknown cancellation target, body timeout/size, invalid envelope, internal error or unavailable service. Storage failures can occur after a durable claim; retry the same ID to learn its state. |
+
+A second message submitted while its route's previous turn is still running is **accepted and kept**, not refused: the gateway writes it as `deferred`, answers `202` with status `pending`, and dispatches it itself once the first turn settles. Arrival order within a route holds — a burst sent during one turn answers one turn at a time, oldest first. Re-submitting a request already stored as `deferred` re-dispatches it right away when its route is free, so a parked request recovers across a gateway restart without waiting for a platform re-push. A `deferred` claim that carries a user message id belongs to the Core reply-hold queue instead (its schedule gate applies); the gateway never re-dispatches those — they deliver through the Core turn machinery.
 
 Rejected requests use `{"status":"rejected","error":{"code":"..."}}`.
 No validation input echo or provider/SQL exception is included. The existing
@@ -265,16 +276,14 @@ Error codes: `invalid_enabled`, `invalid_token`, `shared_shell_token`,
 
 平台适配器分**已选**与**未选**两类，避免把「接口存在」读成「平台已接通」。
 
-**已选（2026-10-16）**：**QQ 官方机器人**——注册的 bot/application 身份 + 官方事件/发送
-契约，出站 WS 收事件、REST 发回复，实现在 `sora/gateway/adapters/qq_bot.py`，
-契约与验收见 `qq-official-adapter-20261016.md`。它**不是**登录个人 QQ 号：
-bot 与个人账号是不同产品。诚实边界照旧——**真实 QQ 号收发尚未验收**（协议细节未经
-官方文档核对，需用户拿真凭据联调后才能声称可用）。
+**已选（2026-11-07，2026-11-17 收敛为唯一 QQ 通路）**：**SnowLuma / OneBot v11**——QQ 协议
+实现交给 SnowLuma，Core 只在网关上监听 `/onebot/ws`，由 SnowLuma 的 wsClient 主动连入；
+鉴权沿用 OneBot 标准的 `Authorization: Bearer <token>` 头。契约与验收见
+`onebot-snowluma-channel-20261107.md`。QQ 官方机器人适配器（`旧官方适配器` / `旧协议编解码`）
+已于 2026-11-17 整体移除：项目只维持 SnowLuma 一条 QQ 通路，不再复制第二套 QQ 协议。
 
-**未选**：OneBot 桥接（事件/发送契约不同，需选定实现与事件身份校验）、
-WeChat 公众平台 / 企业微信应用 / 个人微信会话（三者是不同产品与授权模型；
+**未选**：WeChat 公众平台 / 企业微信应用 / 个人微信会话（三者是不同产品与授权模型；
 个人微信无官方 API，hook 方案有封号风险，用户已决定搁置）、custom。
-接受 `channel: "wechat"` **不代表**个人号自动化被支持；每个平台都要各自建立
 受支持的访问方式与已鉴权的事件契约，并单独授权对外发送。
 
 ## Verification

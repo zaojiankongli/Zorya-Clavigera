@@ -27,6 +27,16 @@ from sora.presence.companion_life import HOLD_BUSY
 # It rides the same ack field as HOLD_BUSY / HOLD_RESTING; the shell renders
 # parked rows like any other sent message, so no label is needed.
 DAWDLE_REASON = "dawdle"
+# The park reason a live text window carries (human pacing §3.5): the row is
+# visible like any other sent message, so no label is rendered either.
+TEXT_WINDOW_REASON = "text_window"
+
+#: Default length of the bare-text window (seconds). A user decision
+#: (2026-11-17): "等待窗口得缩小一点。例如 2-3秒", mid-value chosen.
+DEFAULT_TEXT_WINDOW_S = 2.5
+#: Longest accepted window; larger values are treated as misconfiguration and
+#: close the window rather than stalling every text message for minutes.
+TEXT_WINDOW_MAX_S = 30.0
 
 _PEEK_SALT = b"peek"
 _DAWDLE_SALT = b"dawdle"
@@ -117,3 +127,28 @@ class ReplyPacing:
         if reason != HOLD_BUSY:
             return True
         return _coin(seed, salt=_PEEK_SALT) >= self.peek_busy
+
+
+def text_window_s(*, gateway_enabled: bool, env: Mapping[str, str] | None = None) -> float:
+    """Length of the bare-text reply window in seconds (0 = closed).
+
+    The app wires the product default through ``RunController``: while she is
+    free a pure text turn parks for this long so a following attachment can fold
+    into ONE turn with it. Open by default when the gateway runs (QQ channels,
+    where "先问一句、图到了再描述" is what the window removes); the desktop shell
+    keeps its gateway off and gets no window unless it asks for one explicitly.
+
+    An unset or unparsable value, zero, zero-ish spellings and anything above
+    :data:`TEXT_WINDOW_MAX_S` all read as CLOSED: a typo must not stall every
+    text message, and neither must an absurd number.
+    """
+    raw = (os.environ if env is None else env).get("SORA_TEXT_WINDOW_S", "").strip()
+    if not raw:
+        return DEFAULT_TEXT_WINDOW_S if gateway_enabled else 0.0
+    try:
+        value = float(raw)
+    except ValueError:
+        return 0.0
+    if not 0.0 <= value <= TEXT_WINDOW_MAX_S:
+        return 0.0
+    return value

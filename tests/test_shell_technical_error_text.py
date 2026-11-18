@@ -96,10 +96,6 @@ def test_every_direct_boundary_goes_through_the_helper() -> None:
     ):
         assert sentence in companion, f"useCompanion lost the Chinese sentence: {sentence}"
 
-    channels = _read("src/components/ChannelsPanel.vue")
-    assert "describeTechnicalFailure(\"渠道设置没能生效\"" in channels, (
-        "the adopt failure must keep using the shared shape, not re-inline the label"
-    )
 
     bridge = _read("src/lib/adminBridge.ts")
     assert "String(cause)" not in bridge, (
@@ -129,14 +125,6 @@ def test_a_failed_restart_is_not_reported_as_a_failed_save() -> None:
     catch_at = source.index("新配置已保存，但重启 Core 失败")
     assert restart_at < catch_at, "重启失败要落在重启那一句之后"
     assert "新配置已保存" in source
-
-def test_a_failed_restart_in_the_channels_panel_is_not_a_failed_setting() -> None:
-    """采纳已经写进本机配置：重启失败单独说，不要报成「设置没能生效」。"""
-
-    source = _read("src/components/ChannelsPanel.vue")
-    restart_at = source.index("await props.restart();")
-    catch_at = source.index("渠道设置已保存，但重启 Core 失败")
-    assert restart_at < catch_at, "重启失败要落在重启那一句之后"
 
 def test_the_save_notice_is_only_claimed_after_a_successful_reread() -> None:
     """成功提示由重读结果决定：读不回来就不能同时挂「已保存并生效」。"""

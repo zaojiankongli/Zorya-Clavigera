@@ -441,13 +441,13 @@ def test_the_switch_truthy_spellings_match_every_core_parser(monkeypatch) -> Non
     """
 
     from sora import config
-    from sora.gateway.config import _QQ_SANDBOX_FALSY, _QQ_SANDBOX_TRUTHY
+    from sora.gateway.config import _FALSY_VALUES, _TRUTHY_VALUES
     from sora.ports.model_profiles import _TRUE_VALUES
     from sora.provider_env import SWITCH_FALSY_VALUES, SWITCH_TRUTHY_VALUES
 
-    assert set(SWITCH_TRUTHY_VALUES) == set(_QQ_SANDBOX_TRUTHY)
+    assert set(SWITCH_TRUTHY_VALUES) == set(_TRUTHY_VALUES)
     assert set(SWITCH_TRUTHY_VALUES) == set(_TRUE_VALUES)
-    assert set(SWITCH_FALSY_VALUES) == set(_QQ_SANDBOX_FALSY)
+    assert set(SWITCH_FALSY_VALUES) == set(_FALSY_VALUES)
     assert not set(SWITCH_TRUTHY_VALUES) & set(SWITCH_FALSY_VALUES)
     for token in SWITCH_TRUTHY_VALUES:
         monkeypatch.setenv("SORA_SWITCH_PROBE", token)

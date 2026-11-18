@@ -12,8 +12,7 @@
   `https_required` 拒绝。loopback 过了 scheme 判定后还要过全局地址门，
   生产路径的 `_guard` 会判成 `host_not_global`——放宽的只是「本机转存
   资源能被显式注入的测试取回」，内网探测口没有打开。
-  `test_qq_inbound_media.py` 增加两条负对照固定这一点。
-- `onebot_protocol.py::_url()`：与下载门同一约束，公网 http 在协议边界
+  - `onebot_protocol.py::_url()`：与下载门同一约束，公网 http 在协议边界
   就跳过（原先是「收进来、下载门拒、计入 dropped_attachments」的静默
   丢图），本机明文 http 按 loopback 主机名放行。
   `http://127.0.0.1.evil.com/…` 这类形近域名同样被拒。
@@ -36,7 +35,7 @@
 
 - `test_onebot_channel.py` → **14 passed**（原 11 条 + http 形状、图片写入对象仓、
   下载失败三条）。
-- `test_onebot_channel.py` + `test_qq_inbound_media.py` → **46 passed**。
+- `test_onebot_channel.py` → **46 passed**。
 - 受影响面 11 套件合验（qq_adapter / qq_protocol / gateway /
   inbound_message_chain / asset_get / object_content_dedup / onebot_channel /
   qq_inbound_media / adr_packages / architecture_layers /

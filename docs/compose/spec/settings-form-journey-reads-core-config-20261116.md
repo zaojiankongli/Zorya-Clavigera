@@ -124,7 +124,7 @@ perf 组里。那是一笔明账：红是显性的，但它不再是任何一棵
   所以只记录并给成功应答，与真实主机在这一刻的行为一致：`core_restart` 也是先记录再回答）。
   启动器改用共享的 `core_supervisor`，每次从空数据根开始。
 
-读数：`e2e_skills.py` **40 步 / SKILLS_PANEL_E2E_OK**；`e2e_qq_pairing.py`
+读数：`e2e_skills.py` **40 步 / SKILLS_PANEL_E2E_OK**；`配对旅程脚本`
 **7 步 / restarts=1 / SHELL_E2E_OK**。打包成员里移出 qq_pairing 并写明理由（它现在由
 受监督的源码树 Core 提供，`SORA_E2E_CORE_EXE` 对它不成立），相关门禁 66 passed。
 

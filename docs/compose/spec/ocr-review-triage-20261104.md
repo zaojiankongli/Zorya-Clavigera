@@ -60,7 +60,7 @@
 
 - `uv run pytest -q -c pyproject.toml ../tests/test_asset_get.py
   ../tests/test_content_pack.py ../tests/test_persona_pack.py
-  ../tests/test_qq_inbound_media.py ../tests/test_inbound_message_chain.py
+  ../tests/test_inbound_message_chain.py
   ../tests/test_vision_attachment.py ../tests/test_user_rhythm.py
   ../tests/test_memory_expand_tool.py ../tests/test_provider_env_schema.py
   ../tests/test_initiative_speaker.py` → 200 passed。

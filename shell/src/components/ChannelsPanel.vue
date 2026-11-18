@@ -1,31 +1,22 @@
 <script setup lang="ts">
 import { computed, onMounted, ref, watch } from "vue";
-import { invoke, isTauri } from "@tauri-apps/api/core";
 import { Cable, CircleCheck, MessageCircle, RefreshCw, Copy } from "@lucide/vue";
 import { describeGatewayError, gatewayStateLabel } from "../lib/gatewayErrorText";
-import { describeTechnicalFailure, errorSentence } from "../lib/userFacingError";
+import { errorSentence } from "../lib/userFacingError";
 import type { SendFn } from "./SettingsPanel.vue";
-// 管理端从 bridge 派生写入通道；桌面端不传 backend，仍走 Tauri invoke 路径。
-const props = defineProps<{ send: SendFn; authed: boolean; restart: () => Promise<void> | void; backend?: { set(v: Record<string, string>): Promise<unknown> } }>();
+const props = defineProps<{ send: SendFn; authed: boolean }>();
 // Adapter state comes from the Core's `gateway.status`. The platform bridge is
 // a separate concern from the local listener: `state === "listening"` says the
-// loopback endpoint is up, while an outbound adapter (QQ) is connected when
-// `adapters.qq.connected` is true. Never render a credential: Core's payload
+// loopback endpoint is up, while an outbound adapter is connected when
+// its `adapters.<name>.connected` is true. Never render a credential: Core's payload
 // does not carry one, and this type must not invite one.
 //
-// `pairing_candidates` IS an openid, and it is the one deliberate exception:
-// the user turns the pairing window on precisely to learn their own openid.
-// Core only sends it while the window is open (and sends [] once it is closed),
-// and the value rides the authenticated loopback WS, never a log.
-type Adapter = { state: string; connected: boolean; error: string | null; accepted_messages: number; sent_messages: number; configured: boolean; authorized_senders: number; pairing: boolean; pairing_candidates: string[] };
+type Adapter = { state: string; connected: boolean; error: string | null; accepted_messages: number; sent_messages: number; configured: boolean; authorized_senders: number };
 type Gateway = { enabled: boolean; state: string; platforms: string[]; binding_count: number; endpoint: string | null; inflight: number; error: string | null; native_adapters: string[]; adapters?: Record<string, Adapter> };
 import { createCoalescingQueue } from "../lib/refreshQueue";
 
 const gateway = ref<Gateway | null>(null), error = ref("");
 const copied = ref(false), busy = ref(false);
-// Adoption result, shown next to the button. Kept separate from `error` so a
-// successful adopt cannot be rendered as a failure (and vice versa).
-const pairingNotice = ref(""), adopting = ref("");
 async function loadGateway() {
   if (!props.authed) return;
   error.value = "";
@@ -42,63 +33,6 @@ const refresh = createCoalescingQueue(async () => {
 async function copyEndpoint() {
   try { await navigator.clipboard.writeText(gateway.value?.endpoint || ""); copied.value = true; }
   catch { error.value = "复制失败"; }
-}
-// The QQ pairing window's candidates, if the user opened one and someone wrote
-// in. Empty whenever Core reports pairing=false, so a closed window cannot
-// leave stale openids on screen.
-const pairingCandidates = computed<string[]>(() => adapterOf("qq")?.pairing_candidates ?? []);
-const pairingOpen = computed(() => adapterOf("qq")?.pairing === true);
-// Adopt one candidate as the owner: write it into SORA_QQ_ALLOWED_SENDERS and
-// clear SORA_QQ_PAIRING in the SAME payload, so the discovery window closes the
-// moment an identity is chosen (safe default). Nothing here auto-trusts: the
-// user has to click, which is the point of the whole flow.
-//
-// The read-modify-write and DPAPI treatment live behind the existing
-// `provider_config_set` command; no new IPC command is introduced.
-//
-// Then restart Core, because the allowlist is read once at boot:
-// `QqBotConfig.from_env()` builds the adapter, and `CoreProcess::start()`
-// re-reads provider-env.json on every spawn. Without the restart the user has
-// clicked, been told "adopted", and still gets nothing -- the adapter is still
-// running with the empty allowlist, so their next message is still rejected.
-// The pre-existing `restart` prop (already used by ProviderConfig for the same
-// reason) closes the socket and brings Core back with the new env, so no new
-// IPC command and no second config-reading path is introduced.
-async function adopt(openid: string) {
-  if (adopting.value) return;
-  adopting.value = openid; pairingNotice.value = ""; error.value = "";
-  try {
-    if (!isTauri() && !props.backend) { error.value = "请在桌面应用内采纳（浏览器预览不写本机配置）。"; return; }
-    if (props.backend) {
-      await props.backend.set({
-        SORA_QQ_ALLOWED_SENDERS: JSON.stringify([openid]),
-        SORA_QQ_PAIRING: "",
-      });
-    } else {
-      await invoke("provider_config_set", {
-        config: {
-          SORA_QQ_ALLOWED_SENDERS: JSON.stringify([openid]),
-          // Empty string = delete this key (merge semantics): the window closes.
-          SORA_QQ_PAIRING: "",
-        },
-      });
-    }
-    // 设置已经写进本机配置：重启那一步单独处理。把它说成「设置没能生效」
-    // 会让用户重做一遍采纳，而他真正要处理的是 Core 没起来。
-    try {
-      await props.restart();
-    } catch (cause) {
-      error.value = describeTechnicalFailure("渠道设置已保存，但重启 Core 失败", cause);
-      return;
-    }
-    pairingNotice.value = "已采纳为你的身份，配对窗口已关闭，Core 已重启生效。";
-    await refresh();
-  } catch (e) {
-    // Tauri 命令以纯英文句子拒绝（core_process.rs: "CryptProtectData failed"），
-    // 而这个 ref 就是提示文本；这个 helper 把技术原因放在中文句子后面，与壳里
-    // 其它技术边界同一种形状。
-    error.value = describeTechnicalFailure("渠道设置没能生效", e);
-  } finally { adopting.value = ""; }
 }
 // The local listener's own state, which is NOT the same thing as an outbound
 // adapter's connection. `ready` is accepted alongside `listening` because the
@@ -163,21 +97,6 @@ onMounted(refresh);
       <span class="channel-symbol" :class="channel.id"><component :is="channel.id === 'custom' ? Cable : MessageCircle" :size="22" /></span>
       <div><h3>{{ channel.name }}</h3><p :data-state="channelState(channel.id).online ? 'online' : 'offline'">{{ channelState(channel.id).detail }}</p></div><span class="status-label" :class="{ online: channelState(channel.id).online }">{{ channelState(channel.id).label }}</span>
     </div>
-    <section v-if="pairingOpen" class="settings-section pairing" data-testid="qq-pairing">
-      <div class="section-heading"><h3>QQ 身份配对</h3><span class="status-label">窗口已开</span></div>
-      <p class="muted">配对窗口开着时，陌生人发来的消息<strong>不会</strong>进入她、也不会写进记忆；只把对方 openid 记在这里，等你点一下确认那是不是你。</p>
-      <template v-if="pairingCandidates.length">
-        <p class="muted">收到下列 openid 的消息（最多记 4 个）：</p>
-        <div v-for="openid in pairingCandidates" :key="openid" class="pairing-candidate">
-          <code>{{ openid }}</code>
-          <button type="button" class="adopt-button" :disabled="!!adopting" @click="adopt(openid)">
-            {{ adopting === openid ? "采纳中…" : "采纳为我的身份" }}
-          </button>
-        </div>
-      </template>
-      <p v-else class="muted">还没有收到消息。请用你的 QQ 给机器人发一条私聊消息，然后刷新本页。</p>
-      <p v-if="pairingNotice" class="muted" data-testid="qq-pairing-notice">{{ pairingNotice }}</p>
-    </section>
     <section class="settings-section gateway-status">
       <div class="section-heading"><h3>本地网关</h3><span class="status-label" :class="{ online: localState.online }">{{ localState.label }}</span></div>
       <dl><div><dt>已绑定身份</dt><dd>{{ gateway?.binding_count ?? 0 }}</dd></div><div><dt>正在处理</dt><dd>{{ gateway?.inflight ?? 0 }}</dd></div></dl>
@@ -201,8 +120,4 @@ dt { color: var(--muted); }
 dd { margin: 0; }
 .endpoint { display: flex; align-items: center; gap: 8px; }
 .endpoint code { overflow-wrap: anywhere; min-width: 0; }
-.pairing { margin-top: 28px; }
-.pairing-candidate { display: flex; align-items: center; gap: 10px; justify-content: space-between; padding: 8px 0; }
-.pairing-candidate code { overflow-wrap: anywhere; min-width: 0; font-size: 12px; }
-.adopt-button { flex: none; }
 </style>

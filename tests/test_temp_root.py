@@ -310,7 +310,7 @@ def test_every_entry_that_pins_also_asks_whether_the_pin_worked() -> None:
     # Non-vacuity: the population is the whole point, and the entries that were silent
     # before this slice must be on it.
     assert len(population) >= 45, f"the scan only found {len(population)}: {population}"
-    for name in ("perf_all.py", "first_token.py", "eval_all.py", "verify_qq_channel.py"):
+    for name in ("perf_all.py", "first_token.py", "eval_all.py"):
         assert name in population, f"{name} pins and must stay in the population"
 
 

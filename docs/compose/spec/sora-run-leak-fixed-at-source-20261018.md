@@ -50,7 +50,7 @@ with tempfile.TemporaryDirectory(
 ```text
 PINNED   e2e_skills.py / perf_all.py / shell_cargo_test.py
 UNPINNED e2e_appearance.py / e2e_copresence_shared.py / e2e_life_project.py
-         e2e_memory.py / e2e_model_failure.py / e2e_qq_pairing.py
+         e2e_memory.py / e2e_model_failure.py / 配对旅程脚本
          e2e_ui.py / lint_scripts.py / protocol_drift.py / shell_build.py
 ```
 

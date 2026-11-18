@@ -20,19 +20,8 @@ FAILURE_WORDS = re.compile(
 ALLOWED_DEBUG_FAILURES = {
     # 记不上只差一次使用计数；逐条弹幕都会触发，提到警告会淹没日志。
     ("runtime/runs.py", "meme use count skipped"),
-    # QQ 每收/发一条消息都会走这些路径；rejected_messages / unanswered_messages /
-    # last_error / dropped_attachments 已经在 status() 里，提到警告等于每条都刷屏。
-    ("gateway/adapters/qq_bot.py", "qq adapter could not fetch an attachment"),
-    ("gateway/adapters/qq_bot.py", "qq adapter could not store an attachment"),
-    ("gateway/adapters/qq_bot.py", "qq adapter truncated"),
-    ("gateway/adapters/qq_bot.py", "qq adapter send failed (transport)"),
-    ("gateway/adapters/qq_bot.py", "qq adapter send rejected status"),
-    ("gateway/adapters/qq_bot.py", "qq adapter rejected an unauthorized sender"),
-    ("gateway/adapters/qq_bot.py", "qq adapter gave up waiting"),
-    ("gateway/adapters/qq_bot.py", "qq adapter submit rejected"),
-    # 一次会话失败后适配器会重连；失败本身进了 status() 的 state 与 error 字段，
-    # 这里只记异常类名作为每次重试的细节。
-    ("gateway/adapters/qq_bot.py", "qq adapter session failed"),
+    # 排队消息投递失败只留 debug：claim 仍是 deferred，下一次结算再投，不丢消息。
+    ("gateway/service.py", "parked dispatch skipped after settle"),
 }
 
 
