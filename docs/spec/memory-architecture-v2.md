@@ -117,9 +117,10 @@ uv run python scripts/eval_all.py
 
 ## 12. 已知边界
 
-- 设计文档 §7.2 的八张表都在独立库中并使用：短期缓冲随写入落库并在成功后清除，巩固事件入队并在巩固后标记完成，冲突、人物、共同事件、叙事、质量指标与遗忘队列都有写入路径。`context.py`、`narrative.py`、`social.py`、`meta.py`、`retrieve.py`、`salience.py`、`audit.py`、`buffer.py`、`encode.py`、`jobs.py`、`record.py`、`consolidate.py` 都已进入运行时。群聊回合按 `group:<room>` 写入事实、情绪、关系与情节，并注入群作用域记忆；巩固任务覆盖全部作用域；`memory.provider_status` 返回策略快照与不变量检查结果。
-- 备份与恢复同时覆盖 `memory-independent.db`；Vault 解锁时，provider 关闭后把独立库以 AES-GCM 加密为 `memory-independent.db.enc`，再次打开时解密；备份兼容加密文件。Provider 打开期间磁盘上是明文工作副本。
-- `autonomy.status` 已包含 memory 字段（provider、健康、条数、作用域分布）；召回后命中条目会提升 strength 与 confidence；用户说「不要再提」时写入 `memory_suppressions`，检索与注入会跳过被抑制主题。
+- 设计文档 §7.2 的八张表都在独立库中并使用：短期缓冲随写入落库并在成功后清除，巩固事件入队并在巩固后标记完成；冲突、人物、共同事件、叙事、质量指标通过 `memory.insights` 读回，遗忘队列由维护作业消费。`context.py`、`narrative.py`、`social.py`、`meta.py`、`retrieve.py`、`salience.py`、`audit.py`、`buffer.py`、`encode.py`、`jobs.py`、`consolidate.py` 都已进入运行时；`record.py` 只在导出路径使用，字段是 `memory_items` 的实际列，不是开发规格 §5.1 的完整投影。群聊回合按 `group:<room>` 写入事实、情绪、关系与情节，并注入群作用域记忆；巩固任务覆盖全部作用域；`memory.provider_status` 返回策略快照与不变量检查结果。
+- 显著性按 `salience.factors_from_candidate` 从候选读出因子，`remember` 按 `drop`、`evidence`、`buffer`、`remember` 分档：`drop` 不写对象，`buffer` 先落短期缓冲再写对象。权重目前写在 `salience.py`，没有放进配置。
+- 备份与恢复同时覆盖 `memory-independent.db`；Vault 解锁时，provider 关闭后把独立库以 AES-GCM 加密为 `memory-independent.db.enc`，再次打开时解密；打开前比较明文与密文的时间戳，密文更旧时不覆盖工作副本。Provider 打开期间磁盘上是明文工作副本。
+- `autonomy.status` 的 memory 字段包含 provider、健康、条数、事件数、作用域分布、类型分布、已遗忘数与检索痕迹数；召回后命中条目提升 strength 与 confidence（strength 上限 2.0）；用户说「不要再提」时写入抑制记录，检索、注入与断言通道都会跳过被抑制主题，`memory.suppressions` 可列举与解除。
 - 真实长句的语义召回依赖 embedding Provider；模型对注入记忆的引用质量仍需观察。
 
 ## 13. 文档索引

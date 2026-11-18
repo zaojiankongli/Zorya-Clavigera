@@ -132,6 +132,9 @@ async def _autonomy_status_payload(ctx: Any) -> dict[str, Any]:
             "items": memory_stats.items,
             "events": memory_stats.events,
             "by_scope": memory_stats.by_scope,
+            "by_type": memory_stats.by_type,
+            "forgotten": memory_stats.forgotten,
+            "traces": memory_stats.traces,
         }
     # G4: 歌曲段驱动。None 表示陪伴节奏没有节目单；last_reason 报拒绝原因。
     song_driver = ctx.song_driver

@@ -951,7 +951,7 @@ class IndependentMemoryStore:
             result = await conn.execute(
                 text(
                     "UPDATE memory_items SET "
-                    "strength = MIN(1.0, strength + 0.05), "
+                    "strength = MIN(2.0, strength + 0.05), "
                     "confidence = MIN(1.0, confidence + 0.02) "
                     "WHERE id IN :ids"
                 ).bindparams(bindparam("ids", expanding=True)),

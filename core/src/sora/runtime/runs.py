@@ -2755,12 +2755,26 @@ class RunController:
                     ),
                 )
             )
-            logger.info(
-                "memory provider injection: %d hits", len(provider_result.hits)
-            )
-            memory_context = build_context(
-                memory_scope, (), provider_result.hits
-            )
+            hits = list(provider_result.hits)
+            if is_group:
+                # 群聊可用的记忆不止本群：公开部分（world）也允许进群回复。
+                # 它走同一套 AccessEngine，只是 scope 换成 world。
+                public_result = await self._memory.recall(
+                    MemoryQuery(
+                        text=user_text,
+                        scope="world",
+                        budget=4,
+                        access=AccessContext(scene="group"),
+                    )
+                )
+                known = {str(hit.item.get("id")) for hit in hits}
+                hits.extend(
+                    hit
+                    for hit in public_result.hits
+                    if str(hit.item.get("id")) not in known
+                )
+            logger.info("memory provider injection: %d hits", len(hits))
+            memory_context = build_context(memory_scope, (), tuple(hits))
             existing_ids = {item.item_id for item in context_items}
             for hit in memory_context.relevant:
                 item_id = f"memory.provider.{hit.item.get('id')}"
