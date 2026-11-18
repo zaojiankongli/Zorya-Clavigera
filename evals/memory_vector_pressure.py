@@ -15,7 +15,7 @@ from sora.memory.contract import MemoryQuery
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
 
 ROWS = 50000
-VECTOR_ROWS = 200
+DEFAULT_VECTOR_ROWS = 200
 DIMS = 1024
 
 
@@ -37,14 +37,14 @@ def _counter(engine) -> dict:
     return counter
 
 
-async def run(workdir: Path) -> VectorPressureMetrics:
+async def run(workdir: Path, vector_rows: int = DEFAULT_VECTOR_ROWS) -> VectorPressureMetrics:
     provider = IndependentMemoryProvider(workdir / "memory.db")
     await provider.open()
     stamp = datetime.now(UTC).isoformat()
     rng = random.Random(20261118)
     vectors = [
         [rng.uniform(-1.0, 1.0) for _ in range(DIMS)]
-        for _ in range(VECTOR_ROWS)
+        for _ in range(vector_rows)
     ]
     try:
         async with provider._engine.begin() as conn:
@@ -77,7 +77,7 @@ async def run(workdir: Path) -> VectorPressureMetrics:
                         "item_id": f"i{index}",
                         "vector": json.dumps(vectors[index]),
                     }
-                    for index in range(VECTOR_ROWS)
+                    for index in range(vector_rows)
                 ],
             )
         await provider.close()
@@ -95,7 +95,7 @@ async def run(workdir: Path) -> VectorPressureMetrics:
         await provider.close()
     return VectorPressureMetrics(
         rows=ROWS,
-        vector_rows=VECTOR_ROWS,
+        vector_rows=vector_rows,
         search_sql=search_sql,
         hits=len(hits),
     )
@@ -104,10 +104,11 @@ async def run(workdir: Path) -> VectorPressureMetrics:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--workdir", type=Path, default=None)
+    parser.add_argument("--vector-rows", type=int, default=DEFAULT_VECTOR_ROWS)
     args = parser.parse_args()
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
         workdir = args.workdir or Path(folder)
-        metrics = asyncio.run(run(workdir))
+        metrics = asyncio.run(run(workdir, args.vector_rows))
         print(json.dumps(asdict(metrics), ensure_ascii=False, indent=2))
     return 0
 
