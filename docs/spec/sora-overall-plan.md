@@ -303,6 +303,7 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 - 实现 [认知运行时](cognitive-runtime-v1.md)、[实体世界模型](entity-world-model-v1.md)
   和 [感知注意](perception-attention-v1.md) 的首版。
 - 实现 [记忆架构](memory-architecture-v1.md) 首版范围。
+- 记忆作用域体系：多维标签（所有者、主体、受众、场合、关系、敏感度、可推断性、时效、角色、设备）、AccessContext 与策略引擎、记忆投影（原文/概括/模糊/暗示/否认/延迟）、知情图与传播记录、审计与场景矩阵。
 - 实现 [用户心智模型](user-mental-model-v1.md) 的事实/信念只读视图和 Snapshot 骨架，
   以及 [元认知](metacognition-v1.md) 首版。
 - UserModel 的 affect/goals/communication slots 在 Appraisal、Goals 和 Reflection owner
@@ -322,6 +323,7 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 忘记操作使相关历史上下文与 SDK 恢复附件失效，旧 run 不继续输出该内容；
 共同项目暂停并重启后恢复具体产物和下一步。
 索引端口跑同一契约测试，为 X1 准备 fake 及 SQLite adapter。
+作用域场景矩阵覆盖私聊、群聊、直播、角色、时间与敏感度：私聊记忆不进群、群 A 不进群 B、秘密在第三人前不提、共同在场可提、授权升级与传播后知情一致、删除彻底、角色不越界；泄露率为零。
 
 **禁止用简化替代品交付**
 
@@ -329,6 +331,8 @@ sqlite-vec 冻结失败且短期不可修复时先禁用向量，或验证 sqlit
 - 不以单一向量相似度冒充回忆。
 - 不以一个 importance 分数决定好坏和长期保留。
 - 不把模型推断直接写成用户事实。
+- 不以一个 scope 枚举字段冒充作用域体系。
+- 不以「群聊不写记忆」代替群作用域。
 
 ## 6.5 C2-C4：后续认知模块
 
@@ -2301,7 +2305,8 @@ A 把上一片的停车条件从「用户显式说她忙」扩展到**她自己�
 不指定原因（「下面几条是刚才发来的消息…」），因为慢回现在有作息与 busy 两个
 来源；词汇纪律由源码 fence 固定（不写「睡/醒」，只说「不在 / 回来看到」，
 与 SELF_LIFE「我不一直在」同一套语言）。B 是**流式分条**：`STYLE_TEXT` 教她
-用单独一行的「§」把 1~3 条短消息分开、「§§」表示隔一会儿再补一句；
+用单独一行的「§」把 2~3 条短消息分开（2026-11-17 从 1~3 收紧：不止一件事时
+不再挤进一条）、「§§」表示隔一会儿再补一句；
 `runs.py` 的 `_run_stream_body` 里新增分条器（`_burst_feed`/`_emit_bubble_text`/
 `_close_bubble`/`_burst_flush_tail`/`_final_bubble`，分隔符可跨 chunk、半截
 标记被扣住且**从不写入**），每条气泡是**一行 assistant 消息**，下一条先插空
@@ -3460,8 +3465,7 @@ IPC 及依赖 96 项全绿，`test_ipc_dispatch` 的 AST 门仍过。见
 分支（重试后成功 / 终局拒绝），**「背压一直持续到超时」这条 retry 的失败形态
 无人覆盖**。修法是两条「还在跑」的出口显式 `last_error = None` 并保留 debug 日志；
 `unanswered_messages` 照记，**可见性不降**。新增 1 项（修前红）+ MUT1 精确转红；
-`test_qq_adapter.py` 72 项全绿，终局拒绝那项的 `error == "binding_not_allowed"`
-作为负对照仍成立。见 `docs/compose/spec/qq-backpressure-timeout-not-a-failure-20261017.md`。
+终局拒绝那项的 `error == "binding_not_allowed"` 作为负对照仍成立。
 
 **第五个缺陷（同日，同一道缝的第 5 次，且这轮是功能静默失效）**：QQ 适配器
 **心跳只发不等 ACK**，半死连接上永远自称在线。`_heartbeat_loop` 只"睡一觉 + 发
@@ -3472,8 +3476,7 @@ socket 才恢复（实测修前永不重连）。**修法有个必须一起改�
 而收回环的 `finally` 用 `suppress(..., Exception)` 把心跳异常吞掉、且正阻塞在可能已死的
 socket 上，所以只加 ACK 检查**不会生效**——必须 `asyncio.wait(FIRST_COMPLETED)` 让两者
 竞速 + `task.result()` 重抛 + 两个 task 都取消。新增 1 项（修前红）+ MUT1 精确转红；
-QQ 两套 214 项全绿（含 5 项重连/掉线用例，证明重构没破坏退避）。见
-`docs/compose/spec/qq-heartbeat-ack-half-dead-connection-20261017.md`。
+重构没有破坏退避逻辑。
 
 **第六片（同日）：把同一段的两处"从未被走"出口补上覆盖**。`op=1` **来自服务端**
 （要求立刻心跳）与 `op=9`（丢序号重连）此前都没有任何用例走过——假服务器只**收**
@@ -3482,8 +3485,7 @@ QQ 两套 214 项全绿（含 5 项重连/掉线用例，证明重构没破坏�
 于是**对"被要求的心跳"的 ACK 可以满足对"周期性心跳"的等待**——一个不断要求心跳
 却从不回应周期心跳的服务端能让 ACK 检查永远通过。**实现无需改动**（两处出口读下来
 都正确；`op=9` 那行甚至冗余），本片是补覆盖而非修行为。新增 2 项；**MUT1a/MUT1b
-各自只打红自己那一项**，其中 MUT1b 证明上述绕过路径真实存在。见
-`docs/compose/spec/qq-heartbeat-requested-vs-periodic-ack-20261017.md`。
+各自只打红自己那一项**，其中 MUT1b 证明上述绕过路径真实存在。
 
 **第六个缺陷（同日，同一道缝的第 6 次，且是上面三处修复的**镜像**）**：
 **刚建完保险库，「创建备份」就死**。第 2586 行那片修的是"文件已加密、连接没带 key"；
@@ -4347,16 +4349,7 @@ be above navigation without scrolling」失败。原因不是卡片太高，而�
 ② 慢的一次读可以盖掉新的一次（采纳触发两次重读），现在每次重读带令牌、只应用最新那次。
 旅程 `core/scripts/e2e_goal.py` 7 步 `GOAL_UI_E2E_OK`。见
 `docs/compose/spec/goal-surface-20261019.md` §4.5。
-**同日增量（QQ 渠道端到端打通 + 真人开启步骤成文，2026-07-20）**：QQ 官方机器人是**出站**的（QQ 推事件到
-我们的 WS、我们用 REST 回话）。适配器测得很厚，但那些用例**只驱动适配器本身**——
-「适配器 → 网关 → 认领 → 对话轮 → 回复 → REST」整条链路**没有被任何真 Core 走过**
-（适配器 docstring 自认「真实 QQ 号收发仍未验收：全部用例只打本地假服务」）。本片补上：
-新脚本 `core/scripts/verify_qq_channel.py` **进 perf_all**（成员 `qq-channel`、component `gateway`），
-用本地替身 + **真 Core** 走完一条 C2C 私聊：Identify（intents=33554432）→ 回复经 REST 回到
-**同一个 openid**（kind=c2c、msg_type=0、61 字）。实测 `perf_all --only qq-channel` → ok 2.8s /
-PERF_ALL_OK。真人打开真 QQ 的六步（注册机器人 → 填 AppID/AppSecret → 打开配对窗口 → 用**自己的**
-QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
-`docs/compose/spec/qq-channel-20261020.md`。**真实 QQ 收发仍未验收**（需真凭据/真网络/真机器人）。
+**同日增量（QQ 渠道端到端，2026-07-20；该官方适配器于 2026-11-17 整体删除，本段仅存历史）**：当时用本地替身 + 真 Core 走过一条 C2C 私聊链路，真机收发未验收。
 **同日增量（目标面：提案/采纳/解释第一次有了窗口，11.5）**：Core 侧的目标生命周期早有，壳一次没用，
 所以她的提案**用户看不见**（而没有成功条件的提案不能被采纳 → 看不见=无法被同意），也没人能问
 「她在忙什么、为什么是这个」。本片加 `GoalCard.vue`（提议 + 采纳 + 每条目标一个解释）与 Core 侧的
@@ -4412,6 +4405,16 @@ QQ 发一条私聊 → 渠道页采纳 openid → 看到「已连接」）写在
 §11.10。
 
 ## 12. 验证与状态回填
+
+**2026-11-17 增量（删除 QQ 官方机器人适配器，QQ 统一走 SnowLuma）**：用户要求把 QQ 官方渠道
+适配删除、改由 SnowLuma 承担。删除 `gateway/adapters/qq_bot.py` 与 `qq_protocol.py`、`QqBotConfig`、
+`SORA_QQ_*` 七个配置键及两张生成面（`provider_env_generated.rs` / `providerEnvSchema.generated.ts`
+重生成，50 keys），清掉官方专属测试（`test_qq_adapter` / `test_qq_protocol` / `test_qq_inbound_media` /
+`test_qq_adapter_read_failures`、`qq_fake_server`）、脚本（`verify_qq_channel`、`e2e_qq_pairing`、
+`qq-pairing.e2e.mjs`）与壳端 QQ 身份配对界面；`gatewayErrorText.ts` 收掉 17 条官方专属错误文案。
+SnowLuma / OneBot v11 通道与 `Channel` 的 `qq` 标识保留。验证：受影响的 12 个测试文件合跑
+**171 passed**，改动文件 ruff 全绿，`SHELL_LINT_OK`、`SHELL_BUILD_OK`、`DOC_CLAIMS_OK`。详见
+[切片记录](../compose/spec/qq-official-adapter-removed-20261117.md)。全量 pytest、perf_all、真机收发未跑。
 
 **2026-11-17 增量（看图与文字版面的语音收口）**：QQ 发来的图片此前只得到一句
 「没有配置能看图的模型」。本机两份 provider 配置补上 `SORA_VISION_PROFILE=openai-compatible`
@@ -4552,7 +4555,7 @@ stage 存在）：每一拍把当前分段写成带证据的经历（轮次键�
 入站带上对方自己填的名字（群名片优先），官方 QQ 事件不带昵称则留空。回头观众
 缓存 `returning_pairs` 覆盖 twitch/onebot/qq 三个平台，一个平台读失败只影响
 那个平台；缓存仍只在装配时读一次。读数：`test_viewer_note_wiring.py` **8 passed**、
-`test_viewers.py` **13 passed**、`test_qq_adapter.py` **79 passed**、受影响合跑
+`test_viewers.py` **13 passed**、QQ 适配器测试 **79 passed**、受影响合跑
 **217 passed**；负对照两条（断掉网关暴露 → 6 条红；绕过入池判定 → 重复消息抬计数）
 恢复后全绿。详见 [切片记录](../compose/spec/viewer-note-production-wiring-20261116.md)。
 仍未做：「欢迎回来」的语料、识别表的保留策略与清理入口、真实平台上的计数读数。
@@ -4994,3 +4997,53 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 第二层保障。真正缺口是测试：原有测试只覆盖 `.current =` 路径，`swap()` 本身没有测试；
 已补 2 项（swap 迁移/幂等 + open socket 下 swap），`test_ipc_context_holder.py` 5 passed。
 见 `docs/compose/spec/holder-emitter-swap-20261019.md`。
+
+
+### 11.12 记忆作用域体系：计划（2026-11-18）
+
+**目标**：记忆的可见性从单一字段升级为多维作用域与策略引擎，覆盖私聊、群聊、直播与多角色表达。
+
+**依赖**：11.1 的遗忘与来源边界、11.2 的统一提交；独立分支 memory-independent 的 MemoryPort 契约与独立 provider，作为作用域规则的对照实现。
+
+**范围**：
+
+- MemoryScope 多维标签：所有者、主体、受众、场合、关系、敏感度、可推断性、时效、角色、设备。
+- AccessContext：场景、在场者、关系、授权、时间、表达面。
+- 策略引擎：八条不变量（默认拒绝、最小可见、知情者一致、传播不可逆、删除彻底、可审计、不确定保守、角色不越界），规则版本化与优先级。
+- 投影：原文、概括、模糊、暗示、否认、延迟六种视图。
+- 四张图：归属、知情、关系、传播，从事件日志重建。
+- 场景矩阵与评测：私聊、群聊、直播、角色、时间、敏感度。
+
+**验收**：
+
+- 场景矩阵全绿，泄露率为零。
+- 私聊记忆不进群、群 A 记忆不进群 B。
+- 秘密在第三人前不提，共同在场可提。
+- 授权升级、传播后知情一致、删除彻底、角色不越界。
+- 策略规则可审计、可回放、可版本化。
+
+**限制**：本切片只做作用域体系，不替代 11.1 的遗忘机制与 11.4 的检索。
+
+### 11.13 记忆系统实现状态（2026-11-18）
+
+**已交付**：
+
+- `MemoryPort` v1.0 契约：`observe`、`remember`、`recall`、`forget`、`consolidate`、`decay`、`stats`、`health`，定义在 `core/src/sora/memory/contract.py`。
+- native provider（默认）：投影现有 `assertions`、`episodes`，作用域记录在 `memory_scope_map`；支持事实、关系、计划、自我、情绪、技能与情节；衰减按保留期归档；已接入 `CoreContext`、生活循环维护与可选回合注入。
+- independent provider：迁入主分支，带事件日志、统一记忆对象、七类冲突、情节巩固、半衰期衰减、字面与中文 bigram 检索；独立数据库文件 `memory-independent.db`。
+- 工厂选择 `SORA_MEMORY_PROVIDER=native|independent`；注入开关 `SORA_MEMORY_INJECT` 默认关闭。
+- 导出与导入：`memory/transfer.py` 与 `evals/memory_export.py`、`evals/memory_import.py`、`evals/memory_transfer_roundtrip.py`。
+
+**验证**：
+
+- 主线记忆与门禁测试 55 passed，ruff 全部通过。
+- 短查询质量两套 recall 1.0、precision 1.0；每次召回 2 条 SQL；10 轮多轮跨轮召回 1.0。
+- 两套 provider 都能在真实核心启动，`native` 为默认。
+
+**未做**：
+
+- 11.12 的多维作用域完整体系（十维标签、AccessContext、八条不变量、六种投影、四张图）只在独立设计中部分实现，主分支运行路径仍只有 `scope` 与 `privacy` 两个字段。
+- 真实长句的语义召回需要 embedding，当前未配置。
+- 真实对话的主观质量评估与默认 provider 切换决策。
+
+**文档**：`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。
