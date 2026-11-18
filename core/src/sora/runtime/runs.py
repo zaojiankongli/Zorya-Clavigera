@@ -3162,6 +3162,9 @@ class RunController:
                 provider_result = await self._memory.recall(
                     MemoryQuery(text=user_text, scope="private", budget=4)
                 )
+                logger.info(
+                    "memory provider injection: %d hits", len(provider_result.hits)
+                )
                 existing_ids = {item.item_id for item in context_items}
                 for hit in provider_result.hits:
                     item_id = f"memory.provider.{hit.item.get('id')}"

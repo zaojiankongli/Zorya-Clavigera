@@ -544,7 +544,7 @@ score = match * w_match
 - 默认 independent 实机验证：`memory.provider_status` 返回 `IndependentMemoryProvider`、`healthy: true`；`memory.import` 把主库 6 条记录导入独立库，状态显示 4 条活动记忆（同值合并后的数量）。
 - 回合写入：`RunController` 在 independent 模式下把用户回合提取的事实镜像到 provider（`tests/test_memory_write.py`）。
 - 真实回合：本地会话发送「我叫阿策，我喜欢喝咖啡」后 provider 条目从 4 增到 5；`memory.search` IPC 返回 5 条独立库记忆。
-- 注入开关：启动器已设置 `SORA_MEMORY_INJECT=1`；注入路径由 `tests/test_memory_injection.py` 验证提示词包含 provider 记忆。真实模型对「我喜欢喝什么」的回复未稳定引用咖啡，模型侧表达仍需观察。
+- 注入开关：启动器已设置 `SORA_MEMORY_INJECT=1`；注入路径由 `tests/test_memory_injection.py` 验证提示词包含 provider 记忆。真实回合日志出现 `memory provider injection: 4 hits`，确认独立库记忆进入提示词装配；模型回复对具体记忆的引用仍不稳定。
 - 真实核心：默认 `SORA_MEMORY_PROVIDER=independent`，native 仍可切换；两套都能启动；`SORA_MEMORY_INJECT` 默认关闭，打开后注入测试通过；生活循环的记忆维护生产者每六小时调用一次 `decay`。
 - 质量与开销：短查询 recall 1.0、precision 1.0；每次召回 2 条 SQL；多轮跨轮召回 1.0。详见 `memory-provider-comparison-20261118.md`。
 - 切换与回滚：导出导入命令行可用，往返演练记录合并数量；流程见 `memory-provider-rollback-20261118.md`。
