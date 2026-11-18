@@ -250,3 +250,35 @@ async def test_pending_restore_with_an_unrotatable_epoch_still_completes(paths) 
     assert out["result"]["restored"] is True
     assert out["result"]["epoch_rotated"] is False
     assert not (paths.backups / "pending-restore.json").exists(), "标记没有消费掉"
+
+async def test_backup_and_restore_carry_independent_memory(paths) -> None:
+    memory_db = paths.data / "memory-independent.db"
+    conn = sqlite3.connect(memory_db)
+    conn.execute(
+        "CREATE TABLE memory_items (id TEXT PRIMARY KEY, narrative TEXT)"
+    )
+    conn.execute("INSERT INTO memory_items VALUES ('m1', '用户喜欢茶')")
+    conn.commit()
+    conn.close()
+
+    res = create_backup(paths)
+    manifest = json.loads(
+        (paths.backups / f"state-{res['backup_id']}.manifest.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    assert str(manifest["memory_database_file"]).startswith("memory-independent-")
+    v = verify_backup(paths, res["backup_id"])
+    assert v["ok"] is True
+    assert v["memory_ok"] is True
+
+    memory_db.unlink()
+    restored = restore_backup(paths, res["backup_id"])
+    assert restored["restored"] is True
+    assert restored["memory_restored"] is True
+    conn = sqlite3.connect(memory_db)
+    try:
+        rows = conn.execute("SELECT narrative FROM memory_items").fetchall()
+    finally:
+        conn.close()
+    assert rows == [("用户喜欢茶",)]

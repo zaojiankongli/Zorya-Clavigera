@@ -249,12 +249,32 @@ def create_backup(paths: AppPaths) -> dict[str, Any]:
     finally:
         src.close()
     digest = _sha256(dest)
+    memory_db = paths.data / "memory-independent.db"
+    memory_name = ""
+    memory_digest = ""
+    if memory_db.exists():
+        memory_name = f"memory-independent-{ts}.db"
+        memory_dest = paths.backups / memory_name
+        mem_src = _connect(memory_db)
+        try:
+            mem_out = _connect(
+                memory_dest, encrypted=_is_encrypted_connection(mem_src)
+            )
+            try:
+                mem_src.backup(mem_out)
+            finally:
+                mem_out.close()
+        finally:
+            mem_src.close()
+        memory_digest = _sha256(memory_dest)
     manifest = {
         "backup_id": ts,
         "created_at": now.isoformat(),
         "core_version": __version__,
         "database_file": db_name,
         "database_hash": digest,
+        "memory_database_file": memory_name or None,
+        "memory_database_hash": memory_digest or None,
         "data_dir": str(paths.data),
         "note": "vault.json not included; DPAPI wraps stay machine-local",
         "migrations_expected": ALL_MIGRATIONS,
@@ -311,10 +331,18 @@ def verify_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
     if not db_path.exists():
         return {"ok": False, "error": "database missing"}
     digest = _sha256(db_path)
+    memory_ok = True
+    memory_file = manifest.get("memory_database_file")
+    if memory_file:
+        memory_path = paths.backups / str(memory_file)
+        if not memory_path.exists():
+            return {"ok": False, "error": "memory database missing"}
+        memory_ok = _sha256(memory_path) == manifest.get("memory_database_hash")
     return {
-        "ok": digest == manifest.get("database_hash"),
+        "ok": digest == manifest.get("database_hash") and memory_ok,
         "database_hash": digest,
         "expected": manifest.get("database_hash"),
+        "memory_ok": memory_ok,
         "core_version": manifest.get("core_version"),
     }
 
@@ -747,6 +775,29 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
         # any rollback pack are the user's data and stay untouched.
         tmp.unlink(missing_ok=True)
 
+    memory_file = manifest.get("memory_database_file")
+    memory_note: str | None = None
+    if memory_file:
+        memory_src = paths.backups / str(memory_file)
+        memory_live = paths.data / "memory-independent.db"
+        if memory_live.exists() and rollback_dir is not None:
+            shutil.move(str(memory_live), str(rollback_dir / memory_live.name))
+        for suffix in ("-wal", "-shm"):
+            sidecar = Path(str(memory_live) + suffix)
+            if sidecar.exists():
+                sidecar.unlink()
+        mem_conn = _connect(memory_src)
+        try:
+            mem_out = _connect(
+                memory_live, encrypted=_is_encrypted_connection(mem_conn)
+            )
+            try:
+                mem_conn.backup(mem_out)
+            finally:
+                mem_out.close()
+        finally:
+            mem_conn.close()
+
     # 数据已经换好了：epoch 是账面上的事，它失败不该把「还原成功」说成失败——
     # 那会让用户重试一个已经完成的还原，而他的旧库已经被归档成 rollback。
     epoch_note: str | None = None
@@ -761,6 +812,8 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
         "rollback_dir": str(rollback_dir) if rollback_dir else None,
         "manifest_created_at": manifest.get("created_at"),
         "epoch_rotated": epoch_note is None,
+        "memory_restored": memory_file is not None,
+        "memory_warning": memory_note,
         "warning": epoch_note,
     }
 
