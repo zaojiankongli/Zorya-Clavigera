@@ -3345,6 +3345,9 @@ class RunController:
                         suppress=True, topic=topic, scope=memory_scope
                     )
                 )
+                # 要求忘记的这一句本身不是新记忆：提取器会从「不要再提某话题」
+                # 里抽出计划一类候选，等于把刚要求忘掉的内容又写回来。
+                return {}
         if turn_origin == GROUP_CHATTER_MARKER:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。

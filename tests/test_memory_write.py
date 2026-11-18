@@ -130,3 +130,35 @@ async def test_group_turn_writes_emotion_and_relationship(setup) -> None:
     stats = await provider.stats()
     assert stats.by_type.get("emotion") == 1
     assert stats.by_type.get("relationship") == 1
+
+@pytest.mark.asyncio
+async def test_suppressed_memory_is_not_injected(setup) -> None:
+    from sora.gateway.config import GROUP_CHATTER_MARKER
+
+    store, provider, runs = setup
+    model = runs._model
+    cid = await store.create_conversation()
+    first = await runs.send(
+        conversation_id=cid,
+        text="我喜欢普洱茶。",
+        turn_origin=GROUP_CHATTER_MARKER,
+        memory_scope="group:1",
+    )
+    await _finish(runs, first)
+    suppress = await runs.send(
+        conversation_id=cid,
+        text="不要再提普洱茶。",
+        turn_origin=GROUP_CHATTER_MARKER,
+        memory_scope="group:1",
+    )
+    await _finish(runs, suppress)
+    query = await runs.send(
+        conversation_id=cid,
+        text="普洱",
+        turn_origin=GROUP_CHATTER_MARKER,
+        memory_scope="group:1",
+    )
+    await _finish(runs, query)
+    assert "普洱茶" not in model.calls[-1]["system"]
+    stats = await provider.stats()
+    assert stats.items == 1
