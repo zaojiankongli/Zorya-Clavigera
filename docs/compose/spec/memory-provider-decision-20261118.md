@@ -2,7 +2,7 @@
 
 ## 结论
 
-默认使用 native provider。independent provider 保留为可替换实现，等主分支完成迁移与独立数据路径后再评估是否切换。
+默认使用 independent provider（2026-11-18 用户决定）。native provider 保留为对照实现与回退路径。
 
 ## 依据
 
@@ -19,7 +19,7 @@
 
 ## 理由
 
-native 的集成成本最低，已经通过真实核心启动、CoreContext 契约、生活循环与注入端到端测试；短查询质量与 independent 持平。independent 的功能覆盖更完整，但主分支没有它的数据路径，切过去会让现有记忆数据与运维流程断开。
+independent 的功能覆盖更完整（七类冲突、情节巩固、半衰期衰减、十维作用域与访问判定），短查询质量与 native 持平，SQL 条数相同。主分支已有它的数据路径（`memory-independent.db`）、导出导入与切换流程，用户选择以它为默认。
 
 ## 后续
 

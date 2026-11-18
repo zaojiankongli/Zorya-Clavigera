@@ -505,8 +505,8 @@ PROVIDER_ENV_FIELDS: tuple[ProviderEnvField, ...] = (
         key="SORA_MEMORY_PROVIDER",
         group=_CHANNEL,
         label="记忆系统实现",
-        placeholder="native",
-        hint="native 或 independent；独立实现位于 memory-independent 分支。",
+        placeholder="independent",
+        hint="independent 或 native；默认 independent，native 作为对照实现保留。",
     ),
     ProviderEnvField(
         key="SORA_ONEBOT_GROUP_WAKE_WORDS",

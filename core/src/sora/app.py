@@ -1086,7 +1086,7 @@ async def assemble_runtime(
     if vision is None:
         vision = DisabledVision()
     memory_provider = build_memory_provider(
-        os.environ.get("SORA_MEMORY_PROVIDER", "native"),
+        os.environ.get("SORA_MEMORY_PROVIDER", "independent"),
         engine,
         db_path=paths.data / "memory-independent.db",
     )
