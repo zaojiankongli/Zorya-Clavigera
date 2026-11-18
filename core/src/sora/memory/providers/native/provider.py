@@ -141,7 +141,7 @@ class NativeMemoryProvider:
                         "type": "episode",
                         "scope": scope,
                         "privacy": privacy,
-                        "narrative": title or summary,
+                        "narrative": summary or title,
                         "source": "",
                     },
                     score=0.5,

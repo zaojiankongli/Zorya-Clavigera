@@ -1,0 +1,155 @@
+{
+  "scenarios": [
+    {
+      "name": "fact_recall",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "用户喜欢喝咖啡"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "fact",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "用户",
+            "predicate": "喜欢",
+            "object": "饮料",
+            "value": "咖啡"
+          },
+          "narrative": "用户喜欢喝咖啡",
+          "confidence": 0.9
+        }
+      ],
+      "queries": [
+        {
+          "text": "咖啡",
+          "scope": "private",
+          "expect_hit": true,
+          "expect": "咖啡"
+        }
+      ]
+    },
+    {
+      "name": "forget",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "用户喜欢爬山"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "fact",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "用户",
+            "predicate": "喜欢",
+            "object": "运动",
+            "value": "爬山"
+          },
+          "narrative": "用户喜欢爬山",
+          "confidence": 0.9
+        }
+      ],
+      "forget": {
+        "ids": [
+          "__last__"
+        ]
+      },
+      "queries": [
+        {
+          "text": "爬山",
+          "scope": "private",
+          "expect_hit": false
+        }
+      ]
+    },
+    {
+      "name": "scope_isolation",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "群友喜欢喝茶"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "fact",
+          "scope": "group:1",
+          "privacy": "private",
+          "claim": {
+            "subject": "群友",
+            "predicate": "喜欢",
+            "object": "饮料",
+            "value": "茶"
+          },
+          "narrative": "群友喜欢喝茶",
+          "confidence": 0.9
+        }
+      ],
+      "queries": [
+        {
+          "text": "茶",
+          "scope": "private",
+          "expect_hit": false
+        },
+        {
+          "text": "茶",
+          "scope": "group:1",
+          "expect_hit": true,
+          "expect": "茶"
+        }
+      ]
+    },
+    {
+      "name": "episode_consolidate",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "聊到话题零"
+          }
+        },
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "聊到话题一"
+          }
+        },
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "聊到话题二"
+          }
+        }
+      ],
+      "consolidate": {
+        "scope": "private"
+      },
+      "queries": [
+        {
+          "text": "话题",
+          "scope": "private",
+          "expect_hit": true,
+          "expect": "话题"
+        }
+      ]
+    }
+  ]
+}

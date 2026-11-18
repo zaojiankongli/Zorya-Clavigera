@@ -1,0 +1,71 @@
+from __future__ import annotations
+
+import json
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from sora.memory.contract import (
+    ForgetRequest,
+    MemoryCandidate,
+    MemoryEvent,
+    MemoryQuery,
+)
+from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.store import apply_migrations, create_engine
+
+SCENARIOS = json.loads(
+    (Path(__file__).parent / "fixtures" / "memory_contract_scenarios.json").read_text(
+        encoding="utf-8"
+    )
+)
+
+
+@pytest_asyncio.fixture
+async def memory(tmp_path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    provider = NativeMemoryProvider(engine)
+    await provider.open()
+    yield provider
+    await provider.close()
+
+
+@pytest.mark.asyncio
+async def test_shared_contract_scenarios(memory: NativeMemoryProvider) -> None:
+    for scenario in SCENARIOS["scenarios"]:
+        evidence_id = ""
+        for event in scenario["events"]:
+            evidence_id = await memory.observe(MemoryEvent(**event))
+        remembered: list[str] = []
+        for item in scenario.get("remember", []):
+            payload = dict(item)
+            payload.setdefault("source", evidence_id)
+            item_id = await memory.remember(MemoryCandidate(**payload))
+            if item_id is not None:
+                remembered.append(item_id)
+        forget_action = scenario.get("forget")
+        if forget_action:
+            ids = tuple(
+                remembered
+                if forget_action["ids"] == ["__last__"]
+                else forget_action["ids"]
+            )
+            await memory.forget(ForgetRequest(ids=ids))
+        if scenario.get("consolidate"):
+            await memory.consolidate(
+                scenario["consolidate"]["scope"], datetime.now(UTC)
+            )
+        for query in scenario["queries"]:
+            result = await memory.recall(
+                MemoryQuery(text=query["text"], scope=query["scope"])
+            )
+            texts = [str(hit.item["narrative"]) for hit in result.hits]
+            if query.get("expect_hit"):
+                assert any(
+                    query["expect"] in text for text in texts
+                ), f"{scenario['name']}: {texts}"
+            else:
+                assert not texts, f"{scenario['name']}: {texts}"
