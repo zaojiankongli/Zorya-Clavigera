@@ -3158,9 +3158,15 @@ class RunController:
         if self._memory is not None and self._memory_inject:
             try:
                 from sora.memory.contract import MemoryQuery
+                from sora.memory.scope import AccessContext
 
                 provider_result = await self._memory.recall(
-                    MemoryQuery(text=user_text, scope="private", budget=4)
+                    MemoryQuery(
+                        text=user_text,
+                        scope="private",
+                        budget=4,
+                        access=AccessContext(scene="private"),
+                    )
                 )
                 logger.info(
                     "memory provider injection: %d hits", len(provider_result.hits)

@@ -125,6 +125,10 @@ class AccessEngine:
             group_keys = [entry for entry in scope.audience if entry.startswith("group:")]
             if not group_keys:
                 return AccessDecision("deny", "deny", ("no_group_audience",))
+            if context.participants and not any(
+                key in context.participants for key in group_keys
+            ):
+                return AccessDecision("deny", "deny", ("group_mismatch",))
             if "sensitive" in {scope.sensitivity, "taboo"}:
                 return AccessDecision("hint", "fuzzy", ("sensitive_in_group",))
             if scope.inference == "forbidden":

@@ -231,6 +231,8 @@ Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/s
 | `SORA_AUTONOMY_ENABLED` | `1`/`true`/`yes`/`on` 开 | 关 | 生活心跳总开关；关时自主循环整个不存在，她只在被叫到时回应 |
 | `SORA_SQLITE_VEC` | `1`/`true`/`yes`/`on` 开 | 关 | 向量扩展开关；关掉之后只有词面与时间窗两条检索通道 |
 | `SORA_VECTOR_RETRIEVAL` | `1`/`true`/`yes`/`on` 开 | 关 | 向量检索总开关（2026-11-17 陪伴型决定默认关）；关时解析态停发 embedding configured，不构建适配器，记忆走词面+时间窗+结构化断言 |
+| `SORA_MEMORY_INJECT` | `1`/`true`/`yes`/`on` 开 | 关 | 回合提示词是否注入当前记忆 provider 的召回内容 |
+| `SORA_TEXT_WINDOW_S` | 秒数 | 2.5 | 纯文本回合的开窗秒数；0 关闭 |
 | `SORA_CADENCE` | `companion` / `stage` | `companion` | 节奏：陪同还是舞台（决定发言上限、冷却与时段划分） |
 | `SORA_PACING` | `off`/`0`/`false`/`instant`，`park`/`always`/`deterministic` | 规律节奏 | 回复节奏；`off` 关闭等待，舞台与陪同各有自己的取值 |
 | `SORA_AUDIENCE` | 只有 `answer` 算开 | 关 | 她是否回答观众的消息 |
@@ -368,6 +370,8 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | （ADR 未预见） | 曲库：歌词时间轴与伴奏引用（伴奏字节在对象仓） | `songs`（G4） |
 | （ADR 未预见） | 关怀与保留策略 | `care_preferences`, `care_resources`, `retention_policies`, `retention_actions` |
 | （基础设施） | 迁移账本与键值元数据 | `schema_migrations`, `app_meta` |
+
+独立记忆 provider（`SORA_MEMORY_PROVIDER=independent`）使用独立数据库 `memory-independent.db`，其表（`memory_events`、`memory_items`、`memory_versions`、`memory_embeddings`、`memory_traces`、`memory_quality`）由 provider 自建，不进入 `state.db` 的迁移清单；备份与恢复需要同时覆盖该文件（2026-11-18）。
 
 SQLite 启用 `foreign_keys`、合理 `busy_timeout`，通过测试选择 WAL/checkpoint 策略；
 单写入协调者不等于只允许一个读取连接。备份使用 SQLite backup API 或受控一致性快照，

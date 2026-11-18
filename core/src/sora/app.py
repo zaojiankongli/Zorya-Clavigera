@@ -2393,6 +2393,9 @@ async def run_forever(
             task.cancel()
         if runtime is not None:
             await runtime.gateway.close()
+            memory_provider = getattr(runtime.ctx, "memory", None)
+            if memory_provider is not None:
+                await memory_provider.close()
             await close_embedding(runtime.embedding)
             # 语音适配器持有的连接池与 embedding 同一条纪律：谁建谁关。
             # 合成器在 ctx 上（R1 起由 Core 直接驱动），识别器同样。

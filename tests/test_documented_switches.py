@@ -98,7 +98,7 @@ def test_the_provider_declaration_is_the_settings_form() -> None:
     """设置页那份声明确实就是 provider_env.py，不是别处再抄一份。"""
 
     declared = _provider_declared_names()
-    assert "SORA_QQ_ALLOWED_SENDERS" in declared
+    assert "SORA_ONEBOT_ALLOWED_SENDERS" in declared
     assert "SORA_VOICE_PROFILE" in declared
     documented = _documented_names()
     assert not declared & documented, "Provider 字段不该出现在环境变量开关表里"

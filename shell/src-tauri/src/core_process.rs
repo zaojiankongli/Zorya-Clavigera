@@ -845,44 +845,12 @@ mod tests {
             "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
             "SORA_OMNI_FORMAT",
             "SORA_MIMO_TTS_FORMAT",
-            // QQ official-bot adapter: without these in the allowlist a
-            // hand-edited config worked only when Core was launched directly,
-            // and the settings page could never persist the credentials.
-            "SORA_QQ_APP_ID",
-            "SORA_QQ_APP_SECRET",
-            "SORA_QQ_API_BASE",
-            // The token host is separate from the business base in the official
-            // docs and the pages disagree on it, so the override must persist.
-            "SORA_QQ_TOKEN_BASE_URL",
-            "SORA_QQ_SANDBOX",
-            "SORA_QQ_ALLOWED_SENDERS",
-            // The pairing window's flag must survive a save: adopting a
-            // candidate writes the allowlist and clears this in one payload.
-            "SORA_QQ_PAIRING",
         ] {
             assert!(
                 PROVIDER_ENV_ALLOWLIST.contains(&key),
                 "allowlist missing {key}"
             );
         }
-    }
-
-    #[test]
-    fn qq_credentials_are_treated_as_secrets() {
-        // Fail-closed at rest: the credential must be DPAPI-wrapped on write,
-        // while the app id / api base / sender allowlist stay readable.
-        assert!(is_provider_secret_name("SORA_QQ_APP_SECRET"));
-        assert!(!is_provider_secret_name("SORA_QQ_APP_ID"));
-        assert!(!is_provider_secret_name("SORA_QQ_API_BASE"));
-        assert!(!is_provider_secret_name("SORA_QQ_SANDBOX"));
-        assert!(!is_provider_secret_name("SORA_QQ_ALLOWED_SENDERS"));
-        // The pairing switch is a switch, not a credential.
-        assert!(!is_provider_secret_name("SORA_QQ_PAIRING"));
-        // Documented quirk, asserted so a future rename notices: the TOKEN
-        // substring makes the *base URL* classify as a secret. It still
-        // round-trips (both readers decrypt), so this is fail-safe, not a bug;
-        // it is pinned here rather than "fixed" by weakening the heuristic.
-        assert!(is_provider_secret_name("SORA_QQ_TOKEN_BASE_URL"));
     }
 
     #[cfg(windows)]

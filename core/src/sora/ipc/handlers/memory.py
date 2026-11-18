@@ -72,9 +72,20 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     provider = getattr(ctx, "memory", None)
     if provider is not None and type(provider).__name__ == "IndependentMemoryProvider":
         from sora.memory.contract import MemoryQuery
+        from sora.memory.scope import AccessContext
 
+        since = window.get("time_since")
+        until = window.get("time_until")
         provider_result = await provider.recall(
-            MemoryQuery(text=q, budget=limit + 1)
+            MemoryQuery(
+                text=q,
+                budget=limit + 1,
+                access=AccessContext(scene="private"),
+                time_range=(
+                    datetime.fromisoformat(since) if since else None,
+                    datetime.fromisoformat(until) if until else None,
+                ),
+            )
         )
         provider_more = len(provider_result.hits) > limit
         provider_hits = provider_result.hits[:limit]
@@ -87,13 +98,15 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
                 "hits": [
                     {
                         "id": hit.item.get("id"),
-                        "subject": "",
-                        "predicate": "",
-                        "object": "",
+                        "subject": hit.item.get("subject") or "",
+                        "predicate": hit.item.get("predicate") or "",
+                        "object": hit.item.get("object") or "",
                         "display": hit.item.get("narrative") or "",
-                        "confidence": hit.score,
+                        "confidence": float(
+                            hit.item.get("confidence") or hit.score
+                        ),
                         "source_evidence_id": hit.item.get("source") or "",
-                        "created_at": "",
+                        "created_at": hit.item.get("recorded_at") or "",
                     }
                     for hit in provider_hits
                 ],
@@ -126,6 +139,15 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
 
 
 async def memory_forget(ctx: Any, envelope: Envelope) -> Envelope:
+    provider = getattr(ctx, "memory", None)
+    if provider is not None and type(provider).__name__ == "IndependentMemoryProvider":
+        from sora.memory.contract import ForgetRequest
+
+        aid = str(envelope.payload.get("assertion_id", ""))
+        result = await provider.forget(ForgetRequest(ids=(aid,)))
+        return make_conversation_event(
+            "memory.state", {"forgotten": result.removed > 0, "assertion_id": aid}
+        )
     if ctx.cognition is None:
         return make_error("unavailable", "cognition not initialized")
     aid = str(envelope.payload.get("assertion_id", ""))
