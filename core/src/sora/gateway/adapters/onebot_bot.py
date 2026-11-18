@@ -773,6 +773,11 @@ class OneBotAdapter:
                 turn_origin=(
                     GROUP_CHATTER_MARKER if chatter_turn else None
                 ),
+                memory_scope=(
+                    f"group:{inbound.conversation_key}"
+                    if inbound.kind == "group"
+                    else "private"
+                ),
             )
         except Exception:  # noqa: BLE001 - 一次回合失败不掀翻连接
             self.last_error = "answer_failed"
@@ -968,7 +973,10 @@ class OneBotAdapter:
         return note
 
     async def _answer(
-        self, message: IncomingMessage, turn_origin: str | None = None
+        self,
+        message: IncomingMessage,
+        turn_origin: str | None = None,
+        memory_scope: str | None = None,
     ) -> tuple[str | None, list[dict], list[str] | None]:
         """submit 的 202 是「回合还在跑」：重放同一请求等结果，不另开跑。
 
@@ -986,6 +994,7 @@ class OneBotAdapter:
                     message,
                     self.config.account_id,
                     turn_origin=turn_origin,
+                    memory_scope=memory_scope,
                 )
             except GatewayError as exc:
                 if exc.retry and loop.time() < deadline:

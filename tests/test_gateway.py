@@ -759,6 +759,13 @@ def test_a_group_turn_carries_its_group_memory_scope() -> None:
     group_job = _new_job(message, "route", "cid", turn_origin=GROUP_CHATTER_MARKER)
     assert group_job.memory_scope == f"group:{message.conversation_key}"
     assert _new_job(message, "route", "cid").memory_scope == "private"
+    explicit = _new_job(
+        message,
+        "route",
+        "cid",
+        memory_scope=f"group:{message.conversation_key}",
+    )
+    assert explicit.memory_scope == f"group:{message.conversation_key}"
 
 
 async def test_approval_and_url_events_are_desktop_only(setup, tmp_path):

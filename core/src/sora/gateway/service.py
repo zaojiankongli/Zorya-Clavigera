@@ -63,7 +63,11 @@ PARKED_WAITERS_LIMIT = 4096
 
 
 def _new_job(
-    message: IncomingMessage, route: str, cid: str, turn_origin: str | None = None
+    message: IncomingMessage,
+    route: str,
+    cid: str,
+    turn_origin: str | None = None,
+    memory_scope: str | None = None,
 ) -> _Job:
     """The job one inbound envelope becomes.
 
@@ -89,9 +93,13 @@ def _new_job(
         ),
         turn_origin=turn_origin,
         memory_scope=(
-            f"group:{message.conversation_key}"
-            if turn_origin == GROUP_CHATTER_MARKER
-            else "private"
+            memory_scope
+            if memory_scope is not None
+            else (
+                f"group:{message.conversation_key}"
+                if turn_origin == GROUP_CHATTER_MARKER
+                else "private"
+            )
         ),
     )
 
@@ -434,6 +442,7 @@ class LocalChannelGateway:
         message: IncomingMessage,
         account_id: str,
         turn_origin: str | None = None,
+        memory_scope: str | None = None,
     ) -> tuple[dict, int]:
         route = route_key(message, account_id)
         identity = (route, message.message_id)
@@ -484,7 +493,9 @@ class LocalChannelGateway:
                 # Core-side hold parks carry a user message id and stay with
                 # their schedule gate; only gateway parks are re-dispatched here.
                 if not str(row.get("user_message_id") or ""):
-                    await self._redispatch_parked(message, route)
+                    await self._redispatch_parked(
+                        message, route, turn_origin, memory_scope
+                    )
                     job = self._jobs.get(identity)
             elif row is None:
                 cid = await self.store.conversation(route, message.channel)
@@ -495,7 +506,9 @@ class LocalChannelGateway:
                     # 2026-11-17): one deferred claim row and a 202 answer,
                     # then this gateway dispatches it itself once the previous
                     # turn on the route settles -- in arrival order.
-                    await self._park_waiter(message, route, cid)
+                    await self._park_waiter(
+                        message, route, cid, turn_origin, memory_scope
+                    )
                 elif len(self._jobs) >= self.config.max_inflight:
                     raise GatewayError("gateway_busy", 429, retry=True)
                 else:
@@ -504,7 +517,11 @@ class LocalChannelGateway:
                         text_hash=text_digest(message),
                     )
                     job = _new_job(
-                        message, route, cid, turn_origin=turn_origin
+                        message,
+                        route,
+                        cid,
+                        turn_origin=turn_origin,
+                        memory_scope=memory_scope,
                     )
                     job.task = asyncio.create_task(self._execute(job, message.text))
                     self._jobs[identity] = job
@@ -648,7 +665,14 @@ class LocalChannelGateway:
             return "failed"
         return ""
 
-    async def _park_waiter(self, message: IncomingMessage, route: str, cid: str) -> None:
+    async def _park_waiter(
+        self,
+        message: IncomingMessage,
+        route: str,
+        cid: str,
+        turn_origin: str | None = None,
+        memory_scope: str | None = None,
+    ) -> None:
         """Accept-and-queue: the deferred claim row is the queue entry itself."""
         identity = (route, message.message_id)
         await self.store.claim_deferred(
@@ -658,12 +682,23 @@ class LocalChannelGateway:
             cid,
             text_hash=text_digest(message),
         )
-        self._parked_waiters[identity] = (message, cid)
+        self._parked_waiters[identity] = (
+            message,
+            cid,
+            turn_origin,
+            memory_scope,
+        )
         self._parked_waiters.move_to_end(identity)
         while len(self._parked_waiters) > PARKED_WAITERS_LIMIT:
             self._parked_waiters.popitem(last=False)
 
-    async def _redispatch_parked(self, message: IncomingMessage, route: str) -> None:
+    async def _redispatch_parked(
+        self,
+        message: IncomingMessage,
+        route: str,
+        turn_origin: str | None = None,
+        memory_scope: str | None = None,
+    ) -> None:
         """Re-dispatch a parked request from the envelope now in hand.
 
         Called under the admission lock by ``submit`` when a bridge re-sends a
@@ -683,7 +718,13 @@ class LocalChannelGateway:
             return
         if not await self.store.reactivate(route, identity[1]):
             return
-        job = _new_job(message, route, str(row["conversation_id"]))
+        job = _new_job(
+            message,
+            route,
+            str(row["conversation_id"]),
+            turn_origin=turn_origin,
+            memory_scope=memory_scope,
+        )
         job.task = asyncio.create_task(self._execute(job, message.text))
         self._jobs[identity] = job
         self._parked_waiters.pop(identity, None)
@@ -702,7 +743,7 @@ class LocalChannelGateway:
             try:
                 for identity, entry in list(self._parked_waiters.items()):
                     route = identity[0]
-                    message, cid = entry
+                    message, cid, turn_origin, memory_scope = entry
                     if any(job.route == route for job in self._jobs.values()):
                         continue
                     if len(self._jobs) >= self.config.max_inflight:
@@ -712,7 +753,13 @@ class LocalChannelGateway:
                     if not await self.store.reactivate(route, identity[1]):
                         self._parked_waiters.pop(identity, None)
                         continue
-                    job = _new_job(message, route, cid)
+                    job = _new_job(
+                        message,
+                        route,
+                        cid,
+                        turn_origin=turn_origin,
+                        memory_scope=memory_scope,
+                    )
                     job.task = asyncio.create_task(self._execute(job, message.text))
                     self._jobs[identity] = job
                     self._parked_waiters.pop(identity, None)

@@ -778,6 +778,7 @@ async def test_a_mentioned_group_inside_the_allowlist_gets_a_reply(
 
     assert action["action"] == "send_group_msg"
     assert s.adapter.status()["group_not_allowlisted_messages"] == 0
+    assert s.runs.last_send["memory_scope"] == "group:999"
 
 
 @pytest.mark.parametrize(
