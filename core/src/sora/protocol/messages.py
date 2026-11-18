@@ -44,6 +44,7 @@ class CommandType(StrEnum):
     MEMORY_FORGET = "memory.forget"
     MEMORY_EXPLAIN = "memory.explain"
     MEMORY_WORKING = "memory.working"
+    MEMORY_PROVIDER_STATUS = "memory.provider_status"
     ENTITY_RESOLVE = "entity.resolve"
     ATTENTION_GET = "attention.get"
     METACOG_CLAIMS = "metacog.claims"

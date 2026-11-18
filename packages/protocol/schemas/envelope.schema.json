@@ -36,6 +36,7 @@
         "memory.forget",
         "memory.explain",
         "memory.working",
+        "memory.provider_status",
         "entity.resolve",
         "attention.get",
         "metacog.claims",

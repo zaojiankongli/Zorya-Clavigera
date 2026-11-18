@@ -117,6 +117,26 @@ async def memory_working(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("memory.state", {"working": wm, "user_facts": facts})
 
 
+async def memory_provider_status(ctx: Any, envelope: Envelope) -> Envelope:
+    provider = getattr(ctx, "memory", None)
+    if provider is None:
+        return make_conversation_event(
+            "memory.state",
+            {"provider": None, "healthy": False, "items": 0, "events": 0},
+        )
+    stats = await provider.stats()
+    return make_conversation_event(
+        "memory.state",
+        {
+            "provider": type(provider).__name__,
+            "healthy": bool(await provider.health()),
+            "items": stats.items,
+            "events": stats.events,
+            "by_scope": stats.by_scope,
+        },
+    )
+
+
 async def entity_resolve(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.entities is None:
         return make_error("unavailable", "entities not initialized")
@@ -269,6 +289,7 @@ HANDLERS = {
     CommandType.MEMORY_FORGET: memory_forget,
     CommandType.MEMORY_EXPLAIN: memory_explain,
     CommandType.MEMORY_WORKING: memory_working,
+    CommandType.MEMORY_PROVIDER_STATUS: memory_provider_status,
     CommandType.ENTITY_RESOLVE: entity_resolve,
     CommandType.ATTENTION_GET: attention_get,
     CommandType.METACOG_CLAIMS: metacog_claims,

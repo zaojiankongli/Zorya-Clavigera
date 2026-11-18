@@ -1,0 +1,61 @@
+from __future__ import annotations
+
+import pytest
+import pytest_asyncio
+
+from sora.ipc.server import CoreContext, handle_command
+from sora.memory.contract import MemoryCandidate, MemoryEvent
+from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.protocol import Envelope
+from sora.protocol.messages import CommandType
+from sora.store import apply_migrations, create_engine
+
+
+@pytest_asyncio.fixture
+async def provider(tmp_path):
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    memory = NativeMemoryProvider(engine)
+    await memory.open()
+    yield memory
+    await memory.close()
+
+
+async def _health() -> bool:
+    return True
+
+
+@pytest.mark.asyncio
+async def test_memory_provider_status_reports_stats(provider) -> None:
+    evidence_id = await provider.observe(
+        MemoryEvent(kind="turn", source="test", payload={"text": "用户喜欢咖啡"})
+    )
+    await provider.remember(
+        MemoryCandidate(
+            type="fact",
+            scope="private",
+            privacy="private",
+            claim={
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "咖啡",
+                "value": "咖啡",
+            },
+            narrative="用户喜欢咖啡",
+            source=evidence_id,
+        )
+    )
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=_health,
+        memory=provider,
+    )
+    reply = await handle_command(
+        ctx,
+        Envelope(type=CommandType.MEMORY_PROVIDER_STATUS, payload={}),
+    )
+    assert str(reply.type.value) == "memory.state"
+    assert reply.payload["provider"] == "NativeMemoryProvider"
+    assert reply.payload["healthy"] is True
+    assert reply.payload["items"] >= 1
