@@ -538,6 +538,7 @@ score = match * w_match
 - 十维作用域：迁移 `0069_memory_scope_dims`，两套 provider 写入十维标签并用 `AccessEngine` 判定、`Projection` 渲染。
 - 四张图与不变量：`memory/graphs.py` 构建归属、知情、关系、传播图；`memory/invariants.py` 覆盖八条不变量；`memory/policy.py` 输出 `access-v1` 规则快照。
 - 场景矩阵：静态矩阵 48 格与运行时矩阵（4 场景、两套 provider）泄露率均为 0。
+- 全量回归：记忆、作用域、图、不变量、矩阵与门禁共 41 passed；50000 行压力下 native 召回 2 条 SQL、衰减 1 条 SQL，independent 召回 2 条 SQL、衰减 2 条 SQL。
 - 真实核心：`SORA_MEMORY_PROVIDER=native` 与 `independent` 都能启动；`SORA_MEMORY_INJECT` 默认关闭，打开后注入测试通过；生活循环的记忆维护生产者每六小时调用一次 `decay`。
 - 质量与开销：短查询 recall 1.0、precision 1.0；每次召回 2 条 SQL；多轮跨轮召回 1.0。详见 `memory-provider-comparison-20261118.md`。
 - 切换与回滚：导出导入命令行可用，往返演练记录合并数量；流程见 `memory-provider-rollback-20261118.md`。
