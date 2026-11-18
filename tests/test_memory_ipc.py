@@ -153,3 +153,51 @@ async def test_memory_search_rejects_unknown_scope(provider) -> None:
     )
     assert str(reply.type.value) == "error"
     assert reply.payload["code"] == "invalid_request"
+
+@pytest.mark.asyncio
+async def test_memory_search_reads_a_group_scope(tmp_path) -> None:
+    from sora.memory.providers.independent.provider import (
+        IndependentMemoryProvider,
+    )
+    from sora.store import dispose_engine
+
+    engine = await create_engine(tmp_path / "state.db")
+    await apply_migrations(engine)
+    memory = IndependentMemoryProvider(tmp_path / "memory.db")
+    await memory.open()
+    try:
+        await memory.remember(
+            MemoryCandidate(
+                type="fact",
+                scope="group:999",
+                privacy="private",
+                claim={
+                    "subject": "群友甲",
+                    "predicate": "喜欢",
+                    "object": "普洱",
+                    "value": "普洱",
+                },
+                narrative="群友甲喜欢普洱",
+                source="test",
+                confidence=0.9,
+            )
+        )
+        ctx = CoreContext(
+            token="test",
+            data_dir="test",
+            health_fn=_health,
+            memory=memory,
+            cognition=object(),
+        )
+        reply = await handle_command(
+            ctx,
+            Envelope(
+                type=CommandType.MEMORY_SEARCH,
+                payload={"query": "普洱", "scope": "group:999"},
+            ),
+        )
+        assert reply.payload["shown"] == 1
+        assert "普洱" in reply.payload["hits"][0]["display"]
+    finally:
+        await memory.close()
+        await dispose_engine(engine)
