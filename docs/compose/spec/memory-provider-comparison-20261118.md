@@ -53,9 +53,9 @@ uv run --project core python evals/memory_long_horizon.py
 | 实现 | recall@10 | 平均命中条数 |
 | --- | --- | --- |
 | native | 1.0 | 1.0 |
-| independent | 0.8 | 0.8 |
+| independent | 1.0 | 1.2 |
 
-independent 的差距来自 token 化对单字查询与部分短词的覆盖不足；native 的字符串包含召回更宽。这组差异说明检索分词需要统一，后续把独立实现的 token 化补上单字与短词，再复测。
+独立实现补齐单字与短词 token 后，recall 从 0.8 提升到 1.0；平均命中 1.2，比 native 略高，来自单字匹配的召回更宽。两套的召回质量已经对齐，后续用更大数据集观察精确率。
 
 运行命令：
 
