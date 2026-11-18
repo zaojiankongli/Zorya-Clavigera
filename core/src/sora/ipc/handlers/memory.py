@@ -10,6 +10,7 @@ from datetime import datetime
 from typing import Any
 
 from sora.ipc.handlers.payload import DEFAULT_LIMIT, bounded_int
+from sora.memory.contract import MemoryCandidate
 from sora.protocol import (
     CommandType,
     Envelope,
@@ -134,6 +135,23 @@ async def memory_provider_status(ctx: Any, envelope: Envelope) -> Envelope:
             "events": stats.events,
             "by_scope": stats.by_scope,
         },
+    )
+
+
+async def memory_import(ctx: Any, envelope: Envelope) -> Envelope:
+    provider = getattr(ctx, "memory", None)
+    if provider is None:
+        return make_error("unavailable", "memory provider not initialized")
+    records = envelope.payload.get("records") or []
+    imported = 0
+    for record in records:
+        if not isinstance(record, dict):
+            continue
+        item_id = await provider.remember(MemoryCandidate(**record))
+        if item_id is not None:
+            imported += 1
+    return make_conversation_event(
+        "memory.state", {"imported": imported, "total": len(records)}
     )
 
 
@@ -290,6 +308,7 @@ HANDLERS = {
     CommandType.MEMORY_EXPLAIN: memory_explain,
     CommandType.MEMORY_WORKING: memory_working,
     CommandType.MEMORY_PROVIDER_STATUS: memory_provider_status,
+    CommandType.MEMORY_IMPORT: memory_import,
     CommandType.ENTITY_RESOLVE: entity_resolve,
     CommandType.ATTENTION_GET: attention_get,
     CommandType.METACOG_CLAIMS: metacog_claims,

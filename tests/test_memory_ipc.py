@@ -59,3 +59,38 @@ async def test_memory_provider_status_reports_stats(provider) -> None:
     assert reply.payload["provider"] == "NativeMemoryProvider"
     assert reply.payload["healthy"] is True
     assert reply.payload["items"] >= 1
+
+@pytest.mark.asyncio
+async def test_memory_import_records(provider) -> None:
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=_health,
+        memory=provider,
+    )
+    records = [
+        {
+            "type": "fact",
+            "scope": "private",
+            "privacy": "private",
+            "claim": {
+                "subject": "用户",
+                "predicate": "喜欢",
+                "object": "茶",
+                "value": "茶",
+            },
+            "narrative": "用户喜欢茶",
+            "source": "",
+            "confidence": 0.9,
+        }
+    ]
+    reply = await handle_command(
+        ctx,
+        Envelope(
+            type=CommandType.MEMORY_IMPORT,
+            payload={"records": records},
+        ),
+    )
+    assert reply.payload["imported"] == 1
+    stats = await provider.stats()
+    assert stats.items == 1
