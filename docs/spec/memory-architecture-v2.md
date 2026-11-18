@@ -123,7 +123,7 @@ uv run python scripts/eval_all.py
 - 显著性按 `salience.factors_from_candidate` 从候选读出因子，`remember` 按 `drop`、`evidence`、`buffer`、`remember` 分档：`drop` 不写对象，`buffer` 先落短期缓冲再写对象。默认权重在 `salience.DEFAULT_SALIENCE_WEIGHTS`，可用 `SORA_SALIENCE_WEIGHTS`（JSON）覆盖已有键；未知键或非数字直接报错。
 - 备份与恢复同时覆盖 `memory-independent.db`；Vault 解锁时，provider 关闭后把独立库以 AES-GCM 加密为 `memory-independent.db.enc`，再次打开时解密；打开前比较明文与密文的时间戳，密文更旧时不覆盖工作副本。Provider 打开期间磁盘上是明文工作副本。
 - `autonomy.status` 的 memory 字段包含 provider、健康、条数、事件数、作用域分布、类型分布、已遗忘数与检索痕迹数；召回后命中条目提升 strength 与 confidence（strength 上限 2.0）；用户说「不要再提」时写入抑制记录，检索、注入与断言通道都会跳过被抑制主题，`memory.suppressions` 可列举与解除。
-- 真实长句的语义召回依赖 embedding Provider；模型对注入记忆的引用质量仍需观察。
+- 真实长句的语义召回依赖 embedding Provider；模型对注入记忆的引用质量已在 `agnes-3.0-flash` 上验证三个场景（3/3），更大样本与更多场景仍需补。
 
 ## 13. 文档索引
 
