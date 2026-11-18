@@ -3558,7 +3558,9 @@ class RunController:
 
         evidence_id = str(holder.get("evidence_id") or "")
         for fact in holder.get("accepted_facts") or []:
-            narrative = f"{fact['subject']}:{fact['predicate']}={fact['object']}"
+            narrative = (
+                f"{fact['subject']}{fact['predicate']}{fact['object']}"
+            )
             try:
                 await self._memory.remember(
                     MemoryCandidate(
