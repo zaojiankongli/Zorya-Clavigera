@@ -2773,7 +2773,11 @@ class RunController:
                     for hit in public_result.hits
                     if str(hit.item.get("id")) not in known
                 )
-            logger.info("memory provider injection: %d hits", len(hits))
+            logger.info(
+                "memory provider injection: %d hits scope=%s",
+                len(hits),
+                memory_scope,
+            )
             memory_context = build_context(memory_scope, (), tuple(hits))
             existing_ids = {item.item_id for item in context_items}
             for hit in memory_context.relevant:
