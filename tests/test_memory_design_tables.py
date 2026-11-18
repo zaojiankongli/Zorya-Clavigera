@@ -7,6 +7,12 @@ from sqlalchemy import text
 from sora.memory.contract import MemoryCandidate
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
 
+
+def _now():
+    from datetime import UTC, datetime
+
+    return datetime.now(UTC)
+
 DESIGN_TABLES = (
     "memory_short_term",
     "memory_consolidation_queue",
@@ -111,7 +117,7 @@ async def test_consolidate_writes_narrative(provider) -> None:
                 payload={"text": f"一起散步{index}"},
             )
         )
-    report = await provider.consolidate("private", __import__("datetime").datetime.now(__import__("datetime").UTC))
+    report = await provider.consolidate("private", _now())
     assert report.episodes_created == 1
     assert await _count(provider, "memory_narratives") >= 1
 
@@ -132,7 +138,7 @@ async def test_short_term_buffer_and_consolidation_queue(provider) -> None:
         )
     assert await _count(provider, "memory_consolidation_queue") == 2
 
-    await provider.consolidate("private", __import__("datetime").datetime.now(__import__("datetime").UTC))
+    await provider.consolidate("private", _now())
     async with provider._engine.connect() as conn:
         done = int(
             (
@@ -158,7 +164,7 @@ async def test_consolidate_covers_group_scope(provider) -> None:
             payload={"text": "群里一起讨论晚饭"},
         )
     )
-    report = await provider.consolidate("*", __import__("datetime").datetime.now(__import__("datetime").UTC))
+    report = await provider.consolidate("*", _now())
     assert report.episodes_created == 1
     stats = await provider.stats()
     assert stats.by_scope.get("group:1") == 1

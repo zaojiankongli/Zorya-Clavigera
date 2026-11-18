@@ -36,6 +36,12 @@ def _config() -> SimpleNamespace:
     return SimpleNamespace(
         allowed_senders=frozenset(),
         group_require_at=True,
+        group_enabled=True,
+        group_wake_words=(),
+        token="",
+        proactive=False,
+        proactive_group_id="",
+        account_id="",
     )
 
 

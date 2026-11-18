@@ -30,6 +30,14 @@ def _call_sites(name: str) -> set[str]:
     return callers
 
 
+#: 独立数据库的建表函数：表不在 state.db，没有迁移轨道可共用。
+#: 这些函数只被自己那个库的 store 入口调用，仍然是一张表一份建表语句。
+SEPARATE_DATABASE: dict[str, str] = {
+    "ensure_memory_tables": (
+        "独立记忆库 memory-independent.db 的表；state.db 的迁移轨道不建这些表"
+    ),
+}
+
 #: 只有迁移轨道调用、没有对应 store 入口的建表函数。清单只减不增：
 #: 每一项都说明那张表只在迁移里建，没有第二条路径需要它。
 MIGRATION_ONLY: dict[str, str] = {
@@ -48,7 +56,9 @@ def test_every_shared_ddl_function_is_used_by_two_tracks() -> None:
     lonely = {
         name: sorted(_call_sites(name))
         for name in sorted(functions)
-        if len(_call_sites(name)) < 2 and name not in MIGRATION_ONLY
+        if len(_call_sites(name)) < 2
+        and name not in MIGRATION_ONLY
+        and name not in SEPARATE_DATABASE
     }
     assert not lonely, f"这些共用函数只有一个调用方，说明另一条轨道另写了一份：{lonely}"
 
@@ -68,7 +78,11 @@ def test_the_migration_track_calls_them_all() -> None:
     """迁移轨道必须逐个调用：漏一个就是两份建表语句。"""
 
     db = (SRC / "store" / "db.py").read_text(encoding="utf-8")
-    missing = [name for name in sorted(_ensure_functions()) if f"{name}(conn)" not in db]
+    missing = [
+        name
+        for name in sorted(_ensure_functions())
+        if f"{name}(conn)" not in db and name not in SEPARATE_DATABASE
+    ]
     assert not missing, f"迁移轨道没有调用：{missing}"
 
 

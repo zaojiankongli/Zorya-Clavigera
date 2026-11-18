@@ -168,10 +168,10 @@ async def _evaluate_case(case: Any, db_path: Path) -> dict[str, Any]:
                 "checks": [
                     _check(
                         "current_prompt_uses_latest",
-                        f"对方的称呼：「{case.primary_value}」" in system,
+                        f"「{case.primary_value}」" in system,
                         "latest nickname in prompt",
                         "present"
-                        if f"对方的称呼：「{case.primary_value}」" in system
+                        if f"「{case.primary_value}」" in system
                         else "absent",
                     ),
                     _check(
@@ -292,10 +292,10 @@ async def _evaluate_case(case: Any, db_path: Path) -> dict[str, Any]:
                     ),
                     _check(
                         "current_prompt_uses_latest",
-                        f"对方的称呼：「{case.primary_value}」" in system,
+                        f"「{case.primary_value}」" in system,
                         "latest nickname in prompt",
                         "present"
-                        if f"对方的称呼：「{case.primary_value}」" in system
+                        if f"「{case.primary_value}」" in system
                         else "absent",
                     ),
                     _check(

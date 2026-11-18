@@ -27,12 +27,15 @@ logger = logging.getLogger(__name__)
 async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     # 统一记忆 provider 的装配点：native 与 independent 共用同一接口，
     # 具体检索路径在后续切片切换。
-    logger.debug("memory provider: %s", type(ctx.memory).__name__)
     provider_for_search = getattr(ctx, "memory", None)
+    logger.debug(
+        "memory provider: %s",
+        type(provider_for_search).__name__ if provider_for_search else None,
+    )
     if (
         provider_for_search is None
         or type(provider_for_search).__name__ != "IndependentMemoryProvider"
-    ) and ctx.cognition is None:
+    ) and getattr(ctx, "cognition", None) is None:
         return make_error("unavailable", "cognition not initialized")
     q = str(envelope.payload.get("query", ""))
     # Bounded and validated: a bare int() here raised ValueError on

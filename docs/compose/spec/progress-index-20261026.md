@@ -397,7 +397,7 @@ updated: 2026-10-26
 | P-328 | **起点是我自己写下的那句话** ✓：P-327 边界「**`verify_tree` 仍然不含 vault/gateway/acceptance** ✓——那是刻意的分工 ✓。这 | — | 2026-10-28 |
 | P-329 | **起点** ✓：P-328 边界「**vault / staged-conversion / privacy-restore 仍然只在 `perf_all` 里** ✓，**如果 | — | 2026-10-28 |
 | P-330 | **上一轮我写下的担心** ✓：P-329 边界「**`verify_tree` 跑一轮要 ~20-25 分钟，我又加了 15 秒** ✓……**这条命令的「便宜」正在被一轮一轮地 | — | 2026-10-28 |
-| P-331 | **起点** ✓：P-315 修了「停车被交付后 `gateway_requests` 行仍停在 `deferred`」 ✓，P-327 在 HTTP 层证明了桥接方**能**取回 | `适配器测试` | 2026-10-28 |
+| P-331 | **起点** ✓：P-315 修了「停车被交付后 `gateway_requests` 行仍停在 `deferred`」 ✓，P-327 在 HTTP 层证明了桥接方**能**取回 | — | 2026-10-28 |
 | P-332 | **这是我自己造的问题** ✓：P-307/P-308 给 `perf_all` 加了 KNOWN FAILURE 机制 ✓——一个成员**明知是红的** ✓，但把理由写进目录 ✓ | — | 2026-10-28 |
 | P-333 | **起点：一条我记过两次、三遍没做的边界** ✓：P-308 边界「**`schema_version` 仍是 1** 却加了字段 ✓，**JSON 消费者（`compose_of | — | 2026-10-28 |
 | P-334 | **怎么发现的** ✓：P-333 收尾跑整棵树时 `pytest` 报了一支失败 ✓——**不是 P-333 改的东西** ✓：`FAILED test_gateway.py:: | `test_gateway.py`、`test_reply_hold.py` | 2026-10-28 |
@@ -495,7 +495,7 @@ updated: 2026-10-26
 | P-416 | **依据** ✓：OneBot 图片段直链有有效期限，失效（403/404）时此前直接计丢弃；段内通常伴随缓存标识 file 字段，可通过 get_image 重新获取最新直链重试 | `test_onebot_channel.py` | 2026-11-09 |
 | P-417 | **依据** ✓：`split-statements-boundary-20261111.md` 诚实清单留档「触发器体内 CASE...END 的 END 会被当作体结束」✓。* | `test_split_statements.py` | 2026-11-09 |
 | P-418 | **依据** ✓：`split-statements-boundary-20261111.md` 与 `split-statements-nested-case-20261109. | `test_split_statements.py` | 2026-11-09 |
-| P-419 | **依据** ✓：早期切片诚实清单留档「DNS 重绑定残留窗口」✓；同一批测试暴露第二件事——QQ 适配器与各 provide | — | 2026-11-10 |
+| P-419 | **依据** ✓：`早期切片` 诚实清单留档「DNS 重绑定残留窗口」✓；同一批测试暴露第二件事——QQ 适配器与各 provider 端口的 httpx 客户端没有 trust_ | — | 2026-11-10 |
 | P-420 | **依据** ✓：`ocr-review-triage-20261107.md` 延后项 #2「开口 cap 的锁内复核：需要把 insert_message 挪进锁并重排 rej | `test_initiative_speaker.py` | 2026-11-09 |
 | P-421 | **依据** ✓：`b3-turn-observation-20261031.md` 诚实清单「`model_request`/`tool_result` 三个 moment 已在 | `test_turn_observation.py` | 2026-11-10 |
 | P-424 | **依据** ✓：`deferred-batch-cleanup-20261107.md` 浅层 UX 留档「模式选择的本地 pending 视觉（等待期间的高亮反馈）」✓。**改 | — | 2026-11-10 |

@@ -182,14 +182,23 @@ def test_a_different_seed_changes_sides(tmp_path: Path) -> None:
 
 
 def test_the_header_declares_the_arm_difference(tmp_path: Path) -> None:
-    """**表头声明两臂差什么**：静态人格相同、差别只在可丢的那一块。"""
+    """**表头声明两臂差什么**：静态块差异与可丢的那一块分别报出来。"""
 
+    import sys
+
+    sys.path.insert(0, str(SCRIPT.parent))
+    from compose_persona_review import arm_difference
+
+    difference = arm_difference(["conversation-v1", "conversation-v2"])
     source = tmp_path / "ab.json"
     _fixture(source)
     sheet, _mapping = _run(tmp_path, source)
     text = sheet.read_text(encoding="utf-8")
     assert "两臂差异" in text
-    assert "静态人格**完全相同**" in text
+    for block_id in difference["differing_blocks"]:
+        assert f"静态人格块 **{block_id}** 不同" in text
+    if not difference["differing_blocks"]:
+        assert "静态人格**完全相同**" in text
     assert "只在 1/2 臂上有" in text
     assert "2/2 个 case" in text
     assert "真的不同" in text
