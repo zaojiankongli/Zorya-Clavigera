@@ -47,6 +47,36 @@ async def export_native(engine: AsyncEngine) -> list[dict[str, Any]]:
                 )
             )
         ).mappings().all()
+        mood = (
+            await conn.execute(
+                text("SELECT valence, arousal FROM mood_state WHERE id = 1")
+            )
+        ).mappings().first()
+        relationship = (
+            await conn.execute(
+                text(
+                    "SELECT trust, familiarity, boundary_json "
+                    "FROM relationship_state WHERE id = 1"
+                )
+            )
+        ).mappings().first()
+        relationship_events = (
+            await conn.execute(
+                text(
+                    "SELECT kind, reason, created_at FROM relationship_events "
+                    "ORDER BY created_at DESC LIMIT 20"
+                )
+            )
+        ).mappings().all()
+        emotion_episodes = (
+            await conn.execute(
+                text(
+                    "SELECT labels_json, valence, arousal, started_at "
+                    "FROM emotion_episodes WHERE status = 'active' "
+                    "ORDER BY started_at DESC LIMIT 20"
+                )
+            )
+        ).mappings().all()
     records: list[dict[str, Any]] = []
     for row in rows:
         object_value = str(row["object"] or "")
@@ -111,6 +141,83 @@ async def export_native(engine: AsyncEngine) -> list[dict[str, Any]]:
                     "value": action,
                 },
                 "narrative": f"计划：{action}（线索：{cue}）",
+                "source": "",
+                "confidence": 0.8,
+            }
+        )
+    if mood is not None:
+        records.append(
+            {
+                "type": "emotion",
+                "scope": "private",
+                "privacy": "private",
+                "claim": {
+                    "subject": "她",
+                    "predicate": "心情",
+                    "object": "当前心情",
+                    "value": "当前心情",
+                },
+                "narrative": (
+                    f"心情：愉悦度{float(mood['valence']):.2f}，"
+                    f"唤醒度{float(mood['arousal']):.2f}"
+                ),
+                "source": "",
+                "confidence": 0.9,
+            }
+        )
+    if relationship is not None:
+        records.append(
+            {
+                "type": "relationship",
+                "scope": "private",
+                "privacy": "private",
+                "claim": {
+                    "subject": "关系",
+                    "predicate": "状态",
+                    "object": "当前关系",
+                    "value": "当前关系",
+                },
+                "narrative": (
+                    f"关系状态：信任{float(relationship['trust']):.2f}，"
+                    f"熟悉{float(relationship['familiarity']):.2f}"
+                ),
+                "source": "",
+                "confidence": 0.9,
+            }
+        )
+    for row in relationship_events:
+        records.append(
+            {
+                "type": "relationship",
+                "scope": "private",
+                "privacy": "private",
+                "claim": {
+                    "subject": "关系",
+                    "predicate": "事件",
+                    "object": str(row["kind"] or ""),
+                    "value": str(row["reason"] or ""),
+                },
+                "narrative": f"关系事件：{row['kind']}，{row['reason']}",
+                "source": "",
+                "confidence": 0.9,
+            }
+        )
+    for row in emotion_episodes:
+        records.append(
+            {
+                "type": "emotion",
+                "scope": "private",
+                "privacy": "private",
+                "claim": {
+                    "subject": "她",
+                    "predicate": "情绪",
+                    "object": str(row["labels_json"] or ""),
+                    "value": str(row["labels_json"] or ""),
+                },
+                "narrative": (
+                    f"情绪片段：{row['labels_json']}，"
+                    f"愉悦度{float(row['valence']):.2f}"
+                ),
                 "source": "",
                 "confidence": 0.8,
             }

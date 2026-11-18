@@ -63,10 +63,25 @@ async def test_export_native_and_import_independent(providers) -> None:
             ),
             {"ts": "2026-01-01T00:00:00+00:00"},
         )
+        await conn.execute(
+            text(
+                "INSERT INTO mood_state (id, valence, arousal, updated_at) "
+                "VALUES (1, 0.6, 0.4, :ts)"
+            ),
+            {"ts": "2026-01-01T00:00:00+00:00"},
+        )
+        await conn.execute(
+            text(
+                "INSERT INTO relationship_state "
+                "(id, trust, familiarity, updated_at) VALUES (1, 0.7, 0.3, :ts)"
+            ),
+            {"ts": "2026-01-01T00:00:00+00:00"},
+        )
     records = await export_native(engine)
     assert any(record["narrative"].endswith("=咖啡") for record in records)
     assert any(record["type"] == "relationship" for record in records)
     assert any(record["type"] == "plan" for record in records)
+    assert any(record["type"] == "emotion" for record in records)
     report = await import_records(independent, records)
     assert report["imported"] >= 1
     result = await independent.recall(MemoryQuery(text="咖啡", scope="private"))
