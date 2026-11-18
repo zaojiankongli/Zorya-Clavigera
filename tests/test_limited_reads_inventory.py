@@ -40,7 +40,8 @@ PAGED = frozenset({"conversation.history", "project.step.execute"})
 CAPPED_UNDISCLOSED = frozenset(
     {
         "metacog.claims",
-            }
+        "memory.insights",
+    }
 )
 
 BUCKETS = {

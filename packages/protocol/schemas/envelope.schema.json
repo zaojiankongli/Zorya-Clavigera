@@ -37,6 +37,8 @@
         "memory.explain",
         "memory.working",
         "memory.provider_status",
+        "memory.suppressions",
+        "memory.insights",
         "memory.import",
         "entity.resolve",
         "attention.get",
