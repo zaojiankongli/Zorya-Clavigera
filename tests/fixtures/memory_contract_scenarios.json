@@ -150,6 +150,54 @@
           "expect": "话题"
         }
       ]
+    },
+    {
+      "name": "relationship_and_plan",
+      "events": [
+        {
+          "kind": "turn",
+          "source": "contract",
+          "payload": {
+            "text": "我们约定以后一起看日出"
+          }
+        }
+      ],
+      "remember": [
+        {
+          "type": "relationship",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "我们",
+            "predicate": "约定",
+            "object": "一起看日出",
+            "value": "一起看日出"
+          },
+          "narrative": "我们约定以后一起看日出",
+          "confidence": 0.9
+        },
+        {
+          "type": "plan",
+          "scope": "private",
+          "privacy": "private",
+          "claim": {
+            "subject": "用户",
+            "predicate": "计划",
+            "object": "看日出",
+            "value": "看日出"
+          },
+          "narrative": "计划一起看日出",
+          "confidence": 0.8
+        }
+      ],
+      "queries": [
+        {
+          "text": "日出",
+          "scope": "private",
+          "expect_hit": true,
+          "expect": "日出"
+        }
+      ]
     }
   ]
 }

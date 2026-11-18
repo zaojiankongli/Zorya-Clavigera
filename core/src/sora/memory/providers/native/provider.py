@@ -74,7 +74,14 @@ class NativeMemoryProvider:
                 )
             await self._write_scope(item_id, candidate.scope, candidate.privacy)
             return item_id
-        if candidate.type not in {"fact", "relationship"}:
+        if candidate.type not in {
+            "fact",
+            "relationship",
+            "plan",
+            "self",
+            "emotion",
+            "skill",
+        }:
             return None
         claim = candidate.claim
         assertion = await self._cognition.upsert_assertion(
