@@ -45,6 +45,7 @@ class CommandType(StrEnum):
     MEMORY_EXPLAIN = "memory.explain"
     MEMORY_WORKING = "memory.working"
     MEMORY_PROVIDER_STATUS = "memory.provider_status"
+    MEMORY_SUPPRESSIONS = "memory.suppressions"
     MEMORY_IMPORT = "memory.import"
     ENTITY_RESOLVE = "entity.resolve"
     ATTENTION_GET = "attention.get"

@@ -169,6 +169,8 @@ TURN_ORIGIN_MIGRATION_ID = "0067_turn_origin"
 #: 记忆作用域映射：断言与记忆对象所属世界。
 MEMORY_SCOPE_MAP_MIGRATION_ID = "0068_memory_scope_map"
 MEMORY_SCOPE_DIMS_MIGRATION_ID = "0069_memory_scope_dims"
+#: 记忆抑制：用户要求「不要再提」的主题。抑制只影响读取，不删除事实。
+MEMORY_SUPPRESSIONS_MIGRATION_ID = "0070_memory_suppressions"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -245,6 +247,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     TURN_ORIGIN_MIGRATION_ID,
     MEMORY_SCOPE_MAP_MIGRATION_ID,
     MEMORY_SCOPE_DIMS_MIGRATION_ID,
+    MEMORY_SUPPRESSIONS_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -746,6 +749,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (TURN_ORIGIN_MIGRATION_ID, _apply_0067_turn_origin),
         (MEMORY_SCOPE_MAP_MIGRATION_ID, _apply_0068_memory_scope_map),
         (MEMORY_SCOPE_DIMS_MIGRATION_ID, _apply_0069_memory_scope_dims),
+        (MEMORY_SUPPRESSIONS_MIGRATION_ID, _apply_0070_memory_suppressions),
     )
 
 
@@ -3383,6 +3387,27 @@ async def ensure_memory_scope_map(conn) -> None:  # type: ignore[no-untyped-def]
 
 async def _apply_0068_memory_scope_map(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_memory_scope_map(conn)
+
+
+async def ensure_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-def]
+    """抑制主题：只影响读取，事实本身不动。"""
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS memory_suppressions (
+                id TEXT PRIMARY KEY,
+                topic TEXT NOT NULL,
+                scope TEXT NOT NULL DEFAULT 'private',
+                created_at TEXT NOT NULL
+            )
+            """
+        )
+    )
+
+
+async def _apply_0070_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-def]
+    await ensure_memory_suppressions(conn)
 
 
 async def _apply_0069_memory_scope_dims(conn) -> None:  # type: ignore[no-untyped-def]

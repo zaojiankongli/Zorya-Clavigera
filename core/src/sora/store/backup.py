@@ -796,6 +796,7 @@ def restore_backup(paths: AppPaths, backup_id: str) -> dict[str, Any]:
         if str(memory_file).endswith(".enc"):
             memory_live.unlink(missing_ok=True)
             shutil.copy2(memory_src, memory_enc)
+            memory_enc.touch()
         else:
             mem_conn = _connect(memory_src)
             try:

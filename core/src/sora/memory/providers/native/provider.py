@@ -27,7 +27,15 @@ from sora.memory.scope import (
     scope_from_short,
 )
 from sora.memory.text import bigram_overlap
-from sora.store.db import ensure_memory_scope_map
+from sora.store.db import ensure_memory_scope_map, ensure_memory_suppressions
+
+
+def _suppressed(
+    haystack: str, scope: str, suppressions: dict[str, list[str]]
+) -> bool:
+    return any(
+        topic and topic in haystack for topic in suppressions.get(scope, ())
+    )
 
 
 def _matches(needle: str, haystack: str) -> bool:
@@ -50,6 +58,7 @@ class NativeMemoryProvider:
     async def open(self) -> None:
         async with self._engine.begin() as conn:
             await ensure_memory_scope_map(conn)
+            await ensure_memory_suppressions(conn)
 
     async def close(self) -> None:
         return None
@@ -157,10 +166,13 @@ class NativeMemoryProvider:
                     )
                 )
             ).mappings().all()
+        suppressions = await self._suppression_topics()
         hits: list[MemoryHit] = []
         for rank, row in enumerate(rows):
             display = f"{row['subject']}:{row['predicate']}={row['object']}"
             if not _matches(needle, display):
+                continue
+            if _suppressed(display, str(row["scope"] or "private"), suppressions):
                 continue
             scope = str(row["scope"] or "private")
             privacy = str(row["privacy"] or "private")
@@ -202,6 +214,10 @@ class NativeMemoryProvider:
                 continue
             if privacy not in query.privacy_allow:
                 continue
+            if _suppressed(
+                summary or title, scope, suppressions
+            ):
+                continue
             narrative = summary or title
             if query.access is not None:
                 decision = self._access.decide(
@@ -232,8 +248,67 @@ class NativeMemoryProvider:
             trace={},
         )
 
+    async def suppression_topics(self) -> dict[str, list[str]]:
+        return await self._suppression_topics()
+
+    async def clear_suppression(self, suppression_id: str) -> bool:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text("DELETE FROM memory_suppressions WHERE id = :id"),
+                {"id": suppression_id},
+            )
+        return bool(result.rowcount)
+
+    async def list_suppressions(self) -> list[dict[str, str]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, topic, scope FROM memory_suppressions "
+                        "ORDER BY created_at"
+                    )
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def _suppression_topics(self) -> dict[str, list[str]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text("SELECT topic, scope FROM memory_suppressions")
+                )
+            ).all()
+        result: dict[str, list[str]] = {}
+        for topic, scope in rows:
+            result.setdefault(str(scope), []).append(str(topic))
+        return result
+
     async def forget(self, request: ForgetRequest) -> ForgetResult:
+        if request.suppress:
+            topic = (request.topic or "").strip()
+            if not topic:
+                raise ValueError("suppress forget requires a topic")
+            async with self._engine.begin() as conn:
+                await conn.execute(
+                    text(
+                        "INSERT INTO memory_suppressions "
+                        "(id, topic, scope, created_at) "
+                        "VALUES (:id, :topic, :scope, :ts)"
+                    ),
+                    {
+                        "id": str(uuid4()),
+                        "topic": topic,
+                        "scope": request.scope or "private",
+                        "ts": datetime.now().astimezone().isoformat(),
+                    },
+                )
+            return ForgetResult(removed=0, mode="suppress")
         removed = 0
+        if not request.ids and request.scope is None and request.entity is None:
+            raise ValueError(
+                "forget requires ids, a scope or an entity; a bare request would"
+                " delete every active assertion"
+            )
         if request.ids:
             for item_id in request.ids:
                 if await self._cognition.forget_assertion(item_id):

@@ -165,6 +165,26 @@ async def memory_forget(ctx: Any, envelope: Envelope) -> Envelope:
     return make_conversation_event("memory.state", {"forgotten": ok, "assertion_id": aid})
 
 
+async def memory_suppressions(ctx: Any, envelope: Envelope) -> Envelope:
+    provider = getattr(ctx, "memory", None)
+    if provider is None:
+        return make_error("unavailable", "memory provider not initialized")
+    action = str(envelope.payload.get("action") or "list")
+    if action == "clear":
+        suppression_id = str(envelope.payload.get("id") or "")
+        if not suppression_id:
+            return make_error("invalid_request", "id is required")
+        cleared = await provider.clear_suppression(suppression_id)
+        return make_conversation_event(
+            "memory.state", {"cleared": cleared, "id": suppression_id}
+        )
+    if action != "list":
+        return make_error("invalid_request", f"unknown action: {action}")
+    return make_conversation_event(
+        "memory.state", {"suppressions": await provider.list_suppressions()}
+    )
+
+
 async def memory_explain(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.cognition is None:
         return make_error("unavailable", "cognition not initialized")
@@ -379,6 +399,7 @@ HANDLERS = {
     CommandType.MEMORY_EXPLAIN: memory_explain,
     CommandType.MEMORY_WORKING: memory_working,
     CommandType.MEMORY_PROVIDER_STATUS: memory_provider_status,
+    CommandType.MEMORY_SUPPRESSIONS: memory_suppressions,
     CommandType.MEMORY_IMPORT: memory_import,
     CommandType.ENTITY_RESOLVE: entity_resolve,
     CommandType.ATTENTION_GET: attention_get,

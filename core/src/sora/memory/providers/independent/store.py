@@ -846,6 +846,26 @@ class IndependentMemoryStore:
             )
         return suppression_id
 
+    async def list_suppressions(self) -> list[dict[str, str]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT id, topic, scope FROM memory_suppressions "
+                        "ORDER BY created_at"
+                    )
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def clear_suppression(self, suppression_id: str) -> bool:
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text("DELETE FROM memory_suppressions WHERE id = :id"),
+                {"id": suppression_id},
+            )
+        return bool(result.rowcount)
+
     async def suppression_topics(self) -> dict[str, list[str]]:
         async with self._engine.connect() as conn:
             rows = (

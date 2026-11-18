@@ -3014,6 +3014,19 @@ class RunController:
                     triggered_ids = {a.id for a in triggered}
                     merged = [*merged, *triggered]
                     context_candidates["triggered_ids"] = [a.id for a in triggered]
+                if self._memory is not None:
+                    suppressions = await self._memory.suppression_topics()
+                    topics = suppressions.get("private", ())
+                    if topics:
+                        merged = [
+                            assertion
+                            for assertion in merged
+                            if not any(
+                                topic
+                                in f"{assertion.subject}:{assertion.predicate}={assertion.object}"
+                                for topic in topics
+                            )
+                        ]
                 fact_gaps = [
                     granularity_gap(assertion.predicate, user_text, assertion.object)
                     for assertion in merged
@@ -3348,6 +3361,20 @@ class RunController:
                 # 要求忘记的这一句本身不是新记忆：提取器会从「不要再提某话题」
                 # 里抽出计划一类候选，等于把刚要求忘掉的内容又写回来。
                 return {}
+        if self._memory is not None:
+            from sora.memory.contract import MemoryEvent
+
+            await self._memory.observe(
+                MemoryEvent(
+                    kind="turn",
+                    source="group_chat"
+                    if turn_origin == GROUP_CHATTER_MARKER
+                    else "conversation.send",
+                    scope=memory_scope,
+                    privacy="private",
+                    payload={"text": content},
+                )
+            )
         if turn_origin == GROUP_CHATTER_MARKER:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。

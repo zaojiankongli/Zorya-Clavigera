@@ -46,13 +46,20 @@ class IndependentMemoryProvider:
     async def open(self) -> None:
         self._db_path.parent.mkdir(parents=True, exist_ok=True)
         if self._vault_key is not None and self._encrypted_path.exists():
-            self._db_path.write_bytes(
-                decrypt_aead(
-                    self._vault_key,
-                    self._encrypted_path.read_bytes(),
-                    aad=b"memory-independent",
+            # 崩溃或被强制结束时磁盘上是「较新的明文 + 较旧的密文」，直接解密会把
+            # 刚写入的记忆丢掉；只有密文确实更新时才用它替换工作副本。
+            if (
+                not self._db_path.exists()
+                or self._encrypted_path.stat().st_mtime
+                > self._db_path.stat().st_mtime
+            ):
+                self._db_path.write_bytes(
+                    decrypt_aead(
+                        self._vault_key,
+                        self._encrypted_path.read_bytes(),
+                        aad=b"memory-independent",
+                    )
                 )
-            )
         self._engine = create_async_engine(f"sqlite+aiosqlite:///{self._db_path}")
         self._store = IndependentMemoryStore(self._engine)
         await self._store.ensure_schema()
@@ -214,6 +221,15 @@ class IndependentMemoryProvider:
             items_updated=0,
             skipped=skipped,
         )
+
+    async def suppression_topics(self) -> dict[str, list[str]]:
+        return await self._require().suppression_topics()
+
+    async def list_suppressions(self) -> list[dict[str, str]]:
+        return await self._require().list_suppressions()
+
+    async def clear_suppression(self, suppression_id: str) -> bool:
+        return await self._require().clear_suppression(suppression_id)
 
     async def maintain(self, now: datetime) -> dict[str, int]:
         store = self._require()
