@@ -25,7 +25,11 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     # 统一记忆 provider 的装配点：native 与 independent 共用同一接口，
     # 具体检索路径在后续切片切换。
     logger.debug("memory provider: %s", type(ctx.memory).__name__)
-    if ctx.cognition is None:
+    provider_for_search = getattr(ctx, "memory", None)
+    if (
+        provider_for_search is None
+        or type(provider_for_search).__name__ != "IndependentMemoryProvider"
+    ) and ctx.cognition is None:
         return make_error("unavailable", "cognition not initialized")
     q = str(envelope.payload.get("query", ""))
     # Bounded and validated: a bare int() here raised ValueError on
@@ -65,6 +69,36 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     # rather than a guess, and a capped search stops being silent -- the rule P-189/P-215/
     # P-216 kept applying everywhere except here, on the one list a person actually
     # reaches the cap of.
+    provider = getattr(ctx, "memory", None)
+    if provider is not None and type(provider).__name__ == "IndependentMemoryProvider":
+        from sora.memory.contract import MemoryQuery
+
+        provider_result = await provider.recall(
+            MemoryQuery(text=q, budget=limit + 1)
+        )
+        provider_more = len(provider_result.hits) > limit
+        provider_hits = provider_result.hits[:limit]
+        return make_conversation_event(
+            "memory.state",
+            {
+                "query": q,
+                "more": provider_more,
+                "shown": len(provider_hits),
+                "hits": [
+                    {
+                        "id": hit.item.get("id"),
+                        "subject": "",
+                        "predicate": "",
+                        "object": "",
+                        "display": hit.item.get("narrative") or "",
+                        "confidence": hit.score,
+                        "source_evidence_id": hit.item.get("source") or "",
+                        "created_at": "",
+                    }
+                    for hit in provider_hits
+                ],
+            },
+        )
     hits = await ctx.cognition.search_active(q, limit=limit + 1, **window)
     more = len(hits) > limit
     hits = hits[:limit]

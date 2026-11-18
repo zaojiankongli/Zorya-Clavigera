@@ -94,3 +94,43 @@ async def test_memory_import_records(provider) -> None:
     assert reply.payload["imported"] == 1
     stats = await provider.stats()
     assert stats.items == 1
+
+@pytest.mark.asyncio
+async def test_memory_search_uses_independent_provider(tmp_path) -> None:
+    from sora.memory.providers.independent.provider import IndependentMemoryProvider
+
+    provider = IndependentMemoryProvider(tmp_path / "memory.db")
+    await provider.open()
+    try:
+        await provider.remember(
+            MemoryCandidate(
+                type="fact",
+                scope="private",
+                privacy="private",
+                claim={
+                    "subject": "用户",
+                    "predicate": "喜欢",
+                    "object": "咖啡",
+                    "value": "咖啡",
+                },
+                narrative="用户喜欢咖啡",
+                source="test",
+            )
+        )
+        ctx = CoreContext(
+            token="test",
+            data_dir="test",
+            health_fn=_health,
+            memory=provider,
+        )
+        reply = await handle_command(
+            ctx,
+            Envelope(
+                type=CommandType.MEMORY_SEARCH,
+                payload={"query": "咖啡"},
+            ),
+        )
+        assert reply.payload["shown"] >= 1
+        assert "咖啡" in reply.payload["hits"][0]["display"]
+    finally:
+        await provider.close()
