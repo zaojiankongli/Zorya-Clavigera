@@ -45,6 +45,7 @@ async def setup(tmp_path):
         cognition=cog,
         memory=provider,
         memory_write=True,
+        memory_inject=True,
     )
     yield store, provider, runs
     for rid in list(runs._active):
@@ -89,3 +90,26 @@ async def test_group_turn_writes_group_scope(setup) -> None:
     await _finish(runs, started)
     stats = await provider.stats()
     assert stats.by_scope.get("group:1") == 1
+
+@pytest.mark.asyncio
+async def test_group_turn_injects_group_memory(setup) -> None:
+    from sora.gateway.config import GROUP_CHATTER_MARKER
+
+    store, provider, runs = setup
+    model = runs._model
+    cid = await store.create_conversation()
+    first = await runs.send(
+        conversation_id=cid,
+        text="我喜欢喝茶。",
+        turn_origin=GROUP_CHATTER_MARKER,
+        memory_scope="group:1",
+    )
+    await _finish(runs, first)
+    second = await runs.send(
+        conversation_id=cid,
+        text="茶",
+        turn_origin=GROUP_CHATTER_MARKER,
+        memory_scope="group:1",
+    )
+    await _finish(runs, second)
+    assert any("茶" in call["system"] for call in model.calls)

@@ -1562,6 +1562,7 @@ class RunController:
                 media_assets=media_assets,
                 speak=speak,
                 turn_origin=turn_origin,
+                memory_scope=memory_scope,
                 history_exclude_ids=(
                     frozenset(row["id"] for row in pending) if pending else None
                 ),
@@ -1809,6 +1810,7 @@ class RunController:
         media_assets: list[dict[str, Any]] | None = None,
         speak: bool = True,
         turn_origin: str | None = None,
+        memory_scope: str = "private",
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         if timing is None:
@@ -1833,6 +1835,7 @@ class RunController:
                 media_assets=media_assets,
                 speak=speak,
                 turn_origin=turn_origin,
+                memory_scope=memory_scope,
                 history_exclude_ids=history_exclude_ids,
             )
         except asyncio.CancelledError:
@@ -1874,6 +1877,7 @@ class RunController:
         media_assets: list[dict[str, Any]] | None = None,
         speak: bool = True,
         turn_origin: str | None = None,
+        memory_scope: str = "private",
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         # Resolved first so the persona prompt carries it. This used to run in
@@ -1911,6 +1915,9 @@ class RunController:
                 conversation_id=conversation_id,
                 user_message_id=user_message_id,
             )
+        await self._inject_provider_memory(
+            context_items, user_text, memory_scope=memory_scope
+        )
         tool_defs = await self._tool_context(context_items)
         with timing.measure("context.selection"):
             prompt_context = self._context_builder.build(preselected.base, context_items)
@@ -2706,6 +2713,56 @@ class RunController:
                     await slow_notice_task
             self._cleanup(run_id)
 
+    async def _inject_provider_memory(
+        self,
+        context_items: list[ContextItem],
+        user_text: str,
+        *,
+        memory_scope: str = "private",
+    ) -> None:
+        if self._memory is None or not self._memory_inject:
+            return
+        from sora.memory.contract import MemoryQuery
+        from sora.memory.scope import AccessContext
+
+        is_group = memory_scope.startswith("group:")
+        try:
+            provider_result = await self._memory.recall(
+                MemoryQuery(
+                    text=user_text,
+                    scope=memory_scope if is_group else "private",
+                    budget=4,
+                    access=AccessContext(
+                        scene="group" if is_group else "private",
+                        participants=(memory_scope,) if is_group else (),
+                    ),
+                )
+            )
+            logger.info(
+                "memory provider injection: %d hits", len(provider_result.hits)
+            )
+            existing_ids = {item.item_id for item in context_items}
+            for hit in provider_result.hits:
+                item_id = f"memory.provider.{hit.item.get('id')}"
+                if item_id in existing_ids:
+                    continue
+                narrative = str(hit.item.get("narrative") or "").strip()
+                if not narrative:
+                    continue
+                context_items.append(
+                    ContextItem(
+                        item_id=item_id,
+                        kind="memory_fact",
+                        content=narrative,
+                        source_ref=item_id,
+                        section="memory",
+                        instruction_class="memory_fact",
+                        priority=MEMORY_FACT_PRIORITY,
+                    )
+                )
+        except Exception:
+            logger.warning("memory provider injection failed", exc_info=True)
+
     async def _build_memory_context(
         self,
         *,
@@ -3159,43 +3216,6 @@ class RunController:
                 )
         except Exception:
             logger.warning("prompt: response policy item failed", exc_info=True)
-        if self._memory is not None and self._memory_inject:
-            try:
-                from sora.memory.contract import MemoryQuery
-                from sora.memory.scope import AccessContext
-
-                provider_result = await self._memory.recall(
-                    MemoryQuery(
-                        text=user_text,
-                        scope="private",
-                        budget=4,
-                        access=AccessContext(scene="private"),
-                    )
-                )
-                logger.info(
-                    "memory provider injection: %d hits", len(provider_result.hits)
-                )
-                existing_ids = {item.item_id for item in context_items}
-                for hit in provider_result.hits:
-                    item_id = f"memory.provider.{hit.item.get('id')}"
-                    if item_id in existing_ids:
-                        continue
-                    narrative = str(hit.item.get("narrative") or "").strip()
-                    if not narrative:
-                        continue
-                    context_items.append(
-                        ContextItem(
-                            item_id=item_id,
-                            kind="memory_fact",
-                            content=narrative,
-                            source_ref=item_id,
-                            section="memory",
-                            instruction_class="memory_fact",
-                            priority=MEMORY_FACT_PRIORITY,
-                        )
-                    )
-            except Exception:
-                logger.warning("memory provider injection failed", exc_info=True)
         return context_candidates, trace_id
 
     async def _tool_context(
