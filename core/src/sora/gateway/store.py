@@ -213,6 +213,42 @@ class GatewayStore:
                 },
             )
 
+    async def claim_deferred(
+        self,
+        route: str,
+        message_id: str,
+        digest: str,
+        cid: str,
+        *,
+        text_hash: str = "",
+    ) -> None:
+        """Accept-and-queue: same row as ``claim``, only the status differs.
+
+        The gateway stores a second message instead of refusing it while its
+        route's first turn is still running (the bottom line, 2026-11-17) and
+        dispatches it once that turn settles. ``user_message_id`` stays NULL
+        until the answering turn exists -- that marks these rows as gateway
+        parks, which ``submit`` may re-dispatch from a re-pushed envelope, in
+        contrast to Core-side hold parks that always carry one.
+        """
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text("""
+                INSERT INTO gateway_requests (
+                    route_key, message_id, request_hash, conversation_id,
+                    status, created_at, updated_at, text_hash
+                ) VALUES (:route, :mid, :digest, :cid, 'deferred', :now, :now, :thash)
+            """),
+                {
+                    "route": route,
+                    "mid": message_id,
+                    "digest": digest,
+                    "cid": cid,
+                    "now": datetime.now(UTC).isoformat(),
+                    "thash": text_hash,
+                },
+            )
+
     async def attach(self, route: str, message_id: str, started: dict[str, Any]) -> None:
         if started.get("deferred"):
             # A parked message has no run to attach: ``runs.send`` answered with
@@ -271,6 +307,24 @@ class GatewayStore:
                     "now": datetime.now(UTC).isoformat(),
                 },
             )
+
+    async def reactivate(self, route: str, message_id: str) -> bool:
+        """Flip a parked request back to pending so it can be dispatched.
+
+        Guarded on ``status = 'deferred'`` so two racers cannot both hand the
+        same request to a turn. False means the row is gone or already
+        running/completed: the caller leaves it parked either way.
+        """
+        now = datetime.now(UTC).isoformat()
+        async with self.engine.begin() as conn:
+            result = await conn.execute(
+                text("""
+                UPDATE gateway_requests SET status = 'pending', updated_at = :now
+                WHERE route_key = :route AND message_id = :mid AND status = 'deferred'
+            """),
+                {"route": route, "mid": message_id, "now": now},
+            )
+        return bool(result.rowcount)
 
 
     async def deliver_by_user_message(
@@ -381,6 +435,18 @@ class GatewayStore:
         return bool(row and row.get("reply_sent_at"))
 
     async def outcome(self, row: dict[str, Any]) -> dict[str, Any] | None:
+        """The turn's result as the bridge reads it: its bubbles IN ORDER.
+
+        One ``completed`` run may carry several assistant rows -- the shell
+        renders each as its own bubble, and a bridge sends them one platform
+        message per bubble (QQ-channel human-like outbound, 2026-11-17). The
+        first row keeps the historical ``reply_text`` slot; ``reply_bubbles``
+        carries every completed bubble of the run as an ordered JSON array.
+        Newline-joined they are exactly the whole turn text, so a bridge that
+        prefers one long message loses only the separation, never words.
+        """
+        import json as _json
+
         async with self.engine.connect() as conn:
             result = (
                 (
@@ -390,7 +456,13 @@ class GatewayStore:
                     CASE WHEN m.memory_revision = (
                         SELECT revision FROM memory_context_state WHERE id = 1
                     ) THEN m.content ELSE NULL END AS reply_text,
-                    m.media_assets AS reply_media_assets
+                    m.media_assets AS reply_media_assets,
+                    (SELECT json_group_array(m4.content) FROM (
+                        SELECT m4.content FROM messages m4
+                        WHERE m4.run_id = r.id AND m4.conversation_id = :cid
+                          AND m4.role = 'assistant' AND m4.status = 'complete'
+                        ORDER BY created_at, rowid
+                    ) AS m4) AS reply_bubbles
                 FROM runs r JOIN messages m ON m.run_id = r.id
                 WHERE r.id = :rid AND r.conversation_id = :cid
                     AND m.id = :aid AND m.conversation_id = :cid AND m.role = 'assistant'
@@ -405,4 +477,27 @@ class GatewayStore:
                 .mappings()
                 .first()
             )
-        return dict(result) if result else None
+        if not result:
+            return None
+        out = dict(result)
+        readable = out.get("reply_text")  # None when a forget crossed the revision
+        raw = str(out.pop("reply_bubbles", "") or "")
+        try:
+            bubbles = _json.loads(raw)
+        except ValueError:
+            # A stored blob that is not JSON must not fail the completed reply
+            # (the field is additive; text alone still ships).
+            bubbles = None
+        out["reply_bubbles"] = bubbles if isinstance(bubbles, list) and bubbles else None
+        if readable is not None:
+            # ``reply_text`` carries the whole turn when it can be trusted at all:
+            # newline-joined the bubbles are exactly her words, so a bridge that
+            # reads only that field (or sends one platform message) loses the
+            # separation, never words. A forgotten turn stays untrusted and the
+            # wire keeps its historical ``reply_unavailable`` answer.
+            out["reply_text"] = (
+                "\n".join(str(item) for item in bubbles)
+                if isinstance(bubbles, list) and bubbles
+                else readable
+            )
+        return out

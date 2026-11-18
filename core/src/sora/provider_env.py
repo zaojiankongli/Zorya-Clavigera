@@ -51,7 +51,7 @@ from typing import Literal
 Widget = Literal["text", "secret", "select", "switch", "number"]
 
 #: Switch 字段读作「开」的拼写。Core 的三个开关解析器（config._truthy_env、
-#: gateway/config.py 的 _QQ_SANDBOX_TRUTHY、ports/model_profiles.py 的
+#: gateway/config.py 的 _TRUTHY_VALUES、ports/model_profiles.py 的
 #: _TRUE_VALUES）接受同一组拼写；设置页把存量值归一到 "1"/"0" 时也从这里取。
 #: tests/test_provider_env_schema.py 钉住这份声明与三个解析器一致。
 SWITCH_TRUTHY_VALUES: tuple[str, ...] = ("1", "true", "yes", "on")
@@ -376,37 +376,6 @@ PROVIDER_ENV_FIELDS: tuple[ProviderEnvField, ...] = (
             "hand-edited file survives settings-page saves."
         ),
     ),
-    # --- 渠道：QQ 官方机器人（无凭据即禁用） ---
-    ProviderEnvField(key="SORA_QQ_APP_ID", group=_CHANNEL, label="QQ App ID"),
-    ProviderEnvField(
-        key="SORA_QQ_APP_SECRET",
-        group=_CHANNEL,
-        label="QQ App Secret",
-        widget="secret",
-        secret=True,
-    ),
-    ProviderEnvField(
-        key="SORA_QQ_ALLOWED_SENDERS",
-        group=_CHANNEL,
-        label="允许的发送者",
-        placeholder='JSON 数组，如 ["openid"]',
-        hint=(
-            "留空时沿用本机网关里 channel 为 qq 的绑定，那批人照样进得来；"
-            "两边都没有时适配器不连接。取值是 JSON 数组，不是逗号分隔。"
-        ),
-        note=(
-            "Empty falls back to the qq bindings of the local gateway; with "
-            "neither, the adapter reports no_authorized_senders and connects nothing."
-        ),
-    ),
-    ProviderEnvField(
-        key="SORA_QQ_PAIRING",
-        group=_CHANNEL,
-        label="配对窗口",
-        widget="switch",
-        hint="只在允许名单为空时生效：打开后你能收到自己的第一条消息并从桌面采纳，陌生人仍然进不来。",
-        note="Adoption clears the key; closing the window on accept is part of the design.",
-    ),
     # --- 渠道：OBS 播出（默认关，填了口令才连） ---
     ProviderEnvField(
         key="SORA_OBS_URL",
@@ -460,6 +429,14 @@ PROVIDER_ENV_FIELDS: tuple[ProviderEnvField, ...] = (
         hint="同一台机器上跑多个 SnowLuma 实例时用它区分 claim 的账号维度。",
     ),
     ProviderEnvField(
+        key="SORA_ONEBOT_GROUP_ENABLED",
+        group=_CHANNEL,
+        label="群聊开关",
+        widget="switch",
+        default="1",
+        hint="关掉后群里任何消息（含 @ 她）都不进入对话，私聊不受影响；默认开。",
+    ),
+    ProviderEnvField(
         key="SORA_ONEBOT_GROUP_REQUIRE_AT",
         group=_CHANNEL,
         label="群消息须 @ 她",
@@ -504,21 +481,60 @@ PROVIDER_ENV_FIELDS: tuple[ProviderEnvField, ...] = (
         label="允许的 QQ 号",
         hint="逗号分隔的 QQ 号；留空表示接受这条连接上的所有发送者（连接本身已由 Token 把关）。",
     ),
-    ProviderEnvField(key="SORA_QQ_API_BASE", group=_CHANNEL, label="QQ 业务 API 地址"),
-    ProviderEnvField(key="SORA_QQ_SANDBOX", group=_CHANNEL, label="QQ 沙箱", widget="switch"),
     ProviderEnvField(
-        key="SORA_QQ_TOKEN_BASE_URL",
+        key="SORA_ONEBOT_GROUP_CHATTER",
         group=_CHANNEL,
-        label="QQ 取 token 地址",
-        # Migrated verbatim from the hand-written Rust allowlist, and still true:
-        # the shared secret-name rule matches the TOKEN substring, so this base
-        # URL is DPAPI-wrapped on write like a secret. That is fail-safe (it
-        # round-trips through both readers) and deliberately left alone --
-        # exempting one key would weaken the heuristic for the keys it exists for.
-        note=(
-            "Matched by the TOKEN secret rule, so it is DPAPI-wrapped on write like a "
-            "secret. Fail-safe and deliberately left alone."
+        label="群里自己接话（水群）",
+        widget="switch",
+        hint=(
+            "打开后，群里聊够若干条她会自己插一句；聊得越多插得越勤，"
+            "@ 她或喊她名字仍然即时回复。默认关。"
         ),
+        note=(
+            "Default off: unmentioned group lines only feed the audience pool."
+        ),
+    ),
+    ProviderEnvField(
+        key="SORA_ONEBOT_GROUP_CHATTER_LEVEL",
+        group=_CHANNEL,
+        label="水群活跃度档位",
+        placeholder="normal",
+        hint="quiet / normal / active 三档：潜水、正常、活跃；控制节奏与触发条数，默认 normal。",
+    ),
+    ProviderEnvField(
+        key="SORA_MEMORY_PROVIDER",
+        group=_CHANNEL,
+        label="记忆系统实现",
+        placeholder="native",
+        hint="native 或 independent；独立实现位于 memory-independent 分支。",
+    ),
+    ProviderEnvField(
+        key="SORA_ONEBOT_GROUP_WAKE_WORDS",
+        group=_CHANNEL,
+        label="群里的唤醒词",
+        placeholder="早空",
+        hint="群里说到这些词（逗号分隔）就算叫她，立即回应、不受水群节流；默认「早空」。",
+    ),
+    ProviderEnvField(
+        key="SORA_ONEBOT_GROUP_CHATTER_MIN_MESSAGES",
+        group=_CHANNEL,
+        label="水群触发条数下限（已废弃，仅兼容旧配置）",
+        placeholder="6",
+        hint="每群自上次插话起累计够这么多条消息才考虑插一句；默认 6。",
+    ),
+    ProviderEnvField(
+        key="SORA_ONEBOT_GROUP_CHATTER_MAX_MESSAGES",
+        group=_CHANNEL,
+        label="水群触发条数上限（已废弃，仅兼容旧配置）",
+        placeholder="14",
+        hint="每次插完在上下限之间重新随机下一个触发条数；默认 14。",
+    ),
+    ProviderEnvField(
+        key="SORA_ONEBOT_GROUP_CHATTER_MIN_GAP_S",
+        group=_CHANNEL,
+        label="水群最小间隔（秒）（已废弃，仅兼容旧配置）",
+        placeholder="20",
+        hint="同群两次插话至少隔这么多秒，防止高频群刷屏；默认 20。",
     ),
     # --- 预算（F1） ---
     ProviderEnvField(
@@ -610,7 +626,6 @@ def unknown_groups() -> tuple[str, ...]:
 #: 后面。测试与生成器共用这一份声明。
 DECLARED_ENCRYPTED_BUT_NOT_SECRET: frozenset[str] = frozenset(
     {
-        "SORA_QQ_TOKEN_BASE_URL",  # a URL that matches the TOKEN substring
         "SORA_CHAT_BUDGET_INPUT_TOKENS",  # a count, not a credential
         "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
     }

@@ -54,6 +54,7 @@ from sora.gateway.service import LocalChannelGateway
 from sora.ipc.server import CoreContext
 from sora.ports.model import ModelChunk
 from sora.ports.voice import DisabledRecognizer, OpenAICompatibleRecognizer
+from sora.presence.group_chatter import GroupChatter
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
 from sora.store.objects import LocalObjectStore, object_path_for
@@ -265,8 +266,14 @@ async def onebot_gateway(tmp_path: Path, request):
     if isinstance(param, dict):
         proactive = bool(param.get("proactive", False))
         group_id = str(param.get("group_id", ""))
+        group_chatter = bool(param.get("group_chatter", False))
+        group_enabled = bool(param.get("group_enabled", True))
+        group_chatter_level = str(param.get("group_chatter_level", "normal"))
     else:
         proactive, group_id = bool(param), ""
+        group_chatter = False
+        group_enabled = True
+        group_chatter_level = "normal"
     engine = await create_engine(tmp_path / "state.db")
     await apply_migrations(engine)
     conversations = ConversationStore(engine)
@@ -295,8 +302,17 @@ async def onebot_gateway(tmp_path: Path, request):
         ctx,
         engine,
         GatewayConfig(enabled=True, token=TOKEN, port=0, response_wait_s=1),
+        group_chatter=GroupChatter(
+            level=group_chatter_level, enabled=group_chatter
+        ),
         onebot_config=OneBotConfig(
-            enabled=True, token=TOKEN, proactive=proactive, proactive_group_id=group_id
+            enabled=True,
+            token=TOKEN,
+            proactive=proactive,
+            proactive_group_id=group_id,
+            group_enabled=group_enabled,
+            group_chatter=group_chatter,
+            group_chatter_level=group_chatter_level,
         ),
     )
     ctx.gateway = gateway
@@ -372,7 +388,7 @@ async def test_a_real_ws_round_sends_an_assistant_media_segment_back(
     ref = await s.ctx.utterance_assets.store(audio, media_type="audio/wav")
     assert ref is not None
 
-    async def _submit(message, account_id):
+    async def _submit(message, account_id, **_kwargs):
         return (
             {
                 "reply_text": "语音回复",
@@ -402,6 +418,38 @@ async def test_a_real_ws_round_sends_an_assistant_media_segment_back(
     assert message[1]["data"]["file"] == expected
     assert s.gateway.adapters["onebot"].status()["sent_messages"] == 1
 
+
+@pytest.mark.asyncio
+async def test_a_burst_reply_is_sent_action_by_action(onebot_gateway) -> None:
+    """分条回合逐条到达：回执的每个气泡是一条动作，条与条之间隔一小会儿。
+
+    分条出站（QQ 渠道拟人，2026-11-17）：网关出站带整轮气泡列表，适配器
+    逐条发出——收信人读到的是几条先后到达的消息，不是挤成一段的长文。
+    """
+
+    s = onebot_gateway
+
+    async def _submit(message, account_id, **_kwargs):
+        return (
+            {
+                "reply_text": "\u4e00\n\u00a7\n\u4e8c\n\u00a7\n\u4e09",
+                "reply_bubbles": ["\u4e00", "\u4e8c", "\u4e09"],
+            },
+            200,
+        )
+
+    s.gateway.submit = _submit
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(_event(message_id=301), ensure_ascii=False))
+        first = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        second = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        third = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    messages = [a["params"]["message"] for a in (first, second, third)]
+    assert messages == ["\u4e00", "\u4e8c", "\u4e09"]
+    assert all(a["action"] == "send_private_msg" for a in (first, second, third))
+    assert s.gateway.adapters["onebot"].status()["sent_messages"] == 3
 
 @pytest.mark.asyncio
 async def test_a_connection_without_the_token_is_refused(onebot_gateway) -> None:
@@ -701,6 +749,173 @@ async def test_a_mentioned_group_event_gets_a_group_reply(onebot_gateway) -> Non
     assert action["action"] == "send_group_msg"
     assert action["params"]["group_id"] == 999
     assert s.adapter.status()["group_unmentioned"] == 0
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_enabled": False}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_a_group_disabled_sends_nothing_even_when_mentioned(onebot_gateway) -> None:
+    """群聊总开关关着：群里 @ 她也不回，只计数。"""
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    event = _group_event(
+        message_id=100,
+        message=[
+            {"type": "at", "data": {"qq": "88888"}},
+            {"type": "text", "data": {"text": "在吗"}},
+        ],
+    )
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        await asyncio.sleep(0.6)
+        status = s.adapter.status()
+
+    assert status["group_disabled_messages"] == 1
+    assert status["group_unmentioned"] == 0
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_chatter": True, "group_chatter_level": "normal"}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_group_chatter_lets_her_answer_an_unmentioned_group_line(onebot_gateway) -> None:
+    """水群开着且间隔允许时，没 @ 她的群消息会开一个回合并回群。"""
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    event = _group_event(
+        message_id=95,
+        message=[{"type": "text", "data": {"text": "今天被老板骂了心里好难受"}}],
+    )
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_group_msg"
+    assert action["params"]["group_id"] == 999
+    status = s.adapter.status()
+    assert status["group_chatter_spoke"] == 1
+    assert status["group_unmentioned"] == 0
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_chatter": True, "group_chatter_level": "normal"}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_a_group_chatter_turn_leaves_no_memory_evidence(onebot_gateway) -> None:
+    """水群回合只留会话消息行：turn_origin 标记在、原始证据不写。"""
+
+    s = onebot_gateway
+    async with s.engine.connect() as conn:
+        before = (
+            await conn.execute(sql_text("SELECT COUNT(*) FROM interaction_evidence"))
+        ).scalar_one()
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    event = _group_event(
+        message_id=101,
+        message=[{"type": "text", "data": {"text": "今天好难受啊"}}],
+    )
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_group_msg"
+    async with s.engine.connect() as conn:
+        after = (
+            await conn.execute(sql_text("SELECT COUNT(*) FROM interaction_evidence"))
+        ).scalar_one()
+        marked = (
+            await conn.execute(
+                sql_text(
+                    "SELECT COUNT(*) FROM messages WHERE turn_origin = 'group-chatter'"
+                )
+            )
+        ).scalar_one()
+    assert after == before
+    assert marked >= 1
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_chatter": False}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_group_chatter_off_keeps_unmentioned_lines_out(onebot_gateway) -> None:
+    """默认关：没 @ 她的群消息只计数，随后一条私聊照常回复。"""
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    event = _group_event(
+        message_id=96,
+        message=[{"type": "text", "data": {"text": "今天被老板骂了心里好难受"}}],
+    )
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        await ws.send(json.dumps(_event(message_id=97), ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_private_msg"
+    status = s.adapter.status()
+    assert status["group_unmentioned"] == 1
+    assert status["group_chatter_spoke"] == 0
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"group_chatter": True, "group_chatter_level": "normal"}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_group_chatter_respects_the_per_group_gap(onebot_gateway) -> None:
+    """挨得太近的第二条被间隔挡下，不产生第二个群回复。"""
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        first_event = _group_event(
+            message_id=98,
+            message=[{"type": "text", "data": {"text": "今天晚上吃点什么好呢"}}],
+        )
+        await ws.send(json.dumps(first_event, ensure_ascii=False))
+        first = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        assert first["action"] == "send_group_msg"
+        await asyncio.sleep(0.4)
+        second_event = _group_event(
+            message_id=99,
+            message=[{"type": "text", "data": {"text": "要不就叫个外卖算了"}}],
+        )
+        await ws.send(json.dumps(second_event, ensure_ascii=False))
+        await asyncio.sleep(0.5)
+        status = s.adapter.status()
+
+    assert status["group_chatter_spoke"] == 1
+    assert (
+        status["group_chatter_skipped_gap"] + status["group_chatter_skipped_busy"] >= 1
+    )
+
+
+def test_group_wake_word_triggers_even_when_rate_limit_would_hold() -> None:
+    """喊到她的名字就算叫她：唤醒判定与水群节流无关。"""
+
+    adapter = OneBotAdapter(
+        None,
+        OneBotConfig(enabled=True, token="t" * 32, group_chatter=True),
+    )
+    called = parse_message_event(
+        _group_event(message=[{"type": "text", "data": {"text": "早空，你在干嘛呢"}}])
+    )
+    plain = parse_message_event(
+        _group_event(message=[{"type": "text", "data": {"text": "今天天气不错"}}])
+    )
+    assert called is not None and plain is not None
+    assert adapter._group_wake_allows(called) is True
+    assert adapter._group_wake_allows(plain) is False
 
 
 @pytest.mark.asyncio
@@ -2002,7 +2217,7 @@ async def _run_onebot_outbound(
         async def send(self, raw: str) -> None:
             sent.append(json.loads(raw))
 
-    async def _submit(message, account_id):
+    async def _submit(message, account_id, **_kwargs):
         return submit_payload, 200
 
     s.gateway.submit = _submit

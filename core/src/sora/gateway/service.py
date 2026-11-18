@@ -5,6 +5,7 @@ import hashlib
 import json
 import logging
 import socket
+from collections import OrderedDict
 from contextlib import contextmanager, suppress
 from dataclasses import dataclass, field
 from typing import Any
@@ -13,7 +14,6 @@ import uvicorn
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.gateway.adapters.onebot_bot import OneBotAdapter
-from sora.gateway.adapters.qq_bot import QqBotAdapter
 from sora.gateway.adapters.twitch_chat import TwitchChatAdapter, TwitchChatConfig
 from sora.gateway.audience import pool_for_cadence
 from sora.gateway.config import (
@@ -23,7 +23,6 @@ from sora.gateway.config import (
     IncomingMessage,
     MessageKey,
     OneBotConfig,
-    QqBotConfig,
 )
 from sora.gateway.http import GatewayError, create_gateway_app
 from sora.gateway.store import GatewayStore, route_key
@@ -51,6 +50,42 @@ class _Job:
     #: 消息的投递路径与从前逐字节一致。
     modality: str = "text"
     media_assets: list[dict[str, Any]] | None = None
+    #: 回合来源：GROUP_CHATTER_MARKER 表示水群回合（记忆与提示词守卫按它判断）。
+    turn_origin: str | None = None
+
+
+#: Accepted-and-queued requests kept per process (the bottom line): evicted rows
+#: stay as durable deferred claims and recover through a platform re-push.
+PARKED_WAITERS_LIMIT = 4096
+
+
+def _new_job(
+    message: IncomingMessage, route: str, cid: str, turn_origin: str | None = None
+) -> _Job:
+    """The job one inbound envelope becomes.
+
+    One construction site keeps the attachments/modality mapping identical
+    across every dispatch path (fresh submit, re-dispatch of a parked request).
+    """
+    return _Job(
+        route,
+        message.message_id,
+        cid,
+        modality=message.modality,
+        media_assets=(
+            [
+                {
+                    "asset_id": item.asset_id,
+                    "object_key": item.object_key,
+                    "media_type": item.media_type,
+                    "alt": item.alt,
+                }
+                for item in message.attachments
+            ]
+            or None
+        ),
+        turn_origin=turn_origin,
+    )
 
 
 def request_digest(message: IncomingMessage) -> str:
@@ -124,8 +159,8 @@ class LocalChannelGateway:
         engine: AsyncEngine,
         config: GatewayConfig,
         *,
-        qq_config: QqBotConfig | None = None,
         onebot_config: OneBotConfig | None = None,
+        group_chatter: Any | None = None,
         desktop_executor: Any | None = None,
         twitch_config: TwitchChatConfig | None = None,
         cadence_name: str = "companion",
@@ -142,15 +177,15 @@ class LocalChannelGateway:
         # go through the loopback listener -- but they do share this gateway's
         # claims, dedupe, admission lock and run ownership. Holding them here
         # (rather than on CoreContext) keeps their lifecycle in one place:
-        # start()/close() below. See adapters/qq_bot.py.
+        # start()/close() below.
         self.adapters: dict[str, Any] = {}
         # 观众消息池（R4）：有界、内存、从不写库。群聊里没有提到她的消息进这里，
         # 用来决定「现在值不值得回应一句」；它不是关于用户的事实，也不该是。
         # 池的规模随节奏档（G3）：直播的弹幕量与群聊不是一个量级，用同一组数
         # 会让其中一边要么塞满要么空着。未知档位退回陪伴档。
         self.audience = pool_for_cadence(cadence_name)
-        if qq_config is not None and qq_config.configured:
-            self.adapters[QqBotAdapter.name] = QqBotAdapter(self, qq_config)
+        # 群聊发言决策（presence 层纯逻辑）：由装配层构造传入，适配器经它询问。
+        self.group_chatter = group_chatter
         # SnowLuma / OneBot v11：QQ 协议实现交给 SnowLuma，Core 只在网关上
         # 监听 /onebot/ws。默认配置从 env/provider-env 文件读（默认关），
         # 测试可以注入构造好的配置。
@@ -172,6 +207,14 @@ class LocalChannelGateway:
         self._started = False
         self._admission = asyncio.Lock()
         self._jobs: dict[tuple[str, str], _Job] = {}
+        # The second message stops here instead of being refused (the bottom
+        # line): it has no job while the first turn runs -- only one deferred
+        # claim row plus this in-memory waiter; this gateway dispatches it once
+        # the previous turn on the route settles. Keyed by identity so eviction
+        # cannot reorder two different messages of one route.
+        self._parked_waiters: (
+            OrderedDict[tuple[str, str], tuple[IncomingMessage, str]]
+        ) = OrderedDict()
         # 幂等判定的第三层（附件缺席退让）判为重复的 submit 计数：
         # 完整摘要不同但 text_hash 相同的重推。与适配器侧的
         # duplicate_messages（事件投递判重）是两个不同层的读数。
@@ -378,7 +421,12 @@ class LocalChannelGateway:
             logging.getLogger(__name__).warning("store_attachment failed", exc_info=True)
             return None
 
-    async def submit(self, message: IncomingMessage, account_id: str) -> tuple[dict, int]:
+    async def submit(
+        self,
+        message: IncomingMessage,
+        account_id: str,
+        turn_origin: str | None = None,
+    ) -> tuple[dict, int]:
         route = route_key(message, account_id)
         identity = (route, message.message_id)
         digest = request_digest(message)
@@ -418,38 +466,40 @@ class LocalChannelGateway:
                 # A disconnected caller can lose control immediately after claim
                 # commit. No job owns that claim; never leave retries pending forever.
                 await self.store.finish(route, message.message_id, "interrupted")
-            if row is None:
-                if any(j.route == route for j in self._jobs.values()):
-                    raise GatewayError("conversation_busy", 409, retry=True)
-                if len(self._jobs) >= self.config.max_inflight:
-                    raise GatewayError("gateway_busy", 429, retry=True)
+            if row is not None and not job and row["status"] == "deferred":
+                # This request was parked by THIS gateway earlier -- its turn
+                # never ran because another turn owned the route, or a restart
+                # lost the in-memory waiter. The envelope now in hand IS the
+                # message, so re-dispatch it right away when the route is free
+                # instead of answering "not yet": a bridge that keeps polling
+                # gets its reply without waiting for a platform re-push.
+                # Core-side hold parks carry a user message id and stay with
+                # their schedule gate; only gateway parks are re-dispatched here.
+                if not str(row.get("user_message_id") or ""):
+                    await self._redispatch_parked(message, route)
+                    job = self._jobs.get(identity)
+            elif row is None:
                 cid = await self.store.conversation(route, message.channel)
-                if self.ctx.runs.active_run_for(cid):
-                    raise GatewayError("conversation_busy", 409, retry=True)
-                await self.store.claim(
-                    route, message.message_id, digest, cid,
-                    text_hash=text_digest(message),
-                )
-                job = _Job(
-                    route,
-                    message.message_id,
-                    cid,
-                    modality=message.modality,
-                    media_assets=(
-                        [
-                            {
-                                "asset_id": item.asset_id,
-                                "object_key": item.object_key,
-                                "media_type": item.media_type,
-                                "alt": item.alt,
-                            }
-                            for item in message.attachments
-                        ]
-                        or None
-                    ),
-                )
-                self._jobs[identity] = job
-                job.task = asyncio.create_task(self._execute(job, message.text))
+                if any(j.route == route for j in self._jobs.values()) or (
+                    self.ctx.runs.active_run_for(cid) is not None
+                ):
+                    # The second message stops here (the bottom line,
+                    # 2026-11-17): one deferred claim row and a 202 answer,
+                    # then this gateway dispatches it itself once the previous
+                    # turn on the route settles -- in arrival order.
+                    await self._park_waiter(message, route, cid)
+                elif len(self._jobs) >= self.config.max_inflight:
+                    raise GatewayError("gateway_busy", 429, retry=True)
+                else:
+                    await self.store.claim(
+                        route, message.message_id, digest, cid,
+                        text_hash=text_digest(message),
+                    )
+                    job = _new_job(
+                        message, route, cid, turn_origin=turn_origin
+                    )
+                    job.task = asyncio.create_task(self._execute(job, message.text))
+                    self._jobs[identity] = job
         if job and job.task:
             # A disconnected/retried HTTP request never owns the Core run's lifetime.
             await asyncio.wait({job.task}, timeout=self.config.response_wait_s)
@@ -508,6 +558,12 @@ class LocalChannelGateway:
         }
         if reply is not None:
             payload["reply_text"] = reply
+            # 这一轮的全部气泡按**说话的顺序**出边界（QQ 渠道拟人出站，
+            # 2026-11-17）：桥接方逐条发成几条消息，或整段连起来发——
+            # newline 连起来与 reply_text 逐字节相同，两种方式都不丢字。
+            bubbles = outcome.get("reply_bubbles") if outcome else None
+            if isinstance(bubbles, list) and bubbles:
+                payload["reply_bubbles"] = [str(item) for item in bubbles]
             # 助手消息行的媒体资产随回复一起出边界：桥接方（OneBot 等）
             # 据此把音频/图片发回去，而不是只发一段丢了媒体的文本。
             media = outcome.get("reply_media_assets") if outcome else None
@@ -584,6 +640,78 @@ class LocalChannelGateway:
             return "failed"
         return ""
 
+    async def _park_waiter(self, message: IncomingMessage, route: str, cid: str) -> None:
+        """Accept-and-queue: the deferred claim row is the queue entry itself."""
+        identity = (route, message.message_id)
+        await self.store.claim_deferred(
+            route,
+            message.message_id,
+            request_digest(message),
+            cid,
+            text_hash=text_digest(message),
+        )
+        self._parked_waiters[identity] = (message, cid)
+        self._parked_waiters.move_to_end(identity)
+        while len(self._parked_waiters) > PARKED_WAITERS_LIMIT:
+            self._parked_waiters.popitem(last=False)
+
+    async def _redispatch_parked(self, message: IncomingMessage, route: str) -> None:
+        """Re-dispatch a parked request from the envelope now in hand.
+
+        Called under the admission lock by ``submit`` when a bridge re-sends a
+        request this gateway parked. A route that is still busy leaves the row
+        parked for the next wake; ``reactivate``'s guard stops two racers from
+        handing the same request to two turns.
+        """
+        identity = (route, message.message_id)
+        if any(job.route == route for job in self._jobs.values()):
+            return
+        if len(self._jobs) >= self.config.max_inflight:
+            return
+        row = await self.store.get(route, identity[1])
+        if row is None or row["status"] != "deferred":
+            return
+        if self.ctx.runs.active_run_for(str(row["conversation_id"] or "")) is not None:
+            return
+        if not await self.store.reactivate(route, identity[1]):
+            return
+        job = _new_job(message, route, str(row["conversation_id"]))
+        job.task = asyncio.create_task(self._execute(job, message.text))
+        self._jobs[identity] = job
+        self._parked_waiters.pop(identity, None)
+
+    async def _dispatch_parked(self) -> None:
+        """A route just freed: hand the oldest parked request away.
+
+        Called from every job's settle. ONE request per wake keeps a burst
+        arriving during one turn answering turn by turn in arrival order.
+        Best-effort by contract: a storage blip leaves the rows deferred and
+        the next settle retries them.
+        """
+        if not self._parked_waiters:
+            return
+        async with self._admission:
+            try:
+                for identity, entry in list(self._parked_waiters.items()):
+                    route = identity[0]
+                    message, cid = entry
+                    if any(job.route == route for job in self._jobs.values()):
+                        continue
+                    if len(self._jobs) >= self.config.max_inflight:
+                        break
+                    if self.ctx.runs.active_run_for(cid) is not None:
+                        continue
+                    if not await self.store.reactivate(route, identity[1]):
+                        self._parked_waiters.pop(identity, None)
+                        continue
+                    job = _new_job(message, route, cid)
+                    job.task = asyncio.create_task(self._execute(job, message.text))
+                    self._jobs[identity] = job
+                    self._parked_waiters.pop(identity, None)
+                    return
+            except Exception:  # noqa: BLE001 - 队列投递失败只留日志，不掀翻结算
+                logger.debug("parked requests left queued", exc_info=True)
+
     async def _execute(self, job: _Job, text: str) -> None:
         stop_reason = None
         stop_error = None
@@ -611,6 +739,7 @@ class LocalChannelGateway:
                     modality=job.modality,
                     media_assets=job.media_assets,
                     speak=False,
+                    turn_origin=job.turn_origin,
                 )
                 if started.get("deferred"):
                     # The reply hold parked this message: "kept and answered
@@ -673,6 +802,15 @@ class LocalChannelGateway:
                     board.report_ok("gateway")
                 else:
                     board.report_failure("gateway", health_error or "delivery_failed")
+            # A route this gateway freed can now own its parked messages: hand
+            # the oldest waiter away. Cancelled mid-shutdown only delays delivery,
+            # never drops it (the row survives as a deferred claim).
+            try:
+                await self._dispatch_parked()
+            except asyncio.CancelledError:
+                raise
+            except Exception:
+                logger.debug("parked dispatch skipped after settle", exc_info=True)
 
     async def _stop_run(self, job: _Job, reason: str, error: str | None = None) -> None:
         if job.run_id:

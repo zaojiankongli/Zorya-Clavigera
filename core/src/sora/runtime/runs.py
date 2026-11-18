@@ -51,12 +51,13 @@ from sora.cognition.retrieval import (
     query_object_hint,
 )
 from sora.cognition.salience import importance_signal_from_fields
+from sora.gateway.config import GROUP_CHATTER_MARKER
 from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona
 from sora.persona.registry import PersonaProfileRegistry
 from sora.ports.embedding import EMBED_BATCH_SIZE
 from sora.ports.model import ConversationModel
 from sora.presence.companion_life import HOLD_BUSY, HOLD_RESTING, reply_hold
-from sora.presence.reply_pacing import DAWDLE_REASON, ReplyPacing
+from sora.presence.reply_pacing import DAWDLE_REASON, TEXT_WINDOW_REASON, ReplyPacing
 from sora.runtime.context import (
     DEFAULT_CONTEXT_BUDGET_PROFILE_REGISTRY,
     ContextBudgetProfile,
@@ -179,6 +180,10 @@ _BURST_SPLIT_RE = re.compile(r"\n[ \t]*(§{1,2})[ \t]*\n")
 # is a product bug, not a style slip.
 _BURST_MARKER_RE = re.compile(r"§{1,2}[ \t]*(?=\n|$)")
 _BURST_LONG_MARK = "§§"
+# A live text window answers `active_run_for` with this instead of a run id:
+# conversation-scoped speak-floor occupancy while its beat runs -- never
+# something a caller can cancel or settle, because there is no run behind it.
+WINDOW_OCCUPANCY_MARKER = "text-window"
 # A tail that could still grow into a separator is withheld, never emitted:
 # the model streams in arbitrary chunks, so 「\n」 and 「\n§」 may each be the
 # head of a marker that completes in the next chunk.
@@ -293,6 +298,10 @@ class RunController:
         reflection: Any | None = None,
         companion_life: Any | None = None,
         pacing: ReplyPacing | None = None,
+        # Bare-text reply window (human pacing §3.5, 2026-11-17): seconds a free
+        # pure-text turn parks before it runs, so a following attachment folds
+        # into ONE turn. None (the default) keeps every caller byte-identical.
+        text_window_s: float | None = None,
         needs: Any | None = None,
         energy: Any | None = None,
         life_day: Any | None = None,
@@ -460,7 +469,15 @@ class RunController:
         self._max_tool_rounds = max_tool_rounds
         self._active: dict[str, ActiveRun] = {}
         self._by_conversation: dict[str, str] = {}
+        # Live text windows: conversation id -> waiter id of the on-time task that
+        # delivers the parked row when its beat ends. Occupancy while present.
+        self._text_windows: dict[str, str] = {}
         self._memory_lock = asyncio.Lock()
+        # An unwired controller keeps every caller byte-identical (no window);
+        # the app passes the product value explicitly (human pacing ﾧ3.5).
+        self._text_window_s = (
+            0.0 if text_window_s is None else max(0.0, float(text_window_s))
+        )
         self._prototype_vectors: dict[str, list[list[float]]] | None = None
         self._prompt_registry = prompt_registry or DEFAULT_PROMPT_ASSEMBLY_REGISTRY
         # Which registered persona profile this turn speaks with. None means the
@@ -591,7 +608,14 @@ class RunController:
         return bool(self._active)
 
     def active_run_for(self, conversation_id: str) -> str | None:
-        return self._by_conversation.get(conversation_id)
+        run_id = self._by_conversation.get(conversation_id)
+        if run_id:
+            return run_id
+        if conversation_id in self._text_windows:
+            # A live bare-text window occupies the conversation's floor too:
+            # queues and gates read the same "something is running" shape.
+            return WINDOW_OCCUPANCY_MARKER
+        return None
 
     async def cancel(self, run_id: str) -> bool:
         run = await self._store.get_run(run_id)
@@ -656,6 +680,7 @@ class RunController:
         media_assets: list[dict[str, Any]] | None = None,
         modality: str = "text",
         speak: bool = True,
+        turn_origin: str | None = None,
     ) -> dict[str, Any]:
         """Start one turn.
 
@@ -675,6 +700,7 @@ class RunController:
                 media_assets=media_assets,
                 modality=modality,
                 speak=speak,
+                turn_origin=turn_origin,
             )
 
     async def flush_deferred(self, *, conversation_id: str | None = None) -> list[dict[str, Any]]:
@@ -1068,6 +1094,7 @@ class RunController:
         media_assets: list[dict[str, Any]] | None = None,
         modality: str = "text",
         speak: bool = True,
+        turn_origin: str | None = None,
     ) -> dict[str, Any]:
         content = text.strip()
         if not content and not media_assets:
@@ -1082,6 +1109,69 @@ class RunController:
         content = sanitize_injected_fences(content)
         if conversation_id is None:
             conversation_id = await self._store.create_conversation()
+
+        # Bare-text window (human pacing §3.5, 2026-11-17): while she is free
+        # and the message carries no attachment, this turn does not open right
+        # away -- it parks as a VISIBLE deferred row for a short beat so a
+        # following attachment can fold into ONE turn with it. A live window
+        # takes precedence over the coins below (one stop per message), and a
+        # parked row joins the same queue every other deferred message uses:
+        # the next turn folds it in, or the on-time task delivers the batch.
+        if (
+            self._text_window_s > 0
+            and deferred_batch is None
+            and not media_assets
+            and conversation_id is not None
+            and conversation_id not in self._text_windows
+            and self.active_run_for(conversation_id) is None
+        ):
+            _window_stamp: dict[str, str] = {}
+            parked = await self._store.insert_message(
+                conversation_id=conversation_id,
+                role="user",
+                content=content,
+                status=MessageStatus.DEFERRED.value,
+                produced_by=None if speak else TEXT_SURFACE_MARKER,
+                stamp=_window_stamp,
+            )
+            await self._emit(
+                "conversation.message",
+                {
+                    "id": parked,
+                    "conversation_id": conversation_id,
+                    "role": "user",
+                    "content": content,
+                    "status": MessageStatus.DEFERRED.value,
+                    "reason": TEXT_WINDOW_REASON,
+                    "created_at": _window_stamp.get("created_at"),
+                },
+            )
+            waiter = uuid4().hex[:12]
+
+            async def _deliver_on_time(cid: str, waiter_id: str) -> None:
+                # Wait out the beat before delivering: a folded attachment
+                # turn may have started meanwhile (it cleared the window via
+                # its own _send), and the waiter-id guard below then leaves.
+                await asyncio.sleep(self._text_window_s)
+                async with self._memory_lock:
+                    if self._text_windows.get(cid) != waiter_id:
+                        return
+                    del self._text_windows[cid]
+                try:
+                    # Same batch delivery the reply-hold pump uses; the schedule
+                    # gate still applies (she may have gone off-hours meanwhile).
+                    await self.flush_deferred(conversation_id=cid)
+                except Exception:
+                    logger.warning("text window delivery failed", exc_info=True)
+
+            self._text_windows[conversation_id] = waiter
+            asyncio.create_task(_deliver_on_time(conversation_id, waiter))
+            return {
+                "conversation_id": conversation_id,
+                "user_message_id": parked,
+                "deferred": True,
+                "reason": TEXT_WINDOW_REASON,
+            }
 
         # Deferred reply (2026-10-15): a reply hold parks the message instead
         # of interrupting her -- an explicit busy override, or hours outside
@@ -1262,6 +1352,7 @@ class RunController:
                         run_id=run_id,
                         modality=modality,
                         media_assets=media_assets,
+                        turn_origin=turn_origin,
                         stamp=_user_stamp,
                     )
                 # Reverse mechanism (audit G-03): a turn that arrives after a
@@ -1270,7 +1361,7 @@ class RunController:
                 # messages decays once, not once per line. Best-effort: a broken
                 # read or write must never fail the turn.
                 previous = None
-                if self._relationship is not None:
+                if self._relationship is not None and turn_origin != GROUP_CHATTER_MARKER:
                     try:
                         previous = await self._store.previous_message_at()
                         before = _parse_iso(previous) if previous else None
@@ -1289,7 +1380,11 @@ class RunController:
                 # person's chat (「回来了？」 then the reply), not like a bot
                 # answering a command. Best-effort: a greeting never fails a
                 # turn, and the speaker owns the stage/cap/cooldown rules.
-                if self._initiative_speaker is not None and previous is not None:
+                if (
+                    self._initiative_speaker is not None
+                    and previous is not None
+                    and turn_origin != GROUP_CHATTER_MARKER
+                ):
                     try:
                         await self._initiative_speaker.maybe_speak_return(
                             last_user_message_at=previous,
@@ -1303,7 +1398,7 @@ class RunController:
                 # shared work raise. Trust is untouched -- time together may
                 # change how she TALKS to you, never what she is allowed to do.
                 # Best-effort, like the cooling above.
-                if self._relationship is not None:
+                if self._relationship is not None and turn_origin != GROUP_CHATTER_MARKER:
                     try:
                         await self._relationship.grow_familiarity(
                             now=self._clock.now()
@@ -1334,7 +1429,10 @@ class RunController:
                     )
                 if pending:
                     # Walk the parked rows into the run that answered them;
-                    # the shell updates each row in place (same id).
+                    # the shell updates each row in place (same id). A folded
+                    # batch also consumes this conversation's live text
+                    # window (if any): its beat was answered by THIS turn.
+                    self._text_windows.pop(conversation_id, None)
                     await self._store.mark_messages_delivered(
                         [row["id"] for row in pending], run_id
                     )
@@ -1362,13 +1460,15 @@ class RunController:
                     },
                 )
                 # Schema-compatible raw interaction evidence (not Shared Episode).
-                await self._store.insert_evidence(
-                    conversation_id=conversation_id,
-                    run_id=run_id,
-                    kind="user_turn",
-                    source="conversation.send",
-                    content=turn_text,
-                )
+                # 水群回合不写原始证据：群友的话不是与用户的交互。
+                if turn_origin != GROUP_CHATTER_MARKER:
+                    await self._store.insert_evidence(
+                        conversation_id=conversation_id,
+                        run_id=run_id,
+                        kind="user_turn",
+                        source="conversation.send",
+                        content=turn_text,
+                    )
                 cognitive_holder: dict[str, Any] = {}
                 if self._cognition is not None:
                     cognitive_holder = (
@@ -1377,10 +1477,14 @@ class RunController:
                             run_id=run_id,
                             content=turn_text,
                             message_id=user_msg,
+                            turn_origin=turn_origin,
                         )
                         or {}
                     )
-                if self._activity is not None:
+                if (
+                    self._activity is not None
+                    and turn_origin != GROUP_CHATTER_MARKER
+                ):
                     evidence_id = cognitive_holder.get("evidence_id")
                     if self._committer is not None and evidence_id:
                         await self._commit_shared_story(
@@ -1392,7 +1496,7 @@ class RunController:
                         await self._maybe_shared_story(
                             conversation_id=conversation_id, content=turn_text
                         )
-                if self._initiatives is not None:
+                if self._initiatives is not None and turn_origin != GROUP_CHATTER_MARKER:
                     # The user took the floor: defer pending proactive
                     # candidates instead of talking over them (11.5). A failed
                     # preemption must never fail the user's turn.
@@ -1402,7 +1506,10 @@ class RunController:
                         logger.warning(
                             "initiatives: preempt pending failed", exc_info=True
                         )
-                if self._step_coordinator is not None:
+                if (
+                    self._step_coordinator is not None
+                    and turn_origin != GROUP_CHATTER_MARKER
+                ):
                     # B4.3: the same event withdraws permission for work already
                     # in flight. Bumping the epoch does not cancel the network
                     # call -- it makes the commit refuse the result, which is
@@ -1443,6 +1550,7 @@ class RunController:
                 turn_key=turn_key,
                 media_assets=media_assets,
                 speak=speak,
+                turn_origin=turn_origin,
                 history_exclude_ids=(
                     frozenset(row["id"] for row in pending) if pending else None
                 ),
@@ -1473,11 +1581,14 @@ class RunController:
         user_text: str,
         *,
         timing: RuntimeTimingRecorder | None = None,
+        audience_scope: str | None = None,
     ) -> list[ContextItem]:
         """Read registered contributors without performing budget selection."""
 
         items: list[ContextItem] = []
         for spec in self._prompt_registry.specs:
+            if audience_scope == "public" and spec.audience_scope != "public":
+                continue
             handler = self._prompt_handlers[spec.id]
             try:
                 if timing is None:
@@ -1686,6 +1797,7 @@ class RunController:
         turn_key: str | None = None,
         media_assets: list[dict[str, Any]] | None = None,
         speak: bool = True,
+        turn_origin: str | None = None,
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         if timing is None:
@@ -1709,6 +1821,7 @@ class RunController:
                 turn_key=turn_key,
                 media_assets=media_assets,
                 speak=speak,
+                turn_origin=turn_origin,
                 history_exclude_ids=history_exclude_ids,
             )
         except asyncio.CancelledError:
@@ -1749,30 +1862,35 @@ class RunController:
         turn_key: str | None = None,
         media_assets: list[dict[str, Any]] | None = None,
         speak: bool = True,
+        turn_origin: str | None = None,
         history_exclude_ids: frozenset[str] | None = None,
     ) -> None:
         # Resolved first so the persona prompt carries it. This used to run in
         # _send before the task was created, which delayed the first token; here it
         # overlaps with the provider's time-to-first-token instead.
-        if self._cognition is not None:
+        if self._cognition is not None and turn_origin != GROUP_CHATTER_MARKER:
             with timing.measure("prompt.nickname"):
                 nickname = await self._cognition.prompt_nickname(nickname)
         system = assemble_system_prompt(
-            nickname=nickname,
+            nickname=nickname if turn_origin != GROUP_CHATTER_MARKER else None,
             offline=offline,
             profile_id=self._persona_profile_id,
             persona_registry=self._persona_registry,
         )
         with timing.measure("prompt.source_assembly"):
             prompt_items = await self._collect_prompt_context_items(
-                user_text, timing=timing
+                user_text,
+                timing=timing,
+                audience_scope=(
+                    "public" if turn_origin == GROUP_CHATTER_MARKER else None
+                ),
             )
         with timing.measure("context.preselection"):
             preselected = self._context_builder.build(system, prompt_items)
         context_items = list(preselected.items)
         context_candidates: dict[str, Any] | None = None
         trace_id: str | None = None
-        if self._cognition is not None:
+        if self._cognition is not None and turn_origin != GROUP_CHATTER_MARKER:
             context_candidates, trace_id = await self._build_memory_context(
                 user_text=user_text,
                 turn_memory=turn_memory,
@@ -2445,6 +2563,7 @@ class RunController:
                     modality=ledger_modality,
                     media_assets=ledger_assets,
                     produced_by=self._model.profile_id,
+                    turn_origin=turn_origin,
                     # Evidence is what she said; edge whitespace is transport
                     # noise, not content (P-124).
                     evidence_content=(assembled.strip() if burst["splits"] else None),
@@ -3111,7 +3230,13 @@ class RunController:
             )
 
     async def _commit_user_turn(
-        self, *, conversation_id: str, run_id: str | None, content: str, message_id: str
+        self,
+        *,
+        conversation_id: str,
+        run_id: str | None,
+        content: str,
+        message_id: str,
+        turn_origin: str | None = None,
     ) -> dict[str, Any]:
         """Unified cognitive ingest (11.2): evidence + owner proposals commit
         atomically with CAS, typed source validation and explanation traces.
@@ -3121,6 +3246,9 @@ class RunController:
         (tests or legacy wiring) this falls back to the previous independent
         best-effort owner writes and returns an empty holder.
         """
+        if turn_origin == GROUP_CHATTER_MARKER:
+            # 水群回合：不写证据、断言、意图与情节，只保留会话消息行。
+            return {}
         if self._committer is None:
             committed = await self._ingest_user_memory(
                 conversation_id=conversation_id,

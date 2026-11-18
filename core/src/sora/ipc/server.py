@@ -183,6 +183,7 @@ class CoreContext:
         paths: Any | None = None,
         gateway: Any | None = None,
         committer: Any | None = None,
+        memory: Any | None = None,
     ) -> None:
         self.token = token
         self.data_dir = data_dir
@@ -223,6 +224,8 @@ class CoreContext:
         self.persona_pack_failures = persona_pack_failures
         self.intentions = intentions
         self.episodes = episodes
+        #: 记忆系统 provider（MemoryPort 实现）：native 或 independent。
+        self.memory = memory
         self.vault_service = vault_service
         self.on_vault_unlocked = on_vault_unlocked
         self.startup_blocked = startup_blocked

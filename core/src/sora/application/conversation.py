@@ -11,6 +11,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.cognition.fence import sanitize_injected_fences
+from sora.gateway.config import GROUP_CHATTER_MARKER
 
 
 class MessageStatus(StrEnum):
@@ -85,6 +86,8 @@ class MessageRow:
     initiative_relates_to_text: str | None = None
     initiative_expires_at: str | None = None
     initiative_wanted_outcome: str | None = None
+    #: 回合来源：None 表示正常对话；GROUP_CHATTER_MARKER 表示水群回合（只影响记忆与提示词）。
+    turn_origin: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,6 +200,7 @@ class ConversationStore:
         initiative_relates_to_text: str | None = None,
         initiative_expires_at: str | None = None,
         initiative_wanted_outcome: str | None = None,
+        turn_origin: str | None = None,
         stamp: dict[str, str] | None = None,
     ) -> str:
         """Insert one message row (utterance ledger, migration 0041).
@@ -247,13 +251,13 @@ class ConversationStore:
                     INSERT INTO messages
                         (id, conversation_id, role, content, created_at, state_revision,
                          run_id, seq, status, modality, media_assets, produced_by,
-                         initiative_reason, initiative_relates_to,
+                         turn_origin, initiative_reason, initiative_relates_to,
                          initiative_relates_to_text,
                          initiative_expires_at, initiative_wanted_outcome)
                     VALUES
                         (:id, :cid, :role, :content, :ts, 0, :run_id, :seq, :status,
-                         :modality, :assets, :produced_by, :reason, :relates_to,
-                         :relates_to_text, :expires_at, :wanted_outcome)
+                         :modality, :assets, :produced_by, :turn_origin, :reason,
+                         :relates_to, :relates_to_text, :expires_at, :wanted_outcome)
                     """
                 ),
                 {
@@ -268,6 +272,7 @@ class ConversationStore:
                     "modality": modality,
                     "assets": assets_json,
                     "produced_by": produced_by,
+                    "turn_origin": turn_origin,
                     "reason": initiative_reason,
                     "relates_to": initiative_relates_to,
                     "relates_to_text": initiative_relates_to_text,
@@ -435,6 +440,7 @@ class ConversationStore:
         modality: str = "text",
         media_assets: list[dict] | None = None,
         produced_by: str | None = None,
+        turn_origin: str | None = None,
         evidence_content: str | None = None,
     ) -> CompletedRun:
         """Atomically persist a completed assistant message, run and evidence.
@@ -461,7 +467,7 @@ class ConversationStore:
                     UPDATE messages
                     SET status = :status, content = :content,
                         modality = :modality, media_assets = :assets,
-                        produced_by = :produced_by
+                        produced_by = :produced_by, turn_origin = :turn_origin
                     WHERE id = :id
                     RETURNING created_at
                     """
@@ -473,6 +479,7 @@ class ConversationStore:
                     "modality": modality,
                     "assets": assets_json,
                     "produced_by": produced_by,
+                    "turn_origin": turn_origin,
                 },
             )
             message_row = updated.first()
@@ -490,16 +497,19 @@ class ConversationStore:
                     "id": run_id,
                 },
             )
-            await self._insert_evidence_on(
-                conn,
-                evidence_id=evidence_id,
-                conversation_id=conversation_id,
-                run_id=run_id,
-                kind="assistant_turn",
-                source=source,
-                content=evidence_content if evidence_content is not None else content,
-                created_at=now,
-            )
+            if turn_origin != GROUP_CHATTER_MARKER:
+                await self._insert_evidence_on(
+                    conn,
+                    evidence_id=evidence_id,
+                    conversation_id=conversation_id,
+                    run_id=run_id,
+                    kind="assistant_turn",
+                    source=source,
+                    content=(
+                        evidence_content if evidence_content is not None else content
+                    ),
+                    created_at=now,
+                )
         return CompletedRun(
             evidence_id=evidence_id,
             message_created_at=str(message_row[0]) if message_row is not None else "",
@@ -519,8 +529,9 @@ class ConversationStore:
                     text(
                         """
                         SELECT id, conversation_id, role, content, status, run_id, seq, created_at,
-                               modality, media_assets, produced_by, initiative_reason,
-                               initiative_relates_to, initiative_relates_to_text,
+                               modality, media_assets, produced_by, turn_origin,
+                               initiative_reason, initiative_relates_to,
+                               initiative_relates_to_text,
                                initiative_expires_at, initiative_wanted_outcome
                         FROM messages
                         WHERE conversation_id = :cid
@@ -561,11 +572,12 @@ class ConversationStore:
                     json.loads(r[9]) if isinstance(r[9], str) and r[9] else None
                 ),
                 produced_by=r[10],
-                initiative_reason=r[11],
-                initiative_relates_to=r[12],
-                initiative_relates_to_text=r[13],
-                initiative_expires_at=r[14],
-                initiative_wanted_outcome=r[15],
+                turn_origin=r[11],
+                initiative_reason=r[12],
+                initiative_relates_to=r[13],
+                initiative_relates_to_text=r[14],
+                initiative_expires_at=r[15],
+                initiative_wanted_outcome=r[16],
             )
             for r in reversed(rows)
         ]

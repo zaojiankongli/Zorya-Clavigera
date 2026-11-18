@@ -99,7 +99,7 @@ from sora.gateway.adapters.desktop_executor import (
     DesktopExecutorConfig,
 )
 from sora.gateway.adapters.link_peer import LinkBridge, LinkConfig
-from sora.gateway.config import QqBotConfig
+from sora.gateway.config import OneBotConfig
 from sora.gateway.viewers import (
     ViewerRegistry,
     audience_memory_enabled,
@@ -110,6 +110,7 @@ from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, generate_token
 from sora.ipc.server import CoreContextHolder, create_ipc_app_over
+from sora.memory.runtime import build_memory_provider
 from sora.persona.assembly import DEFAULT_PROFILE_ID
 from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
 from sora.ports.clock import SystemClock
@@ -133,6 +134,7 @@ from sora.presence.curiosity import CuriosityStore
 from sora.presence.curiosity_producer import CuriosityProducer
 from sora.presence.curiosity_sweep import CuriositySweepRunner
 from sora.presence.energy import EnergyStore
+from sora.presence.group_chatter import GroupChatter
 from sora.presence.life_day import LifeDayStore
 from sora.presence.needs import NeedsStore
 from sora.presence.rhythm import UserRhythm, consolidation_due
@@ -1083,6 +1085,10 @@ async def assemble_runtime(
     vision = resolve_face("see")
     if vision is None:
         vision = DisabledVision()
+    memory_provider = build_memory_provider(
+        os.environ.get("SORA_MEMORY_PROVIDER", "native"), engine
+    )
+    await memory_provider.open()
     ctx = CoreContext(
         token=auth_token,
         data_dir=str(paths.data),
@@ -1129,6 +1135,7 @@ async def assemble_runtime(
         initiatives=initiatives,
         intentions=intentions,
         episodes=episodes,
+        memory=memory_provider,
         vault_service=vault_service,
         joint_attention=joint_attention,
         shared_activity=shared_activity,
@@ -1292,7 +1299,7 @@ async def assemble_runtime(
     committer = CognitiveCommitter(engine)
     # Reply pacing (2026-10-15): in the product the hold is a tendency; the
     # e2e harness runs SORA_PACING=off so a night run behaves like a day run.
-    from sora.presence.reply_pacing import ReplyPacing
+    from sora.presence.reply_pacing import ReplyPacing, text_window_s
 
     reply_pacing = ReplyPacing.from_env()
     logger.info(
@@ -1301,6 +1308,12 @@ async def assemble_runtime(
         reply_pacing.peek_busy,
         reply_pacing.dawdle,
     )
+    # 文字回合开窗（human-pacing §3.5，2026-11-17）：她空闲、收到纯文字时先停
+    # 一小段，同会话随后到达的消息折进同一个回合一起答。默认 2.5 秒，设 0 关闭，
+    # 非法值按关闭处理。开窗随网关启用而开——桌面壳的网关默认关，它不需要开窗。
+    gateway_flag_on = os.environ.get("SORA_GATEWAY_ENABLED", "0").strip() == "1"
+    text_window_s_value = text_window_s(gateway_enabled=gateway_flag_on)
+    logger.info("text window s=%s", text_window_s_value)
     # She may open the conversation herself (the persona ruler's 主动消息库 ✓).
     # ONE speaker for every proactive entrance: the boot (maybe_speak), the
     # always-on presence pump (maybe_speak_on_tick), the candidate sources
@@ -1364,6 +1377,7 @@ async def assemble_runtime(
         reflection=reflection,
         companion_life=companion_life,
         pacing=reply_pacing,
+        text_window_s=text_window_s_value,
         needs=needs,
         energy=energy,
         life_day=life_day,
@@ -1938,19 +1952,18 @@ async def assemble_runtime(
     ctx.autonomy_start_heartbeat = life_loop.start
     ctx.autonomy_heartbeat_running = life_loop.running
     gateway_config = GatewayConfig.from_env(shell_token=auth_token)
-    # The QQ adapter is outbound (QQ pushes events to us), so it does not share
-    # the loopback listener's enablement: a user can run the official QQ bot
-    # without turning the local bridge on, and vice versa. It is held by the
-    # gateway so start()/close() below own its lifecycle in one place -- nothing
-    # is added to CoreContext (tests/test_core_context_contract.py would reject
-    # an undeclared attribute, and a declared-but-unread one must be deleted).
-    # Credentials absent => qq_config.configured is False => no adapter object,
-    # no connection, and "qq" never appears in native_adapters.
+    onebot_config = OneBotConfig.from_env()
+    group_chatter = GroupChatter(
+        clock=clock,
+        level=onebot_config.group_chatter_level,
+        enabled=onebot_config.group_chatter,
+    )
     gateway = LocalChannelGateway(
         ctx,
         engine,
         gateway_config,
-        qq_config=QqBotConfig.from_env(bindings=gateway_config.bindings),
+        onebot_config=onebot_config,
+        group_chatter=group_chatter,
         desktop_executor=desktop_executor,
         # G3: 池的规模随节奏档（直播的弹幕量与群聊不是一个量级）。
         cadence_name=speaker_cadence.name,

@@ -40,6 +40,8 @@ class PromptAssemblySpec:
     # consciously -- a wrongly-declared stable block silently breaks the
     # cache prefix, so the safe default is the one that never claims it.
     stability: str = "volatile"
+    #: 公开群可用性：public 才进群水群回合的提示词，private 仅限私下对话。
+    audience_scope: str = "private"
 
     def __post_init__(self) -> None:
         if not self.id.strip():
@@ -60,6 +62,10 @@ class PromptAssemblySpec:
             )
         if self.stability not in _STABILITY_RANK:
             raise ValueError(f"unknown prompt assembly stability: {self.stability}")
+        if self.audience_scope not in {"public", "private"}:
+            raise ValueError(
+                f"unknown prompt assembly audience scope: {self.audience_scope}"
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,6 +198,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=43,
             instruction_class="memory_fact",
             stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             # Her current mood (audit G-01): mood_state already carried
@@ -207,6 +214,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=44,
             instruction_class="subjective_interpretation",
             stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             # 早空's own life, as a contributor rather than static persona text: it must
@@ -219,7 +227,8 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=40,
             instruction_class="subjective_interpretation",
-                    stability="volatile",
+            stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             # The persona's output rules and its one negative example. Persona,
@@ -237,7 +246,8 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=45,
             instruction_class="subjective_interpretation",
-                    stability="volatile",
+            stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             # Significant inner tendencies only; neutral signals contribute
@@ -249,7 +259,8 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=38,
             instruction_class="subjective_interpretation",
-                    stability="volatile",
+            stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             # Her current load as a tendency word (energy-load §3.2). Same
@@ -263,7 +274,8 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=37,
             instruction_class="subjective_interpretation",
-                    stability="volatile",
+            stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             "committer.snapshot",
@@ -462,7 +474,8 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             section="persona",
             priority=36,
             instruction_class="subjective_interpretation",
-                    stability="volatile",
+            stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             # 话题线（live-presence G9）：直播里一个话题要跨好几轮延续。历史是逐字
@@ -502,6 +515,7 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=34,
             instruction_class="subjective_interpretation",
             stability="volatile",
+            audience_scope="public",
         ),
     )
 )

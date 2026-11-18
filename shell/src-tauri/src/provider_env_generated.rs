@@ -12,7 +12,7 @@
 // Regenerate: uv run --project core --directory core python scripts/generate_provider_env.py
 
 
-pub const PROVIDER_ENV_ALLOWLIST: [&str; 57] = [
+pub const PROVIDER_ENV_ALLOWLIST: [&str; 58] = [
     "SORA_MODEL_PROFILE",
     "SORA_OPENAI_BASE_URL",
     "SORA_OPENAI_MODEL",
@@ -47,22 +47,23 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 57] = [
     "SORA_EMBEDDING_MODEL",
     "SORA_EMBEDDING_API_KEY",
     "SORA_RERANK_MODEL",
-    "SORA_QQ_APP_ID",
-    "SORA_QQ_APP_SECRET",
-    "SORA_QQ_ALLOWED_SENDERS",
-    "SORA_QQ_PAIRING",
     "SORA_OBS_URL",
     "SORA_OBS_PASSWORD",
     "SORA_ONEBOT_ENABLED",
     "SORA_ONEBOT_TOKEN",
     "SORA_ONEBOT_ACCOUNT_ID",
+    "SORA_ONEBOT_GROUP_ENABLED",
     "SORA_ONEBOT_GROUP_REQUIRE_AT",
     "SORA_ONEBOT_PROACTIVE",
     "SORA_ONEBOT_PROACTIVE_GROUP_ID",
     "SORA_ONEBOT_ALLOWED_SENDERS",
-    "SORA_QQ_API_BASE",
-    "SORA_QQ_SANDBOX",
-    "SORA_QQ_TOKEN_BASE_URL",
+    "SORA_ONEBOT_GROUP_CHATTER",
+    "SORA_ONEBOT_GROUP_CHATTER_LEVEL",
+    "SORA_MEMORY_PROVIDER",
+    "SORA_ONEBOT_GROUP_WAKE_WORDS",
+    "SORA_ONEBOT_GROUP_CHATTER_MIN_MESSAGES",
+    "SORA_ONEBOT_GROUP_CHATTER_MAX_MESSAGES",
+    "SORA_ONEBOT_GROUP_CHATTER_MIN_GAP_S",
     "SORA_CHAT_BUDGET_REQUESTS",
     "SORA_CHAT_BUDGET_INPUT_TOKENS",
     "SORA_CHAT_BUDGET_OUTPUT_TOKENS",
@@ -75,7 +76,7 @@ pub const PROVIDER_ENV_ALLOWLIST: [&str; 57] = [
 /// Fields the declaration marks as secrets. is_provider_secret_name
 /// must return true for every one of them; the test asserts it.
 #[allow(dead_code)] // asserted by tests/test_provider_env_schema.py
-pub const PROVIDER_ENV_DECLARED_SECRETS: [&str; 11] = [
+pub const PROVIDER_ENV_DECLARED_SECRETS: [&str; 10] = [
     "SORA_ASR_API_KEY",
     "SORA_CLEF_API_TOKEN",
     "SORA_EMBEDDING_API_KEY",
@@ -85,6 +86,5 @@ pub const PROVIDER_ENV_DECLARED_SECRETS: [&str; 11] = [
     "SORA_OMNI_REALTIME_API_KEY",
     "SORA_ONEBOT_TOKEN",
     "SORA_OPENAI_API_KEY",
-    "SORA_QQ_APP_SECRET",
     "SORA_VISION_API_KEY",
 ];

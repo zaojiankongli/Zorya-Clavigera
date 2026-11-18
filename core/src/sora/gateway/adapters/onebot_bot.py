@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import re
 import secrets
 from collections import OrderedDict
 from typing import Any
@@ -37,7 +38,12 @@ from sora.gateway.adapters.onebot_protocol import (
     reply_action,
     self_id_from_login_info,
 )
-from sora.gateway.config import MAX_TEXT_CHARS, IncomingMessage, OneBotConfig
+from sora.gateway.config import (
+    GROUP_CHATTER_MARKER,
+    MAX_TEXT_CHARS,
+    IncomingMessage,
+    OneBotConfig,
+)
 from sora.gateway.http import GatewayError
 from sora.ports.voice import transcribe_or_decline
 
@@ -48,6 +54,9 @@ DEFAULT_RESEND_INTERVAL_S = 0.15
 DEFAULT_IMAGE_ACTION_TIMEOUT_S = 3.0
 #: 已回复过的事件键有界保留，防平台重推造成第二条气泡。
 DELIVERED_LIMIT = 4096
+#: 分条回合里相邻两条消息之间的等待（QQ 渠道拟人出站，2026-11-17）：与
+#: 官方适配器同值，读起来像人在打字的先后到达。
+BUBBLE_GAP_S = 1.2
 
 logger = logging.getLogger(__name__)
 
@@ -92,6 +101,7 @@ class OneBotAdapter:
         self.connections = 0
         self.api_errors = 0
         self.group_unmentioned = 0
+        self.group_disabled_messages = 0
         self.proactive_sent = 0
         self.proactive_group_sent = 0
         self.proactive_skipped = 0
@@ -125,6 +135,13 @@ class OneBotAdapter:
         self.image_retries_attempted = 0
         self.image_retries_resolved = 0
         self._proactive_delivered: OrderedDict[str, None] = OrderedDict()
+        self.group_chatter_spoke = 0
+        self.group_chatter_skipped_gap = 0
+        self.group_chatter_skipped_busy = 0
+        self.group_chatter_skipped_short = 0
+        self.group_chatter_skipped_threshold = 0
+        self.group_chatter_skipped_burst = 0
+        self.group_wake_answered = 0
 
     # -- 生命周期 ---------------------------------------------------------
 
@@ -156,9 +173,17 @@ class OneBotAdapter:
             "unreadable_events": self.unreadable_events,
             "api_errors": self.api_errors,
             "group_unmentioned": self.group_unmentioned,
+            "group_disabled_messages": self.group_disabled_messages,
             "proactive_sent": self.proactive_sent,
             "proactive_group_sent": self.proactive_group_sent,
             "proactive_skipped": self.proactive_skipped,
+            "group_chatter_spoke": self.group_chatter_spoke,
+            "group_chatter_skipped_gap": self.group_chatter_skipped_gap,
+            "group_chatter_skipped_busy": self.group_chatter_skipped_busy,
+            "group_chatter_skipped_short": self.group_chatter_skipped_short,
+            "group_chatter_skipped_threshold": self.group_chatter_skipped_threshold,
+            "group_chatter_skipped_burst": self.group_chatter_skipped_burst,
+            "group_wake_answered": self.group_wake_answered,
         }
 
     async def start(self) -> None:
@@ -543,6 +568,64 @@ class OneBotAdapter:
         while len(self._proactive_delivered) > DELIVERED_LIMIT:
             self._proactive_delivered.popitem(last=False)
 
+    def _group_wake_allows(self, inbound: OneBotInbound) -> bool:
+        """群里有人直接喊到她的名字（如「早空，…」）就算叫她。
+
+        唤醒即时回应，不受水群节流——这是被点名，不是自己凑热闹。
+        """
+
+        text = inbound.text
+        if not text:
+            return False
+        for word in self.config.group_wake_words:
+            if not word:
+                continue
+            pattern = (
+                rf"(^|[\s，。！？、,.!?；:：]){re.escape(word)}"
+                rf"($|[\s，。！？、,.!?；:：])"
+            )
+            if re.search(pattern, text):
+                return True
+        return False
+
+    def _group_chatter_allows(self, inbound: OneBotInbound) -> bool:
+        """群里没 @ 到她、也没喊她名字时，是否挑这一条自己插一句（水群）。
+
+        决策在 presence 层的 GroupChatter：档位映射冷却、短窗口密度与触发条数，
+        强信号（问句/求助/情绪/争执/带媒体）越过累计阈值；这里只负责忙判定与计数。
+        """
+
+        chatter = getattr(self.gateway, "group_chatter", None)
+        if chatter is None:
+            return False
+        runs = getattr(self.gateway.ctx, "runs", None)
+        if runs is not None and runs.has_active_run():
+            self.group_chatter_skipped_busy += 1
+            return False
+        has_media = bool(
+            inbound.image_urls
+            or inbound.pending_image_files
+            or inbound.inline_image_bytes
+            or inbound.media_sources
+            or inbound.pending_record_files
+        )
+        allowed, reason = chatter.should_speak(
+            room=inbound.conversation_key,
+            text=inbound.text,
+            has_media=has_media,
+        )
+        if not allowed:
+            if reason == "skipped_cooldown":
+                self.group_chatter_skipped_gap += 1
+            elif reason == "skipped_density":
+                self.group_chatter_skipped_burst += 1
+            elif reason == "skipped_threshold":
+                self.group_chatter_skipped_threshold += 1
+            elif reason == "skipped_unscored":
+                self.group_chatter_skipped_short += 1
+            return False
+        self.group_chatter_spoke += 1
+        return True
     async def _dispatch(
         self,
         websocket: Any,
@@ -561,37 +644,52 @@ class OneBotAdapter:
         if self.config.allowed_senders and inbound.sender_id not in self.config.allowed_senders:
             self.rejected_messages += 1
             return
-        if (
-            inbound.kind == "group"
-            and self.config.group_require_at
-            and not inbound.at_self
-        ):
-            # 连接上还没见过 self_id 时查询登录账号：回包到达后，
-            # 同一连接上后续缺字段的群事件就能判定 at 指向谁。
-            if self._session_self.get(websocket) is None:
-                await self._request_login_info(websocket)
-            # 群里没人提到她：不开回合、不写记忆——但这条话仍然可以进观众池，
-            # 让「现在值不值得回应一句」有东西可看。池子是内存的，不进数据库。
-            self.group_unmentioned += 1
-            self.rejected_messages += 1
-            audience = getattr(self.gateway, "audience", None)
-            if audience is not None:
-                verdict = audience.ingest(
-                    platform="onebot",
-                    room=inbound.conversation_key,
-                    sender=inbound.sender_id,
-                    text=inbound.text,
-                )
-                if verdict == "accepted":
-                    self._spawn_viewer_note(
-                        sender=inbound.sender_id, display_name=inbound.sender_name
-                    )
-            return
         key = (inbound.conversation_key, inbound.message_id)
         if key in self._delivered:
             self.duplicate_messages += 1
             self._delivered.move_to_end(key)
             return
+        chatter_turn = False
+        if inbound.kind == "group" and not self.config.group_enabled:
+            # 群聊总开关关着：群里任何消息（含 @ 她）都不进入对话，私聊照常。
+            self.group_disabled_messages += 1
+            self.rejected_messages += 1
+            return
+        if (
+            inbound.kind == "group"
+            and self.config.group_require_at
+            and not inbound.at_self
+        ):
+            # 名字唤醒：喊到她就立即回，不受水群节流；否则按频率驱动决定是否插话。
+            # 通过后落进下面的正常回合（图片走媒体链路、vision 看图、回复分条发回群）。
+            if self._group_wake_allows(inbound):
+                self.group_wake_answered += 1
+            elif not self._group_chatter_allows(inbound):
+                # 连接上还没见过 self_id 时查询登录账号：回包到达后，
+                # 同一连接上后续缺字段的群事件就能判定 at 指向谁。
+                if self._session_self.get(websocket) is None:
+                    await self._request_login_info(websocket)
+                # 不接话：不开回合、不写记忆——但这条话仍然可以进观众池，
+                # 让「现在值不值得回应一句」有东西可看。池子是内存的，不进数据库。
+                self.group_unmentioned += 1
+                self.rejected_messages += 1
+                audience = getattr(self.gateway, "audience", None)
+                if audience is not None:
+                    verdict = audience.ingest(
+                        platform="onebot",
+                        room=inbound.conversation_key,
+                        sender=inbound.sender_id,
+                        text=inbound.text,
+                    )
+                    if verdict == "accepted":
+                        self._spawn_viewer_note(
+                            sender=inbound.sender_id, display_name=inbound.sender_name
+                        )
+                self._delivered[key] = None
+                return
+            else:
+                chatter_turn = True
+            # 通过节流：不 return，继续走正常回合处理。
         if key in self._media_inflight and not media_lookup_done:
             self.duplicate_messages += 1
             return
@@ -659,7 +757,12 @@ class OneBotAdapter:
         if inbound.kind == "private":
             self._sessions[websocket] = inbound.sender_id
         try:
-            reply, media_assets = await self._answer(message)
+            reply, media_assets, bubbles = await self._answer(
+                message,
+                turn_origin=(
+                    GROUP_CHATTER_MARKER if chatter_turn else None
+                ),
+            )
         except Exception:  # noqa: BLE001 - 一次回合失败不掀翻连接
             self.last_error = "answer_failed"
             return
@@ -667,18 +770,34 @@ class OneBotAdapter:
             return
         segments = await self._outbound_segments(media_assets)
         try:
-            await websocket.send_json(
-                reply_action(
-                    inbound,
-                    reply,
-                    echo=f"{inbound.message_id}-{uuid4().hex[:8]}",
-                    segments=segments or None,
+            if not bubbles:
+                await websocket.send_json(
+                    reply_action(
+                        inbound,
+                        reply,
+                        echo=f"{inbound.message_id}-{uuid4().hex[:8]}",
+                        segments=segments or None,
+                    )
                 )
-            )
+                self.sent_messages += 1
+            else:
+                # 分条回合逐条发出：条与条之间隔一小会儿（QQ 渠道拟人出站，
+                # 2026-11-17）；媒体段挂在第一条上，整轮不丢字。
+                for index, bubble_text in enumerate(bubbles):
+                    if index:
+                        await asyncio.sleep(BUBBLE_GAP_S)
+                    await websocket.send_json(
+                        reply_action(
+                            inbound,
+                            bubble_text,
+                            echo=f"{inbound.message_id}-{uuid4().hex[:8]}",
+                            segments=(segments or None) if index == 0 else None,
+                        )
+                    )
+                    self.sent_messages += 1
         except Exception as exc:  # noqa: BLE001 - 发不出去就别记成已发
             self.last_error = f"send_failed: {type(exc).__name__}"
             return
-        self.sent_messages += 1
         self._delivered[key] = None
         while len(self._delivered) > DELIVERED_LIMIT:
             self._delivered.popitem(last=False)
@@ -837,11 +956,15 @@ class OneBotAdapter:
             note += "（收到一段语音，未能转写）"
         return note
 
-    async def _answer(self, message: IncomingMessage) -> tuple[str | None, list[dict]]:
+    async def _answer(
+        self, message: IncomingMessage, turn_origin: str | None = None
+    ) -> tuple[str | None, list[dict], list[str] | None]:
         """submit 的 202 是「回合还在跑」：重放同一请求等结果，不另开跑。
 
-        返回 (reply_text, media_assets)。媒体资产为空时第二个元素是空列表，
-        调用方据此决定只发文本还是构造带媒体段的消息数组。
+        返回 (reply_text, media_assets, bubbles)。媒体资产为空时第二个元素是
+        空列表，调用方据此决定只发文本还是构造带媒体段的消息数组；``bubbles``
+        是这一轮全部气泡按说话顺序的列表（None = 单条回复，与从前逐字节一致），
+        有它时分条逐条发出、条与条之间隔一小会儿。
         """
 
         loop = asyncio.get_running_loop()
@@ -849,24 +972,33 @@ class OneBotAdapter:
         while True:
             try:
                 payload, status = await self.gateway.submit(
-                    message, self.config.account_id
+                    message,
+                    self.config.account_id,
+                    turn_origin=turn_origin,
                 )
             except GatewayError as exc:
                 if exc.retry and loop.time() < deadline:
                     await asyncio.sleep(self._resend_interval_s)
                     continue
                 self.last_error = None if exc.retry else exc.code
-                return None, []
+                return None, [], None
             media = payload.get("reply_media_assets") if status == 200 else None
             if status == 200 and isinstance(payload.get("reply_text"), str):
                 assets = media if isinstance(media, list) else []
-                return str(payload["reply_text"]), assets
+                bubbles = payload.get("reply_bubbles")
+                if not isinstance(bubbles, list) or not bubbles:
+                    bubbles = None
+                return (
+                    str(payload["reply_text"]),
+                    assets,
+                    [str(item) for item in bubbles] if bubbles is not None else None,
+                )
             if status != 202:
                 self.last_error = str(payload.get("error", {}).get("code") or "unavailable")
-                return None, []
+                return None, [], None
             if loop.time() >= deadline:
                 self.last_error = None
-                return None, []
+                return None, [], None
             await asyncio.sleep(self._resend_interval_s)
 
 
