@@ -7,6 +7,7 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from sora.memory.contract import MemoryCandidate, MemoryPort
+from sora.memory.record import record_from_row
 
 
 async def export_native(engine: AsyncEngine) -> list[dict[str, Any]]:
@@ -248,23 +249,26 @@ async def export_independent(db_path: str | Path) -> list[dict[str, Any]]:
         await engine.dispose()
     records: list[dict[str, Any]] = []
     for row in rows:
-        item_type = str(row["type"] or "fact")
+        normalized = record_from_row(dict(row))
+        item_type = str(normalized["type"] or "fact")
         if item_type not in NATIVE_TYPES:
             item_type = "fact"
         records.append(
             {
                 "type": item_type,
-                "scope": str(row["scope"] or "private"),
-                "privacy": str(row["privacy"] or "private"),
+                "scope": str(normalized["scope"] or "private"),
+                "privacy": str(normalized["privacy"] or "private"),
                 "claim": {
-                    "subject": str(row["subject"] or ""),
-                    "predicate": str(row["predicate"] or ""),
-                    "object": str(row["object"] or ""),
-                    "value": str(row["value"] or row["object"] or ""),
+                    "subject": str(normalized["subject"] or ""),
+                    "predicate": str(normalized["predicate"] or ""),
+                    "object": str(normalized["object"] or ""),
+                    "value": str(
+                        normalized["value"] or normalized["object"] or ""
+                    ),
                 },
-                "narrative": str(row["narrative"] or ""),
+                "narrative": str(normalized["narrative"] or ""),
                 "source": "",
-                "confidence": float(row["confidence"] or 0.0),
+                "confidence": float(normalized["confidence"] or 0.0),
             }
         )
     return records

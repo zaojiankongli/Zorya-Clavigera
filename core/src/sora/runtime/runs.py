@@ -52,6 +52,7 @@ from sora.cognition.retrieval import (
 )
 from sora.cognition.salience import importance_signal_from_fields
 from sora.gateway.config import GROUP_CHATTER_MARKER
+from sora.memory.buffer import ShortTermBuffer
 from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona
 from sora.persona.registry import PersonaProfileRegistry
 from sora.ports.embedding import EMBED_BATCH_SIZE
@@ -376,6 +377,7 @@ class RunController:
         self._memory = memory
         self._memory_inject = memory_inject
         self._memory_write = memory_write
+        self._memory_buffer = ShortTermBuffer()
         self._speech: dict[str, Any] = {}
         self._gateway_store = gateway_store
         self._health = health
@@ -3319,21 +3321,38 @@ class RunController:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。
             if self._memory is not None and self._memory_write:
-                facts = await self._extractor.extract(content)
-                if facts:
-                    await self._mirror_facts_to_provider(
-                        {
-                            "accepted_facts": [
-                                {
-                                    "subject": item["subject"],
-                                    "predicate": item["predicate"],
-                                    "object": item["object"],
-                                }
-                                for item in facts
-                            ]
-                        },
+                from sora.memory.contract import MemoryEvent
+                from sora.memory.encode import encode_text
+
+                encoded = encode_text(
+                    MemoryEvent(
+                        kind="turn",
+                        source="group_chat",
                         scope=memory_scope,
+                        privacy="private",
+                        payload={"text": content},
                     )
+                )
+                if encoded:
+                    await self._mirror_candidates_to_provider(
+                        encoded, scope=memory_scope
+                    )
+                else:
+                    facts = await self._extractor.extract(content)
+                    if facts:
+                        await self._mirror_facts_to_provider(
+                            {
+                                "accepted_facts": [
+                                    {
+                                        "subject": item["subject"],
+                                        "predicate": item["predicate"],
+                                        "object": item["object"],
+                                    }
+                                    for item in facts
+                                ]
+                            },
+                            scope=memory_scope,
+                        )
             return {}
         if self._committer is None:
             committed = await self._ingest_user_memory(
@@ -3607,27 +3626,49 @@ class RunController:
         from sora.memory.contract import MemoryCandidate
 
         evidence_id = str(holder.get("evidence_id") or "")
+        candidates = []
         for fact in holder.get("accepted_facts") or []:
             narrative = (
                 f"{fact['subject']}{fact['predicate']}{fact['object']}"
             )
-            try:
-                await self._memory.remember(
-                    MemoryCandidate(
-                        type="fact",
-                        scope=scope,
-                        privacy="private",
-                        claim={
-                            "subject": fact["subject"],
-                            "predicate": fact["predicate"],
-                            "object": fact["object"],
-                            "value": fact["object"],
-                        },
-                        narrative=narrative,
-                        source=evidence_id,
-                        confidence=0.8,
-                    )
+            candidates.append(
+                MemoryCandidate(
+                    type="fact",
+                    scope=scope,
+                    privacy="private",
+                    claim={
+                        "subject": fact["subject"],
+                        "predicate": fact["predicate"],
+                        "object": fact["object"],
+                        "value": fact["object"],
+                    },
+                    narrative=narrative,
+                    source=evidence_id,
+                    confidence=0.8,
                 )
+            )
+        await self._mirror_candidates_to_provider(candidates, scope=scope)
+
+    async def _mirror_candidates_to_provider(
+        self, candidates: list[Any], *, scope: str = "private"
+    ) -> None:
+        import time
+
+        now = time.monotonic()
+        for candidate in candidates:
+            self._memory_buffer.push(candidate, now)
+        seen: set[tuple[str, str, str]] = set()
+        for candidate in reversed(self._memory_buffer.drain(scope, now)):
+            key = (
+                str(candidate.claim.get("subject")),
+                str(candidate.claim.get("predicate")),
+                str(candidate.claim.get("object")),
+            )
+            if key in seen:
+                continue
+            seen.add(key)
+            try:
+                await self._memory.remember(candidate)
             except Exception:
                 logger.warning("memory provider mirror failed", exc_info=True)
 

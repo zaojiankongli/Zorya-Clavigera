@@ -6,7 +6,7 @@ import os
 import time
 from copy import deepcopy
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -110,6 +110,7 @@ from sora.inner.culture import SharedCultureStore
 from sora.inner.inner_life import InnerLifeStore
 from sora.ipc import CoreContext, generate_token
 from sora.ipc.server import CoreContextHolder, create_ipc_app_over
+from sora.memory.jobs import JobScheduler
 from sora.memory.runtime import build_memory_provider
 from sora.persona.assembly import DEFAULT_PROFILE_ID
 from sora.persona.registry import DEFAULT_PERSONA_PROFILE_REGISTRY
@@ -1690,17 +1691,39 @@ async def assemble_runtime(
             requires=("song_driver",),
         )
     )
-    # 记忆维护：按保留期归档到期记忆；内部节流六小时，不阻塞心跳。
-    _memory_last: dict[str, float] = {"at": None}
+    # 记忆维护：幂等作业调度器，衰减六小时、巩固一小时；不阻塞心跳。
+    _memory_jobs = JobScheduler()
+
+    async def _memory_decay_job(current: float) -> dict:
+        report = await memory_provider.decay(
+            datetime.fromtimestamp(current, UTC)
+        )
+        return {
+            "archived": int(report.get("archived", 0)),
+            "updated": int(report.get("updated", 0)),
+        }
+
+    async def _memory_consolidate_job(current: float) -> dict:
+        report = await memory_provider.consolidate(
+            "private", datetime.fromtimestamp(current, UTC)
+        )
+        return {
+            "episodes_created": report.episodes_created,
+            "items_updated": report.items_updated,
+            "skipped": report.skipped,
+        }
+
+    _memory_jobs.register("memory.decay", 21600, _memory_decay_job)
+    _memory_jobs.register("memory.consolidate", 3600, _memory_consolidate_job)
 
     async def _run_memory(now, memory):  # type: ignore[no-untyped-def]
         current = now.timestamp() if hasattr(now, "timestamp") else float(now)
-        if _memory_last["at"] is not None and current - _memory_last["at"] < 21600:
-            return ProducerReport()
-        report = await memory.decay(now)
-        _memory_last["at"] = current
-        if report.get("archived"):
-            logger.info("memory decay: %s", report)
+        results = await _memory_jobs.run_due(current)
+        for result in results:
+            if result.error:
+                logger.warning("memory job %s failed: %s", result.name, result.error)
+            elif result.ran and result.detail:
+                logger.info("memory job %s: %s", result.name, result.detail)
         return ProducerReport()
 
     _producer_registry = _producer_registry.register(
