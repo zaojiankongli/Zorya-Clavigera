@@ -5043,7 +5043,7 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 
 **未做**：
 
-- 11.12 的四张图已提供只读构建（`memory/graphs.py`），八条不变量都有校验器（`memory/invariants.py`，含传播不可逆与删除彻底）；策略规则版本化与场景矩阵评测尚未实现。
+- 11.12 的四张图已提供只读构建（`memory/graphs.py`），八条不变量都有校验器（`memory/invariants.py`，含传播不可逆与删除彻底）；策略规则清单版本为 `access-v1`（`memory/policy.py`），场景矩阵评测在 `evals/memory_scope_matrix.py`，关键格子有测试。
 - 真实长句的语义召回需要 embedding，当前未配置。
 - 真实对话的主观质量评估与默认 provider 切换决策。
 
