@@ -6,7 +6,7 @@ import uuid
 from datetime import UTC, datetime, timedelta
 from typing import Any
 
-from sqlalchemy import text
+from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
 from sora.memory.audit import stats as audit_stats
@@ -787,6 +787,21 @@ class IndependentMemoryStore:
             forgotten=forgotten,
             traces=traces,
         )
+
+    async def reinforce(self, item_ids: list[str]) -> int:
+        if not item_ids:
+            return 0
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE memory_items SET "
+                    "strength = MIN(1.0, strength + 0.05), "
+                    "confidence = MIN(1.0, confidence + 0.02) "
+                    "WHERE id IN :ids"
+                ).bindparams(bindparam("ids", expanding=True)),
+                {"ids": item_ids},
+            )
+        return int(result.rowcount or 0)
 
     async def record_trace(self, query: MemoryQuery, hits: list[dict[str, Any]]) -> None:
         async with self._engine.begin() as conn:

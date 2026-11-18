@@ -139,6 +139,7 @@ class IndependentMemoryProvider:
         await self._require().record_trace(
             query, [{"id": hit.item["id"], "score": hit.score} for hit in hits]
         )
+        await self._require().reinforce([str(hit.item["id"]) for hit in hits])
         return result
 
     async def forget(self, request: ForgetRequest) -> ForgetResult:
