@@ -41,6 +41,10 @@ CAPPED_UNDISCLOSED = frozenset(
     {
         "metacog.claims",
         "memory.insights",
+        # 知识候选按状态分档读，应答里只有 shown（这次给了几条），没有总数也没有
+        # 游标。管理端把上限写在面板上（「这一档最多 50 条；Core 不返回还有多少条」），
+        # 壳不假装自己知道总数。
+        "memory.candidates",
     }
 )
 

@@ -3,13 +3,15 @@ import { computed } from "vue";
 import type { AdminRequest } from "./useAdminSession";
 import { useAdminMemorySystem } from "./useAdminMemorySystem";
 import AdminMemoryBrowser from "./AdminMemoryBrowser.vue";
+import AdminMemoryCandidates from "./AdminMemoryCandidates.vue";
 import AdminMemoryInsights from "./AdminMemoryInsights.vue";
 import AdminMemoryOverview from "./AdminMemoryOverview.vue";
 import AdminMemorySuppressions from "./AdminMemorySuppressions.vue";
 
-// 「数据与记忆」分区里的记忆系统面板。四条读与两次写都走管理窗的同一根 bridge：
-// memory.provider_status、memory.search、memory.insights、memory.suppressions，以及
-// memory.forget 与解除抑制。打开面板时重读一次；记忆是她的事，常驻的旧读数会骗人。
+// 「数据与记忆」分区里的记忆系统面板。读数、检索、洞见、知识候选与抑制列表共用
+// 管理窗的同一根 bridge：memory.provider_status、memory.search、memory.insights、
+// memory.candidates、memory.suppressions，以及 memory.forget、memory.review_candidate
+// 与解除抑制。打开面板时重读一次；记忆是她的事，常驻的旧读数会骗人。
 const props = defineProps<{ request: AdminRequest; authed: boolean }>();
 
 const authed = computed<boolean>(() => props.authed);
@@ -28,6 +30,14 @@ const {
   suppressionsLoading,
   suppressionsError,
   clearingSuppressionId,
+  candidateStatus,
+  candidates,
+  candidatesLoading,
+  candidatesError,
+  candidatesRead,
+  candidateReviewError,
+  reviewingCandidateId,
+  reviewCandidate,
   scopeChoices,
   scope,
   query,
@@ -44,6 +54,7 @@ const {
   forgettingId,
   refreshAll,
   refreshInsights,
+  refreshCandidates,
   refreshSuppressions,
   runSearch,
   select,
@@ -56,6 +67,7 @@ const anyLoading = computed<boolean>(
     statusLoading.value ||
     distributionLoading.value ||
     insightsLoading.value ||
+    candidatesLoading.value ||
     suppressionsLoading.value ||
     searching.value,
 );
@@ -116,6 +128,19 @@ const anyLoading = computed<boolean>(
       :loading="insightsLoading"
       :error="insightsError"
       :refresh="refreshInsights"
+    />
+
+    <AdminMemoryCandidates
+      v-model:status="candidateStatus"
+      :authed="authed"
+      :rows="candidates"
+      :loading="candidatesLoading"
+      :read="candidatesRead"
+      :error="candidatesError"
+      :review-error="candidateReviewError"
+      :reviewing-id="reviewingCandidateId"
+      :refresh="refreshCandidates"
+      :review="reviewCandidate"
     />
 
     <AdminMemorySuppressions

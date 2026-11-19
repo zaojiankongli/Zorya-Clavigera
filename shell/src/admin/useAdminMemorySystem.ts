@@ -2,12 +2,17 @@ import { computed, ref, watch, type Ref } from "vue";
 import type { AdminRequest } from "./useAdminSession";
 import { errorText } from "./format";
 import {
+  normalizeCandidates,
   normalizeDistribution,
   normalizeInsights,
   normalizeProviderStatus,
   normalizeSearchResult,
   normalizeSuppressions,
   scopeOptions,
+  type MemoryCandidate,
+  type MemoryCandidateReviewStatus,
+  type MemoryCandidateStatus,
+  type MemoryCandidatesResult,
   type MemoryDistribution,
   type MemoryHit,
   type MemoryInsights,
@@ -17,8 +22,9 @@ import {
   type MemorySuppression,
 } from "./memoryData";
 
-// 管理端「记忆系统」的数据层。四条读（provider_status / autonomy.status 的类型
-// 分布 / insights / suppressions）与检索共用管理窗的同一根 bridge，不另开 WS。
+// 管理端「记忆系统」的数据层。五条读（provider_status / autonomy.status 的类型
+// 分布 / insights / candidates / suppressions）与检索共用管理窗的同一根 bridge，
+// 不另开 WS。
 //
 // 只让最新一次读取写回：刷新按钮与进入分区会重叠，先发后到会把旧读数盖在新
 // 读数上（主窗为此记过这个坑）。
@@ -37,6 +43,14 @@ export interface AdminMemorySystem {
   suppressionsLoading: Ref<boolean>;
   suppressionsError: Ref<string>;
   clearingSuppressionId: Ref<string>;
+  candidateStatus: Ref<MemoryCandidateStatus>;
+  candidates: Ref<MemoryCandidate[]>;
+  candidatesLoading: Ref<boolean>;
+  candidatesError: Ref<string>;
+  candidatesRead: Ref<boolean>;
+  candidateReviewError: Ref<string>;
+  reviewingCandidateId: Ref<string>;
+  reviewCandidate: (id: string, status: MemoryCandidateReviewStatus) => Promise<void>;
   scopeChoices: Ref<MemoryScopeOption[]>;
   scope: Ref<string>;
   query: Ref<string>;
@@ -54,6 +68,7 @@ export interface AdminMemorySystem {
   forgettingId: Ref<string>;
   refreshAll: () => Promise<void>;
   refreshInsights: () => Promise<void>;
+  refreshCandidates: () => Promise<void>;
   refreshSuppressions: () => Promise<void>;
   runSearch: () => Promise<void>;
   select: (id: string) => void;
@@ -96,6 +111,14 @@ export function useAdminMemorySystem(
   const suppressionsError = ref<string>("");
   const clearingSuppressionId = ref<string>("");
 
+  const candidateStatus = ref<MemoryCandidateStatus>("candidate");
+  const candidates = ref<MemoryCandidate[]>([]);
+  const candidatesLoading = ref<boolean>(false);
+  const candidatesError = ref<string>("");
+  const candidatesRead = ref<boolean>(false);
+  const candidateReviewError = ref<string>("");
+  const reviewingCandidateId = ref<string>("");
+
   const scope = ref<string>("private");
   const query = ref<string>("");
   const since = ref<string>("");
@@ -115,6 +138,7 @@ export function useAdminMemorySystem(
   let distributionTicket = 0;
   let insightsTicket = 0;
   let suppressionsTicket = 0;
+  let candidatesTicket = 0;
   let searchTicket = 0;
 
   const selected = computed<MemoryHit | null>(
@@ -205,6 +229,29 @@ export function useAdminMemorySystem(
     }
   }
 
+  async function refreshCandidates(): Promise<void> {
+    if (!authed.value) return;
+    const ticket = ++candidatesTicket;
+    candidatesLoading.value = true;
+    try {
+      const payload = await request("memory.candidates", { status: candidateStatus.value });
+      if (ticket !== candidatesTicket) return;
+      const result: MemoryCandidatesResult = normalizeCandidates(payload);
+      candidates.value = result.candidates;
+      candidatesRead.value = true;
+      candidatesError.value = "";
+      candidateReviewError.value = "";
+    } catch (cause) {
+      if (ticket !== candidatesTicket) return;
+      // 读失败不能留成「这一档没有候选」：清掉行，并记住已经读过一次。
+      candidates.value = [];
+      candidatesRead.value = true;
+      candidatesError.value = "知识候选读取失败：" + errorText(cause);
+    } finally {
+      if (ticket === candidatesTicket) candidatesLoading.value = false;
+    }
+  }
+
   async function runSearch(): Promise<void> {
     if (!authed.value) return;
     const ticket = ++searchTicket;
@@ -243,6 +290,7 @@ export function useAdminMemorySystem(
       refreshStatus(),
       refreshDistribution(),
       refreshInsights(),
+      refreshCandidates(),
       refreshSuppressions(),
       runSearch(),
     ]);
@@ -281,9 +329,35 @@ export function useAdminMemorySystem(
     }
   }
 
+  async function reviewCandidate(
+    id: string,
+    status: MemoryCandidateReviewStatus,
+  ): Promise<void> {
+    if (reviewingCandidateId.value !== "") return;
+    reviewingCandidateId.value = id;
+    candidateReviewError.value = "";
+    try {
+      // 先问 Core，再重读当前这一档：审核过的候选会离开待审核列表，
+      // 页面不抢在答案前面自己改行。
+      await request("memory.review_candidate", { candidate_id: id, status });
+      await refreshCandidates();
+    } catch (cause) {
+      // 审核失败是这一次点击的结果，与这一档能不能读无关：行留在原地，
+      // 错误单独一行，重读成功时清掉。
+      candidateReviewError.value = "审核失败：" + errorText(cause);
+    } finally {
+      reviewingCandidateId.value = "";
+    }
+  }
+
   // 换作用域是一次新的范围读取：直接重读，不要求再点一次「检索」。
   watch(scope, () => {
     void runSearch();
+  });
+
+  // 换候选状态同理：切换就是一次新的读取。
+  watch(candidateStatus, () => {
+    void refreshCandidates();
   });
 
   watch(
@@ -309,6 +383,15 @@ export function useAdminMemorySystem(
     suppressionsLoading,
     suppressionsError,
     clearingSuppressionId,
+    candidateStatus,
+    candidates,
+    candidatesLoading,
+    candidatesError,
+    candidatesRead,
+    candidateReviewError,
+    reviewingCandidateId,
+    reviewCandidate,
+    refreshCandidates,
     scopeChoices,
     scope,
     query,

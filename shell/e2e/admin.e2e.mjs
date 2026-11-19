@@ -15,6 +15,7 @@ import assert from "node:assert/strict";
 import { chromium } from "playwright";
 import { mkdirSync, readFileSync } from "node:fs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -419,6 +420,292 @@ try {
   }
   await page.locator("[data-memory-system]").screenshot({ path: path.join(ARTIFACTS, "memory-panel.png") });
   passed("抑制列表显示真实读数", "抑制=" + suppressionRows.length);
+
+  // ---- 知识候选审核 --------------------------------------------------------
+  // 候选由静默学习在后台写入，没有「写入候选」的 IPC 命令，所以这条旅程直接往
+  // Core 的 state.db 写真实的候选行，再用同一条管理端 WS 的 memory.candidates 读回
+  // 作为页面数值的对照。页面读的、点的都是真实 Core 与真实数据库，没有替身。
+  const CANDIDATE_IDS = [
+    "e2e-cand-approve",
+    "e2e-cand-reject",
+    "e2e-cand-retract",
+    "e2e-cand-missing",
+  ];
+  const candidateSeed = [
+    {
+      id: CANDIDATE_IDS[0],
+      claim: "曼波鱼就是翻车鱼",
+      evidence: "视频里说曼波鱼也叫翻车鱼。",
+      source_kind: "private_share",
+      source_ref: "https://www.bilibili.com/video/BV1e2eadmin",
+      conversation_id: "conv-e2e-candidate",
+      speaker_id: "user",
+      speaker_name: "阿策",
+      visibility: "private",
+      confidence: 0.62,
+      reason: "shared_video",
+      created_at: "2026-11-19T03:04:00+00:00",
+    },
+    {
+      id: CANDIDATE_IDS[1],
+      claim: "群友周末都去钓鱼",
+      evidence: "群里连着三个人说周末去钓鱼。",
+      source_kind: "group",
+      source_ref: "group:e2e-room",
+      conversation_id: "group:e2e-room",
+      speaker_id: "",
+      speaker_name: "",
+      visibility: "public",
+      confidence: 0.45,
+      reason: "",
+      created_at: "2026-11-19T03:03:00+00:00",
+    },
+    {
+      id: CANDIDATE_IDS[2],
+      claim: "翻车鱼会晒太阳",
+      evidence: "字幕里提到它们浮到水面晒太阳。",
+      source_kind: "private_share",
+      source_ref: "https://www.bilibili.com/video/BV1e2eadmin",
+      conversation_id: "conv-e2e-candidate",
+      speaker_id: "user",
+      speaker_name: "阿策",
+      visibility: "private",
+      confidence: 0.5,
+      reason: "shared_video",
+      created_at: "2026-11-19T03:02:00+00:00",
+    },
+    {
+      id: CANDIDATE_IDS[3],
+      claim: "这条候选会被别处删掉",
+      evidence: "用来验证审核失败时的错误行。",
+      source_kind: "group",
+      source_ref: "",
+      conversation_id: "group:e2e-room",
+      speaker_id: "",
+      speaker_name: "",
+      visibility: "public",
+      confidence: 0.4,
+      reason: "",
+      created_at: "2026-11-19T03:01:00+00:00",
+    },
+  ];
+
+  assert.ok(DATA_ROOT, "ADMIN_DATA_ROOT 必须指向启动 Core 时的根目录，才能写入候选种子");
+  function openStateDb() {
+    const db = new DatabaseSync(path.join(DATA_ROOT, "data", "state.db"));
+    db.exec("PRAGMA busy_timeout=5000");
+    return db;
+  }
+
+  const seedDb = openStateDb();
+  try {
+    seedDb.prepare("DELETE FROM knowledge_candidates WHERE candidate_id LIKE 'e2e-cand-%'").run();
+    const insert = seedDb.prepare(
+      "INSERT INTO knowledge_candidates (candidate_id, claim, evidence, source_kind,"
+        + " source_ref, conversation_id, speaker_id, speaker_name, visibility, confidence,"
+        + " status, reason, created_at, reviewed_at)"
+        + " VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'candidate', ?, ?, NULL)",
+    );
+    for (const row of candidateSeed) {
+      insert.run(
+        row.id,
+        row.claim,
+        row.evidence,
+        row.source_kind,
+        row.source_ref,
+        row.conversation_id,
+        row.speaker_id,
+        row.speaker_name,
+        row.visibility,
+        row.confidence,
+        row.reason,
+        row.created_at,
+      );
+    }
+  } finally {
+    seedDb.close();
+  }
+
+  const seededCandidates = await adminSocket.request("memory.candidates", { status: "candidate" });
+  assert.equal(seededCandidates.shown, candidateSeed.length, "候选种子应全部写进 Core 的候选表");
+  const expectedOrder = seededCandidates.candidates.map((row) => row.candidate_id);
+  console.log("SEEDED_CANDIDATES " + JSON.stringify({ shown: seededCandidates.shown, order: expectedOrder }));
+
+  await page.locator('[data-admin-nav-item="memory"]').click();
+  const candidatePanel = page.locator("[data-memory-candidates]");
+  await candidatePanel.waitFor({ timeout: 20000 });
+  await page.locator("[data-memory-candidate]").first().waitFor({ timeout: 20000 });
+
+  // 位置：候选区在记忆洞见之后、抑制列表之前。
+  const sectionOrder = await page.evaluate(() => {
+    const pick = (selector) => {
+      const node = document.querySelector(selector);
+      return node === null ? null : node.getBoundingClientRect().top + window.scrollY;
+    };
+    return {
+      insights: pick("[data-memory-insights]"),
+      candidates: pick("[data-memory-candidates]"),
+      suppressions: pick("[data-memory-suppressions]"),
+    };
+  });
+  assert.ok(
+    sectionOrder.insights !== null && sectionOrder.candidates !== null && sectionOrder.suppressions !== null,
+    "记忆洞见、知识候选与抑制列表都应挂载: " + JSON.stringify(sectionOrder),
+  );
+  assert.ok(sectionOrder.insights < sectionOrder.candidates, "知识候选应排在记忆洞见之后");
+  assert.ok(sectionOrder.candidates < sectionOrder.suppressions, "知识候选应排在抑制列表之前");
+  passed("知识候选区排在洞见之后、抑制列表之前", JSON.stringify(sectionOrder));
+
+  // 列表逐行等于 Core 这次返回的候选，顺序也一致。
+  assert.equal(
+    await page.locator("[data-memory-candidate]").count(),
+    seededCandidates.shown,
+    "候选行数应等于 memory.candidates 的 shown",
+  );
+  const pageOrder = await page
+    .locator("[data-memory-candidate]")
+    .evaluateAll((nodes) => nodes.map((node) => node.getAttribute("data-memory-candidate")));
+  assert.deepEqual(pageOrder, expectedOrder, "候选顺序应与 memory.candidates 一致");
+  const firstRow = page.locator('[data-memory-candidate="' + CANDIDATE_IDS[0] + '"]');
+  const firstRowText = await firstRow.innerText();
+  for (const expectedText of [
+    candidateSeed[0].claim,
+    candidateSeed[0].evidence,
+    "私聊分享",
+    "只给私聊",
+    "阿策",
+    "62%",
+    "待审核",
+    "从分享的视频里学到",
+  ]) {
+    assert.ok(firstRowText.includes(expectedText), "候选行缺少「" + expectedText + "」: " + firstRowText);
+  }
+  passed("候选行显示陈述、证据、来源、说话人、可见范围、置信度与状态", firstRowText.replace(/\s+/g, " ").slice(0, 120));
+  await page.locator("[data-memory-candidates]").screenshot({ path: path.join(ARTIFACTS, "memory-candidates.png") });
+
+  // 换一档状态就是一次新的读取：approved 这一档此时没有候选，必须显示空状态。
+  await page.selectOption("[data-memory-candidate-status]", "approved");
+  const candidateEmpty = page.locator("[data-memory-candidates-empty]");
+  await candidateEmpty.waitFor({ timeout: 20000 });
+  assert.match(await candidateEmpty.innerText(), /这一档还没有知识候选/);
+  assert.equal(await page.locator("[data-memory-candidate]").count(), 0, "空档不应留着上一档的行");
+  await page.locator("[data-memory-candidates]").screenshot({ path: path.join(ARTIFACTS, "memory-candidates-empty.png") });
+  await page.selectOption("[data-memory-candidate-status]", "candidate");
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll("[data-memory-candidate]").length === expected,
+    seededCandidates.shown,
+  );
+  passed("候选状态筛选与真实空状态", "approved 档为空，candidate 档 " + seededCandidates.shown + " 条");
+
+  // 两步确认：点「通过」只进入确认态，取消之后 Core 里的候选没有变。
+  const approveRow = page.locator('[data-memory-candidate="' + CANDIDATE_IDS[0] + '"]');
+  await approveRow.locator('[data-memory-candidate-arm="approved"]').click();
+  await approveRow.locator("[data-memory-candidate-confirm]").waitFor({ timeout: 10000 });
+  assert.match(await approveRow.locator("[data-memory-candidate-confirm]").innerText(), /确认通过/);
+  assert.match(await approveRow.locator("[data-memory-candidate-warning]").innerText(), /写进世界知识/);
+  await page.locator("[data-memory-candidates]").screenshot({ path: path.join(ARTIFACTS, "memory-candidates-confirm.png") });
+  await approveRow.locator("[data-memory-candidate-cancel]").click();
+  const afterCancel = await adminSocket.request("memory.candidates", { status: "candidate" });
+  assert.equal(afterCancel.shown, seededCandidates.shown, "取消确认之后候选不应被改动");
+  assert.equal(await page.locator("[data-memory-candidate]").count(), seededCandidates.shown);
+  passed("审核两步确认：取消不改动 Core", "candidate 仍有 " + afterCancel.shown + " 条");
+
+  // 审核失败要显示 Core 的拒绝：另一处把这行候选删掉，页面上的审核就会 not_found。
+  const deleteDb = openStateDb();
+  try {
+    deleteDb.prepare("DELETE FROM knowledge_candidates WHERE candidate_id = ?").run(CANDIDATE_IDS[3]);
+  } finally {
+    deleteDb.close();
+  }
+  const missingRow = page.locator('[data-memory-candidate="' + CANDIDATE_IDS[3] + '"]');
+  await missingRow.locator('[data-memory-candidate-arm="approved"]').click();
+  await missingRow.locator("[data-memory-candidate-confirm]").click();
+  const candidateError = page.locator("[data-memory-candidate-review-error]");
+  await candidateError.waitFor({ timeout: 20000 });
+  const candidateErrorText = await candidateError.innerText();
+  assert.match(candidateErrorText, /审核失败/);
+  assert.match(candidateErrorText, /not_found|候选/, "错误行应带上 Core 的拒绝理由: " + candidateErrorText);
+  // 审核失败不影响这一档的读取：其余候选的行还在。
+  assert.equal(
+    await page.locator("[data-memory-candidate]").count(),
+    seededCandidates.shown,
+    "审核失败不应把这一档的行一起清掉",
+  );
+  await page.locator("[data-memory-candidates]").screenshot({ path: path.join(ARTIFACTS, "memory-candidates-error.png") });
+  await page.locator("[data-memory-candidates-refresh]").click();
+  await page.waitForFunction(
+    () => document.querySelector("[data-memory-candidate-review-error]") === null,
+    undefined,
+    { timeout: 20000 },
+  );
+  passed("审核失败显示 Core 的拒绝并可在重读后恢复", candidateErrorText.replace(/\s+/g, " ").slice(0, 120));
+
+  // 通过：写进世界知识，候选离开待审核列表。
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll("[data-memory-candidate]").length === expected,
+    seededCandidates.shown - 1,
+  );
+  await page.locator('[data-memory-candidate="' + CANDIDATE_IDS[0] + '"] [data-memory-candidate-arm="approved"]').click();
+  await page.locator('[data-memory-candidate="' + CANDIDATE_IDS[0] + '"] [data-memory-candidate-confirm]').click();
+  await page.waitForFunction(
+    (id) => document.querySelector('[data-memory-candidate="' + id + '"]') === null,
+    CANDIDATE_IDS[0],
+    { timeout: 20000 },
+  );
+  const approvedList = await adminSocket.request("memory.candidates", { status: "approved" });
+  assert.ok(
+    approvedList.candidates.some((row) => row.candidate_id === CANDIDATE_IDS[0]),
+    "通过之后这一条应出现在 approved 档",
+  );
+  const worldClaims = await adminSocket.request("world.claim.list");
+  assert.ok(
+    worldClaims.claims.some((row) => row.claim === candidateSeed[0].claim),
+    "通过之后陈述应写进世界知识: " + JSON.stringify(worldClaims.claims.map((row) => row.claim)),
+  );
+  passed("通过候选写进世界知识并从待审核列表消失", "approved=" + approvedList.shown);
+
+  // 拒绝：留在库里但不再是待审核。
+  await page.locator('[data-memory-candidate="' + CANDIDATE_IDS[1] + '"] [data-memory-candidate-arm="rejected"]').click();
+  await page.locator('[data-memory-candidate="' + CANDIDATE_IDS[1] + '"] [data-memory-candidate-confirm]').click();
+  await page.waitForFunction(
+    (id) => document.querySelector('[data-memory-candidate="' + id + '"]') === null,
+    CANDIDATE_IDS[1],
+    { timeout: 20000 },
+  );
+  const rejectedList = await adminSocket.request("memory.candidates", { status: "rejected" });
+  assert.ok(
+    rejectedList.candidates.some((row) => row.candidate_id === CANDIDATE_IDS[1]),
+    "拒绝之后这一条应出现在 rejected 档",
+  );
+  passed("拒绝候选离开待审核列表", "rejected=" + rejectedList.shown);
+
+  // 撤回：同样离开待审核，并记下 reviewed_at。
+  await page.locator('[data-memory-candidate="' + CANDIDATE_IDS[2] + '"] [data-memory-candidate-arm="retracted"]').click();
+  await page.locator('[data-memory-candidate="' + CANDIDATE_IDS[2] + '"] [data-memory-candidate-confirm]').click();
+  await page.waitForFunction(
+    (id) => document.querySelector('[data-memory-candidate="' + id + '"]') === null,
+    CANDIDATE_IDS[2],
+    { timeout: 20000 },
+  );
+  const retractedList = await adminSocket.request("memory.candidates", { status: "retracted" });
+  assert.ok(
+    retractedList.candidates.some((row) => row.candidate_id === CANDIDATE_IDS[2]),
+    "撤回之后这一条应出现在 retracted 档",
+  );
+  assert.equal(
+    await page.locator("[data-memory-candidate]").count(),
+    0,
+    "三条都审核过之后待审核列表应为空",
+  );
+  await page.locator("[data-memory-candidate-status]").selectOption("retracted");
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll("[data-memory-candidate]").length === expected,
+    retractedList.shown,
+  );
+  await page.locator("[data-memory-candidates]").screenshot({ path: path.join(ARTIFACTS, "memory-candidates-reviewed.png") });
+  await page.selectOption("[data-memory-candidate-status]", "candidate");
+  passed("撤回候选离开待审核列表", "retracted=" + retractedList.shown);
+
   adminSocket.close();
   adminSocket = null;
 

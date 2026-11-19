@@ -8,12 +8,18 @@
 import assert from "node:assert/strict";
 
 import {
+  MEMORY_CANDIDATE_ACTIONS,
+  candidateReasonLabel,
+  candidateSourceLabel,
+  candidateStatusLabel,
+  candidateVisibilityLabel,
   claimText,
   conflictKindLabel,
   formatConfidence,
   formatMemoryTime,
   formatStrength,
   memoryTypeLabel,
+  normalizeCandidates,
   normalizeDistribution,
   normalizeInsights,
   normalizeProviderStatus,
@@ -249,6 +255,63 @@ assert.deepEqual(
 );
 assert.equal(suppressions[1].scope, "group:room-1");
 
+// ---- memory.candidates ------------------------------------------------------
+
+// 形状照抄 WorldLearningStore.list_candidates：14 个字段，没有 candidate_id 的条目
+// 读不成一条候选。
+const candidates = normalizeCandidates({
+  status: "candidate",
+  shown: 2,
+  candidates: [
+    {
+      candidate_id: "cand-1",
+      claim: "曼波是曼波鱼",
+      evidence: "视频里说曼波鱼就是翻车鱼。",
+      source_kind: "private_share",
+      source_ref: "https://www.bilibili.com/video/BV1xx411c7mD",
+      conversation_id: "conv-1",
+      speaker_id: "user",
+      speaker_name: "阿策",
+      visibility: "private",
+      confidence: 0.62,
+      status: "candidate",
+      reason: "shared_video",
+      created_at: "2026-11-19T03:00:00+00:00",
+      reviewed_at: null,
+    },
+    {
+      candidate_id: "cand-2",
+      claim: "群友喜欢钓鱼",
+      evidence: "",
+      source_kind: "group",
+      source_ref: "",
+      conversation_id: "group:room-1",
+      speaker_id: "",
+      speaker_name: "",
+      visibility: "public",
+      confidence: 1.4,
+      status: "candidate",
+      reason: "",
+      created_at: "",
+      reviewed_at: "",
+    },
+    { claim: "缺 candidate_id 的被丢弃", status: "candidate" },
+  ],
+});
+assert.equal(candidates.candidates.length, 2, "没有 candidate_id 的条目读不成一条候选");
+assert.equal(candidates.shown, 2);
+assert.equal(candidates.candidates[0].candidateId, "cand-1");
+assert.equal(candidates.candidates[0].sourceKind, "private_share");
+assert.equal(candidates.candidates[0].confidence, 0.62);
+assert.equal(candidates.candidates[0].reviewedAt, "", "null 的 reviewed_at 读成空串");
+assert.equal(candidates.candidates[1].evidence, "");
+assert.equal(candidates.candidates[1].speakerName, "");
+
+// 应答里没有 shown 时用实际条数；candidates 缺失时是空列表而不是抛错。
+const emptyCandidates = normalizeCandidates({});
+assert.deepEqual(emptyCandidates.candidates, []);
+assert.equal(emptyCandidates.shown, 0);
+
 // ---- 文案与选择器 -----------------------------------------------------------
 
 assert.equal(memoryTypeLabel("fact"), "事实");
@@ -309,6 +372,30 @@ assert.match(
     device: "desktop",
   }),
   /受众 private/,
+);
+
+assert.equal(candidateStatusLabel("candidate"), "待审核");
+assert.equal(candidateStatusLabel("approved"), "已通过");
+assert.equal(candidateStatusLabel("rejected"), "已拒绝");
+assert.equal(candidateStatusLabel("retracted"), "已撤回");
+assert.equal(candidateStatusLabel("future_status"), "future_status");
+assert.equal(candidateStatusLabel(""), "未标注");
+assert.equal(candidateSourceLabel("private_share"), "私聊分享");
+assert.equal(candidateSourceLabel("group"), "群聊");
+assert.equal(candidateSourceLabel("future_source"), "future_source");
+assert.equal(candidateVisibilityLabel("private"), "只给私聊");
+assert.equal(candidateVisibilityLabel("public"), "公开");
+assert.equal(candidateReasonLabel("shared_video"), "从分享的视频里学到");
+assert.equal(candidateReasonLabel("人工复核"), "人工复核");
+assert.deepEqual(
+  MEMORY_CANDIDATE_ACTIONS.map((action) => action.status),
+  ["approved", "rejected", "retracted"],
+  "三种审核动作都要能触发",
+);
+assert.equal(
+  MEMORY_CANDIDATE_ACTIONS.filter((action) => !action.danger).length,
+  1,
+  "只有通过不是破坏性动作",
 );
 
 console.log("ADMIN_MEMORY_DATA_OK");

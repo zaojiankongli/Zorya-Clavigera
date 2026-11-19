@@ -16,17 +16,18 @@ P-215 把「截断要说」固定进了**模板**。可是截断的另一半在 
 
 一本账（形状同 P-155 命令账本 / P-184 钩子账本）：**每条有上限的读必须落在三个桶之一**。
 
-**有上限的读：9 条**
+**有上限的读：10 条**
 
 - **HAS_TOTAL：1 条**——回复里带真总数，壳因此可以说「还有 N」；
 - **PAGED：2 条**（P-226 起 `project.step.execute` 也在这里：它一直带 `has_more` 与 `watermark`）——有游标（`before_seq`），壳用「往前翻」而不是「还有 N」；
 - **HAS_MORE_FLAG：4 条**（P-217 `memory.search`、P-218 `identity.history`、P-228 `evidence.recent`、P-233 `conversation.list`：读 `limit + 1`，只回答「还有没有更多」）
-- **CAPPED_UNDISCLOSED：2 条**——既没有总数也没有游标，**登记在案的缺口**。
+- **CAPPED_UNDISCLOSED：3 条**——既没有总数也没有游标，**登记在案的缺口**。
 
 六个缺口（每一项都写在账上，下一片挑人真的能碰到的那条）：
 
 - `metacog.claims`——诊断读数，不是要翻页的列表；
 - `memory.insights`——记忆里的人物、冲突、叙事的诊断读数，同样是看几眼而不是翻页；
+- `memory.candidates`——知识候选按状态分档读，应答只有 `shown`（这次给了几条）。管理端在面板上写明「这一档最多 50 条；Core 不返回还有多少条」，不假装知道总数；
 
 ## 3. 门禁（实跑）
 

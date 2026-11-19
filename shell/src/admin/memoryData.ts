@@ -135,6 +135,43 @@ export type MemorySuppression = {
   scope: string;
 };
 
+export type MemoryCandidateStatus = "candidate" | "approved" | "rejected" | "retracted";
+
+export type MemoryCandidateReviewStatus = "approved" | "rejected" | "retracted";
+
+export type MemoryCandidate = {
+  candidateId: string;
+  claim: string;
+  evidence: string;
+  sourceKind: string;
+  sourceRef: string;
+  conversationId: string;
+  speakerId: string;
+  speakerName: string;
+  visibility: string;
+  confidence: number | null;
+  status: string;
+  reason: string;
+  createdAt: string;
+  reviewedAt: string;
+};
+
+export type MemoryCandidatesResult = {
+  candidates: MemoryCandidate[];
+  shown: number;
+};
+
+export type MemoryCandidateAction = {
+  status: MemoryCandidateReviewStatus;
+  label: string;
+  danger: boolean;
+  hint: string;
+};
+
+// memory.candidates 不传 limit 时 Core 按 50 条返回，应答里也没有「还有多少」。
+// 页面照这个数说明这一档最多显示几条，不假装自己知道总数。
+export const MEMORY_CANDIDATE_LIMIT = 50;
+
 export type MemoryScopeOption = {
   value: string;
   label: string;
@@ -371,6 +408,34 @@ export function normalizeSuppressions(payload: Record<string, unknown>): MemoryS
   return rows;
 }
 
+// memory.candidates 的应答：status 是这次读的那一档，candidates 是该档的全部候选，
+// shown 是 Core 实际给出的条数。缺 candidate_id 的条目读不成一条候选，直接丢掉。
+export function normalizeCandidates(payload: Record<string, unknown>): MemoryCandidatesResult {
+  const candidates: MemoryCandidate[] = [];
+  for (const row of asRecordList(payload.candidates)) {
+    const candidateId = asText(row.candidate_id);
+    if (candidateId === null || candidateId === "") continue;
+    candidates.push({
+      candidateId,
+      claim: asText(row.claim) ?? "",
+      evidence: asText(row.evidence) ?? "",
+      sourceKind: asText(row.source_kind) ?? "",
+      sourceRef: asText(row.source_ref) ?? "",
+      conversationId: asText(row.conversation_id) ?? "",
+      speakerId: asText(row.speaker_id) ?? "",
+      speakerName: asText(row.speaker_name) ?? "",
+      visibility: asText(row.visibility) ?? "",
+      confidence: asNumber(row.confidence),
+      status: asText(row.status) ?? "",
+      reason: asText(row.reason) ?? "",
+      createdAt: asText(row.created_at) ?? "",
+      reviewedAt: asText(row.reviewed_at) ?? "",
+    });
+  }
+  const shown = asNumber(payload.shown);
+  return { candidates, shown: shown ?? candidates.length };
+}
+
 // ---- 文案 ----------------------------------------------------------------
 
 const MEMORY_TYPE_LABELS: Record<string, string> = {
@@ -423,6 +488,68 @@ export function conflictKindLabel(kind: string): string {
 
 export function qualityMetricLabel(metric: string): string {
   return QUALITY_METRIC_LABELS[metric] ?? metric;
+}
+
+const CANDIDATE_STATUS_LABELS: Record<string, string> = {
+  candidate: "待审核",
+  approved: "已通过",
+  rejected: "已拒绝",
+  retracted: "已撤回",
+};
+
+const CANDIDATE_SOURCE_LABELS: Record<string, string> = {
+  private_share: "私聊分享",
+  group: "群聊",
+  public: "公开来源",
+  shared_video: "分享的视频",
+};
+
+const CANDIDATE_VISIBILITY_LABELS: Record<string, string> = {
+  private: "只给私聊",
+  public: "公开",
+};
+
+const CANDIDATE_REASON_LABELS: Record<string, string> = {
+  shared_video: "从分享的视频里学到",
+};
+
+// 三种审核动作。通过会写进公开知识，拒绝与撤回只是把候选移出待审核；
+// 三种都会写 reviewed_at，所以都要两步确认。
+export const MEMORY_CANDIDATE_ACTIONS: MemoryCandidateAction[] = [
+  {
+    status: "approved",
+    label: "通过",
+    danger: false,
+    hint: "通过之后这条陈述会写进世界知识，检索时她可能用上它。",
+  },
+  {
+    status: "rejected",
+    label: "拒绝",
+    danger: true,
+    hint: "拒绝之后这条候选留在库里但不再是待审核状态。",
+  },
+  {
+    status: "retracted",
+    label: "撤回",
+    danger: true,
+    hint: "撤回用于已经通过、事后发现不该留的知识；它同样会离开待审核列表。",
+  },
+];
+
+export function candidateStatusLabel(status: string): string {
+  return CANDIDATE_STATUS_LABELS[status] ?? (status === "" ? "未标注" : status);
+}
+
+export function candidateSourceLabel(sourceKind: string): string {
+  return CANDIDATE_SOURCE_LABELS[sourceKind] ?? (sourceKind === "" ? "未标注" : sourceKind);
+}
+
+export function candidateVisibilityLabel(visibility: string): string {
+  return CANDIDATE_VISIBILITY_LABELS[visibility] ?? (visibility === "" ? "未标注" : visibility);
+}
+
+export function candidateReasonLabel(reason: string): string {
+  return CANDIDATE_REASON_LABELS[reason] ?? reason;
 }
 
 // memory.search 只接受 private、world 与 group:<room> 三种作用域；by_scope 里

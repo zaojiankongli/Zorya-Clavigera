@@ -18,15 +18,21 @@ P-152 / P-153 / P-154），每一片都是**先发现、再补**。可是**发�
 
 | 桶 | 含义 | 条数 |
 |---|---|---|
-| NO_UI_MAINTENANCE | 运维 / CLI / 索引 / 迁移 / 诊断：本来就不该有界面 | 16 |
+| NO_UI_MAINTENANCE | 运维 / CLI / 索引 / 迁移 / 诊断：本来就不该有界面 | 13 |
 | NO_UI_BY_PUSH | 读的东西随 core.snapshot 推给壳，单独一条读命令对界面是多余的 | 13 |
 | NO_UI_MODEL_FACING | 模型或运行时自己发起的写：人没有理由直接点 | 13 |
 | NO_UI_BY_CONVERSATION | 通过**对话**声明的：Core 从聊天里读，没有按钮也不需要按钮 | 1 |
 
-**总共：登记命令 187 条 · 壳里引用 144 条 · 故意没有界面：43 条 · 没有入口的能力：0 条。**
+**总共：登记命令 189 条 · 壳里引用 149 条 · 故意没有界面：40 条 · 没有入口的能力：0 条。**
 
 2026-11-18：记忆 provider 切片新增 `memory.provider_status`、`memory.suppressions` 与
 `memory.insights`（诊断读，归 NO_UI_MAINTENANCE）、`memory.import`（运行时迁移写，归 NO_UI_MODEL_FACING）。
+这三条诊断读随后在管理端「数据与记忆」分区有了面板（`AdminMemoryPanel.vue`），于是离开
+NO_UI_MAINTENANCE：壳引用 144→147、故意没有界面 43→40。
+
+2026-11-19：知识候选审核切片新增 `memory.candidates` 与 `memory.review_candidate`，两条都由
+`AdminMemoryCandidates.vue` 与 `useAdminMemorySystem.ts` 引用，不在任何 no-UI 桶里。
+登记数 187→**189**、壳引用 147→**149**，无界面与 gap 不变。
 
 2026-11-03：话语台账读数切片新增 `asset.get`（壳里 `readAsset` 引用，气泡上的
 播放按钮用它取回对象仓字节）；同一片让 `conversation.history_state` 与实时
