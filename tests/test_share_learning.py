@@ -414,6 +414,36 @@ async def test_private_share_learning_writes_private_knowledge_silently(setup) -
 
 
 @pytest.mark.asyncio
+async def test_a_conflicting_shared_claim_waits_for_review(setup) -> None:
+    engine, conversations, conversation_id, world, provider = setup
+    events: list[tuple[str, dict[str, Any]]] = []
+    await world.add_claim(claim="茶是寒性的饮料", source_kind="user")
+    service, _ = _service(
+        engine=engine,
+        conversations=conversations,
+        world=world,
+        provider=provider,
+        model=StaticModel(),
+        recognizer=RecordingRecognizer(),
+        handler=_bilibili_handler(subtitles=_subtitle_list()),
+        events=events,
+    )
+    try:
+        task_ids = await service.note_turn(
+            conversation_id=conversation_id, text_in=VIEW_URL, memory_scope="private"
+        )
+        await service.drain()
+        row = await _task_row(engine, task_ids[0])
+        assert row["status"] == "completed"
+        active = await world.active_claims()
+        assert "茶是温性的饮料" not in {claim["claim"] for claim in active}
+        pending = await world.list_candidates(status="candidate")
+        assert [item["reason"] for item in pending] == ["conflict"]
+    finally:
+        await service.aclose()
+
+
+@pytest.mark.asyncio
 async def test_group_share_becomes_public_knowledge(setup) -> None:
     engine, conversations, conversation_id, world, provider = setup
     events: list[tuple[str, dict[str, Any]]] = []

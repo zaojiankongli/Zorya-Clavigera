@@ -138,3 +138,17 @@ async def test_the_same_candidate_is_not_stored_twice(engine) -> None:
     )
     assert first["candidate_id"] == second["candidate_id"]
     assert await w.pending_candidate_count() == 1
+
+
+async def test_conflicting_candidate_is_flagged(engine) -> None:
+    w = WorldLearningStore(engine)
+    await w.add_claim(claim="曼波是曼波鱼", source_kind="user")
+    await w.add_candidate(
+        claim="曼波是翻车鱼",
+        evidence="曼波是翻车鱼",
+        source_kind="chat_teaching",
+        visibility="private",
+    )
+    pending = await w.list_candidates(status="candidate")
+    assert pending[0]["reason"] == "conflict"
+    assert [claim["claim"] for claim in await w.active_claims()] == ["曼波是曼波鱼"]

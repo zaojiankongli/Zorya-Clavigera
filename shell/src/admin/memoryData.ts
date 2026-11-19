@@ -622,6 +622,11 @@ const CANDIDATE_VISIBILITY_LABELS: Record<string, string> = {
 
 const CANDIDATE_REASON_LABELS: Record<string, string> = {
   shared_video: "从分享的视频里学到",
+  explicit_teaching: "用户明确教的",
+  corroborated: "多人重复，自动通过",
+  duplicate: "重复条目",
+  stale: "超过期限未审核",
+  conflict: "与已有知识冲突",
 };
 
 // 三种审核动作。通过会写进公开知识，拒绝与撤回只是把候选移出待审核；

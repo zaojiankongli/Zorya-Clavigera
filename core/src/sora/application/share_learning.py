@@ -893,6 +893,8 @@ class ShareLearningService:
                     confidence=CLAIM_CONFIDENCE,
                     reason="shared_video",
                 )
+                if candidate.get("reason") == "conflict":
+                    continue
                 approved = await self._world.review_candidate(
                     str(candidate["candidate_id"]), status="approved"
                 )

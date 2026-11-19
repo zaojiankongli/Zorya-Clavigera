@@ -80,6 +80,17 @@ def extract_correction_targets(text: str) -> list[str]:
     return targets
 
 
+def claim_subject(text: str) -> str:
+    """取「X 是/指/叫 Y」里的 X；取不到就返回整句。"""
+
+    needle = text.strip()
+    for marker in ("是指", "是", "指", "叫", "就是"):
+        head, found, _tail = needle.partition(marker)
+        if found and len(head.strip()) >= 1:
+            return head.strip()
+    return needle
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -250,6 +261,20 @@ class WorldLearningStore:
                         "status": "candidate",
                         "visibility": visibility,
                     }
+            conflict = (
+                await conn.execute(
+                    text(
+                        "SELECT claim FROM world_claims WHERE status = 'active' "
+                        "AND claim LIKE :subject AND claim != :claim LIMIT 1"
+                    ),
+                    {
+                        "subject": f"{claim_subject(claim)}%",
+                        "claim": claim.strip(),
+                    },
+                )
+            ).first()
+            if conflict is not None:
+                reason = "conflict"
             await conn.execute(
                 text(
                     """
@@ -283,6 +308,7 @@ class WorldLearningStore:
             "claim": claim.strip(),
             "status": status,
             "visibility": visibility,
+            "reason": reason,
         }
 
     async def count_candidates(self, *, status: str = "candidate") -> int:
@@ -449,12 +475,7 @@ class WorldLearningStore:
         needle = text_in.strip()
         if not needle:
             return []
-        subject = needle
-        for marker in ("是指", "是", "指", "叫", "就是"):
-            head, found, _tail = needle.partition(marker)
-            if found and len(head.strip()) >= 2:
-                subject = head.strip()
-                break
+        subject = claim_subject(needle)
         async with self._engine.begin() as conn:
             rows = (
                 await conn.execute(
