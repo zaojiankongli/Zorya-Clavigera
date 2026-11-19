@@ -88,6 +88,7 @@ from sora.config import (
     autonomy_enabled,
     autonomy_policy_from_env,
     inner_share_min_age_hours,
+    provider_env_file_settings,
     resolve_paths,
     sealed_boot_enabled,
 )
@@ -1226,7 +1227,10 @@ async def assemble_runtime(
         recognizer=recognizer,
         memory=memory_provider,
         emit=ctx.emit,
-        cookie=os.environ.get("SORA_BILIBILI_COOKIE", ""),
+        cookie=(
+            os.environ.get("SORA_BILIBILI_COOKIE", "")
+            or provider_env_file_settings().get("SORA_BILIBILI_COOKIE", "")
+        ),
     )
     # A step started by the heartbeat has no client waiting on the reply, so its
     # terminal states are broadcast or the shell never learns she did something.
