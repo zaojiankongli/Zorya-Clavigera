@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 import uuid
 from collections.abc import Mapping, Sequence
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 from sqlalchemy import text
@@ -312,6 +312,24 @@ class WorldLearningStore:
             }
             for row in rows
         ]
+
+    async def pending_candidate_count(self) -> int:
+        return await self.count_candidates(status="candidate")
+
+    async def expire_stale_candidates(self, *, days: int = 30) -> int:
+        """超过期限仍未审核的候选自动过期，不留在待审列表里。"""
+
+        cutoff = (datetime.now(UTC) - timedelta(days=max(0, days))).isoformat()
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE knowledge_candidates SET status = 'expired', "
+                    "reason = CASE WHEN reason = '' THEN 'stale' ELSE reason END "
+                    "WHERE status = 'candidate' AND created_at < :cutoff"
+                ),
+                {"cutoff": cutoff},
+            )
+        return int(result.rowcount or 0)
 
     async def review_candidate(
         self, candidate_id: str, *, status: str, reason: str = ""

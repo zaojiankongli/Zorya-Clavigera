@@ -1748,7 +1748,8 @@ async def assemble_runtime(
         return {
             "world_claims": await sync_world_claims(
                 memory_provider, await world.active_claims()
-            )
+            ),
+            "stale_candidates": await world.expire_stale_candidates(),
         }
 
     _memory_jobs.register("memory.decay", 21600, _memory_decay_job)

@@ -3,6 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest_asyncio
+from sqlalchemy import text
 
 from sora.cognition.world_learning import WorldLearningStore
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -65,4 +66,25 @@ async def test_retracting_a_claim_removes_it_from_active(engine) -> None:
     await w.add_claim(claim="曼波是曼波鱼", source_kind="user")
     removed = await w.retract_claims_matching("曼波是曼波鱼")
     assert len(removed) == 1
+    assert await w.active_claims() == []
+
+
+async def test_stale_candidates_expire(engine) -> None:
+    w = WorldLearningStore(engine)
+    await w.add_candidate(
+        claim="旧的候选",
+        evidence="旧的候选",
+        source_kind="chat_teaching",
+        visibility="private",
+    )
+    assert await w.pending_candidate_count() == 1
+    async with engine.begin() as conn:
+        await conn.execute(
+            text(
+                "UPDATE knowledge_candidates "
+                "SET created_at = '2020-01-01T00:00:00+00:00'"
+            )
+        )
+    assert await w.expire_stale_candidates(days=30) == 1
+    assert await w.pending_candidate_count() == 0
     assert await w.active_claims() == []
