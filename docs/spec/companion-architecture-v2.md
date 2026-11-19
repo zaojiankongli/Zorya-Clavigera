@@ -232,6 +232,7 @@ Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/s
 | `SORA_SQLITE_VEC` | `1`/`true`/`yes`/`on` 开 | 关 | 向量扩展开关；关掉之后只有词面与时间窗两条检索通道 |
 | `SORA_VECTOR_RETRIEVAL` | `1`/`true`/`yes`/`on` 开 | 关 | 向量检索总开关（2026-11-17 陪伴型决定默认关）；关时解析态停发 embedding configured，不构建适配器，记忆走词面+时间窗+结构化断言 |
 | `SORA_MEMORY_INJECT` | `1`/`true`/`yes`/`on` 开 | 关 | 回合提示词是否注入当前记忆 provider 的召回内容 |
+| `SORA_MEMORY_MIN_CONFIDENCE` | 0 到 1 的浮点数 | `0.45` | 公开知识注入的最低置信度；低于阈值的条目留在记忆里，不进入提示词 |
 | `SORA_BILIBILI_COOKIE` | B 站 Cookie 字符串 | 空 | B 站接口请求携带的登录 Cookie；没有它时会员/收费视频按跳过处理并记录原因 |
 | `SORA_TEXT_WINDOW_S` | 秒数 | 2.5 | 纯文本回合的开窗秒数；0 关闭 |
 | `SORA_ONEBOT_GROUP_ALLOWLIST` | 逗号分隔的群号 | 空（不限制） | 群聊白名单：非空时只处理这些群的事件，其余群的消息与观众池一律丢弃 |

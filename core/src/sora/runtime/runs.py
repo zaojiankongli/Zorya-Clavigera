@@ -2811,11 +2811,15 @@ class RunController:
                     access=AccessContext(scene="group" if is_group else "private"),
                 )
             )
+            from sora.config import memory_min_confidence as _min_confidence
+
+            floor = _min_confidence()
             known = {str(hit.item.get("id")) for hit in hits}
             hits.extend(
                 hit
                 for hit in public_result.hits
                 if str(hit.item.get("id")) not in known
+                and float(hit.item.get("confidence") or 0.0) >= floor
             )
             logger.info(
                 "memory provider injection: %d hits scope=%s",

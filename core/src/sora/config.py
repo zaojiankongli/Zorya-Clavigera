@@ -420,6 +420,26 @@ def chat_budget_limits() -> BudgetLimits:
     )
 
 
+MEMORY_MIN_CONFIDENCE = 0.45
+
+
+def memory_min_confidence() -> float:
+    """公开知识注入的最低置信度。
+
+    分享内容默认 0.5，来源不明的世界知识 0.35；阈值 0.45 让低置信度的条目
+    留在记忆里但不主动进入提示词。
+    """
+
+    raw = os.environ.get("SORA_MEMORY_MIN_CONFIDENCE", "").strip()
+    if not raw:
+        return MEMORY_MIN_CONFIDENCE
+    try:
+        value = float(raw)
+    except ValueError:
+        return MEMORY_MIN_CONFIDENCE
+    return max(0.0, min(value, 1.0))
+
+
 def vector_retrieval_enabled() -> bool:
     """陪伴型记忆的向量检索总开关（配置默认关闭，可逆）。
 

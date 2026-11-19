@@ -110,3 +110,47 @@ async def test_a_private_turn_reads_world_but_not_group_memory(setup) -> None:
     system = str(model.calls[-1]["system"])
     assert "茶和咖啡都是饮品" in system
     assert "群友喜欢普洱" not in system
+
+
+@pytest.mark.asyncio
+async def test_low_confidence_world_claim_is_not_injected(setup) -> None:
+    provider, model, runs = setup
+    low = MemoryCandidate(
+        type="fact",
+        scope="world",
+        privacy="public",
+        claim={
+            "subject": "world",
+            "predicate": "claim",
+            "object": "低置信度传闻",
+            "value": "低置信度传闻",
+        },
+        narrative="低置信度传闻",
+        source="test",
+        confidence=0.2,
+    )
+    high = MemoryCandidate(
+        type="fact",
+        scope="world",
+        privacy="public",
+        claim={
+            "subject": "world",
+            "predicate": "claim",
+            "object": "高置信度常识",
+            "value": "高置信度常识",
+        },
+        narrative="高置信度常识",
+        source="test",
+        confidence=0.9,
+    )
+    await provider.remember(low)
+    await provider.remember(high)
+    started = await runs.send(
+        conversation_id=None, text="常识", memory_scope="private"
+    )
+    active = runs._active.get(started["run_id"])
+    assert active is not None
+    await asyncio.wait_for(active.task, timeout=10)
+    system = str(model.calls[-1]["system"])
+    assert "高置信度常识" in system
+    assert "低置信度传闻" not in system
