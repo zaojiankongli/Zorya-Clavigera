@@ -5098,7 +5098,7 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
 - 静默：ShareLearningService 不再向来源会话补摘要，成功、跳过与失败只写任务表与候选表。
 - 表达：输出约束增加「不报告记忆操作」，普通回复不出现「记下了」「记住了」「学到了」。
 - 群成员：群消息进入记忆事件时带发言人显示名，记忆正文去掉「某某：」前缀；发言人在群作用域
-  单独成为人物记录，同一作用域同一名字只留一行。
+  单独成为人物记录，同一作用域同一名字只留一行；群事实的主语写发言人，叙述读作「大橘猫喜欢薄荷茶」。
 - 管理端：新增知识候选审核区，四种状态分档，通过、拒绝、撤回两步确认。
 
 **验证**：tests/test_memory_ipc.py 覆盖候选列表与审批写入；tests/test_memory_write.py 覆盖

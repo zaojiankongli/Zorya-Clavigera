@@ -242,3 +242,22 @@ async def test_the_same_speaker_does_not_duplicate(setup) -> None:
         await _finish(runs, started)
     people = (await provider.insights(limit=10))["people"]
     assert len([row for row in people if row["name"] == "大橘猫"]) == 1
+
+
+@pytest.mark.asyncio
+async def test_group_fact_subject_is_the_speaker(setup) -> None:
+    from sora.memory.contract import MemoryQuery
+
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    started = await runs.send(
+        conversation_id=cid,
+        text="大橘猫：我喜欢薄荷茶。",
+        memory_scope="group:1",
+    )
+    await _finish(runs, started)
+    result = await provider.recall(
+        MemoryQuery(text="薄荷茶", scope="group:1", budget=4)
+    )
+    assert result.hits
+    assert result.hits[0].item["narrative"] == "大橘猫喜欢薄荷茶"

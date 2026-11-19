@@ -3755,18 +3755,25 @@ class RunController:
         from sora.memory.contract import MemoryCandidate
 
         evidence_id = str(holder.get("evidence_id") or "")
+        group_speaker = speaker_name.strip() if scope.startswith("group:") else ""
         candidates = []
+        predicate_text = {
+            "likes": "喜欢",
+            "dislikes": "不喜欢",
+            "is": "是",
+            "has": "有",
+        }
         for fact in holder.get("accepted_facts") or []:
-            narrative = (
-                f"{fact['subject']}{fact['predicate']}{fact['object']}"
-            )
+            subject = group_speaker or fact["subject"]
+            predicate = predicate_text.get(str(fact["predicate"]), str(fact["predicate"]))
+            narrative = f"{subject}{predicate}{fact['object']}"
             candidates.append(
                 MemoryCandidate(
                     type="fact",
                     scope=scope,
                     privacy="private",
                     claim={
-                        "subject": fact["subject"],
+                        "subject": subject,
                         "predicate": fact["predicate"],
                         "object": fact["object"],
                         "value": fact["object"],
