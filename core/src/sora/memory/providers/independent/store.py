@@ -722,7 +722,7 @@ class IndependentMemoryStore:
                 if entity_text not in haystack:
                     continue
             needle = query.text.strip()
-            if query_vector is None and needle and needle not in haystack:
+            if not query.entities and query_vector is None and needle and needle not in haystack:
                 query_bigrams = _chinese_bigrams(query_tokens)
                 item_bigrams = _chinese_bigrams(item_tokens)
                 shared = query_bigrams & item_bigrams

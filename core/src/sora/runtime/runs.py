@@ -2765,24 +2765,47 @@ class RunController:
         from sora.memory.scope import AccessContext
 
         is_group = memory_scope.startswith("group:")
+        speaker_name = ""
+        query_text = user_text
+        if is_group:
+            prefix, separator, body = user_text.partition("：")
+            if separator and body.strip():
+                speaker_name = prefix.strip()[:64]
+                query_text = body.strip()
         try:
+            access = AccessContext(
+                scene="group" if is_group else "private",
+                participants=(memory_scope,) if is_group else (),
+            )
+            hits: list[Any] = []
+            if is_group and speaker_name:
+                own_result = await self._memory.recall(
+                    MemoryQuery(
+                        text=query_text,
+                        scope=memory_scope,
+                        budget=3,
+                        entities=(speaker_name,),
+                        access=access,
+                    )
+                )
+                hits.extend(own_result.hits)
             provider_result = await self._memory.recall(
                 MemoryQuery(
-                    text=user_text,
+                    text=query_text,
                     scope=memory_scope if is_group else "private",
                     budget=4,
-                    access=AccessContext(
-                        scene="group" if is_group else "private",
-                        participants=(memory_scope,) if is_group else (),
-                    ),
+                    access=access,
                 )
             )
-            hits = list(provider_result.hits)
+            known = {str(hit.item.get("id")) for hit in hits}
+            hits.extend(
+                hit for hit in provider_result.hits if str(hit.item.get("id")) not in known
+            )
             # 公开知识（world）在群聊与私聊都可用；它走同一套 AccessEngine，
             # 只是 scope 换成 world。
             public_result = await self._memory.recall(
                 MemoryQuery(
-                    text=user_text,
+                    text=query_text,
                     scope="world",
                     budget=4,
                     access=AccessContext(scene="group" if is_group else "private"),
