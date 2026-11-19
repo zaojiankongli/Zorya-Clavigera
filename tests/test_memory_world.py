@@ -88,3 +88,30 @@ def test_private_scene_reads_public_knowledge_only() -> None:
         ).decision
         == "deny"
     )
+
+@pytest.mark.asyncio
+async def test_private_shared_knowledge_stays_out_of_groups(setup) -> None:
+    engine, provider = setup
+    world = WorldLearningStore(engine)
+    await world.add_claim(claim="曼波是曼波鱼", source_kind="private_share")
+    assert await sync_world_claims(provider, await world.active_claims()) == 1
+
+    private_result = await provider.recall(
+        MemoryQuery(
+            text="曼波",
+            scope="world",
+            budget=4,
+            access=AccessContext(scene="private"),
+        )
+    )
+    assert any("曼波是曼波鱼" in hit.item["narrative"] for hit in private_result.hits)
+
+    group_result = await provider.recall(
+        MemoryQuery(
+            text="曼波",
+            scope="world",
+            budget=4,
+            access=AccessContext(scene="group"),
+        )
+    )
+    assert not any("曼波是曼波鱼" in hit.item["narrative"] for hit in group_result.hits)
