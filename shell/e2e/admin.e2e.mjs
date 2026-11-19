@@ -21,6 +21,9 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const REPO = path.resolve(HERE, "../..");
 const RUN_ROOT = path.join(REPO, "core", "dist", "admin-browser-e2e");
 mkdirSync(RUN_ROOT, { recursive: true });
+// 记忆系统面板的目视证据：读数与列表由这条旅程写入的真实数据渲染。
+const ARTIFACTS = path.join(REPO, "output", "playwright", "admin");
+mkdirSync(ARTIFACTS, { recursive: true });
 // Playwright 在 OS 临时根建目录，这台机器对子进程不可写，先重定向。
 process.env.TEMP = RUN_ROOT;
 process.env.TMP = RUN_ROOT;
@@ -39,6 +42,70 @@ function passed(name, detail) {
 }
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// 管理端记忆面板的读数要与 Core 的同一份应答对齐，所以这条旅程自己开一条管理端
+// WS：先经真实 IPC 写入几条记忆，再用同一条命令读回期望值，最后与页面逐项比对。
+// 页面读的是真实的独立记忆库，没有替身。
+function makeAdminRequestId(counter) {
+  return "00000000-0000-4000-8000-" + String(counter).padStart(12, "0");
+}
+
+async function openAdminSocket(base) {
+  const session = await fetch(base + "/admin/session").then((response) => response.json());
+  const socket = new WebSocket(base.replace(/^http/, "ws") + "/ws");
+  const pending = new Map();
+  let counter = 0;
+
+  await new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("管理端 WS 打开超时")), 15000);
+    socket.addEventListener("open", () => { clearTimeout(timer); resolve(); }, { once: true });
+    socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("管理端 WS 打开失败")); }, { once: true });
+  });
+
+  socket.addEventListener("message", (event) => {
+    const message = JSON.parse(String(event.data));
+    const entry = message.reply_to ? pending.get(message.reply_to) : undefined;
+    if (!entry) return;
+    pending.delete(message.reply_to);
+    clearTimeout(entry.timer);
+    if (message.type === "error") {
+      entry.reject(new Error("Core 拒绝 " + entry.type + "：" + (message.payload?.code ?? "") + " " + (message.payload?.message ?? "")));
+      return;
+    }
+    entry.resolve(message.payload ?? {});
+  });
+
+  const authed = new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("管理端 WS 鉴权超时")), 15000);
+    function onMessage(event) {
+      const message = JSON.parse(String(event.data));
+      if (message.type !== "hello.ack") return;
+      clearTimeout(timer);
+      socket.removeEventListener("message", onMessage);
+      resolve();
+    }
+    socket.addEventListener("message", onMessage);
+  });
+  socket.send(JSON.stringify({ v: 1, revision: 0, type: "auth", payload: { token: session.token } }));
+  await authed;
+
+  function request(type, payload = {}) {
+    counter += 1;
+    const id = makeAdminRequestId(counter);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error("Core 应答超时：" + type));
+      }, 20000);
+      pending.set(id, { resolve, reject, timer, type });
+      socket.send(JSON.stringify({ v: 1, revision: 0, id, type, payload }));
+    });
+  }
+
+  return { request, close: () => socket.close() };
+}
+
+let adminSocket = null;
 
 let browser;
 try {
@@ -72,6 +139,8 @@ try {
   await healthBlock.filter({ hasText: "版本" }).waitFor({ timeout: 20000 });
   const overviewText = await healthBlock.innerText();
   assert.match(overviewText, /0\.1\.1|版本/);
+  // 两块读数各自异步到达：等自主状态的卡片本身出现，别把渲染时延当成缺陷。
+  await page.locator("[data-admin-overview-autonomy] [data-admin-status-card]").first().waitFor({ timeout: 30000 });
   const statusCards = await page.locator("[data-admin-status-card]").count();
   assert.ok(statusCards >= 6, "六张自主状态卡片应渲染");
   passed("概览页真实数据", "版本=" + overviewText.replace(/\s+/g, " ").slice(0, 60) + " 状态卡片=" + statusCards);
@@ -168,7 +237,191 @@ try {
   }
   passed("自主页渲染桌面动作与观众池读数", "两个钩子都在");
 
+  // 记忆系统面板：先用真实 IPC 写入几条记忆（同一句话先后两个值会留下一条冲突），
+  // 再把同一条 WS 读到的 memory.provider_status / autonomy.status 作为页面数值的
+  // 对照。页面读的是真实独立记忆库。
+  adminSocket = await openAdminSocket(BASE);
+  const memorySeed = [
+    { type: "fact", scope: "private", privacy: "private", claim: { subject: "阿策", predicate: "喜欢", object: "咖啡", value: "咖啡" }, narrative: "阿策喜欢咖啡。", source: "admin-e2e", confidence: 0.8 },
+    { type: "fact", scope: "private", privacy: "private", claim: { subject: "阿策", predicate: "喜欢", object: "咖啡", value: "拿铁" }, narrative: "阿策喜欢拿铁。", source: "admin-e2e", confidence: 0.9 },
+    // 置信度取 1.0：检索会提升命中条目的置信度，取上限后详情里的百分比才是稳定值。
+    { type: "fact", scope: "private", privacy: "private", claim: { subject: "阿策", predicate: "喜欢", object: "音乐", value: "音乐" }, narrative: "阿策喜欢音乐。", source: "admin-e2e", confidence: 1.0 },
+    { type: "relationship", scope: "private", privacy: "private", claim: { subject: "阿策", predicate: "close", object: "小林", value: "小林" }, narrative: "阿策和小林关系很好。", source: "admin-e2e", confidence: 0.8 },
+    { type: "episode", scope: "private", privacy: "private", claim: { subject: "private", predicate: "episode", object: "傍晚一起散步", value: "傍晚一起散步" }, narrative: "傍晚一起散步。", source: "admin-e2e", confidence: 0.8 },
+    { type: "fact", scope: "group:e2e-room", privacy: "private", claim: { subject: "群友", predicate: "喜欢", object: "钓鱼", value: "钓鱼" }, narrative: "群友喜欢钓鱼。", source: "admin-e2e", confidence: 0.8 },
+  ];
+  const importReceipt = await adminSocket.request("memory.import", { records: memorySeed });
+  assert.equal(importReceipt.imported, memorySeed.length, "每条种子记忆都应写入独立记忆库");
+  const seededStatus = await adminSocket.request("memory.provider_status");
+  const seededAutonomy = await adminSocket.request("autonomy.status");
+  const seededInsights = await adminSocket.request("memory.insights", { limit: 20 });
+  const seededSuppressions = await adminSocket.request("memory.suppressions", { action: "list" });
+  assert.ok(seededStatus.items >= 1, "独立记忆库应有活动条目");
+  assert.ok(seededStatus.by_scope.private >= 1, "私聊作用域应有条目: " + JSON.stringify(seededStatus.by_scope));
+  assert.ok(seededAutonomy.memory, "autonomy.status 应带 memory 读数");
+  console.log("SEEDED_MEMORY " + JSON.stringify({ items: seededStatus.items, by_scope: seededStatus.by_scope, by_type: seededAutonomy.memory.by_type }));
+
   await page.locator('[data-admin-nav-item="memory"]').click();
+  const memorySystem = page.locator("[data-memory-system]");
+  await memorySystem.waitFor({ timeout: 20000 });
+  const providerName = page.locator("[data-memory-provider-name]");
+  await providerName.waitFor({ timeout: 20000 });
+  const providerText = (await providerName.innerText()).trim();
+  assert.equal(providerText, seededStatus.provider, "provider 卡片应显示 memory.provider_status 的 provider");
+  assert.equal(
+    await page.locator("[data-memory-provider] [data-memory-health]").getAttribute("data-memory-health"),
+    seededStatus.healthy ? "healthy" : "unhealthy",
+    "健康徽章应来自 memory.provider_status 的 healthy",
+  );
+  const itemsCard = page.locator('[data-admin-status="items"] .status-card-scalar');
+  await itemsCard.waitFor({ timeout: 20000 });
+  assert.equal((await itemsCard.innerText()).trim(), String(seededStatus.items), "条目卡片应等于 provider_status.items");
+  assert.equal((await page.locator('[data-admin-status="events"] .status-card-scalar').innerText()).trim(), String(seededStatus.events), "事件卡片应等于 provider_status.events");
+  passed("记忆 provider 卡片来自 memory.provider_status", "provider=" + providerText + " items=" + seededStatus.items + " events=" + seededStatus.events);
+
+  const privateScopeRow = page.locator('[data-memory-scope-distribution] [data-scope="private"]');
+  await privateScopeRow.waitFor({ timeout: 20000 });
+  assert.equal(
+    await privateScopeRow.locator("[data-count]").getAttribute("data-count"),
+    String(seededStatus.by_scope.private),
+    "作用域分布应等于 provider_status.by_scope",
+  );
+  const factTypeRow = page.locator('[data-memory-type-distribution] [data-type="fact"] [data-count]');
+  await factTypeRow.waitFor({ timeout: 20000 });
+  assert.equal(
+    await factTypeRow.getAttribute("data-count"),
+    String(seededAutonomy.memory.by_type.fact),
+    "类型分布应等于 autonomy.status.memory.by_type",
+  );
+  assert.ok((await page.locator("[data-memory-policy]").innerText()).includes(seededStatus.policy.version), "策略快照应显示 Core 的版本号");
+  assert.match(await page.locator("[data-memory-invariants]").innerText(), /没有发现不变量违反/, "不变量检查应显示 Core 的空违反清单");
+  passed("作用域/类型分布、策略与不变量来自 Core 应答", "private=" + seededStatus.by_scope.private + " fact=" + seededAutonomy.memory.by_type.fact);
+
+  // 默认作用域是私聊：列表条数与 provider_status 的 private 计数一致。
+  await page.waitForFunction((expected) => {
+    const line = document.querySelector("[data-memory-search-count]");
+    return line !== null && line.textContent.includes("显示 " + expected + " 条");
+  }, seededStatus.by_scope.private);
+  assert.equal(await page.locator("[data-memory-hit]").count(), seededStatus.by_scope.private, "私聊列表应等于 private 作用域的条目数");
+  passed("记忆列表按作用域读回", "private=" + seededStatus.by_scope.private);
+
+  // 切到公开作用域：这次没有写入任何 world 记忆，必须显示空状态而不是旧行。
+  await page.selectOption("[data-memory-scope]", "world");
+  await page.locator("[data-memory-empty]").waitFor({ timeout: 20000 });
+  assert.match(await page.locator("[data-memory-empty]").innerText(), /该作用域还没有记忆/);
+  assert.equal(await page.locator("[data-memory-hit]").count(), 0, "空作用域不应留着上一作用域的行");
+  await page.locator("[data-memory-system]").screenshot({ path: path.join(ARTIFACTS, "memory-world-empty.png") });
+  passed("空作用域显示真实空状态", "world 没有记忆");
+
+  // 群作用域：从 provider_status.by_scope 学到的 group:<id> 出现在选择器里。
+  await page.selectOption("[data-memory-scope]", "group:e2e-room");
+  await page.waitForFunction(() => document.querySelectorAll("[data-memory-hit]").length === 1);
+  assert.match(await page.locator("[data-memory-hit]").innerText(), /群友喜欢钓鱼/);
+  passed("群作用域可按 group:<id> 过滤", "group:e2e-room 命中 1 条");
+
+  await page.selectOption("[data-memory-scope]", "private");
+  await page.waitForFunction((expected) => document.querySelectorAll("[data-memory-hit]").length === expected, seededStatus.by_scope.private);
+  await page.locator("[data-memory-query]").fill("音乐");
+  await page.locator("[data-memory-search-button]").click();
+  await page.waitForFunction(() => {
+    const hits = [...document.querySelectorAll("[data-memory-hit]")];
+    return hits.length === 1 && hits[0].textContent.includes("阿策喜欢音乐");
+  });
+  await page.locator("[data-memory-query]").fill("不存在的关键词");
+  await page.locator("[data-memory-search-button]").click();
+  await page.waitForFunction(() => {
+    const empty = document.querySelector("[data-memory-empty]");
+    return empty !== null && empty.textContent.includes("没有匹配的记忆");
+  });
+  passed("关键词过滤有命中也有真实空结果");
+
+  await page.locator("[data-memory-query]").fill("音乐");
+  await page.locator("[data-memory-search-button]").click();
+  await page.waitForFunction(() => document.querySelectorAll("[data-memory-hit]").length === 1);
+  await page.locator("[data-memory-hit]").click();
+  const memoryDetail = page.locator("[data-memory-detail]");
+  await memoryDetail.waitFor({ timeout: 15000 });
+  assert.match(await memoryDetail.locator("[data-memory-detail-claim]").innerText(), /阿策 · 喜欢 · 音乐/);
+  // 置信度会随每次检索被 Core 提升，所以详情的百分比与列表行里那一份比：
+  // 两处都必须显示 Core 这次的同一个读数，而不是各自算一遍。
+  const rowConfidence = (await page.locator("[data-memory-hit]").innerText()).match(/置信度 (\d+)%/);
+  assert.ok(rowConfidence !== null, "列表行应显示 Core 的置信度百分比");
+  assert.equal(
+    (await memoryDetail.locator("[data-memory-detail-confidence]").innerText()).trim(),
+    rowConfidence[0].replace("置信度 ", ""),
+    "详情的置信度应与列表行一致",
+  );
+  assert.equal((await memoryDetail.locator("[data-memory-detail-strength]").innerText()).trim(), "未返回");
+  assert.equal((await memoryDetail.locator("[data-memory-detail-scope-tags]").innerText()).trim(), "未返回");
+  assert.equal((await memoryDetail.locator("[data-memory-detail-source]").innerText()).trim(), "admin-e2e");
+  await page.locator("[data-memory-system]").screenshot({ path: path.join(ARTIFACTS, "memory-detail.png") });
+  passed("条目详情显示 claim/置信度/来源，缺字段如实写未返回");
+
+  // 遗忘走真实 memory.forget：列表与 provider_status 都要跟着变。
+  await memoryDetail.locator("[data-memory-forget-arm]").click();
+  await memoryDetail.locator("[data-memory-forget-confirm]").click();
+  await page.waitForFunction(() => document.querySelectorAll("[data-memory-hit]").length === 0);
+  const afterForget = await adminSocket.request("memory.provider_status");
+  assert.equal(afterForget.items, seededStatus.items - 1, "遗忘一条后活动条目应减一");
+  await page.waitForFunction(
+    (expected) => document.querySelector('[data-admin-status="items"] .status-card-scalar')?.textContent.trim() === String(expected),
+    afterForget.items,
+  );
+  await page.locator("[data-memory-query]").fill("");
+  await page.locator("[data-memory-search-button]").click();
+  await page.waitForFunction((expected) => document.querySelectorAll("[data-memory-hit]").length === expected, afterForget.by_scope.private);
+  passed("管理端遗忘写回 Core 并重读", "items " + seededStatus.items + " -> " + afterForget.items);
+
+  const insightCounts = seededInsights.insights;
+  assert.ok(insightCounts.conflicts.length >= 1, "种子数据应留下一条冲突");
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('[data-memory-insight="conflicts"] .memory-insight-row').length === expected,
+    insightCounts.conflicts.length,
+  );
+  assert.match(await page.locator('[data-memory-insight="conflicts"]').innerText(), /咖啡/);
+  assert.match(await page.locator('[data-memory-insight="conflicts"]').innerText(), /拿铁/);
+  assert.ok(insightCounts.people.length >= 1, "种子数据应留下一个人物");
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('[data-memory-insight="people"] .memory-insight-row').length === expected,
+    insightCounts.people.length,
+  );
+  assert.match(await page.locator('[data-memory-insight="people"]').innerText(), /小林/);
+  assert.ok(insightCounts.quality_metrics.length >= 1, "provider_status 的 stats 应写下质量指标");
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('[data-memory-insight="quality_metrics"] .memory-metric-row').length === expected,
+    insightCounts.quality_metrics.length,
+  );
+  if (insightCounts.shared_events.length === 0) {
+    assert.match(await page.locator('[data-memory-insight="shared_events"]').innerText(), /还没有共同事件/);
+  } else {
+    await page.waitForFunction(
+      (expected) => document.querySelectorAll('[data-memory-insight="shared_events"] .memory-insight-row').length === expected,
+      insightCounts.shared_events.length,
+    );
+  }
+  if (insightCounts.narratives.length === 0) {
+    assert.match(await page.locator('[data-memory-insight="narratives"]').innerText(), /还没有叙事/);
+  } else {
+    await page.waitForFunction(
+      (expected) => document.querySelectorAll('[data-memory-insight="narratives"] .memory-insight-row').length === expected,
+      insightCounts.narratives.length,
+    );
+  }
+  passed(
+    "Insights 与 memory.insights 逐块对齐",
+    "冲突=" + insightCounts.conflicts.length + " 人物=" + insightCounts.people.length + " 指标=" + insightCounts.quality_metrics.length,
+  );
+
+  const suppressionRows = seededSuppressions.suppressions ?? [];
+  assert.equal(await page.locator("[data-memory-suppression]").count(), suppressionRows.length, "抑制列表应与 memory.suppressions 一致");
+  if (suppressionRows.length === 0) {
+    assert.match(await page.locator("[data-memory-suppressions-empty]").innerText(), /没有被抑制的话题/);
+  }
+  await page.locator("[data-memory-system]").screenshot({ path: path.join(ARTIFACTS, "memory-panel.png") });
+  passed("抑制列表显示真实读数", "抑制=" + suppressionRows.length);
+  adminSocket.close();
+  adminSocket = null;
+
   const memoryPanel = page.locator("[data-admin-panel='SettingsPanel']");
   await memoryPanel.waitFor({ timeout: 15000 });
   await memoryPanel.locator("[data-testid='user-facts']").waitFor({ timeout: 15000 });
@@ -306,5 +559,6 @@ try {
 
   console.log("ADMIN_E2E_RESULT " + JSON.stringify(results));
 } finally {
+  if (adminSocket) adminSocket.close();
   if (browser) await browser.close();
 }

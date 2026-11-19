@@ -41,7 +41,7 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
     id: "content",
     label: "她的内容",
     sections: [
-      { id: "memory", label: "数据与记忆", hint: "隐私保险库、容量与备份的读数" },
+      { id: "memory", label: "数据与记忆", hint: "记忆系统读数与检索、隐私保险库、容量与备份" },
       { id: "autonomy", label: "她的自主", hint: "主动开口的三项授权与预算" },
     ],
   },

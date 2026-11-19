@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, onMounted, ref, watch } from "vue";
 import AdminSidebar from "./admin/AdminSidebar.vue";
 import AdminSection from "./admin/AdminSection.vue";
+import AdminMemoryPanel from "./admin/AdminMemoryPanel.vue";
 import AdminOverview from "./admin/AdminOverview.vue";
 import AdminReadonlySummary from "./admin/AdminReadonlySummary.vue";
 import {
@@ -212,6 +213,9 @@ const meta = computed(() => adminSectionMeta(active.value));
           </template>
 
           <template v-else-if="active === 'memory'">
+            <div class="admin-panel-block" data-admin-panel="AdminMemoryPanel">
+              <AdminMemoryPanel :key="'memory-' + panelEpoch" :request="request" :authed="authed" />
+            </div>
             <div class="admin-panel-block" data-admin-panel="VaultPanel">
               <VaultPanel :send="send" :authed="authed" />
             </div>
