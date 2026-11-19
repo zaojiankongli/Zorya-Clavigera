@@ -395,3 +395,8 @@ def test_style_contract_is_falsifiable_by_content(monkeypatch: pytest.MonkeyPatc
         dialogue_eval, "DEFAULT_PERSONA_PROFILE_REGISTRY", _registry_with(retired)
     )
     assert dialogue_eval.persona_style_contract_ok() is False
+
+
+def test_memory_reports_are_banned() -> None:
+    for phrase in ("记下了", "记住了", "学到了", "已记录", "存好了"):
+        assert phrase in BANNED_BOILERPLATE, phrase

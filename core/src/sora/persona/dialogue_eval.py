@@ -57,6 +57,14 @@ BANNED_BOILERPLATE: tuple[str, ...] = (
     #     (docs/persona/diary-samples.md 反面教材):
     "不可或缺",
     "继续陪伴",
+    #   * 报告记忆操作：她学到东西是后台的事，聊天里不播报。
+    "记下了",
+    "记住了",
+    "我记住了",
+    "学到了",
+    "已记录",
+    "存好了",
+    "我记下来",
 )
 #: Emoji, because the ruler says 「不用颜文字」 and an emoji is the same move
 #: with a different glyph. A substring list cannot catch it, so it is a
