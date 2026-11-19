@@ -13,6 +13,7 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal
@@ -273,6 +274,10 @@ def parse_message_event(
                     token = _image_file_token(seg_raw)
                     if token is not None:
                         pending_records.append(token)
+            elif seg_type in {"json", "xml"}:
+                card_url = _share_card_url(data)
+                if card_url is not None:
+                    parts.append(card_url)
             elif seg_type == "at" and kind == "group" and self_id is not None:
                 target = _id(data.get("qq"))
                 if target == self_id or (target or "").lower() == "all":
@@ -301,6 +306,23 @@ def parse_message_event(
         sender_name=_sender_name(sender_raw, kind),
         image_fallbacks=tuple(fallbacks),
     )
+
+
+def _share_card_url(data: Mapping[str, Any]) -> str | None:
+    """从 QQ 分享卡片里取出 B 站视频链接。
+
+    卡片放在 ``json`` 或 ``xml`` 段的 ``data`` 字段里；只认 B 站域名，
+    其它卡片不改变消息形状。
+    """
+
+    try:
+        raw = json.dumps(data, ensure_ascii=False)
+    except (TypeError, ValueError):
+        return None
+    for match in re.findall(r"https?://[^\s\"'<>\\\\]+", raw):
+        if "bilibili.com" in match or "b23.tv" in match:
+            return match[:MAX_ONEBOT_URL_CHARS]
+    return None
 
 
 def _sender_name(sender_raw: Any, kind: str) -> str:
