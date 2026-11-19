@@ -271,6 +271,23 @@ class IndependentMemoryProvider:
     async def queue_forget(self, item_id: str, reason: str = "") -> str:
         return await self._require().queue_forget(item_id, reason)
 
+    async def remember_shared_event(
+        self,
+        *,
+        title: str,
+        summary: str,
+        participants: list[str],
+        scope: str,
+        occurred_at: str | None = None,
+    ) -> str:
+        return await self._require().remember_shared_event(
+            title=title,
+            summary=summary,
+            participants=participants,
+            scope=scope,
+            occurred_at=occurred_at,
+        )
+
     async def person_profile(self, person_id: str) -> dict[str, Any] | None:
         return await self._require().person_profile(person_id)
 

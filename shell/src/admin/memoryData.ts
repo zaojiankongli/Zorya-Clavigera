@@ -146,10 +146,19 @@ export type MemoryPersonPreference = {
   objects: string[];
 };
 
+export type MemoryPersonSharedEvent = {
+  id: string;
+  title: string;
+  summary: string;
+  participantsJson: string;
+  occurredAt: string;
+};
+
 export type MemoryPersonProfile = {
   person: MemoryPerson;
   facts: MemoryPersonFact[];
   preferences: MemoryPersonPreference[];
+  sharedEvents: MemoryPersonSharedEvent[];
   // fact_count 是这次读到的条数；Core 每条档案按记录时间倒序最多取
   // MEMORY_PERSON_FACT_LIMIT 条，所以它不是这个人的事实总数。
   factCount: number | null;
@@ -468,10 +477,23 @@ export function normalizePersonProfile(
       : [];
     preferences.push({ predicate, objects });
   }
+  const sharedEvents: MemoryPersonSharedEvent[] = [];
+  for (const row of asRecordList(value.shared_events)) {
+    const id = asText(row.id);
+    if (id === null || id === "") continue;
+    sharedEvents.push({
+      id,
+      title: asText(row.title) ?? "",
+      summary: asText(row.summary) ?? "",
+      participantsJson: asText(row.participants_json) ?? "",
+      occurredAt: asText(row.occurred_at) ?? "",
+    });
+  }
   return {
     person,
     facts,
     preferences,
+    sharedEvents,
     factCount: asNumber(value.fact_count),
   };
 }

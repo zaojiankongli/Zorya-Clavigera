@@ -213,6 +213,16 @@ function factCountText(profile: MemoryPersonProfile): string {
             </div>
           </dl>
           <p class="memory-person-fact-count" data-memory-person-fact-count>{{ factCountText(personProfile) }}</p>
+          <div v-if="personProfile.sharedEvents.length" class="memory-person-shared" data-memory-person-shared>
+            <p class="memory-person-subhead">共同事件</p>
+            <ul>
+              <li v-for="event in personProfile.sharedEvents" :key="event.id" data-memory-person-shared-event>
+                <span>{{ event.title }}</span>
+                <span class="memory-person-shared-time">{{ formatMemoryTime(event.occurredAt) }}</span>
+                <p v-if="event.summary !== ''">{{ event.summary }}</p>
+              </li>
+            </ul>
+          </div>
           <p
             v-if="personProfile.preferences.length"
             class="memory-person-preferences"
@@ -286,6 +296,11 @@ function factCountText(profile: MemoryPersonProfile): string {
 .memory-person-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
 .memory-person-fact { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: var(--surface); min-width: 0; }
 .memory-person-fact-meta { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: var(--text-2xs); color: var(--faint); overflow-wrap: anywhere; }
+.memory-person-subhead { margin: 0 0 6px; font-size: var(--text-xs); color: var(--muted); }
+.memory-person-shared { margin-bottom: 12px; }
+.memory-person-shared ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; font-size: var(--text-xs); }
+.memory-person-shared li { display: grid; gap: 2px; }
+.memory-person-shared-time { color: var(--muted); }
 .memory-person-preferences { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; font-size: var(--text-xs); color: var(--muted); }
 .memory-person-facts-empty { margin: 0; padding: 16px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-s); text-align: center; font-size: var(--text-sm); color: var(--muted); line-height: 1.8; }
 </style>

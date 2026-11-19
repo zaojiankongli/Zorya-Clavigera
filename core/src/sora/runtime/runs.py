@@ -3449,6 +3449,15 @@ class RunController:
                     payload={"text": memory_text, "speaker": speaker_name},
                 )
             )
+        if memory_scope.startswith("group:") and speaker_name:
+            recorder = getattr(self._memory, "remember_shared_event", None)
+            if recorder is not None:
+                await recorder(
+                    title=f"群里和{speaker_name}聊天",
+                    summary=memory_text[:160],
+                    participants=[speaker_name, "早空"],
+                    scope=memory_scope,
+                )
         if self._world is not None and self._memory_write:
             from sora.cognition.world_learning import (
                 extract_correction_targets,

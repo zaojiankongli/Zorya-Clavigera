@@ -304,6 +304,17 @@ class IndependentMemoryStore:
                     {"scope": person["scope"], "name": person["name"]},
                 )
             ).mappings().all()
+            shared = (
+                await conn.execute(
+                    text(
+                        "SELECT id, title, summary, participants_json, occurred_at "
+                        "FROM memory_shared_events "
+                        "WHERE scope = :scope AND participants_json LIKE :name "
+                        "ORDER BY COALESCE(occurred_at, created_at) DESC LIMIT 20"
+                    ),
+                    {"scope": person["scope"], "name": f'%"{person["name"]}"%'},
+                )
+            ).mappings().all()
         facts = [dict(row) for row in items]
         preferences: dict[str, list[str]] = {}
         for fact in facts:
@@ -321,6 +332,7 @@ class IndependentMemoryStore:
                 {"predicate": key, "objects": values}
                 for key, values in preferences.items()
             ],
+            "shared_events": [dict(row) for row in shared],
         }
 
     async def list_shared_events(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -434,6 +446,44 @@ class IndependentMemoryStore:
                 },
             )
         return person_id
+
+    async def remember_shared_event(
+        self,
+        *,
+        title: str,
+        summary: str,
+        participants: list[str],
+        scope: str,
+        occurred_at: str | None = None,
+    ) -> str:
+        """同一天同一标题只留一条共同事件，后来的内容并进摘要。"""
+
+        day = (occurred_at or _utc_now())[:10]
+        async with self._engine.begin() as conn:
+            existing = (
+                await conn.execute(
+                    text(
+                        "SELECT id, summary FROM memory_shared_events "
+                        "WHERE scope = :scope AND title = :title "
+                        "AND substr(COALESCE(occurred_at, created_at), 1, 10) = :day "
+                        "LIMIT 1"
+                    ),
+                    {"scope": scope, "title": title, "day": day},
+                )
+            ).first()
+            if existing is not None:
+                merged = f"{existing[1]}；{summary}" if existing[1] else summary
+                await conn.execute(
+                    text(
+                        "UPDATE memory_shared_events SET summary = :summary "
+                        "WHERE id = :id"
+                    ),
+                    {"id": str(existing[0]), "summary": merged[-400:]},
+                )
+                return str(existing[0])
+        return await self.record_shared_event(
+            title, summary, participants, scope, occurred_at
+        )
 
     async def record_shared_event(
         self,

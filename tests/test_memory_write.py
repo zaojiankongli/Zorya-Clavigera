@@ -273,3 +273,20 @@ async def test_a_correction_retracts_the_world_claim(setup) -> None:
     )
     await _finish(runs, started)
     assert await runs._world.active_claims() == []
+
+
+@pytest.mark.asyncio
+async def test_group_turns_share_one_daily_event(setup) -> None:
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    for line in ("大橘猫：我喜欢薄荷茶。", "大橘猫：我也喜欢乌龙。"):
+        started = await runs.send(
+            conversation_id=cid, text=line, memory_scope="group:1"
+        )
+        await _finish(runs, started)
+    people = (await provider.insights(limit=10))["people"]
+    person = next(row for row in people if row["name"] == "大橘猫")
+    profile = await provider.person_profile(person["id"])
+    assert profile is not None
+    assert len(profile["shared_events"]) == 1
+    assert "大橘猫" in profile["shared_events"][0]["participants_json"]

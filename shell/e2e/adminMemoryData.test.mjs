@@ -359,6 +359,15 @@ const personProfile = normalizePersonProfile({
     ],
     fact_count: 2,
     preferences: [{ predicate: "likes", objects: ["钓鱼", "露营"] }],
+    shared_events: [
+      {
+        id: "evt-1",
+        title: "群里和小林聊天",
+        summary: "小林说周末去钓鱼。",
+        participants_json: '["小林", "早空"]',
+        occurred_at: "2026-11-18T14:00:00+00:00",
+      },
+    ],
   },
 });
 assert.equal(personProfile?.person.id, "p-1");
@@ -369,6 +378,8 @@ assert.equal(personProfile?.factCount, 2);
 assert.deepEqual(personProfile?.preferences, [
   { predicate: "likes", objects: ["钓鱼", "露营"] },
 ]);
+assert.equal(personProfile?.sharedEvents.length, 1);
+assert.equal(personProfile?.sharedEvents[0].title, "群里和小林聊天");
 assert.equal(personProfile?.facts[0].recordedAt, "2026-11-18T13:00:00+00:00");
 assert.equal(personProfile?.facts[1].confidence, null);
 assert.equal(personFactText(personProfile.facts[0]), "小林喜欢钓鱼。");

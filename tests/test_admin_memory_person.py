@@ -150,3 +150,10 @@ def test_person_profile_shows_preferences() -> None:
     assert "data-memory-person-preferences" in insights
     data = (ADMIN / "memoryData.ts").read_text(encoding="utf-8")
     assert "MemoryPersonPreference" in data
+
+
+def test_person_profile_shows_shared_events() -> None:
+    insights = (ADMIN / "AdminMemoryInsights.vue").read_text(encoding="utf-8")
+    assert "data-memory-person-shared" in insights
+    data = (ADMIN / "memoryData.ts").read_text(encoding="utf-8")
+    assert "MemoryPersonSharedEvent" in data
