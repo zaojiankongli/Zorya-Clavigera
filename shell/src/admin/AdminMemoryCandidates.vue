@@ -33,7 +33,11 @@ const props = defineProps<{
   refresh: () => Promise<void> | void;
   next: () => Promise<void> | void;
   previous: () => Promise<void> | void;
-  review: (id: string, status: MemoryCandidateReviewStatus) => Promise<void> | void;
+  review: (
+    id: string,
+    status: MemoryCandidateReviewStatus,
+    reason?: string,
+  ) => Promise<void> | void;
 }>();
 
 const emit = defineEmits<{
@@ -45,6 +49,7 @@ const STATUS_CHOICES: MemoryCandidateStatus[] = ["candidate", "approved", "rejec
 // 两步确认的两步：先点候选这一行的动作，再点「确认」。
 const armedId = ref<string>("");
 const armedStatus = ref<MemoryCandidateReviewStatus | "">("");
+const reviewReason = ref<string>("");
 
 const armedAction = computed<MemoryCandidateAction | null>(() => {
   if (armedStatus.value === "") return null;
@@ -67,19 +72,22 @@ const hasNext = computed<boolean>(
 function arm(id: string, status: MemoryCandidateReviewStatus): void {
   armedId.value = id;
   armedStatus.value = status;
+  reviewReason.value = "";
 }
 
 function cancel(): void {
   armedId.value = "";
   armedStatus.value = "";
+  reviewReason.value = "";
 }
 
 function confirm(): void {
   const row = armedRow.value;
   const status = armedStatus.value;
   if (row === null || status === "") return;
+  const reason = reviewReason.value.trim();
   cancel();
-  void props.review(row.candidateId, status);
+  void props.review(row.candidateId, status, reason);
 }
 
 function onStatusChange(event: Event): void {
@@ -202,6 +210,14 @@ function speakerText(row: MemoryCandidate): string {
               >
                 {{ reviewingId === row.candidateId ? "正在写回…" : "确认" + (armedAction === null ? "" : armedAction.label) + "？" }}
               </button>
+              <input
+                v-model="reviewReason"
+                type="text"
+                class="memory-candidate-reason"
+                data-memory-candidate-reason-input
+                placeholder="审核理由（可选）"
+                maxlength="120"
+              />
               <button type="button" data-memory-candidate-cancel @click="cancel">取消</button>
             </template>
           </div>
@@ -237,6 +253,7 @@ function speakerText(row: MemoryCandidate): string {
 .memory-candidate-warning { flex: 1 1 100%; margin: 0; padding-top: 6px; border-top: 1px dashed var(--danger-line); font-size: var(--text-xs); color: var(--danger); line-height: 1.7; }
 .memory-candidates-count { margin: 0; font-size: var(--text-xs); color: var(--muted); }
 .memory-candidates-pager { display: flex; align-items: center; gap: 10px; font-size: var(--text-xs); color: var(--muted); }
+.memory-candidate-reason { min-width: 180px; padding: 4px 8px; font: inherit; font-size: var(--text-xs); border: 1px solid var(--line-soft); border-radius: 6px; background: var(--surface); color: inherit; }
 .memory-candidates-empty { margin: 0; padding: 26px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-m); text-align: center; font-size: var(--text-md); color: var(--muted); line-height: 1.8; }
 .memory-stale { font-size: var(--text-xs); }
 .muted { margin: 0; }

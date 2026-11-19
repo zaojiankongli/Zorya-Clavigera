@@ -61,7 +61,11 @@ export interface AdminMemorySystem {
   candidatesRead: Ref<boolean>;
   candidateReviewError: Ref<string>;
   reviewingCandidateId: Ref<string>;
-  reviewCandidate: (id: string, status: MemoryCandidateReviewStatus) => Promise<void>;
+  reviewCandidate: (
+    id: string,
+    status: MemoryCandidateReviewStatus,
+    reason?: string,
+  ) => Promise<void>;
   scopeChoices: Ref<MemoryScopeOption[]>;
   scope: Ref<string>;
   query: Ref<string>;
@@ -413,6 +417,7 @@ export function useAdminMemorySystem(
   async function reviewCandidate(
     id: string,
     status: MemoryCandidateReviewStatus,
+    reason: string = "",
   ): Promise<void> {
     if (reviewingCandidateId.value !== "") return;
     reviewingCandidateId.value = id;
@@ -420,7 +425,11 @@ export function useAdminMemorySystem(
     try {
       // 先问 Core，再重读当前这一档：审核过的候选会离开待审核列表，
       // 页面不抢在答案前面自己改行。
-      await request("memory.review_candidate", { candidate_id: id, status });
+      await request("memory.review_candidate", {
+        candidate_id: id,
+        status,
+        reason: reason.trim(),
+      });
       await refreshCandidates();
     } catch (cause) {
       // 审核失败是这一次点击的结果，与这一档能不能读无关：行留在原地，
@@ -439,11 +448,6 @@ export function useAdminMemorySystem(
 
   watch(scope, () => {
     void runSearch();
-  });
-
-  // 换候选状态同理：切换就是一次新的读取。
-  watch(candidateStatus, () => {
-    void refreshCandidates();
   });
 
   watch(

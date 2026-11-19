@@ -121,3 +121,11 @@ def test_candidates_panel_has_pagination() -> None:
     composable = COMPOSABLE.read_text(encoding="utf-8")
     assert "nextCandidates" in composable
     assert "previousCandidates" in composable
+
+
+def test_review_reason_can_be_typed() -> None:
+    component = CANDIDATES.read_text(encoding="utf-8")
+    assert "data-memory-candidate-reason-input" in component
+    assert "reviewReason" in component
+    composable = COMPOSABLE.read_text(encoding="utf-8")
+    assert "reason: reason.trim()" in composable
