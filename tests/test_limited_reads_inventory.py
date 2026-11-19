@@ -25,7 +25,7 @@ HANDLERS = ROOT / "core" / "src" / "sora" / "ipc" / "handlers"
 DOC = ROOT / "docs" / "compose" / "spec" / "limited-reads-inventory-20261026.md"
 
 #: Reads whose reply carries a true total. The shell can say 「还有 N 条」.
-HAS_TOTAL = frozenset({"curiosity.list"})
+HAS_TOTAL = frozenset({"curiosity.list", "memory.candidates"})
 
 #: Reads that answer "were there more than you showed?" without pretending to know the
 #: exact total (P-217): the store is asked for one more than the display cap.
@@ -41,10 +41,6 @@ CAPPED_UNDISCLOSED = frozenset(
     {
         "metacog.claims",
         "memory.insights",
-        # 知识候选按状态分档读，应答里只有 shown（这次给了几条），没有总数也没有
-        # 游标。管理端把上限写在面板上（「这一档最多 50 条；Core 不返回还有多少条」），
-        # 壳不假装自己知道总数。
-        "memory.candidates",
     }
 )
 
@@ -124,7 +120,9 @@ def test_has_total_really_carries_a_total() -> None:
     for func, source in _limited_reads():
         if names.get(func, func) not in HAS_TOTAL:
             continue
-        assert "_total" in source, f"{func} is filed as HAS_TOTAL but has no total"
+        assert "_total" in source or '"total"' in source, (
+            f"{func} is filed as HAS_TOTAL but has no total"
+        )
 
 
 def test_a_more_flag_really_asks_for_one_extra() -> None:

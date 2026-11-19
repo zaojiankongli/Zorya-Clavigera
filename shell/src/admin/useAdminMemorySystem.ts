@@ -5,6 +5,7 @@ import {
   normalizeCandidates,
   normalizeDistribution,
   normalizeInsights,
+  normalizePersonProfile,
   normalizeProviderStatus,
   normalizeSearchResult,
   normalizeSuppressions,
@@ -16,6 +17,7 @@ import {
   type MemoryDistribution,
   type MemoryHit,
   type MemoryInsights,
+  type MemoryPersonProfile,
   type MemoryProviderStatus,
   type MemoryScopeOption,
   type MemorySearchResult,
@@ -39,6 +41,12 @@ export interface AdminMemorySystem {
   insights: Ref<MemoryInsights | null>;
   insightsLoading: Ref<boolean>;
   insightsError: Ref<string>;
+  personProfile: Ref<MemoryPersonProfile | null>;
+  personLoading: Ref<boolean>;
+  personError: Ref<string>;
+  selectedPersonId: Ref<string>;
+  openPerson: (personId: string) => Promise<void>;
+  closePerson: () => void;
   suppressions: Ref<MemorySuppression[]>;
   suppressionsLoading: Ref<boolean>;
   suppressionsError: Ref<string>;
@@ -111,6 +119,11 @@ export function useAdminMemorySystem(
   const insightsLoading = ref<boolean>(false);
   const insightsError = ref<string>("");
 
+  const personProfile = ref<MemoryPersonProfile | null>(null);
+  const personLoading = ref<boolean>(false);
+  const personError = ref<string>("");
+  const selectedPersonId = ref<string>("");
+
   const suppressions = ref<MemorySuppression[]>([]);
   const suppressionsLoading = ref<boolean>(false);
   const suppressionsError = ref<string>("");
@@ -145,6 +158,7 @@ export function useAdminMemorySystem(
   let statusTicket = 0;
   let distributionTicket = 0;
   let insightsTicket = 0;
+  let personTicket = 0;
   let suppressionsTicket = 0;
   let candidatesTicket = 0;
   let searchTicket = 0;
@@ -218,6 +232,41 @@ export function useAdminMemorySystem(
     } finally {
       if (ticket === insightsTicket) insightsLoading.value = false;
     }
+  }
+
+  // 打开一个人物的档案：这次读只属于这个人，所以切换行时旧档案要真的消失，
+  // 不能让上一个人的事实挂在新名字下面。
+  async function openPerson(personId: string): Promise<void> {
+    if (!authed.value) return;
+    const ticket = ++personTicket;
+    selectedPersonId.value = personId;
+    personProfile.value = null;
+    personError.value = "";
+    personLoading.value = true;
+    try {
+      const payload = await request("memory.person", { person_id: personId });
+      if (ticket !== personTicket) return;
+      const next = normalizePersonProfile(payload);
+      if (next === null) {
+        personError.value = "memory.person 的应答里没有人物档案。";
+      } else {
+        personProfile.value = next;
+      }
+    } catch (cause) {
+      if (ticket !== personTicket) return;
+      personProfile.value = null;
+      personError.value = "人物档案读取失败：" + errorText(cause);
+    } finally {
+      if (ticket === personTicket) personLoading.value = false;
+    }
+  }
+
+  function closePerson(): void {
+    personTicket += 1;
+    selectedPersonId.value = "";
+    personProfile.value = null;
+    personError.value = "";
+    personLoading.value = false;
   }
 
   async function refreshSuppressions(): Promise<void> {
@@ -321,6 +370,11 @@ export function useAdminMemorySystem(
       refreshSuppressions(),
       runSearch(),
     ]);
+    // 档案与洞见里的名单是同一份 Core 数据，刷新读数时一起重读，页面才不留下
+    // 一个已经被改掉的人。
+    if (selectedPersonId.value !== "") {
+      await openPerson(selectedPersonId.value);
+    }
   }
 
   function select(id: string): void {
@@ -411,6 +465,12 @@ export function useAdminMemorySystem(
     insights,
     insightsLoading,
     insightsError,
+    personProfile,
+    personLoading,
+    personError,
+    selectedPersonId,
+    openPerson,
+    closePerson,
     suppressions,
     suppressionsLoading,
     suppressionsError,

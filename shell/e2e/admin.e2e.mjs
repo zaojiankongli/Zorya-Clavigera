@@ -250,6 +250,10 @@ try {
     { type: "relationship", scope: "private", privacy: "private", claim: { subject: "阿策", predicate: "close", object: "小林", value: "小林" }, narrative: "阿策和小林关系很好。", source: "admin-e2e", confidence: 0.8 },
     { type: "episode", scope: "private", privacy: "private", claim: { subject: "private", predicate: "episode", object: "傍晚一起散步", value: "傍晚一起散步" }, narrative: "傍晚一起散步。", source: "admin-e2e", confidence: 0.8 },
     { type: "fact", scope: "group:e2e-room", privacy: "private", claim: { subject: "群友", predicate: "喜欢", object: "钓鱼", value: "钓鱼" }, narrative: "群友喜欢钓鱼。", source: "admin-e2e", confidence: 0.8 },
+    // 人物档案：relationship 记下人物条目；同作用域、主语等于他名字的条目才是
+    // 他名下的事实。老王只有条目没有事实，用来看空事实那一支。
+    { type: "relationship", scope: "private", privacy: "private", claim: { subject: "阿策", predicate: "familiar", object: "老王", value: "老王" }, narrative: "阿策和老王刚认识。", source: "admin-e2e", confidence: 0.7 },
+    { type: "fact", scope: "private", privacy: "private", claim: { subject: "小林", predicate: "喜欢", object: "钓鱼", value: "钓鱼" }, narrative: "小林喜欢钓鱼。", source: "admin-e2e", confidence: 0.7 },
   ];
   const importReceipt = await adminSocket.request("memory.import", { records: memorySeed });
   assert.equal(importReceipt.imported, memorySeed.length, "每条种子记忆都应写入独立记忆库");
@@ -411,6 +415,123 @@ try {
   passed(
     "Insights 与 memory.insights 逐块对齐",
     "冲突=" + insightCounts.conflicts.length + " 人物=" + insightCounts.people.length + " 指标=" + insightCounts.quality_metrics.length,
+  );
+
+  // ---- 人物档案 ------------------------------------------------------------
+  // 人物行可以点开档案：memory.person 读这个人的条目与他在同作用域里说过的事实。
+  // 旅程用同一条管理端 WS 的应答做对照，页面读的是真实 Core 与真实独立记忆库。
+  assert.ok(DATA_ROOT, "ADMIN_DATA_ROOT 必须指向启动 Core 时的根目录，才能核对人物档案");
+  const people = insightCounts.people;
+  const personWithFacts = people.find((row) => row.name === "小林");
+  const personWithoutFacts = people.find((row) => row.name === "老王");
+  assert.ok(
+    personWithFacts,
+    "种子数据应留下人物小林: " + JSON.stringify(people.map((row) => row.name)),
+  );
+  assert.ok(personWithoutFacts, "种子数据应留下没有事实的人物老王");
+  const personAnswer = await adminSocket.request("memory.person", { person_id: personWithFacts.id });
+  assert.equal(personAnswer.person.person.name, "小林", "memory.person 应返回同一个人物条目");
+  assert.equal(
+    personAnswer.person.fact_count,
+    personAnswer.person.facts.length,
+    "fact_count 是这次读到的条数",
+  );
+  console.log(
+    "SEEDED_PERSON " +
+      JSON.stringify({
+        name: personAnswer.person.person.name,
+        fact_count: personAnswer.person.fact_count,
+        facts: personAnswer.person.facts.map((row) => row.narrative),
+      }),
+  );
+
+  await page.locator('[data-memory-person-open="' + personWithFacts.id + '"]').click();
+  const personProfilePanel = page.locator("[data-memory-person-profile]");
+  await personProfilePanel.waitFor({ timeout: 20000 });
+  await page.waitForFunction(
+    (expected) => {
+      const node = document.querySelector("[data-memory-person-fact-count]");
+      return node !== null && node.textContent.includes("这次读到 " + expected + " 条事实");
+    },
+    personAnswer.person.fact_count,
+  );
+  const personText = await personProfilePanel.innerText();
+  for (const expectedText of [
+    "小林",
+    personAnswer.person.person.relation,
+    "私聊",
+    personAnswer.person.person.notes,
+  ]) {
+    assert.ok(personText.includes(expectedText), "档案缺少「" + expectedText + "」: " + personText);
+  }
+  assert.match(personText, /创建/, "档案应显示创建时间");
+  assert.equal(
+    await page.locator("[data-memory-person-fact]").count(),
+    personAnswer.person.facts.length,
+    "档案里的事实行数应等于 memory.person 的 facts",
+  );
+  // 置信度会随检索被 Core 提升，所以与点击之后同一条 memory.person 的应答比，
+  // 不拿种子里的 0.7 当期望值。页面读与这次读之间没有任何检索或导入。
+  const confirmAnswer = await adminSocket.request("memory.person", { person_id: personWithFacts.id });
+  const expectedFact = confirmAnswer.person.facts[0];
+  assert.equal(
+    confirmAnswer.person.fact_count,
+    personAnswer.person.fact_count,
+    "档案读取不应改动人物名下的事实条数",
+  );
+  const expectedConfidence = Math.round(expectedFact.confidence * 100) + "%";
+  const firstFact = page.locator("[data-memory-person-fact]").first();
+  const firstFactText = await firstFact.innerText();
+  assert.ok(firstFactText.includes("小林喜欢钓鱼"), "事实行应显示叙述: " + firstFactText);
+  assert.ok(firstFactText.includes("事实"), "事实行应显示类型文案: " + firstFactText);
+  assert.ok(
+    firstFactText.includes(expectedConfidence),
+    "事实行应显示 Core 的置信度 " + expectedConfidence + ": " + firstFactText,
+  );
+  assert.match(firstFactText, /记录 \d{4}/, "事实行应显示记录时间: " + firstFactText);
+  await personProfilePanel.screenshot({ path: path.join(ARTIFACTS, "memory-person.png") });
+  passed(
+    "人物档案显示条目与他说过的事实",
+    "小林 " + personAnswer.person.fact_count + " 条事实",
+  );
+
+  // 没有事实的人物是空事实，不是读取失败。
+  await page.locator('[data-memory-person-open="' + personWithoutFacts.id + '"]').click();
+  const emptyFacts = page.locator("[data-memory-person-facts-empty]");
+  await emptyFacts.waitFor({ timeout: 20000 });
+  assert.match(await emptyFacts.innerText(), /这个人物名下还没有可读的事实/);
+  await personProfilePanel.screenshot({ path: path.join(ARTIFACTS, "memory-person-empty.png") });
+  passed("没有事实的人物显示真实空事实", "老王 0 条事实");
+
+  // 读取失败：另一处把这条人物删掉，再点开档案，Core 回 not_found。
+  await page.locator("[data-memory-person-close]").click();
+  await page.waitForFunction(() => document.querySelector("[data-memory-person-profile]") === null);
+  const personDb = new DatabaseSync(path.join(DATA_ROOT, "data", "memory-independent.db"));
+  try {
+    personDb.exec("PRAGMA busy_timeout=5000");
+    personDb.prepare("DELETE FROM memory_people WHERE id = ?").run(personWithoutFacts.id);
+  } finally {
+    personDb.close();
+  }
+  await page.locator('[data-memory-person-open="' + personWithoutFacts.id + '"]').click();
+  const personError = page.locator("[data-memory-person-error]");
+  await personError.waitFor({ timeout: 20000 });
+  const personErrorText = await personError.innerText();
+  assert.match(personErrorText, /人物档案读取失败/);
+  assert.match(personErrorText, /not_found|person/, "错误行应带上 Core 的拒绝理由: " + personErrorText);
+  await personProfilePanel.screenshot({ path: path.join(ARTIFACTS, "memory-person-error.png") });
+  passed("人物档案读取失败显示 Core 的拒绝", personErrorText.replace(/\s+/g, " ").slice(0, 120));
+
+  // 收起档案并重读洞见：被删掉的人物不再出现在名单里。
+  await page.locator("[data-memory-person-close]").click();
+  await page.locator("[data-memory-insights-refresh]").click();
+  await page.waitForFunction(
+    (expected) => document.querySelectorAll('[data-memory-insight="people"] .memory-insight-row').length === expected,
+    insightCounts.people.length - 1,
+  );
+  passed(
+    "洞见重读后名单不再包含被删掉的人物",
+    "人物 " + insightCounts.people.length + " -> " + (insightCounts.people.length - 1),
   );
 
   const suppressionRows = seededSuppressions.suppressions ?? [];

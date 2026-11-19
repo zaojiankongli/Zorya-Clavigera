@@ -23,7 +23,7 @@ P-152 / P-153 / P-154），每一片都是**先发现、再补**。可是**发�
 | NO_UI_MODEL_FACING | 模型或运行时自己发起的写：人没有理由直接点 | 13 |
 | NO_UI_BY_CONVERSATION | 通过**对话**声明的：Core 从聊天里读，没有按钮也不需要按钮 | 1 |
 
-**总共：登记命令 189 条 · 壳里引用 149 条 · 故意没有界面：40 条 · 没有入口的能力：0 条。**
+**总共：登记命令 190 条 · 壳里引用 150 条 · 故意没有界面：40 条 · 没有入口的能力：0 条。**
 
 2026-11-18：记忆 provider 切片新增 `memory.provider_status`、`memory.suppressions` 与
 `memory.insights`（诊断读，归 NO_UI_MAINTENANCE）、`memory.import`（运行时迁移写，归 NO_UI_MODEL_FACING）。

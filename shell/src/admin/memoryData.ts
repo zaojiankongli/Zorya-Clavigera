@@ -129,6 +129,28 @@ export type MemoryInsights = {
   qualityMetrics: MemoryQualityMetric[];
 };
 
+// 一个人物名下的一条事实：Core 从同作用域、主语是这个人物名字的记忆条目里读。
+export type MemoryPersonFact = {
+  id: string;
+  type: string;
+  narrative: string;
+  subject: string;
+  predicate: string;
+  object: string;
+  confidence: number | null;
+  recordedAt: string;
+};
+
+export type MemoryPersonProfile = {
+  person: MemoryPerson;
+  facts: MemoryPersonFact[];
+  // fact_count 是这次读到的条数；Core 每条档案按记录时间倒序最多取
+  // MEMORY_PERSON_FACT_LIMIT 条，所以它不是这个人的事实总数。
+  factCount: number | null;
+};
+
+export const MEMORY_PERSON_FACT_LIMIT = 40;
+
 export type MemorySuppression = {
   id: string;
   topic: string;
@@ -324,6 +346,21 @@ function decodeList(value: unknown): { values: string[]; raw: string } {
   };
 }
 
+// 人物条目的读法：没有 id 的行读不成一个人物，直接丢掉。
+function normalizePerson(value: unknown): MemoryPerson | null {
+  if (!isRecord(value)) return null;
+  const id = asText(value.id);
+  if (id === null || id === "") return null;
+  return {
+    id,
+    name: asText(value.name) ?? "",
+    relation: asText(value.relation) ?? "",
+    scope: asText(value.scope) ?? "",
+    notes: asText(value.notes) ?? "",
+    createdAt: asText(value.created_at) ?? "",
+  };
+}
+
 export function normalizeInsights(payload: Record<string, unknown>): MemoryInsights | null {
   const value = payload.insights;
   if (!isRecord(value)) return null;
@@ -340,19 +377,9 @@ export function normalizeInsights(payload: Record<string, unknown>): MemoryInsig
       createdAt: asText(row.created_at) ?? "",
     });
   }
-  const people: MemoryPerson[] = [];
-  for (const row of asRecordList(value.people)) {
-    const id = asText(row.id);
-    if (id === null || id === "") continue;
-    people.push({
-      id,
-      name: asText(row.name) ?? "",
-      relation: asText(row.relation) ?? "",
-      scope: asText(row.scope) ?? "",
-      notes: asText(row.notes) ?? "",
-      createdAt: asText(row.created_at) ?? "",
-    });
-  }
+  const people: MemoryPerson[] = asRecordList(value.people)
+    .map(normalizePerson)
+    .filter((person): person is MemoryPerson => person !== null);
   const sharedEvents: MemorySharedEvent[] = [];
   for (const row of asRecordList(value.shared_events)) {
     const id = asText(row.id);
@@ -395,6 +422,33 @@ export function normalizeInsights(payload: Record<string, unknown>): MemoryInsig
     });
   }
   return { conflicts, people, sharedEvents, narratives, qualityMetrics };
+}
+
+// memory.person 的应答：payload.person 下是人物条目、他名下的事实与这次读到的条数。
+// 没有人物条目就返回 null —— 这是「没读到」，不是「一个人物都没有」。
+export function normalizePersonProfile(
+  payload: Record<string, unknown>,
+): MemoryPersonProfile | null {
+  const value = payload.person;
+  if (!isRecord(value)) return null;
+  const person = normalizePerson(value.person);
+  if (person === null) return null;
+  const facts: MemoryPersonFact[] = [];
+  for (const row of asRecordList(value.facts)) {
+    const id = asText(row.id);
+    if (id === null || id === "") continue;
+    facts.push({
+      id,
+      type: asText(row.type) ?? "",
+      narrative: asText(row.narrative) ?? "",
+      subject: asText(row.subject) ?? "",
+      predicate: asText(row.predicate) ?? "",
+      object: asText(row.object) ?? "",
+      confidence: asNumber(row.confidence),
+      recordedAt: asText(row.recorded_at) ?? "",
+    });
+  }
+  return { person, facts, factCount: asNumber(value.fact_count) };
 }
 
 export function normalizeSuppressions(payload: Record<string, unknown>): MemorySuppression[] {
@@ -578,8 +632,15 @@ export function scopeOptions(byScope: MemoryScopeCount[], active: string): Memor
   return options;
 }
 
-export function claimText(hit: MemoryHit): string {
-  return [hit.subject, hit.predicate, hit.object].filter((part) => part !== "").join(" · ");
+export function claimText(claim: { subject: string; predicate: string; object: string }): string {
+  return [claim.subject, claim.predicate, claim.object].filter((part) => part !== "").join(" · ");
+}
+
+// 事实行优先显示叙述；Core 没给叙述时退回陈述三段，两者都没有就如实说没有。
+export function personFactText(fact: MemoryPersonFact): string {
+  if (fact.narrative !== "") return fact.narrative;
+  const claim = claimText(fact);
+  return claim === "" ? "（这条事实没有叙述）" : claim;
 }
 
 export function formatConfidence(value: number | null): string {

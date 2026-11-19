@@ -9,6 +9,7 @@ import assert from "node:assert/strict";
 
 import {
   MEMORY_CANDIDATE_ACTIONS,
+  MEMORY_PERSON_FACT_LIMIT,
   candidateReasonLabel,
   candidateSourceLabel,
   candidateStatusLabel,
@@ -22,9 +23,11 @@ import {
   normalizeCandidates,
   normalizeDistribution,
   normalizeInsights,
+  normalizePersonProfile,
   normalizeProviderStatus,
   normalizeSearchResult,
   normalizeSuppressions,
+  personFactText,
   scopeLabel,
   scopeOptions,
   scopeTagSummary,
@@ -316,6 +319,74 @@ assert.equal(candidates.candidates[1].speakerName, "");
 const emptyCandidates = normalizeCandidates({});
 assert.deepEqual(emptyCandidates.candidates, []);
 assert.equal(emptyCandidates.shown, 0);
+
+// ---- memory.person ----------------------------------------------------------
+
+// 形状照抄 IndependentMemoryStore.person_profile：payload.person 下是人物条目、
+// 同作用域里主语等于他名字的事实与这次读到的条数。没有人物条目的应答读成 null。
+const personProfile = normalizePersonProfile({
+  person: {
+    person: {
+      id: "p-1",
+      name: "小林",
+      relation: "close",
+      scope: "private",
+      notes: "阿策和小林关系很好。",
+      created_at: "2026-11-18T12:00:00+00:00",
+    },
+    facts: [
+      {
+        id: "fact-1",
+        type: "fact",
+        narrative: "小林喜欢钓鱼。",
+        subject: "小林",
+        predicate: "喜欢",
+        object: "钓鱼",
+        confidence: 0.7,
+        recorded_at: "2026-11-18T13:00:00+00:00",
+      },
+      {
+        id: "fact-2",
+        type: "relationship",
+        narrative: "",
+        subject: "小林",
+        predicate: "认识",
+        object: "阿策",
+        confidence: null,
+        recorded_at: "",
+      },
+      { subject: "缺 id 的事实被丢弃", type: "fact", narrative: "不会显示" },
+    ],
+    fact_count: 2,
+  },
+});
+assert.equal(personProfile?.person.id, "p-1");
+assert.equal(personProfile?.person.name, "小林");
+assert.equal(personProfile?.person.relation, "close");
+assert.equal(personProfile?.facts.length, 2, "没有 id 的事实读不成一行");
+assert.equal(personProfile?.factCount, 2);
+assert.equal(personProfile?.facts[0].recordedAt, "2026-11-18T13:00:00+00:00");
+assert.equal(personProfile?.facts[1].confidence, null);
+assert.equal(personFactText(personProfile.facts[0]), "小林喜欢钓鱼。");
+assert.equal(
+  personFactText(personProfile.facts[1]),
+  "小林 · 认识 · 阿策",
+  "没有叙述时退回陈述三段",
+);
+
+const bareProfile = normalizePersonProfile({ person: { person: { id: "p-2" }, facts: [] } });
+assert.equal(bareProfile?.person.name, "");
+assert.equal(bareProfile?.factCount, null, "应答没有 fact_count 时读成 null，不推一个数字");
+assert.deepEqual(bareProfile?.facts, []);
+
+assert.equal(normalizePersonProfile({}), null, "没有 person 字段是没读到，不是零个人物");
+assert.equal(
+  normalizePersonProfile({ person: { person: { name: "缺 id" }, facts: [] } }),
+  null,
+  "没有 id 的人物条目读不成档案",
+);
+assert.equal(normalizePersonProfile({ person: 7 }), null);
+assert.equal(MEMORY_PERSON_FACT_LIMIT, 40, "Core 每条档案最多取 40 条事实");
 
 // ---- 文案与选择器 -----------------------------------------------------------
 

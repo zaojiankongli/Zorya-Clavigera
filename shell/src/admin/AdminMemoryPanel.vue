@@ -26,6 +26,12 @@ const {
   insights,
   insightsLoading,
   insightsError,
+  personProfile,
+  personLoading,
+  personError,
+  selectedPersonId,
+  openPerson,
+  closePerson,
   suppressions,
   suppressionsLoading,
   suppressionsError,
@@ -133,6 +139,12 @@ const anyLoading = computed<boolean>(
       :loading="insightsLoading"
       :error="insightsError"
       :refresh="refreshInsights"
+      :person-profile="personProfile"
+      :person-loading="personLoading"
+      :person-error="personError"
+      :selected-person-id="selectedPersonId"
+      :open-person="openPerson"
+      :close-person="closePerson"
     />
 
     <AdminMemoryCandidates
