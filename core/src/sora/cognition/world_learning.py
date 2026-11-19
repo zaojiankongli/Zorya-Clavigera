@@ -316,6 +316,46 @@ class WorldLearningStore:
     async def pending_candidate_count(self) -> int:
         return await self.count_candidates(status="candidate")
 
+    async def promote_corroborated_candidates(self, *, min_sources: int = 2) -> list[str]:
+        """多个独立来源说过同一条候选时自动通过，少一条就继续等审核。"""
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT claim, count(DISTINCT COALESCE(NULLIF(speaker_name, ''), "
+                        "source_ref)) AS sources FROM knowledge_candidates "
+                        "WHERE status = 'candidate' GROUP BY claim "
+                        "HAVING sources >= :min_sources"
+                    ),
+                    {"min_sources": max(2, min_sources)},
+                )
+            ).all()
+        approved: list[str] = []
+        for claim, _sources in rows:
+            async with self._engine.connect() as conn:
+                ids = (
+                    await conn.execute(
+                        text(
+                            "SELECT candidate_id FROM knowledge_candidates "
+                            "WHERE status = 'candidate' AND claim = :claim"
+                        ),
+                        {"claim": str(claim)},
+                    )
+                ).all()
+            for index, (candidate_id,) in enumerate(ids):
+                if index == 0:
+                    result = await self.review_candidate(
+                        str(candidate_id), status="approved", reason="corroborated"
+                    )
+                    if result is not None:
+                        approved.append(str(candidate_id))
+                else:
+                    await self.review_candidate(
+                        str(candidate_id), status="rejected", reason="duplicate"
+                    )
+        return approved
+
     async def expire_stale_candidates(self, *, days: int = 30) -> int:
         """超过期限仍未审核的候选自动过期，不留在待审列表里。"""
 

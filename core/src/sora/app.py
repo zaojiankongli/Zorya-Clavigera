@@ -1750,6 +1750,7 @@ async def assemble_runtime(
                 memory_provider, await world.active_claims()
             ),
             "stale_candidates": await world.expire_stale_candidates(),
+            "corroborated": len(await world.promote_corroborated_candidates()),
         }
 
     _memory_jobs.register("memory.decay", 21600, _memory_decay_job)

@@ -88,3 +88,33 @@ async def test_stale_candidates_expire(engine) -> None:
     assert await w.expire_stale_candidates(days=30) == 1
     assert await w.pending_candidate_count() == 0
     assert await w.active_claims() == []
+
+
+async def test_corroborated_candidates_are_approved(engine) -> None:
+    w = WorldLearningStore(engine)
+    for speaker in ("大橘猫", "早见空里"):
+        await w.add_candidate(
+            claim="曼波是曼波鱼",
+            evidence="曼波是曼波鱼",
+            source_kind="chat_teaching",
+            speaker_name=speaker,
+            visibility="group",
+        )
+    assert await w.active_claims() == []
+    approved = await w.promote_corroborated_candidates()
+    assert len(approved) == 1
+    assert [claim["claim"] for claim in await w.active_claims()] == ["曼波是曼波鱼"]
+    assert await w.pending_candidate_count() == 0
+
+
+async def test_a_single_source_candidate_waits(engine) -> None:
+    w = WorldLearningStore(engine)
+    await w.add_candidate(
+        claim="曼波是曼波鱼",
+        evidence="曼波是曼波鱼",
+        source_kind="chat_teaching",
+        speaker_name="大橘猫",
+        visibility="group",
+    )
+    assert await w.promote_corroborated_candidates() == []
+    assert await w.pending_candidate_count() == 1
