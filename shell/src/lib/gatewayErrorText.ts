@@ -66,6 +66,7 @@ export const GATEWAY_ERROR_TEXT: Record<string, string> = {
   not_found: "平台上没有找到这条消息对应的会话",
   reply_too_large: "回复内容超出平台的长度限制",
   reply_unavailable: "这条回复暂时取不到",
+  empty_reply: "这次没有生成出内容",
   run_failed: "这一回合在 Core 里没有跑完",
   send_failed: "消息没有发出去",
   shared_shell_token: "网关令牌与壳的令牌相同，出于安全被拒绝",

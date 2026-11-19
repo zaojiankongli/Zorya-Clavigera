@@ -183,9 +183,14 @@ def verify_migration_package(package_dir: Path, token: str) -> dict[str, Any]:
             errors.append(f"hash mismatch: {rel}")
     state_db = package_dir / PACKAGE_STATE_DB
     if state_db.exists() and manifest.get("state_root_hash"):
-        actual_root = digest_db_file(state_db)
-        if actual_root != manifest.get("state_root_hash"):
-            errors.append("state root hash mismatch")
+        # 被改坏的包可能连 schema 都读不出来：这同样是拒绝的理由，不是异常。
+        try:
+            actual_root = digest_db_file(state_db)
+        except sqlite3.DatabaseError:
+            errors.append("state root hash unreadable")
+        else:
+            if actual_root != manifest.get("state_root_hash"):
+                errors.append("state root hash mismatch")
     return {
         "ok": not errors,
         "errors": errors,

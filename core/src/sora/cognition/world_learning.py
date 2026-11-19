@@ -113,6 +113,14 @@ class WorldLearningStore:
     def __init__(self, engine: AsyncEngine) -> None:
         self._engine = engine
 
+    async def ensure_schema(self) -> None:
+        """知识候选表的 store 入口；迁移轨道与这里共用同一份建表语句。"""
+
+        from sora.store.db import ensure_knowledge_candidate_tables
+
+        async with self._engine.begin() as conn:
+            await ensure_knowledge_candidate_tables(conn)
+
     async def add_interest(self, topic: str) -> dict[str, Any]:
         async with self._engine.begin() as conn:
             return await add_interest_on(conn, topic)

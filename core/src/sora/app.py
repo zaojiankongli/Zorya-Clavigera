@@ -870,6 +870,7 @@ async def assemble_runtime(
     culture = SharedCultureStore(engine)
     inner = InnerLifeStore(engine)
     world = WorldLearningStore(engine)
+    await world.ensure_schema()
     skills = SkillGrowthStore(engine)
     # H5 skill files: her operational knowledge lives under the data root,
     # one SKILL.md per skill (data, not code). Deleting a directory

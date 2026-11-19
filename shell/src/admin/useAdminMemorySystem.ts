@@ -95,6 +95,9 @@ export interface AdminMemorySystem {
 
 export const MEMORY_SEARCH_LIMITS: number[] = [10, 20, 50];
 
+//: 记忆洞见的读取上限：Core 侧默认 20，管理端只展示这 20 条。
+export const MEMORY_INSIGHTS_LIMIT = 20;
+
 // 时间过滤由 Core 按 ISO 8601 校验；日期时间选择器给的是本地时间，这里转成带
 // 时区的绝对时刻再发，避免把「本地 10 点」当成 UTC 10 点。
 function toIsoParam(value: string): string | null {
@@ -220,7 +223,9 @@ export function useAdminMemorySystem(
     const ticket = ++insightsTicket;
     insightsLoading.value = true;
     try {
-      const payload = await request("memory.insights", { limit: 20 });
+      const payload = await request("memory.insights", {
+        limit: MEMORY_INSIGHTS_LIMIT,
+      });
       if (ticket !== insightsTicket) return;
       const next = normalizeInsights(payload);
       if (next === null) {
