@@ -1,9 +1,7 @@
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
-import pytest
 import pytest_asyncio
 
 from sora.cognition.world_learning import WorldLearningStore
@@ -53,53 +51,3 @@ def test_extract_world_claims_only_public_statements() -> None:
     assert extract_world_claims("曼波指的是曼波鱼") == ["曼波指的是曼波鱼"]
     assert extract_world_claims("我喜欢咖啡") == []
     assert extract_world_claims("你知道哈基米吗") == []
-
-@pytest.mark.asyncio
-async def test_a_group_turn_writes_a_world_claim(engine) -> None:
-    from sora.application.conversation import ConversationStore
-    from sora.cognition.store import CognitionStore
-    from sora.memory.providers.independent.provider import (
-        IndependentMemoryProvider,
-    )
-    from sora.ports.model import ModelChunk
-    from sora.runtime.runs import RunController
-
-    class Model:
-        profile_id = "configured-test-model"
-        supports_tools = False
-
-        async def stream(self, **kwargs):
-            yield ModelChunk(text="收到。", done=True)
-
-    provider = IndependentMemoryProvider(
-        Path(engine.url.database).with_name("memory.db")
-    )
-    await provider.open()
-
-    async def emit(kind, payload):
-        return None
-
-    runs = RunController(
-        ConversationStore(engine),
-        Model(),
-        emit,
-        cognition=CognitionStore(engine),
-        world=WorldLearningStore(engine),
-        memory=provider,
-        memory_write=True,
-    )
-    try:
-        started = await runs.send(
-            conversation_id=None,
-            text="早见空里：哈基米是猫叫的梗",
-            memory_scope="group:999",
-        )
-        active = runs._active.get(started["run_id"])
-        assert active is not None
-        await asyncio.wait_for(active.task, timeout=10)
-        claims = await WorldLearningStore(engine).active_claims()
-        assert any("哈基米是猫叫的梗" in claim["claim"] for claim in claims)
-    finally:
-        for run_id in list(runs._active):
-            await runs.cancel(run_id)
-        await provider.close()

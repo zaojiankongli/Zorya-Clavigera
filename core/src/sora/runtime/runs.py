@@ -3415,20 +3415,6 @@ class RunController:
                     payload={"text": content},
                 )
             )
-        if (
-            self._world is not None
-            and self._memory_write
-            and memory_scope.startswith("group:")
-        ):
-            from sora.cognition.world_learning import extract_world_claims
-
-            for claim in extract_world_claims(content):
-                await self._world.add_claim(
-                    claim=claim,
-                    source_kind="group",
-                    source_ref=memory_scope,
-                    confidence=0.8,
-                )
         if turn_origin == GROUP_CHATTER_MARKER:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。
