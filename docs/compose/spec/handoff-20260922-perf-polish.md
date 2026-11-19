@@ -5828,7 +5828,7 @@ STALE CLAIMS (1):
 新增 `0054_inner_thought_source`：给 `inner_thoughts` 补一列 `source_step_id`——
 她的半截稿要能被忘掉（P-42），读面得知道它来自哪一步。
 
-当前迁移计划包含 **70 个迁移项**（本节即当前计数的声明处，迁移清单
+当前迁移计划包含 **71 个迁移项**（本节即当前计数的声明处，迁移清单
 以补丁同步进 MIGRATION_IDS + 顺序注册表）。70 migrations in the plan。
 （2026-10-22：0055_diary 把计数从 53 推到 54；补上它的同时，`MIGRATION_IDS`
 与 `_numbered_migrations` **两份声明都要改**——只改后者会让老库拒开，
@@ -5838,7 +5838,7 @@ STALE CLAIMS (1):
 2026-11-12：0065_audience_identity 把计数从 63 推到 64；0066_songs 把计数从 64 推到 65；
 2026-11-18：0067_turn_origin 把计数从 65 推到 66；0068_memory_scope_map 与
 0069_memory_scope_dims 把计数推到 68；0070_memory_suppressions 把计数推到 69；
-2026-11-19：0071_share_learning 把计数推到 70。）
+2026-11-19：0072_retire_group_chat_world 把计数推到 71。）
 
 
 ## 6.123 手写下标读行会随追加列静默错位（2026-10-17）

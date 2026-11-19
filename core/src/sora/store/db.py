@@ -173,6 +173,7 @@ MEMORY_SCOPE_DIMS_MIGRATION_ID = "0069_memory_scope_dims"
 MEMORY_SUPPRESSIONS_MIGRATION_ID = "0070_memory_suppressions"
 #: B站分享学习：用户发来的视频链接与后台学习状态。
 SHARE_LEARNING_MIGRATION_ID = "0071_share_learning"
+RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID = "0072_retire_group_chat_world"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -251,6 +252,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     MEMORY_SCOPE_DIMS_MIGRATION_ID,
     MEMORY_SUPPRESSIONS_MIGRATION_ID,
     SHARE_LEARNING_MIGRATION_ID,
+    RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -754,6 +756,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (MEMORY_SCOPE_DIMS_MIGRATION_ID, _apply_0069_memory_scope_dims),
         (MEMORY_SUPPRESSIONS_MIGRATION_ID, _apply_0070_memory_suppressions),
         (SHARE_LEARNING_MIGRATION_ID, _apply_0071_share_learning),
+        (
+            RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID,
+            _apply_0072_retire_group_chat_world,
+        ),
     )
 
 
@@ -3455,6 +3461,18 @@ async def _apply_0071_share_learning(conn) -> None:  # type: ignore[no-untyped-d
     """B站分享学习：链接登记、取数状态与失败原因。"""
 
     await ensure_share_learning_tables(conn)
+
+
+async def _apply_0072_retire_group_chat_world(conn) -> None:  # type: ignore[no-untyped-def]
+    """退掉把群聊闲聊写成公开知识的旧条目；分享链接的来源是 URL，不受影响。"""
+
+    await conn.execute(
+        text(
+            "UPDATE world_claims SET status = 'expired' "
+            "WHERE source_kind = 'group' AND source_ref LIKE 'group:%' "
+            "AND status = 'active'"
+        )
+    )
 
 
 async def _apply_0069_memory_scope_dims(conn) -> None:  # type: ignore[no-untyped-def]
