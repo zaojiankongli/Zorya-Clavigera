@@ -14,7 +14,7 @@ import httpx
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
-from sora.application.conversation import ConversationStore, MessageStatus
+from sora.application.conversation import ConversationStore
 from sora.cognition.world_learning import WorldLearningStore
 from sora.memory.world_sync import sync_world_claims
 from sora.ports.model import ModelRequestLimits
@@ -837,14 +837,12 @@ class ShareLearningService:
         except ShareLearningError as exc:
             status = "skipped" if exc.skip else "failed"
             await self._mark_finished(task_id, status=status, error=exc.code)
-            await self._reply_failure(row, exc.code)
         except asyncio.CancelledError:
             await self._mark_finished(task_id, status="failed", error="interrupted")
             raise
         except Exception:  # noqa: BLE001 - 一条学习失败不影响进程，但必须留下记录
             logger.warning("share learning task %s crashed", task_id, exc_info=True)
             await self._mark_finished(task_id, status="failed", error="internal_error")
-            await self._reply_failure(row, "internal_error")
         else:
             await self._mark_finished(
                 task_id,
@@ -852,7 +850,6 @@ class ShareLearningService:
                 error=None,
                 claims=len(learned.claims),
             )
-            await self._reply_summary(row, learned)
 
     async def _learn(self, row: dict[str, Any]) -> LearnedVideo:
         if not self._model_available():
@@ -881,17 +878,26 @@ class ShareLearningService:
         if not transcript:
             raise ShareLearningError("transcript_empty")
         claims = await self._summarize(page, transcript)
+        source_kind = str(row["source_kind"])
+        visibility = "private" if source_kind == "private_share" else "public"
         written: list[dict[str, Any]] = []
         try:
             for claim in claims:
-                written.append(
-                    await self._world.add_claim(
-                        claim=claim,
-                        source_kind=str(row["source_kind"]),
-                        source_ref=str(row["source_url"]),
-                        confidence=CLAIM_CONFIDENCE,
-                    )
+                candidate = await self._world.add_candidate(
+                    claim=claim,
+                    evidence=transcript[:600],
+                    source_kind=source_kind,
+                    source_ref=str(row["source_url"]),
+                    conversation_id=str(row["conversation_id"]),
+                    visibility=visibility,
+                    confidence=CLAIM_CONFIDENCE,
+                    reason="shared_video",
                 )
+                approved = await self._world.review_candidate(
+                    str(candidate["candidate_id"]), status="approved"
+                )
+                if approved is not None:
+                    written.append(approved)
         except Exception as exc:  # noqa: BLE001 - 写入失败要进记录，不能静默
             raise ShareLearningError("store_error") from exc
         if self._memory is not None:
@@ -937,51 +943,6 @@ class ShareLearningService:
         except Exception as exc:  # noqa: BLE001 - 模型失败进记录与摘要
             raise ShareLearningError("model_error") from exc
         return _parse_claims("".join(parts))
-
-    async def _reply_failure(self, row: dict[str, Any], code: str) -> None:
-        reason = REASON_TEXT.get(code, REASON_TEXT["internal_error"])
-        if code == "already_learned":
-            text = f"{reason}。"
-        else:
-            text = f"这个 B 站视频我没看成：{reason}。"
-        await self._post_reply(str(row["conversation_id"]), text)
-
-    async def _reply_summary(self, row: dict[str, Any], learned: LearnedVideo) -> None:
-        title = _short(learned.page.title, 40)
-        points = "；".join(_short(claim, 60) for claim in learned.claims[:3])
-        text = f"看了《{title}》。{points}。"
-        await self._post_reply(str(row["conversation_id"]), text)
-
-    async def _post_reply(self, conversation_id: str, content: str) -> None:
-        stamp: dict[str, str] = {}
-        try:
-            message_id = await self._conversations.insert_message(
-                conversation_id=conversation_id,
-                role="assistant",
-                content=content,
-                status=MessageStatus.COMPLETE.value,
-                produced_by="share-learning",
-                stamp=stamp,
-            )
-        except Exception:  # noqa: BLE001 - 记录留在任务表里，摘要丢了要看得见
-            logger.warning(
-                "share learning: summary could not be written to conversation %s",
-                conversation_id,
-                exc_info=True,
-            )
-            return
-        await self._emit(
-            "conversation.message",
-            {
-                "id": message_id,
-                "conversation_id": conversation_id,
-                "role": "assistant",
-                "content": content,
-                "status": MessageStatus.COMPLETE.value,
-                "created_at": stamp.get("created_at"),
-                "source": "share_learning",
-            },
-        )
 
 
 def _parse_claims(raw: str) -> list[str]:

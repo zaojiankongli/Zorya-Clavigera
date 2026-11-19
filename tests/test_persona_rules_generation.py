@@ -218,3 +218,8 @@ def test_the_rules_half_stays_within_its_token_budget() -> None:
     assert tokens <= RULES_TOKEN_BUDGET, (
         f"the droppable rules half grew to {tokens} tokens (budget {RULES_TOKEN_BUDGET})"
     )
+
+
+def test_output_rules_forbid_reporting_memory_actions() -> None:
+    assert "不报告记忆操作" in OUTPUT_CONSTRAINTS_TEXT
+    assert "记下了" in OUTPUT_CONSTRAINTS_TEXT

@@ -355,7 +355,7 @@ async def test_note_turn_registers_once_and_keeps_scope(setup) -> None:
 
 
 @pytest.mark.asyncio
-async def test_private_share_learning_writes_private_knowledge_and_replies(setup) -> None:
+async def test_private_share_learning_writes_private_knowledge_silently(setup) -> None:
     engine, conversations, conversation_id, world, provider = setup
     events: list[tuple[str, dict[str, Any]]] = []
     service, _ = _service(
@@ -408,13 +408,7 @@ async def test_private_share_learning_writes_private_knowledge_and_replies(setup
         assert not any("茶是温性的饮料" in hit.item["narrative"] for hit in group_result.hits)
 
         history = await conversations.history(conversation_id, limit=10)
-        reply = history[-1]
-        assert reply.role == "assistant"
-        assert "茶的说法" in reply.content
-        assert any(
-            kind == "conversation.message" and payload.get("source") == "share_learning"
-            for kind, payload in events
-        )
+        assert all(message.role != "assistant" for message in history)
     finally:
         await service.aclose()
 
@@ -458,6 +452,54 @@ async def test_group_share_becomes_public_knowledge(setup) -> None:
 
 
 @pytest.mark.asyncio
+async def test_shared_video_leaves_approved_candidates_with_evidence(setup) -> None:
+    engine, conversations, conversation_id, world, provider = setup
+    events: list[tuple[str, dict[str, Any]]] = []
+    service, _ = _service(
+        engine=engine,
+        conversations=conversations,
+        world=world,
+        provider=provider,
+        model=StaticModel(),
+        recognizer=RecordingRecognizer(),
+        handler=_bilibili_handler(subtitles=_subtitle_list()),
+        events=events,
+    )
+    try:
+        task_ids = await service.note_turn(
+            conversation_id=conversation_id, text_in=VIEW_URL, memory_scope="private"
+        )
+        await service.drain()
+        candidates = await world.list_candidates(status="approved")
+        assert len(candidates) == 3
+        assert {row["visibility"] for row in candidates} == {"private"}
+        assert {row["source_ref"] for row in candidates} == {VIEW_URL}
+        assert all(row["evidence"] for row in candidates)
+        assert all(row["reason"] == "shared_video" for row in candidates)
+        assert await _task_row(engine, task_ids[0]) is not None
+    finally:
+        await service.aclose()
+
+
+@pytest.mark.asyncio
+async def test_a_candidate_stays_out_of_world_until_approved(setup) -> None:
+    _, _, _, world, _ = setup
+    candidate = await world.add_candidate(
+        claim="曼波是曼波鱼",
+        evidence="曼波是曼波鱼",
+        source_kind="group",
+        source_ref="group:42",
+        visibility="public",
+    )
+    assert await world.active_claims() == []
+    approved = await world.review_candidate(
+        str(candidate["candidate_id"]), status="approved"
+    )
+    assert approved is not None
+    assert [claim["claim"] for claim in await world.active_claims()] == ["曼波是曼波鱼"]
+
+
+@pytest.mark.asyncio
 async def test_missing_video_is_skipped_with_reason(setup) -> None:
     engine, conversations, conversation_id, world, provider = setup
     events: list[tuple[str, dict[str, Any]]] = []
@@ -480,7 +522,7 @@ async def test_missing_video_is_skipped_with_reason(setup) -> None:
         assert row["status"] == "skipped"
         assert row["error"] == "video_not_found"
         history = await conversations.history(conversation_id, limit=10)
-        assert "不存在" in history[-1].content
+        assert history == []
     finally:
         await service.aclose()
 
@@ -511,7 +553,7 @@ async def test_member_video_is_skipped_with_reason(setup) -> None:
         assert row["claims_written"] == 0
         assert await world.active_claims() == []
         history = await conversations.history(conversation_id, limit=10)
-        assert "大会员" in history[-1].content
+        assert history == []
         assert any("/x/player/playurl" in str(request.url) for request in requests)
     finally:
         await service.aclose()
@@ -542,7 +584,7 @@ async def test_missing_subtitle_and_disabled_asr_skips_before_audio(setup) -> No
         assert row["error"] == "asr_unavailable"
         assert not any("/x/player/playurl" in str(request.url) for request in requests)
         history = await conversations.history(conversation_id, limit=10)
-        assert "没有字幕" in history[-1].content
+        assert history == []
     finally:
         await service.aclose()
 
@@ -599,7 +641,7 @@ async def test_invalid_model_output_marks_failed(setup) -> None:
         assert row["status"] == "failed"
         assert row["error"] == "model_output_invalid"
         history = await conversations.history(conversation_id, limit=10)
-        assert "没看成" in history[-1].content
+        assert history == []
     finally:
         await service.aclose()
 

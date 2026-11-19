@@ -364,7 +364,7 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | capabilities, skills, competence_profiles | 可用能力、技能版本与验证证据 | `capabilities`, `competence_profiles`, `skill_trials`；技能正文是文件（`<数据根>/skills/`），不入库 |
 | lineage, instances, branches, writer_state | 身份谱系、设备实例、分叉与写入权 | 未建：谱系/实例/分支/写入纪元是 `app_meta` 中 `lineage.` 前缀的键（`LineageRegistry`），随备份一起走 |
 | inner_life, culture_items, play_sessions | 私密内在活动、共同文化和游戏 | `inner_thoughts`, `share_decisions`, `culture_items`, `play_sessions`, `play_branches`, `simulations`, `simulation_branches`, `diary_entries`（她自己的日记，一天一篇；ADR 未预见，2026-10-22 补） |
-| interests, world_claim_reviews, viewpoints | 外部学习、兴趣队列、观点及反方 | `interests`, `world_claims`, `viewpoints`, `companion_interests`（她自己的兴趣）, `share_learning_tasks`（B站分享学习任务，2026-11-19 补） |
+| interests, world_claim_reviews, viewpoints | 外部学习、兴趣队列、观点及反方 | `interests`, `world_claims`, `viewpoints`, `companion_interests`（她自己的兴趣）, `share_learning_tasks`（B站分享学习任务，2026-11-19 补）, `knowledge_candidates`（知识候选与审核状态，2026-11-19 补） |
 | runs, tool_operations, approvals | 应用 run ID、操作键、批准范围、结果状态 | `runs`, `tool_operations`（批准 = `state='proposed'`，无单独表） |
 | schedule_definitions, job_occurrences | 业务日程与唯一触发记录 | 未建：调度是 asyncio 循环 + ProducerRegistry（§0），没有持久化作业表 |
 | embedding_spaces, embedding_cache | 模型修订、维度、距离度量、预处理版本、标准 float32 BLOB | `embedding_spaces`, `embedding_cache` |

@@ -5064,21 +5064,24 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
   主机名；video_key 与解析后的 video_id 两层去重。
 - 取数：公开接口取标题、简介、cid、字幕；没有字幕时用 sora/ports/voice.py 的
   SpeechRecognizer 转写 DASH 音频；需要登录或大会员的视频按 login_required 跳过并记录原因。
-- 学习：对话模型按视频长度与内容决定条数，输出与具体人无关的知识陈述，WorldLearningStore.add_claim 写
-  world_claims；私聊默认 private_share（只给私聊用），群聊默认 group（公开知识），来源写原链接。
-- 回复：完成后在来源会话插入 assistant 摘要并广播 conversation.message；跳过或失败说明原因。
-- 持久化：迁移 0071_share_learning 新建 share_learning_tasks（url、状态、会话、错误、开始与
-  完成时间），DDL 由 ensure_share_learning_tables 单点声明；ADR §5 已登记。
+- 学习：对话模型按视频长度与内容决定条数，输出与具体人无关的知识陈述，先写
+  knowledge_candidates，分享内容审批通过后进入 world_claims；私聊默认 private_share
+  （只给私聊用），群聊默认 group（公开知识），来源写原链接。
+- 静默：学习完成后不向来源会话补消息，成功、跳过与失败只写任务表和候选表；用户
+  下一次聊到相关内容时自然使用。
+- 持久化：迁移 0071_share_learning 新建 share_learning_tasks，迁移 0073_knowledge_candidates
+  新建知识候选表；DDL 由 ensure_share_learning_tables 与 ensure_knowledge_candidate_tables
+  单点声明；ADR §5 已登记。
 - 装配：ShareLearningService 接入 app.py 的 AssembledRuntime；启动时结算 interrupted 行并
   接上 pending 行，关机时取消在途任务并关闭连接池。
 
-**验证**：tests/test_share_learning.py 17 passed（链接识别、Cookie 请求头、去重、私聊/群聊可见度、
+**验证**：tests/test_share_learning.py 20 passed（链接识别、Cookie 请求头、去重、私聊/群聊可见度、
 视频不存在与会员视频跳过、无字幕且无 ASR 跳过、离线模型跳过、ASR 路径、模板输出非法、
 短链重复、后台不阻塞、恢复与重启接续、RunController 集成）；tests/test_memory_world.py、
 tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completeness.py 全过；
 建表、ADR 表、分层、CoreContext、环境开关与迁移尾指针门禁全过；ruff 与 doc_claims.py 通过。
 
-**未做**：QQ 群/私聊的异步外发（摘要只写来源会话并广播桌面端）；真实 Cookie、真实 ASR 网关
-与真实对话模型未在本机验证。
+**未做**：真实 Cookie、真实 ASR 网关与真实对话模型未在本机验证；对话闲聊的延迟抽取
+尚未接入候选表，当前候选主要来自分享内容。
 
 **文档**：docs/compose/spec/bilibili-share-learning-20261119.md。

@@ -106,6 +106,7 @@ OUTPUT_CONSTRAINTS_TEXT = (
     "输出约束：\n"
     "- 回复长度：默认 1~3 句。他问复杂问题可以长，但不要为了显得认真而写长。\n"
     "- 不要输出任何括号里的内心独白（不要写「（心里有点高兴）」这种）。\n"
+    "- 不报告记忆操作：不说「记下了」「记住了」「学到了」「已记录」「存好了」。\n"
     "- 一屏最多一个感叹号；不用颜文字。"
 )
 # The negative example, in the style block, from the persona ruler

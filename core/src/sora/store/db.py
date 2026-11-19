@@ -174,6 +174,7 @@ MEMORY_SUPPRESSIONS_MIGRATION_ID = "0070_memory_suppressions"
 #: B站分享学习：用户发来的视频链接与后台学习状态。
 SHARE_LEARNING_MIGRATION_ID = "0071_share_learning"
 RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID = "0072_retire_group_chat_world"
+KNOWLEDGE_CANDIDATES_MIGRATION_ID = "0073_knowledge_candidates"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -253,6 +254,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     MEMORY_SUPPRESSIONS_MIGRATION_ID,
     SHARE_LEARNING_MIGRATION_ID,
     RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID,
+    KNOWLEDGE_CANDIDATES_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -759,6 +761,10 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (
             RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID,
             _apply_0072_retire_group_chat_world,
+        ),
+        (
+            KNOWLEDGE_CANDIDATES_MIGRATION_ID,
+            _apply_0073_knowledge_candidates,
         ),
     )
 
@@ -3473,6 +3479,46 @@ async def _apply_0072_retire_group_chat_world(conn) -> None:  # type: ignore[no-
             "AND status = 'active'"
         )
     )
+
+
+async def ensure_knowledge_candidate_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """知识候选：抽取结果先隔离，通过后才进入世界知识。"""
+
+    await conn.execute(
+        text(
+            """
+            CREATE TABLE IF NOT EXISTS knowledge_candidates (
+                candidate_id TEXT PRIMARY KEY,
+                claim TEXT NOT NULL,
+                evidence TEXT NOT NULL DEFAULT '',
+                source_kind TEXT NOT NULL DEFAULT 'chat',
+                source_ref TEXT NOT NULL DEFAULT '',
+                conversation_id TEXT NOT NULL DEFAULT '',
+                speaker_id TEXT NOT NULL DEFAULT '',
+                speaker_name TEXT NOT NULL DEFAULT '',
+                visibility TEXT NOT NULL DEFAULT 'private',
+                confidence REAL NOT NULL DEFAULT 0.5,
+                status TEXT NOT NULL DEFAULT 'candidate',
+                reason TEXT NOT NULL DEFAULT '',
+                created_at TEXT NOT NULL,
+                reviewed_at TEXT
+            )
+            """
+        )
+    )
+    await conn.execute(
+        text(
+            "CREATE INDEX IF NOT EXISTS idx_knowledge_candidates_status "
+            "ON knowledge_candidates (status, created_at)"
+        )
+    )
+
+
+async def _apply_0073_knowledge_candidates(conn) -> None:  # type: ignore[no-untyped-def]
+    await ensure_knowledge_candidate_tables(conn)
+
+
+
 
 
 async def _apply_0069_memory_scope_dims(conn) -> None:  # type: ignore[no-untyped-def]

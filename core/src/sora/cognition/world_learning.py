@@ -162,6 +162,134 @@ class WorldLearningStore:
             for r in rows
         ]
 
+    async def add_candidate(
+        self,
+        *,
+        claim: str,
+        evidence: str,
+        source_kind: str,
+        source_ref: str = "",
+        conversation_id: str = "",
+        speaker_id: str = "",
+        speaker_name: str = "",
+        visibility: str = "private",
+        confidence: float = 0.5,
+        reason: str = "",
+        status: str = "candidate",
+    ) -> dict[str, Any]:
+        cid = str(uuid.uuid4())
+        async with self._engine.begin() as conn:
+            await conn.execute(
+                text(
+                    """
+                    INSERT INTO knowledge_candidates
+                        (candidate_id, claim, evidence, source_kind, source_ref,
+                         conversation_id, speaker_id, speaker_name, visibility,
+                         confidence, status, reason, created_at)
+                    VALUES
+                        (:id, :claim, :evidence, :sk, :sr, :cid, :sid, :sname,
+                         :vis, :conf, :status, :reason, :ts)
+                    """
+                ),
+                {
+                    "id": cid,
+                    "claim": claim.strip(),
+                    "evidence": evidence.strip(),
+                    "sk": source_kind,
+                    "sr": source_ref,
+                    "cid": conversation_id,
+                    "sid": speaker_id,
+                    "sname": speaker_name,
+                    "vis": visibility,
+                    "conf": max(0.0, min(1.0, confidence)),
+                    "status": status,
+                    "reason": reason,
+                    "ts": _utc_now(),
+                },
+            )
+        return {
+            "candidate_id": cid,
+            "claim": claim.strip(),
+            "status": status,
+            "visibility": visibility,
+        }
+
+    async def list_candidates(
+        self, *, status: str = "candidate", limit: int = 50
+    ) -> list[dict[str, Any]]:
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT candidate_id, claim, evidence, source_kind, source_ref,
+                               conversation_id, speaker_id, speaker_name, visibility,
+                               confidence, status, reason, created_at, reviewed_at
+                        FROM knowledge_candidates
+                        WHERE status = :status
+                        ORDER BY created_at DESC LIMIT :limit
+                        """
+                    ),
+                    {"status": status, "limit": max(1, min(200, limit))},
+                )
+            ).all()
+        return [
+            {
+                "candidate_id": row[0],
+                "claim": row[1],
+                "evidence": row[2],
+                "source_kind": row[3],
+                "source_ref": row[4],
+                "conversation_id": row[5],
+                "speaker_id": row[6],
+                "speaker_name": row[7],
+                "visibility": row[8],
+                "confidence": float(row[9]),
+                "status": row[10],
+                "reason": row[11],
+                "created_at": row[12],
+                "reviewed_at": row[13],
+            }
+            for row in rows
+        ]
+
+    async def review_candidate(
+        self, candidate_id: str, *, status: str, reason: str = ""
+    ) -> dict[str, Any] | None:
+        if status not in {"approved", "rejected", "retracted"}:
+            raise ValueError("unsupported candidate status")
+        async with self._engine.begin() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT claim, source_kind, source_ref, confidence
+                        FROM knowledge_candidates WHERE candidate_id = :id
+                        """
+                    ),
+                    {"id": candidate_id},
+                )
+            ).one_or_none()
+            if row is None:
+                return None
+            await conn.execute(
+                text(
+                    "UPDATE knowledge_candidates SET status = :status, "
+                    "reason = CASE WHEN :reason = '' THEN reason ELSE :reason END, "
+                    "reviewed_at = :ts WHERE candidate_id = :id"
+                ),
+                {"id": candidate_id, "status": status, "reason": reason, "ts": _utc_now()},
+            )
+        if status != "approved":
+            return {"candidate_id": candidate_id, "status": status}
+        claim = await self.add_claim(
+            claim=str(row[0]),
+            source_kind=str(row[1]),
+            source_ref=str(row[2]),
+            confidence=float(row[3]),
+        )
+        return {"candidate_id": candidate_id, "status": status, **claim}
+
     async def add_viewpoint(
         self, *, topic: str, position: str, confidence: float = 0.4
     ) -> dict[str, Any]:

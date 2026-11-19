@@ -3387,6 +3387,13 @@ class RunController:
         (tests or legacy wiring) this falls back to the previous independent
         best-effort owner writes and returns an empty holder.
         """
+        memory_text = content
+        speaker_name = ""
+        if memory_scope.startswith("group:"):
+            prefix, separator, body = content.partition("：")
+            if separator and prefix.strip() and body.strip():
+                speaker_name = prefix.strip()[:64]
+                memory_text = body.strip()
         if self._memory is not None:
             from sora.memory.contract import ForgetRequest
             from sora.memory.suppress import suppression_topic
@@ -3412,7 +3419,7 @@ class RunController:
                     else "conversation.send",
                     scope=memory_scope,
                     privacy="private",
-                    payload={"text": content},
+                    payload={"text": memory_text, "speaker": speaker_name},
                 )
             )
         if turn_origin == GROUP_CHATTER_MARKER:
@@ -3428,7 +3435,7 @@ class RunController:
                         source="group_chat",
                         scope=memory_scope,
                         privacy="private",
-                        payload={"text": content},
+                        payload={"text": memory_text, "speaker": speaker_name},
                     )
                 )
                 if encoded:

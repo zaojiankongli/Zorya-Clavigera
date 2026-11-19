@@ -4,8 +4,8 @@
 
 私聊或群聊里有人发来 B 站视频链接时，她自动登记学习任务：取标题、简介与字幕，
 没有字幕就取音频用现有 ASR 端口转写，再用对话模型按视频长度与内容整理成与具体人无关的知识
-陈述，写进世界知识，最后在来源会话补一条摘要。整个取数与总结是后台任务，当前
-回合的回复不等待它。
+陈述，先写成知识候选，通过后进入世界知识。整个取数与总结是后台任务，当前
+回合的回复不等待它，学习完成也不在会话里宣告。
 
 ## 2. 触发与去重
 
@@ -40,11 +40,12 @@
 
 - 模型只收到标题、简介和截断到 8000 字的字幕/转写；要求输出 JSON 数组形式的
   若干条陈述。条数由内容决定，短内容可以只有一条；空数组或不是 JSON 数组时按 model_output_invalid 失败。
-- 每条陈述调用 WorldLearningStore.add_claim 写入 world_claims，source_ref 写原
-  链接，confidence 为 0.5。
-- 私聊分享 source_kind=private_share，群聊分享 source_kind=group；写完后立即用
-  sync_world_claims 镜像进当前记忆 provider。既有 world_sync 规则把
-  private_share 收窄为私聊可见，group 作为公开知识在私聊和群聊都可见。
+- 每条陈述调用 WorldLearningStore.add_candidate 写入 knowledge_candidates，证据
+  取字幕或转写的开头一段，source_ref 写原链接，confidence 为 0.5。
+- 分享内容属于可信来源，候选直接审批通过：review_candidate 写入 world_claims，
+  再用 sync_world_claims 镜像进当前记忆 provider。
+- 私聊分享 source_kind=private_share，群聊分享 source_kind=group；既有 world_sync
+  规则把 private_share 收窄为私聊可见，group 作为公开知识在私聊和群聊都可见。
 
 ## 5. 持久化
 
@@ -67,16 +68,30 @@
 DDL 只写在 core/src/sora/store/db.py 的 ensure_share_learning_tables，由迁移与
 ShareLearningService.ensure_schema 共用。
 
-## 6. 回复
+迁移 0073_knowledge_candidates 新建 knowledge_candidates：
 
-学习完成后在来源会话插入一条 assistant 消息并广播 conversation.message：成功时
-说「看了《标题》，记住 N 条：…」；跳过或失败时说「这个 B 站视频我没看成：原因。」；
-短链指向已学过的视频时说明「这个视频之前已经学过了。」不会在没有取到内容时声称
-看过。
+| 列 | 含义 |
+|---|---|
+| candidate_id | 候选主键 |
+| claim / evidence | 陈述与原文证据 |
+| source_kind / source_ref | 来源类型与原链接 |
+| conversation_id | 来源会话 |
+| speaker_id / speaker_name | 说话人；分享链接时为空 |
+| visibility | private / public |
+| confidence | 置信度 |
+| status | candidate / approved / rejected / retracted |
+| reason | 抽取或审核理由 |
+| created_at / reviewed_at | 时间 |
+
+## 6. 静默
+
+学习完成后不在来源会话插入消息，也不广播 conversation.message。成功、跳过与
+失败只写 share_learning_tasks 和 knowledge_candidates；用户下一次聊到相关内容时
+自然使用学到的知识。用户明确问起这个视频时，按内容回答，不报告记忆操作。
 
 ## 7. Verification
 
-- uv run pytest ../tests/test_share_learning.py -q -o asyncio_mode=auto：17 passed。
+- uv run pytest ../tests/test_share_learning.py -q -o asyncio_mode=auto：20 passed。
 - uv run pytest ../tests/test_memory_world.py ../tests/test_memory_group_injection.py
   ../tests/test_assemble_runtime_ctx_completeness.py -q -o asyncio_mode=auto：全过。
 - uv run pytest ../tests/test_ddl_single_source.py ../tests/test_adr_tables.py
@@ -92,8 +107,8 @@ ShareLearningService.ensure_schema 共用。
 
 - 群里没叫她、也没被水群选中的消息不会形成回合，因此不经过本切片的登记点；
   登记点在 RunController 的回合准备阶段。
-- QQ 群/私聊的异步外发没有接：现有桥接只在回合结算时回传一句回复，学习摘要写入
-  来源会话并广播给桌面端，QQ 侧看不到这条迟到的摘要。
+- 对话闲聊的延迟抽取尚未接入 knowledge_candidates，当前候选主要来自分享内容。
+- 学习过程不向 QQ 或桌面端补消息，因此不存在迟到摘要。
 - Cookie 是否有效、真实登录态下的字幕接口、真实 ASR 网关与真实对话模型未在本机
   验证；测试用本机 MockTransport 与模型桩覆盖协议形状与状态机。
 - 进程重启时 running 行按 interrupted_by_restart 记失败，不自动重试，避免同一
