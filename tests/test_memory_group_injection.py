@@ -154,3 +154,17 @@ async def test_low_confidence_world_claim_is_not_injected(setup) -> None:
     system = str(model.calls[-1]["system"])
     assert "高置信度常识" in system
     assert "低置信度传闻" not in system
+
+
+@pytest.mark.asyncio
+async def test_injected_world_memory_carries_its_source(setup) -> None:
+    provider, model, runs = setup
+    assert await provider.remember(_candidate("茶和咖啡都是饮品", "world")) is not None
+    started = await runs.send(
+        conversation_id=None, text="茶和咖啡", memory_scope="private"
+    )
+    active = runs._active.get(started["run_id"])
+    assert active is not None
+    await asyncio.wait_for(active.task, timeout=10)
+    system = str(model.calls[-1]["system"])
+    assert "茶和咖啡都是饮品（公开知识）" in system

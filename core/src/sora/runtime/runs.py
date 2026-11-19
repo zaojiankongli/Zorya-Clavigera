@@ -2835,11 +2835,14 @@ class RunController:
                 narrative = str(hit.item.get("narrative") or "").strip()
                 if not narrative:
                     continue
+                source_note = _memory_source_note(str(hit.item.get("scope") or ""))
                 context_items.append(
                     ContextItem(
                         item_id=item_id,
                         kind="memory_fact",
-                        content=narrative,
+                        content=(
+                            f"{narrative}（{source_note}）" if source_note else narrative
+                        ),
                         source_ref=item_id,
                         section="memory",
                         instruction_class="memory_fact",
@@ -4843,3 +4846,15 @@ class RunController:
         )
         await self._store.finish_tool_operation(op_id, state=ToolOpState.SUCCEEDED.value)
         return {"operation_id": op_id, "state": ToolOpState.SUCCEEDED.value, "duplicate": False}
+
+
+def _memory_source_note(scope: str) -> str:
+    """注入提示词的记忆带上来源，模型才知道这是别人说过的还是分享学来的。"""
+
+    if scope == "world":
+        return "公开知识"
+    if scope.startswith("group:"):
+        return "这个群里说过"
+    if scope == "self":
+        return "她自己的记录"
+    return ""
