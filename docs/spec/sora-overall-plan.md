@@ -5099,7 +5099,9 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
 - 表达：输出约束增加「不报告记忆操作」，普通回复不出现「记下了」「记住了」「学到了」。
 - 群成员：群消息进入记忆事件时带发言人显示名，记忆正文去掉「某某：」前缀；发言人在群作用域
   单独成为人物记录，同一作用域同一名字只留一行；群事实的主语写发言人，叙述读作「大橘猫喜欢薄荷茶」。
-- 管理端：新增知识候选审核区，四种状态分档，通过、拒绝、撤回两步确认。
+- 管理端：新增知识候选审核区，四种状态分档，通过、拒绝、撤回两步确认；候选带总数与
+  上一页/下一页。
+- 人物档案：`memory.person` 按人物 id 返回人物条目与他在同作用域说过的事实。
 
 **验证**：tests/test_memory_ipc.py 覆盖候选列表与审批写入；tests/test_memory_write.py 覆盖
 教学句生成候选与发言人去重；tests/test_admin_memory_candidates.py 8 条覆盖面板位置、两条
