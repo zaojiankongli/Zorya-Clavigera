@@ -288,6 +288,11 @@ class IndependentMemoryProvider:
             occurred_at=occurred_at,
         )
 
+    async def shared_event_themes(
+        self, scope: str, limit: int = 20
+    ) -> list[dict[str, Any]]:
+        return await self._require().shared_event_themes(scope, limit)
+
     async def person_profile(self, person_id: str) -> dict[str, Any] | None:
         return await self._require().person_profile(person_id)
 

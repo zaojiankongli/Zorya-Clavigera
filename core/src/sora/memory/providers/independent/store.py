@@ -333,6 +333,7 @@ class IndependentMemoryStore:
                 for key, values in preferences.items()
             ],
             "shared_events": [dict(row) for row in shared],
+            "shared_themes": await self.shared_event_themes(str(person["scope"])),
         }
 
     async def list_shared_events(self, limit: int = 50) -> list[dict[str, Any]]:
@@ -346,6 +347,23 @@ class IndependentMemoryStore:
                         "ORDER BY created_at DESC LIMIT :limit"
                     ),
                     {"limit": max(1, limit)},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
+    async def shared_event_themes(self, scope: str, limit: int = 20) -> list[dict[str, Any]]:
+        """同一作用域里按标题聚合的共同事件：跨天也算同一主题。"""
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT title, count(*) AS times, "
+                        "max(COALESCE(occurred_at, created_at)) AS latest "
+                        "FROM memory_shared_events WHERE scope = :scope "
+                        "GROUP BY title ORDER BY times DESC, latest DESC LIMIT :limit"
+                    ),
+                    {"scope": scope, "limit": max(1, limit)},
                 )
             ).mappings().all()
         return [dict(row) for row in rows]

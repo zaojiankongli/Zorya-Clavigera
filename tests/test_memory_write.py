@@ -290,3 +290,22 @@ async def test_group_turns_share_one_daily_event(setup) -> None:
     assert profile is not None
     assert len(profile["shared_events"]) == 1
     assert "大橘猫" in profile["shared_events"][0]["participants_json"]
+
+
+@pytest.mark.asyncio
+async def test_shared_event_themes_count_days(setup) -> None:
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    for line in ("大橘猫：我喜欢薄荷茶。", "大橘猫：再来一杯薄荷茶。"):
+        started = await runs.send(
+            conversation_id=cid, text=line, memory_scope="group:1"
+        )
+        await _finish(runs, started)
+    people = (await provider.insights(limit=10))["people"]
+    person = next(row for row in people if row["name"] == "大橘猫")
+    profile = await provider.person_profile(person["id"])
+    assert profile is not None
+    themes = profile["shared_themes"]
+    assert len(themes) == 1
+    assert themes[0]["title"] == "群里和大橘猫聊天"
+    assert themes[0]["times"] == 1

@@ -5115,6 +5115,6 @@ world_claims。超过 30 天未审核的候选由维护作业标记为 expired�
 教学句生成候选与发言人去重；tests/test_admin_memory_candidates.py 8 条覆盖面板位置、两条
 命令与两步确认；管理端 e2e 的候选旅程 7 个 PASS；建表、ADR 表、分层与迁移尾指针门禁全过。
 
-**未做**：共同事件按天合并，尚未做跨天主题聚合与关系强度。
+**未做**：共同事件按天合并，档案里另有按标题跨天聚合的次数；关系强度尚未建模。
 
 **文档**：docs/compose/spec/admin-knowledge-candidates-20261119.md。

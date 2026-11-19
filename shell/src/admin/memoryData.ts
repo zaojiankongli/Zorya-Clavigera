@@ -154,11 +154,18 @@ export type MemoryPersonSharedEvent = {
   occurredAt: string;
 };
 
+export type MemoryPersonTheme = {
+  title: string;
+  times: number | null;
+  latest: string;
+};
+
 export type MemoryPersonProfile = {
   person: MemoryPerson;
   facts: MemoryPersonFact[];
   preferences: MemoryPersonPreference[];
   sharedEvents: MemoryPersonSharedEvent[];
+  sharedThemes: MemoryPersonTheme[];
   // fact_count 是这次读到的条数；Core 每条档案按记录时间倒序最多取
   // MEMORY_PERSON_FACT_LIMIT 条，所以它不是这个人的事实总数。
   factCount: number | null;
@@ -489,11 +496,22 @@ export function normalizePersonProfile(
       occurredAt: asText(row.occurred_at) ?? "",
     });
   }
+  const sharedThemes: MemoryPersonTheme[] = [];
+  for (const row of asRecordList(value.shared_themes)) {
+    const title = asText(row.title);
+    if (title === null || title === "") continue;
+    sharedThemes.push({
+      title,
+      times: asNumber(row.times),
+      latest: asText(row.latest) ?? "",
+    });
+  }
   return {
     person,
     facts,
     preferences,
     sharedEvents,
+    sharedThemes,
     factCount: asNumber(value.fact_count),
   };
 }

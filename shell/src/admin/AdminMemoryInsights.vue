@@ -213,6 +213,15 @@ function factCountText(profile: MemoryPersonProfile): string {
             </div>
           </dl>
           <p class="memory-person-fact-count" data-memory-person-fact-count>{{ factCountText(personProfile) }}</p>
+          <p
+            v-if="personProfile.sharedThemes.length"
+            class="memory-person-preferences"
+            data-memory-person-themes
+          >
+            <span v-for="theme in personProfile.sharedThemes" :key="theme.title" data-memory-person-theme>
+              {{ theme.title }}<template v-if="theme.times !== null">（{{ theme.times }} 次）</template>
+            </span>
+          </p>
           <div v-if="personProfile.sharedEvents.length" class="memory-person-shared" data-memory-person-shared>
             <p class="memory-person-subhead">共同事件</p>
             <ul>

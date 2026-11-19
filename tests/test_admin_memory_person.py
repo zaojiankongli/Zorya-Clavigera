@@ -157,3 +157,10 @@ def test_person_profile_shows_shared_events() -> None:
     assert "data-memory-person-shared" in insights
     data = (ADMIN / "memoryData.ts").read_text(encoding="utf-8")
     assert "MemoryPersonSharedEvent" in data
+
+
+def test_person_profile_shows_shared_themes() -> None:
+    insights = (ADMIN / "AdminMemoryInsights.vue").read_text(encoding="utf-8")
+    assert "data-memory-person-themes" in insights
+    data = (ADMIN / "memoryData.ts").read_text(encoding="utf-8")
+    assert "MemoryPersonTheme" in data
