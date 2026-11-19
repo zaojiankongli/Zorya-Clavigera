@@ -3435,6 +3435,8 @@ class RunController:
                         suppress=True, topic=topic, scope=memory_scope
                     )
                 )
+                if self._world is not None and self._memory_write:
+                    await self._world.retract_all_for_subject(topic)
                 # 要求忘记的这一句本身不是新记忆：提取器会从「不要再提某话题」
                 # 里抽出计划一类候选，等于把刚要求忘掉的内容又写回来。
                 return {}

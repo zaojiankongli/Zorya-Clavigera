@@ -498,6 +498,22 @@ class WorldLearningStore:
                 )
         return ids
 
+    async def retract_all_for_subject(self, subject: str) -> int:
+        """按主体整段撤回公开知识：用于「不要再提 X」这类要求。"""
+
+        needle = subject.strip()
+        if not needle:
+            return 0
+        async with self._engine.begin() as conn:
+            result = await conn.execute(
+                text(
+                    "UPDATE world_claims SET status = 'retracted' "
+                    "WHERE status = 'active' AND claim LIKE :subject"
+                ),
+                {"subject": f"{needle}%"},
+            )
+        return int(result.rowcount or 0)
+
     async def add_viewpoint(
         self, *, topic: str, position: str, confidence: float = 0.4
     ) -> dict[str, Any]:

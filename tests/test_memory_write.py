@@ -309,3 +309,15 @@ async def test_shared_event_themes_count_days(setup) -> None:
     assert len(themes) == 1
     assert themes[0]["title"] == "群里和大橘猫聊天"
     assert themes[0]["times"] == 1
+
+
+@pytest.mark.asyncio
+async def test_suppression_retracts_world_claims(setup) -> None:
+    store, provider, runs = setup
+    await runs._world.add_claim(claim="薄荷茶很提神", source_kind="user")
+    cid = await store.create_conversation()
+    started = await runs.send(
+        conversation_id=cid, text="不要再提薄荷茶。", memory_scope="private"
+    )
+    await _finish(runs, started)
+    assert await runs._world.active_claims() == []
