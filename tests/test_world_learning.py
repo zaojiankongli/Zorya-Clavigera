@@ -118,3 +118,23 @@ async def test_a_single_source_candidate_waits(engine) -> None:
     )
     assert await w.promote_corroborated_candidates() == []
     assert await w.pending_candidate_count() == 1
+
+
+async def test_the_same_candidate_is_not_stored_twice(engine) -> None:
+    w = WorldLearningStore(engine)
+    first = await w.add_candidate(
+        claim="曼波是曼波鱼",
+        evidence="曼波是曼波鱼",
+        source_kind="chat_teaching",
+        speaker_name="大橘猫",
+        visibility="group",
+    )
+    second = await w.add_candidate(
+        claim="曼波是曼波鱼",
+        evidence="曼波是曼波鱼",
+        source_kind="chat_teaching",
+        speaker_name="大橘猫",
+        visibility="group",
+    )
+    assert first["candidate_id"] == second["candidate_id"]
+    assert await w.pending_candidate_count() == 1

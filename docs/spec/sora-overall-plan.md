@@ -5098,7 +5098,8 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
 - 纠正：用户说「不对，X 是 Y」时，按主体撤回旧的公开知识，新说法不自动写成知识。
 - 静默：ShareLearningService 不再向来源会话补摘要，成功、跳过与失败只写任务表与候选表。
 - 过期：`memory.world` 作业每小时把超过 30 天仍未审核的候选标记为 expired，不留在待审列表。
-- 多来源：两个以上独立发言人说过同一条候选时自动通过，重复条目按 duplicate 退回。
+- 多来源：两个以上独立发言人说过同一条候选时自动通过，重复条目按 duplicate 退回；
+  同一发言人重复说同一条只保留一条候选。
 - 检索：公开知识注入有最低置信度阈值（`SORA_MEMORY_MIN_CONFIDENCE`，默认 0.45），低置信度条目留在记忆里但不进提示词。
 - 表达：输出约束增加「不报告记忆操作」，普通回复不出现「记下了」「记住了」「学到了」；
   这些短语同时进 BANNED_BOILERPLATE，评测会拦下写回来的记忆宣告。

@@ -218,7 +218,38 @@ class WorldLearningStore:
         status: str = "candidate",
     ) -> dict[str, Any]:
         cid = str(uuid.uuid4())
+        identity = speaker_name or source_ref or conversation_id
         async with self._engine.begin() as conn:
+            if identity:
+                if speaker_name:
+                    existing = (
+                        await conn.execute(
+                            text(
+                                "SELECT candidate_id FROM knowledge_candidates "
+                                "WHERE status = 'candidate' AND claim = :claim "
+                                "AND speaker_name = :speaker LIMIT 1"
+                            ),
+                            {"claim": claim.strip(), "speaker": speaker_name},
+                        )
+                    ).first()
+                else:
+                    existing = (
+                        await conn.execute(
+                            text(
+                                "SELECT candidate_id FROM knowledge_candidates "
+                                "WHERE status = 'candidate' AND claim = :claim "
+                                "AND source_ref = :ref LIMIT 1"
+                            ),
+                            {"claim": claim.strip(), "ref": source_ref},
+                        )
+                    ).first()
+                if existing is not None:
+                    return {
+                        "candidate_id": str(existing[0]),
+                        "claim": claim.strip(),
+                        "status": "candidate",
+                        "visibility": visibility,
+                    }
             await conn.execute(
                 text(
                     """
