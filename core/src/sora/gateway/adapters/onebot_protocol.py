@@ -226,6 +226,19 @@ def parse_message_event(
                 continue
             seg_type = segment.get("type")
             data = segment.get("data")
+            if seg_type in {"json", "xml", "share"}:
+                card_url = _share_card_url(
+                    data if isinstance(data, Mapping) else {"data": data}
+                )
+                if card_url is None and isinstance(data, Mapping):
+                    raw_url = data.get("url")
+                    if isinstance(raw_url, str) and (
+                        "bilibili.com" in raw_url or "b23.tv" in raw_url
+                    ):
+                        card_url = raw_url
+                if card_url is not None:
+                    parts.append(card_url)
+                continue
             if not isinstance(data, Mapping):
                 continue
             if seg_type == "text":
@@ -274,10 +287,6 @@ def parse_message_event(
                     token = _image_file_token(seg_raw)
                     if token is not None:
                         pending_records.append(token)
-            elif seg_type in {"json", "xml"}:
-                card_url = _share_card_url(data)
-                if card_url is not None:
-                    parts.append(card_url)
             elif seg_type == "at" and kind == "group" and self_id is not None:
                 target = _id(data.get("qq"))
                 if target == self_id or (target or "").lower() == "all":
@@ -317,6 +326,7 @@ def _share_card_url(data: Mapping[str, Any]) -> str | None:
 
     try:
         raw = json.dumps(data, ensure_ascii=False)
+        raw = raw.replace("\\\\/", "/").replace("\\/", "/")
     except (TypeError, ValueError):
         return None
     for match in re.findall(r"https?://[^\s\"'<>\\\\]+", raw):

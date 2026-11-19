@@ -125,6 +125,13 @@ def test_a_bilibili_share_card_becomes_a_link() -> None:
     assert inbound is not None
     assert "https://b23.tv/abcd1234" in inbound.text
 
+    escaped = json.dumps(card).replace("/", "\\/")
+    nested = parse_message_event(
+        _event(message=[{"type": "json", "data": {"data": escaped}}])
+    )
+    assert nested is not None
+    assert "https://b23.tv/abcd1234" in nested.text
+
 
 def test_a_string_message_is_compatible_with_string_format() -> None:
     inbound = parse_message_event(_event(message="纯文本"))
