@@ -1005,12 +1005,21 @@ class OneBotAdapter:
                 return None, [], None
             media = payload.get("reply_media_assets") if status == 200 else None
             if status == 200 and isinstance(payload.get("reply_text"), str):
+                reply_text = str(payload["reply_text"])
+                if not reply_text.strip() and not media:
+                    # 模型偶尔给出空内容：不把空白消息发到群里。短时间内重读
+                    # 同一请求；仍然为空才记失败。
+                    if loop.time() < deadline:
+                        await asyncio.sleep(0.2)
+                        continue
+                    self.last_error = "empty_reply"
+                    return None, [], None
                 assets = media if isinstance(media, list) else []
                 bubbles = payload.get("reply_bubbles")
                 if not isinstance(bubbles, list) or not bubbles:
                     bubbles = None
                 return (
-                    str(payload["reply_text"]),
+                    reply_text,
                     assets,
                     [str(item) for item in bubbles] if bubbles is not None else None,
                 )
