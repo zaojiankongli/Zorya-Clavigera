@@ -171,6 +171,8 @@ MEMORY_SCOPE_MAP_MIGRATION_ID = "0068_memory_scope_map"
 MEMORY_SCOPE_DIMS_MIGRATION_ID = "0069_memory_scope_dims"
 #: 记忆抑制：用户要求「不要再提」的主题。抑制只影响读取，不删除事实。
 MEMORY_SUPPRESSIONS_MIGRATION_ID = "0070_memory_suppressions"
+#: B站分享学习：用户发来的视频链接与后台学习状态。
+SHARE_LEARNING_MIGRATION_ID = "0071_share_learning"
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -248,6 +250,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     MEMORY_SCOPE_MAP_MIGRATION_ID,
     MEMORY_SCOPE_DIMS_MIGRATION_ID,
     MEMORY_SUPPRESSIONS_MIGRATION_ID,
+    SHARE_LEARNING_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -750,6 +753,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
         (MEMORY_SCOPE_MAP_MIGRATION_ID, _apply_0068_memory_scope_map),
         (MEMORY_SCOPE_DIMS_MIGRATION_ID, _apply_0069_memory_scope_dims),
         (MEMORY_SUPPRESSIONS_MIGRATION_ID, _apply_0070_memory_suppressions),
+        (SHARE_LEARNING_MIGRATION_ID, _apply_0071_share_learning),
     )
 
 
@@ -3408,6 +3412,49 @@ async def ensure_native_memory_suppressions(conn) -> None:  # type: ignore[no-un
 
 async def _apply_0070_memory_suppressions(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_native_memory_suppressions(conn)
+
+
+async def ensure_share_learning_tables(conn) -> None:  # type: ignore[no-untyped-def]
+    """B站分享学习任务的 DDL；它在这里只声明一次（迁移 0071 与 store 共用）。
+
+    一行一条用户分享的视频链接。video_key 是链接的稳定标识（BV/av/ep/短链），
+    UNIQUE 约束承担「同一链接只学一次」；video_id 是解析后的视频标识，用于
+    短链与直链指向同一视频时的二次去重。error 只存闭词汇，不存上游原文。
+    """
+
+    for statement in _split_statements(
+        """
+        CREATE TABLE IF NOT EXISTS share_learning_tasks (
+            task_id TEXT PRIMARY KEY,
+            video_key TEXT NOT NULL UNIQUE,
+            source_url TEXT NOT NULL,
+            page INTEGER NOT NULL DEFAULT 0,
+            conversation_id TEXT NOT NULL,
+            scope TEXT NOT NULL CHECK (scope IN ('private', 'group')),
+            source_kind TEXT NOT NULL
+                CHECK (source_kind IN ('private_share', 'group')),
+            video_id TEXT,
+            title TEXT NOT NULL DEFAULT '',
+            status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (status IN ('pending', 'running', 'completed', 'skipped', 'failed')),
+            error TEXT,
+            claims_written INTEGER NOT NULL DEFAULT 0,
+            created_at TEXT NOT NULL,
+            started_at TEXT,
+            finished_at TEXT
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_share_learning_tasks_status
+            ON share_learning_tasks (status, created_at)
+        """
+    ):
+        await conn.execute(text(statement))
+
+
+async def _apply_0071_share_learning(conn) -> None:  # type: ignore[no-untyped-def]
+    """B站分享学习：链接登记、取数状态与失败原因。"""
+
+    await ensure_share_learning_tables(conn)
 
 
 async def _apply_0069_memory_scope_dims(conn) -> None:  # type: ignore[no-untyped-def]

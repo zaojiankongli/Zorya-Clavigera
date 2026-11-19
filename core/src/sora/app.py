@@ -52,6 +52,7 @@ from sora.application.onboarding import OnboardingService
 from sora.application.perception import PerceptionLoop, perception_enabled
 from sora.application.programme import ProgrammeRunner
 from sora.application.pulse import PresencePulse
+from sora.application.share_learning import ShareLearningService
 from sora.application.song_driver import SongDriver
 from sora.application.songbook import Songbook
 from sora.application.topic_thread import TopicThread
@@ -679,6 +680,7 @@ class AssembledRuntime:
     presence_pulse: Any
     audience_speaker: Any
     memory_tick: Any
+    share_learning: ShareLearningService
 
 
 async def assemble_runtime(
@@ -1213,6 +1215,19 @@ async def assemble_runtime(
         },
         paths=paths,
     )
+    # B站分享学习：用户发来视频链接时登记任务，后台取字幕或转写、总结成
+    # 世界知识，再在来源会话补一条摘要。没有配置对话模型时整条学习按跳过
+    # 处理并记录原因，不会为了取数去连 B 站。
+    share_learning = ShareLearningService(
+        engine=engine,
+        conversations=conversations,
+        world=world,
+        model=model,
+        recognizer=recognizer,
+        memory=memory_provider,
+        emit=ctx.emit,
+        cookie=os.environ.get("SORA_BILIBILI_COOKIE", ""),
+    )
     # A step started by the heartbeat has no client waiting on the reply, so its
     # terminal states are broadcast or the shell never learns she did something.
     # Wired after construction because the context *is* the broadcaster.
@@ -1429,6 +1444,7 @@ async def assemble_runtime(
         memory_write=(
             os.environ.get("SORA_MEMORY_PROVIDER", "independent") == "independent"
         ),
+        share_learning=share_learning,
     )
     ctx.runs = runs
     # 高频决策循环（R3b）：只决定「什么时候去问一次」。内容、候选与抑制链
@@ -2160,6 +2176,7 @@ async def assemble_runtime(
         presence_pulse=presence_pulse,
         audience_speaker=audience_speaker,
         memory_tick=lambda now: _run_memory(now, memory_provider),
+        share_learning=share_learning,
     )
 
 
@@ -2367,6 +2384,10 @@ async def run_forever(
         """
         if heartbeat_should_run(autonomy_enabled(), rt.ctx.autonomy_policy):
             rt.life_loop.start()
+        # B站分享学习：先把上次进程留下的 running 行结算成失败（知识写入不做
+        # 二次尝试），再把没来得及开始的 pending 行接起来。
+        await rt.share_learning.recover_interrupted()
+        await rt.share_learning.resume_pending()
         # 记忆维护不依赖自主心跳：衰减、巩固与公开知识同步在心跳关闭时也要跑。
         _pump_tasks.append(
             asyncio.create_task(
@@ -2447,6 +2468,8 @@ async def run_forever(
             task.cancel()
         if runtime is not None:
             await runtime.gateway.close()
+            # B站分享学习：先停在途任务，再关它引用的记忆 provider 与连接池。
+            await runtime.share_learning.aclose()
             memory_provider = getattr(runtime.ctx, "memory", None)
             if memory_provider is not None:
                 await memory_provider.close()

@@ -232,6 +232,7 @@ Provider 相关的变量（密钥、模型、音色、通道凭据）由 `core/s
 | `SORA_SQLITE_VEC` | `1`/`true`/`yes`/`on` 开 | 关 | 向量扩展开关；关掉之后只有词面与时间窗两条检索通道 |
 | `SORA_VECTOR_RETRIEVAL` | `1`/`true`/`yes`/`on` 开 | 关 | 向量检索总开关（2026-11-17 陪伴型决定默认关）；关时解析态停发 embedding configured，不构建适配器，记忆走词面+时间窗+结构化断言 |
 | `SORA_MEMORY_INJECT` | `1`/`true`/`yes`/`on` 开 | 关 | 回合提示词是否注入当前记忆 provider 的召回内容 |
+| `SORA_BILIBILI_COOKIE` | B 站 Cookie 字符串 | 空 | B 站接口请求携带的登录 Cookie；没有它时会员/收费视频按跳过处理并记录原因 |
 | `SORA_TEXT_WINDOW_S` | 秒数 | 2.5 | 纯文本回合的开窗秒数；0 关闭 |
 | `SORA_ONEBOT_GROUP_ALLOWLIST` | 逗号分隔的群号 | 空（不限制） | 群聊白名单：非空时只处理这些群的事件，其余群的消息与观众池一律丢弃 |
 | `SORA_SALIENCE_WEIGHTS` | JSON 对象，键必须是默认权重表里的名字 | 空（用默认权重） | 覆盖显著度权重；未知键或非数字直接报错 |
@@ -363,7 +364,7 @@ v2.2：进程内没有统一写队列。各 Store 共享一个 `AsyncEngine`，�
 | capabilities, skills, competence_profiles | 可用能力、技能版本与验证证据 | `capabilities`, `competence_profiles`, `skill_trials`；技能正文是文件（`<数据根>/skills/`），不入库 |
 | lineage, instances, branches, writer_state | 身份谱系、设备实例、分叉与写入权 | 未建：谱系/实例/分支/写入纪元是 `app_meta` 中 `lineage.` 前缀的键（`LineageRegistry`），随备份一起走 |
 | inner_life, culture_items, play_sessions | 私密内在活动、共同文化和游戏 | `inner_thoughts`, `share_decisions`, `culture_items`, `play_sessions`, `play_branches`, `simulations`, `simulation_branches`, `diary_entries`（她自己的日记，一天一篇；ADR 未预见，2026-10-22 补） |
-| interests, world_claim_reviews, viewpoints | 外部学习、兴趣队列、观点及反方 | `interests`, `world_claims`, `viewpoints`, `companion_interests`（她自己的兴趣） |
+| interests, world_claim_reviews, viewpoints | 外部学习、兴趣队列、观点及反方 | `interests`, `world_claims`, `viewpoints`, `companion_interests`（她自己的兴趣）, `share_learning_tasks`（B站分享学习任务，2026-11-19 补） |
 | runs, tool_operations, approvals | 应用 run ID、操作键、批准范围、结果状态 | `runs`, `tool_operations`（批准 = `state='proposed'`，无单独表） |
 | schedule_definitions, job_occurrences | 业务日程与唯一触发记录 | 未建：调度是 asyncio 循环 + ProducerRegistry（§0），没有持久化作业表 |
 | embedding_spaces, embedding_cache | 模型修订、维度、距离度量、预处理版本、标准 float32 BLOB | `embedding_spaces`, `embedding_cache` |

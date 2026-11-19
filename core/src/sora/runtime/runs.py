@@ -368,6 +368,9 @@ class RunController:
         memory: Any | None = None,
         memory_inject: bool = False,
         memory_write: bool = False,
+        # B站分享学习：消息回合旁路登记链接，取数与总结在它自己的后台任务里做。
+        # None 保持既有装配与测试逐字节不变。
+        share_learning: Any | None = None,
     ) -> None:
         self._store = store
         self._synthesizer = synthesizer
@@ -378,6 +381,7 @@ class RunController:
         self._memory = memory
         self._memory_inject = memory_inject
         self._memory_write = memory_write
+        self._share_learning = share_learning
         self._memory_buffer = ShortTermBuffer()
         self._speech: dict[str, Any] = {}
         self._gateway_store = gateway_store
@@ -1122,6 +1126,17 @@ class RunController:
         content = sanitize_injected_fences(content)
         if conversation_id is None:
             conversation_id = await self._store.create_conversation()
+        if self._share_learning is not None:
+            # 旁路登记：只写一行任务并起后台任务，不等网络、ASR 或模型。
+            # 登记失败只留警告，用户这一回合的回复不因它失败。
+            try:
+                await self._share_learning.note_turn(
+                    conversation_id=conversation_id,
+                    text_in=content,
+                    memory_scope=memory_scope,
+                )
+            except Exception:  # noqa: BLE001 - 学习登记不阻塞也不掀翻回合
+                logger.warning("share learning registration failed", exc_info=True)
 
         # Bare-text window (human pacing §3.5, 2026-11-17): while she is free
         # and the message carries no attachment, this turn does not open right

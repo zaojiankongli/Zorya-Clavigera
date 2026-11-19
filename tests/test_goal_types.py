@@ -168,4 +168,4 @@ def test_migration_is_registered_in_the_ordered_list() -> None:
     # appear: the positional pin moved at every slice since 0046, and it now
     # names the newest one. A positional pin that never moved would have gone
     # green while registering nothing.
-    assert MIGRATION_IDS[-1] == "0070_memory_suppressions"
+    assert MIGRATION_IDS[-1] == "0071_share_learning"

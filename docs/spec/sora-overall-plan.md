@@ -5053,3 +5053,32 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 - 真实对话的主观质量评估：`eval_memory_subjective` 在 `agnes-3.0-flash` 上三个场景 3/3 通过；更大样本与更多场景仍需补。
 
 **文档**：`memory-architecture-v2.md`（当前实现）、`memory-architecture-v1.md`（历史）、`memory-system-development-20261118.md`、`memory-system-components-20261118.md`、`memory-independent-design-v1.md`、`memory-provider-comparison-20261118.md`、`memory-provider-decision-20261118.md`、`memory-provider-rollback-20261118.md`。
+
+### 11.14 B站分享链接自动学习（2026-11-19）
+
+**已交付**：
+
+- 消息回合旁路登记：RunController 在回合准备阶段调用 ShareLearningService.note_turn，
+  只解析链接并写一行 share_learning_tasks，不等待网络、ASR 或模型；私聊与群聊回合都覆盖。
+- 链接识别：bilibili.com 的 BV/av/ep 链接、b23.tv 短链、正文里的 BV/av/ep 号与不带协议的
+  主机名；video_key 与解析后的 video_id 两层去重。
+- 取数：公开接口取标题、简介、cid、字幕；没有字幕时用 sora/ports/voice.py 的
+  SpeechRecognizer 转写 DASH 音频；需要登录或大会员的视频按 login_required 跳过并记录原因。
+- 学习：对话模型输出 3-5 条与具体人无关的知识陈述，WorldLearningStore.add_claim 写
+  world_claims；私聊默认 private_share（只给私聊用），群聊默认 group（公开知识），来源写原链接。
+- 回复：完成后在来源会话插入 assistant 摘要并广播 conversation.message；跳过或失败说明原因。
+- 持久化：迁移 0071_share_learning 新建 share_learning_tasks（url、状态、会话、错误、开始与
+  完成时间），DDL 由 ensure_share_learning_tables 单点声明；ADR §5 已登记。
+- 装配：ShareLearningService 接入 app.py 的 AssembledRuntime；启动时结算 interrupted 行并
+  接上 pending 行，关机时取消在途任务并关闭连接池。
+
+**验证**：tests/test_share_learning.py 17 passed（链接识别、Cookie 请求头、去重、私聊/群聊可见度、
+视频不存在与会员视频跳过、无字幕且无 ASR 跳过、离线模型跳过、ASR 路径、模板输出非法、
+短链重复、后台不阻塞、恢复与重启接续、RunController 集成）；tests/test_memory_world.py、
+tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completeness.py 全过；
+建表、ADR 表、分层、CoreContext、环境开关与迁移尾指针门禁全过；ruff 与 doc_claims.py 通过。
+
+**未做**：QQ 群/私聊的异步外发（摘要只写来源会话并广播桌面端）；真实 Cookie、真实 ASR 网关
+与真实对话模型未在本机验证。
+
+**文档**：docs/compose/spec/bilibili-share-learning-20261119.md。
