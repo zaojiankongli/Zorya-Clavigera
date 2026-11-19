@@ -304,10 +304,23 @@ class IndependentMemoryStore:
                     {"scope": person["scope"], "name": person["name"]},
                 )
             ).mappings().all()
+        facts = [dict(row) for row in items]
+        preferences: dict[str, list[str]] = {}
+        for fact in facts:
+            predicate = str(fact.get("predicate") or "")
+            if predicate not in {"likes", "dislikes"}:
+                continue
+            value = str(fact.get("object") or "").strip()
+            if value and value not in preferences.setdefault(predicate, []):
+                preferences[predicate].append(value)
         return {
             "person": dict(person),
-            "facts": [dict(row) for row in items],
-            "fact_count": len(items),
+            "facts": facts,
+            "fact_count": len(facts),
+            "preferences": [
+                {"predicate": key, "objects": values}
+                for key, values in preferences.items()
+            ],
         }
 
     async def list_shared_events(self, limit: int = 50) -> list[dict[str, Any]]:

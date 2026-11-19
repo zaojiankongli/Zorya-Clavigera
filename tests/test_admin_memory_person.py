@@ -143,3 +143,10 @@ def test_the_journey_opens_a_real_profile() -> None:
     assert "data-memory-person-open" in journey
     assert "data-memory-person-fact" in journey
     assert "memory-person.png" in journey
+
+
+def test_person_profile_shows_preferences() -> None:
+    insights = (ADMIN / "AdminMemoryInsights.vue").read_text(encoding="utf-8")
+    assert "data-memory-person-preferences" in insights
+    data = (ADMIN / "memoryData.ts").read_text(encoding="utf-8")
+    assert "MemoryPersonPreference" in data

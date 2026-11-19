@@ -53,6 +53,12 @@ function togglePerson(personId: string): void {
 
 // fact_count 是这次读到的条数；Core 每条档案最多取 MEMORY_PERSON_FACT_LIMIT 条，
 // 页面不把它说成这个人的事实总数。
+function preferenceLabel(predicate: string): string {
+  if (predicate === "likes") return "喜欢";
+  if (predicate === "dislikes") return "不喜欢";
+  return predicate;
+}
+
 function factCountText(profile: MemoryPersonProfile): string {
   return (
     "这次读到 " +
@@ -207,6 +213,17 @@ function factCountText(profile: MemoryPersonProfile): string {
             </div>
           </dl>
           <p class="memory-person-fact-count" data-memory-person-fact-count>{{ factCountText(personProfile) }}</p>
+          <p
+            v-if="personProfile.preferences.length"
+            class="memory-person-preferences"
+            data-memory-person-preferences
+          >
+            <span
+              v-for="pref in personProfile.preferences"
+              :key="pref.predicate"
+              data-memory-person-preference
+            >{{ preferenceLabel(pref.predicate) }} {{ pref.objects.join("、") }}</span>
+          </p>
           <ul v-if="personProfile.facts.length" class="memory-person-facts" data-memory-person-facts>
             <li
               v-for="fact in personProfile.facts"
@@ -269,5 +286,6 @@ function factCountText(profile: MemoryPersonProfile): string {
 .memory-person-facts { list-style: none; margin: 0; padding: 0; display: grid; gap: 9px; }
 .memory-person-fact { display: grid; gap: 3px; padding: 8px 10px; border: 1px solid var(--line-soft); border-radius: var(--radius-s); background: var(--surface); min-width: 0; }
 .memory-person-fact-meta { display: flex; flex-wrap: wrap; gap: 3px 14px; font-size: var(--text-2xs); color: var(--faint); overflow-wrap: anywhere; }
+.memory-person-preferences { display: flex; flex-wrap: wrap; gap: 6px 14px; margin: 0 0 10px; font-size: var(--text-xs); color: var(--muted); }
 .memory-person-facts-empty { margin: 0; padding: 16px 14px; border: 1px dashed var(--line-strong); border-radius: var(--radius-s); text-align: center; font-size: var(--text-sm); color: var(--muted); line-height: 1.8; }
 </style>

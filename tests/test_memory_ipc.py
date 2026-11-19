@@ -263,7 +263,7 @@ async def test_memory_person_returns_facts(tmp_path) -> None:
         privacy="private",
         claim={
             "subject": "大橘猫",
-            "predicate": "喜欢",
+            "predicate": "likes",
             "object": "薄荷茶",
             "value": "薄荷茶",
         },
@@ -293,3 +293,6 @@ async def test_memory_person_returns_facts(tmp_path) -> None:
         "薄荷茶" in fact["narrative"]
         for fact in reply.payload["person"]["facts"]
     )
+    assert reply.payload["person"]["preferences"] == [
+        {"predicate": "likes", "objects": ["薄荷茶"]}
+    ]

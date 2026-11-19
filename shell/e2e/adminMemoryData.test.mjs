@@ -358,6 +358,7 @@ const personProfile = normalizePersonProfile({
       { subject: "缺 id 的事实被丢弃", type: "fact", narrative: "不会显示" },
     ],
     fact_count: 2,
+    preferences: [{ predicate: "likes", objects: ["钓鱼", "露营"] }],
   },
 });
 assert.equal(personProfile?.person.id, "p-1");
@@ -365,6 +366,9 @@ assert.equal(personProfile?.person.name, "小林");
 assert.equal(personProfile?.person.relation, "close");
 assert.equal(personProfile?.facts.length, 2, "没有 id 的事实读不成一行");
 assert.equal(personProfile?.factCount, 2);
+assert.deepEqual(personProfile?.preferences, [
+  { predicate: "likes", objects: ["钓鱼", "露营"] },
+]);
 assert.equal(personProfile?.facts[0].recordedAt, "2026-11-18T13:00:00+00:00");
 assert.equal(personProfile?.facts[1].confidence, null);
 assert.equal(personFactText(personProfile.facts[0]), "小林喜欢钓鱼。");

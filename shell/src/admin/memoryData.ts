@@ -141,9 +141,15 @@ export type MemoryPersonFact = {
   recordedAt: string;
 };
 
+export type MemoryPersonPreference = {
+  predicate: string;
+  objects: string[];
+};
+
 export type MemoryPersonProfile = {
   person: MemoryPerson;
   facts: MemoryPersonFact[];
+  preferences: MemoryPersonPreference[];
   // fact_count 是这次读到的条数；Core 每条档案按记录时间倒序最多取
   // MEMORY_PERSON_FACT_LIMIT 条，所以它不是这个人的事实总数。
   factCount: number | null;
@@ -448,7 +454,21 @@ export function normalizePersonProfile(
       recordedAt: asText(row.recorded_at) ?? "",
     });
   }
-  return { person, facts, factCount: asNumber(value.fact_count) };
+  const preferences: MemoryPersonPreference[] = [];
+  for (const row of asRecordList(value.preferences)) {
+    const predicate = asText(row.predicate);
+    if (predicate === null || predicate === "") continue;
+    const objects = Array.isArray(row.objects)
+      ? row.objects.filter((entry): entry is string => typeof entry === "string")
+      : [];
+    preferences.push({ predicate, objects });
+  }
+  return {
+    person,
+    facts,
+    preferences,
+    factCount: asNumber(value.fact_count),
+  };
 }
 
 export function normalizeSuppressions(payload: Record<string, unknown>): MemorySuppression[] {
