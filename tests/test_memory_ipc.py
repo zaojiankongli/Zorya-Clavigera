@@ -248,3 +248,48 @@ async def test_memory_candidates_list_and_review(world) -> None:
     assert [claim["claim"] for claim in await world.active_claims()] == ["曼波是曼波鱼"]
 
 
+@pytest.mark.asyncio
+async def test_memory_person_returns_facts(tmp_path) -> None:
+    from sora.memory.providers.independent.provider import IndependentMemoryProvider
+
+    memory = IndependentMemoryProvider(tmp_path / "memory.db")
+    await memory.open()
+    evidence_id = await memory.observe(
+        MemoryEvent(kind="turn", source="test", payload={"text": "大橘猫喜欢薄荷茶"})
+    )
+    candidate = MemoryCandidate(
+        type="fact",
+        scope="group:7",
+        privacy="private",
+        claim={
+            "subject": "大橘猫",
+            "predicate": "喜欢",
+            "object": "薄荷茶",
+            "value": "薄荷茶",
+        },
+        narrative="大橘猫喜欢薄荷茶",
+        source=evidence_id,
+        extra={"speaker": "大橘猫"},
+    )
+    await memory.remember(candidate)
+    people = (await memory.insights(limit=10))["people"]
+    person = next(row for row in people if row["name"] == "大橘猫")
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=_health,
+        memory=memory,
+    )
+    reply = await handle_command(
+        ctx,
+        Envelope(
+            type=CommandType.MEMORY_PERSON,
+            payload={"person_id": person["id"]},
+        ),
+    )
+    assert reply.payload["person"]["person"]["name"] == "大橘猫"
+    assert reply.payload["person"]["fact_count"] >= 1
+    assert any(
+        "薄荷茶" in fact["narrative"]
+        for fact in reply.payload["person"]["facts"]
+    )

@@ -41,6 +41,7 @@
         "memory.insights",
         "memory.import",
         "memory.candidates",
+        "memory.person",
         "memory.review_candidate",
         "entity.resolve",
         "attention.get",

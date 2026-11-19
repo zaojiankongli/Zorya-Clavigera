@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from datetime import UTC, datetime
 from pathlib import Path
+from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
@@ -269,6 +270,9 @@ class IndependentMemoryProvider:
 
     async def queue_forget(self, item_id: str, reason: str = "") -> str:
         return await self._require().queue_forget(item_id, reason)
+
+    async def person_profile(self, person_id: str) -> dict[str, Any] | None:
+        return await self._require().person_profile(person_id)
 
     async def insights(self, limit: int = 20) -> dict[str, list[dict]]:
         store = self._require()

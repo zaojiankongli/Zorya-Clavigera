@@ -278,6 +278,38 @@ class IndependentMemoryStore:
             ).mappings().all()
         return [dict(row) for row in rows]
 
+    async def person_profile(self, person_id: str) -> dict[str, Any] | None:
+        """一个人物条目加上他在同作用域里说过的事实。"""
+
+        async with self._engine.connect() as conn:
+            person = (
+                await conn.execute(
+                    text(
+                        "SELECT id, name, relation, scope, notes, created_at "
+                        "FROM memory_people WHERE id = :id"
+                    ),
+                    {"id": person_id},
+                )
+            ).mappings().one_or_none()
+            if person is None:
+                return None
+            items = (
+                await conn.execute(
+                    text(
+                        "SELECT id, type, narrative, subject, predicate, object, "
+                        "confidence, recorded_at FROM memory_items "
+                        "WHERE state = 'active' AND scope = :scope AND subject = :name "
+                        "ORDER BY recorded_at DESC LIMIT 40"
+                    ),
+                    {"scope": person["scope"], "name": person["name"]},
+                )
+            ).mappings().all()
+        return {
+            "person": dict(person),
+            "facts": [dict(row) for row in items],
+            "fact_count": len(items),
+        }
+
     async def list_shared_events(self, limit: int = 50) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (

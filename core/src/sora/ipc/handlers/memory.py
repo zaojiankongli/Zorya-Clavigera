@@ -310,6 +310,19 @@ async def memory_candidates(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def memory_person(ctx: Any, envelope: Envelope) -> Envelope:
+    provider = getattr(ctx, "memory", None)
+    if provider is None or not hasattr(provider, "person_profile"):
+        return make_error("unavailable", "the current memory provider has no person surface")
+    person_id = str(envelope.payload.get("person_id") or "").strip()
+    if not person_id:
+        return make_error("invalid_request", "person_id is required")
+    profile = await provider.person_profile(person_id)
+    if profile is None:
+        return make_error("not_found", "person not found")
+    return make_conversation_event("memory.state", {"person": profile})
+
+
 async def memory_review_candidate(ctx: Any, envelope: Envelope) -> Envelope:
     world = getattr(ctx, "world", None)
     if world is None:
@@ -491,6 +504,7 @@ HANDLERS = {
     CommandType.MEMORY_INSIGHTS: memory_insights,
     CommandType.MEMORY_IMPORT: memory_import,
     CommandType.MEMORY_CANDIDATES: memory_candidates,
+    CommandType.MEMORY_PERSON: memory_person,
     CommandType.MEMORY_REVIEW_CANDIDATE: memory_review_candidate,
     CommandType.ENTITY_RESOLVE: entity_resolve,
     CommandType.ATTENTION_GET: attention_get,
