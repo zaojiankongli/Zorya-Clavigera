@@ -7,6 +7,7 @@ import pytest_asyncio
 
 from sora.application.conversation import ConversationStore
 from sora.cognition.store import CognitionStore
+from sora.cognition.world_learning import WorldLearningStore
 from sora.memory.contract import MemoryQuery
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
 from sora.ports.model import ModelChunk
@@ -48,6 +49,7 @@ async def setup(tmp_path):
         memory_write=True,
         memory_inject=True,
     )
+    runs._world = WorldLearningStore(engine)
     yield store, provider, runs
     for rid in list(runs._active):
         await runs.cancel(rid)

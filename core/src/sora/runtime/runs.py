@@ -3422,6 +3422,21 @@ class RunController:
                     payload={"text": memory_text, "speaker": speaker_name},
                 )
             )
+        if self._world is not None and self._memory_write:
+            from sora.cognition.world_learning import extract_teaching_statements
+
+            for statement in extract_teaching_statements(memory_text):
+                await self._world.add_candidate(
+                    claim=statement,
+                    evidence=memory_text,
+                    source_kind="chat_teaching",
+                    source_ref=memory_scope,
+                    conversation_id=conversation_id,
+                    speaker_name=speaker_name,
+                    visibility="private" if memory_scope == "private" else "group",
+                    confidence=0.6,
+                    reason="explicit_teaching",
+                )
         if turn_origin == GROUP_CHATTER_MARKER:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。

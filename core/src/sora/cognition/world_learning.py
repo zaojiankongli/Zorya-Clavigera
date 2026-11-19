@@ -40,6 +40,23 @@ def extract_world_claims(text: str) -> list[str]:
     return [f"{match.group(1)}{statement[len(match.group(1)):]}"]
 
 
+_TEACHING = re.compile(
+    r"(?:记住|记一下|记好|记着|这个知识点是|这个知识是)[：:，,\s]*(.{4,200})"
+)
+
+
+def extract_teaching_statements(text: str) -> list[str]:
+    """只从明确教学句里取候选；普通陈述不进入知识候选。"""
+
+    statements: list[str] = []
+    for match in _TEACHING.finditer(text):
+        statement = match.group(1).strip()
+        statement = statement.rstrip("。.!！？?")
+        if statement and statement not in statements:
+            statements.append(statement)
+    return statements
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
