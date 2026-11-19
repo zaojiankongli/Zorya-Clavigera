@@ -44,7 +44,13 @@ const emit = defineEmits<{
   "update:status": [value: MemoryCandidateStatus];
 }>();
 
-const STATUS_CHOICES: MemoryCandidateStatus[] = ["candidate", "approved", "rejected", "retracted"];
+const STATUS_CHOICES: MemoryCandidateStatus[] = [
+  "candidate",
+  "approved",
+  "rejected",
+  "retracted",
+  "expired",
+];
 
 // 两步确认的两步：先点候选这一行的动作，再点「确认」。
 const armedId = ref<string>("");

@@ -296,3 +296,26 @@ async def test_memory_person_returns_facts(tmp_path) -> None:
     assert reply.payload["person"]["preferences"] == [
         {"predicate": "likes", "objects": ["薄荷茶"]}
     ]
+
+
+@pytest.mark.asyncio
+async def test_expired_candidates_are_listed(world) -> None:
+    await world.add_candidate(
+        claim="过期候选",
+        evidence="过期候选",
+        source_kind="chat_teaching",
+        visibility="private",
+        status="expired",
+    )
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=_health,
+        world=world,
+    )
+    reply = await handle_command(
+        ctx,
+        Envelope(type=CommandType.MEMORY_CANDIDATES, payload={"status": "expired"}),
+    )
+    assert reply.payload["shown"] == 1
+    assert reply.payload["candidates"][0]["status"] == "expired"

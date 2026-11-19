@@ -5092,7 +5092,8 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
 
 - 候选：迁移 0073_knowledge_candidates 新建 knowledge_candidates（陈述、原文证据、来源、
   会话、说话人、可见范围、置信度、状态、理由），DDL 由 ensure_knowledge_candidate_tables
-  单点声明。状态 candidate / approved / rejected / retracted；只有 approved 写进 world_claims。
+  单点声明。状态 candidate / approved / rejected / retracted / expired；只有 approved 写进
+world_claims。超过 30 天未审核的候选由维护作业标记为 expired。
 - 来源：分享内容审批通过后直接进入世界知识；对话里只认明确教学句（「记住：」「记一下」
   「记好」），普通陈述不生成候选。
 - 纠正：用户说「不对，X 是 Y」时，按主体撤回旧的公开知识，新说法不自动写成知识。
@@ -5105,7 +5106,7 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
   这些短语同时进 BANNED_BOILERPLATE，评测会拦下写回来的记忆宣告。
 - 群成员：群消息进入记忆事件时带发言人显示名，记忆正文去掉「某某：」前缀；发言人在群作用域
   单独成为人物记录，同一作用域同一名字只留一行；群事实的主语写发言人，叙述读作「大橘猫喜欢薄荷茶」。
-- 管理端：新增知识候选审核区，四种状态分档，通过、拒绝、撤回两步确认；候选带总数与
+- 管理端：新增知识候选审核区，五种状态分档，通过、拒绝、撤回两步确认；候选带总数与
   上一页/下一页。
 - 人物档案：`memory.person` 按人物 id 返回人物条目与他在同作用域说过的事实。
 

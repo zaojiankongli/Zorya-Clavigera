@@ -129,3 +129,10 @@ def test_review_reason_can_be_typed() -> None:
     assert "reviewReason" in component
     composable = COMPOSABLE.read_text(encoding="utf-8")
     assert "reason: reason.trim()" in composable
+
+
+def test_expired_status_is_selectable() -> None:
+    component = CANDIDATES.read_text(encoding="utf-8")
+    assert '"expired"' in component
+    data = DATA.read_text(encoding="utf-8")
+    assert "已过期" in data

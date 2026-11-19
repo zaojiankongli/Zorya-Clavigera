@@ -283,7 +283,7 @@ async def memory_candidates(ctx: Any, envelope: Envelope) -> Envelope:
     if world is None:
         return make_error("unavailable", "world store not initialized")
     status = str(envelope.payload.get("status") or "candidate")
-    if status not in {"candidate", "approved", "rejected", "retracted"}:
+    if status not in {"candidate", "approved", "rejected", "retracted", "expired"}:
         return make_error("invalid_request", f"unknown status: {status}")
     limit, error = bounded_int(envelope.payload, "limit", default=50)
     if error is not None:

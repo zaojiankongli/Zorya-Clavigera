@@ -163,7 +163,12 @@ export type MemorySuppression = {
   scope: string;
 };
 
-export type MemoryCandidateStatus = "candidate" | "approved" | "rejected" | "retracted";
+export type MemoryCandidateStatus =
+  | "candidate"
+  | "approved"
+  | "rejected"
+  | "retracted"
+  | "expired";
 
 export type MemoryCandidateReviewStatus = "approved" | "rejected" | "retracted";
 
@@ -578,6 +583,7 @@ const CANDIDATE_STATUS_LABELS: Record<string, string> = {
   approved: "已通过",
   rejected: "已拒绝",
   retracted: "已撤回",
+  expired: "已过期",
 };
 
 const CANDIDATE_SOURCE_LABELS: Record<string, string> = {
