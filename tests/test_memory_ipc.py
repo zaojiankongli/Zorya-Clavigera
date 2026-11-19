@@ -3,12 +3,13 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 
+from sora.cognition.world_learning import WorldLearningStore
 from sora.ipc.server import CoreContext, handle_command
 from sora.memory.contract import MemoryCandidate, MemoryEvent
 from sora.memory.providers.native.provider import NativeMemoryProvider
 from sora.protocol import Envelope
 from sora.protocol.messages import CommandType
-from sora.store import apply_migrations, create_engine
+from sora.store import apply_migrations, create_engine, dispose_engine
 
 
 @pytest_asyncio.fixture
@@ -201,3 +202,46 @@ async def test_memory_search_reads_a_group_scope(tmp_path) -> None:
     finally:
         await memory.close()
         await dispose_engine(engine)
+
+
+@pytest_asyncio.fixture
+async def world(tmp_path):
+    engine = await create_engine(tmp_path / "world.db")
+    await apply_migrations(engine)
+    yield WorldLearningStore(engine)
+    await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_memory_candidates_list_and_review(world) -> None:
+    candidate = await world.add_candidate(
+        claim="曼波是曼波鱼",
+        evidence="曼波是曼波鱼",
+        source_kind="group",
+        source_ref="group:42",
+        visibility="public",
+    )
+    ctx = CoreContext(
+        token="test",
+        data_dir="test",
+        health_fn=_health,
+        world=world,
+    )
+    reply = await handle_command(
+        ctx,
+        Envelope(type=CommandType.MEMORY_CANDIDATES, payload={"status": "candidate"}),
+    )
+    assert reply.payload["shown"] == 1
+    assert reply.payload["candidates"][0]["claim"] == "曼波是曼波鱼"
+
+    reply = await handle_command(
+        ctx,
+        Envelope(
+            type=CommandType.MEMORY_REVIEW_CANDIDATE,
+            payload={"candidate_id": candidate["candidate_id"], "status": "approved"},
+        ),
+    )
+    assert reply.payload["candidate"]["status"] == "approved"
+    assert [claim["claim"] for claim in await world.active_claims()] == ["曼波是曼波鱼"]
+
+

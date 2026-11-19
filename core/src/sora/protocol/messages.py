@@ -48,6 +48,8 @@ class CommandType(StrEnum):
     MEMORY_SUPPRESSIONS = "memory.suppressions"
     MEMORY_INSIGHTS = "memory.insights"
     MEMORY_IMPORT = "memory.import"
+    MEMORY_CANDIDATES = "memory.candidates"
+    MEMORY_REVIEW_CANDIDATE = "memory.review_candidate"
     ENTITY_RESOLVE = "entity.resolve"
     ATTENTION_GET = "attention.get"
     METACOG_CLAIMS = "metacog.claims"

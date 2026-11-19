@@ -278,6 +278,47 @@ async def memory_import(ctx: Any, envelope: Envelope) -> Envelope:
     )
 
 
+async def memory_candidates(ctx: Any, envelope: Envelope) -> Envelope:
+    world = getattr(ctx, "world", None)
+    if world is None:
+        return make_error("unavailable", "world store not initialized")
+    status = str(envelope.payload.get("status") or "candidate")
+    if status not in {"candidate", "approved", "rejected", "retracted"}:
+        return make_error("invalid_request", f"unknown status: {status}")
+    limit, error = bounded_int(envelope.payload, "limit", default=50)
+    if error is not None:
+        return error
+    candidates = await world.list_candidates(status=status, limit=limit)
+    return make_conversation_event(
+        "memory.state",
+        {"status": status, "candidates": candidates, "shown": len(candidates)},
+    )
+
+
+async def memory_review_candidate(ctx: Any, envelope: Envelope) -> Envelope:
+    world = getattr(ctx, "world", None)
+    if world is None:
+        return make_error("unavailable", "world store not initialized")
+    candidate_id = str(envelope.payload.get("candidate_id") or "").strip()
+    if not candidate_id:
+        return make_error("invalid_request", "candidate_id is required")
+    status = str(envelope.payload.get("status") or "")
+    if status not in {"approved", "rejected", "retracted"}:
+        return make_error(
+            "invalid_request", "status must be approved, rejected, or retracted"
+        )
+    reviewed = await world.review_candidate(
+        candidate_id,
+        status=status,
+        reason=str(envelope.payload.get("reason") or ""),
+    )
+    if reviewed is None:
+        return make_error("not_found", "candidate not found")
+    return make_conversation_event(
+        "memory.state", {"candidate": reviewed, "status": status}
+    )
+
+
 async def entity_resolve(ctx: Any, envelope: Envelope) -> Envelope:
     if ctx.entities is None:
         return make_error("unavailable", "entities not initialized")
@@ -434,6 +475,8 @@ HANDLERS = {
     CommandType.MEMORY_SUPPRESSIONS: memory_suppressions,
     CommandType.MEMORY_INSIGHTS: memory_insights,
     CommandType.MEMORY_IMPORT: memory_import,
+    CommandType.MEMORY_CANDIDATES: memory_candidates,
+    CommandType.MEMORY_REVIEW_CANDIDATE: memory_review_candidate,
     CommandType.ENTITY_RESOLVE: entity_resolve,
     CommandType.ATTENTION_GET: attention_get,
     CommandType.METACOG_CLAIMS: metacog_claims,

@@ -288,7 +288,7 @@ class WorldLearningStore:
             source_ref=str(row[2]),
             confidence=float(row[3]),
         )
-        return {"candidate_id": candidate_id, "status": status, **claim}
+        return {**claim, "candidate_id": candidate_id, "status": status}
 
     async def add_viewpoint(
         self, *, topic: str, position: str, confidence: float = 0.4

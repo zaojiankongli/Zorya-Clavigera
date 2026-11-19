@@ -40,6 +40,8 @@
         "memory.suppressions",
         "memory.insights",
         "memory.import",
+        "memory.candidates",
+        "memory.review_candidate",
         "entity.resolve",
         "attention.get",
         "metacog.claims",
