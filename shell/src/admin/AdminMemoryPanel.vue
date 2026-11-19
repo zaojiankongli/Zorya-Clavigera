@@ -33,6 +33,8 @@ const {
   candidateStatus,
   candidates,
   candidatesTotal,
+  candidatesOffset,
+  candidatesPageSize,
   candidatesLoading,
   candidatesError,
   candidatesRead,
@@ -56,6 +58,8 @@ const {
   refreshAll,
   refreshInsights,
   refreshCandidates,
+  nextCandidates,
+  previousCandidates,
   refreshSuppressions,
   runSearch,
   select,
@@ -136,12 +140,16 @@ const anyLoading = computed<boolean>(
       :authed="authed"
       :rows="candidates"
       :total="candidatesTotal"
+      :offset="candidatesOffset"
+      :page-size="candidatesPageSize"
       :loading="candidatesLoading"
       :read="candidatesRead"
       :error="candidatesError"
       :review-error="candidateReviewError"
       :reviewing-id="reviewingCandidateId"
       :refresh="refreshCandidates"
+      :next="nextCandidates"
+      :previous="previousCandidates"
       :review="reviewCandidate"
     />
 

@@ -46,6 +46,8 @@ export interface AdminMemorySystem {
   candidateStatus: Ref<MemoryCandidateStatus>;
   candidates: Ref<MemoryCandidate[]>;
   candidatesTotal: Ref<number | null>;
+  candidatesOffset: Ref<number>;
+  candidatesPageSize: number;
   candidatesLoading: Ref<boolean>;
   candidatesError: Ref<string>;
   candidatesRead: Ref<boolean>;
@@ -70,6 +72,8 @@ export interface AdminMemorySystem {
   refreshAll: () => Promise<void>;
   refreshInsights: () => Promise<void>;
   refreshCandidates: () => Promise<void>;
+  nextCandidates: () => Promise<void>;
+  previousCandidates: () => Promise<void>;
   refreshSuppressions: () => Promise<void>;
   runSearch: () => Promise<void>;
   select: (id: string) => void;
@@ -114,6 +118,8 @@ export function useAdminMemorySystem(
 
   const candidateStatus = ref<MemoryCandidateStatus>("candidate");
   const candidates = ref<MemoryCandidate[]>([]);
+  const candidatesOffset = ref<number>(0);
+  const candidatesPageSize = 50;
   const candidatesTotal = ref<number | null>(null);
   const candidatesLoading = ref<boolean>(false);
   const candidatesError = ref<string>("");
@@ -236,7 +242,11 @@ export function useAdminMemorySystem(
     const ticket = ++candidatesTicket;
     candidatesLoading.value = true;
     try {
-      const payload = await request("memory.candidates", { status: candidateStatus.value });
+      const payload = await request("memory.candidates", {
+        status: candidateStatus.value,
+        offset: candidatesOffset.value + 1,
+        limit: candidatesPageSize,
+      });
       if (ticket !== candidatesTicket) return;
       const result: MemoryCandidatesResult = normalizeCandidates(payload);
       candidates.value = result.candidates;
@@ -286,6 +296,19 @@ export function useAdminMemorySystem(
     } finally {
       if (ticket === searchTicket) searching.value = false;
     }
+  }
+
+  async function nextCandidates(): Promise<void> {
+    if (candidatesTotal.value === null) return;
+    if (candidatesOffset.value + candidatesPageSize >= candidatesTotal.value) return;
+    candidatesOffset.value += candidatesPageSize;
+    await refreshCandidates();
+  }
+
+  async function previousCandidates(): Promise<void> {
+    if (candidatesOffset.value === 0) return;
+    candidatesOffset.value = Math.max(0, candidatesOffset.value - candidatesPageSize);
+    await refreshCandidates();
   }
 
   async function refreshAll(): Promise<void> {
@@ -355,6 +378,11 @@ export function useAdminMemorySystem(
   }
 
   // 换作用域是一次新的范围读取：直接重读，不要求再点一次「检索」。
+  watch(candidateStatus, () => {
+    candidatesOffset.value = 0;
+    void refreshCandidates();
+  });
+
   watch(scope, () => {
     void runSearch();
   });
@@ -390,6 +418,8 @@ export function useAdminMemorySystem(
     candidateStatus,
     candidates,
     candidatesTotal,
+    candidatesOffset,
+    candidatesPageSize,
     candidatesLoading,
     candidatesError,
     candidatesRead,
@@ -397,6 +427,8 @@ export function useAdminMemorySystem(
     reviewingCandidateId,
     reviewCandidate,
     refreshCandidates,
+    nextCandidates,
+    previousCandidates,
     scopeChoices,
     scope,
     query,

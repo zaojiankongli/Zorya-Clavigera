@@ -23,12 +23,16 @@ const props = defineProps<{
   status: MemoryCandidateStatus;
   rows: MemoryCandidate[];
   total: number | null;
+  offset: number;
+  pageSize: number;
   loading: boolean;
   read: boolean;
   error: string;
   reviewError: string;
   reviewingId: string;
   refresh: () => Promise<void> | void;
+  next: () => Promise<void> | void;
+  previous: () => Promise<void> | void;
   review: (id: string, status: MemoryCandidateReviewStatus) => Promise<void> | void;
 }>();
 
@@ -49,6 +53,15 @@ const armedAction = computed<MemoryCandidateAction | null>(() => {
 
 const armedRow = computed<MemoryCandidate | null>(
   () => props.rows.find((row) => row.candidateId === armedId.value) ?? null,
+);
+
+const pageStart = computed<number>(() => (props.rows.length ? props.offset + 1 : 0));
+const pageEnd = computed<number>(() =>
+  props.total === null ? props.rows.length : Math.min(props.offset + props.rows.length, props.total),
+);
+const hasPrevious = computed<boolean>(() => props.offset > 0);
+const hasNext = computed<boolean>(
+  () => props.total !== null && props.offset + props.pageSize < props.total,
 );
 
 function arm(id: string, status: MemoryCandidateReviewStatus): void {
@@ -128,6 +141,15 @@ function speakerText(row: MemoryCandidate): string {
         <span v-if="total !== null">显示 {{ rows.length }} 条，这一档共 {{ total }} 条。</span>
         <span v-else>显示 {{ rows.length }} 条，这一档最多 {{ MEMORY_CANDIDATE_LIMIT }} 条。</span>
       </p>
+      <div
+        v-if="total !== null && total > pageSize"
+        class="memory-candidates-pager"
+        data-memory-candidates-pager
+      >
+        <button type="button" :disabled="!hasPrevious || loading" data-memory-candidates-previous @click="previous">上一页</button>
+        <span>第 {{ pageStart }}–{{ pageEnd }} 条</span>
+        <button type="button" :disabled="!hasNext || loading" data-memory-candidates-next @click="next">下一页</button>
+      </div>
       <ul v-if="rows.length" class="memory-candidate-list" data-memory-candidate-list>
         <li
           v-for="row in rows"
@@ -214,6 +236,7 @@ function speakerText(row: MemoryCandidate): string {
 .memory-candidate-review button.danger { color: var(--danger); border-color: var(--danger-line); background: var(--danger-soft); }
 .memory-candidate-warning { flex: 1 1 100%; margin: 0; padding-top: 6px; border-top: 1px dashed var(--danger-line); font-size: var(--text-xs); color: var(--danger); line-height: 1.7; }
 .memory-candidates-count { margin: 0; font-size: var(--text-xs); color: var(--muted); }
+.memory-candidates-pager { display: flex; align-items: center; gap: 10px; font-size: var(--text-xs); color: var(--muted); }
 .memory-candidates-empty { margin: 0; padding: 26px 16px; border: 1px dashed var(--line-strong); border-radius: var(--radius-m); text-align: center; font-size: var(--text-md); color: var(--muted); line-height: 1.8; }
 .memory-stale { font-size: var(--text-xs); }
 .muted { margin: 0; }

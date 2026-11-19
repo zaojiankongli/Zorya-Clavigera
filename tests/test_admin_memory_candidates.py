@@ -111,3 +111,13 @@ def test_the_journey_reviews_real_candidates() -> None:
     for status in ("approved", "rejected", "retracted"):
         assert 'data-memory-candidate-arm="' + status + '"' in journey, status
     assert "world.claim.list" in journey, "通过之后要核对陈述真的写进了世界知识"
+
+
+def test_candidates_panel_has_pagination() -> None:
+    component = CANDIDATES.read_text(encoding="utf-8")
+    assert "data-memory-candidates-pager" in component
+    assert "data-memory-candidates-previous" in component
+    assert "data-memory-candidates-next" in component
+    composable = COMPOSABLE.read_text(encoding="utf-8")
+    assert "nextCandidates" in composable
+    assert "previousCandidates" in composable
