@@ -261,3 +261,15 @@ async def test_group_fact_subject_is_the_speaker(setup) -> None:
     )
     assert result.hits
     assert result.hits[0].item["narrative"] == "大橘猫喜欢薄荷茶"
+
+
+@pytest.mark.asyncio
+async def test_a_correction_retracts_the_world_claim(setup) -> None:
+    store, provider, runs = setup
+    await runs._world.add_claim(claim="曼波是曼波鱼", source_kind="user")
+    cid = await store.create_conversation()
+    started = await runs.send(
+        conversation_id=cid, text="不对，曼波是翻车鱼。", memory_scope="private"
+    )
+    await _finish(runs, started)
+    assert await runs._world.active_claims() == []

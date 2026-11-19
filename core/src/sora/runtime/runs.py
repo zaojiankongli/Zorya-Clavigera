@@ -3446,8 +3446,13 @@ class RunController:
                 )
             )
         if self._world is not None and self._memory_write:
-            from sora.cognition.world_learning import extract_teaching_statements
+            from sora.cognition.world_learning import (
+                extract_correction_targets,
+                extract_teaching_statements,
+            )
 
+            for target in extract_correction_targets(memory_text):
+                await self._world.retract_claims_matching(target)
             for statement in extract_teaching_statements(memory_text):
                 await self._world.add_candidate(
                     claim=statement,

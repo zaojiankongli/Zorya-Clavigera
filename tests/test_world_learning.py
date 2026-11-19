@@ -51,3 +51,18 @@ def test_extract_world_claims_only_public_statements() -> None:
     assert extract_world_claims("曼波指的是曼波鱼") == ["曼波指的是曼波鱼"]
     assert extract_world_claims("我喜欢咖啡") == []
     assert extract_world_claims("你知道哈基米吗") == []
+
+
+def test_correction_extractor() -> None:
+    from sora.cognition.world_learning import extract_correction_targets
+
+    assert extract_correction_targets("不对，曼波是翻车鱼") == ["曼波是翻车鱼"]
+    assert extract_correction_targets("普通聊天") == []
+
+
+async def test_retracting_a_claim_removes_it_from_active(engine) -> None:
+    w = WorldLearningStore(engine)
+    await w.add_claim(claim="曼波是曼波鱼", source_kind="user")
+    removed = await w.retract_claims_matching("曼波是曼波鱼")
+    assert len(removed) == 1
+    assert await w.active_claims() == []

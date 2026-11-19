@@ -57,6 +57,29 @@ def extract_teaching_statements(text: str) -> list[str]:
     return statements
 
 
+_CORRECTION = re.compile(
+    r"(?:不对|不是这样|说错了|记错了|搞错了)[，,：:\s]*(?:是|应该是)?(.{2,60})"
+)
+#: 纠正句里常见的前缀，取不到主体时用它兜底。
+_CORRECTION_STOP = ("这样", "的", "啊", "吧", "呢")
+
+
+def extract_correction_targets(text: str) -> list[str]:
+    """从「不对，X 是 Y」这类纠正句里取出要撤掉的说法。
+
+    返回的是被纠正的那段文字，用来匹配已有知识；整句不进入候选。
+    """
+
+    targets: list[str] = []
+    for match in _CORRECTION.finditer(text):
+        statement = match.group(1).strip().rstrip("。.!！？?")
+        if not statement or statement in _CORRECTION_STOP:
+            continue
+        if statement not in targets:
+            targets.append(statement)
+    return targets
+
+
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()
 
@@ -326,6 +349,44 @@ class WorldLearningStore:
             confidence=float(row[3]),
         )
         return {**claim, "candidate_id": candidate_id, "status": status}
+
+    async def retract_claims_matching(self, text_in: str) -> list[str]:
+        """用户说「不对」时撤掉同一主体的世界知识，不覆盖成新说法。
+
+        纠正句给出的是新说法（「曼波是翻车鱼」），要撤的是旧说法
+        （「曼波是曼波鱼」）；两句话只共享主体，所以按主体前缀匹配。
+        """
+
+        needle = text_in.strip()
+        if not needle:
+            return []
+        subject = needle
+        for marker in ("是指", "是", "指", "叫", "就是"):
+            head, found, _tail = needle.partition(marker)
+            if found and len(head.strip()) >= 2:
+                subject = head.strip()
+                break
+        async with self._engine.begin() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT claim_id FROM world_claims "
+                        "WHERE status = 'active' "
+                        "AND (claim LIKE :needle OR claim LIKE :subject)"
+                    ),
+                    {"needle": f"%{needle}%", "subject": f"{subject}%"},
+                )
+            ).all()
+            ids = [str(row[0]) for row in rows]
+            for claim_id in ids:
+                await conn.execute(
+                    text(
+                        "UPDATE world_claims SET status = 'retracted' "
+                        "WHERE claim_id = :id"
+                    ),
+                    {"id": claim_id},
+                )
+        return ids
 
     async def add_viewpoint(
         self, *, topic: str, position: str, confidence: float = 0.4
