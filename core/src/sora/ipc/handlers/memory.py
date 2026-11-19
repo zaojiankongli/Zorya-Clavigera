@@ -288,10 +288,25 @@ async def memory_candidates(ctx: Any, envelope: Envelope) -> Envelope:
     limit, error = bounded_int(envelope.payload, "limit", default=50)
     if error is not None:
         return error
-    candidates = await world.list_candidates(status=status, limit=limit)
+    offset, error = bounded_int(envelope.payload, "offset", default=1)
+    if error is not None:
+        return error
+    offset = max(0, offset - 1)
+    candidates = await world.list_candidates(
+        status=status, limit=limit, offset=offset
+    )
+    total = await world.count_candidates(status=status)
     return make_conversation_event(
         "memory.state",
-        {"status": status, "candidates": candidates, "shown": len(candidates)},
+        {
+            "status": status,
+            "candidates": candidates,
+            "shown": len(candidates),
+            "offset": offset,
+            "limit": limit,
+            "total": total,
+            "more": offset + len(candidates) < total,
+        },
     )
 
 

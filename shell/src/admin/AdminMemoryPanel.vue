@@ -32,6 +32,7 @@ const {
   clearingSuppressionId,
   candidateStatus,
   candidates,
+  candidatesTotal,
   candidatesLoading,
   candidatesError,
   candidatesRead,
@@ -134,6 +135,7 @@ const anyLoading = computed<boolean>(
       v-model:status="candidateStatus"
       :authed="authed"
       :rows="candidates"
+      :total="candidatesTotal"
       :loading="candidatesLoading"
       :read="candidatesRead"
       :error="candidatesError"

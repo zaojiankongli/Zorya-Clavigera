@@ -159,6 +159,9 @@ export type MemoryCandidate = {
 export type MemoryCandidatesResult = {
   candidates: MemoryCandidate[];
   shown: number;
+  total: number | null;
+  more: boolean;
+  offset: number;
 };
 
 export type MemoryCandidateAction = {
@@ -433,7 +436,13 @@ export function normalizeCandidates(payload: Record<string, unknown>): MemoryCan
     });
   }
   const shown = asNumber(payload.shown);
-  return { candidates, shown: shown ?? candidates.length };
+  return {
+    candidates,
+    shown: shown ?? candidates.length,
+    total: asNumber(payload.total),
+    more: payload.more === true,
+    offset: asNumber(payload.offset) ?? 0,
+  };
 }
 
 // ---- 文案 ----------------------------------------------------------------

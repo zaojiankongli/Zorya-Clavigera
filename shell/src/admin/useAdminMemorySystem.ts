@@ -45,6 +45,7 @@ export interface AdminMemorySystem {
   clearingSuppressionId: Ref<string>;
   candidateStatus: Ref<MemoryCandidateStatus>;
   candidates: Ref<MemoryCandidate[]>;
+  candidatesTotal: Ref<number | null>;
   candidatesLoading: Ref<boolean>;
   candidatesError: Ref<string>;
   candidatesRead: Ref<boolean>;
@@ -113,6 +114,7 @@ export function useAdminMemorySystem(
 
   const candidateStatus = ref<MemoryCandidateStatus>("candidate");
   const candidates = ref<MemoryCandidate[]>([]);
+  const candidatesTotal = ref<number | null>(null);
   const candidatesLoading = ref<boolean>(false);
   const candidatesError = ref<string>("");
   const candidatesRead = ref<boolean>(false);
@@ -238,6 +240,7 @@ export function useAdminMemorySystem(
       if (ticket !== candidatesTicket) return;
       const result: MemoryCandidatesResult = normalizeCandidates(payload);
       candidates.value = result.candidates;
+      candidatesTotal.value = result.total;
       candidatesRead.value = true;
       candidatesError.value = "";
       candidateReviewError.value = "";
@@ -245,6 +248,7 @@ export function useAdminMemorySystem(
       if (ticket !== candidatesTicket) return;
       // 读失败不能留成「这一档没有候选」：清掉行，并记住已经读过一次。
       candidates.value = [];
+      candidatesTotal.value = null;
       candidatesRead.value = true;
       candidatesError.value = "知识候选读取失败：" + errorText(cause);
     } finally {
@@ -385,6 +389,7 @@ export function useAdminMemorySystem(
     clearingSuppressionId,
     candidateStatus,
     candidates,
+    candidatesTotal,
     candidatesLoading,
     candidatesError,
     candidatesRead,

@@ -34,8 +34,8 @@ Core 的答案前面自己改行。
 - 读取失败留一行错误，不显示成空列表；审核失败单独一行显示 Core 的拒绝原因（例如
   `审核失败：请求失败（not_found）：candidate not found`），这一档的行留在原地，重读
   成功时清掉。
-- `memory.candidates` 有上限且应答里没有总数，面板写明「这一档最多 50 条；Core 不返回
-  还有多少条」。
+- `memory.candidates` 返回 `total`、`offset`、`limit` 与 `more`；面板显示「显示 N 条，
+  这一档共 M 条」，旧 Core 没有 `total` 时退回「这一档最多 50 条」。
 
 ## 4. 数据层
 
@@ -83,6 +83,6 @@ Core 的答案前面自己改行。
 
 - 候选由静默学习在后台写入，管理端没有「新建候选」入口；这条旅程直接往 Core 的
   `state.db` 写候选行，再用同一条管理端 WS 读回做对照。
-- `memory.candidates` 只有 `shown`，没有总数与游标，因此面板只能说清上限。
+- `memory.candidates` 有 `total` 与 `offset`，面板尚未接翻页按钮；一次最多读 200 条。
 - 审核理由（`reason`）只显示，不能在这里填写；填理由需要 Core 侧的输入约定。
 - 没有在打包产物上跑这条旅程：`admin.e2e.mjs` 由受监督的启动器起源码树 Core。

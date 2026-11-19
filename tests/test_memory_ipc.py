@@ -232,6 +232,9 @@ async def test_memory_candidates_list_and_review(world) -> None:
         Envelope(type=CommandType.MEMORY_CANDIDATES, payload={"status": "candidate"}),
     )
     assert reply.payload["shown"] == 1
+    assert reply.payload["total"] == 1
+    assert reply.payload["offset"] == 0
+    assert reply.payload["more"] is False
     assert reply.payload["candidates"][0]["claim"] == "曼波是曼波鱼"
 
     reply = await handle_command(

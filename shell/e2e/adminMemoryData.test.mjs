@@ -262,6 +262,9 @@ assert.equal(suppressions[1].scope, "group:room-1");
 const candidates = normalizeCandidates({
   status: "candidate",
   shown: 2,
+  total: 7,
+  more: true,
+  offset: 0,
   candidates: [
     {
       candidate_id: "cand-1",
@@ -300,6 +303,8 @@ const candidates = normalizeCandidates({
 });
 assert.equal(candidates.candidates.length, 2, "没有 candidate_id 的条目读不成一条候选");
 assert.equal(candidates.shown, 2);
+assert.equal(candidates.total, 7);
+assert.equal(candidates.more, true);
 assert.equal(candidates.candidates[0].candidateId, "cand-1");
 assert.equal(candidates.candidates[0].sourceKind, "private_share");
 assert.equal(candidates.candidates[0].confidence, 0.62);

@@ -231,8 +231,24 @@ class WorldLearningStore:
             "visibility": visibility,
         }
 
+    async def count_candidates(self, *, status: str = "candidate") -> int:
+        async with self._engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text(
+                        "SELECT count(*) FROM knowledge_candidates WHERE status = :status"
+                    ),
+                    {"status": status},
+                )
+            ).one()
+        return int(row[0])
+
     async def list_candidates(
-        self, *, status: str = "candidate", limit: int = 50
+        self,
+        *,
+        status: str = "candidate",
+        limit: int = 50,
+        offset: int = 0,
     ) -> list[dict[str, Any]]:
         async with self._engine.connect() as conn:
             rows = (
@@ -244,10 +260,14 @@ class WorldLearningStore:
                                confidence, status, reason, created_at, reviewed_at
                         FROM knowledge_candidates
                         WHERE status = :status
-                        ORDER BY created_at DESC LIMIT :limit
+                        ORDER BY created_at DESC LIMIT :limit OFFSET :offset
                         """
                     ),
-                    {"status": status, "limit": max(1, min(200, limit))},
+                    {
+                        "status": status,
+                        "limit": max(1, min(200, limit)),
+                        "offset": max(0, offset),
+                    },
                 )
             ).all()
         return [

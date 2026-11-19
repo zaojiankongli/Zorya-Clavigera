@@ -68,7 +68,7 @@ def test_the_cap_is_disclosed() -> None:
     data = DATA.read_text(encoding="utf-8")
     assert "MEMORY_CANDIDATE_LIMIT = 50" in data
     assert "MEMORY_CANDIDATE_LIMIT" in component
-    assert "Core 不返回还有多少条" in component
+    assert "这一档共" in component or "这一档最多" in component
 
 
 def test_a_failed_read_is_not_an_empty_list() -> None:

@@ -5105,6 +5105,7 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
 教学句生成候选与发言人去重；tests/test_admin_memory_candidates.py 8 条覆盖面板位置、两条
 命令与两步确认；管理端 e2e 的候选旅程 7 个 PASS；建表、ADR 表、分层与迁移尾指针门禁全过。
 
-**未做**：候选没有总数与游标；审核理由只读；群成员人物条目只记录发言，没有偏好与关系聚合。
+**未做**：候选有总数与 offset，面板还没接翻页；审核理由只读；群成员人物条目只记录发言，
+没有偏好与关系聚合。
 
 **文档**：docs/compose/spec/admin-knowledge-candidates-20261119.md。

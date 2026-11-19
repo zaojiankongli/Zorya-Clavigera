@@ -22,6 +22,7 @@ const props = defineProps<{
   authed: boolean;
   status: MemoryCandidateStatus;
   rows: MemoryCandidate[];
+  total: number | null;
   loading: boolean;
   read: boolean;
   error: string;
@@ -124,7 +125,8 @@ function speakerText(row: MemoryCandidate): string {
     <template v-else>
       <p v-if="loading" class="muted memory-stale">正在刷新…（以下为上一次成功读取的读数）</p>
       <p v-if="rows.length" class="memory-candidates-count" data-memory-candidates-count>
-        显示 {{ rows.length }} 条，这一档最多 {{ MEMORY_CANDIDATE_LIMIT }} 条；Core 不返回还有多少条。
+        <span v-if="total !== null">显示 {{ rows.length }} 条，这一档共 {{ total }} 条。</span>
+        <span v-else>显示 {{ rows.length }} 条，这一档最多 {{ MEMORY_CANDIDATE_LIMIT }} 条。</span>
       </p>
       <ul v-if="rows.length" class="memory-candidate-list" data-memory-candidate-list>
         <li
