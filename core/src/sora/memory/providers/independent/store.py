@@ -350,8 +350,29 @@ class IndependentMemoryStore:
     async def remember_person(
         self, name: str, relation: str, scope: str, notes: str = ""
     ) -> str:
-        person_id = str(uuid.uuid4())
+        """同一个人在同一作用域只留一行：再来一条就更新备注。"""
+
         async with self._engine.begin() as conn:
+            existing = (
+                await conn.execute(
+                    text(
+                        "SELECT id FROM memory_people "
+                        "WHERE scope = :scope AND name = :name LIMIT 1"
+                    ),
+                    {"scope": scope, "name": name},
+                )
+            ).first()
+            if existing is not None:
+                person_id = str(existing[0])
+                await conn.execute(
+                    text(
+                        "UPDATE memory_people SET notes = :notes, relation = :relation "
+                        "WHERE id = :id"
+                    ),
+                    {"id": person_id, "notes": notes, "relation": relation},
+                )
+                return person_id
+            person_id = str(uuid.uuid4())
             await conn.execute(
                 text(
                     "INSERT INTO memory_people "

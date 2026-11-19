@@ -5085,3 +5085,26 @@ tests/test_memory_group_injection.py、tests/test_assemble_runtime_ctx_completen
 尚未接入候选表，当前候选主要来自分享内容。
 
 **文档**：docs/compose/spec/bilibili-share-learning-20261119.md。
+
+### 11.15 静默学习与知识候选（2026-11-19）
+
+学习在后台完成，对话里不出现记忆宣告。
+
+- 候选：迁移 0073_knowledge_candidates 新建 knowledge_candidates（陈述、原文证据、来源、
+  会话、说话人、可见范围、置信度、状态、理由），DDL 由 ensure_knowledge_candidate_tables
+  单点声明。状态 candidate / approved / rejected / retracted；只有 approved 写进 world_claims。
+- 来源：分享内容审批通过后直接进入世界知识；对话里只认明确教学句（「记住：」「记一下」
+  「记好」），普通陈述不生成候选。
+- 静默：ShareLearningService 不再向来源会话补摘要，成功、跳过与失败只写任务表与候选表。
+- 表达：输出约束增加「不报告记忆操作」，普通回复不出现「记下了」「记住了」「学到了」。
+- 群成员：群消息进入记忆事件时带发言人显示名，记忆正文去掉「某某：」前缀；发言人在群作用域
+  单独成为人物记录，同一作用域同一名字只留一行。
+- 管理端：新增知识候选审核区，四种状态分档，通过、拒绝、撤回两步确认。
+
+**验证**：tests/test_memory_ipc.py 覆盖候选列表与审批写入；tests/test_memory_write.py 覆盖
+教学句生成候选与发言人去重；tests/test_admin_memory_candidates.py 8 条覆盖面板位置、两条
+命令与两步确认；管理端 e2e 的候选旅程 7 个 PASS；建表、ADR 表、分层与迁移尾指针门禁全过。
+
+**未做**：候选没有总数与游标；审核理由只读；群成员人物条目只记录发言，没有偏好与关系聚合。
+
+**文档**：docs/compose/spec/admin-knowledge-candidates-20261119.md。

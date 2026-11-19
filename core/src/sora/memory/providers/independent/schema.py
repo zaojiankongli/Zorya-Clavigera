@@ -145,6 +145,9 @@ ON memory_items (subject);
 
 CREATE INDEX IF NOT EXISTS idx_memory_events_scope_consolidated
 ON memory_events (scope, consolidated);
+
+CREATE INDEX IF NOT EXISTS idx_memory_people_scope_name
+ON memory_people (scope, name);
 """
 
 

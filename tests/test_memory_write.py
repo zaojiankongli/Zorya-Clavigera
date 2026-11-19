@@ -213,3 +213,32 @@ async def test_group_turns_skip_the_bare_text_window(tmp_path) -> None:
             await runs.cancel(run_id)
         await provider.close()
         await dispose_engine(engine)
+
+
+@pytest.mark.asyncio
+async def test_group_turn_records_speaker_as_person(setup) -> None:
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    started = await runs.send(
+        conversation_id=cid,
+        text="大橘猫：我喜欢薄荷茶。",
+        memory_scope="group:1",
+    )
+    await _finish(runs, started)
+    people = (await provider.insights(limit=10))["people"]
+    names = {row["name"] for row in people}
+    assert "大橘猫" in names
+    assert all(row["scope"] == "group:1" for row in people if row["name"] == "大橘猫")
+
+
+@pytest.mark.asyncio
+async def test_the_same_speaker_does_not_duplicate(setup) -> None:
+    store, provider, runs = setup
+    cid = await store.create_conversation()
+    for text_in in ("大橘猫：我喜欢薄荷茶。", "大橘猫：我也喜欢乌龙。"):
+        started = await runs.send(
+            conversation_id=cid, text=text_in, memory_scope="group:1"
+        )
+        await _finish(runs, started)
+    people = (await provider.insights(limit=10))["people"]
+    assert len([row for row in people if row["name"] == "大橘猫"]) == 1

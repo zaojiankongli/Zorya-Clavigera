@@ -23,7 +23,11 @@ from sora.memory.contract import (
 )
 from sora.memory.narrative import build_narrative
 from sora.memory.providers.independent.store import IndependentMemoryStore
-from sora.memory.social import participants_for_scope, person_from_candidate
+from sora.memory.social import (
+    participants_for_scope,
+    person_from_candidate,
+    speaker_from_candidate,
+)
 
 
 class IndependentMemoryProvider:
@@ -128,6 +132,22 @@ class IndependentMemoryProvider:
                 relation=person.relation,
                 scope=person.scope,
                 notes=person.notes,
+            )
+        speaker = speaker_from_candidate(candidate)
+        if item_id is not None and speaker is not None:
+            await self._require().remember_person(
+                name=speaker.name,
+                relation=speaker.relation,
+                scope=speaker.scope,
+                notes=speaker.notes,
+            )
+        speaker = speaker_from_candidate(candidate)
+        if item_id is not None and speaker is not None:
+            await self._require().remember_person(
+                name=speaker.name,
+                relation=speaker.relation,
+                scope=speaker.scope,
+                notes=speaker.notes,
             )
         return item_id
 

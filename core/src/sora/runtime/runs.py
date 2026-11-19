@@ -3472,6 +3472,7 @@ class RunController:
                                 ]
                             },
                             scope=memory_scope,
+                            speaker_name=speaker_name,
                         )
             return {}
         if self._committer is None:
@@ -3487,7 +3488,9 @@ class RunController:
             )
             if self._memory is not None and self._memory_write and accepted_facts:
                 await self._mirror_facts_to_provider(
-                    {"accepted_facts": accepted_facts}, scope=memory_scope
+                    {"accepted_facts": accepted_facts},
+                    scope=memory_scope,
+                    speaker_name=speaker_name,
                 )
             return {"turn_memory": turn_memory} if turn_memory is not None else {}
 
@@ -3737,11 +3740,17 @@ class RunController:
         if holder.get("care"):
             await self._emit("care.updated", {"topic": holder["care"]["topic"]})
         if self._memory is not None and self._memory_write:
-            await self._mirror_facts_to_provider(holder, scope=memory_scope)
+            await self._mirror_facts_to_provider(
+                holder, scope=memory_scope, speaker_name=speaker_name
+            )
         return holder
 
     async def _mirror_facts_to_provider(
-        self, holder: dict[str, Any], *, scope: str = "private"
+        self,
+        holder: dict[str, Any],
+        *,
+        scope: str = "private",
+        speaker_name: str = "",
     ) -> None:
         from sora.memory.contract import MemoryCandidate
 
@@ -3765,6 +3774,7 @@ class RunController:
                     narrative=narrative,
                     source=evidence_id,
                     confidence=0.8,
+                    extra={"speaker": speaker_name},
                 )
             )
         await self._mirror_candidates_to_provider(candidates, scope=scope)
