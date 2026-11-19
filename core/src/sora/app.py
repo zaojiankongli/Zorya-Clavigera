@@ -678,6 +678,7 @@ class AssembledRuntime:
     life_snapshot_tick: Any
     presence_pulse: Any
     audience_speaker: Any
+    memory_tick: Any
 
 
 async def assemble_runtime(
@@ -2158,6 +2159,7 @@ async def assemble_runtime(
         life_snapshot_tick=_life_snapshot_tick,
         presence_pulse=presence_pulse,
         audience_speaker=audience_speaker,
+        memory_tick=lambda now: _run_memory(now, memory_provider),
     )
 
 
@@ -2365,6 +2367,16 @@ async def run_forever(
         """
         if heartbeat_should_run(autonomy_enabled(), rt.ctx.autonomy_policy):
             rt.life_loop.start()
+        # 记忆维护不依赖自主心跳：衰减、巩固与公开知识同步在心跳关闭时也要跑。
+        _pump_tasks.append(
+            asyncio.create_task(
+                _pump_forever(
+                    lambda: rt.memory_tick(datetime.now(UTC)),
+                    interval_s=300.0,
+                ),
+                name="memory-maintenance-pump",
+            )
+        )
         # Deferred reply: a restart can happen with messages that were parked
         # while she was busy; deliver them once, then let the pump watch for
         # the moment the busy override ends.

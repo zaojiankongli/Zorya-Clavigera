@@ -15,6 +15,30 @@ _INTEREST = re.compile(
     r"(?:我(?:对|很感兴趣于)\s*([^，。,。！？!?很我]{1,24}?)(?:很感兴趣|感兴趣|有兴趣))"
 )
 
+_WORLD_CLAIM = re.compile(
+    r"^([\u4e00-\u9fa5A-Za-z0-9_\-]{2,30})(?:是|指|叫|就是)(.{2,80})$"
+)
+_FIRST_PERSON = ("我", "你", "他", "她", "我们", "你们", "他们", "她们", "咱们")
+
+
+def extract_world_claims(text: str) -> list[str]:
+    """从一句群聊陈述里取出可以进入公开知识的说法。
+
+    只认「X 是/指/叫/就是 Y」这类公开陈述；以第一、第二人称开头的句子
+    属于私人对话，不做公开知识。
+    """
+
+    statement = text.strip()
+    if "：" in statement:
+        statement = statement.split("：", 1)[1].strip()
+    statement = statement.rstrip("。.!！?？")
+    if not statement or any(statement.startswith(prefix) for prefix in _FIRST_PERSON):
+        return []
+    match = _WORLD_CLAIM.match(statement)
+    if match is None:
+        return []
+    return [f"{match.group(1)}{statement[len(match.group(1)):]}"]
+
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat()

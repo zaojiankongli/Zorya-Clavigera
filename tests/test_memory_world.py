@@ -69,3 +69,22 @@ def test_group_scene_reads_public_knowledge_only() -> None:
         ).decision
         == "deny"
     )
+
+def test_private_scene_reads_public_knowledge_only() -> None:
+    from sora.memory.scope import AccessContext, AccessEngine, scope_from_short
+
+    engine = AccessEngine()
+    assert (
+        engine.decide(scope_from_short("world"), AccessContext(scene="private")).decision
+        == "allow"
+    )
+    assert (
+        engine.decide(scope_from_short("private"), AccessContext(scene="private")).decision
+        == "allow"
+    )
+    assert (
+        engine.decide(
+            scope_from_short("group:999"), AccessContext(scene="private")
+        ).decision
+        == "deny"
+    )

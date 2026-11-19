@@ -115,7 +115,12 @@ class AccessEngine:
         if scope.role != context.role and scope.role != "public":
             return AccessDecision("deny", "deny", ("role_mismatch",))
         if context.scene == "private":
-            if "private" not in scope.audience and "self" not in scope.audience:
+            # 公开知识（world）在私聊里可用；私人记忆之外的东西不因这条放开。
+            if (
+                "private" not in scope.audience
+                and "self" not in scope.audience
+                and "public" not in scope.audience
+            ):
                 return AccessDecision("deny", "deny", ("audience_denied",))
             reasons.append("private_scene")
             if scope.sensitivity == "sensitive":

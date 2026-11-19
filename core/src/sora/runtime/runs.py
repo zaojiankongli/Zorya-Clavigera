@@ -2757,23 +2757,22 @@ class RunController:
                 )
             )
             hits = list(provider_result.hits)
-            if is_group:
-                # 群聊可用的记忆不止本群：公开部分（world）也允许进群回复。
-                # 它走同一套 AccessEngine，只是 scope 换成 world。
-                public_result = await self._memory.recall(
-                    MemoryQuery(
-                        text=user_text,
-                        scope="world",
-                        budget=4,
-                        access=AccessContext(scene="group"),
-                    )
+            # 公开知识（world）在群聊与私聊都可用；它走同一套 AccessEngine，
+            # 只是 scope 换成 world。
+            public_result = await self._memory.recall(
+                MemoryQuery(
+                    text=user_text,
+                    scope="world",
+                    budget=4,
+                    access=AccessContext(scene="group" if is_group else "private"),
                 )
-                known = {str(hit.item.get("id")) for hit in hits}
-                hits.extend(
-                    hit
-                    for hit in public_result.hits
-                    if str(hit.item.get("id")) not in known
-                )
+            )
+            known = {str(hit.item.get("id")) for hit in hits}
+            hits.extend(
+                hit
+                for hit in public_result.hits
+                if str(hit.item.get("id")) not in known
+            )
             logger.info(
                 "memory provider injection: %d hits scope=%s",
                 len(hits),
@@ -3395,6 +3394,20 @@ class RunController:
                     payload={"text": content},
                 )
             )
+        if (
+            self._world is not None
+            and self._memory_write
+            and memory_scope.startswith("group:")
+        ):
+            from sora.cognition.world_learning import extract_world_claims
+
+            for claim in extract_world_claims(content):
+                await self._world.add_claim(
+                    claim=claim,
+                    source_kind="group",
+                    source_ref=memory_scope,
+                    confidence=0.8,
+                )
         if turn_origin == GROUP_CHATTER_MARKER:
             # 水群回合：不写证据、断言、意图与情节，只保留会话消息行；
             # 提取到的事实按群作用域镜像进当前 provider。

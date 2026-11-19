@@ -88,3 +88,25 @@ async def test_a_group_turn_reads_world_but_not_private_memory(setup) -> None:
     system = str(model.calls[-1]["system"])
     assert "茶和咖啡都是饮品" in system
     assert "用户喜欢咖啡豆" not in system
+
+@pytest.mark.asyncio
+async def test_a_private_turn_reads_world_but_not_group_memory(setup) -> None:
+    provider, model, runs = setup
+    assert await provider.remember(_candidate("用户喜欢爬山", "private")) is not None
+    assert await provider.remember(_candidate("茶和咖啡都是饮品", "world")) is not None
+    assert (
+        await provider.remember(_candidate("群友喜欢普洱", "group:999")) is not None
+    )
+
+    started = await runs.send(
+        conversation_id=None,
+        text="茶和咖啡",
+        memory_scope="private",
+    )
+    active = runs._active.get(started["run_id"])
+    assert active is not None
+    await asyncio.wait_for(active.task, timeout=10)
+
+    system = str(model.calls[-1]["system"])
+    assert "茶和咖啡都是饮品" in system
+    assert "群友喜欢普洱" not in system
