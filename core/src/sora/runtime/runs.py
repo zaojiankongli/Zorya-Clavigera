@@ -1913,6 +1913,12 @@ class RunController:
             profile_id=self._persona_profile_id,
             persona_registry=self._persona_registry,
         )
+        if is_group_turn:
+            system += (
+                "\n群聊补充：你是在群里和几个人说话，不是在写功能说明。"
+                "不要解释自己是什么、怎么工作、有哪些能力；被问到就照常答，"
+                "能短一句就短一句，别把每条消息都当成需要报备的请求。"
+            )
         with timing.measure("prompt.source_assembly"):
             prompt_items = await self._collect_prompt_context_items(
                 user_text,

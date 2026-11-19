@@ -410,7 +410,7 @@ async def test_private_share_learning_writes_private_knowledge_and_replies(setup
         history = await conversations.history(conversation_id, limit=10)
         reply = history[-1]
         assert reply.role == "assistant"
-        assert "茶的说法" in reply.content and "记住 3 条" in reply.content
+        assert "茶的说法" in reply.content
         assert any(
             kind == "conversation.message" and payload.get("source") == "share_learning"
             for kind, payload in events
@@ -585,7 +585,7 @@ async def test_invalid_model_output_marks_failed(setup) -> None:
         conversations=conversations,
         world=world,
         provider=provider,
-        model=StaticModel(["只有一条"]),
+        model=StaticModel([]),
         recognizer=RecordingRecognizer(),
         handler=_bilibili_handler(subtitles=_subtitle_list()),
         events=events,
@@ -819,4 +819,32 @@ async def test_run_controller_registers_link_turns(setup) -> None:
     finally:
         for run_id in list(runs._active):
             await runs.cancel(run_id)
+        await service.aclose()
+
+@pytest.mark.asyncio
+async def test_a_short_video_may_learn_only_one_claim(setup) -> None:
+    engine, conversations, conversation_id, world, provider = setup
+    events: list[tuple[str, dict[str, Any]]] = []
+    service, _ = _service(
+        engine=engine,
+        conversations=conversations,
+        world=world,
+        provider=provider,
+        model=StaticModel(["茶是温性的饮料"]),
+        recognizer=RecordingRecognizer(),
+        handler=_bilibili_handler(subtitles=_subtitle_list()),
+        events=events,
+    )
+    try:
+        task_ids = await service.note_turn(
+            conversation_id=conversation_id, text_in=VIEW_URL, memory_scope="private"
+        )
+        await service.drain()
+        row = await _task_row(engine, task_ids[0])
+        assert row["status"] == "completed"
+        assert row["claims_written"] == 1
+        assert [claim["claim"] for claim in await world.active_claims()] == [
+            "茶是温性的饮料"
+        ]
+    finally:
         await service.aclose()

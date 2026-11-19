@@ -35,8 +35,7 @@ MAX_AUDIO_BYTES = 25 * 1024 * 1024
 #: 送进总结提示词的字幕/转写上限。再长的内容截断后明说截断。
 MAX_TRANSCRIPT_CHARS = 8000
 #: 知识陈述的条数区间（验收要求 3-5 条）。
-MIN_CLAIMS = 3
-MAX_CLAIMS = 5
+MAX_CLAIMS = 20
 #: 模型调用上限：一次请求、一个输出上限、一个期限。
 SUMMARY_MAX_OUTPUT_TOKENS = 800
 SUMMARY_DEADLINE_S = 60.0
@@ -44,7 +43,8 @@ SUMMARY_DEADLINE_S = 60.0
 CLAIM_CONFIDENCE = 0.5
 
 SUMMARY_SYSTEM_PROMPT = (
-    "你要把一段视频的内容压缩成 3 到 5 条知识陈述。\n"
+    "你要把一段视频的内容整理成若干条知识陈述。条数按内容决定：内容少可以\n"
+    "只写 1 条，信息密集可以多写；不要为了凑数重复，也不要把同一点拆成几条。\n"
     "要求：\n"
     "1. 只写视频里真的说了的内容，不补充、不推测、不评价。\n"
     "2. 每条都写成与具体人无关的陈述：不写人名，不写私人经历，"
@@ -949,7 +949,7 @@ class ShareLearningService:
     async def _reply_summary(self, row: dict[str, Any], learned: LearnedVideo) -> None:
         title = _short(learned.page.title, 40)
         points = "；".join(_short(claim, 60) for claim in learned.claims[:3])
-        text = f"看了《{title}》，记住 {len(learned.claims)} 条：{points}。"
+        text = f"看了《{title}》。{points}。"
         await self._post_reply(str(row["conversation_id"]), text)
 
     async def _post_reply(self, conversation_id: str, content: str) -> None:
@@ -985,7 +985,7 @@ class ShareLearningService:
 
 
 def _parse_claims(raw: str) -> list[str]:
-    """把模型的 JSON 数组读成 3-5 条陈述；不符合格式就按失败处理。"""
+    """把模型的 JSON 数组读成陈述；条数按内容决定，只做格式与上限检查。"""
 
     fence = chr(96) * 3
     text_in = raw.strip()
@@ -1000,6 +1000,10 @@ def _parse_claims(raw: str) -> list[str]:
     if not isinstance(value, list):
         raise ShareLearningError("model_output_invalid")
     claims = [item.strip() for item in value if isinstance(item, str) and item.strip()]
-    if len(claims) < MIN_CLAIMS:
+    deduped: list[str] = []
+    for claim in claims:
+        if claim not in deduped:
+            deduped.append(claim)
+    if not deduped:
         raise ShareLearningError("model_output_invalid")
-    return claims[:MAX_CLAIMS]
+    return deduped[:MAX_CLAIMS]

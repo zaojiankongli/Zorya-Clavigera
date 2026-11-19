@@ -5064,7 +5064,7 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
   主机名；video_key 与解析后的 video_id 两层去重。
 - 取数：公开接口取标题、简介、cid、字幕；没有字幕时用 sora/ports/voice.py 的
   SpeechRecognizer 转写 DASH 音频；需要登录或大会员的视频按 login_required 跳过并记录原因。
-- 学习：对话模型输出 3-5 条与具体人无关的知识陈述，WorldLearningStore.add_claim 写
+- 学习：对话模型按视频长度与内容决定条数，输出与具体人无关的知识陈述，WorldLearningStore.add_claim 写
   world_claims；私聊默认 private_share（只给私聊用），群聊默认 group（公开知识），来源写原链接。
 - 回复：完成后在来源会话插入 assistant 摘要并广播 conversation.message；跳过或失败说明原因。
 - 持久化：迁移 0071_share_learning 新建 share_learning_tasks（url、状态、会话、错误、开始与
