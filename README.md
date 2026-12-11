@@ -51,9 +51,9 @@ Zorya Clavigera 是一个**完全运行在你自己电脑上的数字伴侣**。
 
 ## 架构
 
-[![Zorya Clavigera 架构图](docs/architecture/zorya-architecture.png)](docs/architecture/zorya-architecture.html)
+![Zorya Clavigera 架构图](docs/architecture/zorya-architecture.png)
 
-<sub>图片点击可打开可缩放、可切换深浅色主题的交互式版本（Archify 生成，节点标注了源码位置）。形象渲染走 `AvatarRenderer` 接口：Core 只输出语义 Presentation，具体渲染器在壳侧替换。</sub>
+<sub>上图由 Archify 按提交 `794a27c` 的源码取证生成，每个节点带有源码位置。同目录的 <code>zorya-architecture.html</code> 在本地浏览器打开，可缩放、切换深浅色主题、逐节点溯源。形象渲染走 `AvatarRenderer` 接口：Core 只输出语义 Presentation，具体渲染器在壳侧替换。</sub>
 
 Core 内部严格分层，上层只能 import 同层或更低层，由 `tests/test_architecture_layers.py` 静态检查（函数内延迟 import 也算，例外必须登记理由且只减不增）：
 
