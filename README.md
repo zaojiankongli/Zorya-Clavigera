@@ -51,39 +51,9 @@ Zorya Clavigera 是一个**完全运行在你自己电脑上的数字伴侣**。
 
 ## 架构
 
-```mermaid
-flowchart TB
-    subgraph SH["Shell · Tauri 2 + Vue 3 + TypeScript"]
-        UI["主窗 · 浮窗 · 托盘"]
-        AV["AvatarRenderer<br/>形象渲染"]
-    end
+[![Zorya Clavigera 架构图](docs/architecture/zorya-architecture.png)](docs/architecture/zorya-architecture.html)
 
-    subgraph CO["Core · Python 3.12 + asyncio"]
-        RT["回合 Runtime<br/>取消 · 恢复 · 工具批准"]
-        DM["Companion Domain<br/>身份 · 记忆 · 情绪 · 关系 · 主动性"]
-        GW["Gateway<br/>OneBot / QQ 频道"]
-    end
-
-    subgraph ST["本地数据"]
-        DB[("SQLite<br/>state.db + memory-independent.db")]
-        OB[("对象仓<br/>音频 · 图片 · 导出包")]
-    end
-
-    PV["Provider 适配器<br/>Chat · TTS · ASR · Embedding · Vision"]
-
-    UI -->|"回环 WebSocket<br/>首条消息完成鉴权"| RT
-    RT --> DM
-    GW --> DM
-    DM --> DB
-    DM --> OB
-    DM -.->|"语义 Presentation"| AV
-    DM -.->|"仅按配置启用"| PV
-
-    style SH fill:#eef2ff,stroke:#818cf8
-    style CO fill:#ecfdf5,stroke:#34d399
-    style ST fill:#fff7ed,stroke:#fb923c
-    style PV fill:#f8fafc,stroke:#94a3b8
-```
+<sub>图片点击可打开可缩放、可切换深浅色主题的交互式版本（Archify 生成，节点标注了源码位置）。形象渲染走 `AvatarRenderer` 接口：Core 只输出语义 Presentation，具体渲染器在壳侧替换。</sub>
 
 Core 内部严格分层，上层只能 import 同层或更低层，由 `tests/test_architecture_layers.py` 静态检查（函数内延迟 import 也算，例外必须登记理由且只减不增）：
 
