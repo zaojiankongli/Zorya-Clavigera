@@ -296,13 +296,16 @@ class SelfRelationshipStore:
         moment = now or datetime.now(UTC)
         async with self._engine.connect() as conn:
             first = (
-                await conn.execute(text("SELECT MIN(created_at) FROM messages"))
+                await conn.execute(
+                    text("SELECT MIN(created_at) FROM messages WHERE turn_origin IS NULL")
+                )
             ).scalar()
             turns = (
                 await conn.execute(
                     text(
                         "SELECT COUNT(*) FROM messages "
-                        "WHERE role = 'user' AND status = 'complete'"
+                        "WHERE role = 'user' AND status = 'complete' "
+                        "AND turn_origin IS NULL"
                     )
                 )
             ).scalar()

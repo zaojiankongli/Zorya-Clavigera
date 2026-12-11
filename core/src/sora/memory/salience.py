@@ -4,6 +4,7 @@ import json
 import os
 from dataclasses import dataclass
 
+from sora.cognition.vocabulary import language_terms
 from sora.memory.contract import MemoryCandidate
 
 DEFAULT_SALIENCE_WEIGHTS: dict[str, float] = {
@@ -72,7 +73,8 @@ def score(
 
 
 #: 情绪词：出现即认为这一段带唤起。不是分类器，是一张封闭的线索表。
-_AROUSAL_MARKERS = ("难过", "难受", "开心", "生气", "害怕", "委屈", "焦虑", "累")
+#: 情绪线索。唯一声明在 vocabulary 模块的 language resources。
+_AROUSAL_MARKERS = language_terms("emotion")
 #: 例行信号：重复出现、没有新信息的内容。
 _ROUTINE_MARKERS = ("又", "还是", "照常", "和平时一样")
 

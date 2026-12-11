@@ -1330,13 +1330,19 @@ async def test_facts_for_query_keeps_time_conflict_and_abstain() -> None:
     home = encode_query_for_embedding("这个人落脚在哪")
     likes = encode_query_for_embedding("这个人喜欢的东西是什么")
     assert "时效最早" in earliest and "历史称呼" in earliest
+    assert "最早怎么称呼" in earliest
     assert "时效现在" in now and "当前称呼" in now
     assert "颜色" in color
-    assert "喜欢" not in color
-    assert "时效现在" not in color
+    assert "喜欢的东西" in color
+    assert "这个人喜欢什么颜色" in color
     assert "住址" in home and "落脚地" in home
     assert "时效现在" not in home
     assert "喜欢的东西" in likes and "当前喜欢" in likes
+    drink = encode_query_for_embedding("我喜欢喝什么")
+    plain = encode_query_for_embedding("我喜欢什么")
+    assert drink != plain
+    assert "喝" in drink
+    assert "喝" not in plain
     old_text = encode_fact_for_embedding(old_name)
     new_text = encode_fact_for_embedding(new_name)
     tea_text = encode_fact_for_embedding(tea)

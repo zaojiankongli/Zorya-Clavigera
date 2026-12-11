@@ -152,6 +152,41 @@ async def test_a_marker_written_inline_never_reaches_the_reader(rig, events) -> 
     assert any("恭喜啊，升职了！" in content for content in shown)
 
 
+async def test_a_marker_at_the_start_of_a_line_opens_the_next_bubble(rig, events) -> None:
+    """真的那一次 provider 跑写下的是「…\\n\\n§ 先别急着说事」：标记在行首，
+    后面直接跟正文。2026-11-21 的 259 条回复里有 7 条这样把「§」漏给了读者。"""
+
+    conversations, engine = rig
+    out, emit = events
+    model = _ScriptedModel("累成这样。\n\n§ 先别急着说事，坐会儿。")
+    runs = RunController(conversations, model, emit=emit, burst_pause_s=0.0)
+
+    started = await runs.send(conversation_id=None, text="今天好累啊")
+    await _settle(runs, started["run_id"])
+
+    rows = await _assistant_rows(engine)
+    assert [(status, content) for _, status, content in rows] == [
+        (COMPLETE, "累成这样。"),
+        (COMPLETE, "先别急着说事，坐会儿。"),
+    ]
+    assert all("§" not in content for _, _, content in rows)
+
+
+async def test_a_marker_at_the_very_start_is_dropped(rig, events) -> None:
+    """回复以标记开头时没有断点可切，标记仍然不是内容。"""
+
+    conversations, engine = rig
+    out, emit = events
+    model = _ScriptedModel("§ 在的。")
+    runs = RunController(conversations, model, emit=emit, burst_pause_s=0.0)
+
+    started = await runs.send(conversation_id=None, text="在吗")
+    await _settle(runs, started["run_id"])
+
+    rows = await _assistant_rows(engine)
+    assert [(status, content) for _, status, content in rows] == [(COMPLETE, "在的。")]
+
+
 async def test_a_separator_splits_the_reply_into_bubbles(rig, events) -> None:
     conversations, engine = rig
     out, emit = events

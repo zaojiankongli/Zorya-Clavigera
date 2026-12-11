@@ -3,28 +3,21 @@ from __future__ import annotations
 import pytest
 
 from sora.memory.contract import MemoryCandidate, MemoryQuery
-from sora.memory.runtime import build_memory_provider
-from sora.store import apply_migrations, create_engine
+from sora.memory.runtime import MEMORY_PROVIDERS, build_memory_provider
 
 
 @pytest.mark.asyncio
-async def test_factory_builds_native_and_independent(tmp_path) -> None:
-    engine = await create_engine(tmp_path / "state.db")
-    await apply_migrations(engine)
-    native = build_memory_provider("native", engine)
-    await native.open()
-    try:
-        assert await native.health() is True
-    finally:
-        await native.close()
+async def test_the_factory_builds_the_only_provider(tmp_path) -> None:
+    """工厂只认识 independent；「native」不再是一条可用的实现。"""
+    assert MEMORY_PROVIDERS == ("independent",)
 
-    independent = build_memory_provider(
+    provider = build_memory_provider(
         "independent", db_path=tmp_path / "memory-independent.db"
     )
-    await independent.open()
+    await provider.open()
     try:
-        assert await independent.health() is True
-        item_id = await independent.remember(
+        assert await provider.health() is True
+        item_id = await provider.remember(
             MemoryCandidate(
                 type="fact",
                 scope="private",
@@ -40,13 +33,13 @@ async def test_factory_builds_native_and_independent(tmp_path) -> None:
             )
         )
         assert item_id is not None
-        result = await independent.recall(
-            MemoryQuery(text="咖啡", scope="private")
-        )
+        result = await provider.recall(MemoryQuery(text="咖啡", scope="private"))
         assert result.hits
     finally:
-        await independent.close()
+        await provider.close()
 
+    with pytest.raises(ValueError):
+        build_memory_provider("native")
     with pytest.raises(ValueError):
         build_memory_provider("unknown")
     with pytest.raises(ValueError):

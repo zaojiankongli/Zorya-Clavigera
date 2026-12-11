@@ -15,6 +15,7 @@ from sora.cognition.candidate_scope import (
     VectorCandidateHit,
     VectorCandidateScope,
 )
+from sora.cognition.object_scope import is_object_scope_complete, matches_object_scope
 from sora.cognition.query_safety import classify_query_safety
 from sora.cognition.retrieval import (  # noqa: SLF001 - the shared eligibility filters
     _ANSWERABLE,
@@ -1171,7 +1172,19 @@ class EmbeddingIndexStore:
                     {"g": int(space[0]), **params},
                 )
             ).all()
-        permitted_rows = rows
+        # A complete scope is an eligibility rule and must not be bypassed by
+        # the vector channel. Incomplete scopes only order facts later, so the
+        # active-space recall keeps its current membership for them.
+        if parsed.object_scope is not None and is_object_scope_complete(
+            parsed.object_scope
+        ):
+            permitted_rows = [
+                row
+                for row in rows
+                if matches_object_scope(parsed.object_scope, str(row[3]))
+            ]
+        else:
+            permitted_rows = rows
         if query_vector is None and query_vector_factory is not None:
             query_vector = await query_vector_factory()
         if query_vector is None:

@@ -482,6 +482,19 @@ PROVIDER_ENV_FIELDS: tuple[ProviderEnvField, ...] = (
         hint="逗号分隔的 QQ 号；留空表示接受这条连接上的所有发送者（连接本身已由 Token 把关）。",
     ),
     ProviderEnvField(
+        key="SORA_ONEBOT_OWNER_ID",
+        group=_CHANNEL,
+        label="主人的 QQ 号",
+        hint=(
+            "填你自己的 QQ 号（多个用逗号分隔）。只有这些号的私聊算你本人：用你的称呼、读"
+            "写你的记忆、收主动开口；别人私聊她当普通朋友，单独记忆。留空则所有私聊都按你本人处理。"
+        ),
+        note=(
+            "Empty keeps every private sender treated as the owner; a malformed "
+            "number is a visible config error, never a silent fallback."
+        ),
+    ),
+    ProviderEnvField(
         key="SORA_ONEBOT_GROUP_CHATTER",
         group=_CHANNEL,
         label="群里自己接话（水群）",
@@ -501,13 +514,7 @@ PROVIDER_ENV_FIELDS: tuple[ProviderEnvField, ...] = (
         placeholder="normal",
         hint="quiet / normal / active 三档：潜水、正常、活跃；控制节奏与触发条数，默认 normal。",
     ),
-    ProviderEnvField(
-        key="SORA_MEMORY_PROVIDER",
-        group=_CHANNEL,
-        label="记忆系统实现",
-        placeholder="independent",
-        hint="independent 或 native；默认 independent，native 作为对照实现保留。",
-    ),
+
     ProviderEnvField(
         key="SORA_ONEBOT_GROUP_WAKE_WORDS",
         group=_CHANNEL,

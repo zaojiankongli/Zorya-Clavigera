@@ -207,8 +207,12 @@ async def test_configured_embedding_reorders_only_fts_selection(env) -> None:
         await _send(env, "这个人落脚在哪")
         await _send(env, "这个人喜欢什么颜色")
         # 向量通道对「词面一个候选都没有」的问句也会自己找（独立召回），所以三句话
-        # 各自付一次 embedding。有词面候选的那一次仍旧只重排词面那一窗。
-        assert len(embedder.calls) == 3
+        # 各自付一次查询 embedding；「这个人落脚在哪」是空槽位，会先把原型向量表
+        # 预热一次，并对重试后的第二次检索再取一次查询向量。
+        prototype_texts = [
+            text for proto in PREDICATE_PROTOTYPES for text in proto.embed_texts
+        ]
+        assert len(embedder.calls) == 3 + len(prototype_texts) + 1
         assert embedder.calls[0] == encode_query_for_embedding("现在怎么称呼")
     finally:
         PROVIDER_STATUS["embedding"] = "disabled"
@@ -443,12 +447,16 @@ async def test_configured_runtime_rewrites_only_what_offline_cannot_read(env) ->
         PROVIDER_STATUS["embedding"] = "disabled"
 
     async def _context(query: str) -> dict[str, Any]:
+        # 空槽位重试为空时，上下文写在第一次检索那一行，第二次读法的规范问句
+        # 单独记在 retry_interpreted_as；因此取真正携带上下文块的那一行，
+        # 而不是简单取最新一行。
         async with engine.connect() as conn:
             raw = (
                 await conn.execute(
                     text(
                         "SELECT candidates_json FROM memory_retrieval_traces "
-                        "WHERE query = :q ORDER BY rowid DESC LIMIT 1"
+                        "WHERE query = :q AND candidates_json LIKE '%\"context\"%' "
+                        "ORDER BY rowid DESC LIMIT 1"
                     ),
                     {"q": query},
                 )
@@ -491,7 +499,10 @@ async def test_configured_runtime_rewrites_only_what_offline_cannot_read(env) ->
     assert pet_ctx["facts"] == [pet.id]
     assert pet_ctx["interpreted_as"] is None
     assert season_ctx["facts"] == []
+    # 空槽位打开一次原型重试；第二次仍为空，读法字段保留第一次的空结果，
+    # 第二次的规范问句单独记在 retry_interpreted_as。
     assert season_ctx["interpreted_as"] is None
+    assert season_ctx["retry_interpreted_as"] == "喜欢什么季节"
     prototype_texts = tuple(
         exemplar for proto in PREDICATE_PROTOTYPES for exemplar in proto.embed_texts
     )

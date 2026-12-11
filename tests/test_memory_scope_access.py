@@ -4,16 +4,13 @@ import pytest
 import pytest_asyncio
 
 from sora.memory.contract import MemoryCandidate, MemoryEvent, MemoryQuery
-from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.memory.providers.independent.provider import IndependentMemoryProvider
 from sora.memory.scope import AccessContext, MemoryScope
-from sora.store import apply_migrations, create_engine
 
 
 @pytest_asyncio.fixture
 async def memory(tmp_path):
-    engine = await create_engine(tmp_path / "state.db")
-    await apply_migrations(engine)
-    provider = NativeMemoryProvider(engine)
+    provider = IndependentMemoryProvider(tmp_path / "memory.db")
     await provider.open()
     yield provider
     await provider.close()

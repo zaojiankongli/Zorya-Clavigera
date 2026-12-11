@@ -234,6 +234,18 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             audience_scope="public",
         ),
         PromptAssemblySpec(
+            # 她说话的样子：三段真实语气的片段。规则说的是不要什么，示例说的是
+            # 像这样；示例排在规则前面，因为它给的是形状，规则给的是禁令。
+            "persona.exemplars",
+            11,
+            kind="persona_exemplars",
+            section="persona",
+            priority=41,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
+            audience_scope="public",
+        ),
+        PromptAssemblySpec(
             # The persona's output rules and its one negative example. Persona,
             # but not the persona's IDENTITY: they are style notes, so they
             # ship as a DROPABLE item. The static prompt is charged first
@@ -289,6 +301,19 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             required=True,
             instruction_class="system_rule",
                     stability="stable",
+        ),
+        PromptAssemblySpec(
+            # 这一段对话的位置（会话现场）：连着发了几条还没人接、上一条隔了多久。
+            # 逐字历史模型看得到，看不到的是「这是第几条」与「隔了多久才又开口」。
+            # 与时间上下文同一档：都是关于此刻的机器事实，不是关于对方的事实。
+            "session.context",
+            12,
+            kind="session_context",
+            section="session",
+            priority=42,
+            instruction_class="memory_fact",
+            stability="volatile",
+            audience_scope="public",
         ),
         PromptAssemblySpec(
             "relationship.prompt_snippet",
@@ -425,6 +450,18 @@ DEFAULT_PROMPT_ASSEMBLY_REGISTRY = PromptAssemblyRegistry.from_specs(
             priority=50,
             instruction_class="subjective_interpretation",
                     stability="volatile",
+        ),
+        PromptAssemblySpec(
+            # 她记着、还没定下来的事（未完成话题）。与 intentions.propose 互补：
+            # 那条只在对方这句话里出现 cue 时才开口，一条约定如果对方一直不提
+            # 就永远不会被接回来。只给几条，问过就降权（followed_up_at）。
+            "intentions.open_loops",
+            81,
+            kind="open_loop",
+            section="intentions",
+            priority=52,
+            instruction_class="subjective_interpretation",
+            stability="volatile",
         ),
         PromptAssemblySpec(
             # Her real recent completions (B6): artifact records she may cite.

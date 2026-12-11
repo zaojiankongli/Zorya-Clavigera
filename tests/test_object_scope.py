@@ -33,3 +33,23 @@ def test_object_scope_registry_is_immutable_and_allow_listed() -> None:
         )
     with pytest.raises(ValueError, match="unknown object scope"):
         matches_object_scope("missing", "蓝色")
+
+
+def test_default_scopes_declare_whether_their_marker_table_is_complete() -> None:
+    assert DEFAULT_OBJECT_SCOPE_REGISTRY.is_complete("color")
+    assert not DEFAULT_OBJECT_SCOPE_REGISTRY.is_complete("food")
+    assert not DEFAULT_OBJECT_SCOPE_REGISTRY.is_complete("drink")
+    with pytest.raises(ValueError, match="unknown object scope"):
+        DEFAULT_OBJECT_SCOPE_REGISTRY.is_complete("missing")
+
+
+def test_marker_object_scope_defaults_to_an_incomplete_marker_table() -> None:
+    scope = MarkerObjectScope(id="music", markers=("音乐", "歌曲"))
+
+    assert scope.complete is False
+    assert not ObjectScopeRegistry.from_scopes((scope,)).is_complete("music")
+
+
+def test_eating_and_drinking_questions_infer_their_declared_domains() -> None:
+    assert DEFAULT_OBJECT_SCOPE_REGISTRY.infer("我喜欢吃什么", "likes") == "food"
+    assert DEFAULT_OBJECT_SCOPE_REGISTRY.infer("我喜欢喝什么", "likes") == "drink"

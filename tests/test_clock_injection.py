@@ -41,9 +41,9 @@ BARE_NOW_ALLOWLIST: dict[str, tuple[int, str]] = {
         "同上：模块级 _utc_now 兜底；TemporalRitualStore（含 reconcile_missed）经注入 clock。",
     ),
     "core/src/sora/runtime/runs.py": (
-        2,
-        "两处都是时间戳、不是作息判断：_deferred_prompt_text 的补录戳与模块级 _utc_now 兜底；"
-        "作息/park 判定走注入的 clock（本地区由 astimezone 读）。",
+        1,
+        "模块级 _utc_now 兜底只给纯函数默认值；作息/park 判定走注入的 clock。"
+        "补录戳那一处随合并提问一起删掉了（2026-11-21：停放的消息按原样进历史）。",
     ),
     "core/src/sora/ports/clock.py": (
         1,

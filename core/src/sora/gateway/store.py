@@ -13,7 +13,16 @@ from sora.gateway.config import MessageKey
 
 
 def route_key(key: MessageKey, account_id: str) -> str:
-    scope = [key.channel, account_id, key.sender_id, key.conversation_key]
+    # 群里一整群人共用一个会话：旁听的一句和 @ 她的那句必须落到同一个
+    # conversation_id，否则下次被叫到时模型读不到前面大家在聊什么。
+    # 群号要加 group: 前缀：QQ 群号与 QQ 号是两套独立编号，数值可能相同。
+    # 不加前缀时，群 10001 会跟 QQ 号 10001 的私聊算出同一个 route，
+    # 群里就能读到那个人的私聊历史。私聊的 sender_id 与 conversation_key
+    # 相同，路由维持原公式，老的私聊会话照旧能续上。
+    sender = key.sender_id
+    if key.channel == "onebot" and sender != key.conversation_key:
+        sender = f"group:{key.conversation_key}"
+    scope = [key.channel, account_id, sender, key.conversation_key]
     return hashlib.sha256(json.dumps(scope, ensure_ascii=True).encode("ascii")).hexdigest()
 
 
@@ -98,6 +107,12 @@ class GatewayStore:
             if "text_hash" not in columns:
                 await conn.execute(
                     text("ALTER TABLE gateway_requests ADD COLUMN text_hash TEXT")
+                )
+            # 迟到回复的收件信息（JSON）：适配器等不到 30 秒内的结果时写入，回复
+            # 发出或放弃时清空。有它 Core 重启后才知道该把回复补发到哪里。
+            if "late_target" not in columns:
+                await conn.execute(
+                    text("ALTER TABLE gateway_requests ADD COLUMN late_target TEXT")
                 )
 
     async def recover(self) -> None:
@@ -415,6 +430,108 @@ class GatewayStore:
                     "mid": message_id,
                 },
             )
+
+    # -- 迟到回复的收件信息（送达跨重启，2026-11-23） ----------------------
+
+    async def set_late_target(
+        self, route: str, message_id: str, target: dict[str, Any]
+    ) -> None:
+        """记下「这条的回复还没发出去，发给谁」。
+
+        route_key 是哈希，从它反推不出 QQ 号或群号；Core 重启后适配器靠这一列
+        知道迟到的回复该发到哪里。回复发出（或放弃）后清空，不长期保留。
+        """
+
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text("""
+                UPDATE gateway_requests SET late_target = :target, updated_at = :now
+                    WHERE route_key = :route AND message_id = :mid
+            """),
+                {
+                    "target": json.dumps(target, ensure_ascii=False),
+                    "now": datetime.now(UTC).isoformat(),
+                    "route": route,
+                    "mid": message_id,
+                },
+            )
+
+    async def clear_late_target(self, route: str, message_id: str) -> None:
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text("""
+                UPDATE gateway_requests SET late_target = NULL
+                    WHERE route_key = :route AND message_id = :mid
+            """),
+                {"route": route, "mid": message_id},
+            )
+
+    async def pending_late_targets(
+        self, *, since: str, limit: int
+    ) -> list[dict[str, Any]]:
+        """还没发出去的迟到回复（最早的在前）；比 ``since`` 更早的一并清掉。"""
+
+        async with self.engine.begin() as conn:
+            await conn.execute(
+                text("""
+                UPDATE gateway_requests SET late_target = NULL
+                    WHERE late_target IS NOT NULL AND created_at < :since
+            """),
+                {"since": since},
+            )
+            rows = (
+                (
+                    await conn.execute(
+                        text("""
+                    SELECT route_key, message_id, late_target FROM gateway_requests
+                        WHERE late_target IS NOT NULL AND reply_sent_at IS NULL
+                        ORDER BY created_at, rowid LIMIT :lim
+                """),
+                        {"lim": max(1, limit)},
+                    )
+                )
+                .mappings()
+                .all()
+            )
+        out: list[dict[str, Any]] = []
+        for row in rows:
+            try:
+                target = json.loads(str(row["late_target"]))
+            except ValueError:
+                target = None
+            if isinstance(target, dict):
+                out.append(
+                    {
+                        "route_key": row["route_key"],
+                        "message_id": row["message_id"],
+                        "target": target,
+                    }
+                )
+        return out
+
+    async def sibling_reply_sent(self, route: str, message_id: str) -> bool:
+        """同一轮回复是不是已经从另一条 claim 发出去过。
+
+        几条停放的消息被同一轮接走时，每条 claim 都链到同一个 run：发一次就够。
+        这个判定落在库里，Core 重启之后也成立。
+        """
+
+        async with self.engine.connect() as conn:
+            row = (
+                await conn.execute(
+                    text("""
+                SELECT 1 FROM gateway_requests a
+                    JOIN gateway_requests b
+                      ON b.run_id = a.run_id AND b.conversation_id = a.conversation_id
+                     AND NOT (b.route_key = a.route_key AND b.message_id = a.message_id)
+                    WHERE a.route_key = :route AND a.message_id = :mid
+                      AND a.run_id IS NOT NULL AND b.reply_sent_at IS NOT NULL
+                    LIMIT 1
+            """),
+                    {"route": route, "mid": message_id},
+                )
+            ).first()
+        return row is not None
 
     async def reply_was_sent(self, route: str, message_id: str) -> bool:
         """``mark_reply_sent`` 记过没有。查询失败由调用方决定偏置。"""

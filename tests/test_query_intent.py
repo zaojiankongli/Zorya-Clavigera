@@ -67,6 +67,23 @@ def test_question_qualifier_is_not_an_object_hint() -> None:
 
     assert intent.object_hint is None
     assert intent.object_scope is None
+    assert intent.qualifier is None
+
+
+def test_eating_and_drinking_qualifiers_are_kept_out_of_the_trace() -> None:
+    likes = next(item for item in PREDICATE_PROTOTYPES if item.id == "likes-now")
+
+    eat = QueryIntent.from_prototype("我喜欢吃什么", likes)
+    drink = QueryIntent.from_prototype("我喜欢喝什么", likes)
+    plain = QueryIntent.from_prototype("我喜欢什么", likes)
+
+    assert eat.qualifier == "吃"
+    assert drink.qualifier == "喝"
+    assert plain.qualifier is None
+    assert eat.object_scope == "food"
+    assert drink.object_scope == "drink"
+    assert "吃" not in str(eat.as_trace())
+    assert "喝" not in str(drink.as_trace())
 
 
 def test_lexical_intent_is_unknown_until_a_registered_route_decides() -> None:

@@ -15,6 +15,7 @@ from typing import Protocol
 
 class ObjectScopeRule(Protocol):
     id: str
+    complete: bool
 
     def matches(self, value: str) -> bool: ...
 
@@ -27,6 +28,8 @@ class MarkerObjectScope:
     markers: tuple[str, ...]
     query_markers: tuple[str, ...] = ()
     predicate_ids: tuple[str, ...] = ()
+    #: 该 scope 的成员标记表是否完整。不完整时 scope 只参与排序，不删除事实。
+    complete: bool = False
 
     def __post_init__(self) -> None:
         if not self.id.strip():
@@ -79,6 +82,14 @@ class ObjectScopeRegistry:
                 return scope.matches(value)
         raise ValueError(f"unknown object scope: {scope_id}")
 
+    def is_complete(self, scope_id: str) -> bool:
+        """该 scope 是否声明了完整的成员标记表。未知 scope 就地抛错。"""
+
+        for scope in self.scopes:
+            if scope.id == scope_id:
+                return scope.complete
+        raise ValueError(f"unknown object scope: {scope_id}")
+
     def infer(self, query: str, predicate: str | None) -> str | None:
         """Infer one scope from registered query grammar, or abstain on ties."""
 
@@ -114,18 +125,21 @@ DEFAULT_OBJECT_SCOPE_REGISTRY = ObjectScopeRegistry.from_scopes(
             ),
             query_markers=("颜色",),
             predicate_ids=("likes",),
+            complete=True,
         ),
         MarkerObjectScope(
             id="food",
             markers=("火锅", "饭", "菜", "面", "肉", "辣", "食物"),
-            query_markers=("吃的方面", "食物"),
+            query_markers=("吃的方面", "食物", "吃"),
             predicate_ids=("likes", "dislikes"),
+            complete=False,
         ),
         MarkerObjectScope(
             id="drink",
             markers=("咖啡", "茶", "水", "饮料", "奶", "酒"),
             query_markers=("喝", "饮品", "饮料"),
             predicate_ids=("likes", "dislikes"),
+            complete=False,
         ),
     )
 )
@@ -151,6 +165,16 @@ def infer_object_scope(
     """Infer a unique object domain through the static registry."""
 
     return registry.infer(query, predicate)
+
+
+def is_object_scope_complete(
+    scope_id: str,
+    *,
+    registry: ObjectScopeRegistry = DEFAULT_OBJECT_SCOPE_REGISTRY,
+) -> bool:
+    """Check whether one registered scope declares a complete marker table."""
+
+    return registry.is_complete(scope_id)
 
 
 @dataclass(frozen=True, slots=True)
@@ -209,29 +233,49 @@ def query_granularity(predicate: str | None, query: str) -> str | None:
     return None
 
 
+
+@dataclass(frozen=True, slots=True)
+class GranularityGap:
+    """One honest qualifier: the asked level and the recorded level, if any.
+
+    ``recorded_level`` is ``None`` when the recorded object declares no level
+    at all; the renderer must then say "未记录到" without asserting a coarser
+    recorded level (design: memory-query-understanding-20261122).
+    """
+
+    asked_level: str
+    recorded_level: str | None = None
+
+
 def granularity_gap(
     predicate: str | None, query: str, object_value: str
-) -> str | None:
-    """The asked level id when the recorded object does not declare that level.
+) -> GranularityGap | None:
+    """The asked level when the recorded object does not declare it.
 
-    Facts carry no granularity column, so an object's true level is unknown; a
-    missing marker conservatively reads as "coarser than or undeclared at the
-    asked level" and the fact is returned *with* this annotation instead of
-    being refused -- a true fact is never hidden, and the annotation is what
-    lets the model say honestly which level was actually recorded (design S2:
-    带标注返回, not abstain).
+    The qualifier only appears when the asked level is narrower than the
+    predicate's widest declared level. A recorded object that declares the
+    asked level is exact; one that declares a coarser level names that level;
+    one that declares nothing names no recorded level at all. Facts are never
+    refused because of this annotation.
     """
 
     level_id = query_granularity(predicate, query)
     if level_id is None:
         return None
-    level = next(
-        item for item in granularity_levels(predicate) if item.id == level_id
+    levels = granularity_levels(predicate)
+    asked_index = next(
+        index for index, item in enumerate(levels) if item.id == level_id
     )
-    normalized = "".join(object_value.casefold().split())
-    if any(marker in normalized for marker in level.markers):
+    if asked_index == len(levels) - 1:
         return None
-    return level_id
+    asked = levels[asked_index]
+    normalized = "".join(object_value.casefold().split())
+    if any(marker in normalized for marker in asked.markers):
+        return None
+    for coarser in levels[asked_index + 1 :]:
+        if any(marker in normalized for marker in coarser.markers):
+            return GranularityGap(asked_level=level_id, recorded_level=coarser.id)
+    return GranularityGap(asked_level=level_id)
 
 
 def granularity_label(level_id: str) -> str | None:

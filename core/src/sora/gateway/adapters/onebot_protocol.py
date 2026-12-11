@@ -59,6 +59,11 @@ class OneBotInbound:
     sender_name: str = ""
     #: 图片 URL 失效时可用于 get_image 重试的 (url, file_token) 关联。
     image_fallbacks: tuple[tuple[str, str], ...] = ()
+    #: 这条消息引用（回复）的那条消息的 message_id；没有引用是空串。
+    reply_to: str = ""
+    #: 群里 @ 到的别人（不含她自己、不含全体）的 QQ 号，按出现顺序。正文里
+    #: 对应的位置是「@<名字>」，段里没带名字时是「@<QQ号>」，由适配器换成名字。
+    mentions: tuple[str, ...] = ()
 
 
 def _decode_base64(raw: str) -> bytes | None:
@@ -218,6 +223,8 @@ def parse_message_event(
     pending_records: list[str] = []
     inline: list[bytes] = []
     fallbacks: list[tuple[str, str]] = []
+    reply_to = ""
+    mentions: list[str] = []
     if isinstance(raw, str):
         parts.append(raw)
     elif isinstance(raw, list):
@@ -287,10 +294,33 @@ def parse_message_event(
                     token = _image_file_token(seg_raw)
                     if token is not None:
                         pending_records.append(token)
+            elif seg_type == "reply":
+                # 引用：只记被引用消息的 id，原文由适配器从见过的消息里找。
+                quoted = _id(data.get("id"))
+                if quoted is not None and not reply_to:
+                    reply_to = quoted
+            elif seg_type == "face":
+                parts.append("[表情]")
+            elif seg_type == "mface":
+                summary = data.get("summary")
+                label = summary.strip() if isinstance(summary, str) else ""
+                parts.append(label if label and len(label) <= 20 else "[表情]")
             elif seg_type == "at" and kind == "group" and self_id is not None:
                 target = _id(data.get("qq"))
-                if target == self_id or (target or "").lower() == "all":
+                if target is None:
+                    continue
+                if target == self_id:
                     at_self = True
+                elif target.lower() == "all":
+                    # @全体成员多半是群公告：人不会每条公告都回一句，她也不。
+                    parts.append("@全体成员 ")
+                else:
+                    # @ 别人要留在正文里，否则「@小红 你看这个」只剩「你看这个」，
+                    # 她会以为是在跟她说。
+                    name = data.get("name")
+                    label = name.strip()[:32] if isinstance(name, str) else ""
+                    parts.append(f"@{label or target} ")
+                    mentions.append(target)
             # 其它段忽略：OneBot 的段类型很多，逐个支持会变成第二套协议实现。
     else:
         return None
@@ -314,6 +344,8 @@ def parse_message_event(
         at_self=at_self,
         sender_name=_sender_name(sender_raw, kind),
         image_fallbacks=tuple(fallbacks),
+        reply_to=reply_to,
+        mentions=tuple(mentions),
     )
 
 
@@ -481,15 +513,19 @@ def reply_action(
     *,
     echo: str,
     segments: list[dict] | None = None,
+    quote_id: str | None = None,
 ) -> dict[str, Any]:
     """把 Core 的回复包成 OneBot 动作（带 echo 关联回包）。
 
-    有媒体段时 message 是带文本与媒体段的数组，没有时保持纯文本。
+    有媒体段或要引用对方那条消息时，message 是段数组（引用段在最前），
+    都没有时保持纯文本。
     """
 
     message: str | list = text
-    if segments:
-        message = message_array(text, segments)
+    if segments or quote_id:
+        message = message_array(text, list(segments or []))
+        if quote_id:
+            message = [{"type": "reply", "data": {"id": str(quote_id)}}, *message]
     if inbound.kind == "group":
         return group_action(inbound.conversation_key, message, echo=echo)
     return private_action(inbound.sender_id, message, echo=echo)

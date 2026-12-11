@@ -5,7 +5,7 @@ from pathlib import Path
 from typing import Any
 
 from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
+from sqlalchemy.ext.asyncio import create_async_engine
 
 Graphs = dict[str, dict[str, Any]]
 
@@ -41,18 +41,6 @@ def _graphs_from_rows(rows) -> Graphs:  # type: ignore[no-untyped-def]
         "spread": spread,
     }
 
-
-async def build_native_graphs(engine: AsyncEngine) -> Graphs:
-    async with engine.connect() as conn:
-        rows = (
-            await conn.execute(
-                text(
-                    "SELECT item_id, owner, subject, audience_json, context, "
-                    "relation, sensitivity, role FROM memory_scope_map"
-                )
-            )
-        ).mappings().all()
-    return _graphs_from_rows(rows)
 
 
 async def build_independent_graphs(db_path: str | Path) -> Graphs:

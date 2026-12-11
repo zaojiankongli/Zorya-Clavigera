@@ -174,7 +174,11 @@ MEMORY_SUPPRESSIONS_MIGRATION_ID = "0070_memory_suppressions"
 #: B站分享学习：用户发来的视频链接与后台学习状态。
 SHARE_LEARNING_MIGRATION_ID = "0071_share_learning"
 RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID = "0072_retire_group_chat_world"
+NATIVE_TABLES_RETIRE_MIGRATION_ID = "0074_native_tables_retire"
 KNOWLEDGE_CANDIDATES_MIGRATION_ID = "0073_knowledge_candidates"
+#: 退场 native provider 的两张专属表（2026-11-22）。表本身只被已删除的
+#: native 实现读写；保留 0068/0069/0070 三条记录在计划里，否则库里带着这三个
+#: id 的数据库会变成「不可定位」，按新库拒开。
 INITIATIVE_FOUR_ELEMENTS_MIGRATION_ID = "0057_initiative_four_elements"
 INITIATIVE_RELATES_TEXT_MIGRATION_ID = "0058_initiative_relates_text"
 ASSERTION_REVISION_MIGRATION_ID = "0051_assertion_revision"
@@ -255,6 +259,7 @@ MIGRATION_IDS: tuple[str, ...] = (
     SHARE_LEARNING_MIGRATION_ID,
     RETIRE_GROUP_CHAT_WORLD_MIGRATION_ID,
     KNOWLEDGE_CANDIDATES_MIGRATION_ID,
+    NATIVE_TABLES_RETIRE_MIGRATION_ID,
 )
 
 INITIAL_SQL = """
@@ -766,6 +771,7 @@ def _numbered_migrations() -> tuple[tuple[str, Any], ...]:
             KNOWLEDGE_CANDIDATES_MIGRATION_ID,
             _apply_0073_knowledge_candidates,
         ),
+        (NATIVE_TABLES_RETIRE_MIGRATION_ID, _apply_0074_native_tables_retire),
     )
 
 
@@ -3516,6 +3522,18 @@ async def ensure_knowledge_candidate_tables(conn) -> None:  # type: ignore[no-un
 
 async def _apply_0073_knowledge_candidates(conn) -> None:  # type: ignore[no-untyped-def]
     await ensure_knowledge_candidate_tables(conn)
+
+
+async def _apply_0074_native_tables_retire(conn) -> None:  # type: ignore[no-untyped-def]
+    """退掉 native provider 的两张专属表（2026-11-22）。
+
+    native 实现已删除，`memory_scope_map` 与 `native_memory_suppressions`
+    不再有任何读者；留着只会让人以为还有第二套记忆实现。0068 与 0070 仍
+    留在计划里（库里有它们的记录），只把表删掉。
+    """
+
+    await conn.execute(text("DROP TABLE IF EXISTS memory_scope_map"))
+    await conn.execute(text("DROP TABLE IF EXISTS native_memory_suppressions"))
 
 
 

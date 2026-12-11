@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import re
 
+from sora.cognition.vocabulary import language_terms
 from sora.memory.contract import MemoryCandidate, MemoryEvent
 
 _FACT_PATTERNS: tuple[tuple[str, str], ...] = (
@@ -11,7 +12,8 @@ _FACT_PATTERNS: tuple[tuple[str, str], ...] = (
     ("不吃", "不吃"),
     ("习惯", "习惯"),
 )
-_EMOTION_MARKERS = ("难过", "难受", "开心", "累", "生气", "害怕", "委屈", "焦虑")
+#: 情绪线索。唯一声明在 vocabulary 模块的 language resources。
+_EMOTION_MARKERS = language_terms("emotion")
 _PLAN_MARKERS = ("明天", "后天", "下周", "以后", "计划", "打算", "要")
 _RELATIONSHIP_MARKERS = ("答应", "约定", "说好", "以后", "别告诉", "秘密")
 

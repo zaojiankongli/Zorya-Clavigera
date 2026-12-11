@@ -112,7 +112,26 @@ def _bilibili_handler(
                     },
                 },
             )
-        if "/x/player/v2" in url:
+        if "/x/web-interface/nav" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "code": 0,
+                    "data": {
+                        "wbi_img": {
+                            "img_url": (
+                                "https://i0.hdslb.com/bfs/wbi/"
+                                "aaaabbbbccccddddeeeeffff00001111.png"
+                            ),
+                            "sub_url": (
+                                "https://i0.hdslb.com/bfs/wbi/"
+                                "11112222333344445555666677778888.png"
+                            ),
+                        }
+                    },
+                },
+            )
+        if "/x/player/wbi/v2" in url:
             return httpx.Response(
                 200,
                 json={"code": 0, "data": {"subtitle": {"subtitles": subtitles or []}}},
@@ -301,6 +320,34 @@ async def test_cookie_header_is_sent_when_configured() -> None:
         await source.aclose()
     assert seen == ["SESSDATA=abc; bili_jct=def"]
 
+
+@pytest.mark.asyncio
+async def test_subtitle_uses_the_signed_player_endpoint() -> None:
+    """字幕走 wbi 签名的播放接口。
+
+    未签名的 /x/player/v2 对部分视频返回的是别的视频的字幕（实测同一条视频每次
+    取到不同内容），这条测试钉住签名参数与接口路径，防止退回未签名版本。
+    """
+
+    requests: list[httpx.Request] = []
+    source = BilibiliVideoSource(
+        transport=httpx.MockTransport(
+            _bilibili_handler(subtitles=_subtitle_list(), requests=requests)
+        )
+    )
+    try:
+        page = await source.open(extract_shared_links(VIEW_URL)[0])
+        transcript = await source.fetch_subtitle(page)
+    finally:
+        await source.aclose()
+
+    assert transcript == "茶是温性的\n泡茶要看水温"
+    player_calls = [r for r in requests if "/x/player/wbi/v2" in str(r.url)]
+    assert player_calls, "字幕必须走签名接口"
+    query = dict(player_calls[0].url.params)
+    assert query.get("w_rid")
+    assert query.get("wts")
+    assert not [r for r in requests if str(r.url).split("?")[0].endswith("/x/player/v2")]
 
 @pytest.mark.asyncio
 async def test_note_turn_registers_once_and_keeps_scope(setup) -> None:

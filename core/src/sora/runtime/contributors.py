@@ -12,9 +12,77 @@ registry (which spec runs, at what priority) is untouched by this move.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Any
 
+from sora.runtime.turn_scope import current_turn_scope
+
 logger = logging.getLogger(__name__)
+
+
+#: 代词与虚词组合不算话题。单个「我们」或「什么」不该把一条无关材料带进提示词。
+_TOPIC_STOP_BIGRAMS = frozenset(
+    {
+        "我们",
+        "你们",
+        "他们",
+        "她们",
+        "咱们",
+        "这个",
+        "那个",
+        "什么",
+        "怎么",
+        "这样",
+        "那样",
+        "现在",
+        "今天",
+        "因为",
+        "所以",
+        "但是",
+        "如果",
+        "可以",
+        "没有",
+        "就是",
+        "还是",
+        "一个",
+        "觉得",
+        "知道",
+        "时候",
+        "一下",
+    }
+)
+
+
+def shares_topic(user_text: str, material: str, *, minimum: int = 2) -> bool:
+    """对方这句话与这条材料是否在聊同一件事。
+
+    每轮无条件摆在提示词里的旧事会变成播报；人类只在话题沾边时想起旧事。
+    判定用中文 bigram 重合：去掉代词与虚词之后至少重 ``minimum`` 个组合；
+    材料本身短于这个数时按它全部的组合算（「面试」这样的短标签重上一个组合
+    就算同题）。``material`` 里没有可对照的内容时返回 False。
+    """
+
+    from sora.memory.text import chinese_bigrams
+
+    said = chinese_bigrams(user_text) - _TOPIC_STOP_BIGRAMS
+    material_bigrams = chinese_bigrams(material) - _TOPIC_STOP_BIGRAMS
+    if not said or not material_bigrams:
+        return False
+    return len(said & material_bigrams) >= min(minimum, len(material_bigrams))
+
+
+#: 计数词。只出现「多久」不算在问关系（「你回来多久了」问的是别的事）。
+_RELATION_COUNT_WORDS = ("多久", "多少", "几天", "几次", "几回", "几件", "第几")
+#: 关系词。计数词要与它同时出现，这一行才是这段关系的答案。
+_RELATION_WORDS = ("我们", "咱们", "认识", "相处", "聊过", "说过")
+
+
+def asks_about_us(user_text: str) -> bool:
+    """对方是不是在问这段关系本身（认识多久、聊过多少、一起做成过几件）。"""
+
+    return any(word in user_text for word in _RELATION_COUNT_WORDS) and any(
+        word in user_text for word in _RELATION_WORDS
+    )
 
 
 async def self_life(companion_life: Any, _user_text: str) -> str | None:
@@ -39,6 +107,14 @@ async def self_life(companion_life: Any, _user_text: str) -> str | None:
     if line is None:
         return SELF_LIFE_TEXT
     return f"{SELF_LIFE_TEXT}\n{line}"
+
+
+async def exemplars(profile_id: str | None, _user_text: str) -> str | None:
+    """她说话的样子：三段真实语气的片段（只有 conversation-v2 有）。"""
+
+    from sora.persona.registry import persona_exemplars
+
+    return persona_exemplars(profile_id)
 
 
 async def output_rules(profile_id: str | None, _user_text: str) -> str | None:
@@ -156,6 +232,95 @@ async def time_context(clock: Any, _user_text: str) -> str | None:
     return time_context_line(moment)
 
 
+#: 会话现场的时间分档。同 clock_vocab 的理由：说出「隔了几个小时」就够她
+#: 判断语气，报出精确时刻只会被模型念出来。
+_SESSION_GAP_BANDS: tuple[tuple[float, str], ...] = (
+    (120.0, "刚刚"),
+    (1800.0, "刚才那一会儿"),
+    (21600.0, "几个小时前"),
+    (43200.0, "半天前"),
+)
+
+
+def _gap_phrase(seconds: float) -> str:
+    for limit, label in _SESSION_GAP_BANDS:
+        if seconds < limit:
+            return label
+    return "隔了一阵"
+
+
+def _gap_seconds(stamp: str, now: datetime) -> float | None:
+    """上一条消息到现在隔了多久；时刻读不出来时返回 None，不编一个距离。"""
+
+    try:
+        moment = datetime.fromisoformat(str(stamp))
+    except ValueError:
+        return None
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=now.tzinfo)
+    return max(0.0, (now - moment).total_seconds())
+
+
+async def session_context(
+    conversations: Any, clock: Any, _user_text: str
+) -> str | None:
+    """这一段对话处在什么位置：对方连着发了几条、上一条隔了多久。
+
+    逐字历史模型自己看得到，它看不到的是「这已经是第几条还没人接」和「隔了
+    多久才又开口」。没有这两样，她要么把连发的三条当成一句，要么把三小时前
+    的停顿当成正在聊，接着上一句继续。
+    """
+
+    if conversations is None or clock is None:
+        return None
+    scope = current_turn_scope()
+    if scope is None:
+        return None
+    rows = await conversations.history(scope.conversation_id, limit=8)
+    prior = [row for row in rows if row.id not in scope.message_ids]
+    if not prior:
+        return "这一段对话：这是你们这个会话的第一句。"
+    from sora.gateway.config import (
+        GROUP_CHATTER_MARKER,
+        GROUP_OBSERVED_MARKER,
+        GROUP_TURN_MARKER,
+    )
+
+    group_origins = {GROUP_CHATTER_MARKER, GROUP_OBSERVED_MARKER, GROUP_TURN_MARKER}
+    if any(row.turn_origin in group_origins for row in prior):
+        # 群里「连着好几条没人接」是常态，不是在等她：那些话多半是群友之间说的。
+        others = 0
+        for row in prior:
+            if row.role != "user":
+                break
+            others += 1
+        if others == 0:
+            return "这一段群聊：上一条是你说的。接着聊就行。"
+        amount = "一大串" if others >= 6 else f" {others} 条"
+        return (
+            f"这一段群聊：你上次说完之后，群里又有{amount}别人的话。"
+            "接叫到你的那一条就行，前面的话当背景看，不用每条都回。"
+        )
+    waiting = 0
+    for row in prior:
+        if row.role != "user":
+            break
+        waiting += 1
+    now = clock.now()
+    gap = _gap_seconds(prior[0].created_at, now)
+    if waiting >= 2:
+        head = f"对方连着发了 {waiting} 条还没等到回复"
+        hint = "先接住最后那条。"
+    elif gap is None:
+        head = "上一条是" + ("对方说的" if waiting else "你说的")
+        hint = "接着聊就行，不用重新开场。"
+    else:
+        speaker = "对方说的" if waiting else "你说的"
+        head = f"上一条是{speaker}，{_gap_phrase(gap)}"
+        hint = "接着聊就行，不用重新开场。"
+    return f"这一段对话：{head}。{hint}"
+
+
 async def life_recent(activity: Any, _user_text: str) -> str | None:
     """Her real recent completions (B6), only when artifacts exist.
 
@@ -252,19 +417,18 @@ async def relationship_address(relationship: Any, _user_text: str) -> str | None
     return f"称呼的分寸：{manner}"
 
 
-async def relationship_history(relationship: Any, _user_text: str) -> str | None:
-    """The three countable things you two have actually done (audit G-03).
+async def relationship_history(relationship: Any, user_text: str) -> str | None:
+    """这三个数只在对方问起这段关系时进入提示词。
 
-    A person knows how long they have known you and what you have finished
-    together. The ruler names those as the ONLY stage-advancing numbers
-    (character.md: 有效互动轮次 + 相处天数 + 共同完成事项数), and the engine had
-    none of them in the prompt: the stage line said 「朋友」 and nothing else.
+    数字是真的（完成过的用户消息、第一条消息以来的天数、status=done 的共同
+    项目），但数字不是说话方式：一个人不会每轮汇报「认识第 N 天、聊过 X 轮」。
+    平时的远近由 ``relationship.address`` 与 ``relationship.prompt_snippet``
+    表达，这一行留给对方真的在问（``asks_about_us``）。
 
-    Read-only and quiet: a fresh install with no completed turn and nothing
-    done together contributes NOTHING (there is no history to report yet).
+    没有历史也没有这一行：新装的机器没有可报的数。
     """
 
-    if relationship is None:
+    if relationship is None or not asks_about_us(user_text):
         return None
     try:
         metrics = await relationship.activity_metrics()
@@ -280,7 +444,8 @@ async def relationship_history(relationship: Any, _user_text: str) -> str | None
         parts.append(f"来回聊过 {turns} 轮")
     if shared > 0:
         parts.append(f"一起做成过 {shared} 件事")
-    return "你们之间的事实（可以自然带出来，不用每句都提）：" + "；".join(parts) + "。"
+    frame = "相处的事实（对方在问这段关系，用这几个数回答，不要主动报数）："
+    return frame + "；".join(parts) + "。"
 
 
 async def inner_questions(activity: Any, _user_text: str) -> str | None:
@@ -331,13 +496,24 @@ async def care_context(care: Any, _user_text: str) -> str | None:
     return "\n".join(part for part in parts if part)
 
 
-async def reflection_list(reflection: Any, _user_text: str) -> str | None:
+async def reflection_list(reflection: Any, user_text: str) -> str | None:
+    """她自己的念头，只在与对方这句话沾边时进入提示词。
+
+    反思是私下的想法。与当前话题无关的反思每轮摆在提示词里，除了让回复跑题
+    没有别的用处；读最近 8 条，留下与对方这句话字面沾边的最多 3 条。
+    """
+
     if reflection is None:
         return None
-    refs = await reflection.list_active(limit=3)
-    if not refs:
+    refs = await reflection.list_active(limit=8)
+    relevant = [
+        str(row.get("text") or "").strip()
+        for row in refs or []
+        if shares_topic(user_text, str(row.get("text") or ""))
+    ]
+    if not relevant:
         return None
-    return "近期反思（非用户事实）：" + "；".join(r["text"] for r in refs[:3])
+    return "近期反思（非用户事实）：" + "；".join(relevant[:3])
 
 
 async def critical_baseline(cognition: Any, _user_text: str) -> str | None:
@@ -382,33 +558,32 @@ async def activity_agreements(activity: Any, _user_text: str) -> str | None:
     return f"相处约定（应遵守）：{lines}"
 
 
-async def shared_landmarks(temporal: Any, _user_text: str) -> str | None:
-    """The moments the person recorded as shared history.
+async def shared_landmarks(temporal: Any, user_text: str) -> str | None:
+    """两个人一起经历过的日子，只在对方这句话碰上时进入提示词。
 
-    temporal-rituals §7: a TemporalLandmark is a dated thing that happened to
-    the two of us (a project finished, a first meeting, a date the person
-    named). They are only useful if she can reach them, so they ride the prompt
-    like the memes do.
-
-    Capped, and quiet when there is nothing (the quiet discipline).
+    temporal-rituals §7 的 landmark 是她能提得起的共同历史；每轮把五条摆进
+    提示词就变成了纪念日播报。这里按 label 与对方这句话的字面重合筛选，最多
+    给三条，并且仍然写明这不是庆祝（§7）。没有碰上的、没有名字的、没有 store
+    的都不贡献（安静纪律）。
     """
+
     if temporal is None:
         return None
-    landmarks = await temporal.list_landmarks(limit=5)
-    if not landmarks:
-        return None
+    landmarks = await temporal.list_landmarks(limit=20)
     parts = []
-    for item in landmarks:
+    for item in landmarks or []:
         label = str(item.get("label") or "").strip()
-        if not label:
-            # A landmark with no name is a row nobody can mention -- it would
-            # ride the prompt as a bare date.
+        # 没有名字的 landmark 是一行没人提得起的日期。
+        if not label or not shares_topic(user_text, label):
             continue
         when = str(item.get("occurred_at") or "")[:10]
         parts.append(label + "（" + when + "）")
+        if len(parts) >= 3:
+            break
     if not parts:
         return None
-    return "你们一起经历过的事（可以提，但别硬提）：" + "；".join(parts)
+    frame = "你们一起经历过的事（对方这句话碰上了，可以顺着说，别当成庆祝）："
+    return frame + "；".join(parts)
 
 
 async def shared_rituals(temporal: Any, _user_text: str) -> str | None:
@@ -537,17 +712,28 @@ async def culture_memes(culture: Any, _user_text: str) -> str | None:
     return "我们之间的梗（可以用，但别硬塞）：" + lines
 
 
-async def open_episodes(episodes: Any, _user_text: str) -> str | None:
+async def open_episodes(episodes: Any, user_text: str) -> str | None:
+    """还在进行的共同经历，只在对方这句话聊到时进入提示词。
+
+    一段没有聊到的共同经历摆进提示词，只会把回复拉向「我们之前那个……」。
+    按标题与已提交摘要的字面重合筛选，最多给两段。
+    """
+
     if episodes is None:
         return None
-    open_eps = await episodes.list_open(limit=2)
-    if not open_eps:
-        return None
+    open_eps = await episodes.list_open(limit=5)
     parts = []
-    for episode in open_eps:
-        summary = episode.get("subjective_summary") or ""
-        parts.append(f"{episode['title']}（{summary[:60]}）")
-    return "当前共同经历（已提交摘要，可继续）：" + "；".join(parts)
+    for episode in open_eps or []:
+        title = str(episode.get("title") or "")
+        summary = str(episode.get("subjective_summary") or "")
+        if not shares_topic(user_text, title + " " + summary):
+            continue
+        parts.append(f"{title}（{summary[:60]}）")
+        if len(parts) >= 2:
+            break
+    if not parts:
+        return None
+    return "当前共同经历（对方这句话聊到了，可继续）：" + "；".join(parts)
 
 
 async def intentions(
@@ -562,6 +748,56 @@ async def intentions(
         return None
     lines = "；".join(item["action"] for item in proposed[:3])
     return f"未完成的约定（只作候选，不要当成已经做完）：{lines}"
+
+
+def _age_phrase(created_at: str, now: datetime) -> str:
+    """这条约定记下来多久了，按大概的说法给。"""
+
+    try:
+        moment = datetime.fromisoformat(str(created_at))
+    except ValueError:
+        return ""
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=now.tzinfo)
+    days = max(0, int((now - moment).total_seconds() // 86400))
+    if days <= 0:
+        return "今天说的"
+    if days == 1:
+        return "昨天说的"
+    if days < 7:
+        return f"{days} 天前说的"
+    if days < 30:
+        return f"{days // 7} 周前说的"
+    return "更早说的"
+
+
+async def open_loops(intentions: Any, clock: Any, _user_text: str) -> str | None:
+    """她记着、还没定下来的事（未完成话题）。
+
+    与 intentions 那条互补：那条只在对方这句话里出现 cue 时才开口，一条约定
+    如果对方一直不提就永远不会被接回来。这里让她自己记着，但只给几条，并且
+    标明可以问、别追着问——主动提起与唠叨的区别就在这里。
+    """
+
+    if intentions is None or clock is None:
+        return None
+    rows = await intentions.open_intentions(limit=3)
+    if not rows:
+        return None
+    now = clock.now()
+    parts: list[str] = []
+    for row in rows:
+        action = str(row.get("action") or "").strip()
+        if not action:
+            continue
+        age = _age_phrase(str(row.get("created_at") or ""), now)
+        parts.append(f"「{action}」（{age}）" if age else f"「{action}」")
+    if not parts:
+        return None
+    return (
+        "她记着、还没定下来的事（可以自然地问一句，问过就算了，别追着问）：\n"
+        + "\n".join(f"- {part}" for part in parts)
+    )
 
 
 async def needs_signal(needs: Any, _user_text: str) -> str | None:

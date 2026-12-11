@@ -160,6 +160,7 @@ def test_migration_is_registered_in_the_ordered_list() -> None:
         GOAL_TYPES_MIGRATION_ID,
         MIGRATION_IDS,
         PROJECT_DISAGREEMENTS_MIGRATION_ID,
+        _numbered_migrations,
     )
 
     assert GOAL_TYPES_MIGRATION_ID in MIGRATION_IDS
@@ -168,4 +169,10 @@ def test_migration_is_registered_in_the_ordered_list() -> None:
     # appear: the positional pin moved at every slice since 0046, and it now
     # names the newest one. A positional pin that never moved would have gone
     # green while registering nothing.
-    assert MIGRATION_IDS[-1] == "0073_knowledge_candidates"
+    assert MIGRATION_IDS[-1] == "0074_native_tables_retire"
+    # 同名 id 也要出现在真正执行它的那份清单里。MIGRATION_IDS 管生成号比
+    # 对，_numbered_migrations 管它跑不跑，只改其中一份会让测试继续绿、库却
+    # 没有迁移落盘。静态迁移（0001-0003）走另一份清单，不在这里。
+    runner_ids = [migration_id for migration_id, _ in _numbered_migrations()]
+    assert set(runner_ids) <= set(MIGRATION_IDS), runner_ids
+    assert MIGRATION_IDS[-1] in runner_ids, "the tail id never runs"

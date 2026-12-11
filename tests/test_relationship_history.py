@@ -15,7 +15,8 @@ Design source: docs/persona/character.md 「阶段由三个可数指标推进：
 - **不是的东西不算**：active / paused / invalidated 的项目不算「一起做成过」；
 - **新装的机器什么都不说**（没有历史就没有这一行）；
 - **注册在事实之下、可选可丢**；
-- **真回合的提示词里有那一行**。
+- **只在对方问起这段关系时出现**：平时的远近由阶段称呼与关系片段表达；
+- **真回合**：问到时有那一行，随口一句话没有。
 
 Nothing here runs a Provider.
 """
@@ -111,7 +112,7 @@ async def test_the_three_numbers_come_from_real_rows(rig) -> None:
     assert metrics["effective_turns"] == 3
     assert metrics["shared_done"] == 1, "only a done project counts as finished together"
 
-    line = await relationship_history(relationship, "")
+    line = await relationship_history(relationship, "我们认识多久了？聊过多少轮？")
     assert line is not None
     assert f"第 {metrics['days_known'] + 1} 天" in line
     assert "来回聊过 3 轮" in line
@@ -134,7 +135,7 @@ async def test_only_turns_and_no_shared_says_no_shared_clause(rig) -> None:
 
     engine, conversations, relationship = rig
     await _user_says(conversations, engine, datetime.now(UTC))
-    line = await relationship_history(relationship, "")
+    line = await relationship_history(relationship, "我们认识多久了？")
     assert line is not None
     assert "第 1 天" in line
     assert "1 轮" in line
@@ -171,25 +172,44 @@ class _CapturingModel:
         yield ModelChunk(text="收到。", done=True)
 
 
-async def test_a_real_turn_carries_the_history_line(rig) -> None:
-    """**真回合**：捕获的 system prompt 里有那一行。"""
+async def _one_turn(rig, text_value: str) -> str:
+    """真回合：返回捕获到的 system prompt。"""
 
     engine, conversations, relationship = rig
     await _user_says(conversations, engine, datetime.now(UTC))
-    await _project(engine, "done", "done")
     model = _CapturingModel()
 
     async def emit(kind: str, payload: dict) -> None:
         return None
 
-    runs = RunController(
-        conversations, model, emit, relationship=relationship
-    )
-    started = await runs.send(conversation_id=None, text="在吗")
+    runs = RunController(conversations, model, emit, relationship=relationship)
+    started = await runs.send(conversation_id=None, text=text_value)
     active = runs._active.get(started["run_id"])
     if active is not None:
         await asyncio.wait_for(active.task, timeout=10)
-    system = model.systems[-1] if model.systems else ""
-    assert "你们之间的事实" in system
+    return model.systems[-1] if model.systems else ""
+
+
+async def test_a_real_turn_carries_the_history_line(rig) -> None:
+    """**真回合**：对方问起时有那一行。"""
+
+    engine, _conversations, _relationship = rig
+    await _project(engine, "done", "done")
+    system = await _one_turn(rig, "我们认识多久了？")
+    assert "相处的事实" in system
     assert "第 1 天" in system
     assert "一起做成过 1 件事" in system
+
+
+async def test_a_plain_hello_does_not_report_the_numbers(rig) -> None:
+    """**随口一句话不报数**：关系统计不是每轮的说话方式。"""
+
+    engine, conversations, relationship = rig
+    await _user_says(conversations, engine, datetime.now(UTC))
+    await _project(engine, "done", "done")
+    assert await relationship_history(relationship, "在吗") is None
+    assert await relationship_history(relationship, "今天好累") is None
+    assert await relationship_history(relationship, "你回来多久了") is None
+    system = await _one_turn(rig, "在吗")
+    assert "相处的事实" not in system
+    assert "你们认识第" not in system

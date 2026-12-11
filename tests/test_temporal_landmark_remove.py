@@ -74,11 +74,11 @@ async def test_taking_one_back_removes_the_row(temporal: TemporalRitualStore) ->
 async def test_she_cannot_reach_it_any_more(temporal: TemporalRitualStore) -> None:
     """The prompt reads the same rows -- so a taken-back one leaves it too."""
     row = await temporal.record_landmark(label="第一次一起完成引导", kind="milestone")
-    before = await contrib.shared_landmarks(temporal, "今天怎么样")
+    before = await contrib.shared_landmarks(temporal, "还记得第一次一起完成引导那天吗？")
     assert before is not None and "第一次一起完成引导" in before
 
     await temporal.remove_landmark(row["landmark_id"])
-    after = await contrib.shared_landmarks(temporal, "今天怎么样")
+    after = await contrib.shared_landmarks(temporal, "还记得第一次一起完成引导那天吗？")
     assert after is None, "a landmark the person took back must leave the prompt"
 
 

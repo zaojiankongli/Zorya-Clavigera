@@ -450,8 +450,8 @@ def vector_retrieval_enabled() -> bool:
     return _truthy_env("SORA_VECTOR_RETRIEVAL")
 
 
-# Zero-provider baseline for M0: nothing is configured or connected.
-PROVIDER_STATUS: dict[str, str] = {
+# 零 Provider 基线：一个都没有配置、也没有连接。这是进程的起始值。
+PROVIDER_BASELINE: dict[str, str] = {
     "chat": "disabled",
     "asr": "disabled",
     "tts": "disabled",
@@ -460,3 +460,8 @@ PROVIDER_STATUS: dict[str, str] = {
     "vision": "disabled",
     "omni": "disabled",
 }
+
+# 本进程的解析结果。``ports.status.resolve_provider_status`` 是唯一的写入方：
+# 它在启动时按当前设置把上面这个基线改写成实际状态，并原地更新这里，
+# 这样运行时（检索、索引）读这一个字典就够了，不必每次调用都去读环境变量。
+PROVIDER_STATUS: dict[str, str] = dict(PROVIDER_BASELINE)

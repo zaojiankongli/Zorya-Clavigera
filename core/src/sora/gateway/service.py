@@ -57,6 +57,15 @@ class _Job:
     memory_scope: str = "private"
     #: 群聊发送者显示名；群回合会把它加在正文前面，历史里能区分成员。
     speaker_name: str = ""
+    #: 发送者的稳定标识（``<channel>:<sender_id>``）。名片会改，账号不会：
+    #: 不是主人的回合按它认人，记忆不会因为改了群名片就断开。
+    speaker_id: str = ""
+
+
+#: 群里旁听的话每个群只留最近这么多条（她接话时只读最近几十条历史）。
+OBSERVED_LINES_KEEP = 200
+#: 每进这么多条旁听的话清理一次，而不是每条都清。
+OBSERVED_PRUNE_EVERY = 50
 
 
 #: Accepted-and-queued requests kept per process (the bottom line): evicted rows
@@ -104,6 +113,7 @@ def _new_job(
             )
         ),
         speaker_name=message.speaker_name,
+        speaker_id=f"{message.channel}:{message.sender_id}",
     )
 
 
@@ -225,6 +235,8 @@ class LocalChannelGateway:
         self._dispatch_ready = False
         self._started = False
         self._admission = asyncio.Lock()
+        #: 每个群会话自上次清理起进了几条旁听的话。
+        self._observed_since_prune: dict[str, int] = {}
         self._jobs: dict[tuple[str, str], _Job] = {}
         # The second message stops here instead of being refused (the bottom
         # line): it has no job while the first turn runs -- only one deferred
@@ -533,6 +545,46 @@ class LocalChannelGateway:
             await asyncio.wait({job.task}, timeout=self.config.response_wait_s)
         return await self._response(message, route, duplicate=duplicate)
 
+    async def observe(self, message: IncomingMessage, account_id: str) -> bool:
+        """群里没叫到她的一句：只进这个群会话的历史，不开回合、不写记忆。
+
+        她下次被 @ 时，历史里就有前面大家在聊什么。行上标
+        ``GROUP_OBSERVED_MARKER``：证据、断言、主人的作息与缺席都不读它。
+        每个群只留最近 ``OBSERVED_LINES_KEEP`` 条。返回是否写进去了。
+        """
+
+        conversations = getattr(self.ctx, "conversations", None)
+        if not self._dispatch_ready or conversations is None:
+            return False
+        from sora.cognition.fence import sanitize_injected_fences
+        from sora.gateway.config import GROUP_OBSERVED_MARKER
+
+        body = sanitize_injected_fences(message.text.strip())
+        if not body:
+            return False
+        name = message.speaker_name.strip()
+        route = route_key(message, account_id)
+        async with self._admission:
+            cid = await self.store.conversation(route, message.channel)
+        await conversations.insert_message(
+            conversation_id=cid,
+            role="user",
+            content=f"{name}：{body}" if name else body,
+            status="complete",
+            turn_origin=GROUP_OBSERVED_MARKER,
+        )
+        seen = self._observed_since_prune.get(cid, 0) + 1
+        if seen >= OBSERVED_PRUNE_EVERY:
+            seen = 0
+            try:
+                await conversations.prune_lines(
+                    cid, origin=GROUP_OBSERVED_MARKER, keep=OBSERVED_LINES_KEEP
+                )
+            except Exception:  # noqa: BLE001 - 清理失败只是多留几行
+                logger.warning("observed group lines prune failed", exc_info=True)
+        self._observed_since_prune[cid] = seen
+        return True
+
     async def cancel(self, key: MessageKey, account_id: str) -> tuple[dict, int]:
         route = route_key(key, account_id)
         identity = (route, key.message_id)
@@ -801,6 +853,14 @@ class LocalChannelGateway:
                     speak=False,
                     turn_origin=job.turn_origin,
                     memory_scope=job.memory_scope,
+                    **(
+                        {
+                            "speaker_id": job.speaker_id,
+                            "speaker_name": job.speaker_name,
+                        }
+                        if job.memory_scope != "private"
+                        else {}
+                    ),
                 )
                 if started.get("deferred"):
                     # The reply hold parked this message: "kept and answered

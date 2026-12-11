@@ -25,7 +25,7 @@ from sora.cognition.ranking import (
 from sora.cognition.salience import ImportanceBasis, ImportanceLevel, ImportanceSignal
 
 if TYPE_CHECKING:
-    from sora.cognition.retrieval import RetrievalTraceMode
+    from sora.cognition.retrieval import RetrievalResult, RetrievalTraceMode
 
 
 class AssertionStatus(StrEnum):
@@ -655,6 +655,34 @@ class CognitionStore:
         from sora.cognition.retrieval import retrieve_assertions
 
         return await retrieve_assertions(
+            self._engine,
+            query,
+            limit,
+            interpreted_as=interpreted_as,
+            object_hint=object_hint,
+            object_scope=object_scope,
+            ranking_signals=self._ranking_signals,
+            trace_mode=trace_mode,
+            time_since=time_since,
+            time_until=time_until,
+        )
+
+    async def search_active_with_diagnosis(
+        self,
+        query: str,
+        limit: int = 8,
+        *,
+        interpreted_as: str | None = None,
+        object_hint: str | None = None,
+        object_scope: str | None = None,
+        time_since: str | None = None,
+        time_until: str | None = None,
+        trace_mode: RetrievalTraceMode = "persist",
+    ) -> RetrievalResult:
+        """Selected facts, trace id and the reading diagnosis for this query."""
+        from sora.cognition.retrieval import retrieve_assertions_with_diagnosis
+
+        return await retrieve_assertions_with_diagnosis(
             self._engine,
             query,
             limit,

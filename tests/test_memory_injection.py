@@ -8,7 +8,7 @@ import pytest_asyncio
 from sora.application.conversation import ConversationStore
 from sora.cognition.store import CognitionStore
 from sora.memory.contract import MemoryCandidate, MemoryEvent
-from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.memory.providers.independent.provider import IndependentMemoryProvider
 from sora.ports.model import ModelChunk
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -38,7 +38,7 @@ async def setup(tmp_path):
     store = ConversationStore(engine)
     cog = CognitionStore(engine)
     model = CapturingModel()
-    provider = NativeMemoryProvider(engine)
+    provider = IndependentMemoryProvider(tmp_path / "memory.db")
     await provider.open()
     runs = RunController(
         store,
@@ -87,4 +87,4 @@ async def test_memory_injection_reaches_the_prompt(setup) -> None:
     started = await runs.send(conversation_id=cid, text="咖啡")
     await _finish(runs, started)
     assert model.calls
-    assert "用户:喜欢=咖啡" in model.calls[0]["system"]
+    assert "用户喜欢喝咖啡" in model.calls[0]["system"]

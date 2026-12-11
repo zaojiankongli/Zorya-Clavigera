@@ -6,7 +6,7 @@ import pytest_asyncio
 from sora.cognition.world_learning import WorldLearningStore
 from sora.ipc.server import CoreContext, handle_command
 from sora.memory.contract import MemoryCandidate, MemoryEvent
-from sora.memory.providers.native.provider import NativeMemoryProvider
+from sora.memory.providers.independent.provider import IndependentMemoryProvider
 from sora.protocol import Envelope
 from sora.protocol.messages import CommandType
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -14,9 +14,7 @@ from sora.store import apply_migrations, create_engine, dispose_engine
 
 @pytest_asyncio.fixture
 async def provider(tmp_path):
-    engine = await create_engine(tmp_path / "state.db")
-    await apply_migrations(engine)
-    memory = NativeMemoryProvider(engine)
+    memory = IndependentMemoryProvider(tmp_path / "memory.db")
     await memory.open()
     yield memory
     await memory.close()
@@ -57,7 +55,7 @@ async def test_memory_provider_status_reports_stats(provider) -> None:
         Envelope(type=CommandType.MEMORY_PROVIDER_STATUS, payload={}),
     )
     assert str(reply.type.value) == "memory.state"
-    assert reply.payload["provider"] == "NativeMemoryProvider"
+    assert reply.payload["provider"] == "IndependentMemoryProvider"
     assert reply.payload["healthy"] is True
     assert reply.payload["items"] >= 1
 

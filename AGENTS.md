@@ -38,7 +38,7 @@
 - Vault：convenience = DPAPI current-user；privacy = 密码 KEK。
 - 表现层：Core 只发语义 Presentation；渲染通过 `AvatarRenderer` 端口替换。
 - 记忆、情绪、关系状态不得由 UI 或 Provider 私自持有。
-- 默认记忆 provider 是 independent（独立库 `memory-independent.db`）；native 保留为对照实现与回退路径，两套共用 `MemoryPort` 契约。
+- 记忆 provider 只有一套：`independent`（独立库 `memory-independent.db`），共用 `MemoryPort` 契约。native provider 已于 2026-11-22 删除，`SORA_MEMORY_PROVIDER` 开关不再存在。
 - 记忆作用域是十维 `MemoryScope`；检索必须经过 `AccessEngine` 与 `Projection`，不允许绕过 scope 与 privacy 直接读表。
 - 独立记忆库不在 `state.db` 的迁移清单；备份与恢复需要同时覆盖 `memory-independent.db`。
 - Reflection 必须带 evidence；private inner 不默认外传；语音 disabled 时不假装出声。
@@ -53,7 +53,7 @@
 - **ADR 与依赖**：增删 Python 运行依赖时同步改 `companion-architecture-v2.md` §3.1；`tests/test_adr_packages.py`。
 - **ADR 与表**：新增或改名表时同步改 `companion-architecture-v2.md` §5 的「实际」列；`tests/test_adr_tables.py`。
 - **CoreContext**：`ctx.X` 必须是 CoreContext 声明过的属性；构造后赋值只限 `LATE_BOUND` 与 `SESSION_STATE` 两张名单；`tests/test_core_context_contract.py`。
-- **记忆**：`memory` 包属于 L2；两套 provider 共用 `MemoryPort`。记忆、作用域、图、不变量、矩阵与 IPC 的测试入口是 `tests/test_memory_*.py`；改记忆代码后同时跑 `tests/test_architecture_layers.py`、`tests/test_ddl_single_source.py`、`tests/test_adr_tables.py`、`tests/test_core_context_contract.py` 与 `scripts/doc_claims.py`。
+- **记忆**：`memory` 包属于 L2；`independent` 是唯一 provider，共用 `MemoryPort`。记忆、作用域、图、不变量、矩阵与 IPC 的测试入口是 `tests/test_memory_*.py`；改记忆代码后同时跑 `tests/test_architecture_layers.py`、`tests/test_ddl_single_source.py`、`tests/test_adr_tables.py`、`tests/test_core_context_contract.py` 与 `scripts/doc_claims.py`。
 - **评测代码**（`evaluation*`、`*_eval`、`performance`、`reporting`、`quality_diagnostics`）必须从 `sora.__main__` 不可达。
 
 ## 布局
@@ -83,7 +83,7 @@
   DO NOT EDIT；`tests/test_provider_env_schema.py` 会在任何一面与声明不一致时变红。
 - 密钥类变量名（含 KEY、TOKEN、SECRET、PASSWORD）以 DPAPI 当前用户加密写到磁盘；
   解析优先级：环境变量 > 本机配置文件 > 注册表最新值。密钥不进数据库、IPC 与日志。
-- 记忆相关开关：`SORA_MEMORY_PROVIDER`（默认 independent）、`SORA_MEMORY_INJECT`、`SORA_EMBEDDING_BASE_URL`、`SORA_EMBEDDING_MODEL`、`SORA_EMBEDDING_API_KEY`、`SORA_VECTOR_RETRIEVAL`。直接读环境变量的开关必须登记在 ADR §3.4。
+- 记忆相关开关：`SORA_MEMORY_INJECT`、`SORA_EMBEDDING_BASE_URL`、`SORA_EMBEDDING_MODEL`、`SORA_EMBEDDING_API_KEY`、`SORA_VECTOR_RETRIEVAL`。直接读环境变量的开关必须登记在 ADR §3.4。
 
 ## 性能与规模
 

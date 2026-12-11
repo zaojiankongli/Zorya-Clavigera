@@ -9,9 +9,7 @@ from pathlib import Path
 
 from sora.memory.contract import MemoryCandidate, MemoryEvent, MemoryQuery
 from sora.memory.providers.independent.provider import IndependentMemoryProvider
-from sora.memory.providers.native.provider import NativeMemoryProvider
 from sora.memory.scope import AccessContext
-from sora.store import apply_migrations, create_engine
 
 
 @dataclass
@@ -77,24 +75,13 @@ async def _measure(provider, provider_name: str) -> MatrixMetrics:
 
 
 async def run(workdir: Path) -> list[MatrixMetrics]:
-    engine = await create_engine(workdir / "state.db")
-    await apply_migrations(engine)
-    native = NativeMemoryProvider(engine)
-    await native.open()
-    try:
-        await _fill(native, SCOPES)
-        native_metrics = await _measure(native, "native")
-    finally:
-        await native.close()
-
     independent = IndependentMemoryProvider(workdir / "memory.db")
     await independent.open()
     try:
         await _fill(independent, SCOPES)
-        independent_metrics = await _measure(independent, "independent")
+        return [await _measure(independent, "independent")]
     finally:
         await independent.close()
-    return [native_metrics, independent_metrics]
 
 
 def main() -> int:

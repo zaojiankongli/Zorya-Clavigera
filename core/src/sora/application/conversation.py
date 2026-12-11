@@ -360,6 +360,44 @@ class ConversationStore:
                 if row is not None:
                     await self._touch_conversation_on(conn, row[0], now)
 
+    async def reopen_user_messages(self, run_id: str) -> list[str]:
+        """把被取消回合里还没被回答的用户消息放回停放队列。
+
+        一个回合在跑的时候对方又发了一条：新回合会取消旧回合，而旧回合里的那条
+        用户消息状态已经是 complete、却永远等不到回答。它必须回到停放队列，由
+        下一个回合一起答，否则对方看到的是「发了三条，只回了最后一条」。
+
+        旧回合已经吐出过字就不重开：对方已经看见她在答了，再答一次是重复。
+        """
+
+        async with self._engine.begin() as conn:
+            spoken = (
+                await conn.execute(
+                    text(
+                        "SELECT 1 FROM messages WHERE run_id = :rid "
+                        "AND role = 'assistant' AND content != '' LIMIT 1"
+                    ),
+                    {"rid": run_id},
+                )
+            ).first()
+            if spoken is not None:
+                return []
+            rows = (
+                await conn.execute(
+                    text(
+                        "UPDATE messages SET status = :deferred "
+                        "WHERE run_id = :rid AND role = 'user' "
+                        "AND status = :complete RETURNING id"
+                    ),
+                    {
+                        "deferred": MessageStatus.DEFERRED.value,
+                        "rid": run_id,
+                        "complete": MessageStatus.COMPLETE.value,
+                    },
+                )
+            ).all()
+        return [str(row[0]) for row in rows]
+
     async def append_message_content(self, message_id: str, delta: str) -> None:
         async with self._engine.begin() as conn:
             await conn.execute(
@@ -442,6 +480,7 @@ class ConversationStore:
         produced_by: str | None = None,
         turn_origin: str | None = None,
         evidence_content: str | None = None,
+        record_evidence: bool = True,
     ) -> CompletedRun:
         """Atomically persist a completed assistant message, run and evidence.
 
@@ -453,6 +492,10 @@ class ConversationStore:
         ``evidence_content`` lets a split reply (several bubbles, one run)
         store the whole turn as one evidence row while the last bubble keeps
         its own body; without it the two are the same string.
+
+        ``record_evidence=False`` is a turn that was not with the owner (a QQ
+        group, or someone else's private chat): the message row is kept for
+        that conversation's own history, but nothing enters the owner's ledger.
         """
 
         evidence_id = str(uuid.uuid4())
@@ -497,7 +540,7 @@ class ConversationStore:
                     "id": run_id,
                 },
             )
-            if turn_origin != GROUP_CHATTER_MARKER:
+            if turn_origin != GROUP_CHATTER_MARKER and record_evidence:
                 await self._insert_evidence_on(
                     conn,
                     evidence_id=evidence_id,
@@ -948,7 +991,8 @@ class ConversationStore:
             row = (
                 await conn.execute(
                     text(
-                        "SELECT created_at FROM messages "
+                        # 只看主人这边的消息：群里的话、别人的私聊不算「主人上次开口」。
+                        "SELECT created_at FROM messages WHERE turn_origin IS NULL "
                         "ORDER BY created_at DESC LIMIT 1 OFFSET 1"
                     )
                 )
@@ -970,11 +1014,42 @@ class ConversationStore:
                 await conn.execute(
                     text(
                         "SELECT created_at FROM messages "
-                        "WHERE role = 'user' ORDER BY rowid DESC LIMIT 1"
+                        "WHERE role = 'user' AND turn_origin IS NULL "
+                        "ORDER BY rowid DESC LIMIT 1"
                     )
                 )
             ).first()
         return str(row[0]) if row else None
+
+    async def prune_lines(self, conversation_id: str, *, origin: str, keep: int) -> int:
+        """一个会话里某种来源的消息行只留最近 ``keep`` 条；返回删掉的行数。
+
+        给群里旁听的那些话用：活跃群一天几千条，全留着只会让库变大，她接话时
+        也只读最近几十条。按 rowid 截断，走 ``idx_messages_conversation``。
+        """
+
+        async with self._engine.begin() as conn:
+            cutoff = (
+                await conn.execute(
+                    text(
+                        "SELECT rowid FROM messages "
+                        "WHERE conversation_id = :cid AND turn_origin = :origin "
+                        "ORDER BY rowid DESC LIMIT 1 OFFSET :keep"
+                    ),
+                    {"cid": conversation_id, "origin": origin, "keep": max(0, keep)},
+                )
+            ).scalar()
+            if cutoff is None:
+                return 0
+            result = await conn.execute(
+                text(
+                    "DELETE FROM messages "
+                    "WHERE conversation_id = :cid AND turn_origin = :origin "
+                    "AND rowid <= :cutoff"
+                ),
+                {"cid": conversation_id, "origin": origin, "cutoff": cutoff},
+            )
+        return int(result.rowcount or 0)
 
     async def recent_tool_evidence(self, limit: int = 4) -> list[dict[str, str]]:
         """Most recent tool proposals/results for next-turn model awareness."""

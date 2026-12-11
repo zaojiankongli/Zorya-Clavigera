@@ -16,14 +16,17 @@ from sora.cognition.retrieval import (
     PredicatePrototype,
     align_prototype_with_query,
     query_object_hint,
+    query_qualifier,
 )
+from sora.cognition.vocabulary import language_terms
 
 QueryIntentSource = Literal["lexical", "semantic_prototype", "provider", "abstain"]
 QueryIntentAnswerability = Literal["candidate", "unknown", "abstain"]
 QueryIntentTimeScope = Literal["current", "earliest", "any"]
 
-_EARLIEST_TOKENS = ("最早", "以前", "之前", "从前", "当初", "当年", "过去", "原先", "曾经")
-_CURRENT_TOKENS = ("现在", "目前", "最新", "当前", "后来")
+#: 时间线索。唯一声明在 vocabulary 模块的 language resources，这里只是派生视图。
+_EARLIEST_TOKENS = language_terms("earliest_time")
+_CURRENT_TOKENS = language_terms("current_time")
 
 
 def _time_scope(query: str) -> QueryIntentTimeScope:
@@ -68,6 +71,7 @@ class QueryIntent:
     source: QueryIntentSource
     object_hint: str | None = None
     object_scope: str | None = None
+    qualifier: str | None = None
 
     def __post_init__(self) -> None:
         if not self.profile_id.strip():
@@ -80,6 +84,8 @@ class QueryIntent:
             raise ValueError("query intent object hint must be non-empty when present")
         if self.object_scope is not None and not self.object_scope.strip():
             raise ValueError("query intent object scope must be non-empty when present")
+        if self.qualifier is not None and not self.qualifier.strip():
+            raise ValueError("query intent qualifier must be non-empty when present")
         if self.time_scope not in {"current", "earliest", "any"}:
             raise ValueError(f"unknown query intent time scope: {self.time_scope}")
         if self.answerability not in {"candidate", "unknown", "abstain"}:
@@ -166,6 +172,7 @@ class QueryIntent:
                 aligned.object_scope
                 or infer_object_scope(query, aligned.predicate)
             ),
+            qualifier=query_qualifier(query),
         )
 
     def as_trace(self) -> dict[str, object]:

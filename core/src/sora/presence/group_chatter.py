@@ -4,6 +4,7 @@ import random
 from collections import deque
 from dataclasses import dataclass, field
 
+from sora.cognition.vocabulary import language_terms
 from sora.ports.clock import Clock, SystemClock
 
 #: 公开群的发言档位：用户只面对三档，内部映射到节奏参数。
@@ -22,7 +23,8 @@ SILENCE_REASONS: frozenset[str] = frozenset(
 
 _QUESTION_MARKERS = ("？", "?", "吗", "呢", "怎么", "为什么", "为啥")
 _HELP_MARKERS = ("帮忙", "帮个忙", "求助", "怎么办", "救命", "不会弄")
-_EMOTION_MARKERS = ("难过", "难受", "累", "开心", "烦", "生气", "害怕", "委屈", "焦虑")
+#: 情绪线索。唯一声明在 vocabulary 模块的 language resources。
+_EMOTION_MARKERS = language_terms("emotion")
 _CONFLICT_MARKERS = ("吵", "凭什么", "过分", "别说了", "闭嘴")
 
 

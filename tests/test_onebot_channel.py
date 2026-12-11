@@ -107,7 +107,7 @@ def test_image_segments_become_bounded_urls() -> None:
         )
     )
     assert inbound is not None
-    assert inbound.text == "看图"
+    assert inbound.text == "看图[表情]"
     assert inbound.image_urls == (
         "https://example.com/a.png",
         "https://example.com/b.png",
@@ -289,12 +289,14 @@ async def onebot_gateway(tmp_path: Path, request):
         group_enabled = bool(param.get("group_enabled", True))
         group_allowlist = tuple(str(item) for item in param.get("group_allowlist", ()))
         group_chatter_level = str(param.get("group_chatter_level", "normal"))
+        owner_ids = tuple(str(item) for item in param.get("owner_ids", ()))
     else:
         proactive, group_id = bool(param), ""
         group_chatter = False
         group_enabled = True
         group_allowlist = ()
         group_chatter_level = "normal"
+        owner_ids = ()
     engine = await create_engine(tmp_path / "state.db")
     await apply_migrations(engine)
     conversations = ConversationStore(engine)
@@ -335,6 +337,7 @@ async def onebot_gateway(tmp_path: Path, request):
             group_allowlist=group_allowlist,
             group_chatter=group_chatter,
             group_chatter_level=group_chatter_level,
+            owner_ids=owner_ids,
         ),
     )
     ctx.gateway = gateway
@@ -676,7 +679,7 @@ def _group_event(**changes):
 
 
 def test_group_events_report_whether_she_is_mentioned() -> None:
-    """群里 @ 到 self_id 或 @全体才算有人跟她说话；私聊恒为真。"""
+    """群里 @ 到 self_id 才算有人跟她说话（@全体成员 不算）；私聊恒为真。"""
 
     def inbound(message):
         return parse_message_event(_group_event(message=message))
@@ -703,7 +706,8 @@ def test_group_events_report_whether_she_is_mentioned() -> None:
             {"type": "text", "data": {"text": "集合"}},
         ]
     )
-    assert at_all is not None and at_all.at_self is True
+    assert at_all is not None and at_all.at_self is False
+    assert at_all.text.startswith("@全体成员")
     no_self_id = parse_message_event(
         _group_event(
             self_id=None,
@@ -2589,6 +2593,270 @@ def test_group_allowlist_is_parsed_and_validated() -> None:
     assert bad.error == "invalid_group_allowlist"
 
 
+# --- 主人与朋友（身份与作用域，2026-11-23） --------------------------------
 
 
+async def _owner_ledger_counts(engine) -> dict[str, int]:
+    """主人那几张表的行数：证据、事件证据、断言。不是主人的回合一行都不该加。"""
+
+    counts: dict[str, int] = {}
+    async with engine.connect() as conn:
+        for table in ("interaction_evidence", "evidence_events", "assertions"):
+            counts[table] = (
+                await conn.execute(sql_text(f"SELECT COUNT(*) FROM {table}"))
+            ).scalar_one()
+    return counts
+
+
+def test_owner_id_config_is_parsed_and_validated(monkeypatch) -> None:
+    """主人号留空沿用旧行为；写错时是可见错误，不能静默变成「所有人都是主人」。"""
+
+    monkeypatch.setattr("sora.gateway.config.provider_env_file_settings", lambda: {})
+    base = {"SORA_ONEBOT_ENABLED": "1", "SORA_ONEBOT_TOKEN": "t"}
+    assert OneBotConfig.from_env(environ=base).owner_ids == ()
+    assert OneBotConfig.from_env(
+        environ={**base, "SORA_ONEBOT_OWNER_ID": " 11111 , 22222 "}
+    ).owner_ids == ("11111", "22222")
+    bad = OneBotConfig.from_env(environ={**base, "SORA_ONEBOT_OWNER_ID": "me"})
+    assert bad.error == "invalid_owner_id"
+    assert bad.listening is False
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"owner_ids": ("11111",), "proactive": True}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_a_friend_private_chat_gets_its_own_scope(onebot_gateway) -> None:
+    """不是主人的人私聊她：单独的 person 作用域，主人的台账一行不加，也不成为主动开口的收件人。"""
+
+    s = onebot_gateway
+    before = await _owner_ledger_counts(s.engine)
+    event = _event(
+        message_id=201,
+        sender={"user_id": 12345, "nickname": "小明"},
+        message=[{"type": "text", "data": {"text": "我叫小明，我喜欢奶茶"}}],
+    )
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        targets = [sender for sender in s.adapter._sessions.values() if sender]
+
+    assert action["action"] == "send_private_msg"
+    assert action["params"]["user_id"] == 12345
+    assert s.runs.last_send["memory_scope"] == "person:onebot:12345"
+    assert s.runs.last_send["speaker_id"] == "onebot:12345"
+    assert s.runs.last_send["speaker_name"] == "小明"
+    assert targets == []
+    status = s.adapter.status()
+    assert status["owner_configured"] is True
+    assert status["private_friend_turns"] == 1
+    assert await _owner_ledger_counts(s.engine) == before
+    # 提示词里没有主人的称呼，并且说明了对方不是主人。
+    system = str(s.model.calls[-1].get("system") or "")
+    assert "私聊补充" in system
+    assert "「小明」" in system
+
+
+@pytest.mark.parametrize(
+    "onebot_gateway",
+    [{"owner_ids": ("12345",)}],
+    indirect=True,
+)
+@pytest.mark.asyncio
+async def test_the_owner_private_chat_stays_the_owner(onebot_gateway) -> None:
+    """主人自己私聊她：仍是 private，证据照常写。"""
+
+    s = onebot_gateway
+    before = await _owner_ledger_counts(s.engine)
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(_event(message_id=202), ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        targets = [sender for sender in s.adapter._sessions.values() if sender]
+
+    assert action["action"] == "send_private_msg"
+    assert s.runs.last_send["memory_scope"] == "private"
+    assert "speaker_id" not in s.runs.last_send
+    assert targets == ["12345"]
+    after = await _owner_ledger_counts(s.engine)
+    assert after["interaction_evidence"] > before["interaction_evidence"]
+    assert s.adapter.status()["private_friend_turns"] == 0
+
+
+@pytest.mark.asyncio
+async def test_without_an_owner_id_every_private_chat_is_the_owner(onebot_gateway) -> None:
+    """没配主人号：沿用旧行为，读数说明没配置。"""
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(_event(message_id=203), ensure_ascii=False))
+        await asyncio.wait_for(ws.recv(), timeout=15)
+
+    assert s.runs.last_send["memory_scope"] == "private"
+    assert s.adapter.status()["owner_configured"] is False
+
+
+@pytest.mark.asyncio
+async def test_a_mentioned_group_turn_does_not_write_the_owner_memory(onebot_gateway) -> None:
+    """群里 @ 她说「我叫小明」：不是主人在说话，主人的证据与断言一行不加。"""
+
+    s = onebot_gateway
+    before = await _owner_ledger_counts(s.engine)
+    event = _group_event(
+        message_id=204,
+        sender={"user_id": 12345, "card": "小明", "nickname": "明"},
+        message=[
+            {"type": "at", "data": {"qq": "88888"}},
+            {"type": "text", "data": {"text": "我叫小明，我喜欢奶茶"}},
+        ],
+    )
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_group_msg"
+    assert s.runs.last_send["memory_scope"] == "group:999"
+    assert s.runs.last_send["speaker_id"] == "onebot:12345"
+    assert await _owner_ledger_counts(s.engine) == before
+
+
+# --- 群聊上下文（2026-11-23） --------------------------------------------
+
+
+def test_reply_mentions_and_stickers_are_kept_in_the_text() -> None:
+    """引用记下被引用的 id；@ 别人留在正文里；表情变成「[表情]」。"""
+
+    inbound = parse_message_event(
+        _group_event(
+            message=[
+                {"type": "reply", "data": {"id": "555"}},
+                {"type": "at", "data": {"qq": "77777", "name": "小红"}},
+                {"type": "text", "data": {"text": "你看这个"}},
+                {"type": "face", "data": {"id": "1"}},
+            ]
+        )
+    )
+    assert inbound is not None
+    assert inbound.reply_to == "555"
+    assert inbound.mentions == ("77777",)
+    assert inbound.text == "@小红 你看这个[表情]"
+    assert inbound.at_self is False
+    sticker = parse_message_event(
+        _event(message=[{"type": "mface", "data": {"summary": "[狗头]"}}])
+    )
+    assert sticker is not None and sticker.text == "[狗头]"
+
+
+async def _count_rows(engine, origin: str) -> int:
+    async with engine.connect() as conn:
+        return (
+            await conn.execute(
+                sql_text("SELECT COUNT(*) FROM messages WHERE turn_origin = :o"),
+                {"o": origin},
+            )
+        ).scalar_one()
+
+
+@pytest.mark.asyncio
+async def test_unmentioned_group_lines_become_history_for_the_next_turn(
+    onebot_gateway,
+) -> None:
+    """没 @ 她的话进群会话历史：下一次被 @ 时模型看得见；不写证据，也不算主人开口。"""
+
+    s = onebot_gateway
+    before = await _owner_ledger_counts(s.engine)
+    chatter = _group_event(
+        message_id=311,
+        user_id=23456,
+        sender={"user_id": 23456, "card": "小红"},
+        message=[{"type": "text", "data": {"text": "周末一起去爬山吧"}}],
+    )
+    asked = _group_event(
+        message_id=312,
+        sender={"user_id": 12345, "card": "小明"},
+        message=[
+            {"type": "at", "data": {"qq": "88888"}},
+            {"type": "text", "data": {"text": "你去不去"}},
+        ],
+    )
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(chatter, ensure_ascii=False))
+        await ws.send(json.dumps(asked, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_group_msg"
+    assert s.adapter.status()["group_lines_observed"] == 1
+    history = str(s.model.calls[-1].get("history") or "")
+    assert "小红：周末一起去爬山吧" in history
+    assert await _count_rows(s.engine, "group-observed") == 1
+    assert await _count_rows(s.engine, "group-turn") >= 1
+    assert await _owner_ledger_counts(s.engine) == before
+    assert await s.ctx.conversations.last_user_message_at() is None
+
+
+@pytest.mark.asyncio
+async def test_a_reply_to_her_message_counts_as_talking_to_her(onebot_gateway) -> None:
+    """回复她说过的话、没 @ 她：也当成在叫她，并且她读得到引用的是哪句。"""
+
+    s = onebot_gateway
+    first = _group_event(
+        message_id=321,
+        message=[
+            {"type": "at", "data": {"qq": "88888"}},
+            {"type": "text", "data": {"text": "在吗"}},
+        ],
+    )
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(first, ensure_ascii=False))
+        sent = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+        # SnowLuma 的回包带回这条消息在 QQ 上的 message_id。
+        await ws.send(
+            json.dumps(
+                {"status": "ok", "retcode": 0, "data": {"message_id": 9001}, "echo": sent["echo"]}
+            )
+        )
+        follow = _group_event(
+            message_id=322,
+            message=[
+                {"type": "reply", "data": {"id": "9001"}},
+                {"type": "text", "data": {"text": "真的假的"}},
+            ],
+        )
+        await ws.send(json.dumps(follow, ensure_ascii=False))
+        action = json.loads(await asyncio.wait_for(ws.recv(), timeout=15))
+
+    assert action["action"] == "send_group_msg"
+    assert s.adapter.status()["group_reply_answered"] == 1
+    assert "（回复你说的「" in s.runs.last_send["text"]
+    assert s.runs.last_send["text"].endswith("真的假的")
+
+
+@pytest.mark.asyncio
+async def test_at_all_does_not_wake_her(onebot_gateway) -> None:
+    """@全体成员 多半是公告：只旁听，不开回合。"""
+
+    s = onebot_gateway
+    url = f"ws://127.0.0.1:{s.gateway.port}/onebot/ws"
+    event = _group_event(
+        message_id=331,
+        message=[
+            {"type": "at", "data": {"qq": "all"}},
+            {"type": "text", "data": {"text": "今晚八点开会"}},
+        ],
+    )
+    async with connect(url, additional_headers={"Authorization": f"Bearer {TOKEN}"}) as ws:
+        await ws.send(json.dumps(event, ensure_ascii=False))
+        await asyncio.sleep(0.6)
+        status = s.adapter.status()
+
+    assert not s.model.calls
+    assert status["group_unmentioned"] == 1
+    assert status["group_lines_observed"] == 1
 

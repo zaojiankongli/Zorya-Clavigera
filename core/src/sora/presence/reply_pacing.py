@@ -40,6 +40,12 @@ TEXT_WINDOW_MAX_S = 30.0
 
 _PEEK_SALT = b"peek"
 _DAWDLE_SALT = b"dawdle"
+_BEAT_SALT = b"beat"
+
+#: 先停一拍的时长范围（秒）。停在原处等下一次 30 秒的补投，等于让 QQ 版面
+#: 静默；一拍必须是几秒内自己回来的延迟，而不是无限期挂着。
+DAWDLE_BEAT_MIN_S = 1.0
+DAWDLE_BEAT_MAX_S = 4.0
 
 
 def _coin(seed: str, *, salt: bytes) -> float:
@@ -111,6 +117,16 @@ class ReplyPacing:
         # Unset, "human", "on" -- and anything unrecognized: the product
         # behavior. A typo must not silently turn a person into a switchboard.
         return cls.human()
+
+    def beat_s(self, seed: str) -> float:
+        """这一条先停一拍停多久：几秒之间，由消息自身决定，可复现。
+
+        与 :meth:`parks` 用不同的 salt：停不停与停多久是两件事，同一枚硬币
+        会让「停得久」总是落在「停得多」那一半上。
+        """
+
+        spread = DAWDLE_BEAT_MAX_S - DAWDLE_BEAT_MIN_S
+        return DAWDLE_BEAT_MIN_S + spread * _coin(seed, salt=_BEAT_SALT)
 
     def parks(self, *, hold: tuple[str, str | None] | None, seed: str) -> bool:
         """True when this message waits instead of starting a turn right now.

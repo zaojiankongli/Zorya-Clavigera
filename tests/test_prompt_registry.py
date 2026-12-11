@@ -27,6 +27,11 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "care.prompt_context",
         "memory.critical_baseline",
         "activity.active_agreements",
+        # 她说话的样子：规则说的是不要什么，示例说的是像这样。
+        "persona.exemplars",
+        # 这一段对话的位置：对方连着发了几条还没人接、上一条隔了多久。逐字
+        # 历史模型看得到，看不到的是「这是第几条」与「隔了多久才又开口」。
+        "session.context",
         # The local clock and weekday (audit G-10): a fact about the machine,
         # in the prompt every turn, as the ruler's assembly order asks.
         "time.context",
@@ -64,6 +69,9 @@ def test_prompt_assembly_registry_is_ordered_and_immutable() -> None:
         "recent_tool_evidence",
         "episodes.list_open",
         "intentions.propose",
+        # 她记着、还没定下来的事：与上面那条互补，那条只在对方提到 cue 时
+        # 才开口，一条约定如果对方一直不提就永远不会被接回来。
+        "intentions.open_loops",
         "life.recent",
         "life.today",
         "inner.questions",

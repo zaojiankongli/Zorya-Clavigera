@@ -13,7 +13,7 @@ C3（2026-09-17）把 landmark **存下来了** ✓，IPC 上也有 `temporal.la
 - 装配**登记了这一步** ✓（登记了却没有 handler → 装配期就拒绝 ✓）；
 - 记下来的那件事走的是**真的 IPC 那条路** ✓（不是只有测试写得进去 ✓）。
 
-**不自动等于庆祝**（§7）：提示里那一句写的是「可以提，但别硬提」✓。
+**不自动等于庆祝**（§7）：提示里那一句写的是「可以顺着说，别当成庆祝」✓。
 
 Nothing here runs a Provider.
 """
@@ -59,20 +59,29 @@ def _ctx(temporal: TemporalRitualStore, tmp_path: Path) -> CoreContext:
 async def test_the_prompt_carries_the_landmarks(temporal: TemporalRitualStore) -> None:
     """Without this she can never mention one -- and then it is only a row."""
     await temporal.record_landmark(label="第一次完成引导", kind="milestone")
-    line = await contrib.shared_landmarks(temporal, "今天怎么样")
+    line = await contrib.shared_landmarks(temporal, "还记得第一次完成引导那会儿吗？")
     assert line is not None
     assert "第一次完成引导" in line
     # It is a shared thing, not a celebration (temporal-rituals §7).
-    assert "别硬提" in line
+    assert "别当成庆祝" in line
 
 
 async def test_a_quiet_day_adds_no_line(temporal: TemporalRitualStore) -> None:
     """No store, no record, no line (the quiet discipline)."""
-    assert await contrib.shared_landmarks(None, "今天怎么样") is None
-    assert await contrib.shared_landmarks(temporal, "今天怎么样") is None
+    assert await contrib.shared_landmarks(None, "今天天气怎么样") is None
+    assert await contrib.shared_landmarks(temporal, "今天天气怎么样") is None
     # A landmark with no name is a row nobody can mention.
     await temporal.record_landmark(label="   ", kind="milestone")
-    assert await contrib.shared_landmarks(temporal, "今天怎么样") is None
+    assert await contrib.shared_landmarks(temporal, "今天天气怎么样") is None
+
+
+async def test_an_unrelated_message_does_not_carry_a_landmark(
+    temporal: TemporalRitualStore,
+) -> None:
+    """每轮无条件摆进提示词的共同历史会变成播报：没碰上的不提。"""
+    await temporal.record_landmark(label="第一次完成引导", kind="milestone")
+    assert await contrib.shared_landmarks(temporal, "今天天气怎么样") is None
+    assert await contrib.shared_landmarks(temporal, "晚饭吃什么好") is None
 
 
 async def test_the_landmark_is_reachable_through_the_ipc(
@@ -91,7 +100,7 @@ async def test_the_landmark_is_reachable_through_the_ipc(
     assert any(item["label"] == "第一次完成引导" for item in listed.payload["landmarks"])
 
     # What the person recorded through IPC is what she can reach.
-    line = await contrib.shared_landmarks(temporal, "今天怎么样")
+    line = await contrib.shared_landmarks(temporal, "还记得第一次完成引导那会儿吗？")
     assert line is not None and "第一次完成引导" in line
 
 

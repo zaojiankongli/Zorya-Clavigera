@@ -7,6 +7,7 @@ import pytest
 import pytest_asyncio
 
 from sora.application.conversation import ConversationStore
+from sora.cognition.retrieval import RetrievalDiagnosis, RetrievalResult
 from sora.cognition.store import Assertion
 from sora.ports.model import ModelChunk
 from sora.runtime.context import ContextBudgetProfile, ContextBudgetProfileRegistry
@@ -47,6 +48,30 @@ class _FakeCognition:
     ) -> tuple[list[Assertion], None]:
         del interpreted_as
         return self.assertions[:limit], None
+
+    async def search_active_with_diagnosis(
+        self,
+        query: str,
+        limit: int = 8,
+        *,
+        interpreted_as: str | None = None,
+    ) -> RetrievalResult:
+        selected, trace_id = await self.search_active_with_trace(
+            query, limit=limit, interpreted_as=interpreted_as
+        )
+        return RetrievalResult(
+            selected=tuple(selected),
+            trace_id=trace_id,
+            diagnosis=RetrievalDiagnosis(
+                predicate=None,
+                predicate_only=False,
+                object_scope=None,
+                qualifier_present=False,
+                predicate_row_count=0,
+                answerable_row_count=0,
+                qualifier_unverifiable=False,
+            ),
+        )
 
     async def triggered_by_context(
         self, _context_text: str, *, exclude_ids: set[str] | None = None, limit: int = 2

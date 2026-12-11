@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from sora.config import PROVIDER_STATUS, vector_retrieval_enabled
+from sora.config import PROVIDER_BASELINE, PROVIDER_STATUS, vector_retrieval_enabled
 from sora.ports.decision import decision_settings_from_env
 from sora.ports.embedding import embedding_settings_from_env
 from sora.ports.model_profiles import active_profile_id, openai_settings
@@ -12,8 +12,16 @@ from sora.provider_env import VISION_PROFILE_ENABLED
 
 
 def resolve_provider_status() -> dict[str, str]:
-    """Return configured/disabled states without connecting to any provider."""
-    status = dict(PROVIDER_STATUS)
+    """Return configured/disabled states without connecting to any provider.
+
+    Recomputes from the zero-provider baseline and writes the result into
+    ``PROVIDER_STATUS`` in place. Until 2026-11-21 nothing filled that
+    dictionary: the retrieval and indexing gates read the baseline and the
+    vector channel therefore stayed off whatever the settings said, while
+    the embedding provider itself was built from this function's answer.
+    One dictionary, one writer.
+    """
+    status = dict(PROVIDER_BASELINE)
     if active_profile_id() == "openai-compatible-default" and openai_settings() is not None:
         status["chat"] = "configured"
     voice_profile = voice_profile_from_env()
@@ -40,4 +48,6 @@ def resolve_provider_status() -> dict[str, str]:
 
     if omni_settings_from_env() is not None:
         status["omni"] = "configured"
+    PROVIDER_STATUS.clear()
+    PROVIDER_STATUS.update(status)
     return status

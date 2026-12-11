@@ -53,6 +53,8 @@ def _inbound(text: str) -> SimpleNamespace:
         conversation_key="room-9",
         text=text,
         at_self=False,
+        mentions=(),
+        reply_to=None,
         sender_name="",
         message_id="m1",
         pending_image_files=(),

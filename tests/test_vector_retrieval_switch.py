@@ -40,3 +40,25 @@ def test_switch_on_without_settings_stays_disabled(monkeypatch) -> None:
     monkeypatch.setattr(status_mod, 'vector_retrieval_enabled', lambda: True)
     result = status_mod.resolve_provider_status()
     assert result['embedding'] == 'disabled'
+
+def test_the_resolved_status_is_what_the_runtime_reads(monkeypatch) -> None:
+    """运行时读的是同一个字典：解析结果必须原地写回 PROVIDER_STATUS。
+
+    2026-11-21 之前没有任何地方写这个字典，检索与索引的门禁一直读到零 Provider
+    基线，向量通道因此无论设置如何都不工作——而 embedding provider 本身是按
+    解析结果建好的。解析一次，写回一次。
+    """
+
+    saved = dict(status_mod.PROVIDER_STATUS)
+    try:
+        monkeypatch.setattr(status_mod, 'embedding_settings_from_env', lambda: dict(_SETTINGS))
+        monkeypatch.setattr(status_mod, 'vector_retrieval_enabled', lambda: True)
+        status_mod.resolve_provider_status()
+        assert status_mod.PROVIDER_STATUS['embedding'] == 'configured'
+
+        monkeypatch.setattr(status_mod, 'vector_retrieval_enabled', lambda: False)
+        status_mod.resolve_provider_status()
+        assert status_mod.PROVIDER_STATUS['embedding'] == 'disabled'
+    finally:
+        status_mod.PROVIDER_STATUS.clear()
+        status_mod.PROVIDER_STATUS.update(saved)

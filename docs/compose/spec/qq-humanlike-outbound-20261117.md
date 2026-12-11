@@ -21,6 +21,8 @@ updated: 2026-11-17
 2. **回执形状**：200 completed 的载荷新增可选键 `reply_bubbles`
    （有序字符串列表）；契约文档 `desktop-channel-gateway.md` 同步。
 3. **OneBot 适配器逐条发出**：逐条动作发出、媒体段挂第一条、分隔 `BUBBLE_GAP_S=1.2` 秒。
+   （2026-11-23 起固定间隔改为按每条长度计算，`BUBBLE_GAP_S` 已移除，见
+   `onebot-delivery-20261123.md`。）
 4. **单条回复与从前逐字节一致**：无气泡列表时走原机械；带列表但只有一条
    时结果相同（多出的只是列表字段）。
 5. **风格收紧**：shipped `STYLE_TEXT` 与契约标记、风格评估器上限全部从

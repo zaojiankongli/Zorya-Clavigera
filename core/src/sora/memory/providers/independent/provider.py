@@ -348,8 +348,10 @@ class IndependentMemoryProvider:
     def _validate(candidate: MemoryCandidate) -> None:
         if candidate.type not in MEMORY_TYPES:
             raise ValueError(f"unknown memory type: {candidate.type}")
-        if candidate.scope not in MEMORY_SCOPES and not candidate.scope.startswith(
-            "group:"
+        if (
+            candidate.scope not in MEMORY_SCOPES
+            and not candidate.scope.startswith("group:")
+            and not candidate.scope.startswith("person:")
         ):
             raise ValueError(f"unknown memory scope: {candidate.scope}")
         if candidate.privacy not in MEMORY_PRIVACY:

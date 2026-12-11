@@ -5029,13 +5029,12 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 **已交付**：
 
 - `MemoryPort` v1.0 契约：`observe`、`remember`、`recall`、`forget`、`consolidate`、`decay`、`stats`、`health`，定义在 `core/src/sora/memory/contract.py`。
-- native provider（对照实现）：投影现有 `assertions`、`episodes`，作用域记录在 `memory_scope_map`；支持事实、关系、计划、自我、情绪、技能与情节；衰减按保留期归档；已接入 `CoreContext`、生活循环维护与可选回合注入。
-- independent provider（默认）：迁入主分支，带事件日志、统一记忆对象、七类冲突、情节巩固、半衰期衰减、字面与中文 bigram 检索；独立数据库文件 `memory-independent.db`。
-- 工厂选择 `SORA_MEMORY_PROVIDER=native|independent`，默认 independent；注入开关 `SORA_MEMORY_INJECT` 在启动器打开。
+- provider 只有一套：`independent`，带事件日志、统一记忆对象、七类冲突、情节巩固、半衰期衰减、字面与中文 bigram 检索；独立数据库文件 `memory-independent.db`。
+- 工厂只接受 `independent`，没有切换开关；注入开关 `SORA_MEMORY_INJECT` 在启动器打开。
 - 向量召回：硅基流动 `BAAI/bge-m3`，independent 写入 `memory_embeddings` 并在检索时按余弦重排。
 - 运行时接入：回合事实镜像写入当前 provider；IPC 提供 `memory.provider_status`、`memory.search`（走当前 provider）与 `memory.import`。
-- 导出与导入：`memory/transfer.py` 与 `evals/memory_export.py`、`evals/memory_import.py`、`evals/memory_transfer_roundtrip.py`。
-- 十维作用域：迁移 `0069_memory_scope_dims` 给 `memory_scope_map` 加十列；native 写入十维标签，independent 写入 `memory_items.extra.scope_tags`；`MemoryCandidate.scope_tags` 与 `MemoryQuery.access` 进入契约；`AccessEngine` 判定 allow/redact/hint/deny/ignorance，`Projection` 渲染原文、概括、模糊、暗示视图。
+- 导出与导入：`memory/transfer.py` 与 `evals/memory_export.py`、`evals/memory_import.py`。
+- 十维作用域：`MemoryCandidate.scope_tags` 与 `MemoryQuery.access` 进入契约；十维标签保存在 `memory_items.extra.scope_tags`；`AccessEngine` 判定 allow/redact/hint/deny/ignorance，`Projection` 渲染原文、概括、模糊、暗示视图。
 - 群聊回合按 `group:<room>` 写入事实、情绪、关系与情节，并按同一作用域注入群回复。
 - 设计文档 §7.2 的八张表在独立库中建好并使用：短期缓冲、巩固队列、冲突、人物、共同事件、叙事、质量指标、遗忘队列；`context`、`narrative`、`social`、`meta`、`retrieve`、`salience`、`audit`、`buffer`、`encode`、`jobs`、`record`、`consolidate` 都进入运行时。
 - 置信度回写、抑制记录、召回强化、策略快照与不变量检查、`autonomy.status` 的 memory 字段已接入。
@@ -5043,9 +5042,8 @@ ctx 完整、`steps._emit.__self__ is ctx`、observer 已接）。产品代码�
 
 **验证**：
 
-- 完整测试套件 5299 passed、9 skipped，`eval_all.py` 13 passed / 0 failed / 850 cases，`doc_claims.py` 与 ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在两套 provider 上通过；运行时作用域矩阵四项场景、两套 provider 泄露率均为 0。
-- 短查询质量两套 recall 1.0、precision 1.0；每次召回 2 条 SQL；10 轮多轮跨轮召回 1.0。
-- 两套 provider 都能在真实核心启动，`independent` 为默认。
+- 完整测试套件 5299 passed、9 skipped，`eval_all.py` 13 passed / 0 failed / 850 cases，`doc_claims.py` 与 ruff 全部通过；十维访问场景（私聊与群聊隔离、敏感记忆概括投影、never_share 拒绝）在独立库上通过；运行时作用域矩阵四项场景、泄露率为 0。
+- 短查询质量 recall 1.0、precision 1.0；每次召回 2 条 SQL；10 轮多轮跨轮召回 1.0。
 
 **未做**：
 
@@ -5119,3 +5117,145 @@ world_claims。超过 30 天未审核的候选由维护作业标记为 expired�
 **未做**：共同事件按天合并，档案里另有按标题跨天聚合的次数；关系强度尚未建模。
 
 **文档**：docs/compose/spec/admin-knowledge-candidates-20261119.md。
+
+### 11.19 记忆 provider 收敛为唯一实现（2026-11-22）
+
+**已交付**：
+
+- 删除 native provider：`core/src/sora/memory/providers/native/` 整个目录、工厂的
+  `native` 分支、`build_native_graphs`、`transfer.py` 的 `export_native` 与
+  `NATIVE_TYPES`，以及 `ipc/handlers/memory.py` 里按 provider 类型分派的分支。
+- 工厂 `build_memory_provider` 只接受 `independent`，`MEMORY_PROVIDERS` 只剩一个值；
+  `SORA_MEMORY_PROVIDER` 开关从声明、`app.py` 与生成物中一并移除（只剩一个取值的
+  开关不是开关），`memory_write` 恒为真。
+- 引用 native 的测试与评测脚本改写或删除：`test_memory_graphs.py`、
+  `test_memory_injection.py`、`test_memory_ipc.py`、`test_memory_scope_access.py`、
+  `test_memory_transfer.py` 改用 independent；纯 native 的三个测试与四个评测脚本删除；
+  `memory_export.py`、`memory_scale_pressure.py`、`memory_scope_matrix_runtime.py` 收敛为
+  只测 independent。
+- 迁移 `0074_native_tables_retire` 删掉 `memory_scope_map` 与 `native_memory_suppressions`；
+  0068/0069/0070 三条记录仍留在计划里（库里有它们的记录，移出计划会让这些库变成
+  「不可定位」而被拒开）。ADR §5 的 memory_* 行同步去掉这两张表。
+
+**验证**：记忆相关用例 151 passed；`test_memory_provider_factory.py`、
+`test_adr_tables.py`、`test_provider_env_schema.py`、`doc_claims.py`（迁移计数 73）
+与 ruff 全部通过；全量 pytest **5414 passed, 9 skipped**（54 分 14 秒）。
+
+**未做**：`memory_scope_map` 与 `native_memory_suppressions` 两张表在已有库中由迁移
+删除，旧数据不再保留；已运行的库需要跑一遍迁移才会落盘。
+
+**文档**：docs/spec/memory-architecture-v2.md。
+
+### 11.20 提示词只带与这句话有关的东西（2026-11-22）
+
+**已交付**：
+
+- 两个确定性判定加进 `core/src/sora/runtime/contributors.py`：`shares_topic`
+  （去掉代词与虚词组合之后的中文 bigram 重合）与 `asks_about_us`（计数词与关系词
+  同时出现才算在问这段关系）。
+- 四条每轮无条件进入提示词的贡献者接上判定：`relationship.history` 只在对方问起
+  这段关系时出现，措辞改成回答用的那一行；`reflection.list_active` 只留与这句话沾边
+  的反思；`temporal.landmarks` 只留 label 沾边的纪念日；`episodes.list_open` 只留标题
+  或摘要沾边的进行中经历。优先级、section 与可选可丢的注册保持不变。
+- 本机 `state.db` 只读读数：有效互动 214 轮、相处 56 天、done 项目 0、活跃反思 0、
+  纪念日 0、进行中经历 1。这台机器上每轮被去掉的是相处天数的播报与那一段经历。
+
+**验证**：新增 `tests/test_prompt_relevance_gate.py` 10 项；`test_relationship_history.py`
+7 项、`test_temporal_landmark_prompt.py` 7 项、`test_temporal_landmark_remove.py` 5 项
+按新约定改写并加上「没沾边就不出现」的判定，四个文件 29 passed；结构门禁 70 passed；
+`doc_claims.py` 与 `lint_scripts.py` 通过；ruff 全范围 All checks passed；全量 pytest
+**5426 passed, 9 skipped**（45 分 07 秒，比上一节多 12 项，正好是这一片新增的测试）。
+
+**未做**：判定是字面重合，换了说法而字面不重合的旧事仍然不会被想起；语义通道需要
+embedding 或 decision 模型，属于另一片。
+
+**文档**：docs/compose/spec/prompt-relevance-gate-20261122.md。
+
+### 11.21 记忆查询理解：口语问句、类别范围与限定词（2026-11-22）
+
+**已交付**：
+
+- `MarkerObjectScope.complete` 默认 False；`color` 声明完整，`food` 与 `drink` 声明不完整，
+  `food.query_markers` 补入 `吃`；`ObjectScopeRegistry.is_complete` 读取声明。
+- 不完整 scope 只排序不删除事实；`_rank` 增加 `object_scope` 30.0 分；向量 `active_space`
+  只对完整 scope 做对象过滤，颜色范围不能被向量通道绕过。
+- `_Query.qualifier` 与 `query_qualifier`；`LegacyPatternInterpreter` 把限定词疑问句读成
+  `predicate_only`；`reading_can_answer` 取代「读出谓词就关闭」的入口判定；4 条原 0 条
+  问句现在取到正确事实。
+- `RetrievalDiagnosis` / `RetrievalResult` / `retrieve_assertions_with_diagnosis`；
+  `search_active_with_diagnosis` 供运行时使用；空槽位时按 `allow_when_lexical_empty` 重试
+  一次语义通道；弃答文案按 `predicate` 是否为空、`predicate_row_count` 与
+  `answerable_row_count` 的计数组合分流，`qualifier_unverifiable` 决定是否说明限定词没有记录。
+- `GranularityGap(asked_level, recorded_level)` 与两段不夸大的 `g` 文案；问城市而记录为
+  城市名时不再出现粒度提示。
+- `encode_query_for_embedding(query, *, predicate=None)` 保留谓词标签、时效词与归一化问句
+  原文；新增 `QUERY_EMBED_TEXT_VERSION = "query-words-v1"`，事实编码不变。
+
+**验证**：修复轮新行为测试 36 passed，验收文件集 271 passed；
+全量 pytest 5469 passed, 9 skipped（27 分 24 秒）；结构门禁 40 passed；ruff All checks passed；
+`DOC_CLAIMS_OK` 与 `LINT_SCRIPTS_OK` 出现。弃答文案按 `predicate`、`predicate_row_count`
+与 `answerable_row_count` 的计数组合分流；重试为空时第二次读法记在 `retry_interpreted_as`。
+记忆管理页 E2E 豁免：独立记忆 provider 对 `我喜欢什么` 返回 0 条（`bigram_overlap`
+至少 2 个共享二元组），失败早于本片且路径不在本片 diff 内，`MEMORY_UI_E2E_OK` 未取得。
+
+**未做**：真实模型上的排序变化未验证；18 条夹具不依赖向量通道；标记表完整性由声明方
+逐条判断；非目标包括扩类别词表、用余弦阈值判定能否回答、改 IPC / 协议 / HTTP 与
+独立记忆库表结构。
+
+**文档**：docs/compose/spec/memory-query-understanding-20261122.md。
+### 11.22 记忆词表登记（2026-11-23）
+
+**已交付**：
+
+- `core/src/sora/cognition/vocabulary.py` 成为谓词、原型、种子与语言资源的唯一声明点；
+  20 个谓词、22 个原型、3 份语言资源都只在这里写一次。
+- `_PREDICATE_EMBED`、`PREDICATE_PROTOTYPES`、`_USER_CUES`、`_ATTRIBUTE_QUESTIONS`、
+  `MULTI_VALUED_PREDICATES`、`VERB_PHRASE_PREDICATES`、`_SEMANTIC_SEEDS` 与两处时间线索
+  全部改为派生视图，数据不复制。
+- 情绪词从三份合成一份：`memory/encode.py`、`memory/salience.py`、
+  `presence/group_chatter.py` 共用 `language_terms("emotion")`。
+- `_ATTRIBUTE_QUESTIONS` 按模式长度降序展开，修掉「不喜欢的东西」被「喜欢的东西」
+  先匹配、把否定读成 likes 的缺陷。
+
+**验证**：全量 pytest 5511 passed, 9 skipped, 0 failed（28 分 08 秒）；结构门禁 40 passed；
+ruff All checks passed；`DOC_CLAIMS_OK` 与 `LINT_SCRIPTS_OK` 出现。新增
+`tests/test_vocabulary_registry.py` 10 条锁住派生视图与声明逐项相等。
+
+**未做**：`encoding.py` 的十二张词表（约 250 项）与 `persona/registry.py` 的八张围栏词表
+仍在原处，判定权还没有交给声明或模型；`QUERY_FUNCTION_WORDS` 与 `_NEGATION_HEADS` 还没进
+`LANGUAGE_RESOURCES`；本片只搬声明，不改判定语义。
+
+**真实数据读数**（用户自己的 `%LOCALAPPDATA%\Sora\data`）：214 轮对话只写出 1 条断言
+（`user/likes/喝咖啡`）。200 条 `user_turn` 证据里 115 条带消息聚合的批次头，剥掉批次头后
+事实从 1 条变 3 条。写入产出率是本阶段的真实瓶颈，工单在
+`.scratch/memory-query-understanding/issues/03-batch-header-eats-facts.md`。
+
+**文档**：docs/compose/spec/memory-vocabulary-registry-20261123.md。
+
+### 11.23 记忆页口语短查询与旧证据批次头回填（2026-11-24）
+
+**已交付**：
+
+- `sora/memory/text.py` 的 `bigram_overlap` 先复用 `QUERY_FUNCTION_WORDS` 去虚词，
+  再按剩余内容二元组判定；内容二元组 ≤2 且正好等于剩余内容时放宽到 `minimum=1`，
+  没有内容二元组时只允许包含剩余实字的原查询二元组回退。
+  「我喜欢什么」「我爱喝啥」能命中，「在吗」「哦」「嗯嗯」「你好」仍为 0；
+  `食物0` 在 bigram 路径一条不放行，精确匹配仍由 store exact 路径负责。
+- 新增 `core/scripts/backfill_batch_header_evidence.py`：默认 dry-run，`--apply` 自动备份，
+  Core 运行即拒绝；只处理主人私聊来源证据，剥掉批次头后逐条走
+  `extract_user_assertions` → `CognitiveCommitter` → `CognitionStore.upsert_assertion`，
+  断言挂回原 evidence id，并按运行时映射镜像到 provider。重复运行不新增断言。
+
+**验证**：相关测试 19 passed；24 条真实问句与 16 条闲聊句的前后对照见
+`docs/compose/spec/memory-page-spoken-query-20261124.md`。真实库只读复制；回填在拷贝库
+dry-run 得到 115 条证据、65 条主人私聊、50 条 Gateway 跳过、2 条新增事实，
+`--apply` 后断言与来源 id 挂回正确、provider 镜像为中文叙述，第二次 `--apply` 为
+`new facts: 0`。`e2e_memory.py` 因项目目录 ACL 导致 Core 启动 107 `pyvenv.cfg` 读不到，
+未取得 `MEMORY_UI_E2E_OK`，已记录原因。
+
+**未做**：真实数据目录未执行 `--apply`，等用户确认后自行运行；旧库里的批次头情节
+没有重写；语义召回仍沿用字面证据唯一放行。
+
+**文档**：docs/compose/spec/memory-page-spoken-query-20261124.md、
+docs/compose/spec/batch-header-evidence-backfill-20261124.md。
+

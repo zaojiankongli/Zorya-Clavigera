@@ -57,15 +57,20 @@ def events():
 
 
 class _Recorder(OfflineModel):
-    """The offline model with one addition: what each turn was asked."""
+    """The offline model with one addition: the whole view each turn was given."""
 
     profile_id = "recorder-window"
 
     def __init__(self):
-        self.calls: list[str] = []
+        self.calls: list[dict] = []
 
     async def stream(self, **kwargs):
-        self.calls.append(str(kwargs.get("user_text")))
+        self.calls.append(
+            {
+                "user_text": str(kwargs.get("user_text")),
+                "history": [m["content"] for m in kwargs.get("history") or ()],
+            }
+        )
         async for chunk in super().stream(**kwargs):
             yield chunk
 
@@ -165,14 +170,20 @@ async def test_a_later_attachment_folds_into_one_turn(rig, events):
 
     rows = await _rows(engine)
     assert rows == [
-        ("user", COMPLETE),  # the parked text, folded and flipped
-        ("user", COMPLETE),   # the attachment message
+        ("user", COMPLETE),  # the parked text, answered by this turn
+        ("user", COMPLETE),  # the attachment message
         ("assistant", COMPLETE),
     ]
-    # ONE turn saw BOTH messages (the composed prompt carries both lines).
+    # ONE turn answered BOTH messages: the newest is the turn text, the parked
+    # one reads as the message before it. Neither carries a prompt frame.
     assert len(recorder.calls) == 1
-    folded = recorder.calls[0]
-    assert "发来看看" in folded and "看这张图" in folded
+    call = recorder.calls[0]
+    assert call["user_text"] == "看这张图"
+    assert call["history"] == ["发来看看"]
+    assert all(
+        "下面几条是刚才发来的消息" not in spoken
+        for spoken in [call["user_text"], *call["history"]]
+    )
     assert len(await _assistant_rows(engine)) == 1
 
     # The window's own deadline passes with nothing left to deliver.

@@ -9,9 +9,10 @@ from typing import Any
 from sqlalchemy import bindparam, text
 from sqlalchemy.ext.asyncio import AsyncEngine
 
+from sora.cognition.predicates import MULTI_VALUED_PREDICATES
 from sora.memory.audit import stats as audit_stats
 from sora.memory.buffer import DEFAULT_TTL_S
-from sora.memory.conflict import ConflictKind, classify
+from sora.memory.conflict import ConflictDecision, ConflictKind, classify
 from sora.memory.contract import (
     ForgetRequest,
     MemoryCandidate,
@@ -29,7 +30,7 @@ from sora.memory.scope import (
     Projection,
     scope_from_short,
 )
-from sora.memory.text import chinese_bigrams, token_set
+from sora.memory.text import bigram_overlap, token_set
 
 
 def _utc_now() -> str:
@@ -51,9 +52,6 @@ def _cosine(left: list[float], right: list[float]) -> float:
     return dot / (left_norm * right_norm)
 
 
-def _chinese_bigrams(tokens: set[str]) -> set[str]:
-    return chinese_bigrams("".join(sorted(tokens)))
-
 
 def _half_life(profile: str) -> float:
     return half_life_days(profile)
@@ -61,6 +59,8 @@ def _half_life(profile: str) -> float:
 
 def _age_days(stamp: str | None) -> float:
     return age_days(stamp, datetime.now(UTC))
+
+
 
 
 class IndependentMemoryStore:
@@ -567,6 +567,15 @@ class IndependentMemoryStore:
         value = claim.get("value", "")
         now = _utc_now()
         occurred = (candidate.occurred_at or datetime.now(UTC)).isoformat()
+        # 单值槽位按 subject + predicate 找前一条，多值谓词才带上 object。
+        # 「用户住在杭州」之后说「用户住在上海」，object 变了，按 object 找会
+        # 找不到前一条，于是两个城市同时 active（2026-11-21 复测：native 返回
+        # 0 条旧值，independent 仍返回旧值）。
+        # 判据是检索词表里有这一条（`_PREDICATE_EMBED`）：没有进入词表的谓词
+        # 不按单值处理——世界主张的 subject 与 predicate 全都一样，按单值会把
+        # 后一条顶掉，一份分享的三句话只剩最后一条。
+        from sora.cognition.retrieval import _PREDICATE_EMBED  # noqa: SLF001 - 词表就是判据
+        multi_valued = predicate in MULTI_VALUED_PREDICATES or predicate not in _PREDICATE_EMBED
         async with self._engine.begin() as conn:
             row = (
                 await conn.execute(
@@ -575,8 +584,8 @@ class IndependentMemoryStore:
                         SELECT * FROM memory_items
                         WHERE scope = :scope AND type = :type
                           AND subject = :subject AND predicate = :predicate
-                          AND object = :object AND state = 'active'
-                        ORDER BY version DESC
+                          AND (:multi = 0 OR object = :object) AND state = 'active'
+                        ORDER BY version DESC, recorded_at DESC
                         LIMIT 1
                         """
                     ),
@@ -586,6 +595,7 @@ class IndependentMemoryStore:
                         "subject": subject,
                         "predicate": predicate,
                         "object": object_value,
+                        "multi": int(multi_valued),
                     },
                 )
             ).mappings().first()
@@ -601,6 +611,17 @@ class IndependentMemoryStore:
                     str(row["occurred_at"]) if row is not None else None
                 ),
             )
+            if (
+                not multi_valued
+                and row is not None
+                and decision.kind == ConflictKind.CONTRADICT.value
+            ):
+                # 单值槽位换值是改写，不是两条并存的说法：「用户住在杭州」之后说
+                # 「用户住在上海」，前者该退场。置信度相同时 classify 给的是
+                # CONTRADICT（两条都 active），那是给多值谓词准备的语义。
+                decision = ConflictDecision(
+                    ConflictKind.SUPERSEDE.value, True, True, "single_valued_slot"
+                )
             if row is not None and decision.kind in {
                 ConflictKind.SUPERSEDE.value,
                 ConflictKind.CONTRADICT.value,
@@ -812,6 +833,15 @@ class IndependentMemoryStore:
             rows = (await conn.execute(text(sql), params)).mappings().all()
         query_tokens = _tokens(query.text)
         suppression_map = await self.suppression_topics()
+        vectors: dict[str, list[float]] = {}
+        if query_vector is not None:
+            async with self._engine.connect() as conn:
+                vector_rows = (
+                    await conn.execute(
+                        text("SELECT item_id, vector FROM memory_embeddings")
+                    )
+                ).all()
+            vectors = {str(row[0]): json.loads(str(row[1])) for row in vector_rows}
         scored: list[tuple[float, dict[str, Any], tuple[str, ...]]] = []
         for row in rows:
             item = dict(row)
@@ -830,26 +860,62 @@ class IndependentMemoryStore:
                 if query_tokens
                 else 0.0
             )
+            needle = query.text.strip()
+            exact = bool(needle) and needle in haystack
             if query.entities:
                 entity_text = " ".join(query.entities)
                 if entity_text not in haystack:
                     continue
-            needle = query.text.strip()
-            if not query.entities and query_vector is None and needle and needle not in haystack:
-                query_bigrams = _chinese_bigrams(query_tokens)
-                item_bigrams = _chinese_bigrams(item_tokens)
-                shared = query_bigrams & item_bigrams
-                if len(shared) < 2 or len(shared) / max(1, len(query_bigrams)) < 0.5:
-                    continue
+                lexical = True
+            elif exact:
+                lexical = True
+            else:
+                # 直接对原文算中文二元组。`_tokens` 已经含单字与二元组，再在它上面
+                # 取「二元组」会得到二元组的二元组：查询「食物0」与「用户喜欢食物19」
+                # 于是也能凑出三条共同项，50 条事实时每个查询都返回满预算。
+                lexical = bigram_overlap(needle, haystack)
+            vector = vectors.get(str(item.get("id")))
+            cosine = (
+                _cosine(query_vector, vector)
+                if query_vector is not None and vector is not None
+                else 0.0
+            )
+            # 成为候选要字面相关，向量只做次序微调：这个 provider 的余弦对任意
+            # 两段中文都落在 0.43–0.47（2026-11-21 用 7 条已存向量对「在吗/哦」
+            # 实测），拿它当门槛等于不设门槛，一条「伴侣不在家时…」的泛化对
+            # 「哦」也有 0.458，于是每一轮都进提示词。等相似度分布量出来之前，
+            # 语义召回不越过字面证据自己放行。
+            if not lexical:
+                continue
+            relevance = max(overlap, 0.5) if exact else overlap
+            if relevance <= 0.0:
+                continue
             strength = min(float(item.get("strength") or 1.0), 2.0) / 2.0
             half_life = _half_life(str(item.get("decay_profile") or "default"))
             recency = math.pow(0.5, _age_days(item.get("occurred_at")) / half_life)
-            score = 0.5 * overlap + 0.3 * strength + 0.2 * recency
+            # 置信度是乘数，不是第四个加数：一条 0.5 的条目和一条 1.0 的条目
+            # 文本重合相同时，后者必须排在前面；置信度 1.0 的条目分数一点不变。
+            confidence = float(item.get("confidence") or 1.0)
+            if not 0.0 <= confidence <= 1.0:
+                confidence = 1.0
+            score = (
+                relevance
+                * (0.6 + 0.4 * strength)
+                * (0.5 + 0.5 * confidence)
+                * (0.5 + 0.5 * recency)
+            )
             reasons: list[str] = []
-            if overlap > 0:
+            if overlap > 0 or exact:
                 reasons.append("text")
+            if query.entities:
+                reasons.append("entity")
+            if query_vector is not None and cosine > 0.0:
+                score += 0.02 * cosine
+                reasons.append("vector")
             reasons.append("strength")
             reasons.append("recency")
+            if confidence < 1.0:
+                reasons.append("confidence")
             extra = item.get("extra")
             if query.emotion and isinstance(extra, str) and query.emotion in extra:
                 score += 0.1
@@ -864,26 +930,6 @@ class IndependentMemoryStore:
                     decision, str(item.get("narrative") or "")
                 )
             scored.append((score, item, tuple(reasons)))
-        if query_vector is not None and scored:
-            async with self._engine.connect() as conn:
-                vector_rows = (
-                    await conn.execute(
-                        text("SELECT item_id, vector FROM memory_embeddings")
-                    )
-                ).all()
-            vectors = {
-                str(row[0]): json.loads(str(row[1])) for row in vector_rows
-            }
-            reranked: list[tuple[float, dict[str, Any], tuple[str, ...]]] = []
-            for base, item, reasons in scored:
-                vector = vectors.get(str(item.get("id")))
-                cosine = _cosine(query_vector, vector) if vector else 0.0
-                if cosine < 0.3:
-                    continue
-                reranked.append(
-                    (0.4 * base + 0.6 * cosine, item, tuple(reasons) + ("vector",))
-                )
-            scored = reranked
         scored.sort(key=lambda entry: entry[0], reverse=True)
         rows_out = [
             {"item": item, "score": score, "reasons": reasons}

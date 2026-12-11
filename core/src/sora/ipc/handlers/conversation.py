@@ -186,7 +186,12 @@ async def tool_approvals(ctx: Any, _envelope: Envelope) -> Envelope:
 async def tool_manifest(ctx: Any, envelope: Envelope) -> Envelope:
     from sora.capability.tools import list_tool_manifest
 
-    return make_conversation_event("tool.result", {"manifest": list_tool_manifest()})
+    # 运行时自己那份注册表才是她真正看到的工具面：桌面动作、话题线与链接读取
+    # 是装配期挂上去的，模块级的引导清单里没有它们。
+    registry = getattr(ctx.tools, "registry", None)
+    return make_conversation_event(
+        "tool.result", {"manifest": list_tool_manifest(registry)}
+    )
 
 
 async def conversation_search(ctx: Any, envelope: Envelope) -> Envelope:

@@ -67,7 +67,7 @@ from sora.capability.content_pack import (
 )
 from sora.capability.desktop_actions import DesktopActionGate
 from sora.capability.skills import SkillGrowthStore
-from sora.capability.tools import ToolRuntime, ToolsetSpec
+from sora.capability.tools import ToolRuntime, ToolsetSpec, build_default_registry
 from sora.cognition.care_identity import CareStore, IdentityEvolutionStore
 from sora.cognition.commit import CognitiveCommitter
 from sora.cognition.emotion import AppraisalEmotionStore
@@ -1096,8 +1096,7 @@ async def assemble_runtime(
     if pre.vault is not None and pre.vault.state is VaultState.UNLOCKED:
         vault_key = pre.vault.object_dek
     memory_provider = build_memory_provider(
-        os.environ.get("SORA_MEMORY_PROVIDER", "independent"),
-        engine,
+        "independent",
         db_path=paths.data / "memory-independent.db",
         embedding=embedding,
         vault_key=vault_key,
@@ -1268,6 +1267,9 @@ async def assemble_runtime(
         if perception_enabled()
         else None
     )
+    # 每个进程一份自己的注册表：模块级的 DEFAULT_TOOL_REGISTRY 是引导用的
+    # 只读清单，往它上面挂桌面动作、话题线与链接读取会让同进程里第二次装配
+    # 看见上一次装配的工具面。
     tool_runtime = ToolRuntime(
         conversations,
         ctx.emit,
@@ -1275,6 +1277,7 @@ async def assemble_runtime(
         skills=skills,
         skill_store=skill_store,
         memory=cognition,
+        registry=build_default_registry(),
     )
     # 节奏档在这里就要定下来：工具面要按它决定哪些工具可见（话题线只在 stage
     # 下有意义）。它只读环境变量，没有外部依赖，提前到这里不改变任何时序。
@@ -1311,6 +1314,24 @@ async def assemble_runtime(
     for _spec in _topic_specs(
         topic_thread, enabled=speaker_cadence.name == "stage" and topic_thread is not None
     ):
+        tool_runtime.registry.register(_spec)
+
+    # 链接读取：回合内读 B 站视频的标题、简介、官方 AI 摘要、字幕与画面描述。
+    # 自动执行、不需要批准，因为它只读取数；QQ 版面没有批准入口，需要批准的
+    # 工具在那里只会让回合停在半句话上。优先走用户机器上的 bili CLI（有画面），
+    # 没有这个可执行文件时退回公开接口（只有字幕）。
+    from sora.application.bili_cli import BiliCliVideoSource as _BiliCliVideoSource
+    from sora.capability.link_reader import link_reader_tool_specs as _link_specs
+
+    bili_cli = _BiliCliVideoSource()
+    tool_runtime.registry.register_toolset(
+        ToolsetSpec(
+            name="link",
+            description="读别人发来的链接内容",
+            tools=("read_link",),
+        )
+    )
+    for _spec in _link_specs(share_learning.source, cli=bili_cli, vision=vision):
         tool_runtime.registry.register(_spec)
 
     # Two-level capability registration (utterance-ledger plan §7-§8):
@@ -1446,9 +1467,7 @@ async def assemble_runtime(
         perception=perception,
         memory=memory_provider,
         memory_inject=os.environ.get("SORA_MEMORY_INJECT") == "1",
-        memory_write=(
-            os.environ.get("SORA_MEMORY_PROVIDER", "independent") == "independent"
-        ),
+        memory_write=True,
         share_learning=share_learning,
     )
     ctx.runs = runs

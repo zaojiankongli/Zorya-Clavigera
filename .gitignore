@@ -88,8 +88,20 @@ core/uv-*.lock
 # 交付状态写回路线图，工单文件随之删除，所以这里没有需要入库的字节。
 .scratch/
 
+# DevFlow 流程产物（2026-11-22）：`artifacts/<task-slug>/` 保存每个任务的阶段状态、
+# 需求报告、技术设计、审查报告与测试报告。交付结论写进 docs/compose/spec 的切片
+# 文档，交付状态写回路线图，这里没有需要入库的字节。
+artifacts/
+
 # Live2D 模型画廊（2026-11-14）：models 与 .sources 里是下载来的第三方模型
 # 资产与缓存，单个模型几 MB 到几十 MB，仓库里不放这些字节；需要时用
 # tools/live2d-gallery/scripts/fetch_sources.py 重新获取。页面与脚本入库。
 tools/live2d-gallery/models/
 tools/live2d-gallery/.sources/
+
+# 本机运行与下载缓存（2026-12-11）：这些目录由临时运行或包管理器生成，
+# 内容可以从源码或锁文件重新取得，不需要进入仓库。
+/%SystemDrive%/
+/.pnpm-store/
+/core/prompt-prod-*/
+/shell/public/vendor/framework-dist/

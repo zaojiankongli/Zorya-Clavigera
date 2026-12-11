@@ -34,6 +34,7 @@ import pytest
 from sora.cognition.interpretation import _TermMatch, _unique
 from sora.cognition.object_scope import (
     GRANULARITY_LEVELS,
+    GranularityGap,
     GranularityLevel,
     MarkerObjectScope,
     ObjectScopeRegistry,
@@ -107,7 +108,7 @@ def _fact(key: str, predicate: str, obj: str) -> Assertion:
     )
 
 
-def _render(object_value: str, gap: str | None) -> dict:
+def _render(object_value: str, gap: GranularityGap | None) -> dict:
     return json.loads(
         render_memory_fact(
             subject="user",
@@ -167,8 +168,11 @@ def test_a_coarse_fact_is_returned_with_a_gap_not_refused() -> None:
     for probe in FINE_QUESTION_PROBES:
         # 不误拒: the true coarse fact still answers...
         assert facts_for_query(probe, list(facts)) == facts, probe
-        # ...and the asked level it does not declare is annotated.
-        assert granularity_gap("lives_in", probe, "北京") == "neighborhood", probe
+        # ...and the asked level it does not declare is annotated. 北京 declares
+        # no level of its own, so the qualifier names no recorded level.
+        assert granularity_gap("lives_in", probe, "北京") == GranularityGap(
+            "neighborhood"
+        ), probe
 
 
 def test_a_fine_fact_answers_at_the_asked_grain_without_a_gap() -> None:
@@ -178,21 +182,39 @@ def test_a_fine_fact_answers_at_the_asked_grain_without_a_gap() -> None:
         assert granularity_gap("lives_in", probe, FINE_RECORD_OBJECT) is None, probe
 
 
-def test_same_level_records_gap_only_in_the_conservative_direction() -> None:
-    # object declares the asked marker -> exact grain, no annotation
+def test_the_widest_asked_level_never_reports_a_gap() -> None:
+    # city is the predicate's widest declared level: there is no coarser level
+    # to compare against, so a city question never carries a qualifier.
     assert granularity_gap("lives_in", "她住在哪个城市", "北京市") is None
-    # object without the marker is annotated (level unknown reads as coarser,
-    # design S4.2) -- one extra honest qualifier, never a wrong answer, and
-    # never a refusal:
-    assert granularity_gap("lives_in", "她住在哪个城市", "北京") == "city"
+    assert granularity_gap("lives_in", "她住在哪个城市", "北京") is None
+    assert granularity_gap("lives_in", "我住在哪个城市", "杭州") is None
     facts = [_fact("home", "lives_in", "北京")]
     assert facts_for_query("她住在哪个城市", list(facts)) == facts
+
+
+def test_a_recorded_coarser_level_is_named_without_exaggerating() -> None:
+    assert granularity_gap("lives_in", "她住哪个小区", "北京市") == GranularityGap(
+        asked_level="neighborhood", recorded_level="city"
+    )
+
+
+def test_city_question_against_finer_recorded_values_stays_silent() -> None:
+    assert granularity_gap("lives_in", "我住在哪个城市", "阳光小区") is None
+    assert granularity_gap("lives_in", "我住在哪个城市", "幸福社区") is None
 
 
 def test_the_rendered_fact_carries_the_honest_qualifier() -> None:
     payload = _render("北京", granularity_gap("lives_in", "她住哪个小区", "北京"))
     assert "小区" in payload["g"], "the qualifier must name the asked level"
     assert "如实" in payload["g"], "the qualifier must instruct honesty"
+    assert "记录值没有声明层级" in payload["g"]
+    assert "记录粒度" not in payload["g"]
+    city_record = _render(
+        "北京市", granularity_gap("lives_in", "她住哪个小区", "北京市")
+    )
+    assert "记录只到『城市』级" in city_record["g"]
+    assert "未记录到『小区』级" in city_record["g"]
+    assert "记录粒度" not in city_record["g"]
     # no gap -> byte-shape of the fact line is unchanged (no g field at all)
     assert "g" not in _render("阳光小区", None)
 
@@ -214,7 +236,9 @@ def test_tiebreak_probes_read_the_declared_domain_offline() -> None:
 def test_the_scoped_fact_answers_and_the_unscoped_category_does_not_widen() -> None:
     facts = [_fact("likes-blue", "likes", "蓝色"), _fact("likes-coffee", "likes", "咖啡")]
     assert facts_for_query("她喜欢颜色", list(facts)) == [facts[0]]
-    assert facts_for_query("她在吃的方面喜欢什么", list(facts)) == []
+    # The food marker table is incompletely declared, so its scope never deletes
+    # a fact: every like answers and a food-marked object only ranks first.
+    assert facts_for_query("她在吃的方面喜欢什么", list(facts)) == facts
     food = [_fact("likes-hotpot", "likes", "火锅")]
     assert facts_for_query("她在吃的方面喜欢什么", list(food)) == food
     for probe in CONSERVATIVE_PROBES:

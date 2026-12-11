@@ -114,6 +114,7 @@ class EnergyStore:
                         """
                         SELECT COUNT(*) FROM messages
                         WHERE created_at >= :start AND created_at <= :end
+                          AND COALESCE(turn_origin, '') != 'group-observed'
                         """
                     ),
                     {"start": start_utc.isoformat(), "end": end_utc.isoformat()},

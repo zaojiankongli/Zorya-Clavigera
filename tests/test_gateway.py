@@ -43,6 +43,34 @@ from sora.protocol import Envelope
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
 
+
+def test_onebot_group_route_is_per_group_and_namespaced() -> None:
+    """一个群一个路由；群号与 QQ 号数值相同也不相撞；私聊路由保持旧公式。"""
+
+    def msg(sender: str, conversation: str) -> IncomingMessage:
+        return IncomingMessage(
+            channel="onebot",
+            sender_id=sender,
+            conversation_key=conversation,
+            message_id="m1",
+            text="你好",
+        )
+
+    alice = msg("11111", "10001")
+    bob = msg("22222", "10001")
+    private = msg("10001", "10001")
+
+    assert route_key(alice, "bot-a") == route_key(bob, "bot-a")
+    assert route_key(private, "bot-a") != route_key(alice, "bot-a")
+    # 私聊仍走原公式：[channel, account, sender_id, conversation_key]。
+    import hashlib
+    import json
+
+    old = hashlib.sha256(
+        json.dumps(["onebot", "bot-a", "10001", "10001"], ensure_ascii=True).encode("ascii")
+    ).hexdigest()
+    assert route_key(private, "bot-a") == old
+
 TOKEN = "gateway-test-secret-32-characters-long"
 SHELL_TOKEN = "desktop-session-only"
 BINDINGS = (

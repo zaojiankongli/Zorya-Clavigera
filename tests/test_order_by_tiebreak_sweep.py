@@ -122,7 +122,7 @@ KNOWN_SAFE = {
     # Renumbered 869 -> 892, then 892 -> 914 on 2026-11-10: get_assertions grew
     # its docstring and reinforce_assertions gained an existence filter above it.
     # Same retract pick, same clause, same LIMIT 1.
-    "core/src/sora/cognition/store.py:914": "upserts in place",
+    "core/src/sora/cognition/store.py:942": "upserts in place",
     # Renumbered 131 -> 132 on 2026-10-23: P-128 added `created_at` to this
     # SELECT (the age of an undated promise), which shifted the string node's
     # line by one. The site itself did not change: still a bounded LIST whose

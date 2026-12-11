@@ -11,7 +11,7 @@ from typing import Any
 
 from sora.ipc.handlers.payload import DEFAULT_LIMIT, bounded_int
 from sora.memory.contract import MemoryCandidate
-from sora.memory.graphs import build_independent_graphs, build_native_graphs
+from sora.memory.graphs import build_independent_graphs
 from sora.memory.invariants import check_invariants
 from sora.memory.policy import policy_snapshot
 from sora.protocol import (
@@ -25,24 +25,24 @@ logger = logging.getLogger(__name__)
 
 
 async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
-    # 统一记忆 provider 的装配点：native 与 independent 共用同一接口，
-    # 具体检索路径在后续切片切换。
     provider_for_search = getattr(ctx, "memory", None)
     logger.debug(
         "memory provider: %s",
         type(provider_for_search).__name__ if provider_for_search else None,
     )
-    if (
-        provider_for_search is None
-        or type(provider_for_search).__name__ != "IndependentMemoryProvider"
-    ) and getattr(ctx, "cognition", None) is None:
+    if provider_for_search is None and getattr(ctx, "cognition", None) is None:
         return make_error("unavailable", "cognition not initialized")
     q = str(envelope.payload.get("query", ""))
     scope = str(envelope.payload.get("scope", "private") or "private")
-    if scope != "private" and scope != "world" and not scope.startswith("group:"):
+    if (
+        scope != "private"
+        and scope != "world"
+        and not scope.startswith("group:")
+        and not (scope.startswith("person:") and len(scope) > len("person:"))
+    ):
         return make_error(
             "invalid_request",
-            "scope must be private, world, or group:<room>",
+            "scope must be private, world, group:<room>, or person:<id>",
         )
     # Bounded and validated: a bare int() here raised ValueError on
     # {"limit": "abc"}, which the dispatcher turned into `internal_error` -- a
@@ -82,7 +82,7 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
     # P-216 kept applying everywhere except here, on the one list a person actually
     # reaches the cap of.
     provider = getattr(ctx, "memory", None)
-    if provider is not None and type(provider).__name__ == "IndependentMemoryProvider":
+    if provider is not None:
         from sora.memory.contract import MemoryQuery
         from sora.memory.scope import AccessContext
 
@@ -97,11 +97,17 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
                     scene=(
                         "group"
                         if scope.startswith("group:")
+                        else "person"
+                        if scope.startswith("person:")
                         else "public"
                         if scope == "world"
                         else "private"
                     ),
-                    participants=(scope,) if scope.startswith("group:") else (),
+                    participants=(
+                        (scope,)
+                        if scope.startswith(("group:", "person:"))
+                        else ()
+                    ),
                 ),
                 time_range=(
                     datetime.fromisoformat(since) if since else None,
@@ -162,7 +168,7 @@ async def memory_search(ctx: Any, envelope: Envelope) -> Envelope:
 
 async def memory_forget(ctx: Any, envelope: Envelope) -> Envelope:
     provider = getattr(ctx, "memory", None)
-    if provider is not None and type(provider).__name__ == "IndependentMemoryProvider":
+    if provider is not None:
         from sora.memory.contract import ForgetRequest
 
         aid = str(envelope.payload.get("assertion_id", ""))
@@ -241,12 +247,7 @@ async def memory_provider_status(ctx: Any, envelope: Envelope) -> Envelope:
         )
     stats = await provider.stats()
     kind = type(provider).__name__
-    if kind == "IndependentMemoryProvider":
-        graphs = await build_independent_graphs(provider._db_path)
-    elif kind == "NativeMemoryProvider":
-        graphs = await build_native_graphs(provider._engine)
-    else:
-        graphs = {}
+    graphs = await build_independent_graphs(provider._db_path)
     return make_conversation_event(
         "memory.state",
         {

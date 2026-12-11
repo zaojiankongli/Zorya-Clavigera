@@ -12,6 +12,7 @@ SnowLuma 负责。官方机器人适配器继续保留，两条通道共用同�
 | `SORA_ONEBOT_TOKEN` | 连接鉴权（DPAPI 加密保存，不进 URL/日志/IPC） | 空 |
 | `SORA_ONEBOT_ACCOUNT_ID` | claim 的账号维度 | `onebot` |
 | `SORA_ONEBOT_ALLOWED_SENDERS` | 允许进入 Core 的 QQ 号 | 空（连接已由 token 把关） |
+| `SORA_ONEBOT_OWNER_ID` | 主人的 QQ 号；别人私聊走 `person:onebot:<QQ号>` 单独记忆 | 空（所有私聊按主人处理） |
 | `SORA_ONEBOT_GROUP_REQUIRE_AT` | 群消息须 @ 到她 | 开 |
 | `SORA_ONEBOT_PROACTIVE` | 把主动开口发到最近私聊的 QQ 号 | 关 |
 | `SORA_ONEBOT_PROACTIVE_GROUP_ID` | 同一句主动消息也发到这个群 | 空（只发私聊） |
@@ -64,6 +65,9 @@ Rust 白名单与设置页表单。
 | `onebot-get-record-transcode-20261108.md`（P-414） | 语音缓存键经 `get_record` 转成 WAV 后交给 ASR |
 | `onebot-rich-media-outbound-20261108.md`（P-415） | 助手回复的媒体资产经网关回到 OneBot，message 是文本段加媒体段的数组 |
 | `onebot-expired-url-retry-20261109.md`（P-416） | 失效图片直链经 `get_image` 重试补取，成功下载后恢复附件引用 |
+| `onebot-owner-and-person-scope-20261123.md` | 主人 / 朋友 / 群三种作用域；群 @ 与别人私聊不再写主人的记忆 |
+| `onebot-group-context-20261123.md` | 没叫到她的群消息进群历史；引用、@别人、表情进正文；回复她 = 叫她；@全体不再叫她 |
+| `onebot-delivery-20261123.md` | 超过 30 秒的回复转后台继续等并补发；分条间隔按长度；群里有人插话后引用原消息 |
 
 ## 验证读数
 

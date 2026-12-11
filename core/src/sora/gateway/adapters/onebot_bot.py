@@ -11,9 +11,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import re
 import secrets
+import time
 from collections import OrderedDict
 from typing import Any
 from uuid import uuid4
@@ -45,6 +47,7 @@ from sora.gateway.config import (
     OneBotConfig,
 )
 from sora.gateway.http import GatewayError
+from sora.gateway.store import route_key
 from sora.ports.voice import transcribe_or_decline
 
 #: 与官方适配器的被动回复等待同一量级；超时是「还没出结果」，不是失败。
@@ -54,11 +57,62 @@ DEFAULT_RESEND_INTERVAL_S = 0.15
 DEFAULT_IMAGE_ACTION_TIMEOUT_S = 3.0
 #: 已回复过的事件键有界保留，防平台重推造成第二条气泡。
 DELIVERED_LIMIT = 4096
-#: 分条回合里相邻两条消息之间的等待（QQ 渠道拟人出站，2026-11-17）：与
-#: 官方适配器同值，读起来像人在打字的先后到达。
-BUBBLE_GAP_S = 1.2
+#: 分条回合里后一条消息等多久（送达切片，2026-11-23）：按这一条自己的长度
+#: 算，像打字，短的一句快、长的一句慢；以前固定 1.2 秒。
+TYPING_BASE_S = 0.4
+TYPING_PER_CHAR_S = 0.06
+TYPING_MIN_S = 0.8
+TYPING_MAX_S = 3.5
+#: 30 秒内没等到的回复转到后台继续等：最多等这么久、同时最多这么多条。
+#: 12 小时覆盖她夜里休息被停放、第二天早上才回的情况。
+LATE_REPLY_DEADLINE_S = 12 * 3600.0
+LATE_REPLY_LIMIT = 64
+LATE_POLL_START_S = 2.0
+LATE_POLL_MAX_S = 30.0
+#: 停放的消息被接手后、回合跑完前，读回复会短暂取不到：给这么久的宽限。
+LATE_UNAVAILABLE_GRACE_S = 300.0
+#: 同一会话同一段回复，这么久之内只发一次。
+LATE_DEDUP_WINDOW_S = 600.0
+LATE_DEDUP_LIMIT = 256
+GROUP_LATEST_LIMIT = 1024
+#: 群聊上下文（2026-11-23）：记住最近见过的消息（引用时找原文）、群友的名片、
+#: 她发出去还没等到回包的消息。全在内存里，有界。
+RECENT_LINES_LIMIT = 2048
+MEMBER_NAMES_LIMIT = 4096
+SENT_ECHO_LIMIT = 512
+QUOTE_SNIPPET_CHARS = 40
 
 logger = logging.getLogger(__name__)
+
+
+class _ReplyPending(Exception):
+    """到点还没拿到回复（不是失败）：``reason`` 是 running / retry / unavailable。"""
+
+    def __init__(self, reason: str) -> None:
+        super().__init__(reason)
+        self.reason = reason
+
+
+def typing_pause_s(text: str) -> float:
+    """发下一条之前停多久：按这一条的字数，加一点由文本自己决定的抖动。
+
+    抖动可复现（同一句话停同样久），测试与回放不受随机数影响。
+    """
+
+    chars = len(str(text).strip())
+    base = TYPING_BASE_S + TYPING_PER_CHAR_S * chars
+    digest = hashlib.blake2b(str(text).encode("utf-8"), digest_size=2).digest()
+    jitter = (int.from_bytes(digest, "big") / 65535.0 - 0.5) * 0.3
+    return max(TYPING_MIN_S, min(TYPING_MAX_S, base * (1.0 + jitter)))
+
+
+def _snippet(text: str) -> str:
+    """被引用的那句话的短摘：压掉空白、去掉书名号，最多 40 字。"""
+
+    cleaned = " ".join(str(text).split()).replace("「", "").replace("」", "")
+    if len(cleaned) > QUOTE_SNIPPET_CHARS:
+        return cleaned[:QUOTE_SNIPPET_CHARS] + "…"
+    return cleaned
 
 
 def _now_iso() -> str:
@@ -143,6 +197,29 @@ class OneBotAdapter:
         self.group_chatter_skipped_threshold = 0
         self.group_chatter_skipped_burst = 0
         self.group_wake_answered = 0
+        #: 别人（不是主人）私聊她的回合数：这些回合不读写主人的记忆。
+        self.private_friend_turns = 0
+        #: 群里没叫到她、进了群会话历史的消息数。
+        self.group_lines_observed = 0
+        #: 群里没 @ 她、但回复了她说过的话，于是当成叫她的消息数。
+        self.group_reply_answered = 0
+        self._recent_lines: OrderedDict[tuple[str, str], tuple[str, str, bool]] = (
+            OrderedDict()
+        )
+        self._member_names: OrderedDict[tuple[str, str], str] = OrderedDict()
+        self._sent_echo: OrderedDict[str, tuple[str, str]] = OrderedDict()
+        #: 每个群最近一条见过的消息 id：叫她那条之后有没有人接着说话。
+        self._group_latest: OrderedDict[str, str] = OrderedDict()
+        #: 正在后台等的迟到回复（按消息键）。
+        self._late_keys: set[tuple[str, str]] = set()
+        self._recent_late_replies: OrderedDict[tuple[str, str], float] = OrderedDict()
+        self.late_replies_sent = 0
+        self.late_replies_dropped = 0
+        self.late_replies_deduped = 0
+        self.quoted_replies = 0
+        #: 重启后从库里接着等的迟到回复数；只在第一次有连接时接一次。
+        self.late_replies_resumed = 0
+        self._late_resumed = False
 
     # -- 生命周期 ---------------------------------------------------------
 
@@ -186,6 +263,17 @@ class OneBotAdapter:
             "group_chatter_skipped_threshold": self.group_chatter_skipped_threshold,
             "group_chatter_skipped_burst": self.group_chatter_skipped_burst,
             "group_wake_answered": self.group_wake_answered,
+            # 只给布尔与计数：主人的 QQ 号不出边界。
+            "owner_configured": bool(self.config.owner_ids),
+            "private_friend_turns": self.private_friend_turns,
+            "group_lines_observed": self.group_lines_observed,
+            "group_reply_answered": self.group_reply_answered,
+            "late_replies_waiting": len(self._late_keys),
+            "late_replies_sent": self.late_replies_sent,
+            "late_replies_dropped": self.late_replies_dropped,
+            "late_replies_deduped": self.late_replies_deduped,
+            "quoted_replies": self.quoted_replies,
+            "late_replies_resumed": self.late_replies_resumed,
         }
 
     async def start(self) -> None:
@@ -204,6 +292,12 @@ class OneBotAdapter:
         self._pending_timers.clear()
         self._pending_media.clear()
         self._pending_echo.clear()
+        self._recent_lines.clear()
+        self._member_names.clear()
+        self._sent_echo.clear()
+        self._group_latest.clear()
+        self._late_keys.clear()
+        self._recent_late_replies.clear()
         self._media_inflight.clear()
         for task in self._background_tasks:
             task.cancel()
@@ -274,6 +368,7 @@ class OneBotAdapter:
         self.connections += 1
         self._sessions[websocket] = None
         self._session_self[websocket] = None
+        await self._resume_late_deliveries()
         try:
             async for raw in websocket.iter_text():
                 payload = decode(raw)
@@ -282,6 +377,7 @@ class OneBotAdapter:
                     continue
                 if is_api_response(payload):
                     self._note_api_response(payload)
+                    self._remember_sent(payload)
                     self._remember_login_info(websocket, payload)
                     self._resolve_media_response(payload)
                     continue
@@ -292,6 +388,7 @@ class OneBotAdapter:
                 if inbound is None:
                     self.rejected_messages += 1
                     continue
+                self._remember_inbound(inbound)
                 await self._dispatch(websocket, inbound)
         except Exception as exc:  # noqa: BLE001 - 一条连接断开不掀翻网关
             self.last_error = f"connection_closed: {type(exc).__name__}"
@@ -570,6 +667,164 @@ class OneBotAdapter:
         while len(self._proactive_delivered) > DELIVERED_LIMIT:
             self._proactive_delivered.popitem(last=False)
 
+    # -- 群聊上下文：见过的消息、群友名字、她自己发出的消息 ----------------
+
+    @staticmethod
+    def _bounded_put(store: OrderedDict, key: Any, value: Any, limit: int) -> None:
+        store[key] = value
+        store.move_to_end(key)
+        while len(store) > limit:
+            store.popitem(last=False)
+
+    def _render_mentions(self, inbound: OneBotInbound) -> str:
+        """正文里「@<QQ号>」换成见过的群名片；没见过的号保持原样。"""
+
+        text = inbound.text
+        for qq in inbound.mentions:
+            name = self._member_names.get((inbound.conversation_key, qq))
+            if name:
+                # 替换串用函数给出：名片里的反斜杠不能被当成分组引用。
+                text = re.sub(
+                    rf"@{re.escape(qq)}(?!\d)", lambda _m, n=name: f"@{n}", text
+                )
+        return text
+
+    def _remember_inbound(self, inbound: OneBotInbound) -> None:
+        """记住这条消息（别人引用它时找得到原文）与发送者的群名片。只在内存里。"""
+
+        if inbound.kind == "group":
+            self._bounded_put(
+                self._group_latest,
+                inbound.conversation_key,
+                inbound.message_id,
+                GROUP_LATEST_LIMIT,
+            )
+        if inbound.kind == "group" and inbound.sender_name:
+            self._bounded_put(
+                self._member_names,
+                (inbound.conversation_key, inbound.sender_id),
+                inbound.sender_name[:32],
+                MEMBER_NAMES_LIMIT,
+            )
+        self._bounded_put(
+            self._recent_lines,
+            (inbound.conversation_key, inbound.message_id),
+            (
+                inbound.sender_name or inbound.sender_id,
+                self._render_mentions(inbound),
+                False,
+            ),
+            RECENT_LINES_LIMIT,
+        )
+
+    def _note_outgoing(self, echo: str, conversation_key: str, text: str) -> None:
+        """她发出的一条：等回包带回 message_id，别人引用它时就知道是她说的。"""
+
+        self._bounded_put(
+            self._sent_echo, echo, (conversation_key, text), SENT_ECHO_LIMIT
+        )
+
+    def _remember_sent(self, payload: Any) -> None:
+        if not isinstance(payload, dict):
+            return
+        entry = self._sent_echo.pop(str(payload.get("echo") or ""), None)
+        if entry is None or payload.get("retcode") not in (0, "0"):
+            return
+        data = payload.get("data")
+        mid = data.get("message_id") if isinstance(data, dict) else None
+        if isinstance(mid, bool) or not isinstance(mid, (int, str)) or not str(mid):
+            return
+        conversation_key, text = entry
+        self._bounded_put(
+            self._recent_lines,
+            (conversation_key, str(mid)),
+            ("你", text, True),
+            RECENT_LINES_LIMIT,
+        )
+
+    def _replies_to_her(self, inbound: OneBotInbound) -> bool:
+        """这条消息引用的是不是她自己说过的话。"""
+
+        if not inbound.reply_to:
+            return False
+        line = self._recent_lines.get((inbound.conversation_key, inbound.reply_to))
+        return bool(line and line[2])
+
+    def _render_text(self, inbound: OneBotInbound) -> str:
+        """交给她读的正文：@ 别人换成名字，引用写成一句「（回复谁说的「…」）」。"""
+
+        text = self._render_mentions(inbound)
+        if not inbound.reply_to:
+            return text
+        line = self._recent_lines.get((inbound.conversation_key, inbound.reply_to))
+        if line is None:
+            return "（回复了一条更早的消息）" + text
+        speaker, quoted, by_her = line
+        snippet = _snippet(quoted)
+        if by_her:
+            prefix = f"（回复你说的「{snippet}」）" if snippet else "（回复你之前那条）"
+        else:
+            prefix = (
+                f"（回复{speaker}说的「{snippet}」）"
+                if snippet
+                else f"（回复{speaker}之前那条）"
+            )
+        return prefix + text
+
+    async def _observe_line(self, inbound: OneBotInbound) -> None:
+        """没叫到她的群消息进群会话历史（不开回合、不写记忆）。失败只记日志。"""
+
+        observe = getattr(self.gateway, "observe", None)
+        if observe is None:
+            return
+        text = self._render_text(inbound)
+        if inbound.image_urls or inbound.pending_image_files or inbound.inline_image_bytes:
+            text += "[图片]"
+        elif inbound.media_sources or inbound.pending_record_files:
+            text += "[语音或文件]"
+        text = text.strip()[:MAX_TEXT_CHARS]
+        if not text:
+            return
+        try:
+            message = IncomingMessage(
+                channel="onebot",
+                sender_id=inbound.sender_id,
+                conversation_key=inbound.conversation_key,
+                message_id=inbound.message_id,
+                text=text,
+                speaker_name=(inbound.sender_name or "群友")[:64],
+            )
+        except Exception:  # noqa: BLE001 - 脏事件不进历史
+            return
+        try:
+            if await observe(message, self.config.account_id):
+                self.group_lines_observed += 1
+        except Exception:  # noqa: BLE001 - 旁听失败不影响收消息
+            logger.warning("observing a group line failed", exc_info=True)
+
+    def _is_owner(self, sender_id: str) -> bool:
+        """这个 QQ 号是不是主人。
+
+        没配置主人号时沿用旧行为（所有私聊都按主人处理），读数里
+        ``owner_configured`` 为假；配置之后只有名单里的号是主人。
+        """
+
+        owners = self.config.owner_ids
+        return not owners or sender_id in owners
+
+    def _memory_scope_for(self, inbound: OneBotInbound) -> str:
+        """一条消息落在哪个记忆作用域。
+
+        群：``group:<群号>``；主人私聊：``private``；别人私聊她：
+        ``person:onebot:<QQ号>``——当普通朋友，单独记忆，读不到主人的事。
+        """
+
+        if inbound.kind == "group":
+            return f"group:{inbound.conversation_key}"
+        if self._is_owner(inbound.sender_id):
+            return "private"
+        return f"person:onebot:{inbound.sender_id}"
+
     def _group_wake_allows(self, inbound: OneBotInbound) -> bool:
         """群里有人直接喊到她的名字（如「早空，…」）就算叫她。
 
@@ -651,6 +906,10 @@ class OneBotAdapter:
             self.duplicate_messages += 1
             self._delivered.move_to_end(key)
             return
+        if key in self._late_keys:
+            # 这条的回复已经在后台等着了：平台重推不再开第二个等待。
+            self.duplicate_messages += 1
+            return
         chatter_turn = False
         if inbound.kind == "group" and not self.config.group_enabled:
             # 群聊总开关关着：群里任何消息（含 @ 她）都不进入对话，私聊照常。
@@ -666,10 +925,19 @@ class OneBotAdapter:
             self.group_not_allowlisted_messages += 1
             self.rejected_messages += 1
             return
+        replied_to_her = (
+            inbound.kind == "group"
+            and not inbound.at_self
+            and self._replies_to_her(inbound)
+        )
+        if replied_to_her:
+            # 回复她说过的话就是在跟她说话，跟 @ 她一样。
+            self.group_reply_answered += 1
         if (
             inbound.kind == "group"
             and self.config.group_require_at
             and not inbound.at_self
+            and not replied_to_her
         ):
             # 名字唤醒：喊到她就立即回，不受水群节流；否则按频率驱动决定是否插话。
             # 通过后落进下面的正常回合（图片走媒体链路、vision 看图、回复分条发回群）。
@@ -696,6 +964,8 @@ class OneBotAdapter:
                         self._spawn_viewer_note(
                             sender=inbound.sender_id, display_name=inbound.sender_name
                         )
+                # 没叫到她的话也进群会话历史：下次被 @ 时她知道前面在聊什么。
+                await self._observe_line(inbound)
                 self._delivered[key] = None
                 return
             else:
@@ -747,7 +1017,9 @@ class OneBotAdapter:
         # 拼装后的正文仍受 IncomingMessage.text 的长度上限约束：转写说明加在
         # 已经接近上限的事件文本后面，整条消息会以「脏事件」被丢弃，而附件
         # 引用已经入库，那条消息就变成没人引用的一段字节。
-        text = (inbound.text + await self._transcribe_audio(audio))[:MAX_TEXT_CHARS]
+        text = (self._render_text(inbound) + await self._transcribe_audio(audio))[
+            :MAX_TEXT_CHARS
+        ]
         try:
             message = IncomingMessage(
                 channel="onebot",
@@ -765,59 +1037,389 @@ class OneBotAdapter:
         self._spawn_viewer_note(
             sender=inbound.sender_id, display_name=inbound.sender_name
         )
-        # 群消息不覆盖私聊目标：主动开口只找最近跟她私聊过的人。
+        # 群消息不覆盖私聊目标：主动开口只找最近跟她私聊过的人。主动开口是
+        # 说给主人听的，别人私聊她也不会变成主动消息的收件人。
+        memory_scope = self._memory_scope_for(inbound)
         if inbound.kind == "private":
-            self._sessions[websocket] = inbound.sender_id
+            if memory_scope == "private":
+                self._sessions[websocket] = inbound.sender_id
+            else:
+                self.private_friend_turns += 1
+        turn_origin = GROUP_CHATTER_MARKER if chatter_turn else None
         try:
             reply, media_assets, bubbles = await self._answer(
                 message,
-                turn_origin=(
-                    GROUP_CHATTER_MARKER if chatter_turn else None
-                ),
-                memory_scope=(
-                    f"group:{inbound.conversation_key}"
-                    if inbound.kind == "group"
-                    else "private"
-                ),
+                turn_origin=turn_origin,
+                memory_scope=memory_scope,
+                pending_ok=True,
             )
+        except _ReplyPending:
+            self._start_late_delivery(
+                websocket,
+                inbound,
+                message,
+                key,
+                turn_origin=turn_origin,
+                memory_scope=memory_scope,
+            )
+            return
         except Exception:  # noqa: BLE001 - 一次回合失败不掀翻连接
             self.last_error = "answer_failed"
             return
         if reply is None:
             return
-        segments = await self._outbound_segments(media_assets)
+        await self._send_reply(websocket, inbound, key, reply, media_assets, bubbles)
+
+    # -- 送达：迟到的回复、打字节奏、引用 ------------------------------------
+
+    def _start_late_delivery(
+        self,
+        websocket: Any,
+        inbound: OneBotInbound,
+        message: IncomingMessage,
+        key: tuple[str, str],
+        *,
+        turn_origin: str | None,
+        memory_scope: str,
+        deadline_wall: float | None = None,
+        persist: bool = True,
+    ) -> None:
+        """30 秒内没等到结果：转到后台继续等，回合结束后再发出去。
+
+        以前这里直接放弃，回复就丢了：模型慢、她在忙或在休息被停放、同一会话
+        前一轮还没跑完排着队，这几种情况 QQ 那边都石沉大海。收件信息写进
+        claim 行（``late_target``），Core 重启后从那里接着等。
+        """
+
+        if key in self._late_keys:
+            return
+        if len(self._late_keys) >= LATE_REPLY_LIMIT:
+            # 收件信息不写也不清：下次启动时还能从库里接上（若已写过）。
+            self.late_replies_dropped += 1
+            self.last_error = "late_reply_overflow"
+            return
+        self._late_keys.add(key)
+        task = asyncio.create_task(
+            self._deliver_late(
+                websocket,
+                inbound,
+                message,
+                key,
+                turn_origin=turn_origin,
+                memory_scope=memory_scope,
+                deadline_wall=(
+                    deadline_wall
+                    if deadline_wall is not None
+                    else time.time() + LATE_REPLY_DEADLINE_S
+                ),
+                persist=persist,
+            ),
+            name="onebot-late-reply",
+        )
+        self._background_tasks.add(task)
+        task.add_done_callback(self._background_tasks.discard)
+
+    @staticmethod
+    def _late_target(
+        inbound: OneBotInbound,
+        message: IncomingMessage,
+        *,
+        turn_origin: str | None,
+        memory_scope: str,
+        deadline_wall: float,
+    ) -> dict[str, Any]:
+        """重启后重建这次投递要用的全部信息：发给谁、原请求长什么样、等到几点。
+
+        原请求要逐字段一样（含附件引用）：重放走同一个幂等摘要，不另开回合。
+        """
+
+        return {
+            "v": 1,
+            "kind": inbound.kind,
+            "sender_id": inbound.sender_id,
+            "conversation_key": inbound.conversation_key,
+            "message_id": inbound.message_id,
+            "sender_name": inbound.sender_name,
+            "text": message.text,
+            "speaker_name": message.speaker_name,
+            "attachments": [item.model_dump() for item in message.attachments],
+            "turn_origin": turn_origin,
+            "memory_scope": memory_scope,
+            "deadline": deadline_wall,
+        }
+
+    async def _resume_late_deliveries(self) -> None:
+        """Core 重启后第一次有连接进来：把库里还没发出去的迟到回复接着等。"""
+
+        if self._late_resumed:
+            return
+        self._late_resumed = True
+        store = getattr(self.gateway, "store", None)
+        if store is None:
+            return
+        from datetime import UTC, datetime, timedelta
+
+        since = (
+            datetime.now(UTC) - timedelta(seconds=LATE_REPLY_DEADLINE_S)
+        ).isoformat()
         try:
-            if not bubbles:
+            rows = await store.pending_late_targets(since=since, limit=LATE_REPLY_LIMIT)
+        except Exception:  # noqa: BLE001 - 读不出来就当没有，不影响收消息
+            logger.warning("late replies could not be resumed", exc_info=True)
+            return
+        websocket = next(iter(self._sessions), None)
+        for row in rows:
+            target = row["target"]
+            try:
+                kind = target["kind"]
+                if kind not in {"private", "group"}:
+                    continue
+                inbound = OneBotInbound(
+                    sender_id=str(target["sender_id"]),
+                    conversation_key=str(target["conversation_key"]),
+                    message_id=str(target["message_id"]),
+                    text=str(target.get("text") or ""),
+                    image_urls=(),
+                    pending_image_files=(),
+                    inline_image_bytes=(),
+                    pending_record_files=(),
+                    media_sources=(),
+                    kind=kind,
+                    at_self=True,
+                    sender_name=str(target.get("sender_name") or ""),
+                )
+                message = IncomingMessage(
+                    channel="onebot",
+                    sender_id=inbound.sender_id,
+                    conversation_key=inbound.conversation_key,
+                    message_id=inbound.message_id,
+                    text=str(target.get("text") or ""),
+                    speaker_name=str(target.get("speaker_name") or ""),
+                    attachments=list(target.get("attachments") or []),
+                )
+                deadline = float(target.get("deadline") or 0.0)
+            except Exception:  # noqa: BLE001 - 一行坏数据不挡住其它行
+                logger.warning("a stored late reply target is unreadable", exc_info=True)
+                continue
+            self.late_replies_resumed += 1
+            self._start_late_delivery(
+                websocket,
+                inbound,
+                message,
+                (inbound.conversation_key, inbound.message_id),
+                turn_origin=target.get("turn_origin"),
+                memory_scope=str(target.get("memory_scope") or "private"),
+                deadline_wall=deadline,
+                persist=False,
+            )
+
+    async def _late_bookkeeping(
+        self, action: str, message: IncomingMessage, target: dict[str, Any] | None = None
+    ) -> None:
+        """收件信息的写、清、记已发。失败只记日志：簿记坏了不影响这一次发送。"""
+
+        store = getattr(self.gateway, "store", None)
+        if store is None:
+            return
+        route = route_key(message, self.config.account_id)
+        try:
+            if action == "set" and target is not None:
+                await store.set_late_target(route, message.message_id, target)
+            elif action == "sent":
+                await store.mark_reply_sent(route, message.message_id)
+                await store.clear_late_target(route, message.message_id)
+            elif action == "clear":
+                await store.clear_late_target(route, message.message_id)
+        except Exception:  # noqa: BLE001
+            logger.warning("late reply bookkeeping (%s) failed", action, exc_info=True)
+
+    async def _deliver_late(
+        self,
+        websocket: Any,
+        inbound: OneBotInbound,
+        message: IncomingMessage,
+        key: tuple[str, str],
+        *,
+        turn_origin: str | None,
+        memory_scope: str,
+        deadline_wall: float,
+        persist: bool = True,
+    ) -> None:
+        """隔一会儿重放同一请求（幂等，不另开回合），拿到回复就发；有上限。
+
+        取消（Core 关机）时什么都不清：收件信息留在库里，下次启动接着等。
+        """
+
+        if persist:
+            await self._late_bookkeeping(
+                "set",
+                message,
+                self._late_target(
+                    inbound,
+                    message,
+                    turn_origin=turn_origin,
+                    memory_scope=memory_scope,
+                    deadline_wall=deadline_wall,
+                ),
+            )
+        loop = asyncio.get_running_loop()
+        give_up = loop.time() + max(0.0, deadline_wall - time.time())
+        interval = LATE_POLL_START_S
+        unavailable_since: float | None = None
+        outcome = "expired"
+        try:
+            while loop.time() < give_up:
+                await asyncio.sleep(interval)
+                interval = min(interval * 1.5, LATE_POLL_MAX_S)
+                try:
+                    reply, media_assets, bubbles = await self._answer(
+                        message,
+                        turn_origin=turn_origin,
+                        memory_scope=memory_scope,
+                        timeout_s=0.0,
+                        pending_ok=True,
+                    )
+                except _ReplyPending as pending:
+                    if pending.reason == "unavailable":
+                        # 停放的消息被接手的那一刻就标成完成，回合还在跑：给一段宽限。
+                        # 宽限过了仍取不到（比如中途被遗忘），就不再等。
+                        unavailable_since = unavailable_since or loop.time()
+                        if loop.time() - unavailable_since > LATE_UNAVAILABLE_GRACE_S:
+                            outcome = "unavailable"
+                            break
+                    else:
+                        unavailable_since = None
+                    continue
+                except Exception:  # noqa: BLE001 - 一次读取失败不掀翻适配器
+                    self.last_error = "answer_failed"
+                    outcome = "failed"
+                    break
+                if reply is None:
+                    # 回合被打断（例如 Core 在它跑完前重启）或失败：没有回复可发。
+                    outcome = "no_reply"
+                    break
+                # 原来那条连接断了就换一条还连着的：动作按 QQ 号/群号路由，哪条
+                # 连接发出去都一样。一条都没有就接着等，SnowLuma 重连后再发。
+                target = (
+                    websocket
+                    if websocket is not None and websocket in self._sessions
+                    else next(iter(self._sessions), None)
+                )
+                if target is None:
+                    continue
+                sent = await self._send_reply(
+                    target, inbound, key, reply, media_assets, bubbles, late=True,
+                    message=message,
+                )
+                if sent is None:
+                    # 发送失败：下一轮再试（多条气泡时第一条可能会重复一次）。
+                    continue
+                if sent:
+                    self.late_replies_sent += 1
+                await self._late_bookkeeping("sent", message)
+                return
+            self.late_replies_dropped += 1
+            logger.info("late reply given up: %s", outcome)
+            await self._late_bookkeeping("clear", message)
+        finally:
+            self._late_keys.discard(key)
+
+    def _should_quote(self, inbound: OneBotInbound, *, late: bool) -> bool:
+        """要不要引用对方那条消息再回。
+
+        迟到的回复总是引用（隔了一阵，不引用对方不知道在回哪句）；群里只要叫她
+        那条之后又有别人说话，也引用，否则大家看不出她在回谁。
+        """
+
+        if late:
+            return True
+        if inbound.kind != "group":
+            return False
+        latest = self._group_latest.get(inbound.conversation_key)
+        return latest is not None and latest != inbound.message_id
+
+    def _already_sent(self, inbound: OneBotInbound, reply: str) -> bool:
+        """同一个会话里刚发过一模一样的一轮：几条停放的消息被同一轮接走时，
+        每条都会等到同一个回复，只发一次。"""
+
+        digest = hashlib.blake2b(reply.encode("utf-8"), digest_size=8).hexdigest()
+        stamp = (inbound.conversation_key, digest)
+        now = asyncio.get_running_loop().time()
+        seen = self._recent_late_replies.get(stamp)
+        if seen is not None and now - seen < LATE_DEDUP_WINDOW_S:
+            return True
+        self._bounded_put(self._recent_late_replies, stamp, now, LATE_DEDUP_LIMIT)
+        return False
+
+    async def _send_reply(
+        self,
+        websocket: Any,
+        inbound: OneBotInbound,
+        key: tuple[str, str],
+        reply: str,
+        media_assets: list,
+        bubbles: list[str] | None,
+        *,
+        late: bool = False,
+        message: IncomingMessage | None = None,
+    ) -> bool | None:
+        """把一轮回复发出去；发成功才记成已发。
+
+        返回 True（发出）、False（同一轮已经发过，这次不发）、None（发送失败）。
+        """
+
+        if late and await self._late_duplicate(inbound, reply, message):
+            self.late_replies_deduped += 1
+            self._delivered[key] = None
+            return False
+        segments = await self._outbound_segments(media_assets)
+        quote_id = inbound.message_id if self._should_quote(inbound, late=late) else None
+        parts = bubbles or [reply]
+        try:
+            # 分条回合逐条发出（QQ 渠道拟人出站，2026-11-17）：后一条等多久按它
+            # 自己的长度算，像打字；媒体段与引用挂在第一条上，整轮不丢字。
+            for index, bubble_text in enumerate(parts):
+                if index:
+                    await asyncio.sleep(typing_pause_s(bubble_text))
+                echo = f"{inbound.message_id}-{uuid4().hex[:8]}"
+                self._note_outgoing(echo, inbound.conversation_key, bubble_text)
                 await websocket.send_json(
                     reply_action(
                         inbound,
-                        reply,
-                        echo=f"{inbound.message_id}-{uuid4().hex[:8]}",
-                        segments=segments or None,
+                        bubble_text,
+                        echo=echo,
+                        segments=(segments or None) if index == 0 else None,
+                        quote_id=quote_id if index == 0 else None,
                     )
                 )
                 self.sent_messages += 1
-            else:
-                # 分条回合逐条发出：条与条之间隔一小会儿（QQ 渠道拟人出站，
-                # 2026-11-17）；媒体段挂在第一条上，整轮不丢字。
-                for index, bubble_text in enumerate(bubbles):
-                    if index:
-                        await asyncio.sleep(BUBBLE_GAP_S)
-                    await websocket.send_json(
-                        reply_action(
-                            inbound,
-                            bubble_text,
-                            echo=f"{inbound.message_id}-{uuid4().hex[:8]}",
-                            segments=(segments or None) if index == 0 else None,
-                        )
-                    )
-                    self.sent_messages += 1
+                if index == 0 and quote_id is not None:
+                    self.quoted_replies += 1
         except Exception as exc:  # noqa: BLE001 - 发不出去就别记成已发
             self.last_error = f"send_failed: {type(exc).__name__}"
-            return
+            return None
         self._delivered[key] = None
         while len(self._delivered) > DELIVERED_LIMIT:
             self._delivered.popitem(last=False)
+        return True
+
+    async def _late_duplicate(
+        self, inbound: OneBotInbound, reply: str, message: IncomingMessage | None
+    ) -> bool:
+        """这一轮是不是已经发过：先看内存（同一进程），再看库（跨重启）。"""
+
+        if self._already_sent(inbound, reply):
+            return True
+        store = getattr(self.gateway, "store", None)
+        if message is None or store is None:
+            return False
+        try:
+            return await store.sibling_reply_sent(
+                route_key(message, self.config.account_id), message.message_id
+            )
+        except Exception:  # noqa: BLE001 - 查不到就按没发过（宁可多发一次）
+            logger.warning("late reply duplicate check failed", exc_info=True)
+            return False
 
     async def _outbound_segments(self, media_assets: list) -> list[dict]:
         """把助手回复的媒体资产读回字节并构造 OneBot 消息段。
@@ -978,8 +1580,14 @@ class OneBotAdapter:
         message: IncomingMessage,
         turn_origin: str | None = None,
         memory_scope: str | None = None,
+        *,
+        timeout_s: float | None = None,
+        pending_ok: bool = False,
     ) -> tuple[str | None, list[dict], list[str] | None]:
         """submit 的 202 是「回合还在跑」：重放同一请求等结果，不另开跑。
+
+        ``pending_ok`` 时，到点还没结果不再当成失败，而是抛 ``_ReplyPending``：
+        调用方转去后台继续等（迟到的回复）。``timeout_s`` 默认是适配器的 30 秒。
 
         返回 (reply_text, media_assets, bubbles)。媒体资产为空时第二个元素是
         空列表，调用方据此决定只发文本还是构造带媒体段的消息数组；``bubbles``
@@ -988,7 +1596,9 @@ class OneBotAdapter:
         """
 
         loop = asyncio.get_running_loop()
-        deadline = loop.time() + self._reply_timeout_s
+        deadline = loop.time() + (
+            self._reply_timeout_s if timeout_s is None else max(0.0, timeout_s)
+        )
         while True:
             try:
                 payload, status = await self.gateway.submit(
@@ -1001,6 +1611,8 @@ class OneBotAdapter:
                 if exc.retry and loop.time() < deadline:
                     await asyncio.sleep(self._resend_interval_s)
                     continue
+                if exc.retry and pending_ok:
+                    raise _ReplyPending("retry") from exc
                 self.last_error = None if exc.retry else exc.code
                 return None, [], None
             media = payload.get("reply_media_assets") if status == 200 else None
@@ -1030,12 +1642,16 @@ class OneBotAdapter:
                 if code == "reply_unavailable" and loop.time() < deadline:
                     await asyncio.sleep(0.2)
                     continue
+                if code == "reply_unavailable" and pending_ok:
+                    raise _ReplyPending("unavailable")
                 self.last_error = code
                 return None, [], None
             if loop.time() >= deadline:
+                if pending_ok:
+                    raise _ReplyPending("running")
                 self.last_error = None
                 return None, [], None
             await asyncio.sleep(self._resend_interval_s)
 
 
-__all__ = ["OneBotAdapter"]
+__all__ = ["OneBotAdapter", "typing_pause_s"]

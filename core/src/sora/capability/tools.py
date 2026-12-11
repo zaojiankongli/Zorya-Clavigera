@@ -67,6 +67,10 @@ class ToolSpec:
     risk: str = "low"
     requires_approval: bool = False
     check_fn: CheckFn | None = None
+    # Per-tool execution deadline. None means the runtime default; a tool that
+    # shells out or does network work declares its own so a slow read does not
+    # become the runtime's generic "unknown".
+    timeout_s: float | None = None
     # Optional binding to a SkillGrowthStore capability *name*. When set, the
     # tool is only visible to the model while that capability is enabled
     # (spec capability-skill-growth-v1: Tool Runtime owns real availability;
@@ -966,8 +970,12 @@ class ToolRuntime:
         *,
         run_id: str | None = None,
     ) -> dict[str, Any]:
+        spec = self._registry.get(name)
+        deadline = self._timeout_s
+        if spec is not None and spec.timeout_s is not None:
+            deadline = spec.timeout_s
         try:
-            result = await asyncio.wait_for(self._run_tool(name, args), timeout=self._timeout_s)
+            result = await asyncio.wait_for(self._run_tool(name, args), timeout=deadline)
         except TimeoutError:
             # 超时不是失败：这次调用可能已经生效，只是我们没等到答复。
             # 记成 unknown，调用方与模型都不会把「不确定」当成「没做成」。

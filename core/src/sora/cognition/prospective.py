@@ -155,6 +155,31 @@ class ProspectiveStore:
                 {"status": status, "ts": self._now_iso(), "id": intention_id},
             )
 
+    async def open_intentions(self, *, limit: int = 3) -> list[dict[str, Any]]:
+        """还没做完、也没跟进过的约定，按记下的时间从近到远。
+
+        与 :meth:`propose` 的区别在触发条件：`propose` 只在对方这句话里
+        出现 cue 时才开口，所以一条约定如果对方一直不提，就永远不会被接回来。
+        这个读法是「她主动记着」，给提示词用；一次最多几条，免得堆成待办清单。
+        """
+
+        async with self._engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        """
+                        SELECT intention_id, cue, action, due_at, created_at
+                        FROM prospective_intentions
+                        WHERE status = 'open' AND followed_up_at IS NULL
+                        ORDER BY created_at DESC
+                        LIMIT :lim
+                        """
+                    ),
+                    {"lim": max(1, min(limit, 10))},
+                )
+            ).mappings().all()
+        return [dict(row) for row in rows]
+
     async def due_intentions(self, *, now: str, grace: timedelta) -> list[dict[str, Any]]:
         """Open intentions whose due time arrived within the grace window.
 

@@ -144,7 +144,8 @@ class UserRhythm:
                     text(
                         """
                         SELECT created_at FROM messages
-                        WHERE role = 'user' AND created_at >= :since
+                        WHERE role = 'user' AND turn_origin IS NULL
+                          AND created_at >= :since
                         ORDER BY created_at DESC LIMIT :lim
                         """
                     ),

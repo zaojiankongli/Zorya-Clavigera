@@ -102,7 +102,6 @@ async def _run_case(inner: Any, case: Case) -> dict[str, Any]:
         embedding = build_embedding()
         provider = build_memory_provider(
             "independent",
-            engine,
             db_path=root / "memory-independent.db",
             embedding=embedding,
         )

@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 import re
+import time
 import uuid
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -30,6 +32,17 @@ USER_AGENT = (
 )
 #: 视频信息的取数期限。B 站接口正常在 1 秒内返回，留够重试空间。
 DEFAULT_TIMEOUT_S = 20.0
+#: wbi 签名置换表。B 站的播放接口要求 w_rid 签名；不签名时 /x/player/v2 会
+#: 返回别的视频的字幕（实测同一条视频每次拿到不同的字幕），签名的
+#: /x/player/wbi/v2 才稳定返回本条视频的字幕。
+_WBI_MIXIN_TAB = (
+    46, 47, 18, 2, 53, 8, 23, 32, 15, 50, 10, 31, 58, 3, 45, 35, 27, 43, 5, 49,
+    33, 9, 42, 19, 29, 28, 14, 39, 12, 38, 41, 13, 37, 48, 7, 16, 24, 55, 40,
+    61, 26, 17, 0, 1, 60, 51, 30, 4, 22, 25, 54, 21, 56, 59, 6, 63, 57, 62, 11,
+    36, 20, 34, 44, 52,
+)
+#: wbi 密钥的缓存期限。B 站按天轮换，缓存半小时足够，过期重新取。
+WBI_KEY_TTL_S = 1800.0
 #: 送进 ASR 的音频上限。转写端点普遍按 25 MB 设限，超了就没有可用的转写。
 MAX_AUDIO_BYTES = 25 * 1024 * 1024
 #: 送进总结提示词的字幕/转写上限。再长的内容截断后明说截断。
@@ -277,6 +290,9 @@ class BilibiliVideoSource:
         self._max_audio_bytes = max_audio_bytes
         self._client: httpx.AsyncClient | None = None
         self._client_lock = asyncio.Lock()
+        #: (mixin_key, 过期时刻)。取 nav 一次就够，不必每个请求都取。
+        self._wbi_key: tuple[str, float] | None = None
+        self._wbi_lock = asyncio.Lock()
 
     async def _get_client(self) -> httpx.AsyncClient:
         async with self._client_lock:
@@ -331,6 +347,40 @@ class BilibiliVideoSource:
         if not isinstance(payload, dict):
             raise ShareLearningError("invalid_response")
         return payload
+
+    async def _wbi_mixin_key(self) -> str:
+        """取 wbi 签名用的 mixin_key；没有登录态也能取到。"""
+
+        async with self._wbi_lock:
+            now = time.monotonic()
+            if self._wbi_key is not None and self._wbi_key[1] > now:
+                return self._wbi_key[0]
+            payload = await self._get_json(
+                f"{BILIBILI_API}/x/web-interface/nav",
+                referer="https://www.bilibili.com/",
+            )
+            data = payload.get("data")
+            if not isinstance(data, dict):
+                raise ShareLearningError("invalid_response")
+            wbi = data.get("wbi_img")
+            if not isinstance(wbi, dict):
+                raise ShareLearningError("invalid_response")
+            img_key = str(wbi.get("img_url") or "").rsplit("/", 1)[-1].split(".")[0]
+            sub_key = str(wbi.get("sub_url") or "").rsplit("/", 1)[-1].split(".")[0]
+            if len(img_key) < 32 or len(sub_key) < 32:
+                raise ShareLearningError("invalid_response")
+            raw = img_key + sub_key
+            key = "".join(raw[index] for index in _WBI_MIXIN_TAB)[:32]
+            self._wbi_key = (key, now + WBI_KEY_TTL_S)
+            return key
+
+    async def _wbi_query(self, params: dict[str, str]) -> str:
+        """给播放接口的参数加 wts 与 w_rid。"""
+
+        signed = {**params, "wts": str(int(time.time()))}
+        query = urlencode(sorted(signed.items()))
+        signed["w_rid"] = hashlib.md5(f"{query}{await self._wbi_mixin_key()}".encode()).hexdigest()
+        return urlencode(sorted(signed.items()))
 
     async def _resolve_short(self, link: SharedVideoLink) -> SharedVideoLink:
         client = await self._get_client()
@@ -451,11 +501,12 @@ class BilibiliVideoSource:
         """取一份中文字幕；没有字幕时返回 None。"""
 
         if page.bvid:
-            query = urlencode({"bvid": page.bvid, "cid": page.cid})
+            params = {"bvid": page.bvid, "cid": str(page.cid)}
         else:
-            query = urlencode({"aid": page.aid, "cid": page.cid})
+            params = {"aid": str(page.aid), "cid": str(page.cid)}
         payload = await self._get_json(
-            f"{BILIBILI_API}/x/player/v2?{query}", referer=page.page_url
+            f"{BILIBILI_API}/x/player/wbi/v2?{await self._wbi_query(params)}",
+            referer=page.page_url,
         )
         if payload.get("code") != 0:
             return None
@@ -621,6 +672,12 @@ class ShareLearningService:
         self._source = source or BilibiliVideoSource(cookie=cookie)
         self._tasks: set[asyncio.Task[None]] = set()
 
+    @property
+    def source(self) -> BilibiliVideoSource:
+        """取数口。回合内的链接读取与后台学习共用它：同一个 Cookie、同一个连接池。"""
+
+        return self._source
+
     async def ensure_schema(self) -> None:
         async with self._engine.begin() as conn:
             await ensure_share_learning_tables(conn)
@@ -658,7 +715,8 @@ class ShareLearningService:
         links = extract_shared_links(text_in)
         if not links:
             return []
-        scope = "group" if memory_scope.startswith("group:") else "private"
+        # 只有主人自己的私聊算 private；群与别人私聊她分享的链接都按「别人分享」记。
+        scope = "private" if memory_scope == "private" else "group"
         source_kind = "group" if scope == "group" else "private_share"
         created: list[str] = []
         async with self._engine.begin() as conn:

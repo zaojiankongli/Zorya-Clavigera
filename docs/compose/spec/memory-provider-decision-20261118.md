@@ -33,3 +33,21 @@ independent 的功能覆盖更完整（七类冲突、情节巩固、半衰期�
 - `SORA_MEMORY_PROVIDER=independent`：核心启动成功，`%LOCALAPPDATA%\Sora\data\memory-independent.db` 自动创建（65536 字节），18791 监听、SnowLuma 连接正常。
 - 恢复默认 `native` 后核心再次启动成功。
 - 独立 provider 的共享契约测试在主分支通过（`tests/test_memory_contract_independent.py`）。
+
+
+## 2026-11-22 结论
+
+native 已删除，默认选择不再是一个可切换的开关：两套在已验证的维度上没有差别，而 native 的
+冲突分类、半衰期衰减、情节巩固与事件日志都没有。默认选择已从「两套里选一套」变成「只剩一套」。
+具体改动见 `docs/spec/sora-overall-plan.md` 的 11.19 节。
+
+## 2026-11-21 复测
+
+默认仍是 independent：20 条与 50 条事实集上，recall 与 precision 都是 1.0，与 native 打平；
+每次召回平均 SQL 3.0 对 4.0，多出的一条是检索痕迹写入；功能覆盖（七类冲突、半衰期衰减、
+情节巩固、事件日志、十维作用域）仍然只在 independent 这边。
+
+相对 native 唯一被量出来的准确度缺口是单值槽位：先「杭州」后「上海」，再查「杭州」，
+native 返回 0 条，independent 仍返回旧值。原因在 `upsert_item` 按 `subject + predicate + object`
+找前一条。改成按 `MULTI_VALUED_PREDICATES` 分档、单值谓词按 `subject + predicate` 判新旧之后，
+两者在已验证的维度上无差别。复测脚本：`evals/memory_provider_compare.py`。

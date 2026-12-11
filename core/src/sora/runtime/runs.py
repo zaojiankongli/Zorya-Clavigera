@@ -38,21 +38,33 @@ from sora.cognition.extractors import (
     structured_strategy_from_env,
 )
 from sora.cognition.fence import StreamingScrubber, sanitize_injected_fences
-from sora.cognition.object_scope import granularity_gap, infer_object_scope
+from sora.cognition.object_scope import (
+    GranularityGap,
+    granularity_gap,
+    infer_object_scope,
+    is_object_scope_complete,
+)
 from sora.cognition.query_intent import QueryIntent, time_scope_of
 from sora.cognition.query_safety import classify_query_safety
 from sora.cognition.relationship import ingest_user_signal_on
 from sora.cognition.retrieval import (
     PREDICATE_PROTOTYPES,
+    RetrievalDiagnosis,
     encode_query_for_embedding,
     match_query_prototype,
     predicate_label,
     query_needs_semantic_rewrite,
     query_object_hint,
+    query_qualifier,
 )
 from sora.cognition.salience import importance_signal_from_fields
-from sora.gateway.config import GROUP_CHATTER_MARKER
+from sora.gateway.config import (
+    GROUP_CHATTER_MARKER,
+    GROUP_TURN_MARKER,
+    PERSON_TURN_MARKER,
+)
 from sora.memory.buffer import ShortTermBuffer
+from sora.memory.scope import is_group_scope, is_owner_scope, is_person_scope
 from sora.persona.assembly import DEFAULT_PROFILE_ID, build_persona
 from sora.persona.registry import PersonaProfileRegistry
 from sora.ports.embedding import EMBED_BATCH_SIZE
@@ -115,6 +127,35 @@ VISION_PROMPT = (
 logger = logging.getLogger(__name__)
 
 
+#: 不是跟主人说话的回合（QQ 群、别人私聊她）里看得见的工具。读主人记忆、
+#: 动桌面、写笔记、改技能的工具一律不给：对方不是主人，这些工具的效果也
+#: 落在主人身上。模型点名别的工具也不执行（见工具循环）。
+PUBLIC_TURN_TOOLS: frozenset[str] = frozenset({"read_link"})
+
+
+def _row_origin(turn_origin: str | None, memory_scope: str) -> str | None:
+    """消息行上记的来源：主人的回合是 NULL，其余都标出来。
+
+    主人的作息、缺席、关系轮数只读 ``turn_origin IS NULL`` 的行；群里叫到她
+    与别人私聊她的回合要标出来，否则它们会被当成主人开口过。
+    """
+
+    if turn_origin is not None:
+        return turn_origin
+    if is_owner_scope(memory_scope):
+        return None
+    return GROUP_TURN_MARKER if is_group_scope(memory_scope) else PERSON_TURN_MARKER
+
+
+def _safe_display_name(name: str, limit: int = 32) -> str:
+    """对方自己填的名字进提示词之前去掉换行与书名号：名字是对方能控制的文本。"""
+
+    cleaned = "".join(
+        ch for ch in name if ch.isprintable() and ch not in "「」\r\n"
+    ).strip()
+    return cleaned[:limit]
+
+
 def _tool_error_of(result: Mapping[str, Any]) -> Any:
     """工具回传里的错误文本：顶层有就用，否则看 result 里那一层。
 
@@ -131,56 +172,20 @@ def _tool_error_of(result: Mapping[str, Any]) -> Any:
     return None
 
 
-def _deferred_stamp(raw: object) -> str:
-    """Local ``MM-DD HH:MM`` for a stored UTC timestamp; empty when unparseable."""
-    if not isinstance(raw, str) or not raw:
-        return ""
-    try:
-        return datetime.fromisoformat(raw).astimezone().strftime("%m-%d %H:%M")
-    except ValueError:
-        return ""
-
-
-def _deferred_line(row: Mapping[str, Any]) -> str:
-    stamp = _deferred_stamp(row.get("created_at"))
-    content = str(row.get("content", ""))
-    return f"[{stamp}] {content}" if stamp else content
-
-
-def _deferred_prompt_text(
-    rows: Sequence[Mapping[str, Any]], *, extra_content: str | None = None
-) -> str:
-    """The turn text for parked messages: one honest frame + timestamped lines.
-
-    The frame names no cause (she may have been busy, or simply not there):
-    the timestamps carry the when, and she phrases the rest herself. Each
-    message keeps its own line -- the user explicitly said merging the texts
-    is not wanted, so composition happens only here, in the prompt.
-    """
-    lines = ["（下面几条是刚才发来的消息；每条前面标了发来的时间，按顺序一起回。）"]
-    for row in rows:
-        lines.append(_deferred_line(row))
-    if extra_content is not None:
-        lines.append(
-            _deferred_line(
-                {"content": extra_content, "created_at": datetime.now(UTC).isoformat()}
-            )
-        )
-    return "\n".join(lines)
-
-
-# Burst split (human pacing): the model marks its own breaks with a lone 「§」
-# (or 「§§」 for a longer beat) on its own line -- see persona STYLE_TEXT.
-# A split ships as several assistant rows (one per bubble) sharing one run, so
-# the shell renders them as separate messages; without a separator the reply
-# is a single bubble and every byte behaves exactly as before.
-_BURST_SPLIT_RE = re.compile(r"\n[ \t]*(§{1,2})[ \t]*\n")
-# A separator the model did NOT put on its own line. The splitter only knows
-# the own-line form, so "…！§\n下一句" leaves the marker in the text -- and
-# the reader sees a stray "§" in her message. The marker is markup, not
-# content, so it goes: the provider A/B produced one such reply in ten, which
-# is a product bug, not a style slip.
-_BURST_MARKER_RE = re.compile(r"§{1,2}[ \t]*(?=\n|$)")
+# Burst split (human pacing): the model marks its own breaks with a 「§」
+# (or 「§§」 for a longer beat) -- see persona STYLE_TEXT. A split ships as
+# several assistant rows (one per bubble) sharing one run, so the shell
+# renders them as separate messages; without a separator the reply is a
+# single bubble and every byte behaves exactly as before.
+#
+# The marker arrives in two shapes: alone on its line, or at the start of the
+# next line with the text right after it (「…累成这样。\n\n§ 先别急着说事」).
+# Both are the same break. Recognising only the own-line form left a stray
+# 「§」 in the reader's message: 7 of 259 real replies carried one (2026-11-21).
+_BURST_SPLIT_RE = re.compile(r"\n[ \t]*(§{1,2})(?:[ \t]*\n|[ \t]+(?=\S))")
+# The marker is markup wherever it ends up: at the start of a line (the first
+# bubble has no newline in front of it) or against a line end (「…！§\n」).
+_BURST_MARKER_RE = re.compile(r"(?m)^[ \t]*§{1,2}[ \t]*|§{1,2}[ \t]*(?=\n|$)")
 _BURST_LONG_MARK = "§§"
 # A live text window answers `active_run_for` with this instead of a run id:
 # conversation-scoped speak-floor occupancy while its beat runs -- never
@@ -193,7 +198,12 @@ _BURST_HOLD_RE = re.compile(r"\n[ \t]*§{0,2}[ \t]*$")
 
 
 def _strip_burst_marker(text: str) -> str:
-    """Drop separator markers the model wrote outside the own-line form."""
+    """Drop every separator marker that survived the split.
+
+    A marker still in the text means it was not a break (the reply started
+    with one, or it ended a line). Markup is not something she said, so it
+    never reaches a bubble.
+    """
 
     return _BURST_MARKER_RE.sub("", text)
 
@@ -247,6 +257,8 @@ class TurnMemoryRead:
     query: str
     retrieved: tuple[Any, ...]
     trace_id: str | None
+    #: 复用检索结果时保留读法诊断，避免限定词说明在复用路径上丢失。
+    diagnosis: RetrievalDiagnosis | None = None
 
 
 def assemble_system_prompt(
@@ -556,6 +568,9 @@ class RunController:
             "persona.output_rules": lambda text: _c.output_rules(
                 self._persona_profile_id, text
             ),
+            "persona.exemplars": lambda text: _c.exemplars(
+                self._persona_profile_id, text
+            ),
             "persona.mood": lambda text: _c.mood(self._emotion, text),
             "time.context": lambda text: _c.time_context(self._clock, text),
             "committer.snapshot": lambda text: _c.committer_snapshot(
@@ -591,6 +606,9 @@ class RunController:
             "intentions.propose": lambda text: _c.intentions(
                 self._intentions, self._clock, text
             ),
+            "intentions.open_loops": lambda text: _c.open_loops(
+                self._intentions, self._clock, text
+            ),
             "life.recent": lambda text: _c.life_recent(self._activity, text),
             "life.today": lambda text: _c.life_today(self._life_day, text),
             "inner.questions": lambda text: _c.inner_questions(self._activity, text),
@@ -605,6 +623,9 @@ class RunController:
             ),
             "perception.screen": lambda text: _c.perception_screen(
                 self._perception, self._clock, text
+            ),
+            "session.context": lambda text: _c.session_context(
+                self._store, self._clock, text
             ),
         }
         custom_handlers = dict(prompt_handlers or {})
@@ -696,8 +717,16 @@ class RunController:
         speak: bool = True,
         turn_origin: str | None = None,
         memory_scope: str = "private",
+        speaker_id: str = "",
+        speaker_name: str = "",
     ) -> dict[str, Any]:
         """Start one turn.
+
+        ``memory_scope`` says who she is talking to: ``private`` is the owner;
+        ``group:<room>`` and ``person:<id>`` (someone else's private chat) are
+        not, and never write or read the owner's memory. ``speaker_id`` is
+        the sender's stable platform key (e.g. ``onebot:12345``) and
+        ``speaker_name`` the name they chose; both are empty for the owner.
 
         ``speak`` says whether this turn's surface can play audio. The desktop
         shell receives ``voice.audio`` and plays it, so it keeps the default.
@@ -717,7 +746,22 @@ class RunController:
                 speak=speak,
                 turn_origin=turn_origin,
                 memory_scope=memory_scope,
+                speaker_id=speaker_id,
+                speaker_name=speaker_name,
             )
+
+    async def _deliver_after_beat(self, conversation_id: str, beat_s: float) -> None:
+        """停一拍之后把这条消息接回来（dawdle 专用）。
+
+        与文本窗口同一条纪律：等待期间如果别的回合接管了这个会话（又发了一条、
+        附件折进来），这里就让位，不重复回答。
+        """
+
+        await asyncio.sleep(beat_s)
+        try:
+            await self.flush_deferred(conversation_id=conversation_id)
+        except Exception:  # noqa: BLE001 - 一拍失败仍留在队列里，下一轮补投
+            logger.warning("dawdle beat delivery failed", exc_info=True)
 
     async def flush_deferred(self, *, conversation_id: str | None = None) -> list[dict[str, Any]]:
         """Deliver parked messages once she is around to answer (deferred reply).
@@ -758,7 +802,7 @@ class RunController:
                 try:
                     started = await self._send(
                         conversation_id=cid,
-                        text=_deferred_prompt_text(batch),
+                        text=str(batch[-1].get("content") or ""),
                         nickname=None,
                         offline=None,
                         deferred_batch=batch,
@@ -1112,7 +1156,12 @@ class RunController:
         speak: bool = True,
         turn_origin: str | None = None,
         memory_scope: str = "private",
+        speaker_id: str = "",
+        speaker_name: str = "",
     ) -> dict[str, Any]:
+        # 只有主人自己的私聊会写主人的证据、关系、情绪、经历与意图。群聊（含
+        # @ 她）与别人私聊她，这些都不动：那些话不是主人说的。
+        owner_turn = is_owner_scope(memory_scope) and turn_origin != GROUP_CHATTER_MARKER
         content = text.strip()
         if not content and not media_assets:
             # 带附件的消息可以没有配文（只有一张图也是完整的一条消息）；
@@ -1149,7 +1198,9 @@ class RunController:
             self._text_window_s > 0
             and deferred_batch is None
             and not media_assets
-            and not memory_scope.startswith("group:")
+            # 不是主人的回合不进文本窗口：停放后的补投不带作用域，补投出来会
+            # 被当成主人的私聊（主人的昵称、记忆都会进群里的回复）。
+            and owner_turn
             and conversation_id is not None
             and conversation_id not in self._text_windows
             and self.active_run_for(conversation_id) is None
@@ -1214,9 +1265,11 @@ class RunController:
         # 带附件的消息不参与停放：停放路径只搬文本，看图描述产不出来，
         # 于是「留到稍后回答」会变成「稍后看到一条没有内容的空消息」。
         # 宁可立刻回答一张图，也不要悄悄把它变成空气。
+        # 同一条理由，不是主人的回合也不停放（迟到回复另立切片补上作用域）。
         if (
             deferred_batch is None
             and not media_assets
+            and owner_turn
             and self._companion_life is not None
             and self._pacing.holds
         ):
@@ -1309,6 +1362,15 @@ class RunController:
                             )
                         except Exception:  # noqa: BLE001 - a notice never breaks the park
                             logger.warning("busy notice skipped", exc_info=True)
+                if reason == DAWDLE_REASON:
+                    # 停一拍要自己回来。停在原地等下一次补投（30 秒一轮）在
+                    # QQ 版面上等于没有回复：一拍是几秒的延迟，不是无限期挂着。
+                    asyncio.create_task(
+                        self._deliver_after_beat(
+                            conversation_id, self._pacing.beat_s(seed)
+                        ),
+                        name=f"dawdle-beat-{conversation_id[:8]}",
+                    )
                 return {
                     "conversation_id": conversation_id,
                     "user_message_id": parked,
@@ -1322,24 +1384,34 @@ class RunController:
         if offline is None:
             offline = self._model.profile_id == "offline-v1"
 
-        # Single active run per conversation.
+        # Single active run per conversation. 新回合取消旧回合之后，旧回合里那条
+        # 已经落地、却再也没人回答的用户消息要放回停放队列：否则对方连发几条，
+        # 只有最后一条得到回复，中间那条静默消失。
         existing = self._by_conversation.get(conversation_id)
         if existing:
             await self.cancel(existing)
+            await self._store.reopen_user_messages(existing)
 
-        # Parked messages join this turn once she is free: the composed text
-        # is what she is asked to answer, while every row keeps its own
-        # content. Merging the texts was never the point -- composition is a
-        # prompt-shaping concern only.
+        # Parked messages join this turn once she is free, and they stay their
+        # own messages: the model reads them in history in the order they
+        # arrived and answers the newest one -- what a person sees in a chat.
+        # Folding them into one framed block put a form in front of her, and
+        # that same block was what evidence, memory, extraction and retrieval
+        # received: on 2026-11-21 every one of 20 consolidated episodes
+        # carried the frame, and a world claim matched it at 0.66 for 「哦」.
+        # ``spoken`` is the turn's real words (every message it answers);
+        # ``content`` is the newest one and stays the model-facing text.
         pending: list[dict[str, Any]] = []
-        turn_text = content
+        spoken = content
         if deferred_batch is not None:
             pending = list(deferred_batch)
-            turn_text = _deferred_prompt_text(pending)
+            spoken = "\n".join(str(row.get("content") or "") for row in pending)
         else:
             pending = await self._store.deferred_messages(conversation_id)
             if pending:
-                turn_text = _deferred_prompt_text(pending, extra_content=content)
+                spoken = "\n".join(
+                    [str(row.get("content") or "") for row in pending] + [content]
+                )
 
         # One recorder per user turn: the preparation work below is the
         # registered run.preparation stage, and the SAME recorder continues
@@ -1354,7 +1426,7 @@ class RunController:
         # tool rounds reserve their own attempts under the same turn.
         turn_key = str(uuid4())
         budget_attempt = await self._reserve_chat_request(
-            turn_key=turn_key, round_no=0, content=turn_text
+            turn_key=turn_key, round_no=0, content=spoken
         )
         try:
             with timing.measure("run.preparation"):
@@ -1367,10 +1439,13 @@ class RunController:
                 )
                 timing.attach_run_id(run_id)
                 if deferred_batch is not None:
-                    # The rows this turn answers already exist: use the first
-                    # parked message as the evidence anchor and skip the
-                    # new-row insert (delivery adds no message of its own).
-                    user_msg = deferred_batch[0]["id"]
+                    # The rows this turn answers already exist, so no new row is
+                    # inserted (delivery adds no message of its own). The anchor
+                    # is the NEWEST one: it is the message the model answers as
+                    # the turn text, so it must be the one history leaves out --
+                    # the older ones now reach the model as ordinary history
+                    # messages instead of as lines inside a frame.
+                    user_msg = deferred_batch[-1]["id"]
                 else:
                     _user_stamp: dict[str, str] = {}
                     user_msg = await self._store.insert_message(
@@ -1381,7 +1456,7 @@ class RunController:
                         run_id=run_id,
                         modality=modality,
                         media_assets=media_assets,
-                        turn_origin=turn_origin,
+                        turn_origin=_row_origin(turn_origin, memory_scope),
                         stamp=_user_stamp,
                     )
                 # Reverse mechanism (audit G-03): a turn that arrives after a
@@ -1390,7 +1465,7 @@ class RunController:
                 # messages decays once, not once per line. Best-effort: a broken
                 # read or write must never fail the turn.
                 previous = None
-                if self._relationship is not None and turn_origin != GROUP_CHATTER_MARKER:
+                if self._relationship is not None and owner_turn:
                     try:
                         previous = await self._store.previous_message_at()
                         before = _parse_iso(previous) if previous else None
@@ -1412,7 +1487,7 @@ class RunController:
                 if (
                     self._initiative_speaker is not None
                     and previous is not None
-                    and turn_origin != GROUP_CHATTER_MARKER
+                    and owner_turn
                 ):
                     try:
                         await self._initiative_speaker.maybe_speak_return(
@@ -1427,7 +1502,7 @@ class RunController:
                 # shared work raise. Trust is untouched -- time together may
                 # change how she TALKS to you, never what she is allowed to do.
                 # Best-effort, like the cooling above.
-                if self._relationship is not None and turn_origin != GROUP_CHATTER_MARKER:
+                if self._relationship is not None and owner_turn:
                     try:
                         await self._relationship.grow_familiarity(
                             now=self._clock.now()
@@ -1489,14 +1564,15 @@ class RunController:
                     },
                 )
                 # Schema-compatible raw interaction evidence (not Shared Episode).
-                # 水群回合不写原始证据：群友的话不是与用户的交互。
-                if turn_origin != GROUP_CHATTER_MARKER:
+                # 水群、群里 @ 她、别人私聊她，都不写原始证据：那些话不是与
+                # 主人的交互。
+                if owner_turn:
                     await self._store.insert_evidence(
                         conversation_id=conversation_id,
                         run_id=run_id,
                         kind="user_turn",
                         source="conversation.send",
-                        content=turn_text,
+                        content=spoken,
                     )
                 cognitive_holder: dict[str, Any] = {}
                 if self._cognition is not None:
@@ -1504,29 +1580,31 @@ class RunController:
                         await self._commit_user_turn(
                             conversation_id=conversation_id,
                             run_id=run_id,
-                            content=turn_text,
+                            content=spoken,
                             message_id=user_msg,
                             turn_origin=turn_origin,
                             memory_scope=memory_scope,
+                            speaker_id=speaker_id,
+                            speaker_name=speaker_name,
                         )
                         or {}
                     )
                 if (
                     self._activity is not None
-                    and turn_origin != GROUP_CHATTER_MARKER
+                    and owner_turn
                 ):
                     evidence_id = cognitive_holder.get("evidence_id")
                     if self._committer is not None and evidence_id:
                         await self._commit_shared_story(
                             conversation_id=conversation_id,
-                            content=turn_text,
+                            content=spoken,
                             evidence_id=evidence_id,
                         )
                     else:
                         await self._maybe_shared_story(
-                            conversation_id=conversation_id, content=turn_text
+                            conversation_id=conversation_id, content=spoken
                         )
-                if self._initiatives is not None and turn_origin != GROUP_CHATTER_MARKER:
+                if self._initiatives is not None and owner_turn:
                     # The user took the floor: defer pending proactive
                     # candidates instead of talking over them (11.5). A failed
                     # preemption must never fail the user's turn.
@@ -1538,7 +1616,7 @@ class RunController:
                         )
                 if (
                     self._step_coordinator is not None
-                    and turn_origin != GROUP_CHATTER_MARKER
+                    and owner_turn
                 ):
                     # B4.3: the same event withdraws permission for work already
                     # in flight. Bumping the epoch does not cancel the network
@@ -1572,7 +1650,8 @@ class RunController:
                 conversation_id=conversation_id,
                 assistant_msg=assistant_msg,
                 user_message_id=user_msg,
-                user_text=turn_text,
+                user_text=content,
+                turn_text=spoken,
                 nickname=nickname,
                 offline=offline,
                 turn_memory=cognitive_holder.get("turn_memory"),
@@ -1582,9 +1661,8 @@ class RunController:
                 speak=speak,
                 turn_origin=turn_origin,
                 memory_scope=memory_scope,
-                history_exclude_ids=(
-                    frozenset(row["id"] for row in pending) if pending else None
-                ),
+                speaker_id=speaker_id,
+                speaker_name=speaker_name,
             )
         )
         self._active[run_id] = ActiveRun(run_id=run_id, conversation_id=conversation_id, task=task)
@@ -1823,6 +1901,7 @@ class RunController:
         user_text: str,
         nickname: str | None,
         offline: bool,
+        turn_text: str | None = None,
         turn_memory: TurnMemoryRead | None = None,
         timing: RuntimeTimingRecorder | None = None,
         turn_key: str | None = None,
@@ -1830,7 +1909,8 @@ class RunController:
         speak: bool = True,
         turn_origin: str | None = None,
         memory_scope: str = "private",
-        history_exclude_ids: frozenset[str] | None = None,
+        speaker_id: str = "",
+        speaker_name: str = "",
     ) -> None:
         if timing is None:
             timing = RuntimeTimingRecorder(
@@ -1839,6 +1919,20 @@ class RunController:
                 model_profile=self._model.profile_id,
             )
         outcome: RuntimeTimingOutcome = "unknown"
+        # 这一回合的身份：贡献者读「这一段对话」时要按会话算，而且不能把本回合
+        # 刚写的两条消息算成「之前」。并发会话各自持自己的值。
+        from sora.runtime.turn_scope import (
+            TurnScope,
+            reset_turn_scope,
+            set_turn_scope,
+        )
+
+        scope_token = set_turn_scope(
+            TurnScope(
+                conversation_id=conversation_id,
+                message_ids=frozenset({user_message_id, assistant_msg}),
+            )
+        )
         try:
             await self._run_stream_body(
                 run_id=run_id,
@@ -1848,6 +1942,7 @@ class RunController:
                 user_text=user_text,
                 nickname=nickname,
                 offline=offline,
+                turn_text=turn_text,
                 turn_memory=turn_memory,
                 timing=timing,
                 turn_key=turn_key,
@@ -1855,7 +1950,8 @@ class RunController:
                 speak=speak,
                 turn_origin=turn_origin,
                 memory_scope=memory_scope,
-                history_exclude_ids=history_exclude_ids,
+                speaker_id=speaker_id,
+                speaker_name=speaker_name,
             )
         except asyncio.CancelledError:
             outcome = "cancelled"
@@ -1878,6 +1974,7 @@ class RunController:
                         outcome = "error"
                 except BaseException:
                     outcome = "unknown"
+            reset_turn_scope(scope_token)
             self._publish_timing_trace(timing, outcome)
 
     async def _run_stream_body(
@@ -1892,19 +1989,26 @@ class RunController:
         offline: bool,
         turn_memory: TurnMemoryRead | None,
         timing: RuntimeTimingRecorder,
+        turn_text: str | None = None,
         turn_key: str | None = None,
         media_assets: list[dict[str, Any]] | None = None,
         speak: bool = True,
         turn_origin: str | None = None,
         memory_scope: str = "private",
-        history_exclude_ids: frozenset[str] | None = None,
+        speaker_id: str = "",
+        speaker_name: str = "",
     ) -> None:
-        # 群聊回合只带公开侧上下文：昵称与私人记忆不进入群里的提示词。
-        is_group_turn = memory_scope.startswith("group:")
+        # 不是跟主人说话的回合（群聊、别人私聊她）只带公开侧上下文：主人的
+        # 昵称、主人的记忆、私有贡献者与非公开工具都不进提示词。
+        is_group_turn = is_group_scope(memory_scope)
+        public_turn = not is_owner_scope(memory_scope)
+        # 这一回合答的全部原话（可能不止一条）。它进检索、记忆注入与链接预读；
+        # 模型自己拿到的仍然是最后那一条，前面几条作为历史消息读。
+        retrieval_text = turn_text or user_text
         # Resolved first so the persona prompt carries it. This used to run in
         # _send before the task was created, which delayed the first token; here it
         # overlaps with the provider's time-to-first-token instead.
-        if self._cognition is not None and not is_group_turn:
+        if self._cognition is not None and not public_turn:
             with timing.measure("prompt.nickname"):
                 nickname = await self._cognition.prompt_nickname(nickname)
         system = assemble_system_prompt(
@@ -1919,13 +2023,21 @@ class RunController:
                 "不要解释自己是什么、怎么工作、有哪些能力；被问到就照常答，"
                 "能短一句就短一句，别把每条消息都当成需要报备的请求。"
             )
+        elif public_turn:
+            shown = _safe_display_name(speaker_name)
+            who = f"「{shown}」" if shown else "一位网友"
+            system += (
+                f"\n私聊补充：现在私聊你的是 QQ 上的{who}，不是平时在这台电脑前"
+                "陪你的那个人。当普通朋友聊就行；那个人的事、你们俩之间的事都不要提，"
+                "对方问起就说不方便讲。不要解释自己是什么、怎么工作。"
+            )
         with timing.measure("prompt.source_assembly"):
             prompt_items = await self._collect_prompt_context_items(
                 user_text,
                 timing=timing,
-                audience_scope="public" if is_group_turn else None,
+                audience_scope="public" if public_turn else None,
             )
-        if nickname and not is_group_turn:
+        if nickname and not public_turn:
             prompt_items.append(
                 ContextItem(
                     item_id="human.nickname",
@@ -1943,9 +2055,9 @@ class RunController:
         context_items = list(preselected.items)
         context_candidates: dict[str, Any] | None = None
         trace_id: str | None = None
-        if self._cognition is not None and not is_group_turn:
+        if self._cognition is not None and not public_turn:
             context_candidates, trace_id = await self._build_memory_context(
-                user_text=user_text,
+                user_text=retrieval_text,
                 turn_memory=turn_memory,
                 timing=timing,
                 preselected=preselected,
@@ -1954,9 +2066,18 @@ class RunController:
                 user_message_id=user_message_id,
             )
         await self._inject_provider_memory(
-            context_items, user_text, memory_scope=memory_scope
+            context_items,
+            retrieval_text,
+            memory_scope=memory_scope,
+            speaker_id=speaker_id,
+            speaker_name=speaker_name,
         )
-        tool_defs = await self._tool_context(context_items)
+        tool_defs = await self._tool_context(
+            context_items,
+            user_text=retrieval_text,
+            run_id=run_id,
+            public=public_turn,
+        )
         with timing.measure("context.selection"):
             prompt_context = self._context_builder.build(preselected.base, context_items)
         # An item eliminated before retrieval never reaches this second build; folding
@@ -2003,10 +2124,10 @@ class RunController:
         # this is the wire bound.
         from sora.runtime.history_view import build_history_view
 
-        # Deferred delivery: the parked rows were folded into ``user_text``
-        # (frame + timestamped lines), so they must not also appear as bare
-        # history messages -- the model would read every one of them twice.
-        excluded_ids = {assistant_msg, user_message_id} | set(history_exclude_ids or ())
+        # The turn's own two rows are the last exchange, appended below as
+        # ``user_text`` and the streaming assistant row; every parked message
+        # the turn answers stays in history as the ordinary message it is.
+        excluded_ids = {assistant_msg, user_message_id}
         history_view = build_history_view(
             [
                 m
@@ -2257,7 +2378,8 @@ class RunController:
                         burst["buffer"] = burst["buffer"][cut:]
                         await _emit_bubble_text(head)
                     return
-                head = burst["buffer"][: match.start()]
+                # 气泡内容不带结尾空行：标记前的换行属于断点，不属于她的话。
+                head = burst["buffer"][: match.start()].rstrip()
                 long_pause = match.group(1) == _BURST_LONG_MARK
                 burst["buffer"] = burst["buffer"][match.end() :]
                 if head:
@@ -2493,11 +2615,20 @@ class RunController:
                 waiting_approval = False
                 executed: list[dict[str, Any]] = []
                 for tc in round_tool_calls:
-                    res = await self._tools.propose(
-                        name=str(tc.get("name", "")),
-                        args=tc.get("arguments") or {},
-                        run_id=run_id,
-                    )
+                    tool_name = str(tc.get("name", ""))
+                    if public_turn and tool_name not in PUBLIC_TURN_TOOLS:
+                        # 这一轮只给了公开工具；模型点名别的工具也不执行。
+                        res = {
+                            "state": "failed",
+                            "result": None,
+                            "error": "tool_not_available_in_this_chat",
+                        }
+                    else:
+                        res = await self._tools.propose(
+                            name=tool_name,
+                            args=tc.get("arguments") or {},
+                            run_id=run_id,
+                        )
                     call_id = str(tc.get("id") or tc.get("name"))
                     if res.get("requires_approval"):
                         waiting_approval = True
@@ -2515,7 +2646,12 @@ class RunController:
                             }
                         )
 
-                if executed and self._committer is not None and self._cognition is not None:
+                if (
+                    executed
+                    and not public_turn
+                    and self._committer is not None
+                    and self._cognition is not None
+                ):
                     # Tool results enter the cognitive ledger as evidence and the
                     # emotion owner commits its appraisal in the same transaction.
                     await self._commit_tool_results(
@@ -2619,10 +2755,12 @@ class RunController:
                     modality=ledger_modality,
                     media_assets=ledger_assets,
                     produced_by=self._model.profile_id,
-                    turn_origin=turn_origin,
+                    turn_origin=_row_origin(turn_origin, memory_scope),
                     # Evidence is what she said; edge whitespace is transport
                     # noise, not content (P-124).
                     evidence_content=(assembled.strip() if burst["splits"] else None),
+                    # 不是主人的回合：消息行留给那段会话自己的历史，证据不进主人的台账。
+                    **({"record_evidence": False} if public_turn else {}),
                 )
                 terminal_delta: dict[str, Any] = {
                     "run_id": run_id,
@@ -2670,7 +2808,7 @@ class RunController:
                 # (shared-culture §4: it takes both sides), and the count is
                 # what the card shows. Best-effort: a failed count never
                 # fails a turn.
-                if self._culture is not None:
+                if self._culture is not None and not public_turn:
                     try:
                         used = await self._culture.note_use(text_in=final_text, by_her=True)
                         for meme in used:
@@ -2757,6 +2895,8 @@ class RunController:
         user_text: str,
         *,
         memory_scope: str = "private",
+        speaker_id: str = "",
+        speaker_name: str = "",
     ) -> None:
         if self._memory is None or not self._memory_inject:
             return
@@ -2764,27 +2904,33 @@ class RunController:
         from sora.memory.contract import MemoryQuery
         from sora.memory.scope import AccessContext
 
-        is_group = memory_scope.startswith("group:")
-        speaker_name = ""
+        is_group = is_group_scope(memory_scope)
+        is_person = is_person_scope(memory_scope)
+        # 场景决定看得见什么：群只看本群与公开知识；别人私聊她只看这个人自己的
+        # 记忆与公开知识；只有主人的私聊（private）看得到主人的记忆。
+        scene = "group" if is_group else "person" if is_person else "private"
+        speaker = speaker_name.strip()[:64]
         query_text = user_text
         if is_group:
             prefix, separator, body = user_text.partition("：")
             if separator and body.strip():
-                speaker_name = prefix.strip()[:64]
+                speaker = speaker or prefix.strip()[:64]
                 query_text = body.strip()
+        # 认人用稳定账号；旧条目只有名字，没有账号时退回名字。
+        speaker_entity = speaker_id.strip() or speaker
         try:
             access = AccessContext(
-                scene="group" if is_group else "private",
-                participants=(memory_scope,) if is_group else (),
+                scene=scene,
+                participants=(memory_scope,) if (is_group or is_person) else (),
             )
             hits: list[Any] = []
-            if is_group and speaker_name:
+            if is_group and speaker_entity:
                 own_result = await self._memory.recall(
                     MemoryQuery(
                         text=query_text,
                         scope=memory_scope,
                         budget=3,
-                        entities=(speaker_name,),
+                        entities=(speaker_entity,),
                         access=access,
                     )
                 )
@@ -2792,7 +2938,7 @@ class RunController:
             provider_result = await self._memory.recall(
                 MemoryQuery(
                     text=query_text,
-                    scope=memory_scope if is_group else "private",
+                    scope=memory_scope if (is_group or is_person) else "private",
                     budget=4,
                     access=access,
                 )
@@ -2808,7 +2954,7 @@ class RunController:
                     text=query_text,
                     scope="world",
                     budget=4,
-                    access=AccessContext(scene="group" if is_group else "private"),
+                    access=AccessContext(scene=scene),
                 )
             )
             from sora.config import memory_min_confidence as _min_confidence
@@ -2852,6 +2998,14 @@ class RunController:
         except Exception:
             logger.warning("memory provider injection failed", exc_info=True)
 
+    async def _search_active_with_diagnosis(
+        self, query: str, **kwargs: object
+    ) -> tuple[list[Any], str | None, RetrievalDiagnosis | None]:
+        """Read selected facts, trace id and diagnosis through one entry."""
+
+        result = await self._cognition.search_active_with_diagnosis(query, **kwargs)
+        return list(result.selected), result.trace_id, result.diagnosis
+
     async def _build_memory_context(
         self,
         *,
@@ -2890,6 +3044,22 @@ class RunController:
                 and vector_mode in {"", "disabled"}
                 and turn_memory.query == user_text
             )
+            diagnosis: RetrievalDiagnosis | None = None
+            retry_interpreted_as: str | None = None
+
+            def retrieval_kwargs(
+                intent: QueryIntent, rewrite_text: str | None
+            ) -> dict[str, object]:
+                kwargs: dict[str, object] = {"limit": 5}
+                if rewrite_text is not None:
+                    kwargs["interpreted_as"] = rewrite_text
+                if intent.answerability == "candidate":
+                    if intent.object_hint is not None:
+                        kwargs["object_hint"] = intent.object_hint
+                    if intent.object_scope is not None:
+                        kwargs["object_scope"] = intent.object_scope
+                return kwargs
+
             if query_intent.answerability == "abstain":
                 # A typed abstain is a hard policy boundary: do not let
                 # lexical fallback or a stale turn-memory read answer a
@@ -2900,20 +3070,55 @@ class RunController:
                 with timing.measure("retrieval.reuse"):
                     retrieved = list(turn_memory.retrieved)
                     trace_id = turn_memory.trace_id
+                    diagnosis = turn_memory.diagnosis
             else:
                 with timing.measure("retrieval.lexical"):
-                    retrieval_kwargs: dict[str, object] = {"limit": 5}
-                    if interpreted_as is not None:
-                        retrieval_kwargs["interpreted_as"] = interpreted_as
-                    if query_intent.answerability == "candidate":
-                        if query_intent.object_hint is not None:
-                            retrieval_kwargs["object_hint"] = query_intent.object_hint
-                        if query_intent.object_scope is not None:
-                            retrieval_kwargs["object_scope"] = query_intent.object_scope
-                    retrieved, trace_id = await self._cognition.search_active_with_trace(
+                    retrieved, trace_id, diagnosis = await self._search_active_with_diagnosis(
                         user_text,
-                        **retrieval_kwargs,
+                        **retrieval_kwargs(query_intent, interpreted_as),
                     )
+            # A rule reading that cannot fill its slot opens one semantic
+            # retry. A complete scope (color) never retries, so its filter
+            # cannot be bypassed by the prototype channel.
+            if (
+                query_intent.answerability != "abstain"
+                and not retrieved
+                and diagnosis is not None
+                and diagnosis.predicate_only
+                and (
+                    diagnosis.object_scope is None
+                    or not is_object_scope_complete(diagnosis.object_scope)
+                )
+                and interpreted_as is None
+            ):
+                with timing.measure("retrieval.rewrite"):
+                    retry_intent = await self._rewrite_query(
+                        user_text,
+                        vector_mode,
+                        allow_when_lexical_empty=True,
+                    )
+                if (
+                    retry_intent is not None
+                    and retry_intent.answerability != "abstain"
+                ):
+                    retry_as = retry_intent.retrieval_query()
+                    retry_interpreted_as = retry_as
+                    with timing.measure("retrieval.lexical"):
+                        (
+                            retry_selected,
+                            retry_trace_id,
+                            retry_diagnosis,
+                        ) = await self._search_active_with_diagnosis(
+                            user_text,
+                            **retrieval_kwargs(retry_intent, retry_as),
+                        )
+                    if retry_selected:
+                        query_intent = retry_intent
+                        interpreted_as = retry_as
+                        policy_text = retry_as or user_text
+                        trace_id = retry_trace_id
+                        retrieved = list(retry_selected)
+                        diagnosis = retry_diagnosis
             vector_ids: list[str] = []
             vector_hits: list[dict[str, object]] = []
             lexical_ids = [item.id for item in retrieved]
@@ -2940,7 +3145,10 @@ class RunController:
                         try:
                             query_vector = finite_embedding_vector(
                                 await self._embedding.embed(
-                                    encode_query_for_embedding(policy_text)
+                                    encode_query_for_embedding(
+                                        user_text,
+                                        predicate=query_intent.predicate,
+                                    )
                                 )
                             )
                         except Exception:
@@ -3000,7 +3208,12 @@ class RunController:
                 "vector_scope": vector_scope.as_trace(),
                 "interpreted_as": interpreted_as,
                 "query_intent": query_intent.as_trace(),
+                "diagnosis": (
+                    diagnosis.as_trace() if diagnosis is not None else None
+                ),
             }
+            if retry_interpreted_as is not None:
+                context_candidates["retry_interpreted_as"] = retry_interpreted_as
             found_eps: list[dict[str, Any]] = []
             with timing.measure("context.auxiliary"):
                 if self._entities is not None:
@@ -3134,7 +3347,7 @@ class RunController:
                         )
 
                 def _render_fact(
-                    assertion: Any, gap: str | None, quote: str | None
+                    assertion: Any, gap: GranularityGap | None, quote: str | None
                 ) -> str:
                     # P0-3: a superseded fact travels with its successor's
                     # display form, so a time question is answerable in place.
@@ -3287,14 +3500,34 @@ class RunController:
                 # baseline is presence-guaranteed, not relevance-gated:
                 # boundaries stay in prompt even when the query abstains.
                 await self._append_baseline_facts(context_items)
+                if diagnosis is None:
+                    abstain_content = (
+                        "若用户询问你没有可靠证据的事实，明确说不知道或请求确认，"
+                        "不要编造。"
+                    )
+                elif diagnosis.predicate is None:
+                    abstain_content = (
+                        "先向用户确认在问哪一类记忆，不要凭相似内容猜测。"
+                    )
+                elif diagnosis.predicate_row_count == 0:
+                    abstain_content = (
+                        "这类记忆没有记录，明确说没记过，不要编造，也不要反问。"
+                    )
+                elif diagnosis.answerable_row_count == 0:
+                    abstain_content = (
+                        "这条记忆有记录，但问句没有被读成可答的槽位；"
+                        "先向用户确认在问哪一类记忆，不要凭相似内容猜测，"
+                        "也不要说没有记录。"
+                    )
+                else:
+                    abstain_content = (
+                        "这类记忆没有记录，明确说没记过，不要编造，也不要反问。"
+                    )
                 context_items.append(
                     ContextItem(
                         item_id="response.abstain",
                         kind="response_policy",
-                        content=(
-                            "若用户询问你没有可靠证据的事实，明确说不知道或请求确认，"
-                            "不要编造。"
-                        ),
+                        content=abstain_content,
                         source_ref="metacognition:abstain",
                         section="system",
                         instruction_class="system_rule",
@@ -3316,14 +3549,74 @@ class RunController:
                         required=True,
                     )
                 )
+            if (
+                action == "answer"
+                and diagnosis is not None
+                and diagnosis.qualifier_unverifiable
+                and retrieved
+            ):
+                context_items.append(
+                    ContextItem(
+                        item_id="response.qualifier",
+                        kind="response_policy",
+                        content="用这一组事实回答，并说明限定词没有记录。",
+                        source_ref="retrieval:qualifier",
+                        section="system",
+                        instruction_class="system_rule",
+                        priority=RESPONSE_POLICY_PRIORITY,
+                        required=True,
+                    )
+                )
         except Exception:
             logger.warning("prompt: response policy item failed", exc_info=True)
         return context_candidates, trace_id
 
+    async def _prefetch_shared_link(
+        self, user_text: str, run_id: str | None
+    ) -> str | None:
+        """这条消息里有 B 站链接时先读一遍，把结果排成可读文字。"""
+
+        if self._tools is None or not run_id:
+            return None
+        from sora.application.share_learning import extract_shared_links
+        from sora.capability.link_reader import format_link_result
+
+        links = extract_shared_links(user_text)
+        if not links:
+            return None
+        try:
+            result = await self._tools.propose(
+                name="read_link",
+                args={"url": links[0].url},
+                run_id=run_id,
+            )
+        except Exception:  # noqa: BLE001 - 预读失败时交给模型自己判断
+            logger.warning("shared link prefetch failed", exc_info=True)
+            return None
+        if result.get("state") != "succeeded":
+            return None
+        payload = (result.get("result") or {}).get("result")
+        if not isinstance(payload, dict):
+            return None
+        return format_link_result(payload)
+
     async def _tool_context(
-        self, context_items: list[ContextItem]
+        self,
+        context_items: list[ContextItem],
+        *,
+        user_text: str = "",
+        run_id: str | None = None,
+        public: bool = False,
     ) -> list[dict[str, Any]] | None:
-        """Visible tool definitions for this turn; appends the tool policy item."""
+        """Visible tool definitions for this turn; appends the tool policy item.
+
+        ``public`` is a turn that is not with the owner: only
+        ``PUBLIC_TURN_TOOLS`` stay visible, and with none left the turn has no
+        tools and no tool policy line at all.
+
+        消息里带 B 站链接时，先把链接读好再叫模型：模型是否愿意调用工具不可
+        控，读到的内容直接进上下文，回答才有依据。读取只取数据、不涉及批准。
+        """
         tool_defs: list[dict[str, Any]] | None = None
         if self._tools is not None and getattr(self._model, "supports_tools", False):
             # Capability-gated visibility lives on the runtime (it owns the
@@ -3336,6 +3629,14 @@ class RunController:
                 from sora.capability.tools import openai_tool_defs
 
                 tool_defs = openai_tool_defs()
+            if public:
+                tool_defs = [
+                    d
+                    for d in (tool_defs or ())
+                    if str(d.get("function", {}).get("name")) in PUBLIC_TURN_TOOLS
+                ]
+                if not tool_defs:
+                    return None
             context_items.append(
                 ContextItem(
                     item_id="tools.instructions",
@@ -3351,6 +3652,64 @@ class RunController:
                         required=True,
                 )
             )
+            # 这条消息带 B 站链接时点明「先读再答」。指引只在读链接的工具真的
+            # 可见时才加，否则它会指向一个用不了的入口。
+            from sora.capability.link_reader import shared_link_hint
+
+            hint = (
+                shared_link_hint(user_text)
+                if any(
+                    str(d.get("function", {}).get("name")) == "read_link"
+                    for d in (tool_defs or ())
+                )
+                else None
+            )
+            if hint:
+                prefetched = await self._prefetch_shared_link(user_text, run_id)
+                if prefetched is not None:
+                    context_items.append(
+                        ContextItem(
+                            item_id="tools.shared_link_content",
+                            kind="external_content",
+                            content=prefetched,
+                            source_ref="tools:read_link",
+                            section="tools",
+                            instruction_class="external_content",
+                            priority=TOOL_INSTRUCTIONS_PRIORITY,
+                            required=True,
+                        )
+                    )
+                    context_items.append(
+                        ContextItem(
+                            item_id="tools.shared_link",
+                            kind="tool_policy",
+                            content=(
+                                "这条消息里的 B 站视频已经读好，内容见上一条"
+                                "「B 站视频读取结果」。直接按读到的内容回答，"
+                                "先讲视频里的画面和台词，挑一个具体细节聊，不要只评价"
+                                "「甜」「好看」。评论只作背景，不要用评论代替视频内容；"
+                                "弹幕不读。不要说自己没有视频工具，也不要重复调用 read_link。"
+                            ),
+                            source_ref="tools:read_link",
+                            section="tools",
+                            instruction_class="system_rule",
+                            priority=TOOL_INSTRUCTIONS_PRIORITY,
+                            required=True,
+                        )
+                    )
+                else:
+                    context_items.append(
+                        ContextItem(
+                            item_id="tools.shared_link",
+                            kind="tool_policy",
+                            content=hint,
+                            source_ref="tools:read_link",
+                            section="tools",
+                            instruction_class="system_rule",
+                            priority=TOOL_INSTRUCTIONS_PRIORITY,
+                            required=True,
+                        )
+                    )
         return tool_defs
 
     async def _record_context_trace(
@@ -3408,6 +3767,8 @@ class RunController:
         message_id: str,
         turn_origin: str | None = None,
         memory_scope: str = "private",
+        speaker_id: str = "",
+        speaker_name: str = "",
     ) -> dict[str, Any]:
         """Unified cognitive ingest (11.2): evidence + owner proposals commit
         atomically with CAS, typed source validation and explanation traces.
@@ -3418,11 +3779,12 @@ class RunController:
         best-effort owner writes and returns an empty holder.
         """
         memory_text = content
-        speaker_name = ""
-        if memory_scope.startswith("group:"):
+        given_speaker = speaker_name.strip()[:64]
+        speaker_name = given_speaker
+        if is_group_scope(memory_scope):
             prefix, separator, body = content.partition("：")
             if separator and prefix.strip() and body.strip():
-                speaker_name = prefix.strip()[:64]
+                speaker_name = given_speaker or prefix.strip()[:64]
                 memory_text = body.strip()
         if self._memory is not None:
             from sora.memory.contract import ForgetRequest
@@ -3451,10 +3813,14 @@ class RunController:
                     else "conversation.send",
                     scope=memory_scope,
                     privacy="private",
-                    payload={"text": memory_text, "speaker": speaker_name},
+                    payload={
+                        "text": memory_text,
+                        "speaker": speaker_name,
+                        "speaker_id": speaker_id,
+                    },
                 )
             )
-        if memory_scope.startswith("group:") and speaker_name:
+        if is_group_scope(memory_scope) and speaker_name:
             recorder = getattr(self._memory, "remember_shared_event", None)
             if recorder is not None:
                 await recorder(
@@ -3496,7 +3862,12 @@ class RunController:
                         source="group_chat",
                         scope=memory_scope,
                         privacy="private",
-                        payload={"text": memory_text, "speaker": speaker_name},
+                        payload={
+                            "text": memory_text,
+                            "speaker": speaker_name,
+                            # 主语是说话的人，不是主人：认人用稳定账号。
+                            "subject": speaker_id or speaker_name or "群友",
+                        },
                     )
                 )
                 if encoded:
@@ -3519,7 +3890,31 @@ class RunController:
                             },
                             scope=memory_scope,
                             speaker_name=speaker_name,
+                            speaker_id=speaker_id,
                         )
+            return {}
+        if not is_owner_scope(memory_scope):
+            # 群里 @ 她、或者不是主人的人私聊她：这些话只按自己的作用域写进记忆库，
+            # 主语是说话的那个人。主人的证据、断言、情绪、关系、经历与意图一概
+            # 不动——以前群友一句「我叫小明」会被写成主人的名字。
+            if self._memory is not None and self._memory_write:
+                facts = await self._extractor.extract(memory_text)
+                if facts:
+                    await self._mirror_facts_to_provider(
+                        {
+                            "accepted_facts": [
+                                {
+                                    "subject": item["subject"],
+                                    "predicate": item["predicate"],
+                                    "object": item["object"],
+                                }
+                                for item in facts
+                            ]
+                        },
+                        scope=memory_scope,
+                        speaker_name=speaker_name,
+                        speaker_id=speaker_id,
+                    )
             return {}
         if self._committer is None:
             committed = await self._ingest_user_memory(
@@ -3797,11 +4192,16 @@ class RunController:
         *,
         scope: str = "private",
         speaker_name: str = "",
+        speaker_id: str = "",
     ) -> None:
         from sora.memory.contract import MemoryCandidate
 
         evidence_id = str(holder.get("evidence_id") or "")
-        group_speaker = speaker_name.strip() if scope.startswith("group:") else ""
+        # 不是主人的话：主语是说话的人。主语用稳定账号（如 onebot:12345），叙述用
+        # 对方现在的名字——改了群名片，记忆仍然认得是同一个人。
+        foreign = not is_owner_scope(scope)
+        group_speaker = speaker_name.strip() if foreign else ""
+        speaker_key = speaker_id.strip() if foreign else ""
         candidates = []
         predicate_text = {
             "likes": "喜欢",
@@ -3810,9 +4210,10 @@ class RunController:
             "has": "有",
         }
         for fact in holder.get("accepted_facts") or []:
-            subject = group_speaker or fact["subject"]
+            display = group_speaker or ("对方" if foreign else fact["subject"])
+            subject = speaker_key or display
             predicate = predicate_text.get(str(fact["predicate"]), str(fact["predicate"]))
-            narrative = f"{subject}{predicate}{fact['object']}"
+            narrative = f"{display}{predicate}{fact['object']}"
             candidates.append(
                 MemoryCandidate(
                     type="fact",
@@ -3827,7 +4228,11 @@ class RunController:
                     narrative=narrative,
                     source=evidence_id,
                     confidence=0.8,
-                    extra={"speaker": speaker_name},
+                    extra=(
+                        {"speaker": speaker_name, "speaker_id": speaker_key}
+                        if speaker_key
+                        else {"speaker": speaker_name}
+                    ),
                 )
             )
         await self._mirror_candidates_to_provider(candidates, scope=scope)
@@ -4070,12 +4475,9 @@ class RunController:
         """
         cog = self._cognition
         try:
-            search_with_trace = getattr(cog, "search_active_with_trace", None)
-            if callable(search_with_trace):
-                retrieved, trace_id = await search_with_trace(content, limit=5)
-            else:
-                retrieved = await cog.search_active(content, limit=5)
-                trace_id = None
+            retrieved, trace_id, diagnosis = await self._search_active_with_diagnosis(
+                content, limit=5
+            )
             recent = [{"role": "user", "content": content[-200:]}]
             await cog.save_working_memory(
                 conversation_id=conversation_id,
@@ -4120,6 +4522,7 @@ class RunController:
                 query=content,
                 retrieved=tuple(retrieved),
                 trace_id=trace_id,
+                diagnosis=diagnosis,
             )
         except Exception:
             logger.warning(
@@ -4198,12 +4601,18 @@ class RunController:
         return vectors
 
     async def _rewrite_query(
-        self, user_text: str, vector_mode: str
+        self,
+        user_text: str,
+        vector_mode: str,
+        *,
+        allow_when_lexical_empty: bool = False,
     ) -> QueryIntent | None:
         safety_profile = classify_query_safety(user_text)
         if safety_profile is not None:
             return QueryIntent.safety_abstain(safety_profile)
-        if not query_needs_semantic_rewrite(user_text):
+        # The flag skips only the pure rule gate on reading answerability.
+        # Safety above has already run and still wins.
+        if not allow_when_lexical_empty and not query_needs_semantic_rewrite(user_text):
             return None
         if vector_mode not in {"", "disabled"} and self._embedding is not None:
             try:
@@ -4293,6 +4702,7 @@ class RunController:
             source="provider",
             object_hint=query_object_hint(user_text),
             object_scope=infer_object_scope(user_text, predicate),
+            qualifier=query_qualifier(user_text),
         )
 
     def _report_health(self, part: str, *, error: str | None = None) -> None:
@@ -4502,12 +4912,9 @@ class RunController:
                         {"subject": a.subject, "predicate": a.predicate, "object": a.object}
                     )
             await self._index_assertions(indexed)
-            search_with_trace = getattr(cog, "search_active_with_trace", None)
-            if callable(search_with_trace):
-                retrieved, trace_id = await search_with_trace(content, limit=5)
-            else:
-                retrieved = await cog.search_active(content, limit=5)
-                trace_id = None
+            retrieved, trace_id, diagnosis = await self._search_active_with_diagnosis(
+                content, limit=5
+            )
             recent = [{"role": "user", "content": content[-200:]}]
             await cog.save_working_memory(
                 conversation_id=conversation_id,
@@ -4545,7 +4952,12 @@ class RunController:
                 },
             )
             return (
-                TurnMemoryRead(query=content, retrieved=tuple(retrieved), trace_id=trace_id),
+                TurnMemoryRead(
+                    query=content,
+                    retrieved=tuple(retrieved),
+                    trace_id=trace_id,
+                    diagnosis=diagnosis,
+                ),
                 accepted_facts,
             )
         except Exception:
@@ -4857,6 +5269,8 @@ def _memory_source_note(scope: str) -> str:
         return "公开知识"
     if scope.startswith("group:"):
         return "这个群里说过"
+    if scope.startswith("person:"):
+        return "对方之前说过"
     if scope == "self":
         return "她自己的记录"
     return ""

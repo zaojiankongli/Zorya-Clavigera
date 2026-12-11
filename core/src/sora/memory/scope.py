@@ -6,6 +6,31 @@ from datetime import datetime
 SCOPE_OWNERS: tuple[str, ...] = ("user", "her", "shared", "third_party")
 SCOPE_SUBJECTS: tuple[str, ...] = ("user", "her", "member", "third_party", "world")
 SCOPE_AUDIENCES: tuple[str, ...] = ("self", "private", "group", "public")
+
+#: 主人以外的人私聊她时的作用域前缀：``person:<平台账号>``。这个人说过的话只在
+#: 跟他本人的私聊里可见；主人的私人记忆（``private``）对他永远不可见。
+PERSON_SCOPE_PREFIX = "person:"
+GROUP_SCOPE_PREFIX = "group:"
+
+
+def is_owner_scope(scope: str) -> bool:
+    """这一回合是不是在跟主人本人说话。
+
+    只有 ``private`` 是主人：群（``group:<room>``）与别人的私聊
+    （``person:<id>``）都不能写主人的断言、情绪、关系与经历，也读不到它们。
+    """
+
+    return scope == "private"
+
+
+def is_person_scope(scope: str) -> bool:
+    return scope.startswith(PERSON_SCOPE_PREFIX) and len(scope) > len(PERSON_SCOPE_PREFIX)
+
+
+def is_group_scope(scope: str) -> bool:
+    return scope.startswith(GROUP_SCOPE_PREFIX)
+
+
 SCOPE_CONTEXTS: tuple[str, ...] = ("private", "group", "live", "solitude", "call")
 SCOPE_RELATIONS: tuple[str, ...] = ("stranger", "familiar", "close", "family")
 SCOPE_SENSITIVITY: tuple[str, ...] = ("normal", "sensitive", "taboo", "never_share")
@@ -46,7 +71,11 @@ class MemoryScope:
         if not self.audience:
             raise ValueError("audience must not be empty")
         for entry in self.audience:
-            if entry not in SCOPE_AUDIENCES and not entry.startswith("group:"):
+            if (
+                entry not in SCOPE_AUDIENCES
+                and not is_group_scope(entry)
+                and not is_person_scope(entry)
+            ):
                 raise ValueError(f"unknown audience: {entry}")
 
     def widened(self, audience: tuple[str, ...]) -> MemoryScope:
@@ -66,8 +95,16 @@ def scope_from_short(value: str) -> MemoryScope:
         return MemoryScope(audience=("public",), context="live", subject="world")
     if value == "self":
         return MemoryScope(owner="her", subject="her", audience=("self",), role="friend")
-    if value.startswith("group:"):
+    if is_group_scope(value):
         return MemoryScope(audience=(value,), context="group")
+    if is_person_scope(value):
+        # 别人私聊她：这条记忆属于那个人、关于那个人，只给那个人看。
+        return MemoryScope(
+            owner="third_party",
+            subject="third_party",
+            audience=(value,),
+            context="private",
+        )
     raise ValueError(f"unknown short scope: {value}")
 
 
@@ -145,6 +182,28 @@ class AccessEngine:
                 return AccessDecision("deny", "deny", ("inference_forbidden",))
             reasons.append("group_allowed")
             return AccessDecision("allow", "original", tuple(reasons))
+        if context.scene == "person":
+            # 主人以外的人私聊她：只看得到这个人自己的记忆与公开知识。
+            # 主人的 private / self 记忆在这里一律拒绝（默认拒绝）。
+            person_keys = [entry for entry in scope.audience if is_person_scope(entry)]
+            public_memory = "public" in scope.audience
+            if public_memory:
+                if scope.sensitivity != "normal":
+                    return AccessDecision("hint", "fuzzy", ("public_sensitive",))
+                return AccessDecision("allow", "original", ("public_allowed",))
+            if not person_keys:
+                return AccessDecision("deny", "deny", ("no_person_audience",))
+            if not context.participants or not any(
+                key in context.participants for key in person_keys
+            ):
+                return AccessDecision("deny", "deny", ("person_mismatch",))
+            if scope.inference == "forbidden":
+                return AccessDecision("deny", "deny", ("inference_forbidden",))
+            if scope.sensitivity == "sensitive":
+                return AccessDecision("redact", "summary", ("person_scene", "sensitive"))
+            if scope.sensitivity == "taboo":
+                return AccessDecision("hint", "fuzzy", ("person_scene", "taboo"))
+            return AccessDecision("allow", "original", ("person_scene",))
         if context.scene in {"live", "public"}:
             if "public" not in scope.audience:
                 return AccessDecision("deny", "deny", ("public_denied",))

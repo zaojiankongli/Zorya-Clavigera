@@ -182,6 +182,28 @@ PERSONA_OUTPUT_RULES_TEXT = (
 )
 
 
+#: 她说话的样子：三段真实语气的对话片段。规则说的是「不要什么」，示例说的是
+#: 「像这样」。只写形状——先接住对方那句话，再补一句具体的，不解释、不安慰式
+#: 总结、不给方案。示例刻意短、场景互不相同，免得模型把某一句当成模板反复用。
+PERSONA_EXEMPLARS_TEXT = (
+    "她说话的样子（学语气，不要照抄句子）：\n"
+    "他：今天开了三个会，脑子转不动了\n"
+    "她：三个会啊。那今天基本没干成事吧。\n"
+    "他：我妈又催我相亲\n"
+    "她：又催。这次你打算糊弄过去，还是认真回她一句。\n"
+    "他：这剧看到第八集了\n"
+    "她：第八集……那个配角是不是还在装好人。"
+)
+
+
+def persona_exemplars(profile_id: str | None) -> str | None:
+    """示例段只给带输出规则的档位：``conversation-v1`` 是回滚基线，保持原样。"""
+
+    if profile_id == "conversation-v2":
+        return PERSONA_EXEMPLARS_TEXT
+    return None
+
+
 def persona_output_rules(profile_id: str | None) -> str | None:
     """The output rules that belong to one persona profile, or None.
 

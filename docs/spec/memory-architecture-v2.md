@@ -1,14 +1,14 @@
 ---
 feature: memory-architecture
 status: current-implementation
-updated: 2026-11-18
+updated: 2026-11-22
 ---
 
 # 早空记忆系统 v2（当前实现）
 
 ## 1. 适用范围
 
-本文描述当前代码中的记忆系统。默认 provider 是 independent；native 保留为对照实现与回退路径。
+本文描述当前代码中的记忆系统。实现只有一套：independent。
 
 权威层级：产品行为看 `desktop-companion-revival.md`，架构约定看 `companion-architecture-v2.md`，阶段与交付状态看 `sora-overall-plan.md`。本文是记忆专题的当前实现说明。
 
@@ -21,13 +21,14 @@ core/src/sora/memory/
   policy.py              八条策略规则与 access-v1 版本
   invariants.py          八条不变量校验器
   graphs.py              归属、知情、关系、传播四张图
-  transfer.py            provider 之间的导出与导入
+  transfer.py            独立库的导出与导入
   runtime.py             provider 工厂
-  providers/native/      投影现有表（assertions、episodes、memory_scope_map）
   providers/independent/ 事件日志、统一对象、冲突、巩固、向量检索
 ```
 
 `memory` 属于 L2；只能向同层或更低层 import。`tests/test_architecture_layers.py` 检查。
+
+谓词、问句原型、语义种子与语言资源（情绪词、时间词）的唯一声明点是 `core/src/sora/cognition/vocabulary.py`。`cognition/retrieval.py` 的谓词标签与原型表、`cognition/predicates.py` 的单值表与动词短语表、`cognition/extractors.py` 的语义种子、`cognition/query_intent.py` 与 `memory/encode.py` 与 `memory/salience.py` 与 `presence/group_chatter.py` 的语言线索都是它的派生视图，数据不复制。新增一个关系或一份语言资源只改这一处；`tests/test_vocabulary_registry.py` 逐项核对派生视图与声明相等，`predicate_spec()` 与 `language_terms()` 在未声明时就地抛错。
 
 ## 3. 契约
 
@@ -39,7 +40,7 @@ core/src/sora/memory/
 
 ## 4. Provider
 
-### 4.1 independent（默认）
+### 4.1 independent（唯一实现）
 
 - 独立数据库 `%LOCALAPPDATA%\Sora\data\memory-independent.db`。
 - 表：`memory_events`、`memory_items`、`memory_versions`、`memory_embeddings`、`memory_traces`、`memory_quality`。
@@ -47,15 +48,9 @@ core/src/sora/memory/
 - 检索先按作用域与隐私过滤，再按字面包含或中文 bigram 回退匹配，最后按余弦相似度重排。
 - 衰减按类型半衰期与保留期归档；批量更新。
 
-### 4.2 native（对照与回退）
+### 4.2 选择
 
-- 使用 `state.db` 的 `assertions`、`episodes` 与 `memory_scope_map`。
-- 支持事实、关系、计划、自我、情绪、技能与情节。
-- 衰减按保留期归档。
-
-### 4.3 选择
-
-`SORA_MEMORY_PROVIDER=native|independent`，默认 `independent`。工厂在 `memory/runtime.py`。
+工厂在 `memory/runtime.py`，只接受 `independent`。
 
 ## 5. 十维作用域
 
@@ -65,12 +60,12 @@ core/src/sora/memory/
 
 `AccessEngine.decide` 返回 allow、redact、hint、deny、ignorance 之一；`Projection` 渲染原文、概括、模糊、暗示、否认或空视图。
 
-`memory_scope_map` 在 native 侧保存十列；independent 侧保存在 `memory_items.extra.scope_tags`。
+十维标签保存在 `memory_items.extra.scope_tags`
 
 ## 6. 写入管线
 
-1. 回合证据写入 `evidence_events`（native）或 `memory_events`（independent）。
-2. 提取器给出候选事实；`RunController` 在 independent 模式下把事实镜像到当前 provider。
+1. 回合证据写入 `memory_events`。写进去的是这一回合答的原话（`spoken`），逐条换行连接；提示词为停放消息拼的框架不进证据，也不进记忆。
+2. 提取器给出候选事实；`RunController` 把事实镜像到当前 provider。
 3. provider 执行冲突判定并写入对象与版本。
 4. `consolidate` 把未巩固事件聚成情节；`decay` 到期归档。
 
@@ -78,14 +73,24 @@ core/src/sora/memory/
 
 1. 构造 `MemoryQuery`，可带 `access` 与时间窗。
 2. provider 过滤状态、作用域与隐私。
-3. 文本匹配：字面包含优先，中文用 bigram 回退。
-4. 向量：已配置 embedding 时计算查询向量，按余弦相似度重排；最低阈值 0.3。
+3. 文本匹配：字面包含优先，中文用 `sora.memory.text.bigram_overlap` 对原文回退。字面证据是成为候选的唯一条件。
+   写入时按谓词分档：只有既在检索词表 `_PREDICATE_EMBED` 里、又不在 `MULTI_VALUED_PREDICATES` 里的谓词（`lives_in`、`name`、`works_as` 等）按单值槽位处理，按 `subject + predicate` 找前一条，换值即让旧条目退场；其余一律按 `subject + predicate + object` 判断。
+4. 排序：`score = 相关性 × (0.6 + 0.4 × 强度) × (0.5 + 0.5 × 置信度) × (0.5 + 0.5 × 新鲜度)`。相关性为 0 的条目不是候选；强度与新鲜度只在相关条目之间排序。
+5. 向量：已配置 embedding 时计算查询向量，只在字面候选之间做次序微调（`score += 0.02 × 余弦`）。当前 provider 的余弦对任意中文都在 0.43 到 0.47，不能当门槛；语义召回要等相似度分布量出来之后再谈。
 5. `AccessEngine` 判定；deny 与 ignorance 跳过，redact、hint、fuzzy 用投影。
 6. 按 budget 截断并写检索痕迹。
 
+### 7.1 认知断言检索（CognitionStore）
+
+- `core/src/sora/cognition/object_scope.py` 的每个对象域由声明方给出成员标记表是否完整（`MarkerObjectScope.complete`，默认 `False`）。声明不完整时该对象域只参与排序与提示，不删除事实；声明完整时同时作为事实资格与向量召回的对象过滤条件。查询未知对象域时 `ObjectScopeRegistry.is_complete` 就地抛出 `ValueError`。
+- 检索准入分两类：主体、谓词、对象等式、状态与时间窗属于强制判定；类别范围（未声明完整时）、粒度与限定词属于排序或附注。任何无法完整核对的对象分类结果不得删除事实。
+- `RetrievalDiagnosis.predicate_row_count` 统计候选池中与读法同主体、同谓词的行数；`answerable_row_count` 统计该读法自身接受的行数。`predicate is None`，或 `predicate_row_count > 0` 且 `answerable_row_count == 0` 时，回应策略要求先向用户澄清；`predicate_row_count == 0` 时才说明这类记忆没有记录。
+- 语义通道只在规则读法不能形成可答槽位时打开（`reading_can_answer`）；一次检索最多重试一次；完整对象域不重试，安全拒答不重试。`allow_when_lexical_empty` 只跳过读法可答性判定，安全判定仍然先执行。
+- 查询编码保留谓词标签、时效词与问句原文（`QUERY_EMBED_TEXT_VERSION = "query-words-v1"`）；事实编码不变，已有事实向量无需重建；余弦只参与排序，回答资格由谓词、对象与对象域规则判定。
+
 ## 8. 运行时接入
 
-- `CoreContext.memory` 保存当前 provider；`app.py` 按 `SORA_MEMORY_PROVIDER` 构造并 `open()`。
+- `CoreContext.memory` 保存当前 provider；`app.py` 构造唯一实现 `independent` 并 `open()`。
 - `RunController` 的 `memory_inject` 把召回结果追加到提示词，`memory_write` 把回合事实镜像到 provider。
 - 生活循环的 `memory_maintenance` 生产者注册三个幂等作业：`memory.decay`（六小时，归档到期记忆并清理过期短期条目）、`memory.consolidate`（一小时，全部作用域）、`memory.maintain`（一小时，重试短期缓冲里未写入的候选、处理遗忘队列、巩固有排队事件的作用域）。
 - IPC：`memory.provider_status`、`memory.search`、`memory.import`、`memory.forget` 都按当前 provider 分流。
@@ -98,7 +103,7 @@ core/src/sora/memory/
 
 ## 10. 治理
 
-- 四张图：`memory/graphs.py` 的 `build_native_graphs` 与 `build_independent_graphs`。
+- 四张图：`memory/graphs.py` 的 `build_independent_graphs`。
 - 八条不变量：`memory/invariants.py`。
 - 策略版本：`memory/policy.py` 的 `access-v1`。
 - 场景矩阵：`evals/memory_scope_matrix.py` 与 `evals/memory_scope_matrix_runtime.py`。

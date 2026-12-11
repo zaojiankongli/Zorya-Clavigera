@@ -24,6 +24,18 @@ Channel = Literal["qq", "wechat", "custom", "onebot"]
 
 #: 水群回合的来源标记：只影响记忆写入、提示词与关系副作用，不改会话历史。
 GROUP_CHATTER_MARKER = "group-chatter"
+#: 群里没叫到她、她也没接话的一句：只进群会话的历史，她下次被叫到时看得见前面
+#: 在聊什么。不开回合、不写任何记忆，也不算主人说过话。
+GROUP_OBSERVED_MARKER = "group-observed"
+#: 群里叫到她（@、唤醒词、回复她的消息）的那一轮。
+GROUP_TURN_MARKER = "group-turn"
+#: 别人（不是主人）私聊她的那一轮。
+PERSON_TURN_MARKER = "person-turn"
+#: 这些来源的消息行不是主人说的：主人的作息、缺席、关系轮数都不读它们。
+#: 主人自己的消息行 turn_origin 为 NULL。
+NOT_OWNER_ORIGINS: frozenset[str] = frozenset(
+    {GROUP_CHATTER_MARKER, GROUP_OBSERVED_MARKER, GROUP_TURN_MARKER, PERSON_TURN_MARKER}
+)
 Identifier = Annotated[str, Field(min_length=1, max_length=128)]
 MAX_TEXT_CHARS = 4096
 MAX_BODY_BYTES = 32768
@@ -244,6 +256,11 @@ class OneBotConfig:
     account_id: str = "onebot"
     #: 空表示接受这条已鉴权连接上的所有发送者；连接本身由 token 把关。
     allowed_senders: tuple[str, ...] = ()
+    #: 主人的 QQ 号。只有这些号的私聊算「跟主人说话」：写主人的记忆、用主人的
+    #: 称呼、收主动开口。别人私聊她走 ``person:onebot:<QQ号>`` 作用域，当普通
+    #: 朋友单独记忆。空表示没配置：为了不改变已有部署，所有私聊仍按主人处理，
+    #: 读数里 ``owner_configured`` 为假，设置页提示去填。
+    owner_ids: tuple[str, ...] = ()
     #: 群聊总开关：关掉后群里任何消息（含 @ 她）都不进入对话；默认开。
     group_enabled: bool = True
     #: 群聊白名单：非空时只处理这些群号，其余群的任何事件都不进入 Core。
@@ -303,6 +320,15 @@ class OneBotConfig:
         for sender in senders:
             if not _qq_valid_text(sender, limit=128):
                 return cls(enabled=True, error="invalid_allowlist")
+        owners = tuple(
+            part.strip()
+            for part in pick("SORA_ONEBOT_OWNER_ID").split(",")
+            if part.strip()
+        )
+        for owner in owners:
+            # 写错的主人号不能静默变成「没配置」：那会把所有私聊都当主人。
+            if not owner.isdigit() or not _qq_valid_text(owner, limit=128):
+                return cls(enabled=True, error="invalid_owner_id")
         # 默认开的开关只有落到显式假值才关：漏键、空串、写错的拼写都保持默认。
         # 反过来判（不在 truthy 集合即关）会把一个错字读成「关掉这道过滤」，群里的
         # 每一条消息都进入对话、进台账，而用户在设置页看到的仍是「开」。
@@ -362,6 +388,7 @@ class OneBotConfig:
             token=token,
             account_id=account_id,
             allowed_senders=senders,
+            owner_ids=owners,
             group_enabled=group_enabled,
             group_allowlist=allowlist,
             group_require_at=group_require_at,

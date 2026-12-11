@@ -222,6 +222,40 @@ async def test_free_message_may_take_a_beat(rig, events) -> None:
     assert delivered[0]["user_message_id"] == parked["user_message_id"]
 
 
+async def test_a_dawdle_beat_comes_back_on_its_own(rig, events) -> None:
+    """停一拍要自己回来：停在原地等 30 秒补投，在 QQ 版面上等于没回复。"""
+
+    conversations, life, engine = rig
+    _, emit = events
+    runs = RunController(
+        conversations,
+        OfflineModel(),
+        emit=emit,
+        companion_life=life,
+        pacing=ReplyPacing(dawdle=1.0),
+    )
+
+    parked = await runs.send(conversation_id=None, text="早")
+    assert parked["deferred"] is True
+    assert parked["reason"] == DAWDLE_REASON
+    # 一拍是几秒，不是无限期：先确认时长落在范围内。
+    beat = runs._pacing.beat_s(f"{parked['conversation_id']}|早")
+    assert 1.0 <= beat <= 4.0
+
+    # 不调用补投：等这一拍自己过去，消息应当被接回来并答完。
+    deadline = asyncio.get_running_loop().time() + 8.0
+    while asyncio.get_running_loop().time() < deadline:
+        rows = await _rows(engine)
+        if len(rows) == 2 and rows[1][1] == COMPLETE:
+            break
+        await asyncio.sleep(0.1)
+    rows = await _rows(engine)
+    assert [(role, status) for role, status, _ in rows] == [
+        ("user", COMPLETE),
+        ("assistant", COMPLETE),
+    ]
+
+
 async def test_peek_never_opens_the_off_hours_boundary(rig, events) -> None:
     conversations, life, _ = rig
     _, emit = events

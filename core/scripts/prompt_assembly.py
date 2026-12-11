@@ -164,9 +164,9 @@ async def main() -> int:
             "relationship.prompt_snippet": lambda: relationship.prompt_snippet(),
             "committer.snapshot": lambda: committer.snapshot(),
             "prompt_nickname": lambda: cog.prompt_nickname(None),
-            "reflection.list_active": lambda: reflection.list_active(limit=3),
+            "reflection.list_active": lambda: reflection.list_active(limit=8),
             "care.list_preferences": lambda: care.list_preferences(for_model=True),
-            "episodes.list_open": lambda: episodes.list_open(limit=2),
+            "episodes.list_open": lambda: episodes.list_open(limit=5),
             "recent_tool_evidence": lambda: store.recent_tool_evidence(4),
         }
 

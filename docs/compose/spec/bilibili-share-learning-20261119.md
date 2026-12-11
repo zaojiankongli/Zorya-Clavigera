@@ -23,8 +23,10 @@
   desc、cid、pages；多 P 链接按查询参数 p 选择对应 cid。
 - 剧集：GET https://api.bilibili.com/x/pgc/view/web/season?ep_id=...，取
   season_title 与该集的 cid、aid、bvid。
-- 字幕：GET https://api.bilibili.com/x/player/v2，取 subtitles 里中文条目并下载
-  subtitle_url；没有字幕时进入 ASR 路径。
+- 字幕：GET https://api.bilibili.com/x/player/wbi/v2（带 wbi 签名的 w_rid），取
+  subtitles 里中文条目并下载 subtitle_url；没有字幕时进入 ASR 路径。未签名的
+  /x/player/v2 对部分视频会返回别的视频的字幕（同一条视频每次取到不同内容），
+  签名接口才稳定返回本条视频的字幕。
 - 音频：GET https://api.bilibili.com/x/player/playurl（fnval=16），取 DASH 音频
   流中码率最低的一条，带视频页 Referer 下载；上限 25 MB，超过按 audio_too_large
   跳过。
@@ -91,7 +93,8 @@ ShareLearningService.ensure_schema 共用。
 
 ## 7. Verification
 
-- uv run pytest ../tests/test_share_learning.py -q -o asyncio_mode=auto：20 passed。
+- uv run pytest ../tests/test_share_learning.py -q -o asyncio_mode=auto：22 passed
+  （新增字幕走 wbi 签名接口的验证）。
 - uv run pytest ../tests/test_memory_world.py ../tests/test_memory_group_injection.py
   ../tests/test_assemble_runtime_ctx_completeness.py -q -o asyncio_mode=auto：全过。
 - uv run pytest ../tests/test_ddl_single_source.py ../tests/test_adr_tables.py
@@ -103,7 +106,13 @@ ShareLearningService.ensure_schema 共用。
   ../tests/test_goal_types.py：All checks passed。
 - uv run --project core --directory core python scripts/doc_claims.py：DOC_CLAIMS_OK。
 
-## 8. 未完成与限制
+## 8. 回合内读取
+
+用户发来链接并当场问起时，读内容由工具 `read_link` 在本轮完成，不等待后台学习：
+标题、简介与字幕直接进入本轮模型输入。两者共用同一个 `BilibiliVideoSource`。
+详见 `link-reader-20261119.md`。
+
+## 9. 未完成与限制
 
 - 群里没叫她、也没被水群选中的消息不会形成回合，因此不经过本切片的登记点；
   登记点在 RunController 的回合准备阶段。

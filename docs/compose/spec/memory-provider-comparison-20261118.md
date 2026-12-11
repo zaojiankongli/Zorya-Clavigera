@@ -141,3 +141,33 @@ independent 的衰减原先逐条 UPDATE（50001 条 SQL），改为一次批量
 ## 多语言语义召回
 
 三条记忆分别为中文、英文、日文；三条对应语言的查询各自命中自己的记忆（top1 全部正确）。脚本：`evals/memory_vector_multilingual.py`。
+
+## 2026-11-21 复测
+
+脚本：`evals/memory_provider_compare.py`（在 `core/` 下 `uv run python ../evals/memory_provider_compare.py`）。
+两套 provider 跑同一份 fixture（20 条与 50 条事实）与三个行为探针；SQL 用 SQLAlchemy
+的 `before_cursor_execute` 计数，包含检索痕迹写入。
+
+| 项目 | native | independent |
+| --- | --- | --- |
+| 20 条事实，10 个查询：recall / precision / 平均命中 | 1.0 / 1.0 / 1.0 | 1.0 / 1.0 / 1.0 |
+| 50 条事实，20 个查询：recall / precision / 平均命中 | 1.0 / 1.0 / 1.0 | 1.0 / 1.0 / 1.0 |
+| 长句召回（「用户喜欢喝什么咖啡」） | 命中 | 命中 |
+| 每次召回平均 SQL 条数 | 3.0 | 4.0 |
+| 作用域隔离（群作用域查询是否带出私聊条目） | 不泄露 | 不泄露 |
+| 单值槽位换值（先「杭州」后「上海」，再查「杭州」） | 0 条（旧值退场） | 0 条（旧值退场） |
+
+两套的字面门禁现在共用 `sora.memory.text.bigram_overlap`，对原文计算中文二元组。
+
+单值槽位这一格原来是 independent 落后：`upsert_item` 按 `subject + predicate + object`
+找前一条，城市名换了之后 object 也变了，两次写入都成为新条目，`memory_conflicts` 留空。
+现在判据是检索词表 `_PREDICATE_EMBED`：只有既在词表里、又不在
+`MULTI_VALUED_PREDICATES` 里的谓词才按单值槽位处理，即按 `subject + predicate` 找
+前一条，置信度相同时把「两条并存」改判成「换值」，旧条目退场。
+多值谓词（`likes`、`has_pet` 等）两套都按追加处理；词表里没有的谓词（如世界主张的
+`claim`）同样按多值处理——它的 subject 与 predicate 全都一样，按单值会让后一条把
+前一条顶掉，一份分享的三句话只剩最后一条。这两类是各自踩过的坑，写在判据里而不是
+靠两条平行的名字表。
+
+结论：检索质量、单值槽位、作用域隔离都已打平，SQL 差一条检索痕迹；功能覆盖仍是
+independent 更宽（七类冲突、半衰期衰减、情节巩固、事件日志、十维作用域）。

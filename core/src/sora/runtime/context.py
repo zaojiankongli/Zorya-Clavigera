@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any, Literal
 
-from sora.cognition.object_scope import granularity_label
+from sora.cognition.object_scope import GranularityGap, granularity_label
 
 InstructionClass = Literal[
     "system_rule",
@@ -93,7 +93,7 @@ def render_memory_fact(
     confidence: float,
     source_evidence_id: str | None,
     recorded_at: str,
-    granularity_gap: str | None = None,
+    granularity_gap: GranularityGap | None = None,
     evidence_quote: str | None = None,
     baseline: bool = False,
     superseded_by_display: str | None = None,
@@ -107,11 +107,11 @@ def render_memory_fact(
     keeping those fields short prevents optional historical noise from evicting
     relevant facts under a bounded context profile.
 
-    ``granularity_gap`` carries the asked-for level id when the recorded object
-    does not declare that level (design: object-scope-hierarchy-design-20261009).
+    ``granularity_gap`` carries the asked level and, when the recorded object
+    declares one, the recorded level (design: memory-query-understanding-20261122).
     The fact is still rendered -- a true coarse fact is never hidden -- but the
-    ``g`` qualifier tells the model to say honestly which level was recorded
-    instead of presenting the coarse value as an answer at the asked level.
+    ``g`` qualifier tells the model to say honestly what is known: a record that
+    declares nothing is never described as having a known coarser level.
 
     ``evidence_quote`` is the source row's own wording, capped at 60 chars
     (design: evidence-citation-injection-20261010). It is an anchor for
@@ -151,8 +151,22 @@ def render_memory_fact(
         if quote:
             payload["q"] = quote
     if granularity_gap is not None:
-        label = granularity_label(granularity_gap) or granularity_gap
-        payload["g"] = f"记录粒度粗于所问：未记录到『{label}』级，如实说明，不要假装精确"
+        asked = granularity_label(granularity_gap.asked_level) or granularity_gap.asked_level
+        recorded = (
+            granularity_label(granularity_gap.recorded_level)
+            or granularity_gap.recorded_level
+            if granularity_gap.recorded_level is not None
+            else None
+        )
+        if recorded is not None:
+            payload["g"] = (
+                f"记录只到『{recorded}』级，未记录到『{asked}』级；"
+                "如实说明，不要假装精确"
+            )
+        else:
+            payload["g"] = (
+                f"未记录到『{asked}』级；记录值没有声明层级，如实说明，不要假装精确"
+            )
     if superseded_by_display:
         # P0-3: a superseded fact travels with what replaced it, so a time
         # question ("后来呢") is answerable from the fact already in context.
@@ -209,6 +223,9 @@ DEFAULT_CONTEXT_BUDGET_REGISTRY = ContextBudgetRegistry.from_specs(
     (
         ContextBudgetSpec("default", 2048),
         ContextBudgetSpec("system", 1024),
+        # 会话现场（连着几条没接、上一条隔了多久）只有一两行。单独一节，
+        # 免得它跟人格装饰抢同一份预算。
+        ContextBudgetSpec("session", 128),
         # The companion's own life is one contributor in this section. Capped so a
         # grown self-life table is dropped by its own section budget (a visible,
         # attributable reason) instead of evicting user memories through the global

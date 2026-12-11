@@ -35,6 +35,7 @@ from sora.cognition.encoding import (
 from sora.cognition.predicates import MULTI_VALUED_PREDICATES, VERB_PHRASE_PREDICATES
 from sora.cognition.retrieval import _PREDICATE_EMBED  # noqa: SLF001 - the declared inventory
 from sora.cognition.salience import extract_importance_signal
+from sora.cognition.vocabulary import PREDICATES
 from sora.ports.embedding import EmbeddingClient
 from sora.vector_math import cosine_similarity
 
@@ -64,19 +65,11 @@ SEMANTIC_MIN_MARGIN: float | None = None
 # They must not be copied out of the evaluation sentences: a seed equal to the span the
 # eval feeds it scores cosine 1.0 by construction, which is a measurement of the seed
 # list, not of the model. tests/test_extraction_seam.py fences that exactly.
+#: 语义抽取的种子词。唯一声明在 vocabulary 模块的 ``embed_seeds``；单值槽位不种种子，
+#: 因为管线拒绝用模糊片段填单值槽，种子只会是装饰。种子表与单值表的对应由
+#: tests/test_vocabulary_registry.py 与 test_extraction_seam.py 共同保证。
 _SEMANTIC_SEEDS: dict[str, tuple[str, ...]] = {
-    "likes": (
-        "夜跑", "打游戏", "看老电影", "爬山", "露营", "摄影", "手冲咖啡",
-        "弹吉他", "做饭", "逛博物馆", "骑行", "游泳", "看小说", "听音乐",
-    ),
-    "dislikes": ("加班", "挤地铁", "排队", "香菜", "太吵", "开长会", "熬夜", "二手烟"),
-    # works_as and likes_season are deliberately absent: they are single-valued slots,
-    # and the pipeline refuses to fill a single-valued slot from a fuzzy span. Seeding
-    # them would be decoration -- the group can never produce anything.
-    # test_every_seeded_predicate_can_actually_be_stored_by_the_pipeline keeps the seed
-    # table and the cardinality table from drifting apart again.
-    "sensitive_to": ("花粉", "猫毛", "尘螨", "海鲜", "酒精", "乳糖", "紫外线", "青霉素"),
-    "has_pet": ("养猫", "养狗", "一只三花", "仓鼠", "兔子", "鹦鹉", "乌龟"),
+    spec.id: spec.embed_seeds for spec in PREDICATES if spec.embed_seeds
 }
 
 

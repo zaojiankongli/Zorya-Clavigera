@@ -27,6 +27,7 @@ from sora.application.conversation import ConversationStore, MessageStatus
 from sora.ipc.handlers.conversation import conversation_send
 from sora.ports.model import ModelChunk, OfflineModel
 from sora.presence.companion_life import CompanionLifeStore
+from sora.presence.reply_pacing import ReplyPacing
 from sora.protocol import CommandType, Envelope
 from sora.runtime.runs import RunController
 from sora.store import apply_migrations, create_engine, dispose_engine
@@ -91,6 +92,51 @@ async def _rows(engine) -> list[tuple[str, str, str | None]]:
             text("SELECT role, status, run_id FROM messages ORDER BY created_at, rowid")
         )
         return [(row[0], row[1], row[2]) for row in result.all()]
+
+
+class _SilentBlocker:
+    """A turn that stays in flight and has produced nothing yet."""
+
+    profile_id = "slow"
+
+    def __init__(self) -> None:
+        self.release = asyncio.Event()
+
+    async def stream(self, *, system, history, user_text, tools=None):
+        await self.release.wait()
+        yield ModelChunk(text="答完了", done=False)
+        yield ModelChunk(text="", done=True)
+
+
+async def test_a_superseded_message_is_not_dropped(rig, events) -> None:
+    """连发两条：第一条被取消后要回到队列，由下一个回合一起答。
+
+    没有这一步，对方看到的是「发了三条，只回了最后一条」，中间那条静默消失。
+    """
+
+    conversations, life, engine = rig
+    _, emit = events
+    model = _SilentBlocker()
+    runs = RunController(
+        conversations,
+        model,
+        emit=emit,
+        companion_life=life,
+        pacing=ReplyPacing.off(),
+    )
+
+    first = await runs.send(conversation_id=None, text="今天好累啊")
+    cid = str(first["conversation_id"])
+    second = await runs.send(conversation_id=cid, text="晚上吃什么好呢")
+
+    model.release.set()
+    await _settle(runs, str(second["run_id"]))
+
+    # 第一条被取消回合丢下的消息，由第二个回合一起答：两条都挂在同一个 run 上。
+    rows = await _rows(engine)
+    answered = [row for row in rows if row[0] == "user" and row[1] == COMPLETE]
+    assert len(answered) == 2
+    assert {row[2] for row in answered} == {str(second["run_id"])}
 
 
 async def _evidence(engine) -> list[str]:
@@ -272,12 +318,13 @@ async def test_free_send_merges_the_backlog_into_one_turn(rig, events) -> None:
     assert rows[1] == ("user", COMPLETE, started["run_id"])
     assert rows[2] == ("user", COMPLETE, started["run_id"])
     assert rows[3][0] == "assistant" and rows[3][1] == COMPLETE
-    content = await _assistant_text(engine)
-    assert "第一条" in content and "第二条" in content and "我回来了" in content
-    # The evidence row is what the model saw: the composed turn text, in order.
+    # The evidence row is this turn's real words, in arrival order -- never
+    # the 「几条消息」 frame that used to be composed for the prompt.
     evidence = await _evidence(engine)
     assert len(evidence) == 1
     assert "第一条" in evidence[0] and "第二条" in evidence[0] and "我回来了" in evidence[0]
+    assert "下面几条是刚才发来的消息" not in evidence[0]
+    assert "[" not in evidence[0].split("第一条")[0]
 
 
 class _RecordingModel:
@@ -294,9 +341,9 @@ class _RecordingModel:
         yield ModelChunk(text="", done=True)
 
 
-async def test_delivered_rows_go_into_the_turn_not_the_history(rig, events) -> None:
-    """Parked rows are folded into ``user_text`` and must NOT also read as bare
-    history messages -- or the model would see each one twice."""
+async def test_every_delivered_row_reaches_the_model_exactly_once(rig, events) -> None:
+    """The parked rows read as the messages they are: all but the newest in
+    history, the newest as the turn text. Each appears once, in arrival order."""
     conversations, life, engine = rig
     out, emit = events
     model = _RecordingModel()
@@ -311,9 +358,14 @@ async def test_delivered_rows_go_into_the_turn_not_the_history(rig, events) -> N
 
     assert len(model.calls) == 1
     call = model.calls[0]
-    assert "甲条" in call["user_text"] and "乙条" in call["user_text"]
-    history_contents = [m["content"] for m in call["history"]]
-    assert "甲条" not in history_contents and "乙条" not in history_contents
+    assert call["user_text"] == "乙条"
+    assert [m["content"] for m in call["history"]] == ["甲条"]
+    # No 「几条消息」 frame in front of her: the frame used to be what memory
+    # and retrieval received as well.
+    assert all(
+        "下面几条是刚才发来的消息" not in spoken
+        for spoken in [call["user_text"], *[m["content"] for m in call["history"]]]
+    )
 
 
 async def test_flush_delivers_after_clear_and_flips_rows(rig, events) -> None:

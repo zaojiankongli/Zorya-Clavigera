@@ -603,6 +603,47 @@ async def test_vector_recall_reaches_a_paraphrase_inside_a_known_slot(
 
 
 @pytest.mark.asyncio
+async def test_vector_recall_cannot_bypass_a_complete_object_scope(
+    engine: AsyncEngine, cog: CognitionStore
+) -> None:
+    """颜色 scope 声明完整，向量通道不得用非颜色对象填充这个问题。"""
+
+    from sora.config import PROVIDER_STATUS
+
+    embedding = TableEmbedding({"咖啡": [1.0, 0.0], "蓝色": [0.8, 0.2]})
+    index = EmbeddingIndexStore(engine, cognition=cog, embedding=embedding)
+    await index.ensure_space()
+    coffee_evidence = await cog.append_evidence(content="我喜欢咖啡", source="test")
+    coffee = await cog.upsert_assertion(
+        subject="user",
+        predicate="likes",
+        object="咖啡",
+        source_evidence_id=coffee_evidence,
+    )
+    blue_evidence = await cog.append_evidence(content="我喜欢蓝色", source="test")
+    blue = await cog.upsert_assertion(
+        subject="user",
+        predicate="likes",
+        object="蓝色",
+        source_evidence_id=blue_evidence,
+    )
+    assert coffee is not None and blue is not None
+    PROVIDER_STATUS["embedding"] = "configured"
+    try:
+        await index.enqueue_from_assertions([coffee.id, blue.id])
+        await index.drain_outbox()
+        hits = await index.vector_candidate_hits(
+            "我喜欢什么颜色",
+            candidate_scope=VectorCandidateScope.active_space(),
+            query_vector=[1.0, 0.0],
+        )
+    finally:
+        PROVIDER_STATUS["embedding"] = "disabled"
+
+    assert [hit.id for hit in hits] == [blue.id]
+
+
+@pytest.mark.asyncio
 async def test_forgetting_a_source_clears_the_episode_text_and_closure(
     engine: AsyncEngine, cog: CognitionStore, episodes: EpisodeStore
 ) -> None:
