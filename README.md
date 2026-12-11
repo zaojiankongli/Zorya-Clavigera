@@ -1,148 +1,217 @@
-# Zorya Clavigera
+<div align="center">
 
-**本地优先的数字伴侣：Python 3.12 Core 负责记忆、情绪与关系，Tauri 2 + Vue 3 负责桌面表现，全部数据留在用户自己的电脑上。**
+# 🌅 Zorya Clavigera
 
-Zorya Clavigera（仓库内工程代号 Sora / 早空）要回答的问题是：一段长期关系能否在真实工程里成立。角色身份、记忆、承诺与关系状态需要跨对话、跨日期、跨重启保持一致，能够被经历改变，同时由用户掌握删除、导出与服务边界。
+*Zorya 是斯拉夫神话中守护晨昏的星，Clavigera 在拉丁语里意为「持钥者」——*
+*一把交给用户的、关于长期相处的钥匙。*
 
-未配置 Provider 时，Core 不会连接任何外部服务。Chat、TTS、ASR、Embedding、Vision、Omni 全部按配置启用，离线状态下对话、记忆与关系逻辑照常运行。
+**本地优先的数字伴侣 · 工程代号 Sora / 早空**
 
-## 核心能力
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776ab?logo=python&logoColor=white)
+![Core v0.1.1](https://img.shields.io/badge/core-v0.1.1-2f6f4f)
+![Shell v0.1.0](https://img.shields.io/badge/shell-v0.1.0-24c8db?logo=tauri&logoColor=white)
+![Vue 3](https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white)
+![SQLite](https://img.shields.io/badge/Storage-SQLite-003b57?logo=sqlite&logoColor=white)
+![Windows](https://img.shields.io/badge/Platform-Windows-0078d4?logo=windows&logoColor=white)
 
-| 能力 | 说明 |
+</div>
+
+Zorya Clavigera 是一个**完全运行在你自己电脑上的数字伴侣**。对话、记忆、情绪、关系与主动行为都存在本地数据库里；未配置任何 Provider 时，核心进程不会发起一次外部请求。Chat、TTS、ASR、Embedding、Vision、Omni 全部按配置启用，离线状态下对话与记忆逻辑照常运行。
+
+它想验证的事情只有一件：**一段长期相处的关系，能否在诚实的工程里成立**——角色能被经历改变，能记住承诺，也允许沉默、不同意和忘记细节，不用持续输出伪造「活着」。
+
+<details open>
+<summary><b>目录</b></summary>
+
+- [亮点](#亮点)
+- [架构](#架构)
+- [不可绕过的边界](#不可绕过的边界)
+- [快速开始](#快速开始)
+- [测试与门禁](#测试与门禁)
+- [设计原则](#设计原则)
+- [文档地图](#文档地图)
+- [项目状态](#项目状态)
+- [开发约定](#开发约定)
+
+</details>
+
+## 亮点
+
+| 能力 | 在项目中的位置 |
 | --- | --- |
-| 连续对话 | 持久化回合、取消与重启恢复、工具批准与结果证据；界面通过本地回环 WebSocket 接入 |
-| 事实记忆 | 观察、事实、推断与角色理解分开保存；检索经过十维 `MemoryScope` 与权限过滤，结果标注来源，遗忘留下墓碑 |
-| 独立记忆库 | 记忆写在 `memory-independent.db`，与主库 `state.db` 分离；备份与恢复需要同时覆盖两者 |
-| 主观生活 | 情绪、关系、目标、内在生活、共同活动与主动性由 Core 的状态与规则驱动；允许沉默、忘记与拒绝 |
-| 多渠道在场 | Tauri 桌面壳之外，OneBot 适配器接入 QQ 频道；群组与私聊各自维护关系与记忆作用域 |
-| 语音与形象 | MiMo TTS 与 ASR 已有端口和真实调用记录；虚拟形象通过 `AvatarRenderer` 接口替换，Core 只输出语义化的 Presentation |
-| 数据控制 | 密钥类配置以 DPAPI 当前用户加密保存；privacy 保险库使用密码派生密钥；对象仓提供加密原语 |
+| 🧠 **连续记忆** | 观察、事实、推断与角色理解分开存储；检索经过十维 `MemoryScope` 与 `AccessEngine` 过滤，结果标注来源，遗忘留下墓碑；独立库 `memory-independent.db` 与 `state.db` 分离存放 |
+| 🫂 **关系与情绪** | 情绪、关系、目标、内在生活与主动性由 Core 的状态机和规则驱动；跨日共同事件累积为 Episode，写入共同历史 |
+| 💬 **可靠回合** | 对话持久化，支持取消与重启恢复；工具调用需要批准，结果附带证据链，由统一认知提交保证跨模块状态一致 |
+| 📡 **多渠道在场** | Tauri 桌面壳提供主窗、浮窗与托盘；OneBot 适配器接入 QQ，私聊与群组各自维护关系与记忆作用域 |
+| 🎙 **语音与形象** | MiMo TTS 整段合成与 ASR 端口已有真实调用记录；形象通过 `AvatarRenderer` 接口替换，Core 只输出语义化的 Presentation |
+| 🔐 **本地与可控** | 默认零 Provider；密钥以 DPAPI 当前用户加密保存，privacy 保险库使用密码派生密钥；删除、导出、锁定、备份与实例迁移都是内置流程 |
 
 ## 架构
 
 ```mermaid
-flowchart LR
-    A[Tauri 2 桌面壳<br/>Vue 3 + TypeScript] -->|回环 WebSocket<br/>首条消息完成鉴权| B[Python Core<br/>3.12 + asyncio]
-    B --> C[领域逻辑<br/>身份 记忆 情绪 关系 主动性]
-    B --> D[(SQLite 事实库<br/>+ 对象仓)]
-    B --> E[Provider 适配器<br/>Chat TTS ASR Embedding Vision]
-    B --> F[OneBot 频道<br/>QQ 私聊与群组]
+flowchart TB
+    subgraph SH["Shell · Tauri 2 + Vue 3 + TypeScript"]
+        UI["主窗 · 浮窗 · 托盘"]
+        AV["AvatarRenderer<br/>形象渲染"]
+    end
+
+    subgraph CO["Core · Python 3.12 + asyncio"]
+        RT["回合 Runtime<br/>取消 · 恢复 · 工具批准"]
+        DM["Companion Domain<br/>身份 · 记忆 · 情绪 · 关系 · 主动性"]
+        GW["Gateway<br/>OneBot / QQ 频道"]
+    end
+
+    subgraph ST["本地数据"]
+        DB[("SQLite<br/>state.db + memory-independent.db")]
+        OB[("对象仓<br/>音频 · 图片 · 导出包")]
+    end
+
+    PV["Provider 适配器<br/>Chat · TTS · ASR · Embedding · Vision"]
+
+    UI -->|"回环 WebSocket<br/>首条消息完成鉴权"| RT
+    RT --> DM
+    GW --> DM
+    DM --> DB
+    DM --> OB
+    DM -.->|"语义 Presentation"| AV
+    DM -.->|"仅按配置启用"| PV
+
+    style SH fill:#eef2ff,stroke:#818cf8
+    style CO fill:#ecfdf5,stroke:#34d399
+    style ST fill:#fff7ed,stroke:#fb923c
+    style PV fill:#f8fafc,stroke:#94a3b8
 ```
 
-Core 内部分层，上层代码只能向同层或更低层 import，由 `tests/test_architecture_layers.py` 静态检查：
+Core 内部严格分层，上层只能 import 同层或更低层，由 `tests/test_architecture_layers.py` 静态检查（函数内延迟 import 也算，例外必须登记理由且只减不增）：
 
 ```text
-L0 config / protocol
-L1 ports / store / continuity
-L2 cognition / presence / inner / persona / gateway
-L3 capability / application
-L4 runtime
-L5 ipc
-L6 app
+L0  config / protocol
+L1  ports / store / continuity
+L2  cognition / presence / inner / persona / gateway / memory
+L3  capability / application
+L4  runtime
+L5  ipc
+L6  app
 ```
 
-几条不允许绕过的边界：
+## 不可绕过的边界
 
-- 鉴权是连接建立后的第一条 `auth` 消息；token 不进入 URL，也不写入日志。
-- 记忆、情绪与关系状态只能由 Core 持有，界面与 Provider 不得私自保存。
-- 记忆检索必须经过 `AccessEngine` 与 `Projection`，不允许跳过作用域直接读表。
-
-## 目录结构
-
-| 路径 | 内容 |
-| --- | --- |
-| `core/` | Python Core，源码在 `core/src/sora`，依赖与运行配置在 `core/pyproject.toml` |
-| `core/scripts/` | 构建、评测、e2e 与性能测量脚本 |
-| `shell/` | Tauri 2 桌面外壳与 Vue 3 界面 |
-| `packages/protocol/` | IPC schema、fixtures 与生成的 TypeScript 类型 |
-| `tests/` | pytest 测试与结构门禁 |
-| `docs/` | 产品规格、架构约定、路线图与实现切片记录 |
-| `evals/` | 记忆质量与规模评测 |
-| `installer/` | NSIS 安装器骨架 |
-| `tools/` | Live2D 模型画廊等辅助工具 |
-
-## 环境要求
-
-当前开发与打包面向 Windows，以下能力依赖 Windows 系统组件：DPAPI 密钥加密、NSIS 安装器与 PowerShell 脚本。
-
-- Python 3.12 与 [uv](https://docs.astral.sh/uv/)
-- Node.js 与 pnpm（可由 corepack 提供）
-- Rust 工具链与 Tauri 2 的平台构建依赖，仅构建桌面外壳时需要
+- **SQLite 是单机事实库**，对象仓只存字节；每张表在源码里只有一条 `CREATE TABLE`，迁移与建表共用同一个入口。
+- **鉴权是连接建立后的第一条 `auth` 消息**；token 不进 URL，也不写日志。
+- **记忆、情绪与关系状态只由 Core 持有**，界面与 Provider 不得私自保存。
+- **记忆检索必须经过 `AccessEngine` 与 `Projection`**，不允许绕过作用域与隐私级别直接读表。
+- **用户数据写在 `%LOCALAPPDATA%\Sora\`**，安装目录保持只读；独立记忆库不在 `state.db` 的迁移清单内，备份与恢复要同时覆盖两个库。
 
 ## 快速开始
 
-单独运行 Core：
+> 当前开发与打包面向 Windows：DPAPI、NSIS 与脚本链依赖 Windows 系统组件。
+> 需要 Python 3.12、[uv](https://docs.astral.sh/uv/)；Node.js 与 pnpm 可由 corepack 提供。
+
+**1. 安装 Core 依赖**
 
 ```powershell
 cd core
 uv sync --extra dev --extra vector
-uv run sora-core --host 127.0.0.1 --port 8787
 ```
 
-`uv run sora-core --help` 列出全部参数，包括数据目录、端口与实例迁移子命令。
-
-从仓库根目录启动完整桌面应用：
+**2. 启动完整桌面应用**
 
 ```powershell
+# 仓库根目录
 powershell -ExecutionPolicy Bypass -File .\run-app-current-core.ps1
 ```
 
-这个脚本会把 `SORA_CORE_CMD` 指向当前源码构建的 Core，避免桌面壳启动过期的冻结包。手动启动的方式：
+脚本会把 `SORA_CORE_CMD` 指向当前源码运行的 Core，避免误用旧的冻结包。手动方式：`cd shell; pnpm install; pnpm tauri dev`。
 
-```powershell
-cd shell
-pnpm install
-pnpm tauri dev
-```
-
-用户数据默认写入 `%LOCALAPPDATA%\Sora\`，程序不写安装目录。
-
-## 测试与门禁
-
-Python Core：
+<details>
+<summary>只跑 Core（协议调试或无界面环境）</summary>
 
 ```powershell
 cd core
-uv run pytest
-uv run ruff check .
+uv run sora-core --host 127.0.0.1 --port 8787
 ```
 
-桌面外壳：
+`--help` 列出全部参数，包括数据目录与实例迁移子命令（`--migrate-prepare` / `--migrate-accept`）。
+</details>
+
+## 测试与门禁
+
+| 命令 | 覆盖 | 位置 |
+| --- | --- | --- |
+| `uv run pytest` | 全量单元测试与结构门禁 | `core/` |
+| `uv run ruff check .` | Python lint | `core/` |
+| `pnpm build` / `pnpm lint` | 类型检查、构建、ESLint | `shell/` |
+| `run-gates.ps1`（加 `-Full` 追加全量 pytest） | 集中门禁入口，输出写到 `output/gates/` | 仓库根 |
+| `uv run python scripts/perf_all.py` | 性能与规模测量（报告引用 SQL 语句条数与执行计划，不用毫秒） | `core/` |
+
+结构门禁各有对应测试文件，定位入口写在 [AGENTS.md](AGENTS.md)：分层 import、IPC 命令注册表、建表单源、CoreContext 属性名单、架构文档与依赖/数据表同步、评测代码从生产入口不可达、脚本运行方式一致。提交前可安装钩子：
 
 ```powershell
-cd shell
-pnpm build
-pnpm lint
+cd core
+uv run python scripts/install_hooks.py
 ```
 
-集中执行：
+## 设计原则
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\run-gates.ps1        # 定向门禁
-powershell -ExecutionPolicy Bypass -File .\run-gates.ps1 -Full  # 追加全量 pytest
-```
+1. **连续性优先**——身份、记忆、关系和承诺必须跨轮次、跨日、跨重启保持一致。
+2. **证据优先**——观察、事实、推断和想象分开保存，摘要不能冒充证据。
+3. **用户自主权优先**——数据、删除、导出、锁定、Provider 与主动行为都由用户控制。
+4. **真实相处优先**——允许沉默、不同意、忘记细节与拥有自己的活动。
+5. **能力可替换**——模型、语音、向量库、对象存储与形象都通过适配器接入，不污染领域核心。
+6. **先做可验证的最小闭环**——对话、状态、记忆、取消、恢复可靠之后再扩展。
 
-结构改动都有对应的 pytest 门禁：分层 import、IPC 命令注册表、建表单源、CoreContext 属性名单、架构文档与依赖/数据表同步、评测代码从生产入口不可达。条目清单与例外登记方式见 [AGENTS.md](AGENTS.md) 的「结构门禁」一节。
+## 文档地图
 
-## 文档阅读顺序
+冲突时按 **产品规格 > 架构约定 > 路线图 > 专题文档 > 实现切片记录** 处理。交付状态只在路线图中维护，其余文档引用链接。
 
-入口是 [docs/README.md](docs/README.md)，三份权威文档按以下顺序阅读：
+| 顺序 | 文档 | 回答的问题 |
+| ---: | --- | --- |
+| 1 | [产品规格](docs/spec/desktop-companion-revival.md) | 早空是什么、如何相处、哪些行为不允许 |
+| 2 | [架构与技术选型](docs/spec/companion-architecture-v2.md) | 怎么分层、选哪些依赖、如何扩展 |
+| 3 | [实施与分发计划](docs/spec/sora-overall-plan.md) | 先做什么、每阶段交付什么、怎样验收 |
 
-1. [产品规格](docs/spec/desktop-companion-revival.md)：相处体验与行为边界
-2. [架构与技术选型](docs/spec/companion-architecture-v2.md)：分层、依赖、进程与扩展方式
-3. [实施与分发计划](docs/spec/sora-overall-plan.md)：阶段顺序、验收口径与交付状态
+更多入口见 [docs/README.md](docs/README.md)。
 
-内容冲突时按 产品规格 > 架构约定 > 路线图 > 专题文档 > 实现切片记录处理。交付状态只在实施与分发计划中维护，其他文档用链接引用。
+<details>
+<summary>仓库目录结构</summary>
+
+| 路径 | 内容 |
+| --- | --- |
+| `core/src/sora` | Python Core：领域逻辑、存储、IPC、Gateway |
+| `core/scripts` | 构建、评测、e2e 与性能测量脚本 |
+| `shell` | Tauri 2 桌面外壳与 Vue 3 界面 |
+| `packages/protocol` | IPC schema、fixtures 与生成的 TypeScript 类型 |
+| `tests` | pytest 测试与结构门禁 |
+| `docs` | 规格、架构约定、路线图与切片记录 |
+| `evals` | 记忆质量与规模评测 |
+| `installer` | NSIS 安装器骨架 |
+| `tools` | Live2D 模型画廊等辅助工具 |
+
+</details>
+
+## 项目状态
+
+可运行基线已成型：Core 对话与记忆闭环、统一认知提交、共同历史、Vault、OneBot 频道、安装与迁移演练、本机性能打磨——均为本机验证，切片记录见 `docs/compose/spec/`。
+
+| 范围 | 状态 |
+| --- | --- |
+| 对话 / 记忆 / 认知提交 / 关系 | 本机运行，纵向验收进行中 |
+| 语音播放链 / 真实形象资产 | 端口与真实调用记录已有，壳内体验未验收 |
+| 隐私保险库 | 本机验证通过；真实双机密钥恢复未做 |
+| 分发 | 冻结包与 NSIS 本机安装卸载通过；干净 Windows、生产签名、实际更新渠道未做 |
+| 长期相处质量 | 已有短时 soak 与测量记录；跨日 / 30 / 90 天真实试用未做 |
+
+文档中的「规则实现」「端口 / 探针」「本地检查记录」只代表各自范围内的证据，任何一项都不等于发布验收。
 
 ## 开发约定
 
-- 所有 Provider 环境变量的唯一声明在 `core/src/sora/provider_env.py`。修改后运行 `scripts/generate_provider_env.py` 重新生成桌面壳注入白名单与设置页表单，两份产物标注了 DO NOT EDIT，不允许手工修改。
-- 密钥类变量（名称含 KEY、TOKEN、SECRET、PASSWORD）以 DPAPI 当前用户加密写盘；密钥不进数据库、IPC 与日志。
-- 临时与测量产物一律放在被忽略的目录（`output/`、`.scratch/`、`artifacts/`），不进入提交。
-- 工程流程、性能测量口径与完成定义写在 [AGENTS.md](AGENTS.md)，修改代码结构前先读该文件。
+- **Provider 环境变量只有一个声明源**：`core/src/sora/provider_env.py`。改完后运行 `scripts/generate_provider_env.py` 重新生成桌面壳注入白名单与设置页表单；两份生成物标注 DO NOT EDIT，有测试拦截任何一面与声明源不一致。
+- **新 IPC 命令只加注册表**：写在 `ipc/handlers/<域>.py` 的 `HANDLERS` 里，不在 `handle_command` 里加分支。
+- **增删 Python 运行依赖、新增或改名数据表**时，同步更新架构文档对应章节，`test_adr_packages.py` 与 `test_adr_tables.py` 会拦住漂移。
+- **密钥类变量**（名称含 KEY、TOKEN、SECRET、PASSWORD）以 DPAPI 当前用户加密写盘；密钥不进数据库、IPC 与日志。
+- **临时与测量产物**只放在被忽略的目录（`output/`、`.scratch/`、`artifacts/`），仓库不保存可再生的快照。
+- 完成定义、性能测量口径与更多约定见 [AGENTS.md](AGENTS.md)。
 
-## 当前状态
+---
 
-已经形成可运行基线：Core 对话与记忆闭环、统一认知提交、共同历史 Episode、Vault、OneBot 频道、安装与迁移演练，以及本机性能打磨。
-
-以下门槛尚未验收：干净 Windows 环境、生产签名与实际更新渠道、真实双机加密恢复、真实模型长期复跑、跨日持续试用。文档里的规则实现、端口与本地检查记录只说明对应范围内的交付，不代表应用整体验收通过。
+<p align="center">Zorya Clavigera —— 让陪伴发生在本机，让记忆交还给用户。</p>
