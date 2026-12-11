@@ -13,8 +13,11 @@
 ![Vue 3](https://img.shields.io/badge/Vue-3-42b883?logo=vuedotjs&logoColor=white)
 ![SQLite](https://img.shields.io/badge/Storage-SQLite-003b57?logo=sqlite&logoColor=white)
 ![Windows](https://img.shields.io/badge/Platform-Windows-0078d4?logo=windows&logoColor=white)
+![Award](https://img.shields.io/badge/%E7%AC%AC3%E5%B1%8A%E5%85%A8%E5%9B%BD%E5%A4%A7%E5%AD%A6%E7%94%9F%E6%95%B0%E6%99%BA%E9%93%BE%E5%BA%94%E7%94%A8%E5%A4%A7%E8%B5%9B-%E4%BA%8C%E7%AD%89%E5%A5%96-gold)
 
 </div>
+
+> 2026 年（第 3 届）全国大学生数智链应用大赛二等奖，证书编号 2026000762 —— [证书核验](https://github.com/zaojiankongli/certificates/blob/main/2026000762_%E4%BA%8C%E7%AD%89%E5%A5%96.jpg)
 
 Zorya Clavigera 是一个**完全运行在你自己电脑上的数字伴侣**。对话、记忆、情绪、关系与主动行为都存在本地数据库里；未配置任何 Provider 时，核心进程不会发起一次外部请求。Chat、TTS、ASR、Embedding、Vision、Omni 全部按配置启用，离线状态下对话与记忆逻辑照常运行。
 
